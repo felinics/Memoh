@@ -5,7 +5,11 @@
   "inbox": {
     "security_alert": {
       "title": "您的 {app_name} 账号发生安全变更",
-      "body": "{summary}（UTC：{occurred_at}）。如非本人操作，请立即清理活跃登录会话。"
+      "body": "{summary}（UTC：{occurred_at}）。如非本人操作，请立即清理活跃登录会话。",
+      "body_with_details": "{summary}（{details}；UTC：{occurred_at}）。如非本人操作，请立即清理活跃登录会话。",
+      "detail_device": "设备：{device}",
+      "detail_ip": "IP 地址：{ip}",
+      "detail_separator": "，"
     }
   },
   "security_alert": {
@@ -26,7 +30,8 @@
       "password_reset": "管理员已重置您的账号密码，并退出了所有活跃会话。",
       "passkey_cloned": "检测到通行密钥（Passkey）签名计数异常，疑似密钥被克隆，系统已拦截本次验证。",
       "email_admin_changed": "管理员已将您的登录邮箱变更为 {new_email}，并退出了所有活跃会话。",
-      "tenant_ownership_transferred": "管理员已移交您所在团队的所有权。"
+      "tenant_ownership_transferred": "管理员已移交您所在团队的所有权。",
+      "new_device_login": "检测到您的账号在新设备上完成登录。"
     }
   }
 }

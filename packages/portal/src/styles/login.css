@@ -230,6 +230,30 @@
   font-weight: 500;
 }
 
+.login-scope .login-last-used-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  background-color: var(--selected);
+  color: var(--ink-2);
+}
+
+.login-scope .login-primary-btn .login-last-used-badge {
+  background-color: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+}
+
+/* Force light color-scheme inside Google One Tap picker iframe to avoid opaque dark backdrop glitches. */
+#credential_picker_container,
+#credential_picker_container iframe {
+  color-scheme: light;
+}
+
 /* Pill segmented tabs when both password and email-code modes are enabled */
 .login-scope .login-tabs-root {
   width: 100%;

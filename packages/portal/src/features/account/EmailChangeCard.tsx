@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import type { GetMeResponse, GetSiteMetaResponse } from '@memoh/api-sdk';
 import {
   Button,
   CalloutBanner,
@@ -24,6 +25,7 @@ import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
+import { signalCurrentPasskeyUserDetails, userIdToWebAuthnHandle } from '#shared/lib/webauthn';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
@@ -53,9 +55,12 @@ interface ActiveEmailChange {
 
 export interface EmailChangeCardProps {
   readonly currentEmail: string | undefined;
+  readonly userId?: string;
+  readonly displayName?: string;
+  readonly webAuthnRpId?: string;
 }
 
-export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
+export function EmailChangeCard({ currentEmail, userId, displayName, webAuthnRpId }: EmailChangeCardProps) {
   const m = useMessages();
   const { formatError, applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
@@ -122,15 +127,37 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
   });
 
   const confirmMutation = useMutation({
-    mutationFn: ({ requestId, values }: { readonly requestId: string; readonly values: ConfirmEmailChangeValues }) =>
-      accountClient.confirmEmailChange({
+    mutationFn: async ({
+      requestId,
+      newEmail,
+      values,
+    }: {
+      readonly requestId: string;
+      readonly newEmail: string;
+      readonly values: ConfirmEmailChangeValues;
+    }) => {
+      await accountClient.confirmEmailChange({
         requestId,
         newEmailCode: values.newCode,
-      }),
+      });
+      return { newEmail };
+    },
     onMutate() {
       setDialogError(null);
     },
-    onSuccess() {
+    onSuccess({ newEmail }) {
+      const rpId = (
+        webAuthnRpId ??
+        queryClient.getQueryData<GetSiteMetaResponse>(portalQueryKeys.siteMeta)?.capabilities?.webauthnRpId ??
+        ''
+      ).trim();
+      const cachedUser = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user;
+      const userHandle = userIdToWebAuthnHandle(userId ?? cachedUser?.id);
+      const resolvedDisplayName = (displayName ?? cachedUser?.displayName ?? '').trim();
+      const trimmedNewEmail = newEmail.trim();
+      if (rpId && userHandle && trimmedNewEmail) {
+        void signalCurrentPasskeyUserDetails(rpId, userHandle, trimmedNewEmail, resolvedDisplayName);
+      }
       confirmForm.reset({ newCode: '' });
       setDialogError(null);
       setActiveChange(null);
@@ -315,7 +342,11 @@ export function EmailChangeCard({ currentEmail }: EmailChangeCardProps) {
             noValidate
             onSubmit={(event) =>
               void confirmForm.handleSubmit((values) => {
-                confirmMutation.mutate({ requestId: stepTwoTarget.requestId, values });
+                confirmMutation.mutate({
+                  requestId: stepTwoTarget.requestId,
+                  newEmail: stepTwoTarget.newEmail,
+                  values,
+                });
               })(event)
             }
           >

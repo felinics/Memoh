@@ -8,6 +8,7 @@ import {
 import type { QueryClient } from '@tanstack/react-query';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
+import { broadcastPortalSessionStarted } from '#shared/session/sessionSync';
 import { readUserLastTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 
 const TENANT_SCOPED_SUBKEYS = new Set(['current', 'members', 'invitations', 'apiKeys']);
@@ -120,6 +121,7 @@ export function prepareAuthenticatedSession(
   // single-tenant AuthGuard still unconditionally locks to tenants[0].
   if ((!capabilities || multiTenant) && readUserLastTenantId(options.userId)) {
     setActiveTenantId(null);
+    broadcastPortalSessionStarted(options.userId);
     return;
   }
   // When siteMeta is uncached, leave userId unbound (null) so AuthGuard binds userId and persists
@@ -128,4 +130,5 @@ export function prepareAuthenticatedSession(
     userId: capabilities ? (options.userId ?? null) : null,
     persistPreference: Boolean(options.activeTenantId && multiTenant),
   });
+  broadcastPortalSessionStarted(options.userId);
 }

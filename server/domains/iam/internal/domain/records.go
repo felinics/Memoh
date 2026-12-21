@@ -10,16 +10,17 @@ import (
 // OTPChallengeRecord holds pure state for an email OTP ceremony.
 // CodeHMAC must never appear in a wire response or log.
 type OTPChallengeRecord struct {
-	ID              uuid.UUID
-	EmailNormalized string
-	Purpose         string
-	CodeHMAC        []byte
-	Attempts        int32
-	MaxAttempts     int32
-	ExpiresAt       time.Time
-	ConsumedAt      *time.Time
-	Locale          string
-	CreatedAt       time.Time
+	ID               uuid.UUID
+	EmailNormalized  string
+	Purpose          string
+	CodeHMAC         []byte
+	MagicTokenSHA256 []byte
+	Attempts         int32
+	MaxAttempts      int32
+	ExpiresAt        time.Time
+	ConsumedAt       *time.Time
+	Locale           string
+	CreatedAt        time.Time
 }
 
 // PendingOAuthLinkRecord stores an auto-linked OAuth identity deferred until MFA verification completes.

@@ -712,6 +712,8 @@ func buildSiteModule(
 	if iamMod != nil {
 		siteCfg.AuthMethods = iamMod.CustomerAuthMethods()
 		siteCfg.OAuthProviderDisplayNames = iamMod.CustomerOAuthProviderDisplayNames()
+		siteCfg.PrimaryAuthMethod = iamMod.PrimaryAuthMethod()
+		siteCfg.WebAuthnRPID = iamMod.WebAuthnRPID()
 		if mode := toSiteTenancyMode(iamMod.TenancyMode()); mode.Valid() {
 			siteCfg.TenancyMode = mode
 		}

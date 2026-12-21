@@ -5,7 +5,11 @@
   "inbox": {
     "security_alert": {
       "title": "您的 {app_name} 帳號發生安全變更",
-      "body": "{summary}（UTC：{occurred_at}）。如非本人操作，請立即登出活躍工作階段。"
+      "body": "{summary}（UTC：{occurred_at}）。如非本人操作，請立即登出活躍工作階段。",
+      "body_with_details": "{summary}（{details}；UTC：{occurred_at}）。如非本人操作，請立即登出活躍工作階段。",
+      "detail_device": "裝置：{device}",
+      "detail_ip": "IP 位址：{ip}",
+      "detail_separator": "，"
     }
   },
   "security_alert": {
@@ -26,7 +30,8 @@
       "password_reset": "管理員已重設您的帳號密碼，並登出了所有活躍工作階段。",
       "passkey_cloned": "偵測到通行密鑰（Passkey）簽章計數異常，疑似密鑰遭複製，系統已攔截此次驗證。",
       "email_admin_changed": "管理員已將您的登入電郵變更為 {new_email}，並登出了所有活躍工作階段。",
-      "tenant_ownership_transferred": "管理員已移交您所在團隊的所有權。"
+      "tenant_ownership_transferred": "管理員已移交您所在團隊的所有權。",
+      "new_device_login": "偵測到您的帳號在新裝置上完成登入。"
     }
   }
 }

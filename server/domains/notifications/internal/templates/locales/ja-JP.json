@@ -5,7 +5,11 @@
   "inbox": {
     "security_alert": {
       "title": "{app_name} アカウントのセキュリティ通知",
-      "body": "{summary}（UTC：{occurred_at}）。お心当たりがない場合は、直ちにアクティブなセッションを無効化してください。"
+      "body": "{summary}（UTC：{occurred_at}）。お心当たりがない場合は、直ちにアクティブなセッションを無効化してください。",
+      "body_with_details": "{summary}（{details}、UTC：{occurred_at}）。お心当たりがない場合は、直ちにアクティブなセッションを無効化してください。",
+      "detail_device": "デバイス：{device}",
+      "detail_ip": "IP アドレス：{ip}",
+      "detail_separator": "・"
     }
   },
   "security_alert": {
@@ -26,7 +30,8 @@
       "password_reset": "管理者によってアカウントのパスワードがリセットされ、すべてのアクティブなセッションがサインアウトされました。",
       "passkey_cloned": "認証器のカウンター異常により複製の可能性が検知されたため、パスキーでのサインインをブロックしました。",
       "email_admin_changed": "管理者がアカウントのメールアドレスを {new_email} に変更し、すべてのアクティブなセッションをサインアウトしました。",
-      "tenant_ownership_transferred": "管理者が所属チームの所有権を移譲しました。"
+      "tenant_ownership_transferred": "管理者が所属チームの所有権を移譲しました。",
+      "new_device_login": "新しいデバイスからアカウントへのサインインが検出されました。"
     }
   }
 }

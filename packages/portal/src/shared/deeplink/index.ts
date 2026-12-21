@@ -37,6 +37,7 @@ export {
   type LoginHelpSearch,
   type LoginHelpTopic,
   type LoginHrefQuery,
+  type LoginMagicHrefQuery,
   type LoginMfaHrefQuery,
   type NotificationsHrefQuery,
   type NotificationsSearch,

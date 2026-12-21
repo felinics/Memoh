@@ -74,6 +74,15 @@ const (
 	// AuthServiceCancelPendingSignupProcedure is the procedure name of the AuthService's
 	// CancelPendingSignup RPC.
 	AuthServiceCancelPendingSignupProcedure = "/memoh.iam.v1.AuthService/CancelPendingSignup"
+	// AuthServiceBeginGoogleOneTapProcedure is the procedure name of the AuthService's
+	// BeginGoogleOneTap RPC.
+	AuthServiceBeginGoogleOneTapProcedure = "/memoh.iam.v1.AuthService/BeginGoogleOneTap"
+	// AuthServiceCompleteGoogleOneTapProcedure is the procedure name of the AuthService's
+	// CompleteGoogleOneTap RPC.
+	AuthServiceCompleteGoogleOneTapProcedure = "/memoh.iam.v1.AuthService/CompleteGoogleOneTap"
+	// AuthServiceVerifyEmailMagicLinkProcedure is the procedure name of the AuthService's
+	// VerifyEmailMagicLink RPC.
+	AuthServiceVerifyEmailMagicLinkProcedure = "/memoh.iam.v1.AuthService/VerifyEmailMagicLink"
 )
 
 var (
@@ -204,6 +213,27 @@ var (
 			Procedure:  AuthServiceCancelPendingSignupProcedure,
 		}
 	})
+	authServiceBeginGoogleOneTapSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_auth_proto.Services().ByName("AuthService").Methods().ByName("BeginGoogleOneTap"),
+			Procedure:  AuthServiceBeginGoogleOneTapProcedure,
+		}
+	})
+	authServiceCompleteGoogleOneTapSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_auth_proto.Services().ByName("AuthService").Methods().ByName("CompleteGoogleOneTap"),
+			Procedure:  AuthServiceCompleteGoogleOneTapProcedure,
+		}
+	})
+	authServiceVerifyEmailMagicLinkSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_auth_proto.Services().ByName("AuthService").Methods().ByName("VerifyEmailMagicLink"),
+			Procedure:  AuthServiceVerifyEmailMagicLinkProcedure,
+		}
+	})
 )
 
 // AuthServiceClient is a client for the memoh.iam.v1.AuthService service.
@@ -226,6 +256,9 @@ type AuthServiceClient interface {
 	GetPendingSignup(context.Context, *v1.GetPendingSignupRequest) (*v1.GetPendingSignupResponse, error)
 	CompleteSignup(context.Context, *v1.CompleteSignupRequest) (*v1.CompleteSignupResponse, error)
 	CancelPendingSignup(context.Context, *v1.CancelPendingSignupRequest) (*v1.CancelPendingSignupResponse, error)
+	BeginGoogleOneTap(context.Context, *v1.BeginGoogleOneTapRequest) (*v1.BeginGoogleOneTapResponse, error)
+	CompleteGoogleOneTap(context.Context, *v1.CompleteGoogleOneTapRequest) (*v1.CompleteGoogleOneTapResponse, error)
+	VerifyEmailMagicLink(context.Context, *v1.VerifyEmailMagicLinkRequest) (*v1.VerifyEmailMagicLinkResponse, error)
 }
 
 // NewAuthServiceClient constructs a client for the memoh.iam.v1.AuthService service. Multiple
@@ -254,6 +287,9 @@ type AuthServiceHandler interface {
 	GetPendingSignup(context.Context, *v1.GetPendingSignupRequest) (*v1.GetPendingSignupResponse, error)
 	CompleteSignup(context.Context, *v1.CompleteSignupRequest) (*v1.CompleteSignupResponse, error)
 	CancelPendingSignup(context.Context, *v1.CancelPendingSignupRequest) (*v1.CancelPendingSignupResponse, error)
+	BeginGoogleOneTap(context.Context, *v1.BeginGoogleOneTapRequest) (*v1.BeginGoogleOneTapResponse, error)
+	CompleteGoogleOneTap(context.Context, *v1.CompleteGoogleOneTapRequest) (*v1.CompleteGoogleOneTapResponse, error)
+	VerifyEmailMagicLink(context.Context, *v1.VerifyEmailMagicLinkRequest) (*v1.VerifyEmailMagicLinkResponse, error)
 }
 
 // RegisterAuthServiceHandler registers svc as the memoh.iam.v1.AuthService implementation on
@@ -279,6 +315,9 @@ func RegisterAuthServiceHandler(server *connect.Server, svc AuthServiceHandler) 
 		connect.Method{Spec: authServiceGetPendingSignupSpec(), Handler: adapter.getPendingSignup},
 		connect.Method{Spec: authServiceCompleteSignupSpec(), Handler: adapter.completeSignup},
 		connect.Method{Spec: authServiceCancelPendingSignupSpec(), Handler: adapter.cancelPendingSignup},
+		connect.Method{Spec: authServiceBeginGoogleOneTapSpec(), Handler: adapter.beginGoogleOneTap},
+		connect.Method{Spec: authServiceCompleteGoogleOneTapSpec(), Handler: adapter.completeGoogleOneTap},
+		connect.Method{Spec: authServiceVerifyEmailMagicLinkSpec(), Handler: adapter.verifyEmailMagicLink},
 	)
 }
 
@@ -355,6 +394,18 @@ func (UnimplementedAuthServiceHandler) CompleteSignup(context.Context, *v1.Compl
 
 func (UnimplementedAuthServiceHandler) CancelPendingSignup(context.Context, *v1.CancelPendingSignupRequest) (*v1.CancelPendingSignupResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AuthService.CancelPendingSignup is not implemented")
+}
+
+func (UnimplementedAuthServiceHandler) BeginGoogleOneTap(context.Context, *v1.BeginGoogleOneTapRequest) (*v1.BeginGoogleOneTapResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AuthService.BeginGoogleOneTap is not implemented")
+}
+
+func (UnimplementedAuthServiceHandler) CompleteGoogleOneTap(context.Context, *v1.CompleteGoogleOneTapRequest) (*v1.CompleteGoogleOneTapResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AuthService.CompleteGoogleOneTap is not implemented")
+}
+
+func (UnimplementedAuthServiceHandler) VerifyEmailMagicLink(context.Context, *v1.VerifyEmailMagicLinkRequest) (*v1.VerifyEmailMagicLinkResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AuthService.VerifyEmailMagicLink is not implemented")
 }
 
 type authServiceClient struct {
@@ -500,6 +551,30 @@ func (c *authServiceClient) CompleteSignup(ctx context.Context, req *v1.Complete
 func (c *authServiceClient) CancelPendingSignup(ctx context.Context, req *v1.CancelPendingSignupRequest) (*v1.CancelPendingSignupResponse, error) {
 	var res v1.CancelPendingSignupResponse
 	if err := c.client.CallUnary(ctx, authServiceCancelPendingSignupSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *authServiceClient) BeginGoogleOneTap(ctx context.Context, req *v1.BeginGoogleOneTapRequest) (*v1.BeginGoogleOneTapResponse, error) {
+	var res v1.BeginGoogleOneTapResponse
+	if err := c.client.CallUnary(ctx, authServiceBeginGoogleOneTapSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *authServiceClient) CompleteGoogleOneTap(ctx context.Context, req *v1.CompleteGoogleOneTapRequest) (*v1.CompleteGoogleOneTapResponse, error) {
+	var res v1.CompleteGoogleOneTapResponse
+	if err := c.client.CallUnary(ctx, authServiceCompleteGoogleOneTapSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *authServiceClient) VerifyEmailMagicLink(ctx context.Context, req *v1.VerifyEmailMagicLinkRequest) (*v1.VerifyEmailMagicLinkResponse, error) {
+	var res v1.VerifyEmailMagicLinkResponse
+	if err := c.client.CallUnary(ctx, authServiceVerifyEmailMagicLinkSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -717,6 +792,42 @@ func (h authServiceHandler) cancelPendingSignup(ctx context.Context, _ connect.S
 		return err
 	}
 	res, err := h.svc.CancelPendingSignup(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h authServiceHandler) beginGoogleOneTap(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BeginGoogleOneTapRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BeginGoogleOneTap(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h authServiceHandler) completeGoogleOneTap(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CompleteGoogleOneTapRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CompleteGoogleOneTap(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h authServiceHandler) verifyEmailMagicLink(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.VerifyEmailMagicLinkRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.VerifyEmailMagicLink(ctx, &req)
 	if err != nil {
 		return err
 	}

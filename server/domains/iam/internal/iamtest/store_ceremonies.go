@@ -125,6 +125,34 @@ func (r *OTPRepo) GetOTPChallengeForUpdate(_ context.Context, _ db.WriteTx, id u
 	return c, nil
 }
 
+func (r *OTPRepo) GetOTPChallengeEmailByMagicToken(_ context.Context, _ db.GlobalReader, magicTokenSHA256 []byte) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(magicTokenSHA256) == 0 {
+		return "", apperr.New(apperr.KindNotFound, public.CodeOTPChallengeNotFound, errMsgNotFound)
+	}
+	for _, c := range r.items {
+		if len(c.MagicTokenSHA256) > 0 && bytes.Equal(c.MagicTokenSHA256, magicTokenSHA256) {
+			return c.EmailNormalized, nil
+		}
+	}
+	return "", apperr.New(apperr.KindNotFound, public.CodeOTPChallengeNotFound, errMsgNotFound)
+}
+
+func (r *OTPRepo) GetOTPChallengeForUpdateByMagicToken(_ context.Context, _ db.WriteTx, magicTokenSHA256 []byte) (domain.OTPChallengeRecord, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(magicTokenSHA256) == 0 {
+		return domain.OTPChallengeRecord{}, apperr.New(apperr.KindNotFound, public.CodeOTPChallengeNotFound, errMsgNotFound)
+	}
+	for _, c := range r.items {
+		if len(c.MagicTokenSHA256) > 0 && bytes.Equal(c.MagicTokenSHA256, magicTokenSHA256) {
+			return c, nil
+		}
+	}
+	return domain.OTPChallengeRecord{}, apperr.New(apperr.KindNotFound, public.CodeOTPChallengeNotFound, errMsgNotFound)
+}
+
 func (r *OTPRepo) AttemptOrConsumeOTPChallenge(_ context.Context, _ db.WriteTx, id uuid.UUID, at time.Time, consume bool) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

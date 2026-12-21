@@ -64,6 +64,8 @@ func (h *Handler) GetSiteMeta(
 			RequireSignupConfirmation: meta.Capabilities.RequireSignupConfirmation,
 			RequiredLegalDocuments:    toProtoLegalDocuments(meta.Capabilities.RequiredLegalDocuments),
 			OauthProviderDisplayNames: maps.Clone(meta.Capabilities.OAuthProviderDisplayNames),
+			PrimaryAuthMethod:         meta.Capabilities.PrimaryAuthMethod,
+			WebauthnRpId:              meta.Capabilities.WebAuthnRPID,
 		},
 		DefaultLocale:    meta.DefaultLocale,
 		SupportedLocales: slices.Clone(meta.SupportedLocales),

@@ -88,4 +88,48 @@ func TestWithAuthCeremonyCookiesEdgeScrubSingleAndDuplicateRejection(t *testing.
 	if recOther.Code != http.StatusOK || gotRawCookie != "" || gotHostTicket != "" {
 		t.Fatalf("non-ceremony procedure must not capture signup cookie: status=%d rawCookie=%q host=%q", recOther.Code, gotRawCookie, gotHostTicket)
 	}
+
+	// 6. Google One Tap ceremony procedures capture __Host-memoh_one_tap_nonce / memoh_one_tap_nonce before edge scrubbing.
+	var gotHostOneTap, gotLocalOneTap string
+	oneTapInner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotRawCookie = r.Header.Get(httpkit.HeaderCookie)
+		gotHostOneTap, _ = httpkit.CeremonyCookie(r.Context(), iampub.HostOneTapNonceCookieName)
+		gotLocalOneTap, _ = httpkit.CeremonyCookie(r.Context(), iampub.LocalOneTapNonceCookieName)
+		w.WriteHeader(http.StatusOK)
+	})
+	oneTapHandler := withAuthCeremonyCookies(httpkit.EdgeMiddleware(oneTapInner, edgeCfg, nil, nil))
+	for _, proc := range []string{
+		iamv1connect.AuthServiceBeginGoogleOneTapProcedure,
+		iamv1connect.AuthServiceCompleteGoogleOneTapProcedure,
+	} {
+		gotRawCookie, gotHostOneTap, gotLocalOneTap = "sentinel", "", ""
+		reqTLS := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://api.example.com"+proc, nil)
+		reqTLS.Header.Set("Origin", "https://api.example.com")
+		reqTLS.Header.Set(httpkit.HeaderCookie, iampub.HostOneTapNonceCookieName+"=secret-tls")
+		recTLS := httptest.NewRecorder()
+		oneTapHandler.ServeHTTP(recTLS, reqTLS)
+		if recTLS.Code != http.StatusOK || gotRawCookie != "" || gotHostOneTap != "secret-tls" {
+			t.Fatalf("%s TLS one-tap cookie: status=%d rawCookie=%q host=%q", proc, recTLS.Code, gotRawCookie, gotHostOneTap)
+		}
+
+		gotRawCookie, gotHostOneTap, gotLocalOneTap = "sentinel", "", ""
+		reqLoc := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:18080"+proc, nil)
+		reqLoc.Header.Set("Origin", "http://127.0.0.1:18080")
+		reqLoc.Header.Set(httpkit.HeaderCookie, iampub.LocalOneTapNonceCookieName+"=secret-local")
+		recLoc := httptest.NewRecorder()
+		oneTapHandler.ServeHTTP(recLoc, reqLoc)
+		if recLoc.Code != http.StatusOK || gotRawCookie != "" || gotLocalOneTap != "secret-local" {
+			t.Fatalf("%s local one-tap cookie: status=%d rawCookie=%q local=%q", proc, recLoc.Code, gotRawCookie, gotLocalOneTap)
+		}
+
+		gotRawCookie, gotHostOneTap, gotLocalOneTap = "sentinel", "", ""
+		reqDup := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://api.example.com"+proc, nil)
+		reqDup.Header.Set("Origin", "https://api.example.com")
+		reqDup.Header.Set(httpkit.HeaderCookie, iampub.HostOneTapNonceCookieName+"=first; "+iampub.HostOneTapNonceCookieName+"=second")
+		recDup := httptest.NewRecorder()
+		oneTapHandler.ServeHTTP(recDup, reqDup)
+		if recDup.Code != http.StatusOK || gotRawCookie != "" || gotHostOneTap != "" {
+			t.Fatalf("%s duplicate one-tap cookie must be rejected: status=%d rawCookie=%q host=%q", proc, recDup.Code, gotRawCookie, gotHostOneTap)
+		}
+	}
 }

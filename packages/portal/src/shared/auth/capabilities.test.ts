@@ -3,6 +3,7 @@ import { SiteCapabilitiesSchema, SiteLegalDocumentSchema, TenancyMode } from '@m
 import { describe, expect, it } from 'vitest';
 import {
   FEATURE_IAM_EMAIL_CHANGE,
+  FEATURE_IAM_GOOGLE_ONE_TAP,
   FEATURE_IAM_MULTI_TENANT,
   FEATURE_NOTIFICATIONS_IN_APP,
   hasAllSiteFeatures,
@@ -23,6 +24,9 @@ describe('site capabilities helpers', () => {
     expect(fromUndefined.supportsPasskey).toBe(false);
     expect(fromUndefined.oauthProviders).toEqual([]);
     expect(fromUndefined.oauthProviderDisplayNames.size).toBe(0);
+    expect(fromUndefined.primaryAuthMethod).toBeNull();
+    expect(fromUndefined.webAuthnRpId).toBe('');
+    expect(fromUndefined.supportsGoogleOneTap).toBe(false);
     expect(fromUndefined.requireSignupConfirmation).toBe(false);
     expect(fromUndefined.requiredLegalDocuments).toEqual([]);
 
@@ -148,5 +152,30 @@ describe('site capabilities helpers', () => {
     expect(
       hasFeatureRoleAccess({ requiredFeatures: [FEATURE_IAM_EMAIL_CHANGE], requiredRoles: ['OWNER'] }, caps, 'OWNER'),
     ).toBe(false);
+  });
+
+  it('parses primaryAuthMethod, webAuthnRpId, supportsGoogleOneTap, and preserves exact server OAuth order', () => {
+    const caps = create(SiteCapabilitiesSchema, {
+      authMethods: ['oauth_github', 'oauth_oidc', 'oauth_google', 'email_otp', 'passkey'],
+      features: [FEATURE_IAM_GOOGLE_ONE_TAP],
+      primaryAuthMethod: ' OAuth_GitHub ',
+      webauthnRpId: '  memoh.example  ',
+    });
+
+    const parsed = parseAuthCapabilities(caps, true);
+    expect(parsed.oauthProviders).toEqual(['github', 'oidc', 'google']);
+    expect(parsed.primaryAuthMethod).toBe('oauth_github');
+    expect(parsed.webAuthnRpId).toBe('memoh.example');
+    expect(parsed.supportsGoogleOneTap).toBe(true);
+
+    const invalidPrimary = create(SiteCapabilitiesSchema, {
+      authMethods: ['oauth_google'],
+      primaryAuthMethod: 'unsupported_method',
+      features: [],
+    });
+    const parsedInvalid = parseAuthCapabilities(invalidPrimary, false);
+    expect(parsedInvalid.primaryAuthMethod).toBeNull();
+    expect(parsedInvalid.webAuthnRpId).toBe('');
+    expect(parsedInvalid.supportsGoogleOneTap).toBe(false);
   });
 });

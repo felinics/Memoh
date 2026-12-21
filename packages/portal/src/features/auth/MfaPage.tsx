@@ -22,6 +22,7 @@ import { useMessages, type PortalMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
 import { AuthShell, prefersReducedMotion, type AuthFlowDirection } from './AuthShell';
+import { useCrossTabLoginSync } from './useCrossTabLoginSync';
 
 const EXIT_DURATION_MS = 175;
 const MAX_MFA_ATTEMPTS = 5;
@@ -154,6 +155,11 @@ export function MfaPage() {
       }
     };
   }, []);
+
+  useCrossTabLoginSync({
+    returnTo,
+    enabled: !exiting,
+  });
 
   const requiredMessage = m.error_violation_required();
   const mfaCodeSchema = useMemo(() => createMfaCodeSchema(requiredMessage), [requiredMessage]);

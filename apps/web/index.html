@@ -8,7 +8,7 @@
     <script>
       (function () {
         try {
-          var isAuthRoute = /^\/(?:login(?:\/mfa)?|signup\/complete|teams\/invites\/[^/]+|settings\/email-change)\/?$/.test(
+          var isAuthRoute = /^\/(?:login(?:\/(?:mfa|magic))?|signup\/complete|teams\/invites\/[^/]+|settings\/email-change)\/?$/.test(
             location.pathname,
           );
           var mode = isAuthRoute ? 'system' : localStorage.getItem('memoh:theme-mode') || 'system';

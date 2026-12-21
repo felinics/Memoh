@@ -75,6 +75,8 @@ message Passkey {
   google.protobuf.Timestamp last_used_at = 4;
   bool backup_eligible = 5;
   bool backup_state = 6;
+  string credential_id = 8;
+  string aaguid = 9;
 }
 
 // InvitationDeliveryMode reports how an invitation link was delivered to the invitee.

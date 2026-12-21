@@ -8,6 +8,12 @@ import (
 	notifspi "github.com/felinics/memoh/v2/server/domains/notifications/spi"
 )
 
+const (
+	keyInboxSecurityAlertDetailDevice    = "inbox.security_alert.detail_device"
+	keyInboxSecurityAlertDetailIP        = "inbox.security_alert.detail_ip"
+	keyInboxSecurityAlertDetailSeparator = "inbox.security_alert.detail_separator"
+)
+
 var securityAlertSummaryKeys = map[public.SecurityAlertKind]string{
 	public.SecurityAlertEmailChangeCollision:       "security_alert.summary.email_change_collision",
 	public.SecurityAlertEmailChangeRequested:       "security_alert.summary.email_change_requested",
@@ -26,6 +32,7 @@ var securityAlertSummaryKeys = map[public.SecurityAlertKind]string{
 	public.SecurityAlertMFAReset:                   "security_alert.summary.mfa_reset",
 	public.SecurityAlertEmailAdminChanged:          "security_alert.summary.email_admin_changed",
 	public.SecurityAlertTenantOwnershipTransferred: "security_alert.summary.tenant_ownership_transferred",
+	public.SecurityAlertNewDeviceLogin:             "security_alert.summary.new_device_login",
 }
 
 func (e *Engine) registerBuiltinSpecs() error {
@@ -92,6 +99,8 @@ func (e *Engine) buildSecurityAlertData(locale string, p public.SecurityAlertInb
 	}
 	cleanProvider := DefangDisplayText(p.Provider)
 	cleanTarget := SanitizeLine(p.NewEmailMasked)
+	cleanDevice := DefangDisplayText(p.DeviceSummary)
+	cleanIP := SanitizeLine(p.IPMasked)
 	cleanOccurred := SanitizeLine(p.OccurredAtUTC)
 	summary := e.catalog.T(
 		locale,
@@ -103,9 +112,26 @@ func (e *Engine) buildSecurityAlertData(locale string, p public.SecurityAlertInb
 		"AlertKind":      string(p.AlertKind),
 		"Provider":       cleanProvider,
 		"NewEmailMasked": cleanTarget,
+		"DeviceSummary":  cleanDevice,
+		"IPMasked":       cleanIP,
+		"Details":        e.formatSecurityAlertDetails(locale, cleanDevice, cleanIP),
 		"EventSummary":   summary,
 		"OccurredAtUTC":  cleanOccurred,
 	}, nil
+}
+
+func (e *Engine) formatSecurityAlertDetails(locale, device, ipMasked string) string {
+	parts := make([]string, 0, 2)
+	if device != "" {
+		parts = append(parts, e.catalog.T(locale, keyInboxSecurityAlertDetailDevice, "device", device))
+	}
+	if ipMasked != "" {
+		parts = append(parts, e.catalog.T(locale, keyInboxSecurityAlertDetailIP, "ip", ipMasked))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, e.catalog.T(locale, keyInboxSecurityAlertDetailSeparator))
 }
 
 func (e *Engine) smokeRenderAll() error {

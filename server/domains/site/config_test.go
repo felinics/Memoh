@@ -174,4 +174,22 @@ func TestConfigValidateStandaloneAndErrors(t *testing.T) {
 			t.Errorf("expected Validate to reject OAuthProviderDisplayNames value %q", badVal)
 		}
 	}
+
+	// PrimaryAuthMethod and WebAuthnRPID validation.
+	validModern := cfg
+	validModern.PrimaryAuthMethod = "email_otp"
+	validModern.WebAuthnRPID = "auth.example.com"
+	if err := validModern.Validate(); err != nil {
+		t.Fatalf("Validate with valid PrimaryAuthMethod/WebAuthnRPID failed: %v", err)
+	}
+	badPrimary := cfg
+	badPrimary.PrimaryAuthMethod = "bad method"
+	if err := badPrimary.Validate(); err == nil {
+		t.Fatal("expected Validate to reject PrimaryAuthMethod with whitespace")
+	}
+	badRPID := cfg
+	badRPID.WebAuthnRPID = "auth\nexample.com"
+	if err := badRPID.Validate(); err == nil {
+		t.Fatal("expected Validate to reject WebAuthnRPID with control character")
+	}
 }

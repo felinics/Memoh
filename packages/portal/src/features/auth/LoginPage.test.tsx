@@ -17,11 +17,18 @@ import {
   ADMISSION_DENIED_CODE,
   CaptchaCanceledError,
   LEGAL_ACCEPTANCE_REQUIRED_CODE,
+  PASSKEY_NOT_FOUND_CODE,
   StepUpCanceledError,
   TENANT_INVITATION_NOT_FOUND_CODE,
   TENANT_INVITE_SIGNUP_DISABLED_CODE,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import {
+  PENDING_OAUTH_METHOD_STORAGE_KEY,
+  readLastAuthMethod,
+  recordLastAuthMethod,
+  setPendingOAuthMethod,
+} from '#shared/auth/lastAuthMethod';
 import {
   SUPPORTED_LOCALES,
   clearPreLoginLocaleOverride,
@@ -31,6 +38,7 @@ import {
   setActiveLocale,
 } from '#shared/i18n';
 import { resetLoginLocaleState } from '#shared/auth/loginLocale';
+import { PORTAL_LOGIN_STORAGE_KEY } from '#shared/session/sessionSync';
 import {
   LoginPage,
   type LoginAlternateView,
@@ -40,6 +48,10 @@ import {
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
+  getMe: vi.fn<() => Promise<unknown>>(),
+  getMFAStatus: vi.fn<() => Promise<unknown>>(),
+  beginPasskeyRegistration: vi.fn<() => Promise<unknown>>(),
+  finishPasskeyRegistration: vi.fn<(req: unknown) => Promise<unknown>>(),
   updateMyProfile: vi.fn<(req: unknown) => Promise<unknown>>(),
   loginWithPassword: vi.fn<(req: unknown) => Promise<unknown>>(),
   registerWithPassword: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -47,6 +59,8 @@ const mocks = vi.hoisted(() => ({
   verifyEmailOTP: vi.fn<(req: unknown) => Promise<unknown>>(),
   beginPasskeyLogin: vi.fn<(req: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>>(),
   finishPasskeyLogin: vi.fn<(req: unknown) => Promise<unknown>>(),
+  beginGoogleOneTap: vi.fn<(req: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>>(),
+  completeGoogleOneTap: vi.fn<(req: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
@@ -54,6 +68,10 @@ vi.mock('#shared/api/clients', () => ({
     getSiteMeta: mocks.getSiteMeta,
   },
   accountClient: {
+    getMe: mocks.getMe,
+    getMFAStatus: mocks.getMFAStatus,
+    beginPasskeyRegistration: mocks.beginPasskeyRegistration,
+    finishPasskeyRegistration: mocks.finishPasskeyRegistration,
     updateMyProfile: mocks.updateMyProfile,
   },
   authClient: {
@@ -63,6 +81,8 @@ vi.mock('#shared/api/clients', () => ({
     verifyEmailOTP: mocks.verifyEmailOTP,
     beginPasskeyLogin: mocks.beginPasskeyLogin,
     finishPasskeyLogin: mocks.finishPasskeyLogin,
+    beginGoogleOneTap: mocks.beginGoogleOneTap,
+    completeGoogleOneTap: mocks.completeGoogleOneTap,
   },
 }));
 
@@ -124,6 +144,11 @@ function renderLoginPage(options?: {
     path: '/login/help',
     component: LoginHelpEcho,
   });
+  const loginMfaRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/login/mfa',
+    component: () => <div data-testid="mfa-route">MFA</div>,
+  });
   const signupCompleteRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/signup/complete',
@@ -141,7 +166,14 @@ function renderLoginPage(options?: {
   });
 
   const router = createRouter({
-    routeTree: rootRoute.addChildren([loginRoute, loginHelpRoute, signupCompleteRoute, homeRoute, notificationsRoute]),
+    routeTree: rootRoute.addChildren([
+      loginRoute,
+      loginHelpRoute,
+      loginMfaRoute,
+      signupCompleteRoute,
+      homeRoute,
+      notificationsRoute,
+    ]),
     history: createMemoryHistory({
       initialEntries: [options?.initialEntry ?? '/login'],
     }),
@@ -158,6 +190,7 @@ function renderLoginPage(options?: {
 describe('LoginPage', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
     setActiveLocale('en-US');
     vi.resetAllMocks();
   });
@@ -1301,6 +1334,7 @@ describe('LoginPage', () => {
         waitlistEnabled: false,
         allowTenantInviteSignup: true,
         authMethods: ['oauth_github', 'oauth_google', 'email_otp', 'password'],
+        primaryAuthMethod: 'oauth_google',
         features: [],
         tenancyMode: TenancyMode.MULTI,
         needsInitialSetup: false,
@@ -2639,6 +2673,653 @@ describe('LoginPage', () => {
     } finally {
       toastErrorSpy.mockRestore();
     }
+  });
+
+  it('respects configurable primaryAuthMethod, preserves server OAuth order, renders Last used badge, and tracks pending OAuth state', async () => {
+    const onOAuthNavigate = vi.fn<(url: string) => void>();
+
+    // 1. Unset primaryAuthMethod preserves exact server order with zero primary pills, and shows Last used badge on GitHub.
+    recordLastAuthMethod('oauth_github');
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'hosted',
+      capabilities: {
+        openSignup: true,
+        authMethods: ['oauth_github', 'oauth_google', 'email_otp'],
+        primaryAuthMethod: '',
+        features: [],
+        tenancyMode: TenancyMode.MULTI,
+        needsInitialSetup: false,
+      },
+    });
+
+    renderLoginPage({ onOAuthNavigate });
+    const githubBtn = await screen.findByRole('button', { name: /Continue with GitHub/ });
+    const googleBtn = screen.getByRole('button', { name: /Continue with Google/ });
+    const emailBtn = screen.getByRole('button', { name: /Continue with email/ });
+
+    expect(githubBtn.className).toContain('login-oauth-btn');
+    expect(githubBtn.className).not.toContain('login-primary-btn');
+    expect(googleBtn.className).toContain('login-oauth-btn');
+    expect(emailBtn.className).not.toContain('login-primary-btn');
+    expect(Boolean(githubBtn.compareDocumentPosition(googleBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(within(githubBtn).getByText('Last used')).toBeTruthy();
+
+    // Clicking OAuth persists pending OAuth method before redirecting.
+    fireEvent.click(googleBtn);
+    expect(window.sessionStorage.getItem(PENDING_OAUTH_METHOD_STORAGE_KEY)).toBe('oauth_google');
+    expect(onOAuthNavigate).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // 2. Landing with ?error= clears any stale pending OAuth method.
+    setPendingOAuthMethod('google');
+    renderLoginPage({ initialEntry: '/login?error=iam.oauth_canceled' });
+    await screen.findByText(getMessages('en-US').error_code_iam_oauth_canceled());
+    await waitFor(() => {
+      expect(window.sessionStorage.getItem(PENDING_OAUTH_METHOD_STORAGE_KEY)).toBeNull();
+    });
+    cleanup();
+
+    // 3. primaryAuthMethod = 'email_otp' promotes only Continue with email, while Last used badge sits on Passkey without stealing primary styling.
+    recordLastAuthMethod('passkey');
+    const originalPKC = window.PublicKeyCredential;
+    const originalCreds = navigator.credentials;
+    Object.defineProperty(window, 'PublicKeyCredential', {
+      configurable: true,
+      writable: true,
+      value: function MockPKC() {},
+    });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      writable: true,
+      value: { get: vi.fn<() => Promise<Credential | null>>() },
+    });
+    try {
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'hosted',
+        capabilities: {
+          openSignup: true,
+          authMethods: ['oauth_google', 'email_otp', 'passkey'],
+          primaryAuthMethod: 'email_otp',
+          features: ['iam.passkey'],
+          tenancyMode: TenancyMode.MULTI,
+          needsInitialSetup: false,
+        },
+      });
+      renderLoginPage();
+      const emailPrimaryBtn = await screen.findByRole('button', { name: 'Continue with email' });
+      const passkeyBtn = screen.getByRole('button', { name: /Sign in with Passkey/ });
+      const oauthBtn = screen.getByRole('button', { name: 'Continue with Google' });
+      expect(emailPrimaryBtn.className).toContain('login-primary-btn');
+      expect(passkeyBtn.className).not.toContain('login-primary-btn');
+      expect(oauthBtn.className).not.toContain('login-primary-btn');
+      expect(within(passkeyBtn).getByText('Last used')).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, 'PublicKeyCredential', {
+        configurable: true,
+        writable: true,
+        value: originalPKC,
+      });
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        writable: true,
+        value: originalCreds,
+      });
+    }
+  });
+
+  it('runs Google One Tap on the entry screen, submits credentials, records oauth_google, and cancels on step change', async () => {
+    let capturedCallback: ((resp: { readonly credential?: string }) => void) | null = null;
+    const gsiInitialize = vi.fn<(cfg: { readonly callback: (resp: { readonly credential?: string }) => void }) => void>(
+      (cfg) => {
+        capturedCallback = cfg.callback;
+      },
+    );
+    const gsiPrompt = vi.fn<() => void>();
+    const gsiCancel = vi.fn<() => void>();
+    const prevGoogle = Reflect.get(window, 'google');
+    Reflect.set(window, 'google', {
+      accounts: {
+        id: {
+          initialize: gsiInitialize,
+          prompt: gsiPrompt,
+          cancel: gsiCancel,
+        },
+      },
+    });
+
+    try {
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'hosted',
+        capabilities: {
+          openSignup: true,
+          authMethods: ['oauth_google', 'email_otp'],
+          features: ['iam.google_one_tap'],
+          tenancyMode: TenancyMode.MULTI,
+          needsInitialSetup: false,
+        },
+      });
+      mocks.beginGoogleOneTap.mockResolvedValue({
+        enabled: true,
+        clientId: 'gid-client-123',
+        nonce: 'nonce-abc',
+      });
+      mocks.completeGoogleOneTap.mockResolvedValueOnce({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTenantId: 'tenant_onetap_1',
+        user: { id: 'usr_onetap_1', locale: 'en-US' },
+      });
+
+      renderLoginPage({ initialEntry: '/login?return_to=%2Fnotifications&invite_token=tinv_ot_1' });
+
+      await waitFor(() => {
+        expect(mocks.beginGoogleOneTap).toHaveBeenCalledTimes(1);
+        expect(gsiInitialize).toHaveBeenCalledWith(
+          expect.objectContaining({
+            client_id: 'gid-client-123',
+            nonce: 'nonce-abc',
+            use_fedcm_for_prompt: true,
+          }),
+        );
+        expect(gsiPrompt).toHaveBeenCalledTimes(1);
+      });
+
+      act(() => {
+        capturedCallback?.({ credential: 'id_token_google_jwt' });
+      });
+
+      await waitFor(() => {
+        expect(mocks.completeGoogleOneTap).toHaveBeenCalledWith({
+          credential: 'id_token_google_jwt',
+          tenantInvitationToken: 'tinv_ot_1',
+          signupInviteCode: '',
+          locale: 'en-US',
+        });
+      });
+      expect(await screen.findByTestId('notifications-route')).toBeTruthy();
+      expect(readLastAuthMethod()).toBe('oauth_google');
+
+      // Cancels One Tap prompt when stepping into the email form.
+      cleanup();
+      gsiInitialize.mockClear();
+      gsiPrompt.mockClear();
+      gsiCancel.mockClear();
+      mocks.beginGoogleOneTap.mockClear();
+
+      renderLoginPage();
+      await waitFor(() => {
+        expect(gsiPrompt).toHaveBeenCalledTimes(1);
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue with email' }));
+      expect(await screen.findByLabelText('Email address')).toBeTruthy();
+      expect(gsiCancel).toHaveBeenCalled();
+
+      // Does not re-prompt after completeGoogleOneTap fails or after a Passkey prompt is canceled.
+      cleanup();
+      gsiInitialize.mockClear();
+      gsiPrompt.mockClear();
+      gsiCancel.mockClear();
+      mocks.beginGoogleOneTap.mockClear();
+      const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+      mocks.completeGoogleOneTap.mockRejectedValueOnce(
+        new MemohApiError({
+          code: 'iam.oauth_link_required',
+          kind: 'failed_precondition',
+          status: 412,
+          message: 'Link required',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+      try {
+        renderLoginPage();
+        await waitFor(() => {
+          expect(mocks.beginGoogleOneTap).toHaveBeenCalledTimes(1);
+          expect(gsiPrompt).toHaveBeenCalledTimes(1);
+        });
+
+        act(() => {
+          capturedCallback?.({ credential: 'id_token_rejected' });
+        });
+        await waitFor(() => {
+          expect(toastErrorSpy).toHaveBeenCalledTimes(1);
+        });
+        expect(mocks.beginGoogleOneTap).toHaveBeenCalledTimes(1);
+        expect(gsiPrompt).toHaveBeenCalledTimes(1);
+
+        // Passkey cancel also keeps One Tap disarmed instead of re-prompting when busy flips back to false.
+        cleanup();
+        gsiInitialize.mockClear();
+        gsiPrompt.mockClear();
+        gsiCancel.mockClear();
+        mocks.beginGoogleOneTap.mockClear();
+        const origPKC = window.PublicKeyCredential;
+        const origCreds = navigator.credentials;
+        Object.defineProperty(window, 'PublicKeyCredential', {
+          configurable: true,
+          writable: true,
+          value: function MockCancelPKC() {},
+        });
+        Object.defineProperty(navigator, 'credentials', {
+          configurable: true,
+          writable: true,
+          value: {
+            get: vi
+              .fn<() => Promise<Credential | null>>()
+              .mockRejectedValue(new DOMException('Canceled', 'NotAllowedError')),
+          },
+        });
+        try {
+          mocks.getSiteMeta.mockResolvedValue({
+            edition: 'hosted',
+            capabilities: {
+              openSignup: true,
+              authMethods: ['oauth_google', 'email_otp', 'passkey'],
+              features: ['iam.google_one_tap', 'iam.passkey'],
+              tenancyMode: TenancyMode.MULTI,
+              needsInitialSetup: false,
+            },
+          });
+          mocks.beginPasskeyLogin.mockResolvedValueOnce({
+            challengeId: 'chl_ot_cancel',
+            optionsJson: JSON.stringify({ publicKey: { challenge: 'AQID', rpId: 'localhost' } }),
+          });
+          renderLoginPage();
+          await waitFor(() => {
+            expect(mocks.beginGoogleOneTap).toHaveBeenCalledTimes(1);
+            expect(gsiPrompt).toHaveBeenCalledTimes(1);
+          });
+          fireEvent.click(screen.getByRole('button', { name: 'Sign in with Passkey' }));
+          await waitFor(() => {
+            expect(mocks.beginPasskeyLogin).toHaveBeenCalledTimes(1);
+            expect(gsiCancel).toHaveBeenCalled();
+          });
+          await waitFor(() => {
+            expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sign in with Passkey' }).disabled).toBe(
+              false,
+            );
+          });
+          expect(mocks.beginGoogleOneTap).toHaveBeenCalledTimes(1);
+          expect(gsiPrompt).toHaveBeenCalledTimes(1);
+        } finally {
+          Object.defineProperty(window, 'PublicKeyCredential', {
+            configurable: true,
+            writable: true,
+            value: origPKC,
+          });
+          Object.defineProperty(navigator, 'credentials', {
+            configurable: true,
+            writable: true,
+            value: origCreds,
+          });
+        }
+      } finally {
+        toastErrorSpy.mockRestore();
+      }
+    } finally {
+      if (prevGoogle === undefined) {
+        Reflect.deleteProperty(window, 'google');
+      } else {
+        Reflect.set(window, 'google', prevGoogle);
+      }
+    }
+  });
+
+  it('syncs /login to returnTo when another tab broadcasts session start and GetMe confirms live session', async () => {
+    mocks.getSiteMeta.mockResolvedValue(passwordAndOtpSiteMeta());
+    mocks.getMe
+      .mockRejectedValueOnce(new Error('not logged in'))
+      .mockResolvedValueOnce({ user: { id: 'usr_tab_1', email: 'alice@example.com' } });
+
+    renderLoginPage({ initialEntry: '/login?return_to=%2Fnotifications' });
+    await screen.findByLabelText('Email address');
+
+    // Rejected GetMe stays on /login.
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGIN_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_started',
+            eventId: 'evt-login-ignore-1',
+            senderId: 'other-tab',
+            userId: 'usr_tab_1',
+            at: Date.now(),
+          }),
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(mocks.getMe).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByTestId('notifications-route')).toBeNull();
+
+    // Confirmed GetMe navigates smoothly to returnTo.
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGIN_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_started',
+            eventId: 'evt-login-ok-2',
+            senderId: 'other-tab',
+            userId: 'usr_tab_1',
+            at: Date.now(),
+          }),
+        }),
+      );
+    });
+    expect(await screen.findByTestId('notifications-route')).toBeTruthy();
+    expect(mocks.getMe).toHaveBeenCalledTimes(2);
+  });
+
+  describe('Passkey Immediate UI Mode, Signal unknown credential, and Conditional Creation', () => {
+    const originalPublicKeyCredential = window.PublicKeyCredential;
+    const originalCredentials = navigator.credentials;
+
+    class ModernMockPublicKeyCredential {
+      readonly id: string;
+      readonly rawId: ArrayBuffer;
+      readonly type = 'public-key' as const;
+      readonly response: AuthenticatorAssertionResponse | AuthenticatorAttestationResponse;
+
+      static isConditionalMediationAvailable?: () => Promise<boolean>;
+      static getClientCapabilities?: () => Promise<Record<string, boolean>>;
+      static signalUnknownCredential?: (opts: {
+        readonly rpId: string;
+        readonly credentialId: string;
+      }) => Promise<void>;
+
+      constructor(id: string, kind: 'assertion' | 'attestation' = 'assertion') {
+        this.id = id;
+        this.rawId = new Uint8Array([1, 2, 3]).buffer;
+        this.response =
+          kind === 'assertion'
+            ? {
+                authenticatorData: new Uint8Array([4, 5]).buffer,
+                clientDataJSON: new Uint8Array([6, 7]).buffer,
+                signature: new Uint8Array([8, 9]).buffer,
+                userHandle: new Uint8Array([10]).buffer,
+              }
+            : {
+                attestationObject: new Uint8Array([11, 12]).buffer,
+                clientDataJSON: new Uint8Array([13, 14]).buffer,
+                getTransports: () => ['internal'],
+                getAuthenticatorData: () => new Uint8Array([4, 5]).buffer,
+                getPublicKey: () => null,
+                getPublicKeyAlgorithm: () => -7,
+              };
+      }
+    }
+
+    afterEach(() => {
+      ModernMockPublicKeyCredential.isConditionalMediationAvailable = undefined;
+      ModernMockPublicKeyCredential.getClientCapabilities = undefined;
+      ModernMockPublicKeyCredential.signalUnknownCredential = undefined;
+      Object.defineProperty(window, 'PublicKeyCredential', {
+        configurable: true,
+        writable: true,
+        value: originalPublicKeyCredential,
+      });
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        writable: true,
+        value: originalCredentials,
+      });
+    });
+
+    it('attempts Immediate UI Mode on Continue with email, falls back silently on null, and only tries once per mount', async () => {
+      const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+      const getMock = vi
+        .fn<(opts?: CredentialRequestOptions & { readonly uiMode?: string }) => Promise<Credential | null>>()
+        .mockRejectedValueOnce(new DOMException('No local credential', 'NotAllowedError'))
+        .mockResolvedValueOnce(new ModernMockPublicKeyCredential('cred-immediate-ok'));
+
+      ModernMockPublicKeyCredential.getClientCapabilities = () => Promise.resolve({ immediateGet: true });
+      Object.defineProperty(window, 'PublicKeyCredential', {
+        configurable: true,
+        writable: true,
+        value: ModernMockPublicKeyCredential,
+      });
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        writable: true,
+        value: { get: getMock, create: vi.fn<() => Promise<Credential | null>>() },
+      });
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'hosted',
+        capabilities: {
+          tenancyMode: TenancyMode.MULTI,
+          authMethods: ['oauth_google', 'email_otp', 'passkey'],
+          features: ['iam.passkey'],
+          webauthnRpId: 'memoh.example',
+          openSignup: true,
+        },
+      });
+      mocks.beginPasskeyLogin.mockResolvedValue({
+        challengeId: 'chl_imm_1',
+        optionsJson: JSON.stringify({ publicKey: { challenge: 'AQID', rpId: 'memoh.example' } }),
+      });
+      mocks.finishPasskeyLogin.mockResolvedValue({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTenantId: 'tenant_imm_1',
+      });
+
+      try {
+        // 1. No credential -> opens email form silently without error toast; going Back and clicking again does not re-attempt.
+        renderLoginPage();
+        fireEvent.click(await screen.findByRole('button', { name: 'Continue with email' }));
+        expect(await screen.findByLabelText('Email address')).toBeTruthy();
+        expect(getMock).toHaveBeenCalledTimes(1);
+        expect(getMock.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ uiMode: 'immediate' }));
+        expect(toastErrorSpy).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Continue with email' }));
+        expect(await screen.findByLabelText('Email address')).toBeTruthy();
+        expect(getMock).toHaveBeenCalledTimes(1);
+
+        // 2. Fresh mount with matching credential -> signs in directly and records passkey as last-used.
+        cleanup();
+        renderLoginPage();
+        fireEvent.click(await screen.findByRole('button', { name: 'Continue with email' }));
+        expect(await screen.findByTestId('home-route')).toBeTruthy();
+        expect(mocks.finishPasskeyLogin).toHaveBeenCalledWith(expect.objectContaining({ challengeId: 'chl_imm_1' }));
+        expect(readLastAuthMethod()).toBe('passkey');
+
+        // 3. Double-clicking Continue with email while getClientCapabilities is pending does not bypass into email form.
+        cleanup();
+        getMock.mockClear();
+        mocks.beginPasskeyLogin.mockClear();
+        mocks.finishPasskeyLogin.mockClear();
+        let resolveCaps!: (caps: Record<string, boolean>) => void;
+        ModernMockPublicKeyCredential.getClientCapabilities = () =>
+          new Promise<Record<string, boolean>>((resolve) => {
+            resolveCaps = resolve;
+          });
+        getMock.mockResolvedValueOnce(new ModernMockPublicKeyCredential('cred-double-click'));
+        mocks.finishPasskeyLogin.mockResolvedValueOnce({
+          outcome: AuthOutcome.AUTHENTICATED,
+          activeTenantId: 'tenant_dbl_1',
+        });
+
+        renderLoginPage();
+        const continueEmailBtn = await screen.findByRole('button', { name: 'Continue with email' });
+        fireEvent.click(continueEmailBtn);
+        fireEvent.click(continueEmailBtn);
+
+        expect(screen.queryByLabelText('Email address')).toBeNull();
+        act(() => {
+          resolveCaps({ immediateGet: true });
+        });
+        expect(await screen.findByTestId('home-route')).toBeTruthy();
+        expect(getMock).toHaveBeenCalledTimes(1);
+      } finally {
+        toastErrorSpy.mockRestore();
+      }
+    });
+
+    it('signals unknown credential via WebAuthn Signal API when finishPasskeyLogin fails with iam.passkey_not_found', async () => {
+      const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
+      const signalUnknownMock = vi
+        .fn<(opts: { readonly rpId: string; readonly credentialId: string }) => Promise<void>>()
+        .mockResolvedValue(undefined);
+      ModernMockPublicKeyCredential.signalUnknownCredential = signalUnknownMock;
+      Object.defineProperty(window, 'PublicKeyCredential', {
+        configurable: true,
+        writable: true,
+        value: ModernMockPublicKeyCredential,
+      });
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        writable: true,
+        value: {
+          get: vi
+            .fn<() => Promise<Credential | null>>()
+            .mockResolvedValue(new ModernMockPublicKeyCredential('cred-stale-999')),
+          create: vi.fn<() => Promise<Credential | null>>(),
+        },
+      });
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['passkey'],
+          features: ['iam.passkey'],
+          webauthnRpId: 'memoh.example',
+        },
+      });
+      mocks.beginPasskeyLogin.mockResolvedValue({
+        challengeId: 'chl_unknown_1',
+        optionsJson: JSON.stringify({ publicKey: { challenge: 'AQID', rpId: 'memoh.example' } }),
+      });
+      mocks.finishPasskeyLogin.mockRejectedValueOnce(
+        new MemohApiError({
+          code: PASSKEY_NOT_FOUND_CODE,
+          kind: 'not_found',
+          status: 404,
+          message: 'Passkey not found',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+      try {
+        renderLoginPage();
+        fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Passkey' }));
+
+        await waitFor(() => {
+          expect(signalUnknownMock).toHaveBeenCalledWith({
+            rpId: 'memoh.example',
+            credentialId: 'cred-stale-999',
+          });
+        });
+      } finally {
+        toastErrorSpy.mockRestore();
+      }
+    });
+
+    it('runs silent Conditional Creation after password login when passkeyCount is 0 and skips when already enrolled', async () => {
+      const createMock = vi
+        .fn<(opts?: CredentialCreationOptions & { readonly mediation?: string }) => Promise<Credential | null>>()
+        .mockResolvedValue(new ModernMockPublicKeyCredential('cred-created-1', 'attestation'));
+
+      ModernMockPublicKeyCredential.isConditionalMediationAvailable = () => Promise.resolve(false);
+      ModernMockPublicKeyCredential.getClientCapabilities = () => Promise.resolve({ conditionalCreate: true });
+      Object.defineProperty(window, 'PublicKeyCredential', {
+        configurable: true,
+        writable: true,
+        value: ModernMockPublicKeyCredential,
+      });
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        writable: true,
+        value: { get: vi.fn<() => Promise<Credential | null>>(), create: createMock },
+      });
+
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        capabilities: {
+          tenancyMode: TenancyMode.SINGLE,
+          authMethods: ['password', 'passkey'],
+          features: ['iam.passkey'],
+          webauthnRpId: 'memoh.example',
+        },
+      });
+      mocks.loginWithPassword.mockResolvedValue({
+        outcome: AuthOutcome.AUTHENTICATED,
+        activeTenantId: 'tenant_pw_1',
+        user: { id: 'usr_pw_1', locale: 'en-US' },
+      });
+      mocks.getMFAStatus.mockResolvedValueOnce({
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 0,
+        recoveryCodesRemaining: 0,
+      });
+      mocks.beginPasskeyRegistration.mockResolvedValueOnce({
+        challengeId: 'chl_cc_1',
+        optionsJson: JSON.stringify({
+          publicKey: {
+            challenge: 'AQID',
+            rp: { id: 'memoh.example', name: 'Memoh' },
+            user: { id: 'AYkKXayWd0u8zrMCCZqAVw', name: 'alice@example.com', displayName: 'Alice' },
+            pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+          },
+        }),
+      });
+      mocks.finishPasskeyRegistration.mockResolvedValueOnce({ passkey: { id: 'pk_new' }, recoveryCodes: [] });
+
+      renderLoginPage();
+      fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'alice@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123!' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+      expect(await screen.findByTestId('home-route')).toBeTruthy();
+      expect(readLastAuthMethod()).toBe('password');
+      await waitFor(() => {
+        expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ mediation: 'conditional' }));
+        expect(mocks.finishPasskeyRegistration).toHaveBeenCalledWith(
+          expect.objectContaining({ challengeId: 'chl_cc_1', nickname: '' }),
+        );
+      });
+
+      // When user already has a passkey, conditional creation does not call beginPasskeyRegistration.
+      cleanup();
+      createMock.mockClear();
+      mocks.beginPasskeyRegistration.mockClear();
+      mocks.finishPasskeyRegistration.mockClear();
+      mocks.getMFAStatus.mockResolvedValueOnce({
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 1,
+        recoveryCodesRemaining: 10,
+      });
+
+      renderLoginPage();
+      fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'alice@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123!' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+      expect(await screen.findByTestId('home-route')).toBeTruthy();
+      await waitFor(() => {
+        expect(mocks.getMFAStatus).toHaveBeenCalledTimes(2);
+      });
+      expect(mocks.beginPasskeyRegistration).not.toHaveBeenCalled();
+      expect(createMock).not.toHaveBeenCalled();
+    });
   });
 });
 

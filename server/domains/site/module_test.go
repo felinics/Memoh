@@ -222,6 +222,8 @@ func TestSiteModuleOAuthProviderDisplayNamesNormalizationCloningAndRPC(t *testin
 	cfg := site.DefaultConfig()
 	cfg.AuthMethods = []string{"oauth_corp_sso", "oauth_google", "oauth_oidc"}
 	cfg.OAuthProviderDisplayNames = inputNames
+	cfg.PrimaryAuthMethod = "  oauth_google  "
+	cfg.WebAuthnRPID = "  auth.example.com  "
 
 	mod := site.New(cfg, site.Dependencies{})
 	t.Cleanup(func() { _ = mod.Close() })
@@ -241,6 +243,9 @@ func TestSiteModuleOAuthProviderDisplayNamesNormalizationCloningAndRPC(t *testin
 	if !maps.Equal(direct1.Capabilities.OAuthProviderDisplayNames, want) {
 		t.Fatalf("direct OAuthProviderDisplayNames = %v, want %v", direct1.Capabilities.OAuthProviderDisplayNames, want)
 	}
+	if direct1.Capabilities.PrimaryAuthMethod != "oauth_google" || direct1.Capabilities.WebAuthnRPID != "auth.example.com" {
+		t.Fatalf("direct PrimaryAuthMethod/WebAuthnRPID = (%q, %q), want (oauth_google, auth.example.com)", direct1.Capabilities.PrimaryAuthMethod, direct1.Capabilities.WebAuthnRPID)
+	}
 
 	// Mutating a returned snapshot must not leak into subsequent calls (deep clone).
 	direct1.Capabilities.OAuthProviderDisplayNames["oidc"] = "Tampered"
@@ -259,6 +264,9 @@ func TestSiteModuleOAuthProviderDisplayNamesNormalizationCloningAndRPC(t *testin
 	msg := rpckittest.Must(t, resp, err)
 	if !maps.Equal(msg.GetCapabilities().GetOauthProviderDisplayNames(), want) {
 		t.Fatalf("RPC OauthProviderDisplayNames = %v, want %v", msg.GetCapabilities().GetOauthProviderDisplayNames(), want)
+	}
+	if msg.GetCapabilities().GetPrimaryAuthMethod() != "oauth_google" || msg.GetCapabilities().GetWebauthnRpId() != "auth.example.com" {
+		t.Fatalf("RPC PrimaryAuthMethod/WebauthnRpId = (%q, %q), want (oauth_google, auth.example.com)", msg.GetCapabilities().GetPrimaryAuthMethod(), msg.GetCapabilities().GetWebauthnRpId())
 	}
 
 	// Blank-only map normalizes to nil/empty.

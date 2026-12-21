@@ -49,7 +49,7 @@ func (s *Store) CreateOTPChallenge(ctx context.Context, exec db.GlobalExec, chal
 	err := s.q.CreateOTPChallenge(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.CreateOTPChallengeParams{
 		ID: challenge.ID, EmailNormalized: challenge.EmailNormalized, Purpose: challenge.Purpose, CodeHmac: challenge.CodeHMAC,
 		MaxAttempts: challenge.MaxAttempts, ExpiresAt: challenge.ExpiresAt,
-		Locale: challenge.Locale, CreatedAt: challenge.CreatedAt,
+		Locale: challenge.Locale, CreatedAt: challenge.CreatedAt, MagicTokenSha256: challenge.MagicTokenSHA256,
 	})
 	return storeError(err, "failed to create OTP challenge")
 }
@@ -73,10 +73,30 @@ func (s *Store) GetOTPChallengeForUpdate(ctx context.Context, tx db.WriteTx, id 
 	return toOTPChallenge(row), nil
 }
 
+// GetOTPChallengeEmailByMagicToken reads the normalized email of an email magic link challenge without locking the row,
+// allowing callers to acquire LockAdmissionEmail before locking the challenge row.
+func (s *Store) GetOTPChallengeEmailByMagicToken(ctx context.Context, r db.GlobalReader, magicTokenSHA256 []byte) (string, error) {
+	email, err := s.q.GetOTPChallengeEmailByMagicToken(ctx, raw.UnwrapGlobalReader(r), magicTokenSHA256)
+	if err != nil {
+		return "", notFoundOrStoreError(err, public.CodeOTPChallengeNotFound, "challenge not found", "failed to read magic link challenge email")
+	}
+	return email, nil
+}
+
+// GetOTPChallengeForUpdateByMagicToken locks a magic link OTP challenge row for atomic single-use consumption.
+func (s *Store) GetOTPChallengeForUpdateByMagicToken(ctx context.Context, tx db.WriteTx, magicTokenSHA256 []byte) (domain.OTPChallengeRecord, error) {
+	row, err := s.q.GetOTPChallengeForUpdateByMagicToken(ctx, raw.UnwrapWriteTx(tx), magicTokenSHA256)
+	if err != nil {
+		return domain.OTPChallengeRecord{}, notFoundOrStoreError(err, public.CodeOTPChallengeNotFound, "challenge not found", "failed to lock magic link challenge")
+	}
+	return toOTPChallenge(row), nil
+}
+
 func toOTPChallenge(row sqlcgen.IamOtpChallenge) domain.OTPChallengeRecord {
 	return domain.OTPChallengeRecord{
 		ID: row.ID, EmailNormalized: row.EmailNormalized, Purpose: row.Purpose, CodeHMAC: row.CodeHmac,
-		Attempts: row.Attempts, MaxAttempts: row.MaxAttempts, ExpiresAt: row.ExpiresAt, ConsumedAt: row.ConsumedAt,
+		MagicTokenSHA256: row.MagicTokenSha256,
+		Attempts:         row.Attempts, MaxAttempts: row.MaxAttempts, ExpiresAt: row.ExpiresAt, ConsumedAt: row.ConsumedAt,
 		Locale: row.Locale, CreatedAt: row.CreatedAt,
 	}
 }
@@ -200,6 +220,22 @@ func (s *Store) ListSessions(ctx context.Context, r db.GlobalReader, f ports.Lis
 		}
 		return out, nil
 	}
+}
+
+// ListRecentCustomerSessionsForDeviceCheck returns up to 20 recent session device and masked IP snapshots for userID.
+func (s *Store) ListRecentCustomerSessionsForDeviceCheck(ctx context.Context, r db.GlobalReader, userID public.UserID) ([]ports.SessionDeviceSnapshot, error) {
+	rows, err := s.q.ListRecentCustomerSessionsForDeviceCheck(ctx, raw.UnwrapGlobalReader(r), userID.UUID())
+	if err != nil {
+		return nil, storeError(err, "failed to list recent sessions for device check")
+	}
+	out := make([]ports.SessionDeviceSnapshot, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ports.SessionDeviceSnapshot{
+			UserAgentSummary: row.UserAgentSummary,
+			IPMasked:         row.IpMasked,
+		})
+	}
+	return out, nil
 }
 
 // RevokeSession revokes an owned session and returns its digest for cache invalidation only.

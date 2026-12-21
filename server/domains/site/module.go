@@ -82,6 +82,8 @@ func New(cfg Config, deps Dependencies) *Module {
 			RequireSignupConfirmation: cfg.RequireSignupConfirmation,
 			RequiredLegalDocuments:    slices.Clone(cfg.RequiredLegalDocuments),
 			OAuthProviderDisplayNames: maps.Clone(cfg.OAuthProviderDisplayNames),
+			PrimaryAuthMethod:         cfg.PrimaryAuthMethod,
+			WebAuthnRPID:              cfg.WebAuthnRPID,
 		},
 		ErrorTracking: cfg.ErrorTracking,
 	}

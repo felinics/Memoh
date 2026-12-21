@@ -20,6 +20,9 @@ export const LazyLoginHelpPage = lazyPanel(() =>
   import('#features/auth/LoginHelpPage').then((mod) => ({ default: mod.LoginHelpPage })),
 );
 export const LazyMfaPage = lazyPanel(() => import('#features/auth/MfaPage').then((mod) => ({ default: mod.MfaPage })));
+export const LazyMagicLinkPage = lazyPanel(() =>
+  import('#features/auth/MagicLinkPage').then((mod) => ({ default: mod.MagicLinkPage })),
+);
 export const LazySignupCompletePage = lazyPanel(() =>
   import('#features/auth/SignupCompletePage').then((mod) => ({ default: mod.SignupCompletePage })),
 );

@@ -15,6 +15,7 @@ func TestPortalBuilders(t *testing.T) {
 		want string
 	}{
 		{"login_plain", portal.Login(""), "/login"},
+		{"login_magic", portal.LoginMagic(), "/login/magic"},
 		{"login_root_omits_return_to", portal.Login("/"), "/login"},
 		{
 			"login_with_return_to",
@@ -45,6 +46,9 @@ func TestPortalBuilders(t *testing.T) {
 		{"tenant_invite_escaped", portal.TenantInvite("tok/with spaces?x=1"), "/teams/invites/tok%2Fwith%20spaces%3Fx=1"},
 		{"email_change_cancel_status", portal.EmailChangeCancelStatus("canceled"), "/settings/email-change?status=canceled"},
 		{"notifications", portal.Notifications(), "/notifications"},
+		{"account_security_passkeys", portal.AccountSecurityPasskeys(), "/settings/account#account.security.passkeys"},
+		{"account_security_password", portal.AccountSecurityPassword(), "/settings/account#account.security.password"},
+		{"account_security_sessions", portal.AccountSecuritySessions(), "/settings/account#account.security.sessions"},
 	}
 
 	for _, tc := range cases {
@@ -66,6 +70,7 @@ func TestContractSamples(t *testing.T) {
 		want string
 	}{
 		{name: "login", got: portal.Login(""), want: "/login"},                                                                                                                               // contract-url
+		{name: "login_magic", got: portal.LoginMagic(), want: "/login/magic"},                                                                                                                // contract-url
 		{name: "login_with_return_to", got: portal.Login("/settings/account"), want: "/login?return_to=%2Fsettings%2Faccount"},                                                               // contract-url
 		{name: "login_with_outcome", got: portal.LoginWithOutcome("WAITLIST_REQUIRED", ""), want: "/login?outcome=WAITLIST_REQUIRED"},                                                        // contract-url
 		{name: "login_with_error", got: portal.LoginWithError("iam.oauth_link_required", "/settings/account"), want: "/login?error=iam.oauth_link_required&return_to=%2Fsettings%2Faccount"}, // contract-url
@@ -76,6 +81,9 @@ func TestContractSamples(t *testing.T) {
 		{name: "tenant_invite", got: portal.TenantInvite("tok_sample123"), want: "/teams/invites/tok_sample123"},                                                                             // contract-url
 		{name: "email_change_cancel_status", got: portal.EmailChangeCancelStatus("cancelled"), want: "/settings/email-change?status=cancelled"},                                              // contract-url
 		{name: "notifications", got: portal.Notifications(), want: "/notifications"},                                                                                                         // contract-url
+		{name: "account_security_passkeys", got: portal.AccountSecurityPasskeys(), want: "/settings/account#account.security.passkeys"},                                                      // contract-url
+		{name: "account_security_password", got: portal.AccountSecurityPassword(), want: "/settings/account#account.security.password"},                                                      // contract-url
+		{name: "account_security_sessions", got: portal.AccountSecuritySessions(), want: "/settings/account#account.security.sessions"},                                                      // contract-url
 	}
 
 	for _, s := range samples {

@@ -5,6 +5,7 @@ import {
   AUTH_METHOD_PASSKEY,
   AUTH_METHOD_PASSWORD,
   FEATURE_IAM_EMAIL_CHANGE,
+  FEATURE_IAM_GOOGLE_ONE_TAP,
   FEATURE_IAM_INVITE_EMAIL,
   FEATURE_IAM_INVITE_LINK,
   FEATURE_IAM_MULTI_TENANT,
@@ -101,6 +102,8 @@ export function formatSiteFeatureLabel(feature: string, m: PortalMessages): stri
   switch (feature.trim().toLowerCase()) {
     case FEATURE_IAM_EMAIL_CHANGE:
       return m.about_feature_iam_email_change();
+    case FEATURE_IAM_GOOGLE_ONE_TAP:
+      return m.about_feature_iam_google_one_tap();
     case FEATURE_IAM_INVITE_EMAIL:
       return m.about_feature_iam_invite_email();
     case FEATURE_IAM_INVITE_LINK:

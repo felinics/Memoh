@@ -28,6 +28,7 @@ const (
 	metricOAuthProviderLatency = "iam.oauth.provider.duration"
 	oauthOpDiscover            = "discover"
 	oauthOpExchange            = "exchange"
+	oauthOpVerifyIDToken       = "verify_id_token"
 	oauthOpUserinfo            = "userinfo"
 	oauthOutcomeOK             = "ok"
 	oauthOutcomeError          = "error"

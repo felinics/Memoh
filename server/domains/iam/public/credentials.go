@@ -25,6 +25,10 @@ const (
 	LocalSignupTicketCookieName = "memoh_signup_ticket"
 	// HostSignupTicketCookieName is the __Host-prefixed HttpOnly cookie carrying a pending pre-signup confirmation ticket over TLS.
 	HostSignupTicketCookieName = "__Host-memoh_signup_ticket"
+	// LocalOneTapNonceCookieName is the fallback Google One Tap nonce cookie name used on local plain HTTP origins.
+	LocalOneTapNonceCookieName = "memoh_one_tap_nonce"
+	// HostOneTapNonceCookieName is the __Host-prefixed HttpOnly cookie carrying a browser-bound Google One Tap nonce secret over TLS.
+	HostOneTapNonceCookieName = "__Host-memoh_one_tap_nonce"
 	// SignupTicketTokenPrefix is the structured token prefix for short-lived pre-signup completion tickets.
 	SignupTicketTokenPrefix = "mc_sgt"
 
@@ -192,6 +196,14 @@ func SignupTicketCookieName(localPlainHTTP bool) string {
 		return LocalSignupTicketCookieName
 	}
 	return HostSignupTicketCookieName
+}
+
+// OneTapNonceCookieName selects the HttpOnly Google One Tap nonce cookie name for TLS or local plain HTTP origins.
+func OneTapNonceCookieName(localPlainHTTP bool) string {
+	if localPlainHTTP {
+		return LocalOneTapNonceCookieName
+	}
+	return HostOneTapNonceCookieName
 }
 
 // IsSignupTicketShape validates the checksummed structure of a pre-signup completion ticket token.

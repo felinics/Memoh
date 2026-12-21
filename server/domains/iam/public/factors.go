@@ -35,6 +35,18 @@ type Passkey struct {
 	BackupEligible bool
 	// BackupState indicates the credential is currently backed up.
 	BackupState bool
+	// CredentialID is the base64url-encoded WebAuthn credential identifier.
+	CredentialID string
+	// AAGUID is the canonical lowercase UUID of the authenticator attestation GUID, or empty when absent or zero.
+	AAGUID string
+}
+
+// PasskeyList pairs a customer's registered passkeys with their base64url-encoded WebAuthn user handle.
+type PasskeyList struct {
+	// Items holds the customer's enrolled passkeys.
+	Items []Passkey
+	// WebAuthnUserID is the base64url-encoded raw 16-byte WebAuthn user handle.
+	WebAuthnUserID string
 }
 
 // PasskeyRegistrationResult carries the enrolled passkey metadata and any initial one-time recovery codes

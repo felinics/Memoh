@@ -42,15 +42,17 @@ func buildFederationWiring(
 	registerExtensionProviders(reg, extraProviders)
 
 	fedSettings := shared.FederationSettings{
-		StateTTL:           time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,
-		DefaultClientName:  cfg.DefaultCLIClientName,
-		DeviceLifetime:     time.Duration(cfg.DeviceCodeTTLMinutes) * time.Minute,
-		DevicePollInterval: cfg.DevicePollIntervalSeconds,
+		StateTTL:            time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,
+		DefaultClientName:   cfg.DefaultCLIClientName,
+		DeviceLifetime:      time.Duration(cfg.DeviceCodeTTLMinutes) * time.Minute,
+		DevicePollInterval:  cfg.DevicePollIntervalSeconds,
+		GoogleOneTapEnabled: cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled,
 	}
 	transportOpts := transport.Options{
 		SessionCookieName:        cfg.SessionCookieName,
 		MFATicketTTL:             time.Duration(cfg.FactorChallengeTTLMinutes) * time.Minute,
 		SignupTicketTTL:          time.Duration(cfg.SignupTicketTTLMinutes) * time.Minute,
+		OneTapNonceTTL:           time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,
 		FrontendBaseURL:          cfg.FrontendBaseURL,
 		CustomerAuthorizeOrigins: reg.AllowedAuthorizeOrigins(iamspi.IdentityPlaneCustomer),
 		LoginPath:                cfg.Routes.LoginPath,
@@ -59,6 +61,9 @@ func buildFederationWiring(
 		DeviceVerifyPath:         cfg.Routes.DeviceVerifyPath,
 		EmailChangeCancelPath:    cfg.Routes.EmailChangeCancelPath,
 		EmailChangeResultPath:    cfg.Routes.EmailChangeResultPath,
+		WebAuthnEnabled:          cfg.WebAuthn.Enabled(),
+		WebAuthnRelatedOrigins:   cfg.WebAuthn.normalizedRelatedOrigins(),
+		LocalPasswordEnabled:     cfg.LocalPassword.Enabled,
 	}
 	return reg, fedSettings, transportOpts
 }

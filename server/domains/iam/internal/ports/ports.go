@@ -137,6 +137,7 @@ type SessionRepository interface {
 	ResolveSessionWithTenant(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ResolvedUserCredential, error)
 	GetSessionByID(ctx context.Context, r db.GlobalReader, userID public.UserID, id uuid.UUID) (public.Session, error)
 	ListSessions(ctx context.Context, r db.GlobalReader, filter ListSessionsFilter) ([]public.Session, error)
+	ListRecentCustomerSessionsForDeviceCheck(ctx context.Context, r db.GlobalReader, userID public.UserID) ([]SessionDeviceSnapshot, error)
 	RevokeSession(ctx context.Context, exec db.GlobalExec, userID public.UserID, id uuid.UUID, at time.Time) ([]byte, error)
 	RevokeOtherSessions(ctx context.Context, exec db.GlobalExec, userID public.UserID, keepID uuid.UUID, at time.Time) ([][]byte, error)
 	TouchSession(ctx context.Context, exec db.GlobalExec, userID public.UserID, id uuid.UUID, at, cutoff time.Time) (bool, error)
@@ -177,6 +178,8 @@ type OTPRepository interface {
 	CreateOTPChallenge(ctx context.Context, exec db.GlobalExec, challenge domain.OTPChallengeRecord) error
 	GetOTPChallengeEmail(ctx context.Context, r db.GlobalReader, id uuid.UUID) (string, error)
 	GetOTPChallengeForUpdate(ctx context.Context, tx db.WriteTx, id uuid.UUID) (domain.OTPChallengeRecord, error)
+	GetOTPChallengeEmailByMagicToken(ctx context.Context, r db.GlobalReader, magicTokenSHA256 []byte) (string, error)
+	GetOTPChallengeForUpdateByMagicToken(ctx context.Context, tx db.WriteTx, magicTokenSHA256 []byte) (domain.OTPChallengeRecord, error)
 	AttemptOrConsumeOTPChallenge(ctx context.Context, tx db.WriteTx, id uuid.UUID, at time.Time, consume bool) (bool, error)
 	LockStepUpOTP(ctx context.Context, tx db.GlobalTx, id uuid.UUID) (domain.OTPChallengeRecord, error)
 	ExpireEmailOTPChallenges(ctx context.Context, tx db.GlobalTx, normalizedEmail string, expiredAt time.Time) error

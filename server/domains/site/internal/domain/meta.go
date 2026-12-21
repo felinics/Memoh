@@ -27,6 +27,8 @@ func NormalizeMeta(in sitepub.Meta) sitepub.Meta {
 			RequireSignupConfirmation: in.Capabilities.RequireSignupConfirmation,
 			RequiredLegalDocuments:    normalizeLegalDocuments(in.Capabilities.RequiredLegalDocuments),
 			OAuthProviderDisplayNames: normalizeOAuthProviderDisplayNames(in.Capabilities.OAuthProviderDisplayNames),
+			PrimaryAuthMethod:         strings.TrimSpace(in.Capabilities.PrimaryAuthMethod),
+			WebAuthnRPID:              strings.TrimSpace(in.Capabilities.WebAuthnRPID),
 		},
 	}
 	if in.ErrorTracking != nil {
@@ -108,6 +110,8 @@ func CloneMeta(m sitepub.Meta) sitepub.Meta {
 			RequireSignupConfirmation: m.Capabilities.RequireSignupConfirmation,
 			RequiredLegalDocuments:    slices.Clone(m.Capabilities.RequiredLegalDocuments),
 			OAuthProviderDisplayNames: maps.Clone(m.Capabilities.OAuthProviderDisplayNames),
+			PrimaryAuthMethod:         m.Capabilities.PrimaryAuthMethod,
+			WebAuthnRPID:              m.Capabilities.WebAuthnRPID,
 		},
 	}
 	if m.ErrorTracking != nil {

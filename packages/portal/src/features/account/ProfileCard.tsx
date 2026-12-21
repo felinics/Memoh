@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import type { User } from '@memoh/api-sdk';
+import type { GetSiteMetaResponse, User } from '@memoh/api-sdk';
 import { Avatar, Button, FieldError, Input, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
@@ -10,6 +10,7 @@ import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useMessages } from '#shared/i18n';
+import { signalCurrentPasskeyUserDetails, userIdToWebAuthnHandle } from '#shared/lib/webauthn';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
@@ -23,6 +24,7 @@ type ProfileFormValues = z.infer<ReturnType<typeof createProfileSchema>>;
 
 export interface ProfileCardProps {
   readonly user: User | undefined;
+  readonly webAuthnRpId?: string;
   readonly showEmailRow?: boolean;
   readonly loading?: boolean;
   readonly error?: unknown;
@@ -34,6 +36,7 @@ export interface ProfileCardProps {
 
 export function ProfileCard({
   user,
+  webAuthnRpId,
   showEmailRow = false,
   loading = false,
   error = null,
@@ -67,7 +70,19 @@ export function ProfileCard({
 
   const updateProfileMutation = useMutation({
     mutationFn: (values: ProfileFormValues) => accountClient.updateMyProfile({ displayName: values.displayName }),
-    onSuccess() {
+    onSuccess(resp, values) {
+      const rpId = (
+        webAuthnRpId ??
+        queryClient.getQueryData<GetSiteMetaResponse>(portalQueryKeys.siteMeta)?.capabilities?.webauthnRpId ??
+        ''
+      ).trim();
+      const updatedUser = resp?.user ?? user;
+      const userHandle = userIdToWebAuthnHandle(updatedUser?.id ?? user?.id);
+      const email = (updatedUser?.email ?? user?.email ?? '').trim();
+      const displayName = (updatedUser?.displayName ?? values.displayName ?? '').trim();
+      if (rpId && userHandle && email) {
+        void signalCurrentPasskeyUserDetails(rpId, userHandle, email, displayName);
+      }
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
       toast.success(m.common_saved());
     },

@@ -95,6 +95,34 @@ type OAuthLogin struct {
 	LinkRequired bool
 }
 
+// GoogleOneTapConfig carries the public client settings and server-bound nonce for a Google One Tap ceremony.
+type GoogleOneTapConfig struct {
+	// Enabled reports whether Google One Tap sign-in is enabled for this deployment.
+	Enabled bool
+	// ClientID is the public Google OAuth client identifier passed to Google Identity Services.
+	ClientID string
+	// Nonce is the high-entropy one-time nonce passed to Google Identity Services and verified in the returned ID token.
+	Nonce string `json:"-"`
+	// BrowserBinding is the high-entropy cookie value binding the One Tap completion request to the initiating browser.
+	BrowserBinding string `json:"-"`
+}
+
+// CompleteGoogleOneTapInput carries a Google Identity Services ID token credential and its browser ceremony binding.
+type CompleteGoogleOneTapInput struct {
+	// Credential is the raw JWT ID token returned by Google Identity Services.
+	Credential string `json:"-"`
+	// BrowserBinding is the ceremony cookie value read from the browser request to verify the bound nonce.
+	BrowserBinding string `json:"-"`
+	// TenantInvitationToken is an optional pending tenant invitation token applied upon signup.
+	TenantInvitationToken string `json:"-"`
+	// SignupInviteCode is an optional signup invitation code redeemed by an admission extension upon signup.
+	SignupInviteCode string `json:"-"`
+	// Locale is the caller preferred BCP-47 locale tag.
+	Locale string
+	// LoginClient captures client IP and User-Agent metadata.
+	LoginClient
+}
+
 // DeviceStartInput requests a new CLI device grant with explicit or default scopes.
 type DeviceStartInput struct {
 	// ClientName is the human-readable CLI/client label shown during user approval.

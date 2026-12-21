@@ -330,6 +330,7 @@ describe('OSS host router composition', () => {
   it.each([
     '/login/help',
     '/login/mfa',
+    '/login/magic',
     '/signup/complete',
     '/teams/invites/tok_pub',
     '/settings/email-change',

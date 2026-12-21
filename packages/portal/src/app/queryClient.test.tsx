@@ -132,6 +132,7 @@ describe('createPortalQueryClient', () => {
     '/login',
     '/login/help',
     '/login/mfa',
+    '/login/magic',
     '/signup/complete',
     '/teams/invites/tok_1',
     '/settings/email-change',

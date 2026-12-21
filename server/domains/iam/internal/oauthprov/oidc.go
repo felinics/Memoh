@@ -2,6 +2,7 @@ package oauthprov
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -23,7 +24,10 @@ const (
 	defaultGroupsClaim = "groups"
 )
 
-var _ iamspi.IdentityProvider = (*OIDCProvider)(nil)
+var (
+	_ iamspi.IdentityProvider = (*OIDCProvider)(nil)
+	_ iamspi.IDTokenVerifier  = (*OIDCProvider)(nil)
+)
 
 // OIDCConfig configures a standard OpenID Connect identity provider driver
 // (used for Google, generic customer OIDC, and host-injected OIDC providers).
@@ -97,6 +101,7 @@ func NewOIDC(cfg OIDCConfig) *OIDCProvider {
 
 func (p *OIDCProvider) Name() string                { return p.name }
 func (p *OIDCProvider) DisplayName() string         { return p.displayName }
+func (p *OIDCProvider) ClientID() string            { return p.clientID }
 func (p *OIDCProvider) Plane() iamspi.IdentityPlane { return p.plane }
 func (p *OIDCProvider) CallbackMethod() string      { return http.MethodGet }
 func (p *OIDCProvider) AllowsCrossSitePost() bool   { return false }
@@ -135,6 +140,25 @@ func (p *OIDCProvider) Exchange(ctx context.Context, code, verifier, nonce strin
 		return iamspi.ExternalAuthIdentity{}, err
 	}
 	return p.verifyIDToken(ctx, provider, token, nonce)
+}
+
+// VerifyIDToken validates a client-submitted OIDC ID token against issuer discovery keys, audience, expiry, and nonce.
+func (p *OIDCProvider) VerifyIDToken(ctx context.Context, rawIDToken, nonce string) (iamspi.ExternalAuthIdentity, error) {
+	rawIDToken = strings.TrimSpace(rawIDToken)
+	if rawIDToken == "" || nonce == "" {
+		return iamspi.ExternalAuthIdentity{}, errors.New("missing ID token or nonce")
+	}
+	ctx, cancel := context.WithTimeout(oidc.ClientContext(ctx, p.httpClient), p.exchangeTimeout())
+	defer cancel()
+
+	provider, err := p.discover(ctx)
+	if err != nil {
+		return iamspi.ExternalAuthIdentity{}, err
+	}
+	start := time.Now()
+	ident, err := p.verifyRawIDToken(ctx, provider, rawIDToken, nonce)
+	p.recordDuration(ctx, oauthOpVerifyIDToken, err, time.Since(start))
+	return ident, err
 }
 
 func (p *OIDCProvider) oauth2Config(ctx context.Context) (oauth2.Config, *oidc.Provider, error) {
@@ -177,14 +201,22 @@ func (p *OIDCProvider) verifyIDToken(ctx context.Context, provider *oidc.Provide
 	if !ok {
 		return iamspi.ExternalAuthIdentity{}, errors.New("missing ID token")
 	}
+	return p.verifyRawIDToken(ctx, provider, raw, nonce)
+}
+
+func (p *OIDCProvider) verifyRawIDToken(ctx context.Context, provider *oidc.Provider, raw, nonce string) (iamspi.ExternalAuthIdentity, error) {
+	if raw == "" || nonce == "" {
+		return iamspi.ExternalAuthIdentity{}, errors.New("invalid ID token subject or nonce")
+	}
 	idToken, err := provider.Verifier(&oidc.Config{
 		ClientID:             p.clientID,
 		SupportedSigningAlgs: slices.Clone(p.allowedSigningAlgs),
+		Now:                  p.now,
 	}).Verify(ctx, raw)
 	if err != nil {
 		return iamspi.ExternalAuthIdentity{}, err
 	}
-	if nonce == "" || idToken.Nonce != nonce || idToken.Subject == "" {
+	if idToken.Subject == "" || subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonce)) != 1 {
 		return iamspi.ExternalAuthIdentity{}, errors.New("invalid ID token subject or nonce")
 	}
 	var allClaims map[string]jsontext.Value

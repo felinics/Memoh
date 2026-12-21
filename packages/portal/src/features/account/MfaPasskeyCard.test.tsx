@@ -5,7 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { portalQueryKeys } from '#shared/api/queryKeys';
 import { getMessages, setActiveLocale } from '#shared/i18n';
+import type * as WebAuthnModule from '#shared/lib/webauthn';
 import { MfaPasskeyCard } from './MfaPasskeyCard';
 
 const mocks = vi.hoisted(() => ({
@@ -23,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   qrToDataURL: vi.fn<(value: string, options: unknown) => Promise<string>>(),
   supportsWebAuthn: vi.fn<() => boolean>(),
   performPasskeyRegistration: vi.fn<(optionsJson: string) => Promise<string>>(),
+  signalAllAcceptedPasskeyCredentials:
+    vi.fn<(rpId: string, userId: string, credentialIds: readonly string[]) => Promise<void>>(),
 }));
 
 vi.mock('#shared/api/clients', () => ({
@@ -41,10 +45,15 @@ vi.mock('#shared/api/clients', () => ({
   },
 }));
 
-vi.mock('#shared/lib/webauthn', () => ({
-  supportsWebAuthn: mocks.supportsWebAuthn,
-  performPasskeyRegistration: mocks.performPasskeyRegistration,
-}));
+vi.mock('#shared/lib/webauthn', async () => {
+  const actual = await vi.importActual<typeof WebAuthnModule>('#shared/lib/webauthn');
+  return {
+    supportsWebAuthn: mocks.supportsWebAuthn,
+    performPasskeyRegistration: mocks.performPasskeyRegistration,
+    signalAllAcceptedPasskeyCredentials: mocks.signalAllAcceptedPasskeyCredentials,
+    userIdToWebAuthnHandle: actual.userIdToWebAuthnHandle,
+  };
+});
 
 vi.mock('qrcode', () => ({
   toDataURL: mocks.qrToDataURL,
@@ -59,6 +68,7 @@ const PASSKEY_SITE_META = {
     tenancyMode: TenancyMode.SINGLE,
     authMethods: ['password', 'passkey'],
     features: ['iam.passkey'],
+    webauthnRpId: 'memoh.example',
   },
 };
 
@@ -78,18 +88,30 @@ function makeAntiLockoutError(): MemohApiError {
   });
 }
 
-function renderMfaCard(props?: { readonly autoOpenSetup?: boolean; readonly onSetupModalDismiss?: () => void }) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+function renderMfaCard(
+  props?: {
+    readonly autoOpenSetup?: boolean;
+    readonly autoOpenPasskeys?: boolean;
+    readonly onSetupModalDismiss?: () => void;
+  },
+  queryClient?: QueryClient,
+) {
+  const qc =
+    queryClient ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
 
-  return render(
-    <QueryClientProvider client={qc}>
-      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
-        <MfaPasskeyCard {...props} />
-      </UiLabelsProvider>
-    </QueryClientProvider>,
-  );
+  return {
+    qc,
+    ...render(
+      <QueryClientProvider client={qc}>
+        <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+          <MfaPasskeyCard {...props} />
+        </UiLabelsProvider>
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 describe('MfaPasskeyCard', () => {
@@ -117,6 +139,7 @@ describe('MfaPasskeyCard', () => {
     mocks.listPasskeys.mockResolvedValue({ items: [] });
     mocks.qrToDataURL.mockResolvedValue('data:image/png;base64,MOCKQRDATA');
     mocks.supportsWebAuthn.mockReturnValue(true);
+    mocks.signalAllAcceptedPasskeyCredentials.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -204,11 +227,18 @@ describe('MfaPasskeyCard', () => {
 
     const setupButton = await screen.findByRole('button', { name: 'Set up TOTP' });
     const totpRowLabel = screen.getByText('TOTP authenticator');
-    const passkeyName = screen.getByText('Alice Personal YubiKey');
+    const manageButton = await screen.findByRole('button', { name: 'Manage' });
 
     expect(setupButton.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(totpRowLabel.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(manageButton.closest('[data-sentry-unmask]')).toBeTruthy();
+
+    await user.click(manageButton);
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    const passkeyName = within(manageDialog).getByText('Alice Personal YubiKey');
     expect(passkeyName.closest('[data-sentry-unmask]')).toBeNull();
+    expect(within(manageDialog).getByRole('button', { name: 'Done' }).closest('[data-sentry-unmask]')).toBeTruthy();
+    await user.click(within(manageDialog).getByRole('button', { name: 'Done' }));
 
     await user.click(setupButton);
 
@@ -218,7 +248,7 @@ describe('MfaPasskeyCard', () => {
     expect(screen.getByRole('button', { name: 'Confirm' }).closest('[data-sentry-unmask]')).toBeTruthy();
   });
 
-  it('localizes recovery codes status and Synced passkey badge and confirms passkey deletion via AlertDialog', async () => {
+  it('localizes recovery codes status and confirms passkey deletion via AlertDialog inside the manage dialog without a Synced badge', async () => {
     const user = userEvent.setup();
     setActiveLocale('ja-JP');
     const ja = getMessages('ja-JP');
@@ -238,9 +268,15 @@ describe('MfaPasskeyCard', () => {
     expect(await screen.findByText(ja.common_enabled())).toBeTruthy();
     expect(screen.getByText(ja.account_recoveryCodesLabel())).toBeTruthy();
     expect(screen.getByText(ja.account_recoveryCodesRemaining({ count: '4' }))).toBeTruthy();
-    expect(screen.getByText(ja.account_passkeySynced())).toBeTruthy();
+    expect(screen.getByText(ja.account_passkeysCountOne())).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: ja.common_delete() }));
+    await user.click(screen.getByRole('button', { name: ja.account_managePasskeys() }));
+    const manageDialog = await screen.findByRole('dialog', { name: ja.account_passkeysSection() });
+    const passkeyName = within(manageDialog).getByText('MacBook Pro');
+    expect(passkeyName).toBeTruthy();
+    expect(passkeyName.parentElement?.children).toHaveLength(1);
+
+    await user.click(within(manageDialog).getByRole('button', { name: ja.common_delete() }));
     expect(mocks.deletePasskey).not.toHaveBeenCalled();
 
     const confirmDialog = await screen.findByRole('alertdialog');
@@ -317,8 +353,10 @@ describe('MfaPasskeyCard', () => {
     });
 
     renderMfaCard();
-    await user.click(await screen.findByRole('button', { name: 'Add Passkey' }));
-    const secondDialog = await screen.findByRole('dialog');
+    await user.click(await screen.findByRole('button', { name: 'Manage' }));
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    await user.click(within(manageDialog).getByRole('button', { name: 'Add Passkey' }));
+    const secondDialog = await screen.findByRole('dialog', { name: 'Add Passkey' });
     expect(
       within(secondDialog).queryByText(
         'Once added, this passkey signs you in directly, and other sign-in methods will require verifying with this passkey or a recovery code.',
@@ -420,7 +458,8 @@ describe('MfaPasskeyCard', () => {
     expect(screen.queryByText('Save your recovery codes')).toBeTruthy();
   });
 
-  it('renders Passkeys and MFA as sibling sections while keeping dynamic recovery counts masked from Sentry unmasking', async () => {
+  it('folds Passkeys into the MFA section with masked dynamic counts and opens the focused Passkeys manage dialog', async () => {
+    const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
     mocks.getMFAStatus.mockResolvedValue({
       hasPassword: true,
@@ -438,17 +477,24 @@ describe('MfaPasskeyCard', () => {
     const passkeysAnchor = container.querySelector('[data-deeplink-anchor="account.security.passkeys"]');
     expect(mfaAnchor).toBeTruthy();
     expect(passkeysAnchor).toBeTruthy();
-    expect(mfaAnchor?.contains(passkeysAnchor ?? null)).toBe(false);
-    expect(passkeysAnchor?.contains(mfaAnchor ?? null)).toBe(false);
+    expect(mfaAnchor?.contains(passkeysAnchor ?? null)).toBe(true);
+    expect(screen.queryByRole('heading', { name: 'Passkeys' })).toBeNull();
 
-    const passkeysHeading = screen.getByRole('heading', { name: 'Passkeys' });
     const recoveryLabel = await screen.findByText('Recovery codes');
     const recoveryCount = screen.getByText('7 remaining');
-    const syncedBadge = await screen.findByText('Synced');
-    expect(passkeysHeading).toBeTruthy();
+    const passkeyCount = await screen.findByText('1 passkey');
     expect(recoveryLabel.closest('[data-sentry-unmask]')).toBeTruthy();
-    expect(syncedBadge.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(recoveryCount.closest('[data-sentry-unmask]')).toBeNull();
+    expect(passkeyCount.closest('[data-sentry-unmask]')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Manage' }));
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    expect(within(manageDialog).getByText('Work MacBook')).toBeTruthy();
+    expect(within(manageDialog).queryByText('Synced')).toBeNull();
+    await user.click(within(manageDialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Passkeys' })).toBeNull();
+    });
   });
 
   it('warns and promotes regeneration when the last recovery code has been used', async () => {
@@ -501,16 +547,20 @@ describe('MfaPasskeyCard', () => {
 
     renderMfaCard();
 
-    expect(await screen.findByText(/^Last used /)).toBeTruthy();
-    expect(screen.getByText(/^Added /)).toBeTruthy();
+    expect(await screen.findByText('2 passkeys')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Manage' }));
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
 
-    const renameButtons = screen.getAllByRole('button', { name: 'Rename' });
+    expect(within(manageDialog).getByText(/^Last used /)).toBeTruthy();
+    expect(within(manageDialog).getByText(/^Added /)).toBeTruthy();
+
+    const renameButtons = within(manageDialog).getAllByRole('button', { name: 'Rename' });
     expect(renameButtons).toHaveLength(2);
     const phoneRename = renameButtons[1];
     if (phoneRename) {
       await user.click(phoneRename);
     }
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'Rename passkey' });
     expect(within(dialog).getByText('Rename passkey')).toBeTruthy();
     const input = within(dialog).getByLabelText<HTMLInputElement>('Passkey nickname');
     expect(input.value).toBe('Phone');
@@ -523,8 +573,9 @@ describe('MfaPasskeyCard', () => {
       expect(mocks.renamePasskey).toHaveBeenCalledWith({ passkeyId: 'pk_new', nickname: 'Pixel 9' });
     });
     await waitFor(() => {
-      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByRole('dialog', { name: 'Rename passkey' })).toBeNull();
     });
+    expect(screen.getByRole('dialog', { name: 'Passkeys' })).toBeTruthy();
   });
 
   it('names the target passkey and warns before deleting the last strong factor, closing on anti-lockout', async () => {
@@ -544,7 +595,9 @@ describe('MfaPasskeyCard', () => {
 
     renderMfaCard();
 
-    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await user.click(await screen.findByRole('button', { name: 'Manage' }));
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    await user.click(within(manageDialog).getByRole('button', { name: 'Delete' }));
     const confirmDialog = await screen.findByRole('alertdialog');
     expect(within(confirmDialog).getByText('Only Laptop')).toBeTruthy();
     expect(within(confirmDialog).getByText(en.account_lastStrongFactorWarning())).toBeTruthy();
@@ -573,7 +626,9 @@ describe('MfaPasskeyCard', () => {
 
     renderMfaCard();
 
-    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await user.click(await screen.findByRole('button', { name: 'Manage' }));
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    await user.click(within(manageDialog).getByRole('button', { name: 'Delete' }));
     const deleteDialog = await screen.findByRole('alertdialog');
     expect(within(deleteDialog).queryByText(en.account_lastStrongFactorWarning())).toBeNull();
     await user.click(within(deleteDialog).getByRole('button', { name: 'Cancel' }));
@@ -634,57 +689,49 @@ describe('MfaPasskeyCard', () => {
     expect(grid?.className).toContain('sm:grid-cols-2');
   });
 
-  it('shows a subtle backup-factor hint only when exactly one strong factor is enrolled', async () => {
+  it('handles passkey list load error with Retry and autoOpenPasskeys refresh error / empty / unsupported states', async () => {
+    const user = userEvent.setup();
     const en = getMessages('en-US');
-
-    // 1 passkey, no TOTP -> hint shown.
     mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
-    mocks.getMFAStatus.mockResolvedValue({
-      hasPassword: true,
-      totpEnabled: false,
-      passkeyCount: 1,
-      recoveryCodesRemaining: 10,
-    });
+    mocks.listPasskeys.mockRejectedValueOnce(new Error('network down'));
+
+    renderMfaCard();
+
+    expect(await screen.findByText(en.account_passkeysLoadError())).toBeTruthy();
+    const retryBtn = screen.getByRole('button', { name: 'Retry' });
+    expect(retryBtn.closest('[data-sentry-unmask]')).toBeTruthy();
+
+    mocks.listPasskeys.mockResolvedValueOnce({ items: [] });
+    await user.click(retryBtn);
+    expect(await screen.findByRole('button', { name: 'Add Passkey' })).toBeTruthy();
+
+    // autoOpenPasskeys opens the focused dialog directly and shows unsupported-browser notice beneath existing keys.
+    cleanup();
+    mocks.supportsWebAuthn.mockReturnValue(false);
     mocks.listPasskeys.mockResolvedValue({
       items: [{ id: 'pk_1', nickname: 'Laptop', backupState: false }],
     });
-    renderMfaCard();
-    expect(await screen.findByText(en.account_singleFactorBackupHint())).toBeTruthy();
+    const { qc } = renderMfaCard({ autoOpenPasskeys: true });
 
-    // TOTP only, 0 passkeys -> hint shown.
-    cleanup();
-    mocks.getMFAStatus.mockResolvedValue({
-      hasPassword: true,
-      totpEnabled: true,
-      passkeyCount: 0,
-      recoveryCodesRemaining: 10,
-    });
-    mocks.listPasskeys.mockResolvedValue({ items: [] });
-    renderMfaCard();
-    expect(await screen.findByText(en.account_singleFactorBackupHint())).toBeTruthy();
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    expect(await within(manageDialog).findByText('Laptop')).toBeTruthy();
+    expect(within(manageDialog).getByText(en.account_passkeyUnsupportedBrowserHint())).toBeTruthy();
+    expect(within(manageDialog).queryByRole('button', { name: 'Add Passkey' })).toBeNull();
+    expect(within(manageDialog).getByRole('button', { name: 'Done' })).toBeTruthy();
 
-    // TOTP + 1 passkey (2 strong factors) -> hint hidden.
-    cleanup();
-    mocks.getMFAStatus.mockResolvedValue({
-      hasPassword: true,
-      totpEnabled: true,
-      passkeyCount: 1,
-      recoveryCodesRemaining: 10,
-    });
-    mocks.listPasskeys.mockResolvedValue({
-      items: [{ id: 'pk_1', nickname: 'Laptop', backupState: false }],
-    });
-    renderMfaCard();
-    expect(await screen.findByText('Laptop')).toBeTruthy();
-    expect(screen.queryByText(en.account_singleFactorBackupHint())).toBeNull();
+    // Background refresh failure inside the manage dialog keeps loaded passkeys and shows InlineRefreshErrorBanner.
+    mocks.listPasskeys.mockRejectedValueOnce(new Error('refresh failed'));
+    await qc.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
+    expect(await within(manageDialog).findByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(within(manageDialog).getByText('Laptop')).toBeTruthy();
   });
 
   it('excludes disabled-WebAuthn passkeys from strong-factor and recovery-code logic while keeping them deletable', async () => {
     const user = userEvent.setup();
     const en = getMessages('en-US');
 
-    // WebAuthn disabled, 0 TOTP, 1 stranded passkey: passkey row remains deletable,
-    // but Recovery Codes row and single-factor backup hint must stay hidden.
+    // WebAuthn disabled, 0 TOTP, 1 stranded passkey: passkey remains manageable and deletable,
+    // while Recovery Codes row stays hidden.
     mocks.getSiteMeta.mockResolvedValue({ edition: 'oss', capabilities: { features: [] } });
     mocks.getMFAStatus.mockResolvedValue({
       hasPassword: true,
@@ -697,16 +744,19 @@ describe('MfaPasskeyCard', () => {
     });
     renderMfaCard();
 
-    expect(await screen.findByText('Old Key')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: 'Manage' }));
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    expect(within(manageDialog).getByText('Old Key')).toBeTruthy();
+    expect(within(manageDialog).getByRole('button', { name: 'Delete' })).toBeTruthy();
+    expect(within(manageDialog).queryByRole('button', { name: 'Add Passkey' })).toBeNull();
+    await user.click(within(manageDialog).getByRole('button', { name: 'Done' }));
     await waitFor(() => {
       expect(mocks.getSiteMeta).toHaveBeenCalled();
       expect(screen.queryByText(en.account_recoveryCodesLabel())).toBeNull();
-      expect(screen.queryByText(en.account_singleFactorBackupHint())).toBeNull();
     });
 
     // WebAuthn disabled, TOTP enabled + 1 stranded passkey: TOTP is the sole usable strong factor,
-    // so single-factor backup hint appears and Disable TOTP warns about purging recovery codes.
+    // so Disable TOTP warns about purging recovery codes.
     cleanup();
     mocks.getMFAStatus.mockResolvedValue({
       hasPassword: true,
@@ -716,9 +766,136 @@ describe('MfaPasskeyCard', () => {
     });
     renderMfaCard();
 
-    expect(await screen.findByText(en.account_singleFactorBackupHint())).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Disable TOTP' }));
+    await user.click(await screen.findByRole('button', { name: 'Disable TOTP' }));
     const disableDialog = await screen.findByRole('alertdialog');
     expect(within(disableDialog).getByText(en.account_lastStrongFactorWarning())).toBeTruthy();
+  });
+
+  it('displays AAGUID authenticator badges, optically balanced Apple SVG, and signals accepted credentials on load and after deletion', async () => {
+    const user = userEvent.setup();
+    const testUserHandle = 'AQEBAQEBAQEBAQEBAQEBAQ';
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 3,
+      recoveryCodesRemaining: 6,
+    });
+    mocks.listPasskeys
+      .mockResolvedValueOnce({
+        webauthnUserId: testUserHandle,
+        items: [
+          {
+            id: 'pk_apple',
+            credentialId: 'cred_apple_1',
+            nickname: 'MacBook Pro',
+            aaguid: 'fbfc3007-154e-4ecc-8c0b-6e020557d7bd',
+            backupState: true,
+          },
+          {
+            id: 'pk_1p',
+            credentialId: 'cred_1p_2',
+            nickname: 'Vault Key',
+            aaguid: 'bada5566-a7aa-401f-bd96-45619a55120d',
+            backupState: true,
+          },
+          {
+            id: 'pk_unknown',
+            credentialId: 'cred_unknown_3',
+            nickname: 'Custom Key',
+            aaguid: '00000000-0000-0000-0000-000000000000',
+            backupState: false,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        webauthnUserId: testUserHandle,
+        items: [
+          {
+            id: 'pk_1p',
+            credentialId: 'cred_1p_2',
+            nickname: 'Vault Key',
+            aaguid: 'bada5566-a7aa-401f-bd96-45619a55120d',
+            backupState: true,
+          },
+          {
+            id: 'pk_unknown',
+            credentialId: 'cred_unknown_3',
+            nickname: 'Custom Key',
+            aaguid: '00000000-0000-0000-0000-000000000000',
+            backupState: false,
+          },
+        ],
+      });
+    mocks.deletePasskey.mockResolvedValueOnce({});
+
+    renderMfaCard();
+
+    // Signal API fires immediately on list load before the manage dialog is even opened.
+    await waitFor(() => {
+      expect(mocks.signalAllAcceptedPasskeyCredentials).toHaveBeenCalledWith('memoh.example', testUserHandle, [
+        'cred_apple_1',
+        'cred_1p_2',
+        'cred_unknown_3',
+      ]);
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Manage' }));
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+
+    const icloudBadge = within(manageDialog).getByText('iCloud Keychain');
+    expect(icloudBadge.closest('[data-sentry-unmask]')).toBeTruthy();
+    expect(within(manageDialog).getByText('1Password')).toBeTruthy();
+    expect(within(manageDialog).getByText('Custom Key')).toBeTruthy();
+    expect(within(manageDialog).queryByText('Synced')).toBeNull();
+    const appleSvg = manageDialog.querySelector('svg[viewBox="3.45 3.3 17.5 17.5"]');
+    expect(appleSvg).toBeTruthy();
+
+    // Deleting the Apple passkey immediately signals the remaining accepted credentials.
+    const deleteButtons = within(manageDialog).getAllByRole('button', { name: 'Delete' });
+    await user.click(deleteButtons[0]!);
+    const confirmDialog = await screen.findByRole('alertdialog');
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => {
+      expect(mocks.signalAllAcceptedPasskeyCredentials).toHaveBeenLastCalledWith('memoh.example', testUserHandle, [
+        'cred_1p_2',
+        'cred_unknown_3',
+      ]);
+    });
+  });
+
+  it('derives the WebAuthn user handle from cached GetMe user.id when ListPasskeys omits webauthnUserId', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.listPasskeys.mockResolvedValueOnce({
+      items: [
+        {
+          id: 'pk_yubi',
+          credentialId: 'cred_yubi_1',
+          nickname: 'Work Key',
+          aaguid: '2fc0579f-8113-47ea-b116-bb5a8db9202a',
+          backupState: false,
+        },
+      ],
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(portalQueryKeys.me, {
+      user: { id: 'usr_01h455vb4pex5vsknk084sn02q', email: 'alice@example.com' },
+    });
+
+    renderMfaCard(undefined, qc);
+
+    await waitFor(() => {
+      expect(mocks.signalAllAcceptedPasskeyCredentials).toHaveBeenCalledWith(
+        'memoh.example',
+        'AYkKXayWd0u8zrMCCZqAVw',
+        ['cred_yubi_1'],
+      );
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Manage' }));
+    const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    expect(within(manageDialog).getByText('YubiKey 5 NFC')).toBeTruthy();
   });
 });

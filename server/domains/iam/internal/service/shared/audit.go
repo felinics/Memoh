@@ -101,6 +101,13 @@ type SecurityRecorder struct {
 	clock      Clock
 }
 
+type securityAlertContext struct {
+	provider       string
+	newEmailMasked string
+	deviceSummary  string
+	ipMasked       string
+}
+
 // NewSecurityRecorder constructs a SecurityRecorder.
 func NewSecurityRecorder(
 	eventsRepo ports.SecurityEventRepository,
@@ -211,6 +218,11 @@ func (r *SecurityRecorder) EmitSecurityAlert(
 	return r.PublishSecurityAlert(ctx, tx, user, evt.ID, kind, provider, newEmailMasked, evt.OccurredAt)
 }
 
+// CanPublishAlerts reports whether the recorder has an event publisher configured to emit SecurityAlertV1 events.
+func (r *SecurityRecorder) CanPublishAlerts() bool {
+	return r != nil && r.events != nil
+}
+
 // PublishSecurityAlert publishes a zero-PII SecurityAlertV1 outbox event for user inside tx without
 // inserting an additional auth security event row (for example when alerting multiple participants of one audit event).
 func (r *SecurityRecorder) PublishSecurityAlert(
@@ -220,6 +232,37 @@ func (r *SecurityRecorder) PublishSecurityAlert(
 	alertID uuid.UUID,
 	kind public.SecurityAlertKind,
 	provider, newEmailMasked string,
+	occurredAt time.Time,
+) error {
+	return r.publishSecurityAlert(ctx, tx, user, alertID, kind, securityAlertContext{
+		provider:       provider,
+		newEmailMasked: newEmailMasked,
+	}, occurredAt)
+}
+
+// PublishDeviceLoginAlert publishes a zero-PII SecurityAlertNewDeviceLogin outbox event carrying the normalized
+// device summary and masked IP inside tx without inserting a duplicate auth security event row.
+func (r *SecurityRecorder) PublishDeviceLoginAlert(
+	ctx context.Context,
+	tx db.WriteTx,
+	user public.User,
+	alertID uuid.UUID,
+	deviceSummary, ipMasked string,
+	occurredAt time.Time,
+) error {
+	return r.publishSecurityAlert(ctx, tx, user, alertID, public.SecurityAlertNewDeviceLogin, securityAlertContext{
+		deviceSummary: deviceSummary,
+		ipMasked:      ipMasked,
+	}, occurredAt)
+}
+
+func (r *SecurityRecorder) publishSecurityAlert(
+	ctx context.Context,
+	tx db.WriteTx,
+	user public.User,
+	alertID uuid.UUID,
+	kind public.SecurityAlertKind,
+	meta securityAlertContext,
 	occurredAt time.Time,
 ) error {
 	if r == nil || r.events == nil {
@@ -239,8 +282,10 @@ func (r *SecurityRecorder) PublishSecurityAlert(
 			UserID:         user.ID.UUID(),
 			Locale:         r.locale.Normalize(user.Locale),
 			AlertKind:      kind,
-			Provider:       provider,
-			NewEmailMasked: newEmailMasked,
+			Provider:       meta.provider,
+			NewEmailMasked: meta.newEmailMasked,
+			DeviceSummary:  meta.deviceSummary,
+			IPMasked:       meta.ipMasked,
 			OccurredAt:     occurredAt,
 		},
 	})

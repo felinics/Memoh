@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AuthOutcome, parseApiError } from '@memoh/api-sdk';
+import { AuthOutcome, isApiErrorCode, parseApiError } from '@memoh/api-sdk';
 import {
   Button,
   CalloutBanner,
@@ -10,14 +10,16 @@ import {
   SegmentedTabs,
   Select,
   Spinner,
+  cn,
 } from '@memoh/ui';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { Fingerprint, Mail } from 'lucide-react';
 import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,12 +29,13 @@ import {
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
-import { authClient } from '#shared/api/clients';
+import { accountClient, authClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import {
   INITIAL_SETUP_ALREADY_DONE_CODE,
   MFA_EXPIRED_CODE,
   OAUTH_LINK_REQUIRED_CODE,
+  PASSKEY_NOT_FOUND_CODE,
   SIGNUP_INVITATION_INVALID_CODE,
   TENANT_INVITATION_NOT_FOUND_CODE,
   TENANT_INVITE_SIGNUP_DISABLED_CODE,
@@ -42,18 +45,33 @@ import {
   type FormSetError,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { parseAuthCapabilities } from '#shared/auth/capabilities';
+import {
+  AUTH_METHOD_EMAIL_OTP,
+  AUTH_METHOD_OAUTH_PREFIX,
+  AUTH_METHOD_PASSKEY,
+  AUTH_METHOD_PASSWORD,
+  parseAuthCapabilities,
+  type CanonicalAuthMethod,
+} from '#shared/auth/capabilities';
+import { clearPendingOAuthMethod, readLastAuthMethod, recordLastAuthMethod } from '#shared/auth/lastAuthMethod';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
-import { TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
-import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
+import { TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
+import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
+import { showGoogleOneTap } from '#shared/lib/googleOneTap';
 import {
+  extractPasskeyCredentialId,
+  isConditionalCreationAvailable,
   isConditionalMediationAvailable,
+  isImmediatePasskeyAvailable,
   performConditionalPasskeyAssertion,
+  performConditionalPasskeyRegistration,
+  performImmediatePasskeyAssertion,
   performPasskeyAssertion,
+  signalUnknownPasskeyCredential,
   supportsWebAuthn,
 } from '#shared/lib/webauthn';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
@@ -63,10 +81,11 @@ import { AuthShell, prefersReducedMotion, type AuthFlowDirection } from './AuthS
 import { OAuthProviderButtons } from './OAuthProviderButtons';
 import { SignupConsentActions, SignupIdentitySubtitle, type SignupNotice } from './SignupConsentView';
 import { toAcceptedAgreements } from './legalDocuments';
+import { useCrossTabLoginSync } from './useCrossTabLoginSync';
 
 type CoreViewMode = 'login' | 'register';
 type LoginTab = 'password' | 'otp';
-type LoginAction = 'password' | 'send_otp' | 'verify_otp' | 'register' | 'passkey';
+type LoginAction = 'password' | 'send_otp' | 'verify_otp' | 'register' | 'passkey' | 'google_one_tap';
 type AlternateViewState =
   | { readonly mode: 'auto' }
   | { readonly mode: 'closed' }
@@ -878,6 +897,36 @@ function getLoginFlowDepth(key: string): number {
   return LOGIN_FLOW_DEPTH[key] ?? 1;
 }
 
+/**
+ * Best-effort silent passkey creation after a successful password sign-in when the browser
+ * advertises WebAuthn Conditional Creation (`conditionalCreate`) and the account has no passkeys yet.
+ * Runs detached in the background without blocking navigation or surfacing errors on decline.
+ */
+async function tryConditionalPasskeyUpgrade(
+  queryClient: QueryClient,
+  abortPendingConditionalGet: () => Promise<void>,
+): Promise<void> {
+  try {
+    const available = await isConditionalCreationAvailable();
+    if (!available) return;
+    await abortPendingConditionalGet();
+    const mfaStatus = await accountClient.getMFAStatus({});
+    if (mfaStatus.passkeyCount > 0) return;
+    const beginResp = await accountClient.beginPasskeyRegistration({});
+    const attestationJson = await performConditionalPasskeyRegistration(beginResp.optionsJson);
+    if (!attestationJson) return;
+    await accountClient.finishPasskeyRegistration({
+      challengeId: beginResp.challengeId,
+      nickname: '',
+      credentialCreationResponseJson: attestationJson,
+    });
+    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
+    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
+  } catch {
+    // Silent background enhancement; ignore declines, aborts, or unavailable ceremonies.
+  }
+}
+
 export function LoginPage({
   onOAuthNavigate,
   extraAuthViews = EMPTY_EXTRA_AUTH_VIEWS,
@@ -942,14 +991,31 @@ export function LoginPage({
   const [activeAction, setActiveAction] = useState<LoginAction | null>(null);
   const [exiting, setExiting] = useState(false);
   const [conditionalRearmTick, setConditionalRearmTick] = useState(0);
+  const [googleOneTapDisarmed, setGoogleOneTapDisarmed] = useState(false);
+  const [lastUsedMethod] = useState<CanonicalAuthMethod | null>(() => readLastAuthMethod());
   const busy = activeAction !== null || exiting;
   const pendingOtpSendRef = useRef<AbortController | null>(null);
   const conditionalPasskeyRef = useRef<AbortController | null>(null);
   const conditionalSettlementRef = useRef<Promise<void> | null>(null);
   const conditionalExpiredRef = useRef(false);
   const cachedPasskeyChallengeRef = useRef<CachedPasskeyChallenge | null>(null);
+  const immediatePasskeyAttemptedRef = useRef(false);
+  const immediatePasskeyProbingRef = useRef(false);
+  const showMethodsRef = useRef(false);
+  const cancelGoogleOneTapRef = useRef<(() => void) | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+
+  const cancelGoogleOneTap = useCallback(() => {
+    const cancel = cancelGoogleOneTapRef.current;
+    cancelGoogleOneTapRef.current = null;
+    cancel?.();
+  }, []);
+
+  const disarmGoogleOneTap = useCallback(() => {
+    setGoogleOneTapDisarmed(true);
+    cancelGoogleOneTap();
+  }, [cancelGoogleOneTap]);
 
   /** Cancels any pending Conditional UI autofill request and awaits its browser settlement to prevent OperationError. */
   const abortConditionalPasskey = useCallback(async () => {
@@ -995,12 +1061,30 @@ export function LoginPage({
       pendingOtpSendRef.current = null;
       conditionalPasskeyRef.current?.abort();
       conditionalPasskeyRef.current = null;
+      cancelGoogleOneTapRef.current?.();
+      cancelGoogleOneTapRef.current = null;
       if (exitTimerRef.current !== null) {
         window.clearTimeout(exitTimerRef.current);
         exitTimerRef.current = null;
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (rawQueryError || queryOutcome) {
+      clearPendingOAuthMethod();
+    }
+  }, [queryOutcome, rawQueryError]);
+
+  useCrossTabLoginSync({
+    returnTo,
+    enabled: !exiting,
+    onBeforeNavigate: () => {
+      cancelPendingOtpSend();
+      cancelGoogleOneTap();
+      void abortConditionalPasskey();
+    },
+  });
 
   useEffect(() => router.history.subscribe(() => cancelPendingOtpSend()), [cancelPendingOtpSend, router]);
 
@@ -1163,6 +1247,9 @@ export function LoginPage({
     !isCodeStep &&
     !showInviteCodeInput &&
     loginStage !== 'form';
+  useLayoutEffect(() => {
+    showMethodsRef.current = showMethods;
+  }, [showMethods]);
   const canInviteCodeRegisterPassword =
     authCaps.supportsPassword &&
     !isInitialSetup &&
@@ -1311,17 +1398,35 @@ export function LoginPage({
     allowConditionalPasskeyAutofill &&
     !exiting;
 
-  const completeConditionalPasskey = useEffectEvent(async (challengeId: string, assertionJson: string) => {
-    if (busy || !mountedRef.current) return;
-    setActiveAction('passkey');
-    setRuntimeNotice(null);
-    cachedPasskeyChallengeRef.current = null;
+  async function submitPasskeyAssertion(challengeId: string, assertionJson: string) {
     try {
       const finishResp = await authClient.finishPasskeyLogin({
         challengeId,
         credentialAssertionResponseJson: assertionJson,
       });
+      if (finishResp.outcome === AuthOutcome.AUTHENTICATED) {
+        recordLastAuthMethod(AUTH_METHOD_PASSKEY);
+      }
       await handleOutcome(finishResp);
+    } catch (error) {
+      if (isApiErrorCode(error, PASSKEY_NOT_FOUND_CODE)) {
+        const credentialId = extractPasskeyCredentialId(assertionJson);
+        if (credentialId && authCaps.webAuthnRpId) {
+          void signalUnknownPasskeyCredential(authCaps.webAuthnRpId, credentialId);
+        }
+      }
+      throw error;
+    }
+  }
+
+  const completeConditionalPasskey = useEffectEvent(async (challengeId: string, assertionJson: string) => {
+    if (busy || !mountedRef.current) return;
+    disarmGoogleOneTap();
+    setActiveAction('passkey');
+    setRuntimeNotice(null);
+    cachedPasskeyChallengeRef.current = null;
+    try {
+      await submitPasskeyAssertion(challengeId, assertionJson);
     } catch (error) {
       handleAuthError(error);
       // A stale or deleted passkey selected from autofill fails server verification; re-arm Conditional UI
@@ -1331,6 +1436,92 @@ export function LoginPage({
       setActiveAction((current) => (current === 'passkey' ? null : current));
     }
   });
+
+  const isEntryScreen = !canChooseMethods || showMethods;
+  const shouldRunGoogleOneTap =
+    !siteMetaQuery.isPending &&
+    !(siteMetaQuery.isError && !siteMetaQuery.data) &&
+    authCaps.supportsGoogleOneTap &&
+    authCaps.oauthProviders.includes('google') &&
+    isEntryScreen &&
+    !isInitialSetup &&
+    !isCodeStep &&
+    viewMode !== 'register' &&
+    !pendingRegisterConsent &&
+    !activeAlternateView &&
+    !exiting &&
+    !googleOneTapDisarmed;
+
+  const handleGoogleOneTapCredential = useEffectEvent(async (credential: string) => {
+    if (busy || !mountedRef.current) return;
+    disarmGoogleOneTap();
+    void abortConditionalPasskey();
+    setActiveAction('google_one_tap');
+    setRuntimeNotice(null);
+    try {
+      const resp = await authClient.completeGoogleOneTap({
+        credential,
+        tenantInvitationToken: inviteTokenFromQuery,
+        signupInviteCode: sharedInviteCode.trim(),
+        locale,
+      });
+      if (
+        resp.outcome === AuthOutcome.AUTHENTICATED ||
+        resp.outcome === AuthOutcome.MFA_REQUIRED ||
+        resp.outcome === AuthOutcome.SIGNUP_REQUIRED
+      ) {
+        recordLastAuthMethod(`${AUTH_METHOD_OAUTH_PREFIX}google`);
+      }
+      await handleOutcome(resp);
+    } catch (error) {
+      handleAuthError(error);
+    } finally {
+      if (mountedRef.current) {
+        setActiveAction((current) => (current === 'google_one_tap' ? null : current));
+      }
+    }
+  });
+
+  useEffect(() => {
+    if (!shouldRunGoogleOneTap) {
+      cancelGoogleOneTap();
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    let canceled = false;
+    let cancelPrompt: (() => void) | null = null;
+
+    const cleanupOneTap = () => {
+      canceled = true;
+      controller.abort();
+      cancelPrompt?.();
+      cancelPrompt = null;
+      if (cancelGoogleOneTapRef.current === cleanupOneTap) {
+        cancelGoogleOneTapRef.current = null;
+      }
+    };
+    cancelGoogleOneTapRef.current = cleanupOneTap;
+
+    void authClient
+      .beginGoogleOneTap({}, { signal: controller.signal })
+      .then((resp) => {
+        if (canceled || controller.signal.aborted) return;
+        if (!resp.enabled || !resp.clientId || !resp.nonce) return;
+        cancelPrompt = showGoogleOneTap({
+          clientId: resp.clientId,
+          nonce: resp.nonce,
+          onCredential: (credential) => {
+            void handleGoogleOneTapCredential(credential);
+          },
+        });
+      })
+      .catch(() => {
+        // Progressive enhancement; keep standard login controls unobstructed when unavailable.
+      });
+
+    return cleanupOneTap;
+  }, [cancelGoogleOneTap, shouldRunGoogleOneTap]);
 
   function handleEmailFocus() {
     // Only re-arm on focus after our own TTL expiry timer aborted a stale challenge,
@@ -1423,6 +1614,7 @@ export function LoginPage({
 
   async function handlePasswordLogin(values: PasswordLoginValues, setError: FormSetError<'email' | 'password'>) {
     if (busy) return;
+    disarmGoogleOneTap();
     void abortConditionalPasskey();
     setActiveAction('password');
     setRuntimeNotice(null);
@@ -1432,6 +1624,12 @@ export function LoginPage({
         email: values.email,
         password: values.password,
       });
+      if (resp.outcome === AuthOutcome.AUTHENTICATED || resp.outcome === AuthOutcome.MFA_REQUIRED) {
+        recordLastAuthMethod(AUTH_METHOD_PASSWORD);
+      }
+      if (resp.outcome === AuthOutcome.AUTHENTICATED && authCaps.supportsPasskey) {
+        void tryConditionalPasskeyUpgrade(queryClient, abortConditionalPasskey);
+      }
       await handleOutcome(resp);
     } catch (error) {
       if (applyAlternateMatch(matchAuthError?.(error) ?? null)) {
@@ -1460,6 +1658,7 @@ export function LoginPage({
     const normalizedEmail = emailValue.trim().toLowerCase();
     const cooldownActiveForEmail = otpCooldown > 0 && normalizedEmail === otpCooldownEmail;
     if (!emailValue || busy || cooldownActiveForEmail) return;
+    disarmGoogleOneTap();
     void abortConditionalPasskey();
     const controller = new AbortController();
     pendingOtpSendRef.current = controller;
@@ -1545,6 +1744,13 @@ export function LoginPage({
       });
       if (isInitialSetup) {
         await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
+      }
+      if (
+        resp.outcome === AuthOutcome.AUTHENTICATED ||
+        resp.outcome === AuthOutcome.MFA_REQUIRED ||
+        resp.outcome === AuthOutcome.SIGNUP_REQUIRED
+      ) {
+        recordLastAuthMethod(AUTH_METHOD_EMAIL_OTP);
       }
       await handleOutcome(resp);
       return { status: 'verified' };
@@ -1648,6 +1854,9 @@ export function LoginPage({
       setRegisterConsentNotice(null);
       setRegisterDraftPassword('');
       setPendingRegisterError(null);
+      if (resp.outcome === AuthOutcome.AUTHENTICATED) {
+        recordLastAuthMethod(AUTH_METHOD_PASSWORD);
+      }
       await handleOutcome(resp);
     } catch (error) {
       if (isUserCanceledError(error)) {
@@ -1768,6 +1977,7 @@ export function LoginPage({
 
   async function handlePasskeyLogin() {
     if (busy) return;
+    disarmGoogleOneTap();
     setActiveAction('passkey');
     setRuntimeNotice(null);
     let phase: 'begin' | 'assert' | 'finish' = 'begin';
@@ -1778,11 +1988,7 @@ export function LoginPage({
       const assertionJson = await performPasskeyAssertion(challenge.optionsJson);
       cachedPasskeyChallengeRef.current = null;
       phase = 'finish';
-      const finishResp = await authClient.finishPasskeyLogin({
-        challengeId: challenge.challengeId,
-        credentialAssertionResponseJson: assertionJson,
-      });
-      await handleOutcome(finishResp);
+      await submitPasskeyAssertion(challenge.challengeId, assertionJson);
     } catch (error) {
       handleAuthError(error);
       if (phase !== 'begin') {
@@ -1790,6 +1996,51 @@ export function LoginPage({
       }
     } finally {
       setActiveAction(null);
+    }
+  }
+
+  async function handleContinueWithEmail() {
+    if (busy || immediatePasskeyProbingRef.current) return;
+    setRuntimeNotice(null);
+    cancelGoogleOneTap();
+    if (!authCaps.supportsPasskey || immediatePasskeyAttemptedRef.current) {
+      pushStage('form');
+      return;
+    }
+    immediatePasskeyAttemptedRef.current = true;
+    immediatePasskeyProbingRef.current = true;
+    let assertionJson: string | null = null;
+    try {
+      const immediateAvailable = await isImmediatePasskeyAvailable();
+      if (!mountedRef.current || !showMethodsRef.current) return;
+      if (!immediateAvailable) {
+        pushStage('form');
+        return;
+      }
+      setActiveAction('passkey');
+      await abortConditionalPasskey();
+      const challenge = await acquirePasskeyLoginChallenge();
+      if (!mountedRef.current || !showMethodsRef.current) return;
+      assertionJson = await performImmediatePasskeyAssertion(challenge.optionsJson);
+      if (!mountedRef.current || !showMethodsRef.current) return;
+      if (!assertionJson) {
+        pushStage('form');
+        return;
+      }
+      cachedPasskeyChallengeRef.current = null;
+      await submitPasskeyAssertion(challenge.challengeId, assertionJson);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      if (assertionJson) {
+        handleAuthError(error);
+      } else if (showMethodsRef.current) {
+        pushStage('form');
+      }
+    } finally {
+      immediatePasskeyProbingRef.current = false;
+      if (mountedRef.current) {
+        setActiveAction((current) => (current === 'passkey' ? null : current));
+      }
     }
   }
 
@@ -2005,6 +2256,19 @@ export function LoginPage({
     }
   }
 
+  const primaryOAuthProvider = authCaps.primaryAuthMethod?.startsWith(AUTH_METHOD_OAUTH_PREFIX)
+    ? authCaps.primaryAuthMethod.slice(AUTH_METHOD_OAUTH_PREFIX.length)
+    : null;
+  const isEmailPrimary =
+    authCaps.primaryAuthMethod === AUTH_METHOD_EMAIL_OTP || authCaps.primaryAuthMethod === AUTH_METHOD_PASSWORD;
+  const isPasskeyPrimary = authCaps.primaryAuthMethod === AUTH_METHOD_PASSKEY;
+
+  const lastUsedOAuthProvider = lastUsedMethod?.startsWith(AUTH_METHOD_OAUTH_PREFIX)
+    ? lastUsedMethod.slice(AUTH_METHOD_OAUTH_PREFIX.length)
+    : null;
+  const isEmailLastUsed = lastUsedMethod === AUTH_METHOD_EMAIL_OTP || lastUsedMethod === AUTH_METHOD_PASSWORD;
+  const isPasskeyLastUsed = lastUsedMethod === AUTH_METHOD_PASSKEY;
+
   return (
     <>
       <AuthShell
@@ -2188,7 +2452,9 @@ export function LoginPage({
               inviteToken={inviteTokenFromQuery}
               signupInviteCode=""
               disabled={busy}
-              promoteGooglePrimary={false}
+              primaryProvider={null}
+              lastUsedProvider={null}
+              onBeforeStart={cancelGoogleOneTap}
               onNavigate={onOAuthNavigate}
             />
 
@@ -2231,39 +2497,48 @@ export function LoginPage({
               inviteToken={inviteTokenFromQuery}
               signupInviteCode={sharedInviteCode.trim()}
               disabled={busy}
-              promoteGooglePrimary
+              primaryProvider={primaryOAuthProvider}
+              lastUsedProvider={lastUsedOAuthProvider}
+              onBeforeStart={cancelGoogleOneTap}
               onNavigate={onOAuthNavigate}
             />
 
             <Button
               type="button"
-              variant="secondary"
+              variant={isEmailPrimary ? 'primary' : 'secondary'}
               size="md"
               data-sentry-unmask=""
               leadingIcon={<Mail size={18} aria-hidden="true" />}
               disabled={busy}
-              onClick={() => {
-                setRuntimeNotice(null);
-                pushStage('form');
-              }}
-              className="login-oauth-btn w-full gap-2.5"
+              onClick={() => void handleContinueWithEmail()}
+              className={cn('w-full gap-2.5', isEmailPrimary ? 'login-primary-btn' : 'login-oauth-btn')}
             >
-              <span className="login-oauth-label">{m.auth_continueWithEmail()}</span>
+              <span className={isEmailPrimary ? undefined : 'login-oauth-label'}>{m.auth_continueWithEmail()}</span>
+              {isEmailLastUsed && (
+                <span data-sentry-unmask="" className="login-last-used-badge">
+                  {m.auth_lastUsed()}
+                </span>
+              )}
             </Button>
 
             {authCaps.supportsPasskey && (
               <Button
                 type="button"
-                variant="secondary"
+                variant={isPasskeyPrimary ? 'primary' : 'secondary'}
                 size="md"
                 data-sentry-unmask=""
                 loading={activeAction === 'passkey'}
                 leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
                 disabled={busy}
                 onClick={() => void handlePasskeyLogin()}
-                className="login-oauth-btn w-full gap-2.5"
+                className={cn('w-full gap-2.5', isPasskeyPrimary ? 'login-primary-btn' : 'login-oauth-btn')}
               >
-                <span className="login-oauth-label">{m.auth_signInWithPasskey()}</span>
+                <span className={isPasskeyPrimary ? undefined : 'login-oauth-label'}>{m.auth_signInWithPasskey()}</span>
+                {isPasskeyLastUsed && (
+                  <span data-sentry-unmask="" className="login-last-used-badge">
+                    {m.auth_lastUsed()}
+                  </span>
+                )}
               </Button>
             )}
 
@@ -2308,7 +2583,9 @@ export function LoginPage({
                   inviteToken={inviteTokenFromQuery}
                   signupInviteCode={sharedInviteCode.trim()}
                   disabled={busy}
-                  promoteGooglePrimary
+                  primaryProvider={primaryOAuthProvider}
+                  lastUsedProvider={lastUsedOAuthProvider}
+                  onBeforeStart={cancelGoogleOneTap}
                   onNavigate={onOAuthNavigate}
                 />
               </>
@@ -2380,7 +2657,9 @@ export function LoginPage({
             {!canChooseMethods && authCaps.supportsPasskey && (
               <Button
                 type="button"
-                variant={!hasPrimaryForm && !hasOAuth ? 'primary' : 'secondary'}
+                variant={
+                  (!hasPrimaryForm && !hasOAuth) || (!hasPrimaryForm && isPasskeyPrimary) ? 'primary' : 'secondary'
+                }
                 size="md"
                 data-sentry-unmask=""
                 loading={activeAction === 'passkey'}
@@ -2388,13 +2667,20 @@ export function LoginPage({
                 disabled={busy}
                 onClick={() => void handlePasskeyLogin()}
                 className={
-                  !hasPrimaryForm && !hasOAuth ? 'login-primary-btn w-full gap-2.5' : 'login-oauth-btn w-full gap-2.5'
+                  (!hasPrimaryForm && !hasOAuth) || (!hasPrimaryForm && isPasskeyPrimary)
+                    ? 'login-primary-btn w-full gap-2.5'
+                    : 'login-oauth-btn w-full gap-2.5'
                 }
               >
-                {!hasPrimaryForm && !hasOAuth ? (
+                {(!hasPrimaryForm && !hasOAuth) || (!hasPrimaryForm && isPasskeyPrimary) ? (
                   m.auth_signInWithPasskey()
                 ) : (
                   <span className="login-oauth-label">{m.auth_signInWithPasskey()}</span>
+                )}
+                {isPasskeyLastUsed && (
+                  <span data-sentry-unmask="" className="login-last-used-badge">
+                    {m.auth_lastUsed()}
+                  </span>
                 )}
               </Button>
             )}

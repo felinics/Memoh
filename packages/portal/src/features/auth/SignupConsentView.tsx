@@ -17,6 +17,12 @@ import {
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { formatTenantRoleLabel } from '#shared/auth/labels';
+import {
+  clearPendingOAuthMethod,
+  consumePendingOAuthMethod,
+  formatOAuthAuthMethod,
+  recordLastAuthMethod,
+} from '#shared/auth/lastAuthMethod';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { reconcileSignInLocale } from '#shared/auth/loginLocale';
 import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
@@ -29,6 +35,7 @@ import {
   toAcceptedAgreements,
   type LegalDocumentDescriptor,
 } from './legalDocuments';
+import { useCrossTabLoginSync } from './useCrossTabLoginSync';
 
 const EXIT_DURATION_MS = 175;
 
@@ -276,6 +283,12 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
   const hasRequiredDocuments = requiredDocuments.length > 0;
   const invitedTenantName = pending?.invitedTenantName.trim() ?? '';
   const busy = submitting || canceling || exiting;
+  const crossTabReturnTo = resolvePostSignupDestination(undefined, pending?.returnTo, fallbackReturnTo);
+
+  useCrossTabLoginSync({
+    returnTo: crossTabReturnTo,
+    enabled: !exiting,
+  });
 
   function dismissFlow() {
     queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
@@ -287,6 +300,15 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
     activeTenantId: string | undefined,
     user: { readonly id?: string; readonly locale?: string } | undefined,
   ) {
+    const pendingOAuth = consumePendingOAuthMethod();
+    if (pendingOAuth) {
+      recordLastAuthMethod(pendingOAuth);
+    } else if (pending?.authMethod === 'OAUTH' && pending.oauthProvider) {
+      const formatted = formatOAuthAuthMethod(pending.oauthProvider);
+      if (formatted) {
+        recordLastAuthMethod(formatted);
+      }
+    }
     queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
     prepareAuthenticatedSession(queryClient, {
       activeTenantId,
@@ -397,6 +419,7 @@ export function PendingSignupFlow({ fallbackReturnTo, cancelLabel, dismissLabel,
         toast.error(formatError(error, m.common_unknownError()));
       }
     } finally {
+      clearPendingOAuthMethod();
       queryClient.removeQueries({ queryKey: portalQueryKeys.pendingSignup });
       setCanceling(false);
       onDismiss();

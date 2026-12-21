@@ -16,11 +16,29 @@ Clients query `memoh.site.v1.SiteService/GetSiteMeta` to inspect active sign-in 
 | `open_signup` | `bool` | Mirrors `iam.admission.open_signup`. When `true`, anyone with a verified identity can sign up without an invitation. |
 | `allow_tenant_invite_signup` | `bool` | Mirrors `iam.admission.allow_tenant_invite_signup`. When `true`, a valid pending tenant invitation lets a new user sign up while `open_signup` is `false`. |
 | `needs_initial_setup` | `bool` | Returns `true` on an uninitialized single-tenant instance waiting for its first owner. Turns `false` permanently after setup, and is always `false` in `multi_tenant` mode. |
-| `auth_methods` | `repeated string` | Active customer sign-in methods: `"password"`, `"email_otp"`, `"passkey"`, `"oauth_google"`, `"oauth_github"`, `"oauth_apple"`, and `"oauth_oidc"`. Omits `"email_otp"` when no outbound mailer is configured. |
+| `auth_methods` | `repeated string` | Active customer sign-in methods: `"password"`, `"email_otp"`, `"passkey"`, `"oauth_google"`, `"oauth_github"`, `"oauth_apple"`, and `"oauth_oidc"`. Omits `"email_otp"` when no outbound mailer is configured. Customer OAuth and OIDC entries follow `iam.oauth.display_order` first, then alphabetical order. |
+| `primary_auth_method` | `string` | Mirrors `iam.primary_auth_method` when set. Identifies the preferred customer sign-in method promoted on the login page. |
+| `webauthn_rp_id` | `string` | Mirrors `iam.webauthn.rp_id` when WebAuthn passkeys are enabled. Empty when WebAuthn is disabled. |
 | `oauth_provider_display_names` | `map<string, string>` | Optional custom display labels declared by configured OAuth or OIDC providers, keyed by provider name (such as `"oidc"`). Omitted when empty. |
-| `features` | `repeated string` | Sorted runtime feature tags contributed via `server/kernel/app.FeatureProvider`: `iam.email_change`, `iam.invite_email` or `iam.invite_link`, `iam.multi_tenant`, `iam.passkey`, `iam.totp`, and `notifications.in_app`. |
+| `features` | `repeated string` | Sorted runtime feature tags contributed via `server/kernel/app.FeatureProvider`: `iam.email_change`, `iam.google_one_tap`, `iam.invite_email` or `iam.invite_link`, `iam.multi_tenant`, `iam.passkey`, `iam.totp`, and `notifications.in_app`. |
 | `require_signup_confirmation` | `bool` | Mirrors `iam.signup.require_signup_confirmation`. When `true`, new OAuth, OIDC, and Email OTP signups pause for explicit confirmation before account creation. |
 | `required_legal_documents` | `repeated LegalDocument` | Lists active legal documents (`type`, `version`, and `url`) that new accounts must accept during signup. |
+
+### Primary sign-in method and OAuth display order
+
+Set `iam.primary_auth_method` to promote one enabled customer sign-in method on the login screen. Set `iam.oauth.display_order` to control the order of customer OAuth and OIDC buttons:
+
+```yaml
+iam:
+  primary_auth_method: "oauth_google" # Optional; must match an enabled entry in auth_methods
+  oauth:
+    display_order: ["google", "github", "oidc"]
+```
+
+Configuration validation enforces two rules at startup:
+
+- `iam.primary_auth_method` (`MEMOH_IAM__PRIMARY_AUTH_METHOD`) must match an active entry in `SiteCapabilities.auth_methods` (`"password"`, `"email_otp"`, `"passkey"`, `"oauth_google"`, `"oauth_github"`, `"oauth_apple"`, or `"oauth_oidc"`). Startup fails if the selected method is disabled.
+- `iam.oauth.display_order` accepts unique lowercase provider slugs (`"google"`, `"github"`, `"apple"`, `"oidc"`). Registered providers listed here appear first in order, and any remaining registered providers follow alphabetically.
 
 ## Base URLs and origin trust boundaries
 
@@ -151,11 +169,17 @@ iam:
   otp_max_attempts: 5
   public_rate_limit_per_ip: 30
   public_rate_limit_per_email: 5
+  routes:
+    login_magic_path: "/login/magic"
 ```
 
-Memoh protects OTP codes and keeps domain boundaries separate:
+Memoh protects OTP codes, supports one-click magic links for sign-in, and keeps domain boundaries separate:
 
 - OTP codes are HMAC-hashed with `iam.otp_pepper` and are never stored in plaintext or logged.
+- For `LOGIN` challenges, `AuthService/SendEmailOTP` also creates a single-use magic link token (`mc_mlk_*`) and stores its `SHA-256` hash on the same `iam_otp_challenges` row. It passes `{frontend_base_url}{iam.routes.login_magic_path}#mc_mlk_<token>` to `OutboundMailer.PrepareAuthOTP`. Step-up challenges never include a magic link.
+- Configure `iam.routes.login_magic_path` (`MEMOH_IAM__ROUTES__LOGIN_MAGIC_PATH`, default `"/login/magic"`) if your frontend serves the confirmation view at a custom relative path.
+- The `/login/magic` view strips the URL fragment on load and calls `POST AuthService/VerifyEmailMagicLink` only after an explicit click. Link-scanning email gateways cannot consume tokens on `GET`.
+- Completing either `AuthService/VerifyEmailOTP` or `AuthService/VerifyEmailMagicLink` atomically consumes the shared challenge row and invalidates the other proof.
 - `OutboundMailer.PrepareAuthOTP` returns a `server/kernel/jobs.BatchItem` that IAM enqueues inside its database transaction without importing `server/domains/notifications`.
 
 ## Passkeys and TOTP MFA
@@ -173,11 +197,27 @@ iam:
     rp_display_name: "Memoh"
     rp_origins:
       - "https://app.example.com"
+    related_origins:
+      - "https://portal.example.org"
   totp_issuer: "Memoh"
   # Provision iam.totp_encryption_key (32+ bytes) via MEMOH_IAM__TOTP_ENCRYPTION_KEY_FILE,
   # or omit it to derive a domain-separated key from security.secret_key via HKDF.
   step_up_window_minutes: 5
 ```
+
+### Related origin requests and well-known endpoints
+
+Configure `iam.webauthn.related_origins` when passkeys for `iam.webauthn.rp_id` must work across additional domains. Startup requires WebAuthn to be enabled and accepts only bare HTTPS origins (plain HTTP works only on loopback or in `private_network` mode). Memoh deduplicates entries, limits the list to 5 unique registrable domain (`eTLD+1`) labels, and merges related origins into accepted WebAuthn origins.
+
+`memoh-oss` mounts public discovery endpoints on `:18080`. If you serve the web app and API behind one reverse proxy, route `/.well-known/` to `:18080`:
+
+| Endpoint | When mounted | Behavior |
+| --- | --- | --- |
+| `GET /.well-known/webauthn` | WebAuthn enabled and `iam.webauthn.related_origins` is non-empty | Returns `200 OK` JSON `{"origins": [...]}` with `Cache-Control: public, max-age=300`. |
+| `GET /.well-known/passkey-endpoints` | WebAuthn enabled | Returns `200 OK` JSON `{"enroll": "...", "manage": "..."}` pointing to `{frontend_base_url}/settings/account#account.security.passkeys` with `Cache-Control: public, max-age=3600`. |
+| `GET /.well-known/change-password` | `iam.local_password.enabled` is `true` | Returns a `302 Found` redirect to `{frontend_base_url}/settings/account#account.security.password`. Not mounted when local passwords are disabled. |
+
+To support browser password managers and the WebAuthn Signal API, `AccountService/ListPasskeys` exposes each passkey's `credential_id`, `aaguid`, and the account's `webauthn_user_id` alongside `SiteCapabilities.webauthn_rp_id`. When `AuthService/FinishPasskeyLogin` verifies a valid challenge for an unknown or deleted credential, it returns `iam.passkey_not_found` so browsers can remove stale passkeys.
 
 MFA and step-up verification follow four rules:
 
@@ -214,6 +254,7 @@ iam:
       scopes: ["openid", "email", "profile"]
     google:
       enabled: true
+      one_tap_enabled: false # Optional; enables Google One Tap (FedCM)
       issuer_url: "https://accounts.google.com"
       client_id: "your_google_client_id"
       # Inject client_secret via MEMOH_IAM__OAUTH__GOOGLE__CLIENT_SECRET_FILE
@@ -235,6 +276,15 @@ Keep two OAuth security behaviors in mind:
 
 - If an OAuth or OIDC login matches an existing MFA-protected account, Memoh defers linking the external identity until the user completes the MFA challenge. Deferring the link prevents pre-MFA account takeover.
 - Apple posts callbacks cross-site using a `SameSite=None; Secure` ceremony cookie (`__Secure-memoh_oauth_ctx`), so Apple sign-in requires HTTPS. Issued customer sessions always use `SameSite=Lax` (`__Host-memoh_sid`).
+
+### Google One Tap (FedCM)
+
+Set `iam.oauth.google.one_tap_enabled: true` (or `MEMOH_IAM__OAUTH__GOOGLE__ONE_TAP_ENABLED=true`) together with `iam.oauth.google.enabled: true` to enable Google One Tap on the customer sign-in page. Startup fails if `one_tap_enabled` is `true` while Google OAuth is disabled.
+
+When enabled, `SiteCapabilities.features` advertises `"iam.google_one_tap"` and login runs two ConnectRPC calls:
+
+1. `AuthService/BeginGoogleOneTap` sets a browser-bound `HttpOnly`, `SameSite=Lax` cookie (`__Host-memoh_one_tap_nonce` over HTTPS, or `memoh_one_tap_nonce` on local plain HTTP). It returns the Google `client_id` and `SHA-256` `nonce`.
+2. `AuthService/CompleteGoogleOneTap` verifies the Google ID token signature, audience, issuer, expiry, and `nonce`. It clears the nonce cookie on every attempt, responds with `Cache-Control: no-store`, and applies the same admission, pre-signup confirmation, and MFA checks as redirect OAuth.
 
 For local development, `mise run dev` starts a local Dex mock OIDC server at `http://127.0.0.1:18095/default` with a pre-configured customer development client (`memoh-customer-dev`) defined in [`deploy/dev/mock-oidc/config.template.yaml`](../deploy/dev/mock-oidc/config.template.yaml).
 

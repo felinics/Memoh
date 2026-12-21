@@ -25,6 +25,7 @@ import (
 const (
 	defaultMFATicketTTL    = time.Duration(shared.DefaultFactorChallengeTTLMinutes) * time.Minute
 	defaultSignupTicketTTL = time.Duration(shared.DefaultSignupTicketTTLMinutes) * time.Minute
+	defaultOneTapNonceTTL  = time.Duration(shared.DefaultOAuthStateTTLMinutes) * time.Minute
 
 	serviceNameAuth       = "AuthService"
 	serviceNameAccount    = "AccountService"
@@ -39,6 +40,7 @@ type AuthIdentityService interface {
 	public.LifecycleReader
 	SendEmailOTP(ctx context.Context, in public.SendEmailOTPInput, acceptLang string) (public.SendEmailOTPResult, error)
 	VerifyEmailOTP(ctx context.Context, in public.VerifyEmailOTPInput) (public.LoginResult, error)
+	VerifyEmailMagicLink(ctx context.Context, in public.VerifyEmailMagicLinkInput) (public.LoginResult, error)
 	RegisterWithPassword(ctx context.Context, in public.RegisterWithPasswordInput) (public.LoginResult, error)
 	LoginWithPassword(ctx context.Context, in public.LoginWithPasswordInput) (public.LoginResult, error)
 	GetPendingSignup(ctx context.Context, rawTicket, clientIP string) (public.PendingSignup, error)
@@ -60,6 +62,8 @@ type AuthFactorService interface {
 type AuthFederationService interface {
 	StartOAuth(ctx context.Context, providerName, returnTo, invite, signupInvite, locale, clientIP, acceptLang string) (public.OAuthStart, error)
 	FinishOAuth(ctx context.Context, in public.OAuthCallbackInput) (result public.OAuthLogin, consumed bool, err error)
+	BeginGoogleOneTap(ctx context.Context, existingSecret, clientIP string) (public.GoogleOneTapConfig, error)
+	CompleteGoogleOneTap(ctx context.Context, in public.CompleteGoogleOneTapInput, acceptLang string) (public.LoginResult, error)
 	StartDeviceAuthorization(ctx context.Context, in public.DeviceStartInput) (public.DeviceStart, error)
 	InspectDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode, clientIP string) (public.DeviceDetails, error)
 	ApproveDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode string, overrideTenant *public.TenantID, clientIP string) error
@@ -87,7 +91,7 @@ type AccountIdentityService interface {
 type AccountFactorService interface {
 	BeginPasskeyRegistration(ctx context.Context, actor public.SessionActor) (public.WebAuthnOptions, error)
 	FinishPasskeyRegistration(ctx context.Context, actor public.SessionActor, challengeID uuid.UUID, nickname, rawJSON string) (public.PasskeyRegistrationResult, error)
-	ListPasskeys(ctx context.Context, actor public.SessionActor) ([]public.Passkey, error)
+	ListPasskeys(ctx context.Context, actor public.SessionActor) (public.PasskeyList, error)
 	RenamePasskey(ctx context.Context, actor public.SessionActor, id uuid.UUID, name string) (public.Passkey, error)
 	DeletePasskey(ctx context.Context, actor public.SessionActor, id uuid.UUID) error
 	GetMFAStatus(ctx context.Context, actor public.SessionActor) (public.MFAStatus, error)
@@ -167,6 +171,7 @@ type Options struct {
 	SessionCookieName        string
 	MFATicketTTL             time.Duration
 	SignupTicketTTL          time.Duration
+	OneTapNonceTTL           time.Duration
 	FrontendBaseURL          string
 	CustomerAuthorizeOrigins []string
 	LoginPath                string
@@ -177,6 +182,9 @@ type Options struct {
 	EmailChangeCancelPath    string
 	EmailChangeResultPath    string
 	EmailChangeEnabled       bool
+	WebAuthnEnabled          bool
+	WebAuthnRelatedOrigins   []string
+	LocalPasswordEnabled     bool
 	Now                      func() time.Time
 }
 
@@ -214,6 +222,7 @@ func (h *Handlers) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.
 		return
 	}
 	h.oauth.register(router)
+	h.registerWellKnownRoutes(router)
 	if h.options.EmailChangeEnabled {
 		h.Account.registerEmailChangeCancelPage(router)
 	}
@@ -253,6 +262,13 @@ func (o Options) signupTicketTTL() time.Duration {
 		return o.SignupTicketTTL
 	}
 	return defaultSignupTicketTTL
+}
+
+func (o Options) oneTapNonceTTL() time.Duration {
+	if o.OneTapNonceTTL > 0 {
+		return o.OneTapNonceTTL
+	}
+	return defaultOneTapNonceTTL
 }
 
 func (o Options) loginPath() string {

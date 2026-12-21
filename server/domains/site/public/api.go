@@ -46,6 +46,10 @@ type Capabilities struct {
 	RequiredLegalDocuments []LegalDocument
 	// OAuthProviderDisplayNames maps normalized OAuth/OIDC provider names (for example "oidc") to optional custom UI labels.
 	OAuthProviderDisplayNames map[string]string
+	// PrimaryAuthMethod identifies the configured preferred primary customer authentication method (for example "email_otp", "password", or "passkey"), or empty when unspecified.
+	PrimaryAuthMethod string
+	// WebAuthnRPID advertises the WebAuthn Relying Party identifier when passkeys are enabled, or empty when passkeys are unavailable.
+	WebAuthnRPID string
 }
 
 // ErrorTrackingConfig advertises optional public client-side error tracking settings.

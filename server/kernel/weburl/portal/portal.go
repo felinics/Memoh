@@ -13,6 +13,8 @@ import (
 const (
 	// PathLogin is the canonical customer sign-in path.
 	PathLogin = "/login"
+	// PathLoginMagic is the canonical email magic link sign-in callback path.
+	PathLoginMagic = "/login/magic"
 	// PathLoginMFA is the canonical multi-factor authentication challenge path.
 	PathLoginMFA = "/login/mfa"
 	// PathSignupComplete is the canonical pre-signup confirmation path.
@@ -21,10 +23,19 @@ const (
 	PathDevice = "/device"
 	// PathTenantInvitePrefix is the canonical path prefix for tenant invitation acceptance links.
 	PathTenantInvitePrefix = "/teams/invites/"
+	// PathSettingsAccount is the canonical customer account settings path.
+	PathSettingsAccount = "/settings/account"
 	// PathEmailChange is the canonical email-change cancellation status path.
 	PathEmailChange = "/settings/email-change"
 	// PathNotifications is the canonical standalone notifications inbox path.
 	PathNotifications = "/notifications"
+
+	// AnchorAccountSecurityPasskeys is the account settings fragment anchor targeting passkey management.
+	AnchorAccountSecurityPasskeys = "account.security.passkeys"
+	// AnchorAccountSecurityPassword is the account settings fragment anchor targeting password management.
+	AnchorAccountSecurityPassword = "account.security.password"
+	// AnchorAccountSecuritySessions is the account settings fragment anchor targeting active session management.
+	AnchorAccountSecuritySessions = "account.security.sessions"
 
 	// ParamReturnTo is the query parameter name carrying a sanitized relative return target.
 	ParamReturnTo = weburl.ParamReturnTo
@@ -43,6 +54,11 @@ const (
 // Login returns the canonical login route, optionally attaching a sanitized non-root return_to target.
 func Login(returnTo string) string {
 	return weburl.BuildPath(PathLogin, weburl.CollectOptions(weburl.WithReturnTo(returnTo)))
+}
+
+// LoginMagic returns the canonical email magic link sign-in route.
+func LoginMagic() string {
+	return PathLoginMagic
 }
 
 // LoginWithOutcome returns the canonical login route carrying an outcome query parameter
@@ -101,4 +117,19 @@ func EmailChangeCancelStatus(status string) string {
 // Notifications returns the canonical standalone notifications inbox route.
 func Notifications() string {
 	return PathNotifications
+}
+
+// AccountSecurityPasskeys returns the canonical account settings route anchored to passkey management.
+func AccountSecurityPasskeys() string {
+	return PathSettingsAccount + "#" + AnchorAccountSecurityPasskeys
+}
+
+// AccountSecurityPassword returns the canonical account settings route anchored to password management.
+func AccountSecurityPassword() string {
+	return PathSettingsAccount + "#" + AnchorAccountSecurityPassword
+}
+
+// AccountSecuritySessions returns the canonical account settings route anchored to active session management.
+func AccountSecuritySessions() string {
+	return PathSettingsAccount + "#" + AnchorAccountSecuritySessions
 }

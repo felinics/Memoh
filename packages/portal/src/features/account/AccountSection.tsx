@@ -29,8 +29,12 @@ export function AccountSection() {
   const [localTab, setLocalTab] = useState<OssAccountTab>('profile');
 
   const parsedSearch = location.hasRouter ? parseAccountSettingsSearch(searchStrToRecord(location.searchStr)) : {};
-  const tab: OssAccountTab = location.hasRouter ? inferAccountTabFromSearch(parsedSearch) : localTab;
+  const tab: OssAccountTab = location.hasRouter ? inferAccountTabFromSearch(parsedSearch, location.hash) : localTab;
   const mfaSetupModalRequested = location.hasRouter && parsedSearch.modal === 'mfa-setup';
+  const hashFocus = location.hasRouter ? location.hash.replace(/^#/, '').trim() : '';
+  const passkeysFocused =
+    location.hasRouter &&
+    (parsedSearch.focus === 'account.security.passkeys' || hashFocus === 'account.security.passkeys');
 
   const handleTabChange = useCallback(
     (nextTab: OssAccountTab) => {
@@ -38,10 +42,15 @@ export function AccountSection() {
         setLocalTab(nextTab);
         return;
       }
-      const nextHref = buildHrefWithUpdatedSearch(location.href, {
-        tab: nextTab === 'profile' ? null : nextTab,
-        modal: nextTab === 'security' ? parsedSearch.modal : null,
-      });
+      const nextHref = buildHrefWithUpdatedSearch(
+        location.href,
+        {
+          tab: nextTab === 'profile' ? null : nextTab,
+          modal: nextTab === 'security' ? parsedSearch.modal : null,
+          focus: null,
+        },
+        { clearHash: true },
+      );
       location.navigateHref(nextHref, { replace: true });
     },
     [location, parsedSearch.modal],
@@ -97,6 +106,7 @@ export function AccountSection() {
             <ProfileCard
               key={`${user?.id ?? 'anon'}:${user?.displayName ?? ''}:${user?.locale ?? ''}`}
               user={user}
+              webAuthnRpId={authCaps.webAuthnRpId}
               showEmailRow={!siteMetaQuery.isPending && !emailChangeEnabled}
               loading={meQuery.isPending}
               error={meQuery.isError && !meQuery.data ? meQuery.error : null}
@@ -107,7 +117,12 @@ export function AccountSection() {
           </DeepLinkAnchor>
           {!siteMetaQuery.isPending && emailChangeEnabled && (
             <DeepLinkAnchor id="account.email">
-              <EmailChangeCard currentEmail={user?.email} />
+              <EmailChangeCard
+                currentEmail={user?.email}
+                userId={user?.id}
+                displayName={user?.displayName}
+                webAuthnRpId={authCaps.webAuthnRpId}
+              />
             </DeepLinkAnchor>
           )}
           <OAuthConnectionsCard
@@ -136,7 +151,11 @@ export function AccountSection() {
               />
             </DeepLinkAnchor>
           )}
-          <MfaPasskeyCard autoOpenSetup={mfaSetupModalRequested} onSetupModalDismiss={handleClearModal} />
+          <MfaPasskeyCard
+            autoOpenSetup={mfaSetupModalRequested}
+            autoOpenPasskeys={passkeysFocused}
+            onSetupModalDismiss={handleClearModal}
+          />
           <DeepLinkAnchor id="account.security.sessions">
             <SessionsCard />
           </DeepLinkAnchor>

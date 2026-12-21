@@ -75,7 +75,7 @@ func TestOIDCAllowsDecoupledAuthorizeOriginForCognitoEntra(t *testing.T) {
 	srv = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/.well-known/openid-configuration" {
-			_ = json.MarshalWrite(w, map[string]any{
+			writeTestJSON(t, w, map[string]any{
 				"issuer":                 srv.URL,
 				"authorization_endpoint": "https://login.hosted-domain.example/oauth2/authorize",
 				"token_endpoint":         srv.URL + "/token",
@@ -136,25 +136,25 @@ func TestExternalHTTPClientSuppressesTraceparentAndRecordsDuration(t *testing.T)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
-			_ = json.MarshalWrite(w, map[string]any{
+			writeTestJSON(t, w, map[string]any{
 				"issuer":                 srv.URL,
 				"authorization_endpoint": srv.URL + "/auth",
 				"token_endpoint":         srv.URL + "/token",
 				"jwks_uri":               srv.URL + "/jwks",
 			})
 		case "/token":
-			_ = json.MarshalWrite(w, map[string]any{
+			writeTestJSON(t, w, map[string]any{
 				"access_token": "gho_test_token",
 				"token_type":   "bearer",
 			})
 		case "/user":
-			_ = json.MarshalWrite(w, map[string]any{
+			writeTestJSON(t, w, map[string]any{
 				"id":    12345,
 				"login": "octocat",
 				"name":  "Octo Cat",
 			})
 		case "/user/emails":
-			_ = json.MarshalWrite(w, []map[string]any{
+			writeTestJSON(t, w, []map[string]any{
 				{"email": "octo@example.com", "primary": true, "verified": true},
 			})
 		default:
@@ -254,7 +254,7 @@ func TestOIDCSigningAlgorithmHardening(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
-			_ = json.MarshalWrite(w, map[string]any{
+			writeTestJSON(t, w, map[string]any{
 				"issuer":                                srv.URL,
 				"authorization_endpoint":                srv.URL + "/auth",
 				"token_endpoint":                        srv.URL + "/token",
@@ -262,7 +262,7 @@ func TestOIDCSigningAlgorithmHardening(t *testing.T) {
 				"id_token_signing_alg_values_supported": []string{oidc.RS384, oidc.ES384, oidc.RS256, oidc.ES256, oidc.EdDSA},
 			})
 		case "/jwks":
-			_ = json.MarshalWrite(w, jwksPayload)
+			writeTestJSON(t, w, jwksPayload)
 		case "/token":
 			if parseErr := r.ParseForm(); parseErr != nil {
 				http.Error(w, "bad form", http.StatusBadRequest)
@@ -270,7 +270,7 @@ func TestOIDCSigningAlgorithmHardening(t *testing.T) {
 			}
 			alg := r.FormValue("code")
 			idToken := signTestIDToken(t, srv.URL, "cid", "nonce-1", alg, rsaKey, p384Key, p256Key, edPriv)
-			_ = json.MarshalWrite(w, map[string]any{
+			writeTestJSON(t, w, map[string]any{
 				"access_token": "at_1",
 				"token_type":   "bearer",
 				"id_token":     idToken,
@@ -342,6 +342,108 @@ func TestOIDCSigningAlgorithmHardening(t *testing.T) {
 		if _, exchErr := appleClient.Exchange(t.Context(), disallowed, "verifier", "nonce-1"); exchErr == nil {
 			t.Fatalf("expected Apple Exchange(%s) to be rejected under defaults", disallowed)
 		}
+	}
+}
+
+func TestOIDCVerifyIDToken(t *testing.T) {
+	t.Parallel()
+
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p384Key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256Key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edPub, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwksPayload := map[string]any{
+		"keys": []map[string]any{
+			rsaJWK("k-rsa", &rsaKey.PublicKey),
+			ecJWK(t, "k-p384", "P-384", &p384Key.PublicKey),
+			ecJWK(t, "k-p256", "P-256", &p256Key.PublicKey),
+			edJWK("k-ed", edPub),
+		},
+	}
+
+	var srv *httptest.Server
+	srv = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			writeTestJSON(t, w, map[string]any{
+				"issuer":                                srv.URL,
+				"authorization_endpoint":                srv.URL + "/auth",
+				"token_endpoint":                        srv.URL + "/token",
+				"jwks_uri":                              srv.URL + "/jwks",
+				"id_token_signing_alg_values_supported": []string{oidc.RS256, oidc.ES384, oidc.ES256, oidc.EdDSA},
+			})
+		case "/jwks":
+			writeTestJSON(t, w, jwksPayload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	srv.Start()
+
+	now := time.Now().UTC()
+	p := NewOIDC(OIDCConfig{
+		Name:               "google",
+		Plane:              iamspi.IdentityPlaneCustomer,
+		Issuer:             srv.URL,
+		ClientID:           "google-cid",
+		RedirectURL:        "https://app.example.com/callback",
+		AuthoritativeEmail: true,
+		AllowsAutoLink:     true,
+		Now:                func() time.Time { return now },
+	})
+	if p.ClientID() != "google-cid" {
+		t.Fatalf("ClientID() = %q, want google-cid", p.ClientID())
+	}
+
+	// Valid RS256 ID token with matching nonce succeeds.
+	validToken := signTestIDToken(t, srv.URL, "google-cid", "expected-nonce", oidc.RS256, rsaKey, p384Key, p256Key, edPriv)
+	ident, err := p.VerifyIDToken(t.Context(), validToken, "expected-nonce")
+	if err != nil {
+		t.Fatalf("VerifyIDToken(valid) failed: %v", err)
+	}
+	if ident.Issuer != srv.URL || ident.Subject != "sub-1" || ident.Email != "alice@example.com" ||
+		ident.DisplayName != "Alice" || !ident.EmailVerified || !ident.AuthoritativeEmail {
+		t.Fatalf("unexpected VerifyIDToken identity: %+v", ident)
+	}
+
+	// Mismatched nonce is rejected.
+	if _, err := p.VerifyIDToken(t.Context(), validToken, "wrong-nonce"); err == nil {
+		t.Fatal("expected VerifyIDToken to reject mismatched nonce")
+	}
+	// Empty nonce or empty token is rejected.
+	if _, err := p.VerifyIDToken(t.Context(), validToken, ""); err == nil {
+		t.Fatal("expected VerifyIDToken to reject empty nonce")
+	}
+	if _, err := p.VerifyIDToken(t.Context(), "", "expected-nonce"); err == nil {
+		t.Fatal("expected VerifyIDToken to reject empty token")
+	}
+	// Wrong audience is rejected.
+	wrongAud := signTestIDToken(t, srv.URL, "other-client", "expected-nonce", oidc.RS256, rsaKey, p384Key, p256Key, edPriv)
+	if _, err := p.VerifyIDToken(t.Context(), wrongAud, "expected-nonce"); err == nil {
+		t.Fatal("expected VerifyIDToken to reject wrong audience")
+	}
+	// Disallowed algorithm (ES256) is rejected.
+	es256Token := signTestIDToken(t, srv.URL, "google-cid", "expected-nonce", oidc.ES256, rsaKey, p384Key, p256Key, edPriv)
+	if _, err := p.VerifyIDToken(t.Context(), es256Token, "expected-nonce"); err == nil {
+		t.Fatal("expected VerifyIDToken to reject ES256 under default allowed algs")
+	}
+	// Expired token is rejected when clock advances past exp.
+	now = now.Add(20 * time.Minute)
+	if _, err := p.VerifyIDToken(t.Context(), validToken, "expected-nonce"); err == nil {
+		t.Fatal("expected VerifyIDToken to reject expired token")
 	}
 }
 
@@ -469,4 +571,11 @@ func signTestIDToken(
 		t.Fatalf("sign %s JWT: %v", alg, err)
 	}
 	return signingInput + "." + b64(sig)
+}
+
+func writeTestJSON(t *testing.T, w http.ResponseWriter, payload any) {
+	t.Helper()
+	if err := json.MarshalWrite(w, payload); err != nil {
+		t.Errorf("marshal test json: %v", err)
+	}
 }

@@ -67,34 +67,88 @@ func (h *AuthHandler) VerifyEmailOTP(ctx context.Context, req *iamv1.VerifyEmail
 	if err != nil {
 		return nil, err
 	}
-	setNoStoreHeader(ctx)
-	resp := &iamv1.VerifyEmailOTPResponse{}
-	switch out.Outcome {
-	case public.AuthOutcomeAuthenticated:
-		msg, err := h.authenticatedLogin(ctx, out)
-		if err != nil {
-			return nil, err
-		}
-		resp = msg
-	case public.AuthOutcomeMFARequired:
-		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED
-		resp.MfaTicket = out.MFATicket
-		resp.MfaMethods = out.MFAMethods
-		setMFATicketCookie(ctx, h.options, out.MFATicket)
-	case public.AuthOutcomeSignupRequired:
-		if !public.IsSignupTicketShape(out.SignupTicket) {
-			return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid signup confirmation ticket")
-		}
-		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_SIGNUP_REQUIRED
-		setSignupTicketCookie(ctx, h.options, out.SignupTicket)
-	case public.AuthOutcomeWaitlistRequired:
-		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
-	case public.AuthOutcomeInviteRequired:
-		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_INVITE_REQUIRED
-	default:
-		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid login outcome")
+	return h.buildPrimaryLoginResponse(ctx, out)
+}
+
+// VerifyEmailMagicLink verifies a one-click email magic link token and issues a session, MFA, or signup ceremony response.
+func (h *AuthHandler) VerifyEmailMagicLink(ctx context.Context, req *iamv1.VerifyEmailMagicLinkRequest) (*iamv1.VerifyEmailMagicLinkResponse, error) {
+	meta := httpkit.RequestMetaFromContext(ctx)
+	out, err := h.identity.VerifyEmailMagicLink(ctx, public.VerifyEmailMagicLinkInput{
+		MagicToken:            req.GetMagicToken(),
+		TenantInvitationToken: req.GetTenantInvitationToken(),
+		SignupInviteCode:      req.GetSignupInviteCode(),
+		UserDisplayName:       req.GetUserDisplayName(),
+		TenantDisplayName:     req.GetTenantDisplayName(),
+		ClientIP:              meta.ClientIP,
+		UserAgent:             meta.UserAgent,
+	})
+	if err != nil {
+		return nil, err
 	}
-	return resp, nil
+	login, err := h.buildPrimaryLoginResponse(ctx, out)
+	if err != nil {
+		return nil, err
+	}
+	return &iamv1.VerifyEmailMagicLinkResponse{
+		Outcome:        login.GetOutcome(),
+		User:           login.GetUser(),
+		Tenants:        login.GetTenants(),
+		ActiveTenantId: login.GetActiveTenantId(),
+		MfaTicket:      login.GetMfaTicket(),
+		MfaMethods:     login.GetMfaMethods(),
+	}, nil
+}
+
+// BeginGoogleOneTap returns Google One Tap client configuration and binds a server-issued nonce secret in an HttpOnly cookie.
+func (h *AuthHandler) BeginGoogleOneTap(ctx context.Context, _ *iamv1.BeginGoogleOneTapRequest) (*iamv1.BeginGoogleOneTapResponse, error) {
+	setNoStoreHeader(ctx)
+	existingSecret := resolveOneTapNonceCookie(ctx)
+	out, err := h.federation.BeginGoogleOneTap(ctx, existingSecret, loginClient(ctx).ClientIP)
+	if err != nil {
+		return nil, err
+	}
+	if !out.Enabled {
+		return &iamv1.BeginGoogleOneTapResponse{Enabled: false}, nil
+	}
+	setOneTapNonceCookie(ctx, h.options, out.BrowserBinding)
+	return &iamv1.BeginGoogleOneTapResponse{
+		Enabled:  true,
+		ClientId: out.ClientID,
+		Nonce:    out.Nonce,
+	}, nil
+}
+
+// CompleteGoogleOneTap verifies a Google Identity Services ID token against the browser-bound nonce cookie,
+// clearing the nonce cookie on every attempt.
+func (h *AuthHandler) CompleteGoogleOneTap(ctx context.Context, req *iamv1.CompleteGoogleOneTapRequest) (*iamv1.CompleteGoogleOneTapResponse, error) {
+	setNoStoreHeader(ctx)
+	defer clearOneTapNonceCookie(ctx, h.options)
+
+	meta := httpkit.RequestMetaFromContext(ctx)
+	browserBinding := resolveOneTapNonceCookie(ctx)
+	out, err := h.federation.CompleteGoogleOneTap(ctx, public.CompleteGoogleOneTapInput{
+		Credential:            req.GetCredential(),
+		BrowserBinding:        browserBinding,
+		TenantInvitationToken: req.GetTenantInvitationToken(),
+		SignupInviteCode:      req.GetSignupInviteCode(),
+		Locale:                req.GetLocale(),
+		LoginClient:           loginClient(ctx),
+	}, meta.AcceptLanguage)
+	if err != nil {
+		return nil, err
+	}
+	login, err := h.buildPrimaryLoginResponse(ctx, out)
+	if err != nil {
+		return nil, err
+	}
+	return &iamv1.CompleteGoogleOneTapResponse{
+		Outcome:        login.GetOutcome(),
+		User:           login.GetUser(),
+		Tenants:        login.GetTenants(),
+		ActiveTenantId: login.GetActiveTenantId(),
+		MfaTicket:      login.GetMfaTicket(),
+		MfaMethods:     login.GetMfaMethods(),
+	}, nil
 }
 
 // RegisterWithPassword creates a customer account authenticated by a local password.
@@ -456,6 +510,37 @@ func (h *AuthHandler) CancelPendingSignup(ctx context.Context, _ *iamv1.CancelPe
 	return &iamv1.CancelPendingSignupResponse{}, nil
 }
 
+func (h *AuthHandler) buildPrimaryLoginResponse(ctx context.Context, out public.LoginResult) (*iamv1.VerifyEmailOTPResponse, error) {
+	setNoStoreHeader(ctx)
+	resp := &iamv1.VerifyEmailOTPResponse{}
+	switch out.Outcome {
+	case public.AuthOutcomeAuthenticated:
+		msg, err := h.authenticatedLogin(ctx, out)
+		if err != nil {
+			return nil, err
+		}
+		resp = msg
+	case public.AuthOutcomeMFARequired:
+		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_MFA_REQUIRED
+		resp.MfaTicket = out.MFATicket
+		resp.MfaMethods = out.MFAMethods
+		setMFATicketCookie(ctx, h.options, out.MFATicket)
+	case public.AuthOutcomeSignupRequired:
+		if !public.IsSignupTicketShape(out.SignupTicket) {
+			return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid signup confirmation ticket")
+		}
+		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_SIGNUP_REQUIRED
+		setSignupTicketCookie(ctx, h.options, out.SignupTicket)
+	case public.AuthOutcomeWaitlistRequired:
+		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
+	case public.AuthOutcomeInviteRequired:
+		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_INVITE_REQUIRED
+	default:
+		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid login outcome")
+	}
+	return resp, nil
+}
+
 func (h *AuthHandler) authenticatedLogin(ctx context.Context, out public.LoginResult) (*iamv1.VerifyEmailOTPResponse, error) {
 	if out.Outcome != public.AuthOutcomeAuthenticated || out.User.ID.IsZero() || !public.IsSessionTokenShape(out.SessionToken) {
 		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid authenticated login result")
@@ -508,10 +593,18 @@ func resolveMFATicketCookie(ctx context.Context) (string, bool) {
 }
 
 func resolveSignupTicketCookie(ctx context.Context) string {
+	return resolveCeremonyCookie(ctx, public.HostSignupTicketCookieName, public.LocalSignupTicketCookieName)
+}
+
+func resolveOneTapNonceCookie(ctx context.Context) string {
+	return resolveCeremonyCookie(ctx, public.HostOneTapNonceCookieName, public.LocalOneTapNonceCookieName)
+}
+
+func resolveCeremonyCookie(ctx context.Context, hostName, localName string) string {
 	local := httpkit.RequestMetaFromContext(ctx).LocalPlainHTTP
-	names := []string{public.HostSignupTicketCookieName}
+	names := []string{hostName}
 	if local {
-		names = []string{public.LocalSignupTicketCookieName, public.HostSignupTicketCookieName}
+		names = []string{localName, hostName}
 	}
 	for _, name := range names {
 		if value, ok := httpkit.CeremonyCookie(ctx, name); ok {

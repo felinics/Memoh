@@ -74,6 +74,15 @@ type IdentityProvider interface {
 	Exchange(ctx context.Context, code, verifier, nonce string) (ExternalAuthIdentity, error)
 }
 
+// IDTokenVerifier is an optional capability interface implemented by OIDC IdentityProviders that verify
+// client-submitted ID tokens (such as browser FedCM / One Tap credentials) against a server-issued nonce.
+type IDTokenVerifier interface {
+	// ClientID returns the public OAuth/OIDC client identifier expected as the ID token audience.
+	ClientID() string
+	// VerifyIDToken validates rawIDToken signature, issuer, audience, expiry, and nonce, returning verified identity claims.
+	VerifyIDToken(ctx context.Context, rawIDToken, nonce string) (ExternalAuthIdentity, error)
+}
+
 // IdentityProviderRegistry is an open-set, concurrency-safe registry of external identity providers keyed by plane and name.
 type IdentityProviderRegistry struct {
 	mu        sync.RWMutex

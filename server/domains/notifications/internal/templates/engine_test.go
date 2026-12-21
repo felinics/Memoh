@@ -26,6 +26,10 @@ func TestNewEngineBuiltinTemplatesAllLocalesAndSecurityAlertKinds(t *testing.T) 
 		t.Fatalf("NewEngine failed: %v", err)
 	}
 
+	if compErr := eng.Catalog().VerifyCompleteness(templates.AllLocales()...); compErr != nil {
+		t.Fatalf("Catalog.VerifyCompleteness failed: %v", compErr)
+	}
+
 	kinds := []public.SecurityAlertKind{
 		public.SecurityAlertEmailChangeCollision,
 		public.SecurityAlertEmailChangeRequested,
@@ -44,16 +48,23 @@ func TestNewEngineBuiltinTemplatesAllLocalesAndSecurityAlertKinds(t *testing.T) 
 		public.SecurityAlertMFAReset,
 		public.SecurityAlertEmailAdminChanged,
 		public.SecurityAlertTenantOwnershipTransferred,
+		public.SecurityAlertNewDeviceLogin,
 	}
 
+	newDeviceBodies := make(map[string]string, len(templates.AllLocales()))
 	for _, loc := range templates.AllLocales() {
 		for _, kind := range kinds {
-			resolved, rendered, renderErr := eng.RenderInbox(loc, public.SecurityAlertInboxPayload{
+			payload := public.SecurityAlertInboxPayload{
 				AlertKind:      kind,
 				Provider:       "GitHub",
 				NewEmailMasked: "a***@example.com",
 				OccurredAtUTC:  "2026-12-07 10:00:00 UTC",
-			})
+			}
+			if kind == public.SecurityAlertNewDeviceLogin {
+				payload.DeviceSummary = "Chrome on macOS"
+				payload.IPMasked = "203.0.113.0/24"
+			}
+			resolved, rendered, renderErr := eng.RenderInbox(loc, payload)
 			if renderErr != nil {
 				t.Fatalf("RenderInbox(%s, %s) failed: %v", loc, kind, renderErr)
 			}
@@ -62,6 +73,17 @@ func TestNewEngineBuiltinTemplatesAllLocalesAndSecurityAlertKinds(t *testing.T) 
 			}
 			if strings.TrimSpace(rendered.Title) == "" || strings.TrimSpace(rendered.Body) == "" {
 				t.Fatalf("empty output for (%s, %s): %+v", loc, kind, rendered)
+			}
+			for _, bad := range []string{"<no value>", "security_alert.summary.", "{device}", "{ip}", "{details}"} {
+				if strings.Contains(rendered.Title, bad) || strings.Contains(rendered.Body, bad) {
+					t.Fatalf("RenderInbox(%s, %s) leaked token %q: %+v", loc, kind, bad, rendered)
+				}
+			}
+			if kind == public.SecurityAlertNewDeviceLogin {
+				if !strings.Contains(rendered.Body, "Chrome on macOS") || !strings.Contains(rendered.Body, "203.0.113.0/24") {
+					t.Fatalf("RenderInbox(%s, %s) missing device/IP details: %q", loc, kind, rendered.Body)
+				}
+				newDeviceBodies[loc] = rendered.Body
 			}
 		}
 
@@ -74,6 +96,62 @@ func TestNewEngineBuiltinTemplatesAllLocalesAndSecurityAlertKinds(t *testing.T) 
 		}
 		if resolved != loc || sysOut.Title != "Release v2.0" || sysOut.Body != "All nodes upgraded cleanly." {
 			t.Fatalf("unexpected system_notice output (%s): %+v", loc, sysOut)
+		}
+	}
+
+	for _, loc := range templates.AllLocales() {
+		if loc == public.LocaleEnUS {
+			continue
+		}
+		if newDeviceBodies[loc] == newDeviceBodies[public.LocaleEnUS] {
+			t.Fatalf("new_device_login (%s) fell back to en-US body: %q", loc, newDeviceBodies[loc])
+		}
+	}
+
+	// Partial or empty device/IP fields render cleanly without dangling separators.
+	for _, tc := range []struct {
+		name     string
+		device   string
+		ip       string
+		want     []string
+		notWants []string
+	}{
+		{
+			name:     "device_only",
+			device:   "Safari on iOS",
+			want:     []string{"Device: Safari on iOS"},
+			notWants: []string{"IP address:", " · "},
+		},
+		{
+			name:     "ip_only",
+			ip:       "198.51.100.0/24",
+			want:     []string{"IP address: 198.51.100.0/24"},
+			notWants: []string{"Device:", " · "},
+		},
+		{
+			name:     "neither_device_nor_ip",
+			want:     []string{"(UTC: 2026-12-07 10:00:00 UTC)"},
+			notWants: []string{"Device:", "IP address:", "; UTC:"},
+		},
+	} {
+		_, rendered, detailErr := eng.RenderInbox(public.LocaleEnUS, public.SecurityAlertInboxPayload{
+			AlertKind:     public.SecurityAlertNewDeviceLogin,
+			DeviceSummary: tc.device,
+			IPMasked:      tc.ip,
+			OccurredAtUTC: "2026-12-07 10:00:00 UTC",
+		})
+		if detailErr != nil {
+			t.Fatalf("RenderInbox(%s) failed: %v", tc.name, detailErr)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(rendered.Body, w) {
+				t.Fatalf("RenderInbox(%s) missing %q in %q", tc.name, w, rendered.Body)
+			}
+		}
+		for _, nw := range tc.notWants {
+			if strings.Contains(rendered.Body, nw) {
+				t.Fatalf("RenderInbox(%s) unexpected %q in %q", tc.name, nw, rendered.Body)
+			}
 		}
 	}
 
@@ -190,6 +268,24 @@ func TestEngineRenderInboxFromJSON(t *testing.T) {
 	}
 	if outEn.Title == "" || outJa.Title == "" || outEn.Title == outJa.Title {
 		t.Fatalf("expected distinct en-US and ja-JP security alert titles: en=%+v ja=%+v", outEn, outJa)
+	}
+
+	// 1b. New-device login security alert preserves device and masked IP across JSON roundtrip.
+	newDevParams, err := notifspi.MarshalInboxParams(public.SecurityAlertInboxPayload{
+		AlertKind:     public.SecurityAlertNewDeviceLogin,
+		DeviceSummary: "Firefox on Linux",
+		IPMasked:      "198.51.100.0/24",
+		OccurredAtUTC: "2026-12-20T12:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("MarshalInboxParams(new_device_login): %v", err)
+	}
+	locZh, outZh, err := eng.RenderInboxFromJSON(public.LocaleZhCN, public.TemplateInboxSecurityAlertV1, newDevParams)
+	if err != nil || locZh != public.LocaleZhCN {
+		t.Fatalf("RenderInboxFromJSON(zh-CN, new_device_login): loc=%q err=%v", locZh, err)
+	}
+	if !strings.Contains(outZh.Body, "Firefox on Linux") || !strings.Contains(outZh.Body, "198.51.100.0/24") {
+		t.Fatalf("expected device and masked IP in zh-CN body: %q", outZh.Body)
 	}
 
 	// 2. Built-in system notice decoded via typed JSONDecoder.

@@ -14,6 +14,12 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import {
+  PENDING_OAUTH_METHOD_STORAGE_KEY,
+  readLastAuthMethod,
+  recordLastAuthMethod,
+  setPendingOAuthMethod,
+} from '#shared/auth/lastAuthMethod';
 import { getMessages, setActiveLocale } from '#shared/i18n';
 import { AccountSection } from './AccountSection';
 import { DangerZoneCard } from './DangerZoneCard';
@@ -412,5 +418,39 @@ describe('Account settings resilience and UX edge cases', () => {
     await qc.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
     expect(await screen.findAllByRole('button', { name: 'Retry' })).not.toHaveLength(0);
     expect(screen.getByLabelText('Current password')).toBeTruthy();
+  });
+
+  it('clears persisted last-used auth method and pending OAuth marker when DangerZoneCard deletes the account', async () => {
+    const user = userEvent.setup();
+    recordLastAuthMethod('oauth_google');
+    setPendingOAuthMethod('github');
+    expect(readLastAuthMethod()).toBe('oauth_google');
+    expect(window.sessionStorage.getItem(PENDING_OAUTH_METHOD_STORAGE_KEY)).toBe('oauth_github');
+    mocks.deleteMyAccount.mockResolvedValueOnce({});
+
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const accountRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/settings/account',
+      component: DangerZoneCard,
+    });
+    const loginRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/login',
+      component: () => <div data-testid="login-route">login</div>,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([accountRoute, loginRoute]),
+      history: createMemoryHistory({ initialEntries: ['/settings/account'] }),
+    });
+    renderWithQuery(<RouterProvider router={router} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Delete account' }));
+    const deleteDialog = await screen.findByRole('alertdialog');
+    await user.click(within(deleteDialog).getByRole('button', { name: 'Delete account' }));
+
+    expect(await screen.findByTestId('login-route')).toBeTruthy();
+    expect(readLastAuthMethod()).toBeNull();
+    expect(window.sessionStorage.getItem(PENDING_OAUTH_METHOD_STORAGE_KEY)).toBeNull();
   });
 });

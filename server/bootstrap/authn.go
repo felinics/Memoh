@@ -246,12 +246,24 @@ func isPublicSignupCeremonyProcedure(path string) bool {
 	}
 }
 
+func isPublicOneTapCeremonyProcedure(path string) bool {
+	switch path {
+	case iamv1connect.AuthServiceBeginGoogleOneTapProcedure,
+		iamv1connect.AuthServiceCompleteGoogleOneTapProcedure:
+		return true
+	default:
+		return false
+	}
+}
+
 func ceremonyCookieNamesForPath(path string) []string {
 	switch {
 	case isPublicMFAChallengeProcedure(path):
 		return []string{iampub.HostMFATicketCookieName, iampub.LocalMFATicketCookieName}
 	case isPublicSignupCeremonyProcedure(path):
 		return []string{iampub.HostSignupTicketCookieName, iampub.LocalSignupTicketCookieName}
+	case isPublicOneTapCeremonyProcedure(path):
+		return []string{iampub.HostOneTapNonceCookieName, iampub.LocalOneTapNonceCookieName}
 	default:
 		return nil
 	}

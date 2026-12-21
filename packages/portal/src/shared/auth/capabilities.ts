@@ -5,7 +5,50 @@ export const AUTH_METHOD_EMAIL_OTP = 'email_otp';
 export const AUTH_METHOD_PASSKEY = 'passkey';
 export const AUTH_METHOD_OAUTH_PREFIX = 'oauth_';
 
+export type CanonicalAuthMethod =
+  | typeof AUTH_METHOD_PASSWORD
+  | typeof AUTH_METHOD_EMAIL_OTP
+  | typeof AUTH_METHOD_PASSKEY
+  | `${typeof AUTH_METHOD_OAUTH_PREFIX}${string}`;
+
+const OAUTH_PROVIDER_SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * Formats an OAuth provider identifier (with or without the `oauth_` prefix)
+ * into a canonical `oauth_<provider>` method string, or null when invalid.
+ */
+export function formatOAuthAuthMethod(provider: string | null | undefined): CanonicalAuthMethod | null {
+  const trimmed = provider?.trim().toLowerCase() ?? '';
+  if (!trimmed) {
+    return null;
+  }
+  const slug = trimmed.startsWith(AUTH_METHOD_OAUTH_PREFIX) ? trimmed.slice(AUTH_METHOD_OAUTH_PREFIX.length) : trimmed;
+  if (!OAUTH_PROVIDER_SLUG_RE.test(slug)) {
+    return null;
+  }
+  return `${AUTH_METHOD_OAUTH_PREFIX}${slug}`;
+}
+
+/**
+ * Validates and normalizes a raw authentication method string into a canonical method token.
+ * Rejects unrecognized values so malformed server or storage entries are ignored safely.
+ */
+export function normalizeAuthMethod(raw: string | null | undefined): CanonicalAuthMethod | null {
+  const trimmed = raw?.trim().toLowerCase() ?? '';
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed === AUTH_METHOD_PASSWORD || trimmed === AUTH_METHOD_EMAIL_OTP || trimmed === AUTH_METHOD_PASSKEY) {
+    return trimmed;
+  }
+  if (trimmed.startsWith(AUTH_METHOD_OAUTH_PREFIX)) {
+    return formatOAuthAuthMethod(trimmed);
+  }
+  return null;
+}
+
 export const FEATURE_IAM_EMAIL_CHANGE = 'iam.email_change';
+export const FEATURE_IAM_GOOGLE_ONE_TAP = 'iam.google_one_tap';
 export const FEATURE_IAM_INVITE_EMAIL = 'iam.invite_email';
 export const FEATURE_IAM_INVITE_LINK = 'iam.invite_link';
 export const FEATURE_IAM_MULTI_TENANT = 'iam.multi_tenant';
@@ -21,6 +64,9 @@ export interface ParsedAuthCapabilities {
   readonly serverSupportsPasskey: boolean;
   readonly oauthProviders: readonly string[];
   readonly oauthProviderDisplayNames: ReadonlyMap<string, string>;
+  readonly primaryAuthMethod: CanonicalAuthMethod | null;
+  readonly webAuthnRpId: string;
+  readonly supportsGoogleOneTap: boolean;
   readonly hasAnyMethod: boolean;
   readonly needsInitialSetup: boolean;
   readonly openSignup: boolean;
@@ -47,6 +93,7 @@ function parseOAuthProviderDisplayNames(
 
 /**
  * Strictly parses server-advertised SiteCapabilities without fabricating fallback auth methods.
+ * Preserves the exact server-provided order of OAuth providers in `authMethods`.
  */
 export function parseAuthCapabilities(
   capabilities: SiteCapabilities | undefined,
@@ -62,6 +109,9 @@ export function parseAuthCapabilities(
     .map((method) => method.slice(AUTH_METHOD_OAUTH_PREFIX.length).trim().toLowerCase())
     .filter((name) => name.length > 0);
   const oauthProviderDisplayNames = parseOAuthProviderDisplayNames(capabilities?.oauthProviderDisplayNames);
+  const primaryAuthMethod = normalizeAuthMethod(capabilities?.primaryAuthMethod);
+  const webAuthnRpId = capabilities?.webauthnRpId?.trim() ?? '';
+  const supportsGoogleOneTap = hasSiteFeature(capabilities, FEATURE_IAM_GOOGLE_ONE_TAP);
 
   return {
     supportsPassword,
@@ -70,6 +120,9 @@ export function parseAuthCapabilities(
     serverSupportsPasskey,
     oauthProviders,
     oauthProviderDisplayNames,
+    primaryAuthMethod,
+    webAuthnRpId,
+    supportsGoogleOneTap,
     hasAnyMethod: supportsPassword || supportsEmailOtp || supportsPasskey || oauthProviders.length > 0,
     needsInitialSetup: Boolean(capabilities?.needsInitialSetup),
     openSignup: Boolean(capabilities?.openSignup),
@@ -81,7 +134,7 @@ export function parseAuthCapabilities(
 }
 
 export function hasSiteFeature(capabilities: SiteCapabilities | undefined, feature: string): boolean {
-  return Boolean(capabilities?.features.includes(feature));
+  return Boolean(capabilities?.features?.includes(feature));
 }
 
 export function hasAllSiteFeatures(
@@ -90,7 +143,7 @@ export function hasAllSiteFeatures(
 ): boolean {
   if (!requiredFeatures || requiredFeatures.length === 0) return true;
   if (!capabilities) return false;
-  return requiredFeatures.every((feat) => capabilities.features.includes(feat));
+  return requiredFeatures.every((feat) => Boolean(capabilities.features?.includes(feat)));
 }
 
 export function isSingleTenantDeployment(capabilities: SiteCapabilities | undefined): boolean {

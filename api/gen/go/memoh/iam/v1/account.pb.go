@@ -780,10 +780,11 @@ func (*ListPasskeysRequest) Descriptor() ([]byte, []int) {
 }
 
 type ListPasskeysResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*Passkey             `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Items          []*Passkey             `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	WebauthnUserId string                 `protobuf:"bytes,2,opt,name=webauthn_user_id,json=webauthnUserId,proto3" json:"webauthn_user_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ListPasskeysResponse) Reset() {
@@ -821,6 +822,13 @@ func (x *ListPasskeysResponse) GetItems() []*Passkey {
 		return x.Items
 	}
 	return nil
+}
+
+func (x *ListPasskeysResponse) GetWebauthnUserId() string {
+	if x != nil {
+		return x.WebauthnUserId
+	}
+	return ""
 }
 
 type RenamePasskeyRequest struct {
@@ -2626,9 +2634,10 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"!FinishPasskeyRegistrationResponse\x12/\n" +
 	"\apasskey\x18\x01 \x01(\v2\x15.memoh.iam.v1.PasskeyR\apasskey\x12%\n" +
 	"\x0erecovery_codes\x18\x02 \x03(\tR\rrecoveryCodes\"\x15\n" +
-	"\x13ListPasskeysRequest\"C\n" +
+	"\x13ListPasskeysRequest\"m\n" +
 	"\x14ListPasskeysResponse\x12+\n" +
-	"\x05items\x18\x01 \x03(\v2\x15.memoh.iam.v1.PasskeyR\x05items\"Q\n" +
+	"\x05items\x18\x01 \x03(\v2\x15.memoh.iam.v1.PasskeyR\x05items\x12(\n" +
+	"\x10webauthn_user_id\x18\x02 \x01(\tR\x0ewebauthnUserId\"Q\n" +
 	"\x14RenamePasskeyRequest\x12\x1d\n" +
 	"\n" +
 	"passkey_id\x18\x01 \x01(\tR\tpasskeyId\x12\x1a\n" +

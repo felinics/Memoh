@@ -101,7 +101,7 @@ func newTestOAuthProvider(t *testing.T, cfg *iam.Config) *testOAuthProvider {
 	server.Start()
 	// No request is sent until the assembling test receives the completed fixture.
 	p.url = server.URL
-	cfg.OAuth.Google = iam.OIDCProviderConfig{Enabled: true, IssuerURL: p.url + "/google", ClientID: testOAuthClientID, ClientSecret: config.NewSecret(testOAuthClientSecret)}
+	cfg.OAuth.Google = iam.GoogleOAuthConfig{Enabled: true, IssuerURL: p.url + "/google", ClientID: testOAuthClientID, ClientSecret: config.NewSecret(testOAuthClientSecret)}
 	cfg.OAuth.Apple = iam.AppleOAuthConfig{
 		Enabled: true, IssuerURL: p.url + "/apple", ClientID: testOAuthClientID, TeamID: testAppleTeam,
 		KeyID: testAppleKID, PrivateKeyPEM: config.NewSecret(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))),

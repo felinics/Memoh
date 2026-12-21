@@ -95,7 +95,7 @@ INSERT INTO public.iam_recovery_codes (id, user_id, code_hmac, created_at) VALUE
 UPDATE public.iam_recovery_codes SET used_at = $2 WHERE id = $1 AND used_at IS NULL;
 
 -- name: LockStepUpOTP :one
-SELECT id, email_normalized, purpose, code_hmac, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 AND purpose = 'STEP_UP' FOR UPDATE;
+SELECT id, email_normalized, purpose, code_hmac, magic_token_sha256, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 AND purpose = 'STEP_UP' FOR UPDATE;
 
 -- name: GetUserPasswordHash :one
 SELECT user_id, password_hash, updated_at

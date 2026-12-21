@@ -163,6 +163,32 @@ func (r *SessionRepo) ListSessions(_ context.Context, _ db.GlobalReader, f ports
 	return out, nil
 }
 
+func (r *SessionRepo) ListRecentCustomerSessionsForDeviceCheck(_ context.Context, _ db.GlobalReader, userID public.UserID) ([]ports.SessionDeviceSnapshot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var sessions []public.Session
+	for _, s := range r.byID {
+		if s.UserID == userID {
+			sessions = append(sessions, s)
+		}
+	}
+	slices.SortFunc(sessions, func(a, b public.Session) int {
+		return -compareTimeUUID(a.CreatedAt, a.ID, b.CreatedAt, b.ID)
+	})
+	const maxRecent = 20
+	if len(sessions) > maxRecent {
+		sessions = sessions[:maxRecent]
+	}
+	out := make([]ports.SessionDeviceSnapshot, 0, len(sessions))
+	for _, s := range sessions {
+		out = append(out, ports.SessionDeviceSnapshot{
+			UserAgentSummary: s.UserAgentSummary,
+			IPMasked:         s.IPMasked,
+		})
+	}
+	return out, nil
+}
+
 func (r *SessionRepo) RevokeSession(_ context.Context, _ db.GlobalExec, userID public.UserID, id uuid.UUID, at time.Time) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

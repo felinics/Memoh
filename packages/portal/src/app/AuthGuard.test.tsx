@@ -21,7 +21,13 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  PENDING_OAUTH_METHOD_STORAGE_KEY,
+  readLastAuthMethod,
+  setPendingOAuthMethod,
+} from '#shared/auth/lastAuthMethod';
 import { getMessages, setActiveLocale } from '#shared/i18n';
+import { PORTAL_LOGIN_STORAGE_KEY } from '#shared/session/sessionSync';
 import {
   getActiveTenantId,
   readUserLastTenantId,
@@ -498,5 +504,32 @@ describe('AuthGuard, RouteFallback, and UserAccountMenu loading states', () => {
 
     expect(await screen.findByTestId('login-route')).toBeTruthy();
     expect(screen.queryByTestId('protected-content')).toBeNull();
+  });
+
+  it('consumes pending OAuth method, persists lastAuthMethod, and broadcasts session start on OAuth landing', async () => {
+    setPendingOAuthMethod('github');
+    mocks.getSiteMeta.mockResolvedValue({
+      capabilities: { tenancyMode: TenancyMode.SINGLE, authMethods: ['oauth_github'], features: [] },
+    });
+    mocks.getMe.mockResolvedValue({
+      user: { id: 'usr_oauth_landing', email: 'oauth@example.com' },
+    });
+    mocks.listMyTenants.mockResolvedValue({
+      items: [{ tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
+    });
+
+    renderGuardedRoute();
+
+    expect(await screen.findByTestId('protected-content')).toBeTruthy();
+    expect(readLastAuthMethod()).toBe('oauth_github');
+    expect(window.sessionStorage.getItem(PENDING_OAUTH_METHOD_STORAGE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(PORTAL_LOGIN_STORAGE_KEY)).toContain('"userId":"usr_oauth_landing"');
+
+    // Ordinary reloads without a pending OAuth marker do not emit redundant login broadcasts.
+    cleanup();
+    window.localStorage.removeItem(PORTAL_LOGIN_STORAGE_KEY);
+    renderGuardedRoute();
+    expect(await screen.findByTestId('protected-content')).toBeTruthy();
+    expect(window.localStorage.getItem(PORTAL_LOGIN_STORAGE_KEY)).toBeNull();
   });
 });

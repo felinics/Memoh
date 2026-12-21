@@ -5,7 +5,11 @@
   "inbox": {
     "security_alert": {
       "title": "Security alert on your {app_name} account",
-      "body": "{summary} (UTC: {occurred_at}). If this was not you, revoke active sessions immediately."
+      "body": "{summary} (UTC: {occurred_at}). If this was not you, revoke active sessions immediately.",
+      "body_with_details": "{summary} ({details}; UTC: {occurred_at}). If this was not you, revoke active sessions immediately.",
+      "detail_device": "Device: {device}",
+      "detail_ip": "IP address: {ip}",
+      "detail_separator": " · "
     }
   },
   "security_alert": {
@@ -26,7 +30,8 @@
       "password_reset": "An administrator reset your account password and signed out all active sessions.",
       "passkey_cloned": "A passkey sign-in attempt was blocked because the authenticator counter indicated possible cloning.",
       "email_admin_changed": "An administrator changed your account email address to {new_email} and signed out all active sessions.",
-      "tenant_ownership_transferred": "An administrator transferred ownership of one of your teams."
+      "tenant_ownership_transferred": "An administrator transferred ownership of one of your teams.",
+      "new_device_login": "A new sign-in to your account was detected from an unrecognized device."
     }
   }
 }

@@ -2103,6 +2103,414 @@ func (*CancelPendingSignupResponse) Descriptor() ([]byte, []int) {
 	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{35}
 }
 
+type BeginGoogleOneTapRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginGoogleOneTapRequest) Reset() {
+	*x = BeginGoogleOneTapRequest{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginGoogleOneTapRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginGoogleOneTapRequest) ProtoMessage() {}
+
+func (x *BeginGoogleOneTapRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginGoogleOneTapRequest.ProtoReflect.Descriptor instead.
+func (*BeginGoogleOneTapRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{36}
+}
+
+type BeginGoogleOneTapResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	ClientId      string                 `protobuf:"bytes,2,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	Nonce         string                 `protobuf:"bytes,3,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginGoogleOneTapResponse) Reset() {
+	*x = BeginGoogleOneTapResponse{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginGoogleOneTapResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginGoogleOneTapResponse) ProtoMessage() {}
+
+func (x *BeginGoogleOneTapResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginGoogleOneTapResponse.ProtoReflect.Descriptor instead.
+func (*BeginGoogleOneTapResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *BeginGoogleOneTapResponse) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *BeginGoogleOneTapResponse) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *BeginGoogleOneTapResponse) GetNonce() string {
+	if x != nil {
+		return x.Nonce
+	}
+	return ""
+}
+
+type CompleteGoogleOneTapRequest struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Credential            string                 `protobuf:"bytes,1,opt,name=credential,proto3" json:"credential,omitempty"`
+	TenantInvitationToken string                 `protobuf:"bytes,2,opt,name=tenant_invitation_token,json=tenantInvitationToken,proto3" json:"tenant_invitation_token,omitempty"`
+	SignupInviteCode      string                 `protobuf:"bytes,3,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
+	Locale                string                 `protobuf:"bytes,4,opt,name=locale,proto3" json:"locale,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *CompleteGoogleOneTapRequest) Reset() {
+	*x = CompleteGoogleOneTapRequest{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteGoogleOneTapRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteGoogleOneTapRequest) ProtoMessage() {}
+
+func (x *CompleteGoogleOneTapRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteGoogleOneTapRequest.ProtoReflect.Descriptor instead.
+func (*CompleteGoogleOneTapRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *CompleteGoogleOneTapRequest) GetCredential() string {
+	if x != nil {
+		return x.Credential
+	}
+	return ""
+}
+
+func (x *CompleteGoogleOneTapRequest) GetTenantInvitationToken() string {
+	if x != nil {
+		return x.TenantInvitationToken
+	}
+	return ""
+}
+
+func (x *CompleteGoogleOneTapRequest) GetSignupInviteCode() string {
+	if x != nil {
+		return x.SignupInviteCode
+	}
+	return ""
+}
+
+func (x *CompleteGoogleOneTapRequest) GetLocale() string {
+	if x != nil {
+		return x.Locale
+	}
+	return ""
+}
+
+type CompleteGoogleOneTapResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Outcome        AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User           *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Tenants        []*TenantMembership    `protobuf:"bytes,3,rep,name=tenants,proto3" json:"tenants,omitempty"`
+	ActiveTenantId string                 `protobuf:"bytes,4,opt,name=active_tenant_id,json=activeTenantId,proto3" json:"active_tenant_id,omitempty"`
+	MfaTicket      string                 `protobuf:"bytes,5,opt,name=mfa_ticket,json=mfaTicket,proto3" json:"mfa_ticket,omitempty"`
+	MfaMethods     []string               `protobuf:"bytes,6,rep,name=mfa_methods,json=mfaMethods,proto3" json:"mfa_methods,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CompleteGoogleOneTapResponse) Reset() {
+	*x = CompleteGoogleOneTapResponse{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteGoogleOneTapResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteGoogleOneTapResponse) ProtoMessage() {}
+
+func (x *CompleteGoogleOneTapResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteGoogleOneTapResponse.ProtoReflect.Descriptor instead.
+func (*CompleteGoogleOneTapResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *CompleteGoogleOneTapResponse) GetOutcome() AuthOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return AuthOutcome_AUTH_OUTCOME_UNSPECIFIED
+}
+
+func (x *CompleteGoogleOneTapResponse) GetUser() *User {
+	if x != nil {
+		return x.User
+	}
+	return nil
+}
+
+func (x *CompleteGoogleOneTapResponse) GetTenants() []*TenantMembership {
+	if x != nil {
+		return x.Tenants
+	}
+	return nil
+}
+
+func (x *CompleteGoogleOneTapResponse) GetActiveTenantId() string {
+	if x != nil {
+		return x.ActiveTenantId
+	}
+	return ""
+}
+
+func (x *CompleteGoogleOneTapResponse) GetMfaTicket() string {
+	if x != nil {
+		return x.MfaTicket
+	}
+	return ""
+}
+
+func (x *CompleteGoogleOneTapResponse) GetMfaMethods() []string {
+	if x != nil {
+		return x.MfaMethods
+	}
+	return nil
+}
+
+type VerifyEmailMagicLinkRequest struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	MagicToken            string                 `protobuf:"bytes,1,opt,name=magic_token,json=magicToken,proto3" json:"magic_token,omitempty"`
+	TenantInvitationToken string                 `protobuf:"bytes,2,opt,name=tenant_invitation_token,json=tenantInvitationToken,proto3" json:"tenant_invitation_token,omitempty"`
+	SignupInviteCode      string                 `protobuf:"bytes,3,opt,name=signup_invite_code,json=signupInviteCode,proto3" json:"signup_invite_code,omitempty"`
+	UserDisplayName       string                 `protobuf:"bytes,4,opt,name=user_display_name,json=userDisplayName,proto3" json:"user_display_name,omitempty"`
+	TenantDisplayName     string                 `protobuf:"bytes,5,opt,name=tenant_display_name,json=tenantDisplayName,proto3" json:"tenant_display_name,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *VerifyEmailMagicLinkRequest) Reset() {
+	*x = VerifyEmailMagicLinkRequest{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyEmailMagicLinkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyEmailMagicLinkRequest) ProtoMessage() {}
+
+func (x *VerifyEmailMagicLinkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyEmailMagicLinkRequest.ProtoReflect.Descriptor instead.
+func (*VerifyEmailMagicLinkRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *VerifyEmailMagicLinkRequest) GetMagicToken() string {
+	if x != nil {
+		return x.MagicToken
+	}
+	return ""
+}
+
+func (x *VerifyEmailMagicLinkRequest) GetTenantInvitationToken() string {
+	if x != nil {
+		return x.TenantInvitationToken
+	}
+	return ""
+}
+
+func (x *VerifyEmailMagicLinkRequest) GetSignupInviteCode() string {
+	if x != nil {
+		return x.SignupInviteCode
+	}
+	return ""
+}
+
+func (x *VerifyEmailMagicLinkRequest) GetUserDisplayName() string {
+	if x != nil {
+		return x.UserDisplayName
+	}
+	return ""
+}
+
+func (x *VerifyEmailMagicLinkRequest) GetTenantDisplayName() string {
+	if x != nil {
+		return x.TenantDisplayName
+	}
+	return ""
+}
+
+type VerifyEmailMagicLinkResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Outcome        AuthOutcome            `protobuf:"varint,1,opt,name=outcome,proto3,enum=memoh.iam.v1.AuthOutcome" json:"outcome,omitempty"`
+	User           *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	Tenants        []*TenantMembership    `protobuf:"bytes,3,rep,name=tenants,proto3" json:"tenants,omitempty"`
+	ActiveTenantId string                 `protobuf:"bytes,4,opt,name=active_tenant_id,json=activeTenantId,proto3" json:"active_tenant_id,omitempty"`
+	MfaTicket      string                 `protobuf:"bytes,5,opt,name=mfa_ticket,json=mfaTicket,proto3" json:"mfa_ticket,omitempty"`
+	MfaMethods     []string               `protobuf:"bytes,6,rep,name=mfa_methods,json=mfaMethods,proto3" json:"mfa_methods,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *VerifyEmailMagicLinkResponse) Reset() {
+	*x = VerifyEmailMagicLinkResponse{}
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyEmailMagicLinkResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyEmailMagicLinkResponse) ProtoMessage() {}
+
+func (x *VerifyEmailMagicLinkResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_auth_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyEmailMagicLinkResponse.ProtoReflect.Descriptor instead.
+func (*VerifyEmailMagicLinkResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_auth_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *VerifyEmailMagicLinkResponse) GetOutcome() AuthOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return AuthOutcome_AUTH_OUTCOME_UNSPECIFIED
+}
+
+func (x *VerifyEmailMagicLinkResponse) GetUser() *User {
+	if x != nil {
+		return x.User
+	}
+	return nil
+}
+
+func (x *VerifyEmailMagicLinkResponse) GetTenants() []*TenantMembership {
+	if x != nil {
+		return x.Tenants
+	}
+	return nil
+}
+
+func (x *VerifyEmailMagicLinkResponse) GetActiveTenantId() string {
+	if x != nil {
+		return x.ActiveTenantId
+	}
+	return ""
+}
+
+func (x *VerifyEmailMagicLinkResponse) GetMfaTicket() string {
+	if x != nil {
+		return x.MfaTicket
+	}
+	return ""
+}
+
+func (x *VerifyEmailMagicLinkResponse) GetMfaMethods() []string {
+	if x != nil {
+		return x.MfaMethods
+	}
+	return nil
+}
+
 var File_memoh_iam_v1_auth_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_v1_auth_proto_rawDesc = "" +
@@ -2257,7 +2665,44 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\x12\x1b\n" +
 	"\treturn_to\x18\x05 \x01(\tR\breturnTo\"\x1c\n" +
 	"\x1aCancelPendingSignupRequest\"\x1d\n" +
-	"\x1bCancelPendingSignupResponse2\xe7\x10\n" +
+	"\x1bCancelPendingSignupResponse\"\x1a\n" +
+	"\x18BeginGoogleOneTapRequest\"h\n" +
+	"\x19BeginGoogleOneTapResponse\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1b\n" +
+	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12\x14\n" +
+	"\x05nonce\x18\x03 \x01(\tR\x05nonce\"\xbb\x01\n" +
+	"\x1bCompleteGoogleOneTapRequest\x12\x1e\n" +
+	"\n" +
+	"credential\x18\x01 \x01(\tR\n" +
+	"credential\x126\n" +
+	"\x17tenant_invitation_token\x18\x02 \x01(\tR\x15tenantInvitationToken\x12,\n" +
+	"\x12signup_invite_code\x18\x03 \x01(\tR\x10signupInviteCode\x12\x16\n" +
+	"\x06locale\x18\x04 \x01(\tR\x06locale\"\x9f\x02\n" +
+	"\x1cCompleteGoogleOneTapResponse\x123\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x128\n" +
+	"\atenants\x18\x03 \x03(\v2\x1e.memoh.iam.v1.TenantMembershipR\atenants\x12(\n" +
+	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\x12\x1d\n" +
+	"\n" +
+	"mfa_ticket\x18\x05 \x01(\tR\tmfaTicket\x12\x1f\n" +
+	"\vmfa_methods\x18\x06 \x03(\tR\n" +
+	"mfaMethods\"\x80\x02\n" +
+	"\x1bVerifyEmailMagicLinkRequest\x12\x1f\n" +
+	"\vmagic_token\x18\x01 \x01(\tR\n" +
+	"magicToken\x126\n" +
+	"\x17tenant_invitation_token\x18\x02 \x01(\tR\x15tenantInvitationToken\x12,\n" +
+	"\x12signup_invite_code\x18\x03 \x01(\tR\x10signupInviteCode\x12*\n" +
+	"\x11user_display_name\x18\x04 \x01(\tR\x0fuserDisplayName\x12.\n" +
+	"\x13tenant_display_name\x18\x05 \x01(\tR\x11tenantDisplayName\"\x9f\x02\n" +
+	"\x1cVerifyEmailMagicLinkResponse\x123\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\x19.memoh.iam.v1.AuthOutcomeR\aoutcome\x12&\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x128\n" +
+	"\atenants\x18\x03 \x03(\v2\x1e.memoh.iam.v1.TenantMembershipR\atenants\x12(\n" +
+	"\x10active_tenant_id\x18\x04 \x01(\tR\x0eactiveTenantId\x12\x1d\n" +
+	"\n" +
+	"mfa_ticket\x18\x05 \x01(\tR\tmfaTicket\x12\x1f\n" +
+	"\vmfa_methods\x18\x06 \x03(\tR\n" +
+	"mfaMethods2\xc3\x13\n" +
 	"\vAuthService\x12q\n" +
 	"\fSendEmailOTP\x12!.memoh.iam.v1.SendEmailOTPRequest\x1a\".memoh.iam.v1.SendEmailOTPResponse\"\x1a\x8a\xb5\x18\x02\b\x01\x92\xb5\x18\x10\n" +
 	"\x0esend_email_otp\x12c\n" +
@@ -2278,7 +2723,10 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\x0fPollDeviceToken\x12$.memoh.iam.v1.PollDeviceTokenRequest\x1a%.memoh.iam.v1.PollDeviceTokenResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12i\n" +
 	"\x10GetPendingSignup\x12%.memoh.iam.v1.GetPendingSignupRequest\x1a&.memoh.iam.v1.GetPendingSignupResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12c\n" +
 	"\x0eCompleteSignup\x12#.memoh.iam.v1.CompleteSignupRequest\x1a$.memoh.iam.v1.CompleteSignupResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12r\n" +
-	"\x13CancelPendingSignup\x12(.memoh.iam.v1.CancelPendingSignupRequest\x1a).memoh.iam.v1.CancelPendingSignupResponse\"\x06\x8a\xb5\x18\x02\b\x01\x1a\x06\x8a\xb5\x18\x02\b\x01B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
+	"\x13CancelPendingSignup\x12(.memoh.iam.v1.CancelPendingSignupRequest\x1a).memoh.iam.v1.CancelPendingSignupResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12l\n" +
+	"\x11BeginGoogleOneTap\x12&.memoh.iam.v1.BeginGoogleOneTapRequest\x1a'.memoh.iam.v1.BeginGoogleOneTapResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12u\n" +
+	"\x14CompleteGoogleOneTap\x12).memoh.iam.v1.CompleteGoogleOneTapRequest\x1a*.memoh.iam.v1.CompleteGoogleOneTapResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12u\n" +
+	"\x14VerifyEmailMagicLink\x12).memoh.iam.v1.VerifyEmailMagicLinkRequest\x1a*.memoh.iam.v1.VerifyEmailMagicLinkResponse\"\x06\x8a\xb5\x18\x02\b\x01\x1a\x06\x8a\xb5\x18\x02\b\x01B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
 
 var (
 	file_memoh_iam_v1_auth_proto_rawDescOnce sync.Once
@@ -2292,7 +2740,7 @@ func file_memoh_iam_v1_auth_proto_rawDescGZIP() []byte {
 	return file_memoh_iam_v1_auth_proto_rawDescData
 }
 
-var file_memoh_iam_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
+var file_memoh_iam_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_memoh_iam_v1_auth_proto_goTypes = []any{
 	(*SendEmailOTPRequest)(nil),                // 0: memoh.iam.v1.SendEmailOTPRequest
 	(*SendEmailOTPResponse)(nil),               // 1: memoh.iam.v1.SendEmailOTPResponse
@@ -2330,84 +2778,102 @@ var file_memoh_iam_v1_auth_proto_goTypes = []any{
 	(*CompleteSignupResponse)(nil),             // 33: memoh.iam.v1.CompleteSignupResponse
 	(*CancelPendingSignupRequest)(nil),         // 34: memoh.iam.v1.CancelPendingSignupRequest
 	(*CancelPendingSignupResponse)(nil),        // 35: memoh.iam.v1.CancelPendingSignupResponse
-	(*timestamppb.Timestamp)(nil),              // 36: google.protobuf.Timestamp
-	(AuthOutcome)(0),                           // 37: memoh.iam.v1.AuthOutcome
-	(*User)(nil),                               // 38: memoh.iam.v1.User
-	(*TenantMembership)(nil),                   // 39: memoh.iam.v1.TenantMembership
-	(*AcceptedLegalDocument)(nil),              // 40: memoh.iam.v1.AcceptedLegalDocument
-	(*PersonalAccessToken)(nil),                // 41: memoh.iam.v1.PersonalAccessToken
-	(*PendingSignup)(nil),                      // 42: memoh.iam.v1.PendingSignup
+	(*BeginGoogleOneTapRequest)(nil),           // 36: memoh.iam.v1.BeginGoogleOneTapRequest
+	(*BeginGoogleOneTapResponse)(nil),          // 37: memoh.iam.v1.BeginGoogleOneTapResponse
+	(*CompleteGoogleOneTapRequest)(nil),        // 38: memoh.iam.v1.CompleteGoogleOneTapRequest
+	(*CompleteGoogleOneTapResponse)(nil),       // 39: memoh.iam.v1.CompleteGoogleOneTapResponse
+	(*VerifyEmailMagicLinkRequest)(nil),        // 40: memoh.iam.v1.VerifyEmailMagicLinkRequest
+	(*VerifyEmailMagicLinkResponse)(nil),       // 41: memoh.iam.v1.VerifyEmailMagicLinkResponse
+	(*timestamppb.Timestamp)(nil),              // 42: google.protobuf.Timestamp
+	(AuthOutcome)(0),                           // 43: memoh.iam.v1.AuthOutcome
+	(*User)(nil),                               // 44: memoh.iam.v1.User
+	(*TenantMembership)(nil),                   // 45: memoh.iam.v1.TenantMembership
+	(*AcceptedLegalDocument)(nil),              // 46: memoh.iam.v1.AcceptedLegalDocument
+	(*PersonalAccessToken)(nil),                // 47: memoh.iam.v1.PersonalAccessToken
+	(*PendingSignup)(nil),                      // 48: memoh.iam.v1.PendingSignup
 }
 var file_memoh_iam_v1_auth_proto_depIdxs = []int32{
-	36, // 0: memoh.iam.v1.SendEmailOTPResponse.expires_at:type_name -> google.protobuf.Timestamp
-	37, // 1: memoh.iam.v1.VerifyEmailOTPResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	38, // 2: memoh.iam.v1.VerifyEmailOTPResponse.user:type_name -> memoh.iam.v1.User
-	39, // 3: memoh.iam.v1.VerifyEmailOTPResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
-	40, // 4: memoh.iam.v1.RegisterWithPasswordRequest.accepted_agreements:type_name -> memoh.iam.v1.AcceptedLegalDocument
-	37, // 5: memoh.iam.v1.RegisterWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	38, // 6: memoh.iam.v1.RegisterWithPasswordResponse.user:type_name -> memoh.iam.v1.User
-	39, // 7: memoh.iam.v1.RegisterWithPasswordResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
-	37, // 8: memoh.iam.v1.LoginWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	38, // 9: memoh.iam.v1.LoginWithPasswordResponse.user:type_name -> memoh.iam.v1.User
-	39, // 10: memoh.iam.v1.LoginWithPasswordResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
-	37, // 11: memoh.iam.v1.FinishPasskeyLoginResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	38, // 12: memoh.iam.v1.FinishPasskeyLoginResponse.user:type_name -> memoh.iam.v1.User
-	39, // 13: memoh.iam.v1.FinishPasskeyLoginResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
-	37, // 14: memoh.iam.v1.VerifyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	38, // 15: memoh.iam.v1.VerifyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
-	39, // 16: memoh.iam.v1.VerifyMFAChallengeResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
-	37, // 17: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	38, // 18: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
-	39, // 19: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
-	36, // 20: memoh.iam.v1.InspectDeviceAuthorizationResponse.expires_at:type_name -> google.protobuf.Timestamp
-	36, // 21: memoh.iam.v1.PollDeviceTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
-	41, // 22: memoh.iam.v1.PollDeviceTokenResponse.pat:type_name -> memoh.iam.v1.PersonalAccessToken
-	42, // 23: memoh.iam.v1.GetPendingSignupResponse.pending_signup:type_name -> memoh.iam.v1.PendingSignup
-	40, // 24: memoh.iam.v1.CompleteSignupRequest.accepted_agreements:type_name -> memoh.iam.v1.AcceptedLegalDocument
-	37, // 25: memoh.iam.v1.CompleteSignupResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
-	38, // 26: memoh.iam.v1.CompleteSignupResponse.user:type_name -> memoh.iam.v1.User
-	39, // 27: memoh.iam.v1.CompleteSignupResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
-	0,  // 28: memoh.iam.v1.AuthService.SendEmailOTP:input_type -> memoh.iam.v1.SendEmailOTPRequest
-	2,  // 29: memoh.iam.v1.AuthService.VerifyEmailOTP:input_type -> memoh.iam.v1.VerifyEmailOTPRequest
-	4,  // 30: memoh.iam.v1.AuthService.RegisterWithPassword:input_type -> memoh.iam.v1.RegisterWithPasswordRequest
-	6,  // 31: memoh.iam.v1.AuthService.LoginWithPassword:input_type -> memoh.iam.v1.LoginWithPasswordRequest
-	8,  // 32: memoh.iam.v1.AuthService.BeginPasskeyLogin:input_type -> memoh.iam.v1.BeginPasskeyLoginRequest
-	10, // 33: memoh.iam.v1.AuthService.FinishPasskeyLogin:input_type -> memoh.iam.v1.FinishPasskeyLoginRequest
-	12, // 34: memoh.iam.v1.AuthService.VerifyMFAChallenge:input_type -> memoh.iam.v1.VerifyMFAChallengeRequest
-	14, // 35: memoh.iam.v1.AuthService.BeginPasskeyMFAChallenge:input_type -> memoh.iam.v1.BeginPasskeyMFAChallengeRequest
-	16, // 36: memoh.iam.v1.AuthService.FinishPasskeyMFAChallenge:input_type -> memoh.iam.v1.FinishPasskeyMFAChallengeRequest
-	18, // 37: memoh.iam.v1.AuthService.Logout:input_type -> memoh.iam.v1.LogoutRequest
-	20, // 38: memoh.iam.v1.AuthService.StartDeviceAuthorization:input_type -> memoh.iam.v1.StartDeviceAuthorizationRequest
-	22, // 39: memoh.iam.v1.AuthService.InspectDeviceAuthorization:input_type -> memoh.iam.v1.InspectDeviceAuthorizationRequest
-	24, // 40: memoh.iam.v1.AuthService.ApproveDeviceAuthorization:input_type -> memoh.iam.v1.ApproveDeviceAuthorizationRequest
-	26, // 41: memoh.iam.v1.AuthService.DenyDeviceAuthorization:input_type -> memoh.iam.v1.DenyDeviceAuthorizationRequest
-	28, // 42: memoh.iam.v1.AuthService.PollDeviceToken:input_type -> memoh.iam.v1.PollDeviceTokenRequest
-	30, // 43: memoh.iam.v1.AuthService.GetPendingSignup:input_type -> memoh.iam.v1.GetPendingSignupRequest
-	32, // 44: memoh.iam.v1.AuthService.CompleteSignup:input_type -> memoh.iam.v1.CompleteSignupRequest
-	34, // 45: memoh.iam.v1.AuthService.CancelPendingSignup:input_type -> memoh.iam.v1.CancelPendingSignupRequest
-	1,  // 46: memoh.iam.v1.AuthService.SendEmailOTP:output_type -> memoh.iam.v1.SendEmailOTPResponse
-	3,  // 47: memoh.iam.v1.AuthService.VerifyEmailOTP:output_type -> memoh.iam.v1.VerifyEmailOTPResponse
-	5,  // 48: memoh.iam.v1.AuthService.RegisterWithPassword:output_type -> memoh.iam.v1.RegisterWithPasswordResponse
-	7,  // 49: memoh.iam.v1.AuthService.LoginWithPassword:output_type -> memoh.iam.v1.LoginWithPasswordResponse
-	9,  // 50: memoh.iam.v1.AuthService.BeginPasskeyLogin:output_type -> memoh.iam.v1.BeginPasskeyLoginResponse
-	11, // 51: memoh.iam.v1.AuthService.FinishPasskeyLogin:output_type -> memoh.iam.v1.FinishPasskeyLoginResponse
-	13, // 52: memoh.iam.v1.AuthService.VerifyMFAChallenge:output_type -> memoh.iam.v1.VerifyMFAChallengeResponse
-	15, // 53: memoh.iam.v1.AuthService.BeginPasskeyMFAChallenge:output_type -> memoh.iam.v1.BeginPasskeyMFAChallengeResponse
-	17, // 54: memoh.iam.v1.AuthService.FinishPasskeyMFAChallenge:output_type -> memoh.iam.v1.FinishPasskeyMFAChallengeResponse
-	19, // 55: memoh.iam.v1.AuthService.Logout:output_type -> memoh.iam.v1.LogoutResponse
-	21, // 56: memoh.iam.v1.AuthService.StartDeviceAuthorization:output_type -> memoh.iam.v1.StartDeviceAuthorizationResponse
-	23, // 57: memoh.iam.v1.AuthService.InspectDeviceAuthorization:output_type -> memoh.iam.v1.InspectDeviceAuthorizationResponse
-	25, // 58: memoh.iam.v1.AuthService.ApproveDeviceAuthorization:output_type -> memoh.iam.v1.ApproveDeviceAuthorizationResponse
-	27, // 59: memoh.iam.v1.AuthService.DenyDeviceAuthorization:output_type -> memoh.iam.v1.DenyDeviceAuthorizationResponse
-	29, // 60: memoh.iam.v1.AuthService.PollDeviceToken:output_type -> memoh.iam.v1.PollDeviceTokenResponse
-	31, // 61: memoh.iam.v1.AuthService.GetPendingSignup:output_type -> memoh.iam.v1.GetPendingSignupResponse
-	33, // 62: memoh.iam.v1.AuthService.CompleteSignup:output_type -> memoh.iam.v1.CompleteSignupResponse
-	35, // 63: memoh.iam.v1.AuthService.CancelPendingSignup:output_type -> memoh.iam.v1.CancelPendingSignupResponse
-	46, // [46:64] is the sub-list for method output_type
-	28, // [28:46] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	42, // 0: memoh.iam.v1.SendEmailOTPResponse.expires_at:type_name -> google.protobuf.Timestamp
+	43, // 1: memoh.iam.v1.VerifyEmailOTPResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	44, // 2: memoh.iam.v1.VerifyEmailOTPResponse.user:type_name -> memoh.iam.v1.User
+	45, // 3: memoh.iam.v1.VerifyEmailOTPResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
+	46, // 4: memoh.iam.v1.RegisterWithPasswordRequest.accepted_agreements:type_name -> memoh.iam.v1.AcceptedLegalDocument
+	43, // 5: memoh.iam.v1.RegisterWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	44, // 6: memoh.iam.v1.RegisterWithPasswordResponse.user:type_name -> memoh.iam.v1.User
+	45, // 7: memoh.iam.v1.RegisterWithPasswordResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
+	43, // 8: memoh.iam.v1.LoginWithPasswordResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	44, // 9: memoh.iam.v1.LoginWithPasswordResponse.user:type_name -> memoh.iam.v1.User
+	45, // 10: memoh.iam.v1.LoginWithPasswordResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
+	43, // 11: memoh.iam.v1.FinishPasskeyLoginResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	44, // 12: memoh.iam.v1.FinishPasskeyLoginResponse.user:type_name -> memoh.iam.v1.User
+	45, // 13: memoh.iam.v1.FinishPasskeyLoginResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
+	43, // 14: memoh.iam.v1.VerifyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	44, // 15: memoh.iam.v1.VerifyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
+	45, // 16: memoh.iam.v1.VerifyMFAChallengeResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
+	43, // 17: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	44, // 18: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.user:type_name -> memoh.iam.v1.User
+	45, // 19: memoh.iam.v1.FinishPasskeyMFAChallengeResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
+	42, // 20: memoh.iam.v1.InspectDeviceAuthorizationResponse.expires_at:type_name -> google.protobuf.Timestamp
+	42, // 21: memoh.iam.v1.PollDeviceTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	47, // 22: memoh.iam.v1.PollDeviceTokenResponse.pat:type_name -> memoh.iam.v1.PersonalAccessToken
+	48, // 23: memoh.iam.v1.GetPendingSignupResponse.pending_signup:type_name -> memoh.iam.v1.PendingSignup
+	46, // 24: memoh.iam.v1.CompleteSignupRequest.accepted_agreements:type_name -> memoh.iam.v1.AcceptedLegalDocument
+	43, // 25: memoh.iam.v1.CompleteSignupResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	44, // 26: memoh.iam.v1.CompleteSignupResponse.user:type_name -> memoh.iam.v1.User
+	45, // 27: memoh.iam.v1.CompleteSignupResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
+	43, // 28: memoh.iam.v1.CompleteGoogleOneTapResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	44, // 29: memoh.iam.v1.CompleteGoogleOneTapResponse.user:type_name -> memoh.iam.v1.User
+	45, // 30: memoh.iam.v1.CompleteGoogleOneTapResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
+	43, // 31: memoh.iam.v1.VerifyEmailMagicLinkResponse.outcome:type_name -> memoh.iam.v1.AuthOutcome
+	44, // 32: memoh.iam.v1.VerifyEmailMagicLinkResponse.user:type_name -> memoh.iam.v1.User
+	45, // 33: memoh.iam.v1.VerifyEmailMagicLinkResponse.tenants:type_name -> memoh.iam.v1.TenantMembership
+	0,  // 34: memoh.iam.v1.AuthService.SendEmailOTP:input_type -> memoh.iam.v1.SendEmailOTPRequest
+	2,  // 35: memoh.iam.v1.AuthService.VerifyEmailOTP:input_type -> memoh.iam.v1.VerifyEmailOTPRequest
+	4,  // 36: memoh.iam.v1.AuthService.RegisterWithPassword:input_type -> memoh.iam.v1.RegisterWithPasswordRequest
+	6,  // 37: memoh.iam.v1.AuthService.LoginWithPassword:input_type -> memoh.iam.v1.LoginWithPasswordRequest
+	8,  // 38: memoh.iam.v1.AuthService.BeginPasskeyLogin:input_type -> memoh.iam.v1.BeginPasskeyLoginRequest
+	10, // 39: memoh.iam.v1.AuthService.FinishPasskeyLogin:input_type -> memoh.iam.v1.FinishPasskeyLoginRequest
+	12, // 40: memoh.iam.v1.AuthService.VerifyMFAChallenge:input_type -> memoh.iam.v1.VerifyMFAChallengeRequest
+	14, // 41: memoh.iam.v1.AuthService.BeginPasskeyMFAChallenge:input_type -> memoh.iam.v1.BeginPasskeyMFAChallengeRequest
+	16, // 42: memoh.iam.v1.AuthService.FinishPasskeyMFAChallenge:input_type -> memoh.iam.v1.FinishPasskeyMFAChallengeRequest
+	18, // 43: memoh.iam.v1.AuthService.Logout:input_type -> memoh.iam.v1.LogoutRequest
+	20, // 44: memoh.iam.v1.AuthService.StartDeviceAuthorization:input_type -> memoh.iam.v1.StartDeviceAuthorizationRequest
+	22, // 45: memoh.iam.v1.AuthService.InspectDeviceAuthorization:input_type -> memoh.iam.v1.InspectDeviceAuthorizationRequest
+	24, // 46: memoh.iam.v1.AuthService.ApproveDeviceAuthorization:input_type -> memoh.iam.v1.ApproveDeviceAuthorizationRequest
+	26, // 47: memoh.iam.v1.AuthService.DenyDeviceAuthorization:input_type -> memoh.iam.v1.DenyDeviceAuthorizationRequest
+	28, // 48: memoh.iam.v1.AuthService.PollDeviceToken:input_type -> memoh.iam.v1.PollDeviceTokenRequest
+	30, // 49: memoh.iam.v1.AuthService.GetPendingSignup:input_type -> memoh.iam.v1.GetPendingSignupRequest
+	32, // 50: memoh.iam.v1.AuthService.CompleteSignup:input_type -> memoh.iam.v1.CompleteSignupRequest
+	34, // 51: memoh.iam.v1.AuthService.CancelPendingSignup:input_type -> memoh.iam.v1.CancelPendingSignupRequest
+	36, // 52: memoh.iam.v1.AuthService.BeginGoogleOneTap:input_type -> memoh.iam.v1.BeginGoogleOneTapRequest
+	38, // 53: memoh.iam.v1.AuthService.CompleteGoogleOneTap:input_type -> memoh.iam.v1.CompleteGoogleOneTapRequest
+	40, // 54: memoh.iam.v1.AuthService.VerifyEmailMagicLink:input_type -> memoh.iam.v1.VerifyEmailMagicLinkRequest
+	1,  // 55: memoh.iam.v1.AuthService.SendEmailOTP:output_type -> memoh.iam.v1.SendEmailOTPResponse
+	3,  // 56: memoh.iam.v1.AuthService.VerifyEmailOTP:output_type -> memoh.iam.v1.VerifyEmailOTPResponse
+	5,  // 57: memoh.iam.v1.AuthService.RegisterWithPassword:output_type -> memoh.iam.v1.RegisterWithPasswordResponse
+	7,  // 58: memoh.iam.v1.AuthService.LoginWithPassword:output_type -> memoh.iam.v1.LoginWithPasswordResponse
+	9,  // 59: memoh.iam.v1.AuthService.BeginPasskeyLogin:output_type -> memoh.iam.v1.BeginPasskeyLoginResponse
+	11, // 60: memoh.iam.v1.AuthService.FinishPasskeyLogin:output_type -> memoh.iam.v1.FinishPasskeyLoginResponse
+	13, // 61: memoh.iam.v1.AuthService.VerifyMFAChallenge:output_type -> memoh.iam.v1.VerifyMFAChallengeResponse
+	15, // 62: memoh.iam.v1.AuthService.BeginPasskeyMFAChallenge:output_type -> memoh.iam.v1.BeginPasskeyMFAChallengeResponse
+	17, // 63: memoh.iam.v1.AuthService.FinishPasskeyMFAChallenge:output_type -> memoh.iam.v1.FinishPasskeyMFAChallengeResponse
+	19, // 64: memoh.iam.v1.AuthService.Logout:output_type -> memoh.iam.v1.LogoutResponse
+	21, // 65: memoh.iam.v1.AuthService.StartDeviceAuthorization:output_type -> memoh.iam.v1.StartDeviceAuthorizationResponse
+	23, // 66: memoh.iam.v1.AuthService.InspectDeviceAuthorization:output_type -> memoh.iam.v1.InspectDeviceAuthorizationResponse
+	25, // 67: memoh.iam.v1.AuthService.ApproveDeviceAuthorization:output_type -> memoh.iam.v1.ApproveDeviceAuthorizationResponse
+	27, // 68: memoh.iam.v1.AuthService.DenyDeviceAuthorization:output_type -> memoh.iam.v1.DenyDeviceAuthorizationResponse
+	29, // 69: memoh.iam.v1.AuthService.PollDeviceToken:output_type -> memoh.iam.v1.PollDeviceTokenResponse
+	31, // 70: memoh.iam.v1.AuthService.GetPendingSignup:output_type -> memoh.iam.v1.GetPendingSignupResponse
+	33, // 71: memoh.iam.v1.AuthService.CompleteSignup:output_type -> memoh.iam.v1.CompleteSignupResponse
+	35, // 72: memoh.iam.v1.AuthService.CancelPendingSignup:output_type -> memoh.iam.v1.CancelPendingSignupResponse
+	37, // 73: memoh.iam.v1.AuthService.BeginGoogleOneTap:output_type -> memoh.iam.v1.BeginGoogleOneTapResponse
+	39, // 74: memoh.iam.v1.AuthService.CompleteGoogleOneTap:output_type -> memoh.iam.v1.CompleteGoogleOneTapResponse
+	41, // 75: memoh.iam.v1.AuthService.VerifyEmailMagicLink:output_type -> memoh.iam.v1.VerifyEmailMagicLinkResponse
+	55, // [55:76] is the sub-list for method output_type
+	34, // [34:55] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_memoh_iam_v1_auth_proto_init() }
@@ -2422,7 +2888,7 @@ func file_memoh_iam_v1_auth_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_iam_v1_auth_proto_rawDesc), len(file_memoh_iam_v1_auth_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   36,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

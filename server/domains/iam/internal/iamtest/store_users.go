@@ -3,6 +3,7 @@ package iamtest
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"sync"
 	"time"
 	"uuid"
@@ -301,10 +302,26 @@ func (r *SecurityEventRepo) InsertAuthSecurityEvent(_ context.Context, _ db.Glob
 	return nil
 }
 
+func populatePasskeyMetadata(key *ports.Passkey) {
+	if key.Passkey.CredentialID == "" && len(key.CredentialID) > 0 {
+		key.Passkey.CredentialID = base64.RawURLEncoding.EncodeToString(key.CredentialID)
+	}
+	if key.Passkey.AAGUID == "" && len(key.AAGUID) == 16 {
+		var id uuid.UUID
+		copy(id[:], key.AAGUID)
+		if id != uuid.Nil() {
+			key.Passkey.AAGUID = id.String()
+		}
+	}
+}
+
 func (r *PasskeyRepo) Seed(keys ...ports.Passkey) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.keys = append(r.keys, keys...)
+	for _, k := range keys {
+		populatePasskeyMetadata(&k)
+		r.keys = append(r.keys, k)
+	}
 }
 
 func (r *PasskeyRepo) ListPasskeys(_ context.Context, _ db.GlobalTx, userID public.UserID) ([]ports.Passkey, error) {
@@ -313,6 +330,7 @@ func (r *PasskeyRepo) ListPasskeys(_ context.Context, _ db.GlobalTx, userID publ
 	var out []ports.Passkey
 	for _, k := range r.keys {
 		if k.UserID == userID {
+			populatePasskeyMetadata(&k)
 			out = append(out, k)
 		}
 	}
@@ -322,6 +340,7 @@ func (r *PasskeyRepo) ListPasskeys(_ context.Context, _ db.GlobalTx, userID publ
 func (r *PasskeyRepo) InsertPasskey(_ context.Context, _ db.GlobalTx, key ports.Passkey) (public.Passkey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	populatePasskeyMetadata(&key)
 	r.keys = append(r.keys, key)
 	return key.Passkey, nil
 }

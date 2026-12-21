@@ -106,6 +106,24 @@ type VerifyEmailOTPInput struct {
 	UserAgent string
 }
 
+// VerifyEmailMagicLinkInput verifies ownership of the email bound to a one-click magic link token.
+type VerifyEmailMagicLinkInput struct {
+	// MagicToken is the raw bearer magic link token presented from the login email URL.
+	MagicToken string `json:"-"`
+	// UserDisplayName optionally sets the display name when provisioning a new user.
+	UserDisplayName string
+	// TenantDisplayName optionally sets the initial tenant name when provisioning a new user.
+	TenantDisplayName string
+	// TenantInvitationToken is an optional pending tenant invitation token applied upon signup.
+	TenantInvitationToken string `json:"-"`
+	// SignupInviteCode is an optional signup invitation code redeemed by an admission extension upon signup.
+	SignupInviteCode string `json:"-"`
+	// ClientIP is the caller IP recorded on the resulting session.
+	ClientIP string
+	// UserAgent is the caller User-Agent recorded on the resulting session.
+	UserAgent string
+}
+
 // AuthOutcome is the typed authentication or signup admission decision returned by customer auth flows.
 type AuthOutcome string
 

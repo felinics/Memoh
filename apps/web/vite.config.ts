@@ -100,6 +100,7 @@ export default defineConfig(({ mode }) => {
   const proxy = {
     '^/memoh\\.': { target: publicTarget, changeOrigin: true },
     '/auth/': { target: publicTarget, changeOrigin: true },
+    '/.well-known/': { target: publicTarget, changeOrigin: true },
   };
 
   return {

@@ -136,12 +136,16 @@ type Dependencies struct {
 type Module struct {
 	tenancyMode               public.TenancyMode
 	admissionPolicy           public.AdmissionPolicy
+	primaryAuthMethod         string
+	oauthDisplayOrder         []string
 	requireSignupConfirmation bool
 	requiredLegalDocuments    []public.LegalDocument
 	signupAdmission           iamspi.SignupAdmissionHook
 	emailOTPEnabled           bool
 	localPasswordEnabled      bool
 	webAuthnEnabled           bool
+	webAuthnRPID              string
+	googleOneTapEnabled       bool
 	totpEnabled               bool
 	clock                     shared.Clock
 	policy                    *shared.Policy
@@ -184,22 +188,20 @@ func New(cfg Config, deps Dependencies) *Module {
 		custSettings: custSettings, fedSettings: fedSettings, rates: rates, mailer: mailer,
 		security: security, sessions: sessions, providers: providers, clock: clock,
 	})
-	handlers := transport.New(transport.Services{
-		AuthIdentity: svcs.identity, AuthFactor: svcs.factor, AuthFederation: svcs.federation,
-		AccountIdentity: svcs.identity, AccountFactor: svcs.factor, AccountFederation: svcs.federation,
-		Tenant: svcs.tenant, Credential: svcs.credential,
-		Authz: svcs.credential, Providers: providers,
-	}, transportOpts)
-
+	handlers := buildTransportHandlers(svcs, providers, transportOpts)
 	return &Module{
 		tenancyMode:               cfg.Tenancy.Mode,
 		admissionPolicy:           cfg.Admission.Policy(),
+		primaryAuthMethod:         strings.TrimSpace(cfg.PrimaryAuthMethod),
+		oauthDisplayOrder:         normalizedOAuthDisplayOrder(cfg.OAuth.DisplayOrder),
 		requireSignupConfirmation: cfg.Signup.RequireSignupConfirmation,
 		requiredLegalDocuments:    cfg.Signup.LegalDocuments(),
 		signupAdmission:           deps.Extension.SignupAdmission,
 		emailOTPEnabled:           emailOTPEnabled,
 		localPasswordEnabled:      cfg.LocalPassword.Enabled,
 		webAuthnEnabled:           cfg.WebAuthn.Enabled(),
+		webAuthnRPID:              configuredWebAuthnRPID(cfg.WebAuthn),
+		googleOneTapEnabled:       cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled,
 		totpEnabled:               custSettings.TOTPKeyring != nil,
 		clock:                     clock,
 		policy:                    policy,
@@ -210,12 +212,32 @@ func New(cfg Config, deps Dependencies) *Module {
 		federationSvc:             svcs.federation,
 		directorySvc:              svcs.directory,
 		handlers:                  handlers,
-		jobOpts: iamjobs.Options{
-			Enqueuer:        deps.Jobs,
-			CleanupInterval: cfg.CleanupInterval,
-			CleanupTimeout:  cfg.CleanupTimeout,
-			Now:             deps.Now,
-		},
+		jobOpts:                   newModuleJobOptions(cfg, deps),
+	}
+}
+
+func buildTransportHandlers(svcs wiredServices, providers *iamspi.IdentityProviderRegistry, opts transport.Options) *transport.Handlers {
+	return transport.New(transport.Services{
+		AuthIdentity: svcs.identity, AuthFactor: svcs.factor, AuthFederation: svcs.federation,
+		AccountIdentity: svcs.identity, AccountFactor: svcs.factor, AccountFederation: svcs.federation,
+		Tenant: svcs.tenant, Credential: svcs.credential,
+		Authz: svcs.credential, Providers: providers,
+	}, opts)
+}
+
+func configuredWebAuthnRPID(cfg WebAuthnConfig) string {
+	if !cfg.Enabled() {
+		return ""
+	}
+	return strings.TrimSpace(cfg.RPID)
+}
+
+func newModuleJobOptions(cfg Config, deps Dependencies) iamjobs.Options {
+	return iamjobs.Options{
+		Enqueuer:        deps.Jobs,
+		CleanupInterval: cfg.CleanupInterval,
+		CleanupTimeout:  cfg.CleanupTimeout,
+		Now:             deps.Now,
 	}
 }
 
@@ -307,7 +329,7 @@ func initWebAuthn(cfg WebAuthnConfig, challengeTTLMinutes int) ports.WebAuthnPro
 	wa, err := webauthn.New(webauthn.Config{
 		RPID:             cfg.RPID,
 		RPDisplayName:    cfg.RPDisplayName,
-		RPOrigins:        cfg.RPOrigins,
+		RPOrigins:        cfg.effectiveRPOrigins(),
 		ChallengeTimeout: time.Duration(challengeTTLMinutes) * time.Minute,
 		AllowLegacyES256: cfg.allowLegacyES256(),
 	})
@@ -320,6 +342,7 @@ func initWebAuthn(cfg WebAuthnConfig, challengeTTLMinutes int) ports.WebAuthnPro
 func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSettings) {
 	cust := shared.CustomerSettings{
 		PublicBaseURL:             cfg.PublicBaseURL,
+		FrontendBaseURL:           cfg.FrontendBaseURL,
 		TenancyMode:               cfg.Tenancy.Mode,
 		SingleTenantName:          cfg.Tenancy.SingleTenant.DefaultTenantName,
 		SingleTenantSlug:          cfg.Tenancy.SingleTenant.DefaultTenantSlug,
@@ -355,6 +378,7 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		FirstFactorWindow:         time.Duration(cfg.FirstFactorWindowMinutes) * time.Minute,
 		FactorAlertTTL:            time.Duration(cfg.FactorAlertTTLHours) * time.Hour,
 		LoginPath:                 cfg.Routes.LoginPath,
+		LoginMagicPath:            cfg.Routes.LoginMagicPath,
 		TenantInvitePathPrefix:    cfg.Routes.TenantInvitePathPrefix,
 		EmailChangeCancelPath:     cfg.Routes.EmailChangeCancelPath,
 		MaxTenantsPerUser:         cfg.MaxTenantsPerUser,
@@ -439,12 +463,14 @@ func (m *Module) CustomerOAuthProviderDisplayNames() map[string]string {
 
 // CustomerAuthMethods returns the deterministic list of customer sign-in methods
 // advertised by this IAM module (optional email_otp when an outbound mailer, job enqueuer, and otp_pepper are wired,
-// optional password, optional passkey, and oauth_<provider> for every registered customer-plane IdentityProvider).
+// optional password, optional passkey, and oauth_<provider> for every registered customer-plane IdentityProvider,
+// ordered by iam.oauth.display_order first and remaining registered providers alphabetically).
 func (m *Module) CustomerAuthMethods() []string {
 	if m == nil {
 		return nil
 	}
-	methods := make([]string, 0, 3+len(m.RegisteredOAuthProviders()))
+	orderedProviders := OrderOAuthProviders(m.RegisteredOAuthProviders(), m.oauthDisplayOrder)
+	methods := make([]string, 0, 3+len(orderedProviders))
 	if m.emailOTPEnabled {
 		methods = append(methods, metrics.AuthnMethodEmailOTP)
 	}
@@ -454,23 +480,43 @@ func (m *Module) CustomerAuthMethods() []string {
 	if m.webAuthnEnabled {
 		methods = append(methods, metrics.AuthnMethodPasskey)
 	}
-	for _, name := range m.RegisteredOAuthProviders() {
+	for _, name := range orderedProviders {
 		methods = append(methods, metrics.AuthnMethodOAuthPrefix+name)
 	}
 	return methods
 }
 
+// PrimaryAuthMethod returns the configured preferred customer authentication method, or empty string when unset.
+func (m *Module) PrimaryAuthMethod() string {
+	if m == nil {
+		return ""
+	}
+	return m.primaryAuthMethod
+}
+
+// WebAuthnRPID returns the configured WebAuthn relying party identifier when passkeys are enabled, or empty string otherwise.
+func (m *Module) WebAuthnRPID() string {
+	if m == nil || !m.webAuthnEnabled {
+		return ""
+	}
+	return m.webAuthnRPID
+}
+
 // ValidatePrimaryAuth enforces the fail-fast invariant that at least one primary
 // registration/login method (email_otp, local_password, or a customer OAuth/OIDC provider)
-// is active. Passkey-only deployments cannot register user #1 and therefore fail fast.
+// is active, and that any configured primary_auth_method matches an enabled customer auth method.
+// Passkey-only deployments cannot register user #1 and therefore fail fast.
 func (m *Module) ValidatePrimaryAuth() error {
 	if m == nil {
 		return errors.New("iam: module is nil")
 	}
-	if m.emailOTPEnabled || m.localPasswordEnabled || len(m.RegisteredOAuthProviders()) > 0 {
-		return nil
+	if !m.emailOTPEnabled && !m.localPasswordEnabled && len(m.RegisteredOAuthProviders()) == 0 {
+		return errors.New("iam: at least one primary customer authentication method must be enabled (configure an outbound mailer for email_otp, enable iam.local_password, or configure a customer OAuth/OIDC provider)")
 	}
-	return errors.New("iam: at least one primary customer authentication method must be enabled (configure an outbound mailer for email_otp, enable iam.local_password, or configure a customer OAuth/OIDC provider)")
+	if m.primaryAuthMethod != "" && !slices.Contains(m.CustomerAuthMethods(), m.primaryAuthMethod) {
+		return fmt.Errorf("iam: primary_auth_method %q is not among enabled customer auth methods %v", m.primaryAuthMethod, m.CustomerAuthMethods())
+	}
+	return nil
 }
 
 // NeedsInitialSetup reports whether a single_tenant deployment has not yet bootstrapped its initial owner and default tenant.
@@ -523,7 +569,7 @@ func (m *Module) SiteFeatures() []string {
 	if m == nil {
 		return nil
 	}
-	features := make([]string, 0, 5)
+	features := make([]string, 0, 6)
 	if m.emailOTPEnabled {
 		features = append(features, "iam.email_change", "iam.invite_email")
 	} else {
@@ -534,6 +580,9 @@ func (m *Module) SiteFeatures() []string {
 	}
 	if m.webAuthnEnabled {
 		features = append(features, "iam.passkey")
+	}
+	if m.googleOneTapEnabled {
+		features = append(features, "iam.google_one_tap")
 	}
 	if m.totpEnabled {
 		features = append(features, "iam.totp")

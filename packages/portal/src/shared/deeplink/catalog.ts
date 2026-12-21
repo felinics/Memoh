@@ -3,6 +3,7 @@ import { sanitizeReturnTo } from './safeReturnTo';
 export const PORTAL_ROUTE_PATHS = {
   login: '/login',
   loginMfa: '/login/mfa',
+  loginMagic: '/login/magic',
   loginHelp: '/login/help',
   signupComplete: '/signup/complete',
   device: '/device',
@@ -148,6 +149,12 @@ export type LoginHrefQuery = {
 export type LoginMfaHrefQuery = {
   readonly return_to?: string;
   readonly methods?: string;
+};
+
+export type LoginMagicHrefQuery = {
+  readonly return_to?: string;
+  readonly invite_token?: string;
+  readonly signup_invite_code?: string;
 };
 
 export type LoginHelpHrefQuery = {
@@ -307,17 +314,19 @@ export function parseLoginHelpSearch(search: Record<string, unknown>): LoginHelp
   };
 }
 
-export function inferAccountTabFromSearch(search: AccountSettingsSearch): OssAccountTab {
+export function inferAccountTabFromSearch(search: AccountSettingsSearch, hash?: string): OssAccountTab {
   if (search.tab) return search.tab;
   if (search.modal === 'mfa-setup') return 'security';
-  if (search.focus?.startsWith('account.security.')) return 'security';
-  if (search.focus === 'account.tokens') return 'tokens';
+  const targetAnchor = search.focus ?? hash?.replace(/^#/, '').trim();
+  if (targetAnchor?.startsWith('account.security.')) return 'security';
+  if (targetAnchor === 'account.tokens') return 'tokens';
   return 'profile';
 }
 
-export function inferNotificationsTabFromSearch(search: NotificationsSearch): OssNotificationsTab {
+export function inferNotificationsTabFromSearch(search: NotificationsSearch, hash?: string): OssNotificationsTab {
   if (search.tab) return search.tab;
-  if (search.focus === 'notifications.preferences') return 'preferences';
+  const targetAnchor = search.focus ?? hash?.replace(/^#/, '').trim();
+  if (targetAnchor === 'notifications.preferences') return 'preferences';
   return 'inbox';
 }
 
@@ -400,6 +409,15 @@ export const ossPortalHref = {
       methods: query.methods,
     });
   },
+  loginMagic(query?: LoginMagicHrefQuery): string {
+    if (!query) return PORTAL_ROUTE_PATHS.loginMagic;
+    const safeReturnTo = query.return_to ? sanitizeReturnTo(query.return_to) : undefined;
+    return buildDeepLinkUrl(PORTAL_ROUTE_PATHS.loginMagic, {
+      return_to: safeReturnTo && safeReturnTo !== '/' ? safeReturnTo : undefined,
+      invite_token: query.invite_token,
+      signup_invite_code: query.signup_invite_code,
+    });
+  },
   loginHelp(query?: LoginHelpHrefQuery): string {
     if (!query) return PORTAL_ROUTE_PATHS.loginHelp;
     const normalizedTopic = query.topic
@@ -441,6 +459,13 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
     id: 'login.mfa',
     path: PORTAL_ROUTE_PATHS.loginMfa,
     allowedParams: ['methods', 'return_to'],
+    anchors: [],
+    modals: [],
+  },
+  {
+    id: 'login.magic',
+    path: PORTAL_ROUTE_PATHS.loginMagic,
+    allowedParams: ['return_to', 'invite_token', 'signup_invite_code'],
     anchors: [],
     modals: [],
   },

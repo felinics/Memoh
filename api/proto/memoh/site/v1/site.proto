@@ -32,6 +32,8 @@ message SiteCapabilities {
   bool require_signup_confirmation = 8;
   repeated LegalDocument required_legal_documents = 9;
   map<string, string> oauth_provider_display_names = 10;
+  string primary_auth_method = 11;
+  string webauthn_rp_id = 12;
 }
 
 // ErrorTrackingConfig advertises optional public client-side error tracking settings.

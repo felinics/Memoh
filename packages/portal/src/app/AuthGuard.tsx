@@ -5,12 +5,14 @@ import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { isUnauthenticatedError } from '#shared/api/errors';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
+import { consumePendingOAuthMethod, recordLastAuthMethod } from '#shared/auth/lastAuthMethod';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { resetPortalTenantQueries } from '#shared/auth/tenantLifecycle';
 import { useMeQuery, useMyTenantsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
 import { PORTAL_ROUTE_PATHS } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { useMessages } from '#shared/i18n';
+import { broadcastPortalSessionStarted } from '#shared/session/sessionSync';
 import {
   buildHrefWithoutTenantId,
   getActiveTenantId,
@@ -47,6 +49,15 @@ export function AuthGuard() {
   const unauthenticated =
     (meQuery.isError && isUnauthenticatedError(meQuery.error)) ||
     (!meQuery.isPending && !meQuery.isError && tenantsQuery.isError && isUnauthenticatedError(tenantsQuery.error));
+
+  useEffect(() => {
+    if (!authenticated || !userId) return;
+    const pendingOAuth = consumePendingOAuthMethod();
+    if (pendingOAuth) {
+      recordLastAuthMethod(pendingOAuth);
+      broadcastPortalSessionStarted(userId);
+    }
+  }, [authenticated, userId]);
 
   useEffect(() => {
     if (!unauthenticated) {

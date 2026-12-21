@@ -11,6 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/webauthn"
@@ -41,13 +43,18 @@ const (
 	maxSignupTicketTTLMinutes     = 60
 	maxLegalDocVersionLen         = 64
 	maxLegalDocURLLen             = 512
+	maxWebAuthnRORLabels          = 5
 )
 
-var legalDocTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
+var (
+	legalDocTypePattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
+	authMethodSlugPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+)
 
 // RoutesConfig defines external client redirect paths and backend callback routes rendered into links.
 type RoutesConfig struct {
 	LoginPath              string `json:"login_path" doc:"Frontend relative path for customer sign-in redirects"`
+	LoginMagicPath         string `json:"login_magic_path,omitzero" doc:"Frontend relative path handling email magic link sign-in links"`
 	MFAPath                string `json:"mfa_path" doc:"Frontend relative path for second-factor MFA challenge redirects"`
 	SignupCompletePath     string `json:"signup_complete_path,omitzero" doc:"Frontend relative path for pre-signup consent and account confirmation redirects"`
 	DeviceVerifyPath       string `json:"device_verify_path" doc:"Frontend relative path for RFC 8628 CLI device authorization verification"`
@@ -61,6 +68,7 @@ type WebAuthnConfig struct {
 	RPID             string   `json:"rp_id" doc:"WebAuthn relying party identifier (effective domain without scheme or port)"`
 	RPDisplayName    string   `json:"rp_display_name" doc:"Human-readable relying party name displayed in browser passkey prompts"`
 	RPOrigins        []string `json:"rp_origins" doc:"Allowed browser origins permitted to complete WebAuthn passkey ceremonies"`
+	RelatedOrigins   []string `json:"related_origins,omitzero" doc:"Optional cross-domain origins published at /.well-known/webauthn for WebAuthn Related Origin Requests (at most 5 unique registrable domain labels)"`
 	AllowLegacyES256 *bool    `json:"allow_legacy_es256,omitempty" doc:"Whether to append legacy ES256 (-7) at the end of WebAuthn pubKeyCredParams for older authenticators (defaults to true; set false to enforce PQC/CNSA 2.0-only algorithms)"`
 }
 
@@ -122,6 +130,7 @@ type Config struct {
 	PublicBaseURL             string                   `json:"public_base_url"`
 	FrontendBaseURL           string                   `json:"frontend_base_url"`
 	Tenancy                   TenancyConfig            `json:"tenancy,omitzero" doc:"Tenant topology mode (single_tenant or multi_tenant) and single-tenant default tenant settings"`
+	PrimaryAuthMethod         string                   `json:"primary_auth_method,omitzero" doc:"Optional preferred customer authentication method promoted as the primary sign-in path (must match an enabled method such as email_otp, password, passkey, or oauth_google)"`
 	LocalPassword             LocalPasswordConfig      `json:"local_password,omitzero" doc:"Optional customer local email+password authentication settings (Argon2id)"`
 	OAuth                     CustomerOAuthConfig      `json:"oauth,omitzero"`
 	SessionCookieName         string                   `json:"session_cookie_name"`
@@ -206,6 +215,78 @@ func (w WebAuthnConfig) allowLegacyES256() bool {
 	return *w.AllowLegacyES256
 }
 
+func (w WebAuthnConfig) normalizedRelatedOrigins() []string {
+	if len(w.RelatedOrigins) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(w.RelatedOrigins))
+	seen := make(map[string]struct{}, len(w.RelatedOrigins))
+	for _, raw := range w.RelatedOrigins {
+		origin, ok := canonicalOrigin(raw)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[origin]; dup {
+			continue
+		}
+		seen[origin] = struct{}{}
+		out = append(out, origin)
+	}
+	return out
+}
+
+func (w WebAuthnConfig) effectiveRPOrigins() []string {
+	related := w.normalizedRelatedOrigins()
+	if len(related) == 0 {
+		return w.RPOrigins
+	}
+	out := make([]string, 0, len(w.RPOrigins)+len(related))
+	seen := make(map[string]struct{}, len(w.RPOrigins)+len(related))
+	for _, raw := range w.RPOrigins {
+		key := strings.TrimSpace(raw)
+		if canonical, ok := canonicalOrigin(raw); ok {
+			key = canonical
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, raw)
+	}
+	for _, origin := range related {
+		if _, dup := seen[origin]; dup {
+			continue
+		}
+		seen[origin] = struct{}{}
+		out = append(out, origin)
+	}
+	return out
+}
+
+func canonicalOrigin(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil {
+		return "", false
+	}
+	if u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", false
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), true
+}
+
+func relatedOriginLabel(host string) string {
+	lower := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if etld1, err := publicsuffix.EffectiveTLDPlusOne(lower); err == nil && etld1 != "" {
+		label, _, _ := strings.Cut(etld1, ".")
+		return label
+	}
+	return lower
+}
+
 func defaultAdmissionConfig() AdmissionConfig {
 	return AdmissionConfig{
 		OpenSignup:              false,
@@ -216,6 +297,7 @@ func defaultAdmissionConfig() AdmissionConfig {
 func defaultRoutesConfig() RoutesConfig {
 	return RoutesConfig{
 		LoginPath:              shared.DefaultLoginPath,
+		LoginMagicPath:         shared.DefaultLoginMagicPath,
 		MFAPath:                shared.DefaultMFAPath,
 		SignupCompletePath:     shared.DefaultSignupCompletePath,
 		DeviceVerifyPath:       shared.DefaultDeviceVerifyPath,
@@ -241,6 +323,7 @@ func defaultZero[T comparable](dst *T, fallback T) {
 func (r RoutesConfig) withDefaults() RoutesConfig {
 	d := defaultRoutesConfig()
 	defaultString(&r.LoginPath, d.LoginPath)
+	defaultString(&r.LoginMagicPath, d.LoginMagicPath)
 	defaultString(&r.MFAPath, d.MFAPath)
 	defaultString(&r.SignupCompletePath, d.SignupCompletePath)
 	defaultString(&r.DeviceVerifyPath, d.DeviceVerifyPath)
@@ -345,7 +428,7 @@ func (c Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.validateOperationalSettings(); err != nil {
 		return err
 	}
-	if err := c.validateRoutesAndSecurity(); err != nil {
+	if err := c.validateRoutesAndSecurity(opts); err != nil {
 		return err
 	}
 	if err := c.validateSignupConfig(opts); err != nil {
@@ -498,6 +581,9 @@ func (c Config) validateTenancyAndPassword() error {
 	if c.LocalPassword.MaxLength < c.LocalPassword.MinLength || c.LocalPassword.MaxLength > domain.MaxPasswordMaxLength {
 		return fmt.Errorf("iam: local_password.max_length must satisfy min_length <= max_length <= %d", domain.MaxPasswordMaxLength)
 	}
+	if method := strings.TrimSpace(c.PrimaryAuthMethod); method != "" && !authMethodSlugPattern.MatchString(method) {
+		return errors.New("iam: primary_auth_method must match ^[a-z][a-z0-9_-]{0,63}$")
+	}
 	return nil
 }
 
@@ -536,9 +622,10 @@ func (c Config) validateOperationalSettings() error {
 	return nil
 }
 
-func (c Config) validateRoutesAndSecurity() error {
+func (c Config) validateRoutesAndSecurity(opts ValidateOptions) error {
 	for _, route := range []struct{ name, path string }{
 		{"login_path", c.Routes.LoginPath},
+		{"login_magic_path", c.Routes.LoginMagicPath},
 		{"mfa_path", c.Routes.MFAPath},
 		{"signup_complete_path", c.Routes.SignupCompletePath},
 		{"device_verify_path", c.Routes.DeviceVerifyPath},
@@ -556,16 +643,47 @@ func (c Config) validateRoutesAndSecurity() error {
 	if err := c.validateTOTPKeys(); err != nil {
 		return err
 	}
+	if err := c.validateWebAuthnRelatedOrigins(opts.AllowPrivateHTTP); err != nil {
+		return err
+	}
 	if c.WebAuthn.Enabled() {
 		if _, err := webauthn.New(webauthn.Config{
 			RPID:             c.WebAuthn.RPID,
 			RPDisplayName:    c.WebAuthn.RPDisplayName,
-			RPOrigins:        c.WebAuthn.RPOrigins,
+			RPOrigins:        c.WebAuthn.effectiveRPOrigins(),
 			ChallengeTimeout: time.Duration(c.FactorChallengeTTLMinutes) * time.Minute,
 			AllowLegacyES256: c.WebAuthn.allowLegacyES256(),
 		}); err != nil {
 			return fmt.Errorf("iam: invalid webauthn config: %w", err)
 		}
+	}
+	return nil
+}
+
+func (c Config) validateWebAuthnRelatedOrigins(allowPrivateHTTP bool) error {
+	if len(c.WebAuthn.RelatedOrigins) == 0 {
+		return nil
+	}
+	if !c.WebAuthn.Enabled() {
+		return errors.New("iam: webauthn.related_origins requires webauthn to be enabled")
+	}
+	labels := make(map[string]struct{}, maxWebAuthnRORLabels)
+	for i, raw := range c.WebAuthn.RelatedOrigins {
+		origin, ok := canonicalOrigin(raw)
+		if !ok {
+			return fmt.Errorf("iam: webauthn.related_origins[%d] must be a bare origin without path, query, or fragment", i)
+		}
+		if err := validateAuthURL("webauthn.related_origins", origin, false, allowPrivateHTTP); err != nil {
+			return err
+		}
+		u, err := url.Parse(origin)
+		if err != nil {
+			return fmt.Errorf("iam: webauthn.related_origins[%d] is invalid: %w", i, err)
+		}
+		labels[relatedOriginLabel(u.Hostname())] = struct{}{}
+	}
+	if len(labels) > maxWebAuthnRORLabels {
+		return fmt.Errorf("iam: webauthn.related_origins may reference at most %d unique registrable domain labels", maxWebAuthnRORLabels)
 	}
 	return nil
 }

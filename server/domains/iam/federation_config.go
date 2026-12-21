@@ -25,10 +25,23 @@ const (
 
 // CustomerOAuthConfig configures the independently enabled customer sign-in providers.
 type CustomerOAuthConfig struct {
-	Google OIDCProviderConfig `json:"google,omitzero"`
-	GitHub GitHubOAuthConfig  `json:"github,omitzero"`
-	Apple  AppleOAuthConfig   `json:"apple,omitzero"`
-	OIDC   CustomerOIDCConfig `json:"oidc,omitzero" doc:"Optional generic OpenID Connect provider for customer sign-in"`
+	DisplayOrder []string           `json:"display_order,omitzero" doc:"Optional ordered list of lowercase customer OAuth provider slugs controlling display order on sign-in pages (unlisted registered providers follow alphabetically)"`
+	Google       GoogleOAuthConfig  `json:"google,omitzero"`
+	GitHub       GitHubOAuthConfig  `json:"github,omitzero"`
+	Apple        AppleOAuthConfig   `json:"apple,omitzero"`
+	OIDC         CustomerOIDCConfig `json:"oidc,omitzero" doc:"Optional generic OpenID Connect provider for customer sign-in"`
+}
+
+// GoogleOAuthConfig configures Google OIDC sign-in and optional Google One Tap (FedCM).
+type GoogleOAuthConfig struct {
+	Enabled                 bool          `json:"enabled" doc:"Whether Google customer sign-in is enabled"`
+	IssuerURL               string        `json:"issuer_url" doc:"Google OpenID Connect issuer URL (defaults to https://accounts.google.com)"`
+	ClientID                string        `json:"client_id" doc:"Google OAuth 2.0 client identifier"`
+	ClientSecret            config.Secret `json:"client_secret" doc:"Google OAuth 2.0 client secret used during authorization code exchange"`
+	GroupsClaim             string        `json:"groups_claim,omitzero" doc:"Optional ID token claim name carrying group memberships"`
+	AllowedAuthorizeOrigins []string      `json:"allowed_authorize_origins,omitzero" doc:"Optional extra allowed authorization endpoint origins beyond the issuer origin"`
+	AllowedSigningAlgs      []string      `json:"allowed_signing_algs,omitzero" doc:"Allowed Google ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)"`
+	OneTapEnabled           bool          `json:"one_tap_enabled,omitzero" doc:"Whether Google One Tap (FedCM) ID token sign-in is enabled on the login page (requires google.enabled)"`
 }
 
 // CustomerOIDCConfig configures a generic OpenID Connect identity provider for customer sign-in.
@@ -79,12 +92,58 @@ type AppleOAuthConfig struct {
 
 func defaultCustomerOAuth() CustomerOAuthConfig {
 	return CustomerOAuthConfig{
-		Google: OIDCProviderConfig{IssuerURL: defaultGoogleIssuerURL},
+		Google: GoogleOAuthConfig{IssuerURL: defaultGoogleIssuerURL},
 		GitHub: GitHubOAuthConfig{
 			AuthURL: defaultGitHubAuthURL, TokenURL: defaultGitHubTokenURL, APIBaseURL: defaultGitHubAPIBaseURL,
 		},
 		Apple: AppleOAuthConfig{IssuerURL: oauthprov.AppleIssuer},
 	}
+}
+
+// OrderOAuthProviders orders registered customer OAuth provider names by displayOrder first
+// (skipping unregistered entries), followed by remaining registered providers in alphabetical order.
+func OrderOAuthProviders(registered, displayOrder []string) []string {
+	if len(registered) == 0 {
+		return nil
+	}
+	registeredSet := make(map[string]struct{}, len(registered))
+	for _, name := range registered {
+		registeredSet[name] = struct{}{}
+	}
+	out := make([]string, 0, len(registered))
+	seen := make(map[string]struct{}, len(registered))
+	for _, raw := range displayOrder {
+		name := strings.TrimSpace(raw)
+		if _, ok := registeredSet[name]; !ok {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	for _, name := range registered {
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	return out
+}
+
+func normalizedOAuthDisplayOrder(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func (c Config) withFederationDefaults() Config {
@@ -146,7 +205,13 @@ func (c Config) validateFederation(opts ValidateOptions) error {
 }
 
 func (c Config) validateOAuthProviders(opts ValidateOptions) error {
+	if err := validateOAuthDisplayOrder(c.OAuth.DisplayOrder); err != nil {
+		return err
+	}
 	g, gh, a, co := c.OAuth.Google, c.OAuth.GitHub, c.OAuth.Apple, c.OAuth.OIDC
+	if g.OneTapEnabled && !g.Enabled {
+		return errors.New("iam: oauth.google.one_tap_enabled requires oauth.google.enabled")
+	}
 	providers := []struct {
 		enabled                  bool
 		name, endpoint, clientID string
@@ -172,6 +237,24 @@ func (c Config) validateOAuthProviders(opts ValidateOptions) error {
 		return err
 	}
 	return validateAppleConfig(a, opts.AllowPrivateHTTP)
+}
+
+func validateOAuthDisplayOrder(order []string) error {
+	if len(order) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(order))
+	for i, raw := range order {
+		slug := strings.TrimSpace(raw)
+		if !authMethodSlugPattern.MatchString(slug) {
+			return fmt.Errorf("iam: oauth.display_order[%d] must be a lowercase provider slug matching ^[a-z][a-z0-9_-]{0,63}$", i)
+		}
+		if _, dup := seen[slug]; dup {
+			return fmt.Errorf("iam: oauth.display_order contains duplicate provider %q", slug)
+		}
+		seen[slug] = struct{}{}
+	}
+	return nil
 }
 
 func validateCustomerOIDCDisplayName(raw string) error {

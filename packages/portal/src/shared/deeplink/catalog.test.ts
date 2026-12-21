@@ -42,6 +42,7 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
       'account-access',
     ]);
     expect(PORTAL_ROUTE_PATHS.loginHelp).toBe('/login/help');
+    expect(PORTAL_ROUTE_PATHS.loginMagic).toBe('/login/magic');
     expect(OSS_DEEP_LINK_ANCHORS).toHaveLength(13);
 
     const catalogIds = OSS_DEEP_LINK_CATALOG.map((entry) => entry.id);
@@ -149,8 +150,14 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(inferAccountTabFromSearch({ focus: 'account.security.passkeys' })).toBe('security');
     expect(inferAccountTabFromSearch({ modal: 'mfa-setup' })).toBe('security');
     expect(inferAccountTabFromSearch({ focus: 'account.tokens' })).toBe('tokens');
+    expect(inferAccountTabFromSearch({}, '#account.security.passkeys')).toBe('security');
+    expect(inferAccountTabFromSearch({}, 'account.security.password')).toBe('security');
+    expect(inferAccountTabFromSearch({}, 'account.security.sessions')).toBe('security');
+    expect(inferAccountTabFromSearch({}, '#account.tokens')).toBe('tokens');
+    expect(inferAccountTabFromSearch({ tab: 'profile' }, '#account.security.passkeys')).toBe('profile');
     expect(inferAccountTabFromSearch({})).toBe('profile');
     expect(inferNotificationsTabFromSearch({ focus: 'notifications.preferences' })).toBe('preferences');
+    expect(inferNotificationsTabFromSearch({}, '#notifications.preferences')).toBe('preferences');
     expect(inferNotificationsTabFromSearch({})).toBe('inbox');
   });
 
@@ -173,6 +180,15 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(ossPortalHref.loginMfa({ return_to: '/notifications', methods: 'totp,passkey' })).toBe(
       '/login/mfa?return_to=%2Fnotifications&methods=totp%2Cpasskey',
     );
+    expect(ossPortalHref.loginMagic()).toBe('/login/magic');
+    expect(
+      ossPortalHref.loginMagic({
+        return_to: '/notifications',
+        invite_token: 'tinv_123',
+        signup_invite_code: 'INV-1',
+      }),
+    ).toBe('/login/magic?return_to=%2Fnotifications&invite_token=tinv_123&signup_invite_code=INV-1');
+    expect(ossPortalHref.loginMagic({ return_to: '//evil.example/phish' })).toBe('/login/magic');
     expect(ossPortalHref.loginHelp()).toBe('/login/help');
     expect(ossPortalHref.loginHelp({ topic: 'mfa', return_to: '/notifications' })).toBe(
       '/login/help?topic=mfa&return_to=%2Fnotifications',

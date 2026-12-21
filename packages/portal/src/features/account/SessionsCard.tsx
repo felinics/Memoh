@@ -11,45 +11,29 @@ import {
   cn,
 } from '@memoh/ui';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Laptop, Trash2 } from 'lucide-react';
+import { Globe, Laptop, Smartphone, Tablet, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useLocale, useMessages } from '#shared/i18n';
+import { parseDeviceAgent, type DeviceKind } from '#shared/lib/deviceAgent';
 import { formatDateTime } from '#shared/lib/format';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
-function formatSessionAgent(summary: string, fallbackId: string): string {
-  const raw = summary.trim();
-  if (!raw) return fallbackId.trim();
-  const browser = /Edg(?:A|iOS)?\//i.test(raw)
-    ? 'Edge'
-    : /OPR\/|Opera/i.test(raw)
-      ? 'Opera'
-      : /Firefox\/|FxiOS\//i.test(raw)
-        ? 'Firefox'
-        : /Chrome\/|CriOS\//i.test(raw)
-          ? 'Chrome'
-          : /Safari\//i.test(raw)
-            ? 'Safari'
-            : null;
-  const os = /iPhone|iPad|iOS/i.test(raw)
-    ? 'iOS'
-    : /Android/i.test(raw)
-      ? 'Android'
-      : /Mac OS X|Macintosh|macOS/i.test(raw)
-        ? 'macOS'
-        : /Windows/i.test(raw)
-          ? 'Windows'
-          : /Linux/i.test(raw)
-            ? 'Linux'
-            : null;
-  if (browser && os) return `${browser}, ${os}`;
-  if (browser) return browser;
-  return raw;
+function SessionDeviceIcon({ kind }: { readonly kind: DeviceKind }) {
+  switch (kind) {
+    case 'mobile':
+      return <Smartphone size={15} className="text-ink-2" aria-hidden="true" data-device-kind="mobile" />;
+    case 'tablet':
+      return <Tablet size={15} className="text-ink-2" aria-hidden="true" data-device-kind="tablet" />;
+    case 'desktop':
+      return <Laptop size={15} className="text-ink-2" aria-hidden="true" data-device-kind="desktop" />;
+    default:
+      return <Globe size={15} className="text-ink-2" aria-hidden="true" data-device-kind="unknown" />;
+  }
 }
 
 export function SessionsCard() {
@@ -174,6 +158,7 @@ export function SessionsCard() {
                 className={cn('transition-opacity', sessionsQuery.isPlaceholderData && 'opacity-60')}
               >
                 {sessions.map((session) => {
+                  const device = parseDeviceAgent(session.userAgentSummary, session.id);
                   const subtitleParts: string[] = [];
                   const ip = session.ipMasked.trim();
                   if (ip) subtitleParts.push(ip);
@@ -186,10 +171,10 @@ export function SessionsCard() {
                   return (
                     <SettingsRow
                       key={session.id}
-                      leading={<Laptop size={15} className="text-ink-2" />}
+                      leading={<SessionDeviceIcon kind={device.deviceKind} />}
                       label={
                         <span className="block truncate" title={session.userAgentSummary || session.id || undefined}>
-                          {formatSessionAgent(session.userAgentSummary, session.id)}
+                          {device.label}
                         </span>
                       }
                       description={subtitleParts.join(', ') || undefined}

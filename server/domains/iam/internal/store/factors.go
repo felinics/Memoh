@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"math"
 	"time"
@@ -132,15 +133,37 @@ func (s *Store) HasOAuthIdentity(ctx context.Context, tx db.GlobalTx, user publi
 }
 
 func toPasskey(row sqlcgen.IamPasskeyCredential) ports.Passkey {
+	var credID string
+	if len(row.CredentialID) > 0 {
+		credID = base64.RawURLEncoding.EncodeToString(row.CredentialID)
+	}
 	metadata := public.Passkey{
-		ID: row.ID, Nickname: row.Nickname, CreatedAt: row.CreatedAt, LastUsedAt: row.LastUsedAt,
-		BackupEligible: row.BackupEligible, BackupState: row.BackupState,
+		ID:             row.ID,
+		Nickname:       row.Nickname,
+		CreatedAt:      row.CreatedAt,
+		LastUsedAt:     row.LastUsedAt,
+		BackupEligible: row.BackupEligible,
+		BackupState:    row.BackupState,
+		CredentialID:   credID,
+		AAGUID:         formatAAGUID(row.Aaguid),
 	}
 	return ports.Passkey{
 		Passkey: metadata,
 		UserID:  public.UserIDFromUUID(row.UserID), CredentialID: row.CredentialID, PublicKey: row.PublicKey,
 		AttestationType: row.AttestationType, AAGUID: row.Aaguid, SignCount: row.SignCount, Transports: row.Transports,
 	}
+}
+
+func formatAAGUID(raw []byte) string {
+	if len(raw) != 16 {
+		return ""
+	}
+	var id uuid.UUID
+	copy(id[:], raw)
+	if id == uuid.Nil() {
+		return ""
+	}
+	return id.String()
 }
 
 // GetMFAStatus reads factor counts without selecting secret verifiers under actor-scoped FORCE RLS.

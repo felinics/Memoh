@@ -146,6 +146,8 @@ type SiteCapabilities struct {
 	RequireSignupConfirmation bool                   `protobuf:"varint,8,opt,name=require_signup_confirmation,json=requireSignupConfirmation,proto3" json:"require_signup_confirmation,omitempty"`
 	RequiredLegalDocuments    []*LegalDocument       `protobuf:"bytes,9,rep,name=required_legal_documents,json=requiredLegalDocuments,proto3" json:"required_legal_documents,omitempty"`
 	OauthProviderDisplayNames map[string]string      `protobuf:"bytes,10,rep,name=oauth_provider_display_names,json=oauthProviderDisplayNames,proto3" json:"oauth_provider_display_names,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	PrimaryAuthMethod         string                 `protobuf:"bytes,11,opt,name=primary_auth_method,json=primaryAuthMethod,proto3" json:"primary_auth_method,omitempty"`
+	WebauthnRpId              string                 `protobuf:"bytes,12,opt,name=webauthn_rp_id,json=webauthnRpId,proto3" json:"webauthn_rp_id,omitempty"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
 }
@@ -248,6 +250,20 @@ func (x *SiteCapabilities) GetOauthProviderDisplayNames() map[string]string {
 		return x.OauthProviderDisplayNames
 	}
 	return nil
+}
+
+func (x *SiteCapabilities) GetPrimaryAuthMethod() string {
+	if x != nil {
+		return x.PrimaryAuthMethod
+	}
+	return ""
+}
+
+func (x *SiteCapabilities) GetWebauthnRpId() string {
+	if x != nil {
+		return x.WebauthnRpId
+	}
+	return ""
 }
 
 // ErrorTrackingConfig advertises optional public client-side error tracking settings.
@@ -595,7 +611,7 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\rLegalDocument\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x10\n" +
-	"\x03url\x18\x03 \x01(\tR\x03url\"\xb0\x05\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"\x86\x06\n" +
 	"\x10SiteCapabilities\x12\x1f\n" +
 	"\vopen_signup\x18\x01 \x01(\bR\n" +
 	"openSignup\x12)\n" +
@@ -608,7 +624,9 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\x1brequire_signup_confirmation\x18\b \x01(\bR\x19requireSignupConfirmation\x12V\n" +
 	"\x18required_legal_documents\x18\t \x03(\v2\x1c.memoh.site.v1.LegalDocumentR\x16requiredLegalDocuments\x12\x7f\n" +
 	"\x1coauth_provider_display_names\x18\n" +
-	" \x03(\v2>.memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntryR\x19oauthProviderDisplayNames\x1aL\n" +
+	" \x03(\v2>.memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntryR\x19oauthProviderDisplayNames\x12.\n" +
+	"\x13primary_auth_method\x18\v \x01(\tR\x11primaryAuthMethod\x12$\n" +
+	"\x0ewebauthn_rp_id\x18\f \x01(\tR\fwebauthnRpId\x1aL\n" +
 	"\x1eOauthProviderDisplayNamesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x97\x02\n" +

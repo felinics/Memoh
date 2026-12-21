@@ -17,7 +17,7 @@ import {
   createRouter,
   useLocation,
 } from '@tanstack/react-router';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -28,12 +28,19 @@ import {
   TENANT_INVITATION_NOT_FOUND_CODE,
 } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import {
+  PENDING_OAUTH_METHOD_STORAGE_KEY,
+  readLastAuthMethod,
+  setPendingOAuthMethod,
+} from '#shared/auth/lastAuthMethod';
 import { getMessages, setActiveLocale, type PortalMessages } from '#shared/i18n';
+import { PORTAL_LOGIN_STORAGE_KEY } from '#shared/session/sessionSync';
 import { getActiveTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 import { SignupCompletePage } from './SignupCompletePage';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
+  getMe: vi.fn<() => Promise<unknown>>(),
   getPendingSignup: vi.fn<() => Promise<unknown>>(),
   completeSignup: vi.fn<(req: unknown) => Promise<unknown>>(),
   cancelPendingSignup: vi.fn<() => Promise<unknown>>(),
@@ -42,6 +49,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('#shared/api/clients', () => ({
   siteClient: {
     getSiteMeta: mocks.getSiteMeta,
+  },
+  accountClient: {
+    getMe: mocks.getMe,
   },
   authClient: {
     getPendingSignup: mocks.getPendingSignup,
@@ -146,6 +156,7 @@ function renderSignupComplete(options?: { readonly initialEntry?: string }) {
 describe('SignupCompletePage', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
     setActiveLocale('en-US');
     setActiveTenantId(null);
     vi.clearAllMocks();
@@ -653,5 +664,59 @@ describe('SignupCompletePage', () => {
     expect(alert.textContent).toBe(getMessages('en-US').error_code_iam_tenant_invitation_not_found());
     expect(screen.queryByText(/Your signup session has expired/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Back to sign in' })).toBeTruthy();
+  });
+
+  it('persists pending OAuth method on signup completion, clears it on cancel, and syncs cross-tab session start', async () => {
+    const user = userEvent.setup();
+    setPendingOAuthMethod('github');
+    mocks.getPendingSignup.mockResolvedValue({
+      pendingSignup: makePendingSignup({ requiredLegalDocuments: [], oauthProvider: 'github' }),
+    });
+    mocks.completeSignup.mockResolvedValueOnce({
+      outcome: AuthOutcome.AUTHENTICATED,
+      activeTenantId: 'tenant_oauth_1',
+      returnTo: '/notifications',
+    });
+
+    renderSignupComplete();
+    await user.click(await screen.findByRole('button', { name: 'Create account' }));
+    expect(await screen.findByTestId('notifications-route')).toBeTruthy();
+    expect(readLastAuthMethod()).toBe('oauth_github');
+    expect(window.sessionStorage.getItem(PENDING_OAUTH_METHOD_STORAGE_KEY)).toBeNull();
+    cleanup();
+
+    // Cancel clears pending OAuth marker without overwriting last-used auth method.
+    window.localStorage.clear();
+    setPendingOAuthMethod('google');
+    mocks.cancelPendingSignup.mockResolvedValueOnce({});
+    renderSignupComplete();
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByTestId('login-route')).toBeTruthy();
+    expect(readLastAuthMethod()).toBeNull();
+    expect(window.sessionStorage.getItem(PENDING_OAUTH_METHOD_STORAGE_KEY)).toBeNull();
+    cleanup();
+
+    // Cross-tab session_started verifies live session and navigates smoothly.
+    mocks.getMe.mockResolvedValueOnce({ user: { id: 'usr_tab_signup', email: 'alice@example.com' } });
+    renderSignupComplete({ initialEntry: '/signup/complete?return_to=%2Fnotifications' });
+    expect(await screen.findByText('alice@example.com')).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGIN_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_started',
+            eventId: 'evt-signup-sync-1',
+            senderId: 'other-tab',
+            userId: 'usr_tab_signup',
+            at: Date.now(),
+          }),
+        }),
+      );
+    });
+
+    expect(await screen.findByTestId('notifications-route')).toBeTruthy();
+    expect(mocks.getMe).toHaveBeenCalledTimes(1);
   });
 });

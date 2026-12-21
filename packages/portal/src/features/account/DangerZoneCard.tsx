@@ -9,6 +9,7 @@ import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { clearLastAuthMethod, clearPendingOAuthMethod } from '#shared/auth/lastAuthMethod';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import { useMessages } from '#shared/i18n';
@@ -31,6 +32,8 @@ export function DangerZoneCard() {
     async onSuccess() {
       const userId = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id;
       setConfirmOpen(false);
+      clearLastAuthMethod();
+      clearPendingOAuthMethod();
       removeUserLastTenantId(userId);
       setActiveTenantId(null);
       clearPendingMfaChallenge();

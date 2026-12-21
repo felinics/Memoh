@@ -40,6 +40,15 @@ type stubTransportService struct {
 	lastChangePWIn         public.ChangePasswordInput
 	lastStepUpProof        public.StepUpProof
 	lastVerifyOTPIn        public.VerifyEmailOTPInput
+	lastVerifyMagicIn      public.VerifyEmailMagicLinkInput
+	verifyMagicErr         error
+	lastOneTapSecret       string
+	oneTapConfig           public.GoogleOneTapConfig
+	oneTapBeginErr         error
+	lastCompleteOneTapIn   public.CompleteGoogleOneTapInput
+	lastCompleteOneTapLang string
+	completeOneTapErr      error
+	passkeyList            public.PasskeyList
 	mfaStatus              public.MFAStatus
 	passkeyRecoveryCodes   []string
 	declinedToken          string
@@ -82,6 +91,31 @@ func (s *stubTransportService) SendEmailOTP(_ context.Context, _ public.SendEmai
 
 func (s *stubTransportService) VerifyEmailOTP(_ context.Context, in public.VerifyEmailOTPInput) (public.LoginResult, error) {
 	s.lastVerifyOTPIn = in
+	return s.loginResult, nil
+}
+
+func (s *stubTransportService) VerifyEmailMagicLink(_ context.Context, in public.VerifyEmailMagicLinkInput) (public.LoginResult, error) {
+	s.lastVerifyMagicIn = in
+	if s.verifyMagicErr != nil {
+		return public.LoginResult{}, s.verifyMagicErr
+	}
+	return s.loginResult, nil
+}
+
+func (s *stubTransportService) BeginGoogleOneTap(_ context.Context, existingSecret, _ string) (public.GoogleOneTapConfig, error) {
+	s.lastOneTapSecret = existingSecret
+	if s.oneTapBeginErr != nil {
+		return public.GoogleOneTapConfig{}, s.oneTapBeginErr
+	}
+	return s.oneTapConfig, nil
+}
+
+func (s *stubTransportService) CompleteGoogleOneTap(_ context.Context, in public.CompleteGoogleOneTapInput, acceptLang string) (public.LoginResult, error) {
+	s.lastCompleteOneTapIn = in
+	s.lastCompleteOneTapLang = acceptLang
+	if s.completeOneTapErr != nil {
+		return public.LoginResult{}, s.completeOneTapErr
+	}
 	return s.loginResult, nil
 }
 
@@ -168,8 +202,20 @@ func (s *stubTransportService) FinishPasskeyRegistration(_ context.Context, _ pu
 	}, nil
 }
 
-func (s *stubTransportService) ListPasskeys(_ context.Context, _ public.SessionActor) ([]public.Passkey, error) {
-	return []public.Passkey{{ID: uuid.NewV7(), Nickname: "Key 1", CreatedAt: time.Now().UTC()}}, nil
+func (s *stubTransportService) ListPasskeys(_ context.Context, _ public.SessionActor) (public.PasskeyList, error) {
+	if len(s.passkeyList.Items) > 0 || s.passkeyList.WebAuthnUserID != "" {
+		return s.passkeyList, nil
+	}
+	return public.PasskeyList{
+		Items: []public.Passkey{{
+			ID:           uuid.NewV7(),
+			Nickname:     "Key 1",
+			CreatedAt:    time.Now().UTC(),
+			CredentialID: "Y3JlZC0x",
+			AAGUID:       "08987058-cadc-4b81-b6e1-30de50dcbe96",
+		}},
+		WebAuthnUserID: "AAAAAAAAAAAAAAAAAAAAAA",
+	}, nil
 }
 
 func (s *stubTransportService) RenamePasskey(_ context.Context, _ public.SessionActor, id uuid.UUID, name string) (public.Passkey, error) {

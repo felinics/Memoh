@@ -54,7 +54,7 @@ export function OAuthProviderIcon({ provider, className }: OAuthProviderIconProp
       );
     case 'apple':
       return (
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={baseClass}>
+        <svg viewBox="3.45 3.3 17.5 17.5" fill="currentColor" aria-hidden="true" className={baseClass}>
           <path d="M16.36 12.71c.02 2.24 1.97 2.99 1.99 3-.02.06-.31 1.07-1.03 2.12-.62.91-1.27 1.82-2.29 1.84-1 .02-1.32-.59-2.46-.59-1.14 0-1.5.57-2.44.61-.98.04-1.73-.98-2.36-1.89-1.28-1.85-2.26-5.23-.95-7.51.65-1.13 1.82-1.85 3.09-1.87.96-.02 1.87.65 2.46.65.59 0 1.7-.8 2.86-.68.49.02 1.86.2 2.74 1.49-.07.04-1.64.96-1.61 2.83zM14.48 6.84c.52-.63.87-1.51.78-2.39-.75.03-1.66.5-2.2 1.13-.48.55-.9 1.45-.79 2.31.84.07 1.69-.42 2.21-1.05z" />
         </svg>
       );

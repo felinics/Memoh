@@ -26,6 +26,9 @@ const (
 	rateLimitOTPSend         = "otp.send"
 	rateLimitOTPVerify       = "otp.verify"
 	otpCodeDigits            = 6
+	magicLinkTokenPrefix     = "mc_mlk_"
+	magicLinkTokenRandomLen  = 32
+	magicLinkTokenLen        = len(magicLinkTokenPrefix) + magicLinkTokenRandomLen
 	otpDedupPrefix           = "iam.otp:"
 	primaryMethodEmailOTP    = "EMAIL_OTP"
 	maxGeneratedSlugAttempts = 3
@@ -87,8 +90,13 @@ func (s *Service) SendEmailOTP(ctx context.Context, in public.SendEmailOTPInput,
 	if err != nil {
 		return public.SendEmailOTPResult{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate OTP")
 	}
+	magicRand, err := crypto.RandomBase62(magicLinkTokenRandomLen)
+	if err != nil {
+		return public.SendEmailOTPResult{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate magic link token")
+	}
+	magicToken := magicLinkTokenPrefix + magicRand
 	err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		return s.sendEmailOTPTx(txCtx, tx, out, email, code, in, acceptLang, now)
+		return s.sendEmailOTPTx(txCtx, tx, out, email, code, magicToken, in, acceptLang, now)
 	})
 	if err != nil {
 		return public.SendEmailOTPResult{}, err
@@ -100,7 +108,7 @@ func (s *Service) sendEmailOTPTx(
 	ctx context.Context,
 	tx db.GlobalTx,
 	out public.SendEmailOTPResult,
-	email, code string,
+	email, code, magicToken string,
 	in public.SendEmailOTPInput,
 	acceptLang string,
 	now time.Time,
@@ -122,15 +130,19 @@ func (s *Service) sendEmailOTPTx(
 	if err != nil {
 		return err
 	}
+	magicDigest := crypto.SHA256Sum(magicToken)
+	challenge.Record.MagicTokenSHA256 = magicDigest[:]
 	if err := s.otp.CreateOTPChallenge(ctx, tx, challenge.Record); err != nil {
 		return err
 	}
+	magicURL := strings.TrimRight(strings.TrimSpace(s.settings.FrontendBaseURL), "/") + s.settings.LoginMagicPathOrDefault() + "#" + magicToken
 	return s.mailer.EnqueueAuthOTPTx(ctx, tx, "send_email_otp", iamspi.AuthOTPMail{
 		DedupKey:     otpDedupPrefix + out.ChallengeID.String(),
 		ToEmail:      email,
 		Locale:       locale,
 		ExpiresAt:    out.ExpiresAt,
 		Code:         crypto.NewBearer(code),
+		MagicLinkURL: crypto.NewBearer(magicURL),
 		ValidMinutes: int(s.settings.OTPTTL / time.Minute),
 	})
 }
@@ -198,6 +210,154 @@ func (s *Service) VerifyEmailOTP(ctx context.Context, in public.VerifyEmailOTPIn
 	res, err := s.verifyEmailOTP(ctx, in)
 	s.metrics.RecordAuthnResult(ctx, metrics.AuthnMethodEmailOTP, res.Outcome, err)
 	return res, err
+}
+
+// VerifyEmailMagicLink validates a one-click email magic link token, atomically consumes the paired LOGIN OTP challenge,
+// and issues a browser session, MFA ticket, or signup confirmation ticket.
+func (s *Service) VerifyEmailMagicLink(ctx context.Context, in public.VerifyEmailMagicLinkInput) (public.LoginResult, error) {
+	res, err := s.verifyEmailMagicLink(ctx, in)
+	s.metrics.RecordAuthnResult(ctx, metrics.AuthnMethodEmailOTP, res.Outcome, err)
+	return res, err
+}
+
+func (s *Service) verifyEmailMagicLink(ctx context.Context, in public.VerifyEmailMagicLinkInput) (public.LoginResult, error) {
+	token := strings.TrimSpace(in.MagicToken)
+	if !isValidMagicLinkToken(token) {
+		return public.LoginResult{}, domain.OTPInvalid()
+	}
+	if err := s.rates.LimitPublicRequest(ctx, rateLimitOTPVerify, in.ClientIP, ""); err != nil {
+		return public.LoginResult{}, err
+	}
+	tokenDigest := crypto.SHA256Sum(token)
+	for range 2 {
+		decision, challengeID, err := s.verifyMagicLinkChallenge(ctx, in, tokenDigest[:])
+		if err != nil || decision.Email == "" {
+			return decision.Result, err
+		}
+		result, err := s.ProvisionVerifiedUser(ctx, s.magicLinkSignup(in, challengeID, tokenDigest[:]), decision)
+		if !errors.Is(err, ErrConcurrentSignup) && !errors.Is(err, ErrAdmissionChanged) {
+			return result, err
+		}
+	}
+	return public.LoginResult{}, apperr.New(apperr.KindDependency, public.CodeAdmissionDenied, "admission changed; retry verification")
+}
+
+func (s *Service) verifyMagicLinkChallenge(ctx context.Context, in public.VerifyEmailMagicLinkInput, tokenDigest []byte) (LoginDecision, uuid.UUID, error) {
+	if s.otp == nil || s.users == nil {
+		return LoginDecision{}, uuid.Nil(), shared.NotConfigured("customer database ports")
+	}
+	var (
+		out   LoginDecision
+		otpIn public.VerifyEmailOTPInput
+	)
+	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		out = LoginDecision{}
+		row, lockErr := s.lockMagicLinkChallengeTx(txCtx, tx, tokenDigest)
+		if lockErr != nil {
+			return lockErr
+		}
+		now := s.clock.Now()
+		challenge := domain.RehydrateOTPChallenge(row)
+		if !challenge.IsUsable(otpPurpose, "", now) {
+			return domain.OTPInvalid()
+		}
+		otpIn = public.VerifyEmailOTPInput{
+			ChallengeID:           row.ID,
+			Email:                 row.EmailNormalized,
+			UserDisplayName:       in.UserDisplayName,
+			TenantDisplayName:     in.TenantDisplayName,
+			TenantInvitationToken: in.TenantInvitationToken,
+			SignupInviteCode:      in.SignupInviteCode,
+			ClientIP:              in.ClientIP,
+			UserAgent:             in.UserAgent,
+		}
+		var decideErr error
+		out, decideErr = s.decideVerifiedLogin(txCtx, tx, row.EmailNormalized, row.Locale, otpIn)
+		return decideErr
+	})
+	if err != nil {
+		return LoginDecision{}, uuid.Nil(), err
+	}
+	finalized, err := s.finalizeVerifiedOTPDecision(ctx, out, otpIn)
+	return finalized, otpIn.ChallengeID, err
+}
+
+func (s *Service) lockMagicLinkChallengeTx(ctx context.Context, tx db.GlobalTx, tokenDigest []byte) (domain.OTPChallengeRecord, error) {
+	challengeEmail, err := s.otp.GetOTPChallengeEmailByMagicToken(ctx, tx, tokenDigest)
+	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
+		return domain.OTPChallengeRecord{}, domain.OTPInvalid()
+	}
+	if err != nil {
+		return domain.OTPChallengeRecord{}, err
+	}
+	// Acquire the admission email lock before locking the challenge row to preserve
+	// LockAdmissionEmail -> iam_otp_challenges ordering against concurrent email changes.
+	if err = s.users.LockAdmissionEmail(ctx, tx, challengeEmail); err != nil {
+		return domain.OTPChallengeRecord{}, err
+	}
+	row, err := s.otp.GetOTPChallengeForUpdateByMagicToken(ctx, tx, tokenDigest)
+	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
+		return domain.OTPChallengeRecord{}, domain.OTPInvalid()
+	}
+	if err != nil {
+		return domain.OTPChallengeRecord{}, err
+	}
+	return row, nil
+}
+
+func (s *Service) magicLinkSignup(in public.VerifyEmailMagicLinkInput, challengeID uuid.UUID, tokenDigest []byte) VerifiedSignup {
+	return VerifiedSignup{
+		Client:                public.LoginClient{ClientIP: in.ClientIP, UserAgent: in.UserAgent},
+		TenantInvitationToken: strings.TrimSpace(in.TenantInvitationToken),
+		SignupInviteCode:      strings.TrimSpace(in.SignupInviteCode),
+		UserDisplayName:       in.UserDisplayName,
+		TenantDisplayName:     in.TenantDisplayName,
+		AuthMethod:            primaryMethodEmailOTP,
+		Validate: func(ctx context.Context, tx db.Tx, email string) error {
+			return s.revalidateMagicLinkChallenge(ctx, tx, challengeID, tokenDigest, email)
+		},
+		Bind: func(ctx context.Context, tx db.Tx, _ public.User) error {
+			return s.consumeChallenge(ctx, tx, challengeID)
+		},
+	}
+}
+
+func (s *Service) revalidateMagicLinkChallenge(ctx context.Context, tx db.Tx, challengeID uuid.UUID, tokenDigest []byte, email string) error {
+	if s.users != nil {
+		if err := s.users.LockAdmissionEmail(ctx, tx, email); err != nil {
+			return err
+		}
+	}
+	row, err := s.otp.GetOTPChallengeForUpdateByMagicToken(ctx, tx, tokenDigest)
+	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
+		return domain.OTPInvalid()
+	}
+	if err != nil {
+		return err
+	}
+	if row.ID != challengeID {
+		return domain.OTPInvalid()
+	}
+	challenge := domain.RehydrateOTPChallenge(row)
+	if !challenge.IsUsable(otpPurpose, email, s.clock.Now()) {
+		return domain.OTPInvalid()
+	}
+	return nil
+}
+
+func isValidMagicLinkToken(token string) bool {
+	if len(token) != magicLinkTokenLen || !strings.HasPrefix(token, magicLinkTokenPrefix) {
+		return false
+	}
+	for i := len(magicLinkTokenPrefix); i < len(token); i++ {
+		c := token[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) verifyEmailOTP(ctx context.Context, in public.VerifyEmailOTPInput) (public.LoginResult, error) {

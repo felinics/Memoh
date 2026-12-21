@@ -12,6 +12,7 @@ import {
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { PORTAL_LOGIN_STORAGE_KEY } from '#shared/session/sessionSync';
 import {
   getActiveTenantId,
   getActiveTenantUserId,
@@ -63,6 +64,7 @@ describe('tenantLifecycle cache and session handoff helpers', () => {
     expect(qc.getQueryData(portalQueryKeys.currentTenant('tnt_old'))).toBeUndefined();
     expect(getActiveTenantId()).toBe('tnt_new');
     expect(readUserLastTenantId('usr_new')).toBe('tnt_new');
+    expect(window.localStorage.getItem(PORTAL_LOGIN_STORAGE_KEY)).toContain('"userId":"usr_new"');
   });
 
   it('preserves same-browser localStorage preference on multi-tenant relogin instead of clobbering with server default', () => {
@@ -81,6 +83,7 @@ describe('tenantLifecycle cache and session handoff helpers', () => {
     // Tab activeTenantId is cleared so AuthGuard validates and restores tnt_remembered from localStorage.
     expect(getActiveTenantId()).toBeNull();
     expect(readUserLastTenantId('usr_returning')).toBe('tnt_remembered');
+    expect(window.localStorage.getItem(PORTAL_LOGIN_STORAGE_KEY)).toContain('"userId":"usr_returning"');
   });
 
   it('preserves localStorage relogin memory and defers userId binding when siteMeta is not yet cached (OAuth -> MFA/Signup)', () => {

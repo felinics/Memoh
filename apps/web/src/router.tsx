@@ -6,6 +6,7 @@ import {
   LazyInvitePage,
   LazyLoginHelpPage,
   LazyLoginPage,
+  LazyMagicLinkPage,
   LazyMfaPage,
   LazyNotificationsPage,
   LazyRoute,
@@ -56,6 +57,16 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
     component: () => (
       <LazyRoute>
         <LazyMfaPage />
+      </LazyRoute>
+    ),
+  });
+
+  const magicLinkRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: PORTAL_ROUTE_PATHS.loginMagic,
+    component: () => (
+      <LazyRoute>
+        <LazyMagicLinkPage />
       </LazyRoute>
     ),
   });
@@ -139,6 +150,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
     loginRoute,
     loginHelpRoute,
     mfaRoute,
+    magicLinkRoute,
     signupCompleteRoute,
     inviteRoute,
     emailChangeCancelRoute,

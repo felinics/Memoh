@@ -71,6 +71,7 @@ message ListPasskeysRequest {}
 
 message ListPasskeysResponse {
   repeated Passkey items = 1;
+  string webauthn_user_id = 2;
 }
 
 message RenamePasskeyRequest {

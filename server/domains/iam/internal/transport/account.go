@@ -184,7 +184,7 @@ func (h *AccountHandler) FinishPasskeyRegistration(ctx context.Context, req *iam
 	}), nil
 }
 
-// ListPasskeys lists the current customer's passkey metadata.
+// ListPasskeys lists the current customer's passkey metadata and WebAuthn user handle.
 func (h *AccountHandler) ListPasskeys(ctx context.Context, _ *iamv1.ListPasskeysRequest) (*iamv1.ListPasskeysResponse, error) {
 	actor, err := factorActor(ctx)
 	if err != nil {
@@ -194,7 +194,10 @@ func (h *AccountHandler) ListPasskeys(ctx context.Context, _ *iamv1.ListPasskeys
 	if err != nil {
 		return nil, err
 	}
-	return noStore(ctx, &iamv1.ListPasskeysResponse{Items: mapItems(out, toProtoPasskey)}), nil
+	return noStore(ctx, &iamv1.ListPasskeysResponse{
+		Items:          mapItems(out.Items, toProtoPasskey),
+		WebauthnUserId: out.WebAuthnUserID,
+	}), nil
 }
 
 // RenamePasskey changes the label of a passkey belonging to the current customer.

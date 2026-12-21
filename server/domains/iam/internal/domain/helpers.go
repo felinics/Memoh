@@ -237,6 +237,73 @@ func SummarizeUserAgent(raw string) string {
 	return out.String()
 }
 
+// DeviceFingerprint normalizes a user-agent summary into a coarse "Browser on OS" device label
+// suitable for new-device sign-in comparisons and human-readable security alerts.
+func DeviceFingerprint(userAgentSummary string) string {
+	trimmed := strings.TrimSpace(userAgentSummary)
+	if trimmed == "" {
+		return "Unknown device"
+	}
+	lower := strings.ToLower(trimmed)
+	browser := detectUserAgentBrowser(lower)
+	osName := detectUserAgentOS(lower)
+	switch {
+	case browser != "" && osName != "":
+		return browser + " on " + osName
+	case browser != "":
+		return browser
+	case osName != "":
+		return osName
+	default:
+		return trimmed
+	}
+}
+
+func detectUserAgentBrowser(lower string) string {
+	rules := []struct {
+		tokens []string
+		label  string
+	}{
+		{tokens: []string{"edg/", "edge/", "edgios/", "edga/"}, label: "Edge"},
+		{tokens: []string{"opr/", "opera"}, label: "Opera"},
+		{tokens: []string{"brave"}, label: "Brave"},
+		{tokens: []string{"samsungbrowser"}, label: "Samsung Internet"},
+		{tokens: []string{"firefox/", "fxios/"}, label: "Firefox"},
+		{tokens: []string{"chrome/", "crios/", "chromium/"}, label: "Chrome"},
+		{tokens: []string{"safari/"}, label: "Safari"},
+	}
+	for _, rule := range rules {
+		for _, token := range rule.tokens {
+			if strings.Contains(lower, token) {
+				return rule.label
+			}
+		}
+	}
+	if strings.Contains(lower, "applewebkit/") && strings.Contains(lower, "version/") {
+		return "Safari"
+	}
+	return ""
+}
+
+func detectUserAgentOS(lower string) string {
+	switch {
+	case strings.Contains(lower, "iphone") || strings.Contains(lower, "ipad") || strings.Contains(lower, "ipod") || strings.Contains(lower, "cpu os"):
+		return "iOS"
+	case strings.Contains(lower, "android"):
+		return "Android"
+	case strings.Contains(lower, "cros"):
+		return "ChromeOS"
+	case strings.Contains(lower, "windows"):
+		return "Windows"
+	case strings.Contains(lower, "mac os x") || strings.Contains(lower, "macintosh"):
+		return "macOS"
+	case strings.Contains(lower, "linux"):
+		return "Linux"
+	default:
+		return ""
+	}
+}
+
 // SafeReturnPath ensures an OAuth return_to target is a safe local relative path.
 func SafeReturnPath(raw string) string {
 	return weburl.SanitizeReturnTo(raw)

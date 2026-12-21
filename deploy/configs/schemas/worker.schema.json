@@ -499,6 +499,10 @@
             "writeOnly": true
           }
         },
+        "primary_auth_method": {
+          "description": "Optional preferred customer authentication method promoted as the primary sign-in path (must match an enabled method such as email_otp, password, passkey, or oauth_google)",
+          "type": "string"
+        },
         "public_base_url": {
           "type": "string"
         },
@@ -559,11 +563,18 @@
         "apple": {
           "$ref": "#/$defs/IamAppleOAuthConfig"
         },
+        "display_order": {
+          "description": "Optional ordered list of lowercase customer OAuth provider slugs controlling display order on sign-in pages (unlisted registered providers follow alphabetically)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "github": {
           "$ref": "#/$defs/IamGitHubOAuthConfig"
         },
         "google": {
-          "$ref": "#/$defs/IamOIDCProviderConfig"
+          "$ref": "#/$defs/IamGoogleOAuthConfig"
         },
         "oidc": {
           "description": "Optional generic OpenID Connect provider for customer sign-in",
@@ -650,6 +661,51 @@
         }
       }
     },
+    "IamGoogleOAuthConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_authorize_origins": {
+          "description": "Optional extra allowed authorization endpoint origins beyond the issuer origin",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowed_signing_algs": {
+          "description": "Allowed Google ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "client_id": {
+          "description": "Google OAuth 2.0 client identifier",
+          "type": "string"
+        },
+        "client_secret": {
+          "description": "Google OAuth 2.0 client secret used during authorization code exchange",
+          "type": "string",
+          "writeOnly": true
+        },
+        "enabled": {
+          "description": "Whether Google customer sign-in is enabled",
+          "type": "boolean"
+        },
+        "groups_claim": {
+          "description": "Optional ID token claim name carrying group memberships",
+          "type": "string"
+        },
+        "issuer_url": {
+          "description": "Google OpenID Connect issuer URL (defaults to https://accounts.google.com)",
+          "type": "string"
+        },
+        "one_tap_enabled": {
+          "description": "Whether Google One Tap (FedCM) ID token sign-in is enabled on the login page (requires google.enabled)",
+          "type": "boolean"
+        }
+      }
+    },
     "IamLegalDocumentConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -686,41 +742,6 @@
         }
       }
     },
-    "IamOIDCProviderConfig": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "allowed_authorize_origins": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "allowed_signing_algs": {
-          "description": "Allowed OIDC ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "client_id": {
-          "type": "string"
-        },
-        "client_secret": {
-          "type": "string",
-          "writeOnly": true
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "groups_claim": {
-          "type": "string"
-        },
-        "issuer_url": {
-          "type": "string"
-        }
-      }
-    },
     "IamRoutesConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -735,6 +756,10 @@
         },
         "email_change_result_path": {
           "description": "Frontend relative path displaying email change cancellation status",
+          "type": "string"
+        },
+        "login_magic_path": {
+          "description": "Frontend relative path handling email magic link sign-in links",
           "type": "string"
         },
         "login_path": {
@@ -811,6 +836,13 @@
         "allow_legacy_es256": {
           "description": "Whether to append legacy ES256 (-7) at the end of WebAuthn pubKeyCredParams for older authenticators (defaults to true; set false to enforce PQC/CNSA 2.0-only algorithms)",
           "type": "boolean"
+        },
+        "related_origins": {
+          "description": "Optional cross-domain origins published at /.well-known/webauthn for WebAuthn Related Origin Requests (at most 5 unique registrable domain labels)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "rp_display_name": {
           "description": "Human-readable relying party name displayed in browser passkey prompts",

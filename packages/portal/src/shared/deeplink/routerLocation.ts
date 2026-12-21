@@ -26,6 +26,7 @@ function readWindowHref(): string {
 export function buildHrefWithUpdatedSearch(
   currentHref: string,
   updates: Readonly<Record<string, string | null | undefined>>,
+  options?: { readonly clearHash?: boolean },
 ): string {
   const parsed = new URL(currentHref || '/', SENTINEL_ORIGIN);
   for (const [key, value] of Object.entries(updates)) {
@@ -37,7 +38,8 @@ export function buildHrefWithUpdatedSearch(
     }
   }
   const search = parsed.searchParams.toString();
-  return `${parsed.pathname}${search ? `?${search}` : ''}${parsed.hash}`;
+  const hash = options?.clearHash ? '' : parsed.hash;
+  return `${parsed.pathname}${search ? `?${search}` : ''}${hash}`;
 }
 
 /**

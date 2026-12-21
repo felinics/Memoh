@@ -142,6 +142,7 @@ func toProtoPasskey(key public.Passkey) *iamv1.Passkey {
 	msg := &iamv1.Passkey{
 		Id: public.FormatPasskeyID(key.ID), Nickname: key.Nickname, CreatedAt: timestamppb.New(key.CreatedAt),
 		BackupEligible: key.BackupEligible, BackupState: key.BackupState,
+		CredentialId: key.CredentialID, Aaguid: key.AAGUID,
 	}
 	if key.LastUsedAt != nil {
 		msg.LastUsedAt = timestamppb.New(*key.LastUsedAt)
@@ -349,6 +350,37 @@ func clearSignupTicketCookie(ctx context.Context, opts Options) {
 		return
 	}
 	for _, cookie := range signupTicketCookies(ctx, opts, "") {
+		info.ResponseHeader().Add(httpkit.HeaderSetCookie, cookie.String())
+	}
+}
+
+func oneTapNonceCookies(ctx context.Context, opts Options, secret string) []*http.Cookie {
+	local := httpkit.RequestMetaFromContext(ctx).LocalPlainHTTP
+	ttl := opts.oneTapNonceTTL()
+	activeName := public.OneTapNonceCookieName(local)
+	cookies := []*http.Cookie{newMFATicketCookie(activeName, local, secret, ttl)}
+	if local && activeName != public.HostOneTapNonceCookieName {
+		cookies = append(cookies, newMFATicketCookie(public.HostOneTapNonceCookieName, false, "", ttl))
+	}
+	return cookies
+}
+
+func setOneTapNonceCookie(ctx context.Context, opts Options, secret string) {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return
+	}
+	for _, cookie := range oneTapNonceCookies(ctx, opts, secret) {
+		info.ResponseHeader().Add(httpkit.HeaderSetCookie, cookie.String())
+	}
+}
+
+func clearOneTapNonceCookie(ctx context.Context, opts Options) {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return
+	}
+	for _, cookie := range oneTapNonceCookies(ctx, opts, "") {
 		info.ResponseHeader().Add(httpkit.HeaderSetCookie, cookie.String())
 	}
 }

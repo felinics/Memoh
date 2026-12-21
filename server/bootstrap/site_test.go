@@ -600,3 +600,71 @@ func TestSiteMetaAndPublicCaptchaExtensionHooks(t *testing.T) {
 		t.Fatalf("verifier.calls = %d, want 3", verifier.calls.Load())
 	}
 }
+
+func TestSiteMetaPrimaryAuthMethodDisplayOrderWebAuthnRPIDAndOneTapFeature(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.IAM.LocalPassword.Enabled = true
+	cfg.IAM.PrimaryAuthMethod = "oauth_google"
+	cfg.IAM.WebAuthn = iam.WebAuthnConfig{
+		RPID:          "auth.example.com",
+		RPDisplayName: "Memoh",
+		RPOrigins:     []string{"https://app.example.com"},
+	}
+	cfg.IAM.OAuth.DisplayOrder = []string{"google", "github"}
+	cfg.IAM.OAuth.Google.Enabled = true
+	cfg.IAM.OAuth.Google.OneTapEnabled = true
+	cfg.IAM.OAuth.Google.ClientID = "google-cid"
+	cfg.IAM.OAuth.Google.ClientSecret = config.NewSecret("google-secret")
+	cfg.IAM.OAuth.GitHub.Enabled = true
+	cfg.IAM.OAuth.GitHub.ClientID = "gh-cid"
+	cfg.IAM.OAuth.GitHub.ClientSecret = config.NewSecret("gh-secret")
+
+	// Static BuildSiteConfig mirrors DisplayOrder, PrimaryAuthMethod, and WebAuthnRPID.
+	staticCfg := bootstrap.BuildSiteConfig(cfg)
+	wantStaticMethods := []string{"password", "passkey", "oauth_google", "oauth_github"}
+	if !slices.Equal(staticCfg.AuthMethods, wantStaticMethods) || staticCfg.PrimaryAuthMethod != "oauth_google" || staticCfg.WebAuthnRPID != "auth.example.com" {
+		t.Fatalf("BuildSiteConfig = (methods=%v, primary=%q, rpID=%q)", staticCfg.AuthMethods, staticCfg.PrimaryAuthMethod, staticCfg.WebAuthnRPID)
+	}
+
+	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
+		asm.PublicRouter,
+		cfg.Edge,
+		bootstrap.NewPublicAuthenticator(cfg, nil),
+		nil,
+	))
+	pubSrv.Start()
+
+	siteClient := sitev1connect.NewSiteServiceClient(rpckit.NewClient(pubSrv.Client(), pubSrv.URL))
+	resp, err := siteClient.GetSiteMeta(t.Context(), &sitev1.GetSiteMetaRequest{})
+	if err != nil {
+		t.Fatalf("GetSiteMeta: %v", err)
+	}
+	caps := resp.GetCapabilities()
+	if !slices.Equal(caps.GetAuthMethods(), wantStaticMethods) {
+		t.Fatalf("GetSiteMeta AuthMethods = %v, want %v", caps.GetAuthMethods(), wantStaticMethods)
+	}
+	if caps.GetPrimaryAuthMethod() != "oauth_google" {
+		t.Fatalf("GetSiteMeta PrimaryAuthMethod = %q, want oauth_google", caps.GetPrimaryAuthMethod())
+	}
+	if caps.GetWebauthnRpId() != "auth.example.com" {
+		t.Fatalf("GetSiteMeta WebauthnRpId = %q, want auth.example.com", caps.GetWebauthnRpId())
+	}
+	if !slices.Contains(caps.GetFeatures(), "iam.google_one_tap") {
+		t.Fatalf("GetSiteMeta Features = %v, missing iam.google_one_tap", caps.GetFeatures())
+	}
+
+	// PrimaryAuthMethod referencing an unavailable method fails fast during Assemble.
+	badCfg := cfg
+	badCfg.IAM.PrimaryAuthMethod = "email_otp"
+	if _, asmErr := bootstrap.AssembleWithExtension(badCfg, bootstrap.InfraDeps{}, bootstrap.Extension{}); asmErr == nil {
+		t.Fatal("expected AssembleWithExtension to fail fast when primary_auth_method is not enabled")
+	}
+}

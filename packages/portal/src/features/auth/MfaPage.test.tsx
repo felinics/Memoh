@@ -9,17 +9,19 @@ import {
   createRouter,
   useLocation,
 } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { setActiveLocale } from '#shared/i18n';
 import { WebAuthnCanceledError } from '#shared/lib/webauthnErrors';
-import { clearPendingMfaChallenge, setPendingMfaChallenge } from '#shared/session/mfaSession';
+import { clearPendingMfaChallenge, getPendingMfaChallenge, setPendingMfaChallenge } from '#shared/session/mfaSession';
+import { PORTAL_LOGIN_STORAGE_KEY } from '#shared/session/sessionSync';
 import { MfaPage } from './MfaPage';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
+  getMe: vi.fn<() => Promise<unknown>>(),
   verifyMFAChallenge: vi.fn<(req: unknown) => Promise<unknown>>(),
   beginPasskeyMFAChallenge: vi.fn<(req: unknown) => Promise<unknown>>(),
   finishPasskeyMFAChallenge: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -30,6 +32,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('#shared/api/clients', () => ({
   siteClient: {
     getSiteMeta: mocks.getSiteMeta,
+  },
+  accountClient: {
+    getMe: mocks.getMe,
   },
   authClient: {
     verifyMFAChallenge: mocks.verifyMFAChallenge,
@@ -666,5 +671,36 @@ describe('MfaPage', () => {
     renderMfaPage('/login/mfa?methods=totp&return_to=%2F%2Fevil.example%2Fphish');
     const safeHelpLink = await screen.findByRole('link', { name: 'Trouble signing in?' });
     expect(safeHelpLink.getAttribute('href')).toBe('/login/help?topic=mfa');
+  });
+
+  it('syncs to returnTo and clears pending MFA challenge when another tab starts a verified session', async () => {
+    setPendingMfaChallenge({
+      ticket: 'mfa_ticket_sync',
+      methods: ['totp'],
+      returnTo: '/notifications',
+    });
+    mocks.getMe.mockResolvedValueOnce({ user: { id: 'usr_sync_1', email: 'alice@example.com' } });
+
+    renderMfaPage('/login/mfa?methods=totp&return_to=%2Fnotifications');
+    expect(await screen.findByLabelText('Verification code')).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGIN_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_started',
+            eventId: 'evt-mfa-sync-1',
+            senderId: 'other-tab',
+            userId: 'usr_sync_1',
+            at: Date.now(),
+          }),
+        }),
+      );
+    });
+
+    expect(await screen.findByTestId('notifications-route')).toBeTruthy();
+    expect(getPendingMfaChallenge()).toBeNull();
+    expect(mocks.getMe).toHaveBeenCalledTimes(1);
   });
 });

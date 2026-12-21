@@ -22,6 +22,8 @@ type AuthOTPMail struct {
 	ExpiresAt time.Time
 	// Code is the one-time passcode digits presented to the recipient.
 	Code crypto.Bearer
+	// MagicLinkURL optionally holds a one-click verification URL paired with Code for login emails.
+	MagicLinkURL crypto.Bearer
 	// ValidMinutes states the OTP expiration window shown in copy.
 	ValidMinutes int
 }
@@ -59,6 +61,10 @@ type SecurityAlertMail struct {
 	Provider string
 	// NewEmailMasked optionally holds the redacted replacement email for email-change alerts.
 	NewEmailMasked string
+	// DeviceSummary optionally describes the normalized browser and operating system summary for new-device sign-in alerts.
+	DeviceSummary string
+	// IPMasked optionally holds the privacy-masked client IP address for new-device sign-in alerts.
+	IPMasked string
 	// OccurredAtUTC holds the UTC RFC3339 timestamp string rendered into the alert copy.
 	OccurredAtUTC string
 	// ExpiresAt bounds how long the queued security alert remains deliverable.

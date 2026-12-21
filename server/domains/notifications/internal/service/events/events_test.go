@@ -2,6 +2,7 @@ package events_test
 
 import (
 	"encoding/json/v2"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -107,12 +108,12 @@ func TestHandleSecurityAlertWritesLocalizedInboxOutsideNestedSystemRead(t *testi
 		Payload:    rawPayload,
 	}
 
-	if err := svc.HandleSecurityAlert(ctx, evt); err != nil {
-		t.Fatalf("HandleSecurityAlert(1): %v", err)
+	if callErr := svc.HandleSecurityAlert(ctx, evt); callErr != nil {
+		t.Fatalf("HandleSecurityAlert(1): %v", callErr)
 	}
 	// Duplicate event delivery is idempotent via AlertID dedup key.
-	if err := svc.HandleSecurityAlert(ctx, evt); err != nil {
-		t.Fatalf("HandleSecurityAlert(duplicate): %v", err)
+	if callErr := svc.HandleSecurityAlert(ctx, evt); callErr != nil {
+		t.Fatalf("HandleSecurityAlert(duplicate): %v", callErr)
 	}
 
 	items := st.InboxItems()
@@ -124,6 +125,45 @@ func TestHandleSecurityAlertWritesLocalizedInboxOutsideNestedSystemRead(t *testi
 	}
 	if sysReader.ReadCalls != 2 {
 		t.Fatalf("expected 2 non-nested system reads (1 per delivery), got %d", sysReader.ReadCalls)
+	}
+
+	// New-device login alert forwards device summary and masked IP into the persisted inbox item.
+	newDevRaw, err := json.Marshal(iampub.SecurityAlertV1{
+		AlertID:       uuid.NewV7(),
+		UserID:        userID,
+		Locale:        public.LocaleEnUS,
+		AlertKind:     iampub.SecurityAlertNewDeviceLogin,
+		DeviceSummary: "Firefox on Linux",
+		IPMasked:      "198.51.100.0/24",
+		OccurredAt:    now,
+	})
+	if err != nil {
+		t.Fatalf("marshal SecurityAlertV1(new_device_login): %v", err)
+	}
+	if callErr := svc.HandleSecurityAlert(ctx, kernelevents.StoredEvent{
+		ID:         uuid.NewV7(),
+		Type:       iampub.EventSecurityAlertV1,
+		OccurredAt: now,
+		Payload:    newDevRaw,
+	}); callErr != nil {
+		t.Fatalf("HandleSecurityAlert(new_device_login): %v", callErr)
+	}
+	storedItems := st.StoredInboxItems()
+	if len(storedItems) != 2 {
+		t.Fatalf("expected 2 inbox items after new_device_login alert, got %d", len(storedItems))
+	}
+	newDevItem := storedItems[1]
+	if !strings.Contains(newDevItem.Item.Body, "Firefox on Linux") || !strings.Contains(newDevItem.Item.Body, "198.51.100.0/24") {
+		t.Fatalf("expected device and masked IP in rendered inbox body, got %q", newDevItem.Item.Body)
+	}
+	var storedParams public.SecurityAlertInboxPayload
+	if unmarshalErr := json.Unmarshal(newDevItem.TemplateParams, &storedParams); unmarshalErr != nil {
+		t.Fatalf("unmarshal TemplateParams: %v", unmarshalErr)
+	}
+	if storedParams.AlertKind != public.SecurityAlertNewDeviceLogin ||
+		storedParams.DeviceSummary != "Firefox on Linux" ||
+		storedParams.IPMasked != "198.51.100.0/24" {
+		t.Fatalf("unexpected persisted TemplateParams: %+v", storedParams)
 	}
 }
 

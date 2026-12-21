@@ -4,6 +4,7 @@ import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import memohLogoUrl from '#assets/memoh-logo.svg';
+import { PasskeyEnrollPrompt } from '#features/account/PasskeyEnrollPrompt';
 import {
   useLogoutMutation,
   useMeQuery,
@@ -324,6 +325,8 @@ export function AppShellFrame({
         <OfflineBanner />
 
         {renderedTopBanners}
+
+        <PasskeyEnrollPrompt capabilities={capabilities} userId={meQuery.data?.user?.id} />
 
         <main className="min-h-0 flex-1 overflow-y-auto">{children ?? <Outlet />}</main>
       </div>

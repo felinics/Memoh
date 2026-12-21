@@ -418,10 +418,11 @@ func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx
 	return out, nil
 }
 
-// IssueBrowserSession mints a new browser session token, persists its digest, and records the security event.
+// IssueBrowserSession mints a new browser session token, persists its digest, records the security event,
+// and emits a new-device sign-in alert when a returning user signs in from an unrecognized device or IP prefix.
 func (h *SessionHelper) IssueBrowserSession(
 	ctx context.Context,
-	tx db.GlobalExec,
+	tx db.WriteTx,
 	user public.User,
 	membership *public.Membership,
 	client public.LoginClient,
@@ -453,12 +454,37 @@ func (h *SessionHelper) IssueBrowserSession(
 		metadata.StepUpVerifiedAt = &now
 	case AssuranceAAL1:
 	}
+	prior, err := h.sessions.ListRecentCustomerSessionsForDeviceCheck(ctx, tx, user.ID)
+	if err != nil {
+		return public.LoginResult{}, err
+	}
 	session, err := h.sessions.CreateSession(ctx, tx, metadata, digest[:])
 	if err != nil {
 		return public.LoginResult{}, err
 	}
+	if err := h.recordAndAlertBrowserSession(ctx, tx, user, prior, session, now); err != nil {
+		return public.LoginResult{}, err
+	}
+	return public.LoginResult{
+		Outcome:      public.AuthOutcomeAuthenticated,
+		User:         user,
+		Membership:   membership,
+		Session:      session,
+		SessionToken: token,
+	}, nil
+}
+
+func (h *SessionHelper) recordAndAlertBrowserSession(
+	ctx context.Context,
+	tx db.WriteTx,
+	user public.User,
+	prior []ports.SessionDeviceSnapshot,
+	session public.Session,
+	now time.Time,
+) error {
+	authEventID := uuid.NewV7()
 	if err := h.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
-		ID:               uuid.NewV7(),
+		ID:               authEventID,
 		OccurredAt:       now,
 		ActorType:        SecurityActorCustomer,
 		ActorID:          new(user.ID.UUID()),
@@ -469,13 +495,23 @@ func (h *SessionHelper) IssueBrowserSession(
 		IPMasked:         session.IPMasked,
 		UserAgentSummary: session.UserAgentSummary,
 	}); err != nil {
-		return public.LoginResult{}, err
+		return err
 	}
-	return public.LoginResult{
-		Outcome:      public.AuthOutcomeAuthenticated,
-		User:         user,
-		Membership:   membership,
-		Session:      session,
-		SessionToken: token,
-	}, nil
+	if newFP, isNew := detectNewDeviceLogin(prior, session.UserAgentSummary, session.IPMasked); isNew && h.security != nil && h.security.CanPublishAlerts() {
+		return h.security.PublishDeviceLoginAlert(ctx, tx, user, authEventID, newFP, session.IPMasked, now)
+	}
+	return nil
+}
+
+func detectNewDeviceLogin(prior []ports.SessionDeviceSnapshot, userAgentSummary, ipMasked string) (string, bool) {
+	if len(prior) == 0 {
+		return "", false
+	}
+	newFP := domain.DeviceFingerprint(userAgentSummary)
+	for _, prev := range prior {
+		if domain.DeviceFingerprint(prev.UserAgentSummary) == newFP && prev.IPMasked == ipMasked {
+			return newFP, false
+		}
+	}
+	return newFP, true
 }

@@ -629,6 +629,8 @@ type Passkey struct {
 	LastUsedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
 	BackupEligible bool                   `protobuf:"varint,5,opt,name=backup_eligible,json=backupEligible,proto3" json:"backup_eligible,omitempty"`
 	BackupState    bool                   `protobuf:"varint,6,opt,name=backup_state,json=backupState,proto3" json:"backup_state,omitempty"`
+	CredentialId   string                 `protobuf:"bytes,8,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	Aaguid         string                 `protobuf:"bytes,9,opt,name=aaguid,proto3" json:"aaguid,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -703,6 +705,20 @@ func (x *Passkey) GetBackupState() bool {
 		return x.BackupState
 	}
 	return false
+}
+
+func (x *Passkey) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+func (x *Passkey) GetAaguid() string {
+	if x != nil {
+		return x.Aaguid
+	}
+	return ""
 }
 
 // TenantInvitation represents a pending or resolved invitation to join a tenant.
@@ -1553,7 +1569,7 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1d\n" +
 	"\n" +
-	"is_current\x18\a \x01(\bR\tisCurrent\"\xfa\x01\n" +
+	"is_current\x18\a \x01(\bR\tisCurrent\"\xb7\x02\n" +
 	"\aPasskey\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bnickname\x18\x02 \x01(\tR\bnickname\x129\n" +
@@ -1562,7 +1578,9 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\flast_used_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"lastUsedAt\x12'\n" +
 	"\x0fbackup_eligible\x18\x05 \x01(\bR\x0ebackupEligible\x12!\n" +
-	"\fbackup_state\x18\x06 \x01(\bR\vbackupState\"\xcb\x03\n" +
+	"\fbackup_state\x18\x06 \x01(\bR\vbackupState\x12#\n" +
+	"\rcredential_id\x18\b \x01(\tR\fcredentialId\x12\x16\n" +
+	"\x06aaguid\x18\t \x01(\tR\x06aaguid\"\xcb\x03\n" +
 	"\x10TenantInvitation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x14\n" +

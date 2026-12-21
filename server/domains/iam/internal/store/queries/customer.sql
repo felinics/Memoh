@@ -1,16 +1,26 @@
 -- name: CreateOTPChallenge :exec
-INSERT INTO public.iam_otp_challenges (id, email_normalized, purpose, code_hmac, max_attempts,
+INSERT INTO public.iam_otp_challenges (id, email_normalized, purpose, code_hmac, magic_token_sha256, max_attempts,
                                 expires_at, locale, created_at)
 VALUES (sqlc.arg(id), sqlc.arg(email_normalized), coalesce(nullif(sqlc.arg(purpose)::text, ''), 'LOGIN'),
-        sqlc.arg(code_hmac), coalesce(nullif(sqlc.arg(max_attempts)::int, 0), 5),
+        sqlc.arg(code_hmac), sqlc.narg(magic_token_sha256)::bytea, coalesce(nullif(sqlc.arg(max_attempts)::int, 0), 5),
         sqlc.arg(expires_at),
         coalesce(nullif(sqlc.arg(locale)::text, ''), 'en-US'), sqlc.arg(created_at));
 
 -- name: GetOTPChallengeEmail :one
 SELECT email_normalized FROM public.iam_otp_challenges WHERE id = $1;
 
+-- name: GetOTPChallengeEmailByMagicToken :one
+SELECT email_normalized FROM public.iam_otp_challenges WHERE magic_token_sha256 IS NOT NULL AND magic_token_sha256 = $1;
+
 -- name: GetOTPChallengeForUpdate :one
-SELECT id, email_normalized, purpose, code_hmac, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 FOR UPDATE;
+SELECT id, email_normalized, purpose, code_hmac, magic_token_sha256, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 FOR UPDATE;
+
+-- name: GetOTPChallengeForUpdateByMagicToken :one
+SELECT id, email_normalized, purpose, code_hmac, magic_token_sha256, attempts, max_attempts, expires_at, consumed_at, locale, created_at
+FROM public.iam_otp_challenges
+WHERE magic_token_sha256 IS NOT NULL
+  AND magic_token_sha256 = $1
+FOR UPDATE;
 
 -- name: AttemptOrConsumeOTPChallenge :execrows
 UPDATE public.iam_otp_challenges
@@ -74,6 +84,13 @@ WHERE user_id = sqlc.arg(user_id)
   AND (created_at, id) > (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER BY created_at ASC, id ASC
 LIMIT sqlc.arg(page_limit);
+
+-- name: ListRecentCustomerSessionsForDeviceCheck :many
+SELECT user_agent_summary, ip_masked
+FROM public.iam_sessions
+WHERE user_id = $1
+ORDER BY created_at DESC, id DESC
+LIMIT 20;
 
 -- name: GetSessionByID :one
 SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at

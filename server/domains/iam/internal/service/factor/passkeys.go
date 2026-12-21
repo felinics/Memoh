@@ -3,6 +3,7 @@ package factor
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"slices"
 	"strings"
 	"time"
@@ -309,7 +310,7 @@ func (s *Service) verifyPasskeyLoginTx(
 	}
 	uid, findErr := s.passkeys.FindPasskeyOwner(ctx, tx, rawID)
 	if shared.HasCode(findErr, public.CodePasskeyNotFound) {
-		return public.LoginResult{}, domain.PasskeyInvalid()
+		return public.LoginResult{}, apperr.New(apperr.KindUnauthenticated, public.CodePasskeyNotFound, "passkey is not recognized")
 	}
 	if findErr != nil {
 		return public.LoginResult{}, findErr
@@ -381,20 +382,25 @@ func (s *Service) recordPasskeyCloneTx(
 	return apperr.New(apperr.KindPermissionDenied, public.CodePasskeyCloned, "passkey signature counter did not advance")
 }
 
-// ListPasskeys lists only the authenticated customer's credentials.
-func (s *Service) ListPasskeys(ctx context.Context, actor public.SessionActor) ([]public.Passkey, error) {
+// ListPasskeys lists only the authenticated customer's credentials along with their WebAuthn user handle.
+func (s *Service) ListPasskeys(ctx context.Context, actor public.SessionActor) (public.PasskeyList, error) {
 	if s.passkeys == nil {
-		return nil, shared.NotConfigured("passkey repository")
+		return public.PasskeyList{}, shared.NotConfigured("passkey repository")
 	}
-	var out []public.Passkey
+	var out public.PasskeyList
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
 		keys, err := s.passkeys.ListPasskeys(txCtx, tx, user.ID)
 		if err != nil {
 			return err
 		}
-		out = make([]public.Passkey, 0, len(keys))
+		items := make([]public.Passkey, 0, len(keys))
 		for _, key := range keys {
-			out = append(out, key.Passkey)
+			items = append(items, key.Passkey)
+		}
+		uidBytes := user.ID.UUID()
+		out = public.PasskeyList{
+			Items:          items,
+			WebAuthnUserID: base64.RawURLEncoding.EncodeToString(uidBytes[:]),
 		}
 		return nil
 	})

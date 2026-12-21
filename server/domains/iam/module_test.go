@@ -88,7 +88,8 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	}
 
 	authRules := map[string]expectedRule{
-		"SendEmailOTP": pubRule, "VerifyEmailOTP": pubRule,
+		"SendEmailOTP": pubRule, "VerifyEmailOTP": pubRule, "VerifyEmailMagicLink": pubRule,
+		"BeginGoogleOneTap": pubRule, "CompleteGoogleOneTap": pubRule,
 		"RegisterWithPassword": pubRule, "LoginWithPassword": pubRule,
 		"BeginPasskeyLogin": pubRule, "FinishPasskeyLogin": pubRule,
 		"VerifyMFAChallenge": pubRule, "BeginPasskeyMFAChallenge": pubRule, "FinishPasskeyMFAChallenge": pubRule,
@@ -359,6 +360,80 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 	}
 	if got := nilMod.SiteFeatures(); len(got) != 0 {
 		t.Fatalf("(*Module)(nil).SiteFeatures() = %v, want empty", got)
+	}
+	if got := nilMod.PrimaryAuthMethod(); got != "" {
+		t.Fatalf("(*Module)(nil).PrimaryAuthMethod() = %q, want empty", got)
+	}
+	if got := nilMod.WebAuthnRPID(); got != "" {
+		t.Fatalf("(*Module)(nil).WebAuthnRPID() = %q, want empty", got)
+	}
+}
+
+func TestModulePrimaryAuthMethodDisplayOrderWebAuthnRPIDAndOneTapFeature(t *testing.T) {
+	t.Parallel()
+
+	cfg := iam.DefaultConfig()
+	cfg.LocalPassword.Enabled = true
+	cfg.PrimaryAuthMethod = "oauth_google"
+	cfg.WebAuthn = iam.WebAuthnConfig{
+		RPID:           "auth.example.com",
+		RPDisplayName:  "Memoh",
+		RPOrigins:      []string{"https://app.example.com"},
+		RelatedOrigins: []string{"https://portal.example.org"},
+	}
+	cfg.OAuth.DisplayOrder = []string{"google", "unregistered_provider", "oidc"}
+	cfg.OAuth.Google.Enabled = true
+	cfg.OAuth.Google.OneTapEnabled = true
+	cfg.OAuth.Google.ClientID = "google-cid"
+	cfg.OAuth.Google.ClientSecret = config.NewSecret("google-secret")
+	cfg.OAuth.GitHub.Enabled = true
+	cfg.OAuth.GitHub.ClientID = "gh-cid"
+	cfg.OAuth.GitHub.ClientSecret = config.NewSecret("gh-secret")
+	cfg.OAuth.OIDC = iam.CustomerOIDCConfig{
+		Enabled:      true,
+		IssuerURL:    "https://idp.example.com",
+		ClientID:     "oidc-cid",
+		ClientSecret: config.NewSecret("oidc-secret"),
+	}
+
+	mod := iam.New(cfg, iam.Dependencies{
+		Extension: iamspi.Extension{
+			IdentityProviders: []iamspi.IdentityProvider{
+				&iamtest.StubIdentityProvider{ProviderName: "acme_sso", IdentityPlane: iamspi.IdentityPlaneCustomer},
+			},
+		},
+	})
+
+	wantMethods := []string{"password", "passkey", "oauth_google", "oauth_oidc", "oauth_acme_sso", "oauth_github"}
+	if got := mod.CustomerAuthMethods(); !slices.Equal(got, wantMethods) {
+		t.Fatalf("CustomerAuthMethods() = %v, want %v", got, wantMethods)
+	}
+	if mod.PrimaryAuthMethod() != "oauth_google" {
+		t.Fatalf("PrimaryAuthMethod() = %q, want oauth_google", mod.PrimaryAuthMethod())
+	}
+	if mod.WebAuthnRPID() != "auth.example.com" {
+		t.Fatalf("WebAuthnRPID() = %q, want auth.example.com", mod.WebAuthnRPID())
+	}
+	if !slices.Contains(mod.SiteFeatures(), "iam.google_one_tap") {
+		t.Fatalf("SiteFeatures() = %v, missing iam.google_one_tap", mod.SiteFeatures())
+	}
+	if err := mod.ValidatePrimaryAuth(); err != nil {
+		t.Fatalf("ValidatePrimaryAuth() failed: %v", err)
+	}
+
+	// PrimaryAuthMethod pointing to a disabled method fails fast.
+	badCfg := cfg
+	badCfg.PrimaryAuthMethod = "email_otp"
+	badMod := iam.New(badCfg, iam.Dependencies{})
+	if err := badMod.ValidatePrimaryAuth(); err == nil {
+		t.Fatal("expected ValidatePrimaryAuth() to reject primary_auth_method not in CustomerAuthMethods")
+	}
+
+	// WebAuthn disabled reports empty WebAuthnRPID.
+	noWACfg := iam.DefaultConfig()
+	noWAMod := iam.New(noWACfg, iam.Dependencies{})
+	if got := noWAMod.WebAuthnRPID(); got != "" {
+		t.Fatalf("disabled WebAuthnRPID() = %q, want empty", got)
 	}
 }
 

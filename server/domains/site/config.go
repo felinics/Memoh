@@ -50,6 +50,10 @@ type Config struct {
 	RequiredLegalDocuments []sitepub.LegalDocument `json:"required_legal_documents,omitzero"`
 	// OAuthProviderDisplayNames maps normalized OAuth/OIDC provider names to optional custom UI display labels.
 	OAuthProviderDisplayNames map[string]string `json:"oauth_provider_display_names,omitzero"`
+	// PrimaryAuthMethod identifies the configured preferred primary customer authentication method, or empty when unspecified.
+	PrimaryAuthMethod string `json:"primary_auth_method,omitzero"`
+	// WebAuthnRPID advertises the WebAuthn Relying Party identifier when passkeys are enabled.
+	WebAuthnRPID string `json:"webauthn_rp_id,omitzero"`
 	// ErrorTracking configures optional public client-side error tracking settings.
 	ErrorTracking *sitepub.ErrorTrackingConfig `json:"error_tracking,omitempty"`
 }
@@ -82,21 +86,34 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("site: invalid tenancy_mode %q", c.TenancyMode))
 	}
 	errs = append(errs, validateOAuthProviderDisplayNames(c.OAuthProviderDisplayNames)...)
-	if c.ErrorTracking != nil {
-		if !isValidSampleRate(c.ErrorTracking.SampleRate) {
-			errs = append(errs, errors.New("site: error_tracking.sample_rate must be between 0 and 1"))
-		}
-		if !isValidSampleRate(c.ErrorTracking.ReplaySessionSampleRate) {
-			errs = append(errs, errors.New("site: error_tracking.replay_session_sample_rate must be between 0 and 1"))
-		}
-		if !isValidSampleRate(c.ErrorTracking.ReplayOnErrorSampleRate) {
-			errs = append(errs, errors.New("site: error_tracking.replay_on_error_sample_rate must be between 0 and 1"))
-		}
-		if err := telemetry.ValidateSentryTunnel(c.ErrorTracking.Tunnel); err != nil {
-			errs = append(errs, fmt.Errorf("site: invalid error_tracking.tunnel: %w", err))
-		}
+	if method := strings.TrimSpace(c.PrimaryAuthMethod); method != "" && hasWhitespaceOrControl(method) {
+		errs = append(errs, fmt.Errorf("site: invalid primary_auth_method %q", c.PrimaryAuthMethod))
 	}
+	if rpID := strings.TrimSpace(c.WebAuthnRPID); rpID != "" && hasWhitespaceOrControl(rpID) {
+		errs = append(errs, fmt.Errorf("site: invalid webauthn_rp_id %q", c.WebAuthnRPID))
+	}
+	errs = append(errs, validateErrorTracking(c.ErrorTracking)...)
 	return errors.Join(errs...)
+}
+
+func validateErrorTracking(cfg *sitepub.ErrorTrackingConfig) []error {
+	if cfg == nil {
+		return nil
+	}
+	var errs []error
+	if !isValidSampleRate(cfg.SampleRate) {
+		errs = append(errs, errors.New("site: error_tracking.sample_rate must be between 0 and 1"))
+	}
+	if !isValidSampleRate(cfg.ReplaySessionSampleRate) {
+		errs = append(errs, errors.New("site: error_tracking.replay_session_sample_rate must be between 0 and 1"))
+	}
+	if !isValidSampleRate(cfg.ReplayOnErrorSampleRate) {
+		errs = append(errs, errors.New("site: error_tracking.replay_on_error_sample_rate must be between 0 and 1"))
+	}
+	if err := telemetry.ValidateSentryTunnel(cfg.Tunnel); err != nil {
+		errs = append(errs, fmt.Errorf("site: invalid error_tracking.tunnel: %w", err))
+	}
+	return errs
 }
 
 func validateOAuthProviderDisplayNames(names map[string]string) []error {

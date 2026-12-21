@@ -72,16 +72,17 @@ type IamOauthIdentity struct {
 }
 
 type IamOtpChallenge struct {
-	ID              uuid.UUID
-	EmailNormalized string
-	Purpose         string
-	CodeHmac        []byte
-	Attempts        int32
-	MaxAttempts     int32
-	ExpiresAt       time.Time
-	ConsumedAt      *time.Time
-	Locale          string
-	CreatedAt       time.Time
+	ID               uuid.UUID
+	EmailNormalized  string
+	Purpose          string
+	CodeHmac         []byte
+	MagicTokenSha256 []byte
+	Attempts         int32
+	MaxAttempts      int32
+	ExpiresAt        time.Time
+	ConsumedAt       *time.Time
+	Locale           string
+	CreatedAt        time.Time
 }
 
 type IamPasskeyCredential struct {

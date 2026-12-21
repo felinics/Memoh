@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StepUpCanceledError } from '#shared/api/errors';
 import { StepUpContext, type StepUpContextValue } from '#shared/auth/stepUpContext';
 import { getMessages, setActiveLocale } from '#shared/i18n';
+import type * as WebAuthnModule from '#shared/lib/webauthn';
 import { EmailChangeCard } from './EmailChangeCard';
 import { ProfileCard } from './ProfileCard';
 
@@ -20,7 +21,17 @@ const mocks = vi.hoisted(() => ({
   confirmEmailChange: vi.fn<(req: unknown) => Promise<unknown>>(),
   abortPendingEmailChange: vi.fn<() => Promise<unknown>>(),
   updateMyProfile: vi.fn<(req: unknown) => Promise<unknown>>(),
+  signalCurrentPasskeyUserDetails:
+    vi.fn<(rpId: string, userId: string, name: string, displayName: string) => Promise<void>>(),
 }));
+
+vi.mock('#shared/lib/webauthn', async () => {
+  const actual = await vi.importActual<typeof WebAuthnModule>('#shared/lib/webauthn');
+  return {
+    ...actual,
+    signalCurrentPasskeyUserDetails: mocks.signalCurrentPasskeyUserDetails,
+  };
+});
 
 vi.mock('sonner', () => ({
   toast: {
@@ -61,6 +72,7 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
     setActiveLocale('en-US');
     vi.clearAllMocks();
     mocks.getPendingEmailChange.mockResolvedValue({ pending: undefined });
+    mocks.signalCurrentPasskeyUserDetails.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -302,5 +314,87 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
     expect(expectedNotice).toMatch(/\uFF1Anew@example\.com$/);
     expect(expectedNotice).not.toContain(' new@example.com');
     expect(await screen.findByText(expectedNotice)).toBeTruthy();
+  });
+
+  it('signals updated WebAuthn user details after ProfileCard update and EmailChangeCard confirmation', async () => {
+    const user = userEvent.setup();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const accountUser = create(UserSchema, {
+      id: 'usr_01h455vb4pex5vsknk084sn02q',
+      email: 'alice@example.com',
+      displayName: 'Alice',
+      locale: 'en-US',
+      status: 'ACTIVE',
+    });
+    mocks.updateMyProfile.mockResolvedValueOnce({
+      user: create(UserSchema, {
+        ...accountUser,
+        displayName: 'Alice Updated',
+      }),
+    });
+
+    const profileView = render(
+      <QueryClientProvider client={qc}>
+        <ProfileCard user={accountUser} webAuthnRpId="memoh.example" />
+      </QueryClientProvider>,
+    );
+
+    const displayNameInput = screen.getByLabelText('Display name');
+    await user.clear(displayNameInput);
+    await user.type(displayNameInput, 'Alice Updated');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(mocks.signalCurrentPasskeyUserDetails).toHaveBeenCalledWith(
+        'memoh.example',
+        'AYkKXayWd0u8zrMCCZqAVw',
+        'alice@example.com',
+        'Alice Updated',
+      );
+    });
+    profileView.unmount();
+
+    mocks.signalCurrentPasskeyUserDetails.mockClear();
+    mocks.getPendingEmailChange.mockResolvedValueOnce({
+      pending: create(PendingEmailChangeSchema, {
+        requestId: 'emc_signal_1',
+        newEmail: 'alice.new@example.com',
+        expiresAt: create(TimestampSchema, { seconds: 1735690800n, nanos: 0 }),
+        createdAt: create(TimestampSchema, { seconds: 1735689600n, nanos: 0 }),
+      }),
+    });
+    mocks.confirmEmailChange.mockResolvedValueOnce({});
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+          <EmailChangeCard
+            currentEmail="alice@example.com"
+            userId="usr_01h455vb4pex5vsknk084sn02q"
+            displayName="Alice Updated"
+            webAuthnRpId="memoh.example"
+          />
+        </UiLabelsProvider>
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Verify' }));
+    const dialog = await screen.findByRole('dialog');
+    const otpGroup = within(dialog).getByLabelText('New email code');
+    const firstSlot = within(otpGroup).getAllByRole('textbox')[0];
+    if (firstSlot) {
+      await user.click(firstSlot);
+    }
+    await user.paste('654321');
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm email change' }));
+
+    await waitFor(() => {
+      expect(mocks.signalCurrentPasskeyUserDetails).toHaveBeenCalledWith(
+        'memoh.example',
+        'AYkKXayWd0u8zrMCCZqAVw',
+        'alice.new@example.com',
+        'Alice Updated',
+      );
+    });
   });
 });

@@ -191,24 +191,11 @@ func (s *Service) HandleSecurityAlert(ctx context.Context, evt kernelevents.Stor
 	occurredAt := resolveAlertTimestamp(payload.OccurredAt, evt.OccurredAt, s.now)
 	alertID := resolveAlertID(payload.AlertID, evt.ID)
 	loc := s.resolvePreferredLocale(payload.Locale, userLocale)
-	dedupKey := securityAlertDedupPrefix + alertID.String()
-
 	var result public.CreateInboxItemResult
+	input := buildSecurityAlertInboxInput(payload, loc, occurredAt, alertID)
 	if txErr := s.withGlobalTx(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		var createErr error
-		result, createErr = s.inbox.CreateTemplatedInboxItemInTx(txCtx, tx, public.CreateTemplatedInboxItemInput{
-			RecipientUserID: payload.UserID,
-			Category:        public.CategorySecurity,
-			Severity:        public.SeverityWarning,
-			Locale:          loc,
-			DedupKey:        dedupKey,
-			Payload: public.SecurityAlertInboxPayload{
-				AlertKind:      public.SecurityAlertKind(payload.AlertKind),
-				Provider:       payload.Provider,
-				NewEmailMasked: payload.NewEmailMasked,
-				OccurredAtUTC:  occurredAt.UTC().Format(time.RFC3339),
-			},
-		})
+		result, createErr = s.inbox.CreateTemplatedInboxItemInTx(txCtx, tx, input)
 		return createErr
 	}); txErr != nil {
 		s.logger.ErrorContext(ctx, "notifications_security_alert_inbox_failed",
@@ -326,6 +313,29 @@ func resolveAlertTimestamp(payloadAt, evtAt time.Time, nowFn func() time.Time) t
 		return evtAt
 	}
 	return nowFn()
+}
+
+func buildSecurityAlertInboxInput(
+	payload iampub.SecurityAlertV1,
+	loc string,
+	occurredAt time.Time,
+	alertID uuid.UUID,
+) public.CreateTemplatedInboxItemInput {
+	return public.CreateTemplatedInboxItemInput{
+		RecipientUserID: payload.UserID,
+		Category:        public.CategorySecurity,
+		Severity:        public.SeverityWarning,
+		Locale:          loc,
+		DedupKey:        securityAlertDedupPrefix + alertID.String(),
+		Payload: public.SecurityAlertInboxPayload{
+			AlertKind:      public.SecurityAlertKind(payload.AlertKind),
+			Provider:       payload.Provider,
+			NewEmailMasked: payload.NewEmailMasked,
+			DeviceSummary:  payload.DeviceSummary,
+			IPMasked:       payload.IPMasked,
+			OccurredAtUTC:  occurredAt.UTC().Format(time.RFC3339),
+		},
+	}
 }
 
 func resolveAlertID(payloadID, evtID uuid.UUID) uuid.UUID {

@@ -1,1 +1,2 @@
-{{ t "inbox.security_alert.body" "summary" .EventSummary "occurred_at" .OccurredAtUTC }}
+{{- $details := index . "Details" -}}
+{{- if $details -}}{{ t "inbox.security_alert.body_with_details" "summary" .EventSummary "details" $details "occurred_at" .OccurredAtUTC }}{{- else -}}{{ t "inbox.security_alert.body" "summary" .EventSummary "occurred_at" .OccurredAtUTC }}{{- end -}}

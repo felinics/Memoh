@@ -25,6 +25,7 @@ export {
   LazyInvitePage,
   LazyLoginHelpPage,
   LazyLoginPage,
+  LazyMagicLinkPage,
   LazyMfaPage,
   LazyNotificationsPage,
   LazyNotificationsPanel,
@@ -75,6 +76,7 @@ export {
   type LoginAlternateViewRenderProps,
   type LoginPageProps,
 } from './features/auth/LoginPage';
+export { MagicLinkPage } from './features/auth/MagicLinkPage';
 export { MfaPage } from './features/auth/MfaPage';
 export { SignupCompletePage } from './features/auth/SignupCompletePage';
 export { HomePage } from './features/home/HomePage';
@@ -116,6 +118,7 @@ export {
   EMAIL_TAKEN_CODE,
   LEGAL_ACCEPTANCE_REQUIRED_CODE,
   OAUTH_LINK_REQUIRED_CODE,
+  PASSKEY_NOT_FOUND_CODE,
   SIGNUP_INVITATION_INVALID_CODE,
   SIGNUP_TICKET_INVALID_CODE,
   STEP_UP_REQUIRED_CODE,
@@ -213,19 +216,23 @@ export {
   AUTH_METHOD_PASSKEY,
   AUTH_METHOD_PASSWORD,
   FEATURE_IAM_EMAIL_CHANGE,
+  FEATURE_IAM_GOOGLE_ONE_TAP,
   FEATURE_IAM_INVITE_EMAIL,
   FEATURE_IAM_INVITE_LINK,
   FEATURE_IAM_MULTI_TENANT,
   FEATURE_IAM_PASSKEY,
   FEATURE_IAM_TOTP,
   FEATURE_NOTIFICATIONS_IN_APP,
+  formatOAuthAuthMethod,
   hasAllSiteFeatures,
   hasFeatureRoleAccess,
   hasSiteFeature,
   isMultiTenantDeployment,
   isSingleTenantDeployment,
   matchesRequiredRole,
+  normalizeAuthMethod,
   parseAuthCapabilities,
+  type CanonicalAuthMethod,
   type FeatureRoleGate,
   type ParsedAuthCapabilities,
 } from './shared/auth/capabilities';
@@ -340,6 +347,7 @@ export {
   type LoginHelpSearch,
   type LoginHelpTopic,
   type LoginHrefQuery,
+  type LoginMagicHrefQuery,
   type LoginMfaHrefQuery,
   type NotificationsHrefQuery,
   type NotificationsSearch,
@@ -401,12 +409,16 @@ export {
 export { createIdempotencyKey } from './shared/lib/idempotency';
 
 export {
+  PORTAL_LOGIN_STORAGE_KEY,
   PORTAL_LOGOUT_STORAGE_KEY,
   PORTAL_SESSION_CHANNEL,
   broadcastPortalSessionEnded,
+  broadcastPortalSessionStarted,
   subscribePortalSessionEnded,
+  subscribePortalSessionStarted,
   type PortalSessionEndedEvent,
   type PortalSessionEndedReason,
+  type PortalSessionStartedEvent,
 } from './shared/session/sessionSync';
 export {
   LAST_TENANT_STORAGE_KEY,

@@ -434,7 +434,7 @@ func (q *Queries) LockCustomerSession(ctx context.Context, db DBTX, id uuid.UUID
 }
 
 const lockStepUpOTP = `-- name: LockStepUpOTP :one
-SELECT id, email_normalized, purpose, code_hmac, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 AND purpose = 'STEP_UP' FOR UPDATE
+SELECT id, email_normalized, purpose, code_hmac, magic_token_sha256, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 AND purpose = 'STEP_UP' FOR UPDATE
 `
 
 func (q *Queries) LockStepUpOTP(ctx context.Context, db DBTX, id uuid.UUID) (IamOtpChallenge, error) {
@@ -445,6 +445,7 @@ func (q *Queries) LockStepUpOTP(ctx context.Context, db DBTX, id uuid.UUID) (Iam
 		&i.EmailNormalized,
 		&i.Purpose,
 		&i.CodeHmac,
+		&i.MagicTokenSha256,
 		&i.Attempts,
 		&i.MaxAttempts,
 		&i.ExpiresAt,

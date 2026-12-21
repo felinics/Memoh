@@ -270,27 +270,33 @@ func AssembleWorkersWithExtension(deps InfraDeps, ext Extension) (*WorkerAssembl
 func BuildSiteConfig(cfg APIConfig) site.Config {
 	matcher := BuildLocaleMatcher(cfg.I18N)
 	var methods []string
+	var oauthProviders []string
 	var displayNames map[string]string
+	var webAuthnRPID string
 	if cfg.IAM.LocalPassword.Enabled {
 		methods = append(methods, "password")
 	}
 	if cfg.IAM.WebAuthn.Enabled() {
 		methods = append(methods, "passkey")
+		webAuthnRPID = strings.TrimSpace(cfg.IAM.WebAuthn.RPID)
 	}
 	if cfg.IAM.OAuth.Apple.Enabled {
-		methods = append(methods, "oauth_apple")
+		oauthProviders = append(oauthProviders, "apple")
 	}
 	if cfg.IAM.OAuth.GitHub.Enabled {
-		methods = append(methods, "oauth_github")
+		oauthProviders = append(oauthProviders, "github")
 	}
 	if cfg.IAM.OAuth.Google.Enabled {
-		methods = append(methods, "oauth_google")
+		oauthProviders = append(oauthProviders, "google")
 	}
 	if cfg.IAM.OAuth.OIDC.Enabled {
-		methods = append(methods, "oauth_oidc")
+		oauthProviders = append(oauthProviders, "oidc")
 		if label := strings.TrimSpace(cfg.IAM.OAuth.OIDC.DisplayName); label != "" {
 			displayNames = map[string]string{"oidc": label}
 		}
+	}
+	for _, name := range iam.OrderOAuthProviders(oauthProviders, cfg.IAM.OAuth.DisplayOrder) {
+		methods = append(methods, "oauth_"+name)
 	}
 	return site.Config{
 		Edition:                   site.DefaultEdition,
@@ -305,6 +311,8 @@ func BuildSiteConfig(cfg APIConfig) site.Config {
 		RequireSignupConfirmation: cfg.IAM.Signup.RequireSignupConfirmation,
 		RequiredLegalDocuments:    toSiteLegalDocuments(cfg.IAM.Signup.LegalDocuments()),
 		OAuthProviderDisplayNames: displayNames,
+		PrimaryAuthMethod:         strings.TrimSpace(cfg.IAM.PrimaryAuthMethod),
+		WebAuthnRPID:              webAuthnRPID,
 		ErrorTracking:             resolveSiteErrorTracking(cfg),
 	}
 }

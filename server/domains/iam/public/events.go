@@ -66,6 +66,8 @@ const (
 	SecurityAlertEmailAdminChanged SecurityAlertKind = "email_admin_changed"
 	// SecurityAlertTenantOwnershipTransferred notifies outgoing and incoming owners when an operator transferred tenant ownership.
 	SecurityAlertTenantOwnershipTransferred SecurityAlertKind = "tenant_ownership_transferred"
+	// SecurityAlertNewDeviceLogin notifies the user when a sign-in occurs from an unrecognized device or IP prefix.
+	SecurityAlertNewDeviceLogin SecurityAlertKind = "new_device_login"
 )
 
 // UserCreatedV1 announces a verified signup without including account PII.
@@ -189,6 +191,10 @@ type SecurityAlertV1 struct {
 	Provider string `json:"provider,omitempty"`
 	// NewEmailMasked holds a masked preview of the requested replacement email.
 	NewEmailMasked string `json:"new_email_masked,omitempty"`
+	// DeviceSummary holds the normalized browser and operating system summary for new-device sign-in alerts.
+	DeviceSummary string `json:"device_summary,omitempty"`
+	// IPMasked holds the privacy-masked client IP address for new-device sign-in alerts.
+	IPMasked string `json:"ip_masked,omitempty"`
 	// OccurredAt records when the security event occurred in UTC.
 	OccurredAt time.Time `json:"occurred_at"`
 }

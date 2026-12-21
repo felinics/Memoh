@@ -337,7 +337,7 @@ func TestCustomerConfigDefaultsAndDocTags(t *testing.T) {
 		t.Fatalf("unexpected IAM customer defaults: %+v", cfg)
 	}
 	cfgType := reflect.TypeFor[iam.Config]()
-	for _, fieldName := range []string{"Tenancy", "Admission", "LocalPassword", "TOTPEncryptionKey", "TOTPKeyID", "PreviousTOTPKeys"} {
+	for _, fieldName := range []string{"Tenancy", "PrimaryAuthMethod", "Admission", "LocalPassword", "TOTPEncryptionKey", "TOTPKeyID", "PreviousTOTPKeys"} {
 		field, ok := cfgType.FieldByName(fieldName)
 		if !ok || field.Tag.Get("doc") == "" {
 			t.Errorf("Config.%s is missing doc struct tag", fieldName)
@@ -348,6 +348,7 @@ func TestCustomerConfigDefaultsAndDocTags(t *testing.T) {
 		reflect.TypeFor[iam.SingleTenantConfig](),
 		reflect.TypeFor[iam.AdmissionConfig](),
 		reflect.TypeFor[iam.LocalPasswordConfig](),
+		reflect.TypeFor[iam.GoogleOAuthConfig](),
 		reflect.TypeFor[iam.CustomerOIDCConfig](),
 		reflect.TypeFor[iam.RoutesConfig](),
 		reflect.TypeFor[iam.WebAuthnConfig](),
@@ -611,5 +612,138 @@ func TestSignupConfigValidation(t *testing.T) {
 	}
 	if err := lanDoc.ValidateWithOptions(iam.ValidateOptions{IsDev: true, AllowPrivateHTTP: true}); err != nil {
 		t.Fatalf("expected private LAN HTTP legal doc URL to pass when AllowPrivateHTTP=true: %v", err)
+	}
+}
+
+func TestModernAuthConfigValidation(t *testing.T) {
+	t.Parallel()
+
+	// Valid configuration exercising PrimaryAuthMethod, DisplayOrder, Google One Tap, LoginMagicPath, and RelatedOrigins (5 unique eTLD+1 labels, 6 origins with duplicates).
+	valid := iam.DefaultConfig()
+	valid.PrimaryAuthMethod = "oauth_google"
+	valid.Routes.LoginMagicPath = "/login/magic"
+	valid.OAuth.DisplayOrder = []string{"google", "github", "oidc"}
+	valid.OAuth.Google.Enabled = true
+	valid.OAuth.Google.OneTapEnabled = true
+	valid.OAuth.Google.ClientID = "google-cid"
+	valid.OAuth.Google.ClientSecret = config.NewSecret("google-secret")
+	valid.WebAuthn = iam.WebAuthnConfig{
+		RPID:          "example.com",
+		RPDisplayName: "Memoh",
+		RPOrigins:     []string{"https://app.example.com"},
+		RelatedOrigins: []string{
+			"https://alpha.one.com",
+			"https://beta.one.co.uk", // Same registrable label "one" as one.com
+			"https://alpha.one.com",  // Duplicate entry deduplicated cleanly
+			"https://two.example",
+			"https://three.example",
+			"https://four.example",
+			"https://five.example",
+		},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("expected valid modern auth config to pass, got: %v", err)
+	}
+
+	invalidCases := []struct {
+		name   string
+		mutate func(*iam.Config)
+		opts   iam.ValidateOptions
+	}{
+		{
+			name: "invalid_primary_auth_method_uppercase",
+			mutate: func(c *iam.Config) {
+				c.PrimaryAuthMethod = "PASSWORD"
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "invalid_display_order_uppercase",
+			mutate: func(c *iam.Config) {
+				c.OAuth.DisplayOrder = []string{"Google"}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "duplicate_display_order",
+			mutate: func(c *iam.Config) {
+				c.OAuth.DisplayOrder = []string{"google", "github", "google"}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "one_tap_without_google_enabled",
+			mutate: func(c *iam.Config) {
+				c.OAuth.Google.Enabled = false
+				c.OAuth.Google.OneTapEnabled = true
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "invalid_login_magic_path",
+			mutate: func(c *iam.Config) {
+				c.Routes.LoginMagicPath = "https://evil.example/login/magic"
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "related_origins_without_webauthn",
+			mutate: func(c *iam.Config) {
+				c.WebAuthn.RelatedOrigins = []string{"https://other.example"}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "related_origins_with_path",
+			mutate: func(c *iam.Config) {
+				c.WebAuthn = iam.WebAuthnConfig{
+					RPID:           "example.com",
+					RPDisplayName:  "Memoh",
+					RPOrigins:      []string{"https://app.example.com"},
+					RelatedOrigins: []string{"https://other.example/path"},
+				}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "related_origins_non_https_public",
+			mutate: func(c *iam.Config) {
+				c.WebAuthn = iam.WebAuthnConfig{
+					RPID:           "example.com",
+					RPDisplayName:  "Memoh",
+					RPOrigins:      []string{"https://app.example.com"},
+					RelatedOrigins: []string{"http://other.example"},
+				}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "related_origins_exceeds_5_unique_labels",
+			mutate: func(c *iam.Config) {
+				c.WebAuthn = iam.WebAuthnConfig{
+					RPID:          "example.com",
+					RPDisplayName: "Memoh",
+					RPOrigins:     []string{"https://app.example.com"},
+					RelatedOrigins: []string{
+						"https://one.com",
+						"https://two.com",
+						"https://three.com",
+						"https://four.com",
+						"https://five.com",
+						"https://six.com",
+					},
+				}
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := iam.DefaultConfig()
+			tc.mutate(&cfg)
+			if err := cfg.ValidateWithOptions(tc.opts); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
 	}
 }

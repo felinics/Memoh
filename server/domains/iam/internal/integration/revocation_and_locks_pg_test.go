@@ -292,6 +292,11 @@ func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T
 	if obsoleteEmailChangeCols != 0 {
 		t.Fatalf("expected 0 obsolete dual-code columns on public.iam_email_change_requests, got %d", obsoleteEmailChangeCols)
 	}
+	var magicTokenIdx *string
+	okResult(t, sqlDB.QueryRowContext(ctx, `SELECT to_regclass('public.idx_iam_otp_challenges_magic_token')`).Scan(&magicTokenIdx))
+	if magicTokenIdx == nil {
+		t.Fatal("expected public.idx_iam_otp_challenges_magic_token to be restored after DownTo -> Up")
+	}
 }
 
 func TestOSSAdminMFAResetGrantsMigrationUpDownUpAndHostAdminReset(t *testing.T) {
@@ -666,6 +671,7 @@ func assertRoleAdminRWRecoverySecretReadsAndMutationBoundsDenied(t *testing.T, a
 		`SELECT new_email_code_hmac FROM public.iam_email_change_requests LIMIT 1`,
 		`SELECT cancel_token_sha256 FROM public.iam_email_change_requests LIMIT 1`,
 		`SELECT code_hmac FROM public.iam_otp_challenges LIMIT 1`,
+		`SELECT magic_token_sha256 FROM public.iam_otp_challenges LIMIT 1`,
 	} {
 		err := adminRW.RawPool().QueryRow(ctx, query).Scan(&secret)
 		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)

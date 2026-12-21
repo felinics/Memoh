@@ -122,6 +122,7 @@ CREATE TABLE public.iam_otp_challenges (
     email_normalized TEXT NOT NULL,
     purpose TEXT NOT NULL DEFAULT 'LOGIN' CHECK (purpose IN ('LOGIN', 'STEP_UP')),
     code_hmac BYTEA NOT NULL,
+    magic_token_sha256 BYTEA,
     attempts INT NOT NULL DEFAULT 0,
     max_attempts INT NOT NULL DEFAULT 5,
     expires_at TIMESTAMPTZ NOT NULL,
@@ -135,6 +136,9 @@ CREATE INDEX idx_iam_otp_challenges_email_created
     ON public.iam_otp_challenges (email_normalized, created_at DESC);
 CREATE INDEX idx_iam_otp_challenges_expires
     ON public.iam_otp_challenges (expires_at);
+CREATE UNIQUE INDEX idx_iam_otp_challenges_magic_token
+    ON public.iam_otp_challenges (magic_token_sha256)
+    WHERE magic_token_sha256 IS NOT NULL;
 
 CREATE TABLE public.iam_tenant_invitations (
     id UUID PRIMARY KEY,

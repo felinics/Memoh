@@ -164,6 +164,51 @@ func TestPasswordAndInviteDTOsRedactSecretsInJSON(t *testing.T) {
 			secret: secretToken,
 		},
 		{
+			name:   "VerifyEmailMagicLinkInput.MagicToken",
+			value:  iampub.VerifyEmailMagicLinkInput{MagicToken: secretToken},
+			secret: secretToken,
+		},
+		{
+			name:   "VerifyEmailMagicLinkInput.SignupInviteCode",
+			value:  iampub.VerifyEmailMagicLinkInput{SignupInviteCode: secretCode},
+			secret: secretCode,
+		},
+		{
+			name:   "VerifyEmailMagicLinkInput.TenantInvitationToken",
+			value:  iampub.VerifyEmailMagicLinkInput{TenantInvitationToken: secretToken},
+			secret: secretToken,
+		},
+		{
+			name:   "GoogleOneTapConfig.Nonce",
+			value:  iampub.GoogleOneTapConfig{Enabled: true, ClientID: "client-id", Nonce: secretToken},
+			secret: secretToken,
+		},
+		{
+			name:   "GoogleOneTapConfig.BrowserBinding",
+			value:  iampub.GoogleOneTapConfig{Enabled: true, ClientID: "client-id", BrowserBinding: secretToken},
+			secret: secretToken,
+		},
+		{
+			name:   "CompleteGoogleOneTapInput.Credential",
+			value:  iampub.CompleteGoogleOneTapInput{Credential: secretPass},
+			secret: secretPass,
+		},
+		{
+			name:   "CompleteGoogleOneTapInput.BrowserBinding",
+			value:  iampub.CompleteGoogleOneTapInput{BrowserBinding: secretToken},
+			secret: secretToken,
+		},
+		{
+			name:   "CompleteGoogleOneTapInput.SignupInviteCode",
+			value:  iampub.CompleteGoogleOneTapInput{SignupInviteCode: secretCode},
+			secret: secretCode,
+		},
+		{
+			name:   "CompleteGoogleOneTapInput.TenantInvitationToken",
+			value:  iampub.CompleteGoogleOneTapInput{TenantInvitationToken: secretToken},
+			secret: secretToken,
+		},
+		{
 			name:   "InspectTenantInvitationInput.Token",
 			value:  iampub.InspectTenantInvitationInput{Token: secretToken},
 			secret: secretToken,

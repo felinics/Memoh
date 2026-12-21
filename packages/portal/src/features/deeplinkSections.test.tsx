@@ -226,6 +226,55 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
     });
   });
 
+  it.each(['account.security.password', 'account.security.sessions'])(
+    'opens AccountSection Security tab from #%s hash deep-link, activates focus highlight, and clears hash when switching to Profile',
+    async (anchorId) => {
+      const user = userEvent.setup();
+      const { container, router } = renderSectionRouter(`/settings/account#${anchorId}`);
+
+      await waitFor(() => {
+        const targetAnchor = container.querySelector(`[data-deeplink-anchor="${anchorId}"]`);
+        expect(targetAnchor).toBeTruthy();
+        expect(targetAnchor?.getAttribute('data-deeplink-highlight')).toBe('true');
+      });
+
+      // Switching back to Profile clears the stale #account.security.* hash instead of trapping on Security.
+      await user.click(screen.getByRole('tab', { name: 'Profile' }));
+      await waitFor(() => {
+        expect(router.state.location.hash).toBe('');
+        expect(router.state.location.searchStr).toBe('');
+        expect(container.querySelector('[data-deeplink-anchor="account.profile"]')).toBeTruthy();
+        expect(container.querySelector(`[data-deeplink-anchor="${anchorId}"]`)).toBeNull();
+      });
+    },
+  );
+
+  it('opens the Passkeys management dialog directly from #account.security.passkeys and clears hash when switching to Profile', async () => {
+    const user = userEvent.setup();
+    const { container, router } = renderSectionRouter('/settings/account#account.security.passkeys');
+
+    await waitFor(() => {
+      const targetAnchor = container.querySelector('[data-deeplink-anchor="account.security.passkeys"]');
+      expect(targetAnchor).toBeTruthy();
+      expect(targetAnchor?.getAttribute('data-deeplink-highlight')).toBe('true');
+    });
+
+    const passkeysDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    expect(passkeysDialog).toBeTruthy();
+    await user.click(within(passkeysDialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Passkeys' })).toBeNull();
+    });
+
+    await user.click(screen.getByRole('tab', { name: 'Profile' }));
+    await waitFor(() => {
+      expect(router.state.location.hash).toBe('');
+      expect(router.state.location.searchStr).toBe('');
+      expect(container.querySelector('[data-deeplink-anchor="account.profile"]')).toBeTruthy();
+      expect(container.querySelector('[data-deeplink-anchor="account.security.passkeys"]')).toBeNull();
+    });
+  });
+
   it('syncs TenantSection ?modal=invite and ?modal=create-team and scrubs ?modal= on close', async () => {
     const user = userEvent.setup();
     const { container, router } = renderSectionRouter('/settings/team?modal=invite');

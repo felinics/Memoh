@@ -36,6 +36,7 @@ const (
 	DefaultInviteRateLimit           = 30
 
 	DefaultLoginPath              = portalurl.PathLogin
+	DefaultLoginMagicPath         = portalurl.PathLoginMagic
 	DefaultMFAPath                = portalurl.PathLoginMFA
 	DefaultSignupCompletePath     = portalurl.PathSignupComplete
 	DefaultDeviceVerifyPath       = portalurl.PathDevice
@@ -69,6 +70,7 @@ type RateLimitSettings struct {
 // mapped from the domain root Config.
 type CustomerSettings struct {
 	PublicBaseURL             string
+	FrontendBaseURL           string
 	TenancyMode               public.TenancyMode
 	SingleTenantName          string
 	SingleTenantSlug          string
@@ -104,6 +106,7 @@ type CustomerSettings struct {
 	FirstFactorWindow         time.Duration
 	FactorAlertTTL            time.Duration
 	LoginPath                 string
+	LoginMagicPath            string
 	TenantInvitePathPrefix    string
 	EmailChangeCancelPath     string
 	MaxTenantsPerUser         int
@@ -111,10 +114,11 @@ type CustomerSettings struct {
 
 // FederationSettings holds immutable OAuth/OIDC and RFC 8628 CLI device-flow parameters.
 type FederationSettings struct {
-	StateTTL           time.Duration
-	DefaultClientName  string
-	DeviceLifetime     time.Duration
-	DevicePollInterval int32
+	StateTTL            time.Duration
+	DefaultClientName   string
+	DeviceLifetime      time.Duration
+	DevicePollInterval  int32
+	GoogleOneTapEnabled bool
 }
 
 func (s RateLimitSettings) PublicIPOrDefault() int64 {
@@ -241,6 +245,13 @@ func (s CustomerSettings) LoginPathOrDefault() string {
 		return v
 	}
 	return DefaultLoginPath
+}
+
+func (s CustomerSettings) LoginMagicPathOrDefault() string {
+	if v := strings.TrimSpace(s.LoginMagicPath); v != "" {
+		return v
+	}
+	return DefaultLoginMagicPath
 }
 
 func (s CustomerSettings) TenantInvitePathPrefixOrDefault() string {

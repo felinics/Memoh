@@ -206,6 +206,47 @@ message CancelPendingSignupRequest {}
 
 message CancelPendingSignupResponse {}
 
+message BeginGoogleOneTapRequest {}
+
+message BeginGoogleOneTapResponse {
+  bool enabled = 1;
+  string client_id = 2;
+  string nonce = 3;
+}
+
+message CompleteGoogleOneTapRequest {
+  string credential = 1;
+  string tenant_invitation_token = 2;
+  string signup_invite_code = 3;
+  string locale = 4;
+}
+
+message CompleteGoogleOneTapResponse {
+  AuthOutcome outcome = 1;
+  User user = 2;
+  repeated TenantMembership tenants = 3;
+  string active_tenant_id = 4;
+  string mfa_ticket = 5;
+  repeated string mfa_methods = 6;
+}
+
+message VerifyEmailMagicLinkRequest {
+  string magic_token = 1;
+  string tenant_invitation_token = 2;
+  string signup_invite_code = 3;
+  string user_display_name = 4;
+  string tenant_display_name = 5;
+}
+
+message VerifyEmailMagicLinkResponse {
+  AuthOutcome outcome = 1;
+  User user = 2;
+  repeated TenantMembership tenants = 3;
+  string active_tenant_id = 4;
+  string mfa_ticket = 5;
+  repeated string mfa_methods = 6;
+}
+
 // AuthService exposes customer authentication, MFA login challenge, device authorization, and logout RPCs.
 service AuthService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
@@ -294,6 +335,18 @@ service AuthService {
   }
 
   rpc CancelPendingSignup(CancelPendingSignupRequest) returns (CancelPendingSignupResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc BeginGoogleOneTap(BeginGoogleOneTapRequest) returns (BeginGoogleOneTapResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc CompleteGoogleOneTap(CompleteGoogleOneTapRequest) returns (CompleteGoogleOneTapResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  rpc VerifyEmailMagicLink(VerifyEmailMagicLinkRequest) returns (VerifyEmailMagicLinkResponse) {
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
   }
 }

@@ -35,23 +35,24 @@ func (q *Queries) AttemptOrConsumeOTPChallenge(ctx context.Context, db DBTX, arg
 }
 
 const createOTPChallenge = `-- name: CreateOTPChallenge :exec
-INSERT INTO public.iam_otp_challenges (id, email_normalized, purpose, code_hmac, max_attempts,
+INSERT INTO public.iam_otp_challenges (id, email_normalized, purpose, code_hmac, magic_token_sha256, max_attempts,
                                 expires_at, locale, created_at)
 VALUES ($1, $2, coalesce(nullif($3::text, ''), 'LOGIN'),
-        $4, coalesce(nullif($5::int, 0), 5),
-        $6,
-        coalesce(nullif($7::text, ''), 'en-US'), $8)
+        $4, $5::bytea, coalesce(nullif($6::int, 0), 5),
+        $7,
+        coalesce(nullif($8::text, ''), 'en-US'), $9)
 `
 
 type CreateOTPChallengeParams struct {
-	ID              uuid.UUID
-	EmailNormalized string
-	Purpose         string
-	CodeHmac        []byte
-	MaxAttempts     int32
-	ExpiresAt       time.Time
-	Locale          string
-	CreatedAt       time.Time
+	ID               uuid.UUID
+	EmailNormalized  string
+	Purpose          string
+	CodeHmac         []byte
+	MagicTokenSha256 []byte
+	MaxAttempts      int32
+	ExpiresAt        time.Time
+	Locale           string
+	CreatedAt        time.Time
 }
 
 func (q *Queries) CreateOTPChallenge(ctx context.Context, db DBTX, arg CreateOTPChallengeParams) error {
@@ -60,6 +61,7 @@ func (q *Queries) CreateOTPChallenge(ctx context.Context, db DBTX, arg CreateOTP
 		arg.EmailNormalized,
 		arg.Purpose,
 		arg.CodeHmac,
+		arg.MagicTokenSha256,
 		arg.MaxAttempts,
 		arg.ExpiresAt,
 		arg.Locale,
@@ -141,8 +143,19 @@ func (q *Queries) GetOTPChallengeEmail(ctx context.Context, db DBTX, id uuid.UUI
 	return email_normalized, err
 }
 
+const getOTPChallengeEmailByMagicToken = `-- name: GetOTPChallengeEmailByMagicToken :one
+SELECT email_normalized FROM public.iam_otp_challenges WHERE magic_token_sha256 IS NOT NULL AND magic_token_sha256 = $1
+`
+
+func (q *Queries) GetOTPChallengeEmailByMagicToken(ctx context.Context, db DBTX, magicTokenSha256 []byte) (string, error) {
+	row := db.QueryRow(ctx, getOTPChallengeEmailByMagicToken, magicTokenSha256)
+	var email_normalized string
+	err := row.Scan(&email_normalized)
+	return email_normalized, err
+}
+
 const getOTPChallengeForUpdate = `-- name: GetOTPChallengeForUpdate :one
-SELECT id, email_normalized, purpose, code_hmac, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 FOR UPDATE
+SELECT id, email_normalized, purpose, code_hmac, magic_token_sha256, attempts, max_attempts, expires_at, consumed_at, locale, created_at FROM public.iam_otp_challenges WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetOTPChallengeForUpdate(ctx context.Context, db DBTX, id uuid.UUID) (IamOtpChallenge, error) {
@@ -153,6 +166,34 @@ func (q *Queries) GetOTPChallengeForUpdate(ctx context.Context, db DBTX, id uuid
 		&i.EmailNormalized,
 		&i.Purpose,
 		&i.CodeHmac,
+		&i.MagicTokenSha256,
+		&i.Attempts,
+		&i.MaxAttempts,
+		&i.ExpiresAt,
+		&i.ConsumedAt,
+		&i.Locale,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getOTPChallengeForUpdateByMagicToken = `-- name: GetOTPChallengeForUpdateByMagicToken :one
+SELECT id, email_normalized, purpose, code_hmac, magic_token_sha256, attempts, max_attempts, expires_at, consumed_at, locale, created_at
+FROM public.iam_otp_challenges
+WHERE magic_token_sha256 IS NOT NULL
+  AND magic_token_sha256 = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetOTPChallengeForUpdateByMagicToken(ctx context.Context, db DBTX, magicTokenSha256 []byte) (IamOtpChallenge, error) {
+	row := db.QueryRow(ctx, getOTPChallengeForUpdateByMagicToken, magicTokenSha256)
+	var i IamOtpChallenge
+	err := row.Scan(
+		&i.ID,
+		&i.EmailNormalized,
+		&i.Purpose,
+		&i.CodeHmac,
+		&i.MagicTokenSha256,
 		&i.Attempts,
 		&i.MaxAttempts,
 		&i.ExpiresAt,
@@ -254,6 +295,39 @@ func (q *Queries) InsertAuthSecurityEvent(ctx context.Context, db DBTX, arg Inse
 		arg.Metadata,
 	)
 	return err
+}
+
+const listRecentCustomerSessionsForDeviceCheck = `-- name: ListRecentCustomerSessionsForDeviceCheck :many
+SELECT user_agent_summary, ip_masked
+FROM public.iam_sessions
+WHERE user_id = $1
+ORDER BY created_at DESC, id DESC
+LIMIT 20
+`
+
+type ListRecentCustomerSessionsForDeviceCheckRow struct {
+	UserAgentSummary string
+	IpMasked         string
+}
+
+func (q *Queries) ListRecentCustomerSessionsForDeviceCheck(ctx context.Context, db DBTX, userID uuid.UUID) ([]ListRecentCustomerSessionsForDeviceCheckRow, error) {
+	rows, err := db.Query(ctx, listRecentCustomerSessionsForDeviceCheck, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentCustomerSessionsForDeviceCheckRow{}
+	for rows.Next() {
+		var i ListRecentCustomerSessionsForDeviceCheckRow
+		if err := rows.Scan(&i.UserAgentSummary, &i.IpMasked); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSessionsAscSeek = `-- name: ListSessionsAscSeek :many

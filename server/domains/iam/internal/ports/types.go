@@ -198,6 +198,12 @@ type ListSessionsFilter struct {
 	Limit    int32
 }
 
+// SessionDeviceSnapshot holds recent session device and masked IP context for new-device sign-in checks.
+type SessionDeviceSnapshot struct {
+	UserAgentSummary string
+	IPMasked         string
+}
+
 // ListTenantMembersFilter narrows keyset-paginated tenant member queries.
 type ListTenantMembersFilter struct {
 	TenantID     public.TenantID

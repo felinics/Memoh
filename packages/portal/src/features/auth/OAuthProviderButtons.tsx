@@ -2,6 +2,7 @@ import { Button, cn } from '@memoh/ui';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatOAuthProviderName } from '#shared/auth/labels';
+import { setPendingOAuthMethod } from '#shared/auth/lastAuthMethod';
 import { buildOAuthStartUrl } from '#shared/auth/oauth';
 import { useLocale, useMessages } from '#shared/i18n';
 import { OAuthProviderIcon } from '#shared/ui/OAuthProviderIcon';
@@ -15,8 +16,11 @@ export interface OAuthProviderButtonsProps {
   readonly inviteToken: string;
   readonly signupInviteCode: string;
   readonly disabled?: boolean;
-  /** Promote Google to the solid primary pill button when present alongside other methods. */
-  readonly promoteGooglePrimary?: boolean;
+  /** Provider slug promoted to index 0 with primary button styling when present in `providers`. */
+  readonly primaryProvider?: string | null;
+  /** Provider slug displaying a subtle last-used pill badge without altering order or primary styling. */
+  readonly lastUsedProvider?: string | null;
+  readonly onBeforeStart?: () => void;
   readonly onNavigate?: (url: string) => void;
 }
 
@@ -27,7 +31,9 @@ export function OAuthProviderButtons({
   inviteToken,
   signupInviteCode,
   disabled = false,
-  promoteGooglePrimary = true,
+  primaryProvider = null,
+  lastUsedProvider = null,
+  onBeforeStart,
   onNavigate,
 }: OAuthProviderButtonsProps) {
   const m = useMessages();
@@ -71,16 +77,21 @@ export function OAuthProviderButtons({
 
   if (providers.length === 0) return null;
 
+  const normalizedPrimary = primaryProvider?.trim().toLowerCase() || null;
+  const normalizedLastUsed = lastUsedProvider?.trim().toLowerCase() || null;
+
   const orderedProviders =
-    promoteGooglePrimary && providers.includes('google')
-      ? ['google', ...providers.filter((provider) => provider !== 'google')]
+    normalizedPrimary && providers.includes(normalizedPrimary)
+      ? [normalizedPrimary, ...providers.filter((provider) => provider !== normalizedPrimary)]
       : providers;
 
   function startOAuth(provider: string) {
     if (disabled || activeProvider) return;
+    onBeforeStart?.();
     setTopbarVisible(false);
     setTopbarGrown(false);
     setActiveProvider(provider);
+    setPendingOAuthMethod(provider);
     const targetUrl = buildOAuthStartUrl(provider, {
       returnTo,
       inviteToken,
@@ -108,7 +119,8 @@ export function OAuthProviderButtons({
       <div className="flex w-full flex-col gap-2.5">
         {orderedProviders.map((provider) => {
           const isActive = activeProvider === provider;
-          const isPrimary = promoteGooglePrimary && provider === 'google';
+          const isPrimary = normalizedPrimary === provider;
+          const isLastUsed = normalizedLastUsed === provider;
           return (
             <Button
               key={provider}
@@ -131,6 +143,11 @@ export function OAuthProviderButtons({
                   provider: formatOAuthProviderName(provider, m, providerDisplayNames),
                 })}
               </span>
+              {isLastUsed && (
+                <span data-sentry-unmask="" className="login-last-used-badge">
+                  {m.auth_lastUsed()}
+                </span>
+              )}
             </Button>
           );
         })}
