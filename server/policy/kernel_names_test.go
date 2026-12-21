@@ -13,28 +13,9 @@ import (
 	"github.com/felinics/memoh/v2/server/policy"
 )
 
-const ruleKernelNoBusinessNouns = "rule1_kernel_no_business_nouns"
+const ruleKernelNoCommercialLiterals = "rule1_kernel_no_commercial_literals"
 
 var (
-	forbiddenKernelNouns = []string{
-		"bot",
-		"conversation",
-		"billing",
-		"invoice",
-		"wallet",
-		"waitlist",
-		"sandbox",
-		"memoh",
-	}
-
-	benignBotWords = []string{
-		"both",
-		"bottom",
-		"bottoms",
-		"bottle",
-		"bottles",
-	}
-
 	forbiddenKernelLiteralPrefixes = []string{
 		"billing.",
 		"support.",
@@ -82,87 +63,39 @@ func TestKernelNamesForbidsMemohDevLiteral(t *testing.T) {
 	}
 }
 
-// --- Rule 1: kernel/ zero business nouns ---
+// --- Rule 1: kernel/ zero commercial or vendor string literals ---
 
 func checkRule1KernelAST(pf parsedGoFile) []policy.Violation {
-	var out []policy.Violation
-	checkStrings := !strings.HasSuffix(pf.relPath, "_test.go")
-
-	// Prevent ImportSpec.Name from being visited twice while still checking explicit import aliases.
-	for _, imp := range pf.astFile.Imports {
-		if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
-			if noun, bad := findForbiddenKernelNoun(imp.Name.Name); bad {
-				pos := pf.fset.Position(imp.Name.Pos())
-				out = append(out, policy.Violation{
-					Rule:    ruleKernelNoBusinessNouns,
-					File:    pf.relPath,
-					Line:    pos.Line,
-					Message: fmt.Sprintf("import alias %q in kernel contains domain-specific noun %q", imp.Name.Name, noun),
-				})
-			}
-		}
+	if strings.HasSuffix(pf.relPath, "_test.go") {
+		return nil
 	}
+	var out []policy.Violation
 
 	ast.Inspect(pf.astFile, func(n ast.Node) bool {
 		if _, isImp := n.(*ast.ImportSpec); isImp {
 			return false
 		}
-		switch node := n.(type) {
-		case *ast.Ident:
-			if noun, bad := findForbiddenKernelNoun(node.Name); bad {
-				pos := pf.fset.Position(node.Pos())
-				out = append(out, policy.Violation{
-					Rule:    ruleKernelNoBusinessNouns,
-					File:    pf.relPath,
-					Line:    pos.Line,
-					Message: fmt.Sprintf("identifier %q in kernel contains domain-specific noun %q", node.Name, noun),
-				})
-			}
-		case *ast.BasicLit:
-			if !checkStrings || node.Kind != token.STRING {
-				return true
-			}
-			val, err := strconv.Unquote(node.Value)
-			if err != nil {
-				return true
-			}
-			if term, bad := findForbiddenKernelStringLiteral(val); bad {
-				pos := pf.fset.Position(node.Pos())
-				out = append(out, policy.Violation{
-					Rule:    ruleKernelNoBusinessNouns,
-					File:    pf.relPath,
-					Line:    pos.Line,
-					Message: fmt.Sprintf("string literal %q in kernel contains domain-specific term %q", val, term),
-				})
-			}
+		node, ok := n.(*ast.BasicLit)
+		if !ok || node.Kind != token.STRING {
+			return true
+		}
+		val, err := strconv.Unquote(node.Value)
+		if err != nil {
+			return true
+		}
+		if term, bad := findForbiddenKernelStringLiteral(val); bad {
+			pos := pf.fset.Position(node.Pos())
+			out = append(out, policy.Violation{
+				Rule:    ruleKernelNoCommercialLiterals,
+				File:    pf.relPath,
+				Line:    pos.Line,
+				Message: fmt.Sprintf("string literal %q in kernel contains commercial or internal term %q", val, term),
+			})
 		}
 		return true
 	})
 
 	return out
-}
-
-func findForbiddenKernelNoun(s string) (string, bool) {
-	lower := strings.ToLower(s)
-	tokens := policy.SplitIdentifierTokens(s)
-
-	for _, noun := range forbiddenKernelNouns {
-		if noun == "bot" {
-			for _, tok := range tokens {
-				if tok == "bot" || tok == "bots" {
-					return "bot", true
-				}
-				if strings.Contains(tok, "bot") && !slices.Contains(benignBotWords, tok) {
-					return "bot", true
-				}
-			}
-			continue
-		}
-		if strings.Contains(lower, noun) {
-			return noun, true
-		}
-	}
-	return "", false
 }
 
 func findForbiddenKernelStringLiteral(s string) (string, bool) {

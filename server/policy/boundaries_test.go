@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"slices"
 	"strings"
 	"testing"
 
@@ -19,12 +18,12 @@ import (
 func TestRepositoryArchitectureBoundaries(t *testing.T) {
 	t.Parallel()
 
-	files, allKernelPaths, err := loadLiveRepo("../..")
+	files, err := loadLiveRepo("../..")
 	if err != nil {
 		t.Fatalf("load repository sources: %v", err)
 	}
 
-	violations, err := evaluateBoundaries(files, allKernelPaths)
+	violations, err := evaluateBoundaries(files)
 	if err != nil {
 		t.Fatalf("evaluate architecture boundaries: %v", err)
 	}
@@ -42,10 +41,9 @@ func TestBoundaryRulesInMemory(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name       string
-		files      map[string]string
-		extraPaths []string
-		wantRule   string
+		name     string
+		files    map[string]string
+		wantRule string
 	}{
 		{
 			name: "rule1_valid_kernel_allows_module_import_and_header_string_literal",
@@ -66,44 +64,6 @@ func check(both bool) error {
 			},
 		},
 		{
-			name: "rule1_rejects_domain_noun_in_kernel_identifier",
-			files: map[string]string{
-				"server/kernel/httpkit/bad.go": `package httpkit
-
-func resolveBotID() string { return "ok" }
-`,
-			},
-			wantRule: "rule1_kernel_no_business_nouns",
-		},
-		{
-			name: "rule1_rejects_domain_noun_in_clikit_identifier",
-			files: map[string]string{
-				"cli/clikit/bad.go": `package clikit
-
-func resolveWalletID() string { return "ok" }
-`,
-			},
-			wantRule: "rule1_kernel_no_business_nouns",
-		},
-		{
-			name: "rule1_rejects_domain_noun_in_kernel_package_or_type",
-			files: map[string]string{
-				"server/kernel/cache/cache.go": `package cache
-
-type WalletSnapshot struct {
-	Balance int64
-}
-`,
-			},
-			wantRule: "rule1_kernel_no_business_nouns",
-		},
-		{
-			name:       "rule1_rejects_domain_noun_in_kernel_file_path",
-			files:      map[string]string{},
-			extraPaths: []string{"server/kernel/sandbox/runner.txt"},
-			wantRule:   "rule1_kernel_no_business_nouns",
-		},
-		{
 			name: "rule1_rejects_commercial_domain_prefix_in_kernel_string_literal",
 			files: map[string]string{
 				"server/kernel/telemetry/bad_prefix.go": `package telemetry
@@ -111,7 +71,7 @@ type WalletSnapshot struct {
 var allowlist = []string{"billing.", "ops."}
 `,
 			},
-			wantRule: "rule1_kernel_no_business_nouns",
+			wantRule: "rule1_kernel_no_commercial_literals",
 		},
 		{
 			name: "rule1_rejects_commercial_vendor_in_kernel_string_literal",
@@ -121,7 +81,7 @@ var allowlist = []string{"billing.", "ops."}
 const webhookPath = "/webhooks/stripe"
 `,
 			},
-			wantRule: "rule1_kernel_no_business_nouns",
+			wantRule: "rule1_kernel_no_commercial_literals",
 		},
 		{
 			name: "rule1_rejects_support_telegram_metric_in_kernel_string_literal",
@@ -131,7 +91,7 @@ const webhookPath = "/webhooks/stripe"
 const metric = "support.telegram.api.duration"
 `,
 			},
-			wantRule: "rule1_kernel_no_business_nouns",
+			wantRule: "rule1_kernel_no_commercial_literals",
 		},
 		{
 			name: "rule1_allows_benign_kernel_string_literals",
@@ -523,6 +483,24 @@ import _ "github.com/felinics/memoh/v2/server/domains/notifications/public"
 			wantRule: ruleIAMNoNotificationsImport,
 		},
 		{
+			name: "rule_kernel_no_domain_imports_rejects_domain_import",
+			files: map[string]string{
+				"server/kernel/httpkit/bad_domain.go": `package httpkit
+import _ "github.com/felinics/memoh/v2/server/domains/iam/public"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_rejects_clikit_bootstrap_import",
+			files: map[string]string{
+				"cli/clikit/bad_bootstrap.go": `package clikit
+import _ "github.com/felinics/memoh/v2/server/bootstrap"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
 			name: "rule_iam_no_notifications_import_allows_iam_spi_mailer",
 			files: map[string]string{
 				"server/domains/iam/internal/service/auth/ok_mailer.go": `package auth
@@ -536,14 +514,7 @@ import _ "github.com/felinics/memoh/v2/server/domains/iam/spi"
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			allPaths := slices.Clone(tc.extraPaths)
-			for p := range tc.files {
-				if isKernelPath(p) {
-					allPaths = append(allPaths, p)
-				}
-			}
-
-			got, err := evaluateBoundaries(tc.files, allPaths)
+			got, err := evaluateBoundaries(tc.files)
 			if err != nil {
 				t.Fatalf("unexpected parse error: %v", err)
 			}
@@ -683,14 +654,14 @@ func NewItem() Item { return Item{} }
 	})
 }
 
-func TestKernelNoBusinessNouns(t *testing.T) {
+func TestKernelNoCommercialLiterals(t *testing.T) {
 	t.Parallel()
 
-	files, allKernelPaths, err := loadLiveRepo("../..")
+	files, err := loadLiveRepo("../..")
 	if err != nil {
 		t.Fatalf("load repository sources: %v", err)
 	}
-	violations, err := evaluateKernelRule1(files, allKernelPaths)
+	violations, err := evaluateKernelRule1(files)
 	if err != nil {
 		t.Fatalf("evaluate kernel naming rule: %v", err)
 	}

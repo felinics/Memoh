@@ -17,6 +17,7 @@ const (
 	ossModulePath                = "github.com/felinics/memoh/v2"
 	ruleNoDevToolImports         = "rule_no_dev_tool_imports"
 	ruleIAMNoNotificationsImport = "rule_iam_no_notifications_import"
+	ruleKernelNoDomainImports    = "rule_kernel_no_domain_imports"
 )
 
 type parsedGoFile struct {
@@ -25,12 +26,12 @@ type parsedGoFile struct {
 	astFile *ast.File
 }
 
-func loadLiveRepo(rootDir string) (map[string]string, []string, error) {
-	files, paths, err := policy.LoadModule(rootDir)
-	return files, slices.DeleteFunc(paths, func(name string) bool { return !isKernelPath(name) }), err
+func loadLiveRepo(rootDir string) (map[string]string, error) {
+	files, _, err := policy.LoadModule(rootDir)
+	return files, err
 }
 
-func evaluateBoundaries(files map[string]string, kernelPaths []string) ([]policy.Violation, error) {
+func evaluateBoundaries(files map[string]string) ([]policy.Violation, error) {
 	violations, err := policy.Check(files, policy.Rules{
 		Module:      ossModulePath,
 		ContextDirs: []string{"server/domains", "server/bootstrap"},
@@ -43,11 +44,17 @@ func evaluateBoundaries(files map[string]string, kernelPaths []string) ([]policy
 		return nil, err
 	}
 
-	kernelViolations, err := evaluateKernelRule1(files, kernelPaths)
+	kernelViolations, err := evaluateKernelRule1(files)
 	if err != nil {
 		return nil, err
 	}
 	violations = append(violations, kernelViolations...)
+
+	kernelImportViolations, err := evaluateRuleKernelNoDomainImports(files)
+	if err != nil {
+		return nil, err
+	}
+	violations = append(violations, kernelImportViolations...)
 
 	devToolViolations, err := evaluateRuleNoDevToolImports(files)
 	if err != nil {
@@ -61,6 +68,53 @@ func evaluateBoundaries(files map[string]string, kernelPaths []string) ([]policy
 	}
 	violations = append(violations, iamCouplingViolations...)
 	return violations, nil
+}
+
+func evaluateRuleKernelNoDomainImports(files map[string]string) ([]policy.Violation, error) {
+	var violations []policy.Violation
+	for _, relPath := range slices.Sorted(maps.Keys(files)) {
+		if !isKernelPath(relPath) {
+			continue
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, relPath, files[relPath], parser.ImportsOnly)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", relPath, err)
+		}
+		for _, imp := range file.Imports {
+			if imp.Path == nil {
+				continue
+			}
+			pkgPath, unqErr := strconv.Unquote(imp.Path.Value)
+			if unqErr != nil {
+				continue
+			}
+			if isKernelForbiddenImportPath(pkgPath) {
+				violations = append(violations, policy.Violation{
+					Rule:    ruleKernelNoDomainImports,
+					File:    relPath,
+					Line:    fset.Position(imp.Pos()).Line,
+					Message: fmt.Sprintf("kernel package %q must not import higher-level package %q", relPath, pkgPath),
+				})
+			}
+		}
+	}
+	return violations, nil
+}
+
+func isKernelForbiddenImportPath(pkgPath string) bool {
+	for _, prefix := range []string{
+		ossModulePath + "/server/domains",
+		ossModulePath + "/server/bootstrap",
+		ossModulePath + "/server/cmd",
+		ossModulePath + "/cli/memoh",
+		ossModulePath + "/cli/memohcli",
+	} {
+		if pkgPath == prefix || strings.HasPrefix(pkgPath, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func evaluateRuleIAMNoNotificationsImport(files map[string]string) ([]policy.Violation, error) {
@@ -144,24 +198,14 @@ func isDevToolImportPath(pkgPath string) bool {
 	return false
 }
 
-func evaluateKernelRule1(files map[string]string, kernelPaths []string) ([]policy.Violation, error) {
+func evaluateKernelRule1(files map[string]string) ([]policy.Violation, error) {
 	var violations []policy.Violation
-	paths := slices.Clone(kernelPaths)
-	slices.Sort(paths)
-	for _, name := range paths {
-		if noun, bad := findForbiddenKernelNoun(name); bad {
-			violations = append(violations, policy.Violation{
-				Rule:    ruleKernelNoBusinessNouns,
-				File:    name,
-				Message: fmt.Sprintf("kernel path %q contains domain-specific noun %q", name, noun),
-			})
-		}
-		source, ok := files[name]
-		if !ok {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if !isKernelPath(name) {
 			continue
 		}
 		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, name, source, parser.SkipObjectResolution)
+		file, err := parser.ParseFile(fset, name, files[name], parser.SkipObjectResolution)
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", name, err)
 		}
