@@ -501,6 +501,77 @@ import _ "github.com/felinics/memoh/v2/server/bootstrap"
 			wantRule: "rule_kernel_no_domain_imports",
 		},
 		{
+			name: "rule_kernel_no_domain_imports_rejects_server_kernel_importing_clikit",
+			files: map[string]string{
+				"server/kernel/httpkit/bad_clikit.go": `package httpkit
+import _ "github.com/felinics/memoh/v2/cli/clikit"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_rejects_server_kernel_prod_importing_server_db",
+			files: map[string]string{
+				"server/kernel/httpkit/bad_db.go": `package httpkit
+import _ "github.com/felinics/memoh/v2/server/db/migrations"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_rejects_clikit_importing_server_db",
+			files: map[string]string{
+				"cli/clikit/bad_db_test.go": `package clikit_test
+import _ "github.com/felinics/memoh/v2/server/db/migrations"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_rejects_server_kernel_prod_importing_domain_proto",
+			files: map[string]string{
+				"server/kernel/httpkit/bad_proto.go": `package httpkit
+import _ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_rejects_clikit_prod_importing_domain_proto",
+			files: map[string]string{
+				"cli/clikit/bad_proto.go": `package clikit
+import _ "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_rejects_non_events_kernel_importing_events_proto",
+			files: map[string]string{
+				"server/kernel/httpkit/bad_events_proto.go": `package httpkit
+import _ "github.com/felinics/memoh/v2/api/gen/go/memoh/events/ingress/v1"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_allows_neutral_proto_and_test_fixtures",
+			files: map[string]string{
+				"cli/clikit/ok_common.go": `package clikit
+import _ "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+`,
+				"cli/clikit/ok_fixture_test.go": `package clikit_test
+import _ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+`,
+				"server/kernel/events/ok_events.go": `package events
+import _ "github.com/felinics/memoh/v2/api/gen/go/memoh/events/ingress/v1"
+`,
+				"server/kernel/events/ok_migrations_test.go": `package events_test
+import _ "github.com/felinics/memoh/v2/server/db/migrations"
+`,
+			},
+		},
+		{
 			name: "rule_iam_no_notifications_import_allows_iam_spi_mailer",
 			files: map[string]string{
 				"server/domains/iam/internal/service/auth/ok_mailer.go": `package auth

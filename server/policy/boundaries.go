@@ -98,17 +98,16 @@ func (v Violation) String() string {
 	return fmt.Sprintf("[%s] %s: %s", v.Rule, v.File, v.Message)
 }
 
-// LoadModule reads Go sources and paths within one module, excluding nested
-// modules, vendor, hidden directories, and frontend dependencies.
-func LoadModule(dir string) (map[string]string, []string, error) {
+// LoadModule reads Go sources within one module, excluding nested modules,
+// vendor, hidden directories, and frontend dependencies.
+func LoadModule(dir string) (map[string]string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() { _ = root.Close() }()
 
 	files := make(map[string]string)
-	var paths []string
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || name == "." {
 			return walkErr
@@ -123,7 +122,6 @@ func LoadModule(dir string) (map[string]string, []string, error) {
 				return statErr
 			}
 		}
-		paths = append(paths, name)
 		if !entry.Type().IsRegular() || !strings.HasSuffix(name, ".go") {
 			return nil
 		}
@@ -134,7 +132,7 @@ func LoadModule(dir string) (map[string]string, []string, error) {
 		files[name] = string(data)
 		return nil
 	})
-	return files, paths, err
+	return files, err
 }
 
 // Check applies shared import, context, and safe error-message rules to a module.

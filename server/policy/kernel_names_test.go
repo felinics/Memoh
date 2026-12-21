@@ -23,6 +23,8 @@ var (
 		"audit.",
 		"telegram.",
 		"announcements.",
+		"referrals.",
+		"webhooks.",
 	}
 
 	forbiddenKernelLiteralTokens = []string{
@@ -51,12 +53,20 @@ func TestKernelNamesForbidsMemohDevLiteral(t *testing.T) {
 			t.Errorf("findForbiddenKernelStringLiteral(%q) = (%q, %v), want (\"memoh_dev\", true)", bad, term, forbidden)
 		}
 	}
-	for _, bad := range []string{"announcements.not_found", "/webhooks/v1/email/resend", "svix-signature"} {
+	for _, bad := range []string{"announcements.not_found", "referrals.code_invalid", "webhooks.delivery_failed", "/webhooks/v1/email/resend", "svix-signature"} {
 		if _, forbidden := findForbiddenKernelStringLiteral(bad); !forbidden {
 			t.Errorf("expected findForbiddenKernelStringLiteral(%q) to be rejected", bad)
 		}
 	}
-	for _, allowed := range []string{"X-Memoh-Tenant-ID", "X-Memoh-Internal-Token", "github.com/felinics/memoh/v2/server/kernel/storage", "memoh.crypto.keyring.v1"} {
+	for _, allowed := range []string{
+		"X-Memoh-Tenant-ID",
+		"X-Memoh-Internal-Token",
+		"github.com/felinics/memoh/v2/server/kernel/storage",
+		"memoh.crypto.keyring.v1",
+		"webhook.provider",
+		"/webhooks/acme",
+		"webhook receiver is at capacity",
+	} {
 		if term, forbidden := findForbiddenKernelStringLiteral(allowed); forbidden {
 			t.Errorf("findForbiddenKernelStringLiteral(%q) = (%q, true), want allowed", allowed, term)
 		}

@@ -27,8 +27,7 @@ type parsedGoFile struct {
 }
 
 func loadLiveRepo(rootDir string) (map[string]string, error) {
-	files, _, err := policy.LoadModule(rootDir)
-	return files, err
+	return policy.LoadModule(rootDir)
 }
 
 func evaluateBoundaries(files map[string]string) ([]policy.Violation, error) {
@@ -89,12 +88,12 @@ func evaluateRuleKernelNoDomainImports(files map[string]string) ([]policy.Violat
 			if unqErr != nil {
 				continue
 			}
-			if isKernelForbiddenImportPath(pkgPath) {
+			if isKernelForbiddenImportPath(relPath, pkgPath) {
 				violations = append(violations, policy.Violation{
 					Rule:    ruleKernelNoDomainImports,
 					File:    relPath,
 					Line:    fset.Position(imp.Pos()).Line,
-					Message: fmt.Sprintf("kernel package %q must not import higher-level package %q", relPath, pkgPath),
+					Message: fmt.Sprintf("kernel package %q must not import disallowed package %q", relPath, pkgPath),
 				})
 			}
 		}
@@ -102,7 +101,7 @@ func evaluateRuleKernelNoDomainImports(files map[string]string) ([]policy.Violat
 	return violations, nil
 }
 
-func isKernelForbiddenImportPath(pkgPath string) bool {
+func isKernelForbiddenImportPath(relPath, pkgPath string) bool {
 	for _, prefix := range []string{
 		ossModulePath + "/server/domains",
 		ossModulePath + "/server/bootstrap",
@@ -110,11 +109,40 @@ func isKernelForbiddenImportPath(pkgPath string) bool {
 		ossModulePath + "/cli/memoh",
 		ossModulePath + "/cli/memohcli",
 	} {
-		if pkgPath == prefix || strings.HasPrefix(pkgPath, prefix+"/") {
+		if matchesPackagePrefix(pkgPath, prefix) {
 			return true
 		}
 	}
+
+	isTest := strings.HasSuffix(relPath, "_test.go")
+	isServerKernel := relPath == "server/kernel" || strings.HasPrefix(relPath, "server/kernel/")
+
+	if isServerKernel && matchesPackagePrefix(pkgPath, ossModulePath+"/cli") {
+		return true
+	}
+
+	if matchesPackagePrefix(pkgPath, ossModulePath+"/server/db") {
+		if isServerKernel && isTest && matchesPackagePrefix(pkgPath, ossModulePath+"/server/db/migrations") {
+			return false
+		}
+		return true
+	}
+
+	if !isTest && matchesPackagePrefix(pkgPath, ossModulePath+"/api/gen/go/memoh") {
+		if matchesPackagePrefix(pkgPath, ossModulePath+"/api/gen/go/memoh/common") {
+			return false
+		}
+		if strings.HasPrefix(relPath, "server/kernel/events/") && matchesPackagePrefix(pkgPath, ossModulePath+"/api/gen/go/memoh/events") {
+			return false
+		}
+		return true
+	}
+
 	return false
+}
+
+func matchesPackagePrefix(pkgPath, prefix string) bool {
+	return pkgPath == prefix || strings.HasPrefix(pkgPath, prefix+"/")
 }
 
 func evaluateRuleIAMNoNotificationsImport(files map[string]string) ([]policy.Violation, error) {
@@ -201,7 +229,7 @@ func isDevToolImportPath(pkgPath string) bool {
 func evaluateKernelRule1(files map[string]string) ([]policy.Violation, error) {
 	var violations []policy.Violation
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if !isKernelPath(name) {
+		if !isKernelPath(name) || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		fset := token.NewFileSet()
