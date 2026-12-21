@@ -1,16 +1,13 @@
 package redis_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
-	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -162,7 +159,6 @@ func TestRedisRateLimiterDelegatesWithConfiguredKeyPrefix(t *testing.T) {
 	cfg := redis.DefaultConfig()
 	cfg.Addrs = []string{addr}
 	cfg.KeyPrefix = "cell1:api:"
-	cfg.MinIdleConns = 0
 	client, err := redis.Open(cfg)
 	if err != nil {
 		t.Fatalf("redis.Open failed: %v", err)
@@ -187,83 +183,31 @@ func TestRedisRateLimiterDelegatesWithConfiguredKeyPrefix(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seenKeys) == 0 || seenKeys[0] != "rate:cell1:api:auth:otp:ip:203.0.113.9" {
-		t.Fatalf("expected redis_rate key prefixed with client.Key, got %v", seenKeys)
+	if len(seenKeys) == 0 || seenKeys[0] != "cell1:api:rate:auth:otp:ip:203.0.113.9" {
+		t.Fatalf("expected rate-limit key prefixed with client.Key, got %v", seenKeys)
 	}
 }
 
 func startFakeEvalRESPServer(t *testing.T, onEval func(key string) []string) string {
 	t.Helper()
-	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen fake eval RESP server: %v", err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-
-	go func() {
-		for {
-			conn, acceptErr := ln.Accept()
-			if acceptErr != nil {
-				return
+	return startRESPHandlerServer(t, func(args []string) string {
+		switch strings.ToUpper(args[0]) {
+		case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO":
+			var evalKey string
+			if len(args) >= 4 {
+				evalKey = args[3]
 			}
-			go func(c net.Conn) {
-				defer func() { _ = c.Close() }()
-				r := bufio.NewReader(c)
-				for {
-					line, readErr := r.ReadString('\n')
-					if readErr != nil {
-						return
-					}
-					var args []string
-					if strings.HasPrefix(line, "*") {
-						n, convErr := strconv.Atoi(strings.TrimSpace(line[1:]))
-						if convErr != nil {
-							return
-						}
-						for range n {
-							szLine, err1 := r.ReadString('\n')
-							if err1 != nil || !strings.HasPrefix(szLine, "$") {
-								return
-							}
-							sz, err2 := strconv.Atoi(strings.TrimSpace(szLine[1:]))
-							if err2 != nil {
-								return
-							}
-							buf := make([]byte, sz+2)
-							if _, err3 := io.ReadFull(r, buf); err3 != nil {
-								return
-							}
-							args = append(args, string(buf[:sz]))
-						}
-					}
-					if len(args) == 0 {
-						continue
-					}
-					cmd := strings.ToUpper(args[0])
-					switch cmd {
-					case "HELLO":
-						_, _ = c.Write([]byte("%0\r\n"))
-					case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO":
-						var evalKey string
-						if len(args) >= 4 {
-							evalKey = args[3]
-						}
-						elems := onEval(evalKey)
-						var resp strings.Builder
-						fmt.Fprintf(&resp, "*%d\r\n", len(elems))
-						for _, e := range elems {
-							resp.WriteString(e)
-						}
-						_, _ = c.Write([]byte(resp.String()))
-					default:
-						_, _ = c.Write([]byte("+OK\r\n"))
-					}
-				}
-			}(conn)
+			elems := onEval(evalKey)
+			var resp strings.Builder
+			fmt.Fprintf(&resp, "*%d\r\n", len(elems))
+			for _, e := range elems {
+				resp.WriteString(e)
+			}
+			return resp.String()
+		default:
+			return ""
 		}
-	}()
-	return ln.Addr().String()
+	})
 }
 
 func TestRateLimiterEmitsDecisionsAndSemConvRedisMetrics(t *testing.T) {
@@ -280,19 +224,20 @@ func TestRateLimiterEmitsDecisionsAndSemConvRedisMetrics(t *testing.T) {
 
 	// 1. MemoryRateLimiter emits allowed and throttled with bounded bucket.
 	memLimiter := redis.NewMemoryRateLimiterWithMeterProvider(mp)
-	for range 2 {
-		if res, err := memLimiter.Allow(t.Context(), "mem_otp:ip:198.51.100.9", 1, time.Minute); err != nil {
-			t.Fatalf("memLimiter.Allow failed: %v", err)
-		} else {
-			_ = res
+	for i := range 2 {
+		res, err := memLimiter.Allow(t.Context(), "mem_otp:ip:198.51.100.9", 1, time.Minute)
+		if err != nil {
+			t.Fatalf("memLimiter.Allow #%d failed: %v", i+1, err)
+		}
+		if wantAllowed := i == 0; res.Allowed != wantAllowed {
+			t.Fatalf("memLimiter.Allow #%d Allowed=%v, want %v", i+1, res.Allowed, wantAllowed)
 		}
 	}
 
 	// 2. Redis RateLimiter emits allowed, throttled, and error outcomes + semconv metrics.
-	var callSeq int
+	var callSeq atomic.Int64
 	addr := startFakeEvalRESPServer(t, func(string) []string {
-		callSeq++
-		switch callSeq {
+		switch callSeq.Add(1) {
 		case 1:
 			return []string{":1\r\n", ":0\r\n", "$2\r\n-1\r\n", "$1\r\n1\r\n"}
 		case 2:
@@ -305,7 +250,6 @@ func TestRateLimiterEmitsDecisionsAndSemConvRedisMetrics(t *testing.T) {
 	var logBuf bytes.Buffer
 	cfg := redis.DefaultConfig()
 	cfg.Addrs = []string{addr}
-	cfg.MinIdleConns = 0
 	cfg.MaxRetries = 0
 	cfg.MeterProvider = mp
 	cfg.TracerProvider = tp
@@ -324,18 +268,18 @@ func TestRateLimiterEmitsDecisionsAndSemConvRedisMetrics(t *testing.T) {
 		t.Fatalf("2nd redis Allow = (%+v, %v)", res, err)
 	}
 
-	// Collect before closing client so redisotel's async pool callback reports semconv monotonic counters.
+	// Collect before closing client so rueidisotel reports monotonic dial/command counters.
 	var preCloseRM metricdata.ResourceMetrics
 	if err := metricReader.Collect(t.Context(), &preCloseRM); err != nil {
 		t.Fatalf("Collect pre-close metrics: %v", err)
 	}
-	var sawSemConvMonotonic bool
+	var sawMonotonic bool
 	for _, sm := range preCloseRM.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			switch m.Name {
-			case "db.client.connections.hits", "db.client.connections.misses", "db.client.connections.waits", "db.client.connections.timeouts":
+			case "rueidis_dial_attempt", "rueidis_dial_success", "rueidis_command_errors":
 				if sum, ok := m.Data.(metricdata.Sum[int64]); ok && sum.IsMonotonic {
-					sawSemConvMonotonic = true
+					sawMonotonic = true
 				}
 			}
 		}
@@ -386,8 +330,8 @@ func TestRateLimiterEmitsDecisionsAndSemConvRedisMetrics(t *testing.T) {
 			t.Fatalf("expected ratelimit.decisions[%s]=1, got counts=%+v", wantKey, counts)
 		}
 	}
-	if !sawSemConvMonotonic {
-		t.Fatal("expected monotonic Sum[int64] on redisotel connection pool metrics from WithSemConvCompliantMetrics(true)")
+	if !sawMonotonic {
+		t.Fatal("expected monotonic Sum[int64] on rueidisotel dial/command metrics")
 	}
 	if len(memExp.GetSpans()) == 0 {
 		t.Fatal("expected injected TracerProvider to record Redis spans")

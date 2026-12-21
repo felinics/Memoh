@@ -207,10 +207,14 @@ func testTOTP(t *testing.T, server *httptest.Server, pg *pgx.Conn, rc *redis.Cli
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeMFAInvalid)
 	digest := crypto.SHA256Sum(ticket)
 	ticketHex := hex.EncodeToString(digest[:])
-	if gotTries, triesErr := rc.Raw().Get(ctx, rc.Key("iam:mfa:tries:"+ticketHex)).Result(); triesErr != nil || gotTries != "1" {
+	rawRC, rawErr := rc.Raw(ctx)
+	if rawErr != nil {
+		t.Fatalf("rc.Raw: %v", rawErr)
+	}
+	if gotTries, triesErr := rawRC.Do(ctx, rawRC.B().Get().Key(rc.Key("iam:mfa:tries:"+ticketHex)).Build()).ToString(); triesErr != nil || gotTries != "1" {
 		t.Fatalf("expected Redis MFA attempt count=1, got %q (err=%v)", gotTries, triesErr)
 	}
-	if exists, exErr := rc.Raw().Exists(ctx, rc.Key("iam:mfa:ticket:v1:"+ticketHex)).Result(); exErr != nil || exists != 1 {
+	if exists, exErr := rawRC.Do(ctx, rawRC.B().Exists().Key(rc.Key("iam:mfa:ticket:v1:"+ticketHex)).Build()).AsInt64(); exErr != nil || exists != 1 {
 		t.Fatalf("expected Redis MFA ticket still live after 1 failed attempt, exists=%d err=%v", exists, exErr)
 	}
 	formatted := strings.ToLower(strings.ReplaceAll(codes[0], "-", " "))

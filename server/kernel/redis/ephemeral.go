@@ -2,13 +2,14 @@ package redis
 
 import (
 	"bytes"
+	"container/heap"
 	"context"
 	"errors"
 	"strconv"
 	"sync"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 )
 
 const defaultMaxInMemoryEphemeral = 4096
@@ -20,26 +21,47 @@ var (
 	ErrInvalidKey = errors.New("redis: ephemeral key must be non-empty")
 	// ErrEphemeralStoreNotConfigured indicates a nil *EphemeralStore receiver was invoked.
 	ErrEphemeralStoreNotConfigured = errors.New("redis: ephemeral store is nil")
+
+	// deleteIfEqualScript atomically deletes KEYS[1] only when its current byte value equals ARGV[1].
+	deleteIfEqualScript = rueidis.NewLuaScript(`
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0
+`)
+
+	// incrWithTTLScript atomically increments KEYS[1] and ensures a millisecond TTL exists without extending an existing one.
+	incrWithTTLScript = rueidis.NewLuaScript(`
+local n = redis.call("INCR", KEYS[1])
+redis.call("PEXPIRE", KEYS[1], ARGV[1], "NX")
+return n
+`)
 )
 
 // EphemeralStoreOption customizes EphemeralStore construction.
 type EphemeralStoreOption func(*EphemeralStore)
 
 type inMemEntry struct {
+	key       string
 	value     []byte
 	expiresAt time.Time
+	index     int
 }
 
-// EphemeralStore is a thin, domain-agnostic short-TTL KV wrapper over native go-redis commands
-// (SET, SET NX, GET, GETDEL, DEL, INCR+EXPIRE NX, and optimistic WATCH delete), falling back to
-// a bounded in-process map when Redis is unconfigured in single-node OSS deployments.
+type inMemExpiryHeap []*inMemEntry
+
+// EphemeralStore is a thin, domain-agnostic short-TTL KV wrapper over Redis commands
+// (SET, SET NX, GET, GETDEL, DEL, and single-key atomic Lua scripts for INCR+PEXPIRE NX and
+// compare-and-delete), falling back to a bounded in-process map when Redis is unconfigured
+// in single-node OSS deployments.
 type EphemeralStore struct {
 	client      *Client
 	nowFn       func() time.Time
 	maxInMemory int
 
-	mu    sync.Mutex
-	items map[string]inMemEntry
+	mu         sync.Mutex
+	items      map[string]*inMemEntry
+	expiryHeap inMemExpiryHeap
 }
 
 // WithEphemeralClock overrides the clock used for in-memory TTL expiry.
@@ -61,13 +83,13 @@ func WithEphemeralMaxInMemory(maxEntries int) EphemeralStoreOption {
 }
 
 // NewEphemeralStore constructs an EphemeralStore backed by client (falling back to a bounded
-// in-memory map when client is nil or wraps a nil UniversalClient).
+// in-memory map when client is nil or uninitialized).
 func NewEphemeralStore(client *Client, opts ...EphemeralStoreOption) *EphemeralStore {
 	s := &EphemeralStore{
 		client:      client,
 		nowFn:       func() time.Time { return time.Now().UTC() },
 		maxInMemory: defaultMaxInMemoryEphemeral,
-		items:       make(map[string]inMemEntry),
+		items:       make(map[string]*inMemEntry),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -78,6 +100,7 @@ func NewEphemeralStore(client *Client, opts ...EphemeralStoreOption) *EphemeralS
 }
 
 // Set writes value at key with ttl, overwriting any existing entry.
+// On Redis, sub-millisecond positive TTLs are clamped to 1ms.
 func (s *EphemeralStore) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	if s == nil {
 		return ErrEphemeralStoreNotConfigured
@@ -86,24 +109,21 @@ func (s *EphemeralStore) Set(ctx context.Context, key string, value []byte, ttl 
 		return err
 	}
 	if s.useRedis() {
-		return s.client.Raw().Set(ctx, s.client.Key(key), value, ttl).Err()
+		rc, err := s.client.ensureClient(ctx)
+		if err != nil {
+			return err
+		}
+		return rc.Do(ctx, rc.B().Set().Key(s.client.Key(key)).Value(string(value)).Px(max(ttl, time.Millisecond)).Build()).Error()
 	}
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.items == nil {
-		s.items = make(map[string]inMemEntry)
-	}
-	delete(s.items, key)
-	s.evictLocked(now)
-	s.items[key] = inMemEntry{
-		value:     bytes.Clone(value),
-		expiresAt: now.Add(ttl),
-	}
+	s.setInMemLocked(key, bytes.Clone(value), now.Add(ttl), now)
 	return nil
 }
 
 // SetNX atomically writes value at key with ttl only if key does not currently exist.
+// On Redis, sub-millisecond positive TTLs are clamped to 1ms.
 func (s *EphemeralStore) SetNX(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
 	if s == nil {
 		return false, ErrEphemeralStoreNotConfigured
@@ -112,7 +132,15 @@ func (s *EphemeralStore) SetNX(ctx context.Context, key string, value []byte, tt
 		return false, err
 	}
 	if s.useRedis() {
-		return s.client.Raw().SetNX(ctx, s.client.Key(key), value, ttl).Result()
+		rc, err := s.client.ensureClient(ctx)
+		if err != nil {
+			return false, err
+		}
+		err = rc.Do(ctx, rc.B().Set().Key(s.client.Key(key)).Value(string(value)).Nx().Px(max(ttl, time.Millisecond)).Build()).Error()
+		if rueidis.IsRedisNil(err) {
+			return false, nil
+		}
+		return err == nil, err
 	}
 	now := s.now()
 	s.mu.Lock()
@@ -120,15 +148,7 @@ func (s *EphemeralStore) SetNX(ctx context.Context, key string, value []byte, tt
 	if cur, ok := s.items[key]; ok && cur.expiresAt.After(now) {
 		return false, nil
 	}
-	if s.items == nil {
-		s.items = make(map[string]inMemEntry)
-	}
-	delete(s.items, key)
-	s.evictLocked(now)
-	s.items[key] = inMemEntry{
-		value:     bytes.Clone(value),
-		expiresAt: now.Add(ttl),
-	}
+	s.setInMemLocked(key, bytes.Clone(value), now.Add(ttl), now)
 	return true, nil
 }
 
@@ -141,8 +161,12 @@ func (s *EphemeralStore) Get(ctx context.Context, key string) ([]byte, bool, err
 		return nil, false, ErrInvalidKey
 	}
 	if s.useRedis() {
-		val, err := s.client.Raw().Get(ctx, s.client.Key(key)).Bytes()
-		if errors.Is(err, goredis.Nil) {
+		rc, err := s.client.ensureClient(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		val, err := rc.Do(ctx, rc.B().Get().Key(s.client.Key(key)).Build()).AsBytes()
+		if rueidis.IsRedisNil(err) {
 			return nil, false, nil
 		}
 		if err != nil {
@@ -155,7 +179,9 @@ func (s *EphemeralStore) Get(ctx context.Context, key string) ([]byte, bool, err
 	defer s.mu.Unlock()
 	e, ok := s.items[key]
 	if !ok || !e.expiresAt.After(now) {
-		delete(s.items, key)
+		if ok {
+			s.deleteInMemLocked(e)
+		}
 		return nil, false, nil
 	}
 	return bytes.Clone(e.value), true, nil
@@ -170,8 +196,12 @@ func (s *EphemeralStore) GetDel(ctx context.Context, key string) ([]byte, bool, 
 		return nil, false, ErrInvalidKey
 	}
 	if s.useRedis() {
-		val, err := s.client.Raw().GetDel(ctx, s.client.Key(key)).Bytes()
-		if errors.Is(err, goredis.Nil) {
+		rc, err := s.client.ensureClient(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		val, err := rc.Do(ctx, rc.B().Getdel().Key(s.client.Key(key)).Build()).AsBytes()
+		if rueidis.IsRedisNil(err) {
 			return nil, false, nil
 		}
 		if err != nil {
@@ -183,8 +213,11 @@ func (s *EphemeralStore) GetDel(ctx context.Context, key string) ([]byte, bool, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.items[key]
-	delete(s.items, key)
-	if !ok || !e.expiresAt.After(now) {
+	if !ok {
+		return nil, false, nil
+	}
+	s.deleteInMemLocked(e)
+	if !e.expiresAt.After(now) {
 		return nil, false, nil
 	}
 	return bytes.Clone(e.value), true, nil
@@ -199,16 +232,22 @@ func (s *EphemeralStore) Delete(ctx context.Context, key string) error {
 		return ErrInvalidKey
 	}
 	if s.useRedis() {
-		return s.client.Raw().Del(ctx, s.client.Key(key)).Err()
+		rc, err := s.client.ensureClient(ctx)
+		if err != nil {
+			return err
+		}
+		return rc.Do(ctx, rc.B().Del().Key(s.client.Key(key)).Build()).Error()
 	}
 	s.mu.Lock()
-	delete(s.items, key)
+	if e, ok := s.items[key]; ok {
+		s.deleteInMemLocked(e)
+	}
 	s.mu.Unlock()
 	return nil
 }
 
-// IncrWithTTL atomically increments an integer counter at key and attaches ttl on first creation
-// using a zero-Lua Redis pipeline (INCR + EXPIRE NX, compatible with Redis 8 and Valkey).
+// IncrWithTTL atomically increments an integer counter at key and attaches ttl if none exists
+// using a single-key Lua script (INCR + PEXPIRE NX, clamped to at least 1ms on Redis).
 func (s *EphemeralStore) IncrWithTTL(ctx context.Context, key string, ttl time.Duration) (int64, error) {
 	if s == nil {
 		return 0, ErrEphemeralStoreNotConfigured
@@ -217,17 +256,7 @@ func (s *EphemeralStore) IncrWithTTL(ctx context.Context, key string, ttl time.D
 		return 0, err
 	}
 	if s.useRedis() {
-		fullKey := s.client.Key(key)
-		var incrCmd *goredis.IntCmd
-		_, err := s.client.Raw().Pipelined(ctx, func(pipe goredis.Pipeliner) error {
-			incrCmd = pipe.Incr(ctx, fullKey)
-			pipe.ExpireNX(ctx, fullKey, ttl)
-			return nil
-		})
-		if err != nil {
-			return 0, err
-		}
-		return incrCmd.Val(), nil
+		return s.incrWithTTLRedis(ctx, key, ttl)
 	}
 	now := s.now()
 	s.mu.Lock()
@@ -238,26 +267,15 @@ func (s *EphemeralStore) IncrWithTTL(ctx context.Context, key string, ttl time.D
 			return 0, errors.New("redis: value is not an integer or out of range")
 		}
 		next := val + 1
-		s.items[key] = inMemEntry{
-			value:     strconv.AppendInt(nil, next, 10),
-			expiresAt: cur.expiresAt,
-		}
+		cur.value = strconv.AppendInt(nil, next, 10)
 		return next, nil
 	}
-	if s.items == nil {
-		s.items = make(map[string]inMemEntry)
-	}
-	delete(s.items, key)
-	s.evictLocked(now)
-	s.items[key] = inMemEntry{
-		value:     []byte("1"),
-		expiresAt: now.Add(ttl),
-	}
+	s.setInMemLocked(key, []byte("1"), now.Add(ttl), now)
 	return 1, nil
 }
 
-// DeleteIfEqual deletes key only when its current byte value equals expected, using Redis WATCH
-// (zero Lua, compatible with both Redis and Valkey). Returns true when key matched and was deleted.
+// DeleteIfEqual atomically deletes key only when its current byte value equals expected.
+// Returns true when key matched and was deleted.
 func (s *EphemeralStore) DeleteIfEqual(ctx context.Context, key string, expected []byte) (bool, error) {
 	if s == nil {
 		return false, ErrEphemeralStoreNotConfigured
@@ -273,48 +291,51 @@ func (s *EphemeralStore) DeleteIfEqual(ctx context.Context, key string, expected
 	defer s.mu.Unlock()
 	e, ok := s.items[key]
 	if !ok || !e.expiresAt.After(now) {
-		delete(s.items, key)
+		if ok {
+			s.deleteInMemLocked(e)
+		}
 		return false, nil
 	}
 	if !bytes.Equal(e.value, expected) {
 		return false, nil
 	}
-	delete(s.items, key)
+	s.deleteInMemLocked(e)
 	return true, nil
 }
 
-func (s *EphemeralStore) deleteIfEqualRedis(ctx context.Context, key string, expected []byte) (bool, error) {
-	fullKey := s.client.Key(key)
-	var deleted bool
-	err := s.client.Raw().Watch(ctx, func(tx *goredis.Tx) error {
-		cur, getErr := tx.Get(ctx, fullKey).Bytes()
-		if errors.Is(getErr, goredis.Nil) {
-			return nil
-		}
-		if getErr != nil {
-			return getErr
-		}
-		if !bytes.Equal(cur, expected) {
-			return nil
-		}
-		var delCmd *goredis.IntCmd
-		_, pipeErr := tx.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
-			delCmd = pipe.Del(ctx, fullKey)
-			return nil
-		})
-		if pipeErr == nil && delCmd != nil && delCmd.Val() > 0 {
-			deleted = true
-		}
-		return pipeErr
-	}, fullKey)
-	if errors.Is(err, goredis.TxFailedErr) {
-		return false, nil
+func (s *EphemeralStore) incrWithTTLRedis(ctx context.Context, key string, ttl time.Duration) (int64, error) {
+	rc, err := s.client.ensureClient(ctx)
+	if err != nil {
+		return 0, err
 	}
-	return deleted, err
+	ttlMs := strconv.FormatInt(max(ttl, time.Millisecond).Milliseconds(), 10)
+	return incrWithTTLScript.Exec(
+		ctx,
+		rc,
+		[]string{s.client.Key(key)},
+		[]string{ttlMs},
+	).AsInt64()
+}
+
+func (s *EphemeralStore) deleteIfEqualRedis(ctx context.Context, key string, expected []byte) (bool, error) {
+	rc, err := s.client.ensureClient(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := deleteIfEqualScript.Exec(
+		ctx,
+		rc,
+		[]string{s.client.Key(key)},
+		[]string{string(expected)},
+	).AsInt64()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 func (s *EphemeralStore) useRedis() bool {
-	return s != nil && s.client != nil && s.client.Raw() != nil
+	return s != nil && s.client.Enabled()
 }
 
 func (s *EphemeralStore) now() time.Time {
@@ -331,29 +352,74 @@ func (s *EphemeralStore) effectiveMaxInMemory() int {
 	return defaultMaxInMemoryEphemeral
 }
 
+func (s *EphemeralStore) setInMemLocked(key string, value []byte, expiresAt, now time.Time) {
+	if s.items == nil {
+		s.items = make(map[string]*inMemEntry)
+	}
+	if cur, exists := s.items[key]; exists {
+		cur.value = value
+		cur.expiresAt = expiresAt
+		heap.Fix(&s.expiryHeap, cur.index)
+		return
+	}
+	s.evictLocked(now)
+	entry := &inMemEntry{
+		key:       key,
+		value:     value,
+		expiresAt: expiresAt,
+	}
+	heap.Push(&s.expiryHeap, entry)
+	s.items[key] = entry
+}
+
+func (s *EphemeralStore) deleteInMemLocked(entry *inMemEntry) {
+	delete(s.items, entry.key)
+	if entry.index >= 0 && entry.index < len(s.expiryHeap) {
+		heap.Remove(&s.expiryHeap, entry.index)
+	}
+}
+
 func (s *EphemeralStore) evictLocked(now time.Time) {
-	for k, e := range s.items {
-		if !e.expiresAt.After(now) {
-			delete(s.items, k)
-		}
+	for len(s.expiryHeap) > 0 && !s.expiryHeap[0].expiresAt.After(now) {
+		s.popOldestLocked()
 	}
 	maxEntries := s.effectiveMaxInMemory()
-	for len(s.items) >= maxEntries {
-		var oldestKey string
-		var oldestExp time.Time
-		first := true
-		for k, e := range s.items {
-			if first || e.expiresAt.Before(oldestExp) {
-				oldestKey = k
-				oldestExp = e.expiresAt
-				first = false
-			}
-		}
-		if oldestKey == "" {
-			break
-		}
-		delete(s.items, oldestKey)
+	for len(s.items) >= maxEntries && len(s.expiryHeap) > 0 {
+		s.popOldestLocked()
 	}
+}
+
+func (s *EphemeralStore) popOldestLocked() {
+	if evicted, ok := heap.Pop(&s.expiryHeap).(*inMemEntry); ok && evicted != nil {
+		delete(s.items, evicted.key)
+	}
+}
+
+func (h *inMemExpiryHeap) Len() int           { return len(*h) }
+func (h *inMemExpiryHeap) Less(i, j int) bool { return (*h)[i].expiresAt.Before((*h)[j].expiresAt) }
+func (h *inMemExpiryHeap) Swap(i, j int) {
+	(*h)[i], (*h)[j] = (*h)[j], (*h)[i]
+	(*h)[i].index = i
+	(*h)[j].index = j
+}
+
+func (h *inMemExpiryHeap) Push(x any) {
+	entry, ok := x.(*inMemEntry)
+	if !ok || entry == nil {
+		return
+	}
+	entry.index = len(*h)
+	*h = append(*h, entry)
+}
+
+func (h *inMemExpiryHeap) Pop() any {
+	old := *h
+	n := len(old)
+	entry := old[n-1]
+	old[n-1] = nil
+	entry.index = -1
+	*h = old[:n-1]
+	return entry
 }
 
 func validateKeyTTL(key string, ttl time.Duration) error {

@@ -1,4 +1,4 @@
-// Package redis provides a thin, instrumented Redis/Valkey UniversalClient factory with key-prefix helpers.
+// Package redis provides a thin, instrumented Redis/Valkey rueidis client factory with key-prefix helpers.
 package redis
 
 import (
@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/redis/go-redis/extra/redisotel/v9"
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
+	"github.com/redis/rueidis/rueidisotel"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
@@ -24,60 +25,56 @@ import (
 
 const (
 	defaultRedisAddr        = "127.0.0.1:6379"
-	defaultPoolSize         = 32
-	defaultMinIdleConns     = 4
-	defaultPoolTimeout      = 3 * time.Second
-	defaultConnMaxIdleTime  = 5 * time.Minute
-	defaultConnMaxLifetime  = 30 * time.Minute
 	defaultDialTimeout      = 3 * time.Second
-	defaultReadTimeout      = 2 * time.Second
-	defaultWriteTimeout     = 2 * time.Second
+	defaultIOTimeout        = 5 * time.Second
+	defaultPingInterval     = 30 * time.Second
 	defaultMaxRetries       = 2
 	subscribeInitialBackoff = 100 * time.Millisecond
 	subscribeMaxBackoff     = 5 * time.Second
+	sentinelTopologyRefresh = 5 * time.Second
+	maxRetryShift           = 6
 )
 
-// Config configures Redis/Valkey single-node, Sentinel failover, or Cluster connectivity.
+var (
+	// ErrClientNotConfigured indicates a Redis operation was attempted on a nil or uninitialized Client.
+	ErrClientNotConfigured = errors.New("redis: client is nil")
+	// ErrClientClosed indicates a Redis operation was attempted after Client.Close was called.
+	ErrClientClosed = errors.New("redis: client is closed")
+)
+
+// Config configures Redis/Valkey single-node, Sentinel failover, or Cluster connectivity backed by rueidis.
 type Config struct {
 	// Addrs lists one or more Redis/Sentinel/Cluster host:port endpoints.
-	Addrs []string `json:"addrs"`
+	Addrs []string `json:"addrs" doc:"One or more Redis/Sentinel/Cluster host:port endpoints (single addr uses standalone mode; multiple addrs without master_name use cluster mode)"`
 	// MasterName selects Redis Sentinel failover mode when non-empty.
-	MasterName string `json:"master_name,omitzero"`
+	MasterName string `json:"master_name,omitzero" doc:"Redis Sentinel master set name; when non-empty, addrs are treated as Sentinel endpoints"`
 	// Username supplies the Redis ACL username when authentication is enabled.
-	Username string `json:"username,omitzero"`
+	Username string `json:"username,omitzero" doc:"Optional Redis ACL username"`
 	// Password supplies the Redis authentication secret.
-	Password config.Secret `json:"password,omitzero"`
+	Password config.Secret `json:"password,omitzero" doc:"Optional Redis authentication password (prefer MEMOH_REDIS__PASSWORD or _FILE secret injection)"`
 	// DB selects the logical Redis database index (must be 0 in cluster mode).
-	DB int `json:"db,omitzero"`
+	DB int `json:"db,omitzero" doc:"Logical Redis database index (must be 0 in cluster mode; default 0)"`
 	// KeyPrefix namespaces keys created via Client.Key.
-	KeyPrefix string `json:"key_prefix"`
+	KeyPrefix string `json:"key_prefix" doc:"Namespace prefix prepended to keys and Pub/Sub channels (default \"memoh:\")"`
 	// TLSEnabled enables TLS transport encryption to Redis nodes.
-	TLSEnabled bool `json:"tls_enabled,omitzero"`
+	TLSEnabled bool `json:"tls_enabled,omitzero" doc:"Enable TLS transport encryption (required outside dev when strict TLS is active)"`
 	// TLSServerName overrides the TLS SNI hostname when TLSEnabled is true.
-	TLSServerName string `json:"tls_server_name,omitzero"`
+	TLSServerName string `json:"tls_server_name,omitzero" doc:"Optional TLS SNI hostname override (requires tls_enabled=true)"`
 	// TLSAllowTLS12 relaxes minimum TLS protocol version from TLS 1.3 to TLS 1.2 for legacy Redis endpoints.
-	TLSAllowTLS12 bool `json:"tls_allow_tls12,omitzero"`
+	TLSAllowTLS12 bool `json:"tls_allow_tls12,omitzero" doc:"Allow TLS 1.2 minimum instead of TLS 1.3 for legacy Redis endpoints (default false)"`
 	// TLSConfig optionally supplies a base TLS configuration (for example custom RootCAs or client certificates)
 	// overlaid with kernel/crypto.ApplyInternalTLS when TLSEnabled is true or TLSConfig is non-nil.
 	TLSConfig *tls.Config `json:"-"`
-	// PoolSize sets the maximum number of connections per Redis node.
-	PoolSize int `json:"pool_size"`
-	// MinIdleConns sets the minimum number of idle connections per Redis node.
-	MinIdleConns int `json:"min_idle_conns"`
-	// PoolTimeout bounds how long callers wait for a pooled Redis connection.
-	PoolTimeout time.Duration `json:"pool_timeout"`
-	// ConnMaxIdleTime closes idle Redis connections older than this duration.
-	ConnMaxIdleTime time.Duration `json:"conn_max_idle_time"`
-	// ConnMaxLifetime bounds the maximum lifetime of a Redis connection.
-	ConnMaxLifetime time.Duration `json:"conn_max_lifetime"`
 	// DialTimeout bounds TCP/TLS connection establishment to Redis.
-	DialTimeout time.Duration `json:"dial_timeout"`
-	// ReadTimeout bounds Redis socket read operations.
-	ReadTimeout time.Duration `json:"read_timeout"`
-	// WriteTimeout bounds Redis socket write operations.
-	WriteTimeout time.Duration `json:"write_timeout"`
-	// MaxRetries sets the retry count for failed Redis commands.
-	MaxRetries int `json:"max_retries"`
+	DialTimeout time.Duration `json:"dial_timeout" doc:"TCP/TLS dial timeout; must be positive (default 3s)"`
+	// IOTimeout maps to rueidis ConnWriteTimeout, bounding connection read/write deadlines and
+	// periodic PING reply timeouts across all commands (defaults to 5s when zero).
+	IOTimeout time.Duration `json:"io_timeout,omitzero" doc:"Connection read/write deadline and periodic PING reply timeout via rueidis ConnWriteTimeout (0 uses default 5s)"`
+	// PingInterval maps to net.Dialer.KeepAlive, setting the TCP keepalive and idle PING probe
+	// interval on the shared connection (defaults to 30s when zero).
+	PingInterval time.Duration `json:"ping_interval,omitzero" doc:"TCP keepalive and idle PING probe interval via net.Dialer.KeepAlive (0 uses default 30s)"`
+	// MaxRetries sets the retry count for retryable Redis commands on transient network errors.
+	MaxRetries int `json:"max_retries" doc:"Maximum retries for retryable Redis commands on transient errors; must be >= 0 (default 2)"`
 	// MeterProvider optionally overrides the OTel MeterProvider used for Redis and rate-limit metrics.
 	MeterProvider metric.MeterProvider `json:"-"`
 	// TracerProvider optionally overrides the OTel TracerProvider used for Redis spans.
@@ -86,35 +83,54 @@ type Config struct {
 	Logger *slog.Logger `json:"-"`
 }
 
-// Client wraps goredis.UniversalClient with explicit namespace prefixing, OTel hooks, and readiness checks.
+type clientDialAttempt struct {
+	done chan struct{}
+	err  error
+}
+
+// Client wraps a lazily initialized, OTel-instrumented rueidis.Client with explicit namespace prefixing,
+// shared single-connection Pub/Sub multiplexing, and readiness checks.
 type Client struct {
-	raw           goredis.UniversalClient
+	configured    bool
+	cfg           Config
+	tlsCfg        *tls.Config
+	dialer        func(ctx context.Context, network, addr string) (net.Conn, error)
 	prefix        string
 	meterProvider metric.MeterProvider
 	logger        *slog.Logger
-	metricsOnce   sync.Once
-	metricsDone   chan struct{}
+	pubsub        *PubSubBus
+
+	mu          sync.Mutex
+	rc          rueidis.Client
+	dialAttempt *clientDialAttempt
+	closed      bool
+	closeCtx    context.Context
+	closeCancel context.CancelFunc
+	closeOnce   sync.Once
+	wg          sync.WaitGroup
 }
 
-// DefaultConfig returns production-safe Redis/Valkey connection and pool defaults.
+// DefaultConfig returns production-safe Redis/Valkey defaults for the single-connection multiplexed rueidis client.
 func DefaultConfig() Config {
 	return Config{
-		Addrs:           []string{defaultRedisAddr},
-		PoolSize:        defaultPoolSize,
-		MinIdleConns:    defaultMinIdleConns,
-		PoolTimeout:     defaultPoolTimeout,
-		ConnMaxIdleTime: defaultConnMaxIdleTime,
-		ConnMaxLifetime: defaultConnMaxLifetime,
-		DialTimeout:     defaultDialTimeout,
-		ReadTimeout:     defaultReadTimeout,
-		WriteTimeout:    defaultWriteTimeout,
-		MaxRetries:      defaultMaxRetries,
+		Addrs:        []string{defaultRedisAddr},
+		DialTimeout:  defaultDialTimeout,
+		IOTimeout:    defaultIOTimeout,
+		PingInterval: defaultPingInterval,
+		MaxRetries:   defaultMaxRetries,
 	}
 }
 
-// Open initializes a single-node, Sentinel, or Cluster Redis UniversalClient with all Config fields
-// and OpenTelemetry tracing/metrics wired (raw DB statements disabled to prevent token/OTP leakage).
+// Open validates cfg and constructs a lazily connecting Redis/Valkey Client backed by rueidis
+// with OpenTelemetry tracing and metrics wired (raw DB statements disabled to prevent token/OTP leakage).
 func Open(cfg Config) (*Client, error) {
+	return openWithDialer(cfg, nil)
+}
+
+func openWithDialer(
+	cfg Config,
+	dialer func(ctx context.Context, network, addr string) (net.Conn, error),
+) (*Client, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -127,53 +143,20 @@ func Open(cfg Config) (*Client, error) {
 		})
 	}
 
-	rc := goredis.NewUniversalClient(&goredis.UniversalOptions{
-		Addrs:           slices.Clone(cfg.Addrs),
-		MasterName:      cfg.MasterName,
-		Username:        cfg.Username,
-		Password:        cfg.Password.ExposeSecret(),
-		DB:              cfg.DB,
-		TLSConfig:       tlsCfg,
-		PoolSize:        cfg.PoolSize,
-		MinIdleConns:    cfg.MinIdleConns,
-		PoolTimeout:     cfg.PoolTimeout,
-		ConnMaxIdleTime: cfg.ConnMaxIdleTime,
-		ConnMaxLifetime: cfg.ConnMaxLifetime,
-		DialTimeout:     cfg.DialTimeout,
-		ReadTimeout:     cfg.ReadTimeout,
-		WriteTimeout:    cfg.WriteTimeout,
-		MaxRetries:      cfg.MaxRetries,
-	})
-
-	traceOpts := []redisotel.TracingOption{redisotel.WithDBStatement(false)}
-	if cfg.TracerProvider != nil {
-		traceOpts = append(traceOpts, redisotel.WithTracerProvider(cfg.TracerProvider))
-	}
-	if err := redisotel.InstrumentTracing(rc, traceOpts...); err != nil {
-		_ = rc.Close()
-		return nil, fmt.Errorf("redis: instrument tracing: %w", err)
-	}
-	metricsDone := make(chan struct{})
-	metricOpts := []redisotel.MetricsOption{
-		redisotel.WithCloseChan(metricsDone),
-		redisotel.WithSemConvCompliantMetrics(true),
-	}
-	if cfg.MeterProvider != nil {
-		metricOpts = append(metricOpts, redisotel.WithMeterProvider(cfg.MeterProvider))
-	}
-	if err := redisotel.InstrumentMetrics(rc, metricOpts...); err != nil {
-		close(metricsDone)
-		_ = rc.Close()
-		return nil, fmt.Errorf("redis: instrument metrics: %w", err)
-	}
-
-	return &Client{
-		raw:           rc,
+	closeCtx, closeCancel := context.WithCancel(context.Background())
+	client := &Client{
+		configured:    true,
+		cfg:           cfg,
+		tlsCfg:        tlsCfg,
+		dialer:        dialer,
 		prefix:        cfg.KeyPrefix,
 		meterProvider: cfg.MeterProvider,
 		logger:        cfg.Logger,
-		metricsDone:   metricsDone,
-	}, nil
+		closeCtx:      closeCtx,
+		closeCancel:   closeCancel,
+	}
+	client.pubsub = newPubSubBus(client)
+	return client, nil
 }
 
 // Enabled reports whether at least one Redis/Valkey endpoint address is configured.
@@ -181,11 +164,11 @@ func (c Config) Enabled() bool {
 	return len(c.Addrs) > 0
 }
 
-// Validate enforces Redis topology, pool, TLS, and timeout invariants.
+// Validate enforces Redis topology, TLS, and transport invariants.
 func (c Config) Validate() error {
 	var errs []error
 	c.appendTopologyErrors(&errs)
-	c.appendPoolAndTimeoutErrors(&errs)
+	c.appendTransportErrors(&errs)
 	return errors.Join(errs...)
 }
 
@@ -255,39 +238,32 @@ func (c Config) appendTopologyErrors(errs *[]error) {
 	}
 }
 
-func (c Config) appendPoolAndTimeoutErrors(errs *[]error) {
-	if c.PoolSize < 1 {
-		*errs = append(*errs, errors.New("redis: pool_size must be >= 1"))
-	}
-	if c.MinIdleConns < 0 || c.MinIdleConns > c.PoolSize {
-		*errs = append(*errs, errors.New("redis: min_idle_conns must be between 0 and pool_size"))
-	}
-	if c.PoolTimeout <= 0 {
-		*errs = append(*errs, errors.New("redis: pool_timeout must be positive"))
-	}
-	if c.ConnMaxIdleTime <= 0 {
-		*errs = append(*errs, errors.New("redis: conn_max_idle_time must be positive"))
-	}
-	if c.ConnMaxLifetime <= 0 {
-		*errs = append(*errs, errors.New("redis: conn_max_lifetime must be positive"))
-	}
+func (c Config) appendTransportErrors(errs *[]error) {
 	if c.DialTimeout <= 0 {
 		*errs = append(*errs, errors.New("redis: dial_timeout must be positive"))
 	}
-	if c.ReadTimeout <= 0 {
-		*errs = append(*errs, errors.New("redis: read_timeout must be positive"))
+	if c.IOTimeout < 0 {
+		*errs = append(*errs, errors.New("redis: io_timeout must be >= 0"))
 	}
-	if c.WriteTimeout <= 0 {
-		*errs = append(*errs, errors.New("redis: write_timeout must be positive"))
+	if c.PingInterval < 0 {
+		*errs = append(*errs, errors.New("redis: ping_interval must be >= 0"))
 	}
 	if c.MaxRetries < 0 {
 		*errs = append(*errs, errors.New("redis: max_retries must be >= 0"))
 	}
 }
 
-// Raw returns the underlying goredis.UniversalClient for domain-specific pipelines, streams, and pub/sub.
-func (c *Client) Raw() goredis.UniversalClient {
-	return c.raw
+// Enabled reports whether this Client was initialized by Open without triggering any network I/O.
+func (c *Client) Enabled() bool {
+	return c != nil && c.configured
+}
+
+// Raw lazily initializes and returns the underlying OTel-instrumented rueidis.Client directly.
+func (c *Client) Raw(ctx context.Context) (rueidis.Client, error) {
+	if !c.Enabled() {
+		return nil, ErrClientNotConfigured
+	}
+	return c.ensureClient(ctx)
 }
 
 // Logger returns the configured logger, or nil when unset.
@@ -298,112 +274,259 @@ func (c *Client) Logger() *slog.Logger {
 	return c.logger
 }
 
-// Key prefixes k with the configured deployment namespace.
+// Key prefixes k with the configured deployment namespace (returns k unchanged when c is nil).
 func (c *Client) Key(k string) string {
+	if c == nil {
+		return k
+	}
 	return c.prefix + k
 }
 
 // Ping verifies Redis connectivity for /readyz checks.
 func (c *Client) Ping(ctx context.Context) error {
-	return c.raw.Ping(ctx).Err()
+	rc, err := c.Raw(ctx)
+	if err != nil {
+		return err
+	}
+	return rc.Do(ctx, rc.B().Ping().Build()).Error()
 }
 
-// Publish broadcasts payload on a Redis Pub/Sub topic automatically namespaced by KeyPrefix.
-func (c *Client) Publish(ctx context.Context, topic string, payload any) error {
-	if c == nil || c.raw == nil {
-		return errors.New("redis: client is nil")
+// Publish broadcasts payload on a Redis Pub/Sub channel automatically namespaced by KeyPrefix.
+func (c *Client) Publish(ctx context.Context, channel string, payload any) error {
+	if !isValidChannel(channel) {
+		return ErrInvalidChannel
 	}
-	return c.raw.Publish(ctx, c.pubSubTopic(topic), payload).Err()
+	rc, err := c.Raw(ctx)
+	if err != nil {
+		return err
+	}
+	var msg string
+	switch v := payload.(type) {
+	case string:
+		msg = v
+	case []byte:
+		msg = string(v)
+	default:
+		msg = fmt.Sprint(v)
+	}
+	return rc.Do(ctx, rc.B().Publish().Channel(c.pubSubChannel(channel)).Message(msg).Build()).Error()
 }
 
-// SubscribeLoop subscribes to topic (automatically namespaced by KeyPrefix) and invokes onMessage
-// for each received payload until ctx is canceled. When the underlying Pub/Sub stream reconnects
-// after an error, onReconnect is invoked so callers can resynchronize state.
-func (c *Client) SubscribeLoop(
-	ctx context.Context,
-	topic string,
-	onMessage func(context.Context, string),
-	onReconnect func(context.Context),
-) error {
-	if c == nil || c.raw == nil {
-		return errors.New("redis: client is nil")
+// PubSub returns the Client's shared multiplexed Pub/Sub bus.
+// The bus shares the underlying rueidis connection across channels and is closed solely by Client.Close.
+// Returns nil when the Client is nil or uninitialized.
+func (c *Client) PubSub() *PubSubBus {
+	if !c.Enabled() {
+		return nil
 	}
-	prefixedTopic := c.pubSubTopic(topic)
-	backoff := subscribeInitialBackoff
-	reconnecting := false
-
-	for {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		ps := c.raw.Subscribe(ctx, prefixedTopic)
-		if _, err := ps.Receive(ctx); err != nil {
-			_ = ps.Close()
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			reconnecting = true
-			if waitErr := waitBackoff(ctx, backoff); waitErr != nil {
-				return waitErr
-			}
-			backoff = min(backoff*2, subscribeMaxBackoff)
-			continue
-		}
-		backoff = subscribeInitialBackoff
-		if reconnecting && onReconnect != nil {
-			onReconnect(ctx)
-		}
-
-		reconnecting = c.consumePubSub(ctx, ps, onMessage)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-	}
+	return c.pubsub
 }
 
-// Close closes the underlying Redis connection pool and unregisters OTel metric callbacks.
+// Close idempotently shuts down the shared Pub/Sub bus and underlying rueidis client.
 func (c *Client) Close() error {
-	if c == nil || c.raw == nil {
+	if !c.Enabled() {
 		return nil
 	}
-	if c.metricsDone != nil {
-		c.metricsOnce.Do(func() { close(c.metricsDone) })
-	}
-	return c.raw.Close()
-}
+	c.closeOnce.Do(func() {
+		if c.pubsub != nil {
+			c.pubsub.beginClose()
+		}
+		c.mu.Lock()
+		c.closed = true
+		rc := c.rc
+		c.rc = nil
+		c.mu.Unlock()
 
-func (c *Client) pubSubTopic(topic string) string {
-	if c.prefix == "" || strings.HasPrefix(topic, c.prefix) {
-		return topic
-	}
-	return c.Key(topic)
-}
-
-func (c *Client) consumePubSub(ctx context.Context, ps *goredis.PubSub, onMessage func(context.Context, string)) bool {
-	stopClose := context.AfterFunc(ctx, func() {
-		_ = ps.Close()
+		c.closeCancel()
+		if rc != nil {
+			rc.Close()
+		}
+		c.wg.Wait()
+		if c.pubsub != nil {
+			c.pubsub.waitClosed()
+		}
 	})
-	defer stopClose()
+	return nil
+}
 
+func (c *Client) pubSubChannel(channel string) string {
+	if c.prefix == "" || strings.HasPrefix(channel, c.prefix) {
+		return channel
+	}
+	return c.Key(channel)
+}
+
+func (c *Client) ensureClient(ctx context.Context) (rueidis.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for {
-		msg, err := ps.ReceiveMessage(ctx)
-		if err != nil {
-			_ = ps.Close()
-			return true
+		c.mu.Lock()
+		if c.closed {
+			c.mu.Unlock()
+			return nil, ErrClientClosed
 		}
-		if msg != nil && onMessage != nil {
-			onMessage(ctx, msg.Payload)
+		if c.rc != nil {
+			rc := c.rc
+			c.mu.Unlock()
+			return rc, nil
+		}
+		attempt := c.dialAttempt
+		if attempt == nil {
+			attempt = &clientDialAttempt{done: make(chan struct{})}
+			c.dialAttempt = attempt
+			c.wg.Add(1)
+			go c.runClientDial(attempt)
+		}
+		c.mu.Unlock()
+
+		select {
+		case <-attempt.done:
+			if attempt.err != nil {
+				return nil, attempt.err
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-c.closeCtx.Done():
+			return nil, ErrClientClosed
 		}
 	}
 }
 
-func waitBackoff(ctx context.Context, backoff time.Duration) error {
-	timer := time.NewTimer(backoff)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
+func (c *Client) runClientDial(attempt *clientDialAttempt) {
+	defer c.wg.Done()
+	rc, err := c.newRueidisClient()
+
+	var closeAfterUnlock bool
+	c.mu.Lock()
+	if c.dialAttempt == attempt {
+		c.dialAttempt = nil
 	}
+	switch {
+	case err != nil:
+		attempt.err = err
+	case c.closed:
+		attempt.err = ErrClientClosed
+		closeAfterUnlock = true
+	default:
+		c.rc = rc
+	}
+	c.mu.Unlock()
+
+	if closeAfterUnlock {
+		rc.Close()
+	}
+	close(attempt.done)
+}
+
+func (c *Client) buildRueidisOption() rueidis.ClientOption {
+	pingInterval := c.cfg.PingInterval
+	if pingInterval <= 0 {
+		pingInterval = defaultPingInterval
+	}
+	ioTimeout := c.cfg.IOTimeout
+	if ioTimeout <= 0 {
+		ioTimeout = defaultIOTimeout
+	}
+	dialer := net.Dialer{Timeout: c.cfg.DialTimeout, KeepAlive: pingInterval}
+	// ConnLifetime is intentionally omitted so rueidis never emits errConnExpired and replays
+	// non-idempotent commands (INCR, PUBLISH, Lua scripts) across connection rotation.
+	opt := rueidis.ClientOption{
+		InitAddress:       slices.Clone(c.cfg.Addrs),
+		Username:          c.cfg.Username,
+		Password:          c.cfg.Password.ExposeSecret(),
+		SelectDB:          c.cfg.DB,
+		TLSConfig:         c.tlsCfg,
+		Dialer:            dialer,
+		ConnWriteTimeout:  ioTimeout,
+		ClientSetInfo:     rueidis.DisableClientSetInfo,
+		DisableCache:      true,
+		PipelineMultiplex: -1,
+		RetryDelay:        c.retryDelayFunc(),
+		DialCtxFn:         c.dialWithClose,
+	}
+	switch {
+	case strings.TrimSpace(c.cfg.MasterName) != "":
+		opt.Sentinel = rueidis.SentinelOption{
+			MasterSet:               c.cfg.MasterName,
+			TLSConfig:               c.tlsCfg,
+			Dialer:                  dialer,
+			TopologyRefreshInterval: sentinelTopologyRefresh,
+		}
+	case len(c.cfg.Addrs) == 1:
+		opt.ForceSingleClient = true
+	}
+	return opt
+}
+
+func (c *Client) newRueidisClient() (rueidis.Client, error) {
+	opt := c.buildRueidisOption()
+
+	var otelOpts []rueidisotel.Option
+	if c.cfg.TracerProvider != nil {
+		otelOpts = append(otelOpts, rueidisotel.WithTracerProvider(c.cfg.TracerProvider))
+	}
+	if c.cfg.MeterProvider != nil {
+		otelOpts = append(otelOpts, rueidisotel.WithMeterProvider(c.cfg.MeterProvider))
+	}
+	rc, err := rueidisotel.NewClient(opt, otelOpts...)
+	if err != nil {
+		if rc != nil {
+			rc.Close()
+		}
+		return nil, err
+	}
+	return rc, nil
+}
+
+func (c *Client) retryDelayFunc() rueidis.RetryDelayFn {
+	return func(attempts int, cmd rueidis.Completed, err error) time.Duration {
+		delay := min(subscribeMaxBackoff, subscribeInitialBackoff<<min(attempts-1, maxRetryShift))
+		if cmd.NoReply() {
+			if c.logger != nil {
+				c.logger.Warn(
+					"redis_pubsub_connection_failed",
+					slog.Int("attempt", attempts),
+					slog.Duration("retry_delay", delay),
+					slog.String("error", err.Error()),
+				)
+			}
+			return delay
+		}
+		if attempts > c.cfg.MaxRetries {
+			return -1
+		}
+		return delay
+	}
+}
+
+func (c *Client) withCloseCancel(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	stop := context.AfterFunc(c.closeCtx, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+func isValidChannel(channel string) bool {
+	return channel != "" && strings.TrimSpace(channel) == channel
+}
+
+func (c *Client) dialWithClose(
+	ctx context.Context,
+	addr string,
+	d *net.Dialer,
+	tlsCfg *tls.Config,
+) (net.Conn, error) {
+	dialCtx, cancel := c.withCloseCancel(ctx)
+	defer cancel()
+	if c.dialer != nil {
+		return c.dialer(dialCtx, "tcp", addr)
+	}
+	if tlsCfg != nil {
+		td := tls.Dialer{NetDialer: d, Config: tlsCfg}
+		return td.DialContext(dialCtx, "tcp", addr)
+	}
+	return d.DialContext(dialCtx, "tcp", addr)
 }

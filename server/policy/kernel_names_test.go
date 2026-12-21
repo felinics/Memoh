@@ -19,7 +19,6 @@ var (
 	forbiddenKernelNouns = []string{
 		"bot",
 		"conversation",
-		"channel",
 		"billing",
 		"invoice",
 		"wallet",

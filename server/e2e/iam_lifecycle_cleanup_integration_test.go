@@ -540,7 +540,11 @@ func extractFreezeLink(t *testing.T, cancelURL string) string {
 func (f lifecycleFixture) assertLocatorAbsent(t *testing.T, kind authctx.CredentialKind, hash []byte) {
 	t.Helper()
 	key := f.deps.Redis.Key("iam:credential:v1:" + string(kind) + ":" + hex.EncodeToString(hash))
-	n, err := f.deps.Redis.Raw().Exists(t.Context(), key).Result()
+	rc, err := f.deps.Redis.Raw(t.Context())
+	if err != nil {
+		t.Fatalf("Redis.Raw: %v", err)
+	}
+	n, err := rc.Do(t.Context(), rc.B().Exists().Key(key).Build()).AsInt64()
 	if err != nil || n != 0 {
 		t.Fatalf("Redis locator for %s exists=%d, want 0 (err=%v)", kind, n, err)
 	}

@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/go-redis/redis_rate/v10"
+	"github.com/redis/rueidis"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -29,7 +29,53 @@ const (
 	outcomeThrottled         = "throttled"
 	outcomeError             = "error"
 	unknownBucket            = "unknown"
+	rateLimitKeyPrefix       = "rate:"
 )
+
+// gcraAllowScript evaluates a single GCRA cell arrival using Redis server TIME.
+// Returns {allowed (0|1), remaining, tostring(retry_after_secs), tostring(reset_after_secs)}.
+var gcraAllowScript = rueidis.NewLuaScript(`
+local rate_limit_key = KEYS[1]
+local burst = tonumber(ARGV[1])
+local rate = tonumber(ARGV[2])
+local period = tonumber(ARGV[3])
+local cost = tonumber(ARGV[4])
+
+local emission_interval = period / rate
+local increment = emission_interval * cost
+local burst_offset = emission_interval * burst
+
+local jan_1_2017 = 1483228800
+local now = redis.call("TIME")
+now = (now[1] - jan_1_2017) + (now[2] / 1000000)
+
+local tat = redis.call("GET", rate_limit_key)
+if not tat then
+  tat = now
+else
+  tat = tonumber(tat)
+end
+
+tat = math.max(tat, now)
+
+local new_tat = tat + increment
+local allow_at = new_tat - burst_offset
+
+local diff = now - allow_at
+local remaining = diff / emission_interval
+
+if remaining < 0 then
+  local reset_after = tat - now
+  local retry_after = diff * -1
+  return {0, 0, tostring(retry_after), tostring(reset_after)}
+end
+
+local reset_after = new_tat - now
+if reset_after > 0 then
+  redis.call("SET", rate_limit_key, new_tat, "EX", math.ceil(reset_after))
+end
+return {cost, math.floor(remaining), "-1", tostring(reset_after)}
+`)
 
 // RateLimitResult reports the outcome of a single rate-limit evaluation.
 type RateLimitResult struct {
@@ -68,13 +114,12 @@ type MemoryRateLimiter struct {
 
 type redisRateLimiter struct {
 	client    *Client
-	limiter   *redis_rate.Limiter
 	decisions metric.Int64Counter
 	logger    *slog.Logger
 }
 
-// NewRateLimiter constructs a Redis GCRA RateLimiter backed by go-redis/redis_rate/v10 and prefixed via client.Key.
-// When client is nil (such as in offline unit tests), an in-memory GCRA fallback limiter is returned.
+// NewRateLimiter constructs a Redis GCRA RateLimiter backed by rueidis and prefixed via client.Key.
+// When client is nil or uninitialized, an in-memory GCRA fallback limiter is returned.
 func NewRateLimiter(client *Client) RateLimiter {
 	var mp metric.MeterProvider
 	if client != nil {
@@ -85,12 +130,11 @@ func NewRateLimiter(client *Client) RateLimiter {
 
 // NewRateLimiterWithMeterProvider constructs a RateLimiter with an explicit OTel MeterProvider for ratelimit.decisions.
 func NewRateLimiterWithMeterProvider(client *Client, mp metric.MeterProvider) RateLimiter {
-	if client == nil || client.Raw() == nil {
+	if !client.Enabled() {
 		return NewMemoryRateLimiterWithMeterProvider(mp)
 	}
 	return &redisRateLimiter{
 		client:    client,
-		limiter:   redis_rate.NewLimiter(client.Raw()),
 		decisions: newRateLimitDecisionCounter(mp),
 		logger:    client.logger,
 	}
@@ -124,7 +168,7 @@ func NewMemoryRateLimiterWithClock(nowFunc func() time.Time) *MemoryRateLimiter 
 	}
 }
 
-// Allow evaluates a single GCRA cell arrival in memory with identical burst/recovery semantics to redis_rate/v10.
+// Allow evaluates a single GCRA cell arrival in memory with identical burst/recovery semantics to the Redis limiter.
 func (m *MemoryRateLimiter) Allow(ctx context.Context, key string, limit int64, window time.Duration) (RateLimitResult, error) {
 	if err := validateRateLimitArgs(key, limit, window); err != nil {
 		return RateLimitResult{}, err
@@ -237,12 +281,7 @@ func (r *redisRateLimiter) Allow(ctx context.Context, key string, limit int64, w
 	if err := validateRateLimitArgs(key, limit, window); err != nil {
 		return RateLimitResult{}, err
 	}
-	bounded := int(min(limit, int64(math.MaxInt32)))
-	res, err := r.limiter.Allow(ctx, r.client.Key(key), redis_rate.Limit{
-		Rate:   bounded,
-		Burst:  bounded,
-		Period: window,
-	})
+	res, err := r.evalGCRA(ctx, key, limit, window)
 	if err != nil {
 		recordRateLimitDecision(ctx, r.decisions, key, outcomeError)
 		if r.logger != nil {
@@ -253,16 +292,56 @@ func (r *redisRateLimiter) Allow(ctx context.Context, key string, limit int64, w
 		}
 		return RateLimitResult{}, err
 	}
-	retryAfter := max(res.RetryAfter, 0)
-	allowed := res.Allowed > 0
 	outcome := outcomeThrottled
-	if allowed {
+	if res.Allowed {
 		outcome = outcomeAllowed
 	}
 	recordRateLimitDecision(ctx, r.decisions, key, outcome)
+	return res, nil
+}
+
+func (r *redisRateLimiter) evalGCRA(ctx context.Context, key string, limit int64, window time.Duration) (RateLimitResult, error) {
+	rc, err := r.client.ensureClient(ctx)
+	if err != nil {
+		return RateLimitResult{}, err
+	}
+	limitStr := strconv.FormatInt(limit, 10)
+	periodSecs := strconv.FormatFloat(window.Seconds(), 'f', -1, 64)
+	vals, err := gcraAllowScript.Exec(
+		ctx,
+		rc,
+		[]string{r.client.Key(rateLimitKeyPrefix + key)},
+		[]string{limitStr, limitStr, periodSecs, "1"},
+	).ToArray()
+	if err != nil {
+		return RateLimitResult{}, err
+	}
+	if len(vals) < 3 {
+		return RateLimitResult{}, errors.New("redis: unexpected rate limit script reply")
+	}
+	allowedN, err := vals[0].AsInt64()
+	if err != nil {
+		return RateLimitResult{}, err
+	}
+	remaining, err := vals[1].AsInt64()
+	if err != nil {
+		return RateLimitResult{}, err
+	}
+	retryStr, err := vals[2].ToString()
+	if err != nil {
+		return RateLimitResult{}, err
+	}
+	retrySecs, err := strconv.ParseFloat(retryStr, 64)
+	if err != nil {
+		return RateLimitResult{}, err
+	}
+	var retryAfter time.Duration
+	if retrySecs > 0 {
+		retryAfter = time.Duration(retrySecs * float64(time.Second))
+	}
 	return RateLimitResult{
-		Allowed:    allowed,
-		Remaining:  max(int64(res.Remaining), 0),
+		Allowed:    allowedN > 0,
+		Remaining:  max(remaining, 0),
 		RetryAfter: retryAfter,
 	}, nil
 }

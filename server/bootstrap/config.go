@@ -68,7 +68,7 @@ type APIConfig struct {
 	Edge          httpkit.EdgeConfig        `json:"edge,omitzero" doc:"CSRF, CORS, reverse-proxy CIDR, and edge request metadata configuration"`
 	InternalRPC   rpckit.ServerConfig       `json:"internal_rpc" doc:"Optional internal ConnectRPC H2C server configuration (:19090)"`
 	DB            db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
-	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey connection pool and namespace configuration (omit addrs for single-node in-memory fallback)"`
+	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
 	Storage       storage.Config            `json:"storage,omitzero" doc:"Optional S3/R2/MinIO object storage configuration"`
 	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery, inbox schema, peer relay, and :19090 ingress allowlist settings"`
 	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
@@ -85,7 +85,7 @@ type WorkerProcessConfig struct {
 	Diagnostics   httpkit.DiagnosticsConfig `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
 	ProbeHTTP     httpkit.ServerConfig      `json:"probe_http" doc:"Kubernetes /healthz and /readyz HTTP probe listener (:18090)"`
 	DB            db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL worker connection pool (role_worker)"`
-	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey connection pool and namespace configuration (omit addrs for single-node in-memory fallback)"`
+	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
 	Storage       storage.Config            `json:"storage,omitzero" doc:"Optional S3/R2/MinIO object storage configuration"`
 	Worker        jobs.WorkerConfig         `json:"worker" doc:"River worker polling and queue concurrency settings"`
 	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery settings"`
@@ -107,7 +107,7 @@ type AllInOneConfig struct {
 	DB            db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
 	WorkerDB      db.PoolConfig             `json:"worker_db,omitzero" doc:"Optional PostgreSQL pool (role_worker) for River workers and system reads"`
 	Migrator      db.MigrateConfig          `json:"migrator" doc:"Primary OLTP PostgreSQL Goose and River schema migration configuration (falls back to db.dsn when omitted)"`
-	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey connection pool and namespace configuration (omit addrs for single-node in-memory fallback)"`
+	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
 	Storage       storage.Config            `json:"storage,omitzero" doc:"Optional S3/R2/MinIO object storage configuration"`
 	Worker        jobs.WorkerConfig         `json:"worker" doc:"River worker polling and queue concurrency settings"`
 	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery settings"`

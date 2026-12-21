@@ -253,7 +253,7 @@ func resolveInfra(deps Dependencies) resolvedInfra {
 		out.globalRead = deps.Pool
 		out.globalExec = deps.Pool
 	}
-	if out.limiter == nil && deps.Redis != nil && deps.Redis.Raw() != nil {
+	if out.limiter == nil && deps.Redis.Enabled() {
 		out.limiter = redis.NewRateLimiter(deps.Redis)
 	}
 	if out.negCache == nil {

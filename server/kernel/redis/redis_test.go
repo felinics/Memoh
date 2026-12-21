@@ -1,7 +1,6 @@
 package redis_test
 
 import (
-	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -10,18 +9,13 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
-	"fmt"
-	"io"
 	"math/big"
 	"net"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -29,14 +23,6 @@ import (
 	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
-
-type fakePubSubBroker struct {
-	addr         string
-	subscribedCh chan string
-	mu           sync.Mutex
-	subs         map[string][]net.Conn
-	published    []string
-}
 
 func TestRedisConfigValidateAndUniversalTopologies(t *testing.T) {
 	t.Parallel()
@@ -50,11 +36,19 @@ func TestRedisConfigValidateAndUniversalTopologies(t *testing.T) {
 		t.Fatalf("Open(singleCfg) failed: %v", err)
 	}
 	t.Cleanup(func() { _ = singleClient.Close() })
-	if _, ok := singleClient.Raw().(*goredis.Client); !ok {
-		t.Fatalf("expected *goredis.Client for single node, got %T", singleClient.Raw())
+	singleOpt := singleClient.RueidisOptionForTest()
+	if !singleOpt.ForceSingleClient || singleOpt.Sentinel.MasterSet != "" || singleOpt.PipelineMultiplex != -1 || !singleOpt.DisableCache {
+		t.Fatalf("unexpected single-node rueidis option: %+v", singleOpt)
+	}
+	if singleOpt.ConnWriteTimeout != 5*time.Second || singleOpt.Dialer.KeepAlive != 30*time.Second {
+		t.Fatalf("unexpected default timeouts: write=%v keepalive=%v", singleOpt.ConnWriteTimeout, singleOpt.Dialer.KeepAlive)
 	}
 	if got := singleClient.Key("session:1"); got != "app:test:session:1" {
 		t.Fatalf("unexpected Key prefixing: %q", got)
+	}
+	var nilClient *redis.Client
+	if got := nilClient.Key("session:1"); got != "session:1" {
+		t.Fatalf("nil Client.Key = %q, want unprefixed %q", got, "session:1")
 	}
 
 	clusterCfg := redis.DefaultConfig()
@@ -64,8 +58,9 @@ func TestRedisConfigValidateAndUniversalTopologies(t *testing.T) {
 		t.Fatalf("Open(clusterCfg) failed: %v", err)
 	}
 	t.Cleanup(func() { _ = clusterClient.Close() })
-	if _, ok := clusterClient.Raw().(*goredis.ClusterClient); !ok {
-		t.Fatalf("expected *goredis.ClusterClient for multi-addr cluster, got %T", clusterClient.Raw())
+	clusterOpt := clusterClient.RueidisOptionForTest()
+	if clusterOpt.ForceSingleClient || clusterOpt.Sentinel.MasterSet != "" || len(clusterOpt.InitAddress) != 2 {
+		t.Fatalf("unexpected cluster rueidis option: %+v", clusterOpt)
 	}
 
 	// Cluster mode must reject non-zero DB.
@@ -84,12 +79,31 @@ func TestRedisConfigValidateAndUniversalTopologies(t *testing.T) {
 		t.Fatalf("Open(sentinelCfg) failed: %v", err)
 	}
 	t.Cleanup(func() { _ = sentinelClient.Close() })
+	sentinelOpt := sentinelClient.RueidisOptionForTest()
+	if sentinelOpt.ForceSingleClient || sentinelOpt.Sentinel.MasterSet != "primary-set" || sentinelOpt.SelectDB != 2 {
+		t.Fatalf("unexpected sentinel rueidis option: %+v", sentinelOpt)
+	}
 
-	// MinIdleConns > PoolSize must fail.
-	badPool := redis.DefaultConfig()
-	badPool.MinIdleConns = badPool.PoolSize + 1
-	if err := badPool.Validate(); err == nil {
-		t.Fatal("expected error when min_idle_conns > pool_size")
+	// Non-positive DialTimeout or negative IOTimeout/PingInterval/MaxRetries must fail.
+	badTransport := redis.DefaultConfig()
+	badTransport.DialTimeout = 0
+	if err := badTransport.Validate(); err == nil {
+		t.Fatal("expected error when dial_timeout <= 0")
+	}
+	badIO := redis.DefaultConfig()
+	badIO.IOTimeout = -time.Second
+	if err := badIO.Validate(); err == nil {
+		t.Fatal("expected error when io_timeout < 0")
+	}
+	badPing := redis.DefaultConfig()
+	badPing.PingInterval = -time.Second
+	if err := badPing.Validate(); err == nil {
+		t.Fatal("expected error when ping_interval < 0")
+	}
+	badRetries := redis.DefaultConfig()
+	badRetries.MaxRetries = -1
+	if err := badRetries.Validate(); err == nil {
+		t.Fatal("expected error when max_retries < 0")
 	}
 }
 
@@ -162,7 +176,6 @@ func TestRedisOTelTracingRedactsRawCommandValues(t *testing.T) {
 	cfg := redis.DefaultConfig()
 	cfg.Addrs = []string{addr}
 	cfg.KeyPrefix = "app:auth:"
-	cfg.MinIdleConns = 0
 	client, err := redis.Open(cfg)
 	if err != nil {
 		t.Fatalf("redis.Open failed: %v", err)
@@ -170,7 +183,11 @@ func TestRedisOTelTracingRedactsRawCommandValues(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	parentCtx, parentSpan := tp.Tracer("test").Start(t.Context(), "auth_flow")
-	if err := client.Raw().Set(parentCtx, client.Key("otp:user-1"), "otp-secret-998877", time.Minute).Err(); err != nil {
+	rc, err := client.Raw(parentCtx)
+	if err != nil {
+		t.Fatalf("client.Raw failed: %v", err)
+	}
+	if err := rc.Do(parentCtx, rc.B().Set().Key(client.Key("otp:user-1")).Value("otp-secret-998877").Ex(time.Minute).Build()).Error(); err != nil {
 		t.Fatalf("redis SET failed: %v", err)
 	}
 	parentSpan.End()
@@ -208,11 +225,7 @@ func TestRedisPQCTLSWiringAndHandshake(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 
-	rawClient, ok := client.Raw().(*goredis.Client)
-	if !ok {
-		t.Fatalf("expected *goredis.Client, got %T", client.Raw())
-	}
-	tlsCfg := rawClient.Options().TLSConfig
+	tlsCfg := client.TLSConfigForTest()
 	if tlsCfg == nil {
 		t.Fatal("expected non-nil TLSConfig when TLSEnabled=true")
 	}
@@ -232,11 +245,7 @@ func TestRedisPQCTLSWiringAndHandshake(t *testing.T) {
 		t.Fatalf("redis.Open(TLSAllowTLS12) failed: %v", err)
 	}
 	t.Cleanup(func() { _ = tls12Client.Close() })
-	tls12Raw, ok := tls12Client.Raw().(*goredis.Client)
-	if !ok {
-		t.Fatalf("expected *goredis.Client, got %T", tls12Client.Raw())
-	}
-	if got := tls12Raw.Options().TLSConfig.MinVersion; got != tls.VersionTLS12 {
+	if got := tls12Client.TLSConfigForTest().MinVersion; got != tls.VersionTLS12 {
 		t.Fatalf("TLSAllowTLS12 MinVersion = %#x, want TLS 1.2", got)
 	}
 
@@ -295,7 +304,7 @@ func TestRedisPQCTLSWiringAndHandshake(t *testing.T) {
 					default:
 					}
 				}
-				serveFakeRESPConn(c)
+				serveRESPConn(c, nil)
 			}(conn)
 		}
 	}()
@@ -305,7 +314,6 @@ func TestRedisPQCTLSWiringAndHandshake(t *testing.T) {
 	liveCfg.TLSEnabled = true
 	liveCfg.TLSServerName = "localhost"
 	liveCfg.TLSConfig = &tls.Config{RootCAs: roots}
-	liveCfg.MinIdleConns = 0
 	liveClient, err := redis.Open(liveCfg)
 	if err != nil {
 		t.Fatalf("redis.Open(live PQC TLS) failed: %v", err)
@@ -325,274 +333,84 @@ func TestRedisPQCTLSWiringAndHandshake(t *testing.T) {
 func TestRedisPubSubHonorsKeyPrefix(t *testing.T) {
 	t.Parallel()
 
-	broker := startFakePubSubRESPServer(t)
+	broker := startFakeRESP3Server(t)
 
 	prefixedCfg := redis.DefaultConfig()
 	prefixedCfg.Addrs = []string{broker.addr}
 	prefixedCfg.KeyPrefix = "env:prod:"
-	prefixedCfg.MinIdleConns = 0
 	prefixedClient, err := redis.Open(prefixedCfg)
 	if err != nil {
 		t.Fatalf("redis.Open(prefixed): %v", err)
 	}
 	t.Cleanup(func() { _ = prefixedClient.Close() })
 
-	subCtx, cancelSub := context.WithCancel(t.Context())
-	defer cancelSub()
+	for _, bad := range []string{"", " ", " flags:updated", "flags:updated "} {
+		if pubErr := prefixedClient.Publish(t.Context(), bad, "x"); !errors.Is(pubErr, redis.ErrInvalidChannel) {
+			t.Fatalf("Publish(%q) = %v, want ErrInvalidChannel", bad, pubErr)
+		}
+	}
 
-	receivedCh := make(chan string, 4)
-	loopDone := make(chan error, 1)
-	go func() {
-		loopDone <- prefixedClient.SubscribeLoop(subCtx, "flags:updated", func(_ context.Context, payload string) {
-			receivedCh <- payload
-		}, nil)
-	}()
+	sub, err := prefixedClient.PubSub().SubscribeSignal(t.Context(), "flags:updated")
+	if err != nil {
+		t.Fatalf("SubscribeSignal: %v", err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
 
 	// Wait until SUBSCRIBE has been recorded by the fake broker.
-	select {
-	case subTopic := <-broker.subscribedCh:
-		if subTopic != "env:prod:flags:updated" {
-			t.Fatalf("SUBSCRIBE topic = %q, want env:prod:flags:updated", subTopic)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for SUBSCRIBE command")
+	ack := broker.waitForEvent(t, func(ev brokerEvent) bool {
+		return ev.Kind == "subscribe_ack"
+	})
+	if ack.Channel != "env:prod:flags:updated" {
+		t.Fatalf("SUBSCRIBE channel = %q, want env:prod:flags:updated", ack.Channel)
 	}
 
 	if pubErr := prefixedClient.Publish(t.Context(), "flags:updated", "rev-42"); pubErr != nil {
-		t.Fatalf("Publish(unprefixed topic): %v", pubErr)
+		t.Fatalf("Publish(unprefixed channel): %v", pubErr)
 	}
 	if pubErr := prefixedClient.Publish(t.Context(), prefixedClient.Key("flags:updated"), "rev-43"); pubErr != nil {
-		t.Fatalf("Publish(already-prefixed topic): %v", pubErr)
+		t.Fatalf("Publish(already-prefixed channel): %v", pubErr)
 	}
 
-	gotMsgs := make([]string, 0, 2)
-	for range 2 {
-		select {
-		case msg := <-receivedCh:
-			gotMsgs = append(gotMsgs, msg)
-		case <-time.After(3 * time.Second):
-			t.Fatalf("timed out waiting for pub/sub messages (got %v)", gotMsgs)
+	var total uint64
+	for total < 2 {
+		nextCtx, cancelNext := context.WithTimeout(t.Context(), 3*time.Second)
+		sig, nextErr := sub.Next(nextCtx)
+		cancelNext()
+		if nextErr != nil {
+			t.Fatalf("SignalSubscription.Next: %v (total=%d)", nextErr, total)
 		}
-	}
-	if !slices.Equal(gotMsgs, []string{"rev-42", "rev-43"}) {
-		t.Fatalf("received payloads = %v, want [rev-42 rev-43]", gotMsgs)
-	}
-
-	cancelSub()
-	select {
-	case loopErr := <-loopDone:
-		if loopErr != nil && !errors.Is(loopErr, context.Canceled) {
-			t.Fatalf("SubscribeLoop unexpected exit error: %v", loopErr)
+		if sig.Reconnected {
+			t.Fatalf("unexpected Reconnected signal: %+v", sig)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("SubscribeLoop did not exit after context cancel")
+		total += sig.Messages
 	}
 
-	// Empty KeyPrefix leaves topic unmodified.
+	if closeErr := sub.Close(); closeErr != nil {
+		t.Fatalf("sub.Close: %v", closeErr)
+	}
+
+	// Empty KeyPrefix leaves channel unmodified.
 	rawCfg := redis.DefaultConfig()
 	rawCfg.Addrs = []string{broker.addr}
 	rawCfg.KeyPrefix = ""
-	rawCfg.MinIdleConns = 0
 	rawClient, err := redis.Open(rawCfg)
 	if err != nil {
 		t.Fatalf("redis.Open(raw): %v", err)
 	}
 	t.Cleanup(func() { _ = rawClient.Close() })
-	if pubErr := rawClient.Publish(t.Context(), "plain:topic", "hello"); pubErr != nil {
+	if pubErr := rawClient.Publish(t.Context(), "plain:channel", "hello"); pubErr != nil {
 		t.Fatalf("Publish(empty prefix): %v", pubErr)
 	}
 
-	wantPublished := []string{"env:prod:flags:updated", "env:prod:flags:updated", "plain:topic"}
-	if got := broker.publishedTopics(); !slices.Equal(got, wantPublished) {
-		t.Fatalf("published topics = %v, want %v", got, wantPublished)
+	wantPublished := []string{"env:prod:flags:updated", "env:prod:flags:updated", "plain:channel"}
+	if got := broker.publishedChannels(); !slices.Equal(got, wantPublished) {
+		t.Fatalf("published channels = %v, want %v", got, wantPublished)
 	}
-}
-
-func (b *fakePubSubBroker) publishedTopics() []string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.published)
-}
-
-func startFakePubSubRESPServer(t *testing.T) *fakePubSubBroker {
-	t.Helper()
-	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen fake pubsub RESP server: %v", err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-
-	broker := &fakePubSubBroker{
-		addr:         ln.Addr().String(),
-		subscribedCh: make(chan string, 8),
-		subs:         make(map[string][]net.Conn),
-	}
-	go func() {
-		for {
-			conn, acceptErr := ln.Accept()
-			if acceptErr != nil {
-				return
-			}
-			go broker.serveConn(conn)
-		}
-	}()
-	return broker
-}
-
-func (b *fakePubSubBroker) serveConn(c net.Conn) {
-	defer func() { _ = c.Close() }()
-	r := bufio.NewReader(c)
-	for {
-		args, err := readRESPCommand(r)
-		if err != nil || len(args) == 0 {
-			return
-		}
-		cmd := strings.ToUpper(args[0])
-		switch cmd {
-		case "HELLO":
-			// Force RESP2 fallback so standard *3 pub/sub frames are consumed cleanly.
-			if _, wErr := c.Write([]byte("-ERR unknown command 'HELLO'\r\n")); wErr != nil {
-				return
-			}
-		case "SUBSCRIBE":
-			if len(args) < 2 {
-				return
-			}
-			ch := args[1]
-			b.mu.Lock()
-			b.subs[ch] = append(b.subs[ch], c)
-			b.mu.Unlock()
-			ack := fmt.Sprintf("*3\r\n$9\r\nsubscribe\r\n$%d\r\n%s\r\n:1\r\n", len(ch), ch)
-			if _, wErr := c.Write([]byte(ack)); wErr != nil {
-				return
-			}
-			select {
-			case b.subscribedCh <- ch:
-			default:
-			}
-		case "PUBLISH":
-			if len(args) < 3 {
-				return
-			}
-			ch, payload := args[1], args[2]
-			b.mu.Lock()
-			b.published = append(b.published, ch)
-			targets := slices.Clone(b.subs[ch])
-			b.mu.Unlock()
-			frame := fmt.Sprintf("*3\r\n$7\r\nmessage\r\n$%d\r\n%s\r\n$%d\r\n%s\r\n", len(ch), ch, len(payload), payload)
-			for _, subConn := range targets {
-				_, _ = subConn.Write([]byte(frame))
-			}
-			if _, wErr := fmt.Fprintf(c, ":%d\r\n", len(targets)); wErr != nil {
-				return
-			}
-		case "PING":
-			if _, wErr := c.Write([]byte("+PONG\r\n")); wErr != nil {
-				return
-			}
-		default:
-			if _, wErr := c.Write([]byte("+OK\r\n")); wErr != nil {
-				return
-			}
-		}
-	}
-}
-
-func readRESPCommand(r *bufio.Reader) ([]string, error) {
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return nil, err
-	}
-	if !strings.HasPrefix(line, "*") {
-		return nil, fmt.Errorf("unexpected RESP line %q", line)
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(line[1:]))
-	if err != nil {
-		return nil, err
-	}
-	args := make([]string, n)
-	for i := range n {
-		szLine, err := r.ReadString('\n')
-		if err != nil || !strings.HasPrefix(szLine, "$") {
-			return nil, fmt.Errorf("unexpected bulk size line %q: %w", szLine, err)
-		}
-		sz, err := strconv.Atoi(strings.TrimSpace(szLine[1:]))
-		if err != nil {
-			return nil, err
-		}
-		buf := make([]byte, sz+2)
-		if _, err := io.ReadFull(r, buf); err != nil {
-			return nil, err
-		}
-		args[i] = string(buf[:sz])
-	}
-	return args, nil
 }
 
 // startFakeRESPServer runs a minimal in-process RESP responder replying +OK to every command
 // (including HELLO/CLIENT SETINFO/SET) so redisotel hooks can be verified offline.
 func startFakeRESPServer(t *testing.T) string {
 	t.Helper()
-	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen fake RESP server: %v", err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-
-	go func() {
-		for {
-			conn, acceptErr := ln.Accept()
-			if acceptErr != nil {
-				return
-			}
-			go func(c net.Conn) {
-				defer func() { _ = c.Close() }()
-				serveFakeRESPConn(c)
-			}(conn)
-		}
-	}()
-	return ln.Addr().String()
-}
-
-func serveFakeRESPConn(c net.Conn) {
-	r := bufio.NewReader(c)
-	for {
-		line, readErr := r.ReadString('\n')
-		if readErr != nil {
-			return
-		}
-		var firstCmd string
-		if strings.HasPrefix(line, "*") {
-			n, convErr := strconv.Atoi(strings.TrimSpace(line[1:]))
-			if convErr != nil {
-				return
-			}
-			for idx := range n {
-				szLine, err1 := r.ReadString('\n')
-				if err1 != nil || !strings.HasPrefix(szLine, "$") {
-					return
-				}
-				sz, err2 := strconv.Atoi(strings.TrimSpace(szLine[1:]))
-				if err2 != nil {
-					return
-				}
-				buf := make([]byte, sz+2)
-				if _, err3 := io.ReadFull(r, buf); err3 != nil {
-					return
-				}
-				if idx == 0 {
-					firstCmd = strings.ToUpper(string(buf[:sz]))
-				}
-			}
-		}
-		reply := "+OK\r\n"
-		if firstCmd == "HELLO" {
-			reply = "%0\r\n"
-		}
-		if _, writeErr := c.Write([]byte(reply)); writeErr != nil {
-			return
-		}
-	}
+	return startRESPHandlerServer(t, nil)
 }

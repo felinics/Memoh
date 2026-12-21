@@ -357,7 +357,7 @@ func resolveCoreInfra(deps InfraDeps) coreInfra {
 	switch {
 	case deps.Limiter != nil:
 		out.limiter = deps.Limiter
-	case deps.Redis != nil && deps.Redis.Raw() != nil:
+	case deps.Redis.Enabled():
 		out.limiter = redis.NewRateLimiterWithMeterProvider(deps.Redis, deps.MeterProvider)
 	default:
 		out.limiter = redis.NewMemoryRateLimiterWithMeterProvider(deps.MeterProvider)

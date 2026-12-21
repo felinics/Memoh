@@ -156,7 +156,11 @@ func (f federationFixture) testSocialLogin(t *testing.T) {
 	}
 	digest := crypto.SHA256Sum(mfaCookie.Value)
 	mfaTicketKey := f.redis.Key("iam:mfa:ticket:v1:" + hex.EncodeToString(digest[:]))
-	if exists, exErr := f.redis.Raw().Exists(t.Context(), mfaTicketKey).Result(); exErr != nil || exists != 1 {
+	rawRC, rawErr := f.redis.Raw(t.Context())
+	if rawErr != nil {
+		t.Fatalf("f.redis.Raw: %v", rawErr)
+	}
+	if exists, exErr := rawRC.Do(t.Context(), rawRC.B().Exists().Key(mfaTicketKey).Build()).AsInt64(); exErr != nil || exists != 1 {
 		t.Fatalf("expected Redis OAuth MFA ticket key to exist, exists=%d err=%v", exists, exErr)
 	}
 	// Auto-link must not bind the OAuth identity until MFA succeeds.

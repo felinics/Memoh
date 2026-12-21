@@ -41,7 +41,7 @@
       "$ref": "#/$defs/HttpkitServerConfig"
     },
     "redis": {
-      "description": "Optional Redis/Valkey connection pool and namespace configuration (omit addrs for single-node in-memory fallback)",
+      "description": "Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)",
       "$ref": "#/$defs/RedisConfig"
     },
     "security": {
@@ -1018,67 +1018,59 @@
       "additionalProperties": false,
       "properties": {
         "addrs": {
+          "description": "One or more Redis/Sentinel/Cluster host:port endpoints (single addr uses standalone mode; multiple addrs without master_name use cluster mode)",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
-        "conn_max_idle_time": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
-          "type": "string"
-        },
-        "conn_max_lifetime": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
-          "type": "string"
-        },
         "db": {
+          "description": "Logical Redis database index (must be 0 in cluster mode; default 0)",
           "type": "integer"
         },
         "dial_timeout": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
+          "description": "TCP/TLS dial timeout; must be positive (default 3s)",
+          "type": "string"
+        },
+        "io_timeout": {
+          "description": "Connection read/write deadline and periodic PING reply timeout via rueidis ConnWriteTimeout (0 uses default 5s)",
           "type": "string"
         },
         "key_prefix": {
+          "description": "Namespace prefix prepended to keys and Pub/Sub channels (default \"memoh:\")",
           "type": "string"
         },
         "master_name": {
+          "description": "Redis Sentinel master set name; when non-empty, addrs are treated as Sentinel endpoints",
           "type": "string"
         },
         "max_retries": {
-          "type": "integer"
-        },
-        "min_idle_conns": {
+          "description": "Maximum retries for retryable Redis commands on transient errors; must be >= 0 (default 2)",
           "type": "integer"
         },
         "password": {
+          "description": "Optional Redis authentication password (prefer MEMOH_REDIS__PASSWORD or _FILE secret injection)",
           "type": "string",
           "writeOnly": true
         },
-        "pool_size": {
-          "type": "integer"
-        },
-        "pool_timeout": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
-          "type": "string"
-        },
-        "read_timeout": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
+        "ping_interval": {
+          "description": "TCP keepalive and idle PING probe interval via net.Dialer.KeepAlive (0 uses default 30s)",
           "type": "string"
         },
         "tls_allow_tls12": {
+          "description": "Allow TLS 1.2 minimum instead of TLS 1.3 for legacy Redis endpoints (default false)",
           "type": "boolean"
         },
         "tls_enabled": {
+          "description": "Enable TLS transport encryption (required outside dev when strict TLS is active)",
           "type": "boolean"
         },
         "tls_server_name": {
+          "description": "Optional TLS SNI hostname override (requires tls_enabled=true)",
           "type": "string"
         },
         "username": {
-          "type": "string"
-        },
-        "write_timeout": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
+          "description": "Optional Redis ACL username",
           "type": "string"
         }
       }
