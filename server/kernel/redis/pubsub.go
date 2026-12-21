@@ -3,8 +3,10 @@ package redis
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/redis/rueidis"
 )
@@ -24,8 +26,37 @@ var (
 type Signal struct {
 	// Messages is the exact number of inbound payloads coalesced since the previous Next call.
 	Messages uint64
-	// Reconnected reports that the shared Pub/Sub connection recovered after a disconnect since the previous wakeup.
+	// Reconnected reports that the shared Pub/Sub connection recovered after a disconnect or server-side
+	// unsubscribe since the previous wakeup.
 	Reconnected bool
+}
+
+// SignalWatchError describes a recoverable Pub/Sub subscribe or mid-stream error observed by WatchSignal.
+type SignalWatchError struct {
+	// Err is the underlying subscribe or stream error.
+	Err error
+	// Category is the low-cardinality sanitized ErrorCategory classification of Err.
+	Category string
+	// Attempt is the 1-based consecutive failure count since the last healthy subscription window.
+	Attempt int
+	// RetryDelay is the jittered exponential backoff duration waited before the next retry attempt.
+	RetryDelay time.Duration
+	// Interrupted reports that an already-confirmed subscription failed mid-stream rather than during SubscribeSignal.
+	Interrupted bool
+	// ShouldWarn reports whether this failure should emit a rate-limited warning log
+	// (true on first failure, stream interruption, error-category change, or after the 60s warn interval).
+	ShouldWarn bool
+}
+
+// WatchSignalOptions configures callbacks for PubSubBus.WatchSignal.
+type WatchSignalOptions struct {
+	// OnError is invoked on every recoverable subscribe or mid-stream error before sleeping RetryDelay.
+	OnError func(ctx context.Context, ev SignalWatchError)
+}
+
+type pubSubWarnThrottle struct {
+	lastAt       time.Time
+	lastCategory string
 }
 
 type channelEntry struct {
@@ -101,6 +132,45 @@ func (b *PubSubBus) SubscribeSignal(ctx context.Context, channel string) (*Signa
 		}
 	}
 	return &SignalSubscription{bus: b, sub: sub}, nil
+}
+
+// WatchSignal subscribes to channel and delivers coalesced signals to onSignal until ctx is canceled
+// or the bus/channel reaches a terminal state (ErrPubSubBusClosed, ErrInvalidChannel, ErrSubscriptionClosed).
+// After each confirmed subscription, WatchSignal delivers an initial Signal{Reconnected: true} catch-up
+// wakeup before streaming live signals. Recoverable subscribe or mid-stream errors are retried with
+// jittered exponential backoff, invoking opts.OnError before each backoff wait.
+func (b *PubSubBus) WatchSignal(
+	ctx context.Context,
+	channel string,
+	onSignal func(context.Context, Signal),
+	opts *WatchSignalOptions,
+) error {
+	if _, err := b.validateChannel(ctx, channel); err != nil {
+		return err
+	}
+	var (
+		attempt int
+		warn    pubSubWarnThrottle
+	)
+	for {
+		sub, err := b.SubscribeSignal(ctx, channel)
+		if err != nil {
+			if stop, termErr := b.handleWatchFailure(ctx, err, false, &attempt, &warn, opts); stop {
+				return termErr
+			}
+			continue
+		}
+		warn.reset()
+		subscribedAt := b.client.currentTime()
+		progressed, nextErr := consumeWatchedSignal(ctx, sub, onSignal)
+		_ = sub.Close()
+		if progressed || b.client.currentTime().Sub(subscribedAt) >= subscribeRetryResetGap {
+			attempt = 0
+		}
+		if stop, termErr := b.handleWatchFailure(ctx, nextErr, true, &attempt, &warn, opts); stop {
+			return termErr
+		}
+	}
 }
 
 // Next blocks until at least one inbound message or reconnect notification is ready, returning the
@@ -289,37 +359,150 @@ func (b *PubSubBus) removeSubscriberLocked(sub *busSubscriber) {
 func (b *PubSubBus) runChannel(chCtx context.Context, rc rueidis.Client, wireName string, entry *channelEntry) {
 	defer b.wg.Done()
 
-	var unsubWire rueidis.CommandClient
+	var (
+		unsubWire    rueidis.CommandClient
+		unsubAttempt int
+		lastUnsubAt  time.Time
+	)
+	subCtx := b.channelReceiveContext(chCtx, wireName, entry, &unsubWire)
+
+	var err error
+	for {
+		unsubWire = nil
+		err = rc.Receive(subCtx, rc.B().Subscribe().Channel(wireName).Build(), func(rueidis.PubSubMessage) {
+			b.fanOutMessage(entry)
+		})
+		if err != nil || !b.shouldResubscribeAfterServerUnsubscribe(chCtx, entry) {
+			break
+		}
+		if waitErr := b.waitServerUnsubscribeRetry(chCtx, wireName, &unsubAttempt, &lastUnsubAt); waitErr != nil {
+			err = waitErr
+			break
+		}
+	}
+	b.sendUnsubscribeFence(chCtx, wireName, unsubWire)
+	b.finishChannel(chCtx, wireName, entry, err)
+}
+
+func (b *PubSubBus) channelReceiveContext(
+	chCtx context.Context,
+	wireName string,
+	entry *channelEntry,
+	unsubWire *rueidis.CommandClient,
+) context.Context {
 	subCtx := rueidis.WithOnSubscriptionHook(chCtx, func(s rueidis.PubSubSubscription) {
 		if s.Kind == "subscribe" && s.Channel == wireName {
 			b.onChannelAck(entry)
 		}
 	})
-	subCtx = rueidis.WithOnReceiveReturnHook(subCtx, func(err error, c rueidis.CommandClient) error {
+	return rueidis.WithOnReceiveReturnHook(subCtx, func(err error, c rueidis.CommandClient) error {
 		b.mu.Lock()
-		if chCtx.Err() == nil {
+		if chCtx.Err() == nil && !entry.stopping {
 			entry.acked = false
 		} else if !b.closed {
-			unsubWire = c
+			*unsubWire = c
 		}
 		b.mu.Unlock()
 		return err
 	})
+}
 
-	err := rc.Receive(subCtx, rc.B().Subscribe().Channel(wireName).Build(), func(msg rueidis.PubSubMessage) {
-		b.fanOutMessage(entry, msg.Message)
-	})
-	if unsubWire != nil {
-		b.mu.Lock()
-		closed := b.closed
-		b.mu.Unlock()
-		if !closed {
-			unsubCtx, cancel := b.client.withCloseCancel(context.WithoutCancel(chCtx))
-			_ = unsubWire.Do(unsubCtx, unsubWire.B().Unsubscribe().Channel(wireName).Build())
-			cancel()
-		}
+func (b *PubSubBus) shouldResubscribeAfterServerUnsubscribe(chCtx context.Context, entry *channelEntry) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || entry.stopping || chCtx.Err() != nil {
+		return false
 	}
-	b.finishChannel(wireName, entry, err)
+	entry.acked = false
+	return true
+}
+
+func (b *PubSubBus) waitServerUnsubscribeRetry(
+	chCtx context.Context,
+	wireName string,
+	attempt *int,
+	lastAt *time.Time,
+) error {
+	now := b.client.currentTime()
+	if lastAt.IsZero() || now.Sub(*lastAt) > subscribeRetryResetGap {
+		*attempt = 1
+	} else {
+		*attempt++
+	}
+	*lastAt = now
+	delay := jitteredBackoff(*attempt, subscribeInitialBackoff, subscribeMaxBackoff)
+	if logger := b.client.Logger(); logger != nil {
+		logger.WarnContext(
+			chCtx,
+			"redis_pubsub_server_unsubscribed",
+			slog.String("channel", wireName),
+			slog.Int("attempt", *attempt),
+			slog.Duration("retry_delay", delay),
+		)
+	}
+	return b.waitRetryDelay(chCtx, delay)
+}
+
+func (b *PubSubBus) sendUnsubscribeFence(chCtx context.Context, wireName string, unsubWire rueidis.CommandClient) {
+	if unsubWire == nil {
+		return
+	}
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		return
+	}
+	unsubCtx, cancel := b.client.withCloseCancel(context.WithoutCancel(chCtx))
+	_ = unsubWire.Do(unsubCtx, unsubWire.B().Unsubscribe().Channel(wireName).Build())
+	cancel()
+}
+
+func (b *PubSubBus) handleWatchFailure(
+	ctx context.Context,
+	err error,
+	interrupted bool,
+	attempt *int,
+	warn *pubSubWarnThrottle,
+	opts *WatchSignalOptions,
+) (bool, error) {
+	if ctx.Err() != nil {
+		return true, ctx.Err()
+	}
+	if isTerminalWatchError(err) {
+		return true, err
+	}
+	*attempt++
+	delay := jitteredBackoff(*attempt, subscribeInitialBackoff, subscribeMaxBackoff)
+	category := ErrorCategory(err)
+	shouldWarn := warn.shouldWarn(b.client.currentTime(), category, interrupted)
+	if opts != nil && opts.OnError != nil {
+		opts.OnError(ctx, SignalWatchError{
+			Err:         err,
+			Category:    category,
+			Attempt:     *attempt,
+			RetryDelay:  delay,
+			Interrupted: interrupted,
+			ShouldWarn:  shouldWarn,
+		})
+	}
+	if waitErr := b.waitRetryDelay(ctx, delay); waitErr != nil {
+		return true, waitErr
+	}
+	return false, nil
+}
+
+func (b *PubSubBus) waitRetryDelay(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-b.closeCh:
+		return ErrPubSubBusClosed
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (b *PubSubBus) onChannelAck(entry *channelEntry) {
@@ -349,7 +532,7 @@ func (b *PubSubBus) onChannelAck(entry *channelEntry) {
 	}
 }
 
-func (b *PubSubBus) fanOutMessage(entry *channelEntry, _ string) {
+func (b *PubSubBus) fanOutMessage(entry *channelEntry) {
 	b.mu.Lock()
 	if b.closed || entry.stopping || !entry.acked {
 		b.mu.Unlock()
@@ -368,7 +551,7 @@ func (b *PubSubBus) fanOutMessage(entry *channelEntry, _ string) {
 	}
 }
 
-func (b *PubSubBus) finishChannel(wireName string, entry *channelEntry, err error) {
+func (b *PubSubBus) finishChannel(chCtx context.Context, wireName string, entry *channelEntry, err error) {
 	b.mu.Lock()
 	if b.channels[wireName] == entry {
 		delete(b.channels, wireName)
@@ -378,8 +561,8 @@ func (b *PubSubBus) finishChannel(wireName string, entry *channelEntry, err erro
 	switch {
 	case b.closed:
 		cause = ErrPubSubBusClosed
-	case cause == nil:
-		cause = ErrSubscriptionClosed
+	case cause == nil && chCtx.Err() != nil:
+		cause = chCtx.Err()
 	}
 	terminated := make([]*busSubscriber, 0, len(entry.subs))
 	for sub := range entry.subs {
@@ -488,4 +671,50 @@ func (s *busSubscriber) nextSignal(ctx context.Context) (Signal, error) {
 		case <-s.notifyCh:
 		}
 	}
+}
+
+func (t *pubSubWarnThrottle) reset() {
+	t.lastAt = time.Time{}
+	t.lastCategory = ""
+}
+
+func (t *pubSubWarnThrottle) shouldWarn(now time.Time, category string, force bool) bool {
+	if force || t.lastAt.IsZero() || category != t.lastCategory || now.Sub(t.lastAt) >= subscribeWarnInterval {
+		t.lastAt = now
+		t.lastCategory = category
+		return true
+	}
+	return false
+}
+
+func consumeWatchedSignal(
+	ctx context.Context,
+	sub *SignalSubscription,
+	onSignal func(context.Context, Signal),
+) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if onSignal != nil {
+		onSignal(ctx, Signal{Reconnected: true})
+	}
+	progressed := false
+	for {
+		sig, err := sub.Next(ctx)
+		if err != nil {
+			return progressed, err
+		}
+		progressed = true
+		if onSignal != nil {
+			onSignal(ctx, sig)
+		}
+	}
+}
+
+func isTerminalWatchError(err error) bool {
+	return errors.Is(err, ErrPubSubBusClosed) ||
+		errors.Is(err, ErrInvalidChannel) ||
+		errors.Is(err, ErrSubscriptionClosed) ||
+		errors.Is(err, ErrClientClosed) ||
+		errors.Is(err, ErrClientNotConfigured)
 }

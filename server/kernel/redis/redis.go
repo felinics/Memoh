@@ -3,10 +3,13 @@ package redis
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"slices"
 	"strings"
@@ -24,15 +27,27 @@ import (
 )
 
 const (
+	// ModeStandalone connects to a single Redis/Valkey node or transparent proxy without CLUSTER SLOTS discovery.
+	ModeStandalone Mode = "standalone"
+	// ModeSentinel discovers and follows the primary node via Redis Sentinel endpoints.
+	ModeSentinel Mode = "sentinel"
+	// ModeCluster discovers cluster slots and follows MOVED/ASK redirects, including single configuration endpoints.
+	ModeCluster Mode = "cluster"
+
 	defaultRedisAddr        = "127.0.0.1:6379"
 	defaultDialTimeout      = 3 * time.Second
 	defaultIOTimeout        = 5 * time.Second
-	defaultPingInterval     = 30 * time.Second
+	defaultPingInterval     = 3 * time.Second
 	defaultMaxRetries       = 2
+	readRetryInitialBackoff = 10 * time.Millisecond
+	readRetryMaxBackoff     = 200 * time.Millisecond
 	subscribeInitialBackoff = 100 * time.Millisecond
 	subscribeMaxBackoff     = 5 * time.Second
+	subscribeRetryResetGap  = 2 * subscribeMaxBackoff
+	subscribeWarnInterval   = time.Minute
 	sentinelTopologyRefresh = 5 * time.Second
 	maxRetryShift           = 6
+	retryStatePruneLimit    = 64
 )
 
 var (
@@ -40,14 +55,40 @@ var (
 	ErrClientNotConfigured = errors.New("redis: client is nil")
 	// ErrClientClosed indicates a Redis operation was attempted after Client.Close was called.
 	ErrClientClosed = errors.New("redis: client is closed")
+
+	knownRedisErrorCategories = map[string]string{
+		"NOPERM":      "redis_noperm",
+		"NOAUTH":      "redis_noauth",
+		"WRONGPASS":   "redis_wrongpass",
+		"READONLY":    "redis_readonly",
+		"CLUSTERDOWN": "redis_clusterdown",
+		"LOADING":     "redis_loading",
+		"NOSCRIPT":    "redis_noscript",
+		"OOM":         "redis_oom",
+		"BUSY":        "redis_busy",
+		"CROSSSLOT":   "redis_crossslot",
+		"MOVED":       "redis_moved",
+		"ASK":         "redis_ask",
+		"TRYAGAIN":    "redis_tryagain",
+		"ERR":         "redis_err",
+	}
 )
 
-// Config configures Redis/Valkey single-node, Sentinel failover, or Cluster connectivity backed by rueidis.
+// Mode selects the Redis/Valkey deployment topology.
+type Mode string
+
+// Config configures Redis/Valkey standalone, Sentinel failover, or Cluster connectivity backed by rueidis.
 type Config struct {
-	// Addrs lists one or more Redis/Sentinel/Cluster host:port endpoints.
-	Addrs []string `json:"addrs" doc:"One or more Redis/Sentinel/Cluster host:port endpoints (single addr uses standalone mode; multiple addrs without master_name use cluster mode)"`
-	// MasterName selects Redis Sentinel failover mode when non-empty.
-	MasterName string `json:"master_name,omitzero" doc:"Redis Sentinel master set name; when non-empty, addrs are treated as Sentinel endpoints"`
+	// Mode explicitly selects the topology ("standalone", "sentinel", or "cluster"; empty defaults to "standalone").
+	Mode Mode `json:"mode,omitzero" schema:"enum=standalone|sentinel|cluster" doc:"Redis topology mode: standalone (default), sentinel, or cluster"`
+	// Addrs lists one or more Redis, Sentinel, or Cluster host:port seed/configuration endpoints.
+	Addrs []string `json:"addrs" doc:"One or more Redis/Sentinel/Cluster host:port endpoints (single configuration/discovery endpoint supported in cluster mode)"`
+	// MasterName selects the Redis Sentinel master set name (required when mode="sentinel"; forbidden otherwise).
+	MasterName string `json:"master_name,omitzero" doc:"Redis Sentinel master set name (required when mode=sentinel)"`
+	// SentinelUsername supplies the optional Redis Sentinel ACL username (only valid when mode="sentinel").
+	SentinelUsername string `json:"sentinel_username,omitzero" doc:"Optional Redis Sentinel ACL username (only valid when mode=sentinel)"`
+	// SentinelPassword supplies the optional Redis Sentinel authentication secret (only valid when mode="sentinel").
+	SentinelPassword config.Secret `json:"sentinel_password,omitzero" doc:"Optional Redis Sentinel authentication password (only valid when mode=sentinel; prefer env or _FILE secret injection)"`
 	// Username supplies the Redis ACL username when authentication is enabled.
 	Username string `json:"username,omitzero" doc:"Optional Redis ACL username"`
 	// Password supplies the Redis authentication secret.
@@ -67,12 +108,15 @@ type Config struct {
 	TLSConfig *tls.Config `json:"-"`
 	// DialTimeout bounds TCP/TLS connection establishment to Redis.
 	DialTimeout time.Duration `json:"dial_timeout" doc:"TCP/TLS dial timeout; must be positive (default 3s)"`
-	// IOTimeout maps to rueidis ConnWriteTimeout, bounding connection read/write deadlines and
-	// periodic PING reply timeouts across all commands (defaults to 5s when zero).
-	IOTimeout time.Duration `json:"io_timeout,omitzero" doc:"Connection read/write deadline and periodic PING reply timeout via rueidis ConnWriteTimeout (0 uses default 5s)"`
+	// IOTimeout maps to rueidis ConnWriteTimeout, bounding socket write deadlines and idle PING reply
+	// timeouts (defaults to 5s when zero). Once rueidis enters pipelined multiplexing mode, per-command
+	// timeouts are governed by the caller's context, while PingInterval and IOTimeout bound silent
+	// dead-connection teardown to at most 2*PingInterval + IOTimeout.
+	IOTimeout time.Duration `json:"io_timeout,omitzero" doc:"Socket write deadline and idle PING reply timeout via rueidis ConnWriteTimeout (0 uses default 5s; in pipelined mode per-command timeouts come from caller ctx and silent dead-connection teardown is bounded by 2*ping_interval+io_timeout)"`
 	// PingInterval maps to net.Dialer.KeepAlive, setting the TCP keepalive and idle PING probe
-	// interval on the shared connection (defaults to 30s when zero).
-	PingInterval time.Duration `json:"ping_interval,omitzero" doc:"TCP keepalive and idle PING probe interval via net.Dialer.KeepAlive (0 uses default 30s)"`
+	// interval on the shared connection (defaults to 3s when zero). Combined with IOTimeout,
+	// silent dead-connection teardown in pipelined mode is bounded by at most 2*PingInterval + IOTimeout.
+	PingInterval time.Duration `json:"ping_interval,omitzero" doc:"TCP keepalive and idle PING probe interval via net.Dialer.KeepAlive (0 uses default 3s; combined with io_timeout, bounds silent dead-connection teardown to 2*ping_interval+io_timeout)"`
 	// MaxRetries sets the retry count for retryable Redis commands on transient network errors.
 	MaxRetries int `json:"max_retries" doc:"Maximum retries for retryable Redis commands on transient errors; must be >= 0 (default 2)"`
 	// MeterProvider optionally overrides the OTel MeterProvider used for Redis and rate-limit metrics.
@@ -88,6 +132,11 @@ type clientDialAttempt struct {
 	err  error
 }
 
+type pubSubRetryState struct {
+	lastAt        time.Time
+	attemptOffset int
+}
+
 // Client wraps a lazily initialized, OTel-instrumented rueidis.Client with explicit namespace prefixing,
 // shared single-connection Pub/Sub multiplexing, and readiness checks.
 type Client struct {
@@ -95,6 +144,7 @@ type Client struct {
 	cfg           Config
 	tlsCfg        *tls.Config
 	dialer        func(ctx context.Context, network, addr string) (net.Conn, error)
+	now           func() time.Time
 	prefix        string
 	meterProvider metric.MeterProvider
 	logger        *slog.Logger
@@ -113,6 +163,7 @@ type Client struct {
 // DefaultConfig returns production-safe Redis/Valkey defaults for the single-connection multiplexed rueidis client.
 func DefaultConfig() Config {
 	return Config{
+		Mode:         ModeStandalone,
 		Addrs:        []string{defaultRedisAddr},
 		DialTimeout:  defaultDialTimeout,
 		IOTimeout:    defaultIOTimeout,
@@ -149,6 +200,7 @@ func openWithDialer(
 		cfg:           cfg,
 		tlsCfg:        tlsCfg,
 		dialer:        dialer,
+		now:           time.Now,
 		prefix:        cfg.KeyPrefix,
 		meterProvider: cfg.MeterProvider,
 		logger:        cfg.Logger,
@@ -157,6 +209,24 @@ func openWithDialer(
 	}
 	client.pubsub = newPubSubBus(client)
 	return client, nil
+}
+
+// ErrorCategory returns a low-cardinality, sanitized classification string for a Redis operation error
+// suitable for structured warning logs without exposing command payloads or credentials.
+func ErrorCategory(err error) string {
+	if err == nil {
+		return ""
+	}
+	if cat := classifySentinelError(err); cat != "" {
+		return cat
+	}
+	if re, ok := errors.AsType[*rueidis.RedisError](err); ok {
+		return classifyRedisProtocolError(re)
+	}
+	if _, ok := errors.AsType[net.Error](err); ok || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "network"
+	}
+	return "internal"
 }
 
 // Enabled reports whether at least one Redis/Valkey endpoint address is configured.
@@ -230,12 +300,54 @@ func (c Config) appendTopologyErrors(errs *[]error) {
 	if c.DB < 0 {
 		*errs = append(*errs, errors.New("redis: db must be >= 0"))
 	}
-	if len(c.Addrs) > 1 && strings.TrimSpace(c.MasterName) == "" && c.DB != 0 {
-		*errs = append(*errs, errors.New("redis: db must be 0 when running in cluster mode"))
-	}
 	if !c.TLSEnabled && strings.TrimSpace(c.TLSServerName) != "" {
 		*errs = append(*errs, errors.New("redis: tls_server_name requires tls_enabled=true"))
 	}
+	c.appendModeErrors(errs)
+}
+
+func (c Config) appendModeErrors(errs *[]error) {
+	mode := c.Mode
+	if mode == "" {
+		mode = ModeStandalone
+	}
+	hasMasterName := strings.TrimSpace(c.MasterName) != ""
+	hasSentinelAuth := strings.TrimSpace(c.SentinelUsername) != "" || !c.SentinelPassword.IsEmpty()
+	switch mode {
+	case ModeStandalone:
+		if len(c.Addrs) > 1 {
+			*errs = append(*errs, errors.New("redis: standalone mode requires a single address (set mode=cluster or mode=sentinel for multiple addrs)"))
+		}
+		if hasMasterName {
+			*errs = append(*errs, errors.New("redis: master_name requires mode=sentinel"))
+		}
+		if hasSentinelAuth {
+			*errs = append(*errs, errors.New("redis: sentinel_username and sentinel_password require mode=sentinel"))
+		}
+	case ModeCluster:
+		if hasMasterName {
+			*errs = append(*errs, errors.New("redis: master_name is forbidden in cluster mode"))
+		}
+		if hasSentinelAuth {
+			*errs = append(*errs, errors.New("redis: sentinel_username and sentinel_password are forbidden in cluster mode"))
+		}
+		if c.DB != 0 {
+			*errs = append(*errs, errors.New("redis: db must be 0 when running in cluster mode"))
+		}
+	case ModeSentinel:
+		if !hasMasterName {
+			*errs = append(*errs, errors.New("redis: master_name is required when mode=sentinel"))
+		}
+	default:
+		*errs = append(*errs, fmt.Errorf("redis: mode %q must be one of %q, %q, or %q", c.Mode, ModeStandalone, ModeSentinel, ModeCluster))
+	}
+}
+
+func (c Config) resolvedMode() Mode {
+	if c.Mode == "" {
+		return ModeStandalone
+	}
+	return c.Mode
 }
 
 func (c Config) appendTransportErrors(errs *[]error) {
@@ -292,7 +404,7 @@ func (c *Client) Ping(ctx context.Context) error {
 }
 
 // Publish broadcasts payload on a Redis Pub/Sub channel automatically namespaced by KeyPrefix.
-func (c *Client) Publish(ctx context.Context, channel string, payload any) error {
+func (c *Client) Publish(ctx context.Context, channel, payload string) error {
 	if !isValidChannel(channel) {
 		return ErrInvalidChannel
 	}
@@ -300,16 +412,7 @@ func (c *Client) Publish(ctx context.Context, channel string, payload any) error
 	if err != nil {
 		return err
 	}
-	var msg string
-	switch v := payload.(type) {
-	case string:
-		msg = v
-	case []byte:
-		msg = string(v)
-	default:
-		msg = fmt.Sprint(v)
-	}
-	return rc.Do(ctx, rc.B().Publish().Channel(c.pubSubChannel(channel)).Message(msg).Build()).Error()
+	return rc.Do(ctx, rc.B().Publish().Channel(c.pubSubChannel(channel)).Message(payload).Build()).Error()
 }
 
 // PubSub returns the Client's shared multiplexed Pub/Sub bus.
@@ -445,15 +548,20 @@ func (c *Client) buildRueidisOption() rueidis.ClientOption {
 		RetryDelay:        c.retryDelayFunc(),
 		DialCtxFn:         c.dialWithClose,
 	}
-	switch {
-	case strings.TrimSpace(c.cfg.MasterName) != "":
+	switch c.cfg.resolvedMode() {
+	case ModeSentinel:
 		opt.Sentinel = rueidis.SentinelOption{
-			MasterSet:               c.cfg.MasterName,
+			MasterSet:               strings.TrimSpace(c.cfg.MasterName),
+			Username:                c.cfg.SentinelUsername,
+			Password:                c.cfg.SentinelPassword.ExposeSecret(),
 			TLSConfig:               c.tlsCfg,
 			Dialer:                  dialer,
 			TopologyRefreshInterval: sentinelTopologyRefresh,
 		}
-	case len(c.cfg.Addrs) == 1:
+	case ModeCluster:
+		// Leave ForceSingleClient=false and Sentinel zero so rueidis discovers cluster slots
+		// and follows MOVED/ASK redirects even with a single configuration/discovery endpoint.
+	default:
 		opt.ForceSingleClient = true
 	}
 	return opt
@@ -480,15 +588,24 @@ func (c *Client) newRueidisClient() (rueidis.Client, error) {
 }
 
 func (c *Client) retryDelayFunc() rueidis.RetryDelayFn {
+	var (
+		mu     sync.Mutex
+		states = make(map[string]pubSubRetryState)
+	)
 	return func(attempts int, cmd rueidis.Completed, err error) time.Duration {
-		delay := min(subscribeMaxBackoff, subscribeInitialBackoff<<min(attempts-1, maxRetryShift))
 		if cmd.NoReply() {
+			effectiveAttempt := c.nextPubSubRetryAttempt(&mu, states, cmd, attempts)
+			delay := jitteredBackoff(effectiveAttempt, subscribeInitialBackoff, subscribeMaxBackoff)
 			if c.logger != nil {
+				errMsg := ""
+				if err != nil {
+					errMsg = err.Error()
+				}
 				c.logger.Warn(
 					"redis_pubsub_connection_failed",
-					slog.Int("attempt", attempts),
+					slog.Int("attempt", effectiveAttempt),
 					slog.Duration("retry_delay", delay),
-					slog.String("error", err.Error()),
+					slog.String("error", errMsg),
 				)
 			}
 			return delay
@@ -496,8 +613,43 @@ func (c *Client) retryDelayFunc() rueidis.RetryDelayFn {
 		if attempts > c.cfg.MaxRetries {
 			return -1
 		}
-		return delay
+		return jitteredBackoff(max(attempts, 1), readRetryInitialBackoff, readRetryMaxBackoff)
 	}
+}
+
+func (c *Client) nextPubSubRetryAttempt(
+	mu *sync.Mutex,
+	states map[string]pubSubRetryState,
+	cmd rueidis.Completed,
+	attempts int,
+) int {
+	key := strings.Join(cmd.Commands(), "\x00")
+	now := c.currentTime()
+	mu.Lock()
+	defer mu.Unlock()
+
+	st, ok := states[key]
+	if !ok || attempts <= st.attemptOffset || now.Sub(st.lastAt) > subscribeRetryResetGap {
+		st.attemptOffset = max(attempts-1, 0)
+	}
+	effectiveAttempt := max(attempts-st.attemptOffset, 1)
+	st.lastAt = now
+	if len(states) >= retryStatePruneLimit {
+		for k, existing := range states {
+			if now.Sub(existing.lastAt) > subscribeRetryResetGap {
+				delete(states, k)
+			}
+		}
+	}
+	states[key] = st
+	return effectiveAttempt
+}
+
+func (c *Client) currentTime() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 func (c *Client) withCloseCancel(parent context.Context) (context.Context, context.CancelFunc) {
@@ -507,10 +659,6 @@ func (c *Client) withCloseCancel(parent context.Context) (context.Context, conte
 		stop()
 		cancel()
 	}
-}
-
-func isValidChannel(channel string) bool {
-	return channel != "" && strings.TrimSpace(channel) == channel
 }
 
 func (c *Client) dialWithClose(
@@ -529,4 +677,70 @@ func (c *Client) dialWithClose(
 		return td.DialContext(dialCtx, "tcp", addr)
 	}
 	return d.DialContext(dialCtx, "tcp", addr)
+}
+
+func isValidChannel(channel string) bool {
+	return channel != "" && strings.TrimSpace(channel) == channel
+}
+
+func jitteredBackoff(attempt int, initial, maximum time.Duration) time.Duration {
+	if initial <= 0 {
+		return 0
+	}
+	if maximum > 0 && initial > maximum {
+		initial = maximum
+	}
+	shift := min(max(attempt-1, 0), maxRetryShift)
+	capDelay := initial << shift
+	if maximum > 0 && (capDelay <= 0 || capDelay > maximum) {
+		capDelay = maximum
+	}
+	half := capDelay / 2
+	if half <= 0 {
+		return capDelay
+	}
+	return half + randomDuration(capDelay-half)
+}
+
+func randomDuration(limit time.Duration) time.Duration {
+	if limit <= 0 {
+		return 0
+	}
+	n, err := cryptorand.Int(cryptorand.Reader, big.NewInt(int64(limit)))
+	if err != nil {
+		return 0
+	}
+	return time.Duration(n.Int64())
+}
+
+func classifySentinelError(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "context_canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "context_deadline_exceeded"
+	case errors.Is(err, ErrClientNotConfigured):
+		return "client_not_configured"
+	case errors.Is(err, ErrClientClosed):
+		return "client_closed"
+	case errors.Is(err, ErrPubSubBusClosed):
+		return "pubsub_bus_closed"
+	case errors.Is(err, ErrSubscriptionClosed):
+		return "subscription_closed"
+	case errors.Is(err, ErrInvalidChannel):
+		return "invalid_channel"
+	default:
+		return ""
+	}
+}
+
+func classifyRedisProtocolError(re *rueidis.RedisError) string {
+	if re == nil || re.IsNil() {
+		return "redis_nil"
+	}
+	code, _, _ := strings.Cut(strings.TrimSpace(re.Error()), " ")
+	if cat, ok := knownRedisErrorCategories[strings.ToUpper(code)]; ok {
+		return cat
+	}
+	return "redis_protocol_error"
 }

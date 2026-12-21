@@ -443,7 +443,7 @@ func TestEphemeralStore_IncrWithTTLInMemoryConcurrencyAndExpiry(t *testing.T) {
 	})
 }
 
-func TestEphemeralStore_RedisBackendAndWatchErrors(t *testing.T) {
+func TestEphemeralStore_RedisBackendAndLuaErrors(t *testing.T) {
 	t.Parallel()
 	srv := startFakeEphemeralRESPServer(t)
 

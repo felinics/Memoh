@@ -125,7 +125,11 @@ Review how tenancy and signup admission settings interact:
 
 Redis is optional for single-node self-hosted deployments. Leave `redis.addrs` empty to run without Redis. `memoh-oss` wires `MemoryRateLimiter` and an in-memory OAuth link store automatically, and logs `redis_mode=in_memory_fallback` at startup.
 
-Configure Redis 8 (`redis.addrs`) when you run multiple replicas or want shared rate-limit counters and negative credential caches.
+Configure Redis 8 (`redis.addrs`) when you run multiple replicas or want shared rate-limit counters and negative credential caches. Select the deployment topology explicitly with `redis.mode`:
+
+- `standalone` (default): connects to a single Redis/Valkey node or transparent proxy without issuing `CLUSTER SLOTS` (requires a single address).
+- `cluster`: enables native cluster slot discovery and `MOVED`/`ASK` redirects, supporting both single discovery/configuration endpoints (such as AWS ElastiCache Cluster/Serverless, GCP Memorystore Cluster, and Azure Managed Redis OSS Cluster) and multi-seed address lists (requires `redis.db: 0`).
+- `sentinel`: follows the primary via Sentinel endpoints (requires `redis.master_name`; configure `redis.sentinel_username` and `redis.sentinel_password` independently when Sentinel authentication or ACLs are enabled).
 
 ## Configuration loading and YAML reference
 

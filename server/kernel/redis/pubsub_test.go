@@ -45,6 +45,11 @@ type ctxCheckHandler struct {
 	onHandle func(context.Context, string)
 }
 
+type attemptCaptureHandler struct {
+	inner     *captureRetryHandler
+	onAttempt func(int64)
+}
+
 func startFakeRESP3Server(t *testing.T) *fakeRESP3Server {
 	t.Helper()
 	var lc net.ListenConfig
@@ -227,6 +232,18 @@ func (s *fakeRESP3Server) publishDirect(channel, payload string) int {
 
 func (s *fakeRESP3Server) sendMessageToConn(id uint64, channel, payload string) {
 	_ = s.writeConn(id, fmt.Appendf(nil, ">3\r\n$7\r\nmessage\r\n$%d\r\n%s\r\n$%d\r\n%s\r\n", len(channel), channel, len(payload), payload))
+}
+
+func (s *fakeRESP3Server) forceUnsubscribe(id uint64, channel string) bool {
+	s.mu.Lock()
+	if set := s.channelConns[channel]; set != nil {
+		delete(set, id)
+		if len(set) == 0 {
+			delete(s.channelConns, channel)
+		}
+	}
+	s.mu.Unlock()
+	return s.writeConn(id, fmt.Appendf(nil, ">3\r\n$11\r\nunsubscribe\r\n$%d\r\n%s\r\n:0\r\n", len(channel), channel))
 }
 
 func (s *fakeRESP3Server) closeConn(id uint64) {
@@ -455,7 +472,7 @@ func TestPubSubCoreMultiplexingAndSingleflight(t *testing.T) {
 func TestPubSubReconnectGateAndFatalError(t *testing.T) {
 	t.Parallel()
 
-	t.Run("pong_timeout_and_reconnect_ack_gate", func(t *testing.T) {
+	t.Run("ping_probe_timeout_and_reconnect_ack_gate", func(t *testing.T) {
 		t.Parallel()
 		broker := startFakeRESP3Server(t)
 		client := openPubSubTestClient(t, broker.addr, 30*time.Millisecond, 80*time.Millisecond)
@@ -571,7 +588,7 @@ func TestPubSubUnsubscribeSafety(t *testing.T) {
 		}
 	})
 
-	t.Run("stalled_unsubscribe_fences_until_pong_timeout", func(t *testing.T) {
+	t.Run("stalled_unsubscribe_fences_until_ping_probe_timeout", func(t *testing.T) {
 		t.Parallel()
 		broker := startFakeRESP3Server(t)
 		client := openPubSubTestClient(t, broker.addr, 40*time.Millisecond, 120*time.Millisecond)
@@ -758,4 +775,335 @@ func TestPubSubConcurrent(t *testing.T) {
 	}
 	closeWG.Wait()
 	broker.waitForZeroConns(t)
+}
+
+func TestPubSubSlowConsumerDoesNotBlockPeersOrCommands(t *testing.T) {
+	t.Parallel()
+
+	broker := startFakeRESP3Server(t)
+	client := openPubSubTestClient(t, broker.addr, time.Minute, 5*time.Second)
+
+	slowSub := mustSubSignal(t, client, "slow")
+	fastSub := mustSubSignal(t, client, "fast")
+
+	// Flood far beyond rueidis's 16-slot per-subscription channel buffer without calling slowSub.Next().
+	const floodCount = 500
+	for i := range floodCount {
+		if n := broker.publishDirect("slow", fmt.Sprintf("flood-%d", i)); n != 1 {
+			t.Fatalf("publishDirect(slow, %d) = %d, want 1", i, n)
+		}
+	}
+
+	// Same shared connection must still deliver peer channel messages and low-latency commands.
+	if n := broker.publishDirect("fast", "barrier"); n != 1 {
+		t.Fatalf("publishDirect(fast) = %d, want 1", n)
+	}
+	if sig := waitSignal(t, fastSub); sig.Messages != 1 || sig.Reconnected {
+		t.Fatalf("fastSub signal = %+v, want {Messages:1 Reconnected:false}", sig)
+	}
+	pingCtx, cancelPing := context.WithTimeout(t.Context(), time.Second)
+	defer cancelPing()
+	if err := client.Ping(pingCtx); err != nil {
+		t.Fatalf("client.Ping while slow consumer idle failed: %v", err)
+	}
+
+	// Because fastSub's frame followed all 500 slow frames on the same TCP stream, slowSub must coalesce all 500.
+	if sig := waitSignal(t, slowSub); sig.Messages != floodCount || sig.Reconnected {
+		t.Fatalf("slowSub coalesced signal = %+v, want {Messages:%d Reconnected:false}", sig, floodCount)
+	}
+}
+
+func TestPubSubServerUnsubscribeSelfHealsAndLogs(t *testing.T) {
+	t.Parallel()
+
+	var (
+		logMu      sync.Mutex
+		unsubLogs  int
+		logNotify  = make(chan struct{}, 1)
+		logHandler = &ctxCheckHandler{onHandle: func(_ context.Context, msg string) {
+			if msg == "redis_pubsub_server_unsubscribed" {
+				logMu.Lock()
+				unsubLogs++
+				logMu.Unlock()
+				select {
+				case logNotify <- struct{}{}:
+				default:
+				}
+			}
+		}}
+	)
+
+	broker := startFakeRESP3Server(t)
+	cfg := redis.DefaultConfig()
+	cfg.Addrs = []string{broker.addr}
+	cfg.Logger = slog.New(logHandler)
+	client, err := redis.Open(cfg)
+	if err != nil {
+		t.Fatalf("redis.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	sub := mustSubSignal(t, client, "evict")
+	ack1 := broker.waitForEvent(t, func(ev brokerEvent) bool {
+		return ev.Kind == "subscribe_ack" && ev.Channel == "evict"
+	})
+
+	if !broker.forceUnsubscribe(ack1.ConnID, "evict") {
+		t.Fatal("forceUnsubscribe failed")
+	}
+
+	// PubSubBus must log a warning, automatically resubscribe, and deliver Reconnected=true (never ErrSubscriptionClosed).
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-logNotify:
+	case <-timer.C:
+		t.Fatal("timed out waiting for redis_pubsub_server_unsubscribed log")
+	case <-t.Context().Done():
+		t.Fatal("test context canceled waiting for redis_pubsub_server_unsubscribed log")
+	}
+
+	broker.waitNotify(t, "second subscribe_ack after server unsubscribe", func() bool {
+		broker.mu.Lock()
+		defer broker.mu.Unlock()
+		acks := 0
+		for _, ev := range broker.events {
+			if ev.Kind == "subscribe_ack" && ev.Channel == "evict" {
+				acks++
+			}
+		}
+		return acks >= 2
+	})
+
+	if sig := waitSignal(t, sub); !sig.Reconnected || sig.Messages != 0 {
+		t.Fatalf("post-server-unsubscribe signal = %+v, want {Messages:0 Reconnected:true}", sig)
+	}
+	if n := broker.publishDirect("evict", "after-heal"); n != 1 {
+		t.Fatalf("publishDirect after self-heal = %d, want 1", n)
+	}
+	if sig := waitSignal(t, sub); sig.Messages != 1 || sig.Reconnected {
+		t.Fatalf("post-heal live signal = %+v, want {Messages:1 Reconnected:false}", sig)
+	}
+
+	// Local Close() still returns ErrSubscriptionClosed exclusively.
+	if err := sub.Close(); err != nil {
+		t.Fatalf("sub.Close: %v", err)
+	}
+	if _, err := sub.Next(t.Context()); !errors.Is(err, redis.ErrSubscriptionClosed) {
+		t.Fatalf("Next after local Close() = %v, want ErrSubscriptionClosed", err)
+	}
+}
+
+func TestPubSubReconnectAttemptResetsAfterStableWindow(t *testing.T) {
+	t.Parallel()
+
+	logHandler := &captureRetryHandler{}
+	notifyCh := make(chan int64, 8)
+	wrapHandler := &attemptCaptureHandler{
+		inner: logHandler,
+		onAttempt: func(attempt int64) {
+			notifyCh <- attempt
+		},
+	}
+
+	broker := startFakeRESP3Server(t)
+	cfg := redis.DefaultConfig()
+	cfg.Addrs = []string{broker.addr}
+	cfg.Logger = slog.New(wrapHandler)
+	client, err := redis.Open(cfg)
+	if err != nil {
+		t.Fatalf("redis.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	var (
+		clockMu sync.Mutex
+		now     = time.Date(2026, 12, 21, 13, 0, 0, 0, time.UTC)
+	)
+	client.SetClockForTest(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	})
+
+	sub := mustSubSignal(t, client, "stable")
+	ack1 := broker.waitForEvent(t, func(ev brokerEvent) bool {
+		return ev.Kind == "subscribe_ack" && ev.Channel == "stable"
+	})
+
+	// First disconnect: attempt=1.
+	broker.closeConn(ack1.ConnID)
+	if got := waitAttempt(t, notifyCh); got != 1 {
+		t.Fatalf("first disconnect attempt = %d, want 1", got)
+	}
+	ack2 := broker.waitForEvent(t, func(ev brokerEvent) bool {
+		return ev.ConnID > ack1.ConnID && ev.Kind == "subscribe_ack" && ev.Channel == "stable"
+	})
+	_ = waitSignal(t, sub)
+
+	// Immediate second disconnect within reset window: attempt=2.
+	broker.closeConn(ack2.ConnID)
+	if got := waitAttempt(t, notifyCh); got != 2 {
+		t.Fatalf("second immediate disconnect attempt = %d, want 2", got)
+	}
+	ack3 := broker.waitForEvent(t, func(ev brokerEvent) bool {
+		return ev.ConnID > ack2.ConnID && ev.Kind == "subscribe_ack" && ev.Channel == "stable"
+	})
+	_ = waitSignal(t, sub)
+
+	// Advance clock past 2*subscribeMaxBackoff (10s): effective attempt must reset to 1.
+	clockMu.Lock()
+	now = now.Add(15 * time.Second)
+	clockMu.Unlock()
+
+	broker.closeConn(ack3.ConnID)
+	if got := waitAttempt(t, notifyCh); got != 1 {
+		t.Fatalf("post-stable-window disconnect attempt = %d, want 1", got)
+	}
+	_ = waitSignal(t, sub)
+}
+
+func (h *attemptCaptureHandler) Enabled(ctx context.Context, lvl slog.Level) bool {
+	return h.inner.Enabled(ctx, lvl)
+}
+
+func (h *attemptCaptureHandler) Handle(ctx context.Context, r slog.Record) error {
+	_ = h.inner.Handle(ctx, r)
+	if r.Message == "redis_pubsub_connection_failed" {
+		rec := h.inner.last()
+		h.onAttempt(rec.attempt)
+	}
+	return nil
+}
+
+func (h *attemptCaptureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *attemptCaptureHandler) WithGroup(string) slog.Handler      { return h }
+
+func waitAttempt(t *testing.T, ch <-chan int64) int64 {
+	t.Helper()
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	select {
+	case v := <-ch:
+		return v
+	case <-timer.C:
+		t.Fatal("timed out waiting for redis_pubsub_connection_failed attempt")
+		return 0
+	case <-t.Context().Done():
+		t.Fatal("test context canceled waiting for attempt")
+		return 0
+	}
+}
+
+func TestPubSubWatchSignalThrottleAndTerminalExit(t *testing.T) {
+	t.Parallel()
+
+	broker := startFakeRESP3Server(t)
+	var (
+		subErrMu sync.Mutex
+		subErr   = "-NOPERM no permissions\r\n"
+	)
+	broker.mu.Lock()
+	broker.onSubscribe = func(_ uint64, _ string) string {
+		subErrMu.Lock()
+		defer subErrMu.Unlock()
+		return subErr
+	}
+	broker.mu.Unlock()
+
+	cfg := redis.DefaultConfig()
+	cfg.Addrs = []string{broker.addr}
+	client, err := redis.Open(cfg)
+	if err != nil {
+		t.Fatalf("redis.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	var (
+		clockMu sync.Mutex
+		now     = time.Date(2026, 12, 21, 14, 0, 0, 0, time.UTC)
+	)
+	client.SetClockForTest(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	})
+
+	errEvents := make(chan redis.SignalWatchError, 16)
+	signals := make(chan redis.Signal, 8)
+	watchErrCh := make(chan error, 1)
+	go func() {
+		watchErrCh <- client.PubSub().WatchSignal(t.Context(), "watch:ch", func(_ context.Context, sig redis.Signal) {
+			signals <- sig
+		}, &redis.WatchSignalOptions{
+			OnError: func(_ context.Context, ev redis.SignalWatchError) {
+				errEvents <- ev
+			},
+		})
+	}()
+
+	waitEv := func() redis.SignalWatchError {
+		t.Helper()
+		timer := time.NewTimer(3 * time.Second)
+		defer timer.Stop()
+		select {
+		case ev := <-errEvents:
+			return ev
+		case <-timer.C:
+			t.Fatal("timed out waiting for WatchSignal error event")
+			return redis.SignalWatchError{}
+		case <-t.Context().Done():
+			t.Fatal("test context canceled waiting for WatchSignal error event")
+			return redis.SignalWatchError{}
+		}
+	}
+
+	// Attempt 1: NOPERM -> ShouldWarn=true.
+	ev1 := waitEv()
+	if ev1.Category != "redis_noperm" || ev1.Attempt != 1 || ev1.Interrupted || !ev1.ShouldWarn {
+		t.Fatalf("ev1 = %+v, want category=redis_noperm attempt=1 interrupted=false shouldWarn=true", ev1)
+	}
+	// Attempt 2: same NOPERM within 60s -> ShouldWarn=false.
+	ev2 := waitEv()
+	if ev2.Category != "redis_noperm" || ev2.Attempt != 2 || ev2.ShouldWarn {
+		t.Fatalf("ev2 = %+v, want throttled same-category attempt=2 shouldWarn=false", ev2)
+	}
+
+	// Category changes to WRONGPASS -> ShouldWarn=true immediately.
+	subErrMu.Lock()
+	subErr = "-WRONGPASS invalid credentials\r\n"
+	subErrMu.Unlock()
+	for {
+		ev := waitEv()
+		if ev.Category == "redis_wrongpass" {
+			if !ev.ShouldWarn {
+				t.Fatalf("category change ev = %+v, want ShouldWarn=true", ev)
+			}
+			break
+		}
+	}
+
+	// Clear subscribe error -> WatchSignal connects and delivers initial Reconnected catch-up.
+	subErrMu.Lock()
+	subErr = ""
+	subErrMu.Unlock()
+
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case sig := <-signals:
+		if !sig.Reconnected || sig.Messages != 0 {
+			t.Fatalf("initial WatchSignal catch-up = %+v, want {Messages:0 Reconnected:true}", sig)
+		}
+	case <-timer.C:
+		t.Fatal("timed out waiting for WatchSignal recovery")
+	case <-t.Context().Done():
+		t.Fatal("test context canceled waiting for WatchSignal recovery")
+	}
+
+	// Closing client ends WatchSignal cleanly with ErrPubSubBusClosed.
+	_ = client.Close()
+	if got := <-watchErrCh; !errors.Is(got, redis.ErrPubSubBusClosed) {
+		t.Fatalf("WatchSignal exit = %v, want ErrPubSubBusClosed", got)
+	}
 }

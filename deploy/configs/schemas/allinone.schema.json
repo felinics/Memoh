@@ -1416,7 +1416,7 @@
       "additionalProperties": false,
       "properties": {
         "addrs": {
-          "description": "One or more Redis/Sentinel/Cluster host:port endpoints (single addr uses standalone mode; multiple addrs without master_name use cluster mode)",
+          "description": "One or more Redis/Sentinel/Cluster host:port endpoints (single configuration/discovery endpoint supported in cluster mode)",
           "type": "array",
           "items": {
             "type": "string"
@@ -1438,7 +1438,7 @@
           ]
         },
         "io_timeout": {
-          "description": "Connection read/write deadline and periodic PING reply timeout via rueidis ConnWriteTimeout (0 uses default 5s)",
+          "description": "Socket write deadline and idle PING reply timeout via rueidis ConnWriteTimeout (0 uses default 5s; in pipelined mode per-command timeouts come from caller ctx and silent dead-connection teardown is bounded by 2*ping_interval+io_timeout)",
           "type": "string",
           "default": "5s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -1453,7 +1453,7 @@
           "default": "memoh:"
         },
         "master_name": {
-          "description": "Redis Sentinel master set name; when non-empty, addrs are treated as Sentinel endpoints",
+          "description": "Redis Sentinel master set name (required when mode=sentinel)",
           "type": "string"
         },
         "max_retries": {
@@ -1461,20 +1461,39 @@
           "type": "integer",
           "default": 2
         },
+        "mode": {
+          "description": "Redis topology mode: standalone (default), sentinel, or cluster",
+          "type": "string",
+          "default": "standalone",
+          "enum": [
+            "standalone",
+            "sentinel",
+            "cluster"
+          ]
+        },
         "password": {
           "description": "Optional Redis authentication password (prefer MEMOH_REDIS__PASSWORD or _FILE secret injection)",
           "type": "string",
           "writeOnly": true
         },
         "ping_interval": {
-          "description": "TCP keepalive and idle PING probe interval via net.Dialer.KeepAlive (0 uses default 30s)",
+          "description": "TCP keepalive and idle PING probe interval via net.Dialer.KeepAlive (0 uses default 3s; combined with io_timeout, bounds silent dead-connection teardown to 2*ping_interval+io_timeout)",
           "type": "string",
-          "default": "30s",
+          "default": "3s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
             "250ms"
           ]
+        },
+        "sentinel_password": {
+          "description": "Optional Redis Sentinel authentication password (only valid when mode=sentinel; prefer env or _FILE secret injection)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "sentinel_username": {
+          "description": "Optional Redis Sentinel ACL username (only valid when mode=sentinel)",
+          "type": "string"
         },
         "tls_allow_tls12": {
           "description": "Allow TLS 1.2 minimum instead of TLS 1.3 for legacy Redis endpoints (default false)",

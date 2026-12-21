@@ -14,16 +14,19 @@ import (
 
 // FakePubSubServer is a minimal in-process RESP3 Pub/Sub responder for offline unit tests.
 type FakePubSubServer struct {
-	addr         string
-	mu           sync.Mutex
-	closed       bool
-	nextConnID   uint64
-	conns        map[uint64]net.Conn
-	writeMu      map[uint64]*sync.Mutex
-	channelConns map[string]map[uint64]struct{}
-	subAcks      []uint64
-	ackNotifyCh  chan struct{}
-	wg           sync.WaitGroup
+	addr             string
+	mu               sync.Mutex
+	closed           bool
+	nextConnID       uint64
+	conns            map[uint64]net.Conn
+	writeMu          map[uint64]*sync.Mutex
+	channelConns     map[string]map[uint64]struct{}
+	subAcks          []uint64
+	ackNotifyCh      chan struct{}
+	subscribeErr     string
+	subscribeTries   int
+	publishBlackhole bool
+	wg               sync.WaitGroup
 }
 
 // StartFakePubSub starts a local RESP3 Pub/Sub server and registers tb.Cleanup to stop it.
@@ -98,6 +101,28 @@ func (s *FakePubSubServer) CloseConn(id uint64) {
 // ForceUnsubscribe pushes an unsolicited server-side unsubscribe frame for channel on conn id.
 func (s *FakePubSubServer) ForceUnsubscribe(id uint64, channel string) bool {
 	return s.handleUnsubscribe(id, []string{channel})
+}
+
+// SetSubscribeError configures an optional RESP error string (for example "NOPERM no permissions")
+// returned to subsequent SUBSCRIBE commands; pass an empty string to restore normal SUBSCRIBE ACKs.
+func (s *FakePubSubServer) SetSubscribeError(errMsg string) {
+	s.mu.Lock()
+	s.subscribeErr = errMsg
+	s.mu.Unlock()
+}
+
+// SubscribeAttempts returns the total number of SUBSCRIBE channel requests received by this fake server.
+func (s *FakePubSubServer) SubscribeAttempts() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.subscribeTries
+}
+
+// SetPublishBlackhole enables or disables silent dropping of PUBLISH replies to simulate a network blackhole.
+func (s *FakePubSubServer) SetPublishBlackhole(enabled bool) {
+	s.mu.Lock()
+	s.publishBlackhole = enabled
+	s.mu.Unlock()
 }
 
 // WaitSubscribeAck blocks until a SUBSCRIBE ACK is sent and returns its connection ID.
@@ -208,6 +233,12 @@ func (s *FakePubSubServer) handleCmd(id uint64, args []string) bool {
 		if len(args) < 3 {
 			return false
 		}
+		s.mu.Lock()
+		blackhole := s.publishBlackhole
+		s.mu.Unlock()
+		if blackhole {
+			return true
+		}
 		return s.writeConn(id, fmt.Appendf(nil, ":%d\r\n", s.Publish(args[1], args[2])))
 	case "PING":
 		return s.writeConn(id, []byte("+PONG\r\n"))
@@ -219,11 +250,21 @@ func (s *FakePubSubServer) handleCmd(id uint64, args []string) bool {
 func (s *FakePubSubServer) handleSubscribe(id uint64, channels []string) bool {
 	for _, channel := range channels {
 		s.mu.Lock()
-		if s.channelConns[channel] == nil {
-			s.channelConns[channel] = make(map[uint64]struct{})
+		s.subscribeTries++
+		subErr := s.subscribeErr
+		if subErr == "" {
+			if s.channelConns[channel] == nil {
+				s.channelConns[channel] = make(map[uint64]struct{})
+			}
+			s.channelConns[channel][id] = struct{}{}
 		}
-		s.channelConns[channel][id] = struct{}{}
 		s.mu.Unlock()
+		if subErr != "" {
+			if !s.writeConn(id, fmt.Appendf(nil, "-%s\r\n", subErr)) {
+				return false
+			}
+			continue
+		}
 		if !s.writeConn(id, fmt.Appendf(nil, ">3\r\n$9\r\nsubscribe\r\n$%d\r\n%s\r\n:1\r\n", len(channel), channel)) {
 			return false
 		}

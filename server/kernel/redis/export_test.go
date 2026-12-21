@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"time"
 
 	"github.com/redis/rueidis"
 )
@@ -31,4 +32,9 @@ func (c *Client) TLSConfigForTest() *tls.Config {
 // RueidisOptionForTest returns the ClientOption constructed by production newRueidisClient setup.
 func (c *Client) RueidisOptionForTest() rueidis.ClientOption {
 	return c.buildRueidisOption()
+}
+
+// SetClockForTest overrides the clock function used for retry-backoff reset and warning throttle windows.
+func (c *Client) SetClockForTest(fn func() time.Time) {
+	c.now = fn
 }
