@@ -367,4 +367,120 @@ describe('PortalRuntimeSync', () => {
       assignSpy.mockRestore();
     }
   });
+
+  it('clears cache and redirects on bfcache pageshow when a sibling tab logged out while frozen', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+    const onNavigate = vi.fn<(url: string) => void>();
+
+    setActiveTenantId('tenant_alpha', { userId: 'user_42', persistPreference: true });
+    qc.setQueryData(portalQueryKeys.me, { user: { id: 'user_42' } });
+    window.history.replaceState(null, '', '/settings/account');
+
+    render(
+      <QueryClientProvider client={qc}>
+        <PortalLifecycleContext.Provider value={testLifecycleHandlers}>
+          <PortalRuntimeSync onSessionEndedNavigate={onNavigate} />
+        </PortalLifecycleContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    // Simulate logout written to localStorage by another tab while this page was frozen in bfcache
+    // (frozen pages do not receive live storage or BroadcastChannel events).
+    window.localStorage.setItem(
+      PORTAL_LOGOUT_STORAGE_KEY,
+      JSON.stringify({
+        type: 'session_ended',
+        eventId: 'evt-bfcache-logout',
+        senderId: 'other-tab',
+        reason: 'logout',
+        at: Date.now() + 100,
+      }),
+    );
+
+    const persistedEvent = new Event('pageshow');
+    Object.defineProperty(persistedEvent, 'persisted', { value: true });
+    act(() => {
+      window.dispatchEvent(persistedEvent);
+    });
+
+    await waitFor(() => {
+      expect(getActiveTenantId()).toBeNull();
+      expect(readUserLastTenantId('user_42')).toBe('tenant_alpha');
+      expect(qc.getQueryData(portalQueryKeys.me)).toBeUndefined();
+      expect(mocks.setErrorTrackingPrincipal).toHaveBeenLastCalledWith(null);
+      expect(mocks.onLoggedOut).toHaveBeenCalledTimes(1);
+      expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2Fsettings%2Faccount');
+    });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  it('revalidates GetMe on bfcache pageshow without false logout from stale pre-login markers, and skips public auth paths', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+    const onNavigate = vi.fn<(url: string) => void>();
+
+    // Pre-existing logout marker from a prior session before this page mounted.
+    window.localStorage.setItem(
+      PORTAL_LOGOUT_STORAGE_KEY,
+      JSON.stringify({
+        type: 'session_ended',
+        eventId: 'evt-prior-session',
+        senderId: 'prior-tab',
+        reason: 'logout',
+        at: Date.now() - 60_000,
+      }),
+    );
+    setActiveTenantId('tenant_alpha', { userId: 'user_42' });
+    qc.setQueryData(portalQueryKeys.me, { user: { id: 'user_42' } });
+    window.history.replaceState(null, '', '/settings/team');
+
+    render(
+      <QueryClientProvider client={qc}>
+        <PortalLifecycleContext.Provider value={testLifecycleHandlers}>
+          <PortalRuntimeSync onSessionEndedNavigate={onNavigate} />
+        </PortalLifecycleContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    const persistedEvent = new Event('pageshow');
+    Object.defineProperty(persistedEvent, 'persisted', { value: true });
+    act(() => {
+      window.dispatchEvent(persistedEvent);
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.me });
+    });
+    expect(getActiveTenantId()).toBe('tenant_alpha');
+    expect(mocks.onLoggedOut).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    // Public auth paths must not invalidate GetMe or redirect on bfcache pageshow.
+    invalidateSpy.mockClear();
+    window.history.replaceState(null, '', '/login');
+    window.localStorage.setItem(
+      PORTAL_LOGOUT_STORAGE_KEY,
+      JSON.stringify({
+        type: 'session_ended',
+        eventId: 'evt-public-path',
+        senderId: 'other-tab',
+        reason: 'logout',
+        at: Date.now() + 200,
+      }),
+    );
+    const loginPageShow = new Event('pageshow');
+    Object.defineProperty(loginPageShow, 'persisted', { value: true });
+    act(() => {
+      window.dispatchEvent(loginPageShow);
+    });
+
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    expect(mocks.onLoggedOut).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
 });

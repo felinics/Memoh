@@ -170,6 +170,8 @@
     --space-unit: 4px;
     --row-height: 36px;
     --panel-padding: 16px;
+    --modal-shell-max-h: 760px;
+    --modal-shell-edge-y: 24px;
 
     /* Safe area insets: prefer Capacitor native-injected variables over env() */
     --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
@@ -655,6 +657,24 @@
     user-select: text;
   }
 
+  :root:lang(zh) {
+    --ui-font-sans:
+      'Inter Variable', 'Inter', 'MiSans', 'Memoh CJK Fallback ZH', 'PingFang SC', 'Hiragino Sans GB',
+      'Microsoft YaHei UI', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+    --ui-font-mono:
+      ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'MiSans',
+      'Memoh CJK Fallback ZH', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Noto Sans SC', monospace;
+  }
+
+  :root:lang(ja) {
+    --ui-font-sans:
+      'Inter Variable', 'Inter', 'Memoh JP Fallback', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
+      'Meiryo', 'Noto Sans CJK JP', system-ui, -apple-system, sans-serif;
+    --ui-font-mono:
+      ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'Memoh JP Fallback',
+      'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', monospace;
+  }
+
   /* Light mode uses solid stroke weights for Latin; CJK (MiSans VF: 330 Regular / 380 Medium / 450 Demibold)
      uses its own calibrated scale in both light and dark modes to avoid heavy strokes and OLED halation. */
   :root:not(.dark) body {
@@ -1001,9 +1021,19 @@
   }
   @media (width >= 40rem) {
     .ui-modal-viewport {
-      padding-top: max(calc(24px + var(--desktop-modal-inset-y, 0px)), calc((100dvh - 760px) / 2));
-      padding-top: round(down, max(calc(24px + var(--desktop-modal-inset-y, 0px)), calc((100dvh - 760px) / 2)), 1px);
-      padding-bottom: calc(16px + var(--desktop-modal-inset-y, 0px));
+      padding-top: max(
+        calc(var(--modal-shell-edge-y) + var(--desktop-modal-inset-y, 0px)),
+        calc((100dvh - var(--modal-shell-max-h)) / 2)
+      );
+      padding-top: round(
+        down,
+        max(
+          calc(var(--modal-shell-edge-y) + var(--desktop-modal-inset-y, 0px)),
+          calc((100dvh - var(--modal-shell-max-h)) / 2)
+        ),
+        1px
+      );
+      padding-bottom: calc(var(--modal-shell-edge-y) + var(--desktop-modal-inset-y, 0px));
     }
   }
 
@@ -1014,15 +1044,17 @@
   }
 
   /* Dialog / AlertDialog popup: symmetric center scale + fade, immediately interruptible.
-     Promoting the popup layer aligns fractional flex-center coordinates without blurring 1x edges. */
+     Limit layer promotion to active transitions so resting dialogs do not trap fixed descendants or hold GPU memory. */
   .ui-dialog-popup {
     --secondary-btn-border: var(--control-border);
     --secondary-btn-border-hover: var(--control-border-hover);
     transform-origin: center;
-    will-change: transform;
     transition:
       transform 140ms var(--ease-out-expo),
       opacity 140ms var(--ease-out-expo);
+  }
+  .ui-dialog-popup:is([data-starting-style], [data-ending-style]) {
+    will-change: transform, opacity;
   }
   .dark .ui-dialog-popup {
     --secondary-btn-bg: var(--control);
@@ -1071,6 +1103,7 @@
     .ui-dialog-popup[data-mobile-presentation='fullscreen']:is([data-starting-style], [data-ending-style]) {
       opacity: 0;
       transform: none;
+      will-change: opacity;
     }
   }
 
@@ -1121,6 +1154,8 @@
     --bleed: var(--phone-sheet-bleed, 48px);
     transform: translateY(var(--drawer-swipe-movement-y, 0px));
     transition: transform 340ms var(--ease-drawer);
+  }
+  .ui-bottom-sheet:is([data-swiping], [data-starting-style], [data-ending-style]) {
     will-change: transform;
   }
   .ui-bottom-sheet[data-swiping] {
@@ -1140,6 +1175,8 @@
   .ui-side-drawer {
     transform: translateX(var(--drawer-swipe-movement-x, 0px));
     transition: transform 340ms var(--ease-drawer);
+  }
+  .ui-side-drawer:is([data-swiping], [data-starting-style], [data-ending-style]) {
     will-change: transform;
   }
   .ui-side-drawer[data-swiping] {

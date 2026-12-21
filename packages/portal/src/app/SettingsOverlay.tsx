@@ -28,6 +28,7 @@ import {
 import { Fragment, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { hasFeatureRoleAccess, isMultiTenantDeployment, type FeatureRoleGate } from '#shared/auth/capabilities';
 import { DEFAULT_SETTINGS_SECTION, type OssSettingsSection, type SettingsHrefQuery } from '#shared/deeplink/catalog';
+import { useOptionalPortalLocation } from '#shared/deeplink/routerLocation';
 import { useMessages, type PortalMessages } from '#shared/i18n';
 import { SectionErrorBoundary } from '#shared/ui/SectionErrorBoundary';
 import {
@@ -89,7 +90,7 @@ export interface SettingsOverlayProps {
   readonly onSelectSection: (section: string, query?: SettingsHrefQuery) => void;
   /** Search entries indexed in the SettingsOverlay combobox. Defaults to core OSS entries when omitted. */
   readonly searchEntries?: readonly SettingsSearchEntry[];
-  /** Invoked when a user selects a search result. Falls back to handling settings and action destinations. */
+  /** Invoked when a user selects a search result. Falls back to handling settings, route, and action destinations. */
   readonly onSelectSearchEntry?: (entry: SettingsSearchEntry) => void;
   /** Changing this key resets any caught section error boundary (for example on tenant switch). */
   readonly sectionResetKey?: string;
@@ -227,6 +228,7 @@ function SettingsAccessDeniedPanel({ onGoToAccount }: { readonly onGoToAccount: 
 }
 
 const EMPTY_TENANTS: readonly TenantMembership[] = [];
+const EMPTY_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [];
 
 export function SettingsOverlay({
   open,
@@ -249,6 +251,7 @@ export function SettingsOverlay({
   loggingOut = false,
 }: SettingsOverlayProps) {
   const m = useMessages();
+  const location = useOptionalPortalLocation();
   const isMobile = useIsMobileViewport();
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [logoutPending, setLogoutPending] = useState(false);
@@ -290,8 +293,11 @@ export function SettingsOverlay({
   const renderableVisibleItems = visibleMobileItems.filter(isRenderableSection);
 
   const defaultSearchEntries = useMemo(
-    () => buildCoreSettingsSearchEntries(m, { capabilities, currentRole, activeTenantId }),
-    [activeTenantId, capabilities, currentRole, m],
+    () =>
+      searchEntries
+        ? EMPTY_SEARCH_ENTRIES
+        : buildCoreSettingsSearchEntries(m, { capabilities, currentRole, activeTenantId }),
+    [activeTenantId, capabilities, currentRole, m, searchEntries],
   );
   const eligibleSearchEntries = useMemo(() => {
     const resolved = searchEntries ?? defaultSearchEntries;
@@ -330,23 +336,35 @@ export function SettingsOverlay({
   }, [open]);
 
   const normalizedSection = section.trim();
+  const normalizedTenantKey = `${activeTenantId ?? ''}:${sectionResetKey ?? ''}`;
   const [mobileView, setMobileView] = useState<ModalShellMobileView>(() => initialMobileView);
-  const [prevSync, setPrevSync] = useState<{ readonly open: boolean; readonly section: string }>({
+  const [prevSync, setPrevSync] = useState<{
+    readonly open: boolean;
+    readonly section: string;
+    readonly tenantKey: string;
+  }>({
     open,
     section: normalizedSection,
+    tenantKey: normalizedTenantKey,
   });
-  if (open !== prevSync.open || normalizedSection !== prevSync.section) {
+  if (open !== prevSync.open || normalizedSection !== prevSync.section || normalizedTenantKey !== prevSync.tenantKey) {
     const justOpened = open && !prevSync.open;
     const justClosed = !open && prevSync.open;
     const sectionChangedWhileOpen = open && prevSync.open && normalizedSection !== prevSync.section;
-    setPrevSync({ open, section: normalizedSection });
+    const tenantChangedWhileOpen = open && prevSync.open && normalizedTenantKey !== prevSync.tenantKey;
+    setPrevSync({ open, section: normalizedSection, tenantKey: normalizedTenantKey });
     if (justOpened) {
       setMobileView(initialMobileView);
       setSearchQuery('');
     } else if (justClosed) {
       setSearchQuery('');
-    } else if (sectionChangedWhileOpen) {
-      setMobileView('detail');
+    } else {
+      if (tenantChangedWhileOpen) {
+        setSearchQuery('');
+      }
+      if (sectionChangedWhileOpen) {
+        setMobileView('detail');
+      }
     }
   }
 
@@ -442,6 +460,11 @@ export function SettingsOverlay({
     }
     if (entry.destination.kind === 'settings') {
       onSelectSection(entry.destination.section, entry.destination.query);
+      return;
+    }
+    if (entry.destination.kind === 'route') {
+      location.navigateHref(entry.destination.href);
+      onClose();
       return;
     }
     if (entry.destination.kind === 'action') {

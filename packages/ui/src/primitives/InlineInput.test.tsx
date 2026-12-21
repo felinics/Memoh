@@ -2,15 +2,15 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { InlineInput } from './InlineInput';
+import { InlineEditField, InlineInput } from './InlineInput';
 
-describe('InlineInput', () => {
+describe('InlineInput and InlineEditField', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
   });
 
-  it('focuses and selects text on mount by default, forwards object refs, and supports inline vs field variants', () => {
+  it('focuses and selects text on mount by default, forwards object refs, and applies field styling and invalid state', () => {
     const ref = createRef<HTMLInputElement>();
     const onCommit = vi.fn<(nextValue: string) => void>();
 
@@ -23,23 +23,14 @@ describe('InlineInput', () => {
     expect(document.activeElement).toBe(input);
     expect(input.selectionStart).toBe(0);
     expect(input.selectionEnd).toBe(5);
-    expect(input.className).toContain('bg-transparent');
-
-    rerender(
-      <InlineInput
-        ref={ref}
-        variant="field"
-        aria-invalid
-        defaultValue="Alice"
-        aria-label="Display name"
-        onCommit={onCommit}
-      />,
-    );
-    expect(input.className).toContain('border-danger');
     expect(input.className).toContain('h-8');
+    expect(input.className).toContain('leading-4');
+
+    rerender(<InlineInput ref={ref} aria-invalid defaultValue="Alice" aria-label="Display name" onCommit={onCommit} />);
+    expect(input.className).toContain('border-danger');
   });
 
-  it('commits trimmed value on Enter once and ignores subsequent blur', async () => {
+  it('does not commit on blur by default and supports retrying Enter without remounting', async () => {
     const user = userEvent.setup();
     const onCommit = vi.fn<(nextValue: string) => void>();
     const onCancel = vi.fn<() => void>();
@@ -50,58 +41,68 @@ describe('InlineInput', () => {
     await user.clear(input);
     await user.type(input, '  Bob  ');
 
+    fireEvent.blur(input);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+
     const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     input.dispatchEvent(enterEvent);
     expect(enterEvent.defaultPrevented).toBe(true);
     expect(onCommit).toHaveBeenCalledTimes(1);
     expect(onCommit).toHaveBeenCalledWith('Bob');
 
-    fireEvent.blur(input);
-    expect(onCommit).toHaveBeenCalledTimes(1);
-    expect(onCancel).not.toHaveBeenCalled();
+    // Staying mounted after a failed validation/save still permits another Enter submission.
+    await user.type(input, '!');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onCommit).toHaveBeenCalledTimes(2);
+    expect(onCommit).toHaveBeenLastCalledWith('Bob  !');
   });
 
-  it('cancels on Escape with preventDefault and settles once even if blur follows', () => {
-    const onCommit = vi.fn<(nextValue: string) => void>();
-    const onCancel = vi.fn<() => void>();
-
-    render(<InlineInput defaultValue="Alice" aria-label="Display name" onCommit={onCommit} onCancel={onCancel} />);
-
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Display name' });
-    const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    input.dispatchEvent(escapeEvent);
-
-    expect(escapeEvent.defaultPrevented).toBe(true);
-    expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(onCommit).not.toHaveBeenCalled();
-
-    fireEvent.blur(input);
-    expect(onCommit).not.toHaveBeenCalled();
-    expect(onCancel).toHaveBeenCalledTimes(1);
-  });
-
-  it('respects allowEmpty and trim options on blur', async () => {
+  it('commits on blur only when commitOnBlur is enabled, without double-firing after Enter or Escape', async () => {
     const user = userEvent.setup();
     const onCommit = vi.fn<(nextValue: string) => void>();
     const onCancel = vi.fn<() => void>();
 
     const { unmount } = render(
-      <InlineInput defaultValue="Alice" aria-label="Name" onCommit={onCommit} onCancel={onCancel} />,
+      <InlineInput
+        defaultValue="Alice"
+        commitOnBlur
+        aria-label="Display name"
+        onCommit={onCommit}
+        onCancel={onCancel}
+      />,
     );
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
+
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Display name' });
     await user.clear(input);
-    await user.type(input, '   ');
+    await user.type(input, '  Bob  ');
+    fireEvent.keyDown(input, { key: 'Enter' });
     fireEvent.blur(input);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith('Bob');
+    expect(onCancel).not.toHaveBeenCalled();
+    unmount();
+
+    onCommit.mockClear();
+    onCancel.mockClear();
+    const { unmount: unmountCancel } = render(
+      <InlineInput defaultValue="Alice" commitOnBlur aria-label="Name" onCommit={onCommit} onCancel={onCancel} />,
+    );
+    const emptyInput = screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
+    await user.clear(emptyInput);
+    await user.type(emptyInput, '   ');
+    fireEvent.blur(emptyInput);
 
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onCommit).not.toHaveBeenCalled();
-    unmount();
+    unmountCancel();
 
     onCommit.mockClear();
     onCancel.mockClear();
     render(
       <InlineInput
         defaultValue="Alice"
+        commitOnBlur
         allowEmpty
         trim={false}
         autoFocus={false}
@@ -118,6 +119,37 @@ describe('InlineInput', () => {
 
     expect(onCommit).toHaveBeenCalledWith('  ');
     expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('cancels on Escape with preventDefault and stops propagation to ancestor dialogs', () => {
+    const onCommit = vi.fn<(nextValue: string) => void>();
+    const onCancel = vi.fn<() => void>();
+    const ancestorKeyDown = vi.fn<() => void>();
+
+    render(
+      <div role="presentation" onKeyDown={ancestorKeyDown}>
+        <InlineInput
+          defaultValue="Alice"
+          commitOnBlur
+          aria-label="Display name"
+          onCommit={onCommit}
+          onCancel={onCancel}
+        />
+      </div>,
+    );
+
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Display name' });
+    const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    input.dispatchEvent(escapeEvent);
+
+    expect(escapeEvent.defaultPrevented).toBe(true);
+    expect(ancestorKeyDown).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onCommit).not.toHaveBeenCalled();
+
+    fireEvent.blur(input);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it('ignores Enter and Escape while an IME composition is active', () => {
@@ -139,15 +171,62 @@ describe('InlineInput', () => {
     expect(onCommit).toHaveBeenCalledWith('Alice');
   });
 
-  it('renders an auto-sizing mirror span and supports callback ref cleanup', () => {
+  it('lets keyboard users Tab from InlineEditField to Cancel without committing and locks controls while pending', async () => {
+    const user = userEvent.setup();
+    const onCommit = vi.fn<(nextValue: string) => void>();
+    const onCancel = vi.fn<() => void>();
+
+    const { rerender } = render(
+      <div>
+        <InlineEditField defaultValue="Alice" aria-label="Display name" onCommit={onCommit} onCancel={onCancel} />
+        <button type="button">Outside</button>
+      </div>,
+    );
+
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Display name' });
+    const confirmBtn = screen.getByRole('button', { name: 'Confirm' });
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
+    const outsideBtn = screen.getByRole('button', { name: 'Outside' });
+
+    await user.clear(input);
+    await user.type(input, 'Draft');
+    await user.tab();
+    expect(document.activeElement).toBe(confirmBtn);
+    await user.tab();
+    expect(document.activeElement).toBe(cancelBtn);
+    expect(onCommit).not.toHaveBeenCalled();
+
+    await user.keyboard('{Enter}');
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onCommit).not.toHaveBeenCalled();
+
+    await user.tab();
+    expect(document.activeElement).toBe(outsideBtn);
+
+    rerender(
+      <div>
+        <InlineEditField
+          defaultValue="Alice"
+          pending
+          aria-label="Display name"
+          onCommit={onCommit}
+          onCancel={onCancel}
+        />
+        <button type="button">Outside</button>
+      </div>,
+    );
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Display name' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Confirm' }).getAttribute('aria-busy')).toBe('true');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+  });
+
+  it('supports callback ref cleanup', () => {
     const captured: (HTMLInputElement | null)[] = [];
     const cleanupSpy = vi.fn<() => void>();
 
-    const { container, unmount } = render(
+    const { unmount } = render(
       <InlineInput
         defaultValue="Heading"
-        autoSize
-        wrapperClassName="custom-wrapper"
         aria-label="Heading"
         onCommit={() => {}}
         ref={(node) => {
@@ -157,9 +236,6 @@ describe('InlineInput', () => {
       />,
     );
 
-    const wrapper = container.querySelector('.custom-wrapper');
-    expect(wrapper?.className).toContain('inline-grid');
-    expect(wrapper?.querySelector('[aria-hidden="true"]')?.textContent).toBe('Heading');
     expect(captured).toHaveLength(1);
     expect(captured[0]).toBeInstanceOf(HTMLInputElement);
 

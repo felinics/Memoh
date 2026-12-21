@@ -5,10 +5,10 @@ import { cn } from './cn';
 export const BorderlessFields = createContext(false);
 
 export const fieldSize = {
-  sm: 'h-8 px-2.5 text-[13px] max-md:h-10',
-  md: 'h-9 px-3 text-[13.5px] max-md:h-[var(--mobile-field-height,2.75rem)]',
-  lg: 'h-10 px-3.5 text-[14px] max-md:h-12',
-  xl: 'h-11 px-4 text-[14px] max-md:h-12',
+  sm: 'h-8 px-2.5 text-[13px] leading-4 max-md:h-10 max-md:leading-5',
+  md: 'h-9 px-3 text-[13.5px] leading-5 max-md:h-[var(--mobile-field-height,2.75rem)] max-md:leading-6',
+  lg: 'h-10 px-3.5 text-[14px] leading-5 max-md:h-12 max-md:leading-6',
+  xl: 'h-11 px-4 text-[14px] leading-5 max-md:h-12 max-md:leading-6',
 } as const;
 
 export type FieldShape = 'auto' | 'control' | 'pill';

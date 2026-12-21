@@ -34,7 +34,7 @@ export function SecretInput({
     <div
       data-slot="secret-input"
       className={cn(
-        'flex h-9 w-full items-center gap-1 rounded-[var(--radius-control)] border border-control-border bg-control px-3 text-[13.5px] text-ink transition-colors hover:border-control-border-hover focus-within:border-control-border-focus',
+        'flex h-9 w-full items-center gap-1 rounded-[var(--radius-control)] border border-control-border bg-control px-3 text-[13.5px] leading-5 text-ink transition-colors hover:border-control-border-hover focus-within:border-control-border-focus',
         isInvalid && 'border-danger focus-within:border-danger',
         borderlessClass,
         disabled && 'cursor-not-allowed opacity-50',
@@ -48,7 +48,7 @@ export function SecretInput({
         spellCheck={spellCheck}
         aria-invalid={ariaInvalid}
         className={cn(
-          'min-w-0 flex-1 bg-transparent text-[13.5px] text-ellipsis text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed',
+          'min-w-0 flex-1 bg-transparent text-[13.5px] leading-5 text-ellipsis text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed',
           inputClassName,
         )}
         {...rest}

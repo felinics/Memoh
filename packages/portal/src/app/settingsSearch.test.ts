@@ -323,6 +323,21 @@ describe('settingsSearch engine and core OSS search index', () => {
     expect(
       searchSettingsEntries(restrictedEntries, 'invite member', restrictedOpts).map((match) => match.entry.id),
     ).not.toContain('team.invite');
+    // Single-tenant keeps team.general reachable for team name/details while omitting hidden slug keywords.
+    expect(searchSettingsEntries(restrictedEntries, 'team details', restrictedOpts)[0]?.entry.id).toBe('team.general');
+    expect(searchSettingsEntries(restrictedEntries, 'slug', restrictedOpts)).toEqual([]);
+
+    const multiTenantEntries = buildCoreSettingsSearchEntries(getMessages('en-US'), {
+      capabilities: FULL_CAPABILITIES,
+      currentRole: 'OWNER',
+      activeTenantId: 'tnt_1',
+    });
+    expect(
+      searchSettingsEntries(multiTenantEntries, 'slug', {
+        capabilities: FULL_CAPABILITIES,
+        currentRole: 'OWNER',
+      })[0]?.entry.id,
+    ).toBe('team.general');
 
     // Zero-tenant users see team.general but not tenant-scoped cards.
     const noTenantEntries = buildCoreSettingsSearchEntries(getMessages('en-US'), {

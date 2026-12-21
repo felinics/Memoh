@@ -312,7 +312,7 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
       </QueryClientProvider>,
     );
 
-    // Failed save restores the attempted draft in edit mode with inline FieldError and toast.
+    // Failed save keeps the attempted draft in edit mode with a single inline FieldError (no duplicate toast).
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     const firstInput = screen.getByLabelText<HTMLInputElement>('Display name');
     await user.type(firstInput, 'Renamed Owner{Enter}');
@@ -321,11 +321,12 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
       expect(mocks.updateMyProfile).toHaveBeenCalledWith({ displayName: 'Renamed Owner' });
     });
     const restoredInput = await screen.findByLabelText<HTMLInputElement>('Display name');
+    expect(restoredInput).toBe(firstInput);
     expect(restoredInput.value).toBe('Renamed Owner');
     expect(restoredInput.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.queryByText('RAW_PROFILE_ERROR')).toBeNull();
-    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError).not.toHaveBeenCalled();
 
     // Retrying with the restored draft succeeds cleanly.
     await user.click(screen.getByRole('button', { name: 'Confirm' }));
@@ -334,8 +335,23 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
     });
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByLabelText('Display name')).toBeNull();
 
-    // Values exceeding 120 characters stay in edit mode with a localized FieldError and skip RPC.
+    // Tabbing from the input to Cancel does not trigger updateMyProfile and cancels cleanly.
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const tabInput = screen.getByLabelText<HTMLInputElement>('Display name');
+    await user.type(tabInput, 'Temporary Draft');
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Confirm' }));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+    expect(mocks.updateMyProfile).toHaveBeenCalledTimes(2);
+    await user.keyboard('{Enter}');
+    expect(screen.queryByLabelText('Display name')).toBeNull();
+    expect(mocks.updateMyProfile).toHaveBeenCalledTimes(2);
+
+    // Values exceeding 120 characters stay in edit mode with a localized FieldError, skip RPC,
+    // and never trap keyboard focus when Tab moves away.
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     const overlongInput = screen.getByLabelText<HTMLInputElement>('Display name');
     fireEvent.change(overlongInput, { target: { value: 'a'.repeat(121) } });
@@ -343,7 +359,12 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
 
     const validationAlert = await screen.findByRole('alert');
     expect(validationAlert.textContent).toBe(getMessages('en-US').error_violation_max_length_max({ max: '120' }));
-    expect(screen.getByLabelText<HTMLInputElement>('Display name').value).toBe('a'.repeat(121));
+    expect(screen.getByLabelText<HTMLInputElement>('Display name')).toBe(overlongInput);
+    expect(overlongInput.value).toBe('a'.repeat(121));
+    expect(mocks.updateMyProfile).toHaveBeenCalledTimes(2);
+
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Confirm' }));
     expect(mocks.updateMyProfile).toHaveBeenCalledTimes(2);
   });
 

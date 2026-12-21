@@ -335,4 +335,116 @@ describe('Portal i18n React hooks & browser persistence', () => {
       vi.resetModules();
     }
   });
+
+  it('retries switching to a different stored locale when syncPortalLocale hits a transient catalog failure', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const zhCatalogModule = await import('#paraglide/catalogs/zh-CN');
+    let attempts = 0;
+    vi.doMock('#paraglide/catalogs/zh-CN', () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.reject(new Error('transient offline on bfcache restore'));
+      }
+      return zhCatalogModule;
+    });
+
+    try {
+      window.localStorage.setItem('memoh:locale', 'en-US');
+      const fresh = await import('./index');
+      await fresh.setPortalLocale('en-US');
+      expect(fresh.getActiveLocale()).toBe('en-US');
+
+      // Sibling tab switched localStorage to zh-CN while this tab was frozen in bfcache.
+      window.localStorage.setItem('memoh:locale', 'zh-CN');
+      fresh.syncPortalLocale();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // First attempt failed so active locale stays en-US, but bounded backoff targets stored zh-CN.
+      expect(attempts).toBe(1);
+      expect(fresh.getActiveLocale()).toBe('en-US');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+
+      expect(attempts).toBe(2);
+      expect(fresh.getActiveLocale()).toBe('zh-CN');
+      expect(document.documentElement.lang).toBe('zh-CN');
+      expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      vi.doUnmock('#paraglide/catalogs/zh-CN');
+      vi.resetModules();
+    }
+  });
+
+  it('mounts optional simplified Chinese font stylesheet via <link> only for zh-CN without triggering vite:preloadError', async () => {
+    vi.resetModules();
+    vi.doMock('@memoh/ui/fonts-cjk.css?url', () => ({ default: '/assets/misans-vf-test.css' }));
+    document.head.querySelectorAll('link[data-memoh-cjk-fonts]').forEach((node) => node.remove());
+    const preloadErrorSpy = vi.fn<() => void>();
+    window.addEventListener('vite:preloadError', preloadErrorSpy);
+
+    // Stage font links in a detached container so happy-dom does not auto-fail stylesheet fetches before assertions.
+    const stagedHead = document.createElement('div');
+    const originalAppend = document.head.append.bind(document.head);
+    const originalQuerySelector = document.head.querySelector.bind(document.head);
+    const appendSpy = vi.spyOn(document.head, 'append').mockImplementation((...nodes) => {
+      for (const node of nodes) {
+        if (node instanceof HTMLLinkElement && node.hasAttribute('data-memoh-cjk-fonts')) {
+          stagedHead.append(node);
+        } else {
+          originalAppend(node);
+        }
+      }
+    });
+    const querySpy = vi.spyOn(document.head, 'querySelector').mockImplementation((selector: string) => {
+      if (selector.includes('data-memoh-cjk-fonts')) {
+        return stagedHead.querySelector(selector);
+      }
+      return originalQuerySelector(selector);
+    });
+
+    try {
+      const fresh = await import('./index');
+
+      await fresh.setPortalLocale('en-US');
+      expect(stagedHead.querySelector('link[data-memoh-cjk-fonts]')).toBeNull();
+
+      await fresh.setPortalLocale('ja-JP');
+      expect(stagedHead.querySelector('link[data-memoh-cjk-fonts]')).toBeNull();
+
+      await fresh.setPortalLocale('zh-CN');
+      const firstLink = stagedHead.querySelector<HTMLLinkElement>('link[data-memoh-cjk-fonts="loading"]');
+      expect(firstLink).not.toBeNull();
+      expect(firstLink?.rel).toBe('stylesheet');
+      expect(firstLink?.getAttribute('href')).toBe('/assets/misans-vf-test.css');
+
+      // Simulate stylesheet network error; link is removed, zero vite:preloadError is dispatched, and retry works.
+      firstLink?.dispatchEvent(new Event('error'));
+      expect(preloadErrorSpy).not.toHaveBeenCalled();
+      expect(stagedHead.querySelector('link[data-memoh-cjk-fonts]')).toBeNull();
+
+      await fresh.setPortalLocale('zh-CN');
+      const retryLink = stagedHead.querySelector<HTMLLinkElement>('link[data-memoh-cjk-fonts="loading"]');
+      expect(retryLink).not.toBeNull();
+
+      retryLink?.dispatchEvent(new Event('load'));
+      expect(retryLink?.getAttribute('data-memoh-cjk-fonts')).toBe('loaded');
+
+      await fresh.setPortalLocale('zh-CN');
+      expect(stagedHead.querySelectorAll('link[data-memoh-cjk-fonts]')).toHaveLength(1);
+    } finally {
+      appendSpy.mockRestore();
+      querySpy.mockRestore();
+      vi.doUnmock('@memoh/ui/fonts-cjk.css?url');
+      window.removeEventListener('vite:preloadError', preloadErrorSpy);
+      document.head.querySelectorAll('link[data-memoh-cjk-fonts]').forEach((node) => node.remove());
+      vi.resetModules();
+    }
+  });
 });

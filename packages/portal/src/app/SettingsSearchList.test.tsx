@@ -1,9 +1,11 @@
 import { ModalShell, UiLabelsProvider } from '@memoh/ui';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { CircleUserRound } from 'lucide-react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveLocale } from '#shared/i18n';
+import { SettingsOverlay, type SettingsNavGroup } from './SettingsOverlay';
 import { SettingsSearchCombobox } from './SettingsSearchList';
 import type { SettingsSearchEntry } from './settingsSearch';
 
@@ -23,7 +25,7 @@ function buildFixtureEntries(spies?: {
       destination: {
         kind: 'settings',
         section: 'account',
-        query: { tab: 'security', focus: 'account.security.password' },
+        query: { focus: 'account.security.password' },
       },
       preload: spies?.preloadPassword,
     },
@@ -34,7 +36,7 @@ function buildFixtureEntries(spies?: {
       sectionLabel: 'Account',
       subLabel: 'Security',
       keywords: ['2fa', 'mfa', 'password backup'],
-      destination: { kind: 'settings', section: 'account', query: { tab: 'security', focus: 'account.security.mfa' } },
+      destination: { kind: 'settings', section: 'account', query: { focus: 'account.security.mfa' } },
       preload: spies?.preloadMfa,
     },
     {
@@ -47,7 +49,7 @@ function buildFixtureEntries(spies?: {
       destination: {
         kind: 'settings',
         section: 'account',
-        query: { tab: 'security', focus: 'account.security.passkeys' },
+        query: { focus: 'account.security.passkeys' },
       },
     },
     {
@@ -300,5 +302,79 @@ describe('SettingsSearchCombobox and SettingsSearchList', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect.mock.calls[0]?.[0].id).toBe('about.overview');
     expect(input.value).toBe('about');
+  });
+
+  it('clears SettingsOverlay searchQuery on tenant change while open and navigates standalone route destinations by default', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn<() => void>();
+    const onSelectSection = vi.fn<() => void>();
+    const groups: readonly SettingsNavGroup[] = [
+      {
+        id: 'system',
+        label: 'System',
+        items: [
+          {
+            id: 'account',
+            label: 'Account',
+            icon: CircleUserRound,
+            render: () => <div>Account body</div>,
+          },
+        ],
+      },
+    ];
+    const entries: readonly SettingsSearchEntry[] = [
+      {
+        id: 'host.plans',
+        sectionId: 'plans',
+        label: 'Plans',
+        sectionLabel: 'Billing',
+        keywords: ['plans', 'upgrade'],
+        destination: { kind: 'route', href: '/plans' },
+      },
+    ];
+
+    window.history.replaceState(null, '', '/settings/account');
+    const { rerender } = render(
+      <UiLabelsProvider labels={{ close: 'Close', back: 'Back', clear: 'Clear', searchPlaceholder: 'Search' }}>
+        <SettingsOverlay
+          open
+          section="account"
+          groups={groups}
+          searchEntries={entries}
+          activeTenantId="tnt_a"
+          sectionResetKey="tnt_a"
+          onClose={onClose}
+          onSelectSection={onSelectSection}
+        />
+      </UiLabelsProvider>,
+    );
+
+    const searchInput = screen.getByRole<HTMLInputElement>('combobox', { name: 'Search settings' });
+    await user.type(searchInput, 'plans');
+    expect(searchInput.value).toBe('plans');
+
+    // Switching tenant while overlay remains open clears the stale query.
+    rerender(
+      <UiLabelsProvider labels={{ close: 'Close', back: 'Back', clear: 'Clear', searchPlaceholder: 'Search' }}>
+        <SettingsOverlay
+          open
+          section="account"
+          groups={groups}
+          searchEntries={entries}
+          activeTenantId="tnt_b"
+          sectionResetKey="tnt_b"
+          onClose={onClose}
+          onSelectSection={onSelectSection}
+        />
+      </UiLabelsProvider>,
+    );
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Search settings' }).value).toBe('');
+
+    // Selecting a route search entry without onSelectSearchEntry navigates and closes SettingsOverlay.
+    await user.type(screen.getByRole<HTMLInputElement>('combobox', { name: 'Search settings' }), 'plans');
+    await user.click(screen.getByRole('option'));
+    expect(window.location.pathname).toBe('/plans');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    window.history.replaceState(null, '', '/');
   });
 });

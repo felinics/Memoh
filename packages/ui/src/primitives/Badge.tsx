@@ -15,8 +15,8 @@ export const badgeVariants = cva(
         danger: 'bg-danger/12 text-danger',
       },
       size: {
-        xs: 'h-5 px-1.5 text-[11px] leading-none',
-        sm: 'h-6 px-2 text-[12px] leading-none',
+        xs: 'h-5 px-1.5 text-[11px] leading-4',
+        sm: 'h-6 px-2 text-[12px] leading-4',
       },
     },
     defaultVariants: {

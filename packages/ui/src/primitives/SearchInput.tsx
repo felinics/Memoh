@@ -1,11 +1,9 @@
 import { Search, X } from 'lucide-react';
-import { useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode, type Ref } from 'react';
+import { useRef, useState, type ChangeEvent, type InputHTMLAttributes, type Ref } from 'react';
 import { cn } from './cn';
 import { BorderlessFields, fieldInput, useFieldSurface, type FieldShape, type FieldSize } from './field-surface';
 import { IconButton } from './IconButton';
 import { useUiLabels } from './ui-labels';
-
-export type SearchInputVariant = 'field' | 'menu';
 
 export interface SearchInputProps extends Omit<
   InputHTMLAttributes<HTMLInputElement>,
@@ -18,9 +16,6 @@ export interface SearchInputProps extends Omit<
   readonly onClear?: () => void;
   /** Accessible label for the clear button; falls back to UiLabels.clear. */
   readonly clearLabel?: string;
-  /** Optional shortcut hint rendered on the trailing edge while the input is empty (e.g. a `/` keycap). */
-  readonly shortcutHint?: ReactNode;
-  readonly variant?: SearchInputVariant;
   readonly size?: Extract<FieldSize, 'sm' | 'md'>;
   readonly shape?: FieldShape;
   readonly invalid?: boolean;
@@ -35,9 +30,7 @@ function SearchInputField({
   onChange,
   onClear,
   clearLabel,
-  shortcutHint,
   placeholder,
-  variant = 'field',
   size = 'md',
   shape = 'pill',
   invalid = false,
@@ -61,13 +54,10 @@ function SearchInputField({
   const localInputRef = useRef<HTMLInputElement | null>(null);
 
   const isInvalid = invalid || (ariaInvalid !== undefined && ariaInvalid !== false && ariaInvalid !== 'false');
-  const resolvedShape: FieldShape = variant === 'menu' ? 'control' : shape;
-  const surfaceClass = useFieldSurface(isInvalid, size, resolvedShape);
+  const surfaceClass = useFieldSurface(isInvalid, size, shape);
   const resolvedPlaceholder = placeholder ?? labels.searchPlaceholder;
   const resolvedClearLabel = clearLabel ?? labels.clear;
   const showClear = currentValue.length > 0 && !disabled && !readOnly;
-  const showShortcutHint =
-    currentValue.length === 0 && shortcutHint !== undefined && shortcutHint !== null && shortcutHint !== false;
 
   function setInputRef(node: HTMLInputElement | null) {
     localInputRef.current = node;
@@ -112,7 +102,6 @@ function SearchInputField({
       className={cn(
         'flex w-full items-center gap-2 transition-colors',
         surfaceClass,
-        variant === 'menu' && 'rounded-none border-0 bg-transparent px-2.5',
         disabled && 'cursor-not-allowed opacity-50',
         className,
       )}
@@ -140,32 +129,20 @@ function SearchInputField({
         {...rest}
       />
       {showClear ? (
-        <IconButton
-          label={resolvedClearLabel}
-          size="xs"
-          quiet
-          tip={false}
-          className="-mr-1 rounded-full"
-          onClick={handleClear}
-        >
+        <IconButton label={resolvedClearLabel} size="xs" quiet tip={false} className="-mr-1" onClick={handleClear}>
           <X size={13.5} strokeWidth={1.9} aria-hidden="true" />
         </IconButton>
-      ) : showShortcutHint ? (
-        <span aria-hidden="true" className="pointer-events-none shrink-0 select-none">
-          {shortcutHint}
-        </span>
       ) : null}
     </div>
   );
 }
 
 /**
- * Search field primitive supporting a borderless pill field surface or transparent menu surface,
- * clear-and-refocus action, optional empty-state shortcut hint, and suppressed WebKit native cancel chrome.
+ * Borderless search field primitive with clear-and-refocus action and suppressed WebKit native cancel chrome.
  */
 export function SearchInput(props: SearchInputProps) {
   return (
-    <BorderlessFields value={props.variant !== 'menu'}>
+    <BorderlessFields value={true}>
       <SearchInputField {...props} />
     </BorderlessFields>
   );

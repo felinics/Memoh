@@ -213,7 +213,6 @@ export interface SettingsSearchComboboxProps {
   readonly mobile?: boolean;
   readonly ref?: Ref<HTMLInputElement>;
   readonly onInputFocusChange?: (focused: boolean) => void;
-  readonly shortcutHint?: ReactNode;
   readonly className?: string;
   readonly resultsClassName?: string;
   /** Content rendered in place of search results when query is empty or whitespace-only. */
@@ -234,7 +233,6 @@ export function SettingsSearchCombobox({
   mobile = false,
   ref,
   onInputFocusChange,
-  shortcutHint,
   className,
   resultsClassName,
   idleContent,
@@ -383,7 +381,6 @@ export function SettingsSearchCombobox({
       className="md:gap-[11px] md:rounded-item md:px-[11px] md:text-[14px]"
       placeholder={placeholder}
       clearLabel={clearLabel}
-      shortcutHint={shortcutHint}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- SearchInput forwards role="combobox" directly onto its underlying <input> element
       role="combobox"
       aria-label={placeholder}

@@ -5,9 +5,9 @@ import { cn } from './cn';
 import { useControlSurface } from './field-surface';
 
 const SHELL_SIZE_CLASS = {
-  sm: 'h-8 text-[13px]',
-  md: 'h-9 text-[13.5px]',
-  lg: 'h-10 text-[14px]',
+  sm: 'h-8 text-[13px] leading-4',
+  md: 'h-9 text-[13.5px] leading-5',
+  lg: 'h-10 text-[14px] leading-5',
 } as const;
 
 const STEPPER_SIZE_CLASS = {

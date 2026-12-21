@@ -142,7 +142,7 @@ describe('Tenant loading states', () => {
     ).toBeTruthy();
   });
 
-  it('omits TenantInfoCard and the bottom Team ID row in single-tenant deployments', async () => {
+  it('renders compact TenantInfoCard and bottom Team ID row while omitting slug in single-tenant deployments', async () => {
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: {
         tenancyMode: TenancyMode.SINGLE,
@@ -155,13 +155,17 @@ describe('Tenant loading states', () => {
       myRole: 'OWNER',
     });
 
-    wrap(<TenantSection />);
+    const { container } = wrap(<TenantSection />);
 
     expect(await screen.findByText('Members')).toBeTruthy();
-    expect(screen.queryByText('Acme Corp')).toBeNull();
+    expect(await screen.findByText('Acme Corp')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit team name' })).toBeTruthy();
     expect(screen.queryByText('@acme')).toBeNull();
-    expect(screen.queryByText('Team ID')).toBeNull();
-    expect(screen.queryByText(ACTIVE_TENANT_ID)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit slug' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
+    expect(screen.getByText('Team ID')).toBeTruthy();
+    expect(screen.getByText(ACTIVE_TENANT_ID)).toBeTruthy();
+    expect(container.querySelector('[data-deeplink-anchor="team.general"]')).toBeTruthy();
   });
 
   it('disables member role Select and sibling actions while updating member role and keeps previous page on pagination', async () => {
@@ -374,7 +378,7 @@ describe('Tenant loading states', () => {
     expect(teamIdValue.closest('[data-slot="inline-copy-text"]')).toBeTruthy();
   });
 
-  it('hides TenantInfoCard and lifecycle management in single-tenant mode while preserving OWNER and ADMIN management actions', async () => {
+  it('renders compact team identity and Team ID while hiding slug and lifecycle management in single-tenant mode', async () => {
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: {
         tenancyMode: TenancyMode.SINGLE,
@@ -428,15 +432,16 @@ describe('Tenant loading states', () => {
     expect(await screen.findByRole('button', { name: 'Revoke' })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Create API key' })).toBeTruthy();
 
-    expect(screen.queryByText('Team details')).toBeNull();
-    expect(screen.queryByLabelText('Team name')).toBeNull();
+    expect(screen.getByText('Memoh')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit team name' })).toBeTruthy();
+    expect(screen.getByText('Team ID')).toBeTruthy();
+    expect(screen.getByText(ACTIVE_TENANT_ID)).toBeTruthy();
     expect(screen.queryByLabelText('Slug')).toBeNull();
-    expect(screen.queryByText('Team ID')).toBeNull();
-    expect(screen.queryByText(ACTIVE_TENANT_ID)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit slug' })).toBeNull();
     expect(screen.queryByText('@default')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
     expect(screen.queryByText('Team management')).toBeNull();
-    expect(ownerView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
+    expect(ownerView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeTruthy();
     expect(ownerView.container.querySelector('[data-deeplink-anchor="team.members"]')).toBeTruthy();
     cleanup();
 
@@ -472,10 +477,13 @@ describe('Tenant loading states', () => {
     expect(await screen.findByRole('button', { name: 'Revoke' })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Create API key' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Transfer ownership' })).toBeNull();
-    expect(screen.queryByText('Team details')).toBeNull();
+    expect(screen.getByText('Memoh')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit team name' })).toBeTruthy();
+    expect(screen.queryByText('@default')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit slug' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
     expect(screen.queryByText('Team management')).toBeNull();
-    expect(adminView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
+    expect(adminView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeTruthy();
     expect(adminView.container.querySelector('[data-deeplink-anchor="team.members"]')).toBeTruthy();
   });
 });

@@ -179,7 +179,7 @@ describe('TenantInfoCard', () => {
 
     // Valid name commits on Enter, invalidates tenant queries, and shows saved toast.
     const validInput = screen.getByLabelText<HTMLInputElement>('Team name');
-    await user.clear(validInput);
+    fireEvent.change(validInput, { target: { value: '' } });
     await user.type(validInput, '  Acme Labs  {Enter}');
 
     await waitFor(() => {
@@ -194,9 +194,33 @@ describe('TenantInfoCard', () => {
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
   });
 
-  it('preserves displayName draft with inline error and toast on API failure', async () => {
+  it('preserves displayName draft in place with a single inline error and no toast or focus hijack on API failure', async () => {
     const user = userEvent.setup();
-    mocks.updateTenant.mockRejectedValueOnce(
+    let rejectNameSave!: (reason?: unknown) => void;
+    mocks.updateTenant.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectNameSave = reject;
+        }),
+    );
+
+    renderCard();
+
+    await user.click(screen.getByRole('button', { name: 'Edit team name' }));
+    const input = screen.getByLabelText<HTMLInputElement>('Team name');
+    await user.clear(input);
+    await user.type(input, 'Broken Name{Enter}');
+
+    // Input remains mounted and disabled while pending so the user can move to the sibling field.
+    await waitFor(() => {
+      expect(input.disabled).toBe(true);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Edit slug' }));
+    const slugInput = screen.getByLabelText<HTMLInputElement>('Slug');
+    expect(document.activeElement).toBe(slugInput);
+
+    rejectNameSave(
       new MemohApiError({
         code: 'internal_error',
         kind: 'internal',
@@ -212,19 +236,48 @@ describe('TenantInfoCard', () => {
       }),
     );
 
-    renderCard();
-
-    await user.click(screen.getByRole('button', { name: 'Edit team name' }));
-    const input = screen.getByLabelText<HTMLInputElement>('Team name');
-    await user.clear(input);
-    await user.type(input, 'Broken Name{Enter}');
-
-    const restored = await screen.findByLabelText<HTMLInputElement>('Team name');
-    expect(restored.value).toBe('Broken Name');
-    expect(restored.getAttribute('aria-invalid')).toBe('true');
+    await waitFor(() => {
+      expect(input.disabled).toBe(false);
+    });
+    expect(screen.getByLabelText<HTMLInputElement>('Team name')).toBe(input);
+    expect(input.value).toBe('Broken Name');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.queryByText('RAW_BACKEND_ERROR')).toBeNull();
-    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    // Async failure on name must not steal focus back from the sibling slug editor.
+    expect(document.activeElement).toBe(slugInput);
+  });
+
+  it('allows keyboard Tab to Cancel without committing and avoids keyboard focus traps on invalid drafts', async () => {
+    const user = userEvent.setup();
+    renderCard();
+
+    // Tabbing from team name to Cancel cancels cleanly without firing updateTenant.
+    await user.click(screen.getByRole('button', { name: 'Edit team name' }));
+    const nameInput = screen.getByLabelText<HTMLInputElement>('Team name');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Temp Name');
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Confirm' }));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+    expect(mocks.updateTenant).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByLabelText('Team name')).toBeNull();
+
+    // Invalid empty name stays mounted without remounting or trapping Tab focus.
+    await user.click(screen.getByRole('button', { name: 'Edit team name' }));
+    const invalidInput = screen.getByLabelText<HTMLInputElement>('Team name');
+    await user.clear(invalidInput);
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText(getMessages('en-US').error_violation_required())).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Team name')).toBe(invalidInput);
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Confirm' }));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+    expect(mocks.updateTenant).not.toHaveBeenCalled();
   });
 
   it('normalizes and saves inline slug updates and invalidates tenant queries', async () => {
@@ -379,5 +432,30 @@ describe('TenantInfoCard', () => {
     expect(screen.queryByLabelText('Team name')).toBeNull();
     expect(screen.queryByLabelText('Slug')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('keeps team name editing available in single-tenant mode while hiding slug and create-team controls', async () => {
+    const user = userEvent.setup();
+    mocks.updateTenant.mockResolvedValue({
+      tenant: makeTenant({ displayName: 'Selfhost Lab' }),
+    });
+
+    renderCard({ multiTenant: false });
+
+    expect(screen.getByText('Acme Corp')).toBeTruthy();
+    expect(screen.getByText('Owner')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit team name' })).toBeTruthy();
+    expect(screen.queryByText('@01a2694a-0b81-7b47-abe8-1b5f38a6aae2')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit slug' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create team' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Edit team name' }));
+    const input = screen.getByLabelText<HTMLInputElement>('Team name');
+    await user.clear(input);
+    await user.type(input, 'Selfhost Lab{Enter}');
+
+    await waitFor(() => {
+      expect(mocks.updateTenant).toHaveBeenCalledWith({ displayName: 'Selfhost Lab' });
+    });
   });
 });

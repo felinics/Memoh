@@ -487,7 +487,9 @@ export function buildCoreSettingsSearchEntries(
       sectionId: 'team',
       label: m.tenant_infoSection(),
       sectionLabel: teamLabel,
-      keywords: coreSearchKeywords['team.general'],
+      keywords: multiTenant
+        ? [...coreSearchKeywords['team.general'], ...coreSearchKeywords['team.general.slug']]
+        : coreSearchKeywords['team.general'],
       destination: { kind: 'settings', section: 'team', query: { focus: 'team.general' } },
       preload: preloadTeam,
     },

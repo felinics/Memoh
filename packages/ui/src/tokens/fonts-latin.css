@@ -1,6 +1,6 @@
 @import '@fontsource-variable/inter';
 
-/* Zero-network local CJK fallback tuned to match Inter Variable line metrics before or without MiSans VF.
+/* Zero-network local CJK fallbacks tuned to match Inter Variable line metrics before or without MiSans VF.
    Unicode ranges cover CJK ideographs, kana, and fullwidth forms while leaving all Latin ranges to Inter. */
 @font-face {
   font-family: 'Memoh CJK Fallback';
@@ -23,7 +23,7 @@
   font-family: 'Memoh CJK Fallback';
   src:
     local('PingFangSC-Medium'), local('PingFang SC Medium'), local('HiraginoSansGB-W3'), local('Hiragino Sans GB W3'),
-    local('Microsoft YaHei UI'), local('Microsoft YaHei'), local('Noto Sans CJK SC Medium'),
+    local('Microsoft YaHei UI Bold'), local('Microsoft YaHei Bold'), local('Noto Sans CJK SC Medium'),
     local('NotoSansCJKsc-Medium'), local('Noto Sans CJK SC');
   font-weight: 450 549;
   font-style: normal;
@@ -42,6 +42,113 @@
     local('PingFangSC-Semibold'), local('PingFang SC Semibold'), local('HiraginoSansGB-W6'),
     local('Hiragino Sans GB W6'), local('Microsoft YaHei UI Bold'), local('Microsoft YaHei Bold'),
     local('Noto Sans CJK SC Bold'), local('NotoSansCJKsc-Bold'), local('Noto Sans CJK SC');
+  font-weight: 550 900;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2e80-2eff, U+2f00-2fdf, U+3000-303f, U+3040-309f, U+30a0-30ff, U+3100-312f, U+31f0-31ff, U+3200-32ff, U+3400-4dbf,
+    U+4e00-9fff, U+f900-faff, U+fe30-fe4f, U+ff00-ffef, U+20000-2a6df;
+}
+
+/* Simplified Chinese fallback aligned to :lang(zh) optical weight steps (normal ~335-345, medium 400-405, semibold 440, bold 500)
+   so headings and controls retain distinct weight hierarchy before MiSans VF loads or when it fails. */
+@font-face {
+  font-family: 'Memoh CJK Fallback ZH';
+  src:
+    local('PingFangSC-Regular'), local('PingFang SC Regular'), local('HiraginoSansGB-W3'), local('Hiragino Sans GB W3'),
+    local('Microsoft YaHei UI'), local('Microsoft YaHei'), local('Noto Sans CJK SC'), local('Noto Sans CJK SC Regular'),
+    local('NotoSansCJKsc-Regular');
+  font-weight: 100 399;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2e80-2eff, U+2f00-2fdf, U+3000-303f, U+3040-309f, U+30a0-30ff, U+3100-312f, U+31f0-31ff, U+3200-32ff, U+3400-4dbf,
+    U+4e00-9fff, U+f900-faff, U+fe30-fe4f, U+ff00-ffef, U+20000-2a6df;
+}
+
+@font-face {
+  font-family: 'Memoh CJK Fallback ZH';
+  src:
+    local('PingFangSC-Medium'), local('PingFang SC Medium'), local('HiraginoSansGB-W3'), local('Hiragino Sans GB W3'),
+    local('Microsoft YaHei UI Bold'), local('Microsoft YaHei Bold'), local('Noto Sans CJK SC Medium'),
+    local('NotoSansCJKsc-Medium'), local('Noto Sans CJK SC');
+  font-weight: 400 439;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2e80-2eff, U+2f00-2fdf, U+3000-303f, U+3040-309f, U+30a0-30ff, U+3100-312f, U+31f0-31ff, U+3200-32ff, U+3400-4dbf,
+    U+4e00-9fff, U+f900-faff, U+fe30-fe4f, U+ff00-ffef, U+20000-2a6df;
+}
+
+@font-face {
+  font-family: 'Memoh CJK Fallback ZH';
+  src:
+    local('PingFangSC-Semibold'), local('PingFang SC Semibold'), local('HiraginoSansGB-W6'),
+    local('Hiragino Sans GB W6'), local('Microsoft YaHei UI Bold'), local('Microsoft YaHei Bold'),
+    local('Noto Sans CJK SC Bold'), local('NotoSansCJKsc-Bold'), local('Noto Sans CJK SC');
+  font-weight: 440 900;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2e80-2eff, U+2f00-2fdf, U+3000-303f, U+3040-309f, U+30a0-30ff, U+3100-312f, U+31f0-31ff, U+3200-32ff, U+3400-4dbf,
+    U+4e00-9fff, U+f900-faff, U+fe30-fe4f, U+ff00-ffef, U+20000-2a6df;
+}
+
+/* Zero-network native Japanese fallback tuned to Inter Variable line metrics so :lang(ja) renders Japanese
+   kanji and kana shapes instead of Simplified Chinese glyph forms. */
+@font-face {
+  font-family: 'Memoh JP Fallback';
+  src:
+    local('Hiragino Sans W3'), local('HiraginoSans-W3'), local('Hiragino Kaku Gothic ProN W3'),
+    local('HiraKakuProN-W3'), local('Yu Gothic UI'), local('Yu Gothic UI Regular'), local('Meiryo'),
+    local('Noto Sans CJK JP'), local('Noto Sans CJK JP Regular'), local('NotoSansCJKjp-Regular');
+  font-weight: 100 449;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2e80-2eff, U+2f00-2fdf, U+3000-303f, U+3040-309f, U+30a0-30ff, U+3100-312f, U+31f0-31ff, U+3200-32ff, U+3400-4dbf,
+    U+4e00-9fff, U+f900-faff, U+fe30-fe4f, U+ff00-ffef, U+20000-2a6df;
+}
+
+@font-face {
+  font-family: 'Memoh JP Fallback';
+  src:
+    local('Hiragino Sans W5'), local('HiraginoSans-W5'), local('Hiragino Sans W4'), local('HiraginoSans-W4'),
+    local('Hiragino Kaku Gothic ProN W6'), local('HiraKakuProN-W6'), local('Yu Gothic UI Semibold'),
+    local('Yu Gothic UI Bold'), local('Meiryo Bold'), local('Noto Sans CJK JP Medium'), local('NotoSansCJKjp-Medium'),
+    local('Noto Sans CJK JP');
+  font-weight: 450 549;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 100.92%;
+  descent-override: 25.13%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2e80-2eff, U+2f00-2fdf, U+3000-303f, U+3040-309f, U+30a0-30ff, U+3100-312f, U+31f0-31ff, U+3200-32ff, U+3400-4dbf,
+    U+4e00-9fff, U+f900-faff, U+fe30-fe4f, U+ff00-ffef, U+20000-2a6df;
+}
+
+@font-face {
+  font-family: 'Memoh JP Fallback';
+  src:
+    local('Hiragino Sans W6'), local('HiraginoSans-W6'), local('Hiragino Kaku Gothic ProN W6'),
+    local('HiraKakuProN-W6'), local('Yu Gothic UI Bold'), local('Meiryo Bold'), local('Noto Sans CJK JP Bold'),
+    local('NotoSansCJKjp-Bold'), local('Noto Sans CJK JP');
   font-weight: 550 900;
   font-style: normal;
   size-adjust: 96%;

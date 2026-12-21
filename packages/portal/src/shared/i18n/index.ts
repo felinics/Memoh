@@ -1,3 +1,4 @@
+import cjkFontsStylesheetUrl from '@memoh/ui/fonts-cjk.css?url';
 import { create } from 'zustand';
 import * as enUsCatalogModule from '#paraglide/catalogs/en-US';
 import type { m as RawMessages } from '#paraglide/messages';
@@ -18,6 +19,8 @@ export interface PortalLocaleLoader {
   readonly load: (locale: Locale) => Promise<void>;
   /** Optional synchronous readiness check used to keep already-loaded locale switches synchronous. */
   readonly isLoaded?: (locale: Locale) => boolean;
+  /** Optional subscription fired whenever the external catalog store updates outside ensurePortalLocaleLoaded. */
+  readonly subscribe?: (listener: () => void) => () => void;
 }
 
 export type PortalMessages = typeof RawMessages;
@@ -29,7 +32,8 @@ type MessageCallOptions = { readonly locale?: Locale };
 const STORAGE_KEY = 'memoh:locale';
 export const LOGIN_LOCALE_OVERRIDE_KEY = 'memoh:login-locale-override';
 
-const CJK_LOCALES: ReadonlySet<Locale> = new Set(['zh-CN', 'ja-JP']);
+const ZH_FONT_LOCALES: ReadonlySet<Locale> = new Set(['zh-CN']);
+const CJK_FONT_LINK_ATTR = 'data-memoh-cjk-fonts';
 const LOCALE_RETRY_DELAYS_MS: readonly number[] = [300, 1500];
 
 function extractMessageFunctions(mod: unknown): LocaleCatalogModule {
@@ -65,6 +69,7 @@ let cjkFontsPromise: Promise<void> | null = null;
 let localeSwitchSeq = 0;
 let localeRetryTimer: number | null = null;
 let localeRetryGeneration = 0;
+let pendingRetryTarget: Locale | null = null;
 let messageProxyCacheVersion = 0;
 const messageProxyCache = new Map<Locale, PortalMessages>();
 
@@ -79,6 +84,7 @@ function bumpCatalogVersion(): void {
 
 function cancelPendingLocaleRetry(): void {
   localeRetryGeneration += 1;
+  pendingRetryTarget = null;
   if (localeRetryTimer !== null && typeof window !== 'undefined') {
     window.clearTimeout(localeRetryTimer);
     localeRetryTimer = null;
@@ -96,8 +102,12 @@ export function cancelPendingPortalLocaleRetry(): void {
  */
 export function registerPortalLocaleLoader(loader: PortalLocaleLoader): () => void {
   externalLocaleLoaders.add(loader);
+  const unsubscribe = loader.subscribe?.(() => {
+    bumpCatalogVersion();
+  });
   return () => {
     externalLocaleLoaders.delete(loader);
+    unsubscribe?.();
   };
 }
 
@@ -120,32 +130,76 @@ export function normalizeLocale(raw: string | null | undefined): Locale {
   return normalizeLocaleTag(raw) ?? 'en-US';
 }
 
-function isCjkLocale(locale: Locale): boolean {
-  return CJK_LOCALES.has(locale);
+function needsSimplifiedChineseFonts(locale: Locale): boolean {
+  return ZH_FONT_LOCALES.has(locale);
 }
 
-async function loadCjkFonts(): Promise<void> {
-  try {
-    // Keep await + try/catch/finally so bundler preload wrappers cannot swallow CSS error recovery.
-    await import('@memoh/ui/fonts-cjk.css');
-    cjkFontsLoaded = true;
-  } catch {
-    // Allow locale text switching to succeed with system CJK fonts if the optional webfont chunk fails.
-  } finally {
-    cjkFontsPromise = null;
+function loadCjkFonts(): Promise<void> {
+  if (typeof document === 'undefined' || !document.head || !cjkFontsStylesheetUrl) {
+    return Promise.resolve();
   }
+
+  const existing = document.head.querySelector(`link[${CJK_FONT_LINK_ATTR}="loaded"]`);
+  if (existing) {
+    cjkFontsLoaded = true;
+    return Promise.resolve();
+  }
+
+  // Mount the optional stylesheet via a plain <link> tag instead of dynamic import() so a CDN or CSP
+  // failure never dispatches vite:preloadError or triggers a full-page chunk-reload loop.
+  let settled = false;
+  let promise: Promise<void> | null = null;
+
+  promise = new Promise<void>((resolve) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = cjkFontsStylesheetUrl;
+    link.setAttribute(CJK_FONT_LINK_ATTR, 'loading');
+
+    const cleanup = () => {
+      settled = true;
+      link.removeEventListener('load', onLoad);
+      link.removeEventListener('error', onError);
+      if (cjkFontsPromise === promise) {
+        cjkFontsPromise = null;
+      }
+    };
+
+    const onLoad = () => {
+      cleanup();
+      link.setAttribute(CJK_FONT_LINK_ATTR, 'loaded');
+      cjkFontsLoaded = true;
+      resolve();
+    };
+
+    const onError = () => {
+      cleanup();
+      link.remove();
+      resolve();
+    };
+
+    link.addEventListener('load', onLoad, { once: true });
+    link.addEventListener('error', onError, { once: true });
+    document.head.append(link);
+  });
+
+  if (!settled) {
+    cjkFontsPromise = promise;
+  }
+  return promise;
 }
 
 function ensureCjkFontsLoaded(): Promise<void> {
-  if (cjkFontsLoaded || typeof document === 'undefined') {
-    cjkFontsLoaded = true;
+  if (cjkFontsLoaded) {
+    return Promise.resolve();
+  }
+  if (typeof document === 'undefined' || !document.head) {
     return Promise.resolve();
   }
   if (cjkFontsPromise) {
     return cjkFontsPromise;
   }
-  cjkFontsPromise = loadCjkFonts();
-  return cjkFontsPromise;
+  return loadCjkFonts();
 }
 
 function loadLocaleCatalog(locale: Locale): Promise<LocaleCatalogModule> {
@@ -197,18 +251,19 @@ export interface EnsurePortalLocaleOptions {
 
 export async function ensurePortalLocaleLoaded(locale: Locale, options?: EnsurePortalLocaleOptions): Promise<void> {
   const normalized = normalizeLocale(locale);
-  if (options?.loadFonts !== false && isCjkLocale(normalized)) {
+  if (options?.loadFonts !== false && needsSimplifiedChineseFonts(normalized)) {
     void ensureCjkFontsLoaded();
   }
   const tasks: Promise<unknown>[] = [loadLocaleCatalog(normalized)];
-  const externalTasks: Promise<void>[] = [];
+  const externalTasks: { readonly loader: PortalLocaleLoader; readonly promise: Promise<void> }[] = [];
   for (const loader of externalLocaleLoaders) {
     if (!loader.isLoaded || !loader.isLoaded(normalized)) {
-      externalTasks.push(loader.load(normalized));
+      externalTasks.push({ loader, promise: loader.load(normalized) });
     }
   }
-  const results = await Promise.allSettled([...tasks, ...externalTasks]);
-  if (externalTasks.length > 0 && results.slice(tasks.length).some((result) => result.status === 'fulfilled')) {
+  const results = await Promise.allSettled([...tasks, ...externalTasks.map((item) => item.promise)]);
+  const externalResults = results.slice(tasks.length);
+  if (externalTasks.some((item, index) => !item.loader.subscribe && externalResults[index]?.status === 'fulfilled')) {
     bumpCatalogVersion();
   }
   const firstRejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
@@ -225,10 +280,52 @@ function scheduleLocaleRetry(target: Locale, attempt: number, generation: number
   if (localeRetryTimer !== null) {
     window.clearTimeout(localeRetryTimer);
   }
+  pendingRetryTarget = target;
   localeRetryTimer = window.setTimeout(() => {
     localeRetryTimer = null;
+    pendingRetryTarget = null;
     if (generation !== localeRetryGeneration || getActiveLocale() !== target) return;
     ensureActiveLocaleWithRetry(target, attempt + 1, generation);
+  }, delay);
+}
+
+function scheduleStoredLocaleRetry(target: Locale, expectedSeq: number, attempt: number, generation: number): void {
+  if (typeof window === 'undefined') return;
+  if (
+    generation !== localeRetryGeneration ||
+    localeSwitchSeq !== expectedSeq ||
+    readStoredLocale() !== target ||
+    getActiveLocale() === target
+  ) {
+    return;
+  }
+  const delay = LOCALE_RETRY_DELAYS_MS[attempt];
+  if (delay === undefined) return;
+  if (localeRetryTimer !== null) {
+    window.clearTimeout(localeRetryTimer);
+  }
+  pendingRetryTarget = target;
+  localeRetryTimer = window.setTimeout(() => {
+    localeRetryTimer = null;
+    pendingRetryTarget = null;
+    if (
+      generation !== localeRetryGeneration ||
+      localeSwitchSeq !== expectedSeq ||
+      readStoredLocale() !== target ||
+      getActiveLocale() === target
+    ) {
+      return;
+    }
+    void ensurePortalLocaleLoaded(target)
+      .then(() => {
+        if (generation !== localeRetryGeneration || localeSwitchSeq !== expectedSeq || readStoredLocale() !== target) {
+          return;
+        }
+        commitActiveLocale(target);
+      })
+      .catch(() => {
+        scheduleStoredLocaleRetry(target, expectedSeq, attempt + 1, generation);
+      });
   }, delay);
 }
 
@@ -238,10 +335,10 @@ function ensureActiveLocaleWithRetry(target: Locale, attempt = 0, generation?: n
     cancelPendingLocaleRetry();
     activeGeneration = localeRetryGeneration;
   }
-  if (isCjkLocale(target)) {
-    void ensureCjkFontsLoaded();
-  }
   if (isPortalLocaleLoaded(target)) {
+    if (needsSimplifiedChineseFonts(target)) {
+      void ensureCjkFontsLoaded();
+    }
     return;
   }
   void ensurePortalLocaleLoaded(target).catch(() => {
@@ -322,10 +419,10 @@ export function setPortalLocale(next: Locale): Promise<void> {
   const normalized = normalizeLocale(next);
   const seq = ++localeSwitchSeq;
   cancelPendingLocaleRetry();
-  if (isCjkLocale(normalized)) {
-    void ensureCjkFontsLoaded();
-  }
   if (isPortalLocaleLoaded(normalized)) {
+    if (needsSimplifiedChineseFonts(normalized)) {
+      void ensureCjkFontsLoaded();
+    }
     commitActiveLocale(normalized);
     return Promise.resolve();
   }
@@ -355,6 +452,12 @@ export function initLocale(): Locale {
     useLocaleStore.setState({ locale: initial });
   }
   applyLocaleRuntime(initial);
+  if (localeRetryTimer !== null && pendingRetryTarget === initial) {
+    if (needsSimplifiedChineseFonts(initial)) {
+      void ensureCjkFontsLoaded();
+    }
+    return initial;
+  }
   ensureActiveLocaleWithRetry(initial);
   return initial;
 }
@@ -370,7 +473,8 @@ export function syncPortalLocale(): Locale {
     const expectedSeq = localeSwitchSeq + 1;
     void setPortalLocale(stored).catch(() => {
       if (localeSwitchSeq !== expectedSeq) return;
-      ensureActiveLocaleWithRetry(getActiveLocale());
+      if (readStoredLocale() !== stored || getActiveLocale() === stored) return;
+      scheduleStoredLocaleRetry(stored, expectedSeq, 0, localeRetryGeneration);
     });
     return getActiveLocale();
   }

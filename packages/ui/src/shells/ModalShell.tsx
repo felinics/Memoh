@@ -361,7 +361,7 @@ export function ModalShell({
             finalFocus={finalFocus}
             data-mobile-layout="false"
             className={cn(
-              'surface-neutral-scope ui-modal-popup relative flex h-[calc(100dvh_-_16px_-_2_*_var(--desktop-modal-inset-y,0px))] w-full flex-row overflow-hidden rounded-modal border border-menu-border bg-modal text-ink shadow-[var(--modal-shadow)] outline-none sm:h-[min(760px,calc(100dvh_-_48px_-_2_*_var(--desktop-modal-inset-y,0px)))] md:w-[min(960px,calc(100vw-32px))]',
+              'surface-neutral-scope ui-modal-popup relative flex h-[calc(100dvh_-_16px_-_2_*_var(--desktop-modal-inset-y,0px))] w-full flex-row overflow-hidden rounded-modal border border-menu-border bg-modal text-ink shadow-[var(--modal-shadow)] outline-none sm:h-[min(var(--modal-shell-max-h),calc(100dvh_-_2_*_var(--modal-shell-edge-y)_-_2_*_var(--desktop-modal-inset-y,0px)))] md:w-[min(960px,calc(100vw-32px))]',
               className,
             )}
           >

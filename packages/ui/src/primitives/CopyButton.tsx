@@ -48,7 +48,7 @@ export function CopyButton({ value, copyLabel, copiedLabel, className }: CopyBut
       aria-label={activeLabel}
       title={activeLabel}
       className={cn(
-        'inline-flex h-7 cursor-pointer items-center gap-1 rounded-[var(--radius-sm)] px-2 text-[12px] text-ink-2 transition-colors hover:bg-hover hover:text-ink',
+        'inline-flex h-7 cursor-pointer items-center gap-1 rounded-[var(--radius-sm)] px-2 text-[12px] leading-4 text-ink-2 transition-colors hover:bg-hover hover:text-ink',
         className,
       )}
     >

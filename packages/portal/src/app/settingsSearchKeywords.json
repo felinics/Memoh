@@ -5,18 +5,16 @@
     "organization",
     "org",
     "name",
-    "slug",
     "details",
     "info",
     "团队",
     "团队信息",
     "团队名称",
-    "标识",
     "チーム",
     "チーム情報",
-    "チーム名",
-    "スラッグ"
+    "チーム名"
   ],
+  "team.general.slug": ["slug", "标识", "スラッグ"],
   "team.create": [
     "create team",
     "new team",

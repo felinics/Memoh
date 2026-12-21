@@ -5,15 +5,15 @@ import {
   Button,
   FieldError,
   IconButton,
-  InlineInput,
+  InlineEditField,
   SectionAction,
   SettingsRow,
   SettingsSection,
   Skeleton,
 } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, Pencil, Plus, X } from 'lucide-react';
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { Pencil, Plus } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { tenantClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
@@ -29,13 +29,6 @@ const MAX_DISPLAY_NAME_LENGTH = 120;
 const TENANT_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])$/;
 const EDIT_TRIGGER_CLASS =
   'shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 max-md:size-9';
-
-function stopHandledEscape(event: KeyboardEvent<HTMLDivElement>) {
-  if (event.key === 'Escape' && event.defaultPrevented) {
-    event.stopPropagation();
-    event.nativeEvent.stopPropagation();
-  }
-}
 
 export interface TenantInfoCardProps {
   readonly tenant: Tenant | undefined;
@@ -68,31 +61,27 @@ export function TenantInfoCard({
 
   const [createTenantOpen, setCreateTenantOpen] = useState(false);
 
-  const [editingName, setEditingName] = useState<string | null>(null);
-  const [nameEditSessionKey, setNameEditSessionKey] = useState(0);
+  const [editingName, setEditingName] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
-  const nameInputRef = useRef<HTMLInputElement>(null);
   const nameSavingRef = useRef(false);
 
-  const [editingSlug, setEditingSlug] = useState<string | null>(null);
-  const [slugEditSessionKey, setSlugEditSessionKey] = useState(0);
+  const [editingSlug, setEditingSlug] = useState(false);
   const [slugError, setSlugError] = useState<string | null>(null);
-  const slugInputRef = useRef<HTMLInputElement>(null);
   const slugSavingRef = useRef(false);
 
   const currentDisplayName = tenant?.displayName ?? '';
   const currentSlug = tenant?.slug ?? '';
 
   const updateNameMutation = useMutation({
-    mutationFn: (input: { readonly nextName: string; readonly rawDraft: string }) =>
-      tenantClient.updateTenant({ displayName: input.nextName }),
+    mutationFn: (input: { readonly nextName: string }) => tenantClient.updateTenant({ displayName: input.nextName }),
     onSuccess() {
       setNameError(null);
+      setEditingName(false);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(activeTenantId) });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
       toast.success(m.common_saved());
     },
-    onError(mutationError, variables) {
+    onError(mutationError) {
       let fieldMessage: string | null = null;
       const result = applyFormError(mutationError, {
         fields: ['displayName'] as const,
@@ -105,13 +94,7 @@ export function TenantInfoCard({
         },
         fallback: m.common_unknownError(),
       });
-      const message = fieldMessage ?? result.summary ?? m.common_unknownError();
-      setNameError(message);
-      setEditingName(variables.rawDraft);
-      setNameEditSessionKey((prev) => prev + 1);
-      if (result.summary) {
-        toast.error(result.summary);
-      }
+      setNameError(fieldMessage ?? result.summary ?? m.common_unknownError());
     },
     onSettled() {
       nameSavingRef.current = false;
@@ -119,19 +102,17 @@ export function TenantInfoCard({
   });
 
   const updateSlugMutation = useMutation({
-    mutationFn: (input: { readonly nextSlug: string; readonly rawDraft: string }) =>
-      tenantClient.updateTenant({ slug: input.nextSlug }),
+    mutationFn: (input: { readonly nextSlug: string }) => tenantClient.updateTenant({ slug: input.nextSlug }),
     onSuccess() {
       setSlugError(null);
+      setEditingSlug(false);
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(activeTenantId) });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
       toast.success(m.common_saved());
     },
-    onError(mutationError, variables) {
+    onError(mutationError) {
       if (isTenantSlugTakenError(mutationError)) {
         setSlugError(m.tenant_slugTakenError());
-        setEditingSlug(variables.rawDraft);
-        setSlugEditSessionKey((prev) => prev + 1);
         return;
       }
       let fieldMessage: string | null = null;
@@ -145,13 +126,7 @@ export function TenantInfoCard({
         },
         fallback: m.common_unknownError(),
       });
-      const message = fieldMessage ?? result.summary ?? m.common_unknownError();
-      setSlugError(message);
-      setEditingSlug(variables.rawDraft);
-      setSlugEditSessionKey((prev) => prev + 1);
-      if (result.summary) {
-        toast.error(result.summary);
-      }
+      setSlugError(fieldMessage ?? result.summary ?? m.common_unknownError());
     },
     onSettled() {
       slugSavingRef.current = false;
@@ -169,8 +144,7 @@ export function TenantInfoCard({
   function startEditingName() {
     if (!canManageTenant || updateNameMutation.isPending) return;
     setNameError(null);
-    setEditingName(currentDisplayName);
-    setNameEditSessionKey((prev) => prev + 1);
+    setEditingName(true);
   }
 
   function handleCommitName(rawValue: string) {
@@ -178,39 +152,32 @@ export function TenantInfoCard({
     const trimmed = rawValue.trim();
     if (trimmed.length === 0) {
       setNameError(m.error_violation_required());
-      setEditingName(rawValue);
-      setNameEditSessionKey((prev) => prev + 1);
       return;
     }
     if (trimmed.length > MAX_DISPLAY_NAME_LENGTH) {
       setNameError(m.error_violation_max_length_max({ max: String(MAX_DISPLAY_NAME_LENGTH) }));
-      setEditingName(rawValue);
-      setNameEditSessionKey((prev) => prev + 1);
       return;
     }
     if (trimmed === currentDisplayName.trim()) {
       setNameError(null);
-      setEditingName(null);
+      setEditingName(false);
       return;
     }
-    // InlineInput settles on blur or Enter. A failed save mounts a fresh input
-    // with the attempted draft so the user can correct it and retry.
     nameSavingRef.current = true;
     setNameError(null);
-    setEditingName(null);
-    updateNameMutation.mutate({ nextName: trimmed, rawDraft: rawValue });
+    updateNameMutation.mutate({ nextName: trimmed });
   }
 
   function handleCancelName() {
+    if (nameSavingRef.current || updateNameMutation.isPending) return;
     setNameError(null);
-    setEditingName(null);
+    setEditingName(false);
   }
 
   function startEditingSlug() {
-    if (!canManageTenant || updateSlugMutation.isPending) return;
+    if (!multiTenant || !canManageTenant || updateSlugMutation.isPending) return;
     setSlugError(null);
-    setEditingSlug(currentSlug);
-    setSlugEditSessionKey((prev) => prev + 1);
+    setEditingSlug(true);
   }
 
   function handleCommitSlug(rawValue: string) {
@@ -218,24 +185,22 @@ export function TenantInfoCard({
     const normalized = rawValue.trim().toLowerCase();
     if (normalized === currentSlug.trim().toLowerCase()) {
       setSlugError(null);
-      setEditingSlug(null);
+      setEditingSlug(false);
       return;
     }
     if (!TENANT_SLUG_RE.test(normalized)) {
       setSlugError(m.tenant_slugFormatError());
-      setEditingSlug(rawValue);
-      setSlugEditSessionKey((prev) => prev + 1);
       return;
     }
     slugSavingRef.current = true;
     setSlugError(null);
-    setEditingSlug(null);
-    updateSlugMutation.mutate({ nextSlug: normalized, rawDraft: rawValue });
+    updateSlugMutation.mutate({ nextSlug: normalized });
   }
 
   function handleCancelSlug() {
+    if (slugSavingRef.current || updateSlugMutation.isPending) return;
     setSlugError(null);
-    setEditingSlug(null);
+    setEditingSlug(false);
   }
 
   const effectiveDisplayName = updateNameMutation.isPending
@@ -243,8 +208,8 @@ export function TenantInfoCard({
     : currentDisplayName;
   const effectiveSlug = updateSlugMutation.isPending ? updateSlugMutation.variables.nextSlug : currentSlug;
   const identityName = (effectiveDisplayName || effectiveSlug).trim();
-  const isEditingName = canManageTenant && editingName !== null;
-  const isEditingSlug = canManageTenant && editingSlug !== null;
+  const isEditingName = canManageTenant && editingName;
+  const isEditingSlug = multiTenant && canManageTenant && editingSlug;
 
   const createTenantAction = multiTenant ? (
     <SectionAction data-sentry-unmask="" onClick={openCreateTenant}>
@@ -262,7 +227,7 @@ export function TenantInfoCard({
               <Skeleton className="size-14 shrink-0 rounded-xl" />
               <div className="min-w-0 flex-1 space-y-1.5">
                 <Skeleton className="h-4 w-36" />
-                <Skeleton className="h-3 w-28" />
+                {multiTenant && <Skeleton className="h-3 w-28" />}
               </div>
             </div>
           </SettingsRow>
@@ -279,49 +244,23 @@ export function TenantInfoCard({
               <div className="min-w-0 flex-1">
                 <div className="flex h-8 items-center gap-1.5">
                   {isEditingName ? (
-                    <>
-                      <div
-                        role="presentation"
-                        className="flex max-w-64 min-w-0 flex-1 max-md:max-w-none"
-                        onKeyDown={stopHandledEscape}
-                      >
-                        <InlineInput
-                          key={nameEditSessionKey}
-                          ref={nameInputRef}
-                          defaultValue={editingName}
-                          allowEmpty
-                          maxLength={MAX_DISPLAY_NAME_LENGTH}
-                          selectOnMount
-                          aria-label={m.tenant_name()}
-                          aria-invalid={Boolean(nameError)}
-                          variant="field"
-                          placeholder={m.tenant_name()}
-                          onCommit={handleCommitName}
-                          onCancel={handleCancelName}
-                        />
-                      </div>
-                      <IconButton
-                        label={m.common_confirm()}
-                        size="sm"
-                        className="max-md:size-9"
-                        disabled={updateNameMutation.isPending}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => handleCommitName(nameInputRef.current?.value ?? editingName)}
-                      >
-                        <Check size={14} strokeWidth={1.75} aria-hidden="true" />
-                      </IconButton>
-                      <IconButton
-                        label={m.common_cancel()}
-                        size="sm"
-                        quiet
-                        className="max-md:size-9"
-                        disabled={updateNameMutation.isPending}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={handleCancelName}
-                      >
-                        <X size={14} strokeWidth={1.75} aria-hidden="true" />
-                      </IconButton>
-                    </>
+                    <InlineEditField
+                      defaultValue={currentDisplayName}
+                      allowEmpty
+                      maxLength={MAX_DISPLAY_NAME_LENGTH}
+                      selectOnMount
+                      pending={updateNameMutation.isPending}
+                      confirmLabel={m.common_confirm()}
+                      cancelLabel={m.common_cancel()}
+                      aria-label={m.tenant_name()}
+                      aria-invalid={Boolean(nameError)}
+                      placeholder={m.tenant_name()}
+                      onValueChange={() => {
+                        if (nameError) setNameError(null);
+                      }}
+                      onCommit={handleCommitName}
+                      onCancel={handleCancelName}
+                    />
                   ) : (
                     <>
                       <span className="truncate text-[14.5px] font-medium text-ink">{identityName || '—'}</span>
@@ -346,75 +285,53 @@ export function TenantInfoCard({
                   )}
                 </div>
                 <FieldError message={nameError ?? undefined} />
-                <div className="flex min-h-7 items-center gap-1.5">
-                  {isEditingSlug ? (
-                    <>
-                      <div
-                        role="presentation"
-                        className="flex max-w-64 min-w-0 flex-1 max-md:max-w-none"
-                        onKeyDown={stopHandledEscape}
-                      >
-                        <InlineInput
-                          key={slugEditSessionKey}
-                          ref={slugInputRef}
-                          defaultValue={editingSlug}
+                {multiTenant && (
+                  <>
+                    <div className="flex min-h-7 items-center gap-1.5">
+                      {isEditingSlug ? (
+                        <InlineEditField
+                          defaultValue={currentSlug}
                           allowEmpty
                           selectOnMount
+                          pending={updateSlugMutation.isPending}
+                          confirmLabel={m.common_confirm()}
+                          cancelLabel={m.common_cancel()}
                           aria-label={m.tenant_slug()}
                           aria-invalid={Boolean(slugError)}
-                          variant="field"
                           className="font-mono text-[12.5px]"
                           autoCapitalize="none"
                           autoCorrect="off"
                           spellCheck={false}
                           placeholder={m.tenant_slugPlaceholder()}
+                          onValueChange={() => {
+                            if (slugError) setSlugError(null);
+                          }}
                           onCommit={handleCommitSlug}
                           onCancel={handleCancelSlug}
                         />
-                      </div>
-                      <IconButton
-                        label={m.common_confirm()}
-                        size="sm"
-                        className="max-md:size-9"
-                        disabled={updateSlugMutation.isPending}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => handleCommitSlug(slugInputRef.current?.value ?? editingSlug)}
-                      >
-                        <Check size={14} strokeWidth={1.75} aria-hidden="true" />
-                      </IconButton>
-                      <IconButton
-                        label={m.common_cancel()}
-                        size="sm"
-                        quiet
-                        className="max-md:size-9"
-                        disabled={updateSlugMutation.isPending}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={handleCancelSlug}
-                      >
-                        <X size={14} strokeWidth={1.75} aria-hidden="true" />
-                      </IconButton>
-                    </>
-                  ) : (
-                    <>
-                      <span className="truncate font-mono text-[12.5px] text-ink-3 select-text">
-                        {effectiveSlug ? `@${effectiveSlug}` : '—'}
-                      </span>
-                      {canManageTenant && (
-                        <IconButton
-                          label={m.tenant_editSlug()}
-                          size="sm"
-                          quiet
-                          className={EDIT_TRIGGER_CLASS}
-                          disabled={updateSlugMutation.isPending}
-                          onClick={startEditingSlug}
-                        >
-                          <Pencil size={13} strokeWidth={1.65} aria-hidden="true" />
-                        </IconButton>
+                      ) : (
+                        <>
+                          <span className="truncate font-mono text-[12.5px] text-ink-3 select-text">
+                            {effectiveSlug ? `@${effectiveSlug}` : '—'}
+                          </span>
+                          {canManageTenant && (
+                            <IconButton
+                              label={m.tenant_editSlug()}
+                              size="sm"
+                              quiet
+                              className={EDIT_TRIGGER_CLASS}
+                              disabled={updateSlugMutation.isPending}
+                              onClick={startEditingSlug}
+                            >
+                              <Pencil size={13} strokeWidth={1.65} aria-hidden="true" />
+                            </IconButton>
+                          )}
+                        </>
                       )}
-                    </>
-                  )}
-                </div>
-                <FieldError message={slugError ?? undefined} />
+                    </div>
+                    <FieldError message={slugError ?? undefined} />
+                  </>
+                )}
               </div>
             </div>
             {multiTenant && !isEditingName && !isEditingSlug && (

@@ -227,21 +227,26 @@ describe('mountPortalRoot boot stylesheet sentinel', () => {
     }
   });
 
-  it('defers optional CJK font loading until after __memohClearBootGuard so font CSS errors cannot abort cold boot', async () => {
+  it('defers optional CJK font loading until after __memohClearBootGuard and never triggers chunk reload on font CSS failure', async () => {
     vi.resetModules();
-    let fontImports = 0;
-    vi.doMock('@memoh/ui/fonts-cjk.css', () => {
-      fontImports += 1;
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      document.head.append(link);
-      link.dispatchEvent(new Event('error'));
-      return Promise.reject(new Error('Unable to preload CSS for /assets/misans-vf-test.css'));
-    });
+    vi.doMock('@memoh/ui/fonts-cjk.css?url', () => ({ default: '/assets/misans-vf-test.css' }));
+    document.head.querySelectorAll('link[data-memoh-cjk-fonts]').forEach((node) => node.remove());
+    window.sessionStorage.clear();
 
     const { rootEl, splashEl } = createBootSplashDom();
     document.documentElement.style.setProperty('--memoh-styles-loaded', '1');
     window.localStorage.setItem('memoh:locale', 'zh-CN');
+    const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => undefined);
+    const originalHeadAppend = document.head.append.bind(document.head);
+    const mountedFontLinks: HTMLLinkElement[] = [];
+    const headAppendSpy = vi.spyOn(document.head, 'append').mockImplementation((...nodes) => {
+      for (const node of nodes) {
+        if (node instanceof HTMLLinkElement && node.hasAttribute('data-memoh-cjk-fonts')) {
+          mountedFontLinks.push(node);
+        }
+      }
+      originalHeadAppend(...nodes);
+    });
 
     let guardCleared = false;
     const onCaptureError = (event: Event) => {
@@ -261,8 +266,9 @@ describe('mountPortalRoot boot stylesheet sentinel', () => {
       const freshI18n = await import('#shared/i18n');
       const freshProviders = await import('./PortalProviders');
 
+      freshProviders.ensurePortalChunkReloadHandler();
       await freshI18n.preloadPortalLocale();
-      expect(fontImports).toBe(0);
+      expect(mountedFontLinks).toHaveLength(0);
       expect(splashEl.classList.contains('is-failed')).toBe(false);
 
       act(() => {
@@ -270,16 +276,33 @@ describe('mountPortalRoot boot stylesheet sentinel', () => {
       });
 
       expect(guardCleared).toBe(true);
-      await vi.waitFor(() => {
-        expect(fontImports).toBe(1);
-      });
+      expect(mountedFontLinks).toHaveLength(1);
+      const fontLink = mountedFontLinks[0];
+      expect(fontLink?.rel).toBe('stylesheet');
+      expect(fontLink?.getAttribute('href')).toBe('/assets/misans-vf-test.css');
+
+      // If the environment did not auto-dispatch a stylesheet error on append, dispatch one explicitly.
+      if (fontLink?.isConnected) {
+        fontLink.dispatchEvent(new Event('error'));
+      }
+      expect(reloadSpy).not.toHaveBeenCalled();
       expect(mountedRoot).not.toBeNull();
       expect(splashEl.classList.contains('is-failed')).toBe(false);
       expect(rootEl.querySelector('[data-testid="cjk-mounted"]')?.textContent).toBe('Mounted');
+      expect(fontLink?.isConnected).toBe(false);
+      expect(document.head.querySelector('link[data-memoh-cjk-fonts]')).toBeNull();
+
+      // Failing the optional font stylesheet must not poison cjkFontsLoaded; retry mounts a fresh link.
+      await freshI18n.setPortalLocale('zh-CN');
+      expect(mountedFontLinks).toHaveLength(2);
     } finally {
+      headAppendSpy.mockRestore();
+      vi.doUnmock('@memoh/ui/fonts-cjk.css?url');
+      reloadSpy.mockRestore();
       window.removeEventListener('error', onCaptureError, true);
       window.localStorage.clear();
-      vi.doUnmock('@memoh/ui/fonts-cjk.css');
+      window.sessionStorage.clear();
+      document.head.querySelectorAll('link[data-memoh-cjk-fonts]').forEach((node) => node.remove());
       vi.resetModules();
     }
   });

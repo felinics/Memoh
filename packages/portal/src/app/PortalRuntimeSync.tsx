@@ -1,6 +1,6 @@
 import type { GetMeResponse, GetSiteMetaResponse } from '@memoh/api-sdk';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { initErrorTracking, setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
@@ -15,7 +15,12 @@ import {
   syncPortalLocale,
 } from '#shared/i18n';
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
-import { subscribePortalSessionEnded } from '#shared/session/sessionSync';
+import {
+  PORTAL_LOGOUT_STORAGE_KEY,
+  subscribePortalSessionEnded,
+  type PortalSessionEndedEvent,
+  type PortalSessionEndedReason,
+} from '#shared/session/sessionSync';
 import { removeUserLastTenantId, setActiveTenantId, useActiveTenantId } from '#shared/session/tenantStore';
 import { initThemeMode } from '#shared/theme/colorMode';
 import { isPublicAuthPath } from './queryClient';
@@ -23,6 +28,42 @@ import { isPublicAuthPath } from './queryClient';
 export interface PortalRuntimeSyncProps {
   /** Optional navigation override for tests when a sibling tab ends the session. */
   readonly onSessionEndedNavigate?: (loginUrl: string) => void;
+}
+
+function isValidSessionEndedReason(value: unknown): value is PortalSessionEndedReason {
+  return value === 'logout' || value === 'unauthenticated' || value === 'account_deleted';
+}
+
+function readRawLogoutStorage(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(PORTAL_LOGOUT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function parseStoredSessionEnded(raw: string | null): PortalSessionEndedEvent | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const at = Number.parseInt(trimmed, 10);
+    return Number.isFinite(at) ? { reason: 'logout', at } : null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    if (Reflect.get(parsed, 'type') !== 'session_ended') return null;
+    const reason = Reflect.get(parsed, 'reason');
+    const at = Reflect.get(parsed, 'at');
+    return {
+      reason: isValidSessionEndedReason(reason) ? reason : 'logout',
+      at: typeof at === 'number' && Number.isFinite(at) ? at : Date.now(),
+    };
+  } catch {
+    return null;
+  }
 }
 
 function usePassiveQuerySnapshot<T>(queryClient: QueryClient, getSnapshot: () => T): T {
@@ -41,7 +82,7 @@ function usePassiveQuerySnapshot<T>(queryClient: QueryClient, getSnapshot: () =>
 /**
  * Single mounted runtime coordinator inside PortalProviders.
  * Synchronizes theme/locale bootstrapping, lazy error tracking setup, principal & tenant identity,
- * and cross-tab session logout propagation without issuing eager RPCs.
+ * bfcache session revalidation, and cross-tab session logout propagation without issuing eager RPCs.
  */
 export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncProps = {}) {
   const queryClient = useQueryClient();
@@ -54,26 +95,76 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
   const siteMeta = usePassiveQuerySnapshot(queryClient, getSiteMeta);
   const me = usePassiveQuerySnapshot(queryClient, getMe);
   const activeTenantId = useActiveTenantId();
+  const sessionBaselineRef = useRef<{ readonly at: number; readonly raw: string | null }>({
+    at: Date.now(),
+    raw: readRawLogoutStorage(),
+  });
+
+  const terminateLocalSession = useCallback(
+    (event: PortalSessionEndedEvent) => {
+      if (typeof window === 'undefined') return;
+      const { pathname, search, hash } = window.location;
+      if (isPublicAuthPath(pathname)) return;
+
+      const currentUserId = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id;
+      if (event.reason === 'account_deleted' && currentUserId) {
+        removeUserLastTenantId(currentUserId);
+      }
+      setActiveTenantId(null);
+      clearPendingMfaChallenge();
+      resetLoginLocaleState(event.reason);
+      setErrorTrackingPrincipal(null);
+      queryClient.clear();
+      lifecycle.onLoggedOut?.();
+
+      const safeReturnTo = sanitizeReturnTo(`${pathname}${search}${hash}`);
+      const loginUrl = ossPortalHref.login(safeReturnTo !== '/' ? { return_to: safeReturnTo } : undefined);
+
+      if (onSessionEndedNavigate) {
+        onSessionEndedNavigate(loginUrl);
+      } else {
+        window.location.replace(loginUrl);
+      }
+    },
+    [lifecycle, onSessionEndedNavigate, queryClient],
+  );
 
   useEffect(() => {
     initThemeMode();
     initLocale();
+    return () => {
+      cancelPendingPortalLocaleRetry();
+    };
+  }, []);
+
+  useEffect(() => {
     if (typeof window === 'undefined') {
-      return () => {
-        cancelPendingPortalLocaleRetry();
-      };
+      return undefined;
     }
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted || !isPortalLocaleLoaded(getActiveLocale())) {
         syncPortalLocale();
       }
+      if (!event.persisted || isPublicAuthPath(window.location.pathname)) {
+        return;
+      }
+      // Pages frozen in bfcache miss storage and BroadcastChannel logout events; check the stored
+      // logout marker immediately and always revalidate GetMe to catch server-side session revocations.
+      const latestRaw = readRawLogoutStorage();
+      if (latestRaw !== sessionBaselineRef.current.raw) {
+        const latestEnded = parseStoredSessionEnded(latestRaw);
+        if (latestEnded && latestEnded.at >= sessionBaselineRef.current.at) {
+          terminateLocalSession(latestEnded);
+          return;
+        }
+      }
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
     };
     window.addEventListener('pageshow', handlePageShow);
     return () => {
       window.removeEventListener('pageshow', handlePageShow);
-      cancelPendingPortalLocaleRetry();
     };
-  }, []);
+  }, [queryClient, terminateLocalSession]);
 
   useEffect(() => {
     if (siteMeta) {
@@ -86,6 +177,10 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
   const userLocale = meUser?.locale ?? '';
   useEffect(() => {
     if (userId) {
+      sessionBaselineRef.current = {
+        at: Date.now(),
+        raw: readRawLogoutStorage(),
+      };
       setErrorTrackingPrincipal({
         actorId: userId,
         tenantId: activeTenantId ?? undefined,
@@ -115,32 +210,8 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
   }, [queryClient, userId, userLocale]);
 
   useEffect(() => {
-    return subscribePortalSessionEnded((event) => {
-      if (typeof window === 'undefined') return;
-      const { pathname, search, hash } = window.location;
-      if (isPublicAuthPath(pathname)) return;
-
-      const currentUserId = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id;
-      if (event.reason === 'account_deleted' && currentUserId) {
-        removeUserLastTenantId(currentUserId);
-      }
-      setActiveTenantId(null);
-      clearPendingMfaChallenge();
-      resetLoginLocaleState(event.reason);
-      setErrorTrackingPrincipal(null);
-      queryClient.clear();
-      lifecycle.onLoggedOut?.();
-
-      const safeReturnTo = sanitizeReturnTo(`${pathname}${search}${hash}`);
-      const loginUrl = ossPortalHref.login(safeReturnTo !== '/' ? { return_to: safeReturnTo } : undefined);
-
-      if (onSessionEndedNavigate) {
-        onSessionEndedNavigate(loginUrl);
-      } else {
-        window.location.replace(loginUrl);
-      }
-    });
-  }, [lifecycle, onSessionEndedNavigate, queryClient]);
+    return subscribePortalSessionEnded(terminateLocalSession);
+  }, [terminateLocalSession]);
 
   return null;
 }

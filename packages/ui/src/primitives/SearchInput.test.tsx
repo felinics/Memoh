@@ -2,7 +2,6 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BorderlessFields } from './field-surface';
 import { SearchInput } from './SearchInput';
 import { UiLabelsProvider } from './ui-labels';
 
@@ -32,7 +31,7 @@ describe('SearchInput', () => {
     expect(screen.getByRole('button', { name: 'Reset filter' })).toBeTruthy();
   });
 
-  it('shows shortcutHint while empty, swaps to clear button when non-empty, and clears + refocuses input on click', async () => {
+  it('shows clear button when non-empty and clears + refocuses input on click', async () => {
     const user = userEvent.setup();
     const onClear = vi.fn<() => void>();
 
@@ -46,7 +45,6 @@ describe('SearchInput', () => {
           placeholder="Search settings"
           clearLabel="Clear search"
           aria-label="Search settings"
-          shortcutHint={<kbd data-testid="shortcut-hint">/</kbd>}
         />
       );
     }
@@ -54,12 +52,10 @@ describe('SearchInput', () => {
     render(<ControlledSearch />);
 
     const input = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search settings' });
-    expect(screen.getByTestId('shortcut-hint').textContent).toBe('/');
     expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
 
     await user.type(input, 'password');
     expect(input.value).toBe('password');
-    expect(screen.queryByTestId('shortcut-hint')).toBeNull();
 
     const clearBtn = screen.getByRole('button', { name: 'Clear search' });
     await user.click(clearBtn);
@@ -67,7 +63,7 @@ describe('SearchInput', () => {
     expect(onClear).toHaveBeenCalledTimes(1);
     expect(input.value).toBe('');
     expect(document.activeElement).toBe(input);
-    expect(screen.getByTestId('shortcut-hint')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
   });
 
   it('applies a borderless pill field surface by default without an outer BorderlessFields provider and hides clear when disabled or readOnly', () => {
@@ -86,22 +82,6 @@ describe('SearchInput', () => {
       expect(shell.className).toContain('rounded-full');
       expect(shell.className).toContain('bg-hover-soft');
     }
-  });
-
-  it('renders a flat transparent control surface for variant="menu" even inside BorderlessFields', () => {
-    const { container } = render(
-      <BorderlessFields value={true}>
-        <SearchInput variant="menu" aria-label="Menu filter" />
-      </BorderlessFields>,
-    );
-
-    const shell = container.querySelector('[data-slot="search-input"]');
-    expect(shell?.className).toContain('rounded-none');
-    expect(shell?.className).toContain('border-0');
-    expect(shell?.className).toContain('bg-transparent');
-    expect(shell?.className).toContain('px-2.5');
-    expect(shell?.className).not.toContain('rounded-full');
-    expect(shell?.className).not.toContain('bg-hover-soft');
   });
 
   it('supports callback refs with cleanup', () => {

@@ -305,7 +305,7 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
     });
   });
 
-  it('scrubs ?modal=create-team and ?focus=team.general, preserves ?focus=team.members and ?modal=invite in single-tenant mode', async () => {
+  it('scrubs ?modal=create-team while preserving ?focus=team.general, ?focus=team.members, and ?modal=invite in single-tenant mode', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       capabilities: {
@@ -329,11 +329,17 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
 
     const { container, router } = renderSectionRouter('/settings/team?modal=create-team&focus=team.general');
 
+    const generalAnchor = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>('[data-deeplink-anchor="team.general"]');
+      expect(el).toBeTruthy();
+      expect(el?.getAttribute('data-deeplink-highlight')).toBe('true');
+      return el;
+    });
+    expect(document.activeElement).toBe(generalAnchor);
     await waitFor(() => {
       expect(router.state.location.searchStr).toBe('');
       expect(screen.queryByRole('dialog')).toBeNull();
     });
-    expect(container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
     expect(container.querySelector('[data-deeplink-anchor="team.members"]')).toBeTruthy();
 
     await user.click(await screen.findByRole('button', { name: 'Invite member' }));
@@ -349,19 +355,6 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
 
     cleanup();
 
-    const generalFocusView = renderSectionRouter('/settings/team?focus=team.general');
-    await waitFor(() => {
-      expect(generalFocusView.router.state.location.searchStr).toBe('');
-    });
-    expect(generalFocusView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
-    expect(
-      generalFocusView.container
-        .querySelector('[data-deeplink-anchor="team.members"]')
-        ?.getAttribute('data-deeplink-highlight'),
-    ).toBeNull();
-
-    cleanup();
-
     const membersFocusView = renderSectionRouter('/settings/team?focus=team.members');
     const membersAnchor = await waitFor(() => {
       const el = membersFocusView.container.querySelector<HTMLElement>('[data-deeplink-anchor="team.members"]');
@@ -373,7 +366,7 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
     await waitFor(() => {
       expect(membersFocusView.router.state.location.searchStr).toBe('');
     });
-    expect(membersFocusView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeNull();
+    expect(membersFocusView.container.querySelector('[data-deeplink-anchor="team.general"]')).toBeTruthy();
   });
 
   it('syncs NotificationsPanel ?tab= and ?filter=, renders clickable safe item.actionPath while ignoring unsafe paths, and marks read on navigation', async () => {

@@ -34,7 +34,7 @@ describe('ModalShell', () => {
       expect(dialog.parentElement?.className).not.toContain('items-center');
       expect(dialog.className).toContain('md:w-[min(960px,calc(100vw-32px))]');
       expect(dialog.className).toContain(
-        'sm:h-[min(760px,calc(100dvh_-_48px_-_2_*_var(--desktop-modal-inset-y,0px)))]',
+        'sm:h-[min(var(--modal-shell-max-h),calc(100dvh_-_2_*_var(--modal-shell-edge-y)_-_2_*_var(--desktop-modal-inset-y,0px)))]',
       );
 
       const closeButton = screen.getByRole('button', { name: 'Dismiss panel' });

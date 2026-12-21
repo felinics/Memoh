@@ -1,7 +1,7 @@
 import type { GetSiteMetaResponse, User } from '@memoh/api-sdk';
-import { Avatar, FieldError, IconButton, InlineInput, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
+import { Avatar, FieldError, IconButton, InlineEditField, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, Pencil, X } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
@@ -38,19 +38,18 @@ export function ProfileCard({
   const { applyFormError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
 
-  const [editingName, setEditingName] = useState<string | null>(null);
-  const [editSessionKey, setEditSessionKey] = useState(0);
+  const [editing, setEditing] = useState(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
 
   const displayName = user?.displayName ?? '';
 
   const updateProfileMutation = useMutation({
-    mutationFn: (input: { readonly nextName: string; readonly rawDraft: string }) =>
+    mutationFn: (input: { readonly nextName: string }) =>
       accountClient.updateMyProfile({ displayName: input.nextName }),
     onSuccess(resp, variables) {
       setInlineError(null);
+      setEditing(false);
       const rpId = (
         webAuthnRpId ??
         queryClient.getQueryData<GetSiteMetaResponse>(portalQueryKeys.siteMeta)?.capabilities?.webauthnRpId ??
@@ -66,7 +65,7 @@ export function ProfileCard({
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
       toast.success(m.common_saved());
     },
-    onError(mutationError, variables) {
+    onError(mutationError) {
       let fieldMessage: string | null = null;
       const result = applyFormError(mutationError, {
         fields: ['displayName'] as const,
@@ -79,13 +78,7 @@ export function ProfileCard({
         },
         fallback: m.common_unknownError(),
       });
-      const message = fieldMessage ?? result.summary ?? m.common_unknownError();
-      setInlineError(message);
-      setEditingName(variables.rawDraft);
-      setEditSessionKey((prev) => prev + 1);
-      if (result.summary) {
-        toast.error(result.summary);
-      }
+      setInlineError(fieldMessage ?? result.summary ?? m.common_unknownError());
     },
     onSettled() {
       savingRef.current = false;
@@ -94,8 +87,7 @@ export function ProfileCard({
 
   function startEditing() {
     setInlineError(null);
-    setEditingName(displayName);
-    setEditSessionKey((prev) => prev + 1);
+    setEditing(true);
   }
 
   function handleCommit(rawValue: string) {
@@ -103,26 +95,22 @@ export function ProfileCard({
     const trimmed = rawValue.trim();
     if (trimmed.length > MAX_DISPLAY_NAME_LENGTH) {
       setInlineError(m.error_violation_max_length_max({ max: String(MAX_DISPLAY_NAME_LENGTH) }));
-      setEditingName(rawValue);
-      setEditSessionKey((prev) => prev + 1);
       return;
     }
     if (trimmed === displayName.trim()) {
       setInlineError(null);
-      setEditingName(null);
+      setEditing(false);
       return;
     }
-    // InlineInput settles on blur or Enter. A failed save mounts a fresh input
-    // with the attempted draft so the user can correct it and retry.
     savingRef.current = true;
     setInlineError(null);
-    setEditingName(null);
-    updateProfileMutation.mutate({ nextName: trimmed, rawDraft: rawValue });
+    updateProfileMutation.mutate({ nextName: trimmed });
   }
 
   function handleCancel() {
+    if (savingRef.current || updateProfileMutation.isPending) return;
     setInlineError(null);
-    setEditingName(null);
+    setEditing(false);
   }
 
   const effectiveDisplayName = updateProfileMutation.isPending ? updateProfileMutation.variables.nextName : displayName;
@@ -164,55 +152,24 @@ export function ProfileCard({
           <Avatar name={identityName || undefined} size="xl" />
           <div className="min-w-0 flex-1">
             <div className="flex h-8 items-center gap-1.5">
-              {editingName !== null ? (
-                <>
-                  <div
-                    role="presentation"
-                    className="flex max-w-64 min-w-0 flex-1 max-md:max-w-none"
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape' && event.defaultPrevented) {
-                        event.stopPropagation();
-                        event.nativeEvent.stopPropagation();
-                      }
-                    }}
-                  >
-                    <InlineInput
-                      key={editSessionKey}
-                      ref={inputRef}
-                      defaultValue={editingName}
-                      allowEmpty
-                      maxLength={MAX_DISPLAY_NAME_LENGTH}
-                      selectOnMount
-                      aria-label={m.account_displayName()}
-                      aria-invalid={Boolean(inlineError)}
-                      variant="field"
-                      placeholder={user?.email || m.auth_displayNamePlaceholder()}
-                      onCommit={handleCommit}
-                      onCancel={handleCancel}
-                    />
-                  </div>
-                  <IconButton
-                    label={m.common_confirm()}
-                    size="sm"
-                    className="max-md:size-9"
-                    disabled={updateProfileMutation.isPending}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => handleCommit(inputRef.current?.value ?? editingName)}
-                  >
-                    <Check size={14} strokeWidth={1.75} aria-hidden="true" />
-                  </IconButton>
-                  <IconButton
-                    label={m.common_cancel()}
-                    size="sm"
-                    quiet
-                    className="max-md:size-9"
-                    disabled={updateProfileMutation.isPending}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={handleCancel}
-                  >
-                    <X size={14} strokeWidth={1.75} aria-hidden="true" />
-                  </IconButton>
-                </>
+              {editing ? (
+                <InlineEditField
+                  defaultValue={displayName}
+                  allowEmpty
+                  maxLength={MAX_DISPLAY_NAME_LENGTH}
+                  selectOnMount
+                  pending={updateProfileMutation.isPending}
+                  confirmLabel={m.common_confirm()}
+                  cancelLabel={m.common_cancel()}
+                  aria-label={m.account_displayName()}
+                  aria-invalid={Boolean(inlineError)}
+                  placeholder={user?.email || m.auth_displayNamePlaceholder()}
+                  onValueChange={() => {
+                    if (inlineError) setInlineError(null);
+                  }}
+                  onCommit={handleCommit}
+                  onCancel={handleCancel}
+                />
               ) : (
                 <>
                   <span className="truncate text-[14.5px] font-medium text-ink">

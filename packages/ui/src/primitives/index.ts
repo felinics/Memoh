@@ -61,7 +61,7 @@ export { createReturnFocusOnKeyboard, returnFocusOnKeyboard, type ReturnFocusOnK
 export { GroupedCard, type GroupedCardProps } from './GroupedCard';
 export { IconButton, type IconButtonProps, type IconButtonSize } from './IconButton';
 export { InlineCopyText, type InlineCopyTextProps } from './InlineCopyText';
-export { InlineInput, type InlineInputProps } from './InlineInput';
+export { InlineEditField, InlineInput, type InlineEditFieldProps, type InlineInputProps } from './InlineInput';
 export { Input, type InputProps } from './Input';
 export {
   InputOTP,
@@ -104,7 +104,7 @@ export {
   type PopoverContentProps,
 } from './Popover';
 export { ScrollArea, type ScrollAreaOverscroll, type ScrollAreaProps } from './ScrollArea';
-export { SearchInput, type SearchInputProps, type SearchInputVariant } from './SearchInput';
+export { SearchInput, type SearchInputProps } from './SearchInput';
 export { SecretInput, type SecretInputProps } from './SecretInput';
 export { Select, type SelectOption, type SelectProps, type SelectVariant } from './Select';
 export { Separator, type SeparatorProps } from './Separator';

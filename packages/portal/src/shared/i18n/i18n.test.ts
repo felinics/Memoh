@@ -355,44 +355,91 @@ describe('Portal core Paraglide v3 i18n', () => {
     }
   });
 
-  it('keeps CJK locale loading healthy when optional CJK webfont fails and retries cleanly later', async () => {
+  it('keeps CJK locale loading healthy when optional simplified Chinese webfont link fails and retries cleanly later', async () => {
     vi.resetModules();
-    let fontAttempts = 0;
     const prevDocument = globalThis.document;
+    const appendedLinks: {
+      rel: string;
+      href: string;
+      attrs: Map<string, string>;
+      listeners: Map<string, () => void>;
+      removed: boolean;
+      setAttribute: (name: string, value: string) => void;
+      addEventListener: (type: string, cb: () => void) => void;
+      removeEventListener: (type: string, cb: () => void) => void;
+      remove: () => void;
+    }[] = [];
+
+    const fakeDocument = {
+      documentElement: { lang: 'en-US' },
+      createElement: () => {
+        const link = {
+          rel: '',
+          href: '',
+          attrs: new Map<string, string>(),
+          listeners: new Map<string, () => void>(),
+          removed: false,
+          setAttribute(name: string, value: string) {
+            this.attrs.set(name, value);
+          },
+          addEventListener(type: string, cb: () => void) {
+            this.listeners.set(type, cb);
+          },
+          removeEventListener(type: string) {
+            this.listeners.delete(type);
+          },
+          remove() {
+            this.removed = true;
+          },
+        };
+        return link;
+      },
+      head: {
+        querySelector: () =>
+          appendedLinks.find((item) => !item.removed && item.attrs.get('data-memoh-cjk-fonts') === 'loaded') ?? null,
+        append: (node: (typeof appendedLinks)[number]) => {
+          appendedLinks.push(node);
+          if (appendedLinks.length === 1) {
+            node.listeners.get('error')?.();
+          } else {
+            node.listeners.get('load')?.();
+          }
+        },
+      },
+    };
     Object.defineProperty(globalThis, 'document', {
       configurable: true,
       writable: true,
-      value: { documentElement: { lang: 'en-US' } },
+      value: fakeDocument,
     });
-    vi.doMock('@memoh/ui/fonts-cjk.css', () => {
-      fontAttempts += 1;
-      if (fontAttempts === 1) {
-        return Promise.reject(new Error('Unable to preload CSS for fonts-cjk.css'));
-      }
-      return {};
-    });
+    vi.doMock('@memoh/ui/fonts-cjk.css?url', () => ({ default: '/assets/misans-vf-test.css' }));
 
     try {
       const fresh = await import('./index');
+      // ja-JP uses local Japanese fallbacks and must never mount the Simplified Chinese MiSans stylesheet.
+      await expect(fresh.setPortalLocale('ja-JP')).resolves.toBeUndefined();
+      expect(appendedLinks).toHaveLength(0);
+
+      // First zh-CN attempt fails the optional stylesheet link; text switching still succeeds and removes the failed link.
       await expect(fresh.setPortalLocale('zh-CN')).resolves.toBeUndefined();
       expect(fresh.getActiveLocale()).toBe('zh-CN');
       expect(fresh.isPortalLocaleLoaded('zh-CN')).toBe(true);
       expect(HAN_SCRIPT_RE.test(fresh.m.auth_welcomeTitle())).toBe(true);
+      expect(appendedLinks).toHaveLength(1);
+      expect(appendedLinks[0]?.rel).toBe('stylesheet');
+      expect(appendedLinks[0]?.href).toBe('/assets/misans-vf-test.css');
+      expect(appendedLinks[0]?.removed).toBe(true);
 
-      await vi.waitFor(() => {
-        expect(fontAttempts).toBe(1);
-      });
-      await new Promise<void>((resolveTick) => {
-        setTimeout(resolveTick, 0);
-      });
-
-      // Re-invoking setPortalLocale('zh-CN') triggers a clean retry rather than reusing a rejected promise.
+      // Re-invoking setPortalLocale('zh-CN') retries cleanly and marks the loaded link without duplicating it later.
       await expect(fresh.setPortalLocale('zh-CN')).resolves.toBeUndefined();
-      await vi.waitFor(() => {
-        expect(fontAttempts).toBe(2);
-      });
+      expect(appendedLinks).toHaveLength(2);
+      expect(appendedLinks[1]?.removed).toBe(false);
+      expect(appendedLinks[1]?.attrs.get('data-memoh-cjk-fonts')).toBe('loaded');
+
+      await expect(fresh.setPortalLocale('zh-CN')).resolves.toBeUndefined();
+      expect(appendedLinks).toHaveLength(2);
     } finally {
-      vi.doUnmock('@memoh/ui/fonts-cjk.css');
+      vi.doUnmock('@memoh/ui/fonts-cjk.css?url');
       if (prevDocument === undefined) {
         Reflect.deleteProperty(globalThis, 'document');
       } else {

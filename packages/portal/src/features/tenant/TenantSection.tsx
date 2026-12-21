@@ -64,7 +64,7 @@ export function TenantSection() {
   const inviteOpen = requestedModal === 'invite' && canOpenInvite;
 
   useEffect(() => {
-    if (!location.hasRouter || (!parsedSearch.modal && !parsedSearch.focus)) return;
+    if (!location.hasRouter || !parsedSearch.modal) return;
     const updates: Record<string, null> = {};
     if (parsedSearch.modal === 'create-team' && !siteMetaQuery.isPending && !multiTenant) {
       updates.modal = null;
@@ -76,15 +76,6 @@ export function TenantSection() {
       ) {
         updates.modal = null;
       }
-    }
-    if (
-      parsedSearch.focus === 'team.general' &&
-      Boolean(activeTenantId) &&
-      !isPendingDeletion &&
-      !siteMetaQuery.isPending &&
-      !multiTenant
-    ) {
-      updates.focus = null;
     }
     if (Object.keys(updates).length === 0) return;
     const nextHref = buildHrefWithUpdatedSearch(location.href, updates);
@@ -99,7 +90,6 @@ export function TenantSection() {
     isPendingDeletion,
     location,
     multiTenant,
-    parsedSearch.focus,
     parsedSearch.modal,
     siteMetaQuery.isPending,
   ]);
@@ -141,9 +131,7 @@ export function TenantSection() {
             <TenantLifecycleCard tenant={activeMembership.tenant} myRole={activeMembership.member?.role ?? ''} />
           </DeepLinkAnchor>
         </DeepLinkAnchor>
-        {multiTenant && activeMembership.tenant.id && (
-          <EntityIdFooterRow label={m.tenant_id()} id={activeMembership.tenant.id} />
-        )}
+        {activeMembership.tenant.id && <EntityIdFooterRow label={m.tenant_id()} id={activeMembership.tenant.id} />}
         {multiTenant && (
           <CreateTenantDialog open={createTenantOpen} onOpenChange={(next) => setModal(next ? 'create-team' : null)} />
         )}
@@ -175,22 +163,20 @@ export function TenantSection() {
           retrying={currentTenantQuery.isFetching}
         />
       )}
-      {multiTenant && (
-        <DeepLinkAnchor id="team.general">
-          <TenantInfoCard
-            key={tenantScopeKey}
-            tenant={tenant}
-            myRole={myRole}
-            canManageTenant={canManageTenant}
-            multiTenant={multiTenant}
-            loading={tenantLoading}
-            error={tenantError}
-            retrying={currentTenantQuery.isFetching}
-            onRetry={() => void currentTenantQuery.refetch()}
-            onOpenCreateTenant={() => setModal('create-team')}
-          />
-        </DeepLinkAnchor>
-      )}
+      <DeepLinkAnchor id="team.general">
+        <TenantInfoCard
+          key={tenantScopeKey}
+          tenant={tenant}
+          myRole={myRole}
+          canManageTenant={canManageTenant}
+          multiTenant={multiTenant}
+          loading={tenantLoading}
+          error={tenantError}
+          retrying={currentTenantQuery.isFetching}
+          onRetry={() => void currentTenantQuery.refetch()}
+          onOpenCreateTenant={() => setModal('create-team')}
+        />
+      </DeepLinkAnchor>
       <DeepLinkAnchor id="team.members">
         <TenantMembersCard
           key={`members:${tenantScopeKey}`}
@@ -223,7 +209,7 @@ export function TenantSection() {
           />
         </DeepLinkAnchor>
       )}
-      {multiTenant && tenant?.id && <EntityIdFooterRow label={m.tenant_id()} id={tenant.id} />}
+      {tenant?.id && <EntityIdFooterRow label={m.tenant_id()} id={tenant.id} />}
       {multiTenant && (
         <CreateTenantDialog open={createTenantOpen} onOpenChange={(next) => setModal(next ? 'create-team' : null)} />
       )}
