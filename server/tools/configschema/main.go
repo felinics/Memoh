@@ -7,17 +7,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 )
 
+const ossSchemaIDBase = "https://raw.githubusercontent.com/felinics/memoh/main/deploy/configs/schemas/"
+
 type schemaTarget struct {
 	filename string
+	id       string
 	title    string
-	cfgType  reflect.Type
+	defaults any
 }
 
 func main() {
@@ -40,23 +42,26 @@ func exportConfigSchemas(outPath string) error {
 	targets := []schemaTarget{
 		{
 			filename: "api.schema.json",
+			id:       ossSchemaIDBase + "api.schema.json",
 			title:    "Memoh 2.0 APIConfig",
-			cfgType:  reflect.TypeFor[bootstrap.APIConfig](),
+			defaults: bootstrap.DefaultAPIConfig(),
 		},
 		{
 			filename: "worker.schema.json",
+			id:       ossSchemaIDBase + "worker.schema.json",
 			title:    "Memoh 2.0 WorkerProcessConfig",
-			cfgType:  reflect.TypeFor[bootstrap.WorkerProcessConfig](),
+			defaults: bootstrap.DefaultWorkerProcessConfig(),
 		},
 		{
 			filename: "allinone.schema.json",
+			id:       ossSchemaIDBase + "allinone.schema.json",
 			title:    "Memoh 2.0 AllInOneConfig",
-			cfgType:  reflect.TypeFor[bootstrap.AllInOneConfig](),
+			defaults: bootstrap.DefaultAllInOneConfig(),
 		},
 	}
 
 	for _, target := range targets {
-		if err := config.WriteJSONSchemaFile(schemasDir, target.filename, target.title, target.cfgType); err != nil {
+		if err := config.WriteJSONSchemaFile(schemasDir, target.filename, target.id, target.title, target.defaults); err != nil {
 			return err
 		}
 	}

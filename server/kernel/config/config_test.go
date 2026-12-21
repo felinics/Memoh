@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -176,7 +175,15 @@ func TestConfigEnvAndFileOverridesAndSecretRedaction(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	logger.Info("loaded", slog.Any("secret", cfg.APIKey))
-	jb, _ := json.Marshal(cfg)
+	jb, marshalErr := json.Marshal(struct {
+		APIKey config.Secret `json:"api_key"`
+	}{APIKey: cfg.APIKey})
+	if marshalErr != nil {
+		t.Fatalf("json.Marshal(secret) failed: %v", marshalErr)
+	}
+	if !strings.Contains(string(jb), "[REDACTED]") {
+		t.Fatalf("expected [REDACTED] in marshaled secret JSON, got %s", string(jb))
+	}
 	combined := fmt.Sprintf("%s | %#v | %s | %s", cfg.APIKey, cfg.APIKey, string(jb), logBuf.String())
 	if strings.Contains(combined, "sk-live-top-secret") {
 		t.Fatalf("secret leaked in formatted output: %s", combined)
@@ -215,7 +222,7 @@ func TestWriteJSONSchemaFilePermissions(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	if err := config.WriteJSONSchemaFile(dir, "sample.schema.json", "Sample Config", reflect.TypeFor[sampleCfg]()); err != nil {
+	if err := config.WriteJSONSchemaFile(dir, "sample.schema.json", "https://example.com/schemas/sample.schema.json", "Sample Config", defaultSampleCfg()); err != nil {
 		t.Fatalf("WriteJSONSchemaFile failed: %v", err)
 	}
 	info, err := os.Stat(filepath.Join(dir, "sample.schema.json"))

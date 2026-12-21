@@ -2,13 +2,21 @@ package config_test
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/felinics/memoh/v2/server/kernel/config"
 )
+
+const testDurationPattern = `^(?:[+-]?0|[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$`
 
 type opaqueMapConfig struct {
 	Driver       string         `json:"driver" doc:"Active driver name"`
@@ -32,20 +40,145 @@ type collidingRootConfig struct {
 	Secondary overlap           `json:"secondary"`
 }
 
+type secretItem struct {
+	Name  string        `json:"name"`
+	Token config.Secret `json:"token"`
+}
+
+type publicItem struct {
+	Name    string        `json:"name"`
+	Timeout time.Duration `json:"timeout,omitzero"`
+}
+
+type hardenedLeafConfig struct {
+	BoolFalse       bool          `json:"bool_false"`
+	BoolTrue        bool          `json:"bool_true"`
+	PtrBoolNil      *bool         `json:"ptr_bool_nil,omitzero"`
+	PtrBoolFalse    *bool         `json:"ptr_bool_false,omitzero"`
+	CountZero       int           `json:"count_zero"`
+	CountPos        int32         `json:"count_pos"`
+	UnsignedZero    uint          `json:"unsigned_zero"`
+	UnsignedPos     uint64        `json:"unsigned_pos"`
+	Ratio           float64       `json:"ratio"`
+	EmptyStr        string        `json:"empty_str,omitzero"`
+	NonEmptyStr     string        `json:"non_empty_str"`
+	EmptySlice      []string      `json:"empty_slice,omitzero"`
+	NonEmptySlice   []string      `json:"non_empty_slice"`
+	ZeroDuration    time.Duration `json:"zero_duration,omitzero"`
+	NonZeroDuration time.Duration `json:"non_zero_duration" doc:"Explicit duration field"`
+	ZeroTime        time.Time     `json:"zero_time,omitzero"`
+	NonZeroTime     time.Time     `json:"non_zero_time,omitzero"`
+	Secret          config.Secret `json:"secret,omitzero"`
+	SecretItems     []secretItem  `json:"secret_items,omitzero"`
+	PublicItems     []publicItem  `json:"public_items,omitzero"`
+}
+
+type sharedPoolDefaults struct {
+	MaxConns    int32         `json:"max_conns"`
+	MinConns    int32         `json:"min_conns"`
+	Timeout     time.Duration `json:"timeout"`
+	Name        string        `json:"name,omitzero"`
+	Flag        bool          `json:"flag"`
+	CommonFalse bool          `json:"common_false"`
+}
+
+type sharedServerDefaults struct {
+	Addr    string        `json:"addr"`
+	Timeout time.Duration `json:"timeout"`
+}
+
+type embeddedAdminServerDefaults struct {
+	Enabled bool `json:"enabled"`
+	sharedServerDefaults
+}
+
+type uninstantiatedItemDefaults struct {
+	Enabled bool `json:"enabled"`
+	Retries int  `json:"retries"`
+}
+
+type sharedDefsRootConfig struct {
+	DB       sharedPoolDefaults           `json:"db"`
+	AdminDB  sharedPoolDefaults           `json:"admin_db"`
+	Public   sharedServerDefaults         `json:"public"`
+	Internal sharedServerDefaults         `json:"internal"`
+	Admin    embeddedAdminServerDefaults  `json:"admin"`
+	Items    []uninstantiatedItemDefaults `json:"items,omitzero"`
+}
+
+type nestedSubDefaults struct {
+	Timeout time.Duration `json:"timeout"`
+}
+
+type optionalMountDefaults struct {
+	Host string            `json:"host"`
+	Sub  nestedSubDefaults `json:"sub"`
+}
+
+type nilPtrConflictRoot struct {
+	Primary   optionalMountDefaults  `json:"primary"`
+	Secondary *optionalMountDefaults `json:"secondary,omitzero"`
+}
+
+type shadowedEmbeddedDefaults struct {
+	Target string `json:"target"`
+}
+
+type nilPtrShadowRoot struct {
+	Target *optionalMountDefaults `json:"target,omitzero"`
+	shadowedEmbeddedDefaults
+}
+
+type cyclicSliceElement struct {
+	Name string              `json:"name"`
+	Next *cyclicSliceElement `json:"next,omitzero"`
+}
+
+type cyclicSliceRoot struct {
+	Nodes []*cyclicSliceElement `json:"nodes,omitzero"`
+}
+
+type offlineRejectLoader struct{}
+
+func (offlineRejectLoader) Load(url string) (any, error) {
+	return nil, fmt.Errorf("unexpected external schema load %q", url)
+}
+
 func TestBuildJSONSchemaDocumentRejectsMapStringAny(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name string
-		typ  reflect.Type
+		name     string
+		defaults any
 	}{
-		{name: "map_string_any", typ: reflect.TypeFor[opaqueMapConfig]()},
-		{name: "bare_any", typ: reflect.TypeFor[opaqueAnyConfig]()},
+		{name: "map_string_any", defaults: opaqueMapConfig{}},
+		{name: "bare_any", defaults: opaqueAnyConfig{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := config.BuildJSONSchemaDocument("Opaque Config", tc.typ); err == nil || !strings.Contains(err.Error(), "unsupported reflect kind interface") {
+			if _, err := config.BuildJSONSchemaDocument("", "Opaque Config", tc.defaults); err == nil || !strings.Contains(err.Error(), "unsupported reflect kind interface") {
 				t.Fatalf("BuildJSONSchemaDocument(%s) = %v, want unsupported reflect kind interface error", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestBuildJSONSchemaDocumentRejectsInvalidDefaults(t *testing.T) {
+	t.Parallel()
+
+	var nilPtr *sampleCfg
+	for _, tc := range []struct {
+		name     string
+		defaults any
+	}{
+		{name: "nil", defaults: nil},
+		{name: "typed_nil_pointer", defaults: nilPtr},
+		{name: "scalar_int", defaults: 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := config.BuildJSONSchemaDocument("", "Invalid Defaults", tc.defaults); err == nil {
+				t.Fatalf("BuildJSONSchemaDocument(%s) unexpectedly succeeded", tc.name)
 			}
 		})
 	}
@@ -68,7 +201,7 @@ func makeLocalConfigB() reflect.Type {
 func TestBuildJSONSchemaDocumentDisambiguatesCollidingDefNames(t *testing.T) {
 	t.Parallel()
 
-	doc, err := config.BuildJSONSchemaDocument("Colliding Config", reflect.TypeFor[collidingRootConfig]())
+	doc, err := config.BuildJSONSchemaDocument("", "Colliding Config", collidingRootConfig{})
 	if err != nil {
 		t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
 	}
@@ -89,11 +222,12 @@ func TestBuildJSONSchemaDocumentDisambiguatesCollidingDefNames(t *testing.T) {
 		{Name: "Left", Type: makeLocalConfigA(), Tag: `json:"left"`},
 		{Name: "Right", Type: makeLocalConfigB(), Tag: `json:"right"`},
 	})
-	dynA, err := config.BuildJSONSchemaDocument("Dynamic Collision", dynamicRoot)
+	dynamicDefaults := reflect.New(dynamicRoot).Elem().Interface()
+	dynA, err := config.BuildJSONSchemaDocument("", "Dynamic Collision", dynamicDefaults)
 	if err != nil {
 		t.Fatalf("BuildJSONSchemaDocument(dynamicRoot) A failed: %v", err)
 	}
-	dynB, err := config.BuildJSONSchemaDocument("Dynamic Collision", dynamicRoot)
+	dynB, err := config.BuildJSONSchemaDocument("", "Dynamic Collision", dynamicDefaults)
 	if err != nil {
 		t.Fatalf("BuildJSONSchemaDocument(dynamicRoot) B failed: %v", err)
 	}
@@ -121,4 +255,360 @@ func TestBuildJSONSchemaDocumentDisambiguatesCollidingDefNames(t *testing.T) {
 	if !bytes.Equal(encA, encB) {
 		t.Fatalf("expected deterministic schema output across runs")
 	}
+}
+
+func TestBuildJSONSchemaDocumentIDDefaultsDurationAndUnsigned(t *testing.T) {
+	t.Parallel()
+
+	const (
+		schemaID = "https://example.com/schemas/hardened.schema.json"
+		sentinel = "dev-internal-rpc-shared-secret-change-me"
+	)
+
+	defaults := hardenedLeafConfig{
+		BoolFalse:       false,
+		BoolTrue:        true,
+		PtrBoolNil:      nil,
+		PtrBoolFalse:    new(false),
+		CountZero:       0,
+		CountPos:        42,
+		UnsignedZero:    0,
+		UnsignedPos:     16,
+		Ratio:           0.25,
+		EmptyStr:        "",
+		NonEmptyStr:     "memoh",
+		EmptySlice:      nil,
+		NonEmptySlice:   []string{"a", "b"},
+		ZeroDuration:    0,
+		NonZeroDuration: 5 * time.Second,
+		ZeroTime:        time.Time{},
+		NonZeroTime:     time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC),
+		Secret:          config.NewSecret(sentinel),
+		SecretItems:     []secretItem{{Name: "dev", Token: config.NewSecret(sentinel)}},
+		PublicItems:     []publicItem{{Name: "primary", Timeout: 250 * time.Millisecond}},
+	}
+
+	doc, err := config.BuildJSONSchemaDocument(schemaID, "Hardened Leaf Config", defaults)
+	if err != nil {
+		t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+	}
+
+	encoded, err := json.Marshal(doc, json.Deterministic(true), jsontext.WithIndent("  "))
+	if err != nil {
+		t.Fatalf("marshal schema: %v", err)
+	}
+
+	if bytes.Contains(encoded, []byte(sentinel)) || bytes.Contains(encoded, []byte("[REDACTED]")) {
+		t.Fatalf("schema output leaked secret material:\n%s", string(encoded))
+	}
+
+	var rawDoc map[string]any
+	if err := json.Unmarshal(encoded, &rawDoc); err != nil {
+		t.Fatalf("unmarshal raw schema: %v", err)
+	}
+	if rawDoc["$schema"] != "https://json-schema.org/draft/2020-12/schema" {
+		t.Fatalf("unexpected $schema: %v", rawDoc["$schema"])
+	}
+	if rawDoc["$id"] != schemaID {
+		t.Fatalf("unexpected $id: %v, want %q", rawDoc["$id"], schemaID)
+	}
+	if _, hasReq := rawDoc["required"]; hasReq {
+		t.Fatalf("root schema must not mark env-injectable fields required: %v", rawDoc["required"])
+	}
+
+	rawProps, ok := rawDoc["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing properties object in raw schema")
+	}
+
+	assertRawPropDefault(t, rawProps, "bool_false", false)
+	assertRawPropDefault(t, rawProps, "bool_true", true)
+	assertRawPropDefault(t, rawProps, "ptr_bool_false", false)
+	assertRawPropDefault(t, rawProps, "count_zero", float64(0))
+	assertRawPropDefault(t, rawProps, "count_pos", float64(42))
+	assertRawPropDefault(t, rawProps, "unsigned_zero", float64(0))
+	assertRawPropDefault(t, rawProps, "unsigned_pos", float64(16))
+	assertRawPropDefault(t, rawProps, "ratio", 0.25)
+	assertRawPropDefault(t, rawProps, "non_empty_str", "memoh")
+	assertRawPropDefault(t, rawProps, "non_zero_duration", "5s")
+	assertRawPropDefault(t, rawProps, "non_zero_time", "2026-12-21T10:00:00Z")
+
+	for _, omitted := range []string{
+		"ptr_bool_nil",
+		"empty_str",
+		"empty_slice",
+		"zero_duration",
+		"zero_time",
+		"secret",
+		"secret_items",
+	} {
+		prop := mustRawProp(t, rawProps, omitted)
+		if _, exists := prop["default"]; exists {
+			t.Fatalf("property %q must not emit default, got %v", omitted, prop["default"])
+		}
+	}
+
+	nonEmptySlice := mustRawProp(t, rawProps, "non_empty_slice")
+	if !reflect.DeepEqual(nonEmptySlice["default"], []any{"a", "b"}) {
+		t.Fatalf("non_empty_slice default = %#v, want [a b]", nonEmptySlice["default"])
+	}
+	publicItems := mustRawProp(t, rawProps, "public_items")
+	wantPublicItems := []any{map[string]any{"name": "primary", "timeout": "250ms"}}
+	if !reflect.DeepEqual(publicItems["default"], wantPublicItems) {
+		t.Fatalf("public_items default = %#v, want %#v", publicItems["default"], wantPublicItems)
+	}
+
+	for _, fieldName := range []string{"unsigned_zero", "unsigned_pos"} {
+		prop := mustRawProp(t, rawProps, fieldName)
+		minVal, hasMin := prop["minimum"]
+		if !hasMin || minVal != float64(0) {
+			t.Fatalf("unsigned property %q minimum = (%v, %v), want (0, true)", fieldName, minVal, hasMin)
+		}
+	}
+	for _, fieldName := range []string{"count_zero", "count_pos"} {
+		prop := mustRawProp(t, rawProps, fieldName)
+		if _, hasMin := prop["minimum"]; hasMin {
+			t.Fatalf("signed property %q must not emit minimum, got %v", fieldName, prop["minimum"])
+		}
+	}
+
+	for _, fieldName := range []string{"zero_duration", "non_zero_duration"} {
+		prop := mustRawProp(t, rawProps, fieldName)
+		if prop["pattern"] != testDurationPattern {
+			t.Fatalf("duration property %q pattern = %v, want %q", fieldName, prop["pattern"], testDurationPattern)
+		}
+		if !reflect.DeepEqual(prop["examples"], []any{"5s", "250ms"}) {
+			t.Fatalf("duration property %q examples = %#v, want [5s 250ms]", fieldName, prop["examples"])
+		}
+	}
+	if desc := mustRawProp(t, rawProps, "non_zero_duration")["description"]; desc != "Explicit duration field" {
+		t.Fatalf("doc tag should override default duration description, got %v", desc)
+	}
+
+	compiled := compileOfflineSchema(t, schemaID, encoded)
+	if compiled.DraftVersion != 2020 {
+		t.Fatalf("compiled schema draft = %d, want 2020", compiled.DraftVersion)
+	}
+
+	for _, validDur := range []string{
+		"0", "+0", "-0",
+		".5s", "-.5s", "+.5s", "1.s", "1h.5m", "+5s", "-5s",
+		"5s", "250ms", "1h30m", "500us", "500µs", "500μs", "1.5s",
+	} {
+		if _, parseErr := time.ParseDuration(validDur); parseErr != nil {
+			t.Fatalf("sanity check: time.ParseDuration(%q) unexpectedly failed: %v", validDur, parseErr)
+		}
+		if err := compiled.Validate(map[string]any{"non_zero_duration": validDur}); err != nil {
+			t.Fatalf("expected valid duration %q to pass schema validation, got %v", validDur, err)
+		}
+	}
+	for _, invalidDur := range []string{"", ".", ".s", "+.s", "-.s", "00", "5", "5秒", "30d", "abc"} {
+		if _, parseErr := time.ParseDuration(invalidDur); parseErr == nil {
+			t.Fatalf("sanity check: time.ParseDuration(%q) unexpectedly succeeded", invalidDur)
+		}
+		if err := compiled.Validate(map[string]any{"non_zero_duration": invalidDur}); err == nil {
+			t.Fatalf("expected invalid duration %q to be rejected by schema", invalidDur)
+		}
+	}
+
+	if err := compiled.Validate(map[string]any{"unsigned_zero": 0, "unsigned_pos": 10}); err != nil {
+		t.Fatalf("expected non-negative unsigned integers to pass, got %v", err)
+	}
+	if err := compiled.Validate(map[string]any{"unsigned_zero": -1}); err == nil {
+		t.Fatal("expected negative unsigned_zero to be rejected by minimum: 0")
+	}
+	if err := compiled.Validate(map[string]any{"unknown_field": true}); err == nil {
+		t.Fatal("expected unknown field to be rejected by additionalProperties: false")
+	}
+}
+
+func TestBuildJSONSchemaDocumentSharedDefsDefaultConsistency(t *testing.T) {
+	t.Parallel()
+
+	defaults := sharedDefsRootConfig{
+		DB: sharedPoolDefaults{
+			MaxConns:    20,
+			MinConns:    2,
+			Timeout:     5 * time.Second,
+			Name:        "primary",
+			Flag:        true,
+			CommonFalse: false,
+		},
+		AdminDB: sharedPoolDefaults{
+			MaxConns:    8,
+			MinConns:    2,
+			Timeout:     5 * time.Second,
+			Name:        "",
+			Flag:        false,
+			CommonFalse: false,
+		},
+		Public: sharedServerDefaults{
+			Addr:    ":18080",
+			Timeout: 5 * time.Second,
+		},
+		Internal: sharedServerDefaults{
+			Addr:    ":19090",
+			Timeout: 5 * time.Second,
+		},
+		Admin: embeddedAdminServerDefaults{
+			Enabled: true,
+			sharedServerDefaults: sharedServerDefaults{
+				Addr:    ":18081",
+				Timeout: 5 * time.Second,
+			},
+		},
+	}
+
+	doc, err := config.BuildJSONSchemaDocument("", "Shared Defs Config", defaults)
+	if err != nil {
+		t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+	}
+
+	poolDefName := strings.TrimPrefix(doc.Properties["db"].Ref, "#/$defs/")
+	poolProps := doc.Defs[poolDefName].Properties
+	for _, conflicting := range []string{"max_conns", "name", "flag"} {
+		if poolProps[conflicting].Default != nil {
+			t.Fatalf("shared %s.%s has inconsistent defaults across mounts, must omit default (got %#v)", poolDefName, conflicting, poolProps[conflicting].Default)
+		}
+	}
+	if poolProps["min_conns"].Default != int64(2) {
+		t.Fatalf("shared %s.min_conns default = %#v, want int64(2)", poolDefName, poolProps["min_conns"].Default)
+	}
+	if poolProps["timeout"].Default != "5s" {
+		t.Fatalf("shared %s.timeout default = %#v, want 5s", poolDefName, poolProps["timeout"].Default)
+	}
+	if poolProps["common_false"].Default != false {
+		t.Fatalf("shared %s.common_false default = %#v, want false", poolDefName, poolProps["common_false"].Default)
+	}
+
+	srvDefName := strings.TrimPrefix(doc.Properties["public"].Ref, "#/$defs/")
+	srvProps := doc.Defs[srvDefName].Properties
+	if srvProps["addr"].Default != nil {
+		t.Fatalf("shared %s.addr differs between :18080 and :19090, must omit default (got %#v)", srvDefName, srvProps["addr"].Default)
+	}
+	if srvProps["timeout"].Default != "5s" {
+		t.Fatalf("shared %s.timeout default = %#v, want 5s", srvDefName, srvProps["timeout"].Default)
+	}
+
+	adminDefName := strings.TrimPrefix(doc.Properties["admin"].Ref, "#/$defs/")
+	adminProps := doc.Defs[adminDefName].Properties
+	if adminProps["enabled"].Default != true {
+		t.Fatalf("embedded owner %s.enabled default = %#v, want true", adminDefName, adminProps["enabled"].Default)
+	}
+	if adminProps["addr"].Default != ":18081" {
+		t.Fatalf("embedded owner %s.addr default = %#v, want :18081", adminDefName, adminProps["addr"].Default)
+	}
+	if !slices.Equal(adminProps["timeout"].Examples, []string{"5s", "250ms"}) {
+		t.Fatalf("embedded owner %s.timeout examples = %v, want [5s 250ms]", adminDefName, adminProps["timeout"].Examples)
+	}
+
+	itemDefName := strings.TrimPrefix(doc.Properties["items"].Items.Ref, "#/$defs/")
+	itemProps := doc.Defs[itemDefName].Properties
+	for _, fieldName := range []string{"enabled", "retries"} {
+		if itemProps[fieldName].Default != nil {
+			t.Fatalf("uninstantiated slice element %s.%s must not synthesize default, got %#v", itemDefName, fieldName, itemProps[fieldName].Default)
+		}
+	}
+}
+
+func TestBuildJSONSchemaDocumentNilPointerStructConflictAndShadowing(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil_pointer_conflicts_with_populated_sibling_and_nested_struct", func(t *testing.T) {
+		t.Parallel()
+		doc, err := config.BuildJSONSchemaDocument("", "Nil Pointer Conflict", nilPtrConflictRoot{
+			Primary: optionalMountDefaults{
+				Host: "db.internal",
+				Sub:  nestedSubDefaults{Timeout: 5 * time.Second},
+			},
+			Secondary: nil,
+		})
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+		}
+		optDefName := strings.TrimPrefix(doc.Properties["primary"].Ref, "#/$defs/")
+		optProps := doc.Defs[optDefName].Properties
+		if optProps["host"].Default != nil {
+			t.Fatalf("shared %s.host must omit default when sibling mount is nil *T, got %#v", optDefName, optProps["host"].Default)
+		}
+		subDefName := strings.TrimPrefix(optProps["sub"].Ref, "#/$defs/")
+		subProps := doc.Defs[subDefName].Properties
+		if subProps["timeout"].Default != nil {
+			t.Fatalf("nested %s.timeout must omit default when parent sibling mount is nil *T, got %#v", subDefName, subProps["timeout"].Default)
+		}
+	})
+
+	t.Run("nil_pointer_field_shadows_later_embedded_struct_field", func(t *testing.T) {
+		t.Parallel()
+		doc, err := config.BuildJSONSchemaDocument("", "Nil Pointer Shadow", nilPtrShadowRoot{
+			Target:                   nil,
+			shadowedEmbeddedDefaults: shadowedEmbeddedDefaults{Target: "leaked-embedded-default"},
+		})
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+		}
+		targetProp := doc.Properties["target"]
+		if targetProp == nil || targetProp.Ref == "" {
+			t.Fatalf("expected direct target *optionalMountDefaults $ref to shadow embedded string field, got %+v", targetProp)
+		}
+		if targetProp.Default != nil {
+			t.Fatalf("shadowed embedded default must not leak onto direct nil *T property, got %#v", targetProp.Default)
+		}
+	})
+
+	t.Run("cyclic_slice_element_terminates_and_omits_default", func(t *testing.T) {
+		t.Parallel()
+		node := &cyclicSliceElement{Name: "loop"}
+		node.Next = node
+		doc, err := config.BuildJSONSchemaDocument("", "Cyclic Slice", cyclicSliceRoot{
+			Nodes: []*cyclicSliceElement{node},
+		})
+		if err != nil {
+			t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
+		}
+		if doc.Properties["nodes"].Default != nil {
+			t.Fatalf("cyclic slice must omit default safely, got %#v", doc.Properties["nodes"].Default)
+		}
+	})
+}
+
+func mustRawProp(t *testing.T, props map[string]any, name string) map[string]any {
+	t.Helper()
+	raw, ok := props[name].(map[string]any)
+	if !ok {
+		t.Fatalf("missing property %q in marshaled schema", name)
+	}
+	return raw
+}
+
+func assertRawPropDefault(t *testing.T, props map[string]any, name string, want any) {
+	t.Helper()
+	prop := mustRawProp(t, props, name)
+	got, exists := prop["default"]
+	if !exists {
+		t.Fatalf("property %q missing default in marshaled JSON, want %#v", name, want)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("property %q default = %#v, want %#v", name, got, want)
+	}
+}
+
+func compileOfflineSchema(t *testing.T, schemaID string, schemaBytes []byte) *jsonschema.Schema {
+	t.Helper()
+	schemaDoc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaBytes))
+	if err != nil {
+		t.Fatalf("jsonschema.UnmarshalJSON: %v", err)
+	}
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
+	c.AssertFormat()
+	c.UseLoader(offlineRejectLoader{})
+	if addErr := c.AddResource(schemaID, schemaDoc); addErr != nil {
+		t.Fatalf("AddResource(%q): %v", schemaID, addErr)
+	}
+	sch, err := c.Compile(schemaID)
+	if err != nil {
+		t.Fatalf("Compile(%q): %v", schemaID, err)
+	}
+	return sch
 }

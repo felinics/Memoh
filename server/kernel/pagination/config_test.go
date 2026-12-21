@@ -1,7 +1,6 @@
 package pagination_test
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -138,7 +137,7 @@ func TestCursorKeyConfigValidationAndRotation(t *testing.T) {
 	}
 
 	// Verify configschema reflection works cleanly on CursorKeyConfig.
-	doc, err := config.BuildJSONSchemaDocument("PaginationCursorKeyConfig", reflect.TypeFor[pagination.CursorKeyConfig]())
+	doc, err := config.BuildJSONSchemaDocument("", "PaginationCursorKeyConfig", pagination.DefaultCursorKeyConfig())
 	if err != nil {
 		t.Fatalf("BuildJSONSchemaDocument: %v", err)
 	}
