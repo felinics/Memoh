@@ -57,7 +57,7 @@ func TestStoreSaveLoadProfileHelpersAndAtomicity(t *testing.T) {
 		p := c.Profile("prod")
 		p.Server = "https://api.example.test"
 		p.Token = "tok_secret_value"
-		p.Team = "team_123"
+		p.TenantID = "tnt_123"
 		p.Subject = "alice@example.test"
 		p.ExpiresAt = exp
 		p.Extra = map[string]string{"env": "live"}
@@ -92,6 +92,14 @@ func TestStoreSaveLoadProfileHelpersAndAtomicity(t *testing.T) {
 		t.Fatalf("unexpected directory entries after atomic save: %v", entries)
 	}
 
+	rawConfig, err := os.ReadFile(store.Path)
+	if err != nil {
+		t.Fatalf("ReadFile config: %v", err)
+	}
+	if !strings.Contains(string(rawConfig), `"tenant_id":"tnt_123"`) || strings.Contains(string(rawConfig), `"team"`) {
+		t.Fatalf("expected neutral tenant_id JSON key on disk, got:\n%s", string(rawConfig))
+	}
+
 	reloaded, err := store.Load()
 	if err != nil {
 		t.Fatalf("Load saved: %v", err)
@@ -100,7 +108,7 @@ func TestStoreSaveLoadProfileHelpersAndAtomicity(t *testing.T) {
 		t.Fatalf("ProfileNames = %v, want [dev prod]", got)
 	}
 	p, ok := reloaded.LookupProfile("")
-	if !ok || p.Server != "https://api.example.test" || p.Token != "tok_secret_value" || !p.ExpiresAt.Equal(exp) {
+	if !ok || p.Server != "https://api.example.test" || p.Token != "tok_secret_value" || p.TenantID != "tnt_123" || !p.ExpiresAt.Equal(exp) {
 		t.Fatalf("unexpected LookupProfile: ok=%v profile=%+v", ok, p)
 	}
 	if !reloaded.DeleteProfile("prod") || reloaded.CurrentProfile != "" {
@@ -306,15 +314,15 @@ func TestProfileEnvResolution(t *testing.T) {
 		CurrentProfile: "prod",
 		Profiles: map[string]*clikit.Profile{
 			"prod": {
-				Server: "https://prod.example.test",
-				Token:  "tok_prod",
-				Team:   "team_prod",
-				Extra:  map[string]string{"actor": "ops-1"},
+				Server:   "https://prod.example.test",
+				Token:    "tok_prod",
+				TenantID: "tnt_prod",
+				Extra:    map[string]string{"actor": "ops-1"},
 			},
 			"stage": {
-				Server: "https://stage.example.test",
-				Token:  "tok_stage",
-				Team:   "team_stage",
+				Server:   "https://stage.example.test",
+				Token:    "tok_stage",
+				TenantID: "tnt_stage",
 			},
 		},
 	}
@@ -327,17 +335,17 @@ func TestProfileEnvResolution(t *testing.T) {
 		DefaultServer: "http://127.0.0.1:18080",
 		TokenFlag:     "token",
 		TokenEnv:      "SAMPLE_TOKEN",
-		TeamFlag:      "team",
-		TeamEnv:       "SAMPLE_TEAM",
+		TenantFlag:    "tenant",
+		TenantEnv:     "SAMPLE_TENANT",
 	}
 
-	var gotServer, gotToken, gotTeam, gotProfile, gotExtra string
+	var gotServer, gotToken, gotTenant, gotProfile, gotExtra string
 	app := clikit.NewApp("sample", "sample")
 	app.GlobalFlags = []clikit.FlagSpec{
 		{Name: "profile", EnvVar: "SAMPLE_PROFILE"},
 		{Name: "server", EnvVar: "SAMPLE_SERVER"},
 		{Name: "token", EnvVar: "SAMPLE_TOKEN"},
-		{Name: "team", EnvVar: "SAMPLE_TEAM"},
+		{Name: "tenant", EnvVar: "SAMPLE_TENANT"},
 		{Name: "actor"},
 	}
 	app.Getenv = func(k string) string {
@@ -353,7 +361,7 @@ func TestProfileEnvResolution(t *testing.T) {
 			gotProfile, _ = env.ActiveProfile(inv, cfg)
 			gotServer = env.ServerURL(inv, cfg)
 			gotToken = env.Token(inv, cfg)
-			gotTeam = env.Team(inv, cfg)
+			gotTenant = env.TenantID(inv, cfg)
 			gotExtra = env.Extra(inv, cfg, "actor", "", "actor", "default-actor")
 			return nil
 		},
@@ -362,15 +370,15 @@ func TestProfileEnvResolution(t *testing.T) {
 	if err := app.Execute(t.Context(), []string{"check", "--server", "https://flag.example.test"}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if gotProfile != "prod" || gotServer != "https://flag.example.test" || gotToken != "tok_from_env" || gotTeam != "team_prod" || gotExtra != "ops-1" {
-		t.Fatalf("unexpected resolved profile: profile=%q server=%q token=%q team=%q extra=%q", gotProfile, gotServer, gotToken, gotTeam, gotExtra)
+	if gotProfile != "prod" || gotServer != "https://flag.example.test" || gotToken != "tok_from_env" || gotTenant != "tnt_prod" || gotExtra != "ops-1" {
+		t.Fatalf("unexpected resolved profile: profile=%q server=%q token=%q tenant=%q extra=%q", gotProfile, gotServer, gotToken, gotTenant, gotExtra)
 	}
 
 	if err := app.Execute(t.Context(), []string{"check", "--profile", "stage"}); err != nil {
 		t.Fatalf("Execute stage: %v", err)
 	}
-	if gotProfile != "stage" || gotServer != "https://stage.example.test" || gotTeam != "team_stage" || gotExtra != "default-actor" {
-		t.Fatalf("unexpected stage profile: profile=%q server=%q team=%q extra=%q", gotProfile, gotServer, gotTeam, gotExtra)
+	if gotProfile != "stage" || gotServer != "https://stage.example.test" || gotTenant != "tnt_stage" || gotExtra != "default-actor" {
+		t.Fatalf("unexpected stage profile: profile=%q server=%q tenant=%q extra=%q", gotProfile, gotServer, gotTenant, gotExtra)
 	}
 }
 

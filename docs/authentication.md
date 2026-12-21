@@ -349,7 +349,7 @@ Sign in with one of five modes:
 | `memoh auth login --prompt --otp` | Interactive Email OTP sign-in in the terminal (requires a host `OutboundMailer`; pass `--email your_email` to skip the email prompt). Mints and saves a personal access token. | You sign in with Email OTP without a browser. |
 | `memoh auth set-token --stdin` | Verifies and saves an existing `mc_pat_*` token into the active profile. Accepts `--stdin`, a positional argument, an interactive prompt, or `memoh auth login --token your_pat_token`. | You run the CLI in CI or another automated job. |
 
-Pass `--name token_label`, `--scopes scope_list`, or `--team-id your_team_id` to label or scope tokens minted during `memoh auth login`. Check or end your session with `memoh auth whoami`, `memoh auth status`, and `memoh auth logout`.
+Pass `--name token_label`, `--scopes scope_list`, or `--scoped-tenant-id tnt_your_tenant_id` to label or scope tokens minted during `memoh auth login` (matching `memoh token create --scoped-tenant-id`). Check or end your session with `memoh auth whoami`, `memoh auth status`, and `memoh auth logout`.
 
 ### Everyday commands and output
 
@@ -364,7 +364,7 @@ The CLI covers account, team, credential, and inbox tasks:
 | `memoh site` | `meta` prints `SiteService/GetSiteMeta` capabilities |
 | `memoh version` | Prints the CLI build version |
 
-Table output adapts to your terminal and honors `NO_COLOR`. Interactive entrypoints (`memoh team`, `memoh team-key`, `--team`, `MEMOH_TEAM`, help text, and the custom `memoh team switch` view) use `Team` wording matching the web portal, while generic unary table headers (such as `TENANT.ID` and `TENANT.SLUG`), RPC-derived flags (such as `--scoped-tenant-id` and `--scope-tenant-id`), and machine output (`--json` / `--jsonl`) pass through the underlying API contract fields (`tenant_id`, `tnt_*`) directly. List commands page with `--limit`, `--page-token`, or `--all`. Errors print the server error code with `request_id` and `trace_id` for log correlation.
+Table output adapts to your terminal and honors `NO_COLOR`. Interactive entrypoints (`memoh team`, `memoh team-key`, `--team`, `MEMOH_TEAM`, help text, and the custom `memoh team switch` view) use `Team` wording matching the web portal, while generic unary table headers (such as `TENANT.ID` and `TENANT.SLUG`), RPC payload flags (such as `--scoped-tenant-id` and `--scope-tenant-id`), `config.json` profiles, and machine output (`--json` / `--jsonl`, including `auth status --json` and `profile * --json`) pass through the underlying API contract fields (`tenant_id`, `tnt_*`) directly. List commands page with `--limit`, `--page-token`, or `--all`. Errors print the server error code with `request_id` and `trace_id` for log correlation.
 
 ### Exit codes
 

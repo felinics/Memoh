@@ -88,8 +88,8 @@ func New(cfg Config) *Runtime {
 			DefaultServer: DefaultServerURL,
 			TokenFlag:     FlagToken,
 			TokenEnv:      EnvToken,
-			TeamFlag:      FlagTeam,
-			TeamEnv:       EnvTeam,
+			TenantFlag:    FlagTeam,
+			TenantEnv:     EnvTeam,
 		},
 	}
 }
@@ -113,7 +113,7 @@ func (rt *Runtime) GlobalFlags() []clikit.FlagSpec {
 			Name:        FlagTeam,
 			Type:        clikit.FlagString,
 			EnvVar:      EnvTeam,
-			Description: "Active team ID (tenant tnt_...) sent via " + httpkit.DefaultTenantHeader,
+			Description: "Active team tenant ID (tnt_...) sent via " + httpkit.DefaultTenantHeader,
 		},
 		{
 			Name:        FlagProfile,
@@ -156,9 +156,9 @@ func (rt *Runtime) Token(inv *clikit.Invocation, cfg *clikit.Config) string {
 	return rt.env.Token(inv, cfg)
 }
 
-// TeamID resolves the active team identifier using flag > env > profile precedence.
-func (rt *Runtime) TeamID(inv *clikit.Invocation, cfg *clikit.Config) string {
-	return rt.env.Team(inv, cfg)
+// TenantID resolves the active tenant identifier using flag > env > profile precedence.
+func (rt *Runtime) TenantID(inv *clikit.Invocation, cfg *clikit.Config) string {
+	return rt.env.TenantID(inv, cfg)
 }
 
 // RPC constructs a configured ConnectRPC client for the current invocation.
@@ -179,7 +179,7 @@ func (rt *Runtime) RPC(_ context.Context, inv *clikit.Invocation, requireAuth bo
 			fmt.Sprintf("run '%s auth login' or set %s", AppName, EnvToken),
 		)
 	}
-	return rt.NewRPCWith(inv, rt.ServerURL(inv, cfg), token, rt.TeamID(inv, cfg))
+	return rt.NewRPCWith(inv, rt.ServerURL(inv, cfg), token, rt.TenantID(inv, cfg))
 }
 
 // PublicRPC constructs an unauthenticated ConnectRPC client targeting the resolved server.
@@ -192,14 +192,14 @@ func (rt *Runtime) PublicRPC(_ context.Context, inv *clikit.Invocation) (*clikit
 	if err != nil {
 		return nil, err
 	}
-	return rt.NewRPCWith(inv, rt.ServerURL(inv, cfg), "", rt.TeamID(inv, cfg))
+	return rt.NewRPCWith(inv, rt.ServerURL(inv, cfg), "", rt.TenantID(inv, cfg))
 }
 
 // NewRPCWith constructs an RPC client bound to inv so response metadata is captured per invocation.
-func (rt *Runtime) NewRPCWith(inv *clikit.Invocation, baseURL, token, teamID string) (*clikit.RPC, error) {
+func (rt *Runtime) NewRPCWith(inv *clikit.Invocation, baseURL, token, tenantID string) (*clikit.RPC, error) {
 	headers := map[string]string{}
-	if teamID != "" {
-		headers[httpkit.DefaultTenantHeader] = teamID
+	if tenantID != "" {
+		headers[httpkit.DefaultTenantHeader] = tenantID
 	}
 	return inv.NewRPC(clikit.ClientConfig{
 		BaseURL:   baseURL,

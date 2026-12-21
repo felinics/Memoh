@@ -37,7 +37,7 @@ memoh auth whoami
 memoh team list --output json
 ```
 
-`memoh auth login` 会打开前端的 `/device` 授权确认页，并将凭据以 `0600` 权限写入 `$XDG_CONFIG_HOME/memoh/config.json`。连接远端实例时通过 `--server` 或 `MEMOH_SERVER` 指定地址（默认 `http://127.0.0.1:18080`）。无图形界面的主机可加 `--no-browser`；终端内密码登录用 `--prompt`，邮箱 OTP 登录用 `--prompt --otp`，并可传 `--team-id` 将签发令牌限定到单个租户；在 CI 中可用 `memoh auth set-token --stdin`（或 `memoh auth login --token`）绑定已有的 `mc_pat_*` 令牌。全部命令、环境变量与退出码见 [CLI sign-in with memoh](docs/authentication.md#cli-sign-in-with-memoh)。
+`memoh auth login` 会打开前端的 `/device` 授权确认页，并将凭据以 `0600` 权限写入 `$XDG_CONFIG_HOME/memoh/config.json`。连接远端实例时通过 `--server` 或 `MEMOH_SERVER` 指定地址（默认 `http://127.0.0.1:18080`）。无图形界面的主机可加 `--no-browser`；终端内密码登录用 `--prompt`，邮箱 OTP 登录用 `--prompt --otp`，并可传 `--scoped-tenant-id` 将签发令牌限定到单个租户；在 CI 中可用 `memoh auth set-token --stdin`（或 `memoh auth login --token`）绑定已有的 `mc_pat_*` 令牌。全部命令、环境变量与退出码见 [CLI sign-in with memoh](docs/authentication.md#cli-sign-in-with-memoh)。
 
 ## 本地开发快速启动
 

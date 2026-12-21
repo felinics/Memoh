@@ -27,8 +27,8 @@ type Profile struct {
 	Token string `json:"token,omitempty"`
 	// TokenID identifies the stored credential server-side, when known.
 	TokenID string `json:"token_id,omitempty"`
-	// Team is the selected team identifier, when the server is multi-tenant.
-	Team string `json:"team,omitempty"`
+	// TenantID is the selected tenant identifier, when the server is multi-tenant.
+	TenantID string `json:"tenant_id,omitempty"`
 	// Subject is a display label for the signed-in principal.
 	Subject string `json:"subject,omitempty"`
 	// ExpiresAt is the credential expiry, when known.

@@ -195,7 +195,7 @@ func TestProfileCommandGroupAndTokenRedaction(t *testing.T) {
 		p.Server = "https://api.example.test"
 		p.Token = secretProd
 		p.TokenID = "pat_prod_1"
-		p.Team = "team_acme"
+		p.TenantID = "tnt_acme"
 		p.Subject = "alice@example.test"
 		p.ExpiresAt = exp
 		p.Extra = map[string]string{"region": "us-west", "tier": "primary"}
@@ -242,6 +242,9 @@ func TestProfileCommandGroupAndTokenRedaction(t *testing.T) {
 		t.Fatalf("profile list --json exit=%d stderr=%s", code, stderr.String())
 	}
 	assertNoTokenLeak("list json", stdout.String())
+	if !strings.Contains(stdout.String(), `"tenant_id": "tnt_acme"`) || strings.Contains(stdout.String(), `"team"`) {
+		t.Fatalf("expected tenant_id JSON key in profile list:\n%s", stdout.String())
+	}
 	var listRes clikit.ProfileListResult
 	if uErr := json.Unmarshal(stdout.Bytes(), &listRes); uErr != nil {
 		t.Fatalf("unmarshal ProfileListResult: %v\n%s", uErr, stdout.String())
@@ -252,7 +255,7 @@ func TestProfileCommandGroupAndTokenRedaction(t *testing.T) {
 	if listRes.Items[0].Name != "local" || listRes.Items[0].Current || !listRes.Items[0].HasToken {
 		t.Fatalf("unexpected first item: %+v", listRes.Items[0])
 	}
-	if listRes.Items[1].Name != "prod" || !listRes.Items[1].Current || !listRes.Items[1].HasToken || listRes.Items[1].Team != "team_acme" || listRes.Items[1].TokenID != "pat_prod_1" {
+	if listRes.Items[1].Name != "prod" || !listRes.Items[1].Current || !listRes.Items[1].HasToken || listRes.Items[1].TenantID != "tnt_acme" || listRes.Items[1].TokenID != "pat_prod_1" {
 		t.Fatalf("unexpected second item: %+v", listRes.Items[1])
 	}
 
@@ -261,8 +264,8 @@ func TestProfileCommandGroupAndTokenRedaction(t *testing.T) {
 		t.Fatalf("profile list table exit=%d stderr=%s", code, stderr.String())
 	}
 	assertNoTokenLeak("list table", stdout.String())
-	if !strings.Contains(stdout.String(), "TEAM") || !strings.Contains(stdout.String(), "team_acme") {
-		t.Fatalf("expected team column in table output:\n%s", stdout.String())
+	if !strings.Contains(stdout.String(), "TENANT_ID") || !strings.Contains(stdout.String(), "tnt_acme") {
+		t.Fatalf("expected tenant_id column in table output:\n%s", stdout.String())
 	}
 
 	stdout.Reset()
@@ -279,11 +282,14 @@ func TestProfileCommandGroupAndTokenRedaction(t *testing.T) {
 		t.Fatalf("profile current --json exit=%d stderr=%s", code, stderr.String())
 	}
 	assertNoTokenLeak("current json", stdout.String())
+	if !strings.Contains(stdout.String(), `"tenant_id": "tnt_acme"`) || strings.Contains(stdout.String(), `"team"`) {
+		t.Fatalf("expected tenant_id JSON key in profile current:\n%s", stdout.String())
+	}
 	var curRes clikit.ProfileCurrentResult
 	if uErr := json.Unmarshal(stdout.Bytes(), &curRes); uErr != nil {
 		t.Fatalf("unmarshal ProfileCurrentResult: %v\n%s", uErr, stdout.String())
 	}
-	if curRes.Profile != "prod" || !curRes.Configured || !curRes.HasToken || curRes.TokenID != "pat_prod_1" {
+	if curRes.Profile != "prod" || !curRes.Configured || !curRes.HasToken || curRes.TenantID != "tnt_acme" || curRes.TokenID != "pat_prod_1" {
 		t.Fatalf("unexpected ProfileCurrentResult: %+v", curRes)
 	}
 
@@ -302,11 +308,14 @@ func TestProfileCommandGroupAndTokenRedaction(t *testing.T) {
 		t.Fatalf("profile show default exit=%d stderr=%s", code, stderr.String())
 	}
 	assertNoTokenLeak("show json", stdout.String())
+	if !strings.Contains(stdout.String(), `"tenant_id": "tnt_acme"`) || strings.Contains(stdout.String(), `"team"`) {
+		t.Fatalf("expected tenant_id JSON key in profile show:\n%s", stdout.String())
+	}
 	var showRes clikit.ProfileSummary
 	if uErr := json.Unmarshal(stdout.Bytes(), &showRes); uErr != nil {
 		t.Fatalf("unmarshal ProfileSummary: %v\n%s", uErr, stdout.String())
 	}
-	if showRes.Name != "prod" || !showRes.HasToken || showRes.Extra["region"] != "us-west" || !showRes.ExpiresAt.Equal(exp) {
+	if showRes.Name != "prod" || !showRes.HasToken || showRes.TenantID != "tnt_acme" || showRes.Extra["region"] != "us-west" || !showRes.ExpiresAt.Equal(exp) {
 		t.Fatalf("unexpected ProfileSummary: %+v", showRes)
 	}
 

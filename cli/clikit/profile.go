@@ -31,10 +31,10 @@ type ProfileEnv struct {
 	TokenFlag string
 	// TokenEnv is the environment variable overriding the bearer token.
 	TokenEnv string
-	// TeamFlag is the optional global flag name overriding the active team identifier.
-	TeamFlag string
-	// TeamEnv is the optional environment variable overriding the active team identifier.
-	TeamEnv string
+	// TenantFlag is the optional global flag name overriding the active tenant identifier.
+	TenantFlag string
+	// TenantEnv is the optional environment variable overriding the active tenant identifier.
+	TenantEnv string
 }
 
 // ResolveSetting returns the first non-empty trimmed value following flag > env > profile > fallback precedence.
@@ -107,14 +107,14 @@ func (e ProfileEnv) Token(inv *Invocation, cfg *Config) string {
 	return ResolveSetting(flagExplicit(inv, e.TokenFlag), envValue(inv, e.TokenEnv), profileVal, "")
 }
 
-// Team resolves the active team identifier using flag > env > profile precedence.
-func (e ProfileEnv) Team(inv *Invocation, cfg *Config) string {
+// TenantID resolves the active tenant identifier using flag > env > profile precedence.
+func (e ProfileEnv) TenantID(inv *Invocation, cfg *Config) string {
 	_, p := e.ActiveProfile(inv, cfg)
 	profileVal := ""
 	if p != nil {
-		profileVal = p.Team
+		profileVal = p.TenantID
 	}
-	return ResolveSetting(flagExplicit(inv, e.TeamFlag), envValue(inv, e.TeamEnv), profileVal, "")
+	return ResolveSetting(flagExplicit(inv, e.TenantFlag), envValue(inv, e.TenantEnv), profileVal, "")
 }
 
 // Extra resolves an application-specific key stored in Profile.Extra using flag > env > profile > fallback precedence.

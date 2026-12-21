@@ -101,7 +101,7 @@ func switchCommand(
 		Short: "Select the active team by ID or slug",
 		Usage: "<team_id|slug>",
 		Args: []clikit.ArgSpec{
-			{Name: "team", Description: "Team ID or slug", Required: true},
+			{Name: "team", Description: "Team tenant ID (tnt_...) or slug", Required: true},
 		},
 		Annotations: clikit.Annotations{Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -121,7 +121,7 @@ func switchCommand(
 			profileName := ""
 			if err := store.Update(func(c *clikit.Config) error {
 				profileName = c.ResolveName(rt.ProfileName(inv))
-				c.Profile(profileName).Team = matched.GetId()
+				c.Profile(profileName).TenantID = matched.GetId()
 				return nil
 			}); err != nil {
 				return err

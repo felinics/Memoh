@@ -551,6 +551,7 @@ func paginateTenantRead[T any](ctx context.Context, s *Service, spec tenantCurso
 }
 
 // UpdateTenant updates mutable profile fields (display_name and/or slug) on a visible tenant.
+// In single_tenant mode, display_name updates are permitted while changing slug is rejected.
 func (s *Service) UpdateTenant(ctx context.Context, in public.UpdateTenantInput) (public.Tenant, error) {
 	if err := s.checkTenantActor(in.TenantActor); err != nil {
 		return public.Tenant{}, err
@@ -564,6 +565,9 @@ func (s *Service) UpdateTenant(ctx context.Context, in public.UpdateTenantInput)
 		tenantAgg := domain.RehydrateTenant(tenant, nil)
 		if updErr := tenantAgg.UpdateProfile(in.DisplayName, in.Slug, now); updErr != nil {
 			return updErr
+		}
+		if s.settings.IsSingleTenant() && in.Slug != nil && tenantAgg.Record.Slug != tenant.Slug {
+			return s.requireMultiTenant(txCtx, "update_tenant_slug")
 		}
 		var saveErr error
 		updated, saveErr = s.tenants.UpdateTenantProfile(txCtx, tx, in.TenantID, tenantAgg.Record.DisplayName, tenantAgg.Record.Slug, now)

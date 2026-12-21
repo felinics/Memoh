@@ -41,22 +41,27 @@ type fakeCustomerServer struct {
 	notificationsv1connect.UnimplementedNotificationServiceHandler
 	sitev1connect.UnimplementedSiteServiceHandler
 
-	polls            atomic.Int32
-	createTeamCalls  atomic.Int32
-	mu               sync.Mutex
-	lastAuth         string
-	lastTeamHdr      string
-	lastCreateTeamIn *iamv1.CreateTenantRequest
-	lastUpdateTeamIn *iamv1.UpdateTenantRequest
-	lastMemberRoleIn *iamv1.UpdateTenantMemberRoleRequest
-	lastRemoveUserID string
-	lastInviteToken  string
-	lastScopesIn     *iamv1.GetGrantableScopesRequest
-	lastPrefsSetIn   *notifv1.UpdatePreferencesRequest
-	lastPrefsResetIn *notifv1.ResetPreferencesRequest
+	polls             atomic.Int32
+	createTeamCalls   atomic.Int32
+	mu                sync.Mutex
+	lastAuth          string
+	lastTenantHdr     string
+	lastStartDeviceIn *iamv1.StartDeviceAuthorizationRequest
+	lastCreatePATIn   *iamv1.CreatePersonalAccessTokenRequest
+	lastCreateTeamIn  *iamv1.CreateTenantRequest
+	lastUpdateTeamIn  *iamv1.UpdateTenantRequest
+	lastMemberRoleIn  *iamv1.UpdateTenantMemberRoleRequest
+	lastRemoveUserID  string
+	lastInviteToken   string
+	lastScopesIn      *iamv1.GetGrantableScopesRequest
+	lastPrefsSetIn    *notifv1.UpdatePreferencesRequest
+	lastPrefsResetIn  *notifv1.ResetPreferencesRequest
 }
 
-func (s *fakeCustomerServer) StartDeviceAuthorization(_ context.Context, _ *iamv1.StartDeviceAuthorizationRequest) (*iamv1.StartDeviceAuthorizationResponse, error) {
+func (s *fakeCustomerServer) StartDeviceAuthorization(_ context.Context, req *iamv1.StartDeviceAuthorizationRequest) (*iamv1.StartDeviceAuthorizationResponse, error) {
+	s.mu.Lock()
+	s.lastStartDeviceIn = req
+	s.mu.Unlock()
 	return &iamv1.StartDeviceAuthorizationResponse{
 		DeviceCode:              "dev_code_1",
 		UserCode:                "BCDF-GHJK",
@@ -89,7 +94,7 @@ func (s *fakeCustomerServer) LoginWithPassword(_ context.Context, req *iamv1.Log
 		return nil, connect.NewError(connect.CodeUnauthenticated, "invalid credentials")
 	}
 	return &iamv1.LoginWithPasswordResponse{
-		ActiveTenantId: "team_1",
+		ActiveTenantId: "tnt_1",
 		MfaTicket:      "mfa_ticket_1",
 	}, nil
 }
@@ -98,10 +103,13 @@ func (s *fakeCustomerServer) VerifyMFAChallenge(_ context.Context, req *iamv1.Ve
 	if req.GetMfaTicket() != "mfa_ticket_1" || req.GetTotpCode() != "123456" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, "invalid mfa code")
 	}
-	return &iamv1.VerifyMFAChallengeResponse{ActiveTenantId: "team_2"}, nil
+	return &iamv1.VerifyMFAChallengeResponse{ActiveTenantId: "tnt_2"}, nil
 }
 
 func (s *fakeCustomerServer) CreatePersonalAccessToken(_ context.Context, req *iamv1.CreatePersonalAccessTokenRequest) (*iamv1.CreatePersonalAccessTokenResponse, error) {
+	s.mu.Lock()
+	s.lastCreatePATIn = req
+	s.mu.Unlock()
 	return &iamv1.CreatePersonalAccessTokenResponse{
 		RawToken: "mc_pat_from_prompt_login",
 		Token: &iamv1.PersonalAccessToken{
@@ -134,13 +142,13 @@ func (s *fakeCustomerServer) ListMyTenants(_ context.Context, req *iamv1.ListMyT
 	if req.GetPageToken() == "page-2" {
 		return &iamv1.ListMyTenantsResponse{
 			Items: []*iamv1.TenantMembership{
-				{Tenant: &iamv1.Tenant{Id: "team_2", Slug: "beta", DisplayName: "Beta"}},
+				{Tenant: &iamv1.Tenant{Id: "tnt_2", Slug: "beta", DisplayName: "Beta"}},
 			},
 		}, nil
 	}
 	return &iamv1.ListMyTenantsResponse{
 		Items: []*iamv1.TenantMembership{
-			{Tenant: &iamv1.Tenant{Id: "team_1", Slug: "acme", DisplayName: "Acme"}},
+			{Tenant: &iamv1.Tenant{Id: "tnt_1", Slug: "acme", DisplayName: "Acme"}},
 		},
 		NextPageToken: "page-2",
 	}, nil
@@ -157,7 +165,7 @@ func (s *fakeCustomerServer) CreateTenant(_ context.Context, req *iamv1.CreateTe
 	}
 	return &iamv1.CreateTenantResponse{
 		Membership: &iamv1.TenantMembership{
-			Tenant: &iamv1.Tenant{Id: "team_new", Slug: slug, DisplayName: req.GetDisplayName()},
+			Tenant: &iamv1.Tenant{Id: "tnt_new", Slug: slug, DisplayName: req.GetDisplayName()},
 		},
 	}, nil
 }
@@ -168,7 +176,7 @@ func (s *fakeCustomerServer) AcceptTenantInvitation(_ context.Context, req *iamv
 	s.mu.Unlock()
 	return &iamv1.AcceptTenantInvitationResponse{
 		Membership: &iamv1.TenantMembership{
-			Tenant: &iamv1.Tenant{Id: "team_inv", Slug: "invited", DisplayName: "Invited"},
+			Tenant: &iamv1.Tenant{Id: "tnt_inv", Slug: "invited", DisplayName: "Invited"},
 		},
 	}, nil
 }
@@ -178,7 +186,7 @@ func (s *fakeCustomerServer) UpdateTenant(_ context.Context, req *iamv1.UpdateTe
 	s.lastUpdateTeamIn = req
 	s.mu.Unlock()
 	return &iamv1.UpdateTenantResponse{
-		Tenant: &iamv1.Tenant{Id: "team_1", Slug: req.GetSlug(), DisplayName: req.GetDisplayName()},
+		Tenant: &iamv1.Tenant{Id: "tnt_1", Slug: req.GetSlug(), DisplayName: req.GetDisplayName()},
 	}, nil
 }
 
@@ -230,7 +238,7 @@ func (s *fakeCustomerServer) GetSiteMeta(_ context.Context, _ *sitev1.GetSiteMet
 func (s *fakeCustomerServer) headers() (string, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.lastAuth, s.lastTeamHdr
+	return s.lastAuth, s.lastTenantHdr
 }
 
 func newTestServer(t *testing.T, svc *fakeCustomerServer) *httptest.Server {
@@ -247,7 +255,7 @@ func newTestServer(t *testing.T, svc *fakeCustomerServer) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		svc.mu.Lock()
 		svc.lastAuth = r.Header.Get("Authorization")
-		svc.lastTeamHdr = r.Header.Get(httpkit.DefaultTenantHeader)
+		svc.lastTenantHdr = r.Header.Get(httpkit.DefaultTenantHeader)
 		svc.mu.Unlock()
 		w.Header().Set("X-Request-ID", "req-"+r.Header.Get(httpkit.DefaultTenantHeader))
 		mux.ServeHTTP(w, r)
@@ -339,11 +347,14 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 		t.Fatalf("unauthenticated whoami exit=%d, want %d", code, clikit.ExitConfig)
 	}
 
-	// 3. Device flow login opens browser URL, polls pending -> token, and persists profile.
+	// 3. Device flow login opens browser URL, passes --scoped-tenant-id, polls pending -> token, and persists profile.
 	stdout.Reset()
 	stderr.Reset()
-	if code := app.Run(t.Context(), []string{"--server", srv.URL, "auth", "login"}); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "auth", "login", "--scoped-tenant-id", "tnt_1"}); code != clikit.ExitOK {
 		t.Fatalf("auth login exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastStartDeviceIn.GetScopedTenantId() != "tnt_1" {
+		t.Fatalf("StartDeviceAuthorization ScopedTenantId = %q, want tnt_1", svc.lastStartDeviceIn.GetScopedTenantId())
 	}
 	if openedURL != "https://app.example.test/device?code=BCDF-GHJK" {
 		t.Fatalf("openedURL = %q", openedURL)
@@ -352,7 +363,30 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 		t.Fatalf("expected subject in login output:\n%s", stdout.String())
 	}
 
-	// 3b. Auth status after login reports typed JSON bool authenticated=true and supports --fields.
+	// 3a. Legacy --team-id flag is rejected cleanly (no duplicate alias).
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "auth", "login", "--team-id", "tnt_1"}); code != clikit.ExitUsage {
+		t.Fatalf("legacy --team-id exit=%d, want %d; stderr=%s", code, clikit.ExitUsage, stderr.String())
+	}
+
+	// 3b. Auth status after login emits neutral "tenant_id" JSON key (never "team") and supports --fields.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"auth", "status", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth status full JSON exit=%d stderr=%s", code, stderr.String())
+	}
+	var fullStatus map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &fullStatus); err != nil {
+		t.Fatalf("unmarshal full auth status JSON: %v\n%s", err, stdout.String())
+	}
+	if fullStatus["tenant_id"] != "tnt_1" || fullStatus["authenticated"] != true {
+		t.Fatalf("unexpected full auth status JSON: %v", fullStatus)
+	}
+	if _, hasTeamKey := fullStatus["team"]; hasTeamKey {
+		t.Fatalf("auth status JSON must not emit legacy team key: %v", fullStatus)
+	}
+
 	stdout.Reset()
 	stderr.Reset()
 	if code := app.Run(t.Context(), []string{"auth", "status", "--json", "--fields", "profile,authenticated"}); code != clikit.ExitOK {
@@ -380,15 +414,15 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	if code := app.Run(t.Context(), []string{"inbox", "unread-count"}); code != clikit.ExitOK {
 		t.Fatalf("inbox unread-count exit=%d stderr=%s", code, stderr.String())
 	}
-	lastAuth, lastTeamHdr := svc.headers()
-	if lastAuth != "Bearer mc_pat_test_device_token" || lastTeamHdr != "team_1" {
-		t.Fatalf("unexpected headers: auth=%q team=%q", lastAuth, lastTeamHdr)
+	lastAuth, lastTenantHdr := svc.headers()
+	if lastAuth != "Bearer mc_pat_test_device_token" || lastTenantHdr != "tnt_1" {
+		t.Fatalf("unexpected headers: auth=%q tenant=%q", lastAuth, lastTenantHdr)
 	}
 	if !strings.Contains(stdout.String(), "7") {
 		t.Fatalf("expected unread count 7, got %s", stdout.String())
 	}
 
-	// 4b. Switch team paginates across multiple ListMyTeams pages to find teams beyond page 1.
+	// 4b. Switch team paginates across multiple ListMyTenants pages to find teams beyond page 1.
 	stdout.Reset()
 	stderr.Reset()
 	if code := app.Run(t.Context(), []string{"team", "switch", "beta", "--json"}); code != clikit.ExitOK {
@@ -398,7 +432,7 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &switchOut); err != nil {
 		t.Fatalf("unmarshal team switch JSON: %v\n%s", err, stdout.String())
 	}
-	if switchOut["tenant_id"] != "team_2" || switchOut["slug"] != "beta" {
+	if switchOut["tenant_id"] != "tnt_2" || switchOut["slug"] != "beta" {
 		t.Fatalf("unexpected team switch JSON: %v", switchOut)
 	}
 	stdout.Reset()
@@ -406,9 +440,26 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	if code := app.Run(t.Context(), []string{"inbox", "unread-count"}); code != clikit.ExitOK {
 		t.Fatalf("inbox unread-count (page 2 team) exit=%d stderr=%s", code, stderr.String())
 	}
-	_, lastTeamHdr = svc.headers()
-	if lastTeamHdr != "team_2" {
-		t.Fatalf("expected switched team header team_2, got %q", lastTeamHdr)
+	_, lastTenantHdr = svc.headers()
+	if lastTenantHdr != "tnt_2" {
+		t.Fatalf("expected switched tenant header tnt_2, got %q", lastTenantHdr)
+	}
+
+	// 4b2. profile {list,current,show} --json and auth status --json all agree on "tenant_id": "tnt_2".
+	for _, sub := range [][]string{
+		{"auth", "status", "--json"},
+		{"profile", "current", "--json"},
+		{"profile", "show", "--json"},
+		{"profile", "list", "--json"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := app.Run(t.Context(), sub); code != clikit.ExitOK {
+			t.Fatalf("%v exit=%d stderr=%s", sub, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), `"tenant_id": "tnt_2"`) || strings.Contains(stdout.String(), `"team"`) {
+			t.Fatalf("%v must emit tenant_id=tnt_2 without legacy team key:\n%s", sub, stdout.String())
+		}
 	}
 
 	// 4c. Create team requires display_name while keeping slug optional.
@@ -629,16 +680,16 @@ func TestConcurrentInvocationsRaceSafe(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			teamID := fmt.Sprintf("team_%02d", idx)
+			tenantID := fmt.Sprintf("tnt_%02d", idx)
 			tok := fmt.Sprintf("mc_pat_%02d", idx)
 			var args []string
 			switch idx % 4 {
 			case 0:
 				args = []string{"--server", srv.URL, "site", "meta", "--json"}
 			case 1:
-				args = []string{"--server", srv.URL, "--token", tok, "--team", teamID, "inbox", "unread", "--json"}
+				args = []string{"--server", srv.URL, "--token", tok, "--team", tenantID, "inbox", "unread", "--json"}
 			case 2:
-				args = []string{"--server", srv.URL, "--token", tok, "--team", teamID, "auth", "whoami", "--json"}
+				args = []string{"--server", srv.URL, "--token", tok, "--team", tenantID, "auth", "whoami", "--json"}
 			default:
 				args = []string{"version", "--json"}
 			}
@@ -673,10 +724,13 @@ func TestPromptLoginAndPerInvocationResponseMeta(t *testing.T) {
 		return ""
 	}
 
-	// Interactive --prompt flow (email + password + MFA) mints a PAT when --no-input=false.
+	// Interactive --prompt flow (email + password + MFA) mints a PAT and forwards --scoped-tenant-id when --no-input=false.
 	app.Stdin = strings.NewReader("alice@example.test\ns3cret\n123456\n")
-	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--no-input=false", "auth", "login", "--prompt", "--json"}); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--no-input=false", "auth", "login", "--prompt", "--scoped-tenant-id", "tnt_1", "--json"}); code != clikit.ExitOK {
 		t.Fatalf("auth login --prompt exit=%d stderr=%s", code, stderr.String())
+	}
+	if svc.lastCreatePATIn.GetScopedTenantId() != "tnt_1" {
+		t.Fatalf("CreatePersonalAccessToken ScopedTenantId = %q, want tnt_1", svc.lastCreatePATIn.GetScopedTenantId())
 	}
 	var loginOut map[string]any
 	if err := json.Unmarshal(stdout.Bytes(), &loginOut); err != nil {
@@ -689,14 +743,14 @@ func TestPromptLoginAndPerInvocationResponseMeta(t *testing.T) {
 	// Failed RPC surfaces per-invocation X-Request-ID in JSON error envelope.
 	stdout.Reset()
 	stderr.Reset()
-	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--token", "mc_pat_bad", "--team", "team_err", "auth", "whoami", "--json"}); code != clikit.ExitNoPerm {
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--token", "mc_pat_bad", "--team", "tnt_err", "auth", "whoami", "--json"}); code != clikit.ExitNoPerm {
 		t.Fatalf("whoami bad token exit=%d, want %d; stderr=%s", code, clikit.ExitNoPerm, stderr.String())
 	}
 	var errEnv map[string]clikit.ErrorReport
 	if err := json.Unmarshal(stderr.Bytes(), &errEnv); err != nil {
 		t.Fatalf("unmarshal error envelope: %v\n%s", err, stderr.String())
 	}
-	if errEnv["error"].RequestID != "req-team_err" || errEnv["error"].Code != "unauthenticated" {
+	if errEnv["error"].RequestID != "req-tnt_err" || errEnv["error"].Code != "unauthenticated" {
 		t.Fatalf("unexpected error envelope: %+v", errEnv["error"])
 	}
 }
@@ -839,10 +893,10 @@ func TestOSSMachineCallableRPCs(t *testing.T) {
 	base := []string{"--server", srv.URL, "--token", "mc_pat_test"}
 
 	// 1. token scopes & team-key scopes send the right CredentialKind.
-	if code := app.Run(t.Context(), append(base, "token", "scopes", "--scoped-tenant-id", "team_1", "--json")); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), append(base, "token", "scopes", "--scoped-tenant-id", "tnt_1", "--json")); code != clikit.ExitOK {
 		t.Fatalf("token scopes exit=%d stderr=%s", code, stderr.String())
 	}
-	if svc.lastScopesIn.GetKind() != iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN || svc.lastScopesIn.GetScopedTenantId() != "team_1" {
+	if svc.lastScopesIn.GetKind() != iamv1.CredentialKind_CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN || svc.lastScopesIn.GetScopedTenantId() != "tnt_1" {
 		t.Fatalf("unexpected token scopes req: %+v", svc.lastScopesIn)
 	}
 	stdout.Reset()
@@ -885,10 +939,10 @@ func TestOSSMachineCallableRPCs(t *testing.T) {
 	// 3. inbox prefs-set (alias set-prefs) and prefs-reset (alias reset-prefs).
 	stdout.Reset()
 	stderr.Reset()
-	if code := app.Run(t.Context(), append(base, "inbox", "set-prefs", "--scope-tenant-id", "team_1")); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), append(base, "inbox", "set-prefs", "--scope-tenant-id", "tnt_1")); code != clikit.ExitOK {
 		t.Fatalf("inbox set-prefs exit=%d stderr=%s", code, stderr.String())
 	}
-	if svc.lastPrefsSetIn.GetScopeTenantId() != "team_1" {
+	if svc.lastPrefsSetIn.GetScopeTenantId() != "tnt_1" {
 		t.Fatalf("unexpected UpdatePreferences req: %+v", svc.lastPrefsSetIn)
 	}
 

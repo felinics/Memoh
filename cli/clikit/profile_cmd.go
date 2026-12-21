@@ -16,7 +16,7 @@ const (
 	profileKeyCurrent   = "current"
 	profileKeyServer    = "server"
 	profileKeySubject   = "subject"
-	profileKeyTeam      = "team"
+	profileKeyTenantID  = "tenant_id"
 	profileKeyHasToken  = "has_token"
 	profileKeyTokenID   = "token_id"
 	profileKeyExpiresAt = "expires_at"
@@ -43,8 +43,8 @@ type ProfileSummary struct {
 	Server string `json:"server,omitempty"`
 	// Subject is the display label for the signed-in principal.
 	Subject string `json:"subject,omitempty"`
-	// Team is the selected team identifier, when set.
-	Team string `json:"team,omitempty"`
+	// TenantID is the selected tenant identifier, when set.
+	TenantID string `json:"tenant_id,omitempty"`
 	// HasToken reports whether a bearer credential is stored on this profile.
 	HasToken bool `json:"has_token"`
 	// TokenID identifies the stored credential server-side, when known.
@@ -75,8 +75,8 @@ type ProfileCurrentResult struct {
 	Server string `json:"server,omitempty"`
 	// Subject is the display label for the signed-in principal, when present.
 	Subject string `json:"subject,omitempty"`
-	// Team is the selected team identifier, when present.
-	Team string `json:"team,omitempty"`
+	// TenantID is the selected tenant identifier, when present.
+	TenantID string `json:"tenant_id,omitempty"`
 	// HasToken reports whether a bearer credential is stored on the active profile.
 	HasToken bool `json:"has_token"`
 	// TokenID identifies the stored credential server-side, when known.
@@ -128,15 +128,15 @@ func profileListCommand(opts ProfileCommandOptions) *Command {
 			active := resolveEffectiveProfile(opts, inv, cfg)
 			names := cfg.ProfileNames()
 			items := make([]ProfileSummary, 0, len(names))
-			hasTeam := false
+			hasTenantID := false
 			for _, name := range names {
 				p := cfg.Profiles[name]
 				if p == nil {
 					continue
 				}
 				summary := buildProfileSummary(name, active, p, false)
-				if summary.Team != "" {
-					hasTeam = true
+				if summary.TenantID != "" {
+					hasTenantID = true
 				}
 				items = append(items, summary)
 			}
@@ -145,7 +145,7 @@ func profileListCommand(opts ProfileCommandOptions) *Command {
 				Config:         store.Path,
 				Items:          items,
 			}
-			return inv.Print(Result{Data: data, View: buildProfileListTable(items, hasTeam)})
+			return inv.Print(Result{Data: data, View: buildProfileListTable(items, hasTenantID)})
 		},
 	}
 }
@@ -170,7 +170,7 @@ func profileCurrentCommand(opts ProfileCommandOptions) *Command {
 			if configured {
 				res.Server = p.Server
 				res.Subject = p.Subject
-				res.Team = p.Team
+				res.TenantID = p.TenantID
 				res.HasToken = strings.TrimSpace(p.Token) != ""
 				res.TokenID = p.TokenID
 				res.ExpiresAt = p.ExpiresAt
@@ -332,7 +332,7 @@ func buildProfileSummary(name, active string, p *Profile, includeExtra bool) Pro
 		Current:   name == active,
 		Server:    p.Server,
 		Subject:   p.Subject,
-		Team:      p.Team,
+		TenantID:  p.TenantID,
 		HasToken:  strings.TrimSpace(p.Token) != "",
 		TokenID:   p.TokenID,
 		ExpiresAt: p.ExpiresAt,
@@ -343,10 +343,10 @@ func buildProfileSummary(name, active string, p *Profile, includeExtra bool) Pro
 	return summary
 }
 
-func buildProfileListTable(items []ProfileSummary, hasTeam bool) *Table {
+func buildProfileListTable(items []ProfileSummary, hasTenantID bool) *Table {
 	cols := []string{profileKeyName, profileKeyCurrent, profileKeyServer, profileKeySubject}
-	if hasTeam {
-		cols = append(cols, profileKeyTeam)
+	if hasTenantID {
+		cols = append(cols, profileKeyTenantID)
 	}
 	cols = append(cols, profileKeyHasToken, profileKeyTokenID, profileKeyExpiresAt)
 	rows := make([][]string, 0, len(items))
@@ -357,8 +357,8 @@ func buildProfileListTable(items []ProfileSummary, hasTeam bool) *Table {
 			it.Server,
 			it.Subject,
 		}
-		if hasTeam {
-			row = append(row, it.Team)
+		if hasTenantID {
+			row = append(row, it.TenantID)
 		}
 		row = append(row,
 			strconv.FormatBool(it.HasToken),
@@ -381,8 +381,8 @@ func buildProfileCurrentFields(res ProfileCurrentResult) Fields {
 	if res.Subject != "" {
 		fields = append(fields, Field{Key: profileKeySubject, Value: res.Subject})
 	}
-	if res.Team != "" {
-		fields = append(fields, Field{Key: profileKeyTeam, Value: res.Team})
+	if res.TenantID != "" {
+		fields = append(fields, Field{Key: profileKeyTenantID, Value: res.TenantID})
 	}
 	fields = append(fields, Field{Key: profileKeyHasToken, Value: strconv.FormatBool(res.HasToken)})
 	if res.TokenID != "" {
@@ -402,8 +402,8 @@ func buildProfileSummaryFields(s ProfileSummary) Fields {
 		{Key: profileKeyServer, Value: s.Server},
 		{Key: profileKeySubject, Value: s.Subject},
 	}
-	if s.Team != "" {
-		fields = append(fields, Field{Key: profileKeyTeam, Value: s.Team})
+	if s.TenantID != "" {
+		fields = append(fields, Field{Key: profileKeyTenantID, Value: s.TenantID})
 	}
 	fields = append(fields, Field{Key: profileKeyHasToken, Value: strconv.FormatBool(s.HasToken)})
 	if s.TokenID != "" {

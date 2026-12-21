@@ -1,12 +1,23 @@
 package domain
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+)
+
+const (
+	zeroWidthJoinerRune         = '\u200d'
+	combiningGraphemeJoinerRune = '\u034f'
+	hangulChoseongFillerRune    = '\u115f'
+	hangulJungseongFillerRune   = '\u1160'
+	braillePatternBlankRune     = '\u2800'
+	hangulFillerRune            = '\u3164'
+	halfwidthHangulFillerRune   = '\uffa0'
 )
 
 // SignupTicketInvalid constructs a generic permission-denied error for missing, malformed,
@@ -16,15 +27,69 @@ func SignupTicketInvalid() error {
 }
 
 // ValidateDisplayName trims and validates a required display name or tenant display name.
+// It enforces valid UTF-8, rejects control, separator, BiDi, and invisible format characters
+// (while preserving U+200D ZWJ for compound emoji when visible characters are present),
+// requires at least one visible character, and bounds both rune count (120) and UTF-8 bytes (255).
 func ValidateDisplayName(raw, field string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", FieldError(field, apperr.ViolationRequired, field+" is required")
 	}
-	if !utf8.ValidString(trimmed) || len(trimmed) > maxDisplayNameLen || strings.ContainsFunc(trimmed, unicode.IsControl) {
-		return "", FieldError(field, apperr.ViolationInvalidFormat, "valid "+field+" is required")
+	if !isValidDisplayNameText(trimmed) {
+		return "", FieldError(field, apperr.ViolationInvalidCharacters, field+" contains invalid or invisible characters")
+	}
+	if utf8.RuneCountInString(trimmed) > maxDisplayNameRunes {
+		return "", FieldErrorWithParams(field, apperr.ViolationMaxLength, field+" exceeds maximum length", map[string]string{
+			paramMax: strconv.Itoa(maxDisplayNameRunes),
+		})
+	}
+	if len(trimmed) > maxDisplayNameLen {
+		return "", FieldErrorWithParams(field, apperr.ViolationMaxLength, field+" exceeds maximum byte length", map[string]string{
+			paramMaxBytes: strconv.Itoa(maxDisplayNameLen),
+		})
 	}
 	return trimmed, nil
+}
+
+func isValidDisplayNameText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, isDisallowedDisplayNameRune) && hasVisibleDisplayNameRune(s)
+}
+
+// isDisallowedDisplayNameRune rejects Unicode control (Cc), line/paragraph separator (Zl/Zp),
+// combining grapheme joiner (U+034F), and all format characters (Cf — including BiDi overrides/isolates,
+// zero-width spaces, word joiners, BOM, and invisible tag characters) except U+200D (ZWJ), which is
+// preserved so compound emoji sequences remain valid when paired with visible characters.
+func isDisallowedDisplayNameRune(r rune) bool {
+	if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
+		return true
+	}
+	if r == combiningGraphemeJoinerRune {
+		return true
+	}
+	return unicode.Is(unicode.Cf, r) && r != zeroWidthJoinerRune
+}
+
+// hasVisibleDisplayNameRune reports whether s contains at least one non-blank visible graphic rune
+// (letter, number, punctuation, or symbol, excluding blank-rendering filler code points).
+func hasVisibleDisplayNameRune(s string) bool {
+	for _, r := range s {
+		if isBlankFillerRune(r) {
+			continue
+		}
+		if unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBlankFillerRune(r rune) bool {
+	switch r {
+	case hangulChoseongFillerRune, hangulJungseongFillerRune, braillePatternBlankRune, hangulFillerRune, halfwidthHangulFillerRune:
+		return true
+	default:
+		return false
+	}
 }
 
 // ValidateOptionalDisplayName trims and validates an optional display name or tenant display name.

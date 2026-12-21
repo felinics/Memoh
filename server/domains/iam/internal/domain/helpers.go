@@ -23,25 +23,26 @@ import (
 const DefaultPersonalTenantName = "Personal Team"
 
 const (
-	maxEmailLen                = 254
-	minSlugLen                 = 2
-	maxSlugLen                 = 63
-	generatedSlugMaxBaseLen    = 40
-	generatedSlugFallbackBase  = "tenant"
-	generatedSlugSuffixLen     = 6
-	slugSuffixEntropyBytes     = 4
-	slugSuffixAlphabet         = "0123456789abcdefghjkmnpqrstvwxyz"
-	ipv6MaskPrefixBits         = 48
-	ipv4MaskPrefixBits         = 24
-	maxUserAgentSummaryLen     = 120
-	maskedLiteral              = "***"
-	rateLimitUnknownIP         = "unknown"
-	paramMin                   = "min"
-	paramMax                   = "max"
-	rightSingleQuotationMark   = '\u2019'
-	modifierLetterApostrophe   = '\u02bc'
-	personalTenantNameSuffix   = "'s Team"
-	maxDerivedDisplayNameRunes = 120
+	maxEmailLen               = 254
+	minSlugLen                = 2
+	maxSlugLen                = 63
+	generatedSlugMaxBaseLen   = 40
+	generatedSlugFallbackBase = "tenant"
+	generatedSlugSuffixLen    = 6
+	slugSuffixEntropyBytes    = 4
+	slugSuffixAlphabet        = "0123456789abcdefghjkmnpqrstvwxyz"
+	ipv6MaskPrefixBits        = 48
+	ipv4MaskPrefixBits        = 24
+	maxUserAgentSummaryLen    = 120
+	maskedLiteral             = "***"
+	rateLimitUnknownIP        = "unknown"
+	paramMin                  = "min"
+	paramMax                  = "max"
+	paramMaxBytes             = "max_bytes"
+	rightSingleQuotationMark  = '\u2019'
+	modifierLetterApostrophe  = '\u02bc'
+	personalTenantNameSuffix  = "'s Team"
+	maxDisplayNameRunes       = 120
 )
 
 var slugSuffixEncoding = base32.NewEncoding(slugSuffixAlphabet).WithPadding(base32.NoPadding)
@@ -207,9 +208,9 @@ func GeneratePersonalTenantSlug(userDisplayName, userEmail, fallback string) (st
 
 func derivePersonalTenantNaming(userDisplayName, userEmail, fallback string) (string, string) {
 	maxBaseBytes := maxDisplayNameLen - len(personalTenantNameSuffix)
-	maxBaseRunes := maxDerivedDisplayNameRunes - utf8.RuneCountInString(personalTenantNameSuffix)
+	maxBaseRunes := maxDisplayNameRunes - utf8.RuneCountInString(personalTenantNameSuffix)
 
-	cleanFallback, hasFallback := sanitizeDisplayNameCandidate(fallback, maxDisplayNameLen, maxDerivedDisplayNameRunes)
+	cleanFallback, hasFallback := sanitizeDisplayNameCandidate(fallback, maxDisplayNameLen, maxDisplayNameRunes)
 	if !hasFallback {
 		cleanFallback = DefaultPersonalTenantName
 	}
@@ -255,11 +256,11 @@ func hasASCIISlugRune(s string) bool {
 
 func sanitizeDisplayNameCandidate(raw string, maxBytes, maxRunes int) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || !utf8.ValidString(trimmed) || strings.ContainsFunc(trimmed, unicode.IsControl) {
+	if trimmed == "" || !isValidDisplayNameText(trimmed) {
 		return "", false
 	}
-	bounded := strings.TrimSpace(truncateUTF8(trimmed, maxBytes, maxRunes))
-	if bounded == "" {
+	bounded := strings.TrimSpace(strings.TrimRight(truncateUTF8(trimmed, maxBytes, maxRunes), string(zeroWidthJoinerRune)))
+	if bounded == "" || !hasVisibleDisplayNameRune(bounded) {
 		return "", false
 	}
 	return bounded, true

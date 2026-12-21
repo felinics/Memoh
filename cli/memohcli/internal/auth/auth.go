@@ -28,14 +28,14 @@ const (
 	maxStdinTokenBytes      = 4096
 	cookieHTTPTimeout       = 60 * time.Second
 
-	flagNoBrowser = "no-browser"
-	flagPrompt    = "prompt"
-	flagOTP       = "otp"
-	flagEmail     = "email"
-	flagName      = "name"
-	flagScopes    = "scopes"
-	flagTeamID    = "team-id"
-	flagStdin     = "stdin"
+	flagNoBrowser      = "no-browser"
+	flagPrompt         = "prompt"
+	flagOTP            = "otp"
+	flagEmail          = "email"
+	flagName           = "name"
+	flagScopes         = "scopes"
+	flagScopedTenantID = "scoped-tenant-id"
+	flagStdin          = "stdin"
 
 	fieldProfile = "profile"
 	fieldServer  = "server"
@@ -64,7 +64,7 @@ type statusResult struct {
 	Server        string    `json:"server"`
 	Authenticated bool      `json:"authenticated"`
 	Subject       string    `json:"subject,omitempty"`
-	Team          string    `json:"team,omitempty"`
+	TenantID      string    `json:"tenant_id,omitempty"`
 	ExpiresAt     time.Time `json:"expires_at,omitzero"`
 	Config        string    `json:"config"`
 }
@@ -101,7 +101,7 @@ func loginCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagEmail, Type: clikit.FlagString, Description: "Account email address for --prompt sign-in"},
 			{Name: flagName, Type: clikit.FlagString, Default: defaultClientName, Description: "Display name for the minted personal access token"},
 			{Name: flagScopes, Type: clikit.FlagString, Description: "Comma-separated scopes to request"},
-			{Name: flagTeamID, Type: clikit.FlagString, Description: "Optional team ID to scope the minted token"},
+			{Name: flagScopedTenantID, Type: clikit.FlagString, Description: "Optional tenant ID (tnt_...) to scope the minted token"},
 		},
 		Annotations: clikit.Annotations{Interactive: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -112,11 +112,11 @@ func loginCommand(rt *runtime.Runtime) *clikit.Command {
 			}
 			scopes := clikit.SplitCSV(inv.String(flagScopes))
 			clientName := inv.String(flagName)
-			scopedTeam := inv.String(flagTeamID)
+			scopedTenantID := inv.String(flagScopedTenantID)
 			if inv.Bool(flagPrompt) {
-				return loginPrompt(ctx, rt, inv, inv.String(flagEmail), inv.Bool(flagOTP), clientName, scopes, scopedTeam)
+				return loginPrompt(ctx, rt, inv, inv.String(flagEmail), inv.Bool(flagOTP), clientName, scopes, scopedTenantID)
 			}
-			return loginDevice(ctx, rt, inv, inv.Bool(flagNoBrowser), clientName, scopes, scopedTeam)
+			return loginDevice(ctx, rt, inv, inv.Bool(flagNoBrowser), clientName, scopes, scopedTenantID)
 		},
 	}
 }
@@ -182,20 +182,20 @@ func runStatus(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation)
 	profileName := cfg.ResolveName(rt.ProfileName(inv))
 	server := rt.ServerURL(inv, cfg)
 	token := rt.Token(inv, cfg)
-	team := rt.TeamID(inv, cfg)
+	tenantID := rt.TenantID(inv, cfg)
 
 	res := statusResult{
-		Profile: profileName,
-		Server:  server,
-		Team:    team,
-		Config:  store.Path,
+		Profile:  profileName,
+		Server:   server,
+		TenantID: tenantID,
+		Config:   store.Path,
 	}
 	if p, ok := cfg.LookupProfile(profileName); ok {
 		res.Subject = p.Subject
 		res.ExpiresAt = p.ExpiresAt
 	}
 	if token != "" {
-		rpc, rpcErr := rt.NewRPCWith(inv, server, token, team)
+		rpc, rpcErr := rt.NewRPCWith(inv, server, token, tenantID)
 		if rpcErr != nil {
 			return rpcErr
 		}
@@ -219,7 +219,7 @@ func statusFields(res statusResult) clikit.Fields {
 		{Key: fieldServer, Value: res.Server},
 		{Key: "authenticated", Value: strconv.FormatBool(res.Authenticated)},
 		{Key: fieldSubject, Value: res.Subject},
-		{Key: "team", Value: res.Team},
+		{Key: "team_id", Value: res.TenantID},
 		{Key: "expires_at", Value: expires},
 		{Key: fieldConfig, Value: res.Config},
 	}
@@ -267,7 +267,7 @@ func runLogout(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation)
 }
 
 func revokeStoredToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, cfg *clikit.Config, p *clikit.Profile) {
-	rpc, err := rt.NewRPCWith(inv, rt.ServerURL(inv, cfg), p.Token, rt.TeamID(inv, cfg))
+	rpc, err := rt.NewRPCWith(inv, rt.ServerURL(inv, cfg), p.Token, rt.TenantID(inv, cfg))
 	if err != nil {
 		return
 	}
@@ -293,7 +293,7 @@ func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invoc
 		return err
 	}
 	server := rt.ServerURL(inv, cfg)
-	rpc, err := rt.NewRPCWith(inv, server, token, rt.TeamID(inv, cfg))
+	rpc, err := rt.NewRPCWith(inv, server, token, rt.TenantID(inv, cfg))
 	if err != nil {
 		return err
 	}
@@ -340,7 +340,7 @@ func loginDevice(
 	noBrowser bool,
 	clientName string,
 	scopes []string,
-	scopedTeam string,
+	scopedTenantID string,
 ) error {
 	store, err := rt.Store(inv)
 	if err != nil {
@@ -351,7 +351,7 @@ func loginDevice(
 		return err
 	}
 	server := rt.ServerURL(inv, cfg)
-	rpc, err := rt.NewRPCWith(inv, server, "", rt.TeamID(inv, cfg))
+	rpc, err := rt.NewRPCWith(inv, server, "", rt.TenantID(inv, cfg))
 	if err != nil {
 		return err
 	}
@@ -359,7 +359,7 @@ func loginDevice(
 	startRes, err := authClient.StartDeviceAuthorization(ctx, &iamv1.StartDeviceAuthorizationRequest{
 		ClientName:     clientName,
 		Scopes:         scopes,
-		ScopedTenantId: scopedTeam,
+		ScopedTenantId: scopedTenantID,
 	})
 	if err != nil {
 		return err
@@ -381,7 +381,7 @@ func loginDevice(
 	if ts := pollRes.GetExpiresAt(); ts != nil {
 		exp = ts.AsTime()
 	}
-	return saveMintedToken(ctx, rt, inv, store, server, pollRes.GetAccessToken(), pollRes.GetPat().GetId(), exp, scopedTeam)
+	return saveMintedToken(ctx, rt, inv, store, server, pollRes.GetAccessToken(), pollRes.GetPat().GetId(), exp, scopedTenantID)
 }
 
 func pollDeviceToken(
@@ -428,7 +428,7 @@ func loginPrompt(
 	useOTP bool,
 	clientName string,
 	scopes []string,
-	scopedTeam string,
+	scopedTenantID string,
 ) error {
 	store, err := rt.Store(inv)
 	if err != nil {
@@ -449,14 +449,14 @@ func loginPrompt(
 	if err != nil {
 		return err
 	}
-	activeTeam, err := signInPromptSession(ctx, inv, iamv1connect.NewAuthServiceClient(conn), email, useOTP)
+	activeTenantID, err := signInPromptSession(ctx, inv, iamv1connect.NewAuthServiceClient(conn), email, useOTP)
 	if err != nil {
 		return err
 	}
 	minted, err := iamv1connect.NewCredentialServiceClient(conn).CreatePersonalAccessToken(ctx, &iamv1.CreatePersonalAccessTokenRequest{
 		Name:           clientName,
 		Scopes:         scopes,
-		ScopedTenantId: scopedTeam,
+		ScopedTenantId: scopedTenantID,
 	})
 	if err != nil {
 		return err
@@ -465,10 +465,10 @@ func loginPrompt(
 	if ts := minted.GetToken().GetExpiresAt(); ts != nil {
 		exp = ts.AsTime()
 	}
-	if scopedTeam != "" {
-		activeTeam = scopedTeam
+	if scopedTenantID != "" {
+		activeTenantID = scopedTenantID
 	}
-	return saveMintedToken(ctx, rt, inv, store, server, minted.GetRawToken(), minted.GetToken().GetId(), exp, activeTeam)
+	return saveMintedToken(ctx, rt, inv, store, server, minted.GetRawToken(), minted.GetToken().GetId(), exp, activeTenantID)
 }
 
 func newCookieConnectClient(rt *runtime.Runtime, server string) (*connect.Client, error) {
@@ -491,20 +491,20 @@ func signInPromptSession(
 	email string,
 	useOTP bool,
 ) (string, error) {
-	activeTeam, mfaTicket, err := authenticatePromptSession(ctx, inv, authClient, email, useOTP)
+	activeTenantID, mfaTicket, err := authenticatePromptSession(ctx, inv, authClient, email, useOTP)
 	if err != nil {
 		return "", err
 	}
 	if mfaTicket != "" {
-		mfaTeam, mfaErr := completeMFAPrompt(ctx, inv, authClient, mfaTicket)
+		mfaTenantID, mfaErr := completeMFAPrompt(ctx, inv, authClient, mfaTicket)
 		if mfaErr != nil {
 			return "", mfaErr
 		}
-		if mfaTeam != "" {
-			activeTeam = mfaTeam
+		if mfaTenantID != "" {
+			activeTenantID = mfaTenantID
 		}
 	}
-	return activeTeam, nil
+	return activeTenantID, nil
 }
 
 func authenticatePromptSession(
@@ -574,9 +574,9 @@ func saveMintedToken(
 	store *clikit.Store,
 	server, rawToken, tokenID string,
 	expiresAt time.Time,
-	teamID string,
+	tenantID string,
 ) error {
-	subject := lookupSubject(ctx, rt, inv, server, rawToken, teamID)
+	subject := lookupSubject(ctx, rt, inv, server, rawToken, tenantID)
 	var profileName string
 	if err := store.Update(func(c *clikit.Config) error {
 		profileName = clikit.ResolveLoginProfileName(c, rt.ProfileName(inv), server)
@@ -585,8 +585,8 @@ func saveMintedToken(
 		p.Server = server
 		p.Token = rawToken
 		p.TokenID = tokenID
-		if teamID != "" {
-			p.Team = teamID
+		if tenantID != "" {
+			p.TenantID = tenantID
 		}
 		if subject != "" {
 			p.Subject = subject
@@ -607,8 +607,8 @@ func saveMintedToken(
 	return inv.Print(clikit.Result{Data: res, View: loginFields(res)})
 }
 
-func lookupSubject(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, server, rawToken, teamID string) string {
-	rpc, err := rt.NewRPCWith(inv, server, rawToken, teamID)
+func lookupSubject(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, server, rawToken, tenantID string) string {
+	rpc, err := rt.NewRPCWith(inv, server, rawToken, tenantID)
 	if err != nil {
 		return ""
 	}

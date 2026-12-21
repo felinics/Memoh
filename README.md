@@ -37,7 +37,7 @@ memoh auth whoami
 memoh team list --output json
 ```
 
-`memoh auth login` opens the `/device` approval page of your frontend and saves credentials to `$XDG_CONFIG_HOME/memoh/config.json` (mode `0600`). Set `--server` or `MEMOH_SERVER` for remote instances (defaults to `http://127.0.0.1:18080`). Use `--no-browser` on headless hosts, `--prompt` for terminal password sign-in, or `--prompt --otp` for Email OTP (with optional `--team-id` scoping). In CI, bind an existing `mc_pat_*` token with `memoh auth set-token --stdin` or `memoh auth login --token`. See [CLI sign-in with memoh](docs/authentication.md#cli-sign-in-with-memoh) for all commands, environment variables, and exit codes.
+`memoh auth login` opens the `/device` approval page of your frontend and saves credentials to `$XDG_CONFIG_HOME/memoh/config.json` (mode `0600`). Set `--server` or `MEMOH_SERVER` for remote instances (defaults to `http://127.0.0.1:18080`). Use `--no-browser` on headless hosts, `--prompt` for terminal password sign-in, or `--prompt --otp` for Email OTP (with optional `--scoped-tenant-id` scoping). In CI, bind an existing `mc_pat_*` token with `memoh auth set-token --stdin` or `memoh auth login --token`. See [CLI sign-in with memoh](docs/authentication.md#cli-sign-in-with-memoh) for all commands, environment variables, and exit codes.
 
 ## Quick start for local development
 

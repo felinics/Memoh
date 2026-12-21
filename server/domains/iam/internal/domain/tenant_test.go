@@ -380,6 +380,30 @@ func TestDerivePersonalTenantDisplayName(t *testing.T) {
 			wantSlugPrefix:  "personal-team-",
 		},
 		{
+			name:            "bidi override in display name falls back to email local part",
+			userDisplayName: "Acme\u202e(spoof)",
+			userEmail:       "alice@example.com",
+			fallback:        "Personal Team",
+			want:            "alice's Team",
+			wantSlugPrefix:  "alices-team-",
+		},
+		{
+			name:            "zero-width space only display name falls back to email local part",
+			userDisplayName: "\u200b",
+			userEmail:       "bob@example.com",
+			fallback:        "Personal Team",
+			want:            "bob's Team",
+			wantSlugPrefix:  "bobs-team-",
+		},
+		{
+			name:            "compound zwj emoji display name is preserved",
+			userDisplayName: "Team 👨‍👩‍👧‍👦",
+			userEmail:       "family@example.com",
+			fallback:        "Personal Team",
+			want:            "Team 👨‍👩‍👧‍👦's Team",
+			wantSlugPrefix:  "team-s-team-",
+		},
+		{
 			name:            "control char in display name falls back to email local part",
 			userDisplayName: "Alice\nBad",
 			userEmail:       "alice@example.com",
@@ -510,6 +534,88 @@ func TestDerivePersonalTenantDisplayName(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateDisplayNameSecurityAndBounds(t *testing.T) {
+	t.Parallel()
+
+	validCases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "trims surrounding whitespace", input: "  Acme Labs  ", want: "Acme Labs"},
+		{name: "exact 120 ascii runes", input: strings.Repeat("a", 120), want: strings.Repeat("a", 120)},
+		{name: "exact 85 cjk runes (255 bytes)", input: strings.Repeat("团", 85), want: strings.Repeat("团", 85)},
+		{name: "compound zwj family emoji", input: "Team 👨‍👩‍👧‍👦", want: "Team 👨‍👩‍👧‍👦"},
+		{name: "variation selector emoji", input: "Memoh ❤️", want: "Memoh ❤️"},
+		{name: "zwj plus variation selector emoji", input: "Pride 🏳️‍🌈", want: "Pride 🏳️‍🌈"},
+	}
+	for _, tc := range validCases {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := domain.ValidateDisplayName(tc.input, "display_name")
+			if err != nil || got != tc.want {
+				t.Fatalf("ValidateDisplayName(%q) = (%q, %v), want (%q, nil)", tc.input, got, err, tc.want)
+			}
+		})
+	}
+
+	invalidCharCases := []struct {
+		name  string
+		input string
+	}{
+		{name: "invalid utf8", input: "Acme\xffLabs"},
+		{name: "c0 control newline", input: "Acme\nLabs"},
+		{name: "c0 nul", input: "Acme\x00Labs"},
+		{name: "c1 control", input: "Acme\u0085Labs"},
+		{name: "line separator Zl", input: "Acme\u2028Labs"},
+		{name: "paragraph separator Zp", input: "Acme\u2029Labs"},
+		{name: "bidi RLO override", input: "Acme\u202e(@fake)"},
+		{name: "bidi LRO override", input: "Acme\u202dLabs"},
+		{name: "bidi LRE embed", input: "Acme\u202aLabs"},
+		{name: "bidi RLE embed", input: "Acme\u202bLabs"},
+		{name: "bidi PDF pop", input: "Acme\u202cLabs"},
+		{name: "bidi LRI isolate", input: "Acme\u2066Labs"},
+		{name: "bidi RLI isolate", input: "Acme\u2067Labs"},
+		{name: "bidi FSI isolate", input: "Acme\u2068Labs"},
+		{name: "bidi PDI isolate", input: "Acme\u2069Labs"},
+		{name: "bidi LRM mark", input: "Acme\u200eLabs"},
+		{name: "bidi RLM mark", input: "Acme\u200fLabs"},
+		{name: "bidi ALM mark", input: "Acme\u061cLabs"},
+		{name: "zero width space only", input: "\u200b"},
+		{name: "embedded zero width space", input: "Acme\u200bLabs"},
+		{name: "zero width non-joiner", input: "Acme\u200cLabs"},
+		{name: "word joiner", input: "Acme\u2060Labs"},
+		{name: "byte order mark", input: "\ufeffAcme"},
+		{name: "soft hyphen", input: "Ac\u00adme"},
+		{name: "combining grapheme joiner", input: "Ac\u034fme"},
+		{name: "invisible tag char", input: "Acme\U000E0061"},
+		{name: "bare zwj only", input: "\u200d"},
+		{name: "whitespace plus zwj and vs16 only", input: " \u200d\ufe0f "},
+		{name: "braille pattern blank only", input: "\u2800"},
+		{name: "hangul filler only", input: "\u3164"},
+	}
+	for _, tc := range invalidCharCases {
+		t.Run("invalid_chars/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := domain.ValidateDisplayName(tc.input, "display_name")
+			_ = apperrtest.RequireViolation(t, err, "display_name", apperr.ViolationInvalidCharacters)
+		})
+	}
+
+	t.Run("exceeds_120_runes", func(t *testing.T) {
+		t.Parallel()
+		_, err := domain.ValidateDisplayName(strings.Repeat("a", 121), "display_name")
+		_ = apperrtest.RequireViolationWithParam(t, err, "display_name", apperr.ViolationMaxLength, "max", "120")
+	})
+
+	t.Run("exceeds_255_utf8_bytes_within_120_runes", func(t *testing.T) {
+		t.Parallel()
+		// 90 CJK runes = 270 UTF-8 bytes (> 255 bytes while <= 120 runes).
+		_, err := domain.ValidateDisplayName(strings.Repeat("团", 90), "display_name")
+		_ = apperrtest.RequireViolationWithParam(t, err, "display_name", apperr.ViolationMaxLength, "max_bytes", "255")
+	})
 }
 
 func TestResolveDefaultMembership(t *testing.T) {

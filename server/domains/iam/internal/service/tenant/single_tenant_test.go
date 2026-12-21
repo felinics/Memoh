@@ -105,6 +105,49 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 	err = svc.LeaveTenant(ownerCtx, public.TenantActor{TenantID: defaultTenantID, ActorID: owner.ID})
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeSingleTenantMode)
 
+	// 1b. UpdateTenant allows renaming display_name (and idempotent same-slug updates) in single_tenant mode,
+	// while rejecting any attempt to change slug with CodeSingleTenantMode without mutating the stored record.
+	renamed, err := svc.UpdateTenant(ownerCtx, public.UpdateTenantInput{
+		TenantID:    defaultTenantID,
+		ActorID:     owner.ID,
+		DisplayName: new("Acme Self-Hosted"),
+	})
+	if err != nil {
+		t.Fatalf("UpdateTenant(rename in single_tenant) failed: %v", err)
+	}
+	if renamed.DisplayName != "Acme Self-Hosted" || renamed.Slug != "default" {
+		t.Fatalf("UpdateTenant(rename) = %+v, want DisplayName=Acme Self-Hosted Slug=default", renamed)
+	}
+
+	sameSlugRenamed, err := svc.UpdateTenant(ownerCtx, public.UpdateTenantInput{
+		TenantID:    defaultTenantID,
+		ActorID:     owner.ID,
+		DisplayName: new("Acme Lab"),
+		Slug:        new("  DEFAULT  "),
+	})
+	if err != nil {
+		t.Fatalf("UpdateTenant(same slug in single_tenant) failed: %v", err)
+	}
+	if sameSlugRenamed.DisplayName != "Acme Lab" || sameSlugRenamed.Slug != "default" {
+		t.Fatalf("UpdateTenant(same slug) = %+v, want DisplayName=Acme Lab Slug=default", sameSlugRenamed)
+	}
+
+	_, err = svc.UpdateTenant(ownerCtx, public.UpdateTenantInput{
+		TenantID:    defaultTenantID,
+		ActorID:     owner.ID,
+		DisplayName: new("Should Not Persist"),
+		Slug:        new("custom-slug"),
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeSingleTenantMode)
+
+	storedTenant, _, getErr := svc.GetCurrentTenant(ownerCtx, defaultTenantID)
+	if getErr != nil {
+		t.Fatalf("GetCurrentTenant after rejected slug update failed: %v", getErr)
+	}
+	if storedTenant.DisplayName != "Acme Lab" || storedTenant.Slug != "default" {
+		t.Fatalf("rejected slug change mutated tenant: %+v", storedTenant)
+	}
+
 	// 2. Manual link invitation issuance, preview, and acceptance join the default tenant cleanly.
 	issued, err := svc.CreateInvitation(ownerCtx, public.CreateTenantInvitationInput{
 		TenantID: defaultTenantID,
@@ -130,6 +173,21 @@ func TestSingleTenantTenancyPolicyGuardsAndManualInviteAccept(t *testing.T) {
 	if err != nil || joined.Tenant.ID != defaultTenantID || joined.Member.Role != public.RoleMember {
 		t.Fatalf("AcceptTenantInvitation(manual) = (%+v, %v)", joined, err)
 	}
+
+	// Non-admin member cannot rename or probe slug changes (permission check runs first).
+	memberCtx := authctx.WithContext(ctx, authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        invitee.ID.UUID(),
+		TenantID:       defaultTenantID.UUID(),
+		Permissions:    public.PermissionsForRole(public.RoleMember),
+	})
+	_, err = svc.UpdateTenant(memberCtx, public.UpdateTenantInput{
+		TenantID: defaultTenantID,
+		ActorID:  invitee.ID,
+		Slug:     new("custom-slug"),
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
 
 	// 3. AddMemberToExistingTenantTx enrolls a user as MEMBER and is idempotent on repeat calls.
 	var added public.Membership
