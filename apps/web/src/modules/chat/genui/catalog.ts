@@ -26,6 +26,8 @@ const chartSeriesSchema = z.object({
 
 const semanticToneSchema = z.enum(['neutral', 'success', 'warning', 'info', 'destructive'])
 
+const dataToneSchema = z.enum(['neutral', 'blue', 'emerald', 'teal', 'amber', 'violet', 'rose'])
+
 export const generativeUiCatalog = defineCatalog(schema, {
   components: {
     Card: {
@@ -128,6 +130,82 @@ export const generativeUiCatalog = defineCatalog(schema, {
         yAxisMin: z.number().optional(),
         yAxisMax: z.number().optional(),
         footnote: z.string().optional(),
+      }),
+    },
+    BarList: {
+      description: '',
+      props: z.object({
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        items: z.array(z.object({
+          label: z.string(),
+          value: z.number().optional(),
+          valueLabel: z.string().optional(),
+          values: z.array(z.number()).optional(),
+          valueLabels: z.array(z.string()).optional(),
+          sub: z.string().optional(),
+          tone: dataToneSchema.optional(),
+        })).min(1),
+        series: z.array(z.object({ name: z.string(), tone: dataToneSchema.optional() })).optional(),
+        max: z.number().optional(),
+        unit: z.string().optional(),
+        sort: z.enum(['none', 'desc', 'asc']).optional(),
+        footnote: z.string().optional(),
+      }),
+    },
+    SegmentedBar: {
+      description: '',
+      props: z.object({
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        items: z.array(z.object({ label: z.string(), value: z.number(), valueLabel: z.string().optional(), tone: dataToneSchema.optional() })).min(1),
+        total: z.number().optional(),
+        unit: z.string().optional(),
+        showPercent: z.boolean().optional(),
+        footnote: z.string().optional(),
+      }),
+    },
+    StatusList: {
+      description: '',
+      props: z.object({
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        items: z.array(z.object({
+          label: z.string(),
+          value: z.union([z.string(), z.number()]),
+          sub: z.string().optional(),
+          meta: z.string().optional(),
+          status: z.enum(['ok', 'warn', 'error', 'info', 'neutral']).optional(),
+        })).min(1),
+        divided: z.boolean().optional(),
+        footnote: z.string().optional(),
+      }),
+    },
+    Steps: {
+      description: '',
+      props: z.object({
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        items: z.array(z.object({
+          title: z.string(),
+          description: z.string().optional(),
+          badge: z.string().optional(),
+          status: z.enum(['done', 'current', 'upcoming', 'warn']).optional(),
+        })).min(1),
+      }),
+    },
+    Svg: {
+      description: '',
+      props: z.object({
+        code: z.string(),
+        viewBox: z.string().optional(),
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        caption: z.string().optional(),
+        label: z.string().optional(),
+        maxWidth: z.number().optional(),
+        framed: z.boolean().optional(),
+        legend: z.array(z.object({ label: z.string(), tone: dataToneSchema.optional() })).optional(),
       }),
     },
     Tabs: {

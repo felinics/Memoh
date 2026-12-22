@@ -16,7 +16,8 @@ import {
   TableRow,
   cn,
 } from '@memohai/ui'
-import { Children, createContext, useContext } from 'react'
+import { Children, createContext, useContext, useId, type ReactNode } from 'react'
+import { compileSafeSvgMarkup } from './svg-canvas'
 import { DataChart } from '@/embeds/charts'
 import type { GenerativeUiCatalog } from './catalog'
 import { renderScriptText } from './script-text'
@@ -24,9 +25,26 @@ import { renderScriptText } from './script-text'
 type DisplayComponents = Pick<
   Components<GenerativeUiCatalog>,
   'Card' | 'Stack' | 'Grid' | 'Separator' | 'Text' | 'Metric' | 'Badge' | 'Callout' | 'Progress' | 'Table' | 'Chart'
+  | 'BarList' | 'SegmentedBar' | 'StatusList' | 'Steps' | 'Svg'
 >
 
 const InsideCard = createContext(false)
+
+const tones = { blue: 'var(--accent)', emerald: 'var(--status-ok)', teal: 'var(--chart-3)', amber: 'var(--status-warning)', violet: 'var(--chart-1)', rose: 'var(--danger)', neutral: 'var(--ink-3)' }
+function color(tone: keyof typeof tones | undefined, index: number) {
+  return tone && Object.hasOwn(tones, tone) ? tones[tone] : `var(--chart-${index % 3 + 1})`
+}
+
+function DataBlock({ title, subtitle, footnote, children }: { title?: string; subtitle?: string; footnote?: string; children: ReactNode }) {
+  return (
+    <div className="w-full min-w-0 space-y-2 text-sm">
+      <SectionTitle title={title} />
+      {subtitle && <p className="text-ink-2">{renderScriptText(subtitle)}</p>}
+      {children}
+      <Footnote text={footnote} />
+    </div>
+  )
+}
 
 function mapBadgeVariant(tone?: string): BadgeProps['variant'] {
   switch (tone) {
@@ -278,6 +296,126 @@ export const displayComponents = {
         <Footnote text={props.footnote} />
       </div>
     )
+  },
+
+  BarList({ props }) {
+    const rows = (props.items ?? []).map(item => ({ ...item, bars: item.values?.length ? item.values : [item.value ?? 0] }))
+    const max = rows.reduce((n, row) => row.bars.reduce((a, b) => Math.max(a, b), n), 0)
+    const limit = props.max && props.max > 0 ? props.max : max || 1
+    if (props.sort === 'asc' || props.sort === 'desc') {
+      const dir = props.sort === 'asc' ? 1 : -1
+      rows.sort((a, b) => dir * ((a.bars[0] ?? 0) - (b.bars[0] ?? 0)))
+    }
+    return (
+      <DataBlock title={props.title} subtitle={props.subtitle} footnote={props.footnote}>
+        {rows.map((row, i) => (
+          <div key={i}>
+            {renderScriptText(row.label)} {row.sub && <small className="text-ink-2">{renderScriptText(row.sub)}</small>}
+            {row.bars.map((value, j) => (
+              <div key={j} className="flex items-center gap-2 text-xs tabular-nums">
+                {props.series?.[j]?.name}
+                <div className="flex-1 overflow-clip rounded-full bg-hover">
+                  <div className="h-2 rounded-full" style={{ backgroundColor: color(props.series?.[j]?.tone ?? row.tone, j), width: `${Math.min(100, Math.max(0, value / limit * 100))}%` }} />
+                </div>
+                {row.valueLabels?.[j] ?? (j === 0 ? row.valueLabel : undefined) ?? formatChartValue(value, props.unit)}
+              </div>
+            ))}
+          </div>
+        ))}
+      </DataBlock>
+    )
+  },
+
+  SegmentedBar({ props }) {
+    const items = props.items ?? []
+    const sum = items.reduce((n, item) => n + Math.max(0, item.value), 0)
+    const total = Math.max(props.total ?? 0, sum) || 1
+    const percent = (value: number) => Math.max(0, value) / total * 100
+    return (
+      <DataBlock title={props.title} subtitle={props.subtitle} footnote={props.footnote}>
+        <div className="flex h-3 overflow-clip rounded-full bg-hover" aria-hidden>
+          {items.map((item, i) => <span key={i} style={{ width: `${percent(item.value)}%`, backgroundColor: color(item.tone, i) }} />)}
+        </div>
+        {items.map((item, i) => (
+          <div key={i} className="flex items-center gap-2 tabular-nums">
+            <span className="size-2 rounded-full" style={{ backgroundColor: color(item.tone, i) }} />
+            <span className="flex-1">{renderScriptText(item.label)}</span>
+            {item.valueLabel ?? formatChartValue(item.value, props.unit)}
+            {props.showPercent !== false && <small>{Math.round(percent(item.value))}%</small>}
+          </div>
+        ))}
+      </DataBlock>
+    )
+  },
+
+  StatusList({ props }) {
+    const status = { ok: 'bg-status-ok', warn: 'bg-status-warning', error: 'bg-danger', info: 'bg-accent', neutral: 'bg-ink-3' }
+    return (
+      <DataBlock title={props.title} subtitle={props.subtitle} footnote={props.footnote}>
+        <ul className={cn(props.divided !== false && 'divide-y divide-line')}>
+          {props.items?.map((item, i) => (
+            <li key={i} className="flex items-center gap-2 py-2">
+              <span className={cn('size-2 rounded-full', status[item.status ?? 'neutral'])} role="img" aria-label={item.status ?? 'neutral'} />
+              <div className="flex-1">{renderScriptText(item.label)}{item.sub && <p className="text-xs text-ink-2">{renderScriptText(item.sub)}</p>}</div>
+              <div className="text-right">{renderScriptText(String(item.value))}{item.meta && <p className="text-xs text-ink-2">{item.meta}</p>}</div>
+            </li>
+          ))}
+        </ul>
+      </DataBlock>
+    )
+  },
+
+  Steps({ props }) {
+    return (
+      <DataBlock title={props.title} subtitle={props.subtitle}>
+        <ol className="space-y-3">
+          {props.items?.map((item, i) => (
+            <li key={i} className="flex gap-2" aria-current={item.status === 'current' ? 'step' : undefined}>
+              <span className={cn('grid size-5 shrink-0 place-items-center rounded-full bg-hover text-xs', item.status === 'current' && 'text-accent', item.status === 'warn' && 'text-status-warning', item.status === 'done' && 'text-status-ok')}>
+                {item.status === 'done' ? '✓' : item.status === 'warn' ? '!' : i + 1}
+              </span>
+              <div className="flex-1">{renderScriptText(item.title)}{item.description && <p className="text-ink-2">{renderScriptText(item.description)}</p>}</div>
+              {item.badge && <Badge variant="surface">{item.badge}</Badge>}
+            </li>
+          ))}
+        </ol>
+      </DataBlock>
+    )
+  },
+
+  Svg({ props }) {
+    const uid = `genui-svg-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
+    const inside = useContext(InsideCard)
+    const compiled = compileSafeSvgMarkup(props.code, props.viewBox, uid)
+    if (!compiled) return null
+    const { width, height, attr } = compiled.viewBox
+    const maxWidth = props.maxWidth && props.maxWidth > 0 ? props.maxWidth : height > width ? Math.max(180, width * 1.05) : Math.max(280, width * 1.35)
+    const content = (
+      <DataBlock title={props.title} subtitle={props.subtitle} footnote={props.caption}>
+        <svg
+          viewBox={attr}
+          role="img"
+          aria-label={props.label || compiled.ariaLabel || props.title || 'Diagram'}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="mx-auto block h-auto w-full [--foreground:var(--ink)] [--muted-foreground:var(--ink-3)] [--border-hairline:var(--line)] [--accent-blue:var(--accent)] [--accent-green:var(--status-ok)] [--accent-orange:var(--status-warning)] [--accent-red:var(--danger)] [--accent-purple:var(--chart-1)] [--accent-teal:var(--chart-3)]"
+          style={{ maxWidth }}
+        >
+          <defs>
+            <marker id={`${uid}-arrow`} viewBox="0 0 10 10" refX={8} refY={5} markerWidth={6} markerHeight={6} orient="auto-start-reverse">
+              <path d="M 1.5 1.5 L 8.5 5 L 1.5 8.5" fill="none" stroke="context-stroke" strokeWidth={1.6} />
+            </marker>
+          </defs>
+          {compiled.children}
+        </svg>
+        {props.legend?.length ? (
+          <div className="flex flex-wrap justify-center gap-3 text-xs text-ink-2">
+            {props.legend.map((item, i) => <span key={i}><span className="mr-1 inline-block size-2 rounded-full" style={{ backgroundColor: color(item.tone, i) }} />{renderScriptText(item.label)}</span>)}
+          </div>
+        ) : null}
+      </DataBlock>
+    )
+    return props.framed && !inside ? <SurfaceCard padding="lg">{content}</SurfaceCard> : content
   },
 
   Chart({ props }) {

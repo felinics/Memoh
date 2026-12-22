@@ -456,9 +456,51 @@ const safeFormatDirective = defineDirective({
   },
 })
 
-export const generativeUiDirectives: DirectiveDefinition[] = standardDirectives.map(
-  d => (d.name === '$format' ? (safeFormatDirective as unknown as DirectiveDefinition) : (d as unknown as DirectiveDefinition)),
-)
+function toComparableNumber(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v === 'string' && v.trim() !== '') {
+    const parsed = Number(v)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+const cmpDirective = defineDirective({
+  name: '$cmp',
+  description: 'Compares two resolved expressions (`a` and `b`) and returns `$then`/`$else` (or a boolean when omitted).',
+  schema: z.object({
+    $cmp: z.enum(['lt', 'lte', 'gt', 'gte', 'eq', 'neq']),
+    a: z.unknown(),
+    b: z.unknown(),
+    $then: z.unknown().optional(),
+    $else: z.unknown().optional(),
+  }),
+  resolve(raw, ctx) {
+    const lhs = resolvePropValue(raw.a, ctx)
+    const rhs = resolvePropValue(raw.b, ctx)
+    const numA = toComparableNumber(lhs)
+    const numB = toComparableNumber(rhs)
+    const bothNum = numA !== null && numB !== null
+    let matched = false
+    switch (raw.$cmp) {
+      case 'lt': matched = bothNum && numA < numB; break
+      case 'lte': matched = bothNum && numA <= numB; break
+      case 'gt': matched = bothNum && numA > numB; break
+      case 'gte': matched = bothNum && numA >= numB; break
+      case 'eq': matched = bothNum ? numA === numB : Object.is(lhs, rhs); break
+      case 'neq': matched = bothNum ? numA !== numB : !Object.is(lhs, rhs); break
+    }
+    const hasBranch = raw.$then !== undefined || raw.$else !== undefined
+    return hasBranch ? resolvePropValue(matched ? raw.$then : raw.$else, ctx) : matched
+  },
+})
+
+export const generativeUiDirectives: DirectiveDefinition[] = [
+  ...standardDirectives.map(
+    d => (d.name === '$format' ? (safeFormatDirective as unknown as DirectiveDefinition) : (d as unknown as DirectiveDefinition)),
+  ),
+  cmpDirective as unknown as DirectiveDefinition,
+]
 
 export interface SendPromptActionParams {
   prompt: string

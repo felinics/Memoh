@@ -10,7 +10,7 @@ const guide = await readFile(new URL('../../../internal/agent/tool/prompts/gener
 const samples = [...guide.matchAll(/<example>\s*([`]{3}spec[\s\S]*?[`]{3})\s*<\/example>/g)].map(match => match[1])
 const components = [...guide.split('### Available components')[1].split('### Available actions')[0]
   .matchAll(/^- `(\w+)`:/gm)].map(match => match[1])
-assert.equal(samples.length, 4)
+assert.equal(samples.length, 5)
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' })
 const page = await browser.newPage({ viewport: { width: 860, height: 940 }, reducedMotion: 'reduce' })
@@ -93,7 +93,8 @@ try {
   await page.goto(url.href)
   await page.waitForFunction(() => !!window.renderMessage)
   assert.deepEqual((await page.evaluate(() => window.components)).sort(), components.sort())
-  const [calc, comparison, chart, plan] = samples
+  const [calc, comparison, chart, steps, diagram] = samples
+  const plan = JSON.parse(await readFile(new URL('./tabs-fixture.json', import.meta.url), 'utf8'))
   await message(1, calc.slice(0, calc.indexOf('/state')), true)
   await page.locator('[data-generative-ui-skeleton]').waitFor()
   const partial = calc.slice(0, -3)
@@ -104,6 +105,7 @@ try {
   await page.getByRole('slider').press('ArrowRight')
   await page.getByText('200g Matte').click()
   await visible('$213')
+  await visible('Cost Breakdown')
   const overwrite = '{"op":"replace","path":"/state/copies","value":100}\n'
   await message(1, partial + overwrite + '```')
   await page.locator('[data-generative-ui-status]').waitFor({ state: 'detached' })
@@ -129,8 +131,22 @@ try {
   await message(4, chart)
   await page.locator('canvas').waitFor()
   await visible('Quarterly Signups')
+  await visible('Acquisition by Channel')
   await capture('chart')
   await page.setViewportSize({ width: 390, height: 844 })
+  await message(31, steps)
+  await page.locator('[aria-current="step"]').getByText(/Batch-verify/).waitFor()
+  await capture('steps')
+  await message(32, diagram)
+  await page.getByRole('img', { name: 'Host process containing RPC bridge and isolated worker' }).waitFor()
+  await visible('RPC Bridge')
+  await capture('diagram')
+  await message(33, '```json-render\n' + JSON.stringify({
+    root: 'services', elements: { services: { type: 'StatusList', props: { items: [
+      { label: 'Sync', status: 'ok', value: 'Ready' },
+    ] } } },
+  }) + '\n```')
+  await visible('Ready')
   await message(5, plan)
   await page.getByText(/Mirror new writes/).waitFor()
   await page.getByRole('tab', { name: /Backfill/ }).click()
