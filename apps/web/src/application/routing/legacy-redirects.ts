@@ -231,6 +231,7 @@ const LEGACY_ADVANCED_TARGETS: Readonly<Record<string, string>> = {
   hooks: 'bot.schedules.hooks',
   'tool-approval': 'bot.advanced.tool-approval',
   desktop: 'bot.advanced.desktop',
+  network: 'bot.advanced.network',
   compaction: 'bot.advanced.compaction',
 }
 
