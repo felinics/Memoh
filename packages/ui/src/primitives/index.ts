@@ -1,5 +1,6 @@
 export { AlertDialog, type AlertDialogProps } from './AlertDialog';
 export { Avatar, avatarVariants, type AvatarProps } from './Avatar';
+export { getAvatarInitials } from './avatarInitials';
 export { Badge, badgeVariants, type BadgeProps } from './Badge';
 export { Button, buttonVariants, type ButtonProps } from './Button';
 export {

@@ -1,5 +1,6 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 import { useState, type ReactNode, type Ref } from 'react';
+import { getAvatarInitials } from './avatarInitials';
 import { cn } from './cn';
 
 export const avatarVariants = cva(
@@ -34,19 +35,6 @@ export interface AvatarProps extends VariantProps<typeof avatarVariants> {
   readonly ref?: Ref<HTMLSpanElement>;
 }
 
-function getInitials(name?: string | null): string {
-  const trimmed = name?.trim();
-  if (!trimmed) return '?';
-  const parts = trimmed.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    const first = Array.from(parts[0] ?? '')[0] ?? '';
-    const second = Array.from(parts[1] ?? '')[0] ?? '';
-    return (first + second).toUpperCase();
-  }
-  const chars = Array.from(trimmed);
-  return chars.slice(0, 2).join('').toUpperCase();
-}
-
 export function Avatar({ src, name, alt, size = 'md', shape = 'circle', fallback, className, ref }: AvatarProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const trimmedSrc = src?.trim() ?? '';
@@ -70,7 +58,7 @@ export function Avatar({ src, name, alt, size = 'md', shape = 'circle', fallback
         />
       ) : (
         <span aria-hidden="true" className="leading-none">
-          {fallback ?? getInitials(name)}
+          {fallback ?? (getAvatarInitials(name) || '?')}
         </span>
       )}
     </span>

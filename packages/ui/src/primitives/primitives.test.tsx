@@ -54,6 +54,14 @@ describe('Stage 2 @memoh/ui primitives', () => {
       const { container } = render(<Avatar size="xs" />);
       expect(container.querySelector('[data-slot="avatar"]')?.textContent).toBe('?');
     });
+
+    it('extracts email local-part initial and falls back to question mark for punctuation-only names', () => {
+      const { rerender, container } = render(<Avatar name="b@b.com" />);
+      expect(screen.getByRole('img', { name: 'b@b.com' }).textContent).toBe('B');
+
+      rerender(<Avatar name="---" />);
+      expect(container.querySelector('[data-slot="avatar"]')?.textContent).toBe('?');
+    });
   });
 
   describe('FieldStack', () => {
