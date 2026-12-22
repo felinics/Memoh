@@ -1493,6 +1493,7 @@
   "chat_tabMenu_keepOpen": "開いたままにする",
   "chat_tabMenu_pin": "タブを固定",
   "chat_tabMenu_unpin": "タブの固定を解除",
+  "chat_tabMenu_copyFilePath": "ファイルパスをコピー",
   "chat_tabMenu_close": "閉じる",
   "chat_tabMenu_closeOthers": "他のタブを閉じる",
   "chat_tabMenu_closeToRight": "右側のタブを閉じる",

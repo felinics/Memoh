@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useQueryClient } from '@tanstack/react-query'
+import { WorkspaceFileMenu } from '@/shared/WorkspaceFileMenu'
 import {
   LAUNCHER_TAB_ID,
   OVERVIEW_TAB_ID,
@@ -794,7 +795,9 @@ export function RightPanelWorkspace({
       case 'file':
         return (
           <MarkdownRenderContextProvider
-            onOpenWorkspaceFile={openMarkdownFile}
+            botId={tabBotId}
+            teamId={effectiveTeamId}
+            onOpenWorkspaceFile={canWorkspaceRead ? openMarkdownFile : undefined}
             onOpenBrowserPreview={onOpenBrowserPreview}
           >
             <FileTabPane
@@ -1310,7 +1313,7 @@ export function RightPanelWorkspace({
               const isSelected = activeTabId === tab.id
               const isDirtyTab = tab.kind === 'file' && dirtyTabIds.has(tab.id)
               const title = resolveDisplayedTabTitle(tab)
-              return (
+              const pill = (
                 <div
                   key={tab.id}
                   className={cn(
@@ -1352,6 +1355,12 @@ export function RightPanelWorkspace({
                     <X size={13} aria-hidden="true" />
                   </button>
                 </div>
+              )
+              if (tab.kind !== 'file' || !canWorkspaceRead) return pill
+              return (
+                <WorkspaceFileMenu key={tab.id} path={tab.path} botId={tab.botId || botId} teamId={effectiveTeamId} allowed>
+                  {pill}
+                </WorkspaceFileMenu>
               )
             })}
           </div>

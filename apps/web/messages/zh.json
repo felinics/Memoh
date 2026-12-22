@@ -1493,6 +1493,7 @@
   "chat_tabMenu_keepOpen": "保持打开",
   "chat_tabMenu_pin": "固定标签页",
   "chat_tabMenu_unpin": "取消固定标签页",
+  "chat_tabMenu_copyFilePath": "复制文件路径",
   "chat_tabMenu_close": "关闭",
   "chat_tabMenu_closeOthers": "关闭其他",
   "chat_tabMenu_closeToRight": "关闭右侧标签页",

@@ -18,6 +18,7 @@ import {
   ArrowUp,
   CheckSquare,
   ChevronRight,
+  Copy,
   Download,
   Ellipsis,
   FilePlus,
@@ -54,6 +55,7 @@ import {
   Progress,
   Spinner,
   cn,
+  copyTextToClipboard,
   type MenuAction,
 } from '@memohai/ui'
 import {
@@ -675,6 +677,11 @@ export function WorkspaceFileTree({
     setMenuPath(row?.dataset.fsPath ?? null)
   }
 
+  async function copyEntryPath(path: string) {
+    if (await copyTextToClipboard(path)) toast.success(m.common_copied())
+    else toast.error(m.common_copyFailed())
+  }
+
   function entryActions(entry: FsEntry): MenuAction[] {
     const name = entry.name || basenameOfPath(entry.path)
     const actions: MenuAction[] = []
@@ -695,6 +702,12 @@ export function WorkspaceFileTree({
       separate: actions.length > 0,
       disabled: transferBusy,
       onSelect: () => startTransfer({ kind: 'download', path: entry.path, name, isDir: entry.isDir }),
+    })
+    actions.push({
+      id: 'copy-path',
+      label: m.chat_tabMenu_copyFilePath(),
+      icon: <Copy size={ICON_SIZE} strokeWidth={ICON_STROKE} />,
+      onSelect: () => void copyEntryPath(entry.path),
     })
     if (canWrite && !entry.isDir && canExtractWorkspaceFile(entry.name)) {
       actions.push({ id: 'extract', label: m.bots_files_extract(), icon: <ArchiveRestore size={ICON_SIZE} strokeWidth={ICON_STROKE} />, disabled: transferBusy, onSelect: () => startTransfer({ kind: 'extract', path: entry.path }) })

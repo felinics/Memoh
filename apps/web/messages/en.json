@@ -1661,6 +1661,7 @@
   "chat_tabMenu_keepOpen": "Keep open",
   "chat_tabMenu_pin": "Pin tab",
   "chat_tabMenu_unpin": "Unpin tab",
+  "chat_tabMenu_copyFilePath": "Copy file path",
   "chat_tabMenu_close": "Close",
   "chat_tabMenu_closeOthers": "Close others",
   "chat_tabMenu_closeToRight": "Close to the right",

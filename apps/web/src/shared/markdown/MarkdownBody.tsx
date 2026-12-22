@@ -4,6 +4,7 @@ import { cjk } from '@streamdown/cjk'
 import { createMathPlugin } from '@streamdown/math'
 import { Tooltip, cn } from '@memohai/ui'
 import { FileText, Globe, Image as ImageIcon } from 'lucide-react'
+import { WorkspaceFileMenu } from '@/shared/WorkspaceFileMenu'
 import {
   createContext,
   isValidElement,
@@ -174,8 +175,9 @@ const LINK_TOOLTIP_PROPS = {
 } as const
 
 function WorkspaceLink({
-  onOpen, children, title, ...props
-}: ComponentPropsWithoutRef<'a'> & { onOpen?: () => void }) {
+  onOpen, children, title, filePath, ...props
+}: ComponentPropsWithoutRef<'a'> & { onOpen?: () => void; filePath?: string }) {
+  const { botId, teamId } = useContext(MarkdownRenderContext)
   const m = useMessages()
   function open(event: MouseEvent<HTMLAnchorElement>) {
     if (event.button > 1) return
@@ -188,7 +190,13 @@ function WorkspaceLink({
       {children}
     </a>
   )
-  return title ? <Tooltip {...LINK_TOOLTIP_PROPS} label={title}>{anchor}</Tooltip> : anchor
+  const link = title ? <Tooltip {...LINK_TOOLTIP_PROPS} label={title}>{anchor}</Tooltip> : anchor
+  if (!filePath) return link
+  return (
+    <WorkspaceFileMenu path={filePath} botId={botId} teamId={teamId} allowed={Boolean(onOpen)} onOpen={onOpen}>
+      <span className="inline-flex max-w-full">{link}</span>
+    </WorkspaceFileMenu>
+  )
 }
 
 type MarkdownImageProps = ComponentPropsWithoutRef<'img'> & {
@@ -484,6 +492,7 @@ function MarkdownLink({
         href={href}
         title={title || href}
         onOpen={open && (() => open(destination))}
+        filePath={file ? destination : undefined}
         className={cn('inline-flex items-baseline gap-1', className)}
       >
         <Icon
