@@ -440,8 +440,8 @@ func (h *SessionHelper) IssueBrowserSession(
 	metadata := public.Session{
 		ID:               uuid.NewV4(),
 		UserID:           user.ID,
-		UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
-		IPMasked:         domain.MaskIP(client.ClientIP),
+		UserAgentSummary: authctx.SummarizeUserAgent(client.UserAgent),
+		IPMasked:         authctx.MaskIP(client.ClientIP),
 		CreatedAt:        now,
 		ExpiresAt:        now.Add(h.settings.SessionTTL),
 		AAL:              AAL1,

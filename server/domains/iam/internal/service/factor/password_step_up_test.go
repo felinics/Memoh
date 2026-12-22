@@ -18,6 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -349,5 +350,140 @@ func TestBeginStepUpAdvertisesPasswordAndOnDemandEmailOTP(t *testing.T) {
 		OTPCode:     sent[0].Code.Reveal(),
 	}); err != nil {
 		t.Fatalf("VerifyStepUp(email_otp) failed: %v", err)
+	}
+}
+
+func TestVerifyStepUpFailuresCaptureLiveClientMetaNotStaleSession(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 21, 14, 0, 0, 0, time.UTC)
+	st := iamtest.NewMemStore()
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	clock := shared.NewClock(func() time.Time { return now })
+	fakeMailer := &iamtest.FakeOutboundMailer{}
+	fakeJobs := &jobstest.FakeEnqueuer{}
+	mailer := shared.NewOutboundMailer(fakeMailer, fakeJobs, nil)
+
+	totpKey := strings.Repeat("s", 32)
+	kr, err := crypto.NewKeyringFromSecret("v1", totpKey, nil)
+	if err != nil {
+		t.Fatalf("NewKeyringFromSecret failed: %v", err)
+	}
+	settings := shared.CustomerSettings{
+		LocalPasswordEnabled: true,
+		PasswordMinLength:    12,
+		PasswordMaxLength:    128,
+		OTPPepper:            config.NewSecret("stepup-meta-pepper-for-tests-123456"),
+		OTPTTL:               5 * time.Minute,
+		OTPMaxAttempts:       5,
+		TOTPIssuer:           "Memoh",
+		TOTPEncryptionKey:    config.NewSecret(totpKey),
+		TOTPKeyring:          kr,
+		StepUpWindow:         5 * time.Minute,
+	}
+	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{
+		PublicPerIP: 30, PublicPerEmail: 10, AuthAction: 30, Invite: 30,
+	})
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, mailer, rates, clock, settings)
+
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "stepup-meta@example.com", "stepup-meta@example.com"
+	})
+	st.Users.Seed(user)
+	sess := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-20 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+		s.AAL = shared.AAL1
+		s.IPMasked = "198.51.100.0/24"
+		s.UserAgentSummary = "StaleLoginUA/1.0"
+	})
+	st.Sessions.Seed(sess)
+	actor := public.SessionActor{UserID: user.ID, SessionID: sess.ID}
+
+	svc := factor.New(factor.Deps{
+		Passkeys: st.Passkeys, MFA: st.MFA, Passwords: st.Passwords, SessionRepo: st.Sessions,
+		OTP: st.OTP, Ceremonies: st.Ceremonies, OAuth: st.OAuth,
+		Sessions: sessions, Security: security, Mailer: mailer, Rates: rates, Clock: clock, Settings: settings,
+	})
+
+	liveCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        user.ID.UUID(),
+		SessionID:      public.FormatSessionID(sess.ID),
+	}), authctx.ClientMeta{
+		ClientIP:  "203.0.113.99",
+		UserAgent: "LiveStepUpUA/3.0",
+	})
+
+	// 1. Password step-up failure when no password is set.
+	err = svc.VerifyStepUp(liveCtx, actor, public.StepUpProof{Password: "missing password attempt"})
+	_ = apperrtest.RequireCode(t, err, public.CodeInvalidCredentials)
+
+	// 2. Password step-up failure with wrong password.
+	hash, err := domain.HashPassword("correct horse battery staple", 12, 128)
+	if err != nil {
+		t.Fatalf("HashPassword failed: %v", err)
+	}
+	st.Passwords.Seed(ports.UserPassword{UserID: user.ID, PasswordHash: hash, UpdatedAt: now})
+	err = svc.VerifyStepUp(liveCtx, actor, public.StepUpProof{Password: "wrong password attempt"})
+	_ = apperrtest.RequireCode(t, err, public.CodeInvalidCredentials)
+
+	// 3. Email OTP step-up failure with unknown challenge ID.
+	err = svc.VerifyStepUp(liveCtx, actor, public.StepUpProof{ChallengeID: uuid.NewV7(), OTPCode: "123456"})
+	_ = apperrtest.RequireCode(t, err, public.CodeOTPInvalid)
+
+	// 4. Email OTP step-up failure with wrong code on an active challenge.
+	emailOpts, err := svc.BeginStepUp(liveCtx, actor, shared.MethodEmailOTP, "203.0.113.99")
+	if err != nil || emailOpts.EmailChallenge == nil {
+		t.Fatalf("BeginStepUp(email_otp) = (%+v, %v)", emailOpts, err)
+	}
+	err = svc.VerifyStepUp(liveCtx, actor, public.StepUpProof{
+		ChallengeID: emailOpts.EmailChallenge.ChallengeID,
+		OTPCode:     "000000",
+	})
+	_ = apperrtest.RequireCode(t, err, public.CodeOTPInvalid)
+
+	// 5. TOTP step-up failure before TOTP is verified.
+	err = svc.VerifyStepUp(liveCtx, actor, public.StepUpProof{TOTPCode: "123456"})
+	_ = apperrtest.RequireCode(t, err, public.CodeOTPInvalid)
+
+	// 6. Complete valid password step-up, enroll and verify TOTP, then fail TOTP step-up with wrong code.
+	if err = svc.VerifyStepUp(liveCtx, actor, public.StepUpProof{Password: "correct horse battery staple"}); err != nil {
+		t.Fatalf("VerifyStepUp(valid password) failed: %v", err)
+	}
+	enroll, err := svc.BeginTOTPEnrollment(liveCtx, actor)
+	if err != nil {
+		t.Fatalf("BeginTOTPEnrollment failed: %v", err)
+	}
+	validCode, err := totp.GenerateCode(enroll.SecretBase32, now)
+	if err != nil {
+		t.Fatalf("totp.GenerateCode failed: %v", err)
+	}
+	if _, err = svc.ConfirmTOTPEnrollment(liveCtx, actor, validCode); err != nil {
+		t.Fatalf("ConfirmTOTPEnrollment failed: %v", err)
+	}
+	wrongTOTP := "000000"
+	if validCode == wrongTOTP {
+		wrongTOTP = "999999"
+	}
+	err = svc.VerifyStepUp(liveCtx, actor, public.StepUpProof{TOTPCode: wrongTOTP})
+	_ = apperrtest.RequireCode(t, err, public.CodeOTPInvalid)
+
+	var stepUpFailures []ports.AuthSecurityEvent
+	for _, evt := range st.SecurityEvents.Events() {
+		if evt.Action == shared.AuditStepUpVerify && evt.Outcome == shared.SecurityOutcomeFailure {
+			stepUpFailures = append(stepUpFailures, evt)
+		}
+	}
+	if len(stepUpFailures) != 6 {
+		t.Fatalf("got %d %s failure events, want 6: %+v", len(stepUpFailures), shared.AuditStepUpVerify, stepUpFailures)
+	}
+	for i, evt := range stepUpFailures {
+		if evt.IPMasked != "203.0.113.0/24" || evt.UserAgentSummary != "LiveStepUpUA/3.0" {
+			t.Errorf("step-up failure[%d] recorded (%q, %q), want live (203.0.113.0/24, LiveStepUpUA/3.0)", i, evt.IPMasked, evt.UserAgentSummary)
+		}
 	}
 }

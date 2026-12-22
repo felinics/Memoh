@@ -11,6 +11,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -413,7 +414,7 @@ func (s *Service) IssueMFAChallenge(
 	ttl := s.settings.FactorChallengeTTLOrDefault()
 	mfaAgg, err := domain.NewMFAChallenge(
 		uuid.NewV4(), gate.UserID, primary, ttl,
-		domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent),
+		authctx.MaskIP(client.ClientIP), authctx.SummarizeUserAgent(client.UserAgent),
 		pendingLink, issuedAt,
 	)
 	if err != nil {
@@ -607,7 +608,7 @@ func (s *Service) precheckMFAProofTx(ctx context.Context, challenge domain.MFACh
 			}
 		}
 		if denial != nil {
-			return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditMFAVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent), now)
+			return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditMFAVerify, authctx.MaskIP(client.ClientIP), authctx.SummarizeUserAgent(client.UserAgent), now)
 		}
 		return nil
 	})
@@ -652,8 +653,8 @@ func (s *Service) commitMFAProofTx(
 			TargetType:       shared.AuditTargetRecoveryCode,
 			TargetID:         user.ID.String(),
 			Outcome:          shared.SecurityOutcomeSuccess,
-			IPMasked:         domain.MaskIP(client.ClientIP),
-			UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
+			IPMasked:         authctx.MaskIP(client.ClientIP),
+			UserAgentSummary: authctx.SummarizeUserAgent(client.UserAgent),
 		}, public.SecurityAlertRecoveryCodeUsed, "", ""); alertErr != nil {
 			return 0, false, alertErr
 		}
@@ -684,7 +685,7 @@ func (s *Service) matchMFAProofReadOnly(ctx context.Context, tx db.GlobalTx, use
 }
 
 func (s *Service) limitVerifyMFARequest(ctx context.Context, ticket, clientIP string) error {
-	if err := s.rates.AllowBucket(ctx, rateLimitMFAVerifyIP, domain.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
+	if err := s.rates.AllowBucket(ctx, rateLimitMFAVerifyIP, public.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
 		return err
 	}
 	if ticket != "" {

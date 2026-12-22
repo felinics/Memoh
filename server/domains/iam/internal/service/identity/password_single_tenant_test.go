@@ -673,3 +673,53 @@ func hasAlertKind(pub *eventstest.FakePublisher, kind public.SecurityAlertKind) 
 		return env.Type == public.EventSecurityAlertV1 && ok && alert.AlertKind == kind
 	})
 }
+
+func TestChangePasswordRecordsLiveClientMetaNotStaleSession(t *testing.T) {
+	t.Parallel()
+
+	h := newPasswordHarness(t, public.TenancyModeMulti, public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true}, true)
+	const pass1 = "initial live meta passphrase!"
+
+	reg, err := h.identitySvc.RegisterWithPassword(t.Context(), public.RegisterWithPasswordInput{
+		Email:    "change-meta@example.com",
+		Password: pass1,
+		Client:   public.LoginClient{ClientIP: "198.51.100.12", UserAgent: "OldLoginBrowser/1.0"},
+	})
+	if err != nil {
+		t.Fatalf("RegisterWithPassword failed: %v", err)
+	}
+	if reg.Session.IPMasked != "198.51.100.0/24" || reg.Session.UserAgentSummary != "OldLoginBrowser/1.0" {
+		t.Fatalf("unexpected initial session meta: %+v", reg.Session)
+	}
+
+	liveCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        reg.User.ID.UUID(),
+		SessionID:      public.FormatSessionID(reg.Session.ID),
+	}), authctx.ClientMeta{
+		ClientIP:  "203.0.113.88",
+		UserAgent: "LiveChangeBrowser/2.0",
+	})
+	if err = h.identitySvc.ChangePassword(liveCtx, public.ChangePasswordInput{
+		Actor:           public.SessionActor{UserID: reg.User.ID, SessionID: reg.Session.ID},
+		CurrentPassword: pass1,
+		NewPassword:     "rotated live meta passphrase!",
+	}); err != nil {
+		t.Fatalf("ChangePassword failed: %v", err)
+	}
+
+	evts := h.st.SecurityEvents.Events()
+	var changeEvt *ports.AuthSecurityEvent
+	for i := range evts {
+		if evts[i].Action == shared.AuditPasswordChange {
+			changeEvt = &evts[i]
+		}
+	}
+	if changeEvt == nil {
+		t.Fatalf("expected %s event, got %+v", shared.AuditPasswordChange, evts)
+	}
+	if changeEvt.IPMasked != "203.0.113.0/24" || changeEvt.UserAgentSummary != "LiveChangeBrowser/2.0" {
+		t.Fatalf("ChangePassword recorded (%q, %q), want live (203.0.113.0/24, LiveChangeBrowser/2.0)", changeEvt.IPMasked, changeEvt.UserAgentSummary)
+	}
+}

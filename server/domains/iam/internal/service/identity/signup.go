@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -78,8 +79,8 @@ func (s *Service) IssueSignupTicket(ctx context.Context, in IssueSignupTicketInp
 		SignupInviteCode:      strings.TrimSpace(in.SignupInviteCode),
 		Locale:                strings.TrimSpace(in.Locale),
 		ReturnTo:              safeSignupReturnPath(in.ReturnTo),
-		IPMasked:              domain.MaskIP(in.Client.ClientIP),
-		UserAgentSummary:      domain.SummarizeUserAgent(in.Client.UserAgent),
+		IPMasked:              authctx.MaskIP(in.Client.ClientIP),
+		UserAgentSummary:      authctx.SummarizeUserAgent(in.Client.UserAgent),
 		IssuedAt:              now,
 		ExpiresAt:             now.Add(ttl),
 		PendingOAuth:          pendingOAuth,
@@ -436,8 +437,8 @@ func (s *Service) recordSignupCompletedEvent(
 		TargetType:       shared.AuditTargetUser,
 		TargetID:         userID.String(),
 		Outcome:          shared.SecurityOutcomeSuccess,
-		IPMasked:         domain.MaskIP(client.ClientIP),
-		UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
+		IPMasked:         authctx.MaskIP(client.ClientIP),
+		UserAgentSummary: authctx.SummarizeUserAgent(client.UserAgent),
 	})
 }
 
@@ -472,8 +473,8 @@ func (s *Service) recordLegalAcceptancesTx(
 	if s.legalAcceptances == nil {
 		return shared.NotConfigured("legal acceptance repository")
 	}
-	ipMasked := domain.MaskIP(client.ClientIP)
-	uaSummary := domain.SummarizeUserAgent(client.UserAgent)
+	ipMasked := authctx.MaskIP(client.ClientIP)
+	uaSummary := authctx.SummarizeUserAgent(client.UserAgent)
 	return db.WithActorScope(ctx, tx, userID.UUID(), func(aCtx context.Context) error {
 		for _, doc := range docs {
 			_, err := s.legalAcceptances.InsertLegalAcceptance(aCtx, tx, public.LegalAcceptance{

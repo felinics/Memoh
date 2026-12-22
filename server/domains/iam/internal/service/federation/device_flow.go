@@ -69,7 +69,7 @@ func (s *Service) StartDeviceAuthorization(ctx context.Context, in public.Device
 
 // InspectDeviceAuthorization returns pending grant metadata for an authenticated browser confirmation screen.
 func (s *Service) InspectDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode, clientIP string) (public.DeviceDetails, error) {
-	if err := s.rates.AllowBucket(ctx, rateLimitDeviceInspect+":ip", domain.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
+	if err := s.rates.AllowBucket(ctx, rateLimitDeviceInspect+":ip", public.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
 		return public.DeviceDetails{}, err
 	}
 	if err := s.rates.AllowBucket(ctx, rateLimitDeviceInspect+":user", actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
@@ -105,7 +105,7 @@ func (s *Service) InspectDeviceAuthorization(ctx context.Context, actor public.S
 
 // ApproveDeviceAuthorization records authenticated customer approval on a pending CLI device grant.
 func (s *Service) ApproveDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode string, overrideTenant *public.TenantID, clientIP string) error {
-	if err := s.rates.AllowBucket(ctx, rateLimitDeviceApprove+":ip", domain.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
+	if err := s.rates.AllowBucket(ctx, rateLimitDeviceApprove+":ip", public.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
 		return err
 	}
 	if err := s.rates.AllowBucket(ctx, rateLimitDeviceApprove+":user", actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
@@ -152,14 +152,14 @@ func (s *Service) ApproveDeviceAuthorization(ctx context.Context, actor public.S
 			TargetType: shared.AuditTargetDeviceAuth,
 			TargetID:   public.FormatDeviceAuthorizationID(rec.ID),
 			Outcome:    shared.SecurityOutcomeSuccess,
-			IPMasked:   domain.MaskIP(clientIP),
+			IPMasked:   authctx.MaskIP(clientIP),
 		})
 	})
 }
 
 // DenyDeviceAuthorization marks a pending CLI device grant as DENIED.
 func (s *Service) DenyDeviceAuthorization(ctx context.Context, actor public.SessionActor, rawUserCode, clientIP string) error {
-	if err := s.rates.AllowBucket(ctx, rateLimitDeviceDeny+":ip", domain.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
+	if err := s.rates.AllowBucket(ctx, rateLimitDeviceDeny+":ip", public.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
 		return err
 	}
 	if err := s.rates.AllowBucket(ctx, rateLimitDeviceDeny+":user", actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
@@ -188,7 +188,7 @@ func (s *Service) DenyDeviceAuthorization(ctx context.Context, actor public.Sess
 // PollDeviceToken enforces IP and code-digest rate limits, RFC 8628 polling cadence,
 // and redeems an approved grant into a Personal Access Token in a single transaction.
 func (s *Service) PollDeviceToken(ctx context.Context, rawDeviceCode, clientIP string) (public.IssuedPersonalAccessToken, error) {
-	if err := s.rates.AllowRate(ctx, rateLimitDevicePollIP, domain.RateIPKey(clientIP), s.rates.PublicIPLimit(), devicePollRateWindow); err != nil {
+	if err := s.rates.AllowRate(ctx, rateLimitDevicePollIP, public.RateIPKey(clientIP), s.rates.PublicIPLimit(), devicePollRateWindow); err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
 	if prefix, ok := crypto.VerifyStructuredTokenCRC32(rawDeviceCode); !ok || prefix != deviceCodePrefix {

@@ -490,7 +490,7 @@ func (s *Service) emitAdminEmailChangeAlertsTx(
 	ts time.Time,
 ) error {
 	alertID := uuid.NewV7()
-	maskedNew := domain.MaskEmail(newEmail)
+	maskedNew := public.MaskEmail(newEmail)
 	// Deliver a direct critical alert to the superseded old mailbox inside the same transaction
 	// because iam_users.email now holds newEmail; the emitted SecurityAlertV1 notifies the new mailbox and inbox.
 	if s.mailer != nil && s.mailer.CanEnqueue() && strings.TrimSpace(prevUser.Email) != "" {

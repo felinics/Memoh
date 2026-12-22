@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -201,6 +202,9 @@ func TestCancelEmailChangeBumpsCredentialsRevokedAt(t *testing.T) {
 	events := st.SecurityEvents.Events()
 	if len(events) == 0 || events[len(events)-1].Action != shared.AuditUserEmailChangeCanceled {
 		t.Fatalf("expected AuditUserEmailChangeCanceled event, got %+v", events)
+	}
+	if events[len(events)-1].IPMasked != "198.51.100.0/24" {
+		t.Fatalf("CancelEmailChange IPMasked = %q, want 198.51.100.0/24", events[len(events)-1].IPMasked)
 	}
 
 	// Replaying an already-canceled token must be an idempotent no-op without re-bumping the watermark.
@@ -679,5 +683,117 @@ func TestRevokeOtherSessionsRejectsSuspendedUserAndStaleCallerSession(t *testing
 	}
 	if u, _ := st.Users.Get(user.ID); u.CredentialsRevokedAt == nil || !u.CredentialsRevokedAt.Equal(now) {
 		t.Fatalf("expected credentials_revoked_at=%v, got %v", now, u.CredentialsRevokedAt)
+	}
+}
+
+func TestSessionLogoutRevokeAndOTPVerifyCaptureLiveClientMeta(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	user := iamtest.NewTestUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "meta-sess@example.com", "meta-sess@example.com"
+	})
+	s1 := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-10 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+		s.IPMasked = "198.51.100.0/24"
+		s.UserAgentSummary = "OldLoginUA/1.0"
+	})
+	s2 := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-5 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+	s3 := iamtest.NewTestSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-2 * time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+	st.Sessions.Seed(s1, s2, s3)
+
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	clock := shared.NewClock(func() time.Time { return now })
+	security := shared.NewSecurityRecorder(st.SecurityEvents, &eventstest.FakePublisher{}, nil, nil, clock)
+	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{PublicPerIP: 30, PublicPerEmail: 10})
+	settings := shared.CustomerSettings{
+		OTPPepper:      config.NewSecret("otp-pepper-test-secret-0123456789"),
+		OTPTTL:         5 * time.Minute,
+		OTPMaxAttempts: 5,
+	}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, settings)
+	svc := identity.New(identity.Deps{
+		Users:       st.Users,
+		SessionRepo: st.Sessions,
+		OTP:         st.OTP,
+		Sessions:    sessions,
+		Security:    security,
+		Rates:       rates,
+		Clock:       clock,
+		Settings:    settings,
+	})
+
+	liveCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        user.ID.UUID(),
+		SessionID:      public.FormatSessionID(s1.ID),
+	}), authctx.ClientMeta{
+		ClientIP:  "203.0.113.55",
+		UserAgent: "LiveSessionUA/2.0",
+	})
+
+	if err := svc.RevokeSession(liveCtx, user.ID, s2.ID); err != nil {
+		t.Fatalf("RevokeSession failed: %v", err)
+	}
+	if err := svc.RevokeOtherSessions(liveCtx, user.ID, s1.ID); err != nil {
+		t.Fatalf("RevokeOtherSessions failed: %v", err)
+	}
+	if err := svc.Logout(liveCtx, user.ID, s1.ID); err != nil {
+		t.Fatalf("Logout failed: %v", err)
+	}
+
+	// Seed an email login OTP challenge and submit a wrong code on a bare context to verify
+	// VerifyEmailOTP failure explicitly records both IPMasked and UserAgentSummary.
+	challengeID := uuid.NewV7()
+	challengeAgg, err := domain.NewOTPChallenge(
+		challengeID, user.EmailNormalized, "LOGIN",
+		crypto.HMACSHA256([]byte(settings.OTPPepper.ExposeSecret()), challengeID.String()+"\x00"+user.EmailNormalized+"\x00123456"),
+		settings.OTPMaxAttempts, settings.OTPTTL, "en-US", now,
+	)
+	if err != nil {
+		t.Fatalf("NewOTPChallenge failed: %v", err)
+	}
+	if err = st.OTP.CreateOTPChallenge(t.Context(), nil, challengeAgg.Record); err != nil {
+		t.Fatalf("CreateOTPChallenge failed: %v", err)
+	}
+	_, err = svc.VerifyEmailOTP(t.Context(), public.VerifyEmailOTPInput{
+		ChallengeID: challengeID,
+		Email:       user.EmailNormalized,
+		Code:        "000000",
+		ClientIP:    "198.51.100.77",
+		UserAgent:   "OTPBrowser/3.0\n",
+	})
+	_ = apperrtest.RequireCode(t, err, public.CodeOTPInvalid)
+
+	evts := st.SecurityEvents.Events()
+	if len(evts) != 4 {
+		t.Fatalf("got %d security events, want 4: %+v", len(evts), evts)
+	}
+	wantActions := []struct {
+		action string
+		ip     string
+		ua     string
+	}{
+		{action: shared.AuditSessionRevoke, ip: "203.0.113.0/24", ua: "LiveSessionUA/2.0"},
+		{action: shared.AuditSessionRevokeOthers, ip: "203.0.113.0/24", ua: "LiveSessionUA/2.0"},
+		{action: shared.AuditSessionLogout, ip: "203.0.113.0/24", ua: "LiveSessionUA/2.0"},
+		{action: shared.AuditOTPVerify, ip: "198.51.100.0/24", ua: "OTPBrowser/3.0"},
+	}
+	for i, want := range wantActions {
+		if evts[i].Action != want.action || evts[i].IPMasked != want.ip || evts[i].UserAgentSummary != want.ua {
+			t.Errorf("event[%d] = (action=%q ip=%q ua=%q), want (%q %q %q)",
+				i, evts[i].Action, evts[i].IPMasked, evts[i].UserAgentSummary, want.action, want.ip, want.ua)
+		}
 	}
 }

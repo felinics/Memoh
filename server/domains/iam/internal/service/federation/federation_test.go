@@ -459,3 +459,103 @@ func TestPollDeviceTokenRejectsGrantsApprovedAtOrBeforeCredentialsRevokedAt(t *t
 		t.Fatalf("expected post-revocation device grant to redeem, got issued=%+v err=%v", issued, err)
 	}
 }
+
+func TestDeviceFlowApproveAndRedeemCaptureLiveClientMeta(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	user := iamtest.NewTestUser()
+	sess := public.Session{
+		ID:        uuid.NewV4(),
+		UserID:    user.ID,
+		CreatedAt: now.Add(-time.Minute),
+		ExpiresAt: now.Add(time.Hour),
+	}
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+	st.Sessions.Seed(sess)
+
+	tx := &dbtest.FakeTenantTransactor{}
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	pub := &eventstest.FakePublisher{}
+	clock := shared.NewClock(func() time.Time { return now })
+	policy := shared.NewPolicy(nil, public.EnvLive)
+	security := shared.NewSecurityRecorder(st.SecurityEvents, pub, nil, nil, clock)
+	rates := shared.NewRateGuard(redis.NewMemoryRateLimiter(), nil, shared.RateLimitSettings{PublicPerIP: 100})
+	custSettings := shared.CustomerSettings{
+		PATDefaultTTL: 24 * time.Hour,
+		PATMaxTTL:     30 * 24 * time.Hour,
+	}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), security, nil, rates, clock, custSettings)
+	credSvc := credential.New(credential.Deps{
+		Tx:          tx,
+		GlobalTx:    globalTx,
+		SessionRepo: st.Sessions,
+		PATs:        st.PATs,
+		Sessions:    sessions,
+		Security:    security,
+		Policy:      policy,
+		Clock:       clock,
+		Settings:    custSettings,
+	})
+	fedSvc := federation.New(federation.Deps{
+		Users:            st.Users,
+		DeviceAuth:       st.DeviceAuth,
+		CredSvc:          credSvc,
+		Sessions:         sessions,
+		Security:         security,
+		Rates:            rates,
+		Policy:           policy,
+		Clock:            clock,
+		CustomerSettings: custSettings,
+		Settings: shared.FederationSettings{
+			DeviceLifetime:     10 * time.Minute,
+			DevicePollInterval: 5,
+		},
+	})
+
+	start, err := fedSvc.StartDeviceAuthorization(t.Context(), public.DeviceStartInput{
+		ClientName: "memoh-cli",
+		Scopes:     []string{string(authctx.SelfRead)},
+		ClientIP:   "198.51.100.77",
+	})
+	if err != nil {
+		t.Fatalf("StartDeviceAuthorization: %v", err)
+	}
+
+	approveCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        user.ID.UUID(),
+		SessionID:      public.FormatSessionID(sess.ID),
+	}), authctx.ClientMeta{
+		ClientIP:  "203.0.113.55",
+		UserAgent: "ApproveBrowser/4.0",
+	})
+	if err = fedSvc.ApproveDeviceAuthorization(approveCtx, public.SessionActor{UserID: user.ID, SessionID: sess.ID}, start.UserCode, nil, "203.0.113.55"); err != nil {
+		t.Fatalf("ApproveDeviceAuthorization: %v", err)
+	}
+
+	pollCtx := authctx.WithClientMeta(t.Context(), authctx.ClientMeta{
+		ClientIP:  "198.51.100.77",
+		UserAgent: "memoh-cli/1.2.3",
+	})
+	issued, err := fedSvc.PollDeviceToken(pollCtx, start.DeviceCode, "198.51.100.77")
+	if err != nil || issued.Token == "" {
+		t.Fatalf("PollDeviceToken = (%+v, %v)", issued, err)
+	}
+
+	evts := st.SecurityEvents.Events()
+	if len(evts) != 2 {
+		t.Fatalf("got %d security events, want 2: %+v", len(evts), evts)
+	}
+	if evts[0].Action != shared.AuditDeviceApprove || evts[0].IPMasked != "203.0.113.0/24" || evts[0].UserAgentSummary != "ApproveBrowser/4.0" {
+		t.Errorf("approve event = (%q, %q, %q), want (%q, 203.0.113.0/24, ApproveBrowser/4.0)",
+			evts[0].Action, evts[0].IPMasked, evts[0].UserAgentSummary, shared.AuditDeviceApprove)
+	}
+	if evts[1].Action != shared.AuditPATCreate || evts[1].IPMasked != "198.51.100.0/24" || evts[1].UserAgentSummary != "memoh-cli/1.2.3" {
+		t.Errorf("redeem PAT event = (%q, %q, %q), want (%q, 198.51.100.0/24, memoh-cli/1.2.3)",
+			evts[1].Action, evts[1].IPMasked, evts[1].UserAgentSummary, shared.AuditPATCreate)
+	}
+}

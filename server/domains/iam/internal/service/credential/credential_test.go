@@ -1118,3 +1118,101 @@ func TestMachineCredentialMutationsRejectRevokedOrExpiredInteractiveSession(t *t
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeUserInactive)
 	}
 }
+
+func TestPATLifecycleCapturesLiveClientMeta(t *testing.T) {
+	t.Parallel()
+
+	now := iamtest.DefaultNow()
+	user := iamtest.NewTestUser()
+	sess := public.Session{
+		ID:        uuid.NewV4(),
+		UserID:    user.ID,
+		CreatedAt: now.Add(-time.Minute),
+		ExpiresAt: now.Add(time.Hour),
+	}
+
+	st := iamtest.NewMemStore()
+	st.Users.Seed(user)
+	st.Sessions.Seed(sess)
+
+	clock := shared.NewClock(func() time.Time { return now })
+	tx := &dbtest.FakeTenantTransactor{}
+	globalTx := &dbtest.FakeGlobalTransactor{}
+	sessions := shared.NewSessionHelper(globalTx, st.Repositories(), nil, nil, nil, clock, shared.CustomerSettings{})
+	security := shared.NewSecurityRecorder(st.SecurityEvents, nil, nil, nil, clock)
+	svc := credential.New(credential.Deps{
+		Tx:          tx,
+		GlobalTx:    globalTx,
+		SessionRepo: st.Sessions,
+		PATs:        st.PATs,
+		Sessions:    sessions,
+		Security:    security,
+		Policy:      shared.NewPolicy(nil, public.EnvLive),
+		Clock:       clock,
+		Settings: shared.CustomerSettings{
+			PATDefaultTTL: 24 * time.Hour,
+			PATMaxTTL:     30 * 24 * time.Hour,
+		},
+	})
+
+	browserCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        user.ID.UUID(),
+		SessionID:      public.FormatSessionID(sess.ID),
+	}), authctx.ClientMeta{
+		ClientIP:  "203.0.113.31",
+		UserAgent: "PortalBrowser/1.0",
+	})
+
+	created, err := svc.CreatePersonalAccessToken(browserCtx, public.CreatePersonalAccessTokenInput{
+		UserID:    user.ID,
+		SessionID: sess.ID,
+		Name:      "cli-pat",
+		Scopes:    []string{string(authctx.SelfRead)},
+	})
+	if err != nil {
+		t.Fatalf("CreatePersonalAccessToken failed: %v", err)
+	}
+	rotated, err := svc.RotatePersonalAccessToken(browserCtx, user.ID, public.RotateCredentialInput{
+		ID:        created.PAT.ID,
+		SessionID: sess.ID,
+	})
+	if err != nil {
+		t.Fatalf("RotatePersonalAccessToken failed: %v", err)
+	}
+
+	// Machine-plane PAT self-revocation must also record the live CLI client metadata.
+	patCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialPAT,
+		CredentialID:   public.FormatPersonalAccessTokenID(rotated.PAT.ID),
+		ActorID:        user.ID.UUID(),
+	}), authctx.ClientMeta{
+		ClientIP:  "198.51.100.64",
+		UserAgent: "memoh-cli/2.1",
+	})
+	if err = svc.RevokePersonalAccessToken(patCtx, user.ID, rotated.PAT.ID); err != nil {
+		t.Fatalf("RevokePersonalAccessToken failed: %v", err)
+	}
+
+	evts := st.SecurityEvents.Events()
+	if len(evts) != 3 {
+		t.Fatalf("got %d security events, want 3: %+v", len(evts), evts)
+	}
+	want := []struct {
+		action string
+		ip     string
+		ua     string
+	}{
+		{action: shared.AuditPATCreate, ip: "203.0.113.0/24", ua: "PortalBrowser/1.0"},
+		{action: shared.AuditPATRotate, ip: "203.0.113.0/24", ua: "PortalBrowser/1.0"},
+		{action: shared.AuditPATRevoke, ip: "198.51.100.0/24", ua: "memoh-cli/2.1"},
+	}
+	for i, w := range want {
+		if evts[i].Action != w.action || evts[i].IPMasked != w.ip || evts[i].UserAgentSummary != w.ua {
+			t.Errorf("event[%d] = (%q, %q, %q), want (%q, %q, %q)",
+				i, evts[i].Action, evts[i].IPMasked, evts[i].UserAgentSummary, w.action, w.ip, w.ua)
+		}
+	}
+}

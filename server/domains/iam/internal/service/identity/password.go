@@ -16,6 +16,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -124,7 +125,7 @@ func (s *Service) registerWithPassword(ctx context.Context, in public.RegisterWi
 		if decision.Email == "" {
 			s.logger.InfoContext(ctx, "iam password registration blocked by admission policy",
 				slog.String("outcome", string(decision.Result.Outcome)),
-				slog.String("ip_masked", domain.MaskIP(in.Client.ClientIP)),
+				slog.String("ip_masked", authctx.MaskIP(in.Client.ClientIP)),
 			)
 			return decision.Result, nil
 		}
@@ -207,8 +208,8 @@ func (s *Service) buildPasswordSignup(
 				TargetType:       shared.AuditTargetUser,
 				TargetID:         user.ID.String(),
 				Outcome:          shared.SecurityOutcomeSuccess,
-				IPMasked:         domain.MaskIP(in.Client.ClientIP),
-				UserAgentSummary: domain.SummarizeUserAgent(in.Client.UserAgent),
+				IPMasked:         authctx.MaskIP(in.Client.ClientIP),
+				UserAgentSummary: authctx.SummarizeUserAgent(in.Client.UserAgent),
 			})
 		},
 	}
@@ -323,7 +324,7 @@ func (s *Service) loginWithPassword(ctx context.Context, in public.LoginWithPass
 		domain.VerifyDummyPassword(in.Password)
 		s.logger.WarnContext(ctx, "iam password login rejected",
 			slog.String("reason", "invalid_credentials"),
-			slog.String("ip_masked", domain.MaskIP(in.Client.ClientIP)),
+			slog.String("ip_masked", authctx.MaskIP(in.Client.ClientIP)),
 		)
 		return public.LoginResult{}, domain.InvalidCredentials()
 	}
@@ -332,7 +333,7 @@ func (s *Service) loginWithPassword(ctx context.Context, in public.LoginWithPass
 		s.logger.WarnContext(ctx, "iam password login rejected",
 			slog.String("user_id", cand.user.ID.String()),
 			slog.String("reason", "invalid_credentials"),
-			slog.String("ip_masked", domain.MaskIP(in.Client.ClientIP)),
+			slog.String("ip_masked", authctx.MaskIP(in.Client.ClientIP)),
 		)
 		return public.LoginResult{}, domain.InvalidCredentials()
 	}
@@ -414,8 +415,8 @@ func (s *Service) completePasswordLoginTx(
 		TargetType:       shared.AuditTargetUser,
 		TargetID:         locked.ID.String(),
 		Outcome:          shared.SecurityOutcomeSuccess,
-		IPMasked:         domain.MaskIP(client.ClientIP),
-		UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
+		IPMasked:         authctx.MaskIP(client.ClientIP),
+		UserAgentSummary: authctx.SummarizeUserAgent(client.UserAgent),
 	}); auditErr != nil {
 		return public.LoginResult{}, factor.MFAGate{}, auditErr
 	}
@@ -447,8 +448,8 @@ func (s *Service) recordFailedPasswordLogin(ctx context.Context, userID public.U
 			TargetType:       shared.AuditTargetUser,
 			TargetID:         userID.String(),
 			Outcome:          shared.SecurityOutcomeFailure,
-			IPMasked:         domain.MaskIP(client.ClientIP),
-			UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
+			IPMasked:         authctx.MaskIP(client.ClientIP),
+			UserAgentSummary: authctx.SummarizeUserAgent(client.UserAgent),
 		})
 	}); err != nil {
 		s.logger.WarnContext(ctx, "iam failed password login audit write failed",
@@ -535,15 +536,13 @@ func (s *Service) commitPasswordChange(
 			}
 		}
 		if auditErr := s.security.EmitSecurityAlert(txCtx, tx, user, ports.AuthSecurityEvent{
-			OccurredAt:       now,
-			ActorType:        shared.SecurityActorCustomer,
-			ActorID:          new(user.ID.UUID()),
-			Action:           shared.AuditPasswordChange,
-			TargetType:       shared.AuditTargetUser,
-			TargetID:         user.ID.String(),
-			Outcome:          shared.SecurityOutcomeSuccess,
-			IPMasked:         session.IPMasked,
-			UserAgentSummary: session.UserAgentSummary,
+			OccurredAt: now,
+			ActorType:  shared.SecurityActorCustomer,
+			ActorID:    new(user.ID.UUID()),
+			Action:     shared.AuditPasswordChange,
+			TargetType: shared.AuditTargetUser,
+			TargetID:   user.ID.String(),
+			Outcome:    shared.SecurityOutcomeSuccess,
 		}, public.SecurityAlertPasswordChanged, "", ""); auditErr != nil {
 			return auditErr
 		}

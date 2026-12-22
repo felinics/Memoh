@@ -16,6 +16,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -374,8 +375,8 @@ func (s *Service) recordPasskeyCloneTx(
 		TargetType:       shared.AuditTargetPasskey,
 		TargetID:         public.FormatPasskeyID(key.ID),
 		Outcome:          shared.SecurityOutcomeFailure,
-		IPMasked:         domain.MaskIP(client.ClientIP),
-		UserAgentSummary: domain.SummarizeUserAgent(client.UserAgent),
+		IPMasked:         authctx.MaskIP(client.ClientIP),
+		UserAgentSummary: authctx.SummarizeUserAgent(client.UserAgent),
 	}, public.SecurityAlertPasskeyCloned, "", ""); alertErr != nil {
 		return alertErr
 	}
@@ -544,7 +545,7 @@ func (s *Service) finishPasskeyMFAChallenge(ctx context.Context, ticket string, 
 	stateJSON, err := s.consumeWebAuthnState(ctx, id, passkeyMFA, new(challenge.UserID.UUID()), nil, &challenge.ChallengeID)
 	if err != nil {
 		if shared.HasCode(err, public.CodePasskeyInvalid) {
-			s.recordProofFailure(ctx, challenge.UserID, shared.AuditMFAVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent))
+			s.recordProofFailure(ctx, challenge.UserID, shared.AuditMFAVerify, authctx.MaskIP(client.ClientIP), authctx.SummarizeUserAgent(client.UserAgent))
 			if attemptCount >= int64(challenge.MaxAttempts) {
 				_ = s.ceremonies.DeleteMFAChallenge(ctx, ticketDigest[:])
 				return public.LoginResult{}, domain.MFAExpired()
@@ -610,7 +611,7 @@ func (s *Service) verifyPasskeyMFATx(
 		switch {
 		case shared.HasCode(assertErr, public.CodePasskeyInvalid):
 			denial = domain.MFAInvalid()
-			return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditMFAVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent), now)
+			return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditMFAVerify, authctx.MaskIP(client.ClientIP), authctx.SummarizeUserAgent(client.UserAgent), now)
 		case shared.HasCode(assertErr, public.CodePasskeyCloned):
 			denial = assertErr
 			return nil
@@ -643,7 +644,7 @@ func (s *Service) checkPasskeyCloneTx(
 }
 
 func (s *Service) limitPasskeyMFA(ctx context.Context, ticket, clientIP string) error {
-	if err := s.rates.AllowBucket(ctx, rateLimitPasskeyMFAIP, domain.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
+	if err := s.rates.AllowBucket(ctx, rateLimitPasskeyMFAIP, public.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
 		return err
 	}
 	if ticket != "" {
@@ -704,7 +705,7 @@ func (s *Service) FinishPasskeyStepUp(ctx context.Context, actor public.SessionA
 	stateJSON, err := s.consumeWebAuthnState(ctx, id, passkeyStepUp, new(actor.UserID.UUID()), new(actor.SessionID), nil)
 	if err != nil {
 		if shared.HasCode(err, public.CodePasskeyInvalid) {
-			s.recordProofFailure(ctx, actor.UserID, shared.AuditStepUpVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent))
+			s.recordProofFailure(ctx, actor.UserID, shared.AuditStepUpVerify, authctx.MaskIP(client.ClientIP), authctx.SummarizeUserAgent(client.UserAgent))
 		}
 		s.metrics.RecordAuthnResult(ctx, metrics.AuthnMethodStepUp, "", err)
 		return err
@@ -720,7 +721,7 @@ func (s *Service) FinishPasskeyStepUp(ctx context.Context, actor public.SessionA
 			}
 			if shared.HasCode(finErr, public.CodePasskeyInvalid) {
 				denial = finErr
-				return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, domain.MaskIP(client.ClientIP), domain.SummarizeUserAgent(client.UserAgent), now)
+				return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, authctx.MaskIP(client.ClientIP), authctx.SummarizeUserAgent(client.UserAgent), now)
 			}
 			return finErr
 		}

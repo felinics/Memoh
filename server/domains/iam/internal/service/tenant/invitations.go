@@ -303,7 +303,7 @@ func (s *Service) InspectTenantInvitation(ctx context.Context, in public.Inspect
 		TenantName:  tenant.DisplayName,
 		TenantSlug:  tenant.Slug,
 		Role:        inv.Role,
-		MaskedEmail: domain.MaskEmail(inv.EmailNormalized),
+		MaskedEmail: public.MaskEmail(inv.EmailNormalized),
 		Status:      domain.RehydrateInvitation(inv).EffectiveStatus(s.clock.Now()),
 		ExpiresAt:   inv.ExpiresAt,
 	}, nil

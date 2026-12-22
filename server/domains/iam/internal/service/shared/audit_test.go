@@ -1,6 +1,7 @@
 package shared_test
 
 import (
+	"context"
 	"testing"
 	"time"
 	"uuid"
@@ -168,4 +169,266 @@ func TestRecordTenantAuditResolvesMachineAndCustomerPrincipals(t *testing.T) {
 		keyEvt.Metadata["owner_user_id"] != nil {
 		t.Fatalf("unexpected Tenant API Key audit event: ok=%v evt=%+v", ok, keyEvt)
 	}
+}
+
+func TestSecurityRecorderClientMetaBackfillPrecedenceAndGuards(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	liveMeta := authctx.ClientMeta{
+		ClientIP:  "203.0.113.42",
+		UserAgent: "LiveClient/1.0\r\n(macOS)",
+	}
+	const (
+		wantIP = "203.0.113.0/24"
+		wantUA = "LiveClient/1.0(macOS)"
+	)
+
+	userID := public.NewUserID()
+	tenantID := public.NewTenantID()
+	staffID := uuid.NewV7()
+
+	customerCtx := authctx.WithClientMeta(authctxtest.WithCustomer(t.Context(), userID.UUID(), tenantID.UUID()), liveMeta)
+	machineCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialPAT,
+		ActorID:        userID.UUID(),
+	}), liveMeta)
+	staffCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneStaff,
+		CredentialKind: authctx.CredentialStaffSession,
+		ActorID:        staffID,
+	}), liveMeta)
+	anonCtx := authctx.WithClientMeta(t.Context(), liveMeta)
+	explicitAnonCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{Plane: authctx.PlaneAnonymous}), liveMeta)
+	unknownPlaneCtx := authctx.WithClientMeta(authctx.WithContext(t.Context(), authctx.AuthContext{Plane: authctx.Plane("future")}), liveMeta)
+
+	cases := []struct {
+		name   string
+		ctx    context.Context
+		evt    ports.AuthSecurityEvent
+		wantIP string
+		wantUA string
+	}{
+		{
+			name:   "customer_ctx_backfills_customer_event",
+			ctx:    customerCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorCustomer, Action: shared.AuditSessionLogout},
+			wantIP: wantIP,
+			wantUA: wantUA,
+		},
+		{
+			name:   "machine_ctx_backfills_customer_event",
+			ctx:    machineCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorCustomer, Action: shared.AuditPATRevoke},
+			wantIP: wantIP,
+			wantUA: wantUA,
+		},
+		{
+			name:   "staff_ctx_backfills_staff_event",
+			ctx:    staffCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "staff", Action: "iam.staff.pat.create"},
+			wantIP: wantIP,
+			wantUA: wantUA,
+		},
+		{
+			name:   "staff_ctx_backfills_uppercase_staff_event",
+			ctx:    staffCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "STAFF", Action: "iam.staff.device.approve"},
+			wantIP: wantIP,
+			wantUA: wantUA,
+		},
+		{
+			name:   "anonymous_ctx_backfills_anonymous_customer_and_staff_events",
+			ctx:    anonCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorAnonymous, Action: shared.AuditOTPVerify},
+			wantIP: wantIP,
+			wantUA: wantUA,
+		},
+		{
+			name:   "explicit_plane_anonymous_backfills_customer_login",
+			ctx:    explicitAnonCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorCustomer, Action: shared.AuditPasswordLogin},
+			wantIP: wantIP,
+			wantUA: wantUA,
+		},
+		{
+			name: "explicit_ip_not_double_masked_while_empty_ua_backfilled",
+			ctx:  customerCtx,
+			evt: ports.AuthSecurityEvent{
+				ActorType: shared.SecurityActorCustomer,
+				Action:    shared.AuditDeviceApprove,
+				IPMasked:  "198.51.100.0/24",
+			},
+			wantIP: "198.51.100.0/24",
+			wantUA: wantUA,
+		},
+		{
+			name: "explicit_ua_preserved_while_empty_ip_backfilled",
+			ctx:  customerCtx,
+			evt: ports.AuthSecurityEvent{
+				ActorType:        shared.SecurityActorCustomer,
+				Action:           shared.AuditPasswordLogin,
+				UserAgentSummary: "ExplicitUA/9.9",
+			},
+			wantIP: wantIP,
+			wantUA: "ExplicitUA/9.9",
+		},
+		{
+			name: "explicit_both_preserved",
+			ctx:  customerCtx,
+			evt: ports.AuthSecurityEvent{
+				ActorType:        shared.SecurityActorCustomer,
+				Action:           shared.AuditPasswordLogin,
+				IPMasked:         "198.51.100.0/24",
+				UserAgentSummary: "ExplicitUA/9.9",
+			},
+			wantIP: "198.51.100.0/24",
+			wantUA: "ExplicitUA/9.9",
+		},
+		{
+			name:   "system_actor_lowercase_never_backfilled_on_staff_ctx",
+			ctx:    staffCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorSystem, Action: shared.AuditMFAReset},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "system_actor_uppercase_padded_never_backfilled_on_anon_ctx",
+			ctx:    anonCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "  SYSTEM ", Action: shared.AuditPasswordReset},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "cross_plane_staff_ctx_blocks_customer_event",
+			ctx:    staffCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorCustomer, Action: shared.AuditSessionRevoke},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "cross_plane_staff_ctx_blocks_machine_event",
+			ctx:    staffCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "MACHINE", Action: shared.AuditPATRevoke},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "cross_plane_customer_ctx_blocks_staff_event",
+			ctx:    customerCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "staff", Action: "iam.staff.pat.revoke"},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "cross_plane_machine_ctx_blocks_staff_event",
+			ctx:    machineCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "STAFF", Action: "iam.staff.device.deny"},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "empty_actor_type_blocked_on_anon_ctx",
+			ctx:    anonCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "", Action: shared.AuditPasswordLogin},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "whitespace_actor_type_blocked_on_customer_ctx",
+			ctx:    customerCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "   ", Action: shared.AuditSessionLogout},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "empty_actor_type_blocked_on_staff_ctx",
+			ctx:    staffCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "", Action: "iam.staff.pat.create"},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "unknown_actor_type_blocked_on_anon_ctx",
+			ctx:    anonCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: "batch_worker", Action: shared.AuditPasswordReset},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "cross_plane_staff_ctx_blocks_anonymous_event",
+			ctx:    staffCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorAnonymous, Action: shared.AuditOTPVerify},
+			wantIP: "",
+			wantUA: "",
+		},
+		{
+			name:   "customer_ctx_allows_anonymous_event",
+			ctx:    customerCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorAnonymous, Action: shared.AuditUserEmailChangeCanceled},
+			wantIP: wantIP,
+			wantUA: wantUA,
+		},
+		{
+			name:   "machine_ctx_allows_anonymous_event",
+			ctx:    machineCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorAnonymous, Action: shared.AuditUserEmailChangeCanceled},
+			wantIP: wantIP,
+			wantUA: wantUA,
+		},
+		{
+			name:   "unknown_plane_fails_closed",
+			ctx:    unknownPlaneCtx,
+			evt:    ports.AuthSecurityEvent{ActorType: shared.SecurityActorCustomer, Action: shared.AuditSessionLogout},
+			wantIP: "",
+			wantUA: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			secRepo := iamtest.NewSecurityEventRepo()
+			rec := shared.NewSecurityRecorder(secRepo, &eventstest.FakePublisher{}, nil, nil, shared.NewClock(func() time.Time { return now }))
+
+			evt := tc.evt
+			evt.ID = uuid.NewV7()
+			evt.OccurredAt = now
+			evt.TargetType = shared.AuditTargetUser
+			evt.TargetID = userID.String()
+			evt.Outcome = shared.SecurityOutcomeSuccess
+
+			if err := rec.RecordEvent(tc.ctx, nil, evt); err != nil {
+				t.Fatalf("RecordEvent failed: %v", err)
+			}
+			got := secRepo.Events()
+			if len(got) != 1 {
+				t.Fatalf("got %d events, want 1", len(got))
+			}
+			if got[0].IPMasked != tc.wantIP || got[0].UserAgentSummary != tc.wantUA {
+				t.Fatalf("recorded client meta = (%q, %q), want (%q, %q)", got[0].IPMasked, got[0].UserAgentSummary, tc.wantIP, tc.wantUA)
+			}
+		})
+	}
+
+	t.Run("emit_factor_alert_captures_live_client_meta", func(t *testing.T) {
+		t.Parallel()
+		secRepo := iamtest.NewSecurityEventRepo()
+		pub := &eventstest.FakePublisher{}
+		rec := shared.NewSecurityRecorder(secRepo, pub, nil, nil, shared.NewClock(func() time.Time { return now }))
+		user := iamtest.NewTestUser(func(u *public.User) { u.ID = userID })
+
+		if err := rec.EmitFactorAlert(
+			customerCtx, dbtest.FakeGlobalTx(), user,
+			shared.AuditTOTPEnable, shared.AuditTargetTOTPFactor, user.ID.String(),
+			public.SecurityAlertTOTPEnabled, "", "", now,
+		); err != nil {
+			t.Fatalf("EmitFactorAlert failed: %v", err)
+		}
+		got := secRepo.Events()
+		if len(got) != 1 || got[0].IPMasked != wantIP || got[0].UserAgentSummary != wantUA {
+			t.Fatalf("EmitFactorAlert recorded = %+v, want ip=%q ua=%q", got, wantIP, wantUA)
+		}
+	})
 }

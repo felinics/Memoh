@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
@@ -72,7 +71,7 @@ func (g *RateGuard) Configured() bool {
 // LimitPublicRequest enforces per-IP and optional per-email rate limits for unauthenticated endpoints.
 func (g *RateGuard) LimitPublicRequest(ctx context.Context, operation, ip, email string) error {
 	prefix := rateLimitKeyPrefix + operation
-	if err := g.AllowBucket(ctx, prefix+rateLimitIPSuffix, domain.RateIPKey(ip), g.settings.PublicIPOrDefault()); err != nil {
+	if err := g.AllowBucket(ctx, prefix+rateLimitIPSuffix, public.RateIPKey(ip), g.settings.PublicIPOrDefault()); err != nil {
 		return err
 	}
 	if email != "" {
@@ -86,13 +85,13 @@ func (g *RateGuard) LimitPublicIPScaled(ctx context.Context, operation, ip strin
 	if multiplier <= 1 {
 		return g.LimitPublicRequest(ctx, operation, ip, "")
 	}
-	return g.AllowBucket(ctx, rateLimitKeyPrefix+operation+rateLimitIPSuffix, domain.RateIPKey(ip), g.settings.PublicIPOrDefault()*multiplier)
+	return g.AllowBucket(ctx, rateLimitKeyPrefix+operation+rateLimitIPSuffix, public.RateIPKey(ip), g.settings.PublicIPOrDefault()*multiplier)
 }
 
 // LimitPublicRequestWith enforces per-IP and optional per-email rate limits with an explicit limit and window.
 func (g *RateGuard) LimitPublicRequestWith(ctx context.Context, operation, ip, email string, limit int64, window time.Duration) error {
 	prefix := rateLimitKeyPrefix + operation
-	if err := g.AllowRate(ctx, prefix+rateLimitIPSuffix, domain.RateIPKey(ip), limit, window); err != nil {
+	if err := g.AllowRate(ctx, prefix+rateLimitIPSuffix, public.RateIPKey(ip), limit, window); err != nil {
 		return err
 	}
 	if email != "" {

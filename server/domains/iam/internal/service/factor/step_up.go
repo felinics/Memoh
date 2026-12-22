@@ -135,13 +135,13 @@ func (s *Service) verifyStepUpPassword(ctx context.Context, actor public.Session
 	if err := s.rates.AllowBucket(ctx, rateLimitStepUpPasswordUsr, actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
 		return err
 	}
-	stored, session, found, err := s.loadPasswordForStepUp(ctx, actor)
+	stored, found, err := s.loadPasswordForStepUp(ctx, actor)
 	if err != nil {
 		return err
 	}
 	if !found {
 		domain.VerifyDummyPassword(rawPassword)
-		s.recordProofFailure(ctx, actor.UserID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary)
+		s.recordProofFailure(ctx, actor.UserID, shared.AuditStepUpVerify, "", "")
 		return domain.InvalidCredentials()
 	}
 	if !domain.VerifyPassword(rawPassword, stored.PasswordHash) {
@@ -149,28 +149,26 @@ func (s *Service) verifyStepUpPassword(ctx context.Context, actor public.Session
 			slog.String("user_id", actor.UserID.String()),
 			slog.String("session_id", actor.SessionID.String()),
 		)
-		s.recordProofFailure(ctx, actor.UserID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary)
+		s.recordProofFailure(ctx, actor.UserID, shared.AuditStepUpVerify, "", "")
 		return domain.InvalidCredentials()
 	}
 	return s.commitPasswordStepUp(ctx, actor, stored.PasswordHash)
 }
 
-func (s *Service) loadPasswordForStepUp(ctx context.Context, actor public.SessionActor) (ports.UserPassword, public.Session, bool, error) {
+func (s *Service) loadPasswordForStepUp(ctx context.Context, actor public.SessionActor) (ports.UserPassword, bool, error) {
 	var (
-		stored  ports.UserPassword
-		session public.Session
-		found   bool
+		stored ports.UserPassword
+		found  bool
 	)
-	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, sess public.Session) error {
+	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
 		if err := s.requireNoStrongFactorsTx(txCtx, tx, user.ID); err != nil {
 			return err
 		}
-		session = sess
 		var pwErr error
 		stored, found, pwErr = s.passwords.GetUserPasswordHash(txCtx, tx, user.ID)
 		return pwErr
 	})
-	return stored, session, found, err
+	return stored, found, err
 }
 
 func (s *Service) commitPasswordStepUp(ctx context.Context, actor public.SessionActor, expectedHash string) error {
@@ -237,13 +235,13 @@ func (s *Service) verifyStepUpTx(
 	if verErr != nil {
 		if shared.HasCode(verErr, public.CodeOTPInvalid) {
 			*denied = true
-			return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary, now)
+			return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, "", "", now)
 		}
 		return verErr
 	}
 	*denied = !ok
 	if *denied {
-		return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary, now)
+		return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, "", "", now)
 	}
 	if s.sessionRepo == nil {
 		return shared.NotConfigured("session repository")
@@ -275,7 +273,7 @@ func (s *Service) verifyStepUpTOTP(
 ) error {
 	if factor.VerifiedAt == nil {
 		*denied = true
-		return s.recordProofFailureTx(ctx, tx, userID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary, now)
+		return s.recordProofFailureTx(ctx, tx, userID, shared.AuditStepUpVerify, "", "", now)
 	}
 	ok, err := s.verifyTOTP(ctx, tx, factor, code, now)
 	if err != nil {
@@ -283,7 +281,7 @@ func (s *Service) verifyStepUpTOTP(
 	}
 	if !ok {
 		*denied = true
-		return s.recordProofFailureTx(ctx, tx, userID, shared.AuditStepUpVerify, session.IPMasked, session.UserAgentSummary, now)
+		return s.recordProofFailureTx(ctx, tx, userID, shared.AuditStepUpVerify, "", "", now)
 	}
 	if s.sessionRepo == nil {
 		return shared.NotConfigured("session repository")

@@ -3,6 +3,7 @@ package shared
 
 import (
 	"context"
+	"strings"
 	"time"
 	"uuid"
 
@@ -133,6 +134,8 @@ func NewSecurityRecorder(
 }
 
 // RecordEvent appends an auth security event and increments the OTel counter.
+// Missing RequestID, TraceID, IPMasked, and UserAgentSummary fields are backfilled
+// from ctx while preserving any explicitly supplied field values untouched.
 func (r *SecurityRecorder) RecordEvent(ctx context.Context, exec db.GlobalExec, evt ports.AuthSecurityEvent) error {
 	if r == nil || r.eventsRepo == nil {
 		return nil
@@ -143,11 +146,51 @@ func (r *SecurityRecorder) RecordEvent(ctx context.Context, exec db.GlobalExec, 
 	if evt.TraceID == "" {
 		evt.TraceID = traceIDFromContext(ctx)
 	}
+	if (evt.IPMasked == "" || evt.UserAgentSummary == "") && canBackfillClientMeta(ctx, evt.ActorType) {
+		cm := authctx.ClientMetaFromContext(ctx)
+		if evt.IPMasked == "" && cm.ClientIP != "" {
+			evt.IPMasked = authctx.MaskIP(cm.ClientIP)
+		}
+		if evt.UserAgentSummary == "" && cm.UserAgent != "" {
+			evt.UserAgentSummary = authctx.SummarizeUserAgent(cm.UserAgent)
+		}
+	}
 	if err := r.eventsRepo.InsertAuthSecurityEvent(ctx, exec, evt); err != nil {
 		return err
 	}
 	r.metrics.RecordAuthEvent(ctx, evt.Action, evt.Outcome)
 	return nil
+}
+
+func canBackfillClientMeta(ctx context.Context, actorType string) bool {
+	if ctx == nil {
+		return false
+	}
+	actor := strings.ToLower(strings.TrimSpace(actorType))
+	if actor == "" || actor == SecurityActorSystem {
+		return false
+	}
+	ac, ok := authctx.FromContext(ctx)
+	if !ok {
+		return isKnownInteractiveActor(actor)
+	}
+	switch ac.Plane {
+	case authctx.PlaneStaff:
+		return actor == string(authctx.PlaneStaff)
+	case authctx.PlaneCustomer, authctx.PlaneMachine:
+		return actor == SecurityActorCustomer || actor == string(authctx.PlaneMachine) || actor == SecurityActorAnonymous
+	default:
+		return false
+	}
+}
+
+func isKnownInteractiveActor(actor string) bool {
+	switch actor {
+	case SecurityActorCustomer, string(authctx.PlaneMachine), string(authctx.PlaneStaff), SecurityActorAnonymous:
+		return true
+	default:
+		return false
+	}
 }
 
 // RecordTenantAudit publishes a TenantAuditRecordedV1 outbox event inside an active tenant transaction,

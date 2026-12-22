@@ -69,7 +69,7 @@ const (
 	// StatusDeleted is the purged deletion lifecycle status string for seeded IAM tenant records.
 	StatusDeleted = "DELETED"
 
-	// DefaultIPMasked is the canonical /24-masked loopback CIDR matching domain.MaskIP("127.0.0.1").
+	// DefaultIPMasked is the canonical /24-masked loopback CIDR matching authctx.MaskIP("127.0.0.1").
 	DefaultIPMasked = "127.0.0.0/24"
 
 	tombstoneEmailPrefix = "deleted+"

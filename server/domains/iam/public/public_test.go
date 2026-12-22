@@ -353,3 +353,45 @@ func TestAvatarBaseURLAndAvatarURL(t *testing.T) {
 		t.Fatalf("AvatarURL(empty key) = %q, want empty", got)
 	}
 }
+
+func TestMaskEmailAndRateIPKey(t *testing.T) {
+	t.Parallel()
+
+	emailCases := []struct {
+		in   string
+		want string
+	}{
+		{in: "alice@example.com", want: "a***@example.com"},
+		{in: "x@example.com", want: "x***@example.com"},
+		{in: "日本語@example.com", want: "日***@example.com"},
+		{in: "@example.com", want: "***"},
+		{in: "missing-at", want: "***"},
+		{in: "", want: "***"},
+	}
+	for _, tc := range emailCases {
+		if got := iampub.MaskEmail(tc.in); got != tc.want {
+			t.Errorf("MaskEmail(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	ipCases := []struct {
+		in   string
+		want string
+	}{
+		{in: "198.51.100.42", want: "198.51.100.42"},
+		{in: "  203.0.113.9 \t", want: "203.0.113.9"},
+		{in: "::ffff:198.51.100.42", want: "198.51.100.42"},
+		{in: "::ffff:198.51.100.42%eth0", want: "198.51.100.42"},
+		{in: "2001:0db8::0001", want: "2001:db8::1"},
+		{in: "fe80::1%eth0", want: "fe80::1"},
+		{in: "", want: "unknown"},
+		{in: "   ", want: "unknown"},
+		{in: "invalid-ip", want: "unknown"},
+		{in: "198.51.100.42:8080", want: "unknown"},
+	}
+	for _, tc := range ipCases {
+		if got := iampub.RateIPKey(tc.in); got != tc.want {
+			t.Errorf("RateIPKey(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

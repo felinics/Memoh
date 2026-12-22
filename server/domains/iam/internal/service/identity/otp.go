@@ -16,6 +16,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -521,9 +522,15 @@ func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmai
 				return updErr
 			}
 			return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
-				ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorAnonymous, Action: shared.AuditOTPVerify,
-				TargetType: shared.AuditTargetOTPChallenge, TargetID: public.FormatChallengeID(row.ID),
-				Outcome: shared.SecurityOutcomeFailure, IPMasked: domain.MaskIP(in.ClientIP),
+				ID:               uuid.NewV7(),
+				OccurredAt:       now,
+				ActorType:        shared.SecurityActorAnonymous,
+				Action:           shared.AuditOTPVerify,
+				TargetType:       shared.AuditTargetOTPChallenge,
+				TargetID:         public.FormatChallengeID(row.ID),
+				Outcome:          shared.SecurityOutcomeFailure,
+				IPMasked:         authctx.MaskIP(in.ClientIP),
+				UserAgentSummary: authctx.SummarizeUserAgent(in.UserAgent),
 			})
 		}
 		var decideErr error
@@ -990,8 +997,8 @@ func (s *Service) executeSingleTenantBootstrapTx(
 		TargetType:       shared.AuditTargetTenant,
 		TargetID:         tenantID.String(),
 		Outcome:          shared.SecurityOutcomeSuccess,
-		IPMasked:         domain.MaskIP(in.Client.ClientIP),
-		UserAgentSummary: domain.SummarizeUserAgent(in.Client.UserAgent),
+		IPMasked:         authctx.MaskIP(in.Client.ClientIP),
+		UserAgentSummary: authctx.SummarizeUserAgent(in.Client.UserAgent),
 	})
 	return out, public.TenantID{}, err
 }

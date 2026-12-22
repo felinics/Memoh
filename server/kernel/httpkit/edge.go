@@ -137,8 +137,24 @@ func CeremonyCookie(ctx context.Context, name string) (string, bool) {
 	return value, ok
 }
 
-// WithRequestMeta attaches RequestMeta onto ctx (useful for EdgeMiddleware and unit tests).
+// WithRequestMeta attaches RequestMeta onto ctx and projects client network metadata
+// into authctx.ClientMeta for transport-agnostic downstream consumers, clearing any
+// pre-existing ClientMeta when both ClientIP and UserAgent are empty.
 func WithRequestMeta(ctx context.Context, meta RequestMeta) context.Context {
+	ctx = withRequestMetaOnly(ctx, meta)
+	if meta.ClientIP != "" || meta.UserAgent != "" {
+		return authctx.WithClientMeta(ctx, authctx.ClientMeta{
+			ClientIP:  meta.ClientIP,
+			UserAgent: meta.UserAgent,
+		})
+	}
+	if authctx.ClientMetaFromContext(ctx) != (authctx.ClientMeta{}) {
+		return authctx.WithClientMeta(ctx, authctx.ClientMeta{})
+	}
+	return ctx
+}
+
+func withRequestMetaOnly(ctx context.Context, meta RequestMeta) context.Context {
 	return context.WithValue(ctx, requestMetaKey{}, meta)
 }
 
@@ -247,8 +263,9 @@ func EdgeMiddleware(
 	return otelhttp.NewHandler(inner, "http.edge", handlerOpts...)
 }
 
-// InternalEdgeMiddleware wraps the internal ConnectRPC H2C listener (:9090) with X-Request-Id propagation,
-// RequestMeta attachment, and canonical WideEvent summary logging without creating a duplicate otelhttp server span.
+// InternalEdgeMiddleware wraps the internal ConnectRPC H2C listener (:19090) with X-Request-Id propagation,
+// RequestMeta attachment, and canonical WideEvent summary logging without creating a duplicate otelhttp server span
+// or projecting internal peer network metadata into authctx.ClientMeta.
 func InternalEdgeMiddleware(next http.Handler, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -266,7 +283,10 @@ func InternalEdgeMiddleware(next http.Handler, logger *slog.Logger) http.Handler
 			method:       strings.ToUpper(strings.TrimSpace(r.Method)),
 			defaultPlane: panicPlaneInternal,
 		})
-		ctx = WithRequestMeta(ctx, extractRequestMeta(r, reqID, upstreamReqID, nil, false))
+		ctx = withRequestMetaOnly(ctx, extractRequestMeta(r, reqID, upstreamReqID, nil, false))
+		if authctx.ClientMetaFromContext(ctx) != (authctx.ClientMeta{}) {
+			ctx = authctx.WithClientMeta(ctx, authctx.ClientMeta{})
+		}
 
 		we.Set("request_id", reqID)
 		if upstreamReqID != "" {

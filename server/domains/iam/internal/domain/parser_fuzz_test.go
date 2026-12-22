@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -230,14 +231,17 @@ func assertIAMIdentifierInvariants(t *testing.T, rawToken, rawIdentifier string)
 		}
 	}
 
-	ua := domain.SummarizeUserAgent(rawIdentifier)
+	ua := authctx.SummarizeUserAgent(rawIdentifier)
 	if strings.ContainsFunc(ua, unicode.IsControl) {
 		t.Fatalf("SummarizeUserAgent(%q) = %q retained control rune", rawIdentifier, ua)
 	}
-	if key := domain.RateIPKey(rawIdentifier); key == "" {
+	if len(ua) > 120 || !utf8.ValidString(ua) {
+		t.Fatalf("SummarizeUserAgent(%q) = %q violated UTF-8 or 120-byte bound", rawIdentifier, ua)
+	}
+	if key := public.RateIPKey(rawIdentifier); key == "" {
 		t.Fatalf("RateIPKey(%q) returned empty key", rawIdentifier)
 	}
-	_ = domain.MaskIP(rawIdentifier)
+	_ = authctx.MaskIP(rawIdentifier)
 }
 
 func flipLastBase62(s string) string {

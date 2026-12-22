@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"net/mail"
-	"net/netip"
 	"strconv"
 	"strings"
 	"unicode"
@@ -31,11 +30,6 @@ const (
 	generatedSlugSuffixLen    = 6
 	slugSuffixEntropyBytes    = 4
 	slugSuffixAlphabet        = "0123456789abcdefghjkmnpqrstvwxyz"
-	ipv6MaskPrefixBits        = 48
-	ipv4MaskPrefixBits        = 24
-	maxUserAgentSummaryLen    = 120
-	maskedLiteral             = "***"
-	rateLimitUnknownIP        = "unknown"
 	paramMin                  = "min"
 	paramMax                  = "max"
 	paramMaxBytes             = "max_bytes"
@@ -299,55 +293,6 @@ func truncateUTF8(s string, maxBytes, maxRunes int) string {
 // (any valid non-OWNER tenant role, including extension-registered roles).
 func OrdinaryRole(role public.Role) bool {
 	return role.Valid() && role != public.RoleOwner
-}
-
-// MaskEmail masks the local part of an email address for non-PII security notifications.
-func MaskEmail(email string) string {
-	local, domain, ok := strings.Cut(email, "@")
-	if !ok || local == "" {
-		return maskedLiteral
-	}
-	for _, first := range local {
-		return string(first) + maskedLiteral + "@" + domain
-	}
-	return maskedLiteral
-}
-
-// RateIPKey normalizes a client IP for rate-limit bucketing.
-func RateIPKey(ip string) string {
-	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-	if err != nil {
-		return rateLimitUnknownIP
-	}
-	return addr.Unmap().WithZone("").String()
-}
-
-// MaskIP masks an IP address to /24 (IPv4) or /48 (IPv6) for audit trails.
-func MaskIP(ip string) string {
-	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-	if err != nil {
-		return ""
-	}
-	addr = addr.Unmap().WithZone("")
-	bits := ipv6MaskPrefixBits
-	if addr.Is4() {
-		bits = ipv4MaskPrefixBits
-	}
-	return netip.PrefixFrom(addr, bits).Masked().String()
-}
-
-// SummarizeUserAgent strips control characters and bounds length to 120 bytes.
-func SummarizeUserAgent(raw string) string {
-	var out strings.Builder
-	for _, r := range raw {
-		if out.Len() >= maxUserAgentSummaryLen {
-			break
-		}
-		if !unicode.IsControl(r) {
-			out.WriteRune(r)
-		}
-	}
-	return out.String()
 }
 
 // DeviceFingerprint normalizes a user-agent summary into a coarse "Browser on OS" device label

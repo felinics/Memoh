@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
 
 func TestDeviceFingerprint(t *testing.T) {
@@ -26,12 +27,12 @@ func TestDeviceFingerprint(t *testing.T) {
 		},
 		{
 			name: "edge_on_windows_truncated_120",
-			ua:   domain.SummarizeUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0"),
+			ua:   authctx.SummarizeUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0"),
 			want: "Edge on Windows",
 		},
 		{
 			name: "safari_on_ios_truncated_120",
-			ua:   domain.SummarizeUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"),
+			ua:   authctx.SummarizeUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"),
 			want: "Safari on iOS",
 		},
 		{

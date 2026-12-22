@@ -12,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -64,7 +65,7 @@ func (s *Service) BeginEmailChange(ctx context.Context, actor public.SessionActo
 }
 
 func (s *Service) limitBeginEmailChange(ctx context.Context, userID public.UserID, targetEmail, clientIP string) error {
-	if err := s.rates.AllowBucket(ctx, rateLimitEmailChangeBeginIP, domain.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
+	if err := s.rates.AllowBucket(ctx, rateLimitEmailChangeBeginIP, public.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
 		return err
 	}
 	if err := s.rates.AllowBucket(ctx, rateLimitEmailChangeBeginUser, userID.String(), s.rates.PublicEmailLimit()); err != nil {
@@ -127,7 +128,7 @@ func (s *Service) stageEmailChangeTx(ctx context.Context, tx db.GlobalTx, user p
 	change.NewCodeHMAC = s.emailChangeHMAC(change.RequestID, emailChangeSideNew, change.NewEmail, newCode)
 	change.CancelDigest = digest[:]
 
-	masked := domain.MaskEmail(change.NewEmail)
+	masked := public.MaskEmail(change.NewEmail)
 	validMinutes := max(1, int(ttl/time.Minute))
 	locale := s.locale.Normalize(user.Locale)
 	cancelURL := s.settings.PublicBaseURL + s.settings.EmailChangeCancelPathOrDefault() + "#" + token
@@ -252,7 +253,7 @@ func (s *Service) cutOverEmailChange(
 	if _, err := s.sessionRepo.RotateSessionDigest(ctx, tx, session.ID, digest[:]); err != nil {
 		return public.RotatedSession{}, err
 	}
-	maskedNew := domain.MaskEmail(change.NewEmail)
+	maskedNew := public.MaskEmail(change.NewEmail)
 	// Deliver the email-changed security alert directly to the superseded old mailbox because
 	// CompleteEmailChange has already overwritten iam_users.email with change.NewEmail.
 	oldAlert := iamspi.SecurityAlertMail{
@@ -302,7 +303,7 @@ func (s *Service) AbortPendingEmailChange(ctx context.Context, actor public.Sess
 
 // CancelEmailChange redeems the old mailbox's short-lived emergency cancel capability under IP rate limiting.
 func (s *Service) CancelEmailChange(ctx context.Context, token, clientIP string) error {
-	if err := s.rates.AllowBucket(ctx, rateLimitEmailChangeCancel, domain.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
+	if err := s.rates.AllowBucket(ctx, rateLimitEmailChangeCancel, public.RateIPKey(clientIP), s.rates.PublicIPLimit()); err != nil {
 		return err
 	}
 	if !public.IsEmailChangeCancelTokenShape(token) {
@@ -343,9 +344,14 @@ func (s *Service) CancelEmailChange(ctx context.Context, token, clientIP string)
 			return err
 		}
 		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
-			ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorAnonymous,
-			Action: shared.AuditUserEmailChangeCanceled, TargetType: shared.AuditTargetUser,
-			TargetID: user.String(), Outcome: shared.SecurityOutcomeSuccess,
+			ID:         uuid.NewV7(),
+			OccurredAt: now,
+			ActorType:  shared.SecurityActorAnonymous,
+			Action:     shared.AuditUserEmailChangeCanceled,
+			TargetType: shared.AuditTargetUser,
+			TargetID:   user.String(),
+			Outcome:    shared.SecurityOutcomeSuccess,
+			IPMasked:   authctx.MaskIP(clientIP),
 		})
 	})
 }
