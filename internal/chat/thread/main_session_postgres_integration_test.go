@@ -17,6 +17,7 @@ import (
 	dbpkg "github.com/felinics/memoh/internal/db"
 	dbsqlc "github.com/felinics/memoh/internal/db/postgres/sqlc"
 	postgresstore "github.com/felinics/memoh/internal/db/postgres/store"
+	"github.com/felinics/memoh/internal/runtimekind"
 	"github.com/felinics/memoh/internal/team"
 )
 
@@ -218,6 +219,30 @@ func TestPostgresMainSessionCreateIsIdempotentUnderConcurrency(t *testing.T) {
 		t.Fatalf("active main session rows = %d, want 1", got)
 	}
 	h.assertMain(t, h.botID, h.userID, winner.ID)
+}
+
+func TestPostgresMainSessionExternalProjectPath(t *testing.T) {
+	h := newMainSessionPostgresHarness(t)
+	claim := CreateInput{
+		BotID:           h.botID,
+		CreatedByUserID: h.userID,
+		ChannelType:     "local",
+		Type:            TypeChat,
+		RuntimeType:     string(runtimekind.Codex),
+		IsMain:          true,
+		Metadata:        map[string]any{"project_path": "/data/app"},
+	}
+	first := h.createSession(t, claim)
+	claim.Metadata = nil
+	claim.RuntimeMetadata = map[string]any{"project_path": " /data/app "}
+	if got := h.createSession(t, claim); got.ID != first.ID {
+		t.Fatalf("same project returned %q, want %q", got.ID, first.ID)
+	}
+	claim.RuntimeMetadata = map[string]any{"project_path": "/data/other"}
+	if _, err := h.svc.Create(t.Context(), claim); !errors.Is(err, ErrMainSessionConflict) {
+		t.Fatalf("different project returned %v, want ErrMainSessionConflict", err)
+	}
+	h.assertMain(t, h.botID, h.userID, first.ID)
 }
 
 func TestPostgresMainSessionCreateConflictsOnDifferentDescriptor(t *testing.T) {
