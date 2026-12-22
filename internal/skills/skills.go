@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/felinics/memoh/internal/config"
 	pb "github.com/felinics/memoh/internal/workspace/bridgepb"
+	"github.com/felinics/memoh/templates"
 )
 
 const (
@@ -22,6 +24,7 @@ const (
 	LegacyDirPath             = config.DefaultDataMount + "/.skills"
 	IndexDirPath              = config.DefaultDataMount + "/.memoh/skills"
 	IndexFilePath             = IndexDirPath + "/index.json"
+	MemohHelpPath             = IndexDirPath + "/memoh-help/SKILL.md"
 	SkillDiscoveryRootsEnvVar = "MEMOH_SKILL_DISCOVERY_ROOTS"
 
 	SourceKindManaged  = "managed"
@@ -597,7 +600,13 @@ func readRawFile(ctx context.Context, client fileClient, filePath string) (strin
 	if err != nil {
 		return "", err
 	}
-	return string(data), nil
+	// A long-lived workspace may predate the running client. Keep discovery,
+	// overrides and disabled state intact, but pair installed built-in help
+	// with the server version that supplies its navigation targets.
+	if filePath == MemohHelpPath {
+		data, err = fs.ReadFile(templates.WorkspaceFS(), strings.TrimPrefix(filePath, config.DefaultDataMount+"/"))
+	}
+	return string(data), err
 }
 
 func readIndex(ctx context.Context, client fileClient) indexState {
