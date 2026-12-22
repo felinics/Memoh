@@ -26,9 +26,7 @@ const api = {
     loadRemoteIcon: (url: string): Promise<string> => ipcRenderer.invoke('desktop:load-remote-icon', url),
     getServerStatus: (): Promise<{
       baseUrl: string
-      // 真实部署源。渲染层跑在 memoh-app:// 下,window.location.origin 指不出
-      // 真实部署,凡是要交给外部的 URL(WS 连接、MCP OAuth callback_urls、
-      // 邀请链接)都得靠它 —— 见 apps/web 的 lib/runtime.ts getPublicOrigin。
+      // The renderer's memoh-app:// origin cannot be used for WebSockets or OAuth callbacks.
       publicOrigin: string
       managed: boolean
     }> =>
