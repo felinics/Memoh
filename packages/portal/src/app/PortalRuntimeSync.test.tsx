@@ -483,4 +483,160 @@ describe('PortalRuntimeSync', () => {
     expect(mocks.onLoggedOut).not.toHaveBeenCalled();
     expect(onNavigate).not.toHaveBeenCalled();
   });
+
+  it('skips cross-tab session-end redirects and bfcache revalidation on host-configured extraPublicPathPrefixes', () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+    const onNavigate = vi.fn<(url: string) => void>();
+
+    setActiveTenantId('tenant_keep');
+    window.history.replaceState(null, '', '/p/demo-item');
+
+    render(
+      <QueryClientProvider client={qc}>
+        <PortalLifecycleContext.Provider value={testLifecycleHandlers}>
+          <PortalRuntimeSync onSessionEndedNavigate={onNavigate} extraPublicPathPrefixes={['/p']} />
+        </PortalLifecycleContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGOUT_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_ended',
+            eventId: 'evt-other-tab-extra-public',
+            senderId: 'other-tab',
+            reason: 'logout',
+            at: Date.now(),
+          }),
+        }),
+      );
+    });
+
+    expect(getActiveTenantId()).toBe('tenant_keep');
+    expect(mocks.onLoggedOut).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    // bfcache pageshow restore on an extraPublicPathPrefix must not invalidate GetMe or trigger logout.
+    window.localStorage.setItem(
+      PORTAL_LOGOUT_STORAGE_KEY,
+      JSON.stringify({
+        type: 'session_ended',
+        eventId: 'evt-bfcache-extra-public',
+        senderId: 'other-tab',
+        reason: 'logout',
+        at: Date.now() + 200,
+      }),
+    );
+    const persistedEvent = new Event('pageshow');
+    Object.defineProperty(persistedEvent, 'persisted', { value: true });
+    act(() => {
+      window.dispatchEvent(persistedEvent);
+    });
+
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    expect(getActiveTenantId()).toBe('tenant_keep');
+    expect(mocks.onLoggedOut).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps listeners stable across inline extraPublicPathPrefixes re-renders while reading updated prefixes', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const onNavigate = vi.fn<(url: string) => void>();
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+
+    try {
+      setActiveTenantId('tenant_keep');
+      window.history.replaceState(null, '', '/P/demo-item');
+
+      const { rerender } = render(
+        <QueryClientProvider client={qc}>
+          <PortalLifecycleContext.Provider value={testLifecycleHandlers}>
+            <PortalRuntimeSync onSessionEndedNavigate={onNavigate} extraPublicPathPrefixes={['/p']} />
+          </PortalLifecycleContext.Provider>
+        </QueryClientProvider>,
+      );
+
+      const initialAddCount = addSpy.mock.calls.filter(([type]) => type === 'storage' || type === 'pageshow').length;
+      const initialRemoveCount = removeSpy.mock.calls.filter(
+        ([type]) => type === 'storage' || type === 'pageshow',
+      ).length;
+
+      // Re-rendering with a fresh inline array reference must not tear down or re-bind listeners.
+      rerender(
+        <QueryClientProvider client={qc}>
+          <PortalLifecycleContext.Provider value={testLifecycleHandlers}>
+            <PortalRuntimeSync onSessionEndedNavigate={onNavigate} extraPublicPathPrefixes={['/p']} />
+          </PortalLifecycleContext.Provider>
+        </QueryClientProvider>,
+      );
+
+      expect(addSpy.mock.calls.filter(([type]) => type === 'storage' || type === 'pageshow')).toHaveLength(
+        initialAddCount,
+      );
+      expect(removeSpy.mock.calls.filter(([type]) => type === 'storage' || type === 'pageshow')).toHaveLength(
+        initialRemoveCount,
+      );
+
+      // Uppercase path matching the active prefix still suppresses logout redirect.
+      act(() => {
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: PORTAL_LOGOUT_STORAGE_KEY,
+            newValue: JSON.stringify({
+              type: 'session_ended',
+              eventId: 'evt-inline-still-public',
+              senderId: 'other-tab',
+              reason: 'logout',
+              at: Date.now(),
+            }),
+          }),
+        );
+      });
+      expect(onNavigate).not.toHaveBeenCalled();
+
+      // Updating extraPublicPathPrefixes removes /p exemption without re-subscribing listeners.
+      rerender(
+        <QueryClientProvider client={qc}>
+          <PortalLifecycleContext.Provider value={testLifecycleHandlers}>
+            <PortalRuntimeSync onSessionEndedNavigate={onNavigate} extraPublicPathPrefixes={['/other']} />
+          </PortalLifecycleContext.Provider>
+        </QueryClientProvider>,
+      );
+
+      expect(addSpy.mock.calls.filter(([type]) => type === 'storage' || type === 'pageshow')).toHaveLength(
+        initialAddCount,
+      );
+
+      act(() => {
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: PORTAL_LOGOUT_STORAGE_KEY,
+            newValue: JSON.stringify({
+              type: 'session_ended',
+              eventId: 'evt-inline-now-protected',
+              senderId: 'other-tab',
+              reason: 'logout',
+              at: Date.now() + 10,
+            }),
+          }),
+        );
+      });
+
+      await waitFor(() => {
+        expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2FP%2Fdemo-item');
+      });
+      expect(getActiveTenantId()).toBeNull();
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
 });

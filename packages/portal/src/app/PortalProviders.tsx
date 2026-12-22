@@ -81,36 +81,45 @@ export interface PortalProvidersProps {
   readonly resolveSiteFeature?: SiteFeatureLabelResolver;
   /** Optional host-provided captcha adapters keyed by wire provider identifier. */
   readonly captchaAdapters?: CaptchaAdapterRegistry;
+  /** Optional host-defined public route prefixes exempt from 401 and cross-tab session-end redirects. */
+  readonly extraPublicPathPrefixes?: readonly string[];
   /** Invoked when the active tenant changes via useSwitchTenant. */
   readonly onTenantChanged?: (tenantId: string) => void;
   /** Invoked when the user signs out or the session expires (401). */
   readonly onLoggedOut?: () => void;
 }
 
+interface PortalRuntimeConfig extends PortalLifecycleHandlers {
+  readonly extraPublicPathPrefixes?: readonly string[];
+}
+
 interface PortalRuntimeBundle {
-  readonly setHandlers: (handlers: PortalLifecycleHandlers) => void;
+  readonly setConfig: (config: PortalRuntimeConfig) => void;
   readonly lifecycleHandlers: PortalLifecycleHandlers;
   readonly defaultQueryClient: QueryClient;
 }
 
-function createPortalRuntimeBundle(): PortalRuntimeBundle {
-  let currentHandlers: PortalLifecycleHandlers = {};
+function createPortalRuntimeBundle(initialExtraPublicPathPrefixes?: readonly string[]): PortalRuntimeBundle {
+  let currentConfig: PortalRuntimeConfig = {
+    extraPublicPathPrefixes: initialExtraPublicPathPrefixes,
+  };
   const lifecycleHandlers: PortalLifecycleHandlers = {
     onTenantChanged(tenantId) {
-      currentHandlers.onTenantChanged?.(tenantId);
+      currentConfig.onTenantChanged?.(tenantId);
     },
     onLoggedOut() {
-      currentHandlers.onLoggedOut?.();
+      currentConfig.onLoggedOut?.();
     },
   };
   const defaultQueryClient = createPortalQueryClient({
+    extraPublicPathPrefixes: () => currentConfig.extraPublicPathPrefixes,
     onUnauthenticated() {
-      currentHandlers.onLoggedOut?.();
+      currentConfig.onLoggedOut?.();
     },
   });
   return {
-    setHandlers(next) {
-      currentHandlers = next;
+    setConfig(next) {
+      currentConfig = next;
     },
     lifecycleHandlers,
     defaultQueryClient,
@@ -127,14 +136,15 @@ export function PortalProviders({
   resolveScopeLabel,
   resolveSiteFeature,
   captchaAdapters,
+  extraPublicPathPrefixes,
   onTenantChanged,
   onLoggedOut,
 }: PortalProvidersProps) {
-  const [runtime] = useState(createPortalRuntimeBundle);
+  const [runtime] = useState(() => createPortalRuntimeBundle(extraPublicPathPrefixes));
 
   useEffect(() => {
-    runtime.setHandlers({ onTenantChanged, onLoggedOut });
-  }, [onTenantChanged, onLoggedOut, runtime]);
+    runtime.setConfig({ onTenantChanged, onLoggedOut, extraPublicPathPrefixes });
+  }, [extraPublicPathPrefixes, onLoggedOut, onTenantChanged, runtime]);
 
   const resolvedQueryClient = queryClient ?? runtime.defaultQueryClient;
 
@@ -151,7 +161,7 @@ export function PortalProviders({
                 <PortalUiLabelsProvider>
                   <TooltipProvider>
                     <PortalLifecycleContext.Provider value={runtime.lifecycleHandlers}>
-                      <PortalRuntimeSync />
+                      <PortalRuntimeSync extraPublicPathPrefixes={extraPublicPathPrefixes} />
                       <PortalCaptchaProvider adapters={captchaAdapters}>
                         <StepUpProvider>
                           {children}

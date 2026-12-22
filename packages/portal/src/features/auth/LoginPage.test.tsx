@@ -3613,6 +3613,116 @@ describe('LoginPage', () => {
       expect(await screen.findByRole('button', { name: 'Send code' })).toBeTruthy();
     });
   });
+
+  it('renders contextNotice masked by default, supports opt-in unmaskText, and yields to consent, query, runtime, or alternate-view notices', async () => {
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password'],
+        openSignup: true,
+        allowTenantInviteSignup: false,
+        requiredLegalDocuments: [{ type: 'terms_of_service', version: '2026-12-01', url: 'https://example.com/terms' }],
+      },
+    });
+
+    const onClear = vi.fn<() => void>();
+    const contextNotice = {
+      text: 'Saved context will be applied after sign-in.',
+      action: (
+        <button type="button" onClick={onClear}>
+          Clear context
+        </button>
+      ),
+    };
+
+    // 1. Default idle state renders contextNotice masked for Session Replay (no data-sentry-unmask) with default info tone.
+    const idleView = renderLoginPage({
+      loginProps: {
+        contextNotice,
+        extraAuthViews: mockAlternateAuthViews,
+      },
+    });
+    const statusBanner = await screen.findByRole('status');
+    expect(statusBanner.getAttribute('data-tone')).toBe('info');
+    expect(statusBanner.textContent).toContain('Saved context will be applied after sign-in.');
+    const maskedTextNode = within(statusBanner).getByText('Saved context will be applied after sign-in.');
+    expect(maskedTextNode.hasAttribute('data-sentry-unmask')).toBe(false);
+    fireEvent.click(within(statusBanner).getByRole('button', { name: 'Clear context' }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+
+    // Switching into an alternate view hides contextNotice cleanly.
+    fireEvent.click(screen.getByRole('button', { name: 'Request access' }));
+    expect(await screen.findByTestId('alternate-auth-view')).toBeTruthy();
+    expect(screen.queryByText('Saved context will be applied after sign-in.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Return to login' }));
+    expect(await screen.findByText('Saved context will be applied after sign-in.')).toBeTruthy();
+
+    // Entering the signup consent step hides contextNotice, and canceling restores it.
+    fireEvent.click(screen.getByRole('button', { name: "Don't have an account? Sign up" }));
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'new-user@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'SecretPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByRole('button', { name: 'Agree & create account' })).toBeTruthy();
+    expect(screen.queryByText('Saved context will be applied after sign-in.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Saved context will be applied after sign-in.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Already have an account? Sign in' }));
+
+    // Runtime notices take precedence over contextNotice and keep static OSS copy unmasked.
+    mocks.loginWithPassword.mockResolvedValueOnce({
+      outcome: AuthOutcome.INVITE_REQUIRED,
+    });
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'guest@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'SecretPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => {
+      const runtimeBanner = screen.getByRole('status');
+      expect(runtimeBanner.textContent).toContain(getMessages('en-US').auth_inviteRequiredNotice());
+      expect(
+        within(runtimeBanner)
+          .getByText(getMessages('en-US').auth_inviteRequiredNotice())
+          .hasAttribute('data-sentry-unmask'),
+      ).toBe(true);
+    });
+    expect(screen.queryByText('Saved context will be applied after sign-in.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear context' })).toBeNull();
+
+    idleView.unmount();
+    cleanup();
+
+    // 2. Explicit unmaskText: true marks purely static host context notices as unmasked.
+    const unmaskedView = renderLoginPage({
+      loginProps: {
+        contextNotice: {
+          text: 'Static contextual message.',
+          unmaskText: true,
+        },
+      },
+    });
+    const unmaskedBanner = await screen.findByRole('status');
+    expect(within(unmaskedBanner).getByText('Static contextual message.').hasAttribute('data-sentry-unmask')).toBe(
+      true,
+    );
+    unmaskedView.unmount();
+    cleanup();
+
+    // 3. Query error notices also take precedence over contextNotice.
+    renderLoginPage({
+      initialEntry: '/login?error=iam.oauth_link_required',
+      loginProps: {
+        contextNotice,
+      },
+    });
+    const queryBanner = await screen.findByRole('status');
+    expect(queryBanner.getAttribute('data-tone')).toBe('warning');
+    expect(queryBanner.textContent).toContain(getMessages('en-US').auth_oauthLinkRequiredNotice());
+    expect(screen.queryByText('Saved context will be applied after sign-in.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear context' })).toBeNull();
+  });
 });
 
 function passwordAndOtpSiteMeta() {

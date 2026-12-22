@@ -884,11 +884,24 @@ export interface LoginAlternateViewMatch {
   readonly noticeText?: string;
 }
 
+export interface LoginContextNotice {
+  readonly text: string;
+  readonly tone?: 'info' | 'warning' | 'danger' | 'ok';
+  /** Set to true only when text is purely static copy safe to expose in Session Replay; defaults to false (masked). */
+  readonly unmaskText?: boolean;
+  readonly action?: ReactNode;
+}
+
 export interface LoginPageProps {
   /** Optional navigation override used by unit tests to verify OAuth/OIDC redirects. */
   readonly onOAuthNavigate?: (url: string) => void;
   /** Optional host-composed alternate auth views rendered inside AuthShell. */
   readonly extraAuthViews?: readonly LoginAlternateView[];
+  /**
+   * Optional low-priority contextual notice rendered inside AuthShell when no runtime,
+   * session, or error notice is active and no alternate view or signup consent step is open.
+   */
+  readonly contextNotice?: LoginContextNotice | null;
   /**
    * Optional neutral matcher for non-core auth outcomes (either an RPC AuthOutcome value
    * or an uppercase ?outcome= query string) that should activate an alternate view or notice.
@@ -932,6 +945,7 @@ function getLoginFlowDepth(key: string): number {
 export function LoginPage({
   onOAuthNavigate,
   extraAuthViews = EMPTY_EXTRA_AUTH_VIEWS,
+  contextNotice,
   matchAuthOutcome,
   matchAuthError,
 }: LoginPageProps = {}) {
@@ -2436,28 +2450,42 @@ export function LoginPage({
   const isEmailLastUsed = lastUsedMethod === AUTH_METHOD_EMAIL_OTP || lastUsedMethod === AUTH_METHOD_PASSWORD;
   const isPasskeyLastUsed = lastUsedMethod === AUTH_METHOD_PASSKEY;
 
+  const primaryNoticeText = notice?.text.trim() ? notice.text : null;
+  const contextNoticeText = contextNotice?.text.trim() ? contextNotice.text : null;
+  const useContextNotice = !isRegisterConsentStep && !primaryNoticeText && Boolean(contextNoticeText);
+  const resolvedNoticeText = isRegisterConsentStep ? null : (primaryNoticeText ?? contextNoticeText);
+  const resolvedNoticeTone = primaryNoticeText
+    ? (notice?.tone ?? 'warning')
+    : useContextNotice
+      ? (contextNotice?.tone ?? 'info')
+      : 'warning';
+  const resolvedNoticeUnmask = useContextNotice ? Boolean(contextNotice?.unmaskText) : true;
+  const resolvedNoticeAction =
+    !isRegisterConsentStep && primaryNoticeText && notice?.offerClearInvite && hasTenantInviteContext ? (
+      <Button
+        type="button"
+        variant="secondary"
+        size="xs"
+        data-sentry-unmask=""
+        disabled={busy}
+        onClick={handleContinueWithoutInvite}
+      >
+        {m.auth_continueWithoutInvite()}
+      </Button>
+    ) : useContextNotice ? (
+      contextNotice?.action
+    ) : undefined;
+
   return (
     <>
       <AuthShell
         headline={headline}
         subtitle={subtitle}
         unmaskSubtitle={unmaskSubtitle}
-        noticeText={isRegisterConsentStep ? null : (notice?.text ?? null)}
-        noticeTone={notice?.tone ?? 'warning'}
-        noticeAction={
-          !isRegisterConsentStep && notice?.offerClearInvite && hasTenantInviteContext ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="xs"
-              data-sentry-unmask=""
-              disabled={busy}
-              onClick={handleContinueWithoutInvite}
-            >
-              {m.auth_continueWithoutInvite()}
-            </Button>
-          ) : undefined
-        }
+        noticeText={resolvedNoticeText}
+        noticeTone={resolvedNoticeTone}
+        unmaskNotice={resolvedNoticeUnmask}
+        noticeAction={resolvedNoticeAction}
         flowKey={resolvedFlowKey}
         flowDirection={flowTrack.direction}
         topRight={languageSwitcher}

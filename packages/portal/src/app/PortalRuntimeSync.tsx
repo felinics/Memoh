@@ -1,6 +1,6 @@
 import type { GetMeResponse, GetSiteMetaResponse } from '@memoh/api-sdk';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { initErrorTracking, setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
@@ -28,6 +28,8 @@ import { isPublicAuthPath } from './queryClient';
 export interface PortalRuntimeSyncProps {
   /** Optional navigation override for tests when a sibling tab ends the session. */
   readonly onSessionEndedNavigate?: (loginUrl: string) => void;
+  /** Optional host-defined public route prefixes exempt from cross-tab session-ended redirects and bfcache revalidation. */
+  readonly extraPublicPathPrefixes?: readonly string[];
 }
 
 function isValidSessionEndedReason(value: unknown): value is PortalSessionEndedReason {
@@ -84,7 +86,7 @@ function usePassiveQuerySnapshot<T>(queryClient: QueryClient, getSnapshot: () =>
  * Synchronizes theme/locale bootstrapping, lazy error tracking setup, principal & tenant identity,
  * bfcache session revalidation, and cross-tab session logout propagation without issuing eager RPCs.
  */
-export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncProps = {}) {
+export function PortalRuntimeSync({ onSessionEndedNavigate, extraPublicPathPrefixes }: PortalRuntimeSyncProps = {}) {
   const queryClient = useQueryClient();
   const lifecycle = usePortalLifecycle();
   const getSiteMeta = useCallback(
@@ -99,12 +101,16 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
     at: Date.now(),
     raw: readRawLogoutStorage(),
   });
+  const extraPublicPathPrefixesRef = useRef(extraPublicPathPrefixes);
+  useLayoutEffect(() => {
+    extraPublicPathPrefixesRef.current = extraPublicPathPrefixes;
+  }, [extraPublicPathPrefixes]);
 
   const terminateLocalSession = useCallback(
     (event: PortalSessionEndedEvent) => {
       if (typeof window === 'undefined') return;
       const { pathname, search, hash } = window.location;
-      if (isPublicAuthPath(pathname)) return;
+      if (isPublicAuthPath(pathname, extraPublicPathPrefixesRef.current)) return;
 
       const currentUserId = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me)?.user?.id;
       if (event.reason === 'account_deleted' && currentUserId) {
@@ -145,7 +151,7 @@ export function PortalRuntimeSync({ onSessionEndedNavigate }: PortalRuntimeSyncP
       if (event.persisted || !isPortalLocaleLoaded(getActiveLocale())) {
         syncPortalLocale();
       }
-      if (!event.persisted || isPublicAuthPath(window.location.pathname)) {
+      if (!event.persisted || isPublicAuthPath(window.location.pathname, extraPublicPathPrefixesRef.current)) {
         return;
       }
       // Pages frozen in bfcache miss storage and BroadcastChannel logout events; check the stored

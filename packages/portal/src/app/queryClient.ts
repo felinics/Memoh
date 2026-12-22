@@ -20,13 +20,29 @@ const PUBLIC_AUTH_PREFIXES = [
 
 let onlineManagerSynced = false;
 
-export function isPublicAuthPath(pathname: string): boolean {
-  return PUBLIC_AUTH_PREFIXES.some((prefix) => {
-    if (prefix.endsWith('/')) {
-      return pathname.startsWith(prefix);
-    }
-    return pathname === prefix || pathname.startsWith(`${prefix}/`);
-  });
+const INVALID_PUBLIC_PREFIX_RE = /(?:\/\/|\.\.|[?#])/;
+
+function matchesPublicPathPrefix(pathname: string, prefix: string): boolean {
+  const trimmed = prefix.trim();
+  if (!trimmed || /^\/+$/.test(trimmed) || !trimmed.startsWith('/') || INVALID_PUBLIC_PREFIX_RE.test(trimmed)) {
+    return false;
+  }
+  const normalizedPathname = pathname.toLowerCase();
+  const normalizedPrefix = trimmed.toLowerCase();
+  if (normalizedPrefix.endsWith('/')) {
+    return normalizedPathname.startsWith(normalizedPrefix);
+  }
+  return normalizedPathname === normalizedPrefix || normalizedPathname.startsWith(`${normalizedPrefix}/`);
+}
+
+export function isPublicAuthPath(pathname: string, extraPublicPathPrefixes?: readonly string[]): boolean {
+  if (PUBLIC_AUTH_PREFIXES.some((prefix) => matchesPublicPathPrefix(pathname, prefix))) {
+    return true;
+  }
+  if (!extraPublicPathPrefixes || extraPublicPathPrefixes.length === 0) {
+    return false;
+  }
+  return extraPublicPathPrefixes.some((prefix) => matchesPublicPathPrefix(pathname, prefix));
 }
 
 function ensureOnlineManagerSync(): void {
@@ -56,6 +72,14 @@ export interface CreatePortalQueryClientOptions {
   readonly onUnauthenticatedNavigate?: (loginUrl: string) => void;
   /** Optional hook invoked after core cache clear when a session expires (401). */
   readonly onUnauthenticated?: () => void;
+  /** Optional host-defined public route prefixes (or getter) exempt from 401 login redirects. */
+  readonly extraPublicPathPrefixes?: readonly string[] | (() => readonly string[] | undefined);
+}
+
+function resolveExtraPublicPathPrefixes(
+  extraPublicPathPrefixes: CreatePortalQueryClientOptions['extraPublicPathPrefixes'],
+): readonly string[] | undefined {
+  return typeof extraPublicPathPrefixes === 'function' ? extraPublicPathPrefixes() : extraPublicPathPrefixes;
 }
 
 export function createPortalQueryClient(options: CreatePortalQueryClientOptions = {}): QueryClient {
@@ -88,7 +112,7 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     if (!isUnauthenticatedError(error)) return;
     if (typeof window === 'undefined') return;
     const { pathname, search, hash } = window.location;
-    if (isPublicAuthPath(pathname)) return;
+    if (isPublicAuthPath(pathname, resolveExtraPublicPathPrefixes(options.extraPublicPathPrefixes))) return;
     if (redirecting) return;
 
     redirecting = true;

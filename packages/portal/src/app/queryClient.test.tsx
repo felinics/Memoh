@@ -155,6 +155,78 @@ describe('createPortalQueryClient', () => {
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
+  it('honors host extraPublicPathPrefixes case-insensitively while rejecting collisions, percent-encoded bypasses, and invalid prefixes', async () => {
+    const extra = [
+      '/p',
+      '/r',
+      '/share/',
+      '/',
+      '//',
+      '///',
+      '//settings',
+      '/p//sub',
+      '/p/../settings',
+      '/p?tab=1',
+      '/p#hash',
+      '',
+      'relative',
+    ];
+    expect(isPublicAuthPath('/p', extra)).toBe(true);
+    expect(isPublicAuthPath('/p/sample-code', extra)).toBe(true);
+    expect(isPublicAuthPath('/P/SAMPLE-CODE', extra)).toBe(true);
+    expect(isPublicAuthPath('/R/CODE123', extra)).toBe(true);
+    expect(isPublicAuthPath('/share/item-1', extra)).toBe(true);
+    expect(isPublicAuthPath('/SHARE/Item-1', extra)).toBe(true);
+
+    // Prefix collisions and percent-encoded paths must fail closed.
+    expect(isPublicAuthPath('/profile', extra)).toBe(false);
+    expect(isPublicAuthPath('/reset-password', extra)).toBe(false);
+    expect(isPublicAuthPath('/register', extra)).toBe(false);
+    expect(isPublicAuthPath('/r%2Ffoo', extra)).toBe(false);
+    expect(isPublicAuthPath('/%72/code', extra)).toBe(false);
+    expect(isPublicAuthPath('/p%2Ffoo', extra)).toBe(false);
+    expect(isPublicAuthPath('/%70/code', extra)).toBe(false);
+
+    // Root, multi-slash, traversal, query/hash, and relative prefixes must be ignored.
+    expect(isPublicAuthPath('/', extra)).toBe(false);
+    expect(isPublicAuthPath('//settings', extra)).toBe(false);
+    expect(isPublicAuthPath('///settings', extra)).toBe(false);
+    expect(isPublicAuthPath('/relative/path', extra)).toBe(false);
+
+    let activePrefixes: readonly string[] = ['/p'];
+    const onNavigate = vi.fn<(url: string) => void>();
+    const qc = createPortalQueryClient({
+      onUnauthenticatedNavigate: onNavigate,
+      extraPublicPathPrefixes: () => activePrefixes,
+    });
+
+    setActiveTenantId('tenant_keep');
+    window.history.replaceState(null, '', '/P/sample-code');
+    await expect(
+      qc.fetchQuery({
+        queryKey: ['account', 'me', 'extra-public'],
+        queryFn: () => Promise.reject(makeUnauthenticatedError()),
+        retry: false,
+      }),
+    ).rejects.toThrow('Session expired');
+
+    expect(getActiveTenantId()).toBe('tenant_keep');
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    // Updating the prefix getter dynamically takes effect on subsequent 401 errors.
+    activePrefixes = ['/share/'];
+    await expect(
+      qc.fetchQuery({
+        queryKey: ['account', 'me', 'extra-public-removed'],
+        queryFn: () => Promise.reject(makeUnauthenticatedError()),
+        retry: false,
+      }),
+    ).rejects.toThrow('Session expired');
+
+    expect(getActiveTenantId()).toBeNull();
+    expect(onNavigate).toHaveBeenCalledWith('/login?return_to=%2FP%2Fsample-code');
+  });
+
   it('configures online query networkMode, always-on mutations, refetchOnReconnect, SDK retry policy, and Retry-After backoff', () => {
     const qc = createPortalQueryClient();
     const defaults = qc.getDefaultOptions();

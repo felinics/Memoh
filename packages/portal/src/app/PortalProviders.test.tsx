@@ -1,7 +1,9 @@
-import { act } from '@testing-library/react';
+import { MemohApiError } from '@memoh/api-sdk';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { act, cleanup, render } from '@testing-library/react';
 import type { Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ensurePortalChunkReloadHandler, mountPortalRoot } from './PortalProviders';
+import { PortalProviders, ensurePortalChunkReloadHandler, mountPortalRoot } from './PortalProviders';
 
 function createBootSplashDom(): { rootEl: HTMLDivElement; splashEl: HTMLDivElement; detailEl: HTMLParagraphElement } {
   const rootEl = document.createElement('div');
@@ -305,5 +307,77 @@ describe('mountPortalRoot boot stylesheet sentinel', () => {
       document.head.querySelectorAll('link[data-memoh-cjk-fonts]').forEach((node) => node.remove());
       vi.resetModules();
     }
+  });
+});
+
+describe('PortalProviders extraPublicPathPrefixes synchronization', () => {
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState(null, '', '/');
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('propagates updated extraPublicPathPrefixes to the default QueryClient without recreating it', async () => {
+    const capturedClients: QueryClient[] = [];
+    function CaptureQueryClient() {
+      const qc = useQueryClient();
+      capturedClients.push(qc);
+      return null;
+    }
+
+    const replaceSpy = vi.spyOn(window.location, 'replace').mockImplementation(() => undefined);
+    const onLoggedOut = vi.fn<() => void>();
+    const unauthErr = new MemohApiError({
+      kind: 'unauthenticated',
+      code: 'iam.unauthenticated',
+      status: 401,
+      message: 'Session expired',
+      retryable: false,
+      retryAfterMs: null,
+      requestId: null,
+      traceId: null,
+      fieldViolations: [],
+      metadata: {},
+      cause: undefined,
+    });
+
+    window.history.replaceState(null, '', '/p/sample');
+    const { rerender } = render(
+      <PortalProviders extraPublicPathPrefixes={['/p']} onLoggedOut={onLoggedOut}>
+        <CaptureQueryClient />
+      </PortalProviders>,
+    );
+
+    const firstClient = capturedClients.at(-1);
+    expect(firstClient).toBeDefined();
+    await expect(
+      firstClient!.fetchQuery({
+        queryKey: ['providers', 'extra-public', 'initial'],
+        queryFn: () => Promise.reject(unauthErr),
+        retry: false,
+      }),
+    ).rejects.toThrow('Session expired');
+    expect(replaceSpy).not.toHaveBeenCalled();
+    expect(onLoggedOut).not.toHaveBeenCalled();
+
+    // Updating extraPublicPathPrefixes keeps the same QueryClient instance and enforces the new prefixes.
+    rerender(
+      <PortalProviders extraPublicPathPrefixes={['/other']} onLoggedOut={onLoggedOut}>
+        <CaptureQueryClient />
+      </PortalProviders>,
+    );
+    expect(capturedClients.at(-1)).toBe(firstClient);
+
+    await expect(
+      firstClient!.fetchQuery({
+        queryKey: ['providers', 'extra-public', 'updated'],
+        queryFn: () => Promise.reject(unauthErr),
+        retry: false,
+      }),
+    ).rejects.toThrow('Session expired');
+    expect(onLoggedOut).toHaveBeenCalledTimes(1);
+    expect(replaceSpy).toHaveBeenCalledWith('/login?return_to=%2Fp%2Fsample');
   });
 });

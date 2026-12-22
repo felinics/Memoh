@@ -12,6 +12,8 @@ export interface AuthShellProps {
   readonly unmaskSubtitle?: boolean;
   readonly noticeText?: string | null;
   readonly noticeTone?: 'info' | 'warning' | 'danger' | 'ok';
+  /** Set to false when noticeText interpolates dynamic host or user data that must remain masked in Session Replay. */
+  readonly unmaskNotice?: boolean;
   /** Optional inline recovery action rendered inside the notice banner. */
   readonly noticeAction?: ReactNode;
   /** Key passed to the animated flow container so stage transitions animate cleanly. */
@@ -42,7 +44,12 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-function LoginBots({ complete }: { readonly complete: boolean }) {
+export interface AuthBotsProps {
+  readonly complete?: boolean;
+  readonly className?: string;
+}
+
+export function AuthBots({ complete = false, className }: AuthBotsProps) {
   const { resolvedDark } = useThemeMode();
   const reducedMotion = prefersReducedMotion();
 
@@ -50,7 +57,7 @@ function LoginBots({ complete }: { readonly complete: boolean }) {
     <div
       aria-hidden="true"
       data-sentry-unblock=""
-      className="login-bots mb-[17px] flex items-center justify-center gap-1"
+      className={cn('login-bots mb-[17px] flex items-center justify-center gap-1', className)}
     >
       {LOGIN_BOTS.map(({ size, ...bot }) => (
         <Avatar3D
@@ -75,6 +82,7 @@ export function AuthShell({
   unmaskSubtitle = true,
   noticeText,
   noticeTone = 'warning',
+  unmaskNotice = true,
   noticeAction,
   flowKey,
   flowDirection = 'initial',
@@ -163,7 +171,7 @@ export function AuthShell({
         )}
       >
         <header ref={headerRef}>
-          <LoginBots complete={exiting} />
+          <AuthBots complete={exiting} />
 
           <h1
             key={headline}
@@ -202,7 +210,7 @@ export function AuthShell({
         >
           {noticeText && (
             <CalloutBanner tone={noticeTone} action={noticeAction} className="mb-4 w-full">
-              <span data-sentry-unmask="">{noticeText}</span>
+              <span data-sentry-unmask={unmaskNotice ? '' : undefined}>{noticeText}</span>
             </CalloutBanner>
           )}
 
