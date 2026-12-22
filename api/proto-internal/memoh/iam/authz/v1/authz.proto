@@ -62,12 +62,10 @@ message GetUserLifecycleStateResponse {
   string user_id = 2;
   // User lifecycle status ("ACTIVE", "SUSPENDED", or "DELETED_TOMBSTONE"), or empty when not found.
   string status = 3;
-  // True when the user account is suspended.
-  bool suspended = 4;
-  // UTC timestamp associated with suspension when suspended is true.
-  optional google.protobuf.Timestamp suspended_at = 5;
+  // UTC timestamp associated with suspension when status is SUSPENDED.
+  optional google.protobuf.Timestamp suspended_at = 4;
   // Server UTC timestamp at which the lifecycle snapshot was evaluated.
-  google.protobuf.Timestamp resolved_at = 6;
+  google.protobuf.Timestamp resolved_at = 5;
 }
 
 // AuthzService exposes :19090 H2C bearer verification and headless lifecycle snapshots for trusted internal workloads.

@@ -61,7 +61,6 @@ func TestClientLifecycleReadRoundTrip(t *testing.T) {
 			Found:       true,
 			UserId:      userID.String(),
 			Status:      string(public.UserSuspended),
-			Suspended:   true,
 			SuspendedAt: timestamppb.New(suspAt),
 			ResolvedAt:  timestamppb.New(now),
 		},
@@ -103,7 +102,7 @@ func TestClientLifecycleReadRoundTrip(t *testing.T) {
 
 	gotUser, err := cli.GetUserLifecycleState(t.Context(), userID)
 	if err != nil || !gotUser.Found || gotUser.UserID != userID ||
-		gotUser.Status != public.UserSuspended || !gotUser.Suspended ||
+		gotUser.Status != public.UserSuspended || !gotUser.IsSuspended() ||
 		gotUser.SuspendedAt == nil || !gotUser.SuspendedAt.Equal(suspAt) ||
 		!gotUser.ResolvedAt.Equal(now) {
 		t.Fatalf("GetUserLifecycleState unexpected result: (%+v, %v)", gotUser, err)

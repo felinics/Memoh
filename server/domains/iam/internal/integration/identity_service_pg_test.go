@@ -698,15 +698,15 @@ func TestIdentityLifecycleSnapshotsMagicLinkAndPreSignupConsentPG(t *testing.T) 
 		}
 
 		gotUActive, err := h.identitySvc.GetUserLifecycleState(t.Context(), activeUser.ID)
-		if err != nil || !gotUActive.Found || gotUActive.Status != public.UserActive || gotUActive.Suspended {
+		if err != nil || !gotUActive.Found || gotUActive.Status != public.UserActive || gotUActive.IsSuspended() {
 			t.Fatalf("active user snapshot = (%+v, %v)", gotUActive, err)
 		}
 		gotUSusp, err := h.identitySvc.GetUserLifecycleState(t.Context(), suspUser.ID)
-		if err != nil || !gotUSusp.Found || gotUSusp.Status != public.UserSuspended || !gotUSusp.Suspended || !gotUSusp.SuspendedAt.Equal(suspAt) {
+		if err != nil || !gotUSusp.Found || gotUSusp.Status != public.UserSuspended || !gotUSusp.IsSuspended() || !gotUSusp.SuspendedAt.Equal(suspAt) {
 			t.Fatalf("suspended user snapshot = (%+v, %v)", gotUSusp, err)
 		}
 		gotUDel, err := h.identitySvc.GetUserLifecycleState(t.Context(), delUser.ID)
-		if err != nil || !gotUDel.Found || gotUDel.Status != public.UserDeletedTombstone || gotUDel.Suspended {
+		if err != nil || !gotUDel.Found || gotUDel.Status != public.UserDeletedTombstone || gotUDel.IsSuspended() {
 			t.Fatalf("deleted user snapshot = (%+v, %v)", gotUDel, err)
 		}
 		gotUnknownU, err := h.identitySvc.GetUserLifecycleState(t.Context(), public.NewUserID())

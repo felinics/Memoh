@@ -113,7 +113,6 @@ func (h *AuthzHandler) GetUserLifecycleState(
 		Found:       res.Found,
 		UserId:      res.UserID.String(),
 		Status:      string(res.Status),
-		Suspended:   res.Suspended,
 		SuspendedAt: timestamp(res.SuspendedAt),
 		ResolvedAt:  timestamppb.New(res.ResolvedAt.UTC()),
 	}, nil

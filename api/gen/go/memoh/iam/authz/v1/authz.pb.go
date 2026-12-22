@@ -412,12 +412,10 @@ type GetUserLifecycleStateResponse struct {
 	UserId string `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	// User lifecycle status ("ACTIVE", "SUSPENDED", or "DELETED_TOMBSTONE"), or empty when not found.
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	// True when the user account is suspended.
-	Suspended bool `protobuf:"varint,4,opt,name=suspended,proto3" json:"suspended,omitempty"`
-	// UTC timestamp associated with suspension when suspended is true.
-	SuspendedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=suspended_at,json=suspendedAt,proto3,oneof" json:"suspended_at,omitempty"`
+	// UTC timestamp associated with suspension when status is SUSPENDED.
+	SuspendedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=suspended_at,json=suspendedAt,proto3,oneof" json:"suspended_at,omitempty"`
 	// Server UTC timestamp at which the lifecycle snapshot was evaluated.
-	ResolvedAt    *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=resolved_at,json=resolvedAt,proto3" json:"resolved_at,omitempty"`
+	ResolvedAt    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=resolved_at,json=resolvedAt,proto3" json:"resolved_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -473,13 +471,6 @@ func (x *GetUserLifecycleStateResponse) GetStatus() string {
 	return ""
 }
 
-func (x *GetUserLifecycleStateResponse) GetSuspended() bool {
-	if x != nil {
-		return x.Suspended
-	}
-	return false
-}
-
 func (x *GetUserLifecycleStateResponse) GetSuspendedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.SuspendedAt
@@ -532,14 +523,13 @@ const file_memoh_iam_authz_v1_authz_proto_rawDesc = "" +
 	"\r_suspended_atB\x0f\n" +
 	"\r_delete_after\"7\n" +
 	"\x1cGetUserLifecycleStateRequest\x12\x17\n" +
-	"\auser_id\x18\x01 \x01(\tR\x06userId\"\x96\x02\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\"\xf8\x01\n" +
 	"\x1dGetUserLifecycleStateResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x16\n" +
-	"\x06status\x18\x03 \x01(\tR\x06status\x12\x1c\n" +
-	"\tsuspended\x18\x04 \x01(\bR\tsuspended\x12B\n" +
-	"\fsuspended_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampH\x00R\vsuspendedAt\x88\x01\x01\x12;\n" +
-	"\vresolved_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12B\n" +
+	"\fsuspended_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampH\x00R\vsuspendedAt\x88\x01\x01\x12;\n" +
+	"\vresolved_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"resolvedAtB\x0f\n" +
 	"\r_suspended_at2\xa1\x03\n" +
 	"\fAuthzService\x12o\n" +

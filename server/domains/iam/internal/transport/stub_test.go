@@ -629,7 +629,6 @@ func (s *stubTransportService) GetUserLifecycleState(_ context.Context, userID p
 		Found:       true,
 		UserID:      userID,
 		Status:      public.UserSuspended,
-		Suspended:   true,
 		SuspendedAt: &suspAt,
 		ResolvedAt:  now,
 	}, nil

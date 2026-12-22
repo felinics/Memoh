@@ -79,9 +79,7 @@ type UserLifecycleState struct {
 	UserID UserID
 	// Status records the user lifecycle state (ACTIVE, SUSPENDED, or DELETED_TOMBSTONE), or empty when not found.
 	Status UserStatus
-	// Suspended reports whether the user account is suspended.
-	Suspended bool
-	// SuspendedAt records the suspension timestamp in UTC when Suspended is true.
+	// SuspendedAt records the suspension timestamp in UTC when Status is UserSuspended.
 	SuspendedAt *time.Time
 	// ResolvedAt records the server UTC timestamp at which the snapshot was evaluated.
 	ResolvedAt time.Time
@@ -93,6 +91,11 @@ type LifecycleReader interface {
 	GetTenantLifecycleState(ctx context.Context, tenantID TenantID) (TenantLifecycleState, error)
 	// GetUserLifecycleState returns the authoritative lifecycle snapshot for userID.
 	GetUserLifecycleState(ctx context.Context, userID UserID) (UserLifecycleState, error)
+}
+
+// IsSuspended reports whether the user account lifecycle status is SUSPENDED.
+func (s UserLifecycleState) IsSuspended() bool {
+	return s.Status == UserSuspended
 }
 
 // IsEmailChangeCancelTokenShape validates the checksummed structure of an email change cancel token.

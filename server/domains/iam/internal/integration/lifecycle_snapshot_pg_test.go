@@ -98,7 +98,7 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 	gotUser, err := cli.GetUserLifecycleState(ctx, userID)
 	okResult(t, err)
 	if !gotUser.Found || gotUser.UserID != userID || gotUser.Status != public.UserActive ||
-		gotUser.Suspended || gotUser.SuspendedAt != nil || !gotUser.ResolvedAt.Equal(fixedNow) {
+		gotUser.IsSuspended() || gotUser.SuspendedAt != nil || !gotUser.ResolvedAt.Equal(fixedNow) {
 		t.Fatalf("unexpected active user snapshot: %+v", gotUser)
 	}
 	inProcUser, err := mod.GetUserLifecycleState(ctx, userID)
@@ -137,7 +137,7 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 
 	gotSuspUser, err := cli.GetUserLifecycleState(ctx, userID)
 	okResult(t, err)
-	if !gotSuspUser.Found || gotSuspUser.Status != public.UserSuspended || !gotSuspUser.Suspended ||
+	if !gotSuspUser.Found || gotSuspUser.Status != public.UserSuspended || !gotSuspUser.IsSuspended() ||
 		gotSuspUser.SuspendedAt == nil || !gotSuspUser.SuspendedAt.Equal(suspAt) {
 		t.Fatalf("unexpected suspended user snapshot: %+v", gotSuspUser)
 	}

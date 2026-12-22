@@ -105,7 +105,6 @@ func (c *Client) GetUserLifecycleState(ctx context.Context, userID public.UserID
 		Found:       resp.GetFound(),
 		UserID:      resolvedUserID,
 		Status:      public.UserStatus(resp.GetStatus()),
-		Suspended:   resp.GetSuspended(),
 		SuspendedAt: protoTimePtr(resp.GetSuspendedAt()),
 		ResolvedAt:  protoTime(resp.GetResolvedAt()),
 	}, nil

@@ -437,7 +437,7 @@ func TestInternalIAMTransportRoundTrip(t *testing.T) {
 	userID := public.NewUserID()
 	userState, err := internalClient.GetUserLifecycleState(internalCtx, &iamauthzv1.GetUserLifecycleStateRequest{UserId: userID.String()})
 	if err != nil || !userState.GetFound() || userState.GetUserId() != userID.String() ||
-		userState.GetStatus() != string(public.UserSuspended) || !userState.GetSuspended() ||
+		userState.GetStatus() != string(public.UserSuspended) ||
 		userState.GetSuspendedAt() == nil || userState.GetResolvedAt() == nil {
 		t.Fatalf("GetUserLifecycleState failed: resp=%+v err=%v", userState, err)
 	}

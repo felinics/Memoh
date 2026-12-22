@@ -74,9 +74,8 @@ func (s *Service) GetUserLifecycleState(ctx context.Context, userID public.UserI
 		}
 		return public.UserLifecycleState{}, err
 	}
-	suspended := user.Status == public.UserSuspended
 	var suspendedAt *time.Time
-	if suspended && !user.UpdatedAt.IsZero() {
+	if user.Status == public.UserSuspended && !user.UpdatedAt.IsZero() {
 		t := user.UpdatedAt.UTC()
 		suspendedAt = &t
 	}
@@ -84,7 +83,6 @@ func (s *Service) GetUserLifecycleState(ctx context.Context, userID public.UserI
 		Found:       true,
 		UserID:      user.ID,
 		Status:      user.Status,
-		Suspended:   suspended,
 		SuspendedAt: suspendedAt,
 		ResolvedAt:  now,
 	}, nil
