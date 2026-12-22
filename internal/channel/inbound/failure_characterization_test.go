@@ -106,10 +106,10 @@ func TestCharacterizeIMStartFailureText_CurrentBehavior(t *testing.T) {
 	t.Parallel()
 	assertIMFailure(t, runIMFailure(t, &scriptedFailureGateway{
 		fakeChatGateway: fakeChatGateway{startErr: errors.New("SECRET resolve failed")},
-	}), "", true, "Something went wrong on the server. Please try again.")
+	}), "", true, "The server ran into a problem. Try again.")
 	assertIMFailure(t, runIMFailure(t, &scriptedFailureGateway{
 		fakeChatGateway: fakeChatGateway{startErr: apperror.Wrap(apperror.CodeWorkspaceUnreachable, errors.New("SECRET dial"), nil)},
-	}), "workspace.unreachable", true, "The workspace could not be reached.")
+	}), "workspace.unreachable", true, "The workspace could not be reached. Try again in a moment.")
 }
 
 // A turn the server refused for a client reason, at start or during the run,
@@ -143,10 +143,10 @@ func TestCharacterizeIMTurnErrorText_CurrentBehavior(t *testing.T) {
 	assertIMFailure(t, runIMFailure(t, &scriptedFailureGateway{
 		payloads: []string{`{"type":"text_delta","delta":"partial"}`},
 		tailErr:  errors.New("SECRET provider exploded"),
-	}), "", true, "Something went wrong on the server. Please try again.")
+	}), "", true, "The server ran into a problem. Try again.")
 	assertIMFailure(t, runIMFailure(t, &scriptedFailureGateway{
 		tailErr: apperror.Wrap(apperror.CodeAgentResponseInterrupted, errors.New("SECRET cause"), nil),
-	}), "agent.response_interrupted", true, "The model response was interrupted. Please try again.")
+	}), "agent.response_interrupted", true, "The model response was interrupted. Try again.")
 }
 
 // Scenario 2: the native runtime gives up after retries; the application layer
@@ -159,14 +159,14 @@ func TestCharacterizeIMErrorEventText_CurrentBehavior(t *testing.T) {
 	assertIMFailure(t, runIMFailure(t, &scriptedFailureGateway{payloads: []string{
 		`{"type":"agent_start"}`,
 		`{"type":"retry","attempt":1,"maxAttempt":3}`,
-		`{"type":"error","code":"agent.provider_overloaded","error":"The model provider is unavailable or overloaded right now. Please try again in a moment."}`,
+		`{"type":"error","code":"agent.provider_overloaded","error":"The model provider is unavailable or overloaded right now. Try again in a moment."}`,
 		`{"type":"agent_abort","messages":[]}`,
-	}}), "", false, "The model provider is unavailable or overloaded right now. Please try again in a moment.")
+	}}), "", false, "The model provider is unavailable or overloaded right now. Try again in a moment.")
 	// An event without a code is shown with the failed run copy, not its text.
 	assertIMFailure(t, runIMFailure(t, &scriptedFailureGateway{payloads: []string{
 		`{"type":"error","error":"SECRET raw"}`,
 		`{"type":"agent_abort","messages":[]}`,
-	}}), "", false, "The response could not be completed. Please try again.")
+	}}), "", false, "The response could not be completed. Try again.")
 }
 
 // Scenario 4, decision not accepted: the continuation fails before the runtime
@@ -189,7 +189,7 @@ func TestCharacterizeIMContinuationNotAccepted(t *testing.T) {
 			texts = append(texts, event.Error)
 		}
 	}
-	if len(texts) != 1 || texts[0] != "Your answer could not be submitted. Please try again." {
+	if len(texts) != 1 || texts[0] != "Your answer could not be submitted. Try again." {
 		t.Fatalf("IM error texts = %q", texts)
 	}
 }

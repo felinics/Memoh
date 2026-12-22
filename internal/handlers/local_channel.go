@@ -855,6 +855,7 @@ func (h *LocalChannelHandler) PostMessage(c echo.Context) error {
 //
 // A client can never name a run or a turn it has not been told about.
 type wsClientMessage struct {
+	IsMain        bool   `json:"is_main,omitempty"`
 	Type          string `json:"type"`
 	RunID         string `json:"run_id,omitempty"`
 	Text          string `json:"text,omitempty"`
@@ -2292,7 +2293,7 @@ func (h *LocalChannelHandler) HandleWebSocket(c echo.Context) error {
 					releaseActiveWSTurnNow()
 					continue
 				}
-				created, createErr := h.createWSChatSession(streamBaseCtx, botID, channelIdentityID, msg.ModelID, msg.ReasoningEffort, msg.WorkdirID)
+				created, createErr := h.createWSChatSession(streamBaseCtx, botID, channelIdentityID, msg)
 				if createErr != nil {
 					failWSRequest(streamBaseCtx, h.logger, writer, botID, ref, "ws.message", createErr)
 					releaseActiveWSTurnNow()
@@ -2637,17 +2638,18 @@ func userInputResponseAppError(err error) error {
 // A requested workdir is validated by the same rule as the REST create
 // (resolveSessionWorkdirBinding) before anything is written, so an invalid
 // binding fails the send without leaving a session behind.
-func (h *LocalChannelHandler) createWSChatSession(ctx context.Context, botID, channelIdentityID, modelID, reasoningEffort, workdirID string) (sessionpkg.Thread, error) {
+func (h *LocalChannelHandler) createWSChatSession(ctx context.Context, botID, channelIdentityID string, msg wsClientMessage) (sessionpkg.Thread, error) {
 	if h == nil || h.sessionService == nil {
 		return sessionpkg.Thread{}, errors.New("session service not configured")
 	}
 	input := sessionpkg.CreateInput{
+		IsMain:          msg.IsMain,
 		BotID:           strings.TrimSpace(botID),
 		ChannelType:     h.channelType.String(),
 		Type:            sessionpkg.TypeChat,
 		CreatedByUserID: strings.TrimSpace(channelIdentityID),
 	}
-	boundWorkdir, err := resolveSessionWorkdirBinding(ctx, h.workdirs, input.BotID, workdirID, sessionpkg.RuntimeModel)
+	boundWorkdir, err := resolveSessionWorkdirBinding(ctx, h.workdirs, input.BotID, msg.WorkdirID, sessionpkg.RuntimeModel)
 	if err != nil {
 		return sessionpkg.Thread{}, err
 	}
@@ -2661,18 +2663,29 @@ func (h *LocalChannelHandler) createWSChatSession(ctx context.Context, botID, ch
 	// effort) half pair, and an illegal effort lands in the row raw. Messages
 	// that omit the pair (default-sourced) keep both fields empty → NULL
 	// preference, and the session follows the bot default live.
-	if strings.TrimSpace(modelID) != "" || strings.TrimSpace(reasoningEffort) != "" {
+	if strings.TrimSpace(msg.ModelID) != "" || strings.TrimSpace(msg.ReasoningEffort) != "" {
 		if h.agentService == nil {
 			return sessionpkg.Thread{}, errors.New("agent service not configured")
 		}
-		prefModelID, prefEffort, err := h.agentService.ReconcileSessionModelPreference(ctx, input.BotID, modelID, reasoningEffort)
+		prefModelID, prefEffort, err := h.agentService.ReconcileSessionModelPreference(ctx, input.BotID, msg.ModelID, msg.ReasoningEffort)
 		if err != nil {
 			return sessionpkg.Thread{}, err
 		}
 		input.PreferredChatModelID = prefModelID
 		input.PreferredReasoningEffort = prefEffort
 	}
-	return h.sessionService.Create(ctx, input)
+	created, err := h.sessionService.Create(ctx, input)
+	if msg.IsMain && errors.Is(err, sessionpkg.ErrMainSessionConflict) && h.botService != nil {
+		if _, perms, permErr := h.authorizeBotSessionAccess(ctx, input.CreatedByUserID, input.BotID); permErr == nil {
+			if released, relErr := releaseInaccessibleMain(ctx, h.sessionService, input.BotID, input.CreatedByUserID, perms); relErr == nil && released {
+				created, err = h.sessionService.Create(ctx, input)
+			}
+		}
+	}
+	if err != nil {
+		return sessionpkg.Thread{}, sessionServiceError(err)
+	}
+	return created, nil
 }
 
 func (h *LocalChannelHandler) wsSessionSupportsRequestedSkills(ctx context.Context, sessionID string) (bool, error) {

@@ -130,8 +130,8 @@ func assertOneFailure(t *testing.T, b *recordingBroadcaster, wantCode, wantText 
 }
 
 const (
-	discussOverloadedCopy = "The model provider is unavailable or overloaded right now. Please try again in a moment."
-	discussRunFailedCopy  = "The response could not be completed. Please try again."
+	discussOverloadedCopy = "The model provider is unavailable or overloaded right now. Try again in a moment."
+	discussRunFailedCopy  = "The response could not be completed. Try again."
 )
 
 // With run_terminal, a failed run is broadcast once with the copy for its
@@ -181,7 +181,7 @@ func TestDiscussTurnErrorBroadcastOnce(t *testing.T) {
 		events:  discussEvents(t, turn.RunTerminal{State: turn.RunStateFailed, ErrorCode: "agent.response_interrupted"}),
 		tailErr: errors.New("SECRET persist failed"),
 	})
-	assertOneFailure(t, b, "agent.response_interrupted", "The model response was interrupted. Please try again.")
+	assertOneFailure(t, b, "agent.response_interrupted", "The model response was interrupted. Try again.")
 
 	// A run that completed but still reported an error is answered by the
 	// error's code, which an uncoded error does not have.

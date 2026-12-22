@@ -76,7 +76,7 @@ func (q *Queries) CompareAndSetSessionModelPreference(ctx context.Context, arg C
 
 const createSession = `-- name: CreateSession :one
 INSERT INTO bot_sessions (
-  bot_id, bot_agent_id, route_id, channel_type, type, session_mode, runtime_type, visibility, runtime_metadata, title, metadata, parent_session_id, created_by_user_id, workdir_id, preferred_chat_model_id, preferred_reasoning_effort
+  bot_id, bot_agent_id, route_id, channel_type, type, session_mode, runtime_type, visibility, runtime_metadata, title, metadata, parent_session_id, created_by_user_id, workdir_id, preferred_chat_model_id, preferred_reasoning_effort, is_main
 )
 VALUES (
   $1,
@@ -94,9 +94,12 @@ VALUES (
   $13::uuid,
   $14::uuid,
   $15::uuid,
-  $16::text
+  $16::text,
+  $17
 )
-RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+ON CONFLICT (team_id, bot_id, created_by_user_id) WHERE is_main AND deleted_at IS NULL
+DO NOTHING
+RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 `
 
 type CreateSessionParams struct {
@@ -116,6 +119,7 @@ type CreateSessionParams struct {
 	WorkdirID                pgtype.UUID `json:"workdir_id"`
 	PreferredChatModelID     pgtype.UUID `json:"preferred_chat_model_id"`
 	PreferredReasoningEffort pgtype.Text `json:"preferred_reasoning_effort"`
+	IsMain                   bool        `json:"is_main"`
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (BotSession, error) {
@@ -136,6 +140,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (B
 		arg.WorkdirID,
 		arg.PreferredChatModelID,
 		arg.PreferredReasoningEffort,
+		arg.IsMain,
 	)
 	var i BotSession
 	err := row.Scan(
@@ -170,6 +175,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (B
 		&i.TeamID,
 		&i.WorkdirID,
 		&i.BotAgentID,
+		&i.IsMain,
 	)
 	return i, err
 }
@@ -192,7 +198,7 @@ func (q *Queries) DeleteSessionDiscussCursorsByBot(ctx context.Context, botID pg
 
 const forkSessionFromAssistantTurn = `-- name: ForkSessionFromAssistantTurn :one
 WITH source_session AS (
-  SELECT s.id, s.bot_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.runtime_metadata, s.preferred_chat_model_id, s.preferred_reasoning_effort, s.preferred_external_model_id, s.model_preference_revision, s.visibility, s.title, s.metadata, s.next_turn_position, s.history_checkpoint_id, s.runtime_fencing_token, s.runtime_reset_token, s.runtime_reset_expires_at, s.runtime_config_epoch, s.parent_session_id, s.created_by_user_id, s.attention_at, s.attention_kind, s.created_at, s.updated_at, s.deleted_at, s.team_id, s.workdir_id, s.bot_agent_id
+  SELECT s.id, s.bot_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.runtime_metadata, s.preferred_chat_model_id, s.preferred_reasoning_effort, s.preferred_external_model_id, s.model_preference_revision, s.visibility, s.title, s.metadata, s.next_turn_position, s.history_checkpoint_id, s.runtime_fencing_token, s.runtime_reset_token, s.runtime_reset_expires_at, s.runtime_config_epoch, s.parent_session_id, s.created_by_user_id, s.attention_at, s.attention_kind, s.created_at, s.updated_at, s.deleted_at, s.team_id, s.workdir_id, s.bot_agent_id, s.is_main
   FROM bot_sessions s
   WHERE s.team_id = public.memoh_current_team_id()
     AND s.id = $1
@@ -269,7 +275,7 @@ prepared_metadata AS (
 ),
 fork_plan AS (
   SELECT
-    s.id, s.bot_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.runtime_metadata, s.preferred_chat_model_id, s.preferred_reasoning_effort, s.preferred_external_model_id, s.model_preference_revision, s.visibility, s.title, s.metadata, s.next_turn_position, s.history_checkpoint_id, s.runtime_fencing_token, s.runtime_reset_token, s.runtime_reset_expires_at, s.runtime_config_epoch, s.parent_session_id, s.created_by_user_id, s.attention_at, s.attention_kind, s.created_at, s.updated_at, s.deleted_at, s.team_id, s.workdir_id, s.bot_agent_id,
+    s.id, s.bot_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.runtime_metadata, s.preferred_chat_model_id, s.preferred_reasoning_effort, s.preferred_external_model_id, s.model_preference_revision, s.visibility, s.title, s.metadata, s.next_turn_position, s.history_checkpoint_id, s.runtime_fencing_token, s.runtime_reset_token, s.runtime_reset_expires_at, s.runtime_config_epoch, s.parent_session_id, s.created_by_user_id, s.attention_at, s.attention_kind, s.created_at, s.updated_at, s.deleted_at, s.team_id, s.workdir_id, s.bot_agent_id, s.is_main,
     fam.new_message_id AS fork_message_id,
     tt.message_id AS source_message_id,
     ntp.value AS next_turn_position_value
@@ -334,7 +340,7 @@ created_session AS (
     fp.preferred_external_model_id
   FROM fork_plan fp
   CROSS JOIN prepared_metadata pm
-  RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+  RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 ),
 inserted_messages AS (
   INSERT INTO bot_history_messages (
@@ -508,8 +514,62 @@ func (q *Queries) GetLatestSessionModelPreference(ctx context.Context, arg GetLa
 	return i, err
 }
 
+const getMainSession = `-- name: GetMainSession :one
+SELECT id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
+FROM bot_sessions
+WHERE team_id = public.memoh_current_team_id()
+  AND bot_id = $1
+  AND created_by_user_id = $2
+  AND is_main AND deleted_at IS NULL
+`
+
+type GetMainSessionParams struct {
+	BotID           pgtype.UUID `json:"bot_id"`
+	CreatedByUserID pgtype.UUID `json:"created_by_user_id"`
+}
+
+func (q *Queries) GetMainSession(ctx context.Context, arg GetMainSessionParams) (BotSession, error) {
+	row := q.db.QueryRow(ctx, getMainSession, arg.BotID, arg.CreatedByUserID)
+	var i BotSession
+	err := row.Scan(
+		&i.ID,
+		&i.BotID,
+		&i.RouteID,
+		&i.ChannelType,
+		&i.Type,
+		&i.SessionMode,
+		&i.RuntimeType,
+		&i.RuntimeMetadata,
+		&i.PreferredChatModelID,
+		&i.PreferredReasoningEffort,
+		&i.PreferredExternalModelID,
+		&i.ModelPreferenceRevision,
+		&i.Visibility,
+		&i.Title,
+		&i.Metadata,
+		&i.NextTurnPosition,
+		&i.HistoryCheckpointID,
+		&i.RuntimeFencingToken,
+		&i.RuntimeResetToken,
+		&i.RuntimeResetExpiresAt,
+		&i.RuntimeConfigEpoch,
+		&i.ParentSessionID,
+		&i.CreatedByUserID,
+		&i.AttentionAt,
+		&i.AttentionKind,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.TeamID,
+		&i.WorkdirID,
+		&i.BotAgentID,
+		&i.IsMain,
+	)
+	return i, err
+}
+
 const getSessionByID = `-- name: GetSessionByID :one
-SELECT id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+SELECT id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 FROM bot_sessions
 WHERE team_id = public.memoh_current_team_id()
   AND id = $1
@@ -551,6 +611,7 @@ func (q *Queries) GetSessionByID(ctx context.Context, id pgtype.UUID) (BotSessio
 		&i.TeamID,
 		&i.WorkdirID,
 		&i.BotAgentID,
+		&i.IsMain,
 	)
 	return i, err
 }
@@ -819,7 +880,7 @@ func (q *Queries) ListSessionsByBotAndCreatedByUser(ctx context.Context, arg Lis
 
 const listSessionsByBotAndCreatedByUserPaged = `-- name: ListSessionsByBotAndCreatedByUserPaged :many
 SELECT
-  s.id, s.bot_id, s.bot_agent_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.visibility, s.runtime_metadata, s.title, s.metadata,
+  s.id, s.is_main, s.bot_id, s.bot_agent_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.visibility, s.runtime_metadata, s.title, s.metadata,
   s.parent_session_id, s.created_by_user_id, s.workdir_id, s.created_at, s.updated_at, s.deleted_at, s.preferred_chat_model_id, s.preferred_reasoning_effort, s.preferred_external_model_id, s.model_preference_revision
 FROM bot_sessions s
 WHERE s.team_id = public.memoh_current_team_id()
@@ -878,6 +939,7 @@ type ListSessionsByBotAndCreatedByUserPagedParams struct {
 
 type ListSessionsByBotAndCreatedByUserPagedRow struct {
 	ID                       pgtype.UUID        `json:"id"`
+	IsMain                   bool               `json:"is_main"`
 	BotID                    pgtype.UUID        `json:"bot_id"`
 	BotAgentID               pgtype.UUID        `json:"bot_agent_id"`
 	RouteID                  pgtype.UUID        `json:"route_id"`
@@ -928,6 +990,7 @@ func (q *Queries) ListSessionsByBotAndCreatedByUserPaged(ctx context.Context, ar
 		var i ListSessionsByBotAndCreatedByUserPagedRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.IsMain,
 			&i.BotID,
 			&i.BotAgentID,
 			&i.RouteID,
@@ -962,7 +1025,7 @@ func (q *Queries) ListSessionsByBotAndCreatedByUserPaged(ctx context.Context, ar
 
 const listSessionsByBotPaged = `-- name: ListSessionsByBotPaged :many
 SELECT
-  s.id, s.bot_id, s.bot_agent_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.visibility, s.runtime_metadata, s.title, s.metadata,
+  s.id, s.is_main, s.bot_id, s.bot_agent_id, s.route_id, s.channel_type, s.type, s.session_mode, s.runtime_type, s.visibility, s.runtime_metadata, s.title, s.metadata,
   s.parent_session_id, s.created_by_user_id, s.workdir_id, s.created_at, s.updated_at, s.deleted_at, s.preferred_chat_model_id, s.preferred_reasoning_effort, s.preferred_external_model_id, s.model_preference_revision
 FROM bot_sessions s
 WHERE s.team_id = public.memoh_current_team_id()
@@ -1019,6 +1082,7 @@ type ListSessionsByBotPagedParams struct {
 
 type ListSessionsByBotPagedRow struct {
 	ID                       pgtype.UUID        `json:"id"`
+	IsMain                   bool               `json:"is_main"`
 	BotID                    pgtype.UUID        `json:"bot_id"`
 	BotAgentID               pgtype.UUID        `json:"bot_agent_id"`
 	RouteID                  pgtype.UUID        `json:"route_id"`
@@ -1076,6 +1140,7 @@ func (q *Queries) ListSessionsByBotPaged(ctx context.Context, arg ListSessionsBy
 		var i ListSessionsByBotPagedRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.IsMain,
 			&i.BotID,
 			&i.BotAgentID,
 			&i.RouteID,
@@ -1109,7 +1174,7 @@ func (q *Queries) ListSessionsByBotPaged(ctx context.Context, arg ListSessionsBy
 }
 
 const listSessionsByRoute = `-- name: ListSessionsByRoute :many
-SELECT id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+SELECT id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 FROM bot_sessions
 WHERE team_id = public.memoh_current_team_id()
   AND route_id = $1
@@ -1158,6 +1223,7 @@ func (q *Queries) ListSessionsByRoute(ctx context.Context, routeID pgtype.UUID) 
 			&i.TeamID,
 			&i.WorkdirID,
 			&i.BotAgentID,
+			&i.IsMain,
 		); err != nil {
 			return nil, err
 		}
@@ -1170,7 +1236,7 @@ func (q *Queries) ListSessionsByRoute(ctx context.Context, routeID pgtype.UUID) 
 }
 
 const listSubagentSessionsByParent = `-- name: ListSubagentSessionsByParent :many
-SELECT id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+SELECT id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 FROM bot_sessions
 WHERE team_id = public.memoh_current_team_id()
   AND parent_session_id = $1
@@ -1226,6 +1292,7 @@ func (q *Queries) ListSubagentSessionsByParent(ctx context.Context, parentSessio
 			&i.TeamID,
 			&i.WorkdirID,
 			&i.BotAgentID,
+			&i.IsMain,
 		); err != nil {
 			return nil, err
 		}
@@ -1357,6 +1424,87 @@ func (q *Queries) NextSessionRuntimeFenceToken(ctx context.Context) (int64, erro
 	return column_1, err
 }
 
+const releaseMainSession = `-- name: ReleaseMainSession :execrows
+UPDATE bot_sessions SET is_main = false
+WHERE team_id = public.memoh_current_team_id()
+  AND id = $1
+  AND bot_id = $2
+  AND created_by_user_id = $3
+  AND is_main AND deleted_at IS NULL
+`
+
+type ReleaseMainSessionParams struct {
+	ID              pgtype.UUID `json:"id"`
+	BotID           pgtype.UUID `json:"bot_id"`
+	CreatedByUserID pgtype.UUID `json:"created_by_user_id"`
+}
+
+func (q *Queries) ReleaseMainSession(ctx context.Context, arg ReleaseMainSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseMainSession, arg.ID, arg.BotID, arg.CreatedByUserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const selectMainSession = `-- name: SelectMainSession :one
+UPDATE bot_sessions SET is_main = true
+WHERE team_id = public.memoh_current_team_id()
+  AND id = $1
+  AND bot_id = $2
+  AND created_by_user_id = $3
+  AND deleted_at IS NULL AND route_id IS NULL AND parent_session_id IS NULL
+  AND COALESCE(channel_type, '') IN ('', 'local', 'web', 'cli')
+  AND visibility = 'user' AND session_mode IN ('chat', 'discuss')
+RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
+`
+
+type SelectMainSessionParams struct {
+	ID              pgtype.UUID `json:"id"`
+	BotID           pgtype.UUID `json:"bot_id"`
+	CreatedByUserID pgtype.UUID `json:"created_by_user_id"`
+}
+
+func (q *Queries) SelectMainSession(ctx context.Context, arg SelectMainSessionParams) (BotSession, error) {
+	row := q.db.QueryRow(ctx, selectMainSession, arg.ID, arg.BotID, arg.CreatedByUserID)
+	var i BotSession
+	err := row.Scan(
+		&i.ID,
+		&i.BotID,
+		&i.RouteID,
+		&i.ChannelType,
+		&i.Type,
+		&i.SessionMode,
+		&i.RuntimeType,
+		&i.RuntimeMetadata,
+		&i.PreferredChatModelID,
+		&i.PreferredReasoningEffort,
+		&i.PreferredExternalModelID,
+		&i.ModelPreferenceRevision,
+		&i.Visibility,
+		&i.Title,
+		&i.Metadata,
+		&i.NextTurnPosition,
+		&i.HistoryCheckpointID,
+		&i.RuntimeFencingToken,
+		&i.RuntimeResetToken,
+		&i.RuntimeResetExpiresAt,
+		&i.RuntimeConfigEpoch,
+		&i.ParentSessionID,
+		&i.CreatedByUserID,
+		&i.AttentionAt,
+		&i.AttentionKind,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.TeamID,
+		&i.WorkdirID,
+		&i.BotAgentID,
+		&i.IsMain,
+	)
+	return i, err
+}
+
 const setSessionNextTurnPosition = `-- name: SetSessionNextTurnPosition :exec
 UPDATE bot_sessions
 SET next_turn_position = $1::bigint
@@ -1434,7 +1582,7 @@ const updateSessionMetadata = `-- name: UpdateSessionMetadata :one
 UPDATE bot_sessions
 SET metadata = $1, updated_at = now()
 WHERE team_id = public.memoh_current_team_id() AND id = $2 AND deleted_at IS NULL
-RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 `
 
 type UpdateSessionMetadataParams struct {
@@ -1477,6 +1625,7 @@ func (q *Queries) UpdateSessionMetadata(ctx context.Context, arg UpdateSessionMe
 		&i.TeamID,
 		&i.WorkdirID,
 		&i.BotAgentID,
+		&i.IsMain,
 	)
 	return i, err
 }
@@ -1489,7 +1638,7 @@ WHERE team_id = public.memoh_current_team_id()
   AND bot_id = $3
   AND runtime_fencing_token = $4
   AND deleted_at IS NULL
-RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 `
 
 type UpdateSessionMetadataWithRuntimeFenceParams struct {
@@ -1539,6 +1688,7 @@ func (q *Queries) UpdateSessionMetadataWithRuntimeFence(ctx context.Context, arg
 		&i.TeamID,
 		&i.WorkdirID,
 		&i.BotAgentID,
+		&i.IsMain,
 	)
 	return i, err
 }
@@ -1584,7 +1734,7 @@ WHERE team_id = public.memoh_current_team_id()
   AND runtime_type = $3
   AND ($4::bigint IS NULL OR runtime_fencing_token <= $4::bigint)
   AND deleted_at IS NULL
-RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 `
 
 type UpdateSessionRuntimeMetadataParams struct {
@@ -1641,6 +1791,7 @@ func (q *Queries) UpdateSessionRuntimeMetadata(ctx context.Context, arg UpdateSe
 		&i.TeamID,
 		&i.WorkdirID,
 		&i.BotAgentID,
+		&i.IsMain,
 	)
 	return i, err
 }
@@ -1649,7 +1800,7 @@ const updateSessionTitle = `-- name: UpdateSessionTitle :one
 UPDATE bot_sessions
 SET title = $1, updated_at = now()
 WHERE team_id = public.memoh_current_team_id() AND id = $2 AND deleted_at IS NULL
-RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 `
 
 type UpdateSessionTitleParams struct {
@@ -1692,6 +1843,7 @@ func (q *Queries) UpdateSessionTitle(ctx context.Context, arg UpdateSessionTitle
 		&i.TeamID,
 		&i.WorkdirID,
 		&i.BotAgentID,
+		&i.IsMain,
 	)
 	return i, err
 }
@@ -1704,7 +1856,7 @@ WHERE team_id = public.memoh_current_team_id()
   AND bot_id = $3
   AND runtime_fencing_token = $4
   AND deleted_at IS NULL
-RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 `
 
 type UpdateSessionTitleWithRuntimeFenceParams struct {
@@ -1754,6 +1906,7 @@ func (q *Queries) UpdateSessionTitleWithRuntimeFence(ctx context.Context, arg Up
 		&i.TeamID,
 		&i.WorkdirID,
 		&i.BotAgentID,
+		&i.IsMain,
 	)
 	return i, err
 }
@@ -1776,8 +1929,11 @@ SET type = $1,
       THEN gen_random_uuid() ELSE model_preference_revision END,
     runtime_config_epoch = runtime_config_epoch + 1,
     updated_at = now()
-WHERE team_id = public.memoh_current_team_id() AND id = $7 AND deleted_at IS NULL
-RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
+WHERE team_id = public.memoh_current_team_id()
+  AND id = $7
+  AND deleted_at IS NULL
+  AND (NOT is_main OR $2 IN ('chat', 'discuss'))
+RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id, is_main
 `
 
 type UpdateSessionTypeAndMetadataParams struct {
@@ -1835,6 +1991,7 @@ func (q *Queries) UpdateSessionTypeAndMetadata(ctx context.Context, arg UpdateSe
 		&i.TeamID,
 		&i.WorkdirID,
 		&i.BotAgentID,
+		&i.IsMain,
 	)
 	return i, err
 }

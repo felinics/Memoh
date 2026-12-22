@@ -168,6 +168,7 @@ const (
 	CodeSessionForkAnchorMissing                 Code = "session.fork_anchor_missing"
 	CodeSessionForkRuntimeUnsupported            Code = "session.fork_runtime_unsupported"
 	CodeSessionForkSourceInvalid                 Code = "session.fork_source_invalid"
+	CodeSessionMainConflict                      Code = "session.main_conflict"
 	CodeSessionModelPreferenceConflict           Code = "session.model_preference_conflict"
 	CodeSessionBusy                              Code = "session_runtime.session_busy"
 	CodeSessionInvocationConflict                Code = "session_runtime.invocation_conflict"
@@ -1110,6 +1111,7 @@ var catalog = map[Code]Definition{
 	CodeSessionForkAnchorMissing:       {HTTPStatus: http.StatusConflict, Detail: "Can't fork from this reply. Fork from a newer reply, or start a new conversation."},
 	CodeSessionForkRuntimeUnsupported:  {HTTPStatus: http.StatusConflict, Detail: "This Agent does not support forking conversations. Start a new conversation instead."},
 	CodeSessionForkSourceInvalid:       {HTTPStatus: http.StatusConflict, Detail: "You can only fork from a reply in a chat conversation."},
+	CodeSessionMainConflict:            {HTTPStatus: http.StatusConflict, Detail: "The main session changed. Reopen the bot and try again."},
 	CodeSessionModelPreferenceConflict: {HTTPStatus: http.StatusConflict, Detail: "The conversation model selection has changed. Refresh and try again."},
 	CodeSessionBusy: {
 		HTTPStatus: http.StatusConflict,

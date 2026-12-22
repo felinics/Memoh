@@ -385,6 +385,7 @@ type BotSession struct {
 	TeamID                   pgtype.UUID        `json:"team_id"`
 	WorkdirID                pgtype.UUID        `json:"workdir_id"`
 	BotAgentID               pgtype.UUID        `json:"bot_agent_id"`
+	IsMain                   bool               `json:"is_main"`
 }
 
 type BotSessionDiscussCursor struct {

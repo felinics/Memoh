@@ -14,12 +14,12 @@ import (
 	"github.com/felinics/memoh/internal/i18n"
 )
 
-const zhInternalCopy = "服务器出错了，请重试。"
+const zhInternalCopy = "服务器暂时遇到问题，未能完成请求，请重试。"
 
 // Copy rendered from a code is shown without the Error: label; a bare error
 // text keeps it.
 func TestErrorReplyTextPrefix(t *testing.T) {
-	const copyText = "The model provider is unavailable or overloaded right now. Please try again in a moment."
+	const copyText = "The model provider is unavailable or overloaded right now. Try again in a moment."
 	if got := ErrorReplyText("agent.provider_overloaded", copyText); got != copyText {
 		t.Fatalf("coded reply = %q", got)
 	}
@@ -44,7 +44,7 @@ func TestErrorText(t *testing.T) {
 // itself.
 func TestCodeEventFallsBackToRunFailed(t *testing.T) {
 	event := CodeEvent(i18n.New("en"), "not.in_catalog", nil)
-	if event.Type != StreamEventError || event.ErrorCode != "runtime_run_failed" || event.Error != "The response could not be completed. Please try again." {
+	if event.Type != StreamEventError || event.ErrorCode != "runtime_run_failed" || event.Error != "The response could not be completed. Try again." {
 		t.Fatalf("event = %+v", event)
 	}
 	event = CodeEvent(i18n.New("en"), "", nil)
@@ -86,7 +86,7 @@ func TestErrorEvent(t *testing.T) {
 			name:     "uncoded error gets the internal copy",
 			locale:   "en",
 			err:      errors.New("resolve: model not found"),
-			wantText: "Something went wrong on the server. Please try again.",
+			wantText: "The server ran into a problem. Try again.",
 			wantCode: string(apperror.CodeInternal),
 		},
 		{
@@ -100,7 +100,7 @@ func TestErrorEvent(t *testing.T) {
 			name:     "code without copy gets the internal copy",
 			locale:   "en",
 			err:      apperror.New("not.in_catalog", nil),
-			wantText: "Something went wrong on the server. Please try again.",
+			wantText: "The server ran into a problem. Try again.",
 			wantCode: string(apperror.CodeInternal),
 		},
 		{
@@ -152,7 +152,7 @@ func TestReplyText(t *testing.T) {
 	if got := ReplyText(ctx, en, status.Error(codes.InvalidArgument, "SECRET"), fallback); got != fallback {
 		t.Fatalf("generic client reply = %q, want the fallback", got)
 	}
-	if got := ReplyText(ctx, en, errors.New("synthetic dial refused"), ""); got != "Something went wrong on the server. Please try again." {
+	if got := ReplyText(ctx, en, errors.New("synthetic dial refused"), ""); got != "The server ran into a problem. Try again." {
 		t.Fatalf("generic reply without fallback = %q", got)
 	}
 }

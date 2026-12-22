@@ -499,19 +499,19 @@ func TestAgentEventToChannelEventMapsErrors(t *testing.T) {
 		{
 			name:     "catalogued code gets channel copy",
 			event:    agentevent.StreamEvent{Type: agentevent.Error, Code: " agent.provider_overloaded ", Error: "raw provider text"},
-			wantText: "The model provider is unavailable or overloaded right now. Please try again in a moment.",
+			wantText: "The model provider is unavailable or overloaded right now. Try again in a moment.",
 			wantCode: "agent.provider_overloaded",
 		},
 		{
 			name:     "unknown code gets the failed run copy",
 			event:    agentevent.StreamEvent{Type: agentevent.Error, Code: "not.in_catalog", Error: "raw provider text"},
-			wantText: "The response could not be completed. Please try again.",
+			wantText: "The response could not be completed. Try again.",
 			wantCode: "runtime_run_failed",
 		},
 		{
 			name:     "uncoded gets the failed run copy",
 			event:    agentevent.StreamEvent{Type: agentevent.Error, Error: "raw provider text"},
-			wantText: "The response could not be completed. Please try again.",
+			wantText: "The response could not be completed. Try again.",
 			wantCode: "runtime_run_failed",
 		},
 	}

@@ -724,7 +724,7 @@ func TestRequireWorkspaceExecUnboundIdentityPointsToLink(t *testing.T) {
 		t.Fatalf("sent replies = %d, want 1", len(sender.sent))
 	}
 	got := sender.sent[0].Message.PlainText()
-	if !strings.Contains(got, "/link") || !strings.Contains(got, "Connected Accounts") {
+	if !strings.Contains(got, "/link") || !strings.Contains(got, "Connected accounts") {
 		t.Fatalf("feedback text = %q, want link guidance", got)
 	}
 }

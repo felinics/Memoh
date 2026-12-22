@@ -3311,3 +3311,12 @@ CREATE POLICY bot_memory_usage_team_update ON public.bot_memory_usage
   WITH CHECK (team_id = public.memoh_current_team_id());
 CREATE POLICY bot_memory_usage_team_delete ON public.bot_memory_usage
   FOR DELETE USING (team_id = public.memoh_current_team_id());
+
+-- Only a first send from the bot's main composer claims a session. Older
+-- conversations remain history, even when they are the most recent ones.
+ALTER TABLE public.bot_sessions
+    ADD COLUMN IF NOT EXISTS is_main BOOLEAN NOT NULL DEFAULT false;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_sessions_main
+    ON public.bot_sessions (team_id, bot_id, created_by_user_id)
+    WHERE is_main AND deleted_at IS NULL;

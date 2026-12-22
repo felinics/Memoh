@@ -445,6 +445,7 @@
       "fork_anchor_missing": "无法从这条回复分叉，请从更新的回复分叉，或新建会话",
       "fork_runtime_unsupported": "当前 Agent 不支持分叉会话，请直接新建会话",
       "fork_source_invalid": "只能从对话中的回复分叉",
+      "main_conflict": "主会话已变更，请重新打开 Bot 后再试",
       "model_preference_conflict": "模型选择已在其他位置更新，请刷新，或发送消息以使用当前选择",
       "not_found": "会话不存在"
     },

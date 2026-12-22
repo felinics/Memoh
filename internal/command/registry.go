@@ -108,7 +108,7 @@ func (g *CommandGroup) ActionHelp(action string, localizers ...*i18n.Localizer) 
 		usage = sub.Name
 	}
 	fmt.Fprintf(&b, "- %s %s\n", t.T("cmd.help.usageLabel"), CmdRef(g.Name+" "+usage))
-	fmt.Fprintf(&b, "- %s: %s", t.T("cmd.help.siblingActionsLabel"), CmdRef("help "+g.Name))
+	fmt.Fprintf(&b, "- %s %s", t.T("cmd.help.siblingActionsLabel"), CmdRef("help "+g.Name))
 	return strings.TrimRight(b.String(), "\n")
 }
 
