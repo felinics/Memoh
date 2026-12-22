@@ -241,6 +241,7 @@ export {
   AUTH_METHOD_OAUTH_PREFIX,
   AUTH_METHOD_PASSKEY,
   AUTH_METHOD_PASSWORD,
+  FEATURE_IAM_AVATAR_UPLOAD,
   FEATURE_IAM_EMAIL_CHANGE,
   FEATURE_IAM_GOOGLE_ONE_TAP,
   FEATURE_IAM_INVITE_EMAIL,
@@ -460,6 +461,13 @@ export { initThemeMode, setThemeMode, useThemeMode, useThemeStore, type ThemeMod
 
 export { MemohToaster } from './shared/feedback/MemohToaster';
 
+export {
+  AVATAR_ALLOWED_TYPES,
+  AVATAR_MAX_BYTES,
+  AvatarEditor,
+  type AvatarEditorProps,
+  type AvatarUploadPayload,
+} from './shared/ui/AvatarEditor';
 export { InlineRefreshErrorBanner, type InlineRefreshErrorBannerProps } from './shared/ui/InlineRefreshErrorBanner';
 export { QueryErrorState, type QueryErrorStateProps } from './shared/ui/QueryErrorState';
 export { SectionErrorBoundary, type SectionErrorBoundaryProps } from './shared/ui/SectionErrorBoundary';

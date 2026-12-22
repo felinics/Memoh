@@ -172,7 +172,13 @@ describe('Tenant loading states', () => {
     const user = userEvent.setup();
     mocks.listTenantMembers.mockResolvedValue({
       items: [
-        { userId: 'usr_owner', email: 'owner@example.com', displayName: 'Owner', role: 'OWNER' },
+        {
+          userId: 'usr_owner',
+          email: 'owner@example.com',
+          displayName: 'Owner',
+          role: 'OWNER',
+          avatarUrl: '/avatars/u/owner.png',
+        },
         { userId: 'usr_bob', email: 'bob@example.com', displayName: 'Bob', role: 'MEMBER' },
       ],
       nextPageToken: 'tok_page2',
@@ -187,7 +193,9 @@ describe('Tenant loading states', () => {
         }),
     );
 
-    wrap(<TenantMembersCard myUserId="usr_owner" myRole="OWNER" canManageTenant onOpenInvite={() => undefined} />);
+    const membersView = wrap(
+      <TenantMembersCard myUserId="usr_owner" myRole="OWNER" canManageTenant onOpenInvite={() => undefined} />,
+    );
 
     const roleSelect = await screen.findByRole<HTMLButtonElement>('combobox', { name: 'Role' });
     const transferBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Transfer ownership' });
@@ -195,6 +203,7 @@ describe('Tenant loading states', () => {
 
     expect(screen.getByText('Members (2)')).toBeTruthy();
     expect(screen.getByText('You')).toBeTruthy();
+    expect(membersView.container.querySelector('img[src="/avatars/u/owner.png"]')).toBeTruthy();
 
     await user.click(roleSelect);
     await user.click(await screen.findByRole('option', { name: 'Admin' }));

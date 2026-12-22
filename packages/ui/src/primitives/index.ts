@@ -1,5 +1,5 @@
 export { AlertDialog, type AlertDialogProps } from './AlertDialog';
-export { Avatar, avatarVariants, type AvatarProps } from './Avatar';
+export { Avatar, avatarVariants, normalizeAvatarSrc, type AvatarProps } from './Avatar';
 export { getAvatarInitials } from './avatarInitials';
 export { Badge, badgeVariants, type BadgeProps } from './Badge';
 export { Button, buttonVariants, type ButtonProps } from './Button';
@@ -111,6 +111,7 @@ export { Select, selectQuietTriggerClass, type SelectOption, type SelectProps, t
 export { Separator, type SeparatorProps } from './Separator';
 export { settingsRowDivider, settingsRowSize } from './settings-row';
 export { Skeleton, type SkeletonProps } from './Skeleton';
+export { Slider, type SliderProps } from './Slider';
 export { Spinner, type SpinnerProps } from './Spinner';
 export { SurfaceCard, type SurfaceCardProps } from './SurfaceCard';
 export { Switch, SwitchTrack, type SwitchProps, type SwitchTrackProps } from './Switch';

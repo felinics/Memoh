@@ -1,14 +1,16 @@
-import type { GetSiteMetaResponse, User } from '@memoh/api-sdk';
-import { Avatar, FieldError, IconButton, InlineEditField, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
+import type { GetMeResponse, GetSiteMetaResponse, SiteCapabilities, User } from '@memoh/api-sdk';
+import { FieldError, IconButton, InlineEditField, SettingsRow, SettingsSection, Skeleton } from '@memoh/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pencil } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { FEATURE_IAM_AVATAR_UPLOAD, hasSiteFeature } from '#shared/auth/capabilities';
 import { useMessages } from '#shared/i18n';
 import { signalCurrentPasskeyUserDetails, userIdToWebAuthnHandle } from '#shared/lib/webauthn';
+import { AvatarEditor, type AvatarUploadPayload } from '#shared/ui/AvatarEditor';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
@@ -16,6 +18,7 @@ const MAX_DISPLAY_NAME_LENGTH = 120;
 
 export interface ProfileCardProps {
   readonly user: User | undefined;
+  readonly capabilities?: SiteCapabilities;
   readonly webAuthnRpId?: string;
   readonly loading?: boolean;
   readonly error?: unknown;
@@ -27,6 +30,7 @@ export interface ProfileCardProps {
 
 export function ProfileCard({
   user,
+  capabilities,
   webAuthnRpId,
   loading = false,
   error = null,
@@ -35,12 +39,25 @@ export function ProfileCard({
   onRetry,
 }: ProfileCardProps) {
   const m = useMessages();
-  const { applyFormError } = usePortalErrorFormatter();
+  const { applyFormError, formatError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
 
   const [editing, setEditing] = useState(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const savingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeUserIdRef = useRef<string | null>(user?.id ?? null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeUserIdRef.current = user?.id ?? null;
+  }, [user?.id]);
 
   const displayName = user?.displayName ?? '';
 
@@ -85,6 +102,52 @@ export function ProfileCard({
     },
   });
 
+  function isSameActingUser(actingUserId: string | null): boolean {
+    if (!mountedRef.current) return false;
+    if (!actingUserId) return true;
+    if (activeUserIdRef.current !== actingUserId) return false;
+    const cachedMe = queryClient.getQueryData<GetMeResponse>(portalQueryKeys.me);
+    return cachedMe?.user?.id === actingUserId;
+  }
+
+  function applyUserAvatarUpdate(updatedUser: User | undefined, actingUserId: string | null) {
+    if (!isSameActingUser(actingUserId)) return;
+    if (updatedUser) {
+      queryClient.setQueryData<GetMeResponse>(portalQueryKeys.me, (prev) =>
+        prev ? { ...prev, user: updatedUser } : prev,
+      );
+    }
+    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
+    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.tenantMembersAll });
+    toast.success(m.common_saved());
+  }
+
+  const uploadAvatarMutation = useMutation({
+    mutationFn: ({ payload }: { readonly payload: AvatarUploadPayload; readonly actingUserId: string | null }) =>
+      accountClient.uploadMyAvatar({
+        imageData: payload.imageData,
+        contentType: payload.contentType,
+      }),
+    onSuccess(resp, variables) {
+      applyUserAvatarUpdate(resp?.user, variables.actingUserId);
+    },
+    onError(mutationError, variables) {
+      if (!isSameActingUser(variables.actingUserId)) return;
+      toast.error(formatError(mutationError, m.common_unknownError()));
+    },
+  });
+
+  const deleteAvatarMutation = useMutation({
+    mutationFn: (_variables: { readonly actingUserId: string | null }) => accountClient.deleteMyAvatar({}),
+    onSuccess(resp, variables) {
+      applyUserAvatarUpdate(resp?.user, variables.actingUserId);
+    },
+    onError(mutationError, variables) {
+      if (!isSameActingUser(variables.actingUserId)) return;
+      toast.error(formatError(mutationError, m.common_unknownError()));
+    },
+  });
+
   function startEditing() {
     setInlineError(null);
     setEditing(true);
@@ -115,6 +178,7 @@ export function ProfileCard({
 
   const effectiveDisplayName = updateProfileMutation.isPending ? updateProfileMutation.variables.nextName : displayName;
   const identityName = (effectiveDisplayName || user?.email || '').trim();
+  const canEditAvatar = Boolean(user) && hasSiteFeature(capabilities, FEATURE_IAM_AVATAR_UPLOAD);
 
   if (loading) {
     return (
@@ -149,7 +213,19 @@ export function ProfileCard({
       )}
       <SettingsRow summary>
         <div className="flex min-w-0 flex-1 items-center gap-4">
-          <Avatar name={identityName || undefined} size="xl" />
+          <AvatarEditor
+            shape="circle"
+            size="xl"
+            src={user?.avatarUrl || null}
+            name={identityName || undefined}
+            editable={canEditAvatar}
+            uploading={uploadAvatarMutation.isPending}
+            deleting={deleteAvatarMutation.isPending}
+            dialogTitle={m.avatar_change()}
+            triggerLabel={m.avatar_change()}
+            onUpload={(payload) => uploadAvatarMutation.mutateAsync({ payload, actingUserId: user?.id ?? null })}
+            onDelete={() => deleteAvatarMutation.mutateAsync({ actingUserId: user?.id ?? null })}
+          />
           <div className="min-w-0 flex-1">
             <div className="flex h-8 items-center gap-1.5">
               {editing ? (

@@ -1,6 +1,5 @@
-import type { Tenant } from '@memoh/api-sdk';
+import type { GetCurrentTenantResponse, ListMyTenantsResponse, SiteCapabilities, Tenant } from '@memoh/api-sdk';
 import {
-  Avatar,
   Badge,
   Button,
   FieldError,
@@ -19,10 +18,13 @@ import { tenantClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTenantSlugTakenError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { TENANT_ID_HEADER } from '#shared/api/transport';
 import { CreateTenantDialog } from '#shared/auth/CreateTenantDialog';
+import { FEATURE_IAM_AVATAR_UPLOAD, hasSiteFeature } from '#shared/auth/capabilities';
 import { formatTenantRoleLabel } from '#shared/auth/labels';
 import { useMessages } from '#shared/i18n';
-import { useActiveTenantId } from '#shared/session/tenantStore';
+import { getActiveTenantId, useActiveTenantId } from '#shared/session/tenantStore';
+import { AvatarEditor, type AvatarUploadPayload } from '#shared/ui/AvatarEditor';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
 const MAX_DISPLAY_NAME_LENGTH = 120;
@@ -32,6 +34,7 @@ const EDIT_TRIGGER_CLASS =
 
 export interface TenantInfoCardProps {
   readonly tenant: Tenant | undefined;
+  readonly capabilities?: SiteCapabilities;
   readonly myRole: string;
   readonly canManageTenant: boolean;
   readonly multiTenant: boolean;
@@ -45,6 +48,7 @@ export interface TenantInfoCardProps {
 
 export function TenantInfoCard({
   tenant,
+  capabilities,
   myRole,
   canManageTenant,
   multiTenant,
@@ -55,7 +59,7 @@ export function TenantInfoCard({
   onOpenCreateTenant,
 }: TenantInfoCardProps) {
   const m = useMessages();
-  const { applyFormError } = usePortalErrorFormatter();
+  const { applyFormError, formatError } = usePortalErrorFormatter();
   const queryClient = useQueryClient();
   const activeTenantId = useActiveTenantId();
 
@@ -130,6 +134,67 @@ export function TenantInfoCard({
     },
     onSettled() {
       slugSavingRef.current = false;
+    },
+  });
+
+  function applyTenantAvatarUpdate(updatedTenant: Tenant | undefined, targetTenantId: string) {
+    const liveActiveTenantId = getActiveTenantId();
+    if (!liveActiveTenantId) return;
+    if (updatedTenant) {
+      queryClient.setQueryData<GetCurrentTenantResponse>(portalQueryKeys.currentTenant(targetTenantId), (prev) =>
+        prev ? { ...prev, tenant: updatedTenant } : prev,
+      );
+      queryClient.setQueryData<ListMyTenantsResponse>(portalQueryKeys.myTenants, (prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((item) =>
+                item.tenant?.id === targetTenantId ? { ...item, tenant: updatedTenant } : item,
+              ),
+            }
+          : prev,
+      );
+    }
+    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(targetTenantId) });
+    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
+    if (liveActiveTenantId === targetTenantId) {
+      toast.success(m.common_saved());
+    }
+  }
+
+  const uploadAvatarMutation = useMutation({
+    mutationFn: ({
+      payload,
+      targetTenantId,
+    }: {
+      readonly payload: AvatarUploadPayload;
+      readonly targetTenantId: string;
+    }) =>
+      tenantClient.uploadTenantAvatar(
+        {
+          imageData: payload.imageData,
+          contentType: payload.contentType,
+        },
+        { headers: { [TENANT_ID_HEADER]: targetTenantId } },
+      ),
+    onSuccess(resp, variables) {
+      applyTenantAvatarUpdate(resp?.tenant, variables.targetTenantId);
+    },
+    onError(mutationError, variables) {
+      if (getActiveTenantId() !== variables.targetTenantId) return;
+      toast.error(formatError(mutationError, m.common_unknownError()));
+    },
+  });
+
+  const deleteAvatarMutation = useMutation({
+    mutationFn: ({ targetTenantId }: { readonly targetTenantId: string }) =>
+      tenantClient.deleteTenantAvatar({}, { headers: { [TENANT_ID_HEADER]: targetTenantId } }),
+    onSuccess(resp, variables) {
+      applyTenantAvatarUpdate(resp?.tenant, variables.targetTenantId);
+    },
+    onError(mutationError, variables) {
+      if (getActiveTenantId() !== variables.targetTenantId) return;
+      toast.error(formatError(mutationError, m.common_unknownError()));
     },
   });
 
@@ -210,7 +275,7 @@ export function TenantInfoCard({
   const identityName = (effectiveDisplayName || effectiveSlug).trim();
   const isEditingName = canManageTenant && editingName;
   const isEditingSlug = multiTenant && canManageTenant && editingSlug;
-
+  const canEditAvatar = Boolean(tenant) && canManageTenant && hasSiteFeature(capabilities, FEATURE_IAM_AVATAR_UPLOAD);
   const createTenantAction = multiTenant ? (
     <SectionAction data-sentry-unmask="" onClick={openCreateTenant}>
       <Plus size={13} aria-hidden="true" />
@@ -240,7 +305,27 @@ export function TenantInfoCard({
         <SettingsSection>
           <SettingsRow summary stack="sm">
             <div className="flex min-w-0 flex-1 items-center gap-4">
-              <Avatar shape="square" size="xl" name={identityName || undefined} />
+              <AvatarEditor
+                shape="square"
+                size="xl"
+                src={tenant?.avatarUrl || null}
+                name={identityName || undefined}
+                editable={canEditAvatar}
+                uploading={uploadAvatarMutation.isPending}
+                deleting={deleteAvatarMutation.isPending}
+                dialogTitle={m.tenant_avatarChange()}
+                triggerLabel={m.tenant_avatarChange()}
+                onUpload={(payload) => {
+                  const targetTenantId = tenant?.id ?? activeTenantId;
+                  if (!targetTenantId) return undefined;
+                  return uploadAvatarMutation.mutateAsync({ payload, targetTenantId });
+                }}
+                onDelete={() => {
+                  const targetTenantId = tenant?.id ?? activeTenantId;
+                  if (!targetTenantId) return undefined;
+                  return deleteAvatarMutation.mutateAsync({ targetTenantId });
+                }}
+              />
               <div className="min-w-0 flex-1">
                 <div className="flex h-8 items-center gap-1.5">
                   {isEditingName ? (

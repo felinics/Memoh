@@ -550,7 +550,14 @@ export function SettingsOverlay({
                     onClick={() => onSwitchTenant(tenant.id)}
                     className="relative flex min-h-[52px] w-full cursor-pointer items-center gap-3.5 px-4 py-3 text-left text-[15.5px] font-normal text-ink outline-none select-none active:bg-hover-soft focus-visible:bg-hover-soft"
                   >
-                    <Avatar name={tenantName || undefined} alt="" size="xs" className="size-5 shrink-0 text-[10px]" />
+                    <Avatar
+                      src={tenant.avatarUrl || null}
+                      name={tenantName || undefined}
+                      alt=""
+                      shape="square"
+                      size="xs"
+                      className="size-5 shrink-0 text-[10px]"
+                    />
                     <span className="min-w-0 flex-1 truncate">{tenantName}</span>
                     {isActive && (
                       <Check size={17} strokeWidth={2} className="shrink-0 text-accent" aria-hidden="true" />

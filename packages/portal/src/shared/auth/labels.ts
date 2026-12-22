@@ -4,6 +4,7 @@ import {
   AUTH_METHOD_OAUTH_PREFIX,
   AUTH_METHOD_PASSKEY,
   AUTH_METHOD_PASSWORD,
+  FEATURE_IAM_AVATAR_UPLOAD,
   FEATURE_IAM_EMAIL_CHANGE,
   FEATURE_IAM_GOOGLE_ONE_TAP,
   FEATURE_IAM_INVITE_EMAIL,
@@ -100,6 +101,8 @@ export function formatAuthMethodLabel(
 
 export function formatSiteFeatureLabel(feature: string, m: PortalMessages): string {
   switch (feature.trim().toLowerCase()) {
+    case FEATURE_IAM_AVATAR_UPLOAD:
+      return m.about_feature_iam_avatar_upload();
     case FEATURE_IAM_EMAIL_CHANGE:
       return m.about_feature_iam_email_change();
     case FEATURE_IAM_GOOGLE_ONE_TAP:

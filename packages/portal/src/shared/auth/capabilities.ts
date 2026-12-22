@@ -47,6 +47,7 @@ export function normalizeAuthMethod(raw: string | null | undefined): CanonicalAu
   return null;
 }
 
+export const FEATURE_IAM_AVATAR_UPLOAD = 'iam.avatar_upload';
 export const FEATURE_IAM_EMAIL_CHANGE = 'iam.email_change';
 export const FEATURE_IAM_GOOGLE_ONE_TAP = 'iam.google_one_tap';
 export const FEATURE_IAM_INVITE_EMAIL = 'iam.invite_email';

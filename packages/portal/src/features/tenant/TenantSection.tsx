@@ -167,6 +167,7 @@ export function TenantSection() {
         <TenantInfoCard
           key={tenantScopeKey}
           tenant={tenant}
+          capabilities={siteMetaQuery.data?.capabilities}
           myRole={myRole}
           canManageTenant={canManageTenant}
           multiTenant={multiTenant}

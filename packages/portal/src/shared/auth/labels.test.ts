@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getMessages, type Locale } from '#shared/i18n';
-import { formatAuthMethodLabel, formatOAuthProviderName } from './labels';
+import { FEATURE_IAM_AVATAR_UPLOAD } from './capabilities';
+import { formatAuthMethodLabel, formatOAuthProviderName, formatSiteFeatureLabel } from './labels';
 
 const LOCALES: readonly Locale[] = ['en-US', 'zh-CN', 'ja-JP'];
 
@@ -87,5 +88,17 @@ describe('OAuth provider and auth method labels', () => {
     expect(ja.auth_continueWithProvider({ provider: formatOAuthProviderName('oidc', ja, customNames) })).toBe(
       'Authelia \u3067\u7d9a\u3051\u308b',
     );
+  });
+
+  it('localizes FEATURE_IAM_AVATAR_UPLOAD across en-US, zh-CN, and ja-JP', () => {
+    const en = formatSiteFeatureLabel(FEATURE_IAM_AVATAR_UPLOAD, getMessages('en-US'));
+    const zh = formatSiteFeatureLabel(FEATURE_IAM_AVATAR_UPLOAD, getMessages('zh-CN'));
+    const ja = formatSiteFeatureLabel(FEATURE_IAM_AVATAR_UPLOAD, getMessages('ja-JP'));
+
+    expect(en).toBe('Avatar uploads');
+    expect(zh).not.toBe(en);
+    expect(/[\u4e00-\u9fff]/.test(zh)).toBe(true);
+    expect(ja).not.toBe(en);
+    expect(/[\u3040-\u30ff]/.test(ja)).toBe(true);
   });
 });

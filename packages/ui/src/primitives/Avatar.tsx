@@ -3,6 +3,14 @@ import { useState, type ReactNode, type Ref } from 'react';
 import { getAvatarInitials } from './avatarInitials';
 import { cn } from './cn';
 
+const SAFE_AVATAR_SRC_RE = /^(?:https?:\/\/|blob:|\/(?![/\\]))/i;
+
+export function normalizeAvatarSrc(src?: string | null): string {
+  const trimmed = src?.trim() ?? '';
+  if (!trimmed) return '';
+  return SAFE_AVATAR_SRC_RE.test(trimmed) ? trimmed : '';
+}
+
 export const avatarVariants = cva(
   'relative inline-flex shrink-0 items-center justify-center overflow-hidden bg-avatar-bg font-medium text-ink-2 select-none',
   {
@@ -19,6 +27,10 @@ export const avatarVariants = cva(
         square: 'rounded-xl',
       },
     },
+    compoundVariants: [
+      { size: 'xs', shape: 'square', className: 'rounded-[4px]' },
+      { size: 'sm', shape: 'square', className: 'rounded-md' },
+    ],
     defaultVariants: {
       size: 'md',
       shape: 'circle',
@@ -31,29 +43,59 @@ export interface AvatarProps extends VariantProps<typeof avatarVariants> {
   readonly name?: string | null;
   readonly alt?: string;
   readonly fallback?: ReactNode;
+  readonly onImageError?: (src: string) => void;
   readonly className?: string;
   readonly ref?: Ref<HTMLSpanElement>;
 }
 
-export function Avatar({ src, name, alt, size = 'md', shape = 'circle', fallback, className, ref }: AvatarProps) {
+export function Avatar({
+  src,
+  name,
+  alt,
+  size = 'md',
+  shape = 'circle',
+  fallback,
+  onImageError,
+  className,
+  ref,
+}: AvatarProps) {
+  const safeSrc = normalizeAvatarSrc(src);
+  const [prevSafeSrc, setPrevSafeSrc] = useState(safeSrc);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const trimmedSrc = src?.trim() ?? '';
-  const showImage = Boolean(trimmedSrc) && failedSrc !== trimmedSrc;
-  const accessibleName = alt ?? name ?? undefined;
+  if (safeSrc !== prevSafeSrc) {
+    setPrevSafeSrc(safeSrc);
+    setFailedSrc(null);
+  }
+
+  const showImage = Boolean(safeSrc) && failedSrc !== safeSrc;
+  const accessibleName = alt !== undefined ? alt : (name ?? undefined);
+  const isDecorative = accessibleName === '';
 
   return (
     <span
       ref={ref}
-      role={showImage ? undefined : 'img'}
-      aria-label={showImage ? undefined : accessibleName}
+      role={showImage || isDecorative ? undefined : 'img'}
+      aria-label={showImage || isDecorative ? undefined : accessibleName}
+      aria-hidden={isDecorative && !showImage ? true : undefined}
       data-slot="avatar"
+      data-shape={shape ?? 'circle'}
       className={cn(avatarVariants({ size, shape }), className)}
     >
       {showImage ? (
         <img
-          src={trimmedSrc}
+          src={safeSrc}
           alt={accessibleName ?? ''}
-          onError={() => setFailedSrc(trimmedSrc)}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onLoad={() => {
+            if (failedSrc !== null) {
+              setFailedSrc(null);
+            }
+          }}
+          onError={() => {
+            setFailedSrc(safeSrc);
+            onImageError?.(safeSrc);
+          }}
           className="size-full object-cover"
         />
       ) : (

@@ -65,6 +65,7 @@ export function AccountSection() {
         <ProfileCard
           key={user?.id ?? 'anon'}
           user={user}
+          capabilities={capabilities}
           webAuthnRpId={authCaps.webAuthnRpId}
           loading={meQuery.isPending}
           error={meQuery.isError && !meQuery.data ? meQuery.error : null}

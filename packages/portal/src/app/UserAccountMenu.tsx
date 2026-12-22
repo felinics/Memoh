@@ -120,6 +120,7 @@ export function UserAccountMenu({
     <>
       <span className="relative inline-flex shrink-0">
         <Avatar
+          src={user?.avatarUrl || null}
           name={identityName || undefined}
           fallback={
             identityName ? undefined : (
@@ -269,7 +270,14 @@ export function UserAccountMenu({
               <MenuSubmenu>
                 <MenuSubmenuTrigger
                   icon={
-                    <Avatar name={activeTenantLabel || undefined} alt="" size="xs" className="size-4 text-[10px]" />
+                    <Avatar
+                      src={activeTenant?.avatarUrl || null}
+                      name={activeTenantLabel || undefined}
+                      alt=""
+                      shape="square"
+                      size="xs"
+                      className="size-4 text-[10px]"
+                    />
                   }
                 >
                   {activeTenantName}
@@ -286,7 +294,16 @@ export function UserAccountMenu({
                     return (
                       <MenuItem
                         key={tenant.id}
-                        icon={<Avatar name={tenantName || undefined} alt="" size="xs" className="size-4 text-[10px]" />}
+                        icon={
+                          <Avatar
+                            src={tenant.avatarUrl || null}
+                            name={tenantName || undefined}
+                            alt=""
+                            shape="square"
+                            size="xs"
+                            className="size-4 text-[10px]"
+                          />
+                        }
                         trailing={isActive ? <Check size={14} className="text-accent" /> : undefined}
                         onClick={() => {
                           setMenuOpen(false);

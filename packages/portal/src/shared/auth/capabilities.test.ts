@@ -2,6 +2,7 @@ import { create } from '@bufbuild/protobuf';
 import { SiteCapabilitiesSchema, SiteLegalDocumentSchema, TenancyMode } from '@memoh/api-sdk';
 import { describe, expect, it } from 'vitest';
 import {
+  FEATURE_IAM_AVATAR_UPLOAD,
   FEATURE_IAM_EMAIL_CHANGE,
   FEATURE_IAM_GOOGLE_ONE_TAP,
   FEATURE_IAM_MULTI_TENANT,
@@ -107,6 +108,7 @@ describe('site capabilities helpers', () => {
     expect(isSingleTenantDeployment(singleCaps)).toBe(true);
     expect(isMultiTenantDeployment(singleCaps)).toBe(false);
     expect(hasSiteFeature(singleCaps, FEATURE_NOTIFICATIONS_IN_APP)).toBe(true);
+    expect(hasSiteFeature(singleCaps, FEATURE_IAM_AVATAR_UPLOAD)).toBe(false);
     expect(hasSiteFeature(singleCaps, FEATURE_IAM_EMAIL_CHANGE)).toBe(false);
     expect(hasAllSiteFeatures(singleCaps, undefined)).toBe(true);
     expect(hasAllSiteFeatures(singleCaps, [FEATURE_NOTIFICATIONS_IN_APP])).toBe(true);

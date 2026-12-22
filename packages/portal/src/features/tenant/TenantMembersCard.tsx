@@ -193,7 +193,7 @@ export function TenantMembersCard({ myUserId, myRole, canManageTenant, onOpenInv
                     <SettingsRow
                       key={member.userId}
                       stack="sm"
-                      leading={<Avatar size="sm" name={displayLabel || undefined} />}
+                      leading={<Avatar size="sm" src={member.avatarUrl || null} name={displayLabel || undefined} />}
                       label={
                         isSelf ? (
                           <span className="inline-flex min-w-0 items-center gap-1.5">

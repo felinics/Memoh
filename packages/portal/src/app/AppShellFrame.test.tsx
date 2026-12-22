@@ -1091,4 +1091,82 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       });
     }
   });
+
+  it('renders user and tenant avatarUrl images in UserAccountMenu and mobile SettingsOverlay switcher without Sentry unblock', async () => {
+    const user = userEvent.setup();
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        tenancyMode: TenancyMode.MULTI,
+        authMethods: ['password'],
+        features: ['iam.multi_tenant'],
+      },
+    });
+    mocks.getMe.mockResolvedValue({
+      user: { id: 'user_1', email: 'alice@example.com', displayName: 'Alice', avatarUrl: '/avatars/u/alice.png' },
+    });
+    mocks.listMyTenants.mockResolvedValue({
+      items: [
+        {
+          tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme', avatarUrl: '/avatars/t/acme.png' },
+          member: { role: 'OWNER' },
+        },
+        {
+          tenant: { id: 'tenant_2', slug: 'beta', displayName: 'Beta Lab', avatarUrl: '/avatars/t/beta.png' },
+          member: { role: 'ADMIN' },
+        },
+      ],
+    });
+
+    const { container } = renderAppShellFrame({ initialEntry: '/notifications' });
+
+    const accountBtn = await screen.findByRole('button', { name: 'Alice' });
+    const userAvatarImg = accountBtn.querySelector('img');
+    expect(userAvatarImg?.getAttribute('src')).toBe('/avatars/u/alice.png');
+    expect(userAvatarImg?.hasAttribute('data-sentry-unblock')).toBe(false);
+
+    await user.click(accountBtn);
+    const activeTenantTrigger = await screen.findByRole('menuitem', { name: 'Acme' });
+    expect(activeTenantTrigger.querySelector('img')?.getAttribute('src')).toBe('/avatars/t/acme.png');
+    expect(activeTenantTrigger.querySelector('[data-slot="avatar"]')?.getAttribute('data-shape')).toBe('square');
+
+    await user.click(activeTenantTrigger);
+    const betaMenuItem = await screen.findByRole('menuitem', { name: 'Beta Lab' });
+    expect(betaMenuItem.querySelector('img')?.getAttribute('src')).toBe('/avatars/t/beta.png');
+    expect(betaMenuItem.querySelector('[data-slot="avatar"]')?.getAttribute('data-shape')).toBe('square');
+    expect(container.querySelector('img[src="/avatars/u/alice.png"]')?.hasAttribute('data-sentry-unblock')).toBe(false);
+
+    cleanup();
+
+    // Mobile viewport: SettingsOverlay mobile index tenant switcher renders square tenant avatar images.
+    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: query === MOBILE_VIEWPORT_MEDIA_QUERY,
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    );
+    try {
+      renderAppShellFrame({ initialEntry: '/notifications' });
+      await user.click(await screen.findByRole('button', { name: 'Settings' }));
+      const mobileDialog = await screen.findByRole('dialog');
+      const acmeBtn = await within(mobileDialog).findByRole('button', { name: 'Acme' });
+      const betaBtn = within(mobileDialog).getByRole('button', { name: 'Beta Lab' });
+      expect(acmeBtn.querySelector('img')?.getAttribute('src')).toBe('/avatars/t/acme.png');
+      expect(acmeBtn.querySelector('[data-slot="avatar"]')?.getAttribute('data-shape')).toBe('square');
+      expect(betaBtn.querySelector('img')?.getAttribute('src')).toBe('/avatars/t/beta.png');
+      expect(betaBtn.querySelector('[data-slot="avatar"]')?.getAttribute('data-shape')).toBe('square');
+    } finally {
+      matchMediaSpy.mockRestore();
+    }
+  });
 });

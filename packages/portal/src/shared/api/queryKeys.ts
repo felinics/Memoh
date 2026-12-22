@@ -13,6 +13,7 @@ export const portalQueryKeys = {
   myTenants: ['tenant', 'list'] as const,
   currentTenant: (tenantId: string | null) => ['tenant', 'current', tenantId] as const,
   tenantMembers: (tenantId: string | null, pageToken: string) => ['tenant', 'members', tenantId, pageToken] as const,
+  tenantMembersAll: ['tenant', 'members'] as const,
   tenantMembersRoot: (tenantId: string | null) => ['tenant', 'members', tenantId] as const,
   tenantInvitations: (tenantId: string | null, pageToken: string) =>
     ['tenant', 'invitations', tenantId, pageToken] as const,
