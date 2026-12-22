@@ -18,7 +18,6 @@ const (
 	protobufImportPath        = "google.golang.org/protobuf"
 	dbImportPath              = modulePath + "/server/kernel/db"
 	httpkitImportPath         = modulePath + "/server/kernel/httpkit"
-	otelMetricImportPath      = "go.opentelemetry.io/otel/metric"
 	webauthnImportPath        = "github.com/go-webauthn/webauthn"
 	riverImportPath           = "github.com/riverqueue/river"
 	sentryImportPath          = "github.com/getsentry/sentry-go"
@@ -354,8 +353,6 @@ func permittedInternalLayerImport(rel, pkg, owner string, isTestFile bool, rules
 	switch {
 	case strings.HasPrefix(rel, "internal/domain/"):
 		return permittedDomainImport(pkg, owner, rules)
-	case strings.HasPrefix(rel, "internal/ports/"):
-		return permittedPortsImport(pkg, owner, rules)
 	case strings.HasPrefix(rel, "internal/metrics/"):
 		return permittedMetricsImport(pkg, owner, rules)
 	case strings.HasPrefix(rel, "internal/service/"):
@@ -471,26 +468,6 @@ func permittedDomainImport(pkg, owner string, rules Rules) bool {
 	return true
 }
 
-func permittedPortsImport(pkg, owner string, rules Rules) bool {
-	if !isPureDomainImport(pkg, rules) {
-		return false
-	}
-	for _, forbidden := range []string{
-		owner + "/internal/store",
-		owner + "/internal/transport",
-		owner + "/internal/service",
-		owner + "/internal/jobs",
-		owner + "/internal/metrics",
-		otelMetricImportPath,
-		httpkitImportPath,
-	} {
-		if packageWithin(pkg, forbidden) {
-			return false
-		}
-	}
-	return true
-}
-
 func permittedMetricsImport(pkg, owner string, rules Rules) bool {
 	for _, forbidden := range []string{
 		owner + "/internal/store",
@@ -534,7 +511,7 @@ func permittedServiceImport(pkg, owner string, isTestFile bool, rules Rules) boo
 
 func permittedServiceOwnInternalImport(subPkg, owner string, isTestFile bool, rules Rules) bool {
 	switch subPkg {
-	case "domain", "ports", "metrics", "store":
+	case "domain", "metrics", "store":
 		return true
 	}
 	if subPkg == "service" || strings.HasPrefix(subPkg, "service/") {

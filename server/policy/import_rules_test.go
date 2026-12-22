@@ -183,6 +183,20 @@ import _ "github.com/getsentry/sentry-go"
 			wantCount: 3,
 		},
 		{
+			name:  "rejects_service_importing_internal_ports",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/internal/service/bad_ports.go": `package service
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+`,
+				"server/domains/iam/internal/service/auth/bad_ports.go": `package auth
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+`,
+			},
+			wantRule:  "rule4_domain_layer_import",
+			wantCount: 2,
+		},
+		{
 			name:  "rejects_jobs_importing_store",
 			rules: ossRules,
 			files: map[string]string{

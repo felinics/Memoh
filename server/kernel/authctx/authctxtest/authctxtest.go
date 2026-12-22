@@ -14,10 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-var (
-	_ authctx.AdminAuditor             = (*FakeAdminAuditor)(nil)
-	_ authctx.StaffAuditCommitObserver = (*FakeAdminAuditor)(nil)
-)
+var _ authctx.AdminAuditor = (*FakeAdminAuditor)(nil)
 
 // FailureRecord captures a best-effort failure audit notification recorded by FakeAdminAuditor.
 type FailureRecord struct {
@@ -29,8 +26,7 @@ type FailureRecord struct {
 	CauseMessage string
 }
 
-// FakeAdminAuditor is a thread-safe in-memory fake implementing authctx.AdminAuditor
-// and authctx.StaffAuditCommitObserver.
+// FakeAdminAuditor is a thread-safe in-memory fake implementing authctx.AdminAuditor.
 type FakeAdminAuditor struct {
 	mu sync.Mutex
 

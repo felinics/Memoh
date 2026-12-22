@@ -22,7 +22,7 @@ type (
 	testActorPrefix   struct{}
 
 	optsCapturingGlobalTransactor struct {
-		inner      *dbtest.FakeGlobalTransactor
+		inner      *dbtest.FakeTransactor
 		seenOpts   []*db.TxOptions
 		committed  int
 		rolledBack int
@@ -74,7 +74,7 @@ func TestWithinAuditedGlobalTxWithOptsForwardsTxOptionsAndPreservesAtomicity(t *
 	}
 
 	// 1. Atomic AdminAuditor path forwards db.IsoSerializable on a pure db.GlobalTransactor and commits atomically.
-	gtx := &optsCapturingGlobalTransactor{inner: &dbtest.FakeGlobalTransactor{}}
+	gtx := &optsCapturingGlobalTransactor{inner: dbtest.NewFakeTransactor()}
 	aud := &authctxtest.FakeAdminAuditor{}
 	isoOpts := &db.TxOptions{IsoLevel: db.IsoSerializable, MaxRetries: 5}
 
@@ -120,7 +120,7 @@ func TestWithinAuditedGlobalTxWithOptsForwardsTxOptionsAndPreservesAtomicity(t *
 	}
 
 	// 4. WithinAuditedGlobalTx delegates with nil opts.
-	nilOptsGtx := &optsCapturingGlobalTransactor{inner: &dbtest.FakeGlobalTransactor{}}
+	nilOptsGtx := &optsCapturingGlobalTransactor{inner: dbtest.NewFakeTransactor()}
 	if err := authctx.WithinAuditedGlobalTx(staffCtx, aud, nilOptsGtx, validIn, func(context.Context, db.GlobalTx) error {
 		return nil
 	}); err != nil {
@@ -151,7 +151,7 @@ func (r *retryingGlobalTransactor) WithinGlobalTx(ctx context.Context, _ *db.TxO
 	}
 }
 
-func TestStaffAuditCommitObserverFiresOnceAfterRetryAndNeverOnCommitFailure(t *testing.T) {
+func TestRecordStaffAuditCommittedFiresOnceAfterRetryAndNeverOnCommitFailure(t *testing.T) {
 	t.Parallel()
 
 	staffCtx := authctxtest.WithStaff(t.Context(), uuid.Nil(), "ADMIN")

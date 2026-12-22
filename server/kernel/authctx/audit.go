@@ -81,16 +81,11 @@ type AdminAuditor interface {
 	WithAdminAuditScope(ctx context.Context, in AdminAuditInput, fn func(context.Context) error) error
 	// RecordStaffAuditGlobalTx validates and records a succeeded staff audit event inside tx.
 	RecordStaffAuditGlobalTx(ctx context.Context, tx db.GlobalTx, in AdminAuditInput) (AdminAuditReceipt, error)
+	// RecordStaffAuditCommitted records post-commit observability for a durably committed staff audit receipt
+	// strictly once after the enclosing transaction commits, preventing duplicate counts across commit retries or rollbacks.
+	RecordStaffAuditCommitted(ctx context.Context, receipt AdminAuditReceipt)
 	// RecordStaffAuditFailureBestEffort records a failed staff operation attempt outside a rolled-back transaction.
 	RecordStaffAuditFailureBestEffort(ctx context.Context, in AdminAuditInput, cause error)
-}
-
-// StaffAuditCommitObserver is an optional hook implemented by AdminAuditor providers to emit committed
-// success metrics and WideEvent receipt attributes strictly once after the enclosing transaction commits,
-// preventing duplicate counts across PostgreSQL 40001/40P01 commit retries or rolled-back attempts.
-type StaffAuditCommitObserver interface {
-	// RecordStaffAuditCommitted records post-commit observability for a durably committed staff audit receipt.
-	RecordStaffAuditCommitted(ctx context.Context, receipt AdminAuditReceipt)
 }
 
 // TenantAuditActor describes the resolved acting principal for a tenant-visible audit event.
@@ -398,6 +393,8 @@ func (defaultAdminAuditor) RecordStaffAuditGlobalTx(ctx context.Context, _ db.Gl
 	}, nil
 }
 
+func (defaultAdminAuditor) RecordStaffAuditCommitted(context.Context, AdminAuditReceipt) {}
+
 func (defaultAdminAuditor) RecordStaffAuditFailureBestEffort(context.Context, AdminAuditInput, error) {
 }
 
@@ -449,9 +446,7 @@ func runAuditedGlobalTx(
 		}
 		return txErr
 	}
-	if obs, ok := auditor.(StaffAuditCommitObserver); ok {
-		obs.RecordStaffAuditCommitted(ctx, receipt)
-	}
+	auditor.RecordStaffAuditCommitted(ctx, receipt)
 	return nil
 }
 
