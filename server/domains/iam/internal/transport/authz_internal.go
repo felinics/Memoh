@@ -8,7 +8,7 @@ import (
 
 	iamauthzv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1/iamauthzv1connect"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
@@ -41,7 +41,7 @@ func (h *AuthzHandler) ResolveAccess(
 		tenantID = parsed
 		tenantSupplied = true
 	}
-	res, err := h.svc.ResolveAccess(ctx, ports.ResolveAccessInput{
+	res, err := h.svc.ResolveAccess(ctx, credential.ResolveAccessInput{
 		BearerToken:         req.GetBearerToken(),
 		CredentialKind:      req.GetCredentialKind(),
 		TenantID:            tenantID,

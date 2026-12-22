@@ -7,7 +7,7 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -40,26 +40,22 @@ const (
 // SessionHelper centralizes customer locking, live session validation, browser session issuance,
 // and enrolled factor snapshots so feature services stay small and consistent.
 type SessionHelper struct {
-	globalTx      db.GlobalTransactor
-	users         ports.UserCoreRepository
-	passkeys      ports.PasskeyRepository
-	mfa           ports.MFARepository
-	passwords     ports.PasswordRepository
-	tenantMembers ports.TenantMemberRepository
-	sessions      ports.SessionRepository
-	oauth         ports.OAuthRepository
-	providers     *iamspi.IdentityProviderRegistry
-	security      *SecurityRecorder
-	mailer        *OutboundMailer
-	rates         *RateGuard
-	clock         Clock
-	settings      CustomerSettings
+	globalTx  db.GlobalTransactor
+	actorRead db.ActorReadRunner
+	store     *store.Store
+	providers *iamspi.IdentityProviderRegistry
+	security  *SecurityRecorder
+	mailer    *OutboundMailer
+	rates     *RateGuard
+	clock     Clock
+	settings  CustomerSettings
 }
 
-// NewSessionHelper constructs a SessionHelper from narrow repository ports.
+// NewSessionHelper constructs a SessionHelper backed by the concrete IAM store.
 func NewSessionHelper(
 	globalTx db.GlobalTransactor,
-	repos ports.Repositories,
+	actorRead db.ActorReadRunner,
+	st *store.Store,
 	security *SecurityRecorder,
 	mailer *OutboundMailer,
 	rates *RateGuard,
@@ -67,19 +63,14 @@ func NewSessionHelper(
 	settings CustomerSettings,
 ) *SessionHelper {
 	return &SessionHelper{
-		globalTx:      globalTx,
-		users:         repos.Users,
-		passkeys:      repos.Passkeys,
-		mfa:           repos.MFA,
-		passwords:     repos.Passwords,
-		tenantMembers: repos.TenantMembers,
-		sessions:      repos.Sessions,
-		oauth:         repos.OAuth,
-		security:      security,
-		mailer:        mailer,
-		rates:         rates,
-		clock:         clock,
-		settings:      settings,
+		globalTx:  globalTx,
+		actorRead: actorRead,
+		store:     st,
+		security:  security,
+		mailer:    mailer,
+		rates:     rates,
+		clock:     clock,
+		settings:  settings,
 	}
 }
 
@@ -128,11 +119,11 @@ func (h *SessionHelper) WithinGlobalRead(ctx context.Context, fn func(context.Co
 
 // WithinActorRead executes fn in a read-only actor-scoped transaction (app.actor_id=actorID).
 func (h *SessionHelper) WithinActorRead(ctx context.Context, actorID public.UserID, fn func(context.Context, db.GlobalReader) error) error {
-	if h == nil || h.globalTx == nil {
+	if h == nil || (h.actorRead == nil && h.globalTx == nil) {
 		return NotConfigured("customer database ports")
 	}
-	if ar, ok := h.globalTx.(db.ActorReadRunner); ok {
-		return ar.WithinActorRead(ctx, actorID.UUID(), fn)
+	if h.actorRead != nil {
+		return h.actorRead.WithinActorRead(ctx, actorID.UUID(), fn)
 	}
 	return h.globalTx.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		return db.WithActorScope(txCtx, tx, actorID.UUID(), func(aCtx context.Context) error {
@@ -141,9 +132,9 @@ func (h *SessionHelper) WithinActorRead(ctx context.Context, actorID public.User
 	})
 }
 
-// WithinFactors executes fn inside a global transaction after confirming core session repositories are wired.
+// WithinFactors executes fn inside a global transaction after confirming the IAM store is wired.
 func (h *SessionHelper) WithinFactors(ctx context.Context, fn func(context.Context, db.GlobalTx) error) error {
-	if h == nil || h.users == nil || h.sessions == nil {
+	if h == nil || h.store == nil {
 		return NotConfigured("factor database ports")
 	}
 	return h.WithinGlobal(ctx, fn)
@@ -151,10 +142,10 @@ func (h *SessionHelper) WithinFactors(ctx context.Context, fn func(context.Conte
 
 // ActiveUser fetches userID and verifies it is ACTIVE.
 func (h *SessionHelper) ActiveUser(ctx context.Context, r db.GlobalReader, id public.UserID) (public.User, error) {
-	if h == nil || h.users == nil {
-		return public.User{}, NotConfigured("user repository")
+	if h == nil || h.store == nil {
+		return public.User{}, NotConfigured("user store")
 	}
-	user, err := h.users.GetUserByID(ctx, r, id)
+	user, err := h.store.GetUserByID(ctx, r, id)
 	if err != nil {
 		return public.User{}, err
 	}
@@ -166,10 +157,10 @@ func (h *SessionHelper) ActiveUser(ctx context.Context, r db.GlobalReader, id pu
 
 // ActiveUserForWrite locks userID FOR UPDATE and verifies it is ACTIVE.
 func (h *SessionHelper) ActiveUserForWrite(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error) {
-	if h == nil || h.users == nil {
-		return public.User{}, NotConfigured("user repository")
+	if h == nil || h.store == nil {
+		return public.User{}, NotConfigured("user store")
 	}
-	user, err := h.users.LockCustomer(ctx, tx, id)
+	user, err := h.store.LockCustomer(ctx, tx, id)
 	if err == nil {
 		if actErr := domain.RehydrateUser(user, domain.EnrolledFactors{}).RequireActive(); actErr != nil {
 			return public.User{}, actErr
@@ -180,10 +171,10 @@ func (h *SessionHelper) ActiveUserForWrite(ctx context.Context, tx db.WriteTx, i
 
 // ActiveUserForShare share-locks userID FOR SHARE and verifies it is ACTIVE.
 func (h *SessionHelper) ActiveUserForShare(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error) {
-	if h == nil || h.users == nil {
-		return public.User{}, NotConfigured("user repository")
+	if h == nil || h.store == nil {
+		return public.User{}, NotConfigured("user store")
 	}
-	user, err := h.users.LockCustomerForShare(ctx, tx, id)
+	user, err := h.store.LockCustomerForShare(ctx, tx, id)
 	if err != nil {
 		return public.User{}, err
 	}
@@ -195,10 +186,10 @@ func (h *SessionHelper) ActiveUserForShare(ctx context.Context, tx db.WriteTx, i
 
 // LockActiveCustomer locks userID FOR UPDATE and returns CodeUserInactive if missing or inactive.
 func (h *SessionHelper) LockActiveCustomer(ctx context.Context, tx db.WriteTx, id public.UserID) (public.User, error) {
-	if h == nil || h.users == nil {
-		return public.User{}, NotConfigured("user repository")
+	if h == nil || h.store == nil {
+		return public.User{}, NotConfigured("user store")
 	}
-	user, err := h.users.LockCustomer(ctx, tx, id)
+	user, err := h.store.LockCustomer(ctx, tx, id)
 	if HasCode(err, public.CodeUserNotFound) || (err == nil && user.Status != public.UserActive) {
 		return public.User{}, apperr.New(apperr.KindUnauthenticated, public.CodeUserInactive, "account is not active")
 	}
@@ -207,10 +198,10 @@ func (h *SessionHelper) LockActiveCustomer(ctx context.Context, tx db.WriteTx, i
 
 // FindUser looks up a user by normalized email, returning (false, zero, nil) if absent.
 func (h *SessionHelper) FindUser(ctx context.Context, r db.GlobalReader, email string) (bool, public.User, error) {
-	if h == nil || h.users == nil {
-		return false, public.User{}, NotConfigured("user repository")
+	if h == nil || h.store == nil {
+		return false, public.User{}, NotConfigured("user store")
 	}
-	user, err := h.users.GetUserByNormalizedEmail(ctx, r, email)
+	user, err := h.store.GetUserByNormalizedEmail(ctx, r, email)
 	if HasCode(err, public.CodeUserNotFound) {
 		return false, public.User{}, nil
 	}
@@ -219,10 +210,10 @@ func (h *SessionHelper) FindUser(ctx context.Context, r db.GlobalReader, email s
 
 // LockLiveSession locks a customer browser session and verifies it is neither revoked nor expired.
 func (h *SessionHelper) LockLiveSession(ctx context.Context, tx db.GlobalTx, id uuid.UUID) (public.Session, error) {
-	if h == nil || h.sessions == nil {
-		return public.Session{}, NotConfigured("session repository")
+	if h == nil || h.store == nil {
+		return public.Session{}, NotConfigured("session store")
 	}
-	session, err := h.sessions.LockCustomerSession(ctx, tx, id)
+	session, err := h.store.LockCustomerSession(ctx, tx, id)
 	if err != nil && !HasCode(err, public.CodeSessionNotFound) {
 		return public.Session{}, err
 	}
@@ -296,11 +287,11 @@ func (h *SessionHelper) EmailLoginAvailable(user public.User) bool {
 
 // HasStrongFactor reports whether userID has a usable passkey (WebAuthn configured) or a verified TOTP factor.
 func (h *SessionHelper) HasStrongFactor(ctx context.Context, tx db.GlobalTx, userID public.UserID) (bool, error) {
-	if h == nil {
+	if h == nil || h.store == nil {
 		return false, nil
 	}
-	if h.passkeys != nil && h.PasskeysUsable() {
-		keys, err := h.passkeys.ListPasskeys(ctx, tx, userID)
+	if h.PasskeysUsable() {
+		keys, err := h.store.ListPasskeys(ctx, tx, userID)
 		if err != nil {
 			return false, err
 		}
@@ -308,14 +299,12 @@ func (h *SessionHelper) HasStrongFactor(ctx context.Context, tx db.GlobalTx, use
 			return true, nil
 		}
 	}
-	if h.mfa != nil {
-		factor, err := h.mfa.GetTOTPFactor(ctx, tx, userID)
-		if err != nil {
-			return false, err
-		}
-		if factor.VerifiedAt != nil {
-			return true, nil
-		}
+	factor, err := h.store.GetTOTPFactor(ctx, tx, userID)
+	if err != nil {
+		return false, err
+	}
+	if factor.VerifiedAt != nil {
+		return true, nil
 	}
 	return false, nil
 }
@@ -332,22 +321,22 @@ func (h *SessionHelper) CheckSessionStepUp(ctx context.Context, tx db.GlobalTx, 
 
 // HasLocalPassword reports whether local password authentication is enabled and the user has a password stored.
 func (h *SessionHelper) HasLocalPassword(ctx context.Context, tx db.GlobalTx, userID public.UserID) (bool, error) {
-	if h == nil || !h.settings.LocalPasswordEnabled || h.passwords == nil {
+	if h == nil || !h.settings.LocalPasswordEnabled || h.store == nil {
 		return false, nil
 	}
-	return h.passwords.HasUserPassword(ctx, tx, userID)
+	return h.store.HasUserPassword(ctx, tx, userID)
 }
 
 // LoadEnrolledFactors builds the User aggregate's anti-lockout factor snapshot inside an active GlobalTx.
 // Only login methods usable under the current deployment configuration are counted: passkeys require
 // WebAuthn to be configured and linked OAuth identities require their provider to remain registered.
 func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx, user public.User) (domain.EnrolledFactors, error) {
-	if h == nil || h.passkeys == nil || h.mfa == nil {
+	if h == nil || h.store == nil {
 		return domain.EnrolledFactors{}, NotConfigured("factor database ports")
 	}
 	var passkeyIDs []uuid.UUID
 	if h.PasskeysUsable() {
-		keys, err := h.passkeys.ListPasskeys(ctx, tx, user.ID)
+		keys, err := h.store.ListPasskeys(ctx, tx, user.ID)
 		if err != nil {
 			return domain.EnrolledFactors{}, err
 		}
@@ -356,7 +345,7 @@ func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx,
 			passkeyIDs = append(passkeyIDs, k.ID)
 		}
 	}
-	factor, err := h.mfa.GetTOTPFactor(ctx, tx, user.ID)
+	factor, err := h.store.GetTOTPFactor(ctx, tx, user.ID)
 	if err != nil {
 		return domain.EnrolledFactors{}, err
 	}
@@ -364,16 +353,14 @@ func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx,
 	if err != nil {
 		return domain.EnrolledFactors{}, err
 	}
+	links, listErr := h.store.ListOAuthIdentities(ctx, tx, user.ID)
+	if listErr != nil {
+		return domain.EnrolledFactors{}, listErr
+	}
 	var oauthProviders []string
-	if h.oauth != nil {
-		links, listErr := h.oauth.ListOAuthIdentities(ctx, tx, user.ID)
-		if listErr != nil {
-			return domain.EnrolledFactors{}, listErr
-		}
-		for _, link := range links {
-			if h.OAuthProviderUsable(link.Provider) {
-				oauthProviders = append(oauthProviders, link.Provider)
-			}
+	for _, link := range links {
+		if h.OAuthProviderUsable(link.Provider) {
+			oauthProviders = append(oauthProviders, link.Provider)
 		}
 	}
 	return domain.EnrolledFactors{
@@ -388,13 +375,13 @@ func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx,
 // CompleteSessionLogin lists visible/restorable tenants (matching ListMyTenants), resolves a healthy default landing tenant,
 // and issues a browser session.
 func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx, user public.User, client public.LoginClient, assurance SessionAssurance) (public.LoginResult, error) {
-	if h == nil || h.tenantMembers == nil {
-		return public.LoginResult{}, NotConfigured("tenant member repository")
+	if h == nil || h.store == nil {
+		return public.LoginResult{}, NotConfigured("tenant member store")
 	}
 	var tenants []public.Membership
 	if err := db.WithActorScope(ctx, tx, user.ID.UUID(), func(aCtx context.Context) error {
 		var listErr error
-		tenants, listErr = h.tenantMembers.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{
+		tenants, listErr = h.store.ListUserMemberships(aCtx, tx, store.ListUserMembershipsFilter{
 			UserID:      user.ID,
 			VisibleOnly: true,
 			Limit:       pagination.MaxPageSize,
@@ -428,8 +415,8 @@ func (h *SessionHelper) IssueBrowserSession(
 	client public.LoginClient,
 	assurance SessionAssurance,
 ) (public.LoginResult, error) {
-	if h == nil || h.sessions == nil {
-		return public.LoginResult{}, NotConfigured("session repository")
+	if h == nil || h.store == nil {
+		return public.LoginResult{}, NotConfigured("session store")
 	}
 	now := h.clock.Now()
 	token, err := crypto.RandomBase62(public.SessionTokenLength)
@@ -454,11 +441,11 @@ func (h *SessionHelper) IssueBrowserSession(
 		metadata.StepUpVerifiedAt = &now
 	case AssuranceAAL1:
 	}
-	prior, err := h.sessions.ListRecentCustomerSessionsForDeviceCheck(ctx, tx, user.ID)
+	prior, err := h.store.ListRecentCustomerSessionsForDeviceCheck(ctx, tx, user.ID)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
-	session, err := h.sessions.CreateSession(ctx, tx, metadata, digest[:])
+	session, err := h.store.CreateSession(ctx, tx, metadata, digest[:])
 	if err != nil {
 		return public.LoginResult{}, err
 	}
@@ -478,12 +465,12 @@ func (h *SessionHelper) recordAndAlertBrowserSession(
 	ctx context.Context,
 	tx db.WriteTx,
 	user public.User,
-	prior []ports.SessionDeviceSnapshot,
+	prior []store.SessionDeviceSnapshot,
 	session public.Session,
 	now time.Time,
 ) error {
 	authEventID := uuid.NewV7()
-	if err := h.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
+	if err := h.security.RecordEvent(ctx, tx, domain.AuthSecurityEvent{
 		ID:               authEventID,
 		OccurredAt:       now,
 		ActorType:        SecurityActorCustomer,
@@ -503,7 +490,7 @@ func (h *SessionHelper) recordAndAlertBrowserSession(
 	return nil
 }
 
-func detectNewDeviceLogin(prior []ports.SessionDeviceSnapshot, userAgentSummary, ipMasked string) (string, bool) {
+func detectNewDeviceLogin(prior []store.SessionDeviceSnapshot, userAgentSummary, ipMasked string) (string, bool) {
 	if len(prior) == 0 {
 		return "", false
 	}

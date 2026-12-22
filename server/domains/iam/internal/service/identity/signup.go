@@ -11,8 +11,8 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -174,7 +174,7 @@ func (s *Service) completeSignup(ctx context.Context, in public.CompleteSignupIn
 	if err != nil {
 		return public.CompleteSignupResult{}, false, err
 	}
-	if len(acceptedDocs) > 0 && s.legalAcceptances == nil {
+	if len(acceptedDocs) > 0 && s.store == nil {
 		return public.CompleteSignupResult{}, false, shared.NotConfigured("legal acceptance repository")
 	}
 
@@ -279,17 +279,17 @@ func (s *Service) evaluateCompletedSignup(
 	consumed domain.SignupTicketRecord,
 	displayName, locale string,
 ) (LoginDecision, error) {
-	if s.users == nil || s.tenantSvc == nil {
+	if s.store == nil || s.tenantSvc == nil {
 		return LoginDecision{}, shared.NotConfigured("customer signup ports")
 	}
 	var decision LoginDecision
 	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		decision = LoginDecision{}
-		if consumed.PendingOAuth != nil && s.oauth != nil {
-			if lockErr := s.oauth.LockOAuthSubject(txCtx, tx, consumed.PendingOAuth.Provider, consumed.PendingOAuth.Subject); lockErr != nil {
+		if consumed.PendingOAuth != nil && s.store != nil {
+			if lockErr := s.store.LockOAuthSubject(txCtx, tx, consumed.PendingOAuth.Provider, consumed.PendingOAuth.Subject); lockErr != nil {
 				return lockErr
 			}
-			_, findOAuthErr := s.oauth.FindOAuthIdentity(txCtx, tx, consumed.PendingOAuth.Provider, consumed.PendingOAuth.Subject)
+			_, findOAuthErr := s.store.FindOAuthIdentity(txCtx, tx, consumed.PendingOAuth.Provider, consumed.PendingOAuth.Subject)
 			if findOAuthErr == nil {
 				return ErrConcurrentSignup
 			}
@@ -297,7 +297,7 @@ func (s *Service) evaluateCompletedSignup(
 				return findOAuthErr
 			}
 		}
-		if lockErr := s.users.LockAdmissionEmail(txCtx, tx, consumed.EmailNormalized); lockErr != nil {
+		if lockErr := s.store.LockAdmissionEmail(txCtx, tx, consumed.EmailNormalized); lockErr != nil {
 			return lockErr
 		}
 		known, _, findErr := s.sessions.FindUser(txCtx, tx, consumed.EmailNormalized)
@@ -356,7 +356,7 @@ func (s *Service) buildCompletedOAuthSignup(
 	acceptedDocs []public.LegalDocument,
 	client public.LoginClient,
 ) (VerifiedSignup, error) {
-	if s.oauth == nil {
+	if s.store == nil {
 		return VerifiedSignup{}, shared.NotConfigured("oauth repository")
 	}
 	assurance := shared.AssuranceAAL1WithStepUp
@@ -383,10 +383,10 @@ func (s *Service) buildCompletedOAuthSignup(
 }
 
 func (s *Service) validatePendingOAuthSubjectTx(ctx context.Context, tx db.Tx, provider, subject string) error {
-	if err := s.oauth.LockOAuthSubject(ctx, tx, provider, subject); err != nil {
+	if err := s.store.LockOAuthSubject(ctx, tx, provider, subject); err != nil {
 		return err
 	}
-	_, err := s.oauth.FindOAuthIdentity(ctx, tx, provider, subject)
+	_, err := s.store.FindOAuthIdentity(ctx, tx, provider, subject)
 	if err == nil {
 		return ErrConcurrentSignup
 	}
@@ -404,7 +404,7 @@ func (s *Service) bindPendingOAuthSignupTx(
 	client public.LoginClient,
 ) error {
 	now := s.clock.Now()
-	link := ports.OAuthIdentity{
+	link := store.OAuthIdentity{
 		ID:            uuid.NewV7(),
 		Provider:      pending.Provider,
 		ProviderEmail: pending.ProviderEmail,
@@ -412,10 +412,10 @@ func (s *Service) bindPendingOAuthSignupTx(
 		Subject:       pending.Subject,
 		EmailVerified: pending.EmailVerified,
 	}
-	if err := s.oauth.CreateOAuthIdentity(ctx, tx, link); err != nil {
+	if err := s.store.CreateOAuthIdentity(ctx, tx, link); err != nil {
 		return err
 	}
-	if err := s.oauth.RecordOAuthUse(ctx, tx, link.ID, user.ID, now); err != nil {
+	if err := s.store.RecordOAuthUse(ctx, tx, link.ID, user.ID, now); err != nil {
 		return err
 	}
 	return s.recordSignupCompletedEvent(ctx, tx, user.ID, client, now)
@@ -428,7 +428,7 @@ func (s *Service) recordSignupCompletedEvent(
 	client public.LoginClient,
 	now time.Time,
 ) error {
-	return s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
+	return s.security.RecordEvent(ctx, tx, domain.AuthSecurityEvent{
 		ID:               uuid.NewV7(),
 		OccurredAt:       now,
 		ActorType:        shared.SecurityActorCustomer,
@@ -470,14 +470,14 @@ func (s *Service) recordLegalAcceptancesTx(
 	if len(docs) == 0 {
 		return nil
 	}
-	if s.legalAcceptances == nil {
+	if s.store == nil {
 		return shared.NotConfigured("legal acceptance repository")
 	}
 	ipMasked := authctx.MaskIP(client.ClientIP)
 	uaSummary := authctx.SummarizeUserAgent(client.UserAgent)
 	return db.WithActorScope(ctx, tx, userID.UUID(), func(aCtx context.Context) error {
 		for _, doc := range docs {
-			_, err := s.legalAcceptances.InsertLegalAcceptance(aCtx, tx, public.LegalAcceptance{
+			_, err := s.store.InsertLegalAcceptance(aCtx, tx, public.LegalAcceptance{
 				ID:               uuid.NewV7(),
 				UserID:           userID,
 				DocumentType:     doc.Type,
@@ -525,13 +525,13 @@ func (s *Service) inspectPendingSignupInvite(ctx context.Context, token, email s
 	if err != nil || inv.ID.IsZero() {
 		return "", "", false
 	}
-	if s.tx == nil || s.tenants == nil {
+	if s.tx == nil || s.store == nil {
 		return "", inv.Role, true
 	}
 	var tenantRec public.Tenant
 	readErr := s.tx.WithinTenantRead(ctx, inv.TenantID.UUID(), func(txCtx context.Context, r db.Reader) error {
 		var getErr error
-		tenantRec, getErr = s.tenants.GetTenantByID(txCtx, r, inv.TenantID)
+		tenantRec, getErr = s.store.GetTenantByID(txCtx, r, inv.TenantID)
 		return getErr
 	})
 	if readErr != nil || tenantRec.Status == public.TenantDeleted {

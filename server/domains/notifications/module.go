@@ -13,8 +13,7 @@ import (
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/notifications/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/notifications/internal/metrics"
-	notifevents "github.com/felinics/memoh/v2/server/domains/notifications/internal/service/events"
-	"github.com/felinics/memoh/v2/server/domains/notifications/internal/service/inbox"
+	"github.com/felinics/memoh/v2/server/domains/notifications/internal/service"
 	"github.com/felinics/memoh/v2/server/domains/notifications/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/notifications/internal/templates"
 	"github.com/felinics/memoh/v2/server/domains/notifications/internal/transport"
@@ -82,8 +81,7 @@ type Module struct {
 	categories *notifspi.CategoryRegistry
 	channels   *notifspi.ChannelRegistry
 	templates  *templates.Engine
-	inbox      *inbox.Service
-	events     *notifevents.Service
+	svc        *service.Service
 	handler    *transport.Handler
 }
 
@@ -109,27 +107,21 @@ func New(cfg Config, deps Dependencies) *Module {
 		Logger:        deps.Logger,
 	})
 
-	inboxSvc := inbox.New(
-		inbox.Options{DefaultPageSize: cfg.DefaultPageSize, MaxPageSize: cfg.MaxPageSize},
-		inbox.Dependencies{
-			GlobalTx: globalTx, ActorRead: actorRead, Store: st, Templates: tmplEngine,
+	svc := service.New(
+		service.Options{
+			DefaultPageSize:         cfg.DefaultPageSize,
+			MaxPageSize:             cfg.MaxPageSize,
+			InboxRetention:          cfg.InboxRetention,
+			TenantCleanupBatchLimit: clampCleanupBatchLimit(cfg.CleanupBatchLimit),
+		},
+		service.Dependencies{
+			GlobalTx: globalTx, ActorRead: actorRead, WorkerTx: workerTx,
+			Store: st, Templates: tmplEngine,
 			Categories: categories, Channels: channels, Metrics: metricsRec, LocaleMatcher: localeMatcher,
 			Users: deps.Users, Tenants: deps.Tenants, CursorSealer: deps.CursorSealer,
 			Logger: deps.Logger, Now: deps.Now,
 		},
 	)
-
-	eventsSvc := notifevents.New(notifevents.Dependencies{
-		GlobalTx:                workerTx,
-		Store:                   st,
-		Inbox:                   inboxSvc,
-		Users:                   deps.Users,
-		LocaleMatcher:           localeMatcher,
-		Logger:                  deps.Logger,
-		Now:                     deps.Now,
-		InboxRetention:          cfg.InboxRetention,
-		TenantCleanupBatchLimit: clampCleanupBatchLimit(cfg.CleanupBatchLimit),
-	})
 
 	return &Module{
 		cfg:        cfg,
@@ -137,9 +129,8 @@ func New(cfg Config, deps Dependencies) *Module {
 		categories: categories,
 		channels:   channels,
 		templates:  tmplEngine,
-		inbox:      inboxSvc,
-		events:     eventsSvc,
-		handler:    transport.NewHandler(inboxSvc, localeMatcher),
+		svc:        svc,
+		handler:    transport.NewHandler(svc, localeMatcher),
 	}
 }
 
@@ -172,7 +163,7 @@ func buildRegistriesAndTemplates(
 
 // InAppWriter returns the narrow personal inbox writer contract for peer consumers.
 func (m *Module) InAppWriter() public.InAppWriter {
-	return m.inbox
+	return m.svc
 }
 
 // RolePermissions contributes account-scoped personal inbox read/write permissions to customer sessions and PATs.
@@ -187,12 +178,12 @@ func (*Module) RolePermissions() app.RolePermissionSet {
 
 // PreferenceReader returns the narrow 4NF preference reader contract for peer consumers and extensions.
 func (m *Module) PreferenceReader() public.PreferenceReader {
-	return m.inbox
+	return m.svc
 }
 
 // ChannelPreferenceWriter returns the narrow 4NF single-channel preference writer contract for extensions.
 func (m *Module) ChannelPreferenceWriter() public.ChannelPreferenceWriter {
-	return m.inbox
+	return m.svc
 }
 
 // CategoryRegistry returns the open-set CategoryRegistry containing all built-in and extension categories.
@@ -267,23 +258,23 @@ func (m *Module) RegisterEventSubscribers(reg *events.SubscriberRegistry) {
 	reg.Register(events.Subscriber{
 		Name:       subUserErasure,
 		EventTypes: []string{iampub.EventUserDeletedV1},
-		Handler:    events.GlobalTxHandler(m.events.HandleUserDeletedTx),
+		Handler:    events.GlobalTxHandler(m.svc.HandleUserDeletedTx),
 	})
 	reg.Register(events.Subscriber{
 		Name:       subSecurityAlert,
 		EventTypes: []string{iampub.EventSecurityAlertV1},
-		Handler:    events.EffectHandler(m.events.HandleSecurityAlert),
+		Handler:    events.EffectHandler(m.svc.HandleSecurityAlert),
 	})
 	reg.Register(events.Subscriber{
 		Name:       subTenantCleanup,
 		EventTypes: []string{iampub.EventTenantDeletedV1},
-		Handler:    events.EffectHandler(m.events.HandleTenantDeleted),
+		Handler:    events.EffectHandler(m.svc.HandleTenantDeleted),
 	})
 }
 
 // RegisterWorkers registers bounded periodic TTL cleanup for aged personal inbox items on the maintenance queue.
 func (m *Module) RegisterWorkers(reg *kerneljobs.Registry) {
-	if reg == nil || m == nil || m.events == nil {
+	if reg == nil || m == nil || m.svc == nil {
 		return
 	}
 	app.RegisterStandardQueues(reg)
@@ -299,7 +290,7 @@ func (m *Module) inboxCleanupSpec() kerneljobs.CleanupSpec {
 		BatchLimit:  m.cfg.CleanupBatchLimit,
 		MaxBatches:  m.cfg.CleanupMaxBatches,
 		Now:         m.now,
-		DeleteBatch: m.events.PurgeAgedInboxBatch,
+		DeleteBatch: m.svc.PurgeAgedInboxBatch,
 	}
 }
 

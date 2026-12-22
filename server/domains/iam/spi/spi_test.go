@@ -47,6 +47,10 @@ type stubSignupAdmissionHook struct {
 	id string
 }
 
+type stubAdmissionTicketIssuer struct {
+	id string
+}
+
 func (p stubIdentityProvider) Name() string                      { return p.name }
 func (p stubIdentityProvider) DisplayName() string               { return p.displayName }
 func (p stubIdentityProvider) Plane() iamspi.IdentityPlane       { return p.plane }
@@ -112,11 +116,15 @@ func (stubSignupAdmissionHook) EraseCustomerAdmissionTx(context.Context, db.Glob
 	return nil
 }
 
+func (stubAdmissionTicketIssuer) IssueAdmissionTicket(context.Context, iamspi.AdmissionTicketInput) (string, error) {
+	return "", nil
+}
+
 func TestTenantAdmissionMiddlewaresRunSameTxInOrder(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	scope := dbtest.FakeScopedReader()
+	var scope db.ScopedReader = dbtest.FakeGlobalTx()
 	reader := dbtest.FakeReader()
 	userID := iampub.NewUserID()
 	tenantID := iampub.NewTenantID()
@@ -276,11 +284,13 @@ func TestIdentityProviderRegistryAndExtensionMerge(t *testing.T) {
 	secondMailer := stubOutboundMailer{id: "second"}
 	firstHook := stubSignupAdmissionHook{id: "first"}
 	secondHook := stubSignupAdmissionHook{id: "second"}
+	firstIssuer := stubAdmissionTicketIssuer{id: "first"}
+	secondIssuer := stubAdmissionTicketIssuer{id: "second"}
 	ext := iamspi.MergeExtensions(
-		iamspi.Extension{IdentityProviders: []iamspi.IdentityProvider{google}, Mailer: firstMailer, SignupAdmission: firstHook},
-		iamspi.Extension{IdentityProviders: []iamspi.IdentityProvider{nil, github}, Mailer: secondMailer, SignupAdmission: secondHook},
+		iamspi.Extension{IdentityProviders: []iamspi.IdentityProvider{google}, Mailer: firstMailer, SignupAdmission: firstHook, AdmissionTicketIssuer: firstIssuer},
+		iamspi.Extension{IdentityProviders: []iamspi.IdentityProvider{nil, github}, Mailer: secondMailer, SignupAdmission: secondHook, AdmissionTicketIssuer: secondIssuer},
 	)
-	if len(ext.IdentityProviders) != 2 || ext.Mailer != secondMailer || ext.SignupAdmission != secondHook {
+	if len(ext.IdentityProviders) != 2 || ext.Mailer != secondMailer || ext.SignupAdmission != secondHook || ext.AdmissionTicketIssuer != secondIssuer {
 		t.Fatalf("unexpected merged extension: %+v", ext)
 	}
 

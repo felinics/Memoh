@@ -7,7 +7,6 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -49,7 +48,7 @@ func (s *Service) ScheduleTenantDeletion(ctx context.Context, actor public.Tenan
 func (s *Service) scheduleTenantDeletionTx(ctx context.Context, actor public.TenantActor) (public.Tenant, error) {
 	var tenant public.Tenant
 	err := s.withSteppedUpTenantTx(ctx, actor, func(txCtx context.Context, tx db.Tx) error {
-		if lockErr := s.tenants.LockTenantLifecycle(txCtx, tx, actor.TenantID); lockErr != nil {
+		if lockErr := s.store.LockTenantLifecycle(txCtx, tx, actor.TenantID); lockErr != nil {
 			return lockErr
 		}
 		locked, lockErr := s.lockTenant(txCtx, tx, actor.TenantID)
@@ -69,11 +68,11 @@ func (s *Service) scheduleTenantDeletionTx(ctx context.Context, actor public.Ten
 				return ctxErr
 			}
 			var updErr error
-			tenant, updErr = s.tenants.UpdateTenantStatus(txCtx, tx, actor.TenantID, tenantAgg.Record.Status, tenantAgg.Record.DeleteAfter, evt.ScheduledAt)
+			tenant, updErr = s.store.UpdateTenantStatus(txCtx, tx, actor.TenantID, tenantAgg.Record.Status, tenantAgg.Record.DeleteAfter, evt.ScheduledAt)
 			if updErr != nil {
 				return updErr
 			}
-			jobArgs := ports.TenantPurgeJobArgs{TenantID: actor.TenantID.UUID()}
+			jobArgs := shared.TenantPurgeJobArgs{TenantID: actor.TenantID.UUID()}
 			if _, insErr := s.jobs.InsertTx(txCtx, tx, jobArgs, &jobs.InsertOpts{ScheduledAt: *tenant.DeleteAfter}); insErr != nil {
 				return insErr
 			}
@@ -110,7 +109,7 @@ func (s *Service) RestoreTenant(ctx context.Context, actor public.TenantActor) (
 	}
 	var out public.Tenant
 	err := s.withSteppedUpTenantTx(ctx, actor, func(txCtx context.Context, tx db.Tx) error {
-		tenant, getErr := s.tenants.GetTenantForUpdate(txCtx, tx, actor.TenantID)
+		tenant, getErr := s.store.GetTenantForUpdate(txCtx, tx, actor.TenantID)
 		if getErr != nil {
 			return getErr
 		}
@@ -125,7 +124,7 @@ func (s *Service) RestoreTenant(ctx context.Context, actor public.TenantActor) (
 		if err != nil {
 			return err
 		}
-		out, err = s.tenants.UpdateTenantStatus(txCtx, tx, actor.TenantID, tenantAgg.Record.Status, nil, evt.RestoredAt)
+		out, err = s.store.UpdateTenantStatus(txCtx, tx, actor.TenantID, tenantAgg.Record.Status, nil, evt.RestoredAt)
 		if err != nil {
 			return err
 		}
@@ -148,7 +147,7 @@ func (s *Service) RestoreTenant(ctx context.Context, actor public.TenantActor) (
 
 // PurgeExpiredTenant finalizes only a currently pending tenant whose deadline has passed.
 func (s *Service) PurgeExpiredTenant(ctx context.Context, id public.TenantID) error {
-	if s.tx == nil || s.tenants == nil || s.tenantPurge == nil || s.events == nil {
+	if s.tx == nil || s.store == nil || s.events == nil {
 		return shared.NotConfigured("tenant purge")
 	}
 	var (
@@ -174,7 +173,7 @@ func (s *Service) PurgeExpiredTenant(ctx context.Context, id public.TenantID) er
 }
 
 func (s *Service) purgeExpiredTenantTx(ctx context.Context, tx db.Tx, id public.TenantID) (bool, string, error) {
-	tenant, err := s.tenants.GetTenantForUpdate(ctx, tx, id)
+	tenant, err := s.store.GetTenantForUpdate(ctx, tx, id)
 	if shared.HasCode(err, public.CodeTenantNotFound) {
 		return false, "", nil
 	}
@@ -206,10 +205,10 @@ func (s *Service) purgeExpiredTenantTx(ctx context.Context, tx db.Tx, id public.
 func (s *Service) ScanExpiredPendingDeletionTenants(
 	ctx context.Context,
 	now time.Time,
-	cursor ports.TenantPurgeCursor,
+	cursor domain.TenantPurgeCursor,
 	limit int,
-) ([]public.TenantID, ports.TenantPurgeCursor, bool, error) {
-	if s.tenantPurge == nil {
+) ([]public.TenantID, domain.TenantPurgeCursor, bool, error) {
+	if s.store == nil {
 		return nil, cursor, false, shared.NotConfigured("tenant purge repository")
 	}
 	if limit <= 0 {
@@ -219,7 +218,7 @@ func (s *Service) ScanExpiredPendingDeletionTenants(
 	// #nosec G115 -- bounded is clamped to [1, maxExpiredTenantScanPageSize].
 	pageLimit := int32(bounded + 1)
 
-	var cursorPtr *ports.TenantPurgeCursor
+	var cursorPtr *domain.TenantPurgeCursor
 	if !cursor.DeleteAfter.IsZero() && cursor.TenantID != uuid.Nil() {
 		cp := cursor
 		cursorPtr = &cp
@@ -241,7 +240,7 @@ func (s *Service) ScanExpiredPendingDeletionTenants(
 		ids[i] = row.TenantID
 	}
 	last := rows[len(rows)-1]
-	nextCursor := ports.TenantPurgeCursor{
+	nextCursor := domain.TenantPurgeCursor{
 		DeleteAfter: last.DeleteAfter,
 		TenantID:    last.TenantID.UUID(),
 	}
@@ -251,9 +250,9 @@ func (s *Service) ScanExpiredPendingDeletionTenants(
 func (s *Service) listExpiredPendingDeletionTenantsGlobal(
 	ctx context.Context,
 	now time.Time,
-	cursor *ports.TenantPurgeCursor,
+	cursor *domain.TenantPurgeCursor,
 	limit int32,
-) ([]ports.ExpiredPendingDeletionTenant, error) {
+) ([]domain.ExpiredPendingDeletionTenant, error) {
 	if s.crossRead == nil {
 		// Single-tenant deployments forbid ScheduleTenantDeletion; treat an omitted worker/admin reader as an empty scan.
 		if s.settings.IsSingleTenant() {
@@ -261,10 +260,10 @@ func (s *Service) listExpiredPendingDeletionTenantsGlobal(
 		}
 		return nil, shared.NotConfigured("tenant global reader")
 	}
-	var rows []ports.ExpiredPendingDeletionTenant
+	var rows []domain.ExpiredPendingDeletionTenant
 	err := s.crossRead.WithinCrossTenantRead(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 		var listErr error
-		rows, listErr = s.tenantPurge.ListExpiredPendingDeletionTenants(txCtx, r, now, cursor, limit)
+		rows, listErr = s.store.ListExpiredPendingDeletionTenants(txCtx, r, now, cursor, limit)
 		return listErr
 	})
 	return rows, err
@@ -272,11 +271,11 @@ func (s *Service) listExpiredPendingDeletionTenantsGlobal(
 
 // PersistTenantDeletion marks the tenant DELETED, revokes keys/invitations, and publishes TenantDeletedV1 inside tx.
 func (s *Service) PersistTenantDeletion(ctx context.Context, tx db.Tx, tenant public.Tenant, evt public.TenantDeletedV1) (public.Tenant, [][]byte, error) {
-	out, err := s.tenants.UpdateTenantStatus(ctx, tx, tenant.ID, tenant.Status, tenant.DeleteAfter, evt.DeletedAt)
+	out, err := s.store.UpdateTenantStatus(ctx, tx, tenant.ID, tenant.Status, tenant.DeleteAfter, evt.DeletedAt)
 	if err != nil {
 		return public.Tenant{}, nil, err
 	}
-	digests, err := s.tenantPurge.RevokeTenantCredentialsForDeletion(ctx, tx, tenant.ID, evt.DeletedAt)
+	digests, err := s.store.RevokeTenantCredentialsForDeletion(ctx, tx, tenant.ID, evt.DeletedAt)
 	if err != nil {
 		return public.Tenant{}, nil, err
 	}
@@ -294,7 +293,7 @@ func (s *Service) checkTenantDeletion(ctx context.Context, actor public.TenantAc
 	if err := s.checkTenantActor(actor); err != nil {
 		return err
 	}
-	if s.events == nil || s.tenants == nil {
+	if s.events == nil || s.store == nil {
 		return shared.NotConfigured("tenant deletion ports")
 	}
 	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermTenantDelete); err != nil {

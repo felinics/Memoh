@@ -8,8 +8,7 @@ import (
 
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/felinics/memoh/v2/server/domains/site/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/site/internal/service/meta"
+	"github.com/felinics/memoh/v2/server/domains/site/internal/service"
 	"github.com/felinics/memoh/v2/server/domains/site/internal/transport"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
@@ -46,7 +45,7 @@ type Dependencies struct {
 
 // Module is the thin composition facade for the site capability discovery domain.
 type Module struct {
-	svc     *meta.Service
+	svc     *service.Service
 	handler *transport.Handler
 }
 
@@ -88,25 +87,19 @@ func New(cfg Config, deps Dependencies) *Module {
 		ErrorTracking: cfg.ErrorTracking,
 	}
 
-	var resolveAdmission func(context.Context) meta.AdmissionState
+	var resolveAdmission func(context.Context) service.AdmissionState
 	if deps.Admission != nil {
-		resolveAdmission = func(ctx context.Context) meta.AdmissionState {
-			state := deps.Admission(ctx)
-			return meta.AdmissionState{
-				OpenSignup:              state.OpenSignup,
-				WaitlistEnabled:         state.WaitlistEnabled,
-				AllowTenantInviteSignup: state.AllowTenantInviteSignup,
-			}
+		resolveAdmission = func(ctx context.Context) service.AdmissionState {
+			return service.AdmissionState(deps.Admission(ctx))
 		}
 	}
 
-	recorder := metrics.NewRecorder(deps.MeterProvider)
-	svc := meta.NewService(baseMeta, meta.Options{
+	svc := service.NewService(baseMeta, service.Options{
 		ExtraFeatures:     deps.Features,
 		Admission:         resolveAdmission,
 		NeedsInitialSetup: deps.NeedsInitialSetup,
 		Captcha:           deps.Captcha,
-		Metrics:           recorder,
+		MeterProvider:     deps.MeterProvider,
 	})
 	return &Module{
 		svc:     svc,

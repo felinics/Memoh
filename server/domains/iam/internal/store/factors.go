@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -58,12 +57,12 @@ func (s *Store) ClearOtherSessionsStepUp(ctx context.Context, tx db.GlobalTx, us
 }
 
 // ListPasskeys returns the customer's credential records, newest first.
-func (s *Store) ListPasskeys(ctx context.Context, tx db.GlobalTx, user public.UserID) ([]ports.Passkey, error) {
+func (s *Store) ListPasskeys(ctx context.Context, tx db.GlobalTx, user public.UserID) ([]domain.Passkey, error) {
 	rows, err := s.q.ListPasskeys(ctx, raw.UnwrapGlobalTx(tx), user.UUID())
 	if err != nil {
 		return nil, storeError(err, "failed to list passkeys")
 	}
-	out := make([]ports.Passkey, 0, len(rows))
+	out := make([]domain.Passkey, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, toPasskey(row))
 	}
@@ -71,10 +70,18 @@ func (s *Store) ListPasskeys(ctx context.Context, tx db.GlobalTx, user public.Us
 }
 
 // InsertPasskey stores a globally unique authenticator credential.
-func (s *Store) InsertPasskey(ctx context.Context, tx db.GlobalTx, key ports.Passkey) (public.Passkey, error) {
+func (s *Store) InsertPasskey(ctx context.Context, tx db.GlobalTx, key domain.Passkey) (public.Passkey, error) {
+	aaguid := key.AAGUID
+	if aaguid == nil {
+		aaguid = []byte{}
+	}
+	transports := key.Transports
+	if transports == nil {
+		transports = []string{}
+	}
 	row, err := s.q.InsertPasskey(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.InsertPasskeyParams{
 		ID: key.ID, UserID: key.UserID.UUID(), CredentialID: key.CredentialID, PublicKey: key.PublicKey,
-		AttestationType: key.AttestationType, Aaguid: key.AAGUID, SignCount: key.SignCount, Transports: key.Transports,
+		AttestationType: key.AttestationType, Aaguid: aaguid, SignCount: key.SignCount, Transports: transports,
 		BackupEligible: key.BackupEligible, BackupState: key.BackupState, Nickname: key.Nickname, CreatedAt: key.CreatedAt,
 	})
 	if isPgCode(err, pgerrcode.UniqueViolation) && constraintName(err) == constraintPasskeyCredentialID {
@@ -90,7 +97,7 @@ func (s *Store) FindPasskeyOwner(ctx context.Context, tx db.GlobalTx, credential
 }
 
 // UsePasskey records authenticator state after a successful assertion.
-func (s *Store) UsePasskey(ctx context.Context, tx db.GlobalTx, key ports.Passkey, at time.Time) error {
+func (s *Store) UsePasskey(ctx context.Context, tx db.GlobalTx, key domain.Passkey, at time.Time) error {
 	return storeError(s.q.UsePasskey(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.UsePasskeyParams{
 		ID: key.ID, SignCount: key.SignCount, BackupState: key.BackupState, LastUsedAt: &at,
 	}), "failed to record passkey use")
@@ -132,7 +139,7 @@ func (s *Store) HasOAuthIdentity(ctx context.Context, tx db.GlobalTx, user publi
 	return ok, storeError(err, "failed to check linked identities")
 }
 
-func toPasskey(row sqlcgen.IamPasskeyCredential) ports.Passkey {
+func toPasskey(row sqlcgen.IamPasskeyCredential) domain.Passkey {
 	var credID string
 	if len(row.CredentialID) > 0 {
 		credID = base64.RawURLEncoding.EncodeToString(row.CredentialID)
@@ -147,7 +154,7 @@ func toPasskey(row sqlcgen.IamPasskeyCredential) ports.Passkey {
 		CredentialID:   credID,
 		AAGUID:         formatAAGUID(row.Aaguid),
 	}
-	return ports.Passkey{
+	return domain.Passkey{
 		Passkey: metadata,
 		UserID:  public.UserIDFromUUID(row.UserID), CredentialID: row.CredentialID, PublicKey: row.PublicKey,
 		AttestationType: row.AttestationType, AAGUID: row.Aaguid, SignCount: row.SignCount, Transports: row.Transports,
@@ -184,7 +191,7 @@ func (s *Store) GetMFAStatus(ctx context.Context, tx db.GlobalTx, user public.Us
 
 // GetUserPasswordHash returns the stored Argon2id PHC hash for user under actor-scoped FORCE RLS,
 // or (zero, false, nil) if none is set.
-func (s *Store) GetUserPasswordHash(ctx context.Context, tx db.GlobalTx, user public.UserID) (ports.UserPassword, bool, error) {
+func (s *Store) GetUserPasswordHash(ctx context.Context, tx db.GlobalTx, user public.UserID) (UserPassword, bool, error) {
 	var row sqlcgen.IamUserPassword
 	err := db.WithActorScope(ctx, tx, user.UUID(), func(actorCtx context.Context) error {
 		var qErr error
@@ -192,12 +199,12 @@ func (s *Store) GetUserPasswordHash(ctx context.Context, tx db.GlobalTx, user pu
 		return qErr
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ports.UserPassword{}, false, nil
+		return UserPassword{}, false, nil
 	}
 	if err != nil {
-		return ports.UserPassword{}, false, storeError(err, "failed to query user password")
+		return UserPassword{}, false, storeError(err, "failed to query user password")
 	}
-	return ports.UserPassword{
+	return UserPassword{
 		UserID:       public.UserIDFromUUID(row.UserID),
 		PasswordHash: row.PasswordHash,
 		UpdatedAt:    row.UpdatedAt,
@@ -235,19 +242,19 @@ func (s *Store) DeleteUserPassword(ctx context.Context, tx db.WriteTx, user publ
 }
 
 // GetTOTPFactor returns the factor, or a zero value if none was enrolled.
-func (s *Store) GetTOTPFactor(ctx context.Context, tx db.GlobalTx, user public.UserID) (ports.TOTPFactor, error) {
+func (s *Store) GetTOTPFactor(ctx context.Context, tx db.GlobalTx, user public.UserID) (TOTPFactor, error) {
 	row, err := s.q.GetTOTPFactor(ctx, raw.UnwrapGlobalTx(tx), user.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ports.TOTPFactor{}, nil
+		return TOTPFactor{}, nil
 	}
-	return ports.TOTPFactor{
+	return TOTPFactor{
 		UserID: public.UserIDFromUUID(row.UserID), SecretCiphertext: row.SecretCiphertext,
 		VerifiedAt: row.VerifiedAt, LastUsedStep: row.LastUsedStep, UpdatedAt: row.UpdatedAt,
 	}, storeError(err, "failed to get TOTP factor")
 }
 
 // UpsertPendingTOTP replaces an unverified secret without overwriting an active factor.
-func (s *Store) UpsertPendingTOTP(ctx context.Context, tx db.GlobalTx, factor ports.TOTPFactor) error {
+func (s *Store) UpsertPendingTOTP(ctx context.Context, tx db.GlobalTx, factor TOTPFactor) error {
 	n, err := s.q.UpsertPendingTOTP(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.UpsertPendingTOTPParams{
 		UserID: factor.UserID.UUID(), SecretCiphertext: factor.SecretCiphertext, CreatedAt: factor.UpdatedAt,
 	})
@@ -271,14 +278,14 @@ func (s *Store) DeleteTOTP(ctx context.Context, tx db.GlobalTx, user public.User
 }
 
 // ListUnusedRecoveryCodes reads only unused recovery verifiers for the customer.
-func (s *Store) ListUnusedRecoveryCodes(ctx context.Context, tx db.GlobalTx, user public.UserID) ([]ports.RecoveryCode, error) {
+func (s *Store) ListUnusedRecoveryCodes(ctx context.Context, tx db.GlobalTx, user public.UserID) ([]RecoveryCode, error) {
 	rows, err := s.q.ListUnusedRecoveryCodes(ctx, raw.UnwrapGlobalTx(tx), user.UUID())
 	if err != nil {
 		return nil, storeError(err, "failed to get recovery codes")
 	}
-	out := make([]ports.RecoveryCode, 0, len(rows))
+	out := make([]RecoveryCode, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, ports.RecoveryCode{ID: row.ID, HMAC: row.CodeHmac})
+		out = append(out, RecoveryCode{ID: row.ID, HMAC: row.CodeHmac})
 	}
 	return out, nil
 }
@@ -297,7 +304,7 @@ func (s *Store) DeleteAllRecoveryCodes(ctx context.Context, tx db.GlobalTx, user
 }
 
 // InsertRecoveryCode stores only the code verifier, never plaintext.
-func (s *Store) InsertRecoveryCode(ctx context.Context, tx db.GlobalTx, user public.UserID, code ports.RecoveryCode, at time.Time) error {
+func (s *Store) InsertRecoveryCode(ctx context.Context, tx db.GlobalTx, user public.UserID, code RecoveryCode, at time.Time) error {
 	return storeError(s.q.InsertRecoveryCode(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.InsertRecoveryCodeParams{
 		ID: code.ID, UserID: user.UUID(), CodeHmac: code.HMAC, CreatedAt: at,
 	}), "failed to save recovery code")

@@ -10,16 +10,20 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/felinics/memoh/v2/server/domains/_template/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/_template/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 )
 
-var _ ports.ItemRepo = (*Store)(nil)
+// ListItemsParams carries tenant-scoped persistence parameters for listing items.
+// Exported store DTOs use only neutral Go and domain types (never pgx, pgtype, pgconn, db/raw, or sqlcgen types).
+type ListItemsParams struct {
+	TenantID uuid.UUID
+	Limit    int32
+}
 
-// Store implements ports.ItemRepo while translating driver errors into safe domain apperr values.
+// Store owns PostgreSQL persistence for the template domain and translates driver errors into safe domain apperr values.
 type Store struct{}
 
 // New constructs a Store instance.
@@ -40,7 +44,7 @@ func (s *Store) CountItems(_ context.Context, r db.Reader, _ uuid.UUID) (int64, 
 }
 
 // ListItems demonstrates unwrapping db.Reader (guaranteed to carry SET LOCAL app.tenant_id).
-func (s *Store) ListItems(_ context.Context, r db.Reader, _ uuid.UUID, _ int32) ([]public.Item, error) {
+func (s *Store) ListItems(_ context.Context, r db.Reader, _ ListItemsParams) ([]public.Item, error) {
 	_ = raw.UnwrapReader(r)
 	return []public.Item{}, nil
 }

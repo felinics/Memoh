@@ -9,6 +9,8 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 )
 
+const defaultTestLocale = "en"
+
 // DefaultNow returns a deterministic UTC timestamp suitable for IAM unit tests.
 func DefaultNow() time.Time {
 	return time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)

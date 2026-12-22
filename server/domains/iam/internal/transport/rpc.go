@@ -3,6 +3,7 @@ package transport
 
 import (
 	"context"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1/iamauthzv1connect"
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
@@ -154,7 +155,14 @@ type CredentialService interface {
 
 // AuthzService is the narrow internal verification contract used by AuthzHandler.
 type AuthzService interface {
-	ResolveAccess(ctx context.Context, in ports.ResolveAccessInput) (ports.ResolveAccessResult, error)
+	ResolveAccess(ctx context.Context, in credential.ResolveAccessInput) (credential.ResolveAccessResult, error)
+}
+
+// AvatarReader validates avatar routes and serves immutable avatar objects over HTTP.
+type AvatarReader interface {
+	ValidatePath(kind, id, file string) (string, error)
+	Head(ctx context.Context, key string) (int64, error)
+	Open(ctx context.Context, key string) (io.ReadCloser, int64, error)
 }
 
 // Services bundles the orthogonal IAM domain service collaborators wired into the 5 transport handlers.
@@ -169,7 +177,7 @@ type Services struct {
 	Credential        CredentialService
 	Authz             AuthzService
 	Providers         *iamspi.IdentityProviderRegistry
-	Avatars           ports.AvatarStore
+	Avatars           AvatarReader
 }
 
 // Options controls cookie and redirect route settings for IAM HTTP and ConnectRPC handlers.
@@ -207,7 +215,7 @@ type Handlers struct {
 	Authz      *AuthzHandler
 
 	oauth     *customerOAuthRoutes
-	avatars   ports.AvatarStore
+	avatars   AvatarReader
 	options   Options
 	providers *iamspi.IdentityProviderRegistry
 }

@@ -10,9 +10,9 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -84,7 +84,7 @@ func (s *Service) SendEmailOTP(ctx context.Context, in public.SendEmailOTPInput,
 		s.mailer.LogUnavailable(ctx, "send_email_otp")
 		return public.SendEmailOTPResult{}, shared.EmailDeliveryUnavailable("email OTP")
 	}
-	if s.settings.OTPPepper.IsEmpty() || s.otp == nil {
+	if s.settings.OTPPepper.IsEmpty() || s.store == nil {
 		return public.SendEmailOTPResult{}, shared.NotConfigured("email OTP pepper and repository")
 	}
 	if limitErr := s.rates.LimitPublicRequest(ctx, rateLimitOTPSend, in.ClientIP, email); limitErr != nil {
@@ -133,7 +133,7 @@ func (s *Service) saveOTPChallengeContextIfNeeded(
 	if (inviteToken == "" && signupInviteCode == "") || s.ceremonies == nil {
 		return false, nil
 	}
-	meta := ports.OTPChallengeContext{
+	meta := store.OTPChallengeContext{
 		TenantInvitationToken: inviteToken,
 		SignupInviteCode:      signupInviteCode,
 		ExpiresAt:             expiresAt,
@@ -172,7 +172,7 @@ func (s *Service) sendEmailOTPTx(
 		return false, err
 	}
 	challenge.Record.MagicTokenSHA256 = magicDigest
-	if err := s.otp.CreateOTPChallenge(ctx, tx, challenge.Record); err != nil {
+	if err := s.store.CreateOTPChallenge(ctx, tx, challenge.Record); err != nil {
 		return false, err
 	}
 	magicURL := strings.TrimRight(strings.TrimSpace(s.settings.FrontendBaseURL), "/") + s.settings.LoginMagicPathOrDefault() + "#" + magicToken
@@ -342,7 +342,7 @@ func isConsumedOTPOutcome(outcome public.AuthOutcome) bool {
 }
 
 func (s *Service) verifyMagicLinkChallenge(ctx context.Context, in public.VerifyEmailMagicLinkInput, tokenDigest []byte) (LoginDecision, uuid.UUID, error) {
-	if s.otp == nil || s.users == nil {
+	if s.store == nil {
 		return LoginDecision{}, uuid.Nil(), shared.NotConfigured("customer database ports")
 	}
 	var (
@@ -382,7 +382,7 @@ func (s *Service) verifyMagicLinkChallenge(ctx context.Context, in public.Verify
 }
 
 func (s *Service) lockMagicLinkChallengeTx(ctx context.Context, tx db.GlobalTx, tokenDigest []byte) (domain.OTPChallengeRecord, error) {
-	challengeEmail, err := s.otp.GetOTPChallengeEmailByMagicToken(ctx, tx, tokenDigest)
+	challengeEmail, err := s.store.GetOTPChallengeEmailByMagicToken(ctx, tx, tokenDigest)
 	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
 		return domain.OTPChallengeRecord{}, domain.OTPInvalid()
 	}
@@ -391,10 +391,10 @@ func (s *Service) lockMagicLinkChallengeTx(ctx context.Context, tx db.GlobalTx, 
 	}
 	// Acquire the admission email lock before locking the challenge row to preserve
 	// LockAdmissionEmail -> iam_otp_challenges ordering against concurrent email changes.
-	if err = s.users.LockAdmissionEmail(ctx, tx, challengeEmail); err != nil {
+	if err = s.store.LockAdmissionEmail(ctx, tx, challengeEmail); err != nil {
 		return domain.OTPChallengeRecord{}, err
 	}
-	row, err := s.otp.GetOTPChallengeForUpdateByMagicToken(ctx, tx, tokenDigest)
+	row, err := s.store.GetOTPChallengeForUpdateByMagicToken(ctx, tx, tokenDigest)
 	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
 		return domain.OTPChallengeRecord{}, domain.OTPInvalid()
 	}
@@ -422,12 +422,12 @@ func (s *Service) magicLinkSignup(in public.VerifyEmailMagicLinkInput, challenge
 }
 
 func (s *Service) revalidateMagicLinkChallenge(ctx context.Context, tx db.Tx, challengeID uuid.UUID, tokenDigest []byte, email string) error {
-	if s.users != nil {
-		if err := s.users.LockAdmissionEmail(ctx, tx, email); err != nil {
+	if s.store != nil {
+		if err := s.store.LockAdmissionEmail(ctx, tx, email); err != nil {
 			return err
 		}
 	}
-	row, err := s.otp.GetOTPChallengeForUpdateByMagicToken(ctx, tx, tokenDigest)
+	row, err := s.store.GetOTPChallengeForUpdateByMagicToken(ctx, tx, tokenDigest)
 	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
 		return domain.OTPInvalid()
 	}
@@ -499,7 +499,7 @@ func (s *Service) verifyEmailOTP(ctx context.Context, in public.VerifyEmailOTPIn
 }
 
 func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmailOTPInput) (LoginDecision, error) {
-	if s.otp == nil || s.users == nil {
+	if s.store == nil {
 		return LoginDecision{}, shared.NotConfigured("customer database ports")
 	}
 	var out LoginDecision
@@ -518,10 +518,10 @@ func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmai
 		matched := (in.Email == "" || in.Email == row.EmailNormalized) && s.correctOTPCode(row, in.Code)
 		if recErr := challenge.RecordVerification(otpPurpose, in.Email, matched, now); recErr != nil {
 			denial = recErr
-			if _, updErr := s.otp.AttemptOrConsumeOTPChallenge(txCtx, tx, row.ID, now, false); updErr != nil {
+			if _, updErr := s.store.AttemptOrConsumeOTPChallenge(txCtx, tx, row.ID, now, false); updErr != nil {
 				return updErr
 			}
-			return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
+			return s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 				ID:               uuid.NewV7(),
 				OccurredAt:       now,
 				ActorType:        shared.SecurityActorAnonymous,
@@ -547,7 +547,7 @@ func (s *Service) verifyLoginChallenge(ctx context.Context, in public.VerifyEmai
 }
 
 func (s *Service) lockLoginChallengeTx(ctx context.Context, tx db.GlobalTx, challengeID uuid.UUID) (domain.OTPChallengeRecord, error) {
-	challengeEmail, err := s.otp.GetOTPChallengeEmail(ctx, tx, challengeID)
+	challengeEmail, err := s.store.GetOTPChallengeEmail(ctx, tx, challengeID)
 	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
 		return domain.OTPChallengeRecord{}, domain.OTPInvalid()
 	}
@@ -556,10 +556,10 @@ func (s *Service) lockLoginChallengeTx(ctx context.Context, tx db.GlobalTx, chal
 	}
 	// Acquire the admission email lock before locking the challenge row to preserve
 	// LockAdmissionEmail -> iam_otp_challenges ordering against concurrent email changes.
-	if err = s.users.LockAdmissionEmail(ctx, tx, challengeEmail); err != nil {
+	if err = s.store.LockAdmissionEmail(ctx, tx, challengeEmail); err != nil {
 		return domain.OTPChallengeRecord{}, err
 	}
-	row, err := s.otp.GetOTPChallengeForUpdate(ctx, tx, challengeID)
+	row, err := s.store.GetOTPChallengeForUpdate(ctx, tx, challengeID)
 	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
 		return domain.OTPChallengeRecord{}, domain.OTPInvalid()
 	}
@@ -609,8 +609,8 @@ func (s *Service) decideVerifiedLogin(
 	in public.VerifyEmailOTPInput,
 	consumeOnAdmissionPause bool,
 ) (LoginDecision, error) {
-	if s.users != nil {
-		if err := s.users.LockAdmissionEmail(ctx, tx, email); err != nil {
+	if s.store != nil {
+		if err := s.store.LockAdmissionEmail(ctx, tx, email); err != nil {
 			return LoginDecision{}, err
 		}
 	}
@@ -735,17 +735,13 @@ func (s *Service) decideSignup(
 }
 
 // IssueAdmissionTicketIfEligible mints a short-lived opaque admission ticket outside any PostgreSQL
-// transaction when a verified signup was paused by restricted admission and the configured hook
-// implements iamspi.AdmissionTicketIssuer. Transient store errors degrade gracefully.
+// transaction when a verified signup was paused by restricted admission and an AdmissionTicketIssuer
+// is configured. Transient store errors degrade gracefully.
 func (s *Service) IssueAdmissionTicketIfEligible(ctx context.Context, decision LoginDecision) string {
-	if decision.VerifiedAdmissionEmail == "" || s.signupAdmission == nil {
+	if decision.VerifiedAdmissionEmail == "" || s.admissionTicketIssuer == nil {
 		return ""
 	}
-	issuer, ok := s.signupAdmission.(iamspi.AdmissionTicketIssuer)
-	if !ok || issuer == nil {
-		return ""
-	}
-	ticket, err := issuer.IssueAdmissionTicket(ctx, iamspi.AdmissionTicketInput{
+	ticket, err := s.admissionTicketIssuer.IssueAdmissionTicket(ctx, iamspi.AdmissionTicketInput{
 		Outcome:         decision.Result.Outcome,
 		EmailNormalized: decision.VerifiedAdmissionEmail,
 		DisplayName:     decision.VerifiedAdmissionDisplayName,
@@ -920,7 +916,7 @@ func (s *Service) ProvisionVerifiedUser(ctx context.Context, in VerifiedSignup, 
 }
 
 func (s *Service) provisionSingleTenantBootstrap(ctx context.Context, in VerifiedSignup, decision LoginDecision) (public.LoginResult, error) {
-	if s.instanceState == nil {
+	if s.store == nil {
 		return public.LoginResult{}, shared.NotConfigured("instance state repository")
 	}
 	userID := public.NewUserID()
@@ -966,10 +962,10 @@ func (s *Service) executeSingleTenantBootstrapTx(
 	tenantID public.TenantID,
 	userAvatarKey string,
 ) (public.LoginResult, public.TenantID, error) {
-	if lockErr := s.instanceState.LockInstanceBootstrap(txCtx, gtx); lockErr != nil {
+	if lockErr := s.store.LockInstanceBootstrap(txCtx, gtx); lockErr != nil {
 		return public.LoginResult{}, public.TenantID{}, lockErr
 	}
-	existing, initialized, stateErr := s.instanceState.GetInstanceState(txCtx, gtx)
+	existing, initialized, stateErr := s.store.GetInstanceState(txCtx, gtx)
 	if stateErr != nil {
 		return public.LoginResult{}, public.TenantID{}, stateErr
 	}
@@ -985,10 +981,10 @@ func (s *Service) executeSingleTenantBootstrapTx(
 		return public.LoginResult{}, public.TenantID{}, scopeErr
 	}
 	now := s.clock.Now()
-	if _, insErr := s.instanceState.InsertInstanceState(txCtx, gtx, tenantID, now); insErr != nil {
+	if _, insErr := s.store.InsertInstanceState(txCtx, gtx, tenantID, now); insErr != nil {
 		return public.LoginResult{}, public.TenantID{}, insErr
 	}
-	err := s.security.RecordEvent(txCtx, gtx, ports.AuthSecurityEvent{
+	err := s.security.RecordEvent(txCtx, gtx, domain.AuthSecurityEvent{
 		ID:               uuid.NewV7(),
 		OccurredAt:       now,
 		ActorType:        shared.SecurityActorCustomer,
@@ -1027,13 +1023,13 @@ func (s *Service) provisionNewTenantUser(
 ) error {
 	return s.tx.WithinTenantTx(ctx, tenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
 		var ownedTenantIDs []public.TenantID
-		if s.tenants != nil && s.tenantMembers != nil {
-			if lockErr := s.tenants.LockTenantOwner(txCtx, tx, userID); lockErr != nil {
+		if s.store != nil {
+			if lockErr := s.store.LockTenantOwner(txCtx, tx, userID); lockErr != nil {
 				return lockErr
 			}
 			if listErr := db.WithActorScope(txCtx, tx, userID.UUID(), func(aCtx context.Context) error {
 				var err error
-				ownedTenantIDs, err = s.tenantMembers.ListOwnedActiveTenantIDsInTx(aCtx, tx, userID, s.policy.OwnerRoles())
+				ownedTenantIDs, err = s.store.ListOwnedActiveTenantIDsInTx(aCtx, tx, userID, s.policy.OwnerRoles())
 				return err
 			}); listErr != nil {
 				return listErr
@@ -1134,7 +1130,7 @@ func (s *Service) provisionInTenant(
 		return public.LoginResult{}, err
 	}
 	userAgg.Record.AvatarObjectKey = userAvatarKey
-	user, err := s.users.InsertUser(ctx, tx, userAgg.Record)
+	user, err := s.store.InsertUser(ctx, tx, userAgg.Record)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
@@ -1175,8 +1171,8 @@ func (s *Service) prepareSignupInTenant(
 	if err := in.Validate(ctx, tx, decision.Email); err != nil {
 		return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
 	}
-	if s.users != nil {
-		if err := s.users.LockAdmissionEmail(ctx, tx, decision.Email); err != nil {
+	if s.store != nil {
+		if err := s.store.LockAdmissionEmail(ctx, tx, decision.Email); err != nil {
 			return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
 		}
 	}
@@ -1302,12 +1298,12 @@ func (s *Service) resolveInitialTenantIdentity(user public.User, decision LoginD
 func (s *Service) revalidateChallenge(ctx context.Context, tx db.Tx, in public.VerifyEmailOTPInput, email string) error {
 	// Acquire the admission email lock before locking the challenge row to match
 	// verifyLoginChallenge and prevent AB-BA deadlocks with concurrent email changes.
-	if s.users != nil {
-		if err := s.users.LockAdmissionEmail(ctx, tx, email); err != nil {
+	if s.store != nil {
+		if err := s.store.LockAdmissionEmail(ctx, tx, email); err != nil {
 			return err
 		}
 	}
-	row, err := s.otp.GetOTPChallengeForUpdate(ctx, tx, in.ChallengeID)
+	row, err := s.store.GetOTPChallengeForUpdate(ctx, tx, in.ChallengeID)
 	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
 		return domain.OTPInvalid()
 	}
@@ -1322,7 +1318,7 @@ func (s *Service) revalidateChallenge(ctx context.Context, tx db.Tx, in public.V
 }
 
 func (s *Service) consumeChallenge(ctx context.Context, tx db.WriteTx, id uuid.UUID) error {
-	ok, err := s.otp.AttemptOrConsumeOTPChallenge(ctx, tx, id, s.clock.Now(), true)
+	ok, err := s.store.AttemptOrConsumeOTPChallenge(ctx, tx, id, s.clock.Now(), true)
 	if err != nil {
 		return err
 	}

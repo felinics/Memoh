@@ -12,27 +12,22 @@ import (
 	"sync"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/avatar"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
-var _ ports.AvatarStore = (*FakeAvatarStore)(nil)
-
 type memAvatarObjects struct {
 	mu                sync.Mutex
 	objects           map[string][]byte
-	putErr            error
+	afterPutFunc      func(key string)
 	headErr           error
 	getErr            error
-	deleteErr         error
 	readErr           error
 	zeroContentLength bool
 	headCalls         int
 	getCalls          int
 	puts              []string
-	deletes           []string
 }
 
 type failingReader struct {
@@ -40,7 +35,7 @@ type failingReader struct {
 	err error
 }
 
-// FakeAvatarStore is a thread-safe in-memory ports.AvatarStore backed by the real avatar.Store
+// FakeAvatarStore is a thread-safe in-memory avatar store backed by the real avatar.Store
 // sanitization and key-validation logic.
 type FakeAvatarStore struct {
 	inner     *avatar.Store
@@ -59,12 +54,9 @@ func (f *failingReader) Read(p []byte) (int, error) {
 
 func (m *memAvatarObjects) PutObject(_ context.Context, in storage.PutObjectInput) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.putErr != nil {
-		return m.putErr
-	}
 	raw, err := io.ReadAll(in.Body)
 	if err != nil {
+		m.mu.Unlock()
 		return err
 	}
 	if m.objects == nil {
@@ -72,6 +64,11 @@ func (m *memAvatarObjects) PutObject(_ context.Context, in storage.PutObjectInpu
 	}
 	m.objects[in.Key] = bytes.Clone(raw)
 	m.puts = append(m.puts, in.Key)
+	afterPut := m.afterPutFunc
+	m.mu.Unlock()
+	if afterPut != nil {
+		afterPut(in.Key)
+	}
 	return nil
 }
 
@@ -125,10 +122,6 @@ func (m *memAvatarObjects) GetObject(_ context.Context, key string) (io.ReadClos
 func (m *memAvatarObjects) DeleteObject(_ context.Context, key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.deletes = append(m.deletes, key)
-	if m.deleteErr != nil {
-		return m.deleteErr
-	}
 	if _, ok := m.objects[key]; !ok {
 		return apperr.New(apperr.KindNotFound, storage.CodeObjectNotFound, "object not found")
 	}
@@ -208,11 +201,11 @@ func (f *FakeAvatarStore) SetFetchFunc(fn func(ctx context.Context, rawURL strin
 	f.fetchFunc = fn
 }
 
-// SetPutErr configures PutObject to fail with err until cleared.
-func (f *FakeAvatarStore) SetPutErr(err error) {
+// SetAfterPutFunc registers a callback invoked right after each successful PutObject.
+func (f *FakeAvatarStore) SetAfterPutFunc(fn func(key string)) {
 	f.objects.mu.Lock()
 	defer f.objects.mu.Unlock()
-	f.objects.putErr = err
+	f.objects.afterPutFunc = fn
 }
 
 // SetHeadErr configures HeadObject to fail with err until cleared.
@@ -227,13 +220,6 @@ func (f *FakeAvatarStore) SetGetErr(err error) {
 	f.objects.mu.Lock()
 	defer f.objects.mu.Unlock()
 	f.objects.getErr = err
-}
-
-// SetDeleteErr configures DeleteObject to fail with err until cleared.
-func (f *FakeAvatarStore) SetDeleteErr(err error) {
-	f.objects.mu.Lock()
-	defer f.objects.mu.Unlock()
-	f.objects.deleteErr = err
 }
 
 // SetReadErr configures the stream returned by GetObject to fail with err after delivering buffered bytes.
@@ -304,13 +290,6 @@ func (f *FakeAvatarStore) Puts() []string {
 	f.objects.mu.Lock()
 	defer f.objects.mu.Unlock()
 	return slices.Clone(f.objects.puts)
-}
-
-// Deletes returns the chronological history of DeleteObject keys.
-func (f *FakeAvatarStore) Deletes() []string {
-	f.objects.mu.Lock()
-	defer f.objects.mu.Unlock()
-	return slices.Clone(f.objects.deletes)
 }
 
 // SamplePNG builds a valid solid-color PNG image of size width x height.

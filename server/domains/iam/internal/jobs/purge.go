@@ -7,7 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -40,7 +41,7 @@ type AvatarDeleter interface {
 // TenantPurger finalizes a scheduled tenant deletion after its grace period expires and scans overdue tenants for recovery.
 type TenantPurger interface {
 	PurgeExpiredTenant(ctx context.Context, tenantID public.TenantID) error
-	ScanExpiredPendingDeletionTenants(ctx context.Context, now time.Time, cursor ports.TenantPurgeCursor, limit int) ([]public.TenantID, ports.TenantPurgeCursor, bool, error)
+	ScanExpiredPendingDeletionTenants(ctx context.Context, now time.Time, cursor domain.TenantPurgeCursor, limit int) ([]public.TenantID, domain.TenantPurgeCursor, bool, error)
 }
 
 // OperationalCleaner deletes one bounded batch of expired ephemeral IAM auth artifacts.
@@ -88,13 +89,13 @@ func Register(reg *kerneljobs.Registry, purger TenantPurger, cleaner Operational
 		return
 	}
 	app.RegisterStandardQueues(reg)
-	kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[ports.AvatarDeleteJobArgs]{
+	kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[shared.AvatarDeleteJobArgs]{
 		Timeout: defaultAvatarDeleteTimeout,
 		Recovery: kerneljobs.Recovery{
 			Kind:   kerneljobs.RecoveryDisposable,
 			Reason: "database avatar_object_key is already cleared or superseded in the committing transaction; failed deletes retry up to 12 attempts and remaining unreferenced blobs are reclaimed by bucket lifecycle rules",
 		},
-		Handle: func(ctx context.Context, job kerneljobs.Job[ports.AvatarDeleteJobArgs]) error {
+		Handle: func(ctx context.Context, job kerneljobs.Job[shared.AvatarDeleteJobArgs]) error {
 			if opts.Avatars == nil {
 				return errAvatarDeleteStorageUnconfigured
 			}
@@ -102,13 +103,13 @@ func Register(reg *kerneljobs.Registry, purger TenantPurger, cleaner Operational
 		},
 	})
 	if purger != nil {
-		kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[ports.TenantPurgeJobArgs]{
+		kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[shared.TenantPurgeJobArgs]{
 			Timeout: defaultPurgeTimeout,
 			Recovery: kerneljobs.Recovery{
 				Kind:      kerneljobs.RecoverySweeper,
-				ScannerID: ports.TenantPurgeSweeperID,
+				ScannerID: shared.TenantPurgeSweeperID,
 			},
-			Handle: func(ctx context.Context, job kerneljobs.Job[ports.TenantPurgeJobArgs]) error {
+			Handle: func(ctx context.Context, job kerneljobs.Job[shared.TenantPurgeJobArgs]) error {
 				return purger.PurgeExpiredTenant(ctx, public.TenantIDFromUUID(job.Args.TenantID))
 			},
 		})
@@ -134,7 +135,7 @@ func Register(reg *kerneljobs.Registry, purger TenantPurger, cleaner Operational
 		maxBatches = defaultCleanupMaxBatches
 	}
 	kerneljobs.RegisterPeriodicCleanup(reg, kerneljobs.CleanupSpec{
-		ID:          ports.CleanupJobID,
+		ID:          shared.CleanupJobID,
 		Queue:       app.QueueMaintenance,
 		Interval:    interval,
 		Timeout:     timeout,
@@ -150,7 +151,7 @@ func Register(reg *kerneljobs.Registry, purger TenantPurger, cleaner Operational
 func BuildTenantPurgeSweeperSpec(
 	purger TenantPurger,
 	opts Options,
-) kerneljobs.FanoutSpec[ports.TenantPurgeCursor, public.TenantID, ports.TenantPurgeJobArgs] {
+) kerneljobs.FanoutSpec[domain.TenantPurgeCursor, public.TenantID, shared.TenantPurgeJobArgs] {
 	interval := opts.PurgeSweeperInterval
 	if interval <= 0 {
 		interval = defaultPurgeSweeperInterval
@@ -171,8 +172,8 @@ func BuildTenantPurgeSweeperSpec(
 	if enqueuer == nil {
 		enqueuer = unconfiguredEnqueuer{}
 	}
-	return kerneljobs.FanoutSpec[ports.TenantPurgeCursor, public.TenantID, ports.TenantPurgeJobArgs]{
-		ID:       ports.TenantPurgeSweeperID,
+	return kerneljobs.FanoutSpec[domain.TenantPurgeCursor, public.TenantID, shared.TenantPurgeJobArgs]{
+		ID:       shared.TenantPurgeSweeperID,
 		Queue:    app.QueueScheduler,
 		Interval: interval,
 		Timeout:  timeout,
@@ -181,8 +182,8 @@ func BuildTenantPurgeSweeperSpec(
 		Enqueuer: enqueuer,
 		Now:      opts.Now,
 		ScanPage: purger.ScanExpiredPendingDeletionTenants,
-		BuildJob: func(tenantID public.TenantID) (ports.TenantPurgeJobArgs, *kerneljobs.InsertOpts) {
-			return ports.TenantPurgeJobArgs{TenantID: tenantID.UUID()}, nil
+		BuildJob: func(tenantID public.TenantID) (shared.TenantPurgeJobArgs, *kerneljobs.InsertOpts) {
+			return shared.TenantPurgeJobArgs{TenantID: tenantID.UUID()}, nil
 		},
 	}
 }

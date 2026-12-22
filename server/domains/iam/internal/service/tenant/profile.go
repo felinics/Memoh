@@ -8,8 +8,8 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -52,11 +52,11 @@ func (s *Service) CreateTenant(ctx context.Context, in public.CreateTenantInput)
 	id := public.NewTenantID()
 	now := s.clock.Now()
 	autoSlug := strings.TrimSpace(in.Slug) == ""
-	tenantAgg, createdEvt, err := newCreateTenantAggregate(id, in, now, autoSlug)
+	tenantAgg, createdEvt, err := s.newCreateTenantAggregate(id, in, now, autoSlug)
 	if err != nil {
 		return public.Membership{}, err
 	}
-	if s.tx == nil || s.tenants == nil || s.tenantMembers == nil {
+	if s.tx == nil || s.store == nil {
 		return public.Membership{}, shared.NotConfigured("tenant database transactor")
 	}
 	out, err := s.persistCreatedTenantWithRetry(ctx, id, in, now, autoSlug, tenantAgg, createdEvt)
@@ -87,7 +87,7 @@ func (s *Service) persistCreatedTenantWithRetry(
 	)
 	for attempt := range attempts {
 		if attempt > 0 {
-			tenantAgg, createdEvt, err = newCreateTenantAggregate(id, in, now, true)
+			tenantAgg, createdEvt, err = s.newCreateTenantAggregate(id, in, now, true)
 			if err != nil {
 				return public.Membership{}, err
 			}
@@ -104,7 +104,7 @@ func (s *Service) persistCreatedTenantWithRetry(
 	return public.Membership{}, err
 }
 
-func newCreateTenantAggregate(
+func (s *Service) newCreateTenantAggregate(
 	id public.TenantID,
 	in public.CreateTenantInput,
 	now time.Time,
@@ -116,7 +116,7 @@ func newCreateTenantAggregate(
 			return nil, public.TenantCreatedV1{}, domain.FieldError("display_name", apperr.ViolationRequired, "display_name is required")
 		}
 		var err error
-		slug, err = domain.GenerateTenantSlug(in.DisplayName)
+		slug, err = s.generateSlug(in.DisplayName)
 		if err != nil {
 			return nil, public.TenantCreatedV1{}, err
 		}
@@ -131,7 +131,7 @@ func (s *Service) createTenantInTx(
 	tenantAgg *domain.Tenant,
 	createdEvt public.TenantCreatedV1,
 ) (public.Membership, error) {
-	if lockErr := s.tenants.LockTenantOwner(ctx, tx, ownerID); lockErr != nil {
+	if lockErr := s.store.LockTenantOwner(ctx, tx, ownerID); lockErr != nil {
 		return public.Membership{}, lockErr
 	}
 	if _, activeErr := s.sessions.ActiveUserForWrite(ctx, tx, ownerID); activeErr != nil {
@@ -140,7 +140,7 @@ func (s *Service) createTenantInTx(
 	var ownedTenantIDs []public.TenantID
 	if listErr := db.WithActorScope(ctx, tx, ownerID.UUID(), func(aCtx context.Context) error {
 		var qErr error
-		ownedTenantIDs, qErr = s.tenantMembers.ListOwnedActiveTenantIDsInTx(aCtx, tx, ownerID, s.policy.OwnerRoles())
+		ownedTenantIDs, qErr = s.store.ListOwnedActiveTenantIDsInTx(aCtx, tx, ownerID, s.policy.OwnerRoles())
 		return qErr
 	}); listErr != nil {
 		return public.Membership{}, listErr
@@ -162,11 +162,11 @@ func (s *Service) createTenantInTx(
 
 // PersistNewTenant inserts the Tenant, initial OWNER membership, and TenantCreatedV1 outbox event in tx.
 func (s *Service) PersistNewTenant(ctx context.Context, tx db.Tx, tenantAgg *domain.Tenant, evt public.TenantCreatedV1) (public.Membership, error) {
-	tenant, err := s.tenants.InsertTenant(ctx, tx, tenantAgg.Record)
+	tenant, err := s.store.InsertTenant(ctx, tx, tenantAgg.Record)
 	if err != nil {
 		return public.Membership{}, err
 	}
-	member, err := s.tenantMembers.InsertTenantMember(ctx, tx, tenantAgg.Members[0])
+	member, err := s.store.InsertTenantMember(ctx, tx, tenantAgg.Members[0])
 	if err != nil {
 		return public.Membership{}, err
 	}
@@ -187,11 +187,11 @@ func (s *Service) GetCurrentTenant(ctx context.Context, tenantID public.TenantID
 	if tenantID.IsZero() {
 		return public.Tenant{}, "", domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	if s.tx == nil || s.tenants == nil {
+	if s.tx == nil || s.store == nil {
 		return public.Tenant{}, "", shared.NotConfigured("database transactor")
 	}
 	ac, hasAuth := authctx.FromContext(ctx)
-	needRole := hasAuth && ac.CredentialKind != authctx.CredentialTenantAPIKey && ac.ActorID != uuid.Nil() && s.tenantMembers != nil
+	needRole := hasAuth && ac.CredentialKind != authctx.CredentialTenantAPIKey && ac.ActorID != uuid.Nil()
 	var (
 		out  public.Tenant
 		role public.Role
@@ -202,9 +202,9 @@ func (s *Service) GetCurrentTenant(ctx context.Context, tenantID public.TenantID
 			readErr error
 		)
 		if needRole {
-			tenant, role, readErr = s.tenants.GetTenantWithMemberRole(txCtx, r, tenantID, public.UserIDFromUUID(ac.ActorID))
+			tenant, role, readErr = s.store.GetTenantWithMemberRole(txCtx, r, tenantID, public.UserIDFromUUID(ac.ActorID))
 		} else {
-			tenant, readErr = s.tenants.GetTenantByID(txCtx, r, tenantID)
+			tenant, readErr = s.store.GetTenantByID(txCtx, r, tenantID)
 		}
 		if readErr != nil {
 			return readErr
@@ -226,14 +226,14 @@ func (s *Service) GetTenantByIDGlobal(ctx context.Context, tenantID public.Tenan
 	if tenantID.IsZero() {
 		return public.Tenant{}, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	if s.tenants == nil {
+	if s.store == nil {
 		return public.Tenant{}, shared.NotConfigured("tenant repository")
 	}
 	if s.tx != nil {
 		var out public.Tenant
 		err := s.tx.WithinTenantRead(ctx, tenantID.UUID(), func(txCtx context.Context, r db.Reader) error {
 			var readErr error
-			out, readErr = s.tenants.GetTenantByID(txCtx, r, tenantID)
+			out, readErr = s.store.GetTenantByID(txCtx, r, tenantID)
 			return readErr
 		})
 		return out, err
@@ -242,7 +242,7 @@ func (s *Service) GetTenantByIDGlobal(ctx context.Context, tenantID public.Tenan
 		var out public.Tenant
 		err := s.crossRead.WithinCrossTenantRead(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 			var readErr error
-			out, readErr = s.tenants.GetTenantByIDGlobal(txCtx, r, tenantID)
+			out, readErr = s.store.GetTenantByIDGlobal(txCtx, r, tenantID)
 			return readErr
 		})
 		return out, err
@@ -252,7 +252,7 @@ func (s *Service) GetTenantByIDGlobal(ctx context.Context, tenantID public.Tenan
 
 // ListTenantsByIDsGlobal batch-fetches tenants by ID on role_system_ro (or adminReader fallback) without N+1 queries.
 func (s *Service) ListTenantsByIDsGlobal(ctx context.Context, tenantIDs []public.TenantID) (map[public.TenantID]public.Tenant, error) {
-	if s.tenants == nil {
+	if s.store == nil {
 		return nil, shared.NotConfigured("tenant repository")
 	}
 	deduped := shared.DedupeIDs(tenantIDs, public.TenantID.IsZero)
@@ -275,16 +275,16 @@ func (s *Service) GetTenantSummary(ctx context.Context, tenantID public.TenantID
 	if tenantID.IsZero() {
 		return public.TenantSummary{}, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	if s.tx == nil || s.tenants == nil || s.tenantMembers == nil {
+	if s.tx == nil || s.store == nil {
 		return public.TenantSummary{}, shared.NotConfigured("tenant database transactor")
 	}
 	var out public.TenantSummary
 	err := s.tx.WithinTenantRead(ctx, tenantID.UUID(), func(txCtx context.Context, r db.Reader) error {
-		tenant, readErr := s.tenants.GetTenantByID(txCtx, r, tenantID)
+		tenant, readErr := s.store.GetTenantByID(txCtx, r, tenantID)
 		if readErr != nil {
 			return readErr
 		}
-		members, listErr := s.tenantMembers.ListTenantMembers(txCtx, r, tenantID)
+		members, listErr := s.store.ListTenantMembers(txCtx, r, tenantID)
 		if listErr != nil {
 			return listErr
 		}
@@ -322,12 +322,12 @@ func (s *Service) IsTenantMember(ctx context.Context, tenantID public.TenantID, 
 	if err := v.Err(); err != nil {
 		return false, err
 	}
-	if s.tx == nil || s.tenants == nil || s.tenantMembers == nil {
+	if s.tx == nil || s.store == nil {
 		return false, shared.NotConfigured("tenant database transactor")
 	}
 	var isMember bool
 	err := s.tx.WithinTenantRead(ctx, tenantID.UUID(), func(txCtx context.Context, r db.Reader) error {
-		tenant, readErr := s.tenants.GetTenantByID(txCtx, r, tenantID)
+		tenant, readErr := s.store.GetTenantByID(txCtx, r, tenantID)
 		if readErr != nil {
 			if shared.HasCode(readErr, public.CodeTenantNotFound) {
 				return nil
@@ -337,7 +337,7 @@ func (s *Service) IsTenantMember(ctx context.Context, tenantID public.TenantID, 
 		if !domain.RehydrateTenant(tenant, nil).IsVisible() {
 			return nil
 		}
-		member, memErr := s.tenantMembers.GetTenantMember(txCtx, r, tenantID, userID)
+		member, memErr := s.store.GetTenantMember(txCtx, r, tenantID, userID)
 		if memErr != nil {
 			if shared.HasCode(memErr, public.CodeMemberNotFound) {
 				return nil
@@ -360,10 +360,10 @@ func (s *Service) IsTenantActiveTx(ctx context.Context, r db.Reader, tenantID pu
 	if tenantID.IsZero() {
 		return false, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	if s.tenants == nil {
+	if s.store == nil {
 		return false, shared.NotConfigured("tenant repository")
 	}
-	tenant, err := s.tenants.GetTenantByID(ctx, r, tenantID)
+	tenant, err := s.store.GetTenantByID(ctx, r, tenantID)
 	if err != nil {
 		if shared.HasCode(err, public.CodeTenantNotFound) {
 			return false, nil
@@ -381,10 +381,10 @@ func (s *Service) IsTenantPendingDeletionOrDeletedTx(ctx context.Context, r db.R
 	if tenantID.IsZero() {
 		return false, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	if s.tenants == nil {
+	if s.store == nil {
 		return false, shared.NotConfigured("tenant repository")
 	}
-	tenant, err := s.tenants.GetTenantByID(ctx, r, tenantID)
+	tenant, err := s.store.GetTenantByID(ctx, r, tenantID)
 	if err != nil {
 		if shared.HasCode(err, public.CodeTenantNotFound) {
 			return true, nil
@@ -399,7 +399,7 @@ func (s *Service) ListOwnedActiveTenants(ctx context.Context, ownerUserID public
 	if ownerUserID.IsZero() {
 		return nil, domain.FieldError("owner_user_id", apperr.ViolationRequired, "owner_user_id is required")
 	}
-	if s.tenantMembers == nil {
+	if s.store == nil {
 		return nil, shared.NotConfigured("tenant member repository")
 	}
 	var tenants []public.Tenant
@@ -409,7 +409,7 @@ func (s *Service) ListOwnedActiveTenants(ctx context.Context, ownerUserID public
 			cursorID *uuid.UUID
 		)
 		for {
-			page, err := s.tenantMembers.ListUserMemberships(txCtx, r, ports.ListUserMembershipsFilter{
+			page, err := s.store.ListUserMemberships(txCtx, r, store.ListUserMembershipsFilter{
 				UserID:   ownerUserID,
 				CursorTs: cursorTs,
 				CursorID: cursorID,
@@ -443,7 +443,7 @@ func (s *Service) ListMyTenants(ctx context.Context, in public.ListMyTenantsInpu
 	if in.ActorID.IsZero() {
 		return public.ListMyTenantsResult{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	if s.tenantMembers == nil {
+	if s.store == nil {
 		return public.ListMyTenantsResult{}, shared.NotConfigured("tenant member repository")
 	}
 	baseFilter, digest, pageSize, err := buildMyTenantsListBase(in)
@@ -466,7 +466,7 @@ func (s *Service) ListMyTenants(ctx context.Context, in public.ListMyTenantsInpu
 		}
 		seekFilter := baseFilter
 		seekFilter.CursorTs, seekFilter.CursorID, seekFilter.Backward = cursorTs, cursorID, cursor.IsBackward()
-		rows, listErr := s.tenantMembers.ListUserMemberships(txCtx, r, seekFilter)
+		rows, listErr := s.store.ListUserMemberships(txCtx, r, seekFilter)
 		if listErr != nil {
 			return listErr
 		}
@@ -477,7 +477,7 @@ func (s *Service) ListMyTenants(ctx context.Context, in public.ListMyTenantsInpu
 				return pagination.TimeUUIDCursor(m.Member.JoinedAt, m.Tenant.ID.UUID())
 			},
 			func(fbCtx context.Context) ([]public.Membership, error) {
-				return s.tenantMembers.ListUserMemberships(fbCtx, r, baseFilter)
+				return s.store.ListUserMemberships(fbCtx, r, baseFilter)
 			},
 		)
 		return finErr
@@ -492,17 +492,17 @@ func (s *Service) ListMyTenants(ctx context.Context, in public.ListMyTenantsInpu
 	}, nil
 }
 
-func buildMyTenantsListBase(in public.ListMyTenantsInput) (ports.ListUserMembershipsFilter, string, int32, error) {
+func buildMyTenantsListBase(in public.ListMyTenantsInput) (store.ListUserMembershipsFilter, string, int32, error) {
 	pageSize, err := pagination.ValidatePageSize(in.PageSize, defaultTenantListPageSize, maxTenantListPageSize)
 	if err != nil {
-		return ports.ListUserMembershipsFilter{}, "", 0, err
+		return store.ListUserMembershipsFilter{}, "", 0, err
 	}
 	statusStrings, err := normalizeTenantStatusFilter(in.Statuses)
 	if err != nil {
-		return ports.ListUserMembershipsFilter{}, "", 0, err
+		return store.ListUserMembershipsFilter{}, "", 0, err
 	}
 	digest := pagination.NewFilterHasher().StringSet("statuses", statusStrings).Hex()
-	baseFilter := ports.ListUserMembershipsFilter{
+	baseFilter := store.ListUserMembershipsFilter{
 		UserID:      in.ActorID,
 		Statuses:    statusStrings,
 		VisibleOnly: true,
@@ -573,7 +573,7 @@ func (s *Service) UpdateTenant(ctx context.Context, in public.UpdateTenantInput)
 			return s.requireMultiTenant(txCtx, "update_tenant_slug")
 		}
 		var saveErr error
-		updated, saveErr = s.tenants.UpdateTenantProfile(txCtx, tx, in.TenantID, tenantAgg.Record.DisplayName, tenantAgg.Record.Slug, now)
+		updated, saveErr = s.store.UpdateTenantProfile(txCtx, tx, in.TenantID, tenantAgg.Record.DisplayName, tenantAgg.Record.Slug, now)
 		if saveErr != nil {
 			return saveErr
 		}
@@ -646,7 +646,7 @@ func (s *Service) commitTenantAvatarUpdate(ctx context.Context, actor public.Ten
 		previousKey = tenant.AvatarObjectKey
 		now := s.clock.Now()
 		var saveErr error
-		updated, saveErr = s.tenants.UpdateTenantAvatar(txCtx, tx, actor.TenantID, newKey, now)
+		updated, saveErr = s.store.UpdateTenantAvatar(txCtx, tx, actor.TenantID, newKey, now)
 		if saveErr != nil {
 			return saveErr
 		}
@@ -695,7 +695,7 @@ func (s *Service) DeleteTenantAvatar(ctx context.Context, actor public.TenantAct
 		}
 		now := s.clock.Now()
 		var saveErr error
-		updated, saveErr = s.tenants.UpdateTenantAvatar(txCtx, tx, actor.TenantID, "", now)
+		updated, saveErr = s.store.UpdateTenantAvatar(txCtx, tx, actor.TenantID, "", now)
 		if saveErr != nil {
 			return saveErr
 		}
@@ -717,7 +717,7 @@ func (s *Service) enqueueAvatarDeleteTx(ctx context.Context, tx db.WriteTx, key 
 	if s.jobs == nil || key == "" {
 		return nil
 	}
-	_, err := s.jobs.InsertTx(ctx, tx, ports.AvatarDeleteJobArgs{ObjectKey: key}, nil)
+	_, err := s.jobs.InsertTx(ctx, tx, shared.AvatarDeleteJobArgs{ObjectKey: key}, nil)
 	return err
 }
 
@@ -727,7 +727,7 @@ func (s *Service) fetchTenantsByIDsGlobal(ctx context.Context, deduped []public.
 		var rows []public.Tenant
 		err := s.crossRead.WithinCrossTenantRead(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 			var listErr error
-			rows, listErr = s.tenants.ListTenantsByIDs(txCtx, r, deduped)
+			rows, listErr = s.store.ListTenantsByIDs(txCtx, r, deduped)
 			return listErr
 		})
 		return rows, err

@@ -13,18 +13,25 @@ import (
 
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
-	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 )
+
+var iamStoreCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
+	TemplateKey: dbtest.MigrationFingerprint("oss_full", jobs.MigrateOptionsFingerprint(app.RiverMigrateOptions()), migrations.FS),
+	Migrate:     migrateStoreOSSSchema,
+})
+
+func TestMain(m *testing.M) {
+	os.Exit(iamStoreCluster.RunMain(m))
+}
 
 func migrateStoreOSSSchema(ctx context.Context, cfg db.MigrateConfig) error {
 	if err := db.MigrateUp(ctx, cfg, migrations.FS); err != nil {
@@ -33,47 +40,16 @@ func migrateStoreOSSSchema(ctx context.Context, cfg db.MigrateConfig) error {
 	return jobs.MigrateWithConfig(ctx, cfg, app.RiverMigrateOptions())
 }
 
-func openRolePool(t *testing.T, dsn string) *db.Pool {
-	t.Helper()
-	cfg := db.DefaultPoolConfig()
-	cfg.DSN = config.NewSecret(dsn)
-	cfg.MinConns, cfg.MaxConns = 0, 2
-	pool, err := db.Open(t.Context(), cfg)
-	mustSucceed(t, err)
-	t.Cleanup(pool.Close)
-	return pool
-}
-
 func TestCustomerPostgresStore(t *testing.T) {
-	dsn := os.Getenv("MEMOH_IAM_STORE_TEST_DSN")
-	adminRWDSN := os.Getenv("MEMOH_IAM_ADMIN_RW_TEST_DSN")
-	adminRODSN := os.Getenv("MEMOH_IAM_ADMIN_RO_TEST_DSN")
-	workerDSN := os.Getenv("MEMOH_IAM_WORKER_TEST_DSN")
+	t.Parallel()
+	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	var pool, adminWriter, adminReader, workerPool *db.Pool
-	if dsn == "" {
-		dbtest.RequirePostgres(t)
-		cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
-			Migrate: migrateStoreOSSSchema,
-		})
-		pools := cluster.NewDatabase(t).OpenRolePools(t)
-		pool = pools.App
-		adminWriter = pools.AdminRW
-		adminReader = pools.AdminRO
-		workerPool = pools.Worker
-	} else {
-		pool = openRolePool(t, dsn)
-		if adminRWDSN != "" {
-			adminWriter = openRolePool(t, adminRWDSN)
-		}
-		if adminRODSN != "" {
-			adminReader = openRolePool(t, adminRODSN)
-		}
-		if workerDSN != "" {
-			workerPool = openRolePool(t, workerDSN)
-		}
-	}
+	pools := iamStoreCluster.NewDatabase(t).OpenRolePools(t)
+	pool := pools.App
+	adminWriter := pools.AdminRW
+	adminReader := pools.AdminRO
+	workerPool := pools.Worker
 
 	var restricted bool
 	err := raw.UnwrapGlobalReader(pool).QueryRow(ctx, `
@@ -133,14 +109,14 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 
 		mustSucceed(t, pool.WithinGlobalTx(ctx, nil, func(ctx context.Context, tx db.GlobalTx) error {
 			if err := db.WithActorScope(ctx, tx, owner.UUID(), func(aCtx context.Context) error {
-				memberships, err := s.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{UserID: owner, Limit: 50})
+				memberships, err := s.ListUserMemberships(aCtx, tx, ListUserMembershipsFilter{UserID: owner, Limit: 50})
 				if err != nil {
 					return err
 				}
 				if len(memberships) != 1 || memberships[0].Tenant.ID != tenant || memberships[0].Member.UserID != owner {
 					return fmt.Errorf("actor did not see exactly its own joined membership: %+v", memberships)
 				}
-				other, err := s.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{UserID: recipient, Limit: 50})
+				other, err := s.ListUserMemberships(aCtx, tx, ListUserMembershipsFilter{UserID: recipient, Limit: 50})
 				if err != nil || len(other) != 0 {
 					return fmt.Errorf("actor scope leaked another user's membership: %v (err %w)", other, err)
 				}
@@ -211,7 +187,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 				return fmt.Errorf("targeted recipient could not accept: %+v (err %w)", res, err)
 			}
 			// Verify filtered paginated tenant queries under FORCE RLS.
-			members, err := s.ListTenantMembersPaginated(ctx, tx, ports.ListTenantMembersFilter{
+			members, err := s.ListTenantMembersPaginated(ctx, tx, ListTenantMembersFilter{
 				TenantID: tenant,
 				Roles:    []string{string(public.RoleOwner)},
 				Limit:    10,
@@ -219,7 +195,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 			if err != nil || len(members) != 1 || members[0].UserID != owner {
 				return fmt.Errorf("ListTenantMembersPaginated failed: %+v (err %w)", members, err)
 			}
-			invs, err := s.ListTenantInvitations(ctx, tx, ports.ListTenantInvitationsFilter{
+			invs, err := s.ListTenantInvitations(ctx, tx, ListTenantInvitationsFilter{
 				TenantID: tenant,
 				Statuses: []string{string(public.TenantInvitationAccepted)},
 				Limit:    10,
@@ -227,7 +203,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 			if err != nil || len(invs) != 1 || invs[0].ID != inv.ID {
 				return fmt.Errorf("ListTenantInvitations failed: %+v (err %w)", invs, err)
 			}
-			keys, err := s.ListTenantAPIKeys(ctx, tx, ports.ListTenantAPIKeysFilter{
+			keys, err := s.ListTenantAPIKeys(ctx, tx, ListTenantAPIKeysFilter{
 				TenantID: tenant,
 				Statuses: []string{"ACTIVE"},
 				Now:      at,
@@ -238,7 +214,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 			}
 			return nil
 		}))
-		assertSingleRotation(t, func(ctx context.Context, rotation ports.CredentialRotation) error {
+		assertSingleRotation(t, func(ctx context.Context, rotation CredentialRotation) error {
 			return pool.WithinTenantTx(ctx, tenant.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
 				next, oldDigest, err := s.RotateTenantAPIKey(ctx, tx, tenant, key.ID, owner, rotation)
 				if err == nil && (!bytes.Equal(oldDigest, keyDigest[:]) || next.RotatedFromID == nil || *next.RotatedFromID != key.ID || next.TenantID != tenant) {
@@ -258,7 +234,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 		patDigest := sha256.Sum256(pat.ID[:])
 		_, err := s.CreatePAT(ctx, pool, pat, patDigest[:])
 		mustSucceed(t, err) // deliberately scoped to a UUID with no corresponding tenant
-		listedPATs, err := s.ListPATs(ctx, pool, ports.ListPATsFilter{
+		listedPATs, err := s.ListPATs(ctx, pool, ListPATsFilter{
 			UserID:   owner,
 			Statuses: []string{"ACTIVE"},
 			Now:      at,
@@ -270,7 +246,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 		}
 		_, revokeErr := s.RevokePAT(ctx, pool, recipient, pat.ID, at)
 		_ = apperrtest.RequireError(t, revokeErr, apperr.KindNotFound, public.CodeKeyNotFound)
-		assertSingleRotation(t, func(ctx context.Context, rotation ports.CredentialRotation) error {
+		assertSingleRotation(t, func(ctx context.Context, rotation CredentialRotation) error {
 			return pool.WithinGlobalTx(ctx, nil, func(ctx context.Context, tx db.GlobalTx) error {
 				next, oldDigest, rotErr := s.RotatePAT(ctx, tx, owner, pat.ID, rotation)
 				if rotErr == nil && (!bytes.Equal(oldDigest, patDigest[:]) || next.ScopedTenantID == nil || *next.ScopedTenantID != *pat.ScopedTenantID || next.UserID != owner) {
@@ -399,7 +375,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 				t.Fatalf("SearchTenantsDirectory returned %+v", tenantsPage)
 			}
 			secEvtID := uuid.NewV7()
-			mustSucceed(t, s.InsertAuthSecurityEvent(ctx, adminWriter, ports.AuthSecurityEvent{
+			mustSucceed(t, s.InsertAuthSecurityEvent(ctx, adminWriter, domain.AuthSecurityEvent{
 				ID: secEvtID, OccurredAt: at, ActorType: "SYSTEM",
 				Action: "iam.user.suspend", TargetType: "USER", TargetID: owner.String(), Outcome: "success",
 			}))
@@ -421,7 +397,7 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 	})
 }
 
-func assertSingleRotation(t *testing.T, rotate func(context.Context, ports.CredentialRotation) error, at time.Time) {
+func assertSingleRotation(t *testing.T, rotate func(context.Context, CredentialRotation) error, at time.Time) {
 	t.Helper()
 	start, results := make(chan struct{}), make(chan error, 2)
 	ctx := t.Context()
@@ -430,7 +406,7 @@ func assertSingleRotation(t *testing.T, rotate func(context.Context, ports.Crede
 			id := uuid.NewV7()
 			digest := sha256.Sum256(id[:])
 			<-start
-			results <- rotate(ctx, ports.CredentialRotation{NewID: id, Prefix: "rotated", TokenSHA256: digest[:], At: at, GraceEndsAt: at.Add(time.Minute)})
+			results <- rotate(ctx, CredentialRotation{NewID: id, Prefix: "rotated", TokenSHA256: digest[:], At: at, GraceEndsAt: at.Add(time.Minute)})
 		}()
 	}
 	close(start)

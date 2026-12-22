@@ -9,7 +9,6 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
@@ -37,8 +36,8 @@ func (s *Service) ForceTransferTenantOwnershipTx(
 	newOwnerUserID public.UserID,
 	now time.Time,
 ) (public.TenantOwnershipTransferResult, error) {
-	if s.users == nil || s.tenants == nil || s.tenantMembers == nil || s.security == nil {
-		return public.TenantOwnershipTransferResult{}, shared.NotConfigured("user, tenant, member, and security repositories")
+	if s.store == nil || s.security == nil {
+		return public.TenantOwnershipTransferResult{}, shared.NotConfigured("iam store and security recorder")
 	}
 	if tenantID.IsZero() {
 		return public.TenantOwnershipTransferResult{}, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
@@ -75,11 +74,11 @@ func (s *Service) forceTransferTenantOwnershipScopedTx(
 	if err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
-	tenant, err := s.tenants.GetTenantForUpdate(tenantCtx, tenantTx, tenantID)
+	tenant, err := s.store.GetTenantForUpdate(tenantCtx, tenantTx, tenantID)
 	if err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
-	members, err := s.tenantMembers.ListTenantMembers(tenantCtx, tenantTx, tenantID)
+	members, err := s.store.ListTenantMembers(tenantCtx, tenantTx, tenantID)
 	if err != nil {
 		return forcedOwnershipTransferOutcome{}, err
 	}
@@ -136,14 +135,14 @@ func (s *Service) applyForcedOwnershipRoleChangesTx(
 	lockedUsers map[public.UserID]public.User,
 	targetUser public.User,
 ) (public.TenantMember, []public.UserID, []public.User, error) {
-	newOwnerMember, err := s.tenantMembers.UpdateTenantMemberRole(tenantCtx, tenantTx, tenantID, promoted.UserID, promoted.Role)
+	newOwnerMember, err := s.store.UpdateTenantMemberRole(tenantCtx, tenantTx, tenantID, promoted.UserID, promoted.Role)
 	if err != nil {
 		return public.TenantMember{}, nil, nil, err
 	}
 	demotedIDs := make([]public.UserID, 0, len(demoted))
 	alertTargets := make([]public.User, 0, len(demoted)+1)
 	for _, prev := range demoted {
-		if _, demoteErr := s.tenantMembers.UpdateTenantMemberRole(tenantCtx, tenantTx, tenantID, prev.UserID, prev.Role); demoteErr != nil {
+		if _, demoteErr := s.store.UpdateTenantMemberRole(tenantCtx, tenantTx, tenantID, prev.UserID, prev.Role); demoteErr != nil {
 			return public.TenantMember{}, nil, nil, demoteErr
 		}
 		demotedIDs = append(demotedIDs, prev.UserID)
@@ -177,7 +176,7 @@ func (s *Service) lockForceTransferParticipantsTx(
 	tenantID public.TenantID,
 	newOwnerUserID public.UserID,
 ) (map[public.UserID]public.User, error) {
-	initialMembers, err := s.tenantMembers.ListTenantMembers(ctx, tx, tenantID)
+	initialMembers, err := s.store.ListTenantMembers(ctx, tx, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -191,13 +190,13 @@ func (s *Service) lockForceTransferParticipantsTx(
 		return strings.Compare(a.String(), b.String())
 	})
 	for _, uid := range userIDs {
-		if lockErr := s.tenants.LockTenantOwner(ctx, tx, uid); lockErr != nil {
+		if lockErr := s.store.LockTenantOwner(ctx, tx, uid); lockErr != nil {
 			return nil, lockErr
 		}
 	}
 	locked := make(map[public.UserID]public.User, len(userIDs))
 	for _, uid := range userIDs {
-		user, lockErr := s.users.LockCustomer(ctx, tx, uid)
+		user, lockErr := s.store.LockCustomer(ctx, tx, uid)
 		if shared.HasCode(lockErr, public.CodeUserNotFound) {
 			continue
 		}
@@ -206,7 +205,7 @@ func (s *Service) lockForceTransferParticipantsTx(
 		}
 		locked[uid] = user
 	}
-	if lockErr := s.tenants.LockTenantLifecycle(ctx, tx, tenantID); lockErr != nil {
+	if lockErr := s.store.LockTenantLifecycle(ctx, tx, tenantID); lockErr != nil {
 		return nil, lockErr
 	}
 	return locked, nil
@@ -239,7 +238,7 @@ func (s *Service) recordForcedOwnershipTransferAlertsTx(
 		return apperr.Wrap(marshalErr, apperr.KindInternal, public.CodeStoreFailed, "failed to marshal ownership transfer audit metadata")
 	}
 	tenantUUID := tenantID.UUID()
-	if err := s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
+	if err := s.security.RecordEvent(ctx, tx, domain.AuthSecurityEvent{
 		ID:              uuid.NewV7(),
 		OccurredAt:      ts,
 		ActorType:       shared.SecurityActorSystem,
@@ -273,12 +272,12 @@ func (s *Service) ForceTransferTenantOwnershipByRef(
 	if err != nil {
 		return public.TenantOwnershipTransferResult{}, err
 	}
-	if s.globalTx == nil || s.users == nil || s.tenants == nil {
-		return public.TenantOwnershipTransferResult{}, shared.NotConfigured("global transaction runner, user, and tenant repositories")
+	if s.globalTx == nil || s.store == nil {
+		return public.TenantOwnershipTransferResult{}, shared.NotConfigured("global transaction runner and iam store")
 	}
 	var out public.TenantOwnershipTransferResult
 	err = s.globalTx.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		targetUser, findErr := s.users.GetUserByNormalizedEmail(txCtx, tx, normEmail)
+		targetUser, findErr := s.store.GetUserByNormalizedEmail(txCtx, tx, normEmail)
 		if findErr != nil {
 			return findErr
 		}
@@ -307,10 +306,10 @@ func (s *Service) resolveOperatorTenantIDTx(
 		if s.tenancyMode != public.TenancyModeSingle {
 			return public.TenantID{}, domain.FieldError("tenant", apperr.ViolationRequired, "tenant ID or slug is required in multi-tenant mode")
 		}
-		if s.instanceState == nil {
-			return public.TenantID{}, shared.NotConfigured("instance state repository")
+		if s.store == nil {
+			return public.TenantID{}, shared.NotConfigured("instance state store")
 		}
-		state, ok, err := s.instanceState.GetInstanceState(ctx, tx)
+		state, ok, err := s.store.GetInstanceState(ctx, tx)
 		if err != nil {
 			return public.TenantID{}, err
 		}
@@ -327,7 +326,7 @@ func (s *Service) resolveOperatorTenantIDTx(
 	// Actor scope lets role_app_tenant resolve tenants where the target member belongs without bypassing FORCE RLS.
 	if err := db.WithActorScope(ctx, tx, memberUserID.UUID(), func(actorCtx context.Context) error {
 		var listErr error
-		tenants, listErr = s.tenants.ListTenantsBySlugs(actorCtx, tx, []string{slug})
+		tenants, listErr = s.store.ListTenantsBySlugs(actorCtx, tx, []string{slug})
 		return listErr
 	}); err != nil {
 		return public.TenantID{}, err
@@ -373,12 +372,7 @@ func (s *Service) AdminChangeUserEmailTx(
 }
 
 func (s *Service) adminEmailChangeDepsReady() bool {
-	return s.users != nil &&
-		s.sessionRepo != nil &&
-		s.deviceAuth != nil &&
-		s.emailChanges != nil &&
-		s.otp != nil &&
-		s.security != nil
+	return s.store != nil && s.security != nil
 }
 
 func (s *Service) prepareAdminEmailChangeTx(
@@ -394,14 +388,14 @@ func (s *Service) prepareAdminEmailChangeTx(
 	if strings.HasSuffix(newEmail, domain.TombstoneEmailDomain) {
 		return public.User{}, "", domain.FieldError("new_email", apperr.ViolationInvalidFormat, "valid email address is required")
 	}
-	preRead, err := s.users.GetUserByID(ctx, tx, userID)
+	preRead, err := s.store.GetUserByID(ctx, tx, userID)
 	if err != nil {
 		return public.User{}, "", err
 	}
 	if err = s.lockAdminEmailChangeEmailsTx(ctx, tx, preRead.EmailNormalized, newEmail); err != nil {
 		return public.User{}, "", err
 	}
-	user, err := s.users.LockCustomer(ctx, tx, userID)
+	user, err := s.store.LockCustomer(ctx, tx, userID)
 	if err != nil {
 		return public.User{}, "", err
 	}
@@ -432,7 +426,7 @@ func (s *Service) lockAdminEmailChangeEmailsTx(ctx context.Context, tx db.Global
 	// Acquire admission email locks in canonical order before LockCustomer to avoid AB-BA cycles
 	// with concurrent OTP verifications and concurrent email changes.
 	for _, email := range emails {
-		if err := s.users.LockAdmissionEmail(ctx, tx, email); err != nil {
+		if err := s.store.LockAdmissionEmail(ctx, tx, email); err != nil {
 			return err
 		}
 	}
@@ -440,7 +434,7 @@ func (s *Service) lockAdminEmailChangeEmailsTx(ctx context.Context, tx db.Global
 }
 
 func (s *Service) ensureAdminTargetEmailAvailableTx(ctx context.Context, tx db.GlobalTx, newEmail string) error {
-	_, lookupErr := s.users.GetUserByNormalizedEmail(ctx, tx, newEmail)
+	_, lookupErr := s.store.GetUserByNormalizedEmail(ctx, tx, newEmail)
 	if lookupErr == nil {
 		return apperr.New(apperr.KindConflict, public.CodeEmailUnavailable, "email address is unavailable")
 	}
@@ -457,17 +451,17 @@ func (s *Service) applyAdminEmailChangeTx(
 	newEmail string,
 	ts time.Time,
 ) (public.User, int32, int32, error) {
-	abortedIDs, err := s.emailChanges.AbortPendingEmailChanges(ctx, tx, user.ID)
+	abortedIDs, err := s.store.AbortPendingEmailChanges(ctx, tx, user.ID)
 	if err != nil {
 		return public.User{}, 0, 0, err
 	}
-	if err = s.users.UpdateUserEmail(ctx, tx, user.ID, newEmail, ts); err != nil {
+	if err = s.store.UpdateUserEmail(ctx, tx, user.ID, newEmail, ts); err != nil {
 		return public.User{}, 0, 0, err
 	}
-	if err = s.otp.ExpireEmailOTPChallenges(ctx, tx, user.EmailNormalized, ts); err != nil {
+	if err = s.store.ExpireEmailOTPChallenges(ctx, tx, user.EmailNormalized, ts); err != nil {
 		return public.User{}, 0, 0, err
 	}
-	if err = s.otp.ExpireEmailOTPChallenges(ctx, tx, newEmail, ts); err != nil {
+	if err = s.store.ExpireEmailOTPChallenges(ctx, tx, newEmail, ts); err != nil {
 		return public.User{}, 0, 0, err
 	}
 	sessionsRevoked, err := s.revokeLockedUserSessionsTx(ctx, tx, user.ID, ts)
@@ -507,7 +501,7 @@ func (s *Service) emitAdminEmailChangeAlertsTx(
 			return mailErr
 		}
 	}
-	return s.security.EmitSecurityAlert(ctx, tx, updatedUser, ports.AuthSecurityEvent{
+	return s.security.EmitSecurityAlert(ctx, tx, updatedUser, domain.AuthSecurityEvent{
 		ID:         alertID,
 		OccurredAt: ts,
 		ActorType:  shared.SecurityActorSystem,

@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -18,12 +17,8 @@ import (
 )
 
 type (
-	batchSender interface {
-		SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
-	}
-
 	apiKeyHashBatchDBTX struct {
-		bs       batchSender
+		bs       raw.BatchDBTX
 		setSQL   string
 		setArgs  []any
 		setupErr error
@@ -54,7 +49,7 @@ func (s *Store) CreateTenantAPIKey(ctx context.Context, tx db.Tx, key public.Ten
 }
 
 // ListTenantAPIKeys returns filtered, keyset-paginated key metadata in the selected tenant.
-func (s *Store) ListTenantAPIKeys(ctx context.Context, r db.Reader, filter ports.ListTenantAPIKeysFilter) ([]public.TenantAPIKey, error) {
+func (s *Store) ListTenantAPIKeys(ctx context.Context, r db.Reader, filter ListTenantAPIKeysFilter) ([]public.TenantAPIKey, error) {
 	conn := raw.UnwrapReader(r)
 	switch {
 	case filter.CursorTs == nil || filter.CursorID == nil:
@@ -99,30 +94,20 @@ func mapTenantAPIKeyRows[T any](rows []T, err error, convert func(T) sqlcgen.Cre
 
 // GetTenantAPIKeyByHash sets the digest scope, resolves one candidate key, and clears the private GUC before returning.
 // Requires an active transactional GlobalReader (panics on non-tx handles) and pipelines all three statements into
-// one DB round trip when backed by a batch-capable transaction.
+// one DB round trip via BatchDBTX.SendBatch.
 func (s *Store) GetTenantAPIKeyByHash(ctx context.Context, r db.GlobalReader, digest []byte) (public.TenantAPIKey, error) {
 	conn := raw.UnwrapActiveGlobalTx(r)
-	if bs, ok := conn.(batchSender); ok {
-		return s.getTenantAPIKeyByHashBatched(ctx, conn, bs, digest)
-	}
-	if err := storeError(s.q.SetAPIKeySHA256(ctx, conn, digest), "failed to set API key scope"); err != nil {
-		return public.TenantAPIKey{}, err
-	}
-	row, err := s.q.GetTenantAPIKeyByHash(ctx, conn, digest)
-	outErr := clearPrivateGUC(ctx, keyError(err, "failed to query tenant API key"), func(clearCtx context.Context) error {
-		return s.q.SetAPIKeySHA256(clearCtx, conn, []byte{})
-	}, "failed to clear API key scope")
-	return toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow(row)), outErr
+	return s.getTenantAPIKeyByHashBatched(ctx, r, conn, digest)
 }
 
 func (s *Store) getTenantAPIKeyByHashBatched(
 	ctx context.Context,
-	conn raw.DBTX,
-	bs batchSender,
+	r db.GlobalReader,
+	conn raw.BatchDBTX,
 	digest []byte,
 ) (public.TenantAPIKey, error) {
 	var rec apiKeyHashBatchDBTX
-	rec.bs = bs
+	rec.bs = conn
 	if err := s.q.SetAPIKeySHA256(ctx, &rec, digest); err != nil {
 		return public.TenantAPIKey{}, storeError(err, "failed to set API key scope")
 	}
@@ -131,13 +116,12 @@ func (s *Store) getTenantAPIKeyByHashBatched(
 		return public.TenantAPIKey{}, storeError(rec.setupErr, "failed to set API key scope")
 	}
 	domainKey := toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow(row))
+	fnErr := keyError(queryErr, "failed to query tenant API key")
 	if rec.cleared {
-		return domainKey, keyError(queryErr, "failed to query tenant API key")
+		return domainKey, fnErr
 	}
-	outErr := clearPrivateGUC(ctx, keyError(queryErr, "failed to query tenant API key"), func(clearCtx context.Context) error {
-		return s.q.SetAPIKeySHA256(clearCtx, conn, []byte{})
-	}, "failed to clear API key scope")
-	return domainKey, outErr
+	outErr := db.ResetScopedGUC(ctx, r, gucTenantKeyDigest, fnErr)
+	return domainKey, wrapScopedGUCError(outErr, fnErr, "failed to clear API key scope")
 }
 
 func (b *apiKeyHashBatchDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -186,7 +170,7 @@ func (s *Store) GetTenantAPIKeyForUpdate(ctx context.Context, tx db.Tx, tenantID
 }
 
 // RotateTenantAPIKey atomically starts predecessor grace and inserts the single successor.
-func (s *Store) RotateTenantAPIKey(ctx context.Context, tx db.Tx, tenantID public.TenantID, oldID uuid.UUID, createdBy public.UserID, in ports.CredentialRotation) (public.TenantAPIKey, []byte, error) {
+func (s *Store) RotateTenantAPIKey(ctx context.Context, tx db.Tx, tenantID public.TenantID, oldID uuid.UUID, createdBy public.UserID, in CredentialRotation) (public.TenantAPIKey, []byte, error) {
 	row, err := s.q.RotateTenantAPIKey(ctx, raw.UnwrapTx(tx), sqlcgen.RotateTenantAPIKeyParams{
 		TenantID: tenantID.UUID(), OldID: oldID, NewID: in.NewID, KeyPrefix: in.Prefix, TokenSha256: in.TokenSHA256,
 		CreatedByUserID: createdBy.UUID(), At: in.At, GraceEndsAt: in.GraceEndsAt,
@@ -237,7 +221,7 @@ func (s *Store) CreatePAT(ctx context.Context, exec db.GlobalExec, pat public.Pe
 }
 
 // ListPATs returns filtered, keyset-paginated personal access token metadata for the specified user.
-func (s *Store) ListPATs(ctx context.Context, r db.GlobalReader, filter ports.ListPATsFilter) ([]public.PersonalAccessToken, error) {
+func (s *Store) ListPATs(ctx context.Context, r db.GlobalReader, filter ListPATsFilter) ([]public.PersonalAccessToken, error) {
 	conn := raw.UnwrapGlobalReader(r)
 	switch {
 	case filter.CursorTs == nil || filter.CursorID == nil:
@@ -275,36 +259,36 @@ func mapPATRows[T any](rows []T, err error, convert func(T) sqlcgen.CreatePATRow
 }
 
 // ResolvePAT resolves a PAT's digest joined with its owner's status.
-func (s *Store) ResolvePAT(ctx context.Context, r db.GlobalReader, digest []byte) (ports.ResolvedUserCredential, error) {
+func (s *Store) ResolvePAT(ctx context.Context, r db.GlobalReader, digest []byte) (ResolvedUserCredential, error) {
 	row, err := s.q.ResolvePAT(ctx, raw.UnwrapGlobalReader(r), digest)
 	if err != nil {
-		return ports.ResolvedUserCredential{}, keyError(err, "failed to query personal access token")
+		return ResolvedUserCredential{}, keyError(err, "failed to query personal access token")
 	}
 	return toResolvedPAT(row.ID, row.UserID, row.UserStatus, row.Scopes, row.ScopedTenantID, row.ExpiresAt, row.GraceEndsAt, row.LastUsedAt, row.RevokedAt, "", false, ""), nil
 }
 
 // ResolvePATWithTenant resolves a PAT's digest joined with user status, tenant status, suspension, and membership role in a single tenant-scoped read.
-func (s *Store) ResolvePATWithTenant(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ports.ResolvedUserCredential, error) {
+func (s *Store) ResolvePATWithTenant(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ResolvedUserCredential, error) {
 	row, err := s.q.ResolvePATWithTenant(ctx, raw.UnwrapReader(r), sqlcgen.ResolvePATWithTenantParams{
 		TenantID:    tenantID.UUID(),
 		TokenSha256: digest,
 	})
 	if err != nil {
-		return ports.ResolvedUserCredential{}, keyError(err, "failed to query personal access token")
+		return ResolvedUserCredential{}, keyError(err, "failed to query personal access token")
 	}
 	return toResolvedPAT(row.ID, row.UserID, row.UserStatus, row.Scopes, row.ScopedTenantID, row.ExpiresAt, row.GraceEndsAt, row.LastUsedAt, row.RevokedAt, row.TenantStatus, row.TenantSuspendedAt != nil, row.TenantRole), nil
 }
 
 // ResolveTenantAPIKey resolves a Tenant API key joined with its owning tenant's status and suspension state in a single tenant-scoped read.
-func (s *Store) ResolveTenantAPIKey(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ports.ResolvedTenantAPIKey, error) {
+func (s *Store) ResolveTenantAPIKey(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ResolvedTenantAPIKey, error) {
 	row, err := s.q.ResolveTenantAPIKey(ctx, raw.UnwrapReader(r), sqlcgen.ResolveTenantAPIKeyParams{
 		TenantID:    tenantID.UUID(),
 		TokenSha256: digest,
 	})
 	if err != nil {
-		return ports.ResolvedTenantAPIKey{}, keyError(err, "failed to query tenant API key")
+		return ResolvedTenantAPIKey{}, keyError(err, "failed to query tenant API key")
 	}
-	return ports.ResolvedTenantAPIKey{
+	return ResolvedTenantAPIKey{
 		Key: toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow{
 			ID: row.ID, TenantID: row.TenantID, Name: row.Name, KeyPrefix: row.KeyPrefix, Scopes: row.Scopes,
 			Environment: row.Environment, CreatedByUserID: row.CreatedByUserID, ExpiresAt: row.ExpiresAt,
@@ -326,13 +310,13 @@ func toResolvedPAT(
 	tenantStatus string,
 	tenantSuspended bool,
 	tenantRole string,
-) ports.ResolvedUserCredential {
+) ResolvedUserCredential {
 	var scopedTenant *public.TenantID
 	if scopedTenantID != nil {
 		tid := public.TenantIDFromUUID(*scopedTenantID)
 		scopedTenant = &tid
 	}
-	return ports.ResolvedUserCredential{
+	return ResolvedUserCredential{
 		ID:              id,
 		UserID:          public.UserIDFromUUID(userID),
 		UserStatus:      public.UserStatus(userStatus),
@@ -355,7 +339,7 @@ func (s *Store) GetPATForUpdate(ctx context.Context, tx db.GlobalTx, userID publ
 }
 
 // RotatePAT atomically starts predecessor grace and inserts the single successor under the same owner and scope.
-func (s *Store) RotatePAT(ctx context.Context, tx db.GlobalTx, userID public.UserID, oldID uuid.UUID, in ports.CredentialRotation) (public.PersonalAccessToken, []byte, error) {
+func (s *Store) RotatePAT(ctx context.Context, tx db.GlobalTx, userID public.UserID, oldID uuid.UUID, in CredentialRotation) (public.PersonalAccessToken, []byte, error) {
 	row, err := s.q.RotatePAT(ctx, raw.UnwrapGlobalTx(tx), sqlcgen.RotatePATParams{
 		UserID: userID.UUID(), OldID: oldID, NewID: in.NewID, TokenPrefix: in.Prefix, TokenSha256: in.TokenSHA256,
 		At: in.At, GraceEndsAt: in.GraceEndsAt,

@@ -11,7 +11,6 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -79,13 +78,13 @@ func (s *Service) InspectDeviceAuthorization(ctx context.Context, actor public.S
 	if err != nil {
 		return public.DeviceDetails{}, err
 	}
-	if s.deviceAuth == nil {
+	if s.store == nil {
 		return public.DeviceDetails{}, shared.NotConfigured("device auth repository")
 	}
 	var details public.DeviceDetails
 	err = s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, _ public.User, _ public.Session) error {
 		now := s.clock.Now()
-		rec, getErr := s.deviceAuth.GetPendingDeviceAuthorization(txCtx, tx, code, false, now)
+		rec, getErr := s.store.GetPendingDeviceAuthorization(txCtx, tx, code, false, now)
 		if getErr != nil {
 			return getErr
 		}
@@ -118,12 +117,12 @@ func (s *Service) ApproveDeviceAuthorization(ctx context.Context, actor public.S
 	if overrideTenant != nil && overrideTenant.IsZero() {
 		return domain.FieldError("scoped_tenant_id", apperr.ViolationInvalidFormat, "valid scoped_tenant_id is required")
 	}
-	if s.deviceAuth == nil {
+	if s.store == nil {
 		return shared.NotConfigured("device auth repository")
 	}
 	return s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
 		now := s.clock.Now()
-		rec, lockErr := s.deviceAuth.GetPendingDeviceAuthorization(txCtx, tx, code, true, now)
+		rec, lockErr := s.store.GetPendingDeviceAuthorization(txCtx, tx, code, true, now)
 		if lockErr != nil {
 			return lockErr
 		}
@@ -140,10 +139,10 @@ func (s *Service) ApproveDeviceAuthorization(ctx context.Context, actor public.S
 		if err := agg.Approve(user.ID, targetTenant, now); err != nil {
 			return err
 		}
-		if err := s.deviceAuth.ApproveDeviceAuthorization(txCtx, tx, rec.ID, user.ID, targetTenant, now); err != nil {
+		if err := s.store.ApproveDeviceAuthorization(txCtx, tx, rec.ID, user.ID, targetTenant, now); err != nil {
 			return err
 		}
-		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
+		return s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 			ID:         uuid.NewV7(),
 			OccurredAt: now,
 			ActorType:  shared.SecurityActorCustomer,
@@ -169,19 +168,19 @@ func (s *Service) DenyDeviceAuthorization(ctx context.Context, actor public.Sess
 	if err != nil {
 		return err
 	}
-	if s.deviceAuth == nil {
+	if s.store == nil {
 		return shared.NotConfigured("device auth repository")
 	}
 	return s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, _ public.User, _ public.Session) error {
 		now := s.clock.Now()
-		rec, lockErr := s.deviceAuth.GetPendingDeviceAuthorization(txCtx, tx, code, true, now)
+		rec, lockErr := s.store.GetPendingDeviceAuthorization(txCtx, tx, code, true, now)
 		if lockErr != nil {
 			return lockErr
 		}
 		if err := domain.RehydrateDeviceAuthorization(rec).Deny(now); err != nil {
 			return err
 		}
-		return s.deviceAuth.DenyDeviceAuthorization(txCtx, tx, rec.ID)
+		return s.store.DenyDeviceAuthorization(txCtx, tx, rec.ID)
 	})
 }
 
@@ -240,7 +239,7 @@ func (s *Service) pollDeviceTokenTx(
 	pollErr *error,
 	action *domain.PollAction,
 ) error {
-	if s.deviceAuth == nil {
+	if s.store == nil {
 		return shared.NotConfigured("device auth repository")
 	}
 	now := s.clock.Now()
@@ -248,7 +247,7 @@ func (s *Service) pollDeviceTokenTx(
 	if probeErr != nil {
 		return probeErr
 	}
-	rec, lockErr := s.deviceAuth.LockDeviceAuthorization(txCtx, tx, digest)
+	rec, lockErr := s.store.LockDeviceAuthorization(txCtx, tx, digest)
 	if lockErr != nil {
 		return lockErr
 	}
@@ -257,7 +256,7 @@ func (s *Service) pollDeviceTokenTx(
 	*action = outcome.Action
 	switch outcome.Action {
 	case domain.PollActionPending, domain.PollActionSlowDown:
-		if recErr := s.deviceAuth.RecordDevicePoll(txCtx, tx, rec.ID, now, outcome.IntervalDelta); recErr != nil {
+		if recErr := s.store.RecordDevicePoll(txCtx, tx, rec.ID, now, outcome.IntervalDelta); recErr != nil {
 			return recErr
 		}
 		*pollErr = outcome.Err
@@ -282,7 +281,7 @@ func (s *Service) probeApprovedCustomerLockTx(
 ) (public.UserID, public.User, error, error) {
 	// Probe unlocked first so an approved grant acquires iam_users BEFORE iam_device_authorizations,
 	// matching account erasure and user revocation lock ordering.
-	probe, probeErr := s.deviceAuth.GetDeviceAuthorizationByHash(txCtx, tx, digest)
+	probe, probeErr := s.store.GetDeviceAuthorizationByHash(txCtx, tx, digest)
 	if probeErr != nil {
 		return public.UserID{}, public.User{}, nil, probeErr
 	}
@@ -339,7 +338,7 @@ func (s *Service) redeemApprovedDeviceTx(
 			return public.IssuedPersonalAccessToken{}, err
 		}
 	}
-	if err := s.deviceAuth.ConsumeDeviceAuthorization(txCtx, tx, rec.ID, now); err != nil {
+	if err := s.store.ConsumeDeviceAuthorization(txCtx, tx, rec.ID, now); err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
 	patTTL := s.customerSettings.PATDefaultTTL
@@ -358,18 +357,18 @@ func (s *Service) redeemApprovedDeviceTx(
 }
 
 func (s *Service) verifyApproverTenantScopes(ctx context.Context, tx db.GlobalTx, userID public.UserID, tenantID public.TenantID, scopes []string) error {
-	if s.tenants == nil || s.tenantMembers == nil {
+	if s.store == nil {
 		return shared.NotConfigured("tenant repository")
 	}
 	return db.WithTenantScope(ctx, tx, tenantID.UUID(), func(tenantCtx context.Context, tenantTx db.Tx) error {
-		tenant, err := s.tenants.GetTenantByID(tenantCtx, tenantTx, tenantID)
+		tenant, err := s.store.GetTenantByID(tenantCtx, tenantTx, tenantID)
 		if err != nil {
 			return err
 		}
 		if tenant.Status != public.TenantActive || tenant.IsSuspended() {
 			return domain.TenantForbidden()
 		}
-		member, err := s.tenantMembers.GetTenantMember(tenantCtx, tenantTx, tenantID, userID)
+		member, err := s.store.GetTenantMember(tenantCtx, tenantTx, tenantID, userID)
 		if err != nil {
 			if shared.HasCode(err, public.CodeMemberNotFound) {
 				return domain.TenantForbidden()
@@ -434,7 +433,7 @@ func (s *Service) allocateDeviceUserCode(
 	interval int32,
 	lifetime time.Duration,
 ) (string, error) {
-	if s.deviceAuth == nil {
+	if s.store == nil {
 		return "", shared.NotConfigured("device auth repository")
 	}
 	for range maxDeviceCodeCollisionTrials {
@@ -450,7 +449,7 @@ func (s *Service) allocateDeviceUserCode(
 			return "", aggErr
 		}
 		createErr := s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-			return s.deviceAuth.CreateDeviceAuthorization(txCtx, tx, devAgg.Record)
+			return s.store.CreateDeviceAuthorization(txCtx, tx, devAgg.Record)
 		})
 		if createErr == nil {
 			return formatUserCode(rawCode), nil

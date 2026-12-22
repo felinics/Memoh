@@ -110,6 +110,9 @@ func TestScaffoldFromLiveTemplateInTempDir(t *testing.T) {
 		legacyAdminPrefixProto,
 		filepath.Join(botDir, "internal", "consumer"),
 		filepath.Join(botDir, "internal", "seed"),
+		filepath.Join(botDir, "internal", "ports"),
+		filepath.Join(botDir, "internal", "metrics"),
+		filepath.Join(botDir, "internal", "service", "item"),
 		filepath.Join(botDir, "seed_dev.go"),
 		filepath.Join(botDir, "seed_dev_test.go"),
 	} {
@@ -118,7 +121,7 @@ func TestScaffoldFromLiveTemplateInTempDir(t *testing.T) {
 		}
 	}
 
-	// Verify complete uniform orthogonal layout files exist.
+	// Verify complete progressive flat layout files exist.
 	requiredFiles := []string{
 		"config.go",
 		"config_test.go",
@@ -132,20 +135,18 @@ func TestScaffoldFromLiveTemplateInTempDir(t *testing.T) {
 		"public/permissions.go",
 		"internal/domain/item.go",
 		"internal/domain/item_test.go",
-		"internal/ports/ports.go",
-		"internal/ports/ports_test.go",
-		"internal/metrics/metrics.go",
-		"internal/metrics/metrics_test.go",
 		"internal/store/store.go",
 		"internal/store/store_test.go",
 		"internal/store/queries/bot.sql",
-		"internal/service/item/service.go",
-		"internal/service/item/service_test.go",
+		"internal/service/jobs.go",
+		"internal/service/service.go",
+		"internal/service/service_test.go",
 		"internal/jobs/worker.go",
 		"internal/jobs/worker_test.go",
 		"internal/transport/rpc.go",
 		"internal/transport/bot.go",
 		"internal/transport/rpc_test.go",
+		"internal/integration/bot_pg_test.go",
 	}
 	for _, rel := range requiredFiles {
 		if _, statErr := os.Stat(filepath.Join(botDir, filepath.FromSlash(rel))); statErr != nil {
@@ -176,7 +177,9 @@ func TestScaffoldFromLiveTemplateInTempDir(t *testing.T) {
 			return readErr
 		}
 		text := string(data)
-		if strings.Contains(strings.ToLower(text), "template") {
+		// Strip known external Go API struct field names that legitimately contain the word "Template".
+		placeholderCheckText := strings.ReplaceAll(text, "TemplateKey:", "")
+		if strings.Contains(strings.ToLower(placeholderCheckText), "template") {
 			t.Errorf("generated file %s still contains leftover 'template' placeholder:\n%s", relPath, text)
 		}
 		if strings.HasSuffix(relPath, ".go") {
@@ -248,12 +251,13 @@ func TestScaffoldFromLiveTemplateInTempDir(t *testing.T) {
 	)
 	assertFileNotContains(t, botProto, "template", "Template", "buf:lint:ignore")
 
-	// Spot-check modernized orthogonal files.
+	// Spot-check progressive flat domain files.
 	assertFileContains(t, filepath.Join(botDir, "module.go"),
 		"package bot",
 		`"github.com/felinics/memoh/v2/server/domains/bot/public"`,
-		`"github.com/felinics/memoh/v2/server/domains/bot/internal/service/item"`,
-		`"github.com/felinics/memoh/v2/server/domains/bot/internal/metrics"`,
+		`"github.com/felinics/memoh/v2/server/domains/bot/internal/service"`,
+		`"github.com/felinics/memoh/v2/server/domains/bot/internal/store"`,
+		"store.New()",
 		"type Dependencies struct",
 		"Pool *db.Pool",
 		"SystemReader db.SystemReadRunner",
@@ -264,6 +268,7 @@ func TestScaffoldFromLiveTemplateInTempDir(t *testing.T) {
 		"RolePermissions()",
 		`subItemCreated = "bot.item_created"`,
 	)
+	assertFileNotContains(t, filepath.Join(botDir, "module.go"), "internal/ports", "internal/metrics", "internal/service/item", "TenantTx db.TenantTransactor")
 	assertFileContains(t, filepath.Join(botDir, "config.go"),
 		"Memoh 2.0",
 		`doc:"`,
@@ -278,11 +283,32 @@ func TestScaffoldFromLiveTemplateInTempDir(t *testing.T) {
 		`"bot:read"`,
 		`"bot:write"`,
 	)
-	assertFileContains(t, filepath.Join(botDir, "internal", "jobs", "worker.go"),
-		"kerneljobs.RegisterTask",
-		"ports.SyncItemJobArgs",
+	assertFileContains(t, filepath.Join(botDir, "internal", "store", "store.go"),
+		"type ListItemsParams struct",
+		"type Store struct",
 	)
-	assertFileNotContains(t, filepath.Join(botDir, "internal", "jobs", "worker.go"), "riverqueue")
+	assertFileNotContains(t, filepath.Join(botDir, "internal", "store", "store.go"), "internal/ports", "ItemRepo")
+	assertFileContains(t, filepath.Join(botDir, "internal", "service", "service.go"),
+		"package service",
+		`"go.opentelemetry.io/otel/metric"`,
+		`"github.com/felinics/memoh/v2/server/domains/bot/internal/store"`,
+		"*store.Store",
+	)
+	assertFileNotContains(t, filepath.Join(botDir, "internal", "service", "service.go"), "internal/ports", "ItemRepo", "MetricsRecorder")
+	assertFileNotContains(t, filepath.Join(botDir, "internal", "service", "service_test.go"), "fakeItemRepo", "fakeMetricsRecorder", "FakeTenantTransactor")
+	assertFileContains(t, filepath.Join(botDir, "internal", "jobs", "worker.go"),
+		`"github.com/felinics/memoh/v2/server/domains/bot/internal/service"`,
+		"kerneljobs.RegisterTask",
+		"service.SyncItemJobArgs",
+	)
+	assertFileNotContains(t, filepath.Join(botDir, "internal", "jobs", "worker.go"), "riverqueue", "internal/ports", "internal/store")
+	assertFileContains(t, filepath.Join(botDir, "internal", "integration", "bot_pg_test.go"),
+		"dbtest.NewManagedCluster",
+		"dbtest.RequirePostgres(t)",
+		"OpenRolePools(t)",
+		"t.Parallel()",
+	)
+	assertFileNotContains(t, filepath.Join(botDir, "internal", "integration", "bot_pg_test.go"), "StartCluster", "OpenCluster", "testing.Short()", "fakeItemRepo", "FakeTenantTransactor")
 	assertFileContains(t, filepath.Join(botDir, "internal", "store", "queries", "bot.sql"),
 		"INSERT INTO public.bot_items",
 		"FROM public.bot_items",
@@ -299,12 +325,28 @@ func TestScaffoldFromLiveTemplateInTempDir(t *testing.T) {
 		"server/domains/bot",
 		"api/proto/memoh/bot/v1/bot.proto",
 		"api/proto-internal/memoh/",
+		"*store.Store",
+		"ManagedCluster",
+		"internal/integration/",
 		"RegisterEventSubscribers",
 		"server/kernel/jobs",
 		"server/kernel/pagination",
 		"server/cmd/seed",
 	)
-	assertFileNotContains(t, filepath.Join(botDir, "AGENTS.md"), "internal/consumer", "internal/seed", "seed_dev.go", "devseed", "admin_bot.proto", "bot_admin.proto", "ragdoll")
+	assertFileNotContains(t, filepath.Join(botDir, "AGENTS.md"),
+		"ports.go",
+		"ports.ItemRepo",
+		"service/item",
+		"6-axis",
+		"Rule A",
+		"internal/consumer",
+		"internal/seed",
+		"seed_dev.go",
+		"devseed",
+		"admin_bot.proto",
+		"bot_admin.proto",
+		"ragdoll",
+	)
 }
 
 func TestScaffoldFallbackProtosUseMemohPackagesAndFourAxisAuth(t *testing.T) {
@@ -364,6 +406,7 @@ func TestPlaceholderReplacerPreservesNonPlaceholderIdentifiers(t *testing.T) {
 var templates = []string{"a"}
 var template_id = "tpl_1"
 var TemplateID = "tpl_2"
+var spec = dbtest.ClusterSpec{TemplateKey: "oss_sql"}
 func (itemPrefix) Prefix() string { return "tpl" }
 // ItemID is serialized as "tpl_<base32>".
 package template
@@ -374,6 +417,7 @@ package template
 		"templates",
 		"template_id = \"tpl_1\"",
 		"TemplateID = \"tpl_2\"",
+		`TemplateKey: "oss_sql"`,
 		`func (itemPrefix) Prefix() string { return "bill" }`,
 		`"bill_<base32>"`,
 		"package billing",
@@ -424,17 +468,18 @@ func verifyScaffoldedPackagesCompile(t *testing.T, botDir string) {
 		t.Fatalf("write overlay file: %v", err)
 	}
 
+	testBinDir := t.TempDir() + string(filepath.Separator)
+
 	//nolint:gosec // G204: overlayFile is created in t.TempDir() for local go build verification.
 	cmd := exec.CommandContext(
 		t.Context(),
-		"go", "build", "-overlay", overlayFile,
+		"go", "test", "-vet=off", "-c", "-o", testBinDir, "-overlay", overlayFile,
 		"./server/domains/bot/public",
 		"./server/domains/bot/internal/domain",
-		"./server/domains/bot/internal/ports",
-		"./server/domains/bot/internal/metrics",
 		"./server/domains/bot/internal/store",
-		"./server/domains/bot/internal/service/item",
+		"./server/domains/bot/internal/service",
 		"./server/domains/bot/internal/jobs",
+		"./server/domains/bot/internal/integration",
 	)
 	cmd.Dir = v2Root
 	cmd.Env = append(os.Environ(), "GOWORK=off")

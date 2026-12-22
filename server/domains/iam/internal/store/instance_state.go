@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -22,33 +21,33 @@ func (s *Store) LockInstanceBootstrap(ctx context.Context, tx db.WriteTx) error 
 }
 
 // GetInstanceState reads the immutable single-tenant bootstrap singleton row, returning (zero, false, nil) when uninitialized.
-func (s *Store) GetInstanceState(ctx context.Context, r db.GlobalReader) (ports.InstanceState, bool, error) {
+func (s *Store) GetInstanceState(ctx context.Context, r db.GlobalReader) (InstanceState, bool, error) {
 	row, err := s.q.GetInstanceState(ctx, raw.UnwrapGlobalReader(r))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ports.InstanceState{}, false, nil
+		return InstanceState{}, false, nil
 	}
 	if err != nil {
-		return ports.InstanceState{}, false, storeError(err, "failed to query instance state")
+		return InstanceState{}, false, storeError(err, "failed to query instance state")
 	}
-	return ports.InstanceState{
+	return InstanceState{
 		DefaultTenantID: public.TenantIDFromUUID(row.DefaultTenantID),
 		InitializedAt:   row.InitializedAt,
 	}, true, nil
 }
 
 // InsertInstanceState records the unique default tenant anchor once during single-tenant first-run setup.
-func (s *Store) InsertInstanceState(ctx context.Context, tx db.WriteTx, defaultTenantID public.TenantID, initializedAt time.Time) (ports.InstanceState, error) {
+func (s *Store) InsertInstanceState(ctx context.Context, tx db.WriteTx, defaultTenantID public.TenantID, initializedAt time.Time) (InstanceState, error) {
 	row, err := s.q.InsertInstanceState(ctx, raw.UnwrapWriteTx(tx), sqlcgen.InsertInstanceStateParams{
 		DefaultTenantID: defaultTenantID.UUID(),
 		InitializedAt:   initializedAt,
 	})
 	if err != nil {
 		if isPgCode(err, pgerrcode.UniqueViolation) {
-			return ports.InstanceState{}, apperr.Wrap(err, apperr.KindConflict, public.CodeInitialSetupAlreadyDone, "instance has already been initialized")
+			return InstanceState{}, apperr.Wrap(err, apperr.KindConflict, public.CodeInitialSetupAlreadyDone, "instance has already been initialized")
 		}
-		return ports.InstanceState{}, storeError(err, "failed to insert instance state")
+		return InstanceState{}, storeError(err, "failed to insert instance state")
 	}
-	return ports.InstanceState{
+	return InstanceState{
 		DefaultTenantID: public.TenantIDFromUUID(row.DefaultTenantID),
 		InitializedAt:   row.InitializedAt,
 	}, nil

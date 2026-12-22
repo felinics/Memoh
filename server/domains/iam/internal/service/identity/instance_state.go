@@ -4,8 +4,8 @@ import (
 	"context"
 	"uuid"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -20,16 +20,16 @@ func (s *Service) NeedsInitialSetup(ctx context.Context) (bool, error) {
 	if s.instanceInitialized.Load() {
 		return false, nil
 	}
-	if s.instanceState == nil {
+	if s.store == nil {
 		return false, shared.NotConfigured("instance state repository")
 	}
 	var (
-		state ports.InstanceState
+		state store.InstanceState
 		found bool
 	)
 	if err := s.readGlobal(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 		var readErr error
-		state, found, readErr = s.instanceState.GetInstanceState(txCtx, r)
+		state, found, readErr = s.store.GetInstanceState(txCtx, r)
 		return readErr
 	}); err != nil {
 		return false, err
@@ -50,16 +50,16 @@ func (s *Service) DefaultTenantID(ctx context.Context) (uuid.UUID, bool, error) 
 	if cached := s.defaultTenantID.Load(); cached != nil && *cached != uuid.Nil() {
 		return *cached, true, nil
 	}
-	if s.instanceState == nil {
+	if s.store == nil {
 		return uuid.Nil(), false, shared.NotConfigured("instance state repository")
 	}
 	var (
-		state ports.InstanceState
+		state store.InstanceState
 		found bool
 	)
 	if err := s.readGlobal(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 		var readErr error
-		state, found, readErr = s.instanceState.GetInstanceState(txCtx, r)
+		state, found, readErr = s.store.GetInstanceState(txCtx, r)
 		return readErr
 	}); err != nil {
 		return uuid.Nil(), false, err
@@ -80,13 +80,13 @@ func (s *Service) recordInstanceInitialized(tenantID public.TenantID) {
 	s.instanceInitialized.Store(true)
 }
 
-func (s *Service) getInstanceStateInTx(ctx context.Context, r db.GlobalReader) (ports.InstanceState, bool, error) {
-	if s.instanceState == nil {
-		return ports.InstanceState{}, false, shared.NotConfigured("instance state repository")
+func (s *Service) getInstanceStateInTx(ctx context.Context, r db.GlobalReader) (store.InstanceState, bool, error) {
+	if s.store == nil {
+		return store.InstanceState{}, false, shared.NotConfigured("instance state repository")
 	}
-	state, found, err := s.instanceState.GetInstanceState(ctx, r)
+	state, found, err := s.store.GetInstanceState(ctx, r)
 	if err != nil {
-		return ports.InstanceState{}, false, err
+		return store.InstanceState{}, false, err
 	}
 	if found && !state.DefaultTenantID.IsZero() {
 		s.recordInstanceInitialized(state.DefaultTenantID)

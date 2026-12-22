@@ -11,7 +11,6 @@ import (
 	"strings"
 	texttemplate "text/template"
 
-	"github.com/felinics/memoh/v2/server/domains/notifications/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/notifications/public"
 	notifspi "github.com/felinics/memoh/v2/server/domains/notifications/spi"
 	"github.com/felinics/memoh/v2/server/kernel/i18n"
@@ -29,8 +28,6 @@ var (
 
 	//go:embed locales/*.json
 	embeddedLocales embed.FS
-
-	_ ports.InboxTemplateEngine = (*Engine)(nil)
 )
 
 type compiledInboxSet struct {

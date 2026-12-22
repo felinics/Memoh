@@ -17,13 +17,16 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/rpcclient"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
 
 func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
-	// openLifecycleRolePools skips under -short.
-	tenantPool, adminWriter, _, _ := openLifecycleRolePools(t)
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+	pools := ossIAMCluster.NewDatabase(t).OpenRolePools(t)
+	tenantPool, adminWriter := pools.App, pools.AdminRW
 	ctx := t.Context()
 
 	// Wire IAM with ONLY the role_app_tenant pool (matching cmd/api :19090 runtime) —

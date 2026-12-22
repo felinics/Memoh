@@ -12,8 +12,8 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -27,6 +27,30 @@ const (
 	credentialCacheKeyPrefix = "iam:credential:v1:"
 	bearerPrefixLower        = "bearer "
 )
+
+// ResolveAccessInput configures an internal :19090 bearer verification check.
+type ResolveAccessInput struct {
+	BearerToken         string
+	CredentialKind      string
+	TenantID            public.TenantID
+	TenantSupplied      bool
+	RequiredPermissions []string
+}
+
+// ResolveAccessResult carries the verified principal and tenant authorization decision for an internal gateway.
+type ResolveAccessResult struct {
+	Valid           bool
+	Allowed         bool
+	Plane           authctx.Plane
+	CredentialKind  authctx.CredentialKind
+	CredentialID    string
+	ActorID         string
+	TenantID        string
+	UserStatus      string
+	TenantStatus    string
+	Permissions     []string
+	CacheTTLSeconds int32
+}
 
 func credentialCacheKey(kind authctx.CredentialKind, digest []byte) string {
 	return credentialCacheKeyPrefix + string(kind) + ":" + hex.EncodeToString(digest)
@@ -107,16 +131,16 @@ func normalizeCredentialResolveError(err error) error {
 
 // ResolveAccess verifies an inbound bearer credential and optional tenant scope / required permissions
 // for trusted :9090 data-plane gateways without exposing raw secrets or permitting confused-deputy tenant leaks.
-func (s *Service) ResolveAccess(ctx context.Context, in ports.ResolveAccessInput) (ports.ResolveAccessResult, error) {
+func (s *Service) ResolveAccess(ctx context.Context, in ResolveAccessInput) (ResolveAccessResult, error) {
 	start := time.Now()
 	token, kind, recognized, err := parseAccessTokenKind(in.BearerToken, in.CredentialKind)
 	if err != nil {
 		s.metrics.RecordAccessResolve(ctx, metrics.LabelUnknown, metrics.AccessOutcomeInvalidToken, metrics.AccessCacheSkipped, time.Since(start))
-		return ports.ResolveAccessResult{}, err
+		return ResolveAccessResult{}, err
 	}
 	if !recognized {
 		s.metrics.RecordAccessResolve(ctx, metrics.LabelUnknown, metrics.AccessOutcomeUnrecognized, metrics.AccessCacheSkipped, time.Since(start))
-		return ports.ResolveAccessResult{Valid: false, Allowed: false}, nil
+		return ResolveAccessResult{Valid: false, Allowed: false}, nil
 	}
 
 	ac, negativeHit, err := s.resolveCredentialWithCache(ctx, public.CredentialRequest{
@@ -132,10 +156,10 @@ func (s *Service) ResolveAccess(ctx context.Context, in ports.ResolveAccessInput
 	if err != nil {
 		if shared.HasCode(err, authctx.CodeInvalidToken) {
 			s.metrics.RecordAccessResolve(ctx, string(kind), metrics.AccessOutcomeInvalidToken, cachePath, time.Since(start))
-			return ports.ResolveAccessResult{Valid: false, Allowed: false}, nil
+			return ResolveAccessResult{Valid: false, Allowed: false}, nil
 		}
 		s.metrics.RecordAccessResolve(ctx, string(kind), metrics.AccessOutcomeError, cachePath, time.Since(start))
-		return ports.ResolveAccessResult{}, err
+		return ResolveAccessResult{}, err
 	}
 	res := buildResolveAccessResult(ac, in)
 	outcome := classifyResolveAccessOutcome(res, ac, in)
@@ -143,7 +167,7 @@ func (s *Service) ResolveAccess(ctx context.Context, in ports.ResolveAccessInput
 	return res, nil
 }
 
-func classifyResolveAccessOutcome(res ports.ResolveAccessResult, ac authctx.AuthContext, in ports.ResolveAccessInput) string {
+func classifyResolveAccessOutcome(res ResolveAccessResult, ac authctx.AuthContext, in ResolveAccessInput) string {
 	if res.Allowed {
 		return metrics.AccessOutcomeAllowed
 	}
@@ -187,7 +211,7 @@ func parseAccessTokenKind(bearerToken, rawKind string) (string, authctx.Credenti
 	return "", "", false, nil
 }
 
-func buildResolveAccessResult(ac authctx.AuthContext, in ports.ResolveAccessInput) ports.ResolveAccessResult {
+func buildResolveAccessResult(ac authctx.AuthContext, in ResolveAccessInput) ResolveAccessResult {
 	perms := make([]string, 0, len(ac.Permissions))
 	for _, p := range ac.Permissions {
 		perms = append(perms, string(p))
@@ -200,7 +224,7 @@ func buildResolveAccessResult(ac authctx.AuthContext, in ports.ResolveAccessInpu
 	if allowed {
 		ttl = int32(credentialNegativeTTL / time.Second)
 	}
-	return ports.ResolveAccessResult{
+	return ResolveAccessResult{
 		Valid:           true,
 		Allowed:         allowed,
 		Plane:           ac.Plane,
@@ -236,7 +260,7 @@ func resolveAccessTenantMeta(ac authctx.AuthContext) (string, string) {
 	return public.TenantIDFromUUID(ac.TenantID).String(), tenantStatus
 }
 
-func accessAllowed(ac authctx.AuthContext, in ports.ResolveAccessInput, tenantStatus string) bool {
+func accessAllowed(ac authctx.AuthContext, in ResolveAccessInput, tenantStatus string) bool {
 	if in.TenantSupplied && (ac.TenantID != in.TenantID.UUID() || ac.TenantSuspended || tenantStatus != string(public.TenantActive)) {
 		return false
 	}
@@ -274,7 +298,7 @@ func (s *Service) resolveTenantKey(ctx context.Context, in public.CredentialRequ
 	}
 	if touchDue(resolved.Key.LastUsedAt, now) && s.lastUsed.allow(digest, now) {
 		if touchErr := s.tx.WithinTenantTx(ctx, resolved.Key.TenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-			_, touchInnerErr := s.tenantAPIKeys.TouchTenantAPIKey(txCtx, tx, resolved.Key.TenantID, resolved.Key.ID, now, now.Add(-credentialTouchWindow))
+			_, touchInnerErr := s.store.TouchTenantAPIKey(txCtx, tx, resolved.Key.TenantID, resolved.Key.ID, now, now.Add(-credentialTouchWindow))
 			return touchInnerErr
 		}); touchErr != nil && s.logger != nil {
 			s.logger.DebugContext(ctx, "credential_touch_tenant_api_key_failed",
@@ -287,38 +311,38 @@ func (s *Service) resolveTenantKey(ctx context.Context, in public.CredentialRequ
 	return ac, false, nil
 }
 
-func (s *Service) lookupTenantAPIKey(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte) (ports.ResolvedTenantAPIKey, bool, error) {
+func (s *Service) lookupTenantAPIKey(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte) (store.ResolvedTenantAPIKey, bool, error) {
 	if in.TenantSupplied && in.TenantID != uuid.Nil() {
-		var resolved ports.ResolvedTenantAPIKey
+		var resolved store.ResolvedTenantAPIKey
 		tenantID := public.TenantIDFromUUID(in.TenantID)
 		err := db.SingleTenantRead(ctx, s.tx, in.TenantID, func(txCtx context.Context, tx db.Reader) error {
 			var readErr error
-			resolved, readErr = s.tenantAPIKeys.ResolveTenantAPIKey(txCtx, tx, tenantID, digest[:])
+			resolved, readErr = s.store.ResolveTenantAPIKey(txCtx, tx, tenantID, digest[:])
 			return readErr
 		})
 		if err != nil {
 			// Do not negative-cache globally when a mismatched tenant header misses a scoped key.
-			return ports.ResolvedTenantAPIKey{}, false, err
+			return store.ResolvedTenantAPIKey{}, false, err
 		}
 		return resolved, false, nil
 	}
 	var key public.TenantAPIKey
 	if err := s.sessions.WithinGlobalRead(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 		var getErr error
-		key, getErr = s.tenantAPIKeys.GetTenantAPIKeyByHash(txCtx, r, digest[:])
+		key, getErr = s.store.GetTenantAPIKeyByHash(txCtx, r, digest[:])
 		return getErr
 	}); err != nil {
-		return ports.ResolvedTenantAPIKey{}, shared.HasCode(err, public.CodeKeyNotFound), err
+		return store.ResolvedTenantAPIKey{}, shared.HasCode(err, public.CodeKeyNotFound), err
 	}
 	var tenant public.Tenant
 	if err := db.SingleTenantRead(ctx, s.tx, key.TenantID.UUID(), func(txCtx context.Context, tx db.Reader) error {
 		var readErr error
-		tenant, readErr = s.tenants.GetTenantByID(txCtx, tx, key.TenantID)
+		tenant, readErr = s.store.GetTenantByID(txCtx, tx, key.TenantID)
 		return readErr
 	}); err != nil {
-		return ports.ResolvedTenantAPIKey{}, false, err
+		return store.ResolvedTenantAPIKey{}, false, err
 	}
-	return ports.ResolvedTenantAPIKey{Key: key, TenantStatus: tenant.Status, TenantSuspended: tenant.IsSuspended()}, false, nil
+	return store.ResolvedTenantAPIKey{Key: key, TenantStatus: tenant.Status, TenantSuspended: tenant.IsSuspended()}, false, nil
 }
 
 func (s *Service) resolveUserCredential(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte) (authctx.AuthContext, bool, error) {
@@ -366,16 +390,16 @@ func (s *Service) resolveUserCredential(ctx context.Context, in public.Credentia
 	return ac, false, nil
 }
 
-func (s *Service) lookupUserCredential(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte, tenantSupplied bool) (ports.ResolvedUserCredential, error) {
-	var row ports.ResolvedUserCredential
+func (s *Service) lookupUserCredential(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte, tenantSupplied bool) (store.ResolvedUserCredential, error) {
+	var row store.ResolvedUserCredential
 	if tenantSupplied {
 		tenantID := public.TenantIDFromUUID(in.TenantID)
 		err := db.SingleTenantRead(ctx, s.tx, in.TenantID, func(txCtx context.Context, tx db.Reader) error {
 			var readErr error
 			if in.Kind == authctx.CredentialSession {
-				row, readErr = s.sessionRepo.ResolveSessionWithTenant(txCtx, tx, tenantID, digest[:])
+				row, readErr = s.store.ResolveSessionWithTenant(txCtx, tx, tenantID, digest[:])
 			} else {
-				row, readErr = s.pats.ResolvePATWithTenant(txCtx, tx, tenantID, digest[:])
+				row, readErr = s.store.ResolvePATWithTenant(txCtx, tx, tenantID, digest[:])
 			}
 			return readErr
 		})
@@ -384,9 +408,9 @@ func (s *Service) lookupUserCredential(ctx context.Context, in public.Credential
 	err := s.readGlobal(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 		var readErr error
 		if in.Kind == authctx.CredentialSession {
-			row, readErr = s.sessionRepo.ResolveSession(txCtx, r, digest[:])
+			row, readErr = s.store.ResolveSession(txCtx, r, digest[:])
 		} else {
-			row, readErr = s.pats.ResolvePAT(txCtx, r, digest[:])
+			row, readErr = s.store.ResolvePAT(txCtx, r, digest[:])
 		}
 		return readErr
 	})
@@ -400,7 +424,7 @@ func (s *Service) readGlobal(ctx context.Context, fn func(context.Context, db.Gl
 	return s.sessions.WithinGlobalRead(ctx, fn)
 }
 
-func (s *Service) applyTenantScopeToAuthContext(ac *authctx.AuthContext, in public.CredentialRequest, row ports.ResolvedUserCredential) {
+func (s *Service) applyTenantScopeToAuthContext(ac *authctx.AuthContext, in public.CredentialRequest, row store.ResolvedUserCredential) {
 	if !s.canBindTenantScope(in, row) {
 		return
 	}
@@ -415,7 +439,7 @@ func (s *Service) applyTenantScopeToAuthContext(ac *authctx.AuthContext, in publ
 	}
 }
 
-func (s *Service) canBindTenantScope(in public.CredentialRequest, row ports.ResolvedUserCredential) bool {
+func (s *Service) canBindTenantScope(in public.CredentialRequest, row store.ResolvedUserCredential) bool {
 	if row.ScopedTenantID != nil && in.TenantID != row.ScopedTenantID.UUID() {
 		return false
 	}
@@ -425,7 +449,7 @@ func (s *Service) canBindTenantScope(in public.CredentialRequest, row ports.Reso
 	return tenantVisible && s.policy.ValidTenantRole(row.TenantRole) && (!restore || s.policy.IsOwnerRole(row.TenantRole))
 }
 
-func (s *Service) resolveTenantPermissions(in public.CredentialRequest, row ports.ResolvedUserCredential) []authctx.Permission {
+func (s *Service) resolveTenantPermissions(in public.CredentialRequest, row store.ResolvedUserCredential) []authctx.Permission {
 	perms := s.policy.RolePermissions(row.TenantRole)
 	switch {
 	case in.RestoreTenant && in.Kind == authctx.CredentialSession && row.TenantStatus == public.TenantPendingDeletion && !row.TenantSuspended:
@@ -440,12 +464,12 @@ func (s *Service) resolveTenantPermissions(in public.CredentialRequest, row port
 }
 
 func (s *Service) currentTenantRole(ctx context.Context, userID public.UserID, tenantID public.TenantID) (public.Role, error) {
-	if s.tx == nil || s.tenants == nil || s.tenantMembers == nil {
+	if s.tx == nil || s.store == nil {
 		return "", shared.NotConfigured("tenant membership reader")
 	}
 	var role public.Role
 	err := s.tx.WithinTenantRead(ctx, tenantID.UUID(), func(txCtx context.Context, tx db.Reader) error {
-		tenant, err := s.tenants.GetTenantByID(txCtx, tx, tenantID)
+		tenant, err := s.store.GetTenantByID(txCtx, tx, tenantID)
 		if shared.HasCode(err, public.CodeTenantNotFound) {
 			return nil
 		}
@@ -455,7 +479,7 @@ func (s *Service) currentTenantRole(ctx context.Context, userID public.UserID, t
 		if tenant.Status != public.TenantActive || tenant.IsSuspended() {
 			return nil
 		}
-		member, err := s.tenantMembers.GetTenantMember(txCtx, tx, tenantID, userID)
+		member, err := s.store.GetTenantMember(txCtx, tx, tenantID, userID)
 		if shared.HasCode(err, public.CodeMemberNotFound) {
 			return nil
 		}
@@ -469,10 +493,10 @@ func (s *Service) touchUserCredential(ctx context.Context, kind authctx.Credenti
 	cutoff := now.Add(-credentialTouchWindow)
 	touch := func(execCtx context.Context, exec db.GlobalExec) error {
 		if kind == authctx.CredentialSession {
-			_, err := s.sessionRepo.TouchSession(execCtx, exec, userID, id, now, cutoff)
+			_, err := s.store.TouchSession(execCtx, exec, userID, id, now, cutoff)
 			return err
 		}
-		_, err := s.pats.TouchPAT(execCtx, exec, userID, id, now, cutoff)
+		_, err := s.store.TouchPAT(execCtx, exec, userID, id, now, cutoff)
 		return err
 	}
 	var err error
@@ -501,13 +525,12 @@ func touchDue(lastUsed *time.Time, now time.Time) bool {
 }
 
 func (s *Service) hasCredentialPort(kind authctx.CredentialKind) bool {
+	if s.store == nil {
+		return false
+	}
 	switch kind {
-	case authctx.CredentialSession:
-		return s.sessionRepo != nil
-	case authctx.CredentialPAT:
-		return s.pats != nil
-	case authctx.CredentialTenantAPIKey:
-		return s.tenantAPIKeys != nil && s.tenants != nil
+	case authctx.CredentialSession, authctx.CredentialPAT, authctx.CredentialTenantAPIKey:
+		return true
 	default:
 		return false
 	}

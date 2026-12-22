@@ -12,8 +12,8 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -52,7 +52,7 @@ func (s *Service) saveWebAuthn(
 	now := s.clock.Now()
 	ttl := s.settings.FactorChallengeTTLOrDefault()
 	id := public.NewChallengeID().UUID()
-	if err := s.ceremonies.SaveWebAuthnChallenge(ctx, ports.WebAuthnChallenge{
+	if err := s.ceremonies.SaveWebAuthnChallenge(ctx, store.WebAuthnChallenge{
 		ID:             id,
 		Purpose:        purpose,
 		UserID:         userID,
@@ -85,19 +85,19 @@ func (s *Service) consumeWebAuthnChallenge(
 	id uuid.UUID,
 	purpose string,
 	userID, sessionID, mfaID *uuid.UUID,
-) (ports.WebAuthnChallenge, error) {
+) (store.WebAuthnChallenge, error) {
 	if s.ceremonies == nil {
-		return ports.WebAuthnChallenge{}, shared.NotConfigured("ceremony store")
+		return store.WebAuthnChallenge{}, shared.NotConfigured("ceremony store")
 	}
 	c, err := s.ceremonies.ConsumeWebAuthnChallenge(ctx, id, purpose, userID, sessionID, mfaID)
 	if shared.HasCode(err, public.CodePasskeyInvalid) {
-		return ports.WebAuthnChallenge{}, domain.PasskeyInvalid()
+		return store.WebAuthnChallenge{}, domain.PasskeyInvalid()
 	}
 	if err != nil {
-		return ports.WebAuthnChallenge{}, err
+		return store.WebAuthnChallenge{}, err
 	}
 	if !c.ExpiresAt.After(s.clock.Now()) {
-		return ports.WebAuthnChallenge{}, domain.PasskeyInvalid()
+		return store.WebAuthnChallenge{}, domain.PasskeyInvalid()
 	}
 	return c, nil
 }
@@ -129,7 +129,7 @@ func (s *Service) BeginPasskeyRegistration(ctx context.Context, actor public.Ses
 		); enrollErr != nil {
 			return enrollErr
 		}
-		unusedCodes, unusedErr := s.mfa.ListUnusedRecoveryCodes(txCtx, tx, user.ID)
+		unusedCodes, unusedErr := s.store.ListUnusedRecoveryCodes(txCtx, tx, user.ID)
 		if unusedErr != nil {
 			return unusedErr
 		}
@@ -214,7 +214,7 @@ func (s *Service) finishPasskeyRegistrationTx(
 		ID: uuid.NewV7(), Nickname: nickname, CreatedAt: now,
 		BackupEligible: cred.BackupEligible, BackupState: cred.BackupState,
 	}
-	out, err := s.passkeys.InsertPasskey(ctx, tx, ports.Passkey{
+	out, err := s.store.InsertPasskey(ctx, tx, domain.Passkey{
 		Passkey: metadata, UserID: user.ID, CredentialID: cred.CredentialID, PublicKey: cred.PublicKey,
 		AttestationType: cred.AttestationType, AAGUID: cred.AAGUID, SignCount: cred.SignCount, Transports: cred.Transports,
 	})
@@ -225,10 +225,10 @@ func (s *Service) finishPasskeyRegistrationTx(
 	if err != nil {
 		return public.PasskeyRegistrationResult{}, "", err
 	}
-	if err := s.sessionRepo.VerifySessionStepUp(ctx, tx, session.ID, shared.AAL2, now); err != nil {
+	if err := s.store.VerifySessionStepUp(ctx, tx, session.ID, shared.AAL2, now); err != nil {
 		return public.PasskeyRegistrationResult{}, "", err
 	}
-	if err := s.sessionRepo.ClearOtherSessionsStepUp(ctx, tx, user.ID, session.ID); err != nil {
+	if err := s.store.ClearOtherSessionsStepUp(ctx, tx, user.ID, session.ID); err != nil {
 		return public.PasskeyRegistrationResult{}, "", err
 	}
 	return public.PasskeyRegistrationResult{
@@ -306,10 +306,10 @@ func (s *Service) verifyPasskeyLoginTx(
 	rawJSON string,
 	client public.LoginClient,
 ) (public.LoginResult, error) {
-	if s.passkeys == nil {
+	if s.store == nil {
 		return public.LoginResult{}, shared.NotConfigured("passkey repository")
 	}
-	uid, findErr := s.passkeys.FindPasskeyOwner(ctx, tx, rawID)
+	uid, findErr := s.store.FindPasskeyOwner(ctx, tx, rawID)
 	if shared.HasCode(findErr, public.CodePasskeyNotFound) {
 		return public.LoginResult{}, apperr.New(apperr.KindUnauthenticated, public.CodePasskeyNotFound, "passkey is not recognized")
 	}
@@ -323,7 +323,7 @@ func (s *Service) verifyPasskeyLoginTx(
 	if lockErr != nil {
 		return public.LoginResult{}, lockErr
 	}
-	keys, listErr := s.passkeys.ListPasskeys(ctx, tx, user.ID)
+	keys, listErr := s.store.ListPasskeys(ctx, tx, user.ID)
 	if listErr != nil {
 		return public.LoginResult{}, listErr
 	}
@@ -341,8 +341,8 @@ func (s *Service) recordPasskeyAssertion(
 	ctx context.Context,
 	tx db.GlobalTx,
 	user public.User,
-	keys []ports.Passkey,
-	res ports.WebAuthnAssertionResult,
+	keys []domain.Passkey,
+	res domain.WebAuthnAssertionResult,
 	now time.Time,
 	client public.LoginClient,
 ) error {
@@ -354,7 +354,7 @@ func (s *Service) recordPasskeyAssertion(
 			return s.recordPasskeyCloneTx(ctx, tx, user, key, now, client)
 		}
 		key.SignCount, key.BackupState = res.NewSignCount, res.BackupState
-		return s.passkeys.UsePasskey(ctx, tx, key, now)
+		return s.store.UsePasskey(ctx, tx, key, now)
 	}
 	return domain.PasskeyInvalid()
 }
@@ -363,11 +363,11 @@ func (s *Service) recordPasskeyCloneTx(
 	ctx context.Context,
 	tx db.GlobalTx,
 	user public.User,
-	key ports.Passkey,
+	key domain.Passkey,
 	now time.Time,
 	client public.LoginClient,
 ) error {
-	if alertErr := s.security.EmitSecurityAlert(ctx, tx, user, ports.AuthSecurityEvent{
+	if alertErr := s.security.EmitSecurityAlert(ctx, tx, user, domain.AuthSecurityEvent{
 		OccurredAt:       now,
 		ActorType:        shared.SecurityActorCustomer,
 		ActorID:          new(user.ID.UUID()),
@@ -385,12 +385,12 @@ func (s *Service) recordPasskeyCloneTx(
 
 // ListPasskeys lists only the authenticated customer's credentials along with their WebAuthn user handle.
 func (s *Service) ListPasskeys(ctx context.Context, actor public.SessionActor) (public.PasskeyList, error) {
-	if s.passkeys == nil {
+	if s.store == nil {
 		return public.PasskeyList{}, shared.NotConfigured("passkey repository")
 	}
 	var out public.PasskeyList
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
-		keys, err := s.passkeys.ListPasskeys(txCtx, tx, user.ID)
+		keys, err := s.store.ListPasskeys(txCtx, tx, user.ID)
 		if err != nil {
 			return err
 		}
@@ -414,13 +414,13 @@ func (s *Service) RenamePasskey(ctx context.Context, actor public.SessionActor, 
 	if err != nil {
 		return public.Passkey{}, err
 	}
-	if s.passkeys == nil {
+	if s.store == nil {
 		return public.Passkey{}, shared.NotConfigured("passkey repository")
 	}
 	var out public.Passkey
 	err = s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
 		var renameErr error
-		out, renameErr = s.passkeys.RenamePasskey(txCtx, tx, user.ID, id, name)
+		out, renameErr = s.store.RenamePasskey(txCtx, tx, user.ID, id, name)
 		return renameErr
 	})
 	return out, err
@@ -441,7 +441,7 @@ func (s *Service) passkeyNickname(name string) (string, error) {
 // and cleans up unused recovery codes if no strong factor remains. Passkeys stay deletable while
 // WebAuthn is disabled so customers can clean up credentials that no longer work.
 func (s *Service) DeletePasskey(ctx context.Context, actor public.SessionActor, id uuid.UUID) error {
-	if s.passkeys == nil {
+	if s.store == nil {
 		return shared.NotConfigured("passkey repository")
 	}
 	return s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
@@ -449,11 +449,11 @@ func (s *Service) DeletePasskey(ctx context.Context, actor public.SessionActor, 
 		if err := s.sessions.CheckSessionStepUp(txCtx, tx, user.ID, session, now); err != nil {
 			return err
 		}
-		keys, err := s.passkeys.ListPasskeys(txCtx, tx, user.ID)
+		keys, err := s.store.ListPasskeys(txCtx, tx, user.ID)
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(keys, func(k ports.Passkey) bool { return k.ID == id }) {
+		if !slices.ContainsFunc(keys, func(k domain.Passkey) bool { return k.ID == id }) {
 			return domain.PasskeyNotFound()
 		}
 		factors, err := s.sessions.LoadEnrolledFactors(txCtx, tx, user)
@@ -464,13 +464,13 @@ func (s *Service) DeletePasskey(ctx context.Context, actor public.SessionActor, 
 		if err := userAgg.ValidateFactorRemoval(domain.FactorRef{Kind: domain.FactorPasskey, PasskeyID: id}); err != nil {
 			return err
 		}
-		if err := s.passkeys.DeletePasskey(txCtx, tx, user.ID, id); err != nil {
+		if err := s.store.DeletePasskey(txCtx, tx, user.ID, id); err != nil {
 			return err
 		}
 		// Purge unused recovery codes once no strong factor (usable passkey or verified TOTP) remains.
 		remainingUsable := len(slices.DeleteFunc(slices.Clone(factors.PasskeyIDs), func(k uuid.UUID) bool { return k == id }))
 		if remainingUsable == 0 && !factors.HasVerifiedTOTP {
-			if err := s.mfa.DeleteRecoveryCodes(txCtx, tx, user.ID, true); err != nil {
+			if err := s.store.DeleteRecoveryCodes(txCtx, tx, user.ID, true); err != nil {
 				return err
 			}
 		}
@@ -571,7 +571,7 @@ func (s *Service) finishPasskeyMFAChallenge(ctx context.Context, ticket string, 
 		return public.LoginResult{}, denial
 	}
 	return s.finalizeMFAChallengeLogin(ctx, ticketDigest, client, func(txCtx context.Context, tx db.GlobalTx, user public.User, now time.Time) error {
-		keys, listErr := s.passkeys.ListPasskeys(txCtx, tx, user.ID)
+		keys, listErr := s.store.ListPasskeys(txCtx, tx, user.ID)
 		if listErr != nil {
 			return listErr
 		}
@@ -591,13 +591,13 @@ func (s *Service) verifyPasskeyMFATx(
 	stateJSON []byte,
 	assertion string,
 	client public.LoginClient,
-) (ports.WebAuthnAssertionResult, error, error) {
+) (domain.WebAuthnAssertionResult, error, error) {
 	var (
-		res    ports.WebAuthnAssertionResult
+		res    domain.WebAuthnAssertionResult
 		denial error
 	)
 	err := s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		res, denial = ports.WebAuthnAssertionResult{}, nil
+		res, denial = domain.WebAuthnAssertionResult{}, nil
 		now := s.clock.Now()
 		user, keys, _, valErr := s.validatePendingMFATx(txCtx, tx, challenge, now)
 		if valErr != nil {
@@ -626,8 +626,8 @@ func (s *Service) checkPasskeyCloneTx(
 	ctx context.Context,
 	tx db.GlobalTx,
 	user public.User,
-	keys []ports.Passkey,
-	res ports.WebAuthnAssertionResult,
+	keys []domain.Passkey,
+	res domain.WebAuthnAssertionResult,
 	now time.Time,
 	client public.LoginClient,
 ) error {
@@ -665,10 +665,10 @@ func (s *Service) BeginPasskeyStepUp(ctx context.Context, actor public.SessionAc
 		stateJSON   []byte
 	)
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
-		if s.passkeys == nil {
+		if s.store == nil {
 			return shared.NotConfigured("passkey repository")
 		}
-		keys, listErr := s.passkeys.ListPasskeys(txCtx, tx, user.ID)
+		keys, listErr := s.store.ListPasskeys(txCtx, tx, user.ID)
 		if listErr != nil {
 			return listErr
 		}
@@ -725,7 +725,7 @@ func (s *Service) FinishPasskeyStepUp(ctx context.Context, actor public.SessionA
 			}
 			return finErr
 		}
-		return s.sessionRepo.VerifySessionStepUp(txCtx, tx, session.ID, shared.AAL2, now)
+		return s.store.VerifySessionStepUp(txCtx, tx, session.ID, shared.AAL2, now)
 	})
 	if err != nil {
 		s.metrics.RecordAuthnResult(ctx, metrics.AuthnMethodStepUp, "", err)
@@ -749,10 +749,10 @@ func (s *Service) finishBoundPasskeyTx(
 	now time.Time,
 	client public.LoginClient,
 ) error {
-	if s.passkeys == nil {
+	if s.store == nil {
 		return shared.NotConfigured("passkey repository")
 	}
-	keys, err := s.passkeys.ListPasskeys(ctx, tx, user.ID)
+	keys, err := s.store.ListPasskeys(ctx, tx, user.ID)
 	if err != nil {
 		return err
 	}

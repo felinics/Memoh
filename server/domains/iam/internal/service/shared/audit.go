@@ -9,8 +9,9 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -99,11 +100,11 @@ const (
 
 // SecurityRecorder persists append-only auth security events and emits zero-PII security alerts.
 type SecurityRecorder struct {
-	eventsRepo ports.SecurityEventRepository
-	events     events.Publisher
-	locale     *i18n.Matcher
-	metrics    *metrics.Recorder
-	clock      Clock
+	store   *store.Store
+	events  events.Publisher
+	locale  *i18n.Matcher
+	metrics *metrics.Recorder
+	clock   Clock
 }
 
 type securityAlertContext struct {
@@ -115,7 +116,7 @@ type securityAlertContext struct {
 
 // NewSecurityRecorder constructs a SecurityRecorder.
 func NewSecurityRecorder(
-	eventsRepo ports.SecurityEventRepository,
+	st *store.Store,
 	eventPub events.Publisher,
 	locale *i18n.Matcher,
 	rec *metrics.Recorder,
@@ -125,21 +126,30 @@ func NewSecurityRecorder(
 		locale = i18n.DefaultMatcher()
 	}
 	return &SecurityRecorder{
-		eventsRepo: eventsRepo,
-		events:     eventPub,
-		locale:     locale,
-		metrics:    rec,
-		clock:      clock,
+		store:   st,
+		events:  eventPub,
+		locale:  locale,
+		metrics: rec,
+		clock:   clock,
 	}
 }
 
 // RecordEvent appends an auth security event and increments the OTel counter.
 // Missing RequestID, TraceID, IPMasked, and UserAgentSummary fields are backfilled
 // from ctx while preserving any explicitly supplied field values untouched.
-func (r *SecurityRecorder) RecordEvent(ctx context.Context, exec db.GlobalExec, evt ports.AuthSecurityEvent) error {
-	if r == nil || r.eventsRepo == nil {
+func (r *SecurityRecorder) RecordEvent(ctx context.Context, exec db.GlobalExec, evt domain.AuthSecurityEvent) error {
+	if r == nil || r.store == nil {
 		return nil
 	}
+	evt = enrichSecurityEvent(ctx, evt)
+	if err := r.store.InsertAuthSecurityEvent(ctx, exec, evt); err != nil {
+		return err
+	}
+	r.metrics.RecordAuthEvent(ctx, evt.Action, evt.Outcome)
+	return nil
+}
+
+func enrichSecurityEvent(ctx context.Context, evt domain.AuthSecurityEvent) domain.AuthSecurityEvent {
 	if evt.RequestID == "" {
 		evt.RequestID = telemetry.RequestIDFromContext(ctx)
 	}
@@ -155,11 +165,7 @@ func (r *SecurityRecorder) RecordEvent(ctx context.Context, exec db.GlobalExec, 
 			evt.UserAgentSummary = authctx.SummarizeUserAgent(cm.UserAgent)
 		}
 	}
-	if err := r.eventsRepo.InsertAuthSecurityEvent(ctx, exec, evt); err != nil {
-		return err
-	}
-	r.metrics.RecordAuthEvent(ctx, evt.Action, evt.Outcome)
-	return nil
+	return evt
 }
 
 func canBackfillClientMeta(ctx context.Context, actorType string) bool {
@@ -234,7 +240,7 @@ func (r *SecurityRecorder) EmitFactorAlert(
 	provider, newEmailMasked string,
 	now time.Time,
 ) error {
-	return r.EmitSecurityAlert(ctx, tx, user, ports.AuthSecurityEvent{
+	return r.EmitSecurityAlert(ctx, tx, user, domain.AuthSecurityEvent{
 		OccurredAt: now, ActorType: SecurityActorCustomer, ActorID: new(user.ID.UUID()),
 		Action: action, TargetType: targetType, TargetID: targetID, Outcome: SecurityOutcomeSuccess,
 	}, kind, provider, newEmailMasked)
@@ -246,7 +252,7 @@ func (r *SecurityRecorder) EmitSecurityAlert(
 	ctx context.Context,
 	tx db.GlobalTx,
 	user public.User,
-	evt ports.AuthSecurityEvent,
+	evt domain.AuthSecurityEvent,
 	kind public.SecurityAlertKind,
 	provider, newEmailMasked string,
 ) error {

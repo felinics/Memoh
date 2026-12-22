@@ -17,14 +17,14 @@ func (s *Service) GetTenantLifecycleState(ctx context.Context, tenantID public.T
 	if tenantID.IsZero() {
 		return public.TenantLifecycleState{}, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	if s.tx == nil || s.tenants == nil {
-		return public.TenantLifecycleState{}, shared.NotConfigured("tenant repository")
+	if s.tx == nil || s.store == nil {
+		return public.TenantLifecycleState{}, shared.NotConfigured("tenant store")
 	}
 	now := s.clock.Now().UTC()
 	var tenant public.Tenant
 	err := db.SingleTenantRead(ctx, s.tx, tenantID.UUID(), func(rCtx context.Context, r db.Reader) error {
 		var readErr error
-		tenant, readErr = s.tenants.GetTenantByID(rCtx, r, tenantID)
+		tenant, readErr = s.store.GetTenantByID(rCtx, r, tenantID)
 		return readErr
 	})
 	if err != nil {
@@ -54,14 +54,14 @@ func (s *Service) GetUserLifecycleState(ctx context.Context, userID public.UserI
 	if userID.IsZero() {
 		return public.UserLifecycleState{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	if (s.globalRead == nil && s.sessions == nil) || s.users == nil {
-		return public.UserLifecycleState{}, shared.NotConfigured("user repository")
+	if (s.globalRead == nil && s.sessions == nil) || s.store == nil {
+		return public.UserLifecycleState{}, shared.NotConfigured("user store")
 	}
 	now := s.clock.Now().UTC()
 	var user public.User
 	err := s.readGlobal(ctx, func(rCtx context.Context, r db.GlobalReader) error {
 		var readErr error
-		user, readErr = s.users.GetUserByID(rCtx, r, userID)
+		user, readErr = s.store.GetUserByID(rCtx, r, userID)
 		return readErr
 	})
 	if err != nil {

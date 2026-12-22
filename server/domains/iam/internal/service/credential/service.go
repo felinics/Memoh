@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
@@ -28,49 +28,41 @@ type credentialTouches struct {
 	nextSweep time.Time
 }
 
-// Deps bundles the narrow dependencies required by the credential service.
+// Deps bundles the dependencies required by the credential service.
 type Deps struct {
-	Tx            db.TenantTransactor
-	GlobalTx      db.GlobalTransactor
-	GlobalRead    db.GlobalReader
-	GlobalExec    db.GlobalExec
-	Tenants       ports.TenantCoreRepository
-	TenantMembers ports.TenantMemberRepository
-	SessionRepo   ports.SessionRepository
-	TenantAPIKeys ports.TenantAPIKeyRepository
-	PATs          ports.PATRepository
-	NegCache      public.NegativeCache
-	Sessions      *shared.SessionHelper
-	Security      *shared.SecurityRecorder
-	Policy        *shared.Policy
-	Metrics       *metrics.Recorder
-	CursorSealer  *pagination.Sealer
-	Logger        *slog.Logger
-	Clock         shared.Clock
-	Settings      shared.CustomerSettings
+	Tx           db.TenantTransactor
+	GlobalTx     db.GlobalTransactor
+	GlobalRead   db.GlobalReader
+	GlobalExec   db.GlobalExec
+	Store        *store.Store
+	NegCache     public.NegativeCache
+	Sessions     *shared.SessionHelper
+	Security     *shared.SecurityRecorder
+	Policy       *shared.Policy
+	Metrics      *metrics.Recorder
+	CursorSealer *pagination.Sealer
+	Logger       *slog.Logger
+	Clock        shared.Clock
+	Settings     shared.CustomerSettings
 }
 
 // Service orchestrates Tenant API keys, Personal Access Tokens, and inbound credential/access resolution.
 type Service struct {
-	tx            db.TenantTransactor
-	globalTx      db.GlobalTransactor
-	globalRead    db.GlobalReader
-	globalExec    db.GlobalExec
-	tenants       ports.TenantCoreRepository
-	tenantMembers ports.TenantMemberRepository
-	sessionRepo   ports.SessionRepository
-	tenantAPIKeys ports.TenantAPIKeyRepository
-	pats          ports.PATRepository
-	negCache      public.NegativeCache
-	sessions      *shared.SessionHelper
-	security      *shared.SecurityRecorder
-	policy        *shared.Policy
-	metrics       *metrics.Recorder
-	cursorSealer  *pagination.Sealer
-	logger        *slog.Logger
-	clock         shared.Clock
-	settings      shared.CustomerSettings
-	lastUsed      credentialTouches
+	tx           db.TenantTransactor
+	globalTx     db.GlobalTransactor
+	globalRead   db.GlobalReader
+	globalExec   db.GlobalExec
+	store        *store.Store
+	negCache     public.NegativeCache
+	sessions     *shared.SessionHelper
+	security     *shared.SecurityRecorder
+	policy       *shared.Policy
+	metrics      *metrics.Recorder
+	cursorSealer *pagination.Sealer
+	logger       *slog.Logger
+	clock        shared.Clock
+	settings     shared.CustomerSettings
+	lastUsed     credentialTouches
 }
 
 func (t *credentialTouches) allow(digest [sha256.Size]byte, now time.Time) bool {
@@ -109,23 +101,19 @@ func (t *credentialTouches) forget(digest []byte) {
 // New constructs a credential Service.
 func New(d Deps) *Service {
 	return &Service{
-		tx:            d.Tx,
-		globalTx:      d.GlobalTx,
-		globalRead:    d.GlobalRead,
-		globalExec:    d.GlobalExec,
-		tenants:       d.Tenants,
-		tenantMembers: d.TenantMembers,
-		sessionRepo:   d.SessionRepo,
-		tenantAPIKeys: d.TenantAPIKeys,
-		pats:          d.PATs,
-		negCache:      d.NegCache,
-		sessions:      d.Sessions,
-		security:      d.Security,
-		policy:        d.Policy,
-		metrics:       d.Metrics,
-		cursorSealer:  d.CursorSealer,
-		logger:        d.Logger,
-		clock:         d.Clock,
-		settings:      d.Settings,
+		tx:           d.Tx,
+		globalTx:     d.GlobalTx,
+		globalRead:   d.GlobalRead,
+		globalExec:   d.GlobalExec,
+		store:        d.Store,
+		negCache:     d.NegCache,
+		sessions:     d.Sessions,
+		security:     d.Security,
+		policy:       d.Policy,
+		metrics:      d.Metrics,
+		cursorSealer: d.CursorSealer,
+		logger:       d.Logger,
+		clock:        d.Clock,
+		settings:     d.Settings,
 	}
 }

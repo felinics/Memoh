@@ -6,7 +6,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/felinics/memoh/v2/server/domains/_template/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/_template/internal/service"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
@@ -25,14 +25,14 @@ func Register(reg *kerneljobs.Registry, handler SyncHandler) {
 	if reg == nil || handler == nil {
 		return
 	}
-	reg.DefineQueue(ports.QueueName, defaultQueueWorkers)
-	kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[ports.SyncItemJobArgs]{
+	reg.DefineQueue(service.QueueName, defaultQueueWorkers)
+	kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[service.SyncItemJobArgs]{
 		Timeout: defaultSyncTimeout,
 		Recovery: kerneljobs.Recovery{
 			Kind:   kerneljobs.RecoveryDisposable,
 			Reason: "reference template sync is best-effort and idempotent",
 		},
-		Handle: func(ctx context.Context, job kerneljobs.Job[ports.SyncItemJobArgs]) error {
+		Handle: func(ctx context.Context, job kerneljobs.Job[service.SyncItemJobArgs]) error {
 			return handler.SyncItem(ctx, job.Args.TenantID, job.Args.ItemID)
 		},
 	})

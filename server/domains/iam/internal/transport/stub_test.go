@@ -6,7 +6,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/transport"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
@@ -585,9 +585,9 @@ func (s *stubTransportService) ListPersonalAccessTokens(_ context.Context, in pu
 	}, nil
 }
 
-func (s *stubTransportService) ResolveAccess(_ context.Context, in ports.ResolveAccessInput) (ports.ResolveAccessResult, error) {
+func (s *stubTransportService) ResolveAccess(_ context.Context, in credential.ResolveAccessInput) (credential.ResolveAccessResult, error) {
 	keyID := public.NewTenantAPIKeyID().String()
-	return ports.ResolveAccessResult{
+	return credential.ResolveAccessResult{
 		Valid: true, Allowed: in.BearerToken == "good", Plane: authctx.PlaneMachine,
 		CredentialKind: authctx.CredentialTenantAPIKey, CredentialID: keyID, ActorID: keyID,
 		TenantID: in.TenantID.String(), TenantStatus: string(public.TenantActive), Permissions: []string{string(public.PermTenantRead)},

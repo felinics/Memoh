@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -15,7 +16,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -23,6 +23,7 @@ import (
 
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/config"
+	"github.com/felinics/memoh/v2/server/kernel/oidckit"
 )
 
 // AppleIssuer is the production Apple issuer and required client-secret audience.
@@ -72,17 +73,14 @@ type AppleConfig struct {
 // AppleProvider implements iamspi.IdentityProvider for Sign in with Apple (form_post + ES256 client secret).
 type AppleProvider struct {
 	providerBase
+	core               *oidckit.Provider
 	issuer             string
 	clientID           string
 	redirectURL        string
 	teamID             string
 	keyID              string
 	privateKey         *ecdsa.PrivateKey
-	allowedOrigins     []string
 	allowedSigningAlgs []string
-
-	mu         sync.Mutex
-	discovered *oidc.Provider
 }
 
 // NewApple constructs an AppleProvider without performing network I/O.
@@ -91,7 +89,7 @@ func NewApple(cfg AppleConfig) *AppleProvider {
 	if issuer == "" {
 		issuer = AppleIssuer
 	}
-	return &AppleProvider{
+	p := &AppleProvider{
 		providerBase:       newProviderBase(appleProviderName, cfg.CommonOptions),
 		issuer:             issuer,
 		clientID:           strings.TrimSpace(cfg.ClientID),
@@ -99,9 +97,37 @@ func NewApple(cfg AppleConfig) *AppleProvider {
 		teamID:             strings.TrimSpace(cfg.TeamID),
 		keyID:              strings.TrimSpace(cfg.KeyID),
 		privateKey:         cfg.PrivateKey,
-		allowedOrigins:     normalizeAllowedOrigins(cfg.AllowedAuthorizeOrigins, issuer),
 		allowedSigningAlgs: resolveAllowedSigningAlgs(cfg.AllowedSigningAlgs),
 	}
+	p.core = oidckit.NewProvider(oidckit.Config{
+		Issuer:                  issuer,
+		ClientID:                p.clientID,
+		RedirectURL:             p.redirectURL,
+		Scopes:                  []string{oidc.ScopeOpenID, oidc.ScopeEmail, appleScopeName},
+		AllowedAuthorizeOrigins: cfg.AllowedAuthorizeOrigins,
+		AllowedSigningAlgs:      p.allowedSigningAlgs,
+		HTTPClient:              p.httpClient,
+		Now:                     p.nowFn,
+		OnOperation:             p.recordDuration,
+	})
+	return p
+}
+
+// ParseAppleKey accepts only a PKCS#8 ECDSA P-256 private key.
+func ParseAppleKey(secret config.Secret) (*ecdsa.PrivateKey, error) {
+	block, rest := pem.Decode([]byte(secret.ExposeSecret()))
+	if block == nil || block.Type != pemTypePrivateKey || len(rest) != 0 {
+		return nil, errors.New("expected PKCS#8 PEM private key")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, errors.New("invalid PKCS#8 private key")
+	}
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok || key.Curve != elliptic.P256() {
+		return nil, errors.New("expected ECDSA P-256 private key")
+	}
+	return key, nil
 }
 
 func (p *AppleProvider) Name() string                      { return appleProviderName }
@@ -111,7 +137,7 @@ func (p *AppleProvider) CallbackMethod() string            { return http.MethodP
 func (p *AppleProvider) AllowsCrossSitePost() bool         { return true }
 func (p *AppleProvider) AuthoritativeEmail() bool          { return true }
 func (p *AppleProvider) AllowsAutoLink() bool              { return true }
-func (p *AppleProvider) AllowedAuthorizeOrigins() []string { return slices.Clone(p.allowedOrigins) }
+func (p *AppleProvider) AllowedAuthorizeOrigins() []string { return p.core.AllowedAuthorizeOrigins() }
 
 // ExtractCallbackHints parses Apple's first-login `user` JSON form field into canonical display_name hints.
 func (p *AppleProvider) ExtractCallbackHints(params map[string]string) map[string]string {
@@ -137,19 +163,13 @@ func (p *AppleProvider) ExtractCallbackHints(params map[string]string) map[strin
 
 // AuthURL builds the Apple authorization URL using response_mode=form_post, PKCE S256, state, and nonce.
 func (p *AppleProvider) AuthURL(ctx context.Context, state, verifier, nonce string) (string, error) {
-	cfg, _, err := p.oauth2Config(oidc.ClientContext(ctx, p.httpClient))
-	if err != nil {
-		return "", err
-	}
-	if !originAllowed(cfg.Endpoint.AuthURL, p.allowedOrigins) {
-		return "", errors.New("invalid provider authorization origin")
-	}
-	return cfg.AuthCodeURL(
+	return p.core.AuthURL(
+		ctx,
 		state,
-		oauth2.S256ChallengeOption(verifier),
-		oidc.Nonce(nonce),
+		verifier,
+		nonce,
 		oauth2.SetAuthURLParam(appleResponseModeParam, appleFormPost),
-	), nil
+	)
 }
 
 // Exchange mints a short-lived ES256 client secret, exchanges the code, and verifies the Apple ID token.
@@ -157,7 +177,7 @@ func (p *AppleProvider) Exchange(ctx context.Context, code, verifier, nonce stri
 	ctx, cancel := context.WithTimeout(oidc.ClientContext(ctx, p.httpClient), p.exchangeTimeout())
 	defer cancel()
 
-	cfg, provider, err := p.oauth2Config(ctx)
+	cfg, provider, keySet, err := p.oauth2Config(ctx)
 	if err != nil {
 		return iamspi.ExternalAuthIdentity{}, err
 	}
@@ -172,13 +192,13 @@ func (p *AppleProvider) Exchange(ctx context.Context, code, verifier, nonce stri
 	if err != nil {
 		return iamspi.ExternalAuthIdentity{}, err
 	}
-	return p.verifyIDToken(ctx, provider, token, nonce)
+	return p.verifyIDToken(ctx, provider, keySet, token, nonce)
 }
 
-func (p *AppleProvider) oauth2Config(ctx context.Context) (oauth2.Config, *oidc.Provider, error) {
-	provider, err := p.discover(ctx)
+func (p *AppleProvider) oauth2Config(ctx context.Context) (oauth2.Config, *oidc.Provider, oidc.KeySet, error) {
+	provider, keySet, err := p.core.Discover(ctx)
 	if err != nil {
-		return oauth2.Config{}, nil, err
+		return oauth2.Config{}, nil, nil, err
 	}
 	ep := provider.Endpoint()
 	ep.AuthStyle = oauth2.AuthStyleInParams
@@ -187,43 +207,30 @@ func (p *AppleProvider) oauth2Config(ctx context.Context) (oauth2.Config, *oidc.
 		RedirectURL: p.redirectURL,
 		Endpoint:    ep,
 		Scopes:      []string{oidc.ScopeOpenID, oidc.ScopeEmail, appleScopeName},
-	}, provider, nil
+	}, provider, keySet, nil
 }
 
-func (p *AppleProvider) discover(ctx context.Context) (*oidc.Provider, error) {
-	p.mu.Lock()
-	cached := p.discovered
-	p.mu.Unlock()
-	if cached != nil {
-		return cached, nil
-	}
-	start := time.Now()
-	provider, err := oidc.NewProvider(ctx, p.issuer)
-	p.recordDuration(ctx, oauthOpDiscover, err, time.Since(start))
-	if err != nil {
-		return nil, err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.discovered == nil {
-		p.discovered = provider
-	}
-	return p.discovered, nil
-}
-
-func (p *AppleProvider) verifyIDToken(ctx context.Context, provider *oidc.Provider, token *oauth2.Token, nonce string) (iamspi.ExternalAuthIdentity, error) {
+func (p *AppleProvider) verifyIDToken(ctx context.Context, provider *oidc.Provider, keySet oidc.KeySet, token *oauth2.Token, nonce string) (iamspi.ExternalAuthIdentity, error) {
 	raw, ok := token.Extra(idTokenExtra).(string)
 	if !ok {
 		return iamspi.ExternalAuthIdentity{}, errors.New("missing ID token")
 	}
-	idToken, err := provider.Verifier(&oidc.Config{
+	verifierCfg := &oidc.Config{
 		ClientID:             p.clientID,
 		SupportedSigningAlgs: slices.Clone(p.allowedSigningAlgs),
-	}).Verify(ctx, raw)
+		Now:                  p.now,
+	}
+	var verifier *oidc.IDTokenVerifier
+	if keySet != nil {
+		verifier = oidc.NewVerifier(p.issuer, keySet, verifierCfg)
+	} else {
+		verifier = provider.Verifier(verifierCfg)
+	}
+	idToken, err := verifier.Verify(ctx, raw)
 	if err != nil {
 		return iamspi.ExternalAuthIdentity{}, err
 	}
-	if nonce == "" || idToken.Nonce != nonce || idToken.Subject == "" {
+	if nonce == "" || subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonce)) != 1 || idToken.Subject == "" {
 		return iamspi.ExternalAuthIdentity{}, errors.New("invalid ID token subject or nonce")
 	}
 	var claims struct {
@@ -243,23 +250,6 @@ func (p *AppleProvider) verifyIDToken(ctx context.Context, provider *oidc.Provid
 		EmailVerified:      verified,
 		AuthoritativeEmail: verified,
 	}, nil
-}
-
-// ParseAppleKey accepts only a PKCS#8 ECDSA P-256 private key.
-func ParseAppleKey(secret config.Secret) (*ecdsa.PrivateKey, error) {
-	block, rest := pem.Decode([]byte(secret.ExposeSecret()))
-	if block == nil || block.Type != pemTypePrivateKey || len(rest) != 0 {
-		return nil, errors.New("expected PKCS#8 PEM private key")
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return nil, errors.New("invalid PKCS#8 private key")
-	}
-	key, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok || key.Curve != elliptic.P256() {
-		return nil, errors.New("expected ECDSA P-256 private key")
-	}
-	return key, nil
 }
 
 func (p *AppleProvider) clientSecret(now time.Time) (string, error) {

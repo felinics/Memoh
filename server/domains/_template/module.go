@@ -8,8 +8,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	domainjobs "github.com/felinics/memoh/v2/server/domains/_template/internal/jobs"
-	"github.com/felinics/memoh/v2/server/domains/_template/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/_template/internal/service/item"
+	"github.com/felinics/memoh/v2/server/domains/_template/internal/service"
 	"github.com/felinics/memoh/v2/server/domains/_template/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/_template/internal/transport"
 	"github.com/felinics/memoh/v2/server/domains/_template/public"
@@ -40,8 +39,6 @@ var (
 type Dependencies struct {
 	// Pool provides the primary PostgreSQL pool for tenant-scoped FORCE RLS transactions.
 	Pool *db.Pool
-	// TenantTx optionally overrides Pool for tenant-scoped FORCE RLS transactions in unit tests.
-	TenantTx db.TenantTransactor
 	// SystemReader provides least-privilege cross-tenant read access (role_system_ro) for background consumers.
 	SystemReader db.SystemReadRunner
 	// Events publishes transactional CloudEvents domain events inside tenant transactions.
@@ -60,47 +57,42 @@ type Dependencies struct {
 	Now func() time.Time
 }
 
-// Module wires the template domain's store, metrics, service subpackages, transport, event subscribers, and workers explicitly.
+// Module wires the template domain's concrete store, service, transport, event subscribers, and workers explicitly.
 type Module struct {
-	itemSvc *item.Service
+	svc     *service.Service
 	handler *transport.Handler
 }
 
 // New constructs the template domain Module with explicit compile-time dependencies.
 // Passing zero-value Dependencies is safe for offline RPC procedure, worker, and subscriber contract tests.
 func New(cfg Config, deps Dependencies) *Module {
-	tenantTx := deps.TenantTx
-	if tenantTx == nil && deps.Pool != nil {
+	var tenantTx db.TenantTransactor
+	if deps.Pool != nil {
 		tenantTx = deps.Pool
 	}
-	st := store.New()
-	rec := metrics.New(metrics.Options{
-		MeterProvider: deps.MeterProvider,
-		Logger:        deps.Logger,
-	})
-	itemSvc := item.New(
-		item.Options{MaxItemsPerTenant: cfg.MaxItemsPerTenant},
-		item.Dependencies{
+	svc := service.New(
+		service.Options{MaxItemsPerTenant: cfg.MaxItemsPerTenant},
+		service.Dependencies{
 			TenantTx:       tenantTx,
-			Repo:           st,
+			Store:          store.New(),
 			Events:         deps.Events,
 			Jobs:           deps.Jobs,
 			Flags:          deps.Flags,
-			Metrics:        rec,
+			MeterProvider:  deps.MeterProvider,
 			TracerProvider: deps.TracerProvider,
 			Logger:         deps.Logger,
 			Now:            deps.Now,
 		},
 	)
 	return &Module{
-		itemSvc: itemSvc,
-		handler: transport.NewHandler(itemSvc),
+		svc:     svc,
+		handler: transport.NewHandler(svc),
 	}
 }
 
 // API returns the narrow synchronous capability contract exposed to peer domains.
 func (m *Module) API() public.API {
-	return m.itemSvc
+	return m.svc
 }
 
 // RegisterPublic mounts customer-plane ConnectRPC services and optional edge routes onto reg and router.
@@ -110,7 +102,7 @@ func (m *Module) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Ro
 
 // RegisterWorkers mounts domain queues and guarded background tasks onto reg.
 func (m *Module) RegisterWorkers(reg *jobs.Registry) {
-	domainjobs.Register(reg, m.itemSvc)
+	domainjobs.Register(reg, m.svc)
 }
 
 // RegisterEventSubscribers mounts idempotent domain event subscribers onto reg.
@@ -122,7 +114,7 @@ func (m *Module) RegisterEventSubscribers(reg *events.SubscriberRegistry) {
 	reg.Register(events.Subscriber{
 		Name:       subItemCreated,
 		EventTypes: []string{public.EventItemCreatedV1},
-		Handler:    events.TxHandler(m.itemSvc.HandleItemCreatedTx),
+		Handler:    events.TxHandler(m.svc.HandleItemCreatedTx),
 	})
 }
 

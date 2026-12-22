@@ -1,11 +1,77 @@
 package domain
 
 import (
+	"encoding/json/jsontext"
 	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 )
+
+// AuthSecurityEvent is an append-only event with masked network and user agent context.
+type AuthSecurityEvent struct {
+	ID                  uuid.UUID
+	OccurredAt          time.Time
+	ActorType           string
+	ActorID             *uuid.UUID
+	ImpersonatorStaffID *uuid.UUID
+	ContextTenantID     *uuid.UUID
+	Action              string
+	TargetType          string
+	TargetID            string
+	Outcome             string
+	IPMasked            string
+	UserAgentSummary    string
+	Reason              string
+	RequestID           string
+	TraceID             string
+	Metadata            jsontext.Value
+}
+
+// TenantPurgeCursor tracks the keyset pagination cursor (delete_after, id) when scanning expired tenants.
+type TenantPurgeCursor struct {
+	DeleteAfter time.Time
+	TenantID    uuid.UUID
+}
+
+// ExpiredPendingDeletionTenant holds the minimal identifier and deadline for an overdue PENDING_DELETION tenant.
+type ExpiredPendingDeletionTenant struct {
+	TenantID    public.TenantID
+	DeleteAfter time.Time
+}
+
+// Passkey stores the verifier data separately from customer-facing metadata.
+type Passkey struct {
+	public.Passkey
+	UserID          public.UserID
+	CredentialID    []byte
+	PublicKey       []byte
+	AttestationType string
+	AAGUID          []byte
+	SignCount       int64
+	Transports      []string
+}
+
+// WebAuthnRegistrationResult carries verified attestation output from a passkey registration ceremony.
+type WebAuthnRegistrationResult struct {
+	CredentialID    []byte
+	PublicKey       []byte
+	COSEAlgorithm   string
+	AttestationType string
+	AAGUID          []byte
+	SignCount       int64
+	Transports      []string
+	BackupEligible  bool
+	BackupState     bool
+}
+
+// WebAuthnAssertionResult carries verified assertion output from a passkey login, MFA, or step-up ceremony.
+type WebAuthnAssertionResult struct {
+	CredentialID    []byte
+	AssertedCounter uint32
+	NewSignCount    int64
+	BackupState     bool
+}
 
 // OTPChallengeRecord holds pure state for an email OTP ceremony.
 // CodeHMAC must never appear in a wire response or log.

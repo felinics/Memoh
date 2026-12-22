@@ -111,7 +111,7 @@ type AdmissionTicketInput struct {
 	Locale string
 }
 
-// AdmissionTicketIssuer is an optional interface implemented alongside SignupAdmissionHook
+// AdmissionTicketIssuer is an optional SPI capability wired via Extension.AdmissionTicketIssuer
 // to issue a short-lived opaque ticket outside PostgreSQL transactions when restricted signup
 // pauses a verified email identity.
 type AdmissionTicketIssuer interface {

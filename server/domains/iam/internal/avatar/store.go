@@ -15,7 +15,6 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/httpclient"
@@ -42,12 +41,11 @@ const (
 	deleteBestEffortTimeout     = 5 * time.Second
 )
 
-var _ ports.AvatarStore = (*Store)(nil)
-
 // Option customizes Store construction (for example injecting a test HTTP client).
 type Option func(*Store)
 
-// Store implements ports.AvatarStore backed by a dedicated IAM storage.Store and an SSRF-hardened ingest HTTP client.
+// Store handles image sanitization, SSRF-hardened external avatar ingest, key validation,
+// and object storage operations backed by a dedicated IAM storage.Store.
 type Store struct {
 	storage      storage.Store
 	ingestClient *http.Client

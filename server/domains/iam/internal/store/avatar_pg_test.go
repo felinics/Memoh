@@ -12,7 +12,6 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/felinics/memoh/v2/server/db/migrations"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -21,13 +20,11 @@ import (
 )
 
 func TestAvatarMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
+	t.Parallel()
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
-		Migrate: migrateStoreOSSSchema,
-	})
-	testDB := cluster.NewDatabase(t)
+	testDB := iamStoreCluster.NewDatabase(t)
 
 	// 1. Verify Up -> Down -> Up on 20261221120000_iam_avatars.sql as role_migrator.
 	migConnCfg, err := pgx.ParseConfig(testDB.Migrator)
@@ -148,7 +145,7 @@ func TestAvatarMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	// Verify tenantA's avatar_object_key was completely untouched after the cross-tenant negative attempt.
 	mustSucceed(t, pools.App.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		return db.WithActorScope(txCtx, tx, userA.UUID(), func(aCtx context.Context) error {
-			memberships, listErr := s.ListUserMemberships(aCtx, tx, ports.ListUserMembershipsFilter{UserID: userA, Limit: 10})
+			memberships, listErr := s.ListUserMemberships(aCtx, tx, ListUserMembershipsFilter{UserID: userA, Limit: 10})
 			if listErr != nil {
 				return listErr
 			}

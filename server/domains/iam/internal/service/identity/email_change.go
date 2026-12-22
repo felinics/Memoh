@@ -7,7 +7,6 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
@@ -40,7 +39,7 @@ func (s *Service) BeginEmailChange(ctx context.Context, actor public.SessionActo
 		s.mailer.LogUnavailable(ctx, "begin_email_change", slog.String("user_id", actor.UserID.String()))
 		return public.EmailChange{}, shared.EmailDeliveryUnavailable("email change")
 	}
-	if s.emailChanges == nil || s.settings.OTPPepper.IsEmpty() || s.events == nil {
+	if s.store == nil || s.settings.OTPPepper.IsEmpty() || s.events == nil {
 		return public.EmailChange{}, shared.NotConfigured("email change")
 	}
 	email, err := domain.NormalizeIdentityEmail(rawEmail)
@@ -133,7 +132,7 @@ func (s *Service) stageEmailChangeTx(ctx context.Context, tx db.GlobalTx, user p
 	locale := s.locale.Normalize(user.Locale)
 	cancelURL := s.settings.PublicBaseURL + s.settings.EmailChangeCancelPathOrDefault() + "#" + token
 
-	if err := s.emailChanges.InsertEmailChange(ctx, tx, change); err != nil {
+	if err := s.store.InsertEmailChange(ctx, tx, change); err != nil {
 		return err
 	}
 	newConfirm := iamspi.EmailChangeConfirmMail{
@@ -163,7 +162,7 @@ func (s *Service) GetPendingEmailChange(ctx context.Context, userID public.UserI
 	if userID.IsZero() {
 		return public.PendingEmailChange{}, false, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	if s.emailChanges == nil {
+	if s.store == nil {
 		return public.PendingEmailChange{}, false, shared.NotConfigured("email change")
 	}
 	var (
@@ -172,7 +171,7 @@ func (s *Service) GetPendingEmailChange(ctx context.Context, userID public.UserI
 	)
 	err := s.readGlobal(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 		var readErr error
-		pending, found, readErr = s.emailChanges.GetPendingEmailChangeByUser(txCtx, r, userID, s.clock.Now())
+		pending, found, readErr = s.store.GetPendingEmailChangeByUser(txCtx, r, userID, s.clock.Now())
 		return readErr
 	})
 	if err != nil {
@@ -187,7 +186,7 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, actor public.SessionAc
 		s.mailer.LogUnavailable(ctx, "confirm_email_change", slog.String("user_id", actor.UserID.String()))
 		return public.RotatedSession{}, shared.EmailDeliveryUnavailable("email change")
 	}
-	if s.emailChanges == nil || s.sessionRepo == nil || s.settings.OTPPepper.IsEmpty() {
+	if s.store == nil || s.settings.OTPPepper.IsEmpty() {
 		return public.RotatedSession{}, shared.NotConfigured("email change")
 	}
 	var (
@@ -196,7 +195,7 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, actor public.SessionAc
 	)
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
 		denied = false
-		row, lockErr := s.emailChanges.LockEmailChange(txCtx, tx, user.ID, proof.RequestID)
+		row, lockErr := s.store.LockEmailChange(txCtx, tx, user.ID, proof.RequestID)
 		if shared.HasCode(lockErr, public.CodeEmailChangeInvalid) {
 			return domain.EmailChangeInvalid()
 		}
@@ -211,7 +210,7 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, actor public.SessionAc
 		newOK := crypto.ConstantTimeEqual(row.NewCodeHMAC, s.emailChangeHMAC(row.RequestID, emailChangeSideNew, row.NewEmail, proof.NewCode))
 		if completeErr := changeAgg.Complete(user.EmailNormalized, newOK, now); completeErr != nil {
 			denied = true
-			return s.emailChanges.IncrementEmailChangeAttempts(txCtx, tx, row.RequestID)
+			return s.store.IncrementEmailChangeAttempts(txCtx, tx, row.RequestID)
 		}
 		var cutErr error
 		out, cutErr = s.cutOverEmailChange(txCtx, tx, user, session, changeAgg.Record, now)
@@ -234,14 +233,14 @@ func (s *Service) cutOverEmailChange(
 	change domain.EmailChangeRecord,
 	now time.Time,
 ) (public.RotatedSession, error) {
-	if err := s.emailChanges.CompleteEmailChange(ctx, tx, change, now); err != nil {
+	if err := s.store.CompleteEmailChange(ctx, tx, change, now); err != nil {
 		return public.RotatedSession{}, err
 	}
-	if _, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, user.ID, session.ID, now); err != nil {
+	if _, err := s.store.RevokeOtherSessions(ctx, tx, user.ID, session.ID, now); err != nil {
 		return public.RotatedSession{}, err
 	}
-	if s.users != nil {
-		if err := s.users.BumpUserCredentialsRevokedAt(ctx, tx, user.ID, now); err != nil {
+	if s.store != nil {
+		if err := s.store.BumpUserCredentialsRevokedAt(ctx, tx, user.ID, now); err != nil {
 			return public.RotatedSession{}, err
 		}
 	}
@@ -250,7 +249,7 @@ func (s *Service) cutOverEmailChange(
 		return public.RotatedSession{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate session token")
 	}
 	digest := crypto.SHA256Sum(token)
-	if _, err := s.sessionRepo.RotateSessionDigest(ctx, tx, session.ID, digest[:]); err != nil {
+	if _, err := s.store.RotateSessionDigest(ctx, tx, session.ID, digest[:]); err != nil {
 		return public.RotatedSession{}, err
 	}
 	maskedNew := public.MaskEmail(change.NewEmail)
@@ -278,17 +277,17 @@ func (s *Service) cutOverEmailChange(
 // AbortPendingEmailChange cancels the authenticated customer's own pending email change requests
 // without requiring the emailed cancel token and without revoking any active sessions.
 func (s *Service) AbortPendingEmailChange(ctx context.Context, actor public.SessionActor) error {
-	if s.emailChanges == nil {
+	if s.store == nil {
 		return shared.NotConfigured("email change")
 	}
 	return s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
-		abortedIDs, err := s.emailChanges.AbortPendingEmailChanges(txCtx, tx, user.ID)
+		abortedIDs, err := s.store.AbortPendingEmailChanges(txCtx, tx, user.ID)
 		if err != nil {
 			return err
 		}
 		now := s.clock.Now()
 		for _, id := range abortedIDs {
-			if err := s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
+			if err := s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 				ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer,
 				ActorID: new(user.ID.UUID()), Action: shared.AuditUserEmailChangeAborted,
 				TargetType: shared.AuditTargetEmailChange, TargetID: public.FormatEmailChangeID(id),
@@ -309,22 +308,22 @@ func (s *Service) CancelEmailChange(ctx context.Context, token, clientIP string)
 	if !public.IsEmailChangeCancelTokenShape(token) {
 		return domain.FieldError("cancel_token", apperr.ViolationInvalidFormat, "invalid email change cancel token")
 	}
-	if s.emailChanges == nil || s.users == nil {
+	if s.store == nil {
 		return shared.NotConfigured("email change")
 	}
 	digest := crypto.SHA256Sum(token)
 	return s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		id, user, findErr := s.emailChanges.FindEmailChangeByCancelDigest(txCtx, tx, digest[:])
+		id, user, findErr := s.store.FindEmailChangeByCancelDigest(txCtx, tx, digest[:])
 		if shared.HasCode(findErr, public.CodeEmailChangeInvalid) {
 			return nil
 		}
 		if findErr != nil {
 			return findErr
 		}
-		if _, lockErr := s.users.LockCustomer(txCtx, tx, user); lockErr != nil {
+		if _, lockErr := s.store.LockCustomer(txCtx, tx, user); lockErr != nil {
 			return lockErr
 		}
-		row, err := s.emailChanges.LockEmailChange(txCtx, tx, user, id)
+		row, err := s.store.LockEmailChange(txCtx, tx, user, id)
 		if shared.HasCode(err, public.CodeEmailChangeInvalid) {
 			return nil
 		}
@@ -337,13 +336,13 @@ func (s *Service) CancelEmailChange(ctx context.Context, token, clientIP string)
 		if err != nil || !canceled {
 			return err
 		}
-		if _, err := s.emailChanges.CancelEmailChange(txCtx, tx, row, now); err != nil {
+		if _, err := s.store.CancelEmailChange(txCtx, tx, row, now); err != nil {
 			return err
 		}
-		if err := s.users.BumpUserCredentialsRevokedAt(txCtx, tx, user, now); err != nil {
+		if err := s.store.BumpUserCredentialsRevokedAt(txCtx, tx, user, now); err != nil {
 			return err
 		}
-		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
+		return s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 			ID:         uuid.NewV7(),
 			OccurredAt: now,
 			ActorType:  shared.SecurityActorAnonymous,

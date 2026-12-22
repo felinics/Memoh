@@ -1,3 +1,4 @@
+// Package notiftest supplies cross-domain IAM test doubles for notifications tests.
 package notiftest
 
 import (
@@ -5,11 +6,8 @@ import (
 	"sync"
 
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
-	"github.com/felinics/memoh/v2/server/domains/notifications/internal/ports"
-	"github.com/felinics/memoh/v2/server/domains/notifications/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
-	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 )
 
 const (
@@ -20,30 +18,23 @@ const (
 var (
 	_ iampub.DirectoryReader = (*FakeDirectoryReader)(nil)
 	_ iampub.TenantReader    = (*FakeTenantReader)(nil)
-	_ ports.MetricsRecorder  = (*RecordingMetrics)(nil)
 )
 
-// FakeDirectoryReader is a thread-safe in-memory iampub.DirectoryReader for unit tests.
+// FakeDirectoryReader is a thread-safe in-memory iampub.DirectoryReader for notifications tests.
 type FakeDirectoryReader struct {
-	mu          sync.Mutex
-	sysReader   *dbtest.FakeSystemReadRunner
-	users       map[iampub.UserID]iampub.User
-	lookupCount int
+	mu              sync.Mutex
+	sysReader       db.SystemReadRunner
+	users           map[iampub.UserID]iampub.User
+	lookupCount     int
+	systemReadCount int
 }
 
-// FakeTenantReader is a thread-safe in-memory iampub.TenantReader for unit tests.
+// FakeTenantReader is a thread-safe in-memory iampub.TenantReader for notifications tests.
 type FakeTenantReader struct {
 	mu        sync.Mutex
 	summaries map[iampub.TenantID]iampub.TenantSummary
 	members   map[iampub.TenantID]map[iampub.UserID]bool
 	checkErr  error
-}
-
-// RecordingMetrics captures inbox and preference metric observations for unit tests.
-type RecordingMetrics struct {
-	mu            sync.Mutex
-	inboxCounts   map[string]int
-	prefMutations map[string]int
 }
 
 // NewFakeDirectoryReader constructs a FakeDirectoryReader preloaded with users.
@@ -67,23 +58,20 @@ func NewFakeTenantReader(summaries ...iampub.TenantSummary) *FakeTenantReader {
 	return r
 }
 
-// NewRecordingMetrics constructs a RecordingMetrics instance.
-func NewRecordingMetrics() *RecordingMetrics {
-	return &RecordingMetrics{
-		inboxCounts:   make(map[string]int),
-		prefMutations: make(map[string]int),
-	}
-}
-
-// --- FakeDirectoryReader ---
-
-// WithSystemReader attaches an optional FakeSystemReadRunner invoked on global lookups
+// WithSystemReader attaches an optional db.SystemReadRunner invoked on global lookups
 // to verify callers never nest system reads inside open transactions.
-func (r *FakeDirectoryReader) WithSystemReader(sr *dbtest.FakeSystemReadRunner) *FakeDirectoryReader {
+func (r *FakeDirectoryReader) WithSystemReader(sr db.SystemReadRunner) *FakeDirectoryReader {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sysReader = sr
 	return r
+}
+
+// SystemReadCount returns the total number of successful WithinSystemRead calls executed via WithSystemReader.
+func (r *FakeDirectoryReader) SystemReadCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.systemReadCount
 }
 
 // LookupCount returns the total number of GetUserByIDGlobal calls made on r.
@@ -100,7 +88,7 @@ func (r *FakeDirectoryReader) GetUserByIDGlobal(ctx context.Context, id iampub.U
 	u, ok := r.users[id]
 	r.mu.Unlock()
 
-	if err := runOptionalSystemRead(ctx, sr); err != nil {
+	if err := r.runOptionalSystemRead(ctx, sr); err != nil {
 		return iampub.User{}, err
 	}
 	if !ok {
@@ -120,7 +108,7 @@ func (r *FakeDirectoryReader) ListUsersByIDsGlobal(ctx context.Context, ids []ia
 	}
 	r.mu.Unlock()
 
-	if err := runOptionalSystemRead(ctx, sr); err != nil {
+	if err := r.runOptionalSystemRead(ctx, sr); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -133,8 +121,6 @@ func (*FakeDirectoryReader) ListTenantsBySlugsGlobal(context.Context, []string) 
 func (*FakeDirectoryReader) SearchTenantsAdmin(context.Context, string, int32) ([]iampub.Tenant, error) {
 	return nil, nil
 }
-
-// --- FakeTenantReader ---
 
 func (r *FakeTenantReader) GetTenantSummary(_ context.Context, tenantID iampub.TenantID) (iampub.TenantSummary, error) {
 	r.mu.Lock()
@@ -201,39 +187,15 @@ func (r *FakeTenantReader) IsTenantMember(_ context.Context, tenantID iampub.Ten
 	return r.members[tenantID][userID], nil
 }
 
-// --- RecordingMetrics ---
-
-// RecordInboxItem records an inbox item write outcome.
-func (m *RecordingMetrics) RecordInboxItem(_ context.Context, category public.Category, outcome public.CreateInboxOutcome) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.inboxCounts[string(category)+"|"+string(outcome)]++
-}
-
-// RecordPreferenceMutation records a preference mutation.
-func (m *RecordingMetrics) RecordPreferenceMutation(_ context.Context, action string, channel public.Channel) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.prefMutations[action+"|"+string(channel)]++
-}
-
-// InboxCount returns the count of recorded inbox writes for (category, outcome).
-func (m *RecordingMetrics) InboxCount(category public.Category, outcome public.CreateInboxOutcome) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.inboxCounts[string(category)+"|"+string(outcome)]
-}
-
-// PreferenceMutationCount returns the count of recorded preference mutations for (action, channel).
-func (m *RecordingMetrics) PreferenceMutationCount(action string, channel public.Channel) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.prefMutations[action+"|"+string(channel)]
-}
-
-func runOptionalSystemRead(ctx context.Context, sr *dbtest.FakeSystemReadRunner) error {
+func (r *FakeDirectoryReader) runOptionalSystemRead(ctx context.Context, sr db.SystemReadRunner) error {
 	if sr == nil {
 		return nil
 	}
-	return sr.WithinSystemRead(ctx, func(context.Context, db.GlobalReader) error { return nil })
+	if err := sr.WithinSystemRead(ctx, func(context.Context, db.GlobalReader) error { return nil }); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.systemReadCount++
+	r.mu.Unlock()
+	return nil
 }

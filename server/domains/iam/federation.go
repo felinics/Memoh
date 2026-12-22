@@ -30,7 +30,7 @@ func buildFederationWiring(
 	tp trace.TracerProvider,
 	logger *slog.Logger,
 	nowFn func() time.Time,
-) (*iamspi.IdentityProviderRegistry, shared.FederationSettings, transport.Options) {
+) (*iamspi.IdentityProviderRegistry, iamspi.IDTokenVerifier, shared.FederationSettings, transport.Options) {
 	reg, err := iamspi.NewIdentityProviderRegistry()
 	if err != nil {
 		panic(fmt.Sprintf("iam: init identity provider registry: %v", err))
@@ -38,7 +38,7 @@ func buildFederationWiring(
 	common := oauthprov.CommonOptions{
 		HTTP: cfg.OutboundHTTP, MeterProvider: mp, TracerProvider: tp, Logger: logger, Now: nowFn,
 	}
-	registerBuiltInProviders(reg, cfg, common)
+	googleVerifier := registerBuiltInProviders(reg, cfg, common)
 	registerExtensionProviders(reg, extraProviders)
 
 	fedSettings := shared.FederationSettings{
@@ -66,24 +66,27 @@ func buildFederationWiring(
 		WebAuthnRelatedOrigins:   cfg.WebAuthn.normalizedRelatedOrigins(),
 		LocalPasswordEnabled:     cfg.LocalPassword.Enabled,
 	}
-	return reg, fedSettings, transportOpts
+	return reg, googleVerifier, fedSettings, transportOpts
 }
 
-func registerBuiltInProviders(reg *iamspi.IdentityProviderRegistry, cfg Config, common oauthprov.CommonOptions) {
+func registerBuiltInProviders(reg *iamspi.IdentityProviderRegistry, cfg Config, common oauthprov.CommonOptions) iamspi.IDTokenVerifier {
 	register := func(p iamspi.IdentityProvider) {
 		if err := reg.Register(p); err != nil {
 			panic(fmt.Sprintf("iam: register built-in identity provider %q: %v", p.Name(), err))
 		}
 	}
+	var googleVerifier iamspi.IDTokenVerifier
 	if g := cfg.OAuth.Google; g.Enabled {
-		register(oauthprov.NewOIDC(oauthprov.OIDCConfig{
+		googleProvider := oauthprov.NewOIDC(oauthprov.OIDCConfig{
 			Name: providerGoogle, Plane: iamspi.IdentityPlaneCustomer, Issuer: g.IssuerURL,
 			ClientID: g.ClientID, ClientSecret: g.ClientSecret,
 			RedirectURL: cfg.PublicBaseURL + transport.CustomerOAuthPath + "/" + providerGoogle + oauthCallbackSuffix,
 			GroupsClaim: g.GroupsClaim, AuthoritativeEmail: true, AllowsAutoLink: true,
 			AllowedAuthorizeOrigins: g.AllowedAuthorizeOrigins, AllowedSigningAlgs: g.AllowedSigningAlgs,
 			CommonOptions: common,
-		}))
+		})
+		register(googleProvider)
+		googleVerifier = googleProvider
 	}
 	if gh := cfg.OAuth.GitHub; gh.Enabled {
 		register(oauthprov.NewGitHub(oauthprov.GitHubConfig{
@@ -116,6 +119,7 @@ func registerBuiltInProviders(reg *iamspi.IdentityProviderRegistry, cfg Config, 
 			CommonOptions: common,
 		}))
 	}
+	return googleVerifier
 }
 
 func registerExtensionProviders(reg *iamspi.IdentityProviderRegistry, extra []iamspi.IdentityProvider) {

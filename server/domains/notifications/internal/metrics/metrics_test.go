@@ -6,7 +6,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/felinics/memoh/v2/server/domains/notifications/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/notifications/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/notifications/public"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry/telemetrytest"
 )
@@ -23,8 +22,8 @@ func TestRecorderSynchronousCounters(t *testing.T) {
 	rec.RecordInboxItem(ctx, public.CategorySecurity, public.InboxOutcomeCreated)
 	rec.RecordInboxItem(ctx, public.CategoryAccount, public.InboxOutcomeDeduplicated)
 	rec.RecordInboxItem(ctx, public.CategoryAccount, public.InboxOutcomeSkippedByPreference)
-	rec.RecordPreferenceMutation(ctx, ports.PreferenceActionSet, public.ChannelInApp)
-	rec.RecordPreferenceMutation(ctx, ports.PreferenceActionReset, public.ChannelInApp)
+	rec.RecordPreferenceMutation(ctx, metrics.PreferenceActionSet, public.ChannelInApp)
+	rec.RecordPreferenceMutation(ctx, metrics.PreferenceActionReset, public.ChannelInApp)
 
 	if val := prov.CounterInt64(t, "notifications.inbox.items",
 		attribute.String("category", "SECURITY"),

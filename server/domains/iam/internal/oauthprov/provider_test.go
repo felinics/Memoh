@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,6 +67,69 @@ func TestAppleClientSecretCanonicalJSONAndHints(t *testing.T) {
 		if err != nil || string(got) != want {
 			t.Fatalf("JWT segment %d changed: got %q, err=%v", i, got, err)
 		}
+	}
+}
+
+func TestAppleDiscoverCoalescesConcurrentRequests(t *testing.T) {
+	t.Parallel()
+
+	var (
+		discoverHits atomic.Int32
+		started      = make(chan struct{})
+		release      = make(chan struct{})
+		startOnce    sync.Once
+	)
+	var srv *httptest.Server
+	srv = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/openid-configuration" {
+			http.NotFound(w, r)
+			return
+		}
+		discoverHits.Add(1)
+		startOnce.Do(func() { close(started) })
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		writeTestJSON(t, w, map[string]any{
+			"issuer":                 srv.URL,
+			"authorization_endpoint": srv.URL + "/auth",
+			"token_endpoint":         srv.URL + "/token",
+			"jwks_uri":               srv.URL + "/jwks",
+		})
+	}))
+	srv.Start()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := NewApple(AppleConfig{
+		Issuer:      srv.URL,
+		ClientID:    "cid",
+		RedirectURL: "https://app.example.com/callback",
+		TeamID:      "team",
+		KeyID:       "key",
+		PrivateKey:  key,
+	})
+
+	const callers = 6
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Go(func() {
+			_, errs[i] = p.AuthURL(t.Context(), "state", "verifier", "nonce")
+		})
+	}
+	<-started
+	close(release)
+	wg.Wait()
+
+	for i, callErr := range errs {
+		if callErr != nil {
+			t.Fatalf("caller[%d] AuthURL failed: %v", i, callErr)
+		}
+	}
+	if hits := discoverHits.Load(); hits != 1 {
+		t.Fatalf("Apple concurrent discovery hits = %d, want 1", hits)
 	}
 }
 

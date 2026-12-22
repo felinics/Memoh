@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -156,43 +155,42 @@ func (s *Store) RevokeTenantCredentialsForDeletion(ctx context.Context, tx db.Tx
 }
 
 // EraseCustomerCredentials removes credentials and their dependent rows in foreign-key order.
-func (s *Store) EraseCustomerCredentials(ctx context.Context, tx db.GlobalTx, user public.UserID) (ports.ErasedCredentials, error) {
+func (s *Store) EraseCustomerCredentials(ctx context.Context, tx db.GlobalTx, user public.UserID) (ErasedCredentials, error) {
 	conn := raw.UnwrapGlobalTx(tx)
 	id := user.UUID()
 	if err := s.q.EraseCustomerDeviceAuthorizations(ctx, conn, &id); err != nil {
-		return ports.ErasedCredentials{}, storeError(err, "failed to erase credential ceremonies")
+		return ErasedCredentials{}, storeError(err, "failed to erase credential ceremonies")
 	}
 	for _, erase := range []func(context.Context, sqlcgen.DBTX, uuid.UUID) error{
 		s.q.EraseCustomerPasskeys, s.q.EraseCustomerTOTP, s.q.EraseCustomerRecoveryCodes, s.q.EraseCustomerOAuthIdentities,
 	} {
 		if err := erase(ctx, conn, id); err != nil {
-			return ports.ErasedCredentials{}, storeError(err, "failed to erase customer credentials")
+			return ErasedCredentials{}, storeError(err, "failed to erase customer credentials")
 		}
 	}
 	if err := s.DeleteUserPassword(ctx, tx, user); err != nil {
-		return ports.ErasedCredentials{}, err
+		return ErasedCredentials{}, err
 	}
 	pats, err := s.q.EraseCustomerPATs(ctx, conn, id)
 	if err != nil {
-		return ports.ErasedCredentials{}, storeError(err, "failed to erase personal access tokens")
+		return ErasedCredentials{}, storeError(err, "failed to erase personal access tokens")
 	}
 	sessions, err := s.q.EraseCustomerSessions(ctx, conn, id)
-	return ports.ErasedCredentials{Sessions: sessions, PATs: pats}, storeError(err, "failed to erase customer sessions")
+	return ErasedCredentials{Sessions: sessions, PATs: pats}, storeError(err, "failed to erase customer sessions")
 }
 
 // TombstoneCustomer erases address-keyed records and anonymizes the retained identity row.
 func (s *Store) TombstoneCustomer(ctx context.Context, tx db.GlobalTx, user public.User, now time.Time) error {
 	conn := raw.UnwrapGlobalTx(tx)
 	email := user.EmailNormalized
-	return db.WithActorScope(ctx, tx, user.ID.UUID(), func(actorCtx context.Context) error {
-		if err := s.q.SetErasureEmail(actorCtx, conn, email); err != nil {
-			return storeError(err, "failed to set erasure email scope")
-		}
-		runErr := s.eraseAndTombstoneCustomer(actorCtx, conn, user, email, now)
-		return clearPrivateGUC(actorCtx, runErr, func(clearCtx context.Context) error {
-			return s.q.SetErasureEmail(clearCtx, conn, "")
-		}, "failed to clear erasure email scope")
+	var fnErr error
+	err := db.WithActorScope(ctx, tx, user.ID.UUID(), func(actorCtx context.Context) error {
+		return db.WithScopedGUC(actorCtx, tx, gucIAMErasureEmail, email, func(scopeCtx context.Context) error {
+			fnErr = s.eraseAndTombstoneCustomer(scopeCtx, conn, user, email, now)
+			return fnErr
+		})
 	})
+	return wrapScopedGUCError(err, fnErr, "failed to manage erasure email scope")
 }
 
 func (s *Store) eraseAndTombstoneCustomer(ctx context.Context, conn sqlcgen.DBTX, user public.User, email string, now time.Time) error {

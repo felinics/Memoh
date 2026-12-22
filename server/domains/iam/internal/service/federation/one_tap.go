@@ -9,8 +9,8 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -101,7 +101,7 @@ func (s *Service) completeGoogleOneTap(ctx context.Context, in public.CompleteGo
 	if err != nil {
 		return public.LoginResult{}, false, err
 	}
-	stateRow := ports.OAuthState{
+	stateRow := store.OAuthState{
 		Plane:            oauthPlaneCustomer,
 		Provider:         provider.Name(),
 		Intent:           oauthIntentLogin,
@@ -185,18 +185,17 @@ func (s *Service) oneTapTokenReplayTTL(tokenExpiry time.Time) time.Duration {
 }
 
 func (s *Service) googleOneTapProvider() (iamspi.IdentityProvider, iamspi.IDTokenVerifier, bool) {
-	if s == nil || !s.settings.GoogleOneTapEnabled || s.providers == nil {
+	if s == nil || !s.settings.GoogleOneTapEnabled || s.providers == nil || s.googleIDTokenVerifier == nil {
 		return nil, nil, false
 	}
 	provider, ok := s.providers.Lookup(iamspi.IdentityPlaneCustomer, providerGoogle)
 	if !ok || provider == nil {
 		return nil, nil, false
 	}
-	verifier, ok := provider.(iamspi.IDTokenVerifier)
-	if !ok || verifier == nil || strings.TrimSpace(verifier.ClientID()) == "" {
+	if strings.TrimSpace(s.googleIDTokenVerifier.ClientID()) == "" {
 		return nil, nil, false
 	}
-	return provider, verifier, true
+	return provider, s.googleIDTokenVerifier, true
 }
 
 func generateOneTapSecret() (string, error) {

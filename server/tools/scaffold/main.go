@@ -290,6 +290,7 @@ func buildPlaceholderReplacer(domain, prefix string) *strings.Replacer {
 		"template_id", "template_id",
 		"TemplateID", "TemplateID",
 		"TEMPLATE_ID", "TEMPLATE_ID",
+		"TemplateKey", "TemplateKey",
 		"domains/_template", "domains/"+domain,
 		"domains/_Template", "domains/"+titleDomain,
 		"domains/_TEMPLATE", "domains/"+upperDomain,

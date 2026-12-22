@@ -10,8 +10,8 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -34,7 +34,7 @@ func (s *Service) CreateInvitation(ctx context.Context, in public.CreateTenantIn
 	if err := s.checkTenantActor(in.TenantActor); err != nil {
 		return public.IssuedTenantInvitation{}, err
 	}
-	if s.invitations == nil {
+	if s.store == nil {
 		return public.IssuedTenantInvitation{}, shared.NotConfigured("invitation repository")
 	}
 	if !s.policy.ValidOrdinaryTenantRole(in.Role) {
@@ -79,14 +79,14 @@ func (s *Service) createInvitationTx(
 	if admErr := s.enforceTenantInviteAdmissionTx(ctx, tx, record.EmailNormalized); admErr != nil {
 		return public.IssuedTenantInvitation{}, admErr
 	}
-	hasPending, err := s.invitations.HasActivePendingTenantInvitation(ctx, tx, in.TenantID, record.EmailNormalized, s.clock.Now())
+	hasPending, err := s.store.HasActivePendingTenantInvitation(ctx, tx, in.TenantID, record.EmailNormalized, s.clock.Now())
 	if err != nil {
 		return public.IssuedTenantInvitation{}, err
 	}
 	if hasPending {
 		return public.IssuedTenantInvitation{}, apperr.New(apperr.KindConflict, public.CodeTenantInvitationAlreadyPending, "an active pending invitation already exists for this email")
 	}
-	out, err := s.invitations.InsertTenantInvitation(ctx, tx, record, digest)
+	out, err := s.store.InsertTenantInvitation(ctx, tx, record, digest)
 	if err != nil {
 		return public.IssuedTenantInvitation{}, err
 	}
@@ -165,7 +165,7 @@ func (s *Service) resolveInviteeTarget(ctx context.Context, tx db.Tx, inviterLoc
 
 // ListInvitations returns a filtered, keyset-paginated page of tenant invitations for a caller with PermMemberRead.
 func (s *Service) ListInvitations(ctx context.Context, in public.ListTenantInvitationsInput) (public.ListTenantInvitationsResult, error) {
-	if s.invitations == nil {
+	if s.store == nil {
 		return public.ListTenantInvitationsResult{}, shared.NotConfigured("invitation repository")
 	}
 	now := s.clock.Now()
@@ -186,7 +186,7 @@ func (s *Service) ListInvitations(ctx context.Context, in public.ListTenantInvit
 		fetch: func(txCtx context.Context, tx db.Reader, cursorTs *time.Time, cursorID *uuid.UUID, backward bool) ([]public.TenantInvitation, error) {
 			f := baseFilter
 			f.CursorTs, f.CursorID, f.Backward = cursorTs, cursorID, backward
-			return s.invitations.ListTenantInvitations(txCtx, tx, f)
+			return s.store.ListTenantInvitations(txCtx, tx, f)
 		},
 		cursorFor: func(inv public.TenantInvitation) pagination.Cursor {
 			return pagination.TimeUUIDCursor(inv.CreatedAt, inv.ID.UUID())
@@ -211,7 +211,7 @@ func (s *Service) ResendInvitation(ctx context.Context, in public.ResendTenantIn
 	if err := s.checkTenantActor(in.TenantActor); err != nil {
 		return public.IssuedTenantInvitation{}, err
 	}
-	if s.invitations == nil {
+	if s.store == nil {
 		return public.IssuedTenantInvitation{}, shared.NotConfigured("invitation repository")
 	}
 	if in.InvitationID.IsZero() {
@@ -241,7 +241,7 @@ func (s *Service) RevokeInvitation(ctx context.Context, in public.RevokeTenantIn
 	if in.InvitationID.IsZero() {
 		return public.TenantInvitation{}, domain.FieldError("invitation_id", apperr.ViolationRequired, "invitation_id is required")
 	}
-	if s.invitations == nil {
+	if s.store == nil {
 		return public.TenantInvitation{}, shared.NotConfigured("invitation repository")
 	}
 	var out public.TenantInvitation
@@ -250,7 +250,7 @@ func (s *Service) RevokeInvitation(ctx context.Context, in public.RevokeTenantIn
 			return err
 		}
 		var err error
-		out, err = s.invitations.RevokeTenantInvitation(txCtx, tx, in.TenantID, in.InvitationID)
+		out, err = s.store.RevokeTenantInvitation(txCtx, tx, in.TenantID, in.InvitationID)
 		if err != nil {
 			return err
 		}
@@ -271,7 +271,7 @@ func (s *Service) InspectTenantInvitation(ctx context.Context, in public.Inspect
 	if err := s.rates.LimitPublicRequest(ctx, rateLimitInviteInspect, in.ClientIP, ""); err != nil {
 		return public.TenantInvitationPreview{}, err
 	}
-	if s.invitations == nil || s.tx == nil || s.tenants == nil {
+	if s.store == nil || s.tx == nil {
 		return public.TenantInvitationPreview{}, shared.NotConfigured("invitation preview ports")
 	}
 	if !public.IsTenantInvitationTokenShape(token) {
@@ -281,7 +281,7 @@ func (s *Service) InspectTenantInvitation(ctx context.Context, in public.Inspect
 	var inv public.TenantInvitation
 	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		var discoverErr error
-		inv, discoverErr = s.invitations.DiscoverTenantInvitationByHash(txCtx, tx, digest[:])
+		inv, discoverErr = s.store.DiscoverTenantInvitationByHash(txCtx, tx, digest[:])
 		return discoverErr
 	})
 	if err != nil {
@@ -290,7 +290,7 @@ func (s *Service) InspectTenantInvitation(ctx context.Context, in public.Inspect
 	var tenant public.Tenant
 	err = s.tx.WithinTenantRead(ctx, inv.TenantID.UUID(), func(txCtx context.Context, r db.Reader) error {
 		var readErr error
-		tenant, readErr = s.tenants.GetTenantByID(txCtx, r, inv.TenantID)
+		tenant, readErr = s.store.GetTenantByID(txCtx, r, inv.TenantID)
 		if shared.HasCode(readErr, public.CodeTenantNotFound) || (readErr == nil && tenant.Status == public.TenantDeleted) {
 			return domain.InvitationUnavailable()
 		}
@@ -332,7 +332,7 @@ func (s *Service) respondInvitation(ctx context.Context, in public.RespondTenant
 	if err := v.Err(); err != nil {
 		return public.Membership{}, err
 	}
-	if s.invitations == nil {
+	if s.store == nil {
 		return public.Membership{}, shared.NotConfigured("invitation repository")
 	}
 	var discovered public.TenantInvitation
@@ -350,7 +350,7 @@ func (s *Service) respondInvitation(ctx context.Context, in public.RespondTenant
 	if err != nil {
 		return public.Membership{}, err
 	}
-	if s.tx == nil || s.tenants == nil {
+	if s.tx == nil || s.store == nil {
 		return public.Membership{}, shared.NotConfigured("tenant database transactor")
 	}
 	var out public.Membership
@@ -392,7 +392,7 @@ func (s *Service) applyInvitationDecisionTx(
 	if decErr := invAgg.Decline(user.ID, user.EmailNormalized, now); decErr != nil {
 		return public.Membership{}, decErr
 	}
-	if _, respErr := s.invitations.RespondTenantInvitation(ctx, tx, invite.TenantID, invite.ID, user.ID, now, false); respErr != nil {
+	if _, respErr := s.store.RespondTenantInvitation(ctx, tx, invite.TenantID, invite.ID, user.ID, now, false); respErr != nil {
 		return public.Membership{}, respErr
 	}
 	return public.Membership{}, s.security.RecordTenantAudit(ctx, tx, invite.TenantID, user.ID, shared.AuditInvitationDecline, shared.AuditTargetInvitation, invite.ID.String(), nil)
@@ -400,11 +400,11 @@ func (s *Service) applyInvitationDecisionTx(
 
 // DiscoverInvitation resolves a pending eligible invitation by raw token digest inside a global tx.
 func (s *Service) DiscoverInvitation(ctx context.Context, tx db.GlobalTx, token, email string, at time.Time) (public.TenantInvitation, error) {
-	if s.invitations == nil || !public.IsTenantInvitationTokenShape(token) {
+	if s.store == nil || !public.IsTenantInvitationTokenShape(token) {
 		return public.TenantInvitation{}, nil
 	}
 	digest := crypto.SHA256Sum(token)
-	invite, err := s.invitations.DiscoverTenantInvitationByHash(ctx, tx, digest[:])
+	invite, err := s.store.DiscoverTenantInvitationByHash(ctx, tx, digest[:])
 	if shared.HasCode(err, public.CodeTenantInvitationNotFound) {
 		return public.TenantInvitation{}, nil
 	}
@@ -427,7 +427,7 @@ func (s *Service) LockInvitation(ctx context.Context, tx db.Tx, id public.Tenant
 		return public.Tenant{}, public.TenantInvitation{}, err
 	}
 	digest := crypto.SHA256Sum(token)
-	invite, err := s.invitations.GetTenantInvitationForUpdate(ctx, tx, id, digest[:])
+	invite, err := s.store.GetTenantInvitationForUpdate(ctx, tx, id, digest[:])
 	if err != nil {
 		return public.Tenant{}, public.TenantInvitation{}, err
 	}
@@ -439,10 +439,10 @@ func (s *Service) LockInvitation(ctx context.Context, tx db.Tx, id public.Tenant
 
 // AcceptInvitationTx marks the invitation accepted, adds the member if absent, and emits audit events.
 func (s *Service) AcceptInvitationTx(ctx context.Context, tx db.Tx, tenant public.Tenant, invite public.TenantInvitation, id public.UserID, now time.Time) (public.TenantMember, error) {
-	if _, err := s.invitations.RespondTenantInvitation(ctx, tx, invite.TenantID, invite.ID, id, now, true); err != nil {
+	if _, err := s.store.RespondTenantInvitation(ctx, tx, invite.TenantID, invite.ID, id, now, true); err != nil {
 		return public.TenantMember{}, err
 	}
-	member, err := s.tenantMembers.GetTenantMember(ctx, tx, invite.TenantID, id)
+	member, err := s.store.GetTenantMember(ctx, tx, invite.TenantID, id)
 	if shared.HasCode(err, public.CodeMemberNotFound) {
 		tenantAgg, loadErr := s.loadTenantAggregate(ctx, tx, tenant)
 		if loadErr != nil {
@@ -472,7 +472,7 @@ func (s *Service) resendInvitationTx(
 	if err := s.RequireMemberPermission(ctx, tx, in.TenantActor, public.PermInvitationManage); err != nil {
 		return public.IssuedTenantInvitation{}, err
 	}
-	existing, err := s.invitations.GetTenantInvitationByIDForUpdate(ctx, tx, in.TenantID, in.InvitationID)
+	existing, err := s.store.GetTenantInvitationByIDForUpdate(ctx, tx, in.TenantID, in.InvitationID)
 	if err != nil {
 		return public.IssuedTenantInvitation{}, err
 	}
@@ -483,7 +483,7 @@ func (s *Service) resendInvitationTx(
 	if admErr := s.enforceTenantInviteAdmissionTx(ctx, tx, existing.EmailNormalized); admErr != nil {
 		return public.IssuedTenantInvitation{}, admErr
 	}
-	out, err := s.invitations.RotatePendingTenantInvitation(ctx, tx, in.TenantID, in.InvitationID, digest, now.Add(s.settings.InvitationTTLOrDefault()), now)
+	out, err := s.store.RotatePendingTenantInvitation(ctx, tx, in.TenantID, in.InvitationID, digest, now.Add(s.settings.InvitationTTLOrDefault()), now)
 	if err != nil {
 		return public.IssuedTenantInvitation{}, err
 	}
@@ -499,10 +499,10 @@ func (s *Service) enforceTenantInviteAdmissionTx(ctx context.Context, tx db.Tx, 
 	if policy.OpenSignup || policy.AllowTenantInviteSignup {
 		return nil
 	}
-	if s.users == nil {
+	if s.store == nil {
 		return shared.NotConfigured("user repository")
 	}
-	hasActive, err := s.users.HasActiveUserByNormalizedEmail(ctx, tx, emailNormalized)
+	hasActive, err := s.store.HasActiveUserByNormalizedEmail(ctx, tx, emailNormalized)
 	if err != nil {
 		return err
 	}
@@ -515,21 +515,21 @@ func (s *Service) enforceTenantInviteAdmissionTx(ctx context.Context, tx db.Tx, 
 func buildInvitationsListBase(
 	in public.ListTenantInvitationsInput,
 	now time.Time,
-) (ports.ListTenantInvitationsFilter, string, int32, error) {
+) (store.ListTenantInvitationsFilter, string, int32, error) {
 	pageSize, err := pagination.ValidatePageSize(in.PageSize, defaultTenantListPageSize, maxTenantListPageSize)
 	if err != nil {
-		return ports.ListTenantInvitationsFilter{}, "", 0, err
+		return store.ListTenantInvitationsFilter{}, "", 0, err
 	}
 	statuses, err := normalizeInvitationStatusFilter(in.Statuses)
 	if err != nil {
-		return ports.ListTenantInvitationsFilter{}, "", 0, err
+		return store.ListTenantInvitationsFilter{}, "", 0, err
 	}
 	trimmedQuery := strings.TrimSpace(in.Query)
 	digest := pagination.NewFilterHasher().
 		StringSet("statuses", statuses).
 		String("query", trimmedQuery).
 		Hex()
-	baseFilter := ports.ListTenantInvitationsFilter{
+	baseFilter := store.ListTenantInvitationsFilter{
 		TenantID:  in.TenantID,
 		Statuses:  statuses,
 		Now:       now,

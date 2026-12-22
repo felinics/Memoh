@@ -2,9 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/hex"
 	"time"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -19,14 +19,20 @@ func (s *Store) SetInviteTokenSHA256(ctx context.Context, tx db.GlobalTx, digest
 // DiscoverTenantInvitationByHash sets the digest scope, resolves the invitation, and clears the private GUC before returning.
 func (s *Store) DiscoverTenantInvitationByHash(ctx context.Context, tx db.GlobalTx, digest []byte) (public.TenantInvitation, error) {
 	conn := raw.UnwrapGlobalTx(tx)
-	if err := s.SetInviteTokenSHA256(ctx, tx, digest); err != nil {
-		return public.TenantInvitation{}, err
+	var (
+		row   sqlcgen.DiscoverTenantInvitationByHashRow
+		fnErr error
+	)
+	err := db.WithScopedGUC(ctx, tx, gucInviteTokenSHA256, hex.EncodeToString(digest), func(scopeCtx context.Context) error {
+		var queryErr error
+		row, queryErr = s.q.DiscoverTenantInvitationByHash(scopeCtx, conn, digest)
+		fnErr = invitationError(queryErr, "failed to discover tenant invitation")
+		return fnErr
+	})
+	if err != nil {
+		return public.TenantInvitation{}, wrapScopedGUCError(err, fnErr, "failed to manage invitation scope")
 	}
-	row, err := s.q.DiscoverTenantInvitationByHash(ctx, conn, digest)
-	outErr := clearPrivateGUC(ctx, invitationError(err, "failed to discover tenant invitation"), func(clearCtx context.Context) error {
-		return s.q.SetInviteTokenSHA256(clearCtx, conn, []byte{})
-	}, "failed to clear invitation scope")
-	return toDomainInvitation(sqlcgen.InsertTenantInvitationRow(row)), outErr
+	return toDomainInvitation(sqlcgen.InsertTenantInvitationRow(row)), nil
 }
 
 // HasActivePendingTenantInvitation reports whether an unexpired PENDING invitation already exists for (tenantID, normalizedEmail).
@@ -98,7 +104,7 @@ func (s *Store) RevokeTenantInvitation(ctx context.Context, tx db.Tx, tenantID p
 }
 
 // ListTenantInvitations returns filtered, keyset-paginated invitations for the selected tenant.
-func (s *Store) ListTenantInvitations(ctx context.Context, r db.Reader, filter ports.ListTenantInvitationsFilter) ([]public.TenantInvitation, error) {
+func (s *Store) ListTenantInvitations(ctx context.Context, r db.Reader, filter ListTenantInvitationsFilter) ([]public.TenantInvitation, error) {
 	conn := raw.UnwrapReader(r)
 	switch {
 	case filter.CursorTs == nil || filter.CursorID == nil:

@@ -9,7 +9,6 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -30,8 +29,6 @@ const (
 	defaultMFATriesTTL = 5 * time.Minute
 )
 
-var _ ports.CeremonyStore = (*CeremonyStore)(nil)
-
 // CeremonyStore persists short-lived WebAuthn challenges, plane-namespaced OAuth states,
 // and MFA verification tickets in kernel/redis.EphemeralStore outside PostgreSQL transactions.
 type CeremonyStore struct {
@@ -51,7 +48,7 @@ func NewCeremonyStore(ephemeral *redis.EphemeralStore, now func() time.Time) *Ce
 }
 
 // SaveWebAuthnChallenge writes an ephemeral WebAuthn ceremony record with ttl.
-func (s *CeremonyStore) SaveWebAuthnChallenge(ctx context.Context, challenge ports.WebAuthnChallenge, ttl time.Duration) error {
+func (s *CeremonyStore) SaveWebAuthnChallenge(ctx context.Context, challenge WebAuthnChallenge, ttl time.Duration) error {
 	if err := s.requireConfigured(); err != nil {
 		return err
 	}
@@ -71,43 +68,43 @@ func (s *CeremonyStore) ConsumeWebAuthnChallenge(
 	id uuid.UUID,
 	purpose string,
 	expectedUserID, expectedSessionID, expectedMFAChallengeID *uuid.UUID,
-) (ports.WebAuthnChallenge, error) {
+) (WebAuthnChallenge, error) {
 	if err := s.requireConfigured(); err != nil {
-		return ports.WebAuthnChallenge{}, err
+		return WebAuthnChallenge{}, err
 	}
 	if id == uuid.Nil() || strings.TrimSpace(purpose) == "" {
-		return ports.WebAuthnChallenge{}, domain.PasskeyInvalid()
+		return WebAuthnChallenge{}, domain.PasskeyInvalid()
 	}
 	key := webAuthnChallengeKey(id)
 	raw, found, err := s.ephemeral.Get(ctx, key)
 	if err != nil {
-		return ports.WebAuthnChallenge{}, storeError(err, "failed to load WebAuthn challenge")
+		return WebAuthnChallenge{}, storeError(err, "failed to load WebAuthn challenge")
 	}
 	if !found {
-		return ports.WebAuthnChallenge{}, domain.PasskeyInvalid()
+		return WebAuthnChallenge{}, domain.PasskeyInvalid()
 	}
-	var c ports.WebAuthnChallenge
+	var c WebAuthnChallenge
 	if unmarshalErr := json.Unmarshal(raw, &c); unmarshalErr != nil {
-		return ports.WebAuthnChallenge{}, domain.PasskeyInvalid()
+		return WebAuthnChallenge{}, domain.PasskeyInvalid()
 	}
 	if c.Purpose != purpose || !c.ExpiresAt.After(s.now()) ||
 		!sameOptionalUUID(expectedUserID, c.UserID) ||
 		!sameOptionalUUID(expectedSessionID, c.SessionID) ||
 		!sameOptionalUUID(expectedMFAChallengeID, c.MFAChallengeID) {
-		return ports.WebAuthnChallenge{}, domain.PasskeyInvalid()
+		return WebAuthnChallenge{}, domain.PasskeyInvalid()
 	}
 	deleted, err := s.ephemeral.DeleteIfEqual(ctx, key, raw)
 	if err != nil {
-		return ports.WebAuthnChallenge{}, storeError(err, "failed to consume WebAuthn challenge")
+		return WebAuthnChallenge{}, storeError(err, "failed to consume WebAuthn challenge")
 	}
 	if !deleted {
-		return ports.WebAuthnChallenge{}, domain.PasskeyInvalid()
+		return WebAuthnChallenge{}, domain.PasskeyInvalid()
 	}
 	return c, nil
 }
 
 // SaveOAuthState writes a plane- and provider-namespaced browser-bound OAuth state with ttl.
-func (s *CeremonyStore) SaveOAuthState(ctx context.Context, state ports.OAuthState, ttl time.Duration) error {
+func (s *CeremonyStore) SaveOAuthState(ctx context.Context, state OAuthState, ttl time.Duration) error {
 	if err := s.requireConfigured(); err != nil {
 		return err
 	}
@@ -123,37 +120,37 @@ func (s *CeremonyStore) SaveOAuthState(ctx context.Context, state ports.OAuthSta
 
 // ConsumeOAuthState verifies browser binding in constant time before deleting state via DeleteIfEqual
 // so an attacker without the initiating browser cookie cannot burn a victim's OAuth ceremony.
-func (s *CeremonyStore) ConsumeOAuthState(ctx context.Context, plane, provider string, stateDigest, browserBindingDigest []byte) (ports.OAuthState, error) {
+func (s *CeremonyStore) ConsumeOAuthState(ctx context.Context, plane, provider string, stateDigest, browserBindingDigest []byte) (OAuthState, error) {
 	if err := s.requireConfigured(); err != nil {
-		return ports.OAuthState{}, err
+		return OAuthState{}, err
 	}
 	if strings.TrimSpace(plane) == "" || strings.TrimSpace(provider) == "" || len(stateDigest) == 0 || len(browserBindingDigest) == 0 {
-		return ports.OAuthState{}, oauthStateInvalid()
+		return OAuthState{}, oauthStateInvalid()
 	}
 	key := oauthStateKey(plane, provider, stateDigest)
 	raw, found, err := s.ephemeral.Get(ctx, key)
 	if err != nil {
-		return ports.OAuthState{}, storeError(err, "failed to load OAuth state")
+		return OAuthState{}, storeError(err, "failed to load OAuth state")
 	}
 	if !found {
-		return ports.OAuthState{}, oauthStateInvalid()
+		return OAuthState{}, oauthStateInvalid()
 	}
-	var st ports.OAuthState
+	var st OAuthState
 	if unmarshalErr := json.Unmarshal(raw, &st); unmarshalErr != nil {
-		return ports.OAuthState{}, oauthStateInvalid()
+		return OAuthState{}, oauthStateInvalid()
 	}
 	if st.Plane != plane || st.Provider != provider || !st.ExpiresAt.After(s.now()) {
-		return ports.OAuthState{}, oauthStateInvalid()
+		return OAuthState{}, oauthStateInvalid()
 	}
 	if !crypto.ConstantTimeEqual(st.BrowserBindingSHA256, browserBindingDigest) {
-		return ports.OAuthState{}, oauthStateInvalid()
+		return OAuthState{}, oauthStateInvalid()
 	}
 	deleted, err := s.ephemeral.DeleteIfEqual(ctx, key, raw)
 	if err != nil {
-		return ports.OAuthState{}, storeError(err, "failed to consume OAuth state")
+		return OAuthState{}, storeError(err, "failed to consume OAuth state")
 	}
 	if !deleted {
-		return ports.OAuthState{}, oauthStateInvalid()
+		return OAuthState{}, oauthStateInvalid()
 	}
 	return st, nil
 }
@@ -229,7 +226,7 @@ func (s *CeremonyStore) SaveOTPChallengeContext(
 	ctx context.Context,
 	challengeID uuid.UUID,
 	magicTokenDigest []byte,
-	meta ports.OTPChallengeContext,
+	meta OTPChallengeContext,
 	ttl time.Duration,
 ) error {
 	if err := s.requireConfigured(); err != nil {
@@ -255,23 +252,23 @@ func (s *CeremonyStore) SaveOTPChallengeContext(
 }
 
 // GetOTPChallengeContext reads ephemeral signup admission tokens associated with challengeID without consuming them.
-func (s *CeremonyStore) GetOTPChallengeContext(ctx context.Context, challengeID uuid.UUID) (ports.OTPChallengeContext, bool, error) {
+func (s *CeremonyStore) GetOTPChallengeContext(ctx context.Context, challengeID uuid.UUID) (OTPChallengeContext, bool, error) {
 	if err := s.requireConfigured(); err != nil {
-		return ports.OTPChallengeContext{}, false, err
+		return OTPChallengeContext{}, false, err
 	}
 	if challengeID == uuid.Nil() {
-		return ports.OTPChallengeContext{}, false, nil
+		return OTPChallengeContext{}, false, nil
 	}
 	return s.loadOTPChallengeContext(ctx, otpContextKey(challengeID))
 }
 
 // GetMagicLinkContext reads ephemeral signup admission tokens associated with magicTokenDigest without consuming them.
-func (s *CeremonyStore) GetMagicLinkContext(ctx context.Context, magicTokenDigest []byte) (ports.OTPChallengeContext, bool, error) {
+func (s *CeremonyStore) GetMagicLinkContext(ctx context.Context, magicTokenDigest []byte) (OTPChallengeContext, bool, error) {
 	if err := s.requireConfigured(); err != nil {
-		return ports.OTPChallengeContext{}, false, err
+		return OTPChallengeContext{}, false, err
 	}
 	if len(magicTokenDigest) == 0 {
-		return ports.OTPChallengeContext{}, false, nil
+		return OTPChallengeContext{}, false, nil
 	}
 	return s.loadOTPChallengeContext(ctx, magicLinkContextKey(magicTokenDigest))
 }
@@ -465,20 +462,20 @@ func (s *CeremonyStore) loadSignupTicket(ctx context.Context, ticketDigest []byt
 	return ticket, nil
 }
 
-func (s *CeremonyStore) loadOTPChallengeContext(ctx context.Context, key string) (ports.OTPChallengeContext, bool, error) {
+func (s *CeremonyStore) loadOTPChallengeContext(ctx context.Context, key string) (OTPChallengeContext, bool, error) {
 	raw, found, err := s.ephemeral.Get(ctx, key)
 	if err != nil {
-		return ports.OTPChallengeContext{}, false, storeError(err, "failed to load OTP challenge context")
+		return OTPChallengeContext{}, false, storeError(err, "failed to load OTP challenge context")
 	}
 	if !found {
-		return ports.OTPChallengeContext{}, false, nil
+		return OTPChallengeContext{}, false, nil
 	}
-	var meta ports.OTPChallengeContext
+	var meta OTPChallengeContext
 	if unmarshalErr := json.Unmarshal(raw, &meta); unmarshalErr != nil {
-		return ports.OTPChallengeContext{}, false, storeError(unmarshalErr, "failed to decode OTP challenge context")
+		return OTPChallengeContext{}, false, storeError(unmarshalErr, "failed to decode OTP challenge context")
 	}
 	if !meta.ExpiresAt.After(s.now()) {
-		return ports.OTPChallengeContext{}, false, nil
+		return OTPChallengeContext{}, false, nil
 	}
 	return meta, true, nil
 }

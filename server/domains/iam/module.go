@@ -17,7 +17,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/avatar"
 	iamjobs "github.com/felinics/memoh/v2/server/domains/iam/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/directory"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
@@ -55,11 +54,17 @@ var (
 	_ public.DirectoryReader      = (*Module)(nil)
 	_ public.EmailDirectoryReader = (*Module)(nil)
 	_ public.LifecycleReader      = (*Module)(nil)
+	_ factor.WebAuthnProvider     = (*webauthn.Provider)(nil)
+	_ identity.AvatarStore        = (*avatar.Store)(nil)
+	_ tenant.AvatarStore          = (*avatar.Store)(nil)
+	_ transport.AvatarReader      = (*avatar.Store)(nil)
+	_ iamjobs.AvatarDeleter       = (*avatar.Store)(nil)
 )
 
 type resolvedInfra struct {
 	tenantTx   db.TenantTransactor
 	globalTx   db.GlobalTransactor
+	actorRead  db.ActorReadRunner
 	globalRead db.GlobalReader
 	globalExec db.GlobalExec
 	sysReader  db.SystemReadRunner
@@ -68,21 +73,22 @@ type resolvedInfra struct {
 }
 
 type serviceWiringDeps struct {
-	cfg          Config
-	deps         Dependencies
-	infra        resolvedInfra
-	repos        ports.Repositories
-	metrics      *metrics.Recorder
-	policy       *shared.Policy
-	custSettings shared.CustomerSettings
-	fedSettings  shared.FederationSettings
-	rates        *shared.RateGuard
-	mailer       *shared.OutboundMailer
-	security     *shared.SecurityRecorder
-	sessions     *shared.SessionHelper
-	providers    *iamspi.IdentityProviderRegistry
-	avatars      ports.AvatarStore
-	clock        shared.Clock
+	cfg            Config
+	deps           Dependencies
+	infra          resolvedInfra
+	store          *store.Store
+	metrics        *metrics.Recorder
+	policy         *shared.Policy
+	custSettings   shared.CustomerSettings
+	fedSettings    shared.FederationSettings
+	rates          *shared.RateGuard
+	mailer         *shared.OutboundMailer
+	security       *shared.SecurityRecorder
+	sessions       *shared.SessionHelper
+	providers      *iamspi.IdentityProviderRegistry
+	googleVerifier iamspi.IDTokenVerifier
+	avatars        *avatar.Store
+	clock          shared.Clock
 }
 
 type wiredServices struct {
@@ -166,20 +172,20 @@ type Module struct {
 	jobOpts                   iamjobs.Options
 }
 
-// New constructs IAM with explicit dependencies and an orthogonal, acyclic service graph (Rules A–G).
+// New constructs IAM with explicit dependencies and an orthogonal, acyclic service graph.
 func New(cfg Config, deps Dependencies) *Module {
 	cfg = cfg.withOperationalDefaults().withFederationDefaults()
 	infra := resolveInfra(deps)
-	repos := store.New().Repositories()
+	st := store.New()
 	clock := shared.NewClock(deps.Now)
 	rec := metrics.New(deps.MeterProvider, deps.Logger)
 	policy := shared.NewPolicy(deps.Extension.PermissionContributors, strings.TrimSpace(cfg.CredentialEnvironment))
 	custSettings, rateSettings := buildSettings(cfg)
 	rates := shared.NewRateGuard(infra.limiter, rec, rateSettings)
 	mailer := shared.NewOutboundMailer(deps.Extension.Mailer, deps.Jobs, deps.Logger)
-	security := shared.NewSecurityRecorder(repos.SecurityEvents, deps.Events, deps.LocaleMatcher, rec, clock)
-	sessions := shared.NewSessionHelper(infra.globalTx, repos, security, mailer, rates, clock, custSettings)
-	providers, fedSettings, transportOpts := buildFederationWiring(
+	security := shared.NewSecurityRecorder(st, deps.Events, deps.LocaleMatcher, rec, clock)
+	sessions := shared.NewSessionHelper(infra.globalTx, infra.actorRead, st, security, mailer, rates, clock, custSettings)
+	providers, googleVerifier, fedSettings, transportOpts := buildFederationWiring(
 		cfg, deps.Extension.IdentityProviders, deps.MeterProvider, deps.TracerProvider, deps.Logger, deps.Now,
 	)
 	sessions.AttachIdentityProviders(providers)
@@ -189,7 +195,7 @@ func New(cfg Config, deps Dependencies) *Module {
 	if deps.Extension.SignupAdmission != nil {
 		transportOpts.RestrictedSignupPath = deps.Extension.SignupAdmission.RestrictedSignupRedirectPath(cfg.Routes.LoginPath)
 	}
-	var avatarStore ports.AvatarStore
+	var avatarStore *avatar.Store
 	if deps.AvatarStorage != nil {
 		avatarStore = avatar.NewStore(deps.AvatarStorage, deps.Logger)
 	}
@@ -197,9 +203,9 @@ func New(cfg Config, deps Dependencies) *Module {
 	transportOpts.AvatarPublicBaseURL = cfg.AvatarStorage.NormalizedPublicBaseURL()
 
 	svcs := wireServices(serviceWiringDeps{
-		cfg: cfg, deps: deps, infra: infra, repos: repos, metrics: rec, policy: policy,
+		cfg: cfg, deps: deps, infra: infra, store: st, metrics: rec, policy: policy,
 		custSettings: custSettings, fedSettings: fedSettings, rates: rates, mailer: mailer,
-		security: security, sessions: sessions, providers: providers, avatars: avatarStore, clock: clock,
+		security: security, sessions: sessions, providers: providers, googleVerifier: googleVerifier, avatars: avatarStore, clock: clock,
 	})
 	handlers := buildTransportHandlers(svcs, providers, avatarStore, transportOpts)
 	return &Module{
@@ -214,7 +220,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		localPasswordEnabled:      cfg.LocalPassword.Enabled,
 		webAuthnEnabled:           cfg.WebAuthn.Enabled(),
 		webAuthnRPID:              configuredWebAuthnRPID(cfg.WebAuthn),
-		googleOneTapEnabled:       cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled && hasGoogleIDTokenVerifier(providers),
+		googleOneTapEnabled:       cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled && hasGoogleIDTokenVerifier(googleVerifier),
 		totpEnabled:               custSettings.TOTPKeyring != nil,
 		avatarUploadEnabled:       avatarStore != nil,
 		clock:                     clock,
@@ -230,12 +236,16 @@ func New(cfg Config, deps Dependencies) *Module {
 	}
 }
 
-func buildTransportHandlers(svcs wiredServices, providers *iamspi.IdentityProviderRegistry, avatars ports.AvatarStore, opts transport.Options) *transport.Handlers {
+func buildTransportHandlers(svcs wiredServices, providers *iamspi.IdentityProviderRegistry, avatars *avatar.Store, opts transport.Options) *transport.Handlers {
+	var avatarReader transport.AvatarReader
+	if avatars != nil {
+		avatarReader = avatars
+	}
 	return transport.New(transport.Services{
 		AuthIdentity: svcs.identity, AuthFactor: svcs.factor, AuthFederation: svcs.federation,
 		AccountIdentity: svcs.identity, AccountFactor: svcs.factor, AccountFederation: svcs.federation,
 		Tenant: svcs.tenant, Credential: svcs.credential,
-		Authz: svcs.credential, Providers: providers, Avatars: avatars,
+		Authz: svcs.credential, Providers: providers, Avatars: avatarReader,
 	}, opts)
 }
 
@@ -246,22 +256,18 @@ func configuredWebAuthnRPID(cfg WebAuthnConfig) string {
 	return strings.TrimSpace(cfg.RPID)
 }
 
-func hasGoogleIDTokenVerifier(providers *iamspi.IdentityProviderRegistry) bool {
-	if providers == nil {
-		return false
-	}
-	provider, ok := providers.Lookup(iamspi.IdentityPlaneCustomer, "google")
-	if !ok || provider == nil {
-		return false
-	}
-	verifier, ok := provider.(iamspi.IDTokenVerifier)
-	return ok && verifier != nil && strings.TrimSpace(verifier.ClientID()) != ""
+func hasGoogleIDTokenVerifier(verifier iamspi.IDTokenVerifier) bool {
+	return verifier != nil && strings.TrimSpace(verifier.ClientID()) != ""
 }
 
-func newModuleJobOptions(cfg Config, deps Dependencies, avatars iamjobs.AvatarDeleter) iamjobs.Options {
+func newModuleJobOptions(cfg Config, deps Dependencies, avatars *avatar.Store) iamjobs.Options {
+	var avatarDeleter iamjobs.AvatarDeleter
+	if avatars != nil {
+		avatarDeleter = avatars
+	}
 	return iamjobs.Options{
 		Enqueuer:        deps.Jobs,
-		Avatars:         avatars,
+		Avatars:         avatarDeleter,
 		CleanupInterval: cfg.CleanupInterval,
 		CleanupTimeout:  cfg.CleanupTimeout,
 		Now:             deps.Now,
@@ -277,6 +283,7 @@ func resolveInfra(deps Dependencies) resolvedInfra {
 	if deps.Pool != nil {
 		out.tenantTx = deps.Pool
 		out.globalTx = deps.Pool
+		out.actorRead = deps.Pool
 		out.globalRead = deps.Pool
 		out.globalExec = deps.Pool
 	}
@@ -294,51 +301,53 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	ephemeral := redis.NewEphemeralStore(w.deps.Redis, redis.WithEphemeralClock(w.clock.Now))
 	ceremonies := store.NewCeremonyStore(ephemeral, w.clock.Now)
 
+	var (
+		tenantAvatars   tenant.AvatarStore
+		identityAvatars identity.AvatarStore
+	)
+	if w.avatars != nil {
+		tenantAvatars = w.avatars
+		identityAvatars = w.avatars
+	}
+
 	tenantSvc := tenant.New(tenant.Deps{
 		Tx: w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
-		Users: w.repos.Users, Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers, TenantPurge: w.repos.TenantPurge, Invitations: w.repos.Invitations,
-		Avatars: w.avatars, SignupAdmission: w.deps.Extension.SignupAdmission, Events: w.deps.Events, Jobs: w.deps.Jobs, Flags: w.deps.Flags, Mailer: w.mailer,
+		Store: w.store, Avatars: tenantAvatars,
+		SignupAdmission: w.deps.Extension.SignupAdmission, Events: w.deps.Events, Jobs: w.deps.Jobs, Flags: w.deps.Flags, Mailer: w.mailer,
 		Middlewares: w.deps.Extension.TenantMiddlewares, Sessions: w.sessions, Security: w.security,
 		Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
 	factorSvc := factor.New(factor.Deps{
-		Passkeys: w.repos.Passkeys, MFA: w.repos.MFA, Passwords: w.repos.Passwords, SessionRepo: w.repos.Sessions,
-		OTP: w.repos.OTP, OAuth: w.repos.OAuth, Ceremonies: ceremonies,
+		Store: w.store, Ceremonies: ceremonies,
 		WebAuthn: wa, Sessions: w.sessions, Security: w.security,
 		Mailer: w.mailer, Rates: w.rates, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
 	credSvc := credential.New(credential.Deps{
 		Tx: w.infra.tenantTx, GlobalTx: w.infra.globalTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
-		Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers,
-		SessionRepo: w.repos.Sessions, TenantAPIKeys: w.repos.TenantAPIKeys, PATs: w.repos.PATs, NegCache: w.infra.negCache,
+		Store: w.store, NegCache: w.infra.negCache,
 		Sessions: w.sessions, Security: w.security, Policy: w.policy, Metrics: w.metrics, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
 	identitySvc := identity.New(identity.Deps{
 		Tx: w.infra.tenantTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
-		Users: w.repos.Users, LegalAcceptances: w.repos.LegalAcceptances, Passwords: w.repos.Passwords, InstanceState: w.repos.InstanceState,
-		Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers,
-		SessionRepo: w.repos.Sessions, OTP: w.repos.OTP, OAuth: w.repos.OAuth, Ceremonies: ceremonies,
-		EmailChanges: w.repos.EmailChanges, Maintenance: w.repos.Maintenance, Avatars: w.avatars,
-		Events: w.deps.Events, Jobs: w.deps.Jobs, SignupAdmission: w.deps.Extension.SignupAdmission, Middlewares: w.deps.Extension.TenantMiddlewares,
-		TenantSvc: tenantSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
+		Store: w.store, Ceremonies: ceremonies, Avatars: identityAvatars,
+		Events: w.deps.Events, Jobs: w.deps.Jobs,
+		SignupAdmission: w.deps.Extension.SignupAdmission, AdmissionTicketIssuer: w.deps.Extension.AdmissionTicketIssuer,
+		Middlewares: w.deps.Extension.TenantMiddlewares,
+		TenantSvc:   tenantSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
 		Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
 	fedSvc := federation.New(federation.Deps{
-		Users: w.repos.Users, Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers,
-		OAuth: w.repos.OAuth, DeviceAuth: w.repos.DeviceAuth, Ceremonies: ceremonies,
-		Providers: w.providers, FactorSvc: factorSvc, CredSvc: credSvc, IdentitySvc: identitySvc,
+		Store: w.store, Ceremonies: ceremonies,
+		Providers: w.providers, GoogleIDTokenVerifier: w.googleVerifier, FactorSvc: factorSvc, CredSvc: credSvc, IdentitySvc: identitySvc,
 		Sessions: w.sessions, Security: w.security, Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics,
 		Locale: w.deps.LocaleMatcher, Logger: w.deps.Logger, Clock: w.clock, CustomerSettings: w.custSettings, Settings: w.fedSettings,
 	})
 	dirSvc := directory.New(directory.Deps{
 		SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader, GlobalTx: w.infra.globalTx,
-		Users: w.repos.Users, Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers,
-		TenantAPIKeys: w.repos.TenantAPIKeys, PATs: w.repos.PATs, DeviceAuth: w.repos.DeviceAuth,
-		SessionRepo: w.repos.Sessions, Passkeys: w.repos.Passkeys, MFA: w.repos.MFA,
-		EmailChanges: w.repos.EmailChanges, OTP: w.repos.OTP, InstanceState: w.repos.InstanceState,
+		Store:  w.store,
 		Events: w.deps.Events, Mailer: w.mailer, Locale: w.deps.LocaleMatcher, TenancyMode: w.cfg.Tenancy.Mode,
 		NegCache: w.infra.negCache, Security: w.security,
 	})
@@ -348,7 +357,7 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	}
 }
 
-func initWebAuthn(cfg WebAuthnConfig, challengeTTLMinutes int) ports.WebAuthnProvider {
+func initWebAuthn(cfg WebAuthnConfig, challengeTTLMinutes int) factor.WebAuthnProvider {
 	// Surface non-empty invalid relying-party configuration immediately at startup; empty config leaves passkeys disabled.
 	if !cfg.enabled() {
 		return nil

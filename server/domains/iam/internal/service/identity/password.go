@@ -11,9 +11,9 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -30,7 +30,7 @@ const (
 type passwordCandidate struct {
 	known  bool
 	user   public.User
-	stored ports.UserPassword
+	stored store.UserPassword
 	hasPW  bool
 }
 
@@ -92,7 +92,7 @@ func (s *Service) ResetPasswordByEmail(ctx context.Context, email, newPassword s
 	if valErr := domain.ValidatePassword(newPassword, s.settings.PasswordMinLength, s.settings.PasswordMaxLength); valErr != nil {
 		return valErr
 	}
-	if s.users == nil || s.passwords == nil || s.sessionRepo == nil {
+	if s.store == nil {
 		return shared.NotConfigured("password reset ports")
 	}
 	newHash, err := domain.HashPassword(newPassword, s.settings.PasswordMinLength, s.settings.PasswordMaxLength)
@@ -168,14 +168,8 @@ func (s *Service) validateRegisterPasswordInput(ctx context.Context, in public.R
 	if limitErr := s.rates.LimitPublicRequest(ctx, rateLimitPasswordRegister, in.Client.ClientIP, email); limitErr != nil {
 		return "", nil, limitErr
 	}
-	if s.users == nil || s.passwords == nil || s.events == nil || s.tenantSvc == nil {
+	if s.store == nil || s.events == nil || s.tenantSvc == nil {
 		return "", nil, shared.NotConfigured("password registration ports")
-	}
-	if len(acceptedDocs) > 0 && s.legalAcceptances == nil {
-		return "", nil, shared.NotConfigured("legal acceptance repository")
-	}
-	if s.settings.IsSingleTenant() && s.instanceState == nil {
-		return "", nil, shared.NotConfigured("instance state repository")
 	}
 	return email, acceptedDocs, nil
 }
@@ -196,10 +190,10 @@ func (s *Service) buildPasswordSignup(
 		Validate:               func(context.Context, db.Tx, string) error { return nil },
 		Bind: func(txCtx context.Context, tx db.Tx, user public.User) error {
 			now := s.clock.Now()
-			if upErr := s.passwords.UpsertUserPassword(txCtx, tx, user.ID, passwordHash, now); upErr != nil {
+			if upErr := s.store.UpsertUserPassword(txCtx, tx, user.ID, passwordHash, now); upErr != nil {
 				return upErr
 			}
-			return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
+			return s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 				ID:               uuid.NewV7(),
 				OccurredAt:       now,
 				ActorType:        shared.SecurityActorCustomer,
@@ -222,8 +216,8 @@ func (s *Service) evaluatePasswordRegistration(
 	var decision LoginDecision
 	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 		decision = LoginDecision{}
-		if s.users != nil {
-			if lockErr := s.users.LockAdmissionEmail(txCtx, tx, email); lockErr != nil {
+		if s.store != nil {
+			if lockErr := s.store.LockAdmissionEmail(txCtx, tx, email); lockErr != nil {
 				return lockErr
 			}
 		}
@@ -306,7 +300,7 @@ func (s *Service) loginWithPassword(ctx context.Context, in public.LoginWithPass
 	if limitErr := s.rates.LimitPublicRequest(ctx, rateLimitPasswordLogin, in.Client.ClientIP, rateEmail); limitErr != nil {
 		return public.LoginResult{}, limitErr
 	}
-	if s.users == nil || s.passwords == nil || s.sessionRepo == nil {
+	if s.store == nil {
 		return public.LoginResult{}, shared.NotConfigured("password login ports")
 	}
 	// Reject malformed/oversized passwords symmetrically BEFORE querying user/password records so
@@ -353,7 +347,7 @@ func (s *Service) loadPasswordCandidate(ctx context.Context, email string) (pass
 			return findErr
 		}
 		var pwErr error
-		cand.stored, cand.hasPW, pwErr = s.passwords.GetUserPasswordHash(txCtx, tx, cand.user.ID)
+		cand.stored, cand.hasPW, pwErr = s.store.GetUserPasswordHash(txCtx, tx, cand.user.ID)
 		return pwErr
 	})
 	return cand, err
@@ -399,14 +393,14 @@ func (s *Service) completePasswordLoginTx(
 		}
 		return public.LoginResult{}, factor.MFAGate{}, lockErr
 	}
-	current, exists, pwErr := s.passwords.GetUserPasswordHash(txCtx, tx, locked.ID)
+	current, exists, pwErr := s.store.GetUserPasswordHash(txCtx, tx, locked.ID)
 	if pwErr != nil {
 		return public.LoginResult{}, factor.MFAGate{}, pwErr
 	}
 	if !exists || current.PasswordHash != expectedHash {
 		return public.LoginResult{}, factor.MFAGate{}, domain.InvalidCredentials()
 	}
-	if auditErr := s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
+	if auditErr := s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 		ID:               uuid.NewV7(),
 		OccurredAt:       s.clock.Now(),
 		ActorType:        shared.SecurityActorCustomer,
@@ -439,7 +433,7 @@ func (s *Service) recordFailedPasswordLogin(ctx context.Context, userID public.U
 	}
 	now := s.clock.Now()
 	if err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
+		return s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 			ID:               uuid.NewV7(),
 			OccurredAt:       now,
 			ActorType:        shared.SecurityActorCustomer,
@@ -480,21 +474,21 @@ func (s *Service) validateChangePasswordInput(ctx context.Context, in public.Cha
 	if valErr := domain.ValidatePasswordForField("new_password", in.NewPassword, s.settings.PasswordMinLength, s.settings.PasswordMaxLength); valErr != nil {
 		return valErr
 	}
-	if s.passwords == nil || s.sessionRepo == nil {
+	if s.store == nil {
 		return shared.NotConfigured("password change ports")
 	}
 	return s.rates.AllowBucket(ctx, rateLimitPasswordChangeUser, in.Actor.UserID.String(), s.rates.AuthActionLimit())
 }
 
-func (s *Service) checkChangePasswordPreconditions(ctx context.Context, in public.ChangePasswordInput) (ports.UserPassword, bool, bool, error) {
+func (s *Service) checkChangePasswordPreconditions(ctx context.Context, in public.ChangePasswordInput) (store.UserPassword, bool, bool, error) {
 	var (
-		stored            ports.UserPassword
+		stored            store.UserPassword
 		hasExisting       bool
 		verifyCurrentPass bool
 	)
 	err := s.sessions.AuthenticatedFactorTx(ctx, in.Actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
 		var pwErr error
-		stored, hasExisting, pwErr = s.passwords.GetUserPasswordHash(txCtx, tx, user.ID)
+		stored, hasExisting, pwErr = s.store.GetUserPasswordHash(txCtx, tx, user.ID)
 		if pwErr != nil {
 			return pwErr
 		}
@@ -522,20 +516,20 @@ func (s *Service) commitPasswordChange(
 		if err := s.reverifyChangePasswordAuthTx(txCtx, tx, user.ID, session, expectedHash, verifyCurrentPass, now); err != nil {
 			return err
 		}
-		if upErr := s.passwords.UpsertUserPassword(txCtx, tx, user.ID, newHash, now); upErr != nil {
+		if upErr := s.store.UpsertUserPassword(txCtx, tx, user.ID, newHash, now); upErr != nil {
 			return upErr
 		}
 		if in.RevokeOtherSessions {
-			if _, revErr := s.sessionRepo.RevokeOtherSessions(txCtx, tx, user.ID, session.ID, now); revErr != nil {
+			if _, revErr := s.store.RevokeOtherSessions(txCtx, tx, user.ID, session.ID, now); revErr != nil {
 				return revErr
 			}
 		}
-		if s.users != nil {
-			if bumpErr := s.users.BumpUserCredentialsRevokedAt(txCtx, tx, user.ID, now); bumpErr != nil {
+		if s.store != nil {
+			if bumpErr := s.store.BumpUserCredentialsRevokedAt(txCtx, tx, user.ID, now); bumpErr != nil {
 				return bumpErr
 			}
 		}
-		if auditErr := s.security.EmitSecurityAlert(txCtx, tx, user, ports.AuthSecurityEvent{
+		if auditErr := s.security.EmitSecurityAlert(txCtx, tx, user, domain.AuthSecurityEvent{
 			OccurredAt: now,
 			ActorType:  shared.SecurityActorCustomer,
 			ActorID:    new(user.ID.UUID()),
@@ -577,7 +571,7 @@ func (s *Service) reverifyChangePasswordAuthTx(
 	if !verifyCurrentPass {
 		return nil
 	}
-	current, exists, err := s.passwords.GetUserPasswordHash(txCtx, tx, userID)
+	current, exists, err := s.store.GetUserPasswordHash(txCtx, tx, userID)
 	if err != nil {
 		return err
 	}
@@ -600,16 +594,16 @@ func (s *Service) resetPasswordByEmailTx(txCtx context.Context, tx db.GlobalTx, 
 		return lockErr
 	}
 	now := s.clock.Now()
-	if upErr := s.passwords.UpsertUserPassword(txCtx, tx, locked.ID, newHash, now); upErr != nil {
+	if upErr := s.store.UpsertUserPassword(txCtx, tx, locked.ID, newHash, now); upErr != nil {
 		return upErr
 	}
-	if _, revErr := s.sessionRepo.RevokeOtherSessions(txCtx, tx, locked.ID, uuid.Nil(), now); revErr != nil {
+	if _, revErr := s.store.RevokeOtherSessions(txCtx, tx, locked.ID, uuid.Nil(), now); revErr != nil {
 		return revErr
 	}
-	if bumpErr := s.users.BumpUserCredentialsRevokedAt(txCtx, tx, locked.ID, now); bumpErr != nil {
+	if bumpErr := s.store.BumpUserCredentialsRevokedAt(txCtx, tx, locked.ID, now); bumpErr != nil {
 		return bumpErr
 	}
-	if auditErr := s.security.EmitSecurityAlert(txCtx, tx, locked, ports.AuthSecurityEvent{
+	if auditErr := s.security.EmitSecurityAlert(txCtx, tx, locked, domain.AuthSecurityEvent{
 		OccurredAt: now,
 		ActorType:  shared.SecurityActorSystem,
 		Action:     shared.AuditPasswordReset,

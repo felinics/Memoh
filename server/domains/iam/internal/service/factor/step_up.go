@@ -9,8 +9,8 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -129,7 +129,7 @@ func (s *Service) verifyStepUpPassword(ctx context.Context, actor public.Session
 		)
 		return domain.AuthMethodDisabled("local password authentication is disabled")
 	}
-	if s.passwords == nil || s.sessionRepo == nil {
+	if s.store == nil {
 		return shared.NotConfigured("password step-up ports")
 	}
 	if err := s.rates.AllowBucket(ctx, rateLimitStepUpPasswordUsr, actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
@@ -155,9 +155,9 @@ func (s *Service) verifyStepUpPassword(ctx context.Context, actor public.Session
 	return s.commitPasswordStepUp(ctx, actor, stored.PasswordHash)
 }
 
-func (s *Service) loadPasswordForStepUp(ctx context.Context, actor public.SessionActor) (ports.UserPassword, bool, error) {
+func (s *Service) loadPasswordForStepUp(ctx context.Context, actor public.SessionActor) (store.UserPassword, bool, error) {
 	var (
-		stored ports.UserPassword
+		stored store.UserPassword
 		found  bool
 	)
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
@@ -165,7 +165,7 @@ func (s *Service) loadPasswordForStepUp(ctx context.Context, actor public.Sessio
 			return err
 		}
 		var pwErr error
-		stored, found, pwErr = s.passwords.GetUserPasswordHash(txCtx, tx, user.ID)
+		stored, found, pwErr = s.store.GetUserPasswordHash(txCtx, tx, user.ID)
 		return pwErr
 	})
 	return stored, found, err
@@ -176,14 +176,14 @@ func (s *Service) commitPasswordStepUp(ctx context.Context, actor public.Session
 		if err := s.requireNoStrongFactorsTx(txCtx, tx, user.ID); err != nil {
 			return err
 		}
-		current, exists, pwErr := s.passwords.GetUserPasswordHash(txCtx, tx, user.ID)
+		current, exists, pwErr := s.store.GetUserPasswordHash(txCtx, tx, user.ID)
 		if pwErr != nil {
 			return pwErr
 		}
 		if !exists || current.PasswordHash != expectedHash {
 			return domain.InvalidCredentials()
 		}
-		if upErr := s.sessionRepo.VerifySessionStepUp(txCtx, tx, session.ID, shared.AAL1, s.clock.Now()); upErr != nil {
+		if upErr := s.store.VerifySessionStepUp(txCtx, tx, session.ID, shared.AAL1, s.clock.Now()); upErr != nil {
 			return upErr
 		}
 		s.logger.InfoContext(txCtx, "iam session step-up verified with password",
@@ -243,15 +243,15 @@ func (s *Service) verifyStepUpTx(
 	if *denied {
 		return s.recordProofFailureTx(txCtx, tx, user.ID, shared.AuditStepUpVerify, "", "", now)
 	}
-	if s.sessionRepo == nil {
+	if s.store == nil {
 		return shared.NotConfigured("session repository")
 	}
-	return s.sessionRepo.VerifySessionStepUp(txCtx, tx, session.ID, shared.AAL1, now)
+	return s.store.VerifySessionStepUp(txCtx, tx, session.ID, shared.AAL1, now)
 }
 
 // RequireStepUp locks the live session and checks its current assurance level and timestamp.
 func (s *Service) RequireStepUp(ctx context.Context, tx db.GlobalTx, sessionID uuid.UUID) error {
-	if s.sessionRepo == nil {
+	if s.store == nil {
 		return shared.NotConfigured("factor database ports")
 	}
 	session, err := s.sessions.LockLiveSession(ctx, tx, sessionID)
@@ -265,7 +265,7 @@ func (s *Service) verifyStepUpTOTP(
 	ctx context.Context,
 	tx db.GlobalTx,
 	userID public.UserID,
-	factor ports.TOTPFactor,
+	factor store.TOTPFactor,
 	session public.Session,
 	code string,
 	now time.Time,
@@ -283,17 +283,17 @@ func (s *Service) verifyStepUpTOTP(
 		*denied = true
 		return s.recordProofFailureTx(ctx, tx, userID, shared.AuditStepUpVerify, "", "", now)
 	}
-	if s.sessionRepo == nil {
+	if s.store == nil {
 		return shared.NotConfigured("session repository")
 	}
-	return s.sessionRepo.VerifySessionStepUp(ctx, tx, session.ID, shared.AAL2, now)
+	return s.store.VerifySessionStepUp(ctx, tx, session.ID, shared.AAL2, now)
 }
 
 func (s *Service) verifyStepUpEmail(ctx context.Context, tx db.GlobalTx, user public.User, session public.Session, proof public.StepUpProof, now time.Time) (bool, error) {
-	if s.otp == nil {
+	if s.store == nil {
 		return false, shared.NotConfigured("OTP repository")
 	}
-	row, err := s.otp.LockStepUpOTP(ctx, tx, proof.ChallengeID)
+	row, err := s.store.LockStepUpOTP(ctx, tx, proof.ChallengeID)
 	if shared.HasCode(err, public.CodeOTPChallengeNotFound) {
 		return false, domain.OTPInvalid()
 	}
@@ -306,7 +306,7 @@ func (s *Service) verifyStepUpEmail(ctx context.Context, tx db.GlobalTx, user pu
 	}
 	digest := s.stepUpHMAC(row.ID, session.ID, user.EmailNormalized, proof.OTPCode)
 	ok := len(proof.OTPCode) == stepUpCodeDigits && crypto.ConstantTimeEqual(row.CodeHMAC, digest)
-	updated, err := s.otp.AttemptOrConsumeOTPChallenge(ctx, tx, row.ID, now, ok)
+	updated, err := s.store.AttemptOrConsumeOTPChallenge(ctx, tx, row.ID, now, ok)
 	return ok && updated, err
 }
 
@@ -315,10 +315,10 @@ func (s *Service) stepUpHMAC(id, sessionID uuid.UUID, email, code string) []byte
 }
 
 func (s *Service) canUsePasswordStepUp(ctx context.Context, tx db.GlobalTx, userID public.UserID) (bool, error) {
-	if !s.settings.LocalPasswordEnabled || s.passwords == nil {
+	if !s.settings.LocalPasswordEnabled || s.store == nil {
 		return false, nil
 	}
-	return s.passwords.HasUserPassword(ctx, tx, userID)
+	return s.store.HasUserPassword(ctx, tx, userID)
 }
 
 func (s *Service) checkStepUpPreconditions(ctx context.Context, actor public.SessionActor, preferredMethod string) ([]string, string, error) {
@@ -439,10 +439,10 @@ func (s *Service) persistEmailStepUpChallengeTx(
 	if aggErr != nil {
 		return aggErr
 	}
-	if s.otp == nil {
+	if s.store == nil {
 		return shared.NotConfigured("OTP repository")
 	}
-	if createErr := s.otp.CreateOTPChallenge(txCtx, tx, otpAgg.Record); createErr != nil {
+	if createErr := s.store.CreateOTPChallenge(txCtx, tx, otpAgg.Record); createErr != nil {
 		return createErr
 	}
 	if enqErr := s.mailer.EnqueueAuthOTPTx(txCtx, tx, "begin_step_up", iamspi.AuthOTPMail{

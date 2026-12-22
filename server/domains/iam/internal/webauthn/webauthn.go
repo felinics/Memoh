@@ -1,4 +1,4 @@
-// Package webauthn adapts github.com/go-webauthn/webauthn to IAM's ports.WebAuthnProvider.
+// Package webauthn adapts github.com/go-webauthn/webauthn for IAM passkey ceremonies.
 package webauthn
 
 import (
@@ -15,14 +15,11 @@ import (
 	gowebauthn "github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 const defaultPasskeyTimeout = 5 * time.Minute
-
-var _ ports.WebAuthnProvider = (*Provider)(nil)
 
 // Config configures the customer WebAuthn relying party and COSE algorithm policy.
 type Config struct {
@@ -43,7 +40,7 @@ type browserCeremony struct {
 	BrowserSessionID *uuid.UUID `json:"browser_session_id,omitempty"`
 }
 
-// Provider implements ports.WebAuthnProvider using go-webauthn.
+// Provider implements IAM passkey ceremonies using go-webauthn.
 type Provider struct {
 	wa               *gowebauthn.WebAuthn
 	credentialParams []protocol.CredentialParameter
@@ -112,7 +109,7 @@ func (u webAuthnUser) WebAuthnCredentials() []gowebauthn.Credential { return u.c
 
 // BeginRegistration initiates passkey creation for user, excluding already-enrolled credentials
 // and advertising the configured PQC/CNSA 2.0 credential parameter preference order.
-func (p *Provider) BeginRegistration(user public.User, keys []ports.Passkey, browserSessionID *uuid.UUID) (string, []byte, error) {
+func (p *Provider) BeginRegistration(user public.User, keys []domain.Passkey, browserSessionID *uuid.UUID) (string, []byte, error) {
 	waUser := makeWebAuthnUser(user, keys)
 	options, data, err := p.wa.BeginRegistration(
 		waUser,
@@ -128,28 +125,28 @@ func (p *Provider) BeginRegistration(user public.User, keys []ports.Passkey, bro
 // FinishRegistration verifies a browser credential creation payload and returns the attested credential.
 func (p *Provider) FinishRegistration(
 	user public.User,
-	keys []ports.Passkey,
+	keys []domain.Passkey,
 	stateJSON []byte,
 	expectedBrowserSessionID *uuid.UUID,
 	rawResponseJSON string,
-) (ports.WebAuthnRegistrationResult, error) {
+) (domain.WebAuthnRegistrationResult, error) {
 	parsed, err := protocol.ParseCredentialCreationResponseBytes([]byte(rawResponseJSON))
 	if err != nil {
-		return ports.WebAuthnRegistrationResult{}, domain.PasskeyInvalid()
+		return domain.WebAuthnRegistrationResult{}, domain.PasskeyInvalid()
 	}
 	data, err := decodeCeremony(stateJSON, expectedBrowserSessionID)
 	if err != nil {
-		return ports.WebAuthnRegistrationResult{}, err
+		return domain.WebAuthnRegistrationResult{}, err
 	}
 	cred, err := p.wa.CreateCredential(makeWebAuthnUser(user, keys), data, parsed)
 	if err != nil {
-		return ports.WebAuthnRegistrationResult{}, domain.PasskeyInvalid()
+		return domain.WebAuthnRegistrationResult{}, domain.PasskeyInvalid()
 	}
 	transports := make([]string, 0, len(cred.Transport))
 	for _, transport := range cred.Transport {
 		transports = append(transports, string(transport))
 	}
-	return ports.WebAuthnRegistrationResult{
+	return domain.WebAuthnRegistrationResult{
 		CredentialID:    cred.ID,
 		PublicKey:       cred.PublicKey,
 		COSEAlgorithm:   extractCOSEAlgorithm(cred.PublicKey),
@@ -183,17 +180,17 @@ func (p *Provider) ParseAssertionRawID(rawResponseJSON string) ([]byte, error) {
 // FinishDiscoverableLogin validates a discoverable assertion against the resolved user and their enrolled keys.
 func (p *Provider) FinishDiscoverableLogin(
 	user public.User,
-	keys []ports.Passkey,
+	keys []domain.Passkey,
 	stateJSON []byte,
 	rawResponseJSON string,
-) (ports.WebAuthnAssertionResult, error) {
+) (domain.WebAuthnAssertionResult, error) {
 	parsed, err := protocol.ParseCredentialRequestResponseBytes([]byte(rawResponseJSON))
 	if err != nil {
-		return ports.WebAuthnAssertionResult{}, domain.PasskeyInvalid()
+		return domain.WebAuthnAssertionResult{}, domain.PasskeyInvalid()
 	}
 	data, err := decodeCeremony(stateJSON, nil)
 	if err != nil {
-		return ports.WebAuthnAssertionResult{}, err
+		return domain.WebAuthnAssertionResult{}, err
 	}
 	waUser := makeWebAuthnUser(user, keys)
 	cred, err := p.wa.ValidateDiscoverableLogin(func(_, handle []byte) (gowebauthn.User, error) {
@@ -203,9 +200,9 @@ func (p *Provider) FinishDiscoverableLogin(
 		return waUser, nil
 	}, data, parsed)
 	if err != nil {
-		return ports.WebAuthnAssertionResult{}, domain.PasskeyInvalid()
+		return domain.WebAuthnAssertionResult{}, domain.PasskeyInvalid()
 	}
-	return ports.WebAuthnAssertionResult{
+	return domain.WebAuthnAssertionResult{
 		CredentialID:    cred.ID,
 		AssertedCounter: parsed.Response.AuthenticatorData.Counter,
 		NewSignCount:    int64(cred.Authenticator.SignCount),
@@ -214,7 +211,7 @@ func (p *Provider) FinishDiscoverableLogin(
 }
 
 // BeginUserLogin initiates a user-bound passkey assertion ceremony for MFA or step-up verification.
-func (p *Provider) BeginUserLogin(user public.User, keys []ports.Passkey, browserSessionID *uuid.UUID) (string, []byte, error) {
+func (p *Provider) BeginUserLogin(user public.User, keys []domain.Passkey, browserSessionID *uuid.UUID) (string, []byte, error) {
 	options, data, err := p.wa.BeginLogin(makeWebAuthnUser(user, keys), gowebauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		return "", nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to begin passkey challenge")
@@ -225,24 +222,24 @@ func (p *Provider) BeginUserLogin(user public.User, keys []ports.Passkey, browse
 // FinishUserLogin validates a user-bound passkey assertion for MFA or step-up verification.
 func (p *Provider) FinishUserLogin(
 	user public.User,
-	keys []ports.Passkey,
+	keys []domain.Passkey,
 	stateJSON []byte,
 	expectedBrowserSessionID *uuid.UUID,
 	rawResponseJSON string,
-) (ports.WebAuthnAssertionResult, error) {
+) (domain.WebAuthnAssertionResult, error) {
 	parsed, err := protocol.ParseCredentialRequestResponseBytes([]byte(rawResponseJSON))
 	if err != nil {
-		return ports.WebAuthnAssertionResult{}, domain.PasskeyInvalid()
+		return domain.WebAuthnAssertionResult{}, domain.PasskeyInvalid()
 	}
 	data, err := decodeCeremony(stateJSON, expectedBrowserSessionID)
 	if err != nil {
-		return ports.WebAuthnAssertionResult{}, err
+		return domain.WebAuthnAssertionResult{}, err
 	}
 	cred, err := p.wa.ValidateLogin(makeWebAuthnUser(user, keys), data, parsed)
 	if err != nil {
-		return ports.WebAuthnAssertionResult{}, domain.PasskeyInvalid()
+		return domain.WebAuthnAssertionResult{}, domain.PasskeyInvalid()
 	}
-	return ports.WebAuthnAssertionResult{
+	return domain.WebAuthnAssertionResult{
 		CredentialID:    cred.ID,
 		AssertedCounter: parsed.Response.AuthenticatorData.Counter,
 		NewSignCount:    int64(cred.Authenticator.SignCount),
@@ -250,7 +247,7 @@ func (p *Provider) FinishUserLogin(
 	}, nil
 }
 
-func makeWebAuthnUser(user public.User, keys []ports.Passkey) webAuthnUser {
+func makeWebAuthnUser(user public.User, keys []domain.Passkey) webAuthnUser {
 	u := webAuthnUser{user: user, credentials: make([]gowebauthn.Credential, 0, len(keys))}
 	for _, key := range keys {
 		transports := make([]protocol.AuthenticatorTransport, 0, len(key.Transports))

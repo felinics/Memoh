@@ -10,8 +10,8 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -33,17 +33,22 @@ const (
 	procListTenantInvitations = "/memoh.iam.v1.TenantService/ListTenantInvitations"
 )
 
-// Deps bundles the narrow dependencies required by the tenant service.
+// AvatarStore isolates image sanitization, tenant key generation, and object storage writes for tenant avatars.
+type AvatarStore interface {
+	Process(ctx context.Context, raw []byte, declaredContentType string) ([]byte, error)
+	NewTenantKey(tenantID public.TenantID) (string, error)
+	Put(ctx context.Context, key string, pngBytes []byte) error
+	DeleteBestEffort(ctx context.Context, key string)
+}
+
+// Deps bundles the dependencies required by the tenant service.
 type Deps struct {
 	Tx              db.TenantTransactor
 	SystemReader    db.SystemReadRunner
 	GlobalReader    db.GlobalReader
-	Users           ports.UserCoreRepository
-	Tenants         ports.TenantCoreRepository
-	TenantMembers   ports.TenantMemberRepository
-	TenantPurge     ports.TenantPurgeRepository
-	Invitations     ports.InvitationRepository
-	Avatars         ports.AvatarStore
+	Store           *store.Store
+	Avatars         AvatarStore
+	GenerateSlug    func(displayName string) (string, error)
 	SignupAdmission iamspi.SignupAdmissionHook
 	Events          events.Publisher
 	Jobs            jobs.Enqueuer
@@ -66,12 +71,9 @@ type Deps struct {
 type Service struct {
 	tx              db.TenantTransactor
 	crossRead       db.CrossTenantReader
-	users           ports.UserCoreRepository
-	tenants         ports.TenantCoreRepository
-	tenantMembers   ports.TenantMemberRepository
-	tenantPurge     ports.TenantPurgeRepository
-	invitations     ports.InvitationRepository
-	avatars         ports.AvatarStore
+	store           *store.Store
+	avatars         AvatarStore
+	generateSlug    func(displayName string) (string, error)
 	signupAdmission iamspi.SignupAdmissionHook
 	events          events.Publisher
 	jobs            jobs.Enqueuer
@@ -100,15 +102,16 @@ func New(d Deps) *Service {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	genSlug := d.GenerateSlug
+	if genSlug == nil {
+		genSlug = domain.GenerateTenantSlug
+	}
 	return &Service{
 		tx:              d.Tx,
 		crossRead:       shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
-		users:           d.Users,
-		tenants:         d.Tenants,
-		tenantMembers:   d.TenantMembers,
-		tenantPurge:     d.TenantPurge,
-		invitations:     d.Invitations,
+		store:           d.Store,
 		avatars:         d.Avatars,
+		generateSlug:    genSlug,
 		signupAdmission: d.SignupAdmission,
 		events:          d.Events,
 		jobs:            d.Jobs,
@@ -134,7 +137,7 @@ func (s *Service) RequireMemberPermission(ctx context.Context, tx db.Reader, in 
 	if err := s.policy.CheckMachinePermUpperBound(ctx, perm); err != nil {
 		return err
 	}
-	member, err := s.tenantMembers.GetTenantMember(ctx, tx, in.TenantID, in.ActorID)
+	member, err := s.store.GetTenantMember(ctx, tx, in.TenantID, in.ActorID)
 	if err != nil && !shared.HasCode(err, public.CodeMemberNotFound) {
 		return err
 	}
@@ -166,7 +169,7 @@ func (s *Service) checkTenantActor(in public.TenantActor) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	if s.tx == nil || s.tenants == nil || s.tenantMembers == nil {
+	if s.tx == nil || s.store == nil {
 		return shared.NotConfigured("tenant database ports")
 	}
 	return nil
@@ -224,7 +227,7 @@ func (s *Service) withTenantRead(ctx context.Context, in public.TenantActor, fn 
 		return err
 	}
 	return s.tx.WithinTenantRead(ctx, in.TenantID.UUID(), func(txCtx context.Context, tx db.Reader) error {
-		tenant, err := s.tenants.GetTenantByID(txCtx, tx, in.TenantID)
+		tenant, err := s.store.GetTenantByID(txCtx, tx, in.TenantID)
 		if err != nil {
 			return err
 		}
@@ -257,9 +260,9 @@ func (s *Service) withTenantReadPermission(
 			err    error
 		)
 		if isTenantKey {
-			tenant, err = s.tenants.GetTenantByID(txCtx, tx, in.TenantID)
+			tenant, err = s.store.GetTenantByID(txCtx, tx, in.TenantID)
 		} else {
-			tenant, role, err = s.tenants.GetTenantWithMemberRole(txCtx, tx, in.TenantID, in.ActorID)
+			tenant, role, err = s.store.GetTenantWithMemberRole(txCtx, tx, in.TenantID, in.ActorID)
 		}
 		if err != nil {
 			return err
@@ -279,7 +282,7 @@ func (s *Service) withTenantReadPermission(
 }
 
 func (s *Service) lockTenant(ctx context.Context, tx db.Tx, tenantID public.TenantID) (public.Tenant, error) {
-	tenant, err := s.tenants.GetTenantForUpdate(ctx, tx, tenantID)
+	tenant, err := s.store.GetTenantForUpdate(ctx, tx, tenantID)
 	if err != nil {
 		return public.Tenant{}, err
 	}
@@ -290,7 +293,7 @@ func (s *Service) lockTenant(ctx context.Context, tx db.Tx, tenantID public.Tena
 }
 
 func (s *Service) loadTenantAggregate(ctx context.Context, tx db.Reader, tenant public.Tenant) (*domain.Tenant, error) {
-	members, err := s.tenantMembers.ListTenantMembers(ctx, tx, tenant.ID)
+	members, err := s.store.ListTenantMembers(ctx, tx, tenant.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +315,7 @@ func (s *Service) requireOwnerPermission(ctx context.Context, tx db.Tx, in publi
 	if err := s.policy.CheckMachinePermUpperBound(ctx, perm); err != nil {
 		return err
 	}
-	member, err := s.tenantMembers.GetTenantMember(ctx, tx, in.TenantID, in.ActorID)
+	member, err := s.store.GetTenantMember(ctx, tx, in.TenantID, in.ActorID)
 	if err != nil && !shared.HasCode(err, public.CodeMemberNotFound) {
 		return err
 	}
@@ -324,16 +327,16 @@ func (s *Service) requireOwnerPermission(ctx context.Context, tx db.Tx, in publi
 
 func (s *Service) lockTenantOwnerPair(ctx context.Context, tx db.WriteTx, a, b public.UserID) error {
 	if a == b {
-		return s.tenants.LockTenantOwner(ctx, tx, a)
+		return s.store.LockTenantOwner(ctx, tx, a)
 	}
 	first, second := a, b
 	if b.String() < a.String() {
 		first, second = b, a
 	}
-	if err := s.tenants.LockTenantOwner(ctx, tx, first); err != nil {
+	if err := s.store.LockTenantOwner(ctx, tx, first); err != nil {
 		return err
 	}
-	return s.tenants.LockTenantOwner(ctx, tx, second)
+	return s.store.LockTenantOwner(ctx, tx, second)
 }
 
 func normalizeTenantStatusFilter(statuses []public.TenantStatus) ([]string, error) {

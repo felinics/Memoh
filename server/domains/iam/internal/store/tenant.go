@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgerrcode"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -27,7 +27,7 @@ func (s *Store) LockTenantLifecycle(ctx context.Context, tx db.WriteTx, tenantID
 
 // ListUserMemberships joins memberships to tenants for the user established in app.actor_id,
 // optionally narrowed by tenant statuses, visibility rules, and keyset cursor.
-func (s *Store) ListUserMemberships(ctx context.Context, r db.GlobalReader, f ports.ListUserMembershipsFilter) ([]public.Membership, error) {
+func (s *Store) ListUserMemberships(ctx context.Context, r db.GlobalReader, f ListUserMembershipsFilter) ([]public.Membership, error) {
 	conn := raw.UnwrapGlobalReader(r)
 	switch {
 	case f.CursorTs == nil || f.CursorID == nil:
@@ -115,11 +115,11 @@ func (s *Store) ListOwnedActiveTenantIDsInTx(
 }
 
 // ListTenantMembersPaginated returns a keyset-paginated, filtered page of tenant members inside a FORCE RLS read tx.
-func (s *Store) ListTenantMembersPaginated(ctx context.Context, r db.Reader, filter ports.ListTenantMembersFilter) ([]public.TenantMember, error) {
+func (s *Store) ListTenantMembersPaginated(ctx context.Context, r db.Reader, filter ListTenantMembersFilter) ([]public.TenantMember, error) {
 	return s.listTenantMembersPaginated(ctx, raw.UnwrapReader(r), filter)
 }
 
-func (s *Store) listTenantMembersPaginated(ctx context.Context, dbtx sqlcgen.DBTX, filter ports.ListTenantMembersFilter) ([]public.TenantMember, error) {
+func (s *Store) listTenantMembersPaginated(ctx context.Context, dbtx sqlcgen.DBTX, filter ListTenantMembersFilter) ([]public.TenantMember, error) {
 	switch {
 	case filter.CursorTs == nil || filter.CursorUserID == nil:
 		rows, err := s.q.ListTenantMembersPaginatedFirst(ctx, dbtx, sqlcgen.ListTenantMembersPaginatedFirstParams{
@@ -260,9 +260,9 @@ func (s *Store) ListExpiredPendingDeletionTenants(
 	ctx context.Context,
 	r db.GlobalReader,
 	now time.Time,
-	cursor *ports.TenantPurgeCursor,
+	cursor *domain.TenantPurgeCursor,
 	limit int32,
-) ([]ports.ExpiredPendingDeletionTenant, error) {
+) ([]domain.ExpiredPendingDeletionTenant, error) {
 	conn := raw.UnwrapGlobalReader(r)
 	if cursor == nil || cursor.DeleteAfter.IsZero() || cursor.TenantID == uuid.Nil() {
 		rows, err := s.q.ListExpiredPendingDeletionTenantsFirst(ctx, conn, sqlcgen.ListExpiredPendingDeletionTenantsFirstParams{
@@ -272,12 +272,12 @@ func (s *Store) ListExpiredPendingDeletionTenants(
 		if err != nil {
 			return nil, storeError(err, "failed to scan expired pending-deletion tenants")
 		}
-		out := make([]ports.ExpiredPendingDeletionTenant, 0, len(rows))
+		out := make([]domain.ExpiredPendingDeletionTenant, 0, len(rows))
 		for _, row := range rows {
 			if row.DeleteAfter == nil {
 				continue
 			}
-			out = append(out, ports.ExpiredPendingDeletionTenant{
+			out = append(out, domain.ExpiredPendingDeletionTenant{
 				TenantID:    public.TenantIDFromUUID(row.ID),
 				DeleteAfter: row.DeleteAfter.UTC(),
 			})
@@ -293,12 +293,12 @@ func (s *Store) ListExpiredPendingDeletionTenants(
 	if err != nil {
 		return nil, storeError(err, "failed to scan expired pending-deletion tenants")
 	}
-	out := make([]ports.ExpiredPendingDeletionTenant, 0, len(rows))
+	out := make([]domain.ExpiredPendingDeletionTenant, 0, len(rows))
 	for _, row := range rows {
 		if row.DeleteAfter == nil {
 			continue
 		}
-		out = append(out, ports.ExpiredPendingDeletionTenant{
+		out = append(out, domain.ExpiredPendingDeletionTenant{
 			TenantID:    public.TenantIDFromUUID(row.ID),
 			DeleteAfter: row.DeleteAfter.UTC(),
 		})

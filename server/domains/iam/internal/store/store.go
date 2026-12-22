@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -20,28 +19,10 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 )
 
-const gucCleanupTimeout = 5 * time.Second
-
-var (
-	_ ports.UserCoreRepository        = (*Store)(nil)
-	_ ports.SecurityEventRepository   = (*Store)(nil)
-	_ ports.LegalAcceptanceRepository = (*Store)(nil)
-	_ ports.PasskeyRepository         = (*Store)(nil)
-	_ ports.MFARepository             = (*Store)(nil)
-	_ ports.PasswordRepository        = (*Store)(nil)
-	_ ports.InstanceStateRepository   = (*Store)(nil)
-	_ ports.TenantCoreRepository      = (*Store)(nil)
-	_ ports.TenantMemberRepository    = (*Store)(nil)
-	_ ports.TenantPurgeRepository     = (*Store)(nil)
-	_ ports.InvitationRepository      = (*Store)(nil)
-	_ ports.SessionRepository         = (*Store)(nil)
-	_ ports.TenantAPIKeyRepository    = (*Store)(nil)
-	_ ports.PATRepository             = (*Store)(nil)
-	_ ports.OTPRepository             = (*Store)(nil)
-	_ ports.EmailChangeRepository     = (*Store)(nil)
-	_ ports.OAuthRepository           = (*Store)(nil)
-	_ ports.DeviceAuthRepository      = (*Store)(nil)
-	_ ports.MaintenanceRepository     = (*Store)(nil)
+const (
+	gucTenantKeyDigest   = "app.api_key_sha256"
+	gucInviteTokenSHA256 = "app.invite_token_sha256"
+	gucIAMErasureEmail   = "app.iam_erasure_email"
 )
 
 // Store adapts sqlcgen.Queries to pure IAM domain models and safe apperr values.
@@ -52,31 +33,6 @@ type Store struct {
 // New constructs an IAM Store.
 func New() *Store {
 	return &Store{q: sqlcgen.New()}
-}
-
-// Repositories returns the narrow persistence ports backed by this Store.
-func (s *Store) Repositories() ports.Repositories {
-	return ports.Repositories{
-		Users:            s,
-		SecurityEvents:   s,
-		LegalAcceptances: s,
-		Passkeys:         s,
-		MFA:              s,
-		Passwords:        s,
-		InstanceState:    s,
-		Tenants:          s,
-		TenantMembers:    s,
-		TenantPurge:      s,
-		Invitations:      s,
-		Sessions:         s,
-		TenantAPIKeys:    s,
-		PATs:             s,
-		OTP:              s,
-		EmailChanges:     s,
-		OAuth:            s,
-		DeviceAuth:       s,
-		Maintenance:      s,
-	}
 }
 
 // InsertUser persists a new global customer user in iam_users.
@@ -443,18 +399,12 @@ func constraintName(err error) string {
 	return pgErr.ConstraintName
 }
 
-func clearPrivateGUC(ctx context.Context, runErr error, clearFn func(context.Context) error, msg string) error {
-	clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gucCleanupTimeout)
-	defer cancel()
-	if err := clearFn(clearCtx); err != nil {
-		if errors.Is(err, pgx.ErrTxClosed) || (runErr != nil && isPgCode(err, pgerrcode.InFailedSQLTransaction)) {
-			return runErr
-		}
-		wrapped := storeError(err, msg)
-		if runErr == nil {
-			return wrapped
-		}
-		return errors.Join(runErr, wrapped)
+func wrapScopedGUCError(err, fnErr error, operation string) error {
+	if err == nil {
+		return nil
 	}
-	return runErr
+	if fnErr != nil && !errors.Is(err, db.ErrScopedGUCRestore) {
+		return fnErr
+	}
+	return storeError(err, operation)
 }

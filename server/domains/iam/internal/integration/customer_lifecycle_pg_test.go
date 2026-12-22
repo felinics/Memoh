@@ -22,8 +22,8 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/domains/iam"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -39,29 +39,22 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
+	"github.com/felinics/memoh/v2/server/kernel/pagination/paginationtest"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
+
+var ossIAMCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
+	TemplateKey: dbtest.MigrationFingerprint("oss_full", jobs.MigrateOptionsFingerprint(app.RiverMigrateOptions()), migrations.FS),
+	Migrate:     migrateIAMOSSSchema,
+})
 
 type lifecycleBrowser struct {
 	auth    iamv1connect.AuthServiceClient
 	account iamv1connect.AccountServiceClient
 	tenant  iamv1connect.TenantServiceClient
 	origin  *url.URL
-}
-
-type lifecycleMailRecorder struct {
-	mu             sync.Mutex
-	criticalCalls  int
-	code           string
-	inviteToken    string
-	securityAlerts []iamspi.SecurityAlertMail
-}
-
-type lifecycleMailJobArgs struct {
-	KindName string `json:"kind_name"`
-	DedupKey string `json:"dedup_key"`
 }
 
 type spiStats struct {
@@ -77,6 +70,10 @@ type spiProbe struct {
 	lastOwnedTenantIDs  []public.TenantID
 	transferChecks      int
 	deleteChecks        int
+}
+
+func TestMain(m *testing.M) {
+	os.Exit(ossIAMCluster.RunMain(m))
 }
 
 func newLifecycleBrowser(t *testing.T, srv *rpckittest.EdgeServer) lifecycleBrowser {
@@ -96,66 +93,24 @@ func newLifecycleBrowser(t *testing.T, srv *rpckittest.EdgeServer) lifecycleBrow
 	}
 }
 
-func (lifecycleMailJobArgs) Kind() string { return "iam.integration.mail" }
-
-func (lifecycleMailJobArgs) InsertPolicy() jobs.InsertOpts {
-	return jobs.InsertOpts{Queue: jobs.QueueDefault, MaxAttempts: 1}
+func lastOTPCode(mail *iamtest.FakeOutboundMailer) string {
+	otps := mail.AuthOTPs()
+	if len(otps) == 0 {
+		return ""
+	}
+	return otps[len(otps)-1].Code.Reveal()
 }
 
-func (m *lifecycleMailRecorder) PrepareAuthOTP(_ context.Context, mail iamspi.AuthOTPMail) (jobs.BatchItem, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.criticalCalls++
-	m.code = mail.Code.Reveal()
-	return jobs.BatchItem{Args: lifecycleMailJobArgs{KindName: "auth_otp", DedupKey: mail.DedupKey}}, nil
+func criticalMailCount(mail *iamtest.FakeOutboundMailer) int {
+	return len(mail.AuthOTPs()) + len(mail.EmailChangeConfirms()) + len(mail.SecurityAlerts())
 }
 
-func (m *lifecycleMailRecorder) PrepareEmailChangeConfirm(_ context.Context, mail iamspi.EmailChangeConfirmMail) (jobs.BatchItem, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.criticalCalls++
-	return jobs.BatchItem{Args: lifecycleMailJobArgs{KindName: "email_change_confirm", DedupKey: mail.DedupKey}}, nil
-}
-
-func (m *lifecycleMailRecorder) PrepareSecurityAlert(_ context.Context, mail iamspi.SecurityAlertMail) (jobs.BatchItem, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.criticalCalls++
-	m.securityAlerts = append(m.securityAlerts, mail)
-	return jobs.BatchItem{Args: lifecycleMailJobArgs{KindName: "security_alert", DedupKey: mail.DedupKey}}, nil
-}
-
-func (m *lifecycleMailRecorder) PrepareTenantInvitation(_ context.Context, mail iamspi.TenantInvitationMail) (jobs.BatchItem, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.inviteToken = strings.TrimPrefix(mail.ActionPath.Reveal(), iam.DefaultConfig().Routes.TenantInvitePathPrefix)
-	return jobs.BatchItem{Args: lifecycleMailJobArgs{KindName: "tenant_invitation", DedupKey: mail.DedupKey}}, nil
-}
-
-func (m *lifecycleMailRecorder) lastCode() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.code
-}
-
-func (m *lifecycleMailRecorder) criticalCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.criticalCalls
-}
-
-func (m *lifecycleMailRecorder) lastInviteToken() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.inviteToken
-}
-
-func (m *lifecycleMailRecorder) securityAlertSnapshot() []iamspi.SecurityAlertMail {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]iamspi.SecurityAlertMail, len(m.securityAlerts))
-	copy(out, m.securityAlerts)
-	return out
+func lastInviteToken(mail *iamtest.FakeOutboundMailer) string {
+	invs := mail.TenantInvitations()
+	if len(invs) == 0 {
+		return ""
+	}
+	return strings.TrimPrefix(invs[len(invs)-1].ActionPath.Reveal(), iam.DefaultConfig().Routes.TenantInvitePathPrefix)
 }
 
 func (p *spiProbe) middlewares() iamspi.TenantAdmissionMiddlewares {
@@ -225,7 +180,14 @@ func (p *spiProbe) snapshot() spiStats {
 }
 
 func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
-	pool, adminWriter, adminReader, workerPool := openLifecycleRolePools(t)
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+	testDB := ossIAMCluster.NewDatabase(t)
+	// Single-connection pool on tenant role proves SPI middlewares run on the same tx without pool deadlock.
+	pool := testDB.OpenRolePool(t, dbtest.RoleAppTenant, 1)
+	adminWriter := testDB.OpenRolePool(t, dbtest.RoleAdminRW, 2)
+	adminReader := testDB.OpenRolePool(t, dbtest.RoleAdminRO, 2)
+	workerPool := testDB.OpenRolePool(t, dbtest.RoleWorker, 2)
 
 	// Single-tx SPI admission middleware proves CreateTenant, TransferOwnership, and DeleteTenant
 	// pre-fetch owned tenant IDs on the same tx and run read-only checks on MaxConns=1 without
@@ -238,7 +200,7 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 		AllowTenantInviteSignup: true,
 	}
 	cfg.OTPPepper = config.NewSecret(uuid.NewV4().String())
-	mail := &lifecycleMailRecorder{}
+	mail := &iamtest.FakeOutboundMailer{}
 	jobEnq := &jobstest.FakeEnqueuer{}
 	pub := events.NewTxPublisher(jobEnq)
 	admission := iamtest.NewFakeSignupAdmissionHook()
@@ -250,7 +212,7 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 		Events:       pub,
 		Jobs:         jobEnq,
 		Limiter:      redis.NewMemoryRateLimiter(),
-		CursorSealer: iamtest.NewTestCursorSealer(),
+		CursorSealer: paginationtest.NewSealer(),
 		Extension: iamspi.Extension{
 			TenantMiddlewares: probe.middlewares(),
 			SignupAdmission:   admission,
@@ -300,7 +262,7 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 	modeSwitchIn := &iamv1.VerifyEmailOTPRequest{
 		Email:       modeSwitchEmail,
 		ChallengeId: modeSwitchChallenge.GetChallengeId(),
-		Code:        mail.lastCode(),
+		Code:        lastOTPCode(mail),
 	}
 	invReqCtx, invReqInfo := connect.NewClientContext(ctx)
 	inviteRequiredResp, err := modeSwitchBrowser.auth.VerifyEmailOTP(invReqCtx, modeSwitchIn)
@@ -319,12 +281,12 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 		t.Fatalf("a staff-approved email could not create a personal tenant in INVITE_ONLY: %+v", approvedLogin)
 	}
 	inviteEmail := uuid.NewV4().String() + "@example.test"
-	before := mail.criticalCount()
+	before := criticalMailCount(mail)
 	suppressedResp, err := modeSwitchBrowser.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: inviteEmail})
 	okResult(t, err)
 	suppressedID, parseErr := public.ParseChallengeUUID(suppressedResp.GetChallengeId())
 	okResult(t, parseErr)
-	if suppressedID == uuid.Nil() || !suppressedResp.GetExpiresAt().AsTime().After(time.Now()) || mail.criticalCount() != before {
+	if suppressedID == uuid.Nil() || !suppressedResp.GetExpiresAt().AsTime().After(time.Now()) || criticalMailCount(mail) != before {
 		t.Fatalf("suppressed branch sent a message or returned a distinguishable shape: %+v", suppressedResp)
 	}
 	_, err = ownerBrowser.tenant.CreateTenantInvitation(tenantCtx(ctx, ownerTenantIDStr), &iamv1.CreateTenantInvitationRequest{
@@ -332,7 +294,7 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 		Role:  string(public.RoleMember),
 	})
 	okResult(t, err)
-	inviteToken := mail.lastInviteToken()
+	inviteToken := lastInviteToken(mail)
 	if inviteToken == "" {
 		t.Fatal("missing invitation delivery token")
 	}
@@ -434,16 +396,16 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 		sweeper := tenant.New(tenant.Deps{
 			SystemReader: workerPool,
 			GlobalReader: adminReader,
-			TenantPurge:  store.New().Repositories().TenantPurge,
+			Store:        store.New(),
 		})
-		beforeDue, _, _, scanBeforeErr := sweeper.ScanExpiredPendingDeletionTenants(ctx, time.Now().UTC(), ports.TenantPurgeCursor{}, 10)
+		beforeDue, _, _, scanBeforeErr := sweeper.ScanExpiredPendingDeletionTenants(ctx, time.Now().UTC(), domain.TenantPurgeCursor{}, 10)
 		okResult(t, scanBeforeErr)
 		if len(beforeDue) != 0 {
 			t.Fatalf("ScanExpiredPendingDeletionTenants before DeleteAfter = %v, want empty", beforeDue)
 		}
 		scanNow := deleteAfter.AsTime().Add(time.Minute)
 		var scanned []public.TenantID
-		var cursor ports.TenantPurgeCursor
+		var cursor domain.TenantPurgeCursor
 		for range 10 {
 			page, nextCursor, hasMore, scanPageErr := sweeper.ScanExpiredPendingDeletionTenants(ctx, scanNow, cursor, 1)
 			okResult(t, scanPageErr)
@@ -562,36 +524,6 @@ func mountIAMTestServer(
 	)
 }
 
-func openLifecycleRolePools(t *testing.T) (*db.Pool, *db.Pool, *db.Pool, *db.Pool) {
-	t.Helper()
-	dsn := os.Getenv("MEMOH_IAM_STORE_TEST_DSN")
-	if dsn == "" {
-		dbtest.RequirePostgres(t)
-		cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
-			Migrate: migrateIAMOSSSchema,
-		})
-		testDB := cluster.NewDatabase(t)
-		// Single-connection pool on tenant role proves SPI middlewares run on the same tx without pool deadlock.
-		return testDB.OpenRolePool(t, dbtest.RoleAppTenant, 1),
-			testDB.OpenRolePool(t, dbtest.RoleAdminRW, 2),
-			testDB.OpenRolePool(t, dbtest.RoleAdminRO, 2),
-			testDB.OpenRolePool(t, dbtest.RoleWorker, 2)
-	}
-
-	pool := openLifecyclePool(t, dsn, 1)
-	var adminWriter, adminReader, workerPool *db.Pool
-	if adminRWDSN := os.Getenv("MEMOH_IAM_ADMIN_RW_TEST_DSN"); adminRWDSN != "" {
-		adminWriter = openLifecyclePool(t, adminRWDSN, 2)
-	}
-	if adminRODSN := os.Getenv("MEMOH_IAM_ADMIN_RO_TEST_DSN"); adminRODSN != "" {
-		adminReader = openLifecyclePool(t, adminRODSN, 2)
-	}
-	if workerDSN := os.Getenv("MEMOH_IAM_WORKER_TEST_DSN"); workerDSN != "" {
-		workerPool = openLifecyclePool(t, workerDSN, 2)
-	}
-	return pool, adminWriter, adminReader, workerPool
-}
-
 func migrateIAMOSSSchema(ctx context.Context, cfg db.MigrateConfig) error {
 	if err := db.MigrateUp(ctx, cfg, migrations.FS); err != nil {
 		return err
@@ -599,21 +531,10 @@ func migrateIAMOSSSchema(ctx context.Context, cfg db.MigrateConfig) error {
 	return jobs.MigrateWithConfig(ctx, cfg, app.RiverMigrateOptions())
 }
 
-func openLifecyclePool(t *testing.T, dsn string, maxConns int32) *db.Pool {
-	t.Helper()
-	poolCfg := db.DefaultPoolConfig()
-	poolCfg.DSN = config.NewSecret(dsn)
-	poolCfg.MinConns, poolCfg.MaxConns = 0, maxConns
-	pool, err := db.Open(t.Context(), poolCfg)
-	okResult(t, err)
-	t.Cleanup(pool.Close)
-	return pool
-}
-
 func sendAndVerify(
 	t *testing.T,
 	browser lifecycleBrowser,
-	mail *lifecycleMailRecorder,
+	mail *iamtest.FakeOutboundMailer,
 	email, invite, cookieName string,
 ) (*iamv1.VerifyEmailOTPResponse, string) {
 	t.Helper()
@@ -625,7 +546,7 @@ func sendAndVerify(
 	verifyCtx, verifyInfo := connect.NewClientContext(t.Context())
 	verifyResp, err := browser.auth.VerifyEmailOTP(verifyCtx, &iamv1.VerifyEmailOTPRequest{
 		ChallengeId:           challengeResp.GetChallengeId(),
-		Code:                  mail.lastCode(),
+		Code:                  lastOTPCode(mail),
 		TenantInvitationToken: invite,
 	})
 	okResult(t, err)
@@ -639,13 +560,13 @@ func sendAndVerify(
 	return verifyResp, token
 }
 
-func completeStepUp(t *testing.T, browser lifecycleBrowser, mail *lifecycleMailRecorder) {
+func completeStepUp(t *testing.T, browser lifecycleBrowser, mail *iamtest.FakeOutboundMailer) {
 	t.Helper()
 	beginResp, err := browser.account.BeginStepUp(t.Context(), &iamv1.BeginStepUpRequest{})
 	okResult(t, err)
 	_, err = browser.account.VerifyStepUp(t.Context(), &iamv1.VerifyStepUpRequest{
 		ChallengeId: beginResp.GetChallengeId(),
-		OtpCode:     mail.lastCode(),
+		OtpCode:     lastOTPCode(mail),
 	})
 	okResult(t, err)
 }

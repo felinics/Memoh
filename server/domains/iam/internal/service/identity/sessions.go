@@ -5,8 +5,9 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -20,7 +21,7 @@ func (s *Service) ListSessions(ctx context.Context, in public.ListSessionsInput)
 	if err := validateListSessionsInput(in); err != nil {
 		return public.ListSessionsResult{}, err
 	}
-	if s.sessionRepo == nil {
+	if s.store == nil {
 		return public.ListSessionsResult{}, shared.NotConfigured("session repository")
 	}
 	pageSize, err := pagination.ValidatePageSize(in.PageSize, pagination.DefaultPageSize, pagination.MaxPageSize)
@@ -39,7 +40,7 @@ func (s *Service) ListSessions(ctx context.Context, in public.ListSessionsInput)
 	at := s.clock.Now()
 	var page pagination.PageResult[public.Session]
 	err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		rows, listErr := s.sessionRepo.ListSessions(txCtx, tx, ports.ListSessionsFilter{
+		rows, listErr := s.store.ListSessions(txCtx, tx, store.ListSessionsFilter{
 			UserID:   in.UserID,
 			At:       at,
 			CursorTs: cursorTs,
@@ -55,7 +56,7 @@ func (s *Service) ListSessions(ctx context.Context, in public.ListSessionsInput)
 			txCtx, s.cursorSealer, scope, cursor, rows, pageSize,
 			func(sess public.Session) pagination.Cursor { return pagination.TimeUUIDCursor(sess.CreatedAt, sess.ID) },
 			func(fbCtx context.Context) ([]public.Session, error) {
-				return s.sessionRepo.ListSessions(fbCtx, tx, ports.ListSessionsFilter{
+				return s.store.ListSessions(fbCtx, tx, store.ListSessionsFilter{
 					UserID: in.UserID,
 					At:     at,
 					Limit:  pageSize + 1,
@@ -129,7 +130,7 @@ func (s *Service) revokeSessions(ctx context.Context, userID public.UserID, id u
 	if err := v.Err(); err != nil {
 		return err
 	}
-	if s.sessionRepo == nil {
+	if s.store == nil {
 		return shared.NotConfigured("session repository")
 	}
 	return s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
@@ -138,7 +139,7 @@ func (s *Service) revokeSessions(ctx context.Context, userID public.UserID, id u
 		if revErr != nil || skipAudit {
 			return revErr
 		}
-		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
+		return s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 			ID: uuid.NewV7(), OccurredAt: at, ActorType: shared.SecurityActorCustomer, ActorID: new(userID.UUID()),
 			Action: action, TargetType: shared.AuditTargetSession, TargetID: public.FormatSessionID(id), Outcome: shared.SecurityOutcomeSuccess,
 		})
@@ -159,7 +160,7 @@ func (s *Service) revokeSessionScope(
 		}
 		return shared.AuditSessionRevokeOthers, false, nil
 	}
-	_, err := s.sessionRepo.RevokeSession(ctx, tx, userID, id, at)
+	_, err := s.store.RevokeSession(ctx, tx, userID, id, at)
 	if logout && shared.HasCode(err, public.CodeSessionNotFound) {
 		return "", true, nil
 	}
@@ -182,11 +183,11 @@ func (s *Service) revokeOtherSessionsTx(ctx context.Context, tx db.GlobalTx, use
 	if err := s.sessions.VerifyCallerSessionTx(ctx, tx, userID, currentID, true); err != nil {
 		return err
 	}
-	if _, err := s.sessionRepo.RevokeOtherSessions(ctx, tx, userID, currentID, at); err != nil {
+	if _, err := s.store.RevokeOtherSessions(ctx, tx, userID, currentID, at); err != nil {
 		return err
 	}
-	if s.users == nil {
+	if s.store == nil {
 		return nil
 	}
-	return s.users.BumpUserCredentialsRevokedAt(ctx, tx, userID, at)
+	return s.store.BumpUserCredentialsRevokedAt(ctx, tx, userID, at)
 }

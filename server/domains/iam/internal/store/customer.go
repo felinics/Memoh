@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -120,12 +119,12 @@ func (s *Store) CreateSession(ctx context.Context, exec db.GlobalExec, session p
 }
 
 // ResolveSession resolves a session's digest joined with its owner's status.
-func (s *Store) ResolveSession(ctx context.Context, r db.GlobalReader, digest []byte) (ports.ResolvedUserCredential, error) {
+func (s *Store) ResolveSession(ctx context.Context, r db.GlobalReader, digest []byte) (ResolvedUserCredential, error) {
 	row, err := s.q.ResolveSession(ctx, raw.UnwrapGlobalReader(r), digest)
 	if err != nil {
-		return ports.ResolvedUserCredential{}, sessionError(err, "failed to query session")
+		return ResolvedUserCredential{}, sessionError(err, "failed to query session")
 	}
-	return ports.ResolvedUserCredential{
+	return ResolvedUserCredential{
 		ID:         row.ID,
 		UserID:     public.UserIDFromUUID(row.UserID),
 		UserStatus: public.UserStatus(row.UserStatus),
@@ -136,15 +135,15 @@ func (s *Store) ResolveSession(ctx context.Context, r db.GlobalReader, digest []
 }
 
 // ResolveSessionWithTenant resolves a session's digest joined with user status, tenant status, and membership role in a single tenant-scoped read.
-func (s *Store) ResolveSessionWithTenant(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ports.ResolvedUserCredential, error) {
+func (s *Store) ResolveSessionWithTenant(ctx context.Context, r db.Reader, tenantID public.TenantID, digest []byte) (ResolvedUserCredential, error) {
 	row, err := s.q.ResolveSessionWithTenant(ctx, raw.UnwrapReader(r), sqlcgen.ResolveSessionWithTenantParams{
 		TenantID:    tenantID.UUID(),
 		TokenSha256: digest,
 	})
 	if err != nil {
-		return ports.ResolvedUserCredential{}, sessionError(err, "failed to query session")
+		return ResolvedUserCredential{}, sessionError(err, "failed to query session")
 	}
-	return ports.ResolvedUserCredential{
+	return ResolvedUserCredential{
 		ID:              row.ID,
 		UserID:          public.UserIDFromUUID(row.UserID),
 		UserStatus:      public.UserStatus(row.UserStatus),
@@ -170,7 +169,7 @@ func (s *Store) GetSessionByID(ctx context.Context, r db.GlobalReader, userID pu
 }
 
 // ListSessions lists a keyset-paginated slice of the specified user's active sessions.
-func (s *Store) ListSessions(ctx context.Context, r db.GlobalReader, f ports.ListSessionsFilter) ([]public.Session, error) {
+func (s *Store) ListSessions(ctx context.Context, r db.GlobalReader, f ListSessionsFilter) ([]public.Session, error) {
 	conn := raw.UnwrapGlobalReader(r)
 	switch {
 	case f.CursorTs == nil || f.CursorID == nil:
@@ -223,14 +222,14 @@ func (s *Store) ListSessions(ctx context.Context, r db.GlobalReader, f ports.Lis
 }
 
 // ListRecentCustomerSessionsForDeviceCheck returns up to 20 recent session device and masked IP snapshots for userID.
-func (s *Store) ListRecentCustomerSessionsForDeviceCheck(ctx context.Context, r db.GlobalReader, userID public.UserID) ([]ports.SessionDeviceSnapshot, error) {
+func (s *Store) ListRecentCustomerSessionsForDeviceCheck(ctx context.Context, r db.GlobalReader, userID public.UserID) ([]SessionDeviceSnapshot, error) {
 	rows, err := s.q.ListRecentCustomerSessionsForDeviceCheck(ctx, raw.UnwrapGlobalReader(r), userID.UUID())
 	if err != nil {
 		return nil, storeError(err, "failed to list recent sessions for device check")
 	}
-	out := make([]ports.SessionDeviceSnapshot, 0, len(rows))
+	out := make([]SessionDeviceSnapshot, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, ports.SessionDeviceSnapshot{
+		out = append(out, SessionDeviceSnapshot{
 			UserAgentSummary: row.UserAgentSummary,
 			IPMasked:         row.IpMasked,
 		})
@@ -269,7 +268,7 @@ func (s *Store) UpdateUserStatus(ctx context.Context, exec db.GlobalExec, id pub
 }
 
 // InsertAuthSecurityEvent appends an event to the IAM security log.
-func (s *Store) InsertAuthSecurityEvent(ctx context.Context, exec db.GlobalExec, event ports.AuthSecurityEvent) error {
+func (s *Store) InsertAuthSecurityEvent(ctx context.Context, exec db.GlobalExec, event domain.AuthSecurityEvent) error {
 	err := s.q.InsertAuthSecurityEvent(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.InsertAuthSecurityEventParams{
 		ID: event.ID, OccurredAt: event.OccurredAt, ActorType: event.ActorType, ActorID: event.ActorID,
 		ImpersonatorStaffID: event.ImpersonatorStaffID, ContextTenantID: event.ContextTenantID, Action: event.Action,

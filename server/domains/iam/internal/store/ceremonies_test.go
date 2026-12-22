@@ -8,7 +8,6 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -27,7 +26,7 @@ func TestCeremonyStore_OAuthStateNamespaceAndWrongBrowserProtection(t *testing.T
 	goodBinding := crypto.SHA256Sum("good-browser")
 	badBinding := crypto.SHA256Sum("attacker-browser")
 
-	st := ports.OAuthState{
+	st := store.OAuthState{
 		ID:                   uuid.NewV4(),
 		Plane:                "CUSTOMER",
 		Provider:             "google",
@@ -142,7 +141,7 @@ func TestCeremonyStore_WebAuthnChallengeBindingProtection(t *testing.T) {
 	mfaID := uuid.NewV4()
 	otherUID := uuid.NewV7()
 
-	ch := ports.WebAuthnChallenge{
+	ch := store.WebAuthnChallenge{
 		ID:             cid,
 		Purpose:        "MFA",
 		UserID:         &uid,
@@ -171,7 +170,7 @@ func TestCeremonyStore_WebAuthnChallengeBindingProtection(t *testing.T) {
 
 	// Session-bound challenge rejects another session of the SAME user without burning the challenge.
 	regID := uuid.NewV4()
-	if saveErr := cs.SaveWebAuthnChallenge(ctx, ports.WebAuthnChallenge{
+	if saveErr := cs.SaveWebAuthnChallenge(ctx, store.WebAuthnChallenge{
 		ID:          regID,
 		Purpose:     "REGISTER",
 		UserID:      &uid,
@@ -349,7 +348,7 @@ func TestCeremonyStore_OneTapNonceTokenAndOTPContext(t *testing.T) {
 	// 3. OTP / MagicLink admission context resolves by both challengeID and magicTokenDigest and clears on delete.
 	cid := uuid.NewV7()
 	magicDigest := crypto.SHA256Sum("mc_mlk_ctx_test")
-	meta := ports.OTPChallengeContext{
+	meta := store.OTPChallengeContext{
 		TenantInvitationToken: "mc_tinv_secret",
 		SignupInviteCode:      "mc_sinv_secret",
 		ExpiresAt:             now.Add(10 * time.Minute),

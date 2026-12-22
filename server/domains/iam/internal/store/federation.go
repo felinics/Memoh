@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -28,9 +27,9 @@ func (s *Store) LockOAuthSubject(ctx context.Context, tx db.WriteTx, provider, s
 }
 
 // FindOAuthIdentity looks up the owner of a particular provider subject.
-func (s *Store) FindOAuthIdentity(ctx context.Context, tx db.GlobalReader, provider, subject string) (ports.OAuthIdentity, error) {
+func (s *Store) FindOAuthIdentity(ctx context.Context, tx db.GlobalReader, provider, subject string) (OAuthIdentity, error) {
 	v, err := s.q.FindOAuthIdentity(ctx, raw.UnwrapGlobalReader(tx), sqlcgen.FindOAuthIdentityParams{Provider: provider, ProviderSubject: subject})
-	return ports.OAuthIdentity{OAuthIdentity: oauthMetadata(v), UserID: public.UserIDFromUUID(v.UserID), Subject: v.ProviderSubject, EmailVerified: v.EmailVerified}, oauthIdentityError(err)
+	return OAuthIdentity{OAuthIdentity: oauthMetadata(v), UserID: public.UserIDFromUUID(v.UserID), Subject: v.ProviderSubject, EmailVerified: v.EmailVerified}, oauthIdentityError(err)
 }
 
 func oauthMetadata(v sqlcgen.IamOauthIdentity) public.OAuthIdentity {
@@ -42,7 +41,7 @@ func oauthIdentityError(err error) error {
 }
 
 // CreateOAuthIdentity inserts a globally unique provider link.
-func (s *Store) CreateOAuthIdentity(ctx context.Context, tx db.GlobalExec, v ports.OAuthIdentity) error {
+func (s *Store) CreateOAuthIdentity(ctx context.Context, tx db.GlobalExec, v OAuthIdentity) error {
 	err := s.q.CreateOAuthIdentity(ctx, raw.UnwrapGlobalExec(tx), sqlcgen.CreateOAuthIdentityParams{
 		ID: v.ID, UserID: v.UserID.UUID(), Provider: v.Provider, ProviderSubject: v.Subject, ProviderEmail: v.ProviderEmail, EmailVerified: v.EmailVerified,
 	})

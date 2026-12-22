@@ -10,7 +10,7 @@ import (
 
 	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
-	"github.com/felinics/memoh/v2/server/domains/site/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/site/internal/service"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
@@ -22,11 +22,11 @@ var _ sitev1connect.SiteServiceHandler = (*Handler)(nil)
 
 // Handler exposes SiteService over ConnectRPC on the customer-facing plane.
 type Handler struct {
-	svc ports.MetaService
+	svc *service.Service
 }
 
 // NewHandler constructs a SiteService ConnectRPC handler backed by svc.
-func NewHandler(svc ports.MetaService) *Handler {
+func NewHandler(svc *service.Service) *Handler {
 	return &Handler{svc: svc}
 }
 

@@ -9,8 +9,8 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -49,7 +49,7 @@ func (s *Service) GetGrantableScopes(ctx context.Context, in public.GetGrantable
 // CreateTenantAPIKey issues a tenant-owned key with no permissions beyond the issuing member's,
 // authoritatively stamped with the deployment's active credential environment.
 func (s *Service) CreateTenantAPIKey(ctx context.Context, in public.CreateTenantAPIKeyInput) (public.IssuedTenantAPIKey, error) {
-	if s.tenantAPIKeys == nil {
+	if s.store == nil {
 		return public.IssuedTenantAPIKey{}, shared.NotConfigured("tenant API key store")
 	}
 	now := s.clock.Now()
@@ -75,7 +75,7 @@ func (s *Service) CreateTenantAPIKey(ctx context.Context, in public.CreateTenant
 			return aggErr
 		}
 		var createErr error
-		key, createErr = s.tenantAPIKeys.CreateTenantAPIKey(txCtx, tx, keyAgg.Record, digest[:])
+		key, createErr = s.store.CreateTenantAPIKey(txCtx, tx, keyAgg.Record, digest[:])
 		if createErr != nil {
 			return createErr
 		}
@@ -89,7 +89,7 @@ func (s *Service) CreateTenantAPIKey(ctx context.Context, in public.CreateTenant
 
 // ListTenantAPIKeys returns filtered, keyset-paginated key metadata in the selected tenant.
 func (s *Service) ListTenantAPIKeys(ctx context.Context, in public.ListTenantAPIKeysInput) (public.ListTenantAPIKeysResult, error) {
-	if s.tenantAPIKeys == nil {
+	if s.store == nil {
 		return public.ListTenantAPIKeysResult{}, shared.NotConfigured("tenant API key store")
 	}
 	pageSize, err := pagination.ValidatePageSize(in.PageSize, defaultCredListPageSize, maxCredListPageSize)
@@ -113,7 +113,7 @@ func (s *Service) ListTenantAPIKeys(ctx context.Context, in public.ListTenantAPI
 		}
 		seekFilter := baseFilter
 		seekFilter.CursorTs, seekFilter.CursorID, seekFilter.Backward = cursorTs, cursorID, cursor.IsBackward()
-		rows, listErr := s.tenantAPIKeys.ListTenantAPIKeys(txCtx, tx, seekFilter)
+		rows, listErr := s.store.ListTenantAPIKeys(txCtx, tx, seekFilter)
 		if listErr != nil {
 			return listErr
 		}
@@ -122,7 +122,7 @@ func (s *Service) ListTenantAPIKeys(ctx context.Context, in public.ListTenantAPI
 			txCtx, s.cursorSealer, scope, cursor, rows, pageSize,
 			func(k public.TenantAPIKey) pagination.Cursor { return pagination.TimeUUIDCursor(k.CreatedAt, k.ID) },
 			func(fbCtx context.Context) ([]public.TenantAPIKey, error) {
-				return s.tenantAPIKeys.ListTenantAPIKeys(fbCtx, tx, baseFilter)
+				return s.store.ListTenantAPIKeys(fbCtx, tx, baseFilter)
 			},
 		)
 		return finErr
@@ -139,7 +139,7 @@ func (s *Service) ListTenantAPIKeys(ctx context.Context, in public.ListTenantAPI
 
 // RotateTenantAPIKey issues the single successor and optionally leaves a bounded predecessor overlap.
 func (s *Service) RotateTenantAPIKey(ctx context.Context, actor public.TenantActor, in public.RotateCredentialInput) (public.IssuedTenantAPIKey, error) {
-	if s.tenantAPIKeys == nil {
+	if s.store == nil {
 		return public.IssuedTenantAPIKey{}, shared.NotConfigured("tenant API key store")
 	}
 	if in.ID == uuid.Nil() {
@@ -161,7 +161,7 @@ func (s *Service) RotateTenantAPIKey(ctx context.Context, actor public.TenantAct
 		if grantErr != nil {
 			return grantErr
 		}
-		old, getErr := s.tenantAPIKeys.GetTenantAPIKeyForUpdate(txCtx, tx, actor.TenantID, in.ID)
+		old, getErr := s.store.GetTenantAPIKeyForUpdate(txCtx, tx, actor.TenantID, in.ID)
 		if getErr != nil {
 			return getErr
 		}
@@ -180,7 +180,7 @@ func (s *Service) RotateTenantAPIKey(ctx context.Context, actor public.TenantAct
 		if rotErr != nil {
 			return rotErr
 		}
-		key, oldDigest, rotErr = s.tenantAPIKeys.RotateTenantAPIKey(txCtx, tx, actor.TenantID, in.ID, actor.ActorID, ports.CredentialRotation{
+		key, oldDigest, rotErr = s.store.RotateTenantAPIKey(txCtx, tx, actor.TenantID, in.ID, actor.ActorID, store.CredentialRotation{
 			NewID: succ.Record.ID, Prefix: prefix, TokenSHA256: digest[:], At: now, GraceEndsAt: graceEnd,
 		})
 		if rotErr != nil {
@@ -198,7 +198,7 @@ func (s *Service) RotateTenantAPIKey(ctx context.Context, actor public.TenantAct
 
 // RevokeTenantAPIKey immediately disables a selected tenant's key.
 func (s *Service) RevokeTenantAPIKey(ctx context.Context, actor public.TenantActor, id uuid.UUID) error {
-	if s.tenantAPIKeys == nil {
+	if s.store == nil {
 		return shared.NotConfigured("tenant API key store")
 	}
 	if id == uuid.Nil() {
@@ -210,7 +210,7 @@ func (s *Service) RevokeTenantAPIKey(ctx context.Context, actor public.TenantAct
 			return err
 		}
 		var err error
-		digest, err = s.tenantAPIKeys.RevokeTenantAPIKey(txCtx, tx, actor.TenantID, id, s.clock.Now())
+		digest, err = s.store.RevokeTenantAPIKey(txCtx, tx, actor.TenantID, id, s.clock.Now())
 		if err != nil {
 			return err
 		}
@@ -226,7 +226,7 @@ func (s *Service) authorizedTenantKeyGrantable(ctx context.Context, r db.Reader,
 	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermTenantKeyManage); err != nil {
 		return nil, err
 	}
-	member, err := s.tenantMembers.GetTenantMember(ctx, r, actor.TenantID, actor.ActorID)
+	member, err := s.store.GetTenantMember(ctx, r, actor.TenantID, actor.ActorID)
 	if shared.HasCode(err, public.CodeMemberNotFound) {
 		return nil, domain.TenantForbidden()
 	}
@@ -246,7 +246,7 @@ func (s *Service) tenantKeyGrantableScopes(ctx context.Context, actor public.Ten
 	}
 	var grantable []authctx.Permission
 	err := s.tx.WithinTenantRead(ctx, actor.TenantID.UUID(), func(txCtx context.Context, tx db.Reader) error {
-		tenant, getErr := s.tenants.GetTenantByID(txCtx, tx, actor.TenantID)
+		tenant, getErr := s.store.GetTenantByID(txCtx, tx, actor.TenantID)
 		if getErr != nil {
 			return getErr
 		}
@@ -297,7 +297,7 @@ func sortedUniqueScopeStrings(perms []authctx.Permission) []string {
 // CreatePersonalAccessToken issues an expiring user-owned token stamped with the deployment's
 // active credential environment. Scoped tokens require current membership.
 func (s *Service) CreatePersonalAccessToken(ctx context.Context, in public.CreatePersonalAccessTokenInput) (public.IssuedPersonalAccessToken, error) {
-	if s.pats == nil {
+	if s.store == nil {
 		return public.IssuedPersonalAccessToken{}, shared.NotConfigured("personal access token store")
 	}
 	if in.UserID.IsZero() {
@@ -340,7 +340,7 @@ func (s *Service) CreatePersonalAccessToken(ctx context.Context, in public.Creat
 
 // CreatePATTx mints and persists a Personal Access Token inside an active GlobalTx (reused by device flow).
 func (s *Service) CreatePATTx(ctx context.Context, tx db.GlobalTx, pat public.PersonalAccessToken) (public.IssuedPersonalAccessToken, error) {
-	if s.pats == nil {
+	if s.store == nil {
 		return public.IssuedPersonalAccessToken{}, shared.NotConfigured("personal access token store")
 	}
 	if pat.Environment == "" {
@@ -354,7 +354,7 @@ func (s *Service) CreatePATTx(ctx context.Context, tx db.GlobalTx, pat public.Pe
 		return public.IssuedPersonalAccessToken{}, err
 	}
 	pat.ID, pat.TokenPrefix = uuid.NewV7(), prefix
-	pat, err = s.pats.CreatePAT(ctx, tx, pat, digest[:])
+	pat, err = s.store.CreatePAT(ctx, tx, pat, digest[:])
 	if err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
@@ -397,7 +397,7 @@ func (s *Service) patGrantable(ctx context.Context, userID public.UserID, scoped
 
 // ListPersonalAccessTokens returns filtered, keyset-paginated PAT metadata for the authenticated user.
 func (s *Service) ListPersonalAccessTokens(ctx context.Context, in public.ListPersonalAccessTokensInput) (public.ListPersonalAccessTokensResult, error) {
-	if s.pats == nil {
+	if s.store == nil {
 		return public.ListPersonalAccessTokensResult{}, shared.NotConfigured("personal access token store")
 	}
 	if in.UserID.IsZero() {
@@ -427,7 +427,7 @@ func (s *Service) ListPersonalAccessTokens(ctx context.Context, in public.ListPe
 		}
 		seekFilter := baseFilter
 		seekFilter.CursorTs, seekFilter.CursorID, seekFilter.Backward = cursorTs, cursorID, cursor.IsBackward()
-		rows, listErr := s.pats.ListPATs(txCtx, r, seekFilter)
+		rows, listErr := s.store.ListPATs(txCtx, r, seekFilter)
 		if listErr != nil {
 			return listErr
 		}
@@ -438,7 +438,7 @@ func (s *Service) ListPersonalAccessTokens(ctx context.Context, in public.ListPe
 				return pagination.TimeUUIDCursor(p.CreatedAt, p.ID)
 			},
 			func(fbCtx context.Context) ([]public.PersonalAccessToken, error) {
-				return s.pats.ListPATs(fbCtx, r, baseFilter)
+				return s.store.ListPATs(fbCtx, r, baseFilter)
 			},
 		)
 		return finErr
@@ -455,7 +455,7 @@ func (s *Service) ListPersonalAccessTokens(ctx context.Context, in public.ListPe
 
 // RotatePersonalAccessToken issues one successor without changing scope or extending expiry.
 func (s *Service) RotatePersonalAccessToken(ctx context.Context, user public.UserID, in public.RotateCredentialInput) (public.IssuedPersonalAccessToken, error) {
-	if s.pats == nil {
+	if s.store == nil {
 		return public.IssuedPersonalAccessToken{}, shared.NotConfigured("personal access token store")
 	}
 	if in.ID == uuid.Nil() {
@@ -480,7 +480,7 @@ func (s *Service) RotatePersonalAccessToken(ctx context.Context, user public.Use
 		if sessErr := s.sessions.VerifyCallerSessionTx(txCtx, tx, user, sessionID, hasSession); sessErr != nil {
 			return sessErr
 		}
-		old, getErr := s.pats.GetPATForUpdate(txCtx, tx, user, in.ID)
+		old, getErr := s.store.GetPATForUpdate(txCtx, tx, user, in.ID)
 		if getErr != nil {
 			return getErr
 		}
@@ -496,7 +496,7 @@ func (s *Service) RotatePersonalAccessToken(ctx context.Context, user public.Use
 		if rotErr != nil {
 			return rotErr
 		}
-		pat, oldDigest, rotErr = s.pats.RotatePAT(txCtx, tx, user, in.ID, ports.CredentialRotation{
+		pat, oldDigest, rotErr = s.store.RotatePAT(txCtx, tx, user, in.ID, store.CredentialRotation{
 			NewID: succ.Record.ID, Prefix: prefix, TokenSHA256: digest[:], At: now, GraceEndsAt: graceEnd,
 		})
 		if rotErr != nil {
@@ -514,7 +514,7 @@ func (s *Service) RotatePersonalAccessToken(ctx context.Context, user public.Use
 
 // RevokePersonalAccessToken immediately disables a token owned by the authenticated user.
 func (s *Service) RevokePersonalAccessToken(ctx context.Context, user public.UserID, id uuid.UUID) error {
-	if s.pats == nil {
+	if s.store == nil {
 		return shared.NotConfigured("personal access token store")
 	}
 	if user.IsZero() {
@@ -537,7 +537,7 @@ func (s *Service) RevokePersonalAccessToken(ctx context.Context, user public.Use
 		}
 		now := s.clock.Now()
 		var revErr error
-		digest, revErr = s.pats.RevokePAT(txCtx, tx, user, id, now)
+		digest, revErr = s.store.RevokePAT(txCtx, tx, user, id, now)
 		if revErr != nil {
 			return revErr
 		}
@@ -550,7 +550,7 @@ func (s *Service) RevokePersonalAccessToken(ctx context.Context, user public.Use
 }
 
 func (s *Service) recordPAT(ctx context.Context, tx db.GlobalTx, user public.UserID, id uuid.UUID, action string, now time.Time) error {
-	return s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
+	return s.security.RecordEvent(ctx, tx, domain.AuthSecurityEvent{
 		ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer, ActorID: new(user.UUID()),
 		Action: action, TargetType: shared.AuditTargetPAT, TargetID: public.FormatPersonalAccessTokenID(id), Outcome: shared.SecurityOutcomeSuccess,
 	})
@@ -563,7 +563,7 @@ func (s *Service) checkTenantActor(in public.TenantActor) error {
 	if in.ActorID.IsZero() {
 		return domain.FieldError("actor_id", apperr.ViolationRequired, "actor_id is required")
 	}
-	if s.tx == nil || s.tenants == nil || s.tenantMembers == nil {
+	if s.tx == nil || s.store == nil {
 		return shared.NotConfigured("tenant database ports")
 	}
 	return nil
@@ -593,7 +593,7 @@ func (s *Service) withLockedTenantForMutation(
 			return sessErr
 		}
 		return db.WithTenantScope(txCtx, tx, in.TenantID.UUID(), func(tenantCtx context.Context, tenantTx db.Tx) error {
-			tenant, lockErr := s.tenants.GetTenantForUpdate(tenantCtx, tenantTx, in.TenantID)
+			tenant, lockErr := s.store.GetTenantForUpdate(tenantCtx, tenantTx, in.TenantID)
 			if lockErr != nil {
 				return lockErr
 			}
@@ -626,9 +626,9 @@ func (s *Service) withTenantReadPermission(
 			err    error
 		)
 		if isTenantKey {
-			tenant, err = s.tenants.GetTenantByID(txCtx, tx, in.TenantID)
+			tenant, err = s.store.GetTenantByID(txCtx, tx, in.TenantID)
 		} else {
-			tenant, role, err = s.tenants.GetTenantWithMemberRole(txCtx, tx, in.TenantID, in.ActorID)
+			tenant, role, err = s.store.GetTenantWithMemberRole(txCtx, tx, in.TenantID, in.ActorID)
 		}
 		if err != nil {
 			return err
@@ -651,7 +651,7 @@ func (s *Service) requireMemberPermission(ctx context.Context, tx db.Reader, in 
 	if err := s.policy.CheckMachinePermUpperBound(ctx, perm); err != nil {
 		return err
 	}
-	member, err := s.tenantMembers.GetTenantMember(ctx, tx, in.TenantID, in.ActorID)
+	member, err := s.store.GetTenantMember(ctx, tx, in.TenantID, in.ActorID)
 	if err != nil && !shared.HasCode(err, public.CodeMemberNotFound) {
 		return err
 	}
@@ -688,17 +688,17 @@ func normalizeCredentialStatusFilter(statuses []string) ([]string, error) {
 	return out, nil
 }
 
-func (s *Service) buildTenantAPIKeyListFilter(in public.ListTenantAPIKeysInput, pageSize int32) (ports.ListTenantAPIKeysFilter, string, error) {
+func (s *Service) buildTenantAPIKeyListFilter(in public.ListTenantAPIKeysInput, pageSize int32) (store.ListTenantAPIKeysFilter, string, error) {
 	statuses, err := normalizeCredentialStatusFilter(in.Statuses)
 	if err != nil {
-		return ports.ListTenantAPIKeysFilter{}, "", err
+		return store.ListTenantAPIKeysFilter{}, "", err
 	}
 	trimmedQuery := strings.TrimSpace(in.Query)
 	digest := pagination.NewFilterHasher().
 		StringSet("statuses", statuses).
 		String("query", trimmedQuery).
 		Hex()
-	return ports.ListTenantAPIKeysFilter{
+	return store.ListTenantAPIKeysFilter{
 		TenantID:  in.TenantID,
 		Statuses:  statuses,
 		Now:       s.clock.Now(),
@@ -707,15 +707,15 @@ func (s *Service) buildTenantAPIKeyListFilter(in public.ListTenantAPIKeysInput, 
 	}, digest, nil
 }
 
-func (s *Service) buildPATListFilter(in public.ListPersonalAccessTokensInput, pageSize int32) (ports.ListPATsFilter, string, error) {
+func (s *Service) buildPATListFilter(in public.ListPersonalAccessTokensInput, pageSize int32) (store.ListPATsFilter, string, error) {
 	statuses, err := normalizeCredentialStatusFilter(in.Statuses)
 	if err != nil {
-		return ports.ListPATsFilter{}, "", err
+		return store.ListPATsFilter{}, "", err
 	}
 	var scopedTenant *uuid.UUID
 	if in.ScopedTenantID != nil {
 		if in.ScopedTenantID.IsZero() {
-			return ports.ListPATsFilter{}, "", domain.FieldError("scoped_tenant_id", apperr.ViolationInvalidFormat, "valid scoped_tenant_id is required")
+			return store.ListPATsFilter{}, "", domain.FieldError("scoped_tenant_id", apperr.ViolationInvalidFormat, "valid scoped_tenant_id is required")
 		}
 		scopedTenant = new(in.ScopedTenantID.UUID())
 	}
@@ -725,7 +725,7 @@ func (s *Service) buildPATListFilter(in public.ListPersonalAccessTokensInput, pa
 		UUID("scoped_tenant_id", scopedTenant).
 		String("query", trimmedQuery).
 		Hex()
-	return ports.ListPATsFilter{
+	return store.ListPATsFilter{
 		UserID:         in.UserID,
 		Statuses:       statuses,
 		Now:            s.clock.Now(),

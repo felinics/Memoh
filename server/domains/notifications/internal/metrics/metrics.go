@@ -10,11 +10,14 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/felinics/memoh/v2/server/domains/notifications/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/notifications/public"
 )
 
+// Canonical preference mutation action labels for telemetry.
 const (
+	PreferenceActionSet   = "set"
+	PreferenceActionReset = "reset"
+
 	notifMeterName            = "github.com/felinics/memoh/v2/server/domains/notifications"
 	metricInboxItems          = "notifications.inbox.items"
 	metricPreferenceMutations = "notifications.preferences.mutations"
@@ -25,15 +28,13 @@ const (
 	metricLabelUnspecified    = "unspecified"
 )
 
-var _ ports.MetricsRecorder = (*Recorder)(nil)
-
 // Options configures OpenTelemetry instrumentation for OSS personal inbox notifications.
 type Options struct {
 	MeterProvider metric.MeterProvider
 	Logger        *slog.Logger
 }
 
-// Recorder implements ports.MetricsRecorder using synchronous OTel counters.
+// Recorder records synchronous OpenTelemetry counters for personal inbox and preference operations.
 type Recorder struct {
 	inboxItems    metric.Int64Counter
 	prefMutations metric.Int64Counter

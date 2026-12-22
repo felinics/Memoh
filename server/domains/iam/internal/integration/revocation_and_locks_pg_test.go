@@ -40,6 +40,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
+	"github.com/felinics/memoh/v2/server/kernel/pagination/paginationtest"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
@@ -54,7 +55,7 @@ type ossConcurrencyFixture struct {
 	observer   *pgx.Conn
 	mod        *iam.Module
 	pubSrv     *rpckittest.EdgeServer
-	mail       *lifecycleMailRecorder
+	mail       *iamtest.FakeOutboundMailer
 	cookieName string
 }
 
@@ -67,22 +68,13 @@ func newOSSConcurrencyFixture(t *testing.T, maxTenantsPerUser int) *ossConcurren
 	t.Helper()
 	dbtest.RequirePostgres(t)
 
-	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
-		Migrate: migrateIAMOSSSchema,
-	})
-	testDB := cluster.NewDatabase(t)
+	testDB := ossIAMCluster.NewDatabase(t)
 	appPool := testDB.OpenRolePool(t, dbtest.RoleAppTenant, 8)
 	adminRW := testDB.OpenRolePool(t, dbtest.RoleAdminRW, 8)
 	adminRO := testDB.OpenRolePool(t, dbtest.RoleAdminRO, 4)
 	workerPool := testDB.OpenRolePool(t, dbtest.RoleWorker, 4)
 
-	observer, err := pgx.Connect(t.Context(), testDB.Superuser)
-	okResult(t, err)
-	t.Cleanup(func() {
-		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
-		defer cancel()
-		_ = observer.Close(cleanCtx)
-	})
+	observer := testDB.OpenSuperuser(t)
 
 	cfg := iam.DefaultConfig()
 	cfg.Tenancy.Mode = public.TenancyModeMulti
@@ -96,7 +88,7 @@ func newOSSConcurrencyFixture(t *testing.T, maxTenantsPerUser int) *ossConcurren
 	cfg.OTPPepper = config.NewSecret(uuid.NewV4().String())
 	cfg.PublicRateLimitPerIP = 500
 
-	mail := &lifecycleMailRecorder{}
+	mail := &iamtest.FakeOutboundMailer{}
 	jobEnq := &jobstest.FakeEnqueuer{}
 	pub := events.NewTxPublisher(jobEnq)
 
@@ -107,7 +99,7 @@ func newOSSConcurrencyFixture(t *testing.T, maxTenantsPerUser int) *ossConcurren
 		Events:       pub,
 		Jobs:         jobEnq,
 		Limiter:      redis.NewMemoryRateLimiter(),
-		CursorSealer: iamtest.NewTestCursorSealer(),
+		CursorSealer: paginationtest.NewSealer(),
 		Extension: iamspi.Extension{
 			Mailer: mail,
 		},
@@ -198,6 +190,7 @@ func assertNoPGDeadlock(t *testing.T, err error) {
 }
 
 func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T) {
+	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 0)
 	ctx := t.Context()
 
@@ -300,6 +293,7 @@ func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T
 }
 
 func TestOSSAdminMFAResetGrantsMigrationUpDownUpAndHostAdminReset(t *testing.T) {
+	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 0)
 	ctx := t.Context()
 
@@ -370,6 +364,7 @@ func TestOSSAdminMFAResetGrantsMigrationUpDownUpAndHostAdminReset(t *testing.T) 
 }
 
 func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.T) {
+	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 0)
 	ctx := t.Context()
 
@@ -400,7 +395,7 @@ func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.
 	})
 	okResult(t, err)
 	_, err = adminCli.tenant.AcceptTenantInvitation(ctx, &iamv1.AcceptTenantInvitationRequest{
-		Token: f.mail.lastInviteToken(),
+		Token: lastInviteToken(f.mail),
 	})
 	okResult(t, err)
 
@@ -448,7 +443,7 @@ func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.
 	})
 	okResult(t, err)
 
-	alertsBefore := len(f.mail.securityAlertSnapshot())
+	alertsBefore := len(f.mail.SecurityAlerts())
 	emailChangeNow := time.Now().UTC().Truncate(time.Microsecond)
 	var emailOut public.AdminEmailChangeResult
 	okResult(t, f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
@@ -471,7 +466,7 @@ func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.
 	if _, pollErr := adminCli.auth.PollDeviceToken(ctx, &iamv1.PollDeviceTokenRequest{DeviceCode: devStart.GetDeviceCode()}); pollErr == nil {
 		t.Fatal("expected PollDeviceToken to fail after AdminChangeUserEmailTx")
 	}
-	assertOldMailboxAdminEmailAlert(t, f.mail.securityAlertSnapshot()[alertsBefore:], "force-admin@example.com")
+	assertOldMailboxAdminEmailAlert(t, f.mail.SecurityAlerts()[alertsBefore:], "force-admin@example.com")
 }
 
 func assertOldMailboxAdminEmailAlert(t *testing.T, alerts []iamspi.SecurityAlertMail, oldEmail string) {
@@ -485,6 +480,7 @@ func assertOldMailboxAdminEmailAlert(t *testing.T, alerts []iamspi.SecurityAlert
 }
 
 func TestOSSAdminEmailChangeAndVerifyEmailOTPLockOrderAndDeadlockHammerPG18(t *testing.T) {
+	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 0)
 	verifyOTPLockOrderBarrierPG18(t, f)
 	verifyAdminEmailChangeLockOrderBarrierPG18(t, f)
@@ -505,7 +501,7 @@ func verifyOTPLockOrderBarrierPG18(t *testing.T, f *ossConcurrencyFixture) {
 
 	otpResp, err := cli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: oldEmail})
 	okResult(t, err)
-	otpCode := f.mail.lastCode()
+	otpCode := lastOTPCode(f.mail)
 
 	blocker, blockerPID := beginRawBlockerTx(t, f.adminRW)
 	_, err = blocker.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('iam.admission:' || $1, 0))`, oldEmail)
@@ -604,12 +600,12 @@ func hammerAdminEmailChangeVsVerifyOTPPG18(t *testing.T, f *ossConcurrencyFixtur
 		oldCli := newOSSTestClientWithJar(t, f.pubSrv)
 		oldOTPResp, err := oldCli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: oldEmail})
 		okResult(t, err)
-		oldOTPCode := f.mail.lastCode()
+		oldOTPCode := lastOTPCode(f.mail)
 
 		newCli := newOSSTestClientWithJar(t, f.pubSrv)
 		newOTPResp, err := newCli.auth.SendEmailOTP(ctx, &iamv1.SendEmailOTPRequest{Email: newEmail})
 		okResult(t, err)
-		newOTPCode := f.mail.lastCode()
+		newOTPCode := lastOTPCode(f.mail)
 
 		startCh := make(chan struct{})
 		var (
@@ -751,6 +747,7 @@ func assertObserverCount(t *testing.T, observer *pgx.Conn, query string, args ..
 }
 
 func TestOSSUserSuspensionRevokesPATsAndDeviceGrantsUnderRoleAdminRW(t *testing.T) {
+	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 0)
 	ctx := t.Context()
 
@@ -835,6 +832,7 @@ func TestOSSUserSuspensionRevokesPATsAndDeviceGrantsUnderRoleAdminRW(t *testing.
 }
 
 func TestOSSInFlightPATCreateBlocksOnConcurrentSessionRevocationPG18(t *testing.T) {
+	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 0)
 	ctx := t.Context()
 
@@ -881,6 +879,7 @@ func TestOSSInFlightPATCreateBlocksOnConcurrentSessionRevocationPG18(t *testing.
 }
 
 func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T) {
+	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 1)
 	ctx := t.Context()
 
@@ -900,7 +899,7 @@ func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T
 	})
 	okResult(t, err)
 	_, err = targetCli.tenant.AcceptTenantInvitation(ctx, &iamv1.AcceptTenantInvitationRequest{
-		Token: f.mail.lastInviteToken(),
+		Token: lastInviteToken(f.mail),
 	})
 	okResult(t, err)
 
@@ -1045,7 +1044,7 @@ func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T
 		})
 		okResult(t, err)
 		_, err = bCli.tenant.AcceptTenantInvitation(ctx, &iamv1.AcceptTenantInvitationRequest{
-			Token: fUnlimited.mail.lastInviteToken(),
+			Token: lastInviteToken(fUnlimited.mail),
 		})
 		okResult(t, err)
 		completeStepUp(t, aCli.lifecycleBrowser, fUnlimited.mail)
@@ -1139,6 +1138,7 @@ func TestOSSCanonicalLockOrderingDeadlockFreedomQuotaAndEXPLAINPG18(t *testing.T
 }
 
 func TestOSSRevokeOtherSessionsLockOrderDeadlockHammerAndStaleRejectionPG18(t *testing.T) {
+	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 0)
 	ctx := t.Context()
 
@@ -1315,6 +1315,7 @@ func TestOSSRevokeOtherSessionsLockOrderDeadlockHammerAndStaleRejectionPG18(t *t
 }
 
 func TestOSSInvitationAndTenantKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18(t *testing.T) {
+	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 10)
 	ctx := t.Context()
 
@@ -1417,24 +1418,19 @@ func TestOSSInvitationAndTenantKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18
 	okResult(t, err)
 
 	pgStore := store.New()
-	repos := pgStore.Repositories()
 	clock := shared.NewClock(nil)
-	securityRec := shared.NewSecurityRecorder(repos.SecurityEvents, nil, nil, nil, clock)
-	sessionHelper := shared.NewSessionHelper(f.appPool, repos, securityRec, nil, nil, clock, shared.CustomerSettings{})
+	securityRec := shared.NewSecurityRecorder(pgStore, nil, nil, nil, clock)
+	sessionHelper := shared.NewSessionHelper(f.appPool, f.appPool, pgStore, securityRec, nil, nil, clock, shared.CustomerSettings{})
 	directCredSvc := credential.New(credential.Deps{
-		Tx:            f.appPool,
-		GlobalTx:      f.appPool,
-		GlobalRead:    f.appPool,
-		GlobalExec:    f.appPool,
-		Tenants:       repos.Tenants,
-		TenantMembers: repos.TenantMembers,
-		SessionRepo:   repos.Sessions,
-		TenantAPIKeys: repos.TenantAPIKeys,
-		PATs:          repos.PATs,
-		Sessions:      sessionHelper,
-		Security:      securityRec,
-		Policy:        shared.NewPolicy(nil, public.EnvLive),
-		Clock:         clock,
+		Tx:         f.appPool,
+		GlobalTx:   f.appPool,
+		GlobalRead: f.appPool,
+		GlobalExec: f.appPool,
+		Store:      pgStore,
+		Sessions:   sessionHelper,
+		Security:   securityRec,
+		Policy:     shared.NewPolicy(nil, public.EnvLive),
+		Clock:      clock,
 	})
 
 	blocker3, blocker3PID := beginRawBlockerTx(t, f.adminRW)
@@ -1490,7 +1486,7 @@ func TestOSSInvitationAndTenantKeyLockOrderFKDeadlockHammerAndStaleRejectionPG18
 		})
 		okResult(t, err)
 		_, err = bCli.tenant.AcceptTenantInvitation(ctx, &iamv1.AcceptTenantInvitationRequest{
-			Token: f.mail.lastInviteToken(),
+			Token: lastInviteToken(f.mail),
 		})
 		okResult(t, err)
 

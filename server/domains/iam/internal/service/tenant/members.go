@@ -7,8 +7,8 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -20,7 +20,7 @@ import (
 func (s *Service) GetTenantMembership(ctx context.Context, in public.TenantActor) (public.Membership, error) {
 	var out public.Membership
 	err := s.withTenantRead(ctx, in, func(txCtx context.Context, tx db.Reader, tenant public.Tenant) error {
-		member, err := s.tenantMembers.GetTenantMember(txCtx, tx, in.TenantID, in.ActorID)
+		member, err := s.store.GetTenantMember(txCtx, tx, in.TenantID, in.ActorID)
 		out = public.Membership{Tenant: tenant, Member: member}
 		return err
 	})
@@ -45,7 +45,7 @@ func (s *Service) ListTenantMembers(ctx context.Context, in public.ListTenantMem
 		StringSet("roles", roleStrings).
 		String("query", trimmedQuery).
 		Hex()
-	baseFilter := ports.ListTenantMembersFilter{
+	baseFilter := store.ListTenantMembersFilter{
 		TenantID:  in.TenantID,
 		Roles:     roleStrings,
 		QueryLike: pagination.EscapeLike(trimmedQuery),
@@ -64,7 +64,7 @@ func (s *Service) ListTenantMembers(ctx context.Context, in public.ListTenantMem
 		fetch: func(txCtx context.Context, tx db.Reader, cursorTs *time.Time, cursorID *uuid.UUID, backward bool) ([]public.TenantMember, error) {
 			f := baseFilter
 			f.CursorTs, f.CursorUserID, f.Backward = cursorTs, cursorID, backward
-			return s.tenantMembers.ListTenantMembersPaginated(txCtx, tx, f)
+			return s.store.ListTenantMembersPaginated(txCtx, tx, f)
 		},
 		cursorFor: func(m public.TenantMember) pagination.Cursor {
 			return pagination.TimeUUIDCursor(m.JoinedAt, m.UserID.UUID())
@@ -110,7 +110,7 @@ func (s *Service) UpdateMemberRole(ctx context.Context, in public.UpdateMemberRo
 		if err != nil {
 			return err
 		}
-		changed, err = s.tenantMembers.UpdateTenantMemberRole(txCtx, tx, in.TenantID, in.UserID, updated.Role)
+		changed, err = s.store.UpdateTenantMemberRole(txCtx, tx, in.TenantID, in.UserID, updated.Role)
 		if err != nil {
 			return err
 		}
@@ -167,7 +167,7 @@ func (s *Service) LeaveTenant(ctx context.Context, in public.TenantActor) error 
 
 // RemoveMemberTx deletes a tenant membership and emits a tenant audit event inside tx.
 func (s *Service) RemoveMemberTx(ctx context.Context, tx db.Tx, in public.TenantActor, id public.UserID, action string) error {
-	if _, err := s.tenantMembers.DeleteTenantMember(ctx, tx, in.TenantID, id); err != nil {
+	if _, err := s.store.DeleteTenantMember(ctx, tx, in.TenantID, id); err != nil {
 		return err
 	}
 	return s.security.RecordTenantAudit(ctx, tx, in.TenantID, in.ActorID, action, shared.AuditTargetUser, id.String(), nil)
@@ -184,7 +184,7 @@ func (s *Service) TransferOwnership(ctx context.Context, in public.TenantMemberI
 	if err := s.checkTenantActor(in.TenantActor); err != nil {
 		return public.TenantMember{}, err
 	}
-	if s.users == nil || s.sessions == nil {
+	if s.store == nil || s.sessions == nil {
 		return public.TenantMember{}, shared.NotConfigured("user and session repositories")
 	}
 	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermTenantTransfer); err != nil {
@@ -246,11 +246,11 @@ func (s *Service) lockTransferParticipants(
 		first, second = targetID, actorID
 		swapped = true
 	}
-	u1, err1 := s.users.LockCustomer(ctx, tx, first)
+	u1, err1 := s.store.LockCustomer(ctx, tx, first)
 	if err1 != nil && !shared.HasCode(err1, public.CodeUserNotFound) {
 		return public.User{}, nil, public.User{}, nil, err1
 	}
-	u2, err2 := s.users.LockCustomer(ctx, tx, second)
+	u2, err2 := s.store.LockCustomer(ctx, tx, second)
 	if err2 != nil && !shared.HasCode(err2, public.CodeUserNotFound) {
 		return public.User{}, nil, public.User{}, nil, err2
 	}
@@ -267,7 +267,7 @@ func (s *Service) transferOwnershipTx(
 	targetUser public.User,
 	targetErr error,
 ) (public.TenantMember, error) {
-	if lockErr := s.tenants.LockTenantLifecycle(txCtx, tx, in.TenantID); lockErr != nil {
+	if lockErr := s.store.LockTenantLifecycle(txCtx, tx, in.TenantID); lockErr != nil {
 		return public.TenantMember{}, lockErr
 	}
 	tenant, err := s.lockTenant(txCtx, tx, in.TenantID)
@@ -315,7 +315,7 @@ func (s *Service) enforceTransferOwnershipQuotaTx(
 	var toOwnerTenantIDs []public.TenantID
 	if listErr := db.WithActorScope(txCtx, tx, newOwnerID.UUID(), func(aCtx context.Context) error {
 		var qErr error
-		toOwnerTenantIDs, qErr = s.tenantMembers.ListOwnedActiveTenantIDsInTx(aCtx, tx, newOwnerID, s.policy.OwnerRoles())
+		toOwnerTenantIDs, qErr = s.store.ListOwnedActiveTenantIDsInTx(aCtx, tx, newOwnerID, s.policy.OwnerRoles())
 		return qErr
 	}); listErr != nil {
 		return nil, listErr
@@ -334,11 +334,11 @@ func (s *Service) persistOwnershipTransferTx(
 	promoted public.TenantMember,
 	evt public.TenantOwnershipTransferredV1,
 ) (public.TenantMember, error) {
-	owner, updErr := s.tenantMembers.UpdateTenantMemberRole(txCtx, tx, in.TenantID, promoted.UserID, promoted.Role)
+	owner, updErr := s.store.UpdateTenantMemberRole(txCtx, tx, in.TenantID, promoted.UserID, promoted.Role)
 	if updErr != nil {
 		return public.TenantMember{}, updErr
 	}
-	if _, demoteErr := s.tenantMembers.UpdateTenantMemberRole(txCtx, tx, in.TenantID, demoted.UserID, demoted.Role); demoteErr != nil {
+	if _, demoteErr := s.store.UpdateTenantMemberRole(txCtx, tx, in.TenantID, demoted.UserID, demoted.Role); demoteErr != nil {
 		return public.TenantMember{}, demoteErr
 	}
 	if s.events != nil {
@@ -366,14 +366,14 @@ func (s *Service) AddMemberToExistingTenantTx(
 	role public.Role,
 	now time.Time,
 ) (public.Membership, error) {
-	if s.tenants == nil || s.tenantMembers == nil {
+	if s.store == nil {
 		return public.Membership{}, shared.NotConfigured("tenant database ports")
 	}
 	tenant, err := s.lockTenant(ctx, tx, tenantID)
 	if err != nil {
 		return public.Membership{}, err
 	}
-	member, err := s.tenantMembers.GetTenantMember(ctx, tx, tenantID, userID)
+	member, err := s.store.GetTenantMember(ctx, tx, tenantID, userID)
 	if shared.HasCode(err, public.CodeMemberNotFound) {
 		tenantAgg, loadErr := s.loadTenantAggregate(ctx, tx, tenant)
 		if loadErr != nil {
@@ -392,7 +392,7 @@ func (s *Service) AddMemberToExistingTenantTx(
 }
 
 func (s *Service) persistAddedMember(ctx context.Context, tx db.Tx, in public.TenantMember, evt public.TenantMemberAddedV1) (public.TenantMember, error) {
-	member, err := s.tenantMembers.InsertTenantMember(ctx, tx, in)
+	member, err := s.store.InsertTenantMember(ctx, tx, in)
 	if err != nil || s.events == nil {
 		return member, err
 	}

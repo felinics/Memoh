@@ -8,7 +8,7 @@ import (
 	"uuid"
 
 	domainjobs "github.com/felinics/memoh/v2/server/domains/_template/internal/jobs"
-	"github.com/felinics/memoh/v2/server/domains/_template/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/_template/internal/service"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
@@ -33,16 +33,16 @@ func TestRegisterMountsQueueTaskAndExecutesViaFacade(t *testing.T) {
 	if err := reg.Validate(10 * time.Minute); err != nil {
 		t.Fatalf("reg.Validate failed: %v", err)
 	}
-	if got := reg.Queues()[ports.QueueName]; got <= 0 {
-		t.Fatalf("expected registered queue %q with workers > 0, got %d", ports.QueueName, got)
+	if got := reg.Queues()[service.QueueName]; got <= 0 {
+		t.Fatalf("expected registered queue %q with workers > 0, got %d", service.QueueName, got)
 	}
-	if !slices.Contains(reg.Kinds(), ports.SyncItemJobKind) {
-		t.Fatalf("expected kind %q in %v", ports.SyncItemJobKind, reg.Kinds())
+	if !slices.Contains(reg.Kinds(), service.SyncItemJobKind) {
+		t.Fatalf("expected kind %q in %v", service.SyncItemJobKind, reg.Kinds())
 	}
 
 	tenantID := uuid.NewV7()
 	itemID := uuid.NewV7()
-	if err := reg.Execute(t.Context(), ports.SyncItemJobArgs{
+	if err := reg.Execute(t.Context(), service.SyncItemJobArgs{
 		TenantID: tenantID,
 		ItemID:   itemID,
 	}, kerneljobs.ExecMeta{}); err != nil {

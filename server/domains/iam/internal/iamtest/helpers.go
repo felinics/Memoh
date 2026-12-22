@@ -7,7 +7,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -19,7 +19,6 @@ const defaultAuthorizeOrigin = "https://idp.example.com"
 
 var (
 	_ public.NegativeCache         = (*FakeNegativeCache)(nil)
-	_ ports.WebAuthnProvider       = (*FakeWebAuthnProvider)(nil)
 	_ iamspi.IdentityProvider      = (*StubIdentityProvider)(nil)
 	_ iamspi.OutboundMailer        = (*FakeOutboundMailer)(nil)
 	_ iamspi.SignupAdmissionHook   = (*FakeSignupAdmissionHook)(nil)
@@ -33,12 +32,12 @@ type FakeNegativeCache struct {
 	hits    int
 }
 
-// FakeWebAuthnProvider implements ports.WebAuthnProvider without nil-interface panics.
+// FakeWebAuthnProvider stubs passkey ceremonies in unit and integration tests without nil-interface panics.
 type FakeWebAuthnProvider struct {
 	OptionsJSON        string
 	StateJSON          []byte
-	RegistrationResult ports.WebAuthnRegistrationResult
-	AssertionResult    ports.WebAuthnAssertionResult
+	RegistrationResult domain.WebAuthnRegistrationResult
+	AssertionResult    domain.WebAuthnAssertionResult
 	RawCredentialID    []byte
 	Err                error
 }
@@ -59,8 +58,7 @@ type StubIdentityProvider struct {
 	ExchangeErr         error
 }
 
-// FakeOutboundMailJobArgs is a test-only jobs.JobArgs returned by FakeOutboundMailer.
-type FakeOutboundMailJobArgs struct {
+type fakeOutboundMailJobArgs struct {
 	MailKind string `json:"mail_kind"`
 	DedupKey string `json:"dedup_key"`
 }
@@ -85,7 +83,6 @@ type FakeSignupAdmissionHook struct {
 	validInviteCodes       map[string]uuid.UUID
 	enqueuedEmails         []string
 	enqueuedInputs         []iamspi.RestrictedSignupInput
-	convertedEmails        []string
 	erasedEmails           []string
 	admissionTicket        string
 	admissionTicketErr     error
@@ -122,13 +119,13 @@ func (f *FakeNegativeCache) Hits() int {
 	return f.hits
 }
 
-func (f *FakeWebAuthnProvider) BeginRegistration(public.User, []ports.Passkey, *uuid.UUID) (string, []byte, error) {
+func (f *FakeWebAuthnProvider) BeginRegistration(public.User, []domain.Passkey, *uuid.UUID) (string, []byte, error) {
 	return f.beginOutputs()
 }
 
-func (f *FakeWebAuthnProvider) FinishRegistration(public.User, []ports.Passkey, []byte, *uuid.UUID, string) (ports.WebAuthnRegistrationResult, error) {
+func (f *FakeWebAuthnProvider) FinishRegistration(public.User, []domain.Passkey, []byte, *uuid.UUID, string) (domain.WebAuthnRegistrationResult, error) {
 	if f.Err != nil {
-		return ports.WebAuthnRegistrationResult{}, f.Err
+		return domain.WebAuthnRegistrationResult{}, f.Err
 	}
 	return f.RegistrationResult, nil
 }
@@ -144,20 +141,20 @@ func (f *FakeWebAuthnProvider) ParseAssertionRawID(string) ([]byte, error) {
 	return append([]byte(nil), f.RawCredentialID...), nil
 }
 
-func (f *FakeWebAuthnProvider) FinishDiscoverableLogin(public.User, []ports.Passkey, []byte, string) (ports.WebAuthnAssertionResult, error) {
+func (f *FakeWebAuthnProvider) FinishDiscoverableLogin(public.User, []domain.Passkey, []byte, string) (domain.WebAuthnAssertionResult, error) {
 	if f.Err != nil {
-		return ports.WebAuthnAssertionResult{}, f.Err
+		return domain.WebAuthnAssertionResult{}, f.Err
 	}
 	return f.AssertionResult, nil
 }
 
-func (f *FakeWebAuthnProvider) BeginUserLogin(public.User, []ports.Passkey, *uuid.UUID) (string, []byte, error) {
+func (f *FakeWebAuthnProvider) BeginUserLogin(public.User, []domain.Passkey, *uuid.UUID) (string, []byte, error) {
 	return f.beginOutputs()
 }
 
-func (f *FakeWebAuthnProvider) FinishUserLogin(public.User, []ports.Passkey, []byte, *uuid.UUID, string) (ports.WebAuthnAssertionResult, error) {
+func (f *FakeWebAuthnProvider) FinishUserLogin(public.User, []domain.Passkey, []byte, *uuid.UUID, string) (domain.WebAuthnAssertionResult, error) {
 	if f.Err != nil {
-		return ports.WebAuthnAssertionResult{}, f.Err
+		return domain.WebAuthnAssertionResult{}, f.Err
 	}
 	return f.AssertionResult, nil
 }
@@ -224,11 +221,9 @@ func (p *StubIdentityProvider) Exchange(context.Context, string, string, string)
 	return p.ExchangeIdentity, nil
 }
 
-// Kind implements jobs.JobArgs.
-func (FakeOutboundMailJobArgs) Kind() string { return "iam.test.outbound_mail" }
+func (fakeOutboundMailJobArgs) Kind() string { return "iam.test.outbound_mail" }
 
-// InsertPolicy implements jobs.JobArgs.
-func (FakeOutboundMailJobArgs) InsertPolicy() jobs.InsertOpts {
+func (fakeOutboundMailJobArgs) InsertPolicy() jobs.InsertOpts {
 	return jobs.InsertOpts{Queue: jobs.QueueDefault, MaxAttempts: 1}
 }
 
@@ -312,7 +307,7 @@ func (m *FakeOutboundMailer) batchItem(kind, dedupKey string) (jobs.BatchItem, e
 		return jobs.BatchItem{}, nil
 	}
 	return jobs.BatchItem{
-		Args: FakeOutboundMailJobArgs{MailKind: kind, DedupKey: dedupKey},
+		Args: fakeOutboundMailJobArgs{MailKind: kind, DedupKey: dedupKey},
 	}, nil
 }
 
@@ -384,13 +379,6 @@ func (h *FakeSignupAdmissionHook) IssuedAdmissionTickets() []iamspi.AdmissionTic
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]iamspi.AdmissionTicketInput(nil), h.issuedAdmissionTickets...)
-}
-
-// ConvertedEmails returns all emails finalized via FinalizeSignupInTenantTx.
-func (h *FakeSignupAdmissionHook) ConvertedEmails() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return append([]string(nil), h.convertedEmails...)
 }
 
 // ErasedEmails returns all emails erased via EraseCustomerAdmissionTx.
@@ -482,10 +470,7 @@ func (h *FakeSignupAdmissionHook) PrepareSignupInTenantTx(_ context.Context, _ d
 	return iamspi.TenantSignupPrepared{}, iamspi.ErrSignupAdmissionChanged
 }
 
-func (h *FakeSignupAdmissionHook) FinalizeSignupInTenantTx(_ context.Context, _ db.Tx, emailNormalized string, _ time.Time) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.convertedEmails = append(h.convertedEmails, emailNormalized)
+func (h *FakeSignupAdmissionHook) FinalizeSignupInTenantTx(_ context.Context, _ db.Tx, _ string, _ time.Time) error {
 	return nil
 }
 

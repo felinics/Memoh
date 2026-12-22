@@ -15,11 +15,14 @@ type Extension struct {
 	// SignupAdmission optionally supplies dynamic signup admission overrides, waitlist admission,
 	// and signup invitation code redemption inside customer signup and erasure transactions.
 	SignupAdmission SignupAdmissionHook
+	// AdmissionTicketIssuer optionally issues short-lived opaque admission tickets outside
+	// PostgreSQL transactions when restricted signup pauses a verified email identity.
+	AdmissionTicketIssuer AdmissionTicketIssuer
 }
 
 // MergeExtensions combines multiple IAM extensions in order.
 // Middleware lists, identity providers, and permission contributors are concatenated (skipping nil entries),
-// while the last non-nil Mailer and SignupAdmission win.
+// while the last non-nil Mailer, SignupAdmission, and AdmissionTicketIssuer win.
 func MergeExtensions(exts ...Extension) Extension {
 	var out Extension
 	for _, ext := range exts {
@@ -39,6 +42,9 @@ func MergeExtensions(exts ...Extension) Extension {
 		}
 		if ext.SignupAdmission != nil {
 			out.SignupAdmission = ext.SignupAdmission
+		}
+		if ext.AdmissionTicketIssuer != nil {
+			out.AdmissionTicketIssuer = ext.AdmissionTicketIssuer
 		}
 	}
 	return out

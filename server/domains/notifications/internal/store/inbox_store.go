@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/felinics/memoh/v2/server/domains/notifications/internal/ports"
 	"github.com/felinics/memoh/v2/server/domains/notifications/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/notifications/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -20,7 +19,7 @@ import (
 
 // InsertInboxItem persists a personal inbox item (with optional template metadata) in public.notif_inbox_items,
 // returning (existing, true, nil) idempotently when dedupKey collides.
-func (s *Store) InsertInboxItem(ctx context.Context, exec db.GlobalExec, stored ports.StoredInboxItem, dedupKey string) (ports.StoredInboxItem, bool, error) {
+func (s *Store) InsertInboxItem(ctx context.Context, exec db.GlobalExec, stored StoredInboxItem, dedupKey string) (StoredInboxItem, bool, error) {
 	dbtx := raw.UnwrapGlobalExec(exec)
 	item := stored.Item
 	dedupPtr := optionalNonEmptyString(dedupKey)
@@ -47,11 +46,11 @@ func (s *Store) InsertInboxItem(ctx context.Context, exec db.GlobalExec, stored 
 				DedupKey:        dedupPtr,
 			})
 			if getErr != nil {
-				return ports.StoredInboxItem{}, false, apperr.Wrap(getErr, apperr.KindInternal, public.CodeStoreFailed, "failed to resolve deduplicated inbox item")
+				return StoredInboxItem{}, false, apperr.Wrap(getErr, apperr.KindInternal, public.CodeStoreFailed, "failed to resolve deduplicated inbox item")
 			}
 			return toStoredInboxItem(existing), true, nil
 		}
-		return ports.StoredInboxItem{}, false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to create inbox item")
+		return StoredInboxItem{}, false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to create inbox item")
 	}
 	return toStoredInboxItem(row), false, nil
 }
@@ -71,7 +70,7 @@ func (s *Store) CountUnreadInboxItems(ctx context.Context, r db.GlobalReader, re
 
 // ListInboxItems lists filtered, keyset-paginated personal inbox items ordered (created_at DESC, id DESC),
 // or reversed (created_at ASC, id ASC) when seeking backward.
-func (s *Store) ListInboxItems(ctx context.Context, r db.GlobalReader, query ports.InboxListQuery) ([]ports.StoredInboxItem, error) {
+func (s *Store) ListInboxItems(ctx context.Context, r db.GlobalReader, query InboxListQuery) ([]StoredInboxItem, error) {
 	dbtx := raw.UnwrapGlobalReader(r)
 	cats := nonNilStrings(query.Categories)
 	sevs := nonNilStrings(query.Severities)
@@ -115,7 +114,7 @@ func (s *Store) ListInboxItems(ctx context.Context, r db.GlobalReader, query por
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list inbox items")
 	}
-	out := make([]ports.StoredInboxItem, 0, len(rows))
+	out := make([]StoredInboxItem, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, toStoredInboxItem(row))
 	}
@@ -123,7 +122,7 @@ func (s *Store) ListInboxItems(ctx context.Context, r db.GlobalReader, query por
 }
 
 // MarkInboxItemRead marks a single personal inbox item as read for recipientUserID.
-func (s *Store) MarkInboxItemRead(ctx context.Context, exec db.GlobalExec, recipientUserID uuid.UUID, itemID public.InboxItemID, readAt time.Time) (ports.StoredInboxItem, error) {
+func (s *Store) MarkInboxItemRead(ctx context.Context, exec db.GlobalExec, recipientUserID uuid.UUID, itemID public.InboxItemID, readAt time.Time) (StoredInboxItem, error) {
 	dbtx := raw.UnwrapGlobalExec(exec)
 	row, err := s.q.MarkInboxItemRead(ctx, dbtx, sqlcgen.MarkInboxItemReadParams{
 		RecipientUserID: recipientUserID,
@@ -132,9 +131,9 @@ func (s *Store) MarkInboxItemRead(ctx context.Context, exec db.GlobalExec, recip
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ports.StoredInboxItem{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeInboxItemNotFound, "inbox item not found")
+			return StoredInboxItem{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeInboxItemNotFound, "inbox item not found")
 		}
-		return ports.StoredInboxItem{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to mark inbox item read")
+		return StoredInboxItem{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to mark inbox item read")
 	}
 	return toStoredInboxItem(row), nil
 }
@@ -302,12 +301,12 @@ func optionalNonEmptyBytes(raw []byte) []byte {
 	return slices.Clone(raw)
 }
 
-func toStoredInboxItem(row sqlcgen.NotifInboxItem) ports.StoredInboxItem {
+func toStoredInboxItem(row sqlcgen.NotifInboxItem) StoredInboxItem {
 	var templateID string
 	if row.TemplateID != nil {
 		templateID = *row.TemplateID
 	}
-	return ports.StoredInboxItem{
+	return StoredInboxItem{
 		Item:           toDomainInboxItem(row),
 		TemplateID:     templateID,
 		TemplateParams: slices.Clone(row.TemplateParams),
