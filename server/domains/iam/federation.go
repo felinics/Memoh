@@ -42,14 +42,16 @@ func buildFederationWiring(
 	registerExtensionProviders(reg, extraProviders)
 
 	fedSettings := shared.FederationSettings{
-		StateTTL:            time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,
-		DefaultClientName:   cfg.DefaultCLIClientName,
-		DeviceLifetime:      time.Duration(cfg.DeviceCodeTTLMinutes) * time.Minute,
-		DevicePollInterval:  cfg.DevicePollIntervalSeconds,
-		GoogleOneTapEnabled: cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled,
+		StateTTL:                  time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,
+		DefaultClientName:         cfg.DefaultCLIClientName,
+		DeviceLifetime:            time.Duration(cfg.DeviceCodeTTLMinutes) * time.Minute,
+		DevicePollInterval:        cfg.DevicePollIntervalSeconds,
+		DevicePollRateLimitWindow: cfg.DevicePollRateLimitWindow,
+		GoogleOneTapEnabled:       cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled,
 	}
 	transportOpts := transport.Options{
 		SessionCookieName:        cfg.SessionCookieName,
+		OAuthStateTTL:            time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,
 		MFATicketTTL:             time.Duration(cfg.FactorChallengeTTLMinutes) * time.Minute,
 		SignupTicketTTL:          time.Duration(cfg.SignupTicketTTLMinutes) * time.Minute,
 		OneTapNonceTTL:           time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,

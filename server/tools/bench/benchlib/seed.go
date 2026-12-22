@@ -183,7 +183,7 @@ func appendSingleTenantRows(
 	t.members = append(t.members, []any{st.TenantID, st.UserID, "OWNER", now})
 	t.sessions = append(t.sessions, []any{
 		uuid.NewV7(), st.UserID, digests.sess[:], "bench-agent", "127.0.0.0", "AAL1",
-		now, now, now.Add(24 * time.Hour), (*time.Time)(nil),
+		now, now, now.Add(24 * time.Hour), now.Add(24 * time.Hour), (*time.Time)(nil),
 	})
 	t.pats = append(t.pats, []any{
 		uuid.NewV7(), st.UserID, fmt.Sprintf("bench-pat-%d", idx), digests.patPrefix, digests.pat[:],
@@ -303,7 +303,7 @@ func copyOSSTenantRows(ctx context.Context, conn *pgx.Conn, t ossSeedTables) err
 		},
 		{
 			pgx.Identifier{publicSchema, "iam_sessions"},
-			[]string{"id", colUserID, colTokenSHA256, "user_agent_summary", "ip_masked", "aal", colCreatedAt, "last_seen_at", colExpiresAt, "revoked_at"},
+			[]string{"id", colUserID, colTokenSHA256, "user_agent_summary", "ip_masked", "aal", colCreatedAt, "last_seen_at", colExpiresAt, "absolute_expires_at", "revoked_at"},
 			t.sessions,
 		},
 		{

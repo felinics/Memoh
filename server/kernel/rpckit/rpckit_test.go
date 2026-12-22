@@ -54,6 +54,13 @@ type stubCaptchaVerifier struct {
 	err   error
 }
 
+type stubRPCSessionAuth struct {
+	tokens      map[string]authctx.AuthContext
+	recordCalls int
+	cookies     []*http.Cookie
+	renewed     bool
+}
+
 func (f failingReceiveStream) Receive(any) error { return f.err }
 func (f failingReceiveStream) SendHeaders() error {
 	return nil
@@ -680,6 +687,7 @@ func TestMethodAuthValidationMatrixRejectsAllInvalidCombinations(t *testing.T) {
 				{Name: "PublicWithScope", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC, Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT}},
 				{Name: "PublicWithMachine", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC, AllowMachine: true}},
 				{Name: "PublicWithPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC, Permission: "public"}},
+				{Name: "PublicWithSkipRenewal", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC, SkipSessionRenewal: true}},
 				{Name: "CustomerNoScope", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "resource:read"}},
 				{Name: "AccountHumanWithPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT, Permission: "iam:self:read"}},
 				{Name: "AccountMachineNoPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT, AllowMachine: true}},
@@ -716,8 +724,8 @@ func TestMethodAuthValidationMatrixRejectsAllInvalidCombinations(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected joined annotation errors, got %v", valErr)
 		}
-		if len(joined.Unwrap()) != 16 {
-			t.Fatalf("got %d validation errors, want 16: %v", len(joined.Unwrap()), valErr)
+		if len(joined.Unwrap()) != 17 {
+			t.Fatalf("got %d validation errors, want 17: %v", len(joined.Unwrap()), valErr)
 		}
 		for _, err := range joined.Unwrap() {
 			if _, ok := errors.AsType[*rpckit.ProcedureAnnotationTestError](err); !ok {
@@ -751,6 +759,7 @@ func TestMethodAuthValidationMatrixRejectsAllInvalidCombinations(t *testing.T) {
 				{Name: "StaffWithMachine", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, AllowMachine: true}},
 				{Name: "StaffNonStaffPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "iam:tenant:read"}},
 				{Name: "StaffBarePrefix", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "staff:"}},
+				{Name: "StaffPublicWithSkipRenewal", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC, SkipSessionRenewal: true}},
 			},
 		})
 		reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_STAFF)
@@ -759,8 +768,8 @@ func TestMethodAuthValidationMatrixRejectsAllInvalidCombinations(t *testing.T) {
 			error
 			Unwrap() []error
 		}](reg.ValidateAllAnnotated())
-		if !ok || len(joined.Unwrap()) != 4 {
-			t.Fatalf("expected 4 staff validation errors, got %v", reg.ValidateAllAnnotated())
+		if !ok || len(joined.Unwrap()) != 5 {
+			t.Fatalf("expected 5 staff validation errors, got %v", reg.ValidateAllAnnotated())
 		}
 	})
 
@@ -775,6 +784,7 @@ func TestMethodAuthValidationMatrixRejectsAllInvalidCombinations(t *testing.T) {
 				{Name: "InternalWithScope", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Scope: commonv1.AuthScope_AUTH_SCOPE_TENANT}},
 				{Name: "InternalWithMachine", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, AllowMachine: true}},
 				{Name: "InternalWithPerm", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "internal:run"}},
+				{Name: "InternalWithSkipRenewal", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, SkipSessionRenewal: true}},
 			},
 		})
 		reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
@@ -783,8 +793,8 @@ func TestMethodAuthValidationMatrixRejectsAllInvalidCombinations(t *testing.T) {
 			error
 			Unwrap() []error
 		}](reg.ValidateAllAnnotated())
-		if !ok || len(joined.Unwrap()) != 4 {
-			t.Fatalf("expected 4 internal validation errors, got %v", reg.ValidateAllAnnotated())
+		if !ok || len(joined.Unwrap()) != 5 {
+			t.Fatalf("expected 5 internal validation errors, got %v", reg.ValidateAllAnnotated())
 		}
 	})
 }
@@ -2167,4 +2177,410 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 			t.Fatalf("non-unary captcha spec code = %v, want permission_denied (%v)", connect.CodeOf(streamErr), streamErr)
 		}
 	})
+}
+
+func (s *stubRPCSessionAuth) Authenticate(r *http.Request) (httpkit.AuthResult, error) {
+	raw := strings.TrimPrefix(r.Header.Get(httpkit.HeaderAuthorization), httpkit.AuthSchemeBearerPrefix)
+	if raw == "" {
+		return httpkit.AuthResult{Context: authctx.AuthContext{Plane: authctx.PlaneAnonymous}}, nil
+	}
+	ac, ok := s.tokens[raw]
+	if !ok {
+		return httpkit.AuthResult{}, apperr.New(apperr.KindUnauthenticated, "auth.bad_token", "invalid token")
+	}
+	return httpkit.AuthResult{
+		Context: ac,
+		Activity: func(context.Context) (httpkit.SessionActivityOutcome, error) {
+			s.recordCalls++
+			return httpkit.SessionActivityOutcome{
+				Cookies: s.cookies,
+				Renewed: s.renewed,
+			}, nil
+		},
+	}, nil
+}
+
+func TestAuthInterceptorSessionActivityAndSkipSessionRenewal(t *testing.T) {
+	t.Parallel()
+
+	const (
+		custCookieName  = "__Host-memoh_sid"
+		staffCookieName = "__Host-staff_sid"
+		custPrefix      = "/testrpc.v1.SessionActivityService/"
+		staffPrefix     = "/testrpc.v1.StaffSessionActivityService/"
+	)
+
+	custSD := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+		Package: "testrpc.v1",
+		Name:    "SessionActivityService",
+		Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+		Methods: []rpckittest.MethodSpec{
+			{
+				Name: "PublicPing",
+				Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+			},
+			{
+				Name: "ActiveOp",
+				Auth: &commonv1.MethodAuthRule{
+					Auth:  commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+					Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT,
+				},
+			},
+			{
+				Name: "PassiveOp",
+				Auth: &commonv1.MethodAuthRule{
+					Auth:               commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+					Scope:              commonv1.AuthScope_AUTH_SCOPE_ACCOUNT,
+					SkipSessionRenewal: true,
+				},
+			},
+			{
+				Name: "ActiveStream",
+				Auth: &commonv1.MethodAuthRule{
+					Auth:  commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+					Scope: commonv1.AuthScope_AUTH_SCOPE_ACCOUNT,
+				},
+				ServerStreaming: true,
+			},
+		},
+	})
+
+	staffSD := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+		Package: "testrpc.v1",
+		Name:    "StaffSessionActivityService",
+		Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_STAFF},
+		Methods: []rpckittest.MethodSpec{
+			{
+				Name: "StaffActive",
+				Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED},
+			},
+			{
+				Name: "StaffLogout",
+				Auth: &commonv1.MethodAuthRule{
+					Auth:               commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+					SkipSessionRenewal: true,
+				},
+			},
+		},
+	})
+
+	custReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+	custRT := httpkit.NewRouter()
+	custReg.MountRouter(custRT, custSD, func(srv *connect.Server) {
+		registerUnaryString(srv, custPrefix+"PublicPing", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+			httpkit.ArmSessionActivity(ctx)
+			return wrapperspb.String("pub:" + req.GetValue()), nil
+		})
+		registerUnaryString(srv, custPrefix+"ActiveOp", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+			httpkit.ArmSessionActivity(ctx)
+			switch req.GetValue() {
+			case "unauthenticated":
+				return nil, apperr.New(apperr.KindUnauthenticated, "demo.unauth", "unauth")
+			case "forbidden":
+				return nil, apperr.New(apperr.KindPermissionDenied, "demo.denied", "denied")
+			case "internal":
+				return nil, apperr.New(apperr.KindInternal, "demo.boom", "boom")
+			case "canceled":
+				return nil, context.Canceled
+			case "invalid":
+				return nil, apperr.New(apperr.KindInvalidInput, "demo.bad_input", "bad input")
+			case "panic":
+				panic("simulated handler panic")
+			case "public_cache":
+				if info, ok := connect.CallInfoForServerContext(ctx); ok {
+					info.ResponseHeader().Set(httpkit.HeaderCacheControl, "public, max-age=300")
+				}
+				return wrapperspb.String("cached"), nil
+			case "clear_cookie":
+				if info, ok := connect.CallInfoForServerContext(ctx); ok {
+					ck := &http.Cookie{Name: custCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode}
+					info.ResponseHeader().Add(httpkit.HeaderSetCookie, ck.String())
+				}
+				return wrapperspb.String("cleared"), nil
+			default:
+				return wrapperspb.String("ok:" + req.GetValue()), nil
+			}
+		})
+		registerUnaryString(srv, custPrefix+"PassiveOp", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+			httpkit.ArmSessionActivity(ctx)
+			return wrapperspb.String("passive:" + req.GetValue()), nil
+		})
+		registerServerStreamString(srv, custPrefix+"ActiveStream", func(ctx context.Context, req *wrapperspb.StringValue, send func(*wrapperspb.StringValue) error) error {
+			httpkit.ArmSessionActivity(ctx)
+			return send(wrapperspb.String("stream:" + req.GetValue()))
+		})
+	})
+
+	staffReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_STAFF)
+	staffRT := httpkit.NewRouter()
+	staffReg.MountRouter(staffRT, staffSD, func(srv *connect.Server) {
+		registerUnaryString(srv, staffPrefix+"StaffActive", func(_ context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+			return wrapperspb.String("staff:" + req.GetValue()), nil
+		})
+		registerUnaryString(srv, staffPrefix+"StaffLogout", func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+			httpkit.ArmSessionActivity(ctx)
+			return wrapperspb.String("bye"), nil
+		})
+	})
+
+	if err := custReg.ValidateAllAnnotated(); err != nil {
+		t.Fatalf("custReg.ValidateAllAnnotated: %v", err)
+	}
+	if err := staffReg.ValidateAllAnnotated(); err != nil {
+		t.Fatalf("staffReg.ValidateAllAnnotated: %v", err)
+	}
+
+	if rule, ok := custReg.RuleForProcedure(custPrefix + "PassiveOp"); !ok || !rule.SkipSessionRenewal {
+		t.Fatalf("RuleForProcedure(PassiveOp) = (%+v, %v), want SkipSessionRenewal=true", rule, ok)
+	}
+	if rule, ok := custReg.RuleForProcedure(custPrefix + "ActiveOp"); !ok || rule.SkipSessionRenewal {
+		t.Fatalf("RuleForProcedure(ActiveOp) = (%+v, %v), want SkipSessionRenewal=false", rule, ok)
+	}
+	var sawPassiveMeta bool
+	for _, meta := range custReg.Procedures() {
+		if meta.Procedure == custPrefix+"PassiveOp" && meta.SkipSessionRenewal {
+			sawPassiveMeta = true
+		}
+	}
+	if !sawPassiveMeta {
+		t.Fatalf("expected ProcedureMeta for PassiveOp to expose SkipSessionRenewal=true: %+v", custReg.Procedures())
+	}
+
+	custAuth := &stubRPCSessionAuth{
+		tokens: map[string]authctx.AuthContext{
+			"tok_cust": {
+				Plane:          authctx.PlaneCustomer,
+				CredentialKind: authctx.CredentialSession,
+				ActorID:        uuid.NewV7(),
+			},
+		},
+		cookies: []*http.Cookie{{
+			Name:     custCookieName,
+			Value:    "renewed_cust",
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteLaxMode,
+		}},
+		renewed: true,
+	}
+	staffAuth := &stubRPCSessionAuth{
+		tokens: map[string]authctx.AuthContext{
+			"tok_staff": {
+				Plane:          authctx.PlaneStaff,
+				CredentialKind: authctx.CredentialStaffSession,
+				ActorID:        uuid.NewV7(),
+				StaffRole:      "OPS",
+			},
+		},
+		cookies: []*http.Cookie{{
+			Name:     staffCookieName,
+			Value:    "renewed_staff",
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteLaxMode,
+		}},
+		renewed: true,
+	}
+
+	var logBuf bytes.Buffer
+	logger := telemetry.NewLogger(&logBuf, slog.LevelInfo)
+	custSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(custRT, httpkit.DefaultEdgeConfig(), custAuth, logger))
+	custSrv.Start()
+	staffSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(staffRT, httpkit.DefaultEdgeConfig(), staffAuth, nil))
+	staffSrv.Start()
+
+	callUnary := func(srv *httptest.Server, proc, bearer, payload string, passive bool) (http.Header, error) {
+		cli := rpckit.NewClient(srv.Client(), srv.URL)
+		ctx, info := connect.NewClientContext(t.Context())
+		if bearer != "" {
+			info.RequestHeader().Set(httpkit.HeaderAuthorization, httpkit.AuthSchemeBearerPrefix+bearer)
+		}
+		if passive {
+			info.RequestHeader().Set(httpkit.HeaderSessionActivity, httpkit.SessionActivityPassive)
+		}
+		_, err := callUnaryString(ctx, cli, proc, payload)
+		hdr := make(http.Header)
+		if info.ResponseHeader() != nil {
+			for k, vals := range info.ResponseHeader().All() {
+				for _, v := range vals {
+					hdr.Add(k, v)
+				}
+			}
+		}
+		return hdr, err
+	}
+
+	// 1. Authenticated unary customer RPC records activity once and emits refreshed cookie + no-store + wide event.
+	hdr, err := callUnary(custSrv, custPrefix+"ActiveOp", "tok_cust", "hi", false)
+	if err != nil {
+		t.Fatalf("ActiveOp err = %v", err)
+	}
+	if custAuth.recordCalls != 1 {
+		t.Fatalf("ActiveOp recordCalls = %d, want 1", custAuth.recordCalls)
+	}
+	cookies := (&http.Response{Header: hdr}).Cookies()
+	if len(cookies) != 1 || cookies[0].Name != custCookieName || cookies[0].Value != "renewed_cust" {
+		t.Fatalf("ActiveOp cookies = %+v, want renewed_cust", cookies)
+	}
+	if gotCC := hdr.Get(httpkit.HeaderCacheControl); !strings.Contains(gotCC, httpkit.CacheControlNoStore) {
+		t.Fatalf("ActiveOp Cache-Control = %q, want no-store", gotCC)
+	}
+	if !strings.Contains(logBuf.String(), `"session_renewed":true`) {
+		t.Fatalf("expected session_renewed=true in WideEvent log, got: %s", logBuf.String())
+	}
+
+	// 2. SkipSessionRenewal proto option skips recording and drops recorder before handler runs.
+	hdr, err = callUnary(custSrv, custPrefix+"PassiveOp", "tok_cust", "poll", false)
+	if err != nil || custAuth.recordCalls != 1 || len((&http.Response{Header: hdr}).Cookies()) != 0 {
+		t.Fatalf("PassiveOp err=%v calls=%d cookies=%v, want nil, 1, 0", err, custAuth.recordCalls, hdr.Values(httpkit.HeaderSetCookie))
+	}
+
+	// 3. Client passive header opts normal unary RPC out of renewal.
+	hdr, err = callUnary(custSrv, custPrefix+"ActiveOp", "tok_cust", "bg", true)
+	if err != nil || custAuth.recordCalls != 1 || len((&http.Response{Header: hdr}).Cookies()) != 0 {
+		t.Fatalf("ActiveOp(passive) err=%v calls=%d cookies=%v, want nil, 1, 0", err, custAuth.recordCalls, hdr.Values(httpkit.HeaderSetCookie))
+	}
+
+	// 4. Public RPC, unauthorized RPC, and server-streaming RPC never record activity.
+	if _, pubErr := callUnary(custSrv, custPrefix+"PublicPing", "tok_cust", "p", false); pubErr != nil {
+		t.Fatalf("PublicPing err = %v", pubErr)
+	}
+	if _, unauthErr := callUnary(custSrv, custPrefix+"ActiveOp", "", "noauth", false); connect.CodeOf(unauthErr) != connect.CodeUnauthenticated {
+		t.Fatalf("ActiveOp unauth code = %v, want unauthenticated", connect.CodeOf(unauthErr))
+	}
+	streamCli := rpckit.NewClient(custSrv.Client(), custSrv.URL)
+	streamCtx, streamInfo := connect.NewClientContext(t.Context())
+	streamInfo.RequestHeader().Set(httpkit.HeaderAuthorization, httpkit.AuthSchemeBearerPrefix+"tok_cust")
+	if items, sErr := callServerStreamString(streamCtx, streamCli, custPrefix+"ActiveStream", "s"); sErr != nil || len(items) != 1 {
+		t.Fatalf("ActiveStream = (%v, %v), want 1 item", items, sErr)
+	}
+	if custAuth.recordCalls != 1 {
+		t.Fatalf("public/unauth/streaming must not record activity: recordCalls = %d, want 1", custAuth.recordCalls)
+	}
+
+	// 5. Handler returning 401, 403, 500, panic, or Cache-Control: public must NEITHER invoke activity callback NOR emit cookies.
+	for _, mode := range []string{"unauthenticated", "forbidden", "internal", "panic"} {
+		beforeCalls := custAuth.recordCalls
+		errHdr, callErr := callUnary(custSrv, custPrefix+"ActiveOp", "tok_cust", mode, false)
+		if callErr == nil {
+			t.Fatalf("ActiveOp(%s) expected error", mode)
+		}
+		if custAuth.recordCalls != beforeCalls {
+			t.Fatalf("ActiveOp(%s) must not invoke activity callback: calls=%d, want %d", mode, custAuth.recordCalls, beforeCalls)
+		}
+		if len((&http.Response{Header: errHdr}).Cookies()) != 0 {
+			t.Fatalf("ActiveOp(%s) must suppress cookies, got %v", mode, errHdr.Values(httpkit.HeaderSetCookie))
+		}
+	}
+	beforePublicCalls := custAuth.recordCalls
+	pubCacheHdr, pubCacheErr := callUnary(custSrv, custPrefix+"ActiveOp", "tok_cust", "public_cache", false)
+	if pubCacheErr != nil {
+		t.Fatalf("ActiveOp(public_cache) err = %v", pubCacheErr)
+	}
+	if custAuth.recordCalls != beforePublicCalls || len((&http.Response{Header: pubCacheHdr}).Cookies()) != 0 {
+		t.Fatalf("ActiveOp(public_cache) must neither invoke activity nor emit cookies: calls=%d/%d cookies=%v", custAuth.recordCalls, beforePublicCalls, pubCacheHdr.Values(httpkit.HeaderSetCookie))
+	}
+
+	// 6. Handler setting same-name Set-Cookie is never clobbered by renewal cookie.
+	clearHdr, err := callUnary(custSrv, custPrefix+"ActiveOp", "tok_cust", "clear_cookie", false)
+	if err != nil {
+		t.Fatalf("ActiveOp(clear_cookie) err = %v", err)
+	}
+	if custAuth.recordCalls != 2 {
+		t.Fatalf("ActiveOp(clear_cookie) recordCalls = %d, want 2", custAuth.recordCalls)
+	}
+	clearCookies := (&http.Response{Header: clearHdr}).Cookies()
+	if len(clearCookies) != 1 || clearCookies[0].Name != custCookieName || clearCookies[0].MaxAge != -1 {
+		t.Fatalf("ActiveOp(clear_cookie) cookies = %+v, want single deletion cookie", clearCookies)
+	}
+
+	// 7. Staff plane: active unary RPC renews, StaffLogout with skip_session_renewal does not.
+	staffHdr, err := callUnary(staffSrv, staffPrefix+"StaffActive", "tok_staff", "ok", false)
+	if err != nil || staffAuth.recordCalls != 1 {
+		t.Fatalf("StaffActive err=%v calls=%d, want nil, 1", err, staffAuth.recordCalls)
+	}
+	staffCookies := (&http.Response{Header: staffHdr}).Cookies()
+	if len(staffCookies) != 1 || staffCookies[0].Name != staffCookieName || staffCookies[0].Value != "renewed_staff" {
+		t.Fatalf("StaffActive cookies = %+v, want renewed_staff", staffCookies)
+	}
+	logoutHdr, err := callUnary(staffSrv, staffPrefix+"StaffLogout", "tok_staff", "bye", false)
+	if err != nil || staffAuth.recordCalls != 1 || len((&http.Response{Header: logoutHdr}).Cookies()) != 0 {
+		t.Fatalf("StaffLogout err=%v calls=%d cookies=%v, want nil, 1, 0", err, staffAuth.recordCalls, logoutHdr.Values(httpkit.HeaderSetCookie))
+	}
+
+	// 8. HTTP-200-framed gRPC-Web & gRPC unary calls must disarm armed session activity on
+	// unauthenticated/forbidden/internal/canceled/panic responses while still renewing on OK and eligible 4xx.
+	tlsCustSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(custRT, httpkit.DefaultEdgeConfig(), custAuth, nil))
+	tlsCustSrv.EnableHTTP2 = true
+	tlsCustSrv.StartTLS()
+
+	for _, protoCase := range []struct {
+		name string
+		srv  *httptest.Server
+		opt  connecthttp.Option
+	}{
+		{name: "grpc_web", srv: custSrv, opt: connecthttp.WithGRPCWeb()},
+		{name: "grpc_h2", srv: tlsCustSrv, opt: connecthttp.WithGRPC()},
+	} {
+		t.Run(protoCase.name, func(t *testing.T) {
+			cli := rpckit.NewClient(protoCase.srv.Client(), protoCase.srv.URL, protoCase.opt)
+			invoke := func(payload string) (http.Header, error) {
+				ctx, info := connect.NewClientContext(t.Context())
+				info.RequestHeader().Set(httpkit.HeaderAuthorization, httpkit.AuthSchemeBearerPrefix+"tok_cust")
+				_, callErr := callUnaryString(ctx, cli, custPrefix+"ActiveOp", payload)
+				out := make(http.Header)
+				if info.ResponseHeader() != nil {
+					for k, vals := range info.ResponseHeader().All() {
+						for _, v := range vals {
+							out.Add(k, v)
+						}
+					}
+				}
+				return out, callErr
+			}
+
+			for _, mode := range []string{"unauthenticated", "forbidden", "internal", "canceled", "panic"} {
+				before := custAuth.recordCalls
+				hdrOut, callErr := invoke(mode)
+				if callErr == nil {
+					t.Fatalf("%s ActiveOp(%s) expected error", protoCase.name, mode)
+				}
+				if custAuth.recordCalls != before {
+					t.Fatalf("%s ActiveOp(%s) must not invoke activity: calls=%d, want %d", protoCase.name, mode, custAuth.recordCalls, before)
+				}
+				if gotCookies := (&http.Response{Header: hdrOut}).Cookies(); len(gotCookies) != 0 {
+					t.Fatalf("%s ActiveOp(%s) emitted unexpected cookies: %+v", protoCase.name, mode, gotCookies)
+				}
+			}
+
+			beforeOK := custAuth.recordCalls
+			okHdr, okErr := invoke("ok_grpc")
+			if okErr != nil {
+				t.Fatalf("%s ActiveOp(ok_grpc) err = %v", protoCase.name, okErr)
+			}
+			if custAuth.recordCalls != beforeOK+1 {
+				t.Fatalf("%s ActiveOp(ok_grpc) calls=%d, want %d", protoCase.name, custAuth.recordCalls, beforeOK+1)
+			}
+			if gotCookies := (&http.Response{Header: okHdr}).Cookies(); len(gotCookies) != 1 || gotCookies[0].Name != custCookieName || gotCookies[0].Value != "renewed_cust" {
+				t.Fatalf("%s ActiveOp(ok_grpc) cookies=%+v, want renewed_cust", protoCase.name, gotCookies)
+			}
+			if gotCC := okHdr.Get(httpkit.HeaderCacheControl); !strings.Contains(gotCC, httpkit.CacheControlNoStore) {
+				t.Fatalf("%s ActiveOp(ok_grpc) Cache-Control=%q, want no-store", protoCase.name, gotCC)
+			}
+
+			beforeInvalid := custAuth.recordCalls
+			invHdr, invErr := invoke("invalid")
+			if connect.CodeOf(invErr) != connect.CodeInvalidArgument {
+				t.Fatalf("%s ActiveOp(invalid) code=%v, want invalid_argument", protoCase.name, connect.CodeOf(invErr))
+			}
+			if custAuth.recordCalls != beforeInvalid+1 {
+				t.Fatalf("%s ActiveOp(invalid) calls=%d, want %d", protoCase.name, custAuth.recordCalls, beforeInvalid+1)
+			}
+			if gotCookies := (&http.Response{Header: invHdr}).Cookies(); len(gotCookies) != 1 || gotCookies[0].Name != custCookieName {
+				t.Fatalf("%s ActiveOp(invalid) cookies=%+v, want renewed_cust", protoCase.name, gotCookies)
+			}
+		})
+	}
 }

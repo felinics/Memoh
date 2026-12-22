@@ -26,6 +26,11 @@ iam:
     allow_tenant_invite_signup: true
   local_password:
     enabled: true
+  # Optional browser session sliding lifetime (idle window extends on active requests up to max TTL;
+  # set session_idle_ttl_hours == session_max_ttl_hours for fixed-lifetime sessions):
+  # session_idle_ttl_hours: 168
+  # session_max_ttl_hours: 720
+  # security_alert_ttl_hours: 24
   avatar_storage:
     driver: local
     local:

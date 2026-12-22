@@ -244,6 +244,8 @@ type LoginResult struct {
 	SignupTicket string `json:"-"`
 	// AdmissionTicket is an optional short-lived ticket issued once for HttpOnly cookie transport when restricted signup admission pauses a verified identity.
 	AdmissionTicket string `json:"-"`
+	// AdmissionTicketTTL is the authoritative lifetime of AdmissionTicket supplied by the admission ticket issuer.
+	AdmissionTicketTTL time.Duration
 	// RecoveryCodesRemaining reports how many unused recovery codes remain after completing an MFA challenge with a recovery code.
 	RecoveryCodesRemaining int32
 	// UsedRecoveryCode reports whether the MFA challenge was completed using a backup recovery code.

@@ -97,11 +97,19 @@ type edgeState struct {
 	defaultPlane string
 }
 
+type armedSessionActivity struct {
+	fn     SessionActivityFunc
+	ctx    context.Context
+	logger *slog.Logger
+}
+
 type statusRecorder struct {
 	http.ResponseWriter
-	status      int
-	wroteHeader bool
-	we          *telemetry.WideEvent
+	status        int
+	wroteHeader   bool
+	we            *telemetry.WideEvent
+	sessionMu     sync.Mutex
+	armedActivity *armedSessionActivity
 }
 
 type routeMatcher interface {
@@ -382,6 +390,7 @@ func serveEdgeRequest(w http.ResponseWriter, r *http.Request, rt *edgeRuntime) {
 		if handled {
 			return
 		}
+		defer clearEdgeSessionActivity(ctx, rec)
 		if rt.router != nil {
 			ctx = rt.router.captureCeremonyCookies(ctx, r)
 		}
@@ -390,6 +399,9 @@ func serveEdgeRequest(w http.ResponseWriter, r *http.Request, rt *edgeRuntime) {
 	scrubCredentialHeaders(r)
 
 	rt.protected.ServeHTTP(rec, r.WithContext(ctx))
+	if !rec.wroteHeader {
+		rec.commitSessionActivity(rec.status)
+	}
 	if !probe || rec.status >= http.StatusBadRequest {
 		we.Emit(ctx, rt.logger, "http_request", rec.status, time.Since(start))
 	}
@@ -597,27 +609,36 @@ func isConnectEdgeRequest(router *Router, r *http.Request) bool {
 }
 
 func (s *statusRecorder) WriteHeader(code int) {
+	if code >= http.StatusContinue && code < http.StatusOK && code != http.StatusSwitchingProtocols {
+		s.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !s.wroteHeader {
 		s.status = code
 		s.wroteHeader = true
+		s.commitSessionActivity(code)
 	}
 	s.ResponseWriter.WriteHeader(code)
 }
 
 func (s *statusRecorder) Write(p []byte) (int, error) {
 	if !s.wroteHeader {
-		s.wroteHeader = true
+		s.WriteHeader(http.StatusOK)
 	}
 	return s.ResponseWriter.Write(p)
 }
 
 func (s *statusRecorder) Flush() {
+	if !s.wroteHeader {
+		s.WriteHeader(http.StatusOK)
+	}
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
 func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	s.clearArmedSessionActivity()
 	conn, rw, err := http.NewResponseController(s.ResponseWriter).Hijack()
 	if err == nil && !s.wroteHeader {
 		s.status = http.StatusSwitchingProtocols
@@ -632,4 +653,60 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter {
 
 func (s *statusRecorder) wideEvent() *telemetry.WideEvent {
 	return s.we
+}
+
+func (s *statusRecorder) armSessionActivity(ctx context.Context, fn SessionActivityFunc, logger *slog.Logger) {
+	if fn == nil {
+		return
+	}
+	s.sessionMu.Lock()
+	s.armedActivity = &armedSessionActivity{
+		fn:     fn,
+		ctx:    ctx,
+		logger: logger,
+	}
+	s.sessionMu.Unlock()
+}
+
+func (s *statusRecorder) takeArmedSessionActivity() *armedSessionActivity {
+	s.sessionMu.Lock()
+	armed := s.armedActivity
+	s.armedActivity = nil
+	s.sessionMu.Unlock()
+	return armed
+}
+
+func (s *statusRecorder) clearArmedSessionActivity() {
+	s.takeArmedSessionActivity()
+}
+
+func (s *statusRecorder) commitSessionActivity(code int) {
+	armed := s.takeArmedSessionActivity()
+	if armed == nil || armed.fn == nil {
+		return
+	}
+	if !shouldFlushSessionCookies(code) {
+		return
+	}
+	h := s.Header()
+	if hasCacheControlToken(h.Values(HeaderCacheControl), cacheControlPublicToken) {
+		return
+	}
+	outcome, err := armed.fn(armed.ctx)
+	if err != nil {
+		if armed.logger != nil {
+			armed.logger.WarnContext(armed.ctx, "session_activity_record_failed", slog.String("error", err.Error()))
+		}
+		return
+	}
+	if outcome.Renewed {
+		we := s.we
+		if we == nil {
+			we = telemetry.WideEventFromContext(armed.ctx)
+		}
+		if we != nil {
+			we.Set(wideFieldSessionRenewed, true)
+		}
+	}
+	writeNonCollidingSessionCookies(s.ResponseWriter, h, outcome.Cookies)
 }

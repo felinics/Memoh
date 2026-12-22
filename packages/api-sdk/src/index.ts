@@ -1,6 +1,23 @@
-export { ConnectError, createClient } from "@connectrpc/connect";
+export { ConnectError, createClient, type CallOptions } from "@connectrpc/connect";
 export { createConnectTransport } from "@connectrpc/connect-web";
-export { TransportProvider, createQueryOptions, useMutation, useQuery } from "@connectrpc/connect-query";
+export {
+  TransportProvider,
+  callUnaryMethod,
+  createQueryOptions,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
+
+export {
+  SESSION_ACTIVITY_HEADER,
+  SESSION_ACTIVITY_PASSIVE,
+  createPassivePollTracker,
+  passiveSessionActivityHeaders,
+  withPassiveSessionActivity,
+  type PassivePollDecisionInput,
+  type PassivePollTracker,
+} from "./session-activity.js";
 
 export {
   COMMON_ERROR_CODES,

@@ -19,18 +19,19 @@ type CredentialRotation struct {
 
 // ResolvedUserCredential carries a candidate session or PAT joined with user status and optional tenant context.
 type ResolvedUserCredential struct {
-	ID              uuid.UUID
-	UserID          public.UserID
-	UserStatus      public.UserStatus
-	Scopes          []string
-	ScopedTenantID  *public.TenantID
-	ExpiresAt       time.Time
-	GraceEndsAt     *time.Time
-	LastUsedAt      *time.Time
-	RevokedAt       *time.Time
-	TenantStatus    public.TenantStatus
-	TenantSuspended bool
-	TenantRole      public.Role
+	ID                uuid.UUID
+	UserID            public.UserID
+	UserStatus        public.UserStatus
+	Scopes            []string
+	ScopedTenantID    *public.TenantID
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	GraceEndsAt       *time.Time
+	LastUsedAt        *time.Time
+	RevokedAt         *time.Time
+	TenantStatus      public.TenantStatus
+	TenantSuspended   bool
+	TenantRole        public.Role
 }
 
 // ResolvedTenantAPIKey carries a candidate Tenant API key joined with its owning tenant's status and suspension state.

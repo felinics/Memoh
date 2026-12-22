@@ -532,17 +532,18 @@ func TestPublicAuthenticatorHonorsConfiguredTenantHeader(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
 	req.Header.Set("Authorization", "Bearer "+pat)
 	req.Header.Set("X-Custom-Tenant-Id", iampub.TenantIDFromUUID(tenantID).String())
-	ac, err := authn.Authenticate(req)
+	authRes, err := authn.Authenticate(req)
 	if err != nil {
 		t.Fatalf("Authenticate with custom TenantHeader failed: %v", err)
 	}
-	if ac.TenantID != tenantID {
-		t.Fatalf("resolved TenantID = %s, want %s", ac.TenantID, tenantID)
+	if authRes.Context.TenantID != tenantID {
+		t.Fatalf("resolved TenantID = %s, want %s", authRes.Context.TenantID, tenantID)
 	}
 }
 
-func (f credentialResolverFunc) ResolveCredential(ctx context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
-	return f(ctx, in)
+func (f credentialResolverFunc) ResolveCredential(ctx context.Context, in iampub.CredentialRequest) (authctx.AuthContext, iampub.SessionActivityRecorder, error) {
+	ac, err := f(ctx, in)
+	return ac, nil, err
 }
 
 func TestPublicAuthCredentialSourcesAndTenantBinding(t *testing.T) {
@@ -626,7 +627,7 @@ func TestPublicAuthCredentialSourcesAndTenantBinding(t *testing.T) {
 			if tc.supplied {
 				req.Header.Set("X-Memoh-Tenant-Id", tc.header)
 			}
-			ac, err := authn.Authenticate(req)
+			authRes, err := authn.Authenticate(req)
 			if tc.reject {
 				if err == nil || calls != 0 {
 					t.Fatalf("precheck error = %v, resolver calls = %d", err, calls)
@@ -636,6 +637,7 @@ func TestPublicAuthCredentialSourcesAndTenantBinding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			ac := authRes.Context
 			if tc.kind == "" {
 				if ac.Plane != authctx.PlaneAnonymous || calls != 0 {
 					t.Fatal("no credential should resolve anonymously without I/O")
@@ -1433,10 +1435,11 @@ func TestPublicAuthenticatorSingleTenantImplicitAndForeignTenantGuard(t *testing
 
 	reqOmitted := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
 	reqOmitted.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
-	ac, err := authn.Authenticate(reqOmitted)
+	resOmitted, err := authn.Authenticate(reqOmitted)
 	if err != nil {
 		t.Fatalf("Authenticate(omitted tenant header) failed: %v", err)
 	}
+	ac := resOmitted.Context
 	if !observedReq.TenantSupplied || observedReq.TenantID != defaultTenant || ac.TenantID != defaultTenant {
 		t.Fatalf("expected implicit defaultTenant=%s, observed=%+v ac=%+v", defaultTenant, observedReq, ac)
 	}
@@ -1444,9 +1447,9 @@ func TestPublicAuthenticatorSingleTenantImplicitAndForeignTenantGuard(t *testing
 	reqMatching := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
 	reqMatching.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
 	reqMatching.Header.Set(httpkit.DefaultTenantHeader, iampub.TenantIDFromUUID(defaultTenant).String())
-	acMatch, err := authn.Authenticate(reqMatching)
-	if err != nil || acMatch.TenantID != defaultTenant {
-		t.Fatalf("Authenticate(matching tenant header) = (%+v, %v), want TenantID=%s", acMatch, err, defaultTenant)
+	resMatch, err := authn.Authenticate(reqMatching)
+	if err != nil || resMatch.Context.TenantID != defaultTenant {
+		t.Fatalf("Authenticate(matching tenant header) = (%+v, %v), want TenantID=%s", resMatch.Context, err, defaultTenant)
 	}
 
 	reqForeign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
@@ -1468,9 +1471,9 @@ func TestPublicAuthenticatorSingleTenantImplicitAndForeignTenantGuard(t *testing
 	}
 
 	initialized = false
-	acPreInit, err := authn.Authenticate(reqOmitted)
-	if err != nil || acPreInit.TenantID != uuid.Nil() {
-		t.Fatalf("pre-init omitted header = (%+v, %v), want nil TenantID", acPreInit, err)
+	resPreInit, err := authn.Authenticate(reqOmitted)
+	if err != nil || resPreInit.Context.TenantID != uuid.Nil() {
+		t.Fatalf("pre-init omitted header = (%+v, %v), want nil TenantID", resPreInit.Context, err)
 	}
 	_, err = authn.Authenticate(reqMatching)
 	aePreInit, ok := errors.AsType[*apperr.Error](err)

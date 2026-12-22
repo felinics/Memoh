@@ -395,9 +395,11 @@ func clearOneTapNonceCookie(ctx context.Context, opts Options) {
 	}
 }
 
-func admissionTicketCookies(ctx context.Context, opts Options, ticket string) []*http.Cookie {
+func admissionTicketCookies(ctx context.Context, opts Options, ticket string, ttl time.Duration) []*http.Cookie {
 	local := httpkit.RequestMetaFromContext(ctx).LocalPlainHTTP
-	ttl := opts.admissionTicketTTL()
+	if ttl <= 0 {
+		ttl = opts.admissionTicketTTL()
+	}
 	activeName := public.AdmissionTicketCookieName(local)
 	cookies := []*http.Cookie{newMFATicketCookie(activeName, local, ticket, ttl)}
 	if local && activeName != public.HostAdmissionTicketCookieName {
@@ -406,12 +408,12 @@ func admissionTicketCookies(ctx context.Context, opts Options, ticket string) []
 	return cookies
 }
 
-func setAdmissionTicketCookie(ctx context.Context, opts Options, ticket string) {
+func setAdmissionTicketCookie(ctx context.Context, opts Options, ticket string, ttl time.Duration) {
 	info, ok := connect.CallInfoForServerContext(ctx)
 	if !ok {
 		return
 	}
-	for _, cookie := range admissionTicketCookies(ctx, opts, ticket) {
+	for _, cookie := range admissionTicketCookies(ctx, opts, ticket, ttl) {
 		info.ResponseHeader().Add(httpkit.HeaderSetCookie, cookie.String())
 	}
 }

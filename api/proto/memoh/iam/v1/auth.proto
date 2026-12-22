@@ -293,6 +293,7 @@ service AuthService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_ACCOUNT
+      skip_session_renewal: true
     };
   }
 

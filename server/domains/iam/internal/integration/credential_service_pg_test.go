@@ -56,7 +56,7 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPaginationPG(t *t
 	okResult(t, err)
 
 	// 1. Account-level session carries SelfRead + ExtraAccountPermissions (SPI) and canonical ses_ IDs.
-	ac, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
+	ac, _, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
 		Token: sessionToken,
 		Kind:  authctx.CredentialSession,
 	})
@@ -69,7 +69,7 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPaginationPG(t *t
 	}
 
 	// 2. RestoreTenant: true grants PermTenantDelete for OWNER of PENDING_DELETION tenant.
-	restoreAC, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
+	restoreAC, _, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
 		Token:          sessionToken,
 		Kind:           authctx.CredentialSession,
 		TenantID:       pendingTenant.ID.UUID(),
@@ -82,7 +82,7 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPaginationPG(t *t
 	}
 
 	// 3. Account-level PAT intersects scopes with AccountPerms (SelfRead + ExtraAccountPermissions).
-	patAC, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
+	patAC, _, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
 		Token: livePAT,
 		Kind:  authctx.CredentialPAT,
 	})
@@ -92,7 +92,7 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPaginationPG(t *t
 	}
 
 	// 4. Test PAT is rejected on live deployment before negative-cache/DB lookup.
-	_, err = h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
+	_, _, err = h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
 		Token: testPAT,
 		Kind:  authctx.CredentialPAT,
 	})
@@ -102,8 +102,10 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPaginationPG(t *t
 	}
 
 	// 5. NegativeCache sheds repeat invalid PAT DB lookups.
-	_, _ = h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: unknownPAT, Kind: authctx.CredentialPAT})
-	_, _ = h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: unknownPAT, Kind: authctx.CredentialPAT})
+	_, _, err = h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: unknownPAT, Kind: authctx.CredentialPAT})
+	_ = apperrtest.RequireKind(t, err, apperr.KindUnauthenticated)
+	_, _, err = h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: unknownPAT, Kind: authctx.CredentialPAT})
+	_ = apperrtest.RequireKind(t, err, apperr.KindUnauthenticated)
 	if h.negCache.Hits() != 1 {
 		t.Fatalf("expected 1 negative cache hit on repeat invalid PAT, got %d", h.negCache.Hits())
 	}
@@ -156,7 +158,7 @@ func TestCredentialResolutionOrthogonalTenantSuspensionPG(t *testing.T) {
 	suspPAT := h.seedPAT(user.ID, []string{string(authctx.SelfRead), string(public.PermTenantRead)}, nil)
 
 	// 1. Session on suspended ACTIVE tenant gets lifeline read perms + TenantSuspended=true, never write perms.
-	ac, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
+	ac, _, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
 		Token:          sessionToken,
 		Kind:           authctx.CredentialSession,
 		TenantID:       suspTenant.ID.UUID(),
@@ -183,7 +185,7 @@ func TestCredentialResolutionOrthogonalTenantSuspensionPG(t *testing.T) {
 	}
 
 	// 3. PAT cannot bind tenant scope on a suspended ACTIVE tenant.
-	patAC, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
+	patAC, _, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
 		Token:          suspPAT,
 		Kind:           authctx.CredentialPAT,
 		TenantID:       suspTenant.ID.UUID(),
@@ -195,7 +197,7 @@ func TestCredentialResolutionOrthogonalTenantSuspensionPG(t *testing.T) {
 	}
 
 	// 4. RestoreTenant cannot bind tenant scope when PENDING_DELETION tenant is also suspended.
-	restoreAC, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
+	restoreAC, _, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
 		Token:          sessionToken,
 		Kind:           authctx.CredentialSession,
 		TenantID:       pendSuspTenant.ID.UUID(),
@@ -269,7 +271,7 @@ func TestTenantScopedPATRejectsAndStripsNonSelfAccountPermissionsPG(t *testing.T
 		{name: "foreign_tenant_header", tenantID: tenantB.ID.UUID(), tenantSupplied: true},
 		{name: "pinned_tenant_header", tenantID: tenantA.ID.UUID(), tenantSupplied: true, wantTenant: tenantA.ID.UUID(), wantTenantRead: true},
 	} {
-		ac, resolveErr := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
+		ac, _, resolveErr := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
 			Token:          scopedPAT,
 			Kind:           authctx.CredentialPAT,
 			TenantID:       tc.tenantID,
@@ -390,23 +392,23 @@ func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolationPG(t *test
 	}
 
 	// 3. Cross-environment rejection in both directions.
-	_, err = liveSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testPAT.Token, Kind: authctx.CredentialPAT})
+	_, _, err = liveSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testPAT.Token, Kind: authctx.CredentialPAT})
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
-	_, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: livePAT.Token, Kind: authctx.CredentialPAT})
+	_, _, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: livePAT.Token, Kind: authctx.CredentialPAT})
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
 
-	_, err = liveSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTenantAPIKey})
+	_, _, err = liveSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTenantAPIKey})
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
-	_, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: liveKey.Token, Kind: authctx.CredentialTenantAPIKey})
+	_, _, err = testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: liveKey.Token, Kind: authctx.CredentialTenantAPIKey})
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
 
 	// Matching-environment credentials resolve cleanly with canonical TypeID CredentialIDs and ResolveAccess outputs.
-	patAC, err := testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testPAT.Token, Kind: authctx.CredentialPAT})
+	patAC, _, err := testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testPAT.Token, Kind: authctx.CredentialPAT})
 	okResult(t, err)
 	if patAC.CredentialID != public.FormatPersonalAccessTokenID(testPAT.PAT.ID) {
 		t.Fatalf("PAT CredentialID = %q, want %q", patAC.CredentialID, public.FormatPersonalAccessTokenID(testPAT.PAT.ID))
 	}
-	keyAC, err := testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTenantAPIKey})
+	keyAC, _, err := testSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: testKey.Token, Kind: authctx.CredentialTenantAPIKey})
 	okResult(t, err)
 	wantKeyID := public.FormatTenantAPIKeyID(testKey.Key.ID)
 	if keyAC.CredentialID != wantKeyID {
@@ -773,5 +775,225 @@ func TestPATLifecycleCapturesLiveClientMetaPG(t *testing.T) {
 			t.Errorf("event[%d] = (%q, %q, %q), want (%q, %q, %q)",
 				i, evts[i].Action, evts[i].IPMasked, evts[i].UserAgentSummary, w.action, w.ip, w.ua)
 		}
+	}
+}
+
+func TestSessionActivitySlidingRenewalCommitGuardAndExpiredNegativeCachePG(t *testing.T) {
+	t.Parallel()
+
+	// Idle=24h, Max=72h => renewal step=6h.
+	h := newIAMServiceHarness(t, withSettings(func(s *shared.CustomerSettings) {
+		s.SessionIdleTTL = 24 * time.Hour
+		s.SessionMaxTTL = 72 * time.Hour
+	}))
+	baseNow := h.currentNow()
+
+	user := h.seedUser()
+	suspendedUser := h.seedUser(func(u *public.User) {
+		u.Email, u.EmailNormalized = "susp-cache@example.com", "susp-cache@example.com"
+		u.Status = public.UserSuspended
+	})
+
+	steadySess, steadyTok := h.seedSession(user.ID, func(s *public.Session) {
+		s.ExpiresAt = baseNow.Add(23 * time.Hour)
+		s.AbsoluteExpiresAt = baseNow.Add(72 * time.Hour)
+		s.LastSeenAt = baseNow.Add(-10 * time.Second)
+	})
+	touchSess, touchTok := h.seedSession(user.ID, func(s *public.Session) {
+		s.ExpiresAt = baseNow.Add(23 * time.Hour)
+		s.AbsoluteExpiresAt = baseNow.Add(72 * time.Hour)
+		s.LastSeenAt = baseNow.Add(-5 * time.Minute)
+	})
+	renewSess, renewTok := h.seedSession(user.ID, func(s *public.Session) {
+		s.ExpiresAt = baseNow.Add(17 * time.Hour)
+		s.AbsoluteExpiresAt = baseNow.Add(72 * time.Hour)
+		s.LastSeenAt = baseNow.Add(-10 * time.Second)
+	})
+	raceSess, raceTok := h.seedSession(user.ID, func(s *public.Session) {
+		s.ExpiresAt = baseNow.Add(17 * time.Hour)
+		s.AbsoluteExpiresAt = baseNow.Add(72 * time.Hour)
+		s.LastSeenAt = baseNow.Add(-10 * time.Second)
+	})
+	_, pastAbsTok := h.seedSession(user.ID, func(s *public.Session) {
+		s.ExpiresAt = baseNow.Add(-time.Second)
+		s.AbsoluteExpiresAt = baseNow.Add(-time.Second)
+	})
+	_, idleGraceTok := h.seedSession(user.ID, func(s *public.Session) {
+		s.ExpiresAt = baseNow.Add(-5 * time.Second)
+		s.AbsoluteExpiresAt = baseNow.Add(24 * time.Hour)
+	})
+	_, suspTok := h.seedSession(suspendedUser.ID, func(s *public.Session) {
+		s.ExpiresAt = baseNow.Add(24 * time.Hour)
+		s.AbsoluteExpiresAt = baseNow.Add(72 * time.Hour)
+	})
+
+	// 1. Steady-state session (!renewDue && !touchDue) returns nil recorder and leaves DB untouched.
+	ac, rec, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: steadyTok, Kind: authctx.CredentialSession})
+	if err != nil || ac.ActorID != user.ID.UUID() || rec != nil {
+		t.Fatalf("steady-state ResolveCredential = (actor=%s, rec=%v, err=%v)", ac.ActorID, rec != nil, err)
+	}
+	if got := h.getSession(user.ID, steadySess.ID); !got.LastSeenAt.Equal(steadySess.LastSeenAt) || !got.ExpiresAt.Equal(steadySess.ExpiresAt) {
+		t.Fatalf("steady-state session unexpectedly mutated: %+v", got)
+	}
+
+	// 2. Touch-only session defers TouchSession until recorder runs, forgets lastUsed on error,
+	//    and TouchSession enforces token_sha256 CAS.
+	_, touchRec, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: touchTok, Kind: authctx.CredentialSession})
+	if err != nil || touchRec == nil {
+		t.Fatalf("touch-only ResolveCredential = (rec=%v, err=%v)", touchRec != nil, err)
+	}
+	if got := h.getSession(user.ID, touchSess.ID); !got.LastSeenAt.Equal(touchSess.LastSeenAt) {
+		t.Fatalf("ResolveCredential mutated last_seen_at eagerly: got %v, want %v", got.LastSeenAt, touchSess.LastSeenAt)
+	}
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, recErr := touchRec(canceledCtx); recErr == nil {
+		t.Fatal("expected canceled context touch error to propagate")
+	}
+	// Wrong digest CAS must be a no-op.
+	wrongDigest := crypto.SHA256Sum("wrong-session-token-for-cas-check")
+	touchedWrong, err := h.store.TouchSession(t.Context(), h.appPool, user.ID, touchSess.ID, wrongDigest[:], baseNow, baseNow.Add(-time.Minute))
+	if err != nil || touchedWrong {
+		t.Fatalf("TouchSession(wrong digest) = (%v, %v), want (false, nil)", touchedWrong, err)
+	}
+	// Retry after transient failure succeeds because lastUsed cleared its entry on error.
+	_, retryRec, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: touchTok, Kind: authctx.CredentialSession})
+	if err != nil || retryRec == nil {
+		t.Fatalf("expected retry touch recorder after transient failure, got (rec=%v, err=%v)", retryRec != nil, err)
+	}
+	res, err := retryRec(t.Context())
+	if err != nil || res.Renewed {
+		t.Fatalf("retry touch = (%+v, %v), want Renewed=false", res, err)
+	}
+	if got := h.getSession(user.ID, touchSess.ID); !got.LastSeenAt.Equal(baseNow) || !got.ExpiresAt.Equal(touchSess.ExpiresAt) {
+		t.Fatalf("after touch session = (lastSeen=%v, exp=%v), want (%v, %v)", got.LastSeenAt, got.ExpiresAt, baseNow, touchSess.ExpiresAt)
+	}
+
+	// 3. ResolveCredential is strictly read-only when renewal is due; ResolveAccess never touches or renews.
+	_, renewRec, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: renewTok, Kind: authctx.CredentialSession})
+	if err != nil || renewRec == nil {
+		t.Fatalf("ResolveCredential(due) = (rec=%v, err=%v)", renewRec != nil, err)
+	}
+	accessRes, err := h.credSvc.ResolveAccess(t.Context(), credential.ResolveAccessInput{
+		BearerToken:    renewTok,
+		CredentialKind: string(authctx.CredentialSession),
+	})
+	if err != nil || !accessRes.Valid || !accessRes.Allowed {
+		t.Fatalf("ResolveAccess(due) = (%+v, %v)", accessRes, err)
+	}
+	if got := h.getSession(user.ID, renewSess.ID); !got.ExpiresAt.Equal(renewSess.ExpiresAt) || !got.LastSeenAt.Equal(renewSess.LastSeenAt) {
+		t.Fatalf("ResolveCredential/ResolveAccess mutated due session eagerly: %+v", got)
+	}
+
+	// 4. Invoking the renewal recorder extends expires_at and updates last_seen_at.
+	renewOut, err := renewRec(t.Context())
+	wantTarget := baseNow.Add(24 * time.Hour)
+	if err != nil || !renewOut.Renewed || !renewOut.ExpiresAt.Equal(wantTarget) {
+		t.Fatalf("renewRec = (%+v, %v), want Renewed=true ExpiresAt=%v", renewOut, err, wantTarget)
+	}
+	if got := h.getSession(user.ID, renewSess.ID); !got.ExpiresAt.Equal(wantTarget) || !got.LastSeenAt.Equal(baseNow) {
+		t.Fatalf("renewed session row = (exp=%v, lastSeen=%v), want (%v, %v)", got.ExpiresAt, got.LastSeenAt, wantTarget, baseNow)
+	}
+
+	// 5. Concurrent tab race: first tab wins renewal; second tab reading the same pre-renewal snapshot returns Renewed=false.
+	_, raceRec1, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: raceTok, Kind: authctx.CredentialSession})
+	if err != nil || raceRec1 == nil {
+		t.Fatalf("race tab1 ResolveCredential = (rec=%v, err=%v)", raceRec1 != nil, err)
+	}
+	_, raceRec2, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: raceTok, Kind: authctx.CredentialSession})
+	if err != nil || raceRec2 == nil {
+		t.Fatalf("race tab2 ResolveCredential = (rec=%v, err=%v)", raceRec2 != nil, err)
+	}
+	raceOut1, err := raceRec1(t.Context())
+	if err != nil || !raceOut1.Renewed || !raceOut1.ExpiresAt.Equal(wantTarget) {
+		t.Fatalf("race tab1 = (%+v, %v), want Renewed=true", raceOut1, err)
+	}
+	raceOut2, err := raceRec2(t.Context())
+	if err != nil || raceOut2.Renewed {
+		t.Fatalf("race tab2 = (%+v, %v), want Renewed=false", raceOut2, err)
+	}
+	if got := h.getSession(user.ID, raceSess.ID); !got.ExpiresAt.Equal(wantTarget) {
+		t.Fatalf("race session expires_at = %v, want %v", got.ExpiresAt, wantTarget)
+	}
+
+	// 6. Negative-cache distinction:
+	//    - Expired session past absolute_expires_at is immediately negative-cached.
+	//    - Suspended user session is NOT negative-cached.
+	//    - Idle-expired sliding session (expires_at <= now < absolute_expires_at) is NOT negative-cached
+	//      during the 15s clock-skew grace window, and IS negative-cached once past the grace window.
+	negBefore := h.negCache.Hits()
+	_, _, err1 := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: pastAbsTok, Kind: authctx.CredentialSession})
+	_, _, err2 := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: pastAbsTok, Kind: authctx.CredentialSession})
+	_ = apperrtest.RequireError(t, err1, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	_ = apperrtest.RequireError(t, err2, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	if h.negCache.Hits() != negBefore+1 {
+		t.Fatalf("past-absolute expired session negHits delta = %d, want 1", h.negCache.Hits()-negBefore)
+	}
+
+	negBefore = h.negCache.Hits()
+	_, _, suspErr1 := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: suspTok, Kind: authctx.CredentialSession})
+	_, _, suspErr2 := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: suspTok, Kind: authctx.CredentialSession})
+	_ = apperrtest.RequireError(t, suspErr1, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	_ = apperrtest.RequireError(t, suspErr2, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	if h.negCache.Hits() != negBefore {
+		t.Fatalf("suspended user session must not be negative-cached, got delta=%d", h.negCache.Hits()-negBefore)
+	}
+
+	negBefore = h.negCache.Hits()
+	_, _, graceErr1 := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: idleGraceTok, Kind: authctx.CredentialSession})
+	_, _, graceErr2 := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: idleGraceTok, Kind: authctx.CredentialSession})
+	_ = apperrtest.RequireError(t, graceErr1, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	_ = apperrtest.RequireError(t, graceErr2, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	if h.negCache.Hits() != negBefore {
+		t.Fatalf("idle-expired sliding session within grace window must not be negative-cached, got delta=%d", h.negCache.Hits()-negBefore)
+	}
+
+	// 7. Commit-time clock guard: if a session expires between ResolveCredential and deferred
+	//    activity commit, neither renewal nor touch may resurrect or mutate the expired row.
+	lateRenewSess, lateRenewTok := h.seedSession(user.ID, func(s *public.Session) {
+		s.ExpiresAt = h.currentNow().Add(500 * time.Millisecond)
+		s.AbsoluteExpiresAt = h.currentNow().Add(72 * time.Hour)
+		s.LastSeenAt = h.currentNow().Add(-5 * time.Minute)
+	})
+	lateTouchSess, lateTouchTok := h.seedSession(user.ID, func(s *public.Session) {
+		s.ExpiresAt = h.currentNow().Add(500 * time.Millisecond)
+		s.AbsoluteExpiresAt = h.currentNow().Add(500 * time.Millisecond)
+		s.LastSeenAt = h.currentNow().Add(-5 * time.Minute)
+	})
+	_, lateRenewRec, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: lateRenewTok, Kind: authctx.CredentialSession})
+	if err != nil || lateRenewRec == nil {
+		t.Fatalf("ResolveCredential(lateRenew) = (rec=%v, err=%v)", lateRenewRec != nil, err)
+	}
+	_, lateTouchRec, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: lateTouchTok, Kind: authctx.CredentialSession})
+	if err != nil || lateTouchRec == nil {
+		t.Fatalf("ResolveCredential(lateTouch) = (rec=%v, err=%v)", lateTouchRec != nil, err)
+	}
+
+	h.advance(time.Second)
+
+	lateRenewRes, err := lateRenewRec(t.Context())
+	if err != nil || lateRenewRes.Renewed {
+		t.Fatalf("late renewal after expiry = (%+v, %v), want Renewed=false", lateRenewRes, err)
+	}
+	if got := h.getSession(user.ID, lateRenewSess.ID); !got.ExpiresAt.Equal(lateRenewSess.ExpiresAt) {
+		t.Fatalf("late renewal resurrected expired session: got %v, want %v", got.ExpiresAt, lateRenewSess.ExpiresAt)
+	}
+	lateTouchRes, err := lateTouchRec(t.Context())
+	if err != nil || lateTouchRes.Renewed {
+		t.Fatalf("late touch after expiry = (%+v, %v), want Renewed=false", lateTouchRes, err)
+	}
+	if got := h.getSession(user.ID, lateTouchSess.ID); !got.LastSeenAt.Equal(lateTouchSess.LastSeenAt) {
+		t.Fatalf("late touch mutated expired session last_seen_at: got %v, want %v", got.LastSeenAt, lateTouchSess.LastSeenAt)
+	}
+
+	// Advancing past the 15s grace window enables negative caching for idleGraceTok.
+	h.advance(15 * time.Second)
+	negBefore = h.negCache.Hits()
+	_, _, postGrace1 := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: idleGraceTok, Kind: authctx.CredentialSession})
+	_, _, postGrace2 := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{Token: idleGraceTok, Kind: authctx.CredentialSession})
+	_ = apperrtest.RequireError(t, postGrace1, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	_ = apperrtest.RequireError(t, postGrace2, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	if h.negCache.Hits() != negBefore+1 {
+		t.Fatalf("idle-expired sliding session past grace window negHits delta = %d, want 1", h.negCache.Hits()-negBefore)
 	}
 }

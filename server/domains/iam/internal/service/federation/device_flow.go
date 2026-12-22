@@ -28,7 +28,6 @@ const (
 	rateLimitDeviceDeny          = "iam:device.deny"
 	rateLimitDevicePollIP        = "iam:device.poll:ip"
 	rateLimitDevicePollCode      = "iam:device.poll:code"
-	devicePollRateWindow         = time.Minute
 	maxDeviceCodeCollisionTrials = 5
 	maxDevicePollLockAttempts    = 2
 )
@@ -187,14 +186,15 @@ func (s *Service) DenyDeviceAuthorization(ctx context.Context, actor public.Sess
 // PollDeviceToken enforces IP and code-digest rate limits, RFC 8628 polling cadence,
 // and redeems an approved grant into a Personal Access Token in a single transaction.
 func (s *Service) PollDeviceToken(ctx context.Context, rawDeviceCode, clientIP string) (public.IssuedPersonalAccessToken, error) {
-	if err := s.rates.AllowRate(ctx, rateLimitDevicePollIP, public.RateIPKey(clientIP), s.rates.PublicIPLimit(), devicePollRateWindow); err != nil {
+	pollWindow := s.settings.DevicePollRateLimitWindowOrDefault()
+	if err := s.rates.AllowRate(ctx, rateLimitDevicePollIP, public.RateIPKey(clientIP), s.rates.PublicIPLimit(), pollWindow); err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
 	if prefix, ok := crypto.VerifyStructuredTokenCRC32(rawDeviceCode); !ok || prefix != deviceCodePrefix {
 		return public.IssuedPersonalAccessToken{}, domain.DeviceExpired("device_code")
 	}
 	digest := crypto.SHA256Sum(rawDeviceCode)
-	if err := s.rates.AllowRate(ctx, rateLimitDevicePollCode, crypto.SHA256Hex(rawDeviceCode), s.rates.PublicIPLimit(), devicePollRateWindow); err != nil {
+	if err := s.rates.AllowRate(ctx, rateLimitDevicePollCode, crypto.SHA256Hex(rawDeviceCode), s.rates.PublicIPLimit(), pollWindow); err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
 
@@ -341,10 +341,7 @@ func (s *Service) redeemApprovedDeviceTx(
 	if err := s.store.ConsumeDeviceAuthorization(txCtx, tx, rec.ID, now); err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
-	patTTL := s.customerSettings.PATDefaultTTL
-	if patTTL <= 0 {
-		patTTL = 30 * 24 * time.Hour
-	}
+	patTTL := s.customerSettings.PATDefaultTTLOrDefault()
 	return s.credSvc.CreatePATTx(txCtx, tx, public.PersonalAccessToken{
 		UserID:         approverID,
 		Name:           domain.DeviceClientLabelPrefix + rec.ClientName + domain.DeviceClientLabelSuffix,

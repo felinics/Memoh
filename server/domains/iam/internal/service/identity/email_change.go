@@ -29,7 +29,6 @@ const (
 	emailChangeSideOld             = "old"
 	emailChangeSideChanged         = "changed"
 	emailChangeDedupPrefix         = "iam.email_change:"
-	emailChangeAlertTTL            = 24 * time.Hour
 )
 
 // BeginEmailChange starts a mailbox change after fresh step-up verification.
@@ -262,7 +261,7 @@ func (s *Service) cutOverEmailChange(
 		AlertKind:      public.SecurityAlertEmailChanged,
 		NewEmailMasked: maskedNew,
 		OccurredAtUTC:  now.UTC().Format(time.RFC3339),
-		ExpiresAt:      now.Add(emailChangeAlertTTL),
+		ExpiresAt:      now.Add(s.settings.SecurityAlertTTLOrDefault()),
 	}
 	if err := s.mailer.EnqueueSecurityAlertTx(ctx, tx, "confirm_email_change", oldAlert); err != nil {
 		return public.RotatedSession{}, err

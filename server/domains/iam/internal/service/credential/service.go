@@ -22,6 +22,8 @@ const (
 	maxCredListPageSize     = pagination.MaxPageSize
 )
 
+var _ public.CredentialResolver = (*Service)(nil)
+
 type credentialTouches struct {
 	mu        sync.Mutex
 	until     map[[sha256.Size]byte]time.Time
@@ -65,20 +67,25 @@ type Service struct {
 	lastUsed     credentialTouches
 }
 
+func (t *credentialTouches) isDue(digest [sha256.Size]byte, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if now.Before(t.until[digest]) {
+		return false
+	}
+	if _, tracked := t.until[digest]; !tracked && len(t.until) >= credentialTouchLimit && now.Before(t.nextSweep) {
+		return false
+	}
+	return true
+}
+
 func (t *credentialTouches) allow(digest [sha256.Size]byte, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if now.Before(t.until[digest]) {
 		return false
 	}
-	if !now.Before(t.nextSweep) {
-		for key, until := range t.until {
-			if !now.Before(until) {
-				delete(t.until, key)
-			}
-		}
-		t.nextSweep = now.Add(credentialTouchWindow)
-	}
+	t.sweepLocked(now)
 	if _, tracked := t.until[digest]; !tracked && len(t.until) >= credentialTouchLimit {
 		return false
 	}
@@ -87,6 +94,31 @@ func (t *credentialTouches) allow(digest [sha256.Size]byte, now time.Time) bool 
 	}
 	t.until[digest] = now.Add(credentialTouchWindow)
 	return true
+}
+
+func (t *credentialTouches) mark(digest [sha256.Size]byte, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sweepLocked(now)
+	if _, tracked := t.until[digest]; !tracked && len(t.until) >= credentialTouchLimit {
+		return
+	}
+	if t.until == nil {
+		t.until = make(map[[sha256.Size]byte]time.Time)
+	}
+	t.until[digest] = now.Add(credentialTouchWindow)
+}
+
+func (t *credentialTouches) sweepLocked(now time.Time) {
+	if now.Before(t.nextSweep) {
+		return
+	}
+	for key, until := range t.until {
+		if !now.Before(until) {
+			delete(t.until, key)
+		}
+	}
+	t.nextSweep = now.Add(credentialTouchWindow)
 }
 
 func (t *credentialTouches) forget(digest []byte) {

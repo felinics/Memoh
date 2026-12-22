@@ -31,6 +31,7 @@ func recoveryServerInterceptor(next connect.ServerFunc) connect.ServerFunc {
 			if !panicked {
 				return
 			}
+			httpkit.DiscardSessionActivity(ctx)
 			recovered := recover()
 			if httpkit.IsAbortHandlerPanic(recovered) {
 				panic(recovered)

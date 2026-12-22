@@ -809,7 +809,7 @@ func TestOSSUserSuspensionRevokesPATsAndDeviceGrantsUnderRoleAdminRW(t *testing.
 	}))
 
 	// Both PAT and device grant must fail immediately.
-	_, err = f.mod.CredentialResolver().ResolveCredential(ctx, public.CredentialRequest{
+	_, _, err = f.mod.CredentialResolver().ResolveCredential(ctx, public.CredentialRequest{
 		Token: rawPAT,
 		Kind:  authctx.CredentialPAT,
 	})
@@ -824,7 +824,7 @@ func TestOSSUserSuspensionRevokesPATsAndDeviceGrantsUnderRoleAdminRW(t *testing.
 		_, unsuspErr := hostAdmin.UnsuspendUserTx(txCtx, tx, userID, now.Add(2*time.Second))
 		return unsuspErr
 	}))
-	_, err = f.mod.CredentialResolver().ResolveCredential(ctx, public.CredentialRequest{
+	_, _, err = f.mod.CredentialResolver().ResolveCredential(ctx, public.CredentialRequest{
 		Token: rawPAT,
 		Kind:  authctx.CredentialPAT,
 	})

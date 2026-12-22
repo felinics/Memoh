@@ -268,7 +268,9 @@ func TestDirectoryAdminChangeUserEmailValidationErrorsAndDualAlertsPG(t *testing
 	t.Parallel()
 
 	now := time.Date(2026, 12, 19, 13, 0, 0, 0, time.UTC)
-	h := newIAMServiceHarness(t, withNow(now), withMailer())
+	h := newIAMServiceHarness(t, withNow(now), withMailer(), withSettings(func(s *shared.CustomerSettings) {
+		s.SecurityAlertTTL = 36 * time.Hour
+	}))
 
 	user := h.seedUser(func(u *public.User) {
 		u.Email, u.EmailNormalized = "old-corp@legacy.example", "old-corp@legacy.example"
@@ -310,8 +312,10 @@ func TestDirectoryAdminChangeUserEmailValidationErrorsAndDualAlertsPG(t *testing
 	}))
 
 	sentAlerts := h.fakeMailer.SecurityAlerts()
-	if len(sentAlerts) != 1 || sentAlerts[0].ToEmail != "old-corp@legacy.example" || sentAlerts[0].AlertKind != public.SecurityAlertEmailAdminChanged {
-		t.Fatalf("expected 1 direct security alert to old mailbox, got %+v", sentAlerts)
+	if len(sentAlerts) != 1 || sentAlerts[0].ToEmail != "old-corp@legacy.example" ||
+		sentAlerts[0].AlertKind != public.SecurityAlertEmailAdminChanged ||
+		!sentAlerts[0].ExpiresAt.Equal(now.Add(36*time.Hour)) {
+		t.Fatalf("expected 1 direct security alert to old mailbox with 36h ExpiresAt, got %+v", sentAlerts)
 	}
 	alertedNew := slices.ContainsFunc(h.pub.Snapshot(), func(env events.Envelope) bool {
 		alert, ok := env.Data.(public.SecurityAlertV1)

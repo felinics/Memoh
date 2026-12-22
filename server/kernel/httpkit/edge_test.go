@@ -45,16 +45,16 @@ type stubAuthenticator struct {
 	byToken map[string]authctx.AuthContext
 }
 
-func (s *stubAuthenticator) Authenticate(r *http.Request) (authctx.AuthContext, error) {
+func (s *stubAuthenticator) Authenticate(r *http.Request) (httpkit.AuthResult, error) {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if tok == "" {
-		return authctx.AuthContext{Plane: authctx.PlaneAnonymous}, nil
+		return httpkit.AuthResult{Context: authctx.AuthContext{Plane: authctx.PlaneAnonymous}}, nil
 	}
 	ac, ok := s.byToken[tok]
 	if !ok {
-		return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, "auth.invalid_token", "invalid token")
+		return httpkit.AuthResult{}, apperr.New(apperr.KindUnauthenticated, "auth.invalid_token", "invalid token")
 	}
-	return ac, nil
+	return httpkit.AuthResult{Context: ac}, nil
 }
 
 func readRequestLogs(t *testing.T, output string) []requestLog {

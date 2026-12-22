@@ -20,13 +20,16 @@ const (
 	DefaultSingleTenantSlug          = "default"
 	DefaultPasskeyNickname           = "Passkey"
 	DefaultCLIClientName             = "Memoh CLI"
+	DefaultSessionIdleTTLHours       = 7 * HoursPerDay
+	DefaultSessionMaxTTLHours        = 30 * HoursPerDay
+	DefaultPATExpiryDays             = 90
 	DefaultInvitationTTLHours        = 7 * HoursPerDay
 	DefaultOAuthStateTTLMinutes      = 10
 	DefaultEmailChangeTTLMinutes     = 20
 	DefaultFactorChallengeTTLMinutes = 5
 	DefaultFirstFactorWindowMinutes  = 15
 	DefaultSignupTicketTTLMinutes    = 15
-	DefaultFactorAlertTTLHours       = HoursPerDay
+	DefaultSecurityAlertTTLHours     = HoursPerDay
 	DefaultDeviceCodeTTLMinutes      = 10
 	DefaultDevicePollIntervalSeconds = 5
 	DefaultPATRotationGraceMinutes   = 5
@@ -35,6 +38,8 @@ const (
 	DefaultPublicRateLimitPerEmail   = 5
 	DefaultAuthActionRateLimit       = 10
 	DefaultInviteRateLimit           = 30
+	DefaultRateLimitWindow           = 10 * time.Minute
+	DefaultDevicePollRateLimitWindow = time.Minute
 
 	DefaultLoginPath              = portalurl.PathLogin
 	DefaultLoginMagicPath         = portalurl.PathLoginMagic
@@ -44,12 +49,15 @@ const (
 	DefaultTenantInvitePathPrefix = portalurl.PathTenantInvitePrefix
 	DefaultEmailChangeResultPath  = portalurl.PathEmailChange
 
+	defaultSessionIdleTTL      = DefaultSessionIdleTTLHours * time.Hour
+	defaultSessionMaxTTL       = DefaultSessionMaxTTLHours * time.Hour
+	defaultPATDefaultTTL       = DefaultPATExpiryDays * HoursPerDay * time.Hour
 	defaultInvitationTTL       = DefaultInvitationTTLHours * time.Hour
 	defaultEmailChangeTTL      = DefaultEmailChangeTTLMinutes * time.Minute
 	defaultFactorChallengeTTL  = DefaultFactorChallengeTTLMinutes * time.Minute
 	defaultFirstFactorWindow   = DefaultFirstFactorWindowMinutes * time.Minute
 	defaultSignupTicketTTL     = DefaultSignupTicketTTLMinutes * time.Minute
-	defaultFactorAlertTTL      = DefaultFactorAlertTTLHours * time.Hour
+	defaultSecurityAlertTTL    = DefaultSecurityAlertTTLHours * time.Hour
 	defaultOAuthStateTTL       = DefaultOAuthStateTTLMinutes * time.Minute
 	defaultDeviceLifetime      = DefaultDeviceCodeTTLMinutes * time.Minute
 	defaultPATRotationGrace    = DefaultPATRotationGraceMinutes * time.Minute
@@ -59,12 +67,13 @@ const (
 // SessionAssurance selects the initial assurance level and step-up freshness on a newly issued browser session.
 type SessionAssurance uint8
 
-// RateLimitSettings holds bounded rate-limit thresholds per IAM bucket class.
+// RateLimitSettings holds bounded rate-limit thresholds and window per IAM bucket class.
 type RateLimitSettings struct {
 	PublicPerIP    int64
 	PublicPerEmail int64
 	AuthAction     int64
 	Invite         int64
+	Window         time.Duration
 }
 
 // CustomerSettings holds immutable customer authentication and lifecycle parameters
@@ -87,7 +96,8 @@ type CustomerSettings struct {
 	OTPPepper                 config.Secret
 	OTPTTL                    time.Duration
 	OTPMaxAttempts            int32
-	SessionTTL                time.Duration
+	SessionIdleTTL            time.Duration
+	SessionMaxTTL             time.Duration
 	TenantDeletionGrace       time.Duration
 	PATDefaultTTL             time.Duration
 	PATMaxTTL                 time.Duration
@@ -105,7 +115,7 @@ type CustomerSettings struct {
 	EmailChangeTTL            time.Duration
 	FactorChallengeTTL        time.Duration
 	FirstFactorWindow         time.Duration
-	FactorAlertTTL            time.Duration
+	SecurityAlertTTL          time.Duration
 	LoginPath                 string
 	LoginMagicPath            string
 	TenantInvitePathPrefix    string
@@ -115,11 +125,12 @@ type CustomerSettings struct {
 
 // FederationSettings holds immutable OAuth/OIDC and RFC 8628 CLI device-flow parameters.
 type FederationSettings struct {
-	StateTTL            time.Duration
-	DefaultClientName   string
-	DeviceLifetime      time.Duration
-	DevicePollInterval  int32
-	GoogleOneTapEnabled bool
+	StateTTL                  time.Duration
+	DefaultClientName         string
+	DeviceLifetime            time.Duration
+	DevicePollInterval        int32
+	DevicePollRateLimitWindow time.Duration
+	GoogleOneTapEnabled       bool
 }
 
 func (s RateLimitSettings) PublicIPOrDefault() int64 {
@@ -148,6 +159,37 @@ func (s RateLimitSettings) InviteOrDefault() int64 {
 		return s.Invite
 	}
 	return DefaultInviteRateLimit
+}
+
+func (s RateLimitSettings) WindowOrDefault() time.Duration {
+	if s.Window > 0 {
+		return s.Window
+	}
+	return DefaultRateLimitWindow
+}
+
+// SessionIdleTTLOrDefault returns the configured browser session idle lifetime or the 7-day default.
+func (s CustomerSettings) SessionIdleTTLOrDefault() time.Duration {
+	if s.SessionIdleTTL > 0 {
+		return s.SessionIdleTTL
+	}
+	return defaultSessionIdleTTL
+}
+
+// SessionMaxTTLOrDefault returns the configured browser session absolute maximum lifetime or the 30-day default.
+func (s CustomerSettings) SessionMaxTTLOrDefault() time.Duration {
+	if s.SessionMaxTTL > 0 {
+		return s.SessionMaxTTL
+	}
+	return defaultSessionMaxTTL
+}
+
+// PATDefaultTTLOrDefault returns the configured default PAT lifetime or the 90-day default.
+func (s CustomerSettings) PATDefaultTTLOrDefault() time.Duration {
+	if s.PATDefaultTTL > 0 {
+		return s.PATDefaultTTL
+	}
+	return defaultPATDefaultTTL
 }
 
 func (s CustomerSettings) PersonalTenantNameOrDefault() string {
@@ -234,11 +276,11 @@ func (s CustomerSettings) RequiredLegalDocs() []public.LegalDocument {
 	return slices.Clone(s.RequiredLegalDocuments)
 }
 
-func (s CustomerSettings) FactorAlertTTLOrDefault() time.Duration {
-	if s.FactorAlertTTL > 0 {
-		return s.FactorAlertTTL
+func (s CustomerSettings) SecurityAlertTTLOrDefault() time.Duration {
+	if s.SecurityAlertTTL > 0 {
+		return s.SecurityAlertTTL
 	}
-	return defaultFactorAlertTTL
+	return defaultSecurityAlertTTL
 }
 
 func (s CustomerSettings) LoginPathOrDefault() string {
@@ -306,6 +348,13 @@ func (s FederationSettings) DevicePollIntervalOrDefault() int32 {
 		return s.DevicePollInterval
 	}
 	return DefaultDevicePollIntervalSeconds
+}
+
+func (s FederationSettings) DevicePollRateLimitWindowOrDefault() time.Duration {
+	if s.DevicePollRateLimitWindow > 0 {
+		return s.DevicePollRateLimitWindow
+	}
+	return DefaultDevicePollRateLimitWindow
 }
 
 func (s FederationSettings) DefaultCLIClientNameOrDefault() string {

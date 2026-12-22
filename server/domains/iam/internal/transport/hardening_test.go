@@ -1259,3 +1259,161 @@ func TestAdmissionTicketCookieIssuedOnlyOnVerifiedWaitlistOutcomes(t *testing.T)
 		})
 	}
 }
+
+func TestOAuthCeremonyCookieMaxAgeFollowsOAuthStateTTLAndAdmissionTicketTTLOverride(t *testing.T) {
+	t.Parallel()
+
+	providers, err := iamspi.NewIdentityProviderRegistry(&iamtest.StubIdentityProvider{
+		ProviderName:  "github",
+		IdentityPlane: iamspi.IdentityPlaneCustomer,
+		Method:        http.MethodGet,
+		AuthEmail:     true,
+		AutoLink:      true,
+		Origins:       []string{"https://github.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const rawTicket = "opaque_admission_ticket_ttl_override_1234567890"
+	const overrideTTL = 7 * time.Minute
+	const oauthTTL = 25 * time.Minute
+
+	userID := public.NewUserID()
+	sessID := uuid.NewV4()
+	browserAC := authctxtest.Customer(userID.UUID(), uuid.Nil(), authctx.SelfRead)
+	browserAC.SessionID = public.FormatSessionID(sessID)
+
+	for _, tc := range []struct {
+		name              string
+		tls               bool
+		wantCeremonyName  string
+		wantAdmissionName string
+	}{
+		{"https", true, httpkit.SecureCookiePrefix + "memoh_oauth_ctx", public.HostAdmissionTicketCookieName},
+		{"local_http", false, "memoh_oauth_ctx", public.LocalAdmissionTicketCookieName},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stub := &stubTransportService{
+				loginResult: public.LoginResult{
+					Outcome:            public.AuthOutcomeWaitlistRequired,
+					AdmissionTicket:    rawTicket,
+					AdmissionTicketTTL: overrideTTL,
+				},
+				completeSignupRes: public.CompleteSignupResult{
+					LoginResult: public.LoginResult{
+						Outcome:            public.AuthOutcomeWaitlistRequired,
+						AdmissionTicket:    rawTicket,
+						AdmissionTicketTTL: overrideTTL,
+					},
+					ReturnTo: "/",
+				},
+				oauthResult: public.OAuthLogin{
+					LoginResult: public.LoginResult{
+						Outcome:            public.AuthOutcomeWaitlistRequired,
+						AdmissionTicket:    rawTicket,
+						AdmissionTicketTTL: overrideTTL,
+					},
+					ReturnTo: "/",
+				},
+			}
+			h := transport.New(stub.services(providers), transport.Options{
+				FrontendBaseURL:    "https://app.example.com",
+				OAuthStateTTL:      oauthTTL,
+				AdmissionTicketTTL: 15 * time.Minute,
+			})
+			edgeCfg := httpkit.DefaultEdgeConfig()
+			edgeCfg.AllowLocalPlainHTTP = !tc.tls
+			opts := []rpckittest.Option{
+				rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
+				rpckittest.WithEdgeConfig(edgeCfg),
+				rpckittest.WithHeaderAuth("Authorization", map[string]authctx.AuthContext{
+					"Bearer browser": browserAC,
+				}),
+			}
+			if tc.tls {
+				opts = append(opts, rpckittest.WithTLS())
+			}
+			srv := rpckittest.NewEdgeServer(t, h.RegisterPublic, opts...)
+			noRedirect := &http.Client{
+				Transport:     srv.Client().Transport,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
+
+			// 1. StartOAuth ceremony cookie MaxAge tracks Options.OAuthStateTTL (1500s, not hardcoded 600s).
+			startReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL()+transport.CustomerOAuthPath+"/github/start", nil)
+			startRes, doErr := noRedirect.Do(startReq)
+			if doErr != nil {
+				t.Fatal(doErr)
+			}
+			_ = startRes.Body.Close()
+			if startRes.StatusCode != http.StatusFound {
+				t.Fatalf("StartOAuth status = %d, want 302", startRes.StatusCode)
+			}
+			var ceremonyCk *http.Cookie
+			for _, ck := range startRes.Cookies() {
+				if ck.Name == tc.wantCeremonyName {
+					ceremonyCk = ck
+				}
+			}
+			if ceremonyCk == nil || ceremonyCk.MaxAge != int(oauthTTL/time.Second) || ceremonyCk.Secure != tc.tls {
+				t.Fatalf("StartOAuth ceremony cookie = %+v, want name=%s maxAge=%d", ceremonyCk, tc.wantCeremonyName, int(oauthTTL/time.Second))
+			}
+
+			// 2. BeginOAuthLink ceremony cookie MaxAge also tracks Options.OAuthStateTTL.
+			accountClient := iamv1connect.NewAccountServiceClient(srv.ConnectClient())
+			linkCtx, linkInfo := connect.NewClientContext(t.Context())
+			linkInfo.RequestHeader().Set("Authorization", "Bearer browser")
+			if _, linkErr := accountClient.BeginOAuthLink(linkCtx, &iamv1.BeginOAuthLinkRequest{Provider: "github"}); linkErr != nil {
+				t.Fatalf("BeginOAuthLink failed: %v", linkErr)
+			}
+			linkRes := &http.Response{Header: http.Header{httpkit.HeaderSetCookie: linkInfo.ResponseHeader().Values(httpkit.HeaderSetCookie)}}
+			var linkCk *http.Cookie
+			for _, ck := range linkRes.Cookies() {
+				if ck.Name == tc.wantCeremonyName {
+					linkCk = ck
+				}
+			}
+			if linkCk == nil || linkCk.MaxAge != int(oauthTTL/time.Second) || linkCk.Secure != tc.tls {
+				t.Fatalf("BeginOAuthLink ceremony cookie = %+v, want name=%s maxAge=%d", linkCk, tc.wantCeremonyName, int(oauthTTL/time.Second))
+			}
+
+			// 3. LoginResult.AdmissionTicketTTL overrides fallback Options.AdmissionTicketTTL across OTP, CompleteSignup, and OAuth callback.
+			assertOverrideTTL := func(t *testing.T, setCookies []string) {
+				t.Helper()
+				res := &http.Response{Header: http.Header{httpkit.HeaderSetCookie: setCookies}}
+				var found *http.Cookie
+				for _, ck := range res.Cookies() {
+					if ck.Name == tc.wantAdmissionName {
+						found = ck
+					}
+				}
+				if found == nil || found.Value != rawTicket || found.MaxAge != int(overrideTTL/time.Second) {
+					t.Fatalf("admission ticket cookie = %+v, want maxAge=%d", found, int(overrideTTL/time.Second))
+				}
+			}
+
+			authClient := iamv1connect.NewAuthServiceClient(srv.ConnectClient())
+			otpCtx, otpInfo := connect.NewClientContext(t.Context())
+			if _, otpErr := authClient.VerifyEmailOTP(otpCtx, &iamv1.VerifyEmailOTPRequest{ChallengeId: public.NewChallengeID().String(), Email: "a@example.com", Code: "123456"}); otpErr != nil {
+				t.Fatalf("VerifyEmailOTP failed: %v", otpErr)
+			}
+			assertOverrideTTL(t, otpInfo.ResponseHeader().Values(httpkit.HeaderSetCookie))
+
+			csCtx, csInfo := connect.NewClientContext(t.Context())
+			if _, csErr := authClient.CompleteSignup(csCtx, &iamv1.CompleteSignupRequest{}); csErr != nil {
+				t.Fatalf("CompleteSignup failed: %v", csErr)
+			}
+			assertOverrideTTL(t, csInfo.ResponseHeader().Values(httpkit.HeaderSetCookie))
+
+			cbReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL()+transport.CustomerOAuthPath+"/github/callback?state=st1&code=cd1", nil)
+			cbRes, cbErr := noRedirect.Do(cbReq)
+			if cbErr != nil {
+				t.Fatal(cbErr)
+			}
+			_ = cbRes.Body.Close()
+			assertOverrideTTL(t, cbRes.Header.Values(httpkit.HeaderSetCookie))
+		})
+	}
+}

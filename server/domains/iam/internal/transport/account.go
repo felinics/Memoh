@@ -435,7 +435,7 @@ func (h *AccountHandler) BeginOAuthLink(ctx context.Context, req *iamv1.BeginOAu
 	}
 	resp := noStore(ctx, &iamv1.BeginOAuthLinkResponse{AuthorizeUrl: out.AuthorizeURL})
 	if info, ok := connect.CallInfoForServerContext(ctx); ok {
-		info.ResponseHeader().Add(httpkit.HeaderSetCookie, customerCeremony.cookie(ctx, out.BrowserBinding).String())
+		info.ResponseHeader().Add(httpkit.HeaderSetCookie, customerCeremony.cookie(ctx, out.BrowserBinding, h.options.oauthStateTTL()).String())
 	}
 	return resp, nil
 }

@@ -335,37 +335,14 @@ func (s *Service) completeCustomerOAuthLogin(
 		}
 		if decision.Email == "" {
 			if decision.VerifiedAdmissionEmail != "" {
-				out.AdmissionTicket = s.identitySvc.IssueAdmissionTicketIfEligible(ctx, decision)
+				issued := s.identitySvc.IssueAdmissionTicketIfEligible(ctx, decision)
+				out.AdmissionTicket = issued.Token
+				out.AdmissionTicketTTL = issued.TTL
 			}
 			return out, nil
 		}
 		if s.identitySvc.RequiresSignupConfirmation() {
-			suggestedName := strings.TrimSpace(ext.DisplayName)
-			if suggestedName == "" {
-				suggestedName = strings.TrimSpace(decision.FallbackDisplayName)
-			}
-			signupRes, signupErr := s.identitySvc.IssueSignupTicket(ctx, identity.IssueSignupTicketInput{
-				Email:                 decision.Email,
-				AuthMethod:            primaryMethodOAuth,
-				SuggestedDisplayName:  suggestedName,
-				TenantInvitationToken: stateRow.InviteToken,
-				SignupInviteCode:      stateRow.SignupInviteCode,
-				Locale:                decision.Locale,
-				ReturnTo:              stateRow.ReturnTo,
-				Client:                client,
-				PendingOAuth: &domain.PendingOAuthSignupRecord{
-					Provider:           provider.Name(),
-					Subject:            ext.Subject,
-					ProviderEmail:      ext.Email,
-					EmailVerified:      ext.EmailVerified,
-					SkipInitialStepUp:  assurance == shared.AssuranceAAL1,
-					SuggestedAvatarURL: ext.AvatarURL,
-				},
-			})
-			if signupErr != nil {
-				return public.OAuthLogin{}, signupErr
-			}
-			return public.OAuthLogin{LoginResult: signupRes}, nil
+			return s.issueOAuthSignupTicket(ctx, provider.Name(), stateRow, ext, decision, client, assurance)
 		}
 		loginRes, provErr := s.identitySvc.ProvisionVerifiedUser(ctx, s.oauthSignup(provider.Name(), stateRow, ext, client, assurance), decision)
 		if !errors.Is(provErr, identity.ErrConcurrentSignup) && !errors.Is(provErr, identity.ErrAdmissionChanged) {
@@ -373,6 +350,43 @@ func (s *Service) completeCustomerOAuthLogin(
 		}
 	}
 	return public.OAuthLogin{}, apperr.New(apperr.KindDependency, public.CodeAdmissionDenied, "admission changed; retry sign-in")
+}
+
+func (s *Service) issueOAuthSignupTicket(
+	ctx context.Context,
+	providerName string,
+	stateRow store.OAuthState,
+	ext iamspi.ExternalAuthIdentity,
+	decision identity.LoginDecision,
+	client public.LoginClient,
+	assurance shared.SessionAssurance,
+) (public.OAuthLogin, error) {
+	suggestedName := strings.TrimSpace(ext.DisplayName)
+	if suggestedName == "" {
+		suggestedName = strings.TrimSpace(decision.FallbackDisplayName)
+	}
+	signupRes, signupErr := s.identitySvc.IssueSignupTicket(ctx, identity.IssueSignupTicketInput{
+		Email:                 decision.Email,
+		AuthMethod:            primaryMethodOAuth,
+		SuggestedDisplayName:  suggestedName,
+		TenantInvitationToken: stateRow.InviteToken,
+		SignupInviteCode:      stateRow.SignupInviteCode,
+		Locale:                decision.Locale,
+		ReturnTo:              stateRow.ReturnTo,
+		Client:                client,
+		PendingOAuth: &domain.PendingOAuthSignupRecord{
+			Provider:           providerName,
+			Subject:            ext.Subject,
+			ProviderEmail:      ext.Email,
+			EmailVerified:      ext.EmailVerified,
+			SkipInitialStepUp:  assurance == shared.AssuranceAAL1,
+			SuggestedAvatarURL: ext.AvatarURL,
+		},
+	})
+	if signupErr != nil {
+		return public.OAuthLogin{}, signupErr
+	}
+	return public.OAuthLogin{LoginResult: signupRes}, nil
 }
 
 func (s *Service) evaluateCustomerOAuthLogin(

@@ -213,9 +213,14 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 	for _, tc := range tenantScopedCredCases {
 		t.Run(tc.name, func(t *testing.T) {
 			first := harness.MeasureBudget(t, providers, migratorConn, pools, func(callCtx context.Context) {
-				ac, resolveErr := resolver.ResolveCredential(callCtx, tc.req)
+				ac, activity, resolveErr := resolver.ResolveCredential(callCtx, tc.req)
 				if resolveErr != nil || ac.TenantID != seed.tenantID || (tc.wantActor != uuid.Nil() && ac.ActorID != tc.wantActor) {
 					t.Fatalf("1st %s resolve = (%+v, %v)", tc.label, ac, resolveErr)
+				}
+				if activity != nil {
+					if _, actErr := activity(callCtx); actErr != nil {
+						t.Fatalf("1st %s activity failed: %v", tc.label, actErr)
+					}
 				}
 			})
 			t.Logf("ResolveCredential(%s, 1st touch): %s", tc.label, first.Summary())
@@ -223,9 +228,9 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 			first.AssertZeroIdleWrites(t, tc.touchTable)
 
 			second := harness.MeasureBudget(t, providers, migratorConn, pools, func(callCtx context.Context) {
-				ac, resolveErr := resolver.ResolveCredential(callCtx, tc.req)
-				if resolveErr != nil || ac.TenantID != seed.tenantID || (tc.wantActor != uuid.Nil() && ac.ActorID != tc.wantActor) {
-					t.Fatalf("2nd %s resolve = (%+v, %v)", tc.label, ac, resolveErr)
+				ac, activity, resolveErr := resolver.ResolveCredential(callCtx, tc.req)
+				if resolveErr != nil || ac.TenantID != seed.tenantID || (tc.wantActor != uuid.Nil() && ac.ActorID != tc.wantActor) || activity != nil {
+					t.Fatalf("2nd %s resolve = (%+v, activity=%v, %v)", tc.label, ac, activity != nil, resolveErr)
 				}
 			})
 			t.Logf("ResolveCredential(%s, 2nd steady-state): %s", tc.label, second.Summary())
@@ -247,11 +252,11 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 			TenantSupplied: false,
 		}
 		// Warm connection CacheDescribe once before measuring steady-state SQL budget.
-		if _, warmErr := resolver.ResolveCredential(subCtx, req); warmErr != nil {
+		if _, _, warmErr := resolver.ResolveCredential(subCtx, req); warmErr != nil {
 			t.Fatalf("warm headerless tenant API key resolve: %v", warmErr)
 		}
 		snap := harness.MeasureBudget(t, providers, migratorConn, pools, func(callCtx context.Context) {
-			ac, resolveErr := resolver.ResolveCredential(callCtx, req)
+			ac, _, resolveErr := resolver.ResolveCredential(callCtx, req)
 			if resolveErr != nil || ac.TenantID != seed.tenantID {
 				t.Fatalf("tenant API key headerless resolve = (%+v, %v)", ac, resolveErr)
 			}
@@ -377,7 +382,7 @@ func seedIdleAndDirtyTenants(t *testing.T, testDB *dbtest.TestDatabase, idleCoun
 		if i < idleCount {
 			sessionRows = append(sessionRows, []any{
 				uuid.NewV7(), uid, deterministicDigest("idle-sess", i), "idle-agent", "127.0.0.0", "AAL1",
-				now, now, now.Add(24 * time.Hour), (*time.Time)(nil),
+				now, now, now.Add(24 * time.Hour), now.Add(24 * time.Hour), (*time.Time)(nil),
 			})
 			inviteRows = append(inviteRows, []any{
 				uuid.NewV7(), tid, fmt.Sprintf("idle-inv-%04d@example.test", i), "MEMBER",
@@ -393,7 +398,7 @@ func seedIdleAndDirtyTenants(t *testing.T, testDB *dbtest.TestDatabase, idleCoun
 		})
 		sessionRows = append(sessionRows, []any{
 			uuid.NewV7(), uid, deterministicDigest("dirty-sess", i), "dirty-agent", "127.0.0.0", "AAL1",
-			now.Add(-48 * time.Hour), now.Add(-48 * time.Hour), now.Add(-2 * time.Hour), (*time.Time)(nil),
+			now.Add(-48 * time.Hour), now.Add(-48 * time.Hour), now.Add(-2 * time.Hour), now.Add(-2 * time.Hour), (*time.Time)(nil),
 		})
 		inviteRows = append(inviteRows, []any{
 			uuid.NewV7(), tid, fmt.Sprintf("dirty-inv-%04d@example.test", i), "MEMBER",
@@ -404,7 +409,7 @@ func seedIdleAndDirtyTenants(t *testing.T, testDB *dbtest.TestDatabase, idleCoun
 	copyTable(t, conn, "iam_users", []string{"id", "email", "email_normalized", "display_name", "status", "locale", "created_at", "updated_at"}, userRows)
 	copyTable(t, conn, "iam_tenants", []string{"id", "slug", "display_name", "status", "delete_after", "created_by", "created_at", "updated_at"}, tenantRows)
 	copyTable(t, conn, "iam_tenant_members", []string{"tenant_id", "user_id", "role", "joined_at"}, memberRows)
-	copyTable(t, conn, "iam_sessions", []string{"id", "user_id", "token_sha256", "user_agent_summary", "ip_masked", "aal", "created_at", "last_seen_at", "expires_at", "revoked_at"}, sessionRows)
+	copyTable(t, conn, "iam_sessions", []string{"id", "user_id", "token_sha256", "user_agent_summary", "ip_masked", "aal", "created_at", "last_seen_at", "expires_at", "absolute_expires_at", "revoked_at"}, sessionRows)
 	copyTable(t, conn, "iam_tenant_invitations", []string{"id", "tenant_id", "email_normalized", "role", "token_sha256", "invited_by_user_id", "status", "expires_at", "created_at"}, inviteRows)
 	copyTable(t, conn, "iam_otp_challenges", []string{"id", "email_normalized", "purpose", "code_hmac", "attempts", "max_attempts", "expires_at", "consumed_at", "locale", "created_at"}, otpRows)
 
@@ -464,8 +469,8 @@ func seedHotPathFixture(t *testing.T, testDB *dbtest.TestDatabase) hotPathSeed {
 	staleSeen := now.Add(-5 * time.Minute)
 	if _, err := conn.Exec(
 		ctx,
-		`INSERT INTO iam_sessions (id, user_id, token_sha256, user_agent_summary, ip_masked, aal, created_at, last_seen_at, expires_at)
-		 VALUES ($1, $2, $3, 'hotpath', '127.0.0.0', 'AAL1', $4, $4, $5)`,
+		`INSERT INTO iam_sessions (id, user_id, token_sha256, user_agent_summary, ip_masked, aal, created_at, last_seen_at, expires_at, absolute_expires_at)
+		 VALUES ($1, $2, $3, 'hotpath', '127.0.0.0', 'AAL1', $4, $4, $5, $5)`,
 		uuid.NewV7(), userID, sessionDigest[:], staleSeen, now.Add(24*time.Hour),
 	); err != nil {
 		t.Fatalf("insert session: %v", err)

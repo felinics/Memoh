@@ -222,13 +222,16 @@ func (x *ServiceAuthRule) GetPlane() Plane {
 
 // MethodAuthRule declares the mandatory complete-mediation authorization policy for an RPC method.
 type MethodAuthRule struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Auth          AuthRequirement        `protobuf:"varint,1,opt,name=auth,proto3,enum=memoh.common.v1.AuthRequirement" json:"auth,omitempty"`
-	Scope         AuthScope              `protobuf:"varint,2,opt,name=scope,proto3,enum=memoh.common.v1.AuthScope" json:"scope,omitempty"`
-	AllowMachine  bool                   `protobuf:"varint,3,opt,name=allow_machine,json=allowMachine,proto3" json:"allow_machine,omitempty"`
-	Permission    string                 `protobuf:"bytes,4,opt,name=permission,proto3" json:"permission,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Auth         AuthRequirement        `protobuf:"varint,1,opt,name=auth,proto3,enum=memoh.common.v1.AuthRequirement" json:"auth,omitempty"`
+	Scope        AuthScope              `protobuf:"varint,2,opt,name=scope,proto3,enum=memoh.common.v1.AuthScope" json:"scope,omitempty"`
+	AllowMachine bool                   `protobuf:"varint,3,opt,name=allow_machine,json=allowMachine,proto3" json:"allow_machine,omitempty"`
+	Permission   string                 `protobuf:"bytes,4,opt,name=permission,proto3" json:"permission,omitempty"`
+	// Opts an authenticated non-internal RPC out of sliding browser-session renewal
+	// (used by inherently passive polling and session-terminating RPCs).
+	SkipSessionRenewal bool `protobuf:"varint,5,opt,name=skip_session_renewal,json=skipSessionRenewal,proto3" json:"skip_session_renewal,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *MethodAuthRule) Reset() {
@@ -287,6 +290,13 @@ func (x *MethodAuthRule) GetPermission() string {
 		return x.Permission
 	}
 	return ""
+}
+
+func (x *MethodAuthRule) GetSkipSessionRenewal() bool {
+	if x != nil {
+		return x.SkipSessionRenewal
+	}
+	return false
 }
 
 // CaptchaRule declares an optional human-verification action enforced on a non-machine customer-plane unary RPC.
@@ -381,14 +391,15 @@ const file_memoh_common_v1_options_proto_rawDesc = "" +
 	"\n" +
 	"\x1dmemoh/common/v1/options.proto\x12\x0fmemoh.common.v1\x1a google/protobuf/descriptor.proto\"?\n" +
 	"\x0fServiceAuthRule\x12,\n" +
-	"\x05plane\x18\x01 \x01(\x0e2\x16.memoh.common.v1.PlaneR\x05plane\"\xbd\x01\n" +
+	"\x05plane\x18\x01 \x01(\x0e2\x16.memoh.common.v1.PlaneR\x05plane\"\xef\x01\n" +
 	"\x0eMethodAuthRule\x124\n" +
 	"\x04auth\x18\x01 \x01(\x0e2 .memoh.common.v1.AuthRequirementR\x04auth\x120\n" +
 	"\x05scope\x18\x02 \x01(\x0e2\x1a.memoh.common.v1.AuthScopeR\x05scope\x12#\n" +
 	"\rallow_machine\x18\x03 \x01(\bR\fallowMachine\x12\x1e\n" +
 	"\n" +
 	"permission\x18\x04 \x01(\tR\n" +
-	"permission\"%\n" +
+	"permission\x120\n" +
+	"\x14skip_session_renewal\x18\x05 \x01(\bR\x12skipSessionRenewal\"%\n" +
 	"\vCaptchaRule\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\tR\x06action*W\n" +
 	"\x05Plane\x12\x15\n" +

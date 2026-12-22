@@ -38,29 +38,31 @@ var (
 
 // Deps bundles the dependencies required by the directory and host adapter service.
 type Deps struct {
-	SystemReader db.SystemReadRunner
-	GlobalReader db.GlobalReader
-	GlobalTx     db.GlobalTransactor
-	Store        *store.Store
-	Events       events.Publisher
-	Mailer       *shared.OutboundMailer
-	Locale       *i18n.Matcher
-	TenancyMode  public.TenancyMode
-	NegCache     public.NegativeCache
-	Security     *shared.SecurityRecorder
+	SystemReader     db.SystemReadRunner
+	GlobalReader     db.GlobalReader
+	GlobalTx         db.GlobalTransactor
+	Store            *store.Store
+	Events           events.Publisher
+	Mailer           *shared.OutboundMailer
+	Locale           *i18n.Matcher
+	TenancyMode      public.TenancyMode
+	NegCache         public.NegativeCache
+	Security         *shared.SecurityRecorder
+	SecurityAlertTTL time.Duration
 }
 
 // Service implements customer/tenant directory read lookups and authoritative host lifecycle mutations.
 type Service struct {
-	crossRead   db.CrossTenantReader
-	globalTx    db.GlobalTransactor
-	store       *store.Store
-	events      events.Publisher
-	mailer      *shared.OutboundMailer
-	locale      *i18n.Matcher
-	tenancyMode public.TenancyMode
-	negCache    public.NegativeCache
-	security    *shared.SecurityRecorder
+	crossRead        db.CrossTenantReader
+	globalTx         db.GlobalTransactor
+	store            *store.Store
+	events           events.Publisher
+	mailer           *shared.OutboundMailer
+	locale           *i18n.Matcher
+	tenancyMode      public.TenancyMode
+	negCache         public.NegativeCache
+	security         *shared.SecurityRecorder
+	securityAlertTTL time.Duration
 }
 
 // New constructs a directory Service.
@@ -69,16 +71,21 @@ func New(d Deps) *Service {
 	if locale == nil {
 		locale = i18n.DefaultMatcher()
 	}
+	securityAlertTTL := d.SecurityAlertTTL
+	if securityAlertTTL <= 0 {
+		securityAlertTTL = shared.DefaultSecurityAlertTTLHours * time.Hour
+	}
 	return &Service{
-		crossRead:   shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
-		globalTx:    d.GlobalTx,
-		store:       d.Store,
-		events:      d.Events,
-		mailer:      d.Mailer,
-		locale:      locale,
-		tenancyMode: d.TenancyMode,
-		negCache:    d.NegCache,
-		security:    d.Security,
+		crossRead:        shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
+		globalTx:         d.GlobalTx,
+		store:            d.Store,
+		events:           d.Events,
+		mailer:           d.Mailer,
+		locale:           locale,
+		tenancyMode:      d.TenancyMode,
+		negCache:         d.NegCache,
+		security:         d.Security,
+		securityAlertTTL: securityAlertTTL,
 	}
 }
 
@@ -540,6 +547,13 @@ func (s *Service) shareLockTenantOwners(
 		statuses[ownerID] = user.Status
 	}
 	return statuses, nil
+}
+
+func (s *Service) securityAlertTTLOrDefault() time.Duration {
+	if s.securityAlertTTL > 0 {
+		return s.securityAlertTTL
+	}
+	return shared.DefaultSecurityAlertTTLHours * time.Hour
 }
 
 func (s *Service) withinUserDirectoryRead(ctx context.Context, fn func(context.Context, db.GlobalReader) error) error {

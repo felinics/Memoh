@@ -110,10 +110,14 @@ func (s *Store) AttemptOrConsumeOTPChallenge(ctx context.Context, tx db.WriteTx,
 
 // CreateSession persists a session's digest and returns only its metadata.
 func (s *Store) CreateSession(ctx context.Context, exec db.GlobalExec, session public.Session, digest []byte) (public.Session, error) {
+	absoluteExpiresAt := session.AbsoluteExpiresAt
+	if absoluteExpiresAt.IsZero() {
+		absoluteExpiresAt = session.ExpiresAt
+	}
 	row, err := s.q.CreateSession(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.CreateSessionParams{
 		ID: session.ID, UserID: session.UserID.UUID(), TokenSha256: digest, UserAgentSummary: session.UserAgentSummary,
 		IpMasked: session.IPMasked, CreatedAt: session.CreatedAt, ExpiresAt: session.ExpiresAt,
-		Aal: session.AAL, StepUpVerifiedAt: session.StepUpVerifiedAt,
+		AbsoluteExpiresAt: absoluteExpiresAt, Aal: session.AAL, StepUpVerifiedAt: session.StepUpVerifiedAt,
 	})
 	return toDomainSession(row), storeError(err, "failed to create session")
 }
@@ -125,12 +129,13 @@ func (s *Store) ResolveSession(ctx context.Context, r db.GlobalReader, digest []
 		return ResolvedUserCredential{}, sessionError(err, "failed to query session")
 	}
 	return ResolvedUserCredential{
-		ID:         row.ID,
-		UserID:     public.UserIDFromUUID(row.UserID),
-		UserStatus: public.UserStatus(row.UserStatus),
-		ExpiresAt:  row.ExpiresAt,
-		LastUsedAt: &row.LastSeenAt,
-		RevokedAt:  row.RevokedAt,
+		ID:                row.ID,
+		UserID:            public.UserIDFromUUID(row.UserID),
+		UserStatus:        public.UserStatus(row.UserStatus),
+		ExpiresAt:         row.ExpiresAt,
+		AbsoluteExpiresAt: row.AbsoluteExpiresAt,
+		LastUsedAt:        &row.LastSeenAt,
+		RevokedAt:         row.RevokedAt,
 	}, nil
 }
 
@@ -144,15 +149,16 @@ func (s *Store) ResolveSessionWithTenant(ctx context.Context, r db.Reader, tenan
 		return ResolvedUserCredential{}, sessionError(err, "failed to query session")
 	}
 	return ResolvedUserCredential{
-		ID:              row.ID,
-		UserID:          public.UserIDFromUUID(row.UserID),
-		UserStatus:      public.UserStatus(row.UserStatus),
-		ExpiresAt:       row.ExpiresAt,
-		LastUsedAt:      &row.LastSeenAt,
-		RevokedAt:       row.RevokedAt,
-		TenantStatus:    public.TenantStatus(row.TenantStatus),
-		TenantSuspended: row.TenantSuspendedAt != nil,
-		TenantRole:      public.Role(row.TenantRole),
+		ID:                row.ID,
+		UserID:            public.UserIDFromUUID(row.UserID),
+		UserStatus:        public.UserStatus(row.UserStatus),
+		ExpiresAt:         row.ExpiresAt,
+		AbsoluteExpiresAt: row.AbsoluteExpiresAt,
+		LastUsedAt:        &row.LastSeenAt,
+		RevokedAt:         row.RevokedAt,
+		TenantStatus:      public.TenantStatus(row.TenantStatus),
+		TenantSuspended:   row.TenantSuspendedAt != nil,
+		TenantRole:        public.Role(row.TenantRole),
 	}, nil
 }
 
@@ -251,12 +257,39 @@ func (s *Store) RevokeOtherSessions(ctx context.Context, exec db.GlobalExec, use
 	return digests, storeError(err, "failed to revoke sessions")
 }
 
-// TouchSession advances last_seen_at only for an owned, live session whose previous timestamp is at or before cutoff.
-func (s *Store) TouchSession(ctx context.Context, exec db.GlobalExec, userID public.UserID, id uuid.UUID, at, cutoff time.Time) (bool, error) {
+// TouchSession advances last_seen_at only for an owned, live session matching tokenSHA256 whose previous timestamp is at or before cutoff.
+func (s *Store) TouchSession(ctx context.Context, exec db.GlobalExec, userID public.UserID, id uuid.UUID, tokenSHA256 []byte, at, cutoff time.Time) (bool, error) {
 	n, err := s.q.TouchSession(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.TouchSessionParams{
-		UserID: userID.UUID(), ID: id, At: at, Cutoff: cutoff,
+		UserID: userID.UUID(), ID: id, TokenSha256: tokenSHA256, At: at, Cutoff: cutoff,
 	})
 	return n != 0, storeError(err, "failed to touch session")
+}
+
+// RenewSession atomically extends expires_at (clamped to absolute_expires_at) and advances last_seen_at
+// for a live, unrevoked session matching tokenSHA256. Returns (zero, false, nil) when no row was updated.
+func (s *Store) RenewSession(
+	ctx context.Context,
+	exec db.GlobalExec,
+	userID public.UserID,
+	id uuid.UUID,
+	tokenSHA256 []byte,
+	at, renewalCutoff, targetExpiresAt time.Time,
+) (time.Time, bool, error) {
+	newExp, err := s.q.RenewSession(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.RenewSessionParams{
+		TargetExpiresAt: targetExpiresAt.UTC(),
+		At:              at.UTC(),
+		ID:              id,
+		UserID:          userID.UUID(),
+		TokenSha256:     tokenSHA256,
+		RenewalCutoff:   renewalCutoff.UTC(),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, storeError(err, "failed to renew session")
+	}
+	return newExp.UTC(), true, nil
 }
 
 // UpdateUserStatus updates a customer account status under an administrative lifecycle transition.
@@ -282,8 +315,8 @@ func (s *Store) InsertAuthSecurityEvent(ctx context.Context, exec db.GlobalExec,
 func toDomainSession(row sqlcgen.CreateSessionRow) public.Session {
 	return public.Session{
 		ID: row.ID, UserID: public.UserIDFromUUID(row.UserID), UserAgentSummary: row.UserAgentSummary, IPMasked: row.IpMasked,
-		CreatedAt: row.CreatedAt, LastSeenAt: row.LastSeenAt, ExpiresAt: row.ExpiresAt, RevokedAt: row.RevokedAt,
-		AAL: row.Aal, StepUpVerifiedAt: row.StepUpVerifiedAt,
+		CreatedAt: row.CreatedAt, LastSeenAt: row.LastSeenAt, ExpiresAt: row.ExpiresAt, AbsoluteExpiresAt: row.AbsoluteExpiresAt,
+		RevokedAt: row.RevokedAt, AAL: row.Aal, StepUpVerifiedAt: row.StepUpVerifiedAt,
 	}
 }
 

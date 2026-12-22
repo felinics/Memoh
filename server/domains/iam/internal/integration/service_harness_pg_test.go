@@ -86,6 +86,7 @@ type harnessConfig struct {
 	fedSettings           shared.FederationSettings
 	rateSettings          shared.RateLimitSettings
 	useFakeLimiter        bool
+	customLimiter         redis.RateLimiter
 	withMailer            bool
 	withAvatars           bool
 	withWebAuthn          bool
@@ -111,7 +112,8 @@ func defaultHarnessConfig() harnessConfig {
 			SingleTenantName:    "Memoh",
 			SingleTenantSlug:    "default",
 			Admission:           public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true},
-			SessionTTL:          24 * time.Hour,
+			SessionIdleTTL:      24 * time.Hour,
+			SessionMaxTTL:       72 * time.Hour,
 			StepUpWindow:        5 * time.Minute,
 			FirstFactorWindow:   15 * time.Minute,
 			FactorChallengeTTL:  5 * time.Minute,
@@ -165,6 +167,10 @@ func withGoogleIDTokenVerifier(v iamspi.IDTokenVerifier) harnessOption {
 
 func withFakeLimiter() harnessOption {
 	return func(c *harnessConfig) { c.useFakeLimiter = true }
+}
+
+func withRateLimiter(l redis.RateLimiter) harnessOption {
+	return func(c *harnessConfig) { c.customLimiter = l }
 }
 
 func withMailer() harnessOption {
@@ -263,10 +269,13 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 	)
 
 	var limiter redis.RateLimiter
-	if cfg.useFakeLimiter {
+	switch {
+	case cfg.customLimiter != nil:
+		limiter = cfg.customLimiter
+	case cfg.useFakeLimiter:
 		h.fakeLimiter = redistest.NewFakeRateLimiter(true)
 		limiter = h.fakeLimiter
-	} else {
+	default:
 		limiter = redis.NewMemoryRateLimiterWithClock(h.clock.Now)
 	}
 
@@ -370,15 +379,16 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 	})
 
 	h.dirSvc = directory.New(directory.Deps{
-		SystemReader: workerPool,
-		GlobalReader: adminRO,
-		GlobalTx:     appPool,
-		Store:        h.store,
-		Events:       h.pub,
-		Mailer:       h.mailer,
-		TenancyMode:  h.settings.TenancyMode,
-		NegCache:     h.negCache,
-		Security:     h.security,
+		SystemReader:     workerPool,
+		GlobalReader:     adminRO,
+		GlobalTx:         appPool,
+		Store:            h.store,
+		Events:           h.pub,
+		Mailer:           h.mailer,
+		TenancyMode:      h.settings.TenancyMode,
+		SecurityAlertTTL: h.settings.SecurityAlertTTLOrDefault(),
+		NegCache:         h.negCache,
+		Security:         h.security,
 	})
 
 	h.identitySvc = identity.New(identity.Deps{
@@ -603,11 +613,17 @@ func (h *iamServiceHarness) seedSession(userID public.UserID, opts ...func(*publ
 	if lastSeen.IsZero() {
 		lastSeen = s.CreatedAt
 	}
+	s.LastSeenAt = lastSeen
+	absExp := s.AbsoluteExpiresAt
+	if absExp.IsZero() {
+		absExp = s.ExpiresAt
+	}
+	s.AbsoluteExpiresAt = absExp
 	_, err = h.observer.Exec(h.t.Context(), `
-		INSERT INTO public.iam_sessions (id, user_id, token_sha256, user_agent_summary, ip_masked, aal, step_up_verified_at, created_at, last_seen_at, expires_at, revoked_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		INSERT INTO public.iam_sessions (id, user_id, token_sha256, user_agent_summary, ip_masked, aal, step_up_verified_at, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		s.ID, s.UserID.UUID(), digest[:], s.UserAgentSummary, s.IPMasked, s.AAL, s.StepUpVerifiedAt,
-		s.CreatedAt, lastSeen, s.ExpiresAt, s.RevokedAt,
+		s.CreatedAt, lastSeen, s.ExpiresAt, absExp, s.RevokedAt,
 	)
 	okResult(h.t, err)
 	return s, rawToken

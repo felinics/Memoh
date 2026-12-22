@@ -68,6 +68,10 @@ const (
 	HeaderCaptchaProvider = "X-Memoh-Captcha-Provider"
 	// HeaderCaptchaToken is the HTTP request header carrying the single-use captcha verification token.
 	HeaderCaptchaToken = "X-Memoh-Captcha-Token" //nolint:gosec // G101: HTTP header name constant, not credential material.
+	// HeaderSessionActivity is the optional HTTP request header allowing clients to mark passive background requests.
+	HeaderSessionActivity = "X-Memoh-Session-Activity"
+	// SessionActivityPassive is the HeaderSessionActivity value that opts a request out of sliding session renewal.
+	SessionActivityPassive = "passive"
 
 	// CacheControlNoStore disables HTTP caching on sensitive endpoints.
 	CacheControlNoStore = "no-store"

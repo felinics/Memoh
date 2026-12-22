@@ -26,6 +26,7 @@ import (
 const (
 	defaultMFATicketTTL       = time.Duration(shared.DefaultFactorChallengeTTLMinutes) * time.Minute
 	defaultSignupTicketTTL    = time.Duration(shared.DefaultSignupTicketTTLMinutes) * time.Minute
+	defaultOAuthStateTTL      = time.Duration(shared.DefaultOAuthStateTTLMinutes) * time.Minute
 	defaultOneTapNonceTTL     = time.Duration(shared.DefaultOAuthStateTTLMinutes) * time.Minute
 	defaultAdmissionTicketTTL = 15 * time.Minute
 
@@ -185,6 +186,7 @@ type Options struct {
 	SessionCookieName        string
 	MFATicketTTL             time.Duration
 	SignupTicketTTL          time.Duration
+	OAuthStateTTL            time.Duration
 	OneTapNonceTTL           time.Duration
 	AdmissionTicketTTL       time.Duration
 	PublicBaseURL            string
@@ -283,6 +285,13 @@ func (o Options) signupTicketTTL() time.Duration {
 		return o.SignupTicketTTL
 	}
 	return defaultSignupTicketTTL
+}
+
+func (o Options) oauthStateTTL() time.Duration {
+	if o.OAuthStateTTL > 0 {
+		return o.OAuthStateTTL
+	}
+	return defaultOAuthStateTTL
 }
 
 func (o Options) oneTapNonceTTL() time.Duration {

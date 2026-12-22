@@ -424,14 +424,17 @@ func (h *SessionHelper) IssueBrowserSession(
 		return public.LoginResult{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate session")
 	}
 	digest := crypto.SHA256Sum(token)
+	maxTTL := h.settings.SessionMaxTTLOrDefault()
+	idleTTL := min(h.settings.SessionIdleTTLOrDefault(), maxTTL)
 	metadata := public.Session{
-		ID:               uuid.NewV4(),
-		UserID:           user.ID,
-		UserAgentSummary: authctx.SummarizeUserAgent(client.UserAgent),
-		IPMasked:         authctx.MaskIP(client.ClientIP),
-		CreatedAt:        now,
-		ExpiresAt:        now.Add(h.settings.SessionTTL),
-		AAL:              AAL1,
+		ID:                uuid.NewV4(),
+		UserID:            user.ID,
+		UserAgentSummary:  authctx.SummarizeUserAgent(client.UserAgent),
+		IPMasked:          authctx.MaskIP(client.ClientIP),
+		CreatedAt:         now,
+		ExpiresAt:         now.Add(idleTTL),
+		AbsoluteExpiresAt: now.Add(maxTTL),
+		AAL:               AAL1,
 	}
 	switch assurance {
 	case AssuranceAAL2:

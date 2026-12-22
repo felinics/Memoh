@@ -235,6 +235,7 @@ func TestIdentityListSessionsEmailChangeBucketsAndUnifiedFlowPG(t *testing.T) {
 			t.Parallel()
 			h := newIAMServiceHarness(t, withMailer(), withSettings(func(s *shared.CustomerSettings) {
 				s.OTPPepper = config.NewSecret("test-otp-pepper-32-characters-long")
+				s.SecurityAlertTTL = 48 * time.Hour
 			}))
 			now := h.currentNow()
 			user := h.seedUser(func(u *public.User) { u.Email, u.EmailNormalized = "old@example.com", "old@example.com" })
@@ -280,8 +281,10 @@ func TestIdentityListSessionsEmailChangeBucketsAndUnifiedFlowPG(t *testing.T) {
 				t.Fatal("ConfirmEmailChange did not revoke other sessions")
 			}
 			alerts = h.fakeMailer.SecurityAlerts()
-			if len(alerts) != 2 || alerts[1].ToEmail != "old@example.com" || alerts[1].AlertKind != public.SecurityAlertEmailChanged {
-				t.Fatalf("expected SecurityAlertEmailChanged to old@example.com, got %+v", alerts)
+			if len(alerts) != 2 || alerts[1].ToEmail != "old@example.com" ||
+				alerts[1].AlertKind != public.SecurityAlertEmailChanged ||
+				!alerts[1].ExpiresAt.Equal(now.Add(48*time.Hour)) {
+				t.Fatalf("expected SecurityAlertEmailChanged to old@example.com with 48h ExpiresAt, got %+v", alerts)
 			}
 
 			// 4. Five wrong attempts permanently lock out a subsequent pending change.

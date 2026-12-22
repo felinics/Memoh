@@ -237,6 +237,9 @@ func validateProtoPublicMethod(plane commonv1.Plane, proc string, ext *commonv1.
 	if ext.GetPermission() != "" {
 		return fmt.Sprintf("AUTH_REQUIREMENT_PUBLIC procedure %s must not set permission %q", proc, ext.GetPermission())
 	}
+	if ext.GetSkipSessionRenewal() {
+		return fmt.Sprintf("AUTH_REQUIREMENT_PUBLIC procedure %s must not set skip_session_renewal=true", proc)
+	}
 	return ""
 }
 
@@ -264,6 +267,9 @@ func validateProtoInternalMethod(proc string, ext *commonv1.MethodAuthRule) stri
 	}
 	if ext.GetPermission() != "" {
 		return fmt.Sprintf("PLANE_INTERNAL procedure %s must not set permission %q", proc, ext.GetPermission())
+	}
+	if ext.GetSkipSessionRenewal() {
+		return fmt.Sprintf("PLANE_INTERNAL procedure %s must not set skip_session_renewal=true", proc)
 	}
 	return ""
 }

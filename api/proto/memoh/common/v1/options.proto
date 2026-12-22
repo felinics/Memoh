@@ -39,6 +39,9 @@ message MethodAuthRule {
   AuthScope scope = 2;
   bool allow_machine = 3;
   string permission = 4;
+  // Opts an authenticated non-internal RPC out of sliding browser-session renewal
+  // (used by inherently passive polling and session-terminating RPCs).
+  bool skip_session_renewal = 5;
 }
 
 // CaptchaRule declares an optional human-verification action enforced on a non-machine customer-plane unary RPC.

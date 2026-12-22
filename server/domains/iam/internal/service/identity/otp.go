@@ -597,7 +597,9 @@ func (s *Service) finalizeVerifiedOTPDecision(ctx context.Context, out LoginDeci
 		return LoginDecision{Result: signupRes}, nil
 	}
 	if out.Email == "" && out.VerifiedAdmissionEmail != "" {
-		out.Result.AdmissionTicket = s.IssueAdmissionTicketIfEligible(ctx, out)
+		issued := s.IssueAdmissionTicketIfEligible(ctx, out)
+		out.Result.AdmissionTicket = issued.Token
+		out.Result.AdmissionTicketTTL = issued.TTL
 	}
 	return out, nil
 }
@@ -737,11 +739,11 @@ func (s *Service) decideSignup(
 // IssueAdmissionTicketIfEligible mints a short-lived opaque admission ticket outside any PostgreSQL
 // transaction when a verified signup was paused by restricted admission and an AdmissionTicketIssuer
 // is configured. Transient store errors degrade gracefully.
-func (s *Service) IssueAdmissionTicketIfEligible(ctx context.Context, decision LoginDecision) string {
+func (s *Service) IssueAdmissionTicketIfEligible(ctx context.Context, decision LoginDecision) iamspi.IssuedAdmissionTicket {
 	if decision.VerifiedAdmissionEmail == "" || s.admissionTicketIssuer == nil {
-		return ""
+		return iamspi.IssuedAdmissionTicket{}
 	}
-	ticket, err := s.admissionTicketIssuer.IssueAdmissionTicket(ctx, iamspi.AdmissionTicketInput{
+	issued, err := s.admissionTicketIssuer.IssueAdmissionTicket(ctx, iamspi.AdmissionTicketInput{
 		Outcome:         decision.Result.Outcome,
 		EmailNormalized: decision.VerifiedAdmissionEmail,
 		DisplayName:     decision.VerifiedAdmissionDisplayName,
@@ -752,9 +754,13 @@ func (s *Service) IssueAdmissionTicketIfEligible(ctx context.Context, decision L
 			slog.String("outcome", string(decision.Result.Outcome)),
 			slog.Any("error", err),
 		)
-		return ""
+		return iamspi.IssuedAdmissionTicket{}
 	}
-	return strings.TrimSpace(ticket)
+	issued.Token = strings.TrimSpace(issued.Token)
+	if issued.Token == "" {
+		return iamspi.IssuedAdmissionTicket{}
+	}
+	return issued
 }
 
 func (s *Service) resolveSingleTenantSignupContext(

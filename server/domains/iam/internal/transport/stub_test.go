@@ -304,6 +304,20 @@ func (s *stubTransportService) FinishPasskeyMFAChallenge(_ context.Context, tick
 	return s.loginResult, nil
 }
 
+func (s *stubTransportService) StartOAuth(_ context.Context, _, _, _, _, _, _, _ string) (public.OAuthStart, error) {
+	return public.OAuthStart{
+		AuthorizeURL:   "https://github.com/login/oauth/authorize?state=st1",
+		BrowserBinding: "browser-binding-1",
+	}, nil
+}
+
+func (s *stubTransportService) BeginOAuthLink(_ context.Context, _ public.SessionActor, _, _ string) (public.OAuthStart, error) {
+	return public.OAuthStart{
+		AuthorizeURL:   "https://github.com/login/oauth/authorize?state=link1",
+		BrowserBinding: "browser-binding-link-1",
+	}, nil
+}
+
 func (s *stubTransportService) FinishOAuth(_ context.Context, in public.OAuthCallbackInput) (public.OAuthLogin, bool, error) {
 	s.lastOAuthIn = in
 	consumed := true

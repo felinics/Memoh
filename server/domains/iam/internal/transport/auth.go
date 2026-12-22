@@ -488,7 +488,7 @@ func (h *AuthHandler) CompleteSignup(ctx context.Context, req *iamv1.CompleteSig
 		resp.ActiveTenantId = login.GetActiveTenantId()
 	case public.AuthOutcomeWaitlistRequired:
 		if strings.TrimSpace(out.AdmissionTicket) != "" {
-			setAdmissionTicketCookie(ctx, h.options, out.AdmissionTicket)
+			setAdmissionTicketCookie(ctx, h.options, out.AdmissionTicket, out.AdmissionTicketTTL)
 		}
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
 	case public.AuthOutcomeInviteRequired:
@@ -534,7 +534,7 @@ func (h *AuthHandler) buildPrimaryLoginResponse(ctx context.Context, out public.
 	case public.AuthOutcomeWaitlistRequired:
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_WAITLIST_REQUIRED
 		if strings.TrimSpace(out.AdmissionTicket) != "" {
-			setAdmissionTicketCookie(ctx, h.options, out.AdmissionTicket)
+			setAdmissionTicketCookie(ctx, h.options, out.AdmissionTicket, out.AdmissionTicketTTL)
 		}
 	case public.AuthOutcomeInviteRequired:
 		resp.Outcome = iamv1.AuthOutcome_AUTH_OUTCOME_INVITE_REQUIRED

@@ -105,6 +105,16 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 						Permission:   "iam:tenant:read",
 					},
 				},
+				{
+					Name: "PassiveAccountPoll",
+					Auth: &commonv1.MethodAuthRule{
+						Auth:               commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+						Scope:              commonv1.AuthScope_AUTH_SCOPE_ACCOUNT,
+						AllowMachine:       true,
+						Permission:         "notifications:inbox:read",
+						SkipSessionRenewal: true,
+					},
+				},
 			},
 			wantValid: true,
 		},
@@ -116,6 +126,13 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 			methods: []rpckittest.MethodSpec{
 				{Name: "StaffLogin", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC}},
 				{Name: "StaffSession", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED}},
+				{
+					Name: "StaffLogout",
+					Auth: &commonv1.MethodAuthRule{
+						Auth:               commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+						SkipSessionRenewal: true,
+					},
+				},
 				{
 					Name: "StaffWrite",
 					Auth: &commonv1.MethodAuthRule{
@@ -172,10 +189,31 @@ func TestCheckServiceDescriptorAuthMatrix(t *testing.T) {
 			},
 		},
 		{
+			name:    "rejects_customer_public_with_skip_session_renewal",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+			methods: []rpckittest.MethodSpec{
+				{Name: "BadPublicSkip", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC, SkipSessionRenewal: true}},
+			},
+		},
+		{
+			name:    "rejects_staff_public_with_skip_session_renewal",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_STAFF},
+			methods: []rpckittest.MethodSpec{
+				{Name: "BadStaffPublicSkip", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC, SkipSessionRenewal: true}},
+			},
+		},
+		{
 			name:    "rejects_internal_with_permission",
 			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_INTERNAL},
 			methods: []rpckittest.MethodSpec{
 				{Name: "BadInternal", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, Permission: "staff:read"}},
+			},
+		},
+		{
+			name:    "rejects_internal_with_skip_session_renewal",
+			svcRule: &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_INTERNAL},
+			methods: []rpckittest.MethodSpec{
+				{Name: "BadInternalSkip", Auth: &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED, SkipSessionRenewal: true}},
 			},
 		},
 		{

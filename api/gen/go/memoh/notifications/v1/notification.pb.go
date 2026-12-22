@@ -863,10 +863,10 @@ const file_memoh_notifications_v1_notification_proto_rawDesc = "" +
 	"\x10_scope_tenant_idB\v\n" +
 	"\t_category\"h\n" +
 	"\x18ResetPreferencesResponse\x12L\n" +
-	"\vpreferences\x18\x01 \x03(\v2*.memoh.notifications.v1.CategoryPreferenceR\vpreferences2\x8c\n" +
+	"\vpreferences\x18\x01 \x03(\v2*.memoh.notifications.v1.CategoryPreferenceR\vpreferences2\x8e\n" +
 	"\n" +
-	"\x13NotificationService\x12\x98\x01\n" +
-	"\x0eGetUnreadCount\x12-.memoh.notifications.v1.GetUnreadCountRequest\x1a..memoh.notifications.v1.GetUnreadCountResponse\"'\x8a\xb5\x18 \b\x02\x10\x01\x18\x01\"\x18notifications:inbox:read\x90\x02\x01\x12\x98\x01\n" +
+	"\x13NotificationService\x12\x9a\x01\n" +
+	"\x0eGetUnreadCount\x12-.memoh.notifications.v1.GetUnreadCountRequest\x1a..memoh.notifications.v1.GetUnreadCountResponse\")\x8a\xb5\x18\"\b\x02\x10\x01\x18\x01\"\x18notifications:inbox:read(\x01\x90\x02\x01\x12\x98\x01\n" +
 	"\x0eListInboxItems\x12-.memoh.notifications.v1.ListInboxItemsRequest\x1a..memoh.notifications.v1.ListInboxItemsResponse\"'\x8a\xb5\x18 \b\x02\x10\x01\x18\x01\"\x18notifications:inbox:read\x90\x02\x01\x12\x9f\x01\n" +
 	"\x11MarkInboxItemRead\x120.memoh.notifications.v1.MarkInboxItemReadRequest\x1a1.memoh.notifications.v1.MarkInboxItemReadResponse\"%\x8a\xb5\x18!\b\x02\x10\x01\x18\x01\"\x19notifications:inbox:write\x12\x9c\x01\n" +
 	"\x10MarkAllInboxRead\x12/.memoh.notifications.v1.MarkAllInboxReadRequest\x1a0.memoh.notifications.v1.MarkAllInboxReadResponse\"%\x8a\xb5\x18!\b\x02\x10\x01\x18\x01\"\x19notifications:inbox:write\x12\x99\x01\n" +

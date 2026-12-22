@@ -111,11 +111,20 @@ type AdmissionTicketInput struct {
 	Locale string
 }
 
+// IssuedAdmissionTicket carries a newly minted opaque admission ticket and its authoritative lifetime.
+type IssuedAdmissionTicket struct {
+	// Token is the raw opaque admission ticket returned once for HttpOnly cookie transport, or "" when no ticket applies.
+	Token string `json:"-"`
+	// TTL is the authoritative lifetime of Token used to bound the browser cookie Max-Age.
+	TTL time.Duration
+}
+
 // AdmissionTicketIssuer is an optional SPI capability wired via Extension.AdmissionTicketIssuer
 // to issue a short-lived opaque ticket outside PostgreSQL transactions when restricted signup
 // pauses a verified email identity.
 type AdmissionTicketIssuer interface {
 	// IssueAdmissionTicket persists a short-lived ticket outside any database transaction and returns
-	// its raw opaque token once for HttpOnly cookie transport, or "" when no ticket applies.
-	IssueAdmissionTicket(ctx context.Context, in AdmissionTicketInput) (string, error)
+	// its raw opaque token and authoritative lifetime once for HttpOnly cookie transport, or an empty
+	// Token when no ticket applies.
+	IssueAdmissionTicket(ctx context.Context, in AdmissionTicketInput) (IssuedAdmissionTicket, error)
 }

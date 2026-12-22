@@ -101,8 +101,8 @@ func IssueCustomerSessionCookie(t *testing.T, appPool *db.Pool, userID iampub.Us
 	now := time.Now().UTC()
 	if _, err := appPool.RawPool().Exec(
 		t.Context(),
-		`INSERT INTO iam_sessions (id, user_id, token_sha256, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, aal)
-		 VALUES ($1, $2, $3, 'harness', '127.0.0.1', $4, $4, $5, 'AAL1')`,
+		`INSERT INTO iam_sessions (id, user_id, token_sha256, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, aal)
+		 VALUES ($1, $2, $3, 'harness', '127.0.0.1', $4, $4, $5, $5, 'AAL1')`,
 		uuid.NewV4(),
 		userID.UUID(),
 		digest[:],

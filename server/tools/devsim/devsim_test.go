@@ -79,8 +79,12 @@ type mockEdgeAuthenticator struct {
 	fn func(r *http.Request) (authctx.AuthContext, error)
 }
 
-func (a mockEdgeAuthenticator) Authenticate(r *http.Request) (authctx.AuthContext, error) {
-	return a.fn(r)
+func (a mockEdgeAuthenticator) Authenticate(r *http.Request) (httpkit.AuthResult, error) {
+	ac, err := a.fn(r)
+	if err != nil {
+		return httpkit.AuthResult{}, err
+	}
+	return httpkit.AuthResult{Context: ac}, nil
 }
 
 func newMockOSSBackend() *mockOSSBackend {

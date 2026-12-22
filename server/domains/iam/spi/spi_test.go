@@ -116,8 +116,8 @@ func (stubSignupAdmissionHook) EraseCustomerAdmissionTx(context.Context, db.Glob
 	return nil
 }
 
-func (stubAdmissionTicketIssuer) IssueAdmissionTicket(context.Context, iamspi.AdmissionTicketInput) (string, error) {
-	return "", nil
+func (stubAdmissionTicketIssuer) IssueAdmissionTicket(context.Context, iamspi.AdmissionTicketInput) (iamspi.IssuedAdmissionTicket, error) {
+	return iamspi.IssuedAdmissionTicket{}, nil
 }
 
 func TestTenantAdmissionMiddlewaresRunSameTxInOrder(t *testing.T) {

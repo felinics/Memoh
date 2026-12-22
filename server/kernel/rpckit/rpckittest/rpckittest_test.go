@@ -223,13 +223,13 @@ func TestNewEdgeServerHeaderAuthAndStaticAuth(t *testing.T) {
 		t.Fatalf("new request: %v", err)
 	}
 	req.Header.Set(httpkit.HeaderAuthorization, "Bearer default-tok")
-	gotAC, err := defaultAuth.Authenticate(req)
-	if err != nil || gotAC.Plane != authctx.PlaneCustomer || gotAC.ActorID != actorID {
-		t.Fatalf("default HeaderAuth = (%+v, %v), want customer actor %s", gotAC, err, actorID)
+	gotRes, err := defaultAuth.Authenticate(req)
+	if err != nil || gotRes.Context.Plane != authctx.PlaneCustomer || gotRes.Context.ActorID != actorID || gotRes.Activity != nil {
+		t.Fatalf("default HeaderAuth = (%+v, %v), want customer actor %s with nil Activity", gotRes, err, actorID)
 	}
-	anonAC, err := defaultAuth.Authenticate(nil)
-	if err != nil || anonAC.Plane != authctx.PlaneAnonymous {
-		t.Fatalf("HeaderAuth(nil) = (%+v, %v), want anonymous", anonAC, err)
+	anonRes, err := defaultAuth.Authenticate(nil)
+	if err != nil || anonRes.Context.Plane != authctx.PlaneAnonymous || anonRes.Activity != nil {
+		t.Fatalf("HeaderAuth(nil) = (%+v, %v), want anonymous with nil Activity", anonRes, err)
 	}
 
 	// WithStaticAuth authenticates every request without headers.

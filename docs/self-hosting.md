@@ -327,6 +327,8 @@ iam:
   local_password:
     enabled: false # set false when using OIDC, social OAuth, or host-injected OutboundMailer
   session_cookie_name: "__Host-memoh_sid"
+  session_idle_ttl_hours: 168
+  session_max_ttl_hours: 720
   webauthn:
     rp_id: "example.com"
     rp_display_name: "Memoh"

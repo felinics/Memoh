@@ -179,7 +179,9 @@ CREATE TABLE public.iam_sessions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at TIMESTAMPTZ NOT NULL,
-    revoked_at TIMESTAMPTZ
+    absolute_expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    CONSTRAINT iam_sessions_expires_bounds_check CHECK (expires_at <= absolute_expires_at)
 );
 
 CREATE INDEX idx_iam_sessions_user_id
@@ -422,7 +424,7 @@ BEGIN
             public.iam_auth_security_events
             TO role_app_tenant;
         GRANT UPDATE (attempts, consumed_at, expires_at) ON public.iam_otp_challenges TO role_app_tenant;
-        GRANT UPDATE (token_sha256, aal, step_up_verified_at, last_seen_at, revoked_at) ON public.iam_sessions TO role_app_tenant;
+        GRANT UPDATE (token_sha256, aal, step_up_verified_at, last_seen_at, expires_at, revoked_at) ON public.iam_sessions TO role_app_tenant;
         GRANT UPDATE (token_sha256, status, expires_at, accepted_by_user_id, accepted_at, updated_at) ON public.iam_tenant_invitations TO role_app_tenant;
         GRANT UPDATE (grace_ends_at, last_used_at, revoked_at) ON public.iam_tenant_api_keys, public.iam_personal_access_tokens TO role_app_tenant;
         GRANT DELETE ON public.iam_otp_challenges, public.iam_tenant_invitations,

@@ -583,8 +583,13 @@
           "description": "Optional dedicated object storage (local filesystem or S3-compatible bucket) and optional CDN public_base_url for user and tenant avatars (omitting or driver=none disables avatar upload)",
           "$ref": "#/$defs/StorageStoreConfig"
         },
+        "cleanup_batch_limit": {
+          "description": "Maximum expired rows deleted per batch during periodic IAM cleanup (1 to 50000; defaults to 2000)",
+          "type": "integer",
+          "default": 2000
+        },
         "cleanup_interval": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
+          "description": "Interval between periodic expired IAM operational artifact cleanup runs (1m to 24h; defaults to 1h)",
           "type": "string",
           "default": "1h0m0s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -594,7 +599,7 @@
           ]
         },
         "cleanup_timeout": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
+          "description": "Per-run timeout for periodic expired IAM operational artifact cleanup (5s to 10m; defaults to 30s)",
           "type": "string",
           "default": "30s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -622,26 +627,37 @@
           "default": "Personal Team"
         },
         "device_code_ttl_minutes": {
+          "description": "Lifetime in minutes of RFC 8628 CLI device authorization grants (1 to 60; defaults to 10)",
           "type": "integer",
           "default": 10
         },
         "device_poll_interval_seconds": {
+          "description": "Minimum polling interval in seconds for RFC 8628 CLI device token polling (1 to 60; defaults to 5)",
           "type": "integer",
           "default": 5
         },
+        "device_poll_rate_limit_window": {
+          "description": "Rolling rate-limit window applied to RFC 8628 device token polling buckets (10s to 1h; defaults to 1m)",
+          "type": "string",
+          "default": "1m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
         "email_change_ttl_minutes": {
+          "description": "Lifetime in minutes of pending email change verification requests (1 to 120; defaults to 20)",
           "type": "integer",
           "default": 20
         },
-        "factor_alert_ttl_hours": {
-          "type": "integer",
-          "default": 24
-        },
         "factor_challenge_ttl_minutes": {
+          "description": "Lifetime in minutes of WebAuthn and MFA factor challenges (1 to 30; defaults to 5)",
           "type": "integer",
           "default": 5
         },
         "first_factor_window_minutes": {
+          "description": "Session recency window in minutes allowing first strong-factor enrollment without step-up (1 to 60; defaults to 15)",
           "type": "integer",
           "default": 15
         },
@@ -650,6 +666,7 @@
           "default": "http://localhost:3000"
         },
         "invitation_ttl_hours": {
+          "description": "Lifetime in hours of pending tenant membership invitations (1 to 720; defaults to 168)",
           "type": "integer",
           "default": 168
         },
@@ -670,6 +687,7 @@
           "$ref": "#/$defs/IamCustomerOAuthConfig"
         },
         "oauth_state_ttl_minutes": {
+          "description": "Lifetime in minutes of OAuth state, browser ceremony cookies, and Google One Tap nonces (1 to 60; defaults to 10)",
           "type": "integer",
           "default": 10
         },
@@ -683,6 +701,7 @@
           "writeOnly": true
         },
         "otp_ttl_minutes": {
+          "description": "Lifetime in minutes of email OTP and magic link challenges (1 to 60; defaults to 10)",
           "type": "integer",
           "default": 10
         },
@@ -690,14 +709,17 @@
           "$ref": "#/$defs/HttpclientConfig"
         },
         "pat_default_ttl_days": {
+          "description": "Default lifetime in days for newly issued Personal Access Tokens (1 to pat_max_ttl_days; defaults to 90)",
           "type": "integer",
           "default": 90
         },
         "pat_max_rotation_grace_hours": {
+          "description": "Maximum allowed overlap window in hours during PAT or Tenant API key rotation (1 to 168; defaults to 24)",
           "type": "integer",
           "default": 24
         },
         "pat_max_ttl_days": {
+          "description": "Maximum allowed lifetime in days for Personal Access Tokens (pat_default_ttl_days to 365; defaults to 365)",
           "type": "integer",
           "default": 365
         },
@@ -730,16 +752,47 @@
           "type": "integer",
           "default": 30
         },
+        "purge_sweeper_interval": {
+          "description": "Interval between periodic recovery sweeper scans for overdue pending-deletion tenants (1m to 24h; defaults to 15m)",
+          "type": "string",
+          "default": "15m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "rate_limit_window": {
+          "description": "Rolling rate-limit window applied to IAM public, auth-action, and invitation buckets (10s to 24h; defaults to 10m)",
+          "type": "string",
+          "default": "10m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
         "routes": {
           "$ref": "#/$defs/IamRoutesConfig"
+        },
+        "security_alert_ttl_hours": {
+          "description": "Lifetime in hours of direct security alert email delivery jobs (1 to 168; defaults to 24)",
+          "type": "integer",
+          "default": 24
         },
         "session_cookie_name": {
           "type": "string",
           "default": "__Host-memoh_sid"
         },
-        "session_ttl_hours": {
+        "session_idle_ttl_hours": {
+          "description": "Idle timeout in hours for customer browser sessions with bounded sliding renewal (1 to session_max_ttl_hours; defaults to 168)",
           "type": "integer",
           "default": 168
+        },
+        "session_max_ttl_hours": {
+          "description": "Absolute maximum lifetime in hours for customer browser sessions regardless of activity (session_idle_ttl_hours to 8760; defaults to 720)",
+          "type": "integer",
+          "default": 720
         },
         "signup": {
           "description": "Optional pre-signup confirmation ceremony and required legal agreement configuration",
@@ -751,6 +804,7 @@
           "default": 15
         },
         "step_up_window_minutes": {
+          "description": "Freshness window in minutes after step-up reauthentication for sensitive account mutations (1 to 60 and <= session_idle_ttl_hours*60; defaults to 5)",
           "type": "integer",
           "default": 5
         },
@@ -759,6 +813,7 @@
           "$ref": "#/$defs/IamTenancyConfig"
         },
         "tenant_deletion_grace_days": {
+          "description": "Grace period in days before a scheduled tenant deletion is permanently purged (1 to 90; defaults to 7)",
           "type": "integer",
           "default": 7
         },

@@ -266,11 +266,13 @@ func newModuleJobOptions(cfg Config, deps Dependencies, avatars *avatar.Store) i
 		avatarDeleter = avatars
 	}
 	return iamjobs.Options{
-		Enqueuer:        deps.Jobs,
-		Avatars:         avatarDeleter,
-		CleanupInterval: cfg.CleanupInterval,
-		CleanupTimeout:  cfg.CleanupTimeout,
-		Now:             deps.Now,
+		Enqueuer:             deps.Jobs,
+		Avatars:              avatarDeleter,
+		PurgeSweeperInterval: cfg.PurgeSweeperInterval,
+		CleanupInterval:      cfg.CleanupInterval,
+		CleanupTimeout:       cfg.CleanupTimeout,
+		CleanupBatchLimit:    cfg.CleanupBatchLimit,
+		Now:                  deps.Now,
 	}
 }
 
@@ -349,7 +351,8 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader, GlobalTx: w.infra.globalTx,
 		Store:  w.store,
 		Events: w.deps.Events, Mailer: w.mailer, Locale: w.deps.LocaleMatcher, TenancyMode: w.cfg.Tenancy.Mode,
-		NegCache: w.infra.negCache, Security: w.security,
+		SecurityAlertTTL: w.custSettings.SecurityAlertTTLOrDefault(),
+		NegCache:         w.infra.negCache, Security: w.security,
 	})
 	return wiredServices{
 		tenant: tenantSvc, factor: factorSvc, credential: credSvc,
@@ -394,7 +397,8 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		OTPPepper:                 cfg.OTPPepper,
 		OTPTTL:                    time.Duration(cfg.OTPTTLMinutes) * time.Minute,
 		OTPMaxAttempts:            cfg.OTPMaxAttempts,
-		SessionTTL:                time.Duration(cfg.SessionTTLHours) * time.Hour,
+		SessionIdleTTL:            time.Duration(cfg.SessionIdleTTLHours) * time.Hour,
+		SessionMaxTTL:             time.Duration(cfg.SessionMaxTTLHours) * time.Hour,
 		TenantDeletionGrace:       time.Duration(cfg.TenantDeleteGraceDays) * shared.HoursPerDay * time.Hour,
 		PATDefaultTTL:             time.Duration(cfg.DefaultPATExpiryDays) * shared.HoursPerDay * time.Hour,
 		PATMaxTTL:                 time.Duration(cfg.MaxPATExpiryDays) * shared.HoursPerDay * time.Hour,
@@ -412,7 +416,7 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		EmailChangeTTL:            time.Duration(cfg.EmailChangeTTLMinutes) * time.Minute,
 		FactorChallengeTTL:        time.Duration(cfg.FactorChallengeTTLMinutes) * time.Minute,
 		FirstFactorWindow:         time.Duration(cfg.FirstFactorWindowMinutes) * time.Minute,
-		FactorAlertTTL:            time.Duration(cfg.FactorAlertTTLHours) * time.Hour,
+		SecurityAlertTTL:          time.Duration(cfg.SecurityAlertTTLHours) * time.Hour,
 		LoginPath:                 cfg.Routes.LoginPath,
 		LoginMagicPath:            cfg.Routes.LoginMagicPath,
 		TenantInvitePathPrefix:    cfg.Routes.TenantInvitePathPrefix,
@@ -424,6 +428,7 @@ func buildSettings(cfg Config) (shared.CustomerSettings, shared.RateLimitSetting
 		PublicPerEmail: cfg.PublicRateLimitPerEmail,
 		AuthAction:     cfg.AuthActionRateLimit,
 		Invite:         cfg.InviteRateLimit,
+		Window:         cfg.RateLimitWindow,
 	}
 	return cust, rates
 }

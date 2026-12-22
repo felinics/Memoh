@@ -2910,15 +2910,17 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"\fcancel_token\x18\x01 \x01(\tR\vcancelToken\"\x1b\n" +
 	"\x19CancelEmailChangeResponse\" \n" +
 	"\x1eAbortPendingEmailChangeRequest\"!\n" +
-	"\x1fAbortPendingEmailChangeResponse2\xff\x1a\n" +
+	"\x1fAbortPendingEmailChangeResponse2\x85\x1b\n" +
 	"\x0eAccountService\x12^\n" +
 	"\x05GetMe\x12\x1a.memoh.iam.v1.GetMeRequest\x1a\x1b.memoh.iam.v1.GetMeResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x90\x02\x01\x12h\n" +
 	"\x0fUpdateMyProfile\x12$.memoh.iam.v1.UpdateMyProfileRequest\x1a%.memoh.iam.v1.UpdateMyProfileResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12e\n" +
 	"\x0eUploadMyAvatar\x12#.memoh.iam.v1.UploadMyAvatarRequest\x1a$.memoh.iam.v1.UploadMyAvatarResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12e\n" +
-	"\x0eDeleteMyAvatar\x12#.memoh.iam.v1.DeleteMyAvatarRequest\x1a$.memoh.iam.v1.DeleteMyAvatarResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12h\n" +
-	"\x0fDeleteMyAccount\x12$.memoh.iam.v1.DeleteMyAccountRequest\x1a%.memoh.iam.v1.DeleteMyAccountResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12b\n" +
-	"\fListSessions\x12!.memoh.iam.v1.ListSessionsRequest\x1a\".memoh.iam.v1.ListSessionsResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12b\n" +
-	"\rRevokeSession\x12\".memoh.iam.v1.RevokeSessionRequest\x1a#.memoh.iam.v1.RevokeSessionResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12t\n" +
+	"\x0eDeleteMyAvatar\x12#.memoh.iam.v1.DeleteMyAvatarRequest\x1a$.memoh.iam.v1.DeleteMyAvatarResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12j\n" +
+	"\x0fDeleteMyAccount\x12$.memoh.iam.v1.DeleteMyAccountRequest\x1a%.memoh.iam.v1.DeleteMyAccountResponse\"\n" +
+	"\x8a\xb5\x18\x06\b\x02\x10\x01(\x01\x12b\n" +
+	"\fListSessions\x12!.memoh.iam.v1.ListSessionsRequest\x1a\".memoh.iam.v1.ListSessionsResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12d\n" +
+	"\rRevokeSession\x12\".memoh.iam.v1.RevokeSessionRequest\x1a#.memoh.iam.v1.RevokeSessionResponse\"\n" +
+	"\x8a\xb5\x18\x06\b\x02\x10\x01(\x01\x12t\n" +
 	"\x13RevokeOtherSessions\x12(.memoh.iam.v1.RevokeOtherSessionsRequest\x1a).memoh.iam.v1.RevokeOtherSessionsResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x83\x01\n" +
 	"\x18BeginPasskeyRegistration\x12-.memoh.iam.v1.BeginPasskeyRegistrationRequest\x1a..memoh.iam.v1.BeginPasskeyRegistrationResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x86\x01\n" +
 	"\x19FinishPasskeyRegistration\x12..memoh.iam.v1.FinishPasskeyRegistrationRequest\x1a/.memoh.iam.v1.FinishPasskeyRegistrationResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12b\n" +
@@ -2939,8 +2941,9 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"\x13ListOAuthIdentities\x12(.memoh.iam.v1.ListOAuthIdentitiesRequest\x1a).memoh.iam.v1.ListOAuthIdentitiesResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12t\n" +
 	"\x13UnlinkOAuthIdentity\x12(.memoh.iam.v1.UnlinkOAuthIdentityRequest\x1a).memoh.iam.v1.UnlinkOAuthIdentityResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12k\n" +
 	"\x10BeginEmailChange\x12%.memoh.iam.v1.BeginEmailChangeRequest\x1a&.memoh.iam.v1.BeginEmailChangeResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12}\n" +
-	"\x15GetPendingEmailChange\x12*.memoh.iam.v1.GetPendingEmailChangeRequest\x1a+.memoh.iam.v1.GetPendingEmailChangeResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12q\n" +
-	"\x12ConfirmEmailChange\x12'.memoh.iam.v1.ConfirmEmailChangeRequest\x1a(.memoh.iam.v1.ConfirmEmailChangeResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12l\n" +
+	"\x15GetPendingEmailChange\x12*.memoh.iam.v1.GetPendingEmailChangeRequest\x1a+.memoh.iam.v1.GetPendingEmailChangeResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12s\n" +
+	"\x12ConfirmEmailChange\x12'.memoh.iam.v1.ConfirmEmailChangeRequest\x1a(.memoh.iam.v1.ConfirmEmailChangeResponse\"\n" +
+	"\x8a\xb5\x18\x06\b\x02\x10\x01(\x01\x12l\n" +
 	"\x11CancelEmailChange\x12&.memoh.iam.v1.CancelEmailChangeRequest\x1a'.memoh.iam.v1.CancelEmailChangeResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\x80\x01\n" +
 	"\x17AbortPendingEmailChange\x12,.memoh.iam.v1.AbortPendingEmailChangeRequest\x1a-.memoh.iam.v1.AbortPendingEmailChangeResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x1a\x06\x8a\xb5\x18\x02\b\x01B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
 

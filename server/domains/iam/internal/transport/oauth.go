@@ -23,20 +23,19 @@ const (
 	// CustomerOAuthPath is the mount and cookie path for customer federation.
 	CustomerOAuthPath = "/auth/v1/oauth"
 
-	ceremonyCookieMaxAgeSeconds = 600
-	maxFormPostBodyBytes        = 32 << 10
-	oauthStartPathSuffix        = "/{provider}/start"
-	oauthCallbackPathSuffix     = "/callback"
-	oauthPathParamProvider      = "provider"
-	oauthQueryReturnTo          = portalurl.ParamReturnTo
-	oauthQueryInviteToken       = "invite_token"
-	oauthQuerySignupInviteCode  = "signup_invite_code"
-	oauthQueryLocale            = "locale"
-	oauthParamState             = "state"
-	oauthParamCode              = "code"
-	oauthParamError             = "error"
-	oauthQueryLinked            = "oauth_linked"
-	defaultOAuthLinkErrorPath   = "/settings/account"
+	maxFormPostBodyBytes       = 32 << 10
+	oauthStartPathSuffix       = "/{provider}/start"
+	oauthCallbackPathSuffix    = "/callback"
+	oauthPathParamProvider     = "provider"
+	oauthQueryReturnTo         = portalurl.ParamReturnTo
+	oauthQueryInviteToken      = "invite_token"
+	oauthQuerySignupInviteCode = "signup_invite_code"
+	oauthQueryLocale           = "locale"
+	oauthParamState            = "state"
+	oauthParamCode             = "code"
+	oauthParamError            = "error"
+	oauthQueryLinked           = "oauth_linked"
+	defaultOAuthLinkErrorPath  = "/settings/account"
 )
 
 var customerCeremony = ceremonyCookieSpec{httpkit.SecureCookiePrefix + "memoh_oauth_ctx", "memoh_oauth_ctx", CustomerOAuthPath}
@@ -51,12 +50,13 @@ type customerOAuthRoutes struct {
 	options    Options
 }
 
-func (s ceremonyCookieSpec) cookie(ctx context.Context, binding string) *http.Cookie {
+func (s ceremonyCookieSpec) cookie(ctx context.Context, binding string, ttl time.Duration) *http.Cookie {
 	name, sameSite, secure := s.secureName, http.SameSiteNoneMode, true
 	if httpkit.RequestMetaFromContext(ctx).LocalPlainHTTP {
 		name, sameSite, secure = s.localName, http.SameSiteLaxMode, false
 	}
-	cookie := &http.Cookie{Name: name, Value: binding, Path: s.path, MaxAge: ceremonyCookieMaxAgeSeconds, HttpOnly: true, Secure: secure, SameSite: sameSite} // #nosec G124 -- Secure is disabled only on separately named loopback HTTP cookies.
+	maxAge := max(1, int(ttl/time.Second))
+	cookie := &http.Cookie{Name: name, Value: binding, Path: s.path, MaxAge: maxAge, HttpOnly: true, Secure: secure, SameSite: sameSite} // #nosec G124 -- Secure is disabled only on separately named loopback HTTP cookies.
 	if binding == "" {
 		cookie.MaxAge = -1
 		cookie.Expires = time.Unix(0, 0).UTC()
@@ -95,7 +95,7 @@ func (o *customerOAuthRoutes) register(router *httpkit.Router) {
 		return httpkit.RedirectResult{
 			Location: out.AuthorizeURL,
 			Status:   http.StatusFound,
-			Cookies:  []*http.Cookie{customerCeremony.cookie(ctx, out.BrowserBinding)},
+			Cookies:  []*http.Cookie{customerCeremony.cookie(ctx, out.BrowserBinding, o.options.oauthStateTTL())},
 		}, nil
 	})
 
@@ -128,7 +128,7 @@ func (o *customerOAuthRoutes) callback(ctx context.Context, r *http.Request, pro
 	in.Provider = strings.ToLower(strings.TrimSpace(provider.Name()))
 	out, consumed, err := o.federation.FinishOAuth(ctx, in)
 	if consumed {
-		response.Cookies = []*http.Cookie{customerCeremony.cookie(ctx, "")}
+		response.Cookies = []*http.Cookie{customerCeremony.cookie(ctx, "", 0)}
 	}
 	if err != nil {
 		if redirected, ok := o.errorRedirectResult(response, out, err); ok {
@@ -159,7 +159,7 @@ func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response ht
 	case out.Outcome == public.AuthOutcomeWaitlistRequired || out.Outcome == public.AuthOutcomeInviteRequired:
 		response.Location = base + o.restrictedSignupRedirect(string(out.Outcome), out.ReturnTo)
 		if out.Outcome == public.AuthOutcomeWaitlistRequired && strings.TrimSpace(out.AdmissionTicket) != "" {
-			response.Cookies = append(response.Cookies, admissionTicketCookies(ctx, o.options, out.AdmissionTicket)...)
+			response.Cookies = append(response.Cookies, admissionTicketCookies(ctx, o.options, out.AdmissionTicket, out.AdmissionTicketTTL)...)
 		}
 	case out.Outcome == public.AuthOutcomeAuthenticated && public.IsSessionTokenShape(out.SessionToken):
 		backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTenantUUIDFromLogin(out.LoginResult))

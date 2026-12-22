@@ -23,6 +23,7 @@ try {
       join(pkgRoot, "scripts", "error-tracking.test.mjs"),
       join(pkgRoot, "scripts", "error-tracking-browser.test.mjs"),
       join(pkgRoot, "scripts", "exports.test.mjs"),
+      join(pkgRoot, "scripts", "session-activity.test.mjs"),
     ],
     { cwd: pkgRoot, stdio: "inherit" },
   );

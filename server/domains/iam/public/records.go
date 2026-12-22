@@ -48,10 +48,23 @@ type CredentialRequest struct {
 	RestoreTenant bool
 }
 
+// SessionActivityResult reports the outcome of deferred post-authorization session activity tracking.
+type SessionActivityResult struct {
+	// Renewed reports whether the backing session expiry was extended.
+	Renewed bool
+	// ExpiresAt holds the updated session expiration timestamp in UTC when Renewed is true.
+	ExpiresAt time.Time
+}
+
+// SessionActivityRecorder records deferred session touch and/or bounded sliding renewal after authorization.
+type SessionActivityRecorder func(ctx context.Context) (SessionActivityResult, error)
+
 // CredentialResolver resolves a presented credential into the verified principal and its permissions.
 type CredentialResolver interface {
 	// ResolveCredential validates in and builds the caller's AuthContext and RBAC permissions.
-	ResolveCredential(ctx context.Context, in CredentialRequest) (authctx.AuthContext, error)
+	// Browser session resolution is strictly read-only and returns an optional deferred SessionActivityRecorder
+	// to invoke only after route or RPC authorization succeeds.
+	ResolveCredential(ctx context.Context, in CredentialRequest) (authctx.AuthContext, SessionActivityRecorder, error)
 }
 
 // UserStatus is the lifecycle state of a customer identity.
@@ -113,6 +126,8 @@ type Session struct {
 	LastSeenAt time.Time
 	// ExpiresAt records when the session expires in UTC.
 	ExpiresAt time.Time
+	// AbsoluteExpiresAt records the immutable upper-bound expiration deadline of the session in UTC.
+	AbsoluteExpiresAt time.Time
 	// RevokedAt records when the session was explicitly revoked, if ever.
 	RevokedAt *time.Time
 	// AAL records the NIST authenticator assurance level ("aal1" or "aal2").

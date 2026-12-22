@@ -2702,7 +2702,7 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\n" +
 	"mfa_ticket\x18\x05 \x01(\tR\tmfaTicket\x12\x1f\n" +
 	"\vmfa_methods\x18\x06 \x03(\tR\n" +
-	"mfaMethods2\xc3\x13\n" +
+	"mfaMethods2\xc5\x13\n" +
 	"\vAuthService\x12q\n" +
 	"\fSendEmailOTP\x12!.memoh.iam.v1.SendEmailOTPRequest\x1a\".memoh.iam.v1.SendEmailOTPResponse\"\x1a\x8a\xb5\x18\x02\b\x01\x92\xb5\x18\x10\n" +
 	"\x0esend_email_otp\x12c\n" +
@@ -2714,8 +2714,9 @@ const file_memoh_iam_v1_auth_proto_rawDesc = "" +
 	"\x12FinishPasskeyLogin\x12'.memoh.iam.v1.FinishPasskeyLoginRequest\x1a(.memoh.iam.v1.FinishPasskeyLoginResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12o\n" +
 	"\x12VerifyMFAChallenge\x12'.memoh.iam.v1.VerifyMFAChallengeRequest\x1a(.memoh.iam.v1.VerifyMFAChallengeResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\x81\x01\n" +
 	"\x18BeginPasskeyMFAChallenge\x12-.memoh.iam.v1.BeginPasskeyMFAChallengeRequest\x1a..memoh.iam.v1.BeginPasskeyMFAChallengeResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\x84\x01\n" +
-	"\x19FinishPasskeyMFAChallenge\x12..memoh.iam.v1.FinishPasskeyMFAChallengeRequest\x1a/.memoh.iam.v1.FinishPasskeyMFAChallengeResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12M\n" +
-	"\x06Logout\x12\x1b.memoh.iam.v1.LogoutRequest\x1a\x1c.memoh.iam.v1.LogoutResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x81\x01\n" +
+	"\x19FinishPasskeyMFAChallenge\x12..memoh.iam.v1.FinishPasskeyMFAChallengeRequest\x1a/.memoh.iam.v1.FinishPasskeyMFAChallengeResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12O\n" +
+	"\x06Logout\x12\x1b.memoh.iam.v1.LogoutRequest\x1a\x1c.memoh.iam.v1.LogoutResponse\"\n" +
+	"\x8a\xb5\x18\x06\b\x02\x10\x01(\x01\x12\x81\x01\n" +
 	"\x18StartDeviceAuthorization\x12-.memoh.iam.v1.StartDeviceAuthorizationRequest\x1a..memoh.iam.v1.StartDeviceAuthorizationResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\x8c\x01\n" +
 	"\x1aInspectDeviceAuthorization\x12/.memoh.iam.v1.InspectDeviceAuthorizationRequest\x1a0.memoh.iam.v1.InspectDeviceAuthorizationResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12\x89\x01\n" +
 	"\x1aApproveDeviceAuthorization\x12/.memoh.iam.v1.ApproveDeviceAuthorizationRequest\x1a0.memoh.iam.v1.ApproveDeviceAuthorizationResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x80\x01\n" +

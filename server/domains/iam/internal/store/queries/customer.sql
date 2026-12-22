@@ -31,21 +31,21 @@ WHERE id = sqlc.arg(id) AND consumed_at IS NULL AND attempts < max_attempts
 
 -- name: CreateSession :one
 INSERT INTO public.iam_sessions (id, user_id, token_sha256, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at,
-                          aal, step_up_verified_at)
+                          absolute_expires_at, aal, step_up_verified_at)
 VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(token_sha256), sqlc.arg(user_agent_summary), sqlc.arg(ip_masked),
-        sqlc.arg(created_at), sqlc.arg(created_at), sqlc.arg(expires_at),
+        sqlc.arg(created_at), sqlc.arg(created_at), sqlc.arg(expires_at), sqlc.arg(absolute_expires_at),
         coalesce(nullif(sqlc.arg(aal)::text, ''), 'AAL1'), sqlc.narg(step_up_verified_at))
-RETURNING id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at;
+RETURNING id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at;
 
 -- name: ResolveSession :one
-SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.revoked_at,
+SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.absolute_expires_at, s.revoked_at,
        u.status AS user_status
 FROM public.iam_sessions AS s
 JOIN public.iam_users AS u ON u.id = s.user_id
 WHERE s.token_sha256 = $1;
 
 -- name: ResolveSessionWithTenant :one
-SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.revoked_at,
+SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.absolute_expires_at, s.revoked_at,
        u.status AS user_status,
        coalesce(t.status, '')::text AS tenant_status,
        t.suspended_at AS tenant_suspended_at,
@@ -57,7 +57,7 @@ LEFT JOIN public.iam_tenant_members AS m ON m.tenant_id = sqlc.arg(tenant_id) AN
 WHERE s.token_sha256 = sqlc.arg(token_sha256);
 
 -- name: ListSessionsFirst :many
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
 FROM public.iam_sessions
 WHERE user_id = sqlc.arg(user_id)
   AND revoked_at IS NULL
@@ -66,7 +66,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: ListSessionsDescSeek :many
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
 FROM public.iam_sessions
 WHERE user_id = sqlc.arg(user_id)
   AND revoked_at IS NULL
@@ -76,7 +76,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: ListSessionsAscSeek :many
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
 FROM public.iam_sessions
 WHERE user_id = sqlc.arg(user_id)
   AND revoked_at IS NULL
@@ -93,7 +93,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 
 -- name: GetSessionByID :one
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
 FROM public.iam_sessions
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
 
@@ -109,9 +109,22 @@ RETURNING token_sha256;
 
 -- name: TouchSession :execrows
 UPDATE public.iam_sessions SET last_seen_at = sqlc.arg(at)::timestamptz
-WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND revoked_at IS NULL
-  AND expires_at > sqlc.arg(at)::timestamptz AND last_seen_at < sqlc.arg(at)::timestamptz
-  AND last_seen_at <= sqlc.arg(cutoff)::timestamptz;
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND token_sha256 = sqlc.arg(token_sha256)
+  AND revoked_at IS NULL AND expires_at > sqlc.arg(at)::timestamptz
+  AND last_seen_at < sqlc.arg(at)::timestamptz AND last_seen_at <= sqlc.arg(cutoff)::timestamptz;
+
+-- name: RenewSession :one
+UPDATE public.iam_sessions
+SET expires_at = LEAST(sqlc.arg(target_expires_at)::timestamptz, absolute_expires_at),
+    last_seen_at = GREATEST(last_seen_at, sqlc.arg(at)::timestamptz)
+WHERE id = sqlc.arg(id)
+  AND user_id = sqlc.arg(user_id)
+  AND token_sha256 = sqlc.arg(token_sha256)
+  AND revoked_at IS NULL
+  AND expires_at > sqlc.arg(at)::timestamptz
+  AND expires_at <= sqlc.arg(renewal_cutoff)::timestamptz
+  AND expires_at < LEAST(sqlc.arg(target_expires_at)::timestamptz, absolute_expires_at)
+RETURNING expires_at;
 
 -- name: InsertAuthSecurityEvent :exec
 INSERT INTO public.iam_auth_security_events (id, occurred_at, actor_type, actor_id, impersonator_staff_id, context_tenant_id,

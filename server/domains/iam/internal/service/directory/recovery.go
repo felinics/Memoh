@@ -19,7 +19,6 @@ import (
 
 const (
 	adminEmailChangeDedupPrefix = "iam.admin_email_change:"
-	adminEmailChangeAlertTTL    = 24 * time.Hour
 )
 
 type forcedOwnershipTransferOutcome struct {
@@ -495,7 +494,7 @@ func (s *Service) emitAdminEmailChangeAlertsTx(
 			AlertKind:      public.SecurityAlertEmailAdminChanged,
 			NewEmailMasked: maskedNew,
 			OccurredAtUTC:  ts.Format(time.RFC3339),
-			ExpiresAt:      ts.Add(adminEmailChangeAlertTTL),
+			ExpiresAt:      ts.Add(s.securityAlertTTLOrDefault()),
 		}
 		if mailErr := s.mailer.EnqueueSecurityAlertTx(ctx, tx, "admin_change_user_email", oldAlert); mailErr != nil {
 			return mailErr

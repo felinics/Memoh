@@ -458,14 +458,14 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 	}
 	_, err = secondBrowser.account.RevokeOtherSessions(ctx, &iamv1.RevokeOtherSessionsRequest{})
 	okResult(t, err)
-	_, resolveErr := mod.CredentialResolver().ResolveCredential(ctx, public.CredentialRequest{
+	_, _, resolveErr := mod.CredentialResolver().ResolveCredential(ctx, public.CredentialRequest{
 		Kind:  authctx.CredentialSession,
 		Token: firstSessionToken,
 	})
 	_ = apperrtest.RequireError(t, resolveErr, apperr.KindUnauthenticated, "auth.invalid_token")
 	_, err = secondBrowser.auth.Logout(ctx, &iamv1.LogoutRequest{})
 	okResult(t, err)
-	_, resolveErr = mod.CredentialResolver().ResolveCredential(ctx, public.CredentialRequest{
+	_, _, resolveErr = mod.CredentialResolver().ResolveCredential(ctx, public.CredentialRequest{
 		Kind:  authctx.CredentialSession,
 		Token: secondSessionToken,
 	})
@@ -514,12 +514,13 @@ func mountIAMTestServer(
 				}
 				tenantID, tenantSupplied = parsed.UUID(), true
 			}
-			return mod.CredentialResolver().ResolveCredential(r.Context(), public.CredentialRequest{
+			ac, _, resErr := mod.CredentialResolver().ResolveCredential(r.Context(), public.CredentialRequest{
 				Token:          token,
 				Kind:           kind,
 				TenantID:       tenantID,
 				TenantSupplied: tenantSupplied,
 			})
+			return ac, resErr
 		})),
 	)
 }

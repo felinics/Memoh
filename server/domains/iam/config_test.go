@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -45,9 +46,9 @@ func TestConfigValidate(t *testing.T) {
 	}
 
 	badTTL := cfg
-	badTTL.SessionTTLHours = 0
+	badTTL.SessionIdleTTLHours = -1
 	if err := badTTL.Validate(); err == nil {
-		t.Fatalf("expected zero SessionTTLHours to fail validation")
+		t.Fatalf("expected negative SessionIdleTTLHours to fail validation")
 	}
 
 	// MaxTenantsPerUser == 0 means unlimited (valid); positive values are rejected in single_tenant and allowed in multi_tenant.
@@ -895,6 +896,205 @@ func TestConfigAvatarStorageValidation(t *testing.T) {
 		wrongMime.AvatarStorage.AllowedContentTypes = []string{"image/jpeg"}
 		if err := wrongMime.ValidateWithOptions(iam.ValidateOptions{IsDev: false}); err == nil || !strings.Contains(err.Error(), "image/png") {
 			t.Fatalf("expected driver=%s allowed_content_types omitting image/png to fail, got %v", base.AvatarStorage.Driver, err)
+		}
+	}
+}
+
+func TestOperationalTimingConfigDefaultsBoundsAndDocTags(t *testing.T) {
+	t.Parallel()
+
+	def := iam.DefaultConfig()
+	if def.SessionIdleTTLHours != 168 ||
+		def.SessionMaxTTLHours != 720 ||
+		def.SecurityAlertTTLHours != 24 ||
+		def.OTPTTLMinutes != 10 ||
+		def.StepUpWindowMinutes != 5 ||
+		def.DefaultPATExpiryDays != 90 ||
+		def.MaxPATExpiryDays != 365 ||
+		def.TenantDeleteGraceDays != 7 ||
+		def.InvitationTTLHours != 168 ||
+		def.OAuthStateTTLMinutes != 10 ||
+		def.EmailChangeTTLMinutes != 20 ||
+		def.FactorChallengeTTLMinutes != 5 ||
+		def.FirstFactorWindowMinutes != 15 ||
+		def.SignupTicketTTLMinutes != 15 ||
+		def.DeviceCodeTTLMinutes != 10 ||
+		def.DevicePollIntervalSeconds != 5 ||
+		def.PATRotationGraceMinutes == nil || *def.PATRotationGraceMinutes != 5 ||
+		def.PATMaxRotationGraceHours != 24 ||
+		def.RateLimitWindow != 10*time.Minute ||
+		def.DevicePollRateLimitWindow != time.Minute ||
+		def.CleanupInterval != time.Hour ||
+		def.CleanupTimeout != 30*time.Second ||
+		def.CleanupBatchLimit != 2000 ||
+		def.PurgeSweeperInterval != 15*time.Minute {
+		t.Fatalf("unexpected default timing config: %+v", def)
+	}
+
+	// Zero values for all optional operational timing knobs default cleanly and pass validation.
+	zeroed := devTestConfig()
+	zeroed.SessionIdleTTLHours = 0
+	zeroed.SessionMaxTTLHours = 0
+	zeroed.SecurityAlertTTLHours = 0
+	zeroed.OTPTTLMinutes = 0
+	zeroed.StepUpWindowMinutes = 0
+	zeroed.DefaultPATExpiryDays = 0
+	zeroed.MaxPATExpiryDays = 0
+	zeroed.TenantDeleteGraceDays = 0
+	zeroed.InvitationTTLHours = 0
+	zeroed.OAuthStateTTLMinutes = 0
+	zeroed.EmailChangeTTLMinutes = 0
+	zeroed.FactorChallengeTTLMinutes = 0
+	zeroed.FirstFactorWindowMinutes = 0
+	zeroed.SignupTicketTTLMinutes = 0
+	zeroed.DeviceCodeTTLMinutes = 0
+	zeroed.DevicePollIntervalSeconds = 0
+	zeroed.PATRotationGraceMinutes = nil
+	zeroed.PATMaxRotationGraceHours = 0
+	zeroed.RateLimitWindow = 0
+	zeroed.DevicePollRateLimitWindow = 0
+	zeroed.CleanupInterval = 0
+	zeroed.CleanupTimeout = 0
+	zeroed.CleanupBatchLimit = 0
+	zeroed.PurgeSweeperInterval = 0
+	if err := zeroed.Validate(); err != nil {
+		t.Fatalf("expected zeroed operational timing fields to default cleanly, got %v", err)
+	}
+
+	// Boundary valid cases including idle == max, max == 8760, step_up == idle*60, and exact min/max edges.
+	validCases := []struct {
+		name   string
+		mutate func(*iam.Config)
+	}{
+		{"fixed_session_idle_eq_max", func(c *iam.Config) { c.SessionIdleTTLHours = 24; c.SessionMaxTTLHours = 24 }},
+		{"min_idle_and_max_step_up", func(c *iam.Config) { c.SessionIdleTTLHours = 1; c.SessionMaxTTLHours = 1; c.StepUpWindowMinutes = 60 }},
+		{"max_session_365d", func(c *iam.Config) { c.SessionIdleTTLHours = 8760; c.SessionMaxTTLHours = 8760 }},
+		{"min_all_windows", func(c *iam.Config) {
+			c.SecurityAlertTTLHours = 1
+			c.OTPTTLMinutes = 1
+			c.DefaultPATExpiryDays = 1
+			c.MaxPATExpiryDays = 1
+			c.TenantDeleteGraceDays = 1
+			c.InvitationTTLHours = 1
+			c.OAuthStateTTLMinutes = 1
+			c.EmailChangeTTLMinutes = 1
+			c.FactorChallengeTTLMinutes = 1
+			c.FirstFactorWindowMinutes = 1
+			c.SignupTicketTTLMinutes = 1
+			c.DeviceCodeTTLMinutes = 1
+			c.DevicePollIntervalSeconds = 1
+			c.PATRotationGraceMinutes = new(0)
+			c.PATMaxRotationGraceHours = 1
+			c.RateLimitWindow = 10 * time.Second
+			c.DevicePollRateLimitWindow = 10 * time.Second
+			c.CleanupInterval = time.Minute
+			c.CleanupTimeout = 5 * time.Second
+			c.CleanupBatchLimit = 1
+			c.PurgeSweeperInterval = time.Minute
+		}},
+		{"max_all_windows", func(c *iam.Config) {
+			c.SecurityAlertTTLHours = 168
+			c.OTPTTLMinutes = 60
+			c.StepUpWindowMinutes = 60
+			c.DefaultPATExpiryDays = 365
+			c.MaxPATExpiryDays = 365
+			c.TenantDeleteGraceDays = 90
+			c.InvitationTTLHours = 720
+			c.OAuthStateTTLMinutes = 60
+			c.EmailChangeTTLMinutes = 120
+			c.FactorChallengeTTLMinutes = 30
+			c.FirstFactorWindowMinutes = 60
+			c.SignupTicketTTLMinutes = 60
+			c.DeviceCodeTTLMinutes = 60
+			c.DevicePollIntervalSeconds = 60
+			c.PATMaxRotationGraceHours = 168
+			c.PATRotationGraceMinutes = new(168 * 60)
+			c.RateLimitWindow = 24 * time.Hour
+			c.DevicePollRateLimitWindow = time.Hour
+			c.CleanupInterval = 24 * time.Hour
+			c.CleanupTimeout = 10 * time.Minute
+			c.CleanupBatchLimit = 50000
+			c.PurgeSweeperInterval = 24 * time.Hour
+		}},
+	}
+	for _, tc := range validCases {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			cfg := devTestConfig()
+			tc.mutate(&cfg)
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("expected valid timing config %s to pass, got %v", tc.name, err)
+			}
+		})
+	}
+
+	// Out-of-bounds and cross-field constraint violations must fail validation.
+	invalidCases := []struct {
+		name   string
+		mutate func(*iam.Config)
+	}{
+		{"session_idle_negative", func(c *iam.Config) { c.SessionIdleTTLHours = -1 }},
+		{"session_max_negative", func(c *iam.Config) { c.SessionMaxTTLHours = -1 }},
+		{"session_idle_gt_max", func(c *iam.Config) { c.SessionIdleTTLHours = 721; c.SessionMaxTTLHours = 720 }},
+		{"session_idle_gt_default_max", func(c *iam.Config) { c.SessionIdleTTLHours = 721; c.SessionMaxTTLHours = 0 }},
+		{"session_max_lt_default_idle", func(c *iam.Config) { c.SessionIdleTTLHours = 0; c.SessionMaxTTLHours = 24 }},
+		{"session_max_gt_8760", func(c *iam.Config) { c.SessionMaxTTLHours = 8761 }},
+		{"security_alert_negative", func(c *iam.Config) { c.SecurityAlertTTLHours = -1 }},
+		{"security_alert_gt_168", func(c *iam.Config) { c.SecurityAlertTTLHours = 169 }},
+		{"otp_ttl_negative", func(c *iam.Config) { c.OTPTTLMinutes = -1 }},
+		{"otp_ttl_gt_60", func(c *iam.Config) { c.OTPTTLMinutes = 61 }},
+		{"step_up_negative", func(c *iam.Config) { c.StepUpWindowMinutes = -1 }},
+		{"step_up_gt_60", func(c *iam.Config) { c.StepUpWindowMinutes = 61 }},
+		{"pat_default_gt_max", func(c *iam.Config) { c.DefaultPATExpiryDays = 31; c.MaxPATExpiryDays = 30 }},
+		{"pat_max_gt_365", func(c *iam.Config) { c.MaxPATExpiryDays = 366 }},
+		{"tenant_delete_grace_gt_90", func(c *iam.Config) { c.TenantDeleteGraceDays = 91 }},
+		{"invitation_ttl_gt_720", func(c *iam.Config) { c.InvitationTTLHours = 721 }},
+		{"oauth_state_ttl_gt_60", func(c *iam.Config) { c.OAuthStateTTLMinutes = 61 }},
+		{"email_change_ttl_gt_120", func(c *iam.Config) { c.EmailChangeTTLMinutes = 121 }},
+		{"factor_challenge_ttl_gt_30", func(c *iam.Config) { c.FactorChallengeTTLMinutes = 31 }},
+		{"first_factor_window_gt_60", func(c *iam.Config) { c.FirstFactorWindowMinutes = 61 }},
+		{"device_code_ttl_gt_60", func(c *iam.Config) { c.DeviceCodeTTLMinutes = 61 }},
+		{"device_poll_interval_gt_60", func(c *iam.Config) { c.DevicePollIntervalSeconds = 61 }},
+		{"pat_rotation_grace_gt_max", func(c *iam.Config) { c.PATMaxRotationGraceHours = 2; c.PATRotationGraceMinutes = new(121) }},
+		{"pat_max_rotation_grace_gt_168", func(c *iam.Config) { c.PATMaxRotationGraceHours = 169 }},
+		{"rate_limit_window_below_10s", func(c *iam.Config) { c.RateLimitWindow = 9 * time.Second }},
+		{"rate_limit_window_above_24h", func(c *iam.Config) { c.RateLimitWindow = 25 * time.Hour }},
+		{"rate_limit_window_negative", func(c *iam.Config) { c.RateLimitWindow = -time.Second }},
+		{"device_poll_rate_limit_below_10s", func(c *iam.Config) { c.DevicePollRateLimitWindow = 9 * time.Second }},
+		{"device_poll_rate_limit_above_1h", func(c *iam.Config) { c.DevicePollRateLimitWindow = 61 * time.Minute }},
+		{"cleanup_interval_below_1m", func(c *iam.Config) { c.CleanupInterval = 59 * time.Second }},
+		{"cleanup_interval_above_24h", func(c *iam.Config) { c.CleanupInterval = 25 * time.Hour }},
+		{"cleanup_timeout_below_5s", func(c *iam.Config) { c.CleanupTimeout = 4 * time.Second }},
+		{"cleanup_timeout_above_10m", func(c *iam.Config) { c.CleanupTimeout = 11 * time.Minute }},
+		{"cleanup_batch_limit_negative", func(c *iam.Config) { c.CleanupBatchLimit = -1 }},
+		{"cleanup_batch_limit_gt_50000", func(c *iam.Config) { c.CleanupBatchLimit = 50001 }},
+		{"purge_sweeper_interval_below_1m", func(c *iam.Config) { c.PurgeSweeperInterval = 59 * time.Second }},
+		{"purge_sweeper_interval_above_24h", func(c *iam.Config) { c.PurgeSweeperInterval = 25 * time.Hour }},
+	}
+	for _, tc := range invalidCases {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			cfg := devTestConfig()
+			tc.mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("expected invalid timing config %s to fail validation", tc.name)
+			}
+		})
+	}
+
+	// All timing and cleanup fields must carry explicit doc tags for schema generation.
+	cfgType := reflect.TypeFor[iam.Config]()
+	for _, fieldName := range []string{
+		"SessionIdleTTLHours", "SessionMaxTTLHours", "SecurityAlertTTLHours",
+		"OTPTTLMinutes", "StepUpWindowMinutes",
+		"DefaultPATExpiryDays", "MaxPATExpiryDays", "TenantDeleteGraceDays", "InvitationTTLHours",
+		"OAuthStateTTLMinutes", "EmailChangeTTLMinutes", "FactorChallengeTTLMinutes", "FirstFactorWindowMinutes",
+		"SignupTicketTTLMinutes", "DeviceCodeTTLMinutes", "DevicePollIntervalSeconds",
+		"PATRotationGraceMinutes", "PATMaxRotationGraceHours",
+		"RateLimitWindow", "DevicePollRateLimitWindow",
+		"CleanupInterval", "CleanupTimeout", "CleanupBatchLimit", "PurgeSweeperInterval",
+	} {
+		field, ok := cfgType.FieldByName(fieldName)
+		if !ok || strings.TrimSpace(field.Tag.Get("doc")) == "" {
+			t.Errorf("Config.%s is missing doc struct tag", fieldName)
 		}
 	}
 }

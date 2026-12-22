@@ -384,10 +384,10 @@ func insertSessionRow(
 ) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO public.iam_sessions
-			(id, user_id, token_sha256, user_agent_summary, ip_masked, aal, step_up_verified_at, created_at, last_seen_at, expires_at, revoked_at)
-		VALUES ($1, $2, $3, 'Memoh Dev Seed', $4, $5, $6, $7, $8, $9, $10)
+			(id, user_id, token_sha256, user_agent_summary, ip_masked, aal, step_up_verified_at, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at)
+		VALUES ($1, $2, $3, 'Memoh Dev Seed', $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT DO NOTHING`,
-		id, userID, digest, DefaultIPMasked, aal, stepUpVerifiedAt, createdAt, lastSeenAt, expiresAt, revokedAt,
+		id, userID, digest, DefaultIPMasked, aal, stepUpVerifiedAt, createdAt, lastSeenAt, expiresAt, expiresAt, revokedAt,
 	)
 	return err
 }

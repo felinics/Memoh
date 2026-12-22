@@ -1048,13 +1048,13 @@ func seedIAMCredentialTables(
 		created := now.Add(-time.Duration(i+1) * time.Second)
 		sessionRows[i] = []any{
 			sid, users[i%len(users)], digest, "bench-agent", "127.0.0.0", "AAL1",
-			created, created, expiresAt, revokedAt,
+			created, created, expiresAt, expiresAt, revokedAt,
 		}
 	}
 	if _, err := conn.CopyFrom(
 		ctx,
 		pgx.Identifier{"iam_sessions"},
-		[]string{"id", "user_id", "token_sha256", "user_agent_summary", "ip_masked", "aal", "created_at", "last_seen_at", "expires_at", "revoked_at"},
+		[]string{"id", "user_id", "token_sha256", "user_agent_summary", "ip_masked", "aal", "created_at", "last_seen_at", "expires_at", "absolute_expires_at", "revoked_at"},
 		pgx.CopyFromRows(sessionRows),
 	); err != nil {
 		return fmt.Errorf("copy iam_sessions: %w", err)

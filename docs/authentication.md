@@ -96,6 +96,25 @@ To disable local passwords, set `iam.local_password.enabled: false` alongside OI
 
 If a local owner loses their password or loses access to all MFA devices and backup recovery codes, an operator can run `memoh-oss reset-password` or `memoh-oss reset-mfa` to recover the account and revoke all active sessions. See the [Self-hosting guide](self-hosting.md) for commands.
 
+## Browser sessions and sliding renewal
+
+Customer browser sessions use bounded sliding idle renewal capped by an immutable absolute expiry stored on `public.iam_sessions.absolute_expires_at`:
+
+| Config key | Environment variable | Default | Bounds | Purpose |
+| --- | --- | --- | --- | --- |
+| `iam.session_idle_ttl_hours` | `MEMOH_IAM__SESSION_IDLE_TTL_HOURS` | `168` (7 days) | `1` to `session_max_ttl_hours` | Sliding idle lifetime extended during active browser usage. |
+| `iam.session_max_ttl_hours` | `MEMOH_IAM__SESSION_MAX_TTL_HOURS` | `720` (30 days) | `session_idle_ttl_hours` to `8760` | Immutable absolute session lifetime from sign-in. Set equal to `session_idle_ttl_hours` for fixed-lifetime sessions. |
+| `iam.step_up_window_minutes` | `MEMOH_IAM__STEP_UP_WINDOW_MINUTES` | `5` | `1` to `60` (and `<= session_idle_ttl_hours * 60`) | Fixed-window recent verification period for sensitive mutations. Never extended by sliding session renewal. |
+| `iam.security_alert_ttl_hours` | `MEMOH_IAM__SECURITY_ALERT_TTL_HOURS` | `24` | `1` to `168` | Validity window attached to direct security alert notices such as email-change alerts. |
+
+Sliding renewal enforces five runtime properties:
+
+- **Throttled writes**: Active requests renew `expires_at` at most once per `min(idle / 4, 24h)` (and clamp cleanly to `absolute_expires_at` on the final renewal). Most requests perform zero database writes for session renewal.
+- **Response-time deferred cookie sync**: Renewal is deferred until response headers commit and skips `401`, `403`, `5xx`, panic, and `Cache-Control: public` responses with zero database writes. When renewed, the response refreshes the browser session cookie (`__Host-memoh_sid` over TLS, or `memoh_sid` on local plain HTTP while clearing any shadowing `__Host-memoh_sid`) and adds `Cache-Control: no-store`.
+- **Passive traffic excluded**: Background polling RPCs (`NotificationService/GetUnreadCount`), session-teardown or rotation RPCs (`Logout`, `DeleteMyAccount`, `RevokeSession`, `ConfirmEmailChange`), inbound webhooks, internal `:19090` `AuthzService/ResolveAccess`, and requests carrying `X-Memoh-Session-Activity: passive` never renew `expires_at`.
+- **Immutable absolute cap**: Database column grants exclude `created_at` and `absolute_expires_at` from application updates, and a table `CHECK` constraint enforces `expires_at <= absolute_expires_at`.
+- **Expired session negative cache**: Expired and revoked sessions are negative-cached for 15 seconds so repeated stale requests do not hit PostgreSQL. Reversible account suspensions are never negative-cached.
+
 ## Signup admission
 
 Two static config switches under `iam.admission` decide who can create an account after first-run setup. There is no runtime override API. Change the YAML file or environment variables and restart `memoh-oss`.
@@ -275,7 +294,7 @@ Set `iam.oauth.oidc.display_name` (or `MEMOH_IAM__OAUTH__OIDC__DISPLAY_NAME`) to
 Keep two OAuth security behaviors in mind:
 
 - If an OAuth or OIDC login matches an existing MFA-protected account, Memoh defers linking the external identity until the user completes the MFA challenge. Deferring the link prevents pre-MFA account takeover.
-- Apple posts callbacks cross-site using a `SameSite=None; Secure` ceremony cookie (`__Secure-memoh_oauth_ctx`), so Apple sign-in requires HTTPS. Issued customer sessions always use `SameSite=Lax` (`__Host-memoh_sid`).
+- Apple posts callbacks cross-site using a `SameSite=None; Secure` ceremony cookie (`__Secure-memoh_oauth_ctx`, whose `Max-Age` matches `iam.oauth_state_ttl_minutes`, default `10` minutes), so Apple sign-in requires HTTPS. Issued customer sessions always use `SameSite=Lax` (`__Host-memoh_sid`).
 
 ### Google One Tap (FedCM)
 

@@ -106,6 +106,7 @@ service NotificationService {
       scope: AUTH_SCOPE_ACCOUNT
       allow_machine: true
       permission: "notifications:inbox:read"
+      skip_session_renewal: true
     };
   }
 

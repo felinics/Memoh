@@ -67,18 +67,54 @@ func (a *authInterceptor) intercept(next connect.ServerFunc) connect.ServerFunc 
 			probe.reg = a.reg
 			return nil
 		}
-		if err := authorizeProcedure(ctx, a.reg, spec.Procedure); err != nil {
+		rule, err := authorizeProcedure(ctx, a.reg, spec.Procedure)
+		if err != nil {
+			httpkit.DiscardSessionActivity(ctx)
 			return err
+		}
+		if shouldRecordRPCSessionActivity(rule, spec) {
+			httpkit.ArmSessionActivity(ctx)
+		} else {
+			httpkit.DiscardSessionActivity(ctx)
 		}
 		wrapped := &hygieneServerStream{
 			ServerStream: stream,
 			ctx:          ctx,
 			spec:         spec,
 		}
-		if err := next(ctx, spec, wrapped); err != nil {
-			return ToConnectError(ctx, err)
+		panicked := true
+		defer func() {
+			if panicked {
+				httpkit.DiscardSessionActivity(ctx)
+			}
+		}()
+		err = next(ctx, spec, wrapped)
+		panicked = false
+		if err != nil {
+			connectErr := ToConnectError(ctx, err)
+			if shouldDiscardSessionActivityForCode(connect.CodeOf(connectErr)) {
+				httpkit.DiscardSessionActivity(ctx)
+			}
+			return connectErr
 		}
 		return nil
+	}
+}
+
+func shouldDiscardSessionActivityForCode(code connect.Code) bool {
+	switch code {
+	case connect.CodeCanceled,
+		connect.CodeUnknown,
+		connect.CodeDeadlineExceeded,
+		connect.CodePermissionDenied,
+		connect.CodeUnimplemented,
+		connect.CodeInternal,
+		connect.CodeUnavailable,
+		connect.CodeDataLoss,
+		connect.CodeUnauthenticated:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -223,29 +259,41 @@ func isInternalVerified(ctx context.Context) bool {
 	return ok
 }
 
-func authorizeProcedure(ctx context.Context, reg *ServiceRegistrar, procedure string) error {
+func shouldRecordRPCSessionActivity(rule MethodRule, spec connect.Spec) bool {
+	return rule.Auth == commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED &&
+		!rule.SkipSessionRenewal &&
+		rule.Plane != commonv1.Plane_PLANE_INTERNAL &&
+		spec.StreamType == connect.StreamTypeUnary
+}
+
+func authorizeProcedure(ctx context.Context, reg *ServiceRegistrar, procedure string) (MethodRule, error) {
 	rule, ok := reg.RuleForProcedure(procedure)
 	if !ok || !isValidServicePlane(rule.Plane) || rule.Auth == commonv1.AuthRequirement_AUTH_REQUIREMENT_UNSPECIFIED {
-		return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeUnannotatedProcedure, "procedure missing authorization policy"))
+		return MethodRule{}, ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeUnannotatedProcedure, "procedure missing authorization policy"))
 	}
 
 	recordProcedureTelemetry(ctx, procedure, rule.Plane)
 
+	var err error
 	switch rule.Plane {
 	case commonv1.Plane_PLANE_INTERNAL:
 		if rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED {
-			return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeInvalidInternalPolicy, "internal procedure requires authentication"))
+			return MethodRule{}, ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeInvalidInternalPolicy, "internal procedure requires authentication"))
 		}
-		return authorizeInternalProcedure(ctx)
+		err = authorizeInternalProcedure(ctx)
 	case commonv1.Plane_PLANE_STAFF:
-		return authorizeStaffProcedure(ctx, rule)
+		err = authorizeStaffProcedure(ctx, rule)
 	case commonv1.Plane_PLANE_CUSTOMER:
-		return authorizeCustomerProcedure(ctx, rule)
+		err = authorizeCustomerProcedure(ctx, rule)
 	case commonv1.Plane_PLANE_UNSPECIFIED:
-		return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeUnannotatedProcedure, "procedure missing authorization policy"))
+		return MethodRule{}, ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeUnannotatedProcedure, "procedure missing authorization policy"))
 	default:
-		return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeUnsupportedPlane, "unsupported authorization plane"))
+		return MethodRule{}, ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeUnsupportedPlane, "unsupported authorization plane"))
 	}
+	if err != nil {
+		return MethodRule{}, err
+	}
+	return rule, nil
 }
 
 func recordProcedureTelemetry(ctx context.Context, procedure string, plane commonv1.Plane) {

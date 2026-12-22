@@ -26,24 +26,54 @@ import (
 const (
 	defaultPublicBaseURL         = "http://localhost:18080"
 	defaultFrontendBaseURL       = "http://localhost:3000"
-	defaultSessionTTLHours       = 168
+	defaultSessionIdleTTLHours   = shared.DefaultSessionIdleTTLHours
+	defaultSessionMaxTTLHours    = shared.DefaultSessionMaxTTLHours
+	maxSessionMaxTTLHours        = 8760
 	defaultOTPTTLMinutes         = 10
+	maxOTPTTLMinutes             = 60
 	defaultOTPMaxAttempts        = 5
-	defaultPATExpiryDays         = 90
+	defaultPATExpiryDays         = shared.DefaultPATExpiryDays
 	maxPATTTLDays                = 365
 	defaultTenantDeleteGraceDays = 7
+	maxTenantDeleteGraceDays     = 90
 	defaultDisplayBrandName      = "Memoh"
 	defaultStepUpWindowMinutes   = 5
+	maxStepUpWindowMinutes       = 60
+	maxInvitationTTLHours        = 720
+	maxOAuthStateTTLMinutes      = 60
+	maxEmailChangeTTLMinutes     = 120
+	maxFactorChallengeTTLMinutes = 30
+	maxFirstFactorWindowMinutes  = 60
+	maxSecurityAlertTTLHours     = 168
+	maxDeviceCodeTTLMinutes      = 60
+	maxDevicePollIntervalSeconds = 60
+	maxPATMaxRotationGraceHours  = 168
+
+	minRateLimitWindow           = 10 * time.Second
+	maxRateLimitWindow           = 24 * time.Hour
+	minDevicePollRateLimitWindow = 10 * time.Second
+	maxDevicePollRateLimitWindow = time.Hour
+	defaultCleanupInterval       = time.Hour
+	minCleanupInterval           = time.Minute
+	maxCleanupInterval           = 24 * time.Hour
 	defaultCleanupTimeout        = 30 * time.Second
+	minCleanupTimeout            = 5 * time.Second
+	maxCleanupTimeout            = 10 * time.Minute
+	defaultCleanupBatchLimit     = 2000
+	maxCleanupBatchLimit         = 50000
+	defaultPurgeSweeperInterval  = 15 * time.Minute
+	minPurgeSweeperInterval      = time.Minute
+	maxPurgeSweeperInterval      = 24 * time.Hour
 
 	minOTPPepperLen               = 16
 	minTOTPEncryptionKeyLen       = 32
 	defaultTOTPKeyID              = "v1"
-	defaultSignupTicketTTLMinutes = 15
+	defaultSignupTicketTTLMinutes = shared.DefaultSignupTicketTTLMinutes
 	maxSignupTicketTTLMinutes     = 60
 	maxLegalDocVersionLen         = 64
 	maxLegalDocURLLen             = 512
 	maxWebAuthnRORLabels          = 5
+	minutesPerHour                = 60
 )
 
 var (
@@ -134,43 +164,48 @@ type Config struct {
 	LocalPassword             LocalPasswordConfig      `json:"local_password,omitzero" doc:"Optional customer local email+password authentication settings (Argon2id)"`
 	OAuth                     CustomerOAuthConfig      `json:"oauth,omitzero"`
 	SessionCookieName         string                   `json:"session_cookie_name"`
-	SessionTTLHours           int                      `json:"session_ttl_hours"`
+	SessionIdleTTLHours       int                      `json:"session_idle_ttl_hours,omitzero" doc:"Idle timeout in hours for customer browser sessions with bounded sliding renewal (1 to session_max_ttl_hours; defaults to 168)"`
+	SessionMaxTTLHours        int                      `json:"session_max_ttl_hours,omitzero" doc:"Absolute maximum lifetime in hours for customer browser sessions regardless of activity (session_idle_ttl_hours to 8760; defaults to 720)"`
 	MaxTenantsPerUser         int                      `json:"max_tenants_per_user,omitzero" doc:"Optional maximum owned active tenants per user (0 means unlimited)"`
 	CredentialEnvironment     string                   `json:"credential_environment,omitzero" doc:"Active credential environment enforced for PAT and Tenant API key issuance/resolution (defaults to live)"`
 	Admission                 AdmissionConfig          `json:"admission,omitzero" doc:"Customer signup admission switches (open_signup, allow_tenant_invite_signup)"`
 	Signup                    SignupConfig             `json:"signup,omitzero" doc:"Optional pre-signup confirmation ceremony and required legal agreement configuration"`
 	OTPPepper                 config.Secret            `json:"otp_pepper" doc:"Required to enable email OTP; provision a secret shared by API replicas"`
-	OTPTTLMinutes             int                      `json:"otp_ttl_minutes"`
+	OTPTTLMinutes             int                      `json:"otp_ttl_minutes,omitzero" doc:"Lifetime in minutes of email OTP and magic link challenges (1 to 60; defaults to 10)"`
 	OTPMaxAttempts            int32                    `json:"otp_max_attempts"`
-	DefaultPATExpiryDays      int                      `json:"pat_default_ttl_days"`
-	MaxPATExpiryDays          int                      `json:"pat_max_ttl_days"`
-	TenantDeleteGraceDays     int                      `json:"tenant_deletion_grace_days"`
+	DefaultPATExpiryDays      int                      `json:"pat_default_ttl_days,omitzero" doc:"Default lifetime in days for newly issued Personal Access Tokens (1 to pat_max_ttl_days; defaults to 90)"`
+	MaxPATExpiryDays          int                      `json:"pat_max_ttl_days,omitzero" doc:"Maximum allowed lifetime in days for Personal Access Tokens (pat_default_ttl_days to 365; defaults to 365)"`
+	TenantDeleteGraceDays     int                      `json:"tenant_deletion_grace_days,omitzero" doc:"Grace period in days before a scheduled tenant deletion is permanently purged (1 to 90; defaults to 7)"`
 	WebAuthn                  WebAuthnConfig           `json:"webauthn"`
 	TOTPIssuer                string                   `json:"totp_issuer"`
 	TOTPEncryptionKey         config.Secret            `json:"totp_encryption_key" doc:"32+ char secret key used to derive AES-256-GCM key for TOTP secrets at rest"`
 	TOTPKeyID                 string                   `json:"totp_key_id,omitzero" doc:"Active key identifier (kid) for TOTP secret AEAD encryption (defaults to v1)"`
 	PreviousTOTPKeys          map[string]config.Secret `json:"previous_totp_keys,omitzero" doc:"Optional prior TOTP encryption secrets keyed by kid for zero-downtime key rotation"`
-	StepUpWindowMinutes       int                      `json:"step_up_window_minutes"`
+	StepUpWindowMinutes       int                      `json:"step_up_window_minutes,omitzero" doc:"Freshness window in minutes after step-up reauthentication for sensitive account mutations (1 to 60 and <= session_idle_ttl_hours*60; defaults to 5)"`
 	DefaultPersonalTenantName string                   `json:"default_personal_tenant_name" doc:"Fallback display name for an initial personal team when neither user display name nor email local part is available (defaults to Personal Team)"`
 	DefaultCLIClientName      string                   `json:"default_cli_client_name"`
 	DefaultPasskeyNickname    string                   `json:"default_passkey_nickname"`
-	InvitationTTLHours        int                      `json:"invitation_ttl_hours"`
-	OAuthStateTTLMinutes      int                      `json:"oauth_state_ttl_minutes"`
-	EmailChangeTTLMinutes     int                      `json:"email_change_ttl_minutes"`
-	FactorChallengeTTLMinutes int                      `json:"factor_challenge_ttl_minutes"`
-	FirstFactorWindowMinutes  int                      `json:"first_factor_window_minutes"`
+	InvitationTTLHours        int                      `json:"invitation_ttl_hours,omitzero" doc:"Lifetime in hours of pending tenant membership invitations (1 to 720; defaults to 168)"`
+	OAuthStateTTLMinutes      int                      `json:"oauth_state_ttl_minutes,omitzero" doc:"Lifetime in minutes of OAuth state, browser ceremony cookies, and Google One Tap nonces (1 to 60; defaults to 10)"`
+	EmailChangeTTLMinutes     int                      `json:"email_change_ttl_minutes,omitzero" doc:"Lifetime in minutes of pending email change verification requests (1 to 120; defaults to 20)"`
+	FactorChallengeTTLMinutes int                      `json:"factor_challenge_ttl_minutes,omitzero" doc:"Lifetime in minutes of WebAuthn and MFA factor challenges (1 to 30; defaults to 5)"`
+	FirstFactorWindowMinutes  int                      `json:"first_factor_window_minutes,omitzero" doc:"Session recency window in minutes allowing first strong-factor enrollment without step-up (1 to 60; defaults to 15)"`
 	SignupTicketTTLMinutes    int                      `json:"signup_ticket_ttl_minutes,omitzero" doc:"Lifetime in minutes of short-lived pre-signup confirmation tickets (1 to 60; defaults to 15)"`
-	FactorAlertTTLHours       int                      `json:"factor_alert_ttl_hours"`
-	DeviceCodeTTLMinutes      int                      `json:"device_code_ttl_minutes"`
-	DevicePollIntervalSeconds int32                    `json:"device_poll_interval_seconds"`
+	SecurityAlertTTLHours     int                      `json:"security_alert_ttl_hours,omitzero" doc:"Lifetime in hours of direct security alert email delivery jobs (1 to 168; defaults to 24)"`
+	DeviceCodeTTLMinutes      int                      `json:"device_code_ttl_minutes,omitzero" doc:"Lifetime in minutes of RFC 8628 CLI device authorization grants (1 to 60; defaults to 10)"`
+	DevicePollIntervalSeconds int32                    `json:"device_poll_interval_seconds,omitzero" doc:"Minimum polling interval in seconds for RFC 8628 CLI device token polling (1 to 60; defaults to 5)"`
 	PATRotationGraceMinutes   *int                     `json:"pat_rotation_grace_minutes,omitempty" doc:"Default overlap minutes after PAT/API key rotation (0 = immediate cutover; omit to default to 5)"`
-	PATMaxRotationGraceHours  int                      `json:"pat_max_rotation_grace_hours"`
+	PATMaxRotationGraceHours  int                      `json:"pat_max_rotation_grace_hours,omitzero" doc:"Maximum allowed overlap window in hours during PAT or Tenant API key rotation (1 to 168; defaults to 24)"`
 	PublicRateLimitPerIP      int64                    `json:"public_rate_limit_per_ip"`
 	PublicRateLimitPerEmail   int64                    `json:"public_rate_limit_per_email"`
 	AuthActionRateLimit       int64                    `json:"auth_action_rate_limit"`
 	InviteRateLimit           int64                    `json:"invite_rate_limit"`
-	CleanupInterval           time.Duration            `json:"cleanup_interval"`
-	CleanupTimeout            time.Duration            `json:"cleanup_timeout"`
+	RateLimitWindow           time.Duration            `json:"rate_limit_window,omitzero" doc:"Rolling rate-limit window applied to IAM public, auth-action, and invitation buckets (10s to 24h; defaults to 10m)"`
+	DevicePollRateLimitWindow time.Duration            `json:"device_poll_rate_limit_window,omitzero" doc:"Rolling rate-limit window applied to RFC 8628 device token polling buckets (10s to 1h; defaults to 1m)"`
+	CleanupInterval           time.Duration            `json:"cleanup_interval,omitzero" doc:"Interval between periodic expired IAM operational artifact cleanup runs (1m to 24h; defaults to 1h)"`
+	CleanupTimeout            time.Duration            `json:"cleanup_timeout,omitzero" doc:"Per-run timeout for periodic expired IAM operational artifact cleanup (5s to 10m; defaults to 30s)"`
+	CleanupBatchLimit         int                      `json:"cleanup_batch_limit,omitzero" doc:"Maximum expired rows deleted per batch during periodic IAM cleanup (1 to 50000; defaults to 2000)"`
+	PurgeSweeperInterval      time.Duration            `json:"purge_sweeper_interval,omitzero" doc:"Interval between periodic recovery sweeper scans for overdue pending-deletion tenants (1m to 24h; defaults to 15m)"`
 	Routes                    RoutesConfig             `json:"routes"`
 	OutboundHTTP              httpclient.Config        `json:"outbound_http"`
 	AvatarStorage             storage.StoreConfig      `json:"avatar_storage,omitzero" doc:"Optional dedicated object storage (local filesystem or S3-compatible bucket) and optional CDN public_base_url for user and tenant avatars (omitting or driver=none disables avatar upload)"`
@@ -350,35 +385,24 @@ func validateRoutePath(name, p string) error {
 // DefaultConfig returns OWASP-hardened session and IAM operational defaults.
 func DefaultConfig() Config {
 	return Config{
-		PublicBaseURL:   defaultPublicBaseURL,
-		FrontendBaseURL: defaultFrontendBaseURL,
-		Tenancy: TenancyConfig{
-			Mode: public.TenancyModeSingle,
-			SingleTenant: SingleTenantConfig{
-				DefaultTenantName: shared.DefaultSingleTenantName,
-				DefaultTenantSlug: shared.DefaultSingleTenantSlug,
-			},
-		},
-		LocalPassword: LocalPasswordConfig{
-			Enabled:   true,
-			MinLength: domain.DefaultPasswordMinLength,
-			MaxLength: domain.DefaultPasswordMaxLength,
-		},
-		OAuth:                 defaultCustomerOAuth(),
-		SessionCookieName:     public.HostSessionCookieName,
-		SessionTTLHours:       defaultSessionTTLHours,
-		MaxTenantsPerUser:     0,
-		CredentialEnvironment: public.EnvLive,
-		Admission:             defaultAdmissionConfig(),
-		OTPPepper:             config.NewSecret(""),
-		OTPTTLMinutes:         defaultOTPTTLMinutes,
-		OTPMaxAttempts:        defaultOTPMaxAttempts,
-		DefaultPATExpiryDays:  defaultPATExpiryDays,
-		MaxPATExpiryDays:      maxPATTTLDays,
-		TenantDeleteGraceDays: defaultTenantDeleteGraceDays,
-		WebAuthn: WebAuthnConfig{
-			AllowLegacyES256: new(true),
-		},
+		PublicBaseURL:             defaultPublicBaseURL,
+		FrontendBaseURL:           defaultFrontendBaseURL,
+		Tenancy:                   defaultTenancyConfig(),
+		LocalPassword:             defaultLocalPasswordConfig(),
+		OAuth:                     defaultCustomerOAuth(),
+		SessionCookieName:         public.HostSessionCookieName,
+		SessionIdleTTLHours:       defaultSessionIdleTTLHours,
+		SessionMaxTTLHours:        defaultSessionMaxTTLHours,
+		MaxTenantsPerUser:         0,
+		CredentialEnvironment:     public.EnvLive,
+		Admission:                 defaultAdmissionConfig(),
+		OTPPepper:                 config.NewSecret(""),
+		OTPTTLMinutes:             defaultOTPTTLMinutes,
+		OTPMaxAttempts:            defaultOTPMaxAttempts,
+		DefaultPATExpiryDays:      defaultPATExpiryDays,
+		MaxPATExpiryDays:          maxPATTTLDays,
+		TenantDeleteGraceDays:     defaultTenantDeleteGraceDays,
+		WebAuthn:                  WebAuthnConfig{AllowLegacyES256: new(true)},
 		TOTPIssuer:                defaultDisplayBrandName,
 		TOTPEncryptionKey:         config.NewSecret(""),
 		TOTPKeyID:                 defaultTOTPKeyID,
@@ -392,7 +416,7 @@ func DefaultConfig() Config {
 		FactorChallengeTTLMinutes: shared.DefaultFactorChallengeTTLMinutes,
 		FirstFactorWindowMinutes:  shared.DefaultFirstFactorWindowMinutes,
 		SignupTicketTTLMinutes:    defaultSignupTicketTTLMinutes,
-		FactorAlertTTLHours:       shared.DefaultFactorAlertTTLHours,
+		SecurityAlertTTLHours:     shared.DefaultSecurityAlertTTLHours,
 		DeviceCodeTTLMinutes:      shared.DefaultDeviceCodeTTLMinutes,
 		DevicePollIntervalSeconds: shared.DefaultDevicePollIntervalSeconds,
 		PATRotationGraceMinutes:   new(shared.DefaultPATRotationGraceMinutes),
@@ -401,11 +425,33 @@ func DefaultConfig() Config {
 		PublicRateLimitPerEmail:   shared.DefaultPublicRateLimitPerEmail,
 		AuthActionRateLimit:       shared.DefaultAuthActionRateLimit,
 		InviteRateLimit:           shared.DefaultInviteRateLimit,
-		CleanupInterval:           time.Hour,
+		RateLimitWindow:           shared.DefaultRateLimitWindow,
+		DevicePollRateLimitWindow: shared.DefaultDevicePollRateLimitWindow,
+		CleanupInterval:           defaultCleanupInterval,
 		CleanupTimeout:            defaultCleanupTimeout,
+		CleanupBatchLimit:         defaultCleanupBatchLimit,
+		PurgeSweeperInterval:      defaultPurgeSweeperInterval,
 		Routes:                    defaultRoutesConfig(),
 		OutboundHTTP:              httpclient.DefaultTrustedConfig(),
 		AvatarStorage:             storage.DefaultStoreConfig(),
+	}
+}
+
+func defaultTenancyConfig() TenancyConfig {
+	return TenancyConfig{
+		Mode: public.TenancyModeSingle,
+		SingleTenant: SingleTenantConfig{
+			DefaultTenantName: shared.DefaultSingleTenantName,
+			DefaultTenantSlug: shared.DefaultSingleTenantSlug,
+		},
+	}
+}
+
+func defaultLocalPasswordConfig() LocalPasswordConfig {
+	return LocalPasswordConfig{
+		Enabled:   true,
+		MinLength: domain.DefaultPasswordMinLength,
+		MaxLength: domain.DefaultPasswordMaxLength,
 	}
 }
 
@@ -510,13 +556,20 @@ func (c Config) withOperationalDefaults() Config {
 }
 
 func (c Config) applyOperationalTimingDefaults(d Config) Config {
+	defaultZero(&c.SessionIdleTTLHours, d.SessionIdleTTLHours)
+	defaultZero(&c.SessionMaxTTLHours, d.SessionMaxTTLHours)
+	defaultZero(&c.OTPTTLMinutes, d.OTPTTLMinutes)
+	defaultZero(&c.DefaultPATExpiryDays, d.DefaultPATExpiryDays)
+	defaultZero(&c.MaxPATExpiryDays, d.MaxPATExpiryDays)
+	defaultZero(&c.TenantDeleteGraceDays, d.TenantDeleteGraceDays)
+	defaultZero(&c.StepUpWindowMinutes, d.StepUpWindowMinutes)
 	defaultZero(&c.InvitationTTLHours, d.InvitationTTLHours)
 	defaultZero(&c.OAuthStateTTLMinutes, d.OAuthStateTTLMinutes)
 	defaultZero(&c.EmailChangeTTLMinutes, d.EmailChangeTTLMinutes)
 	defaultZero(&c.FactorChallengeTTLMinutes, d.FactorChallengeTTLMinutes)
 	defaultZero(&c.FirstFactorWindowMinutes, d.FirstFactorWindowMinutes)
 	defaultZero(&c.SignupTicketTTLMinutes, d.SignupTicketTTLMinutes)
-	defaultZero(&c.FactorAlertTTLHours, d.FactorAlertTTLHours)
+	defaultZero(&c.SecurityAlertTTLHours, d.SecurityAlertTTLHours)
 	defaultZero(&c.DeviceCodeTTLMinutes, d.DeviceCodeTTLMinutes)
 	defaultZero(&c.DevicePollIntervalSeconds, d.DevicePollIntervalSeconds)
 	defaultZero(&c.PATMaxRotationGraceHours, d.PATMaxRotationGraceHours)
@@ -524,8 +577,12 @@ func (c Config) applyOperationalTimingDefaults(d Config) Config {
 	defaultZero(&c.PublicRateLimitPerEmail, d.PublicRateLimitPerEmail)
 	defaultZero(&c.AuthActionRateLimit, d.AuthActionRateLimit)
 	defaultZero(&c.InviteRateLimit, d.InviteRateLimit)
+	defaultZero(&c.RateLimitWindow, d.RateLimitWindow)
+	defaultZero(&c.DevicePollRateLimitWindow, d.DevicePollRateLimitWindow)
 	defaultZero(&c.CleanupInterval, d.CleanupInterval)
 	defaultZero(&c.CleanupTimeout, d.CleanupTimeout)
+	defaultZero(&c.CleanupBatchLimit, d.CleanupBatchLimit)
+	defaultZero(&c.PurgeSweeperInterval, d.PurgeSweeperInterval)
 	return c
 }
 
@@ -540,8 +597,8 @@ func (c Config) validateCoreSettings(opts ValidateOptions) error {
 	if strings.TrimSpace(c.SessionCookieName) == "" {
 		return errors.New("iam: session_cookie_name is required")
 	}
-	if c.SessionTTLHours <= 0 {
-		return errors.New("iam: session_ttl_hours must be positive")
+	if err := c.validateSessionAndPATTTLs(); err != nil {
+		return err
 	}
 	if c.MaxTenantsPerUser < 0 {
 		return errors.New("iam: max_tenants_per_user must be non-negative")
@@ -557,11 +614,21 @@ func (c Config) validateCoreSettings(opts ValidateOptions) error {
 			return errors.New("iam: otp_pepper must be at least 16 characters")
 		}
 	}
-	if c.OTPTTLMinutes <= 0 || c.OTPMaxAttempts <= 0 {
-		return errors.New("iam: otp_ttl_minutes and otp_max_attempts must be positive")
+	if err := validateIntRange("otp_ttl_minutes", c.OTPTTLMinutes, 1, maxOTPTTLMinutes); err != nil {
+		return err
 	}
-	if c.DefaultPATExpiryDays <= 0 || c.MaxPATExpiryDays < c.DefaultPATExpiryDays || c.MaxPATExpiryDays > maxPATTTLDays {
-		return errors.New("iam: PAT TTLs must satisfy 0 < default <= maximum <= 365 days")
+	if c.OTPMaxAttempts <= 0 {
+		return errors.New("iam: otp_max_attempts must be positive")
+	}
+	return nil
+}
+
+func (c Config) validateSessionAndPATTTLs() error {
+	if c.SessionIdleTTLHours < 1 || c.SessionMaxTTLHours < c.SessionIdleTTLHours || c.SessionMaxTTLHours > maxSessionMaxTTLHours {
+		return fmt.Errorf("iam: session TTLs must satisfy 1 <= session_idle_ttl_hours <= session_max_ttl_hours <= %d", maxSessionMaxTTLHours)
+	}
+	if c.DefaultPATExpiryDays < 1 || c.MaxPATExpiryDays < c.DefaultPATExpiryDays || c.MaxPATExpiryDays > maxPATTTLDays {
+		return fmt.Errorf("iam: PAT TTLs must satisfy 1 <= pat_default_ttl_days <= pat_max_ttl_days <= %d", maxPATTTLDays)
 	}
 	return nil
 }
@@ -597,36 +664,69 @@ func (c Config) validateTenancyAndPassword() error {
 }
 
 func (c Config) validateOperationalSettings() error {
-	if c.TenantDeleteGraceDays <= 0 {
-		return errors.New("iam: tenant_deletion_grace_days must be positive")
-	}
-	if c.StepUpWindowMinutes <= 0 {
-		return errors.New("iam: step_up_window_minutes must be positive")
-	}
-	for _, ttl := range []int{
-		c.InvitationTTLHours, c.OAuthStateTTLMinutes,
-		c.EmailChangeTTLMinutes, c.FactorChallengeTTLMinutes, c.FirstFactorWindowMinutes,
-		c.SignupTicketTTLMinutes, c.FactorAlertTTLHours, c.DeviceCodeTTLMinutes, c.PATMaxRotationGraceHours,
+	for _, bound := range []struct {
+		name   string
+		val    int
+		minVal int
+		maxVal int
+	}{
+		{"tenant_deletion_grace_days", c.TenantDeleteGraceDays, 1, maxTenantDeleteGraceDays},
+		{"step_up_window_minutes", c.StepUpWindowMinutes, 1, maxStepUpWindowMinutes},
+		{"invitation_ttl_hours", c.InvitationTTLHours, 1, maxInvitationTTLHours},
+		{"oauth_state_ttl_minutes", c.OAuthStateTTLMinutes, 1, maxOAuthStateTTLMinutes},
+		{"email_change_ttl_minutes", c.EmailChangeTTLMinutes, 1, maxEmailChangeTTLMinutes},
+		{"factor_challenge_ttl_minutes", c.FactorChallengeTTLMinutes, 1, maxFactorChallengeTTLMinutes},
+		{"first_factor_window_minutes", c.FirstFactorWindowMinutes, 1, maxFirstFactorWindowMinutes},
+		{"signup_ticket_ttl_minutes", c.SignupTicketTTLMinutes, 1, maxSignupTicketTTLMinutes},
+		{"security_alert_ttl_hours", c.SecurityAlertTTLHours, 1, maxSecurityAlertTTLHours},
+		{"device_code_ttl_minutes", c.DeviceCodeTTLMinutes, 1, maxDeviceCodeTTLMinutes},
+		{"device_poll_interval_seconds", int(c.DevicePollIntervalSeconds), 1, maxDevicePollIntervalSeconds},
+		{"pat_max_rotation_grace_hours", c.PATMaxRotationGraceHours, 1, maxPATMaxRotationGraceHours},
+		{"cleanup_batch_limit", c.CleanupBatchLimit, 1, maxCleanupBatchLimit},
 	} {
-		if ttl <= 0 {
-			return errors.New("iam: operational TTLs and intervals must be positive")
+		if err := validateIntRange(bound.name, bound.val, bound.minVal, bound.maxVal); err != nil {
+			return err
 		}
 	}
-	if c.SignupTicketTTLMinutes > maxSignupTicketTTLMinutes {
-		return fmt.Errorf("iam: signup_ticket_ttl_minutes must not exceed %d", maxSignupTicketTTLMinutes)
+	if c.StepUpWindowMinutes > c.SessionIdleTTLHours*minutesPerHour {
+		return errors.New("iam: step_up_window_minutes must not exceed session_idle_ttl_hours * 60")
 	}
 	graceMinutes := c.patRotationGraceMinutes()
-	if c.DevicePollIntervalSeconds <= 0 || graceMinutes < 0 {
-		return errors.New("iam: operational TTLs and intervals must be positive")
-	}
-	if time.Duration(graceMinutes)*time.Minute > time.Duration(c.PATMaxRotationGraceHours)*time.Hour {
-		return errors.New("iam: pat_rotation_grace_minutes must not exceed pat_max_rotation_grace_hours")
+	if graceMinutes < 0 || graceMinutes > c.PATMaxRotationGraceHours*minutesPerHour {
+		return errors.New("iam: pat_rotation_grace_minutes must be between 0 and pat_max_rotation_grace_hours * 60")
 	}
 	if c.PublicRateLimitPerIP <= 0 || c.PublicRateLimitPerEmail <= 0 || c.AuthActionRateLimit <= 0 || c.InviteRateLimit <= 0 {
 		return errors.New("iam: rate limits must be positive")
 	}
-	if c.CleanupInterval <= 0 || c.CleanupTimeout <= 0 {
-		return errors.New("iam: cleanup_interval and cleanup_timeout must be positive")
+	for _, dur := range []struct {
+		name   string
+		val    time.Duration
+		minVal time.Duration
+		maxVal time.Duration
+	}{
+		{"rate_limit_window", c.RateLimitWindow, minRateLimitWindow, maxRateLimitWindow},
+		{"device_poll_rate_limit_window", c.DevicePollRateLimitWindow, minDevicePollRateLimitWindow, maxDevicePollRateLimitWindow},
+		{"cleanup_interval", c.CleanupInterval, minCleanupInterval, maxCleanupInterval},
+		{"cleanup_timeout", c.CleanupTimeout, minCleanupTimeout, maxCleanupTimeout},
+		{"purge_sweeper_interval", c.PurgeSweeperInterval, minPurgeSweeperInterval, maxPurgeSweeperInterval},
+	} {
+		if err := validateDurationRange(dur.name, dur.val, dur.minVal, dur.maxVal); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateIntRange(name string, value, minVal, maxVal int) error {
+	if value < minVal || value > maxVal {
+		return fmt.Errorf("iam: %s must be between %d and %d", name, minVal, maxVal)
+	}
+	return nil
+}
+
+func validateDurationRange(name string, value, minVal, maxVal time.Duration) error {
+	if value < minVal || value > maxVal {
+		return fmt.Errorf("iam: %s must be between %s and %s", name, minVal, maxVal)
 	}
 	return nil
 }

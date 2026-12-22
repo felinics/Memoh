@@ -21,6 +21,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
 type stubOneTapPGProvider struct {
@@ -32,6 +33,11 @@ type stubOneTapPGProvider struct {
 	lastRawToken   string
 	lastNonce      string
 	verifyCalls    int
+}
+
+type recordingRateLimiterPG struct {
+	mu      sync.Mutex
+	windows map[string]time.Duration
 }
 
 func (p *stubOneTapPGProvider) ClientID() string { return p.clientID }
@@ -580,4 +586,89 @@ func TestFederationSingleTenantOAuthBootstrapAndCancelPG(t *testing.T) {
 		t.Fatalf("FinishOAuth(cancel) = (%+v, consumed=%v, err=%v)", cancelOut, consumed, cancelErr)
 	}
 	_ = apperrtest.RequireError(t, cancelErr, apperr.KindPermissionDenied, public.CodeOAuthCanceled)
+}
+
+func (l *recordingRateLimiterPG) Allow(_ context.Context, key string, limit int64, window time.Duration) (redis.RateLimitResult, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.windows == nil {
+		l.windows = make(map[string]time.Duration)
+	}
+	l.windows[key] = window
+	return redis.RateLimitResult{Allowed: true, Remaining: limit}, nil
+}
+
+func TestFederationDeviceFlowDefaultPATTTLAndCustomPollRateLimitWindowPG(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	const customPollWindow = 25 * time.Second
+	limiter := &recordingRateLimiterPG{}
+	h := newIAMServiceHarness(t,
+		withNow(now),
+		withRateLimiter(limiter),
+		withRateSettings(shared.RateLimitSettings{
+			PublicPerIP: 100,
+			Window:      7 * time.Minute,
+		}),
+		withSettings(func(s *shared.CustomerSettings) {
+			// Leave PATDefaultTTL and PATMaxTTL zero to exercise the 90-day default fallback.
+			s.PATDefaultTTL = 0
+			s.PATMaxTTL = 0
+		}),
+		withFedSettings(func(s *shared.FederationSettings) {
+			s.DeviceLifetime = 10 * time.Minute
+			s.DevicePollInterval = 5
+			s.DevicePollRateLimitWindow = customPollWindow
+		}),
+	)
+
+	user := h.seedUser()
+	sess, _ := h.seedSession(user.ID, func(s *public.Session) {
+		s.CreatedAt = now.Add(-time.Minute)
+		s.ExpiresAt = now.Add(time.Hour)
+	})
+
+	start, err := h.fedSvc.StartDeviceAuthorization(t.Context(), public.DeviceStartInput{
+		ClientName: "memoh-cli",
+		Scopes:     []string{string(authctx.SelfRead)},
+		ClientIP:   "203.0.113.10",
+	})
+	okResult(t, err)
+	okResult(t, h.fedSvc.ApproveDeviceAuthorization(t.Context(), public.SessionActor{UserID: user.ID, SessionID: sess.ID}, start.UserCode, nil, "203.0.113.10"))
+
+	issued, err := h.fedSvc.PollDeviceToken(t.Context(), start.DeviceCode, "203.0.113.10")
+	okResult(t, err)
+	wantExp := now.Add(time.Duration(shared.DefaultPATExpiryDays) * 24 * time.Hour)
+	if !issued.PAT.ExpiresAt.Equal(wantExp) {
+		t.Fatalf("device PAT ExpiresAt = %v, want %v (90d default)", issued.PAT.ExpiresAt, wantExp)
+	}
+
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	foundPollIP := false
+	foundPollCode := false
+	foundGeneral := false
+	for key, win := range limiter.windows {
+		switch {
+		case strings.Contains(key, "iam:device.poll:ip:"):
+			foundPollIP = true
+			if win != customPollWindow {
+				t.Errorf("poll IP rate window = %v, want %v", win, customPollWindow)
+			}
+		case strings.Contains(key, "iam:device.poll:code:"):
+			foundPollCode = true
+			if win != customPollWindow {
+				t.Errorf("poll code rate window = %v, want %v", win, customPollWindow)
+			}
+		case strings.Contains(key, "iam:device.approve:ip:"):
+			foundGeneral = true
+			if win != 7*time.Minute {
+				t.Errorf("general rate window = %v, want 7m", win)
+			}
+		}
+	}
+	if !foundPollIP || !foundPollCode || !foundGeneral {
+		t.Fatalf("expected poll IP/code and general rate limit keys, got %+v", limiter.windows)
+	}
 }

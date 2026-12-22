@@ -52,6 +52,8 @@ type MethodRule struct {
 	AllowMachine bool
 	// Permission specifies the capability permission enforced before procedure execution, if any.
 	Permission authctx.Permission
+	// SkipSessionRenewal reports whether an authenticated non-internal RPC opts out of sliding browser-session renewal.
+	SkipSessionRenewal bool
 	// CaptchaAction specifies the optional human-verification action declared by memoh.common.v1.captcha.
 	CaptchaAction string
 }
@@ -70,6 +72,8 @@ type ProcedureMeta struct {
 	AllowMachine bool
 	// Permission is the declared permission string from memoh.common.v1.method_auth.
 	Permission authctx.Permission
+	// SkipSessionRenewal reports whether memoh.common.v1.method_auth opts this procedure out of sliding browser-session renewal.
+	SkipSessionRenewal bool
 	// CaptchaAction is the declared captcha action from memoh.common.v1.captcha, if any.
 	CaptchaAction string
 	// Annotated reports whether service_auth, method_auth, and any optional captcha extension were valid for the registrar plane.
@@ -424,14 +428,15 @@ func (e *procedureAnnotationError) Unwrap() error { return e.cause }
 
 func procedureMetaFromRule(proc string, rule MethodRule, annotated bool) ProcedureMeta {
 	return ProcedureMeta{
-		Procedure:     proc,
-		Plane:         rule.Plane,
-		Auth:          rule.Auth,
-		Scope:         rule.Scope,
-		AllowMachine:  rule.AllowMachine,
-		Permission:    rule.Permission,
-		CaptchaAction: rule.CaptchaAction,
-		Annotated:     annotated,
+		Procedure:          proc,
+		Plane:              rule.Plane,
+		Auth:               rule.Auth,
+		Scope:              rule.Scope,
+		AllowMachine:       rule.AllowMachine,
+		Permission:         rule.Permission,
+		SkipSessionRenewal: rule.SkipSessionRenewal,
+		CaptchaAction:      rule.CaptchaAction,
+		Annotated:          annotated,
 	}
 }
 
@@ -615,11 +620,12 @@ func validateMethodAuthRule(servicePlane commonv1.Plane, proc string, ext *commo
 	rawPerm := ext.GetPermission()
 	trimmedPerm := strings.TrimSpace(rawPerm)
 	candidate := MethodRule{
-		Plane:        servicePlane,
-		Auth:         ext.GetAuth(),
-		Scope:        ext.GetScope(),
-		AllowMachine: ext.GetAllowMachine(),
-		Permission:   authctx.Permission(trimmedPerm),
+		Plane:              servicePlane,
+		Auth:               ext.GetAuth(),
+		Scope:              ext.GetScope(),
+		AllowMachine:       ext.GetAllowMachine(),
+		Permission:         authctx.Permission(trimmedPerm),
+		SkipSessionRenewal: ext.GetSkipSessionRenewal(),
 	}
 	if rawPerm != trimmedPerm {
 		return candidate, fmt.Errorf("rpckit: procedure %s permission %q must not have leading or trailing whitespace", proc, rawPerm)
@@ -656,6 +662,9 @@ func validatePublicMethodRule(proc string, rule MethodRule) error {
 	if rule.Permission != "" {
 		return fmt.Errorf("rpckit: AUTH_REQUIREMENT_PUBLIC procedure %s must not set permission %q", proc, rule.Permission)
 	}
+	if rule.SkipSessionRenewal {
+		return fmt.Errorf("rpckit: AUTH_REQUIREMENT_PUBLIC procedure %s must not set skip_session_renewal=true", proc)
+	}
 	return nil
 }
 
@@ -683,6 +692,9 @@ func validateInternalMethodRule(proc string, rule MethodRule) error {
 	}
 	if rule.Permission != "" {
 		return fmt.Errorf("rpckit: PLANE_INTERNAL procedure %s must not set permission %q", proc, rule.Permission)
+	}
+	if rule.SkipSessionRenewal {
+		return fmt.Errorf("rpckit: PLANE_INTERNAL procedure %s must not set skip_session_renewal=true", proc)
 	}
 	return nil
 }

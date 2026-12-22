@@ -57,41 +57,46 @@ func credentialCacheKey(kind authctx.CredentialKind, digest []byte) string {
 }
 
 // ResolveCredential authenticates credentials and resolves current tenant authorization in a single read path,
-// using only a short-lived NegativeCache to shed repeated invalid-token traffic.
-func (s *Service) ResolveCredential(ctx context.Context, in public.CredentialRequest) (authctx.AuthContext, error) {
-	ac, _, err := s.resolveCredentialWithCache(ctx, in)
-	return ac, err
+// using only a short-lived NegativeCache to shed repeated invalid-token traffic. Browser session resolution is
+// strictly read-only and defers throttled touch and bounded sliding renewal into the returned SessionActivityRecorder.
+func (s *Service) ResolveCredential(ctx context.Context, in public.CredentialRequest) (authctx.AuthContext, public.SessionActivityRecorder, error) {
+	ac, _, rec, err := s.resolveCredentialWithCache(ctx, in)
+	return ac, rec, err
 }
 
-func (s *Service) resolveCredentialWithCache(ctx context.Context, in public.CredentialRequest) (authctx.AuthContext, bool, error) {
+func (s *Service) resolveCredentialWithCache(
+	ctx context.Context,
+	in public.CredentialRequest,
+) (authctx.AuthContext, bool, public.SessionActivityRecorder, error) {
 	if err := s.validateCredentialRequestShape(in); err != nil {
-		return authctx.AuthContext{}, false, err
+		return authctx.AuthContext{}, false, nil, err
 	}
 	if s.tx == nil || (s.globalTx == nil && s.globalRead == nil) || !s.hasCredentialPort(in.Kind) {
-		return authctx.AuthContext{}, false, shared.NotConfigured("credential database ports")
+		return authctx.AuthContext{}, false, nil, shared.NotConfigured("credential database ports")
 	}
 	digest := crypto.SHA256Sum(in.Token)
 	cacheKey := credentialCacheKey(in.Kind, digest[:])
 	if s.negCache != nil && s.negCache.IsMissing(ctx, cacheKey) {
-		return authctx.AuthContext{}, true, invalidCredential()
+		return authctx.AuthContext{}, true, nil, invalidCredential()
 	}
 	var (
 		ac           authctx.AuthContext
 		cacheMissing bool
+		recorder     public.SessionActivityRecorder
 		err          error
 	)
 	if in.Kind == authctx.CredentialTenantAPIKey {
 		ac, cacheMissing, err = s.resolveTenantKey(ctx, in, digest)
 	} else {
-		ac, cacheMissing, err = s.resolveUserCredential(ctx, in, digest)
+		ac, cacheMissing, recorder, err = s.resolveUserCredential(ctx, in, digest)
 	}
 	if cacheMissing && s.negCache != nil {
 		s.negCache.MarkMissing(ctx, cacheKey, credentialNegativeTTL)
 	}
 	if mapped := normalizeCredentialResolveError(err); mapped != nil {
-		return authctx.AuthContext{}, false, mapped
+		return authctx.AuthContext{}, false, nil, mapped
 	}
-	return ac, false, nil
+	return ac, false, recorder, nil
 }
 
 func (s *Service) validateCredentialRequestShape(in public.CredentialRequest) error {
@@ -143,7 +148,9 @@ func (s *Service) ResolveAccess(ctx context.Context, in ResolveAccessInput) (Res
 		return ResolveAccessResult{Valid: false, Allowed: false}, nil
 	}
 
-	ac, negativeHit, err := s.resolveCredentialWithCache(ctx, public.CredentialRequest{
+	// Discard any browser session activity recorder so internal data-plane authorization checks
+	// never touch or renew customer browser sessions.
+	ac, negativeHit, _, err := s.resolveCredentialWithCache(ctx, public.CredentialRequest{
 		Token:          token,
 		Kind:           kind,
 		TenantID:       in.TenantID.UUID(),
@@ -280,12 +287,13 @@ func (s *Service) resolveTenantKey(ctx context.Context, in public.CredentialRequ
 		return authctx.AuthContext{}, cacheMissing, err
 	}
 	allowedEnv := s.policy.ActiveCredentialEnvironment()
+	live := domain.CredentialLive(now, resolved.Key.ExpiresAt, resolved.Key.GraceEndsAt, resolved.Key.RevokedAt)
 	if (allowedEnv != "" && resolved.Key.Environment != allowedEnv) ||
 		resolved.TenantStatus != public.TenantActive ||
 		resolved.TenantSuspended ||
-		!domain.CredentialLive(now, resolved.Key.ExpiresAt, resolved.Key.GraceEndsAt, resolved.Key.RevokedAt) {
-		// Irreversibly revoked keys may be shed locally across replicas without risking stale denials on tenant unsuspend.
-		return authctx.AuthContext{}, resolved.Key.RevokedAt != nil, invalidCredential()
+		!live {
+		// Irreversibly revoked or expired keys may be shed locally across replicas without risking stale denials on tenant unsuspend.
+		return authctx.AuthContext{}, !live, invalidCredential()
 	}
 	keyWireID := public.FormatTenantAPIKeyID(resolved.Key.ID)
 	ac := authctx.AuthContext{
@@ -345,16 +353,21 @@ func (s *Service) lookupTenantAPIKey(ctx context.Context, in public.CredentialRe
 	return store.ResolvedTenantAPIKey{Key: key, TenantStatus: tenant.Status, TenantSuspended: tenant.IsSuspended()}, false, nil
 }
 
-func (s *Service) resolveUserCredential(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte) (authctx.AuthContext, bool, error) {
+func (s *Service) resolveUserCredential(
+	ctx context.Context,
+	in public.CredentialRequest,
+	digest [sha256.Size]byte,
+) (authctx.AuthContext, bool, public.SessionActivityRecorder, error) {
 	now := s.clock.Now()
 	tenantSupplied := in.TenantSupplied && in.TenantID != uuid.Nil()
 	row, err := s.lookupUserCredential(ctx, in, digest, tenantSupplied)
 	if err != nil {
 		missing := shared.HasCode(err, public.CodeSessionNotFound) || shared.HasCode(err, public.CodeKeyNotFound)
-		return authctx.AuthContext{}, missing, err
+		return authctx.AuthContext{}, missing, nil, err
 	}
-	if row.UserStatus != public.UserActive || !domain.CredentialLive(now, &row.ExpiresAt, row.GraceEndsAt, row.RevokedAt) {
-		return authctx.AuthContext{}, row.RevokedAt != nil, invalidCredential()
+	live := domain.CredentialLive(now, &row.ExpiresAt, row.GraceEndsAt, row.RevokedAt)
+	if row.UserStatus != public.UserActive || !live {
+		return authctx.AuthContext{}, shouldNegativeCacheUserCredential(in.Kind, now, row), nil, invalidCredential()
 	}
 
 	credID := public.FormatPersonalAccessTokenID(row.ID)
@@ -384,10 +397,108 @@ func (s *Service) resolveUserCredential(ctx context.Context, in public.Credentia
 	if tenantSupplied {
 		s.applyTenantScopeToAuthContext(&ac, in, row)
 	}
-	if touchDue(row.LastUsedAt, now) && s.lastUsed.allow(digest, now) {
-		s.touchUserCredential(ctx, in.Kind, row.UserID, row.ID, now)
+	if in.Kind == authctx.CredentialSession {
+		return ac, false, s.buildSessionActivityRecorder(row, digest, now), nil
 	}
-	return ac, false, nil
+	if touchDue(row.LastUsedAt, now) && s.lastUsed.allow(digest, now) {
+		s.touchPAT(ctx, row.UserID, row.ID, now)
+	}
+	return ac, false, nil, nil
+}
+
+// shouldNegativeCacheUserCredential reports whether an unauthenticated user credential can be
+// safely negative-cached without caching temporary suspensions or racing against an in-flight
+// sliding session renewal across clock-skewed replicas.
+func shouldNegativeCacheUserCredential(kind authctx.CredentialKind, now time.Time, row store.ResolvedUserCredential) bool {
+	if row.RevokedAt != nil {
+		return true
+	}
+	if kind != authctx.CredentialSession {
+		return !domain.CredentialLive(now, &row.ExpiresAt, row.GraceEndsAt, row.RevokedAt)
+	}
+	if row.ExpiresAt.After(now) {
+		return false
+	}
+	return !row.AbsoluteExpiresAt.After(now) || !now.Before(row.ExpiresAt.Add(credentialNegativeTTL))
+}
+
+func (s *Service) buildSessionActivityRecorder(
+	row store.ResolvedUserCredential,
+	digest [sha256.Size]byte,
+	now time.Time,
+) public.SessionActivityRecorder {
+	_, _, renewDue := domain.ComputeSlidingRenewal(now, row.ExpiresAt, row.AbsoluteExpiresAt, s.settings.SessionIdleTTLOrDefault())
+	needTouch := !renewDue && touchDue(row.LastUsedAt, now) && s.lastUsed.isDue(digest, now)
+	if !renewDue && !needTouch {
+		return nil
+	}
+	userID, sessionID := row.UserID, row.ID
+	return func(recCtx context.Context) (public.SessionActivityResult, error) {
+		at := s.clock.Now()
+		if renewDue {
+			target, cutoff, dueNow := domain.ComputeSlidingRenewal(at, row.ExpiresAt, row.AbsoluteExpiresAt, s.settings.SessionIdleTTLOrDefault())
+			if !dueNow {
+				return public.SessionActivityResult{}, nil
+			}
+			return s.recordSessionRenewal(recCtx, userID, sessionID, digest, at, cutoff, target)
+		}
+		if !row.ExpiresAt.After(at) || !s.lastUsed.allow(digest, at) {
+			return public.SessionActivityResult{}, nil
+		}
+		if err := s.touchSession(recCtx, userID, sessionID, digest, at); err != nil {
+			s.lastUsed.forget(digest[:])
+			return public.SessionActivityResult{}, err
+		}
+		return public.SessionActivityResult{}, nil
+	}
+}
+
+func (s *Service) recordSessionRenewal(
+	ctx context.Context,
+	userID public.UserID,
+	id uuid.UUID,
+	digest [sha256.Size]byte,
+	at, renewalCutoff, target time.Time,
+) (public.SessionActivityResult, error) {
+	var (
+		newExp  time.Time
+		renewed bool
+		err     error
+	)
+	run := func(execCtx context.Context, exec db.GlobalExec) error {
+		var renewErr error
+		newExp, renewed, renewErr = s.store.RenewSession(execCtx, exec, userID, id, digest[:], at, renewalCutoff, target)
+		return renewErr
+	}
+	if s.globalExec != nil {
+		err = run(ctx, s.globalExec)
+	} else {
+		err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+			return run(txCtx, tx)
+		})
+	}
+	if err != nil {
+		return public.SessionActivityResult{}, err
+	}
+	if !renewed {
+		return public.SessionActivityResult{}, nil
+	}
+	s.lastUsed.mark(digest, at)
+	return public.SessionActivityResult{Renewed: true, ExpiresAt: newExp}, nil
+}
+
+func (s *Service) touchSession(ctx context.Context, userID public.UserID, id uuid.UUID, digest [sha256.Size]byte, now time.Time) error {
+	cutoff := now.Add(-credentialTouchWindow)
+	run := func(execCtx context.Context, exec db.GlobalExec) error {
+		_, err := s.store.TouchSession(execCtx, exec, userID, id, digest[:], now, cutoff)
+		return err
+	}
+	if s.globalExec != nil {
+		return run(ctx, s.globalExec)
+	}
+	return s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		return run(txCtx, tx)
+	})
 }
 
 func (s *Service) lookupUserCredential(ctx context.Context, in public.CredentialRequest, digest [sha256.Size]byte, tenantSupplied bool) (store.ResolvedUserCredential, error) {
@@ -489,13 +600,9 @@ func (s *Service) currentTenantRole(ctx context.Context, userID public.UserID, t
 	return role, err
 }
 
-func (s *Service) touchUserCredential(ctx context.Context, kind authctx.CredentialKind, userID public.UserID, id uuid.UUID, now time.Time) {
+func (s *Service) touchPAT(ctx context.Context, userID public.UserID, id uuid.UUID, now time.Time) {
 	cutoff := now.Add(-credentialTouchWindow)
 	touch := func(execCtx context.Context, exec db.GlobalExec) error {
-		if kind == authctx.CredentialSession {
-			_, err := s.store.TouchSession(execCtx, exec, userID, id, now, cutoff)
-			return err
-		}
 		_, err := s.store.TouchPAT(execCtx, exec, userID, id, now, cutoff)
 		return err
 	}
@@ -508,13 +615,9 @@ func (s *Service) touchUserCredential(ctx context.Context, kind authctx.Credenti
 		})
 	}
 	if err != nil && s.logger != nil {
-		credID := public.FormatPersonalAccessTokenID(id)
-		if kind == authctx.CredentialSession {
-			credID = public.FormatSessionID(id)
-		}
 		s.logger.DebugContext(ctx, "credential_touch_user_failed",
-			slog.String("credential_kind", string(kind)),
-			slog.String("credential_id", credID),
+			slog.String("credential_kind", string(authctx.CredentialPAT)),
+			slog.String("credential_id", public.FormatPersonalAccessTokenID(id)),
 			slog.String("error", err.Error()),
 		)
 	}

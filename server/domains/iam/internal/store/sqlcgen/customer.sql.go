@@ -72,36 +72,38 @@ func (q *Queries) CreateOTPChallenge(ctx context.Context, db DBTX, arg CreateOTP
 
 const createSession = `-- name: CreateSession :one
 INSERT INTO public.iam_sessions (id, user_id, token_sha256, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at,
-                          aal, step_up_verified_at)
+                          absolute_expires_at, aal, step_up_verified_at)
 VALUES ($1, $2, $3, $4, $5,
-        $6, $6, $7,
-        coalesce(nullif($8::text, ''), 'AAL1'), $9)
-RETURNING id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
+        $6, $6, $7, $8,
+        coalesce(nullif($9::text, ''), 'AAL1'), $10)
+RETURNING id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
 `
 
 type CreateSessionParams struct {
-	ID               uuid.UUID
-	UserID           uuid.UUID
-	TokenSha256      []byte
-	UserAgentSummary string
-	IpMasked         string
-	CreatedAt        time.Time
-	ExpiresAt        time.Time
-	Aal              string
-	StepUpVerifiedAt *time.Time
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	TokenSha256       []byte
+	UserAgentSummary  string
+	IpMasked          string
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	Aal               string
+	StepUpVerifiedAt  *time.Time
 }
 
 type CreateSessionRow struct {
-	ID               uuid.UUID
-	UserID           uuid.UUID
-	UserAgentSummary string
-	IpMasked         string
-	CreatedAt        time.Time
-	LastSeenAt       time.Time
-	ExpiresAt        time.Time
-	RevokedAt        *time.Time
-	Aal              string
-	StepUpVerifiedAt *time.Time
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	UserAgentSummary  string
+	IpMasked          string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	RevokedAt         *time.Time
+	Aal               string
+	StepUpVerifiedAt  *time.Time
 }
 
 func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionParams) (CreateSessionRow, error) {
@@ -113,6 +115,7 @@ func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionP
 		arg.IpMasked,
 		arg.CreatedAt,
 		arg.ExpiresAt,
+		arg.AbsoluteExpiresAt,
 		arg.Aal,
 		arg.StepUpVerifiedAt,
 	)
@@ -125,6 +128,7 @@ func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionP
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.ExpiresAt,
+		&i.AbsoluteExpiresAt,
 		&i.RevokedAt,
 		&i.Aal,
 		&i.StepUpVerifiedAt,
@@ -205,7 +209,7 @@ func (q *Queries) GetOTPChallengeForUpdateByMagicToken(ctx context.Context, db D
 }
 
 const getSessionByID = `-- name: GetSessionByID :one
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
 FROM public.iam_sessions
 WHERE id = $1 AND user_id = $2
 `
@@ -216,16 +220,17 @@ type GetSessionByIDParams struct {
 }
 
 type GetSessionByIDRow struct {
-	ID               uuid.UUID
-	UserID           uuid.UUID
-	UserAgentSummary string
-	IpMasked         string
-	CreatedAt        time.Time
-	LastSeenAt       time.Time
-	ExpiresAt        time.Time
-	RevokedAt        *time.Time
-	Aal              string
-	StepUpVerifiedAt *time.Time
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	UserAgentSummary  string
+	IpMasked          string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	RevokedAt         *time.Time
+	Aal               string
+	StepUpVerifiedAt  *time.Time
 }
 
 func (q *Queries) GetSessionByID(ctx context.Context, db DBTX, arg GetSessionByIDParams) (GetSessionByIDRow, error) {
@@ -239,6 +244,7 @@ func (q *Queries) GetSessionByID(ctx context.Context, db DBTX, arg GetSessionByI
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.ExpiresAt,
+		&i.AbsoluteExpiresAt,
 		&i.RevokedAt,
 		&i.Aal,
 		&i.StepUpVerifiedAt,
@@ -331,7 +337,7 @@ func (q *Queries) ListRecentCustomerSessionsForDeviceCheck(ctx context.Context, 
 }
 
 const listSessionsAscSeek = `-- name: ListSessionsAscSeek :many
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
 FROM public.iam_sessions
 WHERE user_id = $1
   AND revoked_at IS NULL
@@ -350,16 +356,17 @@ type ListSessionsAscSeekParams struct {
 }
 
 type ListSessionsAscSeekRow struct {
-	ID               uuid.UUID
-	UserID           uuid.UUID
-	UserAgentSummary string
-	IpMasked         string
-	CreatedAt        time.Time
-	LastSeenAt       time.Time
-	ExpiresAt        time.Time
-	RevokedAt        *time.Time
-	Aal              string
-	StepUpVerifiedAt *time.Time
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	UserAgentSummary  string
+	IpMasked          string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	RevokedAt         *time.Time
+	Aal               string
+	StepUpVerifiedAt  *time.Time
 }
 
 func (q *Queries) ListSessionsAscSeek(ctx context.Context, db DBTX, arg ListSessionsAscSeekParams) ([]ListSessionsAscSeekRow, error) {
@@ -385,6 +392,7 @@ func (q *Queries) ListSessionsAscSeek(ctx context.Context, db DBTX, arg ListSess
 			&i.CreatedAt,
 			&i.LastSeenAt,
 			&i.ExpiresAt,
+			&i.AbsoluteExpiresAt,
 			&i.RevokedAt,
 			&i.Aal,
 			&i.StepUpVerifiedAt,
@@ -400,7 +408,7 @@ func (q *Queries) ListSessionsAscSeek(ctx context.Context, db DBTX, arg ListSess
 }
 
 const listSessionsDescSeek = `-- name: ListSessionsDescSeek :many
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
 FROM public.iam_sessions
 WHERE user_id = $1
   AND revoked_at IS NULL
@@ -419,16 +427,17 @@ type ListSessionsDescSeekParams struct {
 }
 
 type ListSessionsDescSeekRow struct {
-	ID               uuid.UUID
-	UserID           uuid.UUID
-	UserAgentSummary string
-	IpMasked         string
-	CreatedAt        time.Time
-	LastSeenAt       time.Time
-	ExpiresAt        time.Time
-	RevokedAt        *time.Time
-	Aal              string
-	StepUpVerifiedAt *time.Time
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	UserAgentSummary  string
+	IpMasked          string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	RevokedAt         *time.Time
+	Aal               string
+	StepUpVerifiedAt  *time.Time
 }
 
 func (q *Queries) ListSessionsDescSeek(ctx context.Context, db DBTX, arg ListSessionsDescSeekParams) ([]ListSessionsDescSeekRow, error) {
@@ -454,6 +463,7 @@ func (q *Queries) ListSessionsDescSeek(ctx context.Context, db DBTX, arg ListSes
 			&i.CreatedAt,
 			&i.LastSeenAt,
 			&i.ExpiresAt,
+			&i.AbsoluteExpiresAt,
 			&i.RevokedAt,
 			&i.Aal,
 			&i.StepUpVerifiedAt,
@@ -469,7 +479,7 @@ func (q *Queries) ListSessionsDescSeek(ctx context.Context, db DBTX, arg ListSes
 }
 
 const listSessionsFirst = `-- name: ListSessionsFirst :many
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
 FROM public.iam_sessions
 WHERE user_id = $1
   AND revoked_at IS NULL
@@ -485,16 +495,17 @@ type ListSessionsFirstParams struct {
 }
 
 type ListSessionsFirstRow struct {
-	ID               uuid.UUID
-	UserID           uuid.UUID
-	UserAgentSummary string
-	IpMasked         string
-	CreatedAt        time.Time
-	LastSeenAt       time.Time
-	ExpiresAt        time.Time
-	RevokedAt        *time.Time
-	Aal              string
-	StepUpVerifiedAt *time.Time
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	UserAgentSummary  string
+	IpMasked          string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	RevokedAt         *time.Time
+	Aal               string
+	StepUpVerifiedAt  *time.Time
 }
 
 func (q *Queries) ListSessionsFirst(ctx context.Context, db DBTX, arg ListSessionsFirstParams) ([]ListSessionsFirstRow, error) {
@@ -514,6 +525,7 @@ func (q *Queries) ListSessionsFirst(ctx context.Context, db DBTX, arg ListSessio
 			&i.CreatedAt,
 			&i.LastSeenAt,
 			&i.ExpiresAt,
+			&i.AbsoluteExpiresAt,
 			&i.RevokedAt,
 			&i.Aal,
 			&i.StepUpVerifiedAt,
@@ -537,8 +549,45 @@ func (q *Queries) LockAdmissionEmail(ctx context.Context, db DBTX, email string)
 	return err
 }
 
+const renewSession = `-- name: RenewSession :one
+UPDATE public.iam_sessions
+SET expires_at = LEAST($1::timestamptz, absolute_expires_at),
+    last_seen_at = GREATEST(last_seen_at, $2::timestamptz)
+WHERE id = $3
+  AND user_id = $4
+  AND token_sha256 = $5
+  AND revoked_at IS NULL
+  AND expires_at > $2::timestamptz
+  AND expires_at <= $6::timestamptz
+  AND expires_at < LEAST($1::timestamptz, absolute_expires_at)
+RETURNING expires_at
+`
+
+type RenewSessionParams struct {
+	TargetExpiresAt time.Time
+	At              time.Time
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	TokenSha256     []byte
+	RenewalCutoff   time.Time
+}
+
+func (q *Queries) RenewSession(ctx context.Context, db DBTX, arg RenewSessionParams) (time.Time, error) {
+	row := db.QueryRow(ctx, renewSession,
+		arg.TargetExpiresAt,
+		arg.At,
+		arg.ID,
+		arg.UserID,
+		arg.TokenSha256,
+		arg.RenewalCutoff,
+	)
+	var expires_at time.Time
+	err := row.Scan(&expires_at)
+	return expires_at, err
+}
+
 const resolveSession = `-- name: ResolveSession :one
-SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.revoked_at,
+SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.absolute_expires_at, s.revoked_at,
        u.status AS user_status
 FROM public.iam_sessions AS s
 JOIN public.iam_users AS u ON u.id = s.user_id
@@ -546,12 +595,13 @@ WHERE s.token_sha256 = $1
 `
 
 type ResolveSessionRow struct {
-	ID         uuid.UUID
-	UserID     uuid.UUID
-	LastSeenAt time.Time
-	ExpiresAt  time.Time
-	RevokedAt  *time.Time
-	UserStatus string
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	RevokedAt         *time.Time
+	UserStatus        string
 }
 
 func (q *Queries) ResolveSession(ctx context.Context, db DBTX, tokenSha256 []byte) (ResolveSessionRow, error) {
@@ -562,6 +612,7 @@ func (q *Queries) ResolveSession(ctx context.Context, db DBTX, tokenSha256 []byt
 		&i.UserID,
 		&i.LastSeenAt,
 		&i.ExpiresAt,
+		&i.AbsoluteExpiresAt,
 		&i.RevokedAt,
 		&i.UserStatus,
 	)
@@ -569,7 +620,7 @@ func (q *Queries) ResolveSession(ctx context.Context, db DBTX, tokenSha256 []byt
 }
 
 const resolveSessionWithTenant = `-- name: ResolveSessionWithTenant :one
-SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.revoked_at,
+SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.absolute_expires_at, s.revoked_at,
        u.status AS user_status,
        coalesce(t.status, '')::text AS tenant_status,
        t.suspended_at AS tenant_suspended_at,
@@ -591,6 +642,7 @@ type ResolveSessionWithTenantRow struct {
 	UserID            uuid.UUID
 	LastSeenAt        time.Time
 	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
 	RevokedAt         *time.Time
 	UserStatus        string
 	TenantStatus      string
@@ -606,6 +658,7 @@ func (q *Queries) ResolveSessionWithTenant(ctx context.Context, db DBTX, arg Res
 		&i.UserID,
 		&i.LastSeenAt,
 		&i.ExpiresAt,
+		&i.AbsoluteExpiresAt,
 		&i.RevokedAt,
 		&i.UserStatus,
 		&i.TenantStatus,
@@ -668,16 +721,17 @@ func (q *Queries) RevokeSession(ctx context.Context, db DBTX, arg RevokeSessionP
 
 const touchSession = `-- name: TouchSession :execrows
 UPDATE public.iam_sessions SET last_seen_at = $1::timestamptz
-WHERE id = $2 AND user_id = $3 AND revoked_at IS NULL
-  AND expires_at > $1::timestamptz AND last_seen_at < $1::timestamptz
-  AND last_seen_at <= $4::timestamptz
+WHERE id = $2 AND user_id = $3 AND token_sha256 = $4
+  AND revoked_at IS NULL AND expires_at > $1::timestamptz
+  AND last_seen_at < $1::timestamptz AND last_seen_at <= $5::timestamptz
 `
 
 type TouchSessionParams struct {
-	At     time.Time
-	ID     uuid.UUID
-	UserID uuid.UUID
-	Cutoff time.Time
+	At          time.Time
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	TokenSha256 []byte
+	Cutoff      time.Time
 }
 
 func (q *Queries) TouchSession(ctx context.Context, db DBTX, arg TouchSessionParams) (int64, error) {
@@ -685,6 +739,7 @@ func (q *Queries) TouchSession(ctx context.Context, db DBTX, arg TouchSessionPar
 		arg.At,
 		arg.ID,
 		arg.UserID,
+		arg.TokenSha256,
 		arg.Cutoff,
 	)
 	if err != nil {

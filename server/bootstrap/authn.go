@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"uuid"
 
 	"connectrpc.com/connect/v2"
@@ -23,6 +24,8 @@ const (
 	codeWrongPlane             = "auth.wrong_plane"
 	codeInvalidTenantHeader    = "auth.invalid_tenant_header"
 )
+
+var _ httpkit.Authenticator = (*PublicAuthenticator)(nil)
 
 // PublicAuthOption customizes PublicAuthenticator construction.
 type PublicAuthOption func(*PublicAuthenticator)
@@ -66,19 +69,20 @@ func NewPublicAuthenticator(cfg APIConfig, resolver iampub.CredentialResolver, o
 	return a
 }
 
-// Authenticate validates the credential source and format before delegating to the IAM credential resolver.
-func (a *PublicAuthenticator) Authenticate(r *http.Request) (authctx.AuthContext, error) {
+// Authenticate validates the credential source and format, delegates to the IAM credential resolver,
+// and attaches an optional deferred session activity callback for browser sessions.
+func (a *PublicAuthenticator) Authenticate(r *http.Request) (httpkit.AuthResult, error) {
 	tenantID, supplied, tenantErr := requestedTenant(r, a.tenantHeader)
 	if tenantErr != nil {
-		return authctx.AuthContext{}, tenantErr
+		return httpkit.AuthResult{}, tenantErr
 	}
 	token, bearer := a.extractCredentialToken(r)
 	if !bearer && token == "" {
-		return authctx.AuthContext{Plane: authctx.PlaneAnonymous}, nil
+		return httpkit.AuthResult{Context: authctx.AuthContext{Plane: authctx.PlaneAnonymous}}, nil
 	}
 	kind := resolveCredentialKind(token, bearer)
 	if kind == "" || a.resolver == nil {
-		return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, errCodeUnauthenticatedCred, "invalid or expired credential")
+		return httpkit.AuthResult{}, apperr.New(apperr.KindUnauthenticated, errCodeUnauthenticatedCred, "invalid or expired credential")
 	}
 	if a.singleTenant && a.defaultTenantID != nil {
 		return a.authenticateSingleTenant(r, token, kind, tenantID, supplied)
@@ -92,19 +96,20 @@ func (a *PublicAuthenticator) authenticateSingleTenant(
 	kind authctx.CredentialKind,
 	tenantID uuid.UUID,
 	supplied bool,
-) (authctx.AuthContext, error) {
+) (httpkit.AuthResult, error) {
 	defTenantID, initialized, err := a.defaultTenantID(r.Context())
 	if err != nil {
-		return authctx.AuthContext{}, err
+		return httpkit.AuthResult{}, err
 	}
 	if supplied {
 		if !initialized || defTenantID == uuid.Nil() || tenantID != defTenantID {
 			// Authenticate the credential first so invalid/stale tokens never leak default tenant existence
-			// and stale browser cookies still fall back cleanly on PUBLIC routes.
+			// and stale browser cookies still fall back cleanly on PUBLIC routes. Discard any activity callback
+			// because the mismatched tenant scope is denied.
 			if _, authErr := a.resolveAndFinalize(r, token, kind, uuid.Nil(), false); authErr != nil {
-				return authctx.AuthContext{}, authErr
+				return httpkit.AuthResult{}, authErr
 			}
-			return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, iampub.CodeTenantForbidden, "tenant scope does not match single-tenant default tenant")
+			return httpkit.AuthResult{}, apperr.New(apperr.KindPermissionDenied, iampub.CodeTenantForbidden, "tenant scope does not match single-tenant default tenant")
 		}
 		return a.resolveAndFinalize(r, token, kind, defTenantID, true)
 	}
@@ -120,18 +125,69 @@ func (a *PublicAuthenticator) resolveAndFinalize(
 	kind authctx.CredentialKind,
 	tenantID uuid.UUID,
 	supplied bool,
-) (authctx.AuthContext, error) {
-	ac, err := a.resolver.ResolveCredential(r.Context(), iampub.CredentialRequest{
+) (httpkit.AuthResult, error) {
+	req := iampub.CredentialRequest{
 		Token:          token,
 		Kind:           kind,
 		TenantID:       tenantID,
 		TenantSupplied: supplied,
 		RestoreTenant:  r.Method == http.MethodPost && r.URL.Path == iamv1connect.TenantServiceRestoreTenantProcedure,
-	})
-	if err != nil {
-		return authctx.AuthContext{}, err
 	}
-	return finalizeResolvedPublicAuth(ac, kind, tenantID, supplied)
+	ac, activity, err := a.resolver.ResolveCredential(r.Context(), req)
+	if err != nil {
+		return httpkit.AuthResult{}, err
+	}
+	ac, err = finalizeResolvedPublicAuth(ac, kind, tenantID, supplied)
+	if err != nil {
+		return httpkit.AuthResult{}, err
+	}
+	if activity == nil || kind != authctx.CredentialSession {
+		return httpkit.AuthResult{Context: ac}, nil
+	}
+	local := httpkit.RequestMetaFromContext(r.Context()).LocalPlainHTTP
+	secureName := iampub.SessionCookieName(a.sessionCookieName, false)
+	localName := iampub.SessionCookieName(a.sessionCookieName, true)
+	actFn := httpkit.SessionActivityFunc(func(ctx context.Context) (httpkit.SessionActivityOutcome, error) {
+		res, recErr := activity(ctx)
+		if recErr != nil || !res.Renewed {
+			return httpkit.SessionActivityOutcome{}, recErr
+		}
+		return httpkit.SessionActivityOutcome{
+			Cookies: refreshedSessionCookies(secureName, localName, local, token, res.ExpiresAt),
+			Renewed: true,
+		}, nil
+	})
+	return httpkit.AuthResult{Context: ac, Activity: actFn}, nil
+}
+
+func refreshedSessionCookies(secureName, localName string, local bool, token string, expires time.Time) []*http.Cookie {
+	activeName := secureName
+	if local && localName != "" {
+		activeName = localName
+	}
+	cookie := newRefreshedSessionCookie(activeName, local, token, expires)
+	cookies := []*http.Cookie{cookie}
+	if local && secureName != cookie.Name {
+		cookies = append(cookies, newRefreshedSessionCookie(secureName, false, "", time.Time{}))
+	}
+	return cookies
+}
+
+func newRefreshedSessionCookie(name string, local bool, token string, expires time.Time) *http.Cookie {
+	cookie := &http.Cookie{ // #nosec G124 -- Secure is disabled only on the separately named loopback HTTP cookie.
+		Name:     name,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   !local,
+		Expires:  expires.UTC(),
+	}
+	if token == "" {
+		cookie.MaxAge = -1
+		cookie.Expires = time.Unix(0, 0).UTC()
+	}
+	return cookie
 }
 
 func (a *PublicAuthenticator) extractCredentialToken(r *http.Request) (string, bool) {

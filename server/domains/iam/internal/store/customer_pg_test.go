@@ -11,6 +11,8 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -395,6 +397,135 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 			}
 		}
 	})
+
+	t.Run("session sliding renewal constraints and role grants", func(t *testing.T) {
+		ctx := t.Context()
+
+		sessID := uuid.NewV7()
+		sessDigest := sha256.Sum256(sessID[:])
+		otherDigest := sha256.Sum256([]byte("rotated-session-digest"))
+		initExp := at.Add(24 * time.Hour)
+		absExp := at.Add(72 * time.Hour)
+		created, err := s.CreateSession(ctx, pool, public.Session{
+			ID:                sessID,
+			UserID:            owner,
+			CreatedAt:         at,
+			LastSeenAt:        at,
+			ExpiresAt:         initExp,
+			AbsoluteExpiresAt: absExp,
+			AAL:               "AAL1",
+		}, sessDigest[:])
+		mustSucceed(t, err)
+		if !created.ExpiresAt.Equal(initExp) || !created.AbsoluteExpiresAt.Equal(absExp) {
+			t.Fatalf("CreateSession returned expires=%v abs=%v, want %v/%v", created.ExpiresAt, created.AbsoluteExpiresAt, initExp, absExp)
+		}
+
+		resolved, err := s.ResolveSession(ctx, pool, sessDigest[:])
+		mustSucceed(t, err)
+		if !resolved.ExpiresAt.Equal(initExp) || !resolved.AbsoluteExpiresAt.Equal(absExp) {
+			t.Fatalf("ResolveSession returned expires=%v abs=%v, want %v/%v", resolved.ExpiresAt, resolved.AbsoluteExpiresAt, initExp, absExp)
+		}
+
+		// 1. Wrong/rotated token_sha256 fails the CAS predicate without updating expires_at.
+		const idle24h = 24 * time.Hour
+		const step6h = 6 * time.Hour
+		t1 := at.Add(8 * time.Hour)
+		target1 := t1.Add(idle24h)
+		cutoff1 := target1.Add(-step6h)
+		if gotExp, renewed, renewErr := s.RenewSession(ctx, pool, owner, sessID, otherDigest[:], t1, cutoff1, target1); renewErr != nil || renewed || !gotExp.IsZero() {
+			t.Fatalf("RenewSession with wrong digest = (%v, %v, %v), want (zero, false, nil)", gotExp, renewed, renewErr)
+		}
+
+		// 2. Atomic sliding renewal advances expires_at and last_seen_at once; a concurrent SPA request
+		// arriving 10ms later with a slightly larger target hits 0 rows because expires_at > renewal_cutoff.
+		newExp, renewed, err := s.RenewSession(ctx, pool, owner, sessID, sessDigest[:], t1, cutoff1, target1)
+		mustSucceed(t, err)
+		if !renewed || !newExp.Equal(target1) {
+			t.Fatalf("RenewSession(1) = (%v, %v), want (%v, true)", newExp, renewed, target1)
+		}
+		tConcurrent := t1.Add(10 * time.Millisecond)
+		targetConcurrent := tConcurrent.Add(idle24h)
+		cutoffConcurrent := targetConcurrent.Add(-step6h)
+		if gotExp, burstRenewed, burstErr := s.RenewSession(ctx, pool, owner, sessID, sessDigest[:], tConcurrent, cutoffConcurrent, targetConcurrent); burstErr != nil || burstRenewed || !gotExp.IsZero() {
+			t.Fatalf("concurrent burst RenewSession(+10ms) = (%v, %v, %v), want (zero, false, nil)", gotExp, burstRenewed, burstErr)
+		}
+		afterBurst, err := s.ResolveSession(ctx, pool, sessDigest[:])
+		mustSucceed(t, err)
+		if !afterBurst.ExpiresAt.Equal(target1) {
+			t.Fatalf("concurrent burst mutated expires_at from %v to %v", target1, afterBurst.ExpiresAt)
+		}
+
+		// 3. Target past absolute_expires_at clamps cleanly to absolute_expires_at, then stops permanently.
+		// Also verify an already-expired timestamp (at + 60h > current expires_at at + 32h) cannot renew.
+		if _, expRenewed, expErr := s.RenewSession(ctx, pool, owner, sessID, sessDigest[:], at.Add(60*time.Hour), at.Add(78*time.Hour), at.Add(84*time.Hour)); expErr != nil || expRenewed {
+			t.Fatalf("expired RenewSession = (%v, %v), want (false, nil)", expRenewed, expErr)
+		}
+		// Advance session near the absolute cap (expires_at = absExp - 4h) and verify tail clamp runs once and stops.
+		tNearCap := at.Add(20 * time.Hour)
+		if _, capRenewed, capErr := s.RenewSession(ctx, pool, owner, sessID, sessDigest[:], tNearCap, tNearCap.Add(idle24h-step6h), tNearCap.Add(idle24h)); capErr != nil || !capRenewed {
+			t.Fatalf("mid-window advance RenewSession = (%v, %v), want (true, nil)", capRenewed, capErr)
+		}
+		// Now expires_at = at + 44h; advance with idle=36h (step=9h) at tTail = at + 40h so desired = at + 76h > absExp (at + 72h), cutoff = at + 67h >= expires_at.
+		tTail := at.Add(40 * time.Hour)
+		clampedExp, renewed, err := s.RenewSession(ctx, pool, owner, sessID, sessDigest[:], tTail, at.Add(67*time.Hour), at.Add(76*time.Hour))
+		mustSucceed(t, err)
+		if !renewed || !clampedExp.Equal(absExp) {
+			t.Fatalf("clamped RenewSession = (%v, %v), want (%v, true)", clampedExp, renewed, absExp)
+		}
+		if _, againRenewed, againErr := s.RenewSession(ctx, pool, owner, sessID, sessDigest[:], tTail.Add(time.Hour), at.Add(68*time.Hour), at.Add(77*time.Hour)); againErr != nil || againRenewed {
+			t.Fatalf("post-clamp RenewSession = (%v, %v), want (false, nil)", againRenewed, againErr)
+		}
+
+		// 4. Revoked session cannot be renewed.
+		revSessID := uuid.NewV7()
+		revDigest := sha256.Sum256(revSessID[:])
+		_, err = s.CreateSession(ctx, pool, public.Session{
+			ID: revSessID, UserID: owner, CreatedAt: at, LastSeenAt: at,
+			ExpiresAt: at.Add(24 * time.Hour), AbsoluteExpiresAt: at.Add(72 * time.Hour), AAL: "AAL1",
+		}, revDigest[:])
+		mustSucceed(t, err)
+		_, err = s.RevokeSession(ctx, pool, owner, revSessID, at.Add(time.Minute))
+		mustSucceed(t, err)
+		if _, revRenewed, revErr := s.RenewSession(ctx, pool, owner, revSessID, revDigest[:], at.Add(2*time.Minute), at.Add(42*time.Hour), at.Add(48*time.Hour)); revErr != nil || revRenewed {
+			t.Fatalf("revoked RenewSession = (%v, %v), want (false, nil)", revRenewed, revErr)
+		}
+
+		// 5. CHECK (expires_at <= absolute_expires_at) rejects invalid bounds with SQLSTATE 23514.
+		badCheckDigest := sha256.Sum256([]byte("bad-check-bounds"))
+		_, checkErr := raw.UnwrapGlobalReader(pool).Exec(ctx, `
+			INSERT INTO public.iam_sessions (id, user_id, token_sha256, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, aal)
+			VALUES ($1, $2, $3, 'test', '127.0.0.1', $4, $4, $5, $6, 'AAL1')`,
+			uuid.NewV7(), owner.UUID(), badCheckDigest[:], at, at.Add(48*time.Hour), at.Add(24*time.Hour),
+		)
+		assertPGSQLState(t, checkErr, "23514", "CHECK expires_at <= absolute_expires_at")
+
+		// 6. Negative column privilege checks: role_app_tenant cannot update created_at or absolute_expires_at.
+		_, createdPrivErr := raw.UnwrapGlobalReader(pool).Exec(ctx, `UPDATE public.iam_sessions SET created_at = $1 WHERE id = $2`, at.Add(time.Hour), sessID)
+		assertPGSQLState(t, createdPrivErr, "42501", "role_app_tenant UPDATE created_at")
+
+		_, absPrivErr := raw.UnwrapGlobalReader(pool).Exec(ctx, `UPDATE public.iam_sessions SET absolute_expires_at = $1 WHERE id = $2`, absExp.Add(time.Hour), sessID)
+		assertPGSQLState(t, absPrivErr, "42501", "role_app_tenant UPDATE absolute_expires_at")
+
+		// 7. Negative column privilege checks: role_admin_rw cannot update expires_at or absolute_expires_at.
+		if adminWriter != nil {
+			_, adminExpErr := raw.UnwrapGlobalReader(adminWriter).Exec(ctx, `UPDATE public.iam_sessions SET expires_at = $1 WHERE id = $2`, absExp, sessID)
+			assertPGSQLState(t, adminExpErr, "42501", "role_admin_rw UPDATE expires_at")
+
+			_, adminAbsErr := raw.UnwrapGlobalReader(adminWriter).Exec(ctx, `UPDATE public.iam_sessions SET absolute_expires_at = $1 WHERE id = $2`, absExp.Add(time.Hour), sessID)
+			assertPGSQLState(t, adminAbsErr, "42501", "role_admin_rw UPDATE absolute_expires_at")
+		}
+	})
+}
+
+func assertPGSQLState(t *testing.T, err error, wantCode, label string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s: expected PostgreSQL error %s, got nil", label, wantCode)
+	}
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || pgErr.Code != wantCode {
+		t.Fatalf("%s: got error %v, want PostgreSQL SQLSTATE %s", label, err, wantCode)
+	}
 }
 
 func assertSingleRotation(t *testing.T, rotate func(context.Context, CredentialRotation) error, at time.Time) {

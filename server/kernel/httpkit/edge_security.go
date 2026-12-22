@@ -29,18 +29,30 @@ const (
 	maxActOnBehalfOfBytes     = 128
 )
 
-// Authenticator resolves an incoming HTTP request's credential into an AuthContext before header scrubbing.
-type Authenticator interface {
-	// Authenticate inspects r's credentials and returns the resolved AuthContext.
-	Authenticate(r *http.Request) (authctx.AuthContext, error)
+// AuthResult carries the verified AuthContext and an optional deferred session activity callback.
+type AuthResult struct {
+	// Context is the verified principal and permission context resolved from the request.
+	Context authctx.AuthContext
+	// Activity is an optional deferred callback invoked at most once after authorization succeeds.
+	Activity SessionActivityFunc
 }
 
-// AuthenticatorFunc adapts a function to Authenticator.
+// Authenticator verifies an inbound HTTP request and returns its authenticated principal and optional deferred session activity callback.
+type Authenticator interface {
+	// Authenticate inspects r's credentials and returns the resolved AuthResult.
+	Authenticate(r *http.Request) (AuthResult, error)
+}
+
+// AuthenticatorFunc adapts a stateless authentication function into an Authenticator with no deferred session activity.
 type AuthenticatorFunc func(r *http.Request) (authctx.AuthContext, error)
 
-// Authenticate implements Authenticator without changing the request passed to fn.
-func (fn AuthenticatorFunc) Authenticate(r *http.Request) (authctx.AuthContext, error) {
-	return fn(r)
+// Authenticate implements Authenticator without attaching deferred session activity.
+func (f AuthenticatorFunc) Authenticate(r *http.Request) (AuthResult, error) {
+	ac, err := f(r)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	return AuthResult{Context: ac}, nil
 }
 
 // ParseActOnBehalfOfHeader extracts and validates the optional X-Memoh-Act-On-Behalf-Of requester
@@ -152,7 +164,7 @@ func (c EdgeConfig) tenantHeader() string {
 
 func authenticateEdgeRequest(
 	ctx context.Context,
-	w http.ResponseWriter,
+	rec *statusRecorder,
 	r *http.Request,
 	router *Router,
 	authn Authenticator,
@@ -164,33 +176,53 @@ func authenticateEdgeRequest(
 	if authn == nil {
 		return ctx, false
 	}
-	if router != nil && router.shouldSkipCookieAuth(r) && !hasExplicitBearerHeader(r) {
+	skipCookie := router != nil && router.shouldSkipCookieAuth(r)
+	if skipCookie && !hasExplicitBearerHeader(r) {
 		scrubCredentialHeaders(r)
 		return ctx, false
 	}
-	ac, err := authn.Authenticate(r)
+	allowActivity := !skipCookie && (router == nil || !router.isPublicCacheable(r)) && !isPassiveSessionActivity(r)
+
+	res, err := authn.Authenticate(r)
 	if err != nil {
-		we.Set("authn_rejected", true)
-		if !shouldRejectAuthAtEdge(r, err) {
-			return ctx, false
-		}
-		scrubCredentialHeaders(r)
-		if isConnectEdgeRequest(router, r) {
-			WriteConnectError(ctx, w, r, err, 0)
-		} else {
-			WriteError(ctx, w, err)
-		}
-		status := recordedHTTPStatus(w)
-		if !probe || status >= http.StatusBadRequest {
-			we.Emit(ctx, logger, "http_request", status, time.Since(start))
-		}
-		return ctx, true
+		return ctx, handleEdgeAuthError(ctx, rec, r, router, we, logger, probe, start, err)
 	}
-	if ac.Plane != "" && ac.Plane != authctx.PlaneAnonymous {
-		ctx = authctx.WithContext(ctx, ac)
-		stampWideEventAuth(we, ac)
+	if res.Context.Plane != "" && res.Context.Plane != authctx.PlaneAnonymous {
+		ctx = authctx.WithContext(ctx, res.Context)
+		stampWideEventAuth(we, res.Context)
+		if allowActivity && res.Activity != nil {
+			ctx = withSessionActivity(ctx, res.Activity, rec, logger)
+		}
 	}
 	return ctx, false
+}
+
+func handleEdgeAuthError(
+	ctx context.Context,
+	rec *statusRecorder,
+	r *http.Request,
+	router *Router,
+	we *telemetry.WideEvent,
+	logger *slog.Logger,
+	probe bool,
+	start time.Time,
+	err error,
+) bool {
+	we.Set("authn_rejected", true)
+	if !shouldRejectAuthAtEdge(r, err) {
+		return false
+	}
+	scrubCredentialHeaders(r)
+	if isConnectEdgeRequest(router, r) {
+		WriteConnectError(ctx, rec, r, err, 0)
+	} else {
+		WriteError(ctx, rec, err)
+	}
+	status := recordedHTTPStatus(rec)
+	if !probe || status >= http.StatusBadRequest {
+		we.Emit(ctx, logger, "http_request", status, time.Since(start))
+	}
+	return true
 }
 
 // stampWideEventAuth records the authenticated principal, credential kind, and staff provenance

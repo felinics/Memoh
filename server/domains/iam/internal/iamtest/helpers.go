@@ -85,6 +85,7 @@ type FakeSignupAdmissionHook struct {
 	enqueuedInputs         []iamspi.RestrictedSignupInput
 	erasedEmails           []string
 	admissionTicket        string
+	admissionTicketTTL     time.Duration
 	admissionTicketErr     error
 	issuedAdmissionTickets []iamspi.AdmissionTicketInput
 }
@@ -368,9 +369,15 @@ func (h *FakeSignupAdmissionHook) EnqueuedInputs() []iamspi.RestrictedSignupInpu
 
 // SetAdmissionTicket configures the raw ticket (and optional error) returned by IssueAdmissionTicket.
 func (h *FakeSignupAdmissionHook) SetAdmissionTicket(ticket string, err error) {
+	h.SetAdmissionTicketWithTTL(ticket, 0, err)
+}
+
+// SetAdmissionTicketWithTTL configures the raw ticket, lifetime, and optional error returned by IssueAdmissionTicket.
+func (h *FakeSignupAdmissionHook) SetAdmissionTicketWithTTL(ticket string, ttl time.Duration, err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.admissionTicket = ticket
+	h.admissionTicketTTL = ttl
 	h.admissionTicketErr = err
 }
 
@@ -482,16 +489,19 @@ func (h *FakeSignupAdmissionHook) EraseCustomerAdmissionTx(_ context.Context, _ 
 	return nil
 }
 
-// IssueAdmissionTicket records the verified admission ticket request and returns the configured ticket.
-func (h *FakeSignupAdmissionHook) IssueAdmissionTicket(_ context.Context, in iamspi.AdmissionTicketInput) (string, error) {
+// IssueAdmissionTicket records the verified admission ticket request and returns the configured ticket and TTL.
+func (h *FakeSignupAdmissionHook) IssueAdmissionTicket(_ context.Context, in iamspi.AdmissionTicketInput) (iamspi.IssuedAdmissionTicket, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.issuedAdmissionTickets = append(h.issuedAdmissionTickets, in)
 	if h.admissionTicketErr != nil {
-		return "", h.admissionTicketErr
+		return iamspi.IssuedAdmissionTicket{}, h.admissionTicketErr
 	}
 	if in.Outcome != public.AuthOutcomeWaitlistRequired {
-		return "", nil
+		return iamspi.IssuedAdmissionTicket{}, nil
 	}
-	return h.admissionTicket, nil
+	return iamspi.IssuedAdmissionTicket{
+		Token: h.admissionTicket,
+		TTL:   h.admissionTicketTTL,
+	}, nil
 }

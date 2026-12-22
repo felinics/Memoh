@@ -109,6 +109,9 @@ type RawRouteSpec struct {
 	// When true, EdgeMiddleware omits Vary: Origin and credentialed CORS headers on GET and HEAD requests.
 	// Requires SkipCookieAuth, authctx.Public, and Method == http.MethodGet.
 	PublicCacheable bool
+	// SkipSessionRenewal opts an authenticated raw HTTP route out of post-authorization sliding session renewal.
+	// Requires a non-public permission.
+	SkipSessionRenewal bool
 }
 
 type (
@@ -225,16 +228,20 @@ func (rt *Router) RegisterWebhook(spec WebhookSpec, verifier SignatureVerifier, 
 		Permission:  authctx.Public,
 	})
 
+	pattern := http.MethodPost + " " + path
+	rt.recordRawRouteFlags(pattern, true, false)
+
 	var inflight chan struct{}
 	if spec.MaxInFlight > 0 {
 		inflight = make(chan struct{}, spec.MaxInFlight)
 	}
-	rt.mux.HandleFunc(http.MethodPost+" "+path, func(w http.ResponseWriter, r *http.Request) {
+	rt.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), webhookReceiptKey{}, time.Now().UTC())
 		ctx = context.WithValue(ctx, webhookStateKey{}, &webhookState{pathValue: r.PathValue})
 		r = r.WithContext(ctx)
 		RecordRoute(ctx, r.Method, path)
 		scrubParameterizedPath(ctx, path)
+		DiscardSessionActivity(ctx)
 		if inflight != nil {
 			select {
 			case inflight <- struct{}{}:
@@ -353,9 +360,17 @@ func (rt *Router) RegisterRawHTTP(spec RawRouteSpec, perm authctx.Permission, ha
 		scrubParameterizedPath(ctx, path)
 		if perm != authctx.Public {
 			if err := authctx.Authorize(ctx, perm); err != nil {
+				DiscardSessionActivity(ctx)
 				WriteError(ctx, w, err)
 				return
 			}
+			if spec.SkipSessionRenewal {
+				DiscardSessionActivity(ctx)
+			} else {
+				ArmSessionActivity(ctx)
+			}
+		} else {
+			DiscardSessionActivity(ctx)
 		}
 		handler(w, r)
 	})
@@ -381,6 +396,9 @@ func validateRawRouteSpec(spec RawRouteSpec, perm authctx.Permission, handler ht
 	}
 	if spec.PublicCacheable && (!spec.SkipCookieAuth || perm != authctx.Public || method != http.MethodGet) {
 		panic("httpkit: RegisterRawHTTP PublicCacheable requires SkipCookieAuth, authctx.Public, and GET method")
+	}
+	if spec.SkipSessionRenewal && perm == authctx.Public {
+		panic("httpkit: RegisterRawHTTP SkipSessionRenewal requires a non-public permission")
 	}
 	opID := strings.TrimSpace(spec.OperationID)
 	if opID == "" {
@@ -539,10 +557,12 @@ func handleRedirectRequest(
 	w.Header().Set(HeaderReferrerPolicy, ReferrerPolicyNoReferrer)
 	if perm != authctx.Public {
 		if err := authctx.Authorize(ctx, perm); err != nil {
+			DiscardSessionActivity(ctx)
 			WriteError(ctx, w, err)
 			return
 		}
 	}
+	DiscardSessionActivity(ctx)
 	if maxBytes > 0 && r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	}

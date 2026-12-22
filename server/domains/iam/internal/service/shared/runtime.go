@@ -20,7 +20,6 @@ const (
 	rateLimitKeyPrefix          = "iam:"
 	rateLimitIPSuffix           = ":ip"
 	rateLimitEmailSuffix        = ":email"
-	publicRateLimitWindow       = 10 * time.Minute
 	rateLimitOutcomeUnavailable = "unavailable"
 	rateLimitOutcomeLimited     = "limited"
 )
@@ -100,9 +99,9 @@ func (g *RateGuard) LimitPublicRequestWith(ctx context.Context, operation, ip, e
 	return nil
 }
 
-// AllowBucket enforces limit within the default 10-minute public window.
+// AllowBucket enforces limit within the configured IAM rate-limit window (defaults to 10m).
 func (g *RateGuard) AllowBucket(ctx context.Context, prefix, subject string, limit int64) error {
-	return g.AllowRate(ctx, prefix, subject, limit, publicRateLimitWindow)
+	return g.AllowRate(ctx, prefix, subject, limit, g.settings.WindowOrDefault())
 }
 
 // AllowRate checks limit within window, recording metric decisions on outage or rejection.
