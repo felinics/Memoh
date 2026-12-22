@@ -28,7 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
@@ -50,11 +49,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
-          # workflow_dispatch runs the repaired workflow from main, but release
-          # archives must remain reproducible from the requested release tag.
           ref: ${{ env.RELEASE_TAG }}
-      - name: Package repository with submodules
+      - name: Package repository source
         shell: bash
         run: |
           set -euo pipefail
@@ -62,7 +58,6 @@ jobs:
           ROOT="Memoh-${VERSION}"
           STAGE="${RUNNER_TEMP}/${ROOT}"
 
-          test -f packages/ui/package.json
           mkdir -p "$STAGE"
           rsync -a \
             --exclude='.git' \
@@ -94,100 +89,16 @@ jobs:
   # on npmjs.com first, or its publish will fail. The old NPM_TOKEN /
   # FELINIC_NPM_TOKEN secrets are retired; scripts/publish-packages.mjs still
   # supports NODE_AUTH_TOKEN for local manual publishes.
-  npm-publish-felinic:
-    name: Publish @felinic/ui
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # Also runs on workflow_dispatch so a failed publish of an existing tag can
-    # be retried; scripts/publish-packages.mjs skips already-published versions,
-    # which keeps re-runs idempotent.
-    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      # Release ownership note for future maintainers and agents:
-      # packages/ui is a git submodule pinned by this repository, but Memoh
-      # releases intentionally publish the pinned @felinic/ui sources together
-      # with the rest of the Memoh npm workspace. In other words,
-      # @felinic/ui@<Memoh version> means "the UI package content selected by
-      # this Memoh release", not necessarily a matching tag in felinics/ui.
-      #
-      # Do not remove packages/ui from the version-sync or publish path just
-      # because it is a submodule. If @felinic/ui ever moves to an independent
-      # release cadence, update this workflow, scripts/publish-packages.mjs, and
-      # the release handoff docs in the same PR so the ownership model stays
-      # explicit.
-      - name: Sync workspace versions
-        shell: bash
-        run: |
-          set -euo pipefail
-          VERSION="${RELEASE_TAG#v}"
-          export VERSION
-          node <<'EOF'
-          const fs = require('fs');
-          const path = require('path');
-          const version = process.env.VERSION;
-          const targets = [
-            'package.json',
-            'packages/sdk/package.json',
-            'packages/runtime/package.json',
-            'packages/ui/package.json',
-            'packages/icons/package.json',
-            'packages/config/package.json',
-            'apps/web/package.json',
-            'apps/desktop/package.json',
-          ];
-          for (const target of targets) {
-            if (!fs.existsSync(target)) continue;
-            const pkg = JSON.parse(fs.readFileSync(target, 'utf8'));
-            pkg.version = version;
-            // npm provenance (auto-generated for trusted publishing) requires
-            // repository.url to exactly match the repo the OIDC token is
-            // minted for — always felinics/Memoh here. Stamp it at release time
-            // so a missing/stale field can never fail the publish, and so
-            // packages/ui (a submodule whose own repo is felinics/ui) gets the
-            // Memoh URL, matching where the publish actually runs.
-            const directory = target.replace(/\/package\.json$/, '');
-            pkg.repository = {
-              type: 'git',
-              url: 'git+https://github.com/felinics/Memoh.git',
-              ...(directory === 'package.json' || directory === '' ? {} : { directory }),
-            };
-            fs.writeFileSync(target, `${JSON.stringify(pkg, null, 2)}\n`);
-          }
-          EOF
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.1'
-          cache: pnpm
-          registry-url: https://registry.npmjs.org/
-      - name: Install JS dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Publish @felinic/ui
-        env:
-          NPM_PUBLISH_SCOPE: "@felinic"
-        run: pnpm publish:npm
-
   npm-publish-memohai:
     name: Publish @memohai packages
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # workflow_dispatch allowed for the same retry reason as the felinic job.
     if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - name: Sync workspace versions
         shell: bash
         run: |
@@ -200,6 +111,8 @@ jobs:
           const targets = [
             'package.json',
             'packages/sdk/package.json',
+            'packages/core/package.json',
+            'packages/ui/package.json',
             'packages/runtime/package.json',
             'packages/icons/package.json',
             'packages/config/package.json',
@@ -210,12 +123,6 @@ jobs:
             if (!fs.existsSync(target)) continue;
             const pkg = JSON.parse(fs.readFileSync(target, 'utf8'));
             pkg.version = version;
-            // npm provenance (auto-generated for trusted publishing) requires
-            // repository.url to exactly match the repo the OIDC token is
-            // minted for — always felinics/Memoh here. Stamp it at release time
-            // so a missing/stale field can never fail the publish, and so
-            // packages/ui (a submodule whose own repo is felinics/ui) gets the
-            // Memoh URL, matching where the publish actually runs.
             const directory = target.replace(/\/package\.json$/, '');
             pkg.repository = {
               type: 'git',

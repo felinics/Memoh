@@ -1,6 +1,6 @@
 /**
  * Icon manifest: list of SVG filenames (without .svg extension) in the icons/ directory.
- * The generate script reads each file and produces a Vue SFC component.
+ * The generate script reads each file and produces a React 19 TSX component.
  *
  * To add a new icon: place the .svg file in icons/ and add the filename here.
  */
@@ -108,6 +108,7 @@ const channelPlatforms: string[] = [
 const socialPlatforms: string[] = [
   // x: Simple Icons "x" (https://simpleicons.org), CC0-1.0
   'x',
+  'misskey',
 ]
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,53 @@
+name: Repo Scripts CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - ".husky/**"
+      - "scripts/hook-checks*"
+      - "scripts/publish-auth*"
+      - "scripts/publish-packages.mjs"
+      - "scripts/display-prepare*"
+      - "docker/**"
+      - ".github/workflows/repo-scripts-ci.yml"
+  pull_request:
+    paths:
+      - ".husky/**"
+      - "scripts/hook-checks*"
+      - "scripts/publish-auth*"
+      - "scripts/publish-packages.mjs"
+      - "scripts/display-prepare*"
+      - "docker/**"
+      - ".github/workflows/repo-scripts-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts-and-docker:
+    name: Repo Scripts & Docker Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run repo script tests
+        run: node --test scripts/hook-checks.test.mjs scripts/publish-auth.test.mjs scripts/display-prepare-lock.test.mjs
+      - name: Run Docker Vitest project
+        run: pnpm test --run --project docker

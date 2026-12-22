@@ -1,0 +1,45 @@
+export {
+  AVATAR_ART_COLORS,
+  AVATAR_PALETTES,
+  PALETTE_MAP,
+  type AvatarColorId,
+  type AvatarPalette,
+} from './avatar-palettes'
+export {
+  AVATAR_EYES,
+  AVATAR_FACES,
+  AVATAR_HEADWEARS,
+  AVATAR_MOUTHS,
+  AVATAR_SHAPES,
+  DEFAULT_NEW_BOT_AVATAR,
+  MEMOH_EYE_PATH,
+  REST_POSE,
+  createGazeMotion,
+  getShapeGeom,
+  randomAvatarConfig,
+  resolveDeterministicAvatarConfig,
+  validateBotAvatarConfig,
+  type AvatarController,
+  type AvatarEyeId,
+  type AvatarFaceId,
+  type AvatarHeadwearId,
+  type AvatarMotionFrame,
+  type AvatarMouthId,
+  type AvatarShapeId,
+  type AvatarStyleMode,
+  type BotAvatarConfig,
+  type BuiltShapeGeom,
+  type LocalPointerState,
+  type PokeKind,
+} from './avatar-engine'
+export {
+  Avatar3D,
+  FacePartPreview,
+  type Avatar3DProps,
+  type FacePartPreviewProps,
+} from './Avatar3D'
+export {
+  AvatarCustomizer,
+  type AvatarCustomizerLabels,
+  type AvatarCustomizerProps,
+} from './AvatarCustomizer'

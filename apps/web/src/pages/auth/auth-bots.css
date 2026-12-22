@@ -1,0 +1,9 @@
+.auth-bots svg:first-child {
+  margin-right: -4px;
+  transform: translateY(9px) rotate(-13deg);
+}
+
+.auth-bots svg:last-child {
+  margin-left: -6px;
+  transform: translateY(8px) rotate(11deg);
+}

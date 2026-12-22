@@ -1,0 +1,25 @@
+/* Keep nav page parked offscreen left until MobileNavPager writes exact pixel transforms. */
+[data-mobile-nav-page] {
+  transform: translate3d(-100%, 0, 0);
+}
+
+/* Horizontal drags belong to the two-page switch; vertical scrollers keep pan-y + pinch-zoom
+   so touch browsers never cancel horizontal swipes with pointercancel. */
+:is([data-mobile-nav-page], [data-mobile-main-page]),
+:is([data-mobile-nav-page], [data-mobile-main-page])
+  :is(
+    .overflow-y-auto,
+    .overflow-auto,
+    [data-id$='-viewport'],
+    [data-slot='scroll-area-viewport'],
+    [data-target-scroll-container='true']
+  ) {
+  touch-action: pan-y pinch-zoom;
+}
+
+/* Explicit horizontal scrollers (code blocks, tables, math formulas, tab bars) keep two-axis panning;
+   MobileNavPager yields only while the scroller still has room in the drag direction. */
+:is([data-mobile-nav-page], [data-mobile-main-page])
+  :is(.overflow-x-auto, pre, table, .katex-display, [data-slot='chat-code-block'] .scroll-thin) {
+  touch-action: pan-x pan-y pinch-zoom;
+}

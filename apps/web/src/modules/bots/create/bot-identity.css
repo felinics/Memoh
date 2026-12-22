@@ -1,0 +1,178 @@
+.first-bot-controls .first-bot-tools {
+  margin: 16px 0 20px;
+}
+
+.first-bot-portrait {
+  width: clamp(108px, 18svh, 144px);
+  aspect-ratio: 1;
+  margin-bottom: 18px;
+}
+
+.first-bot-arrival {
+  height: 100%;
+}
+
+.first-bot-chats svg {
+  position: absolute;
+  width: 31%;
+  left: -32%;
+  top: 32%;
+}
+
+.first-bot-chats svg + svg {
+  left: auto;
+  right: -27%;
+  top: 6%;
+}
+
+.first-bot-sparks {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+}
+
+.first-bot-sparks > span {
+  position: absolute;
+  background: currentColor;
+  clip-path: polygon(50% 0, 63% 36%, 100% 50%, 63% 64%, 50% 100%, 37% 64%, 0 50%, 37% 36%);
+  width: 14%;
+  aspect-ratio: 1;
+  opacity: 0;
+}
+
+.first-bot-sparks > :first-child {
+  left: -14%;
+  top: 17%;
+}
+
+.first-bot-sparks > :nth-child(2) {
+  right: -9%;
+  top: 4%;
+  width: 10%;
+}
+
+.first-bot-sparks > :last-child {
+  right: -22%;
+  top: 53%;
+  width: 12%;
+}
+
+/* The avatar's outline morphs, but palette choices take effect immediately. */
+.first-bot :is(use, path, .transition-colors) {
+  transition: none;
+}
+
+/* Keep the portrait and the final action visible together on short screens. */
+@media (max-height: 760px) {
+  .first-bot[data-stage="customize"] .first-bot-portrait {
+    width: clamp(76px, 20svh - 36px, 102px);
+    margin-bottom: 6px;
+  }
+
+  .first-bot[data-stage="customize"] .first-bot-tools {
+    margin: 4px 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .first-bot-arrival {
+    animation: first-bot-arrive 490ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .first-bot-chats svg {
+    animation: first-bot-pop 360ms cubic-bezier(0.22, 1, 0.36, 1) 160ms backwards;
+  }
+
+  .first-bot-chats svg + svg {
+    animation-delay: 260ms;
+  }
+
+  .first-bot-sparks > span {
+    animation: first-bot-spark 680ms ease-out 180ms;
+  }
+
+  .first-bot-sparks > :nth-child(2) {
+    animation-delay: 280ms;
+  }
+
+  .first-bot-sparks > :last-child {
+    animation-delay: 340ms;
+  }
+
+  .first-bot-reveal,
+  .first-bot-look {
+    animation: first-bot-rise 360ms cubic-bezier(0.16, 1, 0.3, 1) 90ms backwards;
+  }
+
+  .first-bot-controls {
+    animation-delay: 150ms;
+  }
+
+  .first-bot-look:nth-child(2) { animation-delay: 130ms; }
+  .first-bot-look:nth-child(3) { animation-delay: 170ms; }
+  .first-bot-look:nth-child(4) { animation-delay: 210ms; }
+  .first-bot-look:nth-child(5) { animation-delay: 250ms; }
+  .first-bot-look:nth-child(6) { animation-delay: 290ms; }
+
+  .first-bot [data-avatar-option] > svg {
+    transition: transform 160ms var(--ease-out);
+  }
+
+  .first-bot [data-avatar-option]:is(:hover, :focus-visible) > svg {
+    transform: scale(1.07);
+  }
+
+  .first-bot [data-avatar-option]:active > svg {
+    transform: scale(0.94);
+  }
+
+  .first-bot[data-stage="preparing"] .first-bot-arrival {
+    animation: first-bot-ready 1.6s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .first-bot * {
+    transition: none;
+    animation: none;
+  }
+}
+
+@keyframes first-bot-arrive {
+  from { opacity: 0; transform: scale(0.64); }
+  62% { opacity: 1; transform: scale(1.035); }
+  to { transform: scale(1); }
+}
+
+@keyframes first-bot-pop {
+  from { opacity: 0; transform: scale(0.5); }
+}
+
+@keyframes first-bot-spark {
+  from { opacity: 0; transform: translateY(12px) scale(0.15) rotate(-35deg); }
+  36% { opacity: 0.95; transform: scale(1); }
+  to { opacity: 0; transform: translateY(-12px) scale(0.2) rotate(35deg); }
+}
+
+@keyframes first-bot-rise {
+  from { opacity: 0; transform: scale(0.97); }
+}
+
+@keyframes first-bot-ready {
+  50% { transform: scale(1.035); }
+}
+
+.create-bot-steps {
+  overflow: hidden;
+  margin: -4px;
+  --page-slide-distance: 18px;
+}
+
+.create-bot-steps[data-ready="false"] {
+  --page-exit-enabled: 0;
+  transition: none !important;
+}
+
+.create-bot-steps[data-ready="false"] .t-page {
+  transition: none !important;
+}

@@ -1,26 +1,31 @@
 {
   "name": "@memohai/icon",
-  "version": "1.0.3",
+  "version": "1.5.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/felinics/Memoh.git",
     "directory": "packages/icons"
   },
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
     "./ui": "./src/ui/index.ts"
   },
   "scripts": {
-    "generate": "tsx scripts/generate.ts"
+    "generate": "tsx scripts/generate.ts",
+    "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "vue": "^3.5.26"
-  },
-  "devDependencies": {
-    "tsx": "^4.21.0"
+    "react": "^19.0.0"
   },
   "dependencies": {
-    "lucide-vue-next": "^0.562.0"
+    "lucide-react": "^1.88.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "react": "^19.3.1",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.3"
   }
 }

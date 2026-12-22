@@ -290,9 +290,10 @@ type LogConfig struct {
 }
 
 type ServerConfig struct {
-	PublicURL     string `toml:"public_url"`
-	Addr          string `toml:"addr"`
-	RPCListenAddr string `toml:"rpc_listen_addr"`
+	PublicURL       string `toml:"public_url"`
+	WorkspaceWebURL string `toml:"workspace_web_url"`
+	Addr            string `toml:"addr"`
+	RPCListenAddr   string `toml:"rpc_listen_addr"`
 }
 
 type ChannelConfig struct {
@@ -940,10 +941,16 @@ func Load(path string) (Config, error) {
 }
 
 func (cfg Config) validate() error {
-	if cfg.Server.PublicURL != "" {
-		u, err := url.Parse(cfg.Server.PublicURL)
+	for key, value := range map[string]string{
+		"public_url":        cfg.Server.PublicURL,
+		"workspace_web_url": cfg.Server.WorkspaceWebURL,
+	} {
+		if value == "" {
+			continue
+		}
+		u, err := url.Parse(value)
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return errors.New("server.public_url must be an absolute HTTP(S) URL without credentials, query or fragment")
+			return fmt.Errorf("server.%s must be an absolute HTTP(S) URL without credentials, query or fragment", key)
 		}
 	}
 
@@ -1019,6 +1026,9 @@ func (cfg *Config) applyBridgeTLSEnvOverrides() {
 	}
 	if value := strings.TrimSpace(os.Getenv("MEMOH_SERVER_PUBLIC_URL")); value != "" {
 		cfg.Server.PublicURL = value
+	}
+	if value := strings.TrimSpace(os.Getenv("MEMOH_SERVER_WORKSPACE_WEB_URL")); value != "" {
+		cfg.Server.WorkspaceWebURL = value
 	}
 	if value := strings.TrimSpace(os.Getenv("MEMOH_WEBHOOK_TUNNEL_LISTEN_ADDR")); value != "" {
 		cfg.WebhookTunnel.ListenAddr = value
