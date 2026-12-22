@@ -554,7 +554,14 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Thread, error)
 				existing.RuntimeType != desc.RuntimeType || existing.SessionMode != desc.SessionMode {
 				return Thread{}, ErrMainSessionConflict
 			}
-			return toThread(existing), nil
+			main := toThread(existing)
+			if runtimekind.IsExternal(desc.RuntimeType) {
+				requested := ExternalIdentityOf(Thread{Metadata: meta, RuntimeMetadata: runtimeMeta})
+				if ExternalIdentityOf(main).ProjectPath != requested.ProjectPath {
+					return Thread{}, ErrMainSessionConflict
+				}
+			}
+			return main, nil
 		}
 	}
 	if err != nil {
