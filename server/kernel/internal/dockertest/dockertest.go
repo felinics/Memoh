@@ -5,12 +5,27 @@ package dockertest
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 )
 
 const dockerInfoTimeout = 5 * time.Second
+
+// RequireIntegrationEnv is the canonical environment variable that forces Docker-backed
+// integration tests to fail instead of skipping when -short is set or Docker is unreachable.
+const RequireIntegrationEnv = "MEMOH_REQUIRE_INTEGRATION"
+
+// IsIntegrationRequired reports whether Docker-backed integration tests must fail instead of
+// skipping, checking RequireIntegrationEnv first and optionally an additional caller-supplied
+// extraEnvVar.
+func IsIntegrationRequired(extraEnvVar string) bool {
+	if os.Getenv(RequireIntegrationEnv) == "1" {
+		return true
+	}
+	return extraEnvVar != "" && os.Getenv(extraEnvVar) == "1"
+}
 
 // Available reports whether the local Docker daemon is reachable for launching test containers.
 func Available() bool {

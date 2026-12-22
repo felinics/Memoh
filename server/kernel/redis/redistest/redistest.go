@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -21,7 +20,6 @@ import (
 
 const (
 	defaultRedisImage     = "redis:8-alpine"
-	defaultRequireIntEnv  = "REQUIRE_INTEGRATION"
 	redisReadyTimeout     = 20 * time.Second
 	redisPingTimeout      = 1500 * time.Millisecond
 	redisPollInterval     = 100 * time.Millisecond
@@ -37,7 +35,7 @@ type TestRedis struct {
 	closeErr    error
 }
 
-// RequireRedis skips the current test in -short mode unless REQUIRE_INTEGRATION=1 is set,
+// RequireRedis skips the current test in -short mode unless MEMOH_REQUIRE_INTEGRATION=1 is set,
 // and verifies that the local Docker daemon is reachable.
 func RequireRedis(tb testing.TB) {
 	tb.Helper()
@@ -48,7 +46,7 @@ func RequireRedis(tb testing.TB) {
 // to fail instead of skipping when integration execution is required.
 func RequireRedisWithEnv(tb testing.TB, forceEnvVar string) {
 	tb.Helper()
-	forced := os.Getenv(defaultRequireIntEnv) == "1" || (forceEnvVar != "" && os.Getenv(forceEnvVar) == "1")
+	forced := dockertest.IsIntegrationRequired(forceEnvVar)
 	if testing.Short() && !forced {
 		tb.Skip("skipping redis integration test in -short mode")
 	}

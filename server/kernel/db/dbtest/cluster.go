@@ -38,7 +38,6 @@ const (
 const (
 	defaultPostgresImage     = "postgres:18-alpine"
 	defaultTemplateDBName    = "template_db"
-	defaultRequireIntEnv     = "REQUIRE_INTEGRATION"
 	defaultClusterMaxConns   = "300"
 	defaultTestRolePoolMax   = int32(4)
 	postgresMajorVersion     = 18
@@ -194,7 +193,7 @@ func DefaultRoleSpecs() []RoleSpec {
 	}
 }
 
-// RequirePostgres skips the current test in -short mode unless REQUIRE_INTEGRATION=1 is set,
+// RequirePostgres skips the current test in -short mode unless MEMOH_REQUIRE_INTEGRATION=1 is set,
 // and verifies that the local Docker daemon is reachable.
 func RequirePostgres(tb testing.TB) {
 	tb.Helper()
@@ -205,7 +204,7 @@ func RequirePostgres(tb testing.TB) {
 // to fail instead of skipping when integration execution is required.
 func RequirePostgresWithEnv(tb testing.TB, forceEnvVar string) {
 	tb.Helper()
-	forced := os.Getenv(defaultRequireIntEnv) == "1" || (forceEnvVar != "" && os.Getenv(forceEnvVar) == "1")
+	forced := dockertest.IsIntegrationRequired(forceEnvVar)
 	if testing.Short() && !forced {
 		tb.Skip("skipping postgres integration test in -short mode")
 	}
