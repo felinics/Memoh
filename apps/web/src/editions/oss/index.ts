@@ -1,3 +1,5 @@
+import { ResourceLimitsRow } from '@/modules/bots/overview/ResourceLimitsRow'
+import { ResourceLimitsDialog } from '@/modules/bots/settings/container/ResourceLimitsDialog'
 import { LoginPage } from './LoginPage'
 import type { TargetManifest } from '@memohai/core/targets'
 import { baseTargetDomains, baseTargetMoved } from '../base-targets.manifest'
@@ -66,6 +68,13 @@ export const ossTargetManifest: TargetManifest = {
 }
 
 export const ossEdition: Edition = {
+  extensions: {
+    workspace: {
+      resources: ResourceLimitsRow,
+      resourceDialog: ResourceLimitsDialog,
+      useCreateOptions: () => ({ canSubmit: true, fields: null, options: {} }),
+    },
+  },
   useAccountAccess: () => ({ owner: false, isLoading: false }),
   useSearchOptions: () => ({ passwordLogin: true }),
   usePasswordEnabled: () => true,
