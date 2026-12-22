@@ -1,6 +1,4 @@
 import { getBrowserHost } from '@/infra/browser-host'
-import { readTabScopedJson, safeSessionRemove, writeTabScopedRaw } from '@/infra/tab-storage'
-import { registerSessionResetHook, registerTeamSwitchHook } from '../sync/auth-session'
 import { appQueryClient } from '../sync/query-client'
 import { getCurrentTeamId, useCurrentTeamId } from '../transport/client'
 import {
@@ -31,46 +29,4 @@ export function useWorkspaceSessionKey(): string {
   const { data: user } = useCurrentUserQuery({ enabled: false })
   const { teamId } = useCurrentTeamId()
   return workspaceSessionKey(user?.id, teamId)
-}
-
-const INTERRUPTED_WORKSPACE = 'memoh:v15:interrupted-workspace'
-let activeWorkspace = ''
-
-export function rememberWorkspace(teamId: string, userId?: string) {
-  if (!teamId || !getBrowserHost().getRuntimeConfig().requiresTeamScope) return
-  if (userId && activeWorkspace) return
-  const scope = userId ? workspaceSessionKey(userId, teamId) : currentWorkspaceSessionKey(teamId)
-  if (scope) activeWorkspace = scope
-}
-
-registerSessionResetHook('workspace-resume', (reason) => {
-  if (reason === 'unauthorized' && activeWorkspace) writeTabScopedRaw(INTERRUPTED_WORKSPACE, activeWorkspace)
-  activeWorkspace = ''
-  if (reason === 'logout' || reason === 'token-cleared') safeSessionRemove(INTERRUPTED_WORKSPACE)
-})
-
-registerTeamSwitchHook('workspace-resume', ({ nextTeamId }) => {
-  safeSessionRemove(INTERRUPTED_WORKSPACE)
-  activeWorkspace = ''
-  rememberWorkspace(nextTeamId)
-})
-
-export function rememberInterruptedWorkspace(teamId: string, userId: string) {
-  const scope = workspaceSessionKey(userId, teamId)
-  if (scope) writeTabScopedRaw(INTERRUPTED_WORKSPACE, scope)
-}
-
-export function readInterruptedWorkspace() {
-  const saved = readTabScopedJson<unknown>(INTERRUPTED_WORKSPACE, null)
-  if (!Array.isArray(saved) || saved.length !== 3) return
-  const [edition, userId, teamId] = saved
-  if (edition !== getBrowserHost().getRuntimeConfig().edition
-    || typeof userId !== 'string' || !userId || typeof teamId !== 'string' || !teamId) return
-  return { teamId, sameUser: currentWorkspaceSessionKey(teamId) === workspaceSessionKey(userId, teamId) }
-}
-
-export function takeInterruptedWorkspace() {
-  const interrupted = readInterruptedWorkspace()
-  safeSessionRemove(INTERRUPTED_WORKSPACE)
-  return interrupted
 }

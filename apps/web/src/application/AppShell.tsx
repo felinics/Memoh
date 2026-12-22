@@ -1,5 +1,4 @@
-import { legacyUpgrade, usePendingLegacyDraft, useUpgradeWelcome } from '@/data/edition-extensions'
-import { canSelectMain } from '@/modules/chat/session/useMainSession'
+import { useUpgradeWelcome } from '@/data/edition-extensions'
 import { NewSessionButton } from '@/modules/chat/session-list/NewSessionButton'
 import { isRuntimeRunActive } from '@memohai/core/chat-engine'
 import {
@@ -28,12 +27,10 @@ import { toast } from 'sonner'
 import {
   botKeys,
   integrationKeys,
-  readDraftBot,
   toBotSummaries,
   useBotsQuery,
   useCurrentTeamId,
   supportActions, useSupportState,
-  usePreferencesScope,
   useSessionPreferences,
   useTeamSessionsQuery,
   useUnreadAttentionQuery,
@@ -56,7 +53,7 @@ import {
   type BotSettingsSectionId,
   type CreatedBot,
 } from '@/modules/bots'
-import { getChatRuntimeHost, SessionViewer, useChatRuntimeStore, useHasComposerDraft } from '@/modules/chat'
+import { getChatRuntimeHost, SessionViewer, useChatRuntimeStore } from '@/modules/chat'
 import { ChatPage } from '@/pages/chat'
 import { SettingsOverlay } from '@/pages/settings'
 import { useWebReleaseQuery } from '@/data'
@@ -791,25 +788,6 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
     },
   )
 
-  const welcomeBot = welcome.open
-    ? resolvedRouteBot ?? botById.get(selection?.botId ?? readDraftBot(scope) ?? lastRuntimeBotId ?? '') ?? bots[0]
-    : undefined
-
-  // 1.0 put the bot in the URL and kept the selected conversation in the tab.
-  // An explicit session link or a new-chat draft (pending 1.0 or already migrated
-  // into 1.5's composer underneath the welcome modal) takes precedence.
-  const draftScope = usePreferencesScope({ teamId })
-  const hasWelcomeComposerDraft = useHasComposerDraft(welcomeBot?.id ?? '', 'primary', null, draftScope)
-  const pendingWelcomeDraft = usePendingLegacyDraft(welcomeBot?.id ?? '', null, { scope: draftScope })
-  const welcomeDraft = hasWelcomeComposerDraft || Boolean(pendingWelcomeDraft)
-  const enterBot = pathname === '/' && !welcomeDraft
-  const lastChat = welcomeBot && !routeSessionId && (enterBot || resolvedRouteBot)
-    ? legacyUpgrade().readActiveChat(scope, welcomeBot.id)
-    : undefined
-  const resumeChat = lastChat ? teamSessionsQuery.items.find(({ id, session }) =>
-    id === lastChat.sessionId && canSelectMain(session, welcomeBot, lastChat.userId),
-  ) : undefined
-
   useAppShortcuts({
     enabled: !welcome.open,
     pathname,
@@ -1173,24 +1151,23 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
           supportDialog={SupportDialogSlot && <SupportDialogSlot deferAnnouncements={welcome.deferAnnouncements} />}
         />
       </FileEditGuard>
-      {UpgradeWelcome && welcomeBot && (
+      {UpgradeWelcome && welcome.open && (
         <UpgradeWelcome
           key={scope}
-          bot={welcomeBot}
-          resumeTitle={resumeChat && (resumeChat.session.title?.trim() || m.chat_untitledSession())}
-          onEnter={(mode) => {
-            welcome.markSeen()
-            if (mode === 'resume') {
-              if (!resumeChat) return
-              if (!isWide) setTabletSidebarOpen(false)
-              handleSelectSession(welcomeBot.id, resumeChat.id)
-              return
-            }
-            if (!enterBot) return
-            if (!isWide) setTabletSidebarOpen(false)
-            handleSelectBot(welcomeBot.id)
-          }}
+          scope={scope}
+          teamId={teamId}
+          pathname={pathname}
+          routeBot={resolvedRouteBot}
+          routeSessionId={routeSessionId}
+          selectedBotId={selection?.botId}
+          lastRuntimeBotId={lastRuntimeBotId}
+          botById={botById}
+          sessions={teamSessionsQuery.items}
+          onSeen={welcome.markSeen}
           onDismiss={welcome.dismiss}
+          onSelectBot={handleSelectBot}
+          onSelectSession={handleSelectSession}
+          onCloseSidebar={isWide ? undefined : () => setTabletSidebarOpen(false)}
         />
       )}
       <AttentionNotificationBridge

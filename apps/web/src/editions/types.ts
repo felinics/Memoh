@@ -5,7 +5,7 @@ import type { DataEditionExtensions } from '@/data'
 import type { ComponentType, ReactNode } from 'react'
 import type { EditionId } from '@memohai/core/host'
 import type { TargetManifest } from '@memohai/core/targets'
-import type { BotSummary } from '@/data'
+import type { BotSummary, TeamSessionItem } from '@/data'
 import type { Messages } from '@/infra/i18n'
 
 export interface UserAccountMenuItem {
@@ -53,9 +53,19 @@ export interface EditionSettingsNavItem {
 }
 
 export interface UpgradeWelcomeProps {
-  readonly bot: BotSummary
-  readonly resumeTitle?: string
-  readonly onEnter: (mode: 'guide' | 'resume') => void
+  readonly scope: string
+  readonly teamId: string
+  readonly pathname: string
+  readonly routeBot: BotSummary | null | undefined
+  readonly routeSessionId: string
+  readonly selectedBotId?: string | null
+  readonly lastRuntimeBotId?: string | null
+  readonly botById: ReadonlyMap<string, BotSummary>
+  readonly sessions: readonly TeamSessionItem[]
+  readonly onSeen: () => void
+  readonly onSelectBot: (botId: string) => void
+  readonly onSelectSession: (botId: string, sessionId: string) => void
+  readonly onCloseSidebar?: () => void
   readonly onDismiss: () => void
 }
 
@@ -108,11 +118,10 @@ export type TeamRuntimeRouteState =
   | 'unavailable'
   | 'unknown'
   | 'unauthorized'
-  | 'no-team'
 
 export type RuntimeStateReader = (
   teamId: string,
-) => Promise<Exclude<TeamRuntimeRouteState, 'no-team'>>
+) => Promise<TeamRuntimeRouteState>
 
 export interface AccessTeamSummary {
   team_id: string
@@ -130,7 +139,6 @@ export interface AccessPolicyReturnToBridge {
   consume: (queryReturnTo?: string, fallback?: string) => string
   buildLoginRedirect: (target?: unknown) => string
   buildOnboardingRedirect: (target?: unknown) => string
-  buildSetupRedirect: (mode: 'create' | 'no-team' | 'provisioning', target?: unknown) => string
 }
 
 export interface AccessPolicyContext {

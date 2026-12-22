@@ -17,7 +17,7 @@ export function createRuntimeSwrReader(
   const lastRevalidatedAt = new Map<string, number>()
   let generation = 0
 
-  function record(teamId: string, state: Exclude<TeamRuntimeRouteState, 'no-team'>): void {
+  function record(teamId: string, state: TeamRuntimeRouteState): void {
     if (state === 'active') {
       confirmed.add(teamId)
       lastRevalidatedAt.set(teamId, Date.now())

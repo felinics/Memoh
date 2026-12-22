@@ -62,13 +62,6 @@ export interface UsePendingLegacyDraftOptions {
   readonly scope?: { readonly userId: string; readonly teamId: string }
 }
 
-export interface LegacyActiveChat {
-  readonly scope: string
-  readonly userId: string
-  readonly botId: string
-  readonly sessionId: string
-}
-
 export interface UpgradeWelcomeEntry {
   readonly blocked: boolean
   readonly searchStr: string
@@ -105,7 +98,6 @@ export interface LegacyUpgrade {
     expectedTeamId: string | undefined,
     restore: () => boolean,
   ) => void
-  readonly readActiveChat: (scope: string, botId: string) => LegacyActiveChat | undefined
   readonly resolveDraftBotId: (userId?: string) => string | null
   readonly useWelcome: (scope: string, entry: UpgradeWelcomeEntry) => UpgradeWelcomeState
 }
@@ -130,6 +122,16 @@ export interface ErrorPresentationOptions {
   invoke?: (target: string) => void
 }
 export interface DataEditionExtensions {
+  readonly scope?: {
+    readonly storageKey: string
+    readonly queryKey: string
+    readonly remember: (id: string) => void
+    readonly interruptedByDifferentUser: () => boolean
+    readonly unavailablePath: string
+    readonly isProvisioning: (path: string, search: string) => boolean
+  }
+  readonly disallowedReturnPrefixes?: readonly string[]
+  readonly gateSearchParams?: readonly string[]
   readonly scopeHeaders?: (scope: string) => Record<string, string>
   readonly logoutError?: (error: unknown, m: Messages) => string
   readonly account?: AccountAdapter
@@ -169,7 +171,6 @@ const DEFAULT_EXTENSIONS: DataEditionExtensions = {
     migrateSidebarWidth: () => false,
     usePendingDraft: () => null,
     claimDraft: noop,
-    readActiveChat: () => undefined,
     resolveDraftBotId: () => null,
     useWelcome: (_scope, entry) => ({
       open: false,

@@ -5,7 +5,6 @@ import { client } from '@memohai/sdk/client'
 import { getBrowserHost } from '@/infra/browser-host'
 import { readTabScopedRaw, writeTabScopedRaw } from '@/infra/tab-storage'
 import {
-  CURRENT_TEAM_STORAGE_KEY,
   getAuthRequestVersion,
   handleUnauthorized,
   runTeamSwitchHooks,
@@ -14,8 +13,6 @@ import {
 import {
   withErrorResponse,
 } from './errors'
-
-export { CURRENT_TEAM_STORAGE_KEY }
 
 const teamListeners = new Set<() => void>()
 
@@ -26,13 +23,16 @@ function emitTeamChange(): void {
 }
 
 export function getCurrentTeamId(): string {
-  return readTabScopedRaw(CURRENT_TEAM_STORAGE_KEY, { seed: true })?.trim() ?? ''
+  const key = supportActions().scope?.storageKey
+  return key ? readTabScopedRaw(key, { seed: true })?.trim() ?? '' : ''
 }
 
 export function setCurrentTeamId(teamId: string): void {
+  const key = supportActions().scope?.storageKey
+  if (!key) return
   const previous = getCurrentTeamId()
   const next = teamId.trim()
-  writeTabScopedRaw(CURRENT_TEAM_STORAGE_KEY, next || null, { seed: true })
+  writeTabScopedRaw(key, next || null, { seed: true })
   if (previous !== next) {
     void runTeamSwitchHooks(previous, next)
     emitTeamChange()
@@ -86,6 +86,7 @@ export interface SetupApiClientOptions {
 }
 
 export interface SdkUrlOptions {
+  teamId?: string
   subresource?: boolean
   url: string
   path?: Record<string, unknown>
@@ -169,14 +170,14 @@ export function sdkRawFetch(): typeof fetch {
 
 /**
  * Build a Data Plane URL for browser subresources (`<img>`, `<a>`,
- * raw fetch, WebSocket) that cannot send custom headers. Always appends `?team_id=`
- * when a team is active.
+ * raw fetch, WebSocket) that cannot send custom headers.
  */
 export function sdkApiUrl(options: SdkUrlOptions): string {
   const query: Record<string, unknown> = { ...options.query }
-  const teamId = getCurrentTeamId()
-  if (teamId && query.team_id === undefined) {
-    query.team_id = teamId
+  const scopeKey = supportActions().scope?.queryKey
+  if (scopeKey && query[scopeKey] === undefined) {
+    const teamId = options.teamId?.trim() || getCurrentTeamId()
+    if (teamId) query[scopeKey] = teamId
   }
   const trimmedUrl = options.url.trim()
   if (/^https?:\/\//i.test(trimmedUrl)) {

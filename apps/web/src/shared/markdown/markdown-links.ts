@@ -172,9 +172,6 @@ export function resolveMarkdownImageSource(
 
   const botMediaMatch = BOT_MEDIA_PATH_RE.exec(value)
   if (botMediaMatch) {
-    const query: Record<string, unknown> = {}
-    const teamId = options.teamId?.trim()
-    if (teamId) query.team_id = teamId
     return {
       kind: 'image',
       url: sdkApiUrl({
@@ -184,7 +181,7 @@ export function resolveMarkdownImageSource(
           bot_id: botMediaMatch[1]!,
           content_hash: botMediaMatch[2]!,
         },
-        query,
+        teamId: options.teamId,
       }),
     }
   }
@@ -201,13 +198,12 @@ export function resolveMarkdownImageSource(
     const botId = options.botId?.trim()
     if (botId) {
       const query: Record<string, unknown> = { path: workspacePath }
-      const teamId = options.teamId?.trim()
-      if (teamId) query.team_id = teamId
       return {
         kind: 'image',
         url: sdkApiUrl({
           subresource: true,
           url: '/bots/{bot_id}/container/fs/download',
+          teamId: options.teamId,
           path: { bot_id: botId },
           query,
         }),

@@ -2,7 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { Badge, Button, Spinner } from '@memohai/ui'
 import { AlertCircle, CheckCircle2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { apiErrorCorrelation, getPublicOrigin, useExchangeMcpOAuthMutation } from '@/data'
+import { apiErrorCorrelation, getPublicOrigin, supportActions, useExchangeMcpOAuthMutation } from '@/data'
 import { getBrowserHost, getLocationOrigin } from '@/infra/browser-host'
 import { safeSessionGet, safeSessionRemove } from '@/infra/tab-storage'
 import { type Messages, getMessages, useMessages } from '@/infra/i18n'
@@ -25,7 +25,8 @@ interface InitialCallbackState {
 function resolvePendingIds(params: URLSearchParams) {
   const botId = (params.get('bot_id') ?? params.get('botId') ?? '').trim()
   const mcpId = (params.get('mcp_id') ?? params.get('id') ?? '').trim()
-  const teamId = params.get('team_id')?.trim() || undefined
+  const scopeKey = supportActions().scope?.queryKey
+  const teamId = scopeKey ? params.get(scopeKey)?.trim() || undefined : undefined
   const raw = safeSessionGet(MCP_OAUTH_PENDING_KEY)
   if (raw) {
     try {

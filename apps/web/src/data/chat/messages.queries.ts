@@ -85,25 +85,20 @@ export function useMessagesQuery(
 
 /**
  * Builds the Data Plane media preview/download URL (`GET /bots/:bot_id/media/:content_hash`)
- * via `sdkApiUrl`, automatically attaching `?team_id=` when a workspace is active.
+ * via `sdkApiUrl` using the selected workspace.
  */
 export function botMediaUrl(
   botId: string,
   contentHash: string,
   teamId?: string,
 ): string {
-  const query: Record<string, unknown> = {}
-  const explicitTeam = teamId?.trim()
-  if (explicitTeam) {
-    query.team_id = explicitTeam
-  }
   return sdkApiUrl({
+    teamId,
     subresource: true,
     url: '/bots/{bot_id}/media/{content_hash}',
     path: {
       bot_id: botId.trim(),
       content_hash: contentHash.trim(),
     },
-    query,
   })
 }

@@ -38,7 +38,6 @@ import {
   registerBeforeUnauthorizedHook,
   registerSessionResetHook,
   registerTeamSwitchHook,
-  rememberWorkspace,
   replayOnboardingSession,
   resetUnauthorizedNotice,
   restartOnboardingSession,
@@ -399,35 +398,21 @@ export async function refreshAccessSession(): Promise<AccessGateSessionSnapshot>
 
 const ALWAYS_RECHECK_PREFIXES = [
   '/login',
-  ...(activeEdition.authProvider.recheckPrefixes ?? []),
   '/onboarding',
-  '/setup',
   '/connect/provider',
   '/connect-provider',
 ] as const
 
-function isAlwaysRecheckPath(pathname: string): boolean {
+function isAlwaysRecheckPath(pathname: string, edition: Edition): boolean {
   const normalized = normalizeRoutePath(pathname)
-  return ALWAYS_RECHECK_PREFIXES.some(
-    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
-  )
+  const matches = (prefix: string) => normalized === prefix || normalized.startsWith(`${prefix}/`)
+  return ALWAYS_RECHECK_PREFIXES.some(matches) || Boolean(edition.authProvider.recheckPrefixes?.some(matches))
 }
 
-function hasGateAffectingSearch(searchStr: string): boolean {
+function hasGateAffectingSearch(searchStr: string, edition: Edition): boolean {
   if (!searchStr) return false
   const params = new URLSearchParams(searchStr)
-  return params.has('restart_onboarding') || params.has('team_id') || params.has('setup_mandate_id')
-}
-
-function isWarmWorkbenchFastPathEligible(
-  pathname: string,
-  searchStr: string,
-  meta: RouteAccessMeta,
-): boolean {
-  if (meta.layout !== 'workbench') return false
-  if (isAlwaysRecheckPath(pathname)) return false
-  if (hasGateAffectingSearch(searchStr)) return false
-  return true
+  return params.has('restart_onboarding') || Boolean(edition.extensions?.gateSearchParams?.some(key => params.has(key)))
 }
 
 function resolveRouteAccessMeta(pathname: string, edition: Edition): RouteAccessMeta {
@@ -571,14 +556,15 @@ export function createAppRouter(options: CreateAppRouterOptions = {}) {
     // A handle is unique only within its team. Resolve a stored visit against
     // the authenticated memberships and let the usual gate perform the switch.
     let search = location.searchStr
-    if (visitScope && session.isAuthenticated && visitScope !== currentWorkspaceSessionKey(session.currentTeamId)) {
+    const scope = edition.extensions?.scope
+    if (scope && visitScope && session.isAuthenticated && visitScope !== currentWorkspaceSessionKey(session.currentTeamId)) {
       const owner = session.teams.find(team => currentWorkspaceSessionKey(team.team_id) === visitScope)
       if (!owner) {
         clearAllowedRouteCache()
-        throw redirect({ href: '/setup?mode=unavailable', replace: true })
+        throw redirect({ href: scope.unavailablePath, replace: true })
       }
       const params = new URLSearchParams(search)
-      params.set('team_id', owner.team_id)
+      params.set(scope.queryKey, owner.team_id)
       search = '?' + params.toString()
     }
 
@@ -647,10 +633,9 @@ export function createAppRouter(options: CreateAppRouterOptions = {}) {
     if (usingDefaultResolver && session.isAuthenticated) {
       const teamId = readActiveTeamId()
       const member = session.teams.some((item) => item.team_id === teamId)
-      if (member && meta.accessLevel !== 'auth') rememberWorkspace(teamId)
+      if (member && meta.accessLevel !== 'auth') scope?.remember(teamId)
       const ready = defaultRuntimeReader.isConfirmed(teamId)
-      const waitingForTeam = normalizeRoutePath(location.pathname) === '/setup'
-        && new URLSearchParams(location.searchStr).get('mode') === 'provisioning'
+      const waitingForTeam = scope?.isProvisioning(normalizeRoutePath(location.pathname), location.searchStr)
       await finishSignInTimezone(
         member && (meta.accessLevel !== 'auth' || waitingForTeam) ? teamId : '',
         ready ? 'active' : meta.accessLevel === 'team' ? 'unchecked' : 'provisioning',
@@ -705,7 +690,7 @@ export function createAppRouter(options: CreateAppRouterOptions = {}) {
         return
       }
 
-      const alwaysRecheck = isAlwaysRecheckPath(location.pathname)
+      const alwaysRecheck = isAlwaysRecheckPath(location.pathname, edition)
       const routeKey = `${location.pathname}${location.searchStr}`
 
       if (alwaysRecheck) {
@@ -713,7 +698,7 @@ export function createAppRouter(options: CreateAppRouterOptions = {}) {
         return runAccessGateCheck(location, meta, routeKey, true, abortController.signal)
       }
 
-      const plainWorkbench = isWarmWorkbenchFastPathEligible(location.pathname, location.searchStr, meta)
+      const plainWorkbench = meta.layout === 'workbench' && !hasGateAffectingSearch(location.searchStr, edition)
       const visitScope = usingDefaultResolver && edition.authProvider.supportsMultiTeam && plainWorkbench
         ? location.state.chatSelection?.scope
         : undefined

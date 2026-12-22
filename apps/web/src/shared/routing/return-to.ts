@@ -6,7 +6,6 @@ import {
   normalizeLocationHash,
   normalizeLocationSearch,
   normalizeRoutePath,
-  readInterruptedWorkspace,
   RETURN_TO_DISALLOWED_PREFIXES,
   RETURN_TO_STORAGE_KEY,
   sanitizeReturnTo,
@@ -89,7 +88,7 @@ export function consumeSignInReturnTo(queryReturnTo: unknown): string {
   const target = consumeReturnTo(queryReturnTo)
   // A shared team ID does not make the interrupted account's private task
   // a destination for another user. Keep intentional new links intact.
-  if (saved !== target || readInterruptedWorkspace()?.sameUser !== false) return target
+  if (saved !== target || !supportActions().scope?.interruptedByDifferentUser()) return target
   const url = new URL(target, 'https://memoh.invalid')
   const path = normalizeRoutePath(url.pathname)
   if (supportActions().preserveReturn?.(path, url)) return target
@@ -115,17 +114,4 @@ export function buildOnboardingRedirectPath(target?: unknown): string {
   if (ONBOARDING_REPLAY_PATH && returnTo.split(/[?#]/, 1)[0] === ONBOARDING_REPLAY_PATH) return returnTo
   savePendingReturnTo(returnTo)
   return `/onboarding?return_to=${encodeURIComponent(returnTo)}`
-}
-
-export function buildSetupRedirectPath(
-  mode: 'create' | 'no-team' | 'provisioning',
-  target?: unknown,
-): string {
-  const params = new URLSearchParams({ mode })
-  const returnTo = toReturnToParam(target) ?? peekPendingReturnTo()
-  if (returnTo) {
-    savePendingReturnTo(returnTo)
-    params.set('return_to', returnTo)
-  }
-  return `/setup?${params.toString()}`
 }

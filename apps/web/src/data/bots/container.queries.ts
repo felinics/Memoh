@@ -903,9 +903,8 @@ export function containerTerminalWsUrl(
   const query: Record<string, unknown> = {}
   if (typeof options.cols === 'number' && options.cols > 0) query.cols = options.cols
   if (typeof options.rows === 'number' && options.rows > 0) query.rows = options.rows
-  const explicitTeam = options.teamId?.trim()
-  if (explicitTeam) query.team_id = explicitTeam
   return sdkWebSocketUrl({
+    teamId: options.teamId,
     url: '/bots/{bot_id}/container/terminal/ws',
     path: { bot_id: botId.trim() },
     query,

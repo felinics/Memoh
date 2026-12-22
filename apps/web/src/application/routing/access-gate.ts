@@ -8,7 +8,6 @@ import type {
 import {
   buildLoginRedirectPath,
   buildOnboardingRedirectPath,
-  buildSetupRedirectPath,
   captureReturnTo,
   consumeReturnTo,
   consumeSignInReturnTo,
@@ -100,7 +99,6 @@ export async function evaluateAccessGate(input: AccessGateInput): Promise<Access
       consume: (queryReturnTo, fallback = '/') => consumeReturnTo(queryReturnTo, fallback),
       buildLoginRedirect: buildLoginRedirectPath,
       buildOnboardingRedirect: buildOnboardingRedirectPath,
-      buildSetupRedirect: buildSetupRedirectPath,
     },
   })
 }

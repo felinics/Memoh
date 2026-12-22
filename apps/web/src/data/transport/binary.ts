@@ -12,7 +12,6 @@ export interface UploadProgress {
 
 export interface UploadWithProgressOptions extends SdkUrlOptions {
   formData: FormData
-  teamId?: string
   onProgress?: (progress: UploadProgress) => void
   signal?: AbortSignal
   expectedStatus?: number
@@ -32,11 +31,7 @@ export function uploadWithProgress<T>(options: UploadWithProgressOptions): Promi
     const version = getAuthRequestVersion()
     const xhr = new XMLHttpRequest()
     const resolvedTeamId = (options.teamId ?? getCurrentTeamId()).trim()
-    const query = resolvedTeamId && options.query?.team_id === undefined
-      ? { ...options.query, team_id: resolvedTeamId }
-      : options.query
-
-    const url = sdkApiUrl({ url: options.url, path: options.path, query })
+    const url = sdkApiUrl({ url: options.url, path: options.path, query: options.query, teamId: resolvedTeamId })
     xhr.open('POST', url)
     const bearer = usesTokenAuth()
     if (!bearer) {

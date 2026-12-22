@@ -19,7 +19,6 @@ export const QUERY_CACHE_STORAGE_KEY = 'memoh:v15:query-cache'
 export const TAB_STARTER_PROMPTS_KEY = 'memoh:v15:starter-prompts'
 export const FORCE_ONBOARDING_STORAGE_KEY = 'memoh:dev:force-onboarding'
 export const ONBOARDING_IN_PROGRESS_STORAGE_KEY = 'memoh:v15:onboarding-in-progress'
-export const CURRENT_TEAM_STORAGE_KEY = 'memoh.current_team_id'
 export const RETURN_TO_STORAGE_KEY = 'memoh.return_to'
 
 const SECRET_FIELD_PATTERN = /(^|_)(api_?key|apikey|access_?key|app_?key|auth_?key|setup_?key|signing_?key|encryption_?key|token|password|passwd|private_?key|credentials?|authorization|auth_?token|bearer)$|^secret(_|$)|_secret(_|$)/
@@ -48,7 +47,6 @@ export function deepStripSecrets<T>(value: T): T {
 }
 
 const USER_SCOPED_STORAGE_KEYS = [
-  CURRENT_TEAM_STORAGE_KEY,
   RETURN_TO_STORAGE_KEY,
   'chat-bot-id',
   'chat-bot-route',
@@ -318,7 +316,6 @@ const MAX_RETURN_TO_LENGTH = 2048
 
 export const RETURN_TO_DISALLOWED_PREFIXES = [
   '/login',
-  '/setup',
   '/oauth',
   '/onboarding',
   '/api',
@@ -358,7 +355,8 @@ function parseAllowedReturnUrl(input: string): URL | null {
   if (!parsed.pathname.startsWith('/') || parsed.pathname.includes('//')) return null
   const canonical = normalizeRoutePath(parsed.pathname)
   if (isProviderLink(canonical) && (parsed.hash || parsed.search)) return null
-  if (RETURN_TO_DISALLOWED_PREFIXES.some((prefix) => canonical === prefix || canonical.startsWith(`${prefix}/`))) {
+  const matches = (prefix: string) => canonical === prefix || canonical.startsWith(`${prefix}/`)
+  if (RETURN_TO_DISALLOWED_PREFIXES.some(matches) || supportActions().disallowedReturnPrefixes?.some(matches)) {
     return null
   }
   return parsed
