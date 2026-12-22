@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/iam/v1/tenant.proto.
  */
 export const file_memoh_iam_v1_tenant: GenFile = /*@__PURE__*/
-  fileDesc("ChltZW1vaC9pYW0vdjEvdGVuYW50LnByb3RvEgxtZW1vaC5pYW0udjEiGQoXR2V0Q3VycmVudFRlbmFudFJlcXVlc3QiZgoYR2V0Q3VycmVudFRlbmFudFJlc3BvbnNlEiQKBnRlbmFudBgBIAEoCzIULm1lbW9oLmlhbS52MS5UZW5hbnQSDwoHbXlfcm9sZRgCIAEoCRITCgtwZXJtaXNzaW9ucxgDIAMoCSJPChRMaXN0TXlUZW5hbnRzUmVxdWVzdBIQCghzdGF0dXNlcxgBIAMoCRIRCglwYWdlX3NpemUYAiABKAUSEgoKcGFnZV90b2tlbhgDIAEoCSJ4ChVMaXN0TXlUZW5hbnRzUmVzcG9uc2USLQoFaXRlbXMYASADKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyc2hpcBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSFwoPcHJldl9wYWdlX3Rva2VuGAMgASgJIjkKE0NyZWF0ZVRlbmFudFJlcXVlc3QSDAoEc2x1ZxgBIAEoCRIUCgxkaXNwbGF5X25hbWUYAiABKAkiSgoUQ3JlYXRlVGVuYW50UmVzcG9uc2USMgoKbWVtYmVyc2hpcBgBIAEoCzIeLm1lbW9oLmlhbS52MS5UZW5hbnRNZW1iZXJzaGlwIl0KE1VwZGF0ZVRlbmFudFJlcXVlc3QSGQoMZGlzcGxheV9uYW1lGAEgASgJSACIAQESEQoEc2x1ZxgCIAEoCUgBiAEBQg8KDV9kaXNwbGF5X25hbWVCBwoFX3NsdWciPAoUVXBkYXRlVGVuYW50UmVzcG9uc2USJAoGdGVuYW50GAEgASgLMhQubWVtb2guaWFtLnYxLlRlbmFudCIfCh1TY2hlZHVsZVRlbmFudERlbGV0aW9uUmVxdWVzdCJGCh5TY2hlZHVsZVRlbmFudERlbGV0aW9uUmVzcG9uc2USJAoGdGVuYW50GAEgASgLMhQubWVtb2guaWFtLnYxLlRlbmFudCIWChRSZXN0b3JlVGVuYW50UmVxdWVzdCI9ChVSZXN0b3JlVGVuYW50UmVzcG9uc2USJAoGdGVuYW50GAEgASgLMhQubWVtb2guaWFtLnYxLlRlbmFudCIUChJMZWF2ZVRlbmFudFJlcXVlc3QiFQoTTGVhdmVUZW5hbnRSZXNwb25zZSIxCh5UcmFuc2ZlclRlbmFudE93bmVyc2hpcFJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCSJNCh9UcmFuc2ZlclRlbmFudE93bmVyc2hpcFJlc3BvbnNlEioKBm1lbWJlchgBIAEoCzIaLm1lbW9oLmlhbS52MS5UZW5hbnRNZW1iZXIiXwoYTGlzdFRlbmFudE1lbWJlcnNSZXF1ZXN0Eg0KBXJvbGVzGAEgAygJEg0KBXF1ZXJ5GAIgASgJEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIngKGUxpc3RUZW5hbnRNZW1iZXJzUmVzcG9uc2USKQoFaXRlbXMYASADKAsyGi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIXCg9wcmV2X3BhZ2VfdG9rZW4YAyABKAkiPgodVXBkYXRlVGVuYW50TWVtYmVyUm9sZVJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCRIMCgRyb2xlGAIgASgJIkwKHlVwZGF0ZVRlbmFudE1lbWJlclJvbGVSZXNwb25zZRIqCgZtZW1iZXIYASABKAsyGi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyIiwKGVJlbW92ZVRlbmFudE1lbWJlclJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCSIcChpSZW1vdmVUZW5hbnRNZW1iZXJSZXNwb25zZSJMCh1DcmVhdGVUZW5hbnRJbnZpdGF0aW9uUmVxdWVzdBINCgVlbWFpbBgBIAEoCRIMCgRyb2xlGAIgASgJEg4KBmxvY2FsZRgDIAEoCSKtAQoeQ3JlYXRlVGVuYW50SW52aXRhdGlvblJlc3BvbnNlEjIKCmludml0YXRpb24YASABKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50SW52aXRhdGlvbhI7Cg1kZWxpdmVyeV9tb2RlGAIgASgOMiQubWVtb2guaWFtLnYxLkludml0YXRpb25EZWxpdmVyeU1vZGUSGgoSbWFudWFsX2ludml0ZV9wYXRoGAMgASgJImYKHExpc3RUZW5hbnRJbnZpdGF0aW9uc1JlcXVlc3QSEAoIc3RhdHVzZXMYASADKAkSDQoFcXVlcnkYAiABKAkSEQoJcGFnZV9zaXplGAMgASgFEhIKCnBhZ2VfdG9rZW4YBCABKAkigAEKHUxpc3RUZW5hbnRJbnZpdGF0aW9uc1Jlc3BvbnNlEi0KBWl0ZW1zGAEgAygLMh4ubWVtb2guaWFtLnYxLlRlbmFudEludml0YXRpb24SFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhcKD3ByZXZfcGFnZV90b2tlbhgDIAEoCSI2Ch1SZXZva2VUZW5hbnRJbnZpdGF0aW9uUmVxdWVzdBIVCg1pbnZpdGF0aW9uX2lkGAEgASgJIlQKHlJldm9rZVRlbmFudEludml0YXRpb25SZXNwb25zZRIyCgppbnZpdGF0aW9uGAEgASgLMh4ubWVtb2guaWFtLnYxLlRlbmFudEludml0YXRpb24iRgodUmVzZW5kVGVuYW50SW52aXRhdGlvblJlcXVlc3QSFQoNaW52aXRhdGlvbl9pZBgBIAEoCRIOCgZsb2NhbGUYAiABKAkirQEKHlJlc2VuZFRlbmFudEludml0YXRpb25SZXNwb25zZRIyCgppbnZpdGF0aW9uGAEgASgLMh4ubWVtb2guaWFtLnYxLlRlbmFudEludml0YXRpb24SOwoNZGVsaXZlcnlfbW9kZRgCIAEoDjIkLm1lbW9oLmlhbS52MS5JbnZpdGF0aW9uRGVsaXZlcnlNb2RlEhoKEm1hbnVhbF9pbnZpdGVfcGF0aBgDIAEoCSIvCh5JbnNwZWN0VGVuYW50SW52aXRhdGlvblJlcXVlc3QSDQoFdG9rZW4YASABKAkirwEKH0luc3BlY3RUZW5hbnRJbnZpdGF0aW9uUmVzcG9uc2USEwoLdGVuYW50X25hbWUYASABKAkSEwoLdGVuYW50X3NsdWcYAiABKAkSDAoEcm9sZRgDIAEoCRIUCgxtYXNrZWRfZW1haWwYBCABKAkSDgoGc3RhdHVzGAUgASgJEi4KCmV4cGlyZXNfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIi4KHUFjY2VwdFRlbmFudEludml0YXRpb25SZXF1ZXN0Eg0KBXRva2VuGAEgASgJIlQKHkFjY2VwdFRlbmFudEludml0YXRpb25SZXNwb25zZRIyCgptZW1iZXJzaGlwGAEgASgLMh4ubWVtb2guaWFtLnYxLlRlbmFudE1lbWJlcnNoaXAiLwoeRGVjbGluZVRlbmFudEludml0YXRpb25SZXF1ZXN0Eg0KBXRva2VuGAEgASgJIiEKH0RlY2xpbmVUZW5hbnRJbnZpdGF0aW9uUmVzcG9uc2UygxMKDVRlbmFudFNlcnZpY2USgQEKEEdldEN1cnJlbnRUZW5hbnQSJS5tZW1vaC5pYW0udjEuR2V0Q3VycmVudFRlbmFudFJlcXVlc3QaJi5tZW1vaC5pYW0udjEuR2V0Q3VycmVudFRlbmFudFJlc3BvbnNlIh6QAgGKtRgXCAIQAhgBIg9pYW06dGVuYW50OnJlYWQSdgoNTGlzdE15VGVuYW50cxIiLm1lbW9oLmlhbS52MS5MaXN0TXlUZW5hbnRzUmVxdWVzdBojLm1lbW9oLmlhbS52MS5MaXN0TXlUZW5hbnRzUmVzcG9uc2UiHJACAYq1GBUIAhABGAEiDWlhbTpzZWxmOnJlYWQSXwoMQ3JlYXRlVGVuYW50EiEubWVtb2guaWFtLnYxLkNyZWF0ZVRlbmFudFJlcXVlc3QaIi5tZW1vaC5pYW0udjEuQ3JlYXRlVGVuYW50UmVzcG9uc2UiCIq1GAQIAhABEnMKDFVwZGF0ZVRlbmFudBIhLm1lbW9oLmlhbS52MS5VcGRhdGVUZW5hbnRSZXF1ZXN0GiIubWVtb2guaWFtLnYxLlVwZGF0ZVRlbmFudFJlc3BvbnNlIhyKtRgYCAIQAhgBIhBpYW06dGVuYW50OndyaXRlEpABChZTY2hlZHVsZVRlbmFudERlbGV0aW9uEisubWVtb2guaWFtLnYxLlNjaGVkdWxlVGVuYW50RGVsZXRpb25SZXF1ZXN0GiwubWVtb2guaWFtLnYxLlNjaGVkdWxlVGVuYW50RGVsZXRpb25SZXNwb25zZSIbirUYFwgCEAIiEWlhbTp0ZW5hbnQ6ZGVsZXRlEnUKDVJlc3RvcmVUZW5hbnQSIi5tZW1vaC5pYW0udjEuUmVzdG9yZVRlbmFudFJlcXVlc3QaIy5tZW1vaC5pYW0udjEuUmVzdG9yZVRlbmFudFJlc3BvbnNlIhuKtRgXCAIQAiIRaWFtOnRlbmFudDpkZWxldGUSbQoLTGVhdmVUZW5hbnQSIC5tZW1vaC5pYW0udjEuTGVhdmVUZW5hbnRSZXF1ZXN0GiEubWVtb2guaWFtLnYxLkxlYXZlVGVuYW50UmVzcG9uc2UiGYq1GBUIAhACIg9pYW06dGVuYW50OnJlYWQSlQEKF1RyYW5zZmVyVGVuYW50T3duZXJzaGlwEiwubWVtb2guaWFtLnYxLlRyYW5zZmVyVGVuYW50T3duZXJzaGlwUmVxdWVzdBotLm1lbW9oLmlhbS52MS5UcmFuc2ZlclRlbmFudE93bmVyc2hpcFJlc3BvbnNlIh2KtRgZCAIQAiITaWFtOnRlbmFudDp0cmFuc2ZlchKEAQoRTGlzdFRlbmFudE1lbWJlcnMSJi5tZW1vaC5pYW0udjEuTGlzdFRlbmFudE1lbWJlcnNSZXF1ZXN0GicubWVtb2guaWFtLnYxLkxpc3RUZW5hbnRNZW1iZXJzUmVzcG9uc2UiHpACAYq1GBcIAhACGAEiD2lhbTptZW1iZXI6cmVhZBKSAQoWVXBkYXRlVGVuYW50TWVtYmVyUm9sZRIrLm1lbW9oLmlhbS52MS5VcGRhdGVUZW5hbnRNZW1iZXJSb2xlUmVxdWVzdBosLm1lbW9oLmlhbS52MS5VcGRhdGVUZW5hbnRNZW1iZXJSb2xlUmVzcG9uc2UiHYq1GBkIAhACGAEiEWlhbTptZW1iZXI6bWFuYWdlEoYBChJSZW1vdmVUZW5hbnRNZW1iZXISJy5tZW1vaC5pYW0udjEuUmVtb3ZlVGVuYW50TWVtYmVyUmVxdWVzdBooLm1lbW9oLmlhbS52MS5SZW1vdmVUZW5hbnRNZW1iZXJSZXNwb25zZSIdirUYGQgCEAIYASIRaWFtOm1lbWJlcjptYW5hZ2USlgEKFkNyZWF0ZVRlbmFudEludml0YXRpb24SKy5tZW1vaC5pYW0udjEuQ3JlYXRlVGVuYW50SW52aXRhdGlvblJlcXVlc3QaLC5tZW1vaC5pYW0udjEuQ3JlYXRlVGVuYW50SW52aXRhdGlvblJlc3BvbnNlIiGKtRgdCAIQAhgBIhVpYW06aW52aXRhdGlvbjptYW5hZ2USkAEKFUxpc3RUZW5hbnRJbnZpdGF0aW9ucxIqLm1lbW9oLmlhbS52MS5MaXN0VGVuYW50SW52aXRhdGlvbnNSZXF1ZXN0GisubWVtb2guaWFtLnYxLkxpc3RUZW5hbnRJbnZpdGF0aW9uc1Jlc3BvbnNlIh6QAgGKtRgXCAIQAhgBIg9pYW06bWVtYmVyOnJlYWQSlgEKFlJldm9rZVRlbmFudEludml0YXRpb24SKy5tZW1vaC5pYW0udjEuUmV2b2tlVGVuYW50SW52aXRhdGlvblJlcXVlc3QaLC5tZW1vaC5pYW0udjEuUmV2b2tlVGVuYW50SW52aXRhdGlvblJlc3BvbnNlIiGKtRgdCAIQAhgBIhVpYW06aW52aXRhdGlvbjptYW5hZ2USlgEKFlJlc2VuZFRlbmFudEludml0YXRpb24SKy5tZW1vaC5pYW0udjEuUmVzZW5kVGVuYW50SW52aXRhdGlvblJlcXVlc3QaLC5tZW1vaC5pYW0udjEuUmVzZW5kVGVuYW50SW52aXRhdGlvblJlc3BvbnNlIiGKtRgdCAIQAhgBIhVpYW06aW52aXRhdGlvbjptYW5hZ2USgQEKF0luc3BlY3RUZW5hbnRJbnZpdGF0aW9uEiwubWVtb2guaWFtLnYxLkluc3BlY3RUZW5hbnRJbnZpdGF0aW9uUmVxdWVzdBotLm1lbW9oLmlhbS52MS5JbnNwZWN0VGVuYW50SW52aXRhdGlvblJlc3BvbnNlIgmQAgGKtRgCCAESfQoWQWNjZXB0VGVuYW50SW52aXRhdGlvbhIrLm1lbW9oLmlhbS52MS5BY2NlcHRUZW5hbnRJbnZpdGF0aW9uUmVxdWVzdBosLm1lbW9oLmlhbS52MS5BY2NlcHRUZW5hbnRJbnZpdGF0aW9uUmVzcG9uc2UiCIq1GAQIAhABEoABChdEZWNsaW5lVGVuYW50SW52aXRhdGlvbhIsLm1lbW9oLmlhbS52MS5EZWNsaW5lVGVuYW50SW52aXRhdGlvblJlcXVlc3QaLS5tZW1vaC5pYW0udjEuRGVjbGluZVRlbmFudEludml0YXRpb25SZXNwb25zZSIIirUYBAgCEAEaBoq1GAIIAUI8WjpnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvaWFtL3YxO2lhbXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types]);
+  fileDesc("ChltZW1vaC9pYW0vdjEvdGVuYW50LnByb3RvEgxtZW1vaC5pYW0udjEiGQoXR2V0Q3VycmVudFRlbmFudFJlcXVlc3QiZgoYR2V0Q3VycmVudFRlbmFudFJlc3BvbnNlEiQKBnRlbmFudBgBIAEoCzIULm1lbW9oLmlhbS52MS5UZW5hbnQSDwoHbXlfcm9sZRgCIAEoCRITCgtwZXJtaXNzaW9ucxgDIAMoCSJPChRMaXN0TXlUZW5hbnRzUmVxdWVzdBIQCghzdGF0dXNlcxgBIAMoCRIRCglwYWdlX3NpemUYAiABKAUSEgoKcGFnZV90b2tlbhgDIAEoCSJ4ChVMaXN0TXlUZW5hbnRzUmVzcG9uc2USLQoFaXRlbXMYASADKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyc2hpcBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSFwoPcHJldl9wYWdlX3Rva2VuGAMgASgJIjkKE0NyZWF0ZVRlbmFudFJlcXVlc3QSDAoEc2x1ZxgBIAEoCRIUCgxkaXNwbGF5X25hbWUYAiABKAkiSgoUQ3JlYXRlVGVuYW50UmVzcG9uc2USMgoKbWVtYmVyc2hpcBgBIAEoCzIeLm1lbW9oLmlhbS52MS5UZW5hbnRNZW1iZXJzaGlwIl0KE1VwZGF0ZVRlbmFudFJlcXVlc3QSGQoMZGlzcGxheV9uYW1lGAEgASgJSACIAQESEQoEc2x1ZxgCIAEoCUgBiAEBQg8KDV9kaXNwbGF5X25hbWVCBwoFX3NsdWciPAoUVXBkYXRlVGVuYW50UmVzcG9uc2USJAoGdGVuYW50GAEgASgLMhQubWVtb2guaWFtLnYxLlRlbmFudCJFChlVcGxvYWRUZW5hbnRBdmF0YXJSZXF1ZXN0EhIKCmltYWdlX2RhdGEYASABKAwSFAoMY29udGVudF90eXBlGAIgASgJIkIKGlVwbG9hZFRlbmFudEF2YXRhclJlc3BvbnNlEiQKBnRlbmFudBgBIAEoCzIULm1lbW9oLmlhbS52MS5UZW5hbnQiGwoZRGVsZXRlVGVuYW50QXZhdGFyUmVxdWVzdCJCChpEZWxldGVUZW5hbnRBdmF0YXJSZXNwb25zZRIkCgZ0ZW5hbnQYASABKAsyFC5tZW1vaC5pYW0udjEuVGVuYW50Ih8KHVNjaGVkdWxlVGVuYW50RGVsZXRpb25SZXF1ZXN0IkYKHlNjaGVkdWxlVGVuYW50RGVsZXRpb25SZXNwb25zZRIkCgZ0ZW5hbnQYASABKAsyFC5tZW1vaC5pYW0udjEuVGVuYW50IhYKFFJlc3RvcmVUZW5hbnRSZXF1ZXN0Ij0KFVJlc3RvcmVUZW5hbnRSZXNwb25zZRIkCgZ0ZW5hbnQYASABKAsyFC5tZW1vaC5pYW0udjEuVGVuYW50IhQKEkxlYXZlVGVuYW50UmVxdWVzdCIVChNMZWF2ZVRlbmFudFJlc3BvbnNlIjEKHlRyYW5zZmVyVGVuYW50T3duZXJzaGlwUmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJIk0KH1RyYW5zZmVyVGVuYW50T3duZXJzaGlwUmVzcG9uc2USKgoGbWVtYmVyGAEgASgLMhoubWVtb2guaWFtLnYxLlRlbmFudE1lbWJlciJfChhMaXN0VGVuYW50TWVtYmVyc1JlcXVlc3QSDQoFcm9sZXMYASADKAkSDQoFcXVlcnkYAiABKAkSEQoJcGFnZV9zaXplGAMgASgFEhIKCnBhZ2VfdG9rZW4YBCABKAkieAoZTGlzdFRlbmFudE1lbWJlcnNSZXNwb25zZRIpCgVpdGVtcxgBIAMoCzIaLm1lbW9oLmlhbS52MS5UZW5hbnRNZW1iZXISFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhcKD3ByZXZfcGFnZV90b2tlbhgDIAEoCSI+Ch1VcGRhdGVUZW5hbnRNZW1iZXJSb2xlUmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJEgwKBHJvbGUYAiABKAkiTAoeVXBkYXRlVGVuYW50TWVtYmVyUm9sZVJlc3BvbnNlEioKBm1lbWJlchgBIAEoCzIaLm1lbW9oLmlhbS52MS5UZW5hbnRNZW1iZXIiLAoZUmVtb3ZlVGVuYW50TWVtYmVyUmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJIhwKGlJlbW92ZVRlbmFudE1lbWJlclJlc3BvbnNlIkwKHUNyZWF0ZVRlbmFudEludml0YXRpb25SZXF1ZXN0Eg0KBWVtYWlsGAEgASgJEgwKBHJvbGUYAiABKAkSDgoGbG9jYWxlGAMgASgJIq0BCh5DcmVhdGVUZW5hbnRJbnZpdGF0aW9uUmVzcG9uc2USMgoKaW52aXRhdGlvbhgBIAEoCzIeLm1lbW9oLmlhbS52MS5UZW5hbnRJbnZpdGF0aW9uEjsKDWRlbGl2ZXJ5X21vZGUYAiABKA4yJC5tZW1vaC5pYW0udjEuSW52aXRhdGlvbkRlbGl2ZXJ5TW9kZRIaChJtYW51YWxfaW52aXRlX3BhdGgYAyABKAkiZgocTGlzdFRlbmFudEludml0YXRpb25zUmVxdWVzdBIQCghzdGF0dXNlcxgBIAMoCRINCgVxdWVyeRgCIAEoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSKAAQodTGlzdFRlbmFudEludml0YXRpb25zUmVzcG9uc2USLQoFaXRlbXMYASADKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50SW52aXRhdGlvbhIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSFwoPcHJldl9wYWdlX3Rva2VuGAMgASgJIjYKHVJldm9rZVRlbmFudEludml0YXRpb25SZXF1ZXN0EhUKDWludml0YXRpb25faWQYASABKAkiVAoeUmV2b2tlVGVuYW50SW52aXRhdGlvblJlc3BvbnNlEjIKCmludml0YXRpb24YASABKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50SW52aXRhdGlvbiJGCh1SZXNlbmRUZW5hbnRJbnZpdGF0aW9uUmVxdWVzdBIVCg1pbnZpdGF0aW9uX2lkGAEgASgJEg4KBmxvY2FsZRgCIAEoCSKtAQoeUmVzZW5kVGVuYW50SW52aXRhdGlvblJlc3BvbnNlEjIKCmludml0YXRpb24YASABKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50SW52aXRhdGlvbhI7Cg1kZWxpdmVyeV9tb2RlGAIgASgOMiQubWVtb2guaWFtLnYxLkludml0YXRpb25EZWxpdmVyeU1vZGUSGgoSbWFudWFsX2ludml0ZV9wYXRoGAMgASgJIi8KHkluc3BlY3RUZW5hbnRJbnZpdGF0aW9uUmVxdWVzdBINCgV0b2tlbhgBIAEoCSKvAQofSW5zcGVjdFRlbmFudEludml0YXRpb25SZXNwb25zZRITCgt0ZW5hbnRfbmFtZRgBIAEoCRITCgt0ZW5hbnRfc2x1ZxgCIAEoCRIMCgRyb2xlGAMgASgJEhQKDG1hc2tlZF9lbWFpbBgEIAEoCRIOCgZzdGF0dXMYBSABKAkSLgoKZXhwaXJlc19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiLgodQWNjZXB0VGVuYW50SW52aXRhdGlvblJlcXVlc3QSDQoFdG9rZW4YASABKAkiVAoeQWNjZXB0VGVuYW50SW52aXRhdGlvblJlc3BvbnNlEjIKCm1lbWJlcnNoaXAYASABKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyc2hpcCIvCh5EZWNsaW5lVGVuYW50SW52aXRhdGlvblJlcXVlc3QSDQoFdG9rZW4YASABKAkiIQofRGVjbGluZVRlbmFudEludml0YXRpb25SZXNwb25zZTKTFQoNVGVuYW50U2VydmljZRKBAQoQR2V0Q3VycmVudFRlbmFudBIlLm1lbW9oLmlhbS52MS5HZXRDdXJyZW50VGVuYW50UmVxdWVzdBomLm1lbW9oLmlhbS52MS5HZXRDdXJyZW50VGVuYW50UmVzcG9uc2UiHpACAYq1GBcIAhACGAEiD2lhbTp0ZW5hbnQ6cmVhZBJ2Cg1MaXN0TXlUZW5hbnRzEiIubWVtb2guaWFtLnYxLkxpc3RNeVRlbmFudHNSZXF1ZXN0GiMubWVtb2guaWFtLnYxLkxpc3RNeVRlbmFudHNSZXNwb25zZSIckAIBirUYFQgCEAEYASINaWFtOnNlbGY6cmVhZBJfCgxDcmVhdGVUZW5hbnQSIS5tZW1vaC5pYW0udjEuQ3JlYXRlVGVuYW50UmVxdWVzdBoiLm1lbW9oLmlhbS52MS5DcmVhdGVUZW5hbnRSZXNwb25zZSIIirUYBAgCEAEScwoMVXBkYXRlVGVuYW50EiEubWVtb2guaWFtLnYxLlVwZGF0ZVRlbmFudFJlcXVlc3QaIi5tZW1vaC5pYW0udjEuVXBkYXRlVGVuYW50UmVzcG9uc2UiHIq1GBgIAhACGAEiEGlhbTp0ZW5hbnQ6d3JpdGUShQEKElVwbG9hZFRlbmFudEF2YXRhchInLm1lbW9oLmlhbS52MS5VcGxvYWRUZW5hbnRBdmF0YXJSZXF1ZXN0GigubWVtb2guaWFtLnYxLlVwbG9hZFRlbmFudEF2YXRhclJlc3BvbnNlIhyKtRgYCAIQAhgBIhBpYW06dGVuYW50OndyaXRlEoUBChJEZWxldGVUZW5hbnRBdmF0YXISJy5tZW1vaC5pYW0udjEuRGVsZXRlVGVuYW50QXZhdGFyUmVxdWVzdBooLm1lbW9oLmlhbS52MS5EZWxldGVUZW5hbnRBdmF0YXJSZXNwb25zZSIcirUYGAgCEAIYASIQaWFtOnRlbmFudDp3cml0ZRKQAQoWU2NoZWR1bGVUZW5hbnREZWxldGlvbhIrLm1lbW9oLmlhbS52MS5TY2hlZHVsZVRlbmFudERlbGV0aW9uUmVxdWVzdBosLm1lbW9oLmlhbS52MS5TY2hlZHVsZVRlbmFudERlbGV0aW9uUmVzcG9uc2UiG4q1GBcIAhACIhFpYW06dGVuYW50OmRlbGV0ZRJ1Cg1SZXN0b3JlVGVuYW50EiIubWVtb2guaWFtLnYxLlJlc3RvcmVUZW5hbnRSZXF1ZXN0GiMubWVtb2guaWFtLnYxLlJlc3RvcmVUZW5hbnRSZXNwb25zZSIbirUYFwgCEAIiEWlhbTp0ZW5hbnQ6ZGVsZXRlEm0KC0xlYXZlVGVuYW50EiAubWVtb2guaWFtLnYxLkxlYXZlVGVuYW50UmVxdWVzdBohLm1lbW9oLmlhbS52MS5MZWF2ZVRlbmFudFJlc3BvbnNlIhmKtRgVCAIQAiIPaWFtOnRlbmFudDpyZWFkEpUBChdUcmFuc2ZlclRlbmFudE93bmVyc2hpcBIsLm1lbW9oLmlhbS52MS5UcmFuc2ZlclRlbmFudE93bmVyc2hpcFJlcXVlc3QaLS5tZW1vaC5pYW0udjEuVHJhbnNmZXJUZW5hbnRPd25lcnNoaXBSZXNwb25zZSIdirUYGQgCEAIiE2lhbTp0ZW5hbnQ6dHJhbnNmZXIShAEKEUxpc3RUZW5hbnRNZW1iZXJzEiYubWVtb2guaWFtLnYxLkxpc3RUZW5hbnRNZW1iZXJzUmVxdWVzdBonLm1lbW9oLmlhbS52MS5MaXN0VGVuYW50TWVtYmVyc1Jlc3BvbnNlIh6QAgGKtRgXCAIQAhgBIg9pYW06bWVtYmVyOnJlYWQSkgEKFlVwZGF0ZVRlbmFudE1lbWJlclJvbGUSKy5tZW1vaC5pYW0udjEuVXBkYXRlVGVuYW50TWVtYmVyUm9sZVJlcXVlc3QaLC5tZW1vaC5pYW0udjEuVXBkYXRlVGVuYW50TWVtYmVyUm9sZVJlc3BvbnNlIh2KtRgZCAIQAhgBIhFpYW06bWVtYmVyOm1hbmFnZRKGAQoSUmVtb3ZlVGVuYW50TWVtYmVyEicubWVtb2guaWFtLnYxLlJlbW92ZVRlbmFudE1lbWJlclJlcXVlc3QaKC5tZW1vaC5pYW0udjEuUmVtb3ZlVGVuYW50TWVtYmVyUmVzcG9uc2UiHYq1GBkIAhACGAEiEWlhbTptZW1iZXI6bWFuYWdlEpYBChZDcmVhdGVUZW5hbnRJbnZpdGF0aW9uEisubWVtb2guaWFtLnYxLkNyZWF0ZVRlbmFudEludml0YXRpb25SZXF1ZXN0GiwubWVtb2guaWFtLnYxLkNyZWF0ZVRlbmFudEludml0YXRpb25SZXNwb25zZSIhirUYHQgCEAIYASIVaWFtOmludml0YXRpb246bWFuYWdlEpABChVMaXN0VGVuYW50SW52aXRhdGlvbnMSKi5tZW1vaC5pYW0udjEuTGlzdFRlbmFudEludml0YXRpb25zUmVxdWVzdBorLm1lbW9oLmlhbS52MS5MaXN0VGVuYW50SW52aXRhdGlvbnNSZXNwb25zZSIekAIBirUYFwgCEAIYASIPaWFtOm1lbWJlcjpyZWFkEpYBChZSZXZva2VUZW5hbnRJbnZpdGF0aW9uEisubWVtb2guaWFtLnYxLlJldm9rZVRlbmFudEludml0YXRpb25SZXF1ZXN0GiwubWVtb2guaWFtLnYxLlJldm9rZVRlbmFudEludml0YXRpb25SZXNwb25zZSIhirUYHQgCEAIYASIVaWFtOmludml0YXRpb246bWFuYWdlEpYBChZSZXNlbmRUZW5hbnRJbnZpdGF0aW9uEisubWVtb2guaWFtLnYxLlJlc2VuZFRlbmFudEludml0YXRpb25SZXF1ZXN0GiwubWVtb2guaWFtLnYxLlJlc2VuZFRlbmFudEludml0YXRpb25SZXNwb25zZSIhirUYHQgCEAIYASIVaWFtOmludml0YXRpb246bWFuYWdlEoEBChdJbnNwZWN0VGVuYW50SW52aXRhdGlvbhIsLm1lbW9oLmlhbS52MS5JbnNwZWN0VGVuYW50SW52aXRhdGlvblJlcXVlc3QaLS5tZW1vaC5pYW0udjEuSW5zcGVjdFRlbmFudEludml0YXRpb25SZXNwb25zZSIJkAIBirUYAggBEn0KFkFjY2VwdFRlbmFudEludml0YXRpb24SKy5tZW1vaC5pYW0udjEuQWNjZXB0VGVuYW50SW52aXRhdGlvblJlcXVlc3QaLC5tZW1vaC5pYW0udjEuQWNjZXB0VGVuYW50SW52aXRhdGlvblJlc3BvbnNlIgiKtRgECAIQARKAAQoXRGVjbGluZVRlbmFudEludml0YXRpb24SLC5tZW1vaC5pYW0udjEuRGVjbGluZVRlbmFudEludml0YXRpb25SZXF1ZXN0Gi0ubWVtb2guaWFtLnYxLkRlY2xpbmVUZW5hbnRJbnZpdGF0aW9uUmVzcG9uc2UiCIq1GAQIAhABGgaKtRgCCAFCPFo6Z2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2lhbS92MTtpYW12MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types]);
 
 /**
  * GetCurrentTenantRequest queries the caller's active tenant.
@@ -196,6 +196,75 @@ export const UpdateTenantResponseSchema: GenMessage<UpdateTenantResponse> = /*@_
   messageDesc(file_memoh_iam_v1_tenant, 7);
 
 /**
+ * @generated from message memoh.iam.v1.UploadTenantAvatarRequest
+ */
+export type UploadTenantAvatarRequest = Message<"memoh.iam.v1.UploadTenantAvatarRequest"> & {
+  /**
+   * @generated from field: bytes image_data = 1;
+   */
+  imageData: Uint8Array;
+
+  /**
+   * @generated from field: string content_type = 2;
+   */
+  contentType: string;
+};
+
+/**
+ * Describes the message memoh.iam.v1.UploadTenantAvatarRequest.
+ * Use `create(UploadTenantAvatarRequestSchema)` to create a new message.
+ */
+export const UploadTenantAvatarRequestSchema: GenMessage<UploadTenantAvatarRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_tenant, 8);
+
+/**
+ * @generated from message memoh.iam.v1.UploadTenantAvatarResponse
+ */
+export type UploadTenantAvatarResponse = Message<"memoh.iam.v1.UploadTenantAvatarResponse"> & {
+  /**
+   * @generated from field: memoh.iam.v1.Tenant tenant = 1;
+   */
+  tenant?: Tenant | undefined;
+};
+
+/**
+ * Describes the message memoh.iam.v1.UploadTenantAvatarResponse.
+ * Use `create(UploadTenantAvatarResponseSchema)` to create a new message.
+ */
+export const UploadTenantAvatarResponseSchema: GenMessage<UploadTenantAvatarResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_tenant, 9);
+
+/**
+ * @generated from message memoh.iam.v1.DeleteTenantAvatarRequest
+ */
+export type DeleteTenantAvatarRequest = Message<"memoh.iam.v1.DeleteTenantAvatarRequest"> & {
+};
+
+/**
+ * Describes the message memoh.iam.v1.DeleteTenantAvatarRequest.
+ * Use `create(DeleteTenantAvatarRequestSchema)` to create a new message.
+ */
+export const DeleteTenantAvatarRequestSchema: GenMessage<DeleteTenantAvatarRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_tenant, 10);
+
+/**
+ * @generated from message memoh.iam.v1.DeleteTenantAvatarResponse
+ */
+export type DeleteTenantAvatarResponse = Message<"memoh.iam.v1.DeleteTenantAvatarResponse"> & {
+  /**
+   * @generated from field: memoh.iam.v1.Tenant tenant = 1;
+   */
+  tenant?: Tenant | undefined;
+};
+
+/**
+ * Describes the message memoh.iam.v1.DeleteTenantAvatarResponse.
+ * Use `create(DeleteTenantAvatarResponseSchema)` to create a new message.
+ */
+export const DeleteTenantAvatarResponseSchema: GenMessage<DeleteTenantAvatarResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_tenant, 11);
+
+/**
  * @generated from message memoh.iam.v1.ScheduleTenantDeletionRequest
  */
 export type ScheduleTenantDeletionRequest = Message<"memoh.iam.v1.ScheduleTenantDeletionRequest"> & {
@@ -206,7 +275,7 @@ export type ScheduleTenantDeletionRequest = Message<"memoh.iam.v1.ScheduleTenant
  * Use `create(ScheduleTenantDeletionRequestSchema)` to create a new message.
  */
 export const ScheduleTenantDeletionRequestSchema: GenMessage<ScheduleTenantDeletionRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 8);
+  messageDesc(file_memoh_iam_v1_tenant, 12);
 
 /**
  * @generated from message memoh.iam.v1.ScheduleTenantDeletionResponse
@@ -223,7 +292,7 @@ export type ScheduleTenantDeletionResponse = Message<"memoh.iam.v1.ScheduleTenan
  * Use `create(ScheduleTenantDeletionResponseSchema)` to create a new message.
  */
 export const ScheduleTenantDeletionResponseSchema: GenMessage<ScheduleTenantDeletionResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 9);
+  messageDesc(file_memoh_iam_v1_tenant, 13);
 
 /**
  * @generated from message memoh.iam.v1.RestoreTenantRequest
@@ -236,7 +305,7 @@ export type RestoreTenantRequest = Message<"memoh.iam.v1.RestoreTenantRequest"> 
  * Use `create(RestoreTenantRequestSchema)` to create a new message.
  */
 export const RestoreTenantRequestSchema: GenMessage<RestoreTenantRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 10);
+  messageDesc(file_memoh_iam_v1_tenant, 14);
 
 /**
  * @generated from message memoh.iam.v1.RestoreTenantResponse
@@ -253,7 +322,7 @@ export type RestoreTenantResponse = Message<"memoh.iam.v1.RestoreTenantResponse"
  * Use `create(RestoreTenantResponseSchema)` to create a new message.
  */
 export const RestoreTenantResponseSchema: GenMessage<RestoreTenantResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 11);
+  messageDesc(file_memoh_iam_v1_tenant, 15);
 
 /**
  * @generated from message memoh.iam.v1.LeaveTenantRequest
@@ -266,7 +335,7 @@ export type LeaveTenantRequest = Message<"memoh.iam.v1.LeaveTenantRequest"> & {
  * Use `create(LeaveTenantRequestSchema)` to create a new message.
  */
 export const LeaveTenantRequestSchema: GenMessage<LeaveTenantRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 12);
+  messageDesc(file_memoh_iam_v1_tenant, 16);
 
 /**
  * @generated from message memoh.iam.v1.LeaveTenantResponse
@@ -279,7 +348,7 @@ export type LeaveTenantResponse = Message<"memoh.iam.v1.LeaveTenantResponse"> & 
  * Use `create(LeaveTenantResponseSchema)` to create a new message.
  */
 export const LeaveTenantResponseSchema: GenMessage<LeaveTenantResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 13);
+  messageDesc(file_memoh_iam_v1_tenant, 17);
 
 /**
  * @generated from message memoh.iam.v1.TransferTenantOwnershipRequest
@@ -296,7 +365,7 @@ export type TransferTenantOwnershipRequest = Message<"memoh.iam.v1.TransferTenan
  * Use `create(TransferTenantOwnershipRequestSchema)` to create a new message.
  */
 export const TransferTenantOwnershipRequestSchema: GenMessage<TransferTenantOwnershipRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 14);
+  messageDesc(file_memoh_iam_v1_tenant, 18);
 
 /**
  * @generated from message memoh.iam.v1.TransferTenantOwnershipResponse
@@ -313,7 +382,7 @@ export type TransferTenantOwnershipResponse = Message<"memoh.iam.v1.TransferTena
  * Use `create(TransferTenantOwnershipResponseSchema)` to create a new message.
  */
 export const TransferTenantOwnershipResponseSchema: GenMessage<TransferTenantOwnershipResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 15);
+  messageDesc(file_memoh_iam_v1_tenant, 19);
 
 /**
  * @generated from message memoh.iam.v1.ListTenantMembersRequest
@@ -345,7 +414,7 @@ export type ListTenantMembersRequest = Message<"memoh.iam.v1.ListTenantMembersRe
  * Use `create(ListTenantMembersRequestSchema)` to create a new message.
  */
 export const ListTenantMembersRequestSchema: GenMessage<ListTenantMembersRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 16);
+  messageDesc(file_memoh_iam_v1_tenant, 20);
 
 /**
  * @generated from message memoh.iam.v1.ListTenantMembersResponse
@@ -372,7 +441,7 @@ export type ListTenantMembersResponse = Message<"memoh.iam.v1.ListTenantMembersR
  * Use `create(ListTenantMembersResponseSchema)` to create a new message.
  */
 export const ListTenantMembersResponseSchema: GenMessage<ListTenantMembersResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 17);
+  messageDesc(file_memoh_iam_v1_tenant, 21);
 
 /**
  * @generated from message memoh.iam.v1.UpdateTenantMemberRoleRequest
@@ -394,7 +463,7 @@ export type UpdateTenantMemberRoleRequest = Message<"memoh.iam.v1.UpdateTenantMe
  * Use `create(UpdateTenantMemberRoleRequestSchema)` to create a new message.
  */
 export const UpdateTenantMemberRoleRequestSchema: GenMessage<UpdateTenantMemberRoleRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 18);
+  messageDesc(file_memoh_iam_v1_tenant, 22);
 
 /**
  * @generated from message memoh.iam.v1.UpdateTenantMemberRoleResponse
@@ -411,7 +480,7 @@ export type UpdateTenantMemberRoleResponse = Message<"memoh.iam.v1.UpdateTenantM
  * Use `create(UpdateTenantMemberRoleResponseSchema)` to create a new message.
  */
 export const UpdateTenantMemberRoleResponseSchema: GenMessage<UpdateTenantMemberRoleResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 19);
+  messageDesc(file_memoh_iam_v1_tenant, 23);
 
 /**
  * @generated from message memoh.iam.v1.RemoveTenantMemberRequest
@@ -428,7 +497,7 @@ export type RemoveTenantMemberRequest = Message<"memoh.iam.v1.RemoveTenantMember
  * Use `create(RemoveTenantMemberRequestSchema)` to create a new message.
  */
 export const RemoveTenantMemberRequestSchema: GenMessage<RemoveTenantMemberRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 20);
+  messageDesc(file_memoh_iam_v1_tenant, 24);
 
 /**
  * @generated from message memoh.iam.v1.RemoveTenantMemberResponse
@@ -441,7 +510,7 @@ export type RemoveTenantMemberResponse = Message<"memoh.iam.v1.RemoveTenantMembe
  * Use `create(RemoveTenantMemberResponseSchema)` to create a new message.
  */
 export const RemoveTenantMemberResponseSchema: GenMessage<RemoveTenantMemberResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 21);
+  messageDesc(file_memoh_iam_v1_tenant, 25);
 
 /**
  * @generated from message memoh.iam.v1.CreateTenantInvitationRequest
@@ -468,7 +537,7 @@ export type CreateTenantInvitationRequest = Message<"memoh.iam.v1.CreateTenantIn
  * Use `create(CreateTenantInvitationRequestSchema)` to create a new message.
  */
 export const CreateTenantInvitationRequestSchema: GenMessage<CreateTenantInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 22);
+  messageDesc(file_memoh_iam_v1_tenant, 26);
 
 /**
  * @generated from message memoh.iam.v1.CreateTenantInvitationResponse
@@ -495,7 +564,7 @@ export type CreateTenantInvitationResponse = Message<"memoh.iam.v1.CreateTenantI
  * Use `create(CreateTenantInvitationResponseSchema)` to create a new message.
  */
 export const CreateTenantInvitationResponseSchema: GenMessage<CreateTenantInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 23);
+  messageDesc(file_memoh_iam_v1_tenant, 27);
 
 /**
  * @generated from message memoh.iam.v1.ListTenantInvitationsRequest
@@ -527,7 +596,7 @@ export type ListTenantInvitationsRequest = Message<"memoh.iam.v1.ListTenantInvit
  * Use `create(ListTenantInvitationsRequestSchema)` to create a new message.
  */
 export const ListTenantInvitationsRequestSchema: GenMessage<ListTenantInvitationsRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 24);
+  messageDesc(file_memoh_iam_v1_tenant, 28);
 
 /**
  * @generated from message memoh.iam.v1.ListTenantInvitationsResponse
@@ -554,7 +623,7 @@ export type ListTenantInvitationsResponse = Message<"memoh.iam.v1.ListTenantInvi
  * Use `create(ListTenantInvitationsResponseSchema)` to create a new message.
  */
 export const ListTenantInvitationsResponseSchema: GenMessage<ListTenantInvitationsResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 25);
+  messageDesc(file_memoh_iam_v1_tenant, 29);
 
 /**
  * @generated from message memoh.iam.v1.RevokeTenantInvitationRequest
@@ -571,7 +640,7 @@ export type RevokeTenantInvitationRequest = Message<"memoh.iam.v1.RevokeTenantIn
  * Use `create(RevokeTenantInvitationRequestSchema)` to create a new message.
  */
 export const RevokeTenantInvitationRequestSchema: GenMessage<RevokeTenantInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 26);
+  messageDesc(file_memoh_iam_v1_tenant, 30);
 
 /**
  * @generated from message memoh.iam.v1.RevokeTenantInvitationResponse
@@ -588,7 +657,7 @@ export type RevokeTenantInvitationResponse = Message<"memoh.iam.v1.RevokeTenantI
  * Use `create(RevokeTenantInvitationResponseSchema)` to create a new message.
  */
 export const RevokeTenantInvitationResponseSchema: GenMessage<RevokeTenantInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 27);
+  messageDesc(file_memoh_iam_v1_tenant, 31);
 
 /**
  * @generated from message memoh.iam.v1.ResendTenantInvitationRequest
@@ -610,7 +679,7 @@ export type ResendTenantInvitationRequest = Message<"memoh.iam.v1.ResendTenantIn
  * Use `create(ResendTenantInvitationRequestSchema)` to create a new message.
  */
 export const ResendTenantInvitationRequestSchema: GenMessage<ResendTenantInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 28);
+  messageDesc(file_memoh_iam_v1_tenant, 32);
 
 /**
  * @generated from message memoh.iam.v1.ResendTenantInvitationResponse
@@ -637,7 +706,7 @@ export type ResendTenantInvitationResponse = Message<"memoh.iam.v1.ResendTenantI
  * Use `create(ResendTenantInvitationResponseSchema)` to create a new message.
  */
 export const ResendTenantInvitationResponseSchema: GenMessage<ResendTenantInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 29);
+  messageDesc(file_memoh_iam_v1_tenant, 33);
 
 /**
  * @generated from message memoh.iam.v1.InspectTenantInvitationRequest
@@ -654,7 +723,7 @@ export type InspectTenantInvitationRequest = Message<"memoh.iam.v1.InspectTenant
  * Use `create(InspectTenantInvitationRequestSchema)` to create a new message.
  */
 export const InspectTenantInvitationRequestSchema: GenMessage<InspectTenantInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 30);
+  messageDesc(file_memoh_iam_v1_tenant, 34);
 
 /**
  * @generated from message memoh.iam.v1.InspectTenantInvitationResponse
@@ -696,7 +765,7 @@ export type InspectTenantInvitationResponse = Message<"memoh.iam.v1.InspectTenan
  * Use `create(InspectTenantInvitationResponseSchema)` to create a new message.
  */
 export const InspectTenantInvitationResponseSchema: GenMessage<InspectTenantInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 31);
+  messageDesc(file_memoh_iam_v1_tenant, 35);
 
 /**
  * @generated from message memoh.iam.v1.AcceptTenantInvitationRequest
@@ -713,7 +782,7 @@ export type AcceptTenantInvitationRequest = Message<"memoh.iam.v1.AcceptTenantIn
  * Use `create(AcceptTenantInvitationRequestSchema)` to create a new message.
  */
 export const AcceptTenantInvitationRequestSchema: GenMessage<AcceptTenantInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 32);
+  messageDesc(file_memoh_iam_v1_tenant, 36);
 
 /**
  * @generated from message memoh.iam.v1.AcceptTenantInvitationResponse
@@ -730,7 +799,7 @@ export type AcceptTenantInvitationResponse = Message<"memoh.iam.v1.AcceptTenantI
  * Use `create(AcceptTenantInvitationResponseSchema)` to create a new message.
  */
 export const AcceptTenantInvitationResponseSchema: GenMessage<AcceptTenantInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 33);
+  messageDesc(file_memoh_iam_v1_tenant, 37);
 
 /**
  * @generated from message memoh.iam.v1.DeclineTenantInvitationRequest
@@ -747,7 +816,7 @@ export type DeclineTenantInvitationRequest = Message<"memoh.iam.v1.DeclineTenant
  * Use `create(DeclineTenantInvitationRequestSchema)` to create a new message.
  */
 export const DeclineTenantInvitationRequestSchema: GenMessage<DeclineTenantInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 34);
+  messageDesc(file_memoh_iam_v1_tenant, 38);
 
 /**
  * @generated from message memoh.iam.v1.DeclineTenantInvitationResponse
@@ -760,7 +829,7 @@ export type DeclineTenantInvitationResponse = Message<"memoh.iam.v1.DeclineTenan
  * Use `create(DeclineTenantInvitationResponseSchema)` to create a new message.
  */
 export const DeclineTenantInvitationResponseSchema: GenMessage<DeclineTenantInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_tenant, 35);
+  messageDesc(file_memoh_iam_v1_tenant, 39);
 
 /**
  * TenantService exposes customer-plane tenant lifecycle, membership, and invitation RPCs.
@@ -801,6 +870,22 @@ export const TenantService: GenService<{
     methodKind: "unary";
     input: typeof UpdateTenantRequestSchema;
     output: typeof UpdateTenantResponseSchema;
+  },
+  /**
+   * @generated from rpc memoh.iam.v1.TenantService.UploadTenantAvatar
+   */
+  uploadTenantAvatar: {
+    methodKind: "unary";
+    input: typeof UploadTenantAvatarRequestSchema;
+    output: typeof UploadTenantAvatarResponseSchema;
+  },
+  /**
+   * @generated from rpc memoh.iam.v1.TenantService.DeleteTenantAvatar
+   */
+  deleteTenantAvatar: {
+    methodKind: "unary";
+    input: typeof DeleteTenantAvatarRequestSchema;
+    output: typeof DeleteTenantAvatarResponseSchema;
   },
   /**
    * @generated from rpc memoh.iam.v1.TenantService.ScheduleTenantDeletion

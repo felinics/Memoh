@@ -548,6 +548,10 @@
           "type": "integer",
           "default": 10
         },
+        "avatar_storage": {
+          "description": "Optional dedicated object storage (local filesystem or S3-compatible bucket) and optional CDN public_base_url for user and tenant avatars (omitting or driver=none disables avatar upload)",
+          "$ref": "#/$defs/StorageStoreConfig"
+        },
         "cleanup_interval": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string",
@@ -1460,6 +1464,93 @@
             "strict_tls",
             "private_network"
           ]
+        }
+      }
+    },
+    "StorageLocalConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "description": "Root directory path for local filesystem object storage (required when driver=local)",
+          "type": "string"
+        }
+      }
+    },
+    "StorageS3StoreConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "access_key_id": {
+          "description": "S3 access key identifier (required when driver=s3)",
+          "type": "string"
+        },
+        "bucket": {
+          "description": "Target S3-compatible bucket name (required when driver=s3)",
+          "type": "string"
+        },
+        "endpoint": {
+          "description": "S3-compatible endpoint URL (required when driver=s3)",
+          "type": "string"
+        },
+        "http": {
+          "description": "Outbound HTTP client timeout and connection pool settings for S3 requests",
+          "$ref": "#/$defs/HttpclientConfig"
+        },
+        "region": {
+          "description": "SigV4 signing region (defaults to auto)",
+          "type": "string",
+          "default": "auto"
+        },
+        "secret_access_key": {
+          "description": "S3 secret access key used for SigV4 signing (required when driver=s3)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "use_path_style": {
+          "description": "Use path-style bucket URLs instead of virtual-hosted-style URLs",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "StorageStoreConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_content_types": {
+          "description": "Allowed MIME types for uploads (empty permits any valid MIME type)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "driver": {
+          "description": "Object storage backend driver: none (disabled), local (filesystem), or s3 (S3-compatible bucket)",
+          "type": "string",
+          "default": "none",
+          "enum": [
+            "none",
+            "local",
+            "s3"
+          ]
+        },
+        "local": {
+          "description": "Local filesystem driver settings (valid only when driver=local)",
+          "$ref": "#/$defs/StorageLocalConfig"
+        },
+        "max_upload_bytes": {
+          "description": "Maximum allowed object upload size in bytes",
+          "type": "integer",
+          "default": 104857600
+        },
+        "public_base_url": {
+          "description": "Optional public or CDN base URL serving objects directly at <public_base_url>/<key>",
+          "type": "string"
+        },
+        "s3": {
+          "description": "S3-compatible driver settings (valid only when driver=s3)",
+          "$ref": "#/$defs/StorageS3StoreConfig"
         }
       }
     },

@@ -86,6 +86,25 @@ func (r *TenantRepo) SeedMember(member public.TenantMember) {
 	r.members[member.TenantID] = append(r.members[member.TenantID], member)
 }
 
+func (r *TenantRepo) Get(id public.TenantID) (public.Tenant, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t, ok := r.tenants[id]
+	return t, ok
+}
+
+func (r *TenantRepo) AllTenants() []public.Tenant {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]public.Tenant, 0, len(r.order))
+	for _, id := range r.order {
+		if t, ok := r.tenants[id]; ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 func (r *TenantRepo) LastMembersFilter() ports.ListTenantMembersFilter {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -208,6 +227,9 @@ func (r *TenantRepo) UpdateTenantStatus(_ context.Context, _ db.Tx, tenantID pub
 	tenant := r.tenants[tenantID]
 	tenant.Status = status
 	tenant.DeleteAfter = deleteAfter
+	if status == public.TenantDeleted {
+		tenant.AvatarObjectKey = ""
+	}
 	tenant.UpdatedAt = at
 	r.tenants[tenantID] = tenant
 	return tenant, nil
@@ -235,6 +257,19 @@ func (r *TenantRepo) UpdateTenantProfile(_ context.Context, _ db.Tx, tenantID pu
 	}
 	tenant.DisplayName = displayName
 	tenant.Slug = slug
+	tenant.UpdatedAt = at
+	r.tenants[tenantID] = tenant
+	return tenant, nil
+}
+
+func (r *TenantRepo) UpdateTenantAvatar(_ context.Context, _ db.Tx, tenantID public.TenantID, avatarObjectKey string, at time.Time) (public.Tenant, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tenant, ok := r.tenants[tenantID]
+	if !ok || tenant.Status != public.TenantActive {
+		return public.Tenant{}, apperr.New(apperr.KindNotFound, public.CodeTenantNotFound, errMsgNotFound)
+	}
+	tenant.AvatarObjectKey = avatarObjectKey
 	tenant.UpdatedAt = at
 	r.tenants[tenantID] = tenant
 	return tenant, nil

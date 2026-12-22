@@ -102,6 +102,13 @@ type RawRouteSpec struct {
 	Method string
 	// Path is the leading-slash HTTP path for the raw endpoint.
 	Path string
+	// SkipCookieAuth skips browser cookie session resolution on public immutable static asset routes
+	// (valid only with authctx.Public; explicit Authorization: Bearer headers are still authenticated).
+	SkipCookieAuth bool
+	// PublicCacheable marks a public, cookie-less GET/HEAD static asset route as safe for shared CDN edge caching.
+	// When true, EdgeMiddleware omits Vary: Origin and credentialed CORS headers on GET and HEAD requests.
+	// Requires SkipCookieAuth, authctx.Public, and Method == http.MethodGet.
+	PublicCacheable bool
 }
 
 type (
@@ -328,6 +335,33 @@ func (rt *Router) RegisterCeremonyCookies(method, path string, names ...string) 
 // RegisterRawHTTP mounts a controlled native streaming or protocol HTTP endpoint with compile-time mandatory
 // authctx.Permission, automatic Authorize enforcement, and route metadata tracking.
 func (rt *Router) RegisterRawHTTP(spec RawRouteSpec, perm authctx.Permission, handler http.HandlerFunc) {
+	method, path, opID := validateRawRouteSpec(spec, perm, handler)
+
+	rt.recordRoute(RouteMeta{
+		OperationID: opID,
+		Method:      method,
+		Path:        path,
+		Permission:  perm,
+	})
+
+	pattern := method + " " + path
+	rt.recordRawRouteFlags(pattern, spec.SkipCookieAuth, spec.PublicCacheable)
+
+	rt.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		RecordRoute(ctx, r.Method, path)
+		scrubParameterizedPath(ctx, path)
+		if perm != authctx.Public {
+			if err := authctx.Authorize(ctx, perm); err != nil {
+				WriteError(ctx, w, err)
+				return
+			}
+		}
+		handler(w, r)
+	})
+}
+
+func validateRawRouteSpec(spec RawRouteSpec, perm authctx.Permission, handler http.HandlerFunc) (string, string, string) {
 	if handler == nil {
 		panic("httpkit: RegisterRawHTTP requires a non-nil http.HandlerFunc")
 	}
@@ -342,31 +376,37 @@ func (rt *Router) RegisterRawHTTP(spec RawRouteSpec, perm authctx.Permission, ha
 	if path == "" || !strings.HasPrefix(path, "/") {
 		panic(fmt.Sprintf("httpkit: RegisterRawHTTP requires a leading-slash path, got %q", spec.Path))
 	}
-
+	if spec.SkipCookieAuth && perm != authctx.Public {
+		panic("httpkit: RegisterRawHTTP SkipCookieAuth requires authctx.Public")
+	}
+	if spec.PublicCacheable && (!spec.SkipCookieAuth || perm != authctx.Public || method != http.MethodGet) {
+		panic("httpkit: RegisterRawHTTP PublicCacheable requires SkipCookieAuth, authctx.Public, and GET method")
+	}
 	opID := strings.TrimSpace(spec.OperationID)
 	if opID == "" {
 		opID = "raw-" + sanitizeIdentifier(method+"-"+path)
 	}
+	return method, path, opID
+}
 
-	rt.recordRoute(RouteMeta{
-		OperationID: opID,
-		Method:      method,
-		Path:        path,
-		Permission:  perm,
-	})
-
-	rt.mux.HandleFunc(method+" "+path, func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		RecordRoute(ctx, r.Method, path)
-		scrubParameterizedPath(ctx, path)
-		if perm != authctx.Public {
-			if err := authctx.Authorize(ctx, perm); err != nil {
-				WriteError(ctx, w, err)
-				return
-			}
+func (rt *Router) recordRawRouteFlags(pattern string, skipCookieAuth, publicCacheable bool) {
+	if !skipCookieAuth && !publicCacheable {
+		return
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if skipCookieAuth {
+		if rt.skipCookieAuth == nil {
+			rt.skipCookieAuth = make(map[string]struct{})
 		}
-		handler(w, r)
-	})
+		rt.skipCookieAuth[pattern] = struct{}{}
+	}
+	if publicCacheable {
+		if rt.publicCacheable == nil {
+			rt.publicCacheable = make(map[string]struct{})
+		}
+		rt.publicCacheable[pattern] = struct{}{}
+	}
 }
 
 func validateWebhookSpec(spec WebhookSpec, verifier SignatureVerifier, handler WebhookHandler) (string, string, string, int64) {

@@ -338,6 +338,9 @@ func WriteConnectError(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	if env.RetryAfterSecondsHeader != "" {
 		w.Header().Set(HeaderRetryAfter, env.RetryAfterSecondsHeader)
 	}
+	if w.Header().Get(HeaderCacheControl) == "" {
+		w.Header().Set(HeaderCacheControl, CacheControlNoStore)
+	}
 	ce := BuildConnectErrorFromEnvelope(env)
 
 	targetReq := r
@@ -403,6 +406,9 @@ func problemTitle(env apperr.Envelope) string {
 }
 
 func writeProblem(ctx context.Context, w http.ResponseWriter, problem ProblemDetail) {
+	if w.Header().Get(HeaderCacheControl) == "" {
+		w.Header().Set(HeaderCacheControl, CacheControlNoStore)
+	}
 	encoded, err := json.Marshal(problem)
 	if err != nil {
 		recordJSONEncodeError(ctx, w, err)

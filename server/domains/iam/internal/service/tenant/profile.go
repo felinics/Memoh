@@ -18,7 +18,10 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
-const maxGeneratedSlugAttempts = 3
+const (
+	maxGeneratedSlugAttempts = 3
+	rateLimitTenantAvatar    = "iam:tenant.avatar:tenant"
+)
 
 type tenantCursorPageSpec[T any] struct {
 	actor        public.TenantActor
@@ -585,6 +588,137 @@ func (s *Service) UpdateTenant(ctx context.Context, in public.UpdateTenantInput)
 		return public.Tenant{}, err
 	}
 	return updated, nil
+}
+
+// UploadTenantAvatar sanitizes and uploads a new avatar image for the target tenant,
+// requiring iam:tenant:write permission (OWNER or ADMIN) and removing the superseded object post-commit.
+func (s *Service) UploadTenantAvatar(ctx context.Context, in public.UploadTenantAvatarInput) (public.Tenant, error) {
+	if err := s.checkTenantActor(in.TenantActor); err != nil {
+		return public.Tenant{}, err
+	}
+	if s.avatars == nil {
+		return public.Tenant{}, apperr.New(apperr.KindPrecondition, public.CodeAvatarUploadDisabled, "avatar upload is not enabled")
+	}
+	// Pre-flight RBAC check before consuming tenant rate-limit quota, image decoding, or S3 upload.
+	if err := s.withTenantReadPermission(ctx, in.TenantActor, public.PermTenantWrite, func(_ context.Context, _ db.Reader, tenant public.Tenant) error {
+		if !domain.RehydrateTenant(tenant, nil).IsVisible() {
+			return domain.TenantNotFound()
+		}
+		return nil
+	}); err != nil {
+		return public.Tenant{}, err
+	}
+	if err := s.rates.AllowBucket(ctx, rateLimitTenantAvatar, in.TenantID.String(), s.rates.AuthActionLimit()); err != nil {
+		return public.Tenant{}, err
+	}
+	pngBytes, err := s.avatars.Process(ctx, in.ImageData, in.ContentType)
+	if err != nil {
+		return public.Tenant{}, err
+	}
+	newKey, err := s.avatars.NewTenantKey(in.TenantID)
+	if err != nil {
+		return public.Tenant{}, err
+	}
+	if putErr := s.avatars.Put(ctx, newKey, pngBytes); putErr != nil {
+		return public.Tenant{}, putErr
+	}
+	updated, previousKey, err := s.commitTenantAvatarUpdate(ctx, in.TenantActor, newKey)
+	if err != nil {
+		s.avatars.DeleteBestEffort(ctx, newKey)
+		return public.Tenant{}, err
+	}
+	if previousKey != "" && previousKey != newKey {
+		s.avatars.DeleteBestEffort(ctx, previousKey)
+	}
+	return updated, nil
+}
+
+func (s *Service) commitTenantAvatarUpdate(ctx context.Context, actor public.TenantActor, newKey string) (public.Tenant, string, error) {
+	var (
+		updated     public.Tenant
+		previousKey string
+	)
+	err := s.withLockedTenant(ctx, actor, func(txCtx context.Context, tx db.Tx, tenant public.Tenant) error {
+		previousKey = ""
+		if permErr := s.RequireMemberPermission(txCtx, tx, actor, public.PermTenantWrite); permErr != nil {
+			return permErr
+		}
+		previousKey = tenant.AvatarObjectKey
+		now := s.clock.Now()
+		var saveErr error
+		updated, saveErr = s.tenants.UpdateTenantAvatar(txCtx, tx, actor.TenantID, newKey, now)
+		if saveErr != nil {
+			return saveErr
+		}
+		if previousKey != "" && previousKey != newKey {
+			if jobErr := s.enqueueAvatarDeleteTx(txCtx, tx, previousKey); jobErr != nil {
+				return jobErr
+			}
+		}
+		return s.security.RecordTenantAudit(txCtx, tx, actor.TenantID, actor.ActorID, shared.AuditTenantAvatarUpdated, shared.AuditTargetTenant, actor.TenantID.String(), nil)
+	})
+	return updated, previousKey, err
+}
+
+// DeleteTenantAvatar clears the target tenant's avatar and removes the superseded object from storage.
+func (s *Service) DeleteTenantAvatar(ctx context.Context, actor public.TenantActor) (public.Tenant, error) {
+	if err := s.checkTenantActor(actor); err != nil {
+		return public.Tenant{}, err
+	}
+	if s.avatars == nil {
+		return public.Tenant{}, apperr.New(apperr.KindPrecondition, public.CodeAvatarUploadDisabled, "avatar upload is not enabled")
+	}
+	if err := s.withTenantReadPermission(ctx, actor, public.PermTenantWrite, func(_ context.Context, _ db.Reader, tenant public.Tenant) error {
+		if !domain.RehydrateTenant(tenant, nil).IsVisible() {
+			return domain.TenantNotFound()
+		}
+		return nil
+	}); err != nil {
+		return public.Tenant{}, err
+	}
+	if err := s.rates.AllowBucket(ctx, rateLimitTenantAvatar, actor.TenantID.String(), s.rates.AuthActionLimit()); err != nil {
+		return public.Tenant{}, err
+	}
+	var (
+		updated     public.Tenant
+		previousKey string
+	)
+	err := s.withLockedTenant(ctx, actor, func(txCtx context.Context, tx db.Tx, tenant public.Tenant) error {
+		previousKey = ""
+		if permErr := s.RequireMemberPermission(txCtx, tx, actor, public.PermTenantWrite); permErr != nil {
+			return permErr
+		}
+		previousKey = tenant.AvatarObjectKey
+		if previousKey == "" {
+			updated = tenant
+			return nil
+		}
+		now := s.clock.Now()
+		var saveErr error
+		updated, saveErr = s.tenants.UpdateTenantAvatar(txCtx, tx, actor.TenantID, "", now)
+		if saveErr != nil {
+			return saveErr
+		}
+		if jobErr := s.enqueueAvatarDeleteTx(txCtx, tx, previousKey); jobErr != nil {
+			return jobErr
+		}
+		return s.security.RecordTenantAudit(txCtx, tx, actor.TenantID, actor.ActorID, shared.AuditTenantAvatarDeleted, shared.AuditTargetTenant, actor.TenantID.String(), nil)
+	})
+	if err != nil {
+		return public.Tenant{}, err
+	}
+	if previousKey != "" {
+		s.avatars.DeleteBestEffort(ctx, previousKey)
+	}
+	return updated, nil
+}
+
+func (s *Service) enqueueAvatarDeleteTx(ctx context.Context, tx db.WriteTx, key string) error {
+	if s.jobs == nil || key == "" {
+		return nil
+	}
+	_, err := s.jobs.InsertTx(ctx, tx, ports.AvatarDeleteJobArgs{ObjectKey: key}, nil)
+	return err
 }
 
 func (s *Service) fetchTenantsByIDsGlobal(ctx context.Context, deduped []public.TenantID) ([]public.Tenant, error) {

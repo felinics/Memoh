@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/avatar"
 	iamjobs "github.com/felinics/memoh/v2/server/domains/iam/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
@@ -41,6 +42,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
 var (
@@ -79,6 +81,7 @@ type serviceWiringDeps struct {
 	security     *shared.SecurityRecorder
 	sessions     *shared.SessionHelper
 	providers    *iamspi.IdentityProviderRegistry
+	avatars      ports.AvatarStore
 	clock        shared.Clock
 }
 
@@ -111,6 +114,9 @@ type Dependencies struct {
 	Flags flags.Evaluator
 	// Redis supplies shared Redis connectivity for rate limiting, negative caching, and deferred OAuth MFA links.
 	Redis *redis.Client
+	// AvatarStorage optionally supplies IAM's dedicated object storage store for user and tenant avatars.
+	// Omitting disables avatar upload and serving.
+	AvatarStorage storage.Store
 	// Limiter optionally overrides the Redis-backed rate limiter for public and auth-action buckets.
 	Limiter redis.RateLimiter
 	// NegativeCache optionally overrides the default in-process negative cache for invalid credential lookups.
@@ -147,6 +153,7 @@ type Module struct {
 	webAuthnRPID              string
 	googleOneTapEnabled       bool
 	totpEnabled               bool
+	avatarUploadEnabled       bool
 	clock                     shared.Clock
 	policy                    *shared.Policy
 	providers                 *iamspi.IdentityProviderRegistry
@@ -182,13 +189,19 @@ func New(cfg Config, deps Dependencies) *Module {
 	if deps.Extension.SignupAdmission != nil {
 		transportOpts.RestrictedSignupPath = deps.Extension.SignupAdmission.RestrictedSignupRedirectPath(cfg.Routes.LoginPath)
 	}
+	var avatarStore ports.AvatarStore
+	if deps.AvatarStorage != nil {
+		avatarStore = avatar.NewStore(deps.AvatarStorage, deps.Logger)
+	}
+	transportOpts.AvatarsEnabled = avatarStore != nil
+	transportOpts.AvatarPublicBaseURL = cfg.AvatarStorage.NormalizedPublicBaseURL()
 
 	svcs := wireServices(serviceWiringDeps{
 		cfg: cfg, deps: deps, infra: infra, repos: repos, metrics: rec, policy: policy,
 		custSettings: custSettings, fedSettings: fedSettings, rates: rates, mailer: mailer,
-		security: security, sessions: sessions, providers: providers, clock: clock,
+		security: security, sessions: sessions, providers: providers, avatars: avatarStore, clock: clock,
 	})
-	handlers := buildTransportHandlers(svcs, providers, transportOpts)
+	handlers := buildTransportHandlers(svcs, providers, avatarStore, transportOpts)
 	return &Module{
 		tenancyMode:               cfg.Tenancy.Mode,
 		admissionPolicy:           cfg.Admission.Policy(),
@@ -203,6 +216,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		webAuthnRPID:              configuredWebAuthnRPID(cfg.WebAuthn),
 		googleOneTapEnabled:       cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled && hasGoogleIDTokenVerifier(providers),
 		totpEnabled:               custSettings.TOTPKeyring != nil,
+		avatarUploadEnabled:       avatarStore != nil,
 		clock:                     clock,
 		policy:                    policy,
 		providers:                 providers,
@@ -212,16 +226,16 @@ func New(cfg Config, deps Dependencies) *Module {
 		federationSvc:             svcs.federation,
 		directorySvc:              svcs.directory,
 		handlers:                  handlers,
-		jobOpts:                   newModuleJobOptions(cfg, deps),
+		jobOpts:                   newModuleJobOptions(cfg, deps, avatarStore),
 	}
 }
 
-func buildTransportHandlers(svcs wiredServices, providers *iamspi.IdentityProviderRegistry, opts transport.Options) *transport.Handlers {
+func buildTransportHandlers(svcs wiredServices, providers *iamspi.IdentityProviderRegistry, avatars ports.AvatarStore, opts transport.Options) *transport.Handlers {
 	return transport.New(transport.Services{
 		AuthIdentity: svcs.identity, AuthFactor: svcs.factor, AuthFederation: svcs.federation,
 		AccountIdentity: svcs.identity, AccountFactor: svcs.factor, AccountFederation: svcs.federation,
 		Tenant: svcs.tenant, Credential: svcs.credential,
-		Authz: svcs.credential, Providers: providers,
+		Authz: svcs.credential, Providers: providers, Avatars: avatars,
 	}, opts)
 }
 
@@ -244,9 +258,10 @@ func hasGoogleIDTokenVerifier(providers *iamspi.IdentityProviderRegistry) bool {
 	return ok && verifier != nil && strings.TrimSpace(verifier.ClientID()) != ""
 }
 
-func newModuleJobOptions(cfg Config, deps Dependencies) iamjobs.Options {
+func newModuleJobOptions(cfg Config, deps Dependencies, avatars iamjobs.AvatarDeleter) iamjobs.Options {
 	return iamjobs.Options{
 		Enqueuer:        deps.Jobs,
+		Avatars:         avatars,
 		CleanupInterval: cfg.CleanupInterval,
 		CleanupTimeout:  cfg.CleanupTimeout,
 		Now:             deps.Now,
@@ -282,7 +297,7 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	tenantSvc := tenant.New(tenant.Deps{
 		Tx: w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
 		Users: w.repos.Users, Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers, TenantPurge: w.repos.TenantPurge, Invitations: w.repos.Invitations,
-		SignupAdmission: w.deps.Extension.SignupAdmission, Events: w.deps.Events, Jobs: w.deps.Jobs, Flags: w.deps.Flags, Mailer: w.mailer,
+		Avatars: w.avatars, SignupAdmission: w.deps.Extension.SignupAdmission, Events: w.deps.Events, Jobs: w.deps.Jobs, Flags: w.deps.Flags, Mailer: w.mailer,
 		Middlewares: w.deps.Extension.TenantMiddlewares, Sessions: w.sessions, Security: w.security,
 		Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
@@ -305,8 +320,8 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		Users: w.repos.Users, LegalAcceptances: w.repos.LegalAcceptances, Passwords: w.repos.Passwords, InstanceState: w.repos.InstanceState,
 		Tenants: w.repos.Tenants, TenantMembers: w.repos.TenantMembers,
 		SessionRepo: w.repos.Sessions, OTP: w.repos.OTP, OAuth: w.repos.OAuth, Ceremonies: ceremonies,
-		EmailChanges: w.repos.EmailChanges, Maintenance: w.repos.Maintenance,
-		Events: w.deps.Events, SignupAdmission: w.deps.Extension.SignupAdmission, Middlewares: w.deps.Extension.TenantMiddlewares,
+		EmailChanges: w.repos.EmailChanges, Maintenance: w.repos.Maintenance, Avatars: w.avatars,
+		Events: w.deps.Events, Jobs: w.deps.Jobs, SignupAdmission: w.deps.Extension.SignupAdmission, Middlewares: w.deps.Extension.TenantMiddlewares,
 		TenantSvc: tenantSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
 		Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
@@ -581,7 +596,10 @@ func (m *Module) SiteFeatures() []string {
 	if m == nil {
 		return nil
 	}
-	features := make([]string, 0, 6)
+	features := make([]string, 0, 7)
+	if m.avatarUploadEnabled {
+		features = append(features, "iam.avatar_upload")
+	}
 	if m.emailOTPEnabled {
 		features = append(features, "iam.email_change", "iam.invite_email")
 	} else {

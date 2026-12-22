@@ -434,6 +434,182 @@ func (x *UpdateTenantResponse) GetTenant() *Tenant {
 	return nil
 }
 
+type UploadTenantAvatarRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ImageData     []byte                 `protobuf:"bytes,1,opt,name=image_data,json=imageData,proto3" json:"image_data,omitempty"`
+	ContentType   string                 `protobuf:"bytes,2,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadTenantAvatarRequest) Reset() {
+	*x = UploadTenantAvatarRequest{}
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadTenantAvatarRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadTenantAvatarRequest) ProtoMessage() {}
+
+func (x *UploadTenantAvatarRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadTenantAvatarRequest.ProtoReflect.Descriptor instead.
+func (*UploadTenantAvatarRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *UploadTenantAvatarRequest) GetImageData() []byte {
+	if x != nil {
+		return x.ImageData
+	}
+	return nil
+}
+
+func (x *UploadTenantAvatarRequest) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
+type UploadTenantAvatarResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tenant        *Tenant                `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadTenantAvatarResponse) Reset() {
+	*x = UploadTenantAvatarResponse{}
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadTenantAvatarResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadTenantAvatarResponse) ProtoMessage() {}
+
+func (x *UploadTenantAvatarResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadTenantAvatarResponse.ProtoReflect.Descriptor instead.
+func (*UploadTenantAvatarResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *UploadTenantAvatarResponse) GetTenant() *Tenant {
+	if x != nil {
+		return x.Tenant
+	}
+	return nil
+}
+
+type DeleteTenantAvatarRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteTenantAvatarRequest) Reset() {
+	*x = DeleteTenantAvatarRequest{}
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteTenantAvatarRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteTenantAvatarRequest) ProtoMessage() {}
+
+func (x *DeleteTenantAvatarRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteTenantAvatarRequest.ProtoReflect.Descriptor instead.
+func (*DeleteTenantAvatarRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{10}
+}
+
+type DeleteTenantAvatarResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tenant        *Tenant                `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteTenantAvatarResponse) Reset() {
+	*x = DeleteTenantAvatarResponse{}
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteTenantAvatarResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteTenantAvatarResponse) ProtoMessage() {}
+
+func (x *DeleteTenantAvatarResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteTenantAvatarResponse.ProtoReflect.Descriptor instead.
+func (*DeleteTenantAvatarResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *DeleteTenantAvatarResponse) GetTenant() *Tenant {
+	if x != nil {
+		return x.Tenant
+	}
+	return nil
+}
+
 type ScheduleTenantDeletionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -442,7 +618,7 @@ type ScheduleTenantDeletionRequest struct {
 
 func (x *ScheduleTenantDeletionRequest) Reset() {
 	*x = ScheduleTenantDeletionRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[8]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -454,7 +630,7 @@ func (x *ScheduleTenantDeletionRequest) String() string {
 func (*ScheduleTenantDeletionRequest) ProtoMessage() {}
 
 func (x *ScheduleTenantDeletionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[8]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -467,7 +643,7 @@ func (x *ScheduleTenantDeletionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScheduleTenantDeletionRequest.ProtoReflect.Descriptor instead.
 func (*ScheduleTenantDeletionRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{8}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{12}
 }
 
 type ScheduleTenantDeletionResponse struct {
@@ -479,7 +655,7 @@ type ScheduleTenantDeletionResponse struct {
 
 func (x *ScheduleTenantDeletionResponse) Reset() {
 	*x = ScheduleTenantDeletionResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[9]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -491,7 +667,7 @@ func (x *ScheduleTenantDeletionResponse) String() string {
 func (*ScheduleTenantDeletionResponse) ProtoMessage() {}
 
 func (x *ScheduleTenantDeletionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[9]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -504,7 +680,7 @@ func (x *ScheduleTenantDeletionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScheduleTenantDeletionResponse.ProtoReflect.Descriptor instead.
 func (*ScheduleTenantDeletionResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{9}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ScheduleTenantDeletionResponse) GetTenant() *Tenant {
@@ -522,7 +698,7 @@ type RestoreTenantRequest struct {
 
 func (x *RestoreTenantRequest) Reset() {
 	*x = RestoreTenantRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[10]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -534,7 +710,7 @@ func (x *RestoreTenantRequest) String() string {
 func (*RestoreTenantRequest) ProtoMessage() {}
 
 func (x *RestoreTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[10]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -547,7 +723,7 @@ func (x *RestoreTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreTenantRequest.ProtoReflect.Descriptor instead.
 func (*RestoreTenantRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{10}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{14}
 }
 
 type RestoreTenantResponse struct {
@@ -559,7 +735,7 @@ type RestoreTenantResponse struct {
 
 func (x *RestoreTenantResponse) Reset() {
 	*x = RestoreTenantResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[11]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -571,7 +747,7 @@ func (x *RestoreTenantResponse) String() string {
 func (*RestoreTenantResponse) ProtoMessage() {}
 
 func (x *RestoreTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[11]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -584,7 +760,7 @@ func (x *RestoreTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreTenantResponse.ProtoReflect.Descriptor instead.
 func (*RestoreTenantResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{11}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RestoreTenantResponse) GetTenant() *Tenant {
@@ -602,7 +778,7 @@ type LeaveTenantRequest struct {
 
 func (x *LeaveTenantRequest) Reset() {
 	*x = LeaveTenantRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[12]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -614,7 +790,7 @@ func (x *LeaveTenantRequest) String() string {
 func (*LeaveTenantRequest) ProtoMessage() {}
 
 func (x *LeaveTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[12]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -627,7 +803,7 @@ func (x *LeaveTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaveTenantRequest.ProtoReflect.Descriptor instead.
 func (*LeaveTenantRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{12}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{16}
 }
 
 type LeaveTenantResponse struct {
@@ -638,7 +814,7 @@ type LeaveTenantResponse struct {
 
 func (x *LeaveTenantResponse) Reset() {
 	*x = LeaveTenantResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[13]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -650,7 +826,7 @@ func (x *LeaveTenantResponse) String() string {
 func (*LeaveTenantResponse) ProtoMessage() {}
 
 func (x *LeaveTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[13]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -663,7 +839,7 @@ func (x *LeaveTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaveTenantResponse.ProtoReflect.Descriptor instead.
 func (*LeaveTenantResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{13}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{17}
 }
 
 type TransferTenantOwnershipRequest struct {
@@ -675,7 +851,7 @@ type TransferTenantOwnershipRequest struct {
 
 func (x *TransferTenantOwnershipRequest) Reset() {
 	*x = TransferTenantOwnershipRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[14]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -687,7 +863,7 @@ func (x *TransferTenantOwnershipRequest) String() string {
 func (*TransferTenantOwnershipRequest) ProtoMessage() {}
 
 func (x *TransferTenantOwnershipRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[14]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -700,7 +876,7 @@ func (x *TransferTenantOwnershipRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferTenantOwnershipRequest.ProtoReflect.Descriptor instead.
 func (*TransferTenantOwnershipRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{14}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TransferTenantOwnershipRequest) GetUserId() string {
@@ -719,7 +895,7 @@ type TransferTenantOwnershipResponse struct {
 
 func (x *TransferTenantOwnershipResponse) Reset() {
 	*x = TransferTenantOwnershipResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[15]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -731,7 +907,7 @@ func (x *TransferTenantOwnershipResponse) String() string {
 func (*TransferTenantOwnershipResponse) ProtoMessage() {}
 
 func (x *TransferTenantOwnershipResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[15]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -744,7 +920,7 @@ func (x *TransferTenantOwnershipResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferTenantOwnershipResponse.ProtoReflect.Descriptor instead.
 func (*TransferTenantOwnershipResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{15}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TransferTenantOwnershipResponse) GetMember() *TenantMember {
@@ -766,7 +942,7 @@ type ListTenantMembersRequest struct {
 
 func (x *ListTenantMembersRequest) Reset() {
 	*x = ListTenantMembersRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[16]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -778,7 +954,7 @@ func (x *ListTenantMembersRequest) String() string {
 func (*ListTenantMembersRequest) ProtoMessage() {}
 
 func (x *ListTenantMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[16]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -791,7 +967,7 @@ func (x *ListTenantMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantMembersRequest.ProtoReflect.Descriptor instead.
 func (*ListTenantMembersRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{16}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListTenantMembersRequest) GetRoles() []string {
@@ -833,7 +1009,7 @@ type ListTenantMembersResponse struct {
 
 func (x *ListTenantMembersResponse) Reset() {
 	*x = ListTenantMembersResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[17]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -845,7 +1021,7 @@ func (x *ListTenantMembersResponse) String() string {
 func (*ListTenantMembersResponse) ProtoMessage() {}
 
 func (x *ListTenantMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[17]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -858,7 +1034,7 @@ func (x *ListTenantMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantMembersResponse.ProtoReflect.Descriptor instead.
 func (*ListTenantMembersResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{17}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListTenantMembersResponse) GetItems() []*TenantMember {
@@ -892,7 +1068,7 @@ type UpdateTenantMemberRoleRequest struct {
 
 func (x *UpdateTenantMemberRoleRequest) Reset() {
 	*x = UpdateTenantMemberRoleRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[18]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -904,7 +1080,7 @@ func (x *UpdateTenantMemberRoleRequest) String() string {
 func (*UpdateTenantMemberRoleRequest) ProtoMessage() {}
 
 func (x *UpdateTenantMemberRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[18]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -917,7 +1093,7 @@ func (x *UpdateTenantMemberRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTenantMemberRoleRequest.ProtoReflect.Descriptor instead.
 func (*UpdateTenantMemberRoleRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{18}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *UpdateTenantMemberRoleRequest) GetUserId() string {
@@ -943,7 +1119,7 @@ type UpdateTenantMemberRoleResponse struct {
 
 func (x *UpdateTenantMemberRoleResponse) Reset() {
 	*x = UpdateTenantMemberRoleResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[19]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -955,7 +1131,7 @@ func (x *UpdateTenantMemberRoleResponse) String() string {
 func (*UpdateTenantMemberRoleResponse) ProtoMessage() {}
 
 func (x *UpdateTenantMemberRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[19]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -968,7 +1144,7 @@ func (x *UpdateTenantMemberRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTenantMemberRoleResponse.ProtoReflect.Descriptor instead.
 func (*UpdateTenantMemberRoleResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{19}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *UpdateTenantMemberRoleResponse) GetMember() *TenantMember {
@@ -987,7 +1163,7 @@ type RemoveTenantMemberRequest struct {
 
 func (x *RemoveTenantMemberRequest) Reset() {
 	*x = RemoveTenantMemberRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[20]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -999,7 +1175,7 @@ func (x *RemoveTenantMemberRequest) String() string {
 func (*RemoveTenantMemberRequest) ProtoMessage() {}
 
 func (x *RemoveTenantMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[20]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1012,7 +1188,7 @@ func (x *RemoveTenantMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveTenantMemberRequest.ProtoReflect.Descriptor instead.
 func (*RemoveTenantMemberRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{20}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RemoveTenantMemberRequest) GetUserId() string {
@@ -1030,7 +1206,7 @@ type RemoveTenantMemberResponse struct {
 
 func (x *RemoveTenantMemberResponse) Reset() {
 	*x = RemoveTenantMemberResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[21]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1042,7 +1218,7 @@ func (x *RemoveTenantMemberResponse) String() string {
 func (*RemoveTenantMemberResponse) ProtoMessage() {}
 
 func (x *RemoveTenantMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[21]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1055,7 +1231,7 @@ func (x *RemoveTenantMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveTenantMemberResponse.ProtoReflect.Descriptor instead.
 func (*RemoveTenantMemberResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{21}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{25}
 }
 
 type CreateTenantInvitationRequest struct {
@@ -1069,7 +1245,7 @@ type CreateTenantInvitationRequest struct {
 
 func (x *CreateTenantInvitationRequest) Reset() {
 	*x = CreateTenantInvitationRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[22]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1081,7 +1257,7 @@ func (x *CreateTenantInvitationRequest) String() string {
 func (*CreateTenantInvitationRequest) ProtoMessage() {}
 
 func (x *CreateTenantInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[22]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1094,7 +1270,7 @@ func (x *CreateTenantInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTenantInvitationRequest.ProtoReflect.Descriptor instead.
 func (*CreateTenantInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{22}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CreateTenantInvitationRequest) GetEmail() string {
@@ -1129,7 +1305,7 @@ type CreateTenantInvitationResponse struct {
 
 func (x *CreateTenantInvitationResponse) Reset() {
 	*x = CreateTenantInvitationResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[23]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1141,7 +1317,7 @@ func (x *CreateTenantInvitationResponse) String() string {
 func (*CreateTenantInvitationResponse) ProtoMessage() {}
 
 func (x *CreateTenantInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[23]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1154,7 +1330,7 @@ func (x *CreateTenantInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTenantInvitationResponse.ProtoReflect.Descriptor instead.
 func (*CreateTenantInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{23}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CreateTenantInvitationResponse) GetInvitation() *TenantInvitation {
@@ -1190,7 +1366,7 @@ type ListTenantInvitationsRequest struct {
 
 func (x *ListTenantInvitationsRequest) Reset() {
 	*x = ListTenantInvitationsRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[24]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1202,7 +1378,7 @@ func (x *ListTenantInvitationsRequest) String() string {
 func (*ListTenantInvitationsRequest) ProtoMessage() {}
 
 func (x *ListTenantInvitationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[24]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1215,7 +1391,7 @@ func (x *ListTenantInvitationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantInvitationsRequest.ProtoReflect.Descriptor instead.
 func (*ListTenantInvitationsRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{24}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ListTenantInvitationsRequest) GetStatuses() []string {
@@ -1257,7 +1433,7 @@ type ListTenantInvitationsResponse struct {
 
 func (x *ListTenantInvitationsResponse) Reset() {
 	*x = ListTenantInvitationsResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[25]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1269,7 +1445,7 @@ func (x *ListTenantInvitationsResponse) String() string {
 func (*ListTenantInvitationsResponse) ProtoMessage() {}
 
 func (x *ListTenantInvitationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[25]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1282,7 +1458,7 @@ func (x *ListTenantInvitationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantInvitationsResponse.ProtoReflect.Descriptor instead.
 func (*ListTenantInvitationsResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{25}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListTenantInvitationsResponse) GetItems() []*TenantInvitation {
@@ -1315,7 +1491,7 @@ type RevokeTenantInvitationRequest struct {
 
 func (x *RevokeTenantInvitationRequest) Reset() {
 	*x = RevokeTenantInvitationRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[26]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1327,7 +1503,7 @@ func (x *RevokeTenantInvitationRequest) String() string {
 func (*RevokeTenantInvitationRequest) ProtoMessage() {}
 
 func (x *RevokeTenantInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[26]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1340,7 +1516,7 @@ func (x *RevokeTenantInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeTenantInvitationRequest.ProtoReflect.Descriptor instead.
 func (*RevokeTenantInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{26}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RevokeTenantInvitationRequest) GetInvitationId() string {
@@ -1359,7 +1535,7 @@ type RevokeTenantInvitationResponse struct {
 
 func (x *RevokeTenantInvitationResponse) Reset() {
 	*x = RevokeTenantInvitationResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[27]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1371,7 +1547,7 @@ func (x *RevokeTenantInvitationResponse) String() string {
 func (*RevokeTenantInvitationResponse) ProtoMessage() {}
 
 func (x *RevokeTenantInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[27]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1384,7 +1560,7 @@ func (x *RevokeTenantInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeTenantInvitationResponse.ProtoReflect.Descriptor instead.
 func (*RevokeTenantInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{27}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *RevokeTenantInvitationResponse) GetInvitation() *TenantInvitation {
@@ -1404,7 +1580,7 @@ type ResendTenantInvitationRequest struct {
 
 func (x *ResendTenantInvitationRequest) Reset() {
 	*x = ResendTenantInvitationRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[28]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1416,7 +1592,7 @@ func (x *ResendTenantInvitationRequest) String() string {
 func (*ResendTenantInvitationRequest) ProtoMessage() {}
 
 func (x *ResendTenantInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[28]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1429,7 +1605,7 @@ func (x *ResendTenantInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResendTenantInvitationRequest.ProtoReflect.Descriptor instead.
 func (*ResendTenantInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{28}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ResendTenantInvitationRequest) GetInvitationId() string {
@@ -1457,7 +1633,7 @@ type ResendTenantInvitationResponse struct {
 
 func (x *ResendTenantInvitationResponse) Reset() {
 	*x = ResendTenantInvitationResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[29]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1469,7 +1645,7 @@ func (x *ResendTenantInvitationResponse) String() string {
 func (*ResendTenantInvitationResponse) ProtoMessage() {}
 
 func (x *ResendTenantInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[29]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1482,7 +1658,7 @@ func (x *ResendTenantInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResendTenantInvitationResponse.ProtoReflect.Descriptor instead.
 func (*ResendTenantInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{29}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ResendTenantInvitationResponse) GetInvitation() *TenantInvitation {
@@ -1515,7 +1691,7 @@ type InspectTenantInvitationRequest struct {
 
 func (x *InspectTenantInvitationRequest) Reset() {
 	*x = InspectTenantInvitationRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[30]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1527,7 +1703,7 @@ func (x *InspectTenantInvitationRequest) String() string {
 func (*InspectTenantInvitationRequest) ProtoMessage() {}
 
 func (x *InspectTenantInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[30]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1540,7 +1716,7 @@ func (x *InspectTenantInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectTenantInvitationRequest.ProtoReflect.Descriptor instead.
 func (*InspectTenantInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{30}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *InspectTenantInvitationRequest) GetToken() string {
@@ -1564,7 +1740,7 @@ type InspectTenantInvitationResponse struct {
 
 func (x *InspectTenantInvitationResponse) Reset() {
 	*x = InspectTenantInvitationResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[31]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1576,7 +1752,7 @@ func (x *InspectTenantInvitationResponse) String() string {
 func (*InspectTenantInvitationResponse) ProtoMessage() {}
 
 func (x *InspectTenantInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[31]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1589,7 +1765,7 @@ func (x *InspectTenantInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectTenantInvitationResponse.ProtoReflect.Descriptor instead.
 func (*InspectTenantInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{31}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *InspectTenantInvitationResponse) GetTenantName() string {
@@ -1643,7 +1819,7 @@ type AcceptTenantInvitationRequest struct {
 
 func (x *AcceptTenantInvitationRequest) Reset() {
 	*x = AcceptTenantInvitationRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[32]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1655,7 +1831,7 @@ func (x *AcceptTenantInvitationRequest) String() string {
 func (*AcceptTenantInvitationRequest) ProtoMessage() {}
 
 func (x *AcceptTenantInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[32]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1668,7 +1844,7 @@ func (x *AcceptTenantInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptTenantInvitationRequest.ProtoReflect.Descriptor instead.
 func (*AcceptTenantInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{32}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *AcceptTenantInvitationRequest) GetToken() string {
@@ -1687,7 +1863,7 @@ type AcceptTenantInvitationResponse struct {
 
 func (x *AcceptTenantInvitationResponse) Reset() {
 	*x = AcceptTenantInvitationResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[33]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1699,7 +1875,7 @@ func (x *AcceptTenantInvitationResponse) String() string {
 func (*AcceptTenantInvitationResponse) ProtoMessage() {}
 
 func (x *AcceptTenantInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[33]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1712,7 +1888,7 @@ func (x *AcceptTenantInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptTenantInvitationResponse.ProtoReflect.Descriptor instead.
 func (*AcceptTenantInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{33}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *AcceptTenantInvitationResponse) GetMembership() *TenantMembership {
@@ -1731,7 +1907,7 @@ type DeclineTenantInvitationRequest struct {
 
 func (x *DeclineTenantInvitationRequest) Reset() {
 	*x = DeclineTenantInvitationRequest{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[34]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1743,7 +1919,7 @@ func (x *DeclineTenantInvitationRequest) String() string {
 func (*DeclineTenantInvitationRequest) ProtoMessage() {}
 
 func (x *DeclineTenantInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[34]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1756,7 +1932,7 @@ func (x *DeclineTenantInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeclineTenantInvitationRequest.ProtoReflect.Descriptor instead.
 func (*DeclineTenantInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{34}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *DeclineTenantInvitationRequest) GetToken() string {
@@ -1774,7 +1950,7 @@ type DeclineTenantInvitationResponse struct {
 
 func (x *DeclineTenantInvitationResponse) Reset() {
 	*x = DeclineTenantInvitationResponse{}
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[35]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1786,7 +1962,7 @@ func (x *DeclineTenantInvitationResponse) String() string {
 func (*DeclineTenantInvitationResponse) ProtoMessage() {}
 
 func (x *DeclineTenantInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[35]
+	mi := &file_memoh_iam_v1_tenant_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1799,7 +1975,7 @@ func (x *DeclineTenantInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeclineTenantInvitationResponse.ProtoReflect.Descriptor instead.
 func (*DeclineTenantInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{35}
+	return file_memoh_iam_v1_tenant_proto_rawDescGZIP(), []int{39}
 }
 
 var File_memoh_iam_v1_tenant_proto protoreflect.FileDescriptor
@@ -1834,6 +2010,15 @@ const file_memoh_iam_v1_tenant_proto_rawDesc = "" +
 	"\r_display_nameB\a\n" +
 	"\x05_slug\"D\n" +
 	"\x14UpdateTenantResponse\x12,\n" +
+	"\x06tenant\x18\x01 \x01(\v2\x14.memoh.iam.v1.TenantR\x06tenant\"]\n" +
+	"\x19UploadTenantAvatarRequest\x12\x1d\n" +
+	"\n" +
+	"image_data\x18\x01 \x01(\fR\timageData\x12!\n" +
+	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\"J\n" +
+	"\x1aUploadTenantAvatarResponse\x12,\n" +
+	"\x06tenant\x18\x01 \x01(\v2\x14.memoh.iam.v1.TenantR\x06tenant\"\x1b\n" +
+	"\x19DeleteTenantAvatarRequest\"J\n" +
+	"\x1aDeleteTenantAvatarResponse\x12,\n" +
 	"\x06tenant\x18\x01 \x01(\v2\x14.memoh.iam.v1.TenantR\x06tenant\"\x1f\n" +
 	"\x1dScheduleTenantDeletionRequest\"N\n" +
 	"\x1eScheduleTenantDeletionResponse\x12,\n" +
@@ -1920,12 +2105,14 @@ const file_memoh_iam_v1_tenant_proto_rawDesc = "" +
 	"membership\"6\n" +
 	"\x1eDeclineTenantInvitationRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\"!\n" +
-	"\x1fDeclineTenantInvitationResponse2\x83\x13\n" +
+	"\x1fDeclineTenantInvitationResponse2\x93\x15\n" +
 	"\rTenantService\x12\x81\x01\n" +
 	"\x10GetCurrentTenant\x12%.memoh.iam.v1.GetCurrentTenantRequest\x1a&.memoh.iam.v1.GetCurrentTenantResponse\"\x1e\x8a\xb5\x18\x17\b\x02\x10\x02\x18\x01\"\x0fiam:tenant:read\x90\x02\x01\x12v\n" +
 	"\rListMyTenants\x12\".memoh.iam.v1.ListMyTenantsRequest\x1a#.memoh.iam.v1.ListMyTenantsResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x90\x02\x01\x12_\n" +
 	"\fCreateTenant\x12!.memoh.iam.v1.CreateTenantRequest\x1a\".memoh.iam.v1.CreateTenantResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12s\n" +
-	"\fUpdateTenant\x12!.memoh.iam.v1.UpdateTenantRequest\x1a\".memoh.iam.v1.UpdateTenantResponse\"\x1c\x8a\xb5\x18\x18\b\x02\x10\x02\x18\x01\"\x10iam:tenant:write\x12\x90\x01\n" +
+	"\fUpdateTenant\x12!.memoh.iam.v1.UpdateTenantRequest\x1a\".memoh.iam.v1.UpdateTenantResponse\"\x1c\x8a\xb5\x18\x18\b\x02\x10\x02\x18\x01\"\x10iam:tenant:write\x12\x85\x01\n" +
+	"\x12UploadTenantAvatar\x12'.memoh.iam.v1.UploadTenantAvatarRequest\x1a(.memoh.iam.v1.UploadTenantAvatarResponse\"\x1c\x8a\xb5\x18\x18\b\x02\x10\x02\x18\x01\"\x10iam:tenant:write\x12\x85\x01\n" +
+	"\x12DeleteTenantAvatar\x12'.memoh.iam.v1.DeleteTenantAvatarRequest\x1a(.memoh.iam.v1.DeleteTenantAvatarResponse\"\x1c\x8a\xb5\x18\x18\b\x02\x10\x02\x18\x01\"\x10iam:tenant:write\x12\x90\x01\n" +
 	"\x16ScheduleTenantDeletion\x12+.memoh.iam.v1.ScheduleTenantDeletionRequest\x1a,.memoh.iam.v1.ScheduleTenantDeletionResponse\"\x1b\x8a\xb5\x18\x17\b\x02\x10\x02\"\x11iam:tenant:delete\x12u\n" +
 	"\rRestoreTenant\x12\".memoh.iam.v1.RestoreTenantRequest\x1a#.memoh.iam.v1.RestoreTenantResponse\"\x1b\x8a\xb5\x18\x17\b\x02\x10\x02\"\x11iam:tenant:delete\x12m\n" +
 	"\vLeaveTenant\x12 .memoh.iam.v1.LeaveTenantRequest\x1a!.memoh.iam.v1.LeaveTenantResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\"\x0fiam:tenant:read\x12\x95\x01\n" +
@@ -1953,7 +2140,7 @@ func file_memoh_iam_v1_tenant_proto_rawDescGZIP() []byte {
 	return file_memoh_iam_v1_tenant_proto_rawDescData
 }
 
-var file_memoh_iam_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
+var file_memoh_iam_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_memoh_iam_v1_tenant_proto_goTypes = []any{
 	(*GetCurrentTenantRequest)(nil),         // 0: memoh.iam.v1.GetCurrentTenantRequest
 	(*GetCurrentTenantResponse)(nil),        // 1: memoh.iam.v1.GetCurrentTenantResponse
@@ -1963,100 +2150,110 @@ var file_memoh_iam_v1_tenant_proto_goTypes = []any{
 	(*CreateTenantResponse)(nil),            // 5: memoh.iam.v1.CreateTenantResponse
 	(*UpdateTenantRequest)(nil),             // 6: memoh.iam.v1.UpdateTenantRequest
 	(*UpdateTenantResponse)(nil),            // 7: memoh.iam.v1.UpdateTenantResponse
-	(*ScheduleTenantDeletionRequest)(nil),   // 8: memoh.iam.v1.ScheduleTenantDeletionRequest
-	(*ScheduleTenantDeletionResponse)(nil),  // 9: memoh.iam.v1.ScheduleTenantDeletionResponse
-	(*RestoreTenantRequest)(nil),            // 10: memoh.iam.v1.RestoreTenantRequest
-	(*RestoreTenantResponse)(nil),           // 11: memoh.iam.v1.RestoreTenantResponse
-	(*LeaveTenantRequest)(nil),              // 12: memoh.iam.v1.LeaveTenantRequest
-	(*LeaveTenantResponse)(nil),             // 13: memoh.iam.v1.LeaveTenantResponse
-	(*TransferTenantOwnershipRequest)(nil),  // 14: memoh.iam.v1.TransferTenantOwnershipRequest
-	(*TransferTenantOwnershipResponse)(nil), // 15: memoh.iam.v1.TransferTenantOwnershipResponse
-	(*ListTenantMembersRequest)(nil),        // 16: memoh.iam.v1.ListTenantMembersRequest
-	(*ListTenantMembersResponse)(nil),       // 17: memoh.iam.v1.ListTenantMembersResponse
-	(*UpdateTenantMemberRoleRequest)(nil),   // 18: memoh.iam.v1.UpdateTenantMemberRoleRequest
-	(*UpdateTenantMemberRoleResponse)(nil),  // 19: memoh.iam.v1.UpdateTenantMemberRoleResponse
-	(*RemoveTenantMemberRequest)(nil),       // 20: memoh.iam.v1.RemoveTenantMemberRequest
-	(*RemoveTenantMemberResponse)(nil),      // 21: memoh.iam.v1.RemoveTenantMemberResponse
-	(*CreateTenantInvitationRequest)(nil),   // 22: memoh.iam.v1.CreateTenantInvitationRequest
-	(*CreateTenantInvitationResponse)(nil),  // 23: memoh.iam.v1.CreateTenantInvitationResponse
-	(*ListTenantInvitationsRequest)(nil),    // 24: memoh.iam.v1.ListTenantInvitationsRequest
-	(*ListTenantInvitationsResponse)(nil),   // 25: memoh.iam.v1.ListTenantInvitationsResponse
-	(*RevokeTenantInvitationRequest)(nil),   // 26: memoh.iam.v1.RevokeTenantInvitationRequest
-	(*RevokeTenantInvitationResponse)(nil),  // 27: memoh.iam.v1.RevokeTenantInvitationResponse
-	(*ResendTenantInvitationRequest)(nil),   // 28: memoh.iam.v1.ResendTenantInvitationRequest
-	(*ResendTenantInvitationResponse)(nil),  // 29: memoh.iam.v1.ResendTenantInvitationResponse
-	(*InspectTenantInvitationRequest)(nil),  // 30: memoh.iam.v1.InspectTenantInvitationRequest
-	(*InspectTenantInvitationResponse)(nil), // 31: memoh.iam.v1.InspectTenantInvitationResponse
-	(*AcceptTenantInvitationRequest)(nil),   // 32: memoh.iam.v1.AcceptTenantInvitationRequest
-	(*AcceptTenantInvitationResponse)(nil),  // 33: memoh.iam.v1.AcceptTenantInvitationResponse
-	(*DeclineTenantInvitationRequest)(nil),  // 34: memoh.iam.v1.DeclineTenantInvitationRequest
-	(*DeclineTenantInvitationResponse)(nil), // 35: memoh.iam.v1.DeclineTenantInvitationResponse
-	(*Tenant)(nil),                          // 36: memoh.iam.v1.Tenant
-	(*TenantMembership)(nil),                // 37: memoh.iam.v1.TenantMembership
-	(*TenantMember)(nil),                    // 38: memoh.iam.v1.TenantMember
-	(*TenantInvitation)(nil),                // 39: memoh.iam.v1.TenantInvitation
-	(InvitationDeliveryMode)(0),             // 40: memoh.iam.v1.InvitationDeliveryMode
-	(*timestamppb.Timestamp)(nil),           // 41: google.protobuf.Timestamp
+	(*UploadTenantAvatarRequest)(nil),       // 8: memoh.iam.v1.UploadTenantAvatarRequest
+	(*UploadTenantAvatarResponse)(nil),      // 9: memoh.iam.v1.UploadTenantAvatarResponse
+	(*DeleteTenantAvatarRequest)(nil),       // 10: memoh.iam.v1.DeleteTenantAvatarRequest
+	(*DeleteTenantAvatarResponse)(nil),      // 11: memoh.iam.v1.DeleteTenantAvatarResponse
+	(*ScheduleTenantDeletionRequest)(nil),   // 12: memoh.iam.v1.ScheduleTenantDeletionRequest
+	(*ScheduleTenantDeletionResponse)(nil),  // 13: memoh.iam.v1.ScheduleTenantDeletionResponse
+	(*RestoreTenantRequest)(nil),            // 14: memoh.iam.v1.RestoreTenantRequest
+	(*RestoreTenantResponse)(nil),           // 15: memoh.iam.v1.RestoreTenantResponse
+	(*LeaveTenantRequest)(nil),              // 16: memoh.iam.v1.LeaveTenantRequest
+	(*LeaveTenantResponse)(nil),             // 17: memoh.iam.v1.LeaveTenantResponse
+	(*TransferTenantOwnershipRequest)(nil),  // 18: memoh.iam.v1.TransferTenantOwnershipRequest
+	(*TransferTenantOwnershipResponse)(nil), // 19: memoh.iam.v1.TransferTenantOwnershipResponse
+	(*ListTenantMembersRequest)(nil),        // 20: memoh.iam.v1.ListTenantMembersRequest
+	(*ListTenantMembersResponse)(nil),       // 21: memoh.iam.v1.ListTenantMembersResponse
+	(*UpdateTenantMemberRoleRequest)(nil),   // 22: memoh.iam.v1.UpdateTenantMemberRoleRequest
+	(*UpdateTenantMemberRoleResponse)(nil),  // 23: memoh.iam.v1.UpdateTenantMemberRoleResponse
+	(*RemoveTenantMemberRequest)(nil),       // 24: memoh.iam.v1.RemoveTenantMemberRequest
+	(*RemoveTenantMemberResponse)(nil),      // 25: memoh.iam.v1.RemoveTenantMemberResponse
+	(*CreateTenantInvitationRequest)(nil),   // 26: memoh.iam.v1.CreateTenantInvitationRequest
+	(*CreateTenantInvitationResponse)(nil),  // 27: memoh.iam.v1.CreateTenantInvitationResponse
+	(*ListTenantInvitationsRequest)(nil),    // 28: memoh.iam.v1.ListTenantInvitationsRequest
+	(*ListTenantInvitationsResponse)(nil),   // 29: memoh.iam.v1.ListTenantInvitationsResponse
+	(*RevokeTenantInvitationRequest)(nil),   // 30: memoh.iam.v1.RevokeTenantInvitationRequest
+	(*RevokeTenantInvitationResponse)(nil),  // 31: memoh.iam.v1.RevokeTenantInvitationResponse
+	(*ResendTenantInvitationRequest)(nil),   // 32: memoh.iam.v1.ResendTenantInvitationRequest
+	(*ResendTenantInvitationResponse)(nil),  // 33: memoh.iam.v1.ResendTenantInvitationResponse
+	(*InspectTenantInvitationRequest)(nil),  // 34: memoh.iam.v1.InspectTenantInvitationRequest
+	(*InspectTenantInvitationResponse)(nil), // 35: memoh.iam.v1.InspectTenantInvitationResponse
+	(*AcceptTenantInvitationRequest)(nil),   // 36: memoh.iam.v1.AcceptTenantInvitationRequest
+	(*AcceptTenantInvitationResponse)(nil),  // 37: memoh.iam.v1.AcceptTenantInvitationResponse
+	(*DeclineTenantInvitationRequest)(nil),  // 38: memoh.iam.v1.DeclineTenantInvitationRequest
+	(*DeclineTenantInvitationResponse)(nil), // 39: memoh.iam.v1.DeclineTenantInvitationResponse
+	(*Tenant)(nil),                          // 40: memoh.iam.v1.Tenant
+	(*TenantMembership)(nil),                // 41: memoh.iam.v1.TenantMembership
+	(*TenantMember)(nil),                    // 42: memoh.iam.v1.TenantMember
+	(*TenantInvitation)(nil),                // 43: memoh.iam.v1.TenantInvitation
+	(InvitationDeliveryMode)(0),             // 44: memoh.iam.v1.InvitationDeliveryMode
+	(*timestamppb.Timestamp)(nil),           // 45: google.protobuf.Timestamp
 }
 var file_memoh_iam_v1_tenant_proto_depIdxs = []int32{
-	36, // 0: memoh.iam.v1.GetCurrentTenantResponse.tenant:type_name -> memoh.iam.v1.Tenant
-	37, // 1: memoh.iam.v1.ListMyTenantsResponse.items:type_name -> memoh.iam.v1.TenantMembership
-	37, // 2: memoh.iam.v1.CreateTenantResponse.membership:type_name -> memoh.iam.v1.TenantMembership
-	36, // 3: memoh.iam.v1.UpdateTenantResponse.tenant:type_name -> memoh.iam.v1.Tenant
-	36, // 4: memoh.iam.v1.ScheduleTenantDeletionResponse.tenant:type_name -> memoh.iam.v1.Tenant
-	36, // 5: memoh.iam.v1.RestoreTenantResponse.tenant:type_name -> memoh.iam.v1.Tenant
-	38, // 6: memoh.iam.v1.TransferTenantOwnershipResponse.member:type_name -> memoh.iam.v1.TenantMember
-	38, // 7: memoh.iam.v1.ListTenantMembersResponse.items:type_name -> memoh.iam.v1.TenantMember
-	38, // 8: memoh.iam.v1.UpdateTenantMemberRoleResponse.member:type_name -> memoh.iam.v1.TenantMember
-	39, // 9: memoh.iam.v1.CreateTenantInvitationResponse.invitation:type_name -> memoh.iam.v1.TenantInvitation
-	40, // 10: memoh.iam.v1.CreateTenantInvitationResponse.delivery_mode:type_name -> memoh.iam.v1.InvitationDeliveryMode
-	39, // 11: memoh.iam.v1.ListTenantInvitationsResponse.items:type_name -> memoh.iam.v1.TenantInvitation
-	39, // 12: memoh.iam.v1.RevokeTenantInvitationResponse.invitation:type_name -> memoh.iam.v1.TenantInvitation
-	39, // 13: memoh.iam.v1.ResendTenantInvitationResponse.invitation:type_name -> memoh.iam.v1.TenantInvitation
-	40, // 14: memoh.iam.v1.ResendTenantInvitationResponse.delivery_mode:type_name -> memoh.iam.v1.InvitationDeliveryMode
-	41, // 15: memoh.iam.v1.InspectTenantInvitationResponse.expires_at:type_name -> google.protobuf.Timestamp
-	37, // 16: memoh.iam.v1.AcceptTenantInvitationResponse.membership:type_name -> memoh.iam.v1.TenantMembership
-	0,  // 17: memoh.iam.v1.TenantService.GetCurrentTenant:input_type -> memoh.iam.v1.GetCurrentTenantRequest
-	2,  // 18: memoh.iam.v1.TenantService.ListMyTenants:input_type -> memoh.iam.v1.ListMyTenantsRequest
-	4,  // 19: memoh.iam.v1.TenantService.CreateTenant:input_type -> memoh.iam.v1.CreateTenantRequest
-	6,  // 20: memoh.iam.v1.TenantService.UpdateTenant:input_type -> memoh.iam.v1.UpdateTenantRequest
-	8,  // 21: memoh.iam.v1.TenantService.ScheduleTenantDeletion:input_type -> memoh.iam.v1.ScheduleTenantDeletionRequest
-	10, // 22: memoh.iam.v1.TenantService.RestoreTenant:input_type -> memoh.iam.v1.RestoreTenantRequest
-	12, // 23: memoh.iam.v1.TenantService.LeaveTenant:input_type -> memoh.iam.v1.LeaveTenantRequest
-	14, // 24: memoh.iam.v1.TenantService.TransferTenantOwnership:input_type -> memoh.iam.v1.TransferTenantOwnershipRequest
-	16, // 25: memoh.iam.v1.TenantService.ListTenantMembers:input_type -> memoh.iam.v1.ListTenantMembersRequest
-	18, // 26: memoh.iam.v1.TenantService.UpdateTenantMemberRole:input_type -> memoh.iam.v1.UpdateTenantMemberRoleRequest
-	20, // 27: memoh.iam.v1.TenantService.RemoveTenantMember:input_type -> memoh.iam.v1.RemoveTenantMemberRequest
-	22, // 28: memoh.iam.v1.TenantService.CreateTenantInvitation:input_type -> memoh.iam.v1.CreateTenantInvitationRequest
-	24, // 29: memoh.iam.v1.TenantService.ListTenantInvitations:input_type -> memoh.iam.v1.ListTenantInvitationsRequest
-	26, // 30: memoh.iam.v1.TenantService.RevokeTenantInvitation:input_type -> memoh.iam.v1.RevokeTenantInvitationRequest
-	28, // 31: memoh.iam.v1.TenantService.ResendTenantInvitation:input_type -> memoh.iam.v1.ResendTenantInvitationRequest
-	30, // 32: memoh.iam.v1.TenantService.InspectTenantInvitation:input_type -> memoh.iam.v1.InspectTenantInvitationRequest
-	32, // 33: memoh.iam.v1.TenantService.AcceptTenantInvitation:input_type -> memoh.iam.v1.AcceptTenantInvitationRequest
-	34, // 34: memoh.iam.v1.TenantService.DeclineTenantInvitation:input_type -> memoh.iam.v1.DeclineTenantInvitationRequest
-	1,  // 35: memoh.iam.v1.TenantService.GetCurrentTenant:output_type -> memoh.iam.v1.GetCurrentTenantResponse
-	3,  // 36: memoh.iam.v1.TenantService.ListMyTenants:output_type -> memoh.iam.v1.ListMyTenantsResponse
-	5,  // 37: memoh.iam.v1.TenantService.CreateTenant:output_type -> memoh.iam.v1.CreateTenantResponse
-	7,  // 38: memoh.iam.v1.TenantService.UpdateTenant:output_type -> memoh.iam.v1.UpdateTenantResponse
-	9,  // 39: memoh.iam.v1.TenantService.ScheduleTenantDeletion:output_type -> memoh.iam.v1.ScheduleTenantDeletionResponse
-	11, // 40: memoh.iam.v1.TenantService.RestoreTenant:output_type -> memoh.iam.v1.RestoreTenantResponse
-	13, // 41: memoh.iam.v1.TenantService.LeaveTenant:output_type -> memoh.iam.v1.LeaveTenantResponse
-	15, // 42: memoh.iam.v1.TenantService.TransferTenantOwnership:output_type -> memoh.iam.v1.TransferTenantOwnershipResponse
-	17, // 43: memoh.iam.v1.TenantService.ListTenantMembers:output_type -> memoh.iam.v1.ListTenantMembersResponse
-	19, // 44: memoh.iam.v1.TenantService.UpdateTenantMemberRole:output_type -> memoh.iam.v1.UpdateTenantMemberRoleResponse
-	21, // 45: memoh.iam.v1.TenantService.RemoveTenantMember:output_type -> memoh.iam.v1.RemoveTenantMemberResponse
-	23, // 46: memoh.iam.v1.TenantService.CreateTenantInvitation:output_type -> memoh.iam.v1.CreateTenantInvitationResponse
-	25, // 47: memoh.iam.v1.TenantService.ListTenantInvitations:output_type -> memoh.iam.v1.ListTenantInvitationsResponse
-	27, // 48: memoh.iam.v1.TenantService.RevokeTenantInvitation:output_type -> memoh.iam.v1.RevokeTenantInvitationResponse
-	29, // 49: memoh.iam.v1.TenantService.ResendTenantInvitation:output_type -> memoh.iam.v1.ResendTenantInvitationResponse
-	31, // 50: memoh.iam.v1.TenantService.InspectTenantInvitation:output_type -> memoh.iam.v1.InspectTenantInvitationResponse
-	33, // 51: memoh.iam.v1.TenantService.AcceptTenantInvitation:output_type -> memoh.iam.v1.AcceptTenantInvitationResponse
-	35, // 52: memoh.iam.v1.TenantService.DeclineTenantInvitation:output_type -> memoh.iam.v1.DeclineTenantInvitationResponse
-	35, // [35:53] is the sub-list for method output_type
-	17, // [17:35] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	40, // 0: memoh.iam.v1.GetCurrentTenantResponse.tenant:type_name -> memoh.iam.v1.Tenant
+	41, // 1: memoh.iam.v1.ListMyTenantsResponse.items:type_name -> memoh.iam.v1.TenantMembership
+	41, // 2: memoh.iam.v1.CreateTenantResponse.membership:type_name -> memoh.iam.v1.TenantMembership
+	40, // 3: memoh.iam.v1.UpdateTenantResponse.tenant:type_name -> memoh.iam.v1.Tenant
+	40, // 4: memoh.iam.v1.UploadTenantAvatarResponse.tenant:type_name -> memoh.iam.v1.Tenant
+	40, // 5: memoh.iam.v1.DeleteTenantAvatarResponse.tenant:type_name -> memoh.iam.v1.Tenant
+	40, // 6: memoh.iam.v1.ScheduleTenantDeletionResponse.tenant:type_name -> memoh.iam.v1.Tenant
+	40, // 7: memoh.iam.v1.RestoreTenantResponse.tenant:type_name -> memoh.iam.v1.Tenant
+	42, // 8: memoh.iam.v1.TransferTenantOwnershipResponse.member:type_name -> memoh.iam.v1.TenantMember
+	42, // 9: memoh.iam.v1.ListTenantMembersResponse.items:type_name -> memoh.iam.v1.TenantMember
+	42, // 10: memoh.iam.v1.UpdateTenantMemberRoleResponse.member:type_name -> memoh.iam.v1.TenantMember
+	43, // 11: memoh.iam.v1.CreateTenantInvitationResponse.invitation:type_name -> memoh.iam.v1.TenantInvitation
+	44, // 12: memoh.iam.v1.CreateTenantInvitationResponse.delivery_mode:type_name -> memoh.iam.v1.InvitationDeliveryMode
+	43, // 13: memoh.iam.v1.ListTenantInvitationsResponse.items:type_name -> memoh.iam.v1.TenantInvitation
+	43, // 14: memoh.iam.v1.RevokeTenantInvitationResponse.invitation:type_name -> memoh.iam.v1.TenantInvitation
+	43, // 15: memoh.iam.v1.ResendTenantInvitationResponse.invitation:type_name -> memoh.iam.v1.TenantInvitation
+	44, // 16: memoh.iam.v1.ResendTenantInvitationResponse.delivery_mode:type_name -> memoh.iam.v1.InvitationDeliveryMode
+	45, // 17: memoh.iam.v1.InspectTenantInvitationResponse.expires_at:type_name -> google.protobuf.Timestamp
+	41, // 18: memoh.iam.v1.AcceptTenantInvitationResponse.membership:type_name -> memoh.iam.v1.TenantMembership
+	0,  // 19: memoh.iam.v1.TenantService.GetCurrentTenant:input_type -> memoh.iam.v1.GetCurrentTenantRequest
+	2,  // 20: memoh.iam.v1.TenantService.ListMyTenants:input_type -> memoh.iam.v1.ListMyTenantsRequest
+	4,  // 21: memoh.iam.v1.TenantService.CreateTenant:input_type -> memoh.iam.v1.CreateTenantRequest
+	6,  // 22: memoh.iam.v1.TenantService.UpdateTenant:input_type -> memoh.iam.v1.UpdateTenantRequest
+	8,  // 23: memoh.iam.v1.TenantService.UploadTenantAvatar:input_type -> memoh.iam.v1.UploadTenantAvatarRequest
+	10, // 24: memoh.iam.v1.TenantService.DeleteTenantAvatar:input_type -> memoh.iam.v1.DeleteTenantAvatarRequest
+	12, // 25: memoh.iam.v1.TenantService.ScheduleTenantDeletion:input_type -> memoh.iam.v1.ScheduleTenantDeletionRequest
+	14, // 26: memoh.iam.v1.TenantService.RestoreTenant:input_type -> memoh.iam.v1.RestoreTenantRequest
+	16, // 27: memoh.iam.v1.TenantService.LeaveTenant:input_type -> memoh.iam.v1.LeaveTenantRequest
+	18, // 28: memoh.iam.v1.TenantService.TransferTenantOwnership:input_type -> memoh.iam.v1.TransferTenantOwnershipRequest
+	20, // 29: memoh.iam.v1.TenantService.ListTenantMembers:input_type -> memoh.iam.v1.ListTenantMembersRequest
+	22, // 30: memoh.iam.v1.TenantService.UpdateTenantMemberRole:input_type -> memoh.iam.v1.UpdateTenantMemberRoleRequest
+	24, // 31: memoh.iam.v1.TenantService.RemoveTenantMember:input_type -> memoh.iam.v1.RemoveTenantMemberRequest
+	26, // 32: memoh.iam.v1.TenantService.CreateTenantInvitation:input_type -> memoh.iam.v1.CreateTenantInvitationRequest
+	28, // 33: memoh.iam.v1.TenantService.ListTenantInvitations:input_type -> memoh.iam.v1.ListTenantInvitationsRequest
+	30, // 34: memoh.iam.v1.TenantService.RevokeTenantInvitation:input_type -> memoh.iam.v1.RevokeTenantInvitationRequest
+	32, // 35: memoh.iam.v1.TenantService.ResendTenantInvitation:input_type -> memoh.iam.v1.ResendTenantInvitationRequest
+	34, // 36: memoh.iam.v1.TenantService.InspectTenantInvitation:input_type -> memoh.iam.v1.InspectTenantInvitationRequest
+	36, // 37: memoh.iam.v1.TenantService.AcceptTenantInvitation:input_type -> memoh.iam.v1.AcceptTenantInvitationRequest
+	38, // 38: memoh.iam.v1.TenantService.DeclineTenantInvitation:input_type -> memoh.iam.v1.DeclineTenantInvitationRequest
+	1,  // 39: memoh.iam.v1.TenantService.GetCurrentTenant:output_type -> memoh.iam.v1.GetCurrentTenantResponse
+	3,  // 40: memoh.iam.v1.TenantService.ListMyTenants:output_type -> memoh.iam.v1.ListMyTenantsResponse
+	5,  // 41: memoh.iam.v1.TenantService.CreateTenant:output_type -> memoh.iam.v1.CreateTenantResponse
+	7,  // 42: memoh.iam.v1.TenantService.UpdateTenant:output_type -> memoh.iam.v1.UpdateTenantResponse
+	9,  // 43: memoh.iam.v1.TenantService.UploadTenantAvatar:output_type -> memoh.iam.v1.UploadTenantAvatarResponse
+	11, // 44: memoh.iam.v1.TenantService.DeleteTenantAvatar:output_type -> memoh.iam.v1.DeleteTenantAvatarResponse
+	13, // 45: memoh.iam.v1.TenantService.ScheduleTenantDeletion:output_type -> memoh.iam.v1.ScheduleTenantDeletionResponse
+	15, // 46: memoh.iam.v1.TenantService.RestoreTenant:output_type -> memoh.iam.v1.RestoreTenantResponse
+	17, // 47: memoh.iam.v1.TenantService.LeaveTenant:output_type -> memoh.iam.v1.LeaveTenantResponse
+	19, // 48: memoh.iam.v1.TenantService.TransferTenantOwnership:output_type -> memoh.iam.v1.TransferTenantOwnershipResponse
+	21, // 49: memoh.iam.v1.TenantService.ListTenantMembers:output_type -> memoh.iam.v1.ListTenantMembersResponse
+	23, // 50: memoh.iam.v1.TenantService.UpdateTenantMemberRole:output_type -> memoh.iam.v1.UpdateTenantMemberRoleResponse
+	25, // 51: memoh.iam.v1.TenantService.RemoveTenantMember:output_type -> memoh.iam.v1.RemoveTenantMemberResponse
+	27, // 52: memoh.iam.v1.TenantService.CreateTenantInvitation:output_type -> memoh.iam.v1.CreateTenantInvitationResponse
+	29, // 53: memoh.iam.v1.TenantService.ListTenantInvitations:output_type -> memoh.iam.v1.ListTenantInvitationsResponse
+	31, // 54: memoh.iam.v1.TenantService.RevokeTenantInvitation:output_type -> memoh.iam.v1.RevokeTenantInvitationResponse
+	33, // 55: memoh.iam.v1.TenantService.ResendTenantInvitation:output_type -> memoh.iam.v1.ResendTenantInvitationResponse
+	35, // 56: memoh.iam.v1.TenantService.InspectTenantInvitation:output_type -> memoh.iam.v1.InspectTenantInvitationResponse
+	37, // 57: memoh.iam.v1.TenantService.AcceptTenantInvitation:output_type -> memoh.iam.v1.AcceptTenantInvitationResponse
+	39, // 58: memoh.iam.v1.TenantService.DeclineTenantInvitation:output_type -> memoh.iam.v1.DeclineTenantInvitationResponse
+	39, // [39:59] is the sub-list for method output_type
+	19, // [19:39] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_memoh_iam_v1_tenant_proto_init() }
@@ -2072,7 +2269,7 @@ func file_memoh_iam_v1_tenant_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_iam_v1_tenant_proto_rawDesc), len(file_memoh_iam_v1_tenant_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   36,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

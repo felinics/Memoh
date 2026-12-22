@@ -20,6 +20,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
 func TestOSSConfigAndOfflineAssembly(t *testing.T) {
@@ -63,6 +64,10 @@ func TestOSSConfigAndOfflineAssembly(t *testing.T) {
 		t.Fatalf("unexpected OSS IAM defaults: tenancy=%q admission=%+v password=%v",
 			cfg.IAM.Tenancy.Mode, cfg.IAM.Admission, cfg.IAM.LocalPassword.Enabled)
 	}
+	if cfg.IAM.AvatarStorage.Driver != storage.DriverLocal || cfg.IAM.AvatarStorage.Local.Dir != "/tmp/memoh-oss-avatars" {
+		t.Fatalf("unexpected OSS avatar_storage defaults: %+v", cfg.IAM.AvatarStorage)
+	}
+	cfg.IAM.AvatarStorage.Local.Dir = t.TempDir()
 
 	asm, err := bootstrap.AssembleWithExtension(cfg.ToAPIConfig(), bootstrap.InfraDeps{}, bootstrap.Extension{})
 	if err != nil {

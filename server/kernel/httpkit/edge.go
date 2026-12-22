@@ -347,7 +347,7 @@ func serveEdgeRequest(w http.ResponseWriter, r *http.Request, rt *edgeRuntime) {
 		}
 	}()
 
-	if applyCORSAndHandlePreflight(rec, r, rt.cfg, rt.trustedOrigins) {
+	if (rt.router == nil || !rt.router.isPublicCacheable(r)) && applyCORSAndHandlePreflight(rec, r, rt.cfg, rt.trustedOrigins) {
 		scrubCredentialHeaders(r)
 		rec.WriteHeader(http.StatusNoContent)
 		if !probe {

@@ -164,6 +164,10 @@ func authenticateEdgeRequest(
 	if authn == nil {
 		return ctx, false
 	}
+	if router != nil && router.shouldSkipCookieAuth(r) && !hasExplicitBearerHeader(r) {
+		scrubCredentialHeaders(r)
+		return ctx, false
+	}
 	ac, err := authn.Authenticate(r)
 	if err != nil {
 		we.Set("authn_rejected", true)

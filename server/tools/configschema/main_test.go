@@ -130,6 +130,13 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	if oidcDisplayName := doc.Defs["IamCustomerOIDCConfig"].Properties["display_name"]; oidcDisplayName == nil || oidcDisplayName.Type != "string" || oidcDisplayName.WriteOnly {
 		t.Fatalf("expected non-secret iam.oauth.oidc.display_name string in OSS config schema, got %+v", oidcDisplayName)
 	}
+	if avatarStor := iam["avatar_storage"]; avatarStor == nil || avatarStor.Ref != "#/$defs/StorageStoreConfig" {
+		t.Fatalf("expected iam.avatar_storage $ref to #/$defs/StorageStoreConfig, got %+v", avatarStor)
+	}
+	if storeDef := doc.Defs["StorageStoreConfig"]; storeDef == nil || storeDef.Properties["driver"] == nil ||
+		!slices.Equal(storeDef.Properties["driver"].Enum, []string{"none", "local", "s3"}) || storeDef.Properties["driver"].Default != "none" {
+		t.Fatalf("expected StorageStoreConfig.driver enum [none local s3] with default none, got %+v", storeDef)
+	}
 	i18nLocales := doc.Defs["I18nConfig"].Properties["supported_locales"]
 	if i18nLocales == nil || !reflect.DeepEqual(i18nLocales.Default, []any{"en-US", "zh-CN", "zh-HK", "ja-JP"}) {
 		t.Fatalf("expected i18n.supported_locales default slice, got %+v", i18nLocales)

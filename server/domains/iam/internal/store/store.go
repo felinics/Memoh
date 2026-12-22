@@ -87,12 +87,13 @@ func (s *Store) InsertUser(ctx context.Context, tx db.Tx, user public.User) (pub
 // InsertUserGlobal persists a customer user inside a global or tenant transaction.
 func (s *Store) InsertUserGlobal(ctx context.Context, exec db.GlobalExec, user public.User) (public.User, error) {
 	row, err := s.q.InsertUser(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.InsertUserParams{
-		ID:          user.ID.UUID(),
-		Email:       user.Email,
-		DisplayName: user.DisplayName,
-		Status:      string(user.Status),
-		Locale:      user.Locale,
-		CreatedAt:   user.CreatedAt,
+		ID:              user.ID.UUID(),
+		Email:           user.Email,
+		DisplayName:     user.DisplayName,
+		AvatarObjectKey: user.AvatarObjectKey,
+		Status:          string(user.Status),
+		Locale:          user.Locale,
+		CreatedAt:       user.CreatedAt,
 	})
 	if err != nil {
 		if isPgCode(err, pgerrcode.UniqueViolation) && strings.Contains(constraintName(err), "email") {
@@ -167,15 +168,32 @@ func (s *Store) UpdateUserProfile(ctx context.Context, exec db.GlobalExec, id pu
 	return toDomainUser(row), nil
 }
 
+// UpdateUserAvatar updates the active user's avatar_object_key.
+func (s *Store) UpdateUserAvatar(ctx context.Context, exec db.GlobalExec, id public.UserID, avatarObjectKey string, updatedAt time.Time) (public.User, error) {
+	row, err := s.q.UpdateUserAvatar(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.UpdateUserAvatarParams{
+		ID:              id.UUID(),
+		AvatarObjectKey: avatarObjectKey,
+		UpdatedAt:       updatedAt,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return public.User{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeUserNotFound, "user not found")
+		}
+		return public.User{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to update user avatar")
+	}
+	return toDomainUser(row), nil
+}
+
 // InsertTenant persists a new tenant in iam_tenants inside a tenant-scoped RLS transaction.
 func (s *Store) InsertTenant(ctx context.Context, tx db.Tx, tenant public.Tenant) (public.Tenant, error) {
 	pgxTx := raw.UnwrapTx(tx)
 	row, err := s.q.InsertTenant(ctx, pgxTx, sqlcgen.InsertTenantParams{
-		ID:          tenant.ID.UUID(),
-		Slug:        tenant.Slug,
-		DisplayName: tenant.DisplayName,
-		CreatedBy:   tenant.CreatedBy.UUID(),
-		CreatedAt:   tenant.CreatedAt,
+		ID:              tenant.ID.UUID(),
+		Slug:            tenant.Slug,
+		DisplayName:     tenant.DisplayName,
+		AvatarObjectKey: tenant.AvatarObjectKey,
+		CreatedBy:       tenant.CreatedBy.UUID(),
+		CreatedAt:       tenant.CreatedAt,
 	})
 	if err != nil {
 		if isPgCode(err, pgerrcode.UniqueViolation) {
@@ -210,15 +228,16 @@ func (s *Store) GetTenantWithMemberRole(
 		return public.Tenant{}, "", notFoundOrStoreError(err, public.CodeTenantNotFound, "tenant not found", "failed to query tenant")
 	}
 	tenant := toDomainTenant(sqlcgen.IamTenant{
-		ID:          row.ID,
-		Slug:        row.Slug,
-		DisplayName: row.DisplayName,
-		Status:      row.Status,
-		SuspendedAt: row.SuspendedAt,
-		DeleteAfter: row.DeleteAfter,
-		CreatedBy:   row.CreatedBy,
-		CreatedAt:   row.CreatedAt,
-		UpdatedAt:   row.UpdatedAt,
+		ID:              row.ID,
+		Slug:            row.Slug,
+		DisplayName:     row.DisplayName,
+		AvatarObjectKey: row.AvatarObjectKey,
+		Status:          row.Status,
+		SuspendedAt:     row.SuspendedAt,
+		DeleteAfter:     row.DeleteAfter,
+		CreatedBy:       row.CreatedBy,
+		CreatedAt:       row.CreatedAt,
+		UpdatedAt:       row.UpdatedAt,
 	})
 	return tenant, public.Role(row.MemberRole), nil
 }
@@ -238,7 +257,7 @@ func (s *Store) ListTenantsByIDs(ctx context.Context, r db.GlobalReader, ids []p
 		rawIDs = append(rawIDs, id.UUID())
 	}
 	const q = `
-SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
+SELECT id, slug, display_name, avatar_object_key, status, suspended_at, delete_after, created_by, created_at, updated_at
 FROM public.iam_tenants
 WHERE id = ANY($1::uuid[])`
 	rows, err := raw.UnwrapGlobalReader(r).Query(ctx, q, rawIDs)
@@ -254,6 +273,7 @@ WHERE id = ANY($1::uuid[])`
 			&row.ID,
 			&row.Slug,
 			&row.DisplayName,
+			&row.AvatarObjectKey,
 			&row.Status,
 			&row.SuspendedAt,
 			&row.DeleteAfter,
@@ -322,7 +342,7 @@ func (s *Store) InsertTenantMember(ctx context.Context, tx db.Tx, member public.
 		}
 		return public.TenantMember{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to add tenant member")
 	}
-	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.UserStatus), nil
+	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus), nil
 }
 
 // ListTenantMembers returns all members of a tenant inside a FORCE RLS read transaction.
@@ -353,7 +373,7 @@ func (s *Store) listTenantMembers(ctx context.Context, dbtx sqlcgen.DBTX, tenant
 	}
 	out := make([]public.TenantMember, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.UserStatus))
+		out = append(out, toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus))
 	}
 	return out, nil
 }
@@ -364,6 +384,7 @@ func toDomainUser(row sqlcgen.IamUser) public.User {
 		Email:                row.Email,
 		EmailNormalized:      row.EmailNormalized,
 		DisplayName:          row.DisplayName,
+		AvatarObjectKey:      row.AvatarObjectKey,
 		Status:               public.UserStatus(row.Status),
 		Locale:               row.Locale,
 		CredentialsRevokedAt: row.CredentialsRevokedAt,
@@ -374,15 +395,16 @@ func toDomainUser(row sqlcgen.IamUser) public.User {
 
 func toDomainTenant(row sqlcgen.IamTenant) public.Tenant {
 	return public.Tenant{
-		ID:          public.TenantIDFromUUID(row.ID),
-		Slug:        row.Slug,
-		DisplayName: row.DisplayName,
-		CreatedBy:   public.UserIDFromUUID(row.CreatedBy),
-		Status:      public.TenantStatus(row.Status),
-		SuspendedAt: row.SuspendedAt,
-		DeleteAfter: row.DeleteAfter,
-		CreatedAt:   row.CreatedAt,
-		UpdatedAt:   row.UpdatedAt,
+		ID:              public.TenantIDFromUUID(row.ID),
+		Slug:            row.Slug,
+		DisplayName:     row.DisplayName,
+		AvatarObjectKey: row.AvatarObjectKey,
+		CreatedBy:       public.UserIDFromUUID(row.CreatedBy),
+		Status:          public.TenantStatus(row.Status),
+		SuspendedAt:     row.SuspendedAt,
+		DeleteAfter:     row.DeleteAfter,
+		CreatedAt:       row.CreatedAt,
+		UpdatedAt:       row.UpdatedAt,
 	}
 }
 
@@ -395,15 +417,16 @@ func toDomainMember(row sqlcgen.IamTenantMember) public.TenantMember {
 	}
 }
 
-func toDomainHydratedMember(tenantID, userID uuid.UUID, role string, joinedAt time.Time, email, displayName, userStatus string) public.TenantMember {
+func toDomainHydratedMember(tenantID, userID uuid.UUID, role string, joinedAt time.Time, email, displayName, avatarObjectKey, userStatus string) public.TenantMember {
 	return public.TenantMember{
-		TenantID:    public.TenantIDFromUUID(tenantID),
-		UserID:      public.UserIDFromUUID(userID),
-		Role:        public.Role(role),
-		JoinedAt:    joinedAt,
-		Email:       email,
-		DisplayName: displayName,
-		UserStatus:  public.UserStatus(userStatus),
+		TenantID:        public.TenantIDFromUUID(tenantID),
+		UserID:          public.UserIDFromUUID(userID),
+		Role:            public.Role(role),
+		JoinedAt:        joinedAt,
+		Email:           email,
+		DisplayName:     displayName,
+		AvatarObjectKey: avatarObjectKey,
+		UserStatus:      public.UserStatus(userStatus),
 	}
 }
 

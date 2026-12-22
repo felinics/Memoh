@@ -17,7 +17,10 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/events"
 )
 
-const metricTenantActionUserDelete = "user_delete"
+const (
+	metricTenantActionUserDelete = "user_delete"
+	rateLimitUserAvatar          = "iam:account.avatar:user"
+)
 
 // GetMe returns the authenticated customer's profile and active browser session step-up expiry (if any)
 // inside an actor-scoped read-only transaction.
@@ -109,56 +112,220 @@ func (s *Service) UpdateMyProfile(ctx context.Context, in public.UpdateMyProfile
 	return updated, nil
 }
 
+// UploadMyAvatar sanitizes and uploads a new avatar image for the authenticated customer,
+// replacing any previous avatar object cleanly after commit.
+func (s *Service) UploadMyAvatar(ctx context.Context, in public.UploadMyAvatarInput) (public.User, error) {
+	if in.UserID.IsZero() {
+		return public.User{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	if s.avatars == nil {
+		return public.User{}, apperr.New(apperr.KindPrecondition, public.CodeAvatarUploadDisabled, "avatar upload is not enabled")
+	}
+	if s.users == nil {
+		return public.User{}, shared.NotConfigured("customer database ports")
+	}
+	if err := s.rates.AllowBucket(ctx, rateLimitUserAvatar, in.UserID.String(), s.rates.AuthActionLimit()); err != nil {
+		return public.User{}, err
+	}
+	pngBytes, err := s.avatars.Process(ctx, in.ImageData, in.ContentType)
+	if err != nil {
+		return public.User{}, err
+	}
+	newKey, err := s.avatars.NewUserKey(in.UserID)
+	if err != nil {
+		return public.User{}, err
+	}
+	if putErr := s.avatars.Put(ctx, newKey, pngBytes); putErr != nil {
+		return public.User{}, putErr
+	}
+	updated, previousKey, err := s.commitUserAvatarUpdate(ctx, in.UserID, newKey)
+	if err != nil {
+		s.avatars.DeleteBestEffort(ctx, newKey)
+		return public.User{}, err
+	}
+	if previousKey != "" && previousKey != newKey {
+		s.avatars.DeleteBestEffort(ctx, previousKey)
+	}
+	return updated, nil
+}
+
+func (s *Service) commitUserAvatarUpdate(ctx context.Context, userID public.UserID, newKey string) (public.User, string, error) {
+	var (
+		updated     public.User
+		previousKey string
+	)
+	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		previousKey = ""
+		return db.WithActorScope(txCtx, tx, userID.UUID(), func(aCtx context.Context) error {
+			user, userErr := s.sessions.ActiveUserForWrite(aCtx, tx, userID)
+			if userErr != nil {
+				return userErr
+			}
+			previousKey = user.AvatarObjectKey
+			now := s.clock.Now()
+			var saveErr error
+			updated, saveErr = s.users.UpdateUserAvatar(aCtx, tx, userID, newKey, now)
+			if saveErr != nil {
+				return saveErr
+			}
+			if previousKey != "" && previousKey != newKey {
+				if jobErr := s.enqueueAvatarDeleteTx(aCtx, tx, previousKey); jobErr != nil {
+					return jobErr
+				}
+			}
+			return s.security.RecordEvent(aCtx, tx, ports.AuthSecurityEvent{
+				ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer, ActorID: new(userID.UUID()),
+				Action: shared.AuditUserAvatarUpdated, TargetType: shared.AuditTargetUser, TargetID: userID.String(),
+				Outcome: shared.SecurityOutcomeSuccess,
+			})
+		})
+	})
+	return updated, previousKey, err
+}
+
+// DeleteMyAvatar clears the authenticated customer's avatar and removes the previous object from storage.
+func (s *Service) DeleteMyAvatar(ctx context.Context, userID public.UserID) (public.User, error) {
+	if userID.IsZero() {
+		return public.User{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+	}
+	if s.avatars == nil {
+		return public.User{}, apperr.New(apperr.KindPrecondition, public.CodeAvatarUploadDisabled, "avatar upload is not enabled")
+	}
+	if s.users == nil {
+		return public.User{}, shared.NotConfigured("customer database ports")
+	}
+	if err := s.rates.AllowBucket(ctx, rateLimitUserAvatar, userID.String(), s.rates.AuthActionLimit()); err != nil {
+		return public.User{}, err
+	}
+	var (
+		updated     public.User
+		previousKey string
+	)
+	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		previousKey = ""
+		return db.WithActorScope(txCtx, tx, userID.UUID(), func(aCtx context.Context) error {
+			user, userErr := s.sessions.ActiveUserForWrite(aCtx, tx, userID)
+			if userErr != nil {
+				return userErr
+			}
+			previousKey = user.AvatarObjectKey
+			if previousKey == "" {
+				updated = user
+				return nil
+			}
+			now := s.clock.Now()
+			var saveErr error
+			updated, saveErr = s.users.UpdateUserAvatar(aCtx, tx, userID, "", now)
+			if saveErr != nil {
+				return saveErr
+			}
+			if jobErr := s.enqueueAvatarDeleteTx(aCtx, tx, previousKey); jobErr != nil {
+				return jobErr
+			}
+			return s.security.RecordEvent(aCtx, tx, ports.AuthSecurityEvent{
+				ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer, ActorID: new(userID.UUID()),
+				Action: shared.AuditUserAvatarDeleted, TargetType: shared.AuditTargetUser, TargetID: userID.String(),
+				Outcome: shared.SecurityOutcomeSuccess,
+			})
+		})
+	})
+	if err != nil {
+		return public.User{}, err
+	}
+	if previousKey != "" {
+		s.avatars.DeleteBestEffort(ctx, previousKey)
+	}
+	return updated, nil
+}
+
 // DeleteMyAccount erases personal data while retaining the opaque user UUID for historical references.
 // Expedites PENDING_DELETION sole-owned tenants and detaches SUSPENDED sole-owned tenants so GDPR erasure is never deadlocked.
 func (s *Service) DeleteMyAccount(ctx context.Context, actor public.SessionActor) error {
 	if s.users == nil || s.tenants == nil || s.tenantMembers == nil || s.events == nil {
 		return shared.NotConfigured("account erasure ports")
 	}
+	var avatarKeysToDelete []string
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
-		now := s.clock.Now()
-		if err := s.sessions.CheckSessionStepUp(txCtx, tx, user.ID, session, now); err != nil {
-			return err
-		}
-		soleOwned, err := s.removeCustomerMemberships(txCtx, tx, user.ID, now)
-		if err != nil {
-			return err
-		}
-		userAgg := domain.RehydrateUser(user, domain.EnrolledFactors{})
-		evt, err := userAgg.Tombstone(soleOwned, now)
-		if err != nil {
-			return err
-		}
-		if err := s.eraseCustomerAdmissionTx(txCtx, tx, user); err != nil {
-			return err
-		}
-		if _, err := s.users.EraseCustomerCredentials(txCtx, tx, user.ID); err != nil {
-			return err
-		}
-		if err := s.users.BumpUserCredentialsRevokedAt(txCtx, tx, user.ID, now); err != nil {
-			return err
-		}
-		if err := s.users.TombstoneCustomer(txCtx, tx, userAgg.Record, now); err != nil {
-			return err
-		}
-		if err := s.events.PublishTx(txCtx, tx, events.Envelope{
-			Source: public.EventSource, Type: public.EventUserDeletedV1, Scope: events.ScopeGlobal, Subject: user.ID.UUID().String(), Time: now,
-			Data: evt,
-		}); err != nil {
-			return err
-		}
-		return s.security.RecordEvent(txCtx, tx, ports.AuthSecurityEvent{
-			ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer, ActorID: new(user.ID.UUID()),
-			Action: shared.AuditUserDeletedTombstone, TargetType: shared.AuditTargetUser, TargetID: user.ID.String(),
-			Outcome: shared.SecurityOutcomeSuccess,
-		})
+		var txErr error
+		avatarKeysToDelete, txErr = s.deleteAccountInTx(txCtx, tx, user, session)
+		return txErr
 	})
 	if err != nil {
 		s.metrics.RecordTenantLifecycle(ctx, metricTenantActionUserDelete, metrics.OutcomeError)
 		return err
 	}
+	s.deleteAvatarsBestEffort(ctx, avatarKeysToDelete)
 	s.metrics.RecordTenantLifecycle(ctx, metricTenantActionUserDelete, metrics.OutcomeSuccess)
 	return nil
+}
+
+func (s *Service) deleteAccountInTx(ctx context.Context, tx db.GlobalTx, user public.User, session public.Session) ([]string, error) {
+	now := s.clock.Now()
+	if err := s.sessions.CheckSessionStepUp(ctx, tx, user.ID, session, now); err != nil {
+		return nil, err
+	}
+	soleOwned, deletedTenantAvatars, err := s.removeCustomerMemberships(ctx, tx, user.ID, now)
+	if err != nil {
+		return nil, err
+	}
+	userAgg := domain.RehydrateUser(user, domain.EnrolledFactors{})
+	evt, err := userAgg.Tombstone(soleOwned, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.eraseCustomerAdmissionTx(ctx, tx, user); err != nil {
+		return nil, err
+	}
+	if _, err := s.users.EraseCustomerCredentials(ctx, tx, user.ID); err != nil {
+		return nil, err
+	}
+	if err := s.users.BumpUserCredentialsRevokedAt(ctx, tx, user.ID, now); err != nil {
+		return nil, err
+	}
+	if err := s.users.TombstoneCustomer(ctx, tx, userAgg.Record, now); err != nil {
+		return nil, err
+	}
+	if err := s.events.PublishTx(ctx, tx, events.Envelope{
+		Source: public.EventSource, Type: public.EventUserDeletedV1, Scope: events.ScopeGlobal, Subject: user.ID.UUID().String(), Time: now,
+		Data: evt,
+	}); err != nil {
+		return nil, err
+	}
+	if err := s.security.RecordEvent(ctx, tx, ports.AuthSecurityEvent{
+		ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer, ActorID: new(user.ID.UUID()),
+		Action: shared.AuditUserDeletedTombstone, TargetType: shared.AuditTargetUser, TargetID: user.ID.String(),
+		Outcome: shared.SecurityOutcomeSuccess,
+	}); err != nil {
+		return nil, err
+	}
+	avatarKeys := make([]string, 0, 1+len(deletedTenantAvatars))
+	if user.AvatarObjectKey != "" {
+		avatarKeys = append(avatarKeys, user.AvatarObjectKey)
+	}
+	avatarKeys = append(avatarKeys, deletedTenantAvatars...)
+	for _, key := range avatarKeys {
+		if jobErr := s.enqueueAvatarDeleteTx(ctx, tx, key); jobErr != nil {
+			return nil, jobErr
+		}
+	}
+	return avatarKeys, nil
+}
+
+func (s *Service) enqueueAvatarDeleteTx(ctx context.Context, tx db.WriteTx, key string) error {
+	if s.jobs == nil || key == "" {
+		return nil
+	}
+	_, err := s.jobs.InsertTx(ctx, tx, ports.AvatarDeleteJobArgs{ObjectKey: key}, nil)
+	return err
+}
+
+func (s *Service) deleteAvatarsBestEffort(ctx context.Context, keys []string) {
+	if s.avatars == nil {
+		return
+	}
+	for _, key := range keys {
+		s.avatars.DeleteBestEffort(ctx, key)
+	}
 }
 
 func (s *Service) eraseCustomerAdmissionTx(ctx context.Context, tx db.GlobalTx, user public.User) error {
@@ -168,7 +335,7 @@ func (s *Service) eraseCustomerAdmissionTx(ctx context.Context, tx db.GlobalTx, 
 	return s.signupAdmission.EraseCustomerAdmissionTx(ctx, tx, user.ID, user.EmailNormalized)
 }
 
-func (s *Service) removeCustomerMemberships(ctx context.Context, tx db.GlobalTx, user public.UserID, now time.Time) ([]public.TenantID, error) {
+func (s *Service) removeCustomerMemberships(ctx context.Context, tx db.GlobalTx, user public.UserID, now time.Time) ([]public.TenantID, []string, error) {
 	const membershipBatchLimit int32 = 200
 	var memberships []public.Membership
 	if err := db.WithActorScope(ctx, tx, user.UUID(), func(aCtx context.Context) error {
@@ -196,58 +363,66 @@ func (s *Service) removeCustomerMemberships(ctx context.Context, tx db.GlobalTx,
 			cursorTs, cursorID = &ts, &tid
 		}
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	slices.SortFunc(memberships, func(x, y public.Membership) int { return strings.Compare(x.Tenant.ID.String(), y.Tenant.ID.String()) })
-	var soleOwned []public.TenantID
+	var (
+		soleOwned            []public.TenantID
+		deletedTenantAvatars []string
+	)
 	for _, membership := range memberships {
 		tenantID := membership.Tenant.ID
 		if err := db.WithTenantScope(ctx, tx, tenantID.UUID(), func(txCtx context.Context, tenantTx db.Tx) error {
-			isSole, rmErr := s.removeCustomerFromTenant(txCtx, tenantTx, public.TenantActor{TenantID: tenantID, ActorID: user}, now)
+			isSole, deletedAvatarKey, rmErr := s.removeCustomerFromTenant(txCtx, tenantTx, public.TenantActor{TenantID: tenantID, ActorID: user}, now)
 			if isSole {
 				soleOwned = append(soleOwned, tenantID)
 			}
+			if deletedAvatarKey != "" {
+				deletedTenantAvatars = append(deletedTenantAvatars, deletedAvatarKey)
+			}
 			return rmErr
 		}); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(soleOwned) > 0 {
-			return soleOwned, nil
+			return soleOwned, nil, nil
 		}
 	}
-	return nil, nil
+	return nil, deletedTenantAvatars, nil
 }
 
-func (s *Service) removeCustomerFromTenant(ctx context.Context, tx db.Tx, actor public.TenantActor, now time.Time) (bool, error) {
+func (s *Service) removeCustomerFromTenant(ctx context.Context, tx db.Tx, actor public.TenantActor, now time.Time) (bool, string, error) {
 	tenantRec, err := s.tenants.GetTenantForUpdate(ctx, tx, actor.TenantID)
 	if err != nil || tenantRec.Status == public.TenantDeleted {
-		return false, err
+		return false, "", err
 	}
 	members, err := s.tenantMembers.ListTenantMembers(ctx, tx, actor.TenantID)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	tenantAgg := domain.RehydrateTenant(tenantRec, members)
 	if _, ok := tenantAgg.Member(actor.ActorID); !ok {
-		return false, nil
+		return false, "", nil
 	}
 	_, expediteDeletion, detachErr := tenantAgg.DetachOnAccountErasure(actor.ActorID)
 	if detachErr != nil {
 		if shared.HasCode(detachErr, public.CodeLastOwner) {
-			return true, nil
+			return true, "", nil
 		}
-		return false, detachErr
+		return false, "", detachErr
 	}
+	deletedAvatarKey := ""
 	if expediteDeletion {
 		delEvt, finErr := tenantAgg.FinalizeDeletion(now)
 		if finErr != nil {
-			return false, finErr
+			return false, "", finErr
 		}
 		if _, _, persistErr := s.tenantSvc.PersistTenantDeletion(ctx, tx, tenantAgg.Record, delEvt); persistErr != nil {
-			return false, persistErr
+			return false, "", persistErr
 		}
+		deletedAvatarKey = tenantRec.AvatarObjectKey
 	}
-	return false, s.tenantSvc.RemoveMemberTx(ctx, tx, actor, actor.ActorID, shared.AuditMemberRemovedOnAccountDelete)
+	return false, deletedAvatarKey, s.tenantSvc.RemoveMemberTx(ctx, tx, actor, actor.ActorID, shared.AuditMemberRemovedOnAccountDelete)
 }
 
 func (s *Service) shouldSuppressAAL1StepUp(

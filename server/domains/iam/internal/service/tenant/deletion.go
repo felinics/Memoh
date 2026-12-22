@@ -151,39 +151,54 @@ func (s *Service) PurgeExpiredTenant(ctx context.Context, id public.TenantID) er
 	if s.tx == nil || s.tenants == nil || s.tenantPurge == nil || s.events == nil {
 		return shared.NotConfigured("tenant purge")
 	}
-	var purged bool
+	var (
+		purged          bool
+		purgedAvatarKey string
+	)
 	err := s.tx.WithinTenantTx(ctx, id.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-		purged = false
-		tenant, err := s.tenants.GetTenantForUpdate(txCtx, tx, id)
-		if shared.HasCode(err, public.CodeTenantNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		now := s.clock.Now()
-		tenantAgg := domain.RehydrateTenant(tenant, nil)
-		if !tenantAgg.IsPurgeDue(now) {
-			return nil
-		}
-		evt, err := tenantAgg.FinalizeDeletion(now)
-		if err != nil {
-			return err
-		}
-		if _, _, err = s.PersistTenantDeletion(txCtx, tx, tenantAgg.Record, evt); err != nil {
-			return err
-		}
-		purged = true
-		return nil
+		var txErr error
+		purged, purgedAvatarKey, txErr = s.purgeExpiredTenantTx(txCtx, tx, id)
+		return txErr
 	})
 	if err != nil {
 		s.metrics.RecordTenantLifecycle(ctx, metricTenantActionPurge, metrics.OutcomeError)
 		return err
 	}
 	if purged {
+		if purgedAvatarKey != "" && s.avatars != nil {
+			s.avatars.DeleteBestEffort(ctx, purgedAvatarKey)
+		}
 		s.metrics.RecordTenantLifecycle(ctx, metricTenantActionPurge, metrics.OutcomeSuccess)
 	}
 	return nil
+}
+
+func (s *Service) purgeExpiredTenantTx(ctx context.Context, tx db.Tx, id public.TenantID) (bool, string, error) {
+	tenant, err := s.tenants.GetTenantForUpdate(ctx, tx, id)
+	if shared.HasCode(err, public.CodeTenantNotFound) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	now := s.clock.Now()
+	tenantAgg := domain.RehydrateTenant(tenant, nil)
+	if !tenantAgg.IsPurgeDue(now) {
+		return false, "", nil
+	}
+	evt, err := tenantAgg.FinalizeDeletion(now)
+	if err != nil {
+		return false, "", err
+	}
+	if _, _, err = s.PersistTenantDeletion(ctx, tx, tenantAgg.Record, evt); err != nil {
+		return false, "", err
+	}
+	if tenant.AvatarObjectKey != "" {
+		if jobErr := s.enqueueAvatarDeleteTx(ctx, tx, tenant.AvatarObjectKey); jobErr != nil {
+			return false, "", jobErr
+		}
+	}
+	return true, tenant.AvatarObjectKey, nil
 }
 
 // ScanExpiredPendingDeletionTenants fetches one keyset-paginated page of PENDING_DELETION tenants whose

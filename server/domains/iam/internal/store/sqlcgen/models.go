@@ -102,15 +102,16 @@ type IamPasskeyCredential struct {
 }
 
 type IamTenant struct {
-	ID          uuid.UUID
-	Slug        string
-	DisplayName string
-	Status      string
-	SuspendedAt *time.Time
-	DeleteAfter *time.Time
-	CreatedBy   uuid.UUID
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID              uuid.UUID
+	Slug            string
+	DisplayName     string
+	Status          string
+	SuspendedAt     *time.Time
+	DeleteAfter     *time.Time
+	CreatedBy       uuid.UUID
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	AvatarObjectKey string
 }
 
 type IamTenantMember struct {
@@ -139,6 +140,7 @@ type IamUser struct {
 	CredentialsRevokedAt *time.Time
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	AvatarObjectKey      string
 }
 
 type IamUserPassword struct {

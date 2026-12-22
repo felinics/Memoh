@@ -25,6 +25,16 @@ type stubCleaner struct {
 	counts  []int64
 }
 
+type stubAvatarDeleter struct {
+	deleted []string
+	err     error
+}
+
+func (s *stubAvatarDeleter) Delete(_ context.Context, key string) error {
+	s.deleted = append(s.deleted, key)
+	return s.err
+}
+
 func (s *stubPurger) PurgeExpiredTenant(_ context.Context, tenantID public.TenantID) error {
 	s.purged = append(s.purged, tenantID)
 	return nil
@@ -101,9 +111,11 @@ func TestRegisterValidatesAndExecutesTasksSweeperAndCleanup(t *testing.T) {
 		},
 	}
 	cleaner := &stubCleaner{counts: []int64{100, 100, 12}}
+	avatars := &stubAvatarDeleter{}
 
 	iamjobs.Register(reg, purger, cleaner, iamjobs.Options{
 		Enqueuer:             enq,
+		Avatars:              avatars,
 		PurgeSweeperInterval: 10 * time.Minute,
 		PurgeSweeperTimeout:  15 * time.Second,
 		PurgeSweeperPageSize: 10,
@@ -188,6 +200,25 @@ func TestRegisterValidatesAndExecutesTasksSweeperAndCleanup(t *testing.T) {
 	if len(cleaner.batches) != 3 {
 		t.Fatalf("expected 3 cleanup batch calls (100, 100, 12), got %d: %v", len(cleaner.batches), cleaner.batches)
 	}
+
+	// Verify durable avatar delete job registration, TaskDefaults, and execution.
+	avatarDefaults, ok := reg.TaskDefaults(ports.AvatarDeleteJobKind)
+	if !ok {
+		t.Fatalf("expected %q to be registered", ports.AvatarDeleteJobKind)
+	}
+	if avatarDefaults.Queue != kerneljobs.QueueDefault || avatarDefaults.MaxAttempts != ports.AvatarDeleteMaxAttempts {
+		t.Fatalf("avatar delete TaskDefaults = %+v, want queue=%q maxAttempts=%d", avatarDefaults, kerneljobs.QueueDefault, ports.AvatarDeleteMaxAttempts)
+	}
+	if avatarDefaults.Unique == nil || !avatarDefaults.Unique.ByArgs || avatarDefaults.Unique.ByPeriod != ports.AvatarDeleteUniquePeriod {
+		t.Fatalf("unexpected avatar delete Unique policy: %+v", avatarDefaults.Unique)
+	}
+	avatarKey := "users/" + public.NewUserID().String() + "/" + uuid.NewV7().String() + ".png"
+	if err := reg.Execute(t.Context(), ports.AvatarDeleteJobArgs{ObjectKey: avatarKey}, kerneljobs.ExecMeta{}); err != nil {
+		t.Fatalf("Execute(AvatarDeleteJobArgs) failed: %v", err)
+	}
+	if len(avatars.deleted) != 1 || avatars.deleted[0] != avatarKey {
+		t.Fatalf("avatar delete calls = %v, want [%s]", avatars.deleted, avatarKey)
+	}
 }
 
 func TestTenantPurgeSweeperFanoutContractAndFailClosedEnqueuer(t *testing.T) {
@@ -232,5 +263,8 @@ func TestTenantPurgeSweeperFanoutContractAndFailClosedEnqueuer(t *testing.T) {
 	}
 	if err := offlineReg.RunPeriodic(t.Context(), ports.TenantPurgeSweeperID); err == nil {
 		t.Fatal("expected sweeper with nil Enqueuer to fail closed when overdue tenants exist")
+	}
+	if err := offlineReg.Execute(t.Context(), ports.AvatarDeleteJobArgs{ObjectKey: "users/usr_1/file.png"}, kerneljobs.ExecMeta{}); err == nil {
+		t.Fatal("expected AvatarDeleteJobArgs to fail closed when Avatars deleter is not configured")
 	}
 }

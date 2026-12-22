@@ -43,6 +43,7 @@ type Deps struct {
 	TenantMembers   ports.TenantMemberRepository
 	TenantPurge     ports.TenantPurgeRepository
 	Invitations     ports.InvitationRepository
+	Avatars         ports.AvatarStore
 	SignupAdmission iamspi.SignupAdmissionHook
 	Events          events.Publisher
 	Jobs            jobs.Enqueuer
@@ -70,6 +71,7 @@ type Service struct {
 	tenantMembers   ports.TenantMemberRepository
 	tenantPurge     ports.TenantPurgeRepository
 	invitations     ports.InvitationRepository
+	avatars         ports.AvatarStore
 	signupAdmission iamspi.SignupAdmissionHook
 	events          events.Publisher
 	jobs            jobs.Enqueuer
@@ -106,6 +108,7 @@ func New(d Deps) *Service {
 		tenantMembers:   d.TenantMembers,
 		tenantPurge:     d.TenantPurge,
 		invitations:     d.Invitations,
+		avatars:         d.Avatars,
 		signupAdmission: d.SignupAdmission,
 		events:          d.Events,
 		jobs:            d.Jobs,

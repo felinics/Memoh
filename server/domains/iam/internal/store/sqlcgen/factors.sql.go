@@ -356,7 +356,7 @@ func (q *Queries) ListUnusedRecoveryCodes(ctx context.Context, db DBTX, userID u
 }
 
 const lockCustomer = `-- name: LockCustomer :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1 FOR UPDATE
+SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockCustomer(ctx context.Context, db DBTX, id uuid.UUID) (IamUser, error) {
@@ -372,12 +372,13 @@ func (q *Queries) LockCustomer(ctx context.Context, db DBTX, id uuid.UUID) (IamU
 		&i.CredentialsRevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AvatarObjectKey,
 	)
 	return i, err
 }
 
 const lockCustomerForShare = `-- name: LockCustomerForShare :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at FROM public.iam_users WHERE id = $1 FOR SHARE
+SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1 FOR SHARE
 `
 
 func (q *Queries) LockCustomerForShare(ctx context.Context, db DBTX, id uuid.UUID) (IamUser, error) {
@@ -393,6 +394,7 @@ func (q *Queries) LockCustomerForShare(ctx context.Context, db DBTX, id uuid.UUI
 		&i.CredentialsRevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AvatarObjectKey,
 	)
 	return i, err
 }

@@ -3,6 +3,7 @@ package federation
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 	"uuid"
@@ -21,14 +22,15 @@ import (
 )
 
 const (
-	oauthPlaneCustomer     = "CUSTOMER"
-	oauthIntentLogin       = "LOGIN"
-	oauthIntentLink        = "LINK"
-	primaryMethodOAuth     = "OAUTH"
-	rateLimitOAuthStart    = "oauth.start"
-	rateLimitOAuthCallback = "oauth.callback"
-	oauthStateTokenLen     = 32
-	oauthPKCEVerifierLen   = 43
+	oauthPlaneCustomer      = "CUSTOMER"
+	oauthIntentLogin        = "LOGIN"
+	oauthIntentLink         = "LINK"
+	primaryMethodOAuth      = "OAUTH"
+	rateLimitOAuthStart     = "oauth.start"
+	rateLimitOAuthCallback  = "oauth.callback"
+	oauthStateTokenLen      = 32
+	oauthPKCEVerifierLen    = 43
+	maxExternalAvatarURLLen = 2048
 )
 
 // StartOAuth begins a browser-bound customer login ceremony for any registered customer IdentityProvider.
@@ -352,11 +354,12 @@ func (s *Service) completeCustomerOAuthLogin(
 				ReturnTo:              stateRow.ReturnTo,
 				Client:                client,
 				PendingOAuth: &domain.PendingOAuthSignupRecord{
-					Provider:          provider.Name(),
-					Subject:           ext.Subject,
-					ProviderEmail:     ext.Email,
-					EmailVerified:     ext.EmailVerified,
-					SkipInitialStepUp: assurance == shared.AssuranceAAL1,
+					Provider:           provider.Name(),
+					Subject:            ext.Subject,
+					ProviderEmail:      ext.Email,
+					EmailVerified:      ext.EmailVerified,
+					SkipInitialStepUp:  assurance == shared.AssuranceAAL1,
+					SuggestedAvatarURL: ext.AvatarURL,
 				},
 			})
 			if signupErr != nil {
@@ -523,6 +526,7 @@ func (s *Service) oauthSignup(
 		TenantInvitationToken: stateRow.InviteToken,
 		SignupInviteCode:      stateRow.SignupInviteCode,
 		UserDisplayName:       ext.DisplayName,
+		SuggestedAvatarURL:    ext.AvatarURL,
 		AuthMethod:            primaryMethodOAuth,
 		SessionAssurance:      assurance,
 		Validate: func(ctx context.Context, tx db.Tx, _ string) error {
@@ -572,7 +576,20 @@ func normalizeExternalIdentity(ext iamspi.ExternalAuthIdentity, fallbackDisplayN
 	if ext.DisplayName == "" {
 		ext.DisplayName = strings.TrimSpace(fallbackDisplayName)
 	}
+	ext.AvatarURL = sanitizeExternalAvatarURL(ext.AvatarURL)
 	return ext, nil
+}
+
+func sanitizeExternalAvatarURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > maxExternalAvatarURLLen {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return trimmed
 }
 
 func wrapOAuthExchangeError(err error) error {

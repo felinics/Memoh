@@ -368,6 +368,7 @@ func (s *Service) buildCompletedOAuthSignup(
 		SignupInviteCode:       consumed.SignupInviteCode,
 		UserDisplayName:        displayName,
 		TenantDisplayName:      tenantDisplayName,
+		SuggestedAvatarURL:     pending.SuggestedAvatarURL,
 		AuthMethod:             primaryMethodOAuth,
 		SessionAssurance:       assurance,
 		AcceptedLegalDocuments: acceptedDocs,

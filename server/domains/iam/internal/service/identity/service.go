@@ -18,6 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/i18n"
+	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
@@ -38,7 +39,9 @@ type Deps struct {
 	Ceremonies       ports.CeremonyStore
 	EmailChanges     ports.EmailChangeRepository
 	Maintenance      ports.MaintenanceRepository
+	Avatars          ports.AvatarStore
 	Events           events.Publisher
+	Jobs             jobs.Enqueuer
 	SignupAdmission  iamspi.SignupAdmissionHook
 	Middlewares      iamspi.TenantAdmissionMiddlewares
 	TenantSvc        *tenant.Service
@@ -73,7 +76,9 @@ type Service struct {
 	ceremonies          ports.CeremonyStore
 	emailChanges        ports.EmailChangeRepository
 	maintenance         ports.MaintenanceRepository
+	avatars             ports.AvatarStore
 	events              events.Publisher
+	jobs                jobs.Enqueuer
 	signupAdmission     iamspi.SignupAdmissionHook
 	middlewares         iamspi.TenantAdmissionMiddlewares
 	tenantSvc           *tenant.Service
@@ -119,7 +124,9 @@ func New(d Deps) *Service {
 		ceremonies:       d.Ceremonies,
 		emailChanges:     d.EmailChanges,
 		maintenance:      d.Maintenance,
+		avatars:          d.Avatars,
 		events:           d.Events,
+		jobs:             d.Jobs,
 		signupAdmission:  d.SignupAdmission,
 		middlewares:      d.Middlewares,
 		tenantSvc:        d.TenantSvc,

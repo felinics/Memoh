@@ -220,6 +220,19 @@ func (r *UserRepo) UpdateUserProfile(_ context.Context, _ db.GlobalExec, id publ
 	return u, nil
 }
 
+func (r *UserRepo) UpdateUserAvatar(_ context.Context, _ db.GlobalExec, id public.UserID, avatarObjectKey string, updatedAt time.Time) (public.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u, ok := r.users[id]
+	if !ok || u.Status != public.UserActive {
+		return public.User{}, apperr.New(apperr.KindNotFound, public.CodeUserNotFound, errMsgNotFound)
+	}
+	u.AvatarObjectKey = avatarObjectKey
+	u.UpdatedAt = updatedAt
+	r.users[id] = u
+	return u, nil
+}
+
 func (r *UserRepo) UpdateUserStatus(_ context.Context, _ db.GlobalExec, id public.UserID, status public.UserStatus, updatedAt time.Time) (public.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -277,6 +290,7 @@ func (r *UserRepo) LockCustomerForShare(ctx context.Context, _ db.WriteTx, id pu
 func (r *UserRepo) TombstoneCustomer(_ context.Context, _ db.GlobalTx, user public.User, at time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	user.AvatarObjectKey = ""
 	if user.CredentialsRevokedAt == nil || at.After(*user.CredentialsRevokedAt) {
 		user.CredentialsRevokedAt = new(at)
 	}

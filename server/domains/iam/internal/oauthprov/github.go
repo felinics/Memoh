@@ -120,9 +120,10 @@ func (p *GitHubProvider) oauth2Config() oauth2.Config {
 
 func (p *GitHubProvider) fetchIdentity(ctx context.Context, token *oauth2.Token) (iamspi.ExternalAuthIdentity, error) {
 	var user struct {
-		ID    int64  `json:"id"`
-		Login string `json:"login"`
-		Name  string `json:"name"`
+		ID        int64  `json:"id"`
+		Login     string `json:"login"`
+		Name      string `json:"name"`
+		AvatarURL string `json:"avatar_url"`
 	}
 	if err := p.githubGet(ctx, token, githubUserPath, &user); err != nil {
 		return iamspi.ExternalAuthIdentity{}, err
@@ -141,6 +142,7 @@ func (p *GitHubProvider) fetchIdentity(ctx context.Context, token *oauth2.Token)
 	result := iamspi.ExternalAuthIdentity{
 		Subject:     strconv.FormatInt(user.ID, 10),
 		DisplayName: user.Name,
+		AvatarURL:   strings.TrimSpace(user.AvatarURL),
 	}
 	if result.DisplayName == "" {
 		result.DisplayName = user.Login

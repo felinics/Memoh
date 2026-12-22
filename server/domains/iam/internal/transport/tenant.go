@@ -17,7 +17,8 @@ var _ iamv1connect.TenantServiceHandler = (*TenantHandler)(nil)
 
 // TenantHandler serves customer-plane TenantService RPCs.
 type TenantHandler struct {
-	svc TenantService
+	svc     TenantService
+	options Options
 }
 
 // GetCurrentTenant returns the authenticated principal's active tenant, role, and resolved permissions.
@@ -34,7 +35,7 @@ func (h *TenantHandler) GetCurrentTenant(
 		return nil, err
 	}
 	return noStore(ctx, &iamv1.GetCurrentTenantResponse{
-		Tenant:      toProtoTenant(tenant),
+		Tenant:      h.options.toProtoTenant(tenant),
 		MyRole:      string(role),
 		Permissions: permissionStrings(ac.Permissions),
 	}), nil
@@ -56,7 +57,7 @@ func (h *TenantHandler) ListMyTenants(ctx context.Context, req *iamv1.ListMyTena
 		return nil, err
 	}
 	return &iamv1.ListMyTenantsResponse{
-		Items:         mapItems(out.Items, toProtoMembership),
+		Items:         mapItems(out.Items, h.options.toProtoMembership),
 		NextPageToken: out.NextPageToken,
 		PrevPageToken: out.PrevPageToken,
 	}, nil
@@ -72,7 +73,7 @@ func (h *TenantHandler) CreateTenant(ctx context.Context, req *iamv1.CreateTenan
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.CreateTenantResponse{Membership: toProtoMembership(out)}, nil
+	return &iamv1.CreateTenantResponse{Membership: h.options.toProtoMembership(out)}, nil
 }
 
 // UpdateTenant updates mutable profile fields (display_name and/or slug) on the selected tenant.
@@ -89,7 +90,37 @@ func (h *TenantHandler) UpdateTenant(ctx context.Context, req *iamv1.UpdateTenan
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.UpdateTenantResponse{Tenant: toProtoTenant(out)}, nil
+	return &iamv1.UpdateTenantResponse{Tenant: h.options.toProtoTenant(out)}, nil
+}
+
+// UploadTenantAvatar uploads and sanitizes a new avatar image for the selected tenant.
+func (h *TenantHandler) UploadTenantAvatar(ctx context.Context, req *iamv1.UploadTenantAvatarRequest) (*iamv1.UploadTenantAvatarResponse, error) {
+	actor, err := userTenantActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := h.svc.UploadTenantAvatar(ctx, public.UploadTenantAvatarInput{
+		TenantActor: actor,
+		ImageData:   req.GetImageData(),
+		ContentType: req.GetContentType(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &iamv1.UploadTenantAvatarResponse{Tenant: h.options.toProtoTenant(out)}, nil
+}
+
+// DeleteTenantAvatar removes the selected tenant's current avatar.
+func (h *TenantHandler) DeleteTenantAvatar(ctx context.Context, _ *iamv1.DeleteTenantAvatarRequest) (*iamv1.DeleteTenantAvatarResponse, error) {
+	actor, err := userTenantActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := h.svc.DeleteTenantAvatar(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return &iamv1.DeleteTenantAvatarResponse{Tenant: h.options.toProtoTenant(out)}, nil
 }
 
 // ScheduleTenantDeletion begins the selected tenant's restoration window.
@@ -102,7 +133,7 @@ func (h *TenantHandler) ScheduleTenantDeletion(ctx context.Context, _ *iamv1.Sch
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.ScheduleTenantDeletionResponse{Tenant: toProtoTenant(tenant)}, nil
+	return &iamv1.ScheduleTenantDeletionResponse{Tenant: h.options.toProtoTenant(tenant)}, nil
 }
 
 // RestoreTenant reactivates the selected tenant during the grace period.
@@ -115,7 +146,7 @@ func (h *TenantHandler) RestoreTenant(ctx context.Context, _ *iamv1.RestoreTenan
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.RestoreTenantResponse{Tenant: toProtoTenant(tenant)}, nil
+	return &iamv1.RestoreTenantResponse{Tenant: h.options.toProtoTenant(tenant)}, nil
 }
 
 // LeaveTenant leaves the selected tenant as the authenticated user.
@@ -140,7 +171,7 @@ func (h *TenantHandler) TransferTenantOwnership(ctx context.Context, req *iamv1.
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.TransferTenantOwnershipResponse{Member: toProtoTenantMember(out)}, nil
+	return &iamv1.TransferTenantOwnershipResponse{Member: h.options.toProtoTenantMember(out)}, nil
 }
 
 // ListTenantMembers returns filtered, keyset-paginated memberships in the selected tenant.
@@ -164,7 +195,7 @@ func (h *TenantHandler) ListTenantMembers(ctx context.Context, req *iamv1.ListTe
 		return nil, err
 	}
 	return &iamv1.ListTenantMembersResponse{
-		Items:         mapItems(out.Items, toProtoTenantMember),
+		Items:         mapItems(out.Items, h.options.toProtoTenantMember),
 		NextPageToken: out.NextPageToken,
 		PrevPageToken: out.PrevPageToken,
 	}, nil
@@ -183,7 +214,7 @@ func (h *TenantHandler) UpdateTenantMemberRole(ctx context.Context, req *iamv1.U
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.UpdateTenantMemberRoleResponse{Member: toProtoTenantMember(out)}, nil
+	return &iamv1.UpdateTenantMemberRoleResponse{Member: h.options.toProtoTenantMember(out)}, nil
 }
 
 // RemoveTenantMember removes a member from the selected tenant.
@@ -320,7 +351,7 @@ func (h *TenantHandler) AcceptTenantInvitation(ctx context.Context, req *iamv1.A
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.AcceptTenantInvitationResponse{Membership: toProtoMembership(out)}, nil
+	return &iamv1.AcceptTenantInvitationResponse{Membership: h.options.toProtoMembership(out)}, nil
 }
 
 // DeclineTenantInvitation declines an invitation bound to the current verified email without joining the tenant.

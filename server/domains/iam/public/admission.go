@@ -560,6 +560,26 @@ type ChangePasswordInput struct {
 	RevokeOtherSessions bool
 }
 
+// UploadMyAvatarInput uploads and sanitizes a new avatar image for the authenticated customer.
+type UploadMyAvatarInput struct {
+	// UserID identifies the authenticated customer user.
+	UserID UserID
+	// ImageData carries the raw uploaded image bytes (at most 2 MiB).
+	ImageData []byte `json:"-"`
+	// ContentType optionally declares the uploaded image MIME type for pre-validation.
+	ContentType string
+}
+
+// UploadTenantAvatarInput uploads and sanitizes a new avatar image for the target tenant.
+type UploadTenantAvatarInput struct {
+	// TenantActor identifies the target tenant and authenticated acting member.
+	TenantActor
+	// ImageData carries the raw uploaded image bytes (at most 2 MiB).
+	ImageData []byte `json:"-"`
+	// ContentType optionally declares the uploaded image MIME type for pre-validation.
+	ContentType string
+}
+
 // IssuedTenantInvitation pairs a created or resent tenant invitation with its delivery mode and optional one-time manual path.
 type IssuedTenantInvitation struct {
 	// Invitation holds the persisted tenant invitation metadata.

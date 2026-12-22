@@ -76,6 +76,8 @@ type AuthFederationService interface {
 type AccountIdentityService interface {
 	GetMe(ctx context.Context, userID public.UserID, sessionID uuid.UUID) (public.User, *time.Time, error)
 	UpdateMyProfile(ctx context.Context, in public.UpdateMyProfileInput) (public.User, error)
+	UploadMyAvatar(ctx context.Context, in public.UploadMyAvatarInput) (public.User, error)
+	DeleteMyAvatar(ctx context.Context, userID public.UserID) (public.User, error)
 	DeleteMyAccount(ctx context.Context, actor public.SessionActor) error
 	ListSessions(ctx context.Context, in public.ListSessionsInput) (public.ListSessionsResult, error)
 	RevokeSession(ctx context.Context, userID public.UserID, id uuid.UUID) error
@@ -119,6 +121,8 @@ type TenantService interface {
 	ListMyTenants(ctx context.Context, in public.ListMyTenantsInput) (public.ListMyTenantsResult, error)
 	CreateTenant(ctx context.Context, in public.CreateTenantInput) (public.Membership, error)
 	UpdateTenant(ctx context.Context, in public.UpdateTenantInput) (public.Tenant, error)
+	UploadTenantAvatar(ctx context.Context, in public.UploadTenantAvatarInput) (public.Tenant, error)
+	DeleteTenantAvatar(ctx context.Context, actor public.TenantActor) (public.Tenant, error)
 	ScheduleTenantDeletion(ctx context.Context, actor public.TenantActor) (public.Tenant, error)
 	RestoreTenant(ctx context.Context, actor public.TenantActor) (public.Tenant, error)
 	LeaveTenant(ctx context.Context, actor public.TenantActor) error
@@ -165,6 +169,7 @@ type Services struct {
 	Credential        CredentialService
 	Authz             AuthzService
 	Providers         *iamspi.IdentityProviderRegistry
+	Avatars           ports.AvatarStore
 }
 
 // Options controls cookie and redirect route settings for IAM HTTP and ConnectRPC handlers.
@@ -174,6 +179,8 @@ type Options struct {
 	SignupTicketTTL          time.Duration
 	OneTapNonceTTL           time.Duration
 	AdmissionTicketTTL       time.Duration
+	PublicBaseURL            string
+	AvatarPublicBaseURL      string
 	FrontendBaseURL          string
 	CustomerAuthorizeOrigins []string
 	LoginPath                string
@@ -187,6 +194,7 @@ type Options struct {
 	WebAuthnEnabled          bool
 	WebAuthnRelatedOrigins   []string
 	LocalPasswordEnabled     bool
+	AvatarsEnabled           bool
 	Now                      func() time.Time
 }
 
@@ -199,6 +207,7 @@ type Handlers struct {
 	Authz      *AuthzHandler
 
 	oauth     *customerOAuthRoutes
+	avatars   ports.AvatarStore
 	options   Options
 	providers *iamspi.IdentityProviderRegistry
 }
@@ -208,22 +217,24 @@ func New(svcs Services, opts Options) *Handlers {
 	h := &Handlers{
 		Auth:       &AuthHandler{identity: svcs.AuthIdentity, factor: svcs.AuthFactor, federation: svcs.AuthFederation, options: opts},
 		Account:    &AccountHandler{identity: svcs.AccountIdentity, factor: svcs.AccountFactor, federation: svcs.AccountFederation, options: opts},
-		Tenant:     &TenantHandler{svc: svcs.Tenant},
+		Tenant:     &TenantHandler{svc: svcs.Tenant, options: opts},
 		Credential: &CredentialHandler{svc: svcs.Credential},
 		Authz:      &AuthzHandler{svc: svcs.Authz, lifecycle: svcs.AuthIdentity},
 		oauth:      &customerOAuthRoutes{federation: svcs.AuthFederation, providers: svcs.Providers, options: opts},
+		avatars:    svcs.Avatars,
 		options:    opts,
 		providers:  svcs.Providers,
 	}
 	return h
 }
 
-// RegisterPublic mounts the 4 customer-plane memoh.iam.v1 ConnectRPC services plus dynamic OAuth and email-change HTTP routes.
+// RegisterPublic mounts the 4 customer-plane memoh.iam.v1 ConnectRPC services plus dynamic OAuth, avatar, and email-change HTTP routes.
 func (h *Handlers) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	if reg == nil {
 		return
 	}
 	h.oauth.register(router)
+	h.registerAvatarRoutes(router)
 	h.registerWellKnownRoutes(router)
 	if h.options.EmailChangeEnabled {
 		h.Account.registerEmailChangeCancelPage(router)

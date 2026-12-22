@@ -8,6 +8,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/config"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
 func devTestConfig() iam.Config {
@@ -762,5 +763,138 @@ func TestModernAuthConfigValidation(t *testing.T) {
 				t.Fatalf("expected validation error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestConfigAvatarStorageValidation(t *testing.T) {
+	t.Parallel()
+
+	// Omitted avatar_storage (driver=none) is valid in both dev and prod.
+	baseProd := devTestConfig()
+	baseProd.PublicBaseURL = "https://api.memoh.example"
+	baseProd.FrontendBaseURL = "https://app.memoh.example"
+	baseProd.OTPPepper = config.NewSecret("nondev-otp-pepper-minimum-16-chars")
+	baseProd.TOTPEncryptionKey = config.NewSecret("nondev-totp-key-minimum-32-chars")
+	if baseProd.AvatarStorageConfigured() {
+		t.Fatal("expected omitted avatar_storage to report AvatarStorageConfigured() == false")
+	}
+	if err := baseProd.ValidateWithOptions(iam.ValidateOptions{IsDev: false}); err != nil {
+		t.Fatalf("prod config without avatar_storage failed: %v", err)
+	}
+
+	// Partial S3 settings without driver=s3 fail fast.
+	partial := baseProd
+	partial.AvatarStorage = storage.StoreConfig{
+		S3: storage.S3StoreConfig{Bucket: "memoh-avatars"},
+	}
+	if !partial.AvatarStorageConfigured() {
+		t.Fatal("expected partial avatar_storage to report AvatarStorageConfigured() == true")
+	}
+	if err := partial.ValidateWithOptions(iam.ValidateOptions{IsDev: true}); err == nil || !strings.Contains(err.Error(), "avatar_storage") {
+		t.Fatalf("expected partial avatar_storage to fail fast, got %v", err)
+	}
+
+	// driver=none with public_base_url fails fast.
+	noneWithCDN := baseProd
+	noneWithCDN.AvatarStorage = storage.StoreConfig{
+		Driver:        storage.DriverNone,
+		PublicBaseURL: "https://avatars.memoh.example",
+	}
+	if err := noneWithCDN.ValidateWithOptions(iam.ValidateOptions{IsDev: true}); err == nil || !strings.Contains(err.Error(), "public_base_url") {
+		t.Fatalf("expected driver=none with public_base_url to fail, got %v", err)
+	}
+
+	// Local driver passes in both dev and OSS prod, rejects missing dir, rejects S3 cross-driver fields, and enforces HTTPS public_base_url under strict TLS.
+	localCfg := baseProd
+	localCfg.AvatarStorage = storage.StoreConfig{
+		Driver: storage.DriverLocal,
+		Local:  storage.LocalConfig{Dir: "/var/lib/memoh/avatars"},
+	}
+	if !localCfg.AvatarStorageConfigured() {
+		t.Fatal("expected local avatar_storage to report AvatarStorageConfigured() == true")
+	}
+	if err := localCfg.ValidateWithOptions(iam.ValidateOptions{IsDev: false}); err != nil {
+		t.Fatalf("valid local avatar_storage failed in OSS prod: %v", err)
+	}
+	localMissingDir := baseProd
+	localMissingDir.AvatarStorage = storage.StoreConfig{Driver: storage.DriverLocal}
+	if err := localMissingDir.ValidateWithOptions(iam.ValidateOptions{IsDev: true}); err == nil || !strings.Contains(err.Error(), "local.dir") {
+		t.Fatalf("expected local avatar_storage without dir to fail, got %v", err)
+	}
+	localHTTPCDN := localCfg
+	localHTTPCDN.AvatarStorage.PublicBaseURL = "http://avatars.memoh.example"
+	if err := localHTTPCDN.ValidateWithOptions(iam.ValidateOptions{IsDev: false, AllowPrivateHTTP: false}); err == nil || !strings.Contains(err.Error(), "public_base_url") {
+		t.Fatalf("expected http public_base_url to fail under strict TLS, got %v", err)
+	}
+	if err := localHTTPCDN.ValidateWithOptions(iam.ValidateOptions{IsDev: false, AllowPrivateHTTP: true}); err != nil {
+		t.Fatalf("expected http public_base_url to pass under private_network, got %v", err)
+	}
+
+	// Dev HTTP loopback S3 avatar_storage passes in dev, fails in strict prod.
+	devStor := baseProd
+	devStor.AvatarStorage = storage.StoreConfig{
+		Driver: storage.DriverS3,
+		S3: storage.S3StoreConfig{
+			Endpoint:        "http://127.0.0.1:19000",
+			Bucket:          "memoh-avatars",
+			Region:          "us-east-1",
+			AccessKeyID:     "dev-access",
+			SecretAccessKey: config.NewSecret("dev-secret-key"),
+		},
+	}
+	if err := devStor.ValidateWithOptions(iam.ValidateOptions{IsDev: true}); err != nil {
+		t.Fatalf("dev avatar_storage failed in dev: %v", err)
+	}
+	if err := devStor.ValidateWithOptions(iam.ValidateOptions{IsDev: false}); err == nil || !strings.Contains(err.Error(), "avatar_storage") {
+		t.Fatalf("expected dev avatar_storage to fail in strict prod, got %v", err)
+	}
+
+	// Valid production HTTPS S3 avatar_storage with optional HTTPS CDN public_base_url passes in strict prod.
+	prodStor := baseProd
+	prodStor.AvatarStorage = storage.StoreConfig{
+		Driver:        storage.DriverS3,
+		PublicBaseURL: "https://avatars.memoh.example",
+		S3: storage.S3StoreConfig{
+			Endpoint:        "https://s3.us-east-1.amazonaws.com",
+			Bucket:          "memoh-prod-avatars",
+			Region:          "us-east-1",
+			AccessKeyID:     "AKIA9876543210PROD",
+			SecretAccessKey: config.NewSecret("prod-strong-secret-key-9f8e7d6c5b4a"),
+		},
+	}
+	if err := prodStor.ValidateWithOptions(iam.ValidateOptions{IsDev: false}); err != nil {
+		t.Fatalf("valid prod avatar_storage failed: %v", err)
+	}
+
+	// Private-network HTTP S3 avatar_storage with non-dev credentials passes only when AllowPrivateHTTP=true.
+	privStor := prodStor
+	privStor.AvatarStorage.S3.Endpoint = "http://rustfs.internal:9000"
+	if err := privStor.ValidateWithOptions(iam.ValidateOptions{IsDev: false, AllowPrivateHTTP: false}); err == nil {
+		t.Fatal("expected private HTTP avatar_storage to fail when AllowPrivateHTTP=false")
+	}
+	if err := privStor.ValidateWithOptions(iam.ValidateOptions{IsDev: false, AllowPrivateHTTP: true}); err != nil {
+		t.Fatalf("expected private HTTP avatar_storage to pass when AllowPrivateHTTP=true, got %v", err)
+	}
+
+	// Unconfigured avatar_storage with negative max_upload_bytes fails fast instead of being silently skipped.
+	negUnconfigured := baseProd
+	negUnconfigured.AvatarStorage.MaxUploadBytes = -1
+	if err := negUnconfigured.ValidateWithOptions(iam.ValidateOptions{IsDev: true}); err == nil || !strings.Contains(err.Error(), "avatar_storage") {
+		t.Fatalf("expected negative max_upload_bytes on unconfigured avatar_storage to fail, got %v", err)
+	}
+
+	// Configured avatar_storage (both S3 and local) must allow at least AvatarMaxBytes and image/png.
+	for _, base := range []iam.Config{prodStor, localCfg} {
+		tooSmall := base
+		tooSmall.AvatarStorage.MaxUploadBytes = 1024
+		if err := tooSmall.ValidateWithOptions(iam.ValidateOptions{IsDev: false}); err == nil || !strings.Contains(err.Error(), "max_upload_bytes") {
+			t.Fatalf("expected driver=%s max_upload_bytes < AvatarMaxBytes to fail, got %v", base.AvatarStorage.Driver, err)
+		}
+
+		wrongMime := base
+		wrongMime.AvatarStorage.AllowedContentTypes = []string{"image/jpeg"}
+		if err := wrongMime.ValidateWithOptions(iam.ValidateOptions{IsDev: false}); err == nil || !strings.Contains(err.Error(), "image/png") {
+			t.Fatalf("expected driver=%s allowed_content_types omitting image/png to fail, got %v", base.AvatarStorage.Driver, err)
+		}
 	}
 }

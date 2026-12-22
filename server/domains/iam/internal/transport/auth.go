@@ -552,8 +552,8 @@ func (h *AuthHandler) authenticatedLogin(ctx context.Context, out public.LoginRe
 	backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTenantUUIDFromLogin(out))
 	msg := &iamv1.VerifyEmailOTPResponse{
 		Outcome:        iamv1.AuthOutcome_AUTH_OUTCOME_AUTHENTICATED,
-		User:           toProtoUser(out.User),
-		Tenants:        mapItems(out.Tenants, toProtoMembership),
+		User:           h.options.toProtoUser(out.User),
+		Tenants:        mapItems(out.Tenants, h.options.toProtoMembership),
 		ActiveTenantId: activeTenantID,
 	}
 	setNoStoreHeader(ctx)

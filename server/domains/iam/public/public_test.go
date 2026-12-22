@@ -312,3 +312,44 @@ func TestKillSwitchDefinitionsLeaveDefaultDescriptionEmpty(t *testing.T) {
 		t.Fatalf("defs[0].Description = %q, want empty default description", defs[0].Description)
 	}
 }
+
+func TestAvatarBaseURLAndAvatarURL(t *testing.T) {
+	t.Parallel()
+
+	const key = "users/usr_123/019b0000-0000-7000-8000-000000000001.png"
+
+	// Mode A (external CDN base URL takes precedence over API public_base_url).
+	cdnBase := iampub.AvatarBaseURL("https://api.memoh.example/", "https://avatars.memoh.example/")
+	if cdnBase != "https://avatars.memoh.example" {
+		t.Fatalf("AvatarBaseURL(CDN) = %q, want https://avatars.memoh.example", cdnBase)
+	}
+	if got := iampub.AvatarURL(cdnBase, key); got != "https://avatars.memoh.example/"+key {
+		t.Fatalf("AvatarURL(CDN) = %q, want https://avatars.memoh.example/%s", got, key)
+	}
+
+	// Mode A with CDN path prefix.
+	prefixedCDN := iampub.AvatarBaseURL("https://api.memoh.example", "https://cdn.memoh.example/avatars/")
+	if got := iampub.AvatarURL(prefixedCDN, "/"+key); got != "https://cdn.memoh.example/avatars/"+key {
+		t.Fatalf("AvatarURL(CDN prefix) = %q", got)
+	}
+
+	// Mode B (API origin proxy when avatar public_base_url is unset).
+	proxyBase := iampub.AvatarBaseURL("https://api.memoh.example/", "")
+	if proxyBase != "https://api.memoh.example"+iampub.AvatarRoutePrefix {
+		t.Fatalf("AvatarBaseURL(proxy) = %q, want https://api.memoh.example%s", proxyBase, iampub.AvatarRoutePrefix)
+	}
+	if got := iampub.AvatarURL(proxyBase, key); got != "https://api.memoh.example"+iampub.AvatarRoutePrefix+"/"+key {
+		t.Fatalf("AvatarURL(proxy) = %q", got)
+	}
+
+	// Empty inputs return empty strings.
+	if got := iampub.AvatarBaseURL("  ", ""); got != "" {
+		t.Fatalf("AvatarBaseURL(empty) = %q, want empty", got)
+	}
+	if got := iampub.AvatarURL("", key); got != "" {
+		t.Fatalf("AvatarURL(empty base) = %q, want empty", got)
+	}
+	if got := iampub.AvatarURL(cdnBase, "  / "); got != "" {
+		t.Fatalf("AvatarURL(empty key) = %q, want empty", got)
+	}
+}

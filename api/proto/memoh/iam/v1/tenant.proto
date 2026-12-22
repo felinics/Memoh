@@ -49,6 +49,21 @@ message UpdateTenantResponse {
   Tenant tenant = 1;
 }
 
+message UploadTenantAvatarRequest {
+  bytes image_data = 1;
+  string content_type = 2;
+}
+
+message UploadTenantAvatarResponse {
+  Tenant tenant = 1;
+}
+
+message DeleteTenantAvatarRequest {}
+
+message DeleteTenantAvatarResponse {
+  Tenant tenant = 1;
+}
+
 message ScheduleTenantDeletionRequest {}
 
 message ScheduleTenantDeletionResponse {
@@ -205,6 +220,24 @@ service TenantService {
   }
 
   rpc UpdateTenant(UpdateTenantRequest) returns (UpdateTenantResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:tenant:write"
+    };
+  }
+
+  rpc UploadTenantAvatar(UploadTenantAvatarRequest) returns (UploadTenantAvatarResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:tenant:write"
+    };
+  }
+
+  rpc DeleteTenantAvatar(DeleteTenantAvatarRequest) returns (DeleteTenantAvatarResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT

@@ -19,11 +19,18 @@ const (
 	TenantPurgeUniquePeriod = time.Hour
 	// CleanupJobID is the periodic cleanup task identifier for expired IAM operational state.
 	CleanupJobID = "iam.cleanup"
+	// AvatarDeleteJobKind is the River job kind for reliable idempotent deletion of superseded or erased avatar objects.
+	AvatarDeleteJobKind = "iam.avatar.delete"
+	// AvatarDeleteMaxAttempts is the retry budget for asynchronous avatar object deletions.
+	AvatarDeleteMaxAttempts = 12
+	// AvatarDeleteUniquePeriod bounds duplicate deletion job suppression for the same avatar object key.
+	AvatarDeleteUniquePeriod = time.Hour
 )
 
 var (
 	_ jobs.JobArgs       = TenantPurgeJobArgs{}
 	_ jobs.ScopedJobArgs = TenantPurgeJobArgs{}
+	_ jobs.JobArgs       = AvatarDeleteJobArgs{}
 )
 
 // TenantPurgeCursor tracks the keyset pagination cursor (delete_after, id) when scanning expired tenants.
@@ -41,6 +48,11 @@ type ExpiredPendingDeletionTenant struct {
 // TenantPurgeJobArgs is the pure JSON payload for scheduled post-grace tenant purge jobs.
 type TenantPurgeJobArgs struct {
 	TenantID uuid.UUID `json:"tenant_id"`
+}
+
+// AvatarDeleteJobArgs is the pure JSON payload for reliable asynchronous deletion of superseded or erased avatar objects.
+type AvatarDeleteJobArgs struct {
+	ObjectKey string `json:"object_key"`
 }
 
 // Kind returns the stable job kind identifier for TenantPurgeJobArgs.
@@ -66,6 +78,24 @@ func (TenantPurgeJobArgs) InsertPolicy() jobs.InsertOpts {
 			ByPeriod: TenantPurgeUniquePeriod,
 			ByQueue:  true,
 			ByState:  jobs.SweeperCooldownUniqueStates(),
+		},
+	}
+}
+
+// Kind returns the stable job kind identifier for AvatarDeleteJobArgs.
+func (AvatarDeleteJobArgs) Kind() string {
+	return AvatarDeleteJobKind
+}
+
+// InsertPolicy returns the canonical River queue, attempt budget, and deduplication policy for AvatarDeleteJobArgs.
+func (AvatarDeleteJobArgs) InsertPolicy() jobs.InsertOpts {
+	return jobs.InsertOpts{
+		Queue:       jobs.QueueDefault,
+		MaxAttempts: AvatarDeleteMaxAttempts,
+		Unique: &jobs.UniqueOpts{
+			ByArgs:   true,
+			ByPeriod: AvatarDeleteUniquePeriod,
+			ByQueue:  true,
 		},
 	}
 }

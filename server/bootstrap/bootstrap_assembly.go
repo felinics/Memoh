@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"slices"
@@ -34,6 +35,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
@@ -75,6 +77,14 @@ type assemblyPlanes struct {
 	internalRouter *httpkit.Router
 	publicReg      *rpckit.ServiceRegistrar
 	internalReg    *rpckit.ServiceRegistrar
+}
+
+type closerResource struct {
+	closer io.Closer
+}
+
+func (r closerResource) Close() error {
+	return r.closer.Close()
 }
 
 func newAssemblyPlanes(cfg APIConfig, deps InfraDeps) (assemblyPlanes, error) {
@@ -215,14 +225,17 @@ func internalOTelOptions(mp metric.MeterProvider, tp trace.TracerProvider) []ote
 	return opts
 }
 
+func resolveOptionalCursorSealer(cfgs coreConfigs, deps InfraDeps) (*pagination.Sealer, error) {
+	if deps.CursorSealer == nil && !cfgs.security.PaginationCursor.IsConfigured() && !cfgs.requireCursorSealer {
+		return nil, nil //nolint:nilnil // Pagination cursor sealer is optional unless explicitly configured or required.
+	}
+	return resolveCursorSealer(cfgs.security, deps)
+}
+
 func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly, Extension, error) {
-	var cursorSealer *pagination.Sealer
-	if deps.CursorSealer != nil || cfgs.security.PaginationCursor.IsConfigured() || cfgs.requireCursorSealer {
-		var err error
-		cursorSealer, err = resolveCursorSealer(cfgs.security, deps)
-		if err != nil {
-			return coreAssembly{}, Extension{}, err
-		}
+	cursorSealer, err := resolveOptionalCursorSealer(cfgs, deps)
+	if err != nil {
+		return coreAssembly{}, Extension{}, err
 	}
 	infra := resolveCoreInfra(deps)
 	publisher := initCoreEventPublisher(deps)
@@ -231,6 +244,10 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
 	liveIAM := &liveIAMPort{}
 
+	iamAvatarStorage, ownsIAMAvatarStorage, err := resolveIAMAvatarStorage(cfgs.iam, deps)
+	if err != nil {
+		return coreAssembly{}, Extension{}, err
+	}
 	notifMod := notifications.New(cfgs.notifications, notifications.Dependencies{
 		Pool: deps.Pool, WorkerPool: deps.WorkerPool, LocaleMatcher: localeMatcher, CursorSealer: cursorSealer,
 		MeterProvider: deps.MeterProvider, Logger: deps.Logger, Now: deps.Now,
@@ -241,14 +258,15 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 		WorkerPool: deps.WorkerPool, Events: publisher,
 		Jobs: deps.Enqueuer, Flags: flagEval, FlagRegistry: flagReg, FlagStore: flagStore,
 		BreakerRegistry: breakerReg, Redis: deps.Redis, Limiter: infra.limiter,
-		LocaleMatcher: localeMatcher, CursorSealer: cursorSealer, IAM: liveIAM, Notifications: notifMod,
+		LocaleMatcher: localeMatcher, CursorSealer: cursorSealer, IAM: liveIAM,
+		IAMAvatarsEnabled: iamAvatarStorage != nil, IAMAvatarBaseURL: resolveIAMAvatarBaseURL(cfgs.iam, iamAvatarStorage), Notifications: notifMod,
 		MeterProvider: deps.MeterProvider, TracerProvider: deps.TracerProvider, Logger: deps.Logger,
 		Now: deps.Now, IsDev: IsDevEnv(cfgs.env),
 	})
-	iamMod := buildIAMModule(cfgs.iam, deps, infra, publisher, flagEval, localeMatcher, cursorSealer, notifMod, resolvedExt)
+	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, resolvedExt)
 	liveIAM.mod = iamMod
 
-	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, notifMod, iamMod, resolvedExt)
+	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, iamAvatarStorage, ownsIAMAvatarStorage, notifMod, iamMod, resolvedExt)
 	if err != nil {
 		return coreAssembly{}, Extension{}, err
 	}
@@ -306,6 +324,8 @@ func assembleCoreContainer(
 	ownsFlagReg bool,
 	breakerReg *circuitbreaker.Registry,
 	ownsBreakerReg bool,
+	iamAvatarStorage storage.Store,
+	ownsIAMAvatarStorage bool,
 	notifMod *notifications.Module,
 	iamMod *iam.Module,
 	resolvedExt Extension,
@@ -313,6 +333,11 @@ func assembleCoreContainer(
 	container := app.NewContainer(app.WithLogger(deps.Logger))
 	if ownsBreakerReg {
 		container.Add(breakerReg)
+	}
+	if ownsIAMAvatarStorage {
+		if closer, ok := iamAvatarStorage.(io.Closer); ok && closer != nil {
+			container.Add(closerResource{closer: closer})
+		}
 	}
 	container.Add(notifMod, iamMod)
 	container.Add(resolvedExt.Modules...)
@@ -422,10 +447,40 @@ func initCoreBreakers(deps InfraDeps, flagEval flags.Evaluator) (*circuitbreaker
 	return reg, owns
 }
 
+func resolveIAMAvatarBaseURL(cfg iam.Config, store storage.Store) string {
+	if store == nil {
+		return ""
+	}
+	publicBaseURL := strings.TrimSpace(cfg.PublicBaseURL)
+	if publicBaseURL == "" {
+		publicBaseURL = iam.DefaultConfig().PublicBaseURL
+	}
+	return iampub.AvatarBaseURL(publicBaseURL, cfg.AvatarStorage.NormalizedPublicBaseURL())
+}
+
+func resolveIAMAvatarStorage(cfg iam.Config, deps InfraDeps) (storage.Store, bool, error) {
+	if deps.IAMAvatarStorage != nil {
+		return deps.IAMAvatarStorage, false, nil
+	}
+	var opts []storage.Option
+	if deps.MeterProvider != nil {
+		opts = append(opts, storage.WithMeterProvider(deps.MeterProvider))
+	}
+	if deps.TracerProvider != nil {
+		opts = append(opts, storage.WithTracerProvider(deps.TracerProvider))
+	}
+	store, err := storage.NewOptionalStore(cfg.AvatarStorage, opts...)
+	if err != nil {
+		return nil, false, fmt.Errorf("bootstrap: init iam avatar storage: %w", err)
+	}
+	return store, store != nil, nil
+}
+
 func buildIAMModule(
 	cfg iam.Config,
 	deps InfraDeps,
 	infra coreInfra,
+	avatarStorage storage.Store,
 	publisher events.Publisher,
 	flagEval flags.Evaluator,
 	localeMatcher *i18n.Matcher,
@@ -454,6 +509,7 @@ func buildIAMModule(
 		Jobs:           deps.Enqueuer,
 		Flags:          flagEval,
 		Redis:          deps.Redis,
+		AvatarStorage:  avatarStorage,
 		Limiter:        infra.limiter,
 		LocaleMatcher:  localeMatcher,
 		CursorSealer:   cursorSealer,

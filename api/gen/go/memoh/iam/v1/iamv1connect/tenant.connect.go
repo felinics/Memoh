@@ -34,6 +34,12 @@ const (
 	TenantServiceCreateTenantProcedure = "/memoh.iam.v1.TenantService/CreateTenant"
 	// TenantServiceUpdateTenantProcedure is the procedure name of the TenantService's UpdateTenant RPC.
 	TenantServiceUpdateTenantProcedure = "/memoh.iam.v1.TenantService/UpdateTenant"
+	// TenantServiceUploadTenantAvatarProcedure is the procedure name of the TenantService's
+	// UploadTenantAvatar RPC.
+	TenantServiceUploadTenantAvatarProcedure = "/memoh.iam.v1.TenantService/UploadTenantAvatar"
+	// TenantServiceDeleteTenantAvatarProcedure is the procedure name of the TenantService's
+	// DeleteTenantAvatar RPC.
+	TenantServiceDeleteTenantAvatarProcedure = "/memoh.iam.v1.TenantService/DeleteTenantAvatar"
 	// TenantServiceScheduleTenantDeletionProcedure is the procedure name of the TenantService's
 	// ScheduleTenantDeletion RPC.
 	TenantServiceScheduleTenantDeletionProcedure = "/memoh.iam.v1.TenantService/ScheduleTenantDeletion"
@@ -106,6 +112,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_memoh_iam_v1_tenant_proto.Services().ByName("TenantService").Methods().ByName("UpdateTenant"),
 			Procedure:  TenantServiceUpdateTenantProcedure,
+		}
+	})
+	tenantServiceUploadTenantAvatarSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_tenant_proto.Services().ByName("TenantService").Methods().ByName("UploadTenantAvatar"),
+			Procedure:  TenantServiceUploadTenantAvatarProcedure,
+		}
+	})
+	tenantServiceDeleteTenantAvatarSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_tenant_proto.Services().ByName("TenantService").Methods().ByName("DeleteTenantAvatar"),
+			Procedure:  TenantServiceDeleteTenantAvatarProcedure,
 		}
 	})
 	tenantServiceScheduleTenantDeletionSpec = sync.OnceValue(func() connect.Spec {
@@ -218,6 +238,8 @@ type TenantServiceClient interface {
 	ListMyTenants(context.Context, *v1.ListMyTenantsRequest) (*v1.ListMyTenantsResponse, error)
 	CreateTenant(context.Context, *v1.CreateTenantRequest) (*v1.CreateTenantResponse, error)
 	UpdateTenant(context.Context, *v1.UpdateTenantRequest) (*v1.UpdateTenantResponse, error)
+	UploadTenantAvatar(context.Context, *v1.UploadTenantAvatarRequest) (*v1.UploadTenantAvatarResponse, error)
+	DeleteTenantAvatar(context.Context, *v1.DeleteTenantAvatarRequest) (*v1.DeleteTenantAvatarResponse, error)
 	ScheduleTenantDeletion(context.Context, *v1.ScheduleTenantDeletionRequest) (*v1.ScheduleTenantDeletionResponse, error)
 	RestoreTenant(context.Context, *v1.RestoreTenantRequest) (*v1.RestoreTenantResponse, error)
 	LeaveTenant(context.Context, *v1.LeaveTenantRequest) (*v1.LeaveTenantResponse, error)
@@ -247,6 +269,8 @@ type TenantServiceHandler interface {
 	ListMyTenants(context.Context, *v1.ListMyTenantsRequest) (*v1.ListMyTenantsResponse, error)
 	CreateTenant(context.Context, *v1.CreateTenantRequest) (*v1.CreateTenantResponse, error)
 	UpdateTenant(context.Context, *v1.UpdateTenantRequest) (*v1.UpdateTenantResponse, error)
+	UploadTenantAvatar(context.Context, *v1.UploadTenantAvatarRequest) (*v1.UploadTenantAvatarResponse, error)
+	DeleteTenantAvatar(context.Context, *v1.DeleteTenantAvatarRequest) (*v1.DeleteTenantAvatarResponse, error)
 	ScheduleTenantDeletion(context.Context, *v1.ScheduleTenantDeletionRequest) (*v1.ScheduleTenantDeletionResponse, error)
 	RestoreTenant(context.Context, *v1.RestoreTenantRequest) (*v1.RestoreTenantResponse, error)
 	LeaveTenant(context.Context, *v1.LeaveTenantRequest) (*v1.LeaveTenantResponse, error)
@@ -272,6 +296,8 @@ func RegisterTenantServiceHandler(server *connect.Server, svc TenantServiceHandl
 		connect.Method{Spec: tenantServiceListMyTenantsSpec(), Handler: adapter.listMyTenants},
 		connect.Method{Spec: tenantServiceCreateTenantSpec(), Handler: adapter.createTenant},
 		connect.Method{Spec: tenantServiceUpdateTenantSpec(), Handler: adapter.updateTenant},
+		connect.Method{Spec: tenantServiceUploadTenantAvatarSpec(), Handler: adapter.uploadTenantAvatar},
+		connect.Method{Spec: tenantServiceDeleteTenantAvatarSpec(), Handler: adapter.deleteTenantAvatar},
 		connect.Method{Spec: tenantServiceScheduleTenantDeletionSpec(), Handler: adapter.scheduleTenantDeletion},
 		connect.Method{Spec: tenantServiceRestoreTenantSpec(), Handler: adapter.restoreTenant},
 		connect.Method{Spec: tenantServiceLeaveTenantSpec(), Handler: adapter.leaveTenant},
@@ -306,6 +332,14 @@ func (UnimplementedTenantServiceHandler) CreateTenant(context.Context, *v1.Creat
 
 func (UnimplementedTenantServiceHandler) UpdateTenant(context.Context, *v1.UpdateTenantRequest) (*v1.UpdateTenantResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.TenantService.UpdateTenant is not implemented")
+}
+
+func (UnimplementedTenantServiceHandler) UploadTenantAvatar(context.Context, *v1.UploadTenantAvatarRequest) (*v1.UploadTenantAvatarResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.TenantService.UploadTenantAvatar is not implemented")
+}
+
+func (UnimplementedTenantServiceHandler) DeleteTenantAvatar(context.Context, *v1.DeleteTenantAvatarRequest) (*v1.DeleteTenantAvatarResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.TenantService.DeleteTenantAvatar is not implemented")
 }
 
 func (UnimplementedTenantServiceHandler) ScheduleTenantDeletion(context.Context, *v1.ScheduleTenantDeletionRequest) (*v1.ScheduleTenantDeletionResponse, error) {
@@ -395,6 +429,22 @@ func (c *tenantServiceClient) CreateTenant(ctx context.Context, req *v1.CreateTe
 func (c *tenantServiceClient) UpdateTenant(ctx context.Context, req *v1.UpdateTenantRequest) (*v1.UpdateTenantResponse, error) {
 	var res v1.UpdateTenantResponse
 	if err := c.client.CallUnary(ctx, tenantServiceUpdateTenantSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *tenantServiceClient) UploadTenantAvatar(ctx context.Context, req *v1.UploadTenantAvatarRequest) (*v1.UploadTenantAvatarResponse, error) {
+	var res v1.UploadTenantAvatarResponse
+	if err := c.client.CallUnary(ctx, tenantServiceUploadTenantAvatarSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *tenantServiceClient) DeleteTenantAvatar(ctx context.Context, req *v1.DeleteTenantAvatarRequest) (*v1.DeleteTenantAvatarResponse, error) {
+	var res v1.DeleteTenantAvatarResponse
+	if err := c.client.CallUnary(ctx, tenantServiceDeleteTenantAvatarSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -556,6 +606,30 @@ func (h tenantServiceHandler) updateTenant(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.UpdateTenant(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h tenantServiceHandler) uploadTenantAvatar(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UploadTenantAvatarRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UploadTenantAvatar(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h tenantServiceHandler) deleteTenantAvatar(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteTenantAvatarRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteTenantAvatar(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -83,6 +83,14 @@ type stubTransportService struct {
 	cancelSignupTicket     string
 	cancelSignupErr        error
 	cancelSignupCalls      int
+	lastUploadMyAvatar     public.UploadMyAvatarInput
+	uploadMyAvatarErr      error
+	deleteMyAvatarCalls    int
+	deleteMyAvatarErr      error
+	lastUploadTenantAvatar public.UploadTenantAvatarInput
+	uploadTenantAvatarErr  error
+	deleteTenantAvatarID   public.TenantID
+	deleteTenantAvatarErr  error
 }
 
 func (s *stubTransportService) SendEmailOTP(_ context.Context, _ public.SendEmailOTPInput, _ string) (public.SendEmailOTPResult, error) {
@@ -309,6 +317,28 @@ func (s *stubTransportService) GetMe(_ context.Context, _ public.UserID, _ uuid.
 	return s.users[0], s.stepUpExpiresAt, nil
 }
 
+func (s *stubTransportService) UploadMyAvatar(_ context.Context, in public.UploadMyAvatarInput) (public.User, error) {
+	s.lastUploadMyAvatar = in
+	if s.uploadMyAvatarErr != nil {
+		return public.User{}, s.uploadMyAvatarErr
+	}
+	u := s.users[0]
+	u.AvatarObjectKey = "users/" + u.ID.String() + "/01950000-0000-7000-8000-000000000001.png"
+	s.users[0] = u
+	return u, nil
+}
+
+func (s *stubTransportService) DeleteMyAvatar(_ context.Context, _ public.UserID) (public.User, error) {
+	s.deleteMyAvatarCalls++
+	if s.deleteMyAvatarErr != nil {
+		return public.User{}, s.deleteMyAvatarErr
+	}
+	u := s.users[0]
+	u.AvatarObjectKey = ""
+	s.users[0] = u
+	return u, nil
+}
+
 func (s *stubTransportService) AbortPendingEmailChange(_ context.Context, _ public.SessionActor) error {
 	s.abortedChange = true
 	return nil
@@ -404,6 +434,34 @@ func (s *stubTransportService) UpdateTenant(_ context.Context, in public.UpdateT
 		tm.Slug = *in.Slug
 	}
 	s.tenants[in.TenantID] = tm
+	return tm, nil
+}
+
+func (s *stubTransportService) UploadTenantAvatar(_ context.Context, in public.UploadTenantAvatarInput) (public.Tenant, error) {
+	s.lastUploadTenantAvatar = in
+	if s.uploadTenantAvatarErr != nil {
+		return public.Tenant{}, s.uploadTenantAvatarErr
+	}
+	tm, ok := s.tenants[in.TenantID]
+	if !ok {
+		return public.Tenant{}, apperr.New(apperr.KindNotFound, public.CodeTenantNotFound, "tenant not found")
+	}
+	tm.AvatarObjectKey = "tenants/" + tm.ID.String() + "/01950000-0000-7000-8000-000000000002.png"
+	s.tenants[in.TenantID] = tm
+	return tm, nil
+}
+
+func (s *stubTransportService) DeleteTenantAvatar(_ context.Context, actor public.TenantActor) (public.Tenant, error) {
+	s.deleteTenantAvatarID = actor.TenantID
+	if s.deleteTenantAvatarErr != nil {
+		return public.Tenant{}, s.deleteTenantAvatarErr
+	}
+	tm, ok := s.tenants[actor.TenantID]
+	if !ok {
+		return public.Tenant{}, apperr.New(apperr.KindNotFound, public.CodeTenantNotFound, "tenant not found")
+	}
+	tm.AvatarObjectKey = ""
+	s.tenants[actor.TenantID] = tm
 	return tm, nil
 }
 

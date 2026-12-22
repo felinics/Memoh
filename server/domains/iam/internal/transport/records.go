@@ -62,7 +62,14 @@ func permissionStrings(perms []authctx.Permission) []string {
 	return out
 }
 
-func toProtoUser(u public.User) *iamv1.User {
+func (o Options) avatarURL(objectKey string) string {
+	if !o.AvatarsEnabled {
+		return ""
+	}
+	return public.AvatarURL(public.AvatarBaseURL(o.PublicBaseURL, o.AvatarPublicBaseURL), objectKey)
+}
+
+func (o Options) toProtoUser(u public.User) *iamv1.User {
 	return &iamv1.User{
 		Id:          u.ID.String(),
 		Email:       u.Email,
@@ -70,10 +77,11 @@ func toProtoUser(u public.User) *iamv1.User {
 		CreatedAt:   timestamppb.New(u.CreatedAt),
 		Locale:      u.Locale,
 		Status:      string(u.Status),
+		AvatarUrl:   o.avatarURL(u.AvatarObjectKey),
 	}
 }
 
-func toProtoTenant(t public.Tenant) *iamv1.Tenant {
+func (o Options) toProtoTenant(t public.Tenant) *iamv1.Tenant {
 	return &iamv1.Tenant{
 		Id:          t.ID.String(),
 		Slug:        t.Slug,
@@ -84,10 +92,11 @@ func toProtoTenant(t public.Tenant) *iamv1.Tenant {
 		DeleteAfter: timestamp(t.DeleteAfter),
 		Suspended:   t.IsSuspended(),
 		SuspendedAt: timestamp(t.SuspendedAt),
+		AvatarUrl:   o.avatarURL(t.AvatarObjectKey),
 	}
 }
 
-func toProtoTenantMember(m public.TenantMember) *iamv1.TenantMember {
+func (o Options) toProtoTenantMember(m public.TenantMember) *iamv1.TenantMember {
 	return &iamv1.TenantMember{
 		TenantId:    m.TenantID.String(),
 		UserId:      m.UserID.String(),
@@ -96,11 +105,12 @@ func toProtoTenantMember(m public.TenantMember) *iamv1.TenantMember {
 		Email:       m.Email,
 		DisplayName: m.DisplayName,
 		UserStatus:  string(m.UserStatus),
+		AvatarUrl:   o.avatarURL(m.AvatarObjectKey),
 	}
 }
 
-func toProtoMembership(m public.Membership) *iamv1.TenantMembership {
-	return &iamv1.TenantMembership{Tenant: toProtoTenant(m.Tenant), Member: toProtoTenantMember(m.Member)}
+func (o Options) toProtoMembership(m public.Membership) *iamv1.TenantMembership {
+	return &iamv1.TenantMembership{Tenant: o.toProtoTenant(m.Tenant), Member: o.toProtoTenantMember(m.Member)}
 }
 
 func toProtoSession(s public.SessionView) *iamv1.Session {

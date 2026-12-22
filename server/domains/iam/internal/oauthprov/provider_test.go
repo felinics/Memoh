@@ -150,9 +150,10 @@ func TestExternalHTTPClientSuppressesTraceparentAndRecordsDuration(t *testing.T)
 			})
 		case "/user":
 			writeTestJSON(t, w, map[string]any{
-				"id":    12345,
-				"login": "octocat",
-				"name":  "Octo Cat",
+				"id":         12345,
+				"login":      "octocat",
+				"name":       "Octo Cat",
+				"avatar_url": "https://avatars.githubusercontent.com/u/12345",
 			})
 		case "/user/emails":
 			writeTestJSON(t, w, []map[string]any{
@@ -202,7 +203,7 @@ func TestExternalHTTPClientSuppressesTraceparentAndRecordsDuration(t *testing.T)
 	if err != nil {
 		t.Fatalf("GitHub Exchange failed: %v", err)
 	}
-	if id.Subject != "12345" || id.Email != "octo@example.com" || !id.EmailVerified || id.AuthoritativeEmail {
+	if id.Subject != "12345" || id.Email != "octo@example.com" || !id.EmailVerified || id.AuthoritativeEmail || id.AvatarURL != "https://avatars.githubusercontent.com/u/12345" {
 		t.Fatalf("unexpected GitHub identity: %+v", id)
 	}
 
@@ -296,7 +297,7 @@ func TestOIDCSigningAlgorithmHardening(t *testing.T) {
 		if exchErr != nil {
 			t.Fatalf("default OIDC Exchange(%s) unexpectedly failed: %v", allowed, exchErr)
 		}
-		if id.Subject != "sub-1" || id.Email != "alice@example.com" || !id.EmailVerified || !id.AuthoritativeEmail {
+		if id.Subject != "sub-1" || id.Email != "alice@example.com" || !id.EmailVerified || !id.AuthoritativeEmail || id.AvatarURL != "https://idp.example.com/photos/alice.png" {
 			t.Fatalf("unexpected identity for %s: %+v", allowed, id)
 		}
 	}
@@ -744,6 +745,7 @@ func signTestIDToken(
 		"email":          "alice@example.com",
 		"email_verified": true,
 		"name":           "Alice",
+		"picture":        "https://idp.example.com/photos/alice.png",
 		"iat":            now.Unix(),
 		"exp":            now.Add(10 * time.Minute).Unix(),
 	})

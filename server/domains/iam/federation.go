@@ -53,6 +53,7 @@ func buildFederationWiring(
 		MFATicketTTL:             time.Duration(cfg.FactorChallengeTTLMinutes) * time.Minute,
 		SignupTicketTTL:          time.Duration(cfg.SignupTicketTTLMinutes) * time.Minute,
 		OneTapNonceTTL:           time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,
+		PublicBaseURL:            cfg.PublicBaseURL,
 		FrontendBaseURL:          cfg.FrontendBaseURL,
 		CustomerAuthorizeOrigins: reg.AllowedAuthorizeOrigins(iamspi.IdentityPlaneCustomer),
 		LoginPath:                cfg.Routes.LoginPath,

@@ -62,7 +62,7 @@ func (h *AccountHandler) GetMe(ctx context.Context, _ *iamv1.GetMeRequest) (*iam
 		return nil, err
 	}
 	return noStore(ctx, &iamv1.GetMeResponse{
-		User:            toProtoUser(out),
+		User:            h.options.toProtoUser(out),
 		StepUpExpiresAt: timestamp(stepUpExpiresAt),
 	}), nil
 }
@@ -81,7 +81,37 @@ func (h *AccountHandler) UpdateMyProfile(ctx context.Context, req *iamv1.UpdateM
 	if err != nil {
 		return nil, err
 	}
-	return &iamv1.UpdateMyProfileResponse{User: toProtoUser(out)}, nil
+	return &iamv1.UpdateMyProfileResponse{User: h.options.toProtoUser(out)}, nil
+}
+
+// UploadMyAvatar uploads and sanitizes a new avatar image for the authenticated customer.
+func (h *AccountHandler) UploadMyAvatar(ctx context.Context, req *iamv1.UploadMyAvatarRequest) (*iamv1.UploadMyAvatarResponse, error) {
+	userID, err := customerUserPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := h.identity.UploadMyAvatar(ctx, public.UploadMyAvatarInput{
+		UserID:      userID,
+		ImageData:   req.GetImageData(),
+		ContentType: req.GetContentType(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &iamv1.UploadMyAvatarResponse{User: h.options.toProtoUser(out)}, nil
+}
+
+// DeleteMyAvatar removes the authenticated customer's current avatar.
+func (h *AccountHandler) DeleteMyAvatar(ctx context.Context, _ *iamv1.DeleteMyAvatarRequest) (*iamv1.DeleteMyAvatarResponse, error) {
+	userID, err := customerUserPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := h.identity.DeleteMyAvatar(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return &iamv1.DeleteMyAvatarResponse{User: h.options.toProtoUser(out)}, nil
 }
 
 // DeleteMyAccount erases the signed-in customer's credentials and clears the browser cookie.

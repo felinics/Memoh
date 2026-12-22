@@ -20,6 +20,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/httpclient"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
 const (
@@ -172,6 +173,12 @@ type Config struct {
 	CleanupTimeout            time.Duration            `json:"cleanup_timeout"`
 	Routes                    RoutesConfig             `json:"routes"`
 	OutboundHTTP              httpclient.Config        `json:"outbound_http"`
+	AvatarStorage             storage.StoreConfig      `json:"avatar_storage,omitzero" doc:"Optional dedicated object storage (local filesystem or S3-compatible bucket) and optional CDN public_base_url for user and tenant avatars (omitting or driver=none disables avatar upload)"`
+}
+
+// AvatarStorageConfigured reports whether AvatarStorage selects an active driver or carries driver or public_base_url settings.
+func (c Config) AvatarStorageConfigured() bool {
+	return c.AvatarStorage.IsConfigured()
 }
 
 // Policy converts static AdmissionConfig switches into a runtime public.AdmissionPolicy snapshot.
@@ -398,6 +405,7 @@ func DefaultConfig() Config {
 		CleanupTimeout:            defaultCleanupTimeout,
 		Routes:                    defaultRoutesConfig(),
 		OutboundHTTP:              httpclient.DefaultTrustedConfig(),
+		AvatarStorage:             storage.DefaultStoreConfig(),
 	}
 }
 
@@ -640,6 +648,18 @@ func (c Config) validateRoutesAndSecurity(opts ValidateOptions) error {
 	}
 	if err := c.OutboundHTTP.Validate(); err != nil {
 		return fmt.Errorf("iam: invalid outbound_http config: %w", err)
+	}
+	avatarStorage := c.AvatarStorage.Resolve()
+	if err := avatarStorage.ValidateEnvWithTransport(opts.IsDev, opts.AllowPrivateHTTP); err != nil {
+		return fmt.Errorf("iam: invalid avatar_storage config: %w", err)
+	}
+	if avatarStorage.IsConfigured() {
+		if avatarStorage.MaxUploadBytes < public.AvatarMaxBytes {
+			return fmt.Errorf("iam: avatar_storage.max_upload_bytes must be at least %d", public.AvatarMaxBytes)
+		}
+		if len(avatarStorage.AllowedContentTypes) > 0 && !avatarStorage.AllowsContentType("image/png") {
+			return errors.New("iam: avatar_storage.allowed_content_types must permit image/png")
+		}
 	}
 	if err := c.validateTOTPKeys(); err != nil {
 		return err

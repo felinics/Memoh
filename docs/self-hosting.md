@@ -6,7 +6,7 @@ This guide shows you how to deploy standalone `memoh-oss` for yourself or a smal
 
 By default, `memoh-oss` runs in single-tenant mode and exposes only port `:18080`. It includes Argon2id local password login, a first-run web setup flow, and an in-memory rate limiter. You do not need Redis, an SMTP server, or an external identity provider to start.
 
-The 2-container Compose stack in [`deploy/compose.yaml`](../deploy/compose.yaml) runs only `memoh-oss` and `postgres:18-alpine`. It boots from environment variables and needs no YAML config file.
+The 2-container Compose stack in [`deploy/compose.yaml`](../deploy/compose.yaml) runs only `memoh-oss` and `postgres:18-alpine`. It boots from environment variables, needs no YAML config file, and mounts a persistent `memoh_data` volume at `/var/lib/memoh` so local avatar uploads work out of the box without S3.
 
 Follow these steps to start a 2-container instance:
 
@@ -131,6 +131,32 @@ Configure Redis 8 (`redis.addrs`) when you run multiple replicas or want shared 
 - `cluster`: enables native cluster slot discovery and `MOVED`/`ASK` redirects, supporting both single discovery/configuration endpoints (such as AWS ElastiCache Cluster/Serverless, GCP Memorystore Cluster, and Azure Managed Redis OSS Cluster) and multi-seed address lists (requires `redis.db: 0`).
 - `sentinel`: follows the primary via Sentinel endpoints (requires `redis.master_name`; configure `redis.sentinel_username` and `redis.sentinel_password` independently when Sentinel authentication or ACLs are enabled).
 
+### Avatar storage and CDN delivery
+
+`iam.avatar_storage` selects the avatar storage driver through `driver`:
+
+| Driver | Default use case | Behavior |
+| --- | --- | --- |
+| `none` | Go binary default when omitted | Disables avatar uploads (`SiteCapabilities.features` omits `iam.avatar_upload`, read RPCs omit `avatar_url`, and upload or delete RPCs return `iam.avatar_upload_disabled`). |
+| `local` | Default in `deploy/compose.yaml`, `deploy/configs/oss.selfhost.example.yaml`, and `deploy/configs/oss.yaml` | Stores sanitized PNG avatars under `iam.avatar_storage.local.dir` using atomic `os.Root` writes and empty parent-directory cleanup. Use `local` only on single-node deployments where API and workers share one filesystem. |
+| `s3` | Multi-replica or split API and worker deployments | Stores avatars in a dedicated S3-compatible bucket (`iam.avatar_storage.s3.*`) on AWS S3, Cloudflare R2, MinIO, or RustFS. |
+
+The official container image pre-creates `/var/lib/memoh/avatars` owned by UID and GID `65532` so fresh Docker volumes mounted at `/var/lib/memoh` work with the nonroot distroless user. Startup fails fast if `iam.avatar_storage` mixes settings from different drivers, omits required driver fields, sets invalid limits (`max_upload_bytes < 2 MiB` or disallowing `image/png`), or uses plain HTTP or weak dev credentials under `strict_tls`.
+
+When using `driver: s3`, grant the bucket credentials `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` so missing keys return `404 NoSuchKey` instead of `403 AccessDenied`. In split API and worker deployments, configure the same `s3` block on both processes so durable `iam.avatar.delete` jobs and `PurgeExpiredTenant` delete old objects reliably. If you switch `deploy/compose.yaml` from `local` to `s3` or `none`, remove `MEMOH_IAM__AVATAR_STORAGE__LOCAL__DIR` because cross-driver fields fail startup validation.
+
+Avatar serving supports two delivery modes:
+
+- **Direct CDN origin (set `iam.avatar_storage.public_base_url`)**: Read RPCs emit `<public_base_url>/<object_key>` directly, and the API disables the `/auth/v1/avatars/*` proxy route (`404` with `Cache-Control: no-store`). Uploads stamp `Content-Type: image/png`, `Cache-Control: public, max-age=31536000, immutable`, and `Content-Disposition: inline` onto S3-compatible objects. Use a dedicated cookie-less domain (such as `https://avatars.example.com`) and configure your CDN (for example Cloudflare R2 Custom Domain with `r2.dev` disabled, or AWS CloudFront Origin Access Control with S3 Block Public Access enabled and `s3:GetObject` only) to add `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, and `Cross-Origin-Resource-Policy: cross-origin` while keeping error-caching TTL low (`0–5 s`).
+- **API origin proxy (omit `iam.avatar_storage.public_base_url`)**: Read RPCs emit `<iam.public_base_url>/auth/v1/avatars/<object_key>`, served by unauthenticated `GET` and `HEAD /auth/v1/avatars/{kind}/{id}/{file}`. The endpoint skips cookie session lookups, omits `Set-Cookie`, `Vary: Origin`, and credentialed CORS headers, supports `If-None-Match` (`304 Not Modified`), sends `Cache-Control: public, max-age=31536000, immutable` and the full security headers on `200` and `304`, and sends `Cache-Control: no-store` on all error responses (`404`, `503`, `401`). When placing a CDN or reverse proxy (Cloudflare, CloudFront, Nginx, or Caddy) in front of the API, add a cache rule for `/auth/v1/avatars/*` that ignores or strips incoming `Cookie` headers so signed-in browsers share one cache entry.
+
+When avatar storage is enabled:
+
+- Every uploaded avatar is capped at `2 MiB`, sniffed by magic bytes to allow only PNG, JPEG, GIF, and WebP (rejecting SVG, HTML, XML, and PDF payloads), bounds-checked before decoding (`<= 4096x4096`, `<= 16,777,216` pixels, and `<= 64 MiB` decoded footprint), oriented according to JPEG EXIF Orientation (`1..8`), center-cropped to a square, resized to `256x256`, and re-encoded as a metadata-free static PNG. Multi-frame GIF and WebP uploads extract the first frame as a static PNG.
+- Avatars are stored under random versioned object keys (`users/<user_id>/<uuidv7>.png` and `tenants/<tenant_id>/<uuidv7>.png`).
+- During new-account OIDC, Google One Tap, or GitHub signup, `memoh-oss` performs best-effort HTTPS-only avatar ingestion through an SSRF-hardened client (`5 s` timeout, `2 MiB` cap, up to 3 HTTPS redirects with `Referer` stripped, private and loopback addresses blocked, and signed query strings redacted from errors and telemetry). Third-party avatar URLs are never persisted in PostgreSQL, and fetch or sanitization errors never block signup.
+- In `multi_tenant` mode, initial personal team creation (`CREATE_PERSONAL`) writes an independent copy of the ingested avatar under `tenants/<tenant_id>/<uuidv7>.png`. Single-tenant `BOOTSTRAP_INSTANCE` and manual `CreateTenant` calls never copy a user's avatar.
+
 ## Configuration loading and YAML reference
 
 `memoh-oss` loads configuration in four layers, where later layers override earlier ones:
@@ -168,6 +194,10 @@ iam:
     allow_tenant_invite_signup: true
   local_password:
     enabled: true
+  avatar_storage:
+    driver: local
+    local:
+      dir: "/var/lib/memoh/avatars"
 ```
 
 `memoh-oss` runs 24 default River worker slots across four standard queues (`default`: 8, `domain_events`: 12, `scheduler`: 2, `maintenance`: 2). Startup checks database pool headroom against your effective worker concurrency (including `worker.default_queue_workers` and `worker.queue_workers` overrides):
@@ -301,6 +331,16 @@ iam:
     rp_id: "example.com"
     rp_display_name: "Memoh"
     rp_origins: ["https://app.example.com"]
+  # Optional dedicated S3-compatible bucket for user and team avatars (omitting or driver: none disables avatar upload):
+  # avatar_storage:
+  #   driver: s3
+  #   public_base_url: "https://avatars.example.com" # optional external CDN origin (disables /auth/v1/avatars/* proxy)
+  #   s3:
+  #     endpoint: "https://s3.us-east-1.amazonaws.com"
+  #     bucket: "memoh-avatars"
+  #     region: "us-east-1"
+  #     access_key_id: "" # inject via MEMOH_IAM__AVATAR_STORAGE__S3__ACCESS_KEY_ID_FILE
+  #     secret_access_key: "" # inject via MEMOH_IAM__AVATAR_STORAGE__S3__SECRET_ACCESS_KEY_FILE
   # Provision individual keys via *_FILE for independent rotation,
   # or set MEMOH_SECURITY__SECRET_KEY_FILE for HKDF derivation.
 
@@ -336,7 +376,7 @@ Inject secrets with `MEMOH_*_FILE` environment variables pointing to mounted sec
 
 ## Backup, point-in-time recovery, and failed migrations
 
-PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `sys_*`, `river_*`, and `goose_db_version`). If domain object storage is enabled, back up each configured S3 bucket as well. Redis stores only ephemeral rate limits and ceremony state.
+PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `sys_*`, `river_*`, and `goose_db_version`). When avatar storage is enabled, back up either the local `memoh_data` volume (`iam.avatar_storage.local.dir`) or each configured S3 bucket as well. Redis stores only ephemeral rate limits and ceremony state.
 
 **Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Flush Redis instead so caches and pending ceremonies cannot diverge from restored database state.
 

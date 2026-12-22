@@ -28,6 +28,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
 // Standard domain event River queue aliases.
@@ -52,54 +53,57 @@ type IAMPort interface {
 // InfraDeps carries optional live runtime handles injected explicitly by cmd/ entrypoints.
 // Passing a zero-value InfraDeps constructs routers, ConnectRPC registrars, and worker registries safely offline.
 type InfraDeps struct {
-	Pool            *db.Pool
-	WorkerPool      *db.Pool
-	SystemReader    db.SystemReadRunner
-	GlobalReader    db.GlobalReader
-	Redis           *redis.Client
-	Limiter         redis.RateLimiter
-	Enqueuer        jobs.Enqueuer
-	Flags           flags.Evaluator
-	FlagRegistry    *flags.Registry
-	BreakerRegistry *circuitbreaker.Registry
-	CursorSealer    *pagination.Sealer
-	Logger          *slog.Logger
-	ReadyChecks     []httpkit.ReadinessCheck
-	Env             string
-	Security        *SecurityConfig
-	Worker          *jobs.WorkerConfig
-	Events          *events.Config
-	I18N            *i18n.Config
-	IAM             *iam.Config
-	Notifications   *notifications.Config
-	MeterProvider   metric.MeterProvider
-	TracerProvider  trace.TracerProvider
-	Now             func() time.Time
+	Pool             *db.Pool
+	WorkerPool       *db.Pool
+	SystemReader     db.SystemReadRunner
+	GlobalReader     db.GlobalReader
+	Redis            *redis.Client
+	Limiter          redis.RateLimiter
+	IAMAvatarStorage storage.Store
+	Enqueuer         jobs.Enqueuer
+	Flags            flags.Evaluator
+	FlagRegistry     *flags.Registry
+	BreakerRegistry  *circuitbreaker.Registry
+	CursorSealer     *pagination.Sealer
+	Logger           *slog.Logger
+	ReadyChecks      []httpkit.ReadinessCheck
+	Env              string
+	Security         *SecurityConfig
+	Worker           *jobs.WorkerConfig
+	Events           *events.Config
+	I18N             *i18n.Config
+	IAM              *iam.Config
+	Notifications    *notifications.Config
+	MeterProvider    metric.MeterProvider
+	TracerProvider   trace.TracerProvider
+	Now              func() time.Time
 }
 
 // CoreRuntime exposes constructed OSS core modules and infrastructure ports to overlay extensions.
 type CoreRuntime struct {
-	Pool            *db.Pool
-	SystemReader    db.SystemReadRunner
-	GlobalReader    db.GlobalReader
-	WorkerPool      *db.Pool
-	Events          events.Publisher
-	Jobs            jobs.Enqueuer
-	Flags           flags.Evaluator
-	FlagRegistry    *flags.Registry
-	FlagStore       *flags.Store
-	BreakerRegistry *circuitbreaker.Registry
-	Redis           *redis.Client
-	Limiter         redis.RateLimiter
-	LocaleMatcher   *i18n.Matcher
-	CursorSealer    *pagination.Sealer
-	IAM             IAMPort
-	Notifications   *notifications.Module
-	MeterProvider   metric.MeterProvider
-	TracerProvider  trace.TracerProvider
-	Logger          *slog.Logger
-	Now             func() time.Time
-	IsDev           bool
+	Pool              *db.Pool
+	SystemReader      db.SystemReadRunner
+	GlobalReader      db.GlobalReader
+	WorkerPool        *db.Pool
+	Events            events.Publisher
+	Jobs              jobs.Enqueuer
+	Flags             flags.Evaluator
+	FlagRegistry      *flags.Registry
+	FlagStore         *flags.Store
+	BreakerRegistry   *circuitbreaker.Registry
+	Redis             *redis.Client
+	Limiter           redis.RateLimiter
+	LocaleMatcher     *i18n.Matcher
+	CursorSealer      *pagination.Sealer
+	IAM               IAMPort
+	IAMAvatarsEnabled bool
+	IAMAvatarBaseURL  string
+	Notifications     *notifications.Module
+	MeterProvider     metric.MeterProvider
+	TracerProvider    trace.TracerProvider
+	Logger            *slog.Logger
+	Now               func() time.Time
+	IsDev             bool
 }
 
 // Extension allows an optional host module to inject IAM and Notifications SPI extensions,

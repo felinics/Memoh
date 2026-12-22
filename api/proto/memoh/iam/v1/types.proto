@@ -14,6 +14,7 @@ message User {
   google.protobuf.Timestamp created_at = 4;
   string locale = 5;
   string status = 6;
+  string avatar_url = 7;
 }
 
 // Tenant represents a root isolation boundary.
@@ -27,6 +28,7 @@ message Tenant {
   google.protobuf.Timestamp delete_after = 7;
   bool suspended = 8;
   google.protobuf.Timestamp suspended_at = 9;
+  string avatar_url = 10;
 }
 
 // TenantMember binds a User to a Tenant with an explicit role and hydrated user summary.
@@ -38,6 +40,7 @@ message TenantMember {
   string email = 5;
   string display_name = 6;
   string user_status = 7;
+  string avatar_url = 8;
 }
 
 // TenantMembership pairs a Tenant with the caller's membership record.

@@ -2,7 +2,15 @@ package public
 
 import (
 	"context"
+	"strings"
 	"time"
+)
+
+// AvatarRoutePrefix is the public unauthenticated HTTP path prefix serving immutable sanitized avatars.
+const (
+	AvatarRoutePrefix = "/auth/v1/avatars"
+	// AvatarMaxBytes is the maximum accepted upload and served avatar byte size (2 MiB).
+	AvatarMaxBytes = 2 << 20
 )
 
 // TenantSummary returns both the Tenant record and its primary OWNER in a single read transaction.
@@ -67,6 +75,8 @@ type User struct {
 	EmailNormalized string
 	// DisplayName is the user human-readable name.
 	DisplayName string
+	// AvatarObjectKey is the internal object storage key for the user's sanitized PNG avatar, or empty when unset.
+	AvatarObjectKey string
 	// Status tracks whether the user account is active, suspended, or deleted.
 	Status UserStatus
 	// ExternalID stores the linked external OIDC/OAuth subject when provisioned via SSO.
@@ -89,6 +99,8 @@ type Tenant struct {
 	Slug string
 	// DisplayName is the human-readable name of the tenant.
 	DisplayName string
+	// AvatarObjectKey is the internal object storage key for the tenant's sanitized PNG avatar, or empty when unset.
+	AvatarObjectKey string
 	// CreatedBy identifies the user that originally created the tenant.
 	CreatedBy UserID
 	// Status tracks active, scheduled-deletion, or purged lifecycle state.
@@ -117,6 +129,8 @@ type TenantMember struct {
 	Email string
 	// DisplayName is the hydrated member display name when joined with iam_users.
 	DisplayName string
+	// AvatarObjectKey is the hydrated member avatar object key when joined with iam_users.
+	AvatarObjectKey string
 	// UserStatus is the hydrated member account lifecycle status when joined with iam_users.
 	UserStatus UserStatus
 }
@@ -158,4 +172,30 @@ type AdminEmailChangeResult struct {
 // IsSuspended reports whether the tenant is currently under administrative suspension.
 func (t Tenant) IsSuspended() bool {
 	return t.SuspendedAt != nil
+}
+
+// AvatarBaseURL resolves the public serving base URL for avatars.
+// When avatarPublicBaseURL is non-empty, it returns the trimmed external CDN or static origin base URL.
+// Otherwise, when apiPublicBaseURL is non-empty, it returns <apiPublicBaseURL>/auth/v1/avatars.
+// Returns empty string when both inputs are blank.
+func AvatarBaseURL(apiPublicBaseURL, avatarPublicBaseURL string) string {
+	if cdnBase := strings.TrimRight(strings.TrimSpace(avatarPublicBaseURL), "/"); cdnBase != "" {
+		return cdnBase
+	}
+	if apiBase := strings.TrimRight(strings.TrimSpace(apiPublicBaseURL), "/"); apiBase != "" {
+		return apiBase + AvatarRoutePrefix
+	}
+	return ""
+}
+
+// AvatarURL formats an internal avatar object key into its public read-only serving URL
+// using a resolved avatar serving base URL returned by AvatarBaseURL.
+// Returns empty string when either avatarBaseURL or objectKey is blank.
+func AvatarURL(avatarBaseURL, objectKey string) string {
+	base := strings.TrimRight(strings.TrimSpace(avatarBaseURL), "/")
+	key := strings.TrimLeft(strings.TrimSpace(objectKey), "/")
+	if base == "" || key == "" {
+		return ""
+	}
+	return base + "/" + key
 }

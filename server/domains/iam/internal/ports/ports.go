@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"io"
 	"time"
 	"uuid"
 
@@ -20,6 +21,7 @@ type UserCoreRepository interface {
 	ListUsersByNormalizedEmails(ctx context.Context, r db.GlobalReader, normalizedEmails []string) ([]public.User, error)
 	HasActiveUserByNormalizedEmail(ctx context.Context, r db.GlobalReader, normalizedEmail string) (bool, error)
 	UpdateUserProfile(ctx context.Context, exec db.GlobalExec, id public.UserID, displayName, locale string, updatedAt time.Time) (public.User, error)
+	UpdateUserAvatar(ctx context.Context, exec db.GlobalExec, id public.UserID, avatarObjectKey string, updatedAt time.Time) (public.User, error)
 	UpdateUserStatus(ctx context.Context, exec db.GlobalExec, id public.UserID, status public.UserStatus, updatedAt time.Time) (public.User, error)
 	UpdateUserEmail(ctx context.Context, tx db.GlobalTx, id public.UserID, normalizedEmail string, updatedAt time.Time) error
 	BumpUserCredentialsRevokedAt(ctx context.Context, tx db.WriteTx, userID public.UserID, at time.Time) error
@@ -93,6 +95,7 @@ type TenantCoreRepository interface {
 	UpdateTenantStatus(ctx context.Context, tx db.Tx, tenantID public.TenantID, status public.TenantStatus, deleteAfter *time.Time, at time.Time) (public.Tenant, error)
 	UpdateTenantSuspension(ctx context.Context, tx db.Tx, tenantID public.TenantID, suspendedAt *time.Time, at time.Time) (public.Tenant, error)
 	UpdateTenantProfile(ctx context.Context, tx db.Tx, tenantID public.TenantID, displayName, slug string, at time.Time) (public.Tenant, error)
+	UpdateTenantAvatar(ctx context.Context, tx db.Tx, tenantID public.TenantID, avatarObjectKey string, at time.Time) (public.Tenant, error)
 	LockTenantOwner(ctx context.Context, tx db.WriteTx, ownerID public.UserID) error
 	LockTenantLifecycle(ctx context.Context, tx db.WriteTx, tenantID public.TenantID) error
 }
@@ -283,6 +286,21 @@ type WebAuthnProvider interface {
 	FinishDiscoverableLogin(user public.User, keys []Passkey, stateJSON []byte, rawResponseJSON string) (WebAuthnAssertionResult, error)
 	BeginUserLogin(user public.User, keys []Passkey, browserSessionID *uuid.UUID) (optionsJSON string, stateJSON []byte, err error)
 	FinishUserLogin(user public.User, keys []Passkey, stateJSON []byte, expectedBrowserSessionID *uuid.UUID, rawResponseJSON string) (WebAuthnAssertionResult, error)
+}
+
+// AvatarStore isolates image sanitization, SSRF-hardened external avatar ingest, key validation,
+// and object storage operations behind a narrow port.
+type AvatarStore interface {
+	Process(ctx context.Context, raw []byte, declaredContentType string) ([]byte, error)
+	NewUserKey(userID public.UserID) (string, error)
+	NewTenantKey(tenantID public.TenantID) (string, error)
+	ValidatePath(kind, id, file string) (string, error)
+	Put(ctx context.Context, key string, pngBytes []byte) error
+	Head(ctx context.Context, key string) (int64, error)
+	Open(ctx context.Context, key string) (io.ReadCloser, int64, error)
+	Delete(ctx context.Context, key string) error
+	DeleteBestEffort(ctx context.Context, key string)
+	FetchAndProcess(ctx context.Context, rawURL string) ([]byte, error)
 }
 
 // Repositories bundles the narrow persistence ports implemented by internal/store.

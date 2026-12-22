@@ -27,6 +27,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
 type expectedRule struct {
@@ -101,6 +102,7 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	}
 	accountRules := map[string]expectedRule{
 		"GetMe": reqRule(authctx.SelfRead), "UpdateMyProfile": reqRule(""), "DeleteMyAccount": reqRule(""),
+		"UploadMyAvatar": reqRule(""), "DeleteMyAvatar": reqRule(""),
 		"ListSessions": reqRule(""), "RevokeSession": reqRule(""), "RevokeOtherSessions": reqRule(""),
 		"BeginPasskeyRegistration": reqRule(""), "FinishPasskeyRegistration": reqRule(""),
 		"ListPasskeys": reqRule(""), "RenamePasskey": reqRule(""), "DeletePasskey": reqRule(""),
@@ -114,7 +116,8 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	}
 	tenantRules := map[string]expectedRule{
 		"GetCurrentTenant": reqRule(public.PermTenantRead), "ListMyTenants": reqRule(authctx.SelfRead), "CreateTenant": reqRule(""),
-		"UpdateTenant": reqRule(public.PermTenantWrite), "ScheduleTenantDeletion": reqRule(public.PermTenantDelete), "RestoreTenant": reqRule(public.PermTenantDelete),
+		"UpdateTenant": reqRule(public.PermTenantWrite), "UploadTenantAvatar": reqRule(public.PermTenantWrite), "DeleteTenantAvatar": reqRule(public.PermTenantWrite),
+		"ScheduleTenantDeletion": reqRule(public.PermTenantDelete), "RestoreTenant": reqRule(public.PermTenantDelete),
 		"LeaveTenant": reqRule(public.PermTenantRead), "TransferTenantOwnership": reqRule(public.PermTenantTransfer),
 		"ListTenantMembers": reqRule(public.PermMemberRead), "UpdateTenantMemberRole": reqRule(public.PermMemberManage), "RemoveTenantMember": reqRule(public.PermMemberManage),
 		"CreateTenantInvitation": reqRule(public.PermInvitationManage), "ListTenantInvitations": reqRule(public.PermMemberRead),
@@ -217,6 +220,22 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
 	if ed, ok := rpckit.ExtractErrorDetail(err); !ok || ed.GetMetadata()["required_permission"] != string(public.PermTenantWrite) {
 		t.Fatalf("expected required_permission=%s in ErrorDetail, got %+v", public.PermTenantWrite, ed)
+	}
+
+	// MEMBER role calling UploadTenantAvatar / DeleteTenantAvatar -> CodePermissionDenied + required_permission=iam:tenant:write.
+	uploadCtx, uploadInfo := connect.NewClientContext(t.Context())
+	uploadInfo.RequestHeader().Set("Authorization", "Bearer member-only")
+	_, err = tenantClient.UploadTenantAvatar(uploadCtx, &iamv1.UploadTenantAvatarRequest{ImageData: []byte("not-a-png")})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
+	if ed, ok := rpckit.ExtractErrorDetail(err); !ok || ed.GetMetadata()["required_permission"] != string(public.PermTenantWrite) {
+		t.Fatalf("expected required_permission=%s on UploadTenantAvatar, got %+v", public.PermTenantWrite, ed)
+	}
+	delAvatarCtx, delAvatarInfo := connect.NewClientContext(t.Context())
+	delAvatarInfo.RequestHeader().Set("Authorization", "Bearer member-only")
+	_, err = tenantClient.DeleteTenantAvatar(delAvatarCtx, &iamv1.DeleteTenantAvatarRequest{})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
+	if ed, ok := rpckit.ExtractErrorDetail(err); !ok || ed.GetMetadata()["required_permission"] != string(public.PermTenantWrite) {
+		t.Fatalf("expected required_permission=%s on DeleteTenantAvatar, got %+v", public.PermTenantWrite, ed)
 	}
 }
 
@@ -332,6 +351,20 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 	}
 	if got := defaultMod.SiteFeatures(); !slices.Equal(got, []string{"iam.invite_link"}) {
 		t.Fatalf("default OSS SiteFeatures() without TOTP key = %v, want [iam.invite_link]", got)
+	}
+	avatarStore, err := storage.NewStore(storage.StoreConfig{
+		Driver: storage.DriverLocal,
+		Local:  storage.LocalConfig{Dir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatalf("storage.NewStore: %v", err)
+	}
+	if closer, ok := avatarStore.(interface{ Close() error }); ok {
+		t.Cleanup(func() { _ = closer.Close() })
+	}
+	withAvatarMod := iam.New(iam.DefaultConfig(), iam.Dependencies{AvatarStorage: avatarStore})
+	if got := withAvatarMod.SiteFeatures(); !slices.Equal(got, []string{"iam.avatar_upload", "iam.invite_link"}) {
+		t.Fatalf("SiteFeatures() with AvatarStorage = %v, want [iam.avatar_upload iam.invite_link]", got)
 	}
 	if err := defaultMod.ValidatePrimaryAuth(); err != nil {
 		t.Fatalf("default OSS ValidatePrimaryAuth() failed: %v", err)

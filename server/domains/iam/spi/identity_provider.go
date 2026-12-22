@@ -40,6 +40,8 @@ type ExternalAuthIdentity struct {
 	Email string
 	// DisplayName is the user display name returned by the provider, if available.
 	DisplayName string
+	// AvatarURL is an optional external profile picture URL returned by the provider for best-effort signup ingest.
+	AvatarURL string
 	// EmailVerified reports whether the provider asserts the email address is verified.
 	EmailVerified bool
 	// AuthoritativeEmail reports whether the verified email claim is authoritative for this identity.

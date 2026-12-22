@@ -155,6 +155,8 @@ type Router struct {
 	connectProcedures map[string]map[string]struct{}
 	crossSitePosts    []string
 	ceremonyCookies   map[string][]string
+	skipCookieAuth    map[string]struct{}
+	publicCacheable   map[string]struct{}
 	draining          atomic.Bool
 }
 
@@ -356,6 +358,37 @@ func (rt *Router) captureCeremonyCookies(ctx context.Context, r *http.Request) c
 		}
 	}
 	return WithCeremonyCookies(ctx, values)
+}
+
+func (rt *Router) shouldSkipCookieAuth(r *http.Request) bool {
+	if rt == nil || r == nil || rt.mux == nil {
+		return false
+	}
+	_, pattern := rt.mux.Handler(r)
+	if pattern == "" {
+		return false
+	}
+	rt.mu.RLock()
+	_, ok := rt.skipCookieAuth[pattern]
+	rt.mu.RUnlock()
+	return ok
+}
+
+func (rt *Router) isPublicCacheable(r *http.Request) bool {
+	if rt == nil || r == nil || rt.mux == nil {
+		return false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	_, pattern := rt.mux.Handler(r)
+	if pattern == "" {
+		return false
+	}
+	rt.mu.RLock()
+	_, ok := rt.publicCacheable[pattern]
+	rt.mu.RUnlock()
+	return ok
 }
 
 func (rt *Router) recordRoute(meta RouteMeta) {

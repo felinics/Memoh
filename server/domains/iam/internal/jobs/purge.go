@@ -16,6 +16,7 @@ import (
 
 const (
 	defaultPurgeTimeout         = 30 * time.Second
+	defaultAvatarDeleteTimeout  = 30 * time.Second
 	defaultPurgeSweeperInterval = 15 * time.Minute
 	defaultPurgeSweeperTimeout  = 30 * time.Second
 	defaultPurgeSweeperPageSize = 100
@@ -26,7 +27,15 @@ const (
 	defaultCleanupMaxBatches    = 10
 )
 
-var errTenantPurgeSweeperEnqueuerUnconfigured = errors.New("iam: tenant purge sweeper enqueuer is not configured")
+var (
+	errTenantPurgeSweeperEnqueuerUnconfigured = errors.New("iam: tenant purge sweeper enqueuer is not configured")
+	errAvatarDeleteStorageUnconfigured        = errors.New("iam: avatar storage is not configured on worker")
+)
+
+// AvatarDeleter idempotently deletes a superseded or erased avatar object from dedicated IAM storage.
+type AvatarDeleter interface {
+	Delete(ctx context.Context, key string) error
+}
 
 // TenantPurger finalizes a scheduled tenant deletion after its grace period expires and scans overdue tenants for recovery.
 type TenantPurger interface {
@@ -42,6 +51,7 @@ type OperationalCleaner interface {
 // Options configures IAM background task, periodic sweeper, and periodic cleanup scheduling.
 type Options struct {
 	Enqueuer             kerneljobs.Enqueuer
+	Avatars              AvatarDeleter
 	PurgeSweeperInterval time.Duration
 	PurgeSweeperTimeout  time.Duration
 	PurgeSweeperPageSize int
@@ -78,6 +88,19 @@ func Register(reg *kerneljobs.Registry, purger TenantPurger, cleaner Operational
 		return
 	}
 	app.RegisterStandardQueues(reg)
+	kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[ports.AvatarDeleteJobArgs]{
+		Timeout: defaultAvatarDeleteTimeout,
+		Recovery: kerneljobs.Recovery{
+			Kind:   kerneljobs.RecoveryDisposable,
+			Reason: "database avatar_object_key is already cleared or superseded in the committing transaction; failed deletes retry up to 12 attempts and remaining unreferenced blobs are reclaimed by bucket lifecycle rules",
+		},
+		Handle: func(ctx context.Context, job kerneljobs.Job[ports.AvatarDeleteJobArgs]) error {
+			if opts.Avatars == nil {
+				return errAvatarDeleteStorageUnconfigured
+			}
+			return opts.Avatars.Delete(ctx, job.Args.ObjectKey)
+		},
+	})
 	if purger != nil {
 		kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[ports.TenantPurgeJobArgs]{
 			Timeout: defaultPurgeTimeout,

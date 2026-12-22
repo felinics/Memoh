@@ -64,6 +64,7 @@ type VerifiedSignup struct {
 	SignupInviteCode       string
 	UserDisplayName        string
 	TenantDisplayName      string
+	SuggestedAvatarURL     string
 	AuthMethod             string
 	SessionAssurance       shared.SessionAssurance
 	AcceptedLegalDocuments []public.LegalDocument
@@ -887,17 +888,12 @@ func (s *Service) ProvisionVerifiedUser(ctx context.Context, in VerifiedSignup, 
 		return public.LoginResult{}, shared.NotConfigured("tenant database transactor")
 	}
 	userID := public.NewUserID()
-	tenantID := decision.Invite.TenantID
-	if tenantID.IsZero() && !decision.SingleTenantJoinTenantID.IsZero() {
-		tenantID = decision.SingleTenantJoinTenantID
-	}
-	if tenantID.IsZero() {
-		tenantID = public.NewTenantID()
-	}
+	tenantID, willCreatePersonalTenant := resolveSignupTenantTarget(decision)
+	userAvatarKey, tenantAvatarKey := s.ingestSignupAvatars(ctx, in.SuggestedAvatarURL, userID, tenantID, willCreatePersonalTenant)
 	var out public.LoginResult
 	provision := func(txCtx context.Context, tx db.Tx) error {
 		var err error
-		out, err = s.provisionInTenant(txCtx, tx, in, decision, userID, tenantID)
+		out, err = s.provisionInTenant(txCtx, tx, in, decision, userID, tenantID, userAvatarKey, tenantAvatarKey)
 		return err
 	}
 	var err error
@@ -910,6 +906,7 @@ func (s *Service) ProvisionVerifiedUser(ctx context.Context, in VerifiedSignup, 
 		err = s.provisionNewTenantUserWithSlugRetry(ctx, userID, tenantID, provision)
 	}
 	if err != nil {
+		s.cleanupSignupAvatars(ctx, userAvatarKey, tenantAvatarKey)
 		return public.LoginResult{}, err
 	}
 	return out, nil
@@ -921,6 +918,7 @@ func (s *Service) provisionSingleTenantBootstrap(ctx context.Context, in Verifie
 	}
 	userID := public.NewUserID()
 	tenantID := public.NewTenantID()
+	userAvatarKey, _ := s.ingestSignupAvatars(ctx, in.SuggestedAvatarURL, userID, tenantID, false)
 	var (
 		out              public.LoginResult
 		racedInitialized public.TenantID
@@ -929,10 +927,11 @@ func (s *Service) provisionSingleTenantBootstrap(ctx context.Context, in Verifie
 		out = public.LoginResult{}
 		racedInitialized = public.TenantID{}
 		var txErr error
-		out, racedInitialized, txErr = s.executeSingleTenantBootstrapTx(txCtx, gtx, in, decision, userID, tenantID)
+		out, racedInitialized, txErr = s.executeSingleTenantBootstrapTx(txCtx, gtx, in, decision, userID, tenantID, userAvatarKey)
 		return txErr
 	})
 	if err != nil {
+		s.cleanupSignupAvatars(ctx, userAvatarKey, "")
 		if !racedInitialized.IsZero() {
 			s.recordInstanceInitialized(racedInitialized)
 		}
@@ -958,6 +957,7 @@ func (s *Service) executeSingleTenantBootstrapTx(
 	decision LoginDecision,
 	userID public.UserID,
 	tenantID public.TenantID,
+	userAvatarKey string,
 ) (public.LoginResult, public.TenantID, error) {
 	if lockErr := s.instanceState.LockInstanceBootstrap(txCtx, gtx); lockErr != nil {
 		return public.LoginResult{}, public.TenantID{}, lockErr
@@ -972,7 +972,7 @@ func (s *Service) executeSingleTenantBootstrapTx(
 	var out public.LoginResult
 	if scopeErr := db.WithTenantScope(txCtx, gtx, tenantID.UUID(), func(tenantCtx context.Context, tx db.Tx) error {
 		var provErr error
-		out, provErr = s.provisionInTenant(tenantCtx, tx, in, decision, userID, tenantID)
+		out, provErr = s.provisionInTenant(tenantCtx, tx, in, decision, userID, tenantID, userAvatarKey, "")
 		return provErr
 	}); scopeErr != nil {
 		return public.LoginResult{}, public.TenantID{}, scopeErr
@@ -1041,7 +1041,77 @@ func (s *Service) provisionNewTenantUser(
 	})
 }
 
-func (s *Service) provisionInTenant(ctx context.Context, tx db.Tx, in VerifiedSignup, decision LoginDecision, userID public.UserID, tenantID public.TenantID) (public.LoginResult, error) {
+func (s *Service) ingestSignupAvatars(
+	ctx context.Context,
+	externalURL string,
+	userID public.UserID,
+	tenantID public.TenantID,
+	copyToPersonalTenant bool,
+) (string, string) {
+	if s.avatars == nil || strings.TrimSpace(externalURL) == "" {
+		return "", ""
+	}
+	pngBytes, err := s.avatars.FetchAndProcess(ctx, externalURL)
+	if err != nil {
+		s.logger.WarnContext(ctx, "iam_signup_avatar_ingest_skipped", slog.String("error", err.Error()))
+		return "", ""
+	}
+	userKey, err := s.avatars.NewUserKey(userID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "iam_signup_avatar_key_failed", slog.String("error", err.Error()))
+		return "", ""
+	}
+	if putErr := s.avatars.Put(ctx, userKey, pngBytes); putErr != nil {
+		s.logger.WarnContext(ctx, "iam_signup_avatar_upload_failed", slog.String("error", putErr.Error()))
+		return "", ""
+	}
+	if !copyToPersonalTenant || tenantID.IsZero() {
+		return userKey, ""
+	}
+	tenantKey, err := s.avatars.NewTenantKey(tenantID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "iam_signup_tenant_avatar_key_failed", slog.String("error", err.Error()))
+		return userKey, ""
+	}
+	if putErr := s.avatars.Put(ctx, tenantKey, pngBytes); putErr != nil {
+		s.logger.WarnContext(ctx, "iam_signup_tenant_avatar_upload_failed", slog.String("error", putErr.Error()))
+		return userKey, ""
+	}
+	return userKey, tenantKey
+}
+
+func resolveSignupTenantTarget(decision LoginDecision) (public.TenantID, bool) {
+	if !decision.Invite.TenantID.IsZero() {
+		return decision.Invite.TenantID, false
+	}
+	if !decision.SingleTenantJoinTenantID.IsZero() {
+		return decision.SingleTenantJoinTenantID, false
+	}
+	return public.NewTenantID(), !decision.SingleTenantBootstrap && decision.Invite.ID.IsZero()
+}
+
+func (s *Service) cleanupSignupAvatars(ctx context.Context, userKey, tenantKey string) {
+	if s.avatars == nil {
+		return
+	}
+	if userKey != "" {
+		s.avatars.DeleteBestEffort(ctx, userKey)
+	}
+	if tenantKey != "" {
+		s.avatars.DeleteBestEffort(ctx, tenantKey)
+	}
+}
+
+func (s *Service) provisionInTenant(
+	ctx context.Context,
+	tx db.Tx,
+	in VerifiedSignup,
+	decision LoginDecision,
+	userID public.UserID,
+	tenantID public.TenantID,
+	userAvatarKey string,
+	tenantAvatarKey string,
+) (public.LoginResult, error) {
 	tenantRec, invite, prepared, err := s.prepareSignupInTenant(ctx, tx, in, decision, tenantID)
 	if err != nil {
 		return public.LoginResult{}, err
@@ -1056,6 +1126,7 @@ func (s *Service) provisionInTenant(ctx context.Context, tx db.Tx, in VerifiedSi
 	if err != nil {
 		return public.LoginResult{}, err
 	}
+	userAgg.Record.AvatarObjectKey = userAvatarKey
 	user, err := s.users.InsertUser(ctx, tx, userAgg.Record)
 	if err != nil {
 		return public.LoginResult{}, err
@@ -1066,7 +1137,7 @@ func (s *Service) provisionInTenant(ctx context.Context, tx db.Tx, in VerifiedSi
 	if legalErr := s.recordLegalAcceptancesTx(ctx, tx, user.ID, in.AcceptedLegalDocuments, in.Client, in.AuthMethod, now); legalErr != nil {
 		return public.LoginResult{}, legalErr
 	}
-	membership, err := s.joinInitialTenant(ctx, tx, user, tenantID, tenantRec, invite, decision, in.TenantDisplayName, now)
+	membership, err := s.joinInitialTenant(ctx, tx, user, tenantID, tenantRec, invite, decision, in.TenantDisplayName, tenantAvatarKey, now)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
@@ -1179,6 +1250,7 @@ func (s *Service) joinInitialTenant(
 	invite public.TenantInvitation,
 	decision LoginDecision,
 	name string,
+	tenantAvatarKey string,
 	now time.Time,
 ) (public.Membership, error) {
 	if !invite.ID.IsZero() {
@@ -1195,6 +1267,9 @@ func (s *Service) joinInitialTenant(
 	tenantAgg, createdEvt, err := domain.NewTenant(tenantID, slug, displayName, user.ID, now)
 	if err != nil {
 		return public.Membership{}, err
+	}
+	if !decision.SingleTenantBootstrap && tenantAvatarKey != "" {
+		tenantAgg.Record.AvatarObjectKey = tenantAvatarKey
 	}
 	return s.tenantSvc.PersistNewTenant(ctx, tx, tenantAgg, createdEvt)
 }

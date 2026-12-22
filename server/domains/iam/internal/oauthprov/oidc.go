@@ -270,6 +270,7 @@ func (p *OIDCProvider) verifyRawIDToken(ctx context.Context, provider *oidc.Prov
 	}
 	email := decodeJSONString(allClaims["email"])
 	displayName := decodeJSONString(allClaims["name"])
+	avatarURL := strings.TrimSpace(decodeJSONString(allClaims["picture"]))
 	verified := decodeJSONBool(allClaims["email_verified"])
 	groups := decodeStringSlice(allClaims[p.groupsClaim])
 
@@ -278,6 +279,7 @@ func (p *OIDCProvider) verifyRawIDToken(ctx context.Context, provider *oidc.Prov
 		Subject:            idToken.Subject,
 		Email:              email,
 		DisplayName:        displayName,
+		AvatarURL:          avatarURL,
 		EmailVerified:      verified,
 		AuthoritativeEmail: verified && p.authoritativeEmail,
 		Groups:             groups,

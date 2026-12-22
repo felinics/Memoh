@@ -37,6 +37,10 @@ iam:
     rp_display_name: "Memoh"
     rp_origins:
       - "http://localhost:3000"
+  avatar_storage:
+    driver: local
+    local:
+      dir: "/tmp/memoh-oss-avatars"
 # Optional knobs (uncomment to override OSS defaults):
 #   tenancy:
 #     mode: multi_tenant

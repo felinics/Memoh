@@ -1246,3 +1246,289 @@ func TestEdgeMiddlewareRequestMetaHostResolution(t *testing.T) {
 		})
 	}
 }
+
+func TestEdgeMiddlewareSkipCookieAuth(t *testing.T) {
+	t.Parallel()
+
+	var authCalls int
+	var seenCookie, seenAuth string
+	authn := httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
+		authCalls++
+		if r.Header.Get("Authorization") == "Bearer valid-tok" {
+			return authctx.AuthContext{Plane: authctx.PlaneCustomer, ActorID: uuid.NewV7()}, nil
+		}
+		return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, "auth.invalid_token", "invalid token")
+	})
+
+	rt := httpkit.NewRouter()
+	rt.RegisterRawHTTP(
+		httpkit.RawRouteSpec{
+			OperationID:    "publicAsset",
+			Method:         http.MethodGet,
+			Path:           "/public/asset/{id}",
+			SkipCookieAuth: true,
+		},
+		authctx.Public,
+		func(w http.ResponseWriter, r *http.Request) {
+			seenCookie = r.Header.Get("Cookie")
+			seenAuth = r.Header.Get("Authorization")
+			w.WriteHeader(http.StatusOK)
+		},
+	)
+	handler := httpkit.EdgeMiddleware(rt, httpkit.DefaultEdgeConfig(), authn, nil)
+
+	// Cookie-only request bypasses Authenticator completely and still scrubs Cookie header.
+	cookieReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/public/asset/123", nil)
+	cookieReq.Header.Set("Cookie", "__Host-memoh_sid=session-token")
+	cookieRec := httptest.NewRecorder()
+	handler.ServeHTTP(cookieRec, cookieReq)
+	if cookieRec.Code != http.StatusOK || authCalls != 0 {
+		t.Fatalf("SkipCookieAuth cookie request: status=%d authCalls=%d, want 200 and 0", cookieRec.Code, authCalls)
+	}
+	if seenCookie != "" || seenAuth != "" {
+		t.Fatalf("SkipCookieAuth must still scrub credential headers, saw cookie=%q auth=%q", seenCookie, seenAuth)
+	}
+
+	// Explicit invalid Authorization header MUST still invoke Authenticator and reject with 401.
+	badBearerReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/public/asset/123", nil)
+	badBearerReq.Header.Set("Authorization", "Bearer bad-tok")
+	badBearerRec := httptest.NewRecorder()
+	handler.ServeHTTP(badBearerRec, badBearerReq)
+	if badBearerRec.Code != http.StatusUnauthorized || authCalls != 1 {
+		t.Fatalf("SkipCookieAuth invalid bearer: status=%d authCalls=%d, want 401 and 1", badBearerRec.Code, authCalls)
+	}
+
+	// Explicit valid Authorization header passes and scrubs headers.
+	goodBearerReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/public/asset/123", nil)
+	goodBearerReq.Header.Set("Authorization", "Bearer valid-tok")
+	goodBearerRec := httptest.NewRecorder()
+	handler.ServeHTTP(goodBearerRec, goodBearerReq)
+	if goodBearerRec.Code != http.StatusOK || authCalls != 2 || seenAuth != "" {
+		t.Fatalf("SkipCookieAuth valid bearer: status=%d authCalls=%d seenAuth=%q, want 200, 2, empty", goodBearerRec.Code, authCalls, seenAuth)
+	}
+
+	// Registering SkipCookieAuth on a non-public route panics at startup.
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("expected panic when registering SkipCookieAuth on non-public route")
+		}
+	}()
+	badRouter := httpkit.NewRouter()
+	badRouter.RegisterRawHTTP(
+		httpkit.RawRouteSpec{
+			OperationID:    "privateAsset",
+			Method:         http.MethodGet,
+			Path:           "/private/asset",
+			SkipCookieAuth: true,
+		},
+		authctx.SelfRead,
+		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) },
+	)
+}
+
+func TestEdgeMiddlewarePublicCacheable(t *testing.T) {
+	t.Parallel()
+
+	var authCalls int
+	authn := httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
+		authCalls++
+		if r.Header.Get("Authorization") == "Bearer valid-tok" {
+			return authctx.AuthContext{Plane: authctx.PlaneCustomer, ActorID: uuid.NewV7()}, nil
+		}
+		return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, "auth.invalid_token", "invalid token")
+	})
+
+	rt := httpkit.NewRouter()
+	rt.RegisterRawHTTP(
+		httpkit.RawRouteSpec{
+			OperationID:     "publicCacheableAsset",
+			Method:          http.MethodGet,
+			Path:            "/cdn/asset/{id}",
+			SkipCookieAuth:  true,
+			PublicCacheable: true,
+		},
+		authctx.Public,
+		func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+				t.Errorf("expected credential headers scrubbed on PublicCacheable route")
+			}
+			w.Header().Set(httpkit.HeaderCacheControl, "public, max-age=31536000, immutable")
+			w.WriteHeader(http.StatusOK)
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte("png-bytes"))
+			}
+		},
+	)
+	rt.RegisterRawHTTP(
+		httpkit.RawRouteSpec{
+			OperationID:     "publicCacheablePanic",
+			Method:          http.MethodGet,
+			Path:            "/cdn/panic",
+			SkipCookieAuth:  true,
+			PublicCacheable: true,
+		},
+		authctx.Public,
+		func(_ http.ResponseWriter, _ *http.Request) {
+			panic("simulated avatar handler panic")
+		},
+	)
+	rt.RegisterRawHTTP(
+		httpkit.RawRouteSpec{
+			OperationID: "regularPublicRoute",
+			Method:      http.MethodGet,
+			Path:        "/api/public",
+		},
+		authctx.Public,
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		},
+	)
+
+	cfg := httpkit.DefaultEdgeConfig()
+	cfg.TrustedOrigins = []string{"https://app.memoh.example"}
+	handler := httpkit.EdgeMiddleware(rt, cfg, authn, nil)
+
+	// GET and HEAD on PublicCacheable emit zero Vary: Origin, zero ACAO, zero ACAC, zero Set-Cookie,
+	// even when TrustedOrigins is configured and Origin + Cookie headers are sent.
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, origin := range []string{"https://app.memoh.example", "https://untrusted.example", ""} {
+			req := httptest.NewRequestWithContext(t.Context(), method, "/cdn/asset/42", nil)
+			if origin != "" {
+				req.Header.Set("Origin", origin)
+			}
+			req.Header.Set("Cookie", "__Host-memoh_sid=session-token")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s origin=%q status = %d, want 200", method, origin, rec.Code)
+			}
+			for _, forbidden := range []string{
+				"Vary",
+				"Access-Control-Allow-Origin",
+				"Access-Control-Allow-Credentials",
+				"Access-Control-Expose-Headers",
+				"Set-Cookie",
+			} {
+				if vals := rec.Header().Values(forbidden); len(vals) > 0 {
+					t.Errorf("%s origin=%q emitted forbidden CDN header %s=%v", method, origin, forbidden, vals)
+				}
+			}
+		}
+	}
+	if authCalls != 0 {
+		t.Fatalf("expected PublicCacheable cookie-only GET/HEAD to skip Authenticator, got %d calls", authCalls)
+	}
+
+	// Non-PublicCacheable routes on the same router retain normal credentialed CORS and Vary: Origin.
+	regularReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/public", nil)
+	regularReq.Header.Set("Origin", "https://app.memoh.example")
+	regularRec := httptest.NewRecorder()
+	handler.ServeHTTP(regularRec, regularReq)
+	if regularRec.Code != http.StatusOK {
+		t.Fatalf("regular route status = %d, want 200", regularRec.Code)
+	}
+	if got := regularRec.Header().Get("Vary"); got != "Origin" {
+		t.Fatalf("regular route Vary = %q, want Origin", got)
+	}
+	if got := regularRec.Header().Get("Access-Control-Allow-Origin"); got != "https://app.memoh.example" {
+		t.Fatalf("regular route ACAO = %q, want https://app.memoh.example", got)
+	}
+	if got := regularRec.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Fatalf("regular route ACAC = %q, want true", got)
+	}
+
+	// Explicit invalid Bearer header on PublicCacheable route still rejects with 401 and Cache-Control: no-store,
+	// including when Connect-Protocol-Version: 1 forces WriteConnectError framing.
+	for _, connectHeader := range []string{"", "1"} {
+		badBearerReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cdn/asset/42", nil)
+		badBearerReq.Header.Set("Origin", "https://app.memoh.example")
+		badBearerReq.Header.Set("Authorization", "Bearer bad-tok")
+		if connectHeader != "" {
+			badBearerReq.Header.Set(httpkit.HeaderConnectProtocolVersion, connectHeader)
+		}
+		badBearerRec := httptest.NewRecorder()
+		handler.ServeHTTP(badBearerRec, badBearerReq)
+		if badBearerRec.Code != http.StatusUnauthorized {
+			t.Fatalf("invalid bearer (connect=%q) status = %d, want 401", connectHeader, badBearerRec.Code)
+		}
+		if got := badBearerRec.Header().Get(httpkit.HeaderCacheControl); got != httpkit.CacheControlNoStore {
+			t.Fatalf("401 (connect=%q) Cache-Control = %q, want %q", connectHeader, got, httpkit.CacheControlNoStore)
+		}
+	}
+
+	// Unmatched 404 routes also emit Cache-Control: no-store to guard against CDN negative caching,
+	// even when Connect-Protocol-Version: 1 is present.
+	for _, connectHeader := range []string{"", "1"} {
+		missReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cdn/does-not-exist", nil)
+		if connectHeader != "" {
+			missReq.Header.Set(httpkit.HeaderConnectProtocolVersion, connectHeader)
+		}
+		missRec := httptest.NewRecorder()
+		handler.ServeHTTP(missRec, missReq)
+		if missRec.Code != http.StatusNotFound {
+			t.Fatalf("unmatched route (connect=%q) status = %d, want 404", connectHeader, missRec.Code)
+		}
+		if got := missRec.Header().Get(httpkit.HeaderCacheControl); got != httpkit.CacheControlNoStore {
+			t.Fatalf("404 (connect=%q) Cache-Control = %q, want %q", connectHeader, got, httpkit.CacheControlNoStore)
+		}
+	}
+
+	// Recovered panics emit Cache-Control: no-store for both Problem JSON and Connect error framing.
+	for _, connectHeader := range []string{"", "1"} {
+		panicReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cdn/panic", nil)
+		if connectHeader != "" {
+			panicReq.Header.Set(httpkit.HeaderConnectProtocolVersion, connectHeader)
+		}
+		panicRec := httptest.NewRecorder()
+		handler.ServeHTTP(panicRec, panicReq)
+		if panicRec.Code != http.StatusInternalServerError {
+			t.Fatalf("recovered panic (connect=%q) status = %d, want 500", connectHeader, panicRec.Code)
+		}
+		if got := panicRec.Header().Get(httpkit.HeaderCacheControl); got != httpkit.CacheControlNoStore {
+			t.Fatalf("500 (connect=%q) Cache-Control = %q, want %q", connectHeader, got, httpkit.CacheControlNoStore)
+		}
+	}
+
+	// Invalid PublicCacheable registrations must panic fast at startup.
+	panicCases := []struct {
+		name string
+		spec httpkit.RawRouteSpec
+		perm authctx.Permission
+	}{
+		{
+			name: "missing_skip_cookie_auth",
+			spec: httpkit.RawRouteSpec{Method: http.MethodGet, Path: "/bad/1", PublicCacheable: true},
+			perm: authctx.Public,
+		},
+		{
+			name: "non_public_permission",
+			spec: httpkit.RawRouteSpec{Method: http.MethodGet, Path: "/bad/2", SkipCookieAuth: true, PublicCacheable: true},
+			perm: authctx.SelfRead,
+		},
+		{
+			name: "post_method",
+			spec: httpkit.RawRouteSpec{Method: http.MethodPost, Path: "/bad/3", SkipCookieAuth: true, PublicCacheable: true},
+			perm: authctx.Public,
+		},
+		{
+			name: "head_only_method",
+			spec: httpkit.RawRouteSpec{Method: http.MethodHead, Path: "/bad/4", SkipCookieAuth: true, PublicCacheable: true},
+			perm: authctx.Public,
+		},
+	}
+	for _, tc := range panicCases {
+		t.Run("panic_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				if r := recover(); r == nil {
+					t.Fatalf("expected panic for invalid PublicCacheable spec %s", tc.name)
+				}
+			}()
+			r := httpkit.NewRouter()
+			r.RegisterRawHTTP(tc.spec, tc.perm, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			})
+		})
+	}
+}

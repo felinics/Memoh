@@ -29,6 +29,12 @@ const (
 	// AccountServiceUpdateMyProfileProcedure is the procedure name of the AccountService's
 	// UpdateMyProfile RPC.
 	AccountServiceUpdateMyProfileProcedure = "/memoh.iam.v1.AccountService/UpdateMyProfile"
+	// AccountServiceUploadMyAvatarProcedure is the procedure name of the AccountService's
+	// UploadMyAvatar RPC.
+	AccountServiceUploadMyAvatarProcedure = "/memoh.iam.v1.AccountService/UploadMyAvatar"
+	// AccountServiceDeleteMyAvatarProcedure is the procedure name of the AccountService's
+	// DeleteMyAvatar RPC.
+	AccountServiceDeleteMyAvatarProcedure = "/memoh.iam.v1.AccountService/DeleteMyAvatar"
 	// AccountServiceDeleteMyAccountProcedure is the procedure name of the AccountService's
 	// DeleteMyAccount RPC.
 	AccountServiceDeleteMyAccountProcedure = "/memoh.iam.v1.AccountService/DeleteMyAccount"
@@ -124,6 +130,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_memoh_iam_v1_account_proto.Services().ByName("AccountService").Methods().ByName("UpdateMyProfile"),
 			Procedure:  AccountServiceUpdateMyProfileProcedure,
+		}
+	})
+	accountServiceUploadMyAvatarSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_account_proto.Services().ByName("AccountService").Methods().ByName("UploadMyAvatar"),
+			Procedure:  AccountServiceUploadMyAvatarProcedure,
+		}
+	})
+	accountServiceDeleteMyAvatarSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_account_proto.Services().ByName("AccountService").Methods().ByName("DeleteMyAvatar"),
+			Procedure:  AccountServiceDeleteMyAvatarProcedure,
 		}
 	})
 	accountServiceDeleteMyAccountSpec = sync.OnceValue(func() connect.Spec {
@@ -326,6 +346,8 @@ var (
 type AccountServiceClient interface {
 	GetMe(context.Context, *v1.GetMeRequest) (*v1.GetMeResponse, error)
 	UpdateMyProfile(context.Context, *v1.UpdateMyProfileRequest) (*v1.UpdateMyProfileResponse, error)
+	UploadMyAvatar(context.Context, *v1.UploadMyAvatarRequest) (*v1.UploadMyAvatarResponse, error)
+	DeleteMyAvatar(context.Context, *v1.DeleteMyAvatarRequest) (*v1.DeleteMyAvatarResponse, error)
 	DeleteMyAccount(context.Context, *v1.DeleteMyAccountRequest) (*v1.DeleteMyAccountResponse, error)
 	ListSessions(context.Context, *v1.ListSessionsRequest) (*v1.ListSessionsResponse, error)
 	RevokeSession(context.Context, *v1.RevokeSessionRequest) (*v1.RevokeSessionResponse, error)
@@ -365,6 +387,8 @@ func NewAccountServiceClient(client *connect.Client) AccountServiceClient {
 type AccountServiceHandler interface {
 	GetMe(context.Context, *v1.GetMeRequest) (*v1.GetMeResponse, error)
 	UpdateMyProfile(context.Context, *v1.UpdateMyProfileRequest) (*v1.UpdateMyProfileResponse, error)
+	UploadMyAvatar(context.Context, *v1.UploadMyAvatarRequest) (*v1.UploadMyAvatarResponse, error)
+	DeleteMyAvatar(context.Context, *v1.DeleteMyAvatarRequest) (*v1.DeleteMyAvatarResponse, error)
 	DeleteMyAccount(context.Context, *v1.DeleteMyAccountRequest) (*v1.DeleteMyAccountResponse, error)
 	ListSessions(context.Context, *v1.ListSessionsRequest) (*v1.ListSessionsResponse, error)
 	RevokeSession(context.Context, *v1.RevokeSessionRequest) (*v1.RevokeSessionResponse, error)
@@ -401,6 +425,8 @@ func RegisterAccountServiceHandler(server *connect.Server, svc AccountServiceHan
 	server.Register(
 		connect.Method{Spec: accountServiceGetMeSpec(), Handler: adapter.getMe},
 		connect.Method{Spec: accountServiceUpdateMyProfileSpec(), Handler: adapter.updateMyProfile},
+		connect.Method{Spec: accountServiceUploadMyAvatarSpec(), Handler: adapter.uploadMyAvatar},
+		connect.Method{Spec: accountServiceDeleteMyAvatarSpec(), Handler: adapter.deleteMyAvatar},
 		connect.Method{Spec: accountServiceDeleteMyAccountSpec(), Handler: adapter.deleteMyAccount},
 		connect.Method{Spec: accountServiceListSessionsSpec(), Handler: adapter.listSessions},
 		connect.Method{Spec: accountServiceRevokeSessionSpec(), Handler: adapter.revokeSession},
@@ -440,6 +466,14 @@ func (UnimplementedAccountServiceHandler) GetMe(context.Context, *v1.GetMeReques
 
 func (UnimplementedAccountServiceHandler) UpdateMyProfile(context.Context, *v1.UpdateMyProfileRequest) (*v1.UpdateMyProfileResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AccountService.UpdateMyProfile is not implemented")
+}
+
+func (UnimplementedAccountServiceHandler) UploadMyAvatar(context.Context, *v1.UploadMyAvatarRequest) (*v1.UploadMyAvatarResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AccountService.UploadMyAvatar is not implemented")
+}
+
+func (UnimplementedAccountServiceHandler) DeleteMyAvatar(context.Context, *v1.DeleteMyAvatarRequest) (*v1.DeleteMyAvatarResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AccountService.DeleteMyAvatar is not implemented")
 }
 
 func (UnimplementedAccountServiceHandler) DeleteMyAccount(context.Context, *v1.DeleteMyAccountRequest) (*v1.DeleteMyAccountResponse, error) {
@@ -565,6 +599,22 @@ func (c *accountServiceClient) GetMe(ctx context.Context, req *v1.GetMeRequest) 
 func (c *accountServiceClient) UpdateMyProfile(ctx context.Context, req *v1.UpdateMyProfileRequest) (*v1.UpdateMyProfileResponse, error) {
 	var res v1.UpdateMyProfileResponse
 	if err := c.client.CallUnary(ctx, accountServiceUpdateMyProfileSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *accountServiceClient) UploadMyAvatar(ctx context.Context, req *v1.UploadMyAvatarRequest) (*v1.UploadMyAvatarResponse, error) {
+	var res v1.UploadMyAvatarResponse
+	if err := c.client.CallUnary(ctx, accountServiceUploadMyAvatarSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *accountServiceClient) DeleteMyAvatar(ctx context.Context, req *v1.DeleteMyAvatarRequest) (*v1.DeleteMyAvatarResponse, error) {
+	var res v1.DeleteMyAvatarResponse
+	if err := c.client.CallUnary(ctx, accountServiceDeleteMyAvatarSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -806,6 +856,30 @@ func (h accountServiceHandler) updateMyProfile(ctx context.Context, _ connect.Sp
 		return err
 	}
 	res, err := h.svc.UpdateMyProfile(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h accountServiceHandler) uploadMyAvatar(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UploadMyAvatarRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UploadMyAvatar(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h accountServiceHandler) deleteMyAvatar(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteMyAvatarRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteMyAvatar(ctx, &req)
 	if err != nil {
 		return err
 	}

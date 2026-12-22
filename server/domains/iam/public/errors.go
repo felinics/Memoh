@@ -114,4 +114,12 @@ const (
 	CodeLegalAcceptanceRequired = "iam.legal_acceptance_required"
 	// CodeAntiLockout indicates the operation would remove the caller's last login method.
 	CodeAntiLockout = "iam.anti_lockout"
+	// CodeAvatarUploadDisabled indicates avatar uploads and mutations are disabled because no avatar storage bucket is configured.
+	CodeAvatarUploadDisabled = "iam.avatar_upload_disabled"
+	// CodeAvatarInvalidImage indicates the submitted avatar payload is empty, unsupported, corrupt, or exceeds image dimension limits.
+	CodeAvatarInvalidImage = "iam.avatar_invalid_image"
+	// CodeAvatarTooLarge indicates the submitted avatar image exceeds the maximum allowed byte size.
+	CodeAvatarTooLarge = "iam.avatar_too_large"
+	// CodeAvatarNotFound indicates the requested avatar object does not exist or the path is invalid.
+	CodeAvatarNotFound = "iam.avatar_not_found"
 )

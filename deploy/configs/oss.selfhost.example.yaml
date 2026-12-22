@@ -26,6 +26,22 @@ iam:
     allow_tenant_invite_signup: true
   local_password:
     enabled: true
+  avatar_storage:
+    driver: local
+    local:
+      dir: "/var/lib/memoh/avatars"
+    # Optional external CDN base URL serving <public_base_url>/<object_key> directly (disables /auth/v1/avatars/* proxy):
+    # public_base_url: "https://avatars.example.com"
+  # For multi-replica deployments, replace driver: local with an S3-compatible bucket (and omit local.dir):
+  # avatar_storage:
+  #   driver: s3
+  #   public_base_url: "https://avatars.example.com" # optional
+  #   s3:
+  #     endpoint: "https://s3.us-east-1.amazonaws.com"
+  #     bucket: "memoh-avatars"
+  #     region: "us-east-1"
+  #     # Provide credentials via MEMOH_IAM__AVATAR_STORAGE__S3__ACCESS_KEY_ID_FILE and
+  #     # MEMOH_IAM__AVATAR_STORAGE__S3__SECRET_ACCESS_KEY_FILE.
   # Optional generic OIDC provider (Keycloak, Authelia, Pocket ID, Zitadel, etc.):
   # oauth:
   #   oidc:

@@ -117,6 +117,7 @@ jobs:
             -e MEMOH_WORKER_DB__DSN="postgres://role_worker:worker_dev@postgres:5432/memoh?sslmode=disable" \
             -e MEMOH_MIGRATOR__DSN="postgres://role_migrator:migrator_dev@postgres:5432/memoh?sslmode=disable" \
             -e MEMOH_REDIS__ADDRS="redis:6379" \
+            -e MEMOH_IAM__AVATAR_STORAGE__LOCAL__DIR="/var/lib/memoh/avatars" \
             memoh-oss:verify \
             -config /etc/memoh/oss.yaml
 

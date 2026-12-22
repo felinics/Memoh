@@ -24,6 +24,21 @@ message UpdateMyProfileResponse {
   User user = 1;
 }
 
+message UploadMyAvatarRequest {
+  bytes image_data = 1;
+  string content_type = 2;
+}
+
+message UploadMyAvatarResponse {
+  User user = 1;
+}
+
+message DeleteMyAvatarRequest {}
+
+message DeleteMyAvatarResponse {
+  User user = 1;
+}
+
 message DeleteMyAccountRequest {}
 
 message DeleteMyAccountResponse {}
@@ -238,6 +253,20 @@ service AccountService {
   }
 
   rpc UpdateMyProfile(UpdateMyProfileRequest) returns (UpdateMyProfileResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc UploadMyAvatar(UploadMyAvatarRequest) returns (UploadMyAvatarResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc DeleteMyAvatar(DeleteMyAvatarRequest) returns (DeleteMyAvatarResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_ACCOUNT

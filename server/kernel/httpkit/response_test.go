@@ -79,6 +79,9 @@ func TestWriteConnectErrorDelegationAndStatusOverride(t *testing.T) {
 		if gotRetry := rec.Header().Get(HeaderRetryAfter); gotRetry != "3" {
 			t.Fatalf("Retry-After = %q, want 3", gotRetry)
 		}
+		if gotCC := rec.Header().Get(HeaderCacheControl); gotCC != CacheControlNoStore {
+			t.Fatalf("Cache-Control = %q, want %q", gotCC, CacheControlNoStore)
+		}
 		code, msg, detail := decodeErrorDetail(t, rec.Body.Bytes())
 		if code != connect.CodeResourceExhausted.String() || msg != "slow down" || detail.GetCode() != "iam.rate_limited" {
 			t.Fatalf("unexpected Connect error: code=%q msg=%q detail=%+v", code, msg, detail)
@@ -166,7 +169,38 @@ func TestWriteConnectErrorDelegationAndStatusOverride(t *testing.T) {
 		if got := rec.Header().Get("Grpc-Status"); got != "7" {
 			t.Fatalf("Grpc-Status = %q, want 7 (PermissionDenied)", got)
 		}
+		if gotCC := rec.Header().Get(HeaderCacheControl); gotCC != CacheControlNoStore {
+			t.Fatalf("Cache-Control = %q, want %q", gotCC, CacheControlNoStore)
+		}
 	})
+
+	t.Run("preserves_explicit_cache_control_header", func(t *testing.T) {
+		t.Parallel()
+		rec := httptest.NewRecorder()
+		rec.Header().Set(HeaderCacheControl, "private, no-cache")
+
+		WriteConnectError(t.Context(), rec, nil, apperr.New(apperr.KindNotFound, "test.not_found", "missing"), 0)
+
+		if gotCC := rec.Header().Get(HeaderCacheControl); gotCC != "private, no-cache" {
+			t.Fatalf("Cache-Control = %q, want private, no-cache", gotCC)
+		}
+	})
+}
+
+func TestWriteProblemSetsNoStoreOnEncodeFallback(t *testing.T) {
+	t.Parallel()
+
+	rec := httptest.NewRecorder()
+	writeProblem(t.Context(), rec, ProblemDetail{
+		Status: http.StatusBadRequest,
+		Detail: string([]byte{0xff}),
+	})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if gotCC := rec.Header().Get(HeaderCacheControl); gotCC != CacheControlNoStore {
+		t.Fatalf("Cache-Control = %q, want %q", gotCC, CacheControlNoStore)
+	}
 }
 
 func TestStatusOverrideResponseWriterUnwrap(t *testing.T) {
