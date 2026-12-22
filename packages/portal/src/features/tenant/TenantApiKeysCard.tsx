@@ -421,7 +421,7 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
                             disabled={rowBusy}
                             onClick={() => setConfirmRowAction({ id: key.id, kind: 'revoke' })}
                           >
-                            {m.tenant_revoke()}
+                            {m.account_revokeToken()}
                           </Button>
                         </div>
                       )}
@@ -453,7 +453,7 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
               : m.tenant_revokeApiKeyConfirmDesc()}
           </span>
         }
-        confirmLabel={confirmRowAction?.kind === 'rotate' ? m.account_rotate() : m.tenant_revoke()}
+        confirmLabel={confirmRowAction?.kind === 'rotate' ? m.account_rotate() : m.account_revokeToken()}
         cancelLabel={m.common_cancel()}
         tone="danger"
         loading={confirmRowAction?.kind === 'rotate' ? rotateApiKeyMutation.isPending : revokeApiKeyMutation.isPending}

@@ -4,9 +4,9 @@
   },
   "inbox": {
     "security_alert": {
-      "title": "您的 {app_name} 帳號發生安全變更",
-      "body": "{summary}（UTC：{occurred_at}）。如非本人操作，請立即登出活躍工作階段。",
-      "body_with_details": "{summary}（{details}；UTC：{occurred_at}）。如非本人操作，請立即登出活躍工作階段。",
+      "title": "您的 {app_name} 帳戶安全提醒",
+      "body": "{summary}發生時間（UTC）：{occurred_at}。如非本人操作，請立即登出所有活躍登入階段。",
+      "body_with_details": "{summary}{details}；發生時間（UTC）：{occurred_at}。如非本人操作，請立即登出所有活躍登入階段。",
       "detail_device": "裝置：{device}",
       "detail_ip": "IP 位址：{ip}",
       "detail_separator": "，"
@@ -14,24 +14,24 @@
   },
   "security_alert": {
     "summary": {
-      "email_change_collision": "收到一次帳號電郵變更嘗試，但目標電郵已被其他帳號使用，申請已自動拒絕。",
+      "email_change_collision": "收到一次帳戶電郵變更嘗試，但目標電郵已被其他帳戶使用，申請已自動拒絕。",
       "email_change_requested": "有人請求將您的登入電郵更改為 {new_email}。",
-      "email_changed": "您的登入電郵已成功變更為 {new_email}。",
+      "email_changed": "您的登入電郵已變更為 {new_email}。",
       "oauth_linked": "已連結第三方登入方式：{provider}。",
-      "oauth_unlinked": "已解除第三方登入方式：{provider}。",
-      "passkey_added": "您的帳號已新增一把通行密鑰（Passkey）。",
-      "passkey_removed": "您帳號上的一把通行密鑰（Passkey）已被移除。",
-      "totp_enabled": "已啟用雙重身分驗證器（TOTP）。",
-      "totp_disabled": "已停用雙重身分驗證器（TOTP）。",
-      "mfa_reset": "管理員已重設您帳號的多重身分驗證：所有通行密鑰（Passkey）、雙重身分驗證器（TOTP）及恢復碼均已移除，所有工作階段已登出。",
-      "recovery_code_used": "您的帳號剛剛使用了一組備用恢復碼完成登入。",
-      "recovery_code_regenerated": "您已重新產生備用恢復碼，先前簽發的所有舊恢復碼均已失效。",
-      "password_changed": "您的帳號登入密碼已變更。",
-      "password_reset": "管理員已重設您的帳號密碼，並登出了所有活躍工作階段。",
-      "passkey_cloned": "偵測到通行密鑰（Passkey）簽章計數異常，疑似密鑰遭複製，系統已攔截此次驗證。",
-      "email_admin_changed": "管理員已將您的登入電郵變更為 {new_email}，並登出了所有活躍工作階段。",
-      "tenant_ownership_transferred": "管理員已移交您所在團隊的所有權。",
-      "new_device_login": "偵測到您的帳號在新裝置上完成登入。"
+      "oauth_unlinked": "已解除第三方登入方式連結：{provider}。",
+      "passkey_added": "您的帳戶已新增一個通行密匙（Passkey）。",
+      "passkey_removed": "您帳戶上的一個通行密匙（Passkey）已被移除。",
+      "totp_enabled": "已啟用雙重身份驗證器（TOTP）。",
+      "totp_disabled": "已停用雙重身份驗證器（TOTP）。",
+      "mfa_reset": "管理員已重設您帳戶的多重身份驗證：所有通行密匙（Passkey）、雙重身份驗證器（TOTP）及恢復碼均已移除，所有登入階段均已登出。",
+      "recovery_code_used": "您的帳戶使用了一組備用恢復碼完成登入。",
+      "recovery_code_regenerated": "您的備用恢復碼已重新產生，先前簽發的所有舊恢復碼均已失效。",
+      "password_changed": "您的帳戶登入密碼已變更。",
+      "password_reset": "管理員已重設您的帳戶密碼，並已登出所有活躍登入階段。",
+      "passkey_cloned": "偵測到通行密匙（Passkey）簽名計數異常，疑似密匙遭複製，系統已攔截此次驗證。",
+      "email_admin_changed": "管理員已將您的登入電郵變更為 {new_email}，並已登出所有活躍登入階段。",
+      "tenant_ownership_transferred": "管理員已移交您所在的某個團隊的所有權。",
+      "new_device_login": "偵測到您的帳戶在新裝置上完成登入。"
     }
   }
 }

@@ -5,8 +5,8 @@
   "inbox": {
     "security_alert": {
       "title": "Security alert on your {app_name} account",
-      "body": "{summary} (UTC: {occurred_at}). If this was not you, revoke active sessions immediately.",
-      "body_with_details": "{summary} ({details}; UTC: {occurred_at}). If this was not you, revoke active sessions immediately.",
+      "body": "{summary} Occurred at (UTC): {occurred_at}. If this was not you, revoke active sessions immediately.",
+      "body_with_details": "{summary} {details}. Occurred at (UTC): {occurred_at}. If this was not you, revoke active sessions immediately.",
       "detail_device": "Device: {device}",
       "detail_ip": "IP address: {ip}",
       "detail_separator": " · "

@@ -4,9 +4,9 @@
   },
   "inbox": {
     "security_alert": {
-      "title": "您的 {app_name} 账号发生安全变更",
-      "body": "{summary}（UTC：{occurred_at}）。如非本人操作，请立即清理活跃登录会话。",
-      "body_with_details": "{summary}（{details}；UTC：{occurred_at}）。如非本人操作，请立即清理活跃登录会话。",
+      "title": "您的 {app_name} 账号安全提醒",
+      "body": "{summary}发生时间（UTC）：{occurred_at}。如非本人操作，请立即退出所有活跃会话。",
+      "body_with_details": "{summary}{details}；发生时间（UTC）：{occurred_at}。如非本人操作，请立即退出所有活跃会话。",
       "detail_device": "设备：{device}",
       "detail_ip": "IP 地址：{ip}",
       "detail_separator": "，"
@@ -14,23 +14,23 @@
   },
   "security_alert": {
     "summary": {
-      "email_change_collision": "收到一次账号邮箱换绑尝试，但目标邮箱已被其他账号占用，申请已自动拒绝。",
+      "email_change_collision": "收到一次账号邮箱变更尝试，但目标邮箱已被其他账号占用，申请已自动拒绝。",
       "email_change_requested": "有人请求将您的登录邮箱更改为 {new_email}。",
-      "email_changed": "您的登录邮箱已成功变更为 {new_email}。",
+      "email_changed": "您的登录邮箱已变更为 {new_email}。",
       "oauth_linked": "已关联第三方登录方式：{provider}。",
-      "oauth_unlinked": "已解除第三方登录方式：{provider}。",
+      "oauth_unlinked": "已解除第三方登录方式关联：{provider}。",
       "passkey_added": "您的账号已新增一把通行密钥（Passkey）。",
       "passkey_removed": "您账号上的一把通行密钥（Passkey）已被移除。",
       "totp_enabled": "已启用双因素身份验证器（TOTP）。",
       "totp_disabled": "已停用双因素身份验证器（TOTP）。",
       "mfa_reset": "管理员已重置您账号的多因素认证：所有通行密钥（Passkey）、双因素身份验证器（TOTP）与恢复码均已移除，所有登录会话已退出。",
-      "recovery_code_used": "您的账号刚刚使用了一枚备用恢复码完成登录。",
-      "recovery_code_regenerated": "您已重新生成备用恢复码，此前签发的所有旧恢复码均已失效。",
+      "recovery_code_used": "您的账号使用了一枚备用恢复码完成登录。",
+      "recovery_code_regenerated": "您的备用恢复码已重新生成，此前签发的所有旧恢复码均已失效。",
       "password_changed": "您的账号登录密码已修改。",
       "password_reset": "管理员已重置您的账号密码，并退出了所有活跃会话。",
       "passkey_cloned": "检测到通行密钥（Passkey）签名计数异常，疑似密钥被克隆，系统已拦截本次验证。",
       "email_admin_changed": "管理员已将您的登录邮箱变更为 {new_email}，并退出了所有活跃会话。",
-      "tenant_ownership_transferred": "管理员已移交您所在团队的所有权。",
+      "tenant_ownership_transferred": "管理员已移交您所在的某个团队的所有权。",
       "new_device_login": "检测到您的账号在新设备上完成登录。"
     }
   }

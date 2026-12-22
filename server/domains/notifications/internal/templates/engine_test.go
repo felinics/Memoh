@@ -74,9 +74,9 @@ func TestNewEngineBuiltinTemplatesAllLocalesAndSecurityAlertKinds(t *testing.T) 
 			if strings.TrimSpace(rendered.Title) == "" || strings.TrimSpace(rendered.Body) == "" {
 				t.Fatalf("empty output for (%s, %s): %+v", loc, kind, rendered)
 			}
-			for _, bad := range []string{"<no value>", "security_alert.summary.", "{device}", "{ip}", "{details}"} {
+			for _, bad := range []string{"<no value>", "security_alert.summary.", "{device}", "{ip}", "{details}", " .", ".).", "。（", "。。"} {
 				if strings.Contains(rendered.Title, bad) || strings.Contains(rendered.Body, bad) {
-					t.Fatalf("RenderInbox(%s, %s) leaked token %q: %+v", loc, kind, bad, rendered)
+					t.Fatalf("RenderInbox(%s, %s) produced malformed output containing %q: %+v", loc, kind, bad, rendered)
 				}
 			}
 			if kind == public.SecurityAlertNewDeviceLogin {
@@ -130,8 +130,8 @@ func TestNewEngineBuiltinTemplatesAllLocalesAndSecurityAlertKinds(t *testing.T) 
 		},
 		{
 			name:     "neither_device_nor_ip",
-			want:     []string{"(UTC: 2026-12-07 10:00:00 UTC)"},
-			notWants: []string{"Device:", "IP address:", "; UTC:"},
+			want:     []string{"Occurred at (UTC): 2026-12-07 10:00:00 UTC."},
+			notWants: []string{"Device:", "IP address:", "; UTC:", " · ", ".)."},
 		},
 	} {
 		_, rendered, detailErr := eng.RenderInbox(public.LocaleEnUS, public.SecurityAlertInboxPayload{
