@@ -30,7 +30,7 @@ import {
   useStopContainerMutation,
 } from '@/data'
 import { DataChart } from '@/embeds/charts'
-import { useMessages } from '@/infra/i18n'
+import { useLocale, useMessages } from '@/infra/i18n'
 import { formatLocalIsoDate } from '@/shared/format'
 import { toastApiError } from '@/shared/feedback/toast-error'
 import { ChannelIcon } from '@/shared/icons'
@@ -116,6 +116,7 @@ export function BotOverviewView({
   className,
 }: BotOverviewViewProps) {
   const m = useMessages()
+  const { locale } = useLocale()
   const isMobile = useIsMobileViewport()
   const mobileTools = isMobile ? tools : []
   const targetOrchestrator = useTargetOrchestrator()
@@ -144,8 +145,7 @@ export function BotOverviewView({
     usesChatModel && !defaultModelId &&
     capabilitiesQuery.isSuccess && !capabilitiesQuery.data.defaultChatModel?.trim(),
   )
-  const showDefaultModel = Boolean(!isMobile && usesChatModel && defaultModelId)
-  const modelsQuery = useModelsQuery({ teamId, enabled: needsModelCheck || showDefaultModel })
+  const modelsQuery = useModelsQuery({ teamId, enabled: needsModelCheck })
 
   const chatModels = modelsQuery.data?.filter((item) => item.type === 'chat' && item.enable !== false)
   const needsChatModel = needsModelCheck && modelsQuery.isSuccess && chatModels?.length === 0
@@ -226,9 +226,6 @@ export function BotOverviewView({
       ? m.bots_container_taskStopped()
       : formatContainerStatusLabel(containerQuery.data?.status, undefined, m)
 
-  const defaultModel = showDefaultModel
-    ? chatModels?.find((item) => item.id === defaultModelId || item.model_id === defaultModelId)
-    : undefined
   const canStart = Boolean(
     canManageBot && containerQuery.data && !containerLive.isZombie && !containerLive.isRunning,
   )
@@ -274,7 +271,65 @@ export function BotOverviewView({
   ]
 
   const channels = channelsQuery.data?.items ?? []
-  const canConnectChannel = !isMobile && channelsQuery.isSuccess && channels.length === 0 && Boolean(onNavigateSettings)
+  const showSettingsLinks = !isMobile && Boolean(onNavigateSettings)
+  const canConnectChannel = showSettingsLinks && channelsQuery.isSuccess && channels.length === 0
+
+  const resourceRow = ComputerResourcesRow && isContainerBot && (
+    <TargetScope prefix="bot">
+      <ComputerResourcesRow
+        target="computer-resources"
+        botId={botId}
+        teamId={teamId}
+        limits={metricsQuery.data?.resource_limits ?? null}
+        disabled={containerLive.isBusy || metricsQuery.isPending}
+        onRequiresRecreate={onNavigateSettings ? () => onNavigateSettings('container') : undefined}
+      />
+    </TargetScope>
+  )
+  const groupUsage = !isMobile && isContainerBot
+  const tokenFormat = new Intl.NumberFormat(locale, { notation: 'compact', maximumSignificantDigits: 3 })
+  const usageRow = canManageBot && (
+    <ExpandableSettingsRow
+      target={groupUsage ? 'bot.usage' : undefined}
+      open={usageOpen}
+      onOpenChange={setUsageOpen}
+      label={isMobile ? m.usage_last30Days() : m.bots_overview_recentUsage()}
+      trailing={
+        <span className="text-[13px] text-ink-2 tabular-nums">
+          {tokenUsageQuery.isLoading || tokenUsageQuery.isError
+            ? '—'
+            : m.bots_overview_tokenCount({ count: tokenFormat.format(totalTokens) })}
+        </span>
+      }
+    >
+      {tokenUsageQuery.isError ? (
+        <p className="text-[13px] text-ink-3">{m.common_loadFailed()}</p>
+      ) : tokenUsageQuery.isLoading ? (
+        <Skeleton className="h-36 w-full rounded-xl" />
+      ) : hasUsage ? (
+        <div className="space-y-2">
+          <OverviewMetrics items={usageStats} />
+          <DataChart
+            type="bar"
+            stacked
+            categories={usageDays}
+            series={dailyUsageSeries}
+            height={isMobile ? 190 : 176}
+            xAxisLabelFormatter={formatShortDay}
+            valueFormatter={formatCompactCount}
+          />
+        </div>
+      ) : (
+        <p className="text-[13px] text-ink-2">{m.bots_overview_usageNone()}</p>
+      )}
+    </ExpandableSettingsRow>
+  )
+
+  const standaloneUsage = !groupUsage && canManageBot && (
+    <SettingsSection title={isMobile ? m.sidebar_usage() : m.bots_overview_runtimeTitle()} target="bot.usage">
+      {usageRow}
+    </SettingsSection>
+  )
 
   async function handleRestartContainer() {
     if (!canManageBot) return
@@ -292,7 +347,7 @@ export function BotOverviewView({
   }
 
   return (
-    <TargetScope prefix="bot">
+    <>
       <div className={cn('@container/pane w-full min-w-0 space-y-5 md:space-y-6', className)}>
         {statusMeta.hasIssue && (
           <CalloutBanner
@@ -346,7 +401,7 @@ export function BotOverviewView({
         {showReminders && (
           <SettingsSection
             title={m.bots_overview_remindersTitle()}
-            target="reminders"
+            target="bot.reminders"
             copyLinkLabel={m.v15_workspace_copyLink()}
             copiedLabel={m.v15_workspace_copied()}
           >
@@ -379,15 +434,15 @@ export function BotOverviewView({
 
         {(isContainerBot || mobileTools.length > 0) && (
           <SettingsSection
-            title={m.v15_workspace_computer()}
-            target="overview-container"
+            title={isMobile ? m.v15_workspace_computer() : m.bots_overview_runtimeTitle()}
+            target="bot.overview-container"
             copyLinkLabel={m.v15_workspace_copyLink()}
             copiedLabel={m.v15_workspace_copied()}
           >
             {isContainerBot && (
               <SettingsRow
                 summary
-                label={canManageBot ? m.bots_desktop_desktop() : m.bots_overview_runtimeTitle()}
+                label={isMobile ? m.bots_desktop_desktop() : m.bots_overview_desktop()}
                 description={containerStatusText}
                 leading={isMobile && <Monitor size={17} strokeWidth={1.7} className="text-ink-2" aria-hidden />}
                 onClick={canStart ? undefined : onOpenDesktop}
@@ -411,16 +466,8 @@ export function BotOverviewView({
                 ) : canManageBot && desktopPreview?.(containerQuery.isLoading ? undefined : containerLive.isRunning)}
               </SettingsRow>
             )}
-            {ComputerResourcesRow && isContainerBot && canManageBot && (
-              <ComputerResourcesRow
-                target="computer-resources"
-                botId={botId}
-                teamId={teamId}
-                limits={metricsQuery.data?.resource_limits ?? null}
-                disabled={containerLive.isBusy || metricsQuery.isPending}
-                onRequiresRecreate={onNavigateSettings ? () => onNavigateSettings('container') : undefined}
-              />
-            )}
+            {groupUsage && usageRow}
+            {isMobile && resourceRow}
             {mobileTools.map(({ label, Icon, open }) => (
               <SettingsRow
                 key={label}
@@ -434,20 +481,12 @@ export function BotOverviewView({
           </SettingsSection>
         )}
 
-        {canManageBot && (showDefaultModel || canConnectChannel || channels.length > 0) && (
-          <SettingsSection title={showDefaultModel ? m.bots_overview_configTitle() : m.bots_tabs_channels()}>
-            {showDefaultModel && (
-              <SettingsRow
-                onClick={onNavigateSettings ? () => onNavigateSettings('model') : undefined}
-              >
-                <span className="shrink-0">{m.bots_settings_defaultModel()}</span>
-                <span className="flex min-w-0 items-center gap-2 text-[13px] text-ink-2">
-                  <span className="truncate">
-                    {defaultModel?.name || defaultModel?.model_id ||
-                      (modelsQuery.isSuccess ? m.common_unavailableOption() : '—')}
-                  </span>
-                  <ChevronRight size={15} strokeWidth={1.65} className="shrink-0 text-ink-3" aria-hidden />
-                </span>
+        {!isMobile && standaloneUsage}
+        {canManageBot && (showSettingsLinks || channels.length > 0 || (!isMobile && isContainerBot)) && (
+          <SettingsSection title={isMobile ? m.bots_tabs_channels() : m.bots_overview_configTitle()}>
+            {showSettingsLinks && (
+              <SettingsRow label={m.bots_tabs_schedule()} onClick={() => onNavigateSettings?.('schedules')}>
+                <ChevronRight size={15} strokeWidth={1.65} className="text-ink-3" aria-hidden />
               </SettingsRow>
             )}
             {canConnectChannel && (
@@ -486,49 +525,14 @@ export function BotOverviewView({
                 </SettingsRow>
               )
             })}
+            {!isMobile && resourceRow}
           </SettingsSection>
         )}
 
-        {canManageBot && (
-          <SettingsSection title={m.sidebar_usage()} target="usage">
-            <ExpandableSettingsRow
-              open={usageOpen}
-              onOpenChange={setUsageOpen}
-              label={m.usage_last30Days()}
-              trailing={
-                <span className="text-[13px] text-ink-2 tabular-nums">
-                  {tokenUsageQuery.isLoading || tokenUsageQuery.isError
-                    ? '—'
-                    : `${formatCompactCount(totalTokens)} ${m.usage_tokens()}`}
-                </span>
-              }
-            >
-              {tokenUsageQuery.isError ? (
-                <p className="text-[13px] text-ink-3">{m.common_loadFailed()}</p>
-              ) : tokenUsageQuery.isLoading ? (
-                <Skeleton className="h-36 w-full rounded-xl" />
-              ) : hasUsage ? (
-                <div className="space-y-2">
-                  <OverviewMetrics items={usageStats} />
-                  <DataChart
-                    type="bar"
-                    stacked
-                    categories={usageDays}
-                    series={dailyUsageSeries}
-                    height={isMobile ? 190 : 176}
-                    xAxisLabelFormatter={formatShortDay}
-                    valueFormatter={formatCompactCount}
-                  />
-                </div>
-              ) : (
-                <p className="text-[13px] text-ink-2">{m.bots_overview_usageNone()}</p>
-              )}
-            </ExpandableSettingsRow>
-          </SettingsSection>
-        )}
+        {isMobile && standaloneUsage}
       </div>
 
       <BotChecksPanel botId={botId} teamId={teamId} open={checksOpen} onOpenChange={setChecksOpen} />
-    </TargetScope>
+    </>
   )
 }

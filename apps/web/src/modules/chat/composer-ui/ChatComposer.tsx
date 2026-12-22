@@ -1014,6 +1014,7 @@ export function ChatComposer({
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (isImeComposing(event)) return
+    if (isMobile && event.key === 'Enter') return
     if (slashOpen) {
       if (event.key === 'ArrowDown' && slashItems.length > 0) {
         event.preventDefault()
@@ -1431,7 +1432,7 @@ export function ChatComposer({
                 autoResize
                 ref={textareaRef}
                 rows={1}
-                enterKeyHint="send"
+                enterKeyHint={isMobile ? 'enter' : 'send'}
                 value={draft}
                 disabled={disabled || !effectiveBotId}
                 placeholder={inputPlaceholder}

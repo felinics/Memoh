@@ -31,6 +31,7 @@ export interface SessionListMenuProps {
   readonly onGroupByChange: (groupBy: SessionGroupBy) => void
   readonly onSortByChange: (sortBy: SessionSortBy) => void
   readonly onUnreadOnlyChange: (unreadOnly: boolean) => void
+  readonly onHideScheduledRunsChange: (hideScheduledRuns: boolean) => void
   readonly onCompactListChange: (compactList: boolean) => void
   readonly onShowBotAvatarChange: (showBotAvatar: boolean) => void
 }
@@ -43,6 +44,7 @@ export function SessionListMenu({
   onGroupByChange,
   onSortByChange,
   onUnreadOnlyChange,
+  onHideScheduledRunsChange,
   onCompactListChange,
   onShowBotAvatarChange,
 }: SessionListMenuProps) {
@@ -71,6 +73,7 @@ export function SessionListMenu({
   }))
   const toggles = [
     { id: 'unreadOnly', label: m.v15_sessions_unreadOnly(), checked: viewPrefs.unreadOnly, onChange: onUnreadOnlyChange },
+    { id: 'hideScheduledRuns', label: m.v15_sessions_hideScheduledRuns(), checked: viewPrefs.hideScheduledRuns, onChange: onHideScheduledRunsChange },
     { id: 'compactList', label: m.v15_sessions_compactList(), checked: viewPrefs.compactList, onChange: onCompactListChange },
     { id: 'showBotAvatar', label: m.v15_sessions_showBotAvatar(), checked: viewPrefs.showBotAvatar, onChange: onShowBotAvatarChange },
   ].map(item => ({ ...item, submenu: advancedLabel, toggle: true, onSelect: () => item.onChange(!item.checked) }))

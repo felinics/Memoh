@@ -44,14 +44,14 @@ export function ResourceLimitsRow({
   const [open, setOpen] = useState(false)
 
   const desired = limits?.desired
-  const size = sizeLabel ?? formatComputerSize(desired?.cpu_millicores, desired?.memory_bytes, m)
+  const size = (isMobile ? sizeLabel : undefined) ?? formatComputerSize(desired?.cpu_millicores, desired?.memory_bytes, m)
 
   return (
     <>
       <SettingsRow
         summary
         target={target}
-        label={label ?? m.bots_overview_runtimeConfigure()}
+        label={isMobile ? label ?? m.bots_overview_runtimeConfigure() : m.bots_overview_computerSpecs()}
         description={description}
         leading={isMobile && <UpgradeIcon size={17} strokeWidth={1.7} className="text-ink-2" aria-hidden />}
         disabled={disabled}

@@ -15,6 +15,7 @@ export interface SessionViewPrefs {
   readonly groupBy: SessionGroupBy
   readonly sortBy: SessionSortBy
   readonly unreadOnly: boolean
+  readonly hideScheduledRuns: boolean
   readonly compactList: boolean
   readonly showBotAvatar: boolean
   readonly manualOrder: readonly string[]
@@ -25,6 +26,7 @@ export const DEFAULT_SESSION_VIEW_PREFS: SessionViewPrefs = {
   groupBy: 'off',
   sortBy: 'updated_at',
   unreadOnly: false,
+  hideScheduledRuns: false,
   compactList: true,
   showBotAvatar: false,
   manualOrder: [],
@@ -289,7 +291,7 @@ function sortSessions<T extends SidebarSessionItem>(
 export function projectSessionList<T extends SidebarSessionItem>(
   sessions: readonly T[],
   pinned: readonly PinnedSessionRef[],
-  prefs: Pick<SessionViewPrefs, 'groupBy' | 'sortBy' | 'unreadOnly' | 'manualOrder' | 'filterBotId'>,
+  prefs: Pick<SessionViewPrefs, 'groupBy' | 'sortBy' | 'unreadOnly' | 'hideScheduledRuns' | 'manualOrder' | 'filterBotId'>,
   options: ProjectSessionListOptions = {},
 ): SessionListProjection<T> {
   const byId = new Map<string, T>()
@@ -314,6 +316,7 @@ export function projectSessionList<T extends SidebarSessionItem>(
       missingPinnedRefs.push(ref)
       continue
     }
+    if (prefs.hideScheduledRuns && found.typeKey === 'scheduled') continue
     if (prefs.unreadOnly && !options.keepPinnedWhenUnreadOnly && !found.unread) {
       continue
     }
@@ -324,6 +327,7 @@ export function projectSessionList<T extends SidebarSessionItem>(
   for (const item of byId.values()) {
     if (pinnedIdSet.has(item.id)) continue
     if (filterBotId && item.botId !== filterBotId) continue
+    if (prefs.hideScheduledRuns && item.typeKey === 'scheduled') continue
     if (prefs.unreadOnly && !item.unread) continue
     unpinnedFiltered.push(item)
   }

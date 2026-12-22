@@ -519,6 +519,7 @@ export function useSessionPreferences(options: UseSessionPreferencesOptions = {}
         nextViewPrefs.groupBy === prev.groupBy
         && nextViewPrefs.sortBy === prev.sortBy
         && nextViewPrefs.unreadOnly === prev.unreadOnly
+        && nextViewPrefs.hideScheduledRuns === prev.hideScheduledRuns
         && nextViewPrefs.compactList === prev.compactList
         && nextViewPrefs.showBotAvatar === prev.showBotAvatar
         && nextViewPrefs.filterBotId === prev.filterBotId
@@ -640,6 +641,9 @@ export function useSessionPreferences(options: UseSessionPreferencesOptions = {}
     },
     setUnreadOnly(unreadOnly: boolean) {
       updateViewPrefs({ unreadOnly })
+    },
+    setHideScheduledRuns(hideScheduledRuns: boolean) {
+      updateViewPrefs({ hideScheduledRuns })
     },
     setCompactList(compactList: boolean) {
       updateViewPrefs({ compactList })

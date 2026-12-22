@@ -207,6 +207,7 @@ export function SessionList({
     setGroupBy,
     setSortBy,
     setUnreadOnly,
+    setHideScheduledRuns,
     setCompactList,
     setShowBotAvatar,
   } = useSessionPreferences(preferenceOptions)
@@ -264,7 +265,7 @@ export function SessionList({
   const hasHiddenRows = expandedRowCount > rowLimit || renderedSections.length < projection.sections.length
   const hasPinned = projection.pinned.length > 0
   const hasAnyVisibleSessions = hasPinned || visibleUnpinnedItems.length > 0
-  const hasActiveFilter = Boolean(viewPrefs.unreadOnly || viewPrefs.filterBotId)
+  const hasActiveFilter = Boolean(viewPrefs.unreadOnly || viewPrefs.hideScheduledRuns || viewPrefs.filterBotId)
   const activeMenuItem = menu.state
     ? (sessionViews.find((view) => view.id === menu.state!.id) ?? null)
     : null
@@ -651,6 +652,7 @@ export function SessionList({
                 onGroupByChange={setGroupBy}
                 onSortByChange={setSortBy}
                 onUnreadOnlyChange={setUnreadOnly}
+                onHideScheduledRunsChange={setHideScheduledRuns}
                 onCompactListChange={setCompactList}
                 onShowBotAvatarChange={setShowBotAvatar}
               />

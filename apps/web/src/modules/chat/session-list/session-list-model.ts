@@ -263,6 +263,7 @@ export function hasCustomSessionViewPrefs(prefs: SessionViewPrefs): boolean {
     prefs.groupBy !== DEFAULT_SESSION_VIEW_PREFS.groupBy
     || prefs.sortBy !== DEFAULT_SESSION_VIEW_PREFS.sortBy
     || prefs.unreadOnly !== DEFAULT_SESSION_VIEW_PREFS.unreadOnly
+    || prefs.hideScheduledRuns !== DEFAULT_SESSION_VIEW_PREFS.hideScheduledRuns
     || prefs.compactList !== DEFAULT_SESSION_VIEW_PREFS.compactList
     || prefs.showBotAvatar !== DEFAULT_SESSION_VIEW_PREFS.showBotAvatar
     || prefs.filterBotId !== DEFAULT_SESSION_VIEW_PREFS.filterBotId

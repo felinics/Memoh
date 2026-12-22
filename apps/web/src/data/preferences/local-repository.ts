@@ -162,6 +162,7 @@ function parseViewPrefs(raw: unknown): SessionViewPrefs {
     groupBy,
     sortBy,
     unreadOnly: typeof raw.unreadOnly === 'boolean' ? raw.unreadOnly : DEFAULT_SESSION_VIEW_PREFS.unreadOnly,
+    hideScheduledRuns: raw.hideScheduledRuns === true,
     compactList: typeof raw.compactList === 'boolean' ? raw.compactList : DEFAULT_SESSION_VIEW_PREFS.compactList,
     showBotAvatar: typeof raw.showBotAvatar === 'boolean' ? raw.showBotAvatar : DEFAULT_SESSION_VIEW_PREFS.showBotAvatar,
     manualOrder,
