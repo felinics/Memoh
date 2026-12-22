@@ -60,7 +60,10 @@ import (
 )
 
 // reValidOperationID matches stable lowerCamelCase ("streamLLMRelay") or kebab-case ("webhook-provider") IDs.
-var reValidOperationID = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*(-[a-z0-9]+)*$`)
+var (
+	reValidOperationID  = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*(-[a-z0-9]+)*$`)
+	ossBootstrapCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{})
+)
 
 type credentialResolverFunc func(context.Context, iampub.CredentialRequest) (authctx.AuthContext, error)
 
@@ -690,7 +693,7 @@ func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
 
 	var hookOrder []string
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{
-		Flags:        extFlagStore,
+		FlagStore:    extFlagStore,
 		FlagRegistry: extFlagReg,
 	}, bootstrap.Extension{
 		RegisterFlags: func(*flags.Registry) error {
@@ -1616,7 +1619,7 @@ func TestAssembleWorkersMergesSharedFlagRegistryAndConfigLocks(t *testing.T) {
 
 	wa, err := bootstrap.AssembleWorkersWithExtension(
 		bootstrap.InfraDeps{
-			Flags:           asm.FlagStore,
+			FlagStore:       asm.FlagStore,
 			BreakerRegistry: asm.BreakerRegistry,
 		},
 		bootstrap.Extension{
@@ -1798,7 +1801,7 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 	t.Cleanup(func() { _ = asm.Close() })
 
 	tenantID := uuid.NewV7()
-	if pubErr := (&dbtest.FakeTenantTransactor{}).WithinTenantTx(t.Context(), tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+	if pubErr := dbtest.NewFakeTransactor().WithinTenantTx(t.Context(), tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		return asm.Publisher.PublishTx(txCtx, tx, events.Envelope{
 			Source:   "memoh.iam",
 			Type:     "iam.tenant.created.v1",
@@ -1843,7 +1846,7 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 	}
 	t.Cleanup(func() { _ = asmOverride.Close() })
 
-	if pubErr := (&dbtest.FakeTenantTransactor{}).WithinTenantTx(t.Context(), tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+	if pubErr := dbtest.NewFakeTransactor().WithinTenantTx(t.Context(), tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		return asmOverride.Publisher.PublishTx(txCtx, tx, events.Envelope{
 			Source:   "memoh.iam",
 			Type:     "iam.tenant.created.v1",
@@ -1897,4 +1900,74 @@ func TestBuildOverlayLiveIAMPortExposesListTenantsBySlugsGlobal(t *testing.T) {
 	if _, err := capturedPort.ListTenantsBySlugsGlobal(t.Context(), []string{"acme"}); err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("ListTenantsBySlugsGlobal after bootstrap without SystemReader err = %v, want not-configured error from iam.Module", err)
 	}
+}
+
+func TestMain(m *testing.M) {
+	os.Exit(ossBootstrapCluster.RunMain(m))
+}
+
+func TestOSSAssembleHardensExtraResetGUCsAndEnforcesNonSuperuserInNonDevMultiTenantPostgres18(t *testing.T) {
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+
+	testDB := ossBootstrapCluster.NewDatabase(t)
+	ctx := t.Context()
+
+	suCfg := db.DefaultPoolConfig()
+	suCfg.DSN = config.NewSecret(testDB.Superuser)
+	suCfg.MinConns = 0
+	suCfg.MaxConns = 2
+	suCfg.DisablePoolStats = true
+	suPool, err := db.Open(ctx, suCfg)
+	if err != nil {
+		t.Fatalf("db.Open(superuser): %v", err)
+	}
+	t.Cleanup(suPool.Close)
+
+	appPool := testDB.OpenRolePool(t, dbtest.RoleAppTenant, 2)
+
+	newProdMultiCfg := func() bootstrap.APIConfig {
+		cfg := bootstrap.DefaultAPIConfig()
+		cfg.Env = "production"
+		cfg.Security.SecretKey = config.NewSecret("oss-bootstrap-rls-guard-test-key-32b!")
+		cfg.Security.TransportMode = bootstrap.TransportModePrivateNetwork
+		cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
+		return cfg
+	}
+
+	// 1. Non-dev multi_tenant rejects a SUPERUSER/BYPASSRLS pool fail-closed at startup.
+	if asm, asmErr := bootstrap.Assemble(newProdMultiCfg(), bootstrap.InfraDeps{Pool: suPool}); !errors.Is(asmErr, db.ErrRLSBypassRole) {
+		if asm != nil {
+			_ = asm.Close()
+		}
+		t.Fatalf("Assemble(production, multi_tenant, superuser) err = %v, want ErrRLSBypassRole", asmErr)
+	}
+
+	// 2. Non-dev multi_tenant succeeds with role_app_tenant and wires all 3 OSS ExtraResetGUCs onto the pool.
+	asm, err := bootstrap.Assemble(newProdMultiCfg(), bootstrap.InfraDeps{Pool: appPool})
+	if err != nil {
+		t.Fatalf("Assemble(production, multi_tenant, role_app_tenant) failed: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+	wantGUCs := bootstrap.DefaultExtraResetGUCs()
+	if got := appPool.ExtraResetGUCs(); !slices.Equal(got, wantGUCs) {
+		t.Fatalf("appPool.ExtraResetGUCs() = %v, want %v", got, wantGUCs)
+	}
+
+	// 3. Dev multi_tenant and production single_tenant do not reject the superuser pool.
+	devCfg := newProdMultiCfg()
+	devCfg.Env = "dev"
+	devAsm, err := bootstrap.Assemble(devCfg, bootstrap.InfraDeps{Pool: suPool})
+	if err != nil {
+		t.Fatalf("Assemble(dev, multi_tenant, superuser) failed: %v", err)
+	}
+	t.Cleanup(func() { _ = devAsm.Close() })
+
+	singleCfg := newProdMultiCfg()
+	singleCfg.IAM.Tenancy.Mode = iampub.TenancyModeSingle
+	singleAsm, err := bootstrap.Assemble(singleCfg, bootstrap.InfraDeps{Pool: suPool})
+	if err != nil {
+		t.Fatalf("Assemble(production, single_tenant, superuser) failed: %v", err)
+	}
+	t.Cleanup(func() { _ = singleAsm.Close() })
 }

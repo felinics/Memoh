@@ -215,7 +215,7 @@ func StartOSSApp(t *testing.T, opts ...OSSAppOption) *OSSApp {
 
 	deps := OpenAPI(t, stack.API)
 	modes := flags.NewStore(nil, nil)
-	deps.Flags = modes
+	deps.FlagStore = modes
 	deps.MeterProvider = cfg.meterProvider
 	deps.TracerProvider = cfg.tracerProvider
 

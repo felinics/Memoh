@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -786,5 +787,50 @@ func TestOSSConfigLoadRejectsLegacyTopLevelStorage(t *testing.T) {
 	t.Setenv(envPrefix+"STORAGE__ENDPOINT", "http://127.0.0.1:19000")
 	if _, err := config.Load(DefaultAllInOneConfig(), []string{ossYAML}, envPrefix); err == nil {
 		t.Fatal("expected strict OSS config.Load to reject removed MEMOH_STORAGE__* env var")
+	}
+}
+
+func TestOSSDefaultExtraResetGUCsAndPoolHardening(t *testing.T) {
+	t.Parallel()
+
+	want := []string{
+		"app.api_key_sha256",
+		"app.iam_erasure_email",
+		"app.invite_token_sha256",
+	}
+	got := DefaultExtraResetGUCs()
+	if !slices.Equal(got, want) {
+		t.Fatalf("DefaultExtraResetGUCs() = %v, want %v", got, want)
+	}
+	// Mutating returned slice must not affect subsequent calls.
+	got[0] = "app.mutated"
+	if again := DefaultExtraResetGUCs(); !slices.Equal(again, want) {
+		t.Fatalf("DefaultExtraResetGUCs() mutated across calls: %v", again)
+	}
+
+	base := db.DefaultPoolConfig()
+	base.ExtraResetGUCs = []string{"app.operator_custom"}
+
+	prodMulti := ApplyDefaultPoolHardening(base, "production", iampub.TenancyModeMulti)
+	if !prodMulti.RequireRLSNonSuperuser {
+		t.Fatal("expected production + multi_tenant to set RequireRLSNonSuperuser=true")
+	}
+	for _, guc := range append([]string{"app.operator_custom"}, want...) {
+		if !slices.Contains(prodMulti.ExtraResetGUCs, guc) {
+			t.Fatalf("ApplyDefaultPoolHardening missing GUC %q in %v", guc, prodMulti.ExtraResetGUCs)
+		}
+	}
+	if len(base.ExtraResetGUCs) != 1 {
+		t.Fatalf("ApplyDefaultPoolHardening mutated caller slice: %v", base.ExtraResetGUCs)
+	}
+
+	prodSingle := ApplyDefaultPoolHardening(base, "production", iampub.TenancyModeSingle)
+	if prodSingle.RequireRLSNonSuperuser {
+		t.Fatal("expected production + single_tenant to leave RequireRLSNonSuperuser=false")
+	}
+
+	devMulti := ApplyDefaultPoolHardening(base, "dev", iampub.TenancyModeMulti)
+	if devMulti.RequireRLSNonSuperuser {
+		t.Fatal("expected dev + multi_tenant to leave RequireRLSNonSuperuser=false")
 	}
 }

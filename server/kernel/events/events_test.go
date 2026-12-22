@@ -183,12 +183,12 @@ func TestTxPublisherScopeValidationFailClosed(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		err := pub.PublishTx(t.Context(), raw.NewFakeTx(), tc.env)
+		err := pub.PublishTx(t.Context(), raw.Tx{}, tc.env)
 		if !errors.Is(err, events.ErrInvalidScope) {
 			t.Fatalf("%s: PublishTx err = %v, want ErrInvalidScope", tc.name, err)
 		}
 	}
-	if err := pub.PublishTx(t.Context(), raw.NewFakeTx(), events.Envelope{
+	if err := pub.PublishTx(t.Context(), raw.Tx{}, events.Envelope{
 		Source: "domains/iam",
 		Scope:  events.ScopeGlobal,
 	}); !errors.Is(err, events.ErrInvalidEvent) {

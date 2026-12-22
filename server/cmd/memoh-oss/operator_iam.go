@@ -19,7 +19,8 @@ func withOperatorIAM(ctx context.Context, cfg bootstrap.AllInOneConfig, logger *
 	if err != nil {
 		return err
 	}
-	pool, err := openNamedPool(ctx, resolved.DB, "app", logger, nil, nil)
+	appPoolCfg := bootstrap.ApplyDefaultPoolHardening(resolved.DB, resolved.Env, resolved.IAM.Tenancy.Mode)
+	pool, err := openNamedPool(ctx, appPoolCfg, "app", logger, nil, nil)
 	if err != nil {
 		return fmt.Errorf("open database pool: %w", err)
 	}

@@ -145,7 +145,7 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 		Pool:           appPool,
 		Redis:          redisClient,
 		Enqueuer:       enq,
-		Flags:          flags.NewStore(nil, nil),
+		FlagStore:      flags.NewStore(nil, nil),
 		Env:            cfg.Env,
 		I18N:           &cfg.I18N,
 		IAM:            &cfg.IAM,

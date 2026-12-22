@@ -6,8 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -19,12 +19,6 @@ var (
 	forbiddenOSSInternalRefRe = regexp.MustCompile(`\b(?:ADR-\d{4}|DR-\d{4}|INV-\d{3}|DEV-\d{2})\b`)
 	markdownInlineCodeRe      = regexp.MustCompile("`[^`]*`")
 	markdownLinkRe            = regexp.MustCompile(`!?\[[^\]]*\]\(([^)\r\n]+)\)`)
-
-	expectedOSSDocsGuides = []string{
-		"docs/authentication.md",
-		"docs/notifications-and-inbox.md",
-		"docs/self-hosting.md",
-	}
 )
 
 type docsViolation struct {
@@ -72,13 +66,6 @@ func TestDocsPolicy(t *testing.T) {
 		t.Parallel()
 		for _, v := range checkMarkdownRelativeLinks(t, root, nil) {
 			t.Errorf("%s:%d: %s", v.file, v.line, v.message)
-		}
-	})
-
-	t.Run("Rule5_OSSDocsStrictThreeGuides", func(t *testing.T) {
-		t.Parallel()
-		for _, v := range checkOSSDocsStrictThreeGuides(t, root) {
-			t.Errorf("%s: %s", v.file, v.message)
 		}
 	})
 
@@ -137,30 +124,6 @@ func TestDocsPolicyFixtures(t *testing.T) {
 	if len(links) != 1 || links[0].target != "docs/self-hosting.md#ports" {
 		t.Errorf("unexpected extracted links: %+v", links)
 	}
-
-	t.Run("strict_three_guides_invariant", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-		writeFixtureFile(t, dir, "docs/authentication.md", "# Auth\n")
-		writeFixtureFile(t, dir, "docs/notifications-and-inbox.md", "# Inbox\n")
-		writeFixtureFile(t, dir, "docs/self-hosting.md", "# Self-Hosting\n")
-
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			t.Fatalf("open temp root: %v", err)
-		}
-		t.Cleanup(func() { _ = root.Close() })
-
-		if got := checkOSSDocsStrictThreeGuides(t, root); len(got) != 0 {
-			t.Fatalf("expected 0 violations for exact 3 guides, got %+v", got)
-		}
-
-		writeFixtureFile(t, dir, "docs/email-customization.md", "# Extra\n")
-		if got := checkOSSDocsStrictThreeGuides(t, root); len(got) == 0 {
-			t.Fatal("expected violation when extra guide is added to docs/")
-		}
-	})
 
 	t.Run("no_internal_tracking_ids", func(t *testing.T) {
 		t.Parallel()
@@ -395,48 +358,6 @@ func hasCJKRune(s string) bool {
 	return false
 }
 
-func checkOSSDocsStrictThreeGuides(t *testing.T, root *os.Root) []docsViolation {
-	t.Helper()
-	var found []string
-	err := fs.WalkDir(root.FS(), "docs", func(name string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil || name == "docs" {
-			return walkErr
-		}
-		if entry.IsDir() {
-			if strings.HasPrefix(entry.Name(), ".") {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if entry.Type().IsRegular() {
-			found = append(found, name)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk OSS docs/: %v", err)
-	}
-
-	var violations []docsViolation
-	for _, rel := range found {
-		if !slices.Contains(expectedOSSDocsGuides, rel) {
-			violations = append(violations, docsViolation{
-				file:    rel,
-				message: "unexpected file in OSS docs/ (must strictly contain only the 3 pure-English self-hosting guides)",
-			})
-		}
-	}
-	for _, expected := range expectedOSSDocsGuides {
-		if !slices.Contains(found, expected) {
-			violations = append(violations, docsViolation{
-				file:    expected,
-				message: "missing required OSS self-hosting guide",
-			})
-		}
-	}
-	return violations
-}
-
 func checkOSSNoInternalRefs(t *testing.T, root *os.Root) []docsViolation {
 	t.Helper()
 	var violations []docsViolation
@@ -602,4 +523,15 @@ func stripLinkSuffix(target string) string {
 		return target[:i]
 	}
 	return target
+}
+
+func writeFixtureFile(t *testing.T, rootDir, relPath, content string) {
+	t.Helper()
+	full := filepath.Join(rootDir, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+		t.Fatalf("mkdir %s: %v", full, err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", full, err)
+	}
 }

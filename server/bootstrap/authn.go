@@ -27,10 +27,6 @@ const (
 // PublicAuthOption customizes PublicAuthenticator construction.
 type PublicAuthOption func(*PublicAuthenticator)
 
-type defaultTenantIDProvider interface {
-	DefaultTenantID(ctx context.Context) (uuid.UUID, bool, error)
-}
-
 // PublicAuthenticator routes browser cookies and structured machine bearer credentials before edge scrubbing.
 type PublicAuthenticator struct {
 	sessionCookieName string
@@ -61,9 +57,6 @@ func NewPublicAuthenticator(cfg APIConfig, resolver iampub.CredentialResolver, o
 		tenantHeader:      tenantHeader,
 		singleTenant:      cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
 		resolver:          resolver,
-	}
-	if provider, ok := resolver.(defaultTenantIDProvider); ok && provider != nil {
-		a.defaultTenantID = provider.DefaultTenantID
 	}
 	for _, opt := range opts {
 		if opt != nil {

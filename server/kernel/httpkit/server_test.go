@@ -66,7 +66,15 @@ func TestNewHTTPServerWiringAndMaxBodyBytes(t *testing.T) {
 func TestRunServersEmitsLifecycleStructuredLogs(t *testing.T) {
 	t.Parallel()
 
-	srvCfg := httpkit.DefaultServerConfig("127.0.0.1:0")
+	ln := listenLoopback(t)
+	addr := ln.Addr().String()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	srvCfg := httpkit.DefaultServerConfig(addr)
 	srvCfg.DrainDelay = time.Millisecond
 	srvCfg.ShutdownTimeout = time.Second
 
@@ -78,13 +86,17 @@ func TestRunServersEmitsLifecycleStructuredLogs(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- httpkit.RunServers(ctx, logger, func() { drained = true }, httpkit.ManagedServer{
-			Name:   "public",
-			Config: srvCfg,
-			Server: httpkit.NewHTTPServer(srvCfg, http.NewServeMux(), false),
+			Name:     "public",
+			Config:   srvCfg,
+			Server:   httpkit.NewHTTPServer(srvCfg, mux, false),
+			Listener: ln,
 		})
 	}()
 
-	time.Sleep(10 * time.Millisecond)
+	client := &http.Client{Timeout: time.Second}
+	defer client.CloseIdleConnections()
+	checkHTTPStatus(t, client, "http://"+addr+"/ping", http.StatusOK)
+
 	cancel()
 	if err := <-errCh; err != nil {
 		t.Fatalf("RunServers returned error: %v", err)
@@ -116,12 +128,8 @@ func TestRunServersEmitsLifecycleStructuredLogs(t *testing.T) {
 func TestRunServersWithPreShutdownKeepsProbesAliveWhileDraining(t *testing.T) {
 	t.Parallel()
 
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen ephemeral port: %v", err)
-	}
+	ln := listenLoopback(t)
 	addr := ln.Addr().String()
-	_ = ln.Close()
 
 	rt := httpkit.NewRouter()
 	rt.RegisterProbes()
@@ -151,16 +159,17 @@ func TestRunServersWithPreShutdownKeepsProbesAliveWhileDraining(t *testing.T) {
 				<-releasePre
 			},
 			httpkit.ManagedServer{
-				Name:   "probe",
-				Config: srvCfg,
-				Server: httpkit.NewHTTPServer(srvCfg, rt, false),
+				Name:     "probe",
+				Config:   srvCfg,
+				Server:   httpkit.NewHTTPServer(srvCfg, rt, false),
+				Listener: ln,
 			},
 		)
 	}()
 
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
-	waitForHTTPStatus(t, client, "http://"+addr+"/healthz", http.StatusOK)
+	checkHTTPStatus(t, client, "http://"+addr+"/healthz", http.StatusOK)
 
 	cancel()
 	<-preEntered
@@ -181,12 +190,8 @@ func TestRunServersWithPreShutdownKeepsProbesAliveWhileDraining(t *testing.T) {
 func TestRunServersForceClosesStalledConnectionAfterShutdownTimeout(t *testing.T) {
 	t.Parallel()
 
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen ephemeral port: %v", err)
-	}
+	ln := listenLoopback(t)
 	addr := ln.Addr().String()
-	_ = ln.Close()
 
 	inHandler := make(chan struct{})
 	releaseHandler := make(chan struct{})
@@ -214,32 +219,30 @@ func TestRunServersForceClosesStalledConnectionAfterShutdownTimeout(t *testing.T
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- httpkit.RunServers(ctx, logger, nil, httpkit.ManagedServer{
-			Name:   "stalled",
-			Config: srvCfg,
-			Server: httpkit.NewHTTPServer(srvCfg, mux, false),
+			Name:     "stalled",
+			Config:   srvCfg,
+			Server:   httpkit.NewHTTPServer(srvCfg, mux, false),
+			Listener: ln,
 		})
 	}()
 
 	reqDone := make(chan error, 1)
 	go func() {
 		client := &http.Client{Timeout: 2 * time.Second}
-		for range 50 {
-			req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/hang", nil)
-			if reqErr != nil {
-				reqDone <- reqErr
-				return
-			}
-			resp, doErr := client.Do(req)
-			if doErr != nil {
-				time.Sleep(5 * time.Millisecond)
-				continue
-			}
-			_, readErr := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			reqDone <- readErr
+		defer client.CloseIdleConnections()
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/hang", nil)
+		if reqErr != nil {
+			reqDone <- reqErr
 			return
 		}
-		reqDone <- errors.New("server never started")
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			reqDone <- doErr
+			return
+		}
+		_, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		reqDone <- readErr
 	}()
 
 	<-inHandler
@@ -265,24 +268,14 @@ func TestRunServersForceClosesStalledConnectionAfterShutdownTimeout(t *testing.T
 	}
 }
 
-func waitForHTTPStatus(t *testing.T, client *http.Client, url string, want int) {
+func listenLoopback(t *testing.T) net.Listener {
 	t.Helper()
-	for range 100 {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
-		if err != nil {
-			t.Fatalf("new request: %v", err)
-		}
-		resp, err := client.Do(req)
-		if err == nil {
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
-			if resp.StatusCode == want {
-				return
-			}
-		}
-		time.Sleep(5 * time.Millisecond)
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen ephemeral loopback port: %v", err)
 	}
-	t.Fatalf("timed out waiting for %s to return %d", url, want)
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln
 }
 
 func checkHTTPStatus(t *testing.T, client *http.Client, url string, want int) {

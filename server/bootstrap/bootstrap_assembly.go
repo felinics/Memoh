@@ -233,18 +233,21 @@ func resolveOptionalCursorSealer(cfgs coreConfigs, deps InfraDeps) (*pagination.
 }
 
 func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly, Extension, error) {
+	if err := hardenCorePools(cfgs, deps); err != nil {
+		return coreAssembly{}, Extension{}, err
+	}
 	cursorSealer, err := resolveOptionalCursorSealer(cfgs, deps)
 	if err != nil {
 		return coreAssembly{}, Extension{}, err
 	}
 	infra := resolveCoreInfra(deps)
-	publisher := initCoreEventPublisher(deps)
+	txPublisher, publisher := initCoreEventPublisher(deps)
 	flagReg, ownsFlagReg, flagStore, flagEval := initCoreFlags(deps)
 	breakerReg, ownsBreakerReg := initCoreBreakers(deps, flagEval)
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
 	liveIAM := &liveIAMPort{}
 
-	iamAvatarStorage, ownsIAMAvatarStorage, err := resolveIAMAvatarStorage(cfgs.iam, deps)
+	iamAvatarStorage, iamAvatarCloser, err := resolveIAMAvatarStorage(cfgs.iam, deps)
 	if err != nil {
 		return coreAssembly{}, Extension{}, err
 	}
@@ -266,7 +269,7 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, resolvedExt)
 	liveIAM.mod = iamMod
 
-	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, iamAvatarStorage, ownsIAMAvatarStorage, notifMod, iamMod, resolvedExt)
+	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, iamAvatarCloser, notifMod, iamMod, resolvedExt)
 	if err != nil {
 		return coreAssembly{}, Extension{}, err
 	}
@@ -282,7 +285,7 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 			return coreAssembly{}, Extension{}, wireErr
 		}
 	}
-	topoSubs := bindPublisherTopology(publisher, cfgs.events, deps, container, resolvedExt, eventSubscribers)
+	topoSubs := bindPublisherTopology(txPublisher, cfgs.events, deps, container, resolvedExt, eventSubscribers)
 	return coreAssembly{
 		container: container, subscribers: eventSubscribers, topoSubscribers: topoSubs, publisher: publisher, flags: flagEval,
 		flagStore: flagStore, flagRegistry: flagReg, breakerRegistry: breakerReg, localeMatcher: localeMatcher,
@@ -291,15 +294,14 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 }
 
 func bindPublisherTopology(
-	publisher events.Publisher,
+	txPub *events.TxPublisher,
 	cfgEvents events.Config,
 	deps InfraDeps,
 	container *app.Container,
 	resolvedExt Extension,
 	eventSubscribers *events.SubscriberRegistry,
 ) *events.SubscriberRegistry {
-	txPub, ok := publisher.(*events.TxPublisher)
-	if !ok || txPub == nil {
+	if txPub == nil {
 		return eventSubscribers
 	}
 	eventsCfg := cfgEvents.Resolve()
@@ -324,8 +326,7 @@ func assembleCoreContainer(
 	ownsFlagReg bool,
 	breakerReg *circuitbreaker.Registry,
 	ownsBreakerReg bool,
-	iamAvatarStorage storage.Store,
-	ownsIAMAvatarStorage bool,
+	iamAvatarCloser io.Closer,
 	notifMod *notifications.Module,
 	iamMod *iam.Module,
 	resolvedExt Extension,
@@ -334,10 +335,8 @@ func assembleCoreContainer(
 	if ownsBreakerReg {
 		container.Add(breakerReg)
 	}
-	if ownsIAMAvatarStorage {
-		if closer, ok := iamAvatarStorage.(io.Closer); ok && closer != nil {
-			container.Add(closerResource{closer: closer})
-		}
+	if iamAvatarCloser != nil {
+		container.Add(closerResource{closer: iamAvatarCloser})
 	}
 	container.Add(notifMod, iamMod)
 	container.Add(resolvedExt.Modules...)
@@ -355,6 +354,24 @@ func assembleCoreContainer(
 		return nil, err
 	}
 	return container, nil
+}
+
+func hardenCorePools(cfgs coreConfigs, deps InfraDeps) error {
+	extraGUCs := DefaultExtraResetGUCs()
+	for _, pool := range []*db.Pool{deps.Pool, deps.WorkerPool} {
+		if pool == nil {
+			continue
+		}
+		if err := pool.RegisterExtraResetGUCs(extraGUCs...); err != nil {
+			return fmt.Errorf("bootstrap: register OSS extra reset GUCs: %w", err)
+		}
+	}
+	if !IsDevEnv(cfgs.env) && cfgs.iam.Tenancy.Mode == iampub.TenancyModeMulti && deps.Pool != nil && deps.Pool.RawPool() != nil {
+		if err := deps.Pool.EnforceTenantPoolRLS(); err != nil {
+			return fmt.Errorf("bootstrap: non-dev multi_tenant RLS enforcement check failed: %w", err)
+		}
+	}
+	return nil
 }
 
 func resolveCursorSealer(sec SecurityConfig, deps InfraDeps) (*pagination.Sealer, error) {
@@ -395,32 +412,33 @@ func resolveCoreInfra(deps InfraDeps) coreInfra {
 	return out
 }
 
-func initCoreEventPublisher(deps InfraDeps) events.Publisher {
+func initCoreEventPublisher(deps InfraDeps) (*events.TxPublisher, events.Publisher) {
 	if deps.Pool == nil && deps.WorkerPool == nil && deps.Enqueuer == nil {
-		return nil
+		return nil, nil
 	}
 	pubOpts := []events.PublisherOption{events.WithPublisherMeterProvider(deps.MeterProvider)}
 	if deps.Now != nil {
 		pubOpts = append(pubOpts, events.WithPublisherClock(deps.Now))
 	}
-	return events.NewTxPublisher(deps.Enqueuer, pubOpts...)
+	txPub := events.NewTxPublisher(deps.Enqueuer, pubOpts...)
+	return txPub, txPub
 }
 
 func initCoreFlags(deps InfraDeps) (*flags.Registry, bool, *flags.Store, flags.Evaluator) {
 	owns := false
 	flagReg := deps.FlagRegistry
-	var flagStore *flags.Store
-	if s, ok := deps.Flags.(*flags.Store); ok && s != nil {
-		flagStore = s
-		if flagReg == nil {
-			flagReg = s.Registry()
-		}
+	flagStore := deps.FlagStore
+	if flagStore != nil && flagReg == nil {
+		flagReg = flagStore.Registry()
 	}
 	if flagReg == nil {
 		flagReg = flags.NewRegistry()
 		owns = true
 	}
 	flagEval := deps.Flags
+	if flagEval == nil && flagStore != nil {
+		flagEval = flagStore
+	}
 	if flagEval == nil {
 		flagStore = flags.NewStoreWithRegistry(flagReg, nil, nil, nil)
 		flagEval = flagStore
@@ -439,7 +457,7 @@ func initCoreBreakers(deps InfraDeps, flagEval flags.Evaluator) (*circuitbreaker
 		)
 		owns = true
 	}
-	if (owns || deps.Flags != nil) && flagEval != nil {
+	if (owns || deps.Flags != nil || deps.FlagStore != nil) && flagEval != nil {
 		reg.BindKillSwitchChecker(func(ctx context.Context, key string) bool {
 			return flagEval.IsKillSwitchActive(ctx, key, uuid.Nil())
 		})
@@ -458,9 +476,9 @@ func resolveIAMAvatarBaseURL(cfg iam.Config, store storage.Store) string {
 	return iampub.AvatarBaseURL(publicBaseURL, cfg.AvatarStorage.NormalizedPublicBaseURL())
 }
 
-func resolveIAMAvatarStorage(cfg iam.Config, deps InfraDeps) (storage.Store, bool, error) {
+func resolveIAMAvatarStorage(cfg iam.Config, deps InfraDeps) (storage.Store, io.Closer, error) {
 	if deps.IAMAvatarStorage != nil {
-		return deps.IAMAvatarStorage, false, nil
+		return deps.IAMAvatarStorage, nil, nil
 	}
 	var opts []storage.Option
 	if deps.MeterProvider != nil {
@@ -469,11 +487,11 @@ func resolveIAMAvatarStorage(cfg iam.Config, deps InfraDeps) (storage.Store, boo
 	if deps.TracerProvider != nil {
 		opts = append(opts, storage.WithTracerProvider(deps.TracerProvider))
 	}
-	store, err := storage.NewOptionalStore(cfg.AvatarStorage, opts...)
+	store, closer, err := storage.OpenOptionalStore(cfg.AvatarStorage, opts...)
 	if err != nil {
-		return nil, false, fmt.Errorf("bootstrap: init iam avatar storage: %w", err)
+		return nil, nil, fmt.Errorf("bootstrap: init iam avatar storage: %w", err)
 	}
-	return store, store != nil, nil
+	return store, closer, nil
 }
 
 func buildIAMModule(

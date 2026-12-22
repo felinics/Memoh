@@ -2,6 +2,8 @@ package jobs
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -110,6 +112,40 @@ func MigrateWithConfig(ctx context.Context, cfg db.MigrateConfig, opts MigrateOp
 		return nil
 	}
 	return applyRiverRoleGrants(ctx, lockConn, vOpts)
+}
+
+// MigrateOptionsFingerprint computes a stable deterministic digest over opts (schema, lock namespace,
+// and canonicalized sorted role grants) for content-addressed test template database keys.
+func MigrateOptionsFingerprint(opts MigrateOptions) string {
+	schema := strings.TrimSpace(opts.Schema)
+	if schema == "" {
+		schema = defaultSchemaName
+	}
+	lockNS := strings.TrimSpace(opts.LockNamespace)
+	if lockNS == "" {
+		lockNS = defaultMigrateLockNS
+	}
+	workerRoles := sortedUniqueRoles(opts.WorkerRoles)
+	enqueuerRoles := sortedUniqueRoles(opts.EnqueuerRoles)
+	readOnlyRoles := sortedUniqueRoles(opts.ReadOnlyRoles)
+
+	h := sha256.New()
+	_, _ = h.Write([]byte("river-migrate-opts-v1\x00" + schema + "\x00" + lockNS + "\x00"))
+	_, _ = h.Write([]byte("w:" + strings.Join(workerRoles, ",") + "\x00"))
+	_, _ = h.Write([]byte("e:" + strings.Join(enqueuerRoles, ",") + "\x00"))
+	_, _ = h.Write([]byte("r:" + strings.Join(readOnlyRoles, ",") + "\x00"))
+	return hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+func sortedUniqueRoles(roles []string) []string {
+	out := make([]string, 0, len(roles))
+	for _, r := range roles {
+		if trimmed := strings.TrimSpace(r); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // Start syncs durable periodic schedules (when registered), begins background River polling,

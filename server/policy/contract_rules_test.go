@@ -1,6 +1,11 @@
 package policy
 
 import (
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +18,18 @@ import (
 	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
+
+type testPackageImporter struct {
+	pkgs     map[string]*types.Package
+	fallback types.Importer
+}
+
+func (m testPackageImporter) Import(pkgPath string) (*types.Package, error) {
+	if pkg, ok := m.pkgs[pkgPath]; ok {
+		return pkg, nil
+	}
+	return m.fallback.Import(pkgPath)
+}
 
 func TestCheckProtoAuthDescriptorsSiteV1(t *testing.T) {
 	t.Parallel()
@@ -769,4 +786,563 @@ func TestCheckProtoRootCollisions(t *testing.T) {
 			t.Fatalf("expected 1 %s violation for missing root, got %v", ruleProtoRootCollision, violations)
 		}
 	})
+}
+
+func buildSyntheticStoreDeps(t *testing.T) testPackageImporter {
+	t.Helper()
+
+	imp := testPackageImporter{
+		pkgs:     make(map[string]*types.Package),
+		fallback: importer.Default(),
+	}
+	compile := func(pkgPath, src string) {
+		t.Helper()
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "file.go", src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", pkgPath, err)
+		}
+		pkg, err := (&types.Config{Importer: imp}).Check(pkgPath, fset, []*ast.File{file}, nil)
+		if err != nil {
+			t.Fatalf("typecheck %s: %v", pkgPath, err)
+		}
+		imp.pkgs[pkgPath] = pkg
+	}
+
+	compile("github.com/jackc/pgx/v5", `package pgx
+type Tx interface{ Commit() error }
+type Row interface{ Scan(...any) error }
+type Rows interface{ Next() bool }
+type Batch struct{}
+`)
+	compile("github.com/jackc/pgx/v5/pgxpool", `package pgxpool
+type Pool struct{}
+`)
+	compile("github.com/jackc/pgx/v5/pgconn", `package pgconn
+type CommandTag struct{}
+type PgError struct{ Code string }
+`)
+	compile("github.com/jackc/pgconn", `package pgconn
+type CommandTag struct{}
+`)
+	compile("github.com/jackc/pgx/v5/pgtype", `package pgtype
+type Text struct{ String string; Valid bool }
+type Timestamptz struct{ Valid bool }
+`)
+	compile("github.com/jackc/pgtype", `package pgtype
+type Numeric struct{ Int int64 }
+`)
+	compile(rawImportPath, `package raw
+type DBTX interface{ Exec() error }
+type Tx struct{}
+type Reader interface{ seal() }
+`)
+	compile(dbImportPath, `package db
+import (
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+)
+type Tx = raw.Tx
+type Reader = raw.Reader
+type Pool struct{}
+func (p *Pool) RawPool() *pgxpool.Pool { return nil }
+`)
+	compile(modulePath+"/server/domains/demo/internal/store/sqlcgen", `package sqlcgen
+type Queries struct{}
+type User struct{ ID string }
+type DBTX interface{ Exec() error }
+`)
+	compile(modulePath+"/server/domains/demo/public", `package public
+type User struct{ ID string }
+`)
+	compile(modulePath+"/server/domains/demo/internal/domain", `package domain
+import "github.com/jackc/pgx/v5/pgtype"
+type User struct{ ID string }
+type LeakyEnvelope struct{ Raw pgtype.Text }
+`)
+	return imp
+}
+
+func typecheckStoreFixture(t *testing.T, imp testPackageImporter, src string) *types.Package {
+	t.Helper()
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "store.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse store fixture: %v", err)
+	}
+	pkg, err := (&types.Config{Importer: imp}).Check(modulePath+"/server/domains/demo/internal/store", fset, []*ast.File{file}, nil)
+	if err != nil {
+		t.Fatalf("typecheck store fixture: %v", err)
+	}
+	return pkg
+}
+
+func TestStoreImportPathAndForbiddenPackageMatchers(t *testing.T) {
+	t.Parallel()
+
+	if !isDomainStoreImportPath(modulePath+"/server/domains/iam/internal/store", modulePath) {
+		t.Fatal("expected exact domain internal/store path to match")
+	}
+	if isDomainStoreImportPath(modulePath+"/server/domains/iam/internal/store/sqlcgen", modulePath) {
+		t.Fatal("did not expect sqlcgen subpackage to match domain store target")
+	}
+	if isDomainStoreImportPath(modulePath+"/server/domains/iam/internal/service", modulePath) {
+		t.Fatal("did not expect internal/service to match domain store target")
+	}
+
+	for _, forbidden := range []string{
+		"github.com/jackc/pgx/v5",
+		"github.com/jackc/pgx/v5/pgxpool",
+		"github.com/jackc/pgx/v5/pgconn",
+		"github.com/jackc/pgx/v5/pgtype",
+		"github.com/jackc/pgconn",
+		"github.com/jackc/pgconn/v2",
+		"github.com/jackc/pgtype",
+		"github.com/jackc/pgtype/ext",
+		rawImportPath,
+		"github.com/example/host/server/kernel/db/raw",
+		modulePath + "/server/domains/iam/internal/store/sqlcgen",
+		"github.com/example/host/server/domains/orders/internal/store/sqlcgen/sub",
+	} {
+		if !isForbiddenStoreAPIPackage(forbidden) {
+			t.Errorf("expected %q to be forbidden in store exported API", forbidden)
+		}
+	}
+
+	for _, allowed := range []string{
+		"context",
+		"time",
+		dbImportPath,
+		modulePath + "/server/domains/iam/internal/domain",
+		modulePath + "/server/domains/iam/public",
+		modulePath + "/server/kernel/pagination",
+	} {
+		if isForbiddenStoreAPIPackage(allowed) {
+			t.Errorf("expected %q to be allowed in store exported API", allowed)
+		}
+	}
+}
+
+func TestFindStoreAPILeaks(t *testing.T) {
+	t.Parallel()
+
+	imp := buildSyntheticStoreDeps(t)
+
+	t.Run("allows_clean_store_using_db_facade_and_private_driver_fields", func(t *testing.T) {
+		t.Parallel()
+
+		pkg := typecheckStoreFixture(t, imp, `package store
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/felinics/memoh/v2/server/domains/demo/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/demo/internal/store/sqlcgen"
+	"github.com/felinics/memoh/v2/server/domains/demo/public"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+)
+
+type privateBase struct {
+	tag pgconn.CommandTag
+}
+
+type hiddenInternal struct {
+	Raw pgtype.Text
+}
+
+type StoreTx = db.Tx
+
+type Store struct {
+	privateBase
+	q    *sqlcgen.Queries
+	pool *pgxpool.Pool
+	tx   pgx.Tx
+}
+
+type Page struct {
+	Items []public.User
+}
+
+func New(pool *db.Pool) *Store {
+	_ = hiddenInternal{}
+	return &Store{}
+}
+
+func (s *Store) GetUser(ctx context.Context, r db.Reader, id string) (domain.User, error) {
+	return domain.User{ID: id}, nil
+}
+
+func (s *Store) SaveUser(ctx context.Context, tx StoreTx, user public.User) (Page, error) {
+	return Page{Items: []public.User{user}}, nil
+}
+
+func CleanAnonEmbed() struct{ privateBase } {
+	return struct{ privateBase }{}
+}
+
+func (s *Store) privateHelper(dbtx raw.DBTX, row sqlcgen.User) pgtype.Text {
+	return pgtype.Text{String: row.ID, Valid: true}
+}
+`)
+		if violations := FindStoreAPILeaks(pkg); len(violations) != 0 {
+			t.Fatalf("expected 0 store API leak violations, got %v", violations)
+		}
+	})
+
+	t.Run("rejects_direct_param_return_and_var_leaks", func(t *testing.T) {
+		t.Parallel()
+
+		pkg := typecheckStoreFixture(t, imp, `package store
+import (
+	legacyconn "github.com/jackc/pgconn"
+	legacytype "github.com/jackc/pgtype"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/felinics/memoh/v2/server/domains/demo/internal/store/sqlcgen"
+	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+)
+
+var DefaultBatch *pgx.Batch
+
+type Store struct{}
+
+func (s *Store) DirectPgx(tx pgx.Tx) pgx.Row { return nil }
+func (s *Store) DirectPool() *pgxpool.Pool { return nil }
+func (s *Store) DirectPgconn(tag pgconn.CommandTag) legacyconn.CommandTag { return legacyconn.CommandTag{} }
+func (s *Store) DirectPgtype(v pgtype.Text) legacytype.Numeric { return legacytype.Numeric{} }
+func (s *Store) DirectRaw(q raw.DBTX) raw.Tx { return raw.Tx{} }
+func LoadRawUser() sqlcgen.User { return sqlcgen.User{} }
+`)
+		violations := FindStoreAPILeaks(pkg)
+		for _, wantSubstr := range []string{
+			"var DefaultBatch",
+			"github.com/jackc/pgx/v5.Tx",
+			"github.com/jackc/pgx/v5.Row",
+			"github.com/jackc/pgx/v5/pgxpool.Pool",
+			"github.com/jackc/pgx/v5/pgconn.CommandTag",
+			"github.com/jackc/pgconn.CommandTag",
+			"github.com/jackc/pgx/v5/pgtype.Text",
+			"github.com/jackc/pgtype.Numeric",
+			rawImportPath + ".DBTX",
+			rawImportPath + ".Tx",
+			"sqlcgen.User",
+		} {
+			if !slices.ContainsFunc(violations, func(v Violation) bool {
+				return v.Rule == ruleStoreAPILeak && strings.Contains(v.Message, wantSubstr)
+			}) {
+				t.Errorf("expected %s violation mentioning %q, got %v", ruleStoreAPILeak, wantSubstr, violations)
+			}
+		}
+	})
+
+	t.Run("rejects_aliases_defined_collections_generics_and_direct_fields", func(t *testing.T) {
+		t.Parallel()
+
+		pkg := typecheckStoreFixture(t, imp, `package store
+import (
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/felinics/memoh/v2/server/domains/demo/internal/store/sqlcgen"
+)
+
+type UserAlias = sqlcgen.User
+type UserRows []sqlcgen.User
+type RowHandler func(pgx.Row) error
+type TextMap map[string]*pgtype.Text
+type Box[T any] struct{ Value T }
+type Constrained[T pgx.Rows] struct{}
+
+type RowDTO struct {
+	CreatedAt pgtype.Timestamptz
+}
+
+type EmbeddedRow struct {
+	sqlcgen.User
+}
+
+type EmbeddedText struct {
+	*pgtype.Text
+}
+
+func BadGeneric() Box[pgtype.Text] { return Box[pgtype.Text]{} }
+func BadGenericFuncConstraint[T pgx.Rows]() error { return nil }
+`)
+		violations := FindStoreAPILeaks(pkg)
+		for _, wantLabel := range []string{
+			"type UserAlias",
+			"type UserRows",
+			"type RowHandler",
+			"type TextMap",
+			"type Constrained[T]",
+			"field RowDTO.CreatedAt",
+			"field EmbeddedRow.User",
+			"field EmbeddedText.Text",
+			"func BadGeneric",
+			"func BadGenericFuncConstraint",
+		} {
+			if !slices.ContainsFunc(violations, func(v Violation) bool {
+				return v.Rule == ruleStoreAPILeak && strings.Contains(v.Message, wantLabel)
+			}) {
+				t.Errorf("expected %s violation for %q, got %v", ruleStoreAPILeak, wantLabel, violations)
+			}
+		}
+	})
+
+	t.Run("rejects_transitive_embedded_unexported_alias_external_and_cyclic_leaks", func(t *testing.T) {
+		t.Parallel()
+
+		pkg := typecheckStoreFixture(t, imp, `package store
+import (
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/felinics/memoh/v2/server/domains/demo/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/demo/internal/store/sqlcgen"
+	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+)
+
+type deepHidden struct {
+	Raw pgtype.Text
+}
+type midHidden struct {
+	deepHidden
+}
+type OuterEmbedded struct {
+	midHidden
+}
+
+type hiddenWithMethod struct{}
+func (hiddenWithMethod) RawRows() pgx.Rows { return nil }
+type OuterPromotedMethod struct {
+	hiddenWithMethod
+}
+
+type hiddenRow struct {
+	Row sqlcgen.User
+}
+type OuterFieldToHidden struct {
+	Data *hiddenRow
+}
+func GetHiddenRow() *hiddenRow { return nil }
+
+type hiddenAlias = pgtype.Text
+func GetHiddenAlias() hiddenAlias { return pgtype.Text{} }
+
+type hiddenHandle struct{}
+func (*hiddenHandle) Tag() pgconn.CommandTag { return pgconn.CommandTag{} }
+func GetHiddenHandle() *hiddenHandle { return nil }
+
+type cyclicHidden struct {
+	Self *cyclicHidden
+	Raw  pgtype.Text
+}
+type CyclicOuter struct {
+	Next *CyclicOuter
+	Data *cyclicHidden
+}
+
+type BadInterface interface {
+	Raw() raw.DBTX
+}
+
+type hiddenIface interface {
+	Raw() pgx.Rows
+}
+
+type hiddenRowAlias = sqlcgen.User
+
+type EmbeddedHiddenAlias struct {
+	hiddenRowAlias
+}
+
+type EmbeddedHiddenAliasPtr struct {
+	*hiddenRowAlias
+}
+
+type midHiddenAlias struct {
+	hiddenRowAlias
+}
+
+type OuterNestedHiddenAlias struct {
+	midHiddenAlias
+}
+
+type WrapperAnonMethod struct {
+	Inline struct{ hiddenWithMethod }
+}
+
+type WrapperAnonIface struct {
+	Inline struct{ hiddenIface }
+}
+
+func LeakAnonMethod() struct{ hiddenWithMethod } { return struct{ hiddenWithMethod }{} }
+func LeakAnonIface() struct{ hiddenIface }       { return struct{ hiddenIface }{} }
+func LeakAnonAlias() struct{ hiddenRowAlias }    { return struct{ hiddenRowAlias }{} }
+
+func GetExternalLeaky() domain.LeakyEnvelope { return domain.LeakyEnvelope{} }
+`)
+		violations := FindStoreAPILeaks(pkg)
+		for _, wantLabel := range []string{
+			"field OuterEmbedded.Raw",
+			"method OuterPromotedMethod.RawRows",
+			"field OuterFieldToHidden.Data",
+			"func GetHiddenRow",
+			"func GetHiddenAlias",
+			"func GetHiddenHandle",
+			"field CyclicOuter.Data",
+			"method BadInterface.Raw",
+			"embed EmbeddedHiddenAlias.hiddenRowAlias",
+			"embed EmbeddedHiddenAliasPtr.hiddenRowAlias",
+			"embed OuterNestedHiddenAlias.hiddenRowAlias",
+			"field WrapperAnonMethod.Inline",
+			"field WrapperAnonIface.Inline",
+			"func LeakAnonMethod",
+			"func LeakAnonIface",
+			"func LeakAnonAlias",
+			"func GetExternalLeaky",
+		} {
+			if !slices.ContainsFunc(violations, func(v Violation) bool {
+				return v.Rule == ruleStoreAPILeak && strings.Contains(v.Message, wantLabel)
+			}) {
+				t.Errorf("expected %s violation for %q, got %v", ruleStoreAPILeak, wantLabel, violations)
+			}
+		}
+	})
+}
+
+func TestCheckStoreAPIPurityEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("discovers_live_oss_domain_stores_without_sqlcgen", func(t *testing.T) {
+		t.Parallel()
+
+		_, targets, err := loadExportedPackages(t.Context(), "../..", false, func(pkgPath string) bool {
+			return isDomainStoreImportPath(pkgPath, modulePath)
+		})
+		if err != nil {
+			t.Fatalf("loadExportedPackages: %v", err)
+		}
+		for _, want := range []string{
+			modulePath + "/server/domains/iam/internal/store",
+			modulePath + "/server/domains/notifications/internal/store",
+		} {
+			if !slices.Contains(targets, want) {
+				t.Errorf("expected live store target %q in %v", want, targets)
+			}
+		}
+		if slices.ContainsFunc(targets, func(p string) bool { return strings.Contains(p, "sqlcgen") }) {
+			t.Errorf("did not expect sqlcgen target in %v", targets)
+		}
+	})
+
+	t.Run("catches_compiled_leaks_and_accepts_clean_store_module", func(t *testing.T) {
+		t.Parallel()
+
+		const mod = "example.com/storepurity"
+		root := t.TempDir()
+		writeFile := func(rel, content string) {
+			t.Helper()
+			full := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+				t.Fatalf("mkdir %s: %v", full, err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+				t.Fatalf("write %s: %v", full, err)
+			}
+		}
+
+		writeFile("go.mod", "module "+mod+"\n\ngo 1.24\n")
+		writeFile("server/kernel/db/raw/raw.go", "package raw\ntype DBTX interface{ Exec() error }\n")
+		writeFile("server/domains/demo/internal/store/sqlcgen/gen.go", "package sqlcgen\ntype Queries struct{}\ntype Row struct{ ID string }\n")
+		writeFile("server/domains/demo/internal/store/store.go", `package store
+import (
+	"example.com/storepurity/server/domains/demo/internal/store/sqlcgen"
+	"example.com/storepurity/server/kernel/db/raw"
+)
+
+type Store struct {
+	q *sqlcgen.Queries
+}
+
+func New() *Store { return &Store{} }
+func (s *Store) privateUse(q raw.DBTX) sqlcgen.Row { return sqlcgen.Row{} }
+func (s *Store) GetID() string { return "" }
+`)
+
+		cleanViolations, err := CheckStoreAPIPurity(t.Context(), root, mod)
+		if err != nil {
+			t.Fatalf("CheckStoreAPIPurity clean: %v", err)
+		}
+		if len(cleanViolations) != 0 {
+			t.Fatalf("expected 0 violations on clean store module, got %v", cleanViolations)
+		}
+
+		writeFile("server/domains/demo/internal/store/leak.go", `package store
+import (
+	"example.com/storepurity/server/domains/demo/internal/store/sqlcgen"
+	"example.com/storepurity/server/kernel/db/raw"
+)
+
+type hidden struct {
+	Row sqlcgen.Row
+}
+
+type LeakyResult struct {
+	hidden
+}
+
+func (s *Store) LeakRaw(q raw.DBTX) LeakyResult { return LeakyResult{} }
+`)
+
+		leakyViolations, err := CheckStoreAPIPurity(t.Context(), root, mod)
+		if err != nil {
+			t.Fatalf("CheckStoreAPIPurity leaky: %v", err)
+		}
+		for _, wantSubstr := range []string{"field LeakyResult.Row", "method Store.LeakRaw"} {
+			if !slices.ContainsFunc(leakyViolations, func(v Violation) bool {
+				return v.Rule == ruleStoreAPILeak && strings.Contains(v.Message, wantSubstr)
+			}) {
+				t.Errorf("expected %s violation mentioning %q, got %v", ruleStoreAPILeak, wantSubstr, leakyViolations)
+			}
+		}
+	})
+}
+
+func TestFindPackageTypeLeaksGenericFuncConstraint(t *testing.T) {
+	t.Parallel()
+
+	imp := testPackageImporter{
+		pkgs:     make(map[string]*types.Package),
+		fallback: importer.Default(),
+	}
+	fset := token.NewFileSet()
+	src := `package public
+type hiddenConstraint interface { ~string }
+func BadGenericFunc[T hiddenConstraint]() error { return nil }
+`
+	file, err := parser.ParseFile(fset, "public.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	pkg, err := (&types.Config{Importer: imp}).Check(modulePath+"/server/domains/demo/public", fset, []*ast.File{file}, nil)
+	if err != nil {
+		t.Fatalf("typecheck fixture: %v", err)
+	}
+	violations := FindPackageTypeLeaks(pkg)
+	if !slices.ContainsFunc(violations, func(v Violation) bool {
+		return v.Rule == ruleExportedAPILeak && strings.Contains(v.Message, "func BadGenericFunc")
+	}) {
+		t.Fatalf("expected %s violation for generic function type parameter constraint, got %v", ruleExportedAPILeak, violations)
+	}
 }

@@ -109,10 +109,10 @@ func readOnlyBeginSQL(iso pgx.TxIsoLevel) string {
 func (p *Pool) withinScopedRead(
 	ctx context.Context,
 	spec scopedTxSpec,
-	run func(txCtx context.Context, dbtx raw.DBTX) error,
+	run func(txCtx context.Context, dbtx raw.BatchDBTX) error,
 ) error {
 	return p.runScopedReadSpan(ctx, spec, func(trackedCtx, txCtx context.Context, pgxOpts pgx.TxOptions, snap *scopedGUCSnapshot) error {
-		return p.runDeferredReadAttempt(trackedCtx, txCtx, pgxOpts, snap, spec, func(dbtx raw.DBTX) error {
+		return p.runDeferredReadAttempt(trackedCtx, txCtx, pgxOpts, snap, spec, func(dbtx raw.BatchDBTX) error {
 			return run(txCtx, dbtx)
 		})
 	})
@@ -121,10 +121,10 @@ func (p *Pool) withinScopedRead(
 func (p *Pool) withinScopedSingleRead(
 	ctx context.Context,
 	spec scopedTxSpec,
-	run func(txCtx context.Context, dbtx raw.DBTX) error,
+	run func(txCtx context.Context, dbtx raw.BatchDBTX) error,
 ) error {
 	return p.runScopedReadSpan(ctx, spec, func(_, txCtx context.Context, pgxOpts pgx.TxOptions, snap *scopedGUCSnapshot) error {
-		return p.runSingleReadAttempt(pgxOpts, snap, spec, func(dbtx raw.DBTX) error {
+		return p.runSingleReadAttempt(pgxOpts, snap, spec, func(dbtx raw.BatchDBTX) error {
 			return run(txCtx, dbtx)
 		})
 	})
@@ -176,7 +176,7 @@ func (p *Pool) runSingleReadAttempt(
 	pgxOpts pgx.TxOptions,
 	snap *scopedGUCSnapshot,
 	spec scopedTxSpec,
-	body func(dbtx raw.DBTX) error,
+	body func(dbtx raw.BatchDBTX) error,
 ) error {
 	d := &singleReadDBTX{
 		pool:    p,
@@ -259,6 +259,11 @@ func (d *singleReadDBTX) Query(ctx context.Context, sql string, args ...any) (pg
 	}
 	d.openRows = wrapped
 	return wrapped, nil
+}
+
+// SendBatch rejects pipelined batches on single-statement read handles; callers needing multi-statement batches must use Within*Read.
+func (d *singleReadDBTX) SendBatch(context.Context, *pgx.Batch) pgx.BatchResults {
+	return errBatchResults{err: ErrSingleQueryReadExceeded}
 }
 
 func (d *singleReadDBTX) cleanup() {
@@ -390,7 +395,7 @@ func (p *Pool) runDeferredReadAttempt(
 	pgxOpts pgx.TxOptions,
 	snap *scopedGUCSnapshot,
 	spec scopedTxSpec,
-	body func(dbtx raw.DBTX) error,
+	body func(dbtx raw.BatchDBTX) error,
 ) (retErr error) {
 	d := &deferredReadDBTX{
 		pool:    p,

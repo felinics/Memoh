@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"slices"
 	"strconv"
@@ -90,19 +91,45 @@ func NewOptionalStore(cfg StoreConfig, opts ...Option) (Store, error) {
 	return NewStore(cfg, opts...)
 }
 
+// OpenOptionalStore behaves like NewOptionalStore and additionally returns an io.Closer
+// when the selected driver holds resources that must be released on shutdown (such as LocalStore).
+// When cfg selects the disabled ("none") driver with no driver-specific fields, it returns (nil, nil, nil).
+func OpenOptionalStore(cfg StoreConfig, opts ...Option) (Store, io.Closer, error) {
+	if !cfg.IsConfigured() {
+		if err := cfg.Validate(); err != nil {
+			return nil, nil, err
+		}
+		return nil, nil, nil
+	}
+	return openStore(cfg, opts...)
+}
+
 // NewStore resolves defaults, validates cfg, and constructs an active Store backed by either *LocalStore or *Client.
 func NewStore(cfg StoreConfig, opts ...Option) (Store, error) {
+	store, _, err := openStore(cfg, opts...)
+	return store, err
+}
+
+func openStore(cfg StoreConfig, opts ...Option) (Store, io.Closer, error) {
 	resolved := cfg.Resolve()
 	if err := resolved.Validate(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	switch resolved.EffectiveDriver() {
 	case DriverLocal:
-		return newLocalStore(resolved, opts...)
+		ls, err := newLocalStore(resolved, opts...)
+		if err != nil {
+			return nil, nil, err
+		}
+		return ls, ls, nil
 	case DriverS3:
-		return New(resolved.toS3Config(), opts...)
+		c, err := New(resolved.toS3Config(), opts...)
+		if err != nil {
+			return nil, nil, err
+		}
+		return c, nil, nil
 	default:
-		return nil, errors.New(`storage: driver must be "local" or "s3"`)
+		return nil, nil, errors.New(`storage: driver must be "local" or "s3"`)
 	}
 }
 

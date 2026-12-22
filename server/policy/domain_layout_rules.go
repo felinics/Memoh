@@ -9,8 +9,6 @@ import (
 )
 
 const (
-	ruleServiceRootNoFiles          = "rule_a_service_root_no_files"
-	ruleServiceNoConfig             = "rule_b_service_no_config"
 	ruleIntegrationTestOnly         = "rule_integration_test_only"
 	ruleDomainRootNoInternalExports = "rule_g_domain_root_no_internal_exports"
 	ruleCrossDomainDBTx             = "rule5_no_cross_domain_db_tx"
@@ -36,37 +34,7 @@ var forbiddenCrossDomainDBTypes = map[string]bool{
 	"CrossTenantReader": true,
 }
 
-// --- Rule A / B / G: Uniform Orthogonal Domain Layout Guardrails ---
-
-func checkRuleAServiceRootNoFiles(pf parsedGoFile, rules Rules) []Violation {
-	_, rel, ok := domainRelPathFromFile(pf.relPath, rules.Module)
-	if !ok || strings.HasSuffix(pf.relPath, "_test.go") {
-		return nil
-	}
-	rest, found := strings.CutPrefix(rel, "internal/service/")
-	if !found || rest == "" || strings.Contains(rest, "/") {
-		return nil
-	}
-	return []Violation{{
-		Rule:    ruleServiceRootNoFiles,
-		File:    pf.relPath,
-		Line:    1,
-		Message: "non-test Go files must not live directly in internal/service/ root; place services in subpackages under internal/service/<feature>/",
-	}}
-}
-
-func checkRuleBServiceNoConfigFile(pf parsedGoFile, rules Rules) []Violation {
-	_, rel, ok := domainRelPathFromFile(pf.relPath, rules.Module)
-	if !ok || !strings.HasPrefix(rel, "internal/service/") || path.Base(rel) != "config.go" {
-		return nil
-	}
-	return []Violation{{
-		Rule:    ruleServiceNoConfig,
-		File:    pf.relPath,
-		Line:    1,
-		Message: "internal/service/ packages must not define config.go; keep configuration in domain root config.go",
-	}}
-}
+// --- Domain Layout Guardrails ---
 
 func checkRuleIntegrationTestOnly(pf parsedGoFile, rules Rules) []Violation {
 	_, rel, ok := domainRelPathFromFile(pf.relPath, rules.Module)

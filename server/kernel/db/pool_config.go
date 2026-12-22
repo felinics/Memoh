@@ -109,6 +109,8 @@ type PoolConfig struct {
 	ExtraResetGUCs []string `json:"extra_reset_gucs,omitzero"`
 	// TLSAllowTLS12 relaxes minimum TLS version from TLS 1.3 to TLS 1.2 for legacy PostgreSQL servers when TLS is negotiated.
 	TLSAllowTLS12 bool `json:"tls_allow_tls12,omitzero"`
+	// RequireRLSNonSuperuser verifies during Open that the connected PostgreSQL role has neither SUPERUSER nor BYPASSRLS privileges.
+	RequireRLSNonSuperuser bool `json:"-"`
 	// MeterProvider optionally overrides the OTel MeterProvider used for pgxpool and db.* metrics.
 	MeterProvider metric.MeterProvider `json:"-"`
 	// TracerProvider optionally overrides the OTel TracerProvider used for pgx and transaction spans.

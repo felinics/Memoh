@@ -833,3 +833,42 @@ func TestResolveBoundsFillBucketsIntegration(t *testing.T) {
 		t.Fatalf("unexpected filled buckets: %+v", filled)
 	}
 }
+
+func TestCacheLoadTimeoutBoundsDetachedLoader(t *testing.T) {
+	t.Parallel()
+
+	// Default LoadTimeout applies a bounded deadline even when caller ctx has none.
+	defaultCache := timewindow.NewCache[string, int](timewindow.CacheOptions[int]{TTL: time.Minute})
+	var sawDeadline bool
+	got, err := defaultCache.GetOrLoad(t.Context(), "default", func(loadCtx context.Context) (int, error) {
+		dl, ok := loadCtx.Deadline()
+		sawDeadline = ok && time.Until(dl) > 0 && time.Until(dl) <= timewindow.DefaultCacheLoadTimeout+time.Second
+		return 1, nil
+	})
+	if err != nil || got != 1 || !sawDeadline {
+		t.Fatalf("default LoadTimeout load = (%d, %v, deadline=%v), want (1, nil, true)", got, err, sawDeadline)
+	}
+
+	// Explicit short LoadTimeout cancels a stalled loader and does not cache the timeout error.
+	shortCache := timewindow.NewCache[string, int](timewindow.CacheOptions[int]{
+		TTL:         time.Minute,
+		LoadTimeout: 30 * time.Millisecond,
+	})
+	_, err = shortCache.GetOrLoad(t.Context(), "slow", func(loadCtx context.Context) (int, error) {
+		<-loadCtx.Done()
+		return 0, loadCtx.Err()
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("slow loader err = %v, want context.DeadlineExceeded", err)
+	}
+	if shortCache.Len() != 0 {
+		t.Fatalf("cache.Len() after timeout = %d, want 0", shortCache.Len())
+	}
+
+	retryVal, err := shortCache.GetOrLoad(t.Context(), "slow", func(context.Context) (int, error) {
+		return 7, nil
+	})
+	if err != nil || retryVal != 7 {
+		t.Fatalf("retry after timeout = (%d, %v), want (7, nil)", retryVal, err)
+	}
+}

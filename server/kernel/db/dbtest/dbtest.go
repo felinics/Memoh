@@ -144,52 +144,52 @@ type fakeActorState struct {
 
 // NewFakeTransactor constructs a FakeTransactor initialized with a fake GlobalHandle token.
 func NewFakeTransactor() *FakeTransactor {
-	return &FakeTransactor{GlobalHandle: raw.NewFakeGlobalHandle()}
+	return &FakeTransactor{GlobalHandle: raw.NewGlobalHandle(stubPgxTx{})}
 }
 
 // NewFakeGlobalReadPool constructs a FakeGlobalReadPool initialized with a fake read-only GlobalReader token.
 func NewFakeGlobalReadPool() *FakeGlobalReadPool {
-	return &FakeGlobalReadPool{GlobalReader: raw.NewFakeSystemReader()}
+	return &FakeGlobalReadPool{GlobalReader: raw.NewSystemReader(stubPgxTx{})}
 }
 
 // FakeTx returns an opaque fake tenant-scoped read-write transaction token for unit tests.
 func FakeTx() db.Tx {
-	return raw.NewFakeTx()
+	return raw.NewTx(stubPgxTx{})
 }
 
 // FakeReader returns an opaque fake tenant-scoped read-only Reader token for unit tests.
 func FakeReader() db.Reader {
-	return raw.NewFakeReader()
+	return raw.NewTenantReader(stubPgxTx{})
 }
 
 // FakeGlobalTx returns an opaque fake global read-write transaction token for unit tests.
 func FakeGlobalTx() db.GlobalTx {
-	return raw.NewFakeGlobalTx()
+	return raw.NewGlobalTx(stubPgxTx{})
 }
 
 // FakeWriteTx returns an opaque fake active read-write WriteTx token for unit tests.
 func FakeWriteTx() db.WriteTx {
-	return raw.NewFakeGlobalTx()
+	return raw.NewGlobalTx(stubPgxTx{})
 }
 
 // FakeGlobalExec returns an opaque fake GlobalExec token for unit tests.
 func FakeGlobalExec() db.GlobalExec {
-	return raw.NewFakeGlobalHandle()
+	return raw.NewGlobalHandle(stubPgxTx{})
 }
 
 // FakeGlobalReader returns an opaque fake read-only GlobalReader token for unit tests.
 func FakeGlobalReader() db.GlobalReader {
-	return raw.NewFakeSystemReader()
+	return raw.NewSystemReader(stubPgxTx{})
 }
 
 // FakeScopedReader returns an opaque fake ScopedReader handle for unit tests.
 func FakeScopedReader() db.ScopedReader {
-	return raw.NewFakeGlobalTx()
+	return raw.NewGlobalTx(stubPgxTx{})
 }
 
 // FakeSystemReadTx returns an opaque fake read-only system transaction token as db.GlobalReader for unit tests.
 func FakeSystemReadTx() db.GlobalReader {
-	return raw.NewFakeSystemReader()
+	return raw.NewSystemReader(stubPgxTx{})
 }
 
 // WithinTenantTx executes fn with an in-memory fake tenant-scoped read-write transaction token.
@@ -301,7 +301,7 @@ func (f *FakeSystemReadRunner) WithinSystemRead(
 		return injErr
 	}
 	txCtx := context.WithValue(ctx, fakeInTxKey{}, true)
-	return fn(txCtx, raw.NewFakeSystemReader())
+	return fn(txCtx, raw.NewSystemReader(stubPgxTx{}))
 }
 
 // WithinGlobalRead executes fn with an in-memory fake read-only global transaction token.
@@ -323,7 +323,7 @@ func (f *FakeGlobalReadPool) WithinGlobalRead(
 		return injErr
 	}
 	txCtx := context.WithValue(ctx, fakeInTxKey{}, true)
-	return fn(txCtx, raw.NewFakeSystemReader())
+	return fn(txCtx, raw.NewSystemReader(stubPgxTx{}))
 }
 
 func (f *FakeTenantTransactor) tenantState() fakeTenantState {
@@ -411,7 +411,7 @@ func (s fakeTenantState) runTx(
 		return injErr
 	}
 	txCtx := context.WithValue(ctx, fakeInTxKey{}, true)
-	return fn(txCtx, raw.NewFakeTx())
+	return fn(txCtx, raw.NewTx(stubPgxTx{}))
 }
 
 func (s fakeTenantState) runRead(
@@ -434,7 +434,7 @@ func (s fakeTenantState) runRead(
 		return injErr
 	}
 	txCtx := context.WithValue(ctx, fakeInTxKey{}, true)
-	return fn(txCtx, raw.NewFakeReader())
+	return fn(txCtx, raw.NewTenantReader(stubPgxTx{}))
 }
 
 func (s fakeGlobalState) runTx(
@@ -462,7 +462,7 @@ func (s fakeGlobalState) runTx(
 		}
 	}
 	txCtx := context.WithValue(ctx, fakeInTxKey{}, true)
-	return s.finishTx(ctx, fn(txCtx, raw.NewFakeGlobalTx()), onRollback)
+	return s.finishTx(ctx, fn(txCtx, raw.NewGlobalTx(stubPgxTx{})), onRollback)
 }
 
 func (s fakeGlobalState) finishTx(ctx context.Context, err error, onRollback func(context.Context, error)) error {
@@ -499,7 +499,7 @@ func (s fakeGlobalState) runRead(
 		return injErr
 	}
 	txCtx := context.WithValue(ctx, fakeInTxKey{}, true)
-	return fn(txCtx, raw.NewFakeGlobalReaderTx())
+	return fn(txCtx, raw.NewGlobalReaderTx(stubPgxTx{}))
 }
 
 func (s fakeActorState) runRead(
@@ -522,7 +522,7 @@ func (s fakeActorState) runRead(
 		return injErr
 	}
 	txCtx := context.WithValue(ctx, fakeInTxKey{}, true)
-	return fn(txCtx, raw.NewFakeGlobalReaderTx())
+	return fn(txCtx, raw.NewGlobalReaderTx(stubPgxTx{}))
 }
 
 func isInFakeTx(ctx context.Context) bool {

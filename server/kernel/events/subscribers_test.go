@@ -255,7 +255,7 @@ func TestSubscriberRegistryValidationLookupAndCustomInboxSchema(t *testing.T) {
 	if len(createdSubs) != 2 || createdSubs[0].Name != "alpha.consumer" || createdSubs[1].Name != "bravo.consumer" {
 		t.Fatalf("unexpected SubscribersFor(iam.tenant.created.v1): %+v", createdSubs)
 	}
-	if err := createdSubs[0].InvokeTx(t.Context(), raw.NewFakeTx(), events.StoredEvent{}); err != nil {
+	if err := createdSubs[0].InvokeTx(t.Context(), raw.Tx{}, events.StoredEvent{}); err != nil {
 		t.Fatalf("unexpected InvokeTx error: %v", err)
 	}
 	if err := createdSubs[1].InvokeEffect(t.Context(), events.StoredEvent{}); err != nil {

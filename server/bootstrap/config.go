@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/felinics/memoh/v2/server/domains/iam"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/notifications"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
@@ -40,6 +42,12 @@ var (
 	envNamePattern               = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
 	errInternalRPCSecretRequired = errors.New("internal_rpc.shared_secret is required")
 	errPublicReflectionNonDev    = errors.New("public_http.grpc_reflection_enabled must be false in non-dev environments")
+
+	ossExtraResetGUCs = []string{
+		"app.api_key_sha256",
+		"app.iam_erasure_email",
+		"app.invite_token_sha256",
+	}
 )
 
 type defaultInternalRPCSecretError struct {
@@ -182,6 +190,47 @@ func DefaultAllInOneConfig() AllInOneConfig {
 		IAM:           api.IAM,
 		Notifications: api.Notifications,
 	}
+}
+
+// DefaultExtraResetGUCs returns a fresh copy of the domain-specific transaction-local app.* RLS GUCs
+// used by OSS core domains that must be cleared on transaction entry and restored across nested scopes.
+func DefaultExtraResetGUCs() []string {
+	return slices.Clone(ossExtraResetGUCs)
+}
+
+// WithExtraResetGUCs returns a copy of cfg with extra appended to ExtraResetGUCs without mutating the caller's slice.
+func WithExtraResetGUCs(cfg db.PoolConfig, extra ...string) db.PoolConfig {
+	if len(extra) == 0 {
+		return cfg
+	}
+	merged := make([]string, 0, len(cfg.ExtraResetGUCs)+len(extra))
+	seen := make(map[string]struct{}, len(cfg.ExtraResetGUCs)+len(extra))
+	for _, name := range cfg.ExtraResetGUCs {
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		merged = append(merged, name)
+	}
+	for _, name := range extra {
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		merged = append(merged, name)
+	}
+	cfg.ExtraResetGUCs = merged
+	return cfg
+}
+
+// ApplyDefaultPoolHardening merges OSS core ExtraResetGUCs into cfg and enables RequireRLSNonSuperuser
+// whenever the process runs outside dev environments in multi_tenant mode.
+func ApplyDefaultPoolHardening(cfg db.PoolConfig, env string, tenancyMode iampub.TenancyMode) db.PoolConfig {
+	cfg = WithExtraResetGUCs(cfg, ossExtraResetGUCs...)
+	if !IsDevEnv(env) && tenancyMode == iampub.TenancyModeMulti {
+		cfg.RequireRLSNonSuperuser = true
+	}
+	return cfg
 }
 
 // IsDevEnv reports whether env is an explicit local development or test environment.

@@ -56,6 +56,19 @@ type malformedDirEntry struct {
 	name string
 }
 
+type fakeRoleCheckRow struct {
+	roleName     string
+	rolSuper     bool
+	rolBypassRLS bool
+	scanErr      error
+}
+
+type contextCheckingScopeTx struct {
+	fakeScopeTx
+	execCtxHasDeadline []bool
+	execCtxCanceled    []bool
+}
+
 func TestPoolConfigValidateAndPgxWiring(t *testing.T) {
 	t.Parallel()
 
@@ -493,7 +506,7 @@ func TestPerPoolScopedGUCIsolationAndWithTenantScopeSaveRestore(t *testing.T) {
 	}
 }
 
-func TestWithTenantReadScopeSaveRestoreForTxAndGlobalTxAndFake(t *testing.T) {
+func TestWithTenantReadScopeSaveRestoreForTxAndGlobalTx(t *testing.T) {
 	t.Parallel()
 
 	snap, err := buildPoolGUCSnapshot([]string{"app.custom_read_scope"})
@@ -557,33 +570,12 @@ func TestWithTenantReadScopeSaveRestoreForTxAndGlobalTxAndFake(t *testing.T) {
 		t.Fatalf("GlobalTx restore args = %v, want %v", globalFakeTx.execArgs[1], wantRestore)
 	}
 
-	// 3. Invalid tenant ID fails before unwrapping; fake tokens run offline and pass a fake Reader.
-	if err := WithTenantReadScope(t.Context(), raw.NewFakeTx(), uuid.Nil(), func(context.Context, Reader) error {
+	// 3. Invalid tenant ID fails before unwrapping.
+	if err := WithTenantReadScope(t.Context(), Tx{}, uuid.Nil(), func(context.Context, Reader) error {
 		t.Fatal("callback must not run for nil tenant ID")
 		return nil
 	}); !errors.Is(err, ErrInvalidTenantID) {
 		t.Fatalf("WithTenantReadScope(uuid.Nil()) err = %v, want ErrInvalidTenantID", err)
-	}
-	for _, fakeScope := range []ScopedReader{raw.NewFakeTx(), raw.NewFakeGlobalTx()} {
-		var ranFake bool
-		if err := WithTenantReadScope(t.Context(), fakeScope, innerTenant, func(_ context.Context, r Reader) error {
-			ranFake = true
-			var panicked bool
-			func() {
-				defer func() {
-					if recover() != nil {
-						panicked = true
-					}
-				}()
-				_ = raw.UnwrapReader(r)
-			}()
-			if !panicked {
-				t.Fatal("expected UnwrapReader on fake Reader to panic")
-			}
-			return nil
-		}); err != nil || !ranFake {
-			t.Fatalf("WithTenantReadScope(%T) failed: ran=%v err=%v", fakeScope, ranFake, err)
-		}
 	}
 }
 
@@ -593,23 +585,14 @@ func TestWithActorScopeSaveRestoreAndErrorPropagation(t *testing.T) {
 	actorID := uuid.NewV7()
 	priorActor := uuid.NewV7().String()
 
-	if err := WithActorScope(t.Context(), raw.NewFakeTx(), uuid.Nil(), func(context.Context) error {
+	if err := WithActorScope(t.Context(), Tx{}, uuid.Nil(), func(context.Context) error {
 		t.Fatal("callback must not run for nil actor ID")
 		return nil
 	}); !errors.Is(err, ErrInvalidActorID) {
 		t.Fatalf("WithActorScope(uuid.Nil()) err = %v, want ErrInvalidActorID", err)
 	}
 
-	// 1. Offline fake WriteTx executes fn without touching PostgreSQL.
-	var ranFake bool
-	if err := WithActorScope(t.Context(), raw.NewFakeGlobalTx(), actorID, func(context.Context) error {
-		ranFake = true
-		return nil
-	}); err != nil || !ranFake {
-		t.Fatalf("WithActorScope(fake) ran=%v err=%v", ranFake, err)
-	}
-
-	// 2. Preserves and restores prior app.actor_id on success and on callback error.
+	// 1. Preserves and restores prior app.actor_id on success and on callback error.
 	ft := &fakeScopeTx{initialVals: []*string{&priorActor}}
 	wantErr := errors.New("callback boom")
 	err := WithActorScope(t.Context(), raw.NewTx(ft), actorID, func(context.Context) error {
@@ -810,11 +793,11 @@ func TestWithinSystemReadContractAndNestedTxGuard(t *testing.T) {
 	if _, ok := any((*Pool)(nil)).(WriteTx); ok {
 		t.Fatal("*Pool must not satisfy WriteTx")
 	}
-	if _, ok := any(raw.NewFakeGlobalHandle()).(WriteTx); ok {
+	if _, ok := any(raw.NewGlobalHandle(&fakeScopeTx{})).(WriteTx); ok {
 		t.Fatal("GlobalHandle must not satisfy WriteTx")
 	}
 
-	var token any = raw.NewFakeSystemReader()
+	var token any = raw.NewSystemReader(&fakeScopeTx{})
 	if _, ok := token.(GlobalReader); !ok {
 		t.Fatal("expected system reader token to satisfy GlobalReader")
 	}
@@ -1154,5 +1137,196 @@ func TestClampStatementTimeoutMillis(t *testing.T) {
 		if got := clampStatementTimeoutMillis(tc.in); got != tc.want {
 			t.Errorf("%s: clampStatementTimeoutMillis(%v) = %d, want %d", tc.name, tc.in, got, tc.want)
 		}
+	}
+}
+
+func (r fakeRoleCheckRow) Scan(dest ...any) error {
+	if r.scanErr != nil {
+		return r.scanErr
+	}
+	if len(dest) != 3 {
+		return errors.New("column count mismatch")
+	}
+	namePtr, ok := dest[0].(*string)
+	if !ok {
+		return errors.New("unexpected role name scan target")
+	}
+	superPtr, ok := dest[1].(*bool)
+	if !ok {
+		return errors.New("unexpected rolsuper scan target")
+	}
+	bypassPtr, ok := dest[2].(*bool)
+	if !ok {
+		return errors.New("unexpected rolbypassrls scan target")
+	}
+	*namePtr = r.roleName
+	*superPtr = r.rolSuper
+	*bypassPtr = r.rolBypassRLS
+	return nil
+}
+
+func (f *contextCheckingScopeTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	_, hasDeadline := ctx.Deadline()
+	f.execCtxHasDeadline = append(f.execCtxHasDeadline, hasDeadline)
+	f.execCtxCanceled = append(f.execCtxCanceled, ctx.Err() != nil)
+	return f.fakeScopeTx.Exec(ctx, sql, args...)
+}
+
+func TestWithScopedGUCAndResetScopedGUCUnitContracts(t *testing.T) {
+	t.Parallel()
+
+	// 1. Rejects invalid names, kernel-reserved scope GUCs, and nil callback.
+	for _, bad := range []string{"", "foo", "app.", "app.Upper", "app.bad-name", gucTenantID, gucGlobalTx, gucActorID} {
+		if err := WithScopedGUC(t.Context(), raw.NewGlobalTx(&fakeScopeTx{}), bad, "v", func(context.Context) error {
+			t.Fatalf("callback must not execute for invalid GUC %q", bad)
+			return nil
+		}); !errors.Is(err, ErrInvalidScopedGUC) {
+			t.Fatalf("WithScopedGUC(%q) err = %v, want ErrInvalidScopedGUC", bad, err)
+		}
+		if err := ResetScopedGUC(t.Context(), raw.NewGlobalTx(&fakeScopeTx{}), bad, nil); !errors.Is(err, ErrInvalidScopedGUC) {
+			t.Fatalf("ResetScopedGUC(%q) err = %v, want ErrInvalidScopedGUC", bad, err)
+		}
+	}
+	if err := WithScopedGUC(t.Context(), raw.NewGlobalTx(&fakeScopeTx{}), "app.custom_token", "v", nil); err == nil {
+		t.Fatal("expected nil callback error from WithScopedGUC")
+	}
+
+	// 2. Saves and restores prior non-empty value even when caller ctx is canceled before exit.
+	prior := "outer-secret-hash"
+	ft := &contextCheckingScopeTx{}
+	ft.initialVals = []*string{&prior}
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	if err := WithScopedGUC(cancelCtx, raw.NewGlobalTx(ft), "app.custom_token", "inner-hash", func(context.Context) error {
+		cancel()
+		return nil
+	}); err != nil {
+		t.Fatalf("WithScopedGUC canceled restore failed: %v", err)
+	}
+	if len(ft.readSQLs) != 1 || len(ft.execSQLs) != 2 {
+		t.Fatalf("reads=%d execs=%d, want 1 read + 2 execs", len(ft.readSQLs), len(ft.execSQLs))
+	}
+	if !slices.Equal(ft.execArgs[0], []any{"app.custom_token", "inner-hash"}) ||
+		!slices.Equal(ft.execArgs[1], []any{"app.custom_token", prior}) {
+		t.Fatalf("execArgs = %v, want set inner-hash then restore %q", ft.execArgs, prior)
+	}
+	if !ft.execCtxHasDeadline[1] || ft.execCtxCanceled[1] {
+		t.Fatalf("restore must use bounded non-canceled context: hasDeadline=%v canceled=%v", ft.execCtxHasDeadline[1], ft.execCtxCanceled[1])
+	}
+
+	// 3. Restores nil prior value to empty string and propagates fn error directly when restore succeeds.
+	fnBoom := errors.New("query failed")
+	ftNilPrior := &fakeScopeTx{initialVals: []*string{nil}}
+	if err := WithScopedGUC(t.Context(), raw.NewTx(ftNilPrior), "app.custom_token", "abc", func(context.Context) error {
+		return fnBoom
+	}); !errors.Is(err, fnBoom) || errors.Is(err, ErrScopedGUCRestore) {
+		t.Fatalf("WithScopedGUC fn error = %v, want bare %v", err, fnBoom)
+	}
+	if !slices.Equal(ftNilPrior.execArgs[1], []any{"app.custom_token", ""}) {
+		t.Fatalf("restore args for nil prior = %v, want [app.custom_token \"\"]", ftNilPrior.execArgs[1])
+	}
+
+	// 4. Fails closed on non-aborted restore failure (both when fn returns nil and when fn returns an error).
+	restoreBoom := errors.New("connection dropped")
+	ftRestoreFail := &fakeScopeTx{
+		initialVals: []*string{nil},
+		execErrAt:   map[int]error{1: restoreBoom},
+	}
+	err := WithScopedGUC(t.Context(), raw.NewGlobalTx(ftRestoreFail), "app.custom_token", "abc", func(context.Context) error { return nil })
+	if !errors.Is(err, ErrScopedGUCRestore) || !errors.Is(err, restoreBoom) {
+		t.Fatalf("expected ErrScopedGUCRestore wrapping restoreBoom, got %v", err)
+	}
+
+	ftJoined := &fakeScopeTx{
+		initialVals: []*string{nil},
+		execErrAt:   map[int]error{1: restoreBoom},
+	}
+	err = WithScopedGUC(t.Context(), raw.NewGlobalTx(ftJoined), "app.custom_token", "abc", func(context.Context) error { return fnBoom })
+	if !errors.Is(err, fnBoom) || !errors.Is(err, ErrScopedGUCRestore) || !errors.Is(err, restoreBoom) {
+		t.Fatalf("expected joined fnBoom + ErrScopedGUCRestore + restoreBoom, got %v", err)
+	}
+
+	// 5. Suppresses 25P02 ONLY when fn failed; surfaces 25P02 when fn returned nil; suppresses ErrTxClosed.
+	abortedErr := &pgconn.PgError{Code: pgerrcode.InFailedSQLTransaction}
+	ftAbortedFnErr := &fakeScopeTx{initialVals: []*string{nil}, execErrAt: map[int]error{1: abortedErr}}
+	if err := WithScopedGUC(t.Context(), raw.NewGlobalTx(ftAbortedFnErr), "app.custom_token", "abc", func(context.Context) error {
+		return fnBoom
+	}); !errors.Is(err, fnBoom) || errors.Is(err, ErrScopedGUCRestore) {
+		t.Fatalf("expected 25P02 suppressed when fn failed, got %v", err)
+	}
+
+	ftAbortedNilFn := &fakeScopeTx{initialVals: []*string{nil}, execErrAt: map[int]error{1: abortedErr}}
+	if err := WithScopedGUC(t.Context(), raw.NewGlobalTx(ftAbortedNilFn), "app.custom_token", "abc", func(context.Context) error {
+		return nil
+	}); !errors.Is(err, ErrScopedGUCRestore) {
+		t.Fatalf("expected 25P02 to fail closed when fn returned nil, got %v", err)
+	}
+
+	ftClosed := &fakeScopeTx{initialVals: []*string{nil}, execErrAt: map[int]error{1: pgx.ErrTxClosed}}
+	if err := ResetScopedGUC(t.Context(), raw.NewGlobalTx(ftClosed), "app.custom_token", fnBoom); !errors.Is(err, fnBoom) || errors.Is(err, ErrScopedGUCRestore) {
+		t.Fatalf("expected ErrTxClosed suppressed on ResetScopedGUC, got %v", err)
+	}
+}
+
+func TestPoolRegisterExtraResetGUCsAndRoleEnforcementUnits(t *testing.T) {
+	t.Parallel()
+
+	// 1. RegisterExtraResetGUCs merges atomically, deduplicates, and rejects invalid names without mutating snapshot.
+	var p Pool
+	if got := p.ExtraResetGUCs(); len(got) != 0 {
+		t.Fatalf("zero Pool ExtraResetGUCs = %v, want empty", got)
+	}
+	if err := p.RegisterExtraResetGUCs("app.z_scope", "app.a_scope", "app.z_scope", gucTenantID); err != nil {
+		t.Fatalf("RegisterExtraResetGUCs valid: %v", err)
+	}
+	if got, want := p.ExtraResetGUCs(), []string{"app.a_scope", "app.z_scope"}; !slices.Equal(got, want) {
+		t.Fatalf("ExtraResetGUCs = %v, want %v", got, want)
+	}
+	if err := p.RegisterExtraResetGUCs("bad_name"); !errors.Is(err, ErrInvalidScopedGUC) {
+		t.Fatalf("RegisterExtraResetGUCs invalid = %v, want ErrInvalidScopedGUC", err)
+	}
+	if got, want := p.ExtraResetGUCs(), []string{"app.a_scope", "app.z_scope"}; !slices.Equal(got, want) {
+		t.Fatalf("invalid registration mutated ExtraResetGUCs: %v", got)
+	}
+
+	var wg sync.WaitGroup
+	for _, guc := range []string{"app.b_scope", "app.c_scope", "app.d_scope", "app.e_scope"} {
+		wg.Go(func() {
+			if err := p.RegisterExtraResetGUCs(guc); err != nil {
+				t.Errorf("concurrent RegisterExtraResetGUCs(%q): %v", guc, err)
+			}
+		})
+	}
+	wg.Wait()
+	if got, want := p.ExtraResetGUCs(), []string{"app.a_scope", "app.b_scope", "app.c_scope", "app.d_scope", "app.e_scope", "app.z_scope"}; !slices.Equal(got, want) {
+		t.Fatalf("concurrent ExtraResetGUCs = %v, want %v", got, want)
+	}
+
+	// 2. VerifyTenantPoolEnforcesRLS fails closed on nil pool and rejects SUPERUSER / BYPASSRLS roles.
+	if err := (*Pool)(nil).VerifyTenantPoolEnforcesRLS(t.Context()); err == nil {
+		t.Fatal("expected nil *Pool VerifyTenantPoolEnforcesRLS to fail closed")
+	}
+	if err := p.VerifyTenantPoolEnforcesRLS(t.Context()); err == nil {
+		t.Fatal("expected zero *Pool VerifyTenantPoolEnforcesRLS to fail closed")
+	}
+
+	if err := verifyRoleEnforcesRLS(fakeRoleCheckRow{roleName: "role_app_tenant", rolSuper: false, rolBypassRLS: false}); err != nil {
+		t.Fatalf("expected non-superuser non-bypassrls role to pass, got %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		row  fakeRoleCheckRow
+		want error
+	}{
+		{name: "superuser", row: fakeRoleCheckRow{roleName: "postgres", rolSuper: true, rolBypassRLS: false}, want: ErrRLSBypassRole},
+		{name: "bypassrls", row: fakeRoleCheckRow{roleName: "role_bad", rolSuper: false, rolBypassRLS: true}, want: ErrRLSBypassRole},
+		{name: "both", row: fakeRoleCheckRow{roleName: "memoh", rolSuper: true, rolBypassRLS: true}, want: ErrRLSBypassRole},
+	} {
+		if err := verifyRoleEnforcesRLS(tc.row); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: verifyRoleEnforcesRLS = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+	queryErr := errors.New("pg_roles unavailable")
+	if err := verifyRoleEnforcesRLS(fakeRoleCheckRow{scanErr: queryErr}); !errors.Is(err, queryErr) {
+		t.Fatalf("query error: verifyRoleEnforcesRLS = %v, want %v", err, queryErr)
 	}
 }

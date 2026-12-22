@@ -64,10 +64,7 @@ func WithTenantScope(ctx context.Context, tx GlobalTx, tenantID uuid.UUID, fn fu
 	if tenantID == uuid.Nil() {
 		return ErrInvalidTenantID
 	}
-	pgxTx, scope, isFake := raw.UnwrapScopedReaderTx(tx)
-	if isFake {
-		return fn(ctx, raw.NewFakeTx())
-	}
+	pgxTx, scope := raw.UnwrapScopedReaderTx(tx)
 	snap := resolveScopeSnapshot(scope)
 	return withTenantScope(ctx, pgxTx, snap, tenantID, func(scCtx context.Context, inner pgx.Tx) error {
 		return fn(scCtx, raw.NewTxWithScope(inner, snap))
@@ -82,10 +79,7 @@ func WithTenantReadScope(ctx context.Context, s ScopedReader, tenantID uuid.UUID
 	if tenantID == uuid.Nil() {
 		return ErrInvalidTenantID
 	}
-	pgxTx, scope, isFake := raw.UnwrapScopedReaderTx(s)
-	if isFake {
-		return fn(ctx, raw.NewFakeReader())
-	}
+	pgxTx, scope := raw.UnwrapScopedReaderTx(s)
 	snap := resolveScopeSnapshot(scope)
 	return withTenantScope(ctx, pgxTx, snap, tenantID, func(scCtx context.Context, inner pgx.Tx) error {
 		return fn(scCtx, raw.NewTenantReader(inner))
@@ -98,10 +92,7 @@ func WithActorScope(ctx context.Context, tx WriteTx, actorID uuid.UUID, fn func(
 	if actorID == uuid.Nil() {
 		return ErrInvalidActorID
 	}
-	pgxTx, isFake := raw.UnwrapWriteTxOrFake(tx)
-	if isFake {
-		return fn(ctx)
-	}
+	pgxTx := raw.UnwrapWriteTx(tx)
 
 	var prev *string
 	if err := pgxTx.QueryRow(ctx, readActorScopeSQL).Scan(&prev); err != nil {
@@ -122,9 +113,9 @@ func WithActorScope(ctx context.Context, tx WriteTx, actorID uuid.UUID, fn func(
 				return
 			}
 			if retErr == nil {
-				retErr = fmt.Errorf("db: restore actor scope: %w", err)
+				retErr = fmt.Errorf("%w: restore actor scope: %w", ErrScopedGUCRestore, err)
 			} else {
-				retErr = errors.Join(retErr, fmt.Errorf("db: restore actor scope: %w", err))
+				retErr = errors.Join(retErr, fmt.Errorf("%w: restore actor scope: %w", ErrScopedGUCRestore, err))
 			}
 		}
 	}()
@@ -204,7 +195,7 @@ func (p *Pool) WithinTenantRead(
 	tenantID uuid.UUID,
 	fn func(ctx context.Context, r Reader) error,
 ) error {
-	return p.withinScopedRead(ctx, tenantReadSpec(tenantID), func(txCtx context.Context, dbtx raw.DBTX) error {
+	return p.withinScopedRead(ctx, tenantReadSpec(tenantID), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
 		return fn(txCtx, raw.NewTenantReader(dbtx))
 	})
 }
@@ -214,7 +205,7 @@ func (p *Pool) singleTenantRead(
 	tenantID uuid.UUID,
 	fn func(ctx context.Context, r Reader) error,
 ) error {
-	return p.withinScopedSingleRead(ctx, tenantReadSpec(tenantID), func(txCtx context.Context, dbtx raw.DBTX) error {
+	return p.withinScopedSingleRead(ctx, tenantReadSpec(tenantID), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
 		return fn(txCtx, raw.NewTenantReader(dbtx))
 	})
 }
@@ -257,7 +248,7 @@ func (p *Pool) WithinGlobalRead(
 	opts *TxOptions,
 	fn func(ctx context.Context, r GlobalReader) error,
 ) error {
-	return p.withinScopedRead(ctx, globalReadSpec(opts), func(txCtx context.Context, dbtx raw.DBTX) error {
+	return p.withinScopedRead(ctx, globalReadSpec(opts), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
 		return fn(txCtx, raw.NewGlobalReaderTx(dbtx))
 	})
 }
@@ -267,7 +258,7 @@ func (p *Pool) singleGlobalRead(
 	opts *TxOptions,
 	fn func(ctx context.Context, r GlobalReader) error,
 ) error {
-	return p.withinScopedSingleRead(ctx, globalReadSpec(opts), func(txCtx context.Context, dbtx raw.DBTX) error {
+	return p.withinScopedSingleRead(ctx, globalReadSpec(opts), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
 		return fn(txCtx, raw.NewGlobalReaderTx(dbtx))
 	})
 }
@@ -288,7 +279,7 @@ func (p *Pool) WithinActorRead(
 	actorID uuid.UUID,
 	fn func(ctx context.Context, r GlobalReader) error,
 ) error {
-	return p.withinScopedRead(ctx, actorReadSpec(actorID), func(txCtx context.Context, dbtx raw.DBTX) error {
+	return p.withinScopedRead(ctx, actorReadSpec(actorID), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
 		return fn(txCtx, raw.NewGlobalReaderTx(dbtx))
 	})
 }
@@ -298,7 +289,7 @@ func (p *Pool) singleActorRead(
 	actorID uuid.UUID,
 	fn func(ctx context.Context, r GlobalReader) error,
 ) error {
-	return p.withinScopedSingleRead(ctx, actorReadSpec(actorID), func(txCtx context.Context, dbtx raw.DBTX) error {
+	return p.withinScopedSingleRead(ctx, actorReadSpec(actorID), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
 		return fn(txCtx, raw.NewGlobalReaderTx(dbtx))
 	})
 }

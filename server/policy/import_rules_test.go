@@ -478,57 +478,214 @@ import _ "github.com/felinics/memoh/v2/server/domains/iam/spi"
 			},
 			wantRule: "rule4_domain_layer_import",
 		},
-		// --- Rule A: no non-test .go files directly in internal/service/ root ---
+		// --- Progressive domain service layout: flat internal/service/ root and config.go are allowed ---
 		{
-			name:  "rule_a_rejects_non_test_file_in_service_root",
+			name:  "allows_flat_service_root_and_config_go_in_oss_and_host",
 			rules: ossRules,
 			files: map[string]string{
-				"server/domains/iam/internal/service/service.go": `package service
+				"server/domains/site/internal/service/service.go": `package service
 type Service struct{}
 `,
+				"server/domains/site/internal/service/config.go": `package service
+type Config struct{}
+`,
+				"server/domains/iam/internal/service/auth/service.go": `package auth
+type Service struct{}
+`,
+				"server/domains/iam/internal/service/auth/config.go": `package auth
+type Config struct{}
+`,
+				"server/domains/iam/internal/service/smoke_test.go": `package service_test
+`,
+				"server/domains/iam/config.go": `package iam
+type Config struct{}
+`,
 			},
-			wantRule: ruleServiceRootNoFiles,
 		},
 		{
-			name:  "rule_a_rejects_host_service_root_file",
+			name:  "allows_flat_service_root_in_host_domain",
 			rules: hostRules,
 			files: map[string]string{
 				"server/domains/orders/internal/service/ledger.go": `package service
 type LedgerService struct{}
 `,
 			},
-			wantRule: ruleServiceRootNoFiles,
 		},
+		// --- Direct service -> exact store & otel/metric; wiring -> exact store; universal sqlcgen ban; store reverse-dep ban ---
 		{
-			name:  "rule_a_allows_service_subpackage_and_root_test_file",
+			name:  "allows_service_importing_exact_store_and_otel_metric",
 			rules: ossRules,
 			files: map[string]string{
+				"server/domains/iam/internal/service/service.go": `package service
+import (
+	_ "go.opentelemetry.io/otel/metric"
+	_ "github.com/felinics/memoh/v2/server/domains/iam/internal/store"
+)
+`,
 				"server/domains/iam/internal/service/auth/service.go": `package auth
-type Service struct{}
-`,
-				"server/domains/iam/internal/service/smoke_test.go": `package service_test
+import (
+	_ "go.opentelemetry.io/otel/metric"
+	_ "github.com/felinics/memoh/v2/server/domains/iam/internal/store"
+)
 `,
 			},
 		},
-		// --- Rule B: no internal/service/**/config.go ---
 		{
-			name:  "rule_b_rejects_service_subpkg_config_go",
+			name:  "rejects_service_importing_store_sqlcgen_in_prod_and_test",
 			rules: ossRules,
 			files: map[string]string{
-				"server/domains/iam/internal/service/auth/config.go": `package auth
-type Config struct{}
+				"server/domains/iam/internal/service/auth/bad_sqlcgen.go": `package auth
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+				"server/domains/iam/internal/service/auth/bad_sqlcgen_test.go": `package auth_test
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 `,
 			},
-			wantRule: ruleServiceNoConfig,
+			wantRule:  "rule4_domain_layer_import",
+			wantCount: 2,
 		},
 		{
-			name:  "rule_b_allows_domain_root_config_go",
-			rules: ossRules,
+			name:  "allows_wiring_importing_exact_store_and_domain_internals",
+			rules: hostRules,
 			files: map[string]string{
-				"server/domains/iam/config.go": `package iam
-type Config struct{}
+				"server/domains/orders/internal/wiring/wiring.go": `package wiring
+import (
+	_ "github.com/example/host/server/domains/orders/internal/domain"
+	_ "github.com/example/host/server/domains/orders/internal/gateway/vendor"
+	_ "github.com/example/host/server/domains/orders/internal/metrics"
+	_ "github.com/example/host/server/domains/orders/internal/service/checkout"
+	_ "github.com/example/host/server/domains/orders/internal/store"
+)
 `,
 			},
+		},
+		{
+			name:  "rejects_wiring_importing_sqlcgen_store_subpkg_transport_pgx_or_raw",
+			rules: hostRules,
+			files: map[string]string{
+				"server/domains/orders/internal/wiring/bad_sqlcgen.go": `package wiring
+import _ "github.com/example/host/server/domains/orders/internal/store/sqlcgen"
+`,
+				"server/domains/orders/internal/wiring/bad_store_sub.go": `package wiring
+import _ "github.com/example/host/server/domains/orders/internal/store/helper"
+`,
+				"server/domains/orders/internal/wiring/bad_transport.go": `package wiring
+import _ "github.com/example/host/server/domains/orders/internal/transport"
+`,
+				"server/domains/orders/internal/wiring/bad_pgx.go": `package wiring
+import _ "github.com/jackc/pgx/v5"
+`,
+				"server/domains/orders/internal/wiring/bad_raw.go": `package wiring
+import _ "github.com/felinics/memoh/v2/server/kernel/db/raw"
+`,
+			},
+			wantRule: "rule4_domain_layer_import",
+		},
+		{
+			name:  "rejects_sqlcgen_import_from_every_domain_layer_outside_store",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/module.go": `package iam
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+				"server/domains/iam/public/bad.go": `package public
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+				"server/domains/iam/spi/bad.go": `package spi
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+				"server/domains/iam/internal/domain/bad.go": `package domain
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+				"server/domains/iam/internal/wiring/bad.go": `package wiring
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+				"server/domains/iam/internal/service/bad.go": `package service
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+				"server/domains/iam/internal/transport/bad.go": `package transport
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+				"server/domains/iam/internal/jobs/bad.go": `package jobs
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+				"server/domains/iam/internal/integration/bad_test.go": `package integration_test
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+`,
+			},
+			wantRule:  "rule4_domain_layer_import",
+			wantCount: 9,
+		},
+		{
+			name:  "allows_store_importing_own_sqlcgen_and_domain_and_kernel_db",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/internal/store/store.go": `package store
+import (
+	_ "github.com/jackc/pgx/v5"
+	_ "github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
+	_ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
+	_ "github.com/felinics/memoh/v2/server/kernel/db"
+	_ "github.com/felinics/memoh/v2/server/kernel/db/raw"
+)
+`,
+			},
+		},
+		{
+			name:  "rejects_non_test_store_reverse_imports",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/internal/store/bad_service.go": `package store
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/service/auth"
+`,
+				"server/domains/iam/internal/store/bad_transport.go": `package store
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/transport"
+`,
+				"server/domains/iam/internal/store/bad_jobs.go": `package store
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/jobs"
+`,
+				"server/domains/iam/internal/store/bad_connect.go": `package store
+import _ "connectrpc.com/connect"
+`,
+				"server/domains/iam/internal/store/bad_connect_v2.go": `package store
+import _ "connectrpc.com/connect/v2/connecthttp"
+`,
+				"server/domains/iam/internal/store/bad_protobuf.go": `package store
+import _ "google.golang.org/protobuf/proto"
+`,
+				"server/domains/iam/internal/store/bad_apigen.go": `package store
+import _ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+`,
+				"server/domains/iam/internal/store/bad_httpkit.go": `package store
+import _ "github.com/felinics/memoh/v2/server/kernel/httpkit"
+`,
+			},
+			wantRule:  "rule4_domain_layer_import",
+			wantCount: 8,
+		},
+		{
+			name:  "rejects_non_test_store_importing_river",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/internal/store/bad_river.go": `package store
+import _ "github.com/riverqueue/river"
+`,
+			},
+			wantRule: "rule4_domain_layer_import",
+		},
+		{
+			name:  "allows_store_test_importing_domain_root_but_still_rejects_transport",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/internal/store/ok_rls_test.go": `package store_test
+import _ "github.com/felinics/memoh/v2/server/domains/iam"
+`,
+				"server/domains/iam/internal/store/bad_transport_test.go": `package store_test
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/transport"
+`,
+			},
+			wantRule:  "rule4_domain_layer_import",
+			wantCount: 1,
 		},
 		// --- Single-domain internal/integration/: test-only, own internals + pgx allowed, raw, bootstrap & cross-domain forbidden ---
 		{
@@ -600,50 +757,6 @@ import _ "github.com/felinics/memoh/v2/server/domains/notifications/internal/sto
 			},
 			wantRule: "rule4_cross_domain_import",
 		},
-		// --- Rule C: internal/ports/** isolation ---
-		{
-			name:  "rule_c_allows_clean_ports_imports",
-			rules: ossRules,
-			files: map[string]string{
-				"server/domains/iam/internal/ports/ports.go": `package ports
-import (
-	_ "github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
-	_ "github.com/felinics/memoh/v2/server/domains/iam/public"
-	_ "github.com/felinics/memoh/v2/server/kernel/db"
-)
-`,
-			},
-		},
-		{
-			name:  "rule_c_rejects_ports_importing_metrics_or_otel_or_httpkit",
-			rules: ossRules,
-			files: map[string]string{
-				"server/domains/iam/internal/ports/bad_metrics.go": `package ports
-import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
-`,
-			},
-			wantRule: "rule4_domain_layer_import",
-		},
-		{
-			name:  "rule_c_rejects_ports_importing_otel_metric",
-			rules: ossRules,
-			files: map[string]string{
-				"server/domains/iam/internal/ports/bad_otel.go": `package ports
-import _ "go.opentelemetry.io/otel/metric"
-`,
-			},
-			wantRule: "rule4_domain_layer_import",
-		},
-		{
-			name:  "rule_c_rejects_ports_importing_httpkit",
-			rules: ossRules,
-			files: map[string]string{
-				"server/domains/iam/internal/ports/bad_http.go": `package ports
-import _ "github.com/felinics/memoh/v2/server/kernel/httpkit"
-`,
-			},
-			wantRule: "rule4_domain_layer_import",
-		},
 		// --- Rule D: internal/metrics/** isolation ---
 		{
 			name:  "rule_d_allows_clean_metrics_imports",
@@ -652,7 +765,7 @@ import _ "github.com/felinics/memoh/v2/server/kernel/httpkit"
 				"server/domains/iam/internal/metrics/metrics.go": `package metrics
 import (
 	_ "go.opentelemetry.io/otel/metric"
-	_ "github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+	_ "github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 )
 `,
 			},
@@ -684,16 +797,6 @@ import _ "github.com/felinics/memoh/v2/server/kernel/httpkit"
 			files: map[string]string{
 				"server/domains/iam/internal/service/auth/bad_http.go": `package auth
 import _ "github.com/felinics/memoh/v2/server/kernel/httpkit"
-`,
-			},
-			wantRule: "rule4_domain_layer_import",
-		},
-		{
-			name:  "rule_e_rejects_service_importing_otel_metric",
-			rules: ossRules,
-			files: map[string]string{
-				"server/domains/iam/internal/service/auth/bad_otel.go": `package auth
-import _ "go.opentelemetry.io/otel/metric"
 `,
 			},
 			wantRule: "rule4_domain_layer_import",
@@ -770,11 +873,11 @@ import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/oauthprov"
 				},
 			},
 			files: map[string]string{
-				"server/domains/orders/internal/service/checkout/ok_ports.go": `package checkout
+				"server/domains/orders/internal/service/checkout/ok_internal.go": `package checkout
 import (
 	_ "github.com/example/host/server/domains/orders/internal/domain"
-	_ "github.com/example/host/server/domains/orders/internal/ports"
 	_ "github.com/example/host/server/domains/orders/internal/metrics"
+	_ "github.com/example/host/server/domains/orders/internal/store"
 	_ "github.com/example/host/server/domains/orders/internal/service/shared"
 	_ "github.com/example/host/server/domains/orders/internal/gateway"
 	_ "github.com/example/host/server/domains/orders/internal/tax"
@@ -788,16 +891,19 @@ import _ "github.com/example/host/server/domains/orders/internal/tax/vendor"
 			wantCount: 1,
 		},
 		{
-			name: "rule_e_allows_test_helper_and_test_whitelist_only_in_test_files",
+			name: "rule_e_allows_promoted_templates_in_prod_and_test_and_test_helpers_in_tests_only",
 			rules: Rules{
 				Module:      modulePath,
 				ContextDirs: []string{"server/domains", "server/bootstrap"},
 				ErrorDirs:   []string{"server/domains", "server/kernel", "server/bootstrap", "cli/clikit"},
-				AllowedServiceTestInternalPackages: map[string][]string{
+				AllowedServiceInternalPackages: map[string][]string{
 					"notifications": {"templates"},
 				},
 			},
 			files: map[string]string{
+				"server/domains/notifications/internal/service/inbox/ok_templates.go": `package inbox
+import _ "github.com/felinics/memoh/v2/server/domains/notifications/internal/templates"
+`,
 				"server/domains/notifications/internal/service/inbox/inbox_test.go": `package inbox_test
 import (
 	_ "github.com/felinics/memoh/v2/server/domains/notifications/internal/notiftest"
@@ -807,18 +913,11 @@ import (
 			},
 		},
 		{
-			name: "rule_e_rejects_test_only_internal_package_in_non_test_service_file",
-			rules: Rules{
-				Module:      modulePath,
-				ContextDirs: []string{"server/domains", "server/bootstrap"},
-				ErrorDirs:   []string{"server/domains", "server/kernel", "server/bootstrap", "cli/clikit"},
-				AllowedServiceTestInternalPackages: map[string][]string{
-					"notifications": {"templates"},
-				},
-			},
+			name:  "rule_e_rejects_test_helper_package_in_non_test_service_file",
+			rules: ossRules,
 			files: map[string]string{
-				"server/domains/notifications/internal/service/inbox/bad_templates.go": `package inbox
-import _ "github.com/felinics/memoh/v2/server/domains/notifications/internal/templates"
+				"server/domains/notifications/internal/service/inbox/bad_helper.go": `package inbox
+import _ "github.com/felinics/memoh/v2/server/domains/notifications/internal/notiftest"
 `,
 			},
 			wantRule: "rule4_domain_layer_import",
@@ -861,9 +960,9 @@ func (m *Module) AuthService() *auth.Service { return nil }
 			rules: ossRules,
 			files: map[string]string{
 				"server/domains/iam/module.go": `package iam
-import "github.com/felinics/memoh/v2/server/domains/iam/internal/ports"
+import "github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 type Dependencies struct {
-	Store ports.Repo
+	Store *store.Store
 }
 `,
 			},
@@ -912,6 +1011,57 @@ import (
 )
 `,
 			},
+		},
+		// --- Rule: OSS notifications must remain plain-text inbox + preferences without email/HTML drivers ---
+		{
+			name:  "rule_oss_notifications_allows_plain_text_templates_and_host_email_drivers",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/notifications/internal/templates/engine.go": `package templates
+import _ "text/template"
+`,
+				"server/tools/docgen/render.go": `package docgen
+import _ "html/template"
+`,
+			},
+		},
+		{
+			name:  "rule_oss_notifications_allows_host_module_email_and_html_drivers",
+			rules: hostRules,
+			files: map[string]string{
+				"server/domains/notifications/internal/provider/smtp/smtp.go": `package smtp
+import (
+	_ "github.com/wneessen/go-mail"
+	_ "net/smtp"
+)
+`,
+				"server/domains/notifications/internal/templates/markdown.go": `package templates
+import (
+	_ "html/template"
+	_ "github.com/yuin/goldmark/v2/parser"
+)
+`,
+			},
+		},
+		{
+			name:  "rule_oss_notifications_rejects_email_and_html_driver_imports_in_prod_and_test",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/notifications/internal/templates/bad_html.go": `package templates
+import _ "html/template"
+`,
+				"server/domains/notifications/internal/templates/bad_markdown.go": `package templates
+import _ "github.com/yuin/goldmark/v2/parser"
+`,
+				"server/domains/notifications/internal/service/inbox/bad_mail.go": `package inbox
+import _ "github.com/wneessen/go-mail"
+`,
+				"server/domains/notifications/internal/service/inbox/bad_smtp_test.go": `package inbox_test
+import _ "net/smtp"
+`,
+			},
+			wantRule:  ruleOSSNotifNoEmailDriver,
+			wantCount: 4,
 		},
 	}
 

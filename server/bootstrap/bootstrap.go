@@ -62,6 +62,7 @@ type InfraDeps struct {
 	IAMAvatarStorage storage.Store
 	Enqueuer         jobs.Enqueuer
 	Flags            flags.Evaluator
+	FlagStore        *flags.Store
 	FlagRegistry     *flags.Registry
 	BreakerRegistry  *circuitbreaker.Registry
 	CursorSealer     *pagination.Sealer

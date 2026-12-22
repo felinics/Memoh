@@ -47,6 +47,14 @@ type ossRuntimeDeps struct {
 	logger      *slog.Logger
 }
 
+type ossBackgroundHandle struct {
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	once   sync.Once
+	errMu  sync.Mutex
+	err    error
+}
+
 func defaultOSSConfig() bootstrap.AllInOneConfig {
 	cfg := bootstrap.DefaultAllInOneConfig()
 	cfg.Env = "production"
@@ -182,14 +190,16 @@ func openOSSDBPools(
 	tp trace.TracerProvider,
 ) (*ossRuntimeDeps, error) {
 	deps := &ossRuntimeDeps{mp: mp, tp: tp, logger: logger}
-	pool, err := openNamedPool(ctx, cfg.DB, "app", logger, mp, tp)
+	appPoolCfg := bootstrap.ApplyDefaultPoolHardening(cfg.DB, cfg.Env, cfg.IAM.Tenancy.Mode)
+	pool, err := openNamedPool(ctx, appPoolCfg, "app", logger, mp, tp)
 	if err != nil {
 		return nil, err
 	}
 	deps.pool = pool
 
 	if !cfg.WorkerDB.DSN.IsEmpty() {
-		deps.workerPool, err = openNamedPool(ctx, cfg.WorkerDB, "worker", logger, mp, tp)
+		workerPoolCfg := bootstrap.ApplyDefaultPoolHardening(cfg.WorkerDB, cfg.Env, cfg.IAM.Tenancy.Mode)
+		deps.workerPool, err = openNamedPool(ctx, workerPoolCfg, "worker", logger, mp, tp)
 		if err != nil {
 			deps.Close(ctx)
 			return nil, err
@@ -356,22 +366,20 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.AllI
 		}
 	}()
 
-	bgCtx, cancelBG := context.WithCancel(context.WithoutCancel(ctx))
-	var bgWG sync.WaitGroup
-	startOSSBackgroundRunners(bgCtx, &bgWG, asm, logger)
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
 
-	workerClient, err := startOSSWorkerClient(ctx, deps.effectiveWorkerPool(), workerAsm.Registry, cfg.Worker)
+	bg := startManagedOSSBackground(ctx, asm, logger, cancelServe)
+	workerClient, err := startOSSWorkerClient(serveCtx, deps.effectiveWorkerPool(), workerAsm.Registry, cfg.Worker)
 	if err != nil {
-		cancelBG()
-		bgWG.Wait()
-		return err
+		return errors.Join(err, bg.Stop())
 	}
 	logger.InfoContext(ctx, "worker_client_started")
 
-	return runOSSServers(ctx, stopSignals, apiCfg, asm, workerClient, func() {
-		cancelBG()
-		bgWG.Wait()
+	serveErr := runOSSServers(serveCtx, stopSignals, apiCfg, asm, workerClient, func() {
+		_ = bg.Stop()
 	}, logger)
+	return errors.Join(serveErr, bg.Err())
 }
 
 func runOSSServers(
@@ -383,42 +391,17 @@ func runOSSServers(
 	stopBG func(),
 	logger *slog.Logger,
 ) error {
-	var (
-		drainOnce     sync.Once
-		workerStopErr error
-		workerDone    = make(chan struct{})
-	)
-	startWorkerDrain := func() {
-		drainOnce.Do(func() {
-			logCtx := context.WithoutCancel(ctx)
-			logger.InfoContext(logCtx, "worker_draining")
-			go func() {
-				defer close(workerDone)
-				started := time.Now()
-				workerStopErr = workerClient.Stop(logCtx)
-				durMS := time.Since(started).Milliseconds()
-				if workerStopErr != nil {
-					logger.WarnContext(logCtx, "worker_drained",
-						slog.Int64("duration_ms", durMS),
-						slog.String("error", workerStopErr.Error()),
-					)
-					return
-				}
-				logger.InfoContext(logCtx, "worker_drained", slog.Int64("duration_ms", durMS))
-			}()
-		})
-	}
+	drainer := jobs.NewDrainStop(workerClient, logger)
 
 	servers := bootstrap.NewHTTPServers(apiCfg, asm, logger)
 	httpErr := servers.StartAndServe(ctx, logger, func() {
 		if stopSignals != nil {
 			stopSignals()
 		}
-		startWorkerDrain()
+		drainer.Start(ctx)
 	})
 
-	startWorkerDrain()
-	<-workerDone
+	workerStopErr := drainer.Wait(ctx)
 	stopBG()
 	return errors.Join(httpErr, workerStopErr)
 }
@@ -507,16 +490,77 @@ func assembleOSSWorkerAssembly(
 	return bootstrap.AssembleWorkers(workerDeps)
 }
 
+func startManagedOSSBackground(
+	parent context.Context,
+	asm *bootstrap.Assembly,
+	logger *slog.Logger,
+	cancelServe context.CancelFunc,
+) *ossBackgroundHandle {
+	bgCtx, cancelBG := context.WithCancel(context.WithoutCancel(parent))
+	h := &ossBackgroundHandle{cancel: cancelBG}
+	startOSSBackgroundRunners(bgCtx, &h.wg, asm, logger, func(runErr error) {
+		markOSSAssemblyDraining(asm)
+		h.errMu.Lock()
+		h.err = errors.Join(h.err, runErr)
+		h.errMu.Unlock()
+		cancelServe()
+	})
+	return h
+}
+
+func (h *ossBackgroundHandle) Stop() error {
+	h.once.Do(func() {
+		h.cancel()
+		h.wg.Wait()
+	})
+	return h.Err()
+}
+
+func (h *ossBackgroundHandle) Err() error {
+	h.errMu.Lock()
+	defer h.errMu.Unlock()
+	return h.err
+}
+
+func markOSSAssemblyDraining(asm *bootstrap.Assembly) {
+	if asm == nil {
+		return
+	}
+	if asm.PublicRouter != nil {
+		asm.PublicRouter.SetDraining(true)
+	}
+	if asm.InternalRouter != nil {
+		asm.InternalRouter.SetDraining(true)
+	}
+}
+
 func startOSSBackgroundRunners(
 	ctx context.Context,
 	wg *sync.WaitGroup,
 	asm *bootstrap.Assembly,
 	logger *slog.Logger,
+	onFailure func(error),
 ) {
 	wg.Go(func() {
+		var (
+			done   bool
+			runErr error
+		)
+		defer func() {
+			if !done {
+				runErr = errors.New("oss.background_runners panicked")
+			}
+			if runErr != nil && (ctx.Err() == nil || !errors.Is(runErr, context.Canceled)) {
+				if logger != nil {
+					logger.ErrorContext(ctx, "oss_background_runners_failed", slog.String("error", runErr.Error()))
+				}
+				if onFailure != nil {
+					onFailure(runErr)
+				}
+			}
+		}()
 		defer telemetry.RecoverGoroutine(ctx, logger, "oss.background_runners")
-		if runErr := asm.RunBackground(ctx); runErr != nil && !errors.Is(runErr, context.Canceled) {
-			logger.WarnContext(ctx, "oss_background_runners_stopped", slog.String("error", runErr.Error()))
-		}
+		runErr = asm.RunBackground(ctx)
+		done = true
 	})
 }

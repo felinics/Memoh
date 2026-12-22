@@ -347,10 +347,18 @@ import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 			wantRule: "rule4_domain_layer_import",
 		},
 		{
-			name: "rule4_rejects_service_importing_store_transport_or_connect",
+			name: "rule4_allows_service_importing_exact_store",
 			files: map[string]string{
-				"server/domains/iam/internal/service/bad_store.go": `package service
+				"server/domains/iam/internal/service/ok_store.go": `package service
 import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store"
+`,
+			},
+		},
+		{
+			name: "rule4_rejects_service_importing_sqlcgen_transport_or_connect",
+			files: map[string]string{
+				"server/domains/iam/internal/service/bad_sqlcgen.go": `package service
+import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 `,
 				"server/domains/iam/internal/service/bad_transport.go": `package service
 import _ "github.com/felinics/memoh/v2/server/domains/iam/internal/transport"
@@ -617,6 +625,18 @@ func TestPublicAPINoLeakedTypes(t *testing.T) {
 	violations, err := policy.CheckExportedAPILeaks(t.Context(), "../..", "github.com/felinics/memoh/v2", true)
 	if err != nil {
 		t.Fatalf("check exported API leaks: %v", err)
+	}
+	for _, v := range violations {
+		t.Error(v)
+	}
+}
+
+func TestStoreAPINoPersistenceLeaks(t *testing.T) {
+	t.Parallel()
+
+	violations, err := policy.CheckStoreAPIPurity(t.Context(), "../..", "github.com/felinics/memoh/v2")
+	if err != nil {
+		t.Fatalf("check store API purity: %v", err)
 	}
 	for _, v := range violations {
 		t.Error(v)

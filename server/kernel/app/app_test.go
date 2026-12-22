@@ -33,6 +33,10 @@ type stubModule struct {
 	eventsLog   *[]string
 }
 
+type funcRunner struct {
+	fn func(context.Context) error
+}
+
 func (m *stubModule) RegisterPublic(*rpckit.ServiceRegistrar, *httpkit.Router) {
 	m.record("public")
 }
@@ -235,4 +239,113 @@ func TestContainerMountFeaturesRolesLIFOCloseAndConcurrency(t *testing.T) {
 	if err := nilC.Close(); err != nil {
 		t.Fatalf("nil Container.Close = %v", err)
 	}
+}
+
+func (r funcRunner) RunBackground(ctx context.Context) error {
+	return r.fn(ctx)
+}
+
+func TestRunBackgroundCancelsSiblingsOnUnexpectedErrorOrPanic(t *testing.T) {
+	t.Parallel()
+
+	t.Run("error_cancels_sibling_without_masking_as_canceled", func(t *testing.T) {
+		t.Parallel()
+
+		siblingStarted := make(chan struct{})
+		siblingCanceled := make(chan struct{})
+		boom := errors.New("sync loop died")
+
+		c := app.NewContainer()
+		c.Add(
+			funcRunner{fn: func(ctx context.Context) error {
+				close(siblingStarted)
+				<-ctx.Done()
+				close(siblingCanceled)
+				return ctx.Err()
+			}},
+			funcRunner{fn: func(context.Context) error {
+				<-siblingStarted
+				return boom
+			}},
+		)
+
+		err := c.RunBackground(t.Context())
+		if !errors.Is(err, boom) {
+			t.Fatalf("RunBackground err = %v, want %v", err, boom)
+		}
+		if errors.Is(err, context.Canceled) {
+			t.Fatalf("RunBackground err must not be masked with context.Canceled: %v", err)
+		}
+		<-siblingCanceled
+	})
+
+	t.Run("panic_cancels_sibling_without_masking_as_canceled", func(t *testing.T) {
+		t.Parallel()
+
+		siblingStarted := make(chan struct{})
+		siblingCanceled := make(chan struct{})
+
+		c := app.NewContainer()
+		c.Add(
+			funcRunner{fn: func(ctx context.Context) error {
+				close(siblingStarted)
+				<-ctx.Done()
+				close(siblingCanceled)
+				return ctx.Err()
+			}},
+			funcRunner{fn: func(context.Context) error {
+				<-siblingStarted
+				panic("runner crashed")
+			}},
+		)
+
+		err := c.RunBackground(t.Context())
+		if err == nil {
+			t.Fatal("expected recovered panic error")
+		}
+		if errors.Is(err, context.Canceled) {
+			t.Fatalf("RunBackground panic err must not be masked with context.Canceled: %v", err)
+		}
+		<-siblingCanceled
+	})
+
+	t.Run("clean_nil_exit_does_not_cancel_sibling", func(t *testing.T) {
+		t.Parallel()
+
+		oneShotDone := make(chan struct{})
+		siblingExited := make(chan struct{})
+		parentCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		c := app.NewContainer()
+		c.Add(
+			funcRunner{fn: func(context.Context) error {
+				close(oneShotDone)
+				return nil
+			}},
+			funcRunner{fn: func(ctx context.Context) error {
+				<-ctx.Done()
+				close(siblingExited)
+				return nil
+			}},
+		)
+
+		doneCh := make(chan error, 1)
+		go func() {
+			doneCh <- c.RunBackground(parentCtx)
+		}()
+
+		<-oneShotDone
+		select {
+		case <-siblingExited:
+			t.Fatal("clean nil exit from one runner must not cancel sibling runner")
+		default:
+		}
+
+		cancel()
+		if err := <-doneCh; err != nil {
+			t.Fatalf("RunBackground err = %v, want nil", err)
+		}
+		<-siblingExited
+	})
 }

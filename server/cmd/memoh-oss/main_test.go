@@ -12,16 +12,27 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
+
+type ossTestBGModule struct {
+	fn func(context.Context) error
+}
+
+func (m ossTestBGModule) RunBackground(ctx context.Context) error {
+	return m.fn(ctx)
+}
 
 func TestOSSConfigAndOfflineAssembly(t *testing.T) {
 	t.Parallel()
@@ -323,4 +334,114 @@ func TestRunHealthcheckFlag(t *testing.T) {
 	if !strings.Contains(stderr.String(), "healthcheck failed:") {
 		t.Fatalf("unexpected refused stderr = %q", stderr.String())
 	}
+}
+
+func TestStartOSSBackgroundRunnersDrainsAndCancelsOnUnexpectedExit(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		run       func(context.Context) error
+		wantMatch func(error) bool
+	}{
+		{
+			name: "error",
+			run:  func(context.Context) error { return errors.New("runner failed") },
+			wantMatch: func(err error) bool {
+				return err != nil && strings.Contains(err.Error(), "runner failed")
+			},
+		},
+		{
+			name: "unexpected_context_canceled",
+			run:  func(context.Context) error { return context.Canceled },
+			wantMatch: func(err error) bool {
+				return errors.Is(err, context.Canceled)
+			},
+		},
+		{
+			name: "panic",
+			run:  func(context.Context) error { panic("boom") },
+			wantMatch: func(err error) bool {
+				return err != nil && strings.Contains(err.Error(), "panicked")
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			pubRouter := httpkit.NewRouter()
+			pubRouter.RegisterProbes()
+			container := app.NewContainer()
+			container.Add(ossTestBGModule{fn: tc.run})
+			asm := &bootstrap.Assembly{
+				Container:    container,
+				PublicRouter: pubRouter,
+			}
+
+			var logBuf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+			failedCh := make(chan error, 1)
+
+			bgCtx, cancelBG := context.WithCancel(t.Context())
+			defer cancelBG()
+			var wg sync.WaitGroup
+			startOSSBackgroundRunners(bgCtx, &wg, asm, logger, func(err error) {
+				markOSSAssemblyDraining(asm)
+				failedCh <- err
+			})
+
+			gotErr := <-failedCh
+			wg.Wait()
+			if !tc.wantMatch(gotErr) {
+				t.Fatalf("unexpected onFailure err = %v", gotErr)
+			}
+			rec := httptest.NewRecorder()
+			pubRouter.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("/readyz status = %d, want 503 after unexpected background exit", rec.Code)
+			}
+			if !strings.Contains(logBuf.String(), "msg=oss_background_runners_failed") {
+				t.Fatalf("expected oss_background_runners_failed error log, got: %s", logBuf.String())
+			}
+		})
+	}
+
+	t.Run("graceful_shutdown_cancel_does_not_fail", func(t *testing.T) {
+		t.Parallel()
+
+		pubRouter := httpkit.NewRouter()
+		pubRouter.RegisterProbes()
+		started := make(chan struct{})
+		container := app.NewContainer()
+		container.Add(ossTestBGModule{fn: func(ctx context.Context) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		}})
+		asm := &bootstrap.Assembly{
+			Container:    container,
+			PublicRouter: pubRouter,
+		}
+
+		bgCtx, cancelBG := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		failed := false
+		startOSSBackgroundRunners(bgCtx, &wg, asm, slog.New(slog.DiscardHandler), func(error) {
+			failed = true
+		})
+
+		<-started
+		cancelBG()
+		wg.Wait()
+		if failed {
+			t.Fatal("expected graceful shutdown context cancellation not to trigger onFailure")
+		}
+		rec := httptest.NewRecorder()
+		pubRouter.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("/readyz status = %d, want 200 after graceful shutdown cancel", rec.Code)
+		}
+	})
 }

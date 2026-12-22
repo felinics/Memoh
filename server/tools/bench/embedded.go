@@ -151,7 +151,7 @@ func (s *embeddedOSSStack) assembleAPI(cfg bootstrap.APIConfig, logger *slog.Log
 		SystemReader:  s.workPool,
 		Redis:         s.redisCli,
 		Enqueuer:      enq,
-		Flags:         flags.NewStore(nil, nil),
+		FlagStore:     flags.NewStore(nil, nil),
 		Logger:        logger,
 		Env:           cfg.Env,
 		I18N:          &cfg.I18N,

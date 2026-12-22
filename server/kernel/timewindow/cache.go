@@ -14,6 +14,8 @@ const (
 	DefaultCacheTTL = 60 * time.Second
 	// DefaultCacheMaxEntries caps stored cache keys to prevent unbounded memory growth.
 	DefaultCacheMaxEntries = 256
+	// DefaultCacheLoadTimeout bounds detached singleflight cache loads so stalled queries cannot run unbounded.
+	DefaultCacheLoadTimeout = 10 * time.Second
 )
 
 // CacheOptions configures a bounded TTL + singleflight read cache.
@@ -22,6 +24,8 @@ type CacheOptions[V any] struct {
 	TTL time.Duration
 	// MaxEntries caps stored keys. Defaults to DefaultCacheMaxEntries when <= 0.
 	MaxEntries int
+	// LoadTimeout bounds detached singleflight loader execution. Defaults to DefaultCacheLoadTimeout when <= 0.
+	LoadTimeout time.Duration
 	// Now provides the current time instant. Defaults to time.Now when nil.
 	Now func() time.Time
 	// Clone optionally copies values on store and retrieval so callers cannot mutate cached slices or maps.
@@ -35,10 +39,11 @@ type cacheEntry[V any] struct {
 
 // Cache is a bounded-capacity TTL + singleflight read cache for read-only time-series and summary queries.
 type Cache[K comparable, V any] struct {
-	ttl        time.Duration
-	maxEntries int
-	now        func() time.Time
-	clone      func(V) V
+	ttl         time.Duration
+	maxEntries  int
+	loadTimeout time.Duration
+	now         func() time.Time
+	clone       func(V) V
 
 	mu      sync.RWMutex
 	entries map[K]cacheEntry[V]
@@ -55,23 +60,28 @@ func NewCache[K comparable, V any](opts CacheOptions[V]) *Cache[K, V] {
 	if maxEntries <= 0 {
 		maxEntries = DefaultCacheMaxEntries
 	}
+	loadTimeout := opts.LoadTimeout
+	if loadTimeout <= 0 {
+		loadTimeout = DefaultCacheLoadTimeout
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	return &Cache[K, V]{
-		ttl:        ttl,
-		maxEntries: maxEntries,
-		now:        nowFn,
-		clone:      opts.Clone,
-		entries:    make(map[K]cacheEntry[V]),
-		flights:    make(map[K]*singleflight.Group),
+		ttl:         ttl,
+		maxEntries:  maxEntries,
+		loadTimeout: loadTimeout,
+		now:         nowFn,
+		clone:       opts.Clone,
+		entries:     make(map[K]cacheEntry[V]),
+		flights:     make(map[K]*singleflight.Group),
 	}
 }
 
 // GetOrLoad returns a fresh cached value for key or coalesces concurrent misses into a single load call.
-// The loader runs with context.WithoutCancel(ctx) so one canceled caller does not abort peer waiters;
-// callers should apply a bounded timeout inside load.
+// The loader runs on a detached context bounded by CacheOptions.LoadTimeout (default DefaultCacheLoadTimeout)
+// so one canceled caller does not abort peer waiters and stalled loaders cannot run unbounded.
 func (c *Cache[K, V]) GetOrLoad(ctx context.Context, key K, load func(context.Context) (V, error)) (V, error) {
 	var zero V
 	if err := ctx.Err(); err != nil {
@@ -160,8 +170,10 @@ func (c *Cache[K, V]) executeFlight(
 				shouldStore = false
 			}
 		}()
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.loadTimeout)
+		defer cancel()
 		var loaded V
-		loaded, loadErr = load(context.WithoutCancel(ctx))
+		loaded, loadErr = load(loadCtx)
 		if loadErr != nil {
 			return
 		}

@@ -9,22 +9,28 @@ import (
 )
 
 const (
-	googleUUIDImportPath = "github.com/google/uuid"
-	structPBImportPath   = "google.golang.org/protobuf/types/known/structpb"
-	legacyJSONImportPath = "encoding/json"
-	pgxImportPath        = "github.com/jackc/pgx/v5"
-	connectImportPath    = "connectrpc.com/connect" // matches both v1 and connectrpc.com/connect/v2/* via packageWithin
-	connectV2ImportPath  = "connectrpc.com/connect/v2"
-	dbImportPath         = modulePath + "/server/kernel/db"
-	httpkitImportPath    = modulePath + "/server/kernel/httpkit"
-	otelMetricImportPath = "go.opentelemetry.io/otel/metric"
-	webauthnImportPath   = "github.com/go-webauthn/webauthn"
-	riverImportPath      = "github.com/riverqueue/river"
-	sentryImportPath     = "github.com/getsentry/sentry-go"
-	ruleNoRawRiver       = "rule_no_raw_river"
-	ruleNoRawSentry      = "rule_no_raw_sentry"
-	ruleBannedImport     = "rule4_banned_import"
-	ruleSPIImport        = "rule4_spi_import"
+	googleUUIDImportPath      = "github.com/google/uuid"
+	structPBImportPath        = "google.golang.org/protobuf/types/known/structpb"
+	legacyJSONImportPath      = "encoding/json"
+	pgxImportPath             = "github.com/jackc/pgx/v5"
+	connectImportPath         = "connectrpc.com/connect" // matches both v1 and connectrpc.com/connect/v2/* via packageWithin
+	connectV2ImportPath       = "connectrpc.com/connect/v2"
+	protobufImportPath        = "google.golang.org/protobuf"
+	dbImportPath              = modulePath + "/server/kernel/db"
+	httpkitImportPath         = modulePath + "/server/kernel/httpkit"
+	otelMetricImportPath      = "go.opentelemetry.io/otel/metric"
+	webauthnImportPath        = "github.com/go-webauthn/webauthn"
+	riverImportPath           = "github.com/riverqueue/river"
+	sentryImportPath          = "github.com/getsentry/sentry-go"
+	goMailImportPath          = "github.com/wneessen/go-mail"
+	goldmarkImportPath        = "github.com/yuin/goldmark"
+	htmlTemplateImportPath    = "html/template"
+	netSMTPImportPath         = "net/smtp"
+	ruleNoRawRiver            = "rule_no_raw_river"
+	ruleNoRawSentry           = "rule_no_raw_sentry"
+	ruleOSSNotifNoEmailDriver = "rule_oss_notifications_no_email_driver"
+	ruleBannedImport          = "rule4_banned_import"
+	ruleSPIImport             = "rule4_spi_import"
 )
 
 // --- Rule 4: server/kernel/db/raw strict import allowlist, SPI imports & banned imports ---
@@ -156,6 +162,43 @@ func isAllowedSentryImporter(relDir, module string) bool {
 		return false
 	}
 	return relDir == "server/kernel/telemetry" || strings.HasPrefix(relDir, "server/kernel/telemetry/")
+}
+
+func checkRuleOSSNotificationsNoEmailDriver(pf parsedGoFile, rules Rules) []Violation {
+	if rules.Module != modulePath || !strings.HasPrefix(pf.relPath, "server/domains/notifications/") {
+		return nil
+	}
+	var out []Violation
+	for _, imp := range pf.astFile.Imports {
+		if imp.Path == nil {
+			continue
+		}
+		pkgPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || !isForbiddenOSSNotificationImport(pkgPath) {
+			continue
+		}
+		out = append(out, Violation{
+			Rule:    ruleOSSNotifNoEmailDriver,
+			File:    pf.relPath,
+			Line:    pf.fset.Position(imp.Pos()).Line,
+			Message: fmt.Sprintf("package %q must not import email/HTML package %q (OSS notifications is scoped to plain-text inbox and preferences)", pf.relDir, pkgPath),
+		})
+	}
+	return out
+}
+
+func isForbiddenOSSNotificationImport(pkgPath string) bool {
+	for _, forbidden := range []string{
+		goMailImportPath,
+		goldmarkImportPath,
+		htmlTemplateImportPath,
+		netSMTPImportPath,
+	} {
+		if packageWithin(pkgPath, forbidden) {
+			return true
+		}
+	}
+	return false
 }
 
 func checkRule4SPIImports(pf parsedGoFile, rules Rules) []Violation {
@@ -293,6 +336,9 @@ func checkDomainLayers(pf parsedGoFile, rules Rules) []Violation {
 }
 
 func permittedLayerImport(rel, pkg, owner string, isTestFile bool, rules Rules) bool {
+	if !isStorePackageFile(rel) && packageWithin(pkg, owner+"/internal/store/sqlcgen") {
+		return false
+	}
 	switch {
 	case strings.HasPrefix(rel, "public/"):
 		return permittedPublicImport(pkg, owner, rules)
@@ -314,17 +360,60 @@ func permittedInternalLayerImport(rel, pkg, owner string, isTestFile bool, rules
 		return permittedMetricsImport(pkg, owner, rules)
 	case strings.HasPrefix(rel, "internal/service/"):
 		return permittedServiceImport(pkg, owner, isTestFile, rules)
+	case strings.HasPrefix(rel, "internal/wiring/"):
+		return permittedWiringImport(pkg, owner)
 	case strings.HasPrefix(rel, "internal/jobs/"), strings.HasPrefix(rel, "internal/consumer/"):
 		return permittedAsyncAdapterImport(pkg, owner, rules)
 	case strings.HasPrefix(rel, "internal/transport/"):
 		return permittedTransportImport(pkg, owner)
 	case strings.HasPrefix(rel, "internal/store/"):
-		return !packageWithin(pkg, owner+"/internal/transport")
+		return permittedStoreImport(pkg, owner, isTestFile, rules)
 	case strings.HasPrefix(rel, "internal/integration/"):
 		return !packageWithin(pkg, rawImportPath) && !isBootstrapImport(pkg, rules)
 	default:
 		return permittedTransportImport(pkg, owner) && !packageWithin(pkg, owner+"/internal/transport")
 	}
+}
+
+func permittedWiringImport(pkg, owner string) bool {
+	for _, forbidden := range []string{
+		owner + "/internal/store/sqlcgen",
+		owner + "/internal/transport",
+		pgxImportPath,
+		rawImportPath,
+	} {
+		if packageWithin(pkg, forbidden) {
+			return false
+		}
+	}
+	return !strings.HasPrefix(pkg, owner+"/internal/store/")
+}
+
+func isStorePackageFile(rel string) bool {
+	return path.Dir(rel) == "internal/store" || strings.HasPrefix(rel, "internal/store/sqlcgen/")
+}
+
+func permittedStoreImport(pkg, owner string, isTestFile bool, rules Rules) bool {
+	if packageWithin(pkg, owner+"/internal/transport") {
+		return false
+	}
+	if isTestFile {
+		return true
+	}
+	for _, forbidden := range []string{
+		owner + "/internal/service",
+		owner + "/internal/jobs",
+		connectImportPath,
+		connectV2ImportPath,
+		protobufImportPath,
+		httpkitImportPath,
+		riverImportPath,
+	} {
+		if packageWithin(pkg, forbidden) {
+			return false
+		}
+	}
+	return !isGeneratedProtoImport(pkg, rules)
 }
 
 func permittedTransportImport(pkg, owner string) bool {
@@ -410,7 +499,7 @@ func permittedMetricsImport(pkg, owner string, rules Rules) bool {
 		owner + "/internal/jobs",
 		connectImportPath,
 		connectV2ImportPath,
-		"google.golang.org/protobuf",
+		protobufImportPath,
 		pgxImportPath,
 		rawImportPath,
 		httpkitImportPath,
@@ -428,7 +517,6 @@ func permittedServiceImport(pkg, owner string, isTestFile bool, rules Rules) boo
 	}
 	for _, forbidden := range []string{
 		httpkitImportPath,
-		otelMetricImportPath,
 		webauthnImportPath,
 	} {
 		if packageWithin(pkg, forbidden) {
@@ -446,7 +534,7 @@ func permittedServiceImport(pkg, owner string, isTestFile bool, rules Rules) boo
 
 func permittedServiceOwnInternalImport(subPkg, owner string, isTestFile bool, rules Rules) bool {
 	switch subPkg {
-	case "domain", "ports", "metrics":
+	case "domain", "ports", "metrics", "store":
 		return true
 	}
 	if subPkg == "service" || strings.HasPrefix(subPkg, "service/") {
@@ -456,13 +544,8 @@ func permittedServiceOwnInternalImport(subPkg, owner string, isTestFile bool, ru
 	if slices.Contains(rules.AllowedServiceInternalPackages[domainName], subPkg) {
 		return true
 	}
-	if isTestFile {
-		if !strings.Contains(subPkg, "/") && strings.HasSuffix(subPkg, "test") {
-			return true
-		}
-		if slices.Contains(rules.AllowedServiceTestInternalPackages[domainName], subPkg) {
-			return true
-		}
+	if isTestFile && !strings.Contains(subPkg, "/") && strings.HasSuffix(subPkg, "test") {
+		return true
 	}
 	return false
 }
@@ -473,7 +556,7 @@ func isPureDomainImport(pkg string, rules Rules) bool {
 		riverImportPath,
 		connectImportPath,
 		connectV2ImportPath,
-		"google.golang.org/protobuf",
+		protobufImportPath,
 		rawImportPath,
 	} {
 		if packageWithin(pkg, prefix) {

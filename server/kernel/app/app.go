@@ -282,6 +282,8 @@ func (c *Container) RolePermissions() RolePermissionSet {
 }
 
 // RunBackground runs all registered BackgroundRunners concurrently with panic recovery until ctx is canceled.
+// If any runner terminates unexpectedly with a non-nil error (or panics) while ctx is still active,
+// sibling runners are canceled immediately and the error is returned.
 func (c *Container) RunBackground(ctx context.Context) error {
 	if c == nil {
 		return nil
@@ -315,6 +317,9 @@ func runConcurrent(ctx context.Context, logger *slog.Logger, component string, r
 	if len(runners) == 0 {
 		return nil
 	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	errCh := make(chan error, len(runners))
 	for _, fn := range runners {
 		go func(run func(context.Context) error) {
@@ -328,15 +333,25 @@ func runConcurrent(ctx context.Context, logger *slog.Logger, component string, r
 				}
 				errCh <- err
 			}()
-			defer telemetry.RecoverGoroutine(ctx, logger, component)
-			err = run(ctx)
+			defer telemetry.RecoverGoroutine(runCtx, logger, component)
+			err = run(runCtx)
 			done = true
 		}(fn)
 	}
 	errs := make([]error, 0, len(runners))
+	var canceledSiblings bool
 	for range runners {
-		if err := <-errCh; err != nil {
-			errs = append(errs, err)
+		err := <-errCh
+		if err == nil {
+			continue
+		}
+		if canceledSiblings && errors.Is(err, context.Canceled) {
+			continue
+		}
+		errs = append(errs, err)
+		if ctx.Err() == nil && !canceledSiblings {
+			canceledSiblings = true
+			cancel()
 		}
 	}
 	return errors.Join(errs...)

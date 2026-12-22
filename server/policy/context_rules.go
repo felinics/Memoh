@@ -237,7 +237,7 @@ func inferExprTxType(expr ast.Expr, localTypes map[string]string, structFields m
 	case *ast.CallExpr:
 		if sel, ok := e.Fun.(*ast.SelectorExpr); ok {
 			switch sel.Sel.Name {
-			case "Begin", "BeginTx", "UnwrapTx", "UnwrapGlobalTx", "UnwrapWriteTx", "UnwrapWriteTxOrFake", "UnwrapScopedReaderTx":
+			case "Begin", "BeginTx", "UnwrapTx", "UnwrapGlobalTx", "UnwrapWriteTx", "UnwrapScopedReaderTx":
 				return "pgx.Tx"
 			case "UnwrapReader", "UnwrapGlobalReader", "UnwrapActiveGlobalTx", "UnwrapGlobalExec":
 				return "DBTX"

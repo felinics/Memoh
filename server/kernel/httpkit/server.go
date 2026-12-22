@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -57,6 +58,8 @@ type ManagedServer struct {
 	Config ServerConfig
 	// Server is the configured *http.Server instance to run and shut down.
 	Server *http.Server
+	// Listener optionally provides a pre-bound net.Listener; when non-nil, Server.Serve is used instead of ListenAndServe.
+	Listener net.Listener
 }
 
 // DefaultServerConfig returns production-hardened HTTP listener defaults with WriteTimeout=0 for SSE/streaming safety.
@@ -159,17 +162,27 @@ func runServersWithPreShutdown(
 func startManagedServers(ctx context.Context, logger *slog.Logger, servers []ManagedServer) <-chan error {
 	errCh := make(chan error, len(servers))
 	for _, entry := range servers {
+		addr := entry.Server.Addr
+		if entry.Listener != nil {
+			addr = entry.Listener.Addr().String()
+		}
 		if logger != nil {
 			logger.InfoContext(ctx, "http_server_listening",
 				slog.String("server", entry.Name),
-				slog.String("addr", entry.Server.Addr),
+				slog.String("addr", addr),
 			)
 		}
-		go func(m ManagedServer) {
-			if err := m.Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errCh <- fmt.Errorf("%s (%s): %w", m.Name, m.Server.Addr, err)
+		go func(m ManagedServer, listenAddr string) {
+			var err error
+			if m.Listener != nil {
+				err = m.Server.Serve(m.Listener)
+			} else {
+				err = m.Server.ListenAndServe()
 			}
-		}(entry)
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- fmt.Errorf("%s (%s): %w", m.Name, listenAddr, err)
+			}
+		}(entry, addr)
 	}
 	return errCh
 }

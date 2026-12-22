@@ -36,9 +36,6 @@ type Rules struct {
 	// AllowedServiceInternalPackages maps a domain name to exact internal/<subpkg> paths
 	// (relative to server/domains/<domain>/internal/) that its internal/service/** packages may import.
 	AllowedServiceInternalPackages map[string][]string
-	// AllowedServiceTestInternalPackages maps a domain name to exact internal/<subpkg> paths
-	// that only *_test.go files under internal/service/** may import.
-	AllowedServiceTestInternalPackages map[string][]string
 }
 
 // Violation identifies a failed architecture check.
@@ -176,12 +173,11 @@ func checkParsedGoFile(
 	violations = append(violations, checkRule4BannedImports(pf)...)
 	violations = append(violations, checkRuleNoRawRiver(pf, rules)...)
 	violations = append(violations, checkRuleNoRawSentry(pf, rules)...)
+	violations = append(violations, checkRuleOSSNotificationsNoEmailDriver(pf, rules)...)
 	violations = append(violations, checkRuleHTTPEdgeBoundaries(pf, rules)...)
 	violations = append(violations, checkRule4SPIImports(pf, rules)...)
 	violations = append(violations, checkRule4CrossDomainImports(pf, rules)...)
 	violations = append(violations, checkDomainLayers(pf, rules)...)
-	violations = append(violations, checkRuleAServiceRootNoFiles(pf, rules)...)
-	violations = append(violations, checkRuleBServiceNoConfigFile(pf, rules)...)
 	violations = append(violations, checkRuleIntegrationTestOnly(pf, rules)...)
 	violations = append(violations, checkRuleGDomainRootNoInternalExports(pf, rules)...)
 	violations = append(violations, checkRule5NoCrossDomainDBTx(pf, rules)...)

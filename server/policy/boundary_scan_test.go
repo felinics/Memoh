@@ -35,7 +35,7 @@ func evaluateBoundaries(files map[string]string) ([]policy.Violation, error) {
 		Module:      ossModulePath,
 		ContextDirs: []string{"server/domains", "server/bootstrap"},
 		ErrorDirs:   []string{"server/domains", "server/kernel", "server/bootstrap", "cli/clikit"},
-		AllowedServiceTestInternalPackages: map[string][]string{
+		AllowedServiceInternalPackages: map[string][]string{
 			"notifications": {"templates"},
 		},
 	})
