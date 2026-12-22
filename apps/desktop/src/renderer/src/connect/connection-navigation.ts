@@ -21,16 +21,16 @@ export function isCurrentServerProbe(probedBaseUrl: string, currentBaseUrl: stri
   return probedBaseUrl === currentBaseUrl
 }
 
-export function applyPostConnectSessionCleanup(
+export async function applyPostConnectSessionCleanup(
   clearAuth: boolean,
   deps: {
     exitLogin: () => void | Promise<void>
     localStorage: SessionCleanupStorage
     sessionStorage: SessionCleanupClearableStorage
   },
-): void {
+): Promise<void> {
   if (!clearAuth) return
-  void deps.exitLogin()
+  await deps.exitLogin()
   deps.localStorage.removeItem('user')
   deps.sessionStorage.clear()
 }

@@ -88,7 +88,7 @@ async function runConnectSubmit(params: {
       returnTo: params.returnTo,
     })
 
-    applyPostConnectSessionCleanup(navigation.clearAuth, {
+    await applyPostConnectSessionCleanup(navigation.clearAuth, {
       exitLogin: async () => {
         await notifyAuthSessionCleared('logout')
         await invalidateAccessSessionCache()
@@ -100,7 +100,8 @@ async function runConnectSubmit(params: {
     if (navigation.animateLogin) {
       markAppEntryAnimation()
     }
-    await params.navigate(navigation.destination)
+    if (result.changed) window.location.reload()
+    else await params.navigate(navigation.destination)
   } catch {
     params.onExiting(false)
     toast.error(m.desktopConnection_failed(), {

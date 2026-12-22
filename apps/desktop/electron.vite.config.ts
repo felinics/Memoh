@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url)
 
 const defaultPort = 8082
 const defaultHost = '127.0.0.1'
-const defaultApiBaseUrl = process.env.MEMOH_DESKTOP_BASE_URL ?? process.env.VITE_API_URL ?? 'http://localhost:18080'
+const defaultApiBaseUrl = process.env.MEMOH_DESKTOP_BASE_URL || process.env.MEMOH_WEB_PROXY_TARGET || process.env.VITE_API_URL || 'http://localhost:18082'
 
 function isBrowserProxyHost(value: string | undefined): boolean {
   const hostname = (value ?? '').split(':')[0]?.toLowerCase() ?? ''
@@ -34,15 +34,14 @@ function resolveProxyTarget(command: 'build' | 'serve'): { port: number; host: s
 
   let port = defaultPort
   let host = defaultHost
-  let baseUrl = configuredProxyTarget || defaultApiBaseUrl
+  const baseUrl = defaultApiBaseUrl.replace(/\/+$/, '').replace(/\/api$/, '')
 
   const shouldReadConfig = command !== 'build' && (Boolean(configuredProxyTarget) || Boolean(configuredPath))
 
   if (shouldReadConfig) {
     try {
-      const { loadConfig, getBaseUrl } = require('@memohai/config') as {
+      const { loadConfig } = require('@memohai/config') as {
         loadConfig: (path: string) => { web?: { port?: number; host?: string } }
-        getBaseUrl: (config: unknown) => string
       }
       let config
       try {
@@ -52,7 +51,6 @@ function resolveProxyTarget(command: 'build' | 'serve'): { port: number; host: s
       }
       port = config.web?.port ?? defaultPort
       host = config.web?.host ?? defaultHost
-      baseUrl = configuredProxyTarget || getBaseUrl(config)
     } catch {
       // Fall back to env/default values when config.toml is unavailable.
     }
@@ -70,6 +68,16 @@ export default defineConfig(({ command }) => {
 
   return {
     main: {
+      build: {
+        // Use build.lib.entry rather than rollupOptions.input so Vite 8's
+        // compat merge does not overwrite externalizeDepsPlugin's externals.
+        lib: {
+          entry: {
+            index: resolve(__dirname, 'src/main/index.ts'),
+            'runtime-worker': resolve(__dirname, 'src/main/runtime-worker.ts'),
+          },
+        },
+      },
       define: {
         // Keep MEMOH_DESKTOP_BASE_URL available as a real process environment
         // variable at launch. The compiled default uses a distinct key so a
@@ -149,11 +157,10 @@ export default defineConfig(({ command }) => {
             changeOrigin: true,
             ws: true,
             xfwd: true,
-            rewrite: (path: string) => path.replace(/^\/api/, ''),
+            rewrite: (path: string) => process.env.MEMOH_CHANNEL_PROXY_TARGET?.trim() ? path.replace(/^\/api/, '') : path,
           },
           '/api': {
             target: baseUrl,
-            rewrite: (path: string) => path.replace(/^\/api/, ''),
             changeOrigin: !isLoopbackBaseUrl(baseUrl),
             ws: true,
             xfwd: true,

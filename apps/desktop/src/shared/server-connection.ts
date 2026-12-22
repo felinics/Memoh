@@ -37,11 +37,13 @@ export function normalizeBaseUrl(raw: string): string {
     value = `${localHost ? 'http' : 'https'}://${value}`
   }
   const url = new URL(value)
+  if (url.username || url.password) throw new Error('Invalid server URL')
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error('Server URL must use http or https')
   }
   url.hash = ''
   url.search = ''
+  url.pathname = url.pathname.replace(/\/+$/, '')
   if (!url.pathname.endsWith('/api')) {
     url.pathname = `${url.pathname.replace(/\/$/, '')}/api`
   }
@@ -86,6 +88,7 @@ export async function probeServerBaseUrl(
     let response: Response
     try {
       response = await request(`${baseUrl}/ping`, {
+        redirect: 'error',
         signal: controller.signal,
         headers: { Accept: 'application/json' },
       })

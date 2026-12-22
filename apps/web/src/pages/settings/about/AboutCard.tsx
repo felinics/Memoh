@@ -45,6 +45,7 @@ import {
   useServerCapabilitiesQuery,
 } from '@/data'
 import { getBrowserHost } from '@/infra/browser-host'
+import { reloadCurrentPage } from '@/infra/chunk-recovery'
 import { applyDesktopUpdateState, useDesktopUpdates } from '@/infra/desktop-updates'
 import { getMessages, useMessages, type Messages } from '@/infra/i18n'
 import { MarkdownContent } from '@/modules/chat/transcript/MarkdownContent'
@@ -392,7 +393,7 @@ export function AboutCard({
       url: serverUrlDraft.trim(),
       onConnected: () => setServerDialogOpen(false),
       navigateToLogin: async () => {
-        await router.navigate({ href: '/login', replace: true })
+        reloadCurrentPage()
       },
       onFinally: () => setServerSaving(false),
     })

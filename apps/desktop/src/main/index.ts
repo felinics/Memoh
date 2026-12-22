@@ -2,6 +2,7 @@ import { loadRemoteIcon } from './remote-icon'
 import {
   app,
   Menu,
+  nativeTheme,
   Notification,
   shell,
   BrowserWindow,
@@ -41,6 +42,7 @@ import { maybePromptAppleSiliconBuild } from './arch-check'
 import { installMainProcessErrorHandlers } from './main-process-errors'
 import { desktopMenuStrings, resolveMainLocale } from './desktop-locale'
 import { DesktopRemoteRuntimeManager } from './remote-runtime'
+import { createUtilityRuntimeSession } from './runtime-utility-session'
 import {
   assertTrustedIpcSender,
   isAllowedMainFramePermissionCheck,
@@ -145,7 +147,9 @@ let appTray: Tray | null = null
 let trayUpdateVersion: string | null = null
 let isQuitting = false
 let windowStatesCache: StoredWindowStates | null = null
+let profileBaseUrlCache: string | null = null
 let sessionBaseUrlOverride = ''
+let rendererBaseUrl = ''
 let remoteRuntimeManager: DesktopRemoteRuntimeManager | null = null
 let quitCleanupFinished = false
 let quitCleanupPromise: Promise<void> | null = null
@@ -236,17 +240,26 @@ function desktopProfilePath(): string {
   return join(app.getPath('userData'), 'remote-profile.json')
 }
 
+// Every forwarded /api request resolves the upstream base URL, so the profile
+// is read from disk once and then served from memory; this process is its only
+// writer.
 function readProfileBaseUrl(): string {
+  if (profileBaseUrlCache !== null) return profileBaseUrlCache
   const path = desktopProfilePath()
-  if (!existsSync(path)) return ''
-  try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as { baseUrl?: unknown }
-    if (typeof parsed.baseUrl !== 'string' || !parsed.baseUrl.trim()) return ''
-    return normalizeBaseUrl(parsed.baseUrl)
-  } catch (error) {
-    console.error('failed to read remote desktop profile', error)
+  if (!existsSync(path)) {
+    profileBaseUrlCache = ''
     return ''
   }
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as { baseUrl?: unknown }
+    profileBaseUrlCache = typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim()
+      ? normalizeBaseUrl(parsed.baseUrl)
+      : ''
+  } catch (error) {
+    console.error('failed to read remote desktop profile', error)
+    profileBaseUrlCache = ''
+  }
+  return profileBaseUrlCache
 }
 
 function writeProfileBaseUrl(baseUrl: string): void {
@@ -254,6 +267,7 @@ function writeProfileBaseUrl(baseUrl: string): void {
   const path = desktopProfilePath()
   writeFileSync(path, `${JSON.stringify({ baseUrl }, null, 2)}\n`, { mode: 0o600 })
   chmodSync(path, 0o600)
+  profileBaseUrlCache = normalizeBaseUrl(baseUrl)
 }
 
 function getDesktopApiBaseUrl(): string {
@@ -265,7 +279,7 @@ function getDesktopApiBaseUrl(): string {
     build: process.env.MEMOH_DESKTOP_BUILD_BASE_URL,
     proxy: process.env.MEMOH_WEB_PROXY_TARGET,
     vite: process.env.VITE_API_URL,
-    profile: readProfileBaseUrl(),
+    profile: is.dev && process.env.ELECTRON_RENDERER_URL ? '' : readProfileBaseUrl(),
     fallback: DEFAULT_BASE_URL,
   })
 }
@@ -285,7 +299,8 @@ function getDesktopServerStatus() {
     baseUrl,
     publicOrigin: upstreamOrigin(),
     managed: Boolean(
-      process.env['MEMOH_DESKTOP_BASE_URL']?.trim()
+      (is.dev && process.env.ELECTRON_RENDERER_URL)
+      || process.env['MEMOH_DESKTOP_BASE_URL']?.trim()
       || process.env.MEMOH_DESKTOP_BUILD_BASE_URL?.trim()
       || process.env.MEMOH_WEB_PROXY_TARGET?.trim()
       || process.env.VITE_API_URL?.trim(),
@@ -299,6 +314,7 @@ async function probeConfiguredServer(): Promise<ServerConnectionResult> {
 
 async function connectToServer(rawBaseUrl: unknown): Promise<ServerConnectResult> {
   const previousBaseUrl = getDesktopApiBaseUrl()
+  if (getDesktopServerStatus().managed) return { ok: false, baseUrl: previousBaseUrl, error: 'invalid-url' }
   const normalized = normalizeServerInput(rawBaseUrl)
   if (!normalized.ok) return normalized
   const result = await probeServerBaseUrl(normalized.baseUrl)
@@ -307,6 +323,7 @@ async function connectToServer(rawBaseUrl: unknown): Promise<ServerConnectResult
   sessionBaseUrlOverride = result.baseUrl
   const changed = result.baseUrl !== previousBaseUrl
   if (changed) {
+    abortLiveUpstreamRequests('server changed')
     await remoteRuntimeManager?.restore()
   }
   return {
@@ -389,7 +406,7 @@ function resolveInternalApiDownloadUrl(rawURL: string): string | null {
   try {
     const parsed = new URL(rawURL)
     if (originOf(rawURL) === APP_ORIGIN) {
-      return resolveUpstreamTarget(upstreamBaseUrl(), parsed.pathname, parsed.search)
+      return resolveUpstreamTarget(rendererBaseUrl, parsed.pathname, parsed.search)
     }
     return parsed.href
   } catch {
@@ -685,6 +702,10 @@ function createChatWindow(): BrowserWindow {
   const window = new BrowserWindow({
     ...rememberedWindowOptions(CHAT_DEFAULTS),
     ...macWindowChromeOptions(process.platform, 'memoh-chat'),
+    // Match the renderer's --page token (packages/ui tokens.css) so the window
+    // does not flash white before the first frame. Main cannot read the saved
+    // in-app theme, so this follows the system appearance.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0c0c0c' : '#fcfcfc',
     show: false,
     // Electron's auto-hide mode lets a single Alt press reveal the menu.
     autoHideMenuBar: process.platform !== 'win32',
@@ -735,6 +756,10 @@ function createChatWindow(): BrowserWindow {
   })
 
   rendererNavigation.track(window)
+  // Requests from the outgoing document must never reach a newly selected server.
+  window.webContents.on('did-navigate', () => {
+    rendererBaseUrl = upstreamBaseUrl()
+  })
   applyExternalLinkHandler(window)
   window.webContents.on('did-start-navigation', (details) => {
     // 新文档开始加载 = 旧页面生命周期终结。protocol.handle 在 Electron 42
@@ -876,7 +901,7 @@ app.whenReady().then(async () => {
 
   // 渲染层产物就在 out/renderer(__dirname 是 out/main),与 loadFile 时代同一份
   // electron-vite 产物,只是改由协议层供应。
-  installAppProtocol({ baseUrl: () => upstreamBaseUrl(), rendererDir: join(__dirname, '../renderer') })
+  installAppProtocol({ baseUrl: () => rendererBaseUrl, rendererDir: join(__dirname, '../renderer') })
 
   // Default-deny permissions across the shared session (especially workspace
   // preview / browser iframes); only grant narrow main-frame capabilities
@@ -930,6 +955,7 @@ app.whenReady().then(async () => {
     currentServerUrl: getDesktopApiBaseUrl,
     workspaceBase: homedir(),
     deviceName: hostname(),
+    createSession: createUtilityRuntimeSession,
     encryption: {
       isAvailable: () => safeStorage.isEncryptionAvailable(),
       encrypt: value => safeStorage.encryptString(value),
@@ -945,9 +971,6 @@ app.whenReady().then(async () => {
       }
     }
   })
-  await remoteRuntimeManager.restore()
-
-  createAppTray()
 
   ipcMain.handle('window:close-self', (event) => {
     assertTrustedRenderer(event)
@@ -1064,7 +1087,11 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('desktop:set-tray-bots', (event, payload: unknown) => {
     assertTrustedRenderer(event)
-    trayBots = normalizeTrayBots(payload)
+    const next = normalizeTrayBots(payload)
+    const unchanged = next.length === trayBots.length
+      && next.every((bot, idx) => bot.id === trayBots[idx]!.id && bot.displayName === trayBots[idx]!.displayName)
+    if (unchanged) return
+    trayBots = next
     setTrayMenu()
   })
   registerDesktopUpdates({
@@ -1096,6 +1123,17 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     revealChatWindow()
+  })
+
+  // Tray icon resizing and the keychain decrypt in restore run after the window
+  // has started loading the renderer. Server switches and failed updates still
+  // restore immediately; the manager skips this deferred restore once any such
+  // explicit operation, or the quit-time stop of an update install, came first.
+  setImmediate(() => {
+    createAppTray()
+    void remoteRuntimeManager?.restoreOnStartup().catch((error) => {
+      console.warn('failed to restore desktop runtime on startup', error)
+    })
   })
 
   await rebuildAppMenu()
