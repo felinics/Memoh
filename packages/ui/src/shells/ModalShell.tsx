@@ -126,7 +126,7 @@ function MobilePageStack({ view, indexLayer, detailLayer }: MobilePageStackProps
 
   const layer = 'absolute inset-0 flex flex-col bg-page ui-mobile-fade aria-hidden:opacity-0'
   return (
-    <div className="relative min-h-0 flex-1 overflow-hidden">
+    <div className="relative min-h-0 flex-1 min-w-0 overflow-clip">
       <div aria-hidden={view !== 'index'} inert={view !== 'index'} className={layer}>
         {indexLayer}
       </div>
@@ -297,7 +297,7 @@ export function ModalShell({
           <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-scrim ui-mobile-fade" />
           <BaseDialog.Viewport
             className={cn(
-              'fixed inset-0 z-50 overflow-hidden',
+              'fixed inset-0 z-50 min-h-0 min-w-0 overflow-clip',
               !open && 'pointer-events-none',
             )}
           >
@@ -323,7 +323,7 @@ export function ModalShell({
                 else onOpenChange(false)
               }}
               className={cn(
-                'surface-neutral-scope fixed inset-x-0 bottom-0 top-[var(--app-viewport-top,0px)] z-50 flex h-[var(--app-viewport-height,100dvh)] w-full flex-col overflow-hidden bg-page text-ink outline-none',
+                'surface-neutral-scope fixed inset-x-0 bottom-0 top-[var(--app-viewport-top,0px)] z-50 flex h-[var(--app-viewport-height,100dvh)] w-full flex-col min-h-0 min-w-0 overflow-clip bg-page text-ink outline-none',
                 'ui-mobile-fade',
                 !open && 'pointer-events-none',
                 className,
@@ -385,13 +385,13 @@ export function ModalShell({
               onOpenChange(false)
             }
           }}
-          className="ui-modal-viewport fixed inset-0 z-50 flex items-start justify-center overflow-hidden px-2 sm:px-4"
+          className="ui-modal-viewport fixed inset-0 z-50 flex items-start justify-center min-h-0 min-w-0 overflow-clip px-2 sm:px-4"
         >
           <BaseDialog.Popup
             finalFocus={finalFocus}
             data-keyboard-scope={keyboardScope}
             className={cn(
-              'surface-neutral-scope ui-modal-popup relative flex h-[calc(100dvh_-_16px_-_2_*_var(--desktop-modal-inset-y,0px))] w-full flex-row overflow-hidden rounded-modal border border-menu-border bg-modal text-ink shadow-[var(--modal-shadow)] outline-none sm:h-[min(760px,calc(100dvh_-_48px_-_2_*_var(--desktop-modal-inset-y,0px)))] md:w-[min(960px,calc(100vw-32px))]',
+              'surface-neutral-scope ui-modal-popup relative flex h-[calc(100dvh_-_16px_-_2_*_var(--desktop-modal-inset-y,0px))] w-full flex-row min-h-0 min-w-0 overflow-clip rounded-modal border border-menu-border bg-modal text-ink shadow-[var(--modal-shadow)] outline-none sm:h-[min(760px,calc(100dvh_-_48px_-_2_*_var(--desktop-modal-inset-y,0px)))] md:w-[min(960px,calc(100vw-32px))]',
               className,
             )}
           >
@@ -414,7 +414,7 @@ export function ModalShell({
               <nav
                 aria-label={resolvedAriaTitle}
                 style={{ width: sidebarWidth }}
-                className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-line text-sidebar-ink"
+                className="flex h-full min-h-0 shrink-0 flex-col min-w-0 overflow-clip border-r border-line text-sidebar-ink"
               >
                 {sidebar}
               </nav>

@@ -76,7 +76,7 @@ export function SidebarContent({
 
   if (mobile) {
     return (
-      <div className="relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-rail text-sidebar-ink">
+      <div className="relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-clip bg-rail text-sidebar-ink">
         <div className="shrink-0 pt-[var(--safe-top)]">
           <div className="flex h-[var(--phone-bar-height,52px)] items-center justify-between gap-2 pr-4 pl-[calc(16px+var(--desktop-traffic-light-inset,0px))] [-webkit-app-region:drag]">
             <div className="min-w-0 flex-1 [-webkit-app-region:no-drag]">
@@ -170,7 +170,7 @@ export function SidebarContent({
   }
 
   return (
-    <div className="sidebar-content relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-rail text-sidebar-ink">
+    <div className="sidebar-content relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-clip bg-rail text-sidebar-ink">
       <div inert={compact} className="sidebar-header relative flex h-[54px] shrink-0 items-center justify-between gap-1 pr-[9px] pl-[calc(9px+var(--desktop-traffic-light-inset,0px))] [-webkit-app-region:drag]">
         <span aria-hidden="true" className="h-9 w-9 shrink-0 [-webkit-app-region:no-drag]" />
         <div

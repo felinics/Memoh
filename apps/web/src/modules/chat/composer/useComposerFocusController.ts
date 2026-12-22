@@ -109,7 +109,7 @@ export function useComposerFocusController(options: UseComposerFocusControllerOp
   function focusComposer(): boolean {
     const el = textareaRef.current
     if (!el || el.disabled || el.closest('[inert]')) return false
-    el.focus()
+    el.focus({ preventScroll: true })
     return true
   }
 

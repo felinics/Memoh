@@ -413,7 +413,7 @@ export function PushDrawerShell({
           overlay
             ? 'relative z-10 flex h-full'
             : [
-                'relative flex h-full w-full overflow-hidden',
+                'relative flex h-full w-full min-h-0 min-w-0 overflow-clip',
                 isLeft ? 'justify-end' : 'surface-neutral-scope justify-start',
               ],
         )}
@@ -443,14 +443,14 @@ export function PushDrawerShell({
           className={cn(
             overlay
               ? [
-                  'relative flex h-full flex-col overflow-hidden transition-transform duration-200',
+                  'relative flex h-full flex-col min-h-0 min-w-0 overflow-clip transition-transform duration-200',
                   isLeft
                     ? 'w-[min(308px,86vw)] border-r border-line bg-rail text-sidebar-ink'
                     : 'surface-neutral-scope w-[min(480px,100vw)] border-l border-line bg-page text-ink',
                   open ? 'translate-x-0' : isLeft ? '-translate-x-full' : 'translate-x-full',
                 ]
               : [
-                  'ui-drawer-pane flex h-full shrink-0 flex-col overflow-hidden',
+                  'ui-drawer-pane flex h-full shrink-0 flex-col min-h-0 min-w-0 overflow-clip',
                   isLeft ? 'bg-rail text-sidebar-ink' : 'bg-page text-ink',
                 ],
             innerClassName,

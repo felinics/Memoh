@@ -263,7 +263,7 @@ export function CompactShell({
   }
 
   return (
-    <div className={cn('relative flex h-full w-full flex-col overflow-hidden bg-page text-ink', isMobile && 'touch-pan-y touch-pinch-zoom')}>
+    <div className={cn('relative flex h-full w-full flex-col min-h-0 min-w-0 overflow-clip bg-page text-ink', isMobile && 'touch-pan-y touch-pinch-zoom')}>
       {isMobile && (
         <MobileNavPager
           open={sidebarOpen}
@@ -305,7 +305,7 @@ export function CompactShell({
         inert={sidebarOpen || workspaceOpen}
         data-mobile-main-page={isMobile ? (workspaceOpen ? 'covered' : '') : undefined}
         className={cn(
-          'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page',
+          'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-page',
           isMobile && 'will-change-transform',
         )}
       >

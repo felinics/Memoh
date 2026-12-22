@@ -361,7 +361,7 @@ export function WideShell({
   }, [])
 
   return (
-    <div className="relative flex h-full w-full overflow-hidden bg-page text-ink">
+    <div className="relative flex h-full w-full min-h-0 min-w-0 overflow-clip bg-page text-ink">
       <PushDrawerShell
         side="left"
         overlay={!isWide}
@@ -404,7 +404,7 @@ export function WideShell({
       <div
         inert={(!isWide && (tabletSidebarOpen || effectiveRightPanelOpen)) || undefined}
         className={cn(
-          'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+          'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip',
           isWide && 'peer-data-[open=true]/sidebar:[--desktop-header-leading-inset:0px] peer-data-[open=true]/sidebar:[--desktop-header-leading-nav:0px] peer-data-[open=true]/sidebar:peer-data-[compact=true]/sidebar:[--desktop-header-leading-nav:var(--desktop-compact-toggle-reserve,0px)]',
         )}
       >
