@@ -2,7 +2,7 @@
 /**
  * OSS web portal host architecture and production bundle hygiene gate.
  * Validates host import boundaries and (with --bundle) hidden sourcemaps, entry size budget,
- * and Rollup/Vite module-graph lazy-loading isolation for error-tracking, replay, and qrcode runtimes.
+ * and Rollup/Vite module-graph lazy-loading isolation for error-tracking, replay, qrcode, and markdown runtimes.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
@@ -81,6 +81,11 @@ export function isReplayRuntimeModule(moduleId) {
 
 export function isQrCodeRuntimeModule(moduleId) {
   return extractNodeModulePackage(moduleId) === 'qrcode';
+}
+
+export function isMarkdownRuntimeModule(moduleId) {
+  const pkg = extractNodeModulePackage(moduleId);
+  return pkg !== null && (pkg === 'streamdown' || pkg.startsWith('@streamdown/'));
 }
 
 function describeMatchedModules(moduleIds, predicate) {
@@ -169,6 +174,12 @@ export function analyzeBundleModuleGraph({ chunks, htmlPreloadedAssets = new Set
     if (qrHits.length > 0) {
       errors.push(
         `[bundle] initial static-import chunk ${fileName} eagerly bundles qrcode modules (${qrHits.join(', ')})`,
+      );
+    }
+    const markdownHits = describeMatchedModules(chunk.moduleIds, isMarkdownRuntimeModule);
+    if (markdownHits.length > 0) {
+      errors.push(
+        `[bundle] initial static-import chunk ${fileName} eagerly bundles markdown runtime modules (${markdownHits.join(', ')})`,
       );
     }
   }

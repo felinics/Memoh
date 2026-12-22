@@ -137,12 +137,13 @@ export default defineConfig(({ mode }) => {
       },
     },
     optimizeDeps: {
-      // Include excluded local source-package entries in Vite's dep scan so all nested runtime
-      // and CJS dependencies (e.g. Base UI's CJS use-sync-external-store/shim, qrcode, ConnectRPC)
+      // Include excluded local source-package entries (including isolated subpaths) in Vite's dep scan so all nested runtime
+      // and CJS dependencies (e.g. Base UI's CJS use-sync-external-store/shim, streamdown/core's CJS extend/debug, qrcode, ConnectRPC)
       // are discovered and pre-bundled automatically with zero manual include lists.
       entries: [
         'index.html',
         '../../packages/ui/src/index.ts',
+        '../../packages/ui/src/markdown/index.ts',
         '../../packages/portal/src/index.ts',
         '../../packages/api-sdk/src/index.ts',
       ],

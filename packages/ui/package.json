@@ -7,6 +7,8 @@
   "description": "Pure Open-Source Memoh 2.0 UI design tokens, fonts, Base UI primitives, and layout shells",
   "exports": {
     ".": "./src/index.ts",
+    "./markdown": "./src/markdown/index.ts",
+    "./markdown.css": "./src/markdown/markdown.css",
     "./tokens.css": "./src/tokens/tokens.css",
     "./fonts.css": "./src/tokens/fonts.css",
     "./fonts-latin.css": "./src/tokens/fonts-latin.css",
@@ -25,10 +27,12 @@
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@fontsource-variable/inter": "^5.3.2",
+    "@streamdown/cjk": "^1.0.7",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.91.0",
     "misans-vf": "^1.0.0",
+    "streamdown": "^2.8.3",
     "tailwind-merge": "^3.7.3"
   },
   "peerDependencies": {

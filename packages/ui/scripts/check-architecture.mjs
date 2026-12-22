@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Architecture boundary, cycle detection, and OSS isolation gate for @memoh/ui.
- * Enforces a strict unidirectional DAG (primitives -> shells -> index.ts) and keeps
- * UI components decoupled from data, routing, state, validation, and hosted packages.
+ * Enforces a strict unidirectional DAG (primitives -> shells -> index.ts; primitives -> markdown/*)
+ * so optional subpath renderers never leak into the root entry bundle, and keeps UI components
+ * decoupled from data, routing, state, validation, and hosted packages.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
@@ -65,12 +66,14 @@ function classifyLayer(relPath) {
   if (relPath === 'index.ts') return 'index';
   if (relPath.startsWith('primitives/')) return 'primitives';
   if (relPath.startsWith('shells/')) return 'shells';
+  if (relPath.startsWith('markdown/')) return 'markdown';
   return 'unknown';
 }
 
 const ALLOWED_INTERNAL_DEPS = {
   primitives: new Set(['primitives']),
   shells: new Set(['primitives', 'shells']),
+  markdown: new Set(['primitives', 'markdown']),
   index: new Set(['primitives', 'shells', 'index']),
 };
 
@@ -86,7 +89,7 @@ for (const absPath of files) {
   graph.set(relPath, edges);
 
   if (fromLayer === 'unknown') {
-    errors.push(`[structure] ${relPath}: file is outside recognized layers (primitives/*, shells/*, index.ts)`);
+    errors.push(`[structure] ${relPath}: file is outside recognized layers (primitives/*, shells/*, markdown/*, index.ts)`);
   }
 
   for (const match of content.matchAll(IMPORT_RE)) {
