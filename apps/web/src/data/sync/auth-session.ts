@@ -1,3 +1,4 @@
+import { clearToken } from '../account/token'
 import { supportActions } from '../edition-extensions'
 import { safeLocalRemove, safeSessionRemove } from '@/infra/tab-storage'
 import { captureProviderReturn, clearProviderReturn, isProviderLink, isProviderReturn } from './provider-return'
@@ -235,6 +236,7 @@ export function getAuthSessionVersion(): number {
 
 export async function notifyAuthSessionCleared(reason: AuthSessionClearReason): Promise<void> {
   authRequestVersion++
+  if (reason !== 'login') clearToken()
   if (reason === 'logout' || reason === 'token-cleared') clearProviderReturn()
   persistenceHooks?.cancelPendingSave()
   await persistenceHooks?.clearInMemory?.()

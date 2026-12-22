@@ -178,6 +178,7 @@ export function resolveMarkdownImageSource(
     return {
       kind: 'image',
       url: sdkApiUrl({
+        subresource: true,
         url: '/bots/{bot_id}/media/{content_hash}',
         path: {
           bot_id: botMediaMatch[1]!,
@@ -205,6 +206,7 @@ export function resolveMarkdownImageSource(
       return {
         kind: 'image',
         url: sdkApiUrl({
+          subresource: true,
           url: '/bots/{bot_id}/container/fs/download',
           path: { bot_id: botId },
           query,

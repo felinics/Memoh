@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getAuthRequestVersion } from '../sync/auth-session'
-import { dataPlaneTeamHeaders, getCurrentTeamId, handleWorkspaceUnauthorized, sdkApiUrl, type SdkUrlOptions } from './client'
+import { usesTokenAuth } from '../account/token'
+import { apiToken, dataPlaneTeamHeaders, getCurrentTeamId, handleWorkspaceUnauthorized, sdkApiUrl, type SdkUrlOptions } from './client'
 import { apiErrorCorrelation, resolveApiErrorMessage } from './errors'
 
 export interface UploadProgress {
@@ -35,11 +36,17 @@ export function uploadWithProgress<T>(options: UploadWithProgressOptions): Promi
       ? { ...options.query, team_id: resolvedTeamId }
       : options.query
 
-    xhr.open('POST', sdkApiUrl({ url: options.url, path: options.path, query }))
-    xhr.withCredentials = true
-    for (const [name, value] of Object.entries(dataPlaneTeamHeaders(resolvedTeamId) ?? {})) {
-      xhr.setRequestHeader(name, value)
+    const url = sdkApiUrl({ url: options.url, path: options.path, query })
+    xhr.open('POST', url)
+    const bearer = usesTokenAuth()
+    if (!bearer) {
+      xhr.withCredentials = true
+      for (const [name, value] of Object.entries(dataPlaneTeamHeaders(resolvedTeamId) ?? {})) {
+        xhr.setRequestHeader(name, value)
+      }
     }
+    const token = apiToken(url)
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
 
     if (options.onProgress) {
       xhr.upload.onprogress = (event) => {
@@ -56,7 +63,7 @@ export function uploadWithProgress<T>(options: UploadWithProgressOptions): Promi
 
     xhr.onload = () => {
       cleanup()
-      if (xhr.status === 401) void handleWorkspaceUnauthorized(version)
+      if (xhr.status === 401 && (!bearer || (token && token === apiToken(url)))) void handleWorkspaceUnauthorized(version)
       const parsed = parseXhrBody(xhr.responseText)
       if (xhr.status >= 200 && xhr.status < 300 && (!options.expectedStatus || options.expectedStatus === xhr.status)) {
         resolve(parsed as T)

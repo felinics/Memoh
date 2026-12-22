@@ -98,6 +98,7 @@ export function botMediaUrl(
     query.team_id = explicitTeam
   }
   return sdkApiUrl({
+    subresource: true,
     url: '/bots/{bot_id}/media/{content_hash}',
     path: {
       bot_id: botId.trim(),

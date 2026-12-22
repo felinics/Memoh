@@ -64,7 +64,7 @@ export async function fetchCurrentUser(signal?: AbortSignal): Promise<PlatformUs
   return {
     id: user.id ?? '', username: user.username ?? '', display_name: user.display_name ?? '',
     avatar_url: user.avatar_url ?? '', timezone: user.timezone ?? '',
-    email: '', role: '', locale: '',
+    email: user.email ?? '', role: user.role ?? '', locale: '',
   }
 }
 

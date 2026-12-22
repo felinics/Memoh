@@ -1,3 +1,4 @@
+import { observeTokenChanges } from '@/data/account/token'
 import { legacyUpgrade } from '@/data/edition-extensions'
 import '@fontsource-variable/inter'
 import './styles/misans-vf.css'
@@ -39,6 +40,7 @@ let disposed = false
 legacyUpgrade().stage()
 applyInitialFontPreferences()
 const disposeFileDropGuard = installFileDropGuard()
+const stopObservingToken = observeTokenChanges()
 const disposeChunkPreloadListener = installChunkPreloadListener()
 const disposeMobileNativeBridge = installMobileNativeBridge()
 setupApiClient({
@@ -57,6 +59,7 @@ if (import.meta.hot) {
     disposeBootSplash?.()
     disposeBootSplash = undefined
     disposeFileDropGuard()
+    stopObservingToken()
     disposeChunkPreloadListener()
     disposeMobileNativeBridge()
   })

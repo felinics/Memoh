@@ -230,6 +230,7 @@ export const integrationKeys = {
 
 export function workspaceDependencyIconUrl(digest: string): string {
   return sdkApiUrl({
+    subresource: true,
     url: '/workspace-dependencies/icons/{digest}',
     path: { digest },
   })
@@ -237,6 +238,7 @@ export function workspaceDependencyIconUrl(digest: string): string {
 
 export function supermarketArtifactIconUrl(digest: string): string {
   return sdkApiUrl({
+    subresource: true,
     url: '/supermarket/artifacts/icon/{digest}',
     path: { digest },
   })

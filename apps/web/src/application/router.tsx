@@ -161,7 +161,7 @@ async function defaultEnsureOnboarding(teamId: string, allowExistingWork: boolea
   const scope = currentWorkspaceSessionKey(teamId)
   const progress = readOnboardingSession(scope)
   if (progress.restarted && !allowExistingWork) return false
-  const canResume = allowExistingWork && !!teamId && !!scope && !readBotCreation(scope, 'onboarding')
+  const canResume = allowExistingWork && !!scope && !readBotCreation(scope, 'onboarding')
   const cacheKey = scope || teamId || '__default__'
   const cachedUser = appQueryClient.getQueryData<DataPlaneUserResult>(authKeys.dataPlaneMe(teamId))
   if (isOnboardingCompletedFromUser(cachedUser) && (!teamId || workspaceSessionKey(cachedUser?.id, teamId) === scope)) {
@@ -604,7 +604,7 @@ export function createAppRouter(options: CreateAppRouterOptions = {}) {
           const teamId = readActiveTeamId()
           const completed = await defaultEnsureOnboarding(
             teamId,
-            !enteringSetup && edition.authProvider.supportsMultiTeam,
+            !enteringSetup && (!edition.authProvider.supportsMultiTeam || !!teamId),
           )
           signal.throwIfAborted()
           if (!completed) return false

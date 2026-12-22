@@ -1,3 +1,4 @@
+import { readToken, usesTokenAuth } from '../account/token'
 import { supportActions } from '../edition-extensions'
 import { useSyncExternalStore } from 'react'
 import { client } from '@memohai/sdk/client'
@@ -85,6 +86,7 @@ export interface SetupApiClientOptions {
 }
 
 export interface SdkUrlOptions {
+  subresource?: boolean
   url: string
   path?: Record<string, unknown>
   query?: Record<string, unknown>
@@ -142,8 +144,27 @@ export function getPublicOrigin(): string {
   return ''
 }
 
+export function apiToken(input: RequestInfo | URL): string {
+  if (!usesTokenAuth()) return ''
+  const origin = typeof window === 'undefined' ? 'http://localhost' : window.location.href
+  const base = new URL(`${getApiBase()}/`, origin)
+  const url = new URL(input instanceof Request ? input.url : input, origin)
+  if (url.protocol !== base.protocol || url.host !== base.host || !url.pathname.startsWith(base.pathname)) return ''
+  return readToken()
+}
+
+function authorizedInit(input: RequestInfo | URL, init?: RequestInit, token = apiToken(input)): RequestInit {
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`)
+  return { ...init, credentials: 'omit', headers }
+}
+
 export function sdkRawFetch(): typeof fetch {
-  return configuredBaseFetch ?? globalThis.fetch
+  if (!usesTokenAuth()) return configuredBaseFetch ?? globalThis.fetch
+  return (input, init) => {
+    const fetchImpl = configuredBaseFetch ?? globalThis.fetch
+    return fetchImpl(input, authorizedInit(input, init))
+  }
 }
 
 /**
@@ -167,12 +188,18 @@ export function sdkApiUrl(options: SdkUrlOptions): string {
     }
     return absolute.toString()
   }
-  return client.buildUrl({
+  const result = client.buildUrl({
     ...client.getConfig(),
     baseUrl: getApiBase(),
     ...options,
     query,
   })
+  if (!options.subresource) return result
+  const token = apiToken(result)
+  if (!token) return result
+  const resource = new URL(result, window.location.href)
+  resource.searchParams.set('token', token)
+  return resource.href
 }
 
 export function sdkApiBaseUrl(): string {
@@ -188,7 +215,12 @@ export function sdkApiBaseUrl(): string {
 export function sdkWebSocketUrl(options: SdkUrlOptions): string {
   const resolved = sdkApiUrl(options)
   const fallbackOrigin = parseAbsoluteOrigin(getApiBase()) || getPublicOrigin() || 'http://localhost'
-  const url = new URL(resolved, `${fallbackOrigin}/`)
+  const server = usesTokenAuth() && getBrowserHost().serverConnection?.storageScope
+  const url = server && resolved.startsWith('/api/')
+    ? new URL(server + resolved.slice('/api'.length))
+    : new URL(resolved, `${fallbackOrigin}/`)
+  const token = apiToken(resolved)
+  if (token) url.searchParams.set('token', token)
   url.protocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:'
   return url.toString()
 }
@@ -230,11 +262,13 @@ function createApiFetch(baseFetch?: typeof fetch): typeof fetch {
   return async (input, init) => {
     const version = getAuthRequestVersion()
     const fetchImpl = baseFetch ?? globalThis.fetch
-    const response =
-      input instanceof Request
-        ? await fetchImpl(input, init)
-        : await fetchImpl(input, { ...init, credentials: init?.credentials ?? 'include' })
-    if (response.status === 401) {
+    const bearer = usesTokenAuth()
+    const token = apiToken(input)
+    const requestInit = bearer
+      ? authorizedInit(input, init, token)
+      : input instanceof Request ? init : { ...init, credentials: init?.credentials ?? 'include' } as RequestInit
+    const response = await fetchImpl(input, requestInit)
+    if (response.status === 401 && (!bearer || (token && token === readToken()))) {
       await handleWorkspaceUnauthorized(version)
     }
     return response
@@ -296,7 +330,7 @@ export function setupApiClient(options: SetupApiClientOptions = {}): void {
 
   client.setConfig({
     baseUrl: options.baseUrl ?? hostConfig.apiBaseUrl,
-    credentials: 'include',
+    credentials: usesTokenAuth() ? 'omit' : 'include',
     fetch: createApiFetch(options.fetch),
   })
 

@@ -1,9 +1,9 @@
-import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
+import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
 import { createRequire } from 'node:module'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { webBuildPlugins } from './vite.shared.mjs'
@@ -69,7 +69,7 @@ function uiTargetCatalog(): Plugin {
 }
 
 // https://vite.dev/config/
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
   const require = createRequire(import.meta.url)
   const defaultPort = 8082
   const defaultHost = '127.0.0.1'
@@ -134,9 +134,13 @@ export default defineConfig(({ command }) => {
     },
   }
 
+  const root = fileURLToPath(new URL('.', import.meta.url))
+  const editions = resolve(root, 'src/editions')
+  const standalone = loadEnv(mode, root).VITE_EDITION?.trim().toLowerCase() === 'oss'
+    || !readdirSync(editions).some(dir => existsSync(resolve(editions, dir, 'runtime-package.ts')))
   const apiProxy = {
     target: baseUrl,
-    // BFF validates Origin vs Host strictly; keep the browser Host header intact.
+    rewrite: standalone ? (path: string) => path.replace(/^\/api/, '') : undefined,
     changeOrigin: false,
     ws: true,
     xfwd: true,

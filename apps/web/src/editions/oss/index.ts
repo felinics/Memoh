@@ -9,9 +9,6 @@ const OssUsageRoute = createSuspendedRoute(() =>
   import('@/pages/settings/usage/UsageSettingsPage').then(mod => ({ default: mod.UsageSettingsPage })),
 )
 
-const OssSetupRoute = createSuspendedRoute(() =>
-  import('./LoginPage').then((mod) => ({ default: mod.SetupPage })),
-)
 const OssOnboardingRoute = createSuspendedRoute(() =>
   import('@/pages/auth/OnboardingPage').then((mod) => ({ default: mod.OnboardingPage })),
 )
@@ -54,14 +51,6 @@ export const ossTargetManifest: TargetManifest = {
       description: 'App supermarket catalog',
     },
     {
-      prefix: 'setup',
-      hostRoute: '/setup',
-      gate: 'public',
-      kind: 'navigate',
-      safety: 'readonly',
-      description: 'Initial administrator setup flow',
-    },
-    {
       prefix: 'connect.provider',
       hostRoute: '/connect/provider',
       params: ['provider'],
@@ -91,17 +80,6 @@ export const ossEdition: Edition = {
   id: 'oss',
   displayName: 'Memoh OSS',
   routes: [
-    {
-      id: 'oss-setup',
-      path: '/setup',
-      label: 'Setup',
-      access: {
-        accessLevel: 'public',
-        layout: 'fullscreen',
-        exemptUnauthorizedRedirect: true,
-      },
-      component: OssSetupRoute,
-    },
     {
       id: 'oss-onboarding',
       path: '/onboarding',
