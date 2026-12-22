@@ -423,6 +423,76 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
     });
   });
 
+  it('resets scoped NotificationsPanel pageToken on tab round-trips and syncs filter Select with URL ?filter=', async () => {
+    const user = userEvent.setup();
+    mocks.listInboxItems.mockResolvedValue({
+      items: [
+        {
+          id: 'ntf_page_item',
+          title: 'Paged notification',
+          body: 'Page body',
+          category: 'SECURITY',
+          severity: Severity.INFO,
+          createdAt: create(TimestampSchema, { seconds: 1735689600n, nanos: 0 }),
+        },
+      ],
+      nextPageToken: 'tok_unread_2',
+      prevPageToken: '',
+    });
+
+    const { router } = renderSectionRouter('/settings/notifications?filter=unread');
+    expect(await screen.findByText('Paged notification')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => {
+      expect(mocks.listInboxItems).toHaveBeenLastCalledWith({
+        readState: 1,
+        pageSize: 25,
+        pageToken: 'tok_unread_2',
+      });
+    });
+
+    // Switch to Preferences (clears ?filter=), then back to Inbox -> must NOT send stale unread pageToken.
+    await user.click(screen.getByRole('tab', { name: 'Preferences' }));
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe('?tab=preferences');
+    });
+
+    await user.click(screen.getByRole('tab', { name: 'Inbox' }));
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe('');
+      expect(mocks.listInboxItems).toHaveBeenLastCalledWith({
+        readState: 0,
+        pageSize: 25,
+        pageToken: '',
+      });
+    });
+
+    // Use the Select trigger in Router mode to toggle ?filter=unread and back to All.
+    const filterSelect = screen.getByRole('combobox', { name: 'Filter by read state' });
+    await user.click(filterSelect);
+    await user.click(await screen.findByRole('option', { name: 'Unread' }));
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe('?filter=unread');
+      expect(mocks.listInboxItems).toHaveBeenLastCalledWith({
+        readState: 1,
+        pageSize: 25,
+        pageToken: '',
+      });
+    });
+
+    await user.click(screen.getByRole('combobox', { name: 'Filter by read state' }));
+    await user.click(await screen.findByRole('option', { name: 'All' }));
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toBe('');
+      expect(mocks.listInboxItems).toHaveBeenLastCalledWith({
+        readState: 0,
+        pageSize: 25,
+        pageToken: '',
+      });
+    });
+  });
+
   it('mounts appearance.theme and appearance.locale anchors in AppearanceSection', async () => {
     const { container } = renderSectionRouter('/settings/appearance');
     await waitFor(() => {

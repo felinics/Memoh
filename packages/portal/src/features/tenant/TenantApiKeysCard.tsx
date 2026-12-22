@@ -530,6 +530,7 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
                   name="expiry"
                   render={({ field }) => (
                     <Select
+                      variant="field"
                       id={apiKeyExpiryId}
                       name={field.name}
                       aria-label={m.credential_expirationLabel()}

@@ -230,6 +230,7 @@ export function DevicePage() {
           {multiTenant && !details.scopedTenantId && tenants.length > 0 && (
             <FieldStack label={<span data-sentry-unmask="">{m.auth_deviceScopedTenant()}</span>}>
               <Select
+                variant="field"
                 aria-label={m.auth_deviceScopedTenant()}
                 value={overrideTenantId}
                 disabled={approveMutation.isPending || denyMutation.isPending}

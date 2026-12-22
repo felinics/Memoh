@@ -233,6 +233,7 @@ describe('UiLabelsProvider and @memoh/ui primitives', () => {
           <Input ref={inputRef} aria-label="Name" />
           <Textarea ref={textareaRef} aria-label="Notes" />
           <Select
+            variant="field"
             ref={selectRef}
             aria-label="Role"
             value="member"

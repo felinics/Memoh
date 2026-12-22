@@ -6,10 +6,10 @@ import { useControlSurface } from './field-surface';
 import { returnFocusOnKeyboard } from './focus';
 import { menuPanelClass, menuRowClass } from './Menu';
 
-const QUIET_TRIGGER_CLASS =
+export const selectQuietTriggerClass =
   'inline-flex h-7 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-full pr-2 pl-2.5 text-right text-[13.5px] leading-5 text-ink-2 outline-none select-none hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink data-[popup-open]:bg-hover data-[popup-open]:text-ink disabled:pointer-events-none disabled:opacity-45 data-[disabled]:pointer-events-none data-[disabled]:opacity-45 max-md:h-9 max-md:text-[14px]';
 
-const DEFAULT_TRIGGER_CLASS =
+const FIELD_TRIGGER_CLASS =
   'flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-control border border-control-border bg-control px-3 text-left text-[13.5px] leading-5 text-ink outline-none select-none transition-colors hover:border-control-border-hover hover:bg-control-hover focus-visible:border-control-border-focus data-[popup-open]:border-control-border-focus data-[popup-open]:bg-control-hover disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 max-md:h-[var(--mobile-field-height,2.75rem)] max-md:text-[16px] max-md:leading-6';
 
 export interface SelectOption<T extends string = string> {
@@ -21,7 +21,7 @@ export interface SelectOption<T extends string = string> {
   readonly disabled?: boolean;
 }
 
-export type SelectVariant = 'default' | 'quiet';
+export type SelectVariant = 'quiet' | 'field';
 
 export interface SelectProps<T extends string = string> {
   readonly value: T;
@@ -47,13 +47,14 @@ export interface SelectProps<T extends string = string> {
 
 /**
  * Custom popover single-choice select built on Base UI `Select`.
- * Supports `'default'` field styling (respecting `BorderlessFields`) and `'quiet'` transparent pill triggers.
+ * Defaults to `'quiet'` transparent pill triggers; `'field'` applies form-field styling
+ * (respecting `BorderlessFields`).
  */
 export function Select<T extends string = string>({
   value,
   onValueChange,
   options,
-  variant = 'default',
+  variant = 'quiet',
   placeholder,
   disabled = false,
   'aria-label': ariaLabel,
@@ -86,9 +87,9 @@ export function Select<T extends string = string>({
 
   const triggerClasses = cn(
     variant === 'quiet'
-      ? QUIET_TRIGGER_CLASS
+      ? selectQuietTriggerClass
       : [
-          DEFAULT_TRIGGER_CLASS,
+          FIELD_TRIGGER_CLASS,
           isInvalid && 'border-danger hover:border-danger focus-visible:border-danger data-[popup-open]:border-danger',
           borderlessClass,
         ],
@@ -127,7 +128,7 @@ export function Select<T extends string = string>({
           >
             <span
               data-placeholder={isEmpty ? '' : undefined}
-              className={cn('min-w-0 flex-1 truncate', isEmpty && variant === 'default' && 'text-ink-3')}
+              className={cn('min-w-0 flex-1 truncate', isEmpty && variant === 'field' && 'text-ink-3')}
             >
               {isEmpty ? placeholder : triggerContent}
             </span>
@@ -150,7 +151,7 @@ export function Select<T extends string = string>({
             className={cn(
               menuPanelClass,
               'ui-popup max-w-[calc(100vw-24px)]',
-              variant === 'default' ? 'w-[var(--anchor-width)] min-w-[200px]' : 'min-w-[180px]',
+              variant === 'field' ? 'w-[var(--anchor-width)] min-w-[200px]' : 'min-w-[180px]',
               popupClassName,
             )}
           >

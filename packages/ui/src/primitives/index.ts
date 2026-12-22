@@ -107,7 +107,7 @@ export {
 export { ScrollArea, type ScrollAreaOverscroll, type ScrollAreaProps } from './ScrollArea';
 export { SearchInput, type SearchInputProps } from './SearchInput';
 export { SecretInput, type SecretInputProps } from './SecretInput';
-export { Select, type SelectOption, type SelectProps, type SelectVariant } from './Select';
+export { Select, selectQuietTriggerClass, type SelectOption, type SelectProps, type SelectVariant } from './Select';
 export { Separator, type SeparatorProps } from './Separator';
 export { settingsRowDivider, settingsRowSize } from './settings-row';
 export { Skeleton, type SkeletonProps } from './Skeleton';

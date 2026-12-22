@@ -19,7 +19,7 @@ import { Menu, MenuContent, MenuItem, MenuSubmenu, MenuSubmenuContent, MenuSubme
 import { NumberField } from './NumberField';
 import { Popover, PopoverContent, PopoverTrigger } from './Popover';
 import { SecretInput } from './SecretInput';
-import { Select } from './Select';
+import { Select, selectQuietTriggerClass } from './Select';
 import { Separator } from './Separator';
 import { Skeleton } from './Skeleton';
 import { SurfaceCard } from './SurfaceCard';
@@ -428,20 +428,36 @@ describe('Stage 2 @memoh/ui primitives', () => {
       expect(onValueChange).toHaveBeenCalledWith('zh-CN');
     });
 
-    it('renders placeholder when value does not match an option and surfaces invalid state', () => {
+    it('defaults to quiet pill trigger, exports selectQuietTriggerClass, and renders field variant with control radius and invalid state', () => {
+      expect(selectQuietTriggerClass).toContain('rounded-full');
+      expect(selectQuietTriggerClass).toContain('h-7');
+      expect(selectQuietTriggerClass).toContain('leading-5');
+
       render(
-        <Select
-          aria-label="Team"
-          aria-invalid="true"
-          placeholder="Select a team"
-          value=""
-          onValueChange={() => {}}
-          options={[{ value: 'team_1', label: 'Core' }]}
-        />,
+        <>
+          <Select aria-label="Filter" value="all" onValueChange={() => {}} options={[{ value: 'all', label: 'All' }]} />
+          <Select
+            variant="field"
+            aria-label="Team"
+            aria-invalid="true"
+            placeholder="Select a team"
+            value=""
+            onValueChange={() => {}}
+            options={[{ value: 'team_1', label: 'Core' }]}
+          />
+        </>,
       );
 
+      const defaultTrigger = screen.getByRole('combobox', { name: 'Filter' });
+      expect(defaultTrigger.getAttribute('data-variant')).toBe('quiet');
+      expect(defaultTrigger.className).toContain('rounded-full');
+
       const trigger = screen.getByRole('combobox', { name: 'Team' });
+      expect(trigger.getAttribute('data-variant')).toBe('field');
       expect(trigger.textContent).toContain('Select a team');
+      expect(trigger.className).toContain('rounded-control');
+      expect(trigger.className).not.toContain('max-md:rounded-full');
+      expect(trigger.className).not.toContain('max-md:px-4');
       expect(trigger.className).toContain('leading-5');
       expect(trigger.className).toContain('max-md:leading-6');
       expect(trigger.className).toContain('border-danger');
@@ -843,6 +859,7 @@ describe('Stage 2 @memoh/ui primitives', () => {
             <Textarea aria-label="Borderless notes" />
             <SecretInput aria-label="Borderless secret" />
             <Select
+              variant="field"
               aria-label="Borderless select"
               value="en"
               onValueChange={() => {}}

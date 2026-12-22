@@ -356,6 +356,7 @@ export function TenantInvitationsCard({ canManageTenant, inviteOpen, onInviteOpe
                   name="role"
                   render={({ field }) => (
                     <Select
+                      variant="field"
                       id={inviteRoleId}
                       name={field.name}
                       aria-label={m.tenant_inviteRoleLabel()}

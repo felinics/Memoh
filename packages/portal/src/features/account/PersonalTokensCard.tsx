@@ -570,6 +570,7 @@ export function PersonalTokensCard() {
                     <Skeleton className="h-9 w-full" />
                   ) : (
                     <Select
+                      variant="field"
                       id={patTenantScopeId}
                       aria-label={m.credential_tenantScopeLabel()}
                       value={scopedTenantId}
@@ -590,6 +591,7 @@ export function PersonalTokensCard() {
                   name="expiry"
                   render={({ field }) => (
                     <Select
+                      variant="field"
                       id={patExpiryId}
                       name={field.name}
                       aria-label={m.credential_expirationLabel()}

@@ -213,9 +213,10 @@ export function TenantMembersCard({ myUserId, myRole, canManageTenant, onOpenInv
                           <div className="inline-flex items-center gap-1.5" aria-busy={updatingThisRole || undefined}>
                             {updatingThisRole && <Spinner size="xs" />}
                             <Select
+                              variant="field"
                               aria-label={m.tenant_inviteRoleLabel()}
                               value={member.role}
-                              className="w-28"
+                              className="w-28 max-md:w-auto max-md:min-w-28"
                               disabled={memberMutationBusy}
                               onValueChange={(nextRole) =>
                                 updateMemberRoleMutation.mutate({ userId: member.userId, role: nextRole })
