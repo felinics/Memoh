@@ -193,7 +193,7 @@ export const coreLegacyRedirects: readonly LegacyRedirectRule[] = [
       const targetSection = providerTab
         ? 'providers'
         : sectionLower === 'people'
-          ? 'team'
+          ? 'users'
           : sectionLower === 'profile'
             ? 'account'
             : rawSection!
