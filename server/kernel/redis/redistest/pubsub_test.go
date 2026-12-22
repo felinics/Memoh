@@ -4,37 +4,68 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
 
-func requireLiveRedis8(t *testing.T) *redistest.TestRedis {
+func newIsolatedPubSubClient(t *testing.T, tr *redistest.TestRedis, admin *redis.Client) (*redis.Client, string) {
 	t.Helper()
-	redistest.RequireRedis(t)
-	tr, err := redistest.StartRedis(t.Context())
+	rawAdmin, err := admin.Raw(t.Context())
 	if err != nil {
-		t.Fatalf("StartRedis: %v", err)
+		t.Fatalf("admin.Raw: %v", err)
 	}
-	t.Cleanup(func() { _ = tr.Close(context.WithoutCancel(t.Context())) })
+	cfg := tr.NewConfig()
+	aclUser := "ps_" + randomACLHex(t, 8)
+	aclPass := "ps-" + randomACLHex(t, 12)
+	setCmd := rawAdmin.B().AclSetuser().Username(aclUser).Rule(
+		"on",
+		">"+aclPass,
+		"~"+cfg.KeyPrefix+"*",
+		"&"+cfg.KeyPrefix+"*",
+		"+@all",
+	).Build()
+	if aclErr := rawAdmin.Do(t.Context(), setCmd).Error(); aclErr != nil {
+		t.Fatalf("ACL SETUSER %s: %v", aclUser, aclErr)
+	}
+	t.Cleanup(func() {
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		_ = rawAdmin.Do(cleanCtx, rawAdmin.B().AclDeluser().Username(aclUser).Build()).Error()
+	})
 
-	raw, err := tr.NewClient(t).Raw(t.Context())
+	cfg.Username = aclUser
+	cfg.Password = config.NewSecret(aclPass)
+	client, err := redis.Open(cfg)
 	if err != nil {
-		t.Fatalf("Raw: %v", err)
+		t.Fatalf("redis.Open(%s): %v", aclUser, err)
 	}
-	info, err := raw.Do(t.Context(), raw.B().Info().Section("server").Build()).ToString()
-	if err != nil {
-		t.Fatalf("INFO server: %v", err)
+	t.Cleanup(func() { _ = client.Close() })
+	if pingErr := client.Ping(t.Context()); pingErr != nil {
+		t.Fatalf("ping %s: %v", aclUser, pingErr)
 	}
-	if !strings.Contains(info, "redis_version:8.") {
-		t.Fatalf("expected live Redis 8 server, got:\n%s", info)
+	return client, aclUser
+}
+
+func countPubSubConnsForUser(clientList, aclUser string) int {
+	wantToken := "user=" + aclUser
+	count := 0
+	for line := range strings.SplitSeq(strings.TrimSpace(clientList), "\n") {
+		if line == "" {
+			continue
+		}
+		if slices.Contains(strings.Fields(line), wantToken) {
+			count++
+		}
 	}
-	return tr
+	return count
 }
 
 func waitForNumSub(t *testing.T, admin *redis.Client, wireChannel string, want int64) {
@@ -77,9 +108,10 @@ func waitNextSignal(t *testing.T, sub *redis.SignalSubscription) redis.Signal {
 }
 
 func TestPubSubLive_MultiplexReconnectAndNumSub(t *testing.T) {
-	tr := requireLiveRedis8(t)
+	t.Parallel()
+	tr := redistest.Connect(t)
 	admin := tr.NewClient(t)
-	client := tr.NewClient(t)
+	client, aclUser := newIsolatedPubSubClient(t, tr, admin)
 
 	subA, err := client.PubSub().SubscribeSignal(t.Context(), "live:a")
 	if err != nil {
@@ -96,20 +128,20 @@ func TestPubSubLive_MultiplexReconnectAndNumSub(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin.Raw: %v", err)
 	}
-	// Redis 8 CLIENT LIST TYPE pubsub confirms both channels share ONE Pub/Sub connection.
+	// Redis 8 CLIENT LIST TYPE pubsub filtered by per-test ACL user confirms both channels share ONE Pub/Sub connection.
 	list, err := rawAdmin.Do(t.Context(), rawAdmin.B().Arbitrary("CLIENT", "LIST", "TYPE", "pubsub").Build()).ToString()
 	if err != nil {
 		t.Fatalf("CLIENT LIST TYPE pubsub: %v", err)
 	}
-	if lines := strings.Split(strings.TrimSpace(list), "\n"); len(lines) != 1 {
-		t.Fatalf("expected 1 shared pubsub conn, got %d:\n%s", len(lines), list)
+	if got := countPubSubConnsForUser(list, aclUser); got != 1 {
+		t.Fatalf("expected 1 shared pubsub conn for %s, got %d:\n%s", aclUser, got, list)
 	}
 	waitForNumSub(t, admin, client.Key("live:a"), 1)
 	waitForNumSub(t, admin, client.Key("live:b"), 1)
 
-	// CLIENT KILL TYPE pubsub drops the live Pub/Sub socket; both subscriptions recover automatically.
-	if err := rawAdmin.Do(t.Context(), rawAdmin.B().Arbitrary("CLIENT", "KILL", "TYPE", "pubsub").Build()).Error(); err != nil {
-		t.Fatalf("CLIENT KILL TYPE pubsub: %v", err)
+	// Scoped CLIENT KILL TYPE pubsub USER <aclUser> drops only this test's live Pub/Sub socket; both subscriptions recover automatically.
+	if err := rawAdmin.Do(t.Context(), rawAdmin.B().Arbitrary("CLIENT", "KILL", "TYPE", "pubsub", "USER", aclUser).Build()).Error(); err != nil {
+		t.Fatalf("CLIENT KILL TYPE pubsub USER %s: %v", aclUser, err)
 	}
 	if sig := waitNextSignal(t, subA); !sig.Reconnected || sig.Messages != 0 {
 		t.Fatalf("subA reconnect signal = %+v, want {0 true}", sig)
@@ -130,9 +162,10 @@ func TestPubSubLive_MultiplexReconnectAndNumSub(t *testing.T) {
 }
 
 func TestPubSubLive_PrefixIsolationAndConcurrentChurn(t *testing.T) {
-	tr := requireLiveRedis8(t)
+	t.Parallel()
+	tr := redistest.Connect(t)
 	admin := tr.NewClient(t)
-	clientA := tr.NewClient(t)
+	clientA, userA := newIsolatedPubSubClient(t, tr, admin)
 	clientB := tr.NewClient(t)
 
 	subA, err := clientA.PubSub().SubscribeSignal(t.Context(), "events")
@@ -180,12 +213,12 @@ func TestPubSubLive_PrefixIsolationAndConcurrentChurn(t *testing.T) {
 		t.Fatalf("admin.Raw: %v", err)
 	}
 	wg.Go(func() {
-		killErr = rawAdmin.Do(t.Context(), rawAdmin.B().Arbitrary("CLIENT", "KILL", "TYPE", "pubsub").Build()).Error()
+		killErr = rawAdmin.Do(t.Context(), rawAdmin.B().Arbitrary("CLIENT", "KILL", "TYPE", "pubsub", "USER", userA).Build()).Error()
 	})
 	wg.Wait()
 
 	if killErr != nil {
-		t.Fatalf("CLIENT KILL TYPE pubsub during churn: %v", killErr)
+		t.Fatalf("CLIENT KILL TYPE pubsub USER %s during churn: %v", userA, killErr)
 	}
 	if shortSubOK.Load() == 0 {
 		t.Fatal("expected at least one short-lived subscriber to succeed during churn")

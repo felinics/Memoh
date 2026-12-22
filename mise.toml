@@ -187,10 +187,18 @@ run = "go test -short -race ./... ./server/domains/_template ./server/domains/_t
 
 [tasks.test]
 description = "Build binaries and run full -race test suite (including server/domains/_template and integration tests)"
-run = [
-  "go build ./server/cmd/... ./cli/...",
-  "go test -race -count=1 ./... ./server/domains/_template ./server/domains/_template/public ./server/domains/_template/internal/...",
-]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=.mise/lib/test-infra.sh
+source .mise/lib/test-infra.sh
+go build ./server/cmd/... ./cli/...
+if [ "${MEMOH_REQUIRE_INTEGRATION:-0}" = "1" ]; then
+  with_test_infra node .github/scripts/go-test-zero-skip.mjs -- go test -race -count=1 ./... ./server/domains/_template ./server/domains/_template/public ./server/domains/_template/internal/...
+else
+  with_test_infra go test -race -count=1 ./... ./server/domains/_template ./server/domains/_template/public ./server/domains/_template/internal/...
+fi
+'''
 
 [tasks."web:check"]
 description = "Verify frontend frozen lockfile, i18n catalogs, typechecks, builds, architecture and bundle gates, and unit tests"
@@ -241,7 +249,8 @@ run = [
 ]
 
 [tasks.check]
-description = "Run full verification gate (static contracts, format, lint, web, build & race tests)"
+description = "Run full verification gate (static contracts, format, lint, web, build & race tests; with MEMOH_REQUIRE_INTEGRATION=1)"
+env = { MEMOH_REQUIRE_INTEGRATION = "1" }
 run = [
   { task = "check:static" },
   { task = "test" },

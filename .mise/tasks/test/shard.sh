@@ -42,5 +42,13 @@ if [ "${#pkgs[@]}" -eq 0 ]; then
   exit 1
 fi
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../lib/test-infra.sh
+source "${script_dir}/../../lib/test-infra.sh"
+
 echo "Running OSS '${shard}' shard (${#pkgs[@]} packages)..."
-go test -race -count=1 "${pkgs[@]}"
+if [ "${MEMOH_REQUIRE_INTEGRATION:-0}" = "1" ]; then
+  with_test_infra node .github/scripts/go-test-zero-skip.mjs -- go test -race -count=1 "${pkgs[@]}"
+else
+  with_test_infra go test -race -count=1 "${pkgs[@]}"
+fi

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/jackc/pgx/v5"
 
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	notificationsv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1"
@@ -65,9 +66,12 @@ func runOSSListMyTenantsSeam(
 	t.Helper()
 	ctx := t.Context()
 
+	suConn := app.Stack.DB.OpenSuperuser(t)
+	nextTS := newMonotonicTestClock(time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
+
+	stampMemberJoinedAt(ctx, t, suConn, alice.Tenant.ID.String(), alice.User.ID.String(), nextTS())
 	tenantIDs := []string{alice.Tenant.ID.String()}
 	for i := 1; i <= 6; i++ {
-		time.Sleep(2 * time.Millisecond)
 		resp, err := pubIAM.CreateTenant(
 			customerContext(ctx, alice.SessionCookie, app.Public.URL, ""),
 			&iamv1.CreateTenantRequest{
@@ -76,7 +80,9 @@ func runOSSListMyTenantsSeam(
 			},
 		)
 		created := harness.Must(t, resp, err)
-		tenantIDs = append(tenantIDs, created.GetMembership().GetTenant().GetId())
+		tid := created.GetMembership().GetTenant().GetId()
+		stampMemberJoinedAt(ctx, t, suConn, tid, alice.User.ID.String(), nextTS())
+		tenantIDs = append(tenantIDs, tid)
 	}
 
 	deleteMidID := tenantIDs[3]
@@ -140,13 +146,14 @@ func runOSSListMyTenantsSeam(
 				t.Fatalf("interleaved ScheduleTenantDeletion(%s): %v", deleteMidID, err)
 			}
 			// 2. Insert a brand-new ACTIVE tenant at the tail.
-			time.Sleep(2 * time.Millisecond)
-			if _, err := pubIAM.CreateTenant(
+			tailResp, tailErr := pubIAM.CreateTenant(
 				customerContext(ctx, alice.SessionCookie, app.Public.URL, ""),
 				&iamv1.CreateTenantRequest{Slug: "alice-seam-tail", DisplayName: "Alice Seam Tail"},
-			); err != nil {
-				t.Fatalf("interleaved CreateTenant: %v", err)
+			)
+			if tailErr != nil {
+				t.Fatalf("interleaved CreateTenant: %v", tailErr)
 			}
+			stampMemberJoinedAt(ctx, t, suConn, tailResp.GetMembership().GetTenant().GetId(), alice.User.ID.String(), nextTS())
 		},
 		FetchLiveCanonical: fetchLiveCanonical,
 		DeleteLeadingRowsForFallback: func(page1IDs []string) {
@@ -208,9 +215,15 @@ func runOSSListTenantMembersSeam(
 	)
 	tenantBID := harness.Must(t, tenantBResp, err).GetMembership().GetTenant().GetId()
 
+	suConn := app.Stack.DB.OpenSuperuser(t)
+	nextTS := newMonotonicTestClock(time.Date(2026, 12, 10, 13, 0, 0, 0, time.UTC))
+	stampMemberJoinedAt(ctx, t, suConn, tenantAID, alice.User.ID.String(), nextTS())
+
 	memberIDs := []string{alice.User.ID.String()}
 	for i := 1; i <= 6; i++ {
-		memberIDs = append(memberIDs, addOSSSeamMember(t, app, pubIAM, alice.SessionCookie, tenantAID, fmt.Sprintf("mem-%02d", i)))
+		uid := addOSSSeamMember(t, app, pubIAM, alice.SessionCookie, tenantAID, fmt.Sprintf("mem-%02d", i))
+		stampMemberJoinedAt(ctx, t, suConn, tenantAID, uid, nextTS())
+		memberIDs = append(memberIDs, uid)
 	}
 
 	removeMidID := memberIDs[3]
@@ -268,6 +281,7 @@ func runOSSListTenantMembersSeam(
 				t.Fatalf("interleaved RemoveTenantMember(%s): %v", removeMidID, remErr)
 			}
 			inviteAndAcceptMember(ctx, t, app.Public.URL, pubIAM, alice.SessionCookie, tenantAID, tailUser.Email, tailCookie)
+			stampMemberJoinedAt(ctx, t, suConn, tenantAID, tailUser.ID.String(), nextTS())
 		},
 		FetchLiveCanonical: fetchLiveCanonical,
 		DeleteLeadingRowsForFallback: func(page1IDs []string) {
@@ -328,9 +342,11 @@ func runOSSListInboxItemsSeam(
 	aliceUUID := alice.User.ID.UUID()
 	tenantUUID := alice.Tenant.ID.UUID()
 
+	suConn := app.Stack.DB.OpenSuperuser(t)
+	nextTS := newMonotonicTestClock(time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC))
+
 	createInbox := func(callCtx context.Context, seq int) string {
 		t.Helper()
-		time.Sleep(2 * time.Millisecond)
 		created, err := app.Assembly.Notifications.InAppWriter().CreateInboxItem(callCtx, notifpub.CreateInboxItemInput{
 			RecipientUserID: aliceUUID,
 			ScopeTenantID:   &tenantUUID,
@@ -344,6 +360,7 @@ func runOSSListInboxItemsSeam(
 		if err != nil || created.Item == nil {
 			t.Fatalf("CreateInboxItem(%d): res=%+v err=%v", seq, created, err)
 		}
+		stampInboxCreatedAt(callCtx, t, suConn, created.Item.ID.String(), nextTS())
 		return created.Item.ID.String()
 	}
 
@@ -485,12 +502,61 @@ func inviteAndAcceptMember(
 	if !found || inviteTok == "" {
 		t.Fatalf("unexpected manual_invite_path %q", manualPath)
 	}
-	time.Sleep(2 * time.Millisecond)
 	if _, accErr := pubIAM.AcceptTenantInvitation(
 		customerContext(ctx, memberCookie, pubURL, ""),
 		&iamv1.AcceptTenantInvitationRequest{Token: inviteTok},
 	); accErr != nil {
 		t.Fatalf("AcceptTenantInvitation(%s): %v", email, accErr)
+	}
+}
+
+func newMonotonicTestClock(base time.Time) func() time.Time {
+	cur := base
+	return func() time.Time {
+		cur = cur.Add(time.Second)
+		return cur
+	}
+}
+
+func stampMemberJoinedAt(ctx context.Context, t *testing.T, conn *pgx.Conn, tenantID, userID string, joinedAt time.Time) {
+	t.Helper()
+	tid, err := iampub.ParseTenantID(tenantID)
+	if err != nil {
+		t.Fatalf("parse tenant id %q: %v", tenantID, err)
+	}
+	uid, err := iampub.ParseUserID(userID)
+	if err != nil {
+		t.Fatalf("parse user id %q: %v", userID, err)
+	}
+	tag, err := conn.Exec(
+		ctx,
+		`UPDATE public.iam_tenant_members SET joined_at = $1 WHERE tenant_id = $2 AND user_id = $3`,
+		joinedAt, tid.UUID(), uid.UUID(),
+	)
+	if err != nil {
+		t.Fatalf("stampMemberJoinedAt(%s, %s): %v", tenantID, userID, err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("stampMemberJoinedAt(%s, %s): updated %d rows, want 1", tenantID, userID, tag.RowsAffected())
+	}
+}
+
+func stampInboxCreatedAt(ctx context.Context, t *testing.T, conn *pgx.Conn, itemID string, createdAt time.Time) {
+	t.Helper()
+	iid, err := notifpub.ParseInboxItemID(itemID)
+	if err != nil {
+		t.Fatalf("parse inbox item id %q: %v", itemID, err)
+	}
+	tag, err := conn.Exec(
+		ctx,
+		`UPDATE public.notif_inbox_items SET created_at = $1 WHERE id = $2`,
+		createdAt, iid.UUID(),
+	)
+	if err != nil {
+		t.Fatalf("stampInboxCreatedAt(%s): %v", itemID, err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("stampInboxCreatedAt(%s): updated %d rows, want 1", itemID, tag.RowsAffected())
 	}
 }
 

@@ -40,12 +40,11 @@ const TESTING_SHORT_RE = /\btesting\.Short\s*\(\s*\)/;
 const NEGATED_TESTING_SHORT_RE = /!\s*testing\.Short\s*\(\s*\)/;
 
 const VALID_SKIP_GUARD_PATTERNS = [
-  /\b(?:[Dd]ockerAvailable|dockertest\.Available|isDockerAvailable|hasDocker)\s*\(/,
-  /\b(?:require|check)(?:Docker|Postgres|PG|Redis|Integration)\b/i,
+  /\b(?:require|check)(?:Postgres|PgBouncer|PG|Redis|Integration)\w*\b/i,
 ];
 
 const VALID_SKIP_HELPER_FUNC_RE =
-  /\bfunc\s+(?:\([^)]*\)\s*)?(?:[Rr]equire|[Ss]kip(?:If|Unless)?)(?:Docker|Postgres|PG|Redis|Integration)\w*\s*\(/;
+  /\bfunc\s+(?:\([^)]*\)\s*)?(?:[Rr]equire|[Ss]kip(?:If|Unless)?)(?:Postgres|PgBouncer|PG|Redis|Integration)\w*\s*\(/;
 
 export function globToRegExp(pattern) {
   const normalized = pattern.replace(/^\/+/, "");
@@ -465,8 +464,17 @@ function isGoTestFile(filePath) {
   );
 }
 
-function matchesSkipGuardText(text) {
-  if (TESTING_SHORT_RE.test(text) && !NEGATED_TESTING_SHORT_RE.test(text)) {
+function isDomainGoFile(filePath) {
+  const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  return /^server\/domains\//.test(normalized);
+}
+
+function matchesSkipGuardText(text, file = "") {
+  if (
+    !isDomainGoFile(file) &&
+    TESTING_SHORT_RE.test(text) &&
+    !NEGATED_TESTING_SHORT_RE.test(text)
+  ) {
     return true;
   }
   return VALID_SKIP_GUARD_PATTERNS.some((re) => re.test(text));
@@ -514,7 +522,7 @@ function extractHeaderBeforeBrace(codeNoStr, openIdx) {
   };
 }
 
-function hasValidSkipContext(line, precedingLines) {
+function hasValidSkipContext(file, line, precedingLines) {
   const codeLine = stripGoStringsAndComments(line, false);
   const skipMatch = codeLine.match(GO_TEST_SKIP_PREFIX_RE);
   const prefixEnd = skipMatch
@@ -558,7 +566,7 @@ function hasValidSkipContext(line, precedingLines) {
           }
           const header = headerParts.join(" ");
 
-          if (/\bif\b/.test(header) && matchesSkipGuardText(header)) {
+          if (/\bif\b/.test(header) && matchesSkipGuardText(header, file)) {
             return true;
           }
           if (VALID_SKIP_HELPER_FUNC_RE.test(header)) {
@@ -582,7 +590,7 @@ function inspectGoTestSkip(file, lineNum, line, precedingLines) {
     return null;
   }
 
-  if (hasValidSkipContext(line, precedingLines)) {
+  if (hasValidSkipContext(file, line, precedingLines)) {
     return null;
   }
 
@@ -590,8 +598,9 @@ function inspectGoTestSkip(file, lineNum, line, precedingLines) {
     rule: "bare-test-skip",
     file,
     line: lineNum,
-    message:
-      "Bare t.Skip/t.Skipf/t.SkipNow added outside a testing.Short() or Docker/integration availability guard.",
+    message: isDomainGoFile(file)
+      ? "Raw testing.Short() or bare t.Skip/t.Skipf/t.SkipNow is forbidden in server/domains/**; gate integration tests with dbtest.RequirePostgres, dbtest.RequirePgBouncer, or redistest.RequireRedis."
+      : "Bare t.Skip/t.Skipf/t.SkipNow added outside a testing.Short() or integration availability guard.",
     text: line.trim(),
   };
 }

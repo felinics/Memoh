@@ -124,7 +124,7 @@ test("allows justified eslint-disable and @ts-expect-error/@ts-ignore in JS/TS",
   assert.equal(result.violations.length, 0);
 });
 
-test("blocks bare t.Skip/t.Skipf/t.SkipNow outside -short or Docker/integration guards", () => {
+test("blocks bare t.Skip/t.Skipf/t.SkipNow outside -short or integration guards", () => {
   const diff = makeDiff("server/domains/iam/internal/service/auth_test.go", [
     "func TestAuth(t *testing.T) {",
     '\tt.Skip("flaky")',
@@ -146,7 +146,7 @@ test("blocks bare t.Skip/t.Skipf/t.SkipNow outside -short or Docker/integration 
   assert.ok(result.violations.every((v) => v.rule === "bare-test-skip"));
 });
 
-test("allows t.Skip guarded by testing.Short(), Docker availability, or disk context", () => {
+test("allows t.Skip guarded by testing.Short(), integration availability, or disk context", () => {
   const diff = makeDiff("server/kernel/db/dbtest/cluster_test.go", [
     "func TestShortGuard(t *testing.T) {",
     "\tif testing.Short() {",
@@ -155,13 +155,16 @@ test("allows t.Skip guarded by testing.Short(), Docker availability, or disk con
     '\tif testing.Short() { t.Skip("inline short skip") }',
     '\t// do not call t.Skip("flaky") in comments',
     "}",
-    "func TestDockerGuard(t *testing.T) {",
-    "\tif !DockerAvailable() {",
-    '\t\tt.Skip("docker daemon is not reachable")',
+    "func TestIntegrationGuard(t *testing.T) {",
+    "\tif !checkIntegrationReady() {",
+    '\t\tt.Skip("integration target is not configured")',
     "\t}",
     "}",
     "func RequireRedisHelper(tb testing.TB) {",
     '\ttb.Skip("redis unavailable")',
+    "}",
+    "func RequirePgBouncerHelper(tb testing.TB) {",
+    '\ttb.Skip("pgbouncer unavailable")',
     "}",
   ]);
 
@@ -213,7 +216,7 @@ test("blocks t.Skip in else branch of testing.Short(), negated !testing.Short(),
       '\ttb.Skip("allowed inside RequirePostgres helper")',
       "}",
     ]),
-    makeDiff("server/domains/iam/internal/service/else_if_test.go", [
+    makeDiff("server/policy/binary_hygiene_test.go", [
       "func TestElseIfShortAllowed(t *testing.T) {",
       "\tif otherCond {",
       '\t\tt.Log("other")',
@@ -237,6 +240,33 @@ test("blocks t.Skip in else branch of testing.Short(), negated !testing.Short(),
       "server/domains/iam/internal/service/auth_test.go",
       "server/domains/iam/internal/iamtest/helpers.go",
     ],
+  );
+});
+
+test("blocks raw testing.Short() skips in server/domains/**", () => {
+  const diff = makeDiff("server/domains/iam/internal/integration/auth_pg_test.go", [
+    "func TestRawShortInDomain(t *testing.T) {",
+    "\tif testing.Short() {",
+    '\t\tt.Skip("skipping in short mode")',
+    "\t}",
+    '\tif testing.Short() { t.Skip("inline short skip") }',
+    "\tif otherCond {",
+    '\t\tt.Log("other")',
+    "\t} else if testing.Short() {",
+    '\t\tt.Skip("else-if short skip")',
+    "\t}",
+    "}",
+  ]);
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 3);
+  assert.ok(result.violations.every((v) => v.rule === "bare-test-skip"));
+  assert.ok(
+    result.violations.every(
+      (v) =>
+        v.message.includes("dbtest.RequirePostgres") &&
+        v.message.includes("redistest.RequireRedis"),
+    ),
   );
 });
 

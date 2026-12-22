@@ -2,6 +2,8 @@ package redistest_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"sync"
@@ -14,6 +16,66 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
+
+func TestExternalRedisAddrSafetyGuards(t *testing.T) {
+	cases := []struct {
+		name        string
+		addr        string
+		allowRemote string
+		devPort     string
+		wantErr     string
+	}{
+		{
+			name:    "rejects_empty_addr",
+			addr:    "",
+			wantErr: redistest.RedisAddrEnv,
+		},
+		{
+			name:    "rejects_malformed_addr",
+			addr:    "not-a-host-port",
+			wantErr: "invalid",
+		},
+		{
+			name:    "rejects_invalid_url_scheme",
+			addr:    "http://127.0.0.1:26379",
+			wantErr: "scheme",
+		},
+		{
+			name:    "rejects_remote_host_by_default",
+			addr:    "redis.example.com:6379",
+			wantErr: "non-loopback",
+		},
+		{
+			name:    "rejects_default_dev_port_16379",
+			addr:    "127.0.0.1:16379",
+			wantErr: "16379",
+		},
+		{
+			name:    "rejects_worktree_dev_redis_port",
+			addr:    "redis://127.0.0.1:17379/0",
+			devPort: "17379",
+			wantErr: "DEV_REDIS_PORT",
+		},
+		{
+			name:    "rejects_invalid_db_index",
+			addr:    "redis://127.0.0.1:26379/notanint",
+			wantErr: "DB index",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(redistest.RedisAddrEnv, tc.addr)
+			t.Setenv("MEMOH_TEST_ALLOW_REMOTE_REDIS", tc.allowRemote)
+			t.Setenv("DEV_REDIS_PORT", tc.devPort)
+
+			_, err := redistest.OpenRedis(t.Context())
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("OpenRedis err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
 
 func TestFakeRateLimiterDecisionsErrorsAndConcurrency(t *testing.T) {
 	t.Parallel()
@@ -69,19 +131,9 @@ func TestFakeRateLimiterDecisionsErrorsAndConcurrency(t *testing.T) {
 	}
 }
 
-func TestStartRedisProvidesIsolatedPrefixesOnOneContainer(t *testing.T) {
+func TestOpenRedisProvidesIsolatedPrefixesOnSharedServer(t *testing.T) {
 	t.Parallel()
-	redistest.RequireRedis(t)
-
-	tr, err := redistest.StartRedis(t.Context())
-	if err != nil {
-		t.Fatalf("StartRedis: %v", err)
-	}
-	t.Cleanup(func() {
-		if closeErr := tr.Close(context.WithoutCancel(t.Context())); closeErr != nil {
-			t.Errorf("tr.Close: %v", closeErr)
-		}
-	})
+	tr := redistest.Connect(t)
 
 	clientA := tr.NewClient(t)
 	clientB := tr.NewClient(t)
@@ -139,17 +191,7 @@ func TestStartRedisProvidesIsolatedPrefixesOnOneContainer(t *testing.T) {
 
 func TestRedis8Live_ScriptsAndMinimalACL(t *testing.T) {
 	t.Parallel()
-	redistest.RequireRedis(t)
-
-	tr, err := redistest.StartRedis(t.Context())
-	if err != nil {
-		t.Fatalf("StartRedis: %v", err)
-	}
-	t.Cleanup(func() {
-		if closeErr := tr.Close(context.WithoutCancel(t.Context())); closeErr != nil {
-			t.Errorf("tr.Close: %v", closeErr)
-		}
-	})
+	tr := redistest.Connect(t)
 
 	admin := tr.NewClient(t)
 	adminRaw, err := admin.Raw(t.Context())
@@ -157,11 +199,11 @@ func TestRedis8Live_ScriptsAndMinimalACL(t *testing.T) {
 		t.Fatalf("admin Raw: %v", err)
 	}
 
-	// Configure a minimal ACL user restricted strictly to one key/channel prefix.
+	// Configure a per-test unique minimal ACL user restricted strictly to one key/channel prefix.
 	prefixCfg := tr.NewConfig()
 	prefix := prefixCfg.KeyPrefix
-	aclUser := "minacl"
-	aclPass := "minacl-test-pass"
+	aclUser := "minacl_" + randomACLHex(t, 8)
+	aclPass := "minacl-" + randomACLHex(t, 12)
 	aclCmd := adminRaw.B().AclSetuser().Username(aclUser).Rule(
 		"on",
 		">"+aclPass,
@@ -186,12 +228,17 @@ func TestRedis8Live_ScriptsAndMinimalACL(t *testing.T) {
 	if aclErr := adminRaw.Do(t.Context(), aclCmd).Error(); aclErr != nil {
 		t.Fatalf("ACL SETUSER: %v", aclErr)
 	}
+	t.Cleanup(func() {
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		_ = adminRaw.Do(cleanCtx, adminRaw.B().AclDeluser().Username(aclUser).Build()).Error()
+	})
 
 	prefixCfg.Username = aclUser
 	prefixCfg.Password = config.NewSecret(aclPass)
 	client, err := redis.Open(prefixCfg)
 	if err != nil {
-		t.Fatalf("redis.Open(minacl): %v", err)
+		t.Fatalf("redis.Open(%s): %v", aclUser, err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
 
@@ -278,4 +325,13 @@ func TestRedis8Live_ScriptsAndMinimalACL(t *testing.T) {
 	if err := raw.Do(ctx, raw.B().Publish().Channel("other:forbidden").Message("x").Build()).Error(); err == nil || !strings.Contains(err.Error(), "NOPERM") {
 		t.Fatalf("cross-prefix PUBLISH err = %v, want NOPERM", err)
 	}
+}
+
+func randomACLHex(t *testing.T, n int) string {
+	t.Helper()
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		t.Fatalf("crypto/rand.Read: %v", err)
+	}
+	return hex.EncodeToString(buf)
 }

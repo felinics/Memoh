@@ -1,0 +1,79 @@
+# Ephemeral test infrastructure for Go integration suites (PostgreSQL 18 tmpfs, PgBouncer transaction pooler, Redis 8).
+# Used identically by CI workflows and local `mise run test:infra:*` / `with_test_infra` tasks.
+# Ports default to 25432 / 26432 / 26379 (never overlapping local dev 15432 / 16379) and accept `0` for random host ports.
+name: ${MEMOH_TEST_COMPOSE_PROJECT:-memoh-test}
+
+services:
+  postgres-test:
+    image: postgres:18-alpine
+    shm_size: 256m
+    tmpfs:
+      - /var/lib/postgresql:rw,noexec,nosuid,size=2g
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - wal_level=minimal
+      - -c
+      - max_wal_senders=0
+      - -c
+      - max_wal_size=512MB
+      - -c
+      - checkpoint_timeout=1h
+      - -c
+      - max_connections=500
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "${MEMOH_TEST_PG_PASSWORD:-memoh_test_pg}"
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:${MEMOH_TEST_PG_PORT:-25432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  pgbouncer-test:
+    image: edoburu/pgbouncer:v1.24.1-p0
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres-test
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: "${MEMOH_TEST_PG_PASSWORD:-memoh_test_pg}"
+      AUTH_TYPE: scram-sha-256
+      AUTH_USER: postgres
+      AUTH_DBNAME: postgres
+      AUTH_QUERY: "SELECT usename, passwd FROM pg_shadow WHERE usename=$1"
+      POOL_MODE: transaction
+      DEFAULT_POOL_SIZE: "2"
+      MAX_CLIENT_CONN: "200"
+      MAX_PREPARED_STATEMENTS: "0"
+      SERVER_ROUND_ROBIN: "1"
+      IGNORE_STARTUP_PARAMETERS: "extra_float_digits,statement_timeout,lock_timeout,idle_in_transaction_session_timeout"
+    ports:
+      - "127.0.0.1:${MEMOH_TEST_PGBOUNCER_PORT:-26432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U postgres -d postgres"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  redis-test:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${MEMOH_TEST_REDIS_PORT:-26379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 2s
+      retries: 30

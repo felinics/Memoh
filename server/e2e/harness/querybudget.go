@@ -124,8 +124,7 @@ func OpenInstrumentedPool(
 	return pool
 }
 
-// CaptureTableStats clears the session's pg_stat snapshot and reads current pg_stat_user_tables counters.
-func CaptureTableStats(ctx context.Context, conn *pgx.Conn) (map[string]TableStats, error) {
+func captureTableStats(ctx context.Context, conn *pgx.Conn) (map[string]TableStats, error) {
 	if conn == nil {
 		return nil, errors.New("harness: stats connection must not be nil")
 	}
@@ -160,9 +159,7 @@ func CaptureTableStats(ctx context.Context, conn *pgx.Conn) (map[string]TableSta
 	return out, nil
 }
 
-// FlushPoolStats forces pending PostgreSQL backend cumulative stats on every idle connection in pools
-// to flush into shared memory before CaptureTableStats reads pg_stat_user_tables.
-func FlushPoolStats(ctx context.Context, pools ...*db.Pool) error {
+func flushPoolStats(ctx context.Context, pools ...*db.Pool) error {
 	for _, pool := range pools {
 		if pool == nil || pool.RawPool() == nil {
 			continue
@@ -174,8 +171,7 @@ func FlushPoolStats(ctx context.Context, pools ...*db.Pool) error {
 	return waitStatSettle(ctx)
 }
 
-// DiffTableStats computes sorted per-table counter deltas between before and after pg_stat_user_tables snapshots.
-func DiffTableStats(before, after map[string]TableStats) []TableWriteDelta {
+func diffTableStats(before, after map[string]TableStats) []TableWriteDelta {
 	keys := collectTableStatKeys(before, after)
 	var deltas []TableWriteDelta
 	for _, key := range keys {
@@ -216,10 +212,10 @@ func MeasureBudget(
 ) BudgetSnapshot {
 	tb.Helper()
 	ctx := tb.Context()
-	if err := FlushPoolStats(ctx, pools...); err != nil {
+	if err := flushPoolStats(ctx, pools...); err != nil {
 		tb.Fatalf("harness: flush pool stats before measurement: %v", err)
 	}
-	before, err := CaptureTableStats(ctx, statsConn)
+	before, err := captureTableStats(ctx, statsConn)
 	if err != nil {
 		tb.Fatalf("harness: capture before table stats: %v", err)
 	}
@@ -233,10 +229,10 @@ func MeasureBudget(
 	if providers != nil {
 		spans = providers.Spans()
 	}
-	if flushErr := FlushPoolStats(ctx, pools...); flushErr != nil {
+	if flushErr := flushPoolStats(ctx, pools...); flushErr != nil {
 		tb.Fatalf("harness: flush pool stats after measurement: %v", flushErr)
 	}
-	after, err := CaptureTableStats(ctx, statsConn)
+	after, err := captureTableStats(ctx, statsConn)
 	if err != nil {
 		tb.Fatalf("harness: capture after table stats: %v", err)
 	}
@@ -244,7 +240,7 @@ func MeasureBudget(
 		Spans:  spans,
 		Before: before,
 		After:  after,
-		Deltas: DiffTableStats(before, after),
+		Deltas: diffTableStats(before, after),
 	}
 }
 
@@ -278,8 +274,7 @@ func AssertZeroIdleWrites(tb testing.TB, delta []TableWriteDelta, allowedTables 
 	}
 }
 
-// CountTxSpans counts ended spans in spans whose Name equals spanName.
-func CountTxSpans(spans tracetest.SpanStubs, spanName string) int {
+func countTxSpans(spans tracetest.SpanStubs, spanName string) int {
 	count := 0
 	for i := range spans {
 		if spans[i].Name == spanName {
@@ -289,9 +284,7 @@ func CountTxSpans(spans tracetest.SpanStubs, spanName string) int {
 	return count
 }
 
-// CountSQLSpans counts SQL statement spans emitted by otelpgx, excluding transaction boundary spans
-// (begin, commit, rollback, connect, prepare).
-func CountSQLSpans(spans tracetest.SpanStubs) int {
+func countSQLSpans(spans tracetest.SpanStubs) int {
 	count := 0
 	for i := range spans {
 		if isSQLQuerySpan(spans[i]) {
@@ -323,7 +316,7 @@ func (s BudgetSnapshot) TotalWrites() int64 {
 
 // TxCount returns the count of spans matching spanName in s.Spans.
 func (s BudgetSnapshot) TxCount(spanName string) int {
-	return CountTxSpans(s.Spans, spanName)
+	return countTxSpans(s.Spans, spanName)
 }
 
 // TotalTxCount returns the sum of all kernel/db Within* transaction spans in s.Spans.
@@ -340,7 +333,7 @@ func (s BudgetSnapshot) TotalTxCount() int {
 
 // SQLQueryCount returns the count of SQL statement spans emitted by otelpgx in s.Spans.
 func (s BudgetSnapshot) SQLQueryCount() int {
-	return CountSQLSpans(s.Spans)
+	return countSQLSpans(s.Spans)
 }
 
 // TenantIDsInTxSpans returns the sorted unique tenant.id attribute values recorded on spans named spanName.

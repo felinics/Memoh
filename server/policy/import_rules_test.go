@@ -757,6 +757,105 @@ import _ "github.com/felinics/memoh/v2/server/domains/notifications/internal/sto
 			},
 			wantRule: "rule4_cross_domain_import",
 		},
+		// --- Rule: tests and test-support packages must never invoke docker via os/exec ---
+		{
+			name:  "rule_no_docker_in_tests_rejects_command_and_command_context_across_scopes",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/internal/integration/bad_docker_pg_test.go": `package integration_test
+import (
+	"os/exec"
+	"testing"
+)
+func TestBad(t *testing.T) {
+	_ = exec.Command("docker", "run", "postgres:18-alpine")
+}
+`,
+				"server/kernel/db/dbtest/bad_docker.go": `package dbtest
+import (
+	"context"
+	osexec "os/exec"
+)
+func start(ctx context.Context) {
+	_ = osexec.CommandContext(ctx, "docker", "info")
+}
+`,
+				"server/e2e/harness/bad_docker.go": `package harness
+import . "os/exec"
+const dockerBin = "/usr/bin/docker"
+func bad() {
+	_ = Command(dockerBin, "ps")
+}
+`,
+				"server/tools/bench/benchlib/bad_bench_test.go": `package benchlib
+import (
+	"context"
+	"os/exec"
+	"testing"
+)
+func TestBadBench(t *testing.T) {
+	_ = exec.CommandContext(context.Background(), "docker", "rm", "-f", "abc")
+	_ = exec.Command("docker-compose", "up", "-d")
+	_, _ = exec.LookPath("docker")
+}
+`,
+				"server/bootstrap/bad_bootstrap_docker.go": `package bootstrap
+import "os/exec"
+func probe() {
+	_, _ = exec.LookPath("docker-compose.exe")
+}
+`,
+			},
+			wantRule:  ruleNoDockerInTests,
+			wantCount: 7,
+		},
+		{
+			name: "rule_no_docker_in_tests_rejects_host_extra_test_dirs",
+			rules: Rules{
+				Module:             hostRules.Module,
+				HostModulePrefixes: hostRules.HostModulePrefixes,
+				NoDockerDirs:       []string{"server/internal/hosttest"},
+			},
+			files: map[string]string{
+				"server/internal/hosttest/pgtest/bad_docker.go": `package pgtest
+import (
+	"context"
+	osexec "os/exec"
+)
+func boot(ctx context.Context) {
+	_ = osexec.CommandContext(ctx, "docker", "run", "postgres:18-alpine")
+}
+`,
+			},
+			wantRule:  ruleNoDockerInTests,
+			wantCount: 1,
+		},
+		{
+			name:  "rule_no_docker_in_tests_allows_non_test_bench_cli_and_non_docker_exec_in_tests",
+			rules: ossRules,
+			files: map[string]string{
+				"server/tools/bench/benchlib/pgcluster.go": `package benchlib
+import (
+	"context"
+	"os/exec"
+)
+func startBench(ctx context.Context) {
+	_ = exec.CommandContext(ctx, "docker", "run", "-d", "postgres:18-alpine")
+}
+`,
+				"server/domains/iam/internal/integration/ok_non_docker_test.go": `package integration_test
+import (
+	"context"
+	"os/exec"
+	"testing"
+)
+func TestNonDockerExec(t *testing.T) {
+	_ = exec.Command("go", "env")
+	_ = exec.CommandContext(context.Background(), "git", "rev-parse", "HEAD")
+}
+`,
+			},
+		},
 		// --- Rule D: internal/metrics/** isolation ---
 		{
 			name:  "rule_d_allows_clean_metrics_imports",

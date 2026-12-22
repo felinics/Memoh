@@ -33,6 +33,8 @@ type Rules struct {
 	ContextDirs []string
 	// ErrorDirs lists root-relative directories checked for unsafe error-message propagation.
 	ErrorDirs []string
+	// NoDockerDirs lists optional extra root-relative directories where invoking the docker CLI via os/exec is forbidden.
+	NoDockerDirs []string
 	// AllowedServiceInternalPackages maps a domain name to exact internal/<subpkg> paths
 	// (relative to server/domains/<domain>/internal/) that its internal/service/** packages may import.
 	AllowedServiceInternalPackages map[string][]string
@@ -179,6 +181,7 @@ func checkParsedGoFile(
 	violations = append(violations, checkRule4CrossDomainImports(pf, rules)...)
 	violations = append(violations, checkDomainLayers(pf, rules)...)
 	violations = append(violations, checkRuleIntegrationTestOnly(pf, rules)...)
+	violations = append(violations, checkRuleNoDockerInTests(pf, rules)...)
 	violations = append(violations, checkRuleGDomainRootNoInternalExports(pf, rules)...)
 	violations = append(violations, checkRule5NoCrossDomainDBTx(pf, rules)...)
 	return violations

@@ -11,7 +11,7 @@ if [ -f Dockerfile ]; then
 fi
 if command -v shellcheck >/dev/null 2>&1; then
   sh_files=()
-  for f in .github/scripts/*.sh .githooks/* .mise/lib/*.sh; do
+  for f in .github/scripts/*.sh .githooks/* .mise/lib/*.sh deploy/postgres/*.sh; do
     [ -f "${f}" ] && sh_files+=("${f}")
   done
   if [ -d .mise/tasks ]; then

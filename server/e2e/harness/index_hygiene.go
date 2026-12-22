@@ -99,8 +99,7 @@ ORDER BY n.nspname, t.relname, c.relname
 `
 )
 
-// CatalogBTreeIndex describes an active PostgreSQL B-tree index loaded from pg_catalog.pg_index.
-type CatalogBTreeIndex struct {
+type catalogBTreeIndex struct {
 	SchemaName        string
 	TableName         string
 	IndexName         string
@@ -121,8 +120,7 @@ type CatalogBTreeIndex struct {
 	FullDef           string
 }
 
-// RedundantIndexFinding reports a B-tree index subsumed by another index on the same table.
-type RedundantIndexFinding struct {
+type redundantIndexFinding struct {
 	SchemaName string
 	TableName  string
 	IndexName  string
@@ -131,7 +129,7 @@ type RedundantIndexFinding struct {
 	FullDef    string
 }
 
-func (f RedundantIndexFinding) String() string {
+func (f redundantIndexFinding) String() string {
 	return fmt.Sprintf(
 		"%s.%s: index %q is redundant (%s: subsumed by %q) [%s]",
 		f.SchemaName, f.TableName, f.IndexName, f.Reason, f.SubsumedBy, f.FullDef,
@@ -142,9 +140,9 @@ func (f RedundantIndexFinding) String() string {
 // and fails the test if any B-tree index is subsumed by a wider or unique index on the same table.
 func AssertZeroRedundantBTreeIndexes(tb testing.TB, dsn string, schemas ...string) {
 	tb.Helper()
-	findings, err := FindRedundantBTreeIndexes(tb.Context(), dsn, schemas...)
+	findings, err := findRedundantBTreeIndexes(tb.Context(), dsn, schemas...)
 	if err != nil {
-		tb.Fatalf("FindRedundantBTreeIndexes(%v): %v", schemas, err)
+		tb.Fatalf("findRedundantBTreeIndexes(%v): %v", schemas, err)
 	}
 	if len(findings) == 0 {
 		return
@@ -157,9 +155,7 @@ func AssertZeroRedundantBTreeIndexes(tb testing.TB, dsn string, schemas ...strin
 	tb.Fatal(sb.String())
 }
 
-// FindRedundantBTreeIndexes loads all valid B-tree indexes from pg_catalog.pg_index for schemas
-// and returns every redundant index detected via catalog metadata.
-func FindRedundantBTreeIndexes(ctx context.Context, dsn string, schemas ...string) ([]RedundantIndexFinding, error) {
+func findRedundantBTreeIndexes(ctx context.Context, dsn string, schemas ...string) ([]redundantIndexFinding, error) {
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("connect postgres: %w", err)
@@ -170,13 +166,11 @@ func FindRedundantBTreeIndexes(ctx context.Context, dsn string, schemas ...strin
 	if err != nil {
 		return nil, err
 	}
-	return DetectRedundantBTreeIndexes(indexes), nil
+	return detectRedundantBTreeIndexes(indexes), nil
 }
 
-// DetectRedundantBTreeIndexes evaluates a sorted slice of catalog B-tree index descriptors
-// and returns every index subsumed by another index on the same table.
-func DetectRedundantBTreeIndexes(indexes []CatalogBTreeIndex) []RedundantIndexFinding {
-	byTable := make(map[string][]CatalogBTreeIndex)
+func detectRedundantBTreeIndexes(indexes []catalogBTreeIndex) []redundantIndexFinding {
+	byTable := make(map[string][]catalogBTreeIndex)
 	var tableOrder []string
 	for _, idx := range indexes {
 		key := idx.SchemaName + "." + idx.TableName
@@ -187,23 +181,23 @@ func DetectRedundantBTreeIndexes(indexes []CatalogBTreeIndex) []RedundantIndexFi
 	}
 	slices.Sort(tableOrder)
 
-	findings := make([]RedundantIndexFinding, 0, len(tableOrder))
+	findings := make([]redundantIndexFinding, 0, len(tableOrder))
 	for _, tableKey := range tableOrder {
 		findings = append(findings, detectTableRedundantBTreeIndexes(byTable[tableKey])...)
 	}
 	return findings
 }
 
-func loadCatalogBTreeIndexes(ctx context.Context, conn *pgx.Conn, schemas []string) ([]CatalogBTreeIndex, error) {
+func loadCatalogBTreeIndexes(ctx context.Context, conn *pgx.Conn, schemas []string) ([]catalogBTreeIndex, error) {
 	rows, err := conn.Query(ctx, pgCatalogBTreeIndexesQuery, schemas)
 	if err != nil {
 		return nil, fmt.Errorf("query pg_catalog B-tree indexes: %w", err)
 	}
 	defer rows.Close()
 
-	var out []CatalogBTreeIndex
+	var out []catalogBTreeIndex
 	for rows.Next() {
-		var idx CatalogBTreeIndex
+		var idx catalogBTreeIndex
 		if scanErr := rows.Scan(
 			&idx.SchemaName,
 			&idx.TableName,
@@ -234,8 +228,8 @@ func loadCatalogBTreeIndexes(ctx context.Context, conn *pgx.Conn, schemas []stri
 	return out, nil
 }
 
-func detectTableRedundantBTreeIndexes(tableIndexes []CatalogBTreeIndex) []RedundantIndexFinding {
-	var findings []RedundantIndexFinding
+func detectTableRedundantBTreeIndexes(tableIndexes []catalogBTreeIndex) []redundantIndexFinding {
+	var findings []redundantIndexFinding
 	for i, cand := range tableIndexes {
 		if cand.IsPrimary || cand.IsConstraint {
 			continue
@@ -247,13 +241,13 @@ func detectTableRedundantBTreeIndexes(tableIndexes []CatalogBTreeIndex) []Redund
 	return findings
 }
 
-func findCatalogSubsumingIndex(candIdx int, cand CatalogBTreeIndex, tableIndexes []CatalogBTreeIndex) (RedundantIndexFinding, bool) {
+func findCatalogSubsumingIndex(candIdx int, cand catalogBTreeIndex, tableIndexes []catalogBTreeIndex) (redundantIndexFinding, bool) {
 	for j, other := range tableIndexes {
 		if j == candIdx {
 			continue
 		}
 		if reason, ok := checkCatalogPrefixSubsumed(cand, other); ok {
-			return RedundantIndexFinding{
+			return redundantIndexFinding{
 				SchemaName: cand.SchemaName,
 				TableName:  cand.TableName,
 				IndexName:  cand.IndexName,
@@ -263,7 +257,7 @@ func findCatalogSubsumingIndex(candIdx int, cand CatalogBTreeIndex, tableIndexes
 			}, true
 		}
 		if reason, ok := checkCatalogSingleColUniqueSubsumed(cand, other); ok {
-			return RedundantIndexFinding{
+			return redundantIndexFinding{
 				SchemaName: cand.SchemaName,
 				TableName:  cand.TableName,
 				IndexName:  cand.IndexName,
@@ -273,10 +267,10 @@ func findCatalogSubsumingIndex(candIdx int, cand CatalogBTreeIndex, tableIndexes
 			}, true
 		}
 	}
-	return RedundantIndexFinding{}, false
+	return redundantIndexFinding{}, false
 }
 
-func checkCatalogPrefixSubsumed(cand, other CatalogBTreeIndex) (string, bool) {
+func checkCatalogPrefixSubsumed(cand, other catalogBTreeIndex) (string, bool) {
 	if cand.PredExpr != other.PredExpr || len(cand.KeyDefs) == 0 || len(cand.KeyDefs) > len(other.KeyDefs) {
 		return "", false
 	}
@@ -294,7 +288,7 @@ func checkCatalogPrefixSubsumed(cand, other CatalogBTreeIndex) (string, bool) {
 	return "leading B-tree keys are a prefix of wider index", true
 }
 
-func checkCatalogDuplicateUnique(cand, other CatalogBTreeIndex) (string, bool) {
+func checkCatalogDuplicateUnique(cand, other catalogBTreeIndex) (string, bool) {
 	if !other.IsUnique || len(cand.KeyDefs) != len(other.KeyDefs) || cand.NullsNotDistinct != other.NullsNotDistinct {
 		return "", false
 	}
@@ -306,7 +300,7 @@ func checkCatalogDuplicateUnique(cand, other CatalogBTreeIndex) (string, bool) {
 	return "duplicate unique index", true
 }
 
-func checkCatalogSingleColUniqueSubsumed(cand, other CatalogBTreeIndex) (string, bool) {
+func checkCatalogSingleColUniqueSubsumed(cand, other catalogBTreeIndex) (string, bool) {
 	if !isNonPartialSingleColUnique(other) || cand.IsUnique || cand.PredExpr != "" {
 		return "", false
 	}
@@ -319,14 +313,14 @@ func checkCatalogSingleColUniqueSubsumed(cand, other CatalogBTreeIndex) (string,
 	return "leading NULLS NOT DISTINCT unique column already uniquely identifies each row", true
 }
 
-func isNonPartialSingleColUnique(idx CatalogBTreeIndex) bool {
+func isNonPartialSingleColUnique(idx catalogBTreeIndex) bool {
 	if !idx.IsUnique || idx.PredExpr != "" || !idx.IsSinglePlainCol {
 		return false
 	}
 	return idx.IsPrimary || idx.NullsNotDistinct || idx.LeadingColNotNull
 }
 
-func leadingKeyMatchesCatalogUnique(cand, other CatalogBTreeIndex) bool {
+func leadingKeyMatchesCatalogUnique(cand, other catalogBTreeIndex) bool {
 	if cand.LeadingAttnum <= 0 || cand.LeadingAttnum != other.LeadingAttnum {
 		return false
 	}
@@ -344,7 +338,7 @@ func leadingKeyMatchesCatalogUnique(cand, other CatalogBTreeIndex) bool {
 	return true
 }
 
-func catalogKeysPrefixMatch(cand, other CatalogBTreeIndex) bool {
+func catalogKeysPrefixMatch(cand, other catalogBTreeIndex) bool {
 	if !hasComparableKeyMetadata(cand, other) {
 		return false
 	}
@@ -367,14 +361,14 @@ func catalogKeysPrefixMatch(cand, other CatalogBTreeIndex) bool {
 	return forwardOK || backwardOK
 }
 
-func hasComparableKeyMetadata(cand, other CatalogBTreeIndex) bool {
+func hasComparableKeyMetadata(cand, other catalogBTreeIndex) bool {
 	n := len(cand.KeyDefs)
 	return n <= len(other.KeyDefs) &&
 		len(cand.KeyOptions) == n && len(cand.KeyOpclasses) == n && len(cand.KeyCollations) == n &&
 		len(other.KeyOptions) >= n && len(other.KeyOpclasses) >= n && len(other.KeyCollations) >= n
 }
 
-func catalogKeySlotEqual(cand, other CatalogBTreeIndex, i int) bool {
+func catalogKeySlotEqual(cand, other catalogBTreeIndex, i int) bool {
 	return cand.KeyDefs[i] == other.KeyDefs[i] &&
 		cand.KeyOpclasses[i] == other.KeyOpclasses[i] &&
 		cand.KeyCollations[i] == other.KeyCollations[i]

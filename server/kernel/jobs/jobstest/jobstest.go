@@ -141,15 +141,6 @@ func Drain(ctx context.Context, reg *jobs.Registry, q *FakeEnqueuer, maxSteps in
 	return executed, errors.Join(terminalErrs...)
 }
 
-// WaitUntilIdle waits for client to finish all available and running jobs using River's native
-// event subscription rather than fixed sleeps.
-func WaitUntilIdle(ctx context.Context, client *jobs.Client, timeout time.Duration) error {
-	if client == nil {
-		return errors.New("jobstest: WaitUntilIdle requires a non-nil jobs.Client")
-	}
-	return client.WaitUntilIdle(ctx, timeout)
-}
-
 // AssertFanoutContract runs subtests validating empty-DB safety, multi-page keyset pagination without
 // head-of-line blocking, re-scan deduplication, and strict MaxEmit budget capping.
 func AssertFanoutContract[Cursor, Item any, TargetArgs jobs.JobArgs](

@@ -1,93 +1,114 @@
-// Package redistest launches ephemeral Redis 8 Docker containers with per-test KeyPrefix isolation
-// and provides thread-safe in-memory Redis test fakes such as FakeRateLimiter.
+// Package redistest connects integration tests to an external Redis 8 server (MEMOH_TEST_REDIS_ADDR)
+// with per-test KeyPrefix isolation and provides thread-safe in-memory Redis test fakes such as FakeRateLimiter.
 package redistest
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"os/exec"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/felinics/memoh/v2/server/kernel/internal/dockertest"
+	"github.com/felinics/memoh/v2/server/kernel/config"
+	"github.com/felinics/memoh/v2/server/kernel/internal/testenv"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
+// RedisAddrEnv names the external Redis 8 host:port (or redis:// URL) endpoint used by integration tests.
+const RedisAddrEnv = testenv.RedisAddrEnv
+
 const (
-	defaultRedisImage     = "redis:8-alpine"
-	redisReadyTimeout     = 20 * time.Second
-	redisPingTimeout      = 1500 * time.Millisecond
-	redisPollInterval     = 100 * time.Millisecond
-	dockerCleanupTimeout  = 15 * time.Second
+	defaultDevRedisPort   = "16379"
+	defaultRedisPort      = "6379"
+	devRedisPortEnv       = "DEV_REDIS_PORT"
+	redisProbeTimeout     = 3 * time.Second
 	randomPrefixByteCount = 8
 )
 
-// TestRedis owns one ephemeral Redis 8 Docker container shared across tests using unique random key prefixes.
+var verifiedRedisCache sync.Map
+
+// TestRedis references an external Redis 8 server shared across tests using unique random key prefixes.
 type TestRedis struct {
-	containerID string
-	addr        string
-	closeOnce   sync.Once
-	closeErr    error
+	addr       string
+	username   string
+	password   string
+	db         int
+	tlsEnabled bool
 }
 
-// RequireRedis skips the current test in -short mode unless MEMOH_REQUIRE_INTEGRATION=1 is set,
-// and verifies that the local Docker daemon is reachable.
+type parsedRedisEndpoint struct {
+	raw        string
+	host       string
+	port       string
+	addr       string
+	username   string
+	password   string
+	db         int
+	tlsEnabled bool
+}
+
+// RequireRedis enforces the external Redis 8 environment contract (MEMOH_TEST_REDIS_ADDR),
+// skipping in -short mode or when unset unless MEMOH_REQUIRE_INTEGRATION=1, and failing closed
+// whenever the address is set but invalid, unsafe, or unreachable.
 func RequireRedis(tb testing.TB) {
 	tb.Helper()
-	RequireRedisWithEnv(tb, "")
+	testenv.Gate(tb, "redis", RedisAddrEnv, "", verifyExternalRedisAddr)
 }
 
-// RequireRedisWithEnv behaves like RequireRedis and additionally honors forceEnvVar=1
-// to fail instead of skipping when integration execution is required.
-func RequireRedisWithEnv(tb testing.TB, forceEnvVar string) {
+// OpenRedis validates MEMOH_TEST_REDIS_ADDR against the 3-layer safety guard, verifies live Redis 8
+// reachability once per endpoint, and returns a reusable *TestRedis handle.
+func OpenRedis(ctx context.Context) (*TestRedis, error) {
+	rawAddr := strings.TrimSpace(os.Getenv(RedisAddrEnv))
+	if rawAddr == "" {
+		return nil, fmt.Errorf("redistest: %s is not set", RedisAddrEnv)
+	}
+	parsed, err := validateAndProbeExternalRedis(ctx, rawAddr)
+	if err != nil {
+		return nil, err
+	}
+	return &TestRedis{
+		addr:       parsed.addr,
+		username:   parsed.username,
+		password:   parsed.password,
+		db:         parsed.db,
+		tlsEnabled: parsed.tlsEnabled,
+	}, nil
+}
+
+// Connect enforces RequireRedis, opens the external Redis 8 handle, and returns it ready for NewClient/NewConfig.
+func Connect(tb testing.TB) *TestRedis {
 	tb.Helper()
-	forced := dockertest.IsIntegrationRequired(forceEnvVar)
-	if testing.Short() && !forced {
-		tb.Skip("skipping redis integration test in -short mode")
+	RequireRedis(tb)
+
+	tr, err := OpenRedis(tb.Context())
+	if err != nil {
+		tb.Fatalf("redistest: open external redis: %v", err)
 	}
-	if !dockertest.Available() {
-		if forced {
-			tb.Fatal("docker daemon is not reachable while redis integration tests are required")
-		}
-		tb.Skip("docker daemon is not reachable")
-	}
+	return tr
 }
 
-// StartRedis launches a single disposable redis:8-alpine container with persistence disabled
-// and polls PING until Redis accepts connections on its mapped 127.0.0.1 port.
-func StartRedis(ctx context.Context) (*TestRedis, error) {
-	cid, err := runRedisContainer(ctx)
-	if err != nil {
-		return nil, err
-	}
-	tr := &TestRedis{containerID: cid}
-	addr, err := dockertest.DiscoverPublishedPort(ctx, cid, "6379/tcp")
-	if err != nil {
-		_ = tr.Close(context.WithoutCancel(ctx))
-		return nil, fmt.Errorf("redistest: %w", err)
-	}
-	tr.addr = addr
-	if err := waitForRedisReady(ctx, addr); err != nil {
-		_ = tr.Close(context.WithoutCancel(ctx))
-		return nil, err
-	}
-	return tr, nil
-}
-
-// Addr returns the loopback host:port endpoint of the backing Redis container.
+// Addr returns the host:port endpoint of the backing external Redis 8 server.
 func (r *TestRedis) Addr() string {
 	return r.addr
 }
 
-// NewConfig returns a redis.Config targeting this container with a unique random KeyPrefix for test isolation.
+// NewConfig returns a redis.Config targeting this server with a unique random KeyPrefix for test isolation.
 func (r *TestRedis) NewConfig() redis.Config {
 	cfg := redis.DefaultConfig()
 	cfg.Addrs = []string{r.addr}
+	cfg.Username = r.username
+	if r.password != "" {
+		cfg.Password = config.NewSecret(r.password)
+	}
+	cfg.DB = r.db
+	cfg.TLSEnabled = r.tlsEnabled
 	cfg.KeyPrefix = "test:" + randomHexPrefix() + ":"
 	return cfg
 }
@@ -106,72 +127,156 @@ func (r *TestRedis) NewClient(tb testing.TB) *redis.Client {
 	return client
 }
 
-// Close force-removes the backing Redis container. Safe to call multiple times.
-func (r *TestRedis) Close(ctx context.Context) error {
-	if r == nil {
-		return nil
-	}
-	r.closeOnce.Do(func() {
-		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dockerCleanupTimeout)
-		defer cancel()
-		out, err := exec.CommandContext(cleanCtx, "docker", "rm", "-f", r.containerID).CombinedOutput() //nolint:gosec // G204: validated hex container ID from docker run.
-		if err != nil {
-			r.closeErr = fmt.Errorf("redistest: remove redis container %s: %w (%s)", r.containerID, err, strings.TrimSpace(string(out)))
-		}
-	})
-	return r.closeErr
+// Close is a safe idempotent no-op retained for shared-infrastructure lifecycle symmetry.
+func (r *TestRedis) Close(context.Context) error {
+	return nil
 }
 
-func runRedisContainer(ctx context.Context) (string, error) {
-	var stderr bytes.Buffer
-	cmd := exec.CommandContext(
-		ctx,
-		"docker", "run", "-d", "--rm",
-		"-p", "127.0.0.1::6379",
-		defaultRedisImage,
-		"--save", "",
-		"--appendonly", "no",
-	)
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+func verifyExternalRedisAddr(rawAddr string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), redisProbeTimeout)
+	defer cancel()
+	_, err := validateAndProbeExternalRedis(ctx, rawAddr)
+	return err
+}
+
+func validateAndProbeExternalRedis(ctx context.Context, rawAddr string) (parsedRedisEndpoint, error) {
+	parsed, err := parseAndValidateExternalRedisAddr(rawAddr)
 	if err != nil {
-		return "", fmt.Errorf("redistest: docker run %s failed: %w\n%s", defaultRedisImage, err, strings.TrimSpace(stderr.String()))
+		return parsedRedisEndpoint{}, err
 	}
-	cid := strings.TrimSpace(string(out))
-	if !dockertest.IsHexContainerID(cid) {
-		return "", fmt.Errorf("redistest: unexpected docker container ID %q", cid)
+	if _, ok := verifiedRedisCache.Load(parsed.raw); ok {
+		return parsed, nil
 	}
-	return cid, nil
+	if err := probeExternalRedisServer(ctx, parsed); err != nil {
+		return parsedRedisEndpoint{}, err
+	}
+	verifiedRedisCache.Store(parsed.raw, struct{}{})
+	return parsed, nil
 }
 
-func waitForRedisReady(ctx context.Context, addr string) error {
+func parseAndValidateExternalRedisAddr(rawAddr string) (parsedRedisEndpoint, error) {
+	trimmed := strings.TrimSpace(rawAddr)
+	if trimmed == "" {
+		return parsedRedisEndpoint{}, fmt.Errorf("redistest: %s is empty", RedisAddrEnv)
+	}
+	parsed, err := parseRedisEndpoint(trimmed)
+	if err != nil {
+		return parsedRedisEndpoint{}, err
+	}
+	if os.Getenv(testenv.AllowRemoteRedisEnv) != "1" && !testenv.IsLoopbackHost(parsed.host) {
+		return parsedRedisEndpoint{}, fmt.Errorf("redistest: refusing non-loopback redis host %q (set %s=1 to override)", parsed.host, testenv.AllowRemoteRedisEnv)
+	}
+	if err := rejectDevRedisPort(parsed.port); err != nil {
+		return parsedRedisEndpoint{}, err
+	}
+	return parsed, nil
+}
+
+func parseRedisEndpoint(trimmed string) (parsedRedisEndpoint, error) {
+	if strings.Contains(trimmed, "://") {
+		return parseRedisURL(trimmed)
+	}
+	host, port, err := net.SplitHostPort(trimmed)
+	if err != nil || host == "" || port == "" {
+		return parsedRedisEndpoint{}, fmt.Errorf("redistest: invalid %s %q (expected host:port or redis:// URL)", RedisAddrEnv, trimmed)
+	}
+	return parsedRedisEndpoint{
+		raw:  trimmed,
+		host: host,
+		port: port,
+		addr: net.JoinHostPort(host, port),
+	}, nil
+}
+
+func parseRedisURL(trimmed string) (parsedRedisEndpoint, error) {
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return parsedRedisEndpoint{}, fmt.Errorf("redistest: parse %s URL: %w", RedisAddrEnv, err)
+	}
+	if u.Scheme != "redis" && u.Scheme != "rediss" {
+		return parsedRedisEndpoint{}, fmt.Errorf("redistest: %s scheme %q must be redis or rediss", RedisAddrEnv, u.Scheme)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return parsedRedisEndpoint{}, fmt.Errorf("redistest: %s URL must specify a host", RedisAddrEnv)
+	}
+	port := u.Port()
+	if port == "" {
+		port = defaultRedisPort
+	}
+	dbIndex, err := parseRedisDBPath(u.Path)
+	if err != nil {
+		return parsedRedisEndpoint{}, err
+	}
+	var user, pw string
+	if u.User != nil {
+		user = u.User.Username()
+		pw, _ = u.User.Password()
+	}
+	return parsedRedisEndpoint{
+		raw:        trimmed,
+		host:       host,
+		port:       port,
+		addr:       net.JoinHostPort(host, port),
+		username:   user,
+		password:   pw,
+		db:         dbIndex,
+		tlsEnabled: u.Scheme == "rediss",
+	}, nil
+}
+
+func parseRedisDBPath(rawPath string) (int, error) {
+	trimmed := strings.TrimPrefix(rawPath, "/")
+	if trimmed == "" {
+		return 0, nil
+	}
+	dbIndex, err := strconv.Atoi(trimmed)
+	if err != nil || dbIndex < 0 {
+		return 0, fmt.Errorf("redistest: invalid Redis DB index %q in %s", trimmed, RedisAddrEnv)
+	}
+	return dbIndex, nil
+}
+
+func rejectDevRedisPort(port string) error {
+	if port == defaultDevRedisPort {
+		return fmt.Errorf("redistest: refusing dev Redis port %s; point %s at dedicated test infrastructure", port, RedisAddrEnv)
+	}
+	if devPort := strings.TrimSpace(os.Getenv(devRedisPortEnv)); devPort != "" && port == devPort {
+		return fmt.Errorf("redistest: refusing %s=%s; point %s at dedicated test infrastructure", devRedisPortEnv, devPort, RedisAddrEnv)
+	}
+	return nil
+}
+
+func probeExternalRedisServer(ctx context.Context, parsed parsedRedisEndpoint) error {
 	cfg := redis.DefaultConfig()
-	cfg.Addrs = []string{addr}
+	cfg.Addrs = []string{parsed.addr}
+	cfg.Username = parsed.username
+	if parsed.password != "" {
+		cfg.Password = config.NewSecret(parsed.password)
+	}
+	cfg.DB = parsed.db
+	cfg.TLSEnabled = parsed.tlsEnabled
+
 	client, err := redis.Open(cfg)
 	if err != nil {
-		return fmt.Errorf("redistest: open readiness client: %w", err)
+		return fmt.Errorf("redistest: open probe client for %s: %w", parsed.addr, err)
 	}
 	defer func() { _ = client.Close() }()
 
-	deadline := time.Now().Add(redisReadyTimeout)
-	for {
-		pingCtx, cancel := context.WithTimeout(ctx, redisPingTimeout)
-		pingErr := client.Ping(pingCtx)
-		cancel()
-		if pingErr == nil {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("redistest: redis container at %s did not become ready within %s: %w", addr, redisReadyTimeout, pingErr)
-		}
-		timer := time.NewTimer(redisPollInterval)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			return fmt.Errorf("redistest: context canceled waiting for redis container: %w", ctx.Err())
-		}
+	probeCtx, cancel := context.WithTimeout(ctx, redisProbeTimeout)
+	defer cancel()
+	rawClient, err := client.Raw(probeCtx)
+	if err != nil {
+		return fmt.Errorf("redistest: raw probe client for %s: %w", parsed.addr, err)
 	}
+	info, err := rawClient.Do(probeCtx, rawClient.B().Info().Section("server").Build()).ToString()
+	if err != nil {
+		return fmt.Errorf("redistest: INFO server at %s: %w", parsed.addr, err)
+	}
+	if !strings.Contains(info, "redis_version:8.") {
+		return fmt.Errorf("redistest: expected live Redis 8 server at %s, got non-8 INFO server", parsed.addr)
+	}
+	return nil
 }
 
 func randomHexPrefix() string {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +16,6 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgerrcode"
-	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
@@ -28,6 +28,19 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry/telemetrytest"
+)
+
+var (
+	jobsTestMigrateOpts = MigrateOptions{
+		LockNamespace: "memoh.migrate.river",
+		WorkerRoles:   []string{"role_worker"},
+		EnqueuerRoles: []string{"role_app_tenant", "role_admin_rw"},
+		ReadOnlyRoles: []string{"role_admin_ro", "role_admin_rw", "role_system_ro"},
+	}
+	jobsCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
+		TemplateKey: dbtest.MigrationFingerprint("oss_jobs", MigrateOptionsFingerprint(jobsTestMigrateOpts), migrations.FS),
+		Migrate:     migrateJobsOSSSchema,
+	})
 )
 
 type (
@@ -78,6 +91,17 @@ type (
 		buf bytes.Buffer
 	}
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(jobsCluster.RunMain(m))
+}
+
+func migrateJobsOSSSchema(ctx context.Context, cfg db.MigrateConfig) error {
+	if err := db.MigrateUp(ctx, cfg, migrations.FS); err != nil {
+		return err
+	}
+	return MigrateWithConfig(ctx, cfg, jobsTestMigrateOpts)
+}
 
 func (b *syncLogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
@@ -182,40 +206,38 @@ func TestMultiSchemaIsolationAndLeastPrivilegeRolesPostgres18(t *testing.T) {
 	const agentSchema = "agent_core"
 	const noGrantsSchema = "no_grants_jobs"
 
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
-		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := MigrateWithConfig(migCtx, cfg, MigrateOptions{
-				Schema:        defaultSchemaName,
-				LockNamespace: "test.migrate.river",
-				WorkerRoles:   []string{"role_worker"},
-				EnqueuerRoles: []string{"role_app_tenant"},
-				ReadOnlyRoles: []string{"role_admin_ro"},
-			}); err != nil {
-				return err
-			}
-			if err := MigrateWithConfig(migCtx, cfg, MigrateOptions{
-				Schema:        agentSchema,
-				LockNamespace: "test.migrate.river",
-				WorkerRoles:   []string{"role_worker"},
-				EnqueuerRoles: []string{"role_app_tenant"},
-				ReadOnlyRoles: []string{"role_admin_ro"},
-			}); err != nil {
-				return err
-			}
-			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
-				Schema:        noGrantsSchema,
-				LockNamespace: "test.migrate.river",
-			})
-		},
-	})
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewEmptyDatabase(t)
+	migCfg := db.DefaultMigrateConfig()
+	migCfg.DSN = config.NewSecret(td.Migrator)
+	if err := MigrateWithConfig(ctx, migCfg, MigrateOptions{
+		Schema:        defaultSchemaName,
+		LockNamespace: "test.migrate.river",
+		WorkerRoles:   []string{"role_worker"},
+		EnqueuerRoles: []string{"role_app_tenant"},
+		ReadOnlyRoles: []string{"role_admin_ro"},
+	}); err != nil {
+		t.Fatalf("MigrateWithConfig(public): %v", err)
+	}
+	if err := MigrateWithConfig(ctx, migCfg, MigrateOptions{
+		Schema:        agentSchema,
+		LockNamespace: "test.migrate.river",
+		WorkerRoles:   []string{"role_worker"},
+		EnqueuerRoles: []string{"role_app_tenant"},
+		ReadOnlyRoles: []string{"role_admin_ro"},
+	}); err != nil {
+		t.Fatalf("MigrateWithConfig(agent_core): %v", err)
+	}
+	if err := MigrateWithConfig(ctx, migCfg, MigrateOptions{
+		Schema:        noGrantsSchema,
+		LockNamespace: "test.migrate.river",
+	}); err != nil {
+		t.Fatalf("MigrateWithConfig(no_grants_jobs): %v", err)
+	}
 	pools := td.OpenRolePools(t)
 
 	// 1. Concurrent/repeated MigrateWithConfig is idempotent and deadlock-free under PostgreSQL
 	// advisory locking on both an already-migrated schema and a fresh unmigrated schema.
 	const freshConcurrentSchema = "fresh_concurrent_jobs"
-	migCfg := db.DefaultMigrateConfig()
-	migCfg.DSN = config.NewSecret(td.Migrator)
 	for _, targetSchema := range []string{agentSchema, freshConcurrentSchema} {
 		migCtx, migCancel := context.WithTimeout(ctx, 15*time.Second)
 		var migWG sync.WaitGroup
@@ -241,28 +263,16 @@ func TestMultiSchemaIsolationAndLeastPrivilegeRolesPostgres18(t *testing.T) {
 	}
 
 	// 2. Verify river_migration is SELECT-only for all 3 role tiers.
-	for _, tc := range []struct {
-		name string
-		dsn  string
-	}{
-		{"role_worker", td.Worker},
-		{"role_app_tenant", td.App},
-		{"role_admin_ro", td.AdminRO},
-	} {
-		conn, cErr := pgx.Connect(ctx, tc.dsn)
-		if cErr != nil {
-			t.Fatalf("connect %s: %v", tc.name, cErr)
-		}
+	for _, role := range []string{dbtest.RoleWorker, dbtest.RoleAppTenant, dbtest.RoleAdminRO} {
+		conn := td.OpenConn(t, role)
 		var count int
 		if qErr := conn.QueryRow(ctx, `SELECT count(*) FROM agent_core.river_migration`).Scan(&count); qErr != nil || count == 0 {
-			_ = conn.Close(context.WithoutCancel(ctx))
-			t.Fatalf("%s SELECT agent_core.river_migration = (%d, %v), want >0", tc.name, count, qErr)
+			t.Fatalf("%s SELECT agent_core.river_migration = (%d, %v), want >0", role, count, qErr)
 		}
 		_, insErr := conn.Exec(ctx, `INSERT INTO agent_core.river_migration (line, version) VALUES ('evil', 999999)`)
 		dbtest.AssertSQLState(t, insErr, pgerrcode.InsufficientPrivilege)
 		_, delErr := conn.Exec(ctx, `DELETE FROM agent_core.river_migration`)
 		dbtest.AssertSQLState(t, delErr, pgerrcode.InsufficientPrivilege)
-		_ = conn.Close(context.WithoutCancel(ctx))
 	}
 
 	// 3. Verify EnqueuerRoles least privilege on agent_core and zero cross-talk with public.
@@ -283,11 +293,7 @@ func TestMultiSchemaIsolationAndLeastPrivilegeRolesPostgres18(t *testing.T) {
 		t.Fatalf("public Insert with same key must be isolated from agent_core: (%+v, %v)", publicRes, err)
 	}
 
-	appConn, err := pgx.Connect(ctx, td.App)
-	if err != nil {
-		t.Fatalf("connect role_app_tenant: %v", err)
-	}
-	t.Cleanup(func() { _ = appConn.Close(context.WithoutCancel(ctx)) })
+	appConn := td.OpenConn(t, dbtest.RoleAppTenant)
 	_, appDelErr := appConn.Exec(ctx, `DELETE FROM agent_core.river_job WHERE id = $1`, agentRes.JobID)
 	dbtest.AssertSQLState(t, appDelErr, pgerrcode.InsufficientPrivilege)
 	_, appLeaderErr := appConn.Exec(ctx, `SELECT count(*) FROM agent_core.river_leader`)
@@ -296,11 +302,7 @@ func TestMultiSchemaIsolationAndLeastPrivilegeRolesPostgres18(t *testing.T) {
 	dbtest.AssertSQLState(t, appQueueErr, pgerrcode.InsufficientPrivilege)
 
 	// 4. Verify ReadOnlyRoles and noGrantsSchema isolation.
-	roConn, err := pgx.Connect(ctx, td.AdminRO)
-	if err != nil {
-		t.Fatalf("connect role_admin_ro: %v", err)
-	}
-	t.Cleanup(func() { _ = roConn.Close(context.WithoutCancel(ctx)) })
+	roConn := td.OpenConn(t, dbtest.RoleAdminRO)
 	var roCount int
 	if qErr := roConn.QueryRow(ctx, `SELECT count(*) FROM agent_core.river_job`).Scan(&roCount); qErr != nil || roCount != 1 {
 		t.Fatalf("role_admin_ro SELECT agent_core.river_job = (%d, %v), want 1", roCount, qErr)
@@ -383,17 +385,7 @@ func TestIdempotencyUniquePoisonPillAndTxRollbackPostgres18(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
-		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
-				LockNamespace: "test.idemp.river",
-				WorkerRoles:   []string{"role_worker"},
-				EnqueuerRoles: []string{"role_app_tenant"},
-				ReadOnlyRoles: []string{"role_admin_ro"},
-			})
-		},
-	})
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	var uniqueRuns, poisonRuns atomic.Int32
@@ -557,17 +549,7 @@ func TestClientRuntimeControlsSnoozeBackoffDiscardAndPanicStackPostgres18(t *tes
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
-		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
-				LockNamespace: "test.controls.river",
-				WorkerRoles:   []string{"role_worker"},
-				EnqueuerRoles: []string{"role_app_tenant"},
-				ReadOnlyRoles: []string{"role_admin_ro"},
-			})
-		},
-	})
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	prov := telemetrytest.NewProviders(t)
@@ -894,21 +876,21 @@ func TestMultiWorkerPeriodicContentionFanoutRescanAndRunLoopPanicSurvivalPostgre
 
 	ctx := t.Context()
 	const isolatedRiver = "periodic_isolated_river"
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
-		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
-				return err
-			}
-			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
-				Schema:        isolatedRiver,
-				LockNamespace: "test.periodic.isolated",
-				WorkerRoles:   []string{"role_worker"},
-				EnqueuerRoles: []string{"role_app_tenant", "role_admin_rw"},
-				ReadOnlyRoles: []string{"role_admin_ro", "role_admin_rw"},
-			})
-		},
-	})
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewEmptyDatabase(t)
+	migCfg := db.DefaultMigrateConfig()
+	migCfg.DSN = config.NewSecret(td.Migrator)
+	if err := db.MigrateUp(ctx, migCfg, migrations.FS); err != nil {
+		t.Fatalf("db.MigrateUp: %v", err)
+	}
+	if err := MigrateWithConfig(ctx, migCfg, MigrateOptions{
+		Schema:        isolatedRiver,
+		LockNamespace: "test.periodic.isolated",
+		WorkerRoles:   []string{"role_worker"},
+		EnqueuerRoles: []string{"role_app_tenant", "role_admin_rw"},
+		ReadOnlyRoles: []string{"role_admin_ro", "role_admin_rw"},
+	}); err != nil {
+		t.Fatalf("MigrateWithConfig(%s): %v", isolatedRiver, err)
+	}
 	pools := td.OpenRolePools(t)
 
 	// 1. 4 concurrent worker replicas racing SKIP LOCKED on CatchUp (5 overdue hours) + repeated pause/trigger idempotency + fanout rescan dedup.
@@ -1173,30 +1155,12 @@ func TestMultiWorkerPeriodicContentionFanoutRescanAndRunLoopPanicSurvivalPostgre
 	}
 }
 
-func startJobsTemplateCluster(t *testing.T) *dbtest.TemplateCluster {
-	t.Helper()
-	return dbtest.StartCluster(t, dbtest.ClusterSpec{
-		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
-				return err
-			}
-			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
-				LockNamespace: "test.kernel.river",
-				WorkerRoles:   []string{"role_worker"},
-				EnqueuerRoles: []string{"role_app_tenant"},
-				ReadOnlyRoles: []string{"role_admin_ro"},
-			})
-		},
-	})
-}
-
 func TestSoftStopDoesNotTriggerOnDiscardPrematurely(t *testing.T) {
 	t.Parallel()
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := startJobsTemplateCluster(t)
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	var (
@@ -1320,8 +1284,7 @@ func TestDiscardReconcilerHealsRescuerDiscardedAndExplainIndex(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := startJobsTemplateCluster(t)
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	var (
@@ -1520,15 +1483,10 @@ func TestDiscardReconcilerHealsRescuerDiscardedAndExplainIndex(t *testing.T) {
 	); err != nil {
 		t.Fatalf("seed river_job rows for EXPLAIN: %v", err)
 	}
-	migConn, err := pgx.Connect(ctx, td.Migrator)
-	if err != nil {
-		t.Fatalf("connect migrator for VACUUM ANALYZE: %v", err)
-	}
+	migConn := td.OpenMigrator(t)
 	if _, err = migConn.Exec(ctx, `VACUUM ANALYZE public.river_job`); err != nil {
-		_ = migConn.Close(ctx)
 		t.Fatalf("VACUUM ANALYZE public.river_job: %v", err)
 	}
-	_ = migConn.Close(ctx)
 
 	now := time.Now().UTC()
 	var planLines []string
@@ -1574,8 +1532,7 @@ func TestHandleErrorMetadataDropStillReconcilesAndRemoteCancelSnoozePG18(t *test
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := startJobsTemplateCluster(t)
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	// 1. Simulate a transient DB drop during HandleError (pool=nil so HandleError cannot write
@@ -1722,8 +1679,7 @@ func TestRecoverySweeperPoisonPillCooldownPG18(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := startJobsTemplateCluster(t)
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	enq, err := NewEnqueuer(pools.Worker)
@@ -1813,8 +1769,7 @@ func TestFinalAttemptPanicDBOutageStillReconcilesPG18(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := startJobsTemplateCluster(t)
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	var (
@@ -1953,8 +1908,7 @@ func TestRemoteCancelRaceNonRunningAndRetryJobClearsMetadataPG18(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := startJobsTemplateCluster(t)
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	var (
@@ -2186,8 +2140,7 @@ func TestRetryJobRacingDiscardReconcilerFencesMarkDoneAndEPQPG18(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := startJobsTemplateCluster(t)
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	var (
@@ -2344,15 +2297,10 @@ func TestRetryJobRacingDiscardReconcilerFencesMarkDoneAndEPQPG18(t *testing.T) {
 	); err != nil {
 		t.Fatalf("seed noise rows for EPQ EXPLAIN: %v", err)
 	}
-	migConn, err := pgx.Connect(ctx, td.Migrator)
-	if err != nil {
-		t.Fatalf("connect migrator for VACUUM ANALYZE: %v", err)
-	}
+	migConn := td.OpenMigrator(t)
 	if _, err = migConn.Exec(ctx, `VACUUM ANALYZE public.river_job`); err != nil {
-		_ = migConn.Close(ctx)
 		t.Fatalf("VACUUM ANALYZE public.river_job: %v", err)
 	}
-	_ = migConn.Close(ctx)
 
 	now := time.Now().UTC()
 	planTx, err := pools.Worker.RawPool().Begin(ctx)

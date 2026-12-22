@@ -6,7 +6,7 @@ This guide shows you how to deploy standalone `memoh-oss` for yourself or a smal
 
 By default, `memoh-oss` runs in single-tenant mode and exposes only port `:18080`. It includes Argon2id local password login, a first-run web setup flow, and an in-memory rate limiter. You do not need Redis, an SMTP server, or an external identity provider to start.
 
-The 2-container Compose stack in [`deploy/compose.yaml`](../deploy/compose.yaml) runs only `memoh-oss` and `postgres:18-alpine`. It boots from environment variables, needs no YAML config file, and mounts a persistent `memoh_data` volume at `/var/lib/memoh` so local avatar uploads work out of the box without S3.
+The 2-container Compose stack in [`deploy/compose.yaml`](../deploy/compose.yaml) runs only `memoh-oss` and `postgres:18-alpine`. On first database initialization, [`deploy/postgres/init-roles.sh`](../deploy/postgres/init-roles.sh) creates the least-privilege `NOSUPERUSER NOBYPASSRLS` roles (`role_migrator`, `role_app_tenant`, `role_worker`, `role_admin_ro`, `role_admin_rw`, and `role_system_ro`) so `memoh-oss` never connects as the PostgreSQL superuser and `FORCE ROW LEVEL SECURITY` stays active out of the box. It boots from environment variables, needs no YAML config file, and mounts a persistent `memoh_data` volume at `/var/lib/memoh` so local avatar uploads work out of the box without S3.
 
 Follow these steps to start a 2-container instance:
 
@@ -17,7 +17,7 @@ Follow these steps to start a 2-container instance:
    export MEMOH_SECRET_KEY="$(openssl rand -hex 32)"
    ```
 
-   Docker Compose wires `POSTGRES_PASSWORD` into `MEMOH_DB__DSN` and `MEMOH_SECRET_KEY` into `MEMOH_SECURITY__SECRET_KEY`.
+   Docker Compose uses `POSTGRES_PASSWORD` for PostgreSQL bootstrap and defaults the passwords of `role_migrator`, `role_app_tenant`, and `role_worker` (which you can override independently via `MEMOH_DB_MIGRATOR_PASSWORD`, `MEMOH_DB_APP_PASSWORD`, and `MEMOH_DB_WORKER_PASSWORD`), and wires `MEMOH_SECRET_KEY` into `MEMOH_SECURITY__SECRET_KEY`. Because [`deploy/compose.yaml`](../deploy/compose.yaml) interpolates these password variables directly into PostgreSQL URI DSNs, use URL-safe values (such as hex from `openssl rand -hex 24`) and avoid unencoded URI-reserved characters (`@`, `:`, `/`, `?`, `#`, `%`, `+`).
 
 2. Start PostgreSQL 18 and `memoh-oss`:
 

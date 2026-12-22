@@ -18,7 +18,7 @@ func TestSingleScopedReadAndDeferredReadPostgres18(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{})
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{})
 	td := cluster.NewDatabase(t)
 	p := td.OpenRolePool(t, dbtest.RoleAppTenant, 2)
 
@@ -148,13 +148,7 @@ func TestSingleScopedReadAndDeferredReadPostgres18(t *testing.T) {
 
 	// 7. Deferred-setup WithinGlobalRead supports SendBatch as first statement followed by a 2nd query.
 	if err := p.WithinGlobalRead(ctx, nil, func(txCtx context.Context, r db.GlobalReader) error {
-		type batchSender interface {
-			SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
-		}
-		bs, ok := raw.UnwrapGlobalReader(r).(batchSender)
-		if !ok {
-			t.Fatal("expected deferred read DBTX to support SendBatch")
-		}
+		bs := raw.UnwrapActiveGlobalTx(r)
 		var b pgx.Batch
 		b.Queue("SELECT current_setting('app.global_tx', true)")
 		b.Queue("SELECT 99")

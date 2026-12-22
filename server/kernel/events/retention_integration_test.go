@@ -2,6 +2,7 @@ package events_test
 
 import (
 	"context"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,7 +10,6 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgerrcode"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -19,17 +19,33 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
+var (
+	eventsTestRiverOpts = jobs.MigrateOptions{
+		WorkerRoles:   []string{dbtest.RoleWorker},
+		EnqueuerRoles: []string{dbtest.RoleAppTenant, dbtest.RoleAdminRW},
+		ReadOnlyRoles: []string{dbtest.RoleAdminRO},
+	}
+	eventsCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
+		TemplateKey: dbtest.MigrationFingerprint("oss_events", jobs.MigrateOptionsFingerprint(eventsTestRiverOpts), migrations.FS),
+		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
+			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
+				return err
+			}
+			return jobs.MigrateWithConfig(migCtx, cfg, eventsTestRiverOpts)
+		},
+	})
+)
+
+func TestMain(m *testing.M) {
+	os.Exit(eventsCluster.RunMain(m))
+}
+
 func TestRetentionPurgePostgres18RoleIsolation(t *testing.T) {
 	t.Parallel()
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
-		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			return db.MigrateUp(migCtx, cfg, migrations.FS)
-		},
-	})
-	td := cluster.NewDatabase(t)
+	td := eventsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -56,28 +72,13 @@ func TestRetentionPurgePostgres18RoleIsolation(t *testing.T) {
 	}
 
 	// 1. Non-worker roles (role_app_tenant, role_admin_ro, role_admin_rw, role_system_ro) must be denied DELETE on sys_event_inbox.
-	for _, tc := range []struct {
-		name string
-		dsn  string
-	}{
-		{name: dbtest.RoleAppTenant, dsn: td.App},
-		{name: dbtest.RoleAdminRO, dsn: td.AdminRO},
-		{name: dbtest.RoleAdminRW, dsn: td.AdminRW},
-	} {
-		conn, connErr := pgx.Connect(ctx, tc.dsn)
-		if connErr != nil {
-			t.Fatalf("connect %s: %v", tc.name, connErr)
-		}
+	for _, role := range []string{dbtest.RoleAppTenant, dbtest.RoleAdminRO, dbtest.RoleAdminRW} {
+		conn := td.OpenConn(t, role)
 		_, delErr := conn.Exec(ctx, `DELETE FROM public.sys_event_inbox WHERE event_id = $1`, evtOldA)
-		_ = conn.Close(ctx)
 		dbtest.AssertSQLState(t, delErr, pgerrcode.InsufficientPrivilege)
 	}
 
-	bareWorkerConn, err := pgx.Connect(ctx, td.Worker)
-	if err != nil {
-		t.Fatalf("connect bare role_worker: %v", err)
-	}
-	t.Cleanup(func() { _ = bareWorkerConn.Close(context.WithoutCancel(ctx)) })
+	bareWorkerConn := td.OpenConn(t, dbtest.RoleWorker)
 
 	sysTx, err := bareWorkerConn.Begin(ctx)
 	if err != nil {
@@ -115,29 +116,12 @@ func TestRetentionPurgePostgres18RoleIsolation(t *testing.T) {
 	}
 }
 
-func startEventsTemplateCluster(t *testing.T) *dbtest.TemplateCluster {
-	t.Helper()
-	return dbtest.StartCluster(t, dbtest.ClusterSpec{
-		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
-				return err
-			}
-			return jobs.MigrateWithConfig(migCtx, cfg, jobs.MigrateOptions{
-				WorkerRoles:   []string{dbtest.RoleWorker},
-				EnqueuerRoles: []string{dbtest.RoleAppTenant, dbtest.RoleAdminRW},
-				ReadOnlyRoles: []string{dbtest.RoleAdminRO},
-			})
-		},
-	})
-}
-
 func TestRelayWorkerRollingUpgradeSkewPostgres18(t *testing.T) {
 	t.Parallel()
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := startEventsTemplateCluster(t)
-	td := cluster.NewDatabase(t)
+	td := eventsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	enq, err := jobs.NewEnqueuer(pools.Worker)
@@ -309,8 +293,7 @@ func TestRelayWorkerRemovalAndRollbackDeliverLiveSubscriberPG18(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := startEventsTemplateCluster(t)
-	td := cluster.NewDatabase(t)
+	td := eventsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	enq, err := jobs.NewEnqueuer(pools.Worker)

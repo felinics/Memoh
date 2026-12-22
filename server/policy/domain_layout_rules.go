@@ -3,13 +3,20 @@ package policy
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"path"
 	"strconv"
 	"strings"
 )
 
 const (
+	osExecImportPath       = "os/exec"
+	execCommandFunc        = "Command"
+	execCommandContextFunc = "CommandContext"
+	execLookPathFunc       = "LookPath"
+
 	ruleIntegrationTestOnly         = "rule_integration_test_only"
+	ruleNoDockerInTests             = "rule_no_docker_in_tests"
 	ruleDomainRootNoInternalExports = "rule_g_domain_root_no_internal_exports"
 	ruleCrossDomainDBTx             = "rule5_no_cross_domain_db_tx"
 )
@@ -47,6 +54,184 @@ func checkRuleIntegrationTestOnly(pf parsedGoFile, rules Rules) []Violation {
 		Line:    1,
 		Message: "server/domains/<domain>/internal/integration/ may contain only *_test.go files",
 	}}
+}
+
+func checkRuleNoDockerInTests(pf parsedGoFile, rules Rules) []Violation {
+	if !isDockerForbiddenFile(pf.relPath, rules) {
+		return nil
+	}
+
+	aliases, hasDot := collectOSExecImportBindings(pf.astFile)
+	if len(aliases) == 0 && !hasDot {
+		return nil
+	}
+
+	var nonDotIdents map[*ast.Ident]bool
+	if hasDot {
+		nonDotIdents = collectNonDotReferenceIdents(pf.astFile)
+	}
+	constStrings := collectFileStringConstants(pf.astFile)
+
+	var out []Violation
+	ast.Inspect(pf.astFile, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		fnName, matched := matchOSExecCommandCall(call.Fun, aliases, hasDot, nonDotIdents)
+		if !matched {
+			return true
+		}
+		argIdx := 0
+		if fnName == execCommandContextFunc {
+			argIdx = 1
+		}
+		if len(call.Args) <= argIdx {
+			return true
+		}
+		cmdName, ok := resolveStringExpr(call.Args[argIdx], constStrings)
+		if !ok || !isDockerBinaryName(cmdName) {
+			return true
+		}
+		out = append(out, Violation{
+			Rule:    ruleNoDockerInTests,
+			File:    pf.relPath,
+			Line:    pf.fset.Position(call.Pos()).Line,
+			Message: fmt.Sprintf("test/runtime file %q must not invoke docker via os/exec.%s (use external MEMOH_TEST_* infrastructure via dbtest/redistest instead)", pf.relPath, fnName),
+		})
+		return true
+	})
+	return out
+}
+
+func isDockerForbiddenFile(relPath string, rules Rules) bool {
+	if strings.HasSuffix(relPath, "_test.go") {
+		return true
+	}
+	if strings.HasPrefix(relPath, "server/domains/") ||
+		strings.HasPrefix(relPath, "server/kernel/") ||
+		strings.HasPrefix(relPath, "server/bootstrap/") ||
+		strings.HasPrefix(relPath, "server/e2e/") {
+		return true
+	}
+	return inAnyDir(relPath, rules.NoDockerDirs)
+}
+
+func collectOSExecImportBindings(file *ast.File) (map[string]bool, bool) {
+	aliases := make(map[string]bool)
+	hasDot := false
+	for _, imp := range file.Imports {
+		if imp.Path == nil {
+			continue
+		}
+		pkgPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || pkgPath != osExecImportPath {
+			continue
+		}
+		if imp.Name == nil {
+			aliases["exec"] = true
+			continue
+		}
+		switch imp.Name.Name {
+		case "_":
+			continue
+		case ".":
+			hasDot = true
+		default:
+			aliases[imp.Name.Name] = true
+		}
+	}
+	return aliases, hasDot
+}
+
+func isOSExecDockerFuncName(name string) bool {
+	return name == execCommandFunc || name == execCommandContextFunc || name == execLookPathFunc
+}
+
+func matchOSExecCommandCall(
+	fun ast.Expr,
+	aliases map[string]bool,
+	hasDot bool,
+	nonDotIdents map[*ast.Ident]bool,
+) (string, bool) {
+	switch f := fun.(type) {
+	case *ast.SelectorExpr:
+		id, ok := f.X.(*ast.Ident)
+		if !ok || !aliases[id.Name] {
+			return "", false
+		}
+		if isOSExecDockerFuncName(f.Sel.Name) {
+			return f.Sel.Name, true
+		}
+	case *ast.Ident:
+		if hasDot && !nonDotIdents[f] && isOSExecDockerFuncName(f.Name) {
+			return f.Name, true
+		}
+	}
+	return "", false
+}
+
+func collectFileStringConstants(file *ast.File) map[string]string {
+	consts := make(map[string]string)
+	ast.Inspect(file, func(n ast.Node) bool {
+		gd, ok := n.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			return true
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if i >= len(vs.Values) {
+					break
+				}
+				if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if unq, err := strconv.Unquote(lit.Value); err == nil {
+						consts[name.Name] = unq
+					}
+				}
+			}
+		}
+		return true
+	})
+	return consts
+}
+
+func resolveStringExpr(expr ast.Expr, constStrings map[string]string) (string, bool) {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		expr = paren.X
+	}
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
+		}
+		unq, err := strconv.Unquote(e.Value)
+		if err != nil {
+			return "", false
+		}
+		return unq, true
+	case *ast.Ident:
+		val, ok := constStrings[e.Name]
+		return val, ok
+	default:
+		return "", false
+	}
+}
+
+func isDockerBinaryName(raw string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/")))
+	if normalized == "" {
+		return false
+	}
+	base := path.Base(normalized)
+	return base == "docker" || base == "docker.exe" || base == "docker-compose" || base == "docker-compose.exe"
 }
 
 func checkRuleGDomainRootNoInternalExports(pf parsedGoFile, rules Rules) []Violation {

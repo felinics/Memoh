@@ -12,11 +12,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgerrcode"
-	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"go.opentelemetry.io/otel/attribute"
 
-	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
@@ -28,20 +26,7 @@ func TestDurablePeriodicSchedulerPostgres18EndToEndAndRoleGrants(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
-		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
-				return err
-			}
-			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
-				LockNamespace: "memoh.migrate.river",
-				WorkerRoles:   []string{"role_worker"},
-				EnqueuerRoles: []string{"role_app_tenant", "role_admin_rw"},
-				ReadOnlyRoles: []string{"role_admin_ro", "role_admin_rw", "role_system_ro"},
-			})
-		},
-	})
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	var (
@@ -153,21 +138,13 @@ func TestDurablePeriodicSchedulerPostgres18EndToEndAndRoleGrants(t *testing.T) {
 		t.Fatalf("SetPeriodicSchedulePausedTx(pause): %v", pauseErr)
 	}
 
-	adminRWConn, err := pgx.Connect(ctx, td.AdminRW)
-	if err != nil {
-		t.Fatalf("connect role_admin_rw: %v", err)
-	}
-	t.Cleanup(func() { _ = adminRWConn.Close(context.WithoutCancel(ctx)) })
+	adminRWConn := td.OpenConn(t, dbtest.RoleAdminRW)
 	_, badUpdErr := adminRWConn.Exec(ctx, `UPDATE public.sys_periodic_schedules SET next_run_at = now() WHERE id = 'test.skip_ticker'`)
 	dbtest.AssertSQLState(t, badUpdErr, pgerrcode.InsufficientPrivilege)
 	_, badDelErr := adminRWConn.Exec(ctx, `DELETE FROM public.sys_periodic_schedules WHERE id = 'test.skip_ticker'`)
 	dbtest.AssertSQLState(t, badDelErr, pgerrcode.InsufficientPrivilege)
 
-	appConn, err := pgx.Connect(ctx, td.App)
-	if err != nil {
-		t.Fatalf("connect role_app_tenant: %v", err)
-	}
-	t.Cleanup(func() { _ = appConn.Close(context.WithoutCancel(ctx)) })
+	appConn := td.OpenConn(t, dbtest.RoleAppTenant)
 	_, appPauseErr := appConn.Exec(ctx, `UPDATE public.sys_periodic_schedules SET paused_at = now() WHERE id = 'test.skip_ticker'`)
 	dbtest.AssertSQLState(t, appPauseErr, pgerrcode.InsufficientPrivilege)
 	_, appDelErr := appConn.Exec(ctx, `DELETE FROM public.sys_periodic_schedules WHERE id = 'test.skip_ticker'`)
@@ -289,15 +266,10 @@ func TestDurablePeriodicSchedulerPostgres18EndToEndAndRoleGrants(t *testing.T) {
 	}); seedErr != nil {
 		t.Fatalf("seed schedules for EXPLAIN: %v", seedErr)
 	}
-	migConn, err := pgx.Connect(ctx, td.Migrator)
-	if err != nil {
-		t.Fatalf("connect migrator for VACUUM ANALYZE: %v", err)
-	}
+	migConn := td.OpenMigrator(t)
 	if _, vacErr := migConn.Exec(ctx, `VACUUM ANALYZE public.sys_periodic_schedules`); vacErr != nil {
-		_ = migConn.Close(ctx)
 		t.Fatalf("VACUUM ANALYZE: %v", vacErr)
 	}
-	_ = migConn.Close(ctx)
 
 	var planLines []string
 	claimSQL := buildPeriodicSQL(defaultSchemaName, defaultSchemaName).claimDueOrTriggered
@@ -415,20 +387,7 @@ func TestPeriodicJobEnrichmentRunHistoryAndExplainPostgres18(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
-		Migrate: func(migCtx context.Context, cfg db.MigrateConfig) error {
-			if err := db.MigrateUp(migCtx, cfg, migrations.FS); err != nil {
-				return err
-			}
-			return MigrateWithConfig(migCtx, cfg, MigrateOptions{
-				LockNamespace: "memoh.migrate.river",
-				WorkerRoles:   []string{"role_worker"},
-				EnqueuerRoles: []string{"role_app_tenant", "role_admin_rw"},
-				ReadOnlyRoles: []string{"role_admin_ro", "role_admin_rw", "role_system_ro"},
-			})
-		},
-	})
-	td := cluster.NewDatabase(t)
+	td := jobsCluster.NewDatabase(t)
 	pools := td.OpenRolePools(t)
 
 	var (
@@ -713,15 +672,10 @@ func TestPeriodicJobEnrichmentRunHistoryAndExplainPostgres18(t *testing.T) {
 	}); seedErr != nil {
 		t.Fatalf("seed river_job rows for EXPLAIN: %v", seedErr)
 	}
-	migConn, err := pgx.Connect(ctx, td.Migrator)
-	if err != nil {
-		t.Fatalf("connect migrator for VACUUM ANALYZE river_job: %v", err)
-	}
+	migConn := td.OpenMigrator(t)
 	if _, vacErr := migConn.Exec(ctx, `VACUUM ANALYZE public.river_job`); vacErr != nil {
-		_ = migConn.Close(ctx)
 		t.Fatalf("VACUUM ANALYZE public.river_job: %v", vacErr)
 	}
-	_ = migConn.Close(ctx)
 
 	listRunsSQL := buildPeriodicSQL(defaultSchemaName, defaultSchemaName).listRuns
 	rows, err := raw.UnwrapGlobalReader(pools.AdminRO).Query(

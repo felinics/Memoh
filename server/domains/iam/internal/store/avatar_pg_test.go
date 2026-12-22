@@ -24,7 +24,7 @@ func TestAvatarMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
 		Migrate: migrateStoreOSSSchema,
 	})
 	testDB := cluster.NewDatabase(t)

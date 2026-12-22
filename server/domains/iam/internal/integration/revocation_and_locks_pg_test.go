@@ -67,7 +67,7 @@ func newOSSConcurrencyFixture(t *testing.T, maxTenantsPerUser int) *ossConcurren
 	t.Helper()
 	dbtest.RequirePostgres(t)
 
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
 		Migrate: migrateIAMOSSSchema,
 	})
 	testDB := cluster.NewDatabase(t)

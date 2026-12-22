@@ -34,16 +34,13 @@ const (
 	explainRollbackTimeout     = 5 * time.Second
 	explainSeedTimeout         = 2 * time.Minute
 	explainSeedCloseTimeout    = 15 * time.Second
-	explainTemplateDBName      = "seeded_template_db"
 	explainResetGUCsSQL        = "SELECT set_config('app.tenant_id', $1, true), set_config('app.global_tx', $2, true), set_config('app.actor_id', $3, true)"
 	explainSetExtraGUCSQL      = "SELECT set_config($1, $2, true)"
 	explainSetSystemRoleSQL    = "SET LOCAL ROLE role_system_ro"
 	explainVerifyRoleQuerySQL  = "SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
 )
 
-// ExplainQuerier matches pgx.Tx, *pgx.Conn, and *pgxpool.Pool for executing EXPLAIN queries.
-type ExplainQuerier interface {
-	// QueryRow executes a single-row PostgreSQL statement and returns the resulting row.
+type explainQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
@@ -113,8 +110,7 @@ type explainDocument struct {
 	Plan PlanNode `json:"Plan"`
 }
 
-// ParseExplainJSON decodes a PostgreSQL 18 EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) payload into ExplainPlan.
-func ParseExplainJSON(raw []byte) (ExplainPlan, error) {
+func parseExplainJSON(raw []byte) (ExplainPlan, error) {
 	var docs []explainDocument
 	if err := json.Unmarshal(raw, &docs); err != nil {
 		return ExplainPlan{}, fmt.Errorf("harness: unmarshal explain JSON: %w", err)
@@ -145,8 +141,7 @@ func ParseExplainJSON(raw []byte) (ExplainPlan, error) {
 	}, nil
 }
 
-// ExplainQuery executes EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) for query on q and parses the plan.
-func ExplainQuery(ctx context.Context, q ExplainQuerier, query string, args ...any) (ExplainPlan, error) {
+func explainQuery(ctx context.Context, q explainQuerier, query string, args ...any) (ExplainPlan, error) {
 	if q == nil {
 		return ExplainPlan{}, errors.New("harness: explain querier must not be nil")
 	}
@@ -158,13 +153,10 @@ func ExplainQuery(ctx context.Context, q ExplainQuerier, query string, args ...a
 	if err := q.QueryRow(ctx, explainPrefix+trimmed, args...).Scan(&raw); err != nil {
 		return ExplainPlan{}, fmt.Errorf("harness: execute explain: %w", err)
 	}
-	return ParseExplainJSON(raw)
+	return parseExplainJSON(raw)
 }
 
-// ExplainGenericPlanQuery executes SET LOCAL plan_cache_mode = force_generic_plan followed by
-// EXPLAIN (GENERIC_PLAN, FORMAT JSON) over the raw PostgreSQL simple query protocol so every
-// typed $N parameter placeholder is planned strictly as a generic plan without parameter sniffing.
-func ExplainGenericPlanQuery(ctx context.Context, tx pgx.Tx, query string) (ExplainPlan, error) {
+func explainGenericPlanQuery(ctx context.Context, tx pgx.Tx, query string) (ExplainPlan, error) {
 	if tx == nil {
 		return ExplainPlan{}, errors.New("harness: explain tx must not be nil")
 	}
@@ -182,11 +174,11 @@ func ExplainGenericPlanQuery(ctx context.Context, tx pgx.Tx, query string) (Expl
 	if len(results) == 0 || len(results[0].Rows) == 0 || len(results[0].Rows[0]) == 0 {
 		return ExplainPlan{}, errors.New("harness: generic explain returned no plan payload")
 	}
-	return ParseExplainJSON(results[0].Rows[0][0])
+	return parseExplainJSON(results[0].Rows[0][0])
 }
 
-// ExplainGenericPlanTenantRead runs ExplainGenericPlanQuery inside a READ ONLY transaction with app.tenant_id set
-// on a verified non-bypass runtime role pool.
+// ExplainGenericPlanTenantRead runs a forced-generic-plan EXPLAIN inside a READ ONLY transaction with
+// app.tenant_id set on a verified non-bypass runtime role pool.
 func ExplainGenericPlanTenantRead(ctx context.Context, pool *db.Pool, tenantID uuid.UUID, query string) (ExplainPlan, error) {
 	if tenantID == uuid.Nil() {
 		return ExplainPlan{}, db.ErrInvalidTenantID
@@ -194,8 +186,8 @@ func ExplainGenericPlanTenantRead(ctx context.Context, pool *db.Pool, tenantID u
 	return runScopedGenericExplain(ctx, pool, tenantID.String(), "", "", nil, query)
 }
 
-// ExplainGenericPlanActorRead runs ExplainGenericPlanQuery inside a READ ONLY transaction with app.actor_id set
-// on a verified non-bypass runtime role pool.
+// ExplainGenericPlanActorRead runs a forced-generic-plan EXPLAIN inside a READ ONLY transaction with
+// app.actor_id set on a verified non-bypass runtime role pool.
 func ExplainGenericPlanActorRead(ctx context.Context, pool *db.Pool, actorID uuid.UUID, query string) (ExplainPlan, error) {
 	if actorID == uuid.Nil() {
 		return ExplainPlan{}, db.ErrInvalidActorID
@@ -203,8 +195,8 @@ func ExplainGenericPlanActorRead(ctx context.Context, pool *db.Pool, actorID uui
 	return runScopedGenericExplain(ctx, pool, "", "", actorID.String(), nil, query)
 }
 
-// ExplainGenericPlanGlobalRead runs ExplainGenericPlanQuery inside a READ ONLY transaction with app.global_tx='on'
-// and optional extra GUCs on a verified non-bypass runtime role pool.
+// ExplainGenericPlanGlobalRead runs a forced-generic-plan EXPLAIN inside a READ ONLY transaction with
+// app.global_tx='on' and optional extra GUCs on a verified non-bypass runtime role pool.
 func ExplainGenericPlanGlobalRead(
 	ctx context.Context,
 	pool *db.Pool,
@@ -214,7 +206,7 @@ func ExplainGenericPlanGlobalRead(
 	return runScopedGenericExplain(ctx, pool, "", "on", "", extraGUCs, query)
 }
 
-// ExplainTenantRead runs ExplainQuery inside a READ ONLY transaction with app.tenant_id set on a non-bypass role pool.
+// ExplainTenantRead runs EXPLAIN (ANALYZE, BUFFERS) inside a READ ONLY transaction with app.tenant_id set on a non-bypass role pool.
 func ExplainTenantRead(ctx context.Context, pool *db.Pool, tenantID uuid.UUID, query string, args ...any) (ExplainPlan, error) {
 	if tenantID == uuid.Nil() {
 		return ExplainPlan{}, db.ErrInvalidTenantID
@@ -222,7 +214,7 @@ func ExplainTenantRead(ctx context.Context, pool *db.Pool, tenantID uuid.UUID, q
 	return runScopedExplain(ctx, pool, pgx.ReadOnly, tenantID.String(), "", "", nil, false, query, args...)
 }
 
-// ExplainActorRead runs ExplainQuery inside a READ ONLY transaction with app.actor_id set on a non-bypass role pool.
+// ExplainActorRead runs EXPLAIN (ANALYZE, BUFFERS) inside a READ ONLY transaction with app.actor_id set on a non-bypass role pool.
 func ExplainActorRead(ctx context.Context, pool *db.Pool, actorID uuid.UUID, query string, args ...any) (ExplainPlan, error) {
 	if actorID == uuid.Nil() {
 		return ExplainPlan{}, db.ErrInvalidActorID
@@ -230,7 +222,7 @@ func ExplainActorRead(ctx context.Context, pool *db.Pool, actorID uuid.UUID, que
 	return runScopedExplain(ctx, pool, pgx.ReadOnly, "", "", actorID.String(), nil, false, query, args...)
 }
 
-// ExplainGlobalRead runs ExplainQuery inside a READ ONLY transaction with app.global_tx='on' and optional extra GUCs.
+// ExplainGlobalRead runs EXPLAIN (ANALYZE, BUFFERS) inside a READ ONLY transaction with app.global_tx='on' and optional extra GUCs.
 func ExplainGlobalRead(
 	ctx context.Context,
 	pool *db.Pool,
@@ -241,12 +233,12 @@ func ExplainGlobalRead(
 	return runScopedExplain(ctx, pool, pgx.ReadOnly, "", "on", "", extraGUCs, false, query, args...)
 }
 
-// ExplainSystemRead runs ExplainQuery inside a READ ONLY transaction after SET LOCAL ROLE role_system_ro on workerPool.
+// ExplainSystemRead runs EXPLAIN (ANALYZE, BUFFERS) inside a READ ONLY transaction after SET LOCAL ROLE role_system_ro on workerPool.
 func ExplainSystemRead(ctx context.Context, workerPool *db.Pool, query string, args ...any) (ExplainPlan, error) {
 	return runScopedExplain(ctx, workerPool, pgx.ReadOnly, "", "", "", nil, true, query, args...)
 }
 
-// ExplainRollbackTx runs ExplainQuery inside a READ WRITE transaction that always rolls back so DML plans
+// ExplainRollbackTx runs EXPLAIN (ANALYZE, BUFFERS) inside a READ WRITE transaction that always rolls back so DML plans
 // leave seeded fixture data unchanged while still executing under a verified non-bypass runtime role.
 func ExplainRollbackTx(
 	ctx context.Context,
@@ -367,8 +359,7 @@ func HasInitPlan(plan ExplainPlan) bool {
 	return false
 }
 
-// HasSubPlan reports whether any node in plan was planned as a correlated SubPlan.
-func HasSubPlan(plan ExplainPlan) bool {
+func hasSubPlan(plan ExplainPlan) bool {
 	for _, node := range plan.Nodes {
 		if strings.EqualFold(node.ParentRelationship, explainParentSubPlan) ||
 			strings.HasPrefix(node.SubplanName, explainParentSubPlan) {
@@ -416,26 +407,24 @@ func Summary(plan ExplainPlan) string {
 		plan.TotalFilteredRows,
 		plan.TotalRecheckRows,
 		HasInitPlan(plan),
-		HasSubPlan(plan),
+		hasSubPlan(plan),
 		HasBitmapOr(plan),
 	)
 }
 
-// StartSeededTemplate boots an ephemeral PostgreSQL 18 cluster migrated once via migrate, populates an isolated
-// database once via seed (using a superuser connection solely for bulk pgx.CopyFrom loading into FORCE RLS tables
-// followed by ANALYZE), closes the superuser connection, and returns the seeded TestDatabase for non-bypass role pools.
+// StartSeededTemplate clones an isolated database from the content-addressed PostgreSQL 18 template
+// specified by spec, populates it once via seed (using a superuser connection solely for bulk pgx.CopyFrom
+// loading into FORCE RLS tables followed by ANALYZE), closes the superuser connection, and returns the
+// seeded TestDatabase for non-bypass role pools.
 func StartSeededTemplate(
 	t *testing.T,
-	migrate func(context.Context, db.MigrateConfig) error,
+	spec dbtest.ClusterSpec,
 	seed func(context.Context, *pgx.Conn) error,
 ) *dbtest.TestDatabase {
 	t.Helper()
-	dbtest.RequirePostgresWithEnv(t, RequireIntegrationEnv)
+	dbtest.RequirePostgres(t)
 
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
-		TemplateDBName: explainTemplateDBName,
-		Migrate:        migrate,
-	})
+	cluster := dbtest.OpenCluster(t, spec)
 	testDB := cluster.NewDatabase(t)
 	if seed != nil {
 		runTemplateSeed(t, testDB.Superuser, seed)
@@ -491,7 +480,7 @@ func runScopedGenericExplain(
 	if err := verifyNonBypassExplainRole(ctx, tx); err != nil {
 		return ExplainPlan{}, err
 	}
-	return ExplainGenericPlanQuery(ctx, tx, query)
+	return explainGenericPlanQuery(ctx, tx, query)
 }
 
 func isBoundedUnionAllMergeSort(sortNode PlanNode) bool {
@@ -558,7 +547,7 @@ func runScopedExplain(
 	if err := verifyNonBypassExplainRole(ctx, tx); err != nil {
 		return ExplainPlan{}, err
 	}
-	return ExplainQuery(ctx, tx, query, args...)
+	return explainQuery(ctx, tx, query, args...)
 }
 
 func applyExplainTxScope(
@@ -586,7 +575,7 @@ func applyExplainTxScope(
 	return nil
 }
 
-func verifyNonBypassExplainRole(ctx context.Context, q ExplainQuerier) error {
+func verifyNonBypassExplainRole(ctx context.Context, q explainQuerier) error {
 	var (
 		roleName string
 		isSuper  bool

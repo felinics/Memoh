@@ -20,7 +20,7 @@ func TestInboxAnd4NFPreferencesWithForceRLSOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	dbtest.RequirePostgres(t)
 
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
 		Migrate: func(mCtx context.Context, cfg db.MigrateConfig) error {
 			return db.MigrateUp(mCtx, cfg, migrations.FS)
 		},
@@ -203,7 +203,7 @@ func TestWorkerCleanupGlobalTxRLSAndTightenedPreferencesGrantsOnPostgres(t *test
 	ctx := t.Context()
 	dbtest.RequirePostgres(t)
 
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
 		Migrate: func(mCtx context.Context, cfg db.MigrateConfig) error {
 			return db.MigrateUp(mCtx, cfg, migrations.FS)
 		},

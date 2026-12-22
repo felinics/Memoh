@@ -38,6 +38,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
@@ -100,7 +101,7 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 			t.Fatalf("concurrent RunMigrations (primary OLTP + river) failed: %v", migErr)
 		}
 	}
-	assertPureOSSDatabaseHasZeroCloudTables(t, mainMig.DSN)
+	assertPureOSSDatabaseHasZeroCloudTables(t, stack.DB)
 	harness.AssertZeroRedundantBTreeIndexes(t, mainMig.DSN.ExposeSecret(), "public")
 
 	pools := stack.DB.OpenRolePools(t)
@@ -381,15 +382,10 @@ func assertWorkerNoInheritAndWithinSystemRead(t *testing.T, iamCfg iam.Config, t
 	}
 }
 
-func assertPureOSSDatabaseHasZeroCloudTables(t *testing.T, migratorDSN config.Secret) {
+func assertPureOSSDatabaseHasZeroCloudTables(t *testing.T, testDB *dbtest.TestDatabase) {
 	t.Helper()
 	ctx := t.Context()
-
-	conn, err := pgx.Connect(ctx, migratorDSN.ExposeSecret())
-	if err != nil {
-		t.Fatalf("connect migrator: %v", err)
-	}
-	defer func() { _ = conn.Close(ctx) }()
+	conn := testDB.OpenMigrator(t)
 
 	var cloudTables int
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = 'cloud'`).Scan(&cloudTables); err != nil {

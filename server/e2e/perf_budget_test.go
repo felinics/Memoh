@@ -49,7 +49,7 @@ func TestOSSIdleTenantMaintenanceZeroWriteAmplification(t *testing.T) {
 	stack := harness.Start(t)
 	providers := telemetrytest.NewProviders(t)
 
-	seedIdleAndDirtyTenants(t, stack.DB.Superuser, idleTenantCount, dirtyTenantCount)
+	seedIdleAndDirtyTenants(t, stack.DB, idleTenantCount, dirtyTenantCount)
 
 	workerPool := harness.OpenInstrumentedPool(t, stack.DB, dbtest.RoleWorker, 4, providers)
 	adminRO := stack.DB.OpenRolePool(t, dbtest.RoleAdminRO, 2)
@@ -162,7 +162,7 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 	pubSrv := httptest.NewTestServer(t, servers.Public.Handler)
 	pubSrv.Start()
 
-	seed := seedHotPathFixture(t, stack.DB.Superuser)
+	seed := seedHotPathFixture(t, stack.DB)
 	resolver := asm.IAM.CredentialResolver()
 	pools := []*db.Pool{appPool}
 
@@ -348,18 +348,10 @@ func TestOSSHotPathQueryAndWriteBudgets(t *testing.T) {
 	})
 }
 
-func seedIdleAndDirtyTenants(t *testing.T, superDSN string, idleCount, dirtyCount int) {
+func seedIdleAndDirtyTenants(t *testing.T, testDB *dbtest.TestDatabase, idleCount, dirtyCount int) {
 	t.Helper()
 	ctx := t.Context()
-	conn, err := pgx.Connect(ctx, superDSN)
-	if err != nil {
-		t.Fatalf("connect superuser for idle-tenant seed: %v", err)
-	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = conn.Close(closeCtx)
-	}()
+	conn := testDB.OpenSuperuser(t)
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	total := idleCount + dirtyCount
@@ -421,18 +413,10 @@ func seedIdleAndDirtyTenants(t *testing.T, superDSN string, idleCount, dirtyCoun
 	}
 }
 
-func seedHotPathFixture(t *testing.T, superDSN string) hotPathSeed {
+func seedHotPathFixture(t *testing.T, testDB *dbtest.TestDatabase) hotPathSeed {
 	t.Helper()
 	ctx := t.Context()
-	conn, err := pgx.Connect(ctx, superDSN)
-	if err != nil {
-		t.Fatalf("connect superuser for hot-path seed: %v", err)
-	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = conn.Close(closeCtx)
-	}()
+	conn := testDB.OpenSuperuser(t)
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	userID := uuid.NewV7()

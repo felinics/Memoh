@@ -14,13 +14,13 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
-	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
+	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
@@ -30,9 +30,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
-
-// RequireIntegrationEnv forces integration test execution (failing instead of skipping when Docker is absent or -short is set).
-const RequireIntegrationEnv = "MEMOH_REQUIRE_INTEGRATION"
 
 const (
 	infraStartTimeout         = 2 * time.Minute
@@ -86,19 +83,30 @@ type ossAppOptions struct {
 	noviceOSSDefaults        bool
 	configMutators           []func(*bootstrap.APIConfig)
 	registerEventSubscribers []func(*events.SubscriberRegistry)
-	meterProvider            metric.MeterProvider
-	tracerProvider           trace.TracerProvider
 }
 
 type sharedInfraState struct {
 	mu          sync.Mutex
 	managed     bool
-	migrateFn   func(context.Context, db.MigrateConfig) error
+	clusterSpec dbtest.ClusterSpec
 	pg          *dbtest.TemplateCluster
 	rd          *redistest.TestRedis
 	initErr     error
 	initialized bool
 	preMigrated bool
+}
+
+// OSSClusterSpec returns the canonical content-addressed OSS PostgreSQL 18 template ClusterSpec
+// shared across OSS E2E, explain, seed, and IAM integration packages.
+func OSSClusterSpec() dbtest.ClusterSpec {
+	return dbtest.ClusterSpec{
+		TemplateKey: dbtest.MigrationFingerprint(
+			"oss_full",
+			jobs.MigrateOptionsFingerprint(app.RiverMigrateOptions()),
+			migrations.FS,
+		),
+		Migrate: bootstrap.RunMigrations,
+	}
 }
 
 // WithMemoryMailer injects a test-only transactional MemoryMailer via IAM SPI and registers its
@@ -136,20 +144,6 @@ func WithEventSubscribers(fn func(*events.SubscriberRegistry)) OSSAppOption {
 	}
 }
 
-// WithMeterProvider wires a custom OpenTelemetry MeterProvider into API and worker bootstrap assembly.
-func WithMeterProvider(mp metric.MeterProvider) OSSAppOption {
-	return func(o *ossAppOptions) {
-		o.meterProvider = mp
-	}
-}
-
-// WithTracerProvider wires a custom OpenTelemetry TracerProvider into API and worker bootstrap assembly.
-func WithTracerProvider(tp trace.TracerProvider) OSSAppOption {
-	return func(o *ossAppOptions) {
-		o.tracerProvider = tp
-	}
-}
-
 // WithPlainHTTP starts Public and Admin test servers over plain HTTP with AllowLocalPlainHTTP enabled.
 func WithPlainHTTP() OSSAppOption {
 	return func(o *ossAppOptions) {
@@ -169,19 +163,19 @@ func WithNoviceOSSDefaults() OSSAppOption {
 }
 
 // RunWithSharedInfra runs m with lazily initialized, process-wide shared PostgreSQL 18 (pre-migrated once
-// via migrate when non-nil) and Redis 8 containers, cleaning both up automatically when m finishes.
-// Pure unit-test runs that never invoke Start or StartEmpty start zero Docker containers.
-func RunWithSharedInfra(m *testing.M, migrate func(context.Context, db.MigrateConfig) error) int {
+// via spec when spec.Migrate is non-nil) and Redis 8 connections, releasing both automatically when m finishes.
+// Pure unit-test runs that never invoke Start or StartEmpty open zero external connections.
+func RunWithSharedInfra(m *testing.M, spec dbtest.ClusterSpec) int {
 	flag.Parse()
 
 	sharedInfra.mu.Lock()
 	sharedInfra.managed = true
-	sharedInfra.migrateFn = migrate
+	sharedInfra.clusterSpec = spec
 	sharedInfra.pg = nil
 	sharedInfra.rd = nil
 	sharedInfra.initErr = nil
 	sharedInfra.initialized = false
-	sharedInfra.preMigrated = migrate != nil
+	sharedInfra.preMigrated = spec.Migrate != nil
 	sharedInfra.mu.Unlock()
 
 	defer teardownSharedInfra()
@@ -189,8 +183,8 @@ func RunWithSharedInfra(m *testing.M, migrate func(context.Context, db.MigrateCo
 }
 
 // Start clones an isolated database from the shared pre-migrated PostgreSQL 18 template cluster and allocates
-// an isolated Redis 8 key prefix. When RunWithSharedInfra is not active, Start falls back to launching
-// ephemeral per-test PostgreSQL 18 and Redis 8 containers cleaned up via t.Cleanup.
+// an isolated Redis 8 key prefix. When RunWithSharedInfra is not active, Start connects directly to
+// MEMOH_TEST_POSTGRES_DSN and MEMOH_TEST_REDIS_ADDR for the test and cleans up via t.Cleanup.
 func Start(t *testing.T) Stack {
 	t.Helper()
 	return startStack(t, true)
@@ -216,8 +210,6 @@ func StartOSSApp(t *testing.T, opts ...OSSAppOption) *OSSApp {
 	deps := OpenAPI(t, stack.API)
 	modes := flags.NewStore(nil, nil)
 	deps.FlagStore = modes
-	deps.MeterProvider = cfg.meterProvider
-	deps.TracerProvider = cfg.tracerProvider
 
 	var (
 		ext    bootstrap.Extension
@@ -251,7 +243,7 @@ func StartOSSApp(t *testing.T, opts ...OSSAppOption) *OSSApp {
 		assembleWorkers := func(d bootstrap.InfraDeps) (*bootstrap.WorkerAssembly, error) {
 			return bootstrap.AssembleWorkersWithExtension(d, ext)
 		}
-		startWorkerWithTelemetry(t, stack, assembleWorkers, cfg.meterProvider, cfg.tracerProvider)
+		startWorker(t, stack, assembleWorkers)
 	}
 
 	return &OSSApp{
@@ -353,18 +345,10 @@ func OpenAPI(t *testing.T, cfg bootstrap.APIConfig) bootstrap.InfraDeps {
 	}
 }
 
-// StartWorker starts River with the real role_worker role and the supplied production worker assembly builder.
-func StartWorker(t *testing.T, cfg Stack, assemble func(bootstrap.InfraDeps) (*bootstrap.WorkerAssembly, error)) {
-	t.Helper()
-	startWorkerWithTelemetry(t, cfg, assemble, nil, nil)
-}
-
-func startWorkerWithTelemetry(
+func startWorker(
 	t *testing.T,
 	cfg Stack,
 	assemble func(bootstrap.InfraDeps) (*bootstrap.WorkerAssembly, error),
-	mp metric.MeterProvider,
-	tp trace.TracerProvider,
 ) {
 	t.Helper()
 	testDB := cfg.DB
@@ -380,22 +364,18 @@ func startWorkerWithTelemetry(
 	workerCfg.FetchPollInterval = 50 * time.Millisecond
 	workerCfg.FetchCooldown = 25 * time.Millisecond
 	workerCfg.DrainTimeout = 5 * time.Second
-	workerCfg.MeterProvider = mp
-	workerCfg.TracerProvider = tp
 	client := openOptionalTestRedis(t, cfg.API.Redis, false)
 	wa, err := assemble(bootstrap.InfraDeps{
-		Pool:           pool,
-		WorkerPool:     pool,
-		SystemReader:   pool,
-		Enqueuer:       enq,
-		Redis:          client,
-		Env:            cfg.API.Env,
-		Worker:         &workerCfg,
-		I18N:           &cfg.API.I18N,
-		IAM:            &cfg.API.IAM,
-		Notifications:  &cfg.API.Notifications,
-		MeterProvider:  mp,
-		TracerProvider: tp,
+		Pool:          pool,
+		WorkerPool:    pool,
+		SystemReader:  pool,
+		Enqueuer:      enq,
+		Redis:         client,
+		Env:           cfg.API.Env,
+		Worker:        &workerCfg,
+		I18N:          &cfg.API.I18N,
+		IAM:           &cfg.API.IAM,
+		Notifications: &cfg.API.Notifications,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -451,7 +431,8 @@ func startTestServer(srv *httptest.Server, plainHTTP bool) {
 
 func startStack(t *testing.T, fromTemplate bool) Stack {
 	t.Helper()
-	dbtest.RequirePostgresWithEnv(t, RequireIntegrationEnv)
+	dbtest.RequirePostgres(t)
+	redistest.RequireRedis(t)
 
 	cluster, rd, preMigrated := acquireInfra(t)
 	var testDB *dbtest.TestDatabase
@@ -475,21 +456,21 @@ func acquireInfra(t *testing.T) (*dbtest.TemplateCluster, *redistest.TestRedis, 
 	}
 	if sharedInfra.managed {
 		if !sharedInfra.initialized {
-			sharedInfra.pg, sharedInfra.rd, sharedInfra.initErr = startInfraPair(context.WithoutCancel(t.Context()), sharedInfra.migrateFn)
+			sharedInfra.pg, sharedInfra.rd, sharedInfra.initErr = openInfraPair(context.WithoutCancel(t.Context()), sharedInfra.clusterSpec)
 			sharedInfra.initialized = true
 		}
 		pg, rd, err, preMig := sharedInfra.pg, sharedInfra.rd, sharedInfra.initErr, sharedInfra.preMigrated
 		sharedInfra.mu.Unlock()
 		if err != nil {
-			t.Fatalf("harness: start shared PostgreSQL 18 + Redis 8 infrastructure: %v", err)
+			t.Fatalf("harness: open shared PostgreSQL 18 + Redis 8 infrastructure: %v", err)
 		}
 		return pg, rd, preMig
 	}
 	sharedInfra.mu.Unlock()
 
-	pg, rd, err := startInfraPair(t.Context(), nil)
+	pg, rd, err := openInfraPair(t.Context(), dbtest.ClusterSpec{})
 	if err != nil {
-		t.Fatalf("harness: start ephemeral PostgreSQL 18 + Redis 8 infrastructure: %v", err)
+		t.Fatalf("harness: open PostgreSQL 18 + Redis 8 infrastructure: %v", err)
 	}
 	t.Cleanup(func() {
 		closeInfraPair(context.WithoutCancel(t.Context()), pg, rd)
@@ -497,9 +478,9 @@ func acquireInfra(t *testing.T) (*dbtest.TemplateCluster, *redistest.TestRedis, 
 	return pg, rd, false
 }
 
-func startInfraPair(
+func openInfraPair(
 	ctx context.Context,
-	migrateFn func(context.Context, db.MigrateConfig) error,
+	spec dbtest.ClusterSpec,
 ) (*dbtest.TemplateCluster, *redistest.TestRedis, error) {
 	startCtx, cancel := context.WithTimeout(ctx, infraStartTimeout)
 	defer cancel()
@@ -512,10 +493,10 @@ func startInfraPair(
 		wg    sync.WaitGroup
 	)
 	wg.Go(func() {
-		pg, pgErr = dbtest.StartTemplatePostgres(startCtx, dbtest.ClusterSpec{Migrate: migrateFn})
+		pg, pgErr = dbtest.OpenTemplateCluster(startCtx, spec)
 	})
 	wg.Go(func() {
-		rd, rdErr = redistest.StartRedis(startCtx)
+		rd, rdErr = redistest.OpenRedis(startCtx)
 	})
 	wg.Wait()
 

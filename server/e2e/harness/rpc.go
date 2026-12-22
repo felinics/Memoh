@@ -32,8 +32,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
 
-var otpPattern = regexp.MustCompile(`Your verification code is: ([0-9]{6})`)
-
 // PublicClients bundles the customer-plane IAM and Site ConnectRPC clients over one HTTP client.
 type PublicClients struct {
 	// AuthServiceClient invokes customer authentication procedures.
@@ -114,24 +112,6 @@ func IssueCustomerSessionCookie(t *testing.T, appPool *db.Pool, userID iampub.Us
 		t.Fatalf("insert test customer session: %v", err)
 	}
 	return cookieName + "=" + rawToken
-}
-
-// Challenge requests an OTP, then reads the code delivered through River and TCP SMTP.
-func Challenge(t *testing.T, b Browser, snapshot func() []string, email, invite string) *iamv1.VerifyEmailOTPRequest {
-	t.Helper()
-	before := len(snapshot())
-	resp, err := b.SendEmailOTP(BrowserContext(t.Context(), b), &iamv1.SendEmailOTPRequest{Email: email, TenantInvitationToken: invite, Locale: "en-US"})
-	sent := Must(t, resp, err)
-	if sent.GetChallengeId() == "" || !sent.GetExpiresAt().AsTime().After(time.Now()) {
-		t.Fatal("SendEmailOTP did not return a live challenge")
-	}
-	return &iamv1.VerifyEmailOTPRequest{Email: email, TenantInvitationToken: invite, ChallengeId: sent.GetChallengeId(), Code: WaitMail(t, snapshot, before, email, otpPattern)}
-}
-
-// Login completes a new OTP challenge and requires an authenticated TLS session cookie.
-func Login(t *testing.T, b Browser, snapshot func() []string, email, invite string) *iamv1.VerifyEmailOTPResponse {
-	t.Helper()
-	return Complete(t, b, Challenge(t, b, snapshot, email, invite))
 }
 
 // ChallengeWithMailer requests an OTP and reads the verification code captured through River by mailer.

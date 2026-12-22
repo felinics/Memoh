@@ -2,8 +2,6 @@ package harness
 
 import (
 	"testing"
-
-	"github.com/jackc/pgx/v5"
 )
 
 func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
@@ -15,7 +13,7 @@ func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
 		optDescNullsLast  int16 = 0x0001
 	)
 
-	base := []CatalogBTreeIndex{
+	base := []catalogBTreeIndex{
 		{
 			SchemaName:        "public",
 			TableName:         "items",
@@ -216,7 +214,7 @@ func TestDetectRedundantBTreeIndexesUnit(t *testing.T) {
 		},
 	}
 
-	findings := DetectRedundantBTreeIndexes(base)
+	findings := detectRedundantBTreeIndexes(base)
 	got := make(map[string]string, len(findings))
 	for _, f := range findings {
 		got[f.IndexName] = f.SubsumedBy
@@ -243,12 +241,7 @@ func TestFindRedundantBTreeIndexesPostgres18Catalog(t *testing.T) {
 	ctx := t.Context()
 	stack := StartEmpty(t)
 	dsn := stack.Migrator.DSN.ExposeSecret()
-
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect postgres: %v", err)
-	}
-	defer func() { _ = conn.Close(ctx) }()
+	conn := stack.DB.OpenMigrator(t)
 
 	const setupDDL = `
 CREATE SCHEMA idx_hygiene_test;
@@ -285,9 +278,9 @@ CREATE INDEX idx_samples_created_desc_id_asc ON idx_hygiene_test.samples (create
 		t.Fatalf("create test schema: %v", execErr)
 	}
 
-	findings, err := FindRedundantBTreeIndexes(ctx, dsn, "idx_hygiene_test")
+	findings, err := findRedundantBTreeIndexes(ctx, dsn, "idx_hygiene_test")
 	if err != nil {
-		t.Fatalf("FindRedundantBTreeIndexes: %v", err)
+		t.Fatalf("findRedundantBTreeIndexes: %v", err)
 	}
 	got := make(map[string]bool, len(findings))
 	for _, f := range findings {

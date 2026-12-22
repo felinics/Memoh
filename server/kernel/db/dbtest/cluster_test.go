@@ -3,7 +3,10 @@ package dbtest_test
 import (
 	"context"
 	"fmt"
+	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgerrcode"
@@ -44,6 +47,101 @@ func TestDefaultRoleSpecsAndAssertSQLState(t *testing.T) {
 	dbtest.AssertSQLState(t, wrapped, pgerrcode.InsufficientPrivilege)
 }
 
+func TestMigrationFingerprintDeterminismAndSensitivity(t *testing.T) {
+	t.Parallel()
+
+	fsA := fstest.MapFS{
+		"001_init.sql": &fstest.MapFile{Data: []byte("CREATE TABLE a (id int);")},
+		"002_idx.sql":  &fstest.MapFile{Data: []byte("CREATE INDEX idx_a ON a(id);")},
+	}
+	fsACopy := fstest.MapFS{
+		"002_idx.sql":  &fstest.MapFile{Data: []byte("CREATE INDEX idx_a ON a(id);")},
+		"001_init.sql": &fstest.MapFile{Data: []byte("CREATE TABLE a (id int);")},
+	}
+	fsChanged := fstest.MapFS{
+		"001_init.sql": &fstest.MapFile{Data: []byte("CREATE TABLE a (id bigint);")},
+		"002_idx.sql":  &fstest.MapFile{Data: []byte("CREATE INDEX idx_a ON a(id);")},
+	}
+
+	fp1 := dbtest.MigrationFingerprint("oss_full", "salt-v1", fsA)
+	fp2 := dbtest.MigrationFingerprint("oss_full", "salt-v1", fsACopy)
+	if fp1 != fp2 {
+		t.Fatalf("fingerprint not deterministic: %q != %q", fp1, fp2)
+	}
+	if len(fp1) > 50 || !strings.HasPrefix(fp1, "memoh_tpl_oss_full_") {
+		t.Fatalf("unexpected fingerprint format/length: %q (len=%d)", fp1, len(fp1))
+	}
+	if fpSalt := dbtest.MigrationFingerprint("oss_full", "salt-v2", fsA); fpSalt == fp1 {
+		t.Fatalf("fingerprint did not change when salt changed: %q", fpSalt)
+	}
+	if fpSQL := dbtest.MigrationFingerprint("oss_full", "salt-v1", fsChanged); fpSQL == fp1 {
+		t.Fatalf("fingerprint did not change when SQL content changed: %q", fpSQL)
+	}
+	if fpLong := dbtest.MigrationFingerprint("very_long_namespace_exceeding_twenty_three_chars", "", fsA); len(fpLong) > 50 {
+		t.Fatalf("long namespace fingerprint exceeded 50 chars: %q (len=%d)", fpLong, len(fpLong))
+	}
+}
+
+func TestExternalPostgresDSNSafetyGuards(t *testing.T) {
+	cases := []struct {
+		name        string
+		dsn         string
+		allowRemote string
+		devPort     string
+		wantErr     string
+	}{
+		{
+			name:    "rejects_empty_dsn",
+			dsn:     "",
+			wantErr: dbtest.PostgresDSNEnv,
+		},
+		{
+			name:    "rejects_invalid_scheme",
+			dsn:     "mysql://postgres:pw@127.0.0.1:25432/postgres",
+			wantErr: "scheme",
+		},
+		{
+			name:    "rejects_remote_host_by_default",
+			dsn:     "postgres://postgres:pw@db.example.com:5432/postgres?sslmode=disable",
+			wantErr: "non-loopback",
+		},
+		{
+			name:    "rejects_default_dev_port_15432",
+			dsn:     "postgres://postgres:pw@127.0.0.1:15432/postgres?sslmode=disable",
+			wantErr: "15432",
+		},
+		{
+			name:    "rejects_worktree_dev_pg_port",
+			dsn:     "postgres://postgres:pw@127.0.0.1:16432/postgres?sslmode=disable",
+			devPort: "16432",
+			wantErr: "DEV_PG_PORT",
+		},
+		{
+			name:    "rejects_non_postgres_database_name",
+			dsn:     "postgres://postgres:pw@127.0.0.1:25432/memoh?sslmode=disable",
+			wantErr: `maintenance database "postgres"`,
+		},
+		{
+			name:    "rejects_missing_username",
+			dsn:     "postgres://127.0.0.1:25432/postgres?sslmode=disable",
+			wantErr: "username",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(dbtest.PostgresDSNEnv, tc.dsn)
+			t.Setenv("MEMOH_TEST_ALLOW_REMOTE_POSTGRES", tc.allowRemote)
+			t.Setenv("DEV_PG_PORT", tc.devPort)
+
+			_, err := dbtest.OpenTemplateCluster(t.Context(), dbtest.ClusterSpec{})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("OpenTemplateCluster err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestTestDatabasePoolConfigAndManagedClusterLazyLifecycle(t *testing.T) {
 	t.Parallel()
 
@@ -80,11 +178,32 @@ func TestTestDatabasePoolConfigAndManagedClusterLazyLifecycle(t *testing.T) {
 		}
 	}
 
+	pgbCfg, err := td.PgBouncerPoolConfig("127.0.0.1:26432", dbtest.RoleAppTenant, 4)
+	if err != nil {
+		t.Fatalf("PgBouncerPoolConfig valid: %v", err)
+	}
+	if !strings.Contains(pgbCfg.DSN.ExposeSecret(), "@127.0.0.1:26432/test_db_unit") {
+		t.Fatalf("PgBouncerPoolConfig DSN = %q, want rewritten host:port", pgbCfg.DSN.ExposeSecret())
+	}
+
+	for _, badAddr := range []string{"", "   ", "not-host-port", ":26432", "127.0.0.1:"} {
+		if _, pgbErr := td.PgBouncerPoolConfig(badAddr, dbtest.RoleAppTenant, 4); pgbErr == nil {
+			t.Fatalf("PgBouncerPoolConfig(%q) succeeded, want fail-closed error", badAddr)
+		}
+	}
+	if _, pgbErr := td.PgBouncerPoolConfig("127.0.0.1:26432", dbtest.RoleSystemRO, 4); pgbErr == nil {
+		t.Fatal("PgBouncerPoolConfig(NOLOGIN role) succeeded, want fail-closed error")
+	}
+	malformedTD := &dbtest.TestDatabase{App: "://bad-dsn"}
+	if _, pgbErr := malformedTD.PgBouncerPoolConfig("127.0.0.1:26432", dbtest.RoleAppTenant, 4); pgbErr == nil {
+		t.Fatal("PgBouncerPoolConfig(malformed DSN) succeeded, want fail-closed error")
+	}
+
 	if badCfg := td.PoolConfig(dbtest.RoleSystemRO, 2); !badCfg.DSN.IsEmpty() || badCfg.Validate() == nil {
 		t.Fatalf("NOLOGIN role %s must produce empty DSN failing Validate(), got %+v", dbtest.RoleSystemRO, badCfg)
 	}
 
-	// ManagedCluster must start zero containers when constructed and closed without Acquire.
+	// ManagedCluster must open zero connections when constructed and closed without Acquire.
 	mc := dbtest.NewManagedCluster(dbtest.ClusterSpec{})
 	if err := mc.Close(); err != nil {
 		t.Fatalf("unused ManagedCluster.Close() = %v, want nil", err)
@@ -98,11 +217,11 @@ func TestTestDatabasePoolConfigAndManagedClusterLazyLifecycle(t *testing.T) {
 	}
 }
 
-func TestStartTemplatePostgresClonesAndEnforcesLeastPrivilegeRoles(t *testing.T) {
+func TestOpenTemplateClusterClonesAndEnforcesLeastPrivilegeRoles(t *testing.T) {
 	t.Parallel()
 	dbtest.RequirePostgres(t)
 
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
 		Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
 			conn, err := pgx.Connect(ctx, cfg.DSN.ExposeSecret())
 			if err != nil {
@@ -153,13 +272,78 @@ func TestStartTemplatePostgresClonesAndEnforcesLeastPrivilegeRoles(t *testing.T)
 	}); err != nil {
 		t.Fatalf("WithinSystemRead on role_worker failed: %v", err)
 	}
+
+	// Verify OpenConn (with role verification) and OpenSuperuser helpers work cleanly on isolated DBs.
+	appConn := dbA.OpenConn(t, dbtest.RoleAppTenant)
+	var currentRole string
+	if err := appConn.QueryRow(t.Context(), `SELECT current_user`).Scan(&currentRole); err != nil || currentRole != dbtest.RoleAppTenant {
+		t.Fatalf("OpenConn(RoleAppTenant) current_user = (%q, %v), want %q", currentRole, err, dbtest.RoleAppTenant)
+	}
+	suConn := dbA.OpenSuperuser(t)
+	var isSuper bool
+	if err := suConn.QueryRow(t.Context(), `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&isSuper); err != nil || !isSuper {
+		t.Fatalf("OpenSuperuser rolsuper = (%v, %v), want true", isSuper, err)
+	}
+
+	// Verify NewEmptyDatabase clones the shared pre-granted empty template cleanly without template_items.
+	emptyDB := cluster.NewEmptyDatabase(t)
+	emptyPools := emptyDB.OpenRolePools(t)
+	var exists bool
+	if err := emptyPools.AdminRO.RawPool().QueryRow(t.Context(), `SELECT to_regclass('public.template_items') IS NOT NULL`).Scan(&exists); err != nil {
+		t.Fatalf("query emptyDB: %v", err)
+	}
+	if exists {
+		t.Fatal("NewEmptyDatabase unexpectedly contained migrated table public.template_items")
+	}
+}
+
+func TestOpenTemplateClusterConcurrentSharedCloningZero55006(t *testing.T) {
+	t.Parallel()
+	dbtest.RequirePostgres(t)
+
+	tplFS := fstest.MapFS{
+		"001_concurrent.sql": &fstest.MapFile{Data: []byte("CREATE TABLE public.concurrent_probe (id int PRIMARY KEY);")},
+	}
+	spec := dbtest.ClusterSpec{
+		TemplateKey: dbtest.MigrationFingerprint("dbtest_conc", "v1", tplFS),
+		Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
+			conn, err := pgx.Connect(ctx, cfg.DSN.ExposeSecret())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = conn.Close(ctx) }()
+			_, err = conn.Exec(ctx, `
+				CREATE TABLE public.concurrent_probe (id integer PRIMARY KEY);
+				GRANT SELECT, INSERT ON TABLE public.concurrent_probe TO role_app_tenant;
+			`)
+			return err
+		},
+	}
+
+	var wg sync.WaitGroup
+	for workerID := range 6 {
+		wg.Go(func() {
+			c := dbtest.OpenCluster(t, spec)
+			td := c.NewDatabase(t)
+			appPool := td.OpenRolePool(t, dbtest.RoleAppTenant, 2)
+			if _, err := appPool.RawPool().Exec(t.Context(), `INSERT INTO public.concurrent_probe (id) VALUES ($1)`, workerID+1); err != nil {
+				t.Errorf("worker %d insert failed: %v", workerID, err)
+				return
+			}
+			var count int
+			if err := appPool.RawPool().QueryRow(t.Context(), `SELECT count(*) FROM public.concurrent_probe`).Scan(&count); err != nil || count != 1 {
+				t.Errorf("worker %d count = (%d, %v), want (1, nil)", workerID, count, err)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestWithinGlobalReadEnforcesStatementTimeoutOnPostgres18(t *testing.T) {
 	t.Parallel()
 	dbtest.RequirePostgres(t)
 
-	cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{})
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{})
 	testDB := cluster.NewDatabase(t)
 	adminRO := testDB.OpenRolePool(t, dbtest.RoleAdminRO, 1)
 

@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
@@ -429,7 +428,7 @@ type explainPlanCase struct {
 func TestOSSExplainPlans100k(t *testing.T) {
 	var fx explainSeedFixture
 	seedStart := time.Now()
-	testDB := harness.StartSeededTemplate(t, bootstrap.RunMigrations, func(ctx context.Context, conn *pgx.Conn) error {
+	testDB := harness.StartSeededTemplate(t, harness.OSSClusterSpec(), func(ctx context.Context, conn *pgx.Conn) error {
 		var err error
 		fx, err = seedOSSExplainFixture(ctx, conn)
 		return err

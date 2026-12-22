@@ -12,9 +12,10 @@ import (
 )
 
 var (
+	reExecuteFormatSQL    = regexp.MustCompile(`(?is)EXECUTE\s+format\(\s*'([^']+)'[^;]*;`)
 	reCreateRoleStmt      = regexp.MustCompile(`(?i)CREATE\s+ROLE\s+([a-z_][a-z0-9_]*)\s+([^;]+);`)
 	reGrantRoleMemberStmt = regexp.MustCompile(`(?i)GRANT\s+([a-z_][a-z0-9_]*)\s+TO\s+([a-z_][a-z0-9_]*)([^;]*);`)
-	reGrantDBCreateStmt   = regexp.MustCompile(`(?i)GRANT\s+CREATE\s+ON\s+DATABASE\s+[a-z_][a-z0-9_]*\s+TO\s+([a-z_][a-z0-9_]*)\s*;`)
+	reGrantDBCreateStmt   = regexp.MustCompile(`(?i)GRANT\s+(?:CONNECT\s*,\s*)?CREATE\s+ON\s+DATABASE\s+(?:[a-z_][a-z0-9_]*|%I)\s+TO\s+([a-z_][a-z0-9_]*)\s*;`)
 	reGrantSchemaAllStmt  = regexp.MustCompile(`(?i)GRANT\s+ALL\s+ON\s+SCHEMA\s+public\s+TO\s+([a-z_][a-z0-9_]*)\s*;`)
 	reGrantSchemaUseStmt  = regexp.MustCompile(`(?i)GRANT\s+USAGE\s+ON\s+SCHEMA\s+public\s+TO\s+([^;]+);`)
 )
@@ -22,11 +23,31 @@ var (
 func TestDevInitRolesSQLParity(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "postgres", "init-roles.sql"))
+	assertInitRolesFileParity(t, filepath.Join("..", "..", "deploy", "dev", "postgres", "init-roles.sql"))
+}
+
+func TestDeployInitRolesShParity(t *testing.T) {
+	t.Parallel()
+
+	shPath := filepath.Join("..", "..", "deploy", "postgres", "init-roles.sh")
+	info, err := os.Stat(shPath)
 	if err != nil {
-		t.Fatalf("read deploy/dev/postgres/init-roles.sql: %v", err)
+		t.Fatalf("stat %s: %v", shPath, err)
 	}
-	sqlText := string(raw)
+	if info.Mode()&0o111 == 0 {
+		t.Fatalf("%s must be executable (mode=%o)", shPath, info.Mode())
+	}
+	assertInitRolesFileParity(t, shPath)
+}
+
+func assertInitRolesFileParity(t *testing.T, scriptPath string) {
+	t.Helper()
+
+	raw, err := os.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", scriptPath, err)
+	}
+	sqlText := reExecuteFormatSQL.ReplaceAllString(string(raw), "$1;")
 
 	specs := dbtest.DefaultRoleSpecs()
 	byName := make(map[string]dbtest.RoleSpec, len(specs))
@@ -34,17 +55,17 @@ func TestDevInitRolesSQLParity(t *testing.T) {
 		byName[spec.Name] = spec
 	}
 
-	assertInitRolesCreateParity(t, sqlText, byName)
-	assertInitRolesMembershipParity(t, sqlText, byName)
-	assertInitRolesPrivilegeParity(t, sqlText, byName)
+	assertInitRolesCreateParity(t, scriptPath, sqlText, byName)
+	assertInitRolesMembershipParity(t, scriptPath, sqlText, byName)
+	assertInitRolesPrivilegeParity(t, scriptPath, sqlText, byName)
 }
 
-func assertInitRolesCreateParity(t *testing.T, sqlText string, want map[string]dbtest.RoleSpec) {
+func assertInitRolesCreateParity(t *testing.T, scriptPath, sqlText string, want map[string]dbtest.RoleSpec) {
 	t.Helper()
 
 	matches := reCreateRoleStmt.FindAllStringSubmatch(sqlText, -1)
 	if len(matches) != len(want) {
-		t.Fatalf("init-roles.sql defines %d roles, DefaultRoleSpecs defines %d", len(matches), len(want))
+		t.Fatalf("%s defines %d roles, DefaultRoleSpecs defines %d", scriptPath, len(matches), len(want))
 	}
 	seen := make(map[string]bool, len(matches))
 	for _, m := range matches {
@@ -52,16 +73,16 @@ func assertInitRolesCreateParity(t *testing.T, sqlText string, want map[string]d
 		seen[roleName] = true
 		spec, ok := want[roleName]
 		if !ok {
-			t.Fatalf("init-roles.sql defines unexpected role %q not in dbtest.DefaultRoleSpecs()", roleName)
+			t.Fatalf("%s defines unexpected role %q not in dbtest.DefaultRoleSpecs()", scriptPath, roleName)
 		}
 		tokens := uppercaseWords(m[2])
 		hasLogin := slices.Contains(tokens, "LOGIN")
 		hasNoLogin := slices.Contains(tokens, "NOLOGIN")
 		if spec.Login && (!hasLogin || hasNoLogin) {
-			t.Fatalf("role %s: expected LOGIN in init-roles.sql, got %q", roleName, m[2])
+			t.Fatalf("%s role %s: expected LOGIN, got %q", scriptPath, roleName, m[2])
 		}
 		if !spec.Login && (!hasNoLogin || hasLogin) {
-			t.Fatalf("role %s: expected NOLOGIN in init-roles.sql, got %q", roleName, m[2])
+			t.Fatalf("%s role %s: expected NOLOGIN, got %q", scriptPath, roleName, m[2])
 		}
 		for _, flagCheck := range []struct {
 			required bool
@@ -73,18 +94,18 @@ func assertInitRolesCreateParity(t *testing.T, sqlText string, want map[string]d
 			{spec.NoCreateRole, "NOCREATEROLE"},
 		} {
 			if flagCheck.required && !slices.Contains(tokens, flagCheck.keyword) {
-				t.Fatalf("role %s: init-roles.sql missing required attribute %s in %q", roleName, flagCheck.keyword, m[2])
+				t.Fatalf("%s role %s: missing required attribute %s in %q", scriptPath, roleName, flagCheck.keyword, m[2])
 			}
 		}
 	}
 	for roleName := range want {
 		if !seen[roleName] {
-			t.Fatalf("role %s from DefaultRoleSpecs() is missing from init-roles.sql", roleName)
+			t.Fatalf("role %s from DefaultRoleSpecs() is missing from %s", roleName, scriptPath)
 		}
 	}
 }
 
-func assertInitRolesMembershipParity(t *testing.T, sqlText string, want map[string]dbtest.RoleSpec) {
+func assertInitRolesMembershipParity(t *testing.T, scriptPath, sqlText string, want map[string]dbtest.RoleSpec) {
 	t.Helper()
 
 	gotGrants := make(map[string][]dbtest.RoleMembershipGrant)
@@ -99,13 +120,13 @@ func assertInitRolesMembershipParity(t *testing.T, sqlText string, want map[stri
 	}
 	for roleName, spec := range want {
 		if !slices.Equal(gotGrants[roleName], spec.GrantMemberships) {
-			t.Fatalf("role %s membership grants mismatch: init-roles.sql=%+v, DefaultRoleSpecs=%+v",
-				roleName, gotGrants[roleName], spec.GrantMemberships)
+			t.Fatalf("%s role %s membership grants mismatch: script=%+v, DefaultRoleSpecs=%+v",
+				scriptPath, roleName, gotGrants[roleName], spec.GrantMemberships)
 		}
 	}
 }
 
-func assertInitRolesPrivilegeParity(t *testing.T, sqlText string, want map[string]dbtest.RoleSpec) {
+func assertInitRolesPrivilegeParity(t *testing.T, scriptPath, sqlText string, want map[string]dbtest.RoleSpec) {
 	t.Helper()
 
 	gotDBCreate := make(map[string]bool)
@@ -127,16 +148,16 @@ func assertInitRolesPrivilegeParity(t *testing.T, sqlText string, want map[strin
 
 	for roleName, spec := range want {
 		if gotDBCreate[roleName] != spec.DatabaseCreate {
-			t.Fatalf("role %s CREATE ON DATABASE mismatch: init-roles.sql=%t, DefaultRoleSpecs=%t",
-				roleName, gotDBCreate[roleName], spec.DatabaseCreate)
+			t.Fatalf("%s role %s CREATE ON DATABASE mismatch: script=%t, DefaultRoleSpecs=%t",
+				scriptPath, roleName, gotDBCreate[roleName], spec.DatabaseCreate)
 		}
 		if gotSchemaAll[roleName] != spec.SchemaPublicAll {
-			t.Fatalf("role %s ALL ON SCHEMA public mismatch: init-roles.sql=%t, DefaultRoleSpecs=%t",
-				roleName, gotSchemaAll[roleName], spec.SchemaPublicAll)
+			t.Fatalf("%s role %s ALL ON SCHEMA public mismatch: script=%t, DefaultRoleSpecs=%t",
+				scriptPath, roleName, gotSchemaAll[roleName], spec.SchemaPublicAll)
 		}
 		if gotSchemaUsage[roleName] != spec.SchemaPublicUsage {
-			t.Fatalf("role %s USAGE ON SCHEMA public mismatch: init-roles.sql=%t, DefaultRoleSpecs=%t",
-				roleName, gotSchemaUsage[roleName], spec.SchemaPublicUsage)
+			t.Fatalf("%s role %s USAGE ON SCHEMA public mismatch: script=%t, DefaultRoleSpecs=%t",
+				scriptPath, roleName, gotSchemaUsage[roleName], spec.SchemaPublicUsage)
 		}
 	}
 }

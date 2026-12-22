@@ -23,18 +23,22 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
-	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
 
 const (
 	defaultBenchPGImage      = "postgres:18-alpine"
+	defaultBenchRedisImage   = "redis:8-alpine"
 	defaultBenchDBName       = "memoh_bench"
 	benchPGMaxConnections    = "300"
 	benchPGSharedBuffers     = "256MB"
 	benchPasswordBytes       = 16
+	benchRedisPrefixBytes    = 8
 	benchPGReadyTimeout      = 45 * time.Second
 	benchPGPingTimeout       = 2 * time.Second
 	benchPGPollInterval      = 200 * time.Millisecond
+	benchRedisReadyTimeout   = 20 * time.Second
+	benchRedisPingTimeout    = 1500 * time.Millisecond
+	benchRedisPollInterval   = 100 * time.Millisecond
 	benchDockerCloseTimeout  = 15 * time.Second
 	benchHTTPRequestTimeout  = 15 * time.Second
 	benchHTTPIdleConnTimeout = 90 * time.Second
@@ -63,9 +67,11 @@ type DurableInfra struct {
 	AdminRWDSN string
 	// WorkerDSN connects as role_worker (NOSUPERUSER NOBYPASSRLS).
 	WorkerDSN string
-	// Redis is the running ephemeral Redis 8 container.
-	Redis *redistest.TestRedis
-	// RedisConfig is the isolated Redis client configuration targeting Redis.
+	// RedisContainerID is the Docker container ID of the benchmark Redis 8 instance.
+	RedisContainerID string
+	// RedisAddr is the loopback host:port of the benchmark Redis 8 instance.
+	RedisAddr string
+	// RedisConfig is the isolated Redis client configuration targeting RedisAddr.
 	RedisConfig redis.Config
 	// SMTPHost is the loopback discard SMTP host.
 	SMTPHost string
@@ -92,25 +98,23 @@ func StartDurableInfra(ctx context.Context, migrateFn func(context.Context, db.M
 	}
 
 	var (
-		pgCID string
-		rd    *redistest.TestRedis
-		pgErr error
-		rdErr error
-		wg    sync.WaitGroup
+		pgCID    string
+		redisCID string
+		pgErr    error
+		rdErr    error
+		wg       sync.WaitGroup
 	)
 	wg.Go(func() {
 		pgCID, pgErr = runDurablePGContainer(ctx, superPW)
 	})
 	wg.Go(func() {
-		rd, rdErr = redistest.StartRedis(ctx)
+		redisCID, rdErr = runBenchRedisContainer(ctx)
 	})
 	wg.Wait()
 
 	if pgErr != nil || rdErr != nil {
 		cleanupContainer(ctx, pgCID)
-		if rd != nil {
-			_ = rd.Close(context.WithoutCancel(ctx))
-		}
+		cleanupContainer(ctx, redisCID)
 		if pgErr != nil {
 			return nil, pgErr
 		}
@@ -118,10 +122,9 @@ func StartDurableInfra(ctx context.Context, migrateFn func(context.Context, db.M
 	}
 
 	infra := &DurableInfra{
-		PGContainerID: pgCID,
-		DBName:        defaultBenchDBName,
-		Redis:         rd,
-		RedisConfig:   rd.NewConfig(),
+		PGContainerID:    pgCID,
+		DBName:           defaultBenchDBName,
+		RedisContainerID: redisCID,
 	}
 	if err := infra.bootstrap(ctx, superPW, rolePWs, migrateFn); err != nil {
 		_ = infra.Close(context.WithoutCancel(ctx))
@@ -152,9 +155,9 @@ func (d *DurableInfra) Close(ctx context.Context) error {
 				pgErr = removeDockerContainer(closeCtx, d.PGContainerID)
 			})
 		}
-		if d.Redis != nil {
+		if d.RedisContainerID != "" {
 			wg.Go(func() {
-				rdErr = d.Redis.Close(closeCtx)
+				rdErr = removeDockerContainer(closeCtx, d.RedisContainerID)
 			})
 		}
 		wg.Wait()
@@ -193,6 +196,9 @@ func (d *DurableInfra) bootstrap(
 		return err
 	}
 	d.PGHostPort = hostPort
+	if err := d.initRedisEndpoint(ctx); err != nil {
+		return err
+	}
 	postgresAdminDSN := formatPGDSN("postgres", superPW, hostPort, "postgres")
 	if err := waitPGReady(ctx, postgresAdminDSN); err != nil {
 		return err
@@ -201,12 +207,7 @@ func (d *DurableInfra) bootstrap(
 		return err
 	}
 
-	d.SuperuserDSN = formatPGDSN("postgres", superPW, hostPort, d.DBName)
-	d.MigratorDSN = formatPGDSN(dbtest.RoleMigrator, rolePWs[dbtest.RoleMigrator], hostPort, d.DBName)
-	d.AppDSN = formatPGDSN(dbtest.RoleAppTenant, rolePWs[dbtest.RoleAppTenant], hostPort, d.DBName)
-	d.AdminRODSN = formatPGDSN(dbtest.RoleAdminRO, rolePWs[dbtest.RoleAdminRO], hostPort, d.DBName)
-	d.AdminRWDSN = formatPGDSN(dbtest.RoleAdminRW, rolePWs[dbtest.RoleAdminRW], hostPort, d.DBName)
-	d.WorkerDSN = formatPGDSN(dbtest.RoleWorker, rolePWs[dbtest.RoleWorker], hostPort, d.DBName)
+	d.assignRoleDSNs(superPW, rolePWs, hostPort)
 
 	if err := setupBenchDBExtensionsAndGrants(ctx, d.SuperuserDSN); err != nil {
 		return err
@@ -219,6 +220,32 @@ func (d *DurableInfra) bootstrap(
 		}
 	}
 	return d.startDiscardSMTP(ctx)
+}
+
+func (d *DurableInfra) initRedisEndpoint(ctx context.Context) error {
+	redisAddr, err := discoverPublishedPort(ctx, d.RedisContainerID, "6379/tcp")
+	if err != nil {
+		return err
+	}
+	d.RedisAddr = redisAddr
+	redisPrefix, err := randomBenchHex(benchRedisPrefixBytes)
+	if err != nil {
+		return fmt.Errorf("benchlib: generate redis key prefix: %w", err)
+	}
+	redisCfg := redis.DefaultConfig()
+	redisCfg.Addrs = []string{redisAddr}
+	redisCfg.KeyPrefix = "bench:" + redisPrefix + ":"
+	d.RedisConfig = redisCfg
+	return waitBenchRedisReady(ctx, redisAddr)
+}
+
+func (d *DurableInfra) assignRoleDSNs(superPW string, rolePWs map[string]string, hostPort string) {
+	d.SuperuserDSN = formatPGDSN("postgres", superPW, hostPort, d.DBName)
+	d.MigratorDSN = formatPGDSN(dbtest.RoleMigrator, rolePWs[dbtest.RoleMigrator], hostPort, d.DBName)
+	d.AppDSN = formatPGDSN(dbtest.RoleAppTenant, rolePWs[dbtest.RoleAppTenant], hostPort, d.DBName)
+	d.AdminRODSN = formatPGDSN(dbtest.RoleAdminRO, rolePWs[dbtest.RoleAdminRO], hostPort, d.DBName)
+	d.AdminRWDSN = formatPGDSN(dbtest.RoleAdminRW, rolePWs[dbtest.RoleAdminRW], hostPort, d.DBName)
+	d.WorkerDSN = formatPGDSN(dbtest.RoleWorker, rolePWs[dbtest.RoleWorker], hostPort, d.DBName)
 }
 
 func (d *DurableInfra) startDiscardSMTP(ctx context.Context) error {
@@ -302,6 +329,54 @@ func runDurablePGContainer(ctx context.Context, superPW string) (string, error) 
 		return "", fmt.Errorf("benchlib: unexpected docker container ID %q", cid)
 	}
 	return cid, nil
+}
+
+func runBenchRedisContainer(ctx context.Context) (string, error) {
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(
+		ctx,
+		"docker", "run", "-d", "--rm",
+		"-p", "127.0.0.1::6379",
+		defaultBenchRedisImage,
+		"--save", "",
+		"--appendonly", "no",
+	)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("benchlib: docker run %s failed: %w\n%s", defaultBenchRedisImage, err, strings.TrimSpace(stderr.String()))
+	}
+	cid := strings.TrimSpace(string(out))
+	if !isHexContainerID(cid) {
+		return "", fmt.Errorf("benchlib: unexpected docker container ID %q", cid)
+	}
+	return cid, nil
+}
+
+func waitBenchRedisReady(ctx context.Context, addr string) error {
+	cfg := redis.DefaultConfig()
+	cfg.Addrs = []string{addr}
+	client, err := redis.Open(cfg)
+	if err != nil {
+		return fmt.Errorf("benchlib: open redis readiness client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	deadline := time.Now().Add(benchRedisReadyTimeout)
+	for {
+		pingCtx, cancel := context.WithTimeout(ctx, benchRedisPingTimeout)
+		pingErr := client.Ping(pingCtx)
+		cancel()
+		if pingErr == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("benchlib: redis at %s did not become ready within %s: %w", addr, benchRedisReadyTimeout, pingErr)
+		}
+		if err := SleepContext(ctx, benchRedisPollInterval); err != nil {
+			return err
+		}
+	}
 }
 
 func discoverPublishedPort(ctx context.Context, containerID, containerPort string) (string, error) {

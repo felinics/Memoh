@@ -2,9 +2,13 @@
 # Zero Redis, zero SMTP, zero YAML config file required.
 #
 # Quick start:
-#   export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+#   export POSTGRES_PASSWORD="$(openssl rand -hex 24)"   # URL-safe chars only (interpolated into URI DSNs below)
 #   export MEMOH_SECRET_KEY="$(openssl rand -hex 32)"
 #   docker compose -f deploy/compose.yaml up -d
+#
+# Note: POSTGRES_PASSWORD and optional MEMOH_DB_*_PASSWORD overrides are interpolated directly into
+# PostgreSQL URI DSNs below; use URL-safe passwords (such as hex output from openssl rand -hex 24)
+# and avoid unencoded URI-reserved characters (@, :, /, ?, #, %, +).
 name: ${COMPOSE_PROJECT_NAME:-memoh}
 
 services:
@@ -12,11 +16,17 @@ services:
     image: postgres:18-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: "${POSTGRES_USER:-memoh}"
+      POSTGRES_USER: "${POSTGRES_USER:-postgres}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a strong database password}"
       POSTGRES_DB: "${POSTGRES_DB:-memoh}"
+      MEMOH_DB_MIGRATOR_PASSWORD: "${MEMOH_DB_MIGRATOR_PASSWORD:-}"
+      MEMOH_DB_APP_PASSWORD: "${MEMOH_DB_APP_PASSWORD:-}"
+      MEMOH_DB_WORKER_PASSWORD: "${MEMOH_DB_WORKER_PASSWORD:-}"
+      MEMOH_DB_ADMIN_RO_PASSWORD: "${MEMOH_DB_ADMIN_RO_PASSWORD:-}"
+      MEMOH_DB_ADMIN_RW_PASSWORD: "${MEMOH_DB_ADMIN_RW_PASSWORD:-}"
     volumes:
       - pgdata:/var/lib/postgresql
+      - ./postgres/init-roles.sh:/docker-entrypoint-initdb.d/01-init-roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
@@ -40,7 +50,9 @@ services:
       MEMOH_ENV: "production"
       MEMOH_SECURITY__SECRET_KEY: "${MEMOH_SECRET_KEY:?Set MEMOH_SECRET_KEY to a random 32+ character string}"
       MEMOH_SECURITY__TRANSPORT_MODE: "${MEMOH_TRANSPORT_MODE:-private_network}"
-      MEMOH_DB__DSN: "postgres://${POSTGRES_USER:-memoh}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a strong database password}@postgres:5432/${POSTGRES_DB:-memoh}?sslmode=disable"
+      MEMOH_MIGRATOR__DSN: "postgres://role_migrator:${MEMOH_DB_MIGRATOR_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a strong database password}}@postgres:5432/${POSTGRES_DB:-memoh}?sslmode=disable"
+      MEMOH_DB__DSN: "postgres://role_app_tenant:${MEMOH_DB_APP_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a strong database password}}@postgres:5432/${POSTGRES_DB:-memoh}?sslmode=disable"
+      MEMOH_WORKER_DB__DSN: "postgres://role_worker:${MEMOH_DB_WORKER_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a strong database password}}@postgres:5432/${POSTGRES_DB:-memoh}?sslmode=disable"
       MEMOH_IAM__PUBLIC_BASE_URL: "${MEMOH_PUBLIC_BASE_URL:-http://localhost:18080}"
       MEMOH_IAM__FRONTEND_BASE_URL: "${MEMOH_FRONTEND_BASE_URL:-http://localhost:3000}"
       MEMOH_IAM__AVATAR_STORAGE__DRIVER: "${MEMOH_AVATAR_STORAGE_DRIVER:-local}"

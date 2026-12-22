@@ -587,6 +587,46 @@ import _ "github.com/felinics/memoh/v2/server/domains/iam/spi"
 `,
 			},
 		},
+		{
+			name: "rule_no_docker_in_tests_rejects_exec_docker_in_test_and_harness_packages",
+			files: map[string]string{
+				"server/domains/iam/internal/integration/bad_docker_test.go": `package integration_test
+import (
+	"os/exec"
+	"testing"
+)
+func TestBad(t *testing.T) {
+	_ = exec.Command("docker", "run", "postgres:18-alpine")
+}
+`,
+			},
+			wantRule: "rule_no_docker_in_tests",
+		},
+		{
+			name: "rule_no_docker_in_tests_allows_bench_tool_and_non_docker_exec_in_tests",
+			files: map[string]string{
+				"server/tools/bench/benchlib/pgcluster.go": `package benchlib
+import (
+	"context"
+	"os/exec"
+)
+func startBench(ctx context.Context) {
+	_ = exec.CommandContext(ctx, "docker", "info")
+}
+`,
+				"server/e2e/ok_exec_test.go": `package e2e_test
+import (
+	"context"
+	"os/exec"
+	"testing"
+)
+func TestOK(t *testing.T) {
+	_ = exec.Command("git", "status")
+	_ = exec.CommandContext(context.Background(), "go", "version")
+}
+`,
+			},
+		},
 	}
 
 	for _, tc := range cases {

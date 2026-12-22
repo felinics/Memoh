@@ -567,7 +567,7 @@ func openLifecycleRolePools(t *testing.T) (*db.Pool, *db.Pool, *db.Pool, *db.Poo
 	dsn := os.Getenv("MEMOH_IAM_STORE_TEST_DSN")
 	if dsn == "" {
 		dbtest.RequirePostgres(t)
-		cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
+		cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
 			Migrate: migrateIAMOSSSchema,
 		})
 		testDB := cluster.NewDatabase(t)

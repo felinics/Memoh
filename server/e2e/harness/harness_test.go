@@ -20,6 +20,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
+	"github.com/felinics/memoh/v2/server/kernel/pagination/paginationtest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
@@ -76,9 +77,9 @@ func TestParseExplainJSONAndPredicates(t *testing.T) {
 		}
 	]`)
 
-	plan, err := ParseExplainJSON(sample)
+	plan, err := parseExplainJSON(sample)
 	if err != nil {
-		t.Fatalf("ParseExplainJSON failed: %v", err)
+		t.Fatalf("parseExplainJSON failed: %v", err)
 	}
 	if len(plan.Nodes) != 4 {
 		t.Fatalf("flattened node count = %d, want 4", len(plan.Nodes))
@@ -95,8 +96,8 @@ func TestParseExplainJSONAndPredicates(t *testing.T) {
 	if !HasInitPlan(plan) {
 		t.Fatal("expected HasInitPlan to be true")
 	}
-	if HasSubPlan(plan) {
-		t.Fatal("expected HasSubPlan to be false")
+	if hasSubPlan(plan) {
+		t.Fatal("expected hasSubPlan to be false")
 	}
 	if HasBitmapOr(plan) {
 		t.Fatal("expected HasBitmapOr to be false")
@@ -128,7 +129,7 @@ func TestParseExplainJSONErrors(t *testing.T) {
 		[]byte(`[]`),
 		[]byte(`[{}]`),
 	} {
-		if _, err := ParseExplainJSON(raw); err == nil {
+		if _, err := parseExplainJSON(raw); err == nil {
 			t.Fatalf("expected error for invalid explain JSON %q", string(raw))
 		}
 	}
@@ -147,9 +148,9 @@ func TestTableStatsDiffAndBudgetAssertions(t *testing.T) {
 		"public.notif_inbox":  {SchemaName: "public", RelName: "notif_inbox", Ins: 2, Upd: 0, Del: 0, HotUpd: 0, SeqScan: 0},
 	}
 
-	deltas := DiffTableStats(before, after)
+	deltas := diffTableStats(before, after)
 	if len(deltas) != 2 {
-		t.Fatalf("DiffTableStats len = %d, want 2 (%+v)", len(deltas), deltas)
+		t.Fatalf("diffTableStats len = %d, want 2 (%+v)", len(deltas), deltas)
 	}
 	if deltas[0].RelName != "iam_sessions" || deltas[0].TotalWrites() != 3 || deltas[0].HotUpd != 1 {
 		t.Fatalf("unexpected iam_sessions delta: %+v", deltas[0])
@@ -195,14 +196,14 @@ func TestTableStatsDiffAndBudgetAssertions(t *testing.T) {
 	}
 
 	snap := BudgetSnapshot{Spans: spans, Before: before, After: after, Deltas: deltas}
-	if got := CountTxSpans(spans, SpanWithinTenantRead); got != 1 {
-		t.Fatalf("CountTxSpans(WithinTenantRead) = %d, want 1", got)
+	if got := countTxSpans(spans, SpanWithinTenantRead); got != 1 {
+		t.Fatalf("countTxSpans(WithinTenantRead) = %d, want 1", got)
 	}
 	if got := snap.TotalTxCount(); got != 2 {
 		t.Fatalf("TotalTxCount = %d, want 2", got)
 	}
-	if got := CountSQLSpans(spans); got != 2 {
-		t.Fatalf("CountSQLSpans = %d, want 2", got)
+	if got := countSQLSpans(spans); got != 2 {
+		t.Fatalf("countSQLSpans = %d, want 2", got)
 	}
 	if ids := snap.TenantIDsInTxSpans(SpanWithinTenantRead); len(ids) != 1 || ids[0] != "tenant-1" {
 		t.Fatalf("TenantIDsInTxSpans = %v, want [tenant-1]", ids)
@@ -348,9 +349,9 @@ func TestAssertNoTableSortAllowsBoundedUnionAllMerge(t *testing.T) {
 			}
 		}
 	]`)
-	plan, err := ParseExplainJSON(unionPlanJSON)
+	plan, err := parseExplainJSON(unionPlanJSON)
 	if err != nil {
-		t.Fatalf("ParseExplainJSON(union): %v", err)
+		t.Fatalf("parseExplainJSON(union): %v", err)
 	}
 	AssertHasIndexCondScan(t, plan)
 	AssertUsesIndex(t, plan, "idx_iam_tenants_delete_after")
@@ -362,14 +363,7 @@ func TestAssertNoTableSortAllowsBoundedUnionAllMerge(t *testing.T) {
 func TestPaginationSeamHelperTamperAndFallback(t *testing.T) {
 	t.Parallel()
 
-	kr, err := crypto.NewKeyringFromSecret("v1", "unit-test-pagination-harness-secret-32b", nil)
-	if err != nil {
-		t.Fatalf("NewKeyringFromSecret: %v", err)
-	}
-	sealer, err := pagination.NewSealer(kr)
-	if err != nil {
-		t.Fatalf("NewSealer: %v", err)
-	}
+	sealer := paginationtest.NewSealer()
 	scope, err := pagination.BindScope("/test.v1.Service/List", "actor:1", "id", pagination.SortAsc, "")
 	if err != nil {
 		t.Fatalf("BindScope: %v", err)

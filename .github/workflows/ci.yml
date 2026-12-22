@@ -180,7 +180,7 @@ jobs:
       - id: mise-go
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          install_args: go
+          install_args: go node
 
       - name: Restore Go module cache (read-only)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -198,17 +198,24 @@ jobs:
           restore-keys: |
             oss-go-race-${{ matrix.shard }}-${{ runner.os }}-go${{ steps.mise-go.outputs.go }}-
 
-      - name: Pre-pull PG18 and Redis 8 integration images
+      - name: Start ephemeral test PG18, PgBouncer, and Redis 8
         run: |
           set -euo pipefail
-          docker pull postgres:18-alpine &
-          docker pull redis:8-alpine &
-          wait
+          docker compose -f deploy/dev/compose.test.yaml up -d --wait
+          {
+            echo "MEMOH_TEST_POSTGRES_DSN=postgres://postgres:memoh_test_pg@127.0.0.1:25432/postgres?sslmode=disable"
+            echo "MEMOH_TEST_PGBOUNCER_ADDR=127.0.0.1:26432"
+            echo "MEMOH_TEST_REDIS_ADDR=127.0.0.1:26379"
+          } >> "${GITHUB_ENV}"
 
       - name: Run OSS -race test shard
         env:
           SHARD: ${{ matrix.shard }}
         run: mise run test:shard "${SHARD}"
+
+      - name: Stop ephemeral test infrastructure
+        if: always()
+        run: docker compose -f deploy/dev/compose.test.yaml down -v --remove-orphans || true
 
   container:
     name: Container Smoke Build & OSV Image Scan

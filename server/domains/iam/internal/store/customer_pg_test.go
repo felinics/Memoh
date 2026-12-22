@@ -54,7 +54,7 @@ func TestCustomerPostgresStore(t *testing.T) {
 	var pool, adminWriter, adminReader, workerPool *db.Pool
 	if dsn == "" {
 		dbtest.RequirePostgres(t)
-		cluster := dbtest.StartCluster(t, dbtest.ClusterSpec{
+		cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
 			Migrate: migrateStoreOSSSchema,
 		})
 		pools := cluster.NewDatabase(t).OpenRolePools(t)
