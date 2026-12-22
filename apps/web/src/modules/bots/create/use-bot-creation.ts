@@ -7,6 +7,9 @@ import {
   botKeys,
   currentWorkspaceSessionKey,
   fetchBot,
+  fetchBotGrants,
+  useGrantBotUserAccessMutation,
+  type InitialGrant,
   notifyWorkspaceResourcesChanged,
   openBotCreateStream,
   openContainerCreateStream,
@@ -41,6 +44,8 @@ interface Form {
   avatar: BotAvatarConfig
   avatarUrl?: string
   modelId: string
+  aclPreset?: string
+  grants?: InitialGrant[]
 }
 
 type Recovery = 'resume' | 'workspace' | 'settings' | 'unavailable'
@@ -55,6 +60,7 @@ export function useBotCreation({
   const m = useMessages()
   const queryClient = useQueryClient()
   const settings = useUpsertBotSettingsMutation()
+  const grantAccess = useGrantBotUserAccessMutation()
   const current = useRef<AbortController | null>(null)
   const [stored, setPending] = useState(() => readBotCreation(scope, flow))
   const [dismissed, setDismissed] = useState(false)
@@ -128,7 +134,7 @@ export function useBotCreation({
           if (!event.bot.id) throw new Error(m.common_requestFailed())
           if (!botId) {
             botId = event.bot.id
-            remember({ botId, modelId })
+            remember({ botId, modelId, grants: attempt?.grants })
           }
           if (event.type === 'ready' && event.bot.status === 'ready') return event.bot
         }
@@ -152,6 +158,7 @@ export function useBotCreation({
         }
         const { stream } = await openBotCreateStream({
           display_name: attempt.displayName,
+          acl_preset: attempt.aclPreset,
           avatar_url: attempt.avatarUrl,
           metadata,
         }, { signal, teamId, requestKey: attempt.requestKey })
@@ -184,6 +191,19 @@ export function useBotCreation({
         if (bot.status === 'failed') setRecovery('workspace')
         else toastApiError(new Error(m.bots_create_stillProvisioning()))
         return
+      }
+
+      if (attempt.grants?.length) {
+        // A lost response may have left a grant on the server. Never overwrite later edits on resume.
+        const existing = (await fetchBotGrants(botId, teamId, signal)).items ?? []
+        if (!live()) return
+        for (const [index, body] of attempt.grants.entries()) {
+          if (!existing.some(row => row.subject_type === body.subject_type && (body.subject_type === 'everyone' || row.user_id === body.user_id))) {
+            await grantAccess.mutateAsync({ botId, body, teamId })
+            if (!live()) return
+          }
+          remember({ botId, modelId, grants: attempt.grants.slice(index + 1) })
+        }
       }
 
       if (modelId && !skipModel) {

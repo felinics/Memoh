@@ -72,6 +72,7 @@ import { ErrorCorrelation } from '@/shared/errors'
 import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-error'
 import { LanguageSelect } from '@/shared/i18n/LanguageSelect'
 import { ModelSelect } from '@/shared/model-select'
+import { ProviderModelsStep } from './ProviderModelsStep'
 import {
   ONBOARDING_GUEST_PATH,
   ONBOARDING_REPLAY_PATH,
@@ -364,6 +365,7 @@ function OnboardingSession({ path, scope, searchStr }: { path: string; scope: st
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [savedProviderId, setSavedProviderId] = useState('')
+  const [showModels, setShowModels] = useState(false)
   const [providerTestStatus, setProviderTestStatus] = useState<'idle' | 'ok' | 'failed'>('idle')
   const [savingProviderFlow, setSavingProviderFlow] = useState(false)
 
@@ -654,19 +656,15 @@ function OnboardingSession({ path, scope, searchStr }: { path: string; scope: st
       return
     }
     setSavingProviderFlow(true)
-    let savedOk = false
     try {
-      await ensureSavedProviderId()
-      savedOk = true
+      if (!await ensureSavedProviderId()) throw new Error(m.onboarding_provider_form_saveFailed())
+      setShowModels(true)
     } catch (error) {
       const view = formatLocalizedApiError(error, m.onboarding_provider_form_saveFailed())
       setStepError(view.message)
       toastApiError(error, m.onboarding_provider_form_saveFailed())
     }
     setSavingProviderFlow(false)
-    if (savedOk) {
-      navigateToStep(stepIndex + 1)
-    }
   }
 
   function changeBotMode(create: boolean) {
@@ -706,6 +704,10 @@ function OnboardingSession({ path, scope, searchStr }: { path: string; scope: st
     && !creatingBot && !creation.pending && !savingProviderFlow && !testProvider.isPending && !finishing
 
   function goBack() {
+    if (activeStep === 'provider' && showModels) {
+      setShowModels(false)
+      return
+    }
     if (reviewingIdentity) setCreateError(null)
     if (canReturnToList) {
       setStepError('')
@@ -744,6 +746,7 @@ function OnboardingSession({ path, scope, searchStr }: { path: string; scope: st
       case 'welcome':
         return { title: m.onboarding_welcome_title(), subtitle: m.onboarding_welcome_subtitle() }
       case 'provider':
+        if (showModels) return { title: m.models_title(), subtitle: providerName }
         return { title: m.onboarding_provider_title(), subtitle: m.onboarding_provider_description() }
       case 'sessions':
       case 'avatar':
@@ -883,6 +886,11 @@ function OnboardingSession({ path, scope, searchStr }: { path: string; scope: st
               </Button>
             </div>
           </div>
+        ) : activeStep === 'provider' && showModels ? (
+          <ProviderModelsStep providerId={savedProviderId} clientType={clientType} onContinue={id => {
+            if (id) handleModelChange(id)
+            navigateToStep(stepIndex + 1)
+          }} />
         ) : activeStep === 'provider' ? (
           <form onSubmit={handleSaveProvider} className="flex flex-1 flex-col gap-3.5 md:flex-none">
             {existingProviders.length > 0 && (

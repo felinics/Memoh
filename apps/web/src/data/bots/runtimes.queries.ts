@@ -22,6 +22,7 @@ import {
 import { dataPlaneTeamHeaders, hasWorkspaceScope, useCurrentTeamId } from '../transport/client'
 import { QUERY_KEY_HEADS } from '../sync/query-keys'
 import { createScopedMutation } from '../sync/scoped-mutation'
+import { integrationKeys } from '../integrations/integrations.queries'
 
 export type RemoteRuntimeRecord = UserruntimeRuntime
 
@@ -86,13 +87,16 @@ export function useComputerAccessQuery(options: { enabled?: boolean; teamId?: st
   })
 }
 
+export async function fetchBotGrants(botId: string, teamId: string, signal: AbortSignal) {
+  return (await getBotsByBotIdUserAccess({ path: { bot_id: botId }, headers: dataPlaneTeamHeaders(teamId), signal, throwOnError: true })).data
+}
+
 export function useBotUserAccessQuery(botId: string, options: { enabled?: boolean; teamId?: string } = {}) {
   const { teamId: activeTeamId } = useCurrentTeamId()
   const teamId = options.teamId ?? activeTeamId
   return useQuery({
     queryKey: runtimeKeys.botUserAccess(teamId, botId),
-    queryFn: async ({ signal }) =>
-      (await getBotsByBotIdUserAccess({ path: { bot_id: botId }, headers: dataPlaneTeamHeaders(teamId), signal, throwOnError: true })).data,
+    queryFn: ({ signal }) => fetchBotGrants(botId, teamId, signal),
     enabled: (options.enabled ?? true) && Boolean(botId) && hasWorkspaceScope(teamId),
   })
 }
@@ -216,6 +220,7 @@ export const useGrantBotUserAccessMutation = createScopedMutation<
     (await postBotsByBotIdUserAccess({ path: { bot_id: botId }, body, headers: ctx.dataPlaneHeaders, throwOnError: true })).data,
   invalidateKeys: (teamId, _data, { botId }) => [
     runtimeKeys.botUserAccess(teamId, botId),
+    integrationKeys.channelManagers(teamId, botId),
     runtimeKeys.computerAccess(teamId),
   ],
 })
@@ -234,6 +239,7 @@ export const useUpdateBotUserAccessMutation = createScopedMutation<
     })).data,
   invalidateKeys: (teamId, _data, { botId }) => [
     runtimeKeys.botUserAccess(teamId, botId),
+    integrationKeys.channelManagers(teamId, botId),
     runtimeKeys.computerAccess(teamId),
   ],
 })
@@ -251,6 +257,7 @@ export const useRevokeBotUserAccessMutation = createScopedMutation<
     })).data,
   invalidateKeys: (teamId, _data, { botId }) => [
     runtimeKeys.botUserAccess(teamId, botId),
+    integrationKeys.channelManagers(teamId, botId),
     runtimeKeys.computerAccess(teamId),
   ],
 })

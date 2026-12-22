@@ -1,6 +1,8 @@
 import { ResourceLimitsRow } from '@/modules/bots/overview/ResourceLimitsRow'
 import { ResourceLimitsDialog } from '@/modules/bots/settings/container/ResourceLimitsDialog'
 import { LoginPage } from './LoginPage'
+import { BotMembers, useBotOptions } from './BotMembers'
+import { PasswordSection } from './PasswordSection'
 import type { TargetManifest } from '@memohai/core/targets'
 import { baseTargetDomains, baseTargetMoved } from '../base-targets.manifest'
 import { createSuspendedRoute } from '../create-suspended-route'
@@ -80,7 +82,8 @@ export const ossEdition: Edition = {
     workspace: {
       resources: ResourceLimitsRow,
       resourceDialog: ResourceLimitsDialog,
-      useCreateOptions: () => ({ canSubmit: true, fields: null, options: {} }),
+      members: BotMembers,
+      useCreateOptions: useBotOptions,
     },
   },
   useAccountAccess: () => ({ owner: false, isLoading: false }),
@@ -114,7 +117,7 @@ export const ossEdition: Edition = {
     { id: 'users', adminOnly: true, getLabel: m => m.people_members(), group: 'system', order: 10, component: UsersRoute },
     { id: 'usage', getLabel: m => m.sidebar_usage(), group: 'system', order: 20, component: OssUsageRoute },
   ],
-  slots: {},
+  slots: { security: PasswordSection },
   authProvider: {
     id: 'oss-local-auth',
     supportsEmailCode: false,
