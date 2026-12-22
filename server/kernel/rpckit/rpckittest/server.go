@@ -94,9 +94,8 @@ func WithOTelOptions(opts ...otelhttp.Option) Option {
 	}
 }
 
-// WithInterceptors appends ConnectRPC server interceptors passed to rpckit.NewRegistrar.
-// ServiceRegistrar.ServerInterceptors automatically appends rpckit.NewAuthInterceptor,
-// so callers should not register a second auth interceptor.
+// WithInterceptors appends pre-auth ConnectRPC server interceptors installed via ServiceRegistrar.UseBeforeAuth.
+// ServiceRegistrar automatically wires panic recovery and complete-mediation authorization.
 func WithInterceptors(interceptors ...connect.ServerInterceptor) Option {
 	return func(o *edgeOptions) {
 		o.interceptors = append(o.interceptors, interceptors...)
@@ -166,7 +165,8 @@ func NewEdgeServer(
 		}
 	}
 
-	reg := rpckit.NewRegistrar(cfg.plane, cfg.interceptors...)
+	reg := rpckit.NewRegistrar(cfg.plane)
+	reg.UseBeforeAuth(cfg.interceptors...)
 	router := httpkit.NewRouter()
 	if mount != nil {
 		mount(reg, router)

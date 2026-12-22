@@ -127,11 +127,11 @@ func (a *PublicAuthenticator) resolveAndFinalize(
 	supplied bool,
 ) (httpkit.AuthResult, error) {
 	req := iampub.CredentialRequest{
-		Token:          token,
-		Kind:           kind,
-		TenantID:       tenantID,
-		TenantSupplied: supplied,
-		RestoreTenant:  r.Method == http.MethodPost && r.URL.Path == iamv1connect.TenantServiceRestoreTenantProcedure,
+		Token:                      token,
+		Kind:                       kind,
+		TenantID:                   tenantID,
+		TenantSupplied:             supplied,
+		AllowPendingDeletionTenant: r.Method == http.MethodPost && r.URL.Path == iamv1connect.TenantServiceRestoreTenantProcedure,
 	}
 	ac, activity, err := a.resolver.ResolveCredential(r.Context(), req)
 	if err != nil {
@@ -268,75 +268,6 @@ func WithExplicitBearer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, present := ExplicitBearer(r); present {
 			r = r.WithContext(context.WithValue(r.Context(), explicitBearerKey{}, true))
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func isPublicMFAChallengeProcedure(path string) bool {
-	switch path {
-	case iamv1connect.AuthServiceVerifyMFAChallengeProcedure,
-		iamv1connect.AuthServiceBeginPasskeyMFAChallengeProcedure,
-		iamv1connect.AuthServiceFinishPasskeyMFAChallengeProcedure:
-		return true
-	default:
-		return false
-	}
-}
-
-func isPublicSignupCeremonyProcedure(path string) bool {
-	switch path {
-	case iamv1connect.AuthServiceGetPendingSignupProcedure,
-		iamv1connect.AuthServiceCompleteSignupProcedure,
-		iamv1connect.AuthServiceCancelPendingSignupProcedure:
-		return true
-	default:
-		return false
-	}
-}
-
-func isPublicOneTapCeremonyProcedure(path string) bool {
-	switch path {
-	case iamv1connect.AuthServiceBeginGoogleOneTapProcedure,
-		iamv1connect.AuthServiceCompleteGoogleOneTapProcedure:
-		return true
-	default:
-		return false
-	}
-}
-
-func ceremonyCookieNamesForPath(path string) []string {
-	switch {
-	case isPublicMFAChallengeProcedure(path):
-		return []string{iampub.HostMFATicketCookieName, iampub.LocalMFATicketCookieName}
-	case isPublicSignupCeremonyProcedure(path):
-		return []string{iampub.HostSignupTicketCookieName, iampub.LocalSignupTicketCookieName}
-	case isPublicOneTapCeremonyProcedure(path):
-		return []string{iampub.HostOneTapNonceCookieName, iampub.LocalOneTapNonceCookieName}
-	default:
-		return nil
-	}
-}
-
-func extractCeremonyCookies(r *http.Request, names []string) map[string]string {
-	values := make(map[string]string, len(names))
-	for _, name := range names {
-		if cookies := r.CookiesNamed(name); len(cookies) == 1 {
-			values[name] = cookies[0].Value
-		}
-	}
-	return values
-}
-
-// withAuthCeremonyCookies captures short-lived HttpOnly MFA and pre-signup confirmation ticket cookies
-// before EdgeMiddleware scrubs raw Cookie headers on public ceremony ConnectRPC procedures.
-func withAuthCeremonyCookies(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		names := ceremonyCookieNamesForPath(r.URL.Path)
-		if r.Method == http.MethodPost && len(names) > 0 && r.Header.Get(httpkit.HeaderCookie) != "" {
-			if values := extractCeremonyCookies(r, names); len(values) > 0 {
-				r = r.WithContext(httpkit.WithCeremonyCookies(r.Context(), values))
-			}
 		}
 		next.ServeHTTP(w, r)
 	})

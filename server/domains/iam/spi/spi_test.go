@@ -25,7 +25,6 @@ import (
 type stubIdentityProvider struct {
 	name            string
 	displayName     string
-	plane           iamspi.IdentityPlane
 	callbackMethod  string
 	crossSitePost   bool
 	authEmail       bool
@@ -43,17 +42,12 @@ type stubOutboundMailer struct {
 	id string
 }
 
-type stubSignupAdmissionHook struct {
-	id string
-}
-
-type stubAdmissionTicketIssuer struct {
+type stubSignupAdmissionProvider struct {
 	id string
 }
 
 func (p stubIdentityProvider) Name() string                      { return p.name }
 func (p stubIdentityProvider) DisplayName() string               { return p.displayName }
-func (p stubIdentityProvider) Plane() iamspi.IdentityPlane       { return p.plane }
 func (p stubIdentityProvider) CallbackMethod() string            { return p.callbackMethod }
 func (p stubIdentityProvider) AllowsCrossSitePost() bool         { return p.crossSitePost }
 func (p stubIdentityProvider) AuthoritativeEmail() bool          { return p.authEmail }
@@ -80,44 +74,32 @@ func (p stubIdentityProvider) Exchange(_ context.Context, _, _, _ string) (iamsp
 
 func (r roleProviderStub) RolePermissions() app.RolePermissionSet { return r.set }
 
-func (stubSignupAdmissionHook) EffectivePolicy(_ context.Context, fallback iampub.AdmissionPolicy) iampub.AdmissionPolicy {
+func (stubSignupAdmissionProvider) EffectivePolicy(_ context.Context, fallback iampub.AdmissionPolicy) iampub.AdmissionPolicy {
 	return fallback
 }
 
-func (stubSignupAdmissionHook) RestrictedSignupRedirectPath(defaultPath string) string {
-	return defaultPath
-}
-
-func (stubSignupAdmissionHook) EffectivePolicyTx(_ context.Context, _ db.GlobalReader, fallback iampub.AdmissionPolicy) (iampub.AdmissionPolicy, error) {
+func (stubSignupAdmissionProvider) EffectivePolicyTx(_ context.Context, _ db.GlobalReader, fallback iampub.AdmissionPolicy) (iampub.AdmissionPolicy, error) {
 	return fallback, nil
 }
 
-func (stubSignupAdmissionHook) HasRestrictedSignupGrantTx(context.Context, db.GlobalTx, string, string, time.Time) (bool, error) {
-	return false, nil
+func (stubSignupAdmissionProvider) CheckSignupGrantTx(context.Context, db.WriteTx, iamspi.SignupGrantCheckInput) (iamspi.SignupGrantCheck, error) {
+	return iamspi.SignupGrantCheck{}, nil
 }
 
-func (stubSignupAdmissionHook) ValidateSignupInviteForKnownEmailTx(context.Context, db.GlobalTx, string, string, time.Time) (bool, error) {
-	return false, nil
-}
-
-func (stubSignupAdmissionHook) DecideRestrictedSignupTx(context.Context, db.GlobalTx, iamspi.RestrictedSignupInput) (iamspi.RestrictedSignupDecision, error) {
+func (stubSignupAdmissionProvider) DecideRestrictedSignupTx(context.Context, db.WriteTx, iamspi.RestrictedSignupInput) (iamspi.RestrictedSignupDecision, error) {
 	return iamspi.RestrictedSignupDecision{Outcome: iampub.AuthOutcomeInviteRequired}, nil
 }
 
-func (stubSignupAdmissionHook) PrepareSignupInTenantTx(context.Context, db.Tx, iamspi.TenantSignupPrepareInput) (iamspi.TenantSignupPrepared, error) {
-	return iamspi.TenantSignupPrepared{}, nil
+func (stubSignupAdmissionProvider) ConsumeSignupAdmissionTx(context.Context, db.WriteTx, iamspi.SignupConsumeInput) (iamspi.SignupAdmissionProfile, error) {
+	return iamspi.SignupAdmissionProfile{}, nil
 }
 
-func (stubSignupAdmissionHook) FinalizeSignupInTenantTx(context.Context, db.Tx, string, time.Time) error {
-	return nil
-}
-
-func (stubSignupAdmissionHook) EraseCustomerAdmissionTx(context.Context, db.GlobalTx, iampub.UserID, string) error {
-	return nil
-}
-
-func (stubAdmissionTicketIssuer) IssueAdmissionTicket(context.Context, iamspi.AdmissionTicketInput) (iamspi.IssuedAdmissionTicket, error) {
+func (stubSignupAdmissionProvider) IssueAdmissionTicket(context.Context, iamspi.AdmissionTicketInput) (iamspi.IssuedAdmissionTicket, error) {
 	return iamspi.IssuedAdmissionTicket{}, nil
+}
+
+func (stubSignupAdmissionProvider) EraseCustomerAdmissionTx(context.Context, db.GlobalTx, iampub.UserID, string) error {
+	return nil
 }
 
 func TestTenantAdmissionMiddlewaresRunSameTxInOrder(t *testing.T) {
@@ -244,15 +226,15 @@ func TestIdentityProviderRegistryAndExtensionMerge(t *testing.T) {
 	t.Parallel()
 
 	google := stubIdentityProvider{
-		name: "Google", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet,
+		name: "Google", callbackMethod: http.MethodGet,
 		authEmail: true, autoLink: true, origins: []string{"https://accounts.google.com"},
 	}
 	apple := stubIdentityProvider{
-		name: "apple", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodPost,
+		name: "apple", callbackMethod: http.MethodPost,
 		crossSitePost: true, authEmail: true, autoLink: true, origins: []string{"https://appleid.apple.com"},
 	}
 	github := stubIdentityProvider{
-		name: "github", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet,
+		name: "github", callbackMethod: http.MethodGet,
 		authEmail: false, autoLink: false, origins: []string{"https://github.com"},
 	}
 
@@ -263,44 +245,59 @@ func TestIdentityProviderRegistryAndExtensionMerge(t *testing.T) {
 	if err = reg.Register(google); !errors.Is(err, iamspi.ErrDuplicateIdentityProvider) {
 		t.Fatalf("expected ErrDuplicateIdentityProvider, got %v", err)
 	}
-	if got := reg.Names(iamspi.IdentityPlaneCustomer); !slices.Equal(got, []string{"apple", "github", "google"}) {
-		t.Fatalf("Names(CUSTOMER) = %v", got)
+	if got := reg.Names(); !slices.Equal(got, []string{"apple", "github", "google"}) {
+		t.Fatalf("Names() = %v", got)
 	}
-	if got := reg.AllowedAuthorizeOrigins(iamspi.IdentityPlaneCustomer); !slices.Equal(got, []string{
+	if got := reg.AllowedAuthorizeOrigins(); !slices.Equal(got, []string{
 		"https://accounts.google.com", "https://appleid.apple.com", "https://github.com",
 	}) {
 		t.Fatalf("AllowedAuthorizeOrigins = %v", got)
 	}
-	p, ok := reg.Lookup(iamspi.IdentityPlaneCustomer, "github")
+	p, ok := reg.Lookup("github")
 	if !ok || p.AllowsAutoLink() || p.AuthoritativeEmail() {
 		t.Fatalf("expected github to disallow auto-link and authoritative email")
 	}
-	a, ok := reg.Lookup(iamspi.IdentityPlaneCustomer, "apple")
+	a, ok := reg.Lookup("apple")
 	if !ok || !a.AllowsCrossSitePost() || a.CallbackMethod() != http.MethodPost {
 		t.Fatalf("expected apple to declare cross-site POST callback")
 	}
 
 	firstMailer := stubOutboundMailer{id: "first"}
 	secondMailer := stubOutboundMailer{id: "second"}
-	firstHook := stubSignupAdmissionHook{id: "first"}
-	secondHook := stubSignupAdmissionHook{id: "second"}
-	firstIssuer := stubAdmissionTicketIssuer{id: "first"}
-	secondIssuer := stubAdmissionTicketIssuer{id: "second"}
+	firstProvider := stubSignupAdmissionProvider{id: "first"}
+	secondProvider := stubSignupAdmissionProvider{id: "second"}
 	ext := iamspi.MergeExtensions(
-		iamspi.Extension{IdentityProviders: []iamspi.IdentityProvider{google}, Mailer: firstMailer, SignupAdmission: firstHook, AdmissionTicketIssuer: firstIssuer},
-		iamspi.Extension{IdentityProviders: []iamspi.IdentityProvider{nil, github}, Mailer: secondMailer, SignupAdmission: secondHook, AdmissionTicketIssuer: secondIssuer},
+		iamspi.Extension{
+			IdentityProviders:            []iamspi.IdentityProvider{google},
+			Mailer:                       firstMailer,
+			SignupAdmission:              firstProvider,
+			RestrictedSignupRedirectPath: "/first-waitlist",
+		},
+		iamspi.Extension{
+			IdentityProviders:            []iamspi.IdentityProvider{nil, github},
+			Mailer:                       secondMailer,
+			SignupAdmission:              secondProvider,
+			RestrictedSignupRedirectPath: "  /waitlist  ",
+		},
+		iamspi.Extension{
+			RestrictedSignupRedirectPath: "   ",
+		},
 	)
-	if len(ext.IdentityProviders) != 2 || ext.Mailer != secondMailer || ext.SignupAdmission != secondHook || ext.AdmissionTicketIssuer != secondIssuer {
+	if len(ext.IdentityProviders) != 2 || ext.Mailer != secondMailer || ext.SignupAdmission != secondProvider || ext.RestrictedSignupRedirectPath != "/waitlist" {
 		t.Fatalf("unexpected merged extension: %+v", ext)
 	}
 
+	rawGrantCheck, err := json.Marshal(iamspi.SignupGrantCheckInput{SignupInviteCode: "secret-code"})
+	if err != nil || strings.Contains(string(rawGrantCheck), "secret-code") {
+		t.Fatalf("SignupGrantCheckInput leaked SignupInviteCode: %s (%v)", rawGrantCheck, err)
+	}
 	rawRestricted, err := json.Marshal(iamspi.RestrictedSignupInput{SignupInviteCode: "secret-code"})
 	if err != nil || strings.Contains(string(rawRestricted), "secret-code") {
 		t.Fatalf("RestrictedSignupInput leaked SignupInviteCode: %s (%v)", rawRestricted, err)
 	}
-	rawPrepare, err := json.Marshal(iamspi.TenantSignupPrepareInput{SignupInviteCode: "secret-code"})
-	if err != nil || strings.Contains(string(rawPrepare), "secret-code") {
-		t.Fatalf("TenantSignupPrepareInput leaked SignupInviteCode: %s (%v)", rawPrepare, err)
+	rawConsume, err := json.Marshal(iamspi.SignupConsumeInput{SignupInviteCode: "secret-code"})
+	if err != nil || strings.Contains(string(rawConsume), "secret-code") {
+		t.Fatalf("SignupConsumeInput leaked SignupInviteCode: %s (%v)", rawConsume, err)
 	}
 }
 
@@ -308,26 +305,26 @@ func TestIdentityProviderRegistryDisplayNames(t *testing.T) {
 	t.Parallel()
 
 	var nilReg *iamspi.IdentityProviderRegistry
-	if got := nilReg.DisplayNames(iamspi.IdentityPlaneCustomer); got != nil {
+	if got := nilReg.DisplayNames(); got != nil {
 		t.Fatalf("nil registry DisplayNames = %v, want nil", got)
 	}
 
 	plainOnly, err := iamspi.NewIdentityProviderRegistry(
-		stubIdentityProvider{name: "google", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
-		stubIdentityProvider{name: "github", displayName: "   ", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "google", callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "github", displayName: "   ", callbackMethod: http.MethodGet},
 	)
 	if err != nil {
 		t.Fatalf("NewIdentityProviderRegistry(plainOnly) failed: %v", err)
 	}
-	if got := plainOnly.DisplayNames(iamspi.IdentityPlaneCustomer); got != nil {
+	if got := plainOnly.DisplayNames(); got != nil {
 		t.Fatalf("DisplayNames without custom labels = %v, want nil", got)
 	}
 
 	reg, err := iamspi.NewIdentityProviderRegistry(
-		stubIdentityProvider{name: "OIDC", displayName: "  Authelia  ", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
-		stubIdentityProvider{name: "Corp_SSO", displayName: "Acme Identity", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
-		stubIdentityProvider{name: "google", displayName: "", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
-		stubIdentityProvider{name: "github", displayName: "   ", plane: iamspi.IdentityPlaneCustomer, callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "OIDC", displayName: "  Authelia  ", callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "Corp_SSO", displayName: "Acme Identity", callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "google", displayName: "", callbackMethod: http.MethodGet},
+		stubIdentityProvider{name: "github", displayName: "   ", callbackMethod: http.MethodGet},
 	)
 	if err != nil {
 		t.Fatalf("NewIdentityProviderRegistry failed: %v", err)
@@ -336,11 +333,8 @@ func TestIdentityProviderRegistryDisplayNames(t *testing.T) {
 		"oidc":     "Authelia",
 		"corp_sso": "Acme Identity",
 	}
-	if got := reg.DisplayNames(iamspi.IdentityPlaneCustomer); !maps.Equal(got, want) {
-		t.Fatalf("DisplayNames(CUSTOMER) = %v, want %v", got, want)
-	}
-	if got := reg.DisplayNames(iamspi.IdentityPlane("OTHER")); got != nil {
-		t.Fatalf("DisplayNames(OTHER) = %v, want nil", got)
+	if got := reg.DisplayNames(); !maps.Equal(got, want) {
+		t.Fatalf("DisplayNames() = %v, want %v", got, want)
 	}
 }
 

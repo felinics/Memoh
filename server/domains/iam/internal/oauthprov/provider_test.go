@@ -155,7 +155,6 @@ func TestOIDCAllowsDecoupledAuthorizeOriginForCognitoEntra(t *testing.T) {
 	// Without explicit AllowedAuthorizeOrigins, cross-origin authorize endpoint is rejected.
 	strict := NewOIDC(OIDCConfig{
 		Name:        "oidc",
-		Plane:       iamspi.IdentityPlaneCustomer,
 		Issuer:      srv.URL,
 		ClientID:    "cid",
 		RedirectURL: "https://app.example.com/callback",
@@ -167,11 +166,9 @@ func TestOIDCAllowsDecoupledAuthorizeOriginForCognitoEntra(t *testing.T) {
 	// With explicit AllowedAuthorizeOrigins (e.g. Cognito/Entra), cross-origin authorize endpoint succeeds.
 	configured := NewOIDC(OIDCConfig{
 		Name:                    "oidc",
-		Plane:                   iamspi.IdentityPlaneCustomer,
 		Issuer:                  srv.URL,
 		ClientID:                "cid",
 		RedirectURL:             "https://app.example.com/callback",
-		GroupsClaim:             "cognito:groups",
 		AllowedAuthorizeOrigins: []string{"https://login.hosted-domain.example"},
 	})
 	authURL, err := configured.AuthURL(t.Context(), "s", "v", "n")
@@ -236,7 +233,6 @@ func TestExternalHTTPClientSuppressesTraceparentAndRecordsDuration(t *testing.T)
 
 	oidcClient := NewOIDC(OIDCConfig{
 		Name:               "google",
-		Plane:              iamspi.IdentityPlaneCustomer,
 		Issuer:             srv.URL,
 		ClientID:           "cid",
 		RedirectURL:        "https://app.example.com/callback",
@@ -349,7 +345,6 @@ func TestOIDCSigningAlgorithmHardening(t *testing.T) {
 
 	defaultOIDC := NewOIDC(OIDCConfig{
 		Name:               "customer_oidc",
-		Plane:              iamspi.IdentityPlaneCustomer,
 		Issuer:             srv.URL,
 		ClientID:           "cid",
 		RedirectURL:        "https://app.example.com/callback",
@@ -375,7 +370,6 @@ func TestOIDCSigningAlgorithmHardening(t *testing.T) {
 	// Explicit operator override permits ES256 when explicitly opted in.
 	overrideOIDC := NewOIDC(OIDCConfig{
 		Name:               "legacy_oidc",
-		Plane:              iamspi.IdentityPlaneCustomer,
 		Issuer:             srv.URL,
 		ClientID:           "cid",
 		RedirectURL:        "https://app.example.com/callback",
@@ -462,7 +456,6 @@ func TestOIDCVerifyIDToken(t *testing.T) {
 	now := time.Now().UTC()
 	p := NewOIDC(OIDCConfig{
 		Name:               "google",
-		Plane:              iamspi.IdentityPlaneCustomer,
 		Issuer:             srv.URL,
 		ClientID:           "google-cid",
 		RedirectURL:        "https://app.example.com/callback",
@@ -566,7 +559,6 @@ func TestOIDCVerifyIDTokenClaimsAndBoundedJWKSCache(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	p := NewOIDC(OIDCConfig{
 		Name:               "google",
-		Plane:              iamspi.IdentityPlaneCustomer,
 		Issuer:             srv.URL,
 		ClientID:           "google-cid",
 		RedirectURL:        "https://app.example.com/callback",

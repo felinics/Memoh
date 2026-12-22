@@ -404,7 +404,7 @@ describe('Portal multi-locale error catalog and formatter', () => {
     expect(isStepUpCanceledError(new StepUpCanceledError())).toBe(true);
     expect(canceled.applied).toBe(false);
     expect(canceled.summary).toBeNull();
-    expect(canceled.described.isStepUpCanceled).toBe(true);
+    expect(canceled.described.isUserCanceled).toBe(true);
     expect(setError).not.toHaveBeenCalled();
   });
 
@@ -548,7 +548,7 @@ describe('Portal multi-locale error catalog and formatter', () => {
     const appliedCancel = applyFormApiError(canceledErr, { fields: ['email'] as const, setError });
     expect(appliedCancel.applied).toBe(false);
     expect(appliedCancel.summary).toBeNull();
-    expect(appliedCancel.described.isStepUpCanceled).toBe(true);
+    expect(appliedCancel.described.isUserCanceled).toBe(true);
     expect(setError).not.toHaveBeenCalled();
   });
 

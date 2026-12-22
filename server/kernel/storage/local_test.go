@@ -38,15 +38,18 @@ func openTestLocalStore(t *testing.T, dir string, maxBytes int64, allowed []stri
 	}
 	cfg.AllowedContentTypes = allowed
 
-	st, err := storage.NewStore(cfg, opts...)
+	st, closeStore, err := storage.NewStore(cfg, opts...)
 	if err != nil {
 		t.Fatalf("storage.NewStore(local) failed: %v", err)
+	}
+	if closeStore == nil {
+		t.Fatal("storage.NewStore(local) returned nil closer")
 	}
 	ls, ok := st.(*storage.LocalStore)
 	if !ok {
 		t.Fatalf("expected *storage.LocalStore, got %T", st)
 	}
-	t.Cleanup(func() { _ = ls.Close() })
+	t.Cleanup(func() { _ = closeStore() })
 	return ls
 }
 

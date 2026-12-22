@@ -85,6 +85,11 @@ type ossAppOptions struct {
 	registerEventSubscribers []func(*events.SubscriberRegistry)
 }
 
+type (
+	workerFuncModule   func(*jobs.Registry)
+	eventSubFuncModule func(*events.SubscriberRegistry)
+)
+
 type sharedInfraState struct {
 	mu          sync.Mutex
 	managed     bool
@@ -211,25 +216,7 @@ func StartOSSApp(t *testing.T, opts ...OSSAppOption) *OSSApp {
 	modes := flags.NewStore(nil, nil)
 	deps.FlagStore = modes
 
-	var (
-		ext    bootstrap.Extension
-		mailer *MemoryMailer
-	)
-	if cfg.withMemoryMailer {
-		mailer = NewMemoryMailer()
-		ext = bootstrap.Extension{
-			IAM:          iamspi.Extension{Mailer: mailer},
-			ExtraWorkers: mailer.RegisterWorker,
-		}
-	}
-	if len(cfg.registerEventSubscribers) > 0 {
-		callbacks := cfg.registerEventSubscribers
-		ext.RegisterEventSubscribers = func(reg *events.SubscriberRegistry) {
-			for _, fn := range callbacks {
-				fn(reg)
-			}
-		}
-	}
+	ext, mailer := buildOSSAppExtension(cfg)
 
 	asm, err := bootstrap.AssembleWithExtension(stack.API, deps, ext)
 	if err != nil {
@@ -255,6 +242,46 @@ func StartOSSApp(t *testing.T, opts ...OSSAppOption) *OSSApp {
 		Flags:    modes,
 		Mailer:   mailer,
 	}
+}
+
+func buildOSSAppExtension(cfg ossAppOptions) (bootstrap.Extension, *MemoryMailer) {
+	var (
+		mailer  *MemoryMailer
+		iamExt  iamspi.Extension
+		modules []any
+	)
+	if cfg.withMemoryMailer {
+		mailer = NewMemoryMailer()
+		iamExt.Mailer = mailer
+		modules = append(modules, workerFuncModule(mailer.RegisterWorker))
+	}
+	if len(cfg.registerEventSubscribers) > 0 {
+		callbacks := cfg.registerEventSubscribers
+		modules = append(modules, eventSubFuncModule(func(reg *events.SubscriberRegistry) {
+			for _, fn := range callbacks {
+				fn(reg)
+			}
+		}))
+	}
+	if iamExt.Mailer == nil && len(modules) == 0 {
+		return bootstrap.Extension{}, mailer
+	}
+	return bootstrap.Extension{
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				IAM:     iamExt,
+				Modules: modules,
+			}
+		},
+	}, mailer
+}
+
+func (fn workerFuncModule) RegisterWorkers(reg *jobs.Registry) {
+	fn(reg)
+}
+
+func (fn eventSubFuncModule) RegisterEventSubscribers(reg *events.SubscriberRegistry) {
+	fn(reg)
 }
 
 func parseOSSAppOptions(opts []OSSAppOption) ossAppOptions {

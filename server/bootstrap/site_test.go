@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 
@@ -36,34 +35,33 @@ type siteFeatureStub struct {
 type siteIdentityProviderStub struct {
 	name        string
 	displayName string
-	plane       iamspi.IdentityPlane
 }
 
-type waitlistAdmissionHookStub struct{}
+type waitlistAdmissionProviderStub struct{}
 
 type mockCaptchaVerifier struct {
 	primaryHealthy *atomic.Bool
 	calls          atomic.Int32
 }
 
-func (m *mockCaptchaVerifier) VerifyRequest(_ context.Context, provider, token, action, _, _ string) error {
+func (m *mockCaptchaVerifier) VerifyRequest(_ context.Context, in rpckit.CaptchaVerifyInput) error {
 	m.calls.Add(1)
-	if token == "" {
+	if in.Token == "" {
 		return apperr.New(apperr.KindPermissionDenied, "captcha.challenge_required", "captcha verification is required")
 	}
-	if action != "register_with_password" {
+	if in.Action != "register_with_password" {
 		return apperr.New(apperr.KindPermissionDenied, "captcha.challenge_invalid", "captcha action mismatch")
 	}
-	switch provider {
+	switch in.Provider {
 	case "provider_primary":
 		if !m.primaryHealthy.Load() {
 			return apperr.New(apperr.KindDependency, "captcha.provider_unavailable", "provider unavailable").WithRetryable(true)
 		}
-		if token == "primary-good-token" {
+		if in.Token == "primary-good-token" {
 			return nil
 		}
 	case "provider_backup":
-		if token == "backup-good-token" {
+		if in.Token == "backup-good-token" {
 			return nil
 		}
 	}
@@ -74,13 +72,12 @@ func (s siteFeatureStub) SiteFeatures() []string {
 	return s.features
 }
 
-func (p siteIdentityProviderStub) Name() string                { return p.name }
-func (p siteIdentityProviderStub) DisplayName() string         { return p.displayName }
-func (p siteIdentityProviderStub) Plane() iamspi.IdentityPlane { return p.plane }
-func (p siteIdentityProviderStub) CallbackMethod() string      { return http.MethodGet }
-func (p siteIdentityProviderStub) AllowsCrossSitePost() bool   { return false }
-func (p siteIdentityProviderStub) AuthoritativeEmail() bool    { return true }
-func (p siteIdentityProviderStub) AllowsAutoLink() bool        { return true }
+func (p siteIdentityProviderStub) Name() string              { return p.name }
+func (p siteIdentityProviderStub) DisplayName() string       { return p.displayName }
+func (p siteIdentityProviderStub) CallbackMethod() string    { return http.MethodGet }
+func (p siteIdentityProviderStub) AllowsCrossSitePost() bool { return false }
+func (p siteIdentityProviderStub) AuthoritativeEmail() bool  { return true }
+func (p siteIdentityProviderStub) AllowsAutoLink() bool      { return true }
 func (p siteIdentityProviderStub) AllowedAuthorizeOrigins() []string {
 	return []string{"https://idp.example"}
 }
@@ -97,39 +94,33 @@ func (p siteIdentityProviderStub) Exchange(context.Context, string, string, stri
 	return iamspi.ExternalAuthIdentity{}, nil
 }
 
-func (waitlistAdmissionHookStub) EffectivePolicy(_ context.Context, base iampub.AdmissionPolicy) iampub.AdmissionPolicy {
+func (waitlistAdmissionProviderStub) EffectivePolicy(_ context.Context, base iampub.AdmissionPolicy) iampub.AdmissionPolicy {
 	base.WaitlistEnabled = true
 	return base
 }
 
-func (waitlistAdmissionHookStub) RestrictedSignupRedirectPath(_ string) string { return "/waitlist" }
-
-func (waitlistAdmissionHookStub) EffectivePolicyTx(_ context.Context, _ db.GlobalReader, base iampub.AdmissionPolicy) (iampub.AdmissionPolicy, error) {
+func (waitlistAdmissionProviderStub) EffectivePolicyTx(_ context.Context, _ db.GlobalReader, base iampub.AdmissionPolicy) (iampub.AdmissionPolicy, error) {
 	base.WaitlistEnabled = true
 	return base, nil
 }
 
-func (waitlistAdmissionHookStub) HasRestrictedSignupGrantTx(context.Context, db.GlobalTx, string, string, time.Time) (bool, error) {
-	return false, nil
+func (waitlistAdmissionProviderStub) CheckSignupGrantTx(context.Context, db.WriteTx, iamspi.SignupGrantCheckInput) (iamspi.SignupGrantCheck, error) {
+	return iamspi.SignupGrantCheck{}, nil
 }
 
-func (waitlistAdmissionHookStub) ValidateSignupInviteForKnownEmailTx(context.Context, db.GlobalTx, string, string, time.Time) (bool, error) {
-	return true, nil
-}
-
-func (waitlistAdmissionHookStub) DecideRestrictedSignupTx(context.Context, db.GlobalTx, iamspi.RestrictedSignupInput) (iamspi.RestrictedSignupDecision, error) {
+func (waitlistAdmissionProviderStub) DecideRestrictedSignupTx(context.Context, db.WriteTx, iamspi.RestrictedSignupInput) (iamspi.RestrictedSignupDecision, error) {
 	return iamspi.RestrictedSignupDecision{Outcome: iampub.AuthOutcomeWaitlistRequired}, nil
 }
 
-func (waitlistAdmissionHookStub) PrepareSignupInTenantTx(context.Context, db.Tx, iamspi.TenantSignupPrepareInput) (iamspi.TenantSignupPrepared, error) {
-	return iamspi.TenantSignupPrepared{}, nil
+func (waitlistAdmissionProviderStub) ConsumeSignupAdmissionTx(context.Context, db.WriteTx, iamspi.SignupConsumeInput) (iamspi.SignupAdmissionProfile, error) {
+	return iamspi.SignupAdmissionProfile{}, nil
 }
 
-func (waitlistAdmissionHookStub) FinalizeSignupInTenantTx(context.Context, db.Tx, string, time.Time) error {
-	return nil
+func (waitlistAdmissionProviderStub) IssueAdmissionTicket(context.Context, iamspi.AdmissionTicketInput) (iamspi.IssuedAdmissionTicket, error) {
+	return iamspi.IssuedAdmissionTicket{}, nil
 }
 
-func (waitlistAdmissionHookStub) EraseCustomerAdmissionTx(context.Context, db.GlobalTx, iampub.UserID, string) error {
+func (waitlistAdmissionProviderStub) EraseCustomerAdmissionTx(context.Context, db.GlobalTx, iampub.UserID, string) error {
 	return nil
 }
 
@@ -277,11 +268,16 @@ func TestSiteMetaAggregatesModuleSiteFeaturesAndDynamicWaitlistHook(t *testing.T
 		AllowTenantInviteSignup: false,
 	}
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		SiteEdition: "cloud",
-		IAM: iamspi.Extension{
-			SignupAdmission: waitlistAdmissionHookStub{},
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				SiteEdition: "cloud",
+				IAM: iamspi.Extension{
+					SignupAdmission:              waitlistAdmissionProviderStub{},
+					RestrictedSignupRedirectPath: "/waitlist",
+				},
+				Modules: []any{siteFeatureStub{features: []string{"analytics", "deployments"}}},
+			}
 		},
-		Modules: []any{siteFeatureStub{features: []string{"billing", "deployments"}}},
 	})
 	if err != nil {
 		t.Fatalf("AssembleWithExtension: %v", err)
@@ -311,7 +307,7 @@ func TestSiteMetaAggregatesModuleSiteFeaturesAndDynamicWaitlistHook(t *testing.T
 		caps.GetNeedsInitialSetup() {
 		t.Fatalf("unexpected capabilities: %+v", caps)
 	}
-	for _, wantFeat := range []string{"billing", "deployments", "iam.invite_link", "iam.multi_tenant", "iam.totp", "notifications.in_app"} {
+	for _, wantFeat := range []string{"analytics", "deployments", "iam.invite_link", "iam.multi_tenant", "iam.totp", "notifications.in_app"} {
 		if !slices.Contains(caps.GetFeatures(), wantFeat) {
 			t.Fatalf("features = %v, missing %q", caps.GetFeatures(), wantFeat)
 		}
@@ -336,10 +332,14 @@ func TestSiteMetaReflectsCustomSPIIdentityProvidersFromIAMRegistry(t *testing.T)
 	cfg.IAM.OAuth.Google.ClientSecret = config.NewSecret("google-client-secret")
 
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		IAM: iamspi.Extension{
-			IdentityProviders: []iamspi.IdentityProvider{
-				siteIdentityProviderStub{name: "corp_sso", plane: iamspi.IdentityPlaneCustomer},
-			},
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				IAM: iamspi.Extension{
+					IdentityProviders: []iamspi.IdentityProvider{
+						siteIdentityProviderStub{name: "corp_sso"},
+					},
+				},
+			}
 		},
 	})
 	if err != nil {
@@ -389,18 +389,20 @@ func TestSiteMetaAdvertisesOIDCAndCustomSPIProviderDisplayNames(t *testing.T) {
 	}
 
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		IAM: iamspi.Extension{
-			IdentityProviders: []iamspi.IdentityProvider{
-				siteIdentityProviderStub{
-					name:        "corp_sso",
-					displayName: "  Acme SSO  ",
-					plane:       iamspi.IdentityPlaneCustomer,
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				IAM: iamspi.Extension{
+					IdentityProviders: []iamspi.IdentityProvider{
+						siteIdentityProviderStub{
+							name:        "corp_sso",
+							displayName: "  Acme SSO  ",
+						},
+						siteIdentityProviderStub{
+							name: "plain_idp",
+						},
+					},
 				},
-				siteIdentityProviderStub{
-					name:  "plain_idp",
-					plane: iamspi.IdentityPlaneCustomer,
-				},
-			},
+			}
 		},
 	})
 	if err != nil {
@@ -496,7 +498,7 @@ func TestSiteMetaAndPublicCaptchaExtensionHooks(t *testing.T) {
 		t.Fatalf("expected nil SiteMeta.captcha when host hooks are absent, got %+v", disabledMeta.GetCaptcha())
 	}
 
-	// 2. Host overlay supplying neutral CaptchaVerifier and CaptchaProviders hooks via BuildOverlay.
+	// 2. Host overlay supplying neutral CaptchaExtension via BuildOverlay.
 	var primaryHealthy atomic.Bool
 	primaryHealthy.Store(true)
 	verifier := &mockCaptchaVerifier{primaryHealthy: &primaryHealthy}
@@ -504,20 +506,22 @@ func TestSiteMetaAndPublicCaptchaExtensionHooks(t *testing.T) {
 	cfg := bootstrap.DefaultAPIConfig()
 	cfg.Env = "test"
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
-			return bootstrap.Extension{
-				CaptchaVerifier: verifier,
-				CaptchaProviders: func(context.Context) []sitepub.CaptchaProvider {
-					primary := sitepub.CaptchaProvider{Provider: "provider_primary", SiteKey: "primary-site-key"}
-					backup := sitepub.CaptchaProvider{
-						Provider:     "provider_backup",
-						SiteKey:      "backup-site-key",
-						ScriptOrigin: "https://captcha.example.com",
-					}
-					if !primaryHealthy.Load() {
-						return []sitepub.CaptchaProvider{backup, primary}
-					}
-					return []sitepub.CaptchaProvider{primary, backup}
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				Captcha: &bootstrap.CaptchaExtension{
+					Verifier: verifier,
+					Providers: func(context.Context) []sitepub.CaptchaProvider {
+						primary := sitepub.CaptchaProvider{Provider: "provider_primary", SiteKey: "primary-site-key"}
+						backup := sitepub.CaptchaProvider{
+							Provider:     "provider_backup",
+							SiteKey:      "backup-site-key",
+							ScriptOrigin: "https://captcha.example.com",
+						}
+						if !primaryHealthy.Load() {
+							return []sitepub.CaptchaProvider{backup, primary}
+						}
+						return []sitepub.CaptchaProvider{primary, backup}
+					},
 				},
 			}
 		},
@@ -562,7 +566,7 @@ func TestSiteMetaAndPublicCaptchaExtensionHooks(t *testing.T) {
 		t.Fatalf("SiteMeta.captcha.protected_procedures = %v, want %v", capCfg.GetProtectedProcedures(), wantProcs)
 	}
 
-	// Missing captcha headers reject RegisterWithPassword via NewCaptchaInterceptor.
+	// Missing captcha headers reject RegisterWithPassword via built-in registrar captcha verification.
 	_, err = authCli.RegisterWithPassword(t.Context(), &iamv1.RegisterWithPasswordRequest{Email: "user@example.com"})
 	if connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("RegisterWithPassword without captcha code = %v, want permission_denied (%v)", connect.CodeOf(err), err)
@@ -603,21 +607,25 @@ func TestSiteMetaAndPublicCaptchaExtensionHooks(t *testing.T) {
 
 	// 3. Half-configured captcha extensions (only verifier or only providers) must fail assembly.
 	if _, halfErr := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
-			return bootstrap.Extension{CaptchaVerifier: verifier}
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				Captcha: &bootstrap.CaptchaExtension{Verifier: verifier},
+			}
 		},
-	}); halfErr == nil || !strings.Contains(halfErr.Error(), "CaptchaVerifier and Extension.CaptchaProviders") {
+	}); halfErr == nil || !strings.Contains(halfErr.Error(), "Overlay.Captcha requires both Verifier and Providers") {
 		t.Fatalf("AssembleWithExtension(verifier only) = %v, want paired config error", halfErr)
 	}
 	if _, halfErr := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
-			return bootstrap.Extension{
-				CaptchaProviders: func(context.Context) []sitepub.CaptchaProvider {
-					return []sitepub.CaptchaProvider{{Provider: "provider_primary", SiteKey: "k"}}
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				Captcha: &bootstrap.CaptchaExtension{
+					Providers: func(context.Context) []sitepub.CaptchaProvider {
+						return []sitepub.CaptchaProvider{{Provider: "provider_primary", SiteKey: "k"}}
+					},
 				},
 			}
 		},
-	}); halfErr == nil || !strings.Contains(halfErr.Error(), "CaptchaVerifier and Extension.CaptchaProviders") {
+	}); halfErr == nil || !strings.Contains(halfErr.Error(), "Overlay.Captcha requires both Verifier and Providers") {
 		t.Fatalf("AssembleWithExtension(providers only) = %v, want paired config error", halfErr)
 	}
 }

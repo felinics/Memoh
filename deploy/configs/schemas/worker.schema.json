@@ -947,10 +947,6 @@
           "type": "boolean",
           "default": false
         },
-        "groups_claim": {
-          "description": "Optional ID token claim name carrying group memberships",
-          "type": "string"
-        },
         "issuer_url": {
           "description": "Google OpenID Connect issuer URL (defaults to https://accounts.google.com)",
           "type": "string",

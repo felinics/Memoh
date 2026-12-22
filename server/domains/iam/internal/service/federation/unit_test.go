@@ -45,11 +45,10 @@ func TestBeginGoogleOneTapDisabledReuseMintAndRateLimit(t *testing.T) {
 	now := iamtest.DefaultNow()
 	clock := shared.NewClock(func() time.Time { return now })
 	provider := &stubOneTapUnitProvider{
-		ProviderName:  "google",
-		IdentityPlane: iamspi.IdentityPlaneCustomer,
-		AuthEmail:     true,
-		AutoLink:      true,
-		clientID:      "google-web-client.apps.googleusercontent.com",
+		ProviderName: "google",
+		AuthEmail:    true,
+		AutoLink:     true,
+		clientID:     "google-web-client.apps.googleusercontent.com",
 	}
 
 	newSvc := func(enabled bool) (*Service, *redistest.FakeRateLimiter) {

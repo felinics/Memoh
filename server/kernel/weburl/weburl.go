@@ -39,8 +39,9 @@ func WithParam(key, value string) Option {
 	}
 }
 
-// WithReturnTo attaches a sanitized non-root return_to query parameter when raw is safe and non-root.
-func WithReturnTo(raw string) Option {
+// WithReturnTo attaches a sanitized non-root return_to query parameter when raw is safe and non-root,
+// rejecting any path matching blockedPrefixes.
+func WithReturnTo(raw string, blockedPrefixes ...string) Option {
 	return func(o *queryOptions) {
 		if strings.TrimSpace(raw) == "" {
 			return
@@ -48,7 +49,7 @@ func WithReturnTo(raw string) Option {
 		if o.params == nil {
 			o.params = url.Values{}
 		}
-		SetOptionalReturnTo(o.params, raw)
+		SetOptionalReturnTo(o.params, raw, blockedPrefixes...)
 	}
 }
 
@@ -123,22 +124,24 @@ func AppendQuery(rawPath string, params url.Values) string {
 	return parsed.String()
 }
 
-// AppendReturnTo attaches a sanitized non-root return_to query parameter onto rawPath when present.
-func AppendReturnTo(rawPath, returnTo string) string {
+// AppendReturnTo attaches a sanitized non-root return_to query parameter onto rawPath when present,
+// rejecting any path matching blockedPrefixes.
+func AppendReturnTo(rawPath, returnTo string, blockedPrefixes ...string) string {
 	params := url.Values{}
-	SetOptionalReturnTo(params, returnTo)
+	SetOptionalReturnTo(params, returnTo, blockedPrefixes...)
 	if len(params) == 0 {
 		return strings.TrimSpace(rawPath)
 	}
 	return AppendQuery(rawPath, params)
 }
 
-// SetOptionalReturnTo writes a sanitized non-root return_to entry into params when rawReturnTo is safe and non-root.
-func SetOptionalReturnTo(params url.Values, rawReturnTo string) {
+// SetOptionalReturnTo writes a sanitized non-root return_to entry into params when rawReturnTo is safe and non-root,
+// rejecting any path matching blockedPrefixes.
+func SetOptionalReturnTo(params url.Values, rawReturnTo string, blockedPrefixes ...string) {
 	if params == nil || strings.TrimSpace(rawReturnTo) == "" {
 		return
 	}
-	if safe := SanitizeReturnTo(rawReturnTo); safe != RootPath {
+	if safe := SanitizeRelativePath(rawReturnTo, blockedPrefixes...); safe != RootPath {
 		params.Set(ParamReturnTo, safe)
 	}
 }

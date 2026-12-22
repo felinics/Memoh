@@ -1,10 +1,12 @@
 package spi
 
-// Extension aggregates optional service-provider hooks injected into the IAM module
-// by a composition root or external edition.
+import "strings"
+
+// Extension aggregates optional service-provider extensions injected into the IAM module
+// by a composition root or external host.
 type Extension struct {
-	// TenantMiddlewares supplies same-transaction read-only admission guards for tenant lifecycle mutations.
-	TenantMiddlewares TenantAdmissionMiddlewares
+	// TenantAdmissionMiddlewares supplies same-transaction read-only admission guards for tenant lifecycle mutations.
+	TenantAdmissionMiddlewares TenantAdmissionMiddlewares
 	// IdentityProviders registers additional or custom external OAuth/OIDC identity providers.
 	IdentityProviders []IdentityProvider
 	// PermissionContributors contributes additional tenant, account, role, and lifeline RBAC rules.
@@ -13,20 +15,20 @@ type Extension struct {
 	// security alerts, and tenant invitations.
 	Mailer OutboundMailer
 	// SignupAdmission optionally supplies dynamic signup admission overrides, waitlist admission,
-	// and signup invitation code redemption inside customer signup and erasure transactions.
-	SignupAdmission SignupAdmissionHook
-	// AdmissionTicketIssuer optionally issues short-lived opaque admission tickets outside
-	// PostgreSQL transactions when restricted signup pauses a verified email identity.
-	AdmissionTicketIssuer AdmissionTicketIssuer
+	// signup invitation redemption, admission tickets, and erasure cleanup inside customer transactions.
+	SignupAdmission SignupAdmissionProvider
+	// RestrictedSignupRedirectPath optionally overrides the frontend relative redirect path used when
+	// OAuth sign-in is gated by restricted admission; empty falls back to IAM's configured LoginPath.
+	RestrictedSignupRedirectPath string
 }
 
 // MergeExtensions combines multiple IAM extensions in order.
 // Middleware lists, identity providers, and permission contributors are concatenated (skipping nil entries),
-// while the last non-nil Mailer, SignupAdmission, and AdmissionTicketIssuer win.
+// while the last non-nil Mailer, SignupAdmission, and non-empty RestrictedSignupRedirectPath win.
 func MergeExtensions(exts ...Extension) Extension {
 	var out Extension
 	for _, ext := range exts {
-		out.TenantMiddlewares = MergeTenantAdmissionMiddlewares(out.TenantMiddlewares, ext.TenantMiddlewares)
+		out.TenantAdmissionMiddlewares = MergeTenantAdmissionMiddlewares(out.TenantAdmissionMiddlewares, ext.TenantAdmissionMiddlewares)
 		for _, p := range ext.IdentityProviders {
 			if p != nil {
 				out.IdentityProviders = append(out.IdentityProviders, p)
@@ -43,8 +45,8 @@ func MergeExtensions(exts ...Extension) Extension {
 		if ext.SignupAdmission != nil {
 			out.SignupAdmission = ext.SignupAdmission
 		}
-		if ext.AdmissionTicketIssuer != nil {
-			out.AdmissionTicketIssuer = ext.AdmissionTicketIssuer
+		if path := strings.TrimSpace(ext.RestrictedSignupRedirectPath); path != "" {
+			out.RestrictedSignupRedirectPath = path
 		}
 	}
 	return out

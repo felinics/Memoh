@@ -44,8 +44,9 @@ type CredentialRequest struct {
 	TenantID uuid.UUID
 	// TenantSupplied reports whether the caller explicitly supplied a tenant header.
 	TenantSupplied bool
-	// RestoreTenant permits an owner to address a pending tenant only on the restore RPC.
-	RestoreTenant bool
+	// AllowPendingDeletionTenant permits a tenant owner session to address a pending-deletion tenant
+	// on lifecycle recovery procedures.
+	AllowPendingDeletionTenant bool
 }
 
 // SessionActivityResult reports the outcome of deferred post-authorization session activity tracking.

@@ -336,33 +336,33 @@ func (s *Service) resolveOperatorTenantIDTx(
 	return tenants[0].ID, nil
 }
 
-// AdminChangeUserEmailTx implements iamspi.HostAdminAdapter.
-func (s *Service) AdminChangeUserEmailTx(
+// ChangeUserEmailTx implements iamspi.HostAdminAdapter.
+func (s *Service) ChangeUserEmailTx(
 	ctx context.Context,
 	tx db.GlobalTx,
 	userID public.UserID,
 	rawNewEmail string,
 	now time.Time,
-) (public.AdminEmailChangeResult, error) {
+) (public.EmailChangeResult, error) {
 	if !s.adminEmailChangeDepsReady() {
-		return public.AdminEmailChangeResult{}, shared.NotConfigured("user, session, device auth, email change, OTP, and security repositories")
+		return public.EmailChangeResult{}, shared.NotConfigured("user, session, device auth, email change, OTP, and security repositories")
 	}
 	if userID.IsZero() {
-		return public.AdminEmailChangeResult{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
+		return public.EmailChangeResult{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
 	user, newEmail, err := s.prepareAdminEmailChangeTx(ctx, tx, userID, rawNewEmail)
 	if err != nil {
-		return public.AdminEmailChangeResult{}, err
+		return public.EmailChangeResult{}, err
 	}
 	ts := now.UTC()
 	updatedUser, abortedCount, sessionsRevoked, err := s.applyAdminEmailChangeTx(ctx, tx, user, newEmail, ts)
 	if err != nil {
-		return public.AdminEmailChangeResult{}, err
+		return public.EmailChangeResult{}, err
 	}
 	if err = s.emitAdminEmailChangeAlertsTx(ctx, tx, user, updatedUser, newEmail, ts); err != nil {
-		return public.AdminEmailChangeResult{}, err
+		return public.EmailChangeResult{}, err
 	}
-	return public.AdminEmailChangeResult{
+	return public.EmailChangeResult{
 		User:                       updatedUser,
 		PreviousEmailNormalized:    user.EmailNormalized,
 		PendingEmailChangesAborted: abortedCount,

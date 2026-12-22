@@ -41,17 +41,13 @@ type failingReceiveStream struct {
 	err error
 }
 
-type stubCaptchaCall struct {
-	provider string
-	token    string
-	action   string
-	clientIP string
-	hostname string
+type stubCaptchaVerifier struct {
+	calls []rpckit.CaptchaVerifyInput
+	err   error
 }
 
-type stubCaptchaVerifier struct {
-	calls []stubCaptchaCall
-	err   error
+type captchaStageVerifier struct {
+	onVerify func()
 }
 
 type stubRPCSessionAuth struct {
@@ -67,14 +63,8 @@ func (f failingReceiveStream) SendHeaders() error {
 }
 func (f failingReceiveStream) Send(any) error { return nil }
 
-func (s *stubCaptchaVerifier) VerifyRequest(_ context.Context, provider, token, action, clientIP, hostname string) error {
-	s.calls = append(s.calls, stubCaptchaCall{
-		provider: provider,
-		token:    token,
-		action:   action,
-		clientIP: clientIP,
-		hostname: hostname,
-	})
+func (s *stubCaptchaVerifier) VerifyRequest(_ context.Context, in rpckit.CaptchaVerifyInput) error {
+	s.calls = append(s.calls, in)
 	return s.err
 }
 
@@ -276,8 +266,10 @@ func TestCompleteMediationUnaryAndStreamingErrorDetailAndOTel(t *testing.T) {
 		t.Fatalf("NewOTelInterceptor: %v", err)
 	}
 
-	custReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER, otelInt)
-	staffReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_STAFF, otelInt)
+	custReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+	custReg.SetOTelInterceptor(otelInt)
+	staffReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_STAFF)
+	staffReg.SetOTelInterceptor(otelInt)
 	if custReg.Plane() != commonv1.Plane_PLANE_CUSTOMER || staffReg.Plane() != commonv1.Plane_PLANE_STAFF {
 		t.Fatalf("registrar planes = (%v, %v)", custReg.Plane(), staffReg.Plane())
 	}
@@ -852,11 +844,9 @@ func TestInternalServerAndClientInterceptorsUnaryStreamingAndTrustedTracePropaga
 		t.Fatalf("NewOTelInterceptor(trustRemote=true): %v", err)
 	}
 
-	reg := rpckit.NewRegistrar(
-		commonv1.Plane_PLANE_INTERNAL,
-		serverOTel,
-		rpckit.NewInternalServerInterceptor(srvCfg.SharedSecret),
-	)
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	reg.SetOTelInterceptor(serverOTel)
+	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(srvCfg.SharedSecret))
 	mux := http.NewServeMux()
 	const prefix = "/internalrpc.v1.ControlService/"
 
@@ -970,7 +960,8 @@ func TestInternalPlaneFailsClosedOnEmptySecretAndRejectsPlaneMachineShortcut(t *
 	})
 	const prefix = "/internalrpc.v1.GuardService/"
 
-	emptySecretReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, rpckit.NewInternalServerInterceptor(config.Secret{}))
+	emptySecretReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	emptySecretReg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(config.Secret{}))
 	emptyMux := http.NewServeMux()
 	emptySecretReg.Mount(emptyMux, sd, func(srv *connect.Server) {
 		registerUnaryString(srv, prefix+"InternalUnary", func(context.Context, *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
@@ -1201,7 +1192,8 @@ func TestMetricsOnlyOTelInterceptorPreservesRecordingSpanAndRecordsMetrics(t *te
 		t.Fatalf("NewMetricsOnlyOTelInterceptor failed: %v", err)
 	}
 
-	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER, otelInt)
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+	reg.SetOTelInterceptor(otelInt)
 	rt := httpkit.NewRouter()
 	reg.MountRouter(rt, sd, func(srv *connect.Server) {
 		registerUnaryString(srv, prefix+"UnaryFail", func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
@@ -1295,51 +1287,76 @@ func TestMetricsOnlyOTelInterceptorPreservesRecordingSpanAndRecordsMetrics(t *te
 	}
 }
 
-func TestRegistrarInterceptorOrderingAndDeduplication(t *testing.T) {
+func TestRegistrarTypedSecurityStageOrdering(t *testing.T) {
 	t.Parallel()
 
-	prov := telemetrytest.NewProviders(t)
-	otelInt, err := rpckit.NewMetricsOnlyOTelInterceptor(otelconnect.WithMeterProvider(prov.MeterProvider))
-	if err != nil {
-		t.Fatalf("NewMetricsOnlyOTelInterceptor: %v", err)
-	}
-	rawOTel, err := otelconnect.NewServerInterceptor(otelconnect.WithMeterProvider(prov.MeterProvider))
-	if err != nil {
-		t.Fatalf("otelconnect.NewServerInterceptor: %v", err)
-	}
-	customIC := func(next connect.ServerFunc) connect.ServerFunc {
-		return next
+	sd := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+		Package: "testrpc.v1",
+		Name:    "StageOrderService",
+		Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+		Methods: []rpckittest.MethodSpec{
+			{
+				Name:    "Submit",
+				Auth:    &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+				Captcha: &commonv1.CaptchaRule{Action: "stage_submit"},
+			},
+		},
+	})
+	const proc = "/testrpc.v1.StageOrderService/Submit"
+
+	var stages []string
+	recordStage := func(name string) connect.ServerInterceptor {
+		return func(next connect.ServerFunc) connect.ServerFunc {
+			return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+				stages = append(stages, name)
+				return next(ctx, spec, stream)
+			}
+		}
 	}
 
-	// Default: otel -> auto recovery -> custom -> auto auth (4 interceptors).
-	reg1 := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER, otelInt, customIC)
-	if got := len(reg1.ServerInterceptors()); got != 4 {
-		t.Fatalf("default registrar interceptor count = %d, want 4", got)
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+	if got := len(reg.ServerInterceptors()); got != 2 {
+		t.Fatalf("bare registrar interceptor count = %d, want 2 (recovery + auth)", got)
+	}
+	reg.SetOTelInterceptor(recordStage("otel"))
+	reg.UseBeforeAuth(recordStage("pre_auth"))
+	reg.SetCaptchaVerifier(&captchaStageVerifier{onVerify: func() { stages = append(stages, "captcha") }})
+	reg.Use(recordStage("post_auth"))
+	if got := len(reg.ServerInterceptors()); got != 6 {
+		t.Fatalf("full registrar interceptor count = %d, want 6 (otel + recovery + pre_auth + auth + captcha + post_auth)", got)
 	}
 
-	// Explicit Use(NewAuthInterceptor(reg)) does not append a second auth interceptor.
-	reg1.Use(rpckit.NewAuthInterceptor(reg1))
-	if got := len(reg1.ServerInterceptors()); got != 4 {
-		t.Fatalf("explicit auth registrar interceptor count = %d, want 4", got)
+	rt := httpkit.NewRouter()
+	reg.MountRouter(rt, sd, func(srv *connect.Server) {
+		registerUnaryString(srv, proc, func(_ context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+			stages = append(stages, "handler")
+			return req, nil
+		})
+	})
+	srv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(rt, httpkit.DefaultEdgeConfig(), nil, nil))
+	srv.Start()
+
+	cli := rpckit.NewClient(srv.Client(), srv.URL)
+	if _, err := callUnaryString(t.Context(), cli, proc, "go"); err != nil {
+		t.Fatalf("StageOrderService/Submit error = %v", err)
+	}
+	want := "otel,pre_auth,captcha,post_auth,handler"
+	if got := strings.Join(stages, ","); got != want {
+		t.Fatalf("stage execution order = %q, want %q", got, want)
 	}
 
-	// Explicit NewRecoveryInterceptor() after raw otelconnect does not insert a second recovery interceptor.
-	reg2 := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER, rawOTel, rpckit.NewRecoveryInterceptor(), customIC)
-	if got := len(reg2.ServerInterceptors()); got != 4 {
-		t.Fatalf("explicit recovery registrar interceptor count = %d, want 4", got)
+	// Clearing OTel via SetOTelInterceptor(nil) drops only the OTel slot.
+	reg.SetOTelInterceptor(nil)
+	if got := len(reg.ServerInterceptors()); got != 5 {
+		t.Fatalf("registrar interceptor count after SetOTelInterceptor(nil) = %d, want 5", got)
 	}
+}
 
-	// AuthInterceptor bound to a different registrar (or nil) MUST NOT suppress appending reg3's own auth interceptor.
-	reg3 := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER, otelInt)
-	reg3.Use(rpckit.NewAuthInterceptor(reg2))
-	if got := len(reg3.ServerInterceptors()); got != 4 {
-		t.Fatalf("foreign auth registrar interceptor count = %d, want 4 (otel + recovery + foreign + own auth)", got)
+func (v *captchaStageVerifier) VerifyRequest(context.Context, rpckit.CaptchaVerifyInput) error {
+	if v.onVerify != nil {
+		v.onVerify()
 	}
-	reg4 := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER, otelInt)
-	reg4.Use(rpckit.NewAuthInterceptor(nil))
-	if got := len(reg4.ServerInterceptors()); got != 4 {
-		t.Fatalf("nil auth registrar interceptor count = %d, want 4 (otel + recovery + nil + own auth)", got)
-	}
+	return nil
 }
 
 func TestReceiveCodeUnknownIsSanitizedWithoutLeakingRawIOError(t *testing.T) {
@@ -1476,7 +1493,9 @@ func TestInternalClientRequestIDAndServerTraceIDCorrelation(t *testing.T) {
 	secret := config.NewSecret("internal-corr-secret")
 	var gotServerReqID string
 	var gotServerTraceID string
-	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, otelSrv, rpckit.NewInternalServerInterceptor(secret))
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	reg.SetOTelInterceptor(otelSrv)
+	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(secret))
 	router := httpkit.NewRouter()
 	reg.MountRouter(router, sd, func(srv *connect.Server) {
 		registerUnaryString(srv, proc, func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
@@ -1565,7 +1584,8 @@ func TestMetricsOnlyOTelInterceptorPreservesNeverSampledValidSpanContext(t *test
 	}
 
 	var handlerTraceID string
-	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER, otelInt)
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+	reg.SetOTelInterceptor(otelInt)
 	rt := httpkit.NewRouter()
 	reg.MountRouter(rt, sd, func(srv *connect.Server) {
 		registerUnaryString(srv, proc, func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
@@ -1881,7 +1901,7 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 
 		verifier := &stubCaptchaVerifier{}
 		reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
-		reg.Use(rpckit.NewAuthInterceptor(reg), rpckit.NewCaptchaInterceptor(reg, verifier))
+		reg.SetCaptchaVerifier(verifier)
 
 		const prefix = "/testrpc.v1.CaptchaService/"
 		var executed int
@@ -1960,11 +1980,11 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 			t.Fatalf("expected 1 verifier call, got %d", len(verifier.calls))
 		}
 		gotCall := verifier.calls[0]
-		if gotCall.provider != "provider_primary" ||
-			gotCall.token != "tok-123" ||
-			gotCall.action != "protected_submit" ||
-			gotCall.clientIP != "203.0.113.77" ||
-			gotCall.hostname != "app.example.com" {
+		if gotCall.Provider != "provider_primary" ||
+			gotCall.Token != "tok-123" ||
+			gotCall.Action != "protected_submit" ||
+			gotCall.ClientIP != "203.0.113.77" ||
+			gotCall.Hostname != "app.example.com" {
 			t.Fatalf("unexpected verifier call args: %+v", gotCall)
 		}
 
@@ -2018,11 +2038,11 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 		if authOK != nil || authRes.GetValue() != "authed:done" {
 			t.Fatalf("ProtectedAuthenticatedOp with valid session + captcha = (%v, %v), want (authed:done, nil)", authRes, authOK)
 		}
-		if last := verifier.calls[len(verifier.calls)-1]; last.action != "protected_account_op" || last.token != "tok-auth-ok" {
+		if last := verifier.calls[len(verifier.calls)-1]; last.Action != "protected_account_op" || last.Token != "tok-auth-ok" {
 			t.Fatalf("unexpected verifier call for authenticated op: %+v", last)
 		}
 
-		// 5. Constructor panics on nil registrar or nil verifier (never silent fail-open).
+		// 5. SetCaptchaVerifier panics on nil registrar, nil verifier, or non-customer plane (never silent fail-open).
 		assertPanics := func(name string, fn func()) {
 			t.Helper()
 			defer func() {
@@ -2032,8 +2052,11 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 			}()
 			fn()
 		}
-		assertPanics("nil registrar", func() { _ = rpckit.NewCaptchaInterceptor(nil, verifier) })
-		assertPanics("nil verifier", func() { _ = rpckit.NewCaptchaInterceptor(reg, nil) })
+		var nilReg *rpckit.ServiceRegistrar
+		assertPanics("nil registrar", func() { nilReg.SetCaptchaVerifier(verifier) })
+		assertPanics("nil verifier", func() { reg.SetCaptchaVerifier(nil) })
+		assertPanics("staff plane", func() { rpckit.NewRegistrar(commonv1.Plane_PLANE_STAFF).SetCaptchaVerifier(verifier) })
+		assertPanics("internal plane", func() { rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL).SetCaptchaVerifier(verifier) })
 
 		// 6. Malformed/duplicate/oversized captcha headers fail locally with 403 captcha.challenge_invalid and zero verifier calls.
 		malformedCases := []struct {
@@ -2119,7 +2142,7 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 		// 7. Single-use token header is scrubbed before reaching downstream RPC handler.
 		scrubReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
 		scrubVerifier := &stubCaptchaVerifier{}
-		scrubReg.Use(rpckit.NewCaptchaInterceptor(scrubReg, scrubVerifier))
+		scrubReg.SetCaptchaVerifier(scrubVerifier)
 		var handlerSawToken string
 		scrubRT := httpkit.NewRouter()
 		scrubReg.MountRouter(scrubRT, sd, func(s *connect.Server) {
@@ -2140,13 +2163,13 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 		scrubSrv.Start()
 		scrubCli := rpckit.NewClient(scrubSrv.Client(), scrubSrv.URL)
 
-		// Auto-inserted AuthInterceptor must still execute BEFORE CaptchaInterceptor.
+		// Built-in complete-mediation auth executes BEFORE captcha by construction.
 		_, autoOrderErr := callUnaryString(t.Context(), scrubCli, prefix+"ProtectedAuthenticatedOp", "unauth")
 		if connect.CodeOf(autoOrderErr) != connect.CodeUnauthenticated {
-			t.Fatalf("auto-inserted auth before captcha: code = %v, want unauthenticated (%v)", connect.CodeOf(autoOrderErr), autoOrderErr)
+			t.Fatalf("built-in auth before captcha: code = %v, want unauthenticated (%v)", connect.CodeOf(autoOrderErr), autoOrderErr)
 		}
 		if len(scrubVerifier.calls) != 0 {
-			t.Fatalf("auto-inserted auth must reject anonymous call before captcha verifier; got %d calls", len(scrubVerifier.calls))
+			t.Fatalf("built-in auth must reject anonymous call before captcha verifier; got %d calls", len(scrubVerifier.calls))
 		}
 
 		ctxScrub, infoScrub := connect.NewClientContext(t.Context())
@@ -2159,17 +2182,10 @@ func TestCaptchaRuleValidationAndInterceptorEnforcement(t *testing.T) {
 			t.Fatalf("downstream handler observed X-Memoh-Captcha-Token = %q, want empty scrubbed header", handlerSawToken)
 		}
 
-		// 8. Explicitly registering CaptchaInterceptor before AuthInterceptor fails ValidateAllAnnotated.
-		misorderedReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
-		misorderedReg.Use(rpckit.NewCaptchaInterceptor(misorderedReg, scrubVerifier), rpckit.NewAuthInterceptor(misorderedReg))
-		misorderedReg.Mount(nil, sd, nil)
-		if err := misorderedReg.ValidateAllAnnotated(); err == nil || !strings.Contains(err.Error(), "NewAuthInterceptor must be registered before NewCaptchaInterceptor") {
-			t.Fatalf("misorderedReg.ValidateAllAnnotated() = %v, want auth-before-captcha error", err)
-		}
-
-		// 9. Non-unary spec fails closed inside NewCaptchaInterceptor.
-		streamIC := rpckit.NewCaptchaInterceptor(scrubReg, scrubVerifier)
-		streamErr := streamIC(func(context.Context, connect.Spec, connect.ServerStream) error {
+		// 8. Non-unary spec fails closed inside the built-in captcha interceptor.
+		interceptors := scrubReg.ServerInterceptors()
+		captchaIC := interceptors[len(interceptors)-1]
+		streamErr := captchaIC(func(context.Context, connect.Spec, connect.ServerStream) error {
 			t.Fatal("next must not be called for streaming captcha spec")
 			return nil
 		})(t.Context(), connect.Spec{Procedure: prefix + "ProtectedSubmit", StreamType: connect.StreamTypeBidi}, nil)

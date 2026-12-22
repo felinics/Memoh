@@ -83,10 +83,6 @@ export interface AppShellFrameProps {
   readonly extraOverlays?: ReactNode | ((ctx: AppShellSlotContext) => ReactNode);
   /** Optional main region override; defaults to TanStack Router <Outlet />. */
   readonly children?: ReactNode;
-  /** Optional hook invoked when switching tenants from the shell. */
-  readonly onTenantChanged?: (tenantId: string) => void;
-  /** Optional hook invoked after logging out from the shell. */
-  readonly onLoggedOut?: () => void;
   /** Optional hook invoked on settings trigger hover/focus or overlay open to preload host sections. */
   readonly onPreloadSettings?: () => void;
 }
@@ -138,8 +134,6 @@ export function AppShellFrame({
   settingsSearchEntries,
   extraOverlays,
   children,
-  onTenantChanged,
-  onLoggedOut,
   onPreloadSettings,
 }: AppShellFrameProps = {}) {
   const m = useMessages();
@@ -158,8 +152,8 @@ export function AppShellFrame({
   const { capabilities, tenants, activeTenantId, currentRole } = usePortalAccess();
   const meQuery = useMeQuery();
   const unreadQuery = useUnreadCountQuery();
-  const switchTenant = useSwitchTenant({ onTenantChanged });
-  const logoutMutation = useLogoutMutation({ onLoggedOut });
+  const switchTenant = useSwitchTenant();
+  const logoutMutation = useLogoutMutation();
   const coreGroups = useCoreSettingsGroups();
   const coreSearchEntries = useCoreSettingsSearchEntries({ capabilities, currentRole, activeTenantId });
 

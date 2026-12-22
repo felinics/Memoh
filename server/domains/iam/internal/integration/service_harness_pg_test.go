@@ -55,7 +55,7 @@ type iamServiceHarness struct {
 	enq         *jobstest.FakeEnqueuer
 	fakeMailer  *iamtest.FakeOutboundMailer
 	mailer      *shared.OutboundMailer
-	admission   *iamtest.FakeSignupAdmissionHook
+	admission   *iamtest.FakeSignupAdmissionProvider
 	avatars     *iamtest.FakeAvatarStore
 	webauthn    *iamtest.FakeWebAuthnProvider
 	providers   *iamspi.IdentityProviderRegistry
@@ -294,7 +294,7 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 		}
 	}
 	if cfg.withAdmission {
-		h.admission = iamtest.NewFakeSignupAdmissionHook()
+		h.admission = iamtest.NewFakeSignupAdmissionProvider()
 	}
 
 	reg, err := iamspi.NewIdentityProviderRegistry(cfg.providers...)
@@ -308,11 +308,10 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 	h.sessions.AttachIdentityProviders(reg)
 
 	var (
-		identAvatars  identity.AvatarStore
-		tenantAvatars tenant.AvatarStore
-		waProvider    factor.WebAuthnProvider
-		admissionHook iamspi.SignupAdmissionHook
-		ticketIssuer  iamspi.AdmissionTicketIssuer
+		identAvatars      identity.AvatarStore
+		tenantAvatars     tenant.AvatarStore
+		waProvider        factor.WebAuthnProvider
+		admissionProvider iamspi.SignupAdmissionProvider
 	)
 	if h.avatars != nil {
 		identAvatars = h.avatars
@@ -322,8 +321,7 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 		waProvider = h.webauthn
 	}
 	if h.admission != nil {
-		admissionHook = h.admission
-		ticketIssuer = h.admission
+		admissionProvider = h.admission
 	}
 
 	h.tenantSvc = tenant.New(tenant.Deps{
@@ -331,7 +329,7 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 		SystemReader:    workerPool,
 		GlobalReader:    adminRO,
 		Store:           h.store,
-		SignupAdmission: admissionHook,
+		SignupAdmission: admissionProvider,
 		Events:          h.pub,
 		Jobs:            h.enq,
 		Flags:           flags.NewStore(nil, nil),
@@ -392,25 +390,24 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 	})
 
 	h.identitySvc = identity.New(identity.Deps{
-		Tx:                    appPool,
-		Store:                 h.store,
-		Ceremonies:            h.ceremonies,
-		Events:                h.pub,
-		Jobs:                  h.enq,
-		SignupAdmission:       admissionHook,
-		AdmissionTicketIssuer: ticketIssuer,
-		TenantSvc:             h.tenantSvc,
-		FactorSvc:             h.factorSvc,
-		Sessions:              h.sessions,
-		Security:              h.security,
-		Mailer:                h.mailer,
-		Rates:                 h.rates,
-		Policy:                h.policy,
-		Metrics:               cfg.metrics,
-		Avatars:               identAvatars,
-		CursorSealer:          h.cursor,
-		Clock:                 h.clock,
-		Settings:              h.settings,
+		Tx:              appPool,
+		Store:           h.store,
+		Ceremonies:      h.ceremonies,
+		Events:          h.pub,
+		Jobs:            h.enq,
+		SignupAdmission: admissionProvider,
+		TenantSvc:       h.tenantSvc,
+		FactorSvc:       h.factorSvc,
+		Sessions:        h.sessions,
+		Security:        h.security,
+		Mailer:          h.mailer,
+		Rates:           h.rates,
+		Policy:          h.policy,
+		Metrics:         cfg.metrics,
+		Avatars:         identAvatars,
+		CursorSealer:    h.cursor,
+		Clock:           h.clock,
+		Settings:        h.settings,
 	})
 
 	h.fedSvc = federation.New(federation.Deps{

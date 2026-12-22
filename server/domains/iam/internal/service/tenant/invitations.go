@@ -18,7 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
-	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
+	"github.com/felinics/memoh/v2/server/portalurl"
 )
 
 const (

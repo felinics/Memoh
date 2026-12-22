@@ -94,11 +94,7 @@ export function usePortalAccess() {
   };
 }
 
-export interface UseSwitchTenantOptions {
-  readonly onTenantChanged?: (tenantId: string) => void;
-}
-
-export function useSwitchTenant(options?: UseSwitchTenantOptions) {
+export function useSwitchTenant() {
   const qc = useQueryClient();
   const lifecycle = usePortalLifecycle();
   const router = useRouter({ warn: false }) as
@@ -128,13 +124,11 @@ export function useSwitchTenant(options?: UseSwitchTenantOptions) {
     if (prevTenantId !== normalized) {
       resetPortalTenantQueries(qc);
       lifecycle.onTenantChanged?.(normalized);
-      options?.onTenantChanged?.(normalized);
     }
   };
 }
 
 export interface UseLogoutMutationOptions {
-  readonly onLoggedOut?: () => void;
   /** Optional redirect destination after confirmed logout; defaults to '/login'. Pass null to skip navigation. */
   readonly redirectTo?: string | null;
 }
@@ -167,7 +161,6 @@ export function useLogoutMutation(options?: UseLogoutMutationOptions) {
       qc.clear();
       broadcastPortalSessionEnded('logout');
       lifecycle.onLoggedOut?.();
-      options?.onLoggedOut?.();
       if (options?.redirectTo !== null) {
         if (options?.redirectTo) {
           await navigate({ href: options.redirectTo, replace: true });

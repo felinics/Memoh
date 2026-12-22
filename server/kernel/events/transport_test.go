@@ -44,8 +44,8 @@ func TestConnectIngressHandlerAuthorityAllowlistDeduplicationAndEnvelopeValidati
 	})
 
 	router := httpkit.NewRouter()
-	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, rpckit.NewInternalServerInterceptor(internalSecret))
-	reg.Use(rpckit.NewAuthInterceptor(reg))
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(internalSecret))
 	events.MountIngressService(reg, router, handler)
 	if err := reg.ValidateAllAnnotated(); err != nil {
 		t.Fatalf("ValidateAllAnnotated: %v", err)
@@ -174,8 +174,8 @@ func TestConnectIngressHandlerEmptyPolicyFailsClosed(t *testing.T) {
 	handler := events.NewIngressHandler(enq, nil)
 
 	router := httpkit.NewRouter()
-	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, rpckit.NewInternalServerInterceptor(internalSecret))
-	reg.Use(rpckit.NewAuthInterceptor(reg))
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(internalSecret))
 	events.MountIngressService(reg, router, handler)
 
 	srv := httptest.NewServer(router)
@@ -325,8 +325,8 @@ func TestTransportContractSuiteConnectIngressStack(t *testing.T) {
 			AllowedTypePrefixes: []string{"agentcore."},
 		}})
 		router := httpkit.NewRouter()
-		rpcReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, rpckit.NewInternalServerInterceptor(internalSecret))
-		rpcReg.Use(rpckit.NewAuthInterceptor(rpcReg))
+		rpcReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+		rpcReg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(internalSecret))
 		events.MountIngressService(rpcReg, router, ingressHandler)
 
 		srv := httptest.NewServer(router)
@@ -399,8 +399,8 @@ func TestConnectIngressRejectsNULBytesAndTrailingJSONTokens(t *testing.T) {
 	}})
 
 	router := httpkit.NewRouter()
-	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, rpckit.NewInternalServerInterceptor(internalSecret))
-	reg.Use(rpckit.NewAuthInterceptor(reg))
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(internalSecret))
 	events.MountIngressService(reg, router, handler)
 
 	srv := httptest.NewServer(router)
@@ -546,8 +546,8 @@ func TestConnectIngressRejectsUntrimmedSourceAndEventTypeAndCompactsPayload(t *t
 	}})
 
 	router := httpkit.NewRouter()
-	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, rpckit.NewInternalServerInterceptor(internalSecret))
-	reg.Use(rpckit.NewAuthInterceptor(reg))
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(internalSecret))
 	events.MountIngressService(reg, router, handler)
 
 	srv := httptest.NewServer(router)
@@ -671,8 +671,8 @@ func TestIngressHandlerTopologyStampsExpectedConsumersForSkewProtection(t *testi
 	)
 
 	router := httpkit.NewRouter()
-	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, rpckit.NewInternalServerInterceptor(internalSecret))
-	reg.Use(rpckit.NewAuthInterceptor(reg))
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(internalSecret))
 	events.MountIngressService(reg, router, handler)
 
 	srv := httptest.NewServer(router)

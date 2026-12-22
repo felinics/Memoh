@@ -59,6 +59,7 @@ var (
 	_ tenant.AvatarStore          = (*avatar.Store)(nil)
 	_ transport.AvatarReader      = (*avatar.Store)(nil)
 	_ iamjobs.AvatarDeleter       = (*avatar.Store)(nil)
+	_ shared.NegativeCache        = (*store.LocalNegativeCache)(nil)
 )
 
 type resolvedInfra struct {
@@ -69,7 +70,7 @@ type resolvedInfra struct {
 	globalExec db.GlobalExec
 	sysReader  db.SystemReadRunner
 	limiter    redis.RateLimiter
-	negCache   NegativeCache
+	negCache   shared.NegativeCache
 }
 
 type serviceWiringDeps struct {
@@ -100,9 +101,6 @@ type wiredServices struct {
 	directory  *directory.Service
 }
 
-// NegativeCache is a minimal short-lived negative-lookup cache for shedding invalid-credential DB traffic.
-type NegativeCache = public.NegativeCache
-
 // Dependencies supplies explicit runtime collaborators for constructing the IAM module.
 type Dependencies struct {
 	// Pool is the tenant-scoped runtime PostgreSQL connection pool (role_app_tenant).
@@ -125,8 +123,6 @@ type Dependencies struct {
 	AvatarStorage storage.Store
 	// Limiter optionally overrides the Redis-backed rate limiter for public and auth-action buckets.
 	Limiter redis.RateLimiter
-	// NegativeCache optionally overrides the default in-process negative cache for invalid credential lookups.
-	NegativeCache NegativeCache
 	// LocaleMatcher resolves BCP-47 locales for transactional mail and user onboarding.
 	LocaleMatcher *i18n.Matcher
 	// CursorSealer seals and verifies AEAD-authenticated keyset pagination tokens.
@@ -139,7 +135,7 @@ type Dependencies struct {
 	Logger *slog.Logger
 	// Now optionally overrides the UTC clock (defaults to time.Now().UTC()).
 	Now func() time.Time
-	// Extension injects SPI tenant admission middlewares, signup admission hook, extra identity providers,
+	// Extension injects SPI tenant admission middlewares, signup admission provider, extra identity providers,
 	// permission contributors, and outbound transactional mailer.
 	Extension iamspi.Extension
 }
@@ -152,7 +148,7 @@ type Module struct {
 	oauthDisplayOrder         []string
 	requireSignupConfirmation bool
 	requiredLegalDocuments    []public.LegalDocument
-	signupAdmission           iamspi.SignupAdmissionHook
+	signupAdmission           iamspi.SignupAdmissionProvider
 	emailOTPEnabled           bool
 	localPasswordEnabled      bool
 	webAuthnEnabled           bool
@@ -192,8 +188,8 @@ func New(cfg Config, deps Dependencies) *Module {
 	emailOTPEnabled := mailer.CanEnqueue() && !cfg.OTPPepper.IsEmpty()
 	transportOpts.EmailChangeEnabled = emailOTPEnabled
 	transportOpts.Now = clock.Now
-	if deps.Extension.SignupAdmission != nil {
-		transportOpts.RestrictedSignupPath = deps.Extension.SignupAdmission.RestrictedSignupRedirectPath(cfg.Routes.LoginPath)
+	if path := strings.TrimSpace(deps.Extension.RestrictedSignupRedirectPath); path != "" {
+		transportOpts.RestrictedSignupPath = path
 	}
 	var avatarStore *avatar.Store
 	if deps.AvatarStorage != nil {
@@ -280,7 +276,7 @@ func resolveInfra(deps Dependencies) resolvedInfra {
 	out := resolvedInfra{
 		sysReader: deps.SystemReader,
 		limiter:   deps.Limiter,
-		negCache:  deps.NegativeCache,
+		negCache:  store.NewLocalNegativeCache(),
 	}
 	if deps.Pool != nil {
 		out.tenantTx = deps.Pool
@@ -291,9 +287,6 @@ func resolveInfra(deps Dependencies) resolvedInfra {
 	}
 	if out.limiter == nil && deps.Redis.Enabled() {
 		out.limiter = redis.NewRateLimiter(deps.Redis)
-	}
-	if out.negCache == nil {
-		out.negCache = store.NewLocalNegativeCache()
 	}
 	return out
 }
@@ -316,7 +309,7 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		Tx: w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
 		Store: w.store, Avatars: tenantAvatars,
 		SignupAdmission: w.deps.Extension.SignupAdmission, Events: w.deps.Events, Jobs: w.deps.Jobs, Flags: w.deps.Flags, Mailer: w.mailer,
-		Middlewares: w.deps.Extension.TenantMiddlewares, Sessions: w.sessions, Security: w.security,
+		Middlewares: w.deps.Extension.TenantAdmissionMiddlewares, Sessions: w.sessions, Security: w.security,
 		Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
@@ -335,9 +328,9 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		Tx: w.infra.tenantTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
 		Store: w.store, Ceremonies: ceremonies, Avatars: identityAvatars,
 		Events: w.deps.Events, Jobs: w.deps.Jobs,
-		SignupAdmission: w.deps.Extension.SignupAdmission, AdmissionTicketIssuer: w.deps.Extension.AdmissionTicketIssuer,
-		Middlewares: w.deps.Extension.TenantMiddlewares,
-		TenantSvc:   tenantSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
+		SignupAdmission: w.deps.Extension.SignupAdmission,
+		Middlewares:     w.deps.Extension.TenantAdmissionMiddlewares,
+		TenantSvc:       tenantSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
 		Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
@@ -484,22 +477,22 @@ func (m *Module) HostAdminAdapter() iamspi.HostAdminAdapter {
 	return m.directorySvc
 }
 
-// RegisteredOAuthProviders returns the sorted lowercase names of all customer-plane
-// external identity providers registered in IAM's IdentityProviderRegistry.
+// RegisteredOAuthProviders returns the sorted lowercase names of all external
+// identity providers registered in IAM's IdentityProviderRegistry.
 func (m *Module) RegisteredOAuthProviders() []string {
 	if m == nil || m.providers == nil {
 		return nil
 	}
-	return m.providers.Names(iamspi.IdentityPlaneCustomer)
+	return m.providers.Names()
 }
 
 // CustomerOAuthProviderDisplayNames returns optional custom display labels declared by
-// registered customer-plane external identity providers, keyed by normalized provider name.
+// registered external identity providers, keyed by normalized provider name.
 func (m *Module) CustomerOAuthProviderDisplayNames() map[string]string {
 	if m == nil || m.providers == nil {
 		return nil
 	}
-	return m.providers.DisplayNames(iamspi.IdentityPlaneCustomer)
+	return m.providers.DisplayNames()
 }
 
 // CustomerAuthMethods returns the deterministic list of customer sign-in methods
@@ -668,7 +661,7 @@ func (m *Module) RequiredLegalDocuments() []public.LegalDocument {
 }
 
 // ResolveAdmissionPolicy returns the effective runtime IAM customer signup admission policy,
-// delegating to any wired SignupAdmissionHook or falling back to configured static switches.
+// delegating to any wired SignupAdmissionProvider or falling back to configured static switches.
 func (m *Module) ResolveAdmissionPolicy(ctx context.Context) public.AdmissionPolicy {
 	if m == nil {
 		return public.AdmissionPolicy{}
@@ -684,9 +677,9 @@ func (m *Module) GetTenantSummary(ctx context.Context, tenantID public.TenantID)
 	return m.tenantSvc.GetTenantSummary(ctx, tenantID)
 }
 
-// TenantActiveChecker returns a read-only same-transaction SPI guard for peer domains to verify
-// tenant active status after acquiring the shared tenant lifecycle advisory lock.
-func (m *Module) TenantActiveChecker() iamspi.TenantActiveChecker {
+// TenantLifecycleTxReader returns a read-only same-transaction SPI reader for peer domains to inspect
+// live tenant lifecycle state after acquiring the shared tenant lifecycle advisory lock.
+func (m *Module) TenantLifecycleTxReader() iamspi.TenantLifecycleTxReader {
 	return m.tenantSvc
 }
 
@@ -733,11 +726,6 @@ func (m *Module) GetUserByEmailGlobal(ctx context.Context, email string) (public
 // ListUsersByEmailsGlobal batch-fetches customer profiles keyed by normalized email address.
 func (m *Module) ListUsersByEmailsGlobal(ctx context.Context, emails []string) (map[string]public.User, error) {
 	return m.directorySvc.ListUsersByEmailsGlobal(ctx, emails)
-}
-
-// SearchTenantsAdmin searches non-deleted tenants by slug or display name on the cross-tenant read handle.
-func (m *Module) SearchTenantsAdmin(ctx context.Context, query string, limit int32) ([]public.Tenant, error) {
-	return m.directorySvc.SearchTenantsAdmin(ctx, query, limit)
 }
 
 // ListTenantsBySlugsGlobal batch-fetches non-deleted tenants matching slugs on the cross-tenant read handle.

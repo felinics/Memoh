@@ -81,16 +81,30 @@ export interface PortalProvidersProps {
   readonly resolveSiteFeature?: SiteFeatureLabelResolver;
   /** Optional host-provided captcha adapters keyed by wire provider identifier. */
   readonly captchaAdapters?: CaptchaAdapterRegistry;
+  /** Optional navigation override when the default QueryClient redirects on 401; defaults to window.location.replace. */
+  readonly onUnauthenticatedNavigate?: (loginUrl: string) => void;
   /** Optional host-defined public route prefixes exempt from 401 and cross-tab session-end redirects. */
   readonly extraPublicPathPrefixes?: readonly string[];
   /** Invoked when the active tenant changes via useSwitchTenant. */
-  readonly onTenantChanged?: (tenantId: string) => void;
+  readonly onTenantChanged?: (tenantId: string, queryClient: QueryClient) => void;
   /** Invoked when the user signs out or the session expires (401). */
-  readonly onLoggedOut?: () => void;
+  readonly onLoggedOut?: (queryClient: QueryClient) => void;
 }
 
-interface PortalRuntimeConfig extends PortalLifecycleHandlers {
+interface PortalRuntimeConfig {
+  readonly queryClient: QueryClient;
   readonly extraPublicPathPrefixes?: readonly string[];
+  readonly onUnauthenticatedNavigate?: (loginUrl: string) => void;
+  readonly onTenantChanged?: (tenantId: string, queryClient: QueryClient) => void;
+  readonly onLoggedOut?: (queryClient: QueryClient) => void;
+}
+
+interface PortalRuntimeInitialConfig {
+  readonly queryClient?: QueryClient;
+  readonly extraPublicPathPrefixes?: readonly string[];
+  readonly onUnauthenticatedNavigate?: (loginUrl: string) => void;
+  readonly onTenantChanged?: (tenantId: string, queryClient: QueryClient) => void;
+  readonly onLoggedOut?: (queryClient: QueryClient) => void;
 }
 
 interface PortalRuntimeBundle {
@@ -99,24 +113,36 @@ interface PortalRuntimeBundle {
   readonly defaultQueryClient: QueryClient;
 }
 
-function createPortalRuntimeBundle(initialExtraPublicPathPrefixes?: readonly string[]): PortalRuntimeBundle {
-  let currentConfig: PortalRuntimeConfig = {
-    extraPublicPathPrefixes: initialExtraPublicPathPrefixes,
-  };
-  const lifecycleHandlers: PortalLifecycleHandlers = {
-    onTenantChanged(tenantId) {
-      currentConfig.onTenantChanged?.(tenantId);
-    },
-    onLoggedOut() {
-      currentConfig.onLoggedOut?.();
-    },
-  };
+function createPortalRuntimeBundle(initial: PortalRuntimeInitialConfig): PortalRuntimeBundle {
+  let currentConfig!: PortalRuntimeConfig;
   const defaultQueryClient = createPortalQueryClient({
     extraPublicPathPrefixes: () => currentConfig.extraPublicPathPrefixes,
     onUnauthenticated() {
-      currentConfig.onLoggedOut?.();
+      currentConfig.onLoggedOut?.(defaultQueryClient);
+    },
+    onUnauthenticatedNavigate(loginUrl) {
+      if (currentConfig.onUnauthenticatedNavigate) {
+        currentConfig.onUnauthenticatedNavigate(loginUrl);
+      } else {
+        window.location.replace(loginUrl);
+      }
     },
   });
+  currentConfig = {
+    queryClient: initial.queryClient ?? defaultQueryClient,
+    extraPublicPathPrefixes: initial.extraPublicPathPrefixes,
+    onUnauthenticatedNavigate: initial.onUnauthenticatedNavigate,
+    onTenantChanged: initial.onTenantChanged,
+    onLoggedOut: initial.onLoggedOut,
+  };
+  const lifecycleHandlers: PortalLifecycleHandlers = {
+    onTenantChanged(tenantId) {
+      currentConfig.onTenantChanged?.(tenantId, currentConfig.queryClient);
+    },
+    onLoggedOut() {
+      currentConfig.onLoggedOut?.(currentConfig.queryClient);
+    },
+  };
   return {
     setConfig(next) {
       currentConfig = next;
@@ -136,17 +162,32 @@ export function PortalProviders({
   resolveScopeLabel,
   resolveSiteFeature,
   captchaAdapters,
+  onUnauthenticatedNavigate,
   extraPublicPathPrefixes,
   onTenantChanged,
   onLoggedOut,
 }: PortalProvidersProps) {
-  const [runtime] = useState(() => createPortalRuntimeBundle(extraPublicPathPrefixes));
-
-  useEffect(() => {
-    runtime.setConfig({ onTenantChanged, onLoggedOut, extraPublicPathPrefixes });
-  }, [extraPublicPathPrefixes, onLoggedOut, onTenantChanged, runtime]);
+  const [runtime] = useState(() =>
+    createPortalRuntimeBundle({
+      queryClient,
+      extraPublicPathPrefixes,
+      onUnauthenticatedNavigate,
+      onTenantChanged,
+      onLoggedOut,
+    }),
+  );
 
   const resolvedQueryClient = queryClient ?? runtime.defaultQueryClient;
+
+  useEffect(() => {
+    runtime.setConfig({
+      queryClient: resolvedQueryClient,
+      extraPublicPathPrefixes,
+      onUnauthenticatedNavigate,
+      onTenantChanged,
+      onLoggedOut,
+    });
+  }, [extraPublicPathPrefixes, onLoggedOut, onTenantChanged, onUnauthenticatedNavigate, resolvedQueryClient, runtime]);
 
   return (
     <TransportProvider transport={portalTransport}>

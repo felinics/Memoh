@@ -22,13 +22,11 @@ var (
 type OIDCConfig struct {
 	Name                    string
 	DisplayName             string
-	Plane                   iamspi.IdentityPlane
 	Issuer                  string
 	ClientID                string
 	ClientSecret            config.Secret
 	RedirectURL             string
 	Scopes                  []string
-	GroupsClaim             string
 	AuthoritativeEmail      bool
 	AllowsAutoLink          bool
 	AllowedAuthorizeOrigins []string
@@ -41,21 +39,15 @@ type OIDCProvider struct {
 	providerBase
 	core               *oidckit.Provider
 	displayName        string
-	plane              iamspi.IdentityPlane
 	authoritativeEmail bool
 	allowsAutoLink     bool
 }
 
 // NewOIDC constructs an OIDCProvider without performing network I/O.
 func NewOIDC(cfg OIDCConfig) *OIDCProvider {
-	plane := cfg.Plane
-	if plane == "" {
-		plane = iamspi.IdentityPlaneCustomer
-	}
 	p := &OIDCProvider{
 		providerBase:       newProviderBase(cfg.Name, cfg.CommonOptions),
 		displayName:        strings.TrimSpace(cfg.DisplayName),
-		plane:              plane,
 		authoritativeEmail: cfg.AuthoritativeEmail,
 		allowsAutoLink:     cfg.AllowsAutoLink,
 	}
@@ -65,7 +57,6 @@ func NewOIDC(cfg OIDCConfig) *OIDCProvider {
 		ClientSecret:            cfg.ClientSecret,
 		RedirectURL:             cfg.RedirectURL,
 		Scopes:                  cfg.Scopes,
-		GroupsClaim:             cfg.GroupsClaim,
 		AllowedAuthorizeOrigins: cfg.AllowedAuthorizeOrigins,
 		AllowedSigningAlgs:      cfg.AllowedSigningAlgs,
 		HTTPClient:              p.httpClient,
@@ -78,11 +69,10 @@ func NewOIDC(cfg OIDCConfig) *OIDCProvider {
 func (p *OIDCProvider) Name() string        { return p.name }
 func (p *OIDCProvider) DisplayName() string { return p.displayName }
 
-func (p *OIDCProvider) ClientID() string            { return p.core.ClientID() }
-func (p *OIDCProvider) Plane() iamspi.IdentityPlane { return p.plane }
-func (p *OIDCProvider) CallbackMethod() string      { return http.MethodGet }
-func (p *OIDCProvider) AllowsCrossSitePost() bool   { return false }
-func (p *OIDCProvider) AuthoritativeEmail() bool    { return p.authoritativeEmail }
+func (p *OIDCProvider) ClientID() string          { return p.core.ClientID() }
+func (p *OIDCProvider) CallbackMethod() string    { return http.MethodGet }
+func (p *OIDCProvider) AllowsCrossSitePost() bool { return false }
+func (p *OIDCProvider) AuthoritativeEmail() bool  { return p.authoritativeEmail }
 
 func (p *OIDCProvider) AllowsAutoLink() bool { return p.allowsAutoLink }
 
@@ -121,7 +111,6 @@ func (p *OIDCProvider) toIdentity(claims oidckit.VerifiedClaims) iamspi.External
 		AvatarURL:          claims.AvatarURL,
 		EmailVerified:      claims.EmailVerified,
 		AuthoritativeEmail: claims.EmailVerified && p.authoritativeEmail,
-		Groups:             claims.Groups,
 		TokenID:            claims.TokenID,
 		TokenExpiry:        claims.TokenExpiry,
 	}

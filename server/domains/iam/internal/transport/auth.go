@@ -17,7 +17,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/weburl"
-	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
+	"github.com/felinics/memoh/v2/server/portalurl"
 )
 
 var _ iamv1connect.AuthServiceHandler = (*AuthHandler)(nil)

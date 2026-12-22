@@ -3,7 +3,6 @@ package storage
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"slices"
 	"strconv"
@@ -79,38 +78,26 @@ func DefaultStoreConfig() StoreConfig {
 	}
 }
 
-// NewOptionalStore returns (nil, nil) when cfg selects the disabled ("none") driver with no driver-specific fields
-// and valid guardrails; otherwise it resolves defaults, validates cfg, and constructs a Store.
-func NewOptionalStore(cfg StoreConfig, opts ...Option) (Store, error) {
-	if !cfg.IsConfigured() {
-		if err := cfg.Validate(); err != nil {
-			return nil, err
-		}
-		return nil, nil //nolint:nilnil // Disabled optional object storage is intentionally nil.
-	}
-	return NewStore(cfg, opts...)
+func noopStoreClose() error {
+	return nil
 }
 
-// OpenOptionalStore behaves like NewOptionalStore and additionally returns an io.Closer
-// when the selected driver holds resources that must be released on shutdown (such as LocalStore).
-// When cfg selects the disabled ("none") driver with no driver-specific fields, it returns (nil, nil, nil).
-func OpenOptionalStore(cfg StoreConfig, opts ...Option) (Store, io.Closer, error) {
+// NewOptionalStore returns (nil, nil, nil) when cfg selects the disabled ("none") driver with no driver-specific fields
+// and valid guardrails; otherwise it resolves defaults, validates cfg, and constructs an active Store alongside its
+// cleanup closer function.
+func NewOptionalStore(cfg StoreConfig, opts ...Option) (Store, func() error, error) {
 	if !cfg.IsConfigured() {
 		if err := cfg.Validate(); err != nil {
 			return nil, nil, err
 		}
 		return nil, nil, nil
 	}
-	return openStore(cfg, opts...)
+	return NewStore(cfg, opts...)
 }
 
-// NewStore resolves defaults, validates cfg, and constructs an active Store backed by either *LocalStore or *Client.
-func NewStore(cfg StoreConfig, opts ...Option) (Store, error) {
-	store, _, err := openStore(cfg, opts...)
-	return store, err
-}
-
-func openStore(cfg StoreConfig, opts ...Option) (Store, io.Closer, error) {
+// NewStore resolves defaults, validates cfg, and constructs an active Store backed by either *LocalStore or *Client
+// alongside a non-nil cleanup closer function that releases backend-owned resources (such as os.Root handles).
+func NewStore(cfg StoreConfig, opts ...Option) (Store, func() error, error) {
 	resolved := cfg.Resolve()
 	if err := resolved.Validate(); err != nil {
 		return nil, nil, err
@@ -121,13 +108,13 @@ func openStore(cfg StoreConfig, opts ...Option) (Store, io.Closer, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return ls, ls, nil
+		return ls, ls.Close, nil
 	case DriverS3:
-		c, err := New(resolved.toS3Config(), opts...)
+		client, err := New(resolved.toS3Config(), opts...)
 		if err != nil {
 			return nil, nil, err
 		}
-		return c, nil, nil
+		return client, noopStoreClose, nil
 	default:
 		return nil, nil, errors.New(`storage: driver must be "local" or "s3"`)
 	}

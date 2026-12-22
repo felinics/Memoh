@@ -60,17 +60,15 @@ type HostAdminAdapter interface {
 	// demoting any prior owner to ADMIN, emitting TenantOwnershipTransferredV1, recording an audit event,
 	// and publishing security alerts to outgoing and incoming owners.
 	ForceTransferTenantOwnershipTx(ctx context.Context, tx db.GlobalTx, tenantID iampub.TenantID, newOwnerUserID iampub.UserID, now time.Time) (iampub.TenantOwnershipTransferResult, error)
-	// AdminChangeUserEmailTx replaces an active customer's primary email inside tx, aborts pending email
+	// ChangeUserEmailTx replaces an active customer's primary email inside tx, aborts pending email
 	// changes, expires outstanding OTP challenges for both mailboxes, advances credentials_revoked_at,
 	// revokes live browser sessions, records an audit event, and emits dual-mailbox security alerts.
-	AdminChangeUserEmailTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, newEmail string, now time.Time) (iampub.AdminEmailChangeResult, error)
+	ChangeUserEmailTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, newEmail string, now time.Time) (iampub.EmailChangeResult, error)
 	// SuspendTenantTx places a non-deleted tenant under orthogonal suspension and revokes all active tenant API keys inside tx,
-	// returning the updated tenant and revoked API key SHA-256 digests for post-commit negative-cache invalidation.
-	SuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID iampub.TenantID, now time.Time) (iampub.Tenant, [][]byte, error)
+	// returning the updated tenant and an optional post-commit callback that invalidates revoked API key caches after tx commits.
+	SuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID iampub.TenantID, now time.Time) (iampub.Tenant, func(context.Context), error)
 	// UnsuspendTenantTx lifts orthogonal suspension from tenantID after verifying an active owner remains inside tx.
 	UnsuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID iampub.TenantID, now time.Time) (iampub.Tenant, error)
-	// InvalidateTenantAPIKeyDigests populates short-lived negative-cache sentinels for revoked tenant API key digests after commit.
-	InvalidateTenantAPIKeyDigests(ctx context.Context, digests [][]byte)
 	// RecordSecurityEventTx appends an immutable entry to public.iam_auth_security_events inside tx.
 	RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx, in HostSecurityEventInput) error
 }

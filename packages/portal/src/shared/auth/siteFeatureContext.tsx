@@ -1,8 +1,8 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { useMessages } from '#shared/i18n';
+import { useLocale, useMessages, type Locale } from '#shared/i18n';
 import { formatSiteFeatureLabel } from './labels';
 
-export type SiteFeatureLabelResolver = (feature: string) => string | undefined;
+export type SiteFeatureLabelResolver = (feature: string, locale: Locale) => string | undefined;
 
 const SiteFeatureLabelContext = createContext<SiteFeatureLabelResolver | undefined>(undefined);
 
@@ -16,11 +16,12 @@ export function PortalSiteFeatureProvider({ resolveSiteFeature, children }: Port
 }
 
 export function useSiteFeatureFormatter() {
+  const { locale } = useLocale();
   const m = useMessages();
   const hostResolver = useContext(SiteFeatureLabelContext);
 
   return function formatFeature(feature: string): string {
-    const resolved = hostResolver?.(feature);
+    const resolved = hostResolver?.(feature, locale)?.trim();
     if (resolved) return resolved;
     return formatSiteFeatureLabel(feature, m);
   };

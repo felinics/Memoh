@@ -3,8 +3,8 @@ import test from "node:test";
 import { getReplay } from "@sentry/browser";
 import {
   createLazyErrorTracker,
-  initErrorTrackerFromSiteMeta,
 } from "../node_modules/.cache/api-sdk-test/index.js";
+import { initErrorTracker } from "../node_modules/.cache/api-sdk-test/error-tracking.js";
 import * as errorTrackingReplaySubpath from "../node_modules/.cache/api-sdk-test/error-tracking-replay.js";
 
 const TEST_DSN = "https://publickey@sentry.example.invalid/42";
@@ -194,7 +194,7 @@ test("live browser history.pushState instrumentation scrubs fragment secrets, ba
   let controller;
   try {
     controller = createLazyErrorTracker(
-      async () => ({ initErrorTrackerFromSiteMeta }),
+      async () => ({ initErrorTracker }),
       {
         app: "web",
         transport,
@@ -202,7 +202,7 @@ test("live browser history.pushState instrumentation scrubs fragment secrets, ba
         loadReplay: async () => errorTrackingReplaySubpath,
       },
     );
-    await controller.initFromSiteMeta({
+    await controller.init({
       edition: "oss",
       errorTracking: {
         dsn: TEST_DSN,

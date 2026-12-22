@@ -35,38 +35,38 @@ const (
 )
 
 type (
-	internalVerifiedKey      struct{}
-	preservedSpanKey         struct{}
-	authRegistrarProbeKey    struct{}
-	authRegistrarProbe       struct{ reg *ServiceRegistrar }
-	captchaRegistrarProbeKey struct{}
-	captchaRegistrarProbe    struct{ reg *ServiceRegistrar }
-	authInterceptor          struct{ reg *ServiceRegistrar }
-	captchaInterceptor       struct {
+	internalVerifiedKey struct{}
+	preservedSpanKey    struct{}
+	authInterceptor     struct{ reg *ServiceRegistrar }
+	captchaInterceptor  struct {
 		reg      *ServiceRegistrar
 		verifier CaptchaVerifier
 	}
 )
 
-// CaptchaVerifier validates a captcha challenge token for an annotated customer-plane unary RPC action.
-type CaptchaVerifier interface {
-	// VerifyRequest verifies token with provider for action using client network metadata.
-	VerifyRequest(ctx context.Context, provider, token, action, clientIP, hostname string) error
+// CaptchaVerifyInput carries the verified RPC action, client challenge headers, and edge request metadata
+// passed to CaptchaVerifier.VerifyRequest.
+type CaptchaVerifyInput struct {
+	// Provider names the client-selected captcha provider, if explicitly sent.
+	Provider string
+	// Token is the single-use client challenge response token.
+	Token string
+	// Action is the canonical captcha action declared on the target procedure.
+	Action string
+	// ClientIP is the resolved client IP address from edge request metadata.
+	ClientIP string
+	// Hostname is the normalized request host from edge request metadata.
+	Hostname string
 }
 
-// NewAuthInterceptor returns a Connect ServerInterceptor enforcing complete-mediation 4-axis
-// memoh.common.v1.service_auth / memoh.common.v1.method_auth rules, protobuf string hygiene,
-// and apperr -> ConnectError + memoh.common.v1.ErrorDetail translation across Unary and Streaming RPCs.
-func NewAuthInterceptor(reg *ServiceRegistrar) connect.ServerInterceptor {
-	return (&authInterceptor{reg: reg}).intercept
+// CaptchaVerifier validates a captcha challenge token for an annotated customer-plane unary RPC action.
+type CaptchaVerifier interface {
+	// VerifyRequest validates in against the configured captcha provider policy.
+	VerifyRequest(ctx context.Context, in CaptchaVerifyInput) error
 }
 
 func (a *authInterceptor) intercept(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-		if probe, ok := ctx.Value(authRegistrarProbeKey{}).(*authRegistrarProbe); ok && probe != nil {
-			probe.reg = a.reg
-			return nil
-		}
 		rule, err := authorizeProcedure(ctx, a.reg, spec.Procedure)
 		if err != nil {
 			httpkit.DiscardSessionActivity(ctx)
@@ -118,29 +118,8 @@ func shouldDiscardSessionActivityForCode(code connect.Code) bool {
 	}
 }
 
-// NewCaptchaInterceptor returns a Connect ServerInterceptor enforcing optional memoh.common.v1.captcha
-// rules declared on non-machine customer-plane unary procedures registered on reg.
-// It panics if reg or verifier is nil.
-func NewCaptchaInterceptor(reg *ServiceRegistrar, verifier CaptchaVerifier) connect.ServerInterceptor {
-	if reg == nil {
-		panic("rpckit: NewCaptchaInterceptor requires non-nil ServiceRegistrar")
-	}
-	if verifier == nil {
-		panic("rpckit: NewCaptchaInterceptor requires non-nil CaptchaVerifier")
-	}
-	return newCaptchaInterceptor(reg, verifier)
-}
-
-func newCaptchaInterceptor(reg *ServiceRegistrar, verifier CaptchaVerifier) connect.ServerInterceptor {
-	return (&captchaInterceptor{reg: reg, verifier: verifier}).intercept
-}
-
 func (c *captchaInterceptor) intercept(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-		if probe, ok := ctx.Value(captchaRegistrarProbeKey{}).(*captchaRegistrarProbe); ok && probe != nil {
-			probe.reg = c.reg
-			return nil
-		}
 		if c.reg == nil || c.verifier == nil {
 			return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeInvalidCustomerPolicy, "captcha interceptor is not configured"))
 		}
@@ -162,7 +141,13 @@ func (c *captchaInterceptor) intercept(next connect.ServerFunc) connect.ServerFu
 			}
 		}
 		meta := httpkit.RequestMetaFromContext(ctx)
-		if err := c.verifier.VerifyRequest(ctx, provider, token, rule.CaptchaAction, meta.ClientIP, meta.Host); err != nil {
+		if err := c.verifier.VerifyRequest(ctx, CaptchaVerifyInput{
+			Provider: provider,
+			Token:    token,
+			Action:   rule.CaptchaAction,
+			ClientIP: meta.ClientIP,
+			Hostname: meta.Host,
+		}); err != nil {
 			return ToConnectError(ctx, err)
 		}
 		return next(ctx, spec, stream)
@@ -211,11 +196,7 @@ func NewOTelInterceptor(trustRemote bool, opts ...otelconnect.Option) (connect.S
 		allOpts = append(allOpts, otelconnect.WithTrustRemote())
 	}
 	allOpts = append(allOpts, opts...)
-	inner, err := otelconnect.NewServerInterceptor(allOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return wrapOTelServerInterceptor(inner), nil
+	return otelconnect.NewServerInterceptor(allOpts...)
 }
 
 // NewMetricsOnlyOTelInterceptor constructs a ConnectRPC metrics-only OpenTelemetry server interceptor
@@ -401,12 +382,6 @@ func verifyInternalCall(ctx context.Context, expected []byte) (context.Context, 
 		we.SetCredentialKind(credentialInternalToken)
 	}
 	return withInternalVerified(ctx), nil
-}
-
-func wrapOTelServerInterceptor(inner connect.ServerInterceptor) connect.ServerInterceptor {
-	return func(next connect.ServerFunc) connect.ServerFunc {
-		return inner(next)
-	}
 }
 
 func wrapPreserveRecordingSpan(inner connect.ServerInterceptor) connect.ServerInterceptor {

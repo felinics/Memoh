@@ -4,8 +4,8 @@ import type {
   ErrorTracker,
   ErrorTrackerOptions,
   ErrorTrackingRuntimeModule,
+  ErrorTrackingSource,
   LazyErrorTrackerOptions,
-  SiteMetaErrorTrackingSource,
 } from '@memoh/api-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,8 +13,8 @@ const mocks = {
   loadRuntimeCalled: vi.fn<() => void>(),
   loadReplayCalled: vi.fn<() => void>(),
   replayModuleLoaded: vi.fn<() => void>(),
-  initErrorTrackerFromSiteMeta:
-    vi.fn<(meta: SiteMetaErrorTrackingSource | null | undefined, options?: ErrorTrackerOptions) => ErrorTracker>(),
+  initErrorTracker:
+    vi.fn<(source: ErrorTrackingSource | null | undefined, options?: ErrorTrackerOptions) => ErrorTracker>(),
   attachReplayIntegration: vi.fn<(options?: AttachReplayIntegrationOptions) => boolean>(),
   trackerClose: vi.fn<() => Promise<boolean>>(),
   trackerInstallGlobalHandlers: vi.fn<() => () => void>(),
@@ -42,11 +42,11 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
     teardownCurrent = null;
     mocks.trackerClose.mockResolvedValue(true);
     mocks.trackerInstallGlobalHandlers.mockReturnValue(mocks.trackerUninstallGlobalHandlers);
-    mocks.initErrorTrackerFromSiteMeta.mockImplementation(() => createActiveMockTracker());
+    mocks.initErrorTracker.mockImplementation(() => createActiveMockTracker());
     mocks.attachReplayIntegration.mockReturnValue(true);
 
     vi.doMock('@memoh/api-sdk/error-tracking', () => ({
-      initErrorTrackerFromSiteMeta: mocks.initErrorTrackerFromSiteMeta,
+      initErrorTracker: mocks.initErrorTracker,
     }));
 
     vi.doMock('@memoh/api-sdk/error-tracking-replay', () => {
@@ -104,7 +104,7 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
     expect(mocks.loadRuntimeCalled).not.toHaveBeenCalled();
     expect(mocks.loadReplayCalled).not.toHaveBeenCalled();
     expect(mocks.replayModuleLoaded).not.toHaveBeenCalled();
-    expect(mocks.initErrorTrackerFromSiteMeta).not.toHaveBeenCalled();
+    expect(mocks.initErrorTracker).not.toHaveBeenCalled();
     expect(mocks.attachReplayIntegration).not.toHaveBeenCalled();
   });
 
@@ -112,7 +112,7 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
     const { initErrorTracking, portalErrorTracker, teardownErrorTracking } = await import('./errorTracking');
     teardownCurrent = teardownErrorTracking;
 
-    const siteMeta: SiteMetaErrorTrackingSource = {
+    const siteMeta: ErrorTrackingSource = {
       edition: 'oss',
       cellId: 'local',
       errorTracking: {
@@ -129,7 +129,7 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
 
     expect(portalErrorTracker.enabled).toBe(true);
     expect(mocks.loadRuntimeCalled).toHaveBeenCalledTimes(1);
-    expect(mocks.initErrorTrackerFromSiteMeta).toHaveBeenCalledWith(
+    expect(mocks.initErrorTracker).toHaveBeenCalledWith(
       siteMeta,
       expect.objectContaining({
         app: 'web',
@@ -146,7 +146,7 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
       await import('./errorTracking');
     teardownCurrent = teardownErrorTracking;
 
-    const siteMeta: SiteMetaErrorTrackingSource = {
+    const siteMeta: ErrorTrackingSource = {
       edition: 'oss',
       errorTracking: {
         dsn: 'https://public@sentry.example.test/1',
@@ -208,7 +208,7 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
       edition: 'oss',
       errorTracking: { dsn: 'https://public@sentry.example.test/1' },
     });
-    expect(mocks.initErrorTrackerFromSiteMeta).toHaveBeenCalledWith(
+    expect(mocks.initErrorTracker).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ pathRedactors: [...PORTAL_PATH_REDACTORS] }),
     );

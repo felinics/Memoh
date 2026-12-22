@@ -51,14 +51,10 @@ export const CORE_SETTINGS_SECTION_IDS = [
 
 export type CoreSettingsSectionId = (typeof CORE_SETTINGS_SECTION_IDS)[number];
 
-export interface SettingsNavItem {
+interface SettingsNavItemBase {
   readonly id: string;
   readonly label: string;
   readonly icon: LucideIcon;
-  /** Renders the section content inside SettingsOverlay's Suspense boundary. Required for route-backed sections; omit for action-only items using `onSelect`. */
-  readonly render?: () => ReactNode;
-  /** Optional click handler for action-only navigation entries (for example launching a host modal instead of switching settings sections). */
-  readonly onSelect?: () => void;
   /** When true, show this entry only in the mobile settings index and omit it from the desktop settings sidebar. */
   readonly mobileOnly?: boolean;
   /** Optional preloader invoked on tab hover/focus or when SettingsOverlay opens. */
@@ -72,7 +68,19 @@ export interface SettingsNavItem {
   readonly accessDenied?: boolean;
 }
 
-export type SettingsSectionDescriptor = SettingsNavItem;
+export interface SettingsSectionNavItem extends SettingsNavItemBase {
+  readonly kind: 'section';
+  /** Renders the section content inside SettingsOverlay's Suspense boundary. */
+  readonly render: () => ReactNode;
+}
+
+export interface SettingsActionNavItem extends SettingsNavItemBase {
+  readonly kind: 'action';
+  /** Click handler for action-only navigation entries (for example launching a host modal instead of switching settings sections). */
+  readonly onSelect: () => void;
+}
+
+export type SettingsNavItem = SettingsSectionNavItem | SettingsActionNavItem;
 
 export interface SettingsNavGroup {
   readonly id: string;
@@ -118,8 +126,8 @@ function isSettingsItemDenied(
   return !hasFeatureRoleAccess(item.gate, capabilities, currentRole);
 }
 
-function isRenderableSection(item: SettingsNavItem): item is SettingsNavItem & { readonly render: () => ReactNode } {
-  return typeof item.render === 'function' && !item.onSelect;
+function isRenderableSection(item: SettingsNavItem): item is SettingsSectionNavItem {
+  return item.kind === 'section';
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -143,6 +151,7 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
       label: m.nav_groupTenant(),
       items: [
         {
+          kind: 'section',
           id: 'team',
           label: m.nav_tenant(),
           icon: Users,
@@ -156,6 +165,7 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
       label: m.nav_groupSystem(),
       items: [
         {
+          kind: 'section',
           id: 'account',
           label: m.nav_account(),
           icon: CircleUserRound,
@@ -163,6 +173,7 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           preload: () => void LazyAccountSection.preload(),
         },
         {
+          kind: 'section',
           id: 'notifications',
           label: m.nav_notifications(),
           icon: Bell,
@@ -170,6 +181,7 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           preload: () => void LazyNotificationsPanel.preload(),
         },
         {
+          kind: 'section',
           id: 'appearance',
           label: m.nav_appearance(),
           icon: Palette,
@@ -177,6 +189,7 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           preload: () => void LazyAppearanceSection.preload(),
         },
         {
+          kind: 'section',
           id: 'about',
           label: m.nav_about(),
           icon: Info,
@@ -443,7 +456,7 @@ export function SettingsOverlay({
   }
 
   function handleActivateItem(item: SettingsNavItem) {
-    if (item.onSelect) {
+    if (item.kind === 'action') {
       item.onSelect();
       return;
     }
@@ -480,7 +493,7 @@ export function SettingsOverlay({
           <div className="flex flex-col gap-0.5">
             {group.items.map((item) => {
               const Icon = item.icon;
-              const isActive = !isDenied && !item.onSelect && item.id === activeItem?.id;
+              const isActive = !isDenied && item.kind === 'section' && item.id === activeItem?.id;
               return (
                 <button
                   key={item.id}

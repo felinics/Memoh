@@ -203,7 +203,7 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 	mail := &iamtest.FakeOutboundMailer{}
 	jobEnq := &jobstest.FakeEnqueuer{}
 	pub := events.NewTxPublisher(jobEnq)
-	admission := iamtest.NewFakeSignupAdmissionHook()
+	admission := iamtest.NewFakeSignupAdmissionProvider()
 
 	mod := iam.New(cfg, iam.Dependencies{
 		Pool:         pool,
@@ -214,9 +214,9 @@ func TestCustomerLifecycleOnTenantPostgres(t *testing.T) {
 		Limiter:      redis.NewMemoryRateLimiter(),
 		CursorSealer: paginationtest.NewSealer(),
 		Extension: iamspi.Extension{
-			TenantMiddlewares: probe.middlewares(),
-			SignupAdmission:   admission,
-			Mailer:            mail,
+			TenantAdmissionMiddlewares: probe.middlewares(),
+			SignupAdmission:            admission,
+			Mailer:                     mail,
 		},
 	})
 

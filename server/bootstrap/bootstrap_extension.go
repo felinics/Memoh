@@ -3,16 +3,12 @@ package bootstrap
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
-	notifspi "github.com/felinics/memoh/v2/server/domains/notifications/spi"
 	"github.com/felinics/memoh/v2/server/kernel/db"
-	"github.com/felinics/memoh/v2/server/kernel/httpkit"
-	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
 var (
@@ -102,29 +98,15 @@ func (r *liveIAMPort) ListTenantsBySlugsGlobal(ctx context.Context, slugs []stri
 	return r.mod.ListTenantsBySlugsGlobal(ctx, slugs)
 }
 
-func (r *liveIAMPort) SearchTenantsAdmin(ctx context.Context, query string, limit int32) ([]iampub.Tenant, error) {
-	if r.mod == nil {
-		return nil, errors.New("bootstrap: IAM port called before bootstrap completed")
-	}
-	return r.mod.SearchTenantsAdmin(ctx, query, limit)
-}
-
-func (r *liveIAMPort) TenantActiveChecker() iamspi.TenantActiveChecker {
+func (r *liveIAMPort) TenantLifecycleTxReader() iamspi.TenantLifecycleTxReader {
 	return r
 }
 
-func (r *liveIAMPort) IsTenantActiveTx(ctx context.Context, reader db.Reader, tenantID iampub.TenantID) (bool, error) {
+func (r *liveIAMPort) GetTenantLifecycleStateTx(ctx context.Context, reader db.Reader, tenantID iampub.TenantID) (iampub.TenantLifecycleState, error) {
 	if r.mod == nil {
-		return false, errors.New("bootstrap: IAM port called before bootstrap completed")
+		return iampub.TenantLifecycleState{}, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.TenantActiveChecker().IsTenantActiveTx(ctx, reader, tenantID)
-}
-
-func (r *liveIAMPort) IsTenantPendingDeletionOrDeletedTx(ctx context.Context, reader db.Reader, tenantID iampub.TenantID) (bool, error) {
-	if r.mod == nil {
-		return false, errors.New("bootstrap: IAM port called before bootstrap completed")
-	}
-	return r.mod.TenantActiveChecker().IsTenantPendingDeletionOrDeletedTx(ctx, reader, tenantID)
+	return r.mod.TenantLifecycleTxReader().GetTenantLifecycleStateTx(ctx, reader, tenantID)
 }
 
 func (r *liveIAMPort) HostAdminAdapter() iamspi.HostAdminAdapter {
@@ -166,14 +148,14 @@ func (r *liveIAMPort) ForceTransferTenantOwnershipTx(ctx context.Context, tx db.
 	return r.mod.HostAdminAdapter().ForceTransferTenantOwnershipTx(ctx, tx, tenantID, newOwnerUserID, now)
 }
 
-func (r *liveIAMPort) AdminChangeUserEmailTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, newEmail string, now time.Time) (iampub.AdminEmailChangeResult, error) {
+func (r *liveIAMPort) ChangeUserEmailTx(ctx context.Context, tx db.GlobalTx, userID iampub.UserID, newEmail string, now time.Time) (iampub.EmailChangeResult, error) {
 	if r.mod == nil {
-		return iampub.AdminEmailChangeResult{}, errors.New("bootstrap: IAM port called before bootstrap completed")
+		return iampub.EmailChangeResult{}, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.HostAdminAdapter().AdminChangeUserEmailTx(ctx, tx, userID, newEmail, now)
+	return r.mod.HostAdminAdapter().ChangeUserEmailTx(ctx, tx, userID, newEmail, now)
 }
 
-func (r *liveIAMPort) SuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID iampub.TenantID, now time.Time) (iampub.Tenant, [][]byte, error) {
+func (r *liveIAMPort) SuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID iampub.TenantID, now time.Time) (iampub.Tenant, func(context.Context), error) {
 	if r.mod == nil {
 		return iampub.Tenant{}, nil, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
@@ -187,13 +169,6 @@ func (r *liveIAMPort) UnsuspendTenantTx(ctx context.Context, tx db.GlobalTx, ten
 	return r.mod.HostAdminAdapter().UnsuspendTenantTx(ctx, tx, tenantID, at)
 }
 
-func (r *liveIAMPort) InvalidateTenantAPIKeyDigests(ctx context.Context, digests [][]byte) {
-	if r.mod == nil {
-		return
-	}
-	r.mod.HostAdminAdapter().InvalidateTenantAPIKeyDigests(ctx, digests)
-}
-
 func (r *liveIAMPort) RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx, in iamspi.HostSecurityEventInput) error {
 	if r.mod == nil {
 		return errors.New("bootstrap: IAM port called before bootstrap completed")
@@ -201,93 +176,9 @@ func (r *liveIAMPort) RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx,
 	return r.mod.HostAdminAdapter().RecordSecurityEventTx(ctx, tx, in)
 }
 
-func resolveCoreExtension(ext Extension, rt CoreRuntime) Extension {
+func resolveCoreExtension(ext Extension, rt CoreRuntime) Overlay {
 	if ext.BuildOverlay == nil {
-		return ext
+		return Overlay{}
 	}
-	return mergeExtensions(ext, ext.BuildOverlay(rt))
-}
-
-func mergeExtensions(base, overlay Extension) Extension {
-	merged := Extension{
-		BuildOverlay:             overlay.BuildOverlay,
-		IAM:                      iamspi.MergeExtensions(base.IAM, overlay.IAM),
-		Notifications:            notifspi.MergeExtensions(base.Notifications, overlay.Notifications),
-		Modules:                  mergeModules(base.Modules, overlay.Modules),
-		SiteEdition:              base.SiteEdition,
-		ConfigureSite:            chainUnaryFunc(base.ConfigureSite, overlay.ConfigureSite),
-		CaptchaVerifier:          base.CaptchaVerifier,
-		CaptchaProviders:         base.CaptchaProviders,
-		RegisterFlags:            chainErrFunc(base.RegisterFlags, overlay.RegisterFlags),
-		RegisterCircuitBreakers:  chainErrFunc(base.RegisterCircuitBreakers, overlay.RegisterCircuitBreakers),
-		RegisterEventSubscribers: chainUnaryFunc(base.RegisterEventSubscribers, overlay.RegisterEventSubscribers),
-		ExtraPublicMount:         chainMountFunc(base.ExtraPublicMount, overlay.ExtraPublicMount),
-		ExtraInternalMount:       chainMountFunc(base.ExtraInternalMount, overlay.ExtraInternalMount),
-		ExtraWorkers:             chainUnaryFunc(base.ExtraWorkers, overlay.ExtraWorkers),
-	}
-	if edition := strings.TrimSpace(overlay.SiteEdition); edition != "" {
-		merged.SiteEdition = edition
-	}
-	if overlay.CaptchaVerifier != nil {
-		merged.CaptchaVerifier = overlay.CaptchaVerifier
-	}
-	if overlay.CaptchaProviders != nil {
-		merged.CaptchaProviders = overlay.CaptchaProviders
-	}
-	return merged
-}
-
-func mergeModules(base, overlay []any) []any {
-	out := make([]any, 0, len(base)+len(overlay))
-	for _, mod := range base {
-		if mod != nil {
-			out = append(out, mod)
-		}
-	}
-	for _, mod := range overlay {
-		if mod != nil {
-			out = append(out, mod)
-		}
-	}
-	return out
-}
-
-func chainUnaryFunc[T any](first, second func(T)) func(T) {
-	if first == nil {
-		return second
-	}
-	if second == nil {
-		return first
-	}
-	return func(v T) {
-		first(v)
-		second(v)
-	}
-}
-
-func chainErrFunc[T any](first, second func(T) error) func(T) error {
-	if first == nil {
-		return second
-	}
-	if second == nil {
-		return first
-	}
-	return func(v T) error {
-		return errors.Join(first(v), second(v))
-	}
-}
-
-func chainMountFunc(
-	first, second func(*rpckit.ServiceRegistrar, *httpkit.Router),
-) func(*rpckit.ServiceRegistrar, *httpkit.Router) {
-	if first == nil {
-		return second
-	}
-	if second == nil {
-		return first
-	}
-	return func(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
-		first(reg, router)
-		second(reg, router)
-	}
+	return ext.BuildOverlay(rt)
 }

@@ -3,7 +3,7 @@ import {
   type ErrorTracker,
   type ErrorTrackerOptions,
   type ErrorTrackerPrincipal,
-  type SiteMetaErrorTrackingSource,
+  type ErrorTrackingSource,
 } from '@memoh/api-sdk';
 
 /** Matches the opaque token segment in /teams/invites/<token> while preserving the route prefix. */
@@ -32,10 +32,10 @@ const errorTrackerController = createLazyErrorTracker(() => import('@memoh/api-s
 export const portalErrorTracker: ErrorTracker = errorTrackerController.tracker;
 
 export function initErrorTracking(
-  siteMeta: SiteMetaErrorTrackingSource | undefined,
+  source: ErrorTrackingSource | undefined,
   options?: ErrorTrackerOptions,
 ): Promise<void> {
-  return errorTrackerController.initFromSiteMeta(siteMeta, options);
+  return errorTrackerController.init(source, options);
 }
 
 export function setErrorTrackingPrincipal(principal: ErrorTrackerPrincipal | null): void {

@@ -616,13 +616,18 @@ func TestTenantMembershipPredicatesListsPaginationAndAutoSlugRetryPG(t *testing.
 			{"missing", missingT, false, true},
 		} {
 			okResult(t, h.appPool.WithinTenantTx(t.Context(), tc.tenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
-				gotActive, err := h.tenantSvc.IsTenantActiveTx(txCtx, tx, tc.tenantID)
-				if err != nil || gotActive != tc.wantActive {
-					t.Errorf("IsTenantActiveTx(%s) = (%v, %v), want %v", tc.name, gotActive, err, tc.wantActive)
+				state, err := h.tenantSvc.GetTenantLifecycleStateTx(txCtx, tx, tc.tenantID)
+				if err != nil {
+					t.Errorf("GetTenantLifecycleStateTx(%s) error: %v", tc.name, err)
+					return nil
 				}
-				gotDeleted, err := h.tenantSvc.IsTenantPendingDeletionOrDeletedTx(txCtx, tx, tc.tenantID)
-				if err != nil || gotDeleted != tc.wantDeleted {
-					t.Errorf("IsTenantPendingDeletionOrDeletedTx(%s) = (%v, %v), want %v", tc.name, gotDeleted, err, tc.wantDeleted)
+				gotActive := state.Found && state.Status == public.TenantActive && !state.Suspended && state.DeleteAfter == nil
+				if gotActive != tc.wantActive {
+					t.Errorf("GetTenantLifecycleStateTx(%s) active=%v (state=%+v), want %v", tc.name, gotActive, state, tc.wantActive)
+				}
+				gotDeleted := !state.Found || state.Status == public.TenantPendingDeletion || state.Status == public.TenantDeleted || state.DeleteAfter != nil
+				if gotDeleted != tc.wantDeleted {
+					t.Errorf("GetTenantLifecycleStateTx(%s) pendingDeletionOrDeleted=%v (state=%+v), want %v", tc.name, gotDeleted, state, tc.wantDeleted)
 				}
 				return nil
 			}))

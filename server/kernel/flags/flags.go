@@ -198,12 +198,6 @@ type Evaluator interface {
 	IsReleaseEnabled(ctx context.Context, key string, tenantID uuid.UUID, defaultVal bool) bool
 }
 
-// ClientEvaluator exposes client-visible flag snapshots for frontend bootstrap queries.
-type ClientEvaluator interface {
-	// EvaluateClientFlags returns orthogonal client-visible kill-switch and non-expired release-flag evaluations.
-	EvaluateClientFlags(ctx context.Context) ClientFlagsSnapshot
-}
-
 // NewRegistry creates an empty kill-switch and release-flag definition registry.
 func NewRegistry() *Registry {
 	return &Registry{

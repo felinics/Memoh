@@ -1,23 +1,10 @@
 import { Button, Checkbox, FieldError, Skeleton, cn } from '@memoh/ui';
 import { useId } from 'react';
 import { useScopeLabels } from '#shared/api/scopeContext';
-import {
-  formatScopeDomainLabel,
-  lookupScopeLabel,
-  type ScopeDomainLabelResolver,
-  type ScopeLabelResolver,
-} from '#shared/api/scopes';
+import type { ScopeDomainLabelResolver, ScopeLabelResolver } from '#shared/api/scopes';
 import { useMessages, type PortalMessages } from '#shared/i18n';
 import { groupScopesByDomain, haveSameScopeSet, type CredentialExpiryOption } from '#shared/lib/credentialScopes';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
-
-export function resolveScopeDomainLabel(domain: string, m: PortalMessages): string {
-  return formatScopeDomainLabel(domain, { messages: m });
-}
-
-export function resolveScopeLabel(scope: string, m: PortalMessages): string | null {
-  return lookupScopeLabel(scope, { messages: m }) ?? null;
-}
 
 export function resolveExpiryOptionLabel(option: CredentialExpiryOption, m: PortalMessages): string {
   switch (option) {

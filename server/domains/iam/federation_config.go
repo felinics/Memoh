@@ -38,7 +38,6 @@ type GoogleOAuthConfig struct {
 	IssuerURL               string        `json:"issuer_url" doc:"Google OpenID Connect issuer URL (defaults to https://accounts.google.com)"`
 	ClientID                string        `json:"client_id" doc:"Google OAuth 2.0 client identifier"`
 	ClientSecret            config.Secret `json:"client_secret" doc:"Google OAuth 2.0 client secret used during authorization code exchange"`
-	GroupsClaim             string        `json:"groups_claim,omitzero" doc:"Optional ID token claim name carrying group memberships"`
 	AllowedAuthorizeOrigins []string      `json:"allowed_authorize_origins,omitzero" doc:"Optional extra allowed authorization endpoint origins beyond the issuer origin"`
 	AllowedSigningAlgs      []string      `json:"allowed_signing_algs,omitzero" doc:"Allowed Google ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)"`
 	OneTapEnabled           bool          `json:"one_tap_enabled,omitzero" doc:"Whether Google One Tap (FedCM) ID token sign-in is enabled on the login page (requires google.enabled)"`
@@ -54,17 +53,6 @@ type CustomerOIDCConfig struct {
 	Scopes                  []string      `json:"scopes,omitzero" doc:"Optional OAuth2/OIDC scopes requested during login (defaults to openid, email, profile)"`
 	AllowedAuthorizeOrigins []string      `json:"allowed_authorize_origins,omitzero" doc:"Optional extra allowed authorization endpoint origins beyond the issuer origin"`
 	AllowedSigningAlgs      []string      `json:"allowed_signing_algs,omitzero" doc:"Allowed customer OIDC ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)"`
-}
-
-// OIDCProviderConfig configures a customer OIDC client using a shared secret.
-type OIDCProviderConfig struct {
-	Enabled                 bool          `json:"enabled"`
-	IssuerURL               string        `json:"issuer_url"`
-	ClientID                string        `json:"client_id"`
-	ClientSecret            config.Secret `json:"client_secret"`
-	GroupsClaim             string        `json:"groups_claim,omitzero"`
-	AllowedAuthorizeOrigins []string      `json:"allowed_authorize_origins,omitzero"`
-	AllowedSigningAlgs      []string      `json:"allowed_signing_algs,omitzero" doc:"Allowed OIDC ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)"`
 }
 
 // GitHubOAuthConfig configures GitHub's OAuth endpoints and API.

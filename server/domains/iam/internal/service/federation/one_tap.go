@@ -188,7 +188,7 @@ func (s *Service) googleOneTapProvider() (iamspi.IdentityProvider, iamspi.IDToke
 	if s == nil || !s.settings.GoogleOneTapEnabled || s.providers == nil || s.googleIDTokenVerifier == nil {
 		return nil, nil, false
 	}
-	provider, ok := s.providers.Lookup(iamspi.IdentityPlaneCustomer, providerGoogle)
+	provider, ok := s.providers.Lookup(providerGoogle)
 	if !ok || provider == nil {
 		return nil, nil, false
 	}

@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveScopeDomainLabel, resolveScopeLabel } from '#shared/auth/scopePicker';
 import { getMessages, setActiveLocale, type Locale } from '#shared/i18n';
 import { extractScopeDomain } from '#shared/lib/credentialScopes';
 import {
@@ -298,7 +297,6 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
   });
 
   it('stays prototype-safe for constructor, __proto__, toString, valueOf, and hasOwnProperty', () => {
-    const enMessages = getMessages('en-US');
     for (const key of PROTOTYPE_KEYS) {
       expect(lookupScopeDomainLabel(key)).toBeUndefined();
       expect(typeof formatScopeDomainLabel(key)).toBe('string');
@@ -306,9 +304,6 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
 
       expect(lookupScopeLabel(key)).toBeUndefined();
       expect(formatScopeLabel(key)).toBe(key);
-
-      expect(typeof resolveScopeDomainLabel(key, enMessages)).toBe('string');
-      expect(resolveScopeLabel(key, enMessages)).toBeNull();
     }
 
     expect(lookupScopeDomainLabel('')).toBeUndefined();

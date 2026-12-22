@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"slices"
@@ -79,12 +78,10 @@ type assemblyPlanes struct {
 	internalReg    *rpckit.ServiceRegistrar
 }
 
-type closerResource struct {
-	closer io.Closer
-}
+type closerFunc func() error
 
-func (r closerResource) Close() error {
-	return r.closer.Close()
+func (fn closerFunc) Close() error {
+	return fn()
 }
 
 func newAssemblyPlanes(cfg APIConfig, deps InfraDeps) (assemblyPlanes, error) {
@@ -153,8 +150,9 @@ func newAssemblyRegistrars(
 	if err != nil {
 		return nil, nil, fmt.Errorf("bootstrap: create public OTel interceptor: %w", err)
 	}
-	publicReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER, pubOTel, RequireValidExplicitBearer())
-	publicReg.Use(rpckit.NewAuthInterceptor(publicReg))
+	publicReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+	publicReg.SetOTelInterceptor(pubOTel)
+	publicReg.UseBeforeAuth(RequireValidExplicitBearer())
 	applyRegistrarMaxBodyBytes(publicReg, cfg.PublicHTTP.MaxBodyBytes)
 
 	var internalReg *rpckit.ServiceRegistrar
@@ -163,8 +161,9 @@ func newAssemblyRegistrars(
 		if intErr != nil {
 			return nil, nil, fmt.Errorf("bootstrap: create internal OTel interceptor: %w", intErr)
 		}
-		internalReg = rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, internalOTel, rpckit.NewInternalServerInterceptor(cfg.InternalRPC.SharedSecret))
-		internalReg.Use(rpckit.NewAuthInterceptor(internalReg))
+		internalReg = rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+		internalReg.SetOTelInterceptor(internalOTel)
+		internalReg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(cfg.InternalRPC.SharedSecret))
 		applyRegistrarMaxBodyBytes(internalReg, cfg.InternalRPC.HTTP.MaxBodyBytes)
 	}
 	return publicReg, internalReg, nil
@@ -185,7 +184,6 @@ func mountAssemblyPlanes(
 	deps InfraDeps,
 	container *app.Container,
 	topoSubs *events.SubscriberRegistry,
-	ext Extension,
 	planes assemblyPlanes,
 ) {
 	container.MountPublic(planes.publicReg, planes.publicRouter)
@@ -204,7 +202,6 @@ func mountAssemblyPlanes(
 		))
 		container.MountInternal(planes.internalReg, planes.internalRouter)
 	}
-	mountExtraRoutes(ext, planes.publicReg, planes.publicRouter, planes.internalReg, planes.internalRouter)
 }
 
 func metricsOTelOptions(mp metric.MeterProvider) []otelconnect.Option {
@@ -232,13 +229,13 @@ func resolveOptionalCursorSealer(cfgs coreConfigs, deps InfraDeps) (*pagination.
 	return resolveCursorSealer(cfgs.security, deps)
 }
 
-func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly, Extension, error) {
+func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly, Overlay, error) {
 	if err := hardenCorePools(cfgs, deps); err != nil {
-		return coreAssembly{}, Extension{}, err
+		return coreAssembly{}, Overlay{}, err
 	}
 	cursorSealer, err := resolveOptionalCursorSealer(cfgs, deps)
 	if err != nil {
-		return coreAssembly{}, Extension{}, err
+		return coreAssembly{}, Overlay{}, err
 	}
 	infra := resolveCoreInfra(deps)
 	txPublisher, publisher := initCoreEventPublisher(deps)
@@ -247,31 +244,31 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
 	liveIAM := &liveIAMPort{}
 
-	iamAvatarStorage, iamAvatarCloser, err := resolveIAMAvatarStorage(cfgs.iam, deps)
+	iamAvatarStorage, closeIAMAvatarStorage, err := resolveIAMAvatarStorage(cfgs.iam, deps)
 	if err != nil {
-		return coreAssembly{}, Extension{}, err
+		return coreAssembly{}, Overlay{}, err
 	}
 	notifMod := notifications.New(cfgs.notifications, notifications.Dependencies{
 		Pool: deps.Pool, WorkerPool: deps.WorkerPool, LocaleMatcher: localeMatcher, CursorSealer: cursorSealer,
 		MeterProvider: deps.MeterProvider, Logger: deps.Logger, Now: deps.Now,
 		Users: liveIAM, Tenants: liveIAM, Extension: ext.Notifications,
 	})
-	resolvedExt := resolveCoreExtension(ext, CoreRuntime{
+	overlay := resolveCoreExtension(ext, CoreRuntime{
 		Pool: deps.Pool, SystemReader: infra.systemReader, GlobalReader: infra.globalReader,
 		WorkerPool: deps.WorkerPool, Events: publisher,
 		Jobs: deps.Enqueuer, Flags: flagEval, FlagRegistry: flagReg, FlagStore: flagStore,
 		BreakerRegistry: breakerReg, Redis: deps.Redis, Limiter: infra.limiter,
 		LocaleMatcher: localeMatcher, CursorSealer: cursorSealer, IAM: liveIAM,
-		IAMAvatarsEnabled: iamAvatarStorage != nil, IAMAvatarBaseURL: resolveIAMAvatarBaseURL(cfgs.iam, iamAvatarStorage), Notifications: notifMod,
+		IAMAvatarBaseURL: resolveIAMAvatarBaseURL(cfgs.iam, iamAvatarStorage), Notifications: notifMod,
 		MeterProvider: deps.MeterProvider, TracerProvider: deps.TracerProvider, Logger: deps.Logger,
 		Now: deps.Now, IsDev: IsDevEnv(cfgs.env),
 	})
-	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, resolvedExt)
+	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, overlay)
 	liveIAM.mod = iamMod
 
-	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, iamAvatarCloser, notifMod, iamMod, resolvedExt)
+	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, closeIAMAvatarStorage, notifMod, iamMod, overlay)
 	if err != nil {
-		return coreAssembly{}, Extension{}, err
+		return coreAssembly{}, Overlay{}, err
 	}
 	var (
 		eventSubscribers *events.SubscriberRegistry
@@ -279,18 +276,18 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	)
 	if cfgs.includeWorkers {
 		var wireErr error
-		eventSubscribers, workers, wireErr = wireSubscribersAndWorkers(deps, container, resolvedExt)
+		eventSubscribers, workers, wireErr = wireSubscribersAndWorkers(deps, container)
 		if wireErr != nil {
 			_ = container.Close()
-			return coreAssembly{}, Extension{}, wireErr
+			return coreAssembly{}, Overlay{}, wireErr
 		}
 	}
-	topoSubs := bindPublisherTopology(txPublisher, cfgs.events, deps, container, resolvedExt, eventSubscribers)
+	topoSubs := bindPublisherTopology(txPublisher, cfgs.events, deps, container, eventSubscribers)
 	return coreAssembly{
 		container: container, subscribers: eventSubscribers, topoSubscribers: topoSubs, publisher: publisher, flags: flagEval,
 		flagStore: flagStore, flagRegistry: flagReg, breakerRegistry: breakerReg, localeMatcher: localeMatcher,
 		cursorSealer: cursorSealer, notifications: notifMod, iam: iamMod, workers: workers,
-	}, resolvedExt, nil
+	}, overlay, nil
 }
 
 func bindPublisherTopology(
@@ -298,7 +295,6 @@ func bindPublisherTopology(
 	cfgEvents events.Config,
 	deps InfraDeps,
 	container *app.Container,
-	resolvedExt Extension,
 	eventSubscribers *events.SubscriberRegistry,
 ) *events.SubscriberRegistry {
 	if txPub == nil {
@@ -312,9 +308,6 @@ func bindPublisherTopology(
 	if topoSubs == nil {
 		topoSubs = events.NewSubscriberRegistry()
 		container.RegisterEventSubscribers(topoSubs)
-		if resolvedExt.RegisterEventSubscribers != nil {
-			resolvedExt.RegisterEventSubscribers(topoSubs)
-		}
 	}
 	txPub.SetTopology(topoSubs, eventsCfg.Peers)
 	return topoSubs
@@ -326,26 +319,26 @@ func assembleCoreContainer(
 	ownsFlagReg bool,
 	breakerReg *circuitbreaker.Registry,
 	ownsBreakerReg bool,
-	iamAvatarCloser io.Closer,
+	closeIAMAvatarStorage func() error,
 	notifMod *notifications.Module,
 	iamMod *iam.Module,
-	resolvedExt Extension,
+	overlay Overlay,
 ) (*app.Container, error) {
 	container := app.NewContainer(app.WithLogger(deps.Logger))
 	if ownsBreakerReg {
 		container.Add(breakerReg)
 	}
-	if iamAvatarCloser != nil {
-		container.Add(closerResource{closer: iamAvatarCloser})
+	if closeIAMAvatarStorage != nil {
+		container.Add(closerFunc(closeIAMAvatarStorage))
 	}
 	container.Add(notifMod, iamMod)
-	container.Add(resolvedExt.Modules...)
+	container.Add(overlay.Modules...)
 
-	if err := registerAllFlags(flagReg, ownsFlagReg, container, resolvedExt); err != nil {
+	if err := registerAllFlags(flagReg, ownsFlagReg, container); err != nil {
 		_ = container.Close()
 		return nil, err
 	}
-	if err := registerAllBreakers(breakerReg, ownsBreakerReg, container, resolvedExt); err != nil {
+	if err := registerAllBreakers(breakerReg, ownsBreakerReg, container); err != nil {
 		_ = container.Close()
 		return nil, err
 	}
@@ -476,7 +469,7 @@ func resolveIAMAvatarBaseURL(cfg iam.Config, store storage.Store) string {
 	return iampub.AvatarBaseURL(publicBaseURL, cfg.AvatarStorage.NormalizedPublicBaseURL())
 }
 
-func resolveIAMAvatarStorage(cfg iam.Config, deps InfraDeps) (storage.Store, io.Closer, error) {
+func resolveIAMAvatarStorage(cfg iam.Config, deps InfraDeps) (storage.Store, func() error, error) {
 	if deps.IAMAvatarStorage != nil {
 		return deps.IAMAvatarStorage, nil, nil
 	}
@@ -487,11 +480,11 @@ func resolveIAMAvatarStorage(cfg iam.Config, deps InfraDeps) (storage.Store, io.
 	if deps.TracerProvider != nil {
 		opts = append(opts, storage.WithTracerProvider(deps.TracerProvider))
 	}
-	store, closer, err := storage.OpenOptionalStore(cfg.AvatarStorage, opts...)
+	store, closeStore, err := storage.NewOptionalStore(cfg.AvatarStorage, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("bootstrap: init iam avatar storage: %w", err)
 	}
-	return store, closer, nil
+	return store, closeStore, nil
 }
 
 func buildIAMModule(
@@ -504,19 +497,19 @@ func buildIAMModule(
 	localeMatcher *i18n.Matcher,
 	cursorSealer *pagination.Sealer,
 	notifMod *notifications.Module,
-	ext Extension,
+	overlay Overlay,
 ) *iam.Module {
 	roleContainer := app.NewContainer()
 	if notifMod != nil {
 		roleContainer.Add(notifMod)
 	}
-	roleContainer.Add(ext.Modules...)
+	roleContainer.Add(overlay.Modules...)
 
-	contributors := make([]iamspi.PermissionContributor, 0, len(ext.IAM.PermissionContributors)+1)
+	contributors := make([]iamspi.PermissionContributor, 0, len(overlay.IAM.PermissionContributors)+1)
 	contributors = append(contributors, iamspi.FromRolePermissionSet(roleContainer.RolePermissions()))
-	contributors = append(contributors, ext.IAM.PermissionContributors...)
+	contributors = append(contributors, overlay.IAM.PermissionContributors...)
 
-	iamExt := ext.IAM
+	iamExt := overlay.IAM
 	iamExt.PermissionContributors = contributors
 
 	return iam.New(cfg, iam.Dependencies{
@@ -539,30 +532,21 @@ func buildIAMModule(
 	})
 }
 
-func registerAllFlags(flagReg *flags.Registry, ownsFlagReg bool, container *app.Container, ext Extension) error {
+func registerAllFlags(flagReg *flags.Registry, ownsFlagReg bool, container *app.Container) error {
 	if ownsFlagReg {
-		return registerFlagsInto(flagReg, container, ext)
+		if err := container.RegisterFlags(flagReg); err != nil {
+			return fmt.Errorf("bootstrap: register module flags: %w", err)
+		}
+		return nil
 	}
 	// Shared caller-injected FlagRegistry (e.g., all-in-one API + Worker sharing one FlagStore):
 	// stage definitions first to enforce intra-assembly uniqueness and validation, then merge missing keys
 	// and propagate static config locks.
 	staging := flags.NewRegistry()
-	if err := registerFlagsInto(staging, container, ext); err != nil {
-		return err
-	}
-	return mergeStagedFlags(flagReg, staging)
-}
-
-func registerFlagsInto(reg *flags.Registry, container *app.Container, ext Extension) error {
-	if err := container.RegisterFlags(reg); err != nil {
+	if err := container.RegisterFlags(staging); err != nil {
 		return fmt.Errorf("bootstrap: register module flags: %w", err)
 	}
-	if ext.RegisterFlags != nil {
-		if err := ext.RegisterFlags(reg); err != nil {
-			return fmt.Errorf("bootstrap: register extension flags: %w", err)
-		}
-	}
-	return nil
+	return mergeStagedFlags(flagReg, staging)
 }
 
 func mergeStagedFlags(dst, staging *flags.Registry) error {
@@ -589,15 +573,10 @@ func mergeStagedFlags(dst, staging *flags.Registry) error {
 	return nil
 }
 
-func registerAllBreakers(breakerReg *circuitbreaker.Registry, ownsBreakerReg bool, container *app.Container, ext Extension) error {
+func registerAllBreakers(breakerReg *circuitbreaker.Registry, ownsBreakerReg bool, container *app.Container) error {
 	if ownsBreakerReg {
 		if err := container.RegisterCircuitBreakers(breakerReg); err != nil {
 			return fmt.Errorf("bootstrap: register module circuit breakers: %w", err)
-		}
-		if ext.RegisterCircuitBreakers != nil {
-			if err := ext.RegisterCircuitBreakers(breakerReg); err != nil {
-				return fmt.Errorf("bootstrap: register extension circuit breakers: %w", err)
-			}
 		}
 		return nil
 	}
@@ -606,11 +585,6 @@ func registerAllBreakers(breakerReg *circuitbreaker.Registry, ownsBreakerReg boo
 	staging := circuitbreaker.NewRegistry(circuitbreaker.WithMeterProvider(metricnoop.NewMeterProvider()))
 	if err := container.RegisterCircuitBreakers(staging); err != nil {
 		return fmt.Errorf("bootstrap: register module circuit breakers: %w", err)
-	}
-	if ext.RegisterCircuitBreakers != nil {
-		if err := ext.RegisterCircuitBreakers(staging); err != nil {
-			return fmt.Errorf("bootstrap: register extension circuit breakers: %w", err)
-		}
 	}
 	for _, def := range staging.Definitions() {
 		if _, exists := breakerReg.Lookup(def.Key); exists {
@@ -661,7 +635,6 @@ func validateResilienceLinks(flagReg *flags.Registry, breakerReg *circuitbreaker
 func wireSubscribersAndWorkers(
 	deps InfraDeps,
 	container *app.Container,
-	ext Extension,
 ) (*events.SubscriberRegistry, *jobs.Registry, error) {
 	eventsCfg := events.DefaultConfig()
 	if deps.Events != nil {
@@ -673,18 +646,12 @@ func wireSubscribersAndWorkers(
 		events.WithInboxSchema(eventsCfg.InboxSchema),
 	)
 	container.RegisterEventSubscribers(eventSubscribers)
-	if ext.RegisterEventSubscribers != nil {
-		ext.RegisterEventSubscribers(eventSubscribers)
-	}
 
 	workers, err := newCoreWorkerRegistry(deps, eventsCfg, eventSubscribers)
 	if err != nil {
 		return nil, nil, err
 	}
 	container.RegisterWorkers(workers)
-	if ext.ExtraWorkers != nil {
-		ext.ExtraWorkers(workers)
-	}
 	return eventSubscribers, workers, nil
 }
 
@@ -776,7 +743,7 @@ func buildSiteModule(
 	iamMod *iam.Module,
 	localeMatcher *i18n.Matcher,
 	container *app.Container,
-	ext Extension,
+	overlay Overlay,
 	hasDB bool,
 	mp metric.MeterProvider,
 	publicReg *rpckit.ServiceRegistrar,
@@ -799,22 +766,23 @@ func buildSiteModule(
 	}
 	siteCfg.DefaultLocale = localeMatcher.DefaultLocale()
 	siteCfg.SupportedLocales = localeMatcher.SupportedLocales()
-	if edition := strings.TrimSpace(ext.SiteEdition); edition != "" {
+	if edition := strings.TrimSpace(overlay.SiteEdition); edition != "" {
 		siteCfg.Edition = edition
-	}
-	if ext.ConfigureSite != nil {
-		ext.ConfigureSite(&siteCfg)
 	}
 	defaultAdmission := site.AdmissionState{
 		OpenSignup:              siteCfg.OpenSignup,
 		WaitlistEnabled:         siteCfg.WaitlistEnabled,
 		AllowTenantInviteSignup: siteCfg.AllowTenantInviteSignup,
 	}
+	var captchaProviders func(context.Context) []sitepub.CaptchaProvider
+	if overlay.Captcha != nil {
+		captchaProviders = overlay.Captcha.Providers
+	}
 	return site.New(siteCfg, site.Dependencies{
 		Features:          container.SiteFeatures(),
 		Admission:         buildSiteAdmissionResolver(iamMod, defaultAdmission),
 		NeedsInitialSetup: needsInitialSetup,
-		Captcha:           buildSiteCaptchaResolver(ext.CaptchaProviders, publicReg),
+		Captcha:           buildSiteCaptchaResolver(captchaProviders, publicReg),
 		MeterProvider:     mp,
 	})
 }
@@ -920,20 +888,5 @@ func resolveSiteErrorTracking(cfg APIConfig) *sitepub.ErrorTrackingConfig {
 		ReplaySessionSampleRate: effectiveTel.ClientReplaySessionSampleRate,
 		ReplayOnErrorSampleRate: effectiveTel.ClientReplayOnErrorSampleRate,
 		Tunnel:                  strings.TrimSpace(effectiveTel.ClientSentryTunnel),
-	}
-}
-
-func mountExtraRoutes(
-	ext Extension,
-	publicReg *rpckit.ServiceRegistrar,
-	publicRouter *httpkit.Router,
-	internalReg *rpckit.ServiceRegistrar,
-	internalRouter *httpkit.Router,
-) {
-	if ext.ExtraPublicMount != nil && publicReg != nil && publicRouter != nil {
-		ext.ExtraPublicMount(publicReg, publicRouter)
-	}
-	if ext.ExtraInternalMount != nil && internalReg != nil && internalRouter != nil {
-		ext.ExtraInternalMount(internalReg, internalRouter)
 	}
 }

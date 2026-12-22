@@ -49,7 +49,7 @@ type Deps struct {
 	Store           *store.Store
 	Avatars         AvatarStore
 	GenerateSlug    func(displayName string) (string, error)
-	SignupAdmission iamspi.SignupAdmissionHook
+	SignupAdmission iamspi.SignupAdmissionProvider
 	Events          events.Publisher
 	Jobs            jobs.Enqueuer
 	Flags           flags.Evaluator
@@ -74,7 +74,7 @@ type Service struct {
 	store           *store.Store
 	avatars         AvatarStore
 	generateSlug    func(displayName string) (string, error)
-	signupAdmission iamspi.SignupAdmissionHook
+	signupAdmission iamspi.SignupAdmissionProvider
 	events          events.Publisher
 	jobs            jobs.Enqueuer
 	flags           flags.Evaluator

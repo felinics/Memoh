@@ -597,11 +597,11 @@ describe('LoginPage', () => {
     );
 
     renderLoginPage({
-      initialEntry: '/login?outcome=CUSTOM_APPROVAL',
+      initialEntry: '/login?outcome=WAITLIST_REQUIRED',
       loginProps: {
         extraAuthViews: mockAlternateAuthViews,
         matchAuthOutcome: (outcome) =>
-          outcome === 'CUSTOM_APPROVAL'
+          outcome === AuthOutcome.WAITLIST_REQUIRED
             ? { viewId: 'access-request', noticeText: 'Approval required before sign-in.' }
             : null,
         matchAuthError: (error) =>

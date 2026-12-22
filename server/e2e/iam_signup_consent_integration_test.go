@@ -85,7 +85,7 @@ func TestIAMSignupConsentAndLegalAcceptancesPostgres18(t *testing.T) {
 		// Zero users created before CompleteSignup.
 		harness.AssertCount(t, pg.QueryRow(ctx, `SELECT count(*) FROM public.iam_users WHERE email_normalized = $1`, email), 0)
 
-		// GetPendingSignup succeeds via EdgeMiddleware + withAuthCeremonyCookies.
+		// GetPendingSignup succeeds via EdgeMiddleware + Router.RegisterCeremonyCookies.
 		pendingResp, pErr := b.GetPendingSignup(harness.BrowserContext(ctx, b), &iamv1.GetPendingSignupRequest{})
 		pending := harness.Must(t, pendingResp, pErr).GetPendingSignup()
 		if pending.GetEmail() != email ||

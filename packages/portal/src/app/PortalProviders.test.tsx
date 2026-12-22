@@ -328,7 +328,7 @@ describe('PortalProviders extraPublicPathPrefixes synchronization', () => {
     }
 
     const replaceSpy = vi.spyOn(window.location, 'replace').mockImplementation(() => undefined);
-    const onLoggedOut = vi.fn<() => void>();
+    const onLoggedOut = vi.fn<(qc: QueryClient) => void>();
     const unauthErr = new MemohApiError({
       kind: 'unauthenticated',
       code: 'iam.unauthenticated',
@@ -378,6 +378,53 @@ describe('PortalProviders extraPublicPathPrefixes synchronization', () => {
       }),
     ).rejects.toThrow('Session expired');
     expect(onLoggedOut).toHaveBeenCalledTimes(1);
+    expect(onLoggedOut).toHaveBeenCalledWith(firstClient);
     expect(replaceSpy).toHaveBeenCalledWith('/login?return_to=%2Fp%2Fsample');
+  });
+
+  it('delegates 401 redirect to onUnauthenticatedNavigate when provided and forwards active QueryClient to onLoggedOut', async () => {
+    let capturedClient: QueryClient | undefined;
+    function CaptureQueryClient() {
+      capturedClient = useQueryClient();
+      return null;
+    }
+
+    const replaceSpy = vi.spyOn(window.location, 'replace').mockImplementation(() => undefined);
+    const onUnauthenticatedNavigate = vi.fn<(loginUrl: string) => void>();
+    const onLoggedOut = vi.fn<(qc: QueryClient) => void>();
+    const unauthErr = new MemohApiError({
+      kind: 'unauthenticated',
+      code: 'iam.unauthenticated',
+      status: 401,
+      message: 'Session expired',
+      retryable: false,
+      retryAfterMs: null,
+      requestId: null,
+      traceId: null,
+      fieldViolations: [],
+      metadata: {},
+      cause: undefined,
+    });
+
+    window.history.replaceState(null, '', '/settings/account');
+    render(
+      <PortalProviders onUnauthenticatedNavigate={onUnauthenticatedNavigate} onLoggedOut={onLoggedOut}>
+        <CaptureQueryClient />
+      </PortalProviders>,
+    );
+
+    expect(capturedClient).toBeDefined();
+    await expect(
+      capturedClient!.fetchQuery({
+        queryKey: ['providers', 'custom-nav'],
+        queryFn: () => Promise.reject(unauthErr),
+        retry: false,
+      }),
+    ).rejects.toThrow('Session expired');
+
+    expect(onLoggedOut).toHaveBeenCalledTimes(1);
+    expect(onLoggedOut).toHaveBeenCalledWith(capturedClient);
+    expect(onUnauthenticatedNavigate).toHaveBeenCalledWith('/login?return_to=%2Fsettings%2Faccount');
+    expect(replaceSpy).not.toHaveBeenCalled();
   });
 });

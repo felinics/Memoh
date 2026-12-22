@@ -1,6 +1,6 @@
-// Package portal provides canonical OSS Customer Portal relative URL paths,
-// query parameter names, and typed builders emitted by backend services.
-package portal
+// Package portalurl provides canonical OSS Customer Portal relative URL paths,
+// query parameter names, return-path sanitization, and typed builders emitted by backend services.
+package portalurl
 
 import (
 	"net/url"
@@ -49,11 +49,39 @@ const (
 	ParamUserCode = "user_code"
 	// ParamStatus is the query parameter name carrying an email-change cancellation outcome status.
 	ParamStatus = "status"
+
+	pathLogout     = "/logout"
+	pathAuthPrefix = "/auth"
 )
+
+func blockedReturnPrefixes(extra []string) []string {
+	prefixes := make([]string, 0, 4+len(extra))
+	prefixes = append(prefixes, PathLogin, pathLogout, PathSignupComplete, pathAuthPrefix)
+	return append(prefixes, extra...)
+}
+
+// SanitizeReturnTo validates raw as a safe same-origin relative path for Customer Portal redirects.
+// It delegates structural validation to weburl.SanitizeRelativePath and additionally rejects portal
+// authentication loop prefixes (/login, /logout, /signup/complete, /auth) plus any extraBlockedPrefixes.
+func SanitizeReturnTo(raw string, extraBlockedPrefixes ...string) string {
+	return weburl.SanitizeRelativePath(raw, blockedReturnPrefixes(extraBlockedPrefixes)...)
+}
+
+// AppendReturnTo attaches a sanitized non-root return_to query parameter onto rawPath while rejecting
+// Customer Portal authentication loop prefixes and any extraBlockedPrefixes.
+func AppendReturnTo(rawPath, returnTo string, extraBlockedPrefixes ...string) string {
+	return weburl.AppendReturnTo(rawPath, returnTo, blockedReturnPrefixes(extraBlockedPrefixes)...)
+}
+
+// WithReturnTo attaches a sanitized non-root return_to query parameter option while rejecting
+// Customer Portal authentication loop prefixes and any extraBlockedPrefixes.
+func WithReturnTo(raw string, extraBlockedPrefixes ...string) weburl.Option {
+	return weburl.WithReturnTo(raw, blockedReturnPrefixes(extraBlockedPrefixes)...)
+}
 
 // Login returns the canonical login route, optionally attaching a sanitized non-root return_to target.
 func Login(returnTo string) string {
-	return weburl.BuildPath(PathLogin, weburl.CollectOptions(weburl.WithReturnTo(returnTo)))
+	return weburl.BuildPath(PathLogin, weburl.CollectOptions(WithReturnTo(returnTo)))
 }
 
 // LoginMagic returns the canonical email magic link sign-in route.
@@ -66,7 +94,7 @@ func LoginMagic() string {
 func LoginWithOutcome(outcome, returnTo string) string {
 	return weburl.BuildPath(PathLogin, weburl.CollectOptions(
 		weburl.WithParam(ParamOutcome, outcome),
-		weburl.WithReturnTo(returnTo),
+		WithReturnTo(returnTo),
 	))
 }
 
@@ -75,7 +103,7 @@ func LoginWithOutcome(outcome, returnTo string) string {
 func LoginWithError(errCode, returnTo string) string {
 	return weburl.BuildPath(PathLogin, weburl.CollectOptions(
 		weburl.WithParam(ParamError, errCode),
-		weburl.WithReturnTo(returnTo),
+		WithReturnTo(returnTo),
 	))
 }
 
@@ -84,14 +112,14 @@ func LoginWithError(errCode, returnTo string) string {
 func LoginMFA(methods []string, returnTo string) string {
 	return weburl.BuildPath(PathLoginMFA, weburl.CollectOptions(
 		weburl.WithParam(ParamMethods, weburl.JoinUniqueNonEmpty(methods, ",")),
-		weburl.WithReturnTo(returnTo),
+		WithReturnTo(returnTo),
 	))
 }
 
 // SignupComplete returns the canonical pre-signup confirmation route, optionally carrying
 // a sanitized non-root return_to target.
 func SignupComplete(returnTo string) string {
-	return weburl.BuildPath(PathSignupComplete, weburl.CollectOptions(weburl.WithReturnTo(returnTo)))
+	return weburl.BuildPath(PathSignupComplete, weburl.CollectOptions(WithReturnTo(returnTo)))
 }
 
 // Device returns the canonical CLI device verification route.

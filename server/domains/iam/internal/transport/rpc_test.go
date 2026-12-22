@@ -407,7 +407,8 @@ func TestInternalIAMTransportRoundTrip(t *testing.T) {
 	h := transport.New(stub.services(nil), transport.Options{})
 
 	internalSecret := config.NewSecret("test-internal-secret")
-	internalReg, internalRouter := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, rpckit.NewInternalServerInterceptor(internalSecret)), httpkit.NewRouter()
+	internalReg, internalRouter := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL), httpkit.NewRouter()
+	internalReg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(internalSecret))
 	h.RegisterInternal(internalReg, internalRouter)
 
 	internalSrv := httptest.NewTestServer(t, httpkit.InternalEdgeMiddleware(internalRouter, nil))

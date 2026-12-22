@@ -40,6 +40,8 @@ type embeddedOSSStack struct {
 	baseURL   string
 }
 
+type benchEventSubscriberModule struct{}
+
 func startEmbeddedOSSStack(ctx context.Context) (*embeddedOSSStack, error) {
 	infra, err := benchlib.StartDurableInfra(ctx, bootstrap.RunMigrations)
 	if err != nil {
@@ -227,19 +229,25 @@ func buildEmbeddedOSSAPIConfig(infra *benchlib.DurableInfra) bootstrap.APIConfig
 	return cfg
 }
 
+func (benchEventSubscriberModule) RegisterEventSubscribers(reg *events.SubscriberRegistry) {
+	if reg == nil {
+		return
+	}
+	reg.Register(events.Subscriber{
+		Name:       ossBenchEventSinkName,
+		EventTypes: []string{iampub.EventTenantAuditRecordedV1},
+		Handler: events.EffectHandler(func(context.Context, events.StoredEvent) error {
+			return nil
+		}),
+	})
+}
+
 func ossBenchEventExtension() bootstrap.Extension {
 	return bootstrap.Extension{
-		RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
-			if reg == nil {
-				return
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				Modules: []any{benchEventSubscriberModule{}},
 			}
-			reg.Register(events.Subscriber{
-				Name:       ossBenchEventSinkName,
-				EventTypes: []string{iampub.EventTenantAuditRecordedV1},
-				Handler: events.EffectHandler(func(context.Context, events.StoredEvent) error {
-					return nil
-				}),
-			})
 		},
 	}
 }

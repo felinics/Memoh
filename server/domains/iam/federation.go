@@ -57,7 +57,7 @@ func buildFederationWiring(
 		OneTapNonceTTL:           time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,
 		PublicBaseURL:            cfg.PublicBaseURL,
 		FrontendBaseURL:          cfg.FrontendBaseURL,
-		CustomerAuthorizeOrigins: reg.AllowedAuthorizeOrigins(iamspi.IdentityPlaneCustomer),
+		CustomerAuthorizeOrigins: reg.AllowedAuthorizeOrigins(),
 		LoginPath:                cfg.Routes.LoginPath,
 		MFAPath:                  cfg.Routes.MFAPath,
 		SignupCompletePath:       cfg.Routes.SignupCompletePath,
@@ -80,10 +80,10 @@ func registerBuiltInProviders(reg *iamspi.IdentityProviderRegistry, cfg Config, 
 	var googleVerifier iamspi.IDTokenVerifier
 	if g := cfg.OAuth.Google; g.Enabled {
 		googleProvider := oauthprov.NewOIDC(oauthprov.OIDCConfig{
-			Name: providerGoogle, Plane: iamspi.IdentityPlaneCustomer, Issuer: g.IssuerURL,
+			Name: providerGoogle, Issuer: g.IssuerURL,
 			ClientID: g.ClientID, ClientSecret: g.ClientSecret,
-			RedirectURL: cfg.PublicBaseURL + transport.CustomerOAuthPath + "/" + providerGoogle + oauthCallbackSuffix,
-			GroupsClaim: g.GroupsClaim, AuthoritativeEmail: true, AllowsAutoLink: true,
+			RedirectURL:        cfg.PublicBaseURL + transport.CustomerOAuthPath + "/" + providerGoogle + oauthCallbackSuffix,
+			AuthoritativeEmail: true, AllowsAutoLink: true,
 			AllowedAuthorizeOrigins: g.AllowedAuthorizeOrigins, AllowedSigningAlgs: g.AllowedSigningAlgs,
 			CommonOptions: common,
 		})
@@ -113,7 +113,7 @@ func registerBuiltInProviders(reg *iamspi.IdentityProviderRegistry, cfg Config, 
 	}
 	if co := cfg.OAuth.OIDC; co.Enabled {
 		register(oauthprov.NewOIDC(oauthprov.OIDCConfig{
-			Name: providerOIDC, DisplayName: co.DisplayName, Plane: iamspi.IdentityPlaneCustomer, Issuer: co.IssuerURL,
+			Name: providerOIDC, DisplayName: co.DisplayName, Issuer: co.IssuerURL,
 			ClientID: co.ClientID, ClientSecret: co.ClientSecret,
 			RedirectURL: cfg.PublicBaseURL + transport.CustomerOAuthPath + "/" + providerOIDC + oauthCallbackSuffix,
 			Scopes:      co.Scopes, AuthoritativeEmail: true, AllowsAutoLink: true,

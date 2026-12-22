@@ -110,8 +110,8 @@ export interface DescribedPortalError {
   readonly requestId: string | null;
   readonly showReferenceId: boolean;
   readonly isInvalidPageToken: boolean;
-  /** True for any user-initiated cancellation (Step-Up dialog closed or browser passkey prompt dismissed). */
-  readonly isStepUpCanceled: boolean;
+  /** True for any user-initiated cancellation (Step-Up or captcha dialog closed, or browser passkey prompt dismissed). */
+  readonly isUserCanceled: boolean;
   readonly isRateLimited: boolean;
   readonly retryAfterSeconds: number | null;
   readonly apiError: MemohApiError | null;
@@ -659,7 +659,7 @@ function describeInternal(
         requestId: null,
         showReferenceId: false,
         isInvalidPageToken: false,
-        isStepUpCanceled: true,
+        isUserCanceled: true,
         isRateLimited: false,
         retryAfterSeconds: null,
         apiError: null,
@@ -676,7 +676,7 @@ function describeInternal(
         requestId: null,
         showReferenceId: false,
         isInvalidPageToken: false,
-        isStepUpCanceled: false,
+        isUserCanceled: false,
         isRateLimited: false,
         retryAfterSeconds: null,
         apiError: null,
@@ -695,7 +695,7 @@ function describeInternal(
         requestId: null,
         showReferenceId: false,
         isInvalidPageToken: false,
-        isStepUpCanceled: false,
+        isUserCanceled: false,
         isRateLimited: false,
         retryAfterSeconds: null,
         apiError: null,
@@ -711,7 +711,7 @@ function describeInternal(
         requestId: null,
         showReferenceId: false,
         isInvalidPageToken: false,
-        isStepUpCanceled: false,
+        isUserCanceled: false,
         isRateLimited: false,
         retryAfterSeconds: null,
         apiError: null,
@@ -728,7 +728,7 @@ function describeInternal(
         requestId: null,
         showReferenceId: false,
         isInvalidPageToken: false,
-        isStepUpCanceled: false,
+        isUserCanceled: false,
         isRateLimited: false,
         retryAfterSeconds: null,
         apiError: null,
@@ -746,7 +746,7 @@ function describeInternal(
         requestId: null,
         showReferenceId: false,
         isInvalidPageToken: false,
-        isStepUpCanceled: false,
+        isUserCanceled: false,
         isRateLimited: false,
         retryAfterSeconds: null,
         apiError: null,
@@ -782,7 +782,7 @@ function describeInternal(
       requestId,
       showReferenceId,
       isInvalidPageToken: isInvalidPageTokenError(apiErr),
-      isStepUpCanceled: false,
+      isUserCanceled: false,
       isRateLimited: apiErr.kind === 'rate_limited' || RATE_LIMITED_CODES.has(apiErr.code),
       retryAfterSeconds,
       apiError: apiErr,
@@ -833,7 +833,7 @@ export function applyFormApiError<K extends string = string>(
   const m = getMessages(locale);
   const { described, hasSpecificCode } = describeInternal(error, options);
 
-  if (described.isStepUpCanceled) {
+  if (described.isUserCanceled) {
     return {
       applied: false,
       summary: null,

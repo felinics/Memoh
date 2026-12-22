@@ -20,12 +20,9 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/i18n"
-	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
 const (
-	defaultDirectoryListLimit  = pagination.DefaultPageSize
-	maxDirectoryListLimit      = pagination.MaxPageSize
 	tenantAPIKeyNegCachePrefix = "iam:credential:v1:" + string(authctx.CredentialTenantAPIKey) + ":"
 	tenantAPIKeyNegCacheTTL    = 15 * time.Second
 )
@@ -46,7 +43,7 @@ type Deps struct {
 	Mailer           *shared.OutboundMailer
 	Locale           *i18n.Matcher
 	TenancyMode      public.TenancyMode
-	NegCache         public.NegativeCache
+	NegCache         shared.NegativeCache
 	Security         *shared.SecurityRecorder
 	SecurityAlertTTL time.Duration
 }
@@ -60,7 +57,7 @@ type Service struct {
 	mailer           *shared.OutboundMailer
 	locale           *i18n.Matcher
 	tenancyMode      public.TenancyMode
-	negCache         public.NegativeCache
+	negCache         shared.NegativeCache
 	security         *shared.SecurityRecorder
 	securityAlertTTL time.Duration
 }
@@ -220,25 +217,6 @@ func (s *Service) ListTenantsBySlugsGlobal(ctx context.Context, slugs []string) 
 	return out, err
 }
 
-// SearchTenantsAdmin implements public.DirectoryReader for peer domains searching tenants by slug/display name.
-func (s *Service) SearchTenantsAdmin(ctx context.Context, query string, limit int32) ([]public.Tenant, error) {
-	if s.store == nil {
-		return nil, shared.NotConfigured("tenant repository")
-	}
-	clamped, err := pagination.ValidatePageSize(limit, defaultDirectoryListLimit, maxDirectoryListLimit)
-	if err != nil {
-		return nil, err
-	}
-	queryLike, queryID := splitTenantSearchQuery(query)
-	var out []public.Tenant
-	err = s.withinDirectoryRead(ctx, func(rCtx context.Context, r db.GlobalReader) error {
-		var searchErr error
-		out, searchErr = s.store.SearchTenantsDirectory(rCtx, r, queryLike, queryID, clamped)
-		return searchErr
-	})
-	return out, err
-}
-
 // SuspendUserTx implements iamspi.HostAdminAdapter.
 func (s *Service) SuspendUserTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, now time.Time) (public.User, int32, error) {
 	if s.store == nil {
@@ -371,7 +349,7 @@ func (s *Service) ResetUserMFAByEmail(ctx context.Context, email string, now tim
 }
 
 // SuspendTenantTx implements iamspi.HostAdminAdapter.
-func (s *Service) SuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID public.TenantID, now time.Time) (public.Tenant, [][]byte, error) {
+func (s *Service) SuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID public.TenantID, now time.Time) (public.Tenant, func(context.Context), error) {
 	if s.store == nil {
 		return public.Tenant{}, nil, shared.NotConfigured("tenant and API key repositories")
 	}
@@ -400,7 +378,10 @@ func (s *Service) SuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantID 
 		revokedKeyDigests, revErr = s.store.RevokeAllTenantAPIKeys(tenantCtx, tenantTx, tenantID, now.UTC())
 		return revErr
 	})
-	return updated, revokedKeyDigests, err
+	if err != nil {
+		return public.Tenant{}, nil, err
+	}
+	return updated, s.buildTenantAPIKeyInvalidator(revokedKeyDigests), nil
 }
 
 // UnsuspendTenantTx implements iamspi.HostAdminAdapter.
@@ -452,18 +433,6 @@ func (s *Service) UnsuspendTenantTx(ctx context.Context, tx db.GlobalTx, tenantI
 	return updated, err
 }
 
-// InvalidateTenantAPIKeyDigests implements iamspi.HostAdminAdapter.
-func (s *Service) InvalidateTenantAPIKeyDigests(ctx context.Context, digests [][]byte) {
-	if s.negCache == nil {
-		return
-	}
-	for _, digest := range digests {
-		if len(digest) > 0 {
-			s.negCache.MarkMissing(ctx, tenantAPIKeyNegCachePrefix+hex.EncodeToString(digest), tenantAPIKeyNegCacheTTL)
-		}
-	}
-}
-
 // RecordSecurityEventTx implements iamspi.HostAdminAdapter.
 func (s *Service) RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx, in iamspi.HostSecurityEventInput) error {
 	if s.security == nil {
@@ -488,6 +457,26 @@ func (s *Service) RecordSecurityEventTx(ctx context.Context, tx db.GlobalTx, in 
 		Reason:           in.Reason,
 		Metadata:         in.Metadata,
 	})
+}
+
+func (s *Service) buildTenantAPIKeyInvalidator(digests [][]byte) func(context.Context) {
+	if s.negCache == nil || len(digests) == 0 {
+		return nil
+	}
+	cloned := make([][]byte, 0, len(digests))
+	for _, digest := range digests {
+		if len(digest) > 0 {
+			cloned = append(cloned, slices.Clone(digest))
+		}
+	}
+	if len(cloned) == 0 {
+		return nil
+	}
+	return func(ctx context.Context) {
+		for _, digest := range cloned {
+			s.negCache.MarkMissing(ctx, tenantAPIKeyNegCachePrefix+hex.EncodeToString(digest), tenantAPIKeyNegCacheTTL)
+		}
+	}
 }
 
 func (s *Service) revokeLockedUserSessionsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, ts time.Time) (int32, error) {
@@ -571,17 +560,6 @@ func (s *Service) withinDirectoryRead(ctx context.Context, fn func(context.Conte
 		return shared.NotConfigured("directory read database handle")
 	}
 	return s.crossRead.WithinCrossTenantRead(ctx, fn)
-}
-
-func splitTenantSearchQuery(raw string) (string, *uuid.UUID) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", nil
-	}
-	if id, err := public.ParseTenantUUID(trimmed); err == nil && id != uuid.Nil() {
-		return "", &id
-	}
-	return pagination.EscapeLike(trimmed), nil
 }
 
 func clampCountInt32(n int) int32 {

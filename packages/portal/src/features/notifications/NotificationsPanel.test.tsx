@@ -328,7 +328,7 @@ describe('NotificationsPanel localized categories and channels', () => {
     expect(await screen.findByText(en.notifications_category_tenant())).toBeTruthy();
     expect(screen.getByText(en.notifications_category_service_mandatory())).toBeTruthy();
     expect(screen.getAllByText(en.notifications_channel_in_app())).toHaveLength(2);
-    expect(screen.getByText(en.notifications_channel_email())).toBeTruthy();
+    expect(screen.getByText('Email')).toBeTruthy();
     expect(screen.getByText('Push mobile')).toBeTruthy();
 
     expect(screen.queryByText('in_app')).toBeNull();
@@ -375,7 +375,7 @@ describe('NotificationsPanel localized categories and channels', () => {
     expect(await screen.findByText(zh.notifications_category_tenant())).toBeTruthy();
     expect(screen.getByText(zh.notifications_category_service_mandatory())).toBeTruthy();
     expect(screen.getAllByText(zh.notifications_channel_in_app())).toHaveLength(2);
-    expect(screen.getByText(zh.notifications_channel_email())).toBeTruthy();
+    expect(screen.getByText('Email')).toBeTruthy();
 
     act(() => {
       setActiveLocale('ja-JP');
@@ -384,7 +384,7 @@ describe('NotificationsPanel localized categories and channels', () => {
     expect(await screen.findByText(ja.notifications_category_tenant())).toBeTruthy();
     expect(screen.getByText(ja.notifications_category_service_mandatory())).toBeTruthy();
     expect(screen.getAllByText(ja.notifications_channel_in_app())).toHaveLength(2);
-    expect(screen.getByText(ja.notifications_channel_email())).toBeTruthy();
+    expect(screen.getByText('Email')).toBeTruthy();
   });
 
   it('filters inbox items via the top-right quiet Select and resets page token', async () => {

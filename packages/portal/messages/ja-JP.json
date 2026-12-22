@@ -407,7 +407,6 @@
   "notifications_category_system": "システム",
   "notifications_category_operational": "運用情報",
   "notifications_channel_in_app": "アプリ内通知",
-  "notifications_channel_email": "メール通知",
   "appearance_title": "外観と言語",
   "appearance_interfaceSection": "インターフェース",
   "appearance_themeSection": "テーマ",

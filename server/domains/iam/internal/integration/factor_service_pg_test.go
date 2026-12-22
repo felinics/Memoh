@@ -22,7 +22,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
-	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -679,7 +678,7 @@ func TestFactorPasskeySignalsDisabledWebAuthnAndEnrolledFactorsPG(t *testing.T) 
 		now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 		h := newIAMServiceHarness(t,
 			withNow(now),
-			withProviders(&iamtest.StubIdentityProvider{ProviderName: "google", IdentityPlane: iamspi.IdentityPlaneCustomer}),
+			withProviders(&iamtest.StubIdentityProvider{ProviderName: "google"}),
 			withSettings(func(s *shared.CustomerSettings) {
 				s.LocalPasswordEnabled = true
 				s.WebAuthnEnabled = false

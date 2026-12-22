@@ -23,7 +23,6 @@ import { MemohApiError } from "./errors.js";
 import {
   SAFE_UI_QUERY_KEYS,
   createNoopErrorTracker,
-  registerClientPathRedactors,
   resolveReplaySampleRate,
   resolveSafeSentryTunnel,
   scrubBreadcrumb,
@@ -34,13 +33,63 @@ import {
   type ErrorTrackerBreadcrumb,
   type ErrorTrackerOptions,
   type ErrorTrackerPrincipal,
-  type ErrorTrackerTransportFactory,
   type ErrorTrackingInitConfig,
+  type ErrorTrackingSource,
   type GlobalErrorHandlerTarget,
-  type SiteMetaErrorTrackingSource,
 } from "./error-tracking-core.js";
+import { registerClientPathRedactors } from "./error-tracking-redactors.js";
 
-export * from "./error-tracking-core.js";
+export {
+  MEMOH_SENTRY_BUNDLE_DEFINES,
+  MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS,
+  SAFE_UI_QUERY_KEYS,
+  createErrorTrackingInterceptor,
+  createLazyErrorTracker,
+  createMemohSentryBundleDefines,
+  createNoopErrorTracker,
+  createReactRootErrorHandlers,
+  resolveReplaySampleRate,
+  resolveSafeSentryTunnel,
+  scrubBreadcrumb,
+  scrubErrorEvent,
+  scrubReplayEvent,
+  scrubReplayRecordingEvent,
+  type AttachReplayIntegrationOptions,
+  type CaptureErrorContext,
+  type ErrorBoundaryMetadata,
+  type ErrorBoundaryMetadataCarrier,
+  type ErrorExceptionMechanism,
+  type ErrorTracker,
+  type ErrorTrackerBreadcrumb,
+  type ErrorTrackerEnvelope,
+  type ErrorTrackerEnvelopeItem,
+  type ErrorTrackerEnvelopeItemHeader,
+  type ErrorTrackerEvent,
+  type ErrorTrackerEventHint,
+  type ErrorTrackerEventRequest,
+  type ErrorTrackerOptions,
+  type ErrorTrackerPrincipal,
+  type ErrorTrackerQueryParams,
+  type ErrorTrackerSeverityLevel,
+  type ErrorTrackerTransport,
+  type ErrorTrackerTransportFactory,
+  type ErrorTrackerTransportOptions,
+  type ErrorTrackerTransportResponse,
+  type ErrorTrackingInitConfig,
+  type ErrorTrackingReplayModule,
+  type ErrorTrackingReplayOptions,
+  type ErrorTrackingRuntimeModule,
+  type ErrorTrackingSource,
+  type GlobalErrorHandlerTarget,
+  type LazyErrorTrackerController,
+  type LazyErrorTrackerOptions,
+  type MemohSentryBundleDefineOptions,
+  type MemohSentryBundleDefines,
+  type ReactErrorInfo,
+  type ReactRootErrorHandlers,
+  type ReplayRecordingEventLike,
+  type ScrubErrorEventOptions,
+} from "./error-tracking-core.js";
 
 declare const __SENTRY_RELEASE__: string | undefined;
 
@@ -121,7 +170,7 @@ export function createErrorTracker(
     ],
     stackParser: defaultStackParser,
     transport: resolveTransportFactory(options?.transport),
-    transportOptions: options?.transportOptions,
+    transportOptions: options?.transportOptions as BrowserOptions["transportOptions"],
     beforeBreadcrumb(breadcrumb) {
       return scrubBreadcrumb(breadcrumb, { pathRedactors });
     },
@@ -130,7 +179,12 @@ export function createErrorTracker(
       if (!scrubbed) {
         return null;
       }
-      return options?.beforeSend ? options.beforeSend(scrubbed, hint) : scrubbed;
+      if (!options?.beforeSend) {
+        return scrubbed;
+      }
+      return options.beforeSend(scrubbed, hint) as ReturnType<
+        NonNullable<BrowserOptions["beforeSend"]>
+      >;
     },
   };
 
@@ -330,19 +384,19 @@ export function createErrorTracker(
   return tracker;
 }
 
-export function initErrorTrackerFromSiteMeta(
-  meta: SiteMetaErrorTrackingSource | null | undefined,
+export function initErrorTracker(
+  source: ErrorTrackingSource | null | undefined,
   options?: ErrorTrackerOptions,
 ): ErrorTracker {
-  const tracker = createErrorTracker(meta?.errorTracking ?? null, options);
+  const tracker = createErrorTracker(source?.errorTracking ?? null, options);
   if (!tracker.enabled) {
     return tracker;
   }
 
   const scope = trackerScopes.get(tracker);
   if (scope) {
-    const edition = nonEmpty(meta?.edition);
-    const cellId = nonEmpty(meta?.cellId);
+    const edition = nonEmpty(source?.edition);
+    const cellId = nonEmpty(source?.cellId);
     if (edition) {
       scope.setTag("edition", edition);
     }
@@ -425,12 +479,12 @@ function resolveSampleRate(configRate: number | undefined, optionRate: number | 
 
 function resolveTransportFactory(
   transport: ErrorTrackerOptions["transport"],
-): ErrorTrackerTransportFactory {
+): NonNullable<BrowserOptions["transport"]> {
   if (typeof transport === "function") {
-    return transport;
+    return transport as unknown as NonNullable<BrowserOptions["transport"]>;
   }
   if (transport && typeof transport === "object") {
-    return () => transport;
+    return (() => transport) as unknown as NonNullable<BrowserOptions["transport"]>;
   }
   return makeFetchTransport;
 }

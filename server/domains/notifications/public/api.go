@@ -100,9 +100,6 @@ type CreateInboxItemInput struct {
 	ActionPath string
 }
 
-// CreateTemplatedInboxInput aliases CreateTemplatedInboxItemInput for concise caller usage.
-type CreateTemplatedInboxInput = CreateTemplatedInboxItemInput
-
 // CreateTemplatedInboxItemInput carries strongly-typed payload fields rendered at write time for the target locale.
 // Opt-out enforcement is governed exclusively by Category's registered OptOutPolicy in spi.CategoryRegistry.
 type CreateTemplatedInboxItemInput struct {
@@ -116,9 +113,9 @@ type CreateTemplatedInboxItemInput struct {
 	DedupKey string
 	// Severity indicates display urgency (must be explicitly set to a valid Severity).
 	Severity Severity
-	// Locale optionally overrides the recipient's persisted user locale for the write-time snapshot
-	// (when empty, CreateTemplatedInboxItem resolves the recipient's profile locale outside the write tx;
-	// CreateTemplatedInboxItemInTx falls back to DefaultLocale to stay transaction-safe).
+	// Locale optionally overrides the recipient's persisted user locale for the write-time snapshot.
+	// When empty, CreateTemplatedInboxItem resolves the recipient's persisted profile locale
+	// before falling back to DefaultLocale.
 	Locale string
 	// ActionPath is an optional relative application path linked from the item.
 	ActionPath string

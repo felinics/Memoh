@@ -39,23 +39,8 @@ func TestVerifyCurrentOwnersLockedDetectsConcurrentOwnerChange(t *testing.T) {
 	_ = apperrtest.RequireError(t, err, apperr.KindConflict, public.CodeTenantInvalidState)
 }
 
-func TestSplitTenantSearchQueryAndPreDBValidation(t *testing.T) {
+func TestHostAdminPreDBValidation(t *testing.T) {
 	t.Parallel()
-
-	tid := public.NewTenantID()
-	like, id := splitTenantSearchQuery("  " + tid.String() + "  ")
-	if like != "" || id == nil || *id != tid.UUID() {
-		t.Fatalf("splitTenantSearchQuery(tenantID) = (%q, %v), want (\"\", %s)", like, id, tid.UUID())
-	}
-
-	like, id = splitTenantSearchQuery("  acme_50%  ")
-	if id != nil || like == "" {
-		t.Fatalf("splitTenantSearchQuery(text) = (%q, %v), want escaped LIKE with nil ID", like, id)
-	}
-
-	if like, id := splitTenantSearchQuery("   "); like != "" || id != nil {
-		t.Fatalf("splitTenantSearchQuery(blank) = (%q, %v), want empty", like, id)
-	}
 
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	svc := New(Deps{
@@ -69,12 +54,12 @@ func TestSplitTenantSearchQueryAndPreDBValidation(t *testing.T) {
 	_, err = svc.ForceTransferTenantOwnershipTx(t.Context(), db.GlobalTx{}, public.NewTenantID(), public.UserID{}, now)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
-	_, err = svc.AdminChangeUserEmailTx(t.Context(), db.GlobalTx{}, public.UserID{}, "ok@example.com", now)
+	_, err = svc.ChangeUserEmailTx(t.Context(), db.GlobalTx{}, public.UserID{}, "ok@example.com", now)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
-	_, err = svc.AdminChangeUserEmailTx(t.Context(), db.GlobalTx{}, public.NewUserID(), "not-an-email", now)
+	_, err = svc.ChangeUserEmailTx(t.Context(), db.GlobalTx{}, public.NewUserID(), "not-an-email", now)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
-	_, err = svc.AdminChangeUserEmailTx(t.Context(), db.GlobalTx{}, public.NewUserID(), "deleted+"+uuid.NewV7().String()+"@tombstone.invalid", now)
+	_, err = svc.ChangeUserEmailTx(t.Context(), db.GlobalTx{}, public.NewUserID(), "deleted+"+uuid.NewV7().String()+"@tombstone.invalid", now)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 }

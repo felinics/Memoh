@@ -425,7 +425,7 @@ func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.
 	}
 
 	// 2. Seed pending email change + old/new OTP challenges + approved device grant + active session
-	// and execute AdminChangeUserEmailTx under role_admin_rw.
+	// and execute ChangeUserEmailTx under role_admin_rw.
 	completeStepUp(t, adminCli.lifecycleBrowser, f.mail)
 	_, err = adminCli.account.BeginEmailChange(ctx, &iamv1.BeginEmailChangeRequest{NewEmail: "pending-unused@example.com"})
 	okResult(t, err)
@@ -445,17 +445,17 @@ func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.
 
 	alertsBefore := len(f.mail.SecurityAlerts())
 	emailChangeNow := time.Now().UTC().Truncate(time.Microsecond)
-	var emailOut public.AdminEmailChangeResult
+	var emailOut public.EmailChangeResult
 	okResult(t, f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		var txErr error
-		emailOut, txErr = f.mod.HostAdminAdapter().AdminChangeUserEmailTx(txCtx, tx, adminID, "recovered-admin@example.com", emailChangeNow)
+		emailOut, txErr = f.mod.HostAdminAdapter().ChangeUserEmailTx(txCtx, tx, adminID, "recovered-admin@example.com", emailChangeNow)
 		return txErr
 	}))
 	if emailOut.PreviousEmailNormalized != "force-admin@example.com" ||
 		emailOut.User.EmailNormalized != "recovered-admin@example.com" ||
 		emailOut.PendingEmailChangesAborted != 1 ||
 		emailOut.SessionsRevoked < 1 {
-		t.Fatalf("HostAdminAdapter.AdminChangeUserEmailTx = %+v", emailOut)
+		t.Fatalf("HostAdminAdapter.ChangeUserEmailTx = %+v", emailOut)
 	}
 	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_email_change_requests WHERE user_id = $1 AND status = 'PENDING'`, adminID.UUID(), 0)
 	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_otp_challenges WHERE email_normalized = $1 AND consumed_at IS NULL AND expires_at > $2`, "force-admin@example.com", emailChangeNow, 0)
@@ -464,7 +464,7 @@ func TestOSSAdminRecoveryGrantsMigrationUpDownUpAndHostAdminRecovery(t *testing.
 	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_device_authorizations WHERE approved_by_user_id = $1 AND status = 'APPROVED'`, adminID.UUID(), 0)
 	assertObserverCount(t, f.observer, `SELECT count(*) FROM public.iam_auth_security_events WHERE action = $1 AND target_id = $2`, shared.AuditUserEmailAdminChanged, adminID.String(), 1)
 	if _, pollErr := adminCli.auth.PollDeviceToken(ctx, &iamv1.PollDeviceTokenRequest{DeviceCode: devStart.GetDeviceCode()}); pollErr == nil {
-		t.Fatal("expected PollDeviceToken to fail after AdminChangeUserEmailTx")
+		t.Fatal("expected PollDeviceToken to fail after ChangeUserEmailTx")
 	}
 	assertOldMailboxAdminEmailAlert(t, f.mail.SecurityAlerts()[alertsBefore:], "force-admin@example.com")
 }
@@ -537,7 +537,7 @@ func verifyAdminEmailChangeLockOrderBarrierPG18(t *testing.T, f *ossConcurrencyF
 	t.Helper()
 	ctx := t.Context()
 
-	// Deterministic PG18 barrier: AdminChangeUserEmailTx acquires sorted LockAdmissionEmail(old, new)
+	// Deterministic PG18 barrier: ChangeUserEmailTx acquires sorted LockAdmissionEmail(old, new)
 	// strictly BEFORE LockCustomer or ExpireEmailOTPChallenges on either mailbox.
 	cli := newOSSTestClientWithJar(t, f.pubSrv)
 	const (
@@ -565,13 +565,13 @@ func verifyAdminEmailChangeLockOrderBarrierPG18(t *testing.T, f *ossConcurrencyF
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	go func() {
 		changeErrCh <- f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-			_, txErr := f.mod.HostAdminAdapter().AdminChangeUserEmailTx(txCtx, tx, userID, newEmail, now)
+			_, txErr := f.mod.HostAdminAdapter().ChangeUserEmailTx(txCtx, tx, userID, newEmail, now)
 			return txErr
 		})
 	}()
 
 	waitForOSSBlockedByPID(t, f.observer, blockerPID)
-	// Lock iam_users and both OTP challenges while AdminChangeUserEmailTx waits on LockAdmissionEmail(oldEmail):
+	// Lock iam_users and both OTP challenges while ChangeUserEmailTx waits on LockAdmissionEmail(oldEmail):
 	// reversed LockCustomer/OTP -> LockAdmissionEmail ordering would deadlock (40P01).
 	var lockedID uuid.UUID
 	okResult(t, blocker.QueryRow(ctx, `SELECT id FROM public.iam_users WHERE id = $1 FOR UPDATE`, userID.UUID()).Scan(&lockedID))
@@ -619,7 +619,7 @@ func hammerAdminEmailChangeVsVerifyOTPPG18(t *testing.T, f *ossConcurrencyFixtur
 			defer wg.Done()
 			<-startCh
 			errAdmin = f.adminRW.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-				_, txErr := f.mod.HostAdminAdapter().AdminChangeUserEmailTx(txCtx, tx, userID, newEmail, time.Now().UTC())
+				_, txErr := f.mod.HostAdminAdapter().ChangeUserEmailTx(txCtx, tx, userID, newEmail, time.Now().UTC())
 				return txErr
 			})
 		}()

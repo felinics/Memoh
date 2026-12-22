@@ -24,7 +24,7 @@ const (
 // FieldViolation describes a single invalid input field on a rejected request.
 type FieldViolation struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Dot-separated snake_case request field path (for example "email" or "prices[0].unit_amount_minor").
+	// Dot-separated snake_case request field path (for example "email" or "items[0].name").
 	Field string `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
 	// Stable machine-readable validation failure token (for example "required" or "min_length").
 	Code string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`

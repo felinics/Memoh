@@ -11,24 +11,15 @@ import (
 	"time"
 )
 
-// Supported identity provider planes and canonical callback hint keys.
-const (
-	// IdentityPlaneCustomer binds an external identity provider to customer-plane sign-in and account linking.
-	IdentityPlaneCustomer IdentityPlane = "CUSTOMER"
-
-	// CallbackHintDisplayName is the canonical callback hint key carrying a provider-supplied display name.
-	CallbackHintDisplayName = "display_name"
-)
+// CallbackHintDisplayName is the canonical callback hint key carrying a provider-supplied display name.
+const CallbackHintDisplayName = "display_name"
 
 var (
-	// ErrInvalidIdentityProvider indicates a provider registration is nil or lacks a valid name, plane, or callback method.
+	// ErrInvalidIdentityProvider indicates a provider registration is nil or lacks a valid name or callback method.
 	ErrInvalidIdentityProvider = errors.New("iam spi: invalid identity provider")
-	// ErrDuplicateIdentityProvider indicates a provider with the same plane and name is already registered.
+	// ErrDuplicateIdentityProvider indicates a provider with the same normalized name is already registered.
 	ErrDuplicateIdentityProvider = errors.New("iam spi: identity provider already registered")
 )
-
-// IdentityPlane identifies which physical authentication plane an IdentityProvider serves.
-type IdentityPlane string
 
 // ExternalAuthIdentity carries verified identity claims returned by an external OAuth/OIDC provider.
 type ExternalAuthIdentity struct {
@@ -46,8 +37,6 @@ type ExternalAuthIdentity struct {
 	EmailVerified bool
 	// AuthoritativeEmail reports whether the verified email claim is authoritative for this identity.
 	AuthoritativeEmail bool
-	// Groups lists upstream directory group memberships returned by the provider.
-	Groups []string
 	// TokenID is the verified upstream ID token jti claim, when present.
 	TokenID string
 	// TokenExpiry is the verified upstream ID token expiration timestamp, when present.
@@ -61,8 +50,6 @@ type IdentityProvider interface {
 	Name() string
 	// DisplayName returns an optional human-readable provider label for client UI, or empty to use the client's default label.
 	DisplayName() string
-	// Plane returns the authentication plane served by this provider.
-	Plane() IdentityPlane
 	// CallbackMethod returns the HTTP method expected on the OAuth callback endpoint (GET or POST).
 	CallbackMethod() string
 	// AllowsCrossSitePost reports whether the provider posts authorization responses cross-site (e.g. form_post).
@@ -90,20 +77,15 @@ type IDTokenVerifier interface {
 	VerifyIDToken(ctx context.Context, rawIDToken, nonce string) (ExternalAuthIdentity, error)
 }
 
-// IdentityProviderRegistry is an open-set, concurrency-safe registry of external identity providers keyed by plane and name.
+// IdentityProviderRegistry is an open-set, concurrency-safe registry of external identity providers keyed by normalized name.
 type IdentityProviderRegistry struct {
 	mu        sync.RWMutex
-	providers map[providerKey]IdentityProvider
-}
-
-type providerKey struct {
-	plane IdentityPlane
-	name  string
+	providers map[string]IdentityProvider
 }
 
 // NewIdentityProviderRegistry constructs an IdentityProviderRegistry and registers any initial providers.
 func NewIdentityProviderRegistry(providers ...IdentityProvider) (*IdentityProviderRegistry, error) {
-	reg := &IdentityProviderRegistry{providers: make(map[providerKey]IdentityProvider, len(providers))}
+	reg := &IdentityProviderRegistry{providers: make(map[string]IdentityProvider, len(providers))}
 	for _, p := range providers {
 		if err := reg.Register(p); err != nil {
 			return nil, err
@@ -112,12 +94,7 @@ func NewIdentityProviderRegistry(providers ...IdentityProvider) (*IdentityProvid
 	return reg, nil
 }
 
-// Valid reports whether p is a supported IdentityPlane.
-func (p IdentityPlane) Valid() bool {
-	return p == IdentityPlaneCustomer
-}
-
-// Register validates and stores provider under its (Plane, Name) key.
+// Register validates and stores provider under its normalized Name.
 func (r *IdentityProviderRegistry) Register(provider IdentityProvider) error {
 	if provider == nil {
 		return fmt.Errorf("%w: nil provider", ErrInvalidIdentityProvider)
@@ -126,21 +103,16 @@ func (r *IdentityProviderRegistry) Register(provider IdentityProvider) error {
 	if name == "" {
 		return fmt.Errorf("%w: empty provider name", ErrInvalidIdentityProvider)
 	}
-	plane := provider.Plane()
-	if !plane.Valid() {
-		return fmt.Errorf("%w: unsupported plane %q", ErrInvalidIdentityProvider, plane)
-	}
 	if strings.TrimSpace(provider.CallbackMethod()) == "" {
 		return fmt.Errorf("%w: empty callback method for %q", ErrInvalidIdentityProvider, name)
 	}
 
-	key := providerKey{plane: plane, name: name}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, exists := r.providers[key]; exists {
-		return fmt.Errorf("%w: %s/%s", ErrDuplicateIdentityProvider, plane, name)
+	if _, exists := r.providers[name]; exists {
+		return fmt.Errorf("%w: %s", ErrDuplicateIdentityProvider, name)
 	}
-	r.providers[key] = provider
+	r.providers[name] = provider
 	return nil
 }
 
@@ -151,29 +123,27 @@ func (r *IdentityProviderRegistry) MustRegister(provider IdentityProvider) {
 	}
 }
 
-// Lookup retrieves the IdentityProvider registered for plane and name.
-func (r *IdentityProviderRegistry) Lookup(plane IdentityPlane, name string) (IdentityProvider, bool) {
+// Lookup retrieves the IdentityProvider registered for name.
+func (r *IdentityProviderRegistry) Lookup(name string) (IdentityProvider, bool) {
 	if r == nil {
 		return nil, false
 	}
-	key := providerKey{plane: plane, name: normalizeProviderName(name)}
+	key := normalizeProviderName(name)
 	r.mu.RLock()
 	p, ok := r.providers[key]
 	r.mu.RUnlock()
 	return p, ok
 }
 
-// List returns all IdentityProviders registered on plane, sorted by provider name.
-func (r *IdentityProviderRegistry) List(plane IdentityPlane) []IdentityProvider {
+// List returns all registered IdentityProviders sorted by normalized provider name.
+func (r *IdentityProviderRegistry) List() []IdentityProvider {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
-	var out []IdentityProvider
-	for k, p := range r.providers {
-		if k.plane == plane {
-			out = append(out, p)
-		}
+	out := make([]IdentityProvider, 0, len(r.providers))
+	for _, p := range r.providers {
+		out = append(out, p)
 	}
 	r.mu.RUnlock()
 
@@ -183,9 +153,9 @@ func (r *IdentityProviderRegistry) List(plane IdentityPlane) []IdentityProvider 
 	return out
 }
 
-// Names returns the sorted lowercase names of all providers registered on plane.
-func (r *IdentityProviderRegistry) Names(plane IdentityPlane) []string {
-	providers := r.List(plane)
+// Names returns the sorted lowercase names of all registered providers.
+func (r *IdentityProviderRegistry) Names() []string {
+	providers := r.List()
 	names := make([]string, 0, len(providers))
 	for _, p := range providers {
 		names = append(names, normalizeProviderName(p.Name()))
@@ -193,10 +163,10 @@ func (r *IdentityProviderRegistry) Names(plane IdentityPlane) []string {
 	return names
 }
 
-// DisplayNames returns a normalized map of custom display labels declared by providers on plane.
+// DisplayNames returns a normalized map of custom display labels declared by registered providers.
 // Providers with an empty display name are omitted; returns nil when none declare a custom label.
-func (r *IdentityProviderRegistry) DisplayNames(plane IdentityPlane) map[string]string {
-	providers := r.List(plane)
+func (r *IdentityProviderRegistry) DisplayNames() map[string]string {
+	providers := r.List()
 	var out map[string]string
 	for _, p := range providers {
 		label := strings.TrimSpace(p.DisplayName())
@@ -212,9 +182,9 @@ func (r *IdentityProviderRegistry) DisplayNames(plane IdentityPlane) map[string]
 }
 
 // AllowedAuthorizeOrigins returns the deduplicated, sorted union of authorize origins
-// declared by all providers on plane.
-func (r *IdentityProviderRegistry) AllowedAuthorizeOrigins(plane IdentityPlane) []string {
-	providers := r.List(plane)
+// declared by all registered providers.
+func (r *IdentityProviderRegistry) AllowedAuthorizeOrigins() []string {
+	providers := r.List()
 	seen := make(map[string]struct{})
 	var out []string
 	for _, p := range providers {

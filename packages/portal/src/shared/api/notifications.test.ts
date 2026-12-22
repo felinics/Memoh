@@ -128,10 +128,8 @@ describe('OSS notification vocabulary and Go-TS parity', () => {
     );
   });
 
-  it('localizes built-in and neutral standard notification channels across all 3 locales', () => {
-    const standardChannels = [...OSS_NOTIFICATION_CHANNELS, 'email'] as const;
-
-    for (const channel of standardChannels) {
+  it('localizes built-in OSS notification channels across all 3 locales and delegates non-OSS channels to host resolvers or humanizer', () => {
+    for (const channel of OSS_NOTIFICATION_CHANNELS) {
       const en = formatNotificationChannelLabel(channel, { locale: 'en-US' });
       const zh = formatNotificationChannelLabel(channel, { locale: 'zh-CN' });
       const ja = formatNotificationChannelLabel(channel, { locale: 'ja-JP' });
@@ -148,7 +146,10 @@ describe('OSS notification vocabulary and Go-TS parity', () => {
     }
 
     expect(formatNotificationChannelLabel('in_app', { locale: 'en-US' })).toBe('In-app');
+    // Non-OSS channels (e.g. email) fall back to the neutral humanizer until a host resolver is composed.
     expect(formatNotificationChannelLabel('email', { locale: 'en-US' })).toBe('Email');
+    expect(formatNotificationChannelLabel('email', { locale: 'zh-CN' })).toBe('Email');
+    expect(formatNotificationChannelLabel('email', { locale: 'ja-JP' })).toBe('Email');
   });
 
   it('normalizes casing/whitespace and reads the active locale when locale option is omitted', () => {
@@ -158,7 +159,7 @@ describe('OSS notification vocabulary and Go-TS parity', () => {
       getMessages('zh-CN').notifications_category_service_mandatory(),
     );
     expect(formatNotificationChannelLabel(' IN_APP ')).toBe(getMessages('zh-CN').notifications_channel_in_app());
-    expect(formatNotificationChannelLabel('Email')).toBe(getMessages('zh-CN').notifications_channel_email());
+    expect(formatNotificationChannelLabel('Email')).toBe('Email');
 
     setActiveLocale('ja-JP');
     expect(formatNotificationCategoryLabel('tenant')).toBe(getMessages('ja-JP').notifications_category_tenant());

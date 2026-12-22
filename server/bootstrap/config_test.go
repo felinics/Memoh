@@ -306,9 +306,13 @@ func TestAssemblyLifecycleMethodsHandleNilAndContainerClose(t *testing.T) {
 
 	var closeOrder []string
 	asm, err := AssembleWithExtension(DefaultAPIConfig(), InfraDeps{}, Extension{
-		Modules: []any{
-			lifecycleTestModule{name: "first", order: &closeOrder},
-			lifecycleTestModule{name: "second", order: &closeOrder},
+		BuildOverlay: func(CoreRuntime) Overlay {
+			return Overlay{
+				Modules: []any{
+					lifecycleTestModule{name: "first", order: &closeOrder},
+					lifecycleTestModule{name: "second", order: &closeOrder},
+				},
+			}
 		},
 	})
 	if err != nil {

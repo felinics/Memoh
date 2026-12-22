@@ -25,17 +25,6 @@ type TransferOwnershipMiddleware func(ctx context.Context, scope db.ScopedReader
 // within the active tenant-scoped database transaction before invoking next.
 type DeleteTenantMiddleware func(ctx context.Context, r db.Reader, tenantID iampub.TenantID, actorUserID iampub.UserID, next func(context.Context) error) error
 
-// TenantActiveChecker verifies inside a peer domain's active tenant-scoped transaction (after acquiring
-// the shared tenant lifecycle advisory lock) whether tenantID is active or pending deletion/deleted,
-// avoiding nested transactions or same-pool connection checkouts.
-type TenantActiveChecker interface {
-	// IsTenantActiveTx reports whether tenantID exists, is ACTIVE, is not suspended, and has no scheduled deletion timestamp on r.
-	IsTenantActiveTx(ctx context.Context, r db.Reader, tenantID iampub.TenantID) (bool, error)
-	// IsTenantPendingDeletionOrDeletedTx reports whether tenantID is missing, PENDING_DELETION, DELETED, or has a scheduled deletion timestamp on r.
-	// Reversible administrative suspension on an ACTIVE tenant returns false.
-	IsTenantPendingDeletionOrDeletedTx(ctx context.Context, r db.Reader, tenantID iampub.TenantID) (bool, error)
-}
-
 // TenantAdmissionMiddlewares groups optional same-transaction read-only admission guards injected into IAM.
 type TenantAdmissionMiddlewares struct {
 	// CreateTenant wraps user tenant creation across signup and explicit CreateTenant flows.

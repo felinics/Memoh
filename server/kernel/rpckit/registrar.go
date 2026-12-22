@@ -1,14 +1,11 @@
 package rpckit
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
-	"reflect"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -30,14 +27,7 @@ const (
 	defaultCompressMinBytes = 1024
 )
 
-var (
-	captchaActionPattern     = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
-	recoveryInterceptorPC    = funcPC(NewRecoveryInterceptor())
-	authInterceptorPC        = funcPC(NewAuthInterceptor(nil))
-	captchaInterceptorPC     = funcPC(newCaptchaInterceptor(nil, nil))
-	otelInterceptorPC        = funcPC(wrapOTelServerInterceptor(nil))
-	metricsOTelInterceptorPC = funcPC(wrapPreserveRecordingSpan(nil))
-)
+var captchaActionPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 
 // MethodRule holds the validated 4-axis authorization policy and optional captcha action extracted from
 // memoh.common.v1.service_auth, memoh.common.v1.method_auth, and memoh.common.v1.captcha.
@@ -81,16 +71,21 @@ type ProcedureMeta struct {
 }
 
 // ServiceRegistrar mounts ConnectRPC service handlers bound to a single physical plane while
-// extracting and enforcing memoh.common.v1.service_auth and memoh.common.v1.method_auth rules.
+// extracting and enforcing memoh.common.v1.service_auth, memoh.common.v1.method_auth, and
+// optional memoh.common.v1.captcha rules in a fixed security-stage order:
+// OTel -> panic recovery -> pre-auth interceptors -> complete-mediation auth -> optional captcha -> post-auth interceptors.
 type ServiceRegistrar struct {
-	plane            commonv1.Plane
-	mu               sync.RWMutex
-	interceptors     []connect.ServerInterceptor
-	httpOpts         []connecthttp.Option
-	procedures       []ProcedureMeta
-	services         map[string]struct{}
-	validationErrors []error
-	rules            atomic.Pointer[map[string]MethodRule]
+	plane                commonv1.Plane
+	mu                   sync.RWMutex
+	otelInterceptor      connect.ServerInterceptor
+	preAuthInterceptors  []connect.ServerInterceptor
+	captchaVerifier      CaptchaVerifier
+	postAuthInterceptors []connect.ServerInterceptor
+	httpOpts             []connecthttp.Option
+	procedures           []ProcedureMeta
+	services             map[string]struct{}
+	validationErrors     []error
+	rules                atomic.Pointer[map[string]MethodRule]
 }
 
 type procedureAnnotationError struct {
@@ -98,9 +93,9 @@ type procedureAnnotationError struct {
 	cause     error
 }
 
-// NewRegistrar constructs a ServiceRegistrar bound strictly to plane, pre-configured with panic recovery
-// and optional ConnectRPC server interceptors. It panics if plane is unspecified or unsupported.
-func NewRegistrar(plane commonv1.Plane, interceptors ...connect.ServerInterceptor) *ServiceRegistrar {
+// NewRegistrar constructs a ServiceRegistrar bound strictly to plane with built-in panic recovery
+// and complete-mediation authorization. It panics if plane is unspecified or unsupported.
+func NewRegistrar(plane commonv1.Plane) *ServiceRegistrar {
 	if !isValidServicePlane(plane) {
 		panic(fmt.Sprintf("rpckit: NewRegistrar requires PLANE_CUSTOMER, PLANE_STAFF, or PLANE_INTERNAL, got %v", plane))
 	}
@@ -110,22 +105,6 @@ func NewRegistrar(plane commonv1.Plane, interceptors ...connect.ServerIntercepto
 	}
 	empty := make(map[string]MethodRule)
 	reg.rules.Store(&empty)
-	insertedRecovery := false
-	for _, ic := range interceptors {
-		if ic == nil {
-			continue
-		}
-		if isRecoveryInterceptor(ic) {
-			insertedRecovery = true
-		} else if !insertedRecovery && !isOTelInterceptor(ic) {
-			reg.interceptors = append(reg.interceptors, NewRecoveryInterceptor())
-			insertedRecovery = true
-		}
-		reg.interceptors = append(reg.interceptors, ic)
-	}
-	if !insertedRecovery {
-		reg.interceptors = append(reg.interceptors, NewRecoveryInterceptor())
-	}
 	return reg
 }
 
@@ -137,13 +116,52 @@ func (r *ServiceRegistrar) Plane() commonv1.Plane {
 	return r.plane
 }
 
-// Use appends additional ConnectRPC server interceptors to be applied on subsequent Mount calls.
+// SetOTelInterceptor configures the outermost OpenTelemetry server interceptor applied ahead of panic recovery
+// on subsequent Mount/MountRouter calls. Passing nil clears the slot.
+func (r *ServiceRegistrar) SetOTelInterceptor(ic connect.ServerInterceptor) {
+	r.mu.Lock()
+	r.otelInterceptor = ic
+	r.mu.Unlock()
+}
+
+// UseBeforeAuth appends ConnectRPC server interceptors executed after panic recovery and before complete-mediation
+// authorization on subsequent Mount/MountRouter calls (for example explicit-bearer or internal-token verification).
+func (r *ServiceRegistrar) UseBeforeAuth(interceptors ...connect.ServerInterceptor) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, ic := range interceptors {
+		if ic != nil {
+			r.preAuthInterceptors = append(r.preAuthInterceptors, ic)
+		}
+	}
+}
+
+// SetCaptchaVerifier configures the human-verification verifier enforced immediately after complete-mediation
+// authorization on annotated PLANE_CUSTOMER unary procedures.
+// It panics if r or verifier is nil, or if r is not bound to PLANE_CUSTOMER.
+func (r *ServiceRegistrar) SetCaptchaVerifier(verifier CaptchaVerifier) {
+	if r == nil {
+		panic("rpckit: SetCaptchaVerifier requires non-nil ServiceRegistrar")
+	}
+	if verifier == nil {
+		panic("rpckit: SetCaptchaVerifier requires non-nil CaptchaVerifier")
+	}
+	if r.plane != commonv1.Plane_PLANE_CUSTOMER {
+		panic(fmt.Sprintf("rpckit: SetCaptchaVerifier requires PLANE_CUSTOMER, got %v", r.plane))
+	}
+	r.mu.Lock()
+	r.captchaVerifier = verifier
+	r.mu.Unlock()
+}
+
+// Use appends ConnectRPC server interceptors executed after complete-mediation authorization (and optional captcha
+// verification) on subsequent Mount/MountRouter calls.
 func (r *ServiceRegistrar) Use(interceptors ...connect.ServerInterceptor) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, ic := range interceptors {
 		if ic != nil {
-			r.interceptors = append(r.interceptors, ic)
+			r.postAuthInterceptors = append(r.postAuthInterceptors, ic)
 		}
 	}
 }
@@ -161,34 +179,34 @@ func (r *ServiceRegistrar) UseHTTPOptions(opts ...connecthttp.Option) {
 	}
 }
 
-// ServerInterceptors returns the Connect ServerInterceptors (including panic recovery and
-// complete-mediation AuthInterceptor) configured for this registrar.
-// When AuthInterceptor is auto-inserted, it is placed ahead of the first CaptchaInterceptor so
-// authenticated procedures reject anonymous traffic before invoking external captcha verification.
+// ServerInterceptors returns the ordered Connect ServerInterceptors configured for this registrar:
+// optional OTel -> panic recovery -> pre-auth interceptors -> complete-mediation auth -> optional captcha -> post-auth interceptors.
 func (r *ServiceRegistrar) ServerInterceptors() []connect.ServerInterceptor {
 	r.mu.RLock()
-	chain := make([]connect.ServerInterceptor, 0, len(r.interceptors)+1)
-	hasAuth := false
-	firstCaptchaIdx := -1
-	for _, ic := range r.interceptors {
-		if isAuthInterceptorFor(ic, r) {
-			hasAuth = true
-		}
-		if firstCaptchaIdx < 0 && isCaptchaInterceptor(ic) {
-			firstCaptchaIdx = len(chain)
-		}
-		chain = append(chain, ic)
-	}
+	otelIC := r.otelInterceptor
+	preAuth := slices.Clone(r.preAuthInterceptors)
+	capVerifier := r.captchaVerifier
+	postAuth := slices.Clone(r.postAuthInterceptors)
 	r.mu.RUnlock()
 
-	if !hasAuth {
-		authIC := NewAuthInterceptor(r)
-		if firstCaptchaIdx >= 0 {
-			chain = slices.Insert(chain, firstCaptchaIdx, authIC)
-		} else {
-			chain = append(chain, authIC)
-		}
+	extra := 2 // recovery + complete-mediation auth
+	if otelIC != nil {
+		extra++
 	}
+	if capVerifier != nil {
+		extra++
+	}
+	chain := make([]connect.ServerInterceptor, 0, extra+len(preAuth)+len(postAuth))
+	if otelIC != nil {
+		chain = append(chain, otelIC)
+	}
+	chain = append(chain, NewRecoveryInterceptor())
+	chain = append(chain, preAuth...)
+	chain = append(chain, (&authInterceptor{reg: r}).intercept)
+	if capVerifier != nil {
+		chain = append(chain, (&captchaInterceptor{reg: r, verifier: capVerifier}).intercept)
+	}
+	chain = append(chain, postAuth...)
 	return chain
 }
 
@@ -270,30 +288,12 @@ func (r *ServiceRegistrar) RuleForProcedure(procedure string) (MethodRule, bool)
 }
 
 // ValidateAllAnnotated returns a descriptive joined error if any mounted service or procedure lacked a valid
-// memoh.common.v1.service_auth / memoh.common.v1.method_auth rule matching this registrar's physical plane,
-// or if NewCaptchaInterceptor was explicitly registered before NewAuthInterceptor.
+// memoh.common.v1.service_auth, memoh.common.v1.method_auth, or optional memoh.common.v1.captcha rule matching
+// this registrar's physical plane.
 func (r *ServiceRegistrar) ValidateAllAnnotated() error {
 	r.mu.RLock()
 	errs := slices.Clone(r.validationErrors)
-	authIdx := -1
-	firstCaptchaIdx := -1
-	for i, ic := range r.interceptors {
-		if authIdx < 0 && isAuthInterceptorFor(ic, r) {
-			authIdx = i
-		}
-		if capReg, ok := captchaInterceptorRegistrar(ic); ok {
-			if firstCaptchaIdx < 0 {
-				firstCaptchaIdx = i
-			}
-			if capReg != r {
-				errs = append(errs, errors.New("rpckit: NewCaptchaInterceptor is bound to a different ServiceRegistrar"))
-			}
-		}
-	}
 	r.mu.RUnlock()
-	if firstCaptchaIdx >= 0 && authIdx >= 0 && firstCaptchaIdx < authIdx {
-		errs = append(errs, errors.New("rpckit: NewAuthInterceptor must be registered before NewCaptchaInterceptor"))
-	}
 	return errors.Join(errs...)
 }
 
@@ -451,55 +451,6 @@ func isValidServicePlane(plane commonv1.Plane) bool {
 	default:
 		return false
 	}
-}
-
-func funcPC(ic connect.ServerInterceptor) uintptr {
-	if ic == nil {
-		return 0
-	}
-	return reflect.ValueOf(ic).Pointer()
-}
-
-func isRecoveryInterceptor(ic connect.ServerInterceptor) bool {
-	return ic != nil && funcPC(ic) == recoveryInterceptorPC
-}
-
-func isAuthInterceptorFor(ic connect.ServerInterceptor, target *ServiceRegistrar) bool {
-	if ic == nil || target == nil || funcPC(ic) != authInterceptorPC {
-		return false
-	}
-	probe := &authRegistrarProbe{}
-	ctx := context.WithValue(context.Background(), authRegistrarProbeKey{}, probe)
-	_ = ic(nil)(ctx, connect.Spec{}, nil)
-	return probe.reg == target
-}
-
-func isCaptchaInterceptor(ic connect.ServerInterceptor) bool {
-	return ic != nil && funcPC(ic) == captchaInterceptorPC
-}
-
-func captchaInterceptorRegistrar(ic connect.ServerInterceptor) (*ServiceRegistrar, bool) {
-	if !isCaptchaInterceptor(ic) {
-		return nil, false
-	}
-	probe := &captchaRegistrarProbe{}
-	ctx := context.WithValue(context.Background(), captchaRegistrarProbeKey{}, probe)
-	_ = ic(nil)(ctx, connect.Spec{}, nil)
-	return probe.reg, true
-}
-
-func isOTelInterceptor(ic connect.ServerInterceptor) bool {
-	if ic == nil {
-		return false
-	}
-	pc := funcPC(ic)
-	if pc == otelInterceptorPC || pc == metricsOTelInterceptorPC {
-		return true
-	}
-	if fn := runtime.FuncForPC(pc); fn != nil {
-		return strings.Contains(fn.Name(), "connectrpc.com/otelconnect.NewServerInterceptor")
-	}
-	return false
 }
 
 func servicePrefixFromDescriptorOrServer(sd protoreflect.ServiceDescriptor, srv *connect.Server) string {

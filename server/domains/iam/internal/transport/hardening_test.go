@@ -197,16 +197,14 @@ func TestDynamicSPIOAuthRoutesAndMFATicketCookieFallback(t *testing.T) {
 
 	providers, err := iamspi.NewIdentityProviderRegistry(
 		&iamtest.StubIdentityProvider{
-			ProviderName:  "custom_oidc",
-			IdentityPlane: iamspi.IdentityPlaneCustomer,
-			Method:        http.MethodGet,
-			AuthEmail:     true,
-			AutoLink:      true,
-			Origins:       []string{"https://idp.example.test"},
+			ProviderName: "custom_oidc",
+			Method:       http.MethodGet,
+			AuthEmail:    true,
+			AutoLink:     true,
+			Origins:      []string{"https://idp.example.test"},
 		},
 		&iamtest.StubIdentityProvider{
 			ProviderName:  "form_post_idp",
-			IdentityPlane: iamspi.IdentityPlaneCustomer,
 			Method:        http.MethodPost,
 			CrossSitePost: true,
 			AuthEmail:     true,
@@ -461,7 +459,6 @@ func TestCustomerFormPostMaxBodyBytesAndRestrictedSignupRedirect(t *testing.T) {
 	providers, err := iamspi.NewIdentityProviderRegistry(
 		&iamtest.StubIdentityProvider{
 			ProviderName:  "form_post_customer",
-			IdentityPlane: iamspi.IdentityPlaneCustomer,
 			Method:        http.MethodPost,
 			CrossSitePost: true,
 			AuthEmail:     true,
@@ -528,12 +525,11 @@ func TestSignupCeremonyCookiesRedirectAndRetryablePreservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	providers, err := iamspi.NewIdentityProviderRegistry(&iamtest.StubIdentityProvider{
-		ProviderName:  "google",
-		IdentityPlane: iamspi.IdentityPlaneCustomer,
-		Method:        http.MethodGet,
-		AuthEmail:     true,
-		AutoLink:      true,
-		Origins:       []string{"https://accounts.google.com"},
+		ProviderName: "google",
+		Method:       http.MethodGet,
+		AuthEmail:    true,
+		AutoLink:     true,
+		Origins:      []string{"https://accounts.google.com"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -845,12 +841,11 @@ func TestCustomerOAuthPreservesReturnToAcrossIntermediateOutcomes(t *testing.T) 
 		t.Fatal(err)
 	}
 	providers, err := iamspi.NewIdentityProviderRegistry(&iamtest.StubIdentityProvider{
-		ProviderName:  "google",
-		IdentityPlane: iamspi.IdentityPlaneCustomer,
-		Method:        http.MethodGet,
-		AuthEmail:     true,
-		AutoLink:      true,
-		Origins:       []string{"https://accounts.google.com"},
+		ProviderName: "google",
+		Method:       http.MethodGet,
+		AuthEmail:    true,
+		AutoLink:     true,
+		Origins:      []string{"https://accounts.google.com"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -992,12 +987,11 @@ func TestOAuthCallbackErrorRedirectsAndLinkSuccessParam(t *testing.T) {
 	t.Parallel()
 
 	providers, err := iamspi.NewIdentityProviderRegistry(&iamtest.StubIdentityProvider{
-		ProviderName:  "github",
-		IdentityPlane: iamspi.IdentityPlaneCustomer,
-		Method:        http.MethodGet,
-		AuthEmail:     false,
-		AutoLink:      false,
-		Origins:       []string{"https://github.com"},
+		ProviderName: "github",
+		Method:       http.MethodGet,
+		AuthEmail:    false,
+		AutoLink:     false,
+		Origins:      []string{"https://github.com"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1125,12 +1119,11 @@ func TestAdmissionTicketCookieIssuedOnlyOnVerifiedWaitlistOutcomes(t *testing.T)
 
 	const rawTicket = "opaque_admission_ticket_1234567890abcdef123456"
 	providers, err := iamspi.NewIdentityProviderRegistry(&iamtest.StubIdentityProvider{
-		ProviderName:  "github",
-		IdentityPlane: iamspi.IdentityPlaneCustomer,
-		Method:        http.MethodGet,
-		AuthEmail:     true,
-		AutoLink:      true,
-		Origins:       []string{"https://github.com"},
+		ProviderName: "github",
+		Method:       http.MethodGet,
+		AuthEmail:    true,
+		AutoLink:     true,
+		Origins:      []string{"https://github.com"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1264,12 +1257,11 @@ func TestOAuthCeremonyCookieMaxAgeFollowsOAuthStateTTLAndAdmissionTicketTTLOverr
 	t.Parallel()
 
 	providers, err := iamspi.NewIdentityProviderRegistry(&iamtest.StubIdentityProvider{
-		ProviderName:  "github",
-		IdentityPlane: iamspi.IdentityPlaneCustomer,
-		Method:        http.MethodGet,
-		AuthEmail:     true,
-		AutoLink:      true,
-		Origins:       []string{"https://github.com"},
+		ProviderName: "github",
+		Method:       http.MethodGet,
+		AuthEmail:    true,
+		AutoLink:     true,
+		Origins:      []string{"https://github.com"},
 	})
 	if err != nil {
 		t.Fatal(err)

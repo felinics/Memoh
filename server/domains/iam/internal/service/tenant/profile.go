@@ -353,45 +353,46 @@ func (s *Service) IsTenantMember(ctx context.Context, tenantID public.TenantID, 
 	return isMember, nil
 }
 
-// IsTenantActiveTx reads tenantID on a peer domain's already-scoped tenant transaction reader r
-// (e.g. immediately after acquiring the tenant lifecycle advisory lock) and reports whether
-// the tenant is ACTIVE with no scheduled deletion timestamp.
-func (s *Service) IsTenantActiveTx(ctx context.Context, r db.Reader, tenantID public.TenantID) (bool, error) {
+// GetTenantLifecycleStateTx reads tenantID on a peer domain's already-scoped tenant transaction reader r
+// (for example immediately after acquiring the tenant lifecycle advisory lock) and returns its live lifecycle snapshot.
+func (s *Service) GetTenantLifecycleStateTx(ctx context.Context, r db.Reader, tenantID public.TenantID) (public.TenantLifecycleState, error) {
 	if tenantID.IsZero() {
-		return false, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
+		return public.TenantLifecycleState{}, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
 	if s.store == nil {
-		return false, shared.NotConfigured("tenant repository")
+		return public.TenantLifecycleState{}, shared.NotConfigured("tenant repository")
 	}
+	now := s.clock.Now().UTC()
 	tenant, err := s.store.GetTenantByID(ctx, r, tenantID)
 	if err != nil {
 		if shared.HasCode(err, public.CodeTenantNotFound) {
-			return false, nil
+			return public.TenantLifecycleState{
+				Found:      false,
+				TenantID:   tenantID,
+				ResolvedAt: now,
+			}, nil
 		}
-		return false, err
+		return public.TenantLifecycleState{}, err
 	}
-	return tenant.Status == public.TenantActive && !tenant.IsSuspended() && tenant.DeleteAfter == nil, nil
-}
-
-// IsTenantPendingDeletionOrDeletedTx reads tenantID on a peer domain's already-scoped tenant transaction
-// reader r (e.g. immediately after acquiring the tenant lifecycle advisory lock) and reports whether
-// the tenant is missing, PENDING_DELETION, DELETED, or has a scheduled deletion timestamp.
-// Reversible administrative suspension on an ACTIVE tenant returns false.
-func (s *Service) IsTenantPendingDeletionOrDeletedTx(ctx context.Context, r db.Reader, tenantID public.TenantID) (bool, error) {
-	if tenantID.IsZero() {
-		return false, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
+	var suspendedAt *time.Time
+	if tenant.SuspendedAt != nil {
+		t := tenant.SuspendedAt.UTC()
+		suspendedAt = &t
 	}
-	if s.store == nil {
-		return false, shared.NotConfigured("tenant repository")
+	var deleteAfter *time.Time
+	if tenant.DeleteAfter != nil {
+		t := tenant.DeleteAfter.UTC()
+		deleteAfter = &t
 	}
-	tenant, err := s.store.GetTenantByID(ctx, r, tenantID)
-	if err != nil {
-		if shared.HasCode(err, public.CodeTenantNotFound) {
-			return true, nil
-		}
-		return false, err
-	}
-	return tenant.Status == public.TenantPendingDeletion || tenant.Status == public.TenantDeleted || tenant.DeleteAfter != nil, nil
+	return public.TenantLifecycleState{
+		Found:       true,
+		TenantID:    tenant.ID,
+		Status:      tenant.Status,
+		Suspended:   tenant.IsSuspended(),
+		SuspendedAt: suspendedAt,
+		DeleteAfter: deleteAfter,
+		ResolvedAt:  now,
+	}, nil
 }
 
 // ListOwnedActiveTenants returns all non-deleted tenants owned by ownerUserID using actor-scoped RLS.

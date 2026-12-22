@@ -48,10 +48,16 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/telemetry/telemetrytest"
 )
 
+type pgEventSubModule func(*events.SubscriberRegistry)
+
 type bootstrappedTenant struct {
 	User          iampub.User
 	Tenant        iampub.Tenant
 	SessionCookie string
+}
+
+func (fn pgEventSubModule) RegisterEventSubscribers(reg *events.SubscriberRegistry) {
+	fn(reg)
 }
 
 func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
@@ -119,21 +125,26 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 
 	var mu sync.Mutex
 	var deliveredEvents []events.StoredEvent
+	mailer := harness.NewMemoryMailer()
 	ext := bootstrap.Extension{
-		RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
-			reg.Register(events.Subscriber{
-				Name:       "test.oss_audit_capture",
-				EventTypes: []string{iampub.EventTenantAuditRecordedV1},
-				Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
-					mu.Lock()
-					deliveredEvents = append(deliveredEvents, evt)
-					mu.Unlock()
-					return nil
-				}),
-			})
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			var ov bootstrap.Overlay
+			ov.IAM.Mailer = mailer
+			ov.Modules = []any{pgEventSubModule(func(reg *events.SubscriberRegistry) {
+				reg.Register(events.Subscriber{
+					Name:       "test.oss_audit_capture",
+					EventTypes: []string{iampub.EventTenantAuditRecordedV1},
+					Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
+						mu.Lock()
+						deliveredEvents = append(deliveredEvents, evt)
+						mu.Unlock()
+						return nil
+					}),
+				})
+			})}
+			return ov
 		},
 	}
-	ext.IAM.Mailer = harness.NewMemoryMailer()
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{
 		Pool:         pool,
 		WorkerPool:   workerPool,
@@ -371,9 +382,9 @@ func assertWorkerNoInheritAndWithinSystemRead(t *testing.T, iamCfg iam.Config, t
 	var tenants []iampub.Tenant
 	if err := workerPool.WithinSystemRead(ctx, func(txCtx context.Context, r db.GlobalReader) error {
 		mod := iam.New(iamCfg, iam.Dependencies{GlobalReader: r})
-		var searchErr error
-		tenants, searchErr = mod.SearchTenantsAdmin(txCtx, "tenant-", 10)
-		return searchErr
+		var listErr error
+		tenants, listErr = mod.ListTenantsBySlugsGlobal(txCtx, []string{"tenant-alpha", "tenant-bravo"})
+		return listErr
 	}); err != nil {
 		t.Fatalf("role_worker WithinSystemRead failed: %v", err)
 	}
@@ -1243,60 +1254,65 @@ func TestPostgres18EventIngressSixRoleLayerSeam(t *testing.T) {
 		boundaryTxEvents     []events.StoredEvent
 		boundaryEffectEvents []events.StoredEvent
 		multiKeyEvents       []events.StoredEvent
-		workerExt            bootstrap.Extension
+		workerExt            = bootstrap.Extension{
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{pgEventSubModule(func(reg *events.SubscriberRegistry) {
+						reg.Register(events.Subscriber{
+							Name:       txConsumer,
+							EventTypes: []string{"agentcore.run.completed.v1"},
+							Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
+								subMu.Lock()
+								txEvents = append(txEvents, evt)
+								subMu.Unlock()
+								return nil
+							}),
+						})
+						reg.Register(events.Subscriber{
+							Name:       effectConsumer,
+							EventTypes: []string{"agentcore.run.completed.v1"},
+							Handler: events.EffectHandler(func(_ context.Context, evt events.StoredEvent) error {
+								subMu.Lock()
+								effectEvents = append(effectEvents, evt)
+								subMu.Unlock()
+								return nil
+							}),
+						})
+						reg.Register(events.Subscriber{
+							Name:       boundaryTxConsumer,
+							EventTypes: []string{"agentcore.boundary.4096.v1"},
+							Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
+								subMu.Lock()
+								boundaryTxEvents = append(boundaryTxEvents, evt)
+								subMu.Unlock()
+								return nil
+							}),
+						})
+						reg.Register(events.Subscriber{
+							Name:       boundaryEffectConsumer,
+							EventTypes: []string{"agentcore.boundary.4096.v1"},
+							Handler: events.EffectHandler(func(_ context.Context, evt events.StoredEvent) error {
+								subMu.Lock()
+								boundaryEffectEvents = append(boundaryEffectEvents, evt)
+								subMu.Unlock()
+								return nil
+							}),
+						})
+						reg.Register(events.Subscriber{
+							Name:       multiKeyTxConsumer,
+							EventTypes: []string{"widgets.multikey.v1"},
+							Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
+								subMu.Lock()
+								multiKeyEvents = append(multiKeyEvents, evt)
+								subMu.Unlock()
+								return nil
+							}),
+						})
+					})},
+				}
+			},
+		}
 	)
-	workerExt.RegisterEventSubscribers = func(reg *events.SubscriberRegistry) {
-		reg.Register(events.Subscriber{
-			Name:       txConsumer,
-			EventTypes: []string{"agentcore.run.completed.v1"},
-			Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
-				subMu.Lock()
-				txEvents = append(txEvents, evt)
-				subMu.Unlock()
-				return nil
-			}),
-		})
-		reg.Register(events.Subscriber{
-			Name:       effectConsumer,
-			EventTypes: []string{"agentcore.run.completed.v1"},
-			Handler: events.EffectHandler(func(_ context.Context, evt events.StoredEvent) error {
-				subMu.Lock()
-				effectEvents = append(effectEvents, evt)
-				subMu.Unlock()
-				return nil
-			}),
-		})
-		reg.Register(events.Subscriber{
-			Name:       boundaryTxConsumer,
-			EventTypes: []string{"agentcore.boundary.4096.v1"},
-			Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
-				subMu.Lock()
-				boundaryTxEvents = append(boundaryTxEvents, evt)
-				subMu.Unlock()
-				return nil
-			}),
-		})
-		reg.Register(events.Subscriber{
-			Name:       boundaryEffectConsumer,
-			EventTypes: []string{"agentcore.boundary.4096.v1"},
-			Handler: events.EffectHandler(func(_ context.Context, evt events.StoredEvent) error {
-				subMu.Lock()
-				boundaryEffectEvents = append(boundaryEffectEvents, evt)
-				subMu.Unlock()
-				return nil
-			}),
-		})
-		reg.Register(events.Subscriber{
-			Name:       multiKeyTxConsumer,
-			EventTypes: []string{"widgets.multikey.v1"},
-			Handler: events.TxHandler(func(_ context.Context, _ db.Tx, evt events.StoredEvent) error {
-				subMu.Lock()
-				multiKeyEvents = append(multiKeyEvents, evt)
-				subMu.Unlock()
-				return nil
-			}),
-		})
-	}
 
 	workerEnqueuer, err := jobs.NewEnqueuer(workerPool)
 	if err != nil {

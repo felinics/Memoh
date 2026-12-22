@@ -52,7 +52,7 @@ function collectDroppedParams(
 }
 
 describe('OSS backend URL contract against real createOssRouter', () => {
-  const portalGoTestPath = resolve(import.meta.dirname, '../../../server/kernel/weburl/portal/portal_test.go');
+  const portalGoTestPath = resolve(import.meta.dirname, '../../../server/portalurl/portalurl_test.go');
   const contractUrls = extractContractUrls(portalGoTestPath);
 
   it('extracts a non-empty set of verified Go portal URL samples', () => {

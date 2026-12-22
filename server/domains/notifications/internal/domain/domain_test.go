@@ -11,7 +11,7 @@ import (
 	notifspi "github.com/felinics/memoh/v2/server/domains/notifications/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
-	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
+	"github.com/felinics/memoh/v2/server/portalurl"
 )
 
 func TestNewInboxItemValidationAndExplicitSeverity(t *testing.T) {

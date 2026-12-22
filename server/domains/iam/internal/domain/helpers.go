@@ -15,7 +15,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/weburl"
+	"github.com/felinics/memoh/v2/server/portalurl"
 )
 
 // DefaultPersonalTenantName is the fallback display name for an initial personal team.
@@ -364,7 +364,7 @@ func detectUserAgentOS(lower string) string {
 
 // SafeReturnPath ensures an OAuth return_to target is a safe local relative path.
 func SafeReturnPath(raw string) string {
-	return weburl.SanitizeReturnTo(raw)
+	return portalurl.SanitizeReturnTo(raw)
 }
 
 // FieldError constructs a KindInvalidInput domain error carrying a single structured FieldViolation.

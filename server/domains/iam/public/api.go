@@ -29,6 +29,8 @@ type TenantReader interface {
 	GetTenantByIDGlobal(ctx context.Context, tenantID TenantID) (Tenant, error)
 	// ListTenantsByIDsGlobal batch-fetches tenant records keyed by TenantID outside tenant RLS scoping.
 	ListTenantsByIDsGlobal(ctx context.Context, tenantIDs []TenantID) (map[TenantID]Tenant, error)
+	// ListTenantsBySlugsGlobal batch-fetches non-deleted tenants matching exact lowercased slugs outside tenant RLS scoping.
+	ListTenantsBySlugsGlobal(ctx context.Context, slugs []string) ([]Tenant, error)
 	// GetTenantPrimaryOwner returns the primary OWNER user ID of tenantID.
 	GetTenantPrimaryOwner(ctx context.Context, tenantID TenantID) (UserID, error)
 	// IsTenantMember reports whether userID is an active member of an ACTIVE tenantID.
@@ -37,16 +39,12 @@ type TenantReader interface {
 	ListOwnedActiveTenants(ctx context.Context, ownerUserID UserID) ([]Tenant, error)
 }
 
-// DirectoryReader exposes read-only customer and tenant profile lookups for peer platform domains.
+// DirectoryReader exposes read-only customer profile lookups by user ID for peer platform domains.
 type DirectoryReader interface {
 	// GetUserByIDGlobal fetches a customer user record by ID.
 	GetUserByIDGlobal(ctx context.Context, userID UserID) (User, error)
 	// ListUsersByIDsGlobal batch-fetches customer user records keyed by UserID.
 	ListUsersByIDsGlobal(ctx context.Context, userIDs []UserID) (map[UserID]User, error)
-	// ListTenantsBySlugsGlobal batch-fetches non-deleted tenants matching exact lowercased slugs outside tenant RLS scoping.
-	ListTenantsBySlugsGlobal(ctx context.Context, slugs []string) ([]Tenant, error)
-	// SearchTenantsAdmin searches tenants by slug or display name substring bounded by limit.
-	SearchTenantsAdmin(ctx context.Context, query string, limit int32) ([]Tenant, error)
 }
 
 // EmailDirectoryReader exposes read-only customer profile lookups by normalized email address.
@@ -55,14 +53,6 @@ type EmailDirectoryReader interface {
 	GetUserByEmailGlobal(ctx context.Context, email string) (User, error)
 	// ListUsersByEmailsGlobal batch-fetches customer user records keyed by normalized email address.
 	ListUsersByEmailsGlobal(ctx context.Context, emails []string) (map[string]User, error)
-}
-
-// NegativeCache is a minimal short-lived negative-lookup cache for shedding invalid-credential DB traffic.
-type NegativeCache interface {
-	// IsMissing reports whether key was recently cached as missing.
-	IsMissing(ctx context.Context, key string) bool
-	// MarkMissing records a short-lived missing-token sentinel for key until ttl expires.
-	MarkMissing(ctx context.Context, key string, ttl time.Duration)
 }
 
 // User represents a global customer principal stored in iam_users.
@@ -157,8 +147,8 @@ type TenantOwnershipTransferResult struct {
 	NewOwner TenantMember
 }
 
-// AdminEmailChangeResult summarizes an operator-initiated customer email address replacement.
-type AdminEmailChangeResult struct {
+// EmailChangeResult summarizes an operator-initiated customer email address replacement.
+type EmailChangeResult struct {
 	// User holds the updated customer user record with the new email address.
 	User User
 	// PreviousEmailNormalized holds the superseded normalized email address.

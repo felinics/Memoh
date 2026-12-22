@@ -37,7 +37,7 @@ type Deps struct {
 	GlobalRead   db.GlobalReader
 	GlobalExec   db.GlobalExec
 	Store        *store.Store
-	NegCache     public.NegativeCache
+	NegCache     shared.NegativeCache
 	Sessions     *shared.SessionHelper
 	Security     *shared.SecurityRecorder
 	Policy       *shared.Policy
@@ -55,7 +55,7 @@ type Service struct {
 	globalRead   db.GlobalReader
 	globalExec   db.GlobalExec
 	store        *store.Store
-	negCache     public.NegativeCache
+	negCache     shared.NegativeCache
 	sessions     *shared.SessionHelper
 	security     *shared.SecurityRecorder
 	policy       *shared.Policy

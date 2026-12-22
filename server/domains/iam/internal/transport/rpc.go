@@ -4,6 +4,7 @@ package transport
 import (
 	"context"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -249,6 +250,7 @@ func (h *Handlers) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.
 	if h.options.EmailChangeEnabled {
 		h.Account.registerEmailChangeCancelPage(router)
 	}
+	registerAuthCeremonyCookies(router)
 	reg.MountRouter(router, iamv1.File_memoh_iam_v1_auth_proto.Services().ByName(serviceNameAuth), func(srv *connect.Server) {
 		iamv1connect.RegisterAuthServiceHandler(srv, h.Auth)
 	})
@@ -271,6 +273,32 @@ func (h *Handlers) RegisterInternal(reg *rpckit.ServiceRegistrar, router *httpki
 	reg.MountRouter(router, iamauthzv1.File_memoh_iam_authz_v1_authz_proto.Services().ByName(serviceNameAuthz), func(srv *connect.Server) {
 		iamauthzv1connect.RegisterAuthzServiceHandler(srv, h.Authz)
 	})
+}
+
+func registerAuthCeremonyCookies(router *httpkit.Router) {
+	if router == nil {
+		return
+	}
+	for _, proc := range []string{
+		iamv1connect.AuthServiceVerifyMFAChallengeProcedure,
+		iamv1connect.AuthServiceBeginPasskeyMFAChallengeProcedure,
+		iamv1connect.AuthServiceFinishPasskeyMFAChallengeProcedure,
+	} {
+		router.RegisterCeremonyCookies(http.MethodPost, proc, public.HostMFATicketCookieName, public.LocalMFATicketCookieName)
+	}
+	for _, proc := range []string{
+		iamv1connect.AuthServiceGetPendingSignupProcedure,
+		iamv1connect.AuthServiceCompleteSignupProcedure,
+		iamv1connect.AuthServiceCancelPendingSignupProcedure,
+	} {
+		router.RegisterCeremonyCookies(http.MethodPost, proc, public.HostSignupTicketCookieName, public.LocalSignupTicketCookieName)
+	}
+	for _, proc := range []string{
+		iamv1connect.AuthServiceBeginGoogleOneTapProcedure,
+		iamv1connect.AuthServiceCompleteGoogleOneTapProcedure,
+	} {
+		router.RegisterCeremonyCookies(http.MethodPost, proc, public.HostOneTapNonceCookieName, public.LocalOneTapNonceCookieName)
+	}
 }
 
 func (o Options) mfaTicketTTL() time.Duration {

@@ -9,7 +9,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
-	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
+	"github.com/felinics/memoh/v2/server/portalurl"
 )
 
 // Canonical IAM operational and route defaults shared by domain config, services, and transport.

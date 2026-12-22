@@ -114,13 +114,7 @@ func (r *FakeDirectoryReader) ListUsersByIDsGlobal(ctx context.Context, ids []ia
 	return out, nil
 }
 
-func (*FakeDirectoryReader) ListTenantsBySlugsGlobal(context.Context, []string) ([]iampub.Tenant, error) {
-	return nil, nil
-}
-
-func (*FakeDirectoryReader) SearchTenantsAdmin(context.Context, string, int32) ([]iampub.Tenant, error) {
-	return nil, nil
-}
+// --- FakeTenantReader ---
 
 func (r *FakeTenantReader) GetTenantSummary(_ context.Context, tenantID iampub.TenantID) (iampub.TenantSummary, error) {
 	r.mu.Lock()
@@ -151,6 +145,10 @@ func (r *FakeTenantReader) ListTenantsByIDsGlobal(_ context.Context, ids []iampu
 func (r *FakeTenantReader) GetTenantPrimaryOwner(ctx context.Context, tenantID iampub.TenantID) (iampub.UserID, error) {
 	s, err := r.GetTenantSummary(ctx, tenantID)
 	return s.PrimaryOwner, err
+}
+
+func (*FakeTenantReader) ListTenantsBySlugsGlobal(context.Context, []string) ([]iampub.Tenant, error) {
+	return nil, nil
 }
 
 func (*FakeTenantReader) ListOwnedActiveTenants(context.Context, iampub.UserID) ([]iampub.Tenant, error) {

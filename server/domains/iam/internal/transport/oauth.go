@@ -16,7 +16,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/weburl"
-	portalurl "github.com/felinics/memoh/v2/server/kernel/weburl/portal"
+	"github.com/felinics/memoh/v2/server/portalurl"
 )
 
 const (
@@ -70,7 +70,7 @@ func (o *customerOAuthRoutes) register(router *httpkit.Router) {
 	}
 	authorizeOrigins := mergeOrigins(
 		o.options.CustomerAuthorizeOrigins,
-		o.providers.AllowedAuthorizeOrigins(iamspi.IdentityPlaneCustomer),
+		o.providers.AllowedAuthorizeOrigins(),
 	)
 	router.RegisterRedirect(httpkit.RedirectSpec{
 		OperationID:            "iam-oauth-start",
@@ -99,7 +99,7 @@ func (o *customerOAuthRoutes) register(router *httpkit.Router) {
 		}, nil
 	})
 
-	for _, provider := range o.providers.List(iamspi.IdentityPlaneCustomer) {
+	for _, provider := range o.providers.List() {
 		p := provider
 		name := strings.ToLower(strings.TrimSpace(p.Name()))
 		router.RegisterRedirect(httpkit.RedirectSpec{
@@ -143,7 +143,7 @@ func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response ht
 	base := o.options.FrontendBaseURL
 	switch {
 	case out.Linked:
-		target := weburl.SanitizeReturnTo(out.ReturnTo)
+		target := portalurl.SanitizeReturnTo(out.ReturnTo)
 		if provider := strings.ToLower(strings.TrimSpace(out.Provider)); provider != "" {
 			target = weburl.AppendQuery(target, url.Values{oauthQueryLinked: {provider}})
 		}
@@ -163,7 +163,7 @@ func (o *customerOAuthRoutes) applyOAuthOutcome(ctx context.Context, response ht
 		}
 	case out.Outcome == public.AuthOutcomeAuthenticated && public.IsSessionTokenShape(out.SessionToken):
 		backfillWideEventAuth(ctx, authctx.PlaneCustomer, out.User.ID.UUID(), activeTenantUUIDFromLogin(out.LoginResult))
-		response.Location = base + weburl.SanitizeReturnTo(out.ReturnTo)
+		response.Location = base + portalurl.SanitizeReturnTo(out.ReturnTo)
 		response.Cookies = append(response.Cookies, customerSessionCookies(ctx, o.options, out.SessionToken, out.Session.ExpiresAt)...)
 	default:
 		return response, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid authorization outcome")
@@ -180,7 +180,7 @@ func (o *customerOAuthRoutes) errorRedirectResult(response httpkit.RedirectResul
 		return httpkit.RedirectResult{}, false
 	}
 	if out.LinkIntent {
-		target := weburl.SanitizeReturnTo(out.ReturnTo)
+		target := portalurl.SanitizeReturnTo(out.ReturnTo)
 		if target == weburl.RootPath {
 			target = defaultOAuthLinkErrorPath
 		}
@@ -196,7 +196,7 @@ func (o *customerOAuthRoutes) loginErrorRedirect(errCode, returnTo string) strin
 	if loginPath == portalurl.PathLogin {
 		return portalurl.LoginWithError(errCode, returnTo)
 	}
-	return weburl.AppendReturnTo(
+	return portalurl.AppendReturnTo(
 		weburl.AppendQuery(loginPath, url.Values{portalurl.ParamError: {errCode}}),
 		returnTo,
 	)
@@ -211,7 +211,7 @@ func (o *customerOAuthRoutes) mfaRedirect(methods []string, returnTo string) str
 	if len(methods) > 0 {
 		params.Set(portalurl.ParamMethods, strings.Join(methods, ","))
 	}
-	return weburl.AppendReturnTo(weburl.AppendQuery(mfaPath, params), returnTo)
+	return portalurl.AppendReturnTo(weburl.AppendQuery(mfaPath, params), returnTo)
 }
 
 func (o *customerOAuthRoutes) restrictedSignupRedirect(outcome, returnTo string) string {
@@ -219,9 +219,10 @@ func (o *customerOAuthRoutes) restrictedSignupRedirect(outcome, returnTo string)
 	if restrictedPath == portalurl.PathLogin {
 		return portalurl.LoginWithOutcome(outcome, returnTo)
 	}
-	return weburl.AppendReturnTo(
+	return portalurl.AppendReturnTo(
 		weburl.AppendQuery(restrictedPath, url.Values{portalurl.ParamOutcome: {outcome}}),
 		returnTo,
+		restrictedPath,
 	)
 }
 

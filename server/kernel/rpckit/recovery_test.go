@@ -46,7 +46,9 @@ func TestInternalRPCDoubleInterceptor500ReportsExactlyOnce(t *testing.T) {
 		t.Fatalf("NewOTelInterceptor failed: %v", err)
 	}
 	secret := config.NewSecret("internal-test-secret-1234")
-	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL, otelIC, rpckit.NewInternalServerInterceptor(secret))
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	reg.SetOTelInterceptor(otelIC)
+	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(secret))
 
 	router := httpkit.NewRouter()
 	reg.MountRouter(router, sd, func(srv *connect.Server) {

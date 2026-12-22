@@ -52,10 +52,11 @@ export {
   buildCoreSettingsGroups,
   useCoreSettingsGroups,
   type CoreSettingsSectionId,
+  type SettingsActionNavItem,
   type SettingsNavGroup,
   type SettingsNavItem,
   type SettingsOverlayProps,
-  type SettingsSectionDescriptor,
+  type SettingsSectionNavItem,
 } from './app/SettingsOverlay';
 export {
   SettingsSearchCombobox,
@@ -288,8 +289,6 @@ export { buildOAuthStartUrl, type OAuthStartOptions } from './shared/auth/oauth'
 export {
   CredentialScopePicker,
   resolveExpiryOptionLabel,
-  resolveScopeDomainLabel,
-  resolveScopeLabel,
   type CredentialScopePickerProps,
 } from './shared/auth/scopePicker';
 export { StepUpContext, useStepUp, type StepUpContextValue } from './shared/auth/stepUpContext';
@@ -304,7 +303,6 @@ export {
   useSwitchTenant,
   useUnreadCountQuery,
   type UseLogoutMutationOptions,
-  type UseSwitchTenantOptions,
 } from './shared/auth/useAuth';
 
 export {
@@ -420,16 +418,7 @@ export {
   type SupportedLocale,
 } from './shared/i18n';
 
-export {
-  currencyExponent,
-  formatBadgeCount,
-  formatCount,
-  formatDate,
-  formatDateTime,
-  formatDisplayBalance,
-  formatMinorAmount,
-  timestampToDate,
-} from './shared/lib/format';
+export { formatBadgeCount, formatCount, formatDate, formatDateTime, timestampToDate } from './shared/lib/format';
 export { createIdempotencyKey } from './shared/lib/idempotency';
 
 export {

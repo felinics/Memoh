@@ -74,17 +74,17 @@ func appendUniquePermissions(base, extra []authctx.Permission) []authctx.Permiss
 }
 
 // ResolveAdmissionPolicy evaluates the effective customer signup admission policy inside an open transaction r,
-// delegating to hook when wired or returning fallback directly.
+// delegating to provider when wired or returning fallback directly.
 func ResolveAdmissionPolicy(
 	ctx context.Context,
 	r db.GlobalReader,
-	hook iamspi.SignupAdmissionHook,
+	provider iamspi.SignupAdmissionProvider,
 	fallback public.AdmissionPolicy,
 ) (public.AdmissionPolicy, error) {
-	if hook == nil {
+	if provider == nil {
 		return fallback, nil
 	}
-	return hook.EffectivePolicyTx(ctx, r, fallback)
+	return provider.EffectivePolicyTx(ctx, r, fallback)
 }
 
 // RolePermissions returns all permissions granted to tenant role (OSS + SPI extensions).

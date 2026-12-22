@@ -66,11 +66,8 @@ const CATEGORY_MESSAGE_MAP: Readonly<Record<OssNotificationCategory, (m: PortalM
 
 const CATEGORY_LOOKUP = new Map<string, (m: PortalMessages) => string>(Object.entries(CATEGORY_MESSAGE_MAP));
 
-type KnownNotificationChannel = OssNotificationChannel | 'email';
-
-const CHANNEL_MESSAGE_MAP: Readonly<Record<KnownNotificationChannel, (m: PortalMessages) => string>> = {
+const CHANNEL_MESSAGE_MAP: Readonly<Record<OssNotificationChannel, (m: PortalMessages) => string>> = {
   in_app: (m) => m.notifications_channel_in_app(),
-  email: (m) => m.notifications_channel_email(),
 };
 
 const CHANNEL_LOOKUP = new Map<string, (m: PortalMessages) => string>(Object.entries(CHANNEL_MESSAGE_MAP));

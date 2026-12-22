@@ -132,7 +132,6 @@ func ParseAppleKey(secret config.Secret) (*ecdsa.PrivateKey, error) {
 
 func (p *AppleProvider) Name() string                      { return appleProviderName }
 func (p *AppleProvider) DisplayName() string               { return "" }
-func (p *AppleProvider) Plane() iamspi.IdentityPlane       { return iamspi.IdentityPlaneCustomer }
 func (p *AppleProvider) CallbackMethod() string            { return http.MethodPost }
 func (p *AppleProvider) AllowsCrossSitePost() bool         { return true }
 func (p *AppleProvider) AuthoritativeEmail() bool          { return true }

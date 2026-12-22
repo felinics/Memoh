@@ -43,8 +43,8 @@ func TestModuleOfflineWiringAndOrthogonalContracts(t *testing.T) {
 	if mod.CategoryRegistry() == nil || mod.ChannelRegistry() == nil {
 		t.Fatal("CategoryRegistry or ChannelRegistry is nil")
 	}
-	if mod.InboxTemplateRegistry() == nil || mod.Catalog() == nil {
-		t.Fatal("InboxTemplateRegistry or Catalog is nil")
+	if mod.InboxTemplateRegistry() == nil {
+		t.Fatal("InboxTemplateRegistry is nil")
 	}
 
 	// Verify orthogonal app lifecycle interfaces: OSS notifications owns customer inbox, events, and retention cleanup.

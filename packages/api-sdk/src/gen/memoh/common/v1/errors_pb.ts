@@ -19,7 +19,7 @@ export const file_memoh_common_v1_errors: GenFile = /*@__PURE__*/
  */
 export type FieldViolation = Message<"memoh.common.v1.FieldViolation"> & {
   /**
-   * Dot-separated snake_case request field path (for example "email" or "prices[0].unit_amount_minor").
+   * Dot-separated snake_case request field path (for example "email" or "items[0].name").
    *
    * @generated from field: string field = 1;
    */

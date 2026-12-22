@@ -13,19 +13,21 @@ import {
   SAFE_UI_QUERY_KEYS,
   SiteService,
   apiErrorInterceptor,
-  createErrorTracker,
   createErrorTrackingInterceptor,
   createLazyErrorTracker,
   createMemohSentryBundleDefines,
   createNoopErrorTracker,
   createReactRootErrorHandlers,
-  initErrorTrackerFromSiteMeta,
   resolveSafeSentryTunnel,
   scrubBreadcrumb,
   scrubErrorEvent,
   scrubReplayEvent,
   scrubReplayRecordingEvent,
 } from "../node_modules/.cache/api-sdk-test/index.js";
+import {
+  createErrorTracker,
+  initErrorTracker,
+} from "../node_modules/.cache/api-sdk-test/error-tracking.js";
 import * as errorTrackingReplaySubpath from "../node_modules/.cache/api-sdk-test/error-tracking-replay.js";
 import * as buildOptionsSubpath from "../src/build-options.js";
 
@@ -87,7 +89,7 @@ function makeMockRpcRequest(overrides = {}) {
 test("empty or missing SiteMeta.errorTracking returns Noop tracker with 0 transport calls", async () => {
   const mock = createMockTransport();
 
-  const noopFromMissing = initErrorTrackerFromSiteMeta(
+  const noopFromMissing = initErrorTracker(
     create(GetSiteMetaResponseSchema, {
       edition: "oss",
       cellId: "cell-oss",
@@ -126,9 +128,9 @@ test("empty or missing SiteMeta.errorTracking returns Noop tracker with 0 transp
   assert.equal(mock.envelopes.length, 0);
 });
 
-test("initErrorTrackerFromSiteMeta supports standalone OSS without cellId and stamps optional cellId, principal IDs, and custom pathRedactors", async () => {
+test("initErrorTracker supports standalone OSS without cellId and stamps optional cellId, principal IDs, and custom pathRedactors", async () => {
   const standaloneMock = createMockTransport();
-  const standaloneTracker = initErrorTrackerFromSiteMeta(
+  const standaloneTracker = initErrorTracker(
     {
       edition: "oss",
       errorTracking: {
@@ -160,7 +162,7 @@ test("initErrorTrackerFromSiteMeta supports standalone OSS without cellId and st
     }),
   });
 
-  const tracker = initErrorTrackerFromSiteMeta(meta, {
+  const tracker = initErrorTracker(meta, {
     transport: mock.transport,
     pathRedactors: [/\/hook-secret\/[^/?#\s"'<>]+/g],
   });
@@ -288,7 +290,7 @@ test("scrubErrorEvent strips user PII, request cookies/headers/data/query values
 
 test("createErrorTrackingInterceptor ignores 4xx/canceled/network errors and captures 5xx with OTel trace context", async () => {
   const mock = createMockTransport();
-  const tracker = initErrorTrackerFromSiteMeta(
+  const tracker = initErrorTracker(
     create(GetSiteMetaResponseSchema, {
       edition: "oss",
       cellId: "cell-1",
@@ -698,7 +700,7 @@ test("createLazyErrorTracker replays pending principal, merges default redactors
   });
 
   controller.setPrincipal({ actorId: "user_1", tenantId: "tenant_9", plane: "customer" });
-  const initPromise = controller.initFromSiteMeta({
+  const initPromise = controller.init({
     edition: "cloud",
     cellId: "cell-1",
     errorTracking: { dsn: TEST_DSN, environment: "test", release: "v2", sampleRate: 1 },
@@ -706,13 +708,13 @@ test("createLazyErrorTracker replays pending principal, merges default redactors
 
   // Teardown while loader is still pending should cancel activation cleanly.
   controller.teardown();
-  resolveLoader({ initErrorTrackerFromSiteMeta });
+  resolveLoader({ initErrorTracker });
   await initPromise;
   assert.equal(controller.tracker.enabled, false);
 
   // Fresh init succeeds and applies both pending principal and default pathRedactors.
   controller.setPrincipal({ actorId: "user_2", tenantId: "tenant_42", plane: "customer" });
-  await controller.initFromSiteMeta({
+  await controller.init({
     edition: "cloud",
     cellId: "cell-1",
     errorTracking: { dsn: TEST_DSN, environment: "test", release: "v2", sampleRate: 1 },
@@ -977,7 +979,7 @@ test("createLazyErrorTracker buffers bounded pre-init breadcrumbs and deduped ex
   // 1. Flush buffered breadcrumbs & exceptions on activation (with bounded limits and object dedupe).
   const mock = createMockTransport();
   const controller = createLazyErrorTracker(
-    async () => ({ initErrorTrackerFromSiteMeta }),
+    async () => ({ initErrorTracker }),
     { transport: mock.transport },
   );
 
@@ -994,7 +996,7 @@ test("createLazyErrorTracker buffers bounded pre-init breadcrumbs and deduped ex
   assert.equal(controller.tracker.enabled, false);
   assert.equal(mock.events.length, 0);
 
-  await controller.initFromSiteMeta({
+  await controller.init({
     edition: "oss",
     errorTracking: { dsn: TEST_DSN, environment: "prod", release: "v2.0.0", sampleRate: 1 },
   });
@@ -1020,13 +1022,13 @@ test("createLazyErrorTracker buffers bounded pre-init breadcrumbs and deduped ex
   const disabledController = createLazyErrorTracker(
     async () => {
       runtimeLoads += 1;
-      return { initErrorTrackerFromSiteMeta };
+      return { initErrorTracker };
     },
     { transport: emptyMock.transport },
   );
   disabledController.tracker.addBreadcrumb({ category: "boot", message: "should-drop" });
   disabledController.tracker.captureException(new Error("should be discarded on empty dsn"));
-  await disabledController.initFromSiteMeta({
+  await disabledController.init({
     edition: "oss",
     errorTracking: { dsn: "", environment: "dev" },
   });
@@ -1034,7 +1036,7 @@ test("createLazyErrorTracker buffers bounded pre-init breadcrumbs and deduped ex
   assert.equal(disabledController.tracker.enabled, false);
 
   // Even if initialized later with a real DSN, previously discarded pre-init items must NOT replay.
-  await disabledController.initFromSiteMeta({
+  await disabledController.init({
     edition: "oss",
     errorTracking: { dsn: TEST_DSN, environment: "prod", sampleRate: 1 },
   });
@@ -1047,14 +1049,14 @@ test("createLazyErrorTracker buffers bounded pre-init breadcrumbs and deduped ex
   // 3. Teardown before activation discards buffered exceptions and breadcrumbs cleanly.
   const teardownMock = createMockTransport();
   const teardownController = createLazyErrorTracker(
-    async () => ({ initErrorTrackerFromSiteMeta }),
+    async () => ({ initErrorTracker }),
     { transport: teardownMock.transport },
   );
   teardownController.tracker.addBreadcrumb({ category: "boot", message: "stale-crumb" });
   teardownController.tracker.captureException(new Error("stale pre-teardown error"));
   teardownController.teardown();
 
-  await teardownController.initFromSiteMeta({
+  await teardownController.init({
     edition: "oss",
     errorTracking: { dsn: TEST_DSN, environment: "prod", sampleRate: 1 },
   });
@@ -1068,10 +1070,10 @@ test("Replay lazy loader is called ONLY when loadReplay is provided and a replay
   // 1. Omitted loadReplay never attaches Replay even if rates are non-zero.
   const noLoaderMock = createMockTransport();
   const noLoaderCtrl = createLazyErrorTracker(
-    async () => ({ initErrorTrackerFromSiteMeta }),
+    async () => ({ initErrorTracker }),
     { transport: noLoaderMock.transport },
   );
-  await noLoaderCtrl.initFromSiteMeta({
+  await noLoaderCtrl.init({
     edition: "cloud",
     errorTracking: {
       dsn: TEST_DSN,
@@ -1089,7 +1091,7 @@ test("Replay lazy loader is called ONLY when loadReplay is provided and a replay
   let replayLoaderCalls = 0;
   const zeroRateMock = createMockTransport();
   const zeroRateCtrl = createLazyErrorTracker(
-    async () => ({ initErrorTrackerFromSiteMeta }),
+    async () => ({ initErrorTracker }),
     {
       transport: zeroRateMock.transport,
       loadReplay: async () => {
@@ -1098,7 +1100,7 @@ test("Replay lazy loader is called ONLY when loadReplay is provided and a replay
       },
     },
   );
-  await zeroRateCtrl.initFromSiteMeta({
+  await zeroRateCtrl.init({
     edition: "oss",
     errorTracking: {
       dsn: TEST_DSN,
@@ -1116,7 +1118,7 @@ test("Replay lazy loader is called ONLY when loadReplay is provided and a replay
   // 3. Provided loadReplay IS called when replayOnErrorSampleRate > 0 and attaches Replay cleanly.
   const activeMock = createMockTransport();
   const activeCtrl = createLazyErrorTracker(
-    async () => ({ initErrorTrackerFromSiteMeta }),
+    async () => ({ initErrorTracker }),
     {
       transport: activeMock.transport,
       replayOptions: { extraBlockSelectors: [".mfa-secret"] },
@@ -1126,7 +1128,7 @@ test("Replay lazy loader is called ONLY when loadReplay is provided and a replay
       },
     },
   );
-  await activeCtrl.initFromSiteMeta({
+  await activeCtrl.init({
     edition: "oss",
     errorTracking: {
       dsn: TEST_DSN,
@@ -1153,13 +1155,13 @@ test("Replay lazy loader is called ONLY when loadReplay is provided and a replay
   let attachCalls = 0;
   const raceMock = createMockTransport();
   const raceCtrl = createLazyErrorTracker(
-    async () => ({ initErrorTrackerFromSiteMeta }),
+    async () => ({ initErrorTracker }),
     {
       transport: raceMock.transport,
       loadReplay: () => pendingReplay,
     },
   );
-  const raceInit = raceCtrl.initFromSiteMeta({
+  const raceInit = raceCtrl.init({
     edition: "oss",
     errorTracking: {
       dsn: TEST_DSN,
@@ -1744,10 +1746,10 @@ test("allowlists safe low-cardinality UI-state query params across all surfaces 
 });
 
 test("createErrorTrackingInterceptor buffers pre-init boot 5xx RPCs and flushes on activation or drops on empty DSN", async () => {
-  // 1. Concurrent boot-time RPCs before initFromSiteMeta resolves are buffered and flushed on activation.
+  // 1. Concurrent boot-time RPCs before init resolves are buffered and flushed on activation.
   const mock = createMockTransport();
   const controller = createLazyErrorTracker(
-    async () => ({ initErrorTrackerFromSiteMeta }),
+    async () => ({ initErrorTracker }),
     { transport: mock.transport },
   );
   const trackingInterceptor = createErrorTrackingInterceptor(controller.tracker);
@@ -1783,7 +1785,7 @@ test("createErrorTrackingInterceptor buffers pre-init boot 5xx RPCs and flushes 
   assert.equal(controller.tracker.enabled, false);
   assert.equal(mock.events.length, 0);
 
-  await controller.initFromSiteMeta({
+  await controller.init({
     edition: "oss",
     errorTracking: { dsn: TEST_DSN, environment: "prod", release: "v2.0.0", sampleRate: 1 },
   });
@@ -1804,7 +1806,7 @@ test("createErrorTrackingInterceptor buffers pre-init boot 5xx RPCs and flushes 
   // 2. Empty DSN drops buffered boot-time 5xx RPCs and stops buffering subsequent RPCs.
   const emptyMock = createMockTransport();
   const emptyCtrl = createLazyErrorTracker(
-    async () => ({ initErrorTrackerFromSiteMeta }),
+    async () => ({ initErrorTracker }),
     { transport: emptyMock.transport },
   );
   const emptyInterceptor = createErrorTrackingInterceptor(emptyCtrl.tracker);
@@ -1813,7 +1815,7 @@ test("createErrorTrackingInterceptor buffers pre-init boot 5xx RPCs and flushes 
       throw ce500;
     }))(makeMockRpcRequest());
   });
-  await emptyCtrl.initFromSiteMeta({
+  await emptyCtrl.init({
     edition: "oss",
     errorTracking: { dsn: "", environment: "dev" },
   });
@@ -1823,7 +1825,7 @@ test("createErrorTrackingInterceptor buffers pre-init boot 5xx RPCs and flushes 
       throw ce500;
     }))(makeMockRpcRequest());
   });
-  await emptyCtrl.initFromSiteMeta({
+  await emptyCtrl.init({
     edition: "oss",
     errorTracking: { dsn: TEST_DSN, environment: "prod", sampleRate: 1 },
   });
@@ -2011,7 +2013,7 @@ test("browser-mode Replay activates buffer->session on error, scrubs replay_even
   let controller2;
   try {
     controller1 = createLazyErrorTracker(
-      async () => ({ initErrorTrackerFromSiteMeta }),
+      async () => ({ initErrorTracker }),
       {
         app: "web",
         transport: mock.transport,
@@ -2019,7 +2021,7 @@ test("browser-mode Replay activates buffer->session on error, scrubs replay_even
         loadReplay: async () => errorTrackingReplaySubpath,
       },
     );
-    await controller1.initFromSiteMeta({
+    await controller1.init({
       edition: "oss",
       errorTracking: {
         dsn: TEST_DSN,
@@ -2141,14 +2143,14 @@ test("browser-mode Replay activates buffer->session on error, scrubs replay_even
 
     const mock2 = createMockTransport();
     controller2 = createLazyErrorTracker(
-      async () => ({ initErrorTrackerFromSiteMeta }),
+      async () => ({ initErrorTracker }),
       {
         app: "web",
         transport: mock2.transport,
         loadReplay: async () => errorTrackingReplaySubpath,
       },
     );
-    await controller2.initFromSiteMeta({
+    await controller2.init({
       edition: "oss",
       errorTracking: {
         dsn: TEST_DSN,
@@ -2466,14 +2468,14 @@ test("browser-mode Replay DOM snapshot unmasks [data-sentry-unmask] and unblocks
   let controller;
   try {
     controller = createLazyErrorTracker(
-      async () => ({ initErrorTrackerFromSiteMeta }),
+      async () => ({ initErrorTracker }),
       {
         app: "web",
         transport: mock.transport,
         loadReplay: async () => errorTrackingReplaySubpath,
       },
     );
-    await controller.initFromSiteMeta({
+    await controller.init({
       edition: "oss",
       errorTracking: {
         dsn: TEST_DSN,
@@ -2691,7 +2693,7 @@ test("resolveSafeSentryTunnel accepts clean same-origin paths and https URLs and
   }
 });
 
-test("createErrorTracker and initErrorTrackerFromSiteMeta route valid tunnels, put dsn in envelope header, override via options.tunnel, and fall back safely when empty or unsafe", async () => {
+test("createErrorTracker and initErrorTracker route valid tunnels, put dsn in envelope header, override via options.tunnel, and fall back safely when empty or unsafe", async () => {
   function createCapturingFactory() {
     let capturedOptions;
     const envelopes = [];
@@ -2716,7 +2718,7 @@ test("createErrorTracker and initErrorTrackerFromSiteMeta route valid tunnels, p
 
   // 1. Valid same-origin relative path routes to /_/t with dsn in envelope header and application/x-sentry-envelope.
   const relCap = createCapturingFactory();
-  const relTracker = initErrorTrackerFromSiteMeta(
+  const relTracker = initErrorTracker(
     create(GetSiteMetaResponseSchema, {
       edition: "oss",
       errorTracking: create(ErrorTrackingConfigSchema, {
@@ -2759,7 +2761,7 @@ test("createErrorTracker and initErrorTrackerFromSiteMeta route valid tunnels, p
 
   // 3. options.tunnel overrides config.tunnel.
   const overrideCap = createCapturingFactory();
-  const overrideTracker = initErrorTrackerFromSiteMeta(
+  const overrideTracker = initErrorTracker(
     {
       edition: "oss",
       errorTracking: {

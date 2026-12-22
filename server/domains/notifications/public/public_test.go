@@ -79,7 +79,7 @@ func TestInboxPayloadIDsAndPreferenceContracts(t *testing.T) {
 		t.Fatalf("unexpected preference patch: %+v", patch)
 	}
 
-	templated := notifpub.CreateTemplatedInboxInput{
+	templated := notifpub.CreateTemplatedInboxItemInput{
 		Category: notifpub.CategorySystem,
 		Severity: notifpub.SeverityInfo,
 		DedupKey: "sys:notice:1",

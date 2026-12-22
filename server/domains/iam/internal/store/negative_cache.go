@@ -5,8 +5,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/felinics/memoh/v2/server/domains/iam/public"
 )
 
 const (
@@ -15,8 +13,6 @@ const (
 	negativeCacheMaxPerShard  = 256
 	negativeCacheEvictPerCall = 16
 )
-
-var _ public.NegativeCache = (*LocalNegativeCache)(nil)
 
 type (
 	// LocalNegativeCache is a sharded, bounded in-process negative-lookup cache for invalid or

@@ -1,13 +1,4 @@
 import type { Interceptor, StreamResponse } from "@connectrpc/connect";
-import type {
-  BrowserOptions,
-  Breadcrumb,
-  ErrorEvent,
-  Event,
-  EventHint,
-  SeverityLevel,
-  makeFetchTransport,
-} from "@sentry/browser";
 import { type MemohApiError, parseApiError } from "./errors.js";
 
 export {
@@ -88,7 +79,6 @@ const SENSITIVE_TAG_TERMS = [
 ] as const;
 
 const bufferingTrackers = /* @__PURE__ */ new WeakSet<ErrorTracker>();
-const clientPathRedactors = /* @__PURE__ */ new WeakMap<object, readonly RegExp[]>();
 
 export interface ErrorTrackingInitConfig {
   readonly dsn?: string;
@@ -100,17 +90,86 @@ export interface ErrorTrackingInitConfig {
   readonly tunnel?: string;
 }
 
-export type ErrorTrackerTransportFactory = NonNullable<BrowserOptions["transport"]>;
-export type ErrorTrackerTransport = ReturnType<ErrorTrackerTransportFactory>;
-export type ErrorTrackerTransportOptions = Parameters<typeof makeFetchTransport>[0];
-export type ErrorTrackerBreadcrumb = Breadcrumb;
-export type ErrorTrackerSeverityLevel = SeverityLevel;
+export type ErrorTrackerSeverityLevel = "fatal" | "error" | "warning" | "log" | "info" | "debug";
+
+export interface ErrorTrackerBreadcrumb {
+  type?: string;
+  level?: ErrorTrackerSeverityLevel;
+  event_id?: string;
+  category?: string;
+  message?: string;
+  data?: Record<string, unknown>;
+  timestamp?: number;
+}
+
+export type ErrorTrackerQueryParams =
+  | string
+  | Record<string, string>
+  | Array<[string, string]>;
+
+export interface ErrorTrackerEventRequest {
+  url?: string;
+  query_string?: ErrorTrackerQueryParams;
+  cookies?: unknown;
+  headers?: unknown;
+  data?: unknown;
+  env?: unknown;
+}
+
+export interface ErrorTrackerEvent {
+  type?: string;
+  user?: { id?: string | number };
+  request?: ErrorTrackerEventRequest;
+  message?: string;
+  logentry?: { message?: string };
+  exception?: { values?: Array<{ value?: string }> };
+  breadcrumbs?: ErrorTrackerBreadcrumb[];
+  contexts?: Record<string, Record<string, unknown> | undefined>;
+  tags?: Record<string, string | number | boolean | bigint | symbol | null | undefined>;
+  extra?: Record<string, unknown>;
+}
+
+export interface ErrorTrackerEventHint {
+  originalException?: unknown;
+  syntheticException?: Error | null;
+}
+
+export interface ErrorTrackerTransportOptions {
+  url?: string;
+  headers?: Record<string, string>;
+  fetchOptions?: RequestInit;
+}
+
+export interface ErrorTrackerTransportResponse {
+  statusCode?: number;
+  headers?: Record<string, string | null>;
+}
+
+export type ErrorTrackerEnvelopeItemHeader = Readonly<Record<string, unknown>> & {
+  readonly type?: string;
+};
+
+export type ErrorTrackerEnvelopeItem = readonly [ErrorTrackerEnvelopeItemHeader, unknown];
+
+export type ErrorTrackerEnvelope = readonly [
+  Readonly<Record<string, unknown>>,
+  readonly ErrorTrackerEnvelopeItem[],
+];
+
+export interface ErrorTrackerTransport {
+  send(envelope: ErrorTrackerEnvelope): PromiseLike<ErrorTrackerTransportResponse>;
+  flush(timeout?: number): PromiseLike<boolean>;
+}
+
+export type ErrorTrackerTransportFactory = (
+  options: ErrorTrackerTransportOptions,
+) => ErrorTrackerTransport;
 
 export interface ScrubErrorEventOptions {
   readonly pathRedactors?: readonly RegExp[];
 }
 
-export interface SiteMetaErrorTrackingSource {
+export interface ErrorTrackingSource {
   readonly edition?: string | null;
   readonly cellId?: string | null;
   readonly errorTracking?: ErrorTrackingInitConfig | null;
@@ -128,9 +187,9 @@ export interface ErrorTrackerOptions {
   readonly transportOptions?: Partial<ErrorTrackerTransportOptions>;
   readonly pathRedactors?: readonly RegExp[];
   readonly beforeSend?: (
-    event: ErrorEvent,
-    hint: EventHint,
-  ) => ErrorEvent | PromiseLike<ErrorEvent | null> | null;
+    event: ErrorTrackerEvent,
+    hint: ErrorTrackerEventHint,
+  ) => ErrorTrackerEvent | PromiseLike<ErrorTrackerEvent | null> | null;
 }
 
 export interface ErrorTrackingReplayOptions {
@@ -171,7 +230,7 @@ export interface ErrorExceptionMechanism {
 }
 
 export interface CaptureErrorContext {
-  readonly level?: SeverityLevel;
+  readonly level?: ErrorTrackerSeverityLevel;
   readonly tags?: Readonly<Record<string, string | number | boolean>>;
   readonly contexts?: Readonly<Record<string, Record<string, unknown>>>;
   readonly fingerprint?: readonly string[];
@@ -217,16 +276,16 @@ export interface ErrorTracker {
 }
 
 export interface ErrorTrackingRuntimeModule {
-  readonly initErrorTrackerFromSiteMeta: (
-    meta: SiteMetaErrorTrackingSource | null | undefined,
+  readonly initErrorTracker: (
+    source: ErrorTrackingSource | null | undefined,
     options?: ErrorTrackerOptions,
   ) => ErrorTracker;
 }
 
 export interface LazyErrorTrackerController {
   readonly tracker: ErrorTracker;
-  initFromSiteMeta(
-    siteMeta: SiteMetaErrorTrackingSource | null | undefined,
+  init(
+    source: ErrorTrackingSource | null | undefined,
     options?: ErrorTrackerOptions,
   ): Promise<void>;
   setPrincipal(principal: ErrorTrackerPrincipal | null): void;
@@ -242,21 +301,6 @@ export interface ReplayRecordingEventLike {
 interface BufferedExceptionEntry {
   readonly error: unknown;
   readonly context?: CaptureErrorContext;
-}
-
-export function registerClientPathRedactors(
-  client: object,
-  pathRedactors: readonly RegExp[] | undefined,
-): void {
-  if (pathRedactors && pathRedactors.length > 0) {
-    clientPathRedactors.set(client, [...pathRedactors]);
-  } else {
-    clientPathRedactors.delete(client);
-  }
-}
-
-export function getClientPathRedactors(client: object | undefined): readonly RegExp[] | undefined {
-  return client ? clientPathRedactors.get(client) : undefined;
 }
 
 export function resolveReplaySampleRate(
@@ -340,7 +384,7 @@ export function createNoopErrorTracker(): ErrorTracker {
 
 /**
  * Creates a zero-cost synchronous ErrorTracker proxy that stays Noop until
- * SiteMeta.errorTracking provides a non-empty DSN, lazily loading the browser
+ * the bootstrap source provides a non-empty DSN, lazily loading the browser
  * tracking runtime (and optional replay module when replay rates are enabled)
  * on demand so entry bundles stay completely free of them.
  */
@@ -456,14 +500,14 @@ export function createLazyErrorTracker(
 
   setBuffering(true);
 
-  async function initFromSiteMeta(
-    siteMeta: SiteMetaErrorTrackingSource | null | undefined,
+  async function init(
+    source: ErrorTrackingSource | null | undefined,
     options?: ErrorTrackerOptions,
   ): Promise<void> {
     if (initialized) {
       return;
     }
-    const dsn = nonEmpty(siteMeta?.errorTracking?.dsn);
+    const dsn = nonEmpty(source?.errorTracking?.dsn);
     if (!dsn) {
       setBuffering(false);
       clearBuffers();
@@ -485,7 +529,7 @@ export function createLazyErrorTracker(
         ...options,
         ...(mergedRedactors.length > 0 ? { pathRedactors: mergedRedactors } : {}),
       };
-      const nextTracker = runtime.initErrorTrackerFromSiteMeta(siteMeta, mergedOptions);
+      const nextTracker = runtime.initErrorTracker(source, mergedOptions);
       if (callEpoch !== epoch) {
         void nextTracker.close(0);
         return;
@@ -516,11 +560,11 @@ export function createLazyErrorTracker(
       uninstallGlobal = nextTracker.installGlobalHandlers();
 
       const replaySessionSampleRate = resolveReplaySampleRate(
-        siteMeta?.errorTracking?.replaySessionSampleRate,
+        source?.errorTracking?.replaySessionSampleRate,
         mergedOptions.replaySessionSampleRate,
       );
       const replayOnErrorSampleRate = resolveReplaySampleRate(
-        siteMeta?.errorTracking?.replayOnErrorSampleRate,
+        source?.errorTracking?.replayOnErrorSampleRate,
         mergedOptions.replayOnErrorSampleRate,
       );
       if (loadReplay && (replaySessionSampleRate > 0 || replayOnErrorSampleRate > 0)) {
@@ -570,7 +614,7 @@ export function createLazyErrorTracker(
 
   return {
     tracker,
-    initFromSiteMeta,
+    init,
     setPrincipal,
     teardown,
   };
@@ -658,15 +702,15 @@ export function scrubBreadcrumb<T extends ErrorTrackerBreadcrumb>(
   return next;
 }
 
-export function scrubErrorEvent(
-  event: ErrorEvent,
+export function scrubErrorEvent<T extends ErrorTrackerEvent>(
+  event: T,
   options?: ScrubErrorEventOptions,
-): ErrorEvent {
+): T {
   scrubCommonEventFields(event, options?.pathRedactors);
   return event;
 }
 
-export function scrubReplayEvent<T extends Event>(
+export function scrubReplayEvent<T extends ErrorTrackerEvent>(
   event: T,
   options?: ScrubErrorEventOptions,
 ): T {
@@ -775,7 +819,7 @@ export function scrubReplayRecordingEvent<T extends ReplayRecordingEventLike>(
 }
 
 function scrubCommonEventFields(
-  event: Event,
+  event: ErrorTrackerEvent,
   pathRedactors: readonly RegExp[] | undefined,
 ): void {
   if (event.user) {
@@ -1033,7 +1077,7 @@ function recordRpcBreadcrumb(
   code: string,
   requestId: string | null | undefined,
   traceId: string | null | undefined,
-  level: SeverityLevel,
+  level: ErrorTrackerSeverityLevel,
 ): void {
   const data: Record<string, string | number> = {
     procedure,
@@ -1237,9 +1281,9 @@ function applyPathRedactor(raw: string, pattern: RegExp): string {
 }
 
 function scrubQueryParams(
-  params: NonNullable<NonNullable<ErrorEvent["request"]>["query_string"]>,
+  params: ErrorTrackerQueryParams,
   pathRedactors?: readonly RegExp[],
-): NonNullable<NonNullable<ErrorEvent["request"]>["query_string"]> {
+): ErrorTrackerQueryParams {
   if (typeof params === "string") {
     return redactQuerySegment(scrubText(params, pathRedactors));
   }

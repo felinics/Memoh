@@ -1,6 +1,5 @@
 import { addIntegration, getClient, getReplay, replayIntegration } from "@sentry/browser";
 import {
-  getClientPathRedactors,
   resolveReplaySampleRate,
   scrubReplayRecordingEvent,
   type AttachReplayIntegrationOptions,
@@ -8,6 +7,7 @@ import {
   type ErrorTrackingReplayOptions,
   type ReplayRecordingEventLike,
 } from "./error-tracking-core.js";
+import { getClientPathRedactors } from "./error-tracking-redactors.js";
 
 export type {
   AttachReplayIntegrationOptions,

@@ -941,16 +941,14 @@ func TestStorePutHeadDeleteSanitizationAndRealStorageSeam(t *testing.T) {
 	_ = apperrtest.RequireCode(t, err, public.CodeAvatarNotFound)
 
 	// Real *storage.LocalStore round-trip upload/head/open/delete seam test.
-	localBackend, err := storage.NewStore(storage.StoreConfig{
+	localBackend, closeLocalBackend, err := storage.NewStore(storage.StoreConfig{
 		Driver: storage.DriverLocal,
 		Local:  storage.LocalConfig{Dir: t.TempDir()},
 	})
 	if err != nil {
 		t.Fatalf("storage.NewStore(local): %v", err)
 	}
-	if closer, ok := localBackend.(io.Closer); ok {
-		t.Cleanup(func() { _ = closer.Close() })
-	}
+	t.Cleanup(func() { _ = closeLocalBackend() })
 	localAvatarStore := avatar.NewStore(localBackend, nil)
 	localKey, err := localAvatarStore.NewTenantKey(public.NewTenantID())
 	if err != nil {

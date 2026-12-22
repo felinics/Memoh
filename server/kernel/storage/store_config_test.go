@@ -49,11 +49,11 @@ func TestStoreConfigDisabledAndUnknownDriver(t *testing.T) {
 		if err := cfg.ValidateEnvWithTransport(false, true); err != nil {
 			t.Fatalf("%s: ValidateEnvWithTransport(false, true) failed: %v", name, err)
 		}
-		st, err := storage.NewOptionalStore(cfg)
-		if err != nil || st != nil {
-			t.Fatalf("%s: NewOptionalStore() = (%v, %v), want (nil, nil)", name, st, err)
+		st, closeStore, err := storage.NewOptionalStore(cfg)
+		if err != nil || st != nil || closeStore != nil {
+			t.Fatalf("%s: NewOptionalStore() = (store=%v, hasCloser=%v, err=%v), want (nil, false, nil)", name, st, closeStore != nil, err)
 		}
-		if _, err := storage.NewStore(cfg); err == nil {
+		if _, _, err := storage.NewStore(cfg); err == nil {
 			t.Fatalf("%s: expected NewStore() on disabled driver to fail", name)
 		}
 	}
@@ -71,7 +71,7 @@ func TestStoreConfigDisabledAndUnknownDriver(t *testing.T) {
 		if err := cfg.ValidateEnv(true); err == nil {
 			t.Fatalf("driver %q: expected ValidateEnv(true) error", badDriver)
 		}
-		if _, err := storage.NewOptionalStore(cfg); err == nil {
+		if _, _, err := storage.NewOptionalStore(cfg); err == nil {
 			t.Fatalf("driver %q: expected NewOptionalStore() error", badDriver)
 		}
 	}
@@ -88,7 +88,7 @@ func TestStoreConfigDisabledAndUnknownDriver(t *testing.T) {
 		if err := cfg.ValidateEnv(false); err == nil {
 			t.Fatalf("%s: expected ValidateEnv(false) error", name)
 		}
-		if _, err := storage.NewOptionalStore(cfg); err == nil {
+		if _, _, err := storage.NewOptionalStore(cfg); err == nil {
 			t.Fatalf("%s: expected NewOptionalStore() error", name)
 		}
 	}
@@ -117,7 +117,7 @@ func TestStoreConfigDisabledAndUnknownDriver(t *testing.T) {
 		if err := cfg.ValidateEnv(true); err == nil {
 			t.Fatalf("%s: expected ValidateEnv(true) error", name)
 		}
-		if _, err := storage.NewOptionalStore(cfg); err == nil {
+		if _, _, err := storage.NewOptionalStore(cfg); err == nil {
 			t.Fatalf("%s: expected NewOptionalStore() error", name)
 		}
 	}
@@ -145,27 +145,30 @@ func TestStoreConfigLocalDriverValidationAndConstruction(t *testing.T) {
 		t.Fatalf("NormalizedPublicBaseURL() = %q, want https://avatars.example.com/static", got)
 	}
 
-	st, err := storage.NewOptionalStore(valid)
+	st, closeStore, err := storage.NewOptionalStore(valid)
 	if err != nil {
 		t.Fatalf("NewOptionalStore(local) failed: %v", err)
 	}
-	ls, ok := st.(*storage.LocalStore)
-	if !ok {
+	if closeStore == nil {
+		t.Fatal("NewOptionalStore(local) returned nil closer")
+	}
+	if _, ok := st.(*storage.LocalStore); !ok {
 		t.Fatalf("expected *storage.LocalStore, got %T", st)
 	}
-	t.Cleanup(func() { _ = ls.Close() })
+	t.Cleanup(func() { _ = closeStore() })
 
-	// Minimal literal StoreConfig resolves defaults in NewStore.
-	minimal, err := storage.NewStore(storage.StoreConfig{
+	// Minimal literal StoreConfig resolves defaults in NewStore and returns an explicit closer.
+	minimal, closeMinimal, err := storage.NewStore(storage.StoreConfig{
 		Driver: storage.DriverLocal,
 		Local:  storage.LocalConfig{Dir: t.TempDir()},
 	})
 	if err != nil {
 		t.Fatalf("NewStore(minimal local) failed: %v", err)
 	}
-	if closer, ok := minimal.(io.Closer); ok {
-		t.Cleanup(func() { _ = closer.Close() })
+	if minimal == nil || closeMinimal == nil {
+		t.Fatalf("NewStore(minimal local) returned store=%v hasCloser=%v", minimal, closeMinimal != nil)
 	}
+	t.Cleanup(func() { _ = closeMinimal() })
 
 	badLocalCases := map[string]func(*storage.StoreConfig){
 		"missing_dir":        func(c *storage.StoreConfig) { c.Local.Dir = "" },
@@ -191,7 +194,7 @@ func TestStoreConfigLocalDriverValidationAndConstruction(t *testing.T) {
 	// Cross-driver S3 fields must also be rejected by NewStore even when Resolve runs.
 	s3LeakCfg := valid
 	s3LeakCfg.S3.HTTP = httpclient.Config{Timeout: 10 * time.Second}
-	if _, err := storage.NewStore(s3LeakCfg); err == nil {
+	if _, _, err := storage.NewStore(s3LeakCfg); err == nil {
 		t.Fatal("expected NewStore to reject local driver with partial S3.HTTP settings")
 	}
 }
@@ -229,7 +232,7 @@ func TestStoreConfigS3DriverValidationAndReuseClient(t *testing.T) {
 	if err := emptyS3.ValidateEnv(true); err == nil {
 		t.Fatal("expected driver=s3 with empty S3 settings to fail ValidateEnv(true)")
 	}
-	if _, err := storage.NewOptionalStore(emptyS3); err == nil {
+	if _, _, err := storage.NewOptionalStore(emptyS3); err == nil {
 		t.Fatal("expected NewOptionalStore(driver=s3 with empty S3) to fail")
 	}
 
@@ -250,7 +253,7 @@ func TestStoreConfigS3DriverValidationAndReuseClient(t *testing.T) {
 		if err := badCTCfg.ValidateEnv(true); err == nil {
 			t.Fatalf("driver=s3 allowed_content_types %q: expected ValidateEnv(true) error", badCT)
 		}
-		if _, err := storage.NewStore(badCTCfg); err == nil {
+		if _, _, err := storage.NewStore(badCTCfg); err == nil {
 			t.Fatalf("driver=s3 allowed_content_types %q: expected NewStore() error", badCT)
 		}
 	}
@@ -260,10 +263,10 @@ func TestStoreConfigS3DriverValidationAndReuseClient(t *testing.T) {
 		if err := badRegionCfg.Resolve().Validate(); err == nil {
 			t.Fatalf("driver=s3 region %q: Resolve() must not mask control chars", badRegion)
 		}
-		if _, err := storage.NewStore(badRegionCfg); err == nil {
+		if _, _, err := storage.NewStore(badRegionCfg); err == nil {
 			t.Fatalf("driver=s3 region %q: expected NewStore() error", badRegion)
 		}
-		if _, err := storage.NewOptionalStore(badRegionCfg); err == nil {
+		if _, _, err := storage.NewOptionalStore(badRegionCfg); err == nil {
 			t.Fatalf("driver=s3 region %q: expected NewOptionalStore() error", badRegion)
 		}
 	}
@@ -303,7 +306,7 @@ func TestStoreConfigS3DriverValidationAndReuseClient(t *testing.T) {
 	}))
 	srv.Start()
 
-	s3Store, err := storage.NewOptionalStore(storage.StoreConfig{
+	s3Store, closeS3Store, err := storage.NewOptionalStore(storage.StoreConfig{
 		Driver: storage.DriverS3,
 		S3: storage.S3StoreConfig{
 			Endpoint:        srv.URL,
@@ -316,6 +319,14 @@ func TestStoreConfigS3DriverValidationAndReuseClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewOptionalStore(s3) failed: %v", err)
 	}
+	if closeS3Store == nil {
+		t.Fatal("NewOptionalStore(s3) returned nil closer")
+	}
+	t.Cleanup(func() {
+		if closeErr := closeS3Store(); closeErr != nil {
+			t.Errorf("closeS3Store() failed: %v", closeErr)
+		}
+	})
 	if _, ok := s3Store.(*storage.Client); !ok {
 		t.Fatalf("expected *storage.Client for DriverS3, got %T", s3Store)
 	}

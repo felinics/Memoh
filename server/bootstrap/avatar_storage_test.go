@@ -1,7 +1,6 @@
 package bootstrap_test
 
 import (
-	"io"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -17,13 +16,14 @@ import (
 
 type spyClosableStore struct {
 	storage.Store
-	closed atomic.Int32
+	closeFn func() error
+	closed  atomic.Int32
 }
 
 func (s *spyClosableStore) Close() error {
 	s.closed.Add(1)
-	if closer, ok := s.Store.(io.Closer); ok {
-		return closer.Close()
+	if s.closeFn != nil {
+		return s.closeFn()
 	}
 	return nil
 }
@@ -35,9 +35,9 @@ func TestIAMAvatarStorageConfigAndFeatureCapability(t *testing.T) {
 	noAvatarCfg := bootstrap.DefaultAPIConfig()
 	var seenNoAvatarRT bootstrap.CoreRuntime
 	noAvatarAsm, err := bootstrap.AssembleWithExtension(noAvatarCfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Overlay {
 			seenNoAvatarRT = rt
-			return bootstrap.Extension{}
+			return bootstrap.Overlay{}
 		},
 	})
 	if err != nil {
@@ -47,8 +47,8 @@ func TestIAMAvatarStorageConfigAndFeatureCapability(t *testing.T) {
 	if slices.Contains(noAvatarAsm.IAM.SiteFeatures(), "iam.avatar_upload") {
 		t.Fatalf("omitted iam.avatar_storage must NOT enable iam.avatar_upload, got features=%v", noAvatarAsm.IAM.SiteFeatures())
 	}
-	if seenNoAvatarRT.IAMAvatarsEnabled || seenNoAvatarRT.IAMAvatarBaseURL != "" {
-		t.Fatalf("expected disabled CoreRuntime avatar fields, got enabled=%v base=%q", seenNoAvatarRT.IAMAvatarsEnabled, seenNoAvatarRT.IAMAvatarBaseURL)
+	if seenNoAvatarRT.IAMAvatarBaseURL != "" {
+		t.Fatalf("expected empty CoreRuntime.IAMAvatarBaseURL when disabled, got %q", seenNoAvatarRT.IAMAvatarBaseURL)
 	}
 
 	// 2. Partial iam.avatar_storage fails fast during Assemble via storage.NewOptionalStore.
@@ -70,9 +70,9 @@ func TestIAMAvatarStorageConfigAndFeatureCapability(t *testing.T) {
 	}
 	var seenLocalRT bootstrap.CoreRuntime
 	localAsm, err := bootstrap.AssembleWithExtension(localCfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Overlay {
 			seenLocalRT = rt
-			return bootstrap.Extension{}
+			return bootstrap.Overlay{}
 		},
 	})
 	if err != nil {
@@ -82,8 +82,8 @@ func TestIAMAvatarStorageConfigAndFeatureCapability(t *testing.T) {
 		t.Fatalf("expected iam.avatar_upload in SiteFeatures for local driver, got %v", localAsm.IAM.SiteFeatures())
 	}
 	wantProxyBase := "https://api.memoh.example" + iampub.AvatarRoutePrefix
-	if !seenLocalRT.IAMAvatarsEnabled || seenLocalRT.IAMAvatarBaseURL != wantProxyBase {
-		t.Fatalf("local CoreRuntime = (enabled=%v, base=%q), want (true, %q)", seenLocalRT.IAMAvatarsEnabled, seenLocalRT.IAMAvatarBaseURL, wantProxyBase)
+	if seenLocalRT.IAMAvatarBaseURL != wantProxyBase {
+		t.Fatalf("local CoreRuntime.IAMAvatarBaseURL = %q, want %q", seenLocalRT.IAMAvatarBaseURL, wantProxyBase)
 	}
 	if !hasRoutePrefix(localAsm.PublicRouter, iampub.AvatarRoutePrefix) {
 		t.Fatal("expected Mode B local driver without public_base_url to register /auth/v1/avatars/* route")
@@ -102,9 +102,9 @@ func TestIAMAvatarStorageConfigAndFeatureCapability(t *testing.T) {
 	}
 	var seenBlankBaseRT bootstrap.CoreRuntime
 	blankBaseAsm, err := bootstrap.AssembleWithExtension(blankBaseCfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Overlay {
 			seenBlankBaseRT = rt
-			return bootstrap.Extension{}
+			return bootstrap.Overlay{}
 		},
 	})
 	if err != nil {
@@ -112,8 +112,8 @@ func TestIAMAvatarStorageConfigAndFeatureCapability(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = blankBaseAsm.Close() })
 	wantDefaultProxyBase := iam.DefaultConfig().PublicBaseURL + iampub.AvatarRoutePrefix
-	if !seenBlankBaseRT.IAMAvatarsEnabled || seenBlankBaseRT.IAMAvatarBaseURL != wantDefaultProxyBase {
-		t.Fatalf("blank PublicBaseURL CoreRuntime = (enabled=%v, base=%q), want (true, %q)", seenBlankBaseRT.IAMAvatarsEnabled, seenBlankBaseRT.IAMAvatarBaseURL, wantDefaultProxyBase)
+	if seenBlankBaseRT.IAMAvatarBaseURL != wantDefaultProxyBase {
+		t.Fatalf("blank PublicBaseURL CoreRuntime.IAMAvatarBaseURL = %q, want %q", seenBlankBaseRT.IAMAvatarBaseURL, wantDefaultProxyBase)
 	}
 
 	// 4. S3 driver with external CDN public_base_url (Mode A) sets IAMAvatarBaseURL to CDN base
@@ -133,9 +133,9 @@ func TestIAMAvatarStorageConfigAndFeatureCapability(t *testing.T) {
 	}
 	var seenCDNRT bootstrap.CoreRuntime
 	cdnAsm, err := bootstrap.AssembleWithExtension(cdnCfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Overlay {
 			seenCDNRT = rt
-			return bootstrap.Extension{}
+			return bootstrap.Overlay{}
 		},
 	})
 	if err != nil {
@@ -145,8 +145,8 @@ func TestIAMAvatarStorageConfigAndFeatureCapability(t *testing.T) {
 	if !slices.Contains(cdnAsm.IAM.SiteFeatures(), "iam.avatar_upload") {
 		t.Fatalf("expected iam.avatar_upload in SiteFeatures for S3+CDN, got %v", cdnAsm.IAM.SiteFeatures())
 	}
-	if !seenCDNRT.IAMAvatarsEnabled || seenCDNRT.IAMAvatarBaseURL != "https://avatars.memoh.example" {
-		t.Fatalf("CDN CoreRuntime = (enabled=%v, base=%q), want (true, https://avatars.memoh.example)", seenCDNRT.IAMAvatarsEnabled, seenCDNRT.IAMAvatarBaseURL)
+	if seenCDNRT.IAMAvatarBaseURL != "https://avatars.memoh.example" {
+		t.Fatalf("CDN CoreRuntime.IAMAvatarBaseURL = %q, want https://avatars.memoh.example", seenCDNRT.IAMAvatarBaseURL)
 	}
 	if hasRoutePrefix(cdnAsm.PublicRouter, iampub.AvatarRoutePrefix) {
 		t.Fatal("expected Mode A (public_base_url set) to disable /auth/v1/avatars/* origin proxy route")
@@ -154,14 +154,14 @@ func TestIAMAvatarStorageConfigAndFeatureCapability(t *testing.T) {
 
 	// 5. Explicit InfraDeps.IAMAvatarStorage injection enables iam.avatar_upload without YAML config
 	//    and is NOT closed by Assembly.Close() because the caller retains ownership.
-	rawLocal, err := storage.NewStore(storage.StoreConfig{
+	rawLocal, closeLocal, err := storage.NewStore(storage.StoreConfig{
 		Driver: storage.DriverLocal,
 		Local:  storage.LocalConfig{Dir: t.TempDir()},
 	})
 	if err != nil {
 		t.Fatalf("storage.NewStore: %v", err)
 	}
-	injected := &spyClosableStore{Store: rawLocal}
+	injected := &spyClosableStore{Store: rawLocal, closeFn: closeLocal}
 	t.Cleanup(func() { _ = injected.Close() })
 
 	injectedAsm, err := bootstrap.Assemble(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{

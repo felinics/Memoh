@@ -554,7 +554,7 @@ func (s *Service) canBindTenantScope(in public.CredentialRequest, row store.Reso
 	if row.ScopedTenantID != nil && in.TenantID != row.ScopedTenantID.UUID() {
 		return false
 	}
-	restore := in.RestoreTenant && in.Kind == authctx.CredentialSession && !row.TenantSuspended
+	restore := in.AllowPendingDeletionTenant && in.Kind == authctx.CredentialSession && !row.TenantSuspended
 	suspendedLifeline := row.TenantStatus == public.TenantActive && row.TenantSuspended && in.Kind == authctx.CredentialSession
 	tenantVisible := (row.TenantStatus == public.TenantActive && !row.TenantSuspended) || suspendedLifeline || (restore && row.TenantStatus == public.TenantPendingDeletion)
 	return tenantVisible && s.policy.ValidTenantRole(row.TenantRole) && (!restore || s.policy.IsOwnerRole(row.TenantRole))
@@ -563,7 +563,7 @@ func (s *Service) canBindTenantScope(in public.CredentialRequest, row store.Reso
 func (s *Service) resolveTenantPermissions(in public.CredentialRequest, row store.ResolvedUserCredential) []authctx.Permission {
 	perms := s.policy.RolePermissions(row.TenantRole)
 	switch {
-	case in.RestoreTenant && in.Kind == authctx.CredentialSession && row.TenantStatus == public.TenantPendingDeletion && !row.TenantSuspended:
+	case in.AllowPendingDeletionTenant && in.Kind == authctx.CredentialSession && row.TenantStatus == public.TenantPendingDeletion && !row.TenantSuspended:
 		perms = []authctx.Permission{public.PermTenantDelete}
 	case row.TenantSuspended && in.Kind == authctx.CredentialSession:
 		perms = s.policy.FilterSuspendedLifeline(perms)

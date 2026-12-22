@@ -3,11 +3,13 @@ package iamtest
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -18,11 +20,10 @@ import (
 const defaultAuthorizeOrigin = "https://idp.example.com"
 
 var (
-	_ public.NegativeCache         = (*FakeNegativeCache)(nil)
-	_ iamspi.IdentityProvider      = (*StubIdentityProvider)(nil)
-	_ iamspi.OutboundMailer        = (*FakeOutboundMailer)(nil)
-	_ iamspi.SignupAdmissionHook   = (*FakeSignupAdmissionHook)(nil)
-	_ iamspi.AdmissionTicketIssuer = (*FakeSignupAdmissionHook)(nil)
+	_ shared.NegativeCache           = (*FakeNegativeCache)(nil)
+	_ iamspi.IdentityProvider        = (*StubIdentityProvider)(nil)
+	_ iamspi.OutboundMailer          = (*FakeOutboundMailer)(nil)
+	_ iamspi.SignupAdmissionProvider = (*FakeSignupAdmissionProvider)(nil)
 )
 
 // FakeNegativeCache is a thread-safe in-memory NegativeCache tracking cache hits.
@@ -42,11 +43,10 @@ type FakeWebAuthnProvider struct {
 	Err                error
 }
 
-// StubIdentityProvider is a configurable iamspi.IdentityProvider fake for customer and staff OAuth tests.
+// StubIdentityProvider is a configurable iamspi.IdentityProvider fake for customer OAuth tests.
 type StubIdentityProvider struct {
 	ProviderName        string
 	ProviderDisplayName string
-	IdentityPlane       iamspi.IdentityPlane
 	Method              string
 	CrossSitePost       bool
 	AuthEmail           bool
@@ -74,15 +74,15 @@ type FakeOutboundMailer struct {
 	tenantInvitations   []iamspi.TenantInvitationMail
 }
 
-// FakeSignupAdmissionHook is a thread-safe configurable iamspi.SignupAdmissionHook for unit tests.
-type FakeSignupAdmissionHook struct {
+// FakeSignupAdmissionProvider is a thread-safe configurable iamspi.SignupAdmissionProvider for unit tests.
+type FakeSignupAdmissionProvider struct {
 	mu                     sync.Mutex
 	policyOverride         *public.AdmissionPolicy
-	redirectPath           string
-	approvedEmails         map[string]iamspi.TenantSignupPrepared
+	approvedEmails         map[string]iamspi.SignupAdmissionProfile
 	validInviteCodes       map[string]uuid.UUID
 	enqueuedEmails         []string
 	enqueuedInputs         []iamspi.RestrictedSignupInput
+	convertedEmails        []string
 	erasedEmails           []string
 	admissionTicket        string
 	admissionTicketTTL     time.Duration
@@ -175,9 +175,8 @@ func (f *FakeWebAuthnProvider) beginOutputs() (string, []byte, error) {
 	return opts, append([]byte(nil), state...), nil
 }
 
-func (p *StubIdentityProvider) Name() string                { return p.ProviderName }
-func (p *StubIdentityProvider) DisplayName() string         { return p.ProviderDisplayName }
-func (p *StubIdentityProvider) Plane() iamspi.IdentityPlane { return p.IdentityPlane }
+func (p *StubIdentityProvider) Name() string        { return p.ProviderName }
+func (p *StubIdentityProvider) DisplayName() string { return p.ProviderDisplayName }
 
 func (p *StubIdentityProvider) CallbackMethod() string {
 	if p.Method != "" {
@@ -312,17 +311,16 @@ func (m *FakeOutboundMailer) batchItem(kind, dedupKey string) (jobs.BatchItem, e
 	}, nil
 }
 
-// NewFakeSignupAdmissionHook constructs an initialized FakeSignupAdmissionHook.
-func NewFakeSignupAdmissionHook() *FakeSignupAdmissionHook {
-	return &FakeSignupAdmissionHook{
-		redirectPath:     "/waitlist",
-		approvedEmails:   make(map[string]iamspi.TenantSignupPrepared),
+// NewFakeSignupAdmissionProvider constructs an initialized FakeSignupAdmissionProvider.
+func NewFakeSignupAdmissionProvider() *FakeSignupAdmissionProvider {
+	return &FakeSignupAdmissionProvider{
+		approvedEmails:   make(map[string]iamspi.SignupAdmissionProfile),
 		validInviteCodes: make(map[string]uuid.UUID),
 	}
 }
 
 // SetPolicyOverride sets or clears an admission policy override returned by EffectivePolicy / EffectivePolicyTx.
-func (h *FakeSignupAdmissionHook) SetPolicyOverride(policy *public.AdmissionPolicy) {
+func (h *FakeSignupAdmissionProvider) SetPolicyOverride(policy *public.AdmissionPolicy) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if policy == nil {
@@ -334,17 +332,17 @@ func (h *FakeSignupAdmissionHook) SetPolicyOverride(policy *public.AdmissionPoli
 }
 
 // ApproveEmail marks normalizedEmail as pre-approved with optional fallback display name and locale.
-func (h *FakeSignupAdmissionHook) ApproveEmail(normalizedEmail, fallbackName, fallbackLocale string) {
+func (h *FakeSignupAdmissionProvider) ApproveEmail(normalizedEmail, fallbackName, fallbackLocale string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.approvedEmails[normalizedEmail] = iamspi.TenantSignupPrepared{
+	h.approvedEmails[normalizedEmail] = iamspi.SignupAdmissionProfile{
 		FallbackDisplayName: fallbackName,
 		FallbackLocale:      fallbackLocale,
 	}
 }
 
 // SeedInviteCode registers code as a valid one-time signup invitation grant.
-func (h *FakeSignupAdmissionHook) SeedInviteCode(code string, id uuid.UUID) {
+func (h *FakeSignupAdmissionProvider) SeedInviteCode(code string, id uuid.UUID) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if id == uuid.Nil() {
@@ -354,26 +352,26 @@ func (h *FakeSignupAdmissionHook) SeedInviteCode(code string, id uuid.UUID) {
 }
 
 // EnqueuedEmails returns all emails enqueued via DecideRestrictedSignupTx under waitlist_enabled.
-func (h *FakeSignupAdmissionHook) EnqueuedEmails() []string {
+func (h *FakeSignupAdmissionProvider) EnqueuedEmails() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]string(nil), h.enqueuedEmails...)
 }
 
 // EnqueuedInputs returns all RestrictedSignupInput payloads recorded via DecideRestrictedSignupTx under waitlist_enabled.
-func (h *FakeSignupAdmissionHook) EnqueuedInputs() []iamspi.RestrictedSignupInput {
+func (h *FakeSignupAdmissionProvider) EnqueuedInputs() []iamspi.RestrictedSignupInput {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]iamspi.RestrictedSignupInput(nil), h.enqueuedInputs...)
 }
 
 // SetAdmissionTicket configures the raw ticket (and optional error) returned by IssueAdmissionTicket.
-func (h *FakeSignupAdmissionHook) SetAdmissionTicket(ticket string, err error) {
+func (h *FakeSignupAdmissionProvider) SetAdmissionTicket(ticket string, err error) {
 	h.SetAdmissionTicketWithTTL(ticket, 0, err)
 }
 
 // SetAdmissionTicketWithTTL configures the raw ticket, lifetime, and optional error returned by IssueAdmissionTicket.
-func (h *FakeSignupAdmissionHook) SetAdmissionTicketWithTTL(ticket string, ttl time.Duration, err error) {
+func (h *FakeSignupAdmissionProvider) SetAdmissionTicketWithTTL(ticket string, ttl time.Duration, err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.admissionTicket = ticket
@@ -382,20 +380,27 @@ func (h *FakeSignupAdmissionHook) SetAdmissionTicketWithTTL(ticket string, ttl t
 }
 
 // IssuedAdmissionTickets returns all AdmissionTicketInput payloads passed to IssueAdmissionTicket.
-func (h *FakeSignupAdmissionHook) IssuedAdmissionTickets() []iamspi.AdmissionTicketInput {
+func (h *FakeSignupAdmissionProvider) IssuedAdmissionTickets() []iamspi.AdmissionTicketInput {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]iamspi.AdmissionTicketInput(nil), h.issuedAdmissionTickets...)
 }
 
+// ConvertedEmails returns all emails converted via ConsumeSignupAdmissionTx.
+func (h *FakeSignupAdmissionProvider) ConvertedEmails() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.convertedEmails...)
+}
+
 // ErasedEmails returns all emails erased via EraseCustomerAdmissionTx.
-func (h *FakeSignupAdmissionHook) ErasedEmails() []string {
+func (h *FakeSignupAdmissionProvider) ErasedEmails() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]string(nil), h.erasedEmails...)
 }
 
-func (h *FakeSignupAdmissionHook) EffectivePolicy(_ context.Context, fallback public.AdmissionPolicy) public.AdmissionPolicy {
+func (h *FakeSignupAdmissionProvider) EffectivePolicy(_ context.Context, fallback public.AdmissionPolicy) public.AdmissionPolicy {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.policyOverride != nil {
@@ -404,45 +409,24 @@ func (h *FakeSignupAdmissionHook) EffectivePolicy(_ context.Context, fallback pu
 	return fallback
 }
 
-func (h *FakeSignupAdmissionHook) RestrictedSignupRedirectPath(defaultPath string) string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.redirectPath != "" {
-		return h.redirectPath
-	}
-	return defaultPath
-}
-
-func (h *FakeSignupAdmissionHook) EffectivePolicyTx(ctx context.Context, _ db.GlobalReader, fallback public.AdmissionPolicy) (public.AdmissionPolicy, error) {
+func (h *FakeSignupAdmissionProvider) EffectivePolicyTx(ctx context.Context, _ db.GlobalReader, fallback public.AdmissionPolicy) (public.AdmissionPolicy, error) {
 	return h.EffectivePolicy(ctx, fallback), nil
 }
 
-func (h *FakeSignupAdmissionHook) HasRestrictedSignupGrantTx(_ context.Context, _ db.GlobalTx, normalizedEmail, signupInviteCode string, _ time.Time) (bool, error) {
+func (h *FakeSignupAdmissionProvider) CheckSignupGrantTx(_ context.Context, _ db.WriteTx, in iamspi.SignupGrantCheckInput) (iamspi.SignupGrantCheck, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, ok := h.approvedEmails[normalizedEmail]; ok {
-		return true, nil
+	var out iamspi.SignupGrantCheck
+	if in.SignupInviteCode != "" {
+		_, out.InviteCodeValid = h.validInviteCodes[in.SignupInviteCode]
 	}
-	if signupInviteCode != "" {
-		_, ok := h.validInviteCodes[signupInviteCode]
-		return ok, nil
-	}
-	return false, nil
+	_, out.Preapproved = h.approvedEmails[in.EmailNormalized]
+	return out, nil
 }
 
-func (h *FakeSignupAdmissionHook) ValidateSignupInviteForKnownEmailTx(_ context.Context, _ db.GlobalTx, _, signupInviteCode string, _ time.Time) (bool, error) {
+func (h *FakeSignupAdmissionProvider) DecideRestrictedSignupTx(_ context.Context, _ db.WriteTx, in iamspi.RestrictedSignupInput) (iamspi.RestrictedSignupDecision, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	_, ok := h.validInviteCodes[signupInviteCode]
-	return ok, nil
-}
-
-func (h *FakeSignupAdmissionHook) DecideRestrictedSignupTx(_ context.Context, _ db.GlobalTx, in iamspi.RestrictedSignupInput) (iamspi.RestrictedSignupDecision, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, ok := h.approvedEmails[in.EmailNormalized]; ok {
-		return iamspi.RestrictedSignupDecision{Allowed: true}, nil
-	}
 	if in.SignupInviteCode != "" {
 		id, ok := h.validInviteCodes[in.SignupInviteCode]
 		if !ok {
@@ -450,10 +434,10 @@ func (h *FakeSignupAdmissionHook) DecideRestrictedSignupTx(_ context.Context, _ 
 		}
 		return iamspi.RestrictedSignupDecision{Allowed: true, GrantID: id}, nil
 	}
-	if in.TenantInvitationMatched && !in.Policy.AllowTenantInviteSignup {
-		return iamspi.RestrictedSignupDecision{}, apperr.New(apperr.KindPrecondition, public.CodeTenantInviteSignupDisabled, "tenant invitations cannot register new accounts right now")
+	if profile, ok := h.approvedEmails[in.EmailNormalized]; ok {
+		return iamspi.RestrictedSignupDecision{Allowed: true, FallbackDisplayName: profile.FallbackDisplayName}, nil
 	}
-	if in.Policy.WaitlistEnabled {
+	if in.AllowWaitlistEnqueue {
 		h.enqueuedEmails = append(h.enqueuedEmails, in.EmailNormalized)
 		h.enqueuedInputs = append(h.enqueuedInputs, in)
 		return iamspi.RestrictedSignupDecision{Outcome: public.AuthOutcomeWaitlistRequired}, nil
@@ -461,27 +445,27 @@ func (h *FakeSignupAdmissionHook) DecideRestrictedSignupTx(_ context.Context, _ 
 	return iamspi.RestrictedSignupDecision{Outcome: public.AuthOutcomeInviteRequired}, nil
 }
 
-func (h *FakeSignupAdmissionHook) PrepareSignupInTenantTx(_ context.Context, _ db.Tx, in iamspi.TenantSignupPrepareInput) (iamspi.TenantSignupPrepared, error) {
+func (h *FakeSignupAdmissionProvider) ConsumeSignupAdmissionTx(_ context.Context, _ db.WriteTx, in iamspi.SignupConsumeInput) (iamspi.SignupAdmissionProfile, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	prep, approved := h.approvedEmails[in.EmailNormalized]
-	if !in.GrantRequired || approved {
-		return prep, nil
-	}
-	if in.GrantID != uuid.Nil() && in.SignupInviteCode != "" {
-		if id, ok := h.validInviteCodes[in.SignupInviteCode]; ok && id == in.GrantID {
-			delete(h.validInviteCodes, in.SignupInviteCode)
-			return prep, nil
+	profile, approved := h.approvedEmails[in.EmailNormalized]
+	if in.GrantRequired && !approved {
+		if in.GrantID == uuid.Nil() || in.SignupInviteCode == "" {
+			return iamspi.SignupAdmissionProfile{}, iamspi.ErrSignupAdmissionChanged
 		}
+		id, ok := h.validInviteCodes[in.SignupInviteCode]
+		if !ok || id != in.GrantID {
+			return iamspi.SignupAdmissionProfile{}, iamspi.ErrSignupAdmissionChanged
+		}
+		delete(h.validInviteCodes, in.SignupInviteCode)
 	}
-	return iamspi.TenantSignupPrepared{}, iamspi.ErrSignupAdmissionChanged
+	if !slices.Contains(h.convertedEmails, in.EmailNormalized) {
+		h.convertedEmails = append(h.convertedEmails, in.EmailNormalized)
+	}
+	return profile, nil
 }
 
-func (h *FakeSignupAdmissionHook) FinalizeSignupInTenantTx(_ context.Context, _ db.Tx, _ string, _ time.Time) error {
-	return nil
-}
-
-func (h *FakeSignupAdmissionHook) EraseCustomerAdmissionTx(_ context.Context, _ db.GlobalTx, _ public.UserID, emailNormalized string) error {
+func (h *FakeSignupAdmissionProvider) EraseCustomerAdmissionTx(_ context.Context, _ db.GlobalTx, _ public.UserID, emailNormalized string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.approvedEmails, emailNormalized)
@@ -490,7 +474,7 @@ func (h *FakeSignupAdmissionHook) EraseCustomerAdmissionTx(_ context.Context, _ 
 }
 
 // IssueAdmissionTicket records the verified admission ticket request and returns the configured ticket and TTL.
-func (h *FakeSignupAdmissionHook) IssueAdmissionTicket(_ context.Context, in iamspi.AdmissionTicketInput) (iamspi.IssuedAdmissionTicket, error) {
+func (h *FakeSignupAdmissionProvider) IssueAdmissionTicket(_ context.Context, in iamspi.AdmissionTicketInput) (iamspi.IssuedAdmissionTicket, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.issuedAdmissionTickets = append(h.issuedAdmissionTickets, in)

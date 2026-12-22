@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { create } from "@bufbuild/protobuf";
 import * as customerSdk from "../node_modules/.cache/api-sdk-test/index.js";
 import * as internalSdk from "../node_modules/.cache/api-sdk-test/internal.js";
+import * as errorTrackingSdk from "../node_modules/.cache/api-sdk-test/error-tracking.js";
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const genMemohDir = join(pkgRoot, "src", "gen", "memoh");
@@ -478,13 +479,17 @@ test("OSS error-tracking sources contain zero hardcoded Telegram bot path regexe
   }
 });
 
-test("OSS error-tracking-core contains zero runtime @sentry/browser value imports and core/index never import Replay", () => {
+test("OSS error-tracking-core and root index never import @sentry/* or eagerly re-export runtime/replay/internal shims", () => {
   const coreSrc = readFileSync(join(pkgRoot, "src", "error-tracking-core.ts"), "utf8");
   const runtimeSrc = readFileSync(join(pkgRoot, "src", "error-tracking.ts"), "utf8");
   const indexSrc = readFileSync(join(pkgRoot, "src", "index.ts"), "utf8");
 
-  const valueSentryImport = /import\s+(?!type\b)[^;]*from\s+["']@sentry\/(?:browser|replay)["']/;
-  assert.equal(valueSentryImport.test(coreSrc), false);
+  assert.equal(coreSrc.includes("@sentry/"), false, "error-tracking-core.ts must not reference @sentry/*");
+  assert.equal(
+    indexSrc.includes("./error-tracking.js"),
+    false,
+    "index.ts must not eagerly re-export ./error-tracking.js",
+  );
 
   for (const [label, src] of [
     ["error-tracking-core.ts", coreSrc],
@@ -504,6 +509,15 @@ test("OSS error-tracking-core contains zero runtime @sentry/browser value import
   assert.equal(Array.isArray(customerSdk.SAFE_UI_QUERY_KEYS), true);
   assert.equal(Object.isFrozen(customerSdk.SAFE_UI_QUERY_KEYS), true);
   assert.equal(customerSdk.SAFE_UI_QUERY_KEYS.length, 25);
+  assert.equal("createErrorTracker" in customerSdk, false);
+  assert.equal("initErrorTracker" in customerSdk, false);
+  assert.equal("initErrorTrackerFromSiteMeta" in customerSdk, false);
+  assert.equal("registerClientPathRedactors" in customerSdk, false);
+  assert.equal("getClientPathRedactors" in customerSdk, false);
+  assert.equal("registerClientPathRedactors" in errorTrackingSdk, false);
+  assert.equal("getClientPathRedactors" in errorTrackingSdk, false);
+  assert.equal(typeof errorTrackingSdk.createErrorTracker, "function");
+  assert.equal(typeof errorTrackingSdk.initErrorTracker, "function");
   assert.equal("createReplayIntegration" in customerSdk, false);
   assert.equal("attachReplayIntegration" in customerSdk, false);
   assert.equal("MEMOH_REPLAY_PRIVACY_DEFAULTS" in customerSdk, false);

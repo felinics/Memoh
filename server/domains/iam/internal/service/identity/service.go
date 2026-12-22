@@ -36,60 +36,58 @@ type AvatarStore interface {
 
 // Deps bundles the dependencies required by the identity service.
 type Deps struct {
-	Tx                    db.TenantTransactor
-	GlobalRead            db.GlobalReader
-	GlobalExec            db.GlobalExec
-	Store                 *store.Store
-	Ceremonies            *store.CeremonyStore
-	Avatars               AvatarStore
-	Events                events.Publisher
-	Jobs                  jobs.Enqueuer
-	SignupAdmission       iamspi.SignupAdmissionHook
-	AdmissionTicketIssuer iamspi.AdmissionTicketIssuer
-	Middlewares           iamspi.TenantAdmissionMiddlewares
-	TenantSvc             *tenant.Service
-	FactorSvc             *factor.Service
-	Sessions              *shared.SessionHelper
-	Security              *shared.SecurityRecorder
-	Mailer                *shared.OutboundMailer
-	Rates                 *shared.RateGuard
-	Policy                *shared.Policy
-	Metrics               *metrics.Recorder
-	Locale                *i18n.Matcher
-	CursorSealer          *pagination.Sealer
-	Logger                *slog.Logger
-	Clock                 shared.Clock
-	Settings              shared.CustomerSettings
+	Tx              db.TenantTransactor
+	GlobalRead      db.GlobalReader
+	GlobalExec      db.GlobalExec
+	Store           *store.Store
+	Ceremonies      *store.CeremonyStore
+	Avatars         AvatarStore
+	Events          events.Publisher
+	Jobs            jobs.Enqueuer
+	SignupAdmission iamspi.SignupAdmissionProvider
+	Middlewares     iamspi.TenantAdmissionMiddlewares
+	TenantSvc       *tenant.Service
+	FactorSvc       *factor.Service
+	Sessions        *shared.SessionHelper
+	Security        *shared.SecurityRecorder
+	Mailer          *shared.OutboundMailer
+	Rates           *shared.RateGuard
+	Policy          *shared.Policy
+	Metrics         *metrics.Recorder
+	Locale          *i18n.Matcher
+	CursorSealer    *pagination.Sealer
+	Logger          *slog.Logger
+	Clock           shared.Clock
+	Settings        shared.CustomerSettings
 }
 
 // Service orchestrates customer OTP, local passwords, single-tenant bootstrap, profile, email change, sessions, erasure, and cleanup.
 type Service struct {
-	tx                    db.TenantTransactor
-	globalRead            db.GlobalReader
-	globalExec            db.GlobalExec
-	store                 *store.Store
-	ceremonies            *store.CeremonyStore
-	avatars               AvatarStore
-	events                events.Publisher
-	jobs                  jobs.Enqueuer
-	signupAdmission       iamspi.SignupAdmissionHook
-	admissionTicketIssuer iamspi.AdmissionTicketIssuer
-	middlewares           iamspi.TenantAdmissionMiddlewares
-	tenantSvc             *tenant.Service
-	factorSvc             *factor.Service
-	sessions              *shared.SessionHelper
-	security              *shared.SecurityRecorder
-	mailer                *shared.OutboundMailer
-	rates                 *shared.RateGuard
-	policy                *shared.Policy
-	metrics               *metrics.Recorder
-	locale                *i18n.Matcher
-	cursorSealer          *pagination.Sealer
-	logger                *slog.Logger
-	clock                 shared.Clock
-	settings              shared.CustomerSettings
-	instanceInitialized   atomic.Bool
-	defaultTenantID       atomic.Pointer[uuid.UUID]
+	tx                  db.TenantTransactor
+	globalRead          db.GlobalReader
+	globalExec          db.GlobalExec
+	store               *store.Store
+	ceremonies          *store.CeremonyStore
+	avatars             AvatarStore
+	events              events.Publisher
+	jobs                jobs.Enqueuer
+	signupAdmission     iamspi.SignupAdmissionProvider
+	middlewares         iamspi.TenantAdmissionMiddlewares
+	tenantSvc           *tenant.Service
+	factorSvc           *factor.Service
+	sessions            *shared.SessionHelper
+	security            *shared.SecurityRecorder
+	mailer              *shared.OutboundMailer
+	rates               *shared.RateGuard
+	policy              *shared.Policy
+	metrics             *metrics.Recorder
+	locale              *i18n.Matcher
+	cursorSealer        *pagination.Sealer
+	logger              *slog.Logger
+	clock               shared.Clock
+	settings            shared.CustomerSettings
+	instanceInitialized atomic.Bool
+	defaultTenantID     atomic.Pointer[uuid.UUID]
 }
 
 // New constructs an identity Service.
@@ -103,30 +101,29 @@ func New(d Deps) *Service {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Service{
-		tx:                    d.Tx,
-		globalRead:            d.GlobalRead,
-		globalExec:            d.GlobalExec,
-		store:                 d.Store,
-		ceremonies:            d.Ceremonies,
-		avatars:               d.Avatars,
-		events:                d.Events,
-		jobs:                  d.Jobs,
-		signupAdmission:       d.SignupAdmission,
-		admissionTicketIssuer: d.AdmissionTicketIssuer,
-		middlewares:           d.Middlewares,
-		tenantSvc:             d.TenantSvc,
-		factorSvc:             d.FactorSvc,
-		sessions:              d.Sessions,
-		security:              d.Security,
-		mailer:                d.Mailer,
-		rates:                 d.Rates,
-		policy:                d.Policy,
-		metrics:               d.Metrics,
-		locale:                loc,
-		cursorSealer:          d.CursorSealer,
-		logger:                logger,
-		clock:                 d.Clock,
-		settings:              d.Settings,
+		tx:              d.Tx,
+		globalRead:      d.GlobalRead,
+		globalExec:      d.GlobalExec,
+		store:           d.Store,
+		ceremonies:      d.Ceremonies,
+		avatars:         d.Avatars,
+		events:          d.Events,
+		jobs:            d.Jobs,
+		signupAdmission: d.SignupAdmission,
+		middlewares:     d.Middlewares,
+		tenantSvc:       d.TenantSvc,
+		factorSvc:       d.FactorSvc,
+		sessions:        d.Sessions,
+		security:        d.Security,
+		mailer:          d.Mailer,
+		rates:           d.Rates,
+		policy:          d.Policy,
+		metrics:         d.Metrics,
+		locale:          loc,
+		cursorSealer:    d.CursorSealer,
+		logger:          logger,
+		clock:           d.Clock,
+		settings:        d.Settings,
 	}
 }
 

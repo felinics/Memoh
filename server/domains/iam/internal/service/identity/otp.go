@@ -244,8 +244,12 @@ func (s *Service) shouldSuppressAnonymousOTP(
 	if s.signupAdmission == nil {
 		return true, nil
 	}
-	hasGrant, err := s.signupAdmission.HasRestrictedSignupGrantTx(ctx, tx, email, signupInviteCode, now)
-	return !hasGrant, err
+	grant, err := s.signupAdmission.CheckSignupGrantTx(ctx, tx, iamspi.SignupGrantCheckInput{
+		EmailNormalized:  email,
+		SignupInviteCode: signupInviteCode,
+		Now:              now,
+	})
+	return !grant.HasGrant(), err
 }
 
 // VerifyEmailOTP validates a locked challenge, records failed attempts, and issues a one-time session or MFA ticket.
@@ -737,13 +741,13 @@ func (s *Service) decideSignup(
 }
 
 // IssueAdmissionTicketIfEligible mints a short-lived opaque admission ticket outside any PostgreSQL
-// transaction when a verified signup was paused by restricted admission and an AdmissionTicketIssuer
-// is configured. Transient store errors degrade gracefully.
+// transaction when a verified signup was paused by restricted admission.
+// Transient store errors degrade gracefully.
 func (s *Service) IssueAdmissionTicketIfEligible(ctx context.Context, decision LoginDecision) iamspi.IssuedAdmissionTicket {
-	if decision.VerifiedAdmissionEmail == "" || s.admissionTicketIssuer == nil {
+	if decision.VerifiedAdmissionEmail == "" || s.signupAdmission == nil {
 		return iamspi.IssuedAdmissionTicket{}
 	}
-	issued, err := s.admissionTicketIssuer.IssueAdmissionTicket(ctx, iamspi.AdmissionTicketInput{
+	issued, err := s.signupAdmission.IssueAdmissionTicket(ctx, iamspi.AdmissionTicketInput{
 		Outcome:         decision.Result.Outcome,
 		EmailNormalized: decision.VerifiedAdmissionEmail,
 		DisplayName:     decision.VerifiedAdmissionDisplayName,
@@ -806,6 +810,23 @@ func decideOpenSignup(
 	return out, nil
 }
 
+func decideStaticRestrictedSignup(
+	policy public.AdmissionPolicy,
+	signupInviteCode string,
+	invite public.TenantInvitation,
+) (LoginDecision, error) {
+	if signupInviteCode != "" {
+		return LoginDecision{}, domain.SignupInvitationInvalid()
+	}
+	if !invite.ID.IsZero() && !policy.AllowTenantInviteSignup {
+		return LoginDecision{}, domain.TenantInviteSignupDisabled()
+	}
+	if policy.WaitlistEnabled {
+		return LoginDecision{Result: public.LoginResult{Outcome: public.AuthOutcomeWaitlistRequired}}, nil
+	}
+	return LoginDecision{Result: public.LoginResult{Outcome: public.AuthOutcomeInviteRequired}}, nil
+}
+
 func (s *Service) decideRestrictedSignup(
 	ctx context.Context,
 	tx db.GlobalTx,
@@ -817,32 +838,25 @@ func (s *Service) decideRestrictedSignup(
 	emailVerified bool,
 ) (LoginDecision, error) {
 	if s.signupAdmission == nil {
-		if signupInviteCode != "" {
-			return LoginDecision{}, domain.SignupInvitationInvalid()
-		}
-		if !invite.ID.IsZero() && !policy.AllowTenantInviteSignup {
-			return LoginDecision{}, domain.TenantInviteSignupDisabled()
-		}
-		if policy.WaitlistEnabled {
-			return LoginDecision{Result: public.LoginResult{Outcome: public.AuthOutcomeWaitlistRequired}}, nil
-		}
-		return LoginDecision{Result: public.LoginResult{Outcome: public.AuthOutcomeInviteRequired}}, nil
+		return decideStaticRestrictedSignup(policy, signupInviteCode, invite)
 	}
+	tenantInviteBlocked := !invite.ID.IsZero() && !policy.AllowTenantInviteSignup
 	dec, err := s.signupAdmission.DecideRestrictedSignupTx(ctx, tx, iamspi.RestrictedSignupInput{
-		Policy:                        policy,
-		EmailNormalized:               email,
-		EmailVerified:                 emailVerified,
-		DisplayName:                   displayName,
-		Locale:                        locale,
-		SignupInviteCode:              signupInviteCode,
-		TenantInvitationTokenProvided: token != "",
-		TenantInvitationMatched:       !invite.ID.IsZero(),
-		Now:                           now,
+		EmailNormalized:      email,
+		EmailVerified:        emailVerified,
+		DisplayName:          displayName,
+		Locale:               locale,
+		SignupInviteCode:     signupInviteCode,
+		AllowWaitlistEnqueue: policy.WaitlistEnabled && !tenantInviteBlocked,
+		Now:                  now,
 	})
 	if err != nil {
 		return LoginDecision{}, err
 	}
 	if !dec.Allowed {
+		if tenantInviteBlocked {
+			return LoginDecision{}, domain.TenantInviteSignupDisabled()
+		}
 		out := LoginDecision{Result: public.LoginResult{Outcome: dec.Outcome}}
 		if emailVerified {
 			out.VerifiedAdmissionEmail = email
@@ -1150,11 +1164,6 @@ func (s *Service) provisionInTenant(
 	if err != nil {
 		return public.LoginResult{}, err
 	}
-	if s.signupAdmission != nil {
-		if convErr := s.signupAdmission.FinalizeSignupInTenantTx(ctx, tx, decision.Email, now); convErr != nil {
-			return public.LoginResult{}, convErr
-		}
-	}
 	if pubErr := s.events.PublishTx(ctx, tx, events.Envelope{
 		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventUserCreatedV1,
 		Scope: events.ScopeGlobal, TenantID: uuid.Nil(), Subject: user.ID.String(), Time: now,
@@ -1173,49 +1182,49 @@ func (s *Service) prepareSignupInTenant(
 	in VerifiedSignup,
 	decision LoginDecision,
 	tenantID public.TenantID,
-) (public.Tenant, public.TenantInvitation, iamspi.TenantSignupPrepared, error) {
+) (public.Tenant, public.TenantInvitation, iamspi.SignupAdmissionProfile, error) {
 	if err := in.Validate(ctx, tx, decision.Email); err != nil {
-		return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
+		return public.Tenant{}, public.TenantInvitation{}, iamspi.SignupAdmissionProfile{}, err
 	}
 	if s.store != nil {
 		if err := s.store.LockAdmissionEmail(ctx, tx, decision.Email); err != nil {
-			return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
+			return public.Tenant{}, public.TenantInvitation{}, iamspi.SignupAdmissionProfile{}, err
 		}
 	}
 	known, _, err := s.sessions.FindUser(ctx, tx, decision.Email)
 	if err != nil {
-		return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
+		return public.Tenant{}, public.TenantInvitation{}, iamspi.SignupAdmissionProfile{}, err
 	}
 	if known {
-		return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, ErrConcurrentSignup
+		return public.Tenant{}, public.TenantInvitation{}, iamspi.SignupAdmissionProfile{}, ErrConcurrentSignup
 	}
 	var tenantRec public.Tenant
 	var invite public.TenantInvitation
 	if !decision.Invite.ID.IsZero() {
 		tenantRec, invite, err = s.tenantSvc.LockInvitation(ctx, tx, tenantID, in.TenantInvitationToken, decision.Email)
 		if err != nil {
-			return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
+			return public.Tenant{}, public.TenantInvitation{}, iamspi.SignupAdmissionProfile{}, err
 		}
 	}
-	prepared, err := s.prepareAdmissionGrantInTenant(ctx, tx, in, decision, invite)
+	profile, err := s.consumeAdmissionGrantInTenant(ctx, tx, in, decision, invite)
 	if err != nil {
-		return public.Tenant{}, public.TenantInvitation{}, iamspi.TenantSignupPrepared{}, err
+		return public.Tenant{}, public.TenantInvitation{}, iamspi.SignupAdmissionProfile{}, err
 	}
-	return tenantRec, invite, prepared, nil
+	return tenantRec, invite, profile, nil
 }
 
-func (s *Service) prepareAdmissionGrantInTenant(
+func (s *Service) consumeAdmissionGrantInTenant(
 	ctx context.Context,
 	tx db.Tx,
 	in VerifiedSignup,
 	decision LoginDecision,
 	invite public.TenantInvitation,
-) (iamspi.TenantSignupPrepared, error) {
+) (iamspi.SignupAdmissionProfile, error) {
 	grantRequired := false
 	if !decision.SingleTenantBootstrap {
 		policy, err := s.effectiveAdmissionPolicyInTx(ctx, tx)
 		if err != nil {
-			return iamspi.TenantSignupPrepared{}, err
+			return iamspi.SignupAdmissionProfile{}, err
 		}
 		if !policy.OpenSignup && (invite.ID.IsZero() || !policy.AllowTenantInviteSignup) {
 			grantRequired = true
@@ -1223,11 +1232,11 @@ func (s *Service) prepareAdmissionGrantInTenant(
 	}
 	if s.signupAdmission == nil {
 		if grantRequired {
-			return iamspi.TenantSignupPrepared{}, ErrAdmissionChanged
+			return iamspi.SignupAdmissionProfile{}, ErrAdmissionChanged
 		}
-		return iamspi.TenantSignupPrepared{}, nil
+		return iamspi.SignupAdmissionProfile{}, nil
 	}
-	prepared, err := s.signupAdmission.PrepareSignupInTenantTx(ctx, tx, iamspi.TenantSignupPrepareInput{
+	profile, err := s.signupAdmission.ConsumeSignupAdmissionTx(ctx, tx, iamspi.SignupConsumeInput{
 		EmailNormalized:  decision.Email,
 		GrantRequired:    grantRequired,
 		GrantID:          decision.AdmissionGrantID,
@@ -1235,9 +1244,9 @@ func (s *Service) prepareAdmissionGrantInTenant(
 		Now:              s.clock.Now(),
 	})
 	if errors.Is(err, iamspi.ErrSignupAdmissionChanged) {
-		return iamspi.TenantSignupPrepared{}, ErrAdmissionChanged
+		return iamspi.SignupAdmissionProfile{}, ErrAdmissionChanged
 	}
-	return prepared, err
+	return profile, err
 }
 
 func (s *Service) resolveSignupLocale(challengeOrStateLocale, waitlistLocale string) string {

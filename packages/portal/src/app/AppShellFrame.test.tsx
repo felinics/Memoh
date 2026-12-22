@@ -63,8 +63,8 @@ function LocationEcho() {
 function renderAppShellFrame(options?: {
   readonly initialEntry?: string;
   readonly shellProps?: AppShellFrameProps;
-  readonly onProviderTenantChanged?: (tenantId: string) => void;
-  readonly onProviderLoggedOut?: () => void;
+  readonly onProviderTenantChanged?: (tenantId: string, qc: QueryClient) => void;
+  readonly onProviderLoggedOut?: (qc: QueryClient) => void;
 }) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -109,6 +109,7 @@ function renderAppShellFrame(options?: {
 
   return {
     router,
+    queryClient: qc,
     ...render(
       <PortalProviders
         queryClient={qc}
@@ -223,6 +224,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
             label: 'Extension Modules',
             items: [
               {
+                kind: 'section',
                 id: 'custom-module',
                 label: 'Custom Module',
                 icon: Sparkles,
@@ -260,6 +262,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
             label: 'Extensions',
             items: [
               {
+                kind: 'section',
                 id: 'restricted-module',
                 label: 'Restricted Module',
                 icon: Sparkles,
@@ -287,7 +290,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     });
   });
 
-  it('notifies both PortalProviders and AppShellFrame lifecycle hooks on tenant switch and logout', async () => {
+  it('notifies PortalProviders lifecycle hooks once with the active QueryClient on tenant switch and logout', async () => {
     const user = userEvent.setup();
     mocks.getSiteMeta.mockResolvedValue({
       edition: 'oss',
@@ -307,19 +310,13 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       ],
     });
 
-    const onProviderTenantChanged = vi.fn<(tenantId: string) => void>();
-    const onShellTenantChanged = vi.fn<(tenantId: string) => void>();
-    const onProviderLoggedOut = vi.fn<() => void>();
-    const onShellLoggedOut = vi.fn<() => void>();
+    const onProviderTenantChanged = vi.fn<(tenantId: string, qc: QueryClient) => void>();
+    const onProviderLoggedOut = vi.fn<(qc: QueryClient) => void>();
 
-    const { router } = renderAppShellFrame({
+    const { router, queryClient } = renderAppShellFrame({
       initialEntry: '/',
       onProviderTenantChanged,
       onProviderLoggedOut,
-      shellProps: {
-        onTenantChanged: onShellTenantChanged,
-        onLoggedOut: onShellLoggedOut,
-      },
     });
 
     const accountTrigger = await screen.findByRole('button', { name: 'Alice' });
@@ -333,8 +330,8 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
 
     await waitFor(() => {
       expect(getActiveTenantId()).toBe('tenant_2');
-      expect(onProviderTenantChanged).toHaveBeenCalledWith('tenant_2');
-      expect(onShellTenantChanged).toHaveBeenCalledWith('tenant_2');
+      expect(onProviderTenantChanged).toHaveBeenCalledTimes(1);
+      expect(onProviderTenantChanged).toHaveBeenCalledWith('tenant_2', queryClient);
       expect(screen.queryByRole('menuitem', { name: 'Beta Lab' })).toBeNull();
     });
 
@@ -359,7 +356,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
 
     await waitFor(() => {
       expect(onProviderLoggedOut).toHaveBeenCalledTimes(1);
-      expect(onShellLoggedOut).toHaveBeenCalledTimes(1);
+      expect(onProviderLoggedOut).toHaveBeenCalledWith(queryClient);
       expect(screen.getByTestId('login-route')).toBeTruthy();
     });
   });
@@ -515,8 +512,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
   it('treats 401 logout as confirmed session termination and clears local state', async () => {
     const user = userEvent.setup();
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
-    const onProviderLoggedOut = vi.fn<() => void>();
-    const onShellLoggedOut = vi.fn<() => void>();
+    const onProviderLoggedOut = vi.fn<(qc: QueryClient) => void>();
 
     mocks.logout.mockRejectedValueOnce(
       new MemohApiError({
@@ -535,10 +531,9 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     );
 
     try {
-      renderAppShellFrame({
+      const { queryClient } = renderAppShellFrame({
         initialEntry: '/notifications',
         onProviderLoggedOut,
-        shellProps: { onLoggedOut: onShellLoggedOut },
       });
 
       await user.click(await screen.findByRole('button', { name: 'Alice' }));
@@ -549,7 +544,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
 
       await waitFor(() => {
         expect(onProviderLoggedOut).toHaveBeenCalledTimes(1);
-        expect(onShellLoggedOut).toHaveBeenCalledTimes(1);
+        expect(onProviderLoggedOut).toHaveBeenCalledWith(queryClient);
         expect(getActiveTenantId()).toBeNull();
         expect(screen.getByTestId('login-route')).toBeTruthy();
       });
@@ -562,8 +557,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
   it('keeps the session intact and emits one retryable error toast when logout fails with 5xx', async () => {
     const user = userEvent.setup();
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
-    const onProviderLoggedOut = vi.fn<() => void>();
-    const onShellLoggedOut = vi.fn<() => void>();
+    const onProviderLoggedOut = vi.fn<(qc: QueryClient) => void>();
 
     mocks.logout
       .mockRejectedValueOnce(
@@ -584,10 +578,9 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       .mockResolvedValueOnce({});
 
     try {
-      renderAppShellFrame({
+      const { queryClient } = renderAppShellFrame({
         initialEntry: '/notifications',
         onProviderLoggedOut,
-        shellProps: { onLoggedOut: onShellLoggedOut },
       });
 
       await user.click(await screen.findByRole('button', { name: 'Alice' }));
@@ -601,7 +594,6 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       expect(toastErrorSpy.mock.calls[0]?.[0]).toContain('req_logout_500');
       expect(getActiveTenantId()).toBe('tenant_1');
       expect(onProviderLoggedOut).not.toHaveBeenCalled();
-      expect(onShellLoggedOut).not.toHaveBeenCalled();
       expect(window.localStorage.getItem(PORTAL_LOGOUT_STORAGE_KEY)).toBeNull();
       expect(screen.queryByTestId('login-route')).toBeNull();
       expect(screen.getByRole('alertdialog')).toBeTruthy();
@@ -611,7 +603,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
 
       await waitFor(() => {
         expect(onProviderLoggedOut).toHaveBeenCalledTimes(1);
-        expect(onShellLoggedOut).toHaveBeenCalledTimes(1);
+        expect(onProviderLoggedOut).toHaveBeenCalledWith(queryClient);
         expect(getActiveTenantId()).toBeNull();
         expect(screen.getByTestId('login-route')).toBeTruthy();
       });
@@ -639,6 +631,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
             label: 'System',
             items: [
               {
+                kind: 'section',
                 id: 'account',
                 label: 'Account',
                 icon: Sparkles,
@@ -708,6 +701,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
                   items: [
                     ...group.items,
                     {
+                      kind: 'action',
                       id: 'quick-action',
                       label: 'Quick Action',
                       icon: Sparkles,

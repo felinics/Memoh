@@ -138,13 +138,12 @@ func TestDirectoryListTenantsBySlugsGlobalExactBatchMatchPG(t *testing.T) {
 		})
 	}
 
-	var dir public.DirectoryReader = h.dirSvc
-	hits, err := dir.ListTenantsBySlugsGlobal(t.Context(), []string{"  ACME ", "acme", "gone", "missing"})
+	hits, err := h.dirSvc.ListTenantsBySlugsGlobal(t.Context(), []string{"  ACME ", "acme", "gone", "missing"})
 	okResult(t, err)
 	if len(hits) != 1 || hits[0].ID != exact.ID {
 		t.Fatalf("ListTenantsBySlugsGlobal = %+v, want only %s", hits, exact.ID)
 	}
-	empty, err := dir.ListTenantsBySlugsGlobal(t.Context(), []string{"", "   "})
+	empty, err := h.dirSvc.ListTenantsBySlugsGlobal(t.Context(), []string{"", "   "})
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("ListTenantsBySlugsGlobal(blank) = (%+v, %v), want empty", empty, err)
 	}
@@ -285,28 +284,28 @@ func TestDirectoryAdminChangeUserEmailValidationErrorsAndDualAlertsPG(t *testing
 	h.seedSession(user.ID, func(s *public.Session) { s.CreatedAt = now.Add(-time.Minute) })
 	okResult(t, h.adminRW.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		// Validation & error guards.
-		_, sameErr := h.dirSvc.AdminChangeUserEmailTx(txCtx, tx, user.ID, "OLD-CORP@LEGACY.EXAMPLE", now)
+		_, sameErr := h.dirSvc.ChangeUserEmailTx(txCtx, tx, user.ID, "OLD-CORP@LEGACY.EXAMPLE", now)
 		_ = apperrtest.RequireError(t, sameErr, apperr.KindInvalidInput, public.CodeInvalidInput)
 
-		_, takenErr := h.dirSvc.AdminChangeUserEmailTx(txCtx, tx, user.ID, takenUser.Email, now)
+		_, takenErr := h.dirSvc.ChangeUserEmailTx(txCtx, tx, user.ID, takenUser.Email, now)
 		_ = apperrtest.RequireError(t, takenErr, apperr.KindConflict, public.CodeEmailUnavailable)
 
-		_, badFmtErr := h.dirSvc.AdminChangeUserEmailTx(txCtx, tx, user.ID, "not-an-email", now)
+		_, badFmtErr := h.dirSvc.ChangeUserEmailTx(txCtx, tx, user.ID, "not-an-email", now)
 		_ = apperrtest.RequireError(t, badFmtErr, apperr.KindInvalidInput, public.CodeInvalidInput)
 		_ = apperrtest.RequireViolation(t, badFmtErr, "new_email", apperr.ViolationInvalidFormat)
 
-		_, tombErr := h.dirSvc.AdminChangeUserEmailTx(txCtx, tx, user.ID, "deleted+"+uuid.NewV7().String()+domain.TombstoneEmailDomain, now)
+		_, tombErr := h.dirSvc.ChangeUserEmailTx(txCtx, tx, user.ID, "deleted+"+uuid.NewV7().String()+domain.TombstoneEmailDomain, now)
 		_ = apperrtest.RequireError(t, tombErr, apperr.KindInvalidInput, public.CodeInvalidInput)
 		_ = apperrtest.RequireViolation(t, tombErr, "new_email", apperr.ViolationInvalidFormat)
 
-		_, inactiveErr := h.dirSvc.AdminChangeUserEmailTx(txCtx, tx, suspendedUser.ID, "fresh@example.com", now)
+		_, inactiveErr := h.dirSvc.ChangeUserEmailTx(txCtx, tx, suspendedUser.ID, "fresh@example.com", now)
 		_ = apperrtest.RequireError(t, inactiveErr, apperr.KindPermissionDenied, public.CodeUserInactive)
 
 		// Valid replacement.
-		res, err := h.dirSvc.AdminChangeUserEmailTx(txCtx, tx, user.ID, "  New-Corp@Modern.Example ", now)
+		res, err := h.dirSvc.ChangeUserEmailTx(txCtx, tx, user.ID, "  New-Corp@Modern.Example ", now)
 		okResult(t, err)
 		if res.PreviousEmailNormalized != "old-corp@legacy.example" || res.User.EmailNormalized != "new-corp@modern.example" || res.SessionsRevoked != 1 {
-			t.Fatalf("unexpected AdminChangeUserEmailTx result: %+v", res)
+			t.Fatalf("unexpected ChangeUserEmailTx result: %+v", res)
 		}
 		return nil
 	}))
@@ -322,6 +321,6 @@ func TestDirectoryAdminChangeUserEmailValidationErrorsAndDualAlertsPG(t *testing
 		return ok && alert.AlertKind == public.SecurityAlertEmailAdminChanged && alert.UserID == user.ID.UUID() && alert.NewEmailMasked != ""
 	})
 	if !alertedNew || !h.hasSecurityAudit(shared.AuditUserEmailAdminChanged) {
-		t.Fatalf("expected SecurityAlertV1 + audit for AdminChangeUserEmailTx")
+		t.Fatalf("expected SecurityAlertV1 + audit for ChangeUserEmailTx")
 	}
 }

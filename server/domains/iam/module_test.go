@@ -264,7 +264,7 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 	extMod := iam.New(cfg, iam.Dependencies{
 		Extension: iamspi.Extension{
 			IdentityProviders: []iamspi.IdentityProvider{
-				&iamtest.StubIdentityProvider{ProviderName: "corp_sso", IdentityPlane: iamspi.IdentityPlaneCustomer, AuthEmail: true, AutoLink: true},
+				&iamtest.StubIdentityProvider{ProviderName: "corp_sso", AuthEmail: true, AutoLink: true},
 			},
 		},
 	})
@@ -306,7 +306,7 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 		t.Fatalf("Mailer+Jobs without OTPPepper must not advertise email_otp, got %v", partialNoPepperMod.CustomerAuthMethods())
 	}
 
-	// Wiring Extension.Mailer + Jobs + OTPPepper + multi_tenant + SignupAdmissionHook + password enables email_otp,
+	// Wiring Extension.Mailer + Jobs + OTPPepper + multi_tenant + SignupAdmissionProvider + password enables email_otp,
 	// password, and matching features.
 	fullCfg := cfg
 	fullCfg.Tenancy.Mode = public.TenancyModeMulti
@@ -314,15 +314,15 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 	fullCfg.Admission.AllowTenantInviteSignup = false
 	fullCfg.LocalPassword.Enabled = true
 	fullCfg.OTPPepper = config.NewSecret("test-otp-pepper-minimum-16-chars")
-	hook := iamtest.NewFakeSignupAdmissionHook()
-	hook.SetPolicyOverride(&public.AdmissionPolicy{OpenSignup: false, WaitlistEnabled: true, AllowTenantInviteSignup: false})
+	provider := iamtest.NewFakeSignupAdmissionProvider()
+	provider.SetPolicyOverride(&public.AdmissionPolicy{OpenSignup: false, WaitlistEnabled: true, AllowTenantInviteSignup: false})
 	withMailerMod := iam.New(fullCfg, iam.Dependencies{
 		Jobs: jobstest.NewFakeEnqueuer(jobs.NewRegistry()),
 		Extension: iamspi.Extension{
 			Mailer:          &iamtest.FakeOutboundMailer{},
-			SignupAdmission: hook,
+			SignupAdmission: provider,
 			IdentityProviders: []iamspi.IdentityProvider{
-				&iamtest.StubIdentityProvider{ProviderName: "corp_sso", IdentityPlane: iamspi.IdentityPlaneCustomer, AuthEmail: true, AutoLink: true},
+				&iamtest.StubIdentityProvider{ProviderName: "corp_sso", AuthEmail: true, AutoLink: true},
 			},
 		},
 	})
@@ -352,16 +352,14 @@ func TestModuleExposesRegisteredAuthMethodsAndSiteFeatures(t *testing.T) {
 	if got := defaultMod.SiteFeatures(); !slices.Equal(got, []string{"iam.invite_link"}) {
 		t.Fatalf("default OSS SiteFeatures() without TOTP key = %v, want [iam.invite_link]", got)
 	}
-	avatarStore, err := storage.NewStore(storage.StoreConfig{
+	avatarStore, closeAvatarStore, err := storage.NewStore(storage.StoreConfig{
 		Driver: storage.DriverLocal,
 		Local:  storage.LocalConfig{Dir: t.TempDir()},
 	})
 	if err != nil {
 		t.Fatalf("storage.NewStore: %v", err)
 	}
-	if closer, ok := avatarStore.(interface{ Close() error }); ok {
-		t.Cleanup(func() { _ = closer.Close() })
-	}
+	t.Cleanup(func() { _ = closeAvatarStore() })
 	withAvatarMod := iam.New(iam.DefaultConfig(), iam.Dependencies{AvatarStorage: avatarStore})
 	if got := withAvatarMod.SiteFeatures(); !slices.Equal(got, []string{"iam.avatar_upload", "iam.invite_link"}) {
 		t.Fatalf("SiteFeatures() with AvatarStorage = %v, want [iam.avatar_upload iam.invite_link]", got)
@@ -432,7 +430,7 @@ func TestModulePrimaryAuthMethodDisplayOrderWebAuthnRPIDAndOneTapFeature(t *test
 	mod := iam.New(cfg, iam.Dependencies{
 		Extension: iamspi.Extension{
 			IdentityProviders: []iamspi.IdentityProvider{
-				&iamtest.StubIdentityProvider{ProviderName: "acme_sso", IdentityPlane: iamspi.IdentityPlaneCustomer},
+				&iamtest.StubIdentityProvider{ProviderName: "acme_sso"},
 			},
 		},
 	})
@@ -506,12 +504,10 @@ func TestModuleCustomerOAuthProviderDisplayNames(t *testing.T) {
 				&iamtest.StubIdentityProvider{
 					ProviderName:        "corp_sso",
 					ProviderDisplayName: "  Acme SSO  ",
-					IdentityPlane:       iamspi.IdentityPlaneCustomer,
 				},
 				&iamtest.StubIdentityProvider{
 					ProviderName:        "partner_idp",
 					ProviderDisplayName: "   ",
-					IdentityPlane:       iamspi.IdentityPlaneCustomer,
 				},
 			},
 		},
@@ -541,9 +537,6 @@ func TestModuleDoesNotPromoteTenantPoolToSystemReader(t *testing.T) {
 	})
 
 	// Pool (role_app_tenant) must NEVER be promoted to SystemReader/GlobalReader for cross-tenant reads.
-	if _, err := mod.SearchTenantsAdmin(t.Context(), "acme", 10); err == nil || !strings.Contains(err.Error(), "not configured") {
-		t.Fatalf("expected cross-tenant search not configured when SystemReader/GlobalReader absent, got err=%v", err)
-	}
 	if _, err := mod.ListTenantsBySlugsGlobal(t.Context(), []string{"acme"}); err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("expected cross-tenant slug lookup not configured when SystemReader/GlobalReader absent, got err=%v", err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -263,15 +264,19 @@ func (s *Service) decideKnownPasswordRegistration(
 	if !invite.ID.IsZero() {
 		return LoginDecision{}, apperr.New(apperr.KindConflict, public.CodeEmailTaken, "an account with this email already exists")
 	}
-	if strings.TrimSpace(signupInviteCode) != "" {
+	if code := strings.TrimSpace(signupInviteCode); code != "" {
 		if s.signupAdmission == nil {
 			return LoginDecision{}, domain.SignupInvitationInvalid()
 		}
-		valid, sinvErr := s.signupAdmission.ValidateSignupInviteForKnownEmailTx(ctx, tx, email, signupInviteCode, now)
+		grant, sinvErr := s.signupAdmission.CheckSignupGrantTx(ctx, tx, iamspi.SignupGrantCheckInput{
+			EmailNormalized:  email,
+			SignupInviteCode: code,
+			Now:              now,
+		})
 		if sinvErr != nil {
 			return LoginDecision{}, sinvErr
 		}
-		if !valid {
+		if !grant.InviteCodeValid {
 			return LoginDecision{}, domain.SignupInvitationInvalid()
 		}
 		if strings.TrimSpace(inviteToken) != "" {

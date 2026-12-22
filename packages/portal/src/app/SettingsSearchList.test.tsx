@@ -314,6 +314,7 @@ describe('SettingsSearchCombobox and SettingsSearchList', () => {
         label: 'System',
         items: [
           {
+            kind: 'section',
             id: 'account',
             label: 'Account',
             icon: CircleUserRound,

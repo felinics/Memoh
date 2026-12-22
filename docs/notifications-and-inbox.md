@@ -117,4 +117,4 @@ Host compositions embedding `github.com/felinics/memoh/v2` can extend notificati
 | Interface | Extension point | Capabilities |
 | --- | --- | --- |
 | `server/domains/notifications/spi.Extension` | `server/bootstrap.Extension.Notifications` | Registers extra plain-text `InboxTemplatePack` and `InboxTemplateSpec` definitions (supporting optional `DecodeJSON` or default `map[string]any` decoding via `RenderFromJSON`), `CategorySpec` entries, and 4NF `PreferenceChannel` entries. Modules adding outbound channels also implement `server/kernel/app.FeatureProvider` to advertise their tags alongside `"notifications.in_app"`. |
-| `server/domains/iam/spi.OutboundMailer` | `server/bootstrap.Extension.IAM.Mailer` | Injects a transactional mailer that returns `server/kernel/jobs.BatchItem` values enqueued atomically inside IAM database transactions. |
+| `server/domains/iam/spi.OutboundMailer` | `server/bootstrap.Overlay.IAM.Mailer` | Injects a transactional mailer that returns `server/kernel/jobs.BatchItem` values enqueued atomically inside IAM database transactions. |

@@ -92,7 +92,7 @@ func (h *SessionHelper) OAuthProviderUsable(provider string) bool {
 	if h == nil {
 		return false
 	}
-	_, ok := h.providers.Lookup(iamspi.IdentityPlaneCustomer, provider)
+	_, ok := h.providers.Lookup(provider)
 	return ok
 }
 

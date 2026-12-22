@@ -75,16 +75,25 @@ export {
   type ErrorExceptionMechanism,
   type ErrorTracker,
   type ErrorTrackerBreadcrumb,
+  type ErrorTrackerEnvelope,
+  type ErrorTrackerEnvelopeItem,
+  type ErrorTrackerEnvelopeItemHeader,
+  type ErrorTrackerEvent,
+  type ErrorTrackerEventHint,
+  type ErrorTrackerEventRequest,
   type ErrorTrackerOptions,
   type ErrorTrackerPrincipal,
+  type ErrorTrackerQueryParams,
   type ErrorTrackerSeverityLevel,
   type ErrorTrackerTransport,
   type ErrorTrackerTransportFactory,
   type ErrorTrackerTransportOptions,
+  type ErrorTrackerTransportResponse,
   type ErrorTrackingInitConfig,
   type ErrorTrackingReplayModule,
   type ErrorTrackingReplayOptions,
   type ErrorTrackingRuntimeModule,
+  type ErrorTrackingSource,
   type GlobalErrorHandlerTarget,
   type LazyErrorTrackerController,
   type LazyErrorTrackerOptions,
@@ -94,13 +103,7 @@ export {
   type ReactRootErrorHandlers,
   type ReplayRecordingEventLike,
   type ScrubErrorEventOptions,
-  type SiteMetaErrorTrackingSource,
 } from "./error-tracking-core.js";
-
-export {
-  createErrorTracker,
-  initErrorTrackerFromSiteMeta,
-} from "./error-tracking.js";
 
 export {
   ErrorDetailSchema,

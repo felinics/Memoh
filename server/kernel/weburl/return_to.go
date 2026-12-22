@@ -8,15 +8,11 @@ import (
 )
 
 const (
-	// MaxReturnToLength caps accepted and emitted return_to paths in bytes.
-	MaxReturnToLength = 2048
+	// MaxRelativePathLength caps accepted and emitted relative paths in bytes.
+	MaxRelativePathLength = 2048
 
 	syntheticOriginScheme = "https"
 	syntheticOriginHost   = "local.invalid"
-	authPrefixLogin       = "/login"
-	authPrefixLogout      = "/logout"
-	authPrefixSignupDone  = "/signup/complete"
-	authPrefixAuth        = "/auth"
 )
 
 var syntheticOrigin = &url.URL{
@@ -24,34 +20,34 @@ var syntheticOrigin = &url.URL{
 	Host:   syntheticOriginHost,
 }
 
-// SanitizeReturnTo validates raw as a safe same-origin relative path using net/url.
+// SanitizeRelativePath validates raw as a safe same-origin relative path using net/url.
 // It requires a single leading '/', rejects protocol-relative prefixes, backslashes,
-// schemes, hosts, userinfo, control characters, path traversal segments, and auth-loop
-// prefixes (/login, /logout, /signup/complete, /auth/), preserves EscapedPath, RawQuery,
-// and EscapedFragment, and fails closed to "/".
-func SanitizeReturnTo(raw string) string {
-	if len(raw) > MaxReturnToLength || !utf8.ValidString(raw) || strings.ContainsFunc(raw, isControlRune) {
+// schemes, hosts, userinfo, control characters, path traversal segments, and any path
+// matching a prefix in blockedPrefixes (case-insensitive exact match or "<prefix>/..." subtree),
+// preserves EscapedPath, RawQuery, and EscapedFragment, and fails closed to "/".
+func SanitizeRelativePath(raw string, blockedPrefixes ...string) string {
+	if len(raw) > MaxRelativePathLength || !utf8.ValidString(raw) || strings.ContainsFunc(raw, isControlRune) {
 		return RootPath
 	}
 	trimmed := strings.Trim(raw, " ")
-	if !isSafeRawReturnTo(trimmed) {
+	if !isSafeRawRelativePath(trimmed) {
 		return RootPath
 	}
 	parsed, err := url.Parse(trimmed)
-	if err != nil || !isSafeParsedReturnTo(parsed, trimmed) {
+	if err != nil || !isSafeParsedRelativePath(parsed, trimmed, blockedPrefixes) {
 		return RootPath
 	}
-	return formatSafeReturnTo(parsed)
+	return formatSafeRelativePath(parsed)
 }
 
-func isSafeRawReturnTo(trimmed string) bool {
+func isSafeRawRelativePath(trimmed string) bool {
 	if trimmed == "" || !hasSingleLeadingSlash(trimmed) || strings.ContainsRune(trimmed, '\\') {
 		return false
 	}
-	return !strings.ContainsFunc(trimmed, isUnsafeReturnToRune)
+	return !strings.ContainsFunc(trimmed, isUnsafeRelativePathRune)
 }
 
-func isSafeParsedReturnTo(u *url.URL, raw string) bool {
+func isSafeParsedRelativePath(u *url.URL, raw string, blockedPrefixes []string) bool {
 	if u.IsAbs() || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
 		return false
 	}
@@ -61,7 +57,7 @@ func isSafeParsedReturnTo(u *url.URL, raw string) bool {
 	if strings.ContainsFunc(u.Path, isControlRune) || strings.ContainsFunc(u.Fragment, isControlRune) {
 		return false
 	}
-	if hasTraversalSegment(u.Path) || isAuthLoopPath(u.Path) {
+	if hasTraversalSegment(u.Path) || matchesBlockedPrefix(u.Path, blockedPrefixes) {
 		return false
 	}
 	resolved, err := syntheticOrigin.Parse(raw)
@@ -71,7 +67,7 @@ func isSafeParsedReturnTo(u *url.URL, raw string) bool {
 	return resolved.Scheme == syntheticOriginScheme && resolved.Host == syntheticOriginHost && resolved.User == nil
 }
 
-func formatSafeReturnTo(u *url.URL) string {
+func formatSafeRelativePath(u *url.URL) string {
 	out := u.EscapedPath()
 	if !hasSingleLeadingSlash(out) {
 		return RootPath
@@ -82,7 +78,7 @@ func formatSafeReturnTo(u *url.URL) string {
 	if frag := u.EscapedFragment(); frag != "" {
 		out += "#" + frag
 	}
-	if len(out) > MaxReturnToLength || strings.ContainsFunc(out, isUnsafeReturnToRune) {
+	if len(out) > MaxRelativePathLength || strings.ContainsFunc(out, isUnsafeRelativePathRune) {
 		return RootPath
 	}
 	return out
@@ -101,9 +97,16 @@ func hasTraversalSegment(p string) bool {
 	return false
 }
 
-func isAuthLoopPath(p string) bool {
+func matchesBlockedPrefix(p string, blockedPrefixes []string) bool {
+	if len(blockedPrefixes) == 0 {
+		return false
+	}
 	lower := strings.ToLower(p)
-	for _, prefix := range [...]string{authPrefixLogin, authPrefixLogout, authPrefixSignupDone, authPrefixAuth} {
+	for _, raw := range blockedPrefixes {
+		prefix := strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+		if prefix == "" || !hasSingleLeadingSlash(prefix) {
+			continue
+		}
 		if lower == prefix || strings.HasPrefix(lower, prefix+"/") {
 			return true
 		}
@@ -115,6 +118,6 @@ func isControlRune(r rune) bool {
 	return r <= 0x1f || r == 0x7f || unicode.IsControl(r)
 }
 
-func isUnsafeReturnToRune(r rune) bool {
+func isUnsafeRelativePathRune(r rune) bool {
 	return r <= 0x20 || r == 0x7f || unicode.IsSpace(r) || unicode.IsControl(r)
 }

@@ -35,7 +35,7 @@ const (
 
 // StartOAuth begins a browser-bound customer login ceremony for any registered customer IdentityProvider.
 func (s *Service) StartOAuth(ctx context.Context, providerName, returnTo, invite, signupInvite, locale, clientIP, acceptLang string) (public.OAuthStart, error) {
-	provider, ok := s.providers.Lookup(iamspi.IdentityPlaneCustomer, providerName)
+	provider, ok := s.providers.Lookup(providerName)
 	if !ok {
 		return public.OAuthStart{}, oauthUnavailable()
 	}
@@ -64,7 +64,7 @@ func (s *Service) StartOAuth(ctx context.Context, providerName, returnTo, invite
 
 // BeginOAuthLink starts a step-up-verified ceremony to bind an external provider identity to an authenticated user.
 func (s *Service) BeginOAuthLink(ctx context.Context, actor public.SessionActor, providerName, returnTo string) (public.OAuthStart, error) {
-	provider, ok := s.providers.Lookup(iamspi.IdentityPlaneCustomer, providerName)
+	provider, ok := s.providers.Lookup(providerName)
 	if !ok {
 		return public.OAuthStart{}, oauthUnavailable()
 	}
@@ -106,7 +106,7 @@ func (s *Service) FinishOAuth(ctx context.Context, in public.OAuthCallbackInput)
 }
 
 func (s *Service) finishOAuth(ctx context.Context, in public.OAuthCallbackInput) (public.OAuthLogin, bool, error) {
-	provider, ok := s.providers.Lookup(iamspi.IdentityPlaneCustomer, in.Provider)
+	provider, ok := s.providers.Lookup(in.Provider)
 	if !ok {
 		return public.OAuthLogin{}, false, oauthUnavailable()
 	}

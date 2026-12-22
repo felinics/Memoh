@@ -70,11 +70,11 @@ func TestCredentialResolutionEnvironmentScopingNegativeCacheAndPaginationPG(t *t
 
 	// 2. RestoreTenant: true grants PermTenantDelete for OWNER of PENDING_DELETION tenant.
 	restoreAC, _, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
-		Token:          sessionToken,
-		Kind:           authctx.CredentialSession,
-		TenantID:       pendingTenant.ID.UUID(),
-		TenantSupplied: true,
-		RestoreTenant:  true,
+		Token:                      sessionToken,
+		Kind:                       authctx.CredentialSession,
+		TenantID:                   pendingTenant.ID.UUID(),
+		TenantSupplied:             true,
+		AllowPendingDeletionTenant: true,
 	})
 	okResult(t, err)
 	if !slices.Contains(restoreAC.Permissions, public.PermTenantDelete) {
@@ -198,11 +198,11 @@ func TestCredentialResolutionOrthogonalTenantSuspensionPG(t *testing.T) {
 
 	// 4. RestoreTenant cannot bind tenant scope when PENDING_DELETION tenant is also suspended.
 	restoreAC, _, err := h.credSvc.ResolveCredential(t.Context(), public.CredentialRequest{
-		Token:          sessionToken,
-		Kind:           authctx.CredentialSession,
-		TenantID:       pendSuspTenant.ID.UUID(),
-		TenantSupplied: true,
-		RestoreTenant:  true,
+		Token:                      sessionToken,
+		Kind:                       authctx.CredentialSession,
+		TenantID:                   pendSuspTenant.ID.UUID(),
+		TenantSupplied:             true,
+		AllowPendingDeletionTenant: true,
 	})
 	okResult(t, err)
 	if restoreAC.TenantID != uuid.Nil() || slices.Contains(restoreAC.Permissions, public.PermTenantDelete) {

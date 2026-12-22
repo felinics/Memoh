@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AuthOutcome, isApiErrorCode, parseApiError } from '@memoh/api-sdk';
+import { AuthOutcome, AuthOutcomeSchema, isApiErrorCode, parseApiError } from '@memoh/api-sdk';
 import {
   Button,
   CalloutBanner,
@@ -865,7 +865,6 @@ function RegisterForm({
 
 export interface LoginAlternateViewRenderProps {
   readonly email: string;
-  readonly verifiedEmail?: string;
   readonly onEmailChange: (email: string) => void;
   readonly noticeText: string | null;
   readonly onBackToLogin: () => void;
@@ -903,15 +902,31 @@ export interface LoginPageProps {
    */
   readonly contextNotice?: LoginContextNotice | null;
   /**
-   * Optional neutral matcher for non-core auth outcomes (either an RPC AuthOutcome value
-   * or an uppercase ?outcome= query string) that should activate an alternate view or notice.
+   * Optional neutral matcher for non-core auth outcomes (normalized to canonical AuthOutcome
+   * from both RPC responses and ?outcome= query parameters) that should activate an alternate view or notice.
    */
-  readonly matchAuthOutcome?: (outcome: AuthOutcome | string) => LoginAlternateViewMatch | null;
+  readonly matchAuthOutcome?: (outcome: AuthOutcome) => LoginAlternateViewMatch | null;
   /**
    * Optional neutral matcher for auth RPC errors that should activate an alternate view or notice
    * instead of displaying a generic toast error.
    */
   readonly matchAuthError?: (error: unknown) => LoginAlternateViewMatch | null;
+}
+
+function parseQueryAuthOutcome(raw: string | null): AuthOutcome | null {
+  const normalized = raw?.trim().toUpperCase() ?? '';
+  if (!normalized) {
+    return null;
+  }
+  for (const entry of AuthOutcomeSchema.values) {
+    if (entry.number === AuthOutcome.UNSPECIFIED) {
+      continue;
+    }
+    if (entry.localName === normalized || entry.name === normalized) {
+      return entry.number as AuthOutcome;
+    }
+  }
+  return null;
 }
 
 function readLoginStage(state: unknown): 'form' | 'code' | 'register-consent' | undefined {
@@ -983,7 +998,8 @@ export function LoginPage({
   const returnTo = isDismissedInviteContext && rawReturnTo.startsWith(TENANT_INVITE_PATH_PREFIX) ? '/' : rawReturnTo;
   const inviteTokenFromQuery = isDismissedInviteContext ? '' : rawInviteToken;
   const queryError = isDismissedInviteContext && TENANT_INVITE_ERROR_CODES.has(rawQueryError) ? '' : rawQueryError;
-  const queryOutcome = searchParams.get('outcome')?.trim().toUpperCase() ?? '';
+  const rawQueryOutcome = searchParams.get('outcome')?.trim() ?? '';
+  const queryOutcome = parseQueryAuthOutcome(rawQueryOutcome);
   const isTenantInviteReturnTo = returnTo.startsWith(TENANT_INVITE_PATH_PREFIX);
   const hasTenantInviteContext = Boolean(inviteTokenFromQuery) || isTenantInviteReturnTo;
 
@@ -995,7 +1011,7 @@ export function LoginPage({
   const [userLoginTab, setUserLoginTab] = useState<LoginTab | null>(null);
   const [sharedEmail, setSharedEmail] = useState('');
   const [sharedInviteCode, setSharedInviteCode] = useState('');
-  const [showInviteCodeInput, setShowInviteCodeInput] = useState(queryOutcome === 'INVITE_REQUIRED');
+  const [showInviteCodeInput, setShowInviteCodeInput] = useState(queryOutcome === AuthOutcome.INVITE_REQUIRED);
 
   const [otpChallengeId, setOtpChallengeId] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
@@ -1006,7 +1022,6 @@ export function LoginPage({
   const [pendingRegisterFieldErrors, setPendingRegisterFieldErrors] = useState<RegisterFieldErrorMap | null>(null);
   const [awaitingLegalDocsRefresh, setAwaitingLegalDocsRefresh] = useState(false);
   const [staleLegalDocsPendingRefresh, setStaleLegalDocsPendingRefresh] = useState(false);
-  const [verifiedOutcomeEmail, setVerifiedOutcomeEmail] = useState('');
 
   const [runtimeNotice, setRuntimeNotice] = useState<LoginNotice | null>(null);
   const [activeAction, setActiveAction] = useState<LoginAction | null>(null);
@@ -1093,10 +1108,10 @@ export function LoginPage({
   }, []);
 
   useEffect(() => {
-    if (rawQueryError || queryOutcome) {
+    if (rawQueryError || rawQueryOutcome) {
       clearPendingOAuthMethod();
     }
-  }, [queryOutcome, rawQueryError]);
+  }, [rawQueryError, rawQueryOutcome]);
 
   useEffect(() => {
     if (!isDismissedInviteContext || !dismissedInvite) return;
@@ -1150,7 +1165,9 @@ export function LoginPage({
   }, [otpCooldown]);
 
   const queryOutcomeMatch =
-    queryOutcome && queryOutcome !== 'INVITE_REQUIRED' ? (matchAuthOutcome?.(queryOutcome) ?? null) : null;
+    queryOutcome !== null && queryOutcome !== AuthOutcome.INVITE_REQUIRED
+      ? (matchAuthOutcome?.(queryOutcome) ?? null)
+      : null;
 
   const activeAlternateView = (() => {
     if (alternateViewState.mode === 'closed') return null;
@@ -1189,7 +1206,7 @@ export function LoginPage({
     if (queryError) {
       return { text: formatErrorCode(queryError, m.common_unknownError()), tone: 'warning' };
     }
-    if (queryOutcome === 'INVITE_REQUIRED') {
+    if (queryOutcome === AuthOutcome.INVITE_REQUIRED) {
       return { text: m.auth_inviteRequiredNotice(), tone: 'warning' };
     }
     if (queryOutcomeMatch?.noticeText) {
@@ -1273,14 +1290,13 @@ export function LoginPage({
     router.history.replace(nextHref, router.history.location.state);
   }
 
-  function applyAlternateMatch(match: LoginAlternateViewMatch | null, verifiedEmail?: string): boolean {
+  function applyAlternateMatch(match: LoginAlternateViewMatch | null): boolean {
     if (!match) return false;
     const targetView = extraAuthViews.find((view) => view.id === match.viewId);
     if (targetView) {
       clearRegisterDraft();
       cancelPendingOtpSend();
       setOtpChallengeId('');
-      setVerifiedOutcomeEmail(verifiedEmail?.trim() ?? '');
       if (readLoginStage(router.history.location.state) === 'code') {
         router.history.replace(router.history.location.href, {});
       }
@@ -1342,7 +1358,10 @@ export function LoginPage({
   const isInitialSetup = authCaps.needsInitialSetup;
   const viewMode: CoreViewMode =
     userViewMode ??
-    (!isInitialSetup && queryOutcome === 'INVITE_REQUIRED' && !authCaps.supportsEmailOtp && authCaps.supportsPassword
+    (!isInitialSetup &&
+    queryOutcome === AuthOutcome.INVITE_REQUIRED &&
+    !authCaps.supportsEmailOtp &&
+    authCaps.supportsPassword
       ? 'register'
       : 'login');
 
@@ -1350,7 +1369,8 @@ export function LoginPage({
     if (authCaps.supportsPassword && authCaps.supportsEmailOtp) {
       return (
         userLoginTab ??
-        (!isInitialSetup && (queryOutcome === 'INVITE_REQUIRED' || authCaps.primaryAuthMethod === AUTH_METHOD_EMAIL_OTP)
+        (!isInitialSetup &&
+        (queryOutcome === AuthOutcome.INVITE_REQUIRED || authCaps.primaryAuthMethod === AUTH_METHOD_EMAIL_OTP)
           ? 'otp'
           : 'password')
       );
@@ -1467,7 +1487,7 @@ export function LoginPage({
     }
   }
 
-  async function handleOutcome(resp: AuthOutcomePayload, options?: { readonly verifiedEmail?: string }) {
+  async function handleOutcome(resp: AuthOutcomePayload) {
     switch (resp.outcome) {
       case AuthOutcome.AUTHENTICATED:
         await completeAuthenticated(resp.activeTenantId, resp.user);
@@ -1511,7 +1531,7 @@ export function LoginPage({
         }
         return;
       default:
-        if (!applyAlternateMatch(matchAuthOutcome?.(resp.outcome) ?? null, options?.verifiedEmail)) {
+        if (!applyAlternateMatch(matchAuthOutcome?.(resp.outcome) ?? null)) {
           toast.error(m.common_unknownError());
         }
     }
@@ -1891,7 +1911,7 @@ export function LoginPage({
       ) {
         recordLastAuthMethod(AUTH_METHOD_EMAIL_OTP);
       }
-      await handleOutcome(resp, { verifiedEmail: values.email });
+      await handleOutcome(resp);
       return { status: 'verified' };
     } catch (error) {
       if (isUserCanceledError(error)) {
@@ -2257,7 +2277,6 @@ export function LoginPage({
 
   function handleBackFromAlternateView() {
     setOtpChallengeId('');
-    setVerifiedOutcomeEmail('');
     if (readLoginStage(router.history.location.state) === 'code') {
       router.history.back();
     } else if (searchParams.has('outcome')) {
@@ -2285,7 +2304,6 @@ export function LoginPage({
       >
         {activeAlternateView.render({
           email: sharedEmail,
-          verifiedEmail: verifiedOutcomeEmail || undefined,
           onEmailChange: setSharedEmail,
           noticeText: notice?.text ?? null,
           onBackToLogin: handleBackFromAlternateView,
@@ -2391,7 +2409,6 @@ export function LoginPage({
           onClick={() => {
             clearRegisterDraft();
             cancelPendingOtpSend();
-            setVerifiedOutcomeEmail('');
             setRuntimeNotice(null);
             setAlternateViewState({ mode: 'selected', viewId: altView.id });
           }}

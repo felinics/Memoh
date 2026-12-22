@@ -71,6 +71,46 @@ type stubWorkerCloser struct {
 	closed atomic.Int32
 }
 
+type overlayModule struct {
+	registerPublic           func(*rpckit.ServiceRegistrar, *httpkit.Router)
+	registerFlags            func(*flags.Registry) error
+	registerCircuitBreakers  func(*circuitbreaker.Registry) error
+	registerEventSubscribers func(*events.SubscriberRegistry)
+	registerWorkers          func(*jobs.Registry)
+}
+
+func (m overlayModule) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	if m.registerPublic != nil {
+		m.registerPublic(reg, router)
+	}
+}
+
+func (m overlayModule) RegisterFlags(reg *flags.Registry) error {
+	if m.registerFlags != nil {
+		return m.registerFlags(reg)
+	}
+	return nil
+}
+
+func (m overlayModule) RegisterCircuitBreakers(reg *circuitbreaker.Registry) error {
+	if m.registerCircuitBreakers != nil {
+		return m.registerCircuitBreakers(reg)
+	}
+	return nil
+}
+
+func (m overlayModule) RegisterEventSubscribers(reg *events.SubscriberRegistry) {
+	if m.registerEventSubscribers != nil {
+		m.registerEventSubscribers(reg)
+	}
+}
+
+func (m overlayModule) RegisterWorkers(reg *jobs.Registry) {
+	if m.registerWorkers != nil {
+		m.registerWorkers(reg)
+	}
+}
+
 func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 	t.Parallel()
 
@@ -167,16 +207,22 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		t.Fatal("expected non-nil Notifications module, InAppWriter, and PreferenceReader on Assembly")
 	}
 
-	// Verify custom event subscribers declared via Extension.RegisterEventSubscribers register cleanly on WorkerAssembly.
+	// Verify custom event subscribers declared via Overlay.Modules register cleanly on WorkerAssembly.
 	customWA, err := bootstrap.AssembleWorkersWithExtension(
 		bootstrap.InfraDeps{},
 		bootstrap.Extension{
-			RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
-				reg.Register(events.Subscriber{
-					Name:       "ext.webhook_notifier",
-					EventTypes: []string{iampub.EventTenantCreatedV1},
-					Handler:    events.EffectHandler(func(_ context.Context, _ events.StoredEvent) error { return nil }),
-				})
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{overlayModule{
+						registerEventSubscribers: func(reg *events.SubscriberRegistry) {
+							reg.Register(events.Subscriber{
+								Name:       "ext.webhook_notifier",
+								EventTypes: []string{iampub.EventTenantCreatedV1},
+								Handler:    events.EffectHandler(func(_ context.Context, _ events.StoredEvent) error { return nil }),
+							})
+						},
+					}},
+				}
 			},
 		},
 	)
@@ -682,7 +728,7 @@ func TestPublicAuthProtectedConnectPrecheck(t *testing.T) {
 	}
 }
 
-func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
+func TestOverlayModulesExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
 	t.Parallel()
 
 	cfg := bootstrap.DefaultAPIConfig()
@@ -698,19 +744,6 @@ func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
 		FlagStore:    extFlagStore,
 		FlagRegistry: extFlagReg,
 	}, bootstrap.Extension{
-		RegisterFlags: func(*flags.Registry) error {
-			hookOrder = append(hookOrder, "base.flags")
-			return nil
-		},
-		RegisterEventSubscribers: func(*events.SubscriberRegistry) {
-			hookOrder = append(hookOrder, "base.events")
-		},
-		ExtraWorkers: func(*jobs.Registry) {
-			hookOrder = append(hookOrder, "base.workers")
-		},
-		ExtraPublicMount: func(*rpckit.ServiceRegistrar, *httpkit.Router) {
-			hookOrder = append(hookOrder, "base.public")
-		},
 		Notifications: notifspi.Extension{
 			ExtraCategories: []notifspi.CategorySpec{
 				{
@@ -720,33 +753,37 @@ func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
 				},
 			},
 		},
-		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Overlay {
 			if rt.FlagRegistry != extFlagReg || rt.FlagStore != extFlagStore {
 				t.Error("expected CoreRuntime to expose caller-provided FlagRegistry and FlagStore")
 			}
-			return bootstrap.Extension{
-				RegisterFlags: func(*flags.Registry) error {
-					hookOrder = append(hookOrder, "overlay.flags")
-					return nil
-				},
-				RegisterEventSubscribers: func(*events.SubscriberRegistry) {
-					hookOrder = append(hookOrder, "overlay.events")
-				},
-				ExtraWorkers: func(*jobs.Registry) {
-					hookOrder = append(hookOrder, "overlay.workers")
-				},
-				ExtraPublicMount: func(_ *rpckit.ServiceRegistrar, router *httpkit.Router) {
-					hookOrder = append(hookOrder, "overlay.public")
-					router.RegisterRawHTTP(httpkit.RawRouteSpec{
-						Method:      http.MethodGet,
-						Path:        "/v1/echo-ip",
-						OperationID: "testEchoPublicClientIP",
-					}, authctx.Public, func(w http.ResponseWriter, r *http.Request) {
-						meta := httpkit.RequestMetaFromContext(r.Context())
-						w.Header().Set("X-Observed-Client-Ip", meta.ClientIP)
-						w.Header().Set("X-Observed-Local-Http", strconv.FormatBool(meta.LocalPlainHTTP))
-						w.WriteHeader(http.StatusOK)
-					})
+			return bootstrap.Overlay{
+				Modules: []any{
+					overlayModule{
+						registerFlags: func(*flags.Registry) error {
+							hookOrder = append(hookOrder, "overlay.flags")
+							return nil
+						},
+						registerEventSubscribers: func(*events.SubscriberRegistry) {
+							hookOrder = append(hookOrder, "overlay.events")
+						},
+						registerWorkers: func(*jobs.Registry) {
+							hookOrder = append(hookOrder, "overlay.workers")
+						},
+						registerPublic: func(_ *rpckit.ServiceRegistrar, router *httpkit.Router) {
+							hookOrder = append(hookOrder, "overlay.public")
+							router.RegisterRawHTTP(httpkit.RawRouteSpec{
+								Method:      http.MethodGet,
+								Path:        "/v1/echo-ip",
+								OperationID: "testEchoPublicClientIP",
+							}, authctx.Public, func(w http.ResponseWriter, r *http.Request) {
+								meta := httpkit.RequestMetaFromContext(r.Context())
+								w.Header().Set("X-Observed-Client-Ip", meta.ClientIP)
+								w.Header().Set("X-Observed-Local-Http", strconv.FormatBool(meta.LocalPlainHTTP))
+								w.WriteHeader(http.StatusOK)
+							})
+						},
+					},
 				},
 			}
 		},
@@ -765,15 +802,12 @@ func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
 		t.Fatalf("asm.IAM.ResolveAdmissionPolicy() = %+v, want {OpenSignup:false WaitlistEnabled:false AllowTenantInviteSignup:true}", got)
 	}
 
-	for _, want := range []string{
-		"base.flags", "overlay.flags",
-		"base.public", "overlay.public",
-	} {
+	for _, want := range []string{"overlay.flags", "overlay.public"} {
 		if !slices.Contains(hookOrder, want) {
-			t.Errorf("expected merged extension hook %q to run on API assembly, got %v", want, hookOrder)
+			t.Errorf("expected overlay module hook %q to run on API assembly, got %v", want, hookOrder)
 		}
 	}
-	for _, forbidden := range []string{"base.events", "overlay.events", "base.workers", "overlay.workers"} {
+	for _, forbidden := range []string{"overlay.events", "overlay.workers"} {
 		if slices.Contains(hookOrder, forbidden) {
 			t.Errorf("API assembly must not invoke worker-only hook %q, got %v", forbidden, hookOrder)
 		}
@@ -781,19 +815,17 @@ func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
 
 	var workerHooks []string
 	wa, err := bootstrap.AssembleWorkersWithExtension(bootstrap.InfraDeps{}, bootstrap.Extension{
-		RegisterEventSubscribers: func(*events.SubscriberRegistry) {
-			workerHooks = append(workerHooks, "base.events")
-		},
-		ExtraWorkers: func(*jobs.Registry) {
-			workerHooks = append(workerHooks, "base.workers")
-		},
-		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
-			return bootstrap.Extension{
-				RegisterEventSubscribers: func(*events.SubscriberRegistry) {
-					workerHooks = append(workerHooks, "overlay.events")
-				},
-				ExtraWorkers: func(*jobs.Registry) {
-					workerHooks = append(workerHooks, "overlay.workers")
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				Modules: []any{
+					overlayModule{
+						registerEventSubscribers: func(*events.SubscriberRegistry) {
+							workerHooks = append(workerHooks, "overlay.events")
+						},
+						registerWorkers: func(*jobs.Registry) {
+							workerHooks = append(workerHooks, "overlay.workers")
+						},
+					},
 				},
 			}
 		},
@@ -802,9 +834,9 @@ func TestMergeExtensionsExternalFlagsRegistryAndPublicEdgeProxy(t *testing.T) {
 		t.Fatalf("AssembleWorkersWithExtension: %v", err)
 	}
 	t.Cleanup(func() { _ = wa.Close() })
-	for _, want := range []string{"base.events", "overlay.events", "base.workers", "overlay.workers"} {
+	for _, want := range []string{"overlay.events", "overlay.workers"} {
 		if !slices.Contains(workerHooks, want) {
-			t.Errorf("expected merged extension hook %q to run on WorkerAssembly, got %v", want, workerHooks)
+			t.Errorf("expected overlay module hook %q to run on WorkerAssembly, got %v", want, workerHooks)
 		}
 	}
 
@@ -841,35 +873,41 @@ func TestPublicAuthExplicitInvalidBearerDoesNotInvokePublicRPC(t *testing.T) {
 	cfg.Env = "prod"
 	cfg.InternalRPC.SharedSecret = config.NewSecret("prod-internal-rpc-secret-32-chars-minimum")
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		ExtraPublicMount: func(reg *rpckit.ServiceRegistrar, rt *httpkit.Router) {
-			sd := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
-				Package: "testpublic.v1",
-				Name:    "StreamService",
-				Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
-				Methods: []rpckittest.MethodSpec{
-					{
-						Name:            "WatchPublicFeed",
-						Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
-						ServerStreaming: true,
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				Modules: []any{overlayModule{
+					registerPublic: func(reg *rpckit.ServiceRegistrar, rt *httpkit.Router) {
+						sd := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
+							Package: "testpublic.v1",
+							Name:    "StreamService",
+							Auth:    &commonv1.ServiceAuthRule{Plane: commonv1.Plane_PLANE_CUSTOMER},
+							Methods: []rpckittest.MethodSpec{
+								{
+									Name:            "WatchPublicFeed",
+									Auth:            &commonv1.MethodAuthRule{Auth: commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC},
+									ServerStreaming: true,
+								},
+							},
+						})
+						reg.MountRouter(rt, sd, func(srv *connect.Server) {
+							srv.Register(connect.Method{
+								Spec: connect.Spec{
+									StreamType: connect.StreamTypeServer,
+									Procedure:  streamProc,
+								},
+								Handler: func(_ context.Context, _ connect.Spec, stream connect.ServerStream) error {
+									var req wrapperspb.StringValue
+									if err := stream.Receive(&req); err != nil {
+										return err
+									}
+									streamHandlerCalls.Add(1)
+									return stream.Send(wrapperspb.String("feed:" + req.GetValue()))
+								},
+							})
+						})
 					},
-				},
-			})
-			reg.MountRouter(rt, sd, func(srv *connect.Server) {
-				srv.Register(connect.Method{
-					Spec: connect.Spec{
-						StreamType: connect.StreamTypeServer,
-						Procedure:  streamProc,
-					},
-					Handler: func(_ context.Context, _ connect.Spec, stream connect.ServerStream) error {
-						var req wrapperspb.StringValue
-						if err := stream.Receive(&req); err != nil {
-							return err
-						}
-						streamHandlerCalls.Add(1)
-						return stream.Send(wrapperspb.String("feed:" + req.GetValue()))
-					},
-				})
-			})
+				}},
+			}
 		},
 	})
 	if err != nil {
@@ -1259,8 +1297,14 @@ func TestAssembleWorkersReturnsClosableAssemblyAndReusesSharedBreakerRegistry(t 
 		bootstrap.DefaultAPIConfig(),
 		bootstrap.InfraDeps{MeterProvider: prov.MeterProvider},
 		bootstrap.Extension{
-			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
-				return reg.Register(sharedDef)
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{overlayModule{
+						registerCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+							return reg.Register(sharedDef)
+						},
+					}},
+				}
 			},
 		},
 	)
@@ -1275,9 +1319,17 @@ func TestAssembleWorkersReturnsClosableAssemblyAndReusesSharedBreakerRegistry(t 
 			BreakerRegistry: asm.BreakerRegistry,
 		},
 		bootstrap.Extension{
-			Modules: []any{closer},
-			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
-				return reg.Register(sharedDef, workerOnlyDef)
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{
+						closer,
+						overlayModule{
+							registerCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+								return reg.Register(sharedDef, workerOnlyDef)
+							},
+						},
+					},
+				}
 			},
 		},
 	)
@@ -1338,14 +1390,14 @@ func TestBuildOverlayCanInspectNotificationsChannelsAndGlobalReader(t *testing.T
 				DefaultEnabled: true,
 			}},
 		},
-		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Overlay {
 			if rt.Notifications == nil {
 				t.Error("expected CoreRuntime.Notifications to be non-nil")
-				return bootstrap.Extension{}
+				return bootstrap.Overlay{}
 			}
 			observedGlobalReader = rt.GlobalReader
 			_, channelVisibleInOverlay = rt.Notifications.ChannelRegistry().Lookup(customChannel)
-			return bootstrap.Extension{}
+			return bootstrap.Overlay{}
 		},
 	})
 	if err != nil {
@@ -1503,11 +1555,17 @@ func TestAssembleValidatesBidirectionalResilienceLinks(t *testing.T) {
 	t.Run("kill_switch_links_missing_breaker", func(t *testing.T) {
 		t.Parallel()
 		_, err := bootstrap.AssembleWithExtension(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{}, bootstrap.Extension{
-			RegisterFlags: func(reg *flags.Registry) error {
-				return reg.RegisterKillSwitches(flags.KillSwitchDefinition{
-					Key:              "dep.alpha.disabled",
-					LinkedBreakerKey: "dep.alpha.missing",
-				})
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{overlayModule{
+						registerFlags: func(reg *flags.Registry) error {
+							return reg.RegisterKillSwitches(flags.KillSwitchDefinition{
+								Key:              "dep.alpha.disabled",
+								LinkedBreakerKey: "dep.alpha.missing",
+							})
+						},
+					}},
+				}
 			},
 		})
 		if err == nil || !strings.Contains(err.Error(), "unregistered circuit breaker") {
@@ -1518,12 +1576,18 @@ func TestAssembleValidatesBidirectionalResilienceLinks(t *testing.T) {
 	t.Run("breaker_links_missing_kill_switch", func(t *testing.T) {
 		t.Parallel()
 		_, err := bootstrap.AssembleWithExtension(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{}, bootstrap.Extension{
-			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
-				return reg.Register(circuitbreaker.Definition{
-					Key:                 "dep.beta.breaker",
-					DefaultPolicy:       circuitbreaker.DefaultPolicy(),
-					LinkedKillSwitchKey: "dep.beta.missing",
-				})
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{overlayModule{
+						registerCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+							return reg.Register(circuitbreaker.Definition{
+								Key:                 "dep.beta.breaker",
+								DefaultPolicy:       circuitbreaker.DefaultPolicy(),
+								LinkedKillSwitchKey: "dep.beta.missing",
+							})
+						},
+					}},
+				}
 			},
 		})
 		if err == nil || !strings.Contains(err.Error(), "unregistered kill switch") {
@@ -1534,17 +1598,23 @@ func TestAssembleValidatesBidirectionalResilienceLinks(t *testing.T) {
 	t.Run("asymmetric_link_fails_fast", func(t *testing.T) {
 		t.Parallel()
 		_, err := bootstrap.AssembleWithExtension(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{}, bootstrap.Extension{
-			RegisterFlags: func(reg *flags.Registry) error {
-				return reg.RegisterKillSwitches(flags.KillSwitchDefinition{
-					Key:              "dep.gamma.disabled",
-					LinkedBreakerKey: "dep.gamma.breaker",
-				})
-			},
-			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
-				return reg.Register(circuitbreaker.Definition{
-					Key:           "dep.gamma.breaker",
-					DefaultPolicy: circuitbreaker.DefaultPolicy(),
-				})
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{overlayModule{
+						registerFlags: func(reg *flags.Registry) error {
+							return reg.RegisterKillSwitches(flags.KillSwitchDefinition{
+								Key:              "dep.gamma.disabled",
+								LinkedBreakerKey: "dep.gamma.breaker",
+							})
+						},
+						registerCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+							return reg.Register(circuitbreaker.Definition{
+								Key:           "dep.gamma.breaker",
+								DefaultPolicy: circuitbreaker.DefaultPolicy(),
+							})
+						},
+					}},
+				}
 			},
 		})
 		if err == nil || !strings.Contains(err.Error(), "but breaker links") {
@@ -1555,18 +1625,24 @@ func TestAssembleValidatesBidirectionalResilienceLinks(t *testing.T) {
 	t.Run("symmetric_link_succeeds", func(t *testing.T) {
 		t.Parallel()
 		asm, err := bootstrap.AssembleWithExtension(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{}, bootstrap.Extension{
-			RegisterFlags: func(reg *flags.Registry) error {
-				return reg.RegisterKillSwitches(flags.KillSwitchDefinition{
-					Key:              "dep.delta.disabled",
-					LinkedBreakerKey: "dep.delta.breaker",
-				})
-			},
-			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
-				return reg.Register(circuitbreaker.Definition{
-					Key:                 "dep.delta.breaker",
-					DefaultPolicy:       circuitbreaker.DefaultPolicy(),
-					LinkedKillSwitchKey: "dep.delta.disabled",
-				})
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{overlayModule{
+						registerFlags: func(reg *flags.Registry) error {
+							return reg.RegisterKillSwitches(flags.KillSwitchDefinition{
+								Key:              "dep.delta.disabled",
+								LinkedBreakerKey: "dep.delta.breaker",
+							})
+						},
+						registerCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+							return reg.Register(circuitbreaker.Definition{
+								Key:                 "dep.delta.breaker",
+								DefaultPolicy:       circuitbreaker.DefaultPolicy(),
+								LinkedKillSwitchKey: "dep.delta.disabled",
+							})
+						},
+					}},
+				}
 			},
 		})
 		if err != nil {
@@ -1607,11 +1683,17 @@ func TestAssembleWorkersMergesSharedFlagRegistryAndConfigLocks(t *testing.T) {
 		bootstrap.DefaultAPIConfig(),
 		bootstrap.InfraDeps{},
 		bootstrap.Extension{
-			RegisterFlags: func(reg *flags.Registry) error {
-				return reg.RegisterKillSwitches(sharedKS)
-			},
-			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
-				return reg.Register(sharedCB)
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{overlayModule{
+						registerFlags: func(reg *flags.Registry) error {
+							return reg.RegisterKillSwitches(sharedKS)
+						},
+						registerCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+							return reg.Register(sharedCB)
+						},
+					}},
+				}
 			},
 		},
 	)
@@ -1626,17 +1708,23 @@ func TestAssembleWorkersMergesSharedFlagRegistryAndConfigLocks(t *testing.T) {
 			BreakerRegistry: asm.BreakerRegistry,
 		},
 		bootstrap.Extension{
-			RegisterFlags: func(reg *flags.Registry) error {
-				if regErr := reg.RegisterKillSwitches(sharedKS, workerOnlyKS); regErr != nil {
-					return regErr
+			BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+				return bootstrap.Overlay{
+					Modules: []any{overlayModule{
+						registerFlags: func(reg *flags.Registry) error {
+							if regErr := reg.RegisterKillSwitches(sharedKS, workerOnlyKS); regErr != nil {
+								return regErr
+							}
+							if lockErr := reg.SetKillSwitchForcedByConfig(workerOnlyKS.Key, true); lockErr != nil {
+								return lockErr
+							}
+							return reg.RegisterReleases(workerOnlyRel)
+						},
+						registerCircuitBreakers: func(reg *circuitbreaker.Registry) error {
+							return reg.Register(sharedCB, workerOnlyCB)
+						},
+					}},
 				}
-				if lockErr := reg.SetKillSwitchForcedByConfig(workerOnlyKS.Key, true); lockErr != nil {
-					return lockErr
-				}
-				return reg.RegisterReleases(workerOnlyRel)
-			},
-			RegisterCircuitBreakers: func(reg *circuitbreaker.Registry) error {
-				return reg.Register(sharedCB, workerOnlyCB)
 			},
 		},
 	)
@@ -1683,17 +1771,23 @@ func TestInternalEventIngressMountFailClosedAndEnqueuesLocalOnly(t *testing.T) {
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{
 		Enqueuer: fakeEnq,
 	}, bootstrap.Extension{
-		RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
-			reg.Register(events.Subscriber{
-				Name:       "ext.runtime.zeta",
-				EventTypes: []string{"runtime.started.v1"},
-				Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
-			})
-			reg.Register(events.Subscriber{
-				Name:       "ext.runtime.alpha",
-				EventTypes: []string{"runtime.started.v1"},
-				Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
-			})
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				Modules: []any{overlayModule{
+					registerEventSubscribers: func(reg *events.SubscriberRegistry) {
+						reg.Register(events.Subscriber{
+							Name:       "ext.runtime.zeta",
+							EventTypes: []string{"runtime.started.v1"},
+							Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+						})
+						reg.Register(events.Subscriber{
+							Name:       "ext.runtime.alpha",
+							EventTypes: []string{"runtime.started.v1"},
+							Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+						})
+					},
+				}},
+			}
 		},
 	})
 	if err != nil {
@@ -1779,21 +1873,27 @@ func TestAPIPublisherTopologyIncludesExtensionSubscribersAndConfigPeers(t *testi
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{
 		Enqueuer: fakeEnq,
 	}, bootstrap.Extension{
-		RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
-			reg.Register(events.Subscriber{
-				Name:       "ext.base.tenant_sub",
-				EventTypes: []string{"iam.tenant.created.v1"},
-				Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
-			})
-		},
-		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Extension {
-			return bootstrap.Extension{
-				RegisterEventSubscribers: func(reg *events.SubscriberRegistry) {
-					reg.Register(events.Subscriber{
-						Name:       "ext.overlay.tenant_sub",
-						EventTypes: []string{"iam.tenant.created.v1"},
-						Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
-					})
+		BuildOverlay: func(bootstrap.CoreRuntime) bootstrap.Overlay {
+			return bootstrap.Overlay{
+				Modules: []any{
+					overlayModule{
+						registerEventSubscribers: func(reg *events.SubscriberRegistry) {
+							reg.Register(events.Subscriber{
+								Name:       "ext.base.tenant_sub",
+								EventTypes: []string{"iam.tenant.created.v1"},
+								Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+							})
+						},
+					},
+					overlayModule{
+						registerEventSubscribers: func(reg *events.SubscriberRegistry) {
+							reg.Register(events.Subscriber{
+								Name:       "ext.overlay.tenant_sub",
+								EventTypes: []string{"iam.tenant.created.v1"},
+								Handler:    events.EffectHandler(func(context.Context, events.StoredEvent) error { return nil }),
+							})
+						},
+					},
 				},
 			}
 		},
@@ -1877,14 +1977,14 @@ func TestBuildOverlayLiveIAMPortExposesListTenantsBySlugsGlobal(t *testing.T) {
 	cfg.Edge.AllowLocalPlainHTTP = true
 
 	var (
-		capturedPort iampub.DirectoryReader
+		capturedPort iampub.TenantReader
 		earlyErr     error
 	)
 	asm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
-		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Extension {
+		BuildOverlay: func(rt bootstrap.CoreRuntime) bootstrap.Overlay {
 			capturedPort = rt.IAM
 			_, earlyErr = capturedPort.ListTenantsBySlugsGlobal(t.Context(), []string{"acme"})
-			return bootstrap.Extension{}
+			return bootstrap.Overlay{}
 		},
 	})
 	if err != nil {

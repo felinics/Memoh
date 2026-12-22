@@ -44,8 +44,8 @@ type IAMPort interface {
 	iampub.TenantReader
 	iampub.DirectoryReader
 	iampub.EmailDirectoryReader
-	// TenantActiveChecker returns a same-transaction read-only SPI guard verifying tenant active status post lifecycle lock.
-	TenantActiveChecker() iamspi.TenantActiveChecker
+	// TenantLifecycleTxReader returns a same-transaction read-only SPI reader inspecting live tenant lifecycle state post lifecycle lock.
+	TenantLifecycleTxReader() iamspi.TenantLifecycleTxReader
 	// HostAdminAdapter returns the same-transaction host moderation SPI for public.iam_* lifecycle mutations.
 	HostAdminAdapter() iamspi.HostAdminAdapter
 }
@@ -82,53 +82,61 @@ type InfraDeps struct {
 
 // CoreRuntime exposes constructed OSS core modules and infrastructure ports to overlay extensions.
 type CoreRuntime struct {
-	Pool              *db.Pool
-	SystemReader      db.SystemReadRunner
-	GlobalReader      db.GlobalReader
-	WorkerPool        *db.Pool
-	Events            events.Publisher
-	Jobs              jobs.Enqueuer
-	Flags             flags.Evaluator
-	FlagRegistry      *flags.Registry
-	FlagStore         *flags.Store
-	BreakerRegistry   *circuitbreaker.Registry
-	Redis             *redis.Client
-	Limiter           redis.RateLimiter
-	LocaleMatcher     *i18n.Matcher
-	CursorSealer      *pagination.Sealer
-	IAM               IAMPort
-	IAMAvatarsEnabled bool
-	IAMAvatarBaseURL  string
-	Notifications     *notifications.Module
-	MeterProvider     metric.MeterProvider
-	TracerProvider    trace.TracerProvider
-	Logger            *slog.Logger
-	Now               func() time.Time
-	IsDev             bool
+	Pool             *db.Pool
+	SystemReader     db.SystemReadRunner
+	GlobalReader     db.GlobalReader
+	WorkerPool       *db.Pool
+	Events           events.Publisher
+	Jobs             jobs.Enqueuer
+	Flags            flags.Evaluator
+	FlagRegistry     *flags.Registry
+	FlagStore        *flags.Store
+	BreakerRegistry  *circuitbreaker.Registry
+	Redis            *redis.Client
+	Limiter          redis.RateLimiter
+	LocaleMatcher    *i18n.Matcher
+	CursorSealer     *pagination.Sealer
+	IAM              IAMPort
+	IAMAvatarBaseURL string
+	Notifications    *notifications.Module
+	MeterProvider    metric.MeterProvider
+	TracerProvider   trace.TracerProvider
+	Logger           *slog.Logger
+	Now              func() time.Time
+	IsDev            bool
 }
 
-// Extension allows an optional host module to inject IAM and Notifications SPI extensions,
-// kernel/app.Container-managed domain modules, site configuration overrides, and optional low-level hooks
-// without build tags or reverse module imports.
+// CaptchaExtension pairs a ConnectRPC captcha verifier with the public client provider resolver
+// so server enforcement and SiteMeta discovery cannot drift apart.
+type CaptchaExtension struct {
+	// Verifier validates captcha tokens on annotated customer-plane unary RPCs.
+	Verifier rpckit.CaptchaVerifier
+	// Providers resolves ordered public captcha provider descriptors exposed by SiteService.
+	Providers func(context.Context) []sitepub.CaptchaProvider
+}
+
+// Overlay carries Phase-2 host extensions constructed once OSS core infrastructure and Notifications exist.
+type Overlay struct {
+	// IAM supplies optional IAM SPI hooks, admission middlewares, and identity providers.
+	IAM iamspi.Extension
+	// Modules supplies container-managed host modules implementing kernel/app registration interfaces.
+	Modules []any
+	// SiteEdition overrides the edition label reported by SiteService when non-empty.
+	SiteEdition string
+	// Captcha optionally enables human-verification enforcement and SiteMeta provider discovery.
+	Captcha *CaptchaExtension
+}
+
+// Extension allows an optional host module to supply Phase-1 Notifications extensions and a Phase-2
+// BuildOverlay factory without build tags or reverse module imports.
 //
-// Note: Notifications inbox template packs, templates, categories, and preference channels must be supplied
-// on the initial Extension passed to AssembleWithExtension so the notifications module is ready before
-// BuildOverlay runs.
+// Notifications inbox template packs, templates, categories, and preference channels must be supplied
+// upfront so the notifications module is ready before BuildOverlay runs.
 type Extension struct {
-	BuildOverlay             func(rt CoreRuntime) Extension
-	IAM                      iamspi.Extension
-	Notifications            notifspi.Extension
-	Modules                  []any
-	SiteEdition              string
-	ConfigureSite            func(*site.Config)
-	CaptchaVerifier          rpckit.CaptchaVerifier
-	CaptchaProviders         func(context.Context) []sitepub.CaptchaProvider
-	RegisterFlags            func(*flags.Registry) error
-	RegisterCircuitBreakers  func(*circuitbreaker.Registry) error
-	RegisterEventSubscribers func(reg *events.SubscriberRegistry)
-	ExtraPublicMount         func(*rpckit.ServiceRegistrar, *httpkit.Router)
-	ExtraInternalMount       func(*rpckit.ServiceRegistrar, *httpkit.Router)
-	ExtraWorkers             func(workers *jobs.Registry)
+	// Notifications supplies pre-core notification categories, inbox template packs, and preference channels.
+	Notifications notifspi.Extension
+	// BuildOverlay constructs Phase-2 host modules and IAM/Site extensions once CoreRuntime is available.
+	BuildOverlay func(rt CoreRuntime) Overlay
 }
 
 // Assembly holds the explicitly wired app.Container, HTTP routers, ConnectRPC service registrars,
@@ -179,7 +187,7 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 	if err != nil {
 		return nil, err
 	}
-	core, resolvedExt, err := assembleCore(coreConfigs{
+	core, overlay, err := assembleCore(coreConfigs{
 		security:            resolvedCfg.Security,
 		notifications:       resolvedCfg.Notifications,
 		events:              resolvedCfg.Events,
@@ -197,12 +205,12 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		return nil, primaryErr
 	}
 
-	if (resolvedExt.CaptchaVerifier != nil) != (resolvedExt.CaptchaProviders != nil) {
-		_ = core.container.Close()
-		return nil, errors.New("bootstrap: Extension.CaptchaVerifier and Extension.CaptchaProviders must be configured together")
-	}
-	if resolvedExt.CaptchaVerifier != nil {
-		planes.publicReg.Use(rpckit.NewCaptchaInterceptor(planes.publicReg, resolvedExt.CaptchaVerifier))
+	if overlay.Captcha != nil {
+		if overlay.Captcha.Verifier == nil || overlay.Captcha.Providers == nil {
+			_ = core.container.Close()
+			return nil, errors.New("bootstrap: Overlay.Captcha requires both Verifier and Providers")
+		}
+		planes.publicReg.SetCaptchaVerifier(overlay.Captcha.Verifier)
 	}
 
 	siteMod := buildSiteModule(
@@ -210,14 +218,14 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		core.iam,
 		core.localeMatcher,
 		core.container,
-		resolvedExt,
+		overlay,
 		deps.Pool != nil,
 		deps.MeterProvider,
 		planes.publicReg,
 	)
 	core.container.Add(siteMod)
 
-	mountAssemblyPlanes(resolvedCfg, deps, core.container, core.topoSubscribers, resolvedExt, planes)
+	mountAssemblyPlanes(resolvedCfg, deps, core.container, core.topoSubscribers, planes)
 
 	return buildAssembly(core, planes, siteMod, deps), nil
 }

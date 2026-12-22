@@ -224,14 +224,6 @@ func (m *Module) RegisteredInboxTemplateIDs() []string {
 	return ids
 }
 
-// Catalog returns the merged i18n message catalog backing the module's inbox template engine.
-func (m *Module) Catalog() *i18n.Catalog {
-	if m == nil || m.templates == nil {
-		return nil
-	}
-	return m.templates.Catalog()
-}
-
 // RenderInboxPreview renders any registered personal inbox template for preview or testing.
 func (m *Module) RenderInboxPreview(locale string, payload public.InboxTemplatePayload) (string, notifspi.RenderedInboxItem, error) {
 	if m == nil || m.templates == nil {

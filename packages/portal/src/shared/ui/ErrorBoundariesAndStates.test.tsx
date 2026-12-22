@@ -149,12 +149,14 @@ describe('Portal error boundaries, route errors, query error states, and offline
           label: 'Test',
           items: [
             {
+              kind: 'section',
               id: 'broken',
               label: 'Broken Section',
               icon: Settings,
               render: () => <ThrowOnRender shouldThrow message="NEVER_LEAK_OVERLAY_CRASH" />,
             },
             {
+              kind: 'section',
               id: 'healthy',
               label: 'Healthy Section',
               icon: Settings,

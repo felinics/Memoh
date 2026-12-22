@@ -38,7 +38,6 @@ export interface CaptchaRuntime {
   hasUntriedMatchingProvider(triedProviders: ReadonlySet<string>): boolean;
   refreshConfig(signal?: AbortSignal): Promise<CaptchaConfigView | null>;
   acquireProof(options: CaptchaAcquireProofOptions): Promise<CaptchaProof>;
-  resetForTests(): void;
 }
 
 function toCaptchaTheme(mode: ThemeMode): CaptchaTheme {
@@ -363,21 +362,6 @@ export function createCaptchaRuntime(): CaptchaRuntime {
         queue.push(task);
         drainQueue();
       });
-    },
-
-    resetForTests() {
-      activeHostAbort?.();
-      activeHostAbort = null;
-      host = null;
-      providers = [];
-      protectedProcedures = new Map();
-      inFlightRefresh = null;
-      running = false;
-      while (queue.length > 0) {
-        const pending = queue.shift();
-        pending?.detachQueuedAbort();
-        pending?.reject(createAbortError());
-      }
     },
   };
 }

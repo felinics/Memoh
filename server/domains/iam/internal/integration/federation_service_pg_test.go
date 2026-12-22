@@ -58,10 +58,9 @@ func TestFederationPolymorphicOAuthDeferredMFALinkExchangeErrorsAndDeviceRateLim
 	t.Parallel()
 
 	custProvider := &iamtest.StubIdentityProvider{
-		ProviderName:  "corp_sso",
-		IdentityPlane: iamspi.IdentityPlaneCustomer,
-		AuthEmail:     true,
-		AutoLink:      true,
+		ProviderName: "corp_sso",
+		AuthEmail:    true,
+		AutoLink:     true,
 		ExchangeIdentity: iamspi.ExternalAuthIdentity{
 			Issuer: "https://idp.example.com", Subject: "corp-sub-1",
 			Email: "alice@example.com", EmailVerified: true, AuthoritativeEmail: true,
@@ -196,10 +195,9 @@ func TestFederationOAuthPreSignupConfirmationAndAvatarIngestPG(t *testing.T) {
 		{Type: "terms_of_service", Version: "2026-12-01", URL: "https://example.com/terms"},
 	}
 	googleProv := &iamtest.StubIdentityProvider{
-		ProviderName:  "google",
-		IdentityPlane: iamspi.IdentityPlaneCustomer,
-		AuthEmail:     true,
-		AutoLink:      true,
+		ProviderName: "google",
+		AuthEmail:    true,
+		AutoLink:     true,
 		ExchangeIdentity: iamspi.ExternalAuthIdentity{
 			Issuer: "https://accounts.google.com", Subject: "google-new-sub-1",
 			Email: "oauth-new@example.com", DisplayName: "OAuth Newcomer",
@@ -287,11 +285,10 @@ func TestFederationGoogleOneTapFlowsAvatarErrorsAndConcurrencyPG(t *testing.T) {
 		t.Parallel()
 		now := iamtest.DefaultNow()
 		provider := &stubOneTapPGProvider{
-			ProviderName:  "google",
-			IdentityPlane: iamspi.IdentityPlaneCustomer,
-			AuthEmail:     true,
-			AutoLink:      true,
-			clientID:      "google-web-client.apps.googleusercontent.com",
+			ProviderName: "google",
+			AuthEmail:    true,
+			AutoLink:     true,
+			clientID:     "google-web-client.apps.googleusercontent.com",
 			verifyIdentity: iamspi.ExternalAuthIdentity{
 				Issuer: "https://accounts.google.com", Subject: "google-sub-1",
 				Email: "newuser@example.com", DisplayName: "New User",
@@ -443,11 +440,10 @@ func TestFederationGoogleOneTapFlowsAvatarErrorsAndConcurrencyPG(t *testing.T) {
 		t.Parallel()
 		now := iamtest.DefaultNow()
 		provider := &stubOneTapPGProvider{
-			ProviderName:  "google",
-			IdentityPlane: iamspi.IdentityPlaneCustomer,
-			AuthEmail:     true,
-			AutoLink:      true,
-			clientID:      "google-web-client.apps.googleusercontent.com",
+			ProviderName: "google",
+			AuthEmail:    true,
+			AutoLink:     true,
+			clientID:     "google-web-client.apps.googleusercontent.com",
 			verifyIdentity: iamspi.ExternalAuthIdentity{
 				Issuer: "https://accounts.google.com", Subject: "google-sub-confirm",
 				Email: "confirm@example.com", DisplayName: "Confirm User",
@@ -537,7 +533,7 @@ func TestFederationSingleTenantOAuthBootstrapAndCancelPG(t *testing.T) {
 	}
 
 	// 1. Invite-only single-tenant bootstrap: first user becomes OWNER of default tenant, second uninvited gets INVITE_REQUIRED.
-	provInv := &iamtest.StubIdentityProvider{ProviderName: "oidc", IdentityPlane: iamspi.IdentityPlaneCustomer, AuthEmail: true, AutoLink: true}
+	provInv := &iamtest.StubIdentityProvider{ProviderName: "oidc", AuthEmail: true, AutoLink: true}
 	hInv := newIAMServiceHarness(t, withProviders(provInv), withSettings(func(s *shared.CustomerSettings) {
 		s.TenancyMode = public.TenancyModeSingle
 		s.Admission = public.AdmissionPolicy{AllowTenantInviteSignup: true}
@@ -560,7 +556,7 @@ func TestFederationSingleTenantOAuthBootstrapAndCancelPG(t *testing.T) {
 	}
 
 	// 2. Open single-tenant: second user joins default tenant as MEMBER, and IdP cancel consumes state + returns CodeOAuthCanceled.
-	provOpen := &iamtest.StubIdentityProvider{ProviderName: "oidc", IdentityPlane: iamspi.IdentityPlaneCustomer, AuthEmail: true, AutoLink: true}
+	provOpen := &iamtest.StubIdentityProvider{ProviderName: "oidc", AuthEmail: true, AutoLink: true}
 	hOpen := newIAMServiceHarness(t, withProviders(provOpen), withSettings(func(s *shared.CustomerSettings) {
 		s.TenancyMode = public.TenancyModeSingle
 		s.Admission = public.AdmissionPolicy{OpenSignup: true, AllowTenantInviteSignup: true}
