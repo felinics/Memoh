@@ -37,6 +37,7 @@ import { BotAvatarOptions, BotAvatarTools, BotNameInput, BotPortrait, randomCatN
 import { suggestAvatar } from './avatar-suggestions'
 import { useCreationModels } from './creation-models'
 import { ResumeBotCreation } from './ResumeBotCreation'
+import { BotImportDialog } from '../settings/general/BotImportDialog'
 import { useBotCreation } from './use-bot-creation'
 
 export type CreatedBot = BotDetailResult
@@ -542,6 +543,8 @@ export function CreateBotDialog({
   const [avatar, setAvatar] = useState(() => suggestAvatar(bots))
   const [openCount, setOpenCount] = useState(0)
   const [wasOpen, setWasOpen] = useState(open)
+  const [importing, setImporting] = useState(false)
+  const m = useMessages()
 
   if (open !== wasOpen) {
     setWasOpen(open)
@@ -560,6 +563,14 @@ export function CreateBotDialog({
     isMobile && open,
     35,
   )
+
+  if (importing && open) {
+    return <BotImportDialog open teamId={teamId} onOpenChange={setImporting} onImported={bot => {
+      setImporting(false)
+      onOpenChange(false)
+      onCreated?.(bot)
+    }} />
+  }
 
   return (
     <Dialog
@@ -593,6 +604,7 @@ export function CreateBotDialog({
             : undefined
         }
       >
+        {!bots.length && <Button variant="ghost" className="self-start" onClick={() => setImporting(true)}>{m.bots_backup_importTitle()}</Button>}
         <CreateBotDialogForm
           key={scope + openCount}
           bots={bots}

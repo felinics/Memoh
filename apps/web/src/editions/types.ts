@@ -43,6 +43,7 @@ export interface EditionRouteDefinition {
 }
 
 export interface EditionSettingsNavItem {
+  adminOnly?: boolean
   icon?: ComponentType<LucideProps>
   id: string
   getLabel: (m: Messages) => string

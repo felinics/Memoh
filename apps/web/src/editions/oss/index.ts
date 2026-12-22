@@ -7,6 +7,10 @@ import { createSuspendedRoute } from '../create-suspended-route'
 import type { Edition } from '../types'
 import { ossAccessPolicy } from './access-policy'
 
+const UsersRoute = createSuspendedRoute(() =>
+  import('./UsersPage').then(mod => ({ default: mod.UsersPage })),
+)
+
 const OssUsageRoute = createSuspendedRoute(() =>
   import('@/pages/settings/usage/UsageSettingsPage').then(mod => ({ default: mod.UsageSettingsPage })),
 )
@@ -18,6 +22,10 @@ const OssOnboardingRoute = createSuspendedRoute(() =>
 export const ossTargetManifest: TargetManifest = {
   domains: [
     ...baseTargetDomains,
+    {
+      prefix: 'settings.users', hostHash: '#settings/users', gate: 'auth', kind: 'navigate',
+      safety: 'readonly', description: 'Manage local user accounts',
+    },
     {
       prefix: 'workbench',
       hostRoute: '/',
@@ -102,7 +110,10 @@ export const ossEdition: Edition = {
   ],
   legacyRedirects: [],
   accessPolicy: ossAccessPolicy,
-  settingsNavItems: [{ id: 'usage', getLabel: m => m.sidebar_usage(), group: 'system', order: 20, component: OssUsageRoute }],
+  settingsNavItems: [
+    { id: 'users', adminOnly: true, getLabel: m => m.people_members(), group: 'system', order: 10, component: UsersRoute },
+    { id: 'usage', getLabel: m => m.sidebar_usage(), group: 'system', order: 20, component: OssUsageRoute },
+  ],
   slots: {},
   authProvider: {
     id: 'oss-local-auth',

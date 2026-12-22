@@ -40,6 +40,8 @@ import {
   invalidateAccessSessionCache,
   notifyAuthSessionCleared,
   setupApiClient,
+  useWebReleaseQuery,
+  latestReleaseUrl,
   useServerCapabilitiesQuery,
 } from '@/data'
 import { getBrowserHost } from '@/infra/browser-host'
@@ -269,6 +271,7 @@ export function AboutCard({
   const host = getBrowserHost()
   const runtimeConfig = host.getRuntimeConfig()
   const capabilitiesQuery = useServerCapabilitiesQuery()
+  const release = useWebReleaseQuery()
   const {
     bridge: desktopUpdatesBridge,
     state: desktopUpdate,
@@ -288,6 +291,25 @@ export function AboutCard({
 
   const [updatesOpen, setUpdatesOpen] = useState(false)
   const [notesOpen, setNotesOpen] = useState(false)
+  function handleOpenLink(href: string) {
+    void host.openExternal(href).catch(() => {})
+  }
+
+  const webUpdates = host.kind === 'browser' && (
+    <SettingsSection>
+      <SettingsRow first label={m.about_updatesSection()} description={release.isError ? m.about_checkFailed() : release.data?.available
+        ? m.about_newVersionAvailable({ version: release.data.version })
+        : release.data ? m.about_upToDate() : m.about_checkHint()}>
+        <Button variant="secondary" size="sm" disabled={release.isFetching} onClick={() => void release.refetch()}>
+          {release.isFetching ? m.about_checking() : m.about_checkForUpdates()}
+        </Button>
+      </SettingsRow>
+      {release.data?.available && <SettingsRow>
+        <Button variant="ghost" onClick={() => setNotesOpen(true)}>{m.about_releaseNotes()}</Button>
+        <Button onClick={() => handleOpenLink(latestReleaseUrl)}>{m.about_github()}</Button>
+      </SettingsRow>}
+    </SettingsSection>
+  )
   const [updateActionPending, setUpdateActionPending] = useState(false)
   const [autoUpdatePending, setAutoUpdatePending] = useState(false)
 
@@ -330,10 +352,6 @@ export function AboutCard({
       icon: MessageSquare,
     },
   ]
-
-  function handleOpenLink(href: string) {
-    void host.openExternal(href).catch(() => {})
-  }
 
   async function handleAutoUpdateToggle(enabled: boolean) {
     if (!desktopUpdatesBridge || autoUpdatePending || desktopUpdate?.status === 'unavailable') return
@@ -515,6 +533,7 @@ export function AboutCard({
             })}
           </SettingsSection>
 
+          {webUpdates}
           <SettingsSection cardClassName="rounded-[var(--phone-card-radius,16px)]">
             <SettingsRow first>
               <p className="text-[13px] leading-relaxed text-ink-3">{m.about_license()}</p>
@@ -563,6 +582,7 @@ export function AboutCard({
               </div>
             </SurfaceCard>
 
+            {webUpdates}
             {(desktopUpdatesBridge || serverConnectionBridge) && (
               <div className="space-y-2.5">
                 {desktopUpdatesBridge && (
@@ -685,6 +705,14 @@ export function AboutCard({
         </>
       )}
 
+      {host.kind === 'browser' && release.data && (
+        <Dialog open={notesOpen} onOpenChange={setNotesOpen}>
+          <DialogContent size="xl" showClose>
+            <DialogHeader><DialogTitle>{m.about_releaseNotes()}</DialogTitle></DialogHeader>
+            <DialogBody><MarkdownContent content={cleanReleaseNotes(release.data.notes)} dense /></DialogBody>
+          </DialogContent>
+        </Dialog>
+      )}
       {serverConnectionBridge && (
         <Dialog open={serverDialogOpen} onOpenChange={setServerDialogOpen}>
           <DialogContent size="md" showClose>

@@ -28,7 +28,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import { Suspense, useEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from 'react'
-import { prefetchProvidersWorkspace, useCurrentTeamId, supportActions, useSupportState } from '@/data'
+import { prefetchProvidersWorkspace, useCurrentTeamId, useCurrentUserQuery, supportActions, useSupportState } from '@/data'
 import { activeEdition, type Edition, type EditionSettingsNavItem } from '@/editions'
 import { lazyPanel, PanelLoadFailure, type PanelRetryProps } from '@/embeds/lazy-panel'
 import { useLocale, useMessages, type Messages } from '@/infra/i18n'
@@ -118,7 +118,7 @@ const SECTION_ALIASES: Readonly<Record<string, string>> = {
   general: 'appearance',
   keyboard: 'appearance',
   profile: 'account',
-  people: 'team',
+  people: 'users',
 }
 
 type NavGroupId = EditionSettingsNavItem['group']
@@ -158,6 +158,7 @@ interface ResolvedNavItem {
 const EDITION_NAV_ICONS: Readonly<Record<string, NavIconComponent>> = {
   team: TeamIcon,
   people: TeamIcon,
+  users: TeamIcon,
   usage: UsageIcon,
 }
 
@@ -172,7 +173,7 @@ function getCoreNavItems(m: Messages): ResolvedNavItem[] {
   ]
 }
 
-function buildNavGroups(edition: Edition, m: Messages): {
+function buildNavGroups(edition: Edition, m: Messages, admin: boolean): {
   readonly groups: readonly { readonly id: NavGroupId; readonly items: readonly ResolvedNavItem[] }[]
   readonly navItems: readonly ResolvedNavItem[]
 } {
@@ -180,6 +181,7 @@ function buildNavGroups(edition: Edition, m: Messages): {
   const seen = new Set(coreItems.map((item) => item.id))
 
   const dynamicItems = [...edition.settingsNavItems]
+    .filter(item => !item.adminOnly || admin)
     .sort((a, b) => a.order - b.order)
     .filter((item) => !REMOVED_SECTION_IDS.has(item.id) && !seen.has(item.id))
     .map<ResolvedNavItem>((item) => {
@@ -261,7 +263,8 @@ export function SettingsOverlay({
     providerLeaveGuard.current = guard
   })
 
-  const { groups, navItems } = buildNavGroups(edition, m)
+  const { data: actor } = useCurrentUserQuery({ enabled: false })
+  const { groups, navItems } = buildNavGroups(edition, m, actor?.role === 'admin')
   const openView = useLocation({
     select: ({ hash }) => {
       const parsed = parseSettingsHash(hash)

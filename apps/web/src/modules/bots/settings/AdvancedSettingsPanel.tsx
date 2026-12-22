@@ -3,6 +3,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Download, Upload } from 'lucide-react'
 import { toast } from 'sonner'
+import { NetworkSection } from './advanced/NetworkSection'
 import { SettingsRow, SettingsSection, TargetScope, useTargetAvailability } from '@memohai/ui'
 import {
   QUERY_KEY_HEADS,
@@ -231,6 +232,7 @@ export function AdvancedSettingsPanel({
       {workspaceBackend !== 'remote' && <DesktopDisplaySection botId={botId} teamId={teamId} />}
 
       <TargetScope prefix="bot.advanced">
+        {workspaceBackend !== 'remote' && <NetworkSection target="network" key={scopeKey} botId={botId} />}
         <SettingsSection
           title={m.bots_backup_cardTitle()}
           target="backup"

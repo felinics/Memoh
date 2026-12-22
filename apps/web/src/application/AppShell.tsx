@@ -59,6 +59,7 @@ import {
 import { getChatRuntimeHost, SessionViewer, useChatRuntimeStore, useHasComposerDraft } from '@/modules/chat'
 import { ChatPage } from '@/pages/chat'
 import { SettingsOverlay } from '@/pages/settings'
+import { useWebReleaseQuery } from '@/data'
 import { getBrowserHost } from '@/infra/browser-host'
 import { useMessages } from '@/infra/i18n'
 import { registerPageLeaveGuard } from '@/infra/page-leave'
@@ -172,6 +173,15 @@ export function AppShell({ edition = activeEdition, children }: AppShellProps) {
 
 function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellProps & { scope: string }) {
   const m = useMessages()
+  const release = useWebReleaseQuery()
+  const announced = useRef('')
+  useEffect(() => {
+    if (release.data?.available && release.data.version !== announced.current) {
+      const version = release.data.version
+      toast.success(m.about_newVersionAvailable({ version }), { id: 'web-update' })
+      announced.current = version
+    }
+  }, [release.data, m])
   const router = useRouter()
   const queryClient = useQueryClient()
   const { teamId } = useCurrentTeamId()
