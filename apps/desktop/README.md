@@ -32,8 +32,9 @@ mise run desktop:dev
 
 `MEMOH_DESKTOP_BASE_URL` overrides the server that Desktop connects to at
 build time or when launching an already packaged app. A launch-time value
-overrides the server compiled into the package. Dev
-defaults to `http://localhost:18080`.
+overrides the server compiled into the package. Without an override or saved
+server, the installed app uses the Compose web gateway at `http://localhost:8082`.
+Development Electron uses `http://localhost:18082` instead.
 
 ## Build
 
