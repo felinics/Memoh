@@ -1,4 +1,5 @@
 import { readTabScopedJson, safeSessionRemove, writeTabScopedJson } from '@/infra/tab-storage'
+import { workspaceExtensions } from '../edition-extensions'
 import { registerSessionResetHook } from '../sync/auth-session'
 
 const STORAGE_KEY = 'memoh:v15:bot-creation'
@@ -13,8 +14,6 @@ export type PendingBotCreation =
       avatar: unknown
       avatarUrl?: string
       modelId?: string
-      workspaceClassCode?: string
-      volumeCapacityBytes?: number
     }
   | { botId: string; modelId?: string }
 
@@ -48,10 +47,7 @@ export function readBotCreation(scope: string, flow: BotCreationFlow): PendingBo
     avatar: saved.avatar,
     avatarUrl: saved.avatarUrl,
     modelId,
-    workspaceClassCode: typeof saved.workspaceClassCode === 'string' ? saved.workspaceClassCode.trim() || undefined : undefined,
-    volumeCapacityBytes: typeof saved.volumeCapacityBytes === 'number' && saved.volumeCapacityBytes > 0
-      ? saved.volumeCapacityBytes
-      : undefined,
+    ...workspaceExtensions().restoreCreateOptions?.(saved),
   }
 }
 

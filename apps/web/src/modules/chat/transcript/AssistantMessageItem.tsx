@@ -397,7 +397,7 @@ function ErrorCalloutBlock({
 
   const presentation = supportActions().presentError?.({
     code, message: baseMessage, m, canManage: canManagePlan,
-    resetsAt: typeof block.args?.resets_at === 'string' ? block.args.resets_at : undefined,
+    args: block.args,
     openPlan: onOpenPlan, openProviders: onOpenProviders,
     invoke: targetOrchestrator ? target => targetOrchestrator.invokeTarget({ target }) : undefined,
   })

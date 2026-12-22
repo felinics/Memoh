@@ -39,10 +39,12 @@ export interface WorkspaceExtensions {
   connectionSettings?: ComponentType<BotScope & { teamId: string; containerId: string; disabled: boolean; target: string }>
   maintenance?: ComponentType<BotScope & { onActivated: () => void }>
   resourceDialog?: ComponentType<BotScope & { limits: Limits | null; open: boolean; onOpenChange: (open: boolean) => void; disabled: boolean; onSaved: (result: { requiresRecreate: boolean }) => void }>
+  restoreCreateOptions?: (saved: Readonly<Record<string, unknown>>) => Record<string, unknown>
+  createMetadata?: (attempt: Readonly<Record<string, unknown>>) => Record<string, unknown>
   useCreateOptions: (teamId: string, enabled: boolean, submitting: boolean) => {
     canSubmit: boolean
     fields: ReactNode
-    options: { workspaceClassCode?: string; volumeCapacityBytes?: number }
+    options: Record<string, unknown>
   }
 }
 
@@ -113,7 +115,7 @@ export interface ErrorPresentation {
 
 export interface ErrorPresentationOptions {
   code: string
-  resetsAt?: string
+  args?: Readonly<Record<string, unknown>>
   message: string
   m: Messages
   canManage: boolean

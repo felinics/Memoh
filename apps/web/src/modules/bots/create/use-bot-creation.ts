@@ -14,6 +14,7 @@ import {
   reduceBotCreateProgressEvent,
   saveBotCreation,
   useUpsertBotSettingsMutation,
+  workspaceExtensions,
   type BotCreationFlow,
   type BotCreateProgressState,
   type BotCreateSseEvent,
@@ -40,8 +41,6 @@ interface Form {
   avatar: BotAvatarConfig
   avatarUrl?: string
   modelId: string
-  workspaceClassCode?: string
-  volumeCapacityBytes?: number
 }
 
 type Recovery = 'resume' | 'workspace' | 'settings' | 'unavailable'
@@ -149,8 +148,7 @@ export function useBotCreation({
         submitted = true
         const metadata: Record<string, unknown> = {
           ...withBotAvatarMetadata(undefined, avatar),
-          ...(attempt.workspaceClassCode ? { initial_workspace_class_code: attempt.workspaceClassCode } : {}),
-          ...(attempt.volumeCapacityBytes ? { initial_volume_capacity_bytes: attempt.volumeCapacityBytes } : {}),
+          ...workspaceExtensions().createMetadata?.(attempt),
         }
         const { stream } = await openBotCreateStream({
           display_name: attempt.displayName,
