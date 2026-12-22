@@ -117,7 +117,9 @@ export function useTranscriptScroll({
   const jumpInFlightRef = useRef(false)
   const lastViewportWidthRef = useRef(0)
   const layoutResizeUntilRef = useRef(0)
-  const touchStartYRef = useRef<number | null>(null)
+  const touchStartRef = useRef<Touch | null>(null)
+  const momentumTimerRef = useRef<number | null>(null)
+  const autoPageRef = useRef<string | null>(null)
   const scopeKeyRef = useRef(scopeKey)
   const hasBottomOverlayRef = useRef(hasBottomOverlay)
 
@@ -198,6 +200,7 @@ export function useTranscriptScroll({
   }
 
   function flushToBottomNow() {
+    if (touchStartRef.current || momentumTimerRef.current !== null) return
     cancelSmoothFollow()
     const el = viewportRef.current
     if (!el) return
@@ -206,6 +209,7 @@ export function useTranscriptScroll({
   }
 
   function scheduleSmoothFollow(options?: { readonly force?: boolean }) {
+    if (touchStartRef.current || momentumTimerRef.current !== null) return
     const el = viewportRef.current
     if (!el) return
     const force = options?.force === true
@@ -275,12 +279,25 @@ export function useTranscriptScroll({
       prevScrollTop: el.scrollTop,
     }
     olderAnchorRef.current = anchor
+    autoPageRef.current = firstMessageId
     // A successful prepend consumes its anchor in the layout effect, after
     // React commits the new rows. A stale request must not release a newer one.
     void onLoadOlder().then((loaded) => {
       if (!loaded && olderAnchorRef.current === anchor) olderAnchorRef.current = null
     })
   }
+
+  const fillShortPage = useEffectEvent(() => {
+    const el = viewportRef.current
+    if (!el || el.clientHeight === 0 || el.scrollHeight > el.clientHeight + 1) return
+    if (isInitialLoading || loadOlderFailed || initializedScopeRef.current !== scopeKey) return
+    if (autoPageRef.current !== firstMessageId) requestLoadOlder()
+  })
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(fillShortPage)
+    return () => cancelAnimationFrame(frame)
+  }, [scopeKey, firstMessageId, messageCount, totalSize, canLoadOlder, isInitialLoading, loadOlderFailed])
 
   const onUnpinGesture = useEffectEvent(() => {
     unpinFromUserGesture()
@@ -309,11 +326,15 @@ export function useTranscriptScroll({
   })
 
   const onReset = useEffectEvent((nextScopeKey: string) => {
+    autoPageRef.current = null
+    touchStartRef.current = null
+    if (momentumTimerRef.current !== null) window.clearTimeout(momentumTimerRef.current)
+    momentumTimerRef.current = null
     stopAllAnimations()
     onResetScope(nextScopeKey)
   })
 
-  const onUnmountCleanup = useEffectEvent(() => {
+  const onStopAnimations = useEffectEvent(() => {
     stopAllAnimations()
   })
 
@@ -328,7 +349,7 @@ export function useTranscriptScroll({
   // Cleanup animations on unmount
   useEffect(() => {
     return () => {
-      onUnmountCleanup()
+      onStopAnimations()
     }
   }, [])
 
@@ -345,26 +366,44 @@ export function useTranscriptScroll({
       }
     }
 
+    const clearMomentum = () => {
+      if (momentumTimerRef.current !== null) window.clearTimeout(momentumTimerRef.current)
+      momentumTimerRef.current = null
+    }
+    const resumeFollow = () => {
+      clearMomentum()
+      if (modeRef.current === 'pinned' && !olderAnchorRef.current) onFollowGrowth()
+    }
+    const handleScrollEnd = () => {
+      if (momentumTimerRef.current !== null) resumeFollow()
+    }
     const handleTouchStart = (event: TouchEvent) => {
-      touchStartYRef.current = event.touches[0]?.clientY ?? null
-      if (jumpInFlightRef.current) {
-        onInterruptJump()
-      }
+      clearMomentum()
+      touchStartRef.current = event.touches[0] ?? null
+      onInterruptJump()
+      onStopAnimations()
     }
 
     const handleTouchMove = (event: TouchEvent) => {
-      const startY = touchStartYRef.current
-      const currentY = event.touches[0]?.clientY
-      if (startY !== null && currentY !== undefined && currentY - startY > 4) {
+      const start = touchStartRef.current
+      const current = event.touches[0]
+      if (!start || !current) return
+      const dy = current.clientY - start.clientY
+      if (dy >= 6 && dy >= Math.abs(current.clientX - start.clientX)) {
         onUnpinGesture()
       }
     }
 
-    const handleTouchEnd = () => {
-      touchStartYRef.current = null
+    const handleTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length || !touchStartRef.current) return
+      touchStartRef.current = null
+      // WebKit can cancel touch delivery before the first inertial scroll.
+      if (event.type === 'touchcancel') momentumTimerRef.current = window.setTimeout(resumeFollow, 500)
+      else resumeFollow()
     }
 
     const handlePointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return
       const target = event.target
       const isScrollbarPointer =
         target === viewport
@@ -397,6 +436,7 @@ export function useTranscriptScroll({
     }
 
     interactionRoot.addEventListener('wheel', handleWheel, { capture: true, passive: true })
+    viewport.addEventListener('scrollend', handleScrollEnd)
     interactionRoot.addEventListener('touchstart', handleTouchStart, { passive: true })
     interactionRoot.addEventListener('touchmove', handleTouchMove, { passive: true })
     interactionRoot.addEventListener('touchend', handleTouchEnd, { passive: true })
@@ -406,6 +446,9 @@ export function useTranscriptScroll({
 
     return () => {
       interactionRoot.removeEventListener('wheel', handleWheel, { capture: true })
+      clearMomentum()
+      touchStartRef.current = null
+      viewport.removeEventListener('scrollend', handleScrollEnd)
       interactionRoot.removeEventListener('touchstart', handleTouchStart)
       interactionRoot.removeEventListener('touchmove', handleTouchMove)
       interactionRoot.removeEventListener('touchend', handleTouchEnd)
@@ -481,6 +524,7 @@ export function useTranscriptScroll({
     const observer = new ResizeObserver((entries) => {
       const vp = viewportRef.current
       onSyncDockElevated(vp)
+      fillShortPage()
       if (olderAnchorRef.current !== null) return
       if (modeRef.current !== 'pinned') {
         if (vp) {
@@ -569,19 +613,20 @@ export function useTranscriptScroll({
     const el = viewportRef.current
     if (!el) return
     const gap = bottomGap(el)
-    const currentTop = el.scrollTop
+    const currentTop = Math.max(0, Math.min(el.scrollTop, el.scrollHeight - el.clientHeight))
     syncDockElevated(el)
 
-    if (followRafRef.current !== null || writingScrollTopRef.current) {
+    const scrolledUp = gap > 1 && currentTop < lastScrollTopRef.current - 1
+    if (!scrolledUp && (followRafRef.current !== null || writingScrollTopRef.current)) {
       lastScrollTopRef.current = currentTop
       return
     }
 
-    const scrolledUp = gap > 1 && currentTop < lastScrollTopRef.current - 1
     const scrolledDown = currentTop > lastScrollTopRef.current + 1
     lastScrollTopRef.current = currentTop
 
     if (scrolledUp) {
+      stopAllAnimations()
       modeRef.current = 'free'
       setJumpVisible(gap >= JUMP_TO_BOTTOM_THRESHOLD_PX)
       if (!loadOlderFailed && currentTop <= LOAD_OLDER_THRESHOLD_PX) {
