@@ -30,8 +30,12 @@ describe('ModalShell', () => {
       const dialog = screen.getByRole('dialog');
       expect(dialog.getAttribute('data-mobile-layout')).toBe('false');
       expect(dialog.parentElement?.className).toContain('ui-modal-viewport');
+      expect(dialog.parentElement?.className).toContain('overflow-clip');
+      expect(dialog.parentElement?.className).not.toContain('overflow-hidden');
       expect(dialog.parentElement?.className).toContain('items-start');
       expect(dialog.parentElement?.className).not.toContain('items-center');
+      expect(dialog.className).toContain('overflow-clip');
+      expect(dialog.className).not.toContain('overflow-hidden');
       expect(dialog.className).toContain('md:w-[min(960px,calc(100vw-32px))]');
       expect(dialog.className).toContain(
         'sm:h-[min(var(--modal-shell-max-h),calc(100dvh_-_2_*_var(--modal-shell-edge-y)_-_2_*_var(--desktop-modal-inset-y,0px)))]',
@@ -42,11 +46,14 @@ describe('ModalShell', () => {
       expect(closeButton.className).toContain('top-3');
       expect(closeButton.className).toContain('right-3');
 
-      expect(screen.getByRole('navigation', { name: 'Account' })).toBeTruthy();
+      const sidebarNav = screen.getByRole('navigation', { name: 'Account' });
+      expect(sidebarNav.className).toContain('overflow-clip');
+      expect(sidebarNav.className).not.toContain('overflow-hidden');
 
       const scrollArea = document.querySelector('[data-slot="modal-shell-scroll"]');
       const innerContent = document.querySelector('[data-slot="modal-shell-content"]');
       expect(scrollArea).toBeTruthy();
+      expect(scrollArea?.className).toContain('relative');
       expect(innerContent?.className).toContain('max-w-[620px]');
 
       const heading = screen.getByRole('heading', { name: 'Account' });

@@ -64,7 +64,7 @@ export function InlineCopyText({
         }
       }}
       className={cn(
-        'group/inline-copy inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-xs border-0 bg-transparent p-0 text-left font-mono outline-none',
+        'group/inline-copy relative inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-xs border-0 bg-transparent p-0 text-left font-mono outline-none',
         'transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-accent',
         variant === 'mono-secondary'
           ? copied

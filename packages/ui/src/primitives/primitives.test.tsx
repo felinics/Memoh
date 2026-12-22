@@ -768,6 +768,7 @@ describe('Stage 2 @memoh/ui primitives', () => {
 
       const button = screen.getByRole('button', { name: 'Copy ID' });
       expect(button.getAttribute('data-slot')).toBe('inline-copy-text');
+      expect(button.className).toContain('relative');
       expect(button.className).toContain('font-mono');
       expect(button.className).toContain('text-ink-3');
 
