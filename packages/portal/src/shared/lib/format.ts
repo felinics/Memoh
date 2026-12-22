@@ -15,11 +15,60 @@ function isStringNumericLiteral(value: string): value is Intl.StringNumericLiter
   return /^-?\d+(?:\.\d+)?$/.test(value);
 }
 
+function formatCurrencyLiteral(
+  signedLiteral: string,
+  currencyCode: string,
+  locale?: string,
+  options?: {
+    readonly explicitPlus?: boolean;
+    readonly preserveExtraDecimals?: boolean;
+  },
+): string {
+  const code = currencyCode.trim().toUpperCase() || 'USD';
+  const exp = currencyExponent(code);
+  const explicitPlus = Boolean(options?.explicitPlus);
+
+  const strippedPlus =
+    signedLiteral.startsWith('+') && !signedLiteral.startsWith('+-') ? signedLiteral.slice(1) : signedLiteral;
+  const normalized = /^-0+(?:\.0+)?$/.test(strippedPlus) ? strippedPlus.slice(1) : strippedPlus;
+
+  if (!isStringNumericLiteral(normalized)) {
+    return `${signedLiteral} ${code}`;
+  }
+
+  const fallbackSign = explicitPlus && !normalized.startsWith('-') && !/^0+(?:\.0+)?$/.test(normalized) ? '+' : '';
+  const fallback = `${fallbackSign}${normalized} ${code}`;
+
+  const resolvedLocale = locale?.trim();
+  if (!resolvedLocale) {
+    return fallback;
+  }
+
+  let maxFractionDigits = exp;
+  if (options?.preserveExtraDecimals) {
+    const dotIdx = normalized.indexOf('.');
+    const actualFracDigits = dotIdx >= 0 ? normalized.length - dotIdx - 1 : 0;
+    maxFractionDigits = Math.min(20, Math.max(exp, actualFracDigits));
+  }
+
+  try {
+    return new Intl.NumberFormat(resolvedLocale, {
+      style: 'currency',
+      currency: code,
+      minimumFractionDigits: exp,
+      maximumFractionDigits: maxFractionDigits,
+      ...(explicitPlus ? { signDisplay: 'exceptZero' as const } : {}),
+    }).format(normalized);
+  } catch {
+    return fallback;
+  }
+}
+
 /**
  * Formats an ISO 4217 integer minor-unit bigint amount without narrowing through IEEE-754 Number.
  */
 export function formatMinorAmount(amountMinor: bigint, currencyCode: string, locale: string): string {
-  const code = (currencyCode || 'USD').trim().toUpperCase();
+  const code = currencyCode.trim().toUpperCase() || 'USD';
   const exp = currencyExponent(code);
   const negative = amountMinor < 0n;
   const abs = negative ? -amountMinor : amountMinor;
@@ -29,34 +78,27 @@ export function formatMinorAmount(amountMinor: bigint, currencyCode: string, loc
   const decimalStr = exp === 0 ? major.toString() : `${major.toString()}.${minor.toString().padStart(exp, '0')}`;
   const signedLiteral = `${negative ? '-' : ''}${decimalStr}`;
 
-  if (!isStringNumericLiteral(signedLiteral)) {
-    return `${signedLiteral} ${code}`;
-  }
-
-  try {
-    return new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency: code,
-      minimumFractionDigits: exp,
-      maximumFractionDigits: exp,
-    }).format(signedLiteral);
-  } catch {
-    return `${signedLiteral} ${code}`;
-  }
+  return formatCurrencyLiteral(signedLiteral, code, locale);
 }
 
 /**
- * Renders server-computed decimal display strings paired with currency code without client-side nano arithmetic.
+ * Formats a server-computed decimal display string with locale-aware currency formatting
+ * when a locale is provided (preserving sub-minor precision and optional leading plus signs),
+ * or falls back to `<amount> <CURRENCY>` when locale is omitted.
  */
-export function formatDisplayBalance(displayValue: string | undefined, currencyCode: string): string {
+export function formatDisplayBalance(displayValue: string | undefined, currencyCode: string, locale?: string): string {
   const value = (displayValue ?? '').trim();
-  const code = (currencyCode || 'USD').trim().toUpperCase();
+  const code = currencyCode.trim().toUpperCase() || 'USD';
   if (!value) {
     const exp = currencyExponent(code);
     const zero = exp === 0 ? '0' : `0.${'0'.repeat(exp)}`;
-    return `${zero} ${code}`;
+    return formatCurrencyLiteral(zero, code, locale);
   }
-  return `${value} ${code}`;
+  const explicitPlus = value.startsWith('+');
+  return formatCurrencyLiteral(value, code, locale, {
+    explicitPlus,
+    preserveExtraDecimals: true,
+  });
 }
 
 export function formatCount(count: bigint | undefined): string {
