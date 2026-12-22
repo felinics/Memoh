@@ -24,7 +24,11 @@ import trayIconPng from '../../resources/tray-icon.png?asset'
 import { acceleratorForCommand, appKeyboardCommands, type AppKeyboardCommand } from '../shared/keyboard-commands'
 import { attachMenuShortcutOwnership } from './menu-shortcuts'
 import { dispatchFocusedWindowCommand } from './window-commands'
-import { dispatchRendererNavigate } from './window-navigation'
+import { confirmDiscardChanges, confirmWindowLeave } from './window-leave'
+import {
+  createRendererNavigationQueue,
+  RENDERER_NAVIGATION_READY_CHANNEL,
+} from './window-navigation'
 import { createAttentionNotifications } from './attention-notifications'
 import { attachDevelopmentWindowShortcuts } from './window-shortcuts'
 import { macWindowChromeOptions } from './window-chrome'
@@ -35,6 +39,7 @@ import {
 } from './self-install'
 import { maybePromptAppleSiliconBuild } from './arch-check'
 import { installMainProcessErrorHandlers } from './main-process-errors'
+import { desktopMenuStrings, resolveMainLocale } from './desktop-locale'
 import { DesktopRemoteRuntimeManager } from './remote-runtime'
 import {
   assertTrustedIpcSender,
@@ -43,8 +48,16 @@ import {
   isTrustedRendererUrl,
   type RendererTrustOptions,
 } from './renderer-trust'
-import { attachGuestWindowOpenGuard, createExternalWindowOpenHandler, normalizeExternalUrl, resolveNavigationGuardAction } from './external-links'
+import { attachGuestWindowOpenGuard, createExternalWindowOpenHandler, isInternalAppApiUrl, normalizeExternalUrl, resolveNavigationGuardAction } from './external-links'
 import { registerDesktopUpdates, installDesktopUpdate, installDesktopUpdateOnQuit, recoverDesktopUpdate } from './updates'
+import {
+  APP_ORIGIN,
+  abortLiveUpstreamRequests,
+  installAppProtocol,
+  originOf,
+  registerAppSchemePrivileges,
+  resolveUpstreamTarget,
+} from './protocol'
 import {
   normalizeBaseUrl,
   normalizeServerInput,
@@ -54,9 +67,12 @@ import {
   type ServerConnectionResult,
 } from '../shared/server-connection'
 import type { DesktopRuntimeConfig } from '../shared/remote-runtime'
+import { DesktopBrowserPreviews } from './browser-preview'
+
+const browserPreviews = new DesktopBrowserPreviews()
 
 const DESKTOP_PRODUCT_NAME = 'Memoh'
-const DEFAULT_BASE_URL = is.dev ? 'http://localhost:18080' : 'http://localhost:8080'
+const DEFAULT_BASE_URL = is.dev ? 'http://localhost:18082' : 'http://localhost:8082'
 const guardedExternalLinkWebContents = new WeakSet<Electron.WebContents>()
 
 // Must run before anything resolves `app.getPath('userData')`.
@@ -65,9 +81,18 @@ app.setName(DESKTOP_PRODUCT_NAME)
 // and before anything that can throw asynchronously.
 installMainProcessErrorHandlers()
 
+// 必须早于 app ready:此后 Electron 会用默认(受限、不能 fetch/不能流式)权限
+// 注册该 scheme,protocol.handle 再怎么装都拿不到需要的能力。
+registerAppSchemePrivileges()
+
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
+// 例外:第二实例若是一次 DMG 安装/更新尝试(打包态、不在 /Applications、
+// 与已装版本不同),静默退出会把更新意图无声吞掉 —— 需要提示用户退出旧版。
 const pendingInstallConflictPrompt = !hasSingleInstanceLock && shouldPromptRunningInstall()
 if (!hasSingleInstanceLock) {
+  // 经 LaunchServices 拉起的锁失败实例永远等不到 ready(实测 isReady 一直
+  // 为 false),Electron dialog 在 ready 前又不可用 —— 提示交给独立的
+  // osascript 进程显示(它在本进程退出后仍存活),本进程随即退出。
   if (pendingInstallConflictPrompt) showQuitRunningInstancePromptDetached()
   app.quit()
 }
@@ -91,12 +116,14 @@ type TrayBot = {
   id: string
   displayName: string
 }
+type TraySettingsKey = keyof ReturnType<typeof desktopMenuStrings>['traySettingsLabels']
 type TraySettingsItem = {
-  label: string
+  key: TraySettingsKey
   target: string
 }
 
 let chatWindow: BrowserWindow | null = null
+const rendererNavigation = createRendererNavigationQueue()
 const attentionNotifications = createAttentionNotifications({
   show(payload, onClick) {
     if (!Notification.isSupported()) return null
@@ -110,7 +137,7 @@ const attentionNotifications = createAttentionNotifications({
     if (chatWindow.isMinimized()) chatWindow.restore()
     chatWindow.show()
     chatWindow.focus()
-    dispatchRendererNavigate(chatWindow, path)
+    rendererNavigation.dispatch(chatWindow, path)
   },
 })
 let menuShortcuts: ReturnType<typeof attachMenuShortcutOwnership> | null = null
@@ -232,7 +259,10 @@ function writeProfileBaseUrl(baseUrl: string): void {
 function getDesktopApiBaseUrl(): string {
   return resolveDesktopBaseUrl({
     session: sessionBaseUrlOverride,
-    desktop: process.env.MEMOH_DESKTOP_BASE_URL,
+    // Bracket access is deliberate: electron-vite must leave this as a real
+    // launch-time environment lookup instead of replacing it during build.
+    desktop: process.env['MEMOH_DESKTOP_BASE_URL'],
+    build: process.env.MEMOH_DESKTOP_BUILD_BASE_URL,
     proxy: process.env.MEMOH_WEB_PROXY_TARGET,
     vite: process.env.VITE_API_URL,
     profile: readProfileBaseUrl(),
@@ -240,12 +270,23 @@ function getDesktopApiBaseUrl(): string {
   })
 }
 
+function upstreamBaseUrl(): string {
+  return getDesktopApiBaseUrl().replace(/\/api$/, '')
+}
+
+function upstreamOrigin(): string {
+  return originOf(upstreamBaseUrl())
+}
+
+
 function getDesktopServerStatus() {
   const baseUrl = getDesktopApiBaseUrl()
   return {
     baseUrl,
+    publicOrigin: upstreamOrigin(),
     managed: Boolean(
-      process.env.MEMOH_DESKTOP_BASE_URL?.trim()
+      process.env['MEMOH_DESKTOP_BASE_URL']?.trim()
+      || process.env.MEMOH_DESKTOP_BUILD_BASE_URL?.trim()
       || process.env.MEMOH_WEB_PROXY_TARGET?.trim()
       || process.env.VITE_API_URL?.trim(),
     ),
@@ -274,25 +315,30 @@ async function connectToServer(rawBaseUrl: unknown): Promise<ServerConnectResult
   }
 }
 
-async function finishQuitCleanup(): Promise<void> {
-  if (quitCleanupFinished) return
-  if (!quitCleanupPromise) {
-    quitCleanupPromise = (remoteRuntimeManager?.stop() ?? Promise.resolve())
-      .catch(error => console.warn('failed to stop desktop runtime during quit', error))
-      .then(() => {
-        quitCleanupFinished = true
-      })
-  }
-  await quitCleanupPromise
+function finishQuitCleanup(): Promise<void> {
+  if (quitCleanupPromise) return quitCleanupPromise
+  // Once confirmed, do not accept new edits while shutdown or the installer
+  // waits for the runtime. A failed installation re-enables the same window.
+  chatWindow?.setEnabled(false)
+  quitCleanupPromise = (remoteRuntimeManager?.stop() ?? Promise.resolve())
+    .catch(error => console.warn('failed to stop desktop runtime during quit', error))
+    .then(() => {
+      quitCleanupFinished = true
+    })
+  return quitCleanupPromise
+}
+
+async function requestQuit(): Promise<void> {
+  if (!await confirmWindowLeave(chatWindow)) return
+  isQuitting = true
+  await finishQuitCleanup()
+  if (!await installDesktopUpdateOnQuit() && quitCleanupFinished) app.quit()
 }
 
 app.on('before-quit', (event) => {
-  isQuitting = true
   if (quitCleanupFinished) return
   event.preventDefault()
-  void finishQuitCleanup().then(async () => {
-    if (!await installDesktopUpdateOnQuit()) app.quit()
-  })
+  if (!quitCleanupPromise) void requestQuit()
 })
 
 function applyExternalLinkHandler(window: BrowserWindow): void {
@@ -307,6 +353,7 @@ function rendererTrustOptions(): RendererTrustOptions {
   return {
     devBaseUrl: is.dev ? process.env.ELECTRON_RENDERER_URL : undefined,
     productionEntry: productionRendererEntry(),
+    hostedOrigin: APP_ORIGIN,
   }
 }
 
@@ -333,11 +380,38 @@ const openExternalFromWindowOpen = (url: string): Promise<void> =>
   shell.openExternal(url).catch(error => console.error('failed to open external URL', url, error))
 const warnBlockedWindowOpen = (url: string): void => console.warn('blocked unsupported window.open URL', url)
 
+function resolveInternalApiDownloadUrl(rawURL: string): string | null {
+  const devOrigin = is.dev && process.env.ELECTRON_RENDERER_URL
+    ? originOf(process.env.ELECTRON_RENDERER_URL)
+    : ''
+  const allowedOrigins = devOrigin ? [APP_ORIGIN, devOrigin] : [APP_ORIGIN]
+  if (!isInternalAppApiUrl(rawURL, allowedOrigins)) return null
+  try {
+    const parsed = new URL(rawURL)
+    if (originOf(rawURL) === APP_ORIGIN) {
+      return resolveUpstreamTarget(upstreamBaseUrl(), parsed.pathname, parsed.search)
+    }
+    return parsed.href
+  } catch {
+    return null
+  }
+}
+
 function attachExternalLinkGuards(webContents: Electron.WebContents): void {
   if (guardedExternalLinkWebContents.has(webContents)) return
   guardedExternalLinkWebContents.add(webContents)
 
-  webContents.setWindowOpenHandler(createExternalWindowOpenHandler(openExternalFromWindowOpen, warnBlockedWindowOpen))
+  const externalWindowOpenHandler = createExternalWindowOpenHandler(openExternalFromWindowOpen, warnBlockedWindowOpen)
+  webContents.setWindowOpenHandler((details) => {
+    if (webContents === chatWindow?.webContents) {
+      const downloadUrl = resolveInternalApiDownloadUrl(details.url)
+      if (downloadUrl) {
+        webContents.downloadURL(downloadUrl)
+        return { action: 'deny' }
+      }
+    }
+    return externalWindowOpenHandler(details)
+  })
 
   // `will-navigate` only ever fires for the main frame, but `will-redirect` fires
   // for every frame — so this handler must check `isMainFrame` itself. Without it,
@@ -347,10 +421,22 @@ function attachExternalLinkGuards(webContents: Electron.WebContents): void {
     details: Electron.Event & { url?: string, isMainFrame?: boolean },
     url: string,
   ): void => {
+    const targetURL = details.url ?? url
+    const isMainFrame = details.isMainFrame ?? true
+
+    if (isMainFrame && webContents === chatWindow?.webContents) {
+      const downloadUrl = resolveInternalApiDownloadUrl(targetURL)
+      if (downloadUrl) {
+        details.preventDefault()
+        webContents.downloadURL(downloadUrl)
+        return
+      }
+    }
+
     const action = resolveNavigationGuardAction({
-      url: details.url ?? url,
-      isMainFrame: details.isMainFrame ?? true,
-      isTrustedRenderer: isTrustedRendererNavigation(details.url ?? url),
+      url: targetURL,
+      isMainFrame,
+      isTrustedRenderer: isTrustedRendererNavigation(targetURL),
     })
     if (action.kind === 'allow') return
     details.preventDefault()
@@ -404,10 +490,15 @@ async function openExternalUrl(rawURL: unknown): Promise<void> {
 function loadRendererEntry(window: BrowserWindow, entry: 'index'): void {
   const base = process.env.ELECTRON_RENDERER_URL
   if (is.dev && base) {
+    // dev 走 vite dev server(它自带 /api 代理),不经 memoh-app://。
     window.loadURL(`${base}/${entry}.html`)
     return
   }
-  window.loadFile(productionRendererEntry())
+  // 打包形态:同一份 out/renderer 产物,改由 memoh-app:// 供应而不是 loadFile。
+  // 换供应方式的原因是会话凭据 —— 见文件顶部说明。渲染层用 memory history,
+  // 路径不参与路由,所以这里只加载源根;要落到具体页面走 IPC
+  // (rendererNavigation.dispatch),不能靠 URL。
+  void window.loadURL(`${APP_ORIGIN}/`)
 }
 
 function createTrayIcon(): Electron.NativeImage {
@@ -430,29 +521,27 @@ function openBotWorkspace(botId: string): void {
   if (!id) return
   const window = ensureChatWindow()
   focusWindow(window)
-  const target = `/bot/${encodeURIComponent(id)}`
-  dispatchRendererNavigate(window, target)
+  const target = `/@${encodeURIComponent(id)}`
+  rendererNavigation.dispatch(window, target)
 }
 
-// Mirrors the settings sidebar (apps/web settings-sidebar): same order, labels
-// and groups, one separator per group. Web Search / Voice / Video are tabs of
-// Providers now, so they get no entry of their own.
+// Mirrors the 1.5 SettingsOverlay sidebar: same order, labels, and groups,
+// one separator per group. Legacy aliases (/settings/people, /settings/profile,
+// /settings/keyboard) also remain supported by the renderer's route normalizer.
 const SETTINGS_TRAY_GROUPS: TraySettingsItem[][] = [
   [
-    { label: 'Bots', target: '/settings/bots' },
-    { label: 'Providers', target: '/settings/providers' },
-    { label: 'Computers', target: '/settings/runtimes' },
-    { label: 'Supermarket', target: '/settings/supermarket' },
+    { key: 'providers', target: '/settings/providers' },
+    { key: 'runtimes', target: '/settings/runtimes' },
+    { key: 'supermarket', target: '/settings/supermarket' },
   ],
   [
-    { label: 'Members', target: '/settings/people' },
-    { label: 'Usage', target: '/settings/usage' },
+    { key: 'usage', target: '/settings/usage' },
   ],
   [
-    { label: 'Account', target: '/settings/profile' },
-    { label: 'Appearance', target: '/settings/appearance' },
-    { label: 'Keyboard Shortcuts', target: '/settings/keyboard' },
-    { label: 'About', target: '/settings/about' },
+    { key: 'account', target: '/settings/account' },
+    { key: 'appearance', target: '/settings/appearance' },
+    { key: 'keyboard', target: '/settings/keyboard' },
+    { key: 'about', target: '/settings/about' },
   ],
 ]
 
@@ -460,7 +549,7 @@ function openSettingsRoute(target?: string): void {
   const window = ensureChatWindow()
   focusWindow(window)
   if (target?.startsWith('/settings')) {
-    dispatchRendererNavigate(window, target)
+    rendererNavigation.dispatch(window, target)
   }
 }
 
@@ -473,15 +562,16 @@ function quitFromTray(): void {
 }
 
 function buildTrayMenu(bots: TrayBot[] = []): Electron.Menu {
+  const strings = desktopMenuStrings()
   const botItems: MenuItemConstructorOptions[] = bots.length > 0
     ? bots.map((bot) => ({
         label: bot.displayName,
         click: () => openBotWorkspace(bot.id),
       }))
-    : [{ label: 'No Bots', enabled: false }]
+    : [{ label: strings.noBots, enabled: false }]
   const updateItems: MenuItemConstructorOptions[] = trayUpdateVersion === null ? [] : [
     {
-      label: `Restart to update${trayUpdateVersion ? ` to ${trayUpdateVersion}` : ''}`,
+      label: strings.restartToUpdate(trayUpdateVersion),
       click: () => { void installDesktopUpdate() },
     },
     { type: 'separator' },
@@ -489,28 +579,28 @@ function buildTrayMenu(bots: TrayBot[] = []): Electron.Menu {
 
   return Menu.buildFromTemplate([
     {
-      label: `Show ${DESKTOP_PRODUCT_NAME}`,
+      label: strings.showApp,
       click: revealChatWindow,
     },
     ...updateItems,
     { type: 'separator' },
     {
-      label: 'Bots',
+      label: strings.bots,
       enabled: false,
     },
     ...botItems,
     { type: 'separator' },
     {
-      label: 'Settings',
+      label: strings.settings,
       submenu: [
         {
-          label: 'All Settings',
+          label: strings.allSettings,
           click: () => openSettingsRoute('/settings'),
         },
         ...SETTINGS_TRAY_GROUPS.flatMap((group): MenuItemConstructorOptions[] => [
           { type: 'separator' },
           ...group.map((item) => ({
-            label: item.label,
+            label: strings.traySettingsLabels[item.key],
             click: () => openSettingsRoute(item.target),
           })),
         ]),
@@ -523,21 +613,23 @@ function buildTrayMenu(bots: TrayBot[] = []): Electron.Menu {
     },
     { type: 'separator' },
     {
-      // 该标签被 self-install.ts 的"请先退出"提示文案引用;改名或本地化
-      // 时(含菜单栏展开样式改版)要同步那边的 runningDetail。
-      label: `Quit ${DESKTOP_PRODUCT_NAME}`,
+      // 与 self-install.ts 的"请先退出"提示文案保持一致。
+      label: strings.quitApp,
       click: quitFromTray,
     },
   ])
 }
 
 function desktopRuntimeTrayLabel(): string {
+  const strings = desktopMenuStrings()
+  const locale = resolveMainLocale()
   const state = remoteRuntimeManager?.runtimeState()
-  if (!state?.enabled) return 'Computer access: Off'
+  if (!state?.enabled) return strings.computerAccessOff
   // A stopped session with a stored credential is a computer the user paused.
   const status = state.status === 'stopped' ? 'paused' : state.status
-  const label = status.charAt(0).toUpperCase() + status.slice(1)
-  return `${state.runtimeName || 'Computer access'}: ${label}`
+  const label = strings.runtimeStatus(status)
+  const sep = locale === 'en' ? ': ' : '：'
+  return `${state.runtimeName || strings.computerAccessLabel}${sep}${label}`
 }
 
 // The main process has no credentials of its own, so it never fetches bots
@@ -628,15 +720,33 @@ function createChatWindow(): BrowserWindow {
     window.show()
   })
   window.on('close', (event) => {
-    if (isQuitting) return
+    if (isQuitting || quitCleanupPromise) return
     event.preventDefault()
     window.hide()
   })
+  // Electron cancels unload silently. Quit already asked before stopping the
+  // runtime. For a reload, ask here before overriding the renderer's veto.
+  window.webContents.on('will-prevent-unload', (event) => {
+    if (isQuitting || quitCleanupPromise || confirmDiscardChanges(window)) event.preventDefault()
+  })
   window.on('closed', () => {
+    rendererNavigation.clear(window)
     chatWindow = null
   })
 
+  rendererNavigation.track(window)
   applyExternalLinkHandler(window)
+  window.webContents.on('did-start-navigation', (details) => {
+    // 新文档开始加载 = 旧页面生命周期终结。protocol.handle 在 Electron 42
+    // 下不会因渲染层取消而触发 request.signal,旧页面的长流式请求(SSE 带
+    // 心跳,空闲看门狗永远不触发)会把上游连接永久占住,几次整页流转就能
+    // 耗尽 HTTP/1.1 每 host 6 个连接槽 —— 在此统一回收(机制详见
+    // protocol.ts liveUpstreamControllers 注释)。isSameDocument 过滤掉
+    // SPA 前端路由,只响应真正的整页流转:Cmd+R、登录/登出、深链后重载。
+    if (!details.isMainFrame || details.isSameDocument) return
+    rendererNavigation.markNotReady(window)
+    abortLiveUpstreamRequests()
+  })
   loadRendererEntry(window, 'index')
   return window
 }
@@ -653,8 +763,7 @@ function focusWindow(window: BrowserWindow): void {
 }
 
 app.on('second-instance', () => {
-  if (!app.isReady()) return
-  revealChatWindow()
+  if (app.isReady()) revealChatWindow()
 })
 
 const menuAcceleratorOverrides = new Map<string, string>()
@@ -663,9 +772,9 @@ function effectiveMenuAccelerator(command: AppKeyboardCommand): string | undefin
   return menuAcceleratorOverrides.get(command) ?? acceleratorForCommand(command)
 }
 
-function closeWindowMenuItem(): MenuItemConstructorOptions {
+function closeWindowMenuItem(label: string): MenuItemConstructorOptions {
   return {
-    label: 'Close',
+    label,
     accelerator: effectiveMenuAccelerator(appKeyboardCommands.closeCurrentWorkspaceTab),
     click: () => {
       dispatchFocusedWindowCommand(
@@ -678,6 +787,7 @@ function closeWindowMenuItem(): MenuItemConstructorOptions {
 }
 
 async function rebuildAppMenu(): Promise<void> {
+  const strings = desktopMenuStrings()
   const template: MenuItemConstructorOptions[] = []
   if (process.platform === 'darwin') {
     template.push({
@@ -686,7 +796,8 @@ async function rebuildAppMenu(): Promise<void> {
         { role: 'about' },
         { type: 'separator' },
         {
-          label: 'Memoh Settings...',
+          label: strings.appSettingsMenu,
+          accelerator: menuAcceleratorOverrides.get(appKeyboardCommands.openSettings) ?? 'CmdOrCtrl+,',
           click: openMemohSettings,
         },
         { type: 'separator' },
@@ -702,7 +813,7 @@ async function rebuildAppMenu(): Promise<void> {
   }
   template.push(
     {
-      label: 'Edit',
+      label: strings.editMenu,
       submenu: [
         { role: 'undo' },
         { role: 'redo' },
@@ -714,7 +825,7 @@ async function rebuildAppMenu(): Promise<void> {
       ],
     },
     {
-      label: 'View',
+      label: strings.viewMenu,
       submenu: [
         { role: 'reload' },
         { role: 'forceReload' },
@@ -735,10 +846,10 @@ async function rebuildAppMenu(): Promise<void> {
       ],
     },
     {
-      label: 'Window',
+      label: strings.windowMenu,
       submenu: [
         { role: 'minimize' },
-        closeWindowMenuItem(),
+        closeWindowMenuItem(strings.closeWindow),
       ],
     },
   )
@@ -754,15 +865,24 @@ async function rebuildAppMenu(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  // 没抢到单实例锁 = 深链已转交给在运行的实例,本进程正在退出,不要再建窗口。
+  // (安装尝试的提示已在上方经独立 osascript 进程显示,走不到这里。)
   if (!hasSingleInstanceLock) return
+  // Apple 芯片上误装 Intel 包先于搬家提示:换装会重新安装,搬家没有意义。
   if (await maybePromptAppleSiliconBuild()) return
   if (maybeSelfInstallMacOS()) return
 
   electronApp.setAppUserModelId(process.env.MEMOH_DESKTOP_APP_ID?.trim() || 'ai.memoh.desktop')
 
+  // 渲染层产物就在 out/renderer(__dirname 是 out/main),与 loadFile 时代同一份
+  // electron-vite 产物,只是改由协议层供应。
+  installAppProtocol({ baseUrl: () => upstreamBaseUrl(), rendererDir: join(__dirname, '../renderer') })
+
   // Default-deny permissions across the shared session (especially workspace
   // preview / browser iframes); only grant narrow main-frame capabilities
   // (clipboard write, fullscreen, microphone dictation) to the trusted chat shell.
+  // Preview native views have a top-level document, unlike a cross-origin
+  // iframe; the chat-window check keeps them from gaining desktop permissions.
   const ses = session.defaultSession
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
     callback(isAllowedMainFramePermissionRequest(
@@ -788,6 +908,10 @@ app.whenReady().then(async () => {
       rendererTrustOptions(),
     )
   })
+  // UA 标记必须在任何页面加载之前种下:共享 Web 组件用它识别桌面布局,
+  // 包括整页重载后不再携带 desktopShell query 的页面。publicOrigin 与 WS
+  // 鉴权策略由 preload IPC 注入,不以 UA 作为安全配置通道。
+  ses.setUserAgent(`${ses.getUserAgent()} MemohDesktop/${app.getVersion()}`)
 
   if (process.platform === 'darwin' && app.dock && is.dev) {
     app.dock.setIcon(iconPng)
@@ -830,6 +954,39 @@ app.whenReady().then(async () => {
     const sender = BrowserWindow.fromWebContents(event.sender)
     sender?.close()
   })
+  ipcMain.handle(RENDERER_NAVIGATION_READY_CHANNEL, (event) => {
+    assertTrustedRenderer(event)
+    const senderWindow = BrowserWindow.fromWebContents(event.sender)
+    if (senderWindow && senderWindow === chatWindow) {
+      rendererNavigation.markReady(senderWindow)
+    }
+  })
+  ipcMain.handle('desktop:browser-preview:suspend', (event, paused: unknown) => {
+    assertTrustedRenderer(event)
+    if (typeof paused !== 'boolean') throw new Error('invalid browser preview suspension')
+    return browserPreviews.suspend(chatWindow!, paused)
+  })
+  ipcMain.handle('desktop:browser-preview:snapshot', (event, revision: unknown, id: unknown) => {
+    assertTrustedRenderer(event)
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision)) throw new Error('invalid browser preview revision')
+    if (typeof id !== 'string') throw new Error('invalid browser preview ID')
+    return browserPreviews.snapshot(chatWindow!, revision, id)
+  })
+  ipcMain.handle('desktop:browser-preview:open', (event, id: string, url: unknown) => {
+    assertTrustedRenderer(event)
+    const extraBaseUrls = is.dev && process.env.ELECTRON_RENDERER_URL
+      ? [process.env.ELECTRON_RENDERER_URL]
+      : []
+    return browserPreviews.open(chatWindow!, upstreamBaseUrl(), id, url, extraBaseUrls)
+  })
+  ipcMain.handle('desktop:browser-preview:layout', (event, id: string, bounds: unknown) => {
+    assertTrustedRenderer(event)
+    browserPreviews.layout(chatWindow!, id, bounds)
+  })
+  ipcMain.handle('desktop:browser-preview:close', (event, id: string) => {
+    assertTrustedRenderer(event)
+    browserPreviews.close(id)
+  })
   ipcMain.handle('desktop:load-remote-icon', (event, url: unknown) => {
     assertTrustedRenderer(event)
     return loadRemoteIcon(url)
@@ -853,7 +1010,7 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('desktop:runtime-state', (event) => {
     assertTrustedRenderer(event)
-    return requireRemoteRuntimeManager().runtimeState()
+    return requireRemoteRuntimeManager().settledRuntimeState()
   })
   ipcMain.handle('desktop:configure-runtime', (event, config: unknown) => {
     assertTrustedRenderer(event)
@@ -922,6 +1079,7 @@ app.whenReady().then(async () => {
       isQuitting = false
       quitCleanupFinished = false
       quitCleanupPromise = null
+      chatWindow?.setEnabled(true)
       void remoteRuntimeManager?.restore().catch(error => console.warn('failed to restore desktop runtime after update failure', error))
       revealChatWindow()
     },

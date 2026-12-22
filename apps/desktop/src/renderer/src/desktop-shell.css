@@ -1,13 +1,56 @@
 html,
 body,
-#app {
+#root {
   width: 100%;
   height: 100%;
   margin: 0;
   overflow: hidden;
-  background: var(--background);
+  background: var(--page);
 }
 
 html {
-  --desktop-sidebar-width: 15rem;
+  --desktop-traffic-light-inset: 0px;
+  --desktop-modal-inset-y: 0px;
+  --desktop-rail-compact-extra: 0px;
+  --desktop-rail-tile-growth: 0px;
+  --desktop-rail-tile-offset: 0px;
+  --desktop-rail-avatar-scale: 0;
+  --desktop-rail-footer-growth: 0px;
+  --desktop-rail-initial-scale: 0;
+}
+
+html[data-desktop-chrome="mac"] {
+  /* 92px macOS compact rail (+28px over the 64px web rail = +14px per side) centers the
+     60px-wide traffic lights (x:16..76px) and rail controls on cx:46px.
+     Bot tiles scale gently to 54x54 (40px avatar) and footer controls to 40x40 (32px avatar,
+     keeping native 18px icon stroke weight) to match Memoh's restrained visual density. */
+  --desktop-rail-compact-extra: 14px;
+  --desktop-rail-tile-growth: 6px;
+  --desktop-rail-tile-offset: 1px;
+  --desktop-rail-avatar-scale: 0.1111;
+  --desktop-rail-footer-growth: 4px;
+  --desktop-rail-initial-scale: 0.18;
+}
+
+html[data-desktop-chrome="mac"]:not([data-desktop-fullscreen="true"]) {
+  /* Traffic lights sit at x:16..76px; 80px inset puts the 36px toggle button at left:89px (icon at 98px). */
+  --desktop-traffic-light-inset: 80px;
+  /* When collapsed to the 92px compact rail, place the toggle cleanly outside the rail divider. */
+  --desktop-compact-toggle-left: 100px;
+  --desktop-compact-toggle-reserve: 36px;
+  /* Traffic lights sit at y:20..34px; applying 30px symmetrically keeps modals vertically centered while clearing them. */
+  --desktop-modal-inset-y: 30px;
+}
+
+@media (max-width: 767px) {
+  html[data-desktop-chrome="mac"]:not([data-desktop-fullscreen="true"]) {
+    /* Match the 54px desktop header so narrow-window MobileTopBar controls center on traffic-light cy:27px
+       without leaking --phone-bar-height into wide-window top-right toasts. */
+    --phone-bar-height: 54px;
+  }
+}
+
+html[data-desktop-host="true"] [data-desktop-drag-strip] {
+  pointer-events: auto;
+  -webkit-app-region: drag;
 }

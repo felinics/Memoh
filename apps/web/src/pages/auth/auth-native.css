@@ -1,0 +1,21 @@
+/* Native mobile form rhythm for full-screen auth/setup/onboarding flows (< 48rem).
+   Desktop (>= 48rem) keeps the compact card scale unchanged. */
+
+@media (width < 48rem) {
+  .auth-native-surface {
+    --mobile-field-height: 3rem;
+    --radius-control: 14px;
+  }
+
+  .auth-native-surface .auth-native-cta {
+    min-height: 3rem;
+    border-radius: 9999px;
+    font-size: 15.5px;
+    font-weight: 600;
+    transition: transform 120ms ease-out;
+  }
+
+  .auth-native-surface .auth-native-cta:not(:disabled):active {
+    transform: scale(0.985);
+  }
+}

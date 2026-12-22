@@ -3,19 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
-    <!-- interactive-widget=resizes-content: Android Chrome shrinks the layout
-         viewport itself when the software keyboard opens, so the h-dvh app
-         frames (and with them the composer) end at the keyboard natively. iOS
-         Safari ignores the hint and pans the page up instead. Both are left
-         to the browser: the app adds no keyboard offset of its own. -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
-    <!-- Theme before the first paint. The settings store sets the dark class and
-         the color scheme on <html> only once the app script has run; until then
-         the page paints the default light background, a bright flash before a
-         dark theme. This reads the same saved preferences (store/settings:
-         `theme`, `color-scheme`; no saved theme means follow the system) so the
-         first frame already has the right background. The store takes over once
-         the app starts. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <script>
       (function () {
         try {
@@ -24,82 +12,65 @@
           if (theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) {
             root.classList.add('dark')
           }
-          var colorScheme = localStorage.getItem('color-scheme')
-          if (colorScheme) root.dataset.colorScheme = colorScheme
         } catch (e) {}
       })()
     </script>
     <title>Memoh</title>
-    <!-- Home-screen install on mobile. Icons are generated from logo.svg by
-         `pnpm --filter @memohai/web icons`. The theme-color pair is the initial
-         guess from the OS preference (memoh scheme --background); the settings
-         store replaces it with the resolved app background once the app boots. -->
+    <meta name="description" content="Every agent gets its own cloud computer with a desktop, filesystem, and network. Always on, always there." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Memoh" />
+    <meta property="og:title" content="Memoh — The multi-agent platform" />
+    <meta property="og:description" content="Every agent gets its own cloud computer with a desktop, filesystem, and network. Always on, always there." />
+    <meta property="og:image" content="https://app.memoh.net/og.jpg" />
+    <meta property="og:image:width" content="2400" />
+    <meta property="og:image:height" content="1260" />
+    <meta property="og:image:alt" content="Memoh — Give your agent a cloud computer" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Memoh — The multi-agent platform" />
+    <meta name="twitter:description" content="Every agent gets its own cloud computer with a desktop, filesystem, and network. Always on, always there." />
+    <meta name="twitter:image" content="https://app.memoh.net/og.jpg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="Memoh" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#faf8f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#060606" media="(prefers-color-scheme: dark)" />
-    <!-- Loading splash (#boot-splash below). Everything here is inline because
-         it must draw and animate before the app script runs; this file is also
-         outside Tailwind's @source paths. The whole timeline is CSS animation
-         delays, so it keeps going even if the script is slow or never arrives:
-           0-200ms  background only, so a fast load never flashes a splash
-           200ms    mark fades in
-           800ms    indeterminate line (constant speed, no easing)
-           3s       "Loading Memoh..."
-           10s      "Taking longer than usual" (no action: the browser is still
-                    loading, a retry button here would only restart the wait)
-         Only a failed entry script/stylesheet switches to the error state, which
-         is the one place with a Retry. App.vue dismisses the splash once the
-         first screen has rendered (lib/boot-splash.ts), with the motions of
-         login -> home run together rather than one after the other: the splash
-         fades out with its content scaling to 0.88 (175ms) while the app scales
-         in from 1.15 (300ms, faster than login's 450ms). They run as a view
-         transition; see the exit rules below.
-         Colors use the app's theme tokens with fallbacks: in a build the entry
-         stylesheet is render-blocking, but under the dev server Vite injects CSS
-         from JS, so the tokens do not exist yet on the first frames. The
-         fallbacks are the theme-color values above. -->
+    <meta name="theme-color" content="#fcfcfc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0c0c0c" media="(prefers-color-scheme: dark)" />
     <style>
       .boot-splash {
-        --boot-bg: var(--background, #faf8f7);
-        --boot-fg: var(--foreground, #2b2a28);
-        --boot-muted: var(--muted-foreground, #6f6c69);
-        --boot-control: var(--secondary, #f5f5f5);
-        --boot-control-hover: var(--accent, #ebebeb);
+        --boot-bg: var(--page, #fcfcfc);
+        --boot-fg: var(--ink, #141414);
+        --boot-muted: var(--ink-2, #424242);
+        --boot-control: var(--selected, #f0f0f0);
+        --boot-control-hover: var(--press, #e8e8e8);
         position: fixed;
         inset: 0;
-        z-index: var(--z-top, 100);
+        z-index: 100;
         display: grid;
         place-items: center;
         background: var(--boot-bg);
         color: var(--boot-fg);
-        font: 360 14px/20px "Inter Variable", Inter, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+        font: 420 14px/20px system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
         letter-spacing: -0.14px;
         -webkit-font-smoothing: antialiased;
         transition: opacity 175ms ease-out;
       }
       html.dark .boot-splash {
-        --boot-bg: var(--background, #060606);
-        --boot-fg: var(--foreground, #e2e2e2);
-        --boot-muted: var(--muted-foreground, #a3a3a3);
-        --boot-control: var(--secondary, #2b2b2b);
-        --boot-control-hover: var(--accent, #343434);
+        --boot-bg: var(--page, #0c0c0c);
+        --boot-fg: var(--ink, #ececec);
+        --boot-muted: var(--ink-2, #a1a1a1);
+        --boot-control: var(--surface, #212121);
+        --boot-control-hover: var(--raised, #2a2a2a);
+        font-weight: 400;
       }
-      /* Only the mark is in flow. The line, the timed text and the error hang
-         below it absolutely, so nothing that appears or fades out can move it.
-         Because everything hangs below, the stage is lifted 45px so the group
-         does not sit low on the screen. */
+      html.dark:lang(zh) .boot-splash {
+        font-weight: 350;
+      }
       .boot-splash-stage {
         position: relative;
         translate: 0 -45px;
         transition: scale 175ms ease-out;
       }
-      /* Exit without view transitions (see the exit rules below): the whole
-         splash fades, background included, over the app already rendered behind
-         it. */
       .boot-splash.is-leaving { opacity: 0; pointer-events: none; }
       .boot-splash.is-leaving .boot-splash-stage { scale: 0.88; }
       .boot-splash-mark {
@@ -118,7 +89,7 @@
         translate: -50% 0;
         text-align: center;
       }
-      .boot-splash-loading { display: grid; justify-items: center; }
+      .boot-splash-loading { display: grid; justify-items: center; transition: opacity 90ms cubic-bezier(0.4, 0, 1, 1); }
       .boot-splash-track {
         width: 64px;
         height: 2px;
@@ -129,10 +100,6 @@
         opacity: 0;
         animation: boot-splash-in 240ms ease-out 800ms forwards;
       }
-      /* Seamless wrap: a 128px strip holds two identical 22px segments exactly
-         one track width (64px) apart. Sliding it by 64px and repeating means the
-         part leaving on the right is already re-entering on the left, so the
-         visible length stays 22px and the speed never changes. */
       .boot-splash-seg {
         width: 128px;
         height: 2px;
@@ -155,13 +122,6 @@
         visibility: hidden;
         animation: boot-splash-reveal 120ms ease-out 10s forwards;
       }
-      /* Loading -> error is Material's fade through: the line and the timed text
-         fade out (90ms), then the error fades in while scaling up from 92%
-         (210ms). The two blocks overlap on screen, so they are never visible
-         together. The mark is left alone: it keeps its own fade-in and never
-         moves. The failure handler below sets --boot-failed-delay so an early
-         failure waits for the mark instead of showing the error before it. */
-      .boot-splash-loading { transition: opacity 90ms cubic-bezier(0.4, 0, 1, 1); }
       .boot-splash-failed {
         margin-top: 20px;
         opacity: 0;
@@ -169,6 +129,8 @@
         visibility: hidden;
         transform-origin: 50% 0;
       }
+      /* Only the foreground recovery controls should be reachable by keyboard. */
+      #root:has(~ .boot-splash.is-failed) { display: none; }
       .boot-splash.is-failed .boot-splash-loading { opacity: 0; }
       .boot-splash.is-failed .boot-splash-failed {
         opacity: 1;
@@ -191,7 +153,7 @@
         transition: background-color 120ms ease-out;
       }
       .boot-splash-actions button:hover { background: var(--boot-control-hover); }
-      .boot-splash-actions button:focus-visible { outline: 2px solid #2383e2; outline-offset: 2px; }
+      .boot-splash-actions button:focus-visible { outline: 2px solid var(--accent, #2383e2); outline-offset: 2px; }
       .boot-splash-actions .boot-splash-ghost { background: transparent; color: var(--boot-muted); }
       .boot-splash-actions .boot-splash-ghost:hover { background: var(--boot-control); color: var(--boot-fg); }
       .boot-splash-failed .boot-splash-detail {
@@ -200,38 +162,53 @@
         letter-spacing: 0;
         word-break: break-all;
       }
-      /* Exit. The splash leaving and the app entering are a view transition
-         (lib/boot-splash.ts sets boot-entering for its duration), so the motions
-         play on snapshots and the app itself is never scaled. Scaling #app
-         directly broke the chat workspace: panel hosts measured from on-screen
-         boxes during a transform stayed 15% too large until the next resize.
-         The stage is captured on its own so that it scales while the splash
-         background only fades. Blending is set back to normal because the two
-         root snapshots are not a cross-fade (their durations differ). Browsers
-         without view transitions use the is-leaving rules above and skip the
-         app's entry. */
+      html.boot-entering { view-transition-name: none; }
+      html.boot-entering body:not(:has(> #boot-splash)) { animation: boot-app-enter 300ms ease-out both; }
       html.boot-entering #boot-splash .boot-splash-stage { view-transition-name: boot-splash-stage; }
-      html.boot-entering::view-transition-old(root) { animation: boot-splash-out 175ms ease-out both; mix-blend-mode: normal; }
-      html.boot-entering::view-transition-new(root) { animation: boot-app-enter 300ms ease-out both; mix-blend-mode: normal; }
+      html.boot-entering::view-transition { pointer-events: none; }
+      /* Hold the old logo group for the 300ms body fade-in so transition.finished does not clear boot-entering early. */
+      html.boot-entering::view-transition-group(boot-splash-stage) { animation: boot-splash-out 300ms step-end both; }
       html.boot-entering::view-transition-old(boot-splash-stage) { animation: boot-splash-stage-out 175ms ease-out both; }
       @keyframes boot-splash-in { to { opacity: 1; } }
       @keyframes boot-splash-out { to { opacity: 0; } }
       @keyframes boot-splash-stage-out { to { opacity: 0; scale: 0.88; } }
       @keyframes boot-splash-reveal { from { visibility: visible; } to { opacity: 1; visibility: visible; } }
       @keyframes boot-splash-sweep { from { transform: translate3d(-64px, 0, 0); } to { transform: translate3d(0, 0, 0); } }
-      @keyframes boot-app-enter { from { opacity: 0; scale: 1.15; } to { opacity: 1; scale: 1; } }
+      @keyframes boot-app-enter { from { opacity: 0; } to { opacity: 1; } }
       @media (prefers-reduced-motion: reduce) {
         .boot-splash-seg { animation: none; transform: translate3d(-43px, 0, 0); }
         .boot-splash-stage { transition: none; }
         .boot-splash-failed { scale: none; }
       }
     </style>
+    <script>
+      // Entry styles can fail before the parser reaches the splash markup.
+      (function () {
+        function onEntryError(event) {
+          var el = event.target
+          if (!(el instanceof Element) || !el.matches('script[type="module"][src], link[rel="stylesheet"]')) return
+          function showFailure() {
+            var splash = document.getElementById('boot-splash')
+            if (!splash || splash.classList.contains('is-failed')) return
+            splash.style.setProperty('--boot-failed-delay', Math.max(90, 380 - performance.now()) + 'ms')
+            splash.classList.add('is-failed')
+            document.getElementById('boot-splash-detail').textContent = 'Failed to load ' + (el.src || el.href)
+          }
+          if (document.readyState === 'loading') {
+            document.addEventListener('readystatechange', showFailure, { once: true })
+          } else {
+            showFailure()
+          }
+        }
+        window.addEventListener('error', onEntryError, true)
+        document.addEventListener('DOMContentLoaded', function () {
+          window.removeEventListener('error', onEntryError, true)
+        }, { once: true })
+      })()
+    </script>
   </head>
   <body>
-    <div id="app"></div>
-    <!-- Dismissed by App.vue (lib/boot-splash.ts) once the first screen has
-         rendered. App.vue's MainSectionLoading reuses the stage markup while the
-         chat workspace is still loading. -->
+    <div id="root"></div>
     <div id="boot-splash" class="boot-splash" role="status" aria-live="polite">
       <div class="boot-splash-stage">
         <svg class="boot-splash-mark" viewBox="0 0 454.08 399.96" role="img" aria-label="Memoh">
@@ -258,27 +235,9 @@
         </div>
       </div>
     </div>
-    <!-- The splash runs before i18n exists, so its few strings are localized
-         here, in the language the app is about to start in: the saved
-         `language`, or on a first visit the browser's (the same choice as
-         getInitialLocale in src/i18n.ts). Keep these in step with the locale
-         files' wording when the copy changes. Only the entry's own script, stylesheet
-         and module preloads count as a failure here: they are the ones in the
-         page before the app runs (in a build Vite puts them in <head>; the dev
-         server's entry script follows this one in <body>). Links the app adds
-         later to preload lazy chunks are its own to handle: it reloads once and,
-         if that fails too, switches this splash to the same failure state
-         (lib/boot-splash.ts). -->
     <script>
       (function () {
         var splash = document.getElementById('boot-splash')
-        var entryResources = Array.prototype.slice.call(
-          document.querySelectorAll('script[src], link[rel="stylesheet"], link[rel="modulepreload"]')
-        )
-        function isEntryResource(el) {
-          if (entryResources.indexOf(el) !== -1) return true
-          return el.tagName === 'SCRIPT' && el.parentNode === document.body
-        }
         var copy = {
           zh: { connecting: '正在加载 Memoh…', slowTitle: '加载时间比平时长', slowBody: '网络可能较慢，仍在加载…', failedTitle: 'Memoh 加载失败', failedBody: '请检查网络连接后重试。', retry: '重试', details: '详情' },
           ja: { connecting: 'Memoh を読み込んでいます…', slowTitle: 'いつもより時間がかかっています', slowBody: 'ネットワークが遅い可能性があります。読み込みを続けています…', failedTitle: 'Memoh を読み込めませんでした', failedBody: '接続を確認してから、もう一度お試しください。', retry: '再試行', details: '詳細' }
@@ -299,20 +258,8 @@
             if (strings[key]) el.textContent = strings[key]
           })
         }
-        window.addEventListener('error', function (event) {
-          var el = event.target
-          if (!el || (el.tagName !== 'SCRIPT' && el.tagName !== 'LINK') || !isEntryResource(el)) return
-          if (!document.getElementById('boot-splash')) return
-          if (splash.classList.contains('is-failed')) return
-          // The mark fades in at 200ms over 180ms; an earlier failure holds the
-          // error until then. performance.now() counts from navigation start,
-          // which is close enough to when the CSS delays started.
-          splash.style.setProperty('--boot-failed-delay', Math.max(90, 380 - performance.now()) + 'ms')
-          splash.classList.add('is-failed')
-          document.getElementById('boot-splash-detail').textContent = 'Failed to load ' + (el.src || el.href)
-        }, true)
       })()
     </script>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -1,0 +1,151 @@
+/* One width drives row geometry and visibility in both directions.
+   The left pane starts 1px before the viewport to allow for its divider. */
+.ui-drawer-shell[data-snappable] .sidebar-content {
+  --compact-ratio: var(--drawer-progress);
+  --detail: clamp(0, 1 - var(--compact-ratio) * 2, 1);
+  --icons: clamp(0, var(--compact-ratio) * 2 - 1, 1);
+  --row-height: calc(58px + (var(--desktop-rail-tile-growth, 0px) - 10px) * var(--compact-ratio));
+  --row-gap: calc(2px + (2px + var(--desktop-rail-tile-growth, 0px) / 6) * var(--compact-ratio));
+
+  .sidebar-header {
+    opacity: var(--detail);
+  }
+
+  .sidebar-fold {
+    opacity: var(--detail);
+    min-width: 0;
+  }
+
+  .sidebar-fold[inert] {
+    display: none;
+  }
+
+  [data-bot-group-section] > .sidebar-fold,
+  > .sidebar-fold {
+    overflow: clip;
+    max-height: calc(48px * var(--detail));
+  }
+
+  .sidebar-scroll {
+    padding-top: calc(4px * var(--compact-ratio));
+    padding-bottom: calc(64px - 60px * var(--compact-ratio));
+    padding-inline:
+      calc(8px + (var(--desktop-rail-compact-extra, 0px) - var(--desktop-rail-tile-growth, 0px) / 2 + var(--desktop-rail-tile-offset, 0px)) * var(--compact-ratio))
+      calc(8px + (var(--desktop-rail-compact-extra, 0px) - var(--desktop-rail-tile-growth, 0px) / 2 - var(--desktop-rail-tile-offset, 0px)) * var(--compact-ratio));
+    overflow-anchor: none;
+  }
+
+  [data-bot-rows-container] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--row-gap);
+  }
+
+  [data-bot-row] {
+    margin-block: 0;
+
+    .bot-row-surface {
+      min-height: var(--row-height);
+      padding-right: calc(10px * (1 - var(--compact-ratio)));
+      border-radius: calc(12px + (2px + var(--desktop-rail-tile-growth, 0px) / 6) * var(--compact-ratio));
+      gap: calc(8px * (1 - var(--compact-ratio)));
+    }
+
+    .bot-row-surface > button {
+      height: var(--row-height);
+      min-height: 0;
+      padding-block: calc(8px - 2px * var(--compact-ratio));
+      padding-left: calc(10px + (var(--desktop-rail-tile-growth, 0px) / 2 - var(--desktop-rail-tile-offset, 0px) - 3px) * var(--compact-ratio));
+      gap: calc(10px * (1 - var(--compact-ratio)));
+    }
+
+    .bot-row-surface > button > :first-child {
+      transform: scale(calc(1 + var(--desktop-rail-avatar-scale, 0) * var(--compact-ratio)));
+      transform-origin: center;
+    }
+
+    .bot-row-label,
+    [data-bot-row-actions] {
+      opacity: var(--detail);
+    }
+
+    .bot-row-label {
+      white-space: nowrap;
+    }
+
+    .bot-row-surface:has(.bot-row-unread) .bot-row-label {
+      padding-right: calc(24px * var(--detail));
+    }
+
+    .bot-row-unread {
+      position: absolute;
+      right: calc(10px - 9px * var(--compact-ratio));
+      top: calc(50% + (15px + var(--desktop-rail-tile-growth, 0px) / 3) * var(--compact-ratio));
+      translate: 0 -50%;
+    }
+  }
+
+  .sidebar-footer {
+    padding-inline:
+      calc(11px + (4px + var(--desktop-rail-compact-extra, 0px) - var(--desktop-rail-footer-growth, 0px) / 2) * var(--compact-ratio))
+      calc(10px + (4px + var(--desktop-rail-compact-extra, 0px) - var(--desktop-rail-footer-growth, 0px) / 2 - var(--desktop-rail-tile-offset, 0px)) * var(--compact-ratio));
+    padding-bottom: calc(10px + (2px + var(--desktop-rail-footer-growth, 0px) / 2) * var(--compact-ratio));
+  }
+
+  .sidebar-rail-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(4px + var(--desktop-rail-footer-growth, 0px) / 4);
+    width: calc(36px + var(--desktop-rail-footer-growth, 0px));
+    height: calc(80px + var(--desktop-rail-footer-growth, 0px) * 2.5);
+    margin-top: calc((80px + var(--desktop-rail-footer-growth, 0px) * 2.5) * -1 * (1 - var(--icons)));
+    opacity: var(--icons);
+    translate: 0 calc(6px * (1 - var(--icons)));
+
+    button {
+      width: calc(36px + var(--desktop-rail-footer-growth, 0px));
+      height: calc(36px + var(--desktop-rail-footer-growth, 0px));
+    }
+  }
+
+  .sidebar-account {
+    gap: calc(8px * var(--detail));
+  }
+
+  .sidebar-usage {
+    max-width: calc(40px * var(--detail));
+    translate: calc(-28px * (1 - var(--detail))) 0;
+    opacity: var(--detail);
+  }
+
+  .sidebar-update-chip {
+    opacity: var(--detail);
+  }
+
+  .sidebar-update-chip[inert] {
+    display: none;
+  }
+
+  .sidebar-account-trigger {
+    height: calc(34px + (2px + var(--desktop-rail-footer-growth, 0px)) * var(--compact-ratio));
+    padding-inline: calc(7px - 3px * var(--compact-ratio));
+    gap: calc(7px * var(--detail));
+    border-radius: calc(9px + (9px + var(--desktop-rail-footer-growth, 0px) / 2) * var(--compact-ratio));
+    justify-content: flex-start;
+  }
+
+  [data-account-avatar] > :first-child {
+    width: calc(20px + (8px + var(--desktop-rail-footer-growth, 0px)) * var(--compact-ratio));
+    height: calc(20px + (8px + var(--desktop-rail-footer-growth, 0px)) * var(--compact-ratio));
+
+    > span {
+      transform: scale(calc(1 + var(--desktop-rail-initial-scale, 0) * var(--compact-ratio)));
+      transform-origin: center;
+    }
+  }
+
+  [data-account-label] {
+    opacity: var(--detail);
+  }
+}

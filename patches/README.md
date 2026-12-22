@@ -3,22 +3,29 @@
 This directory contains pnpm patches that are applied during install. Treat each
 patch as a local upstream delta: keep it small, documented, and removable.
 
-## reka-ui@2.10.1.patch
+## @novnc/novnc@1.7.0.patch
 
-Why:
+`clipboardPasteFrom` replaces unsupported Unicode with `?` on legacy servers and
+returns no result. Cloud must not send a paste chord after silently corrupting
+text. The patch returns success/failure and rejects non-Latin-1 characters before
+writing a legacy ClientCutText frame. Negotiated Extended Clipboard retains
+upstream Notify/Request/Provide behavior: announce before the paste chord, and
+provide text when requested. Do not send unsolicited Provide regardless of the
+server's advertised maximum size (which can be zero).
 
-`reka-ui@2.10.1` reads `event.currentTarget` after `await nextTick()` inside
-`MenuItemImpl` (`onFocus`) and `SelectItem` (`handlePointerMove` /
-`handlePointerLeave`). Standard DOM dispatch clears `event.currentTarget` to
-`null` once synchronous propagation finishes, so reading it after an `await`
-drops hover/focus highlight updates.
+The caller bounds UTF-8 input to 48 KiB. Remove when upstream exposes an equivalent
+lossless, result-bearing clipboard API. On upgrade, verify against the deployed
+Kibotos x11vnc stack. TigerVNC evidence does not establish x11vnc support.
 
-Scope:
+Protocol reference: https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#extended-clipboard-pseudo-encoding
 
-Captures `const item = event.currentTarget` synchronously before `await nextTick()`
-in both ESM/CJS runtime entries (`dist/Menu/MenuItemImpl.{js,cjs}`,
-`dist/Select/SelectItem.{js,cjs}`) and source files.
+## monaco-editor@0.52.2.patch
 
-Remove when:
+Closing a file immediately after focusing the editor or moving the cursor can
+dispose the word highlighter before its 50 ms delay expires. Its pending promise
+then rejects with an unhandled cancellation. Both listeners now use Monaco's
+existing error handler, which ignores cancellation and reports other errors.
 
-`reka-ui` upstream captures `event.currentTarget` before awaiting `nextTick()`.
+Remove when upstream handles both cancellations. Verify by saving and closing
+immediately after focus and cursor movement, then check word highlighting on
+a reopened file.

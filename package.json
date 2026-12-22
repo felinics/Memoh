@@ -3,10 +3,15 @@
   "private": true,
   "version": "1.0.3",
   "scripts": {
-    "preinstall": "node scripts/ensure-submodules.mjs --check",
     "web:dev": "pnpm --filter @memohai/web dev",
     "web:build": "pnpm --filter @memohai/web build",
     "web:start": "pnpm --filter @memohai/web start",
+    "sdk:typecheck": "pnpm --filter @memohai/sdk typecheck",
+    "core:typecheck": "pnpm --filter @memohai/core typecheck",
+    "ui:typecheck": "pnpm --filter @memohai/ui typecheck",
+    "icon:typecheck": "pnpm --filter @memohai/icon typecheck",
+    "web:typecheck": "pnpm --filter @memohai/web typecheck",
+    "typecheck": "pnpm run sdk:typecheck && pnpm run core:typecheck && pnpm run ui:typecheck && pnpm run icon:typecheck && pnpm run web:typecheck",
     "release": "bumpp",
     "release:patch": "bumpp patch --yes",
     "release:minor": "bumpp minor --yes",
@@ -26,32 +31,23 @@
     "@hey-api/openapi-ts": "0.99.0",
     "@memohai/runtime": "workspace:*",
     "@types/node": "^25.9.5",
-    "@vitejs/plugin-vue": "^6.0.8",
     "bumpp": "^10.4.1",
+    "dotenv": "^17.2.3",
     "eslint": "^10.8.0",
-    "eslint-plugin-vue": "^10.10.0",
+    "eslint-plugin-boundaries": "^7.4.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "husky": "^9.1.7",
     "lint-staged": "^17.2.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.65.0",
-    "vitest": "^4.1.12",
-    "vue-eslint-parser": "^10.4.1"
-  },
-  "dependencies": {
-    "dotenv": "^17.2.3",
-    "drizzle-kit": "^0.31.8"
+    "vitest": "^4.1.12"
   },
   "lint-staged": {
-    "*.{vue,js,jsx,mjs,cjs,ts,tsx}": [
+    "*.{js,jsx,mjs,cjs,ts,tsx}": [
       "eslint --fix"
     ]
   },
   "pnpm": {
-    "peerDependencyRules": {
-      "ignoreMissing": [
-        "@algolia/client-search"
-      ]
-    },
     "overrides": {
       "@babel/core@>=7 <7.29.6": "^7.29.6",
       "@esbuild-kit/core-utils>esbuild": "^0.25.0",
@@ -77,8 +73,7 @@
       "rollup@>=4 <4.59.0": "^4.59.0",
       "shell-quote@<1.9.0": "^1.9.0",
       "source-map-js@<1.2.2": "^1.2.2",
-      "vite@>=8 <8.1.6": "~8.1.6",
-      "vue@>=3 <3.5.42": "^3.5.44",
+      "vite@>=8 <8.1.6": "^8.1.6",
       "yaml@>=2 <2.8.3": "^2.8.3",
       "zod@<4.6.6": "^4.6.6"
     }

@@ -1,0 +1,15 @@
+diff --git a/core/rfb.js b/core/rfb.js
+--- a/core/rfb.js
++++ b/core/rfb.js
+@@ -501 +501 @@
+-        if (this._rfbConnectionState !== 'connected' || this._viewOnly) { return; }
++        if (this._rfbConnectionState !== 'connected' || this._viewOnly) { return false; }
+@@ -526 +526,2 @@
+-                    code = 0x3f; // '?'
++                    // Memoh: reject unsupported Unicode without sending lossy clipboard data.
++                    return false;
+@@ -532,3 +533,4 @@
+             RFB.messages.clientCutText(this._sock, data);
+         }
++        return true;
+     }

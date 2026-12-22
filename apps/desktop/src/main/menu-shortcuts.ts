@@ -1,4 +1,4 @@
-import type { KeyboardPlatform } from '../../../web/src/lib/keyboard-bindings'
+import type { KeyboardPlatform } from '@memohai/core/commands'
 import { matchesMenuAccelerator } from '../shared/keyboard-commands'
 
 export interface MenuShortcutInput {

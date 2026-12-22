@@ -19,7 +19,10 @@ export type ServerConnectResult =
 
 export interface DesktopBaseUrlCandidates {
   session?: string
+  // Runtime launch configuration. This must outrank the value compiled into
+  // the package so a release build can be pointed at a local QA deployment.
   desktop?: string
+  build?: string
   proxy?: string
   vite?: string
   profile?: string
@@ -49,6 +52,7 @@ export function normalizeBaseUrl(raw: string): string {
 export function resolveDesktopBaseUrl(candidates: DesktopBaseUrlCandidates): string {
   const configured = candidates.session?.trim()
     || candidates.desktop?.trim()
+    || candidates.build?.trim()
     || candidates.proxy?.trim()
     || candidates.vite?.trim()
     || candidates.profile?.trim()

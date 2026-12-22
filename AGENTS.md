@@ -20,9 +20,9 @@ Deploy/server mode consists of three core services:
 |---------|-----------|------|-------------|
 | **Server** (Backend) | Go + Echo | 8080 | Main service: REST API, auth, database, container management, **in-process AI agent** |
 | **Channel** (Backend) | Go + Echo | 8081 | External channel adapters, and channel webhook endpoints; delegates agent turns to Server over authenticated internal gRPC. Split mode is opt-in via `internal_rpc.shared_secret` (docker compose sets it); without it the Server embeds the channel runtime and runs all-in-one |
-| **Web** (Frontend) | Vue 3 + Vite | 8082 | Management UI: visual configuration for Bots, Models, Channels, etc. |
+| **Web** (Frontend) | React 19 + Vite 8 | 8082 | Product UI (`apps/web`): chat workbench, Bot workspaces, Models, Channels, and `#settings` overlay |
 
-The native desktop client is a separate distribution boundary for Memoh Cloud or a hosted Memoh server. `apps/desktop` reuses `@memohai/web` modules, but owns the Electron shell, system tray behavior, menus, preload IPC, cache invalidation, and packaged application resources.
+`apps/web` (`@memohai/web`) is the Memoh 1.5 React 19 product frontend (`private: true`, exposing only `./desktop-entry` and `./styles.css` for the Desktop shell). `apps/desktop` (`@memohai/desktop`) is the Electron 42 Desktop shell included in the pnpm workspace, reusing `@memohai/web` through `@memohai/web/desktop-entry` and `HostBridge`.
 
 Infrastructure dependencies:
 - **PostgreSQL** — Relational data storage
@@ -43,23 +43,22 @@ Infrastructure dependencies:
 - **Containers / Workspaces**: Docker / containerd v2 / Apple Virtualization adapters
 
 ### Frontend (TypeScript)
-- **Framework**: Vue 3 (Composition API)
+- **Framework**: React 19 (with React Compiler via `babel-plugin-react-compiler`)
 - **Build Tool**: Vite 8
-- **State Management**: Pinia 3 + Pinia Colada
-- **UI**: Tailwind CSS 4 + custom component library (`@felinic/ui`) + Reka UI
-- **Icons**: lucide-vue-next + `@memohai/icon` (brand/provider icons)
-- **i18n**: vue-i18n
-- **Markdown**: markstream-vue + Shiki + Mermaid + KaTeX
-- **Desktop**: Electron 34 + [electron-vite](https://electron-vite.github.io/) 4 native client, reusing `@memohai/web` modules while managing the desktop renderer, tray behavior, menus, and preload IPC
+- **Routing & State**: TanStack Router + TanStack Query + Zustand (scoped to `application/` and `modules/chat/`)
+- **UI**: Tailwind CSS 4 + `@memohai/ui` (wrapping `@base-ui/react`) + `@memohai/core` (pure TS kernel)
+- **Icons**: `lucide-react` + `@memohai/icon` (brand/provider icons)
+- **i18n**: Paraglide (`@inlang/paraglide-js`)
+- **Markdown & GenUI**: Streamdown + `@json-render/react`
 - **Package Manager**: pnpm monorepo
 
 ### Tooling
 - **Task Runner**: mise
 - **Package Managers**: pnpm (frontend monorepo), Go modules (backend)
-- **Linting**: golangci-lint (Go), ESLint + typescript-eslint + vue-eslint-parser (TypeScript)
+- **Linting**: golangci-lint (Go), ESLint + typescript-eslint + `eslint-plugin-react-hooks` + `eslint-plugin-boundaries` (TypeScript)
 - **Testing**: Vitest
 - **Version Management**: bumpp
-- **SDK Generation**: @hey-api/openapi-ts (with `@hey-api/client-fetch` + `@pinia/colada` plugins)
+- **SDK Generation**: `@hey-api/openapi-ts` (with `@hey-api/client-fetch`)
 
 ## Project Structure
 
@@ -67,8 +66,8 @@ Top-level layout — see `docs/codebase-map.md` for the full annotated tree, con
 
 - `cmd/` — Go entry points (`agent`, `channel`, `bridge`, `mcp`, …)
 - `internal/` — Go backend domain packages (`agent`, `channel`, `chat`, `workspace`, …)
-- `apps/` — `web` (Vue 3 management UI) and `desktop` (Electron native client)
-- `packages/` — shared TypeScript libraries (`ui`, `sdk`, `icons`, `config`)
+- `apps/` — `web` (React 19 product UI) and `desktop` (Electron 42 Desktop shell reusing `@memohai/web` via `@memohai/web/desktop-entry`)
+- `packages/` — shared TypeScript libraries (`core`, `ui`, `sdk`, `icons`, `config`, `runtime`)
 - `db/postgres/` — migrations + sqlc queries; `conf/` — config templates; `docker/` — production Docker; `devenv/` — dev environment; `docs/` — reference docs
 
 ## Development Guide
@@ -78,9 +77,8 @@ Top-level layout — see `docs/codebase-map.md` for the full annotated tree, con
 Before making changes to a directory, check whether that directory (or its nearest parent application/package directory) contains an `AGENTS.md`. If it does, read it first. Local files contain domain-specific conventions that override or extend this root guide.
 
 Key local developer guides:
-- `apps/web/AGENTS.md` — web frontend entry point routing to `.agents/skills/memoh-frontend-rules/SKILL.md` (host rules, architecture, review checklist) and `packages/ui` skills.
-- `apps/desktop/AGENTS.md` — Electron shell, hosted-server bootstrap, tray/menu/preload rules.
-- `packages/ui/AGENTS.md` — UI-owned entry point for the `@felinic/ui` design token contract, `skills/ui-owners/` (component & primitive vocabulary), and `skills/ui-patterns/` (cross-component interaction patterns). Read it before Web/UI work; do not duplicate `packages/ui` skills under `.agents/skills/`.
+- `apps/web/AGENTS.md` — authoritative Memoh 1.5 web frontend engineering guide (directory layering, `editions/oss/`, React Compiler & `useEffect` rules, M2 reuse, URL & UI Target contract). Read it before any frontend work.
+- `apps/desktop/AGENTS.md` — Electron Desktop shell architecture, `HostBridge` contract, main-process security, and build commands.
 
 Reference docs moved out of this file:
 - `docs/development.md` — prerequisites, `mise` commands, Docker deployment
@@ -100,11 +98,11 @@ Reference docs moved out of this file:
 Bot persona templates (not developer guides):
 - `templates/workspace/AGENTS.md`
 
-### Dev Component Wall & UI Contract Guard
+### Frontend Guardrails
 
-- The dev component wall at `apps/web/src/pages/dev/components/` is the living reference for `@felinic/ui` components and tokens. Use it to verify visual changes locally.
-- `scripts/check-ui-contract.mjs` is a mechanical guard wired into `mise run lint`. It enforces the design token contract from `packages/ui/AGENTS.md` (no raw colors, no invented shadows, no off-list arbitrary radius). Run lint before committing UI changes.
-- `scripts/check-settings-rows.mjs` (`mise run lint:settings-rows`, also part of `mise run lint`) checks the settings layout contract across component boundaries: every settings row renders inside a `SettingsSection` / `SettingsList`, and nothing inside a settings card re-adds the card's horizontal inset. It parses templates with `vue/compiler-sfc`, so run `pnpm install` first. For a deliberate exception, put `<!-- ui-allow-loose-row: <reason> -->` or `<!-- ui-allow-card-inset: <reason> -->` directly before the element.
+- Architecture layering, `@memohai/sdk` / `@base-ui/react` / heavy-embed import boundaries, and React Compiler rules are enforced mechanically by root `eslint.config.mjs` (`pnpm lint`).
+- UI target manifest integrity is enforced by `pnpm --filter @memohai/web targets:check` (`scripts/generate-ui-targets.mjs --check`).
+- See `apps/web/AGENTS.md` for all Memoh 1.5 frontend architecture, styling, and URL conventions.
 
 ### Mandatory Runtime and UI Verification
 
@@ -160,7 +158,7 @@ The `Human QA` section contains only one status checkbox, `- [ ] Human QA passed
 - **Validate once at system boundaries**: Sanitize and validate untrusted inputs (`strings.TrimSpace`, `.trim()`, schema/parameter checks) once at transport handlers, webhooks, config loaders, or raw LLM/tool parsers. Trust typed values and established invariants inside domain packages, services, stores, and helpers instead of repeating `TrimSpace`/`.trim()` or empty checks per layer.
 - **Constructor invariants over `nil` boilerplate (Go)**: Wire required dependencies in constructors so missing wiring fails fast at startup. Omit receiver-nil guards (`if s == nil`) and silent `if s.dep == nil` early returns for required dependencies; reserve setter injection and `nil` branches for genuinely optional capabilities or documented FX cycle-breakers.
 - **Explicit OpenAPI requiredness**: Mark non-nullable fields required on Go response DTOs and swaggo annotations so `swagger-generate` + `sdk-generate` emit non-optional `@memohai/sdk` fields without forcing defensive `??` chains in the frontend.
-- **Isolate untyped `metadata` and legacy shims**: Decode `map[string]any` / `Record<string, unknown>` metadata and legacy wire/storage/older-server compatibility in dedicated adapters/normalizers with a comment naming the legacy target; keep handlers, services, stores, and Vue components on typed structures.
+- **Isolate untyped `metadata` and legacy shims**: Decode `map[string]any` / `Record<string, unknown>` metadata and legacy wire/storage/older-server compatibility in dedicated adapters/normalizers with a comment naming the legacy target; keep handlers, services, stores, and React components on typed structures.
 - **Close out migrations and decompose oversized files**: When consolidating routes, packages, or protocols, retire or relocate superseded files, shims, and stale docs in the same change. Extract new dialogs, protocol parsers, or sub-state-machines into focused modules/composables instead of expanding multi-thousand-line files.
 
 ### Database, sqlc & Migrations
@@ -194,15 +192,9 @@ The `Human QA` section contains only one status checkbox, `- [ ] Human QA passed
 
 ### Frontend Development
 
-- Use Vue 3 Composition API with `<script setup>` style.
-- Shared components belong in `packages/ui/`; API calls use `@memohai/sdk`; state uses Pinia + Pinia Colada; i18n via vue-i18n.
-- See `apps/web/AGENTS.md` for detailed frontend conventions.
-
-### Desktop App
-
-- `apps/desktop/` is an [electron-vite](https://electron-vite.github.io/) Electron shell (`@memohai/desktop`) that reuses `@memohai/web` modules for Memoh Cloud or a hosted server. It must not start a server, package database files, embed Qdrant, or install a companion CLI.
-- When desktop needs to diverge from web, extend the desktop bootstrap or add explicit `@memohai/web` subpath exports. Do **not** fork `apps/web`.
-- Bootstrap details (memory-history router, tray, packaging): `apps/desktop/AGENTS.md` and `docs/codebase-map.md`.
+- Memoh 1.5 frontend (`apps/web`) uses React 19 + React Compiler, Vite 8, TanStack Router/Query, Zustand, Tailwind CSS 4, `@memohai/ui` (Base UI), `@memohai/core`, and Paraglide i18n.
+- `@memohai/sdk` is imported exclusively inside `apps/web/src/data/`; `@base-ui/react` is imported exclusively inside `packages/ui/`.
+- See `apps/web/AGENTS.md` for the complete directory layering, Cloud-first `editions/`, React Compiler, and URL/Target specifications.
 
 ### Container / Workspace Management
 

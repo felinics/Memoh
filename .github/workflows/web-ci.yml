@@ -1,0 +1,144 @@
+name: Web CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "apps/web/**"
+      - "packages/core/**"
+      - "packages/ui/**"
+      - "packages/icons/**"
+      - "packages/sdk/**"
+      - "packages/config/**"
+      - "patches/**"
+      - "scripts/check-patched-deps.mjs"
+      - "scripts/check-i18n.mjs"
+      - "scripts/generate-ui-targets.mjs"
+      - "eslint.config.mjs"
+      - "tsconfig.json"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/web-ci.yml"
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - "packages/core/**"
+      - "packages/ui/**"
+      - "packages/icons/**"
+      - "packages/sdk/**"
+      - "packages/config/**"
+      - "patches/**"
+      - "scripts/check-patched-deps.mjs"
+      - "scripts/check-i18n.mjs"
+      - "scripts/generate-ui-targets.mjs"
+      - "eslint.config.mjs"
+      - "tsconfig.json"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/web-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Static & Contract Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Compile Paraglide i18n
+        run: pnpm --filter @memohai/web i18n:compile
+      - name: Check i18n integrity
+        run: pnpm --filter @memohai/web i18n:check
+      - name: Run ESLint
+        run: pnpm lint
+      - name: Typecheck all frontend packages
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm typecheck
+      - name: Check UI target manifest
+        run: pnpm --filter @memohai/web targets:check
+
+  build:
+    name: Production Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build Web production bundle
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm --filter @memohai/web build
+      - name: Verify published UI target catalogs against the current registrations
+        run: node scripts/generate-ui-targets.mjs --check --out apps/web/dist/ui-targets.json
+      - name: Write bundle & targets summary
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs'
+          import path from 'node:path'
+          import zlib from 'node:zlib'
+
+          const assetsDir = 'apps/web/dist/assets'
+          const files = fs.readdirSync(assetsDir)
+            .filter((f) => f.endsWith('.js') || f.endsWith('.css'))
+            .sort()
+          const fmt = (bytes) => `${(bytes / 1024).toFixed(2)} kB`
+          let totalRaw = 0
+          let totalGzip = 0
+          const rows = files.map((file) => {
+            const buf = fs.readFileSync(path.join(assetsDir, file))
+            const raw = buf.length
+            const gzip = zlib.gzipSync(buf).length
+            totalRaw += raw
+            totalGzip += gzip
+            return `| \`${file}\` | ${fmt(raw)} | ${fmt(gzip)} |`
+          })
+
+          const targets = JSON.parse(fs.readFileSync('apps/web/dist/ui-targets.json', 'utf8'))
+          const summary = [
+            '### Web Production Build',
+            '',
+            '| Asset | Raw | Gzip |',
+            '| --- | ---: | ---: |',
+            ...rows,
+            `| **Total (${files.length} files)** | **${fmt(totalRaw)}** | **${fmt(totalGzip)}** |`,
+            '',
+            `- UI Targets Manifest: **${targets.domains.length}** domains, **${targets.targets.length}** targets, **${Object.keys(targets.moved ?? {}).length}** moved rules`,
+            '',
+          ].join('\n')
+
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary)
+          }
+          console.log(summary)
+          EOF

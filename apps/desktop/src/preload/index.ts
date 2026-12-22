@@ -14,11 +14,22 @@ import type { AttentionNotification } from '../shared/attention'
 // node-privileged main process.
 const api = {
   desktop: {
+    onCheckPendingChanges: (check: () => boolean) => {
+      ipcRenderer.on('desktop:check-pending-changes', ({ ports }) => {
+        const [reply] = ports
+        reply.postMessage(check())
+        reply.close()
+      })
+    },
     notify: (payload: AttentionNotification): Promise<void> => ipcRenderer.invoke('desktop:notify', payload),
     setBadgeCount: (count: number): Promise<void> => ipcRenderer.invoke('desktop:set-badge-count', count),
     loadRemoteIcon: (url: string): Promise<string> => ipcRenderer.invoke('desktop:load-remote-icon', url),
     getServerStatus: (): Promise<{
       baseUrl: string
+      // 真实部署源。渲染层跑在 memoh-app:// 下,window.location.origin 指不出
+      // 真实部署,凡是要交给外部的 URL(WS 连接、MCP OAuth callback_urls、
+      // 邀请链接)都得靠它 —— 见 apps/web 的 lib/runtime.ts getPublicOrigin。
+      publicOrigin: string
       managed: boolean
     }> =>
       ipcRenderer.invoke('desktop:server-status'),
@@ -52,6 +63,14 @@ const api = {
     // items with the user's bindings instead of the static table defaults.
     setMenuAccelerators: (overrides: Record<string, string>): Promise<void> =>
       ipcRenderer.invoke('desktop:set-menu-accelerators', overrides),
+    browserPreview: {
+      open: (id: string, url: string): Promise<void> => ipcRenderer.invoke('desktop:browser-preview:open', id, url),
+      layout: (id: string, bounds: { x: number; y: number; width: number; height: number } | null): Promise<void> =>
+        ipcRenderer.invoke('desktop:browser-preview:layout', id, bounds),
+      close: (id: string): Promise<void> => ipcRenderer.invoke('desktop:browser-preview:close', id),
+      suspend: (paused: boolean): Promise<{ revision: number; ids: string[] }> => ipcRenderer.invoke('desktop:browser-preview:suspend', paused),
+      snapshot: (revision: number, id: string): Promise<string> => ipcRenderer.invoke('desktop:browser-preview:snapshot', revision, id),
+    },
     openExternalUrl: (url: string): Promise<void> => ipcRenderer.invoke('desktop:open-external-url', url),
     // Push the renderer's bot list so the main process can populate the
     // tray's Bots submenu. Main never talks to the server itself — the
@@ -72,11 +91,17 @@ const api = {
     setIgnoreMenuShortcuts: (ignore: boolean): Promise<void> => ipcRenderer.invoke('window:ignore-menu-shortcuts', ignore),
     closeSelf: (): Promise<void> => ipcRenderer.invoke('window:close-self'),
     // Native app/tray menu actions ask the renderer to navigate by route path.
-    // Listener lives for the entire renderer lifetime.
-    onNavigate: (cb: (target: string) => void): void => {
-      ipcRenderer.on('renderer:navigate', (_event: IpcRendererEvent, target: string) => {
+    // Signal readiness to Main immediately after attaching the listener so any
+    // cold-start deep-link or tray navigation queued before bootstrap flushes.
+    onNavigate: (cb: (target: string) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, target: string) => {
         cb(target)
-      })
+      }
+      ipcRenderer.on('renderer:navigate', listener)
+      void ipcRenderer.invoke('renderer:navigation-ready').catch(() => {})
+      return () => {
+        ipcRenderer.removeListener('renderer:navigate', listener)
+      }
     },
     onKeyboardCommand: (cb: (command: AppKeyboardCommand) => void): (() => void) => {
       const listener = (_event: IpcRendererEvent, command: unknown) => {

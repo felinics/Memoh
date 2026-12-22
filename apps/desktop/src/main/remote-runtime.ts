@@ -64,6 +64,7 @@ export class DesktopRemoteRuntimeManager {
   private state: DesktopRuntimeState
   private configuredRuntimeID: string | undefined
   private configuredRuntimeName: string | undefined
+  private configuredTeamID: string | undefined
   private activeSession: ManagedRuntimeSession | undefined
   private activeRun: Promise<void> | undefined
   private activeToken: object | undefined
@@ -82,6 +83,13 @@ export class DesktopRemoteRuntimeManager {
 
   runtimeState(): DesktopRuntimeState {
     return { ...this.state }
+  }
+
+  // A settings page reopened during configure() must not see the previous
+  // unbound snapshot and offer to register the same computer again.
+  async settledRuntimeState(): Promise<DesktopRuntimeState> {
+    await this.pendingOperation
+    return this.runtimeState()
   }
 
   onStateChanged(listener: (state: DesktopRuntimeState) => void): () => void {
@@ -121,10 +129,12 @@ export class DesktopRemoteRuntimeManager {
       if (nodeErrorCode(error) === 'ENOENT') {
         this.configuredRuntimeID = undefined
         this.configuredRuntimeName = undefined
+        this.configuredTeamID = undefined
         return this.updateState({ enabled: false, status: 'disabled' })
       }
       this.configuredRuntimeID = undefined
       this.configuredRuntimeName = undefined
+      this.configuredTeamID = undefined
       return this.updateState({
         enabled: true,
         status: 'error',
@@ -134,6 +144,7 @@ export class DesktopRemoteRuntimeManager {
 
     this.configuredRuntimeID = stored.runtimeId
     this.configuredRuntimeName = normalizedRuntimeName(stored.runtimeName, this.state.deviceName)
+    this.configuredTeamID = stored.teamId
     let currentServerUrl: string
     try {
       currentServerUrl = normalizeDesktopServerUrl(this.options.currentServerUrl())
@@ -201,6 +212,7 @@ export class DesktopRemoteRuntimeManager {
         await rm(this.options.configPath, { force: true })
         this.configuredRuntimeID = undefined
         this.configuredRuntimeName = undefined
+        this.configuredTeamID = undefined
         return this.updateState({ enabled: false, status: 'disabled' })
       }
 
@@ -229,6 +241,7 @@ export class DesktopRemoteRuntimeManager {
       await this.stopActiveSession()
       this.configuredRuntimeID = runtimeId
       this.configuredRuntimeName = runtimeName
+      this.configuredTeamID = teamId
       this.activateSession(prepared, runtimeId, key)
       return this.runtimeState()
     })
@@ -244,6 +257,7 @@ export class DesktopRemoteRuntimeManager {
         enabled: true,
         runtimeId: this.configuredRuntimeID,
         runtimeName: this.configuredRuntimeName,
+        teamId: this.configuredTeamID,
         status: 'stopped',
       })
     })
@@ -334,6 +348,7 @@ export class DesktopRemoteRuntimeManager {
     const state: DesktopRuntimeState = {
       ...next,
       runtimeName: next.enabled ? (next.runtimeName ?? this.configuredRuntimeName) : undefined,
+      teamId: next.enabled ? (next.teamId ?? this.configuredTeamID) : undefined,
       deviceName: this.state.deviceName,
     }
     if (sameState(this.state, state)) return this.runtimeState()
@@ -449,6 +464,7 @@ function sameState(left: DesktopRuntimeState, right: DesktopRuntimeState): boole
   return left.enabled === right.enabled
     && left.runtimeId === right.runtimeId
     && left.runtimeName === right.runtimeName
+    && left.teamId === right.teamId
     && left.status === right.status
     && left.deviceName === right.deviceName
     && left.error === right.error
