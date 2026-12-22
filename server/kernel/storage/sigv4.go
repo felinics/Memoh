@@ -170,7 +170,7 @@ func (c *Client) newSignedRequestWithBody(
 		req.ContentLength = contentLength
 	}
 	for k, v := range extraHeaders {
-		req.Header.Set(k, v)
+		req.Header.Set(k, trimHeaderWhitespace(v))
 	}
 	req.Header.Set(headerAmzDate, amzDate)
 	req.Header.Set(headerAmzContentSHA256, payloadHash)
@@ -360,7 +360,7 @@ func validateObjectKey(key string) error {
 			"key",
 			apperr.ViolationMaxLength,
 			"must not exceed 1024 bytes",
-			map[string]string{"max": strconv.Itoa(maxObjectKeyLen)},
+			map[string]string{paramMax: strconv.Itoa(maxObjectKeyLen)},
 		)
 	}
 	if !utf8.ValidString(key) {

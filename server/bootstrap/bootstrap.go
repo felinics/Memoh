@@ -28,7 +28,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
-	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
 // Standard domain event River queue aliases.
@@ -59,7 +58,6 @@ type InfraDeps struct {
 	GlobalReader    db.GlobalReader
 	Redis           *redis.Client
 	Limiter         redis.RateLimiter
-	Storage         *storage.Client
 	Enqueuer        jobs.Enqueuer
 	Flags           flags.Evaluator
 	FlagRegistry    *flags.Registry
@@ -93,7 +91,6 @@ type CoreRuntime struct {
 	BreakerRegistry *circuitbreaker.Registry
 	Redis           *redis.Client
 	Limiter         redis.RateLimiter
-	Storage         *storage.Client
 	LocaleMatcher   *i18n.Matcher
 	CursorSealer    *pagination.Sealer
 	IAM             IAMPort

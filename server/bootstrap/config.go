@@ -21,7 +21,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
-	"github.com/felinics/memoh/v2/server/kernel/storage"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
@@ -69,7 +68,6 @@ type APIConfig struct {
 	InternalRPC   rpckit.ServerConfig       `json:"internal_rpc" doc:"Optional internal ConnectRPC H2C server configuration (:19090)"`
 	DB            db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
 	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
-	Storage       storage.Config            `json:"storage,omitzero" doc:"Optional S3/R2/MinIO object storage configuration"`
 	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery, inbox schema, peer relay, and :19090 ingress allowlist settings"`
 	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
 	IAM           iam.Config                `json:"iam" doc:"IAM domain configuration"`
@@ -86,7 +84,6 @@ type WorkerProcessConfig struct {
 	ProbeHTTP     httpkit.ServerConfig      `json:"probe_http" doc:"Kubernetes /healthz and /readyz HTTP probe listener (:18090)"`
 	DB            db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL worker connection pool (role_worker)"`
 	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
-	Storage       storage.Config            `json:"storage,omitzero" doc:"Optional S3/R2/MinIO object storage configuration"`
 	Worker        jobs.WorkerConfig         `json:"worker" doc:"River worker polling and queue concurrency settings"`
 	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery settings"`
 	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
@@ -108,7 +105,6 @@ type AllInOneConfig struct {
 	WorkerDB      db.PoolConfig             `json:"worker_db,omitzero" doc:"Optional PostgreSQL pool (role_worker) for River workers and system reads"`
 	Migrator      db.MigrateConfig          `json:"migrator" doc:"Primary OLTP PostgreSQL Goose and River schema migration configuration (falls back to db.dsn when omitted)"`
 	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
-	Storage       storage.Config            `json:"storage,omitzero" doc:"Optional S3/R2/MinIO object storage configuration"`
 	Worker        jobs.WorkerConfig         `json:"worker" doc:"River worker polling and queue concurrency settings"`
 	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery settings"`
 	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
@@ -133,7 +129,6 @@ func DefaultAPIConfig() APIConfig {
 		InternalRPC:   rpckit.DefaultServerConfig(":19090"),
 		DB:            db.DefaultPoolConfig(),
 		Redis:         redisCfg,
-		Storage:       storage.DefaultConfig(),
 		Events:        events.DefaultConfig(),
 		I18N:          i18n.DefaultConfig(),
 		IAM:           iam.DefaultConfig(),
@@ -156,7 +151,6 @@ func DefaultWorkerProcessConfig() WorkerProcessConfig {
 		ProbeHTTP:     httpkit.DefaultServerConfig(":18090"),
 		DB:            db.DefaultPoolConfig(),
 		Redis:         redisCfg,
-		Storage:       storage.DefaultConfig(),
 		Worker:        jobs.DefaultWorkerConfig(),
 		Events:        events.DefaultConfig(),
 		I18N:          i18n.DefaultConfig(),
@@ -182,7 +176,6 @@ func DefaultAllInOneConfig() AllInOneConfig {
 		WorkerDB:      db.DefaultPoolConfig(),
 		Migrator:      db.DefaultMigrateConfig(),
 		Redis:         api.Redis,
-		Storage:       api.Storage,
 		Worker:        jobs.DefaultWorkerConfig(),
 		Events:        events.DefaultConfig(),
 		I18N:          api.I18N,
@@ -257,7 +250,6 @@ func (c APIConfig) ValidateWithOptions(opts ValidateOptions) error {
 		validateEnabledListenerAddrs(c),
 		c.DB.Validate(),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
-		c.Storage.ValidateEnvWithTransport(isDev, allowPrivate),
 		c.Events.Validate(),
 		i18nCfg.Validate(),
 		resolved.IAM.ValidateWithOptions(iam.ValidateOptions{
@@ -316,7 +308,6 @@ func (c WorkerProcessConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.ProbeHTTP.Validate(),
 		c.DB.Validate(),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
-		c.Storage.ValidateEnvWithTransport(isDev, allowPrivate),
 		c.Worker.Validate(),
 		c.Events.Validate(),
 		validateWorkerPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.Worker, opts.ExtraWorkerQueues),
@@ -351,7 +342,6 @@ func (c AllInOneConfig) ToAPIConfig() APIConfig {
 		InternalRPC:   c.InternalRPC,
 		DB:            c.DB,
 		Redis:         c.Redis,
-		Storage:       c.Storage,
 		Events:        c.Events,
 		I18N:          c.I18N,
 		IAM:           c.IAM,
@@ -374,7 +364,6 @@ func (c AllInOneConfig) ToWorkerProcessConfig() WorkerProcessConfig {
 		ProbeHTTP:     httpkit.DefaultServerConfig(":18090"),
 		DB:            workerDB,
 		Redis:         c.Redis,
-		Storage:       c.Storage,
 		Worker:        c.Worker,
 		Events:        c.Events,
 		I18N:          c.I18N,

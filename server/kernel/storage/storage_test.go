@@ -342,7 +342,12 @@ func TestHeadObjectDeleteObjectSigV4ServerVerificationAndOTel(t *testing.T) {
 
 	const putKey = "tenants/tnt_01/bridge-upload.png"
 	putPayload := []byte("png-binary-payload")
-	if putErr := client.PutObject(t.Context(), putKey, "image/png", bytes.NewReader(putPayload), int64(len(putPayload))); putErr != nil {
+	if putErr := client.PutObject(t.Context(), storage.PutObjectInput{
+		Key:           putKey,
+		ContentType:   "image/png",
+		Body:          bytes.NewReader(putPayload),
+		ContentLength: int64(len(putPayload)),
+	}); putErr != nil {
 		t.Fatalf("PutObject failed: %v", putErr)
 	}
 	getRC, getInfo, err := client.GetObject(t.Context(), putKey)
@@ -387,11 +392,18 @@ func TestHeadObjectDeleteObjectSigV4ServerVerificationAndOTel(t *testing.T) {
 		if sp.Status.Code == codes.Error {
 			sawErrorSpan = true
 		}
+		var sawDriver bool
 		for _, kv := range sp.Attributes {
+			if kv.Key == attribute.Key("blob.driver") && kv.Value.AsString() == storage.DriverS3 {
+				sawDriver = true
+			}
 			valStr := kv.Value.String()
 			if strings.Contains(valStr, "secret-object-key-999") || strings.Contains(valStr, "X-Amz-Signature") || strings.Contains(valStr, secretKey) {
 				t.Fatalf("span %q attribute %s leaked sensitive key/signature: %s", sp.Name, kv.Key, valStr)
 			}
+		}
+		if !sawDriver {
+			t.Fatalf("span %q missing blob.driver=s3 attribute: %v", sp.Name, sp.Attributes)
 		}
 	}
 	for _, wantSpan := range []string{"blob.presign_put", "blob.presign_get", "blob.put", "blob.get", "blob.head", "blob.delete"} {
@@ -423,6 +435,9 @@ func TestHeadObjectDeleteObjectSigV4ServerVerificationAndOTel(t *testing.T) {
 					t.Fatalf("expected non-empty Sum[int64] on blob.operations, got %T", m.Data)
 				}
 				for _, dp := range sum.DataPoints {
+					if drv, exists := dp.Attributes.Value(attribute.Key("blob.driver")); !exists || drv.AsString() != storage.DriverS3 {
+						t.Fatalf("expected blob.driver=s3 on metric, got %v", dp.Attributes)
+					}
 					if bkt, exists := dp.Attributes.Value(attribute.Key("blob.bucket")); !exists || bkt.AsString() != bucket {
 						t.Fatalf("expected blob.bucket=%s on metric, got %v", bucket, dp.Attributes)
 					}
@@ -531,28 +546,117 @@ func verifyIncomingSigV4Header(r *http.Request, wantAccessKey, secretKey, wantRe
 	return hmac.Equal([]byte(parts["Signature"]), []byte(wantSig))
 }
 
-func TestOpenOptionalEmptyEndpointAndValidConfig(t *testing.T) {
+func TestNewOptionalUnconfiguredPartialAndValidConfig(t *testing.T) {
 	t.Parallel()
 
-	cli, err := storage.OpenOptional(t.Context(), storage.DefaultConfig())
-	if err != nil || cli != nil {
-		t.Fatalf("OpenOptional(empty endpoint) = (%v, %v), want (nil, nil)", cli, err)
+	if (storage.Config{}).IsConfigured() || storage.DefaultConfig().IsConfigured() {
+		t.Fatal("expected zero and default storage configs to report IsConfigured()=false")
+	}
+	if (storage.Config{Region: "auto"}).IsConfigured() {
+		t.Fatal("expected default region 'auto' alone to report IsConfigured()=false")
+	}
+	if (storage.Config{SecretAccessKey: config.NewSecret("   ")}).IsConfigured() {
+		t.Fatal("expected whitespace-only secret_access_key alone to report IsConfigured()=false")
 	}
 
-	cfg := storage.DefaultConfig()
-	cfg.Endpoint = "https://storage.example.com"
-	cfg.Bucket = "demo-bucket"
-	cfg.AccessKeyID = "AKIAEXAMPLE"
-	cfg.SecretAccessKey = config.NewSecret("super-secret-key")
-	cli, err = storage.OpenOptional(t.Context(), cfg)
+	for name, cfg := range map[string]storage.Config{
+		"endpoint":              {Endpoint: "https://storage.example.com"},
+		"public_endpoint":       {PublicEndpoint: "https://files.example.com"},
+		"bucket":                {Bucket: "demo-bucket"},
+		"access_key_id":         {AccessKeyID: "AKIAEXAMPLE"},
+		"secret_key":            {SecretAccessKey: config.NewSecret("super-secret-key")},
+		"use_path_style":        {UsePathStyle: true},
+		"non_default_region":    {Region: "us-east-1"},
+		"invalid_region":        {Region: "bad/region"},
+		"control_char_region":   {Region: "\r\n"},
+		"allowed_content_types": {AllowedContentTypes: []string{"image/png"}},
+		"invalid_content_type":  {AllowedContentTypes: []string{"not-a-mime"}},
+		"crlf_content_type":     {AllowedContentTypes: []string{"image/png; \r\nX-Evil: 1"}},
+		"http_allow_tls12":      {HTTP: httpclient.Config{AllowTLS12: true}},
+		"http_disable_redirect": {HTTP: httpclient.Config{DisableRedirects: true}},
+	} {
+		if !cfg.IsConfigured() {
+			t.Fatalf("%s: expected IsConfigured()=true", name)
+		}
+		if _, err := storage.NewOptional(cfg); err == nil {
+			t.Fatalf("%s: expected NewOptional to fail fast on partially configured storage", name)
+		}
+		if err := cfg.ValidateEnv(true); err == nil {
+			t.Fatalf("%s: expected ValidateEnv(true) to fail fast on partially configured storage", name)
+		}
+		if err := cfg.ValidateEnvWithTransport(false, true); err == nil {
+			t.Fatalf("%s: expected ValidateEnvWithTransport(false, true) to fail fast on partially configured storage", name)
+		}
+	}
+
+	// Unconfigured storage still rejects invalid limit and HTTP transport values instead of skipping validation.
+	for name, cfg := range map[string]storage.Config{
+		"negative_max_upload_bytes": {MaxUploadBytes: -1},
+		"negative_http_timeout":     {HTTP: httpclient.Config{Timeout: -5 * time.Second}},
+		"default_ttl_too_short":     {DefaultPresignTTL: 500 * time.Millisecond},
+		"default_ttl_exceeds_max":   {DefaultPresignTTL: 2 * time.Hour, MaxPresignTTL: time.Hour},
+	} {
+		if cfg.IsConfigured() {
+			t.Fatalf("%s: expected unconfigured limit-only config to report IsConfigured()=false", name)
+		}
+		if err := cfg.ValidateEnv(true); err == nil {
+			t.Fatalf("%s: expected ValidateEnv(true) to reject invalid unconfigured storage limits", name)
+		}
+		if err := cfg.ValidateEnvWithTransport(false, true); err == nil {
+			t.Fatalf("%s: expected ValidateEnvWithTransport(false, true) to reject invalid unconfigured storage limits", name)
+		}
+		if _, err := storage.NewOptional(cfg); err == nil {
+			t.Fatalf("%s: expected NewOptional to reject invalid unconfigured storage limits", name)
+		}
+	}
+
+	cli, err := storage.NewOptional(storage.DefaultConfig())
+	if err != nil || cli != nil {
+		t.Fatalf("NewOptional(unconfigured default) = (%v, %v), want (nil, nil)", cli, err)
+	}
+	cli, err = storage.NewOptional(storage.Config{})
+	if err != nil || cli != nil {
+		t.Fatalf("NewOptional(zero config) = (%v, %v), want (nil, nil)", cli, err)
+	}
+
+	cfg := storage.Config{
+		Endpoint:        "https://storage.example.com",
+		Bucket:          "demo-bucket",
+		AccessKeyID:     "AKIAEXAMPLE",
+		SecretAccessKey: config.NewSecret("super-secret-key"),
+	}
+	cli, err = storage.NewOptional(cfg)
 	if err != nil || cli == nil {
-		t.Fatalf("OpenOptional(valid config) = (%v, %v), want non-nil client", cli, err)
+		t.Fatalf("NewOptional(valid config with defaultable fields omitted) = (%v, %v), want non-nil client", cli, err)
+	}
+
+	whitespaceSecretCfg := cfg
+	whitespaceSecretCfg.SecretAccessKey = config.NewSecret("   \t ")
+	if err := whitespaceSecretCfg.Resolve().ValidateEnv(true); err == nil {
+		t.Fatal("expected whitespace-only secret_access_key to fail ValidateEnv even in dev")
+	}
+	if _, err := storage.NewOptional(whitespaceSecretCfg); err == nil {
+		t.Fatal("expected NewOptional to reject whitespace-only secret_access_key")
 	}
 
 	badCfg := storage.DefaultConfig()
 	badCfg.Endpoint = "https://storage.example.com"
-	if _, err := storage.OpenOptional(t.Context(), badCfg); err == nil {
-		t.Fatal("expected OpenOptional with non-empty endpoint and missing credentials to fail validation")
+	if _, err := storage.NewOptional(badCfg); err == nil {
+		t.Fatal("expected NewOptional with non-empty endpoint and missing credentials to fail validation")
+	}
+
+	// AllowsContentType supports empty allowlist, exact match, wildcard, and rejects invalid/mismatched MIME types.
+	if !(storage.Config{}).AllowsContentType("application/zip") {
+		t.Fatal("expected empty AllowedContentTypes to allow application/zip")
+	}
+	if !(storage.Config{AllowedContentTypes: []string{"application/zip"}}).AllowsContentType("APPLICATION/ZIP; charset=utf-8") {
+		t.Fatal("expected normalized exact match for application/zip")
+	}
+	if !(storage.Config{AllowedContentTypes: []string{"application/*"}}).AllowsContentType("application/zip") {
+		t.Fatal("expected wildcard application/* to allow application/zip")
+	}
+	if (storage.Config{AllowedContentTypes: []string{"image/png"}}).AllowsContentType("application/zip") {
+		t.Fatal("expected image/png allowlist to reject application/zip")
 	}
 }
 
@@ -686,5 +790,267 @@ func TestConfigResolve(t *testing.T) {
 	weakCredStorage.SecretAccessKey = config.NewSecret("changeme")
 	if err := weakCredStorage.ValidateEnvWithTransport(false, true); err == nil {
 		t.Fatal("expected ValidateEnvWithTransport(false, true) to still reject weak credentials outside dev")
+	}
+
+	// Config.Resolve must not mask control characters in Region, and Validate must reject control chars in AllowedContentTypes.
+	for _, badRegion := range []string{"\r\n", "\t", "us-east-1\n"} {
+		badRegionCfg := lanStorage
+		badRegionCfg.Region = badRegion
+		if err := badRegionCfg.Resolve().Validate(); err == nil {
+			t.Fatalf("Config region %q: expected Resolve().Validate() error", badRegion)
+		}
+		if _, err := storage.NewOptional(badRegionCfg); err == nil {
+			t.Fatalf("Config region %q: expected NewOptional error", badRegion)
+		}
+	}
+	badCTCfg := lanStorage
+	badCTCfg.AllowedContentTypes = []string{"image/png; \r\nX-Evil: 1"}
+	if err := badCTCfg.Validate(); err == nil {
+		t.Fatal("expected Config.Validate() to reject control characters in AllowedContentTypes")
+	}
+}
+
+func TestClientPutObjectMetadataHeadersAndValidation(t *testing.T) {
+	t.Parallel()
+
+	const (
+		accessKey = "AKIA_META_TEST"
+		secretKey = "s3_meta_signing_key_test_only"
+		region    = "auto"
+		bucket    = "avatars"
+	)
+	fixedNow := time.Date(2026, 12, 21, 14, 0, 0, 0, time.UTC)
+
+	type capturedPut struct {
+		signedHeaders      string
+		contentType        string
+		cacheControl       string
+		contentDisposition string
+		payloadHash        string
+		body               []byte
+	}
+	var puts []capturedPut
+
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !verifyIncomingSigV4Header(r, accessKey, secretKey, region) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodPut {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		rawBody, readErr := io.ReadAll(r.Body)
+		if readErr != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		auth := strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "AWS4-HMAC-SHA256 ")
+		var signedHdrs string
+		for field := range strings.SplitSeq(auth, ",") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(field), "="); ok && k == "SignedHeaders" {
+				signedHdrs = v
+			}
+		}
+		puts = append(puts, capturedPut{
+			signedHeaders:      signedHdrs,
+			contentType:        r.Header.Get("Content-Type"),
+			cacheControl:       r.Header.Get("Cache-Control"),
+			contentDisposition: r.Header.Get("Content-Disposition"),
+			payloadHash:        r.Header.Get("X-Amz-Content-Sha256"),
+			body:               rawBody,
+		})
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.Start()
+
+	cfg := storage.DefaultConfig()
+	cfg.Endpoint = srv.URL
+	cfg.Region = region
+	cfg.Bucket = bucket
+	cfg.AccessKeyID = accessKey
+	cfg.SecretAccessKey = config.NewSecret(secretKey)
+	cfg.UsePathStyle = true
+	cfg.MaxUploadBytes = 1024
+	cfg.AllowedContentTypes = []string{"image/png"}
+
+	client, err := storage.New(cfg, storage.WithClock(func() time.Time { return fixedNow }))
+	if err != nil {
+		t.Fatalf("storage.New failed: %v", err)
+	}
+
+	// Verify compile-time compatibility with narrow storage.Store interface.
+	var store storage.Store = client
+
+	payload := []byte("png-bytes")
+	if putErr := store.PutObject(t.Context(), storage.PutObjectInput{
+		Key:                "users/u1/avatar.png",
+		ContentType:        "image/png",
+		Body:               bytes.NewReader(payload),
+		ContentLength:      int64(len(payload)),
+		CacheControl:       "public, max-age=31536000, immutable",
+		ContentDisposition: "inline",
+	}); putErr != nil {
+		t.Fatalf("PutObject with metadata headers failed: %v", putErr)
+	}
+
+	if putErr := store.PutObject(t.Context(), storage.PutObjectInput{
+		Key:           "users/u1/plain.png",
+		ContentType:   "image/png",
+		Body:          bytes.NewReader(payload),
+		ContentLength: int64(len(payload)),
+	}); putErr != nil {
+		t.Fatalf("PutObject without optional headers failed: %v", putErr)
+	}
+
+	if putErr := store.PutObject(t.Context(), storage.PutObjectInput{
+		Key:           "users/u1/empty.png",
+		ContentType:   "image/png",
+		Body:          bytes.NewReader(nil),
+		ContentLength: 0,
+	}); putErr != nil {
+		t.Fatalf("PutObject with zero-byte payload failed: %v", putErr)
+	}
+
+	if len(puts) != 3 {
+		t.Fatalf("expected 3 PUT requests, got %d", len(puts))
+	}
+	if puts[0].signedHeaders != "cache-control;content-disposition;content-type;host;x-amz-content-sha256;x-amz-date" {
+		t.Fatalf("puts[0].signedHeaders = %q", puts[0].signedHeaders)
+	}
+	if puts[0].cacheControl != "public, max-age=31536000, immutable" || puts[0].contentDisposition != "inline" || !bytes.Equal(puts[0].body, payload) {
+		t.Fatalf("unexpected puts[0]: %+v", puts[0])
+	}
+	if puts[1].signedHeaders != "content-type;host;x-amz-content-sha256;x-amz-date" {
+		t.Fatalf("puts[1].signedHeaders = %q", puts[1].signedHeaders)
+	}
+	if puts[1].cacheControl != "" || puts[1].contentDisposition != "" {
+		t.Fatalf("expected omitted optional headers on puts[1], got %+v", puts[1])
+	}
+	if len(puts[2].body) != 0 || puts[2].payloadHash != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+		t.Fatalf("unexpected zero-byte put: %+v", puts[2])
+	}
+
+	// Control characters and invalid UTF-8 in optional headers must be rejected before issuing any HTTP request.
+	badInputs := []struct {
+		name      string
+		in        storage.PutObjectInput
+		wantCode  string
+		wantField string
+	}{
+		{
+			name: "cache_control_crlf",
+			in: storage.PutObjectInput{
+				Key:           "users/u1/a.png",
+				ContentType:   "image/png",
+				Body:          bytes.NewReader(payload),
+				ContentLength: int64(len(payload)),
+				CacheControl:  "public\r\nX-Evil: 1",
+			},
+			wantCode:  storage.CodeInvalidMetadata,
+			wantField: "cache_control",
+		},
+		{
+			name: "cache_control_lf",
+			in: storage.PutObjectInput{
+				Key:           "users/u1/a.png",
+				ContentType:   "image/png",
+				Body:          bytes.NewReader(payload),
+				ContentLength: int64(len(payload)),
+				CacheControl:  "public\nmax-age=60",
+			},
+			wantCode:  storage.CodeInvalidMetadata,
+			wantField: "cache_control",
+		},
+		{
+			name: "cache_control_nul",
+			in: storage.PutObjectInput{
+				Key:           "users/u1/a.png",
+				ContentType:   "image/png",
+				Body:          bytes.NewReader(payload),
+				ContentLength: int64(len(payload)),
+				CacheControl:  "public\x00",
+			},
+			wantCode:  storage.CodeInvalidMetadata,
+			wantField: "cache_control",
+		},
+		{
+			name: "content_disposition_crlf",
+			in: storage.PutObjectInput{
+				Key:                "users/u1/a.png",
+				ContentType:        "image/png",
+				Body:               bytes.NewReader(payload),
+				ContentLength:      int64(len(payload)),
+				ContentDisposition: "inline\r\nSet-Cookie: a=b",
+			},
+			wantCode:  storage.CodeInvalidMetadata,
+			wantField: "content_disposition",
+		},
+		{
+			name: "content_disposition_del",
+			in: storage.PutObjectInput{
+				Key:                "users/u1/a.png",
+				ContentType:        "image/png",
+				Body:               bytes.NewReader(payload),
+				ContentLength:      int64(len(payload)),
+				ContentDisposition: "inline\x7f",
+			},
+			wantCode:  storage.CodeInvalidMetadata,
+			wantField: "content_disposition",
+		},
+		{
+			name: "content_disposition_invalid_utf8",
+			in: storage.PutObjectInput{
+				Key:                "users/u1/a.png",
+				ContentType:        "image/png",
+				Body:               bytes.NewReader(payload),
+				ContentLength:      int64(len(payload)),
+				ContentDisposition: string([]byte{0xff, 0xfe}),
+			},
+			wantCode:  storage.CodeInvalidMetadata,
+			wantField: "content_disposition",
+		},
+		{
+			name: "zero_length_with_non_empty_body",
+			in: storage.PutObjectInput{
+				Key:           "users/u1/a.png",
+				ContentType:   "image/png",
+				Body:          bytes.NewReader(payload),
+				ContentLength: 0,
+			},
+			wantCode:  storage.CodeInvalidContentLength,
+			wantField: "content_length",
+		},
+		{
+			name: "negative_length",
+			in: storage.PutObjectInput{
+				Key:           "users/u1/a.png",
+				ContentType:   "image/png",
+				Body:          bytes.NewReader(payload),
+				ContentLength: -1,
+			},
+			wantCode:  storage.CodeInvalidContentLength,
+			wantField: "content_length",
+		},
+		{
+			name: "nil_body",
+			in: storage.PutObjectInput{
+				Key:           "users/u1/a.png",
+				ContentType:   "image/png",
+				Body:          nil,
+				ContentLength: 10,
+			},
+			wantCode:  storage.CodeInvalidContentLength,
+			wantField: "body",
+		},
+	}
+
+	for _, tc := range badInputs {
+		putErr := store.PutObject(t.Context(), tc.in)
+		assertAppErrCode(t, putErr, apperr.KindInvalidInput, tc.wantCode)
+		_ = apperrtest.RequireViolation(t, putErr, tc.wantField, "")
+	}
+	if len(puts) != 3 {
+		t.Fatalf("invalid PutObject calls must not hit S3 server; got %d requests", len(puts))
 	}
 }

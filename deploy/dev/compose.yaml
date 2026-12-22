@@ -54,7 +54,7 @@ services:
       RUSTFS_SECRET_KEY: ${DEV_S3_SECRET_KEY:-memoh_dev_secret}
       RUSTFS_CORS_ALLOWED_ORIGINS: ${DEV_S3_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       RUSTFS_OBS_LOGGER_LEVEL: warn
-      DEV_S3_BUCKET: ${DEV_S3_BUCKET:-memoh-dev}
+      DEV_S3_BUCKETS: ${DEV_S3_BUCKETS:-memoh-avatars}
     ports:
       - "${DEV_S3_PORT:-19000}:9000"
       - "${DEV_S3_CONSOLE_PORT:-19001}:9001"
@@ -78,21 +78,33 @@ services:
           fi
           sleep 0.5
         done
-        code=$$(curl -sS -o /dev/null -w '%{http_code}' \
-          --aws-sigv4 "aws:amz:us-east-1:s3" \
-          --user "$${RUSTFS_ACCESS_KEY}:$${RUSTFS_SECRET_KEY}" \
-          -I "http://127.0.0.1:9000/$${DEV_S3_BUCKET}")
-        if [ "$$code" != "200" ]; then
+        old_ifs="$$IFS"
+        set -f
+        IFS=','
+        for bucket in $$DEV_S3_BUCKETS; do
+          IFS="$$old_ifs"
+          bucket=$$(printf '%s' "$$bucket" | tr -d '[:space:]')
+          if [ -z "$$bucket" ]; then
+            continue
+          fi
           code=$$(curl -sS -o /dev/null -w '%{http_code}' \
             --aws-sigv4 "aws:amz:us-east-1:s3" \
             --user "$${RUSTFS_ACCESS_KEY}:$${RUSTFS_SECRET_KEY}" \
-            -X PUT "http://127.0.0.1:9000/$${DEV_S3_BUCKET}")
-          if [ "$$code" != "200" ] && [ "$$code" != "409" ]; then
-            echo "failed to initialize s3 bucket $${DEV_S3_BUCKET} (http $${code})" >&2
-            kill -TERM "$$server_pid" 2>/dev/null || true
-            exit 1
+            -I "http://127.0.0.1:9000/$${bucket}")
+          if [ "$$code" != "200" ]; then
+            code=$$(curl -sS -o /dev/null -w '%{http_code}' \
+              --aws-sigv4 "aws:amz:us-east-1:s3" \
+              --user "$${RUSTFS_ACCESS_KEY}:$${RUSTFS_SECRET_KEY}" \
+              -X PUT "http://127.0.0.1:9000/$${bucket}")
+            if [ "$$code" != "200" ] && [ "$$code" != "409" ]; then
+              echo "failed to initialize s3 bucket $${bucket} (http $${code})" >&2
+              kill -TERM "$$server_pid" 2>/dev/null || true
+              exit 1
+            fi
           fi
-        fi
+        done
+        IFS="$$old_ifs"
+        set +f
         touch /tmp/.s3-bucket-ready
         wait "$$server_pid"
     healthcheck:
@@ -170,13 +182,6 @@ services:
       MEMOH_WORKER_DB__DSN: "postgres://role_worker:worker_dev@postgres:5432/memoh?sslmode=disable"
       MEMOH_MIGRATOR__DSN: "postgres://role_migrator:migrator_dev@postgres:5432/memoh?sslmode=disable"
       MEMOH_REDIS__ADDRS: "redis:6379"
-      MEMOH_STORAGE__ENDPOINT: "http://s3:9000"
-      MEMOH_STORAGE__PUBLIC_ENDPOINT: "http://127.0.0.1:${DEV_S3_PORT:-19000}"
-      MEMOH_STORAGE__REGION: "us-east-1"
-      MEMOH_STORAGE__BUCKET: "${DEV_S3_BUCKET:-memoh-dev}"
-      MEMOH_STORAGE__ACCESS_KEY_ID: "${DEV_S3_ACCESS_KEY:-memoh_dev}"
-      MEMOH_STORAGE__SECRET_ACCESS_KEY: "${DEV_S3_SECRET_KEY:-memoh_dev_secret}"
-      MEMOH_STORAGE__USE_PATH_STYLE: "true"
 
 volumes:
   pgdata:

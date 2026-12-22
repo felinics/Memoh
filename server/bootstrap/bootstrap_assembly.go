@@ -240,7 +240,7 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 		Pool: deps.Pool, SystemReader: infra.systemReader, GlobalReader: infra.globalReader,
 		WorkerPool: deps.WorkerPool, Events: publisher,
 		Jobs: deps.Enqueuer, Flags: flagEval, FlagRegistry: flagReg, FlagStore: flagStore,
-		BreakerRegistry: breakerReg, Redis: deps.Redis, Limiter: infra.limiter, Storage: deps.Storage,
+		BreakerRegistry: breakerReg, Redis: deps.Redis, Limiter: infra.limiter,
 		LocaleMatcher: localeMatcher, CursorSealer: cursorSealer, IAM: liveIAM, Notifications: notifMod,
 		MeterProvider: deps.MeterProvider, TracerProvider: deps.TracerProvider, Logger: deps.Logger,
 		Now: deps.Now, IsDev: IsDevEnv(cfgs.env),

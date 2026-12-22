@@ -55,7 +55,6 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		"public_http",
 		"redis",
 		"security",
-		"storage",
 		"telemetry",
 		"worker",
 		"worker_db",
@@ -63,6 +62,9 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	gotTopLevelKeys := slices.Sorted(maps.Keys(doc.Properties))
 	if !slices.Equal(gotTopLevelKeys, wantTopLevelKeys) {
 		t.Fatalf("AllInOneConfig top-level properties = %v, want %v", gotTopLevelKeys, wantTopLevelKeys)
+	}
+	if _, hasStorage := doc.Properties["storage"]; hasStorage {
+		t.Fatal("pure OSS config schema must not define a shared top-level storage block")
 	}
 
 	secProps := doc.Defs["SecurityConfig"].Properties

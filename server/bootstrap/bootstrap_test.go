@@ -56,7 +56,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
-	"github.com/felinics/memoh/v2/server/kernel/storage"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry/telemetrytest"
 )
 
@@ -986,15 +985,6 @@ func TestNonDevConfigValidationFailClosed(t *testing.T) {
 		"edge_allow_local_http":       func(c *bootstrap.APIConfig) { c.Edge.AllowLocalPlainHTTP = true },
 		"redis_tls_disabled":          func(c *bootstrap.APIConfig) { c.Redis.TLSEnabled = false },
 		"redis_loopback_addr":         func(c *bootstrap.APIConfig) { c.Redis.Addrs = []string{"127.0.0.1:6379"} },
-		"storage_http_endpoint": func(c *bootstrap.APIConfig) {
-			c.Storage = storage.Config{
-				Endpoint:        "http://minio.memoh.example:9000",
-				Bucket:          "prod-assets",
-				Region:          "auto",
-				AccessKeyID:     "AKIAPRODKEY123456789",
-				SecretAccessKey: config.NewSecret("prod-real-secret-value-xyz987"),
-			}
-		},
 		"db_dsn_sslmode_disable": func(c *bootstrap.APIConfig) {
 			c.DB.DSN = config.NewSecret("postgres://role_app_tenant:prod-secret@db.memoh.example:5432/memoh?sslmode=disable")
 		},

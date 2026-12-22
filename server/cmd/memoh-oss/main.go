@@ -26,7 +26,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
-	"github.com/felinics/memoh/v2/server/kernel/storage"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
@@ -38,15 +37,14 @@ const (
 )
 
 type ossRuntimeDeps struct {
-	pool          *db.Pool
-	workerPool    *db.Pool
-	storageClient *storage.Client
-	redisClient   *redis.Client
-	enqueuer      jobs.Enqueuer
-	readyChecks   []httpkit.ReadinessCheck
-	mp            metric.MeterProvider
-	tp            trace.TracerProvider
-	logger        *slog.Logger
+	pool        *db.Pool
+	workerPool  *db.Pool
+	redisClient *redis.Client
+	enqueuer    jobs.Enqueuer
+	readyChecks []httpkit.ReadinessCheck
+	mp          metric.MeterProvider
+	tp          trace.TracerProvider
+	logger      *slog.Logger
 }
 
 func defaultOSSConfig() bootstrap.AllInOneConfig {
@@ -149,18 +147,6 @@ func openOSSRuntimeDeps(ctx context.Context, cfg bootstrap.AllInOneConfig, logge
 	if err != nil {
 		return nil, err
 	}
-
-	storageClient, err := storage.OpenOptional(
-		ctx,
-		cfg.Storage,
-		storage.WithMeterProvider(mp),
-		storage.WithTracerProvider(tp),
-	)
-	if err != nil {
-		deps.Close(ctx)
-		return nil, err
-	}
-	deps.storageClient = storageClient
 
 	if cfg.Redis.Enabled() {
 		cfg.Redis.Logger = logger
@@ -450,7 +436,6 @@ func assembleOSSAPIAssembly(
 			WorkerPool:     deps.workerPool,
 			SystemReader:   deps.systemReader(),
 			Redis:          deps.redisClient,
-			Storage:        deps.storageClient,
 			Enqueuer:       deps.enqueuer,
 			Logger:         logger,
 			ReadyChecks:    deps.readyChecks,
@@ -492,7 +477,6 @@ func buildOSSWorkerInfraDeps(
 		WorkerPool:     deps.workerPool,
 		SystemReader:   deps.systemReader(),
 		Redis:          deps.redisClient,
-		Storage:        deps.storageClient,
 		Enqueuer:       enqueuer,
 		Logger:         logger,
 		Env:            cfg.Env,

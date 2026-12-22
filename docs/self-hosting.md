@@ -218,7 +218,7 @@ The local development stack exposes these default endpoints:
 | PostgreSQL 18 | `127.0.0.1:15432` | Least-privilege roles pre-initialized via `deploy/dev/postgres/init-roles.sql`. |
 | Redis 8 | `127.0.0.1:16379` | Used for rate limiting and negative credential cache testing. |
 | Mailpit | SMTP `127.0.0.1:11025`, UI `http://127.0.0.1:18025` | Local mail catcher for extension testing. |
-| RustFS S3 | API `http://127.0.0.1:19000`, Console `http://127.0.0.1:19001` | Auto-creates the `memoh-dev` bucket at startup. |
+| RustFS S3 | API `http://127.0.0.1:19000`, Console `http://127.0.0.1:19001` | Auto-creates buckets listed in `DEV_S3_BUCKETS` (defaults to `memoh-avatars`) at startup. |
 | Mock OIDC (Dex) | `http://127.0.0.1:18095/default` | Includes the pre-configured `memoh-customer-dev` customer OIDC client. |
 | Grafana OTEL-LGTM | UI `http://127.0.0.1:13000`, OTLP gRPC `:14317`, HTTP `:14318` | Enabled by the `obs` profile (`mise run dev:obs` or `OBS=1 mise run up`). |
 
@@ -336,7 +336,7 @@ Inject secrets with `MEMOH_*_FILE` environment variables pointing to mounted sec
 
 ## Backup, point-in-time recovery, and failed migrations
 
-PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `sys_*`, `river_*`, and `goose_db_version`). If object storage is enabled, back up your S3 bucket as well. Redis stores only ephemeral rate limits and ceremony state.
+PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `sys_*`, `river_*`, and `goose_db_version`). If domain object storage is enabled, back up each configured S3 bucket as well. Redis stores only ephemeral rate limits and ceremony state.
 
 **Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Flush Redis instead so caches and pending ceremonies cannot diverge from restored database state.
 

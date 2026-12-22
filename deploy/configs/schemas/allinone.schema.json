@@ -61,10 +61,6 @@
       "description": "Master secret HKDF derivation and transport TLS policy configuration",
       "$ref": "#/$defs/SecurityConfig"
     },
-    "storage": {
-      "description": "Optional S3/R2/MinIO object storage configuration",
-      "$ref": "#/$defs/StorageConfig"
-    },
     "telemetry": {
       "description": "Structured logging and OpenTelemetry tracing configuration",
       "$ref": "#/$defs/TelemetryConfig"
@@ -1569,69 +1565,6 @@
             "strict_tls",
             "private_network"
           ]
-        }
-      }
-    },
-    "StorageConfig": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "access_key_id": {
-          "type": "string"
-        },
-        "allowed_content_types": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "bucket": {
-          "type": "string"
-        },
-        "default_presign_ttl": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
-          "type": "string",
-          "default": "15m0s",
-          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
-          "examples": [
-            "5s",
-            "250ms"
-          ]
-        },
-        "endpoint": {
-          "type": "string"
-        },
-        "http": {
-          "$ref": "#/$defs/HttpclientConfig"
-        },
-        "max_presign_ttl": {
-          "description": "Go duration string (e.g. 5s, 250ms)",
-          "type": "string",
-          "default": "1h0m0s",
-          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
-          "examples": [
-            "5s",
-            "250ms"
-          ]
-        },
-        "max_upload_bytes": {
-          "type": "integer",
-          "default": 104857600
-        },
-        "public_endpoint": {
-          "type": "string"
-        },
-        "region": {
-          "type": "string",
-          "default": "auto"
-        },
-        "secret_access_key": {
-          "type": "string",
-          "writeOnly": true
-        },
-        "use_path_style": {
-          "type": "boolean",
-          "default": false
         }
       }
     },

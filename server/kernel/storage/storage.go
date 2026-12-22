@@ -1,9 +1,8 @@
-// Package storage provides a pure-stdlib S3 / Cloudflare R2 / MinIO object storage
-// AWS Signature Version 4 presigner and client with OpenTelemetry tracing and metrics.
+// Package storage provides S3-compatible AWS Signature Version 4 and local filesystem
+// object storage clients with OpenTelemetry tracing and metrics.
 package storage
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -65,7 +64,7 @@ type Config struct {
 // Option customizes Client construction for deterministic clock testing or custom OTel/HTTP wiring.
 type Option func(*clientOptions)
 
-// Client signs presigned S3/R2/MinIO URLs and executes authenticated server-side HeadObject/DeleteObject calls.
+// Client signs presigned S3/R2/MinIO URLs and executes authenticated server-side object storage operations.
 type Client struct {
 	cfg                 Config
 	region              string
@@ -136,17 +135,16 @@ func WithMeterProvider(mp metric.MeterProvider) Option {
 	}
 }
 
-// OpenOptional returns (nil, nil) when cfg.Endpoint is blank; otherwise it validates cfg and constructs a Client.
-func OpenOptional(ctx context.Context, cfg Config, opts ...Option) (*Client, error) {
-	if strings.TrimSpace(cfg.Endpoint) == "" {
-		return nil, nil //nolint:nilnil // Blank endpoint intentionally disables optional object storage.
-	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
+// NewOptional returns (nil, nil) when cfg is unconfigured and has valid limit/transport defaults;
+// otherwise it overlays defaults, validates cfg, and constructs a Client so partially or invalidly configured storage fails fast.
+func NewOptional(cfg Config, opts ...Option) (*Client, error) {
+	if !cfg.IsConfigured() {
+		if err := cfg.validateUnconfigured(); err != nil {
 			return nil, err
 		}
+		return nil, nil //nolint:nilnil // Unconfigured optional object storage is intentionally disabled.
 	}
-	return New(cfg, opts...)
+	return New(cfg.Resolve(), opts...)
 }
 
 // New validates cfg and constructs an OTel-instrumented object storage Client.
@@ -188,7 +186,7 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 // so callers can normalize partial programmatic configs without reflection zero-checks.
 func (c Config) Resolve() Config {
 	def := DefaultConfig()
-	if strings.TrimSpace(c.Region) == "" {
+	if strings.TrimSpace(c.Region) == "" && !hasControlChars(c.Region) {
 		c.Region = def.Region
 	}
 	if c.DefaultPresignTTL == 0 {
@@ -221,12 +219,13 @@ func (c Config) ValidateEnv(isDev bool) error {
 	return c.ValidateEnvWithTransport(isDev, false)
 }
 
-// ValidateEnvWithTransport enforces environment-aware security invariants when storage is configured.
+// ValidateEnvWithTransport enforces environment-aware security invariants when storage is configured,
+// and still validates limit and HTTP transport bounds when storage is unconfigured so invalid values fail fast.
 // Weak or dev/placeholder credentials are always rejected outside development (!isDev), while
 // allowPrivateNetwork permits plain-HTTP and private/container endpoints in private_network transport mode.
 func (c Config) ValidateEnvWithTransport(isDev, allowPrivateNetwork bool) error {
-	if !c.isConfigured() {
-		return nil
+	if !c.IsConfigured() {
+		return c.validateUnconfigured()
 	}
 	var errs []error
 	if err := c.Validate(); err != nil {
@@ -242,12 +241,36 @@ func (c Config) ValidateEnvWithTransport(isDev, allowPrivateNetwork bool) error 
 	return errors.Join(errs...)
 }
 
-func (c Config) isConfigured() bool {
+// IsConfigured reports whether any endpoint, bucket, credential, or explicit non-default storage field is set on c.
+func (c Config) IsConfigured() bool {
+	region := strings.TrimSpace(c.Region)
 	return strings.TrimSpace(c.Endpoint) != "" ||
 		strings.TrimSpace(c.PublicEndpoint) != "" ||
 		strings.TrimSpace(c.Bucket) != "" ||
 		strings.TrimSpace(c.AccessKeyID) != "" ||
-		!c.SecretAccessKey.IsEmpty()
+		strings.TrimSpace(c.SecretAccessKey.ExposeSecret()) != "" ||
+		c.UsePathStyle ||
+		len(c.AllowedContentTypes) > 0 ||
+		c.HTTP.AllowTLS12 ||
+		c.HTTP.DisableRedirects ||
+		hasControlChars(c.Region) ||
+		(region != "" && region != defaultRegion)
+}
+
+// AllowsContentType reports whether c.AllowedContentTypes permits contentType (empty allowlist permits any valid media type).
+func (c Config) AllowsContentType(contentType string) bool {
+	norm := normalizeMediaType(contentType)
+	if norm == "" {
+		return false
+	}
+	return contentTypeMatchesAllowlist(normalizeAllowedContentTypes(c.AllowedContentTypes), norm)
+}
+
+func (c Config) validateUnconfigured() error {
+	resolved := c.Resolve()
+	var errs []error
+	resolved.appendLimitErrors(&errs)
+	return errors.Join(errs...)
 }
 
 func (c Config) appendNonDevEndpointErrors(errs *[]error) {
@@ -274,7 +297,7 @@ func (c Config) appendNonDevCredentialErrors(errs *[]error) {
 	if strings.TrimSpace(c.AccessKeyID) != "" && config.IsWeakDevSecret(c.AccessKeyID) {
 		*errs = append(*errs, errors.New("storage: access_key_id must not use a dev or placeholder credential outside dev"))
 	}
-	if !c.SecretAccessKey.IsEmpty() && config.IsWeakDevSecret(c.SecretAccessKey.ExposeSecret()) {
+	if strings.TrimSpace(c.SecretAccessKey.ExposeSecret()) != "" && config.IsWeakDevSecret(c.SecretAccessKey.ExposeSecret()) {
 		*errs = append(*errs, errors.New("storage: secret_access_key must not use a dev or placeholder credential outside dev"))
 	}
 }
@@ -292,9 +315,12 @@ func (c Config) appendEndpointErrors(errs *[]error) {
 
 func (c Config) appendScopeAndCredentialErrors(errs *[]error) {
 	region := strings.TrimSpace(c.Region)
-	if region == "" {
+	switch {
+	case hasControlChars(c.Region):
+		*errs = append(*errs, fmt.Errorf("storage: invalid region %q", c.Region))
+	case region == "":
 		*errs = append(*errs, errors.New("storage: region is required"))
-	} else if !isSafeScopeToken(region) {
+	case !isSafeScopeToken(region):
 		*errs = append(*errs, fmt.Errorf("storage: invalid region %q", c.Region))
 	}
 
@@ -312,7 +338,7 @@ func (c Config) appendScopeAndCredentialErrors(errs *[]error) {
 		*errs = append(*errs, errors.New("storage: access_key_id must not contain whitespace or '/'"))
 	}
 
-	if c.SecretAccessKey.IsEmpty() {
+	if strings.TrimSpace(c.SecretAccessKey.ExposeSecret()) == "" {
 		*errs = append(*errs, errors.New("storage: secret_access_key is required"))
 	}
 }
@@ -327,17 +353,7 @@ func (c Config) appendLimitErrors(errs *[]error) {
 		*errs = append(*errs, errors.New("storage: default_presign_ttl must not exceed max_presign_ttl"))
 	}
 
-	if c.MaxUploadBytes <= 0 {
-		*errs = append(*errs, errors.New("storage: max_upload_bytes must be positive"))
-	}
-
-	for _, ct := range c.AllowedContentTypes {
-		norm := normalizeMediaType(ct)
-		if norm == "" || !strings.ContainsRune(norm, '/') || strings.ContainsAny(norm, " \t\r\n") {
-			*errs = append(*errs, fmt.Errorf("storage: invalid allowed_content_types entry %q", ct))
-		}
-	}
-
+	appendStoreLimitErrors(errs, c.MaxUploadBytes, c.AllowedContentTypes)
 	*errs = append(*errs, c.HTTP.Validate())
 }
 
@@ -391,13 +407,24 @@ func resolveEndpoints(cfg Config) (*url.URL, *url.URL, error) {
 	return internalBase, publicBase, nil
 }
 
-func resolveClientOptions(cfg Config, opts []Option) clientOptions {
+func applyClientOptions(opts []Option) clientOptions {
 	cOpts := clientOptions{now: time.Now}
 	for _, fn := range opts {
 		if fn != nil {
 			fn(&cOpts)
 		}
 	}
+	if cOpts.tracerProvider == nil {
+		cOpts.tracerProvider = otel.GetTracerProvider()
+	}
+	if cOpts.meterProvider == nil {
+		cOpts.meterProvider = otel.GetMeterProvider()
+	}
+	return cOpts
+}
+
+func resolveClientOptions(cfg Config, opts []Option) clientOptions {
+	cOpts := applyClientOptions(opts)
 	if cOpts.httpClient == nil {
 		// Suppress otelhttp's raw url.full child span so object keys/tokens never leak in exported traces;
 		// Client emits canonical "blob.head" / "blob.delete" SpanKindClient spans directly.
@@ -405,12 +432,6 @@ func resolveClientOptions(cfg Config, opts []Option) clientOptions {
 			cfg.HTTP,
 			otelhttp.WithTracerProvider(noop.NewTracerProvider()),
 		)
-	}
-	if cOpts.tracerProvider == nil {
-		cOpts.tracerProvider = otel.GetTracerProvider()
-	}
-	if cOpts.meterProvider == nil {
-		cOpts.meterProvider = otel.GetMeterProvider()
 	}
 	return cOpts
 }

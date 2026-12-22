@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -767,4 +769,22 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 			t.Fatalf("private_network non-dev weak peer secret must still fail, got %v", err)
 		}
 	})
+}
+
+func TestOSSConfigLoadRejectsLegacyTopLevelStorage(t *testing.T) {
+	ossYAML := filepath.Join("..", "..", "deploy", "configs", "oss.yaml")
+
+	legacyYAML := filepath.Join(t.TempDir(), "legacy-storage.yaml")
+	if err := os.WriteFile(legacyYAML, []byte("storage:\n  endpoint: \"http://127.0.0.1:19000\"\n  bucket: \"legacy\"\n"), 0o600); err != nil {
+		t.Fatalf("write legacy storage yaml: %v", err)
+	}
+	if _, err := config.Load(DefaultAllInOneConfig(), []string{ossYAML, legacyYAML}, ""); err == nil {
+		t.Fatal("expected strict OSS config.Load to reject removed top-level storage YAML block")
+	}
+
+	const envPrefix = "TEST_MEMOH_"
+	t.Setenv(envPrefix+"STORAGE__ENDPOINT", "http://127.0.0.1:19000")
+	if _, err := config.Load(DefaultAllInOneConfig(), []string{ossYAML}, envPrefix); err == nil {
+		t.Fatal("expected strict OSS config.Load to reject removed MEMOH_STORAGE__* env var")
+	}
 }
