@@ -13,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	notifpub "github.com/felinics/memoh/v2/server/domains/notifications/public"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
@@ -375,5 +376,19 @@ func TestSpreadTimestampsMonotonicAndBounded(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestBuildInboxTemplatesSkipCustomerOIDC(t *testing.T) {
+	t.Parallel()
+
+	withOIDC := buildInboxTemplates("Memoh", false)
+	if len(withOIDC) == 0 || withOIDC[0].alertKind != notifpub.SecurityAlertOAuthLinked || !strings.Contains(withOIDC[0].body, "oidc") {
+		t.Fatalf("expected OIDC security alert when SkipCustomerOIDC=false, got %+v", withOIDC[0])
+	}
+
+	withoutOIDC := buildInboxTemplates("Memoh", true)
+	if len(withoutOIDC) == 0 || withoutOIDC[0].alertKind != notifpub.SecurityAlertNewDeviceLogin || strings.Contains(strings.ToLower(withoutOIDC[0].body), "oidc") {
+		t.Fatalf("expected generic sign-in security alert when SkipCustomerOIDC=true, got %+v", withoutOIDC[0])
 	}
 }

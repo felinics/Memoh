@@ -166,6 +166,9 @@ type IAMOptions struct {
 	OTPPepper string
 	// TOTPIssuer is the display issuer embedded in otpauth:// URIs (defaults to "Memoh").
 	TOTPIssuer string
+	// SkipCustomerOIDC omits generic "oidc" external identity rows in public.iam_oauth_identities
+	// when the target deployment does not enable the generic customer OIDC provider.
+	SkipCustomerOIDC bool
 }
 
 // SeededCustomer describes one named interactive customer account provisioned in both Postgres and Dex.

@@ -190,11 +190,17 @@ func seedIAMIdentityAndSessions(
 	if err := seedIAMAuthFactors(ctx, tx, plan, opts, summary, artifacts); err != nil {
 		return err
 	}
-	oauthCount, err := seedIAMOAuthIdentities(ctx, tx, plan, artifacts)
-	if err != nil {
-		return err
+	if opts.SkipCustomerOIDC {
+		if err := deleteSeededIAMOAuthIdentities(ctx, tx, plan); err != nil {
+			return err
+		}
+	} else {
+		oauthCount, err := seedIAMOAuthIdentities(ctx, tx, plan, artifacts)
+		if err != nil {
+			return err
+		}
+		summary.OAuthIdentities = oauthCount
 	}
-	summary.OAuthIdentities = oauthCount
 
 	sessCount, err := seedIAMSessions(ctx, tx, plan, artifacts)
 	if err != nil {
@@ -299,6 +305,26 @@ func seedIAMOAuthIdentities(
 		})
 	}
 	return len(plan.named), nil
+}
+
+func deleteSeededIAMOAuthIdentities(ctx context.Context, tx pgx.Tx, plan iamSeedPlan) error {
+	subjects := make([]string, 0, len(plan.named))
+	for _, n := range plan.named {
+		if n.customer.OIDCSubject != "" {
+			subjects = append(subjects, n.customer.OIDCSubject)
+		}
+	}
+	if len(subjects) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM public.iam_oauth_identities
+		WHERE provider = $1 AND provider_subject = ANY($2)`,
+		providerOIDC, subjects,
+	); err != nil {
+		return fmt.Errorf("delete stale seeded oauth identities: %w", err)
+	}
+	return nil
 }
 
 func seedIAMSessions(

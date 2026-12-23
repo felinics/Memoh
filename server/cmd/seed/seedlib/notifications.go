@@ -26,6 +26,8 @@ const (
 type NotificationsOptions struct {
 	// SignInAccountLabel overrides the account label in the security sign-in inbox fixture.
 	SignInAccountLabel string
+	// SkipCustomerOIDC avoids referencing the generic "oidc" provider in seeded security alert inbox copy.
+	SkipCustomerOIDC bool
 }
 
 // NotificationsSummary reports the row counts seeded across OSS personal inbox and 4NF preference tables.
@@ -79,7 +81,7 @@ func SeedNotificationFixtures(
 		return NotificationsSummary{}, err
 	}
 	var summary NotificationsSummary
-	if err := seedNotifAppRows(ctx, conns.App, spec, iamRes, refNow.UTC().Truncate(time.Minute), opts.SignInAccountLabel, &summary); err != nil {
+	if err := seedNotifAppRows(ctx, conns.App, spec, iamRes, refNow.UTC().Truncate(time.Minute), opts, &summary); err != nil {
 		return NotificationsSummary{}, err
 	}
 	return summary, nil
@@ -91,7 +93,7 @@ func seedNotifAppRows(
 	spec CoreSpec,
 	iamRes IAMSummary,
 	refNow time.Time,
-	accountLabel string,
+	opts NotificationsOptions,
 	summary *NotificationsSummary,
 ) error {
 	tx, err := appConn.Begin(ctx)
@@ -107,7 +109,7 @@ func seedNotifAppRows(
 	}
 	userTenants := indexUserTenantsFromSummary(iamRes)
 
-	inboxCount, err := insertInboxItems(ctx, tx, gen, spec.Volumes.InboxItems, recipients, userTenants, refNow, accountLabel)
+	inboxCount, err := insertInboxItems(ctx, tx, gen, spec.Volumes.InboxItems, recipients, userTenants, refNow, opts)
 	if err != nil {
 		return err
 	}
@@ -131,9 +133,9 @@ func insertInboxItems(
 	recipients []SeededUser,
 	userTenants map[uuid.UUID][]uuid.UUID,
 	refNow time.Time,
-	accountLabel string,
+	opts NotificationsOptions,
 ) (int, error) {
-	templates := buildInboxTemplates(accountLabel)
+	templates := buildInboxTemplates(opts.SignInAccountLabel, opts.SkipCustomerOIDC)
 	assignments := planInboxAssignments(total, recipients, userTenants)
 	var currentActor uuid.UUID
 	for i, item := range assignments {
@@ -207,9 +209,13 @@ func insertSingleInboxItem(
 func marshalInboxTemplateParams(tpl inboxTemplate, title, body string, createdAt time.Time) ([]byte, error) {
 	switch tpl.templateID {
 	case notifpub.TemplateInboxSecurityAlertV1:
+		provider := ""
+		if tpl.alertKind == notifpub.SecurityAlertOAuthLinked {
+			provider = providerOIDC
+		}
 		payload := notifpub.SecurityAlertInboxPayload{
 			AlertKind:     tpl.alertKind,
-			Provider:      "oidc",
+			Provider:      provider,
 			OccurredAtUTC: createdAt.UTC().Format(time.RFC3339),
 		}
 		return json.Marshal(payload)
@@ -291,20 +297,25 @@ func buildUserPreferenceRows(
 	}
 }
 
-func buildInboxTemplates(accountLabel string) []inboxTemplate {
+func buildInboxTemplates(accountLabel string, skipCustomerOIDC bool) []inboxTemplate {
 	if accountLabel == "" {
 		accountLabel = "Memoh"
 	}
+	secTemplate := inboxTemplate{
+		category:   notifpub.CategorySecurity,
+		severity:   notifpub.SeverityCritical,
+		title:      "Security alert on your " + accountLabel + " account",
+		body:       "Linked external OAuth provider (oidc). If this was not you, revoke active sessions immediately.",
+		actionPath: "/settings/account?tab=security",
+		templateID: notifpub.TemplateInboxSecurityAlertV1,
+		alertKind:  notifpub.SecurityAlertOAuthLinked,
+	}
+	if skipCustomerOIDC {
+		secTemplate.body = "New sign-in detected on your " + accountLabel + " account. If this was not you, revoke active sessions immediately."
+		secTemplate.alertKind = notifpub.SecurityAlertNewDeviceLogin
+	}
 	return []inboxTemplate{
-		{
-			category:   notifpub.CategorySecurity,
-			severity:   notifpub.SeverityCritical,
-			title:      "Security alert on your " + accountLabel + " account",
-			body:       "Linked external OAuth provider (oidc). If this was not you, revoke active sessions immediately.",
-			actionPath: "/settings/account?tab=security",
-			templateID: notifpub.TemplateInboxSecurityAlertV1,
-			alertKind:  notifpub.SecurityAlertOAuthLinked,
-		},
+		secTemplate,
 		{
 			category:   notifpub.CategoryTenant,
 			severity:   notifpub.SeverityInfo,
