@@ -16,6 +16,7 @@ golangci-lint = "2.15.0"
 "aqua:google/osv-scanner" = "2.7.1"
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:hadolint/hadolint" = "2.15.1"
+"aqua:koalaman/shellcheck" = "0.12.0"
 "aqua:zizmorcore/zizmor" = "1.33.1"
 "github:sbdchd/squawk" = "2.75.0"
 

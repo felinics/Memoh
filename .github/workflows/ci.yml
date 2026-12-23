@@ -35,7 +35,7 @@ jobs:
         with:
           install_args: >-
             go node pnpm buf sqlc golangci-lint github:sbdchd/squawk
-            aqua:rhysd/actionlint aqua:hadolint/hadolint aqua:zizmorcore/zizmor
+            aqua:rhysd/actionlint aqua:hadolint/hadolint aqua:koalaman/shellcheck aqua:zizmorcore/zizmor
 
       - name: Restore Go module cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
