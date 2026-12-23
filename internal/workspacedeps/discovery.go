@@ -537,6 +537,9 @@ func probeCandidateVersions(ctx context.Context, obs *Observed, cache map[string
 		candidate := &obs.Candidates[i]
 		// A recipe version can identify a bundle, toolchain, or distribution
 		// package. Its primary executable may have an unrelated version.
+		// state.json is therefore the only record: a copy changed in place
+		// (micromamba self-update, bun upgrade, rustup default) keeps
+		// reporting the recorded version until the Server installs it again.
 		if candidate.Source == SourceManaged && candidate.Version != "" {
 			continue
 		}

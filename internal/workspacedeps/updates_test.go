@@ -195,3 +195,56 @@ func TestUpdateWorkerSharesInstallLock(t *testing.T) {
 		t.Fatal("update check retained operation lock")
 	}
 }
+
+func TestUpdateWorkerChecksVersionInEffect(t *testing.T) {
+	f := newServiceFixture(t)
+	// The record still holds an older probe; discovery reports the recipe
+	// version the panel shows.
+	key := seedInstalled(f, testBot, "tool-y", "2.9.0")
+	f.present("tool-y", SourceManaged, "2.9.0-0", &State{Version: "2.9.0-0"})
+	f.setRun(func(RunSpec) (Result, error) {
+		return Result{Raw: json.RawMessage(`{"installed":"2.9.0-0","latest":"2.10.0-0","update_available":true}`)}, nil
+	})
+	worker := NewUpdateWorker(f.svc, 0, slog.New(slog.DiscardHandler))
+	if _, err := worker.RunOnce(f.ctx()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if specs := f.runSpecs(); len(specs) != 1 || specs[0].CurrentVersion != "2.9.0-0" {
+		t.Fatalf("runs = %+v, want one check of the version in effect", specs)
+	}
+	if rec, _ := f.store.get(key); !rec.UpdateAvailable || rec.UpdateCheckedVersion != "2.9.0-0" {
+		t.Fatalf("record = %+v, want the verdict bound to 2.9.0-0", rec)
+	}
+	result, err := f.svc.List(f.ctx(), testBot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range result.Entries {
+		if entry.Dependency.ID == "tool-y" && !entry.UpdateAvailable {
+			t.Fatalf("verdict hidden after List corrected the record: %+v", entry)
+		}
+	}
+}
+
+func TestUpdateWorkerRejectsMissingVerdict(t *testing.T) {
+	f := newServiceFixture(t)
+	key := seedInstalled(f, testBot, "tool-y", "1.0.0")
+	worker := NewUpdateWorker(f.svc, 0, slog.New(slog.DiscardHandler))
+	f.setRun(func(RunSpec) (Result, error) { return Result{Raw: json.RawMessage(checkPayload)}, nil })
+	if _, err := worker.RunOnce(f.ctx()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	f.setRun(func(RunSpec) (Result, error) {
+		return Result{Raw: json.RawMessage(`{"installed":"1.0.0","latest":"1.2.0"}`)}, nil
+	})
+	if _, err := worker.RunOnce(f.ctx()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	rec, _ := f.store.get(key)
+	if rec.LastErrorCode != string(apperror.CodeWorkspaceDependencyOperationFailed) {
+		t.Fatalf("missing update_available was accepted: %+v", rec)
+	}
+	if !rec.UpdateAvailable || rec.UpdateCheckedVersion != "1.0.0" {
+		t.Fatalf("failed check replaced the previous verdict: %+v", rec)
+	}
+}
