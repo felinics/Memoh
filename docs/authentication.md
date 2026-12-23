@@ -205,6 +205,12 @@ Memoh protects OTP codes, supports one-click magic links for sign-in, and keeps 
 
 Memoh enforces unified strong-factor MFA. After an account enrolls a passkey (while WebAuthn is enabled) or verified TOTP app, password, Email OTP, and OAuth or OIDC logins require an MFA challenge before issuing a session. The web sign-in form supports explicit passkey sign-in and enables browser passkey autofill (WebAuthn Conditional UI) on supported browsers whenever an email form is displayed directly (Conditional UI stays off on method-chooser landing screens so choosing email sign-in is not intercepted).
 
+Passkey registration, sign-in, MFA, and step-up support local platform authenticators and cross-device options (phone QR over CTAP `hybrid` or roaming security keys):
+
+- Registration leaves `authenticatorAttachment` unset and sends `residentKey: "required"` with `requireResidentKey: true`. Desktops without built-in biometrics can enroll and verify using a nearby phone or security key.
+- Bound assertion challenges (`allowCredentials`) and registration exclusions (`excludeCredentials`) normalize stored `transports` before sending options. Empty lists omit the `transports` field, and legacy `cable` maps to `hybrid`. Credentials with `internal`, `hybrid`, or backup eligibility emit both `internal` and `hybrid`, preventing `["internal"]`-only records from hiding QR prompts. Device-bound roaming keys (such as `usb` and `nfc`) keep their original hardware transports.
+- Canceling a browser passkey prompt consumes none of the 5 MFA ticket attempts and records no step-up failure.
+
 WebAuthn passkeys stay disabled in `memoh-oss` until you configure `rp_id`, `rp_display_name`, and `rp_origins`, because WebAuthn requires HTTPS or `localhost`. When WebAuthn is disabled, passkey ceremonies return `iam.auth_method_disabled` and enrolled passkeys stop gating MFA or step-up while remaining deletable. TOTP MFA is advertised via `iam.totp` in `SiteCapabilities.features` whenever `iam.totp_encryption_key` is configured (or derived from `security.secret_key`).
 
 Configure WebAuthn and TOTP settings under `iam:`:
@@ -238,7 +244,7 @@ Configure `iam.webauthn.related_origins` when passkeys for `iam.webauthn.rp_id` 
 
 To support browser password managers and the WebAuthn Signal API, `AccountService/ListPasskeys` exposes each passkey's `credential_id`, `aaguid`, and the account's `webauthn_user_id` alongside `SiteCapabilities.webauthn_rp_id`. When `AuthService/FinishPasskeyLogin` verifies a valid challenge for an unknown or deleted credential, it returns `iam.passkey_not_found` so browsers can remove stale passkeys.
 
-MFA and step-up verification follow four rules:
+MFA and step-up verification follow five rules:
 
 - Accounts with a usable passkey or verified TOTP must use a strong factor for step-up verification. They cannot downgrade to a password or Email OTP. Accounts without strong factors may use their local password or Email OTP (when configured); fresh interactive OAuth and OIDC sign-ins without strong factors also receive an initial AAL1 step-up window (`iam.step_up_window_minutes`) so zero-SMTP SSO-only deployments can complete step-up-gated actions immediately after signing in.
 - TOTP secrets are encrypted at rest with AES-256-GCM using `iam.totp_encryption_key` (or a key derived from `security.secret_key` via HKDF). Rotate keys without downtime using `iam.totp_key_id` and `iam.previous_totp_keys`; backup recovery code verification checks `iam.otp_pepper` (when set) as well as active and previous TOTP keys so key rotation and enabling SMTP never invalidate existing codes.

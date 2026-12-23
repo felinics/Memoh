@@ -55,7 +55,7 @@ function normalizeRecoveryCode(raw: string): string {
 function resolveMfaSubtitle(
   m: PortalMessages,
   flags: { readonly passkey: boolean; readonly totp: boolean; readonly recovery: boolean },
-): string {
+): string | undefined {
   const { passkey, totp, recovery } = flags;
   if (passkey && totp && recovery) return m.auth_mfaSubtitle();
   if (passkey && totp) return m.auth_mfaSubtitlePasskeyTotp();
@@ -64,7 +64,7 @@ function resolveMfaSubtitle(
   if (passkey) return m.auth_mfaSubtitlePasskey();
   if (totp) return m.auth_mfaSubtitleTotp();
   if (recovery) return m.auth_mfaSubtitleRecovery();
-  return m.auth_mfaSubtitle();
+  return undefined;
 }
 
 /** Remaining recovery codes at or below this count escalate the post-recovery reminder to a warning. */
@@ -359,10 +359,16 @@ export function MfaPage() {
     }
   }
 
+  const subtitle = noAvailableMethod
+    ? undefined
+    : effectiveRecoveryMode && !showPasskeyButton
+      ? m.auth_mfaSubtitleRecovery()
+      : resolveMfaSubtitle(m, { passkey: canUsePasskey, totp: canUseTotp, recovery: canUseRecovery });
+
   return (
     <AuthShell
       headline={m.auth_mfaTitle()}
-      subtitle={resolveMfaSubtitle(m, { passkey: canUsePasskey, totp: canUseTotp, recovery: canUseRecovery })}
+      subtitle={subtitle}
       flowKey={flowKey}
       flowDirection={flowTrack.direction}
       exiting={exiting}
@@ -377,23 +383,28 @@ export function MfaPage() {
         )}
 
         {showPasskeyButton && (
-          <Button
-            type="button"
-            variant={showCodeForm ? 'secondary' : 'primary'}
-            size="md"
-            data-sentry-unmask=""
-            loading={activeAction === 'passkey'}
-            leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
-            disabled={busy}
-            onClick={() => void handlePasskeyMfa()}
-            className={showCodeForm ? 'login-oauth-btn w-full gap-2.5' : 'login-primary-btn w-full gap-2.5'}
-          >
-            {showCodeForm ? (
-              <span className="login-oauth-label">{m.auth_mfaPasskeyButton()}</span>
-            ) : (
-              m.auth_mfaPasskeyButton()
-            )}
-          </Button>
+          <div className="flex w-full flex-col gap-1.5">
+            <Button
+              type="button"
+              variant={showCodeForm ? 'secondary' : 'primary'}
+              size="md"
+              data-sentry-unmask=""
+              loading={activeAction === 'passkey'}
+              leadingIcon={<Fingerprint size={18} aria-hidden="true" />}
+              disabled={busy}
+              onClick={() => void handlePasskeyMfa()}
+              className={showCodeForm ? 'login-oauth-btn w-full gap-2.5' : 'login-primary-btn w-full gap-2.5'}
+            >
+              {showCodeForm ? (
+                <span className="login-oauth-label">{m.auth_mfaPasskeyButton()}</span>
+              ) : (
+                m.auth_mfaPasskeyButton()
+              )}
+            </Button>
+            <p data-sentry-unmask="" className="text-center text-[12px] leading-relaxed text-ink-3">
+              {m.auth_mfaPasskeyCrossDeviceHint()}
+            </p>
+          </div>
         )}
 
         {showDivider && (

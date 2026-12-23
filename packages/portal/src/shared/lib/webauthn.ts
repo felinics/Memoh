@@ -75,6 +75,26 @@ interface RawCreationPayload {
   readonly excludeCredentials?: readonly RawDescriptor[];
 }
 
+function mapCredentialDescriptor(item: RawDescriptor): PublicKeyCredentialDescriptor {
+  const transports: AuthenticatorTransport[] = [];
+  if (Array.isArray(item.transports)) {
+    for (const rawTransport of item.transports) {
+      if (typeof rawTransport !== 'string') {
+        continue;
+      }
+      const trimmed = rawTransport.trim();
+      if (trimmed.length > 0) {
+        transports.push(trimmed as AuthenticatorTransport);
+      }
+    }
+  }
+  return {
+    id: base64UrlToUint8Array(item.id),
+    type: item.type,
+    ...(transports.length > 0 ? { transports } : {}),
+  };
+}
+
 function extractRequestOptions(parsed: RawRequestPayload): RawRequestOptions {
   if (parsed.publicKey) {
     return parsed.publicKey;
@@ -252,11 +272,7 @@ function buildAssertionRequestOptions(optionsJson: string): PublicKeyCredentialR
     rpId: raw.rpId,
     timeout: raw.timeout,
     userVerification: raw.userVerification,
-    allowCredentials: raw.allowCredentials?.map((item) => ({
-      id: base64UrlToUint8Array(item.id),
-      type: item.type,
-      transports: item.transports,
-    })),
+    allowCredentials: raw.allowCredentials?.map(mapCredentialDescriptor),
   };
 }
 
@@ -336,11 +352,7 @@ function buildCreationRequestOptions(optionsJson: string): PublicKeyCredentialCr
     timeout: raw.timeout,
     attestation: raw.attestation,
     authenticatorSelection: raw.authenticatorSelection,
-    excludeCredentials: raw.excludeCredentials?.map((item) => ({
-      id: base64UrlToUint8Array(item.id),
-      type: item.type,
-      transports: item.transports,
-    })),
+    excludeCredentials: raw.excludeCredentials?.map(mapCredentialDescriptor),
   };
 }
 

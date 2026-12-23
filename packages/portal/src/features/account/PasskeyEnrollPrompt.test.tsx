@@ -170,6 +170,11 @@ describe('PasskeyEnrollPrompt', () => {
     renderPrompt({ userId: 'usr_enroll_1' });
 
     const addBtn = await screen.findByRole('button', { name: 'Add passkey' });
+    expect(
+      screen.getByText(
+        'Once added, sign in directly with this passkey; other sign-in methods will require two-factor verification. Save the recovery codes shown next.',
+      ),
+    ).toBeTruthy();
     await user.click(addBtn);
 
     await waitFor(() => {
@@ -183,6 +188,11 @@ describe('PasskeyEnrollPrompt', () => {
     // Even though mfaStatus refetches with passkeyCount: 1 and hides the banner, recovery codes stay open!
     const recoveryCode = await screen.findByText('NUDG-1111-2222-3333');
     expect(recoveryCode.closest('[data-sentry-block]')).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Store these one-time recovery codes in a safe place so you can still sign in if your passkey or authenticator isn't available. They will not be shown again.",
+      ),
+    ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Not now' })).toBeNull();
 
     const closeBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Close' });
@@ -212,5 +222,20 @@ describe('PasskeyEnrollPrompt', () => {
     });
     expect(mocks.toastError).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Add passkey' })).toBeTruthy();
+  });
+
+  it('uses the concise biometric description when TOTP two-factor verification is already enabled', async () => {
+    mocks.getMFAStatus.mockResolvedValueOnce({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 8,
+    });
+
+    renderPrompt({ userId: 'usr_totp_enabled' });
+
+    expect(await screen.findByRole('button', { name: 'Add passkey' })).toBeTruthy();
+    expect(screen.getByText('Use your device biometrics or screen lock next time.')).toBeTruthy();
+    expect(screen.queryByText(/other sign-in methods will require two-factor verification/)).toBeNull();
   });
 });

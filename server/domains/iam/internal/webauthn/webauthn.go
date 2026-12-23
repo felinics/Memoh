@@ -59,8 +59,9 @@ func New(cfg Config) (*Provider, error) {
 		RPDisplayName: cfg.RPDisplayName,
 		RPOrigins:     cfg.RPOrigins,
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			ResidentKey:      protocol.ResidentKeyRequirementRequired,
-			UserVerification: protocol.VerificationRequired,
+			RequireResidentKey: protocol.ResidentKeyRequired(),
+			ResidentKey:        protocol.ResidentKeyRequirementRequired,
+			UserVerification:   protocol.VerificationRequired,
 		},
 		AttestationPreference: protocol.PreferNoAttestation,
 		Timeouts:              gowebauthn.TimeoutsConfig{Login: timeout, Registration: timeout},
@@ -212,7 +213,10 @@ func (p *Provider) FinishDiscoverableLogin(
 
 // BeginUserLogin initiates a user-bound passkey assertion ceremony for MFA or step-up verification.
 func (p *Provider) BeginUserLogin(user public.User, keys []domain.Passkey, browserSessionID *uuid.UUID) (string, []byte, error) {
-	options, data, err := p.wa.BeginLogin(makeWebAuthnUser(user, keys), gowebauthn.WithUserVerification(protocol.VerificationRequired))
+	options, data, err := p.wa.BeginLogin(
+		makeWebAuthnUser(user, keys),
+		gowebauthn.WithUserVerification(protocol.VerificationRequired),
+	)
 	if err != nil {
 		return "", nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to begin passkey challenge")
 	}
@@ -247,18 +251,63 @@ func (p *Provider) FinishUserLogin(
 	}, nil
 }
 
+// normalizeDescriptorTransports normalizes stored transports for WebAuthn allowCredentials and
+// excludeCredentials descriptors so passkeys work both locally and cross-device via hybrid QR:
+//   - Empty stored transports return nil (omitted in JSON) so clients probe all available transports.
+//   - Legacy "cable" is remapped to "hybrid", casing and whitespace are normalized, and duplicates are dropped.
+//   - Credentials advertising "internal", "hybrid", or backup eligibility include both "internal" and
+//     "hybrid" so platform-only ["internal"] records never suppress cross-device QR prompts and
+//     QR-enrolled ["hybrid"] records still match synced platform keys and WebKit exclusions.
+//   - Device-bound roaming security keys (for example ["usb", "nfc"]) retain their exact hardware transports.
+func normalizeDescriptorTransports(raw []string, backupEligible bool) []protocol.AuthenticatorTransport {
+	if len(raw) == 0 {
+		return nil
+	}
+	transports := make([]protocol.AuthenticatorTransport, 0, len(raw)+2)
+	hasInternal := false
+	hasHybrid := false
+	for _, item := range raw {
+		normalized := strings.ToLower(strings.TrimSpace(item))
+		if normalized == "" {
+			continue
+		}
+		if normalized == "cable" {
+			normalized = string(protocol.Hybrid)
+		}
+		t := protocol.AuthenticatorTransport(normalized)
+		if slices.Contains(transports, t) {
+			continue
+		}
+		if t == protocol.Internal {
+			hasInternal = true
+		}
+		if t == protocol.Hybrid {
+			hasHybrid = true
+		}
+		transports = append(transports, t)
+	}
+	if len(transports) == 0 {
+		return nil
+	}
+	if hasInternal || hasHybrid || backupEligible {
+		if !hasInternal {
+			transports = append(transports, protocol.Internal)
+		}
+		if !hasHybrid {
+			transports = append(transports, protocol.Hybrid)
+		}
+	}
+	return transports
+}
+
 func makeWebAuthnUser(user public.User, keys []domain.Passkey) webAuthnUser {
 	u := webAuthnUser{user: user, credentials: make([]gowebauthn.Credential, 0, len(keys))}
 	for _, key := range keys {
-		transports := make([]protocol.AuthenticatorTransport, 0, len(key.Transports))
-		for _, transport := range key.Transports {
-			transports = append(transports, protocol.AuthenticatorTransport(transport))
-		}
 		u.credentials = append(u.credentials, gowebauthn.Credential{
 			ID:              key.CredentialID,
 			PublicKey:       key.PublicKey,
 			AttestationType: key.AttestationType,
-			Transport:       transports,
+			Transport:       normalizeDescriptorTransports(key.Transports, key.BackupEligible),
 			Flags: gowebauthn.CredentialFlags{
 				UserVerified:   true,
 				BackupEligible: key.BackupEligible,

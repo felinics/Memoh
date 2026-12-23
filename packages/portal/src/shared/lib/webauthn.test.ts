@@ -175,6 +175,58 @@ describe('webauthn helpers', () => {
     });
   });
 
+  it('trims kept transports and omits empty or absent transports on allowCredentials and excludeCredentials', async () => {
+    const getMock = vi
+      .fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>()
+      .mockResolvedValue(new MockPublicKeyCredential('cred-transports'));
+    const createMock = vi
+      .fn<(opts?: CredentialCreationOptions) => Promise<Credential | null>>()
+      .mockResolvedValue(new MockPublicKeyCredential('cred-create-transports', 'attestation'));
+    installWebAuthnMock({ get: getMock, create: createMock });
+
+    await performPasskeyAssertion(
+      JSON.stringify({
+        publicKey: {
+          challenge: 'AQID',
+          rpId: 'localhost',
+          allowCredentials: [
+            { id: 'AQID', type: 'public-key', transports: [' internal ', 'hybrid', '   '] },
+            { id: 'BAUG', type: 'public-key', transports: [] },
+            { id: 'BwgJ', type: 'public-key', transports: ['  '] },
+            { id: 'CgsM', type: 'public-key' },
+          ],
+        },
+      }),
+    );
+
+    const assertionPublicKey = getMock.mock.calls[0]?.[0]?.publicKey;
+    const allowList = assertionPublicKey?.allowCredentials ?? [];
+    expect(allowList).toHaveLength(4);
+    expect(allowList[0]?.transports).toEqual(['internal', 'hybrid']);
+    expect(allowList[1] ? 'transports' in allowList[1] : true).toBe(false);
+    expect(allowList[2] ? 'transports' in allowList[2] : true).toBe(false);
+    expect(allowList[3] ? 'transports' in allowList[3] : true).toBe(false);
+
+    await performPasskeyRegistration(
+      JSON.stringify({
+        challenge: 'AQID',
+        rp: { id: 'localhost', name: 'Memoh' },
+        user: { id: 'AQID', name: 'ada@example.com', displayName: 'Ada' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        excludeCredentials: [
+          { id: 'AQID', type: 'public-key', transports: [' usb '] },
+          { id: 'BAUG', type: 'public-key', transports: [] },
+        ],
+      }),
+    );
+
+    const creationPublicKey = createMock.mock.calls[0]?.[0]?.publicKey;
+    const excludeList = creationPublicKey?.excludeCredentials ?? [];
+    expect(excludeList).toHaveLength(2);
+    expect(excludeList[0]?.transports).toEqual(['usb']);
+    expect(excludeList[1] ? 'transports' in excludeList[1] : true).toBe(false);
+  });
+
   it('passes mediation=conditional and signal for Conditional UI and returns null on abort', async () => {
     const controller = new AbortController();
     const getMock = vi.fn<(opts?: CredentialRequestOptions) => Promise<Credential | null>>().mockImplementation(

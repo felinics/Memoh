@@ -364,7 +364,12 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
             <DialogBody className="flex flex-col gap-3.5">
               {hasPasskey && (
                 <>
-                  {passkeyButton('secondary')}
+                  <div className="flex flex-col gap-1.5">
+                    {passkeyButton('secondary')}
+                    <p data-sentry-unmask="" className="text-[12px] leading-relaxed text-ink-3">
+                      {m.stepUp_passkeyCrossDeviceHint()}
+                    </p>
+                  </div>
                   <div className="flex items-center gap-3 text-[12px] text-ink-3">
                     <span className="h-px flex-1 bg-line" />
                     <span data-sentry-unmask="">{m.common_or()}</span>
@@ -459,7 +464,12 @@ export function StepUpProvider({ children }: { readonly children: ReactNode }) {
             <DialogBody className="flex flex-col gap-3">
               {hasPasskey ? (
                 <>
-                  {passkeyButton('primary')}
+                  <div className="flex flex-col gap-1.5">
+                    {passkeyButton('primary')}
+                    <p data-sentry-unmask="" className="text-[12px] leading-relaxed text-ink-3">
+                      {m.stepUp_passkeyCrossDeviceHint()}
+                    </p>
+                  </div>
                   {passkeyIsSoleMethod && (
                     <p data-sentry-unmask="" className="text-[12.5px] leading-relaxed text-ink-3">
                       {m.stepUp_passkeyRecoveryHint()}

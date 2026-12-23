@@ -317,7 +317,7 @@ describe('MfaPasskeyCard', () => {
     const dialog = await screen.findByRole('dialog');
     expect(
       within(dialog).getByText(
-        'Once added, this passkey signs you in directly, and other sign-in methods will require verifying with this passkey or a recovery code.',
+        'Once added, this passkey signs you in directly, and other sign-in methods will require verifying with a passkey or a recovery code. Save the recovery codes shown next, and consider adding a backup authenticator or second passkey.',
       ),
     ).toBeTruthy();
 
@@ -359,7 +359,7 @@ describe('MfaPasskeyCard', () => {
     const secondDialog = await screen.findByRole('dialog', { name: 'Add Passkey' });
     expect(
       within(secondDialog).queryByText(
-        'Once added, this passkey signs you in directly, and other sign-in methods will require verifying with this passkey or a recovery code.',
+        'Once added, this passkey signs you in directly, and other sign-in methods will require verifying with a passkey or a recovery code. Save the recovery codes shown next, and consider adding a backup authenticator or second passkey.',
       ),
     ).toBeNull();
     await user.type(within(secondDialog).getByLabelText('Passkey nickname'), 'YubiKey');

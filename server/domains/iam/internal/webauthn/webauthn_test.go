@@ -19,8 +19,11 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/webauthn"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 )
 
 const (
@@ -365,4 +368,335 @@ func TestBeginRegistrationFallsBackDisplayNameToEmail(t *testing.T) {
 	if parsed.PublicKey.User.DisplayName != "noname@example.com" {
 		t.Fatalf("WebAuthn displayName = %q, want email fallback %q", parsed.PublicKey.User.DisplayName, "noname@example.com")
 	}
+}
+
+func TestBeginRegistrationSelectionAndExcludeCredentialTransports(t *testing.T) {
+	t.Parallel()
+
+	prov, err := webauthn.New(webauthn.Config{
+		RPID:             testRPID,
+		RPDisplayName:    "Memoh",
+		RPOrigins:        []string{testOrigin},
+		ChallengeTimeout: 5 * time.Minute,
+		AllowLegacyES256: true,
+	})
+	if err != nil {
+		t.Fatalf("webauthn.New failed: %v", err)
+	}
+
+	user := public.User{ID: public.NewUserID(), Email: "exclude@example.test", DisplayName: "Exclude User"}
+	keys := []domain.Passkey{
+		{CredentialID: []byte("cred-internal-device"), Transports: []string{"internal"}, BackupEligible: false},
+		{CredentialID: []byte("cred-hybrid-only"), Transports: []string{"hybrid"}, BackupEligible: true},
+		{CredentialID: []byte("cred-legacy-cable"), Transports: []string{"cable"}, BackupEligible: false},
+		{CredentialID: []byte("cred-empty"), Transports: nil, BackupEligible: true},
+		{CredentialID: []byte("cred-blank"), Transports: []string{"  ", ""}, BackupEligible: true},
+		{CredentialID: []byte("cred-usb-nfc"), Transports: []string{"usb", "nfc"}, BackupEligible: false},
+		{CredentialID: []byte("cred-usb-synced"), Transports: []string{"usb"}, BackupEligible: true},
+		{CredentialID: []byte("cred-dedup"), Transports: []string{"INTERNAL", "internal", " Hybrid "}, BackupEligible: true},
+	}
+
+	sessionID := uuid.NewV7()
+	optionsJSON, _, err := prov.BeginRegistration(user, keys, &sessionID)
+	if err != nil {
+		t.Fatalf("BeginRegistration failed: %v", err)
+	}
+
+	var parsed struct {
+		PublicKey struct {
+			AuthenticatorSelection struct {
+				AuthenticatorAttachment string `json:"authenticatorAttachment"`
+				RequireResidentKey      *bool  `json:"requireResidentKey"`
+				ResidentKey             string `json:"residentKey"`
+				UserVerification        string `json:"userVerification"`
+			} `json:"authenticatorSelection"`
+			Hints              []string         `json:"hints"`
+			ExcludeCredentials []map[string]any `json:"excludeCredentials"`
+		} `json:"publicKey"`
+	}
+	if unmarshalErr := json.Unmarshal([]byte(optionsJSON), &parsed); unmarshalErr != nil {
+		t.Fatalf("unmarshal registration options: %v", unmarshalErr)
+	}
+
+	sel := parsed.PublicKey.AuthenticatorSelection
+	if sel.AuthenticatorAttachment != "" {
+		t.Fatalf("authenticatorAttachment = %q, want empty (cross-device & roaming allowed)", sel.AuthenticatorAttachment)
+	}
+	if sel.RequireResidentKey == nil || !*sel.RequireResidentKey {
+		t.Fatalf("requireResidentKey = %v, want true", sel.RequireResidentKey)
+	}
+	if sel.ResidentKey != string(protocol.ResidentKeyRequirementRequired) {
+		t.Fatalf("residentKey = %q, want required", sel.ResidentKey)
+	}
+	if sel.UserVerification != string(protocol.VerificationRequired) {
+		t.Fatalf("userVerification = %q, want required", sel.UserVerification)
+	}
+	if len(parsed.PublicKey.Hints) != 0 {
+		t.Fatalf("unexpected top-level hints: %v", parsed.PublicKey.Hints)
+	}
+
+	assertDescriptorTransports(t, parsed.PublicKey.ExcludeCredentials, map[string][]string{
+		"cred-internal-device": {"internal", "hybrid"},
+		"cred-hybrid-only":     {"hybrid", "internal"},
+		"cred-legacy-cable":    {"hybrid", "internal"},
+		"cred-empty":           nil,
+		"cred-blank":           nil,
+		"cred-usb-nfc":         {"usb", "nfc"},
+		"cred-usb-synced":      {"usb", "internal", "hybrid"},
+		"cred-dedup":           {"internal", "hybrid"},
+	})
+}
+
+func TestBeginAndFinishUserLoginCrossDeviceTransportsAndAssertionRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	prov, err := webauthn.New(webauthn.Config{
+		RPID:             testRPID,
+		RPDisplayName:    "Memoh",
+		RPOrigins:        []string{testOrigin},
+		ChallengeTimeout: 5 * time.Minute,
+		AllowLegacyES256: true,
+	})
+	if err != nil {
+		t.Fatalf("webauthn.New failed: %v", err)
+	}
+
+	syncedKey, syncedPubCBOR := generateES256KeyPair(t)
+	roamingKey, roamingPubCBOR := generateES256KeyPair(t)
+
+	user := public.User{ID: public.NewUserID(), Email: "cross-device@example.test", DisplayName: "Cross Device"}
+	keys := []domain.Passkey{
+		{
+			CredentialID:    []byte("cred-synced-internal"),
+			PublicKey:       syncedPubCBOR,
+			AttestationType: "none",
+			Transports:      []string{"internal"},
+			BackupEligible:  true,
+			BackupState:     false,
+		},
+		{
+			CredentialID:    []byte("cred-qr-hybrid"),
+			PublicKey:       syncedPubCBOR,
+			AttestationType: "none",
+			Transports:      []string{"hybrid"},
+			BackupEligible:  true,
+			BackupState:     true,
+		},
+		{
+			CredentialID:    []byte("cred-cable"),
+			PublicKey:       syncedPubCBOR,
+			AttestationType: "none",
+			Transports:      []string{"cable"},
+			BackupEligible:  false,
+		},
+		{
+			CredentialID:    []byte("cred-no-transports"),
+			PublicKey:       syncedPubCBOR,
+			AttestationType: "none",
+			Transports:      nil,
+			BackupEligible:  false,
+		},
+		{
+			CredentialID:    []byte("cred-yubikey"),
+			PublicKey:       roamingPubCBOR,
+			AttestationType: "none",
+			Transports:      []string{"usb", "nfc"},
+			BackupEligible:  false,
+			SignCount:       0,
+		},
+	}
+
+	sessionID := uuid.NewV7()
+	optionsJSON, stateJSON, err := prov.BeginUserLogin(user, keys, &sessionID)
+	if err != nil {
+		t.Fatalf("BeginUserLogin failed: %v", err)
+	}
+
+	var parsed struct {
+		PublicKey struct {
+			Challenge        string           `json:"challenge"`
+			UserVerification string           `json:"userVerification"`
+			Hints            []string         `json:"hints"`
+			AllowCredentials []map[string]any `json:"allowCredentials"`
+		} `json:"publicKey"`
+	}
+	if unmarshalErr := json.Unmarshal([]byte(optionsJSON), &parsed); unmarshalErr != nil {
+		t.Fatalf("unmarshal login options: %v", unmarshalErr)
+	}
+	if parsed.PublicKey.UserVerification != string(protocol.VerificationRequired) {
+		t.Fatalf("userVerification = %q, want required", parsed.PublicKey.UserVerification)
+	}
+	if len(parsed.PublicKey.Hints) != 0 {
+		t.Fatalf("unexpected top-level hints: %v", parsed.PublicKey.Hints)
+	}
+
+	assertDescriptorTransports(t, parsed.PublicKey.AllowCredentials, map[string][]string{
+		"cred-synced-internal": {"internal", "hybrid"},
+		"cred-qr-hybrid":       {"hybrid", "internal"},
+		"cred-cable":           {"hybrid", "internal"},
+		"cred-no-transports":   nil,
+		"cred-yubikey":         {"usb", "nfc"},
+	})
+
+	// 1. Synced passkey assertion with SignCount=0 and BackupState transitioning false -> true succeeds.
+	syncedFlags := protocol.FlagUserPresent | protocol.FlagUserVerified | protocol.FlagBackupEligible | protocol.FlagBackupState
+	syncedAssertion := buildAssertionResponse(t, parsed.PublicKey.Challenge, []byte("cred-synced-internal"), user.ID.UUID(), syncedKey, syncedFlags, 0)
+	res, err := prov.FinishUserLogin(user, keys, stateJSON, &sessionID, syncedAssertion)
+	if err != nil {
+		t.Fatalf("FinishUserLogin(synced) failed: %v", err)
+	}
+	if string(res.CredentialID) != "cred-synced-internal" || res.AssertedCounter != 0 || res.NewSignCount != 0 || !res.BackupState {
+		t.Fatalf("unexpected synced assertion result: %+v", res)
+	}
+
+	// 2. Device-bound roaming key assertion advancing SignCount 0 -> 1 succeeds.
+	roamingFlags := protocol.FlagUserPresent | protocol.FlagUserVerified
+	roamingAssertion := buildAssertionResponse(t, parsed.PublicKey.Challenge, []byte("cred-yubikey"), user.ID.UUID(), roamingKey, roamingFlags, 1)
+	res, err = prov.FinishUserLogin(user, keys, stateJSON, &sessionID, roamingAssertion)
+	if err != nil {
+		t.Fatalf("FinishUserLogin(roaming) failed: %v", err)
+	}
+	if string(res.CredentialID) != "cred-yubikey" || res.AssertedCounter != 1 || res.NewSignCount != 1 || res.BackupState {
+		t.Fatalf("unexpected roaming assertion result: %+v", res)
+	}
+
+	// 3. Browser session mismatch rejects with CodePasskeyInvalid.
+	otherSession := uuid.NewV7()
+	_, err = prov.FinishUserLogin(user, keys, stateJSON, &otherSession, syncedAssertion)
+	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodePasskeyInvalid)
+
+	// 4. Unknown credential outside allowCredentials rejects with CodePasskeyInvalid.
+	unknownAssertion := buildAssertionResponse(t, parsed.PublicKey.Challenge, []byte("cred-unknown"), user.ID.UUID(), syncedKey, syncedFlags, 0)
+	_, err = prov.FinishUserLogin(user, keys, stateJSON, &sessionID, unknownAssertion)
+	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodePasskeyInvalid)
+}
+
+func assertDescriptorTransports(t *testing.T, descriptors []map[string]any, wantByRawID map[string][]string) {
+	t.Helper()
+	if len(descriptors) != len(wantByRawID) {
+		t.Fatalf("descriptor count = %d, want %d", len(descriptors), len(wantByRawID))
+	}
+	seen := make(map[string]bool, len(descriptors))
+	for _, desc := range descriptors {
+		rawIDStr, ok := desc["id"].(string)
+		if !ok {
+			t.Fatalf("descriptor missing string id: %+v", desc)
+		}
+		rawID, err := base64.RawURLEncoding.DecodeString(rawIDStr)
+		if err != nil {
+			t.Fatalf("decode descriptor id %q: %v", rawIDStr, err)
+		}
+		key := string(rawID)
+		want, expected := wantByRawID[key]
+		if !expected {
+			t.Fatalf("unexpected descriptor credential id %q", key)
+		}
+		seen[key] = true
+		rawTransports, present := desc["transports"]
+		if want == nil {
+			if present {
+				t.Fatalf("credential %q unexpectedly serialized transports key: %#v", key, rawTransports)
+			}
+			continue
+		}
+		if !present {
+			t.Fatalf("credential %q missing transports key, want %v", key, want)
+		}
+		rawSlice, ok := rawTransports.([]any)
+		if !ok {
+			t.Fatalf("credential %q transports has unexpected type %T", key, rawTransports)
+		}
+		got := make([]string, 0, len(rawSlice))
+		for _, item := range rawSlice {
+			s, isStr := item.(string)
+			if !isStr {
+				t.Fatalf("credential %q transport item has unexpected type %T", key, item)
+			}
+			got = append(got, s)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("credential %q transports = %v, want %v", key, got, want)
+		}
+	}
+	for key := range wantByRawID {
+		if !seen[key] {
+			t.Fatalf("missing expected descriptor %q", key)
+		}
+	}
+}
+
+func generateES256KeyPair(t *testing.T) (*ecdsa.PrivateKey, []byte) {
+	t.Helper()
+	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("ecdsa.GenerateKey(P256): %v", err)
+	}
+	uncompressed, err := sk.PublicKey.Bytes()
+	if err != nil {
+		t.Fatalf("ecdsa.PublicKey.Bytes: %v", err)
+	}
+	coordLen := (len(uncompressed) - 1) / 2
+	raw, err := webauthncbor.Marshal(webauthncose.EC2PublicKeyData{
+		KeyType:   int64(webauthncose.EllipticKey),
+		Algorithm: int64(webauthncose.AlgES256),
+		Curve:     int64(webauthncose.P256),
+		XCoord:    uncompressed[1 : 1+coordLen],
+		YCoord:    uncompressed[1+coordLen:],
+	})
+	if err != nil {
+		t.Fatalf("marshal ES256 COSE key: %v", err)
+	}
+	return sk, raw
+}
+
+func buildAssertionResponse(
+	t *testing.T,
+	challenge string,
+	credID []byte,
+	userUUID uuid.UUID,
+	sk *ecdsa.PrivateKey,
+	flags protocol.AuthenticatorFlags,
+	signCount uint32,
+) string {
+	t.Helper()
+
+	rpHash := sha256.Sum256([]byte(testRPID))
+	var authData []byte
+	authData = append(authData, rpHash[:]...)
+	authData = append(authData, byte(flags))
+	authData = binary.BigEndian.AppendUint32(authData, signCount)
+
+	clientData, err := json.Marshal(map[string]any{
+		"type":        "webauthn.get",
+		"challenge":   challenge,
+		"origin":      testOrigin,
+		"crossOrigin": false,
+	})
+	if err != nil {
+		t.Fatalf("marshal clientDataJSON: %v", err)
+	}
+	clientDataHash := sha256.Sum256(clientData)
+	signed := slices.Concat(authData, clientDataHash[:])
+	digest := sha256.Sum256(signed)
+	sig, err := ecdsa.SignASN1(rand.Reader, sk, digest[:])
+	if err != nil {
+		t.Fatalf("ecdsa.SignASN1: %v", err)
+	}
+
+	b64 := base64.RawURLEncoding.EncodeToString
+	payload, err := json.Marshal(map[string]any{
+		"id":    b64(credID),
+		"rawId": b64(credID),
+		"type":  "public-key",
+		"response": map[string]any{
+			"authenticatorData": b64(authData),
+			"clientDataJSON":    b64(clientData),
+			"signature":         b64(sig),
+			"userHandle":        b64(userUUID[:]),
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal assertion response: %v", err)
+	}
+	return string(payload)
 }

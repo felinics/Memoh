@@ -233,6 +233,7 @@ export function LoginHelpPage({ topicSlots, topSlot, footerSlot }: LoginHelpPage
         return (
           <>
             <ol className="flex list-decimal flex-col gap-1.5 pl-4">
+              <li data-sentry-unmask="">{m.auth_helpTopicMfaStepCrossDevice()}</li>
               <li data-sentry-unmask="">{m.auth_helpTopicMfaStepBackupFactor()}</li>
               <li data-sentry-unmask="">{m.auth_helpTopicMfaStepRecoveryCode()}</li>
             </ol>

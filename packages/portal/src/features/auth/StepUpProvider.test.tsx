@@ -419,6 +419,11 @@ describe('StepUpProvider', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
     const passkeyButton = await screen.findByRole('button', { name: 'Verify with Passkey' });
+    expect(
+      screen.getByText(
+        'Passkey on another device? Select Verify with Passkey to scan a QR code with your phone or use a security key.',
+      ),
+    ).toBeTruthy();
     expect(screen.getByText(/Lost your passkey\?/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
 
@@ -453,6 +458,28 @@ describe('StepUpProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
     await screen.findByLabelText('Authenticator code');
     expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
+  });
+
+  it('shows cross-device passkey guidance when passkey is offered alongside an authenticator app', async () => {
+    mocks.supportsWebAuthn.mockReturnValue(true);
+    const action = vi.fn<() => Promise<string>>().mockRejectedValueOnce(stepUpRequired());
+    mocks.beginStepUp.mockResolvedValue({ methods: ['passkey', 'totp'], challengeId: '' });
+
+    renderWithQueryClient(
+      <StepUpProvider>
+        <StepUpHarness action={action} />
+      </StepUpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
+    expect(await screen.findByRole('button', { name: 'Verify with Passkey' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Passkey on another device? Select Verify with Passkey to scan a QR code with your phone or use a security key.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByLabelText('Authenticator code')).toBeTruthy();
+    expect(screen.queryByText(/Lost your passkey\?/)).toBeNull();
   });
 
   it('closes the dialog and rethrows session expiry instead of masking it as a Step-Up cancel', async () => {

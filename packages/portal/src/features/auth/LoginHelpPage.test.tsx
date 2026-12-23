@@ -141,6 +141,8 @@ describe('LoginHelpPage', () => {
     // 2. MFA topic
     fireEvent.click(screen.getByRole('button', { name: m.auth_helpTopicMfaTitle() }));
     const mfaRegion = screen.getByRole('region', { name: m.auth_helpTopicMfaTitle() });
+    expect(mfaRegion.textContent).toContain('scan the QR code');
+    expect(mfaRegion.textContent).toContain('iCloud Keychain');
     expect(mfaRegion.textContent).toContain('Use recovery code instead');
     expect(mfaRegion.textContent).toContain('memoh-oss reset-mfa --email <email>');
 

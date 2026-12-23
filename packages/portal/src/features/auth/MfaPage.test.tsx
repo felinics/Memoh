@@ -351,6 +351,12 @@ describe('MfaPage', () => {
     const { container } = renderMfaPage('/login/mfa?methods=passkey,recovery_code');
 
     expect(await screen.findByRole('button', { name: 'Verify with Passkey' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Passkey on another device? Select Verify with Passkey to scan a QR code with your phone or use a security key.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText('Complete verification using your passkey or a recovery code.')).toBeTruthy();
     expect(screen.queryByLabelText('Verification code')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Verify' })).toBeNull();
     expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('initial');
@@ -364,6 +370,8 @@ describe('MfaPage', () => {
     fireEvent.click(recoveryToggle);
     expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('forward');
     expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
+    expect(screen.queryByText(/Passkey on another device\?/)).toBeNull();
+    expect(screen.getByText('Enter one of your recovery codes.')).toBeTruthy();
 
     const recoveryInput = screen.getByLabelText<HTMLInputElement>('Verification code');
     expect(recoveryInput.placeholder).toBe('e.g. XXXX-XXXX-XXXX-XXXX');
@@ -428,6 +436,7 @@ describe('MfaPage', () => {
         "Passkey verification isn't available in this browser. Sign in again using a browser that supports passkeys.",
       ),
     ).toBeTruthy();
+    expect(screen.queryByText(/Complete verification using your passkey/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
     expect(screen.queryByLabelText('Verification code')).toBeNull();
     const backBtn = screen.getByRole('button', { name: 'Back' });
@@ -442,6 +451,7 @@ describe('MfaPage', () => {
     renderMfaPage('/login/mfa?methods=passkey');
 
     expect(await screen.findByText(/Passkey verification is disabled on this site/)).toBeTruthy();
+    expect(screen.queryByText(/Complete verification using your passkey/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
   });
 

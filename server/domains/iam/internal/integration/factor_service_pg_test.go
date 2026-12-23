@@ -615,6 +615,77 @@ func TestFactorMFAChallengeHardeningWrongMethodProbeAndAtomicConsumePG(t *testin
 			t.Fatalf("expected strictly 1 recovery code consumed, got unused=%d want=%d", got, len(codes)-1)
 		}
 	})
+
+	t.Run("canceled_passkey_mfa_prompts_preserve_attempt_budget", func(t *testing.T) {
+		t.Parallel()
+		credID := []byte("cross-device-mfa-cred")
+		wa := &iamtest.FakeWebAuthnProvider{
+			AssertionResult: domain.WebAuthnAssertionResult{
+				CredentialID:    credID,
+				AssertedCounter: 0,
+				NewSignCount:    0,
+				BackupState:     true,
+			},
+		}
+		h := newIAMServiceHarness(t,
+			withWebAuthn(wa),
+			withSettings(func(s *shared.CustomerSettings) {
+				s.WebAuthnEnabled = true
+				s.OTPPepper = config.NewSecret("super-secret-pepper-for-tests-123456")
+			}),
+		)
+		user := h.seedUser(func(u *public.User) {
+			u.Email, u.EmailNormalized = "mfa-cancel-budget@example.com", "mfa-cancel-budget@example.com"
+		})
+		h.seedPasskey(domain.Passkey{
+			UserID:         user.ID,
+			CredentialID:   credID,
+			Transports:     []string{"internal"},
+			BackupEligible: true,
+		})
+
+		issueTicket := func() string {
+			t.Helper()
+			var gate factor.MFAGate
+			okResult(t, h.appPool.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
+				var gErr error
+				gate, gErr = h.factorSvc.CheckPrimaryLoginMFA(txCtx, tx, user)
+				return gErr
+			}))
+			res, iErr := h.factorSvc.IssueMFAChallenge(t.Context(), gate, "EMAIL_OTP", public.LoginClient{ClientIP: "198.51.100.1"}, nil)
+			okResult(t, iErr)
+			return res.MFATicket
+		}
+
+		// 1. Opening and canceling BeginPasskeyMFAChallenge 6 times (> DefaultMFAMaxAttempts=5)
+		// never consumes MFA verification attempts and still allows completing login on the next challenge.
+		ticket := issueTicket()
+		var lastOpts public.WebAuthnOptions
+		for range 6 {
+			var err error
+			lastOpts, err = h.factorSvc.BeginPasskeyMFAChallenge(t.Context(), ticket, "198.51.100.1")
+			okResult(t, err)
+		}
+		res, err := h.factorSvc.FinishPasskeyMFAChallenge(t.Context(), ticket, lastOpts.ChallengeID, "{}", public.LoginClient{ClientIP: "198.51.100.1"})
+		if err != nil || res.Outcome != public.AuthOutcomeAuthenticated || res.Session.AAL != shared.AAL2 {
+			t.Fatalf("FinishPasskeyMFAChallenge after canceled prompts = (%+v, %v)", res, err)
+		}
+
+		// 2. After 4 failed attempts, canceling another passkey prompt still preserves the 5th attempt.
+		ticket2 := issueTicket()
+		for range 4 {
+			_, fErr := h.factorSvc.VerifyMFAChallenge(t.Context(), public.MFAProof{Ticket: ticket2, RecoveryCode: "AAAA-BBBB"}, public.LoginClient{ClientIP: "198.51.100.1"})
+			_ = apperrtest.RequireError(t, fErr, apperr.KindUnauthenticated, public.CodeMFAInvalid)
+		}
+		_, err = h.factorSvc.BeginPasskeyMFAChallenge(t.Context(), ticket2, "198.51.100.1")
+		okResult(t, err)
+		finalOpts, err := h.factorSvc.BeginPasskeyMFAChallenge(t.Context(), ticket2, "198.51.100.1")
+		okResult(t, err)
+		res2, err := h.factorSvc.FinishPasskeyMFAChallenge(t.Context(), ticket2, finalOpts.ChallengeID, "{}", public.LoginClient{ClientIP: "198.51.100.1"})
+		if err != nil || res2.Outcome != public.AuthOutcomeAuthenticated {
+			t.Fatalf("FinishPasskeyMFAChallenge on 5th attempt after cancel = (%+v, %v)", res2, err)
+		}
+	})
 }
 
 func TestFactorPasskeySignalsDisabledWebAuthnAndEnrolledFactorsPG(t *testing.T) {

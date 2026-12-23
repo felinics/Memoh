@@ -133,6 +133,7 @@ export function PasskeyEnrollPrompt({
   }
 
   const showBanner = probeEligible && platformAvailable && mfaQuery.isSuccess && mfaQuery.data.passkeyCount === 0;
+  const isFirstStrongFactor = mfaQuery.isSuccess && !mfaQuery.data.totpEnabled;
 
   if (!showBanner && recoveryCodes === null) {
     return null;
@@ -152,7 +153,9 @@ export function PasskeyEnrollPrompt({
                 {m.account_passkeyEnrollPromptTitle()}
               </span>
               <span data-sentry-unmask="" className="text-ink-3">
-                {m.account_passkeyEnrollPromptDesc()}
+                {isFirstStrongFactor
+                  ? m.account_passkeyEnrollPromptFirstFactorDesc()
+                  : m.account_passkeyEnrollPromptDesc()}
               </span>
             </div>
           </div>
