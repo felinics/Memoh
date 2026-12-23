@@ -116,7 +116,7 @@ func (w *UpdateWorker) loop(ctx context.Context, done chan struct{}) {
 }
 
 // checkGroup is one upstream query shared by every record with the same
-// dependency and platform.
+// dependency, version in effect, and platform.
 type checkGroup struct {
 	dep      groupKey
 	client   *bridge.Client
@@ -126,16 +126,18 @@ type checkGroup struct {
 }
 
 type groupKey struct {
-	depID string
-	os    string
-	arch  string
-	libc  string
+	version string
+	depID   string
+	os      string
+	arch    string
+	libc    string
 }
 
 // RunOnce performs one round: installed, unpinned dependencies with a
 // check_update script on running native workspaces are grouped by
-// (dependency, platform), each group runs check_update once, and the result
-// fans out to every member. It returns how many upstream checks ran.
+// (dependency, version in effect, platform), each group runs check_update
+// once, and the result fans out to every member. It returns how many
+// upstream checks ran.
 func (w *UpdateWorker) RunOnce(ctx context.Context) (int, error) {
 	ctx, _, catalogErr := w.service.prepareCatalog(ctx, true, false)
 	if catalogErr != nil {
@@ -159,16 +161,18 @@ func (w *UpdateWorker) RunOnce(ctx context.Context) (int, error) {
 			continue
 		}
 		dep, _ := s.catalogFor(ctx).Get(key.depID)
-		check, checkErr := s.checkUpdate(ctx, group.client, group.dataRoot, group.platform, dep, source.InstalledVersion)
+		check, checkErr := s.checkUpdate(ctx, group.client, group.dataRoot, group.platform, dep, key.version)
 		checks++
 		for _, rec := range group.members {
 			recKey := InstallationKey{BotID: rec.BotID, DependencyID: rec.DependencyID}
 			if recKey != sourceKey && !s.locks.tryLock(recKey) {
 				continue
 			}
+			// An operation that finished since grouping changed the record;
+			// this check no longer speaks for it.
 			current, getErr := s.store.Get(ctx, recKey)
-			if getErr == nil && current.Status == StatusInstalled {
-				if err := s.recordCheck(ctx, recKey, check, checkErr); err != nil {
+			if getErr == nil && current.Status == StatusInstalled && current.InstalledVersion == rec.InstalledVersion {
+				if err := s.recordCheck(ctx, recKey, key.version, check, checkErr); err != nil {
 					errs = append(errs, err)
 				}
 			} else if getErr != nil && !errors.Is(getErr, ErrInstallationNotFound) {
@@ -191,6 +195,7 @@ func (w *UpdateWorker) groupRecords(ctx context.Context, records []Installation)
 		client   *bridge.Client
 		dataRoot string
 		platform Platform
+		observed map[string]Observed
 		running  bool
 	}
 	targets := make(map[string]botTarget)
@@ -212,14 +217,14 @@ func (w *UpdateWorker) groupRecords(ctx context.Context, records []Installation)
 				continue
 			}
 			if resolved != nil {
-				target = botTarget{client: resolved.client, dataRoot: resolved.dataRoot, platform: resolved.platform, running: true}
+				target = botTarget{client: resolved.client, dataRoot: resolved.dataRoot, platform: resolved.platform, observed: resolved.observed, running: true}
 			}
 			targets[rec.BotID] = target
 		}
 		if !target.running {
 			continue
 		}
-		key := groupKey{depID: dep.ID, os: target.platform.OS, arch: target.platform.Arch, libc: target.platform.Libc}
+		key := groupKey{version: versionInEffect(rec, target.observed[dep.ID]), depID: dep.ID, os: target.platform.OS, arch: target.platform.Arch, libc: target.platform.Libc}
 		group, exists := groups[key]
 		if !exists {
 			group = &checkGroup{dep: key, client: target.client, dataRoot: target.dataRoot, platform: target.platform}
@@ -235,6 +240,8 @@ type resolvedNative struct {
 	client   *bridge.Client
 	dataRoot string
 	platform Platform
+	// observed is the bot's discovery, nil when it could not be taken.
+	observed map[string]Observed
 }
 
 // resolveNative returns the bot's native workspace when it is running, nil
@@ -252,9 +259,28 @@ func (w *UpdateWorker) resolveNative(ctx context.Context, botID string) (*resolv
 	if err != nil {
 		return nil, fmt.Errorf("workspacedeps: bot %s: %w", botID, err)
 	}
+	// Discovery names the version in effect, which List compares verdicts
+	// against. Without it the records' versions are checked instead.
+	if snap, err := s.snapshot(ctx, botID, false); err == nil {
+		return &resolvedNative{client: client, dataRoot: dataRoot, platform: snap.Platform, observed: snap.Observed}, nil
+	} else if ctx.Err() != nil {
+		return nil, err
+	}
 	platform, err := s.platformFor(ctx, botID, client)
 	if err != nil {
 		return nil, fmt.Errorf("workspacedeps: probe platform of bot %s: %w", botID, err)
 	}
 	return &resolvedNative{client: client, dataRoot: dataRoot, platform: platform}, nil
+}
+
+// versionInEffect is the installed version buildEntry shows for rec: the
+// copy in effect when discovery saw one, otherwise the record's. A verdict
+// bound to any other version is never shown.
+func versionInEffect(rec Installation, obs Observed) string {
+	if obs.Present {
+		if version := effectiveCandidate(obs).Version; version != "" {
+			return version
+		}
+	}
+	return rec.InstalledVersion
 }

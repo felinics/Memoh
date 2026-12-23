@@ -2910,7 +2910,9 @@ export type HandlersWorkspaceDependencyItem = {
     };
     /**
      * UpdateAvailable is set for installed dependencies whose last upstream
-     * check reported a version other than the one in effect.
+     * check reported an update for the version in effect. It is the check
+     * script's verdict; LatestVersion and InstalledVersion may use different
+     * version formats, so comparing them does not tell whether an update exists.
      */
     update_available?: boolean;
 };

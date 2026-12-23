@@ -24895,7 +24895,7 @@ const docTemplate = `{
                     }
                 },
                 "update_available": {
-                    "description": "UpdateAvailable is set for installed dependencies whose last upstream\ncheck reported a version other than the one in effect.",
+                    "description": "UpdateAvailable is set for installed dependencies whose last upstream\ncheck reported an update for the version in effect. It is the check\nscript's verdict; LatestVersion and InstalledVersion may use different\nversion formats, so comparing them does not tell whether an update exists.",
                     "type": "boolean"
                 }
             }

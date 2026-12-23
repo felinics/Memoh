@@ -3049,6 +3049,10 @@ CREATE TABLE IF NOT EXISTS public.bot_dependency_installations (
     status              TEXT        NOT NULL,
     installed_version   TEXT        NOT NULL DEFAULT '',
     latest_version      TEXT        NOT NULL DEFAULT '',
+    -- Verdict of the last check_update run, valid only while
+    -- update_checked_version still equals installed_version.
+    update_available    BOOLEAN     NOT NULL DEFAULT false,
+    update_checked_version TEXT     NOT NULL DEFAULT '',
     last_checked_at     TIMESTAMPTZ,
     last_error          TEXT        NOT NULL DEFAULT '',
     last_error_code     TEXT        NOT NULL DEFAULT '',

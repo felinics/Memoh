@@ -304,6 +304,12 @@ func (f *fakeStore) UpdateObserved(_ context.Context, key InstallationKey, upd O
 	if upd.LatestVersion != nil {
 		rec.LatestVersion = *upd.LatestVersion
 	}
+	if upd.UpdateAvailable != nil {
+		rec.UpdateAvailable = *upd.UpdateAvailable
+	}
+	if upd.UpdateCheckedVersion != nil {
+		rec.UpdateCheckedVersion = *upd.UpdateCheckedVersion
+	}
 	if upd.LastCheckedAt != nil {
 		at := *upd.LastCheckedAt
 		rec.LastCheckedAt = &at
@@ -748,7 +754,7 @@ func TestListLeavesInProgressAndFailedRecordsAlone(t *testing.T) {
 func TestListImageBaselineAndOverlay(t *testing.T) {
 	f := newServiceFixture(t)
 	f.present("agent-x", SourceToolkit, "1.9.0", nil)
-	f.store.seed(Installation{BotID: testBot, DependencyID: "tool-y", Source: InstallationSourceManaged, Status: StatusInstalled, InstalledVersion: "1.0.0", LatestVersion: "1.2.0"})
+	f.store.seed(Installation{BotID: testBot, DependencyID: "tool-y", Source: InstallationSourceManaged, Status: StatusInstalled, InstalledVersion: "1.0.0", LatestVersion: "1.2.0", UpdateAvailable: true, UpdateCheckedVersion: "1.0.0"})
 	managedTool := Candidate{Source: SourceManaged, Path: filepath.Join(f.home("tool-y"), "current", "bin", "tool-y"), Version: "1.0.0"}
 	imageTool := Candidate{Source: SourceToolkit, Path: "/opt/memoh/toolkit/bin/tool-y", Version: "0.9.0"}
 	f.presentCandidates("tool-y", &State{Version: "1.0.0", PreviousVersion: "0.9.5"}, managedTool, imageTool)
@@ -2154,5 +2160,51 @@ func TestListFollowsLauncherCandidate(t *testing.T) {
 	}
 	if item := pre.Items[0]; !item.Satisfied || item.InstalledVersion != "1.8.0" {
 		t.Errorf("preflight item = %+v", item)
+	}
+}
+
+func TestUpdateVerdictIsAuthoritativeAndVersionBound(t *testing.T) {
+	f := newServiceFixture(t)
+	key := seedInstalled(f, testBot, "tool-y", "2.9.0")
+	f.present("tool-y", SourceManaged, "2.9.0", &State{Version: "2.9.0"})
+	for _, tc := range []struct {
+		latest    string
+		available bool
+	}{
+		{"2.9.0-0", false},
+		{"2.8.0", false},
+		{"2.10.0", true},
+		{"2.10.0", false},
+	} {
+		check := updateCheck{Latest: tc.latest, UpdateAvailable: &tc.available}
+		if err := f.svc.recordCheck(f.ctx(), key, "2.9.0", check, nil); err != nil {
+			t.Fatal(err)
+		}
+		rec, _ := f.store.get(key)
+		if rec.UpdateAvailable != tc.available || rec.UpdateCheckedVersion != "2.9.0" {
+			t.Fatalf("verdict not stored: %+v", rec)
+		}
+		obs := Observed{Present: true, Candidates: []Candidate{{Source: SourceManaged, Path: "/managed/tool-y", Version: "2.9.0"}}}
+		if entry := buildEntry(Entry{}, catalog.Dependency{}, &rec, obs); entry.UpdateAvailable != tc.available {
+			t.Fatalf("verdict recomputed: %+v", entry)
+		}
+		obs.Candidates[0].Version = "2.11.0"
+		if entry := buildEntry(Entry{}, catalog.Dependency{}, &rec, obs); entry.UpdateAvailable {
+			t.Fatalf("stale verdict reused: %+v", entry)
+		}
+	}
+}
+
+func TestOfflineEntryKeepsVersionBoundVerdict(t *testing.T) {
+	rec := Installation{Status: StatusInstalled, InstalledVersion: "2.9.0-0", LatestVersion: "2.10.0-0", UpdateAvailable: true, UpdateCheckedVersion: "2.9.0-0"}
+	if entry := offlineEntry(catalog.Dependency{}, &rec, Platform{}); !entry.UpdateAvailable {
+		t.Fatalf("stopped workspace lost the update verdict: %+v", entry)
+	}
+	rec.UpdateCheckedVersion = "2.8.0"
+	if entry := offlineEntry(catalog.Dependency{}, &rec, Platform{}); entry.UpdateAvailable {
+		t.Fatalf("verdict for another version shown offline: %+v", entry)
+	}
+	if entry := offlineEntry(catalog.Dependency{}, nil, Platform{}); entry.UpdateAvailable {
+		t.Fatalf("absent record reported an update: %+v", entry)
 	}
 }

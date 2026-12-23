@@ -53,27 +53,27 @@ func TestUpdateWorkerRunOnceDedupesAndFansOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	if checks != 2 || factoryCalls != 1 {
-		t.Errorf("checks = %d, factory calls = %d; want 2 and 1", checks, factoryCalls)
+	if checks != 3 || factoryCalls != 1 {
+		t.Errorf("checks = %d, factory calls = %d; want 3 and 1", checks, factoryCalls)
 	}
 	specs := f.runSpecs()
-	if len(specs) != 2 {
-		t.Fatalf("runs = %+v, want one per (dependency, platform) group", specs)
+	if len(specs) != 3 {
+		t.Fatalf("runs = %+v, want one per (dependency, version, platform) group", specs)
 	}
 	platforms := map[string]string{}
 	for _, spec := range specs {
 		if spec.DepID != "tool-y" || spec.Timeout != time.Duration(catalog.DefaultCheckUpdateTimeout)*time.Second {
 			t.Errorf("spec = %+v", spec)
 		}
-		platforms[spec.Platform.Arch+"/"+spec.Platform.Libc] = spec.CurrentVersion
+		platforms[spec.Platform.Arch+"/"+spec.Platform.Libc+"/"+spec.CurrentVersion] = spec.CurrentVersion
 	}
-	if platforms["amd64/glibc"] != "1.0.0" || platforms["arm64/musl"] != "1.0.0" {
+	if len(platforms) != 3 || platforms["amd64/glibc/1.0.0"] != "1.0.0" || platforms["amd64/glibc/1.0.1"] != "1.0.1" || platforms["arm64/musl/1.0.0"] != "1.0.0" {
 		t.Errorf("groups = %v", platforms)
 	}
 
 	for _, key := range []InstallationKey{keyA, keyB, keyD, keyE} {
 		rec, _ := f.store.get(key)
-		if rec.LatestVersion != "1.2.0" || rec.LastCheckedAt == nil || !rec.LastCheckedAt.Equal(f.now) || rec.LastError != "" || rec.Status != StatusInstalled {
+		if !rec.UpdateAvailable || rec.UpdateCheckedVersion != rec.InstalledVersion || rec.LatestVersion != "1.2.0" || rec.LastCheckedAt == nil || !rec.LastCheckedAt.Equal(f.now) || rec.LastError != "" || rec.Status != StatusInstalled {
 			t.Errorf("record %s/%s = %+v, want fanned-out result", key.BotID, key.DependencyID, rec)
 		}
 	}
@@ -99,7 +99,7 @@ func TestUpdateWorkerRunOnceDedupesAndFansOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	if checks != 2 {
+	if checks != 3 {
 		t.Errorf("checks = %d", checks)
 	}
 	for _, key := range []InstallationKey{keyA, keyB, keyD, keyE} {
@@ -193,5 +193,58 @@ func TestUpdateWorkerSharesInstallLock(t *testing.T) {
 	}
 	if f.svc.locks.locked(key) {
 		t.Fatal("update check retained operation lock")
+	}
+}
+
+func TestUpdateWorkerChecksVersionInEffect(t *testing.T) {
+	f := newServiceFixture(t)
+	// The record still holds an older probe; discovery reports the recipe
+	// version the panel shows.
+	key := seedInstalled(f, testBot, "tool-y", "2.9.0")
+	f.present("tool-y", SourceManaged, "2.9.0-0", &State{Version: "2.9.0-0"})
+	f.setRun(func(RunSpec) (Result, error) {
+		return Result{Raw: json.RawMessage(`{"installed":"2.9.0-0","latest":"2.10.0-0","update_available":true}`)}, nil
+	})
+	worker := NewUpdateWorker(f.svc, 0, slog.New(slog.DiscardHandler))
+	if _, err := worker.RunOnce(f.ctx()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if specs := f.runSpecs(); len(specs) != 1 || specs[0].CurrentVersion != "2.9.0-0" {
+		t.Fatalf("runs = %+v, want one check of the version in effect", specs)
+	}
+	if rec, _ := f.store.get(key); !rec.UpdateAvailable || rec.UpdateCheckedVersion != "2.9.0-0" {
+		t.Fatalf("record = %+v, want the verdict bound to 2.9.0-0", rec)
+	}
+	result, err := f.svc.List(f.ctx(), testBot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range result.Entries {
+		if entry.Dependency.ID == "tool-y" && !entry.UpdateAvailable {
+			t.Fatalf("verdict hidden after List corrected the record: %+v", entry)
+		}
+	}
+}
+
+func TestUpdateWorkerRejectsMissingVerdict(t *testing.T) {
+	f := newServiceFixture(t)
+	key := seedInstalled(f, testBot, "tool-y", "1.0.0")
+	worker := NewUpdateWorker(f.svc, 0, slog.New(slog.DiscardHandler))
+	f.setRun(func(RunSpec) (Result, error) { return Result{Raw: json.RawMessage(checkPayload)}, nil })
+	if _, err := worker.RunOnce(f.ctx()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	f.setRun(func(RunSpec) (Result, error) {
+		return Result{Raw: json.RawMessage(`{"installed":"1.0.0","latest":"1.2.0"}`)}, nil
+	})
+	if _, err := worker.RunOnce(f.ctx()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	rec, _ := f.store.get(key)
+	if rec.LastErrorCode != string(apperror.CodeWorkspaceDependencyOperationFailed) {
+		t.Fatalf("missing update_available was accepted: %+v", rec)
+	}
+	if !rec.UpdateAvailable || rec.UpdateCheckedVersion != "1.0.0" {
+		t.Fatalf("failed check replaced the previous verdict: %+v", rec)
 	}
 }

@@ -110,7 +110,9 @@ type WorkspaceDependencyItem struct {
 	// ran.
 	LatestVersion string `json:"latest_version,omitempty"`
 	// UpdateAvailable is set for installed dependencies whose last upstream
-	// check reported a version other than the one in effect.
+	// check reported an update for the version in effect. It is the check
+	// script's verdict; LatestVersion and InstalledVersion may use different
+	// version formats, so comparing them does not tell whether an update exists.
 	UpdateAvailable bool       `json:"update_available,omitempty"`
 	LastCheckedAt   *time.Time `json:"last_checked_at,omitempty"`
 	// LastError is text recorded by earlier servers, including the script

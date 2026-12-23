@@ -211,7 +211,7 @@ type Entry struct {
 	// dependency, empty until a check ran.
 	LatestVersion string
 	// UpdateAvailable is set for present dependencies whose last upstream
-	// check reported a version other than the one in effect.
+	// check explicitly reported an update for the version still in effect.
 	UpdateAvailable   bool
 	PlatformSupported bool
 	// Actions lists what the UI may offer right now.
@@ -610,7 +610,7 @@ func buildEntry(entry Entry, dep catalog.Dependency, rec *Installation, obs Obse
 		}
 		entry.ImageVersion = image.Version
 		entry.Overlay = effective.Source == SourceManaged && image.Path != ""
-		entry.UpdateAvailable = entry.LatestVersion != "" && entry.LatestVersion != entry.InstalledVersion
+		entry.UpdateAvailable = verdictHolds(rec, entry.InstalledVersion)
 	}
 	entry.Actions = availableActions(dep, rec, obs)
 	return entry
@@ -662,8 +662,15 @@ func offlineEntry(dep catalog.Dependency, rec *Installation, platform Platform) 
 		entry.Status = rec.Status
 		entry.InstalledVersion = rec.InstalledVersion
 		entry.LatestVersion = rec.LatestVersion
+		entry.UpdateAvailable = verdictHolds(rec, rec.InstalledVersion)
 	}
 	return entry
+}
+
+// verdictHolds reports whether the stored check_update verdict says an update
+// exists for version. A verdict checked against another version says nothing.
+func verdictHolds(rec *Installation, version string) bool {
+	return rec != nil && rec.UpdateAvailable && rec.UpdateCheckedVersion == version
 }
 
 // ActionSupported reports whether the catalog gives the dependency a way to
@@ -1050,7 +1057,7 @@ func (s *Service) CheckUpdates(ctx context.Context, botID string) (ListResult, e
 				mu.Unlock()
 				return
 			}
-			err := s.recordCheck(ctx, key, check, checkErr)
+			err := s.recordCheck(ctx, key, entry.InstalledVersion, check, checkErr)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -1584,9 +1591,11 @@ func (s *Service) readStateBestEffort(ctx context.Context, op *operation) *State
 
 // updateCheck is the check_update result payload.
 type updateCheck struct {
-	Installed       string `json:"installed"`
-	Latest          string `json:"latest"`
-	UpdateAvailable bool   `json:"update_available"`
+	Installed string `json:"installed"`
+	Latest    string `json:"latest"`
+	// UpdateAvailable is required: a missing verdict is a failed check, never
+	// "no update".
+	UpdateAvailable *bool `json:"update_available"`
 }
 
 // upstreamCheckable reports whether a dependency takes part in upstream
@@ -1663,10 +1672,13 @@ func (s *Service) checkUpdate(ctx context.Context, client *bridge.Client, dataRo
 	if check.Latest == "" {
 		return updateCheck{}, fmt.Errorf("workspacedeps: check_update for %s reported no latest version", dep.ID)
 	}
+	if check.UpdateAvailable == nil {
+		return updateCheck{}, fmt.Errorf("workspacedeps: check_update for %s reported no update_available verdict", dep.ID)
+	}
 	return check, nil
 }
 
-func (s *Service) recordCheck(ctx context.Context, key InstallationKey, check updateCheck, checkErr error) error {
+func (s *Service) recordCheck(ctx context.Context, key InstallationKey, installedVersion string, check updateCheck, checkErr error) error {
 	if errors.Is(checkErr, ErrBusy) {
 		return nil
 	}
@@ -1678,6 +1690,8 @@ func (s *Service) recordCheck(ctx context.Context, key InstallationKey, check up
 	} else {
 		latest, cleared := check.Latest, ""
 		upd.LatestVersion = &latest
+		upd.UpdateAvailable = check.UpdateAvailable
+		upd.UpdateCheckedVersion = &installedVersion
 		upd.LastErrorCode = &cleared
 	}
 	storeCtx, cancel := finalizeContext(ctx)
