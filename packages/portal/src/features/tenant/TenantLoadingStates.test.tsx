@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
   getCurrentTenant: vi.fn<() => Promise<unknown>>(),
   listMyTenants: vi.fn<() => Promise<unknown>>(),
-  listTenantMembers: vi.fn<(req: unknown) => Promise<unknown>>(),
+  listTenantMembers: vi.fn<(req: { pageToken: string; pageSize: number }) => Promise<unknown>>(),
   updateTenantMemberRole: vi.fn<(req: unknown) => Promise<unknown>>(),
   removeTenantMember: vi.fn<(req: unknown) => Promise<unknown>>(),
   transferTenantOwnership: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -236,6 +236,41 @@ describe('Tenant loading states', () => {
     });
     expect(await screen.findByText('Carol')).toBeTruthy();
   });
+
+  it.each([
+    { remaining: 0, expectedPage: '', visibleMember: 'Alice' },
+    { remaining: 1, expectedPage: 'page2', visibleMember: 'Carol' },
+  ])(
+    'returns to the first page only when removal empties the last page ($remaining left)',
+    async ({ remaining, expectedPage, visibleMember }) => {
+      const user = userEvent.setup();
+      const owner = { userId: 'usr_owner', displayName: 'Alice', role: 'OWNER' };
+      const bob = { userId: 'usr_bob', displayName: 'Bob', role: 'MEMBER' };
+      const carol = { userId: 'usr_carol', displayName: 'Carol', role: 'MEMBER' };
+      let lastPage = remaining ? [bob, carol] : [bob];
+      mocks.listTenantMembers.mockImplementation(async ({ pageToken }) => {
+        return pageToken
+          ? { items: lastPage, nextPageToken: '', prevPageToken: lastPage.length ? 'page1' : '' }
+          : { items: [owner], nextPageToken: lastPage.length ? 'page2' : '', prevPageToken: '' };
+      });
+      mocks.removeTenantMember.mockImplementationOnce(async () => {
+        lastPage = lastPage.filter((member) => member.userId !== bob.userId);
+        return {};
+      });
+
+      wrap(<TenantMembersCard myUserId="usr_owner" myRole="OWNER" canManageTenant onOpenInvite={() => undefined} />);
+      await user.click(await screen.findByRole('button', { name: 'Next' }));
+      expect(await screen.findByText('Bob')).toBeTruthy();
+      await user.click(screen.getAllByRole('button', { name: 'Remove' })[0]);
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+
+      expect(mocks.removeTenantMember).toHaveBeenCalledWith({ userId: bob.userId });
+      await waitFor(() => expect(screen.queryByText('Bob')).toBeNull());
+      expect(await screen.findByText(visibleMember)).toBeTruthy();
+      expect(mocks.listTenantMembers).toHaveBeenLastCalledWith({ pageSize: 25, pageToken: expectedPage });
+    },
+  );
 
   it('renders invitation skeletons on initial load (no empty flash) and tracks per-row Resend/Revoke', async () => {
     const user = userEvent.setup();
