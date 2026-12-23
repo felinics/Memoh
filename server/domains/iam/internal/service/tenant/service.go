@@ -37,7 +37,7 @@ const (
 type AvatarStore interface {
 	Process(ctx context.Context, raw []byte, declaredContentType string) ([]byte, error)
 	NewTenantKey(tenantID public.TenantID) (string, error)
-	Put(ctx context.Context, key string, pngBytes []byte) error
+	Put(ctx context.Context, key string, webpBytes []byte) error
 	DeleteBestEffort(ctx context.Context, key string)
 }
 

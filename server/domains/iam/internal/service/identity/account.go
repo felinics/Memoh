@@ -127,7 +127,7 @@ func (s *Service) UploadMyAvatar(ctx context.Context, in public.UploadMyAvatarIn
 	if err := s.rates.AllowBucket(ctx, rateLimitUserAvatar, in.UserID.String(), s.rates.AuthActionLimit()); err != nil {
 		return public.User{}, err
 	}
-	pngBytes, err := s.avatars.Process(ctx, in.ImageData, in.ContentType)
+	webpBytes, err := s.avatars.Process(ctx, in.ImageData, in.ContentType)
 	if err != nil {
 		return public.User{}, err
 	}
@@ -135,7 +135,7 @@ func (s *Service) UploadMyAvatar(ctx context.Context, in public.UploadMyAvatarIn
 	if err != nil {
 		return public.User{}, err
 	}
-	if putErr := s.avatars.Put(ctx, newKey, pngBytes); putErr != nil {
+	if putErr := s.avatars.Put(ctx, newKey, webpBytes); putErr != nil {
 		return public.User{}, putErr
 	}
 	updated, previousKey, err := s.commitUserAvatarUpdate(ctx, in.UserID, newKey)

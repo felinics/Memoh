@@ -6,6 +6,7 @@ require (
 	connectrpc.com/connect/v2 v2.2.0
 	connectrpc.com/grpcreflect/v2 v2.0.0
 	connectrpc.com/otelconnect v0.12.1
+	github.com/akazwz/webp v0.2.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/exaring/otelpgx v0.14.0
 	github.com/getsentry/sentry-go v0.50.1

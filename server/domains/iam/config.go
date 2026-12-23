@@ -757,8 +757,8 @@ func (c Config) validateRoutesAndSecurity(opts ValidateOptions) error {
 		if avatarStorage.MaxUploadBytes < public.AvatarMaxBytes {
 			return fmt.Errorf("iam: avatar_storage.max_upload_bytes must be at least %d", public.AvatarMaxBytes)
 		}
-		if len(avatarStorage.AllowedContentTypes) > 0 && !avatarStorage.AllowsContentType("image/png") {
-			return errors.New("iam: avatar_storage.allowed_content_types must permit image/png")
+		if len(avatarStorage.AllowedContentTypes) > 0 && !avatarStorage.AllowsContentType("image/webp") {
+			return errors.New("iam: avatar_storage.allowed_content_types must permit image/webp")
 		}
 	}
 	if err := c.validateTOTPKeys(); err != nil {

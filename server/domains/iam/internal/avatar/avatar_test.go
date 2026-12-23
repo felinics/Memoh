@@ -21,6 +21,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/akazwz/webp"
 	"go.opentelemetry.io/otel"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/avatar"
@@ -62,7 +63,7 @@ func (f *fakeObjectStorage) PutObject(_ context.Context, in storage.PutObjectInp
 	if f.putErr != nil {
 		return f.putErr
 	}
-	if in.ContentType != avatar.OutputContentType {
+	if in.ContentType != "image/webp" {
 		return errors.New("unexpected content type: " + in.ContentType)
 	}
 	raw, err := io.ReadAll(in.Body)
@@ -148,17 +149,17 @@ func TestProcessSupportedFormatsCenterCropAndMetadataStrip(t *testing.T) {
 		t.Fatal("test fixture missing injected PNG text metadata")
 	}
 
-	outPNG, err := avatar.Process(pngWithMeta)
+	outWebP, err := avatar.Process(pngWithMeta)
 	if err != nil {
 		t.Fatalf("Process(PNG) failed: %v", err)
 	}
-	assertValid256PNG(t, outPNG)
-	if bytes.Contains(outPNG, []byte("SECRET_EXIF_PAYLOAD")) || bytes.Contains(outPNG, []byte("tEXt")) {
+	assertValid256WebP(t, outWebP)
+	if bytes.Contains(outWebP, []byte("SECRET_EXIF_PAYLOAD")) || bytes.Contains(outWebP, []byte("tEXt")) {
 		t.Fatal("Process(PNG) failed to strip tEXt metadata chunk")
 	}
-	decoded, err := png.Decode(bytes.NewReader(outPNG))
+	decoded, err := webp.Decode(bytes.NewReader(outWebP))
 	if err != nil {
-		t.Fatalf("png.Decode(outPNG): %v", err)
+		t.Fatalf("webp.Decode(outWebP): %v", err)
 	}
 	// Verify center-crop kept the green center and discarded the red left/right wings.
 	for _, pt := range []image.Point{{X: 10, Y: 10}, {X: 128, Y: 128}, {X: 245, Y: 245}} {
@@ -181,7 +182,7 @@ func TestProcessSupportedFormatsCenterCropAndMetadataStrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Process(JPEG) failed: %v", err)
 	}
-	assertValid256PNG(t, outJPG)
+	assertValid256WebP(t, outJPG)
 	if bytes.Contains(outJPG, []byte("SECRET_GPS_COORDINATES")) || bytes.Contains(outJPG, []byte("Exif")) {
 		t.Fatal("Process(JPEG) failed to strip EXIF segment")
 	}
@@ -195,7 +196,7 @@ func TestProcessSupportedFormatsCenterCropAndMetadataStrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Process(GIF) failed: %v", err)
 	}
-	assertValid256PNG(t, outGIF)
+	assertValid256WebP(t, outGIF)
 
 	// 4. WebP input.
 	webpBytes, err := base64.StdEncoding.DecodeString(sampleWebPBase64)
@@ -205,11 +206,202 @@ func TestProcessSupportedFormatsCenterCropAndMetadataStrip(t *testing.T) {
 	if ct := http.DetectContentType(webpBytes); ct != "image/webp" {
 		t.Fatalf("fixture DetectContentType = %q, want image/webp", ct)
 	}
-	outWebP, err := avatar.Process(webpBytes)
+	outFromWebP, err := avatar.Process(webpBytes)
 	if err != nil {
 		t.Fatalf("Process(WebP) failed: %v", err)
 	}
-	assertValid256PNG(t, outWebP)
+	assertValid256WebP(t, outFromWebP)
+}
+
+func TestProcessPicksSmallerOfLossyAndLosslessWebP(t *testing.T) {
+	t.Parallel()
+
+	flat, err := avatar.Process(encodeTestPNG(t, 64, 64))
+	if err != nil {
+		t.Fatalf("Process(flat) failed: %v", err)
+	}
+	assertValid256WebP(t, flat)
+	if !bytes.Contains(flat[:16], []byte("VP8L")) {
+		t.Fatalf("flat avatar chunk = %q, want lossless VP8L", flat[12:16])
+	}
+
+	photo := image.NewRGBA(image.Rect(0, 0, 256, 256))
+	seed := uint32(1)
+	for i := range photo.Pix {
+		seed = seed*1664525 + 1013904223
+		photo.Pix[i] = 96 + uint8(seed>>27)
+		if i%4 == 3 {
+			photo.Pix[i] = 255
+		}
+	}
+	var photoPNG bytes.Buffer
+	if encodeErr := png.Encode(&photoPNG, photo); encodeErr != nil {
+		t.Fatalf("png.Encode: %v", encodeErr)
+	}
+	out, err := avatar.Process(photoPNG.Bytes())
+	if err != nil {
+		t.Fatalf("Process(photo) failed: %v", err)
+	}
+	assertValid256WebP(t, out)
+	if !bytes.Contains(out[:16], []byte("VP8 ")) {
+		t.Fatalf("photo avatar chunk = %q, want lossy VP8", out[12:16])
+	}
+	// The photo is already 256x256, so its size must fall between the neighboring qualities of 90.
+	var coarser, finer bytes.Buffer
+	if encodeErr := errors.Join(
+		webp.Encode(&coarser, photo, &webp.Options{Quality: 85}),
+		webp.Encode(&finer, photo, &webp.Options{Quality: 95}),
+	); encodeErr != nil {
+		t.Fatalf("webp.Encode: %v", encodeErr)
+	}
+	if len(out) <= coarser.Len() || len(out) >= finer.Len() {
+		t.Fatalf("lossy WebP = %d bytes, want between quality 85 (%d) and 95 (%d)", len(out), coarser.Len(), finer.Len())
+	}
+}
+
+func TestProcessPreservesTransparencyAndLossyWebPColors(t *testing.T) {
+	t.Parallel()
+
+	half := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := 32; x < 64; x++ {
+			half.SetNRGBA(x, y, color.NRGBA{R: 200, G: 40, B: 40, A: 255})
+		}
+	}
+	var halfPNG bytes.Buffer
+	if err := png.Encode(&halfPNG, half); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	decoded := processAndDecode(t, halfPNG.Bytes())
+	if _, _, _, a := decoded.At(32, 128).RGBA(); a != 0 {
+		t.Fatalf("transparent half alpha = %#x, want 0", a)
+	}
+	if _, _, _, a := decoded.At(224, 128).RGBA(); a != 0xffff {
+		t.Fatalf("opaque half alpha = %#x, want 0xffff", a)
+	}
+
+	// Lossy WebP stores limited-range YCbCr; decoding it as full range would turn white into gray.
+	for _, want := range []color.RGBA{{R: 255, G: 255, B: 255, A: 255}, {A: 255}} {
+		var lossy bytes.Buffer
+		if err := webp.Encode(&lossy, makeSolidImage(64, 64, want), nil); err != nil {
+			t.Fatalf("webp.Encode: %v", err)
+		}
+		got, _ := color.RGBAModel.Convert(processAndDecode(t, lossy.Bytes()).At(128, 128)).(color.RGBA)
+		if absDiff(got.R, want.R) > 2 || absDiff(got.G, want.G) > 2 || absDiff(got.B, want.B) > 2 {
+			t.Fatalf("lossy WebP color = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestProcessAnimatedWebPUsesFirstFrame(t *testing.T) {
+	t.Parallel()
+
+	var animated bytes.Buffer
+	if err := webp.EncodeAll(&animated, &webp.Animation{
+		Images: []image.Image{
+			makeSolidImage(64, 64, color.RGBA{R: 20, G: 200, B: 20, A: 255}),
+			makeSolidImage(64, 64, color.RGBA{R: 200, G: 20, B: 20, A: 255}),
+		},
+		Delay: []time.Duration{100 * time.Millisecond, 100 * time.Millisecond},
+	}, nil); err != nil {
+		t.Fatalf("webp.EncodeAll: %v", err)
+	}
+	if !bytes.Contains(animated.Bytes(), []byte("ANMF")) {
+		t.Fatal("test fixture is not an animation")
+	}
+	decoded := processAndDecode(t, animated.Bytes())
+	r, g, b, _ := decoded.At(128, 128).RGBA()
+	if g < 0xb000 || r > 0x3000 || b > 0x3000 {
+		t.Fatalf("animated WebP pixel = (%x,%x,%x), want green first frame", r, g, b)
+	}
+}
+
+func TestProcessBudgetsAnimatedWebPFrameBuffers(t *testing.T) {
+	t.Parallel()
+
+	var small bytes.Buffer
+	if err := webp.EncodeAll(&small, &webp.Animation{
+		Images: []image.Image{
+			makeSolidImage(16, 16, color.RGBA{R: 20, G: 200, B: 20, A: 255}),
+			makeSolidImage(16, 16, color.RGBA{R: 200, G: 20, B: 20, A: 255}),
+		},
+		Delay: []time.Duration{100 * time.Millisecond, 100 * time.Millisecond},
+	}, nil); err != nil {
+		t.Fatalf("webp.EncodeAll: %v", err)
+	}
+	// withCanvas enlarges the canvas in the VP8X header (24-bit width-1 and height-1) around the same small frames.
+	withCanvas := func(side uint32) []byte {
+		raw := bytes.Clone(small.Bytes())
+		for _, offset := range []int{24, 27} {
+			raw[offset], raw[offset+1], raw[offset+2] = byte(side-1), byte((side-1)>>8), byte((side-1)>>16)
+		}
+		return raw
+	}
+
+	// 64 MiB / (3 buffers * 4 bytes) allows animations of up to 2364x2364 pixels.
+	if _, err := avatar.Process(withCanvas(2364)); err != nil {
+		t.Fatalf("Process(2364px animation) failed: %v", err)
+	}
+	_, err := avatar.Process(withCanvas(2365))
+	if err == nil {
+		t.Fatal("expected 2365px animation to exceed the decoded size budget")
+	}
+	_ = apperrtest.RequireCode(t, err, public.CodeAvatarInvalidImage)
+}
+
+func TestProcessReleasesDecodeSlotAfterCodecPanic(t *testing.T) {
+	t.Parallel()
+
+	// "VPY" is no real WebP chunk, so this format only matches the payload below.
+	image.RegisterFormat("webp", "RIFF????WEBPVPY",
+		func(io.Reader) (image.Image, error) { panic("decode") },
+		func(io.Reader) (image.Config, error) {
+			return image.Config{ColorModel: color.NRGBAModel, Width: 1, Height: 1}, nil
+		},
+	)
+	sem := make(chan struct{}, 1)
+	_, err := avatar.ProcessWithSemaphoreForTest(t.Context(), []byte("RIFF\x10\x00\x00\x00WEBPVPY "), sem, time.Second)
+	if err == nil {
+		t.Fatal("expected panicking decoder to fail")
+	}
+	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+	if len(sem) != 0 {
+		t.Fatal("decode slot leaked after codec panic")
+	}
+}
+
+func TestProcessContainsCodecPanic(t *testing.T) {
+	t.Parallel()
+
+	// "VPZ" is no real WebP chunk, so this format only matches the payload below.
+	const magic = "RIFF????WEBPVPZ"
+	image.RegisterFormat("webp", magic,
+		func(io.Reader) (image.Image, error) { panic("decode") },
+		func(io.Reader) (image.Config, error) { panic("decode config") },
+	)
+	out, err := avatar.Process([]byte("RIFF\x10\x00\x00\x00WEBPVPZ "))
+	if err == nil || out != nil {
+		t.Fatalf("Process(panicking codec) = (%d bytes, %v), want error", len(out), err)
+	}
+	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+}
+
+func processAndDecode(t *testing.T, raw []byte) image.Image {
+	t.Helper()
+	out, err := avatar.Process(raw)
+	if err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+	assertValid256WebP(t, out)
+	decoded, err := webp.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatalf("webp.Decode(output): %v", err)
+	}
+	return decoded
+}
+
+func absDiff(a, b uint8) uint8 {
+	return max(a, b) - min(a, b)
 }
 
 func TestProcessRejectsMaliciousOversizedAndDecompressionBombs(t *testing.T) {
@@ -292,8 +484,8 @@ func TestKeyGenerationAndStrictPathValidation(t *testing.T) {
 		t.Fatal("expected zero TenantID to fail NewTenantKey")
 	}
 
-	verV7 := uuid.NewV7().String() + ".png"
-	verV4 := uuid.NewV4().String() + ".png"
+	verV7 := uuid.NewV7().String() + ".webp"
+	verV4 := uuid.NewV4().String() + ".webp"
 
 	badPaths := [][3]string{
 		{"admins", uid.String(), verV7},
@@ -305,8 +497,9 @@ func TestKeyGenerationAndStrictPathValidation(t *testing.T) {
 		{"users", uid.String(), verV4},
 		{"users", uid.String(), strings.ToUpper(verV7)},
 		{"users", uid.String(), uuid.NewV7().String() + ".jpg"},
+		{"users", uid.String(), uuid.NewV7().String() + ".png"},
 		{"users", uid.String(), uuid.NewV7().String() + ".svg"},
-		{"users", uid.String(), uuid.Nil().String() + ".png"},
+		{"users", uid.String(), uuid.Nil().String() + ".webp"},
 		{"users", uid.String(), verV7 + "/extra"},
 		{"users", uid.String() + "\x00", verV7},
 	}
@@ -470,7 +663,7 @@ func TestStorePutOpenDeleteAndFetchSSRFHardening(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FetchAndProcess(%q) failed: %v", okURL, err)
 		}
-		assertValid256PNG(t, out)
+		assertValid256WebP(t, out)
 	}
 
 	// Rejected ingest responses.
@@ -556,7 +749,7 @@ func TestIngestRedirectLimitExactThreeHopsAndQueryRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected 3-hop HTTPS redirect to succeed, got %v", err)
 	}
-	assertValid256PNG(t, out)
+	assertValid256WebP(t, out)
 
 	// 4 redirects (/hop0 -> /hop1 -> /hop2 -> /hop3 -> /hop4) MUST fail.
 	if _, fourHopErr := customStore.FetchAndProcess(t.Context(), "https://cdn.example.test/hop0"); fourHopErr == nil {
@@ -617,17 +810,17 @@ func TestProcessBoundedConcurrentDecodeSemaphore(t *testing.T) {
 	}
 }
 
-func assertValid256PNG(t *testing.T, raw []byte) {
+func assertValid256WebP(t *testing.T, raw []byte) {
 	t.Helper()
-	if ct := http.DetectContentType(raw); ct != "image/png" {
-		t.Fatalf("output DetectContentType = %q, want image/png", ct)
+	if ct := http.DetectContentType(raw); ct != "image/webp" {
+		t.Fatalf("output DetectContentType = %q, want image/webp", ct)
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatalf("DecodeConfig(output): %v", err)
 	}
-	if format != "png" || cfg.Width != avatar.OutputSize || cfg.Height != avatar.OutputSize {
-		t.Fatalf("output image = %s %dx%d, want png %dx%d", format, cfg.Width, cfg.Height, avatar.OutputSize, avatar.OutputSize)
+	if format != "webp" || cfg.Width != avatar.OutputSize || cfg.Height != avatar.OutputSize {
+		t.Fatalf("output image = %s %dx%d, want webp %dx%d", format, cfg.Width, cfg.Height, avatar.OutputSize, avatar.OutputSize)
 	}
 }
 
@@ -724,14 +917,14 @@ func TestProcessJPEGExifOrientationAnd16BitByteBudget(t *testing.T) {
 				t.Fatalf("jpeg.Encode orient=%d: %v", orient, err)
 			}
 			withExif := injectJPEGExifOrientation(jpgBuf.Bytes(), orient, littleEndian)
-			outPNG, err := avatar.Process(withExif)
+			outWebP, err := avatar.Process(withExif)
 			if err != nil {
 				t.Fatalf("Process(orient=%d, le=%v) failed: %v", orient, littleEndian, err)
 			}
-			assertValid256PNG(t, outPNG)
-			decoded, err := png.Decode(bytes.NewReader(outPNG))
+			assertValid256WebP(t, outWebP)
+			decoded, err := webp.Decode(bytes.NewReader(outWebP))
 			if err != nil {
-				t.Fatalf("png.Decode(orient=%d): %v", orient, err)
+				t.Fatalf("webp.Decode(orient=%d): %v", orient, err)
 			}
 			assertPixelApprox(t, decoded, 32, 32, red, orient, littleEndian)
 			assertPixelApprox(t, decoded, 224, 32, green, orient, littleEndian)
@@ -748,13 +941,13 @@ func TestProcessJPEGExifOrientationAnd16BitByteBudget(t *testing.T) {
 	for _, badIFDOff := range []uint32{0x7FFFFFFF, 0xFFFFFFFF} {
 		for _, littleEndian := range []bool{false, true} {
 			malformedJPEG := injectJPEGExifMalformedIFDOffset(baseJPEGBuf.Bytes(), badIFDOff, littleEndian)
-			outPNG, err := avatar.Process(malformedJPEG)
+			outWebP, err := avatar.Process(malformedJPEG)
 			if err != nil {
 				t.Fatalf("Process(malformed IFD0=0x%x le=%v) failed: %v", badIFDOff, littleEndian, err)
 			}
-			decoded, err := png.Decode(bytes.NewReader(outPNG))
+			decoded, err := webp.Decode(bytes.NewReader(outWebP))
 			if err != nil {
-				t.Fatalf("png.Decode(malformed IFD0=0x%x): %v", badIFDOff, err)
+				t.Fatalf("webp.Decode(malformed IFD0=0x%x): %v", badIFDOff, err)
 			}
 			assertPixelApprox(t, decoded, 32, 32, red, 1, littleEndian)
 			assertPixelApprox(t, decoded, 224, 224, yellow, 1, littleEndian)

@@ -30,7 +30,7 @@ type AvatarStore interface {
 	FetchAndProcess(ctx context.Context, rawURL string) ([]byte, error)
 	NewUserKey(userID public.UserID) (string, error)
 	NewTenantKey(tenantID public.TenantID) (string, error)
-	Put(ctx context.Context, key string, pngBytes []byte) error
+	Put(ctx context.Context, key string, webpBytes []byte) error
 	DeleteBestEffort(ctx context.Context, key string)
 }
 

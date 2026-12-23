@@ -17,7 +17,7 @@ import (
 const (
 	avatarRoutePattern           = public.AvatarRoutePrefix + "/{kind}/{id}/{file}"
 	avatarServeOpID              = "iam-get-avatar"
-	mediaTypeImagePNG            = "image/png"
+	mediaTypeImageWebP           = "image/webp"
 	avatarCacheControlImmutable  = "public, max-age=31536000, immutable"
 	avatarServingCSP             = "default-src 'none'; sandbox"
 	headerCrossOriginResourcePol = "Cross-Origin-Resource-Policy"
@@ -70,7 +70,7 @@ func (h *Handlers) handleGetAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Buffer the sanitized avatar (typically 15-120 KiB, hard-capped at 2 MiB) before sending 200 OK
+	// Buffer the sanitized avatar (typically 1-30 KiB, hard-capped at 2 MiB) before sending 200 OK
 	// so truncated chunked responses, zero-byte blobs, or mid-stream read errors never poison 1-year immutable caches.
 	data, readErr := io.ReadAll(io.LimitReader(body, public.AvatarMaxBytes+1))
 	if readErr != nil || len(data) == 0 || len(data) > public.AvatarMaxBytes {
@@ -131,7 +131,7 @@ func writeAvatarNotModifiedHeaders(w http.ResponseWriter, etag string) {
 
 func writeAvatarResponseHeaders(w http.ResponseWriter, etag string, contentLength int64) {
 	writeAvatarNotModifiedHeaders(w, etag)
-	w.Header().Set(httpkit.HeaderContentType, mediaTypeImagePNG)
+	w.Header().Set(httpkit.HeaderContentType, mediaTypeImageWebP)
 	w.Header().Set(headerContentDisposition, contentDispositionInline)
 	w.Header().Set(headerContentLength, strconv.FormatInt(contentLength, 10))
 }

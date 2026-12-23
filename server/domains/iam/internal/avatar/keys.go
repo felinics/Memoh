@@ -14,23 +14,23 @@ const (
 	// KindTenants is the object-key namespace segment for tenant avatars.
 	KindTenants = "tenants"
 
-	pngExtension = ".png"
+	webpExtension = ".webp"
 )
 
-// NewUserKey generates a versioned random PNG object key for userID.
+// NewUserKey generates a versioned random WebP object key for userID.
 func NewUserKey(userID public.UserID) (string, error) {
 	if userID.IsZero() {
 		return "", apperr.FieldError(public.CodeInvalidInput, "user_id is required", "user_id", apperr.ViolationRequired, "user_id is required")
 	}
-	return KindUsers + "/" + userID.String() + "/" + uuid.NewV7().String() + pngExtension, nil
+	return KindUsers + "/" + userID.String() + "/" + uuid.NewV7().String() + webpExtension, nil
 }
 
-// NewTenantKey generates a versioned random PNG object key for tenantID.
+// NewTenantKey generates a versioned random WebP object key for tenantID.
 func NewTenantKey(tenantID public.TenantID) (string, error) {
 	if tenantID.IsZero() {
 		return "", apperr.FieldError(public.CodeInvalidInput, "tenant_id is required", "tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
-	return KindTenants + "/" + tenantID.String() + "/" + uuid.NewV7().String() + pngExtension, nil
+	return KindTenants + "/" + tenantID.String() + "/" + uuid.NewV7().String() + webpExtension, nil
 }
 
 // ValidatePath validates raw HTTP route segments and returns the canonical S3 object key.
@@ -67,12 +67,12 @@ func validateKindAndID(kind, id string) error {
 }
 
 func validateAvatarFilename(file string) error {
-	stem, ok := strings.CutSuffix(file, pngExtension)
+	stem, ok := strings.CutSuffix(file, webpExtension)
 	if !ok {
 		return invalidAvatarPathError()
 	}
 	ver, err := uuid.Parse(stem)
-	if err != nil || ver == uuid.Nil() || !isUUIDv7(ver) || ver.String()+pngExtension != file {
+	if err != nil || ver == uuid.Nil() || !isUUIDv7(ver) || ver.String()+webpExtension != file {
 		return invalidAvatarPathError()
 	}
 	return nil

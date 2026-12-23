@@ -337,7 +337,7 @@ func (s *stubTransportService) UploadMyAvatar(_ context.Context, in public.Uploa
 		return public.User{}, s.uploadMyAvatarErr
 	}
 	u := s.users[0]
-	u.AvatarObjectKey = "users/" + u.ID.String() + "/01950000-0000-7000-8000-000000000001.png"
+	u.AvatarObjectKey = "users/" + u.ID.String() + "/01950000-0000-7000-8000-000000000001.webp"
 	s.users[0] = u
 	return u, nil
 }
@@ -460,7 +460,7 @@ func (s *stubTransportService) UploadTenantAvatar(_ context.Context, in public.U
 	if !ok {
 		return public.Tenant{}, apperr.New(apperr.KindNotFound, public.CodeTenantNotFound, "tenant not found")
 	}
-	tm.AvatarObjectKey = "tenants/" + tm.ID.String() + "/01950000-0000-7000-8000-000000000002.png"
+	tm.AvatarObjectKey = "tenants/" + tm.ID.String() + "/01950000-0000-7000-8000-000000000002.webp"
 	s.tenants[in.TenantID] = tm
 	return tm, nil
 }

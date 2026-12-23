@@ -91,7 +91,7 @@ func TestAvatarServingHeadersPathValidationAndConnectRPCs(t *testing.T) {
 		})),
 	)
 
-	// 1. Unauthenticated GET /auth/v1/avatars/{kind}/{id}/{file} serves immutable PNG with hardened CDN-clean headers
+	// 1. Unauthenticated GET /auth/v1/avatars/{kind}/{id}/{file} serves immutable WebP with hardened CDN-clean headers
 	//    (no Vary: Origin, no ACAO/ACAC, no Set-Cookie) and bypasses cookie session auth when a browser sends a same-site Cookie.
 	for _, key := range []string{userKey, tenantKey} {
 		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL()+public.AvatarRoutePrefix+"/"+key, nil)
@@ -114,7 +114,7 @@ func TestAvatarServingHeadersPathValidationAndConnectRPCs(t *testing.T) {
 			t.Fatalf("GET %s body mismatch: got %d bytes, want %d", key, len(body), len(samplePNG))
 		}
 		wantHeaders := map[string]string{
-			"Content-Type":                 "image/png",
+			"Content-Type":                 "image/webp",
 			"Content-Disposition":          "inline",
 			"Content-Length":               strconv.Itoa(len(samplePNG)),
 			"ETag":                         `"` + path.Base(key) + `"`,
@@ -201,12 +201,12 @@ func TestAvatarServingHeadersPathValidationAndConnectRPCs(t *testing.T) {
 	missingKey, _ := avatars.NewUserKey(public.NewUserID())
 	for _, badPath := range []string{
 		public.AvatarRoutePrefix + "/" + missingKey,
-		public.AvatarRoutePrefix + "/admins/" + uid.String() + "/" + uuid.NewV7().String() + ".png",
-		public.AvatarRoutePrefix + "/users/" + tid.String() + "/" + uuid.NewV7().String() + ".png",
-		public.AvatarRoutePrefix + "/users/" + uid.String() + "/" + uuid.NewV4().String() + ".png",
+		public.AvatarRoutePrefix + "/admins/" + uid.String() + "/" + uuid.NewV7().String() + ".webp",
+		public.AvatarRoutePrefix + "/users/" + tid.String() + "/" + uuid.NewV7().String() + ".webp",
+		public.AvatarRoutePrefix + "/users/" + uid.String() + "/" + uuid.NewV4().String() + ".webp",
 		public.AvatarRoutePrefix + "/users/" + uid.String() + "/" + uuid.NewV7().String() + ".svg",
-		public.AvatarRoutePrefix + "/users/..%2f" + uid.String() + "/" + uuid.NewV7().String() + ".png",
-		public.AvatarRoutePrefix + "/users/" + uid.String() + "/..%5c" + uuid.NewV7().String() + ".png",
+		public.AvatarRoutePrefix + "/users/..%2f" + uid.String() + "/" + uuid.NewV7().String() + ".webp",
+		public.AvatarRoutePrefix + "/users/" + uid.String() + "/..%5c" + uuid.NewV7().String() + ".webp",
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://api.local"+badPath, nil)
 		rec := httptest.NewRecorder()
@@ -445,13 +445,13 @@ func TestAvatarIfNoneMatchAndCDNModeA(t *testing.T) {
 	}
 
 	// Mismatched or malformed If-None-Match falls through to 200 OK.
-	for _, badINM := range []string{`"other.png"`, `w/` + etag, `"unclosed`, etag + `garbage`} {
+	for _, badINM := range []string{`"other.webp"`, `w/` + etag, `"unclosed`, etag + `garbage`} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://api.local"+avatarURLPath, nil)
 		req.Header.Set("If-None-Match", badINM)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), samplePNG) {
-			t.Fatalf("GET If-None-Match=%q status=%d len=%d, want 200 full PNG", badINM, rec.Code, rec.Body.Len())
+			t.Fatalf("GET If-None-Match=%q status=%d len=%d, want 200 full body", badINM, rec.Code, rec.Body.Len())
 		}
 	}
 

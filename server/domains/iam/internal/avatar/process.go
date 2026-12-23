@@ -6,20 +6,22 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	_ "image/gif"  // Register GIF decoder for avatar sanitization.
 	_ "image/jpeg" // Register JPEG decoder for avatar sanitization.
-	"image/png"
+	_ "image/png"  // Register PNG decoder for avatar sanitization.
 	"mime"
 	"net/http"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/akazwz/webp" // Also registers the WebP decoder for avatar sanitization.
 	xdraw "golang.org/x/image/draw"
-	_ "golang.org/x/image/webp" // Register WebP decoder for avatar sanitization.
 
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -38,19 +40,24 @@ const (
 	// OutputSize is the square output width and height in pixels for every stored avatar.
 	OutputSize = 256
 	// OutputContentType is the canonical MIME type for all re-encoded avatars.
-	OutputContentType = "image/png"
+	OutputContentType = "image/webp"
+	// OutputQuality is the lossy WebP quality (1-100) used for photographic avatars.
+	OutputQuality = 90
 
-	bytesPerPixel8BitRGBA   = 4
-	bytesPerPixel16BitRGBA  = 8
-	bytesPerPixel16BitGray  = 2
-	maxConcurrentDecodesCap = 4
-	decodeSlotWaitTimeout   = 5 * time.Second
+	bytesPerPixel8BitRGBA  = 4
+	bytesPerPixel16BitRGBA = 8
+	bytesPerPixel16BitGray = 2
+	// animatedWebPDecodeCopies budgets the canvas, the first frame, and its source planes, which all coexist
+	// while the first frame of an animated WebP is composed.
+	animatedWebPDecodeCopies = 3
+	maxConcurrentDecodesCap  = 4
+	decodeSlotWaitTimeout    = 5 * time.Second
 )
 
 var decodeSem = make(chan struct{}, defaultMaxConcurrentDecodes())
 
 // Process validates raw image bytes against size, magic-byte MIME, and dimension bounds,
-// center-crops to a square, resizes to 256x256, and re-encodes as a clean metadata-free PNG.
+// center-crops to a square, resizes to 256x256, and re-encodes as a clean metadata-free WebP.
 func Process(raw []byte) ([]byte, error) {
 	return ProcessContext(context.Background(), raw)
 }
@@ -66,6 +73,31 @@ func defaultMaxConcurrentDecodes() int {
 }
 
 func processWithSemaphore(ctx context.Context, raw []byte, sem chan struct{}, waitTimeout time.Duration) ([]byte, error) {
+	return containCodecPanic(func() ([]byte, error) {
+		return sanitizeAvatar(ctx, raw, sem, waitTimeout)
+	})
+}
+
+// containCodecPanic turns a panic in process into an error. Codecs parse untrusted bytes, so a codec bug must
+// fail only this avatar and never the surrounding request (external avatar ingest runs inside signup).
+func containCodecPanic(process func() ([]byte, error)) ([]byte, error) {
+	var (
+		out []byte
+		err error
+	)
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				out = nil
+				err = apperr.Wrap(fmt.Errorf("avatar codec panic: %v\n%s", r, debug.Stack()), apperr.KindInternal, public.CodeStoreFailed, "failed to process avatar image")
+			}
+		}()
+		out, err = process()
+	}()
+	return out, err
+}
+
+func sanitizeAvatar(ctx context.Context, raw []byte, sem chan struct{}, waitTimeout time.Duration) ([]byte, error) {
 	if err := validateRawAvatarInput(raw); err != nil {
 		return nil, err
 	}
@@ -86,7 +118,7 @@ func processWithSemaphore(ctx context.Context, raw []byte, sem chan struct{}, wa
 	if decodedFormat == "jpeg" {
 		orientation = readJPEGEXIFOrientation(raw)
 	}
-	return cropResizeAndEncodePNG(src, orientation)
+	return cropResizeAndEncodeWebP(src, orientation)
 }
 
 func acquireDecodeSlot(ctx context.Context, sem chan struct{}, waitTimeout time.Duration) (func(), error) {
@@ -160,10 +192,25 @@ func validateImageHeader(raw []byte) error {
 	if err := validateDimensions(cfg.Width, cfg.Height); err != nil {
 		return err
 	}
-	if int64(cfg.Width)*int64(cfg.Height)*decodedBytesPerPixel(cfg.ColorModel) > MaxDecodedBytes {
+	decodedBytes := int64(cfg.Width) * int64(cfg.Height) * decodedBytesPerPixel(cfg.ColorModel)
+	if isAnimatedWebP(raw) {
+		decodedBytes *= animatedWebPDecodeCopies
+	}
+	if decodedBytes > MaxDecodedBytes {
 		return invalidAvatarImage("avatar image decoded size exceeds allowed limit")
 	}
 	return nil
+}
+
+// isAnimatedWebP reports whether raw starts with an extended WebP header (RFC 9649) whose animation flag is set.
+func isAnimatedWebP(raw []byte) bool {
+	const (
+		flagsOffset   = 20
+		animationFlag = 0x02
+	)
+	return len(raw) > flagsOffset &&
+		string(raw[:4]) == "RIFF" && string(raw[8:16]) == "WEBPVP8X" &&
+		raw[flagsOffset]&animationFlag != 0
 }
 
 func decodedBytesPerPixel(cm color.Model) int64 {
@@ -205,7 +252,7 @@ func validateDimensions(w, h int) error {
 	return nil
 }
 
-func cropResizeAndEncodePNG(src image.Image, orientation int) ([]byte, error) {
+func cropResizeAndEncodeWebP(src image.Image, orientation int) ([]byte, error) {
 	bounds := src.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()
 	side := min(w, h)
@@ -224,11 +271,27 @@ func cropResizeAndEncodePNG(src image.Image, orientation int) ([]byte, error) {
 	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, cropRect, xdraw.Src, nil)
 	dst = applyOrientationRGBA(dst, orientation)
 
-	var out bytes.Buffer
-	if err := png.Encode(&out, dst); err != nil {
-		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to encode avatar image")
+	return encodeSmallestWebP(dst)
+}
+
+// encodeSmallestWebP encodes img both lossy and lossless and returns the smaller result: photos compress
+// best lossy, while flat logos are often smaller lossless and keep crisp edges.
+func encodeSmallestWebP(img image.Image) ([]byte, error) {
+	var lossy, lossless bytes.Buffer
+	if err := webp.Encode(&lossy, img, &webp.Options{Quality: OutputQuality}); err != nil {
+		return nil, encodeFailedError(err)
 	}
-	return out.Bytes(), nil
+	if err := webp.Encode(&lossless, img, &webp.Options{Lossless: true}); err != nil {
+		return nil, encodeFailedError(err)
+	}
+	if lossless.Len() <= lossy.Len() {
+		return lossless.Bytes(), nil
+	}
+	return lossy.Bytes(), nil
+}
+
+func encodeFailedError(err error) error {
+	return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to encode avatar image")
 }
 
 // ValidateDeclaredContentType rejects explicitly supplied non-image MIME types such as SVG or HTML

@@ -138,7 +138,7 @@ func validateIngestURL(raw string) error {
 	return nil
 }
 
-// Process validates declared content type (when provided) and sanitizes raw image bytes into a 256x256 PNG.
+// Process validates declared content type (when provided) and sanitizes raw image bytes into a 256x256 WebP.
 func (*Store) Process(ctx context.Context, raw []byte, declaredContentType string) ([]byte, error) {
 	if err := ValidateDeclaredContentType(declaredContentType); err != nil {
 		return nil, err
@@ -146,12 +146,12 @@ func (*Store) Process(ctx context.Context, raw []byte, declaredContentType strin
 	return ProcessContext(ctx, raw)
 }
 
-// NewUserKey allocates a versioned object key under users/<user_id>/<uuidv7>.png.
+// NewUserKey allocates a versioned object key under users/<user_id>/<uuidv7>.webp.
 func (*Store) NewUserKey(userID public.UserID) (string, error) {
 	return NewUserKey(userID)
 }
 
-// NewTenantKey allocates a versioned object key under tenants/<tenant_id>/<uuidv7>.png.
+// NewTenantKey allocates a versioned object key under tenants/<tenant_id>/<uuidv7>.webp.
 func (*Store) NewTenantKey(tenantID public.TenantID) (string, error) {
 	return NewTenantKey(tenantID)
 }
@@ -161,19 +161,19 @@ func (*Store) ValidatePath(kind, id, file string) (string, error) {
 	return ValidatePath(kind, id, file)
 }
 
-// Put uploads sanitized PNG bytes with immutable Cache-Control and inline Content-Disposition metadata
+// Put uploads sanitized WebP bytes with immutable Cache-Control and inline Content-Disposition metadata
 // to the validated avatar object key.
 // Underlying storage failures (including 403 access_denied or bucket misconfiguration) are mapped to a
 // sanitized retryable 503 dependency error so storage details never masquerade as customer RBAC denials.
-func (s *Store) Put(ctx context.Context, key string, pngBytes []byte) error {
+func (s *Store) Put(ctx context.Context, key string, webpBytes []byte) error {
 	if err := ValidateKey(key); err != nil {
 		return err
 	}
 	if err := s.storage.PutObject(ctx, storage.PutObjectInput{
 		Key:                key,
 		ContentType:        OutputContentType,
-		Body:               bytes.NewReader(pngBytes),
-		ContentLength:      int64(len(pngBytes)),
+		Body:               bytes.NewReader(webpBytes),
+		ContentLength:      int64(len(webpBytes)),
 		CacheControl:       CacheControlImmutable,
 		ContentDisposition: ContentDispositionInline,
 	}); err != nil {
@@ -199,7 +199,7 @@ func (s *Store) Head(ctx context.Context, key string) (int64, error) {
 	return info.ContentLength, nil
 }
 
-// Open fetches a stored avatar PNG stream and byte length by validated object key.
+// Open fetches a stored avatar WebP stream and byte length by validated object key.
 // Missing objects return 404 iam.avatar_not_found; all other storage failures (including 403 access_denied)
 // are mapped to a sanitized retryable 503 dependency error so storage details never leak to public callers.
 func (s *Store) Open(ctx context.Context, key string) (io.ReadCloser, int64, error) {
@@ -254,7 +254,7 @@ func avatarStorageUnavailableError() error {
 }
 
 // FetchAndProcess downloads an external HTTPS avatar URL via the SSRF-hardened client with a 5s timeout
-// and 2 MiB body cap, then sanitizes and re-encodes it into a 256x256 PNG.
+// and 2 MiB body cap, then sanitizes and re-encodes it into a 256x256 WebP.
 func (s *Store) FetchAndProcess(ctx context.Context, rawURL string) ([]byte, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	if err := validateIngestURL(trimmed); err != nil {

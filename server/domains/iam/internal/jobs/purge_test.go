@@ -213,7 +213,7 @@ func TestRegisterValidatesAndExecutesTasksSweeperAndCleanup(t *testing.T) {
 	if avatarDefaults.Unique == nil || !avatarDefaults.Unique.ByArgs || avatarDefaults.Unique.ByPeriod != shared.AvatarDeleteUniquePeriod {
 		t.Fatalf("unexpected avatar delete Unique policy: %+v", avatarDefaults.Unique)
 	}
-	avatarKey := "users/" + public.NewUserID().String() + "/" + uuid.NewV7().String() + ".png"
+	avatarKey := "users/" + public.NewUserID().String() + "/" + uuid.NewV7().String() + ".webp"
 	if err := reg.Execute(t.Context(), shared.AvatarDeleteJobArgs{ObjectKey: avatarKey}, kerneljobs.ExecMeta{}); err != nil {
 		t.Fatalf("Execute(AvatarDeleteJobArgs) failed: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestTenantPurgeSweeperFanoutContractAndFailClosedEnqueuer(t *testing.T) {
 	if err := offlineReg.RunPeriodic(t.Context(), shared.TenantPurgeSweeperID); err == nil {
 		t.Fatal("expected sweeper with nil Enqueuer to fail closed when overdue tenants exist")
 	}
-	if err := offlineReg.Execute(t.Context(), shared.AvatarDeleteJobArgs{ObjectKey: "users/usr_1/file.png"}, kerneljobs.ExecMeta{}); err == nil {
+	if err := offlineReg.Execute(t.Context(), shared.AvatarDeleteJobArgs{ObjectKey: "users/usr_1/file.webp"}, kerneljobs.ExecMeta{}); err == nil {
 		t.Fatal("expected AvatarDeleteJobArgs to fail closed when Avatars deleter is not configured")
 	}
 }

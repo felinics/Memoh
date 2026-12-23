@@ -158,9 +158,9 @@ func (f *FakeAvatarStore) ValidatePath(kind, id, file string) (string, error) {
 	return f.inner.ValidatePath(kind, id, file)
 }
 
-// Put writes sanitized PNG bytes to the in-memory object map.
-func (f *FakeAvatarStore) Put(ctx context.Context, key string, pngBytes []byte) error {
-	return f.inner.Put(ctx, key, pngBytes)
+// Put writes sanitized WebP bytes to the in-memory object map.
+func (f *FakeAvatarStore) Put(ctx context.Context, key string, webpBytes []byte) error {
+	return f.inner.Put(ctx, key, webpBytes)
 }
 
 // Head fetches avatar metadata from the in-memory object map without reading object bytes.

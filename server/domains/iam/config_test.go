@@ -884,7 +884,7 @@ func TestConfigAvatarStorageValidation(t *testing.T) {
 		t.Fatalf("expected negative max_upload_bytes on unconfigured avatar_storage to fail, got %v", err)
 	}
 
-	// Configured avatar_storage (both S3 and local) must allow at least AvatarMaxBytes and image/png.
+	// Configured avatar_storage (both S3 and local) must allow at least AvatarMaxBytes and image/webp.
 	for _, base := range []iam.Config{prodStor, localCfg} {
 		tooSmall := base
 		tooSmall.AvatarStorage.MaxUploadBytes = 1024
@@ -894,8 +894,8 @@ func TestConfigAvatarStorageValidation(t *testing.T) {
 
 		wrongMime := base
 		wrongMime.AvatarStorage.AllowedContentTypes = []string{"image/jpeg"}
-		if err := wrongMime.ValidateWithOptions(iam.ValidateOptions{IsDev: false}); err == nil || !strings.Contains(err.Error(), "image/png") {
-			t.Fatalf("expected driver=%s allowed_content_types omitting image/png to fail, got %v", base.AvatarStorage.Driver, err)
+		if err := wrongMime.ValidateWithOptions(iam.ValidateOptions{IsDev: false}); err == nil || !strings.Contains(err.Error(), "image/webp") {
+			t.Fatalf("expected driver=%s allowed_content_types omitting image/webp to fail, got %v", base.AvatarStorage.Driver, err)
 		}
 	}
 }

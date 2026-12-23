@@ -1074,7 +1074,7 @@ func (s *Service) ingestSignupAvatars(
 	if s.avatars == nil || strings.TrimSpace(externalURL) == "" {
 		return "", ""
 	}
-	pngBytes, err := s.avatars.FetchAndProcess(ctx, externalURL)
+	webpBytes, err := s.avatars.FetchAndProcess(ctx, externalURL)
 	if err != nil {
 		s.logger.WarnContext(ctx, "iam_signup_avatar_ingest_skipped", slog.String("error", err.Error()))
 		return "", ""
@@ -1084,7 +1084,7 @@ func (s *Service) ingestSignupAvatars(
 		s.logger.WarnContext(ctx, "iam_signup_avatar_key_failed", slog.String("error", err.Error()))
 		return "", ""
 	}
-	if putErr := s.avatars.Put(ctx, userKey, pngBytes); putErr != nil {
+	if putErr := s.avatars.Put(ctx, userKey, webpBytes); putErr != nil {
 		s.logger.WarnContext(ctx, "iam_signup_avatar_upload_failed", slog.String("error", putErr.Error()))
 		return "", ""
 	}
@@ -1096,7 +1096,7 @@ func (s *Service) ingestSignupAvatars(
 		s.logger.WarnContext(ctx, "iam_signup_tenant_avatar_key_failed", slog.String("error", err.Error()))
 		return userKey, ""
 	}
-	if putErr := s.avatars.Put(ctx, tenantKey, pngBytes); putErr != nil {
+	if putErr := s.avatars.Put(ctx, tenantKey, webpBytes); putErr != nil {
 		s.logger.WarnContext(ctx, "iam_signup_tenant_avatar_upload_failed", slog.String("error", putErr.Error()))
 		return userKey, ""
 	}

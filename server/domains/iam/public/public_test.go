@@ -316,7 +316,7 @@ func TestKillSwitchDefinitionsLeaveDefaultDescriptionEmpty(t *testing.T) {
 func TestAvatarBaseURLAndAvatarURL(t *testing.T) {
 	t.Parallel()
 
-	const key = "users/usr_123/019b0000-0000-7000-8000-000000000001.png"
+	const key = "users/usr_123/019b0000-0000-7000-8000-000000000001.webp"
 
 	// Mode A (external CDN base URL takes precedence over API public_base_url).
 	cdnBase := iampub.AvatarBaseURL("https://api.memoh.example/", "https://avatars.memoh.example/")

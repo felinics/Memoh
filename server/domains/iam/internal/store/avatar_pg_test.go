@@ -91,9 +91,9 @@ func TestAvatarMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		}))
 	}
 
-	userAKey := "users/" + userA.String() + "/" + uuid.NewV7().String() + ".png"
-	tenantAKey := "tenants/" + tenantA.String() + "/" + uuid.NewV7().String() + ".png"
-	tenantBKey := "tenants/" + tenantB.String() + "/" + uuid.NewV7().String() + ".png"
+	userAKey := "users/" + userA.String() + "/" + uuid.NewV7().String() + ".webp"
+	tenantAKey := "tenants/" + tenantA.String() + "/" + uuid.NewV7().String() + ".webp"
+	tenantBKey := "tenants/" + tenantB.String() + "/" + uuid.NewV7().String() + ".webp"
 
 	// role_app_tenant updates own user avatar and own tenant avatar.
 	mustSucceed(t, pools.App.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {

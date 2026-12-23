@@ -612,7 +612,7 @@ func (s *Service) UploadTenantAvatar(ctx context.Context, in public.UploadTenant
 	if err := s.rates.AllowBucket(ctx, rateLimitTenantAvatar, in.TenantID.String(), s.rates.AuthActionLimit()); err != nil {
 		return public.Tenant{}, err
 	}
-	pngBytes, err := s.avatars.Process(ctx, in.ImageData, in.ContentType)
+	webpBytes, err := s.avatars.Process(ctx, in.ImageData, in.ContentType)
 	if err != nil {
 		return public.Tenant{}, err
 	}
@@ -620,7 +620,7 @@ func (s *Service) UploadTenantAvatar(ctx context.Context, in public.UploadTenant
 	if err != nil {
 		return public.Tenant{}, err
 	}
-	if putErr := s.avatars.Put(ctx, newKey, pngBytes); putErr != nil {
+	if putErr := s.avatars.Put(ctx, newKey, webpBytes); putErr != nil {
 		return public.Tenant{}, putErr
 	}
 	updated, previousKey, err := s.commitTenantAvatarUpdate(ctx, in.TenantActor, newKey)

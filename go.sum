@@ -6,6 +6,8 @@ connectrpc.com/grpcreflect/v2 v2.0.0 h1:Ah7U5kSd/kslH5KFNS8jh/e3u6UYVoX7lwkjcIfS
 connectrpc.com/grpcreflect/v2 v2.0.0/go.mod h1:V7Hj+ibxuZH3667Ng2zKKvxJQJIri20iG50vzG7i8GM=
 connectrpc.com/otelconnect v0.12.1 h1:n1AY96Zf60J+k6b2oVrPtwhL5Airpij9E0dqwbUr6UM=
 connectrpc.com/otelconnect v0.12.1/go.mod h1:F4NHYi8oTpRNLwWsKfFKsNzmaFr3kb2vyMyp3SLWKNc=
+github.com/akazwz/webp v0.2.0 h1:SfBQUvevw4/A5bhTMjFERonOk9NtDf7VOPGL7fMQBxg=
+github.com/akazwz/webp v0.2.0/go.mod h1:wwtLwQL5d40htBPehbaJ2wJRooLoWiShhcfopfSamcI=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc h1:biVzkmvwrH8WK8raXaxBx6fRVTlJILwEwQGL1I/ByEI=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc/go.mod h1:paBWMcWSl3LHKBqUq+rly7CNSldXjb2rDl3JlRe0mD8=
 github.com/cenkalti/backoff/v7 v7.0.3 h1:oJlXCmDgfNcGYViwioz1cZ1kHebejP4OLfJ/gqMQVWA=

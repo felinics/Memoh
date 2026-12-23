@@ -65,7 +65,7 @@ type User struct {
 	EmailNormalized string
 	// DisplayName is the user human-readable name.
 	DisplayName string
-	// AvatarObjectKey is the internal object storage key for the user's sanitized PNG avatar, or empty when unset.
+	// AvatarObjectKey is the internal object storage key for the user's sanitized WebP avatar, or empty when unset.
 	AvatarObjectKey string
 	// Status tracks whether the user account is active, suspended, or deleted.
 	Status UserStatus
@@ -89,7 +89,7 @@ type Tenant struct {
 	Slug string
 	// DisplayName is the human-readable name of the tenant.
 	DisplayName string
-	// AvatarObjectKey is the internal object storage key for the tenant's sanitized PNG avatar, or empty when unset.
+	// AvatarObjectKey is the internal object storage key for the tenant's sanitized WebP avatar, or empty when unset.
 	AvatarObjectKey string
 	// CreatedBy identifies the user that originally created the tenant.
 	CreatedBy UserID
