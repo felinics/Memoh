@@ -15,7 +15,9 @@ import (
 func TestAdmitPublishesTurnPositionOnTheRunView(t *testing.T) {
 	fixture := newAdmitFixture(t)
 	in := fixture.input("invocation-position", "payload")
+	var reserved RunHandle
 	in.Execution.Admission = func(_ context.Context, handle RunHandle) (RunAdmissionView, error) {
+		reserved = handle
 		return RunAdmissionView{RequestUserTurn: &chatview.UITurn{
 			TurnID: handle.TurnID, Role: "user", Text: "hello", Timestamp: time.Now(),
 		}}, nil
@@ -27,6 +29,10 @@ func TestAdmitPublishesTurnPositionOnTheRunView(t *testing.T) {
 	}
 	if admission.TurnPosition <= 0 {
 		t.Fatalf("admission turn position = %d, want a positive slot", admission.TurnPosition)
+	}
+
+	if reserved.TurnID != admission.TurnID || reserved.TurnPosition != admission.TurnPosition {
+		t.Fatalf("builder received turn %s/%d, want %s/%d", reserved.TurnID, reserved.TurnPosition, admission.TurnID, admission.TurnPosition)
 	}
 
 	snapshot, err := fixture.manager.Snapshot(context.Background(), testBotID, testSessionID)

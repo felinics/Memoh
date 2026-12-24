@@ -116,7 +116,7 @@ func (m *Manager) endUnreservedWaitingDecision(ctx context.Context, run ledger.R
 		slog.String("run_id", run.RunID), slog.Any("error", cause))
 	handle := RunHandle{
 		BotID: run.BotID, SessionID: run.SessionID, RunID: run.RunID, OwnerID: m.ownerID,
-		TurnID: run.TurnID, FencingToken: run.FencingToken,
+		TurnID: run.TurnID, TurnPosition: run.TurnPosition, FencingToken: run.FencingToken,
 	}.normalized()
 	terminal, err := m.finalizeLedgerRunFromState(ctx, handle, RunStatusLost, runErrorBackendLost, ledger.StateWaitingDecision)
 	if terminal.RunID != "" {
@@ -194,7 +194,7 @@ func (m *Manager) reserveRecoveredWaitingDecision(ctx context.Context, run ledge
 	generation := m.newGeneration()
 	handle := RunHandle{
 		BotID: run.BotID, SessionID: run.SessionID, RunID: run.RunID, OwnerID: m.ownerID,
-		TurnID: run.TurnID, Generation: generation, FencingToken: run.FencingToken,
+		TurnID: run.TurnID, TurnPosition: run.TurnPosition, Generation: generation, FencingToken: run.FencingToken,
 	}.normalized()
 	lifecycleBase := runtimefence.WithContext(context.WithoutCancel(ctx), runtimefence.Fence{
 		BotID: handle.BotID, SessionID: handle.SessionID, Token: handle.FencingToken,
@@ -203,7 +203,7 @@ func (m *Manager) reserveRecoveredWaitingDecision(ctx context.Context, run ledge
 	ctrl := &runControl{
 		botID: handle.BotID, sessionID: handle.SessionID, runID: handle.RunID,
 		ownerID: m.ownerID,
-		turnID:  handle.TurnID, generation: handle.Generation, fencingToken: handle.FencingToken,
+		turnID:  handle.TurnID, turnPosition: handle.TurnPosition, generation: handle.Generation, fencingToken: handle.FencingToken,
 		lifecycleCtx: lifecycleCtx, lifecycleCancel: lifecycleCancel,
 		converter:    chatview.NewUIMessageStreamConverter(),
 		leaseChanged: make(chan struct{}, 1),

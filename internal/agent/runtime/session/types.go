@@ -172,9 +172,10 @@ type RunHandle struct {
 	// OwnerID identifies the live execution owner for queue claims. It is
 	// intentionally carried with the handle so claim CAS checks use the same
 	// owner identity as the session runtime.
-	OwnerID    string
-	TurnID     string
-	Generation string
+	OwnerID      string
+	TurnID       string
+	TurnPosition int64
+	Generation   string
 	// FencingToken is the ledger ownership token for this run. Callers need it
 	// to fence their own durable writes, which is why it travels with the
 	// handle rather than staying inside the runtime. It is zero for runs

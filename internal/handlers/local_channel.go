@@ -1500,10 +1500,11 @@ type wsAdmittedTurn struct {
 // per-attempt ids. Field order is the encoding order, so equal submissions
 // encode equal.
 type wsSubmission struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id"`
-	Text      string `json:"text,omitempty"`
-	TurnID    string `json:"turn_id,omitempty"`
+	Kind      string   `json:"kind"`
+	SessionID string   `json:"session_id"`
+	Text      string   `json:"text,omitempty"`
+	Skills    []string `json:"skills,omitempty"`
+	TurnID    string   `json:"turn_id,omitempty"`
 	// Attachments is a digest rather than the files themselves. Two submissions
 	// differ if their attachments differ, which is all the fingerprint needs,
 	// and the durable row does not carry inlined uploads to learn it.
@@ -2346,34 +2347,21 @@ func (h *LocalChannelHandler) HandleWebSocket(c echo.Context) error {
 			cmd.ReasoningEffort = strings.TrimSpace(msg.ReasoningEffort)
 			cmd.WorkspaceTargetID = workspaceTargetID
 			cmd.AgentCommand = decision.AgentCommand
-			var ingestedActivationAttachments []turn.Attachment
-			persistedUserMessageID := ""
-			var preparedActivationReq *application.ChatRequest
-			if hasSkillActivation {
-				// The persisted user turn is deduplicated by the client's
-				// invocation id: it exists before any run does, and the
-				// invocation is precisely the key a redelivery would repeat.
-				cmd.ExternalMessageID = ref.InvocationID
-				ingestedActivationAttachments = h.ingestWSInboundAttachments(streamBaseCtx, botID, chatAttachments)
-				userReq := application.ChatRequestFromCommand(cmd)
-				userReq.RawQuery = userVisibleText
-				userReq.Attachments = ingestedActivationAttachments
-				preparedReq, persisted, persistErr := h.agentService.ApplyUserMessageHookAndPersistUserTurn(streamBaseCtx, userReq)
-				if persistErr != nil {
-					failWSRequest(streamBaseCtx, h.logger, writer, botID, ref, "ws.message", persistErr)
-					releaseActiveWSTurnNow()
-					continue
-				}
-				preparedActivationReq = &preparedReq
-				persistedUserMessageID = persisted.ID
-				cmd.UserMessagePersisted = true
-			}
 			submission := wsSubmission{
 				Kind:        "message",
 				SessionID:   sessionID,
 				Text:        userVisibleText,
 				Attachments: digestWSAttachments(msg.Attachments),
-			}.encode()
+			}
+			req := application.ChatRequestFromCommand(cmd)
+			req.RawQuery = userVisibleText
+			req.Attachments = chatAttachments
+			if skillActivation != nil {
+				req.ExternalMessageID = ref.InvocationID
+				for _, skill := range skillActivation.Skills {
+					submission.Skills = append(submission.Skills, skill.Name)
+				}
+			}
 			messageAdmission := &wsMessageAdmission{
 				handler: h,
 				botID:   botID,
@@ -2387,15 +2375,11 @@ func (h *LocalChannelHandler) HandleWebSocket(c echo.Context) error {
 					SenderUserID:      channelIdentityID,
 					ExternalMessageID: ref.InvocationID,
 				},
-				attachments: chatAttachments,
+				chatRequest: req,
 			}
-			if hasSkillActivation {
-				messageAdmission.attachments = ingestedActivationAttachments
-				messageAdmission.attachmentsPrepared = true
-			}
-			h.startWSStream(streamBaseCtx, connCtx, writer, botID, ref, "ws.message", submission, messageAdmission.build, releaseActiveWSTurn,
+			h.startWSStream(streamBaseCtx, connCtx, writer, botID, ref, "ws.message", submission.encode(), messageAdmission.build, releaseActiveWSTurn,
 				func(ctx context.Context, runRef wsTurnRef, admittedTurn wsAdmittedTurn, eventCh chan<- application.WSStreamEvent, abortCh <-chan struct{}) (application.RunOutcome, error) {
-					req := application.ChatRequestFromCommand(cmd)
+					req := messageAdmission.chatRequest
 					req.OnModelPreferenceSettled = func() {
 						writer.SendJSON(wsOutboundEvent{
 							Type:         "model_preference_settled",
@@ -2407,24 +2391,9 @@ func (h *LocalChannelHandler) HandleWebSocket(c echo.Context) error {
 					req.RunID = runRef.RunID
 					req.TurnID = admittedTurn.TurnID
 					req.TurnPosition = admittedTurn.Position
-					req.RawQuery = userVisibleText
-					req.PersistedUserMessageID = persistedUserMessageID
-					req.Attachments = messageAdmission.preparedAttachments()
 					req.RunHandle = admittedTurn.Handle
 					req.InjectCh = admittedTurn.InjectCh
 					req.QueueSteerEnabled = admittedTurn.InjectCh != nil
-					if preparedActivationReq != nil {
-						req.Messages = preparedActivationReq.Messages
-						req.Query = preparedActivationReq.Query
-						req.ModelQuery = preparedActivationReq.ModelQuery
-						req.RawQuery = preparedActivationReq.RawQuery
-						req.UserVisibleText = preparedActivationReq.UserVisibleText
-						req.SkillActivation = preparedActivationReq.SkillActivation
-						req.RequestedSkills = preparedActivationReq.RequestedSkills
-						req.PersistedUserMessageID = preparedActivationReq.PersistedUserMessageID
-						req.WorkspaceTargetID = preparedActivationReq.WorkspaceTargetID
-						req.WorkspaceTarget = preparedActivationReq.WorkspaceTarget
-					}
 					return h.agentService.StreamChatWS(ctx, req, eventCh, abortCh)
 				},
 			)

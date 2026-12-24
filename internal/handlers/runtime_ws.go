@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/felinics/memoh/internal/agent/application"
 	"github.com/felinics/memoh/internal/agent/runtime/native"
 	sessionruntime "github.com/felinics/memoh/internal/agent/runtime/session"
 	"github.com/felinics/memoh/internal/agent/turn"
@@ -101,31 +102,33 @@ func (h *LocalChannelHandler) sessionRuntimeController() runtimeControlRouter {
 	return controller
 }
 
-// wsMessageAdmission owns the one prepared attachment set shared by the
-// runtime projection and the eventual history write. Normal uploads are
-// ingested only after admission wins; skill activations pass an already
-// prepared set.
+// wsMessageAdmission prepares the request only for the winning invocation.
+// Replays must not ingest uploads, run hooks or append another user message.
 type wsMessageAdmission struct {
-	handler             *LocalChannelHandler
-	botID               string
-	request             chatview.UITurn
-	attachments         []turn.Attachment
-	attachmentsPrepared bool
+	handler     *LocalChannelHandler
+	botID       string
+	request     chatview.UITurn
+	chatRequest application.ChatRequest
 }
 
 func (a *wsMessageAdmission) build(ctx context.Context, handle sessionruntime.RunHandle) (sessionruntime.RunAdmissionView, error) {
-	if !a.attachmentsPrepared {
-		a.attachments = a.handler.ingestWSInboundAttachments(ctx, a.botID, a.attachments)
-		a.attachmentsPrepared = true
+	req := a.chatRequest
+	req.Attachments = a.handler.ingestWSInboundAttachments(ctx, a.botID, req.Attachments)
+	if req.SkillActivation != nil {
+		// Skill history is written before execution. Use the same ledger slot
+		// as the live projection instead of allocating a second turn.
+		req.RunID, req.TurnID, req.TurnPosition = handle.RunID, handle.TurnID, &handle.TurnPosition
+		prepared, _, err := a.handler.agentService.ApplyUserMessageHookAndPersistUserTurn(ctx, req)
+		if err != nil {
+			return sessionruntime.RunAdmissionView{}, err
+		}
+		req = prepared
 	}
+	a.chatRequest = req
 	request := a.request
 	request.TurnID = handle.TurnID
-	request.Attachments = chatview.UIAttachmentsFromTurnAttachments(a.botID, a.attachments)
+	request.Attachments = chatview.UIAttachmentsFromTurnAttachments(a.botID, req.Attachments)
 	return sessionruntime.RunAdmissionView{RequestUserTurn: &request}, nil
-}
-
-func (a *wsMessageAdmission) preparedAttachments() []turn.Attachment {
-	return a.attachments
 }
 
 // wsReplacementAdmission publishes a validated retry/edit boundary as part of

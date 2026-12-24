@@ -225,12 +225,12 @@ func TestAdmitWSTurnBuildsNormalMessageRequestUserTurn(t *testing.T) {
 			SenderUserID:      "user-1",
 			ExternalMessageID: "invocation-1",
 		},
-		attachments: []turn.Attachment{{
+		chatRequest: application.ChatRequest{Attachments: []turn.Attachment{{
 			Type:   "file",
 			Name:   "notes.txt",
 			Mime:   "text/plain",
 			Base64: "not-runtime-state",
-		}},
+		}}},
 	}
 
 	_, ok, _ := admitWSTestTurn(t, handler, wsAdmissionTestRef(), wsAdmissionTestSubmission(),
@@ -260,7 +260,7 @@ func TestAdmitWSTurnBuildsNormalMessageRequestUserTurn(t *testing.T) {
 		requestTurn.Attachments[0].Mime != "text/plain" {
 		t.Fatalf("request user turn attachments = %#v", requestTurn.Attachments)
 	}
-	prepared := messageAdmission.preparedAttachments()
+	prepared := messageAdmission.chatRequest.Attachments
 	if len(prepared) != 1 || prepared[0].Base64 != "not-runtime-state" {
 		t.Fatalf("prepared execution attachments = %#v", prepared)
 	}
