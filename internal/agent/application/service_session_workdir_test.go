@@ -19,8 +19,8 @@ func (s sessionWorkdirSessionService) Get(context.Context, string) (sessionpkg.T
 	return s.thread, nil
 }
 
-func (s sessionWorkdirSessionService) UpdateTitle(context.Context, string, string) (sessionpkg.Thread, error) {
-	return s.thread, nil
+func (sessionWorkdirSessionService) UpdateTitleIfUnchanged(context.Context, string, string, string) (bool, error) {
+	return true, nil
 }
 
 func (s sessionWorkdirSessionService) UpdateMetadata(context.Context, string, map[string]any) (sessionpkg.Thread, error) {

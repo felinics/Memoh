@@ -1649,16 +1649,18 @@ const updateSessionTitle = `-- name: UpdateSessionTitle :one
 UPDATE bot_sessions
 SET title = $1, updated_at = now()
 WHERE team_id = public.memoh_current_team_id() AND id = $2 AND deleted_at IS NULL
+  AND ($3::text IS NULL OR title = $3)
 RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
 `
 
 type UpdateSessionTitleParams struct {
-	Title string      `json:"title"`
-	ID    pgtype.UUID `json:"id"`
+	Title         string      `json:"title"`
+	ID            pgtype.UUID `json:"id"`
+	ExpectedTitle pgtype.Text `json:"expected_title"`
 }
 
 func (q *Queries) UpdateSessionTitle(ctx context.Context, arg UpdateSessionTitleParams) (BotSession, error) {
-	row := q.db.QueryRow(ctx, updateSessionTitle, arg.Title, arg.ID)
+	row := q.db.QueryRow(ctx, updateSessionTitle, arg.Title, arg.ID, arg.ExpectedTitle)
 	var i BotSession
 	err := row.Scan(
 		&i.ID,
@@ -1704,6 +1706,7 @@ WHERE team_id = public.memoh_current_team_id()
   AND bot_id = $3
   AND runtime_fencing_token = $4
   AND deleted_at IS NULL
+  AND ($5::text IS NULL OR title = $5)
 RETURNING id, bot_id, route_id, channel_type, type, session_mode, runtime_type, runtime_metadata, preferred_chat_model_id, preferred_reasoning_effort, preferred_external_model_id, model_preference_revision, visibility, title, metadata, next_turn_position, history_checkpoint_id, runtime_fencing_token, runtime_reset_token, runtime_reset_expires_at, runtime_config_epoch, parent_session_id, created_by_user_id, attention_at, attention_kind, created_at, updated_at, deleted_at, team_id, workdir_id, bot_agent_id
 `
 
@@ -1712,6 +1715,7 @@ type UpdateSessionTitleWithRuntimeFenceParams struct {
 	ID                  pgtype.UUID `json:"id"`
 	BotID               pgtype.UUID `json:"bot_id"`
 	RuntimeFencingToken int64       `json:"runtime_fencing_token"`
+	ExpectedTitle       pgtype.Text `json:"expected_title"`
 }
 
 func (q *Queries) UpdateSessionTitleWithRuntimeFence(ctx context.Context, arg UpdateSessionTitleWithRuntimeFenceParams) (BotSession, error) {
@@ -1720,6 +1724,7 @@ func (q *Queries) UpdateSessionTitleWithRuntimeFence(ctx context.Context, arg Up
 		arg.ID,
 		arg.BotID,
 		arg.RuntimeFencingToken,
+		arg.ExpectedTitle,
 	)
 	var i BotSession
 	err := row.Scan(

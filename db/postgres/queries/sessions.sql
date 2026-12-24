@@ -464,6 +464,7 @@ ORDER BY updated_at DESC;
 UPDATE bot_sessions
 SET title = sqlc.arg(title), updated_at = now()
 WHERE team_id = public.memoh_current_team_id() AND id = sqlc.arg(id) AND deleted_at IS NULL
+  AND (sqlc.narg(expected_title)::text IS NULL OR title = sqlc.narg(expected_title))
 RETURNING *;
 
 -- name: UpdateSessionTitleWithRuntimeFence :one
@@ -474,6 +475,7 @@ WHERE team_id = public.memoh_current_team_id()
   AND bot_id = sqlc.arg(bot_id)
   AND runtime_fencing_token = sqlc.arg(runtime_fencing_token)
   AND deleted_at IS NULL
+  AND (sqlc.narg(expected_title)::text IS NULL OR title = sqlc.narg(expected_title))
 RETURNING *;
 
 -- name: UpdateSessionMetadata :one

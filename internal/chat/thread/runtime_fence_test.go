@@ -102,3 +102,23 @@ func runtimeFenceSessionRow(sessionID, botID pgtype.UUID) dbsqlc.BotSession {
 		Metadata:        []byte(`{}`),
 	}
 }
+
+func TestBackgroundTitlePreservesConcurrentRename(t *testing.T) {
+	const botID = "11111111-1111-1111-1111-111111111111"
+	const sessionID = "22222222-2222-2222-2222-222222222222"
+	q := &runtimeFenceSessionQueries{err: pgx.ErrNoRows}
+	service := NewService(nil, q, nil)
+	ctx := runtimefence.WithContext(t.Context(), runtimefence.Fence{BotID: botID, SessionID: sessionID, Token: 9})
+	for _, expected := range []string{"", "fallback"} {
+		updated, err := service.UpdateTitleIfUnchanged(ctx, sessionID, expected, "generated")
+		if err != nil || updated {
+			t.Fatalf("lost conditional write: updated=%v err=%v", updated, err)
+		}
+		if q.titleParams == nil || q.titleParams.RuntimeFencingToken != 9 || !q.titleParams.ExpectedTitle.Valid || q.titleParams.ExpectedTitle.String != expected {
+			t.Fatalf("unexpected parameters: %#v", q.titleParams)
+		}
+	}
+	if _, err := service.UpdateTitle(ctx, sessionID, "manual"); !errors.Is(err, runtimefence.ErrStale) || q.titleParams.ExpectedTitle.Valid {
+		t.Fatalf("unconditional write: %v, %#v", err, q.titleParams)
+	}
+}

@@ -745,6 +745,7 @@ func (s *Service) Chat(ctx context.Context, req ChatRequest) (ChatResponse, erro
 		}
 	}
 
+	s.maybeTitleFromReply(ctx, req, result.Messages)
 	return ChatResponse{
 		Messages: outputMessages,
 		Model:    rc.model.ModelID,

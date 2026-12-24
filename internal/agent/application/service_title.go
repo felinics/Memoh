@@ -76,7 +76,7 @@ User: `
 // SessionService is the interface the application service uses for session metadata updates.
 type SessionService interface {
 	Get(ctx context.Context, sessionID string) (session.Thread, error)
-	UpdateTitle(ctx context.Context, sessionID, title string) (session.Thread, error)
+	UpdateTitleIfUnchanged(ctx context.Context, sessionID, expected, title string) (bool, error)
 	UpdateMetadata(ctx context.Context, sessionID string, metadata map[string]any) (session.Thread, error)
 	MergeRuntimeMetadata(ctx context.Context, sessionID, runtimeType string, delta map[string]any) (session.Thread, error)
 	ExternalIdentity(ctx context.Context, sess session.Thread) (session.ExternalIdentity, error)
@@ -91,6 +91,36 @@ func (s *Service) SetSessionService(service SessionService) {
 // such as session title updates.
 func (s *Service) SetEventPublisher(p messageevent.Publisher) {
 	s.eventPublisher = p
+}
+
+// maybeTitleFromReply runs only after a successful attachment-only turn.
+// Use visible answer text, never the attachment payload, reasoning, or tool output.
+func (s *Service) maybeTitleFromReply(ctx context.Context, req ChatRequest, messages []sdk.Message) {
+	// Query may include a server-generated attachment header even without a caption.
+	if req.SkipTitleGeneration || len(req.Attachments) == 0 || strings.TrimSpace(req.RawQuery) != "" || req.UserMessageKind == UserMessageKindSkillActivation {
+		return
+	}
+	if text := replyTitleText(messages); text != "" {
+		s.maybeGenerateSessionTitle(context.WithoutCancel(ctx), req, text)
+	}
+}
+
+func replyTitleText(messages []sdk.Message) string {
+	for _, msg := range messages {
+		if msg.Role != "assistant" || len(toolCallParts(msg)) > 0 {
+			continue
+		}
+		for _, part := range msg.Content {
+			text, ok := part.(sdk.TextPart)
+			if !ok {
+				continue
+			}
+			if snippet := strings.TrimSpace(stripMarkdown(text.Text)); snippet != "" {
+				return snippet
+			}
+		}
+	}
+	return ""
 }
 
 // maybeGenerateSessionTitle starts a background unit that gives the session
@@ -109,13 +139,14 @@ func (s *Service) maybeGenerateSessionTitle(ctx context.Context, req ChatRequest
 	if userQuery == "" {
 		return
 	}
+	botID := req.BotID
 	job.Go(ctx, s.logger, "agent.title", job.Options{}, func(ctx context.Context) error {
-		return s.generateSessionTitle(ctx, req, sessionID, userQuery)
-	}, slog.String("bot_id", req.BotID), slog.String("session_id", sessionID))
+		return s.generateSessionTitle(ctx, botID, sessionID, userQuery)
+	}, slog.String("bot_id", botID), slog.String("session_id", sessionID))
 }
 
 // generateSessionTitle is the body of one title unit.
-func (s *Service) generateSessionTitle(ctx context.Context, req ChatRequest, sessionID, userQuery string) error {
+func (s *Service) generateSessionTitle(ctx context.Context, botID, sessionID, userQuery string) error {
 	sess, err := s.sessionService.Get(ctx, sessionID)
 	if err != nil {
 		return errs.Wrap(err, "get session")
@@ -129,15 +160,25 @@ func (s *Service) generateSessionTitle(ctx context.Context, req ChatRequest, ses
 		return nil
 	}
 
-	// Persist a prompt-derived title immediately so a brand-new session is never
-	// left "Untitled" — before (or without) the LLM title model. The sidebar
-	// shows the user's first prompt right away; if a title model is configured
-	// and the LLM succeeds below, it upgrades this.
+	// Use the first caption or visible reply while the model runs. Only
+	// upgrade that fallback if the user has not renamed the session.
 	if strings.TrimSpace(sess.Title) == "" {
-		s.applyFallbackTitle(ctx, req, sessionID, userQuery)
+		if fallback := fallbackSessionTitle(userQuery); fallback != "" {
+			updated, err := s.sessionService.UpdateTitleIfUnchanged(ctx, sessionID, sess.Title, fallback)
+			switch {
+			case err != nil:
+				result := errlog.Event(ctx, "agent.title", errs.Wrap(err, "apply fallback title", slog.String("session_id", sessionID)), errlog.Options{})
+				s.logger.LogAttrs(ctx, result.Level, "title gen: failed to apply fallback title", result.Attrs()...)
+			case !updated:
+				return nil
+			default:
+				sess.Title = fallback
+				s.publishSessionTitleUpdated(botID, sessionID, fallback)
+			}
+		}
 	}
 
-	titleModelID, ownerUserID, err := s.resolveTitleModel(ctx, req.BotID)
+	titleModelID, ownerUserID, err := s.resolveTitleModel(ctx, botID)
 	if err != nil {
 		return errs.Wrap(err, "load title model profile")
 	}
@@ -157,10 +198,13 @@ func (s *Service) generateSessionTitle(ctx context.Context, req ChatRequest, ses
 		return err
 	}
 
-	if _, err := s.sessionService.UpdateTitle(ctx, sessionID, title); err != nil {
+	updated, err := s.sessionService.UpdateTitleIfUnchanged(ctx, sessionID, sess.Title, title)
+	if err != nil {
 		return errs.Wrap(err, "update session title")
 	}
-	s.publishSessionTitleUpdated(req.BotID, sessionID, title)
+	if updated {
+		s.publishSessionTitleUpdated(botID, sessionID, title)
+	}
 	return nil
 }
 
@@ -424,23 +468,4 @@ func fallbackSessionTitle(userQuery string) string {
 		return truncated + "…"
 	}
 	return firstLine
-}
-
-// applyFallbackTitle persists a prompt-derived title for a session that would
-// otherwise stay untitled, then publishes it so clients replace the
-// "Untitled" placeholder immediately. No-op when the prompt yields no usable
-// text.
-func (s *Service) applyFallbackTitle(ctx context.Context, req ChatRequest, sessionID, userQuery string) {
-	title := fallbackSessionTitle(userQuery)
-	if title == "" {
-		return
-	}
-	if _, err := s.sessionService.UpdateTitle(ctx, sessionID, title); err != nil {
-		// The LLM title below can still replace it.
-		result := errlog.Event(ctx, "agent.title", errs.Wrap(err, "apply fallback title", slog.String("session_id", sessionID)), errlog.Options{})
-		s.logger.LogAttrs(ctx, result.Level, "title gen: failed to apply fallback title", result.Attrs()...)
-		return
-	}
-	s.logger.InfoContext(ctx, "title gen: applied fallback title", slog.String("session_id", sessionID), slog.String("title", title))
-	s.publishSessionTitleUpdated(req.BotID, sessionID, title)
 }
