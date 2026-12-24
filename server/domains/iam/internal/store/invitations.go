@@ -9,6 +9,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
 // SetInviteTokenSHA256 enables digest-scoped invitation discovery on this transaction only.
@@ -106,60 +107,48 @@ func (s *Store) RevokeTenantInvitation(ctx context.Context, tx db.Tx, tenantID p
 // ListTenantInvitations returns filtered, keyset-paginated invitations for the selected tenant.
 func (s *Store) ListTenantInvitations(ctx context.Context, r db.Reader, filter ListTenantInvitationsFilter) ([]public.TenantInvitation, error) {
 	conn := raw.UnwrapReader(r)
-	switch {
-	case filter.CursorTs == nil || filter.CursorID == nil:
-		rows, err := s.q.ListTenantInvitationsFirst(ctx, conn, sqlcgen.ListTenantInvitationsFirstParams{
-			TenantID:  filter.TenantID.UUID(),
-			Statuses:  filter.Statuses,
-			Now:       filter.Now,
-			QueryLike: filter.QueryLike,
-			PageLimit: filter.Limit,
-		})
-		if err != nil {
-			return nil, storeError(err, "failed to list tenant invitations")
-		}
-		out := make([]public.TenantInvitation, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainInvitation(sqlcgen.InsertTenantInvitationRow(row)))
-		}
-		return out, nil
-	case filter.Backward:
-		rows, err := s.q.ListTenantInvitationsAscSeek(ctx, conn, sqlcgen.ListTenantInvitationsAscSeekParams{
-			TenantID:  filter.TenantID.UUID(),
-			Statuses:  filter.Statuses,
-			Now:       filter.Now,
-			QueryLike: filter.QueryLike,
-			CursorTs:  filter.CursorTs.UTC(),
-			CursorID:  *filter.CursorID,
-			PageLimit: filter.Limit,
-		})
-		if err != nil {
-			return nil, storeError(err, "failed to list tenant invitations")
-		}
-		out := make([]public.TenantInvitation, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainInvitation(sqlcgen.InsertTenantInvitationRow(row)))
-		}
-		return out, nil
-	default:
-		rows, err := s.q.ListTenantInvitationsDescSeek(ctx, conn, sqlcgen.ListTenantInvitationsDescSeekParams{
-			TenantID:  filter.TenantID.UUID(),
-			Statuses:  filter.Statuses,
-			Now:       filter.Now,
-			QueryLike: filter.QueryLike,
-			CursorTs:  filter.CursorTs.UTC(),
-			CursorID:  *filter.CursorID,
-			PageLimit: filter.Limit,
-		})
-		if err != nil {
-			return nil, storeError(err, "failed to list tenant invitations")
-		}
-		out := make([]public.TenantInvitation, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainInvitation(sqlcgen.InsertTenantInvitationRow(row)))
-		}
-		return out, nil
+	out, err := pagination.DispatchFixedByFlag(
+		pagination.SortDesc,
+		filter.CursorTs != nil && filter.CursorID != nil,
+		filter.Backward,
+		pagination.FixedFlagQueries[public.TenantInvitation]{
+			First:    bindQuery(ctx, conn, filter, s.q.ListTenantInvitationsFirst, invitationFirstParams, mapInvitationFirstRow),
+			AscSeek:  bindQuery(ctx, conn, filter, s.q.ListTenantInvitationsAscSeek, invitationAscParams, mapInvitationAscRow),
+			DescSeek: bindQuery(ctx, conn, filter, s.q.ListTenantInvitationsDescSeek, invitationDescParams, mapInvitationDescRow),
+		},
+	)
+	return out, storeError(err, "failed to list tenant invitations")
+}
+
+func invitationFirstParams(filter ListTenantInvitationsFilter) sqlcgen.ListTenantInvitationsFirstParams {
+	return sqlcgen.ListTenantInvitationsFirstParams{
+		TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+		QueryLike: filter.QueryLike, PageLimit: filter.Limit,
 	}
+}
+
+func invitationAscParams(filter ListTenantInvitationsFilter) sqlcgen.ListTenantInvitationsAscSeekParams {
+	return sqlcgen.ListTenantInvitationsAscSeekParams{
+		TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+		QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
+		CursorID: *filter.CursorID, PageLimit: filter.Limit,
+	}
+}
+
+func invitationDescParams(filter ListTenantInvitationsFilter) sqlcgen.ListTenantInvitationsDescSeekParams {
+	return sqlcgen.ListTenantInvitationsDescSeekParams(invitationAscParams(filter))
+}
+
+func mapInvitationFirstRow(row sqlcgen.ListTenantInvitationsFirstRow) public.TenantInvitation {
+	return toDomainInvitation(sqlcgen.InsertTenantInvitationRow(row))
+}
+
+func mapInvitationAscRow(row sqlcgen.ListTenantInvitationsAscSeekRow) public.TenantInvitation {
+	return toDomainInvitation(sqlcgen.InsertTenantInvitationRow(row))
+}
+
+func mapInvitationDescRow(row sqlcgen.ListTenantInvitationsDescSeekRow) public.TenantInvitation {
+	return toDomainInvitation(sqlcgen.InsertTenantInvitationRow(row))
 }
 
 func toDomainInvitation(row sqlcgen.InsertTenantInvitationRow) public.TenantInvitation {

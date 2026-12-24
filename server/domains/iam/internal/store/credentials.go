@@ -14,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
 type (
@@ -51,45 +52,48 @@ func (s *Store) CreateTenantAPIKey(ctx context.Context, tx db.Tx, key public.Ten
 // ListTenantAPIKeys returns filtered, keyset-paginated key metadata in the selected tenant.
 func (s *Store) ListTenantAPIKeys(ctx context.Context, r db.Reader, filter ListTenantAPIKeysFilter) ([]public.TenantAPIKey, error) {
 	conn := raw.UnwrapReader(r)
-	switch {
-	case filter.CursorTs == nil || filter.CursorID == nil:
-		rows, err := s.q.ListTenantAPIKeysFirst(ctx, conn, sqlcgen.ListTenantAPIKeysFirstParams{
-			TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			QueryLike: filter.QueryLike, PageLimit: filter.Limit,
-		})
-		return mapTenantAPIKeyRows(rows, err, func(row sqlcgen.ListTenantAPIKeysFirstRow) sqlcgen.CreateTenantAPIKeyRow {
-			return sqlcgen.CreateTenantAPIKeyRow(row)
-		})
-	case filter.Backward:
-		rows, err := s.q.ListTenantAPIKeysAscSeek(ctx, conn, sqlcgen.ListTenantAPIKeysAscSeekParams{
-			TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
-			CursorID: *filter.CursorID, PageLimit: filter.Limit,
-		})
-		return mapTenantAPIKeyRows(rows, err, func(row sqlcgen.ListTenantAPIKeysAscSeekRow) sqlcgen.CreateTenantAPIKeyRow {
-			return sqlcgen.CreateTenantAPIKeyRow(row)
-		})
-	default:
-		rows, err := s.q.ListTenantAPIKeysDescSeek(ctx, conn, sqlcgen.ListTenantAPIKeysDescSeekParams{
-			TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
-			CursorID: *filter.CursorID, PageLimit: filter.Limit,
-		})
-		return mapTenantAPIKeyRows(rows, err, func(row sqlcgen.ListTenantAPIKeysDescSeekRow) sqlcgen.CreateTenantAPIKeyRow {
-			return sqlcgen.CreateTenantAPIKeyRow(row)
-		})
+	out, err := pagination.DispatchFixedByFlag(
+		pagination.SortDesc,
+		filter.CursorTs != nil && filter.CursorID != nil,
+		filter.Backward,
+		pagination.FixedFlagQueries[public.TenantAPIKey]{
+			First:    bindQuery(ctx, conn, filter, s.q.ListTenantAPIKeysFirst, apiKeyFirstParams, mapAPIKeyFirstRow),
+			AscSeek:  bindQuery(ctx, conn, filter, s.q.ListTenantAPIKeysAscSeek, apiKeyAscParams, mapAPIKeyAscRow),
+			DescSeek: bindQuery(ctx, conn, filter, s.q.ListTenantAPIKeysDescSeek, apiKeyDescParams, mapAPIKeyDescRow),
+		},
+	)
+	return out, storeError(err, "failed to list tenant API keys")
+}
+
+func apiKeyFirstParams(filter ListTenantAPIKeysFilter) sqlcgen.ListTenantAPIKeysFirstParams {
+	return sqlcgen.ListTenantAPIKeysFirstParams{
+		TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+		QueryLike: filter.QueryLike, PageLimit: filter.Limit,
 	}
 }
 
-func mapTenantAPIKeyRows[T any](rows []T, err error, convert func(T) sqlcgen.CreateTenantAPIKeyRow) ([]public.TenantAPIKey, error) {
-	if err != nil {
-		return nil, storeError(err, "failed to list tenant API keys")
+func apiKeyAscParams(filter ListTenantAPIKeysFilter) sqlcgen.ListTenantAPIKeysAscSeekParams {
+	return sqlcgen.ListTenantAPIKeysAscSeekParams{
+		TenantID: filter.TenantID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+		QueryLike: filter.QueryLike, CursorTs: filter.CursorTs.UTC(),
+		CursorID: *filter.CursorID, PageLimit: filter.Limit,
 	}
-	out := make([]public.TenantAPIKey, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, toDomainTenantAPIKey(convert(row)))
-	}
-	return out, nil
+}
+
+func apiKeyDescParams(filter ListTenantAPIKeysFilter) sqlcgen.ListTenantAPIKeysDescSeekParams {
+	return sqlcgen.ListTenantAPIKeysDescSeekParams(apiKeyAscParams(filter))
+}
+
+func mapAPIKeyFirstRow(row sqlcgen.ListTenantAPIKeysFirstRow) public.TenantAPIKey {
+	return toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow(row))
+}
+
+func mapAPIKeyAscRow(row sqlcgen.ListTenantAPIKeysAscSeekRow) public.TenantAPIKey {
+	return toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow(row))
+}
+
+func mapAPIKeyDescRow(row sqlcgen.ListTenantAPIKeysDescSeekRow) public.TenantAPIKey {
+	return toDomainTenantAPIKey(sqlcgen.CreateTenantAPIKeyRow(row))
 }
 
 // GetTenantAPIKeyByHash sets the digest scope, resolves one candidate key, and clears the private GUC before returning.
@@ -223,39 +227,48 @@ func (s *Store) CreatePAT(ctx context.Context, exec db.GlobalExec, pat public.Pe
 // ListPATs returns filtered, keyset-paginated personal access token metadata for the specified user.
 func (s *Store) ListPATs(ctx context.Context, r db.GlobalReader, filter ListPATsFilter) ([]public.PersonalAccessToken, error) {
 	conn := raw.UnwrapGlobalReader(r)
-	switch {
-	case filter.CursorTs == nil || filter.CursorID == nil:
-		rows, err := s.q.ListPATsFirst(ctx, conn, sqlcgen.ListPATsFirstParams{
-			UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			ScopedTenantID: filter.ScopedTenantID, QueryLike: filter.QueryLike, PageLimit: filter.Limit,
-		})
-		return mapPATRows(rows, err, func(row sqlcgen.ListPATsFirstRow) sqlcgen.CreatePATRow { return sqlcgen.CreatePATRow(row) })
-	case filter.Backward:
-		rows, err := s.q.ListPATsAscSeek(ctx, conn, sqlcgen.ListPATsAscSeekParams{
-			UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			ScopedTenantID: filter.ScopedTenantID, QueryLike: filter.QueryLike,
-			CursorTs: filter.CursorTs.UTC(), CursorID: *filter.CursorID, PageLimit: filter.Limit,
-		})
-		return mapPATRows(rows, err, func(row sqlcgen.ListPATsAscSeekRow) sqlcgen.CreatePATRow { return sqlcgen.CreatePATRow(row) })
-	default:
-		rows, err := s.q.ListPATsDescSeek(ctx, conn, sqlcgen.ListPATsDescSeekParams{
-			UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
-			ScopedTenantID: filter.ScopedTenantID, QueryLike: filter.QueryLike,
-			CursorTs: filter.CursorTs.UTC(), CursorID: *filter.CursorID, PageLimit: filter.Limit,
-		})
-		return mapPATRows(rows, err, func(row sqlcgen.ListPATsDescSeekRow) sqlcgen.CreatePATRow { return sqlcgen.CreatePATRow(row) })
+	out, err := pagination.DispatchFixedByFlag(
+		pagination.SortDesc,
+		filter.CursorTs != nil && filter.CursorID != nil,
+		filter.Backward,
+		pagination.FixedFlagQueries[public.PersonalAccessToken]{
+			First:    bindQuery(ctx, conn, filter, s.q.ListPATsFirst, patFirstParams, mapPATFirstRow),
+			AscSeek:  bindQuery(ctx, conn, filter, s.q.ListPATsAscSeek, patAscParams, mapPATAscRow),
+			DescSeek: bindQuery(ctx, conn, filter, s.q.ListPATsDescSeek, patDescParams, mapPATDescRow),
+		},
+	)
+	return out, storeError(err, "failed to list personal access tokens")
+}
+
+func patFirstParams(filter ListPATsFilter) sqlcgen.ListPATsFirstParams {
+	return sqlcgen.ListPATsFirstParams{
+		UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+		ScopedTenantID: filter.ScopedTenantID, QueryLike: filter.QueryLike, PageLimit: filter.Limit,
 	}
 }
 
-func mapPATRows[T any](rows []T, err error, convert func(T) sqlcgen.CreatePATRow) ([]public.PersonalAccessToken, error) {
-	if err != nil {
-		return nil, storeError(err, "failed to list personal access tokens")
+func patAscParams(filter ListPATsFilter) sqlcgen.ListPATsAscSeekParams {
+	return sqlcgen.ListPATsAscSeekParams{
+		UserID: filter.UserID.UUID(), Statuses: filter.Statuses, Now: filter.Now,
+		ScopedTenantID: filter.ScopedTenantID, QueryLike: filter.QueryLike,
+		CursorTs: filter.CursorTs.UTC(), CursorID: *filter.CursorID, PageLimit: filter.Limit,
 	}
-	out := make([]public.PersonalAccessToken, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, toDomainPAT(convert(row)))
-	}
-	return out, nil
+}
+
+func patDescParams(filter ListPATsFilter) sqlcgen.ListPATsDescSeekParams {
+	return sqlcgen.ListPATsDescSeekParams(patAscParams(filter))
+}
+
+func mapPATFirstRow(row sqlcgen.ListPATsFirstRow) public.PersonalAccessToken {
+	return toDomainPAT(sqlcgen.CreatePATRow(row))
+}
+
+func mapPATAscRow(row sqlcgen.ListPATsAscSeekRow) public.PersonalAccessToken {
+	return toDomainPAT(sqlcgen.CreatePATRow(row))
+}
+
+func mapPATDescRow(row sqlcgen.ListPATsDescSeekRow) public.PersonalAccessToken {
+	return toDomainPAT(sqlcgen.CreatePATRow(row))
 }
 
 // ResolvePAT resolves a PAT's digest joined with its owner's status.

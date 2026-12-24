@@ -13,6 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
 // LockTenantOwner serializes tenant creation and ownership changes for ownerID within the active transaction.
@@ -29,64 +30,51 @@ func (s *Store) LockTenantLifecycle(ctx context.Context, tx db.WriteTx, tenantID
 // optionally narrowed by tenant statuses, visibility rules, and keyset cursor.
 func (s *Store) ListUserMemberships(ctx context.Context, r db.GlobalReader, f ListUserMembershipsFilter) ([]public.Membership, error) {
 	conn := raw.UnwrapGlobalReader(r)
-	switch {
-	case f.CursorTs == nil || f.CursorID == nil:
-		rows, err := s.q.ListUserMembershipsFirst(ctx, conn, sqlcgen.ListUserMembershipsFirstParams{
-			UserID:      f.UserID.UUID(),
-			Statuses:    f.Statuses,
-			VisibleOnly: f.VisibleOnly,
-			PageLimit:   f.Limit,
-		})
-		if err != nil {
-			return nil, storeError(err, "failed to list user memberships")
-		}
-		return mapMembershipRows(rows, func(row sqlcgen.ListUserMembershipsFirstRow) (sqlcgen.IamTenantMember, sqlcgen.IamTenant, string, string, string, string) {
-			return row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserAvatarObjectKey, row.UserStatus
-		}), nil
-	case f.Backward:
-		rows, err := s.q.ListUserMembershipsDescSeek(ctx, conn, sqlcgen.ListUserMembershipsDescSeekParams{
-			UserID:      f.UserID.UUID(),
-			Statuses:    f.Statuses,
-			VisibleOnly: f.VisibleOnly,
-			CursorTs:    f.CursorTs.UTC(),
-			CursorID:    *f.CursorID,
-			PageLimit:   f.Limit,
-		})
-		if err != nil {
-			return nil, storeError(err, "failed to list user memberships")
-		}
-		return mapMembershipRows(rows, func(row sqlcgen.ListUserMembershipsDescSeekRow) (sqlcgen.IamTenantMember, sqlcgen.IamTenant, string, string, string, string) {
-			return row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserAvatarObjectKey, row.UserStatus
-		}), nil
-	default:
-		rows, err := s.q.ListUserMembershipsAscSeek(ctx, conn, sqlcgen.ListUserMembershipsAscSeekParams{
-			UserID:      f.UserID.UUID(),
-			Statuses:    f.Statuses,
-			VisibleOnly: f.VisibleOnly,
-			CursorTs:    f.CursorTs.UTC(),
-			CursorID:    *f.CursorID,
-			PageLimit:   f.Limit,
-		})
-		if err != nil {
-			return nil, storeError(err, "failed to list user memberships")
-		}
-		return mapMembershipRows(rows, func(row sqlcgen.ListUserMembershipsAscSeekRow) (sqlcgen.IamTenantMember, sqlcgen.IamTenant, string, string, string, string) {
-			return row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserAvatarObjectKey, row.UserStatus
-		}), nil
+	out, err := pagination.DispatchFixedByFlag(
+		pagination.SortAsc,
+		f.CursorTs != nil && f.CursorID != nil,
+		f.Backward,
+		pagination.FixedFlagQueries[public.Membership]{
+			First:    bindQuery(ctx, conn, f, s.q.ListUserMembershipsFirst, membershipFirstParams, mapMembershipFirstRow),
+			AscSeek:  bindQuery(ctx, conn, f, s.q.ListUserMembershipsAscSeek, membershipAscParams, mapMembershipAscRow),
+			DescSeek: bindQuery(ctx, conn, f, s.q.ListUserMembershipsDescSeek, membershipDescParams, mapMembershipDescRow),
+		},
+	)
+	return out, storeError(err, "failed to list user memberships")
+}
+
+func membershipFirstParams(f ListUserMembershipsFilter) sqlcgen.ListUserMembershipsFirstParams {
+	return sqlcgen.ListUserMembershipsFirstParams{
+		UserID: f.UserID.UUID(), Statuses: f.Statuses, VisibleOnly: f.VisibleOnly, PageLimit: f.Limit,
 	}
 }
 
-func mapMembershipRows[T any](
-	rows []T,
-	extract func(T) (sqlcgen.IamTenantMember, sqlcgen.IamTenant, string, string, string, string),
-) []public.Membership {
-	out := make([]public.Membership, 0, len(rows))
-	for _, row := range rows {
-		m, t, email, displayName, avatarObjectKey, status := extract(row)
-		member := toDomainHydratedMember(m.TenantID, m.UserID, m.Role, m.JoinedAt, email, displayName, avatarObjectKey, status)
-		out = append(out, public.Membership{Tenant: toDomainTenant(t), Member: member})
+func membershipAscParams(f ListUserMembershipsFilter) sqlcgen.ListUserMembershipsAscSeekParams {
+	return sqlcgen.ListUserMembershipsAscSeekParams{
+		UserID: f.UserID.UUID(), Statuses: f.Statuses, VisibleOnly: f.VisibleOnly,
+		CursorTs: f.CursorTs.UTC(), CursorID: *f.CursorID, PageLimit: f.Limit,
 	}
-	return out
+}
+
+func membershipDescParams(f ListUserMembershipsFilter) sqlcgen.ListUserMembershipsDescSeekParams {
+	return sqlcgen.ListUserMembershipsDescSeekParams(membershipAscParams(f))
+}
+
+func mapMembershipFirstRow(row sqlcgen.ListUserMembershipsFirstRow) public.Membership {
+	return toDomainMembership(row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserAvatarObjectKey, row.UserStatus)
+}
+
+func mapMembershipAscRow(row sqlcgen.ListUserMembershipsAscSeekRow) public.Membership {
+	return toDomainMembership(row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserAvatarObjectKey, row.UserStatus)
+}
+
+func mapMembershipDescRow(row sqlcgen.ListUserMembershipsDescSeekRow) public.Membership {
+	return toDomainMembership(row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserAvatarObjectKey, row.UserStatus)
+}
+
+func toDomainMembership(m sqlcgen.IamTenantMember, t sqlcgen.IamTenant, email, displayName, avatarObjectKey, status string) public.Membership {
+	member := toDomainHydratedMember(m.TenantID, m.UserID, m.Role, m.JoinedAt, email, displayName, avatarObjectKey, status)
+	return public.Membership{Tenant: toDomainTenant(t), Member: member}
 }
 
 // ListOwnedActiveTenantIDsInTx returns all non-deleted tenant IDs owned by userID inside an active
@@ -120,57 +108,46 @@ func (s *Store) ListTenantMembersPaginated(ctx context.Context, r db.Reader, fil
 }
 
 func (s *Store) listTenantMembersPaginated(ctx context.Context, dbtx sqlcgen.DBTX, filter ListTenantMembersFilter) ([]public.TenantMember, error) {
-	switch {
-	case filter.CursorTs == nil || filter.CursorUserID == nil:
-		rows, err := s.q.ListTenantMembersPaginatedFirst(ctx, dbtx, sqlcgen.ListTenantMembersPaginatedFirstParams{
-			TenantID:  filter.TenantID.UUID(),
-			Roles:     filter.Roles,
-			QueryLike: filter.QueryLike,
-			PageLimit: filter.Limit,
-		})
-		if err != nil {
-			return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list tenant members")
-		}
-		out := make([]public.TenantMember, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus))
-		}
-		return out, nil
-	case filter.Backward:
-		rows, err := s.q.ListTenantMembersPaginatedDescSeek(ctx, dbtx, sqlcgen.ListTenantMembersPaginatedDescSeekParams{
-			TenantID:     filter.TenantID.UUID(),
-			Roles:        filter.Roles,
-			QueryLike:    filter.QueryLike,
-			CursorTs:     filter.CursorTs.UTC(),
-			CursorUserID: *filter.CursorUserID,
-			PageLimit:    filter.Limit,
-		})
-		if err != nil {
-			return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list tenant members")
-		}
-		out := make([]public.TenantMember, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus))
-		}
-		return out, nil
-	default:
-		rows, err := s.q.ListTenantMembersPaginatedAscSeek(ctx, dbtx, sqlcgen.ListTenantMembersPaginatedAscSeekParams{
-			TenantID:     filter.TenantID.UUID(),
-			Roles:        filter.Roles,
-			QueryLike:    filter.QueryLike,
-			CursorTs:     filter.CursorTs.UTC(),
-			CursorUserID: *filter.CursorUserID,
-			PageLimit:    filter.Limit,
-		})
-		if err != nil {
-			return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list tenant members")
-		}
-		out := make([]public.TenantMember, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus))
-		}
-		return out, nil
+	out, err := pagination.DispatchFixedByFlag(
+		pagination.SortAsc,
+		filter.CursorTs != nil && filter.CursorUserID != nil,
+		filter.Backward,
+		pagination.FixedFlagQueries[public.TenantMember]{
+			First:    bindQuery(ctx, dbtx, filter, s.q.ListTenantMembersPaginatedFirst, tenantMemberFirstParams, mapTenantMemberFirstRow),
+			AscSeek:  bindQuery(ctx, dbtx, filter, s.q.ListTenantMembersPaginatedAscSeek, tenantMemberAscParams, mapTenantMemberAscRow),
+			DescSeek: bindQuery(ctx, dbtx, filter, s.q.ListTenantMembersPaginatedDescSeek, tenantMemberDescParams, mapTenantMemberDescRow),
+		},
+	)
+	return out, storeError(err, "failed to list tenant members")
+}
+
+func tenantMemberFirstParams(filter ListTenantMembersFilter) sqlcgen.ListTenantMembersPaginatedFirstParams {
+	return sqlcgen.ListTenantMembersPaginatedFirstParams{
+		TenantID: filter.TenantID.UUID(), Roles: filter.Roles, QueryLike: filter.QueryLike, PageLimit: filter.Limit,
 	}
+}
+
+func tenantMemberAscParams(filter ListTenantMembersFilter) sqlcgen.ListTenantMembersPaginatedAscSeekParams {
+	return sqlcgen.ListTenantMembersPaginatedAscSeekParams{
+		TenantID: filter.TenantID.UUID(), Roles: filter.Roles, QueryLike: filter.QueryLike,
+		CursorTs: filter.CursorTs.UTC(), CursorUserID: *filter.CursorUserID, PageLimit: filter.Limit,
+	}
+}
+
+func tenantMemberDescParams(filter ListTenantMembersFilter) sqlcgen.ListTenantMembersPaginatedDescSeekParams {
+	return sqlcgen.ListTenantMembersPaginatedDescSeekParams(tenantMemberAscParams(filter))
+}
+
+func mapTenantMemberFirstRow(row sqlcgen.ListTenantMembersPaginatedFirstRow) public.TenantMember {
+	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus)
+}
+
+func mapTenantMemberAscRow(row sqlcgen.ListTenantMembersPaginatedAscSeekRow) public.TenantMember {
+	return mapTenantMemberFirstRow(sqlcgen.ListTenantMembersPaginatedFirstRow(row))
+}
+
+func mapTenantMemberDescRow(row sqlcgen.ListTenantMembersPaginatedDescSeekRow) public.TenantMember {
+	return mapTenantMemberFirstRow(sqlcgen.ListTenantMembersPaginatedFirstRow(row))
 }
 
 // GetTenantForUpdate locks the specified tenant before checking tenant-level mutation invariants.

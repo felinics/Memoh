@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
 // InsertInboxItem persists a personal inbox item (with optional template metadata) in public.notif_inbox_items,
@@ -74,22 +75,8 @@ func (s *Store) ListInboxItems(ctx context.Context, r db.GlobalReader, query Inb
 	dbtx := raw.UnwrapGlobalReader(r)
 	cats := nonNilStrings(query.Categories)
 	sevs := nonNilStrings(query.Severities)
-	var (
-		rows []sqlcgen.NotifInboxItem
-		err  error
-	)
-	switch {
-	case query.CursorTS == nil || query.CursorID == nil:
-		rows, err = s.q.ListInboxItemsFirst(ctx, dbtx, sqlcgen.ListInboxItemsFirstParams{
-			RecipientUserID: query.RecipientUserID,
-			ReadState:       string(query.ReadState),
-			ScopeTenantID:   query.ScopeTenantID,
-			Categories:      cats,
-			Severities:      sevs,
-			PageLimit:       query.PageLimit,
-		})
-	case query.Backward:
-		rows, err = s.q.ListInboxItemsAscSeek(ctx, dbtx, sqlcgen.ListInboxItemsAscSeekParams{
+	seek := func() sqlcgen.ListInboxItemsAscSeekParams {
+		return sqlcgen.ListInboxItemsAscSeekParams{
 			RecipientUserID: query.RecipientUserID,
 			ReadState:       string(query.ReadState),
 			ScopeTenantID:   query.ScopeTenantID,
@@ -98,19 +85,29 @@ func (s *Store) ListInboxItems(ctx context.Context, r db.GlobalReader, query Inb
 			CursorTs:        *query.CursorTS,
 			CursorID:        *query.CursorID,
 			PageLimit:       query.PageLimit,
-		})
-	default:
-		rows, err = s.q.ListInboxItemsDescSeek(ctx, dbtx, sqlcgen.ListInboxItemsDescSeekParams{
-			RecipientUserID: query.RecipientUserID,
-			ReadState:       string(query.ReadState),
-			ScopeTenantID:   query.ScopeTenantID,
-			Categories:      cats,
-			Severities:      sevs,
-			CursorTs:        *query.CursorTS,
-			CursorID:        *query.CursorID,
-			PageLimit:       query.PageLimit,
-		})
+		}
 	}
+	rows, err := pagination.DispatchFixedByFlag(
+		pagination.SortDesc,
+		query.CursorTS != nil && query.CursorID != nil,
+		query.Backward,
+		pagination.FixedFlagQueries[sqlcgen.NotifInboxItem]{
+			First: func() ([]sqlcgen.NotifInboxItem, error) {
+				return s.q.ListInboxItemsFirst(ctx, dbtx, sqlcgen.ListInboxItemsFirstParams{
+					RecipientUserID: query.RecipientUserID,
+					ReadState:       string(query.ReadState),
+					ScopeTenantID:   query.ScopeTenantID,
+					Categories:      cats,
+					Severities:      sevs,
+					PageLimit:       query.PageLimit,
+				})
+			},
+			AscSeek: func() ([]sqlcgen.NotifInboxItem, error) { return s.q.ListInboxItemsAscSeek(ctx, dbtx, seek()) },
+			DescSeek: func() ([]sqlcgen.NotifInboxItem, error) {
+				return s.q.ListInboxItemsDescSeek(ctx, dbtx, sqlcgen.ListInboxItemsDescSeekParams(seek()))
+			},
+		},
+	)
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list inbox items")
 	}

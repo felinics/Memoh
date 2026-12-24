@@ -408,3 +408,28 @@ func wrapScopedGUCError(err, fnErr error, operation string) error {
 	}
 	return storeError(err, operation)
 }
+
+func mapRows[S, T any](rows []S, err error, convert func(S) T) ([]T, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := make([]T, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, convert(row))
+	}
+	return out, nil
+}
+
+func bindQuery[F, P, S, T any](
+	ctx context.Context,
+	conn sqlcgen.DBTX,
+	filter F,
+	fn func(context.Context, sqlcgen.DBTX, P) ([]S, error),
+	build func(F) P,
+	convert func(S) T,
+) func() ([]T, error) {
+	return func() ([]T, error) {
+		rows, err := fn(ctx, conn, build(filter))
+		return mapRows(rows, err, convert)
+	}
+}

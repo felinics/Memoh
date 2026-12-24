@@ -14,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
 // GetUserByNormalizedEmail finds an identity by its normalized email address.
@@ -177,54 +178,46 @@ func (s *Store) GetSessionByID(ctx context.Context, r db.GlobalReader, userID pu
 // ListSessions lists a keyset-paginated slice of the specified user's active sessions.
 func (s *Store) ListSessions(ctx context.Context, r db.GlobalReader, f ListSessionsFilter) ([]public.Session, error) {
 	conn := raw.UnwrapGlobalReader(r)
-	switch {
-	case f.CursorTs == nil || f.CursorID == nil:
-		rows, err := s.q.ListSessionsFirst(ctx, conn, sqlcgen.ListSessionsFirstParams{
-			UserID:    f.UserID.UUID(),
-			At:        f.At.UTC(),
-			PageLimit: f.Limit,
-		})
-		if err != nil {
-			return nil, storeError(err, "failed to list sessions")
-		}
-		out := make([]public.Session, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainSession(sqlcgen.CreateSessionRow(row)))
-		}
-		return out, nil
-	case f.Backward:
-		rows, err := s.q.ListSessionsAscSeek(ctx, conn, sqlcgen.ListSessionsAscSeekParams{
-			UserID:    f.UserID.UUID(),
-			At:        f.At.UTC(),
-			CursorTs:  f.CursorTs.UTC(),
-			CursorID:  *f.CursorID,
-			PageLimit: f.Limit,
-		})
-		if err != nil {
-			return nil, storeError(err, "failed to list sessions")
-		}
-		out := make([]public.Session, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainSession(sqlcgen.CreateSessionRow(row)))
-		}
-		return out, nil
-	default:
-		rows, err := s.q.ListSessionsDescSeek(ctx, conn, sqlcgen.ListSessionsDescSeekParams{
-			UserID:    f.UserID.UUID(),
-			At:        f.At.UTC(),
-			CursorTs:  f.CursorTs.UTC(),
-			CursorID:  *f.CursorID,
-			PageLimit: f.Limit,
-		})
-		if err != nil {
-			return nil, storeError(err, "failed to list sessions")
-		}
-		out := make([]public.Session, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, toDomainSession(sqlcgen.CreateSessionRow(row)))
-		}
-		return out, nil
+	out, err := pagination.DispatchFixedByFlag(
+		pagination.SortDesc,
+		f.CursorTs != nil && f.CursorID != nil,
+		f.Backward,
+		pagination.FixedFlagQueries[public.Session]{
+			First:    bindQuery(ctx, conn, f, s.q.ListSessionsFirst, sessionFirstParams, mapSessionFirstRow),
+			AscSeek:  bindQuery(ctx, conn, f, s.q.ListSessionsAscSeek, sessionAscParams, mapSessionAscRow),
+			DescSeek: bindQuery(ctx, conn, f, s.q.ListSessionsDescSeek, sessionDescParams, mapSessionDescRow),
+		},
+	)
+	return out, storeError(err, "failed to list sessions")
+}
+
+func sessionFirstParams(f ListSessionsFilter) sqlcgen.ListSessionsFirstParams {
+	return sqlcgen.ListSessionsFirstParams{
+		UserID: f.UserID.UUID(), At: f.At.UTC(), PageLimit: f.Limit,
 	}
+}
+
+func sessionAscParams(f ListSessionsFilter) sqlcgen.ListSessionsAscSeekParams {
+	return sqlcgen.ListSessionsAscSeekParams{
+		UserID: f.UserID.UUID(), At: f.At.UTC(),
+		CursorTs: f.CursorTs.UTC(), CursorID: *f.CursorID, PageLimit: f.Limit,
+	}
+}
+
+func sessionDescParams(f ListSessionsFilter) sqlcgen.ListSessionsDescSeekParams {
+	return sqlcgen.ListSessionsDescSeekParams(sessionAscParams(f))
+}
+
+func mapSessionFirstRow(row sqlcgen.ListSessionsFirstRow) public.Session {
+	return toDomainSession(sqlcgen.CreateSessionRow(row))
+}
+
+func mapSessionAscRow(row sqlcgen.ListSessionsAscSeekRow) public.Session {
+	return toDomainSession(sqlcgen.CreateSessionRow(row))
+}
+
+func mapSessionDescRow(row sqlcgen.ListSessionsDescSeekRow) public.Session {
+	return toDomainSession(sqlcgen.CreateSessionRow(row))
 }
 
 // ListRecentCustomerSessionsForDeviceCheck returns up to 20 recent session device and masked IP snapshots for userID.
