@@ -1,3 +1,5 @@
+import { isRecord } from './browser';
+
 /** Official Google Identity Services script URL for One Tap / FedCM prompts. */
 export const GOOGLE_IDENTITY_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 
@@ -30,10 +32,6 @@ interface GoogleAccountsId {
 }
 
 let inFlightScriptLoad: Promise<GoogleAccountsId> | null = null;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
 
 function isGoogleAccountsId(value: unknown): value is GoogleAccountsId {
   return (

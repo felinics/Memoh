@@ -418,6 +418,7 @@ export {
   type SupportedLocale,
 } from './shared/i18n';
 
+export { isRecord, prefersReducedMotion } from './shared/lib/browser';
 export { formatBadgeCount, formatCount, formatDate, formatDateTime, timestampToDate } from './shared/lib/format';
 export { createIdempotencyKey } from './shared/lib/idempotency';
 

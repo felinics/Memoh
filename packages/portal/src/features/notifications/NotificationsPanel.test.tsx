@@ -1,7 +1,8 @@
 import { create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { OptOutPolicy, ReadStateFilter, Severity, TenancyMode } from '@memoh/api-sdk';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createTestQueryClient } from '#shared/api/testProviders';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -52,14 +53,7 @@ vi.mock('#shared/api/clients', () => ({
   },
 }));
 
-function makeQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-}
+const makeQueryClient = createTestQueryClient;
 
 function renderPanel() {
   const qc = makeQueryClient();

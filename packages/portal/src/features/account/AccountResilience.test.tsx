@@ -1,6 +1,7 @@
 import { MemohApiError, TenancyMode } from '@memoh/api-sdk';
 import { UiLabelsProvider } from '@memoh/ui';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { createTestQueryClient, renderWithPortalProviders } from '#shared/api/testProviders';
 import {
   Outlet,
   RouterProvider,
@@ -9,7 +10,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -97,27 +98,18 @@ function makeApiError(
 }
 
 function renderWithQuery(ui: ReactNode, queryClient?: QueryClient) {
-  const qc =
-    queryClient ??
-    new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+  const qc = queryClient ?? createTestQueryClient();
   return {
     qc,
-    ...render(
-      <QueryClientProvider client={qc}>
-        <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>{ui}</UiLabelsProvider>
-      </QueryClientProvider>,
+    ...renderWithPortalProviders(
+      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>{ui}</UiLabelsProvider>,
+      qc,
     ),
   };
 }
 
 function renderAccountRoute(initialUrl: string, queryClient?: QueryClient) {
-  const qc =
-    queryClient ??
-    new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+  const qc = queryClient ?? createTestQueryClient();
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
   const accountRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -134,12 +126,11 @@ function renderAccountRoute(initialUrl: string, queryClient?: QueryClient) {
     history: createMemoryHistory({ initialEntries: [initialUrl] }),
   });
 
-  const rendered = render(
-    <QueryClientProvider client={qc}>
-      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
-        <RouterProvider router={router} />
-      </UiLabelsProvider>
-    </QueryClientProvider>,
+  const rendered = renderWithPortalProviders(
+    <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+      <RouterProvider router={router} />
+    </UiLabelsProvider>,
+    qc,
   );
 
   return { qc, router, ...rendered };
@@ -248,7 +239,7 @@ describe('Account settings resilience and UX edge cases', () => {
     expect(screen.getByRole('button', { name: en.account_setPassword() })).toBeTruthy();
 
     rerender(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider client={createTestQueryClient()}>
         <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
           <PasswordCard hasPassword />
         </UiLabelsProvider>
@@ -396,7 +387,7 @@ describe('Account settings resilience and UX edge cases', () => {
   });
 
   it('preserves loaded ProfileCard and PasswordCard UI with InlineRefreshErrorBanner on background refetch error', async () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = createTestQueryClient();
     renderAccountRoute('/settings/account', qc);
 
     // Wait for initial Profile and Password cards to load on the single-scroll Account page.

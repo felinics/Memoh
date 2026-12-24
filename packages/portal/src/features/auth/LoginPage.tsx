@@ -55,8 +55,6 @@ import {
 } from '#shared/auth/capabilities';
 import { clearPendingOAuthMethod, readLastAuthMethod, recordLastAuthMethod } from '#shared/auth/lastAuthMethod';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import { reconcileSignInLocale } from '#shared/auth/loginLocale';
-import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
@@ -79,9 +77,10 @@ import {
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
-import { AuthShell, prefersReducedMotion, type AuthFlowDirection } from './AuthShell';
+import { AuthShell, type AuthFlowDirection } from './AuthShell';
 import { OAuthProviderButtons } from './OAuthProviderButtons';
 import { SignupConsentActions, SignupIdentitySubtitle, type SignupNotice } from './SignupConsentView';
+import { completeAuthenticatedNavigation } from './completeAuthenticated';
 import { toAcceptedAgreements } from './legalDocuments';
 import { useCrossTabLoginSync } from './useCrossTabLoginSync';
 
@@ -212,7 +211,6 @@ function writeDismissedInviteToSession(ctx: DismissedInviteContext): void {
 type RegisterFieldName = 'email' | 'password' | 'inviteCode';
 type RegisterFieldErrorMap = Partial<Record<RegisterFieldName, string>>;
 
-const EXIT_DURATION_MS = 175;
 /** Conservative client-side reuse window below the server's 5-minute FactorChallengeTTL. */
 const PASSKEY_CHALLENGE_REUSE_MS = 4 * 60 * 1000;
 
@@ -1452,31 +1450,17 @@ export function LoginPage({
     activeTenantId: string | undefined,
     user: { readonly id?: string; readonly locale?: string } | undefined,
   ) {
-    prepareAuthenticatedSession(queryClient, {
+    await completeAuthenticatedNavigation({
+      queryClient,
       activeTenantId,
-      userId: user?.id,
+      user,
       onResetSession: lifecycle.onLoggedOut,
+      returnTo,
+      navigate,
+      setExiting,
+      exitTimerRef,
+      mountedRef,
     });
-    if (user?.id) {
-      try {
-        await reconcileSignInLocale({ id: user.id, locale: user.locale ?? '' });
-      } catch {
-        // Keep the per-tab locale guard active so stale GetMe responses do not revert the UI.
-      }
-    }
-    if (prefersReducedMotion()) {
-      await navigate({ href: returnTo, replace: true });
-      return;
-    }
-    setExiting(true);
-    await new Promise<void>((resolve) => {
-      exitTimerRef.current = window.setTimeout(() => {
-        exitTimerRef.current = null;
-        resolve();
-      }, EXIT_DURATION_MS);
-    });
-    if (!mountedRef.current) return;
-    await navigate({ href: returnTo, replace: true });
   }
 
   function exitCodeStep() {

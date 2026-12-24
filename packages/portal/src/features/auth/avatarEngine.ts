@@ -1,4 +1,4 @@
-import { AVATAR_PALETTES, PALETTE_MAP, type AvatarColorId } from './avatarPalettes';
+import type { AvatarColorId } from './avatarPalettes';
 
 /**
  * Memoh 3D Avatar Engine:
@@ -96,86 +96,6 @@ export const DEFAULT_NEW_BOT_AVATAR: BotAvatarConfig = {
   face: 'none',
   hw: 'ant-memoh',
 };
-
-function fnv1a(input: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
-export function randomAvatarConfig(): BotAvatarConfig {
-  const shape = AVATAR_SHAPES[Math.floor(Math.random() * AVATAR_SHAPES.length)] ?? 'memoh';
-  const color = AVATAR_PALETTES[Math.floor(Math.random() * AVATAR_PALETTES.length)]?.id ?? 'purple';
-  const eyes = AVATAR_EYES[Math.floor(Math.random() * 6)] ?? 'tilt';
-  const mouth = AVATAR_MOUTHS[Math.floor(Math.random() * 4)] ?? 'memoh';
-  const face: AvatarFaceId = Math.random() < 0.25 ? 'blush' : 'none';
-  const hwPool: readonly AvatarHeadwearId[] = ['none', 'ant-memoh', 'sprout', 'halo', 'beret', 'bow', 'ahoge'];
-  const hw: AvatarHeadwearId =
-    shape === 'memoh' ? 'ant-memoh' : (hwPool[Math.floor(Math.random() * hwPool.length)] ?? 'none');
-  return { shape, color, eyes, mouth, face, hw };
-}
-
-export function resolveDeterministicAvatarConfig(seed: string, preferredColor?: AvatarColorId): BotAvatarConfig {
-  const normalizedColor = preferredColor && Object.hasOwn(PALETTE_MAP, preferredColor) ? preferredColor : undefined;
-  const trimmed = seed.trim();
-  if (!trimmed) {
-    return normalizedColor ? { ...DEFAULT_NEW_BOT_AVATAR, color: normalizedColor } : { ...DEFAULT_NEW_BOT_AVATAR };
-  }
-
-  const shape = AVATAR_SHAPES[fnv1a(`shape:${trimmed}`) % AVATAR_SHAPES.length] ?? 'memoh';
-  const color = normalizedColor ?? AVATAR_PALETTES[fnv1a(trimmed) % AVATAR_PALETTES.length]?.id ?? 'purple';
-  const eyes: AvatarEyeId =
-    shape === 'memoh' ? 'tilt' : ((['tilt', 'oval'] as const)[fnv1a(`eyes:${trimmed}`) % 2] ?? 'oval');
-  const mouth: AvatarMouthId =
-    shape === 'memoh' ? 'memoh' : ((['memoh', 'smile'] as const)[fnv1a(`mouth:${trimmed}`) % 2] ?? 'smile');
-
-  return {
-    shape,
-    color,
-    eyes,
-    mouth,
-    face: 'none',
-    hw: shape === 'memoh' ? 'ant-memoh' : 'none',
-  };
-}
-
-function findInList<T extends string>(list: readonly T[], value: unknown): T | null {
-  if (typeof value !== 'string') return null;
-  for (const item of list) {
-    if (item === value) return item;
-  }
-  return null;
-}
-
-function readProp(obj: object, key: string): unknown {
-  if (!Object.hasOwn(obj, key)) return undefined;
-  return Reflect.get(obj, key);
-}
-
-export function validateBotAvatarConfig(raw: unknown): BotAvatarConfig | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-
-  const shape = findInList(AVATAR_SHAPES, readProp(raw, 'shape'));
-  const colorEntry = AVATAR_PALETTES.find((palette) => palette.id === readProp(raw, 'color'));
-  const eyes = findInList(AVATAR_EYES, readProp(raw, 'eyes'));
-  const mouth = findInList(AVATAR_MOUTHS, readProp(raw, 'mouth'));
-  const face = findInList(AVATAR_FACES, readProp(raw, 'face'));
-  const hw = findInList(AVATAR_HEADWEARS, readProp(raw, 'hw'));
-
-  if (!shape || !colorEntry || !eyes || !mouth || !face || !hw) return null;
-
-  return {
-    shape,
-    color: colorEntry.id,
-    eyes,
-    mouth,
-    face,
-    hw,
-  };
-}
 
 // ---------- Vector Geometry Builders ----------
 
@@ -512,7 +432,6 @@ const TARGET_BODY_AREA = Math.PI * 38.5 * 38.5;
 
 /** Calm default up-right 3/4 poise with subtle counter-clockwise lift. */
 export const REST_POSE = { yaw: 24, pitch: -11, roll: -4.5 };
-export const REST_GAZE = { x: 0.42, y: -0.2 };
 
 export interface BuiltShapeGeom {
   readonly id: AvatarShapeId;

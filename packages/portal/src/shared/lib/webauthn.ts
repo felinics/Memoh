@@ -1,3 +1,4 @@
+import { isRecord } from './browser';
 import {
   WebAuthnCanceledError,
   classifyWebAuthnError,
@@ -227,10 +228,6 @@ export async function isImmediatePasskeyAvailable(): Promise<boolean> {
 export async function isConditionalCreationAvailable(): Promise<boolean> {
   const capabilities = await getWebAuthnClientCapabilities();
   return capabilities.conditionalCreate === true;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
 }
 
 function isRequestPayload(value: unknown): value is RawRequestPayload {

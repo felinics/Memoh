@@ -1,5 +1,5 @@
 import { MemohApiError } from '@memoh/api-sdk';
-import { QueryClient } from '@tanstack/react-query';
+import { createTestQueryClient } from '#shared/api/testProviders';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PortalProviders } from '#app/PortalProviders';
@@ -10,11 +10,7 @@ vi.mock('sonner', () => ({
   Toaster: () => null,
 }));
 
-function makeQueryClient() {
-  return new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-}
+const makeQueryClient = createTestQueryClient;
 
 function providerDomainResolver(domain: string): string | undefined {
   if (domain === 'acme') return 'Provider Acme';

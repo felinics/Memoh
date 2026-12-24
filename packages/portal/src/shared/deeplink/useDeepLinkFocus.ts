@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { prefersReducedMotion } from '#shared/lib/browser';
 import { buildHrefWithUpdatedSearch, useOptionalPortalLocation } from './routerLocation';
 
 const MAX_WAIT_MS = 3000;
@@ -11,13 +12,6 @@ export interface UseDeepLinkFocusOptions {
   readonly highlightDurationMs?: number;
   /** Disables automatic focus/scroll when false. Defaults to true. */
   readonly enabled?: boolean;
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function isTargetReady(el: HTMLElement | null): el is HTMLElement {

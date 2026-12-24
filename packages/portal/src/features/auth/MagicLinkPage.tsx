@@ -11,22 +11,19 @@ import {
   TENANT_INVITE_SIGNUP_DISABLED_CODE,
   isUserCanceledError,
 } from '#shared/api/errors';
-import { portalQueryKeys } from '#shared/api/queryKeys';
 import { AUTH_METHOD_EMAIL_OTP } from '#shared/auth/capabilities';
 import { recordLastAuthMethod } from '#shared/auth/lastAuthMethod';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import { reconcileSignInLocale } from '#shared/auth/loginLocale';
-import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { TENANT_INVITE_PATH_PREFIX, ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { SUPPORTED_LOCALES, markPreLoginLocaleOverride, normalizeLocale, useLocale, useMessages } from '#shared/i18n';
 import { setPendingMfaChallenge } from '#shared/session/mfaSession';
-import { AuthShell, prefersReducedMotion } from './AuthShell';
+import { AuthShell } from './AuthShell';
+import { completeAuthenticatedNavigation } from './completeAuthenticated';
 import { useCrossTabLoginSync } from './useCrossTabLoginSync';
 
 const MAGIC_TOKEN_PREFIX = 'mc_mlk_';
-const EXIT_DURATION_MS = 175;
 
 const TERMINAL_MAGIC_LINK_ERROR_CODES: readonly string[] = ['iam.otp_challenge_not_found', 'iam.otp_invalid'];
 
@@ -136,34 +133,18 @@ export function MagicLinkPage() {
     activeTenantId: string | undefined,
     user: { readonly id?: string; readonly locale?: string } | undefined,
   ) {
-    prepareAuthenticatedSession(queryClient, {
+    await completeAuthenticatedNavigation({
+      queryClient,
       activeTenantId,
-      userId: user?.id,
+      user,
       onResetSession: lifecycle.onLoggedOut,
+      invalidateSiteMeta: Boolean(siteMetaQuery.data?.capabilities?.needsInitialSetup),
+      returnTo,
+      navigate,
+      setExiting,
+      exitTimerRef,
+      mountedRef,
     });
-    if (user?.id) {
-      try {
-        await reconcileSignInLocale({ id: user.id, locale: user.locale ?? '' });
-      } catch {
-        // Keep the per-tab locale guard active so stale GetMe responses do not revert the UI.
-      }
-    }
-    if (siteMetaQuery.data?.capabilities?.needsInitialSetup) {
-      await queryClient.invalidateQueries({ queryKey: portalQueryKeys.siteMeta });
-    }
-    if (prefersReducedMotion()) {
-      await navigate({ href: returnTo, replace: true });
-      return;
-    }
-    setExiting(true);
-    await new Promise<void>((resolve) => {
-      exitTimerRef.current = window.setTimeout(() => {
-        exitTimerRef.current = null;
-        resolve();
-      }, EXIT_DURATION_MS);
-    });
-    if (!mountedRef.current) return;
-    await navigate({ href: returnTo, replace: true });
   }
 
   async function handleConfirmSignIn() {

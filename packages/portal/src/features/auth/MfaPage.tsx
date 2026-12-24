@@ -13,18 +13,16 @@ import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { MFA_EXPIRED_CODE, isWebAuthnCanceledError } from '#shared/api/errors';
 import { FEATURE_IAM_PASSKEY, hasSiteFeature } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
-import { reconcileSignInLocale } from '#shared/auth/loginLocale';
-import { prepareAuthenticatedSession } from '#shared/auth/tenantLifecycle';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { useMessages, type PortalMessages } from '#shared/i18n';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
-import { AuthShell, prefersReducedMotion, type AuthFlowDirection } from './AuthShell';
+import { AuthShell, type AuthFlowDirection } from './AuthShell';
+import { completeAuthenticatedNavigation } from './completeAuthenticated';
 import { useCrossTabLoginSync } from './useCrossTabLoginSync';
 
-const EXIT_DURATION_MS = 175;
 const MAX_MFA_ATTEMPTS = 5;
 
 /**
@@ -213,32 +211,18 @@ export function MfaPage() {
     activeTenantId: string | undefined,
     user: { readonly id?: string; readonly locale?: string } | undefined,
   ) {
-    clearPendingMfaChallenge();
-    prepareAuthenticatedSession(queryClient, {
+    await completeAuthenticatedNavigation({
+      queryClient,
       activeTenantId,
-      userId: user?.id,
+      user,
       onResetSession: lifecycle.onLoggedOut,
+      onBeforePrepare: clearPendingMfaChallenge,
+      returnTo,
+      navigate,
+      setExiting,
+      exitTimerRef,
+      mountedRef,
     });
-    if (user?.id) {
-      try {
-        await reconcileSignInLocale({ id: user.id, locale: user.locale ?? '' });
-      } catch {
-        // Keep the per-tab locale guard active so stale GetMe responses do not revert the UI.
-      }
-    }
-    if (prefersReducedMotion()) {
-      await navigate({ href: returnTo, replace: true });
-      return;
-    }
-    setExiting(true);
-    await new Promise<void>((resolve) => {
-      exitTimerRef.current = window.setTimeout(() => {
-        exitTimerRef.current = null;
-        resolve();
-      }, EXIT_DURATION_MS);
-    });
-    if (!mountedRef.current) return;
-    await navigate({ href: returnTo, replace: true });
   }
 
   async function redirectMfaExpired() {

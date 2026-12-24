@@ -1,7 +1,8 @@
 import { COMMON_ERROR_CODES, MemohApiError, TenancyMode } from '@memoh/api-sdk';
 import { UiLabelsProvider } from '@memoh/ui';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
+import { createTestQueryClient, renderWithPortalProviders } from '#shared/api/testProviders';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PersonalTokensCard } from '#features/account/PersonalTokensCard';
@@ -106,17 +107,12 @@ function makeApiError(overrides: Partial<ConstructorParameters<typeof MemohApiEr
 }
 
 function renderWithProviders(node: ReactNode, queryClient?: QueryClient) {
-  const qc =
-    queryClient ??
-    new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+  const qc = queryClient ?? createTestQueryClient();
   return {
     qc,
-    ...render(
-      <QueryClientProvider client={qc}>
-        <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>{node}</UiLabelsProvider>
-      </QueryClientProvider>,
+    ...renderWithPortalProviders(
+      <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>{node}</UiLabelsProvider>,
+      qc,
     ),
   };
 }

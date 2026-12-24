@@ -1,7 +1,10 @@
 import { CalloutBanner, cn } from '@memoh/ui';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { prefersReducedMotion } from '#shared/lib/browser';
 import { useSystemThemeFollow, useThemeMode } from '#shared/theme/colorMode';
 import { Avatar3D } from './Avatar3D';
+
+export { prefersReducedMotion };
 
 export type AuthFlowDirection = 'initial' | 'forward' | 'back';
 
@@ -36,13 +39,6 @@ const LOGIN_BOTS = [
   { shape: 'memoh', color: 'teal', eyes: 'tilt', mouth: 'memoh', hw: 'ant-memoh', size: 79 },
   { shape: 'ghost', color: 'purple', eyes: 'oval', mouth: 'cat', hw: 'cat-ears', size: 56 },
 ] as const;
-
-export function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 export interface AuthBotsProps {
   readonly complete?: boolean;
