@@ -1,11 +1,11 @@
 import '@xterm/xterm/css/xterm.css'
 
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import { RefreshCw } from 'lucide-react'
-import { Button, cn } from '@memohai/ui'
+import { Button, PushDrawerResizingContext, cn } from '@memohai/ui'
 import {
   connectContainerTerminalWsUrl,
   currentWorkspaceSessionKey,
@@ -46,6 +46,7 @@ export interface TerminalEmbedProps {
 
 const MAX_SCROLLBACK_CHARS = 64 * 1024
 const MAX_SCROLLBACK_ENTRIES = 16
+const RESIZE_DEBOUNCE_MS = 100
 const terminalScrollbackCache = new Map<string, string>()
 registerSessionResetHook('terminal-scrollback', () => terminalScrollbackCache.clear())
 registerTeamSwitchHook('terminal-scrollback', () => terminalScrollbackCache.clear())
@@ -103,6 +104,9 @@ export function TerminalEmbed({
 }: TerminalEmbedProps) {
   const m = useMessages()
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const fitRef = useRef<(() => void) | null>(null)
+  const resizing = useContext(PushDrawerResizingContext)
+  const isResizing = useEffectEvent(() => resizing)
   const onStatusChangeRef = useRef(onStatusChange)
   const onOpenBrowserUrlRef = useRef(onOpenBrowserUrl)
   const onTitleChangeRef = useRef(onTitleChange)
@@ -149,6 +153,11 @@ export function TerminalEmbed({
     onStatusChangeRef.current?.(effectiveStatus)
   }, [effectiveStatus])
 
+  // Changing the grid on every drag step can leave partial shell prompts behind.
+  useEffect(() => {
+    if (!resizing) fitRef.current?.()
+  }, [resizing])
+
   useEffect(() => {
     if (!isAvailable) return
     const container = containerRef.current
@@ -156,7 +165,6 @@ export function TerminalEmbed({
 
     let disposed = false
     let socket: WebSocket | null = null
-    let resizeRaf = 0
     let lastCols = 0
     let lastRows = 0
 
@@ -196,7 +204,7 @@ export function TerminalEmbed({
     }
 
     const safeFit = () => {
-      if (disposed) return
+      if (disposed || isResizing()) return
       if (container.clientWidth <= 0 || container.clientHeight <= 0) return
       try {
         fitAddon.fit()
@@ -206,6 +214,7 @@ export function TerminalEmbed({
       }
     }
 
+    fitRef.current = safeFit
     safeFit()
 
     const cachedScrollback = readScrollbackCache(cacheKey)
@@ -235,12 +244,10 @@ export function TerminalEmbed({
       socket.send(bytes)
     })
 
+    let resizeTimer: ReturnType<typeof setTimeout>
     const resizeObserver = new ResizeObserver(() => {
-      if (resizeRaf) cancelAnimationFrame(resizeRaf)
-      resizeRaf = requestAnimationFrame(() => {
-        resizeRaf = 0
-        safeFit()
-      })
+      clearTimeout(resizeTimer)
+      if (!isResizing()) resizeTimer = setTimeout(safeFit, RESIZE_DEBOUNCE_MS)
     })
     resizeObserver.observe(container)
 
@@ -326,7 +333,8 @@ export function TerminalEmbed({
       if (trailingText) {
         appendScrollbackCache(cacheKey, trailingText)
       }
-      if (resizeRaf) cancelAnimationFrame(resizeRaf)
+      fitRef.current = null
+      clearTimeout(resizeTimer)
       resizeObserver.disconnect()
       stopThemeObserver()
       titleDisposable.dispose()

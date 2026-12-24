@@ -1,4 +1,5 @@
 import {
+  createContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -17,6 +18,8 @@ const UNMOUNT_FALLBACK_MS = 320
 const OPEN_SETTLE_FALLBACK_MS = 360
 
 export type PushDrawerSide = 'left' | 'right'
+
+export const PushDrawerResizingContext = createContext(false)
 
 export const PUSH_DRAWER_DEFAULTS = {
   left: {
@@ -456,7 +459,9 @@ export function PushDrawerShell({
             innerClassName,
           )}
         >
-          {shouldRenderChildren && (typeof children === 'function' ? children(overlay ? false : contentCompact) : children)}
+          <PushDrawerResizingContext value={resizing}>
+            {shouldRenderChildren && (typeof children === 'function' ? children(overlay ? false : contentCompact) : children)}
+          </PushDrawerResizingContext>
         </aside>
       </div>
 
