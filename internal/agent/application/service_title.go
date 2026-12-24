@@ -284,14 +284,22 @@ func (s *Service) generateTitle(ctx context.Context, userID string, model models
 		return "", nil
 	}
 
-	text, err := s.generateWithTitleModel(ctx, "agent.title", userID, model, provider, titleGenerationPrompt+userSnippet)
+	result, err := s.generateWithTitleModel(ctx, "agent.title", userID, model, provider, titleGenerationPrompt+userSnippet)
 	if err != nil {
 		return "", errs.Wrap(err, "generate title")
 	}
 
-	title := strings.TrimSpace(text)
+	title := strings.TrimSpace(result.Text)
 	title = strings.Trim(title, "\"'`")
 	title = strings.TrimSpace(title)
+	if title == "" {
+		return "", errs.NewDependency("title model returned an empty title",
+			slog.String("model_id", model.ModelID),
+			slog.String("finish_reason", string(result.FinishReason)),
+			slog.Int("input_tokens", result.Usage.InputTokens),
+			slog.Int("output_tokens", result.Usage.OutputTokens),
+		)
+	}
 	return title, nil
 }
 
@@ -301,12 +309,12 @@ func (s *Service) generateTitle(ctx context.Context, userID string, model models
 // sized for reasoning models answering briefly (see titleGenerateMaxTokens).
 // userID resolves OAuth-backed provider credentials; scope names the call in
 // retry logs.
-func (s *Service) generateWithTitleModel(ctx context.Context, scope, userID string, model models.GetResponse, provider sqlc.Provider, prompt string) (string, error) {
+func (s *Service) generateWithTitleModel(ctx context.Context, scope, userID string, model models.GetResponse, provider sqlc.Provider, prompt string) (sdk.ModelResult, error) {
 	authService := providers.NewService(nil, s.queries, "")
 	authCtx := oauthctx.WithUserID(ctx, userID)
 	creds, err := authService.ResolveModelCredentials(authCtx, provider)
 	if err != nil {
-		return "", errs.Wrap(err, "resolve provider credentials")
+		return sdk.ModelResult{}, errs.Wrap(err, "resolve provider credentials")
 	}
 
 	modelCfg := models.SDKModelConfig{
@@ -336,9 +344,9 @@ func (s *Service) generateWithTitleModel(ctx context.Context, scope, userID stri
 	result, err := modelretry.Do(genCtx, s.logger, scope, modelretry.Config{}, modelretry.Retryable,
 		func(ctx context.Context) (sdk.ModelResult, error) { return sdkModel.Generate(ctx, request) })
 	if err != nil {
-		return "", errs.WrapDependency(err, "generate")
+		return sdk.ModelResult{}, errs.WrapDependency(err, "generate")
 	}
-	return result.Text, nil
+	return result, nil
 }
 
 func (s *Service) publishSessionTitleUpdated(botID, sessionID, title string) {
