@@ -260,6 +260,8 @@ type UpdateMyProfileInput struct {
 	DisplayName *string
 	// Locale updates the user preferred locale when non-nil.
 	Locale *string
+	// Handle updates the user handle when non-nil; an empty or whitespace-only value clears the handle.
+	Handle *string
 }
 
 // ListMyTenantsInput selects a filtered, keyset-paginated page of the caller's tenant memberships.
@@ -312,7 +314,7 @@ type ListTenantMembersInput struct {
 	TenantActor
 	// Roles optionally filters members by one or more role names.
 	Roles []Role
-	// Query optionally filters members by display name or email substring.
+	// Query optionally filters members by display name, handle, or email substring.
 	Query string
 	// PageSize caps the number of returned rows.
 	PageSize int32

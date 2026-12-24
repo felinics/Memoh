@@ -9,6 +9,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
@@ -42,6 +43,7 @@ type Deps struct {
 	Store           *store.Store
 	Ceremonies      *store.CeremonyStore
 	Avatars         AvatarStore
+	GenerateHandle  func(displayName, email string, attempt int) (string, error)
 	Events          events.Publisher
 	Jobs            jobs.Enqueuer
 	SignupAdmission iamspi.SignupAdmissionProvider
@@ -69,6 +71,7 @@ type Service struct {
 	store               *store.Store
 	ceremonies          *store.CeremonyStore
 	avatars             AvatarStore
+	generateHandle      func(displayName, email string, attempt int) (string, error)
 	events              events.Publisher
 	jobs                jobs.Enqueuer
 	signupAdmission     iamspi.SignupAdmissionProvider
@@ -100,6 +103,10 @@ func New(d Deps) *Service {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	genHandle := d.GenerateHandle
+	if genHandle == nil {
+		genHandle = domain.GenerateUserHandle
+	}
 	return &Service{
 		tx:              d.Tx,
 		globalRead:      d.GlobalRead,
@@ -107,6 +114,7 @@ func New(d Deps) *Service {
 		store:           d.Store,
 		ceremonies:      d.Ceremonies,
 		avatars:         d.Avatars,
+		generateHandle:  genHandle,
 		events:          d.Events,
 		jobs:            d.Jobs,
 		signupAdmission: d.SignupAdmission,

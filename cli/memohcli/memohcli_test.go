@@ -134,7 +134,7 @@ func (s *fakeCustomerServer) GetMe(_ context.Context, _ *iamv1.GetMeRequest) (*i
 		return nil, connect.NewError(connect.CodeUnauthenticated, "token revoked")
 	}
 	return &iamv1.GetMeResponse{
-		User: &iamv1.User{Id: "usr_1", Email: "alice@example.test", DisplayName: "Alice"},
+		User: &iamv1.User{Id: "usr_1", Email: "alice@example.test", DisplayName: "Alice", Handle: "alice"},
 	}, nil
 }
 
@@ -752,6 +752,24 @@ func TestPromptLoginAndPerInvocationResponseMeta(t *testing.T) {
 	}
 	if errEnv["error"].RequestID != "req-tnt_err" || errEnv["error"].Code != "unauthenticated" {
 		t.Fatalf("unexpected error envelope: %+v", errEnv["error"])
+	}
+
+	// Valid whoami surfaces universal user handle in both JSON and text output.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--token", "mc_pat_good", "auth", "whoami", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("whoami json exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"handle":"alice"`) && !strings.Contains(stdout.String(), `"handle": "alice"`) {
+		t.Fatalf("whoami JSON missing handle: %s", stdout.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--token", "mc_pat_good", "auth", "whoami"}); code != clikit.ExitOK {
+		t.Fatalf("whoami text exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "alice") {
+		t.Fatalf("whoami text missing handle: %s", stdout.String())
 	}
 }
 

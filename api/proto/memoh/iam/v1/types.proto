@@ -15,6 +15,7 @@ message User {
   string locale = 5;
   string status = 6;
   string avatar_url = 7;
+  string handle = 8;
 }
 
 // Tenant represents a root isolation boundary.
@@ -41,6 +42,7 @@ message TenantMember {
   string display_name = 6;
   string user_status = 7;
   string avatar_url = 8;
+  string handle = 9;
 }
 
 // TenantMembership pairs a Tenant with the caller's membership record.

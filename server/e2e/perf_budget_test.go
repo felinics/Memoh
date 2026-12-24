@@ -375,7 +375,7 @@ func seedIdleAndDirtyTenants(t *testing.T, testDB *dbtest.TestDatabase, idleCoun
 		users[i] = uid
 		tenants[i] = tid
 		email := fmt.Sprintf("tenant-%04d@example.test", i)
-		userRows[i] = []any{uid, email, email, fmt.Sprintf("Owner %d", i), "ACTIVE", "en-US", now, now}
+		userRows[i] = []any{uid, email, email, fmt.Sprintf("Owner %d", i), fmt.Sprintf("owner-%04d", i), "ACTIVE", "en-US", now, now}
 		tenantRows[i] = []any{tid, fmt.Sprintf("tenant-slug-%04d", i), fmt.Sprintf("Tenant %d", i), "ACTIVE", (*time.Time)(nil), uid, now, now}
 		memberRows[i] = []any{tid, uid, "OWNER", now}
 
@@ -406,7 +406,7 @@ func seedIdleAndDirtyTenants(t *testing.T, testDB *dbtest.TestDatabase, idleCoun
 		})
 	}
 
-	copyTable(t, conn, "iam_users", []string{"id", "email", "email_normalized", "display_name", "status", "locale", "created_at", "updated_at"}, userRows)
+	copyTable(t, conn, "iam_users", []string{"id", "email", "email_normalized", "display_name", "handle", "status", "locale", "created_at", "updated_at"}, userRows)
 	copyTable(t, conn, "iam_tenants", []string{"id", "slug", "display_name", "status", "delete_after", "created_by", "created_at", "updated_at"}, tenantRows)
 	copyTable(t, conn, "iam_tenant_members", []string{"tenant_id", "user_id", "role", "joined_at"}, memberRows)
 	copyTable(t, conn, "iam_sessions", []string{"id", "user_id", "token_sha256", "user_agent_summary", "ip_masked", "aal", "created_at", "last_seen_at", "expires_at", "absolute_expires_at", "revoked_at"}, sessionRows)
@@ -445,8 +445,8 @@ func seedHotPathFixture(t *testing.T, testDB *dbtest.TestDatabase) hotPathSeed {
 
 	if _, err := conn.Exec(
 		ctx,
-		`INSERT INTO iam_users (id, email, email_normalized, display_name, status, locale, created_at, updated_at)
-		 VALUES ($1, 'hotpath@example.test', 'hotpath@example.test', 'Hot Path User', 'ACTIVE', 'en-US', $2, $2)`,
+		`INSERT INTO iam_users (id, email, email_normalized, display_name, handle, status, locale, created_at, updated_at)
+		 VALUES ($1, 'hotpath@example.test', 'hotpath@example.test', 'Hot Path User', 'hotpath-user', 'ACTIVE', 'en-US', $2, $2)`,
 		userID, now,
 	); err != nil {
 		t.Fatalf("insert user: %v", err)

@@ -114,7 +114,7 @@ func (q *Queries) GetTenantForUpdate(ctx context.Context, db DBTX, id uuid.UUID)
 
 const getTenantMember = `-- name: GetTenantMember :one
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.user_id = $2
@@ -132,6 +132,7 @@ type GetTenantMemberRow struct {
 	JoinedAt        time.Time
 	Email           string
 	DisplayName     string
+	Handle          *string
 	AvatarObjectKey string
 	UserStatus      string
 }
@@ -146,6 +147,7 @@ func (q *Queries) GetTenantMember(ctx context.Context, db DBTX, arg GetTenantMem
 		&i.JoinedAt,
 		&i.Email,
 		&i.DisplayName,
+		&i.Handle,
 		&i.AvatarObjectKey,
 		&i.UserStatus,
 	)
@@ -201,7 +203,7 @@ func (q *Queries) GetTenantWithMemberRole(ctx context.Context, db DBTX, arg GetT
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, db DBTX, id uuid.UUID) (IamUser, error) {
@@ -212,6 +214,7 @@ func (q *Queries) GetUserByID(ctx context.Context, db DBTX, id uuid.UUID) (IamUs
 		&i.Email,
 		&i.EmailNormalized,
 		&i.DisplayName,
+		&i.Handle,
 		&i.Status,
 		&i.Locale,
 		&i.CredentialsRevokedAt,
@@ -223,7 +226,7 @@ func (q *Queries) GetUserByID(ctx context.Context, db DBTX, id uuid.UUID) (IamUs
 }
 
 const getUserByNormalizedEmail = `-- name: GetUserByNormalizedEmail :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = $1
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = $1
 `
 
 func (q *Queries) GetUserByNormalizedEmail(ctx context.Context, db DBTX, emailNormalized string) (IamUser, error) {
@@ -234,6 +237,7 @@ func (q *Queries) GetUserByNormalizedEmail(ctx context.Context, db DBTX, emailNo
 		&i.Email,
 		&i.EmailNormalized,
 		&i.DisplayName,
+		&i.Handle,
 		&i.Status,
 		&i.Locale,
 		&i.CredentialsRevokedAt,
@@ -325,7 +329,7 @@ WITH inserted AS (
     RETURNING tenant_id, user_id, role, joined_at
 )
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM inserted AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 `
@@ -344,6 +348,7 @@ type InsertTenantMemberRow struct {
 	JoinedAt        time.Time
 	Email           string
 	DisplayName     string
+	Handle          *string
 	AvatarObjectKey string
 	UserStatus      string
 }
@@ -363,6 +368,7 @@ func (q *Queries) InsertTenantMember(ctx context.Context, db DBTX, arg InsertTen
 		&i.JoinedAt,
 		&i.Email,
 		&i.DisplayName,
+		&i.Handle,
 		&i.AvatarObjectKey,
 		&i.UserStatus,
 	)
@@ -370,18 +376,20 @@ func (q *Queries) InsertTenantMember(ctx context.Context, db DBTX, arg InsertTen
 }
 
 const insertUser = `-- name: InsertUser :one
-INSERT INTO public.iam_users (id, email, email_normalized, display_name, avatar_object_key, status, locale, created_at)
+INSERT INTO public.iam_users (id, email, email_normalized, display_name, handle, avatar_object_key, status, locale, created_at)
 VALUES ($1, $2, lower(btrim($2::text)), $3,
-        $4,
-        coalesce(nullif($5::text, ''), 'ACTIVE'),
-        coalesce(nullif($6::text, ''), 'en-US'), $7)
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
+        nullif($4::text, ''),
+        $5,
+        coalesce(nullif($6::text, ''), 'ACTIVE'),
+        coalesce(nullif($7::text, ''), 'en-US'), $8)
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
 `
 
 type InsertUserParams struct {
 	ID              uuid.UUID
 	Email           string
 	DisplayName     string
+	Handle          string
 	AvatarObjectKey string
 	Status          string
 	Locale          string
@@ -393,6 +401,7 @@ func (q *Queries) InsertUser(ctx context.Context, db DBTX, arg InsertUserParams)
 		arg.ID,
 		arg.Email,
 		arg.DisplayName,
+		arg.Handle,
 		arg.AvatarObjectKey,
 		arg.Status,
 		arg.Locale,
@@ -404,6 +413,7 @@ func (q *Queries) InsertUser(ctx context.Context, db DBTX, arg InsertUserParams)
 		&i.Email,
 		&i.EmailNormalized,
 		&i.DisplayName,
+		&i.Handle,
 		&i.Status,
 		&i.Locale,
 		&i.CredentialsRevokedAt,
@@ -541,7 +551,7 @@ func (q *Queries) ListOwnedActiveTenantIDsInTx(ctx context.Context, db DBTX, arg
 
 const listTenantMembers = `-- name: ListTenantMembers :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = $1
@@ -555,6 +565,7 @@ type ListTenantMembersRow struct {
 	JoinedAt        time.Time
 	Email           string
 	DisplayName     string
+	Handle          *string
 	AvatarObjectKey string
 	UserStatus      string
 }
@@ -576,6 +587,7 @@ func (q *Queries) ListTenantMembers(ctx context.Context, db DBTX, tenantID uuid.
 			&i.JoinedAt,
 			&i.Email,
 			&i.DisplayName,
+			&i.Handle,
 			&i.AvatarObjectKey,
 			&i.UserStatus,
 		); err != nil {
@@ -591,7 +603,7 @@ func (q *Queries) ListTenantMembers(ctx context.Context, db DBTX, tenantID uuid.
 
 const listTenantMembersPaginatedAscSeek = `-- name: ListTenantMembersPaginatedAscSeek :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = $1
@@ -600,16 +612,22 @@ WHERE m.tenant_id = $1
     $3::text = ''
     OR u.email_normalized LIKE '%' || lower($3::text) || '%' ESCAPE '\'
     OR lower(u.display_name) LIKE '%' || lower($3::text) || '%' ESCAPE '\'
+    OR (
+      $4::text <> ''
+      AND u.handle IS NOT NULL
+      AND u.handle LIKE '%' || lower($4::text) || '%' ESCAPE '\'
+    )
   )
-  AND (m.joined_at, m.user_id) > ($4::timestamptz, $5::uuid)
+  AND (m.joined_at, m.user_id) > ($5::timestamptz, $6::uuid)
 ORDER BY m.joined_at ASC, m.user_id ASC
-LIMIT $6
+LIMIT $7
 `
 
 type ListTenantMembersPaginatedAscSeekParams struct {
 	TenantID     uuid.UUID
 	Roles        []string
 	QueryLike    string
+	HandleLike   string
 	CursorTs     time.Time
 	CursorUserID uuid.UUID
 	PageLimit    int32
@@ -622,6 +640,7 @@ type ListTenantMembersPaginatedAscSeekRow struct {
 	JoinedAt        time.Time
 	Email           string
 	DisplayName     string
+	Handle          *string
 	AvatarObjectKey string
 	UserStatus      string
 }
@@ -631,6 +650,7 @@ func (q *Queries) ListTenantMembersPaginatedAscSeek(ctx context.Context, db DBTX
 		arg.TenantID,
 		arg.Roles,
 		arg.QueryLike,
+		arg.HandleLike,
 		arg.CursorTs,
 		arg.CursorUserID,
 		arg.PageLimit,
@@ -649,6 +669,7 @@ func (q *Queries) ListTenantMembersPaginatedAscSeek(ctx context.Context, db DBTX
 			&i.JoinedAt,
 			&i.Email,
 			&i.DisplayName,
+			&i.Handle,
 			&i.AvatarObjectKey,
 			&i.UserStatus,
 		); err != nil {
@@ -664,7 +685,7 @@ func (q *Queries) ListTenantMembersPaginatedAscSeek(ctx context.Context, db DBTX
 
 const listTenantMembersPaginatedDescSeek = `-- name: ListTenantMembersPaginatedDescSeek :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = $1
@@ -673,16 +694,22 @@ WHERE m.tenant_id = $1
     $3::text = ''
     OR u.email_normalized LIKE '%' || lower($3::text) || '%' ESCAPE '\'
     OR lower(u.display_name) LIKE '%' || lower($3::text) || '%' ESCAPE '\'
+    OR (
+      $4::text <> ''
+      AND u.handle IS NOT NULL
+      AND u.handle LIKE '%' || lower($4::text) || '%' ESCAPE '\'
+    )
   )
-  AND (m.joined_at, m.user_id) < ($4::timestamptz, $5::uuid)
+  AND (m.joined_at, m.user_id) < ($5::timestamptz, $6::uuid)
 ORDER BY m.joined_at DESC, m.user_id DESC
-LIMIT $6
+LIMIT $7
 `
 
 type ListTenantMembersPaginatedDescSeekParams struct {
 	TenantID     uuid.UUID
 	Roles        []string
 	QueryLike    string
+	HandleLike   string
 	CursorTs     time.Time
 	CursorUserID uuid.UUID
 	PageLimit    int32
@@ -695,6 +722,7 @@ type ListTenantMembersPaginatedDescSeekRow struct {
 	JoinedAt        time.Time
 	Email           string
 	DisplayName     string
+	Handle          *string
 	AvatarObjectKey string
 	UserStatus      string
 }
@@ -704,6 +732,7 @@ func (q *Queries) ListTenantMembersPaginatedDescSeek(ctx context.Context, db DBT
 		arg.TenantID,
 		arg.Roles,
 		arg.QueryLike,
+		arg.HandleLike,
 		arg.CursorTs,
 		arg.CursorUserID,
 		arg.PageLimit,
@@ -722,6 +751,7 @@ func (q *Queries) ListTenantMembersPaginatedDescSeek(ctx context.Context, db DBT
 			&i.JoinedAt,
 			&i.Email,
 			&i.DisplayName,
+			&i.Handle,
 			&i.AvatarObjectKey,
 			&i.UserStatus,
 		); err != nil {
@@ -737,7 +767,7 @@ func (q *Queries) ListTenantMembersPaginatedDescSeek(ctx context.Context, db DBT
 
 const listTenantMembersPaginatedFirst = `-- name: ListTenantMembersPaginatedFirst :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = $1
@@ -746,16 +776,22 @@ WHERE m.tenant_id = $1
     $3::text = ''
     OR u.email_normalized LIKE '%' || lower($3::text) || '%' ESCAPE '\'
     OR lower(u.display_name) LIKE '%' || lower($3::text) || '%' ESCAPE '\'
+    OR (
+      $4::text <> ''
+      AND u.handle IS NOT NULL
+      AND u.handle LIKE '%' || lower($4::text) || '%' ESCAPE '\'
+    )
   )
 ORDER BY m.joined_at ASC, m.user_id ASC
-LIMIT $4
+LIMIT $5
 `
 
 type ListTenantMembersPaginatedFirstParams struct {
-	TenantID  uuid.UUID
-	Roles     []string
-	QueryLike string
-	PageLimit int32
+	TenantID   uuid.UUID
+	Roles      []string
+	QueryLike  string
+	HandleLike string
+	PageLimit  int32
 }
 
 type ListTenantMembersPaginatedFirstRow struct {
@@ -765,6 +801,7 @@ type ListTenantMembersPaginatedFirstRow struct {
 	JoinedAt        time.Time
 	Email           string
 	DisplayName     string
+	Handle          *string
 	AvatarObjectKey string
 	UserStatus      string
 }
@@ -774,6 +811,7 @@ func (q *Queries) ListTenantMembersPaginatedFirst(ctx context.Context, db DBTX, 
 		arg.TenantID,
 		arg.Roles,
 		arg.QueryLike,
+		arg.HandleLike,
 		arg.PageLimit,
 	)
 	if err != nil {
@@ -790,6 +828,7 @@ func (q *Queries) ListTenantMembersPaginatedFirst(ctx context.Context, db DBTX, 
 			&i.JoinedAt,
 			&i.Email,
 			&i.DisplayName,
+			&i.Handle,
 			&i.AvatarObjectKey,
 			&i.UserStatus,
 		); err != nil {
@@ -844,7 +883,7 @@ func (q *Queries) ListTenantsBySlugs(ctx context.Context, db DBTX, slugs []strin
 
 const listUserMembershipsAscSeek = `-- name: ListUserMembershipsAscSeek :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at, t.avatar_object_key,
-       u.email AS user_email, u.display_name AS user_display_name, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
+       u.email AS user_email, u.display_name AS user_display_name, u.handle AS user_handle, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
@@ -875,6 +914,7 @@ type ListUserMembershipsAscSeekRow struct {
 	IamTenant           IamTenant
 	UserEmail           string
 	UserDisplayName     string
+	UserHandle          *string
 	UserAvatarObjectKey string
 	UserStatus          string
 }
@@ -912,6 +952,7 @@ func (q *Queries) ListUserMembershipsAscSeek(ctx context.Context, db DBTX, arg L
 			&i.IamTenant.AvatarObjectKey,
 			&i.UserEmail,
 			&i.UserDisplayName,
+			&i.UserHandle,
 			&i.UserAvatarObjectKey,
 			&i.UserStatus,
 		); err != nil {
@@ -927,7 +968,7 @@ func (q *Queries) ListUserMembershipsAscSeek(ctx context.Context, db DBTX, arg L
 
 const listUserMembershipsDescSeek = `-- name: ListUserMembershipsDescSeek :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at, t.avatar_object_key,
-       u.email AS user_email, u.display_name AS user_display_name, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
+       u.email AS user_email, u.display_name AS user_display_name, u.handle AS user_handle, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
@@ -958,6 +999,7 @@ type ListUserMembershipsDescSeekRow struct {
 	IamTenant           IamTenant
 	UserEmail           string
 	UserDisplayName     string
+	UserHandle          *string
 	UserAvatarObjectKey string
 	UserStatus          string
 }
@@ -995,6 +1037,7 @@ func (q *Queries) ListUserMembershipsDescSeek(ctx context.Context, db DBTX, arg 
 			&i.IamTenant.AvatarObjectKey,
 			&i.UserEmail,
 			&i.UserDisplayName,
+			&i.UserHandle,
 			&i.UserAvatarObjectKey,
 			&i.UserStatus,
 		); err != nil {
@@ -1010,7 +1053,7 @@ func (q *Queries) ListUserMembershipsDescSeek(ctx context.Context, db DBTX, arg 
 
 const listUserMembershipsFirst = `-- name: ListUserMembershipsFirst :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at, t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after, t.created_by, t.created_at, t.updated_at, t.avatar_object_key,
-       u.email AS user_email, u.display_name AS user_display_name, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
+       u.email AS user_email, u.display_name AS user_display_name, u.handle AS user_handle, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
@@ -1038,6 +1081,7 @@ type ListUserMembershipsFirstRow struct {
 	IamTenant           IamTenant
 	UserEmail           string
 	UserDisplayName     string
+	UserHandle          *string
 	UserAvatarObjectKey string
 	UserStatus          string
 }
@@ -1073,6 +1117,7 @@ func (q *Queries) ListUserMembershipsFirst(ctx context.Context, db DBTX, arg Lis
 			&i.IamTenant.AvatarObjectKey,
 			&i.UserEmail,
 			&i.UserDisplayName,
+			&i.UserHandle,
 			&i.UserAvatarObjectKey,
 			&i.UserStatus,
 		); err != nil {
@@ -1087,7 +1132,7 @@ func (q *Queries) ListUserMembershipsFirst(ctx context.Context, db DBTX, arg Lis
 }
 
 const listUsersByIDs = `-- name: ListUsersByIDs :many
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = ANY($1::uuid[])
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = ANY($1::uuid[])
 `
 
 // migrationlint:allow-unbounded-list batch hydration bounded by caller-provided ID array
@@ -1105,6 +1150,7 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, db DBTX, ids []uuid.UUID) 
 			&i.Email,
 			&i.EmailNormalized,
 			&i.DisplayName,
+			&i.Handle,
 			&i.Status,
 			&i.Locale,
 			&i.CredentialsRevokedAt,
@@ -1123,7 +1169,7 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, db DBTX, ids []uuid.UUID) 
 }
 
 const listUsersByNormalizedEmails = `-- name: ListUsersByNormalizedEmails :many
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = ANY($1::text[])
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = ANY($1::text[])
 `
 
 // migrationlint:allow-unbounded-list batch hydration bounded by caller-provided email array
@@ -1141,6 +1187,7 @@ func (q *Queries) ListUsersByNormalizedEmails(ctx context.Context, db DBTX, emai
 			&i.Email,
 			&i.EmailNormalized,
 			&i.DisplayName,
+			&i.Handle,
 			&i.Status,
 			&i.Locale,
 			&i.CredentialsRevokedAt,
@@ -1301,7 +1348,7 @@ WITH updated AS (
     RETURNING tenant_id, user_id, role, joined_at
 )
 SELECT m.tenant_id, m.user_id, m.role, joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM updated AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 `
@@ -1319,6 +1366,7 @@ type UpdateTenantMemberRoleRow struct {
 	JoinedAt        time.Time
 	Email           string
 	DisplayName     string
+	Handle          *string
 	AvatarObjectKey string
 	UserStatus      string
 }
@@ -1333,6 +1381,7 @@ func (q *Queries) UpdateTenantMemberRole(ctx context.Context, db DBTX, arg Updat
 		&i.JoinedAt,
 		&i.Email,
 		&i.DisplayName,
+		&i.Handle,
 		&i.AvatarObjectKey,
 		&i.UserStatus,
 	)
@@ -1456,7 +1505,7 @@ UPDATE public.iam_users
 SET avatar_object_key = $1,
     updated_at = $2
 WHERE id = $3 AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
 `
 
 type UpdateUserAvatarParams struct {
@@ -1473,6 +1522,7 @@ func (q *Queries) UpdateUserAvatar(ctx context.Context, db DBTX, arg UpdateUserA
 		&i.Email,
 		&i.EmailNormalized,
 		&i.DisplayName,
+		&i.Handle,
 		&i.Status,
 		&i.Locale,
 		&i.CredentialsRevokedAt,
@@ -1485,26 +1535,31 @@ func (q *Queries) UpdateUserAvatar(ctx context.Context, db DBTX, arg UpdateUserA
 
 const updateUserProfile = `-- name: UpdateUserProfile :one
 UPDATE public.iam_users
-SET display_name = $2,
-    locale = $3,
-    updated_at = $4
-WHERE id = $1 AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
+SET display_name = $1,
+    locale = $2,
+    handle = CASE WHEN $3::boolean THEN $4::text ELSE handle END,
+    updated_at = $5
+WHERE id = $6 AND status = 'ACTIVE'
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
 `
 
 type UpdateUserProfileParams struct {
-	ID          uuid.UUID
 	DisplayName string
 	Locale      string
+	SetHandle   bool
+	Handle      string
 	UpdatedAt   time.Time
+	ID          uuid.UUID
 }
 
 func (q *Queries) UpdateUserProfile(ctx context.Context, db DBTX, arg UpdateUserProfileParams) (IamUser, error) {
 	row := db.QueryRow(ctx, updateUserProfile,
-		arg.ID,
 		arg.DisplayName,
 		arg.Locale,
+		arg.SetHandle,
+		arg.Handle,
 		arg.UpdatedAt,
+		arg.ID,
 	)
 	var i IamUser
 	err := row.Scan(
@@ -1512,6 +1567,7 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, db DBTX, arg UpdateUser
 		&i.Email,
 		&i.EmailNormalized,
 		&i.DisplayName,
+		&i.Handle,
 		&i.Status,
 		&i.Locale,
 		&i.CredentialsRevokedAt,
@@ -1527,7 +1583,7 @@ UPDATE public.iam_users
 SET status = $1,
     updated_at = $2
 WHERE id = $3
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
 `
 
 type UpdateUserStatusParams struct {
@@ -1544,6 +1600,7 @@ func (q *Queries) UpdateUserStatus(ctx context.Context, db DBTX, arg UpdateUserS
 		&i.Email,
 		&i.EmailNormalized,
 		&i.DisplayName,
+		&i.Handle,
 		&i.Status,
 		&i.Locale,
 		&i.CredentialsRevokedAt,

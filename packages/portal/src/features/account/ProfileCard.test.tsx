@@ -40,6 +40,7 @@ function makeUser(overrides: MessageInitShape<typeof UserSchema> = {}): User {
     id: 'usr_01j8examp1eaccnt0000000001',
     email: 'alice@example.com',
     displayName: 'Alice Example',
+    handle: 'alice',
     locale: 'en-US',
     status: 'ACTIVE',
     avatarUrl: '/avatars/u/alice-v1.png',
@@ -259,5 +260,140 @@ describe('ProfileCard avatar editing', () => {
     expect(invalidateSpy).not.toHaveBeenCalled();
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
     expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProfileCard handle editing', () => {
+  beforeEach(() => {
+    setActiveLocale('en-US');
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('renders a two-line identity without email or clear controls and validates required handle inline', async () => {
+    const user = userEvent.setup();
+    mocks.updateMyProfile.mockResolvedValueOnce({ user: makeUser({ handle: 'alice_1' }) });
+
+    const { qc, invalidateSpy, rerender } = renderProfileCard({ user: makeUser({ handle: 'alice' }) });
+
+    expect(screen.getByText('Alice Example')).toBeTruthy();
+    expect(screen.getByText('@alice')).toBeTruthy();
+    expect(screen.queryByText('alice@example.com')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add handle' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear handle' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Edit handle' }));
+    const input = screen.getByRole('textbox', { name: 'Handle' });
+
+    // Reject empty and whitespace-only values inline with required error without calling backend.
+    await user.clear(input);
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(screen.getByText(getMessages('en-US').error_violation_required())).toBeTruthy();
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(mocks.updateMyProfile).not.toHaveBeenCalled();
+
+    await user.type(input, '   ');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(screen.getByText(getMessages('en-US').error_violation_required())).toBeTruthy();
+    expect(mocks.updateMyProfile).not.toHaveBeenCalled();
+
+    // Reject bare "@" and invalid formats client-side without calling backend.
+    await user.clear(input);
+    await user.type(input, '@');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(screen.getByText(getMessages('en-US').account_handleFormatError())).toBeTruthy();
+    expect(mocks.updateMyProfile).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    await user.type(input, 'alice..1');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(screen.getByText(getMessages('en-US').account_handleFormatError())).toBeTruthy();
+    expect(mocks.updateMyProfile).not.toHaveBeenCalled();
+
+    // Strips leading "@" and lowercases before submitting.
+    await user.clear(input);
+    await user.type(input, '@Alice_1');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => {
+      expect(mocks.updateMyProfile).toHaveBeenCalledWith({ handle: 'alice_1' });
+      expect(qc.getQueryData<{ user?: User }>(portalQueryKeys.me)?.user?.handle).toBe('alice_1');
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.me });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.tenantMembersAll });
+      expect(mocks.toastSuccess).toHaveBeenCalledWith('Saved');
+    });
+
+    const updatedUser = makeUser({ handle: 'alice_1' });
+    rerender(
+      <QueryClientProvider client={qc}>
+        <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
+          <ProfileCard user={updatedUser} />
+        </UiLabelsProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText('@alice_1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Clear handle' })).toBeNull();
+  });
+
+  it('renders a two-line loading skeleton matching TenantInfoCard', () => {
+    const { container } = renderProfileCard({ loading: true });
+    expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3);
+  });
+
+  it('surfaces localized inline errors for iam.handle_taken and iam.handle_reserved', async () => {
+    const user = userEvent.setup();
+    mocks.updateMyProfile
+      .mockRejectedValueOnce(
+        new MemohApiError({
+          code: 'iam.handle_taken',
+          kind: 'conflict',
+          status: 409,
+          message: 'RAW_HANDLE_TAKEN',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [{ field: 'handle', code: 'conflict', description: '', params: {} }],
+          metadata: {},
+          cause: undefined,
+        }),
+      )
+      .mockRejectedValueOnce(
+        new MemohApiError({
+          code: 'iam.handle_reserved',
+          kind: 'invalid_input',
+          status: 400,
+          message: 'RAW_HANDLE_RESERVED',
+          retryable: false,
+          retryAfterMs: null,
+          requestId: null,
+          traceId: null,
+          fieldViolations: [{ field: 'handle', code: 'not_allowed', description: '', params: {} }],
+          metadata: {},
+          cause: undefined,
+        }),
+      );
+
+    renderProfileCard({ user: makeUser({ handle: 'alice' }) });
+
+    await user.click(screen.getByRole('button', { name: 'Edit handle' }));
+    const input = screen.getByRole('textbox', { name: 'Handle' });
+    await user.clear(input);
+    await user.type(input, 'taken_name');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    expect(await screen.findByText(getMessages('en-US').error_code_iam_handle_taken())).toBeTruthy();
+    expect(screen.queryByText(/RAW_HANDLE_TAKEN/)).toBeNull();
+
+    await user.clear(input);
+    await user.type(input, 'admin');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    expect(await screen.findByText(getMessages('en-US').error_code_iam_handle_reserved())).toBeTruthy();
+    expect(screen.queryByText(/RAW_HANDLE_RESERVED/)).toBeNull();
   });
 });

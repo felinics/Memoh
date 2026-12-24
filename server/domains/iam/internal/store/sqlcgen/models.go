@@ -135,6 +135,7 @@ type IamUser struct {
 	Email                string
 	EmailNormalized      string
 	DisplayName          string
+	Handle               *string
 	Status               string
 	Locale               string
 	CredentialsRevokedAt *time.Time

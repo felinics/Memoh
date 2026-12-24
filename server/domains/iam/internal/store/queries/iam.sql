@@ -27,8 +27,9 @@ SELECT set_config('app.api_key_sha256', encode(sqlc.arg(token_sha256)::bytea, 'h
 SELECT set_config('app.invite_token_sha256', encode(sqlc.arg(token_sha256)::bytea, 'hex'), true);
 
 -- name: InsertUser :one
-INSERT INTO public.iam_users (id, email, email_normalized, display_name, avatar_object_key, status, locale, created_at)
+INSERT INTO public.iam_users (id, email, email_normalized, display_name, handle, avatar_object_key, status, locale, created_at)
 VALUES (sqlc.arg(id), sqlc.arg(email), lower(btrim(sqlc.arg(email)::text)), sqlc.arg(display_name),
+        nullif(sqlc.arg(handle)::text, ''),
         sqlc.arg(avatar_object_key),
         coalesce(nullif(sqlc.arg(status)::text, ''), 'ACTIVE'),
         coalesce(nullif(sqlc.arg(locale)::text, ''), 'en-US'), sqlc.arg(created_at))
@@ -36,32 +37,33 @@ RETURNING *;
 
 -- name: UpdateUserProfile :one
 UPDATE public.iam_users
-SET display_name = $2,
-    locale = $3,
-    updated_at = $4
-WHERE id = $1 AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key;
+SET display_name = sqlc.arg(display_name),
+    locale = sqlc.arg(locale),
+    handle = CASE WHEN sqlc.arg(set_handle)::boolean THEN sqlc.arg(handle)::text ELSE handle END,
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND status = 'ACTIVE'
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key;
 
 -- name: UpdateUserAvatar :one
 UPDATE public.iam_users
 SET avatar_object_key = sqlc.arg(avatar_object_key),
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key;
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key;
 
 -- name: UpdateUserStatus :one
 UPDATE public.iam_users
 SET status = sqlc.arg(status),
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
-RETURNING id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key;
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key;
 
 -- name: GetUserByID :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1;
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1;
 
 -- name: ListUsersByIDs :many
 -- migrationlint:allow-unbounded-list batch hydration bounded by caller-provided ID array
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: SearchTenantsDirectory :many
 SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at, avatar_object_key FROM public.iam_tenants
@@ -76,11 +78,11 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: GetUserByNormalizedEmail :one
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = $1;
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = $1;
 
 -- name: ListUsersByNormalizedEmails :many
 -- migrationlint:allow-unbounded-list batch hydration bounded by caller-provided email array
-SELECT id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = ANY(sqlc.arg(emails)::text[]);
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = ANY(sqlc.arg(emails)::text[]);
 
 -- name: HasActiveUserByNormalizedEmail :one
 SELECT EXISTS (
@@ -159,7 +161,7 @@ WITH inserted AS (
     RETURNING tenant_id, user_id, role, joined_at
 )
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM inserted AS m
 JOIN public.iam_users AS u ON u.id = m.user_id;
 
@@ -171,7 +173,7 @@ RETURNING *;
 
 -- name: GetTenantMember :one
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.user_id = $2;
@@ -179,7 +181,7 @@ WHERE m.tenant_id = $1 AND m.user_id = $2;
 -- name: ListTenantMembers :many
 -- migrationlint:allow-unbounded-list internal single-tenant aggregate member hydration
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = $1
@@ -187,7 +189,7 @@ ORDER BY m.joined_at ASC, m.user_id ASC;
 
 -- name: ListTenantMembersPaginatedFirst :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = sqlc.arg(tenant_id)
@@ -196,13 +198,18 @@ WHERE m.tenant_id = sqlc.arg(tenant_id)
     sqlc.arg(query_like)::text = ''
     OR u.email_normalized LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\'
     OR lower(u.display_name) LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\'
+    OR (
+      sqlc.arg(handle_like)::text <> ''
+      AND u.handle IS NOT NULL
+      AND u.handle LIKE '%' || lower(sqlc.arg(handle_like)::text) || '%' ESCAPE '\'
+    )
   )
 ORDER BY m.joined_at ASC, m.user_id ASC
 LIMIT sqlc.arg(page_limit);
 
 -- name: ListTenantMembersPaginatedAscSeek :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = sqlc.arg(tenant_id)
@@ -211,6 +218,11 @@ WHERE m.tenant_id = sqlc.arg(tenant_id)
     sqlc.arg(query_like)::text = ''
     OR u.email_normalized LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\'
     OR lower(u.display_name) LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\'
+    OR (
+      sqlc.arg(handle_like)::text <> ''
+      AND u.handle IS NOT NULL
+      AND u.handle LIKE '%' || lower(sqlc.arg(handle_like)::text) || '%' ESCAPE '\'
+    )
   )
   AND (m.joined_at, m.user_id) > (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_user_id)::uuid)
 ORDER BY m.joined_at ASC, m.user_id ASC
@@ -218,7 +230,7 @@ LIMIT sqlc.arg(page_limit);
 
 -- name: ListTenantMembersPaginatedDescSeek :many
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = sqlc.arg(tenant_id)
@@ -227,6 +239,11 @@ WHERE m.tenant_id = sqlc.arg(tenant_id)
     sqlc.arg(query_like)::text = ''
     OR u.email_normalized LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\'
     OR lower(u.display_name) LIKE '%' || lower(sqlc.arg(query_like)::text) || '%' ESCAPE '\'
+    OR (
+      sqlc.arg(handle_like)::text <> ''
+      AND u.handle IS NOT NULL
+      AND u.handle LIKE '%' || lower(sqlc.arg(handle_like)::text) || '%' ESCAPE '\'
+    )
   )
   AND (m.joined_at, m.user_id) < (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_user_id)::uuid)
 ORDER BY m.joined_at DESC, m.user_id DESC
@@ -234,7 +251,7 @@ LIMIT sqlc.arg(page_limit);
 
 -- name: ListUserMembershipsFirst :many
 SELECT sqlc.embed(m), sqlc.embed(t),
-       u.email AS user_email, u.display_name AS user_display_name, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
+       u.email AS user_email, u.display_name AS user_display_name, u.handle AS user_handle, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
@@ -251,7 +268,7 @@ LIMIT sqlc.arg(page_limit);
 
 -- name: ListUserMembershipsAscSeek :many
 SELECT sqlc.embed(m), sqlc.embed(t),
-       u.email AS user_email, u.display_name AS user_display_name, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
+       u.email AS user_email, u.display_name AS user_display_name, u.handle AS user_handle, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
@@ -269,7 +286,7 @@ LIMIT sqlc.arg(page_limit);
 
 -- name: ListUserMembershipsDescSeek :many
 SELECT sqlc.embed(m), sqlc.embed(t),
-       u.email AS user_email, u.display_name AS user_display_name, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
+       u.email AS user_email, u.display_name AS user_display_name, u.handle AS user_handle, u.avatar_object_key AS user_avatar_object_key, u.status AS user_status
 FROM public.iam_tenant_members AS m
 JOIN public.iam_tenants AS t ON t.id = m.tenant_id
 JOIN public.iam_users AS u ON u.id = m.user_id
@@ -307,7 +324,7 @@ WITH updated AS (
     RETURNING tenant_id, user_id, role, joined_at
 )
 SELECT m.tenant_id, m.user_id, m.role, joined_at,
-       u.email, u.display_name, u.avatar_object_key, u.status AS user_status
+       u.email, u.display_name, u.handle, u.avatar_object_key, u.status AS user_status
 FROM updated AS m
 JOIN public.iam_users AS u ON u.id = m.user_id;
 

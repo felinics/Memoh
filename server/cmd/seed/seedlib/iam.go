@@ -185,6 +185,8 @@ type SeededCustomer struct {
 	Email string `json:"email"`
 	// DisplayName is the human-readable display name.
 	DisplayName string `json:"display_name"`
+	// Handle is the optional globally unique lowercase username.
+	Handle string `json:"handle,omitempty"`
 	// SessionToken is the deterministic active session cookie secret.
 	SessionToken string `json:"session_token"`
 	// OIDCUserID is the Dex staticPasswords userID for this account.
@@ -201,6 +203,8 @@ type SeededUser struct {
 	Email string
 	// DisplayName is the user display name.
 	DisplayName string
+	// Handle is the optional globally unique lowercase username, or empty when unset.
+	Handle string
 	// Status is the lifecycle status (ACTIVE, SUSPENDED, or DELETED_TOMBSTONE).
 	Status string
 	// Locale is the BCP-47 locale tag.
@@ -538,6 +542,7 @@ func buildNamedRolePlans(
 		sess := gen.SessionSecret(sessLabel)
 		email := gen.NamedEmail(prefix, DefaultDevEmailDomain, i)
 		display := gen.NamedDisplay(baseName, i)
+		handle := namedCustomerHandle(prefix, i)
 		locale := LocaleEnUS
 		if role == string(iampub.RoleMember) || i%3 == 0 {
 			locale = LocaleZhCN
@@ -554,6 +559,7 @@ func buildNamedRolePlans(
 				UserTypeID:   iampub.UserIDFromUUID(uid).String(),
 				Email:        email,
 				DisplayName:  display,
+				Handle:       handle,
 				SessionToken: sess.Plaintext,
 				OIDCUserID:   uid.String(),
 				OIDCSubject:  DexLocalSubject(uid.String()),
@@ -580,6 +586,7 @@ func buildUserPool(
 			ID:          n.customer.UserID,
 			Email:       n.customer.Email,
 			DisplayName: n.customer.DisplayName,
+			Handle:      n.customer.Handle,
 			Status:      StatusActive,
 			Locale:      n.locale,
 			CreatedAt:   n.createdAt,
@@ -600,6 +607,7 @@ func buildUserPool(
 			ID:                   suspID,
 			Email:                SuspendedEmail,
 			DisplayName:          SuspendedName,
+			Handle:               "suspended",
 			Status:               StatusSuspended,
 			Locale:               LocaleEnUS,
 			CredentialsRevokedAt: &suspRevoked,
@@ -639,6 +647,10 @@ func buildOneExtraUser(gen *Generator, i int, status string, baseTime, refNow ti
 	updatedAt := createdAt
 	email := fmt.Sprintf("user-%02d@%s", idx, DefaultDevEmailDomain)
 	displayName := fmt.Sprintf("Dev Member %02d", idx)
+	handle := ""
+	if status != StatusDeletedTombstone {
+		handle = fmt.Sprintf("member-%02d", idx)
+	}
 	var revokedAt *time.Time
 	switch status {
 	case StatusDeletedTombstone:
@@ -658,12 +670,24 @@ func buildOneExtraUser(gen *Generator, i int, status string, baseTime, refNow ti
 		ID:                   uid,
 		Email:                email,
 		DisplayName:          displayName,
+		Handle:               handle,
 		Status:               status,
 		Locale:               extraUserLocaleRing[i%len(extraUserLocaleRing)],
 		CredentialsRevokedAt: revokedAt,
 		CreatedAt:            createdAt,
 		UpdatedAt:            updatedAt,
 	}
+}
+
+func namedCustomerHandle(prefix string, index int) string {
+	base := prefix
+	if base == "admin" {
+		base = "team.admin"
+	}
+	if index <= 1 {
+		return base
+	}
+	return fmt.Sprintf("%s.%d", base, index)
 }
 
 func extraUserTimestamps(refNow time.Time, userCount, tenantCount int) []time.Time {
@@ -1084,10 +1108,10 @@ func insertIAMUser(ctx context.Context, tx pgx.Tx, u SeededUser) error {
 		updatedAt = u.CreatedAt
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO public.iam_users (id, email, email_normalized, display_name, status, locale, credentials_revoked_at, created_at, updated_at)
-		VALUES ($1, $2, lower(btrim($2)), $3, $4, $5, $6, $7, $8)
+		INSERT INTO public.iam_users (id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at)
+		VALUES ($1, $2, lower(btrim($2)), $3, NULLIF($4, ''), $5, $6, $7, $8, $9)
 		ON CONFLICT DO NOTHING`,
-		u.ID, u.Email, u.DisplayName, u.Status, u.Locale, u.CredentialsRevokedAt, u.CreatedAt, updatedAt,
+		u.ID, u.Email, u.DisplayName, u.Handle, u.Status, u.Locale, u.CredentialsRevokedAt, u.CreatedAt, updatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert iam user %s: %w", u.Email, err)

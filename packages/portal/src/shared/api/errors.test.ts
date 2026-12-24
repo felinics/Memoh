@@ -14,6 +14,8 @@ import {
   CAPTCHA_CHALLENGE_REQUIRED_CODE,
   CAPTCHA_PROVIDER_UNAVAILABLE_CODE,
   CaptchaCanceledError,
+  HANDLE_RESERVED_CODE,
+  HANDLE_TAKEN_CODE,
   REGISTRATION_DISABLED_CODE,
   SIGNUP_TICKET_INVALID_CODE,
   STEP_UP_REQUIRED_CODE,
@@ -26,6 +28,8 @@ import {
   formatViolationReason,
   isCaptchaCanceledError,
   isCaptchaProviderUnavailableError,
+  isHandleReservedError,
+  isHandleTakenError,
   isSignupAdmissionError,
   isSignupTicketInvalidError,
   isStepUpCanceledError,
@@ -34,6 +38,7 @@ import {
   isUnauthenticatedError,
   isUserCanceledError,
   isWebAuthnCanceledError,
+  resolveFieldLabel,
 } from './errors';
 import { CaptchaExecutionError, CaptchaLoadError } from '#shared/captcha';
 import { WebAuthnCanceledError, WebAuthnCeremonyError } from '#shared/lib/webauthnErrors';
@@ -590,5 +595,22 @@ describe('Portal multi-locale error catalog and formatter', () => {
     });
     expect(isSignupTicketInvalidError(unrelatedNotFound)).toBe(false);
     expect(isSignupTicketInvalidError(unrelatedUnauth)).toBe(false);
+  });
+
+  it('localizes handle error codes and handle field label across all 3 locales', () => {
+    const takenErr = makeApiError({ code: HANDLE_TAKEN_CODE, kind: 'conflict', status: 409 });
+    const reservedErr = makeApiError({ code: HANDLE_RESERVED_CODE, kind: 'invalid_input', status: 400 });
+
+    expect(isHandleTakenError(takenErr)).toBe(true);
+    expect(isHandleTakenError(reservedErr)).toBe(false);
+    expect(isHandleReservedError(reservedErr)).toBe(true);
+    expect(isHandleReservedError(takenErr)).toBe(false);
+
+    for (const locale of ALL_LOCALES) {
+      const m = getMessages(locale);
+      expect(formatErrorMessage(takenErr, 'fallback', { locale })).toBe(m.error_code_iam_handle_taken());
+      expect(formatErrorMessage(reservedErr, 'fallback', { locale })).toBe(m.error_code_iam_handle_reserved());
+      expect(resolveFieldLabel('handle', undefined, locale)).toBe(m.error_field_handle());
+    }
   });
 });

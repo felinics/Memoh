@@ -283,11 +283,12 @@ func insertTestUser(t *testing.T, pool *db.Pool, email, displayName string) iamp
 	uid := iampub.NewUserID()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	normalized := strings.ToLower(strings.TrimSpace(email))
+	handle := strings.ReplaceAll(uid.UUID().String(), "-", "")
 	if _, err := pool.RawPool().Exec(
 		ctx,
-		`INSERT INTO iam_users (id, email, email_normalized, display_name, status, locale, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, 'ACTIVE', 'en-US', $5, $5)`,
-		uid.UUID(), email, normalized, displayName, now,
+		`INSERT INTO iam_users (id, email, email_normalized, display_name, handle, status, locale, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, 'ACTIVE', 'en-US', $6, $6)`,
+		uid.UUID(), email, normalized, displayName, handle, now,
 	); err != nil {
 		t.Fatalf("insert test iam_users(%s): %v", email, err)
 	}
@@ -296,6 +297,7 @@ func insertTestUser(t *testing.T, pool *db.Pool, email, displayName string) iamp
 		Email:           email,
 		EmailNormalized: normalized,
 		DisplayName:     displayName,
+		Handle:          handle,
 		Status:          iampub.UserActive,
 		Locale:          "en-US",
 		CreatedAt:       now,

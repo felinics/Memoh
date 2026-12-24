@@ -67,10 +67,10 @@ SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg
 	owner, recipient := public.NewUserID(), public.NewUserID()
 	tenant, otherTenant := public.NewTenantID(), public.NewTenantID()
 	email := recipient.String() + "@example.test"
-	issuer := public.User{ID: owner, Email: owner.String() + "@example.test", DisplayName: "Owner User", CreatedAt: at}
+	issuer := public.User{ID: owner, Email: owner.String() + "@example.test", DisplayName: "Owner User", Handle: "owner-store", CreatedAt: at}
 	_, err = s.InsertUserGlobal(ctx, pool, issuer)
 	mustSucceed(t, err)
-	user, err := s.InsertUserGlobal(ctx, pool, public.User{ID: recipient, Email: " " + recipient.String() + "@EXAMPLE.TEST ", DisplayName: "Recipient User", CreatedAt: at})
+	user, err := s.InsertUserGlobal(ctx, pool, public.User{ID: recipient, Email: " " + recipient.String() + "@EXAMPLE.TEST ", DisplayName: "Recipient User", Handle: "recipient-store", CreatedAt: at})
 	mustSucceed(t, err)
 	if user.EmailNormalized != email || user.Status != public.UserActive || user.Locale != "en-US" {
 		t.Fatalf("incorrect normalized email/status/locale: %+v", user)

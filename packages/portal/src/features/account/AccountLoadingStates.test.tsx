@@ -114,9 +114,15 @@ describe('Account and InvitePage loading states', () => {
     expect(screen.queryByRole('button', { name: 'Update password' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Set password' })).toBeNull();
 
-    resolveMe({ user: { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice', locale: 'en-US' } });
+    resolveMe({
+      user: { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice', handle: 'alice', locale: 'en-US' },
+    });
     expect(await screen.findByText('Alice')).toBeTruthy();
+    expect(screen.getByText('@alice')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy();
+    expect(container.querySelector('[data-deeplink-anchor="account.profile"]')?.textContent).not.toContain(
+      'alice@example.com',
+    );
 
     // Quiet User ID footer row renders below DangerZoneCard with unmasked label and masked InlineCopyText value.
     const userIdLabel = screen.getByText('User ID');
@@ -299,5 +305,58 @@ describe('Account and InvitePage loading states', () => {
 
     resolveMe({ user: { id: 'usr_1', email: 'alice@example.com' } });
     expect(await screen.findByRole('button', { name: 'Accept invitation' })).toBeTruthy();
+  });
+
+  it('renders optional afterProfileSlot directly beneath ProfileCard in AccountSection', async () => {
+    mocks.getMe.mockResolvedValueOnce({
+      user: { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice', handle: 'alice', locale: 'en-US' },
+    });
+    mocks.getMFAStatus.mockResolvedValueOnce({
+      totpEnabled: false,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 0,
+      hasPassword: false,
+    });
+
+    wrap(<AccountSection afterProfileSlot={<div data-testid="custom-after-profile">Host Card</div>} />);
+
+    const slot = await screen.findByTestId('custom-after-profile');
+    expect(slot).toBeTruthy();
+    expect(await screen.findByText('@alice')).toBeTruthy();
+    const profileAnchor = document.querySelector('[data-deeplink-anchor="account.profile"]');
+    expect(profileAnchor?.nextElementSibling).toBe(slot);
+  });
+
+  it('renders a read-only Email section below afterProfileSlot when iam.email_change is unavailable', async () => {
+    mocks.getSiteMeta.mockResolvedValueOnce({
+      capabilities: {
+        tenancyMode: TenancyMode.SINGLE,
+        authMethods: ['password'],
+        features: [],
+      },
+    });
+    mocks.getMe.mockResolvedValueOnce({
+      user: { id: 'usr_1', email: 'alice@example.com', displayName: 'Alice', handle: 'alice', locale: 'en-US' },
+    });
+    mocks.getMFAStatus.mockResolvedValueOnce({
+      totpEnabled: false,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 0,
+      hasPassword: true,
+    });
+
+    const { container } = wrap(<AccountSection afterProfileSlot={<div data-testid="slot-marker">Slot</div>} />);
+
+    const emailText = await screen.findByText('alice@example.com');
+    expect(emailText).toBeTruthy();
+    expect(emailText.closest('[data-sentry-unmask]')).toBeNull();
+    const profileAnchor = container.querySelector('[data-deeplink-anchor="account.profile"]');
+    const emailAnchor = container.querySelector('[data-deeplink-anchor="account.email"]');
+    const slotMarker = screen.getByTestId('slot-marker');
+    expect(profileAnchor?.textContent).not.toContain('alice@example.com');
+    expect(emailAnchor?.textContent).toContain('Email');
+    expect(emailAnchor?.textContent).toContain('alice@example.com');
+    expect(slotMarker.nextElementSibling).toBe(emailAnchor);
+    expect(screen.queryByRole('button', { name: 'Change email' })).toBeNull();
   });
 });

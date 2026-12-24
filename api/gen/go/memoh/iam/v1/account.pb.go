@@ -115,6 +115,7 @@ type UpdateMyProfileRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	DisplayName   *string                `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3,oneof" json:"display_name,omitempty"`
 	Locale        *string                `protobuf:"bytes,2,opt,name=locale,proto3,oneof" json:"locale,omitempty"`
+	Handle        *string                `protobuf:"bytes,3,opt,name=handle,proto3,oneof" json:"handle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -159,6 +160,13 @@ func (x *UpdateMyProfileRequest) GetDisplayName() string {
 func (x *UpdateMyProfileRequest) GetLocale() string {
 	if x != nil && x.Locale != nil {
 		return *x.Locale
+	}
+	return ""
+}
+
+func (x *UpdateMyProfileRequest) GetHandle() string {
+	if x != nil && x.Handle != nil {
+		return *x.Handle
 	}
 	return ""
 }
@@ -2775,12 +2783,14 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"\fGetMeRequest\"\x80\x01\n" +
 	"\rGetMeResponse\x12&\n" +
 	"\x04user\x18\x01 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\x12G\n" +
-	"\x12step_up_expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x0fstepUpExpiresAt\"y\n" +
+	"\x12step_up_expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x0fstepUpExpiresAt\"\xa1\x01\n" +
 	"\x16UpdateMyProfileRequest\x12&\n" +
 	"\fdisplay_name\x18\x01 \x01(\tH\x00R\vdisplayName\x88\x01\x01\x12\x1b\n" +
-	"\x06locale\x18\x02 \x01(\tH\x01R\x06locale\x88\x01\x01B\x0f\n" +
+	"\x06locale\x18\x02 \x01(\tH\x01R\x06locale\x88\x01\x01\x12\x1b\n" +
+	"\x06handle\x18\x03 \x01(\tH\x02R\x06handle\x88\x01\x01B\x0f\n" +
 	"\r_display_nameB\t\n" +
-	"\a_locale\"A\n" +
+	"\a_localeB\t\n" +
+	"\a_handle\"A\n" +
 	"\x17UpdateMyProfileResponse\x12&\n" +
 	"\x04user\x18\x01 \x01(\v2\x12.memoh.iam.v1.UserR\x04user\"Y\n" +
 	"\x15UploadMyAvatarRequest\x12\x1d\n" +

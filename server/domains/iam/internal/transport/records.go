@@ -78,6 +78,7 @@ func (o Options) toProtoUser(u public.User) *iamv1.User {
 		Locale:      u.Locale,
 		Status:      string(u.Status),
 		AvatarUrl:   o.avatarURL(u.AvatarObjectKey),
+		Handle:      u.Handle,
 	}
 }
 
@@ -106,6 +107,7 @@ func (o Options) toProtoTenantMember(m public.TenantMember) *iamv1.TenantMember 
 		DisplayName: m.DisplayName,
 		UserStatus:  string(m.UserStatus),
 		AvatarUrl:   o.avatarURL(m.AvatarObjectKey),
+		Handle:      m.Handle,
 	}
 }
 

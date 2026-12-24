@@ -18,6 +18,7 @@ message GetMeResponse {
 message UpdateMyProfileRequest {
   optional string display_name = 1;
   optional string locale = 2;
+  optional string handle = 3;
 }
 
 message UpdateMyProfileResponse {

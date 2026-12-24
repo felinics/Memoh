@@ -1,5 +1,7 @@
+import { SettingsRow, SettingsSection } from '@memoh/ui';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { Mail } from 'lucide-react';
+import { useCallback, type ReactNode } from 'react';
 import { accountClient } from '#shared/api/clients';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { FEATURE_IAM_EMAIL_CHANGE, hasSiteFeature, parseAuthCapabilities } from '#shared/auth/capabilities';
@@ -18,7 +20,12 @@ import { PersonalTokensCard } from './PersonalTokensCard';
 import { ProfileCard } from './ProfileCard';
 import { SessionsCard } from './SessionsCard';
 
-export function AccountSection() {
+export interface AccountSectionProps {
+  /** Optional host-composed section rendered directly beneath the profile card. */
+  readonly afterProfileSlot?: ReactNode;
+}
+
+export function AccountSection({ afterProfileSlot }: AccountSectionProps = {}) {
   const m = useMessages();
   const location = useOptionalPortalLocation();
 
@@ -74,16 +81,31 @@ export function AccountSection() {
           onRetry={() => void meQuery.refetch()}
         />
       </DeepLinkAnchor>
-      {!siteMetaQuery.isPending && emailChangeEnabled && (
-        <DeepLinkAnchor id="account.email">
-          <EmailChangeCard
-            currentEmail={user?.email}
-            userId={user?.id}
-            displayName={user?.displayName}
-            webAuthnRpId={authCaps.webAuthnRpId}
-          />
-        </DeepLinkAnchor>
-      )}
+      {afterProfileSlot}
+      {!siteMetaQuery.isPending &&
+        (emailChangeEnabled ? (
+          <DeepLinkAnchor id="account.email">
+            <EmailChangeCard
+              currentEmail={user?.email}
+              userId={user?.id}
+              displayName={user?.displayName}
+              webAuthnRpId={authCaps.webAuthnRpId}
+            />
+          </DeepLinkAnchor>
+        ) : user?.email ? (
+          <DeepLinkAnchor id="account.email">
+            <SettingsSection title={m.account_email()}>
+              <SettingsRow
+                leading={<Mail size={16} className="text-ink-2" aria-hidden="true" />}
+                label={
+                  <span title={user.email} className="block truncate select-text">
+                    {user.email}
+                  </span>
+                }
+              />
+            </SettingsSection>
+          </DeepLinkAnchor>
+        ) : null)}
       <DeepLinkAnchor id="account.oauth">
         <OAuthConnectionsCard
           linkResult={

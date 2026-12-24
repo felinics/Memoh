@@ -74,7 +74,7 @@ func (s *Service) GetMe(ctx context.Context, actor public.UserID, sessionID uuid
 	return user, stepUpExpiresAt, nil
 }
 
-// UpdateMyProfile updates the authenticated customer's display name and/or preferred locale.
+// UpdateMyProfile updates the authenticated customer's display name, preferred locale, and/or handle.
 func (s *Service) UpdateMyProfile(ctx context.Context, in public.UpdateMyProfileInput) (public.User, error) {
 	if in.UserID.IsZero() {
 		return public.User{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
@@ -100,10 +100,10 @@ func (s *Service) UpdateMyProfile(ctx context.Context, in public.UpdateMyProfile
 			userAgg := domain.RehydrateUser(user, domain.EnrolledFactors{})
 			userAgg.Record.Locale = s.locale.Normalize(user.Locale)
 			now := s.clock.Now()
-			if updateErr := userAgg.UpdateProfile(in.DisplayName, canonicalLocale, now); updateErr != nil {
+			if updateErr := userAgg.UpdateProfile(in.DisplayName, canonicalLocale, in.Handle, now); updateErr != nil {
 				return updateErr
 			}
-			updated, err = s.store.UpdateUserProfile(aCtx, tx, in.UserID, userAgg.Record.DisplayName, userAgg.Record.Locale, now)
+			updated, err = s.store.UpdateUserProfile(aCtx, tx, in.UserID, userAgg.Record.DisplayName, userAgg.Record.Locale, in.Handle != nil, userAgg.Record.Handle, now)
 			return err
 		})
 	})

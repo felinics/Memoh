@@ -234,6 +234,7 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
       id: 'usr_01j8examp1eaccnt0000000001',
       email: 'selfhost-oidc@example.com',
       displayName: 'Selfhost Owner',
+      handle: 'selfhost_owner',
       locale: 'en-US',
       status: 'ACTIVE',
     });
@@ -249,9 +250,10 @@ describe('EmailChangeCard & ProfileCard email UX', () => {
     expect(screen.queryByRole('combobox')).toBeNull();
 
     const nameText = screen.getByText('Selfhost Owner');
-    const emailText = screen.getByText('selfhost-oidc@example.com');
+    const handleText = screen.getByText('@selfhost_owner');
     expect(nameText.closest('[data-sentry-unmask]')).toBeNull();
-    expect(emailText.closest('[data-sentry-unmask]')).toBeNull();
+    expect(handleText.closest('[data-sentry-unmask]')).toBeNull();
+    expect(screen.queryByText('selfhost-oidc@example.com')).toBeNull();
 
     // Enter edit mode, leave unchanged value -> no-op commit skips updateMyProfile.
     await user.click(screen.getByRole('button', { name: 'Edit' }));

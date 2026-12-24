@@ -33,6 +33,7 @@ func TestOSSIAMPrivateGUCResetAndActorPreservationPostgres18(t *testing.T) {
 		ID:          ownerID,
 		Email:       ownerID.String() + "@example.test",
 		DisplayName: "Owner",
+		Handle:      "owner-guc",
 		CreatedAt:   at,
 	})
 	mustSucceed(t, err)
@@ -40,6 +41,7 @@ func TestOSSIAMPrivateGUCResetAndActorPreservationPostgres18(t *testing.T) {
 		ID:          victimID,
 		Email:       victimID.String() + "@example.test",
 		DisplayName: "Victim",
+		Handle:      "victim-guc",
 		CreatedAt:   at,
 	})
 	mustSucceed(t, err)

@@ -66,11 +66,11 @@ func TestAvatarMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	tenantA, tenantB := public.NewTenantID(), public.NewTenantID()
 
 	_, err = s.InsertUserGlobal(ctx, pools.App, public.User{
-		ID: userA, Email: userA.String() + "@example.test", DisplayName: "Alice", CreatedAt: at,
+		ID: userA, Email: userA.String() + "@example.test", DisplayName: "Alice", Handle: "alice-avatar", CreatedAt: at,
 	})
 	mustSucceed(t, err)
 	_, err = s.InsertUserGlobal(ctx, pools.App, public.User{
-		ID: userB, Email: userB.String() + "@example.test", DisplayName: "Bob", CreatedAt: at,
+		ID: userB, Email: userB.String() + "@example.test", DisplayName: "Bob", Handle: "bob-avatar", CreatedAt: at,
 	})
 	mustSucceed(t, err)
 

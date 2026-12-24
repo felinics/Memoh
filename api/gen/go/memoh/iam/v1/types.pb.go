@@ -197,6 +197,7 @@ type User struct {
 	Locale        string                 `protobuf:"bytes,5,opt,name=locale,proto3" json:"locale,omitempty"`
 	Status        string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
 	AvatarUrl     string                 `protobuf:"bytes,7,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
+	Handle        string                 `protobuf:"bytes,8,opt,name=handle,proto3" json:"handle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -276,6 +277,13 @@ func (x *User) GetStatus() string {
 func (x *User) GetAvatarUrl() string {
 	if x != nil {
 		return x.AvatarUrl
+	}
+	return ""
+}
+
+func (x *User) GetHandle() string {
+	if x != nil {
+		return x.Handle
 	}
 	return ""
 }
@@ -408,6 +416,7 @@ type TenantMember struct {
 	DisplayName   string                 `protobuf:"bytes,6,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	UserStatus    string                 `protobuf:"bytes,7,opt,name=user_status,json=userStatus,proto3" json:"user_status,omitempty"`
 	AvatarUrl     string                 `protobuf:"bytes,8,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
+	Handle        string                 `protobuf:"bytes,9,opt,name=handle,proto3" json:"handle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -494,6 +503,13 @@ func (x *TenantMember) GetUserStatus() string {
 func (x *TenantMember) GetAvatarUrl() string {
 	if x != nil {
 		return x.AvatarUrl
+	}
+	return ""
+}
+
+func (x *TenantMember) GetHandle() string {
+	if x != nil {
+		return x.Handle
 	}
 	return ""
 }
@@ -1549,7 +1565,7 @@ var File_memoh_iam_v1_types_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\n" +
-	"\x18memoh/iam/v1/types.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd9\x01\n" +
+	"\x18memoh/iam/v1/types.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf1\x01\n" +
 	"\x04User\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12!\n" +
@@ -1559,7 +1575,8 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\x06locale\x18\x05 \x01(\tR\x06locale\x12\x16\n" +
 	"\x06status\x18\x06 \x01(\tR\x06status\x12\x1d\n" +
 	"\n" +
-	"avatar_url\x18\a \x01(\tR\tavatarUrl\"\xfc\x02\n" +
+	"avatar_url\x18\a \x01(\tR\tavatarUrl\x12\x16\n" +
+	"\x06handle\x18\b \x01(\tR\x06handle\"\xfc\x02\n" +
 	"\x06Tenant\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12!\n" +
@@ -1574,7 +1591,7 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\fsuspended_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vsuspendedAt\x12\x1d\n" +
 	"\n" +
 	"avatar_url\x18\n" +
-	" \x01(\tR\tavatarUrl\"\x8a\x02\n" +
+	" \x01(\tR\tavatarUrl\"\xa2\x02\n" +
 	"\fTenantMember\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x12\n" +
@@ -1585,7 +1602,8 @@ const file_memoh_iam_v1_types_proto_rawDesc = "" +
 	"\vuser_status\x18\a \x01(\tR\n" +
 	"userStatus\x12\x1d\n" +
 	"\n" +
-	"avatar_url\x18\b \x01(\tR\tavatarUrl\"t\n" +
+	"avatar_url\x18\b \x01(\tR\tavatarUrl\x12\x16\n" +
+	"\x06handle\x18\t \x01(\tR\x06handle\"t\n" +
 	"\x10TenantMembership\x12,\n" +
 	"\x06tenant\x18\x01 \x01(\v2\x14.memoh.iam.v1.TenantR\x06tenant\x122\n" +
 	"\x06member\x18\x02 \x01(\v2\x1a.memoh.iam.v1.TenantMemberR\x06member\"\xb7\x02\n" +

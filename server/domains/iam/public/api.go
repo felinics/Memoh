@@ -65,6 +65,8 @@ type User struct {
 	EmailNormalized string
 	// DisplayName is the user human-readable name.
 	DisplayName string
+	// Handle is the optional globally unique lowercase username, or empty when unset.
+	Handle string
 	// AvatarObjectKey is the internal object storage key for the user's sanitized WebP avatar, or empty when unset.
 	AvatarObjectKey string
 	// Status tracks whether the user account is active, suspended, or deleted.
@@ -119,6 +121,8 @@ type TenantMember struct {
 	Email string
 	// DisplayName is the hydrated member display name when joined with iam_users.
 	DisplayName string
+	// Handle is the hydrated member lowercase username when joined with iam_users, or empty when unset.
+	Handle string
 	// AvatarObjectKey is the hydrated member avatar object key when joined with iam_users.
 	AvatarObjectKey string
 	// UserStatus is the hydrated member account lifecycle status when joined with iam_users.

@@ -35,6 +35,11 @@ func NewTestUser(opts ...func(*public.User)) public.User {
 	if u.EmailNormalized == "" && u.Email != "" {
 		u.EmailNormalized = strings.ToLower(strings.TrimSpace(u.Email))
 	}
+	if u.Status == public.UserDeletedTombstone {
+		u.Handle = ""
+	} else if u.Handle == "" {
+		u.Handle = strings.ReplaceAll(u.ID.UUID().String(), "-", "")
+	}
 	return u
 }
 

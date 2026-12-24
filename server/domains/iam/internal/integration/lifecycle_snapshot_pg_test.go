@@ -78,6 +78,7 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 			ID:          userID,
 			Email:       email,
 			DisplayName: "Headless Snapshot User",
+			Handle:      "headless-snap",
 			Status:      public.UserActive,
 			Locale:      "en-US",
 			CreatedAt:   fixedNow.Add(-time.Hour),

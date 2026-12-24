@@ -206,7 +206,7 @@ export function TenantMembersCard({ myUserId, myRole, canManageTenant, onOpenInv
                           displayLabel
                         )
                       }
-                      description={member.email}
+                      description={member.handle ? `@${member.handle} · ${member.email}` : member.email}
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         {canManageTenant && !isOwner && !isSelf ? (

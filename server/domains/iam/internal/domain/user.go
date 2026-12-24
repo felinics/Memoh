@@ -47,7 +47,7 @@ type User struct {
 }
 
 // NewUser constructs a new active User aggregate root and its UserCreatedV1 domain event.
-func NewUser(id public.UserID, email, displayName, canonicalLocale string, now time.Time) (*User, public.UserCreatedV1, error) {
+func NewUser(id public.UserID, email, displayName, handle, canonicalLocale string, now time.Time) (*User, public.UserCreatedV1, error) {
 	if id.IsZero() {
 		return nil, public.UserCreatedV1{}, FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
@@ -59,12 +59,17 @@ func NewUser(id public.UserID, email, displayName, canonicalLocale string, now t
 	if err != nil {
 		return nil, public.UserCreatedV1{}, err
 	}
+	cleanHandle, err := NormalizeHandle(handle)
+	if err != nil {
+		return nil, public.UserCreatedV1{}, err
+	}
 	createdAt := now.UTC()
 	record := public.User{
 		ID:              id,
 		Email:           normEmail,
 		EmailNormalized: normEmail,
 		DisplayName:     trimmedName,
+		Handle:          cleanHandle,
 		Status:          public.UserActive,
 		Locale:          canonicalLocale,
 		CreatedAt:       createdAt,
@@ -93,8 +98,8 @@ func (u *User) RequireActive() error {
 	return nil
 }
 
-// UpdateProfile validates and applies profile display name and canonical locale updates.
-func (u *User) UpdateProfile(displayName, canonicalLocale *string, now time.Time) error {
+// UpdateProfile validates and applies profile display name, canonical locale, and handle updates.
+func (u *User) UpdateProfile(displayName, canonicalLocale, handle *string, now time.Time) error {
 	if err := u.RequireActive(); err != nil {
 		return err
 	}
@@ -107,6 +112,13 @@ func (u *User) UpdateProfile(displayName, canonicalLocale *string, now time.Time
 	}
 	if canonicalLocale != nil {
 		u.Record.Locale = *canonicalLocale
+	}
+	if handle != nil {
+		normalized, err := NormalizeHandle(*handle)
+		if err != nil {
+			return err
+		}
+		u.Record.Handle = normalized
 	}
 	u.Record.UpdatedAt = now.UTC()
 	return nil
@@ -176,6 +188,7 @@ func (u *User) Tombstone(soleOwnedTenants []public.TenantID, now time.Time) (pub
 		).WithField("tenant_id", soleOwnedTenants[0].String())
 	}
 	ts := now.UTC()
+	u.Record.Handle = ""
 	u.Record.Status = public.UserDeletedTombstone
 	u.Record.UpdatedAt = ts
 	return public.UserDeletedV1{

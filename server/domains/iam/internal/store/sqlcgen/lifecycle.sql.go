@@ -463,6 +463,7 @@ UPDATE public.iam_users
 SET email = $1,
     email_normalized = $2,
     display_name = 'Deleted User',
+    handle = NULL,
     avatar_object_key = '',
     status = 'DELETED_TOMBSTONE',
     credentials_revoked_at = GREATEST(COALESCE(credentials_revoked_at, '-infinity'::timestamptz), $3),

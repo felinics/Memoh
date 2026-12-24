@@ -392,3 +392,53 @@ func TestBuildInboxTemplatesSkipCustomerOIDC(t *testing.T) {
 		t.Fatalf("expected generic sign-in security alert when SkipCustomerOIDC=true, got %+v", withoutOIDC[0])
 	}
 }
+
+func TestSeededCustomerHandles(t *testing.T) {
+	t.Parallel()
+
+	gen := NewGenerator(DefaultSeed)
+	refNow := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	spec, err := ResolveCoreSpec(ProfileRich, nil)
+	if err != nil {
+		t.Fatalf("ResolveCoreSpec: %v", err)
+	}
+	named := buildNamedCustomerPlans(gen, spec, refNow)
+	users, _, _ := buildUserPool(gen, spec, refNow, named)
+
+	if len(named) < 3 {
+		t.Fatalf("expected at least 3 named customers, got %d", len(named))
+	}
+	if named[0].customer.Handle != "founder" {
+		t.Fatalf("founder handle = %q, want founder", named[0].customer.Handle)
+	}
+	seenHandles := make(map[string]struct{}, len(users))
+	hasTombstone := false
+	for _, u := range users {
+		if u.Status == StatusDeletedTombstone {
+			hasTombstone = true
+			if u.Handle != "" {
+				t.Fatalf("tombstoned user %s must have empty handle, got %q", u.Email, u.Handle)
+			}
+			continue
+		}
+		if u.Handle == "" {
+			t.Fatalf("non-tombstoned user %s (status=%s) must have a handle", u.Email, u.Status)
+		}
+		if u.Handle == "admin" {
+			t.Fatalf("seeded handle must not use reserved word %q", u.Handle)
+		}
+		if _, dup := seenHandles[u.Handle]; dup {
+			t.Fatalf("duplicate seeded handle %q", u.Handle)
+		}
+		seenHandles[u.Handle] = struct{}{}
+	}
+	if !hasTombstone {
+		t.Fatal("expected at least one tombstoned seeded user to exercise nullable partial index")
+	}
+	if _, ok := seenHandles["team.admin"]; !ok {
+		t.Fatalf("expected seeded handle team.admin in %v", seenHandles)
+	}
+	if _, ok := seenHandles["member"]; !ok {
+		t.Fatalf("expected seeded handle member in %v", seenHandles)
+	}
+}

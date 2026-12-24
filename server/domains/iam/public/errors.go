@@ -6,6 +6,10 @@ const (
 	CodeInvalidInput = "iam.invalid_input"
 	// CodeEmailTaken indicates the normalized email address is already registered.
 	CodeEmailTaken = "iam.email_taken"
+	// CodeHandleTaken indicates the requested handle is already in use by another account.
+	CodeHandleTaken = "iam.handle_taken"
+	// CodeHandleReserved indicates the requested handle is reserved and cannot be claimed.
+	CodeHandleReserved = "iam.handle_reserved"
 	// CodeTenantSlugTaken indicates the requested tenant slug is already in use.
 	CodeTenantSlugTaken = "iam.tenant_slug_taken"
 	// CodeTenantNotFound indicates the target tenant does not exist.

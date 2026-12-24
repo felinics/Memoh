@@ -27,6 +27,8 @@ export const MFA_EXPIRED_CODE = 'iam.mfa_expired';
 export const SIGNUP_TICKET_INVALID_CODE = 'iam.signup_ticket_invalid';
 export const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'iam.legal_acceptance_required';
 export const EMAIL_TAKEN_CODE = 'iam.email_taken';
+export const HANDLE_TAKEN_CODE = 'iam.handle_taken';
+export const HANDLE_RESERVED_CODE = 'iam.handle_reserved';
 export const ADMISSION_DENIED_CODE = 'iam.admission_denied';
 export const REGISTRATION_DISABLED_CODE = 'iam.registration_disabled';
 export const INITIAL_SETUP_ALREADY_DONE_CODE = 'iam.initial_setup_already_done';
@@ -153,6 +155,7 @@ const GENERIC_FIELD_LABEL_GETTERS: Readonly<Record<string, MessageGetter>> = {
   current_password: (m) => m.error_field_current_password(),
   new_password: (m) => m.error_field_new_password(),
   display_name: (m) => m.error_field_display_name(),
+  handle: (m) => m.error_field_handle(),
   tenant_display_name: (m) => m.error_field_tenant_display_name(),
   slug: (m) => m.error_field_slug(),
   code: (m) => m.error_field_code(),
@@ -209,6 +212,8 @@ const OSS_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'storage.access_denied': (m) => m.error_code_storage_access_denied(),
   'storage.upstream_failed': (m) => m.error_kind_dependency(),
   'iam.email_taken': (m) => m.error_code_iam_email_taken(),
+  [HANDLE_TAKEN_CODE]: (m) => m.error_code_iam_handle_taken(),
+  [HANDLE_RESERVED_CODE]: (m) => m.error_code_iam_handle_reserved(),
   'iam.tenant_slug_taken': (m) => m.error_code_iam_tenant_slug_taken(),
   'iam.tenant_not_found': (m) => m.error_code_iam_tenant_not_found(),
   'iam.user_not_found': (m) => m.error_code_iam_user_not_found(),
@@ -980,6 +985,14 @@ export function isLegalAcceptanceRequiredError(error: unknown): boolean {
 export function isEmailTakenError(error: unknown): boolean {
   const parsed = parseApiError(error);
   return parsed.code === EMAIL_TAKEN_CODE || parsed.kind === 'conflict';
+}
+
+export function isHandleTakenError(error: unknown): boolean {
+  return isApiErrorCode(error, HANDLE_TAKEN_CODE);
+}
+
+export function isHandleReservedError(error: unknown): boolean {
+  return isApiErrorCode(error, HANDLE_RESERVED_CODE);
 }
 
 export function isTenantSlugTakenError(error: unknown): boolean {

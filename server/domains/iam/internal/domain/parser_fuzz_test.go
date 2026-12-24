@@ -213,6 +213,25 @@ func assertIAMIdentifierInvariants(t *testing.T, rawToken, rawIdentifier string)
 		t.Fatalf("GenerateTenantSlug(%q) = %q failed NormalizeSlug: (%q, %v)", rawIdentifier, derived, norm, normErr)
 	}
 
+	if handle, err := domain.NormalizeHandle(rawIdentifier); err == nil {
+		if len(handle) < 3 || len(handle) > 32 || domain.IsReservedHandle(handle) {
+			t.Fatalf("NormalizeHandle(%q) = %q violated invariants", rawIdentifier, handle)
+		}
+		if again, err2 := domain.NormalizeHandle(handle); err2 != nil || again != handle {
+			t.Fatalf("NormalizeHandle not idempotent: %q -> (%q, %v)", handle, again, err2)
+		}
+	}
+
+	for attempt := range 2 {
+		derivedHandle, err := domain.GenerateUserHandle(rawIdentifier, rawToken, attempt)
+		if err != nil {
+			t.Fatalf("GenerateUserHandle(%q, %q, %d) failed: %v", rawIdentifier, rawToken, attempt, err)
+		}
+		if norm, normErr := domain.NormalizeHandle(derivedHandle); normErr != nil || norm != derivedHandle {
+			t.Fatalf("GenerateUserHandle(%q, %q, %d) = %q failed NormalizeHandle: (%q, %v)", rawIdentifier, rawToken, attempt, derivedHandle, norm, normErr)
+		}
+	}
+
 	if code, err := domain.NormalizeUserCode(rawToken); err == nil {
 		if len(code) != domain.UserCodeLen {
 			t.Fatalf("NormalizeUserCode(%q) = %q has length %d", rawToken, code, len(code))

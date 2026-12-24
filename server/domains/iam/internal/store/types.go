@@ -154,6 +154,7 @@ type ListTenantMembersFilter struct {
 	TenantID     public.TenantID
 	Roles        []string
 	QueryLike    string
+	HandleLike   string
 	CursorTs     *time.Time
 	CursorUserID *uuid.UUID
 	Backward     bool

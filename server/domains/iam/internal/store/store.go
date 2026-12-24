@@ -23,6 +23,7 @@ const (
 	gucTenantKeyDigest   = "app.api_key_sha256"
 	gucInviteTokenSHA256 = "app.invite_token_sha256"
 	gucIAMErasureEmail   = "app.iam_erasure_email"
+	constraintUserHandle = "uq_iam_users_handle"
 )
 
 // Store adapts sqlcgen.Queries to pure IAM domain models and safe apperr values.
@@ -46,16 +47,14 @@ func (s *Store) InsertUserGlobal(ctx context.Context, exec db.GlobalExec, user p
 		ID:              user.ID.UUID(),
 		Email:           user.Email,
 		DisplayName:     user.DisplayName,
+		Handle:          user.Handle,
 		AvatarObjectKey: user.AvatarObjectKey,
 		Status:          string(user.Status),
 		Locale:          user.Locale,
 		CreatedAt:       user.CreatedAt,
 	})
 	if err != nil {
-		if isPgCode(err, pgerrcode.UniqueViolation) && strings.Contains(constraintName(err), "email") {
-			return public.User{}, apperr.Wrap(err, apperr.KindConflict, public.CodeEmailTaken, "email address is already registered")
-		}
-		return public.User{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to create user")
+		return public.User{}, insertUserError(err)
 	}
 	return toDomainUser(row), nil
 }
@@ -107,15 +106,28 @@ func (s *Store) ListUsersByIDs(ctx context.Context, r db.GlobalReader, ids []pub
 	return out, nil
 }
 
-// UpdateUserProfile updates the active user's display_name and locale.
-func (s *Store) UpdateUserProfile(ctx context.Context, exec db.GlobalExec, id public.UserID, displayName, locale string, updatedAt time.Time) (public.User, error) {
+// UpdateUserProfile updates the active user's display_name, locale, and optionally handle.
+func (s *Store) UpdateUserProfile(
+	ctx context.Context,
+	exec db.GlobalExec,
+	id public.UserID,
+	displayName, locale string,
+	setHandle bool,
+	handle string,
+	updatedAt time.Time,
+) (public.User, error) {
 	row, err := s.q.UpdateUserProfile(ctx, raw.UnwrapGlobalExec(exec), sqlcgen.UpdateUserProfileParams{
-		ID:          id.UUID(),
 		DisplayName: displayName,
 		Locale:      locale,
+		SetHandle:   setHandle,
+		Handle:      handle,
 		UpdatedAt:   updatedAt,
+		ID:          id.UUID(),
 	})
 	if err != nil {
+		if isPgCode(err, pgerrcode.UniqueViolation) && constraintName(err) == constraintUserHandle {
+			return public.User{}, handleTakenError(err)
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return public.User{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeUserNotFound, "user not found")
 		}
@@ -298,7 +310,7 @@ func (s *Store) InsertTenantMember(ctx context.Context, tx db.Tx, member public.
 		}
 		return public.TenantMember{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to add tenant member")
 	}
-	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus), nil
+	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.Handle, row.AvatarObjectKey, row.UserStatus), nil
 }
 
 // ListTenantMembers returns all members of a tenant inside a FORCE RLS read transaction.
@@ -329,7 +341,7 @@ func (s *Store) listTenantMembers(ctx context.Context, dbtx sqlcgen.DBTX, tenant
 	}
 	out := make([]public.TenantMember, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus))
+		out = append(out, toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.Handle, row.AvatarObjectKey, row.UserStatus))
 	}
 	return out, nil
 }
@@ -340,6 +352,7 @@ func toDomainUser(row sqlcgen.IamUser) public.User {
 		Email:                row.Email,
 		EmailNormalized:      row.EmailNormalized,
 		DisplayName:          row.DisplayName,
+		Handle:               derefString(row.Handle),
 		AvatarObjectKey:      row.AvatarObjectKey,
 		Status:               public.UserStatus(row.Status),
 		Locale:               row.Locale,
@@ -373,7 +386,7 @@ func toDomainMember(row sqlcgen.IamTenantMember) public.TenantMember {
 	}
 }
 
-func toDomainHydratedMember(tenantID, userID uuid.UUID, role string, joinedAt time.Time, email, displayName, avatarObjectKey, userStatus string) public.TenantMember {
+func toDomainHydratedMember(tenantID, userID uuid.UUID, role string, joinedAt time.Time, email, displayName string, handle *string, avatarObjectKey, userStatus string) public.TenantMember {
 	return public.TenantMember{
 		TenantID:        public.TenantIDFromUUID(tenantID),
 		UserID:          public.UserIDFromUUID(userID),
@@ -381,9 +394,34 @@ func toDomainHydratedMember(tenantID, userID uuid.UUID, role string, joinedAt ti
 		JoinedAt:        joinedAt,
 		Email:           email,
 		DisplayName:     displayName,
+		Handle:          derefString(handle),
 		AvatarObjectKey: avatarObjectKey,
 		UserStatus:      public.UserStatus(userStatus),
 	}
+}
+
+func derefString(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+func handleTakenError(err error) error {
+	return apperr.Wrap(err, apperr.KindConflict, public.CodeHandleTaken, "handle is already taken").
+		WithViolation("handle", apperr.ViolationConflict, "handle is already taken")
+}
+
+func insertUserError(err error) error {
+	if isPgCode(err, pgerrcode.UniqueViolation) {
+		switch name := constraintName(err); {
+		case name == constraintUserHandle:
+			return handleTakenError(err)
+		case strings.Contains(name, "email"):
+			return apperr.Wrap(err, apperr.KindConflict, public.CodeEmailTaken, "email address is already registered")
+		}
+	}
+	return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to create user")
 }
 
 func isPgCode(err error, code string) bool {

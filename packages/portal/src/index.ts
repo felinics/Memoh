@@ -82,7 +82,7 @@ export {
 export { UserAccountMenu, type UserAccountMenuProps } from './app/UserAccountMenu';
 export { createPortalQueryClient, isPublicAuthPath, type CreatePortalQueryClientOptions } from './app/queryClient';
 
-export { AccountSection } from './features/account/AccountSection';
+export { AccountSection, type AccountSectionProps } from './features/account/AccountSection';
 export { AuthBots, type AuthBotsProps } from './features/auth/AuthShell';
 export { DevicePage } from './features/auth/DevicePage';
 export { EmailChangeCancelPage } from './features/auth/EmailChangeCancelPage';
@@ -143,6 +143,8 @@ export {
   CAPTCHA_PROVIDER_UNAVAILABLE_CODE,
   CaptchaCanceledError,
   EMAIL_TAKEN_CODE,
+  HANDLE_RESERVED_CODE,
+  HANDLE_TAKEN_CODE,
   LEGAL_ACCEPTANCE_REQUIRED_CODE,
   OAUTH_LINK_REQUIRED_CODE,
   PASSKEY_NOT_FOUND_CODE,
@@ -162,6 +164,8 @@ export {
   isCaptchaCanceledError,
   isCaptchaProviderUnavailableError,
   isEmailTakenError,
+  isHandleReservedError,
+  isHandleTakenError,
   isLegalAcceptanceRequiredError,
   isSignupAdmissionError,
   isSignupTicketInvalidError,

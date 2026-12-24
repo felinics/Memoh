@@ -7,15 +7,23 @@ CREATE TABLE public.iam_users (
     email TEXT NOT NULL,
     email_normalized TEXT NOT NULL UNIQUE,
     display_name TEXT NOT NULL,
+    handle TEXT NULL,
     status TEXT NOT NULL DEFAULT 'ACTIVE'
         CHECK (status IN ('ACTIVE', 'SUSPENDED', 'DELETED_TOMBSTONE')),
     locale TEXT NOT NULL DEFAULT 'en-US',
     credentials_revoked_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CHECK (email_normalized = lower(btrim(email)))
+    CHECK (email_normalized = lower(btrim(email))),
+    CONSTRAINT chk_iam_users_handle_status CHECK (
+        (status = 'DELETED_TOMBSTONE' AND handle IS NULL)
+        OR (status <> 'DELETED_TOMBSTONE' AND handle IS NOT NULL AND handle ~ '^[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$' AND handle !~ '[._-]{2}')
+    )
 );
 
+CREATE UNIQUE INDEX uq_iam_users_handle
+    ON public.iam_users (handle)
+    WHERE handle IS NOT NULL;
 CREATE INDEX idx_iam_users_created
     ON public.iam_users (created_at DESC, id DESC);
 CREATE INDEX idx_iam_users_status_created
@@ -28,6 +36,9 @@ CREATE INDEX idx_iam_users_email_trgm
     ON public.iam_users USING gin (email_normalized public.gin_trgm_ops);
 CREATE INDEX idx_iam_users_display_name_trgm
     ON public.iam_users USING gin (lower(display_name) public.gin_trgm_ops);
+CREATE INDEX idx_iam_users_handle_trgm
+    ON public.iam_users USING gin (handle public.gin_trgm_ops)
+    WHERE handle IS NOT NULL;
 
 CREATE TABLE public.iam_tenants (
     id UUID PRIMARY KEY,

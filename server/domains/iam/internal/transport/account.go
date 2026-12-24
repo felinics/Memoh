@@ -67,7 +67,7 @@ func (h *AccountHandler) GetMe(ctx context.Context, _ *iamv1.GetMeRequest) (*iam
 	}), nil
 }
 
-// UpdateMyProfile updates the authenticated customer's display_name and/or locale.
+// UpdateMyProfile updates the authenticated customer's display_name, locale, and/or handle.
 func (h *AccountHandler) UpdateMyProfile(ctx context.Context, req *iamv1.UpdateMyProfileRequest) (*iamv1.UpdateMyProfileResponse, error) {
 	userID, err := customerUserPrincipal(ctx)
 	if err != nil {
@@ -77,6 +77,7 @@ func (h *AccountHandler) UpdateMyProfile(ctx context.Context, req *iamv1.UpdateM
 		UserID:      userID,
 		DisplayName: req.DisplayName,
 		Locale:      req.Locale,
+		Handle:      req.Handle,
 	})
 	if err != nil {
 		return nil, err

@@ -79,6 +79,23 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   assert.ok(customerSdk.NotificationService?.method?.updatePreferences);
   assert.ok(customerSdk.NotificationService?.method?.resetPreferences);
   assert.ok(customerSdk.UserSchema);
+  const sampleUser = create(customerSdk.UserSchema, {
+    id: "usr_1",
+    email: "ada@example.test",
+    displayName: "Ada",
+    handle: "ada",
+  });
+  assert.equal(sampleUser.handle, "ada");
+  const sampleMember = create(customerSdk.TenantMemberSchema, {
+    userId: "usr_1",
+    handle: "ada",
+  });
+  assert.equal(sampleMember.handle, "ada");
+  const profilePatch = create(customerSdk.UpdateMyProfileRequestSchema, {
+    displayName: "Ada",
+    handle: "ada",
+  });
+  assert.equal(profilePatch.handle, "ada");
   assert.ok(customerSdk.PendingEmailChangeSchema);
   assert.ok(customerSdk.AuthOutcome);
   assert.ok(customerSdk.AuthOutcomeSchema);

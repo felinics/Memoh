@@ -100,6 +100,7 @@ type harnessConfig struct {
 	metrics               *metrics.Recorder
 	consumeMFAChallenge   func(ctx context.Context, ticketDigest []byte) (domain.MFAChallengeRecord, error)
 	generateSlug          func(displayName string) (string, error)
+	generateHandle        func(displayName, email string, attempt int) (string, error)
 }
 
 type harnessOption func(*harnessConfig)
@@ -215,6 +216,10 @@ func withConsumeMFAChallenge(fn func(ctx context.Context, ticketDigest []byte) (
 
 func withGenerateSlug(fn func(displayName string) (string, error)) harnessOption {
 	return func(c *harnessConfig) { c.generateSlug = fn }
+}
+
+func withGenerateHandle(fn func(displayName, email string, attempt int) (string, error)) harnessOption {
+	return func(c *harnessConfig) { c.generateHandle = fn }
 }
 
 func withTOTPKey(t *testing.T, key string) harnessOption {
@@ -406,6 +411,7 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 		Policy:          h.policy,
 		Metrics:         cfg.metrics,
 		Avatars:         identAvatars,
+		GenerateHandle:  cfg.generateHandle,
 		CursorSealer:    h.cursor,
 		Clock:           h.clock,
 		Settings:        h.settings,
@@ -460,10 +466,15 @@ func (h *iamServiceHarness) seedUser(opts ...func(*public.User)) public.User {
 	if u.Locale == "" {
 		u.Locale = "en-US"
 	}
+	if u.Status == public.UserDeletedTombstone {
+		u.Handle = ""
+	} else if u.Handle == "" {
+		u.Handle = strings.ReplaceAll(u.ID.UUID().String(), "-", "")
+	}
 	_, err := h.observer.Exec(h.t.Context(), `
-		INSERT INTO public.iam_users (id, email, email_normalized, display_name, status, locale, credentials_revoked_at, avatar_object_key, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		u.ID.UUID(), u.Email, u.EmailNormalized, u.DisplayName, string(u.Status), u.Locale,
+		INSERT INTO public.iam_users (id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, avatar_object_key, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11)`,
+		u.ID.UUID(), u.Email, u.EmailNormalized, u.DisplayName, u.Handle, string(u.Status), u.Locale,
 		u.CredentialsRevokedAt, u.AvatarObjectKey, u.CreatedAt, u.UpdatedAt,
 	)
 	okResult(h.t, err)
@@ -472,7 +483,12 @@ func (h *iamServiceHarness) seedUser(opts ...func(*public.User)) public.User {
 
 func (h *iamServiceHarness) setUserStatus(userID public.UserID, status public.UserStatus) {
 	h.t.Helper()
-	_, err := h.observer.Exec(h.t.Context(), `UPDATE public.iam_users SET status = $2, updated_at = $3 WHERE id = $1`, userID.UUID(), string(status), h.currentNow())
+	var err error
+	if status == public.UserDeletedTombstone {
+		_, err = h.observer.Exec(h.t.Context(), `UPDATE public.iam_users SET status = $2, handle = NULL, updated_at = $3 WHERE id = $1`, userID.UUID(), string(status), h.currentNow())
+	} else {
+		_, err = h.observer.Exec(h.t.Context(), `UPDATE public.iam_users SET status = $2, updated_at = $3 WHERE id = $1`, userID.UUID(), string(status), h.currentNow())
+	}
 	okResult(h.t, err)
 }
 

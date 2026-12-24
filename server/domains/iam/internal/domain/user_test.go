@@ -17,31 +17,45 @@ func TestUserAggregateLifecycleAndAntiLockout(t *testing.T) {
 	now := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 	uid := public.NewUserID()
 
-	user, evt, err := domain.NewUser(uid, "  Alice@Example.COM ", "Alice", "en-US", now)
+	user, evt, err := domain.NewUser(uid, "  Alice@Example.COM ", "Alice", "@Alice", "en-US", now)
 	if err != nil {
 		t.Fatalf("NewUser failed: %v", err)
 	}
-	if user.Record.EmailNormalized != "alice@example.com" || evt.UserID != uid.UUID() {
+	if user.Record.EmailNormalized != "alice@example.com" || user.Record.Handle != "alice" || evt.UserID != uid.UUID() {
 		t.Fatalf("unexpected user/event: user=%+v evt=%+v", user.Record, evt)
 	}
 
-	if _, _, badErr := domain.NewUser(uid, "not-an-email", "Alice", "en-US", now); badErr == nil {
+	if _, _, badErr := domain.NewUser(uid, "not-an-email", "Alice", "alice", "en-US", now); badErr == nil {
 		t.Fatal("expected invalid email to fail")
 	}
+	_, _, blankHandleErr := domain.NewUser(uid, "alice@example.com", "Alice", "  ", "en-US", now)
+	_ = apperrtest.RequireViolation(t, blankHandleErr, "handle", apperr.ViolationRequired)
 
-	// UpdateProfile rejects empty or control-char names, updates valid ones.
+	// UpdateProfile rejects empty or control-char names, updates valid ones, and normalizes handles.
 	badName := "bad\nname"
-	_ = apperrtest.RequireError(t, user.UpdateProfile(&badName, nil, now.Add(time.Minute)), apperr.KindInvalidInput, public.CodeInvalidInput)
+	_ = apperrtest.RequireError(t, user.UpdateProfile(&badName, nil, nil, now.Add(time.Minute)), apperr.KindInvalidInput, public.CodeInvalidInput)
 	emptyName := "   "
-	_ = apperrtest.RequireError(t, user.UpdateProfile(&emptyName, nil, now.Add(time.Minute)), apperr.KindInvalidInput, public.CodeInvalidInput)
+	_ = apperrtest.RequireError(t, user.UpdateProfile(&emptyName, nil, nil, now.Add(time.Minute)), apperr.KindInvalidInput, public.CodeInvalidInput)
+	reservedHandle := "admin"
+	_ = apperrtest.RequireError(t, user.UpdateProfile(nil, nil, &reservedHandle, now.Add(time.Minute)), apperr.KindInvalidInput, public.CodeHandleReserved)
 
 	newName := "Alice Lovelace"
 	newLoc := "zh-CN"
-	if updateErr := user.UpdateProfile(&newName, &newLoc, now.Add(2*time.Minute)); updateErr != nil {
+	newHandle := "@Alice_Lovelace"
+	if updateErr := user.UpdateProfile(&newName, &newLoc, &newHandle, now.Add(2*time.Minute)); updateErr != nil {
 		t.Fatalf("UpdateProfile failed: %v", updateErr)
 	}
-	if user.Record.DisplayName != "Alice Lovelace" || user.Record.Locale != "zh-CN" {
+	if user.Record.DisplayName != "Alice Lovelace" || user.Record.Locale != "zh-CN" || user.Record.Handle != "alice_lovelace" {
 		t.Fatalf("unexpected updated profile: %+v", user.Record)
+	}
+	// Passing nil handle preserves existing handle; passing blank handle is rejected as required.
+	if updateErr := user.UpdateProfile(nil, nil, nil, now.Add(2*time.Minute)); updateErr != nil || user.Record.Handle != "alice_lovelace" {
+		t.Fatalf("nil handle unexpectedly changed handle: %q (err=%v)", user.Record.Handle, updateErr)
+	}
+	clearHandle := "  "
+	_ = apperrtest.RequireViolation(t, user.UpdateProfile(nil, nil, &clearHandle, now.Add(2*time.Minute)), "handle", apperr.ViolationRequired)
+	if user.Record.Handle != "alice_lovelace" {
+		t.Fatalf("rejected blank handle mutated handle to %q", user.Record.Handle)
 	}
 
 	// Anti-lockout: no primary email, single passkey -> cannot delete last passkey.
@@ -118,14 +132,14 @@ func TestUserAggregateLifecycleAndAntiLockout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Tombstone failed: %v", err)
 	}
-	if user.Record.Status != public.UserDeletedTombstone || delEvt.UserID != uid.UUID() {
-		t.Fatalf("unexpected tombstone result: status=%s evt=%+v", user.Record.Status, delEvt)
+	if user.Record.Status != public.UserDeletedTombstone || user.Record.Handle != "" || delEvt.UserID != uid.UUID() {
+		t.Fatalf("unexpected tombstone result: status=%s handle=%q evt=%+v", user.Record.Status, user.Record.Handle, delEvt)
 	}
 	// Inactive user rejects further profile edits.
-	_ = apperrtest.RequireError(t, user.UpdateProfile(&newName, nil, now.Add(5*time.Minute)), apperr.KindPermissionDenied, public.CodeUserInactive)
+	_ = apperrtest.RequireError(t, user.UpdateProfile(&newName, nil, nil, now.Add(5*time.Minute)), apperr.KindPermissionDenied, public.CodeUserInactive)
 
 	// Suspend and Unsuspend transitions.
-	suspUser, _, err := domain.NewUser(public.NewUserID(), "susp@example.com", "Susp", "en-US", now)
+	suspUser, _, err := domain.NewUser(public.NewUserID(), "susp@example.com", "Susp", "susp_user", "en-US", now)
 	if err != nil {
 		t.Fatalf("NewUser failed: %v", err)
 	}

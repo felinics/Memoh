@@ -23,16 +23,17 @@ import (
 )
 
 const (
-	otpPurpose               = "LOGIN"
-	rateLimitOTPSend         = "otp.send"
-	rateLimitOTPVerify       = "otp.verify"
-	otpCodeDigits            = 6
-	magicLinkTokenPrefix     = "mc_mlk_"
-	magicLinkTokenRandomLen  = 32
-	magicLinkTokenLen        = len(magicLinkTokenPrefix) + magicLinkTokenRandomLen
-	otpDedupPrefix           = "iam.otp:"
-	primaryMethodEmailOTP    = "EMAIL_OTP"
-	maxGeneratedSlugAttempts = 3
+	otpPurpose                 = "LOGIN"
+	rateLimitOTPSend           = "otp.send"
+	rateLimitOTPVerify         = "otp.verify"
+	otpCodeDigits              = 6
+	magicLinkTokenPrefix       = "mc_mlk_"
+	magicLinkTokenRandomLen    = 32
+	magicLinkTokenLen          = len(magicLinkTokenPrefix) + magicLinkTokenRandomLen
+	otpDedupPrefix             = "iam.otp:"
+	primaryMethodEmailOTP      = "EMAIL_OTP"
+	maxGeneratedSlugAttempts   = 3
+	maxGeneratedHandleAttempts = 4
 )
 
 // Sentinel errors signaling optimistic retry races during concurrent signup provisioning.
@@ -914,20 +915,19 @@ func (s *Service) ProvisionVerifiedUser(ctx context.Context, in VerifiedSignup, 
 	tenantID, willCreatePersonalTenant := resolveSignupTenantTarget(decision)
 	userAvatarKey, tenantAvatarKey := s.ingestSignupAvatars(ctx, in.SuggestedAvatarURL, userID, tenantID, willCreatePersonalTenant)
 	var out public.LoginResult
-	provision := func(txCtx context.Context, tx db.Tx) error {
-		var err error
-		out, err = s.provisionInTenant(txCtx, tx, in, decision, userID, tenantID, userAvatarKey, tenantAvatarKey)
-		return err
+	runInTenant := func(handleAttempt int) error {
+		provision := func(txCtx context.Context, tx db.Tx) error {
+			var txErr error
+			out, txErr = s.provisionInTenant(txCtx, tx, in, decision, userID, tenantID, userAvatarKey, tenantAvatarKey, handleAttempt)
+			return txErr
+		}
+		if !decision.Invite.ID.IsZero() || !decision.SingleTenantJoinTenantID.IsZero() {
+			return s.tx.WithinTenantTx(ctx, tenantID.UUID(), nil, provision)
+		}
+		return s.provisionNewTenantUser(ctx, userID, tenantID, provision)
 	}
-	var err error
-	switch {
-	case !decision.Invite.ID.IsZero():
-		err = s.tx.WithinTenantTx(ctx, tenantID.UUID(), nil, provision)
-	case !decision.SingleTenantJoinTenantID.IsZero():
-		err = s.tx.WithinTenantTx(ctx, tenantID.UUID(), nil, provision)
-	default:
-		err = s.provisionNewTenantUserWithSlugRetry(ctx, userID, tenantID, provision)
-	}
+	retrySlug := decision.Invite.ID.IsZero() && decision.SingleTenantJoinTenantID.IsZero()
+	err := retryGeneratedIdentityCollisions(retrySlug, runInTenant)
 	if err != nil {
 		s.cleanupSignupAvatars(ctx, userAvatarKey, tenantAvatarKey)
 		return public.LoginResult{}, err
@@ -946,12 +946,14 @@ func (s *Service) provisionSingleTenantBootstrap(ctx context.Context, in Verifie
 		out              public.LoginResult
 		racedInitialized public.TenantID
 	)
-	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, gtx db.GlobalTx) error {
-		out = public.LoginResult{}
-		racedInitialized = public.TenantID{}
-		var txErr error
-		out, racedInitialized, txErr = s.executeSingleTenantBootstrapTx(txCtx, gtx, in, decision, userID, tenantID, userAvatarKey)
-		return txErr
+	err := retryGeneratedIdentityCollisions(false, func(handleAttempt int) error {
+		return s.sessions.WithinGlobal(ctx, func(txCtx context.Context, gtx db.GlobalTx) error {
+			out = public.LoginResult{}
+			racedInitialized = public.TenantID{}
+			var txErr error
+			out, racedInitialized, txErr = s.executeSingleTenantBootstrapTx(txCtx, gtx, in, decision, userID, tenantID, userAvatarKey, handleAttempt)
+			return txErr
+		})
 	})
 	if err != nil {
 		s.cleanupSignupAvatars(ctx, userAvatarKey, "")
@@ -981,6 +983,7 @@ func (s *Service) executeSingleTenantBootstrapTx(
 	userID public.UserID,
 	tenantID public.TenantID,
 	userAvatarKey string,
+	handleAttempt int,
 ) (public.LoginResult, public.TenantID, error) {
 	if lockErr := s.store.LockInstanceBootstrap(txCtx, gtx); lockErr != nil {
 		return public.LoginResult{}, public.TenantID{}, lockErr
@@ -995,7 +998,7 @@ func (s *Service) executeSingleTenantBootstrapTx(
 	var out public.LoginResult
 	if scopeErr := db.WithTenantScope(txCtx, gtx, tenantID.UUID(), func(tenantCtx context.Context, tx db.Tx) error {
 		var provErr error
-		out, provErr = s.provisionInTenant(tenantCtx, tx, in, decision, userID, tenantID, userAvatarKey, "")
+		out, provErr = s.provisionInTenant(tenantCtx, tx, in, decision, userID, tenantID, userAvatarKey, "", handleAttempt)
 		return provErr
 	}); scopeErr != nil {
 		return public.LoginResult{}, public.TenantID{}, scopeErr
@@ -1019,20 +1022,26 @@ func (s *Service) executeSingleTenantBootstrapTx(
 	return out, public.TenantID{}, err
 }
 
-func (s *Service) provisionNewTenantUserWithSlugRetry(
-	ctx context.Context,
-	userID public.UserID,
-	tenantID public.TenantID,
-	provision func(context.Context, db.Tx) error,
-) error {
-	var err error
-	for range maxGeneratedSlugAttempts {
-		err = s.provisionNewTenantUser(ctx, userID, tenantID, provision)
-		if !shared.HasCode(err, public.CodeTenantSlugTaken) {
+func retryGeneratedIdentityCollisions(retrySlug bool, fn func(handleAttempt int) error) error {
+	handleAttempt := 0
+	slugRetries := 0
+	for {
+		err := fn(handleAttempt)
+		switch {
+		case shared.HasCode(err, public.CodeHandleTaken):
+			handleAttempt++
+			if handleAttempt >= maxGeneratedHandleAttempts {
+				return err
+			}
+		case retrySlug && shared.HasCode(err, public.CodeTenantSlugTaken):
+			slugRetries++
+			if slugRetries >= maxGeneratedSlugAttempts {
+				return err
+			}
+		default:
 			return err
 		}
 	}
-	return err
 }
 
 func (s *Service) provisionNewTenantUser(
@@ -1134,6 +1143,7 @@ func (s *Service) provisionInTenant(
 	tenantID public.TenantID,
 	userAvatarKey string,
 	tenantAvatarKey string,
+	handleAttempt int,
 ) (public.LoginResult, error) {
 	tenantRec, invite, prepared, err := s.prepareSignupInTenant(ctx, tx, in, decision, tenantID)
 	if err != nil {
@@ -1144,8 +1154,12 @@ func (s *Service) provisionInTenant(
 	if name == "" {
 		name = strings.TrimSpace(prepared.FallbackDisplayName)
 	}
+	handle, err := s.generateHandle(name, decision.Email, handleAttempt)
+	if err != nil {
+		return public.LoginResult{}, err
+	}
 	userLocale := s.resolveSignupLocale(decision.Locale, prepared.FallbackLocale)
-	userAgg, userCreatedEvt, err := domain.NewUser(userID, decision.Email, name, userLocale, now)
+	userAgg, userCreatedEvt, err := domain.NewUser(userID, decision.Email, name, handle, userLocale, now)
 	if err != nil {
 		return public.LoginResult{}, err
 	}

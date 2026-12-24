@@ -676,12 +676,12 @@ func seedIAMCoreTables(ctx context.Context, conn *pgx.Conn, now time.Time, users
 	for i, uid := range users {
 		email := fmt.Sprintf("user-%05d@example.test", i)
 		created := now.Add(-time.Duration(i+1) * time.Minute)
-		userRows[i] = []any{uid, email, email, fmt.Sprintf("User %d", i), "ACTIVE", "en-US", created, created}
+		userRows[i] = []any{uid, email, email, fmt.Sprintf("User %d", i), fmt.Sprintf("user-%05d", i), "ACTIVE", "en-US", created, created}
 	}
 	if _, err := conn.CopyFrom(
 		ctx,
 		pgx.Identifier{"iam_users"},
-		[]string{"id", "email", "email_normalized", "display_name", "status", "locale", "created_at", "updated_at"},
+		[]string{"id", "email", "email_normalized", "display_name", "handle", "status", "locale", "created_at", "updated_at"},
 		pgx.CopyFromRows(userRows),
 	); err != nil {
 		return fmt.Errorf("copy iam_users: %w", err)

@@ -178,7 +178,7 @@ func appendSingleTenantRows(
 	if err != nil {
 		return SeededTenant{}, err
 	}
-	t.users = append(t.users, []any{st.UserID, st.Email, st.Email, fmt.Sprintf("Bench User %d", idx), "ACTIVE", "en-US", now, now})
+	t.users = append(t.users, []any{st.UserID, st.Email, st.Email, fmt.Sprintf("Bench User %d", idx), fmt.Sprintf("bench-u%05d", idx), "ACTIVE", "en-US", now, now})
 	t.tenants = append(t.tenants, []any{st.TenantID, st.Slug, fmt.Sprintf("Bench Tenant %d", idx), "ACTIVE", (*time.Time)(nil), st.UserID, now, now})
 	t.members = append(t.members, []any{st.TenantID, st.UserID, "OWNER", now})
 	t.sessions = append(t.sessions, []any{
@@ -288,7 +288,7 @@ func copyOSSTenantRows(ctx context.Context, conn *pgx.Conn, t ossSeedTables) err
 	}{
 		{
 			pgx.Identifier{publicSchema, "iam_users"},
-			[]string{"id", "email", "email_normalized", "display_name", colStatus, "locale", colCreatedAt, "updated_at"},
+			[]string{"id", "email", "email_normalized", "display_name", "handle", colStatus, "locale", colCreatedAt, "updated_at"},
 			t.users,
 		},
 		{

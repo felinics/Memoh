@@ -61,19 +61,19 @@ func membershipDescParams(f ListUserMembershipsFilter) sqlcgen.ListUserMembershi
 }
 
 func mapMembershipFirstRow(row sqlcgen.ListUserMembershipsFirstRow) public.Membership {
-	return toDomainMembership(row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserAvatarObjectKey, row.UserStatus)
+	return toDomainMembership(row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserHandle, row.UserAvatarObjectKey, row.UserStatus)
 }
 
 func mapMembershipAscRow(row sqlcgen.ListUserMembershipsAscSeekRow) public.Membership {
-	return toDomainMembership(row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserAvatarObjectKey, row.UserStatus)
+	return toDomainMembership(row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserHandle, row.UserAvatarObjectKey, row.UserStatus)
 }
 
 func mapMembershipDescRow(row sqlcgen.ListUserMembershipsDescSeekRow) public.Membership {
-	return toDomainMembership(row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserAvatarObjectKey, row.UserStatus)
+	return toDomainMembership(row.IamTenantMember, row.IamTenant, row.UserEmail, row.UserDisplayName, row.UserHandle, row.UserAvatarObjectKey, row.UserStatus)
 }
 
-func toDomainMembership(m sqlcgen.IamTenantMember, t sqlcgen.IamTenant, email, displayName, avatarObjectKey, status string) public.Membership {
-	member := toDomainHydratedMember(m.TenantID, m.UserID, m.Role, m.JoinedAt, email, displayName, avatarObjectKey, status)
+func toDomainMembership(m sqlcgen.IamTenantMember, t sqlcgen.IamTenant, email, displayName string, handle *string, avatarObjectKey, status string) public.Membership {
+	member := toDomainHydratedMember(m.TenantID, m.UserID, m.Role, m.JoinedAt, email, displayName, handle, avatarObjectKey, status)
 	return public.Membership{Tenant: toDomainTenant(t), Member: member}
 }
 
@@ -123,13 +123,13 @@ func (s *Store) listTenantMembersPaginated(ctx context.Context, dbtx sqlcgen.DBT
 
 func tenantMemberFirstParams(filter ListTenantMembersFilter) sqlcgen.ListTenantMembersPaginatedFirstParams {
 	return sqlcgen.ListTenantMembersPaginatedFirstParams{
-		TenantID: filter.TenantID.UUID(), Roles: filter.Roles, QueryLike: filter.QueryLike, PageLimit: filter.Limit,
+		TenantID: filter.TenantID.UUID(), Roles: filter.Roles, QueryLike: filter.QueryLike, HandleLike: filter.HandleLike, PageLimit: filter.Limit,
 	}
 }
 
 func tenantMemberAscParams(filter ListTenantMembersFilter) sqlcgen.ListTenantMembersPaginatedAscSeekParams {
 	return sqlcgen.ListTenantMembersPaginatedAscSeekParams{
-		TenantID: filter.TenantID.UUID(), Roles: filter.Roles, QueryLike: filter.QueryLike,
+		TenantID: filter.TenantID.UUID(), Roles: filter.Roles, QueryLike: filter.QueryLike, HandleLike: filter.HandleLike,
 		CursorTs: filter.CursorTs.UTC(), CursorUserID: *filter.CursorUserID, PageLimit: filter.Limit,
 	}
 }
@@ -139,7 +139,7 @@ func tenantMemberDescParams(filter ListTenantMembersFilter) sqlcgen.ListTenantMe
 }
 
 func mapTenantMemberFirstRow(row sqlcgen.ListTenantMembersPaginatedFirstRow) public.TenantMember {
-	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus)
+	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.Handle, row.AvatarObjectKey, row.UserStatus)
 }
 
 func mapTenantMemberAscRow(row sqlcgen.ListTenantMembersPaginatedAscSeekRow) public.TenantMember {
@@ -207,7 +207,7 @@ func (s *Store) UpdateTenantAvatar(ctx context.Context, tx db.Tx, tenantID publi
 // GetTenantMember finds one membership in the selected tenant.
 func (s *Store) GetTenantMember(ctx context.Context, r db.Reader, tenantID public.TenantID, userID public.UserID) (public.TenantMember, error) {
 	row, err := s.q.GetTenantMember(ctx, raw.UnwrapReader(r), sqlcgen.GetTenantMemberParams{TenantID: tenantID.UUID(), UserID: userID.UUID()})
-	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus), memberError(err, "failed to query tenant member")
+	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.Handle, row.AvatarObjectKey, row.UserStatus), memberError(err, "failed to query tenant member")
 }
 
 // CountTenantMembersByRole counts members of a role, e.g. owners before transfer or removal.
@@ -223,7 +223,7 @@ func (s *Store) UpdateTenantMemberRole(ctx context.Context, tx db.Tx, tenantID p
 	row, err := s.q.UpdateTenantMemberRole(ctx, raw.UnwrapTx(tx), sqlcgen.UpdateTenantMemberRoleParams{
 		TenantID: tenantID.UUID(), UserID: userID.UUID(), Role: string(role),
 	})
-	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.AvatarObjectKey, row.UserStatus), memberError(err, "failed to update tenant member role")
+	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.Handle, row.AvatarObjectKey, row.UserStatus), memberError(err, "failed to update tenant member role")
 }
 
 // DeleteTenantMember removes only the specified tenant/user membership.

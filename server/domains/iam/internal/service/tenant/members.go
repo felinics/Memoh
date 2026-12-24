@@ -41,15 +41,17 @@ func (s *Service) ListTenantMembers(ctx context.Context, in public.ListTenantMem
 		return public.ListTenantMembersResult{}, err
 	}
 	trimmedQuery := strings.TrimSpace(in.Query)
+	handleQuery := strings.TrimPrefix(strings.ToLower(trimmedQuery), "@")
 	digest := pagination.NewFilterHasher().
 		StringSet("roles", roleStrings).
 		String("query", trimmedQuery).
 		Hex()
 	baseFilter := store.ListTenantMembersFilter{
-		TenantID:  in.TenantID,
-		Roles:     roleStrings,
-		QueryLike: pagination.EscapeLike(trimmedQuery),
-		Limit:     pageSize + 1,
+		TenantID:   in.TenantID,
+		Roles:      roleStrings,
+		QueryLike:  pagination.EscapeLike(trimmedQuery),
+		HandleLike: pagination.EscapeLike(handleQuery),
+		Limit:      pageSize + 1,
 	}
 
 	page, err := paginateTenantRead(ctx, s, tenantCursorPageSpec[public.TenantMember]{

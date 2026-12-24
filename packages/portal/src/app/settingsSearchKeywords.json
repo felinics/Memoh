@@ -99,6 +99,9 @@
   "account.profile": [
     "profile",
     "display name",
+    "handle",
+    "username",
+    "@handle",
     "avatar",
     "name",
     "personal info",
@@ -106,8 +109,11 @@
     "资料",
     "昵称",
     "显示名称",
+    "用户名",
     "プロフィール",
-    "表示名"
+    "表示名",
+    "ユーザー名",
+    "ハンドル"
   ],
   "account.email": [
     "email",
