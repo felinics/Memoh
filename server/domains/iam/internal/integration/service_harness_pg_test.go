@@ -13,6 +13,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
+	iamjobs "github.com/felinics/memoh/v2/server/domains/iam/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/directory"
@@ -927,6 +928,26 @@ func (h *iamServiceHarness) enqueuedAvatarDeleteKeys() []string {
 		}
 	}
 	return out
+}
+
+func (h *iamServiceHarness) enqueuedAvatarDeleteJob(key string) (jobstest.Enqueued, bool) {
+	for _, item := range h.enq.Enqueued() {
+		if args, ok := item.Args.(shared.AvatarDeleteJobArgs); ok && args.ObjectKey == key {
+			return item, true
+		}
+	}
+	return jobstest.Enqueued{}, false
+}
+
+func (h *iamServiceHarness) drainAvatarDeleteJobs() {
+	h.t.Helper()
+	reg := jobs.NewRegistry()
+	iamjobs.Register(reg, nil, nil, iamjobs.Options{Avatars: h.avatars})
+	for _, item := range h.enq.Enqueued() {
+		if args, ok := item.Args.(shared.AvatarDeleteJobArgs); ok {
+			okResult(h.t, reg.Execute(h.t.Context(), args, jobs.ExecMeta{}))
+		}
+	}
 }
 
 func (h *iamServiceHarness) bumpUserCredentialsRevokedAt(userID public.UserID, ts time.Time) {

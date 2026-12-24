@@ -24,6 +24,9 @@ const (
 	AvatarDeleteMaxAttempts = 12
 	// AvatarDeleteUniquePeriod bounds duplicate deletion job suppression for the same avatar object key.
 	AvatarDeleteUniquePeriod = time.Hour
+	// AvatarReplaceDeleteDelay defers background deletion of a superseded avatar object after replacement
+	// so concurrent page renders and in-flight image fetches do not immediately fail with 404.
+	AvatarReplaceDeleteDelay = 10 * time.Minute
 )
 
 var (

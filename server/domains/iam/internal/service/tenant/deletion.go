@@ -193,7 +193,7 @@ func (s *Service) purgeExpiredTenantTx(ctx context.Context, tx db.Tx, id public.
 		return false, "", err
 	}
 	if tenant.AvatarObjectKey != "" {
-		if jobErr := s.enqueueAvatarDeleteTx(ctx, tx, tenant.AvatarObjectKey); jobErr != nil {
+		if jobErr := s.enqueueAvatarDeleteTx(ctx, tx, tenant.AvatarObjectKey, time.Time{}); jobErr != nil {
 			return false, "", jobErr
 		}
 	}

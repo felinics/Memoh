@@ -453,11 +453,15 @@ func TestIdentityAvatarUploadRaceRollbackCleanupAndSignupBoundariesPG(t *testing
 		up2, err := h.identitySvc.UploadMyAvatar(t.Context(), public.UploadMyAvatarInput{UserID: user.ID, ImageData: samplePNG2})
 		okResult(t, err)
 		key2 := up2.AvatarObjectKey
-		if key2 == key1 || !h.avatars.Has(key2) || h.avatars.Has(key1) || !slices.Contains(h.enqueuedAvatarDeleteKeys(), key1) {
-			t.Fatalf("overwrite did not cleanly replace %q with %q", key1, key2)
+		if key2 == key1 || !h.avatars.Has(key2) || !h.avatars.Has(key1) {
+			t.Fatalf("overwrite must store %q while keeping %q readable during grace window", key2, key1)
+		}
+		replaceJob, ok := h.enqueuedAvatarDeleteJob(key1)
+		if !ok || replaceJob.Opts == nil || !replaceJob.Opts.ScheduledAt.Equal(now.Add(shared.AvatarReplaceDeleteDelay)) {
+			t.Fatalf("expected delayed delete job for %q at %v, got ok=%v opts=%+v", key1, now.Add(shared.AvatarReplaceDeleteDelay), ok, replaceJob.Opts)
 		}
 
-		// Post-S3 PG tx failure via ctx cancel in SetAfterPutFunc cleans up newly uploaded object while preserving key2.
+		// Post-S3 PG tx failure via ctx cancel in SetAfterPutFunc cleans up newly uploaded object while preserving key1 (grace) and key2 (active).
 		enqBeforeFail := len(h.enqueuedAvatarDeleteKeys())
 		failCtx, cancel := context.WithCancel(t.Context())
 		h.avatars.SetAfterPutFunc(func(string) { cancel() })
@@ -466,24 +470,28 @@ func TestIdentityAvatarUploadRaceRollbackCleanupAndSignupBoundariesPG(t *testing
 		if failErr == nil {
 			t.Fatal("expected canceled DB tx to abort UploadMyAvatar")
 		}
-		if keys := h.avatars.Keys(); len(keys) != 1 || keys[0] != key2 {
-			t.Fatalf("expected zero orphaned avatar objects after DB failure, got %v", keys)
+		if keys := h.avatars.Keys(); len(keys) != 2 || !h.avatars.Has(key1) || !h.avatars.Has(key2) {
+			t.Fatalf("expected zero orphaned avatar objects after DB failure (only grace %q and active %q), got %v", key1, key2, keys)
 		}
 		if got := len(h.enqueuedAvatarDeleteKeys()); got != enqBeforeFail {
 			t.Fatalf("failed DB update unexpectedly enqueued delete job: %d -> %d", enqBeforeFail, got)
 		}
 
-		// DeleteMyAvatar clears DB, enqueues durable delete job, deletes key2; repeat is idempotent.
+		// DeleteMyAvatar clears DB, enqueues immediate durable delete job, deletes key2 immediately; repeat is idempotent.
 		cleared, err := h.identitySvc.DeleteMyAvatar(t.Context(), user.ID)
-		if err != nil || cleared.AvatarObjectKey != "" || h.avatars.Has(key2) || !slices.Contains(h.enqueuedAvatarDeleteKeys(), key2) {
+		if err != nil || cleared.AvatarObjectKey != "" || h.avatars.Has(key2) {
 			t.Fatalf("DeleteMyAvatar failed: %+v err=%v", cleared, err)
+		}
+		delJob2, ok := h.enqueuedAvatarDeleteJob(key2)
+		if !ok || (delJob2.Opts != nil && !delJob2.Opts.ScheduledAt.IsZero()) {
+			t.Fatalf("expected immediate delete job for %q, got ok=%v opts=%+v", key2, ok, delJob2.Opts)
 		}
 		clearedAgain, err := h.identitySvc.DeleteMyAvatar(t.Context(), user.ID)
 		if err != nil || clearedAgain.AvatarObjectKey != "" {
 			t.Fatalf("second DeleteMyAvatar should be idempotent: %+v err=%v", clearedAgain, err)
 		}
 
-		// DeleteMyAccount deletes BOTH user avatar and expedited-deleted PENDING_DELETION tenant avatar.
+		// DeleteMyAccount deletes BOTH user avatar and expedited-deleted PENDING_DELETION tenant avatar immediately.
 		reUp, err := h.identitySvc.UploadMyAvatar(t.Context(), public.UploadMyAvatarInput{UserID: user.ID, ImageData: samplePNG1})
 		okResult(t, err)
 		userAvatarKey := reUp.AvatarObjectKey
@@ -504,12 +512,20 @@ func TestIdentityAvatarUploadRaceRollbackCleanupAndSignupBoundariesPG(t *testing
 		if h.avatars.Has(userAvatarKey) || h.avatars.Has(tenantAvatarKey) {
 			t.Fatalf("DeleteMyAccount left avatars in S3: %v", h.avatars.Keys())
 		}
-		delJobs := h.enqueuedAvatarDeleteKeys()
-		if !slices.Contains(delJobs, userAvatarKey) || !slices.Contains(delJobs, tenantAvatarKey) {
-			t.Fatalf("expected durable delete jobs for %q and %q, got %v", userAvatarKey, tenantAvatarKey, delJobs)
+		for _, wantKey := range []string{userAvatarKey, tenantAvatarKey} {
+			job, found := h.enqueuedAvatarDeleteJob(wantKey)
+			if !found || (job.Opts != nil && !job.Opts.ScheduledAt.IsZero()) {
+				t.Fatalf("expected immediate durable delete job for %q, got ok=%v opts=%+v", wantKey, found, job.Opts)
+			}
 		}
 		if h.getUser(user.ID).AvatarObjectKey != "" {
 			t.Fatal("expected tombstoned user avatar_object_key cleared")
+		}
+
+		// Executing queued avatar delete jobs reclaims the delayed replacement key1 cleanly.
+		h.drainAvatarDeleteJobs()
+		if len(h.avatars.Keys()) != 0 {
+			t.Fatalf("expected all avatar objects reclaimed after draining delete jobs, got %v", h.avatars.Keys())
 		}
 	})
 
@@ -538,12 +554,23 @@ func TestIdentityAvatarUploadRaceRollbackCleanupAndSignupBoundariesPG(t *testing
 		if finalUser.AvatarObjectKey == "" {
 			t.Fatal("expected final user to have active avatar key")
 		}
-		if keys := h.avatars.Keys(); len(keys) != 1 || keys[0] != finalUser.AvatarObjectKey {
-			t.Fatalf("expected strictly 1 live avatar matching DB (%q), got %v", finalUser.AvatarObjectKey, keys)
+		if keys := h.avatars.Keys(); len(keys) != workers || !h.avatars.Has(finalUser.AvatarObjectKey) {
+			t.Fatalf("expected all %d uploaded avatars readable during grace window including active %q, got %v", workers, finalUser.AvatarObjectKey, keys)
 		}
 		delJobs := h.enqueuedAvatarDeleteKeys()
 		if len(delJobs) != workers-1 || slices.Contains(delJobs, finalUser.AvatarObjectKey) {
 			t.Fatalf("expected %d superseded delete jobs excluding active key %q, got %v", workers-1, finalUser.AvatarObjectKey, delJobs)
+		}
+		wantScheduledAt := h.currentNow().Add(shared.AvatarReplaceDeleteDelay)
+		for _, k := range delJobs {
+			job, ok := h.enqueuedAvatarDeleteJob(k)
+			if !ok || job.Opts == nil || !job.Opts.ScheduledAt.Equal(wantScheduledAt) {
+				t.Fatalf("expected delayed delete job for %q at %v, got ok=%v opts=%+v", k, wantScheduledAt, ok, job.Opts)
+			}
+		}
+		h.drainAvatarDeleteJobs()
+		if keys := h.avatars.Keys(); len(keys) != 1 || keys[0] != finalUser.AvatarObjectKey {
+			t.Fatalf("expected strictly 1 live avatar matching DB (%q) after draining delayed delete jobs, got %v", finalUser.AvatarObjectKey, keys)
 		}
 	})
 

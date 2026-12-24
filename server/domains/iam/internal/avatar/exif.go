@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"image"
+
+	"github.com/akazwz/webp"
 )
 
 const (
@@ -28,6 +30,24 @@ const (
 )
 
 var exifHeaderPrefix = []byte("Exif\x00\x00")
+
+// readWebPEXIFOrientation reads the WebP EXIF metadata chunk and extracts the TIFF IFD0 Orientation tag (0x0112).
+// Missing or malformed EXIF chunks return 1 (normal orientation) so valid WebP files are never rejected.
+func readWebPEXIFOrientation(raw []byte) int {
+	meta, err := webp.DecodeMetadata(bytes.NewReader(raw))
+	if err != nil || meta == nil || len(meta.EXIF) == 0 {
+		return exifOrientationMin
+	}
+	exif := meta.EXIF
+	// RFC 9649 WebP EXIF chunks start directly with a TIFF header, though some encoders prepend "Exif\x00\x00".
+	if bytes.HasPrefix(exif, exifHeaderPrefix) {
+		exif = exif[exifHeaderLen:]
+	}
+	if orient, found := parseTIFFOrientation(exif); found {
+		return orient
+	}
+	return exifOrientationMin
+}
 
 // readJPEGEXIFOrientation scans JPEG APP1 segments for the TIFF IFD0 Orientation tag (0x0112).
 // Missing or malformed EXIF blocks return 1 (normal orientation) so valid JPEGs are never rejected.

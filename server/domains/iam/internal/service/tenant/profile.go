@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
+	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
@@ -580,7 +581,7 @@ func (s *Service) UpdateTenant(ctx context.Context, in public.UpdateTenantInput)
 }
 
 // UploadTenantAvatar sanitizes and uploads a new avatar image for the target tenant,
-// requiring iam:tenant:write permission (OWNER or ADMIN) and removing the superseded object post-commit.
+// requiring iam:tenant:write permission (OWNER or ADMIN) and scheduling delayed deletion of any superseded object.
 func (s *Service) UploadTenantAvatar(ctx context.Context, in public.UploadTenantAvatarInput) (public.Tenant, error) {
 	if err := s.checkTenantActor(in.TenantActor); err != nil {
 		return public.Tenant{}, err
@@ -611,28 +612,21 @@ func (s *Service) UploadTenantAvatar(ctx context.Context, in public.UploadTenant
 	if putErr := s.avatars.Put(ctx, newKey, webpBytes); putErr != nil {
 		return public.Tenant{}, putErr
 	}
-	updated, previousKey, err := s.commitTenantAvatarUpdate(ctx, in.TenantActor, newKey)
+	updated, err := s.commitTenantAvatarUpdate(ctx, in.TenantActor, newKey)
 	if err != nil {
 		s.avatars.DeleteBestEffort(ctx, newKey)
 		return public.Tenant{}, err
 	}
-	if previousKey != "" && previousKey != newKey {
-		s.avatars.DeleteBestEffort(ctx, previousKey)
-	}
 	return updated, nil
 }
 
-func (s *Service) commitTenantAvatarUpdate(ctx context.Context, actor public.TenantActor, newKey string) (public.Tenant, string, error) {
-	var (
-		updated     public.Tenant
-		previousKey string
-	)
+func (s *Service) commitTenantAvatarUpdate(ctx context.Context, actor public.TenantActor, newKey string) (public.Tenant, error) {
+	var updated public.Tenant
 	err := s.withLockedTenant(ctx, actor, func(txCtx context.Context, tx db.Tx, tenant public.Tenant) error {
-		previousKey = ""
 		if permErr := s.RequireMemberPermission(txCtx, tx, actor, public.PermTenantWrite); permErr != nil {
 			return permErr
 		}
-		previousKey = tenant.AvatarObjectKey
+		previousKey := tenant.AvatarObjectKey
 		now := s.clock.Now()
 		var saveErr error
 		updated, saveErr = s.store.UpdateTenantAvatar(txCtx, tx, actor.TenantID, newKey, now)
@@ -640,13 +634,13 @@ func (s *Service) commitTenantAvatarUpdate(ctx context.Context, actor public.Ten
 			return saveErr
 		}
 		if previousKey != "" && previousKey != newKey {
-			if jobErr := s.enqueueAvatarDeleteTx(txCtx, tx, previousKey); jobErr != nil {
+			if jobErr := s.enqueueAvatarDeleteTx(txCtx, tx, previousKey, now.Add(shared.AvatarReplaceDeleteDelay)); jobErr != nil {
 				return jobErr
 			}
 		}
 		return s.security.RecordTenantAudit(txCtx, tx, actor.TenantID, actor.ActorID, shared.AuditTenantAvatarUpdated, shared.AuditTargetTenant, actor.TenantID.String(), nil)
 	})
-	return updated, previousKey, err
+	return updated, err
 }
 
 // DeleteTenantAvatar clears the target tenant's avatar and removes the superseded object from storage.
@@ -688,7 +682,7 @@ func (s *Service) DeleteTenantAvatar(ctx context.Context, actor public.TenantAct
 		if saveErr != nil {
 			return saveErr
 		}
-		if jobErr := s.enqueueAvatarDeleteTx(txCtx, tx, previousKey); jobErr != nil {
+		if jobErr := s.enqueueAvatarDeleteTx(txCtx, tx, previousKey, time.Time{}); jobErr != nil {
 			return jobErr
 		}
 		return s.security.RecordTenantAudit(txCtx, tx, actor.TenantID, actor.ActorID, shared.AuditTenantAvatarDeleted, shared.AuditTargetTenant, actor.TenantID.String(), nil)
@@ -702,11 +696,15 @@ func (s *Service) DeleteTenantAvatar(ctx context.Context, actor public.TenantAct
 	return updated, nil
 }
 
-func (s *Service) enqueueAvatarDeleteTx(ctx context.Context, tx db.WriteTx, key string) error {
+func (s *Service) enqueueAvatarDeleteTx(ctx context.Context, tx db.WriteTx, key string, scheduledAt time.Time) error {
 	if s.jobs == nil || key == "" {
 		return nil
 	}
-	_, err := s.jobs.InsertTx(ctx, tx, shared.AvatarDeleteJobArgs{ObjectKey: key}, nil)
+	var opts *jobs.InsertOpts
+	if !scheduledAt.IsZero() {
+		opts = &jobs.InsertOpts{ScheduledAt: scheduledAt}
+	}
+	_, err := s.jobs.InsertTx(ctx, tx, shared.AvatarDeleteJobArgs{ObjectKey: key}, opts)
 	return err
 }
 

@@ -93,7 +93,7 @@ func Register(reg *kerneljobs.Registry, purger TenantPurger, cleaner Operational
 		Timeout: defaultAvatarDeleteTimeout,
 		Recovery: kerneljobs.Recovery{
 			Kind:   kerneljobs.RecoveryDisposable,
-			Reason: "database avatar_object_key is already cleared or superseded in the committing transaction; failed deletes retry up to 12 attempts and remaining unreferenced blobs are reclaimed by bucket lifecycle rules",
+			Reason: "database avatar_object_key is already cleared or superseded in the committing transaction; failed deletes retry up to 12 attempts before discard. Active avatars and crash-window orphans share the users/ and tenants/ prefixes, so blind bucket TTL rules must not expire them; any blob left unreferenced after retry exhaustion requires out-of-band reconciliation against database references.",
 		},
 		Handle: func(ctx context.Context, job kerneljobs.Job[shared.AvatarDeleteJobArgs]) error {
 			if opts.Avatars == nil {

@@ -962,6 +962,177 @@ func TestProcessJPEGExifOrientationAnd16BitByteBudget(t *testing.T) {
 	}
 }
 
+func TestProcessExact256FastPathPreservesCrispPixels(t *testing.T) {
+	t.Parallel()
+
+	// Build a 256x256 geometric pattern with sharp 1px transitions (vertical stripes,
+	// checkerboard, and opaque/transparent stripes) that compresses smaller as lossless VP8L.
+	img := image.NewRGBA(image.Rect(0, 0, avatar.OutputSize, avatar.OutputSize))
+	red := color.RGBA{R: 230, G: 20, B: 20, A: 255}
+	blue := color.RGBA{R: 20, G: 40, B: 230, A: 255}
+	black := color.RGBA{R: 0, G: 0, B: 0, A: 255}
+	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	clearPx := color.RGBA{R: 0, G: 0, B: 0, A: 0}
+	green := color.RGBA{R: 16, G: 200, B: 64, A: 255}
+
+	for y := range avatar.OutputSize {
+		for x := range avatar.OutputSize {
+			switch {
+			case y < 128:
+				if x%2 == 0 {
+					img.SetRGBA(x, y, red)
+				} else {
+					img.SetRGBA(x, y, blue)
+				}
+			case x < 128:
+				if (x+y)%2 == 0 {
+					img.SetRGBA(x, y, black)
+				} else {
+					img.SetRGBA(x, y, white)
+				}
+			default:
+				if y%2 == 0 {
+					img.SetRGBA(x, y, green)
+				} else {
+					img.SetRGBA(x, y, clearPx)
+				}
+			}
+		}
+	}
+
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	outWebP, err := avatar.Process(pngBuf.Bytes())
+	if err != nil {
+		t.Fatalf("Process(256x256 crisp PNG) failed: %v", err)
+	}
+	assertValid256WebP(t, outWebP)
+	if !bytes.Contains(outWebP[:16], []byte("VP8L")) {
+		t.Fatalf("crisp 256x256 avatar chunk = %q, want lossless VP8L", outWebP[12:16])
+	}
+	decoded, err := webp.Decode(bytes.NewReader(outWebP))
+	if err != nil {
+		t.Fatalf("webp.Decode: %v", err)
+	}
+	for y := range avatar.OutputSize {
+		for x := range avatar.OutputSize {
+			want := img.RGBAAt(x, y)
+			got, _ := color.RGBAModel.Convert(decoded.At(x, y)).(color.RGBA)
+			if got != want {
+				t.Fatalf("256x256 fast path pixel(%d,%d) = %v, want exact %v", x, y, got, want)
+			}
+		}
+	}
+
+	// Verify exact 256x256 input with EXIF orientation 6 still runs applyOrientationRGBA cleanly without blur.
+	stored := inverseOrientImage(img, 6)
+	var rotatedWebP bytes.Buffer
+	if encodeErr := webp.Encode(&rotatedWebP, stored, &webp.Options{
+		Lossless: true,
+		Metadata: &webp.Metadata{EXIF: buildTIFFOrientation(6, true)},
+	}); encodeErr != nil {
+		t.Fatalf("webp.Encode(256x256 orient=6): %v", encodeErr)
+	}
+	rotatedOut, err := avatar.Process(rotatedWebP.Bytes())
+	if err != nil {
+		t.Fatalf("Process(256x256 rotated WebP) failed: %v", err)
+	}
+	assertValid256WebP(t, rotatedOut)
+	rotatedDecoded, err := webp.Decode(bytes.NewReader(rotatedOut))
+	if err != nil {
+		t.Fatalf("webp.Decode(rotatedOut): %v", err)
+	}
+	for y := range avatar.OutputSize {
+		for x := range avatar.OutputSize {
+			want := img.RGBAAt(x, y)
+			got, _ := color.RGBAModel.Convert(rotatedDecoded.At(x, y)).(color.RGBA)
+			if got != want {
+				t.Fatalf("256x256 rotated fast path pixel(%d,%d) = %v, want exact %v", x, y, got, want)
+			}
+		}
+	}
+}
+
+func TestProcessWebPExifOrientationAndMalformedFallback(t *testing.T) {
+	t.Parallel()
+
+	red := color.RGBA{R: 230, G: 20, B: 20, A: 255}
+	green := color.RGBA{R: 20, G: 220, B: 20, A: 255}
+	blue := color.RGBA{R: 20, G: 40, B: 230, A: 255}
+	yellow := color.RGBA{R: 235, G: 225, B: 20, A: 255}
+	upright := makeQuadrantImage(40, red, green, blue, yellow)
+
+	// Verify all EXIF orientations 1..8 (including 3 and 6) in both little-endian and big-endian TIFF chunks,
+	// and verify output WebP strips EXIF metadata completely.
+	for _, littleEndian := range []bool{true, false} {
+		for orient := uint16(1); orient <= 8; orient++ {
+			stored := inverseOrientImage(upright, int(orient))
+			var webpBuf bytes.Buffer
+			if err := webp.Encode(&webpBuf, stored, &webp.Options{
+				Lossless: true,
+				Metadata: &webp.Metadata{EXIF: buildTIFFOrientation(orient, littleEndian)},
+			}); err != nil {
+				t.Fatalf("webp.Encode(orient=%d, le=%v): %v", orient, littleEndian, err)
+			}
+			outWebP, err := avatar.Process(webpBuf.Bytes())
+			if err != nil {
+				t.Fatalf("Process(WebP orient=%d, le=%v) failed: %v", orient, littleEndian, err)
+			}
+			assertValid256WebP(t, outWebP)
+			if meta, metaErr := webp.DecodeMetadata(bytes.NewReader(outWebP)); metaErr != nil {
+				t.Fatalf("webp.DecodeMetadata(outWebP): %v", metaErr)
+			} else if meta != nil && len(meta.EXIF) > 0 {
+				t.Fatalf("Process(WebP orient=%d) failed to strip EXIF metadata (%d bytes)", orient, len(meta.EXIF))
+			}
+			decoded, err := webp.Decode(bytes.NewReader(outWebP))
+			if err != nil {
+				t.Fatalf("webp.Decode(orient=%d): %v", orient, err)
+			}
+			assertPixelApprox(t, decoded, 32, 32, red, orient, littleEndian)
+			assertPixelApprox(t, decoded, 224, 32, green, orient, littleEndian)
+			assertPixelApprox(t, decoded, 32, 224, blue, orient, littleEndian)
+			assertPixelApprox(t, decoded, 224, 224, yellow, orient, littleEndian)
+		}
+	}
+
+	// Encoders that prepend JPEG's "Exif\x00\x00" header inside a WebP EXIF chunk are also oriented cleanly.
+	var prefixedBuf bytes.Buffer
+	if err := webp.Encode(&prefixedBuf, inverseOrientImage(upright, 6), &webp.Options{
+		Lossless: true,
+		Metadata: &webp.Metadata{EXIF: append([]byte("Exif\x00\x00"), buildTIFFOrientation(6, false)...)},
+	}); err != nil {
+		t.Fatalf("webp.Encode(prefixed EXIF): %v", err)
+	}
+	prefixedDecoded := processAndDecode(t, prefixedBuf.Bytes())
+	assertPixelApprox(t, prefixedDecoded, 32, 32, red, 6, false)
+	assertPixelApprox(t, prefixedDecoded, 224, 32, green, 6, false)
+	assertPixelApprox(t, prefixedDecoded, 32, 224, blue, 6, false)
+	assertPixelApprox(t, prefixedDecoded, 224, 224, yellow, 6, false)
+
+	// Malformed or out-of-range WebP EXIF chunks must fall back cleanly to orientation 1.
+	malformedChunks := [][]byte{
+		[]byte("not-a-tiff-header"),
+		[]byte("II*\x00"),
+		buildMalformedTIFFIFDOffset(0x7FFFFFFF, false),
+		buildMalformedTIFFIFDOffset(0xFFFFFFFF, true),
+		buildTIFFOrientation(99, true),
+	}
+	for i, badEXIF := range malformedChunks {
+		var badBuf bytes.Buffer
+		if err := webp.Encode(&badBuf, upright, &webp.Options{
+			Lossless: true,
+			Metadata: &webp.Metadata{EXIF: badEXIF},
+		}); err != nil {
+			t.Fatalf("webp.Encode(malformed[%d]): %v", i, err)
+		}
+		decoded := processAndDecode(t, badBuf.Bytes())
+		assertPixelApprox(t, decoded, 32, 32, red, 1, false)
+		assertPixelApprox(t, decoded, 224, 224, yellow, 1, false)
+	}
+}
+
 func TestStorePutHeadDeleteSanitizationAndRealStorageSeam(t *testing.T) {
 	t.Parallel()
 
@@ -1286,7 +1457,7 @@ func inverseOrientImage(upright *image.RGBA, orientation int) *image.RGBA {
 	return dst
 }
 
-func injectJPEGExifOrientation(src []byte, orientation uint16, littleEndian bool) []byte {
+func buildTIFFOrientation(orientation uint16, littleEndian bool) []byte {
 	var bo binary.ByteOrder = binary.BigEndian
 	orderMark := []byte{'M', 'M'}
 	if littleEndian {
@@ -1304,8 +1475,25 @@ func injectJPEGExifOrientation(src []byte, orientation uint16, littleEndian bool
 	_ = binary.Write(&tiff, bo, orientation)
 	_ = binary.Write(&tiff, bo, uint16(0)) // padding
 	_ = binary.Write(&tiff, bo, uint32(0)) // next IFD
+	return tiff.Bytes()
+}
 
-	payload := append([]byte("Exif\x00\x00"), tiff.Bytes()...)
+func buildMalformedTIFFIFDOffset(ifdOff uint32, littleEndian bool) []byte {
+	var bo binary.ByteOrder = binary.BigEndian
+	orderMark := []byte{'M', 'M'}
+	if littleEndian {
+		bo = binary.LittleEndian
+		orderMark = []byte{'I', 'I'}
+	}
+	var tiff bytes.Buffer
+	tiff.Write(orderMark)
+	_ = binary.Write(&tiff, bo, uint16(42))
+	_ = binary.Write(&tiff, bo, ifdOff)
+	return tiff.Bytes()
+}
+
+func injectJPEGExifOrientation(src []byte, orientation uint16, littleEndian bool) []byte {
+	payload := append([]byte("Exif\x00\x00"), buildTIFFOrientation(orientation, littleEndian)...)
 	var out bytes.Buffer
 	out.Write(src[:2])
 	out.Write([]byte{0xFF, 0xE1})
@@ -1318,18 +1506,7 @@ func injectJPEGExifOrientation(src []byte, orientation uint16, littleEndian bool
 }
 
 func injectJPEGExifMalformedIFDOffset(src []byte, ifdOff uint32, littleEndian bool) []byte {
-	var bo binary.ByteOrder = binary.BigEndian
-	orderMark := []byte{'M', 'M'}
-	if littleEndian {
-		bo = binary.LittleEndian
-		orderMark = []byte{'I', 'I'}
-	}
-	var tiff bytes.Buffer
-	tiff.Write(orderMark)
-	_ = binary.Write(&tiff, bo, uint16(42))
-	_ = binary.Write(&tiff, bo, ifdOff)
-
-	payload := append([]byte("Exif\x00\x00"), tiff.Bytes()...)
+	payload := append([]byte("Exif\x00\x00"), buildMalformedTIFFIFDOffset(ifdOff, littleEndian)...)
 	var out bytes.Buffer
 	out.Write(src[:2])
 	out.Write([]byte{0xFF, 0xE1})

@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
+	"github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
 const (
@@ -113,7 +114,7 @@ func (s *Service) UpdateMyProfile(ctx context.Context, in public.UpdateMyProfile
 }
 
 // UploadMyAvatar sanitizes and uploads a new avatar image for the authenticated customer,
-// replacing any previous avatar object cleanly after commit.
+// scheduling delayed deletion of any superseded avatar object in the committing transaction.
 func (s *Service) UploadMyAvatar(ctx context.Context, in public.UploadMyAvatarInput) (public.User, error) {
 	if in.UserID.IsZero() {
 		return public.User{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
@@ -138,30 +139,23 @@ func (s *Service) UploadMyAvatar(ctx context.Context, in public.UploadMyAvatarIn
 	if putErr := s.avatars.Put(ctx, newKey, webpBytes); putErr != nil {
 		return public.User{}, putErr
 	}
-	updated, previousKey, err := s.commitUserAvatarUpdate(ctx, in.UserID, newKey)
+	updated, err := s.commitUserAvatarUpdate(ctx, in.UserID, newKey)
 	if err != nil {
 		s.avatars.DeleteBestEffort(ctx, newKey)
 		return public.User{}, err
 	}
-	if previousKey != "" && previousKey != newKey {
-		s.avatars.DeleteBestEffort(ctx, previousKey)
-	}
 	return updated, nil
 }
 
-func (s *Service) commitUserAvatarUpdate(ctx context.Context, userID public.UserID, newKey string) (public.User, string, error) {
-	var (
-		updated     public.User
-		previousKey string
-	)
+func (s *Service) commitUserAvatarUpdate(ctx context.Context, userID public.UserID, newKey string) (public.User, error) {
+	var updated public.User
 	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		previousKey = ""
 		return db.WithActorScope(txCtx, tx, userID.UUID(), func(aCtx context.Context) error {
 			user, userErr := s.sessions.ActiveUserForWrite(aCtx, tx, userID)
 			if userErr != nil {
 				return userErr
 			}
-			previousKey = user.AvatarObjectKey
+			previousKey := user.AvatarObjectKey
 			now := s.clock.Now()
 			var saveErr error
 			updated, saveErr = s.store.UpdateUserAvatar(aCtx, tx, userID, newKey, now)
@@ -169,7 +163,7 @@ func (s *Service) commitUserAvatarUpdate(ctx context.Context, userID public.User
 				return saveErr
 			}
 			if previousKey != "" && previousKey != newKey {
-				if jobErr := s.enqueueAvatarDeleteTx(aCtx, tx, previousKey); jobErr != nil {
+				if jobErr := s.enqueueAvatarDeleteTx(aCtx, tx, previousKey, now.Add(shared.AvatarReplaceDeleteDelay)); jobErr != nil {
 					return jobErr
 				}
 			}
@@ -180,7 +174,7 @@ func (s *Service) commitUserAvatarUpdate(ctx context.Context, userID public.User
 			})
 		})
 	})
-	return updated, previousKey, err
+	return updated, err
 }
 
 // DeleteMyAvatar clears the authenticated customer's avatar and removes the previous object from storage.
@@ -219,7 +213,7 @@ func (s *Service) DeleteMyAvatar(ctx context.Context, userID public.UserID) (pub
 			if saveErr != nil {
 				return saveErr
 			}
-			if jobErr := s.enqueueAvatarDeleteTx(aCtx, tx, previousKey); jobErr != nil {
+			if jobErr := s.enqueueAvatarDeleteTx(aCtx, tx, previousKey, time.Time{}); jobErr != nil {
 				return jobErr
 			}
 			return s.security.RecordEvent(aCtx, tx, domain.AuthSecurityEvent{
@@ -304,18 +298,22 @@ func (s *Service) deleteAccountInTx(ctx context.Context, tx db.GlobalTx, user pu
 	}
 	avatarKeys = append(avatarKeys, deletedTenantAvatars...)
 	for _, key := range avatarKeys {
-		if jobErr := s.enqueueAvatarDeleteTx(ctx, tx, key); jobErr != nil {
+		if jobErr := s.enqueueAvatarDeleteTx(ctx, tx, key, time.Time{}); jobErr != nil {
 			return nil, jobErr
 		}
 	}
 	return avatarKeys, nil
 }
 
-func (s *Service) enqueueAvatarDeleteTx(ctx context.Context, tx db.WriteTx, key string) error {
+func (s *Service) enqueueAvatarDeleteTx(ctx context.Context, tx db.WriteTx, key string, scheduledAt time.Time) error {
 	if s.jobs == nil || key == "" {
 		return nil
 	}
-	_, err := s.jobs.InsertTx(ctx, tx, shared.AvatarDeleteJobArgs{ObjectKey: key}, nil)
+	var opts *jobs.InsertOpts
+	if !scheduledAt.IsZero() {
+		opts = &jobs.InsertOpts{ScheduledAt: scheduledAt}
+	}
+	_, err := s.jobs.InsertTx(ctx, tx, shared.AvatarDeleteJobArgs{ObjectKey: key}, opts)
 	return err
 }
 

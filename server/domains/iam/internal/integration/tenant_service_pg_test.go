@@ -55,7 +55,7 @@ func TestTenantAvatarRBACOverwriteRollbackAndPurgeCleanupPG(t *testing.T) {
 		t.Fatalf("MEMBER must not write to S3, got puts=%v", h.avatars.Puts())
 	}
 
-	// 2. OWNER uploads first avatar; ADMIN overwrites -> old key deleted + durable delete job enqueued.
+	// 2. OWNER uploads first avatar; ADMIN overwrites -> old key stays readable during grace window and delayed delete job is enqueued.
 	up1, err := h.tenantSvc.UploadTenantAvatar(t.Context(), public.UploadTenantAvatarInput{
 		TenantID: tid, ActorID: owner.ID, ImageData: samplePNG, ContentType: "image/png",
 	})
@@ -70,11 +70,15 @@ func TestTenantAvatarRBACOverwriteRollbackAndPurgeCleanupPG(t *testing.T) {
 	})
 	okResult(t, err)
 	key2 := up2.AvatarObjectKey
-	if key2 == key1 || !h.avatars.Has(key2) || h.avatars.Has(key1) || !slices.Contains(h.enqueuedAvatarDeleteKeys(), key1) {
-		t.Fatalf("ADMIN overwrite did not cleanly replace %q with %q", key1, key2)
+	if key2 == key1 || !h.avatars.Has(key2) || !h.avatars.Has(key1) {
+		t.Fatalf("ADMIN overwrite must store %q while keeping %q readable during grace window", key2, key1)
+	}
+	replaceJob, ok := h.enqueuedAvatarDeleteJob(key1)
+	if !ok || replaceJob.Opts == nil || !replaceJob.Opts.ScheduledAt.Equal(now.Add(shared.AvatarReplaceDeleteDelay)) {
+		t.Fatalf("expected delayed delete job for %q at %v, got ok=%v opts=%+v", key1, now.Add(shared.AvatarReplaceDeleteDelay), ok, replaceJob.Opts)
 	}
 
-	// 3. Post-S3 PG tx failure via ctx cancel in SetAfterPutFunc cleans up new blob without removing key2.
+	// 3. Post-S3 PG tx failure via ctx cancel in SetAfterPutFunc cleans up new blob without removing key1 (grace) or key2 (active).
 	failCtx, cancel := context.WithCancel(t.Context())
 	h.avatars.SetAfterPutFunc(func(string) { cancel() })
 	_, failErr := h.tenantSvc.UploadTenantAvatar(failCtx, public.UploadTenantAvatarInput{
@@ -84,17 +88,21 @@ func TestTenantAvatarRBACOverwriteRollbackAndPurgeCleanupPG(t *testing.T) {
 	if failErr == nil {
 		t.Fatal("expected canceled PG tx to abort UploadTenantAvatar")
 	}
-	if keys := h.avatars.Keys(); len(keys) != 1 || keys[0] != key2 {
-		t.Fatalf("expected zero orphan tenant avatar objects after DB failure, got %v", keys)
+	if keys := h.avatars.Keys(); len(keys) != 2 || !h.avatars.Has(key1) || !h.avatars.Has(key2) {
+		t.Fatalf("expected zero orphan tenant avatar objects after DB failure (only grace %q and active %q), got %v", key1, key2, keys)
 	}
 
-	// 4. ADMIN deletes tenant avatar.
+	// 4. ADMIN deletes tenant avatar immediately (both best-effort delete and immediate durable job).
 	cleared, err := h.tenantSvc.DeleteTenantAvatar(t.Context(), public.TenantActor{TenantID: tid, ActorID: admin.ID})
-	if err != nil || cleared.AvatarObjectKey != "" || h.avatars.Has(key2) || !slices.Contains(h.enqueuedAvatarDeleteKeys(), key2) {
+	if err != nil || cleared.AvatarObjectKey != "" || h.avatars.Has(key2) {
 		t.Fatalf("DeleteTenantAvatar failed: %+v err=%v", cleared, err)
 	}
+	delJob2, ok := h.enqueuedAvatarDeleteJob(key2)
+	if !ok || (delJob2.Opts != nil && !delJob2.Opts.ScheduledAt.IsZero()) {
+		t.Fatalf("expected immediate delete job for %q, got ok=%v opts=%+v", key2, ok, delJob2.Opts)
+	}
 
-	// 5. PurgeExpiredTenant removes tenant avatar post-commit and enqueues durable delete job.
+	// 5. PurgeExpiredTenant removes tenant avatar immediately post-commit and enqueues immediate durable delete job.
 	up3, err := h.tenantSvc.UploadTenantAvatar(t.Context(), public.UploadTenantAvatarInput{TenantID: tid, ActorID: owner.ID, ImageData: samplePNG})
 	okResult(t, err)
 	key3 := up3.AvatarObjectKey
@@ -104,12 +112,22 @@ func TestTenantAvatarRBACOverwriteRollbackAndPurgeCleanupPG(t *testing.T) {
 	h.updateTenantRow(tenantRec)
 
 	okResult(t, h.tenantSvc.PurgeExpiredTenant(t.Context(), tid))
-	if h.avatars.Has(key3) || !slices.Contains(h.enqueuedAvatarDeleteKeys(), key3) {
-		t.Fatalf("expected PurgeExpiredTenant to delete and enqueue %q", key3)
+	if h.avatars.Has(key3) {
+		t.Fatalf("expected PurgeExpiredTenant to delete %q immediately", key3)
+	}
+	delJob3, ok := h.enqueuedAvatarDeleteJob(key3)
+	if !ok || (delJob3.Opts != nil && !delJob3.Opts.ScheduledAt.IsZero()) {
+		t.Fatalf("expected immediate delete job for %q, got ok=%v opts=%+v", key3, ok, delJob3.Opts)
 	}
 	purged := h.getTenant(tid)
 	if purged.Status != public.TenantDeleted || purged.AvatarObjectKey != "" {
 		t.Fatalf("expected DELETED tenant with empty avatar_object_key, got %+v", purged)
+	}
+
+	// 6. Executing queued delete jobs reclaims the delayed replacement object key1 cleanly.
+	h.drainAvatarDeleteJobs()
+	if len(h.avatars.Keys()) != 0 {
+		t.Fatalf("expected all tenant avatar objects reclaimed after draining delete jobs, got %v", h.avatars.Keys())
 	}
 }
 

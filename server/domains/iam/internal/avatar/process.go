@@ -115,8 +115,11 @@ func sanitizeAvatar(ctx context.Context, raw []byte, sem chan struct{}, waitTime
 		return nil, err
 	}
 	orientation := exifOrientationMin
-	if decodedFormat == "jpeg" {
+	switch decodedFormat {
+	case "jpeg":
 		orientation = readJPEGEXIFOrientation(raw)
+	case "webp":
+		orientation = readWebPEXIFOrientation(raw)
 	}
 	return cropResizeAndEncodeWebP(src, orientation)
 }
@@ -255,6 +258,11 @@ func validateDimensions(w, h int) error {
 func cropResizeAndEncodeWebP(src image.Image, orientation int) ([]byte, error) {
 	bounds := src.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()
+	dst := image.NewRGBA(image.Rect(0, 0, OutputSize, OutputSize))
+	if w == OutputSize && h == OutputSize {
+		xdraw.Draw(dst, dst.Bounds(), src, bounds.Min, xdraw.Src)
+		return encodeSmallestWebP(applyOrientationRGBA(dst, orientation))
+	}
 	side := min(w, h)
 	flipX, flipY := orientationFlipsSourceAxes(orientation)
 	cropX := bounds.Min.X + (w-side)/2
@@ -266,8 +274,6 @@ func cropResizeAndEncodeWebP(src image.Image, orientation int) ([]byte, error) {
 		cropY = bounds.Min.Y + (h-side+1)/2
 	}
 	cropRect := image.Rect(cropX, cropY, cropX+side, cropY+side)
-
-	dst := image.NewRGBA(image.Rect(0, 0, OutputSize, OutputSize))
 	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, cropRect, xdraw.Src, nil)
 	dst = applyOrientationRGBA(dst, orientation)
 
