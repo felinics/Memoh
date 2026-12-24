@@ -457,31 +457,32 @@ func (s *Service) ListMyTenants(ctx context.Context, in public.ListMyTenantsInpu
 		if _, userErr := s.sessions.ActiveUser(txCtx, r, in.ActorID); userErr != nil {
 			return userErr
 		}
-		scope, scopeErr := pagination.BindScope(procListMyTenants, pagination.PrincipalUser(in.ActorID.UUID()), "joined_at", pagination.SortAsc, digest)
-		if scopeErr != nil {
-			return scopeErr
+		plan, planErr := pagination.PrepareList(s.cursorSealer, pagination.ListRequest{
+			Procedure:       procListMyTenants,
+			PrincipalScope:  pagination.PrincipalUser(in.ActorID.UUID()),
+			SortField:       "joined_at",
+			SortDirection:   pagination.SortAsc,
+			FilterDigest:    digest,
+			PageSize:        pageSize,
+			DefaultPageSize: defaultTenantListPageSize,
+			MaxPageSize:     maxTenantListPageSize,
+			PageToken:       in.PageToken,
+		})
+		if planErr != nil {
+			return planErr
 		}
-		cursor, cursorTs, cursorID, curErr := openTimeUUIDCursor(s.cursorSealer, scope, in.PageToken)
-		if curErr != nil {
-			return curErr
-		}
-		seekFilter := baseFilter
-		seekFilter.CursorTs, seekFilter.CursorID, seekFilter.Backward = cursorTs, cursorID, cursor.IsBackward()
-		rows, listErr := s.store.ListUserMemberships(txCtx, r, seekFilter)
-		if listErr != nil {
-			return listErr
-		}
-		var finErr error
-		page, finErr = pagination.FinalizePageWithFallback(
-			txCtx, s.cursorSealer, scope, cursor, rows, pageSize,
+		var fetchErr error
+		page, fetchErr = pagination.FetchPage(txCtx, s.cursorSealer, plan,
+			func(qCtx context.Context, cur *pagination.Cursor) ([]public.Membership, error) {
+				f := baseFilter
+				f.CursorTs, f.CursorID, f.Backward = cur.TimeParam(), cur.UUIDParam(), cur.IsBackward()
+				return s.store.ListUserMemberships(qCtx, r, f)
+			},
 			func(m public.Membership) pagination.Cursor {
 				return pagination.TimeUUIDCursor(m.Member.JoinedAt, m.Tenant.ID.UUID())
 			},
-			func(fbCtx context.Context) ([]public.Membership, error) {
-				return s.store.ListUserMemberships(fbCtx, r, baseFilter)
-			},
 		)
-		return finErr
+		return fetchErr
 	})
 	if err != nil {
 		return public.ListMyTenantsResult{}, err
@@ -512,44 +513,31 @@ func buildMyTenantsListBase(in public.ListMyTenantsInput) (store.ListUserMembers
 	return baseFilter, digest, pageSize, nil
 }
 
-func openTimeUUIDCursor(sealer *pagination.Sealer, scope pagination.Scope, pageToken string) (*pagination.Cursor, *time.Time, *uuid.UUID, error) {
-	cursor, err := sealer.Open(pageToken, scope)
-	if err != nil || cursor == nil {
-		return nil, nil, nil, err
-	}
-	if err := cursor.RequireTime(false); err != nil {
-		return nil, nil, nil, err
-	}
-	if err := cursor.RequireUUID(); err != nil {
-		return nil, nil, nil, err
-	}
-	return cursor, cursor.TimeParam(), cursor.UUIDParam(), nil
-}
-
 func paginateTenantRead[T any](ctx context.Context, s *Service, spec tenantCursorPageSpec[T]) (pagination.PageResult[T], error) {
 	var page pagination.PageResult[T]
 	err := s.withTenantReadPermission(ctx, spec.actor, spec.perm, func(txCtx context.Context, tx db.Reader, _ public.Tenant) error {
-		scope, scopeErr := pagination.BindScope(spec.procedure, pagination.PrincipalTenant(spec.actor.TenantID.UUID()), spec.sortField, spec.sortDir, spec.filterDigest)
-		if scopeErr != nil {
-			return scopeErr
+		plan, planErr := pagination.PrepareList(s.cursorSealer, pagination.ListRequest{
+			Procedure:       spec.procedure,
+			PrincipalScope:  pagination.PrincipalTenant(spec.actor.TenantID.UUID()),
+			SortField:       spec.sortField,
+			SortDirection:   spec.sortDir,
+			FilterDigest:    spec.filterDigest,
+			PageSize:        spec.pageSize,
+			DefaultPageSize: defaultTenantListPageSize,
+			MaxPageSize:     maxTenantListPageSize,
+			PageToken:       spec.pageToken,
+		})
+		if planErr != nil {
+			return planErr
 		}
-		cursor, cursorTs, cursorID, curErr := openTimeUUIDCursor(s.cursorSealer, scope, spec.pageToken)
-		if curErr != nil {
-			return curErr
-		}
-		rows, listErr := spec.fetch(txCtx, tx, cursorTs, cursorID, cursor.IsBackward())
-		if listErr != nil {
-			return listErr
-		}
-		var finErr error
-		page, finErr = pagination.FinalizePageWithFallback(
-			txCtx, s.cursorSealer, scope, cursor, rows, spec.pageSize,
-			spec.cursorFor,
-			func(fbCtx context.Context) ([]T, error) {
-				return spec.fetch(fbCtx, tx, nil, nil, false)
+		var fetchErr error
+		page, fetchErr = pagination.FetchPage(txCtx, s.cursorSealer, plan,
+			func(qCtx context.Context, cur *pagination.Cursor) ([]T, error) {
+				return spec.fetch(qCtx, tx, cur.TimeParam(), cur.UUIDParam(), cur.IsBackward())
 			},
+			spec.cursorFor,
 		)
-		return finErr
+		return fetchErr
 	})
 	return page, err
 }

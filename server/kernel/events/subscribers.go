@@ -283,31 +283,6 @@ func WithInboxSchema(schema string) SubscriberRegistryOption {
 	}
 }
 
-// WithDispatchMeterProvider overrides the OTel MeterProvider used by DispatchSubscriber.
-func WithDispatchMeterProvider(mp metric.MeterProvider) DispatchOption {
-	return func(cfg *dispatchConfig) {
-		if mp != nil {
-			cfg.meterProvider = mp
-		}
-	}
-}
-
-// WithDispatchTracerProvider overrides the OTel TracerProvider used by DispatchSubscriber.
-func WithDispatchTracerProvider(tp trace.TracerProvider) DispatchOption {
-	return func(cfg *dispatchConfig) {
-		if tp != nil {
-			cfg.tracerProvider = tp
-		}
-	}
-}
-
-// WithDispatchInboxSchema overrides the PostgreSQL schema containing sys_event_inbox for DispatchSubscriber.
-func WithDispatchInboxSchema(schema string) DispatchOption {
-	return func(cfg *dispatchConfig) {
-		cfg.inboxSchema = schema
-	}
-}
-
 // NewSubscriberRegistry constructs an empty SubscriberRegistry targeting the "public" inbox schema by default.
 func NewSubscriberRegistry(opts ...SubscriberRegistryOption) *SubscriberRegistry {
 	reg := &SubscriberRegistry{

@@ -103,29 +103,30 @@ func (s *Service) ListTenantAPIKeys(ctx context.Context, in public.ListTenantAPI
 
 	var page pagination.PageResult[public.TenantAPIKey]
 	err = s.withTenantReadPermission(ctx, in.TenantActor, public.PermTenantRead, func(txCtx context.Context, tx db.Reader, _ public.Tenant) error {
-		scope, scopeErr := pagination.BindScope(procListTenantAPIKeys, pagination.PrincipalTenant(in.TenantID.UUID()), "created_at", pagination.SortDesc, digest)
-		if scopeErr != nil {
-			return scopeErr
+		plan, planErr := pagination.PrepareList(s.cursorSealer, pagination.ListRequest{
+			Procedure:       procListTenantAPIKeys,
+			PrincipalScope:  pagination.PrincipalTenant(in.TenantID.UUID()),
+			SortField:       "created_at",
+			SortDirection:   pagination.SortDesc,
+			FilterDigest:    digest,
+			PageSize:        pageSize,
+			DefaultPageSize: defaultCredListPageSize,
+			MaxPageSize:     maxCredListPageSize,
+			PageToken:       in.PageToken,
+		})
+		if planErr != nil {
+			return planErr
 		}
-		cursor, cursorTs, cursorID, curErr := openTimeUUIDCursor(s.cursorSealer, scope, in.PageToken)
-		if curErr != nil {
-			return curErr
-		}
-		seekFilter := baseFilter
-		seekFilter.CursorTs, seekFilter.CursorID, seekFilter.Backward = cursorTs, cursorID, cursor.IsBackward()
-		rows, listErr := s.store.ListTenantAPIKeys(txCtx, tx, seekFilter)
-		if listErr != nil {
-			return listErr
-		}
-		var finErr error
-		page, finErr = pagination.FinalizePageWithFallback(
-			txCtx, s.cursorSealer, scope, cursor, rows, pageSize,
-			func(k public.TenantAPIKey) pagination.Cursor { return pagination.TimeUUIDCursor(k.CreatedAt, k.ID) },
-			func(fbCtx context.Context) ([]public.TenantAPIKey, error) {
-				return s.store.ListTenantAPIKeys(fbCtx, tx, baseFilter)
+		var fetchErr error
+		page, fetchErr = pagination.FetchPage(txCtx, s.cursorSealer, plan,
+			func(qCtx context.Context, cur *pagination.Cursor) ([]public.TenantAPIKey, error) {
+				f := baseFilter
+				f.CursorTs, f.CursorID, f.Backward = cur.TimeParam(), cur.UUIDParam(), cur.IsBackward()
+				return s.store.ListTenantAPIKeys(qCtx, tx, f)
 			},
+			func(k public.TenantAPIKey) pagination.Cursor { return pagination.TimeUUIDCursor(k.CreatedAt, k.ID) },
 		)
-		return finErr
+		return fetchErr
 	})
 	if err != nil {
 		return public.ListTenantAPIKeysResult{}, err
@@ -417,31 +418,32 @@ func (s *Service) ListPersonalAccessTokens(ctx context.Context, in public.ListPe
 		if _, userErr := s.sessions.ActiveUser(txCtx, r, in.UserID); userErr != nil {
 			return userErr
 		}
-		scope, scopeErr := pagination.BindScope(procListPersonalAccessTokens, pagination.PrincipalUser(in.UserID.UUID()), "created_at", pagination.SortDesc, digest)
-		if scopeErr != nil {
-			return scopeErr
+		plan, planErr := pagination.PrepareList(s.cursorSealer, pagination.ListRequest{
+			Procedure:       procListPersonalAccessTokens,
+			PrincipalScope:  pagination.PrincipalUser(in.UserID.UUID()),
+			SortField:       "created_at",
+			SortDirection:   pagination.SortDesc,
+			FilterDigest:    digest,
+			PageSize:        pageSize,
+			DefaultPageSize: defaultCredListPageSize,
+			MaxPageSize:     maxCredListPageSize,
+			PageToken:       in.PageToken,
+		})
+		if planErr != nil {
+			return planErr
 		}
-		cursor, cursorTs, cursorID, curErr := openTimeUUIDCursor(s.cursorSealer, scope, in.PageToken)
-		if curErr != nil {
-			return curErr
-		}
-		seekFilter := baseFilter
-		seekFilter.CursorTs, seekFilter.CursorID, seekFilter.Backward = cursorTs, cursorID, cursor.IsBackward()
-		rows, listErr := s.store.ListPATs(txCtx, r, seekFilter)
-		if listErr != nil {
-			return listErr
-		}
-		var finErr error
-		page, finErr = pagination.FinalizePageWithFallback(
-			txCtx, s.cursorSealer, scope, cursor, rows, pageSize,
+		var fetchErr error
+		page, fetchErr = pagination.FetchPage(txCtx, s.cursorSealer, plan,
+			func(qCtx context.Context, cur *pagination.Cursor) ([]public.PersonalAccessToken, error) {
+				f := baseFilter
+				f.CursorTs, f.CursorID, f.Backward = cur.TimeParam(), cur.UUIDParam(), cur.IsBackward()
+				return s.store.ListPATs(qCtx, r, f)
+			},
 			func(p public.PersonalAccessToken) pagination.Cursor {
 				return pagination.TimeUUIDCursor(p.CreatedAt, p.ID)
 			},
-			func(fbCtx context.Context) ([]public.PersonalAccessToken, error) {
-				return s.store.ListPATs(fbCtx, r, baseFilter)
-			},
 		)
-		return finErr
+		return fetchErr
 	})
 	if err != nil {
 		return public.ListPersonalAccessTokensResult{}, err
@@ -733,18 +735,4 @@ func (s *Service) buildPATListFilter(in public.ListPersonalAccessTokensInput, pa
 		QueryLike:      pagination.EscapeLike(trimmedQuery),
 		Limit:          pageSize + 1,
 	}, digest, nil
-}
-
-func openTimeUUIDCursor(sealer *pagination.Sealer, scope pagination.Scope, pageToken string) (*pagination.Cursor, *time.Time, *uuid.UUID, error) {
-	cursor, err := sealer.Open(pageToken, scope)
-	if err != nil || cursor == nil {
-		return nil, nil, nil, err
-	}
-	if err := cursor.RequireTime(false); err != nil {
-		return nil, nil, nil, err
-	}
-	if err := cursor.RequireUUID(); err != nil {
-		return nil, nil, nil, err
-	}
-	return cursor, cursor.TimeParam(), cursor.UUIDParam(), nil
 }

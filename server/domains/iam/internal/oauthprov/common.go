@@ -55,11 +55,6 @@ func ValidateAllowedSigningAlgs(algs []string) error {
 	return oidckit.ValidateAllowedSigningAlgs(algs)
 }
 
-// EndpointOrigin normalizes an HTTP/HTTPS URL to scheme://host[:port].
-func EndpointOrigin(endpoint string) string {
-	return oidckit.EndpointOrigin(endpoint)
-}
-
 func resolveAllowedSigningAlgs(configured []string) []string {
 	return oidckit.ResolveAllowedSigningAlgs(configured)
 }

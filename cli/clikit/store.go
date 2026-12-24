@@ -177,6 +177,3 @@ func (s *Store) Update(fn func(cfg *Config) error) error {
 	}
 	return s.Save(cfg)
 }
-
-// String returns the configuration file path.
-func (s *Store) String() string { return s.Path }

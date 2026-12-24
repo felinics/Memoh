@@ -91,24 +91,6 @@ func WriteCompactJSON(w io.Writer, v any) error {
 	return writeFormattedJSON(w, raw, true)
 }
 
-// WriteProtoJSON encodes m with protojson using proto field names, indented by jsontext.
-func WriteProtoJSON(w io.Writer, m proto.Message) error {
-	raw, err := marshalProtoRaw(m)
-	if err != nil {
-		return err
-	}
-	return writeFormattedJSON(w, raw, false)
-}
-
-// WriteCompactProtoJSON encodes m with protojson as a single-line JSON document followed by a newline.
-func WriteCompactProtoJSON(w io.Writer, m proto.Message) error {
-	raw, err := marshalProtoRaw(m)
-	if err != nil {
-		return err
-	}
-	return writeFormattedJSON(w, raw, true)
-}
-
 // Print renders v according to the printer's Format, Compact, Fields, and Color settings.
 func (p *Printer) Print(v any) error {
 	v = unwrapResult(v, p.Format)

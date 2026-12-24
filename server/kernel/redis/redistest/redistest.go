@@ -94,11 +94,6 @@ func Connect(tb testing.TB) *TestRedis {
 	return tr
 }
 
-// Addr returns the host:port endpoint of the backing external Redis 8 server.
-func (r *TestRedis) Addr() string {
-	return r.addr
-}
-
 // NewConfig returns a redis.Config targeting this server with a unique random KeyPrefix for test isolation.
 func (r *TestRedis) NewConfig() redis.Config {
 	cfg := redis.DefaultConfig()

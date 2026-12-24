@@ -145,11 +145,6 @@ func Annotate(a Annotations) UnaryOption {
 	return func(c *unaryConfig) { c.annotations = a }
 }
 
-// DisableDryRun opts a non-read-only Unary command out of automatic --dry-run support.
-func DisableDryRun() UnaryOption {
-	return func(c *unaryConfig) { c.disableDryRun = true }
-}
-
 // ExtraFlagSpecs appends declarative custom flags to the generated command.
 func ExtraFlagSpecs(specs ...FlagSpec) UnaryOption {
 	return func(c *unaryConfig) { c.extraFlags = append(c.extraFlags, specs...) }
@@ -174,11 +169,6 @@ func AutoIdempotencyKey(prefix string) UnaryOption {
 		c.autoIdempotency = true
 		c.idempotencyPrefix = prefix
 	}
-}
-
-// Before attaches a per-command pre-execution hook to the generated command.
-func Before(fn func(ctx context.Context, inv *Invocation) error) UnaryOption {
-	return func(c *unaryConfig) { c.before = fn }
 }
 
 // Prepare registers a hook that mutates the typed request after flag binding and before sending.
@@ -276,13 +266,6 @@ func SetField(m proto.Message, name, value string) error {
 // HasField reports whether the named field exists on m's descriptor.
 func HasField(m proto.Message, name string) bool {
 	return m.ProtoReflect().Descriptor().Fields().ByName(protoreflect.Name(name)) != nil
-}
-
-// FieldIsSet reports whether the named field exists and is populated on m.
-func FieldIsSet(m proto.Message, name string) bool {
-	msg := m.ProtoReflect()
-	fd := msg.Descriptor().Fields().ByName(protoreflect.Name(name))
-	return fd != nil && msg.Has(fd)
 }
 
 // ParseEnum resolves an enum value by full name, short name (case-insensitive), or number.

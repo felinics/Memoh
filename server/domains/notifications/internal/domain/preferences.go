@@ -171,11 +171,6 @@ func (p *UserPreferences) Views() []public.CategoryPreferenceView {
 	return out
 }
 
-// EffectiveChannel resolves the current effective toggle for a single (category, channel) cell.
-func (p *UserPreferences) EffectiveChannel(catSpec notifspi.CategorySpec, chSpec notifspi.PreferenceChannel) bool {
-	return p.resolveChannelView(catSpec, chSpec).Enabled
-}
-
 // ApplyPatches validates and applies atomic 4NF per-(category, channel) patches without touching sibling channels.
 func (p *UserPreferences) ApplyPatches(patches []public.ChannelPreferencePatch, now time.Time) (PreferencePatchPlan, error) {
 	if len(patches) > MaxPreferencePatches {

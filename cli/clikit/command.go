@@ -131,24 +131,6 @@ func NoArgs(args []string) error {
 	return nil
 }
 
-// ExactArgs requires exactly n positional arguments.
-func ExactArgs(n int) func([]string) error {
-	return RangeArgs(n, n)
-}
-
-// RangeArgs requires between lo and hi positional arguments (hi < 0 means unbounded).
-func RangeArgs(lo, hi int) func([]string) error {
-	return func(args []string) error {
-		if len(args) < lo {
-			return Usagef("expected at least %d argument(s), got %d", lo, len(args))
-		}
-		if hi >= 0 && len(args) > hi {
-			return Usagef("expected at most %d argument(s), got %d", hi, len(args))
-		}
-		return nil
-	}
-}
-
 // Add appends child commands during tree construction and returns c for chaining.
 func (c *Command) Add(children ...*Command) *Command {
 	c.Subcommands = append(c.Subcommands, children...)

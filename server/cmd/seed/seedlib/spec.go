@@ -318,16 +318,6 @@ func WithExtraTenants(n int) CoreSpecOverride {
 	return func(p *CoreSpecPatch) { p.Actors.ExtraTenants = &n }
 }
 
-// WithIncludeSuspendedUser overrides whether the anchor suspended user is seeded.
-func WithIncludeSuspendedUser(include bool) CoreSpecOverride {
-	return func(p *CoreSpecPatch) { p.Actors.IncludeSuspendedUser = &include }
-}
-
-// WithIncludeJITCustomer overrides whether the unseeded JIT customer account is included in Dex.
-func WithIncludeJITCustomer(include bool) CoreSpecOverride {
-	return func(p *CoreSpecPatch) { p.Actors.IncludeJITCustomer = &include }
-}
-
 // WithSecurityEvents overrides the generated security event count.
 func WithSecurityEvents(n int) CoreSpecOverride {
 	return func(p *CoreSpecPatch) { p.Volumes.SecurityEvents = &n }
@@ -382,21 +372,6 @@ func ReadSpecYAML(path string) ([]byte, error) {
 		return nil, fmt.Errorf("read spec file %q: %w", cleaned, err)
 	}
 	return data, nil
-}
-
-// LoadYAMLFile reads path via ReadSpecYAML and unmarshals it into dst using go.yaml.in/yaml/v3.
-func LoadYAMLFile(path string, dst any) error {
-	raw, err := ReadSpecYAML(path)
-	if err != nil {
-		return err
-	}
-	if len(raw) == 0 {
-		return nil
-	}
-	if err := yaml.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("%w: unmarshal %q: %w", ErrInvalidSpec, path, err)
-	}
-	return nil
 }
 
 func resolveEffectiveProfile(fallback Profile, yamlProfile, cliProfile *Profile) (Profile, error) {

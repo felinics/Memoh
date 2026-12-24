@@ -341,17 +341,6 @@ func (tc *TelemetryCollector) Pool() *pgxpool.Pool {
 	return tc.pool
 }
 
-// SetFlushPools configures optional embedded runtime pools whose PG stats are flushed before snapshots.
-func (tc *TelemetryCollector) SetFlushPools(pools ...*db.Pool) {
-	if tc == nil {
-		return
-	}
-	copied := slices.Clone(pools)
-	tc.flushFn = func(ctx context.Context) error {
-		return flushDBPoolStats(ctx, copied)
-	}
-}
-
 // Fingerprint queries PG18 durability GUCs and merges them with Go runtime and CLI parameters.
 func (tc *TelemetryCollector) Fingerprint(ctx context.Context, opts CLIOptions, tenants int) (ConfigFingerprint, error) {
 	fp := ConfigFingerprint{
@@ -485,21 +474,6 @@ func (tc *TelemetryCollector) WaitRiverDrain(ctx context.Context, maxWait time.D
 			return snap, err
 		}
 	}
-}
-
-// QueryRiverQueueLag computes an HdrHistogram summary of finalized_at - created_at for completed River jobs
-// created at or after since matching kinds (or all kinds when kinds is empty).
-func (tc *TelemetryCollector) QueryRiverQueueLag(ctx context.Context, since time.Time, kinds ...string) (LatencySummary, error) {
-	if kinds == nil {
-		kinds = []string{}
-	}
-	rows, err := tc.pool.Query(ctx, riverQueueLagQuerySQL, since.UTC(), kinds)
-	if err != nil {
-		return LatencySummary{}, fmt.Errorf("benchlib: query river queue lag: %w", err)
-	}
-	defer rows.Close()
-
-	return scanLagHistogram(rows, "river queue lag")
 }
 
 // QueryEventDeliveryLag computes an HdrHistogram summary of end-to-end event delivery lag from outbox

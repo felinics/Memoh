@@ -24,15 +24,14 @@ func (s *Service) ListSessions(ctx context.Context, in public.ListSessionsInput)
 	if s.store == nil {
 		return public.ListSessionsResult{}, shared.NotConfigured("session repository")
 	}
-	pageSize, err := pagination.ValidatePageSize(in.PageSize, pagination.DefaultPageSize, pagination.MaxPageSize)
-	if err != nil {
-		return public.ListSessionsResult{}, err
-	}
-	scope, err := pagination.BindScope(procListSessions, pagination.PrincipalUser(in.UserID.UUID()), "created_at", pagination.SortDesc, "")
-	if err != nil {
-		return public.ListSessionsResult{}, err
-	}
-	cursor, cursorTs, cursorID, err := openTimeUUIDCursor(s.cursorSealer, scope, in.PageToken)
+	plan, err := pagination.PrepareList(s.cursorSealer, pagination.ListRequest{
+		Procedure:      procListSessions,
+		PrincipalScope: pagination.PrincipalUser(in.UserID.UUID()),
+		SortField:      "created_at",
+		SortDirection:  pagination.SortDesc,
+		PageSize:       in.PageSize,
+		PageToken:      in.PageToken,
+	})
 	if err != nil {
 		return public.ListSessionsResult{}, err
 	}
@@ -40,30 +39,21 @@ func (s *Service) ListSessions(ctx context.Context, in public.ListSessionsInput)
 	at := s.clock.Now()
 	var page pagination.PageResult[public.Session]
 	err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		rows, listErr := s.store.ListSessions(txCtx, tx, store.ListSessionsFilter{
-			UserID:   in.UserID,
-			At:       at,
-			CursorTs: cursorTs,
-			CursorID: cursorID,
-			Backward: cursor.IsBackward(),
-			Limit:    pageSize + 1,
-		})
-		if listErr != nil {
-			return listErr
-		}
-		var finErr error
-		page, finErr = pagination.FinalizePageWithFallback(
-			txCtx, s.cursorSealer, scope, cursor, rows, pageSize,
-			func(sess public.Session) pagination.Cursor { return pagination.TimeUUIDCursor(sess.CreatedAt, sess.ID) },
-			func(fbCtx context.Context) ([]public.Session, error) {
-				return s.store.ListSessions(fbCtx, tx, store.ListSessionsFilter{
-					UserID: in.UserID,
-					At:     at,
-					Limit:  pageSize + 1,
+		var fetchErr error
+		page, fetchErr = pagination.FetchPage(txCtx, s.cursorSealer, plan,
+			func(qCtx context.Context, cur *pagination.Cursor) ([]public.Session, error) {
+				return s.store.ListSessions(qCtx, tx, store.ListSessionsFilter{
+					UserID:   in.UserID,
+					At:       at,
+					CursorTs: cur.TimeParam(),
+					CursorID: cur.UUIDParam(),
+					Backward: cur.IsBackward(),
+					Limit:    plan.Limit,
 				})
 			},
+			func(sess public.Session) pagination.Cursor { return pagination.TimeUUIDCursor(sess.CreatedAt, sess.ID) },
 		)
-		return finErr
+		return fetchErr
 	})
 	if err != nil {
 		return public.ListSessionsResult{}, err
@@ -88,20 +78,6 @@ func validateListSessionsInput(in public.ListSessionsInput) error {
 		v.Add("session_id", apperr.ViolationRequired, "session_id is required")
 	}
 	return v.Err()
-}
-
-func openTimeUUIDCursor(sealer *pagination.Sealer, scope pagination.Scope, pageToken string) (*pagination.Cursor, *time.Time, *uuid.UUID, error) {
-	cursor, err := sealer.Open(pageToken, scope)
-	if err != nil || cursor == nil {
-		return nil, nil, nil, err
-	}
-	if err := cursor.RequireTime(false); err != nil {
-		return nil, nil, nil, err
-	}
-	if err := cursor.RequireUUID(); err != nil {
-		return nil, nil, nil, err
-	}
-	return cursor, cursor.TimeParam(), cursor.UUIDParam(), nil
 }
 
 // RevokeSession revokes exactly one session owned by the authenticated customer.

@@ -195,15 +195,6 @@ func CheckStepUpForAssurance(sessionAAL string, stepUpVerifiedAt *time.Time, has
 	return nil
 }
 
-// CheckEnrollment permits first-factor enrollment within firstFactorWindow when no strong factor exists,
-// otherwise requiring recent step-up verification.
-func CheckEnrollment(sessionCreatedAt time.Time, stepUpVerifiedAt *time.Time, hasStrongFactor bool, firstFactorWindow, stepUpWindow time.Duration, now time.Time) error {
-	if !hasStrongFactor && RecentAt(&sessionCreatedAt, now, firstFactorWindow) {
-		return nil
-	}
-	return CheckStepUp(stepUpVerifiedAt, stepUpWindow, now)
-}
-
 // CheckEnrollmentForAssurance permits first-factor enrollment within firstFactorWindow when no strong
 // factor exists, otherwise requiring a recent AAL2 step-up verification.
 func CheckEnrollmentForAssurance(sessionCreatedAt time.Time, sessionAAL string, stepUpVerifiedAt *time.Time, hasStrongFactor bool, firstFactorWindow, stepUpWindow time.Duration, now time.Time) error {

@@ -14,7 +14,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
-	"github.com/felinics/memoh/v2/server/domains/iam/rpcclient"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
@@ -59,11 +58,15 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 	})
 	rpckittest.RequireCode(t, unauthUserErr, connect.CodeUnauthenticated, "")
 
-	// Build canonical process-agnostic rpcclient.Client over :19090.
+	// Build authenticated internal ConnectRPC client over :19090.
 	cliCfg := rpckit.DefaultClientConfig(internalSrv.URL())
 	cliCfg.SharedSecret = secret
-	cli, err := rpcclient.New(cliCfg)
-	okResult(t, err)
+	conn := rpckit.NewClientWithInterceptors(
+		rpckit.NewHTTPClient(cliCfg),
+		cliCfg.BaseURL,
+		[]connect.ClientInterceptor{rpckit.NewClientInterceptor(cliCfg)},
+	)
+	cli := iamauthzv1connect.NewAuthzServiceClient(conn)
 
 	// Seed user and tenant through the store under role_app_tenant RLS.
 	st := store.New()
@@ -94,27 +97,29 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 		return nil
 	}))
 
-	// 1. Active user & active tenant snapshots (verified across both :19090 rpcclient and in-process Module LifecycleReader).
-	gotUser, err := cli.GetUserLifecycleState(ctx, userID)
+	// 1. Active user & active tenant snapshots (verified across both :19090 RPC and in-process Module LifecycleReader).
+	gotUser, err := cli.GetUserLifecycleState(ctx, &iamauthzv1.GetUserLifecycleStateRequest{UserId: userID.String()})
 	okResult(t, err)
-	if !gotUser.Found || gotUser.UserID != userID || gotUser.Status != public.UserActive ||
-		gotUser.IsSuspended() || gotUser.SuspendedAt != nil || !gotUser.ResolvedAt.Equal(fixedNow) {
+	if !gotUser.GetFound() || gotUser.GetUserId() != userID.String() || gotUser.GetStatus() != string(public.UserActive) ||
+		gotUser.GetSuspendedAt() != nil || !gotUser.GetResolvedAt().AsTime().Equal(fixedNow) {
 		t.Fatalf("unexpected active user snapshot: %+v", gotUser)
 	}
 	inProcUser, err := mod.GetUserLifecycleState(ctx, userID)
 	okResult(t, err)
-	if inProcUser != gotUser {
+	if !inProcUser.Found || inProcUser.UserID != userID || string(inProcUser.Status) != gotUser.GetStatus() ||
+		inProcUser.IsSuspended() || !inProcUser.ResolvedAt.Equal(gotUser.GetResolvedAt().AsTime()) {
 		t.Fatalf("in-process Module.GetUserLifecycleState mismatch: inProc=%+v rpc=%+v", inProcUser, gotUser)
 	}
-	gotTenant, err := cli.GetTenantLifecycleState(ctx, tenantID)
+	gotTenant, err := cli.GetTenantLifecycleState(ctx, &iamauthzv1.GetTenantLifecycleStateRequest{TenantId: tenantID.String()})
 	okResult(t, err)
-	if !gotTenant.Found || gotTenant.TenantID != tenantID || gotTenant.Status != public.TenantActive ||
-		gotTenant.Suspended || gotTenant.SuspendedAt != nil || gotTenant.DeleteAfter != nil || !gotTenant.ResolvedAt.Equal(fixedNow) {
+	if !gotTenant.GetFound() || gotTenant.GetTenantId() != tenantID.String() || gotTenant.GetStatus() != string(public.TenantActive) ||
+		gotTenant.GetSuspended() || gotTenant.GetSuspendedAt() != nil || gotTenant.GetDeleteAfter() != nil || !gotTenant.GetResolvedAt().AsTime().Equal(fixedNow) {
 		t.Fatalf("unexpected active tenant snapshot: %+v", gotTenant)
 	}
 	inProcTenant, err := mod.GetTenantLifecycleState(ctx, tenantID)
 	okResult(t, err)
-	if inProcTenant != gotTenant {
+	if !inProcTenant.Found || inProcTenant.TenantID != tenantID || string(inProcTenant.Status) != gotTenant.GetStatus() ||
+		inProcTenant.Suspended != gotTenant.GetSuspended() || !inProcTenant.ResolvedAt.Equal(gotTenant.GetResolvedAt().AsTime()) {
 		t.Fatalf("in-process Module.GetTenantLifecycleState mismatch: inProc=%+v rpc=%+v", inProcTenant, gotTenant)
 	}
 
@@ -135,17 +140,17 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 		return dErr
 	}))
 
-	gotSuspUser, err := cli.GetUserLifecycleState(ctx, userID)
+	gotSuspUser, err := cli.GetUserLifecycleState(ctx, &iamauthzv1.GetUserLifecycleStateRequest{UserId: userID.String()})
 	okResult(t, err)
-	if !gotSuspUser.Found || gotSuspUser.Status != public.UserSuspended || !gotSuspUser.IsSuspended() ||
-		gotSuspUser.SuspendedAt == nil || !gotSuspUser.SuspendedAt.Equal(suspAt) {
+	if !gotSuspUser.GetFound() || gotSuspUser.GetStatus() != string(public.UserSuspended) ||
+		gotSuspUser.GetSuspendedAt() == nil || !gotSuspUser.GetSuspendedAt().AsTime().Equal(suspAt) {
 		t.Fatalf("unexpected suspended user snapshot: %+v", gotSuspUser)
 	}
-	gotSuspTenant, err := cli.GetTenantLifecycleState(ctx, tenantID)
+	gotSuspTenant, err := cli.GetTenantLifecycleState(ctx, &iamauthzv1.GetTenantLifecycleStateRequest{TenantId: tenantID.String()})
 	okResult(t, err)
-	if !gotSuspTenant.Found || gotSuspTenant.Status != public.TenantPendingDeletion || !gotSuspTenant.Suspended ||
-		gotSuspTenant.SuspendedAt == nil || !gotSuspTenant.SuspendedAt.Equal(suspAt) ||
-		gotSuspTenant.DeleteAfter == nil || !gotSuspTenant.DeleteAfter.Equal(delAfter) {
+	if !gotSuspTenant.GetFound() || gotSuspTenant.GetStatus() != string(public.TenantPendingDeletion) || !gotSuspTenant.GetSuspended() ||
+		gotSuspTenant.GetSuspendedAt() == nil || !gotSuspTenant.GetSuspendedAt().AsTime().Equal(suspAt) ||
+		gotSuspTenant.GetDeleteAfter() == nil || !gotSuspTenant.GetDeleteAfter().AsTime().Equal(delAfter) {
 		t.Fatalf("unexpected pending-deletion suspended tenant snapshot: %+v", gotSuspTenant)
 	}
 
@@ -154,23 +159,23 @@ func TestHeadlessLifecycleSnapshotsOnTenantRolePostgres(t *testing.T) {
 		_, dErr := st.UpdateTenantStatus(txCtx, tx, tenantID, public.TenantDeleted, nil, fixedNow)
 		return dErr
 	}))
-	gotDeletedTenant, err := cli.GetTenantLifecycleState(ctx, tenantID)
+	gotDeletedTenant, err := cli.GetTenantLifecycleState(ctx, &iamauthzv1.GetTenantLifecycleStateRequest{TenantId: tenantID.String()})
 	okResult(t, err)
-	if !gotDeletedTenant.Found || gotDeletedTenant.Status != public.TenantDeleted || gotDeletedTenant.DeleteAfter != nil {
+	if !gotDeletedTenant.GetFound() || gotDeletedTenant.GetStatus() != string(public.TenantDeleted) || gotDeletedTenant.GetDeleteAfter() != nil {
 		t.Fatalf("unexpected deleted tenant snapshot: %+v", gotDeletedTenant)
 	}
 
 	// 4. Unknown user & tenant return Found=false without error.
 	missingUser := public.NewUserID()
-	gotMissingUser, err := cli.GetUserLifecycleState(ctx, missingUser)
+	gotMissingUser, err := cli.GetUserLifecycleState(ctx, &iamauthzv1.GetUserLifecycleStateRequest{UserId: missingUser.String()})
 	okResult(t, err)
-	if gotMissingUser.Found || gotMissingUser.UserID != missingUser || gotMissingUser.Status != "" {
+	if gotMissingUser.GetFound() || gotMissingUser.GetUserId() != missingUser.String() || gotMissingUser.GetStatus() != "" {
 		t.Fatalf("unexpected missing user snapshot: %+v", gotMissingUser)
 	}
 	missingTenant := public.NewTenantID()
-	gotMissingTenant, err := cli.GetTenantLifecycleState(ctx, missingTenant)
+	gotMissingTenant, err := cli.GetTenantLifecycleState(ctx, &iamauthzv1.GetTenantLifecycleStateRequest{TenantId: missingTenant.String()})
 	okResult(t, err)
-	if gotMissingTenant.Found || gotMissingTenant.TenantID != missingTenant || gotMissingTenant.Status != "" {
+	if gotMissingTenant.GetFound() || gotMissingTenant.GetTenantId() != missingTenant.String() || gotMissingTenant.GetStatus() != "" {
 		t.Fatalf("unexpected missing tenant snapshot: %+v", gotMissingTenant)
 	}
 }

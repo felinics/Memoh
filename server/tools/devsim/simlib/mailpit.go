@@ -246,44 +246,6 @@ func (c *MailpitClient) WaitForMessage(
 	}
 }
 
-// WaitForPattern polls Mailpit for an email sent to email (optionally skipping excludeMsgID)
-// and extracts the first capture group matching primaryRe or fallbackRe from its plain-text body.
-func (c *MailpitClient) WaitForPattern(
-	ctx context.Context,
-	email, excludeMsgID string,
-	primaryRe, fallbackRe *regexp.Regexp,
-	stepName string,
-) (string, string, StepTrace, error) {
-	start := time.Now()
-	msg, err := c.WaitForMessage(ctx, OTPPollTimeout, func(m MailpitMessageSummary) bool {
-		if excludeMsgID != "" && m.ID == excludeMsgID {
-			return false
-		}
-		for _, recipient := range m.To {
-			if strings.EqualFold(strings.TrimSpace(recipient.Address), email) {
-				return true
-			}
-		}
-		return false
-	})
-	if err != nil {
-		return "", "", StepTrace{}, fmt.Errorf("%s for %s: %w", stepName, email, err)
-	}
-	detail, err := c.GetMessage(ctx, msg.ID)
-	if err != nil {
-		return "", "", StepTrace{}, fmt.Errorf("%s fetch %s: %w", stepName, msg.ID, err)
-	}
-	match, err := ExtractRegexCapture(detail.Text, primaryRe, fallbackRe)
-	if err != nil {
-		return "", "", StepTrace{}, fmt.Errorf("%s extract from %s: %w", stepName, msg.ID, err)
-	}
-	return match, msg.ID, StepTrace{
-		Name:       stepName,
-		DurationMS: time.Since(start).Milliseconds(),
-		Note:       "mailpit_id=" + msg.ID,
-	}, nil
-}
-
 func (c *MailpitClient) getJSON(ctx context.Context, endpoint string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

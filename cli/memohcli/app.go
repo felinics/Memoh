@@ -44,11 +44,6 @@ func WithBrowserOpener(open clikit.BrowserOpener) Option {
 	return func(o *options) { o.browserOpen = open }
 }
 
-// WithTransport overrides the HTTP round tripper used for RPC calls (tests).
-func WithTransport(tr http.RoundTripper) Option {
-	return func(o *options) { o.transport = tr }
-}
-
 // WithPollInterval overrides the minimum polling delay during device authorization (tests).
 func WithPollInterval(d time.Duration) Option {
 	return func(o *options) { o.pollInterval = d }
@@ -91,9 +86,4 @@ func NewApp(opts ...Option) *clikit.App {
 		ext(app.Root, rt)
 	}
 	return app
-}
-
-// NewRootCmd constructs and returns the root command tree with all configured options applied.
-func NewRootCmd(opts ...Option) *clikit.Command {
-	return NewApp(opts...).Root
 }

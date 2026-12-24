@@ -6,7 +6,6 @@ package benchlib
 import (
 	"math"
 	"math/bits"
-	"sync"
 	"time"
 )
 
@@ -63,12 +62,6 @@ type HdrHistogram struct {
 	sumVal       float64
 }
 
-// SyncHdrHistogram wraps HdrHistogram with a mutex for safe concurrent recording from multiple goroutines.
-type SyncHdrHistogram struct {
-	mu   sync.Mutex
-	hist *HdrHistogram
-}
-
 // NewHdrHistogram allocates a 3-significant-digit HdrHistogram spanning [1ns, 60s].
 func NewHdrHistogram() *HdrHistogram {
 	return &HdrHistogram{
@@ -76,16 +69,6 @@ func NewHdrHistogram() *HdrHistogram {
 		maxTrackable: DefaultMaxTrackableNS,
 		minVal:       math.MaxInt64,
 	}
-}
-
-// NewSyncHdrHistogram constructs a mutex-protected SyncHdrHistogram spanning [1ns, 60s].
-func NewSyncHdrHistogram() *SyncHdrHistogram {
-	return &SyncHdrHistogram{hist: NewHdrHistogram()}
-}
-
-// Record records a time.Duration observation into h.
-func (h *HdrHistogram) Record(d time.Duration) {
-	h.RecordValue(d.Nanoseconds())
 }
 
 // RecordValue records a single latency observation in nanoseconds into h.
@@ -127,27 +110,6 @@ func (h *HdrHistogram) Merge(other *HdrHistogram) {
 			h.counts[i] += c
 		}
 	}
-}
-
-// Count returns the total number of recorded observations.
-func (h *HdrHistogram) Count() int64 {
-	return h.count
-}
-
-// Min returns the minimum observed value in nanoseconds, or 0 when empty.
-func (h *HdrHistogram) Min() int64 {
-	if h.count == 0 {
-		return 0
-	}
-	return h.minVal
-}
-
-// Max returns the maximum observed value in nanoseconds, or 0 when empty.
-func (h *HdrHistogram) Max() int64 {
-	if h.count == 0 {
-		return 0
-	}
-	return h.maxVal
 }
 
 // Mean returns the arithmetic mean of all recorded observations in nanoseconds.
@@ -207,20 +169,6 @@ func (h *HdrHistogram) Summary() LatencySummary {
 		P99MS:  nsToMS(p99),
 		P999MS: nsToMS(p999),
 	}
-}
-
-// Record safely records duration d into the concurrent histogram.
-func (s *SyncHdrHistogram) Record(d time.Duration) {
-	s.mu.Lock()
-	s.hist.Record(d)
-	s.mu.Unlock()
-}
-
-// Summary returns a thread-safe LatencySummary snapshot of s.
-func (s *SyncHdrHistogram) Summary() LatencySummary {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.hist.Summary()
 }
 
 func hdrIndexForValue(v int64) int {

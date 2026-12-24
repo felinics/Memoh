@@ -119,22 +119,6 @@ func CheckProtoPaginationDescriptors(opts PaginationContractOptions, files ...pr
 	return violations
 }
 
-// CheckServiceDescriptorPagination validates pagination contracts on every RPC method in sd.
-func CheckServiceDescriptorPagination(opts PaginationContractOptions, sd protoreflect.ServiceDescriptor) []Violation {
-	if sd == nil {
-		return []Violation{{
-			Rule:    ruleProtoPaginationContract,
-			Message: "nil ServiceDescriptor",
-		}}
-	}
-	seenProcs := make(map[string]bool)
-	violations := checkServicePagination(opts, sd, seenProcs)
-	if opts.RequireAllAllowlistedPresent {
-		violations = append(violations, checkUnusedPaginationAllowlists(opts, seenProcs)...)
-	}
-	return violations
-}
-
 // CheckProtoFilesRegistered verifies that every .proto file under protoRoots is present
 // in registered so newly added services cannot bypass descriptor-based contract checks.
 func CheckProtoFilesRegistered(protoRoots []string, registered []protoreflect.FileDescriptor) []Violation {

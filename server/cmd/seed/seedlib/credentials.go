@@ -98,11 +98,6 @@ func ResolveCredentialEnv(raw string) string {
 	return iampub.EnvLive
 }
 
-// HashEmailWithPepper computes the HMAC-SHA256 digest of email keyed by pepper.
-func HashEmailWithPepper(pepper []byte, email string) []byte {
-	return crypto.HMACSHA256(pepper, email)
-}
-
 func deriveSessionSecret(seedInput string) SessionSecret {
 	tok := DeriveDeterministicBase62(seedInput, iampub.SessionTokenLength)
 	return SessionSecret{

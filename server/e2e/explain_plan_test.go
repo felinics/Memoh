@@ -38,313 +38,13 @@ const (
 )
 
 const (
-	sqlResolveSessionWithTenant = `
-SELECT s.id, s.user_id, s.last_seen_at, s.expires_at, s.revoked_at,
-       u.status AS user_status,
-       coalesce(t.status, '')::text AS tenant_status,
-       coalesce(m.role, '')::text AS tenant_role
-FROM iam_sessions AS s
-JOIN iam_users AS u ON u.id = s.user_id
-LEFT JOIN iam_tenants AS t ON t.id = $1
-LEFT JOIN iam_tenant_members AS m ON m.tenant_id = $1 AND m.user_id = s.user_id
-WHERE s.token_sha256 = $2`
+	ossIAMQueriesFile           = "server/domains/iam/internal/store/queries/iam.sql"
+	ossIAMCustomerQueriesFile   = "server/domains/iam/internal/store/queries/customer.sql"
+	ossIAMCredQueriesFile       = "server/domains/iam/internal/store/queries/credentials.sql"
+	ossIAMFederationQueriesFile = "server/domains/iam/internal/store/queries/federation.sql"
+	ossNotifQueriesFile         = "server/domains/notifications/internal/store/queries/notifications.sql"
 
-	sqlResolvePATWithTenant = `
-SELECT p.id, p.user_id, p.scopes, p.scoped_tenant_id, p.expires_at, p.grace_ends_at, p.last_used_at, p.revoked_at,
-       u.status AS user_status,
-       coalesce(t.status, '')::text AS tenant_status,
-       coalesce(m.role, '')::text AS tenant_role
-FROM iam_personal_access_tokens AS p
-JOIN iam_users AS u ON u.id = p.user_id
-LEFT JOIN iam_tenants AS t ON t.id = $1
-LEFT JOIN iam_tenant_members AS m ON m.tenant_id = $1 AND m.user_id = p.user_id
-WHERE p.token_sha256 = $2`
-
-	sqlResolveTenantAPIKey = `
-SELECT k.id, k.tenant_id, k.name, k.key_prefix, k.scopes, k.environment, k.created_by_user_id,
-       k.expires_at, k.grace_ends_at, k.rotated_from_id, k.last_used_at, k.revoked_at, k.created_at,
-       t.status AS tenant_status
-FROM iam_tenant_api_keys AS k
-JOIN iam_tenants AS t ON t.id = k.tenant_id
-WHERE k.tenant_id = $1 AND k.token_sha256 = $2`
-
-	sqlGetTenantAPIKeyByHash = `
-SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
-       rotated_from_id, last_used_at, revoked_at, created_at
-FROM iam_tenant_api_keys
-WHERE token_sha256 = $1
-  AND (SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NULL
-  AND token_sha256 = (SELECT decode(NULLIF(current_setting('app.api_key_sha256', true), ''), 'hex'))`
-
-	sqlListTenantAPIKeysFirst = `
-SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
-       rotated_from_id, last_used_at, revoked_at, created_at
-FROM iam_tenant_api_keys
-WHERE tenant_id = $1
-  AND (
-    COALESCE(cardinality($2::text[]), 0) = 0
-    OR ('REVOKED' = ANY($2::text[]) AND revoked_at IS NOT NULL)
-    OR ('EXPIRED' = ANY($2::text[]) AND revoked_at IS NULL AND (
-      (expires_at IS NOT NULL AND expires_at <= $3::timestamptz)
-      OR (grace_ends_at IS NOT NULL AND grace_ends_at <= $3::timestamptz)
-    ))
-    OR ('ACTIVE' = ANY($2::text[]) AND revoked_at IS NULL
-      AND (expires_at IS NULL OR expires_at > $3::timestamptz)
-      AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
-  )
-  AND (
-    $4::text = ''
-    OR lower(name) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
-    OR lower(key_prefix) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
-  )
-ORDER BY created_at DESC, id DESC
-LIMIT $5`
-
-	sqlListTenantInvitationsFirst = `
-SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
-       accepted_by_user_id, accepted_at, created_at
-FROM iam_tenant_invitations
-WHERE tenant_id = $1
-  AND (COALESCE(cardinality($2::text[]), 0) = 0 OR status = ANY($2::text[]))
-  AND (
-    $3::text = ''
-    OR email_normalized LIKE '%' || lower($3::text) || '%' ESCAPE '\'
-  )
-ORDER BY created_at DESC, id DESC
-LIMIT $4`
-
-	sqlGetTenantByID = `
-SELECT id, slug, display_name, status, delete_after, created_by, created_at, updated_at
-FROM iam_tenants
-WHERE id = $1`
-
-	sqlGetTenantWithMemberRole = `
-SELECT t.id, t.slug, t.display_name, t.status, t.suspended_at, t.delete_after,
-       t.created_by, t.created_at, t.updated_at,
-       coalesce(m.role, '')::text AS member_role
-FROM iam_tenants AS t
-LEFT JOIN iam_tenant_members AS m
-       ON m.tenant_id = t.id AND m.user_id = $1::uuid
-WHERE t.id = $2::uuid`
-
-	sqlGetTenantMember = `
-SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       u.email, u.display_name, u.status AS user_status
-FROM iam_tenant_members AS m
-JOIN iam_users AS u ON u.id = m.user_id
-WHERE m.tenant_id = $1 AND m.user_id = $2`
-
-	sqlListUserMembershipsFirst = `
-SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       t.id, t.slug, t.display_name, t.status, t.delete_after, t.created_by, t.created_at, t.updated_at,
-       u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM iam_tenant_members AS m
-JOIN iam_tenants AS t ON t.id = m.tenant_id
-JOIN iam_users AS u ON u.id = m.user_id
-WHERE m.user_id = $1
-  AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
-  AND (COALESCE(cardinality($2::text[]), 0) = 0 OR t.status = ANY($2::text[]))
-ORDER BY m.joined_at ASC, m.tenant_id ASC
-LIMIT $3`
-
-	sqlListInboxItemsFirst = `
-SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
-       title, body, template_id, template_params, action_path, read_at, dedup_key
-FROM public.notif_inbox_items
-WHERE recipient_user_id = $1
-  AND (
-    $2::text IN ('', 'ALL')
-    OR ($2::text = 'READ' AND read_at IS NOT NULL)
-    OR ($2::text = 'UNREAD' AND read_at IS NULL)
-  )
-  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
-  AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
-  AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
-ORDER BY created_at DESC, id DESC
-LIMIT $6`
-
-	sqlListInboxItemsDescSeek = `
-SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
-       title, body, template_id, template_params, action_path, read_at, dedup_key
-FROM public.notif_inbox_items
-WHERE recipient_user_id = $1
-  AND (
-    $2::text IN ('', 'ALL')
-    OR ($2::text = 'READ' AND read_at IS NOT NULL)
-    OR ($2::text = 'UNREAD' AND read_at IS NULL)
-  )
-  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
-  AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
-  AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
-  AND (created_at, id) < ($6::timestamptz, $7::uuid)
-ORDER BY created_at DESC, id DESC
-LIMIT $8`
-
-	sqlListInboxItemsAscSeek = `
-SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
-       title, body, template_id, template_params, action_path, read_at, dedup_key
-FROM public.notif_inbox_items
-WHERE recipient_user_id = $1
-  AND (
-    $2::text IN ('', 'ALL')
-    OR ($2::text = 'READ' AND read_at IS NOT NULL)
-    OR ($2::text = 'UNREAD' AND read_at IS NULL)
-  )
-  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
-  AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
-  AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
-  AND (created_at, id) > ($6::timestamptz, $7::uuid)
-ORDER BY created_at ASC, id ASC
-LIMIT $8`
-
-	sqlCountUnreadInboxItems = `
-SELECT count(*)
-FROM public.notif_inbox_items
-WHERE recipient_user_id = $1
-  AND read_at IS NULL
-  AND ($2::uuid IS NULL OR scope_tenant_id = $2::uuid)`
-
-	sqlListUserPreferencesForScopes = `
-SELECT id, user_id, scope_tenant_id, category, channel, enabled, updated_at
-FROM public.notif_preferences
-WHERE user_id = $1
-  AND (
-    scope_tenant_id IS NULL
-    OR ($2::uuid IS NOT NULL AND scope_tenant_id = $2::uuid)
-  )
-ORDER BY category ASC, channel ASC, (scope_tenant_id IS NOT NULL) ASC`
-
-	sqlPurgeExpiredOTPChallenges = `
-DELETE FROM iam_otp_challenges
-WHERE id IN (
-    SELECT id FROM iam_otp_challenges
-    WHERE expires_at <= $1::timestamptz
-    LIMIT $2::int
-)`
-
-	sqlPurgeExpiredCustomerSessions = `
-DELETE FROM iam_sessions
-WHERE id IN (
-    SELECT s.id FROM iam_sessions AS s
-    WHERE s.expires_at <= $1::timestamptz
-    LIMIT $2::int
-)`
-
-	sqlExpirePastDueInvitations = `
-UPDATE iam_tenant_invitations
-SET status = 'EXPIRED'
-WHERE id IN (
-    SELECT id FROM iam_tenant_invitations
-    WHERE status = 'PENDING' AND expires_at <= $1::timestamptz
-    LIMIT $2::int
-)`
-
-	sqlListExpiredPendingDeletionTenantsFirst = `
-SELECT id, delete_after
-FROM iam_tenants
-WHERE status = 'PENDING_DELETION'
-  AND delete_after IS NOT NULL
-  AND delete_after <= $1::timestamptz
-ORDER BY delete_after ASC, id ASC
-LIMIT $2`
-
-	sqlListTenantAPIKeysDescSeek = `
-SELECT id, tenant_id, name, key_prefix, scopes, environment, created_by_user_id, expires_at, grace_ends_at,
-       rotated_from_id, last_used_at, revoked_at, created_at
-FROM iam_tenant_api_keys
-WHERE tenant_id = $1::uuid
-  AND (
-    COALESCE(cardinality($2::text[]), 0) = 0
-    OR ('REVOKED' = ANY($2::text[]) AND revoked_at IS NOT NULL)
-    OR ('EXPIRED' = ANY($2::text[]) AND revoked_at IS NULL AND (
-      (expires_at IS NOT NULL AND expires_at <= $3::timestamptz)
-      OR (grace_ends_at IS NOT NULL AND grace_ends_at <= $3::timestamptz)
-    ))
-    OR ('ACTIVE' = ANY($2::text[]) AND revoked_at IS NULL
-      AND (expires_at IS NULL OR expires_at > $3::timestamptz)
-      AND (grace_ends_at IS NULL OR grace_ends_at > $3::timestamptz))
-  )
-  AND (
-    $4::text = ''
-    OR lower(name) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
-    OR lower(key_prefix) LIKE '%' || lower($4::text) || '%' ESCAPE '\'
-  )
-  AND (created_at, id) < ($5::timestamptz, $6::uuid)
-ORDER BY created_at DESC, id DESC
-LIMIT $7::int`
-
-	sqlListTenantInvitationsDescSeek = `
-SELECT id, tenant_id, email_normalized, role, invited_by_user_id, status, expires_at,
-       accepted_by_user_id, accepted_at, created_at
-FROM iam_tenant_invitations
-WHERE tenant_id = $1::uuid
-  AND (
-    COALESCE(cardinality($2::text[]), 0) = 0
-    OR ('EXPIRED' = ANY($2::text[]) AND (status = 'EXPIRED' OR (status = 'PENDING' AND expires_at <= $3::timestamptz)))
-    OR ('PENDING' = ANY($2::text[]) AND status = 'PENDING' AND expires_at > $3::timestamptz)
-    OR (status IN ('ACCEPTED', 'REVOKED') AND status = ANY($2::text[]))
-  )
-  AND (
-    $4::text = ''
-    OR email_normalized LIKE '%' || lower($4::text) || '%' ESCAPE '\'
-  )
-  AND (created_at, id) < ($5::timestamptz, $6::uuid)
-ORDER BY created_at DESC, id DESC
-LIMIT $7::int`
-
-	sqlListUserMembershipsAscSeek = `
-SELECT m.tenant_id, m.user_id, m.role, m.joined_at,
-       t.id, t.slug, t.display_name, t.status, t.delete_after, t.created_by, t.created_at, t.updated_at,
-       u.email AS user_email, u.display_name AS user_display_name, u.status AS user_status
-FROM iam_tenant_members AS m
-JOIN iam_tenants AS t ON t.id = m.tenant_id
-JOIN iam_users AS u ON u.id = m.user_id
-WHERE m.user_id = $1::uuid
-  AND m.user_id = (SELECT NULLIF(current_setting('app.actor_id', true), '')::uuid)
-  AND (COALESCE(cardinality($2::text[]), 0) = 0 OR t.status = ANY($2::text[]))
-  AND (
-    NOT $3::bool
-    OR t.status = 'ACTIVE'
-    OR (t.status = 'PENDING_DELETION' AND t.suspended_at IS NULL AND m.role = 'OWNER')
-  )
-  AND (m.joined_at, m.tenant_id) > ($4::timestamptz, $5::uuid)
-ORDER BY m.joined_at ASC, m.tenant_id ASC
-LIMIT $6::int`
-
-	sqlListInboxItemsGenericDescSeek = `
-SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
-       title, body, template_id, template_params, action_path, read_at, dedup_key
-FROM public.notif_inbox_items
-WHERE recipient_user_id = $1::uuid
-  AND (
-    $2::text IN ('', 'ALL')
-    OR ($2::text = 'READ' AND read_at IS NOT NULL)
-    OR ($2::text = 'UNREAD' AND read_at IS NULL)
-  )
-  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
-  AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
-  AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
-  AND (created_at, id) < ($6::timestamptz, $7::uuid)
-ORDER BY created_at DESC, id DESC
-LIMIT $8::int`
-
-	sqlListInboxItemsGenericAscSeek = `
-SELECT created_at, id, recipient_user_id, scope_tenant_id, category, severity, locale,
-       title, body, template_id, template_params, action_path, read_at, dedup_key
-FROM public.notif_inbox_items
-WHERE recipient_user_id = $1::uuid
-  AND (
-    $2::text IN ('', 'ALL')
-    OR ($2::text = 'READ' AND read_at IS NOT NULL)
-    OR ($2::text = 'UNREAD' AND read_at IS NULL)
-  )
-  AND ($3::uuid IS NULL OR scope_tenant_id = $3::uuid)
-  AND (COALESCE(cardinality($4::text[]), 0) = 0 OR category = ANY($4::text[]))
-  AND (COALESCE(cardinality($5::text[]), 0) = 0 OR severity = ANY($5::text[]))
-  AND (created_at, id) > ($6::timestamptz, $7::uuid)
-ORDER BY created_at ASC, id ASC
-LIMIT $8::int`
-
+	// Synthetic OSS-module index probes for tables whose read-only admin queries live outside this module.
 	sqlListTenantsDeleteAfterAscUnionAllSeek = `
 SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at
 FROM (
@@ -439,7 +139,7 @@ func TestOSSExplainPlans100k(t *testing.T) {
 	workerPool := testDB.OpenRolePool(t, dbtest.RoleWorker, 4)
 	adminROPool := testDB.OpenRolePool(t, dbtest.RoleAdminRO, 4)
 
-	for _, tc := range buildOSSExplainCases(fx, appPool, workerPool, adminROPool) {
+	for _, tc := range buildOSSExplainCases(t, fx, appPool, workerPool, adminROPool) {
 		t.Run(tc.name, func(t *testing.T) {
 			plan, err := tc.run(t.Context())
 			if err != nil {
@@ -496,19 +196,25 @@ func assertOSSGenericPlanKeysetSeeks(t *testing.T, fx explainSeedFixture, appPoo
 		requiredIndexes []string
 	}
 
+	sqlListInboxItemsDescSeek := harness.LoadSQLQuery(t, ossNotifQueriesFile, "ListInboxItemsDescSeek")
+	sqlListInboxItemsAscSeek := harness.LoadSQLQuery(t, ossNotifQueriesFile, "ListInboxItemsAscSeek")
+	sqlListTenantAPIKeysDescSeek := harness.LoadSQLQuery(t, ossIAMCredQueriesFile, "ListTenantAPIKeysDescSeek")
+	sqlListTenantInvitationsDescSeek := harness.LoadSQLQuery(t, ossIAMCredQueriesFile, "ListTenantInvitationsDescSeek")
+	sqlListUserMembershipsAscSeek := harness.LoadSQLQuery(t, ossIAMQueriesFile, "ListUserMembershipsAscSeek")
+
 	cases := []genericCase{
 		{
 			name:      "ListInboxItems_DescSeek",
 			roleScope: "role_app_tenant/WithinActorRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainGenericPlanActorRead(ctx, appPool, fx.targetUserID, sqlListInboxItemsGenericDescSeek)
+				return harness.ExplainGenericPlanActorRead(ctx, appPool, fx.targetUserID, sqlListInboxItemsDescSeek)
 			},
 		},
 		{
 			name:      "ListInboxItems_AscSeek",
 			roleScope: "role_app_tenant/WithinActorRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainGenericPlanActorRead(ctx, appPool, fx.targetUserID, sqlListInboxItemsGenericAscSeek)
+				return harness.ExplainGenericPlanActorRead(ctx, appPool, fx.targetUserID, sqlListInboxItemsAscSeek)
 			},
 		},
 		{
@@ -574,7 +280,9 @@ func assertOSSGenericPlanKeysetSeeks(t *testing.T, fx explainSeedFixture, appPoo
 	}
 }
 
-func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPool *db.Pool) []explainPlanCase {
+func buildOSSExplainCases(t *testing.T, fx explainSeedFixture, appPool, workerPool, adminROPool *db.Pool) []explainPlanCase {
+	t.Helper()
+
 	var (
 		nilUUID *uuid.UUID
 		nilTime *time.Time
@@ -583,6 +291,26 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 	cursorTS := fx.targetInboxCursorTS
 	cursorID := fx.targetInboxCursorID
 	apiKeyHex := hex.EncodeToString(fx.targetAPIKeyDigest)
+
+	sqlResolveSessionWithTenant := harness.LoadSQLQuery(t, ossIAMCustomerQueriesFile, "ResolveSessionWithTenant")
+	sqlResolvePATWithTenant := harness.LoadSQLQuery(t, ossIAMCredQueriesFile, "ResolvePATWithTenant")
+	sqlResolveTenantAPIKey := harness.LoadSQLQuery(t, ossIAMCredQueriesFile, "ResolveTenantAPIKey")
+	sqlGetTenantAPIKeyByHash := harness.LoadSQLQuery(t, ossIAMCredQueriesFile, "GetTenantAPIKeyByHash")
+	sqlListTenantAPIKeysFirst := harness.LoadSQLQuery(t, ossIAMCredQueriesFile, "ListTenantAPIKeysFirst")
+	sqlListTenantInvitationsFirst := harness.LoadSQLQuery(t, ossIAMCredQueriesFile, "ListTenantInvitationsFirst")
+	sqlGetTenantByID := harness.LoadSQLQuery(t, ossIAMQueriesFile, "GetTenantByID")
+	sqlGetTenantWithMemberRole := harness.LoadSQLQuery(t, ossIAMQueriesFile, "GetTenantWithMemberRole")
+	sqlGetTenantMember := harness.LoadSQLQuery(t, ossIAMQueriesFile, "GetTenantMember")
+	sqlListUserMembershipsFirst := harness.LoadSQLQuery(t, ossIAMQueriesFile, "ListUserMembershipsFirst")
+	sqlListInboxItemsFirst := harness.LoadSQLQuery(t, ossNotifQueriesFile, "ListInboxItemsFirst")
+	sqlListInboxItemsDescSeek := harness.LoadSQLQuery(t, ossNotifQueriesFile, "ListInboxItemsDescSeek")
+	sqlListInboxItemsAscSeek := harness.LoadSQLQuery(t, ossNotifQueriesFile, "ListInboxItemsAscSeek")
+	sqlCountUnreadInboxItems := harness.LoadSQLQuery(t, ossNotifQueriesFile, "CountUnreadInboxItems")
+	sqlListUserPreferencesForScopes := harness.LoadSQLQuery(t, ossNotifQueriesFile, "ListUserPreferencesForScopes")
+	sqlPurgeExpiredOTPChallenges := harness.LoadSQLQuery(t, ossIAMFederationQueriesFile, "PurgeExpiredOTPChallenges")
+	sqlPurgeExpiredCustomerSessions := harness.LoadSQLQuery(t, ossIAMFederationQueriesFile, "PurgeExpiredCustomerSessions")
+	sqlExpirePastDueInvitations := harness.LoadSQLQuery(t, ossIAMFederationQueriesFile, "ExpirePastDueInvitations")
+	sqlListExpiredPendingDeletionTenantsFirst := harness.LoadSQLQuery(t, ossIAMQueriesFile, "ListExpiredPendingDeletionTenantsFirst")
 
 	return []explainPlanCase{
 		{
@@ -667,7 +395,7 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
 				return harness.ExplainTenantRead(
 					ctx, appPool, fx.targetTenantID, sqlListTenantInvitationsFirst,
-					fx.targetTenantID, noTags, "", int32(25),
+					fx.targetTenantID, noTags, fx.now, "", int32(25),
 				)
 			},
 			checkNoSeqScan:           true,
@@ -724,7 +452,7 @@ func buildOSSExplainCases(fx explainSeedFixture, appPool, workerPool, adminROPoo
 			name:      "ListUserMemberships",
 			roleScope: "role_app_tenant/WithinActorRead",
 			run: func(ctx context.Context) (harness.ExplainPlan, error) {
-				return harness.ExplainActorRead(ctx, appPool, fx.targetUserID, sqlListUserMembershipsFirst, fx.targetUserID, noTags, int32(51))
+				return harness.ExplainActorRead(ctx, appPool, fx.targetUserID, sqlListUserMembershipsFirst, fx.targetUserID, noTags, false, int32(51))
 			},
 			checkNoSeqScan:           true,
 			forbidBitmapOr:           true,

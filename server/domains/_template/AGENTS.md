@@ -89,7 +89,7 @@ Never hand-write in-memory repository fakes (`fake*Repo`) to simulate SQL, const
 ## Keyset Pagination & Filtering (`server/kernel/pagination`)
 
 - All unbounded list RPCs use AEAD+AAD opaque bidirectional keyset cursors (`page_size`, `page_token` -> `next_page_token`, `prev_page_token`) and zero `OFFSET`.
-- Validate page sizes with `pagination.ValidatePageSize` (rejecting negative values with `pagination.invalid_page_size` on field `page_size`), escape search queries with `pagination.EscapeLike` alongside SQL `ESCAPE '\'`, bind procedure/principal/sort/filter AAD with `pagination.BindScope` + `pagination.NewFilterHasher`, open/seal cursors with `*pagination.Sealer`, query `pageSize + 1` rows via cursor-free `First` and strict `Seek` SQL queries (zero `OR` predicates, zero `ORDER BY CASE`), and finalize bidirectional pages with `pagination.FinalizePageWithFallback`.
+- Validate page sizes, resolve allowlisted sort axes, bind procedure/principal/sort/filter AAD, and open cursors before database reads via `pagination.PrepareList` (backed by `pagination.ValidatePageSize`, `pagination.SortSpec`, `pagination.BindScope`, `pagination.NewFilterHasher`, and `*pagination.Sealer`), escape search queries with `pagination.EscapeLike` alongside SQL `ESCAPE '\'`, query `pageSize + 1` rows via cursor-free `First` and strict `Seek` SQL queries (zero `OR` predicates, zero `ORDER BY CASE`), and execute + finalize bidirectional pages with Page 1 fallback via `pagination.FetchPage`.
 
 ## Guarded Background Jobs (`server/kernel/jobs`) & Event Subscribers
 

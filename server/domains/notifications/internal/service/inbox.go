@@ -111,44 +111,27 @@ func (s *Service) GetUnreadCount(ctx context.Context, userID uuid.UUID, scopeTen
 // ListInboxItems returns a keyset-paginated, server-filtered page of personal inbox items for params.RecipientUserID.
 // Templated rows are re-rendered at read time in the caller's active locale with transparent fallback to stored snapshots.
 func (s *Service) ListInboxItems(ctx context.Context, params public.ListInboxItemsParams) (public.InboxItemPage, error) {
-	query, scope, cursor, pageSize, err := s.buildInboxListQuery(params)
+	query, plan, err := s.buildInboxListQuery(params)
 	if err != nil {
 		return public.InboxItemPage{}, err
 	}
 
-	var rows []store.StoredInboxItem
-	if readErr := s.withSingleActorRead(ctx, params.RecipientUserID, func(txCtx context.Context, r db.GlobalReader) error {
-		var listErr error
-		rows, listErr = s.store.ListInboxItems(txCtx, r, query)
-		return listErr
-	}); readErr != nil {
-		return public.InboxItemPage{}, readErr
-	}
-
-	page, err := pagination.FinalizePageWithFallback(
-		ctx,
-		s.cursorSealer,
-		scope,
-		cursor,
-		rows,
-		pageSize,
+	page, err := pagination.FetchPage(ctx, s.cursorSealer, plan,
+		func(qCtx context.Context, cur *pagination.Cursor) ([]store.StoredInboxItem, error) {
+			q := query
+			q.CursorTS, q.CursorID, q.Backward = cur.TimeParam(), cur.UUIDParam(), cur.IsBackward()
+			var rows []store.StoredInboxItem
+			if readErr := s.withSingleActorRead(qCtx, params.RecipientUserID, func(txCtx context.Context, r db.GlobalReader) error {
+				var listErr error
+				rows, listErr = s.store.ListInboxItems(txCtx, r, q)
+				return listErr
+			}); readErr != nil {
+				return nil, readErr
+			}
+			return rows, nil
+		},
 		func(row store.StoredInboxItem) pagination.Cursor {
 			return pagination.TimeUUIDCursor(row.Item.CreatedAt, row.Item.ID.UUID())
-		},
-		func(fbCtx context.Context) ([]store.StoredInboxItem, error) {
-			firstQuery := query
-			firstQuery.CursorTS = nil
-			firstQuery.CursorID = nil
-			firstQuery.Backward = false
-			var firstRows []store.StoredInboxItem
-			if fbErr := s.withSingleActorRead(fbCtx, params.RecipientUserID, func(txCtx context.Context, r db.GlobalReader) error {
-				var listErr error
-				firstRows, listErr = s.store.ListInboxItems(txCtx, r, firstQuery)
-				return listErr
-			}); fbErr != nil {
-				return nil, fbErr
-			}
-			return firstRows, nil
 		},
 	)
 	if err != nil {
@@ -231,9 +214,9 @@ func (s *Service) DeleteInboxItem(ctx context.Context, userID uuid.UUID, itemID 
 	return nil
 }
 
-func (s *Service) buildInboxListQuery(params public.ListInboxItemsParams) (store.InboxListQuery, pagination.Scope, *pagination.Cursor, int32, error) {
+func (s *Service) buildInboxListQuery(params public.ListInboxItemsParams) (store.InboxListQuery, pagination.PreparedList, error) {
 	if params.RecipientUserID == uuid.Nil() {
-		return store.InboxListQuery{}, pagination.Scope{}, nil, 0, apperr.FieldError(
+		return store.InboxListQuery{}, pagination.PreparedList{}, apperr.FieldError(
 			public.CodeInvalidInput,
 			"recipient_user_id is required",
 			"recipient_user_id",
@@ -243,19 +226,15 @@ func (s *Service) buildInboxListQuery(params public.ListInboxItemsParams) (store
 	}
 	readState, err := domain.NormalizeReadStateFilter(params.ReadState)
 	if err != nil {
-		return store.InboxListQuery{}, pagination.Scope{}, nil, 0, err
+		return store.InboxListQuery{}, pagination.PreparedList{}, err
 	}
 	categories, err := domain.NormalizeCategoryFilter(params.Categories)
 	if err != nil {
-		return store.InboxListQuery{}, pagination.Scope{}, nil, 0, err
+		return store.InboxListQuery{}, pagination.PreparedList{}, err
 	}
 	severities, err := domain.NormalizeSeverityFilter(params.Severities)
 	if err != nil {
-		return store.InboxListQuery{}, pagination.Scope{}, nil, 0, err
-	}
-	pageSize, err := pagination.ValidatePageSize(params.PageSize, s.opts.DefaultPageSize, s.opts.MaxPageSize)
-	if err != nil {
-		return store.InboxListQuery{}, pagination.Scope{}, nil, 0, err
+		return store.InboxListQuery{}, pagination.PreparedList{}, err
 	}
 
 	normTenant := domain.NormalizeOptionalUUID(params.ScopeTenantID)
@@ -265,13 +244,19 @@ func (s *Service) buildInboxListQuery(params public.ListInboxItemsParams) (store
 		StringSet("categories", categories).
 		StringSet("severities", severities).
 		Hex()
-	scope, err := pagination.BindScope(procListInboxItems, pagination.PrincipalUser(params.RecipientUserID), "created_at", pagination.SortDesc, filterDigest)
+	plan, err := pagination.PrepareList(s.cursorSealer, pagination.ListRequest{
+		Procedure:       procListInboxItems,
+		PrincipalScope:  pagination.PrincipalUser(params.RecipientUserID),
+		SortField:       "created_at",
+		SortDirection:   pagination.SortDesc,
+		FilterDigest:    filterDigest,
+		PageSize:        params.PageSize,
+		DefaultPageSize: s.opts.DefaultPageSize,
+		MaxPageSize:     s.opts.MaxPageSize,
+		PageToken:       params.PageToken,
+	})
 	if err != nil {
-		return store.InboxListQuery{}, pagination.Scope{}, nil, 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to bind inbox pagination scope")
-	}
-	cursor, err := s.openInboxCursor(params.PageToken, scope)
-	if err != nil {
-		return store.InboxListQuery{}, pagination.Scope{}, nil, 0, err
+		return store.InboxListQuery{}, pagination.PreparedList{}, err
 	}
 
 	query := store.InboxListQuery{
@@ -280,28 +265,9 @@ func (s *Service) buildInboxListQuery(params public.ListInboxItemsParams) (store
 		ScopeTenantID:   normTenant,
 		Categories:      categories,
 		Severities:      severities,
-		PageLimit:       pageSize + 1,
+		PageLimit:       plan.Limit,
 	}
-	if cursor != nil {
-		query.CursorTS = cursor.TimeParam()
-		query.CursorID = cursor.UUIDParam()
-		query.Backward = cursor.IsBackward()
-	}
-	return query, scope, cursor, pageSize, nil
-}
-
-func (s *Service) openInboxCursor(token string, scope pagination.Scope) (*pagination.Cursor, error) {
-	cursor, err := s.cursorSealer.Open(token, scope)
-	if err != nil || cursor == nil {
-		return nil, err
-	}
-	if err := cursor.RequireTime(false); err != nil {
-		return nil, err
-	}
-	if err := cursor.RequireUUID(); err != nil {
-		return nil, err
-	}
-	return cursor, nil
+	return query, plan, nil
 }
 
 func (s *Service) prepareInboxItem(in public.CreateInboxItemInput) (public.InboxItem, notifspi.CategorySpec, error) {

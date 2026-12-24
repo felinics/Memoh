@@ -353,21 +353,6 @@ func AssertSQLState(tb testing.TB, err error, wantSQLState string) {
 	}
 }
 
-// HostPort returns the host:port endpoint of the backing external PostgreSQL 18 server.
-func (c *TemplateCluster) HostPort() string {
-	return c.hostPort
-}
-
-// TemplateDBName returns the name of the pre-migrated template database.
-func (c *TemplateCluster) TemplateDBName() string {
-	return c.templateDB
-}
-
-// RolePassword returns the deterministically derived password for role, or empty string for NOLOGIN roles.
-func (c *TemplateCluster) RolePassword(role string) string {
-	return c.rolePasswords[role]
-}
-
 // NewDatabase clones the pre-migrated template database into a fresh isolated database, grants CREATE ON DATABASE
 // to role_migrator, and registers tb.Cleanup to drop the cloned database with FORCE.
 func (c *TemplateCluster) NewDatabase(tb testing.TB) *TestDatabase {

@@ -75,16 +75,6 @@ func (z *Zipfian) Intn(r *rand.Rand) int {
 	return idx
 }
 
-// Len returns the number of items N in the generator domain.
-func (z *Zipfian) Len() int {
-	return z.n
-}
-
-// Exponent returns the configured Zipfian skew exponent s.
-func (z *Zipfian) Exponent() float64 {
-	return z.s
-}
-
 // TopKShare returns the theoretical cumulative probability mass held by the top k items [0, k).
 func (z *Zipfian) TopKShare(k int) float64 {
 	if k <= 0 || z.n == 0 {

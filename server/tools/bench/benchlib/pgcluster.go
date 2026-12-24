@@ -166,14 +166,6 @@ func (d *DurableInfra) Close(ctx context.Context) error {
 	return d.closeErr
 }
 
-// SMTPMessagesAccepted returns the total count of email messages accepted by the loopback discard SMTP server.
-func (d *DurableInfra) SMTPMessagesAccepted() int64 {
-	if d == nil {
-		return 0
-	}
-	return d.smtpCount.Load()
-}
-
 // PoolConfig builds a benchmark-tuned db.PoolConfig targeting roleDSN with maxConns.
 func (d *DurableInfra) PoolConfig(poolName, roleDSN string, maxConns int32) db.PoolConfig {
 	cfg := db.DefaultPoolConfig()

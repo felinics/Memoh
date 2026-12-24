@@ -412,11 +412,6 @@ func MFAExpired() error {
 	return apperr.New(apperr.KindUnauthenticated, public.CodeMFAExpired, "MFA verification session has expired")
 }
 
-// AdmissionDenied constructs a permission-denied admission error.
-func AdmissionDenied() error {
-	return apperr.New(apperr.KindPermissionDenied, public.CodeAdmissionDenied, "admission is not available for this email")
-}
-
 // InvitationUnavailable constructs a not-found invitation error.
 func InvitationUnavailable() error {
 	return apperr.New(apperr.KindNotFound, public.CodeTenantInvitationNotFound, "tenant invitation not found or no longer eligible")
