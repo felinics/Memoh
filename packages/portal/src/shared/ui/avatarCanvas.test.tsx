@@ -1,10 +1,61 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AVATAR_WORKING_MAX_EDGE, AvatarAbortedError, decodeAvatarImage, type AvatarAllowedType } from './avatarCanvas';
+import {
+  AVATAR_OUTPUT_SIZE,
+  AVATAR_WORKING_MAX_EDGE,
+  AvatarAbortedError,
+  decodeAvatarImage,
+  exportCroppedAvatarPng,
+  type AvatarAllowedType,
+} from './avatarCanvas';
 
 const PNG_MAGIC = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 const JPEG_MAGIC = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
 const GIF_MAGIC = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00]);
 const WEBP_MAGIC = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+const AVIF_COMPAT_MAGIC = new Uint8Array([
+  0x00,
+  0x00,
+  0x00,
+  0x18, // boxSize = 24
+  0x66,
+  0x74,
+  0x79,
+  0x70, // 'ftyp'
+  0x6d,
+  0x69,
+  0x66,
+  0x31, // major brand 'mif1'
+  0x00,
+  0x00,
+  0x00,
+  0x00, // minor version
+  0x6d,
+  0x69,
+  0x61,
+  0x66, // compatible 'miaf'
+  0x61,
+  0x76,
+  0x69,
+  0x66, // compatible 'avif'
+]);
+const AVIS_MAGIC = new Uint8Array([
+  0x00,
+  0x00,
+  0x00,
+  0x10, // boxSize = 16
+  0x66,
+  0x74,
+  0x79,
+  0x70, // 'ftyp'
+  0x61,
+  0x76,
+  0x69,
+  0x73, // major brand 'avis'
+  0x00,
+  0x00,
+  0x00,
+  0x00, // minor version
+]);
 const SNAPSHOT_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xca, 0xfe, 0xba, 0xbe]);
 
 function makeFile(name: string, type: string, bytes: Uint8Array<ArrayBuffer>): File {
@@ -117,6 +168,8 @@ describe('avatarCanvas decodeAvatarImage static preview behavior', () => {
   }>([
     { label: 'GIF', name: 'animated.gif', type: 'image/gif', bytes: GIF_MAGIC },
     { label: 'WebP', name: 'animated.webp', type: 'image/webp', bytes: WEBP_MAGIC },
+    { label: 'AVIF (still/compat)', name: 'photo.avif', type: 'image/avif', bytes: AVIF_COMPAT_MAGIC },
+    { label: 'AVIF (animated avis)', name: 'animated.avif', type: 'image/avif', bytes: AVIS_MAGIC },
   ])(
     'renders static PNG first-frame snapshot previewUrl for $label instead of raw File',
     async ({ name, type, bytes }) => {
@@ -141,17 +194,28 @@ describe('avatarCanvas decodeAvatarImage static preview behavior', () => {
     },
   );
 
-  it('auto-sniffs GIF magic bytes when sniffedType is omitted and still produces a static PNG previewUrl', async () => {
-    const file = makeFile('unknown.bin', '', GIF_MAGIC);
-    const decoded = await decodeAvatarImage(file);
+  it('auto-sniffs GIF and AVIF magic bytes when sniffedType is omitted and still produces a static PNG previewUrl', async () => {
+    const gifFile = makeFile('unknown.bin', '', GIF_MAGIC);
+    const decodedGif = await decodeAvatarImage(gifFile);
 
     expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
-    const previewArg = assertBlob(createObjectURLSpy.mock.calls[0]?.[0]);
-    expect(previewArg).not.toBe(file);
-    expect(previewArg.type).toBe('image/png');
+    const gifPreviewArg = assertBlob(createObjectURLSpy.mock.calls[0]?.[0]);
+    expect(gifPreviewArg).not.toBe(gifFile);
+    expect(gifPreviewArg.type).toBe('image/png');
 
-    decoded.close();
-    expect(revokeObjectURLSpy).toHaveBeenCalledWith(decoded.previewUrl);
+    decodedGif.close();
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith(decodedGif.previewUrl);
+
+    const avifFile = makeFile('unknown-avif.bin', '', AVIF_COMPAT_MAGIC);
+    const decodedAvif = await decodeAvatarImage(avifFile);
+
+    expect(createObjectURLSpy).toHaveBeenCalledTimes(2);
+    const avifPreviewArg = assertBlob(createObjectURLSpy.mock.calls[1]?.[0]);
+    expect(avifPreviewArg).not.toBe(avifFile);
+    expect(avifPreviewArg.type).toBe('image/png');
+
+    decodedAvif.close();
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith(decodedAvif.previewUrl);
   });
 
   it('reuses the downscaled working canvas for oversized GIFs without clearing it before close', async () => {
@@ -312,5 +376,27 @@ describe('avatarCanvas decodeAvatarImage static preview behavior', () => {
     await expect(decodePromise).rejects.toBeInstanceOf(AvatarAbortedError);
     expect(revokeObjectURLSpy).toHaveBeenCalledTimes(1);
     expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:https://memoh.local/preview-1');
+  });
+
+  it('exports cropped PNG directly at 256x256 in a single canvas pass without step-down retries', async () => {
+    expect(AVATAR_OUTPUT_SIZE).toBe(256);
+    const file = makeFile('photo.png', 'image/png', PNG_MAGIC);
+    const decoded = await decodeAvatarImage(file, undefined, 'image/png');
+
+    const exported = await exportCroppedAvatarPng(decoded, { sx: 80, sy: 0, sw: 480, sh: 480 });
+
+    expect(drawImageSpy).toHaveBeenCalledTimes(1);
+    expect(drawImageSpy).toHaveBeenCalledWith(decoded.source, 80, 0, 480, 480, 0, 0, 256, 256);
+    expect(toBlobSpy).toHaveBeenCalledTimes(1);
+    expect(toBlobSpy).toHaveBeenCalledWith(expect.any(Function), 'image/png');
+    expect(Array.from(exported)).toEqual(Array.from(SNAPSHOT_PNG));
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      exportCroppedAvatarPng(decoded, { sx: 0, sy: 0, sw: 480, sh: 480 }, controller.signal),
+    ).rejects.toBeInstanceOf(AvatarAbortedError);
+
+    decoded.close();
   });
 });

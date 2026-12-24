@@ -33,6 +33,7 @@ describe('Avatar', () => {
     const { rerender } = render(<Avatar src={srcA} name="Alice Smith" onImageError={onImageError} />);
     const imgA = screen.getByRole('img', { name: 'Alice Smith' });
     expect(imgA.getAttribute('src')).toBe(srcA);
+    expect(imgA.getAttribute('loading')).toBe('lazy');
     expect(imgA.getAttribute('decoding')).toBe('async');
     expect(imgA.getAttribute('referrerpolicy')).toBe('no-referrer');
 
@@ -42,8 +43,10 @@ describe('Avatar', () => {
     expect(screen.getByText('AS')).toBeTruthy();
 
     // Switching to B renders B, then returning to A recovers and attempts A again.
-    rerender(<Avatar src={srcB} name="Alice Smith" onImageError={onImageError} />);
-    expect(screen.getByRole('img', { name: 'Alice Smith' }).getAttribute('src')).toBe(srcB);
+    rerender(<Avatar src={srcB} name="Alice Smith" loading="eager" onImageError={onImageError} />);
+    const imgB = screen.getByRole('img', { name: 'Alice Smith' });
+    expect(imgB.getAttribute('src')).toBe(srcB);
+    expect(imgB.getAttribute('loading')).toBe('eager');
 
     rerender(<Avatar src={srcA} name="Alice Smith" onImageError={onImageError} />);
     expect(screen.getByRole('img', { name: 'Alice Smith' }).getAttribute('src')).toBe(srcA);

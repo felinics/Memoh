@@ -42,6 +42,7 @@ export interface AvatarProps extends VariantProps<typeof avatarVariants> {
   readonly src?: string | null;
   readonly name?: string | null;
   readonly alt?: string;
+  readonly loading?: 'eager' | 'lazy';
   readonly fallback?: ReactNode;
   readonly onImageError?: (src: string) => void;
   readonly className?: string;
@@ -54,6 +55,7 @@ export function Avatar({
   alt,
   size = 'md',
   shape = 'circle',
+  loading = 'lazy',
   fallback,
   onImageError,
   className,
@@ -85,6 +87,7 @@ export function Avatar({
         <img
           src={safeSrc}
           alt={accessibleName ?? ''}
+          loading={loading}
           decoding="async"
           referrerPolicy="no-referrer"
           onLoad={() => {

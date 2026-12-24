@@ -9,6 +9,14 @@ const PNG_MAGIC = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
 const JPEG_MAGIC = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
 const GIF_MAGIC = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00]);
 const WEBP_MAGIC = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+const AVIF_MAGIC = new Uint8Array([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x69, 0x66, 0x31, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x69, 0x61,
+  0x66, 0x61, 0x76, 0x69, 0x66,
+]);
+const HEIC_MAGIC = new Uint8Array([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x69, 0x66,
+  0x31, 0x68, 0x65, 0x69, 0x63,
+]);
 const EXPORTED_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xde, 0xad, 0xbe, 0xef]);
 
 function makeFile(name: string, type: string, bytes: Uint8Array<ArrayBuffer> = PNG_MAGIC): File {
@@ -142,13 +150,15 @@ describe('AvatarEditor', () => {
     expect(dialog.getAttribute('data-mobile-presentation')).toBe('sheet');
     expect(within(dialog).getByText('Change team avatar')).toBeTruthy();
     expect(
-      within(dialog).getByText('PNG, JPEG, GIF, or WebP · Max 12 MiB · Animated images use the first frame'),
+      within(dialog).getByText('PNG, JPEG, GIF, WebP, or AVIF · Max 12 MiB · Animated images use the first frame'),
     ).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: 'Remove' })).toBeNull();
     expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
     // Only the visible button exposes "Choose image" in the accessibility tree (file input uses className="hidden").
     expect(within(dialog).getAllByRole('button', { name: 'Choose image' })).toHaveLength(1);
-    expect(getFileInput(dialog).className).toContain('hidden');
+    const input = getFileInput(dialog);
+    expect(input.className).toContain('hidden');
+    expect(input.accept).toContain('image/avif');
   });
 
   it('decodes selected/dropped images into the crop stage, supports zoom & keyboard panning, and cleans up resources on replace/close/unmount', async () => {
@@ -227,14 +237,22 @@ describe('AvatarEditor', () => {
     const svgFile = makeFile('vector.svg', 'image/svg+xml', new TextEncoder().encode('<svg/>'));
     fireEvent.change(fileInput, { target: { files: [svgFile] } });
     expect(
-      await within(dialog).findByText('Unsupported or corrupted image. Choose a PNG, JPEG, GIF, or WebP file.'),
+      await within(dialog).findByText('Unsupported or corrupted image. Choose a PNG, JPEG, GIF, WebP, or AVIF file.'),
     ).toBeTruthy();
 
     // 2. Spoofed MIME (declared image/png, actually plain text) caught by magic-byte sniffing.
     const fakePng = makeFile('spoofed.png', 'image/png', new TextEncoder().encode('not-a-png-file-at-all'));
     fireEvent.change(fileInput, { target: { files: [fakePng] } });
     expect(
-      await within(dialog).findByText('Unsupported or corrupted image. Choose a PNG, JPEG, GIF, or WebP file.'),
+      await within(dialog).findByText('Unsupported or corrupted image. Choose a PNG, JPEG, GIF, WebP, or AVIF file.'),
+    ).toBeTruthy();
+    expect(dialog.querySelector('[data-slot="avatar-crop-stage"]')).toBeNull();
+
+    // 2b. Non-AVIF ISO BMFF (HEIC spoofed as image/avif) rejected by ftyp brand sniffing.
+    const fakeAvif = makeFile('spoofed.avif', 'image/avif', HEIC_MAGIC);
+    fireEvent.change(fileInput, { target: { files: [fakeAvif] } });
+    expect(
+      await within(dialog).findByText('Unsupported or corrupted image. Choose a PNG, JPEG, GIF, WebP, or AVIF file.'),
     ).toBeTruthy();
     expect(dialog.querySelector('[data-slot="avatar-crop-stage"]')).toBeNull();
 
@@ -263,7 +281,7 @@ describe('AvatarEditor', () => {
     expect(onUpload).not.toHaveBeenCalled();
   });
 
-  it('exports cropped 512x512 PNG via Canvas on Save, locks dismissal while pending, stays open on error, and aborts safely on unmount', async () => {
+  it('exports cropped 256x256 PNG via Canvas on Save, locks dismissal while pending, stays open on error, and aborts safely on unmount', async () => {
     const user = userEvent.setup();
     let resolveUpload!: () => void;
     const onUpload = vi
@@ -293,8 +311,8 @@ describe('AvatarEditor', () => {
     const firstArg = onUpload.mock.calls[0]?.[0];
     expect(firstArg?.contentType).toBe('image/png');
     expect(Array.from(firstArg?.imageData ?? [])).toEqual(Array.from(EXPORTED_PNG));
-    // Verify drawImage received centered 400x400 source crop of 800x400 image exported to 512x512.
-    expect(drawImageSpy).toHaveBeenCalledWith(expect.anything(), 200, 0, 400, 400, 0, 0, 512, 512);
+    // Verify drawImage received centered 400x400 source crop of 800x400 image exported to 256x256.
+    expect(drawImageSpy).toHaveBeenCalledWith(expect.anything(), 200, 0, 400, 400, 0, 0, 256, 256);
     expect(screen.getByRole('dialog')).toBeTruthy();
 
     // Retry while pending locks Cancel, Choose another image, and Escape dismissal.
@@ -424,7 +442,7 @@ describe('AvatarEditor', () => {
     await waitFor(() => {
       expect(dialog.querySelector('[data-slot="avatar-crop-stage"]')).toBeNull();
       expect(
-        within(dialog).getByText('Unsupported or corrupted image. Choose a PNG, JPEG, GIF, or WebP file.'),
+        within(dialog).getByText('Unsupported or corrupted image. Choose a PNG, JPEG, GIF, WebP, or AVIF file.'),
       ).toBeTruthy();
     });
     expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
@@ -468,7 +486,44 @@ describe('AvatarEditor', () => {
     expect(bitmapCloseSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('displays localized avatar format hints including first-frame guidance across en-US, zh-CN, and ja-JP', async () => {
+  it('renders a static PNG first-frame snapshot for AVIF uploads, exports 256x256 PNG on Save, and cleans up resources', async () => {
+    const user = userEvent.setup();
+    const onUpload = vi.fn<(payload: AvatarUploadPayload) => Promise<void>>().mockResolvedValue(undefined);
+    renderEditor({ onUpload });
+
+    await user.click(screen.getByRole('button', { name: 'Change avatar' }));
+    const dialog = await screen.findByRole('dialog');
+
+    const avifFile = makeFile('avatar.avif', 'image/avif', AVIF_MAGIC);
+    fireEvent.change(getFileInput(dialog), { target: { files: [avifFile] } });
+
+    const stage = await waitFor(() => {
+      const el = dialog.querySelector<HTMLElement>('[data-slot="avatar-crop-stage"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+
+    expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+    const previewBlob: unknown = createObjectURLSpy.mock.calls[0]?.[0];
+    if (!(previewBlob instanceof Blob)) {
+      throw new Error('Expected static preview Blob');
+    }
+    expect(previewBlob).not.toBe(avifFile);
+    expect(previewBlob.type).toBe('image/png');
+    expect(stage.querySelector('img')?.getAttribute('src')).toBe('blob:https://memoh.local/avatar-1');
+
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(onUpload).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(onUpload.mock.calls[0]?.[0]?.contentType).toBe('image/png');
+    expect(drawImageSpy).toHaveBeenLastCalledWith(expect.anything(), 200, 0, 400, 400, 0, 0, 256, 256);
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:https://memoh.local/avatar-1');
+    expect(bitmapCloseSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays localized avatar format hints including AVIF and first-frame guidance across en-US, zh-CN, and ja-JP', async () => {
     const user = userEvent.setup();
     await setPortalLocale('zh-CN');
     await setPortalLocale('ja-JP');
@@ -478,16 +533,18 @@ describe('AvatarEditor', () => {
     const zhHint = getMessages('zh-CN').avatar_formatHint();
     const jaHint = getMessages('ja-JP').avatar_formatHint();
 
-    expect(enHint).toContain('PNG, JPEG, GIF, or WebP');
+    expect(enHint).toContain('PNG, JPEG, GIF, WebP, or AVIF');
     expect(enHint).toContain('first frame');
     expect(zhHint).toContain('PNG');
     expect(zhHint).toContain('GIF');
     expect(zhHint).toContain('WebP');
+    expect(zhHint).toContain('AVIF');
     expect(zhHint).toMatch(/[\u4e00-\u9fff]/);
     expect(zhHint).not.toBe(enHint);
     expect(jaHint).toContain('PNG');
     expect(jaHint).toContain('GIF');
     expect(jaHint).toContain('WebP');
+    expect(jaHint).toContain('AVIF');
     expect(jaHint).toMatch(/[\u3040-\u30ff]/);
     expect(jaHint).not.toBe(enHint);
 

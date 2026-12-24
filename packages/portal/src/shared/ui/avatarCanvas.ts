@@ -1,15 +1,13 @@
 import type { SourceCropRect } from './avatarCropMath';
 
 export const AVATAR_MAX_INPUT_BYTES = 12 * 1024 * 1024;
-export const AVATAR_EXPORT_MAX_BYTES = 1.5 * 1024 * 1024;
-export const AVATAR_OUTPUT_SIZE = 512;
-export const AVATAR_FALLBACK_OUTPUT_SIZE = 256;
+export const AVATAR_OUTPUT_SIZE = 256;
 export const AVATAR_WORKING_MAX_EDGE = 2048;
 
-export const AVATAR_ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+export const AVATAR_ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'] as const;
 export type AvatarAllowedType = (typeof AVATAR_ALLOWED_TYPES)[number];
 
-const MAGIC_HEADER_BYTES = 12;
+const MAGIC_HEADER_BYTES = 128;
 
 export class AvatarAbortedError extends Error {
   constructor() {
@@ -52,12 +50,49 @@ export function normalizeDeclaredAvatarType(rawType: string): AvatarAllowedType 
       return 'image/gif';
     case 'image/webp':
       return 'image/webp';
+    case 'image/avif':
+      return 'image/avif';
     default:
       return null;
   }
 }
 
-/** Sniffs PNG, JPEG, GIF, or WebP from leading magic bytes; returns null for SVG, HTML, text, or corrupted headers. */
+function isAvifBrand(bytes: Uint8Array, offset: number): boolean {
+  // Matches ISO BMFF AVIF brands 'avif' (still image) and 'avis' (animated image sequence).
+  return (
+    bytes[offset] === 0x61 &&
+    bytes[offset + 1] === 0x76 &&
+    bytes[offset + 2] === 0x69 &&
+    (bytes[offset + 3] === 0x66 || bytes[offset + 3] === 0x73)
+  );
+}
+
+function isAvifMagic(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 16) {
+    return false;
+  }
+  // ISO BMFF File Type Box ('ftyp'): uint32 BE boxSize + 'ftyp' + 4-byte major brand + 4-byte minor version.
+  if (bytes[4] !== 0x66 || bytes[5] !== 0x74 || bytes[6] !== 0x79 || bytes[7] !== 0x70) {
+    return false;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const boxSize = view.getUint32(0, false);
+  if (boxSize < 16 || boxSize % 4 !== 0) {
+    return false;
+  }
+  if (isAvifBrand(bytes, 8)) {
+    return true;
+  }
+  const boxEnd = Math.min(boxSize, bytes.byteLength);
+  for (let offset = 16; offset + 4 <= boxEnd; offset += 4) {
+    if (isAvifBrand(bytes, offset)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Sniffs PNG, JPEG, GIF, WebP, or AVIF from leading magic bytes; returns null for SVG, HTML, text, or corrupted headers. */
 export function sniffAvatarImageType(bytes: Uint8Array): AvatarAllowedType | null {
   if (bytes.byteLength >= 8) {
     if (
@@ -100,6 +135,9 @@ export function sniffAvatarImageType(bytes: Uint8Array): AvatarAllowedType | nul
   ) {
     return 'image/webp';
   }
+  if (isAvifMagic(bytes)) {
+    return 'image/avif';
+  }
   return null;
 }
 
@@ -127,7 +165,7 @@ export async function sniffAvatarFile(file: File, signal?: AbortSignal): Promise
 }
 
 function isPotentiallyAnimatedAvatarType(type: AvatarAllowedType): boolean {
-  return type === 'image/gif' || type === 'image/webp';
+  return type === 'image/gif' || type === 'image/webp' || type === 'image/avif';
 }
 
 function drawToCanvas(source: CanvasImageSource, targetWidth: number, targetHeight: number): HTMLCanvasElement | null {
@@ -281,7 +319,7 @@ function loadHtmlImage(url: string, signal?: AbortSignal): Promise<HTMLImageElem
 
 /**
  * Decodes an avatar file into an EXIF-oriented, memory-bounded working source paired with a preview URL.
- * For potentially animated formats (GIF and WebP), renders the decoded first frame to a static PNG blob URL
+ * For potentially animated formats (GIF, WebP, and AVIF), renders the decoded first frame to a static PNG blob URL
  * so the crop preview matches the static PNG output uploaded on save.
  * Callers MUST invoke returned `close()` when replacing, closing, or unmounting.
  */
@@ -471,8 +509,7 @@ function renderCanvasToPngBytes(
 }
 
 /**
- * Exports the cropped square region as a 512x512 PNG, automatically stepping down to 256x256 PNG
- * when the encoded PNG exceeds 1.5 MiB so the payload stays comfortably below the backend 2 MiB limit.
+ * Exports the cropped square region as a 256x256 PNG matching the server's normalized avatar dimensions.
  */
 export async function exportCroppedAvatarPng(
   decoded: DecodedAvatarSource,
@@ -480,12 +517,7 @@ export async function exportCroppedAvatarPng(
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   throwIfAborted(signal);
-  const fullPng = await renderCanvasToPngBytes(decoded.source, crop, AVATAR_OUTPUT_SIZE);
+  const pngBytes = await renderCanvasToPngBytes(decoded.source, crop, AVATAR_OUTPUT_SIZE);
   throwIfAborted(signal);
-  if (fullPng.byteLength <= AVATAR_EXPORT_MAX_BYTES) {
-    return fullPng;
-  }
-  const compactPng = await renderCanvasToPngBytes(decoded.source, crop, AVATAR_FALLBACK_OUTPUT_SIZE);
-  throwIfAborted(signal);
-  return compactPng;
+  return pngBytes;
 }

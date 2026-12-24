@@ -87,22 +87,93 @@ describe('avatarCropMath', () => {
   });
 });
 
+function buildFtypBox(
+  majorBrand: string,
+  compatibleBrands: readonly string[] = [],
+  declaredBoxSize?: number,
+  trailingBytes: readonly number[] = [],
+): Uint8Array<ArrayBuffer> {
+  const actualBoxSize = 16 + compatibleBrands.length * 4;
+  const totalSize = actualBoxSize + trailingBytes.length;
+  const bytes = new Uint8Array(totalSize);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, declaredBoxSize ?? actualBoxSize, false);
+  const encoder = new TextEncoder();
+  bytes.set(encoder.encode('ftyp'), 4);
+  bytes.set(encoder.encode(majorBrand), 8);
+  for (let i = 0; i < compatibleBrands.length; i++) {
+    const brand = compatibleBrands[i];
+    if (brand) {
+      bytes.set(encoder.encode(brand), 16 + i * 4);
+    }
+  }
+  if (trailingBytes.length > 0) {
+    bytes.set(trailingBytes, actualBoxSize);
+  }
+  return bytes;
+}
+
 describe('avatarCanvas sniffing and MIME normalization', () => {
-  it('normalizes legacy image/jpg and rejects unsupported declared types', () => {
+  it('normalizes legacy image/jpg and image/avif while rejecting unsupported declared types', () => {
     expect(normalizeDeclaredAvatarType('image/jpg')).toBe('image/jpeg');
     expect(normalizeDeclaredAvatarType(' IMAGE/PNG ')).toBe('image/png');
+    expect(normalizeDeclaredAvatarType('image/avif')).toBe('image/avif');
+    expect(normalizeDeclaredAvatarType(' IMAGE/AVIF ')).toBe('image/avif');
+    expect(normalizeDeclaredAvatarType('image/heic')).toBeNull();
     expect(normalizeDeclaredAvatarType('image/svg+xml')).toBeNull();
     expect(normalizeDeclaredAvatarType('text/plain')).toBeNull();
   });
 
-  it('sniffs PNG, JPEG, GIF, and WebP magic bytes and rejects SVG/text/truncated inputs', () => {
+  it('sniffs PNG, JPEG, GIF, WebP, and AVIF magic bytes and rejects SVG/text/truncated inputs', () => {
     expect(sniffAvatarImageType(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe('image/png');
     expect(sniffAvatarImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe('image/jpeg');
     expect(sniffAvatarImageType(new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]))).toBe('image/gif');
     expect(
       sniffAvatarImageType(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])),
     ).toBe('image/webp');
+    expect(sniffAvatarImageType(buildFtypBox('avif'))).toBe('image/avif');
+    expect(sniffAvatarImageType(buildFtypBox('avis'))).toBe('image/avif');
+    expect(sniffAvatarImageType(buildFtypBox('mif1', ['miaf', 'avif']))).toBe('image/avif');
+    expect(sniffAvatarImageType(buildFtypBox('msf1', ['mif1', 'avis']))).toBe('image/avif');
+    expect(
+      sniffAvatarImageType(buildFtypBox('mif1', ['miaf', 'MA1B', 'iso8', 'isom', 'mp41', 'mp42', 'msf1', 'avif'])),
+    ).toBe('image/avif');
+
+    // Non-zero byteOffset subarrays must be decoded relative to their slice start.
+    const rawAvif = buildFtypBox('mif1', ['avif']);
+    const padded = new Uint8Array(4 + rawAvif.byteLength);
+    padded.set(rawAvif, 4);
+    expect(sniffAvatarImageType(padded.subarray(4))).toBe('image/avif');
+
     expect(sniffAvatarImageType(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeNull();
     expect(sniffAvatarImageType(new Uint8Array([0x89, 0x50, 0x4e]))).toBeNull();
+  });
+
+  it('rejects non-AVIF ISO BMFF brands and malformed or out-of-bounds ftyp box sizes', () => {
+    expect(sniffAvatarImageType(buildFtypBox('heic', ['mif1', 'heic', 'heix']))).toBeNull();
+    expect(sniffAvatarImageType(buildFtypBox('mif1', ['heic', 'miaf']))).toBeNull();
+    expect(sniffAvatarImageType(buildFtypBox('mp42', ['isom', 'mp41']))).toBeNull();
+    expect(sniffAvatarImageType(buildFtypBox('qt  ', ['qt  ']))).toBeNull();
+
+    // Box sizes below 16 bytes (including 0 and 64-bit extended size sentinel 1) are rejected even if 'avif' sits at bytes 8..11.
+    expect(sniffAvatarImageType(buildFtypBox('avif', [], 0))).toBeNull();
+    expect(sniffAvatarImageType(buildFtypBox('avif', [], 1))).toBeNull();
+    expect(sniffAvatarImageType(buildFtypBox('avif', [], 12))).toBeNull();
+    expect(sniffAvatarImageType(buildFtypBox('avif', [], 15))).toBeNull();
+
+    // Non-4-byte-aligned box sizes (including 0xffffffff) are rejected.
+    expect(sniffAvatarImageType(buildFtypBox('avif', [], 17))).toBeNull();
+    expect(sniffAvatarImageType(buildFtypBox('avif', [], 0xffffffff))).toBeNull();
+
+    // Huge aligned box sizes are bounded safely to the slice length without hanging or reading out of bounds.
+    expect(sniffAvatarImageType(buildFtypBox('mp42', ['isom', 'mp41'], 0xfffffffc))).toBeNull();
+
+    // Trailing 'avif' bytes outside declared ftyp boxSize must not be scanned as compatible brands.
+    const avifAscii = Array.from(new TextEncoder().encode('avif'));
+    expect(sniffAvatarImageType(buildFtypBox('mif1', [], 16, avifAscii))).toBeNull();
+
+    // Truncated ftyp headers (< 16 bytes) and truncated trailing compatible brands are handled safely.
+    expect(sniffAvatarImageType(buildFtypBox('avif').subarray(0, 12))).toBeNull();
+    expect(sniffAvatarImageType(buildFtypBox('mif1', ['miaf', 'avif']).subarray(0, 22))).toBeNull();
   });
 });
