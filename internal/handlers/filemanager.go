@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/labstack/echo/v4"
@@ -20,6 +21,7 @@ import (
 	"github.com/felinics/memoh/internal/apperror"
 	"github.com/felinics/memoh/internal/attachment"
 	"github.com/felinics/memoh/internal/bots"
+	"github.com/felinics/memoh/internal/errlog"
 	"github.com/felinics/memoh/internal/errs"
 	"github.com/felinics/memoh/internal/httpx"
 	"github.com/felinics/memoh/internal/workspace"
@@ -486,21 +488,44 @@ func (h *ContainerdHandler) FSDownload(c echo.Context) error {
 	if err != nil {
 		return fsHTTPError(err)
 	}
-	defer func() { _ = rc.Close() }()
-
-	data, err := io.ReadAll(rc)
-	if err != nil {
-		return errs.Wrap(err, "read file")
+	var size int64
+	if strings.HasPrefix(entry.GetMode(), "-") {
+		size = entry.GetSize()
 	}
+	return h.streamDownload(c, rc, path.Base(containerPath), size)
+}
 
-	fileName := path.Base(containerPath)
+func (h *ContainerdHandler) streamDownload(c echo.Context, rc io.ReadCloser, fileName string, size int64) error {
+	defer func() { _ = rc.Close() }()
 	contentType := mime.TypeByExtension(path.Ext(fileName))
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
 
-	c.Response().Header().Set("Content-Disposition", attachmentDisposition(fileName))
-	return c.Blob(http.StatusOK, contentType, data)
+	res := c.Response()
+	res.Header().Set("Content-Disposition", attachmentDisposition(fileName))
+	res.Header().Set(echo.HeaderContentType, contentType)
+	// Stat precedes ReadRaw. Bound a growing file to its advertised length
+	// and report premature EOF instead of treating a short read as success.
+	if size > 0 {
+		res.Header().Set(echo.HeaderContentLength, strconv.FormatInt(size, 10))
+		res.WriteHeader(http.StatusOK)
+		_, err := io.CopyN(res, rc, size)
+		return err
+	}
+
+	// A zero stat size can still yield data. Without a length, a normal
+	// return after a read failure would finalize a truncated response.
+	if err := c.Stream(http.StatusOK, contentType, rc); err != nil {
+		ctx := c.Request().Context()
+		if ctx.Err() != nil {
+			return err
+		}
+		result := errlog.Event(ctx, "workspace.download", err, errlog.Options{})
+		h.logger.LogAttrs(ctx, result.Level, "download interrupted", result.Attrs()...)
+		panic(http.ErrAbortHandler)
+	}
+	return nil
 }
 
 // FSArchive godoc

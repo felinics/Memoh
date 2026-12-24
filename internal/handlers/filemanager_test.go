@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
@@ -583,4 +585,106 @@ func buildTarGzArchive(t *testing.T, files map[string]string, dirs []string) []b
 		t.Fatalf("gzip close: %v", err)
 	}
 	return buf.Bytes()
+}
+
+func TestFSDownloadEmptyFile(t *testing.T) {
+	env := newSkillsTestEnv(t)
+	env.writeBinaryFile(t, "/data/empty.bin", nil)
+	rec, err := env.callFileManager(t, http.MethodGet, "/bots/:bot_id/container/fs/download?path=/data/empty.bin", nil, env.handler.FSDownload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+		t.Fatalf("empty download: status=%d, size=%d, headers=%v", rec.Code, rec.Body.Len(), rec.Header())
+	}
+}
+
+// The producer withholds the last byte until the HTTP client has read
+// the first block. A handler that buffers through EOF cannot make progress.
+func TestFSDownloadStreamsBeforeEOF(t *testing.T) {
+	first := bytes.Repeat([]byte("x"), 64<<10)
+	for _, tc := range []struct {
+		name      string
+		size      int64
+		interrupt bool
+	}{
+		{"growing", int64(len(first) + 1), false},
+		{"initially empty", 0, false},
+		{"truncated", int64(len(first) + 1), true},
+		{"unknown length interrupted", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			h := &ContainerdHandler{logger: slog.New(slog.DiscardHandler)}
+			e := echo.New()
+			e.GET("/", func(c echo.Context) error {
+				return h.streamDownload(c, reader, "file.bin", tc.size)
+			})
+			server := httptest.NewServer(e)
+			defer server.Close()
+			defer func() { _ = writer.Close() }()
+			go func() { _, _ = writer.Write(first) }()
+			client := server.Client()
+			client.Timeout = 5 * time.Second
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = res.Body.Close() }()
+			if res.StatusCode != http.StatusOK || (tc.size > 0 && res.ContentLength != tc.size) {
+				t.Fatalf("status %d, length %d", res.StatusCode, res.ContentLength)
+			}
+			buf := make([]byte, 1)
+			if _, err := io.ReadFull(res.Body, buf); err != nil || buf[0] != 'x' {
+				t.Fatalf("first byte: %v, %v", buf, err)
+			}
+			if tc.interrupt {
+				if tc.size > 0 {
+					_ = writer.Close()
+				} else {
+					_ = writer.CloseWithError(errors.New("bridge interrupted"))
+				}
+			} else {
+				// A positive size limits the response to one more byte.
+				_, _ = writer.Write([]byte("yz"))
+				_ = writer.Close()
+			}
+			tail, err := io.ReadAll(res.Body)
+			if tc.interrupt {
+				if err == nil || !bytes.Equal(tail, first[1:]) {
+					t.Fatalf("interrupted: read %d remaining bytes, err=%v", len(tail), err)
+				}
+				return
+			}
+			want := "yz"
+			if tc.size > 0 {
+				want = "y"
+			}
+			if err != nil || !bytes.Equal(tail, append(first[1:], want...)) {
+				t.Fatalf("read %d remaining bytes, err=%v", len(tail), err)
+			}
+		})
+	}
+}
+
+func TestStreamDownloadClosesReaderOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reader, writer := io.Pipe()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	c := echo.New().NewContext(req, httptest.NewRecorder())
+	h := &ContainerdHandler{logger: slog.New(slog.DiscardHandler)}
+	// The bridge read unblocks with the request error on cancellation.
+	cancel()
+	_ = writer.CloseWithError(ctx.Err())
+	if err := h.streamDownload(c, reader, "file.bin", 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+	if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("download reader not closed: %v", err)
+	}
 }
