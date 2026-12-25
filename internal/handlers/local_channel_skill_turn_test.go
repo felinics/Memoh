@@ -12,6 +12,8 @@ import (
 	"github.com/felinics/memoh/internal/accounts"
 	"github.com/felinics/memoh/internal/agent/application"
 	sessionruntime "github.com/felinics/memoh/internal/agent/runtime/session"
+	"github.com/felinics/memoh/internal/agent/runtime/session/ledger"
+	chatview "github.com/felinics/memoh/internal/agent/view"
 	"github.com/felinics/memoh/internal/apperror"
 	"github.com/felinics/memoh/internal/bots"
 	"github.com/felinics/memoh/internal/channel"
@@ -19,6 +21,7 @@ import (
 	sessionpkg "github.com/felinics/memoh/internal/chat/thread"
 	"github.com/felinics/memoh/internal/db/postgres/sqlc"
 	skillset "github.com/felinics/memoh/internal/skills"
+	"github.com/felinics/memoh/internal/testutil/sessionledger"
 )
 
 func skillTurnHandler() (*LocalChannelHandler, *lockedBuffer, string, string, string) {
@@ -209,5 +212,62 @@ func TestWSSkillHistoryUsesAdmittedTurn(t *testing.T) {
 	}
 	if !a.chatRequest.UserMessagePersisted || a.chatRequest.PersistedUserMessageID != "user-message" {
 		t.Fatal("execution must reuse the persisted message")
+	}
+}
+
+// Even a failed history write consumes the invocation. Redelivery identifies
+// that failed run, while a new send can use the same session immediately.
+func TestWSSkillFailedAdmissionReplayAndFreshSend(t *testing.T) {
+	t.Parallel()
+	runs := sessionledger.New()
+	manager := sessionruntime.NewManager(sessionruntime.NewMemoryBackend(), sessionruntime.Options{
+		OwnerID: "owner-ws-skill", Ledger: runs, Fence: failureCharFence{},
+	})
+	t.Cleanup(func() { _ = manager.Close() })
+	store := &skillHistoryStore{err: errors.New("write failed")}
+	logger := slog.New(slog.DiscardHandler)
+	h := &LocalChannelHandler{
+		logger: logger, sessionRuntime: manager,
+		agentService: application.NewService(logger, nil, nil, store, nil, nil, nil, time.UTC, time.Second),
+	}
+	submission := wsSubmission{Kind: "message", SessionID: wsAdmissionSessionID, Text: "help", Skills: []string{"alpha"}}
+	admit := func(id string) (wsRunAdmission, bool, []map[string]any) {
+		t.Helper()
+		activation := &application.SkillActivation{Skills: []application.SkillActivationSkill{{Name: "alpha"}}, Prompt: submission.Text}
+		a := wsMessageAdmission{
+			handler: h, botID: wsAdmissionBotID,
+			request: chatview.UITurn{Role: "user", Text: submission.Text, ExternalMessageID: id, SkillActivation: activation},
+			chatRequest: application.ChatRequest{
+				BotID: wsAdmissionBotID, ThreadID: submission.SessionID, ExternalMessageID: id,
+				UserMessageKind: application.UserMessageKindSkillActivation, UserVisibleText: submission.Text, Query: submission.Text,
+				SkillActivation: activation, WorkspaceTarget: &application.WorkspaceTarget{},
+			},
+		}
+		return admitWSTestTurn(t, h, wsTurn(id, submission.SessionID), submission.encode(), a.build)
+	}
+
+	if _, ok, frames := admit("inv-1"); ok || len(frames) != 1 || frames[0]["type"] != "error" || len(store.writes) != 1 {
+		t.Fatalf("failed send: ok=%v frames=%v write attempts=%d", ok, frames, len(store.writes))
+	}
+	failed, err := runs.GetByInvocation(t.Context(), submission.SessionID, "inv-1")
+	if err != nil || failed.State != ledger.StateFailed || failed.RunID != store.writes[0].RunID {
+		t.Fatalf("failed run: %+v, %v", failed, err)
+	}
+
+	store.err = nil
+	replay, ok, frames := admit("inv-1")
+	if !ok || replay.Execute || len(store.writes) != 1 || len(frames) != 1 ||
+		frames[0]["type"] != "run_accepted" || frames[0]["duplicate"] != true ||
+		frames[0]["run_id"] != failed.RunID || frames[0]["turn_id"] != failed.TurnID {
+		t.Fatalf("replay: %+v frames=%v write attempts=%d", replay, frames, len(store.writes))
+	}
+
+	fresh, ok, frames := admit("inv-2")
+	if !ok || !fresh.Execute || fresh.RunID == failed.RunID || fresh.TurnID == failed.TurnID || len(store.writes) != 2 {
+		t.Fatalf("fresh send: %+v frames=%v write attempts=%d", fresh, frames, len(store.writes))
+	}
+	if got := store.writes[1]; got.ExternalMessageID != "inv-2" || got.RunID != fresh.RunID || got.TurnID != fresh.TurnID ||
+		got.TurnPosition == nil || *got.TurnPosition != fresh.Accepted.TurnPosition || *got.TurnPosition <= failed.TurnPosition {
+		t.Fatalf("fresh history write = %+v, want the new admission %+v", got, fresh.Accepted)
 	}
 }
