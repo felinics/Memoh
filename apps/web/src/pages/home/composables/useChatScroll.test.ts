@@ -507,14 +507,15 @@ describe('useChatScroll gesture and layout handling', () => {
     expect(harness.scrollTo).not.toHaveBeenCalled()
   })
 
-  it('resumes deferred follow after touchcancel settles without upward escape', () => {
+  it.each(['before', 'after'])('resumes follow when the last resize occurs %s touchcancel without upward escape', (order) => {
     const harness = mountHarness([userMessage('user-1')])
     harness.scrollTo.mockClear()
 
     harness.viewport.dispatchEvent(touchEvent('touchstart', { clientX: 180, clientY: 400 }))
-    window.dispatchEvent(new Event('touchcancel'))
+    if (order === 'after') window.dispatchEvent(new Event('touchcancel'))
     harness.geometry.scrollHeight = 1_080
     ResizeObserverMock.instances[0]?.trigger(harness.content)
+    if (order === 'before') window.dispatchEvent(new Event('touchcancel'))
     expect(harness.scrollTo).not.toHaveBeenCalled()
 
     harness.viewport.dispatchEvent(new Event('scrollend'))

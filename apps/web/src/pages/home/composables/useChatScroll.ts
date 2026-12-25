@@ -1087,7 +1087,7 @@ export function useChatScroll(options: UseChatScrollOptions) {
     // scrolling (including on iOS WebKit before TOUCH_ESCAPE_SLOP_PX is hit);
     // hold off stickToBottomNow briefly so ResizeObserver (address bar resize)
     // or streaming mutations cannot kill the incoming fling.
-    stickDeferred = false
+    // Preserve any resize deferred before handoff. An upward scroll clears it.
     touchMovedVertically = false
     resetTouchGesture()
     clearTouchCancelDefer()
