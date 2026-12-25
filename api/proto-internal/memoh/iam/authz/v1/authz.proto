@@ -26,6 +26,8 @@ message ResolveAccessResponse {
   string tenant_status = 9;
   repeated string permissions = 10;
   int32 cache_ttl_seconds = 11;
+  // Canonical user TypeID ("usr_...") of the tenant API key issuer, when applicable.
+  string credential_issuer_id = 12;
 }
 
 message GetTenantLifecycleStateRequest {

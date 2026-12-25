@@ -388,6 +388,16 @@ func TestStoreFourTierEvaluationClientVisibleAndTelemetry(t *testing.T) {
 		t.Fatal("expected CredentialTenantAPIKey ActorID not to be treated as UserID")
 	}
 
+	ctxMachineCred := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialMachine,
+		ActorID:        allowedUser,
+		TenantID:       otherTenant,
+	})
+	if store.IsReleaseEnabled(ctxMachineCred, "exp.tenant_feature", uuid.Nil(), true) {
+		t.Fatal("expected CredentialMachine ActorID not to be treated as UserID")
+	}
+
 	// Verify telemetry recording on WideEvent and active OTel span through production NewAllowlistExporter.
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(telemetry.NewAllowlistExporter(exporter)))

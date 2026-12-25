@@ -317,39 +317,44 @@ func bindInternalSpanTelemetry(ctx context.Context) {
 	span.SetAttributes(attrs...)
 }
 
-func authorizeCustomerProcedure(ctx context.Context, rule MethodRule) error {
+func authorizeCustomerAccess(ctx context.Context, rule MethodRule) error {
 	if rule.Auth == commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC {
 		return nil
 	}
 	if rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED {
-		return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeUnannotatedProcedure, "procedure missing authorization policy"))
+		return apperr.New(apperr.KindPermissionDenied, codeUnannotatedProcedure, "procedure missing authorization policy")
 	}
 	switch rule.Scope {
 	case commonv1.AuthScope_AUTH_SCOPE_ACCOUNT:
-		if err := authctx.AuthorizeAccount(ctx, rule.AllowMachine, rule.Permission); err != nil {
-			return ToConnectError(ctx, err)
-		}
-		return nil
+		return authctx.AuthorizeAccount(ctx, rule.AllowMachine, rule.Permission)
 	case commonv1.AuthScope_AUTH_SCOPE_TENANT:
-		if err := authctx.AuthorizeTenant(ctx, rule.AllowMachine, rule.Permission); err != nil {
-			return ToConnectError(ctx, err)
-		}
-		return nil
+		return authctx.AuthorizeTenant(ctx, rule.AllowMachine, rule.Permission)
 	case commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED:
-		return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeInvalidCustomerPolicy, "customer procedure requires explicit auth scope"))
+		return apperr.New(apperr.KindPermissionDenied, codeInvalidCustomerPolicy, "customer procedure requires explicit auth scope")
 	default:
-		return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeInvalidCustomerPolicy, "unsupported customer auth scope"))
+		return apperr.New(apperr.KindPermissionDenied, codeInvalidCustomerPolicy, "unsupported customer auth scope")
 	}
 }
 
-func authorizeStaffProcedure(ctx context.Context, rule MethodRule) error {
+func authorizeCustomerProcedure(ctx context.Context, rule MethodRule) error {
+	if err := authorizeCustomerAccess(ctx, rule); err != nil {
+		return ToConnectError(ctx, err)
+	}
+	return nil
+}
+
+func authorizeStaffAccess(ctx context.Context, rule MethodRule) error {
 	if rule.Auth == commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC {
 		return nil
 	}
 	if rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED {
-		return ToConnectError(ctx, apperr.New(apperr.KindPermissionDenied, codeUnannotatedProcedure, "procedure missing authorization policy"))
+		return apperr.New(apperr.KindPermissionDenied, codeUnannotatedProcedure, "procedure missing authorization policy")
 	}
-	if err := authctx.AuthorizeStaff(ctx, rule.Permission); err != nil {
+	return authctx.AuthorizeStaff(ctx, rule.Permission)
+}
+
+func authorizeStaffProcedure(ctx context.Context, rule MethodRule) error {
+	if err := authorizeStaffAccess(ctx, rule); err != nil {
 		return ToConnectError(ctx, err)
 	}
 	return nil

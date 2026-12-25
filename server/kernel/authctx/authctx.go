@@ -18,7 +18,7 @@ const (
 	PlaneCustomer Plane = "customer"
 	// PlaneStaff indicates an authenticated platform staff session on the admin plane.
 	PlaneStaff Plane = "staff"
-	// PlaneMachine indicates a machine credential (PAT, tenant API key, or Workspace credential).
+	// PlaneMachine indicates a machine credential (PAT, tenant API key, or resource-bound machine credential).
 	PlaneMachine Plane = "machine"
 )
 
@@ -30,8 +30,8 @@ const (
 	CredentialPAT CredentialKind = "pat"
 	// CredentialTenantAPIKey identifies a tenant-scoped API key.
 	CredentialTenantAPIKey CredentialKind = "tenant_api_key" // #nosec G101 -- public credential-kind discriminator, not secret material.
-	// CredentialWorkspace identifies a credential bound to one Workspace, held by its daemon.
-	CredentialWorkspace CredentialKind = "workspace"
+	// CredentialMachine identifies a non-human, resource-bound machine credential.
+	CredentialMachine CredentialKind = "machine"
 	// CredentialStaffSession identifies an admin-plane staff session.
 	CredentialStaffSession CredentialKind = "staff_session"
 	// CredentialStaffPAT identifies an admin-plane personal access token bound to a human staff user.
@@ -153,9 +153,22 @@ func IsStaffMachineCredential(k CredentialKind) bool {
 	return k == CredentialStaffPAT || k == CredentialStaffServiceKey
 }
 
+// IsUserPrincipal reports whether k identifies a human customer credential whose ActorID is a user UUID
+// (an interactive customer session or user-bound PAT), excluding non-human keys and machine credentials.
+func (k CredentialKind) IsUserPrincipal() bool {
+	return k == CredentialSession || k == CredentialPAT
+}
+
+// IsUserPrincipal reports whether ac carries a human customer user UUID in ActorID
+// (an interactive customer session or user-bound PAT on the customer/machine plane),
+// excluding non-human tenant API keys, resource-bound machine credentials, staff principals, and anonymous callers.
+func (ac AuthContext) IsUserPrincipal() bool {
+	return ac.IsCustomerActor()
+}
+
 // IsCustomerActor reports whether ac represents a human customer identity authenticated via
 // either an interactive customer browser session or a user-bound personal access token
-// (explicitly excluding non-human tenant API keys, staff principals, and anonymous callers).
+// (explicitly excluding non-human tenant API keys, resource-bound machine credentials, staff principals, and anonymous callers).
 func (ac AuthContext) IsCustomerActor() bool {
 	if ac.ActorID == uuid.Nil() {
 		return false

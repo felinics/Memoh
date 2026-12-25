@@ -29,7 +29,7 @@ func (s *Store) ListTerminalsFinishedBefore(ctx context.Context, r db.GlobalRead
 // DeleteTerminalsFinishedBefore deletes those of ids that finished before cutoff and returns how many it deleted.
 func (s *Store) DeleteTerminalsFinishedBefore(ctx context.Context, tx db.Tx, tenantID uuid.UUID, ids []domain.TerminalID, cutoff time.Time) (int64, error) {
 	deleted, err := s.q.DeleteTerminalsFinishedBefore(ctx, raw.UnwrapTx(tx), sqlcgen.DeleteTerminalsFinishedBeforeParams{
-		TenantID: tenantID, Ids: terminalUUIDs(ids), Cutoff: &cutoff, BatchSize: int32(min(len(ids), math.MaxInt32)), // #nosec G115 -- bounded by min.
+		TenantID: tenantID, Ids: terminalUUIDs(ids), Cutoff: &cutoff, BatchSize: int32(min(len(ids), math.MaxInt32)),
 	})
 	return deleted, translateError(err)
 }

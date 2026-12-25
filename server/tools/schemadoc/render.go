@@ -65,7 +65,7 @@ type resolvedCluster struct {
 	Tables []*TableSchema
 }
 
-// RenderOSSDocs renders the 3 OSS bounded-context ".gen.md" documents from catalog.
+// RenderOSSDocs renders the 4 OSS bounded-context ".gen.md" documents from catalog.
 func RenderOSSDocs(catalog *SchemaCatalog, ossDocsDir string) []GeneratedDoc {
 	kernelTables := catalog.SortedTables(func(t *TableSchema) bool {
 		return t.Schema == schemaPublic && strings.HasPrefix(t.Name, "sys_")
@@ -75,6 +75,9 @@ func RenderOSSDocs(catalog *SchemaCatalog, ossDocsDir string) []GeneratedDoc {
 	})
 	notifTables := catalog.SortedTables(func(t *TableSchema) bool {
 		return t.Schema == schemaPublic && strings.HasPrefix(t.Name, "notif_")
+	})
+	workspaceTables := catalog.SortedTables(func(t *TableSchema) bool {
+		return t.Schema == schemaPublic && strings.HasPrefix(t.Name, "ws_")
 	})
 
 	return []GeneratedDoc{
@@ -108,6 +111,17 @@ func RenderOSSDocs(catalog *SchemaCatalog, ossDocsDir string) []GeneratedDoc {
 				"Auto-generated schema reference and entity-relationship diagram for Notifications (`public.notif_*`). Declarative `PARTITION OF` child tables are summarized on their parent partitioned table.",
 				catalog,
 				notifTables,
+				nil,
+			),
+		},
+		{
+			BaseDir: ossDocsDir,
+			RelPath: "domains/workspace/schema.gen.md",
+			Content: renderDomainDoc(
+				"Workspace Domain Schema (`public.ws_*`)",
+				"Auto-generated schema reference and entity-relationship diagram for Workspace registrations, credentials, grants, daemon instances, and process records (`public.ws_*`).",
+				catalog,
+				workspaceTables,
 				nil,
 			),
 		},

@@ -101,7 +101,7 @@ func child(t *testing.T, action string) *public.Command {
 		if !slices.Equal(spec.Args, []string{file, "-test.run=^TestCommandChild$", "--", action}) {
 			return nil, public.ErrStartFailed
 		}
-		// #nosec G204 -- Launch only this test binary as the child process.
+		//nolint:gosec // G204: launch only this test binary as the child process.
 		p := &localProcess{cmd: exec.CommandContext(context.WithoutCancel(ctx), file, "-test.run=^TestCommandChild$", "--", action), out: make(chan public.Output), done: make(chan struct{})}
 		p.cmd.Dir = spec.Dir
 		p.cmd.Env = append(os.Environ(), "WORKSPACE_COMMAND_CHILD=1")

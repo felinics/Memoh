@@ -344,8 +344,8 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate run 2 failed: %v", err)
 	}
-	if len(docsRun1) != 3 || len(docsRun2) != 3 {
-		t.Fatalf("expected three default targets, got %d and %d", len(docsRun1), len(docsRun2))
+	if len(docsRun1) != 4 || len(docsRun2) != 4 {
+		t.Fatalf("expected four default targets, got %d and %d", len(docsRun1), len(docsRun2))
 	}
 
 	byPath := make(map[string]string, len(docsRun1))
@@ -370,6 +370,10 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 			if diagramCount != 1 {
 				t.Errorf("expected 1 erDiagram in notifications/schema.gen.md, got %d", diagramCount)
 			}
+		case "domains/workspace/schema.gen.md":
+			if diagramCount != 1 {
+				t.Errorf("expected 1 erDiagram in workspace/schema.gen.md, got %d", diagramCount)
+			}
 		}
 	}
 
@@ -385,6 +389,21 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 	notifText := byPath["domains/notifications/schema.gen.md"]
 	if strings.Contains(notifText, "### `public.notif_deliveries_default`") || strings.Contains(notifText, "### `public.notif_inbox_items_default`") {
 		t.Errorf("partition children must be collapsed into parent notes in live Notifications doc")
+	}
+
+	wsText := byPath["domains/workspace/schema.gen.md"]
+	for _, wantTable := range []string{
+		"### `public.ws_workspaces`",
+		"### `public.ws_workspace_runtime`",
+		"### `public.ws_daemon_instances`",
+		"### `public.ws_workspace_credentials`",
+		"### `public.ws_workspace_grants`",
+		"### `public.ws_terminals`",
+		"### `public.ws_installation`",
+	} {
+		if !strings.Contains(wsText, wantTable) {
+			t.Errorf("expected %s in live Workspace schema doc", wantTable)
+		}
 	}
 
 	// Write to temp dir and verify -check succeeds against live output.

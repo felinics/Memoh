@@ -601,9 +601,10 @@ func (s *stubTransportService) ListPersonalAccessTokens(_ context.Context, in pu
 
 func (s *stubTransportService) ResolveAccess(_ context.Context, in credential.ResolveAccessInput) (credential.ResolveAccessResult, error) {
 	keyID := public.NewTenantAPIKeyID().String()
+	issuerID := public.NewUserID().String()
 	return credential.ResolveAccessResult{
 		Valid: true, Allowed: in.BearerToken == "good", Plane: authctx.PlaneMachine,
-		CredentialKind: authctx.CredentialTenantAPIKey, CredentialID: keyID, ActorID: keyID,
+		CredentialKind: authctx.CredentialTenantAPIKey, CredentialID: keyID, CredentialIssuerID: issuerID, ActorID: keyID,
 		TenantID: in.TenantID.String(), TenantStatus: string(public.TenantActive), Permissions: []string{string(public.PermTenantRead)},
 		CacheTTLSeconds: 15,
 	}, nil

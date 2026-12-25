@@ -31,5 +31,5 @@ mise run check                    # L2 full pre-PR gate (mod-tidy, fmt, lint, pr
 | **Workflow, AI Policy & PR Rules** | [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`mise.toml`](mise.toml) · [`SECURITY.md`](SECURITY.md) |
 | **Self-Hosting, Auth & Inbox** | [`docs/self-hosting.md`](docs/self-hosting.md) · [`docs/authentication.md`](docs/authentication.md) · [`docs/notifications-and-inbox.md`](docs/notifications-and-inbox.md) |
 | **Domain Layout & Scaffolding** | [`server/domains/_template/AGENTS.md`](server/domains/_template/AGENTS.md) |
-| **IAM, Notifications & Site Domains** | [`server/domains/iam/AGENTS.md`](server/domains/iam/AGENTS.md) · [`server/domains/notifications/AGENTS.md`](server/domains/notifications/AGENTS.md) · [`server/domains/site/AGENTS.md`](server/domains/site/AGENTS.md) |
+| **IAM, Notifications, Site & Workspace Domains** | [`server/domains/iam/AGENTS.md`](server/domains/iam/AGENTS.md) · [`server/domains/notifications/AGENTS.md`](server/domains/notifications/AGENTS.md) · [`server/domains/site/AGENTS.md`](server/domains/site/AGENTS.md) · [`server/domains/workspace/AGENTS.md`](server/domains/workspace/AGENTS.md) |
 | **Web Portal, SDK & Dev Fixtures** | [`packages/api-sdk/README.md`](packages/api-sdk/README.md) · [`deploy/dev/mock-oidc/config.template.yaml`](deploy/dev/mock-oidc/config.template.yaml) |

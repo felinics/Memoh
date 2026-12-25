@@ -318,7 +318,7 @@ func (r *ServiceRegistrar) buildMountedHandler(
 	subMux := http.NewServeMux()
 	connecthttp.Mount(subMux, srv, mountOpts...)
 	r.recordServicePath(prefix)
-	return prefix, procs, r.refuseUnauthenticatedUpgrade(wrapConnectHandler(subMux)), true
+	return prefix, procs, r.authorizeWebSocketUpgrade(wrapConnectHandler(subMux)), true
 }
 
 func (r *ServiceRegistrar) recordDescriptor(sd protoreflect.ServiceDescriptor) {

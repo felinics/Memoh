@@ -4,6 +4,7 @@ package memoh.workspace.v1;
 
 import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
+import "memoh/workspace/v1/types.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
 
@@ -15,7 +16,7 @@ message Process {
   google.protobuf.Timestamp created_at = 3;
   bool kill_requested = 4;
   // Absent until a final outcome is recorded. A lost outcome cannot justify a retry.
-  optional string result = 5;
+  optional ProcessResult result = 5;
   optional int32 exit_code = 6;
   string signal = 7;
   string failure_reason = 8;
@@ -68,20 +69,20 @@ message SendInputRequest {
   bytes data = 3;
 }
 message SendInputResponse {
-  // ok means input accepted, failed means not applied, unknown must not be retried blindly.
-  string outcome = 1;
+  // OK means input accepted, FAILED means not applied, UNKNOWN must not be retried blindly.
+  InputOutcome outcome = 1;
 }
 message CloseStdinRequest {
   string workspace_id = 1;
   string process_ref = 2;
 }
 message CloseStdinResponse {
-  string outcome = 1;
+  InputOutcome outcome = 1;
 }
 message ReadOutputRequest {
   string workspace_id = 1;
   string process_ref = 2;
-  string channel = 3;
+  OutputChannel channel = 3;
   int64 byte_offset = 4;
   int32 max_bytes = 5;
 }

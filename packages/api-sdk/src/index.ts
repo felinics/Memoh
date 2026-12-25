@@ -752,6 +752,25 @@ export {
 } from "./gen/memoh/notifications/v1/notification_pb.js";
 
 export {
+  EnvironmentAvailability,
+  EnvironmentAvailabilitySchema,
+  InputOutcome,
+  InputOutcomeSchema,
+  OutputChannel,
+  OutputChannelSchema,
+  ProcessResult,
+  ProcessResultSchema,
+  WorkspaceAccessLevel,
+  WorkspaceAccessLevelSchema,
+  WorkspaceKind,
+  WorkspaceKindSchema,
+  WorkspaceLifecycle,
+  WorkspaceLifecycleSchema,
+  WorkspaceOwnership,
+  WorkspaceOwnershipSchema,
+} from "./gen/memoh/workspace/v1/types_pb.js";
+
+export {
   CreateWorkspaceRequestSchema,
   CreateWorkspaceResponseSchema,
   DeleteWorkspaceRequestSchema,

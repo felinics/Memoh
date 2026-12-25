@@ -103,8 +103,6 @@ type wiredServices struct {
 
 // Dependencies supplies explicit runtime collaborators for constructing the IAM module.
 type Dependencies struct {
-	// MemberRemoval cleans up dependent grants before a membership deletion commits.
-	MemberRemoval iamspi.MemberRemoval
 	// Pool is the tenant-scoped runtime PostgreSQL connection pool (role_app_tenant).
 	Pool *db.Pool
 	// SystemReader executes cross-tenant read-only queries under role_system_ro for background consumers.
@@ -137,8 +135,8 @@ type Dependencies struct {
 	Logger *slog.Logger
 	// Now optionally overrides the UTC clock (defaults to time.Now().UTC()).
 	Now func() time.Time
-	// Extension injects SPI tenant admission middlewares, signup admission provider, extra identity providers,
-	// permission contributors, and outbound transactional mailer.
+	// Extension injects SPI tenant admission middlewares, member removal hooks, signup admission provider,
+	// extra identity providers, permission contributors, and outbound transactional mailer.
 	Extension iamspi.Extension
 }
 
@@ -308,8 +306,8 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	}
 
 	tenantSvc := tenant.New(tenant.Deps{
-		MemberRemoval: w.deps.MemberRemoval,
-		Tx:            w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
+		MemberRemovalHooks: w.deps.Extension.MemberRemovalHooks,
+		Tx:                 w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
 		Store: w.store, Avatars: tenantAvatars,
 		SignupAdmission: w.deps.Extension.SignupAdmission, Events: w.deps.Events, Jobs: w.deps.Jobs, Flags: w.deps.Flags, Mailer: w.mailer,
 		Middlewares: w.deps.Extension.TenantAdmissionMiddlewares, Sessions: w.sessions, Security: w.security,

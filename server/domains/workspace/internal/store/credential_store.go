@@ -16,7 +16,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 )
 
-const gucCredentialDigest = "app.workspace_credential_sha256" // #nosec G101 -- transaction setting name, not secret material.
+const gucCredentialDigest = "app.workspace_credential_sha256" //nolint:gosec // G101: transaction setting name, not secret material.
 
 // InsertCredential stores a credential with its token digest. A Workspace that
 // already has an active credential is a conflict.

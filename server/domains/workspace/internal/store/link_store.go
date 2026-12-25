@@ -205,8 +205,11 @@ func toTerminals(rows []sqlcgen.WsTerminal, err error) ([]domain.Terminal, error
 // AdvanceGeneration makes epoch the connection generation of a Workspace. It returns false if a later connection has
 // been activated.
 func (s *Store) AdvanceGeneration(ctx context.Context, tx db.Tx, tenantID uuid.UUID, workspaceID public.WorkspaceID, epoch uint64) (bool, error) {
+	if epoch > domain.MaxBootSequence {
+		return false, apperr.FieldError(public.CodeInvalidInput, "invalid connection epoch", "epoch", apperr.ViolationInvalidFormat, "epoch must fit PostgreSQL BIGINT")
+	}
 	advanced, err := s.q.AdvanceConnectionGeneration(ctx, raw.UnwrapTx(tx), sqlcgen.AdvanceConnectionGenerationParams{
-		TenantID: tenantID, WorkspaceID: workspaceID.UUID(), Generation: int64(epoch), // #nosec G115 -- epochs are assigned from a BIGINT column.
+		TenantID: tenantID, WorkspaceID: workspaceID.UUID(), Generation: int64(epoch),
 	})
 	return advanced > 0, translateError(err)
 }

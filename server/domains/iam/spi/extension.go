@@ -7,6 +7,9 @@ import "strings"
 type Extension struct {
 	// TenantAdmissionMiddlewares supplies same-transaction read-only admission guards for tenant lifecycle mutations.
 	TenantAdmissionMiddlewares TenantAdmissionMiddlewares
+	// MemberRemovalHooks registers same-transaction cleanup hooks invoked in order inside
+	// RemoveMemberTx while holding the tenant row lock.
+	MemberRemovalHooks []MemberRemovalHook
 	// IdentityProviders registers additional or custom external OAuth/OIDC identity providers.
 	IdentityProviders []IdentityProvider
 	// PermissionContributors contributes additional tenant, account, role, and lifeline RBAC rules.
@@ -23,12 +26,18 @@ type Extension struct {
 }
 
 // MergeExtensions combines multiple IAM extensions in order.
-// Middleware lists, identity providers, and permission contributors are concatenated (skipping nil entries),
-// while the last non-nil Mailer, SignupAdmission, and non-empty RestrictedSignupRedirectPath win.
+// Middleware lists, member removal hooks, identity providers, and permission contributors are concatenated
+// (skipping nil entries), while the last non-nil Mailer, SignupAdmission, and non-empty
+// RestrictedSignupRedirectPath win.
 func MergeExtensions(exts ...Extension) Extension {
 	var out Extension
 	for _, ext := range exts {
 		out.TenantAdmissionMiddlewares = MergeTenantAdmissionMiddlewares(out.TenantAdmissionMiddlewares, ext.TenantAdmissionMiddlewares)
+		for _, h := range ext.MemberRemovalHooks {
+			if h != nil {
+				out.MemberRemovalHooks = append(out.MemberRemovalHooks, h)
+			}
+		}
 		for _, p := range ext.IdentityProviders {
 			if p != nil {
 				out.IdentityProviders = append(out.IdentityProviders, p)

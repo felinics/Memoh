@@ -39,17 +39,18 @@ type ResolveAccessInput struct {
 
 // ResolveAccessResult carries the verified principal and tenant authorization decision for an internal gateway.
 type ResolveAccessResult struct {
-	Valid           bool
-	Allowed         bool
-	Plane           authctx.Plane
-	CredentialKind  authctx.CredentialKind
-	CredentialID    string
-	ActorID         string
-	TenantID        string
-	UserStatus      string
-	TenantStatus    string
-	Permissions     []string
-	CacheTTLSeconds int32
+	Valid              bool
+	Allowed            bool
+	Plane              authctx.Plane
+	CredentialKind     authctx.CredentialKind
+	CredentialID       string
+	CredentialIssuerID string
+	ActorID            string
+	TenantID           string
+	UserStatus         string
+	TenantStatus       string
+	Permissions        []string
+	CacheTTLSeconds    int32
 }
 
 func credentialCacheKey(kind authctx.CredentialKind, digest []byte) string {
@@ -231,18 +232,23 @@ func buildResolveAccessResult(ac authctx.AuthContext, in ResolveAccessInput) Res
 	if allowed {
 		ttl = int32(credentialNegativeTTL / time.Second)
 	}
+	var issuerID string
+	if ac.CredentialIssuerID != uuid.Nil() {
+		issuerID = public.FormatUserID(ac.CredentialIssuerID)
+	}
 	return ResolveAccessResult{
-		Valid:           true,
-		Allowed:         allowed,
-		Plane:           ac.Plane,
-		CredentialKind:  ac.CredentialKind,
-		CredentialID:    ac.CredentialID,
-		ActorID:         actorID,
-		TenantID:        tenantID,
-		UserStatus:      userStatus,
-		TenantStatus:    tenantStatus,
-		Permissions:     perms,
-		CacheTTLSeconds: ttl,
+		Valid:              true,
+		Allowed:            allowed,
+		Plane:              ac.Plane,
+		CredentialKind:     ac.CredentialKind,
+		CredentialID:       ac.CredentialID,
+		CredentialIssuerID: issuerID,
+		ActorID:            actorID,
+		TenantID:           tenantID,
+		UserStatus:         userStatus,
+		TenantStatus:       tenantStatus,
+		Permissions:        perms,
+		CacheTTLSeconds:    ttl,
 	}
 }
 

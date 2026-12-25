@@ -52,17 +52,18 @@ func (h *AuthzHandler) ResolveAccess(
 		return nil, err
 	}
 	return &iamauthzv1.ResolveAccessResponse{
-		Valid:           res.Valid,
-		Allowed:         res.Allowed,
-		Plane:           string(res.Plane),
-		CredentialKind:  string(res.CredentialKind),
-		CredentialId:    res.CredentialID,
-		ActorId:         res.ActorID,
-		TenantId:        res.TenantID,
-		UserStatus:      res.UserStatus,
-		TenantStatus:    res.TenantStatus,
-		Permissions:     res.Permissions,
-		CacheTtlSeconds: res.CacheTTLSeconds,
+		Valid:              res.Valid,
+		Allowed:            res.Allowed,
+		Plane:              string(res.Plane),
+		CredentialKind:     string(res.CredentialKind),
+		CredentialId:       res.CredentialID,
+		CredentialIssuerId: res.CredentialIssuerID,
+		ActorId:            res.ActorID,
+		TenantId:           res.TenantID,
+		UserStatus:         res.UserStatus,
+		TenantStatus:       res.TenantStatus,
+		Permissions:        res.Permissions,
+		CacheTtlSeconds:    res.CacheTTLSeconds,
 	}, nil
 }
 

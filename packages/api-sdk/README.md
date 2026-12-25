@@ -13,8 +13,6 @@ pnpm run generate
 
 `@bufbuild/protoc-gen-es` v2 emits both message schemas (`*Schema`) and Connect v2 service descriptors (`*Service`) into `src/gen/**`. Do not hand-edit `src/gen` or write raw `fetch` calls for RPCs; use generated descriptors, Connect clients, or Connect-Query hooks.
 
-Workspace clients use an opaque process reference. The Web SDK excludes the daemon connection and inter-server forwarding protocols. A lost start reply can leave the outcome unknown. Never automatically resubmit a start request.
-
 ## Transport & Client Usage
 
 ```ts
@@ -60,7 +58,7 @@ Consumers using `@connectrpc/connect-query` can pass the same `transport` to `Tr
 
 ## Subpath Entrypoints by Plane
 
-- `@memoh/api-sdk` (default `"."`): Customer/public services (`SiteService`, `AuthService`, `AccountService`, `TenantService`, `CredentialService`, `NotificationService`, `WorkspaceService`, `ProcessService` under `memoh.*.v1`), error normalization, stale-chunk reload recovery, and error-tracking helpers (`SAFE_UI_QUERY_KEYS`, `createLazyErrorTracker`, `createErrorTrackingInterceptor`, `createReactRootErrorHandlers`, `resolveSafeSentryTunnel`, `scrubErrorEvent`, `scrubBreadcrumb`, `scrubReplayEvent`, `scrubReplayRecordingEvent`). Never re-exports internal H2C services, browser Sentry runtime, or Session Replay into default bundles.
+- `@memoh/api-sdk` (default `"."`): Customer/public services (`SiteService`, `AuthService`, `AccountService`, `TenantService`, `CredentialService`, `NotificationService`, `WorkspaceService`, `ProcessService` under `memoh.*.v1`), error normalization, stale-chunk reload recovery, and error-tracking helpers (`SAFE_UI_QUERY_KEYS`, `createLazyErrorTracker`, `createErrorTrackingInterceptor`, `createReactRootErrorHandlers`, `resolveSafeSentryTunnel`, `scrubErrorEvent`, `scrubBreadcrumb`, `scrubReplayEvent`, `scrubReplayRecordingEvent`). Never re-exports internal H2C services, the daemon link protocol (`memoh.workspace.link.v1`), browser Sentry runtime, or Session Replay into default bundles.
 - `@memoh/api-sdk/errors`: Zero-runtime-SDK error normalization (`MemohApiError`, `parseApiError`, `parseHttpResponseError`, `partitionFieldViolations`, retry helpers).
 - `@memoh/api-sdk/internal`: Internal H2C service descriptors (`AuthzService` under `memoh.iam.authz.v1`) for trusted server/BFF TypeScript consumers (`:19090`).
 - `@memoh/api-sdk/build-options`: Zero-dependency Vite build helpers (`MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS`, `MEMOH_SENTRY_BUNDLE_DEFINES`, `createMemohSentryBundleDefines`) safe to import directly inside `vite.config.ts`.

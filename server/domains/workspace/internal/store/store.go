@@ -196,7 +196,7 @@ func toTerminal(row sqlcgen.WsTerminal) domain.Terminal {
 		AccessRevokedAt: row.AccessRevokedAt,
 		PTY:             domain.PTYSize{Rows: row.PtyRows, Cols: row.PtyCols},
 		ID:              domain.TerminalIDFromUUID(row.ID), TenantID: row.TenantID, WorkspaceID: public.WorkspaceIDFromUUID(row.WorkspaceID),
-		BootSequence:         uint64(row.BootSequence), // #nosec G115 -- the column is a positive BIGINT enforced by PostgreSQL.
+		BootSequence:         uint64(row.BootSequence), //nolint:gosec // G115: boot_sequence is a positive BIGINT enforced by PostgreSQL.
 		SpawnMayHaveBeenSent: row.SpawnMayHaveBeenSent,
 		KillRequested:        row.KillRequested, CreatedAt: row.CreatedAt, UnresolvedReported: row.UnresolvedReportedAt != nil,
 	}

@@ -97,6 +97,7 @@ type harnessConfig struct {
 	googleIDTokenVerifier iamspi.IDTokenVerifier
 	permContribs          []iamspi.PermissionContributor
 	middlewares           iamspi.TenantAdmissionMiddlewares
+	memberRemovalHooks    []iamspi.MemberRemovalHook
 	metrics               *metrics.Recorder
 	consumeMFAChallenge   func(ctx context.Context, ticketDigest []byte) (domain.MFAChallengeRecord, error)
 	generateSlug          func(displayName string) (string, error)
@@ -157,6 +158,10 @@ func withSettings(fn func(*shared.CustomerSettings)) harnessOption {
 
 func withFedSettings(fn func(*shared.FederationSettings)) harnessOption {
 	return func(c *harnessConfig) { fn(&c.fedSettings) }
+}
+
+func withMemberRemovalHooks(hooks ...iamspi.MemberRemovalHook) harnessOption {
+	return func(c *harnessConfig) { c.memberRemovalHooks = append(c.memberRemovalHooks, hooks...) }
 }
 
 func withRateSettings(s shared.RateLimitSettings) harnessOption {
@@ -331,25 +336,26 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 	}
 
 	h.tenantSvc = tenant.New(tenant.Deps{
-		Tx:              appPool,
-		SystemReader:    workerPool,
-		GlobalReader:    adminRO,
-		Store:           h.store,
-		SignupAdmission: admissionProvider,
-		Events:          h.pub,
-		Jobs:            h.enq,
-		Flags:           flags.NewStore(nil, nil),
-		Middlewares:     cfg.middlewares,
-		Sessions:        h.sessions,
-		Security:        h.security,
-		Mailer:          h.mailer,
-		Rates:           h.rates,
-		Policy:          h.policy,
-		Avatars:         tenantAvatars,
-		CursorSealer:    h.cursor,
-		Clock:           h.clock,
-		Settings:        h.settings,
-		GenerateSlug:    cfg.generateSlug,
+		MemberRemovalHooks: cfg.memberRemovalHooks,
+		Tx:                 appPool,
+		SystemReader:       workerPool,
+		GlobalReader:       adminRO,
+		Store:              h.store,
+		SignupAdmission:    admissionProvider,
+		Events:             h.pub,
+		Jobs:               h.enq,
+		Flags:              flags.NewStore(nil, nil),
+		Middlewares:        cfg.middlewares,
+		Sessions:           h.sessions,
+		Security:           h.security,
+		Mailer:             h.mailer,
+		Rates:              h.rates,
+		Policy:             h.policy,
+		Avatars:            tenantAvatars,
+		CursorSealer:       h.cursor,
+		Clock:              h.clock,
+		Settings:           h.settings,
+		GenerateSlug:       cfg.generateSlug,
 	})
 
 	h.factorSvc = factor.New(factor.Deps{

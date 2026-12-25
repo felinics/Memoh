@@ -434,9 +434,8 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     .filter((k) => /\.(admin|authz|ingress)\./.test(customerSdk[k]?.typeName ?? ""));
   assert.deepEqual(leakedSchemas, []);
 
-  for (const daemonPackage of ["link", "forwarding"]) {
-    assert.equal(existsSync(join(genMemohDir, "workspace", daemonPackage)), false);
-  }
+  assert.equal(existsSync(join(genMemohDir, "workspace", "link")), false);
+  assert.equal(existsSync(join(genMemohDir, "workspace", "forwarding")), false);
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "memoh", "template")), false);
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "template")), false);
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "memoh", "iam", "admin")), false);
@@ -451,9 +450,22 @@ test("GetProcess preserves the distinction between missing and zero result field
   assert.equal(pending.result, undefined);
   assert.equal(pending.exitCode, undefined);
   assert.equal(pending.stdoutOffset, undefined);
-  const exited = create(method.output, { process: { result: "exit", exitCode: 0, stdoutOffset: 0n } }).process;
+  const exited = create(method.output, {
+    process: { result: customerSdk.ProcessResult.EXIT, exitCode: 0, stdoutOffset: 0n },
+  }).process;
+  assert.equal(exited.result, customerSdk.ProcessResult.EXIT);
   assert.equal(exited.exitCode, 0);
   assert.equal(exited.stdoutOffset, 0n);
+
+  // Verify strong workspace enums are exported on the customer barrel.
+  assert.equal(customerSdk.WorkspaceKind.USER_MACHINE, 1);
+  assert.equal(customerSdk.WorkspaceOwnership.PERSONAL, 1);
+  assert.equal(customerSdk.WorkspaceOwnership.TENANT, 2);
+  assert.equal(customerSdk.WorkspaceLifecycle.REGISTERED, 1);
+  assert.equal(customerSdk.EnvironmentAvailability.ONLINE, 1);
+  assert.equal(customerSdk.WorkspaceAccessLevel.WRITE_EXECUTE, 4);
+  assert.equal(customerSdk.InputOutcome.OK, 1);
+  assert.equal(customerSdk.OutputChannel.STDOUT, 1);
 });
 
 test("./internal subpath exposes AuthzService and EventIngressService without customer/admin services", () => {

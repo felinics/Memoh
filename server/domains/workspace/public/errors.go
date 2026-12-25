@@ -31,9 +31,9 @@ const (
 	// CodeAccessRevoked means the process is no longer observable after revocation.
 	CodeAccessRevoked = "workspace.access_revoked"
 	// CodeCredentialRevoked tells a daemon that its Workspace credential was revoked and reconnecting cannot succeed.
-	CodeCredentialRevoked = "workspace.credential_revoked" // #nosec G101 -- public error code, not secret material.
+	CodeCredentialRevoked = "workspace.credential_revoked"
 	// CodeCredentialRequired indicates that the Workspace has no active credential.
-	CodeCredentialRequired = "workspace.credential_required" // #nosec G101 -- public error code, not secret material.
+	CodeCredentialRequired = "workspace.credential_required"
 	// CodeWorkspaceMismatch indicates that a credential was used for a Workspace it is not bound to.
 	CodeWorkspaceMismatch = "workspace.mismatch"
 	// CodeSuperseded tells a daemon instance that a newer instance of the same Workspace has replaced it for good.

@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package memoh.workspace.v1;
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
+
+// WorkspaceKind identifies the execution backend category of a workspace registration.
+enum WorkspaceKind {
+  WORKSPACE_KIND_UNSPECIFIED = 0;
+  WORKSPACE_KIND_USER_MACHINE = 1;
+  WORKSPACE_KIND_MANAGED = 2;
+}
+
+// WorkspaceOwnership distinguishes personal workspaces from tenant-shared workspaces.
+enum WorkspaceOwnership {
+  WORKSPACE_OWNERSHIP_UNSPECIFIED = 0;
+  WORKSPACE_OWNERSHIP_PERSONAL = 1;
+  WORKSPACE_OWNERSHIP_TENANT = 2;
+}
+
+// WorkspaceLifecycle represents the administrative lifecycle state of a workspace registration.
+enum WorkspaceLifecycle {
+  WORKSPACE_LIFECYCLE_UNSPECIFIED = 0;
+  WORKSPACE_LIFECYCLE_REGISTERED = 1;
+  WORKSPACE_LIFECYCLE_DISABLED = 2;
+  WORKSPACE_LIFECYCLE_DELETED = 3;
+}
+
+// EnvironmentAvailability reports the observed connectivity state of a workspace backend.
+enum EnvironmentAvailability {
+  ENVIRONMENT_AVAILABILITY_UNSPECIFIED = 0;
+  ENVIRONMENT_AVAILABILITY_ONLINE = 1;
+  ENVIRONMENT_AVAILABILITY_OFFLINE = 2;
+  ENVIRONMENT_AVAILABILITY_UNKNOWN = 3;
+}
+
+// WorkspaceAccessLevel sets or resets a member's explicit access override on a team workspace.
+enum WorkspaceAccessLevel {
+  WORKSPACE_ACCESS_LEVEL_UNSPECIFIED = 0;
+  WORKSPACE_ACCESS_LEVEL_READ = 1;
+  WORKSPACE_ACCESS_LEVEL_WRITE = 2;
+  WORKSPACE_ACCESS_LEVEL_EXECUTE = 3;
+  WORKSPACE_ACCESS_LEVEL_WRITE_EXECUTE = 4;
+  WORKSPACE_ACCESS_LEVEL_NONE = 5;
+  WORKSPACE_ACCESS_LEVEL_INHERIT = 6;
+}
+
+// ProcessResult identifies the recorded terminal outcome of a process execution.
+enum ProcessResult {
+  PROCESS_RESULT_UNSPECIFIED = 0;
+  PROCESS_RESULT_EXIT = 1;
+  PROCESS_RESULT_START_FAILED = 2;
+  PROCESS_RESULT_KILL = 3;
+  PROCESS_RESULT_TIMEOUT = 4;
+  PROCESS_RESULT_DIED = 5;
+  PROCESS_RESULT_LOST = 6;
+  PROCESS_RESULT_CANCELED = 7;
+}
+
+// InputOutcome reports whether an input write or stdin close was applied to a process.
+enum InputOutcome {
+  INPUT_OUTCOME_UNSPECIFIED = 0;
+  INPUT_OUTCOME_OK = 1;
+  INPUT_OUTCOME_FAILED = 2;
+  INPUT_OUTCOME_UNKNOWN = 3;
+}
+
+// OutputChannel selects a non-interactive process output stream.
+enum OutputChannel {
+  OUTPUT_CHANNEL_UNSPECIFIED = 0;
+  OUTPUT_CHANNEL_STDOUT = 1;
+  OUTPUT_CHANNEL_STDERR = 2;
+}

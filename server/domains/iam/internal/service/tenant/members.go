@@ -212,13 +212,14 @@ func (s *Service) LockMembersTx(ctx context.Context, tx db.Tx, tenant public.Ten
 	return true, nil
 }
 
-// RemoveMemberTx deletes a tenant membership and emits a tenant audit event inside tx.
+// RemoveMemberTx deletes a tenant membership, runs registered member-removal hooks in order,
+// and emits a tenant audit event inside tx.
 func (s *Service) RemoveMemberTx(ctx context.Context, tx db.Tx, in public.TenantActor, id public.UserID, action string) error {
 	if _, err := s.store.DeleteTenantMember(ctx, tx, in.TenantID, id); err != nil {
 		return err
 	}
-	if s.memberRemoval != nil {
-		if err := s.memberRemoval(ctx, tx, in.TenantID, id); err != nil {
+	for _, hook := range s.memberRemovalHooks {
+		if err := hook(ctx, tx, in.TenantID, id); err != nil {
 			return err
 		}
 	}

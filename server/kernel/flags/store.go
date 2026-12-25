@@ -381,8 +381,7 @@ func resolveEvalContext(ctx context.Context, explicitTenantID uuid.UUID) EvalCon
 		if evalCtx.TenantID == uuid.Nil() {
 			evalCtx.TenantID = ac.TenantID
 		}
-		if ac.CredentialKind != authctx.CredentialTenantAPIKey && ac.CredentialKind != authctx.CredentialWorkspace &&
-			(ac.Plane == authctx.PlaneCustomer || ac.Plane == authctx.PlaneMachine) {
+		if ac.IsUserPrincipal() {
 			evalCtx.UserID = ac.ActorID
 		}
 	}

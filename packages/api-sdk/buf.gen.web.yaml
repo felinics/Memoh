@@ -5,7 +5,6 @@ inputs:
     exclude_paths:
       - ../../api/proto/memoh/template
       - ../../api/proto/memoh/workspace/link
-      - ../../api/proto-internal/memoh/workspace/forwarding
 plugins:
   - local: protoc-gen-es
     out: src/gen

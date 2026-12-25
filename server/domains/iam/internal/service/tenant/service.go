@@ -43,55 +43,55 @@ type AvatarStore interface {
 
 // Deps bundles the dependencies required by the tenant service.
 type Deps struct {
-	MemberRemoval   iamspi.MemberRemoval
-	Tx              db.TenantTransactor
-	SystemReader    db.SystemReadRunner
-	GlobalReader    db.GlobalReader
-	Store           *store.Store
-	Avatars         AvatarStore
-	GenerateSlug    func(displayName string) (string, error)
-	SignupAdmission iamspi.SignupAdmissionProvider
-	Events          events.Publisher
-	Jobs            jobs.Enqueuer
-	Flags           flags.Evaluator
-	Mailer          *shared.OutboundMailer
-	Middlewares     iamspi.TenantAdmissionMiddlewares
-	Sessions        *shared.SessionHelper
-	Security        *shared.SecurityRecorder
-	Rates           *shared.RateGuard
-	Policy          *shared.Policy
-	Metrics         *metrics.Recorder
-	Locale          *i18n.Matcher
-	CursorSealer    *pagination.Sealer
-	Logger          *slog.Logger
-	Clock           shared.Clock
-	Settings        shared.CustomerSettings
+	MemberRemovalHooks []iamspi.MemberRemovalHook
+	Tx                 db.TenantTransactor
+	SystemReader       db.SystemReadRunner
+	GlobalReader       db.GlobalReader
+	Store              *store.Store
+	Avatars            AvatarStore
+	GenerateSlug       func(displayName string) (string, error)
+	SignupAdmission    iamspi.SignupAdmissionProvider
+	Events             events.Publisher
+	Jobs               jobs.Enqueuer
+	Flags              flags.Evaluator
+	Mailer             *shared.OutboundMailer
+	Middlewares        iamspi.TenantAdmissionMiddlewares
+	Sessions           *shared.SessionHelper
+	Security           *shared.SecurityRecorder
+	Rates              *shared.RateGuard
+	Policy             *shared.Policy
+	Metrics            *metrics.Recorder
+	Locale             *i18n.Matcher
+	CursorSealer       *pagination.Sealer
+	Logger             *slog.Logger
+	Clock              shared.Clock
+	Settings           shared.CustomerSettings
 }
 
 // Service orchestrates tenant creation, queries, membership management, invitations, and tenant deletion lifecycle.
 type Service struct {
-	memberRemoval   iamspi.MemberRemoval
-	tx              db.TenantTransactor
-	crossRead       db.CrossTenantReader
-	store           *store.Store
-	avatars         AvatarStore
-	generateSlug    func(displayName string) (string, error)
-	signupAdmission iamspi.SignupAdmissionProvider
-	events          events.Publisher
-	jobs            jobs.Enqueuer
-	flags           flags.Evaluator
-	mailer          *shared.OutboundMailer
-	middlewares     iamspi.TenantAdmissionMiddlewares
-	sessions        *shared.SessionHelper
-	security        *shared.SecurityRecorder
-	rates           *shared.RateGuard
-	policy          *shared.Policy
-	metrics         *metrics.Recorder
-	locale          *i18n.Matcher
-	cursorSealer    *pagination.Sealer
-	logger          *slog.Logger
-	clock           shared.Clock
-	settings        shared.CustomerSettings
+	memberRemovalHooks []iamspi.MemberRemovalHook
+	tx                 db.TenantTransactor
+	crossRead          db.CrossTenantReader
+	store              *store.Store
+	avatars            AvatarStore
+	generateSlug       func(displayName string) (string, error)
+	signupAdmission    iamspi.SignupAdmissionProvider
+	events             events.Publisher
+	jobs               jobs.Enqueuer
+	flags              flags.Evaluator
+	mailer             *shared.OutboundMailer
+	middlewares        iamspi.TenantAdmissionMiddlewares
+	sessions           *shared.SessionHelper
+	security           *shared.SecurityRecorder
+	rates              *shared.RateGuard
+	policy             *shared.Policy
+	metrics            *metrics.Recorder
+	locale             *i18n.Matcher
+	cursorSealer       *pagination.Sealer
+	logger             *slog.Logger
+	clock              shared.Clock
+	settings           shared.CustomerSettings
 }
 
 // New constructs a tenant Service.
@@ -108,29 +108,35 @@ func New(d Deps) *Service {
 	if genSlug == nil {
 		genSlug = domain.GenerateTenantSlug
 	}
+	var removalHooks []iamspi.MemberRemovalHook
+	for _, h := range d.MemberRemovalHooks {
+		if h != nil {
+			removalHooks = append(removalHooks, h)
+		}
+	}
 	return &Service{
-		memberRemoval:   d.MemberRemoval,
-		tx:              d.Tx,
-		crossRead:       shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
-		store:           d.Store,
-		avatars:         d.Avatars,
-		generateSlug:    genSlug,
-		signupAdmission: d.SignupAdmission,
-		events:          d.Events,
-		jobs:            d.Jobs,
-		flags:           d.Flags,
-		mailer:          d.Mailer,
-		middlewares:     d.Middlewares,
-		sessions:        d.Sessions,
-		security:        d.Security,
-		rates:           d.Rates,
-		policy:          d.Policy,
-		metrics:         d.Metrics,
-		locale:          loc,
-		cursorSealer:    d.CursorSealer,
-		logger:          logger,
-		clock:           d.Clock,
-		settings:        d.Settings,
+		memberRemovalHooks: removalHooks,
+		tx:                 d.Tx,
+		crossRead:          shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
+		store:              d.Store,
+		avatars:            d.Avatars,
+		generateSlug:       genSlug,
+		signupAdmission:    d.SignupAdmission,
+		events:             d.Events,
+		jobs:               d.Jobs,
+		flags:              d.Flags,
+		mailer:             d.Mailer,
+		middlewares:        d.Middlewares,
+		sessions:           d.Sessions,
+		security:           d.Security,
+		rates:              d.Rates,
+		policy:             d.Policy,
+		metrics:            d.Metrics,
+		locale:             loc,
+		cursorSealer:       d.CursorSealer,
+		logger:             logger,
+		clock:              d.Clock,
+		settings:           d.Settings,
 	}
 }
 

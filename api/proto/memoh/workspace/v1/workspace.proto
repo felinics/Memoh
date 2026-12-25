@@ -4,6 +4,7 @@ package memoh.workspace.v1;
 
 import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
+import "memoh/workspace/v1/types.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
 
@@ -12,14 +13,14 @@ message Workspace {
   string name = 2;
   google.protobuf.Timestamp created_at = 3;
   // Registration and connectivity have independent lifetimes.
-  string kind = 4;
-  string ownership = 5;
+  WorkspaceKind kind = 4;
+  WorkspaceOwnership ownership = 5;
   // A visible registration is registered or disabled, independently of connectivity.
-  string lifecycle = 6;
+  WorkspaceLifecycle lifecycle = 6;
   Environment environment = 7;
 }
 message Environment {
-  string availability = 1;
+  EnvironmentAvailability availability = 1;
   string os = 2;
   string arch = 3;
   bool files = 4;
@@ -29,8 +30,8 @@ message Environment {
 
 message CreateWorkspaceRequest {
   string name = 1;
-  // Omission selects owner-only access. Specify tenant to register a team workspace.
-  string ownership = 2;
+  // Omission (UNSPECIFIED) selects personal owner-only access. Specify TENANT to register a team workspace.
+  WorkspaceOwnership ownership = 2;
 }
 message CreateWorkspaceResponse {
   Workspace workspace = 1;
@@ -107,10 +108,9 @@ message DeleteWorkspaceResponse {}
 message SetWorkspaceAccessRequest {
   string workspace_id = 1;
   string user_id = 2;
-  // Values: read, write, execute, write_execute, none, inherit. Positive
-  // grants include read, never management. Only the tenant owner can limit
-  // team administrators. none denies use; inherit restores the role default.
-  string access = 3;
+  // Positive grants include read, never management. Only the tenant owner can limit
+  // team administrators. NONE denies use; INHERIT restores the role default.
+  WorkspaceAccessLevel access = 3;
 }
 message SetWorkspaceAccessResponse {}
 

@@ -104,8 +104,10 @@ type ResolveAccessResponse struct {
 	TenantStatus    string                 `protobuf:"bytes,9,opt,name=tenant_status,json=tenantStatus,proto3" json:"tenant_status,omitempty"`
 	Permissions     []string               `protobuf:"bytes,10,rep,name=permissions,proto3" json:"permissions,omitempty"`
 	CacheTtlSeconds int32                  `protobuf:"varint,11,opt,name=cache_ttl_seconds,json=cacheTtlSeconds,proto3" json:"cache_ttl_seconds,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Canonical user TypeID ("usr_...") of the tenant API key issuer, when applicable.
+	CredentialIssuerId string `protobuf:"bytes,12,opt,name=credential_issuer_id,json=credentialIssuerId,proto3" json:"credential_issuer_id,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ResolveAccessResponse) Reset() {
@@ -213,6 +215,13 @@ func (x *ResolveAccessResponse) GetCacheTtlSeconds() int32 {
 		return x.CacheTtlSeconds
 	}
 	return 0
+}
+
+func (x *ResolveAccessResponse) GetCredentialIssuerId() string {
+	if x != nil {
+		return x.CredentialIssuerId
+	}
+	return ""
 }
 
 type GetTenantLifecycleStateRequest struct {
@@ -494,7 +503,7 @@ const file_memoh_iam_authz_v1_authz_proto_rawDesc = "" +
 	"\fbearer_token\x18\x01 \x01(\tR\vbearerToken\x12'\n" +
 	"\x0fcredential_kind\x18\x02 \x01(\tR\x0ecredentialKind\x12\x1b\n" +
 	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x121\n" +
-	"\x14required_permissions\x18\x04 \x03(\tR\x13requiredPermissions\"\xf7\x02\n" +
+	"\x14required_permissions\x18\x04 \x03(\tR\x13requiredPermissions\"\xa9\x03\n" +
 	"\x15ResolveAccessResponse\x12\x14\n" +
 	"\x05valid\x18\x01 \x01(\bR\x05valid\x12\x18\n" +
 	"\aallowed\x18\x02 \x01(\bR\aallowed\x12\x14\n" +
@@ -508,7 +517,8 @@ const file_memoh_iam_authz_v1_authz_proto_rawDesc = "" +
 	"\rtenant_status\x18\t \x01(\tR\ftenantStatus\x12 \n" +
 	"\vpermissions\x18\n" +
 	" \x03(\tR\vpermissions\x12*\n" +
-	"\x11cache_ttl_seconds\x18\v \x01(\x05R\x0fcacheTtlSeconds\"=\n" +
+	"\x11cache_ttl_seconds\x18\v \x01(\x05R\x0fcacheTtlSeconds\x120\n" +
+	"\x14credential_issuer_id\x18\f \x01(\tR\x12credentialIssuerId\"=\n" +
 	"\x1eGetTenantLifecycleStateRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"\xf1\x02\n" +
 	"\x1fGetTenantLifecycleStateResponse\x12\x14\n" +

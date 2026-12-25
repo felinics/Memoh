@@ -266,14 +266,25 @@ func TestIdentityProviderRegistryAndExtensionMerge(t *testing.T) {
 	secondMailer := stubOutboundMailer{id: "second"}
 	firstProvider := stubSignupAdmissionProvider{id: "first"}
 	secondProvider := stubSignupAdmissionProvider{id: "second"}
+	var hookOrder []string
+	firstHook := func(_ context.Context, _ db.Tx, _ iampub.TenantID, _ iampub.UserID) error {
+		hookOrder = append(hookOrder, "hook-1")
+		return nil
+	}
+	secondHook := func(_ context.Context, _ db.Tx, _ iampub.TenantID, _ iampub.UserID) error {
+		hookOrder = append(hookOrder, "hook-2")
+		return nil
+	}
 	ext := iamspi.MergeExtensions(
 		iamspi.Extension{
+			MemberRemovalHooks:           []iamspi.MemberRemovalHook{nil, firstHook},
 			IdentityProviders:            []iamspi.IdentityProvider{google},
 			Mailer:                       firstMailer,
 			SignupAdmission:              firstProvider,
 			RestrictedSignupRedirectPath: "/first-waitlist",
 		},
 		iamspi.Extension{
+			MemberRemovalHooks:           []iamspi.MemberRemovalHook{secondHook, nil},
 			IdentityProviders:            []iamspi.IdentityProvider{nil, github},
 			Mailer:                       secondMailer,
 			SignupAdmission:              secondProvider,
@@ -283,8 +294,16 @@ func TestIdentityProviderRegistryAndExtensionMerge(t *testing.T) {
 			RestrictedSignupRedirectPath: "   ",
 		},
 	)
-	if len(ext.IdentityProviders) != 2 || ext.Mailer != secondMailer || ext.SignupAdmission != secondProvider || ext.RestrictedSignupRedirectPath != "/waitlist" {
+	if len(ext.MemberRemovalHooks) != 2 || len(ext.IdentityProviders) != 2 || ext.Mailer != secondMailer || ext.SignupAdmission != secondProvider || ext.RestrictedSignupRedirectPath != "/waitlist" {
 		t.Fatalf("unexpected merged extension: %+v", ext)
+	}
+	for _, h := range ext.MemberRemovalHooks {
+		if hookErr := h(t.Context(), db.Tx{}, iampub.NewTenantID(), iampub.NewUserID()); hookErr != nil {
+			t.Fatalf("merged MemberRemovalHook failed: %v", hookErr)
+		}
+	}
+	if !slices.Equal(hookOrder, []string{"hook-1", "hook-2"}) {
+		t.Fatalf("merged MemberRemovalHooks order = %v, want [hook-1 hook-2]", hookOrder)
 	}
 
 	rawGrantCheck, err := json.Marshal(iamspi.SignupGrantCheckInput{SignupInviteCode: "secret-code"})

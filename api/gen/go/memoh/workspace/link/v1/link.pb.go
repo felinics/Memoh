@@ -30,18 +30,18 @@ type ProtocolVersion int32
 const (
 	ProtocolVersion_PROTOCOL_VERSION_UNSPECIFIED ProtocolVersion = 0
 	// Both peers must enforce execution timeouts and recognize their results.
-	ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT ProtocolVersion = 4
+	ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT ProtocolVersion = 1
 )
 
 // Enum value maps for ProtocolVersion.
 var (
 	ProtocolVersion_name = map[int32]string{
 		0: "PROTOCOL_VERSION_UNSPECIFIED",
-		4: "PROTOCOL_VERSION_EXECUTION_TIMEOUT",
+		1: "PROTOCOL_VERSION_EXECUTION_TIMEOUT",
 	}
 	ProtocolVersion_value = map[string]int32{
 		"PROTOCOL_VERSION_UNSPECIFIED":       0,
-		"PROTOCOL_VERSION_EXECUTION_TIMEOUT": 4,
+		"PROTOCOL_VERSION_EXECUTION_TIMEOUT": 1,
 	}
 )
 
@@ -1810,10 +1810,11 @@ type CommandReply struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	CommandId string                 `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
 	Status    ReplyStatus            `protobuf:"varint,2,opt,name=status,proto3,enum=memoh.workspace.link.v1.ReplyStatus" json:"status,omitempty"`
-	Output    []byte                 `protobuf:"bytes,5,opt,name=output,proto3" json:"output,omitempty"`
+	// Failure details and final offsets belong to FinalEvent.
+	Output []byte `protobuf:"bytes,3,opt,name=output,proto3" json:"output,omitempty"`
 	// READ_VIEWER replies immediately. OK without a record means caught up,
 	// FINAL means drained, and NOT_FOUND means no feed is available.
-	ViewerDelta   *ViewerDelta `protobuf:"bytes,7,opt,name=viewer_delta,json=viewerDelta,proto3" json:"viewer_delta,omitempty"`
+	ViewerDelta   *ViewerDelta `protobuf:"bytes,4,opt,name=viewer_delta,json=viewerDelta,proto3" json:"viewer_delta,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2491,13 +2492,13 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\tafter_seq\x18\x0f \x01(\x04R\bafterSeq\x12\x14\n" +
 	"\x05stdin\x18\x10 \x01(\bR\x05stdin\x12 \n" +
 	"\vdirectories\x18\x11 \x03(\tR\vdirectories\x12#\n" +
-	"\rtimeout_nanos\x18\x12 \x01(\x03R\ftimeoutNanos\"\xde\x01\n" +
+	"\rtimeout_nanos\x18\x12 \x01(\x03R\ftimeoutNanos\"\xcc\x01\n" +
 	"\fCommandReply\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12<\n" +
 	"\x06status\x18\x02 \x01(\x0e2$.memoh.workspace.link.v1.ReplyStatusR\x06status\x12\x16\n" +
-	"\x06output\x18\x05 \x01(\fR\x06output\x12G\n" +
-	"\fviewer_delta\x18\a \x01(\v2$.memoh.workspace.link.v1.ViewerDeltaR\vviewerDeltaJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\a\"\xa5\x03\n" +
+	"\x06output\x18\x03 \x01(\fR\x06output\x12G\n" +
+	"\fviewer_delta\x18\x04 \x01(\v2$.memoh.workspace.link.v1.ViewerDeltaR\vviewerDelta\"\xa5\x03\n" +
 	"\n" +
 	"FinalEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1f\n" +
@@ -2545,10 +2546,10 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12C\n" +
 	"\x06reason\x18\x02 \x01(\x0e2+.memoh.workspace.link.v1.OutputRejectReasonR\x06reason\"E\n" +
 	"\x05Close\x12<\n" +
-	"\x06reason\x18\x01 \x01(\x0e2$.memoh.workspace.link.v1.CloseReasonR\x06reason*m\n" +
+	"\x06reason\x18\x01 \x01(\x0e2$.memoh.workspace.link.v1.CloseReasonR\x06reason*[\n" +
 	"\x0fProtocolVersion\x12 \n" +
 	"\x1cPROTOCOL_VERSION_UNSPECIFIED\x10\x00\x12&\n" +
-	"\"PROTOCOL_VERSION_EXECUTION_TIMEOUT\x10\x04\"\x04\b\x01\x10\x01\"\x04\b\x02\x10\x02\"\x04\b\x03\x10\x03*\x8e\x02\n" +
+	"\"PROTOCOL_VERSION_EXECUTION_TIMEOUT\x10\x01*\x8e\x02\n" +
 	"\vCommandKind\x12\x1c\n" +
 	"\x18COMMAND_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12COMMAND_KIND_SPAWN\x10\x01\x12\x15\n" +

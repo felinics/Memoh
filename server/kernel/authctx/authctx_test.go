@@ -606,4 +606,21 @@ func TestRequireCustomerActor(t *testing.T) {
 	})
 	_, err = authctx.RequireCustomerActor(mismatchedCustomerTenantKey)
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+
+	machineCred := authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialMachine,
+		ActorID:        uuid.NewV7(),
+		TenantID:       tenantID,
+	}
+	if machineCred.IsUserPrincipal() || machineCred.IsCustomerActor() {
+		t.Fatal("expected CredentialMachine not to be classified as a user principal")
+	}
+	if !authctx.CredentialSession.IsUserPrincipal() || !authctx.CredentialPAT.IsUserPrincipal() ||
+		authctx.CredentialTenantAPIKey.IsUserPrincipal() || authctx.CredentialMachine.IsUserPrincipal() ||
+		authctx.CredentialStaffSession.IsUserPrincipal() || authctx.CredentialKind("").IsUserPrincipal() {
+		t.Fatal("unexpected CredentialKind.IsUserPrincipal() classification")
+	}
+	_, err = authctx.RequireCustomerActor(authctx.WithContext(t.Context(), machineCred))
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
 }

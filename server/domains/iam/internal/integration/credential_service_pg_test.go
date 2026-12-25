@@ -416,8 +416,9 @@ func TestCredentialCreationStampsActiveEnvironmentAndEnforcesIsolationPG(t *test
 	}
 	accessRes, err := testSvc.ResolveAccess(t.Context(), credential.ResolveAccessInput{BearerToken: testKey.Token})
 	if err != nil || !accessRes.Valid || !accessRes.Allowed ||
-		accessRes.CredentialID != wantKeyID || accessRes.ActorID != wantKeyID || accessRes.TenantID != tenantRec.ID.String() {
-		t.Fatalf("ResolveAccess(testKey) = (%+v, %v), want tak_/tnt_ canonical TypeIDs", accessRes, err)
+		accessRes.CredentialID != wantKeyID || accessRes.ActorID != wantKeyID ||
+		accessRes.CredentialIssuerID != user.ID.String() || accessRes.TenantID != tenantRec.ID.String() {
+		t.Fatalf("ResolveAccess(testKey) = (%+v, %v), want tak_/usr_/tnt_ canonical TypeIDs", accessRes, err)
 	}
 
 	// 4. Rotating a foreign-environment credential is refused.

@@ -47,9 +47,8 @@ service LinkService {
 // during the handshake.
 enum ProtocolVersion {
   PROTOCOL_VERSION_UNSPECIFIED = 0;
-  reserved 1, 2, 3;
   // Both peers must enforce execution timeouts and recognize their results.
-  PROTOCOL_VERSION_EXECUTION_TIMEOUT = 4;
+  PROTOCOL_VERSION_EXECUTION_TIMEOUT = 1;
 }
 
 message GetIdentityRequest {
@@ -249,11 +248,10 @@ message CommandReply {
   string command_id = 1;
   ReplyStatus status = 2;
   // Failure details and final offsets belong to FinalEvent.
-  reserved 3, 4, 6;
-  bytes output = 5;
+  bytes output = 3;
   // READ_VIEWER replies immediately. OK without a record means caught up,
   // FINAL means drained, and NOT_FOUND means no feed is available.
-  ViewerDelta viewer_delta = 7;
+  ViewerDelta viewer_delta = 4;
 }
 
 enum ResultKind {

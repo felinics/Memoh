@@ -421,7 +421,7 @@ func TestInternalIAMTransportRoundTrip(t *testing.T) {
 	internalCtx, resolveInfo := connect.NewClientContext(internalCtx)
 	resolveInfo.RequestHeader().Set("X-Memoh-Internal-Token", internalSecret.ExposeSecret())
 	resAccess, err := internalClient.ResolveAccess(internalCtx, &iamauthzv1.ResolveAccessRequest{BearerToken: "good", TenantId: tenantID.String()})
-	if err != nil || !resAccess.GetAllowed() || resAccess.GetTenantId() != tenantID.String() {
+	if err != nil || !resAccess.GetAllowed() || resAccess.GetTenantId() != tenantID.String() || resAccess.GetCredentialIssuerId() == "" {
 		t.Fatalf("ResolveAccess failed: resp=%+v err=%v", resAccess, err)
 	}
 

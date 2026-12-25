@@ -29,11 +29,11 @@ type Workspace struct {
 	Name      string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	// Registration and connectivity have independent lifetimes.
-	Kind      string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
-	Ownership string `protobuf:"bytes,5,opt,name=ownership,proto3" json:"ownership,omitempty"`
+	Kind      WorkspaceKind      `protobuf:"varint,4,opt,name=kind,proto3,enum=memoh.workspace.v1.WorkspaceKind" json:"kind,omitempty"`
+	Ownership WorkspaceOwnership `protobuf:"varint,5,opt,name=ownership,proto3,enum=memoh.workspace.v1.WorkspaceOwnership" json:"ownership,omitempty"`
 	// A visible registration is registered or disabled, independently of connectivity.
-	Lifecycle     string       `protobuf:"bytes,6,opt,name=lifecycle,proto3" json:"lifecycle,omitempty"`
-	Environment   *Environment `protobuf:"bytes,7,opt,name=environment,proto3" json:"environment,omitempty"`
+	Lifecycle     WorkspaceLifecycle `protobuf:"varint,6,opt,name=lifecycle,proto3,enum=memoh.workspace.v1.WorkspaceLifecycle" json:"lifecycle,omitempty"`
+	Environment   *Environment       `protobuf:"bytes,7,opt,name=environment,proto3" json:"environment,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -89,25 +89,25 @@ func (x *Workspace) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *Workspace) GetKind() string {
+func (x *Workspace) GetKind() WorkspaceKind {
 	if x != nil {
 		return x.Kind
 	}
-	return ""
+	return WorkspaceKind_WORKSPACE_KIND_UNSPECIFIED
 }
 
-func (x *Workspace) GetOwnership() string {
+func (x *Workspace) GetOwnership() WorkspaceOwnership {
 	if x != nil {
 		return x.Ownership
 	}
-	return ""
+	return WorkspaceOwnership_WORKSPACE_OWNERSHIP_UNSPECIFIED
 }
 
-func (x *Workspace) GetLifecycle() string {
+func (x *Workspace) GetLifecycle() WorkspaceLifecycle {
 	if x != nil {
 		return x.Lifecycle
 	}
-	return ""
+	return WorkspaceLifecycle_WORKSPACE_LIFECYCLE_UNSPECIFIED
 }
 
 func (x *Workspace) GetEnvironment() *Environment {
@@ -118,13 +118,13 @@ func (x *Workspace) GetEnvironment() *Environment {
 }
 
 type Environment struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Availability  string                 `protobuf:"bytes,1,opt,name=availability,proto3" json:"availability,omitempty"`
-	Os            string                 `protobuf:"bytes,2,opt,name=os,proto3" json:"os,omitempty"`
-	Arch          string                 `protobuf:"bytes,3,opt,name=arch,proto3" json:"arch,omitempty"`
-	Files         bool                   `protobuf:"varint,4,opt,name=files,proto3" json:"files,omitempty"`
-	Process       bool                   `protobuf:"varint,5,opt,name=process,proto3" json:"process,omitempty"`
-	Pty           bool                   `protobuf:"varint,6,opt,name=pty,proto3" json:"pty,omitempty"`
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Availability  EnvironmentAvailability `protobuf:"varint,1,opt,name=availability,proto3,enum=memoh.workspace.v1.EnvironmentAvailability" json:"availability,omitempty"`
+	Os            string                  `protobuf:"bytes,2,opt,name=os,proto3" json:"os,omitempty"`
+	Arch          string                  `protobuf:"bytes,3,opt,name=arch,proto3" json:"arch,omitempty"`
+	Files         bool                    `protobuf:"varint,4,opt,name=files,proto3" json:"files,omitempty"`
+	Process       bool                    `protobuf:"varint,5,opt,name=process,proto3" json:"process,omitempty"`
+	Pty           bool                    `protobuf:"varint,6,opt,name=pty,proto3" json:"pty,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -159,11 +159,11 @@ func (*Environment) Descriptor() ([]byte, []int) {
 	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *Environment) GetAvailability() string {
+func (x *Environment) GetAvailability() EnvironmentAvailability {
 	if x != nil {
 		return x.Availability
 	}
-	return ""
+	return EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_UNSPECIFIED
 }
 
 func (x *Environment) GetOs() string {
@@ -204,8 +204,8 @@ func (x *Environment) GetPty() bool {
 type CreateWorkspaceRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Omission selects owner-only access. Specify tenant to register a team workspace.
-	Ownership     string `protobuf:"bytes,2,opt,name=ownership,proto3" json:"ownership,omitempty"`
+	// Omission (UNSPECIFIED) selects personal owner-only access. Specify TENANT to register a team workspace.
+	Ownership     WorkspaceOwnership `protobuf:"varint,2,opt,name=ownership,proto3,enum=memoh.workspace.v1.WorkspaceOwnership" json:"ownership,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -247,11 +247,11 @@ func (x *CreateWorkspaceRequest) GetName() string {
 	return ""
 }
 
-func (x *CreateWorkspaceRequest) GetOwnership() string {
+func (x *CreateWorkspaceRequest) GetOwnership() WorkspaceOwnership {
 	if x != nil {
 		return x.Ownership
 	}
-	return ""
+	return WorkspaceOwnership_WORKSPACE_OWNERSHIP_UNSPECIFIED
 }
 
 type CreateWorkspaceResponse struct {
@@ -1205,10 +1205,9 @@ type SetWorkspaceAccessRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceId string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	UserId      string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	// Values: read, write, execute, write_execute, none, inherit. Positive
-	// grants include read, never management. Only the tenant owner can limit
-	// team administrators. none denies use; inherit restores the role default.
-	Access        string `protobuf:"bytes,3,opt,name=access,proto3" json:"access,omitempty"`
+	// Positive grants include read, never management. Only the tenant owner can limit
+	// team administrators. NONE denies use; INHERIT restores the role default.
+	Access        WorkspaceAccessLevel `protobuf:"varint,3,opt,name=access,proto3,enum=memoh.workspace.v1.WorkspaceAccessLevel" json:"access,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1257,11 +1256,11 @@ func (x *SetWorkspaceAccessRequest) GetUserId() string {
 	return ""
 }
 
-func (x *SetWorkspaceAccessRequest) GetAccess() string {
+func (x *SetWorkspaceAccessRequest) GetAccess() WorkspaceAccessLevel {
 	if x != nil {
 		return x.Access
 	}
-	return ""
+	return WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_UNSPECIFIED
 }
 
 type SetWorkspaceAccessResponse struct {
@@ -1304,26 +1303,26 @@ var File_memoh_workspace_v1_workspace_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_v1_workspace_proto_rawDesc = "" +
 	"\n" +
-	"\"memoh/workspace/v1/workspace.proto\x12\x12memoh.workspace.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\"\xfd\x01\n" +
+	"\"memoh/workspace/v1/workspace.proto\x12\x12memoh.workspace.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x1ememoh/workspace/v1/types.proto\"\xf0\x02\n" +
 	"\tWorkspace\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x129\n" +
 	"\n" +
-	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x12\n" +
-	"\x04kind\x18\x04 \x01(\tR\x04kind\x12\x1c\n" +
-	"\townership\x18\x05 \x01(\tR\townership\x12\x1c\n" +
-	"\tlifecycle\x18\x06 \x01(\tR\tlifecycle\x12A\n" +
-	"\venvironment\x18\a \x01(\v2\x1f.memoh.workspace.v1.EnvironmentR\venvironment\"\x97\x01\n" +
-	"\vEnvironment\x12\"\n" +
-	"\favailability\x18\x01 \x01(\tR\favailability\x12\x0e\n" +
+	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x125\n" +
+	"\x04kind\x18\x04 \x01(\x0e2!.memoh.workspace.v1.WorkspaceKindR\x04kind\x12D\n" +
+	"\townership\x18\x05 \x01(\x0e2&.memoh.workspace.v1.WorkspaceOwnershipR\townership\x12D\n" +
+	"\tlifecycle\x18\x06 \x01(\x0e2&.memoh.workspace.v1.WorkspaceLifecycleR\tlifecycle\x12A\n" +
+	"\venvironment\x18\a \x01(\v2\x1f.memoh.workspace.v1.EnvironmentR\venvironment\"\xc4\x01\n" +
+	"\vEnvironment\x12O\n" +
+	"\favailability\x18\x01 \x01(\x0e2+.memoh.workspace.v1.EnvironmentAvailabilityR\favailability\x12\x0e\n" +
 	"\x02os\x18\x02 \x01(\tR\x02os\x12\x12\n" +
 	"\x04arch\x18\x03 \x01(\tR\x04arch\x12\x14\n" +
 	"\x05files\x18\x04 \x01(\bR\x05files\x12\x18\n" +
 	"\aprocess\x18\x05 \x01(\bR\aprocess\x12\x10\n" +
-	"\x03pty\x18\x06 \x01(\bR\x03pty\"J\n" +
+	"\x03pty\x18\x06 \x01(\bR\x03pty\"r\n" +
 	"\x16CreateWorkspaceRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
-	"\townership\x18\x02 \x01(\tR\townership\"V\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12D\n" +
+	"\townership\x18\x02 \x01(\x0e2&.memoh.workspace.v1.WorkspaceOwnershipR\townership\"V\n" +
 	"\x17CreateWorkspaceResponse\x12;\n" +
 	"\tworkspace\x18\x01 \x01(\v2\x1d.memoh.workspace.v1.WorkspaceR\tworkspace\"8\n" +
 	"\x13GetWorkspaceRequest\x12!\n" +
@@ -1381,11 +1380,11 @@ const file_memoh_workspace_v1_workspace_proto_rawDesc = "" +
 	"\tworkspace\x18\x01 \x01(\v2\x1d.memoh.workspace.v1.WorkspaceR\tworkspace\";\n" +
 	"\x16DeleteWorkspaceRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\"\x19\n" +
-	"\x17DeleteWorkspaceResponse\"o\n" +
+	"\x17DeleteWorkspaceResponse\"\x99\x01\n" +
 	"\x19SetWorkspaceAccessRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x17\n" +
-	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x16\n" +
-	"\x06access\x18\x03 \x01(\tR\x06access\"\x1c\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12@\n" +
+	"\x06access\x18\x03 \x01(\x0e2(.memoh.workspace.v1.WorkspaceAccessLevelR\x06access\"\x1c\n" +
 	"\x1aSetWorkspaceAccessResponse2\xd6\f\n" +
 	"\x10WorkspaceService\x12\x86\x01\n" +
 	"\x0fRenameWorkspace\x12*.memoh.workspace.v1.RenameWorkspaceRequest\x1a+.memoh.workspace.v1.RenameWorkspaceResponse\"\x1a\x8a\xb5\x18\x16\b\x02\x10\x02\"\x10workspace:manage\x12\x89\x01\n" +
@@ -1440,48 +1439,59 @@ var file_memoh_workspace_v1_workspace_proto_goTypes = []any{
 	(*SetWorkspaceAccessRequest)(nil),         // 23: memoh.workspace.v1.SetWorkspaceAccessRequest
 	(*SetWorkspaceAccessResponse)(nil),        // 24: memoh.workspace.v1.SetWorkspaceAccessResponse
 	(*timestamppb.Timestamp)(nil),             // 25: google.protobuf.Timestamp
+	(WorkspaceKind)(0),                        // 26: memoh.workspace.v1.WorkspaceKind
+	(WorkspaceOwnership)(0),                   // 27: memoh.workspace.v1.WorkspaceOwnership
+	(WorkspaceLifecycle)(0),                   // 28: memoh.workspace.v1.WorkspaceLifecycle
+	(EnvironmentAvailability)(0),              // 29: memoh.workspace.v1.EnvironmentAvailability
+	(WorkspaceAccessLevel)(0),                 // 30: memoh.workspace.v1.WorkspaceAccessLevel
 }
 var file_memoh_workspace_v1_workspace_proto_depIdxs = []int32{
 	25, // 0: memoh.workspace.v1.Workspace.created_at:type_name -> google.protobuf.Timestamp
-	1,  // 1: memoh.workspace.v1.Workspace.environment:type_name -> memoh.workspace.v1.Environment
-	0,  // 2: memoh.workspace.v1.CreateWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
-	0,  // 3: memoh.workspace.v1.GetWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
-	0,  // 4: memoh.workspace.v1.ListWorkspacesResponse.items:type_name -> memoh.workspace.v1.Workspace
-	25, // 5: memoh.workspace.v1.WorkspaceCredential.created_at:type_name -> google.protobuf.Timestamp
-	25, // 6: memoh.workspace.v1.WorkspaceCredential.revoked_at:type_name -> google.protobuf.Timestamp
-	8,  // 7: memoh.workspace.v1.IssueWorkspaceCredentialResponse.credential:type_name -> memoh.workspace.v1.WorkspaceCredential
-	8,  // 8: memoh.workspace.v1.GetWorkspaceCredentialResponse.credential:type_name -> memoh.workspace.v1.WorkspaceCredential
-	8,  // 9: memoh.workspace.v1.RevokeWorkspaceCredentialResponse.credential:type_name -> memoh.workspace.v1.WorkspaceCredential
-	0,  // 10: memoh.workspace.v1.RenameWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
-	0,  // 11: memoh.workspace.v1.DisableWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
-	0,  // 12: memoh.workspace.v1.EnableWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
-	15, // 13: memoh.workspace.v1.WorkspaceService.RenameWorkspace:input_type -> memoh.workspace.v1.RenameWorkspaceRequest
-	17, // 14: memoh.workspace.v1.WorkspaceService.DisableWorkspace:input_type -> memoh.workspace.v1.DisableWorkspaceRequest
-	19, // 15: memoh.workspace.v1.WorkspaceService.EnableWorkspace:input_type -> memoh.workspace.v1.EnableWorkspaceRequest
-	21, // 16: memoh.workspace.v1.WorkspaceService.DeleteWorkspace:input_type -> memoh.workspace.v1.DeleteWorkspaceRequest
-	23, // 17: memoh.workspace.v1.WorkspaceService.SetWorkspaceAccess:input_type -> memoh.workspace.v1.SetWorkspaceAccessRequest
-	2,  // 18: memoh.workspace.v1.WorkspaceService.CreateWorkspace:input_type -> memoh.workspace.v1.CreateWorkspaceRequest
-	4,  // 19: memoh.workspace.v1.WorkspaceService.GetWorkspace:input_type -> memoh.workspace.v1.GetWorkspaceRequest
-	6,  // 20: memoh.workspace.v1.WorkspaceService.ListWorkspaces:input_type -> memoh.workspace.v1.ListWorkspacesRequest
-	9,  // 21: memoh.workspace.v1.WorkspaceService.IssueWorkspaceCredential:input_type -> memoh.workspace.v1.IssueWorkspaceCredentialRequest
-	11, // 22: memoh.workspace.v1.WorkspaceService.GetWorkspaceCredential:input_type -> memoh.workspace.v1.GetWorkspaceCredentialRequest
-	13, // 23: memoh.workspace.v1.WorkspaceService.RevokeWorkspaceCredential:input_type -> memoh.workspace.v1.RevokeWorkspaceCredentialRequest
-	16, // 24: memoh.workspace.v1.WorkspaceService.RenameWorkspace:output_type -> memoh.workspace.v1.RenameWorkspaceResponse
-	18, // 25: memoh.workspace.v1.WorkspaceService.DisableWorkspace:output_type -> memoh.workspace.v1.DisableWorkspaceResponse
-	20, // 26: memoh.workspace.v1.WorkspaceService.EnableWorkspace:output_type -> memoh.workspace.v1.EnableWorkspaceResponse
-	22, // 27: memoh.workspace.v1.WorkspaceService.DeleteWorkspace:output_type -> memoh.workspace.v1.DeleteWorkspaceResponse
-	24, // 28: memoh.workspace.v1.WorkspaceService.SetWorkspaceAccess:output_type -> memoh.workspace.v1.SetWorkspaceAccessResponse
-	3,  // 29: memoh.workspace.v1.WorkspaceService.CreateWorkspace:output_type -> memoh.workspace.v1.CreateWorkspaceResponse
-	5,  // 30: memoh.workspace.v1.WorkspaceService.GetWorkspace:output_type -> memoh.workspace.v1.GetWorkspaceResponse
-	7,  // 31: memoh.workspace.v1.WorkspaceService.ListWorkspaces:output_type -> memoh.workspace.v1.ListWorkspacesResponse
-	10, // 32: memoh.workspace.v1.WorkspaceService.IssueWorkspaceCredential:output_type -> memoh.workspace.v1.IssueWorkspaceCredentialResponse
-	12, // 33: memoh.workspace.v1.WorkspaceService.GetWorkspaceCredential:output_type -> memoh.workspace.v1.GetWorkspaceCredentialResponse
-	14, // 34: memoh.workspace.v1.WorkspaceService.RevokeWorkspaceCredential:output_type -> memoh.workspace.v1.RevokeWorkspaceCredentialResponse
-	24, // [24:35] is the sub-list for method output_type
-	13, // [13:24] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	26, // 1: memoh.workspace.v1.Workspace.kind:type_name -> memoh.workspace.v1.WorkspaceKind
+	27, // 2: memoh.workspace.v1.Workspace.ownership:type_name -> memoh.workspace.v1.WorkspaceOwnership
+	28, // 3: memoh.workspace.v1.Workspace.lifecycle:type_name -> memoh.workspace.v1.WorkspaceLifecycle
+	1,  // 4: memoh.workspace.v1.Workspace.environment:type_name -> memoh.workspace.v1.Environment
+	29, // 5: memoh.workspace.v1.Environment.availability:type_name -> memoh.workspace.v1.EnvironmentAvailability
+	27, // 6: memoh.workspace.v1.CreateWorkspaceRequest.ownership:type_name -> memoh.workspace.v1.WorkspaceOwnership
+	0,  // 7: memoh.workspace.v1.CreateWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
+	0,  // 8: memoh.workspace.v1.GetWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
+	0,  // 9: memoh.workspace.v1.ListWorkspacesResponse.items:type_name -> memoh.workspace.v1.Workspace
+	25, // 10: memoh.workspace.v1.WorkspaceCredential.created_at:type_name -> google.protobuf.Timestamp
+	25, // 11: memoh.workspace.v1.WorkspaceCredential.revoked_at:type_name -> google.protobuf.Timestamp
+	8,  // 12: memoh.workspace.v1.IssueWorkspaceCredentialResponse.credential:type_name -> memoh.workspace.v1.WorkspaceCredential
+	8,  // 13: memoh.workspace.v1.GetWorkspaceCredentialResponse.credential:type_name -> memoh.workspace.v1.WorkspaceCredential
+	8,  // 14: memoh.workspace.v1.RevokeWorkspaceCredentialResponse.credential:type_name -> memoh.workspace.v1.WorkspaceCredential
+	0,  // 15: memoh.workspace.v1.RenameWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
+	0,  // 16: memoh.workspace.v1.DisableWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
+	0,  // 17: memoh.workspace.v1.EnableWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
+	30, // 18: memoh.workspace.v1.SetWorkspaceAccessRequest.access:type_name -> memoh.workspace.v1.WorkspaceAccessLevel
+	15, // 19: memoh.workspace.v1.WorkspaceService.RenameWorkspace:input_type -> memoh.workspace.v1.RenameWorkspaceRequest
+	17, // 20: memoh.workspace.v1.WorkspaceService.DisableWorkspace:input_type -> memoh.workspace.v1.DisableWorkspaceRequest
+	19, // 21: memoh.workspace.v1.WorkspaceService.EnableWorkspace:input_type -> memoh.workspace.v1.EnableWorkspaceRequest
+	21, // 22: memoh.workspace.v1.WorkspaceService.DeleteWorkspace:input_type -> memoh.workspace.v1.DeleteWorkspaceRequest
+	23, // 23: memoh.workspace.v1.WorkspaceService.SetWorkspaceAccess:input_type -> memoh.workspace.v1.SetWorkspaceAccessRequest
+	2,  // 24: memoh.workspace.v1.WorkspaceService.CreateWorkspace:input_type -> memoh.workspace.v1.CreateWorkspaceRequest
+	4,  // 25: memoh.workspace.v1.WorkspaceService.GetWorkspace:input_type -> memoh.workspace.v1.GetWorkspaceRequest
+	6,  // 26: memoh.workspace.v1.WorkspaceService.ListWorkspaces:input_type -> memoh.workspace.v1.ListWorkspacesRequest
+	9,  // 27: memoh.workspace.v1.WorkspaceService.IssueWorkspaceCredential:input_type -> memoh.workspace.v1.IssueWorkspaceCredentialRequest
+	11, // 28: memoh.workspace.v1.WorkspaceService.GetWorkspaceCredential:input_type -> memoh.workspace.v1.GetWorkspaceCredentialRequest
+	13, // 29: memoh.workspace.v1.WorkspaceService.RevokeWorkspaceCredential:input_type -> memoh.workspace.v1.RevokeWorkspaceCredentialRequest
+	16, // 30: memoh.workspace.v1.WorkspaceService.RenameWorkspace:output_type -> memoh.workspace.v1.RenameWorkspaceResponse
+	18, // 31: memoh.workspace.v1.WorkspaceService.DisableWorkspace:output_type -> memoh.workspace.v1.DisableWorkspaceResponse
+	20, // 32: memoh.workspace.v1.WorkspaceService.EnableWorkspace:output_type -> memoh.workspace.v1.EnableWorkspaceResponse
+	22, // 33: memoh.workspace.v1.WorkspaceService.DeleteWorkspace:output_type -> memoh.workspace.v1.DeleteWorkspaceResponse
+	24, // 34: memoh.workspace.v1.WorkspaceService.SetWorkspaceAccess:output_type -> memoh.workspace.v1.SetWorkspaceAccessResponse
+	3,  // 35: memoh.workspace.v1.WorkspaceService.CreateWorkspace:output_type -> memoh.workspace.v1.CreateWorkspaceResponse
+	5,  // 36: memoh.workspace.v1.WorkspaceService.GetWorkspace:output_type -> memoh.workspace.v1.GetWorkspaceResponse
+	7,  // 37: memoh.workspace.v1.WorkspaceService.ListWorkspaces:output_type -> memoh.workspace.v1.ListWorkspacesResponse
+	10, // 38: memoh.workspace.v1.WorkspaceService.IssueWorkspaceCredential:output_type -> memoh.workspace.v1.IssueWorkspaceCredentialResponse
+	12, // 39: memoh.workspace.v1.WorkspaceService.GetWorkspaceCredential:output_type -> memoh.workspace.v1.GetWorkspaceCredentialResponse
+	14, // 40: memoh.workspace.v1.WorkspaceService.RevokeWorkspaceCredential:output_type -> memoh.workspace.v1.RevokeWorkspaceCredentialResponse
+	30, // [30:41] is the sub-list for method output_type
+	19, // [19:30] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_v1_workspace_proto_init() }
@@ -1489,6 +1499,7 @@ func file_memoh_workspace_v1_workspace_proto_init() {
 	if File_memoh_workspace_v1_workspace_proto != nil {
 		return
 	}
+	file_memoh_workspace_v1_types_proto_init()
 	file_memoh_workspace_v1_workspace_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
