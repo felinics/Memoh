@@ -9,6 +9,8 @@ Owns tenant-scoped execution environment registrations (`ws_workspaces`), daemon
 - `spi/`: Same-transaction composition-root contracts (`TenantReader`, `MemberRemovalHook`) bridging IAM membership checks and member-removal cleanup through bootstrap without cross-domain `spi/` imports or exposing `db.Tx` from the domain root.
 - `internal/domain/`: Pure registration, credential, process, result, viewer, and run-binding aggregates with zero database or transport imports.
 - `internal/store/`: Exclusive PostgreSQL 18 / `sqlc` persistence boundary for all `public.ws_*` tables, scoped credential-digest lookup (`app.workspace_credential_sha256`), and retention queries.
+- `internal/linkhub/`: Pure in-memory daemon connection route registry, contiguous output prefix cache, reconciliation loop, and outbound `Daemon`/`ViewerLink`/`FileSystem` adapters with zero ConnectRPC, Protobuf, or broker imports.
+- `internal/transport/` & `internal/transport/link/`: ConnectRPC customer handlers (`WorkspaceService`, `ProcessService`) and WebSocket daemon link handler (`LinkService`), owning all Protobuf wire mappings.
 - Protobuf contracts:
   - Customer API (`api/proto/memoh/workspace/v1/`): `WorkspaceService` and `ProcessService` (`PLANE_CUSTOMER`, exported in `@memoh/api-sdk`).
   - Daemon link protocol (`api/proto/memoh/workspace/link/v1/`): `LinkService` (`PLANE_CUSTOMER`, requiring `workspace:connect`, physically excluded from the Web SDK).

@@ -182,8 +182,7 @@ func (f fixture) withPool(pool *db.Pool, store *flags.Store) api {
 	credentials := credential.New(credential.Dependencies{
 		Base: base, GlobalRead: f.pools.App, Tenants: f.tenants, Connections: f.closed, Events: f.events, Environment: iampub.EnvTest,
 	})
-	resources := registry.New(base)
-	resources.Credentials = credentials
+	resources := registry.New(registry.Dependencies{Base: base, Credentials: credentials})
 	return api{
 		registryService:   resources,
 		terminalService:   service.New(service.Dependencies{Base: base, Daemon: f.daemon, Events: f.events, System: f.pools.Worker, Keyring: f.keyring}),
@@ -229,11 +228,11 @@ func teamManager(ctx context.Context, tenantID uuid.UUID) context.Context {
 
 func (f fixture) registerWorkspace(t *testing.T, tenantID uuid.UUID) workspaceFixture {
 	t.Helper()
-	w, err := f.svc.CreateWorkspace(teamManager(t.Context(), tenantID), domain.CreateWorkspaceInput{Ownership: domain.Team, TenantID: tenantID, Name: "  Build host  "})
+	w, err := f.svc.CreateWorkspace(teamManager(t.Context(), tenantID), registry.CreateWorkspaceInput{Ownership: domain.Team, TenantID: tenantID, Name: "  Build host  "})
 	if err != nil {
 		t.Fatalf("CreateWorkspace: %v", err)
 	}
-	issued, err := f.svc.IssueCredential(teamManager(t.Context(), tenantID), domain.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
+	issued, err := f.svc.IssueCredential(teamManager(t.Context(), tenantID), credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
 	if err != nil {
 		t.Fatalf("IssueCredential: %v", err)
 	}
@@ -243,7 +242,7 @@ func (f fixture) registerWorkspace(t *testing.T, tenantID uuid.UUID) workspaceFi
 
 func (f fixture) createTerminal(t *testing.T, tenantID uuid.UUID, workspaceID public.WorkspaceID, terminalID domain.TerminalID) domain.Terminal {
 	t.Helper()
-	terminal, err := f.svc.Launch(teamManager(t.Context(), tenantID), domain.LaunchInput{TenantID: tenantID, TerminalID: terminalID, WorkspaceID: workspaceID, Argv: []string{"go", "test", "./..."}})
+	terminal, err := f.svc.Launch(teamManager(t.Context(), tenantID), service.LaunchInput{TenantID: tenantID, TerminalID: terminalID, WorkspaceID: workspaceID, Argv: []string{"go", "test", "./..."}})
 	if err != nil {
 		t.Fatalf("CreateTerminal: %v", err)
 	}
@@ -257,7 +256,7 @@ func TestCreateAndGetWorkspace(t *testing.T) {
 	if !strings.HasPrefix(created.ID.String(), "wks_") || created.Name != "Build host" || created.TenantID != tenantID {
 		t.Fatalf("unexpected Workspace: %+v", created)
 	}
-	got, err := f.svc.GetWorkspace(teamManager(t.Context(), tenantID), domain.GetWorkspaceInput{TenantID: tenantID, WorkspaceID: created.ID})
+	got, err := f.svc.GetWorkspace(teamManager(t.Context(), tenantID), registry.GetWorkspaceInput{TenantID: tenantID, WorkspaceID: created.ID})
 	if err != nil || got != created.WorkspaceInfo {
 		t.Fatalf("GetWorkspace = (%+v, %v), want %+v", got, err, created)
 	}
@@ -269,7 +268,7 @@ func TestLaunchRejectsAnInternalIDCollision(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	id := domain.NewTerminalID()
 	first := f.createTerminal(t, tenantID, w.ID, id)
-	other, err := f.svc.Launch(teamManager(t.Context(), tenantID), domain.LaunchInput{TenantID: tenantID, WorkspaceID: w.ID, TerminalID: id, Argv: []string{"different"}})
+	other, err := f.svc.Launch(teamManager(t.Context(), tenantID), service.LaunchInput{TenantID: tenantID, WorkspaceID: w.ID, TerminalID: id, Argv: []string{"different"}})
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
 	if other.Ref != "" || first.Ref == "" || f.storedTerminal(t, tenantID, id) != first || len(f.daemon.spawns) != 1 {
 		t.Fatal("collision revealed the original reference or dispatched again")
@@ -307,11 +306,11 @@ func TestRecordExitLatchesFirstResultAndPublishesMetadata(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	terminal := f.createTerminal(t, tenantID, w.ID, domain.NewTerminalID())
 	code, stdout, stderr := int32(0), int64(12), int64(3)
-	final, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: domain.TerminalResult{Result: domain.ResultExit, ExitCode: &code, StdoutOffset: &stdout, StderrOffset: &stderr, OutputMayBeIncomplete: true, FinishedAt: time.Date(2026, 6, 1, 9, 1, 0, 0, time.UTC)}})
+	final, err := f.svc.RecordExit(t.Context(), service.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: domain.TerminalResult{Result: domain.ResultExit, ExitCode: &code, StdoutOffset: &stdout, StderrOffset: &stderr, OutputMayBeIncomplete: true, FinishedAt: time.Date(2026, 6, 1, 9, 1, 0, 0, time.UTC)}})
 	if err != nil || final.Result == nil || final.Result.Result != domain.ResultExit {
 		t.Fatalf("RecordExit = (%+v, %v)", final, err)
 	}
-	duplicate, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: domain.TerminalResult{Result: domain.ResultKill}})
+	duplicate, err := f.svc.RecordExit(t.Context(), service.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: domain.TerminalResult{Result: domain.ResultKill}})
 	if err != nil || duplicate.Result == nil || duplicate.Result.Result != domain.ResultExit {
 		t.Fatalf("duplicate exit changed result: (%+v, %v)", duplicate, err)
 	}
@@ -337,7 +336,7 @@ func TestRecordExitRollsBackResultWhenEventPublicationFails(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	terminal := f.createTerminal(t, tenantID, w.ID, domain.NewTerminalID())
 	f.events.Err = errors.New("outbox unavailable")
-	_, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: domain.TerminalResult{Result: domain.ResultDied}})
+	_, err := f.svc.RecordExit(t.Context(), service.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: domain.TerminalResult{Result: domain.ResultDied}})
 	if err == nil {
 		t.Fatal("RecordExit succeeded with failed event publication")
 	}
@@ -358,7 +357,7 @@ func TestAllResultValuesAreAccepted(t *testing.T) {
 			if result == domain.ResultStartFailed {
 				r.FailureReason = "reason"
 			}
-			final, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: r})
+			final, err := f.svc.RecordExit(t.Context(), service.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: r})
 			if err != nil || final.Result == nil || final.Result.Result != result {
 				t.Fatalf("RecordExit(%s) = (%+v, %v)", result, final, err)
 			}
@@ -371,11 +370,11 @@ func TestTerminalRejectsInvalidDaemonBootSequenceAndMissingStartFailureReason(t 
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
 	f.daemon.bootSequence = domain.MaxBootSequence + 1
-	_, err := f.svc.Launch(teamManager(t.Context(), tenantID), domain.LaunchInput{TenantID: tenantID, TerminalID: domain.NewTerminalID(), WorkspaceID: w.ID, Argv: []string{"true"}})
+	_, err := f.svc.Launch(teamManager(t.Context(), tenantID), service.LaunchInput{TenantID: tenantID, TerminalID: domain.NewTerminalID(), WorkspaceID: w.ID, Argv: []string{"true"}})
 	_ = apperrtest.RequireCode(t, err, public.CodeDaemonFailed)
 	f.daemon.bootSequence = 1
 	terminal := f.createTerminal(t, tenantID, w.ID, domain.NewTerminalID())
-	_, err = f.svc.RecordExit(t.Context(), domain.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: domain.TerminalResult{Result: domain.ResultStartFailed}})
+	_, err = f.svc.RecordExit(t.Context(), service.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: terminal.ID, Result: domain.TerminalResult{Result: domain.ResultStartFailed}})
 	_ = apperrtest.RequireCode(t, err, public.CodeInvalidInput)
 	if stored := f.storedTerminal(t, tenantID, terminal.ID); stored.Result != nil {
 		t.Fatalf("invalid start failure was stored: %+v", stored.Result)

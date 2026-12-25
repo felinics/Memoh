@@ -155,7 +155,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		}, digestA[:]); credErr != nil {
 			return credErr
 		}
-		if grantErr := s.SetWorkspaceAccess(txCtx, tx, tenantA, domain.AccessInput{
+		if grantErr := s.SetWorkspaceAccess(txCtx, tx, tenantA, SetWorkspaceAccessInput{
 			WorkspaceID: wsA, User: memberA, Access: domain.WriteExecuteAccess,
 		}); grantErr != nil {
 			return grantErr
@@ -208,7 +208,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		}, digestB[:]); credErr != nil {
 			return credErr
 		}
-		if grantErr := s.SetWorkspaceAccess(txCtx, tx, tenantB, domain.AccessInput{
+		if grantErr := s.SetWorkspaceAccess(txCtx, tx, tenantB, SetWorkspaceAccessInput{
 			WorkspaceID: wsB, User: memberB, Access: domain.ReadAccess,
 		}); grantErr != nil {
 			return grantErr
@@ -286,7 +286,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		{
 			name: "grant on personal workspace denied by RLS",
 			fn: func(txCtx context.Context, tx db.Tx) error {
-				return s.SetWorkspaceAccess(txCtx, tx, tenantA, domain.AccessInput{
+				return s.SetWorkspaceAccess(txCtx, tx, tenantA, SetWorkspaceAccessInput{
 					WorkspaceID: wsAPersonal, User: memberA, Access: domain.ReadAccess,
 				})
 			},

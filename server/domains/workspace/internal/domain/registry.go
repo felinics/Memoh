@@ -59,23 +59,6 @@ type WorkspaceInfo struct {
 	Environment public.EnvironmentInfo
 }
 
-// CreateWorkspaceInput carries Workspace creation parameters.
-type CreateWorkspaceInput struct {
-	Ownership string
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// Name is the requested display name.
-	Name string
-}
-
-// GetWorkspaceInput identifies a Workspace within a tenant.
-type GetWorkspaceInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// WorkspaceID identifies the Workspace.
-	WorkspaceID public.WorkspaceID
-}
-
 type Visibility struct {
 	Team   bool
 	Viewer *uuid.UUID
@@ -89,13 +72,6 @@ type Grant struct {
 	Denied, Write, Execute bool
 	// Only a limit set by the tenant owner overrides default team access.
 	RestrictTeam bool
-}
-
-type AccessInput struct {
-	RestrictTeam bool
-	WorkspaceID  public.WorkspaceID
-	User         uuid.UUID
-	Access       string
 }
 
 func NewRegistration(tenantID uuid.UUID, name string, now time.Time) (Registration, error) {

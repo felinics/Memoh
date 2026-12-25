@@ -8,6 +8,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -33,7 +34,7 @@ func assignOwner(w *domain.Registration, ownership string, v domain.Visibility) 
 
 // SetWorkspaceAccess replaces a member's grant on a team workspace. Revocation remains
 // possible after the member leaves and when the rollout is turned off.
-func (s *Service) SetWorkspaceAccess(ctx context.Context, in domain.AccessInput) error {
+func (s *Service) SetWorkspaceAccess(ctx context.Context, in AccessInput) error {
 	ac, err := authctx.RequireTenant(ctx)
 	if err != nil {
 		return err
@@ -70,12 +71,17 @@ func (s *Service) SetWorkspaceAccess(ctx context.Context, in domain.AccessInput)
 		if e != nil {
 			return e
 		}
-		return s.Store.SetWorkspaceAccess(c, tx, ac.TenantID, change)
+		return s.Store.SetWorkspaceAccess(c, tx, ac.TenantID, store.SetWorkspaceAccessInput{
+			RestrictTeam: change.RestrictTeam,
+			WorkspaceID:  change.WorkspaceID,
+			User:         change.User,
+			Access:       change.Access,
+		})
 	})
 }
 
 // Revocation only needs an explicit denial when it overrides a role default.
-func (s *Service) memberChange(ctx context.Context, tx db.Tx, record domain.Registration, actor uuid.UUID, in domain.AccessInput) (domain.AccessInput, error) {
+func (s *Service) memberChange(ctx context.Context, tx db.Tx, record domain.Registration, actor uuid.UUID, in AccessInput) (AccessInput, error) {
 	tenant := record.TenantID
 	target, e := s.MemberAccess(ctx, tx, tenant, in.User)
 	if e != nil {
@@ -96,7 +102,7 @@ func (s *Service) memberChange(ctx context.Context, tx db.Tx, record domain.Regi
 
 // Only the tenant owner can impose or lift an administrator ceiling. A
 // temporary role downgrade must not let another administrator remove it.
-func (s *Service) teamLimit(ctx context.Context, tx db.Tx, record domain.Registration, actor uuid.UUID, in domain.AccessInput, team bool) (bool, error) {
+func (s *Service) teamLimit(ctx context.Context, tx db.Tx, record domain.Registration, actor uuid.UUID, in AccessInput, team bool) (bool, error) {
 	if !team {
 		prior, err := s.Store.WorkspaceGrant(ctx, tx, record.TenantID, record.ID, in.User)
 		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Code == public.CodeNotFound {

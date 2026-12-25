@@ -88,7 +88,7 @@ func TestKillBetweenBootLookupAndSendPreventsTheSpawn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"never"}})
+	got, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), service.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"never"}})
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
 	if got.Ref != "" {
 		t.Fatal("reused canceled identity")
@@ -120,7 +120,7 @@ func TestRepeatedKillAsksAgainOnlyWhileThereIsNoResult(t *testing.T) {
 		t.Fatalf("kills = %d, want 2", len(f.daemon.kills))
 	}
 	code := int32(0)
-	if _, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{
+	if _, err := f.svc.RecordExit(t.Context(), service.RecordExitInput{
 		TenantID: tenantID, CredentialID: w.credentialID, TerminalID: id, EventID: "evt_exit",
 		Result: domain.TerminalResult{Result: domain.ResultExit, ExitCode: &code},
 	}); err != nil {

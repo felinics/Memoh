@@ -1,0 +1,198 @@
+// Package linkhub manages in-memory daemon connection routes, output prefix caching,
+// reconciliation, and outbound execution adapters without transport or broker dependencies.
+package linkhub
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
+	files "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/filesystem"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+)
+
+const (
+	// CloseUnspecified closes a connection without implying revocation or a newer daemon instance.
+	CloseUnspecified CloseReason = iota
+	// CloseSuperseded closes a connection replaced by a newer daemon start sequence.
+	CloseSuperseded
+	// CloseRevoked closes a connection whose credential was revoked.
+	CloseRevoked
+)
+
+var (
+	// ErrConnectionClosed reports that a daemon connection has already ended.
+	ErrConnectionClosed = fmt.Errorf("workspace linkhub: connection is closed: %w", process.ErrNotConnected)
+	// ErrNotSent marks calls whose command was never written to the underlying link transport.
+	ErrNotSent = errors.New("workspace linkhub: command was not sent")
+)
+
+// CloseReason identifies why the server initiated a daemon link close.
+type CloseReason int
+
+// Capabilities describes the feature set advertised during a daemon handshake.
+type Capabilities struct {
+	SupportsPTY   bool
+	SupportsFiles bool
+	OS            string
+	Arch          string
+}
+
+// Peer represents one active daemon link connection owned by the link transport.
+type Peer interface {
+	Capabilities() Capabilities
+	Close(reason CloseReason)
+	Closed() bool
+	Spawn(ctx context.Context, req process.SpawnRequest) error
+	Kill(ctx context.Context, id domain.TerminalID, bootSequence uint64) error
+	WriteStdin(ctx context.Context, req process.WriteRequest) (domain.WriteOutcome, error)
+	ReadOutput(ctx context.Context, req process.ReadOutputRequest) (domain.OutputChunk, error)
+	FileCall(ctx context.Context, target shared.Machine, req files.Request) (files.Result, error)
+	UpdateViewer(ctx context.Context, t domain.Terminal, in process.UpdateViewerInput) error
+	ReadViewer(ctx context.Context, t domain.Terminal, after uint64) (domain.ViewerFrame, error)
+	CheckOutputSource(ctx context.Context, term domain.Terminal) error
+}
+
+// Entry binds a live Peer to its tenant, credential, and assigned workspace route.
+type Entry struct {
+	Peer         Peer
+	TenantID     uuid.UUID
+	CredentialID domain.CredentialID
+	WorkspaceID  public.WorkspaceID
+	Assignment   connection.Assignment
+	assigned     bool
+	adopted      bool
+}
+
+// Registry holds the open connections of one server process and the active route
+// of each Workspace. A route becomes available only after the connection's Hello
+// is accepted; a connection is tracked from acceptance so credential revocation
+// also closes it before it gains a route.
+type Registry struct {
+	mu     sync.RWMutex
+	routes map[uuid.UUID]*Entry
+	open   map[domain.CredentialID]map[*Entry]struct{}
+	// latest holds the highest position seen per Workspace. It outlives the
+	// route so a late Hello of a replaced instance cannot take an empty route.
+	latest map[uuid.UUID]position
+}
+
+// position orders the connections of a Workspace: first by the start sequence
+// of the daemon instance, then by epoch.
+type position struct{ start, epoch uint64 }
+
+// NewRegistry returns an empty single-process route registry.
+func NewRegistry() *Registry {
+	return &Registry{
+		routes: make(map[uuid.UUID]*Entry),
+		open:   make(map[domain.CredentialID]map[*Entry]struct{}),
+		latest: make(map[uuid.UUID]position),
+	}
+}
+
+// CloseCredential closes every connection authenticated with id.
+// When it returns, none of them has a route or can gain one.
+func (r *Registry) CloseCredential(id domain.CredentialID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for e := range r.open[id] {
+		e.Peer.Close(CloseRevoked)
+		r.dropRouteLocked(e)
+	}
+}
+
+// Track records an accepted connection before its handshake completes.
+func (r *Registry) Track(e *Entry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.open[e.CredentialID] == nil {
+		r.open[e.CredentialID] = make(map[*Entry]struct{})
+	}
+	r.open[e.CredentialID][e] = struct{}{}
+}
+
+// Assign records what the handshake assigned to e. Starting a new daemon
+// instance closes connections of earlier instances immediately.
+func (r *Registry) Assign(e *Entry, workspaceID public.WorkspaceID, assignment connection.Assignment) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e.WorkspaceID, e.Assignment, e.assigned = workspaceID, assignment, true
+	latest := r.latest[workspaceID.UUID()]
+	if assignment.StartSequence < latest.start {
+		e.Peer.Close(CloseSuperseded)
+		return
+	}
+	if assignment.StartSequence == latest.start {
+		return
+	}
+	r.latest[workspaceID.UUID()] = position{start: assignment.StartSequence}
+	for other := range r.open[e.CredentialID] {
+		if other.assigned && other.WorkspaceID == workspaceID && other.Assignment.StartSequence < assignment.StartSequence {
+			other.Peer.Close(CloseSuperseded)
+			r.dropRouteLocked(other)
+		}
+	}
+}
+
+// IsAssigned reports whether e has completed handshake boot assignment.
+func (r *Registry) IsAssigned(e *Entry) bool {
+	r.mu.RLock()
+	assigned := e.assigned
+	r.mu.RUnlock()
+	return assigned
+}
+
+// Adopt makes e the active route of its Workspace unless e is closed or a later
+// position has already been observed.
+func (r *Registry) Adopt(e *Entry) bool {
+	r.mu.Lock()
+	if e.Peer.Closed() {
+		r.mu.Unlock()
+		return false
+	}
+	latest := r.latest[e.WorkspaceID.UUID()]
+	if e.Assignment.StartSequence != latest.start || e.Assignment.Epoch <= latest.epoch {
+		r.mu.Unlock()
+		return false
+	}
+	old := r.routes[e.WorkspaceID.UUID()]
+	r.routes[e.WorkspaceID.UUID()] = e
+	r.latest[e.WorkspaceID.UUID()] = position{start: e.Assignment.StartSequence, epoch: e.Assignment.Epoch}
+	e.adopted = true
+	r.mu.Unlock()
+	if old != nil && old != e {
+		old.Peer.Close(CloseUnspecified)
+	}
+	return true
+}
+
+// Remove forgets a connection that has ended.
+func (r *Registry) Remove(e *Entry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dropRouteLocked(e)
+	delete(r.open[e.CredentialID], e)
+	if len(r.open[e.CredentialID]) == 0 {
+		delete(r.open, e.CredentialID)
+	}
+}
+
+// Current returns the currently adopted route entry for workspaceID, if any.
+func (r *Registry) Current(workspaceID public.WorkspaceID) (*Entry, bool) {
+	r.mu.RLock()
+	e, ok := r.routes[workspaceID.UUID()]
+	r.mu.RUnlock()
+	return e, ok
+}
+
+func (r *Registry) dropRouteLocked(e *Entry) {
+	if e.adopted && r.routes[e.WorkspaceID.UUID()] == e {
+		delete(r.routes, e.WorkspaceID.UUID())
+	}
+}

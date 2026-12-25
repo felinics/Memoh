@@ -21,6 +21,14 @@ import (
 // Store persists Workspaces, terminal records, and daemon connection state.
 type Store struct{ q *sqlcgen.Queries }
 
+// SetWorkspaceAccessInput carries the resolved grant mutation written for one member on a workspace.
+type SetWorkspaceAccessInput struct {
+	RestrictTeam bool
+	WorkspaceID  public.WorkspaceID
+	User         uuid.UUID
+	Access       string
+}
+
 func New() *Store { return &Store{q: sqlcgen.New()} }
 
 func (s *Store) InsertWorkspace(ctx context.Context, tx db.Tx, workspace domain.Registration) (domain.Registration, error) {
@@ -251,7 +259,7 @@ func (s *Store) WorkspaceGrant(ctx context.Context, r db.Reader, tenant uuid.UUI
 	return domain.Grant{RestrictTeam: row.RestrictTeam, Denied: row.Denied, Write: row.CanWrite, Execute: row.CanExecute}, nil
 }
 
-func (s *Store) SetWorkspaceAccess(ctx context.Context, tx db.Tx, tenant uuid.UUID, in domain.AccessInput) error {
+func (s *Store) SetWorkspaceAccess(ctx context.Context, tx db.Tx, tenant uuid.UUID, in SetWorkspaceAccessInput) error {
 	conn := raw.UnwrapTx(tx)
 	var err error
 	if in.Access == domain.InheritAccess {

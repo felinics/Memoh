@@ -36,7 +36,7 @@ type userProcess struct {
 	workspace   *userWorkspace
 	binding     binding
 	svc         *Service
-	key         domain.GetTerminalInput
+	key         GetTerminalInput
 	life        context.Context
 	stop        context.CancelCauseFunc
 	reading     atomic.Bool
@@ -44,7 +44,7 @@ type userProcess struct {
 	inputClosed atomic.Bool
 	mu          sync.Mutex
 	offsets     public.Offsets
-	viewer      domain.UpdateViewerInput
+	viewer      UpdateViewerInput
 }
 
 // BindProcess adapts a terminal already authorized for this caller. It never
@@ -55,7 +55,7 @@ func (s *Service) BindProcess(t domain.Terminal, from public.Offsets, principal 
 
 func (s *Service) bindProcess(t domain.Terminal, from public.Offsets, principal uuid.UUID, workspace *userWorkspace) (public.Process, error) {
 	offsets := public.Offsets{public.StreamStdout: 0, public.StreamStderr: 0}
-	var viewer domain.UpdateViewerInput
+	var viewer UpdateViewerInput
 	if t.PTY.Enabled() {
 		if !t.PTY.Valid() || principal == uuid.Nil() || s.viewers == nil {
 			return nil, public.ErrUnsupported
@@ -70,10 +70,10 @@ func (s *Service) bindProcess(t domain.Terminal, from public.Offsets, principal 
 	}
 	if t.PTY.Enabled() {
 		slot := s.acquireViewer()
-		viewer = domain.UpdateViewerInput{TenantID: t.TenantID, TerminalID: t.ID, PrincipalID: principal, ViewerID: slot.id, Session: slot.session}
+		viewer = UpdateViewerInput{TenantID: t.TenantID, TerminalID: t.ID, PrincipalID: principal, ViewerID: slot.id, Session: slot.session}
 	}
 	life, stop := context.WithCancelCause(context.Background())
-	return &userProcess{workspace: workspace, pipe: t.Stdin && !t.PTY.Enabled(), binding: binding{workspace: t.WorkspaceID, created: t.CreatedAt, ref: t.Ref}, svc: s, key: domain.GetTerminalInput{TenantID: t.TenantID, TerminalID: t.ID}, life: life, stop: stop, offsets: offsets, viewer: viewer}, nil
+	return &userProcess{workspace: workspace, pipe: t.Stdin && !t.PTY.Enabled(), binding: binding{workspace: t.WorkspaceID, created: t.CreatedAt, ref: t.Ref}, svc: s, key: GetTerminalInput{TenantID: t.TenantID, TerminalID: t.ID}, life: life, stop: stop, offsets: offsets, viewer: viewer}, nil
 }
 
 func (s *Service) acquireViewer() viewerSlot {
@@ -314,7 +314,7 @@ func (p *userProcess) current(ctx context.Context) (domain.Terminal, error) {
 	return p.svc.currentBound(ctx, p.key, p.binding)
 }
 
-func (s *Service) currentBound(ctx context.Context, key domain.GetTerminalInput, original binding) (domain.Terminal, error) {
+func (s *Service) currentBound(ctx context.Context, key GetTerminalInput, original binding) (domain.Terminal, error) {
 	t, err := s.GetTerminal(ctx, key)
 	if err == nil && !original.matches(t) {
 		return domain.Terminal{}, public.ErrProcessNotFound
@@ -325,7 +325,7 @@ func (s *Service) currentBound(ctx context.Context, key domain.GetTerminalInput,
 	return t, err
 }
 
-func (p *userProcess) update(ctx context.Context, in domain.UpdateViewerInput) error {
+func (p *userProcess) update(ctx context.Context, in UpdateViewerInput) error {
 	t, err := p.current(ctx)
 	if err != nil {
 		return err

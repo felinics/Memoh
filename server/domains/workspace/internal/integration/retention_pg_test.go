@@ -6,6 +6,7 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
@@ -30,7 +31,7 @@ func TestOnlyTerminalsFinishedLongAgoAreDeleted(t *testing.T) {
 		if finishedAt == nil {
 			return id
 		}
-		if _, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{
+		if _, err := f.svc.RecordExit(t.Context(), process.RecordExitInput{
 			TenantID: tenantID, CredentialID: w.credentialID, TerminalID: id,
 			Result: domain.TerminalResult{Result: domain.ResultKill, FinishedAt: *finishedAt},
 		}); err != nil {
@@ -69,7 +70,7 @@ func TestOnlyTerminalsFinishedLongAgoAreDeleted(t *testing.T) {
 		f.storedTerminal(t, tenantID, id)
 	}
 	for id, tenantID := range deleted {
-		_, err := f.svc.GetTerminal(t.Context(), domain.GetTerminalInput{TenantID: tenantID, TerminalID: id})
+		_, err := f.svc.GetTerminal(t.Context(), process.GetTerminalInput{TenantID: tenantID, TerminalID: id})
 		_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	}
 	for id, tenantID := range atCutoff {
@@ -79,7 +80,7 @@ func TestOnlyTerminalsFinishedLongAgoAreDeleted(t *testing.T) {
 		t.Fatalf("just past the cutoff = (%d, %v), want 2", got, err)
 	}
 	for id, tenantID := range atCutoff {
-		_, err := f.svc.GetTerminal(t.Context(), domain.GetTerminalInput{TenantID: tenantID, TerminalID: id})
+		_, err := f.svc.GetTerminal(t.Context(), process.GetTerminalInput{TenantID: tenantID, TerminalID: id})
 		_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	}
 }

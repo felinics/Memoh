@@ -319,6 +319,7 @@ func (c APIConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.Security.ValidateEnv(c.Env, isDev),
 		resolveErr,
 		resolved.Security.PaginationCursor.ValidateEnv(c.Env, isDev, true),
+		resolved.Security.WorkspaceProcessRef.ValidateEnv(c.Env, isDev),
 		c.Telemetry.Validate(),
 		c.Diagnostics.ValidateEnv(isDev),
 		c.PublicHTTP.Validate(),

@@ -10,7 +10,9 @@ import (
 	"github.com/jackc/pgerrcode"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	routes "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -36,9 +38,9 @@ func TestWorkspaceLifecycleDoesNotReuseClosingRoute(t *testing.T) {
 	p := newWorkspaceCase(t)
 	ctx := teamManager(t.Context(), p.tenantID)
 	m := &lingeringMachine{fakeDaemon: p.daemon, route: routes.Machine{Tenant: p.tenantID, Workspace: p.ID, Credential: p.credentialID, Start: 1, Epoch: 1, Environment: public.EnvironmentInfo{Availability: public.Online, Files: true, Process: true}}}
-	p.svc.Machines = m
+	p.svc.registryService = registry.New(registry.Dependencies{Base: p.svc.registryService.Base, Credentials: p.svc.credentialService, Machines: m})
 	svc := process.New(process.Dependencies{Base: p.svc.terminalService.Base, Daemon: m, Keyring: p.keyring})
-	get := domain.GetWorkspaceInput{TenantID: p.tenantID, WorkspaceID: p.ID}
+	get := registry.GetWorkspaceInput{TenantID: p.tenantID, WorkspaceID: p.ID}
 	if initial, err := p.svc.GetWorkspace(ctx, get); err != nil || !initial.Environment.Process {
 		t.Fatal("machine was not initially online", err)
 	}
@@ -49,7 +51,7 @@ func TestWorkspaceLifecycleDoesNotReuseClosingRoute(t *testing.T) {
 	if err != nil || info.Environment.Availability != public.Online || !info.Environment.Process || !info.Environment.Files {
 		t.Fatal("pause discarded a valid route", info, err)
 	}
-	if _, err = p.svc.RevokeCredential(ctx, domain.RevokeCredentialInput{TenantID: p.tenantID, CredentialID: p.credentialID}); err != nil {
+	if _, err = p.svc.RevokeCredential(ctx, credential.RevokeCredentialInput{TenantID: p.tenantID, CredentialID: p.credentialID}); err != nil {
 		t.Fatal(err)
 	}
 	info, err = p.svc.GetWorkspace(ctx, get)
@@ -70,7 +72,7 @@ func TestWorkspaceLifecycleDoesNotReuseClosingRoute(t *testing.T) {
 	if _, e := opened.Command("true").Spawn(ctx); e == nil || len(p.daemon.spawns) != 0 {
 		t.Fatal("sent to revoked route", e)
 	}
-	replacement, err := p.svc.IssueCredential(ctx, domain.IssueCredentialInput{TenantID: p.tenantID, WorkspaceID: p.ID})
+	replacement, err := p.svc.IssueCredential(ctx, credential.IssueCredentialInput{TenantID: p.tenantID, WorkspaceID: p.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +91,7 @@ func TestWorkspaceLifecycleRejectsLegacyCredentialInserts(t *testing.T) {
 	t.Parallel()
 	f, tenant := newFixture(t), uuid.NewV7()
 	ctx := teamManager(t.Context(), tenant)
-	item, err := f.svc.CreateWorkspace(ctx, domain.CreateWorkspaceInput{TenantID: tenant, Name: "machine", Ownership: domain.Team})
+	item, err := f.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: tenant, Name: "machine", Ownership: domain.Team})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,10 +116,10 @@ func TestWorkspaceLifecycleRollsBackWithRevocation(t *testing.T) {
 			finished := p.start(t)
 			p.finish(t, finished)
 			ctx := teamManager(t.Context(), p.tenantID)
-			get := domain.GetWorkspaceInput{TenantID: p.tenantID, WorkspaceID: p.ID}
+			get := registry.GetWorkspaceInput{TenantID: p.tenantID, WorkspaceID: p.ID}
 			viewer := uuid.NewV7()
 			shared := authctxtest.WithCustomer(ctx, viewer, p.tenantID, public.PermRead)
-			if err := p.svc.SetWorkspaceAccess(ctx, domain.AccessInput{WorkspaceID: p.ID, User: viewer, Access: domain.ReadAccess}); err != nil {
+			if err := p.svc.SetWorkspaceAccess(ctx, registry.AccessInput{WorkspaceID: p.ID, User: viewer, Access: domain.ReadAccess}); err != nil {
 				t.Fatal(err)
 			}
 			p.events.Reset()
@@ -183,13 +185,13 @@ func TestWorkspaceLifecycleGrantsAndManagement(t *testing.T) {
 		if scope == domain.Personal {
 			manager = personal
 		}
-		item, err := f.svc.CreateWorkspace(manager, domain.CreateWorkspaceInput{TenantID: tenant, Name: "original", Ownership: scope})
+		item, err := f.svc.CreateWorkspace(manager, registry.CreateWorkspaceInput{TenantID: tenant, Name: "original", Ownership: scope})
 		if err != nil {
 			t.Fatal(err)
 		}
-		get := domain.GetWorkspaceInput{TenantID: tenant, WorkspaceID: item.ID}
+		get := registry.GetWorkspaceInput{TenantID: tenant, WorkspaceID: item.ID}
 		grant := func(user uuid.UUID, level string) error {
-			return f.svc.SetWorkspaceAccess(manager, domain.AccessInput{User: user, WorkspaceID: item.ID, Access: level})
+			return f.svc.SetWorkspaceAccess(manager, registry.AccessInput{User: user, WorkspaceID: item.ID, Access: level})
 		}
 		reader := shared
 		extra := uuid.NewV7()
@@ -273,9 +275,9 @@ func TestWorkspaceLifecycleNeverResurrectsADeletedCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.svc.CursorSealer = sealer
+	f.svc.registryService = registry.New(registry.Dependencies{Base: f.svc.registryService.Base, Credentials: f.svc.credentialService, CursorSealer: sealer})
 	for _, name := range []string{"first", "second", "third"} {
-		if _, err = f.svc.CreateWorkspace(ctx, domain.CreateWorkspaceInput{TenantID: tenant, Name: name, Ownership: domain.Team}); err != nil {
+		if _, err = f.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: tenant, Name: name, Ownership: domain.Team}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -305,7 +307,7 @@ func TestWorkspaceLifecycleSerializesWithIssuance(t *testing.T) {
 	ctx := teamManager(t.Context(), tenant)
 	for _, op := range []domain.Change{domain.Disable, domain.Delete} {
 		for range 4 {
-			item, err := f.svc.CreateWorkspace(ctx, domain.CreateWorkspaceInput{TenantID: tenant, Name: "race", Ownership: domain.Team})
+			item, err := f.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: tenant, Name: "race", Ownership: domain.Team})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -313,7 +315,7 @@ func TestWorkspaceLifecycleSerializesWithIssuance(t *testing.T) {
 			changed := make(chan error, 1)
 			go func() { <-start; _, e := f.svc.ChangeWorkspace(ctx, item.ID, op, ""); changed <- e }()
 			close(start)
-			issued, issueErr := f.svc.IssueCredential(ctx, domain.IssueCredentialInput{TenantID: tenant, WorkspaceID: item.ID})
+			issued, issueErr := f.svc.IssueCredential(ctx, credential.IssueCredentialInput{TenantID: tenant, WorkspaceID: item.ID})
 			if err = <-changed; err != nil {
 				t.Fatal(err)
 			}

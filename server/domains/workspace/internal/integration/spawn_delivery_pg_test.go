@@ -8,6 +8,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	service "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -48,9 +49,9 @@ func TestTerminalIsNotSentIfRegistrationFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := domain.NewTerminalID()
-	_, err := p.svc.Launch(teamManager(ctx, p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"deploy"}})
+	_, err := p.svc.Launch(teamManager(ctx, p.tenantID), service.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"deploy"}})
 	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
-	_, err = p.svc.GetTerminal(ctx, domain.GetTerminalInput{TenantID: p.tenantID, TerminalID: id})
+	_, err = p.svc.GetTerminal(ctx, service.GetTerminalInput{TenantID: p.tenantID, TerminalID: id})
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	if len(p.daemon.spawns) != 0 {
 		t.Fatal("a spawn was sent for a terminal that does not exist")
@@ -76,14 +77,14 @@ func TestCreateTerminalWhileOfflineStoresNothing(t *testing.T) {
 	t.Parallel()
 	p := newWorkspaceCase(t)
 	p.daemon.bootErr = service.ErrNotConnected
-	in := domain.LaunchInput{TenantID: p.tenantID, TerminalID: domain.NewTerminalID(), WorkspaceID: p.ID, Argv: []string{"deploy"}}
+	in := service.LaunchInput{TenantID: p.tenantID, TerminalID: domain.NewTerminalID(), WorkspaceID: p.ID, Argv: []string{"deploy"}}
 	_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), in)
 	if ae := apperrtest.RequireCode(t, err, public.CodeWorkspaceOffline); ae.Retryable {
 		t.Fatal("offline command was advertised as retryable")
 	}
 	p.daemon.bootErr = nil
 	p.connect(t)
-	_, err = p.svc.GetTerminal(t.Context(), domain.GetTerminalInput{TenantID: p.tenantID, TerminalID: in.TerminalID})
+	_, err = p.svc.GetTerminal(t.Context(), service.GetTerminalInput{TenantID: p.tenantID, TerminalID: in.TerminalID})
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	if p.daemon.bootCalls != 1 || len(p.daemon.spawns) != 0 {
 		t.Fatalf("offline startup attempted %d lookups and %d sends", p.daemon.bootCalls, len(p.daemon.spawns))
@@ -113,9 +114,9 @@ func TestRevocationDuringDeliveryPreventsTheSend(t *testing.T) {
 	p := newWorkspaceCase(t)
 	p.daemon.onBoot = func() { p.revoke(t, p.tenantID, p.workspaceFixture) }
 	id := domain.NewTerminalID()
-	_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"true"}})
+	_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), service.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"true"}})
 	_ = apperrtest.RequireCode(t, err, public.CodeCredentialRequired)
-	_, err = p.svc.GetTerminal(t.Context(), domain.GetTerminalInput{TenantID: p.tenantID, TerminalID: id})
+	_, err = p.svc.GetTerminal(t.Context(), service.GetTerminalInput{TenantID: p.tenantID, TerminalID: id})
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	if len(p.daemon.spawns) != 0 {
 		t.Fatal("a spawn was sent after the credential was revoked")
@@ -127,7 +128,7 @@ func TestRevocationDuringDeliveryPreventsTheSend(t *testing.T) {
 func TestConcurrentCreatesOfOneTerminalSendOnlyOnce(t *testing.T) {
 	t.Parallel()
 	p := newWorkspaceCase(t)
-	in := domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"once"}}
+	in := service.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"once"}}
 	second := p.fixture
 	second.daemon = &fakeDaemon{bootSequence: p.daemon.bootSequence, epoch: p.daemon.epoch, credentials: p.daemon.credentials}
 	second.svc = second.withFlags(enabledFlags())
@@ -163,7 +164,7 @@ func TestUnansweredSpawnDoesNotBlockOtherCommands(t *testing.T) {
 	t.Parallel()
 	p := newWorkspaceCase(t)
 	other := p.createWorkspace(t, p.tenantID)
-	in := domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"silent"}}
+	in := service.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"silent"}}
 	waiting, answer, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -188,7 +189,7 @@ func TestUnansweredSpawnDoesNotBlockOtherCommands(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	for _, workspace := range []public.WorkspaceID{p.ID, other.ID} {
-		next := domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: workspace, TerminalID: domain.NewTerminalID(), Argv: []string{"other"}}
+		next := service.LaunchInput{TenantID: p.tenantID, WorkspaceID: workspace, TerminalID: domain.NewTerminalID(), Argv: []string{"other"}}
 		if got, err := p.svc.Launch(teamManager(ctx, p.tenantID), next); err != nil || got.Ref == "" || !got.SpawnMayHaveBeenSent {
 			t.Errorf("another command was blocked: %+v, %v", got, err)
 		}
@@ -242,7 +243,7 @@ func TestSpawnIsNotClaimedForAReplacedRun(t *testing.T) {
 				}
 			}
 			id := domain.NewTerminalID()
-			_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), domain.LaunchInput{TenantID: p.tenantID, TerminalID: id, WorkspaceID: p.ID, Argv: []string{"true"}})
+			_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), service.LaunchInput{TenantID: p.tenantID, TerminalID: id, WorkspaceID: p.ID, Argv: []string{"true"}})
 			_ = apperrtest.RequireCode(t, err, public.CodeWorkspaceOffline)
 			stored := p.storedTerminal(t, p.tenantID, id)
 			requireResult(t, stored, domain.ResultStartFailed)
@@ -271,7 +272,7 @@ func TestUnscopedLaunchCannotSelectOrContactMachine(t *testing.T) {
 	t.Parallel()
 	p := newWorkspaceCase(t)
 	for _, ctx := range []context.Context{t.Context(), authctxtest.WithCustomer(t.Context(), uuid.NewV7(), p.tenantID, public.PermWrite, public.PermTeam)} {
-		if _, err := p.svc.Launch(ctx, domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"unexpected"}}); err == nil || p.daemon.bootCalls != 0 || len(p.daemon.spawns) != 0 {
+		if _, err := p.svc.Launch(ctx, service.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"unexpected"}}); err == nil || p.daemon.bootCalls != 0 || len(p.daemon.spawns) != 0 {
 			t.Fatal("unscoped execution reached machine")
 		}
 	}
@@ -285,7 +286,7 @@ func TestGrantDowngradeBeforeClaimStopsExecution(t *testing.T) {
 	ctx := authctxtest.WithCustomer(t.Context(), user, p.tenantID, public.PermRead, public.PermExecute)
 	grant := func(access string) {
 		t.Helper()
-		if err := p.svc.SetWorkspaceAccess(manager, domain.AccessInput{WorkspaceID: p.ID, User: user, Access: access}); err != nil {
+		if err := p.svc.SetWorkspaceAccess(manager, registry.AccessInput{WorkspaceID: p.ID, User: user, Access: access}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -331,7 +332,7 @@ func TestPauseBetweenRegistrationAndSendCannotReplayAfterEnable(t *testing.T) {
 			}
 		}
 	}}
-	_, err := p.svc.Launch(teamManager(ctx, p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"once"}})
+	_, err := p.svc.Launch(teamManager(ctx, p.tenantID), service.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"once"}})
 	_ = apperrtest.RequireCode(t, err, public.CodeWorkspaceOffline)
 	got := p.storedTerminal(t, p.tenantID, id)
 	requireResult(t, got, domain.ResultStartFailed)
@@ -358,7 +359,7 @@ func TestCanceledBeforeTransportDoesNotLeaveAnUnfinishedCommand(t *testing.T) {
 					cancel()
 				}
 			}}
-			_, err := p.svc.Launch(teamManager(ctx, p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"once"}})
+			_, err := p.svc.Launch(teamManager(ctx, p.tenantID), service.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"once"}})
 			_ = apperrtest.RequireCode(t, err, public.CodeWorkspaceOffline)
 			got := p.storedTerminal(t, p.tenantID, id)
 			requireResult(t, got, domain.ResultStartFailed)

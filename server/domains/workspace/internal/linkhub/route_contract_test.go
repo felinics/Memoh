@@ -1,14 +1,23 @@
-package link
+package linkhub
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
+	files "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/filesystem"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 )
+
+type stubPeer struct {
+	once sync.Once
+	done chan struct{}
+}
 
 // Each candidate is a connection with an assignment from the database.
 // Registration may be delayed until after another connection has left.
@@ -24,24 +33,65 @@ type routeFixture struct {
 	current func() routeCandidate
 }
 
+func newStubPeer() *stubPeer { return &stubPeer{done: make(chan struct{})} }
+
+func (p *stubPeer) Capabilities() Capabilities { return Capabilities{} }
+
+func (p *stubPeer) Close(CloseReason) { p.once.Do(func() { close(p.done) }) }
+
+func (p *stubPeer) Closed() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *stubPeer) Spawn(context.Context, process.SpawnRequest) error { return nil }
+
+func (p *stubPeer) Kill(context.Context, domain.TerminalID, uint64) error { return nil }
+
+func (p *stubPeer) WriteStdin(context.Context, process.WriteRequest) (domain.WriteOutcome, error) {
+	return "", nil
+}
+
+func (p *stubPeer) ReadOutput(context.Context, process.ReadOutputRequest) (domain.OutputChunk, error) {
+	return domain.OutputChunk{}, nil
+}
+
+func (p *stubPeer) FileCall(context.Context, shared.Machine, files.Request) (files.Result, error) {
+	return files.Result{}, nil
+}
+
+func (p *stubPeer) UpdateViewer(context.Context, domain.Terminal, process.UpdateViewerInput) error {
+	return nil
+}
+
+func (p *stubPeer) ReadViewer(context.Context, domain.Terminal, uint64) (domain.ViewerFrame, error) {
+	return domain.ViewerFrame{}, nil
+}
+
+func (p *stubPeer) CheckOutputSource(context.Context, domain.Terminal) error { return nil }
+
 func TestLocalRouteOwnership(t *testing.T) {
 	t.Parallel()
 	checkRouteOwnership(t, func(_ *testing.T, candidates []routeCandidate) routeFixture {
 		reg := NewRegistry()
 		workspace, cred := public.NewWorkspaceID(), domain.NewCredentialID()
-		conns := map[routeCandidate]*serverConn{}
-		ids := map[*serverConn]routeCandidate{}
+		entries := map[routeCandidate]*Entry{}
+		ids := map[*Entry]routeCandidate{}
 		for _, candidate := range candidates {
-			c := &serverConn{credentialID: cred, done: make(chan struct{})}
-			reg.track(c)
-			reg.assign(c, workspace, connection.Assignment{StartSequence: candidate.start, Epoch: candidate.epoch})
-			conns[candidate], ids[c] = c, candidate
+			e := &Entry{Peer: newStubPeer(), CredentialID: cred}
+			reg.Track(e)
+			reg.Assign(e, workspace, connection.Assignment{StartSequence: candidate.start, Epoch: candidate.epoch})
+			entries[candidate], ids[e] = e, candidate
 		}
 		return routeFixture{
-			publish: func(id routeCandidate) bool { return reg.adopt(conns[id]) },
-			remove:  func(id routeCandidate) { c := conns[id]; c.close(0); reg.remove(c) },
+			publish: func(id routeCandidate) bool { return reg.Adopt(entries[id]) },
+			remove:  func(id routeCandidate) { e := entries[id]; e.Peer.Close(CloseUnspecified); reg.Remove(e) },
 			revoke:  func() { reg.CloseCredential(cred) },
-			current: func() routeCandidate { c, _ := reg.current(workspace); return ids[c] },
+			current: func() routeCandidate { e, _ := reg.Current(workspace); return ids[e] },
 		}
 	})
 }

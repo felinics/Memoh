@@ -9,7 +9,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/link"
+	linktransport "github.com/felinics/memoh/v2/server/domains/workspace/internal/transport/link"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
@@ -19,8 +19,8 @@ import (
 
 func TestTheLinkIsRefusedOverHTTP2(t *testing.T) {
 	t.Parallel()
-	principal := authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialWorkspace, public.PermConnect)
-	edge := rpckittest.NewEdgeServer(t, link.NewService(nil, nil, nil, nil, link.Timing{}).RegisterPublic, rpckittest.WithStaticAuth(principal))
+	principal := authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialMachine, public.PermConnect)
+	edge := rpckittest.NewEdgeServer(t, linktransport.NewService(nil, nil, nil, nil, linktransport.Timing{}).RegisterPublic, rpckittest.WithStaticAuth(principal))
 	var protocols http.Protocols
 	protocols.SetUnencryptedHTTP2(true)
 	server := httptest.NewUnstartedServer(edge.Server.Config.Handler)

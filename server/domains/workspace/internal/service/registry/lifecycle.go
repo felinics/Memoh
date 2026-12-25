@@ -44,10 +44,10 @@ func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, ch
 			return nil
 		}
 		if change == domain.Delete {
-			if s.Credentials == nil {
+			if s.credentials == nil {
 				return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace revocation unavailable")
 			}
-			revoked, e = s.Credentials.RevokeForDeletionTx(c, tx, record)
+			revoked, e = s.credentials.RevokeForDeletionTx(c, tx, record)
 			if e != nil {
 				return e
 			}
@@ -61,7 +61,7 @@ func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, ch
 	if !revoked.ID.IsZero() {
 		// Durable revocation is authoritative. Remote holders also poll for it;
 		// a missed hint must not invite replaying a committed lifecycle change.
-		if err = s.Credentials.NotifyRevocation(ctx, revoked); err != nil {
+		if err = s.credentials.NotifyRevocation(ctx, revoked); err != nil {
 			s.Logger.WarnContext(ctx, "workspace_revocation_notification_failed", slog.String("workspace_id", id.String()))
 		}
 	}

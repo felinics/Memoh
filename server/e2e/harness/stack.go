@@ -650,6 +650,7 @@ func buildStackConfig(t *testing.T, testDB *dbtest.TestDatabase, redisCfg redis.
 	all.IAM.TOTPEncryptionKey = config.NewSecret("dev-only-totp-encryption-key-32bytes!")
 	all.IAM.OTPPepper = config.NewSecret(uuid.NewV4().String())
 	all.Security.PaginationCursor.EncryptionKey = config.NewSecret("dev-only-pagination-cursor-key-32b!")
+	all.Security.WorkspaceProcessRef.EncryptionKey = config.NewSecret("dev-only-workspace-process-ref-32b!")
 	return Stack{
 		API:         all.ToAPIConfig(),
 		Migrator:    all.Migrator,

@@ -33,7 +33,7 @@ func (b *Base) LockActor(ctx context.Context, tx db.Tx, tenant uuid.UUID) error 
 	if ac.CredentialKind == authctx.CredentialTenantAPIKey && ac.Plane == authctx.PlaneMachine {
 		return nil
 	}
-	if !ac.IsCustomerActor() || b.Members == nil {
+	if !ac.IsUserPrincipal() || b.Members == nil {
 		return Forbidden()
 	}
 	ok, err := b.Members.LockMembersTx(ctx, tx, iampub.TenantIDFromUUID(tenant), iampub.UserIDFromUUID(ac.ActorID))
@@ -134,7 +134,7 @@ func Visibility(ctx context.Context, tenant uuid.UUID, action authctx.Permission
 	if err != nil {
 		return v, err
 	}
-	if ac.TenantID != tenant || ac.TenantSuspended || ac.CredentialKind == authctx.CredentialWorkspace {
+	if ac.TenantID != tenant || ac.TenantSuspended || ac.CredentialKind == authctx.CredentialMachine {
 		return v, Forbidden()
 	}
 	// The authenticated issuer can only narrow a tenant key's scope. Never
@@ -142,7 +142,7 @@ func Visibility(ctx context.Context, tenant uuid.UUID, action authctx.Permission
 	switch {
 	case ac.Plane == authctx.PlaneMachine && ac.CredentialKind == authctx.CredentialTenantAPIKey:
 		v.TeamSubject = &ac.CredentialIssuerID
-	case ac.IsCustomerActor():
+	case ac.IsUserPrincipal():
 		v.TeamSubject = &ac.ActorID
 	default:
 		return v, Forbidden()

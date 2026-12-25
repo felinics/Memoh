@@ -2091,3 +2091,45 @@ func TestOSSAssembleHardensExtraResetGUCsAndEnforcesNonSuperuserInNonDevMultiTen
 	}
 	t.Cleanup(func() { _ = singleAsm.Close() })
 }
+
+func TestAssembleStandaloneAppliesWorkspaceOptInTenantsAndWorkerSkipsHalfInitializedRemovalHook(t *testing.T) {
+	t.Parallel()
+
+	enabledTenant := uuid.NewV7()
+	otherTenant := uuid.NewV7()
+
+	cfg := bootstrap.DefaultStandaloneConfig()
+	cfg.Workspace.EnabledTenantIDs = []string{iampub.FormatTenantID(enabledTenant)}
+
+	offlineAsm, err := bootstrap.AssembleStandalone(cfg, bootstrap.InfraDeps{})
+	if err != nil {
+		t.Fatalf("AssembleStandalone(offline): %v", err)
+	}
+	t.Cleanup(func() { _ = offlineAsm.Close() })
+	if offlineAsm.Workspace == nil || offlineAsm.Workspace.MemberRemovalHook() != nil {
+		t.Fatal("expected offline standalone assembly without Events to expose nil MemberRemovalHook")
+	}
+
+	asm, err := bootstrap.AssembleStandalone(cfg, bootstrap.InfraDeps{Enqueuer: &jobstest.FakeEnqueuer{}})
+	if err != nil {
+		t.Fatalf("AssembleStandalone: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	if !asm.FlagStore.IsReleaseEnabled(t.Context(), "workspace.enabled", enabledTenant, false) {
+		t.Fatal("expected workspace.enabled to be active for configured standalone tenant")
+	}
+	if asm.FlagStore.IsReleaseEnabled(t.Context(), "workspace.enabled", otherTenant, false) {
+		t.Fatal("expected workspace.enabled to remain disabled for unconfigured tenant")
+	}
+	if asm.Workspace == nil || asm.Workspace.MemberRemovalHook() == nil {
+		t.Fatal("expected live API assembly workspace module to expose MemberRemovalHook")
+	}
+
+	// Worker assembly must build cleanly without attaching a half-initialized workspace member-removal hook.
+	workerAsm, err := bootstrap.AssembleWorkers(bootstrap.InfraDeps{Enqueuer: &jobstest.FakeEnqueuer{}})
+	if err != nil {
+		t.Fatalf("AssembleWorkers: %v", err)
+	}
+	t.Cleanup(func() { _ = workerAsm.Close() })
+}

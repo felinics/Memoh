@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/felinics/memoh/main/deploy/configs/schemas/allinone.schema.json",
-  "title": "Memoh 2.0 AllInOneConfig",
+  "title": "Memoh 2.0 StandaloneConfig",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -1771,6 +1771,10 @@
             "strict_tls",
             "private_network"
           ]
+        },
+        "workspace_process_ref": {
+          "description": "Dedicated AEAD keyring for workspace process references (derived from security.secret_key when omitted)",
+          "$ref": "#/$defs/WorkspaceKeyConfig"
         }
       }
     },
@@ -1962,6 +1966,30 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "WorkspaceKeyConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "encryption_key": {
+          "description": "32+ char secret key used to derive AES-256-GCM subkeys for workspace process references (derived from security.secret_key when omitted)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "key_id": {
+          "description": "Active key identifier (kid) for workspace process reference AEAD encryption (defaults to v1)",
+          "type": "string",
+          "default": "v1"
+        },
+        "previous_keys": {
+          "description": "Optional prior workspace process reference encryption secrets keyed by key_id for zero-downtime key rotation",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "writeOnly": true
           }
         }
       }

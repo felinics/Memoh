@@ -10,7 +10,7 @@ import (
 
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	wsjobs "github.com/felinics/memoh/v2/server/domains/workspace/internal/jobs"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/link"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/linkhub"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
@@ -18,7 +18,9 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/transport"
+	linktransport "github.com/felinics/memoh/v2/server/domains/workspace/internal/transport/link"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	wsspi "github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -40,16 +42,12 @@ var (
 	_ transport.Service             = api{}
 )
 
-// CredentialAuthenticator is the bootstrap-only daemon authentication port.
+// CredentialAuthenticator matches and authenticates daemon bearer credentials.
 type CredentialAuthenticator interface {
-	AuthenticateCredential(context.Context, string) (authctx.AuthContext, error)
-}
-
-// TenantReader provides tenant and membership checks for workspace access.
-type TenantReader interface {
-	LockMembersTx(context.Context, db.Tx, iampub.TenantID, ...iampub.UserID) (bool, error)
-	MemberAccessTx(context.Context, db.Reader, iampub.TenantActor) (iampub.MemberAccess, error)
-	GetTenantByIDGlobal(context.Context, iampub.TenantID) (iampub.Tenant, error)
+	// Matches reports whether token has the structured workspace daemon credential shape.
+	Matches(token string) bool
+	// Authenticate resolves a daemon credential token into a PlaneMachine AuthContext.
+	Authenticate(ctx context.Context, token string) (authctx.AuthContext, error)
 }
 
 // Dependencies contains the shared infrastructure required by user machines.
@@ -58,12 +56,12 @@ type Dependencies struct {
 	TenantTx db.TenantTransactor
 	// SystemReader finds old process results for bounded retention cleanup.
 	SystemReader db.SystemReadRunner
-	// Tenants reports whether the tenant of a credential is active.
-	Tenants TenantReader
+	// Tenants reports membership guards and authoritative tenant lifecycle state.
+	Tenants wsspi.TenantReader
 	// CredentialEnvironment is stamped into issued Workspace credentials; credentials of other environments are rejected.
 	CredentialEnvironment string
 	Events                events.Publisher
-	// Keyring protects process references and transient forwarded commands.
+	// Keyring protects opaque process references.
 	Keyring *crypto.Keyring
 	// CursorSealer scopes registration list cursors to the requesting tenant.
 	CursorSealer *pagination.Sealer
@@ -72,16 +70,13 @@ type Dependencies struct {
 	Now          func() time.Time
 }
 
-// MemberRemoval revokes personal access inside the membership transaction.
-type MemberRemoval func(context.Context, db.Tx, iampub.TenantID, iampub.UserID) error
-
-// Module wires workspace registration, process access and daemon connections.
+// Module wires workspace registration, process access, and daemon connections.
 type Module struct {
-	memberRemoval MemberRemoval
+	memberRemoval wsspi.MemberRemovalHook
 	execution     public.API
 	credentials   CredentialAuthenticator
 	handler       *transport.Handler
-	link          *link.Service
+	link          *linktransport.Service
 	processes     *process.Service
 	retention     bool
 }
@@ -91,6 +86,10 @@ type (
 	processService    = process.Service
 	credentialService = credential.Service
 )
+
+type machineAuthenticator struct {
+	svc *credential.Service
+}
 
 // Limit the execution entry point to opening a workspace. No concrete
 // service or resource management methods escape through a type assertion.
@@ -105,6 +104,14 @@ type api struct {
 	*credentialService
 }
 
+func (a machineAuthenticator) Matches(token string) bool {
+	return IsCredentialToken(token)
+}
+
+func (a machineAuthenticator) Authenticate(ctx context.Context, token string) (authctx.AuthContext, error) {
+	return a.svc.AuthenticateCredential(ctx, token)
+}
+
 func (a executionAPI) Open(ctx context.Context, id public.WorkspaceID) (public.Workspace, error) {
 	return a.open(ctx, id)
 }
@@ -112,8 +119,62 @@ func (a executionAPI) Open(ctx context.Context, id public.WorkspaceID) (public.W
 // IsCredentialToken selects the daemon authentication path before verification.
 func IsCredentialToken(token string) bool { _, ok := credential.TokenEnvironment(token); return ok }
 
-// New constructs a module with one shared connection registry.
-func New(_ Config, deps Dependencies) *Module {
+// New constructs a module with one shared in-memory connection registry.
+func New(cfg Config, deps Dependencies) *Module {
+	tenantTx, globalRead := resolveDatabasePorts(deps)
+	base := shared.New(shared.Deps{
+		Members:  deps.Tenants,
+		TenantTx: tenantTx,
+		Store:    store.New(),
+		Flags:    resolveFlagEvaluator(cfg, deps.Flags),
+		Logger:   deps.Logger,
+		Now:      deps.Now,
+	})
+	routes := linkhub.NewRegistry()
+	output := linkhub.NewMemoryOutput()
+	daemon := linkhub.NewDaemon(routes, output)
+	processes := process.New(process.Dependencies{
+		Base:    base,
+		Daemon:  daemon,
+		Viewers: daemon,
+		Events:  deps.Events,
+		System:  deps.SystemReader,
+		Keyring: deps.Keyring,
+	})
+	credentials := credential.New(credential.Dependencies{
+		Base:        base,
+		GlobalRead:  globalRead,
+		Tenants:     deps.Tenants,
+		Connections: routes,
+		Events:      deps.Events,
+		Environment: cmp.Or(deps.CredentialEnvironment, iampub.EnvLive),
+	})
+	resources := registry.New(registry.Dependencies{
+		Base:         base,
+		Credentials:  credentials,
+		Machines:     daemon,
+		CursorSealer: deps.CursorSealer,
+	})
+	composed := api{registryService: resources, processService: processes, credentialService: credentials}
+	connections := connection.New(base, deps.Events)
+
+	var memberRemoval wsspi.MemberRemovalHook
+	if deps.Tenants != nil && deps.Events != nil {
+		memberRemoval = credentials.RemoveMemberTx
+	}
+
+	return &Module{
+		memberRemoval: memberRemoval,
+		execution:     executionAPI{open: processes.Open},
+		credentials:   machineAuthenticator{svc: credentials},
+		handler:       transport.NewHandler(composed),
+		link:          linktransport.NewService(connections, composed, routes, output, linktransport.Timing{}),
+		processes:     processes,
+		retention:     deps.SystemReader != nil,
+	}
+}
+
+func resolveDatabasePorts(deps Dependencies) (db.TenantTransactor, db.GlobalReadRunner) {
 	tenantTx := deps.TenantTx
 	if tenantTx == nil && deps.Pool != nil {
 		tenantTx = deps.Pool
@@ -122,42 +183,30 @@ func New(_ Config, deps Dependencies) *Module {
 	if deps.Pool != nil {
 		globalRead = deps.Pool
 	}
-	base := shared.New(shared.Deps{Members: deps.Tenants, TenantTx: tenantTx, Store: store.New(), Flags: deps.Flags, Logger: deps.Logger, Now: deps.Now})
-	routes := link.NewRegistry()
-	output := link.NewMemoryOutput()
-	daemon := link.NewDaemon(routes, output)
-	processes := process.New(process.Dependencies{Base: base, Daemon: daemon, Viewers: daemon, Events: deps.Events, System: deps.SystemReader, Keyring: deps.Keyring})
-	credentials := credential.New(credential.Dependencies{
-		Base: base, GlobalRead: globalRead, Tenants: deps.Tenants, Connections: routes, Events: deps.Events,
-		Environment: cmp.Or(deps.CredentialEnvironment, iampub.EnvLive),
-	})
-	resources := registry.New(base)
-	resources.Credentials = credentials
-	resources.Machines = daemon
-	resources.CursorSealer = deps.CursorSealer
-	composed := api{registryService: resources, processService: processes, credentialService: credentials}
-	connections := connection.New(base, deps.Events)
-	return &Module{
-		memberRemoval: credentials.RemoveMemberTx,
-		execution:     executionAPI{open: processes.Open},
-		credentials:   credentials,
-		handler:       transport.NewHandler(composed),
-		link:          link.NewService(connections, composed, routes, output, link.Timing{}),
-		processes:     processes,
-		retention:     deps.SystemReader != nil,
+	return tenantTx, globalRead
+}
+
+func resolveFlagEvaluator(cfg Config, eval flags.Evaluator) flags.Evaluator {
+	if eval != nil {
+		return eval
 	}
+	if releases, err := cfg.StandaloneReleases(); err == nil && len(releases) > 0 {
+		return flags.NewStore(nil, releases)
+	}
+	return nil
 }
 
 // API returns the provider-neutral execution interface.
 func (m *Module) API() public.API { return m.execution }
 
-// MemberRemoval returns the cleanup hook for the identity module.
-func (m *Module) MemberRemoval() MemberRemoval { return m.memberRemoval }
+// MemberRemovalHook returns the same-transaction cleanup hook for IAM member removal,
+// or nil when the module lacks the collaborators needed to revoke access and publish events.
+func (m *Module) MemberRemovalHook() wsspi.MemberRemovalHook { return m.memberRemoval }
 
-// CredentialAuthenticator resolves the bearer tokens daemons connect with.
+// CredentialAuthenticator matches and resolves the bearer tokens daemons connect with.
 func (m *Module) CredentialAuthenticator() CredentialAuthenticator { return m.credentials }
 
-// RegisterPublic mounts the management, process and daemon endpoints.
+// RegisterPublic mounts the management, process, and daemon endpoints.
 func (m *Module) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	m.handler.RegisterPublic(reg, router)
 	m.link.RegisterPublic(reg, router)
@@ -185,5 +234,11 @@ func (m *Module) RegisterFlags(reg *flags.Registry) error {
 
 // RolePermissions grants action scopes to members, never team access by membership alone.
 func (m *Module) RolePermissions() app.RolePermissionSet {
-	return app.RolePermissionSet{TenantRoles: map[string][]authctx.Permission{"OWNER": public.DefaultOwnerPermissions(), "ADMIN": public.DefaultOwnerPermissions(), "MEMBER": {public.PermRead, public.PermWrite, public.PermExecute, public.PermManage}}}
+	return app.RolePermissionSet{
+		TenantRoles: map[string][]authctx.Permission{
+			"OWNER":  public.DefaultOwnerPermissions(),
+			"ADMIN":  public.DefaultOwnerPermissions(),
+			"MEMBER": {public.PermRead, public.PermWrite, public.PermExecute, public.PermManage},
+		},
+	}
 }

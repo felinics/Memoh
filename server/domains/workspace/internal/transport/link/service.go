@@ -17,6 +17,7 @@ import (
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/linkhub"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -24,71 +25,62 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
 
-// closeTimeout bounds how long a closed connection waits for the daemon to
-// take the close reason.
-const closeTimeout = 2 * time.Second
-
-// defaultSilenceLimit is three times the heartbeat interval of daemons.
-const defaultSilenceLimit = 30 * time.Second
-
-// protocolVersion is the only link protocol this server speaks.
-const protocolVersion = linkv1.ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT
-
-var (
-	errConnectionClosed = fmt.Errorf("workspace link: connection is closed: %w", process.ErrNotConnected)
-	// errNotSent marks the errors of a call whose command was never written to the connection.
-	errNotSent       = errors.New("workspace link: command was not sent")
-	errNotConfigured = errors.New("workspace link: service is not configured")
+const (
+	// closeTimeout bounds how long a closed connection waits for the daemon to
+	// take the close reason.
+	closeTimeout = 2 * time.Second
+	// defaultSilenceLimit is three times the heartbeat interval of daemons.
+	defaultSilenceLimit = 30 * time.Second
+	// credentialCheckTimeout bounds database verification of credential status.
+	credentialCheckTimeout = 3 * time.Second
+	// protocolVersion is the only link protocol this server speaks.
+	protocolVersion = linkv1.ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT
 )
 
-var _ linkv1connect.LinkServiceHandler = (*Service)(nil)
+var (
+	errNotConfigured = errors.New("workspace link: service is not configured")
 
-// Service accepts daemon links. Terminal results are committed through the
-// workspace domain before their acknowledgements are sent.
+	_ linkv1connect.LinkServiceHandler = (*Service)(nil)
+	_ linkhub.Peer                     = (*serverConn)(nil)
+)
+
+// Service accepts daemon links over ConnectRPC/WebSocket. Terminal results are
+// committed through the workspace domain before their acknowledgements are sent.
 type Service struct {
-	// Revocations optionally watches for revocations committed on other holders.
-	Revocations RevocationSource
-	// Routes and Holder optionally publish this listener's accepted connections.
-	Routes      RouteDirectory
-	Holder      uuid.UUID
 	connections *connection.Service
 	terminals   ResultStore
-	registry    *Registry
-	output      OutputCache
+	registry    *linkhub.Registry
+	output      linkhub.OutputCache
 	timing      Timing
 }
 
 // ResultStore exposes only the records required to accept daemon messages.
 type ResultStore interface {
-	RecordExit(context.Context, domain.RecordExitInput) (domain.Terminal, error)
+	RecordExit(context.Context, process.RecordExitInput) (domain.Terminal, error)
 }
 
 // Timing holds the limits of daemon connections. Zero fields take their defaults.
 type Timing struct {
-	// SilenceLimit is how long a connection may bring no message before it is ended. Daemons send a heartbeat every
-	// 10 seconds.
+	// SilenceLimit is how long a connection may bring no message before it is ended.
+	// Daemons send a heartbeat every 10 seconds.
 	SilenceLimit time.Duration
-	// RevocationInterval bounds the wait after a dropped revocation notice.
+	// RevocationInterval bounds the periodic database check for missed revocations.
 	RevocationInterval time.Duration
 }
 
 type serverConn struct {
 	stream       linkv1connect.LinkServiceConnectServerStream
 	service      *Service
+	entry        *linkhub.Entry
 	tenantID     uuid.UUID
 	credentialID domain.CredentialID
 
-	// workspaceID and assignment are set by the handshake, before the
-	// connection can become a route.
-	supportsPTY   bool
-	supportsFiles bool
-	os, arch      string
-	workspaceID   public.WorkspaceID
-	assignment    connection.Assignment
-	// assigned and adopted are guarded by the registry's mutex. Once assigned
-	// is set, the registry may read workspaceID and assignment.
-	assigned bool
-	adopted  bool
+	// caps, workspaceID, and assignment are populated by the handshake before
+	// the connection is adopted into the route table.
+	caps        linkhub.Capabilities
+	workspaceID public.WorkspaceID
+	assignment  connection.Assignment
+
 	// silence closes the connection when it fires. It runs only while the run
 	// goroutine waits for a message, not while it handles one.
 	silence *time.Timer
@@ -99,8 +91,7 @@ type serverConn struct {
 	// calling holds one token while a command is being sent.
 	calling chan struct{}
 	sendMu  sync.Mutex
-	// finished is set before the RPC returns; the stream must not be used
-	// after that.
+	// finished is set before the RPC returns; the stream must not be used after that.
 	finished atomic.Bool
 	done     chan struct{}
 	once     sync.Once
@@ -114,15 +105,21 @@ type serverConn struct {
 	pending     map[string]chan *linkv1.CommandReply
 }
 
-// NewService returns a daemon link service.
-func NewService(connections *connection.Service, terminals ResultStore, registry *Registry, output OutputCache, timing Timing) *Service {
+// NewService returns a daemon link transport service backed by registry and output.
+func NewService(connections *connection.Service, terminals ResultStore, registry *linkhub.Registry, output linkhub.OutputCache, timing Timing) *Service {
 	if registry == nil {
-		registry = NewRegistry()
+		registry = linkhub.NewRegistry()
 	}
 	if output == nil {
-		output = NewMemoryOutput()
+		output = linkhub.NewMemoryOutput()
 	}
-	return &Service{connections: connections, terminals: terminals, registry: registry, output: output, timing: timing.withDefaults()}
+	return &Service{
+		connections: connections,
+		terminals:   terminals,
+		registry:    registry,
+		output:      output,
+		timing:      timing.withDefaults(),
+	}
 }
 
 func (t Timing) withDefaults() Timing {
@@ -149,10 +146,10 @@ func (s *Service) Connect(ctx context.Context, stream linkv1connect.LinkServiceC
 		return errNotConfigured
 	}
 	c := newServerConn(stream, s, ac.TenantID, domain.CredentialIDFromUUID(ac.ActorID))
-	s.registry.track(c)
-	defer s.registry.remove(c)
+	s.registry.Track(c.entry)
+	defer s.registry.Remove(c.entry)
 	defer c.silence.Stop()
-	defer c.close(linkv1.CloseReason_CLOSE_REASON_UNSPECIFIED)
+	defer c.Close(linkhub.CloseUnspecified)
 
 	// The stream is used on another goroutine so that a daemon that stops
 	// reading or never sends its Hello cannot keep a closed connection open.
@@ -166,7 +163,7 @@ func (s *Service) Connect(ctx context.Context, stream linkv1connect.LinkServiceC
 		err = ctx.Err()
 	}
 	stop()
-	closed := c.closed()
+	closed := c.Closed()
 	reason := c.finish(ctx, closed)
 	if !closed {
 		return err
@@ -202,8 +199,8 @@ func requireWorkspaceCredential(ctx context.Context) (authctx.AuthContext, error
 	if err != nil {
 		return authctx.AuthContext{}, err
 	}
-	if ac.CredentialKind != authctx.CredentialWorkspace {
-		return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "a Workspace credential is required")
+	if ac.Plane != authctx.PlaneMachine || ac.CredentialKind != authctx.CredentialMachine {
+		return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "a workspace machine credential is required")
 	}
 	return ac, nil
 }
@@ -217,18 +214,65 @@ func checkProtocol(version linkv1.ProtocolVersion) error {
 
 func identityToProto(identity connection.Identity) *linkv1.Identity {
 	return &linkv1.Identity{
-		InstallationId: identity.InstallationID.String(), TenantId: identity.TenantID.String(), WorkspaceId: identity.WorkspaceID.String(),
+		InstallationId: identity.InstallationID.String(),
+		TenantId:       identity.TenantID.String(),
+		WorkspaceId:    identity.WorkspaceID.String(),
+	}
+}
+
+func closeReasonToProto(reason linkhub.CloseReason) linkv1.CloseReason {
+	switch reason {
+	case linkhub.CloseSuperseded:
+		return linkv1.CloseReason_CLOSE_REASON_SUPERSEDED
+	case linkhub.CloseRevoked:
+		return linkv1.CloseReason_CLOSE_REASON_REVOKED
+	default:
+		return linkv1.CloseReason_CLOSE_REASON_UNSPECIFIED
 	}
 }
 
 func newServerConn(stream linkv1connect.LinkServiceConnectServerStream, service *Service, tenantID uuid.UUID, credentialID domain.CredentialID) *serverConn {
 	c := &serverConn{
-		stream: stream, service: service, tenantID: tenantID, credentialID: credentialID,
-		done: make(chan struct{}), pending: make(map[string]chan *linkv1.CommandReply), filePending: make(map[string]chan *linkv1.FileSystemReply), fileSlots: make(chan struct{}, 8),
-		calling: make(chan struct{}, 1),
+		stream:       stream,
+		service:      service,
+		tenantID:     tenantID,
+		credentialID: credentialID,
+		done:         make(chan struct{}),
+		pending:      make(map[string]chan *linkv1.CommandReply),
+		filePending:  make(map[string]chan *linkv1.FileSystemReply),
+		fileSlots:    make(chan struct{}, 8),
+		calling:      make(chan struct{}, 1),
 	}
+	c.entry = &linkhub.Entry{Peer: c, TenantID: tenantID, CredentialID: credentialID}
 	c.silence = time.AfterFunc(service.timing.SilenceLimit, c.closeAndCheckRevocation)
 	return c
+}
+
+// Capabilities returns the feature set advertised by this daemon during handshake.
+func (c *serverConn) Capabilities() linkhub.Capabilities {
+	return c.caps
+}
+
+// Close ends the connection for reason without waiting for the daemon. Only the first reason counts.
+func (c *serverConn) Close(reason linkhub.CloseReason) {
+	c.closeProto(closeReasonToProto(reason))
+}
+
+// Closed reports whether the connection has already begun shutting down.
+func (c *serverConn) Closed() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *serverConn) closeProto(reason linkv1.CloseReason) {
+	c.once.Do(func() {
+		c.reason = reason
+		close(c.done)
+	})
 }
 
 // next waits for the daemon's next message.
@@ -236,8 +280,8 @@ func (c *serverConn) next() (*linkv1.ConnectRequest, error) {
 	c.silence.Reset(c.service.timing.SilenceLimit)
 	defer c.silence.Stop()
 	msg, err := c.stream.Receive()
-	if c.closed() {
-		return nil, errConnectionClosed
+	if c.Closed() {
+		return nil, linkhub.ErrConnectionClosed
 	}
 	return msg, err
 }
@@ -255,7 +299,7 @@ func (c *serverConn) run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if c.closed() {
+		if c.Closed() {
 			return nil
 		}
 		if err := c.receive(ctx, msg); err != nil {
@@ -289,13 +333,14 @@ func (c *serverConn) handshake(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("workspace link: allocate daemon boot: %w", err)
 	}
-	c.os, c.arch = handshake.GetOs(), handshake.GetArch()
-	c.supportsPTY = handshake.GetSupportsPty()
-	c.supportsFiles = handshake.GetSupportsFiles()
-	c.service.registry.assign(c, workspaceID, assignment)
-	if c.service.Revocations != nil {
-		go c.watchRevocation(ctx)
+	c.caps = linkhub.Capabilities{
+		OS:            handshake.GetOs(),
+		Arch:          handshake.GetArch(),
+		SupportsPTY:   handshake.GetSupportsPty(),
+		SupportsFiles: handshake.GetSupportsFiles(),
 	}
+	c.workspaceID, c.assignment = workspaceID, assignment
+	c.service.registry.Assign(c.entry, workspaceID, assignment)
 	if err = c.send(ctx, &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_Welcome{Welcome: &linkv1.Welcome{
 		StartSequence: assignment.StartSequence, Epoch: assignment.Epoch,
 		ProtocolVersion: protocolVersion, Identity: identityToProto(assignment.Identity),
@@ -329,10 +374,11 @@ func (c *serverConn) acceptHello(ctx context.Context) error {
 		}
 		return fmt.Errorf("workspace link: activate connection: %w", err)
 	}
-	if !activated || !c.adoptRoute(ctx, snapshot) {
+	if !activated || !c.service.registry.Adopt(c.entry) {
 		return errors.New("workspace link: Hello belongs to a closed connection or a superseded epoch")
 	}
-	// Membership removal may revoke credentials without a local publisher.
+	go linkhub.RunReconcile(ctx, c.done, c.service.connections, c.workspaceID, snapshot, c.Kill)
+	// Membership removal revokes credentials inside IAM transactions without a local close call.
 	go c.checkMissedRevocations(ctx)
 	return nil
 }
@@ -374,28 +420,8 @@ func (c *serverConn) receive(ctx context.Context, msg *linkv1.ConnectRequest) er
 	return c.send(ctx, answer)
 }
 
-// close ends the connection for reason without waiting for the daemon. Only
-// the first reason counts.
-func (c *serverConn) close(reason linkv1.CloseReason) {
-	c.once.Do(func() {
-		c.reason = reason
-		close(c.done)
-	})
-}
-
-func (c *serverConn) closed() bool {
-	select {
-	case <-c.done:
-		return true
-	default:
-		return false
-	}
-}
-
-// finish stops all sends, so that the RPC can return, and first tells the
-// daemon the close reason if the server closed the connection. A daemon that
-// does not read is given up on after closeTimeout; returning from the RPC then
-// interrupts the blocked send.
+// finish stops all sends so the RPC can return, first telling the daemon the
+// close reason when the server closed the connection.
 func (c *serverConn) finish(ctx context.Context, closed bool) linkv1.CloseReason {
 	stopped := make(chan linkv1.CloseReason, 1)
 	go func() {
@@ -428,13 +454,13 @@ func (c *serverConn) send(ctx context.Context, msg *linkv1.ConnectResponse) erro
 		// Recheck after waiting behind other writes. A send already inside
 		// the transport can no longer be canceled reliably.
 		if err := ctx.Err(); err != nil {
-			return errors.Join(errNotSent, err)
+			return errors.Join(linkhub.ErrNotSent, err)
 		}
-		if current, _ := c.service.registry.current(c.workspaceID); current != c || c.closed() || c.finished.Load() {
-			return errors.Join(errNotSent, errConnectionClosed)
+		if current, _ := c.service.registry.Current(c.workspaceID); current != c.entry || c.Closed() || c.finished.Load() {
+			return errors.Join(linkhub.ErrNotSent, linkhub.ErrConnectionClosed)
 		}
-	} else if c.finished.Load() || (msg.GetClose() == nil && c.closed()) {
-		return errConnectionClosed
+	} else if c.finished.Load() || (msg.GetClose() == nil && c.Closed()) {
+		return linkhub.ErrConnectionClosed
 	}
 	return c.stream.Send(msg)
 }
@@ -453,18 +479,17 @@ func exchange[T any](ctx context.Context, c *serverConn, msg *linkv1.ConnectResp
 	pending[id] = reply
 	c.pendingMu.Unlock()
 	defer func() { c.pendingMu.Lock(); delete(pending, id); c.pendingMu.Unlock() }()
-	if c.closed() {
-		return nil, errors.Join(errNotSent, errConnectionClosed)
+	if c.Closed() {
+		return nil, errors.Join(linkhub.ErrNotSent, linkhub.ErrConnectionClosed)
 	}
 	// A daemon that does not read blocks the send, which must not hold the
-	// caller past its deadline. The send then goes on until the connection
-	// ends, and later calls wait for it instead of adding more.
+	// caller past its deadline.
 	select {
 	case c.calling <- struct{}{}:
 	case <-ctx.Done():
-		return nil, errors.Join(errNotSent, ctx.Err())
+		return nil, errors.Join(linkhub.ErrNotSent, ctx.Err())
 	case <-c.done:
-		return nil, errors.Join(errNotSent, errConnectionClosed)
+		return nil, errors.Join(linkhub.ErrNotSent, linkhub.ErrConnectionClosed)
 	}
 	sent := make(chan error, 1)
 	go func() {
@@ -476,7 +501,7 @@ func exchange[T any](ctx context.Context, c *serverConn, msg *linkv1.ConnectResp
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-c.done:
-			return nil, errConnectionClosed
+			return nil, linkhub.ErrConnectionClosed
 		case err := <-sent:
 			if err != nil {
 				return nil, err
@@ -497,6 +522,58 @@ func deliver[T any](c *serverConn, pending map[string]chan *T, id string, reply 
 		select {
 		case waiter <- reply:
 		default:
+		}
+	}
+}
+
+func (c *serverConn) checkRevocation(ctx context.Context) {
+	if c.Closed() || ctx.Err() != nil {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(ctx, credentialCheckTimeout)
+	defer cancel()
+	c.confirmRevocation(readCtx)
+}
+
+func (c *serverConn) closeAndCheckRevocation() {
+	c.once.Do(func() {
+		c.checkOnClose = true
+		close(c.done)
+	})
+}
+
+func (c *serverConn) finalReason(ctx context.Context) linkv1.CloseReason {
+	if !c.checkOnClose || c.service.connections == nil || !c.service.registry.IsAssigned(c.entry) {
+		return c.reason
+	}
+	readCtx, cancel := context.WithTimeout(ctx, closeTimeout/2)
+	defer cancel()
+	if c.confirmRevocation(readCtx) {
+		return linkv1.CloseReason_CLOSE_REASON_REVOKED
+	}
+	return c.reason
+}
+
+func (c *serverConn) confirmRevocation(ctx context.Context) bool {
+	revoked, err := c.service.connections.CredentialRevoked(ctx, c.tenantID, c.workspaceID, c.credentialID)
+	if err != nil || !revoked {
+		return false
+	}
+	c.service.registry.CloseCredential(c.credentialID)
+	return true
+}
+
+func (c *serverConn) checkMissedRevocations(ctx context.Context) {
+	ticker := time.NewTicker(c.service.timing.RevocationInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.done:
+			return
+		case <-ticker.C:
+			c.checkRevocation(ctx)
 		}
 	}
 }

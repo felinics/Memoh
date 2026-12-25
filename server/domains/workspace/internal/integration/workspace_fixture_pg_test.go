@@ -8,6 +8,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -73,7 +74,7 @@ func (p *workspaceCase) start(t *testing.T) domain.TerminalID {
 
 func (p *workspaceCase) finish(t *testing.T, id domain.TerminalID) {
 	t.Helper()
-	if _, err := p.svc.RecordExit(t.Context(), domain.RecordExitInput{
+	if _, err := p.svc.RecordExit(t.Context(), process.RecordExitInput{
 		TenantID: p.tenantID, CredentialID: p.credentialID, TerminalID: id, Result: domain.TerminalResult{Result: domain.ResultKill},
 	}); err != nil {
 		t.Errorf("RecordExit: %v", err)

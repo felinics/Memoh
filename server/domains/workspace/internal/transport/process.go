@@ -10,6 +10,7 @@ import (
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -113,11 +114,11 @@ func (h *Handler) ReadOutput(ctx context.Context, req *workspacev1.ReadOutputReq
 	if err != nil {
 		return nil, err
 	}
-	stream := public.Stream(req.GetChannel())
-	offset, limit := req.GetByteOffset(), int64(req.GetMaxBytes())
-	if stream != public.StreamStdout && stream != public.StreamStderr {
-		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid output stream", "channel", apperr.ViolationInvalidEnum, "expected stdout or stderr")
+	stream, err := fromProtoOutputChannel(req.GetChannel())
+	if err != nil {
+		return nil, err
 	}
+	offset, limit := req.GetByteOffset(), int64(req.GetMaxBytes())
 	if limit <= 0 {
 		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid read limit", "max_bytes", apperr.ViolationMinValue, "use a positive read size")
 	}
@@ -147,7 +148,7 @@ func (h *Handler) SendInput(ctx context.Context, req *workspacev1.SendInputReque
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return &workspacev1.SendInputResponse{Outcome: string(out)}, nil
+	return &workspacev1.SendInputResponse{Outcome: toProtoInputOutcome(out)}, nil
 }
 
 func (h *Handler) CloseStdin(ctx context.Context, req *workspacev1.CloseStdinRequest) (*workspacev1.CloseStdinResponse, error) {
@@ -159,7 +160,7 @@ func (h *Handler) CloseStdin(ctx context.Context, req *workspacev1.CloseStdinReq
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return &workspacev1.CloseStdinResponse{Outcome: string(out)}, nil
+	return &workspacev1.CloseStdinResponse{Outcome: toProtoInputOutcome(out)}, nil
 }
 
 func (h *Handler) UpdatePtyViewer(ctx context.Context, req *workspacev1.UpdatePtyViewerRequest) (*workspacev1.UpdatePtyViewerResponse, error) {
@@ -179,7 +180,7 @@ func (h *Handler) UpdatePtyViewer(ctx context.Context, req *workspacev1.UpdatePt
 		return nil, apperr.FieldError(public.CodeInvalidInput, "unexpected size", "size", apperr.ViolationInvalidFormat, "omit size on detach")
 	}
 	principal := authctx.ResolveTenantAuditActor(ctx, ac.ActorID).ActorID
-	err = h.svc.UpdateProcessViewer(ctx, t, domain.UpdateViewerInput{TenantID: ac.TenantID, TerminalID: t.ID, PrincipalID: principal, ViewerID: viewer, Session: req.GetSession(), Seq: req.GetSeq(), Detach: req.GetDetach(), Size: fromSize(req.GetSize())})
+	err = h.svc.UpdateProcessViewer(ctx, t, process.UpdateViewerInput{TenantID: ac.TenantID, TerminalID: t.ID, PrincipalID: principal, ViewerID: viewer, Session: req.GetSession(), Seq: req.GetSeq(), Detach: req.GetDetach(), Size: fromSize(req.GetSize())})
 	if err != nil {
 		return nil, rpcError(err)
 	}

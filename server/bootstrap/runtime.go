@@ -170,7 +170,9 @@ func resolveServerAuthenticators(asm *Assembly) (iampub.CredentialResolver, []Pu
 	}
 	opts := []PublicAuthOption{WithDefaultTenantResolver(asm.IAM.DefaultTenantID)}
 	if asm.Workspace != nil {
-		opts = append(opts, WithWorkspaceCredentials(asm.Workspace.CredentialAuthenticator()))
+		if auth := asm.Workspace.CredentialAuthenticator(); auth != nil {
+			opts = append(opts, WithMachineAuthenticator(auth))
+		}
 	}
 	return asm.IAM.CredentialResolver(), opts
 }

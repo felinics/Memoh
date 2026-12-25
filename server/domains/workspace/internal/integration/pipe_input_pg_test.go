@@ -18,7 +18,7 @@ func TestWritableSpawnRejectsRedeliveryAndUnconfirmedCloses(t *testing.T) {
 	p.daemon.bootSequence = run.StartSequence
 	ctx := t.Context()
 	id := domain.NewTerminalID()
-	trm, err := p.svc.Launch(teamManager(ctx, p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"cat"}, Stdin: true})
+	trm, err := p.svc.Launch(teamManager(ctx, p.tenantID), process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"cat"}, Stdin: true})
 	if err != nil || !trm.Stdin || !p.daemon.spawns[0].Stdin {
 		t.Fatalf("initial pipe: %+v %v", trm, err)
 	}
@@ -56,7 +56,7 @@ func TestPipeControlsCannotAffectAReplacementOrPTY(t *testing.T) {
 	p := newWorkspaceCase(t)
 	ctx := t.Context()
 	id := domain.NewTerminalID()
-	in := domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"cat"}, Stdin: true, PTY: domain.PTYSize{Rows: 24, Cols: 80}}
+	in := process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"cat"}, Stdin: true, PTY: domain.PTYSize{Rows: 24, Cols: 80}}
 	p.daemon.pty = true
 	if _, err := p.svc.Launch(teamManager(ctx, p.tenantID), in); err == nil || len(p.daemon.spawns) != 0 {
 		t.Fatal("started a PTY with a separate pipe")
@@ -85,7 +85,7 @@ func TestOldPipeRunCannotConfirmInputOrClose(t *testing.T) {
 	t.Parallel()
 	p := newWorkspaceCase(t)
 	ctx := t.Context()
-	trm, err := p.svc.Launch(teamManager(ctx, p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"cat"}, Stdin: true})
+	trm, err := p.svc.Launch(teamManager(ctx, p.tenantID), process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"cat"}, Stdin: true})
 	if err != nil {
 		t.Fatal(err)
 	}

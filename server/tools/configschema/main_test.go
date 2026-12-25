@@ -29,7 +29,7 @@ func (offlineSchemaLoader) Load(url string) (any, error) {
 func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	t.Parallel()
 
-	doc, err := config.BuildJSONSchemaDocument(ossSchemaIDBase+"allinone.schema.json", "Test AllInOneConfig", bootstrap.DefaultStandaloneConfig())
+	doc, err := config.BuildJSONSchemaDocument(ossSchemaIDBase+"allinone.schema.json", "Test StandaloneConfig", bootstrap.DefaultStandaloneConfig())
 	if err != nil {
 		t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
 	}
@@ -83,6 +83,12 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	}
 	if cursorProps := doc.Defs["PaginationCursorKeyConfig"].Properties; cursorProps["encryption_key"] == nil || !cursorProps["encryption_key"].WriteOnly || cursorProps["encryption_key"].Default != nil {
 		t.Fatalf("expected write-only pagination_cursor.encryption_key without default, got %+v", cursorProps)
+	}
+	if wsKeyCfg := secProps["workspace_process_ref"]; wsKeyCfg == nil || wsKeyCfg.Ref != "#/$defs/WorkspaceKeyConfig" {
+		t.Fatalf("expected security.workspace_process_ref ref to WorkspaceKeyConfig, got %+v", wsKeyCfg)
+	}
+	if wsKeyProps := doc.Defs["WorkspaceKeyConfig"].Properties; wsKeyProps["encryption_key"] == nil || !wsKeyProps["encryption_key"].WriteOnly || wsKeyProps["encryption_key"].Default != nil {
+		t.Fatalf("expected write-only workspace_process_ref.encryption_key without default, got %+v", wsKeyProps)
 	}
 	if _, hasAdmin := doc.Defs["AdminServerConfig"]; hasAdmin {
 		t.Fatal("pure OSS config schema must not define AdminServerConfig")

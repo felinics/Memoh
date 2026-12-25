@@ -30,6 +30,7 @@ import { credentialClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useScopeLabels } from '#shared/api/scopeContext';
+import { validateCredentialScopes } from '#shared/api/scopes';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { CredentialScopePicker, resolveExpiryOptionLabel } from '#shared/auth/scopePicker';
 import { useMyTenantsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
@@ -39,7 +40,6 @@ import {
   PAT_EXPIRY_OPTIONS,
   computeDefaultScopes,
   computeExpiryTimestamp,
-  hasIncompleteWorkspaceScopes,
   pruneSelectedScopes,
   summarizeVisibleScopes,
   type PatExpiryOption,
@@ -138,7 +138,7 @@ export function PersonalTokensCard() {
   }
 
   const effectiveScopes = draftScopes === null ? defaultScopes : pruneSelectedScopes(draftScopes, grantableScopes);
-  const incompleteWorkspace = hasIncompleteWorkspaceScopes(effectiveScopes);
+  const scopeSelectionError = validateCredentialScopes(effectiveScopes, { messages: m });
   const showScopesRequiredError =
     !grantableScopesQuery.isPending &&
     !grantableScopesQuery.isError &&
@@ -279,7 +279,7 @@ export function PersonalTokensCard() {
     if (grantableScopesQuery.isPending || grantableScopesQuery.isError) {
       return;
     }
-    if (effectiveScopes.length === 0 || incompleteWorkspace) {
+    if (effectiveScopes.length === 0 || scopeSelectionError) {
       setScopesTouched(true);
       return;
     }
@@ -615,11 +615,7 @@ export function PersonalTokensCard() {
                 retrying={grantableScopesQuery.isFetching}
                 disabled={createPatMutation.isPending}
                 validationError={
-                  incompleteWorkspace
-                    ? m.credential_workspaceScopesIncomplete()
-                    : showScopesRequiredError
-                      ? m.credential_scopesRequired()
-                      : undefined
+                  scopeSelectionError ?? (showScopesRequiredError ? m.credential_scopesRequired() : undefined)
                 }
                 onRetry={() => void grantableScopesQuery.refetch()}
                 onChange={(next) => {
@@ -654,7 +650,7 @@ export function PersonalTokensCard() {
                   grantableScopesQuery.isPending ||
                   grantableScopesQuery.isError ||
                   effectiveScopes.length === 0 ||
-                  incompleteWorkspace
+                  Boolean(scopeSelectionError)
                 }
               >
                 {m.common_create()}

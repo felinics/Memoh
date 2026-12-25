@@ -20,7 +20,7 @@ func TestInteractiveSpawnKeepsItsModeWithoutRedelivery(t *testing.T) {
 	p.daemon.bootSequence = snapshot.StartSequence
 	id := domain.NewTerminalID()
 	size := domain.PTYSize{Rows: 24, Cols: 80}
-	in := domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"sh"}, PTY: size}
+	in := process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"sh"}, PTY: size}
 	ctx := t.Context()
 	_, err := p.svc.Launch(teamManager(ctx, p.tenantID), in)
 	_ = apperrtest.RequireCode(t, err, public.CodeProtocolUnsupported)
@@ -40,7 +40,7 @@ func TestInteractiveSpawnKeepsItsModeWithoutRedelivery(t *testing.T) {
 	in.PTY = domain.PTYSize{}
 	for _, supportsPTY := range []bool{false, true} {
 		p.daemon.pty = supportsPTY
-		record, err := p.svc.GetTerminal(ctx, domain.GetTerminalInput{TenantID: p.tenantID, TerminalID: in.TerminalID})
+		record, err := p.svc.GetTerminal(ctx, process.GetTerminalInput{TenantID: p.tenantID, TerminalID: in.TerminalID})
 		if err != nil || record.PTY != size || !record.SpawnMayHaveBeenSent || len(p.daemon.spawns) != 1 || p.daemon.spawns[0].PTY != size {
 			t.Fatalf("same ID did not return original PTY: %v, %v", record, err)
 		}
@@ -65,7 +65,7 @@ func TestPipeCompletionOrCancellationLeavesPTYRunning(t *testing.T) {
 			t.Parallel()
 			p := newWorkspaceCase(t)
 			p.daemon.pty = true
-			in := domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"sh"}, PTY: domain.PTYSize{Rows: 24, Cols: 80}}
+			in := process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"sh"}, PTY: domain.PTYSize{Rows: 24, Cols: 80}}
 			cmd := domain.NewTerminalID()
 			if canceled {
 				p.storeUnsent(t, cmd)

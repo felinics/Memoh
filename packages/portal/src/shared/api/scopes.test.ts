@@ -5,11 +5,13 @@ import { getMessages, setActiveLocale, type Locale } from '#shared/i18n';
 import { extractScopeDomain } from '#shared/lib/credentialScopes';
 import {
   OSS_GRANTABLE_SCOPES,
+  OSS_SCOPE_CONSTRAINTS,
   OSS_SCOPE_DOMAINS,
   formatScopeDomainLabel,
   formatScopeLabel,
   lookupScopeDomainLabel,
   lookupScopeLabel,
+  validateCredentialScopes,
 } from './scopes';
 
 const HAN_RE = /[\u4e00-\u9fff]/;
@@ -373,6 +375,66 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     expect(formatScopeDomainLabel('notifications')).toBe(getMessages('zh-CN').credential_scopeGroup_notifications());
     expect(formatScopeLabel('notifications:inbox:read')).toBe(
       getMessages('zh-CN').credential_scope_notifications_inbox_read(),
+    );
+  });
+
+  it('keeps declarative OSS scope constraints aligned with OSS_GRANTABLE_SCOPES and validates across all locales', () => {
+    const grantableSet = new Set<string>(OSS_GRANTABLE_SCOPES);
+    const domainSet = new Set<string>(OSS_SCOPE_DOMAINS);
+
+    for (const constraint of OSS_SCOPE_CONSTRAINTS) {
+      expect(domainSet.has(constraint.domain)).toBe(true);
+      expect(constraint.requiredScopes.length).toBeGreaterThan(0);
+      expect(constraint.actionScopes.length).toBeGreaterThan(0);
+
+      const requiredSet = new Set<string>(constraint.requiredScopes);
+      for (const scope of [...constraint.requiredScopes, ...constraint.actionScopes]) {
+        expect(grantableSet.has(scope)).toBe(true);
+        expect(extractScopeDomain(scope)).toBe(constraint.domain);
+      }
+      for (const scope of constraint.actionScopes) {
+        expect(requiredSet.has(scope)).toBe(false);
+      }
+    }
+
+    const workspaceConstraint = OSS_SCOPE_CONSTRAINTS.find((c) => c.domain === 'workspace');
+    expect(workspaceConstraint).toBeDefined();
+    const allWorkspaceGrantable = OSS_GRANTABLE_SCOPES.filter((s) => extractScopeDomain(s) === 'workspace').toSorted();
+    expect(
+      [...(workspaceConstraint?.requiredScopes ?? []), ...(workspaceConstraint?.actionScopes ?? [])].toSorted(),
+    ).toEqual(allWorkspaceGrantable);
+
+    // Unrelated, empty, or properly paired workspace scopes pass validation.
+    expect(validateCredentialScopes([])).toBeUndefined();
+    expect(validateCredentialScopes(['iam:self:read', 'iam:tenant:read'])).toBeUndefined();
+    for (const action of workspaceConstraint?.actionScopes ?? []) {
+      expect(validateCredentialScopes(['workspace:team', action])).toBeUndefined();
+    }
+
+    // Incomplete pairing returns localized messages across en-US, zh-CN, and ja-JP.
+    for (const incomplete of [
+      ['workspace:team'],
+      ['workspace:read'],
+      ['workspace:write'],
+      ['workspace:execute'],
+      ['workspace:manage'],
+    ]) {
+      const enMsg = validateCredentialScopes(incomplete, { locale: 'en-US' });
+      const zhMsg = validateCredentialScopes(incomplete, { locale: 'zh-CN' });
+      const jaMsg = validateCredentialScopes(incomplete, { locale: 'ja-JP' });
+
+      expect(enMsg).toBe(getMessages('en-US').credential_workspaceScopesIncomplete());
+      expect(zhMsg).toBe(getMessages('zh-CN').credential_workspaceScopesIncomplete());
+      expect(zhMsg).toMatch(HAN_RE);
+      expect(zhMsg).not.toBe(enMsg);
+      expect(jaMsg).toBe(getMessages('ja-JP').credential_workspaceScopesIncomplete());
+      expect(jaMsg).toMatch(JAPANESE_SCRIPT_RE);
+      expect(jaMsg).not.toBe(enMsg);
+    }
+
+    setActiveLocale('ja-JP');
+    expect(validateCredentialScopes(['workspace:team'])).toBe(
+      getMessages('ja-JP').credential_workspaceScopesIncomplete(),
     );
   });
 });

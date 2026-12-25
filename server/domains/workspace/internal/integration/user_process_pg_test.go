@@ -17,7 +17,7 @@ type processLink struct {
 	*fakeDaemon
 	data    map[domain.Channel]string
 	frames  []domain.ViewerFrame
-	updates []domain.UpdateViewerInput
+	updates []process.UpdateViewerInput
 	readErr error
 	onRead  func()
 }
@@ -58,7 +58,7 @@ func (d *processLink) ReadViewer(_ context.Context, _ domain.Terminal, after uin
 	return d.frames[after], nil
 }
 
-func (d *processLink) UpdateViewer(_ context.Context, _ domain.Terminal, in domain.UpdateViewerInput) error {
+func (d *processLink) UpdateViewer(_ context.Context, _ domain.Terminal, in process.UpdateViewerInput) error {
 	d.updates = append(d.updates, in)
 	return nil
 }
@@ -71,7 +71,7 @@ func newProcessCase(t *testing.T, interactive bool) *processCase {
 	if interactive {
 		size = domain.PTYSize{Rows: 24, Cols: 80}
 	}
-	trm, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"true"}, PTY: size})
+	trm, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"true"}, PTY: size})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func (p *processCase) bind(t *testing.T, from public.Offsets) public.Process {
 
 func (p *processCase) complete(t *testing.T, r domain.TerminalResult) {
 	t.Helper()
-	if _, err := p.workspaceCase.svc.RecordExit(t.Context(), domain.RecordExitInput{TenantID: p.tenantID, CredentialID: p.credentialID, TerminalID: p.trm.ID, Result: r}); err != nil {
+	if _, err := p.workspaceCase.svc.RecordExit(t.Context(), process.RecordExitInput{TenantID: p.tenantID, CredentialID: p.credentialID, TerminalID: p.trm.ID, Result: r}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -373,7 +373,7 @@ func TestReplacedInteractiveProcessCannotReceiveInputOrResize(t *testing.T) {
 func TestSequentialPTYReattachmentKeepsViewerHistoryBounded(t *testing.T) {
 	t.Parallel()
 	p := newProcessCase(t, true)
-	var prior domain.UpdateViewerInput
+	var prior process.UpdateViewerInput
 	for range 300 {
 		proc := p.bind(t, nil)
 		if err := proc.Resize(t.Context(), public.TerminalSize{Rows: 30, Columns: 90}); err != nil {

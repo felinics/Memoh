@@ -22,7 +22,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
@@ -369,7 +368,7 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.Stan
 	cfg.Worker.MeterProvider = deps.mp
 	cfg.Worker.TracerProvider = deps.tp
 	apiCfg := cfg.ToAPIConfig()
-	asm, err := assembleOSSAPIAssembly(apiCfg, cfg, logger, deps)
+	asm, err := assembleOSSAPIAssembly(cfg, logger, deps)
 	if err != nil {
 		return err
 	}
@@ -489,19 +488,13 @@ func runOSSServers(
 }
 
 func assembleOSSAPIAssembly(
-	apiCfg bootstrap.APIConfig,
 	cfg bootstrap.StandaloneConfig,
 	logger *slog.Logger,
 	deps *ossRuntimeDeps,
 ) (*bootstrap.Assembly, error) {
-	releases, err := cfg.Workspace.StandaloneReleases()
-	if err != nil {
-		return nil, err
-	}
-	return bootstrap.AssembleWithExtension(
-		apiCfg,
+	return bootstrap.AssembleStandalone(
+		cfg,
 		bootstrap.InfraDeps{
-			FlagStore:          flags.NewStoreWithRegistry(flags.NewRegistry(), nil, releases, nil),
 			Pool:               deps.pool,
 			WorkerPool:         deps.workerPool,
 			SystemReader:       deps.systemReader(),
@@ -518,7 +511,6 @@ func assembleOSSAPIAssembly(
 			MeterProvider:      deps.mp,
 			TracerProvider:     deps.tp,
 		},
-		bootstrap.Extension{},
 	)
 }
 

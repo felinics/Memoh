@@ -6,6 +6,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 )
@@ -17,7 +18,7 @@ func TestUndeliveredResultLeavesUnconfirmedSpawnProtected(t *testing.T) {
 	id := domain.NewTerminalID()
 	p.daemon.bootSequence = p.connectRun(t, "first").StartSequence
 	p.daemon.spawnErr = context.DeadlineExceeded
-	_, err := p.svc.Launch(teamManager(ctx, p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"once"}})
+	_, err := p.svc.Launch(teamManager(ctx, p.tenantID), process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: id, Argv: []string{"once"}})
 	_ = apperrtest.RequireCode(t, err, public.CodeOutcomeUnknown)
 	if err = p.connections.ReportUnresolved(ctx, connection.ReportUnresolvedInput{TenantID: p.tenantID, CredentialID: p.credentialID, TerminalIDs: []domain.TerminalID{id}}); err != nil {
 		t.Fatal(err)

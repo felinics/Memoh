@@ -8,6 +8,8 @@ import (
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -19,7 +21,11 @@ func (h *Handler) CreateWorkspace(ctx context.Context, req *workspacev1.CreateWo
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := h.svc.CreateWorkspace(ctx, domain.CreateWorkspaceInput{TenantID: ac.TenantID, Name: req.GetName(), Ownership: req.GetOwnership()})
+	ownership, err := fromProtoOwnership(req.GetOwnership())
+	if err != nil {
+		return nil, err
+	}
+	workspace, err := h.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: ac.TenantID, Name: req.GetName(), Ownership: ownership})
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +53,7 @@ func (h *Handler) GetWorkspace(ctx context.Context, req *workspacev1.GetWorkspac
 	if err != nil {
 		return nil, invalidID("workspace_id")
 	}
-	workspace, err := h.svc.GetWorkspace(ctx, domain.GetWorkspaceInput{TenantID: ac.TenantID, WorkspaceID: workspaceID})
+	workspace, err := h.svc.GetWorkspace(ctx, registry.GetWorkspaceInput{TenantID: ac.TenantID, WorkspaceID: workspaceID})
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +69,7 @@ func (h *Handler) IssueWorkspaceCredential(ctx context.Context, req *workspacev1
 	if err != nil {
 		return nil, invalidID("workspace_id")
 	}
-	issued, err := h.svc.IssueCredential(ctx, domain.IssueCredentialInput{TenantID: ac.TenantID, WorkspaceID: workspaceID})
+	issued, err := h.svc.IssueCredential(ctx, credential.IssueCredentialInput{TenantID: ac.TenantID, WorkspaceID: workspaceID})
 	if err != nil {
 		return nil, err
 	}
@@ -82,11 +88,11 @@ func (h *Handler) GetWorkspaceCredential(ctx context.Context, req *workspacev1.G
 	if err != nil {
 		return nil, invalidID("workspace_id")
 	}
-	credential, err := h.svc.GetCredential(ctx, domain.GetCredentialInput{TenantID: ac.TenantID, WorkspaceID: workspaceID})
+	cred, err := h.svc.GetCredential(ctx, credential.GetCredentialInput{TenantID: ac.TenantID, WorkspaceID: workspaceID})
 	if err != nil {
 		return nil, err
 	}
-	return &workspacev1.GetWorkspaceCredentialResponse{Credential: toProtoCredential(credential)}, nil
+	return &workspacev1.GetWorkspaceCredentialResponse{Credential: toProtoCredential(cred)}, nil
 }
 
 func (h *Handler) RevokeWorkspaceCredential(ctx context.Context, req *workspacev1.RevokeWorkspaceCredentialRequest) (*workspacev1.RevokeWorkspaceCredentialResponse, error) {
@@ -98,11 +104,11 @@ func (h *Handler) RevokeWorkspaceCredential(ctx context.Context, req *workspacev
 	if err != nil {
 		return nil, invalidID("credential_id")
 	}
-	credential, err := h.svc.RevokeCredential(ctx, domain.RevokeCredentialInput{TenantID: ac.TenantID, CredentialID: credentialID})
+	cred, err := h.svc.RevokeCredential(ctx, credential.RevokeCredentialInput{TenantID: ac.TenantID, CredentialID: credentialID})
 	if err != nil {
 		return nil, err
 	}
-	return &workspacev1.RevokeWorkspaceCredentialResponse{Credential: toProtoCredential(credential)}, nil
+	return &workspacev1.RevokeWorkspaceCredentialResponse{Credential: toProtoCredential(cred)}, nil
 }
 
 func invalidID(field string) error {
@@ -121,7 +127,11 @@ func (h *Handler) SetWorkspaceAccess(ctx context.Context, req *workspacev1.SetWo
 	if err != nil {
 		return nil, invalidID("user_id")
 	}
-	if err = h.svc.SetWorkspaceAccess(ctx, domain.AccessInput{WorkspaceID: id, User: user.UUID(), Access: req.GetAccess()}); err != nil {
+	access, err := fromProtoAccessLevel(req.GetAccess())
+	if err != nil {
+		return nil, err
+	}
+	if err = h.svc.SetWorkspaceAccess(ctx, registry.AccessInput{WorkspaceID: id, User: user.UUID(), Access: access}); err != nil {
 		return nil, err
 	}
 	return &workspacev1.SetWorkspaceAccessResponse{}, nil

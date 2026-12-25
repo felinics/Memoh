@@ -14,6 +14,8 @@ import (
 
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -60,9 +62,9 @@ func TestWorkspaceRemovalCannotTurnAnAdminDenialIntoAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.svc.CursorSealer = sealer
+			f.svc.registryService = registry.New(registry.Dependencies{Base: f.svc.registryService.Base, Credentials: f.svc.credentialService, CursorSealer: sealer})
 			item := f.registerWorkspace(t, tenant)
-			if err = f.svc.SetWorkspaceAccess(teamManager(t.Context(), tenant), domain.AccessInput{WorkspaceID: item.ID, User: user, Access: domain.NoAccess}); err != nil {
+			if err = f.svc.SetWorkspaceAccess(teamManager(t.Context(), tenant), registry.AccessInput{WorkspaceID: item.ID, User: user, Access: domain.NoAccess}); err != nil {
 				t.Fatal(err)
 			}
 			ctx := authctxtest.WithCustomer(t.Context(), user, tenant, public.DefaultOwnerPermissions()...)
@@ -74,7 +76,7 @@ func TestWorkspaceRemovalCannotTurnAnAdminDenialIntoAccess(t *testing.T) {
 			f.svc.registryService.Members = member
 			switch operation {
 			case "detail":
-				_, err = f.svc.GetWorkspace(ctx, domain.GetWorkspaceInput{TenantID: tenant, WorkspaceID: item.ID})
+				_, err = f.svc.GetWorkspace(ctx, registry.GetWorkspaceInput{TenantID: tenant, WorkspaceID: item.ID})
 				_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 			case "open":
 				_, err = f.svc.Open(ctx, item.ID)
@@ -102,11 +104,11 @@ func TestWorkspacePagesRecheckRoleWithoutDroppingIndividualGrants(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.svc.CursorSealer = sealer
+	f.svc.registryService = registry.New(registry.Dependencies{Base: f.svc.registryService.Base, Credentials: f.svc.credentialService, CursorSealer: sealer})
 	kept := f.registerWorkspace(t, tenant)
 	hidden := f.registerWorkspace(t, tenant)
 	ctx := authctxtest.WithCustomer(t.Context(), actor, tenant, public.DefaultOwnerPermissions()...)
-	if err = f.svc.SetWorkspaceAccess(teamManager(t.Context(), tenant), domain.AccessInput{WorkspaceID: kept.ID, User: actor, Access: domain.ReadAccess}); err != nil {
+	if err = f.svc.SetWorkspaceAccess(teamManager(t.Context(), tenant), registry.AccessInput{WorkspaceID: kept.ID, User: actor, Access: domain.ReadAccess}); err != nil {
 		t.Fatal(err)
 	}
 	page, err := f.svc.ListWorkspaces(ctx, 1, "")
@@ -114,11 +116,11 @@ func TestWorkspacePagesRecheckRoleWithoutDroppingIndividualGrants(t *testing.T) 
 		t.Fatal("team scope did not include both workspaces", err)
 	}
 	f.tenants.demoted = actor
-	_, err = f.svc.CreateWorkspace(ctx, domain.CreateWorkspaceInput{TenantID: tenant, Name: "unexpected", Ownership: domain.Team})
+	_, err = f.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: tenant, Name: "unexpected", Ownership: domain.Team})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	_, err = f.svc.IssueCredential(ctx, domain.IssueCredentialInput{TenantID: tenant, WorkspaceID: kept.ID})
+	_, err = f.svc.IssueCredential(ctx, credential.IssueCredentialInput{TenantID: tenant, WorkspaceID: kept.ID})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	_, err = f.svc.RevokeCredential(ctx, domain.RevokeCredentialInput{TenantID: tenant, CredentialID: kept.credentialID})
+	_, err = f.svc.RevokeCredential(ctx, credential.RevokeCredentialInput{TenantID: tenant, CredentialID: kept.credentialID})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	visible, err := f.svc.ListWorkspaces(ctx, 1, "")
 	if err != nil || len(visible.Items) != 1 || visible.Items[0].ID != kept.ID || visible.NextPageToken != "" {
@@ -126,7 +128,7 @@ func TestWorkspacePagesRecheckRoleWithoutDroppingIndividualGrants(t *testing.T) 
 	}
 	_, err = f.svc.ListWorkspaces(ctx, 1, page.NextPageToken)
 	_ = apperrtest.RequireCode(t, err, pagination.CodeInvalidPageToken)
-	if err = f.svc.SetWorkspaceAccess(ctx, domain.AccessInput{WorkspaceID: hidden.ID, User: uuid.NewV7(), Access: domain.WriteAccess}); err == nil {
+	if err = f.svc.SetWorkspaceAccess(ctx, registry.AccessInput{WorkspaceID: hidden.ID, User: uuid.NewV7(), Access: domain.WriteAccess}); err == nil {
 		t.Fatal("stale team scope allowed a grant")
 	}
 }
@@ -141,7 +143,7 @@ func TestWorkspaceProviderAndOwnershipAreIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.svc.CursorSealer = sealer
+	f.svc.registryService = registry.New(registry.Dependencies{Base: f.svc.registryService.Base, Credentials: f.svc.credentialService, CursorSealer: sealer})
 	expected := map[public.WorkspaceID]domain.Registration{}
 	for _, provider := range []domain.Provider{domain.UserMachine, domain.Managed} {
 		for _, individual := range []*uuid.UUID{nil, &owner} {
@@ -157,11 +159,11 @@ func TestWorkspaceProviderAndOwnershipAreIndependent(t *testing.T) {
 				t.Fatal(e)
 			}
 			expected[record.ID] = record
-			get := domain.GetWorkspaceInput{TenantID: tenant, WorkspaceID: record.ID}
+			get := registry.GetWorkspaceInput{TenantID: tenant, WorkspaceID: record.ID}
 			_, e = f.svc.GetWorkspace(member, get)
 			_ = apperrtest.RequireCode(t, e, public.CodeNotFound)
 			reader := member
-			e = f.svc.SetWorkspaceAccess(manager, domain.AccessInput{WorkspaceID: record.ID, User: viewer, Access: domain.WriteAccess})
+			e = f.svc.SetWorkspaceAccess(manager, registry.AccessInput{WorkspaceID: record.ID, User: viewer, Access: domain.WriteAccess})
 			if individual != nil {
 				_ = apperrtest.RequireCode(t, e, authctx.CodeForbidden)
 				_, e = f.svc.Open(member, record.ID)
@@ -178,7 +180,7 @@ func TestWorkspaceProviderAndOwnershipAreIndependent(t *testing.T) {
 				if info.Environment.Availability != public.UnknownAvailability {
 					t.Fatal("observed an unrelated machine")
 				}
-				_, e = f.svc.IssueCredential(manager, domain.IssueCredentialInput{TenantID: tenant, WorkspaceID: record.ID})
+				_, e = f.svc.IssueCredential(manager, credential.IssueCredentialInput{TenantID: tenant, WorkspaceID: record.ID})
 				_ = apperrtest.RequireCode(t, e, public.CodeProtocolUnsupported)
 				if _, e = f.svc.Open(reader, record.ID); !errors.Is(e, public.ErrUnsupported) {
 					t.Fatal("managed registration used the machine provider", e)

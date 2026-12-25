@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	credentialTokenPrefix    = "mc_wk_" // #nosec G101 -- public token prefix, not secret material.
+	credentialTokenPrefix    = "mc_wk_"
 	maxCredentialTokenLength = 256
 )
 

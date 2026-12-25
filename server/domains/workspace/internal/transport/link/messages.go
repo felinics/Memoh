@@ -11,6 +11,7 @@ import (
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
@@ -19,8 +20,7 @@ const (
 	// failureTemporary may pass; the daemon sends the message again. Every
 	// error that is not known to be permanent is temporary.
 	failureTemporary failure = iota
-	// failureUnavailable covers a missing terminal and one of another
-	// Workspace alike.
+	// failureUnavailable covers a missing terminal and one of another Workspace alike.
 	failureUnavailable
 	failureInvalid
 	// failureConnection ends the connection.
@@ -59,6 +59,33 @@ func classify(ctx context.Context, err error) failure {
 	default:
 		return failureTemporary
 	}
+}
+
+// snapshotOf converts a Hello. A terminal ID that cannot be read may name a
+// terminal of the Workspace, so it makes the snapshot incomplete.
+func (c *serverConn) snapshotOf(hello *linkv1.Hello) connection.Snapshot {
+	snapshot := connection.Snapshot{
+		TenantID: c.tenantID, CredentialID: c.credentialID,
+		StartSequence: c.assignment.StartSequence, Epoch: c.assignment.Epoch, Complete: hello.GetComplete(),
+	}
+	read := func(raw string, list *[]domain.TerminalID) {
+		id, err := domain.ParseTerminalID(raw)
+		if err != nil {
+			snapshot.Complete = false
+			return
+		}
+		*list = append(*list, id)
+	}
+	for _, raw := range hello.GetLiveTerminalIds() {
+		read(raw, &snapshot.Live)
+	}
+	for _, event := range hello.GetPendingEvents() {
+		read(event.GetTerminalId(), &snapshot.Undelivered)
+	}
+	for _, event := range hello.GetQuarantinedEvents() {
+		read(event.GetTerminalId(), &snapshot.Undelivered)
+	}
+	return snapshot
 }
 
 // answerEvent stores a final event and returns the answer to it. The daemon
@@ -119,7 +146,7 @@ func (c *serverConn) storeEvent(ctx context.Context, event *linkv1.FinalEvent) (
 	err = validateEventID(event.GetEventId())
 	var stored domain.Terminal
 	if err == nil {
-		stored, err = c.service.terminals.RecordExit(ctx, domain.RecordExitInput{
+		stored, err = c.service.terminals.RecordExit(ctx, process.RecordExitInput{
 			TenantID: c.tenantID, CredentialID: c.credentialID, TerminalID: terminalID, EventID: event.GetEventId(), Result: result,
 		})
 	}
@@ -135,7 +162,7 @@ func (c *serverConn) storeEvent(ctx context.Context, event *linkv1.FinalEvent) (
 	}
 	committed := stored.CredentialID == c.credentialID && domain.StoresEvent(stored, event.GetEventId(), result)
 	if committed && (result.StdoutOffset != nil || result.StderrOffset != nil) {
-		c.service.output.seal(ctx, stored)
+		c.service.output.Seal(ctx, stored)
 	}
 	return committed, nil
 }
@@ -162,7 +189,6 @@ func (c *serverConn) answerOutput(ctx context.Context, chunk *linkv1.OutputChunk
 	return &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_OutputReject{OutputReject: &linkv1.OutputReject{RequestId: chunk.GetRequestId(), Reason: reason}}}, nil
 }
 
-// Another holder may have committed a revocation since the preceding chunk.
 func (c *serverConn) cacheOutput(ctx context.Context, chunk *linkv1.OutputChunk) (bool, int64, error) {
 	terminalID, err := parseTerminalID(chunk.GetTerminalId())
 	if err != nil {
@@ -173,14 +199,14 @@ func (c *serverConn) cacheOutput(ctx context.Context, chunk *linkv1.OutputChunk)
 		return false, 0, invalidMessage("invalid output channel or offset", "channel")
 	}
 	term := domain.Terminal{TenantID: c.tenantID, WorkspaceID: c.workspaceID, CredentialID: c.credentialID, ID: terminalID}
-	if err = c.checkOutputSource(ctx, term); err != nil {
+	if err = c.CheckOutputSource(ctx, term); err != nil {
 		return false, 0, err
 	}
 	return c.service.output.Append(ctx, term, channel, chunk.GetOffset(), chunk.GetData())
 }
 
-// A push and a cache miss both introduce new bytes from the connection.
-func (c *serverConn) checkOutputSource(ctx context.Context, term domain.Terminal) error {
+// CheckOutputSource verifies that the connection is still authorized to introduce bytes for term.
+func (c *serverConn) CheckOutputSource(ctx context.Context, term domain.Terminal) error {
 	readCtx, cancel := context.WithTimeout(ctx, credentialCheckTimeout)
 	defer cancel()
 	return c.service.connections.CheckOutputSource(readCtx, term)
@@ -213,6 +239,24 @@ func invalidMessage(message, field string) error {
 
 func eventReject(id string, reason linkv1.EventRejectReason) *linkv1.ConnectResponse {
 	return &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_EventReject{EventReject: &linkv1.EventReject{EventId: id, Reason: reason}}}
+}
+
+func channelToProto(channel domain.Channel) linkv1.Channel {
+	if channel == domain.ChannelStderr {
+		return linkv1.Channel_CHANNEL_STDERR
+	}
+	return linkv1.Channel_CHANNEL_STDOUT
+}
+
+func channelFromProto(channel linkv1.Channel) (domain.Channel, error) {
+	switch channel {
+	case linkv1.Channel_CHANNEL_STDOUT:
+		return domain.ChannelStdout, nil
+	case linkv1.Channel_CHANNEL_STDERR:
+		return domain.ChannelStderr, nil
+	default:
+		return "", errors.New("workspace link: unknown output channel")
+	}
 }
 
 // terminalResult converts the result of an event. An event without a result

@@ -126,63 +126,12 @@ type Terminal struct {
 	UnresolvedReported bool
 }
 
-// LaunchInput carries terminal creation and spawn parameters.
-type LaunchInput struct {
-	// Run binds live operations on an opened workspace.
-	Run *Run
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// TerminalID is generated inside the user machine adapter.
-	TerminalID TerminalID
-	// WorkspaceID identifies the bound Workspace.
-	WorkspaceID public.WorkspaceID
-	// PTY is the initial interactive size, or zero for a pipe-based command.
-	PTY PTYSize
-	// Timeout bounds the lifetime after release. Zero disables the limit.
-	Timeout time.Duration
-	// Stdin opens a writable input pipe for a non-interactive command.
-	Stdin bool
-	// Argv is the executable and argument vector without shell interpretation.
-	Argv []string
-	// Directories lists the working directory bindings, in order, for the target to resolve.
-	Directories []string
-	// Dir selects a directory relative to those bindings, or an absolute path.
-	Dir string
-	// Env adds to or overrides the inherited environment for this command only.
-	// MEMOHD_* names are reserved. An empty value sets an empty variable.
-	// Windows resolves the program using the daemon's original PATH.
-	Env map[string]string
-}
-
-// GetTerminalInput identifies a terminal within a tenant.
-type GetTerminalInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// TerminalID identifies the terminal.
-	TerminalID TerminalID
-}
-
 // OutputChunk contains bytes read from a daemon output channel.
 type OutputChunk struct {
 	// Data contains output bytes beginning at the requested offset.
 	Data []byte
 	// NextOffset is the offset immediately after Data.
 	NextOffset int64
-}
-
-// RecordExitInput carries one exit event received from a daemon.
-type RecordExitInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// CredentialID identifies the credential the daemon authenticated with. It must be active,
-	// and the terminal must belong to the Workspace it is bound to.
-	CredentialID CredentialID
-	// TerminalID identifies the terminal.
-	TerminalID TerminalID
-	// EventID identifies the daemon event that carries the result. It is stored with the result.
-	EventID string
-	// Result is the candidate final result; only the first stored result wins.
-	Result TerminalResult
 }
 
 // Enabled reports whether an interactive terminal was requested.

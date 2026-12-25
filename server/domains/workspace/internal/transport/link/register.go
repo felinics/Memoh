@@ -1,3 +1,4 @@
+// Package link implements the ConnectRPC and WebSocket transport for daemon links.
 package link
 
 import (

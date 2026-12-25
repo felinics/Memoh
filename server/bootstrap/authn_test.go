@@ -30,7 +30,10 @@ type stubActivityResolver struct {
 	recorderInvoked   int
 }
 
-type workspaceAuthenticatorFunc func(context.Context, string) (authctx.AuthContext, error)
+type stubMachineAuthenticator struct {
+	matches      func(string) bool
+	authenticate func(context.Context, string) (authctx.AuthContext, error)
+}
 
 func TestAuthCeremonyCookiesRegisteredOnPublicRouter(t *testing.T) {
 	t.Parallel()
@@ -343,11 +346,15 @@ func TestPublicAuthenticatorSessionActivity(t *testing.T) {
 	})
 }
 
-func (f workspaceAuthenticatorFunc) AuthenticateCredential(ctx context.Context, token string) (authctx.AuthContext, error) {
-	return f(ctx, token)
+func (s stubMachineAuthenticator) Matches(token string) bool {
+	return s.matches(token)
 }
 
-func TestPublicAuthenticatorRoutesWorkspaceCredentials(t *testing.T) {
+func (s stubMachineAuthenticator) Authenticate(ctx context.Context, token string) (authctx.AuthContext, error) {
+	return s.authenticate(ctx, token)
+}
+
+func TestPublicAuthenticatorRoutesMachineCredentials(t *testing.T) {
 	t.Parallel()
 	token, _, _, err := crypto.GenerateStructuredToken("mc_wk_live", 0)
 	if err != nil {
@@ -355,15 +362,18 @@ func TestPublicAuthenticatorRoutesWorkspaceCredentials(t *testing.T) {
 	}
 	tenantID, credentialID := uuid.NewV7(), uuid.NewV7()
 	iamResolver := &stubActivityResolver{}
-	workspaceAuthn := workspaceAuthenticatorFunc(func(_ context.Context, got string) (authctx.AuthContext, error) {
-		if got != token {
-			t.Errorf("workspace authenticator got another token")
-		}
-		return authctx.AuthContext{
-			Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialWorkspace,
-			ActorID: credentialID, TenantID: tenantID, Permissions: []authctx.Permission{"workspace:connect"},
-		}, nil
-	})
+	machineAuth := stubMachineAuthenticator{
+		matches: func(got string) bool { return strings.HasPrefix(got, "mc_wk_") },
+		authenticate: func(_ context.Context, got string) (authctx.AuthContext, error) {
+			if got != token {
+				t.Errorf("machine authenticator got another token")
+			}
+			return authctx.AuthContext{
+				Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialMachine,
+				ActorID: credentialID, TenantID: tenantID, Permissions: []authctx.Permission{"workspace:connect"},
+			}, nil
+		},
+	}
 	cfg := bootstrap.DefaultAPIConfig()
 	cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
 	authenticate := func(header string, opts ...bootstrap.PublicAuthOption) (authctx.AuthContext, error) {
@@ -376,17 +386,17 @@ func TestPublicAuthenticatorRoutesWorkspaceCredentials(t *testing.T) {
 		return res.Context, authErr
 	}
 
-	ac, err := authenticate("", bootstrap.WithWorkspaceCredentials(workspaceAuthn))
+	ac, err := authenticate("", bootstrap.WithMachineAuthenticator(machineAuth))
 	if err != nil || ac.TenantID != tenantID || ac.ActorID != credentialID || len(ac.Permissions) != 1 {
 		t.Fatalf("Authenticate = (%+v, %v), want the credential's tenant and permission", ac, err)
 	}
-	ac, err = authenticate(iampub.TenantIDFromUUID(uuid.NewV7()).String(), bootstrap.WithWorkspaceCredentials(workspaceAuthn))
+	ac, err = authenticate(iampub.TenantIDFromUUID(uuid.NewV7()).String(), bootstrap.WithMachineAuthenticator(machineAuth))
 	if err != nil || ac.TenantID != uuid.Nil() || len(ac.Permissions) != 0 {
 		t.Fatalf("Authenticate with another tenant's header = (%+v, %v), want no tenant and no permission", ac, err)
 	}
 	_, err = authenticate("")
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
 	if iamResolver.resolveCalls != 0 {
-		t.Fatalf("IAM resolved a Workspace credential %d times", iamResolver.resolveCalls)
+		t.Fatalf("IAM resolved a machine credential %d times", iamResolver.resolveCalls)
 	}
 }

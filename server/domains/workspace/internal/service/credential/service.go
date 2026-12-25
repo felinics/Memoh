@@ -48,6 +48,30 @@ type Dependencies struct {
 	Environment string
 }
 
+// IssueCredentialInput identifies the Workspace that receives a credential.
+type IssueCredentialInput struct {
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// WorkspaceID identifies the Workspace.
+	WorkspaceID public.WorkspaceID
+}
+
+// GetCredentialInput identifies the Workspace whose active credential is read.
+type GetCredentialInput struct {
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// WorkspaceID identifies the Workspace.
+	WorkspaceID public.WorkspaceID
+}
+
+// RevokeCredentialInput identifies a credential to revoke.
+type RevokeCredentialInput struct {
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// CredentialID identifies the credential.
+	CredentialID domain.CredentialID
+}
+
 // Service manages the credentials daemons connect with.
 type Service struct {
 	*shared.Base
@@ -68,7 +92,7 @@ func New(deps Dependencies) *Service {
 }
 
 // IssueCredential creates the credential of a Workspace that has no active one.
-func (s *Service) IssueCredential(ctx context.Context, in domain.IssueCredentialInput) (domain.IssuedWorkspaceCredential, error) {
+func (s *Service) IssueCredential(ctx context.Context, in IssueCredentialInput) (domain.IssuedWorkspaceCredential, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.IssuedWorkspaceCredential{}, err
 	}
@@ -109,7 +133,7 @@ func (s *Service) IssueCredential(ctx context.Context, in domain.IssueCredential
 }
 
 // GetCredential returns the active credential of a Workspace.
-func (s *Service) GetCredential(ctx context.Context, in domain.GetCredentialInput) (domain.WorkspaceCredential, error) {
+func (s *Service) GetCredential(ctx context.Context, in GetCredentialInput) (domain.WorkspaceCredential, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.WorkspaceCredential{}, err
 	}
@@ -127,7 +151,7 @@ func (s *Service) GetCredential(ctx context.Context, in domain.GetCredentialInpu
 
 // RevokeCredential closes access in the credential transaction. A disconnected
 // process can keep running. Only the machine can confirm termination.
-func (s *Service) RevokeCredential(ctx context.Context, in domain.RevokeCredentialInput) (domain.WorkspaceCredential, error) {
+func (s *Service) RevokeCredential(ctx context.Context, in RevokeCredentialInput) (domain.WorkspaceCredential, error) {
 	var revoked domain.WorkspaceCredential
 	var interrupted int64
 	var revokedNow bool
@@ -229,7 +253,7 @@ func (s *Service) AuthenticateCredential(ctx context.Context, token string) (aut
 		return authctx.AuthContext{}, invalidCredential()
 	}
 	return authctx.AuthContext{
-		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialWorkspace,
+		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialMachine,
 		CredentialID: credential.ID.String(), ActorID: credential.ID.UUID(), TenantID: credential.TenantID,
 		Permissions: []authctx.Permission{public.PermConnect},
 	}, nil

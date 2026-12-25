@@ -26,6 +26,57 @@ const (
 	maxDirectoryBytes = 4096
 )
 
+// LaunchInput carries terminal creation and spawn parameters.
+type LaunchInput struct {
+	// Run binds live operations on an opened workspace.
+	Run *domain.Run
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// TerminalID is generated inside the user machine adapter.
+	TerminalID domain.TerminalID
+	// WorkspaceID identifies the bound Workspace.
+	WorkspaceID public.WorkspaceID
+	// PTY is the initial interactive size, or zero for a pipe-based command.
+	PTY domain.PTYSize
+	// Timeout bounds the lifetime after release. Zero disables the limit.
+	Timeout time.Duration
+	// Stdin opens a writable input pipe for a non-interactive command.
+	Stdin bool
+	// Argv is the executable and argument vector without shell interpretation.
+	Argv []string
+	// Directories lists the working directory bindings, in order, for the target to resolve.
+	Directories []string
+	// Dir selects a directory relative to those bindings, or an absolute path.
+	Dir string
+	// Env adds to or overrides the inherited environment for this command only.
+	// MEMOHD_* names are reserved. An empty value sets an empty variable.
+	// Windows resolves the program using the daemon's original PATH.
+	Env map[string]string
+}
+
+// GetTerminalInput identifies a terminal within a tenant.
+type GetTerminalInput struct {
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// TerminalID identifies the terminal.
+	TerminalID domain.TerminalID
+}
+
+// RecordExitInput carries one exit event received from a daemon.
+type RecordExitInput struct {
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// CredentialID identifies the credential the daemon authenticated with. It must be active,
+	// and the terminal must belong to the Workspace it is bound to.
+	CredentialID domain.CredentialID
+	// TerminalID identifies the terminal.
+	TerminalID domain.TerminalID
+	// EventID identifies the daemon event that carries the result. It is stored with the result.
+	EventID string
+	// Result is the candidate final result; only the first stored result wins.
+	Result domain.TerminalResult
+}
+
 // Dependencies carries the terminal feature collaborators.
 type Dependencies struct {
 	*shared.Base
@@ -60,7 +111,7 @@ func New(deps Dependencies) *Service {
 
 // Launch registers a single provider-allocated attempt. A collision fails
 // before dispatch and never exposes the original reference.
-func (s *Service) Launch(ctx context.Context, in domain.LaunchInput) (domain.Terminal, error) {
+func (s *Service) Launch(ctx context.Context, in LaunchInput) (domain.Terminal, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.Terminal{}, err
 	}
@@ -103,7 +154,7 @@ func (s *Service) Launch(ctx context.Context, in domain.LaunchInput) (domain.Ter
 }
 
 // GetTerminal returns one tenant-owned terminal record.
-func (s *Service) GetTerminal(ctx context.Context, in domain.GetTerminalInput) (domain.Terminal, error) {
+func (s *Service) GetTerminal(ctx context.Context, in GetTerminalInput) (domain.Terminal, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.Terminal{}, err
 	}
@@ -117,7 +168,7 @@ func (s *Service) GetTerminal(ctx context.Context, in domain.GetTerminalInput) (
 }
 
 // RecordExit latches the first result of a terminal in the Workspace the credential is bound to and publishes a process result notification in the same transaction.
-func (s *Service) RecordExit(ctx context.Context, in domain.RecordExitInput) (domain.Terminal, error) {
+func (s *Service) RecordExit(ctx context.Context, in RecordExitInput) (domain.Terminal, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.Terminal{}, err
 	}
@@ -164,7 +215,7 @@ func (s *Service) sendKill(ctx context.Context, terminal domain.Terminal) error 
 }
 
 // connectedBoot returns the daemon run a new terminal is bound to.
-func (s *Service) connectedBoot(ctx context.Context, in domain.LaunchInput) (Boot, error) {
+func (s *Service) connectedBoot(ctx context.Context, in LaunchInput) (Boot, error) {
 	if s.daemon == nil {
 		return Boot{}, apperr.New(apperr.KindInternal, public.CodeDaemonFailed, "daemon port is not configured")
 	}
@@ -190,7 +241,7 @@ func (s *Service) connectedBoot(ctx context.Context, in domain.LaunchInput) (Boo
 }
 
 // insertTerminal records only the execution identity. Arguments never enter storage.
-func (s *Service) insertTerminal(ctx context.Context, in domain.LaunchInput, boot Boot, command *shared.SpawnCommand) (domain.Terminal, error) {
+func (s *Service) insertTerminal(ctx context.Context, in LaunchInput, boot Boot, command *shared.SpawnCommand) (domain.Terminal, error) {
 	if s.keyring == nil {
 		return domain.Terminal{}, public.ErrUnsupported
 	}
@@ -248,7 +299,7 @@ func routeCredentialError(err error) error {
 	return err
 }
 
-func validateLaunch(in domain.LaunchInput) error {
+func validateLaunch(in LaunchInput) error {
 	if in.Timeout < 0 {
 		return apperr.FieldError(public.CodeInvalidInput, "negative execution timeout", "timeout_nanos", apperr.ViolationMinValue, "timeout must be nonnegative")
 	}
@@ -278,7 +329,7 @@ func validateLaunch(in domain.LaunchInput) error {
 	return nil
 }
 
-func (s *Service) killBound(ctx context.Context, in domain.GetTerminalInput, binding binding) (domain.Terminal, error) {
+func (s *Service) killBound(ctx context.Context, in GetTerminalInput, binding binding) (domain.Terminal, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.Terminal{}, err
 	}

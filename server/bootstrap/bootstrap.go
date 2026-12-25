@@ -78,6 +78,7 @@ type InfraDeps struct {
 	I18N               *i18n.Config
 	IAM                *iam.Config
 	Notifications      *notifications.Config
+	Workspace          *workspace.Config
 	AgentWakeup        *agentsession.WakeupConfig
 	DisableAgentWakeup bool
 	MeterProvider      metric.MeterProvider
@@ -183,6 +184,16 @@ func Assemble(cfg APIConfig, deps InfraDeps) (*Assembly, error) {
 	return AssembleWithExtension(cfg, deps, Extension{})
 }
 
+// AssembleStandalone constructs an API assembly for the standalone memoh-oss binary,
+// applying static workspace tenant opt-in releases inside bootstrap.
+func AssembleStandalone(cfg StandaloneConfig, deps InfraDeps) (*Assembly, error) {
+	if err := cfg.Workspace.Validate(); err != nil {
+		return nil, err
+	}
+	deps.Workspace = &cfg.Workspace
+	return AssembleWithExtension(cfg.ToAPIConfig(), deps, Extension{})
+}
+
 // AssembleWithExtension constructs the OSS core assembly, applies overlay hooks from ext via app.Container,
 // mounts enabled planes, and verifies primary authentication availability.
 func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assembly, error) {
@@ -196,10 +207,15 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 	if err != nil {
 		return nil, err
 	}
+	wsCfg := workspace.DefaultConfig()
+	if deps.Workspace != nil {
+		wsCfg = *deps.Workspace
+	}
 	core, overlay, err := assembleCore(coreConfigs{
 		security:            resolvedCfg.Security,
 		notifications:       resolvedCfg.Notifications,
 		llmRequests:         resolvedCfg.LLMRequests,
+		workspace:           wsCfg,
 		events:              resolvedCfg.Events,
 		iam:                 resolvedCfg.IAM,
 		i18n:                resolvedCfg.I18N,

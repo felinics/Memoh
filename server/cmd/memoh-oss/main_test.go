@@ -319,7 +319,7 @@ func TestWorkspaceRetentionUsesDedicatedWorkerPool(t *testing.T) {
 	const retention = "workspace.terminal.retention"
 	assemble := func() *bootstrap.WorkerAssembly {
 		t.Helper()
-		api, err := assembleOSSAPIAssembly(cfg.ToAPIConfig(), cfg, nil, deps)
+		api, err := assembleOSSAPIAssembly(cfg, nil, deps)
 		if err != nil {
 			t.Fatal(err)
 		}

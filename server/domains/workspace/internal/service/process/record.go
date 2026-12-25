@@ -29,7 +29,7 @@ func (s *Service) LookupProcess(ctx context.Context, id public.WorkspaceID, ref 
 }
 
 func (s *Service) KillProcess(ctx context.Context, t domain.Terminal) (domain.Terminal, error) {
-	return s.killBound(ctx, domain.GetTerminalInput{TenantID: t.TenantID, TerminalID: t.ID}, binding{workspace: t.WorkspaceID, created: t.CreatedAt, ref: t.Ref})
+	return s.killBound(ctx, GetTerminalInput{TenantID: t.TenantID, TerminalID: t.ID}, binding{workspace: t.WorkspaceID, created: t.CreatedAt, ref: t.Ref})
 }
 
 func (s *Service) ReadProcessOutput(ctx context.Context, t domain.Terminal, channel public.Stream, offset, limit int64) (public.Output, error) {
@@ -53,7 +53,7 @@ func (s *Service) authorizeDelivery(ctx context.Context, t domain.Terminal) erro
 	if err := s.AuthorizeExecution(ctx, t.TenantID, t.WorkspaceID, public.PermExecute, nil); err != nil {
 		return err
 	}
-	_, err := s.currentBound(ctx, domain.GetTerminalInput{TenantID: t.TenantID, TerminalID: t.ID}, binding{workspace: t.WorkspaceID, created: t.CreatedAt, ref: t.Ref})
+	_, err := s.currentBound(ctx, GetTerminalInput{TenantID: t.TenantID, TerminalID: t.ID}, binding{workspace: t.WorkspaceID, created: t.CreatedAt, ref: t.Ref})
 	return processError(ctx, err)
 }
 

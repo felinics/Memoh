@@ -9,6 +9,7 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -21,7 +22,7 @@ func TestCommandOptionsStayOutOfStorage(t *testing.T) {
 			t.Parallel()
 			p := newWorkspaceCase(t)
 			p.daemon.bootSequence = p.connectRun(t, "first").StartSequence
-			in := domain.LaunchInput{
+			in := process.LaunchInput{
 				TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(),
 				Argv: []string{"private-executable", "--password=private-password"},
 				Dir:  "private-directory", Directories: []string{"private-parent"}, Env: map[string]string{"VAR_PRIVATE": "private-value"},
@@ -52,7 +53,7 @@ func TestCommandOptionsStayOutOfStorage(t *testing.T) {
 			}
 			p.daemon.spawnErr = nil
 
-			repeated, err := p.svc.GetTerminal(ctx, domain.GetTerminalInput{TenantID: p.tenantID, TerminalID: in.TerminalID})
+			repeated, err := p.svc.GetTerminal(ctx, process.GetTerminalInput{TenantID: p.tenantID, TerminalID: in.TerminalID})
 			if err != nil || repeated != got || len(p.daemon.spawns) != 1 || p.daemon.bootCalls != 1 {
 				t.Fatalf("duplicate changed the command: %+v, %v", repeated, err)
 			}
@@ -73,7 +74,7 @@ func (f fixture) requireNoJobs(t *testing.T) {
 func TestCommandOptionsRejectInvalidInputBeforeStorage(t *testing.T) {
 	t.Parallel()
 	p := newWorkspaceCase(t)
-	in := domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"true"}}
+	in := process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"true"}}
 	for _, env := range []map[string]string{{"": "private-value"}, {"A=B": "private-value"}, {"VAR": "private-value\x00"}, {"VAR": "private-value\xff"}, {"memohd_token": "private-value"}, {"MEMOHD_LAUNCH": "private-value"}, {"Path": "a", "PATH": "b"}} {
 		in.Env = env
 		_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), in)
@@ -117,12 +118,12 @@ func TestCommandOptionsDoNotReplayOnAnotherBoot(t *testing.T) {
 	p := newWorkspaceCase(t)
 	p.daemon.bootSequence = p.connectRun(t, "first").StartSequence
 	p.daemon.spawnErr = errors.New("lost reply")
-	in := domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"sh"}, Dir: "first", Env: map[string]string{"PATH": "/bin"}}
+	in := process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"sh"}, Dir: "first", Env: map[string]string{"PATH": "/bin"}}
 	_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), in)
 	_ = apperrtest.RequireCode(t, err, public.CodeOutcomeUnknown)
 	p.daemon.bootSequence = p.connectRun(t, "second").StartSequence
 	p.daemon.spawnErr = nil
-	if _, err = p.svc.GetTerminal(t.Context(), domain.GetTerminalInput{TenantID: p.tenantID, TerminalID: in.TerminalID}); err != nil {
+	if _, err = p.svc.GetTerminal(t.Context(), process.GetTerminalInput{TenantID: p.tenantID, TerminalID: in.TerminalID}); err != nil {
 		t.Fatal(err)
 	}
 	p.requireNoJobs(t)

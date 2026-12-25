@@ -15,9 +15,10 @@ import (
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/link"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	link "github.com/felinics/memoh/v2/server/domains/workspace/internal/transport/link"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -65,7 +66,7 @@ func (s *scriptedStream) Send(msg any) error {
 	return nil
 }
 
-func (s slowExits) RecordExit(ctx context.Context, in domain.RecordExitInput) (domain.Terminal, error) {
+func (s slowExits) RecordExit(ctx context.Context, in process.RecordExitInput) (domain.Terminal, error) {
 	close(s.started)
 	<-s.release
 	return s.api.RecordExit(ctx, in)
@@ -85,7 +86,7 @@ func TestNothingIsSentAfterTheConnectionReturned(t *testing.T) {
 
 	stream := &scriptedStream{incoming: make(chan *linkv1.ConnectRequest, 3), sent: make(chan *linkv1.ConnectResponse, 8)}
 	stream.incoming <- &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{WorkspaceId: w.ID.String(), InstanceId: "instance", ProtocolVersion: linkv1.ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT}}}
-	principal := authctxtest.Machine(w.credentialID.UUID(), tenantID, authctx.CredentialWorkspace, public.PermConnect)
+	principal := authctxtest.Machine(w.credentialID.UUID(), tenantID, authctx.CredentialMachine, public.PermConnect)
 	ctx, cancel := context.WithCancel(authctx.WithContext(t.Context(), principal))
 	defer cancel()
 	returned := make(chan struct{})
@@ -125,14 +126,14 @@ func TestReconnectAndHeartbeatsNeverStartOldCommands(t *testing.T) {
 	unsent, unanswered := domain.NewTerminalID(), domain.NewTerminalID()
 	p.storeUnsent(t, unsent)
 	p.daemon.spawnErr = context.DeadlineExceeded
-	_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), domain.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: unanswered, Argv: []string{"once"}})
+	_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: unanswered, Argv: []string{"once"}})
 	_ = apperrtest.RequireCode(t, err, public.CodeOutcomeUnknown)
 	p.daemon.spawnErr = nil
 
 	server := connect.NewServer()
 	linkv1connect.RegisterLinkServiceHandler(server, link.NewService(p.connections, p.svc, nil, nil, link.Timing{}))
 	stream := &scriptedStream{incoming: make(chan *linkv1.ConnectRequest, 4), sent: make(chan *linkv1.ConnectResponse, 8)}
-	principal := authctxtest.Machine(p.credentialID.UUID(), p.tenantID, authctx.CredentialWorkspace, public.PermConnect)
+	principal := authctxtest.Machine(p.credentialID.UUID(), p.tenantID, authctx.CredentialMachine, public.PermConnect)
 	ctx, cancel := context.WithTimeout(authctx.WithContext(t.Context(), principal), 5*time.Second)
 	defer cancel()
 	stopped := make(chan error, 1)

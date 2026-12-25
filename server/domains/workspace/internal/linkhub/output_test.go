@@ -1,4 +1,4 @@
-package link
+package linkhub
 
 import (
 	"bytes"
@@ -40,12 +40,12 @@ func TestOutputExpiresAfterOneHour(t *testing.T) {
 			}
 		}
 		time.Sleep(59 * time.Minute)
-		o.seal(t.Context(), term)
+		o.Seal(t.Context(), term)
 		time.Sleep(59 * time.Minute)
 		if got := o.Read(t.Context(), term, ch, 0, 3); string(got) != "a" {
 			t.Fatalf("before seal expiry = %q", got)
 		}
-		o.seal(t.Context(), term) // Replaying the same final event must not pin the entry.
+		o.Seal(t.Context(), term) // Replaying the same final event must not pin the entry.
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		if o.allocated != 0 || len(o.channels) != 0 {
@@ -70,7 +70,7 @@ func TestOutputEvictsWholePrefixes(t *testing.T) {
 			return term
 		}
 		a, b := add(), add()
-		o.seal(t.Context(), a)
+		o.Seal(t.Context(), a)
 		c := add()
 		if o.Read(t.Context(), b, ch, 0, 1) != nil || len(o.Read(t.Context(), a, ch, 0, 64)) != 64 || len(o.Read(t.Context(), c, ch, 0, 64)) != 64 {
 			t.Fatalf("wrong prefix evicted for budget %+v", budget)

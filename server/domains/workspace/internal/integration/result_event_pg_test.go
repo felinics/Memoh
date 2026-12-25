@@ -48,7 +48,7 @@ func TestTerminalOutcomeMatchesOneDurableNotification(t *testing.T) {
 			proc.Detach()
 			id := p.daemon.spawns[0].TerminalID
 			p.requireNoJobs(t)
-			report := domain.RecordExitInput{TenantID: p.tenantID, CredentialID: p.credentialID, TerminalID: id, EventID: "final", Result: domain.TerminalResult{Result: domain.ResultStartFailed, FailureReason: tc.reason}}
+			report := process.RecordExitInput{TenantID: p.tenantID, CredentialID: p.credentialID, TerminalID: id, EventID: "final", Result: domain.TerminalResult{Result: domain.ResultStartFailed, FailureReason: tc.reason}}
 			if tc.result == domain.ResultExit {
 				report.Result = domain.TerminalResult{Result: domain.ResultExit, Signal: strings.Repeat("S", events.MaxPayloadBytes), ExitCode: new(int32(143)), StdoutOffset: new(int64(125)), StderrOffset: new(int64(0)), OutputMayBeIncomplete: true}
 			}
@@ -70,7 +70,7 @@ func TestTerminalOutcomeMatchesOneDurableNotification(t *testing.T) {
 					t.Fatal("incorrect acknowledgement of the original event")
 				}
 			}
-			got, err := svc.GetTerminal(ctx, domain.GetTerminalInput{TenantID: p.tenantID, TerminalID: id})
+			got, err := svc.GetTerminal(ctx, process.GetTerminalInput{TenantID: p.tenantID, TerminalID: id})
 			if err != nil || got.Result == nil || got.Result.Result != tc.result || got.Result.FailureReason != tc.reason || got.Ref != ref {
 				t.Fatalf("stored outcome lost details: %v", err)
 			}

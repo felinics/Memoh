@@ -26,6 +26,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/site"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace"
+	wsspi "github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/circuitbreaker"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -45,6 +46,7 @@ type coreConfigs struct {
 	security            SecurityConfig
 	notifications       notifications.Config
 	llmRequests         agentsession.Config
+	workspace           workspace.Config
 	events              events.Config
 	iam                 iam.Config
 	i18n                i18n.Config
@@ -287,7 +289,10 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	}
 	infra := resolveCoreInfra(deps)
 	txPublisher, publisher := initCoreEventPublisher(deps)
-	flagReg, ownsFlagReg, flagStore, flagEval := initCoreFlags(deps)
+	flagReg, ownsFlagReg, flagStore, flagEval, err := initCoreFlags(cfgs, deps)
+	if err != nil {
+		return coreAssembly{}, Overlay{}, err
+	}
 	breakerReg, ownsBreakerReg := initCoreBreakers(deps, flagEval)
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
 	notifMod, workspaceMod, iamMod, overlay, closeIAMAvatarStorage, err := buildCoreDomainModules(
@@ -354,7 +359,7 @@ func buildCoreDomainModules(
 		MeterProvider: deps.MeterProvider, TracerProvider: deps.TracerProvider, Logger: deps.Logger,
 		Now: deps.Now, IsDev: IsDevEnv(cfgs.env),
 	})
-	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, sessionMod, workspaceMod, overlay)
+	iamMod := buildIAMModule(cfgs.iam, cfgs.includeWorkers, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, sessionMod, workspaceMod, overlay)
 	liveIAM.mod = iamMod
 	return notifMod, workspaceMod, iamMod, overlay, closeIAMAvatarStorage, nil
 }
@@ -374,20 +379,20 @@ func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher
 
 // Retention needs a worker pool for both the system read and the tenant delete.
 // The API owns the daemon connections and never lends its pool to cleanup.
-func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, systemReader db.SystemReadRunner, tenants workspace.TenantReader, publisher events.Publisher, flagEval flags.Evaluator, cursorSealer *pagination.Sealer) (*workspace.Module, error) {
+func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, systemReader db.SystemReadRunner, tenants wsspi.TenantReader, publisher events.Publisher, flagEval flags.Evaluator, cursorSealer *pagination.Sealer) (*workspace.Module, error) {
 	if cfgs.includeWorkers {
 		maintenance := workspace.Dependencies{Logger: deps.Logger, Now: deps.Now}
 		if deps.WorkerPool != nil {
 			maintenance.TenantTx = deps.WorkerPool
 			maintenance.SystemReader = systemReader
 		}
-		return workspace.New(workspace.DefaultConfig(), maintenance), nil
+		return workspace.New(cfgs.workspace, maintenance), nil
 	}
-	keyring, err := cfgs.security.PaginationCursor.BuildKeyring()
+	keyring, err := cfgs.security.WorkspaceProcessRef.BuildKeyring()
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: build workspace keyring: %w", err)
 	}
-	return workspace.New(workspace.DefaultConfig(), workspace.Dependencies{
+	return workspace.New(cfgs.workspace, workspace.Dependencies{
 		Pool: deps.Pool, Tenants: tenants, CredentialEnvironment: cfgs.iam.CredentialEnvironment, Events: publisher,
 		Keyring: keyring, CursorSealer: cursorSealer, Flags: flagEval, Logger: deps.Logger, Now: deps.Now,
 	}), nil
@@ -533,7 +538,7 @@ func initCoreEventPublisher(deps InfraDeps) (*events.TxPublisher, events.Publish
 	return txPub, txPub
 }
 
-func initCoreFlags(deps InfraDeps) (*flags.Registry, bool, *flags.Store, flags.Evaluator) {
+func initCoreFlags(cfgs coreConfigs, deps InfraDeps) (*flags.Registry, bool, *flags.Store, flags.Evaluator, error) {
 	owns := false
 	flagReg := deps.FlagRegistry
 	flagStore := deps.FlagStore
@@ -549,10 +554,14 @@ func initCoreFlags(deps InfraDeps) (*flags.Registry, bool, *flags.Store, flags.E
 		flagEval = flagStore
 	}
 	if flagEval == nil {
-		flagStore = flags.NewStoreWithRegistry(flagReg, nil, nil, nil)
+		releases, err := cfgs.workspace.StandaloneReleases()
+		if err != nil {
+			return nil, false, nil, nil, fmt.Errorf("bootstrap: build standalone workspace release flags: %w", err)
+		}
+		flagStore = flags.NewStoreWithRegistry(flagReg, nil, releases, nil)
 		flagEval = flagStore
 	}
-	return flagReg, owns, flagStore, flagEval
+	return flagReg, owns, flagStore, flagEval, nil
 }
 
 func initCoreBreakers(deps InfraDeps, flagEval flags.Evaluator) (*circuitbreaker.Registry, bool) {
@@ -605,6 +614,7 @@ func resolveIAMAvatarStorage(cfg iam.Config, deps InfraDeps) (storage.Store, fun
 
 func buildIAMModule(
 	cfg iam.Config,
+	includeWorkers bool,
 	deps InfraDeps,
 	infra coreInfra,
 	avatarStorage storage.Store,
@@ -617,7 +627,6 @@ func buildIAMModule(
 	workspaceMod *workspace.Module,
 	overlay Overlay,
 ) *iam.Module {
-	var cleanup iamspi.MemberRemoval
 	roleContainer := app.NewContainer()
 	if notifMod != nil {
 		roleContainer.Add(notifMod)
@@ -625,10 +634,16 @@ func buildIAMModule(
 	if sessionMod != nil {
 		roleContainer.Add(sessionMod)
 	}
+	memberRemovalHooks := make([]iamspi.MemberRemovalHook, 0, len(overlay.IAM.MemberRemovalHooks)+1)
 	if workspaceMod != nil {
 		roleContainer.Add(workspaceMod)
-		cleanup = iamspi.MemberRemoval(workspaceMod.MemberRemoval())
+		if !includeWorkers {
+			if hook := workspaceMod.MemberRemovalHook(); hook != nil {
+				memberRemovalHooks = append(memberRemovalHooks, iamspi.MemberRemovalHook(hook))
+			}
+		}
 	}
+	memberRemovalHooks = append(memberRemovalHooks, overlay.IAM.MemberRemovalHooks...)
 	roleContainer.Add(overlay.Modules...)
 
 	contributors := make([]iamspi.PermissionContributor, 0, len(overlay.IAM.PermissionContributors)+1)
@@ -637,9 +652,9 @@ func buildIAMModule(
 
 	iamExt := overlay.IAM
 	iamExt.PermissionContributors = contributors
+	iamExt.MemberRemovalHooks = memberRemovalHooks
 
 	return iam.New(cfg, iam.Dependencies{
-		MemberRemoval:  cleanup,
 		Pool:           deps.Pool,
 		SystemReader:   infra.systemReader,
 		GlobalReader:   infra.globalReader,

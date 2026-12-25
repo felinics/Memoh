@@ -13,13 +13,33 @@ import (
 // ErrInvalidCursor indicates an offset ahead of the live feed.
 var ErrInvalidCursor = errors.New("workspace: invalid viewer cursor")
 
+// UpdateViewerInput identifies one authenticated viewer of an interactive terminal.
+type UpdateViewerInput struct {
+	// TenantID owns the terminal.
+	TenantID uuid.UUID
+	// TerminalID selects the stored interactive terminal.
+	TerminalID domain.TerminalID
+	// PrincipalID scopes the client-supplied viewer ID to the verified caller.
+	PrincipalID uuid.UUID
+	// ViewerID identifies an attachment across its sessions.
+	ViewerID uuid.UUID
+	// Session increases on each attachment.
+	Session int64
+	// Seq increases on a change within the session.
+	Seq int64
+	// Detach ends the attachment.
+	Detach bool
+	// Size is required except on detach.
+	Size domain.PTYSize
+}
+
 // ViewerLink handles interactive state on the current daemon connection.
 type ViewerLink interface {
-	UpdateViewer(context.Context, domain.Terminal, domain.UpdateViewerInput) error
+	UpdateViewer(context.Context, domain.Terminal, UpdateViewerInput) error
 	ReadViewer(context.Context, domain.Terminal, uint64) (domain.ViewerFrame, error)
 }
 
-func validateViewer(in domain.UpdateViewerInput) error {
+func validateViewer(in UpdateViewerInput) error {
 	if in.PrincipalID == uuid.Nil() || in.ViewerID == uuid.Nil() || in.Session < 1 || in.Seq < 1 || (in.Detach && in.Size.Enabled()) || (!in.Detach && !in.Size.Valid()) {
 		return apperr.FieldError(public.CodeInvalidInput, "invalid viewer update", "viewer", apperr.ViolationInvalidFormat, "use a viewer identity, positive session and sequence, and a size unless detaching")
 	}
@@ -64,7 +84,7 @@ func viewerError(err error) error {
 	}
 }
 
-func (s *Service) UpdateProcessViewer(ctx context.Context, t domain.Terminal, in domain.UpdateViewerInput) error {
+func (s *Service) UpdateProcessViewer(ctx context.Context, t domain.Terminal, in UpdateViewerInput) error {
 	if t.AccessRevokedAt != nil {
 		return public.ErrAccessRevoked
 	}

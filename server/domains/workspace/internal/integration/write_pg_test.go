@@ -43,7 +43,7 @@ func TestWriteReportsWhetherTheInputWasApplied(t *testing.T) {
 			w := f.createWorkspace(t, tenantID)
 			id := domain.NewTerminalID()
 			f.daemon.pty = true
-			record, launchErr := f.svc.Launch(teamManager(t.Context(), tenantID), domain.LaunchInput{TenantID: tenantID, WorkspaceID: w.ID, TerminalID: id, Argv: []string{"sh"}, PTY: domain.PTYSize{Rows: 24, Cols: 80}})
+			record, launchErr := f.svc.Launch(teamManager(t.Context(), tenantID), service.LaunchInput{TenantID: tenantID, WorkspaceID: w.ID, TerminalID: id, Argv: []string{"sh"}, PTY: domain.PTYSize{Rows: 24, Cols: 80}})
 			if launchErr != nil {
 				t.Fatal(launchErr)
 			}
@@ -73,7 +73,7 @@ func TestWriteRejectsInvalidInputAndOtherTenants(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	id := domain.NewTerminalID()
 	f.daemon.pty = true
-	record, launchErr := f.svc.Launch(teamManager(t.Context(), tenantID), domain.LaunchInput{TenantID: tenantID, WorkspaceID: w.ID, TerminalID: id, Argv: []string{"sh"}, PTY: domain.PTYSize{Rows: 24, Cols: 80}})
+	record, launchErr := f.svc.Launch(teamManager(t.Context(), tenantID), service.LaunchInput{TenantID: tenantID, WorkspaceID: w.ID, TerminalID: id, Argv: []string{"sh"}, PTY: domain.PTYSize{Rows: 24, Cols: 80}})
 	if launchErr != nil {
 		t.Fatal(launchErr)
 	}
@@ -89,7 +89,7 @@ func TestWriteRejectsInvalidInputAndOtherTenants(t *testing.T) {
 		}
 		_ = apperrtest.RequireCode(t, err, public.CodeInvalidInput)
 	}
-	_, err := f.svc.GetTerminal(t.Context(), domain.GetTerminalInput{TenantID: uuid.NewV7(), TerminalID: id})
+	_, err := f.svc.GetTerminal(t.Context(), service.GetTerminalInput{TenantID: uuid.NewV7(), TerminalID: id})
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	if len(f.daemon.writes) != 0 {
 		t.Fatal("a refused write was sent")

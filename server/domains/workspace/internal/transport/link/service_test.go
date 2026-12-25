@@ -8,7 +8,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/link"
+	linktransport "github.com/felinics/memoh/v2/server/domains/workspace/internal/transport/link"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
@@ -25,7 +25,7 @@ func TestOnlyAWorkspaceCredentialMayConnect(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			edge := rpckittest.NewEdgeServer(t, link.NewService(nil, nil, nil, nil, link.Timing{}).RegisterPublic, rpckittest.WithStaticAuth(principal))
+			edge := rpckittest.NewEdgeServer(t, linktransport.NewService(nil, nil, nil, nil, linktransport.Timing{}).RegisterPublic, rpckittest.WithStaticAuth(principal))
 			client := linkv1connect.NewLinkServiceClient(rpckit.NewClient(edge.Client(), edge.URL(), connecthttp.WithWebSocket()))
 			stream, err := client.Connect(t.Context())
 			if err != nil {

@@ -34,27 +34,3 @@ type IssuedWorkspaceCredential struct {
 	// Token is the plaintext secret.
 	Token string `json:"-"`
 }
-
-// IssueCredentialInput identifies the Workspace that receives a credential.
-type IssueCredentialInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// WorkspaceID identifies the Workspace.
-	WorkspaceID public.WorkspaceID
-}
-
-// GetCredentialInput identifies the Workspace whose active credential is read.
-type GetCredentialInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// WorkspaceID identifies the Workspace.
-	WorkspaceID public.WorkspaceID
-}
-
-// RevokeCredentialInput identifies a credential to revoke.
-type RevokeCredentialInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// CredentialID identifies the credential.
-	CredentialID CredentialID
-}

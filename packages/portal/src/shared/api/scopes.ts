@@ -1,5 +1,9 @@
 import { getActiveLocale, getMessages, normalizeLocale, type Locale, type PortalMessages } from '#shared/i18n';
-import { formatFallbackDomainTitle } from '#shared/lib/credentialScopes';
+import {
+  findViolatedScopeConstraint,
+  formatFallbackDomainTitle,
+  type ScopePairingConstraint,
+} from '#shared/lib/credentialScopes';
 
 /**
  * Built-in OSS credential scope domains.
@@ -72,6 +76,33 @@ export interface FormatScopeLabelOptions {
   readonly messages?: PortalMessages;
   readonly resolveScopeLabel?: ScopeLabelResolver;
 }
+
+export interface FormatScopeValidationOptions {
+  readonly locale?: Locale;
+  readonly messages?: PortalMessages;
+}
+
+export interface OssScopeConstraint extends ScopePairingConstraint<OssScopeDomain> {
+  readonly requiredScopes: readonly OssGrantableScope[];
+  readonly actionScopes: readonly OssGrantableScope[];
+  readonly formatError: (m: PortalMessages) => string;
+}
+
+/**
+ * Declarative pairing constraints for built-in OSS credential scopes.
+ * Machine credentials cannot access personal workspaces or inherit individual
+ * team grants, so team workspace access must be paired with at least one
+ * workspace action.
+ */
+export const OSS_SCOPE_CONSTRAINTS: readonly OssScopeConstraint[] = [
+  {
+    id: 'workspace',
+    domain: 'workspace',
+    requiredScopes: ['workspace:team'],
+    actionScopes: ['workspace:read', 'workspace:write', 'workspace:execute', 'workspace:manage'],
+    formatError: (m) => m.credential_workspaceScopesIncomplete(),
+  },
+];
 
 const DOMAIN_MESSAGE_RECORD: Readonly<Record<OssScopeDomain, (m: PortalMessages) => string>> = {
   iam: (m) => m.credential_scopeGroup_iam(),
@@ -178,4 +209,20 @@ export function formatScopeLabel(scope: string, options?: FormatScopeLabelOption
     return '';
   }
   return lookupScopeLabel(trimmed, options) ?? trimmed;
+}
+
+/**
+ * Validates selected credential scopes against built-in OSS scope pairing rules
+ * and returns a localized inline error message for the first violation, or undefined.
+ */
+export function validateCredentialScopes(
+  selectedScopes: readonly string[],
+  options?: FormatScopeValidationOptions,
+): string | undefined {
+  const violated = findViolatedScopeConstraint(selectedScopes, OSS_SCOPE_CONSTRAINTS);
+  if (!violated) {
+    return undefined;
+  }
+  const locale = normalizeLocale(options?.locale ?? getActiveLocale());
+  return violated.formatError(options?.messages ?? getMessages(locale));
 }

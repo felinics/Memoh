@@ -13,6 +13,8 @@ import (
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -34,14 +36,14 @@ func TestIssuedCredentialAuthenticatesAsItsWorkspaceCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AuthenticateCredential: %v", err)
 	}
-	if ac.Plane != authctx.PlaneMachine || ac.CredentialKind != authctx.CredentialWorkspace || ac.TenantID != tenantID ||
+	if ac.Plane != authctx.PlaneMachine || ac.CredentialKind != authctx.CredentialMachine || ac.TenantID != tenantID ||
 		ac.ActorID != w.credentialID.UUID() || ac.CredentialID != w.credentialID.String() {
 		t.Fatalf("unexpected principal: %+v", ac)
 	}
 	if len(ac.Permissions) != 1 || ac.Permissions[0] != public.PermConnect {
 		t.Fatalf("permissions = %v, want only %s", ac.Permissions, public.PermConnect)
 	}
-	stored, err := f.svc.GetCredential(teamManager(t.Context(), tenantID), domain.GetCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
+	stored, err := f.svc.GetCredential(teamManager(t.Context(), tenantID), credential.GetCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
 	if err != nil || stored.ID != w.credentialID || stored.TokenPrefix == w.token || !strings.HasPrefix(w.token, stored.TokenPrefix) {
 		t.Fatalf("GetCredential = (%+v, %v)", stored, err)
 	}
@@ -89,12 +91,12 @@ func TestAWorkspaceHasOneActiveCredential(t *testing.T) {
 	t.Parallel()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
-	issue := domain.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID}
+	issue := credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID}
 	_, err := f.svc.IssueCredential(teamManager(t.Context(), tenantID), issue)
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
 
 	f.revoke(t, tenantID, w)
-	_, err = f.svc.GetCredential(teamManager(t.Context(), tenantID), domain.GetCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
+	_, err = f.svc.GetCredential(teamManager(t.Context(), tenantID), credential.GetCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	reissued, err := f.svc.IssueCredential(teamManager(t.Context(), tenantID), issue)
 	if err != nil {
@@ -111,9 +113,9 @@ func TestCredentialsAreIsolatedBetweenTenants(t *testing.T) {
 	t.Parallel()
 	f, tenantID, otherTenant := newFixture(t), uuid.NewV7(), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
-	_, err := f.svc.IssueCredential(teamManager(t.Context(), otherTenant), domain.IssueCredentialInput{TenantID: otherTenant, WorkspaceID: w.ID})
+	_, err := f.svc.IssueCredential(teamManager(t.Context(), otherTenant), credential.IssueCredentialInput{TenantID: otherTenant, WorkspaceID: w.ID})
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
-	_, err = f.svc.RevokeCredential(teamManager(t.Context(), otherTenant), domain.RevokeCredentialInput{TenantID: otherTenant, CredentialID: w.credentialID})
+	_, err = f.svc.RevokeCredential(teamManager(t.Context(), otherTenant), credential.RevokeCredentialInput{TenantID: otherTenant, CredentialID: w.credentialID})
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	if len(f.closed.ids) != 0 {
 		t.Fatalf("another tenant closed connections: %v", f.closed.ids)
@@ -137,7 +139,7 @@ func TestRevocationClosesAccessWithoutManufacturingAnExit(t *testing.T) {
 	finished := f.createTerminal(t, tenantID, w.ID, domain.NewTerminalID())
 	unrelated := f.createTerminal(t, tenantID, other.ID, domain.NewTerminalID())
 	exit := domain.TerminalResult{Result: domain.ResultExit}
-	if _, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: finished.ID, Result: exit}); err != nil {
+	if _, err := f.svc.RecordExit(t.Context(), process.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: finished.ID, Result: exit}); err != nil {
 		t.Fatalf("RecordExit: %v", err)
 	}
 
@@ -153,7 +155,7 @@ func TestRevocationClosesAccessWithoutManufacturingAnExit(t *testing.T) {
 	}
 
 	for _, id := range []domain.TerminalID{running.ID, finished.ID} {
-		_, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: id, Result: exit})
+		_, err := f.svc.RecordExit(t.Context(), process.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: id, Result: exit})
 		_ = apperrtest.RequireCode(t, err, public.CodeCredentialRevoked)
 	}
 	if got := f.storedTerminal(t, tenantID, running.ID); got.Result != nil || got.AccessRevokedAt == nil || got.AccessRevokedAt.IsZero() || !got.KillRequested {
@@ -187,7 +189,7 @@ func TestRevocationClosesAccessWithoutManufacturingAnExit(t *testing.T) {
 		t.Fatal(noExit, err)
 	}
 
-	_, err := f.svc.Launch(teamManager(t.Context(), tenantID), domain.LaunchInput{TenantID: tenantID, TerminalID: domain.NewTerminalID(), WorkspaceID: w.ID, Argv: []string{"true"}})
+	_, err := f.svc.Launch(teamManager(t.Context(), tenantID), process.LaunchInput{TenantID: tenantID, TerminalID: domain.NewTerminalID(), WorkspaceID: w.ID, Argv: []string{"true"}})
 	_ = apperrtest.RequireCode(t, err, public.CodeCredentialRequired)
 }
 
@@ -199,11 +201,11 @@ func TestAReissuedCredentialCannotReopenRevokedObservation(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	terminal := f.createTerminal(t, tenantID, w.ID, domain.NewTerminalID())
 	f.revoke(t, tenantID, w)
-	reissued, err := f.svc.IssueCredential(teamManager(t.Context(), tenantID), domain.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
+	reissued, err := f.svc.IssueCredential(teamManager(t.Context(), tenantID), credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
 	if err != nil {
 		t.Fatalf("IssueCredential: %v", err)
 	}
-	final, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{
+	final, err := f.svc.RecordExit(t.Context(), process.RecordExitInput{
 		TenantID: tenantID, CredentialID: reissued.Credential.ID, TerminalID: terminal.ID, Result: domain.TerminalResult{Result: domain.ResultExit},
 	})
 	if err != nil || final.Result != nil || final.AccessRevokedAt == nil || !final.KillRequested {
@@ -217,7 +219,7 @@ func TestRevocationRollsBackWhenAnEventCannotBePublished(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	terminal := f.createTerminal(t, tenantID, w.ID, domain.NewTerminalID())
 	f.events.Err = errors.New("outbox unavailable")
-	if _, err := f.svc.RevokeCredential(teamManager(t.Context(), tenantID), domain.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID}); err == nil {
+	if _, err := f.svc.RevokeCredential(teamManager(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID}); err == nil {
 		t.Fatal("RevokeCredential succeeded with failed event publication")
 	}
 	if got := f.storedTerminal(t, tenantID, terminal.ID); got.Result != nil || got.AccessRevokedAt != nil || got.KillRequested {
@@ -233,9 +235,9 @@ func TestRevocationWorksWhileTheFeatureIsDisabled(t *testing.T) {
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
 	disabled := f.withFlags(flags.NewStore(nil, nil))
-	_, err := disabled.IssueCredential(teamManager(t.Context(), tenantID), domain.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
+	_, err := disabled.IssueCredential(teamManager(t.Context(), tenantID), credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
 	_ = apperrtest.RequireCode(t, err, public.CodeFeatureBlocked)
-	if _, err := disabled.RevokeCredential(teamManager(t.Context(), tenantID), domain.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID}); err != nil {
+	if _, err := disabled.RevokeCredential(teamManager(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID}); err != nil {
 		t.Fatalf("RevokeCredential: %v", err)
 	}
 }
@@ -261,10 +263,10 @@ func TestCreateTerminalChecksTheCredentialOfTheRoute(t *testing.T) {
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
 	f.revoke(t, tenantID, w)
-	if _, err := f.svc.IssueCredential(teamManager(t.Context(), tenantID), domain.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID}); err != nil {
+	if _, err := f.svc.IssueCredential(teamManager(t.Context(), tenantID), credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID}); err != nil {
 		t.Fatalf("IssueCredential: %v", err)
 	}
-	_, err := f.svc.Launch(teamManager(t.Context(), tenantID), domain.LaunchInput{TenantID: tenantID, TerminalID: domain.NewTerminalID(), WorkspaceID: w.ID, Argv: []string{"true"}})
+	_, err := f.svc.Launch(teamManager(t.Context(), tenantID), process.LaunchInput{TenantID: tenantID, TerminalID: domain.NewTerminalID(), WorkspaceID: w.ID, Argv: []string{"true"}})
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeCredentialRequired)
 	if len(f.daemon.spawns) != 0 {
 		t.Fatalf("spawned over the connection of a revoked credential: %+v", f.daemon.spawns)
@@ -288,7 +290,7 @@ func TestRevocationRacingWithResultsAndCreations(t *testing.T) {
 	for i, id := range ids {
 		wg.Go(func() {
 			<-start
-			_, err := f.svc.RecordExit(t.Context(), domain.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: id, Result: domain.TerminalResult{Result: domain.ResultExit}})
+			_, err := f.svc.RecordExit(t.Context(), process.RecordExitInput{TenantID: tenantID, CredentialID: w.credentialID, TerminalID: id, Result: domain.TerminalResult{Result: domain.ResultExit}})
 			if err != nil {
 				_ = apperrtest.RequireCode(t, err, public.CodeCredentialRevoked)
 			}
@@ -312,7 +314,7 @@ func TestRevocationRacingWithResultsAndCreations(t *testing.T) {
 	}
 	wg.Go(func() {
 		<-start
-		if _, err := f.svc.RevokeCredential(teamManager(t.Context(), tenantID), domain.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID}); err != nil {
+		if _, err := f.svc.RevokeCredential(teamManager(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID}); err != nil {
 			t.Errorf("RevokeCredential: %v", err)
 		}
 	})
@@ -358,7 +360,7 @@ func TestRevocationWaitsForTransactionsThatCheckedTheCredential(t *testing.T) {
 	terminal := domain.Terminal{CredentialID: w.credentialID, Ref: public.ProcessRef(uuid.NewV7().String()), ID: domain.NewTerminalID(), TenantID: tenantID, WorkspaceID: w.ID, BootSequence: 11, CreatedAt: time.Now()}
 	revoked := make(chan error, 1)
 	revoke := func() {
-		_, revokeErr := f.svc.RevokeCredential(teamManager(t.Context(), tenantID), domain.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID})
+		_, revokeErr := f.svc.RevokeCredential(teamManager(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID})
 		revoked <- revokeErr
 	}
 	err := f.pools.App.WithinTenantTx(t.Context(), tenantID, nil, func(ctx context.Context, tx db.Tx) error {
@@ -390,7 +392,7 @@ func TestRevocationWaitsForTransactionsThatCheckedTheCredential(t *testing.T) {
 
 func (f fixture) revoke(t *testing.T, tenantID uuid.UUID, w workspaceFixture) domain.WorkspaceCredential {
 	t.Helper()
-	revoked, err := f.svc.RevokeCredential(teamManager(t.Context(), tenantID), domain.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID})
+	revoked, err := f.svc.RevokeCredential(teamManager(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID})
 	if err != nil {
 		t.Fatalf("RevokeCredential: %v", err)
 	}

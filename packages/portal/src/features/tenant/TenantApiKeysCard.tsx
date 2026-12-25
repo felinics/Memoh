@@ -30,6 +30,7 @@ import { credentialClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useScopeLabels } from '#shared/api/scopeContext';
+import { validateCredentialScopes } from '#shared/api/scopes';
 import { CredentialScopePicker, resolveExpiryOptionLabel } from '#shared/auth/scopePicker';
 import { useLocale, useMessages } from '#shared/i18n';
 import {
@@ -37,7 +38,6 @@ import {
   TENANT_API_KEY_EXPIRY_OPTIONS,
   computeDefaultScopes,
   computeExpiryTimestamp,
-  hasIncompleteWorkspaceScopes,
   pruneSelectedScopes,
   summarizeVisibleScopes,
   type TenantApiKeyExpiryOption,
@@ -132,7 +132,7 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
   }
 
   const effectiveScopes = draftScopes === null ? defaultScopes : pruneSelectedScopes(draftScopes, grantableScopes);
-  const incompleteWorkspace = hasIncompleteWorkspaceScopes(effectiveScopes);
+  const scopeSelectionError = validateCredentialScopes(effectiveScopes, { messages: m });
   const showScopesRequiredError =
     !grantableScopesQuery.isPending &&
     !grantableScopesQuery.isError &&
@@ -241,7 +241,7 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
     if (grantableScopesQuery.isPending || grantableScopesQuery.isError) {
       return;
     }
-    if (effectiveScopes.length === 0 || incompleteWorkspace) {
+    if (effectiveScopes.length === 0 || scopeSelectionError) {
       setScopesTouched(true);
       return;
     }
@@ -554,11 +554,7 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
                 retrying={grantableScopesQuery.isFetching}
                 disabled={createApiKeyMutation.isPending}
                 validationError={
-                  incompleteWorkspace
-                    ? m.credential_workspaceScopesIncomplete()
-                    : showScopesRequiredError
-                      ? m.credential_scopesRequired()
-                      : undefined
+                  scopeSelectionError ?? (showScopesRequiredError ? m.credential_scopesRequired() : undefined)
                 }
                 onRetry={() => void grantableScopesQuery.refetch()}
                 onChange={(next) => {
@@ -593,7 +589,7 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
                   grantableScopesQuery.isPending ||
                   grantableScopesQuery.isError ||
                   effectiveScopes.length === 0 ||
-                  incompleteWorkspace
+                  Boolean(scopeSelectionError)
                 }
               >
                 {m.common_create()}

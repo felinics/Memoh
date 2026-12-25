@@ -210,7 +210,7 @@ func (w *userWorkspace) start(ctx context.Context, spec public.CommandSpec) (dom
 	if w.service.keyring == nil {
 		return domain.Terminal{}, public.ErrUnsupported
 	}
-	t, err := w.service.Launch(ctx, domain.LaunchInput{
+	t, err := w.service.Launch(ctx, LaunchInput{
 		Run:      w.run,
 		TenantID: w.tenant, WorkspaceID: w.id, TerminalID: domain.NewTerminalID(), Argv: spec.Args, PTY: size,
 		Timeout: spec.Timeout, Stdin: spec.Stdin, Directories: w.directories, Dir: spec.Dir, Env: spec.Env,
@@ -233,7 +233,7 @@ func (w *userWorkspace) lookup(ctx context.Context, ref public.ProcessRef) (doma
 	if err != nil {
 		return domain.Terminal{}, public.ErrProcessNotFound
 	}
-	t, err := w.service.GetTerminal(ctx, domain.GetTerminalInput{TenantID: w.tenant, TerminalID: id})
+	t, err := w.service.GetTerminal(ctx, GetTerminalInput{TenantID: w.tenant, TerminalID: id})
 	if hasCode(err, public.CodeNotFound) {
 		return domain.Terminal{}, public.ErrProcessNotFound
 	}

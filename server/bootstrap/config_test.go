@@ -193,10 +193,12 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 	totpKey := resolved.IAM.TOTPEncryptionKey.ExposeSecret()
 	otpPepper := resolved.IAM.OTPPepper.ExposeSecret()
 	cursorKey := resolved.Security.PaginationCursor.EncryptionKey.ExposeSecret()
-	if len(totpKey) < 32 || len(otpPepper) < 32 || len(cursorKey) < 32 {
-		t.Fatalf("expected >=32 char derived sub-keys, got totp=%d otp=%d cursor=%d", len(totpKey), len(otpPepper), len(cursorKey))
+	wsRefKey := resolved.Security.WorkspaceProcessRef.EncryptionKey.ExposeSecret()
+	if len(totpKey) < 32 || len(otpPepper) < 32 || len(cursorKey) < 32 || len(wsRefKey) < 32 {
+		t.Fatalf("expected >=32 char derived sub-keys, got totp=%d otp=%d cursor=%d ws=%d", len(totpKey), len(otpPepper), len(cursorKey), len(wsRefKey))
 	}
-	if totpKey == otpPepper || totpKey == cursorKey || otpPepper == cursorKey || totpKey == master || otpPepper == master || cursorKey == master {
+	if totpKey == otpPepper || totpKey == cursorKey || otpPepper == cursorKey || wsRefKey == cursorKey || wsRefKey == totpKey || wsRefKey == otpPepper ||
+		totpKey == master || otpPepper == master || cursorKey == master || wsRefKey == master {
 		t.Fatal("derived sub-keys must be domain-separated and distinct from master secret")
 	}
 
@@ -209,7 +211,8 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 	}
 	if resolvedPadded.IAM.TOTPEncryptionKey.ExposeSecret() != totpKey ||
 		resolvedPadded.IAM.OTPPepper.ExposeSecret() != otpPepper ||
-		resolvedPadded.Security.PaginationCursor.EncryptionKey.ExposeSecret() != cursorKey {
+		resolvedPadded.Security.PaginationCursor.EncryptionKey.ExposeSecret() != cursorKey ||
+		resolvedPadded.Security.WorkspaceProcessRef.EncryptionKey.ExposeSecret() != wsRefKey {
 		t.Fatal("expected trimmed security.secret_key to derive identical HKDF sub-keys")
 	}
 
@@ -218,6 +221,7 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 	explicit.IAM.TOTPEncryptionKey = config.NewSecret("explicit-totp-rotation-key-minimum-32-chars")
 	explicit.IAM.OTPPepper = config.NewSecret("explicit-otp-pepper-minimum-16-chars")
 	explicit.Security.PaginationCursor.EncryptionKey = config.NewSecret("explicit-cursor-rotation-key-32-chars")
+	explicit.Security.WorkspaceProcessRef.EncryptionKey = config.NewSecret("explicit-workspace-ref-key-minimum-32b")
 	resolvedExplicit, err := explicit.ResolveSecurityDefaults()
 	if err != nil {
 		t.Fatalf("ResolveSecurityDefaults(explicit): %v", err)
@@ -230,6 +234,9 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 	}
 	if resolvedExplicit.Security.PaginationCursor.EncryptionKey.ExposeSecret() != "explicit-cursor-rotation-key-32-chars" {
 		t.Fatal("explicit pagination_cursor.encryption_key was overwritten by derived key")
+	}
+	if resolvedExplicit.Security.WorkspaceProcessRef.EncryptionKey.ExposeSecret() != "explicit-workspace-ref-key-minimum-32b" {
+		t.Fatal("explicit workspace_process_ref.encryption_key was overwritten by derived key")
 	}
 
 	// Verify API & Worker assembly emit structured HKDF derivation key names without leaking any secret material.
@@ -262,13 +269,14 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 		"iam.totp_encryption_key",
 		"iam.otp_pepper",
 		"security.pagination_cursor.encryption_key",
+		"security.workspace_process_ref.encryption_key",
 		"bootstrap_rate_limiter_fallback",
 	} {
 		if !strings.Contains(logged, want) {
 			t.Fatalf("expected startup log to contain %q, got: %s", want, logged)
 		}
 	}
-	for _, forbidden := range []string{master, totpKey, otpPepper, cursorKey} {
+	for _, forbidden := range []string{master, totpKey, otpPepper, cursorKey, wsRefKey} {
 		if strings.Contains(logged, forbidden) {
 			t.Fatalf("startup log leaked secret material: %s", logged)
 		}

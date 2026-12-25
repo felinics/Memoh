@@ -80,7 +80,7 @@ func TestWorkerCannotReadOrChangeAnotherTenantsTerminals(t *testing.T) {
 	foreign := p.createTerminal(t, other, w.ID, domain.NewTerminalID())
 	// The foreign record qualifies for cleanup. Only tenant isolation prevents deletion.
 	finished := p.createTerminal(t, other, w.ID, domain.NewTerminalID())
-	if _, err := p.svc.RecordExit(ctx, domain.RecordExitInput{
+	if _, err := p.svc.RecordExit(ctx, process.RecordExitInput{
 		TenantID: other, CredentialID: w.credentialID, TerminalID: finished.ID,
 		Result: domain.TerminalResult{Result: domain.ResultKill, FinishedAt: time.Now().Add(-31 * 24 * time.Hour)},
 	}); err != nil {

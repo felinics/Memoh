@@ -15,19 +15,59 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
-// Service creates and reads Workspace records.
-type Service struct {
+// CreateWorkspaceInput carries Workspace creation parameters.
+type CreateWorkspaceInput struct {
+	Ownership string
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// Name is the requested display name.
+	Name string
+}
+
+// GetWorkspaceInput identifies a Workspace within a tenant.
+type GetWorkspaceInput struct {
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// WorkspaceID identifies the Workspace.
+	WorkspaceID public.WorkspaceID
+}
+
+// AccessInput carries a member grant override request on a team workspace.
+type AccessInput struct {
+	RestrictTeam bool
+	WorkspaceID  public.WorkspaceID
+	User         uuid.UUID
+	Access       string
+}
+
+// Dependencies carries the registry feature collaborators.
+type Dependencies struct {
 	*shared.Base
 	Credentials  *credential.Service
 	Machines     shared.MachineReader
 	CursorSealer *pagination.Sealer
 }
 
+// Service creates and reads Workspace records.
+type Service struct {
+	*shared.Base
+	credentials  *credential.Service
+	machines     shared.MachineReader
+	cursorSealer *pagination.Sealer
+}
+
 // New returns a registry service.
-func New(base *shared.Base) *Service { return &Service{Base: base} }
+func New(deps Dependencies) *Service {
+	return &Service{
+		Base:         deps.Base,
+		credentials:  deps.Credentials,
+		machines:     deps.Machines,
+		cursorSealer: deps.CursorSealer,
+	}
+}
 
 // CreateWorkspace creates a Workspace.
-func (s *Service) CreateWorkspace(ctx context.Context, in domain.CreateWorkspaceInput) (domain.WorkspaceInfo, error) {
+func (s *Service) CreateWorkspace(ctx context.Context, in CreateWorkspaceInput) (domain.WorkspaceInfo, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.WorkspaceInfo{}, err
 	}
@@ -61,7 +101,7 @@ func (s *Service) CreateWorkspace(ctx context.Context, in domain.CreateWorkspace
 }
 
 // GetWorkspace returns one visible Workspace.
-func (s *Service) GetWorkspace(ctx context.Context, in domain.GetWorkspaceInput) (domain.WorkspaceInfo, error) {
+func (s *Service) GetWorkspace(ctx context.Context, in GetWorkspaceInput) (domain.WorkspaceInfo, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.WorkspaceInfo{}, err
 	}
@@ -128,7 +168,7 @@ func (s *Service) visiblePage(ctx context.Context, r db.Reader, ac authctx.AuthC
 	if err != nil {
 		return page, err
 	}
-	cursor, err := s.CursorSealer.Open(token, scope)
+	cursor, err := s.cursorSealer.Open(token, scope)
 	if err != nil {
 		return page, err
 	}
@@ -142,7 +182,7 @@ func (s *Service) visiblePage(ctx context.Context, r db.Reader, ac authctx.AuthC
 	if listErr != nil {
 		return page, listErr
 	}
-	return pagination.FinalizePageWithFallback(ctx, s.CursorSealer, scope, cursor, rows, size,
+	return pagination.FinalizePageWithFallback(ctx, s.cursorSealer, scope, cursor, rows, size,
 		func(w domain.Registration) pagination.Cursor { return pagination.UUIDKeyCursor(w.ID.UUID()) },
 		func(fbCtx context.Context) ([]domain.Registration, error) {
 			return s.Store.ListWorkspaces(fbCtx, r, ac.TenantID, v, nil, false, size+1)
@@ -161,10 +201,10 @@ func (s *Service) describePage(ctx context.Context, records []domain.Registratio
 	var ids []uuid.UUID
 	for i, record := range records {
 		items[i] = domain.WorkspaceInfo{Registration: record, Environment: public.EnvironmentInfo{Availability: public.UnknownAvailability}}
-		if record.Lifecycle != domain.Registered || record.Provider != domain.UserMachine || s.Machines == nil {
+		if record.Lifecycle != domain.Registered || record.Provider != domain.UserMachine || s.machines == nil {
 			continue
 		}
-		target, err := s.Machines.Machine(record.TenantID, record.ID)
+		target, err := s.machines.Machine(record.TenantID, record.ID)
 		if errors.Is(err, public.ErrWorkspaceOffline) {
 			items[i].Environment.Availability = public.Offline
 			continue

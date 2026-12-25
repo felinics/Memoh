@@ -9,6 +9,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 )
 
 // connectRun makes a connection of a daemon instance the latest one and returns its complete, empty snapshot.
@@ -127,7 +128,7 @@ func TestIncompleteHelloCanStopARevokedProcessOnlyOnItsOwnRun(t *testing.T) {
 	p.daemon.bootSequence = original.StartSequence
 	id := p.start(t)
 	p.revoke(t, p.tenantID, p.workspaceFixture)
-	reissued, err := p.svc.IssueCredential(teamManager(t.Context(), p.tenantID), domain.IssueCredentialInput{TenantID: p.tenantID, WorkspaceID: p.ID})
+	reissued, err := p.svc.IssueCredential(teamManager(t.Context(), p.tenantID), credential.IssueCredentialInput{TenantID: p.tenantID, WorkspaceID: p.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

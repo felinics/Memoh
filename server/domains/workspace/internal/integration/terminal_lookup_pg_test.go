@@ -11,7 +11,6 @@ import (
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/transport"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -69,7 +68,7 @@ func TestGetProcessReadsOnlyTheCallersStoredRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	lost, err := client.GetProcess(as("machine"), get)
-	if err != nil || lost.GetProcess().GetResult() != string(domain.ResultLost) || lost.GetProcess().ExitCode != nil || lost.GetProcess().StdoutOffset != nil || lost.GetProcess().StderrOffset != nil {
+	if err != nil || lost.GetProcess().GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_LOST || lost.GetProcess().ExitCode != nil || lost.GetProcess().StdoutOffset != nil || lost.GetProcess().StderrOffset != nil {
 		t.Fatalf("record = %v, %v, want lost without exit code or final offsets", lost, err)
 	}
 	retried, err := client.GetProcess(as("executor"), get)
@@ -132,7 +131,7 @@ func TestRevokedProcessRPCSeparatesAccessFromExecution(t *testing.T) {
 	if err != nil || res.GetProcess().GetAccessRevokedAt() == nil || res.GetProcess().Result != nil || res.GetProcess().ExitCode != nil || !res.GetProcess().GetKillRequested() {
 		t.Fatal(res, err)
 	}
-	_, err = c.ReadOutput(ctx, &workspacev1.ReadOutputRequest{WorkspaceId: p.ID.String(), ProcessRef: ref, Channel: "stdout", MaxBytes: 1})
+	_, err = c.ReadOutput(ctx, &workspacev1.ReadOutputRequest{WorkspaceId: p.ID.String(), ProcessRef: ref, Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, MaxBytes: 1})
 	rpckittest.RequireCode(t, err, connect.CodeFailedPrecondition, public.CodeAccessRevoked)
 	_, err = c.KillProcess(ctx, &workspacev1.KillProcessRequest{WorkspaceId: p.ID.String(), ProcessRef: ref})
 	rpckittest.RequireCode(t, err, connect.CodeFailedPrecondition, public.CodeAccessRevoked)

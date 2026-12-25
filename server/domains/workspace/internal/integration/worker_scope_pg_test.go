@@ -66,7 +66,7 @@ func TestWorkerCannotReplaceResultsOrRemoveRunningCommands(t *testing.T) {
 	}
 }
 
-func TestWorkspaceGrantRollbackPreservesUnrelatedPrivileges(t *testing.T) {
+func TestWorkspaceCoreMigrationWorkerPrivilegesAndRLS(t *testing.T) {
 	t.Parallel()
 	dbtest.RequirePostgres(t)
 	database := workspaceCluster.NewDatabase(t)
@@ -80,34 +80,50 @@ func TestWorkspaceGrantRollbackPreservesUnrelatedPrivileges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sources := provider.ListSources()
-	var before int64
-	for i, source := range sources {
-		if i > 0 && strings.HasSuffix(source.Path, "_workspace_worker_grants.sql") {
-			before = sources[i-1].Version
+	var coreVersion int64
+	for _, source := range provider.ListSources() {
+		if strings.HasSuffix(source.Path, "_workspace_core.sql") {
+			coreVersion = source.Version
 			break
 		}
 	}
-	if before == 0 {
-		t.Fatal("workspace grants migration not found")
+	if coreVersion == 0 {
+		t.Fatal("workspace core migration not found")
 	}
 	ctx := t.Context()
-	// A separate column grant in this disposable database must survive rollback.
-	if _, err = conn.ExecContext(ctx, `GRANT REFERENCES(id) ON public.ws_terminals TO role_worker`); err != nil {
+	if _, err = provider.ApplyVersion(ctx, coreVersion, false); err != nil {
 		t.Fatal(err)
-	}
-	if _, err = provider.DownTo(ctx, before); err != nil {
-		t.Fatal(err)
-	}
-	var kept, canRead, canUpdate bool
-	const check = `SELECT has_column_privilege('role_worker','public.ws_terminals','id','REFERENCES'),has_table_privilege('role_worker','public.ws_terminals','SELECT'),has_any_column_privilege('role_worker','public.ws_terminals','UPDATE')`
-	if err = conn.QueryRowContext(ctx, check).Scan(&kept, &canRead, &canUpdate); err != nil || !kept || canRead || canUpdate {
-		t.Fatalf("after down: references=%t read=%t update=%t err=%v", kept, canRead, canUpdate, err)
 	}
 	if _, err = provider.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err = conn.QueryRowContext(ctx, check).Scan(&kept, &canRead, &canUpdate); err != nil || !kept || !canRead || canUpdate {
-		t.Fatalf("after up: references=%t read=%t update=%t err=%v", kept, canRead, canUpdate, err)
+	var canRead, canDelete, canUpdate, canInsert bool
+	const check = `SELECT has_table_privilege('role_worker','public.ws_terminals','SELECT'),
+		has_table_privilege('role_worker','public.ws_terminals','DELETE'),
+		has_any_column_privilege('role_worker','public.ws_terminals','UPDATE'),
+		has_table_privilege('role_worker','public.ws_terminals','INSERT')`
+	if err = conn.QueryRowContext(ctx, check).Scan(&canRead, &canDelete, &canUpdate, &canInsert); err != nil || !canRead || !canDelete || canUpdate || canInsert {
+		t.Fatalf("after core re-apply: read=%t delete=%t update=%t insert=%t err=%v", canRead, canDelete, canUpdate, canInsert, err)
+	}
+	adminRO := database.OpenConn(t, dbtest.RoleAdminRO)
+	var secret []byte
+	dbtest.AssertSQLState(t, adminRO.QueryRow(ctx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&secret), pgerrcode.InsufficientPrivilege)
+
+	worker := database.OpenConn(t, dbtest.RoleWorker)
+	dbtest.AssertSQLState(t, worker.QueryRow(ctx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&secret), pgerrcode.InsufficientPrivilege)
+
+	appConn := database.OpenConn(t, dbtest.RoleAppTenant)
+	for _, tbl := range []string{
+		"ws_workspaces",
+		"ws_workspace_runtime",
+		"ws_daemon_instances",
+		"ws_workspace_credentials",
+		"ws_workspace_grants",
+		"ws_terminals",
+	} {
+		var count int
+		if err = appConn.QueryRow(ctx, `SELECT count(*) FROM public.`+tbl).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("bare role_app_tenant on public.%s = (%d, %v), want (0, nil)", tbl, count, err)
+		}
 	}
 }

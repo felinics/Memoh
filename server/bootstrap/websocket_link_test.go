@@ -37,6 +37,8 @@ const (
 	defaultProxiedIdle = 40 * time.Second
 	// linkIdleEnv overrides how long the proxied stream stays silent, in Go duration syntax.
 	linkIdleEnv = "MEMOH_TEST_WEBSOCKET_IDLE"
+	// linkRequireIntegrationEnv disables -short skipping when full integration runs are required.
+	linkRequireIntegrationEnv = "MEMOH_REQUIRE_INTEGRATION"
 )
 
 var linkSpec = connect.Spec{StreamType: connect.StreamTypeBidi, Procedure: linkProcedure}
@@ -45,13 +47,14 @@ var linkSpec = connect.Spec{StreamType: connect.StreamTypeBidi, Procedure: linkP
 // WebSocket streams. Only the credential lookup behind PublicAuthenticator is replaced: it knows one
 // tenant API key and rejects every other well-formed credential.
 type linkServer struct {
-	addr       string
-	url        string
-	validToken string
-	actorID    uuid.UUID
-	tenantID   uuid.UUID
-	calls      atomic.Int32
-	identity   atomic.Pointer[authctx.AuthContext]
+	addr              string
+	url               string
+	validToken        string
+	unauthorizedToken string
+	actorID           uuid.UUID
+	tenantID          uuid.UUID
+	calls             atomic.Int32
+	identity          atomic.Pointer[authctx.AuthContext]
 }
 
 // handshakeRecorder sets the Bearer credential on every outbound request, the way a daemon's HTTP transport
@@ -163,6 +166,28 @@ func TestWebSocketHandshakeWithInvalidBearerIsRefusedBeforeUpgrade(t *testing.T)
 	}
 }
 
+func TestWebSocketHandshakeWithMissingPermissionIsRefusedBeforeUpgrade(t *testing.T) {
+	t.Parallel()
+
+	srv := startLinkServer(t, nil)
+	client, rec := newLinkClient(t, srv.url, srv.unauthorizedToken)
+	stream, err := client.CallClientStream(t.Context(), linkSpec)
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	defer func() { _ = stream.Close() }()
+	_ = stream.Send(wrapperspb.String("hello"))
+	var reply wrapperspb.StringValue
+	recvErr := stream.Receive(&reply)
+	if got := rec.status.Load(); got != http.StatusForbidden {
+		t.Fatalf("handshake HTTP status = %d, want %d before any upgrade (receive error: %v)", got, http.StatusForbidden, recvErr)
+	}
+	rpckittest.RequireCode(t, recvErr, connect.CodePermissionDenied, authctx.CodeForbidden)
+	if got := srv.calls.Load(); got != 0 {
+		t.Fatalf("handler invocations = %d, want 0", got)
+	}
+}
+
 func TestWebSocketHandshakeWithoutBearerIsRefusedBeforeUpgrade(t *testing.T) {
 	t.Parallel()
 
@@ -207,7 +232,7 @@ func TestWebSocketStreamOutlivesShorterPublicHTTPServerTimeouts(t *testing.T) {
 }
 
 func TestWebSocketStreamSurvivesIdleBehindProxyDroppingSilentConnections(t *testing.T) {
-	if testing.Short() {
+	if testing.Short() && os.Getenv(linkRequireIntegrationEnv) != "1" {
 		t.Skip("holds a stream idle past the proxy's 35s silence threshold")
 	}
 	t.Parallel()
@@ -238,7 +263,11 @@ func startLinkServer(t *testing.T, configure func(*bootstrap.APIConfig)) *linkSe
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &linkServer{validToken: validToken, actorID: uuid.NewV7(), tenantID: uuid.NewV7()}
+	unauthorizedToken, _, _, err := crypto.GenerateStructuredToken(linkTokenPrefix, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &linkServer{validToken: validToken, unauthorizedToken: unauthorizedToken, actorID: uuid.NewV7(), tenantID: uuid.NewV7()}
 	sd := rpckittest.BuildServiceDescriptor(t, rpckittest.ServiceSpec{
 		Package: "wslinktest.v1",
 		Name:    "LinkService",
@@ -288,16 +317,28 @@ func startLinkServer(t *testing.T, configure func(*bootstrap.APIConfig)) *linkSe
 }
 
 func (s *linkServer) resolve(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
-	if in.Kind != authctx.CredentialTenantAPIKey || in.Token != s.validToken {
+	if in.Kind != authctx.CredentialTenantAPIKey {
 		return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid or expired credential")
 	}
-	return authctx.AuthContext{
-		Plane:          authctx.PlaneMachine,
-		CredentialKind: authctx.CredentialTenantAPIKey,
-		ActorID:        s.actorID,
-		TenantID:       s.tenantID,
-		Permissions:    []authctx.Permission{iampub.PermTenantRead},
-	}, nil
+	switch in.Token {
+	case s.validToken:
+		return authctx.AuthContext{
+			Plane:          authctx.PlaneMachine,
+			CredentialKind: authctx.CredentialTenantAPIKey,
+			ActorID:        s.actorID,
+			TenantID:       s.tenantID,
+			Permissions:    []authctx.Permission{iampub.PermTenantRead},
+		}, nil
+	case s.unauthorizedToken:
+		return authctx.AuthContext{
+			Plane:          authctx.PlaneMachine,
+			CredentialKind: authctx.CredentialTenantAPIKey,
+			ActorID:        s.actorID,
+			TenantID:       s.tenantID,
+		}, nil
+	default:
+		return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid or expired credential")
+	}
 }
 
 // exchange answers each inbound message with "echo:<value>" until the client closes its send side.

@@ -1,4 +1,4 @@
-package link
+package linkhub
 
 import (
 	"bytes"
@@ -17,12 +17,12 @@ const (
 	outputTTL    = time.Hour
 )
 
-// OutputCache holds contiguous prefixes of the daemon's files. A miss or
+// OutputCache holds contiguous prefixes of the daemon's output files. A miss or
 // failed read returns nil. A failed append must not acknowledge a chunk.
 type OutputCache interface {
 	Read(context.Context, domain.Terminal, domain.Channel, int64, int64) []byte
 	Append(context.Context, domain.Terminal, domain.Channel, int64, []byte) (bool, int64, error)
-	seal(context.Context, domain.Terminal)
+	Seal(context.Context, domain.Terminal)
 }
 
 type outputKey struct {
@@ -110,9 +110,9 @@ func (o *MemoryOutput) Append(_ context.Context, term domain.Terminal, ch domain
 	return true, int64(len(p.data)), nil
 }
 
-// seal refreshes live entries once after the matching final event commits.
+// Seal refreshes live entries once after the matching final event commits.
 // Late chunks can still extend the prefix after the terminal has exited.
-func (o *MemoryOutput) seal(_ context.Context, term domain.Terminal) {
+func (o *MemoryOutput) Seal(_ context.Context, term domain.Terminal) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	now := time.Now()
@@ -158,7 +158,7 @@ func (o *MemoryOutput) evict(now time.Time) {
 func prefixOf(e *list.Element) *prefix {
 	p, ok := e.Value.(*prefix)
 	if !ok {
-		panic("workspace link: invalid output cache entry")
+		panic("workspace linkhub: invalid output cache entry")
 	}
 	return p
 }

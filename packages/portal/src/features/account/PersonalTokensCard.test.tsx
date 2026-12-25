@@ -124,18 +124,22 @@ describe('PersonalTokensCard', () => {
     const dialog = within(await screen.findByRole('dialog'));
     const write = await dialog.findByRole('checkbox', { name: /workspace:write/ });
     const team = dialog.getByRole('checkbox', { name: /workspace:team/ });
-    const create = dialog.getByRole<HTMLButtonElement>('button', { name: 'Create' });
+    const createButton = dialog.getByRole<HTMLButtonElement>('button', { name: 'Create' });
     await user.type(dialog.getByLabelText(/Name/), 'runner');
     await user.click(write);
-    expect(create.disabled).toBe(true);
+    expect(createButton.disabled).toBe(true);
     expect(team.getAttribute('aria-checked')).toBe('false');
     expect(dialog.getByText('Select team workspaces and at least one workspace action together.')).toBeTruthy();
     await user.click(team);
-    expect(create.disabled).toBe(false);
+    expect(createButton.disabled).toBe(false);
+    expect(dialog.queryByText('Select team workspaces and at least one workspace action together.')).toBeNull();
     await user.click(write);
-    expect(create.disabled).toBe(true);
+    expect(createButton.disabled).toBe(true);
+    expect(dialog.getByText('Select team workspaces and at least one workspace action together.')).toBeTruthy();
     await user.click(team);
-    expect(create.disabled).toBe(false);
+    expect(createButton.disabled).toBe(false);
+    expect(dialog.queryByText('Select team workspaces and at least one workspace action together.')).toBeNull();
+    expect(mocks.createPersonalAccessToken).not.toHaveBeenCalled();
   });
 
   it('creates a personal access token with default scopes and 90-day expiry without an environment selector', async () => {

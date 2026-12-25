@@ -21,7 +21,7 @@ func (s *Service) DeleteExpired(ctx context.Context, now time.Time, limit int) (
 	var expired map[uuid.UUID][]domain.TerminalID
 	if err := s.system.WithinSystemRead(ctx, func(readCtx context.Context, r db.GlobalReader) error {
 		var err error
-		expired, err = s.Store.ListTerminalsFinishedBefore(readCtx, r, cutoff, int32(min(limit, math.MaxInt32))) // #nosec G115 -- bounded by min.
+		expired, err = s.Store.ListTerminalsFinishedBefore(readCtx, r, cutoff, int32(min(limit, math.MaxInt32))) //nolint:gosec // G115: bounded by min(limit, math.MaxInt32).
 		return err
 	}); err != nil {
 		return 0, err

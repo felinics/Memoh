@@ -13,6 +13,9 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	credsvc "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/transport"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -41,7 +44,7 @@ type outputRead struct {
 }
 type fakeService struct {
 	readError           error
-	viewer              domain.UpdateViewerInput
+	viewer              process.UpdateViewerInput
 	readViewer          viewerRead
 	write               processWrite
 	tenantID            uuid.UUID
@@ -49,16 +52,16 @@ type fakeService struct {
 	terminal            domain.Terminal
 	createWorkspaceName string
 	getWorkspaceID      public.WorkspaceID
-	createTerminal      domain.LaunchInput
-	killTerminal        domain.GetTerminalInput
+	createTerminal      process.LaunchInput
+	killTerminal        process.GetTerminalInput
 	readOutput          outputRead
 	credential          domain.WorkspaceCredential
-	issueCredential     domain.IssueCredentialInput
-	getCredential       domain.GetCredentialInput
-	revokeCredential    domain.RevokeCredentialInput
+	issueCredential     credsvc.IssueCredentialInput
+	getCredential       credsvc.GetCredentialInput
+	revokeCredential    credsvc.RevokeCredentialInput
 }
 
-func (f *fakeService) CreateWorkspace(_ context.Context, in domain.CreateWorkspaceInput) (domain.WorkspaceInfo, error) {
+func (f *fakeService) CreateWorkspace(_ context.Context, in registry.CreateWorkspaceInput) (domain.WorkspaceInfo, error) {
 	f.tenantID, f.createWorkspaceName = in.TenantID, in.Name
 	return f.workspace, nil
 }
@@ -67,7 +70,7 @@ func (f *fakeService) ListWorkspaces(context.Context, int32, string) (pagination
 	return pagination.PageResult[domain.WorkspaceInfo]{Items: []domain.WorkspaceInfo{f.workspace}}, nil
 }
 
-func (f *fakeService) GetWorkspace(_ context.Context, in domain.GetWorkspaceInput) (domain.WorkspaceInfo, error) {
+func (f *fakeService) GetWorkspace(_ context.Context, in registry.GetWorkspaceInput) (domain.WorkspaceInfo, error) {
 	f.tenantID, f.getWorkspaceID = in.TenantID, in.WorkspaceID
 	return f.workspace, nil
 }
@@ -77,7 +80,7 @@ func (f *fakeService) SpawnProcess(ctx context.Context, id public.WorkspaceID, s
 	if err != nil {
 		return domain.Terminal{}, err
 	}
-	f.createTerminal = domain.LaunchInput{TenantID: ac.TenantID, WorkspaceID: id, TerminalID: f.terminal.ID, Argv: spec.Args, PTY: domain.PTYSize{Rows: int32(spec.Terminal.Rows), Cols: int32(spec.Terminal.Columns)}}
+	f.createTerminal = process.LaunchInput{TenantID: ac.TenantID, WorkspaceID: id, TerminalID: f.terminal.ID, Argv: spec.Args, PTY: domain.PTYSize{Rows: int32(spec.Terminal.Rows), Cols: int32(spec.Terminal.Columns)}}
 	f.terminal.Ref = "opaque"
 	return f.terminal, nil
 }
@@ -98,11 +101,11 @@ func (f *fakeService) LookupProcess(ctx context.Context, id public.WorkspaceID, 
 }
 
 func (f *fakeService) KillProcess(_ context.Context, t domain.Terminal) (domain.Terminal, error) {
-	f.killTerminal = domain.GetTerminalInput{TenantID: t.TenantID, TerminalID: t.ID}
+	f.killTerminal = process.GetTerminalInput{TenantID: t.TenantID, TerminalID: t.ID}
 	return t, nil
 }
 
-func (f *fakeService) UpdateProcessViewer(_ context.Context, _ domain.Terminal, in domain.UpdateViewerInput) error {
+func (f *fakeService) UpdateProcessViewer(_ context.Context, _ domain.Terminal, in process.UpdateViewerInput) error {
 	f.viewer = in
 	return nil
 }
@@ -122,17 +125,17 @@ func (f *fakeService) ReadProcessOutput(_ context.Context, t domain.Terminal, ch
 	return public.Output{Data: []byte("output!!")}, f.readError
 }
 
-func (f *fakeService) IssueCredential(_ context.Context, in domain.IssueCredentialInput) (domain.IssuedWorkspaceCredential, error) {
+func (f *fakeService) IssueCredential(_ context.Context, in credsvc.IssueCredentialInput) (domain.IssuedWorkspaceCredential, error) {
 	f.tenantID, f.issueCredential = in.TenantID, in
 	return domain.IssuedWorkspaceCredential{Credential: f.credential, Token: "secret-token"}, nil
 }
 
-func (f *fakeService) GetCredential(_ context.Context, in domain.GetCredentialInput) (domain.WorkspaceCredential, error) {
+func (f *fakeService) GetCredential(_ context.Context, in credsvc.GetCredentialInput) (domain.WorkspaceCredential, error) {
 	f.tenantID, f.getCredential = in.TenantID, in
 	return f.credential, nil
 }
 
-func (f *fakeService) RevokeCredential(_ context.Context, in domain.RevokeCredentialInput) (domain.WorkspaceCredential, error) {
+func (f *fakeService) RevokeCredential(_ context.Context, in credsvc.RevokeCredentialInput) (domain.WorkspaceCredential, error) {
 	f.tenantID, f.revokeCredential = in.TenantID, in
 	return f.credential, nil
 }
@@ -143,8 +146,11 @@ func TestCustomerRPCTenantScopeAndMappings(t *testing.T) {
 	createdAt := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
 	code, stdout := int32(0), int64(14)
 	svc := &fakeService{
-		workspace: domain.WorkspaceInfo{Registration: domain.Registration{Provider: domain.UserMachine, ID: workspaceID, TenantID: tenantID, Name: "builder", CreatedAt: createdAt}},
-		terminal:  domain.Terminal{ID: terminalID, TenantID: tenantID, WorkspaceID: workspaceID, BootSequence: 4, SpawnMayHaveBeenSent: true, CreatedAt: createdAt, Result: &domain.TerminalResult{Result: domain.ResultExit, ExitCode: &code, StdoutOffset: &stdout, FinishedAt: createdAt}},
+		workspace: domain.WorkspaceInfo{
+			Registration: domain.Registration{Provider: domain.UserMachine, Lifecycle: domain.Registered, ID: workspaceID, TenantID: tenantID, Name: "builder", CreatedAt: createdAt},
+			Environment:  public.EnvironmentInfo{Availability: public.Online},
+		},
+		terminal: domain.Terminal{ID: terminalID, TenantID: tenantID, WorkspaceID: workspaceID, BootSequence: 4, SpawnMayHaveBeenSent: true, CreatedAt: createdAt, Result: &domain.TerminalResult{Result: domain.ResultExit, ExitCode: &code, StdoutOffset: &stdout, FinishedAt: createdAt}},
 	}
 	h := transport.NewHandler(svc)
 	srv := rpckittest.NewEdgeServer(t, func(reg *rpckit.ServiceRegistrar, router *httpkit.Router) { h.RegisterPublic(reg, router) },
@@ -157,7 +163,11 @@ func TestCustomerRPCTenantScopeAndMappings(t *testing.T) {
 	info.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer customer")
 
 	createdWorkspace, err := client.CreateWorkspace(ctx, &workspacev1.CreateWorkspaceRequest{Name: "builder"})
-	if err != nil || createdWorkspace.GetWorkspace().GetId() != workspaceID.String() || createdWorkspace.GetWorkspace().GetName() != "builder" {
+	if err != nil || createdWorkspace.GetWorkspace().GetId() != workspaceID.String() || createdWorkspace.GetWorkspace().GetName() != "builder" ||
+		createdWorkspace.GetWorkspace().GetKind() != workspacev1.WorkspaceKind_WORKSPACE_KIND_USER_MACHINE ||
+		createdWorkspace.GetWorkspace().GetOwnership() != workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT ||
+		createdWorkspace.GetWorkspace().GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED ||
+		createdWorkspace.GetWorkspace().GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE {
 		t.Fatalf("CreateWorkspace = (%+v, %v)", createdWorkspace, err)
 	}
 	if svc.tenantID != tenantID || svc.createWorkspaceName != "builder" {
@@ -169,21 +179,23 @@ func TestCustomerRPCTenantScopeAndMappings(t *testing.T) {
 	}
 	proc := workspacev1connect.NewProcessServiceClient(srv.ConnectClient())
 	createdTerminal, err := proc.SpawnProcess(ctx, &workspacev1.SpawnProcessRequest{WorkspaceId: workspaceID.String(), Argv: []string{"go", "test"}})
-	if err != nil || createdTerminal.GetProcess().GetRef() != "opaque" || createdTerminal.GetProcess().GetResult() != string(domain.ResultExit) {
+	if err != nil || createdTerminal.GetProcess().GetRef() != "opaque" || createdTerminal.GetProcess().GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_EXIT {
 		t.Fatalf("CreateTerminal = (%+v, %v)", createdTerminal, err)
 	}
 	if svc.createTerminal.TerminalID != terminalID || svc.createTerminal.WorkspaceID != workspaceID || len(svc.createTerminal.Argv) != 2 || svc.createTerminal.PTY.Enabled() || createdTerminal.GetProcess().GetPtySize() != nil {
 		t.Fatalf("unexpected terminal input: %+v", svc.createTerminal)
 	}
-	output, err := proc.ReadOutput(ctx, &workspacev1.ReadOutputRequest{WorkspaceId: workspaceID.String(), ProcessRef: "opaque", Channel: "stdout", ByteOffset: 6, MaxBytes: 1024})
+	output, err := proc.ReadOutput(ctx, &workspacev1.ReadOutputRequest{WorkspaceId: workspaceID.String(), ProcessRef: "opaque", Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, ByteOffset: 6, MaxBytes: 1024})
 	if err != nil || string(output.GetData()) != "output!!" || output.GetNextByteOffset() != 14 {
 		t.Fatalf("ReadOutput = (%+v, %v)", output, err)
 	}
 	if svc.readOutput.TerminalID != terminalID || svc.readOutput.Offset != 6 || svc.readOutput.Limit != 1024 || svc.readOutput.Channel != domain.ChannelStdout {
 		t.Fatalf("unexpected output input: %+v", svc.readOutput)
 	}
+	_, err = proc.ReadOutput(ctx, &workspacev1.ReadOutputRequest{WorkspaceId: workspaceID.String(), ProcessRef: "opaque", Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_UNSPECIFIED, MaxBytes: 1024})
+	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 	svc.readError = public.ErrWorkspaceRestarted
-	_, err = proc.ReadOutput(ctx, &workspacev1.ReadOutputRequest{WorkspaceId: workspaceID.String(), ProcessRef: "opaque", Channel: "stdout", MaxBytes: 1024})
+	_, err = proc.ReadOutput(ctx, &workspacev1.ReadOutputRequest{WorkspaceId: workspaceID.String(), ProcessRef: "opaque", Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, MaxBytes: 1024})
 	rpckittest.RequireCode(t, err, connect.CodeFailedPrecondition, public.CodeWorkspaceRestarted)
 }
 
@@ -209,7 +221,7 @@ func TestKillTerminalRequiresExecutePermissionAndUsesTheCallersTenant(t *testing
 	if err != nil || !got.GetProcess().GetKillRequested() {
 		t.Fatalf("KillTerminal = (%+v, %v)", got, err)
 	}
-	if want := (domain.GetTerminalInput{TenantID: tenantID, TerminalID: terminalID}); svc.killTerminal != want {
+	if want := (process.GetTerminalInput{TenantID: tenantID, TerminalID: terminalID}); svc.killTerminal != want {
 		t.Fatalf("kill input = %+v, want %+v", svc.killTerminal, want)
 	}
 }
@@ -251,7 +263,7 @@ func TestCredentialRPCsAreInteractiveAndScopedToTheCaller(t *testing.T) {
 	if got := issueInfo.ResponseHeader().Get(httpkit.HeaderCacheControl); got != httpkit.CacheControlNoStore {
 		t.Fatalf("Cache-Control of the issued token = %q, want %q", got, httpkit.CacheControlNoStore)
 	}
-	if want := (domain.IssueCredentialInput{TenantID: tenantID, WorkspaceID: credential.WorkspaceID}); svc.issueCredential != want {
+	if want := (credsvc.IssueCredentialInput{TenantID: tenantID, WorkspaceID: credential.WorkspaceID}); svc.issueCredential != want {
 		t.Fatalf("issue input = %+v, want %+v", svc.issueCredential, want)
 	}
 	got, err := client.GetWorkspaceCredential(as("owner"), &workspacev1.GetWorkspaceCredentialRequest{WorkspaceId: credential.WorkspaceID.String()})
@@ -262,7 +274,7 @@ func TestCredentialRPCsAreInteractiveAndScopedToTheCaller(t *testing.T) {
 	if err != nil || !revoked.GetCredential().GetRevokedAt().AsTime().Equal(revokedAt) {
 		t.Fatalf("RevokeWorkspaceCredential = (%+v, %v)", revoked, err)
 	}
-	if want := (domain.RevokeCredentialInput{TenantID: tenantID, CredentialID: credential.ID}); svc.revokeCredential != want {
+	if want := (credsvc.RevokeCredentialInput{TenantID: tenantID, CredentialID: credential.ID}); svc.revokeCredential != want {
 		t.Fatalf("revoke input = %+v, want %+v", svc.revokeCredential, want)
 	}
 }
@@ -308,8 +320,8 @@ func TestInteractiveRPCPermissionsAndViewerIdentity(t *testing.T) {
 	write := &workspacev1.SendInputRequest{WorkspaceId: create.GetWorkspaceId(), ProcessRef: "opaque", Data: []byte("a")}
 	_, err = client.SendInput(as("reader"), write)
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
-	_, err = client.SendInput(as("executor"), write)
-	if err != nil || !svc.write.InteractiveOnly || svc.write.TenantID != tenant || svc.write.TerminalID != id || string(svc.write.Data) != "a" {
+	writeResp, err := client.SendInput(as("executor"), write)
+	if err != nil || writeResp.GetOutcome() != workspacev1.InputOutcome_INPUT_OUTCOME_OK || !svc.write.InteractiveOnly || svc.write.TenantID != tenant || svc.write.TerminalID != id || string(svc.write.Data) != "a" {
 		t.Fatalf("write: %+v %v", svc.write, err)
 	}
 	read := &workspacev1.ReadPtyViewerRequest{WorkspaceId: create.GetWorkspaceId(), ProcessRef: "opaque", AfterSeq: 4}
@@ -339,7 +351,7 @@ func TestMachineViewersUseTheCredentialIdentity(t *testing.T) {
 	}
 }
 
-func (f *fakeService) SetWorkspaceAccess(context.Context, domain.AccessInput) error {
+func (f *fakeService) SetWorkspaceAccess(context.Context, registry.AccessInput) error {
 	return public.ErrNotFound()
 }
 
