@@ -940,6 +940,72 @@ describe('chat transcript controller', () => {
     expect(transcript.messages.map(turn => turn.id)).toEqual(['session-2-user'])
     expect(transcript.hasLoadedOlder.value).toBe(false)
   })
+
+  it('tracks oldestSettledMessageId across live turns, initial history, and older prepends', async () => {
+    const { transcript, fetchMessages } = makeTranscript()
+    expect(transcript.oldestSettledMessageId.value).toBeNull()
+
+    // Live runtime turn has no database cursor yet.
+    transcript.appendToView({
+      id: 'runtime:turn-1:user',
+      role: 'user',
+      text: 'live',
+      attachments: [],
+      timestamp: '2026-01-01T00:00:01.000Z',
+      streaming: false,
+      isSelf: true,
+      turnId: 'turn-1',
+    })
+    expect(transcript.oldestSettledMessageId.value).toBeNull()
+
+    // Initial history commits a settled turn.
+    transcript.replaceHistoryView([rawUser(persistedUserId)], 'session-1')
+    expect(transcript.oldestSettledMessageId.value).toBe(persistedUserId)
+
+    // Prepending an older settled page advances the cursor.
+    fetchMessages.mockResolvedValueOnce([
+      rawUser('018f47f2-8bc1-7a3d-91b2-b73a7b925b00', 'older', '2025-12-31T23:59:00.000Z'),
+    ])
+    expect(await transcript.loadOlderMessages()).toBe(1)
+    expect(transcript.oldestSettledMessageId.value).toBe('018f47f2-8bc1-7a3d-91b2-b73a7b925b00')
+  })
+
+  it('records olderLoadFailed on failure, keeps it until retry succeeds, and ignores stale session errors', async () => {
+    const { transcript, sessionId, fetchMessages } = makeTranscript()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      transcript.replaceHistoryView([rawUser(persistedUserId)], 'session-1')
+      fetchMessages.mockRejectedValueOnce(new Error('network down'))
+
+      expect(await transcript.loadOlderMessages()).toBe(0)
+      expect(transcript.olderLoadFailed.value).toBe(true)
+      expect(transcript.hasMoreOlder.value).toBe(true)
+
+      // Retry succeeds and clears olderLoadFailed.
+      fetchMessages.mockResolvedValueOnce([
+        rawUser('018f47f2-8bc1-7a3d-91b2-b73a7b925b00', 'older', '2025-12-31T23:59:00.000Z'),
+      ])
+      expect(await transcript.loadOlderMessages()).toBe(1)
+      expect(transcript.olderLoadFailed.value).toBe(false)
+
+      // A stale rejection after switching sessions must not flag the new session.
+      let rejectPending!: (error: Error) => void
+      const pending = new Promise<UITurn[]>((_resolve, reject) => {
+        rejectPending = reject
+      })
+      fetchMessages.mockReturnValueOnce(pending)
+      const loading = transcript.loadOlderMessages()
+      sessionId.value = 'session-2'
+      transcript.clearHistoryView()
+      transcript.replaceHistoryView([rawUser('session-2-user')], 'session-2')
+      rejectPending(new Error('late timeout'))
+
+      expect(await loading).toBe(0)
+      expect(transcript.olderLoadFailed.value).toBe(false)
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
 })
 
 describe('idle runtime snapshot reconciliation', () => {

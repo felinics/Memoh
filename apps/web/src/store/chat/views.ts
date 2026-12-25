@@ -156,6 +156,7 @@ export function createChatViews(deps: ChatViewsDeps) {
   const loadingMessages = computed(() => transcriptForTarget().loadingMessages.value)
   const loadingOlder = computed(() => transcriptForTarget().loadingOlder.value)
   const hasMoreOlder = computed(() => transcriptForTarget().hasMoreOlder.value)
+  const olderLoadFailed = computed(() => transcriptForTarget().olderLoadFailed.value)
   const hasLoadedOlder = computed({
     get: () => transcriptForTarget().hasLoadedOlder.value,
     set: value => { transcriptForTarget().hasLoadedOlder.value = value },
@@ -522,6 +523,7 @@ export function createChatViews(deps: ChatViewsDeps) {
     loadingMessages,
     loadingOlder,
     hasMoreOlder,
+    olderLoadFailed,
     hasLoadedOlder,
     clearHistoryView,
     prepareForInitialization,

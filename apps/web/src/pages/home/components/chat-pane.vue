@@ -36,11 +36,26 @@
                 class="h-px w-full"
               />
               <div
-                v-if="loadingOlder"
+                v-if="loadingOlder && !olderLoadFailed"
                 class="flex justify-center py-2"
               >
                 <Spinner class="size-3.5" />
               </div>
+
+              <CalloutBanner
+                v-if="olderLoadFailed && hasMoreOlder && !loadingMessages && !initialLoadFailed && !activeSessionSummaryFailed"
+                tone="warning"
+                :title="$t('common.loadFailed')"
+              >
+                <LoadingButton
+                  variant="outline"
+                  size="sm"
+                  :loading="loadingOlder"
+                  @click="retryOlderLoad"
+                >
+                  {{ $t('common.retry') }}
+                </LoadingButton>
+              </CalloutBanner>
 
               <CalloutBanner
                 v-if="activeSessionSummaryFailed"
@@ -1327,7 +1342,7 @@ import { useWorkspaceTabsStore } from '@/store/workspace-tabs'
 import { useAttentionFocusStore } from '@/store/attention-focus'
 import { isNotifyNotice } from './notify-notice'
 import { storeToRefs } from 'pinia'
-import { useElementSize, useIntersectionObserver } from '@vueuse/core'
+import { useElementSize } from '@vueuse/core'
 import { useRuntimeControls } from '@/composables/useRuntimeControls'
 import { useAgentQuota } from '@/composables/useAgentQuota'
 import { agentQuotaNotice, agentQuotaResetTime, agentQuotaWindowLabel } from '@/utils/agent-quota'
@@ -1351,6 +1366,7 @@ import ComposerFolderMenu from './composer-folder-menu.vue'
 import CodexGoalBar from './codex-goal-bar.vue'
 import ChatAttachmentCard from './chat-attachment-card.vue'
 import { useChatScroll } from '../composables/useChatScroll'
+import { useOlderHistoryPagination } from '../composables/useOlderHistoryPagination'
 import { useComposerPlacementMotion } from '../composables/useComposerPlacementMotion'
 import { useQueueTurnAnchors } from '../composables/useQueueTurnAnchors'
 import { isRuntimeContinuationUserTurn, isRuntimeSteerUserTurn } from '@/store/chat/types'
@@ -1507,6 +1523,8 @@ watch(() => messages.value.length === 0 && loadingMessages.value, (pending, _pre
 }, { immediate: true })
 const loadingOlder = computed(() => paneView.value.transcript.loadingOlder.value)
 const hasMoreOlder = computed(() => paneView.value.transcript.hasMoreOlder.value)
+const olderLoadFailed = computed(() => paneView.value.transcript.olderLoadFailed.value)
+const oldestSettledMessageId = computed(() => paneView.value.transcript.oldestSettledMessageId.value)
 const streaming = computed(() => chatStore.isChatViewStreaming(paneTarget.value))
 const creatingSession = computed(() => chatStore.isChatViewCreatingSession(paneTarget.value))
 const activeChatTarget = computed(() => chatStore.chatTargetFor(paneTarget.value))
@@ -4022,6 +4040,7 @@ function latestUserMessage(): ChatMessage | undefined {
 
 const {
   isScrolling,
+  lockScroll,
   highlightedMessageId,
   showJumpToBottom: showJumpToBottomFromScroll,
   scrollToBottom,
@@ -4071,34 +4090,25 @@ onBeforeUnmount(() => {
   stopAuthSessionCleanup()
 })
 
-// Sentinel-based infinite scroll for older history. Position preservation
-// across the prepend itself is owned by useChatScroll (see
-// suppressAutoScrollForPrepend's doc comment for why no manual scrollTop
-// correction is needed).
-async function ensureOlderLoaded() {
-  if (loadingOlder.value || !hasMoreOlder.value) return
-  if (!messages.value.length) return
-  suppressAutoScrollForPrepend()
-  try {
-    await chatStore.loadOlderMessages(paneTarget.value)
-  } catch (error) {
-    console.error('Failed to load older messages:', error)
-  }
-}
-
-useIntersectionObserver(
-  loadMoreSentinel,
-  ([entry]) => {
-    if (!isVisible.value) return
-    if (!entry?.isIntersecting) return
-    void ensureOlderLoaded()
-  },
-  {
-    root: scrollEl,
-    rootMargin: '200px 0px 0px 0px',
-    threshold: 0,
-  },
-)
+// Sentinel-based infinite scroll for older history, including readiness
+// rechecks when the top sentinel stayed intersecting while initial history or
+// the first settled cursor was still loading. Position preservation across
+// prepends away from the bottom is owned by useChatScroll.
+const { retryOlderLoad } = useOlderHistoryPagination({
+  scrollEl,
+  contentEl: descEl,
+  sentinelEl: loadMoreSentinel,
+  visible: isVisible,
+  loadingInitial: loadingMessages,
+  scrollLocked: lockScroll,
+  loadingOlder,
+  hasMoreOlder,
+  olderLoadFailed,
+  cursor: oldestSettledMessageId,
+  sessionKey: activeSessionKey,
+  loadOlder: () => chatStore.loadOlderMessages(paneTarget.value),
+  onBeforePrependAwayFromBottom: suppressAutoScrollForPrepend,
+})
 
 onActivated(() => {
   onActivatedRestoreScroll(loadingMessages)
