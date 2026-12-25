@@ -17,13 +17,19 @@ import (
 
 type attachmentTitleSessions struct {
 	fakeBackgroundSessionService
+	thread  session.Thread
 	updates []string
 }
 
+func (s *attachmentTitleSessions) Get(context.Context, string) (session.Thread, error) {
+	return s.thread, nil
+}
+
 func (s *attachmentTitleSessions) UpdateTitleIfUnchanged(_ context.Context, _ string, expected, title string) (bool, error) {
-	if expected != "" {
+	if expected != s.thread.Title {
 		return false, nil
 	}
+	s.thread.Title = title
 	s.updates = append(s.updates, title)
 	return true, nil
 }
@@ -38,6 +44,7 @@ func TestAttachmentReplyTitle(t *testing.T) {
 		kind     string
 		caption  string
 		existing string
+		acp      bool
 		skip     bool
 		want     string
 	}{
@@ -47,12 +54,17 @@ func TestAttachmentReplyTitle(t *testing.T) {
 		{name: "caption already triggers normal job", kind: "image", caption: "what is this?"},
 		{name: "no attachments"},
 		{name: "already titled", kind: "file", existing: "My report"},
+		{name: "acp placeholder without title model", kind: "image", acp: true, existing: "ACP", want: "季度财报"},
+		{name: "acp custom title", kind: "image", acp: true, existing: "My report"},
 		{name: "disabled", kind: "file", skip: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				sessions := &attachmentTitleSessions{}
-				sessions.getFn = func(context.Context, string) (session.Thread, error) { return session.Thread{Title: tc.existing}, nil }
+				sessions := &attachmentTitleSessions{thread: session.Thread{Title: tc.existing}}
+				if tc.acp {
+					sessions.thread.RuntimeType = session.RuntimeACPAgent
+					sessions.thread.RuntimeMetadata = map[string]any{"acp_agent_id": "acp"}
+				}
 				svc := &Service{
 					logger: slog.New(slog.DiscardHandler), sessionService: sessions,
 					queries:        titleModelQueries{bot: sqlc.GetBotByIDRow{OwnerUserID: owner}},

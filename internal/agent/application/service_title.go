@@ -140,13 +140,14 @@ func (s *Service) maybeGenerateSessionTitle(ctx context.Context, req ChatRequest
 		return
 	}
 	botID := req.BotID
+	fromAttachmentReply := len(req.Attachments) > 0 && strings.TrimSpace(req.RawQuery) == ""
 	job.Go(ctx, s.logger, "agent.title", job.Options{}, func(ctx context.Context) error {
-		return s.generateSessionTitle(ctx, botID, sessionID, userQuery)
+		return s.generateSessionTitle(ctx, botID, sessionID, userQuery, fromAttachmentReply)
 	}, slog.String("bot_id", botID), slog.String("session_id", sessionID))
 }
 
 // generateSessionTitle is the body of one title unit.
-func (s *Service) generateSessionTitle(ctx context.Context, botID, sessionID, userQuery string) error {
+func (s *Service) generateSessionTitle(ctx context.Context, botID, sessionID, userQuery string, fromAttachmentReply bool) error {
 	sess, err := s.sessionService.Get(ctx, sessionID)
 	if err != nil {
 		return errs.Wrap(err, "get session")
@@ -160,9 +161,9 @@ func (s *Service) generateSessionTitle(ctx context.Context, botID, sessionID, us
 		return nil
 	}
 
-	// Use the first caption or visible reply while the model runs. Only
-	// upgrade that fallback if the user has not renamed the session.
-	if strings.TrimSpace(sess.Title) == "" {
+	// An attachment-only reply can also replace an ACP placeholder accepted
+	// above. Keep the existing placeholder policy for text prompts.
+	if strings.TrimSpace(sess.Title) == "" || fromAttachmentReply {
 		if fallback := fallbackSessionTitle(userQuery); fallback != "" {
 			updated, err := s.sessionService.UpdateTitleIfUnchanged(ctx, sessionID, sess.Title, fallback)
 			switch {
