@@ -257,6 +257,70 @@ The local development stack exposes these default endpoints:
 
 When working across parallel Git worktrees, run `mise run worktree:env` to generate deterministic, non-overlapping port overrides in `.worktree.env`.
 
+## Connect a user machine
+
+Workspace access is off by default. On a single `memoh-oss` instance, register the owner first.
+Set `workspace.enabled_tenant_ids` in the server YAML to a list containing the active tenant ID returned at sign-in, then restart the server.
+Use the full `tnt_` ID, not the name or slug. Unlisted tenants stay disabled.
+
+**Upgrade all serving instances before enabling access.** Older binaries assume every registration is shared with the tenant. Do not run them against a database with personal registrations. A schema downgrade refuses to discard personal ownership or reinterpret managed resources as user machines. Upgrade every serving instance before registering any managed resource.
+
+**Personal workspaces cannot be shared.** This is the default for a new registration. Only the signed-in owner with active membership in that tenant can see, use or manage it. Neither tenant owners nor administrators can access another member's personal workspace.
+
+Leaving a team, being removed, or deleting an account revokes the member's personal machine credentials and removes the member's team grants. Rejoining does not restore them. The service requests termination for unfinished processes, but an offline machine may keep running. Team credentials and recorded results are unaffected.
+
+Choose `ownership: "tenant"` explicitly for a team machine. Upgrading does not change ownership. The tenant owner and administrators keep team-wide access by default. A signed-in user with both `workspace:team` and `workspace:manage` can grant individual members access to a single team machine with `SetWorkspaceAccess`. For example, give a member `write_execute` on one machine and `read` on another. Other team machines stay hidden unless the member already has team-wide access. Neither grant permits changing credentials or sharing access. Use `none` to deny access and `inherit` to restore the role default.
+
+Use a user ID from the same tenant. Choose `read` for project files. Add file changes with `write`, process access with `execute`, or both with `write_execute`. All three include reading files. Execution includes control and previous output. A command can change files even without file-service write access. Removing a grant does not stop a running program.
+
+**Only the tenant owner can restrict a team administrator.** An explicit setting replaces the administrator's default access on that machine, including management. It never restricts the tenant owner. Drain older servers before switching: they ignore administrator limits and let file writers run commands. Existing `write` grants and scopes do not automatically receive execution access. An older member grant does not limit a promoted administrator. Before downgrading, drain all instances and clear all member grants in each tenant. Revoke personal tokens with both team and file-write scopes and all tenant keys with team scope. The migration rejects a rollback otherwise.
+
+A tenant key or personal access token needs `workspace:team` as well as the required action scope. The portal requires both when selecting workspace permissions. Replace existing keys that lack team scope before using them for team automation; unrelated permissions remain valid. Neither inherits individual grants or manages machine credentials. Personal tokens respect the holder’s current team limits. Tenant keys respect those of the user who issued or rotated the key. Removing or demoting the issuer can interrupt workspace automation.
+To disconnect a machine, revoke its credential while the tenant is still enabled. Removing a tenant from the list does not revoke credentials or stop running commands.
+
+**Manage the registration separately from the connection.** Upgrade all serving instances before using lifecycle operations. Only a signed-in personal owner or a team manager can change a registration. A file or process grant is not enough.
+
+| Operation | Effect |
+| --- | --- |
+| Rename | Changes the display name without interrupting work. |
+| Disable | Keeps the registration visible to authorized users but blocks use, credential issuance and new grants. Existing grants can be revoked. Valid credentials and connections remain usable by the daemon. Running commands can still change files and report results. Revoke the credential separately to request termination. |
+| Enable | Restores use under the remaining grants. Open a new handle. Reuse valid credentials. Revoked ones stay revoked. Previously confirmed results remain available until retention expires. |
+| Delete | Hides the registration, revokes access and removes grants. The ID cannot be enabled again. This does not erase files on the machine or purge historical records. |
+
+An offline machine is not a disabled registration. A schema downgrade that would reactivate disabled or deleted registrations is refused.
+
+The daemon connects to the public listener over WebSocket. Use HTTPS except for a loopback test.
+
+1. Use the customer `WorkspaceService` to create a workspace or select its ID with `ListWorkspaces`.
+   The list includes only your accessible registrations, including offline machines. `workspace:read` permits discovery, not command execution.
+2. With `workspace:manage`, call `IssueWorkspaceCredential` for the selected ID. Store the one-time value in a secret manager.
+   Inject it into the daemon as `MEMOHD_TOKEN`, not as a command argument. A machine credential cannot list workspaces.
+3. Build `memohd` from the matching source release. Set `MEMOHD_SERVER`, `MEMOHD_WORKSPACE` and `MEMOHD_STATE_DIR` for the service account.
+   Use a private state directory outside the project. Keep it across restarts and never share it between machines.
+
+```sh
+go build -o ./memohd ./cli/memohd
+./memohd --workdir "$PROJECT_DIR"
+```
+
+Set `PROJECT_DIR` to an absolute directory on the machine. `--workdir` alone does not enable file access.
+To allow project file operations, add `--file-root "$PROJECT_DIR"`. Keep the daemon profile and state outside this tree.
+**The file root is not a sandbox.** Commands run with the service account's operating system permissions.
+
+Check `GetWorkspace` for connectivity and capabilities. With `workspace:execute`, run a short command and check its result using the returned process reference.
+Set output limits and retention for the available disk space. Run `./memohd --help` for the supported settings.
+
+| Observation | Action |
+| --- | --- |
+| Registered but offline | Check the server URL, workspace ID and WebSocket support. Offline commands are not queued. |
+| Startup reply missing | Check the original reference or the command's effects. Do not automatically start it again. |
+| Output missing | Query the result separately. A missing output file does not change the exit status. |
+| Result still pending | Check connectivity and delivery diagnostics. Stop the daemon before inspecting `memohd quarantine list --state-dir "$MEMOHD_STATE_DIR"`. |
+| Access revoked | Verify the machine locally. Revocation does not prove the process stopped. Issue a new credential before reconnecting. |
+
+Process references use the `security.pagination_cursor` keyring. When rotating explicit keys, give the new key a new ID and keep the old key in `previous_keys` while its references are needed.
+Removing a key makes those references unusable even if the server still has the results. It does not stop a process.
+
 ## Production hardening with separate PostgreSQL 18 roles
 
 For multi-tenant or high-assurance production deployments, split database access into dedicated PostgreSQL 18 roles as shown in [`deploy/dev/postgres/init-roles.sql`](../deploy/dev/postgres/init-roles.sql). Every runtime role is `NOSUPERUSER NOBYPASSRLS`, and tenant tables enforce `ENABLE` and `FORCE ROW LEVEL SECURITY`. `memoh-oss` uses three login pools and one scoped read-only role:
@@ -269,6 +333,9 @@ For multi-tenant or high-assurance production deployments, split database access
 | `role_system_ro` | Granted `INHERIT FALSE` to `role_worker` (`NOLOGIN`) | Scoped `SET LOCAL ROLE role_system_ro` inside `READ ONLY` transactions for cross-tenant background scans and event consumers. Excludes `password_hash`. |
 
 Assign a unique random password to each login role and enforce `sslmode=verify-full` (or your managed PostgreSQL CA policy).
+
+Configure `worker_db.dsn` with `role_worker` to remove records of workspace processes that finished more than 30 days ago.
+With only `db.dsn`, the server skips this cross-tenant cleanup and keeps completed records.
 
 ### Multi-tenant production YAML reference
 

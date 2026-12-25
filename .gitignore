@@ -5,6 +5,7 @@ bin/
 .air/
 /memoh
 /memoh-oss
+/memohd
 /seed
 *.exe
 *.out
