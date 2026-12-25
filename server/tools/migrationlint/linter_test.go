@@ -661,7 +661,7 @@ CREATE TABLE public.iam_tenants (id UUID PRIMARY KEY);
 		{
 			name: "valid_no_transaction_concurrent_index_with_drop_prefix",
 			files: map[string]string{
-				"20261202000001_concurrent_indexes.sql": `-- +goose NO TRANSACTION
+				"20261202000001_iam_concurrent_indexes.sql": `-- +goose NO TRANSACTION
 -- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '5min';
@@ -935,7 +935,7 @@ $$;
 		{
 			name: "invalid_alter_table_add_column_tenant_id_missing_force_rls",
 			files: map[string]string{
-				"platform/20261201000001_create_items.sql": `-- +goose Up
+				"platform/20261201000001_iam_create_items.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
@@ -943,7 +943,7 @@ CREATE TABLE public.iam_items (
     id UUID PRIMARY KEY
 );
 `,
-				"platform/20261201000002_add_tenant_id.sql": `-- +goose Up
+				"platform/20261201000002_iam_add_tenant_id.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
@@ -956,7 +956,7 @@ ALTER TABLE public.iam_items ENABLE ROW LEVEL SECURITY;
 		{
 			name: "valid_alter_table_add_column_tenant_id_with_force_rls",
 			files: map[string]string{
-				"platform/20261201000001_create_items.sql": `-- +goose Up
+				"platform/20261201000001_iam_create_items.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
@@ -964,7 +964,7 @@ CREATE TABLE public.iam_items (
     id UUID PRIMARY KEY
 );
 `,
-				"platform/20261201000002_add_tenant_id.sql": `-- +goose Up
+				"platform/20261201000002_iam_add_tenant_id.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
@@ -1144,13 +1144,13 @@ ALTER TABLE public.sub_wallets ENABLE ROW LEVEL SECURITY;
 		{
 			name: "invalid_alter_table_add_tenant_id_pg_catalog_uuid_missing_force_rls",
 			files: map[string]string{
-				"platform/20261201000001_create_items.sql": `-- +goose Up
+				"platform/20261201000001_iam_create_items.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
 CREATE TABLE public.iam_items (id UUID PRIMARY KEY);
 `,
-				"platform/20261201000002_add_pg_catalog_uuid.sql": `-- +goose Up
+				"platform/20261201000002_iam_add_pg_catalog_uuid.sql": `-- +goose Up
 SET lock_timeout = '2s';
 SET statement_timeout = '30s';
 
@@ -1342,6 +1342,162 @@ $$;
 `,
 			},
 			wantCheckMatch: checkSchemaIsolation,
+		},
+		{
+			name: "invalid_public_cross_domain_alter_in_down_section",
+			files: map[string]string{
+				"20261225000001_workspace_core.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+CREATE TABLE public.ws_workspaces (
+    id UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL
+);
+ALTER TABLE public.ws_workspaces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ws_workspaces FORCE ROW LEVEL SECURITY;
+
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.iam_tenants DROP COLUMN IF EXISTS default_workspace_id;
+DROP TABLE IF EXISTS public.ws_workspaces;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_public_non_owning_migration_alter_and_drop_known_domain_table",
+			files: map[string]string{
+				"20261225000001_workspace_detach_iam.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.iam_tenants ADD COLUMN IF NOT EXISTS ws_flag BOOLEAN NOT NULL DEFAULT false;
+
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.iam_tenants DROP COLUMN IF EXISTS ws_flag;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_public_non_owning_migration_drop_known_domain_table_and_index",
+			files: map[string]string{
+				"20261225000001_workspace_cleanup.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+DROP INDEX IF EXISTS public.idx_iam_users_created;
+DROP TABLE IF EXISTS public.notif_inbox_items;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_public_single_migration_mutating_two_known_domains",
+			files: map[string]string{
+				"20261225000001_iam_cross_notif.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.iam_users ADD COLUMN IF NOT EXISTS note TEXT;
+ALTER TABLE public.notif_preferences ADD COLUMN IF NOT EXISTS note TEXT;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name:   "invalid_public_configured_domain_table_mutated_by_other_migration",
+			config: `{"domains":{"workspace":{"schema":"public","prefix":"ws_"}}}`,
+			files: map[string]string{
+				"20261225000001_iam_touch_workspace.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.ws_workspaces ADD COLUMN IF NOT EXISTS tag TEXT;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_public_cross_domain_alter_iam_user_passwords",
+			files: map[string]string{
+				"20261225000001_workspace_core.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.iam_user_passwords DROP COLUMN IF EXISTS password_hash;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_public_create_table_if_not_exists_self_exemption_bypass",
+			files: map[string]string{
+				"20261225000001_workspace_core.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+CREATE TABLE IF NOT EXISTS public.iam_tenants (id UUID PRIMARY KEY);
+ALTER TABLE public.iam_tenants ADD COLUMN IF NOT EXISTS ws_tag TEXT;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_public_create_index_rename_index_truncate_and_revoke_on_iam",
+			files: map[string]string{
+				"20261225000001_workspace_extra_ops.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+CREATE UNIQUE INDEX uq_ws_iam_email ON public.iam_users (email);
+ALTER INDEX public.idx_iam_users_created RENAME TO idx_ws_x;
+TRUNCATE public.iam_tenants;
+REVOKE SELECT ON public.iam_users FROM role_app_tenant;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "invalid_public_unrelated_agent_slug_mutating_agentsession_table",
+			files: map[string]string{
+				"20261225000001_agent_other_domain.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.agent_sessions ADD COLUMN IF NOT EXISTS rogue TEXT;
+`,
+			},
+			wantCheckMatch: "check8_cross_domain_sql_reference",
+		},
+		{
+			name: "valid_public_owning_domain_alter_and_down_on_iam_and_agentsession",
+			files: map[string]string{
+				"20261225000001_iam_profile_ext.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.iam_users ADD COLUMN IF NOT EXISTS bio TEXT;
+
+-- +goose Down
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.iam_users DROP COLUMN IF EXISTS bio;
+`,
+				"20261225000002_agentsession_provider_meta.sql": `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE public.llm_providers ADD COLUMN IF NOT EXISTS note TEXT;
+`,
+			},
 		},
 	}
 
@@ -2678,7 +2834,7 @@ $$;
 
 			migDir := t.TempDir()
 			writeFileMap(t, migDir, map[string]string{
-				"20261205000001_rls_initplan_test.sql": migrationHeader + tc.bodySQL,
+				"20261205000001_iam_rls_initplan_test.sql": migrationHeader + tc.bodySQL,
 			})
 
 			got, err := LintMigrations(migDir, defaultConfig(t))
@@ -3222,7 +3378,7 @@ SET statement_timeout = '30s';
 		{
 			name: "valid_session_set_config_false_under_no_transaction_with_concurrent_index",
 			files: map[string]string{
-				"platform/20261201000001_valid_notx.sql": `-- +goose NO TRANSACTION
+				"platform/20261201000001_iam_valid_notx.sql": `-- +goose NO TRANSACTION
 -- +goose Up
 SELECT set_config('lock_timeout', '2s', false);
 SET statement_timeout = '30s';

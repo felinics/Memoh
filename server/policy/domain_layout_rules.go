@@ -19,16 +19,22 @@ const (
 	ruleNoDockerInTests             = "rule_no_docker_in_tests"
 	ruleDomainRootNoInternalExports = "rule_g_domain_root_no_internal_exports"
 	ruleCrossDomainDBTx             = "rule5_no_cross_domain_db_tx"
+
+	dbTypeTx           = "Tx"
+	dbTypeGlobalTx     = "GlobalTx"
+	dbTypeWriteTx      = "WriteTx"
+	dbTypeReader       = "Reader"
+	dbTypeScopedReader = "ScopedReader"
 )
 
 var forbiddenCrossDomainDBTypes = map[string]bool{
-	"Tx":                true,
-	"GlobalTx":          true,
-	"WriteTx":           true,
-	"Reader":            true,
+	dbTypeTx:            true,
+	dbTypeGlobalTx:      true,
+	dbTypeWriteTx:       true,
+	dbTypeReader:        true,
 	"GlobalReader":      true,
 	"GlobalExec":        true,
-	"ScopedReader":      true,
+	dbTypeScopedReader:  true,
 	"GlobalHandle":      true,
 	"Pool":              true,
 	"TenantTransactor":  true,
@@ -39,6 +45,44 @@ var forbiddenCrossDomainDBTypes = map[string]bool{
 	"Transactor":        true,
 	"SystemReadRunner":  true,
 	"CrossTenantReader": true,
+}
+
+var forbiddenDependencyTxTypes = map[string]bool{
+	dbTypeTx:           true,
+	dbTypeGlobalTx:     true,
+	dbTypeWriteTx:      true,
+	dbTypeReader:       true,
+	dbTypeScopedReader: true,
+}
+
+type pkgDBTypeIndex struct {
+	decls   map[string]pkgTypeDecl
+	methods map[string][]pkgMethodDecl
+}
+
+type pkgTypeDecl struct {
+	spec      *ast.TypeSpec
+	dbAliases map[string]bool
+	dbDot     bool
+}
+
+type pkgMethodDecl struct {
+	fn        *ast.FuncDecl
+	dbAliases map[string]bool
+	dbDot     bool
+}
+
+type dbTypeHit struct {
+	pos token.Pos
+	ref string
+	via []string
+}
+
+type dbTypeWalker struct {
+	idx       *pkgDBTypeIndex
+	forbidden map[string]bool
+	seenHits  map[string]bool
+	hits      []dbTypeHit
 }
 
 // --- Domain Layout Guardrails ---
@@ -401,11 +445,17 @@ func findInternalSelectorRefs(pf parsedGoFile, node ast.Node, internalAliases ma
 	return out
 }
 
-// --- Rule 5: No cross-domain DB transactions in public/ or exported Module methods ---
+// --- Rule 5: No cross-domain DB transactions in public/ or exported domain root APIs ---
 
 func resolveImportAliases(f *ast.File, targetImportPath, defaultAlias string) map[string]bool {
+	aliases, _ := resolveImportBindings(f, targetImportPath, defaultAlias)
+	return aliases
+}
+
+func resolveImportBindings(f *ast.File, targetImportPath, defaultAlias string) (map[string]bool, bool) {
 	aliases := map[string]bool{}
 	imported := false
+	hasDot := false
 	for _, imp := range f.Imports {
 		if imp.Path == nil {
 			continue
@@ -415,20 +465,89 @@ func resolveImportAliases(f *ast.File, targetImportPath, defaultAlias string) ma
 			continue
 		}
 		imported = true
-		if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
-			aliases[imp.Name.Name] = true
-		} else {
+		if imp.Name == nil {
 			aliases[defaultAlias] = true
+			continue
+		}
+		switch imp.Name.Name {
+		case "_":
+			continue
+		case ".":
+			hasDot = true
+		default:
+			aliases[imp.Name.Name] = true
 		}
 	}
-	if !imported {
+	if !imported && len(f.Imports) == 0 {
 		// Fallback for minimal AST snippets that omit explicit import declarations.
 		aliases[defaultAlias] = true
 	}
-	return aliases
+	return aliases, hasDot
 }
 
-func checkRule5NoCrossDomainDBTx(pf parsedGoFile, rules Rules) []Violation {
+func collectPackageDBTypes(pf parsedGoFile, rules Rules, out map[string]*pkgDBTypeIndex) {
+	if strings.HasSuffix(pf.relPath, "_test.go") {
+		return
+	}
+	_, rel, isDomain := domainRelPathFromFile(pf.relPath, rules.Module)
+	isPublic := isDomain && strings.HasPrefix(rel, "public/") && strings.HasSuffix(rel, ".go")
+	isModuleFile := isDomainModuleGoFile(pf.relPath, rules.Module)
+	if !isPublic && !isModuleFile {
+		return
+	}
+
+	idx := out[pf.relDir]
+	if idx == nil {
+		idx = &pkgDBTypeIndex{
+			decls:   make(map[string]pkgTypeDecl),
+			methods: make(map[string][]pkgMethodDecl),
+		}
+		out[pf.relDir] = idx
+	}
+	dbAliases, dbDot := resolveImportBindings(pf.astFile, dbImportPath, "db")
+	for _, decl := range pf.astFile.Decls {
+		switch d := decl.(type) {
+		case *ast.GenDecl:
+			collectGenDeclDBTypes(d, dbAliases, dbDot, idx)
+		case *ast.FuncDecl:
+			collectMethodDeclDBTypes(d, dbAliases, dbDot, idx)
+		}
+	}
+}
+
+func collectGenDeclDBTypes(decl *ast.GenDecl, dbAliases map[string]bool, dbDot bool, idx *pkgDBTypeIndex) {
+	if decl.Tok != token.TYPE {
+		return
+	}
+	for _, spec := range decl.Specs {
+		ts, ok := spec.(*ast.TypeSpec)
+		if !ok || ts.Name == nil {
+			continue
+		}
+		idx.decls[ts.Name.Name] = pkgTypeDecl{
+			spec:      ts,
+			dbAliases: dbAliases,
+			dbDot:     dbDot,
+		}
+	}
+}
+
+func collectMethodDeclDBTypes(fn *ast.FuncDecl, dbAliases map[string]bool, dbDot bool, idx *pkgDBTypeIndex) {
+	if fn.Recv == nil || fn.Name == nil || !fn.Name.IsExported() || fn.Type == nil {
+		return
+	}
+	recv := receiverStructName(fn.Recv)
+	if recv == "" {
+		return
+	}
+	idx.methods[recv] = append(idx.methods[recv], pkgMethodDecl{
+		fn:        fn,
+		dbAliases: dbAliases,
+		dbDot:     dbDot,
+	})
+}
+
+func checkRule5NoCrossDomainDBTx(pf parsedGoFile, rules Rules, dbTypes *pkgDBTypeIndex) []Violation {
 	_, rel, isDomain := domainRelPathFromFile(pf.relPath, rules.Module)
 	isPublic := isDomain && strings.HasPrefix(rel, "public/") && strings.HasSuffix(rel, ".go")
 	isModuleFile := isDomainModuleGoFile(pf.relPath, rules.Module)
@@ -436,18 +555,18 @@ func checkRule5NoCrossDomainDBTx(pf parsedGoFile, rules Rules) []Violation {
 		return nil
 	}
 
-	dbAliases := resolveImportAliases(pf.astFile, dbImportPath, "db")
+	dbAliases, dbDot := resolveImportBindings(pf.astFile, dbImportPath, "db")
 	var out []Violation
 	if isPublic {
-		out = append(out, checkPublicCrossDomainDBTx(pf, dbAliases)...)
+		out = append(out, checkPublicCrossDomainDBTx(pf, dbAliases, dbDot, dbTypes)...)
 	}
 	if isModuleFile {
-		out = append(out, checkModuleCrossDomainDBTx(pf, dbAliases)...)
+		out = append(out, checkModuleCrossDomainDBTx(pf, dbAliases, dbDot, dbTypes)...)
 	}
 	return out
 }
 
-func checkPublicCrossDomainDBTx(pf parsedGoFile, dbAliases map[string]bool) []Violation {
+func checkPublicCrossDomainDBTx(pf parsedGoFile, dbAliases map[string]bool, dbDot bool, dbTypes *pkgDBTypeIndex) []Violation {
 	var out []Violation
 	for _, imp := range pf.astFile.Imports {
 		if imp.Path == nil {
@@ -464,53 +583,431 @@ func checkPublicCrossDomainDBTx(pf parsedGoFile, dbAliases map[string]bool) []Vi
 			Message: fmt.Sprintf("public contract %q must not import %q", pf.relPath, pkgPath),
 		})
 	}
-	ast.Inspect(pf.astFile, func(n ast.Node) bool {
-		sel, ok := n.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if id, ok := sel.X.(*ast.Ident); ok && dbAliases[id.Name] && forbiddenCrossDomainDBTypes[sel.Sel.Name] {
-			out = append(out, Violation{
-				Rule:    ruleCrossDomainDBTx,
-				File:    pf.relPath,
-				Line:    pf.fset.Position(sel.Pos()).Line,
-				Message: fmt.Sprintf("public contract %q must not reference %s.%s", pf.relPath, id.Name, sel.Sel.Name),
-			})
-		}
-		return true
-	})
+	for _, decl := range pf.astFile.Decls {
+		out = append(out, checkPublicDeclCrossDomainDBTx(pf, decl, dbAliases, dbDot, dbTypes)...)
+	}
 	return out
 }
 
-func checkModuleCrossDomainDBTx(pf parsedGoFile, dbAliases map[string]bool) []Violation {
+func checkPublicDeclCrossDomainDBTx(
+	pf parsedGoFile,
+	decl ast.Decl,
+	dbAliases map[string]bool,
+	dbDot bool,
+	dbTypes *pkgDBTypeIndex,
+) []Violation {
+	switch d := decl.(type) {
+	case *ast.GenDecl:
+		return checkGenDeclDBTx(pf, d, dbAliases, dbDot, dbTypes, false)
+	case *ast.FuncDecl:
+		if d.Name == nil || d.Type == nil {
+			return nil
+		}
+		label := "public contract " + pf.relPath
+		return hitsToDBTxViolations(pf, label, findDBHitsInFuncType(d.Type, dbAliases, dbDot, dbTypes, forbiddenCrossDomainDBTypes))
+	default:
+		return nil
+	}
+}
+
+func checkModuleCrossDomainDBTx(pf parsedGoFile, dbAliases map[string]bool, dbDot bool, dbTypes *pkgDBTypeIndex) []Violation {
 	var out []Violation
 	for _, decl := range pf.astFile.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv == nil || fn.Name == nil || !fn.Name.IsExported() || receiverStructName(fn.Recv) != "Module" {
-			continue
-		}
-		for _, fl := range []*ast.FieldList{fn.Type.Params, fn.Type.Results} {
-			if fl == nil {
-				continue
-			}
-			ast.Inspect(fl, func(n ast.Node) bool {
-				sel, ok := n.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				if id, ok := sel.X.(*ast.Ident); ok && dbAliases[id.Name] && forbiddenCrossDomainDBTypes[sel.Sel.Name] {
-					out = append(out, Violation{
-						Rule:    ruleCrossDomainDBTx,
-						File:    pf.relPath,
-						Line:    pf.fset.Position(sel.Pos()).Line,
-						Message: fmt.Sprintf("exported Module method %s must not accept/return %s.%s", fn.Name.Name, id.Name, sel.Sel.Name),
-					})
-				}
-				return true
-			})
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			out = append(out, checkModuleFuncDBTx(pf, d, dbAliases, dbDot, dbTypes)...)
+		case *ast.GenDecl:
+			out = append(out, checkGenDeclDBTx(pf, d, dbAliases, dbDot, dbTypes, true)...)
 		}
 	}
 	return out
+}
+
+func checkModuleFuncDBTx(
+	pf parsedGoFile,
+	fn *ast.FuncDecl,
+	dbAliases map[string]bool,
+	dbDot bool,
+	dbTypes *pkgDBTypeIndex,
+) []Violation {
+	if fn.Name == nil || !fn.Name.IsExported() || fn.Type == nil {
+		return nil
+	}
+	if fn.Recv != nil {
+		recvName := receiverStructName(fn.Recv)
+		if recvName == "" || !ast.IsExported(recvName) {
+			return nil
+		}
+		label := "exported method " + recvName + "." + fn.Name.Name
+		if recvName == "Module" {
+			label = "exported Module method " + fn.Name.Name
+		}
+		hits := findDBHitsInFuncType(fn.Type, dbAliases, dbDot, dbTypes, forbiddenCrossDomainDBTypes)
+		return hitsToDBTxViolations(pf, label, hits)
+	}
+	if strings.HasPrefix(fn.Name.Name, "New") {
+		hits := findDBHitsInFieldLists(dbAliases, dbDot, dbTypes, forbiddenDependencyTxTypes, fn.Type.TypeParams, fn.Type.Params)
+		hits = append(hits, findDBHitsInFieldLists(dbAliases, dbDot, dbTypes, forbiddenCrossDomainDBTypes, fn.Type.Results)...)
+		return hitsToDBTxViolations(pf, "exported domain root func "+fn.Name.Name, hits)
+	}
+	hits := findDBHitsInFuncType(fn.Type, dbAliases, dbDot, dbTypes, forbiddenCrossDomainDBTypes)
+	return hitsToDBTxViolations(pf, "exported domain root func "+fn.Name.Name, hits)
+}
+
+func checkGenDeclDBTx(
+	pf parsedGoFile,
+	decl *ast.GenDecl,
+	dbAliases map[string]bool,
+	dbDot bool,
+	dbTypes *pkgDBTypeIndex,
+	moduleRoot bool,
+) []Violation {
+	var out []Violation
+	for _, spec := range decl.Specs {
+		switch s := spec.(type) {
+		case *ast.TypeSpec:
+			if s.Name == nil || (moduleRoot && !s.Name.IsExported()) {
+				continue
+			}
+			out = append(out, checkTypeSpecDBTx(pf, s, dbAliases, dbDot, dbTypes, moduleRoot)...)
+		case *ast.ValueSpec:
+			out = append(out, checkValueSpecDBTx(pf, s, dbAliases, dbDot, dbTypes, moduleRoot)...)
+		}
+	}
+	return out
+}
+
+func checkTypeSpecDBTx(
+	pf parsedGoFile,
+	ts *ast.TypeSpec,
+	dbAliases map[string]bool,
+	dbDot bool,
+	dbTypes *pkgDBTypeIndex,
+	moduleRoot bool,
+) []Violation {
+	forbidden := forbiddenCrossDomainDBTypes
+	if moduleRoot && ts.Name.Name == "Dependencies" {
+		forbidden = forbiddenDependencyTxTypes
+	}
+	w := newDBTypeWalker(dbTypes, forbidden)
+	visited := map[string]bool{ts.Name.Name: true}
+	w.walkFieldList(ts.TypeParams, dbAliases, dbDot, token.NoPos, visited, nil)
+	w.walkTypeDef(ts.Type, dbAliases, dbDot, token.NoPos, visited, nil)
+	label := "exported domain root type " + ts.Name.Name
+	if !moduleRoot {
+		label = "public contract " + pf.relPath
+	}
+	return hitsToDBTxViolations(pf, label, w.hits)
+}
+
+func checkValueSpecDBTx(
+	pf parsedGoFile,
+	vs *ast.ValueSpec,
+	dbAliases map[string]bool,
+	dbDot bool,
+	dbTypes *pkgDBTypeIndex,
+	moduleRoot bool,
+) []Violation {
+	labelPrefix := "exported domain root value "
+	if !moduleRoot {
+		labelPrefix = "public contract "
+	}
+	var out []Violation
+	firstExported := ""
+	for i, name := range vs.Names {
+		if moduleRoot && !name.IsExported() {
+			continue
+		}
+		if firstExported == "" {
+			firstExported = name.Name
+		}
+		if i < len(vs.Values) {
+			w := newDBTypeWalker(dbTypes, forbiddenCrossDomainDBTypes)
+			w.walkValueExpr(vs.Values[i], dbAliases, dbDot, token.NoPos, map[string]bool{}, nil)
+			label := labelPrefix + name.Name
+			if !moduleRoot {
+				label = labelPrefix + pf.relPath
+			}
+			out = append(out, hitsToDBTxViolations(pf, label, w.hits)...)
+		}
+	}
+	if firstExported != "" && vs.Type != nil {
+		w := newDBTypeWalker(dbTypes, forbiddenCrossDomainDBTypes)
+		w.walkExpr(vs.Type, dbAliases, dbDot, token.NoPos, map[string]bool{}, nil)
+		label := labelPrefix + firstExported
+		if !moduleRoot {
+			label = labelPrefix + pf.relPath
+		}
+		out = append(out, hitsToDBTxViolations(pf, label, w.hits)...)
+	}
+	return out
+}
+
+func findDBHitsInFuncType(
+	ft *ast.FuncType,
+	dbAliases map[string]bool,
+	dbDot bool,
+	dbTypes *pkgDBTypeIndex,
+	forbidden map[string]bool,
+) []dbTypeHit {
+	return findDBHitsInFieldLists(dbAliases, dbDot, dbTypes, forbidden, ft.TypeParams, ft.Params, ft.Results)
+}
+
+func findDBHitsInFieldLists(
+	dbAliases map[string]bool,
+	dbDot bool,
+	dbTypes *pkgDBTypeIndex,
+	forbidden map[string]bool,
+	lists ...*ast.FieldList,
+) []dbTypeHit {
+	w := newDBTypeWalker(dbTypes, forbidden)
+	visited := make(map[string]bool)
+	for _, fl := range lists {
+		w.walkFieldList(fl, dbAliases, dbDot, token.NoPos, visited, nil)
+	}
+	return w.hits
+}
+
+func hitsToDBTxViolations(pf parsedGoFile, label string, hits []dbTypeHit) []Violation {
+	if len(hits) == 0 {
+		return nil
+	}
+	out := make([]Violation, 0, len(hits))
+	for _, h := range hits {
+		msg := fmt.Sprintf("%s must not expose %s", label, h.ref)
+		if len(h.via) > 0 {
+			msg = fmt.Sprintf("%s must not expose %s (via %s)", label, h.ref, strings.Join(h.via, " -> "))
+		}
+		out = append(out, Violation{
+			Rule:    ruleCrossDomainDBTx,
+			File:    pf.relPath,
+			Line:    pf.fset.Position(h.pos).Line,
+			Message: msg,
+		})
+	}
+	return out
+}
+
+func newDBTypeWalker(idx *pkgDBTypeIndex, forbidden map[string]bool) *dbTypeWalker {
+	return &dbTypeWalker{
+		idx:       idx,
+		forbidden: forbidden,
+		seenHits:  make(map[string]bool),
+	}
+}
+
+func (w *dbTypeWalker) recordHit(pos token.Pos, ref string, via []string) {
+	key := fmt.Sprintf("%d|%s|%s", pos, ref, strings.Join(via, "->"))
+	if w.seenHits[key] {
+		return
+	}
+	w.seenHits[key] = true
+	w.hits = append(w.hits, dbTypeHit{
+		pos: pos,
+		ref: ref,
+		via: append([]string(nil), via...),
+	})
+}
+
+func (w *dbTypeWalker) walkFieldList(
+	fl *ast.FieldList,
+	aliases map[string]bool,
+	dot bool,
+	anchorPos token.Pos,
+	visited map[string]bool,
+	via []string,
+) {
+	if fl == nil {
+		return
+	}
+	for _, field := range fl.List {
+		w.walkExpr(field.Type, aliases, dot, anchorPos, visited, via)
+	}
+}
+
+func (w *dbTypeWalker) walkTypeDef(
+	expr ast.Expr,
+	aliases map[string]bool,
+	dot bool,
+	anchorPos token.Pos,
+	visited map[string]bool,
+	via []string,
+) {
+	switch t := expr.(type) {
+	case *ast.StructType:
+		w.walkStructFields(t.Fields, aliases, dot, anchorPos, visited, via)
+	case *ast.InterfaceType:
+		w.walkFieldList(t.Methods, aliases, dot, anchorPos, visited, via)
+	default:
+		w.walkExpr(expr, aliases, dot, anchorPos, visited, via)
+	}
+}
+
+func (w *dbTypeWalker) walkStructFields(
+	fl *ast.FieldList,
+	aliases map[string]bool,
+	dot bool,
+	anchorPos token.Pos,
+	visited map[string]bool,
+	via []string,
+) {
+	if fl == nil {
+		return
+	}
+	for _, field := range fl.List {
+		if len(field.Names) == 0 {
+			w.walkExpr(field.Type, aliases, dot, anchorPos, visited, via)
+			continue
+		}
+		for _, name := range field.Names {
+			if name.IsExported() {
+				w.walkExpr(field.Type, aliases, dot, anchorPos, visited, via)
+				break
+			}
+		}
+	}
+}
+
+func (w *dbTypeWalker) walkExpr(
+	expr ast.Expr,
+	aliases map[string]bool,
+	dot bool,
+	anchorPos token.Pos,
+	visited map[string]bool,
+	via []string,
+) {
+	if expr == nil {
+		return
+	}
+	switch e := expr.(type) {
+	case *ast.SelectorExpr:
+		w.walkSelector(e, aliases, anchorPos, via)
+	case *ast.Ident:
+		w.walkIdent(e, dot, anchorPos, visited, via)
+	case *ast.StarExpr:
+		w.walkExpr(e.X, aliases, dot, anchorPos, visited, via)
+	case *ast.ArrayType:
+		w.walkExpr(e.Elt, aliases, dot, anchorPos, visited, via)
+	case *ast.Ellipsis:
+		w.walkExpr(e.Elt, aliases, dot, anchorPos, visited, via)
+	case *ast.ChanType:
+		w.walkExpr(e.Value, aliases, dot, anchorPos, visited, via)
+	case *ast.ParenExpr:
+		w.walkExpr(e.X, aliases, dot, anchorPos, visited, via)
+	case *ast.MapType:
+		w.walkExpr(e.Key, aliases, dot, anchorPos, visited, via)
+		w.walkExpr(e.Value, aliases, dot, anchorPos, visited, via)
+	case *ast.FuncType:
+		w.walkFieldList(e.TypeParams, aliases, dot, anchorPos, visited, via)
+		w.walkFieldList(e.Params, aliases, dot, anchorPos, visited, via)
+		w.walkFieldList(e.Results, aliases, dot, anchorPos, visited, via)
+	default:
+		w.walkCompositeExpr(expr, aliases, dot, anchorPos, visited, via)
+	}
+}
+
+func (w *dbTypeWalker) walkCompositeExpr(
+	expr ast.Expr,
+	aliases map[string]bool,
+	dot bool,
+	anchorPos token.Pos,
+	visited map[string]bool,
+	via []string,
+) {
+	switch e := expr.(type) {
+	case *ast.StructType:
+		w.walkStructFields(e.Fields, aliases, dot, anchorPos, visited, via)
+	case *ast.InterfaceType:
+		w.walkFieldList(e.Methods, aliases, dot, anchorPos, visited, via)
+	case *ast.IndexExpr:
+		w.walkExpr(e.X, aliases, dot, anchorPos, visited, via)
+		w.walkExpr(e.Index, aliases, dot, anchorPos, visited, via)
+	case *ast.IndexListExpr:
+		w.walkExpr(e.X, aliases, dot, anchorPos, visited, via)
+		for _, idxExpr := range e.Indices {
+			w.walkExpr(idxExpr, aliases, dot, anchorPos, visited, via)
+		}
+	case *ast.BinaryExpr:
+		w.walkExpr(e.X, aliases, dot, anchorPos, visited, via)
+		w.walkExpr(e.Y, aliases, dot, anchorPos, visited, via)
+	case *ast.UnaryExpr:
+		w.walkExpr(e.X, aliases, dot, anchorPos, visited, via)
+	}
+}
+
+func (w *dbTypeWalker) walkValueExpr(
+	expr ast.Expr,
+	aliases map[string]bool,
+	dot bool,
+	anchorPos token.Pos,
+	visited map[string]bool,
+	via []string,
+) {
+	if expr == nil {
+		return
+	}
+	switch e := expr.(type) {
+	case *ast.FuncLit:
+		w.walkExpr(e.Type, aliases, dot, anchorPos, visited, via)
+	case *ast.CompositeLit:
+		w.walkExpr(e.Type, aliases, dot, anchorPos, visited, via)
+	case *ast.UnaryExpr:
+		w.walkValueExpr(e.X, aliases, dot, anchorPos, visited, via)
+	case *ast.ParenExpr:
+		w.walkValueExpr(e.X, aliases, dot, anchorPos, visited, via)
+	case *ast.CallExpr:
+		w.walkExpr(e.Fun, aliases, dot, anchorPos, visited, via)
+		for _, arg := range e.Args {
+			w.walkValueExpr(arg, aliases, dot, anchorPos, visited, via)
+		}
+	default:
+		w.walkExpr(expr, aliases, dot, anchorPos, visited, via)
+	}
+}
+
+func (w *dbTypeWalker) walkSelector(e *ast.SelectorExpr, aliases map[string]bool, anchorPos token.Pos, via []string) {
+	id, ok := e.X.(*ast.Ident)
+	if !ok || !aliases[id.Name] || !w.forbidden[e.Sel.Name] {
+		return
+	}
+	pos := anchorPos
+	if pos == token.NoPos {
+		pos = e.Pos()
+	}
+	w.recordHit(pos, id.Name+"."+e.Sel.Name, via)
+}
+
+func (w *dbTypeWalker) walkIdent(e *ast.Ident, dot bool, anchorPos token.Pos, visited map[string]bool, via []string) {
+	pos := anchorPos
+	if pos == token.NoPos {
+		pos = e.Pos()
+	}
+	if dot && w.forbidden[e.Name] {
+		w.recordHit(pos, e.Name, via)
+		return
+	}
+	if w.idx == nil || visited[e.Name] {
+		return
+	}
+	decl, ok := w.idx.decls[e.Name]
+	if !ok {
+		return
+	}
+	visited[e.Name] = true
+	defer delete(visited, e.Name)
+
+	nextVia := append(append([]string(nil), via...), e.Name)
+	w.walkFieldList(decl.spec.TypeParams, decl.dbAliases, decl.dbDot, pos, visited, nextVia)
+	w.walkTypeDef(decl.spec.Type, decl.dbAliases, decl.dbDot, pos, visited, nextVia)
+	if e.Name == "Module" {
+		return
+	}
+	for _, m := range w.idx.methods[e.Name] {
+		methodVia := append(append([]string(nil), nextVia...), e.Name+"."+m.fn.Name.Name)
+		w.walkFieldList(m.fn.Type.TypeParams, m.dbAliases, m.dbDot, pos, visited, methodVia)
+		w.walkFieldList(m.fn.Type.Params, m.dbAliases, m.dbDot, pos, visited, methodVia)
+		w.walkFieldList(m.fn.Type.Results, m.dbAliases, m.dbDot, pos, visited, methodVia)
+	}
 }
 
 func isDomainModuleGoFile(relPath, module string) bool {
@@ -526,11 +1023,20 @@ func receiverStructName(recv *ast.FieldList) string {
 		return ""
 	}
 	t := recv.List[0].Type
-	if star, ok := t.(*ast.StarExpr); ok {
-		t = star.X
+	for {
+		switch expr := t.(type) {
+		case *ast.StarExpr:
+			t = expr.X
+		case *ast.ParenExpr:
+			t = expr.X
+		case *ast.IndexExpr:
+			t = expr.X
+		case *ast.IndexListExpr:
+			t = expr.X
+		case *ast.Ident:
+			return expr.Name
+		default:
+			return ""
+		}
 	}
-	if id, ok := t.(*ast.Ident); ok {
-		return id.Name
-	}
-	return ""
 }

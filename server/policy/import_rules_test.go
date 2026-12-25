@@ -1176,6 +1176,317 @@ import _ "net/smtp"
 			wantRule:  ruleOSSNotifNoEmailDriver,
 			wantCount: 4,
 		},
+		// --- Domain top-level subdirectory allowlist (only public/, spi/, internal/) ---
+		{
+			name:  "rule4_domain_top_level_subdir_rejects_unlisted_subdirs_even_without_imports",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/workspace/linktest/harness.go": `package linktest
+type Harness struct{}
+`,
+				"server/domains/workspace/helpers/util_test.go": `package helpers
+`,
+			},
+			wantRule:  ruleDomainTopLevelSubdir,
+			wantCount: 2,
+		},
+		{
+			name:  "rule4_domain_top_level_subdir_rejects_host_unlisted_subdir",
+			rules: hostRules,
+			files: map[string]string{
+				"server/domains/orders/testkit/fake.go": `package testkit
+type Fake struct{}
+`,
+			},
+			wantRule:  ruleDomainTopLevelSubdir,
+			wantCount: 1,
+		},
+		// --- Non-transport layers must not import connecthttp / connect / rpckit ---
+		{
+			name:  "rule4_rejects_default_internal_subpkg_importing_connecthttp_connect_rpckit_or_proto",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/workspace/internal/link/bad_connecthttp.go": `package link
+import _ "connectrpc.com/connect/v2/connecthttp"
+`,
+				"server/domains/workspace/internal/link/bad_connect_v2.go": `package link
+import _ "connectrpc.com/connect/v2"
+`,
+				"server/domains/workspace/internal/link/bad_rpckit.go": `package link
+import _ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+`,
+				"server/domains/workspace/internal/link/bad_proto.go": `package link
+import _ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+`,
+			},
+			wantRule:  "rule4_domain_layer_import",
+			wantCount: 4,
+		},
+		{
+			name:  "rule4_rejects_service_domain_public_spi_store_jobs_metrics_wiring_and_root_transport_leaks",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/internal/service/bad_rpckit.go": `package service
+import _ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+`,
+				"server/domains/iam/internal/domain/bad_rpckit.go": `package domain
+import _ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+`,
+				"server/domains/iam/public/bad_rpckit.go": `package public
+import _ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+`,
+				"server/domains/iam/spi/bad_rpckit.go": `package spi
+import _ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+`,
+				"server/domains/iam/internal/store/bad_rpckit.go": `package store
+import _ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+`,
+				"server/domains/iam/internal/jobs/bad_rpckit.go": `package jobs
+import _ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+`,
+				"server/domains/iam/internal/metrics/bad_rpckit.go": `package metrics
+import _ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+`,
+				"server/domains/iam/internal/wiring/bad_connecthttp.go": `package wiring
+import _ "connectrpc.com/connect/v2/connecthttp"
+`,
+				"server/domains/iam/module.go": `package iam
+import _ "connectrpc.com/connect/v2/connecthttp"
+`,
+			},
+			wantRule:  "rule4_domain_layer_import",
+			wantCount: 9,
+		},
+		{
+			name:  "rule4_allows_transport_module_root_rpckit_and_external_adapter_httpkit",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/module.go": `package iam
+import _ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+`,
+				"server/domains/iam/module_test.go": `package iam_test
+import (
+	_ "connectrpc.com/connect/v2"
+	_ "github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
+)
+`,
+				"server/domains/iam/internal/transport/rpc.go": `package transport
+import (
+	_ "connectrpc.com/connect/v2"
+	_ "github.com/felinics/memoh/v2/server/kernel/rpckit"
+)
+`,
+				"server/domains/iam/internal/oauthprov/client.go": `package oauthprov
+import _ "github.com/felinics/memoh/v2/server/kernel/httpkit"
+`,
+				"server/domains/iam/internal/integration/rpc_test.go": `package integration_test
+import (
+	_ "connectrpc.com/connect/v2/connecthttp"
+	_ "github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
+)
+`,
+			},
+		},
+		// --- Rule 5 recursive same-package DB handle leak detection ---
+		{
+			name:  "rule5_rejects_indirect_named_func_type_leaking_db_tx_on_domain_root_and_module",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/hooks.go": `package iam
+import (
+	"context"
+	kdb "github.com/felinics/memoh/v2/server/kernel/db"
+)
+type MemberRemoval func(ctx context.Context, tx kdb.Tx, userID string) error
+`,
+				"server/domains/iam/module.go": `package iam
+type Module struct{}
+func (m *Module) RegisterMemberRemoval(fn MemberRemoval) {}
+`,
+			},
+			wantRule:  ruleCrossDomainDBTx,
+			wantCount: 2,
+		},
+		{
+			name:  "rule5_rejects_unexported_same_package_func_and_interface_leaking_db_tx_via_module_method",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/hooks.go": `package iam
+import (
+	"context"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+type memberRemoval func(ctx context.Context, tx db.Tx) error
+type txRunner interface {
+	Run(ctx context.Context, r db.ScopedReader) error
+}
+type wrapped struct {
+	Hook memberRemoval
+}
+`,
+				"server/domains/iam/module.go": `package iam
+type Module struct{}
+func (m *Module) OnRemoval(w wrapped) {}
+func (m *Module) WithRunner(r txRunner) {}
+`,
+			},
+			wantRule:  ruleCrossDomainDBTx,
+			wantCount: 2,
+		},
+		{
+			name:  "rule5_rejects_dependencies_field_and_new_constructor_exposing_active_db_tx",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/module.go": `package iam
+import (
+	"context"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+type removalHook func(ctx context.Context, tx db.Tx) error
+type Dependencies struct {
+	Pool      *db.Pool
+	OnRemoval removalHook
+}
+type Module struct {
+	pool *db.Pool
+}
+func New(deps Dependencies) *Module { return &Module{pool: deps.Pool} }
+`,
+			},
+			wantRule:  ruleCrossDomainDBTx,
+			wantCount: 2,
+		},
+		{
+			name:  "rule5_rejects_exported_domain_root_interface_alias_and_helper_method_leaking_db_handle",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/hooks.go": `package iam
+import (
+	"context"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+type TxHook interface {
+	OnEvent(ctx context.Context, tx db.WriteTx) error
+}
+type AliasTx = db.Tx
+type helper struct{}
+func (helper) Exec(ctx context.Context, r db.Reader) error { return nil }
+type Module struct{}
+func (m *Module) Helper() helper { return helper{} }
+`,
+			},
+			wantRule:  ruleCrossDomainDBTx,
+			wantCount: 3,
+		},
+		{
+			name:  "rule_g_rejects_generic_receiver_method_leaking_internal_type",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/module.go": `package iam
+import "github.com/felinics/memoh/v2/server/domains/iam/internal/service/auth"
+type Box[T any] struct{}
+func (b *Box[T]) Service() *auth.Service { return nil }
+`,
+			},
+			wantRule:  ruleDomainRootNoInternalExports,
+			wantCount: 1,
+		},
+		{
+			name:  "rule4_rejects_domain_root_importing_pgx_and_wiring_importing_protobuf_or_apigen",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/module.go": `package iam
+import _ "github.com/jackc/pgx/v5"
+`,
+				"server/domains/iam/internal/wiring/bad_protobuf.go": `package wiring
+import _ "google.golang.org/protobuf/proto"
+`,
+				"server/domains/iam/internal/wiring/bad_apigen.go": `package wiring
+import _ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+`,
+			},
+			wantRule:  "rule4_domain_layer_import",
+			wantCount: 3,
+		},
+		{
+			name:  "rule5_rejects_generic_receiver_untyped_var_and_new_constructor_return_leaking_db_handles",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/module.go": `package iam
+import (
+	"context"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+type Box[T any] struct{}
+func (b *Box[T]) Run(ctx context.Context, tx db.Tx) error { return nil }
+type pair[K comparable, V any] struct{}
+func (p *pair[K, V]) With(r db.Reader) {}
+type txHelper struct{}
+func (h *txHelper) Exec(tx db.WriteTx) {}
+type Dependencies struct {
+	Pool *db.Pool
+}
+type Module struct{}
+func NewPool(deps Dependencies) *db.Pool { return deps.Pool }
+func (m *Module) Pair() *pair[string, int] { return nil }
+var RunInTx = func(ctx context.Context, tx db.Tx) error { return nil }
+var ExportedHelper = &txHelper{}
+`,
+			},
+			wantRule:  ruleCrossDomainDBTx,
+			wantCount: 5,
+		},
+		{
+			name:  "rule5_allows_non_kernel_db_package_aliased_as_db",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/module.go": `package iam
+import db "example.com/custom/db"
+type Module struct{}
+func (m *Module) Handle(t db.Tx) {}
+`,
+			},
+		},
+		{
+			name:  "rule5_allows_recursive_types_dependencies_pools_unexported_module_fields_and_spi_hooks",
+			rules: ossRules,
+			files: map[string]string{
+				"server/domains/iam/spi/hooks.go": `package spi
+import (
+	"context"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+type MemberRemoval func(ctx context.Context, tx db.Tx) error
+type Extension struct {
+	OnMemberRemoval MemberRemoval
+}
+`,
+				"server/domains/iam/module.go": `package iam
+import (
+	"context"
+	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+type Node struct {
+	Next *Node
+}
+type Dependencies struct {
+	Pool         *db.Pool
+	SystemReader db.SystemReadRunner
+	GlobalReader db.GlobalReader
+	AdminWriter  db.Transactor
+	Extension    iamspi.Extension
+}
+type Module struct {
+	pool *db.Pool
+}
+func New(deps Dependencies) *Module { return &Module{pool: deps.Pool} }
+func (m *Module) Tree() *Node { return nil }
+func (m *Module) Ext() iamspi.Extension { return iamspi.Extension{} }
+func (m *Module) internalHelper(ctx context.Context, tx db.Tx) error { return nil }
+`,
+			},
+		},
 	}
 
 	for _, tc := range cases {

@@ -23,10 +23,11 @@ const (
 // Config configures the input, output, and drift-check mode. With no Target,
 // Generate renders the built-in OSS documents into DocsDir.
 type Config struct {
-	MigrationsDir string
-	DocsDir       string
-	Target        *Target
-	Check         bool
+	MigrationsDir  string
+	DocsDir        string
+	Target         *Target
+	Check          bool
+	VerifyCoverage bool
 }
 
 // Target selects tables and the destination for a single document.
@@ -60,6 +61,7 @@ func parseConfig(flags *flag.FlagSet, args []string) (Config, error) {
 	flags.StringVar(&target.Title, "title", "", "Markdown document title")
 	flags.StringVar(&target.Out, "out", "", "output Markdown file for a single target")
 	flags.BoolVar(&cfg.Check, "check", false, "verify generated documents without writing")
+	flags.BoolVar(&cfg.VerifyCoverage, "verify-coverage", false, "fail if active public tables are not covered by built-in OSS schema docs")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -85,6 +87,9 @@ func finalizeConfig(flags *flag.FlagSet, cfg Config, migrations, docsDir string,
 	if singleTargetSet {
 		if docsDirSet {
 			return Config{}, errors.New("-docs-dir cannot be combined with single-target flags (-schema, -prefix, -title, -out)")
+		}
+		if cfg.VerifyCoverage {
+			return Config{}, errors.New("-verify-coverage cannot be combined with single-target flags (-schema, -prefix, -title, -out)")
 		}
 		if migrations == "" || target.Schema == "" || target.Prefix == "" || target.Title == "" || target.Out == "" {
 			return Config{}, errors.New("single-target mode requires -migrations, -schema, -prefix, -title, and -out")
@@ -119,6 +124,11 @@ func Generate(cfg Config) ([]GeneratedDoc, error) {
 		return nil, fmt.Errorf("load migrations: %w", err)
 	}
 	if cfg.Target == nil {
+		if cfg.VerifyCoverage {
+			if uncovered := FindUncoveredPublicTables(catalog); len(uncovered) > 0 {
+				return nil, fmt.Errorf("uncovered public tables missing from schemadoc targets: %s", strings.Join(uncovered, ", "))
+			}
+		}
 		return RenderOSSDocs(catalog, cfg.DocsDir), nil
 	}
 

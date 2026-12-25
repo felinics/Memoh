@@ -54,6 +54,12 @@ func (c *SchemaCatalog) applyCreateTable(stmt []sqllex.Token, idx int) {
 		return
 	}
 
+	// CREATE TABLE <name> AS SELECT ... or CREATE TABLE <name> OF <type>
+	if sqllex.IsWord(stmt, idx, "as") || sqllex.IsWord(stmt, idx, "of") {
+		c.ensureTable(ref)
+		return
+	}
+
 	if idx >= len(stmt) || stmt[idx].Text != "(" {
 		return
 	}
@@ -67,14 +73,18 @@ func (c *SchemaCatalog) applyCreateTable(stmt []sqllex.Token, idx int) {
 		applyTableBodyItem(tbl, item)
 	}
 	syncPrimaryKeyNotNull(tbl)
+	if partBy := parsePartitionByClause(stmt[closeIdx+1:]); partBy != "" {
+		tbl.PartitionBy = partBy
+	}
+}
 
-	tail := stmt[closeIdx+1:]
+func parsePartitionByClause(tail []sqllex.Token) string {
 	for k := 0; k+1 < len(tail); k++ {
 		if sqllex.IsWord(tail, k, "partition") && sqllex.IsWord(tail, k+1, "by") {
-			tbl.PartitionBy = sqllex.FormatTokens(tail[k+2:])
-			break
+			return sqllex.FormatTokens(tail[k+2:])
 		}
 	}
+	return ""
 }
 
 func (c *SchemaCatalog) applyCreatePartitionChild(ref sqllex.TableRef, rest []sqllex.Token) {
@@ -207,6 +217,8 @@ func (c *SchemaCatalog) applyAlterTableAction(tbl *TableSchema, act []sqllex.Tok
 		applyAlterTableAlterColumn(tbl, act[1:])
 	case sqllex.IsWord(act, 0, "rename"):
 		c.applyAlterTableRename(tbl, act[1:])
+	case sqllex.IsWord(act, 0, "set") && sqllex.IsWord(act, 1, "schema"):
+		c.applyAlterTableSetSchema(tbl, act[2:])
 	}
 }
 
@@ -406,6 +418,25 @@ func (c *SchemaCatalog) applyAlterTableRename(tbl *TableSchema, tokens []sqllex.
 		newName := strings.ToLower(tokens[idx+2].Text)
 		if col := findColumn(tbl, oldName); col != nil {
 			col.Name = newName
+		}
+	}
+}
+
+func (c *SchemaCatalog) applyAlterTableSetSchema(tbl *TableSchema, tokens []sqllex.Token) {
+	if len(tokens) < 1 || !tokens[0].IsIdent() {
+		return
+	}
+	oldKey := tbl.QualifiedName()
+	tbl.Schema = strings.ToLower(tokens[0].Text)
+	newKey := tbl.QualifiedName()
+	if oldKey != newKey {
+		delete(c.Tables, oldKey)
+		c.Tables[newKey] = tbl
+		for i, k := range c.tableOrder {
+			if k == oldKey {
+				c.tableOrder[i] = newKey
+				break
+			}
 		}
 	}
 }

@@ -18,6 +18,7 @@ const (
 	protobufImportPath        = "google.golang.org/protobuf"
 	dbImportPath              = modulePath + "/server/kernel/db"
 	httpkitImportPath         = modulePath + "/server/kernel/httpkit"
+	rpckitImportPath          = modulePath + "/server/kernel/rpckit"
 	webauthnImportPath        = "github.com/go-webauthn/webauthn"
 	riverImportPath           = "github.com/riverqueue/river"
 	sentryImportPath          = "github.com/getsentry/sentry-go"
@@ -30,6 +31,8 @@ const (
 	ruleOSSNotifNoEmailDriver = "rule_oss_notifications_no_email_driver"
 	ruleBannedImport          = "rule4_banned_import"
 	ruleSPIImport             = "rule4_spi_import"
+	ruleDomainTopLevelSubdir  = "rule4_domain_top_level_subdir"
+	internalSubpkgName        = "internal"
 )
 
 // --- Rule 4: server/kernel/db/raw strict import allowlist, SPI imports & banned imports ---
@@ -100,7 +103,7 @@ func isAllowedRawImporter(relDir string) bool {
 		return true
 	}
 	parts := strings.Split(relDir, "/")
-	return len(parts) == 5 && parts[0] == "server" && parts[1] == "domains" && parts[2] != "" && parts[3] == "internal" && parts[4] == "store"
+	return len(parts) == 5 && parts[0] == "server" && parts[1] == "domains" && parts[2] != "" && parts[3] == internalSubpkgName && parts[4] == "store"
 }
 
 func checkRuleNoRawRiver(pf parsedGoFile, rules Rules) []Violation {
@@ -312,9 +315,33 @@ func isAnyDomainSPIImport(pkgPath string, rules Rules) bool {
 	return isDomainPkg && isSPISubpkg(subPkg)
 }
 
+func checkRule4DomainTopLevelSubdir(pf parsedGoFile, rules Rules) []Violation {
+	owner, rel, ok := domainRelPathFromFile(pf.relPath, rules.Module)
+	if !ok {
+		return nil
+	}
+	topDir, _, hasSlash := strings.Cut(rel, "/")
+	if !hasSlash || isAllowedDomainTopLevelSubdir(topDir) {
+		return nil
+	}
+	return []Violation{{
+		Rule:    ruleDomainTopLevelSubdir,
+		File:    pf.relPath,
+		Line:    1,
+		Message: fmt.Sprintf("domain %q top-level subdirectory %q is not allowed (only public/, spi/, and internal/ are permitted)", owner, topDir),
+	}}
+}
+
+func isAllowedDomainTopLevelSubdir(dir string) bool {
+	return dir == publicSubpkgName || dir == spiSubpkgName || dir == internalSubpkgName
+}
+
 func checkDomainLayers(pf parsedGoFile, rules Rules) []Violation {
 	owner, rel, ok := domainRelPathFromFile(pf.relPath, rules.Module)
 	if !ok {
+		return nil
+	}
+	if topDir, _, hasSlash := strings.Cut(rel, "/"); hasSlash && !isAllowedDomainTopLevelSubdir(topDir) {
 		return nil
 	}
 	isTestFile := strings.HasSuffix(pf.relPath, "_test.go")
@@ -345,8 +372,27 @@ func permittedLayerImport(rel, pkg, owner string, isTestFile bool, rules Rules) 
 		return permittedSPIImport(pkg, owner, rules)
 	case strings.HasPrefix(rel, "internal/"):
 		return permittedInternalLayerImport(rel, pkg, owner, isTestFile, rules)
+	case !strings.Contains(rel, "/"):
+		return permittedDomainRootImport(pkg, isTestFile, rules)
 	}
-	return true
+	return false
+}
+
+func permittedDomainRootImport(pkg string, isTestFile bool, rules Rules) bool {
+	if isTestFile {
+		return true
+	}
+	for _, forbidden := range []string{
+		connectImportPath,
+		pgxImportPath,
+		protobufImportPath,
+		rpckitImportPath + "/rpckittest",
+	} {
+		if packageWithin(pkg, forbidden) {
+			return false
+		}
+	}
+	return !isGeneratedProtoImport(pkg, rules)
 }
 
 func permittedInternalLayerImport(rel, pkg, owner string, isTestFile bool, rules Rules) bool {
@@ -358,7 +404,7 @@ func permittedInternalLayerImport(rel, pkg, owner string, isTestFile bool, rules
 	case strings.HasPrefix(rel, "internal/service/"):
 		return permittedServiceImport(pkg, owner, isTestFile, rules)
 	case strings.HasPrefix(rel, "internal/wiring/"):
-		return permittedWiringImport(pkg, owner)
+		return permittedWiringImport(pkg, owner, rules)
 	case strings.HasPrefix(rel, "internal/jobs/"), strings.HasPrefix(rel, "internal/consumer/"):
 		return permittedAsyncAdapterImport(pkg, owner, rules)
 	case strings.HasPrefix(rel, "internal/transport/"):
@@ -368,22 +414,42 @@ func permittedInternalLayerImport(rel, pkg, owner string, isTestFile bool, rules
 	case strings.HasPrefix(rel, "internal/integration/"):
 		return !packageWithin(pkg, rawImportPath) && !isBootstrapImport(pkg, rules)
 	default:
-		return permittedTransportImport(pkg, owner) && !packageWithin(pkg, owner+"/internal/transport")
+		return permittedInternalHelperImport(pkg, owner, rules)
 	}
 }
 
-func permittedWiringImport(pkg, owner string) bool {
+func permittedInternalHelperImport(pkg, owner string, rules Rules) bool {
 	for _, forbidden := range []string{
-		owner + "/internal/store/sqlcgen",
+		owner + "/internal/store",
 		owner + "/internal/transport",
 		pgxImportPath,
 		rawImportPath,
+		connectImportPath,
+		rpckitImportPath,
+		protobufImportPath,
 	} {
 		if packageWithin(pkg, forbidden) {
 			return false
 		}
 	}
-	return !strings.HasPrefix(pkg, owner+"/internal/store/")
+	return !isGeneratedProtoImport(pkg, rules)
+}
+
+func permittedWiringImport(pkg, owner string, rules Rules) bool {
+	for _, forbidden := range []string{
+		owner + "/internal/store/sqlcgen",
+		owner + "/internal/transport",
+		pgxImportPath,
+		rawImportPath,
+		connectImportPath,
+		rpckitImportPath,
+		protobufImportPath,
+	} {
+		if packageWithin(pkg, forbidden) {
+			return false
+		}
+	}
+	return !strings.HasPrefix(pkg, owner+"/internal/store/") && !isGeneratedProtoImport(pkg, rules)
 }
 
 func isStorePackageFile(rel string) bool {
@@ -391,8 +457,14 @@ func isStorePackageFile(rel string) bool {
 }
 
 func permittedStoreImport(pkg, owner string, isTestFile bool, rules Rules) bool {
-	if packageWithin(pkg, owner+"/internal/transport") {
-		return false
+	for _, forbidden := range []string{
+		owner + "/internal/transport",
+		connectImportPath,
+		rpckitImportPath,
+	} {
+		if packageWithin(pkg, forbidden) {
+			return false
+		}
 	}
 	if isTestFile {
 		return true
@@ -400,8 +472,6 @@ func permittedStoreImport(pkg, owner string, isTestFile bool, rules Rules) bool 
 	for _, forbidden := range []string{
 		owner + "/internal/service",
 		owner + "/internal/jobs",
-		connectImportPath,
-		connectV2ImportPath,
 		protobufImportPath,
 		httpkitImportPath,
 		riverImportPath,
@@ -426,6 +496,7 @@ func permittedAsyncAdapterImport(pkg, owner string, rules Rules) bool {
 		pgxImportPath,
 		connectImportPath,
 		connectV2ImportPath,
+		rpckitImportPath,
 		rawImportPath,
 	} {
 		if packageWithin(pkg, forbidden) {
@@ -476,6 +547,7 @@ func permittedMetricsImport(pkg, owner string, rules Rules) bool {
 		owner + "/internal/jobs",
 		connectImportPath,
 		connectV2ImportPath,
+		rpckitImportPath,
 		protobufImportPath,
 		pgxImportPath,
 		rawImportPath,
@@ -533,6 +605,7 @@ func isPureDomainImport(pkg string, rules Rules) bool {
 		riverImportPath,
 		connectImportPath,
 		connectV2ImportPath,
+		rpckitImportPath,
 		protobufImportPath,
 		rawImportPath,
 	} {

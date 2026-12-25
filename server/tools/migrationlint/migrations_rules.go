@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,21 @@ type withClauseStmt interface {
 type dmlRelationStmt interface {
 	withClauseStmt
 	GetRelation() *pg_query.RangeVar
+}
+
+type publicMigrationContext struct {
+	createdTables            map[string]bool
+	createdIndexes           map[string]bool
+	createdOwners            map[string]string
+	mutatedPreexistingOwners map[string]string
+}
+
+type publicDDLTarget struct {
+	op          string
+	ref         sqllex.TableRef
+	isIndex     bool
+	isCreate    bool
+	ifNotExists bool
 }
 
 func checkMigrationSectionTimeouts(stmts []parsedMigrationStmt, displayPath, sectionLabel string, noTx bool) []Violation {
@@ -642,11 +658,13 @@ func checkGrantKernelOwnershipAST(gs *pg_query.GrantStmt, migrationBaseName, dis
 
 func checkCrossDomainSQLReferencesAST(
 	stmts []parsedMigrationStmt,
-	displayPath, expectedSchema string,
+	baseName, displayPath, expectedSchema string,
+	cfg Config,
 	peerCatalog peerMigrationCatalog,
+	pubCtx publicMigrationContext,
 ) []Violation {
 	if expectedSchema == schemaPublic {
-		return nil
+		return checkPublicCrossDomainDDLAST(stmts, baseName, displayPath, cfg, pubCtx)
 	}
 	tempTables := make(map[string]bool)
 	triggerTransitions := collectTriggerTransitionTablesAST(stmts, expectedSchema)
@@ -663,6 +681,413 @@ func checkCrossDomainSQLReferencesAST(
 		violations = append(violations, checkExtensionStmtTableRefsAST(s, displayPath, expectedSchema, visibleTemps, triggerTransitions)...)
 	}
 	return violations
+}
+
+func isPublicInfraTable(table string) bool {
+	lower := strings.ToLower(strings.TrimSpace(table))
+	return strings.HasPrefix(lower, "sys_") ||
+		strings.HasPrefix(lower, "river_") ||
+		lower == "goose_db_version"
+}
+
+func isPublicBootstrapInitMigration(baseName string) bool {
+	return migrationFilenameSlug(baseName) == "init"
+}
+
+func collectPublicMigrationContextAST(
+	upStmts, downStmts []parsedMigrationStmt,
+	expectedSchema string,
+	cfg Config,
+) publicMigrationContext {
+	ctx := publicMigrationContext{
+		createdTables:            make(map[string]bool),
+		createdIndexes:           make(map[string]bool),
+		createdOwners:            make(map[string]string),
+		mutatedPreexistingOwners: make(map[string]string),
+	}
+	if expectedSchema != schemaPublic {
+		return ctx
+	}
+	for _, s := range upStmts {
+		recordPublicCreatedObjectAST(s, cfg, &ctx)
+	}
+	for _, s := range upStmts {
+		recordPublicMutatedOwnersAST(s, cfg, &ctx)
+	}
+	for _, s := range downStmts {
+		recordPublicMutatedOwnersAST(s, cfg, &ctx)
+	}
+	return ctx
+}
+
+func recordPublicCreatedObjectAST(s parsedMigrationStmt, cfg Config, ctx *publicMigrationContext) {
+	if s.node == nil || s.inDoBlock || s.inFunction || s.dynamic {
+		return
+	}
+	if recordPublicCreatedIndexAST(s.node, ctx) {
+		return
+	}
+	rv, ifNotExists := extractPublicCreateTableRangeVarAST(s.node)
+	if rv == nil || rv.GetRelpersistence() == "t" || ifNotExists {
+		return
+	}
+	ref := rangeVarRef(rv)
+	if ref.NormSchema() != schemaPublic || isPGSystemCatalogRef(ref) {
+		return
+	}
+	lower := strings.ToLower(ref.Table)
+	ctx.createdTables[lower] = true
+	if isPublicInfraTable(lower) {
+		return
+	}
+	if ownerKey, ownerLabel := tableFKOwner(schemaPublic, lower, cfg); ownerKey != "" {
+		ctx.createdOwners[ownerKey] = ownerLabel
+	}
+}
+
+func recordPublicCreatedIndexAST(node *pg_query.Node, ctx *publicMigrationContext) bool {
+	idx := node.GetIndexStmt()
+	if idx == nil {
+		return false
+	}
+	if idx.GetIdxname() != "" && idx.GetRelation() != nil {
+		rel := rangeVarRef(idx.GetRelation())
+		if rel.NormSchema() == schemaPublic && ctx.createdTables[strings.ToLower(rel.Table)] {
+			ctx.createdIndexes[strings.ToLower(idx.GetIdxname())] = true
+		}
+	}
+	return true
+}
+
+func extractPublicCreateTableRangeVarAST(node *pg_query.Node) (*pg_query.RangeVar, bool) {
+	if cs := node.GetCreateStmt(); cs != nil {
+		return cs.GetRelation(), cs.GetIfNotExists()
+	}
+	if ctas := node.GetCreateTableAsStmt(); ctas != nil && ctas.GetInto() != nil {
+		return ctas.GetInto().GetRel(), ctas.GetIfNotExists()
+	}
+	return nil, false
+}
+
+func recordPublicMutatedOwnersAST(s parsedMigrationStmt, cfg Config, ctx *publicMigrationContext) {
+	for _, target := range extractPublicMutatingDDLTargetsAST(s.node) {
+		if target.isIndex || target.isCreate || target.ref.NormSchema() != schemaPublic || isPGSystemCatalogRef(target.ref) {
+			continue
+		}
+		lower := strings.ToLower(target.ref.Table)
+		if isPublicInfraTable(lower) || ctx.createdTables[lower] {
+			continue
+		}
+		if ownerKey, ownerLabel := tableFKOwner(schemaPublic, lower, cfg); ownerKey != "" {
+			ctx.mutatedPreexistingOwners[ownerKey] = ownerLabel
+		}
+	}
+}
+
+func checkPublicCrossDomainDDLAST(
+	stmts []parsedMigrationStmt,
+	baseName, displayPath string,
+	cfg Config,
+	pubCtx publicMigrationContext,
+) []Violation {
+	var violations []Violation
+	for _, s := range stmts {
+		for _, target := range extractPublicMutatingDDLTargetsAST(s.node) {
+			violations = append(violations, checkPublicDDLTarget(s, target, baseName, displayPath, cfg, pubCtx)...)
+		}
+	}
+	return violations
+}
+
+func checkPublicDDLTarget(
+	s parsedMigrationStmt,
+	target publicDDLTarget,
+	baseName, displayPath string,
+	cfg Config,
+	pubCtx publicMigrationContext,
+) []Violation {
+	if target.ref.NormSchema() != schemaPublic || isPGSystemCatalogRef(target.ref) {
+		return nil
+	}
+	lower := strings.ToLower(target.ref.Table)
+	if target.isIndex {
+		return checkPublicIndexTarget(target, lower, baseName, displayPath, cfg, pubCtx)
+	}
+	if isPublicInfraTable(lower) {
+		return nil
+	}
+	if target.isCreate {
+		return checkPublicCreateTableTarget(s, target, lower, baseName, displayPath, cfg, pubCtx)
+	}
+	if pubCtx.createdTables[lower] {
+		return nil
+	}
+	targetDomain, isKnown := cfg.knownPublicTableOwner(lower)
+	targetOwnerKey, targetOwnerLabel := tableFKOwner(schemaPublic, lower, cfg)
+	if otherLabel, conflict := findConflictingPublicOwner(pubCtx, targetOwnerKey); conflict {
+		return []Violation{{
+			Check: checkCrossDomainSQLReference,
+			File:  displayPath,
+			Message: fmt.Sprintf(
+				"public migration %q must not %s table %q (owner %q) alongside tables owned by %q",
+				baseName, target.op, target.ref.Canonical(), targetOwnerLabel, otherLabel,
+			),
+		}}
+	}
+	if isKnown && !cfg.migrationSlugMatchesDomain(baseName, targetDomain) {
+		return []Violation{{
+			Check: checkCrossDomainSQLReference,
+			File:  displayPath,
+			Message: fmt.Sprintf(
+				"public migration %q must not %s table %q owned by domain %q (move DDL to a %q migration)",
+				baseName, target.op, target.ref.Canonical(), targetDomain, targetDomain,
+			),
+		}}
+	}
+	return nil
+}
+
+func checkPublicCreateTableTarget(
+	s parsedMigrationStmt,
+	target publicDDLTarget,
+	lower, baseName, displayPath string,
+	cfg Config,
+	pubCtx publicMigrationContext,
+) []Violation {
+	if isPublicBootstrapInitMigration(baseName) {
+		return nil
+	}
+	targetDomain, isKnown := cfg.knownPublicTableOwner(lower)
+	targetOwnerKey, targetOwnerLabel := tableFKOwner(schemaPublic, lower, cfg)
+	if otherLabel, conflict := findConflictingPublicOwner(pubCtx, targetOwnerKey); conflict {
+		return []Violation{{
+			Check: checkCrossDomainSQLReference,
+			File:  displayPath,
+			Message: fmt.Sprintf(
+				"public migration %q must not %s table %q (owner %q) alongside tables owned by %q",
+				baseName, target.op, target.ref.Canonical(), targetOwnerLabel, otherLabel,
+			),
+		}}
+	}
+	if (target.ifNotExists || s.inDoBlock || s.inFunction || s.dynamic) && isKnown && !cfg.migrationSlugMatchesDomain(baseName, targetDomain) {
+		return []Violation{{
+			Check: checkCrossDomainSQLReference,
+			File:  displayPath,
+			Message: fmt.Sprintf(
+				"public migration %q must not %s table %q owned by domain %q (move DDL to a %q migration)",
+				baseName, target.op, target.ref.Canonical(), targetDomain, targetDomain,
+			),
+		}}
+	}
+	return nil
+}
+
+func checkPublicIndexTarget(
+	target publicDDLTarget,
+	lowerIndex, baseName, displayPath string,
+	cfg Config,
+	pubCtx publicMigrationContext,
+) []Violation {
+	if isKernelIndexName(lowerIndex) || pubCtx.createdIndexes[lowerIndex] {
+		return nil
+	}
+	targetDomain, isKnown := cfg.knownPublicIndexOwner(lowerIndex)
+	targetOwnerKey, targetOwnerLabel := publicIndexOwnerKey(lowerIndex, targetDomain, isKnown)
+	if targetOwnerKey != "" {
+		if otherLabel, conflict := findConflictingPublicOwner(pubCtx, targetOwnerKey); conflict {
+			return []Violation{{
+				Check: checkCrossDomainSQLReference,
+				File:  displayPath,
+				Message: fmt.Sprintf(
+					"public migration %q must not %s index %q (owner %q) alongside tables owned by %q",
+					baseName, target.op, target.ref.Canonical(), targetOwnerLabel, otherLabel,
+				),
+			}}
+		}
+	}
+	if isKnown && !cfg.migrationSlugMatchesDomain(baseName, targetDomain) {
+		return []Violation{{
+			Check: checkCrossDomainSQLReference,
+			File:  displayPath,
+			Message: fmt.Sprintf(
+				"public migration %q must not %s index %q owned by domain %q (move DDL to a %q migration)",
+				baseName, target.op, target.ref.Canonical(), targetDomain, targetDomain,
+			),
+		}}
+	}
+	return nil
+}
+
+func publicIndexOwnerKey(lowerIndex, knownDomain string, isKnown bool) (string, string) {
+	if isKnown {
+		return "domain:" + knownDomain, knownDomain
+	}
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(lowerIndex, "idx_"), "uq_")
+	if pfx := tableOwnerPrefix(trimmed); pfx != "" {
+		return "prefix:" + pfx, pfx
+	}
+	return "", ""
+}
+
+func findConflictingPublicOwner(pubCtx publicMigrationContext, targetOwnerKey string) (string, bool) {
+	for _, key := range slices.Sorted(maps.Keys(pubCtx.createdOwners)) {
+		if key != targetOwnerKey {
+			return pubCtx.createdOwners[key], true
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(pubCtx.mutatedPreexistingOwners)) {
+		if key != targetOwnerKey {
+			return pubCtx.mutatedPreexistingOwners[key], true
+		}
+	}
+	return "", false
+}
+
+func extractPublicMutatingDDLTargetsAST(node *pg_query.Node) []publicDDLTarget {
+	if node == nil {
+		return nil
+	}
+	if ds := node.GetDropStmt(); ds != nil {
+		return extractPublicDropTargetsAST(ds)
+	}
+	if ts := node.GetTruncateStmt(); ts != nil {
+		var out []publicDDLTarget
+		for _, rel := range ts.GetRelations() {
+			if rv := rel.GetRangeVar(); rv != nil {
+				out = append(out, publicDDLTarget{op: "TRUNCATE", ref: rangeVarRef(rv)})
+			}
+		}
+		return out
+	}
+	if gs := node.GetGrantStmt(); gs != nil {
+		return extractPublicGrantTargetsAST(gs)
+	}
+	if target, ok := extractPublicSingleMutatingTargetAST(node); ok {
+		return []publicDDLTarget{target}
+	}
+	return nil
+}
+
+func extractPublicGrantTargetsAST(gs *pg_query.GrantStmt) []publicDDLTarget {
+	if gs.GetObjtype() != pg_query.ObjectType_OBJECT_TABLE ||
+		gs.GetTargtype() != pg_query.GrantTargetType_ACL_TARGET_OBJECT {
+		return nil
+	}
+	op := "REVOKE on"
+	if gs.GetIsGrant() {
+		op = "GRANT on"
+	}
+	var out []publicDDLTarget
+	for _, obj := range gs.GetObjects() {
+		if rv := obj.GetRangeVar(); rv != nil {
+			out = append(out, publicDDLTarget{op: op, ref: rangeVarRef(rv)})
+		}
+	}
+	return out
+}
+
+func extractPublicSingleMutatingTargetAST(node *pg_query.Node) (publicDDLTarget, bool) {
+	if target, ok := extractPublicCreateOrViewTargetAST(node); ok {
+		return target, true
+	}
+	if target, ok := extractPublicAlterOrOwnerTargetAST(node); ok {
+		return target, true
+	}
+	return extractPublicTableMemberTargetAST(node)
+}
+
+func extractPublicCreateOrViewTargetAST(node *pg_query.Node) (publicDDLTarget, bool) {
+	if rv, ifNotExists := extractPublicCreateTableRangeVarAST(node); rv != nil && rv.GetRelpersistence() != "t" {
+		return publicDDLTarget{
+			op:          "CREATE TABLE",
+			ref:         rangeVarRef(rv),
+			isCreate:    true,
+			ifNotExists: ifNotExists,
+		}, true
+	}
+	if vs := node.GetViewStmt(); vs != nil && vs.GetView() != nil && vs.GetView().GetRelpersistence() != "t" {
+		return publicDDLTarget{op: "CREATE VIEW", ref: rangeVarRef(vs.GetView())}, true
+	}
+	if idx := node.GetIndexStmt(); idx != nil && idx.GetRelation() != nil {
+		return publicDDLTarget{op: "CREATE INDEX on", ref: rangeVarRef(idx.GetRelation())}, true
+	}
+	return publicDDLTarget{}, false
+}
+
+func extractPublicAlterOrOwnerTargetAST(node *pg_query.Node) (publicDDLTarget, bool) {
+	switch {
+	case node.GetAlterTableStmt() != nil && node.GetAlterTableStmt().GetRelation() != nil:
+		return publicDDLTarget{op: "ALTER TABLE", ref: rangeVarRef(node.GetAlterTableStmt().GetRelation())}, true
+	case node.GetRenameStmt() != nil:
+		return extractPublicRenameTargetAST(node.GetRenameStmt())
+	case node.GetAlterOwnerStmt() != nil:
+		return extractPublicAlterOwnerTargetAST(node.GetAlterOwnerStmt())
+	default:
+		return publicDDLTarget{}, false
+	}
+}
+
+func extractPublicRenameTargetAST(rs *pg_query.RenameStmt) (publicDDLTarget, bool) {
+	isIndex := rs.GetRenameType() == pg_query.ObjectType_OBJECT_INDEX
+	if rs.GetRelation() != nil {
+		return publicDDLTarget{op: "RENAME", ref: rangeVarRef(rs.GetRelation()), isIndex: isIndex}, true
+	}
+	if ref, ok := extractGenericObjectRef(rs.GetObject()); ok {
+		return publicDDLTarget{op: "RENAME", ref: ref, isIndex: isIndex}, true
+	}
+	return publicDDLTarget{}, false
+}
+
+func extractPublicAlterOwnerTargetAST(aos *pg_query.AlterOwnerStmt) (publicDDLTarget, bool) {
+	isIndex := aos.GetObjectType() == pg_query.ObjectType_OBJECT_INDEX
+	if aos.GetRelation() != nil {
+		return publicDDLTarget{op: "ALTER OWNER on", ref: rangeVarRef(aos.GetRelation()), isIndex: isIndex}, true
+	}
+	if ref, ok := extractGenericObjectRef(aos.GetObject()); ok {
+		return publicDDLTarget{op: "ALTER OWNER on", ref: ref, isIndex: isIndex}, true
+	}
+	return publicDDLTarget{}, false
+}
+
+func extractPublicTableMemberTargetAST(node *pg_query.Node) (publicDDLTarget, bool) {
+	switch {
+	case node.GetCreatePolicyStmt() != nil && node.GetCreatePolicyStmt().GetTable() != nil:
+		return publicDDLTarget{op: "CREATE POLICY on", ref: rangeVarRef(node.GetCreatePolicyStmt().GetTable())}, true
+	case node.GetAlterPolicyStmt() != nil && node.GetAlterPolicyStmt().GetTable() != nil:
+		return publicDDLTarget{op: "ALTER POLICY on", ref: rangeVarRef(node.GetAlterPolicyStmt().GetTable())}, true
+	case node.GetCreateTrigStmt() != nil && node.GetCreateTrigStmt().GetRelation() != nil:
+		return publicDDLTarget{op: "CREATE TRIGGER on", ref: rangeVarRef(node.GetCreateTrigStmt().GetRelation())}, true
+	case node.GetRuleStmt() != nil && node.GetRuleStmt().GetRelation() != nil:
+		return publicDDLTarget{op: "CREATE RULE on", ref: rangeVarRef(node.GetRuleStmt().GetRelation())}, true
+	default:
+		return publicDDLTarget{}, false
+	}
+}
+
+func extractPublicDropTargetsAST(ds *pg_query.DropStmt) []publicDDLTarget {
+	kind, memberDrop, isIndexDrop := dropStmtTargetKind(ds.GetRemoveType())
+	if kind == "" {
+		return nil
+	}
+	if !isIndexDrop && !memberDrop &&
+		ds.GetRemoveType() != pg_query.ObjectType_OBJECT_TABLE &&
+		ds.GetRemoveType() != pg_query.ObjectType_OBJECT_VIEW &&
+		ds.GetRemoveType() != pg_query.ObjectType_OBJECT_MATVIEW {
+		return nil
+	}
+	op := "DROP TABLE"
+	if memberDrop {
+		op = "DROP table member on"
+	} else if isIndexDrop {
+		op = "DROP INDEX"
+	}
+	var out []publicDDLTarget
+	for _, obj := range ds.GetObjects() {
+		if ref, ok := extractDropTargetRef(obj, memberDrop); ok {
+			out = append(out, publicDDLTarget{op: op, ref: ref, isIndex: isIndexDrop})
+		}
+	}
+	return out
 }
 
 func updateSequentialTempTablesAST(s parsedMigrationStmt, tempTables map[string]bool) {
@@ -704,7 +1129,7 @@ func checkExtensionStmtTableRefsAST(
 			continue
 		}
 		violations = append(violations, Violation{
-			Check:   "check8_cross_domain_sql_reference",
+			Check:   checkCrossDomainSQLReference,
 			File:    displayPath,
 			Message: fmt.Sprintf("extension migration in schema %q must not reference public or unqualified table %q (only read-only SELECT GRANT/REVOKE, non-unique prefixed indexes, and top-level read-only backfills into %q are allowed)", expectedSchema, ref.Canonical(), expectedSchema),
 		})

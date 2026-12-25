@@ -2,25 +2,48 @@ package policy_test
 
 import (
 	"bytes"
+	"go/build/constraint"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
 
 const binaryHygieneRequireIntegrationEnv = "MEMOH_REQUIRE_INTEGRATION"
 
-var ossBannedDevSymbolPatterns = []string{
-	"SeedDev",
-	"UpsertSeedTenant",
-	"parseDevCustomerToken",
-	"parseDevStaffToken",
-	"AllowDevSessionBypass",
-	"AllowDevLoopback",
-	"tools/devsim",
-	"cmd/seed",
-	"e2e/harness",
+var (
+	ossBannedDevSymbolPatterns = []string{
+		"SeedDev",
+		"UpsertSeedTenant",
+		"parseDevCustomerToken",
+		"parseDevStaffToken",
+		"AllowDevSessionBypass",
+		"AllowDevLoopback",
+		"tools/devsim",
+		"cmd/seed",
+		"e2e/harness",
+	}
+
+	ossProductionBinaryRoots = []string{
+		"cli",
+		"server/cmd",
+	}
+
+	ossExcludedDevBinaryDirs = map[string]bool{
+		"server/cmd/seed": true,
+	}
+)
+
+type ossBinaryTarget struct {
+	name string
+	pkg  string
 }
 
 func TestOSSProductionBinariesContainNoDevSymbols(t *testing.T) {
@@ -29,21 +52,188 @@ func TestOSSProductionBinariesContainNoDevSymbols(t *testing.T) {
 		t.Skip("skipping production binary symbol hygiene check in -short mode")
 	}
 
-	targets := []struct {
-		name string
-		pkg  string
-	}{
-		{name: "memoh-oss", pkg: "./server/cmd/memoh-oss"},
-		{name: "memoh", pkg: "./cli/memoh"},
-		{name: "memohd", pkg: "./cli/memohd"},
+	targets, err := discoverOSSProductionBinaries("../..")
+	if err != nil {
+		t.Fatalf("discover OSS production binaries: %v", err)
+	}
+	if len(targets) == 0 {
+		t.Fatal("expected at least one OSS production binary target")
 	}
 
 	for _, target := range targets {
 		t.Run(target.name, func(t *testing.T) {
 			t.Parallel()
-			assertOSSBinaryHasNoDevSymbols(t, target.name, target.pkg)
+			assertOSSBinaryHasNoDevSymbols(t, path.Base(target.name), target.pkg)
 		})
 	}
+}
+
+func TestDiscoverOSSProductionBinaries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("live_repository_targets", func(t *testing.T) {
+		t.Parallel()
+
+		targets, err := discoverOSSProductionBinaries("../..")
+		if err != nil {
+			t.Fatalf("discover live OSS production binaries: %v", err)
+		}
+		gotPkgs := make([]string, 0, len(targets))
+		for _, target := range targets {
+			gotPkgs = append(gotPkgs, target.pkg)
+		}
+		for _, want := range []string{"./cli/memoh", "./cli/memohd", "./server/cmd/memoh-oss"} {
+			if !slices.Contains(gotPkgs, want) {
+				t.Errorf("expected discovered live OSS binaries %v to include %q", gotPkgs, want)
+			}
+		}
+		if slices.Contains(gotPkgs, "./server/cmd/seed") {
+			t.Errorf("discovered live OSS binaries %v must exclude dev-only ./server/cmd/seed", gotPkgs)
+		}
+	})
+
+	t.Run("auto_discovers_new_cli_and_cmd_mains_while_excluding_libraries_tests_ignored_and_seed", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeFixtureFile(t, dir, "cli/memoh/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "cli/memohd/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "cli/clikit/kit.go", "package clikit\n")
+		writeFixtureFile(t, dir, "cli/memohcli/app.go", "package memohcli\n")
+		writeFixtureFile(t, dir, "cli/helper/helper_test.go", "package main\n")
+		writeFixtureFile(t, dir, "cli/ignored/main.go", "//go:build ignore\n\npackage main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "cli/testdata/sample/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "cli/_scratch/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "cli/nestedmod/go.mod", "module example.com/nested\n")
+		writeFixtureFile(t, dir, "cli/nestedmod/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "server/cmd/memoh-oss/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "server/cmd/worker/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "server/cmd/seed/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "server/tools/devsim/main.go", "package main\nfunc main() {}\n")
+
+		targets, err := discoverOSSProductionBinaries(dir)
+		if err != nil {
+			t.Fatalf("discover synthetic OSS production binaries: %v", err)
+		}
+		gotPkgs := make([]string, 0, len(targets))
+		for _, target := range targets {
+			gotPkgs = append(gotPkgs, target.pkg)
+		}
+		wantPkgs := []string{
+			"./cli/memoh",
+			"./cli/memohd",
+			"./server/cmd/memoh-oss",
+			"./server/cmd/worker",
+		}
+		if !slices.Equal(gotPkgs, wantPkgs) {
+			t.Fatalf("discovered synthetic binaries = %v, want %v", gotPkgs, wantPkgs)
+		}
+	})
+}
+
+func discoverOSSProductionBinaries(moduleDir string) ([]ossBinaryTarget, error) {
+	root, err := os.OpenRoot(moduleDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	mainDirs := make(map[string]bool)
+	for _, scanRoot := range ossProductionBinaryRoots {
+		if _, statErr := root.Stat(scanRoot); os.IsNotExist(statErr) {
+			continue
+		} else if statErr != nil {
+			return nil, statErr
+		}
+		walkErr := fs.WalkDir(root.FS(), scanRoot, func(rel string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				base := entry.Name()
+				if strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") ||
+					base == "vendor" || base == "node_modules" || base == "internal" || base == "testdata" ||
+					ossExcludedDevBinaryDirs[rel] {
+					return fs.SkipDir
+				}
+				if _, modErr := root.Stat(path.Join(rel, "go.mod")); modErr == nil {
+					return fs.SkipDir
+				} else if !os.IsNotExist(modErr) {
+					return modErr
+				}
+				return nil
+			}
+			if !entry.Type().IsRegular() || !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+				return nil
+			}
+			dir := path.Dir(rel)
+			if mainDirs[dir] || ossExcludedDevBinaryDirs[dir] {
+				return nil
+			}
+			src, readErr := root.ReadFile(rel)
+			if readErr != nil {
+				return readErr
+			}
+			if !goFileMatchesCurrentBuild(src) {
+				return nil
+			}
+			parsed, parseErr := parser.ParseFile(token.NewFileSet(), rel, src, parser.PackageClauseOnly)
+			if parseErr != nil {
+				return parseErr
+			}
+			if parsed.Name != nil && parsed.Name.Name == "main" {
+				mainDirs[dir] = true
+			}
+			return nil
+		})
+		if walkErr != nil {
+			return nil, walkErr
+		}
+	}
+
+	dirs := make([]string, 0, len(mainDirs))
+	for dir := range mainDirs {
+		dirs = append(dirs, dir)
+	}
+	slices.Sort(dirs)
+
+	targets := make([]ossBinaryTarget, 0, len(dirs))
+	for _, dir := range dirs {
+		targets = append(targets, ossBinaryTarget{
+			name: dir,
+			pkg:  "./" + dir,
+		})
+	}
+	return targets, nil
+}
+
+func goFileMatchesCurrentBuild(src []byte) bool {
+	for rawLine := range strings.SplitSeq(string(src), "\n") {
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "package ") {
+			return true
+		}
+		if !constraint.IsGoBuild(trimmed) {
+			continue
+		}
+		expr, err := constraint.Parse(trimmed)
+		if err != nil {
+			return false
+		}
+		return expr.Eval(func(tag string) bool {
+			if tag == runtime.GOOS || tag == runtime.GOARCH {
+				return true
+			}
+			if tag == "unix" {
+				return runtime.GOOS != "windows" && runtime.GOOS != "plan9" && runtime.GOOS != "js" && runtime.GOOS != "wasip1"
+			}
+			return false
+		})
+	}
+	return true
 }
 
 func TestOSSBannedDevSymbolMatcher(t *testing.T) {

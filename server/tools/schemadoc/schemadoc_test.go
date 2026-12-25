@@ -247,8 +247,8 @@ func TestParseDefaultAndIncompleteTarget(t *testing.T) {
 	if err != nil || cfg.MigrationsDir != "server/db/migrations" || cfg.DocsDir != "docs" || cfg.Target != nil || !cfg.Check {
 		t.Fatalf("unexpected default configuration: %+v, %v", cfg, err)
 	}
-	custom, err := parseConfig(flag.NewFlagSet("schemadoc", flag.ContinueOnError), []string{"-migrations", "custom/mig", "-docs-dir", "../docs", "-check"})
-	if err != nil || custom.MigrationsDir != "custom/mig" || custom.DocsDir != "../docs" || custom.Target != nil || !custom.Check {
+	custom, err := parseConfig(flag.NewFlagSet("schemadoc", flag.ContinueOnError), []string{"-migrations", "custom/mig", "-docs-dir", "../docs", "-check", "-verify-coverage"})
+	if err != nil || custom.MigrationsDir != "custom/mig" || custom.DocsDir != "../docs" || custom.Target != nil || !custom.Check || !custom.VerifyCoverage {
 		t.Fatalf("unexpected -docs-dir configuration: %+v, %v", custom, err)
 	}
 	if _, err := parseConfig(flag.NewFlagSet("schemadoc", flag.ContinueOnError), []string{"-schema", "extra"}); err == nil {
@@ -256,6 +256,9 @@ func TestParseDefaultAndIncompleteTarget(t *testing.T) {
 	}
 	if _, err := parseConfig(flag.NewFlagSet("schemadoc", flag.ContinueOnError), []string{"-docs-dir", "../docs", "-schema", "extra"}); err == nil {
 		t.Fatal("expected combining -docs-dir with single-target flags to fail")
+	}
+	if _, err := parseConfig(flag.NewFlagSet("schemadoc", flag.ContinueOnError), []string{"-verify-coverage", "-migrations", "m", "-schema", "s", "-prefix", "p_", "-title", "T", "-out", "out.md"}); err == nil {
+		t.Fatal("expected combining -verify-coverage with single-target flags to fail")
 	}
 	if _, err := parseConfig(flag.NewFlagSet("schemadoc", flag.ContinueOnError), []string{"-docs-dir", "   "}); err == nil {
 		t.Fatal("expected blank -docs-dir to fail")
@@ -344,8 +347,16 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate run 2 failed: %v", err)
 	}
-	if len(docsRun1) != 4 || len(docsRun2) != 4 {
-		t.Fatalf("expected four default targets, got %d and %d", len(docsRun1), len(docsRun2))
+	if len(docsRun1) != 5 || len(docsRun2) != 5 {
+		t.Fatalf("expected five default targets, got %d and %d", len(docsRun1), len(docsRun2))
+	}
+
+	catalog := NewSchemaCatalog()
+	if loadErr := catalog.LoadMigrationsDir(ossMig); loadErr != nil {
+		t.Fatalf("load live OSS catalog: %v", loadErr)
+	}
+	if uncovered := FindUncoveredPublicTables(catalog); len(uncovered) > 0 {
+		t.Fatalf("live OSS public tables missing from schemadoc targets: %v", uncovered)
 	}
 
 	byPath := make(map[string]string, len(docsRun1))
@@ -374,6 +385,17 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 			if diagramCount != 1 {
 				t.Errorf("expected 1 erDiagram in workspace/schema.gen.md, got %d", diagramCount)
 			}
+		case "domains/agentsession/schema.gen.md":
+			if diagramCount != 1 {
+				t.Errorf("expected 1 erDiagram in agentsession/schema.gen.md, got %d", diagramCount)
+			}
+		}
+	}
+
+	agentText := byPath["domains/agentsession/schema.gen.md"]
+	for _, want := range []string{"### `public.agent_sessions`", "### `public.agent_session_commits`", "### `public.llm_providers`"} {
+		if !strings.Contains(agentText, want) {
+			t.Errorf("expected %s in live AgentSession schema doc", want)
 		}
 	}
 
@@ -413,6 +435,53 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 	cfg.Check = true
 	if err := Run(cfg); err != nil {
 		t.Fatalf("Run -check on temp dir failed: %v", err)
+	}
+}
+
+func TestFindUncoveredPublicTables(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	migDir := filepath.Join(tmp, "migrations")
+	writeTestFiles(t, migDir, map[string]string{
+		"20261225000001_all_covered.sql": `-- +goose Up
+CREATE TABLE public.sys_event_inbox (id UUID PRIMARY KEY);
+CREATE TABLE public.iam_users (id UUID PRIMARY KEY);
+CREATE TABLE public.notif_inbox_items (id UUID PRIMARY KEY);
+CREATE TABLE public.ws_workspaces (id UUID PRIMARY KEY);
+CREATE TABLE public.agent_sessions (id UUID PRIMARY KEY);
+CREATE TABLE public.agent_session_commits (id UUID PRIMARY KEY);
+CREATE TABLE public.llm_providers (id UUID PRIMARY KEY);
+CREATE TABLE public.river_job (id BIGINT PRIMARY KEY);
+`,
+	})
+	cat := NewSchemaCatalog()
+	if err := cat.LoadMigrationsDir(migDir); err != nil {
+		t.Fatalf("load covered catalog: %v", err)
+	}
+	if uncovered := FindUncoveredPublicTables(cat); len(uncovered) != 0 {
+		t.Fatalf("expected 0 uncovered tables, got %v", uncovered)
+	}
+
+	writeTestFiles(t, migDir, map[string]string{
+		"20261225000002_unregistered_domain.sql": `-- +goose Up
+CREATE TABLE public.zz_orphan (id UUID PRIMARY KEY);
+CREATE TABLE public.zz_snapshot AS SELECT 1 AS id;
+`,
+	})
+	cat2 := NewSchemaCatalog()
+	if err := cat2.LoadMigrationsDir(migDir); err != nil {
+		t.Fatalf("load uncovered catalog: %v", err)
+	}
+	uncovered := FindUncoveredPublicTables(cat2)
+	if len(uncovered) != 2 || uncovered[0] != "public.zz_orphan" || uncovered[1] != "public.zz_snapshot" {
+		t.Fatalf("expected [public.zz_orphan public.zz_snapshot], got %v", uncovered)
+	}
+
+	docsDir := filepath.Join(tmp, "docs")
+	err := Run(Config{MigrationsDir: migDir, DocsDir: docsDir, VerifyCoverage: true})
+	if err == nil || !strings.Contains(err.Error(), "public.zz_orphan") || !strings.Contains(err.Error(), "public.zz_snapshot") {
+		t.Fatalf("expected Run with VerifyCoverage=true to fail on uncovered tables, got %v", err)
 	}
 }
 

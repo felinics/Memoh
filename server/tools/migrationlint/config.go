@@ -23,6 +23,7 @@ const (
 	checkConcurrentIndexIdempotency = "check6_concurrent_index_idempotency"
 	checkMigrationTimeouts          = "check1_migration_timeouts"
 	checkCodeKernelOwnership        = "check7_kernel_table_ownership"
+	checkCrossDomainSQLReference    = "check8_cross_domain_sql_reference"
 )
 
 // Config overrides schema and table ownership for an independently linted tree.
@@ -47,6 +48,7 @@ func defaultDomainsConfig() Config {
 	return Config{Domains: map[string]domainPolicy{
 		"_template":     {Prefix: "template_"},
 		"agentsession":  {Tables: []string{"agent_sessions", "agent_session_commits", "llm_providers"}},
+		"iam":           {Prefix: "iam_"},
 		"notifications": {Prefix: "notif_"},
 		"webhook":       {Prefix: "wh_"},
 		"workspace":     {Prefix: "ws_"},
@@ -212,6 +214,94 @@ func (c Config) prefixTableOwner(schema, table string) (string, bool) {
 		}
 	}
 	return bestDomain, bestDomain != ""
+}
+
+func (c Config) knownPublicTableOwner(table string) (string, bool) {
+	normTable := strings.ToLower(strings.TrimSpace(table))
+	if normTable == "" || normTable == tableSysEventInbox {
+		return "", false
+	}
+	if owner, owned := c.explicitTableOwner(schemaPublic, normTable); owned {
+		return owner, true
+	}
+	return c.prefixTableOwner(schemaPublic, normTable)
+}
+
+func (c Config) knownPublicIndexOwner(indexName string) (string, bool) {
+	norm := strings.ToLower(strings.TrimSpace(indexName))
+	if norm == "" {
+		return "", false
+	}
+	candidates := []string{norm}
+	switch {
+	case strings.HasPrefix(norm, "idx_"):
+		candidates = append([]string{strings.TrimPrefix(norm, "idx_")}, candidates...)
+	case strings.HasPrefix(norm, "uq_"):
+		candidates = append([]string{strings.TrimPrefix(norm, "uq_")}, candidates...)
+	}
+	for _, cand := range candidates {
+		if cand == "" {
+			continue
+		}
+		if owner, ok := c.matchPublicExplicitTablePrefix(cand); ok {
+			return owner, true
+		}
+		if owner, ok := c.prefixTableOwner(schemaPublic, cand); ok {
+			return owner, true
+		}
+	}
+	return "", false
+}
+
+func (c Config) matchPublicExplicitTablePrefix(cand string) (string, bool) {
+	for _, name := range slices.Sorted(maps.Keys(c.Domains)) {
+		pol := c.domain(name)
+		if pol.Schema != schemaPublic {
+			continue
+		}
+		for _, tbl := range pol.Tables {
+			if cand == tbl || strings.HasPrefix(cand, tbl+"_") {
+				return name, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (c Config) migrationSlugMatchesDomain(baseName, domain string) bool {
+	slug := migrationFilenameSlug(baseName)
+	if slug == "" || domain == "" {
+		return false
+	}
+	if slug == domain || strings.HasPrefix(slug, domain+"_") {
+		return true
+	}
+	pol := c.domain(domain)
+	if pol.Prefix != "" {
+		pfx := strings.TrimSuffix(pol.Prefix, "_")
+		if slug == pfx || strings.HasPrefix(slug, pol.Prefix) {
+			return true
+		}
+	}
+	for _, tbl := range pol.Tables {
+		if slug == tbl || strings.HasPrefix(slug, tbl+"_") {
+			return true
+		}
+	}
+	return false
+}
+
+func migrationFilenameSlug(baseName string) string {
+	lower := strings.ToLower(strings.TrimSpace(baseName))
+	if !strings.HasSuffix(lower, ".sql") {
+		return ""
+	}
+	stem := strings.TrimSuffix(lower, ".sql")
+	_, slug, ok := strings.Cut(stem, "_")
+	if !ok {
+		return ""
+	}
+	return slug
 }
 
 func normalizeTableList(tables []string) []string {

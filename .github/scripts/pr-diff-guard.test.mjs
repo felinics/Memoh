@@ -81,6 +81,124 @@ test("ignores //nolint inside Go string literals and removed lines", () => {
   assert.equal(result.violations.length, 0);
 });
 
+test("blocks bare, invalid, punctuation-delimited, lowercase, multi-line, and gosec:disable directives in Go files", () => {
+  const diff = makeDiff("cli/memohd/internal/config/config.go", [
+    "x := 1 // #nosec",
+    "y := 2 //#nosec",
+    "z := 3 /* #nosec */",
+    "a := 4 // #nosec -- missing rule id",
+    "b := 5 // #nosec all -- wildcard forbidden",
+    "c := 6 // #nosec G101",
+    "d := 7 // #nosec G101,G115 --",
+    "e := 8 /* #nosec G304 */",
+    "f := 9 /* #nosec G304 -- */",
+    "g := 10 // harmless prose #nosec",
+    "h := 11 // #nosec;",
+    "i := 12 // #nosec.",
+    "j := 13 // #nosec(G101)",
+    "k := 14 /**#nosec*/",
+    "l := 15 //note:#nosec",
+    "m := 16 // #nosec g101 -- lowercase rule id",
+    "n := 17 //gosec:disable",
+    "o := 18 //gosec:disable G101",
+    "/*",
+    " * #nosec",
+    " */",
+    "const q = `SELECT *",
+    "FROM t` // #nosec",
+  ]);
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 20);
+  assert.deepEqual(
+    result.violations.map((v) => v.rule),
+    [
+      "nosec-bare",
+      "nosec-bare",
+      "nosec-bare",
+      "nosec-bare",
+      "nosec-invalid",
+      "nosec-missing-reason",
+      "nosec-missing-reason",
+      "nosec-missing-reason",
+      "nosec-missing-reason",
+      "nosec-bare",
+      "nosec-invalid",
+      "nosec-invalid",
+      "nosec-invalid",
+      "nosec-bare",
+      "nosec-bare",
+      "nosec-invalid",
+      "nosec-bare",
+      "nosec-missing-reason",
+      "nosec-bare",
+      "nosec-bare",
+    ],
+  );
+
+  // Also verify --unified=0 single-line edits inside existing multi-line block comments and raw strings via readFileLines.
+  const singleBlockEdit = makeDiff(
+    "cli/memohd/internal/config/config.go",
+    [" * #nosec"],
+    2,
+  );
+  const blockDiskResult = analyzeDiff(singleBlockEdit, {
+    readFileLines: () => ["/*", " * #nosec", " */"],
+  });
+  assert.deepEqual(
+    blockDiskResult.violations.map((v) => v.rule),
+    ["nosec-bare"],
+  );
+
+  const singleRawEdit = makeDiff(
+    "cli/memohd/internal/config/config.go",
+    ["FROM t` // #nosec"],
+    2,
+  );
+  const rawDiskResult = analyzeDiff(singleRawEdit, {
+    readFileLines: () => ["const q = `SELECT *", "FROM t` // #nosec"],
+  });
+  assert.deepEqual(
+    rawDiskResult.violations.map((v) => v.rule),
+    ["nosec-bare"],
+  );
+});
+
+test("allows justified #nosec / gosec:disable directives, supports colon style, and deduplicates same-line highlights", () => {
+  const diff = makeDiff("cli/memohd/internal/quarantine/quarantine.go", [
+    "n := int32(limit) // #nosec G115 -- limit is bounded to [1, 10000].",
+    "/* #nosec G304 -- path is rooted via os.OpenRoot */ f, err := root.Open(rel)",
+    "resp, err := client.Do(req) // #nosec G101,G704 // validated loopback endpoint",
+    "p := 1 // #nosec: G101 -- colon style with explanation",
+    "q := 2 //gosec:disable G104 -- best-effort cleanup",
+    "s := 4 //nolint:gosec,errcheck // #nosec G101 -- combined directives share one highlight",
+    'const sample = "// #nosec and /* #nosec */ inside string literal"',
+    "const multilineRaw = `line1",
+    "/* #nosec */ inside raw string",
+    "line3`",
+    "// documentation mentions nosec policy without hash directive",
+  ]);
+
+  const result = analyzeDiff(diff);
+  assert.equal(result.violations.length, 0);
+  assert.equal(result.highlights.nolint.length, 6);
+  assert.deepEqual(result.highlights.nolint[0].linters, ["gosec"]);
+  assert.deepEqual(result.highlights.nolint[1].linters, ["gosec"]);
+  assert.deepEqual(result.highlights.nolint[2].linters, ["gosec"]);
+  assert.deepEqual(result.highlights.nolint[3].linters, ["gosec"]);
+  assert.deepEqual(result.highlights.nolint[4].linters, ["gosec"]);
+  assert.deepEqual(result.highlights.nolint[5].linters, ["gosec", "errcheck"]);
+
+  const summary = formatStepSummary(result);
+  assert.match(summary, /Reviewer Highlights/);
+  assert.match(summary, /quarantine\.go:10/);
+  assert.match(summary, /quarantine\.go:11/);
+  assert.match(summary, /quarantine\.go:12/);
+  assert.match(summary, /quarantine\.go:15/);
+  assert.match(summary, /#nosec G115 -- limit is bounded/);
+  assert.match(summary, /#nosec G304 -- path is rooted/);
+});
+
 test("blocks unjustified eslint-disable, @ts-ignore, and @ts-expect-error in JS/TS", () => {
   const diff = makeDiff("packages/api-sdk/src/client.ts", [
     "/* eslint-disable */",

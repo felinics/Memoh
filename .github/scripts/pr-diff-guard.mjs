@@ -91,23 +91,44 @@ function unquoteGitPath(raw) {
   return trimmed;
 }
 
-function extractGoLineComment(line) {
+const NOSEC_DIRECTIVE_RE = /(#nosec|\bgosec:disable)(.*)$/i;
+const NOSEC_RULE_ID_RE = /^G\d{3}$/;
+const REASON_TEXT_RE = /[a-z0-9\u4e00-\u9fff]{2,}/i;
+
+function scanGoLineComments(
+  line,
+  initialState = { inBlock: false, inRaw: false },
+) {
+  const comments = [];
+  let inBlock = Boolean(initialState.inBlock);
+  let inRaw = Boolean(initialState.inRaw);
   let inDouble = false;
   let inRune = false;
-  let inRaw = false;
-  let inBlock = false;
 
   for (let i = 0; i < line.length; i += 1) {
     const ch = line[i];
     const next = line[i + 1];
 
     if (inBlock) {
-      if (ch === "*" && next === "/") {
-        inBlock = false;
-        i += 1;
+      const end = line.indexOf("*/", i);
+      if (end === -1) {
+        comments.push({
+          kind: "block",
+          raw: line.slice(i),
+          body: line.slice(i),
+        });
+        break;
       }
+      comments.push({
+        kind: "block",
+        raw: line.slice(i, end + 2),
+        body: line.slice(i, end),
+      });
+      inBlock = false;
+      i = end + 1;
       continue;
     }
+
     if (inDouble) {
       if (ch === "\\") {
         i += 1;
@@ -138,13 +159,48 @@ function extractGoLineComment(line) {
     } else if (ch === "`") {
       inRaw = true;
     } else if (ch === "/" && next === "*") {
-      inBlock = true;
-      i += 1;
+      const end = line.indexOf("*/", i + 2);
+      if (end === -1) {
+        comments.push({
+          kind: "block",
+          raw: line.slice(i),
+          body: line.slice(i + 2),
+        });
+        inBlock = true;
+        break;
+      }
+      comments.push({
+        kind: "block",
+        raw: line.slice(i, end + 2),
+        body: line.slice(i + 2, end),
+      });
+      i = end + 1;
     } else if (ch === "/" && next === "/") {
-      return line.slice(i);
+      comments.push({
+        kind: "line",
+        raw: line.slice(i),
+        body: line.slice(i + 2),
+      });
+      break;
     }
   }
-  return "";
+  return { comments, nextState: { inBlock, inRaw } };
+}
+
+function computeGoLineStartStates(lines) {
+  const states = new Array(lines.length);
+  let state = { inBlock: false, inRaw: false };
+  for (let i = 0; i < lines.length; i += 1) {
+    states[i] = state;
+    state = scanGoLineComments(lines[i], state).nextState;
+  }
+  return states;
+}
+
+function extractGoLineComment(line, initialState) {
+  const { comments } = scanGoLineComments(line, initialState);
+  const lineComment = comments.find((c) => c.kind === "line");
+  return lineComment ? lineComment.raw : "";
 }
 
 function stripGoStringsAndComments(line, preserveQuotes = false) {
@@ -272,8 +328,8 @@ function extractJsComments(line) {
   return comments;
 }
 
-function inspectGoNolint(file, lineNum, line) {
-  const comment = extractGoLineComment(line);
+function inspectGoNolint(file, lineNum, line, initialState) {
+  const comment = extractGoLineComment(line, initialState);
   if (!comment) {
     return { violation: null, highlight: null };
   }
@@ -389,6 +445,92 @@ function inspectGoNolint(file, lineNum, line) {
   }
 
   return { violation: null, highlight: null };
+}
+
+function inspectGoNosec(file, lineNum, line, initialState) {
+  const { comments } = scanGoLineComments(line, initialState);
+  const violations = [];
+  const highlights = [];
+
+  for (const comment of comments) {
+    const match = comment.body.match(NOSEC_DIRECTIVE_RE);
+    if (!match) {
+      continue;
+    }
+
+    const directive = match[1];
+    const after = match[2].replace(/^:/, "").trim();
+    const sepMatch = after.match(/(?:^|\s)--(?:\s|$)|\/\//);
+    let rulesPart = "";
+    let reasonPart = "";
+
+    if (sepMatch && sepMatch.index !== undefined) {
+      rulesPart = after.slice(0, sepMatch.index).trim();
+      reasonPart = after.slice(sepMatch.index + sepMatch[0].length).trim();
+    } else {
+      rulesPart = after;
+      reasonPart = "";
+    }
+
+    const ruleTokens = rulesPart
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (ruleTokens.length === 0) {
+      violations.push({
+        rule: "nosec-bare",
+        file,
+        line: lineNum,
+        message: `Bare ${directive} directive is forbidden; specify exact uppercase gosec rule ID(s) (e.g. G101) and include "-- <reason>".`,
+        text: line.trim(),
+      });
+      continue;
+    }
+
+    const invalidRule = ruleTokens.find((tok) => !NOSEC_RULE_ID_RE.test(tok));
+    if (invalidRule) {
+      violations.push({
+        rule: "nosec-invalid",
+        file,
+        line: lineNum,
+        message: `Invalid ${directive} rule specification "${rulesPart}"; specify exact uppercase gosec rule ID(s) (e.g. G101) and include "-- <reason>".`,
+        text: line.trim(),
+      });
+      continue;
+    }
+
+    if (!sepMatch || !REASON_TEXT_RE.test(reasonPart)) {
+      violations.push({
+        rule: "nosec-missing-reason",
+        file,
+        line: lineNum,
+        message: `${directive} ${ruleTokens.join(",")} must include an inline "-- <reason>" (or "// <reason>") explanation.`,
+        text: line.trim(),
+      });
+      continue;
+    }
+
+    highlights.push({
+      file,
+      line: lineNum,
+      linters: ["gosec"],
+      text: line.trim(),
+    });
+  }
+
+  return { violations, highlights };
+}
+
+function pushNolintHighlight(list, item) {
+  const existing = list.find(
+    (entry) => entry.file === item.file && entry.line === item.line,
+  );
+  if (!existing) {
+    list.push({ ...item, linters: [...new Set(item.linters)] });
+    return;
+  }
+  existing.linters = [...new Set([...existing.linters, ...item.linters])];
 }
 
 function inspectJsTsLine(file, lineNum, line) {
@@ -614,6 +756,7 @@ export function analyzeDiff(diffText, options = {}) {
   const nolintHighlights = [];
   const touchedFilesSet = new Set();
   const fileLinesCache = new Map();
+  const goLexStatesCache = new Map();
 
   function getFileLines(filePath) {
     if (!readFileLines) {
@@ -625,9 +768,21 @@ export function analyzeDiff(diffText, options = {}) {
     return fileLinesCache.get(filePath);
   }
 
+  function getGoLexState(filePath, lineNum, fallbackState) {
+    const diskLines = getFileLines(filePath);
+    if (Array.isArray(diskLines) && lineNum >= 1 && lineNum <= diskLines.length) {
+      if (!goLexStatesCache.has(filePath)) {
+        goLexStatesCache.set(filePath, computeGoLineStartStates(diskLines));
+      }
+      return goLexStatesCache.get(filePath)[lineNum - 1];
+    }
+    return fallbackState;
+  }
+
   let currentFile = "";
   let currentLine = 0;
   let hunkAddedLines = [];
+  let hunkGoLexState = { inBlock: false, inRaw: false };
 
   const lines = diffText.split(/\r?\n/);
   for (const rawLine of lines) {
@@ -635,6 +790,7 @@ export function analyzeDiff(diffText, options = {}) {
       currentFile = "";
       currentLine = 0;
       hunkAddedLines = [];
+      hunkGoLexState = { inBlock: false, inRaw: false };
       const m = rawLine.match(/^diff --git ("[^"]+"|\S+) ("[^"]+"|\S+)$/);
       if (m) {
         const aPath = unquoteGitPath(m[1]).replace(/^a\//, "");
@@ -667,6 +823,7 @@ export function analyzeDiff(diffText, options = {}) {
       }
       currentLine = 0;
       hunkAddedLines = [];
+      hunkGoLexState = { inBlock: false, inRaw: false };
       continue;
     }
 
@@ -674,6 +831,7 @@ export function analyzeDiff(diffText, options = {}) {
       const m = rawLine.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
       currentLine = m ? Number.parseInt(m[1], 10) : 0;
       hunkAddedLines = [];
+      hunkGoLexState = { inBlock: false, inRaw: false };
       continue;
     }
 
@@ -686,18 +844,36 @@ export function analyzeDiff(diffText, options = {}) {
       const lineNum = currentLine;
       currentLine += 1;
 
+      const goLexState = currentFile.endsWith(".go")
+        ? getGoLexState(currentFile, lineNum, hunkGoLexState)
+        : null;
+
       if (!excludedFiles.has(currentFile)) {
         if (currentFile.endsWith(".go")) {
           const { violation, highlight } = inspectGoNolint(
             currentFile,
             lineNum,
             addedLine,
+            goLexState,
           );
           if (violation) {
             violations.push(violation);
           }
           if (highlight) {
-            nolintHighlights.push(highlight);
+            pushNolintHighlight(nolintHighlights, highlight);
+          }
+
+          const nosecResult = inspectGoNosec(
+            currentFile,
+            lineNum,
+            addedLine,
+            goLexState,
+          );
+          if (nosecResult.violations.length > 0) {
+            violations.push(...nosecResult.violations);
+          }
+          for (const h of nosecResult.highlights) {
+            pushNolintHighlight(nolintHighlights, h);
           }
 
           if (isGoTestFile(currentFile)) {
@@ -725,9 +901,16 @@ export function analyzeDiff(diffText, options = {}) {
       }
 
       hunkAddedLines.push(addedLine);
+      if (currentFile.endsWith(".go")) {
+        hunkGoLexState = scanGoLineComments(addedLine, goLexState).nextState;
+      }
     } else if (rawLine.startsWith(" ")) {
+      const contextLine = rawLine.slice(1);
       currentLine += 1;
-      hunkAddedLines.push(rawLine.slice(1));
+      hunkAddedLines.push(contextLine);
+      if (currentFile.endsWith(".go")) {
+        hunkGoLexState = scanGoLineComments(contextLine, hunkGoLexState).nextState;
+      }
     }
   }
 
@@ -773,7 +956,7 @@ export function formatStepSummary(result) {
   }
 
   if (result.highlights.nolint.length > 0) {
-    lines.push("### Justified High-Sensitivity `//nolint` Additions");
+    lines.push("### Justified High-Sensitivity `//nolint` / `#nosec` Additions");
     lines.push("");
     for (const item of result.highlights.nolint) {
       lines.push(

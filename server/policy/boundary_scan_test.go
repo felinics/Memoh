@@ -209,7 +209,10 @@ func evaluateRuleNoDevToolImports(files map[string]string) ([]policy.Violation, 
 }
 
 func isProdRuntimePath(relPath string) bool {
-	for _, prefix := range []string{"server/kernel/", "server/domains/", "server/bootstrap/", "cli/", "server/cmd/memoh-oss/"} {
+	if strings.HasPrefix(relPath, "server/cmd/seed/") {
+		return false
+	}
+	for _, prefix := range []string{"server/kernel/", "server/domains/", "server/bootstrap/", "cli/", "server/cmd/"} {
 		if strings.HasPrefix(relPath, prefix) {
 			return true
 		}

@@ -10,40 +10,89 @@ const (
 	maxDiagramEntities     = 15
 )
 
-var iamClusterSpecs = []clusterSpec{
-	{
-		Title: "Cluster 1 — Core Tenancy & Lifecycle",
-		TableNames: []string{
-			"iam_users",
-			"iam_tenants",
-			"iam_tenant_members",
-			"iam_tenant_invitations",
-			"iam_email_change_requests",
-			"iam_instance_state",
+var (
+	agentSessionTableNames = map[string]bool{
+		"agent_sessions":        true,
+		"agent_session_commits": true,
+		"llm_providers":         true,
+	}
+
+	iamClusterSpecs = []clusterSpec{
+		{
+			Title: "Cluster 1 — Core Tenancy & Lifecycle",
+			TableNames: []string{
+				"iam_users",
+				"iam_tenants",
+				"iam_tenant_members",
+				"iam_tenant_invitations",
+				"iam_email_change_requests",
+				"iam_instance_state",
+			},
 		},
-	},
-	{
-		Title: "Cluster 2 — Interactive AuthN, MFA & Federation",
-		TableNames: []string{
-			"iam_sessions",
-			"iam_user_passwords",
-			"iam_otp_challenges",
-			"iam_passkey_credentials",
-			"iam_totp_factors",
-			"iam_recovery_codes",
-			"iam_oauth_identities",
+		{
+			Title: "Cluster 2 — Interactive AuthN, MFA & Federation",
+			TableNames: []string{
+				"iam_sessions",
+				"iam_user_passwords",
+				"iam_otp_challenges",
+				"iam_passkey_credentials",
+				"iam_totp_factors",
+				"iam_recovery_codes",
+				"iam_oauth_identities",
+			},
 		},
-	},
-	{
-		Title: "Cluster 3 — Machine Credentials & Security Events",
-		TableNames: []string{
-			"iam_tenant_api_keys",
-			"iam_personal_access_tokens",
-			"iam_device_authorizations",
-			"iam_auth_security_events",
+		{
+			Title: "Cluster 3 — Machine Credentials & Security Events",
+			TableNames: []string{
+				"iam_tenant_api_keys",
+				"iam_personal_access_tokens",
+				"iam_device_authorizations",
+				"iam_auth_security_events",
+			},
+			IsFallback: true,
 		},
-		IsFallback: true,
-	},
+	}
+	ossDocSpecs = []ossDocSpec{
+		{
+			relPath: "platform/schema-kernel.gen.md",
+			title:   "Platform Kernel Schema (`public.sys_*`)",
+			intro:   "Auto-generated schema reference and entity-relationship diagram for platform kernel tables (`public.sys_*`).",
+			match:   func(name string) bool { return strings.HasPrefix(name, "sys_") },
+		},
+		{
+			relPath:  "domains/iam/schema.gen.md",
+			title:    "IAM Domain Schema (`public.iam_*`)",
+			intro:    "Auto-generated schema reference and bounded-context entity-relationship diagrams for Identity & Access Management (`public.iam_*`).",
+			clusters: iamClusterSpecs,
+			match:    func(name string) bool { return strings.HasPrefix(name, "iam_") },
+		},
+		{
+			relPath: "domains/notifications/schema.gen.md",
+			title:   "Notifications Domain Schema (`public.notif_*`)",
+			intro:   "Auto-generated schema reference and entity-relationship diagram for Notifications (`public.notif_*`). Declarative `PARTITION OF` child tables are summarized on their parent partitioned table.",
+			match:   func(name string) bool { return strings.HasPrefix(name, "notif_") },
+		},
+		{
+			relPath: "domains/workspace/schema.gen.md",
+			title:   "Workspace Domain Schema (`public.ws_*`)",
+			intro:   "Auto-generated schema reference and entity-relationship diagram for Workspace registrations, credentials, grants, daemon instances, and process records (`public.ws_*`).",
+			match:   func(name string) bool { return strings.HasPrefix(name, "ws_") },
+		},
+		{
+			relPath: "domains/agentsession/schema.gen.md",
+			title:   "AgentSession Domain Schema (`public.agent_sessions`, `public.agent_session_commits`, `public.llm_providers`)",
+			intro:   "Auto-generated schema reference and entity-relationship diagram for AgentSession (`public.agent_sessions`, `public.agent_session_commits`, `public.llm_providers`).",
+			match:   func(name string) bool { return agentSessionTableNames[name] },
+		},
+	}
+)
+
+type ossDocSpec struct {
+	relPath  string
+	title    string
+	intro    string
+	clusters []clusterSpec
+	match    func(tableName string) bool
 }
 
 // GeneratedDoc represents a single rendered ".gen.md" document ready to write or compare on disk.
@@ -65,67 +114,44 @@ type resolvedCluster struct {
 	Tables []*TableSchema
 }
 
-// RenderOSSDocs renders the 4 OSS bounded-context ".gen.md" documents from catalog.
+// RenderOSSDocs renders the built-in OSS bounded-context ".gen.md" documents from catalog.
 func RenderOSSDocs(catalog *SchemaCatalog, ossDocsDir string) []GeneratedDoc {
-	kernelTables := catalog.SortedTables(func(t *TableSchema) bool {
-		return t.Schema == schemaPublic && strings.HasPrefix(t.Name, "sys_")
-	})
-	iamTables := catalog.SortedTables(func(t *TableSchema) bool {
-		return t.Schema == schemaPublic && strings.HasPrefix(t.Name, "iam_")
-	})
-	notifTables := catalog.SortedTables(func(t *TableSchema) bool {
-		return t.Schema == schemaPublic && strings.HasPrefix(t.Name, "notif_")
-	})
-	workspaceTables := catalog.SortedTables(func(t *TableSchema) bool {
-		return t.Schema == schemaPublic && strings.HasPrefix(t.Name, "ws_")
-	})
-
-	return []GeneratedDoc{
-		{
+	docs := make([]GeneratedDoc, 0, len(ossDocSpecs))
+	for _, spec := range ossDocSpecs {
+		tables := catalog.SortedTables(func(t *TableSchema) bool {
+			return t.Schema == schemaPublic && spec.match(t.Name)
+		})
+		docs = append(docs, GeneratedDoc{
 			BaseDir: ossDocsDir,
-			RelPath: "platform/schema-kernel.gen.md",
-			Content: renderDomainDoc(
-				"Platform Kernel Schema (`public.sys_*`)",
-				"Auto-generated schema reference and entity-relationship diagram for platform kernel tables (`public.sys_*`).",
-				catalog,
-				kernelTables,
-				nil,
-			),
-		},
-		{
-			BaseDir: ossDocsDir,
-			RelPath: "domains/iam/schema.gen.md",
-			Content: renderDomainDoc(
-				"IAM Domain Schema (`public.iam_*`)",
-				"Auto-generated schema reference and bounded-context entity-relationship diagrams for Identity & Access Management (`public.iam_*`).",
-				catalog,
-				iamTables,
-				iamClusterSpecs,
-			),
-		},
-		{
-			BaseDir: ossDocsDir,
-			RelPath: "domains/notifications/schema.gen.md",
-			Content: renderDomainDoc(
-				"Notifications Domain Schema (`public.notif_*`)",
-				"Auto-generated schema reference and entity-relationship diagram for Notifications (`public.notif_*`). Declarative `PARTITION OF` child tables are summarized on their parent partitioned table.",
-				catalog,
-				notifTables,
-				nil,
-			),
-		},
-		{
-			BaseDir: ossDocsDir,
-			RelPath: "domains/workspace/schema.gen.md",
-			Content: renderDomainDoc(
-				"Workspace Domain Schema (`public.ws_*`)",
-				"Auto-generated schema reference and entity-relationship diagram for Workspace registrations, credentials, grants, daemon instances, and process records (`public.ws_*`).",
-				catalog,
-				workspaceTables,
-				nil,
-			),
-		},
+			RelPath: spec.relPath,
+			Content: renderDomainDoc(spec.title, spec.intro, catalog, tables, spec.clusters),
+		})
 	}
+	return docs
+}
+
+// FindUncoveredPublicTables returns sorted qualified names of non-partition public tables
+// in catalog that are not covered by any built-in RenderOSSDocs target.
+func FindUncoveredPublicTables(catalog *SchemaCatalog) []string {
+	var uncovered []string
+	for _, tbl := range catalog.SortedTables(func(t *TableSchema) bool {
+		return t.Schema == schemaPublic && !strings.HasPrefix(t.Name, "river_") && t.Name != "goose_db_version"
+	}) {
+		if isCoveredByOSSDocs(tbl.Name) {
+			continue
+		}
+		uncovered = append(uncovered, tbl.QualifiedName())
+	}
+	return uncovered
+}
+
+func isCoveredByOSSDocs(tableName string) bool {
+	for _, spec := range ossDocSpecs {
+		if spec.match(tableName) {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveClusters(tables []*TableSchema, specs []clusterSpec) []resolvedCluster {

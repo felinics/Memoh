@@ -140,6 +140,7 @@ func Check(files map[string]string, rules Rules) ([]Violation, error) {
 	parsed := make([]parsedGoFile, 0, len(files))
 	pkgStructFields := make(map[string]map[string]map[string]string)
 	pkgVarTypes := make(map[string]map[string]string)
+	pkgDBTypes := make(map[string]*pkgDBTypeIndex)
 
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		fset := token.NewFileSet()
@@ -148,12 +149,14 @@ func Check(files map[string]string, rules Rules) ([]Violation, error) {
 			return nil, fmt.Errorf("parse %s: %w", name, err)
 		}
 		dir := path.Dir(name)
-		parsed = append(parsed, parsedGoFile{relPath: name, relDir: dir, fset: fset, astFile: file})
+		pf := parsedGoFile{relPath: name, relDir: dir, fset: fset, astFile: file}
+		parsed = append(parsed, pf)
 		collectPackageDeclarations(file, dir, pkgStructFields, pkgVarTypes)
+		collectPackageDBTypes(pf, rules, pkgDBTypes)
 	}
 
 	for _, pf := range parsed {
-		violations = append(violations, checkParsedGoFile(pf, rules, pkgStructFields[pf.relDir], pkgVarTypes[pf.relDir])...)
+		violations = append(violations, checkParsedGoFile(pf, rules, pkgStructFields[pf.relDir], pkgVarTypes[pf.relDir], pkgDBTypes[pf.relDir])...)
 	}
 	return violations, nil
 }
@@ -163,6 +166,7 @@ func checkParsedGoFile(
 	rules Rules,
 	structFields map[string]map[string]string,
 	varTypes map[string]string,
+	dbTypes *pkgDBTypeIndex,
 ) []Violation {
 	var violations []Violation
 	if inAnyDir(pf.relPath, rules.ContextDirs) {
@@ -179,11 +183,12 @@ func checkParsedGoFile(
 	violations = append(violations, checkRuleHTTPEdgeBoundaries(pf, rules)...)
 	violations = append(violations, checkRule4SPIImports(pf, rules)...)
 	violations = append(violations, checkRule4CrossDomainImports(pf, rules)...)
+	violations = append(violations, checkRule4DomainTopLevelSubdir(pf, rules)...)
 	violations = append(violations, checkDomainLayers(pf, rules)...)
 	violations = append(violations, checkRuleIntegrationTestOnly(pf, rules)...)
 	violations = append(violations, checkRuleNoDockerInTests(pf, rules)...)
 	violations = append(violations, checkRuleGDomainRootNoInternalExports(pf, rules)...)
-	violations = append(violations, checkRule5NoCrossDomainDBTx(pf, rules)...)
+	violations = append(violations, checkRule5NoCrossDomainDBTx(pf, rules, dbTypes)...)
 	return violations
 }
 

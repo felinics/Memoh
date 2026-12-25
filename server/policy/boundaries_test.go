@@ -527,6 +527,32 @@ import _ "github.com/felinics/memoh/v2/cli/clikit"
 			wantRule: "rule_kernel_no_domain_imports",
 		},
 		{
+			name: "rule_kernel_no_domain_imports_rejects_clikit_importing_any_other_cli_package",
+			files: map[string]string{
+				"cli/clikit/bad_memohd.go": `package clikit
+import _ "github.com/felinics/memoh/v2/cli/memohd"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_rejects_clikit_importing_memohcli",
+			files: map[string]string{
+				"cli/clikit/bad_memohcli.go": `package clikit
+import _ "github.com/felinics/memoh/v2/cli/memohcli"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_allows_clikit_importing_clikit_subpackage",
+			files: map[string]string{
+				"cli/clikit/ok_self.go": `package clikit
+import _ "github.com/felinics/memoh/v2/cli/clikit/sub"
+`,
+			},
+		},
+		{
 			name: "rule_kernel_no_domain_imports_rejects_server_kernel_prod_importing_server_db",
 			files: map[string]string{
 				"server/kernel/httpkit/bad_db.go": `package httpkit

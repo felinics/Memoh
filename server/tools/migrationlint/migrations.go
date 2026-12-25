@@ -340,8 +340,9 @@ func lintMigrationFile(
 	violations = append(violations, checkKernelTableOwnershipAST(allStmts, baseName, displayPath)...)
 	violations = append(violations, checkSearchPathMutationAST(upStmts, displayPath, expectedSchema)...)
 	violations = append(violations, checkSearchPathMutationAST(downStmts, displayPath, expectedSchema)...)
-	violations = append(violations, checkCrossDomainSQLReferencesAST(upStmts, displayPath, expectedSchema, peerCatalog)...)
-	violations = append(violations, checkCrossDomainSQLReferencesAST(downStmts, displayPath, expectedSchema, peerCatalog)...)
+	pubCtx := collectPublicMigrationContextAST(upStmts, downStmts, expectedSchema, cfg)
+	violations = append(violations, checkCrossDomainSQLReferencesAST(upStmts, baseName, displayPath, expectedSchema, cfg, peerCatalog, pubCtx)...)
+	violations = append(violations, checkCrossDomainSQLReferencesAST(downStmts, baseName, displayPath, expectedSchema, cfg, peerCatalog, pubCtx)...)
 	return violations, nil
 }
 
