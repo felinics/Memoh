@@ -76,14 +76,14 @@ func TestMemohdRunsACommandForTheServer(t *testing.T) {
 	daemon := f.start(t)
 
 	terminal := f.runToEnd(t, daemon, "echo", "hi")
-	if terminal.GetResult() != "exit" || terminal.ExitCode == nil || terminal.GetExitCode() != 0 {
+	if terminal.GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_EXIT || terminal.ExitCode == nil || terminal.GetExitCode() != 0 {
 		t.Fatalf("terminal = %+v, want exit code 0", terminal)
 	}
 	if terminal.StdoutOffset == nil || terminal.GetStdoutOffset() != 3 || terminal.StderrOffset == nil || terminal.GetStderrOffset() != 0 {
 		t.Fatalf("final offsets = %v/%v, want 3/0", terminal.StdoutOffset, terminal.StderrOffset)
 	}
 	output, err := f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{
-		WorkspaceId: f.workspaceID, ProcessRef: terminal.GetRef(), Channel: string(workspacepub.StreamStdout), MaxBytes: 1024,
+		WorkspaceId: f.workspaceID, ProcessRef: terminal.GetRef(), Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, MaxBytes: 1024,
 	})
 	if got := harness.Must(t, output, err); string(got.GetData()) != "hi\n" || got.GetNextByteOffset() != 3 {
 		t.Fatalf("output = %q up to %d, want %q up to 3", got.GetData(), got.GetNextByteOffset(), "hi\n")
@@ -112,7 +112,7 @@ func TestMemohdReadOutputReturnsRetainedBytesBeforeReportingLoss(t *testing.T) {
 	if !process.GetOutputMayBeIncomplete() || process.GetStdoutOffset() != 4 || process.GetExitCode() != 17 {
 		t.Fatalf("unexpected limited output: %v", process)
 	}
-	req := &workspacev1.ReadOutputRequest{WorkspaceId: f.workspaceID, ProcessRef: process.GetRef(), Channel: "stdout", ByteOffset: 2, MaxBytes: 8}
+	req := &workspacev1.ReadOutputRequest{WorkspaceId: f.workspaceID, ProcessRef: process.GetRef(), Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, ByteOffset: 2, MaxBytes: 8}
 	out, err := f.processes.ReadOutput(f.asOwner(), req)
 	if err != nil || string(out.GetData()) != "cd" || out.GetNextByteOffset() != 4 || out.GetEof() {
 		t.Fatalf("retained tail: %v, %v", out, err)
@@ -147,7 +147,7 @@ func TestMemohdKillsACommandOnRequest(t *testing.T) {
 	}
 	waitFor(t, "the command to end", func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
 	terminal := f.waitForProcess(t, ref)
-	if terminal.GetResult() != "kill" || terminal.StdoutOffset == nil {
+	if terminal.GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_KILL || terminal.StdoutOffset == nil {
 		t.Fatalf("terminal = %+v, want the result kill with final offsets", terminal)
 	}
 }
@@ -167,7 +167,7 @@ func TestMemohdStopsWhenItsCredentialIsRevoked(t *testing.T) {
 
 func TestMemohdOnlyRecoversForItsOwnRevokedCredential(t *testing.T) {
 	f := newMemohdFixture(t)
-	created, err := f.owner.CreateWorkspace(f.asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: "tenant", Name: "other"})
+	created, err := f.owner.CreateWorkspace(f.asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "other"})
 	otherID := harness.Must(t, created, err).GetWorkspace().GetId()
 	issued, err := f.owner.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: otherID})
 	other := *f
@@ -253,7 +253,7 @@ func TestMemohdDoesNotPassItsCredentialToCommands(t *testing.T) {
 	daemon := f.start(t)
 	terminal := f.runToEnd(t, daemon, "/usr/bin/env")
 	output, err := f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{
-		WorkspaceId: f.workspaceID, ProcessRef: terminal.GetRef(), Channel: string(workspacepub.StreamStdout), MaxBytes: 64 << 10,
+		WorkspaceId: f.workspaceID, ProcessRef: terminal.GetRef(), Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, MaxBytes: 64 << 10,
 	})
 	if got := string(harness.Must(t, output, err).GetData()); !strings.Contains(got, "HOME=") || strings.Contains(got, f.credential.GetToken()) {
 		t.Fatal("the command's environment is empty or contains the credential")
@@ -286,7 +286,7 @@ func newMemohdFixture(t *testing.T, options ...harness.OSSAppOption) *memohdFixt
 		asOwner:   func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) },
 		bin:       buildWorkspaceBinary(t, "./cli/memohd"), stateDir: t.TempDir(),
 	}
-	created, err := f.owner.CreateWorkspace(f.asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: "tenant", Name: "laptop"})
+	created, err := f.owner.CreateWorkspace(f.asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "laptop"})
 	f.workspaceID = harness.Must(t, created, err).GetWorkspace().GetId()
 	issued, err := f.owner.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
 	f.credential = harness.Must(t, issued, err)
@@ -508,7 +508,7 @@ func TestMemohdCustomerExecutionTimeout(t *testing.T) {
 		got = harness.Must(t, resp, readErr).GetProcess()
 		return got.Result != nil
 	})
-	if got.GetResult() != "timeout" || got.ExitCode != nil || got.GetStdoutOffset() != 3 || got.GetKillRequested() {
+	if got.GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_TIMEOUT || got.ExitCode != nil || got.GetStdoutOffset() != 3 || got.GetKillRequested() {
 		t.Fatalf("timed out: %v", got)
 	}
 	waitFor(t, "timeout acknowledgement", func() bool { return f.pendingEvents(t) == 0 })

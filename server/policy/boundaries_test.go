@@ -509,6 +509,15 @@ import _ "github.com/felinics/memoh/v2/server/bootstrap"
 			wantRule: "rule_kernel_no_domain_imports",
 		},
 		{
+			name: "rule_kernel_no_domain_imports_rejects_clikit_importing_business_cli",
+			files: map[string]string{
+				"cli/clikit/bad_memohd.go": `package clikit
+import _ "github.com/felinics/memoh/v2/cli/memohd/internal/daemon"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
 			name: "rule_kernel_no_domain_imports_rejects_server_kernel_importing_clikit",
 			files: map[string]string{
 				"server/kernel/httpkit/bad_clikit.go": `package httpkit

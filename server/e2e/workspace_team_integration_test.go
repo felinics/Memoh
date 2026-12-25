@@ -49,18 +49,18 @@ func TestWorkspaceTeamGrantsFollowIndividualMember(t *testing.T) {
 	processes := workspacev1connect.NewProcessServiceClient(rpc)
 	create := func(name string) string {
 		t.Helper()
-		res, e := f.owner.CreateWorkspace(f.asOwner(), &pb.CreateWorkspaceRequest{Name: name, Ownership: "tenant"})
+		res, e := f.owner.CreateWorkspace(f.asOwner(), &pb.CreateWorkspaceRequest{Name: name, Ownership: pb.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT})
 		return harness.Must(t, res, e).GetWorkspace().GetId()
 	}
 	a, c, b := f.workspaceID, create("hidden"), create("reader")
-	grant := func(id string, user iam.UserID, level string) {
+	grant := func(id string, user iam.UserID, level pb.WorkspaceAccessLevel) {
 		t.Helper()
 		res, e := f.owner.SetWorkspaceAccess(f.asOwner(), &pb.SetWorkspaceAccessRequest{WorkspaceId: id, UserId: user.String(), Access: level})
 		harness.Must(t, res, e)
 	}
-	grant(a, uid, "write_execute")
-	grant(b, uid, "read")
-	grant(a, peerID, "read")
+	grant(a, uid, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE_EXECUTE)
+	grant(b, uid, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ)
+	grant(a, peerID, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ)
 	page := func(token string) *pb.ListWorkspacesResponse {
 		t.Helper()
 		res, e := catalog.ListWorkspaces(asBob, &pb.ListWorkspacesRequest{PageSize: 1, PageToken: token})
@@ -85,7 +85,7 @@ func TestWorkspaceTeamGrantsFollowIndividualMember(t *testing.T) {
 	}
 	_, err = catalog.GetWorkspace(asBob, &pb.GetWorkspaceRequest{WorkspaceId: c})
 	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	_, err = catalog.SetWorkspaceAccess(asBob, &pb.SetWorkspaceAccessRequest{WorkspaceId: a, UserId: peerID.String(), Access: "write"})
+	_, err = catalog.SetWorkspaceAccess(asBob, &pb.SetWorkspaceAccessRequest{WorkspaceId: a, UserId: peerID.String(), Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE})
 	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
 	_, err = catalog.IssueWorkspaceCredential(asBob, &pb.IssueWorkspaceCredentialRequest{WorkspaceId: a})
 	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
@@ -154,14 +154,14 @@ func TestWorkspaceTeamGrantsFollowIndividualMember(t *testing.T) {
 		_, err = api.Open(machine, writable.ID())
 		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	}
-	grant(a, uid, "write")
+	grant(a, uid, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE)
 	if e := writable.Files().WriteFile(ctx, "other", []byte("ok"), 0o600); e != nil {
 		t.Fatal(e)
 	}
 	harness.AssertCode(t, lookup(a), connect.CodePermissionDenied, authctx.CodeForbidden)
 	_, err = writable.Command("true").Spawn(ctx)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	grant(a, uid, "execute")
+	grant(a, uid, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_EXECUTE)
 	if e := lookup(a); e != nil {
 		t.Fatal(e)
 	}
@@ -169,7 +169,7 @@ func TestWorkspaceTeamGrantsFollowIndividualMember(t *testing.T) {
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	read(writable, "changed")
 	prepared := writable.Command("touch", "unexpected")
-	grant(a, uid, "read")
+	grant(a, uid, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ)
 	read(writable, "changed")
 	_, err = prepared.Spawn(ctx)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
@@ -178,7 +178,7 @@ func TestWorkspaceTeamGrantsFollowIndividualMember(t *testing.T) {
 	_, err = cmd.Process.Wait(ctx)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	harness.AssertCode(t, lookup(a), connect.CodePermissionDenied, authctx.CodeForbidden)
-	grant(a, uid, "none")
+	grant(a, uid, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE)
 	_, err = writable.Files().ReadFile(ctx, "marker")
 	_ = apperrtest.RequireCode(t, err, ws.CodeNotFound)
 	for _, item := range page(tokenToA).GetItems() {
@@ -196,7 +196,7 @@ func TestWorkspaceTeamGrantsFollowIndividualMember(t *testing.T) {
 	if f.processCount(t) != 3 {
 		t.Fatal("unexpected command registered")
 	}
-	grant(a, uid, "execute")
+	grant(a, uid, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_EXECUTE)
 	quiet, err := writable.Command("sh", "-c", "printf ready; exec sleep 30").Spawn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -213,14 +213,14 @@ func TestWorkspaceTeamGrantsFollowIndividualMember(t *testing.T) {
 		}
 		if len(chunk.Data) > 0 && !sawOutput {
 			sawOutput = true
-			grant(a, uid, "read")
+			grant(a, uid, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ)
 		}
 	}
 	if !sawOutput || !denied {
 		t.Fatal("silent observation did not stop on downgrade")
 	}
 	status, err := f.processes.GetProcess(f.asOwner(), &pb.GetProcessRequest{WorkspaceId: a, ProcessRef: string(quiet.Ref())})
-	if got := harness.Must(t, status, err).GetProcess(); got.GetKillRequested() || got.GetResult() != "" {
+	if got := harness.Must(t, status, err).GetProcess(); got.GetKillRequested() || got.Result != nil {
 		t.Fatal("revoking the observer stopped the program")
 	}
 	stopped, err := f.processes.KillProcess(f.asOwner(), &pb.KillProcessRequest{WorkspaceId: a, ProcessRef: string(quiet.Ref())})
@@ -231,5 +231,5 @@ func TestWorkspaceTeamGrantsFollowIndividualMember(t *testing.T) {
 		t.Fatal("removed member retained access")
 	}
 	harness.AssertCount(t, f.pg.QueryRow(t.Context(), `SELECT count(*) FROM public.ws_workspace_grants WHERE user_id=$1`, uid.UUID()), 0)
-	grant(b, uid, "none")
+	grant(b, uid, pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE)
 }

@@ -64,11 +64,11 @@ func TestWorkspaceStandaloneEnrollment(t *testing.T) {
 		t.Fatalf("server shutdown: %d", status)
 	}
 	enabled := start(tenant)
-	created, err := owner.CreateWorkspace(asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: "tenant", Name: "builder"})
+	created, err := owner.CreateWorkspace(asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "builder"})
 	id := harness.Must(t, created, err).GetWorkspace().GetId()
 	page, err := owner.ListWorkspaces(asOwner(), &workspacev1.ListWorkspacesRequest{})
 	items := harness.Must(t, page, err).GetItems()
-	if len(items) != 1 || items[0].GetId() != id || items[0].GetEnvironment().GetAvailability() != "offline" {
+	if len(items) != 1 || items[0].GetId() != id || items[0].GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE {
 		t.Fatal("new registration must be discoverable before connecting")
 	}
 	f := &memohdFixture{
@@ -137,7 +137,7 @@ func (f *memohdFixture) checkReenrollment(t *testing.T, base string) {
 		waitFor(t, "registered machine capabilities", func() bool {
 			details, err := f.owner.GetWorkspace(f.asOwner(), &workspacev1.GetWorkspaceRequest{WorkspaceId: f.workspaceID})
 			env := harness.Must(t, details, err).GetWorkspace().GetEnvironment()
-			return env.GetAvailability() == "online" && env.GetProcess() && env.GetFiles()
+			return env.GetAvailability() == workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE && env.GetProcess() && env.GetFiles()
 		})
 		return daemon
 	}
@@ -150,13 +150,13 @@ func (f *memohdFixture) checkReenrollment(t *testing.T, base string) {
 		t.Fatal("revoked machine stayed connected or reconnected")
 	}
 	offline, err := f.owner.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
-	if items := harness.Must(t, offline, err).GetItems(); len(items) != 1 || items[0].GetId() != f.workspaceID || items[0].GetEnvironment().GetAvailability() != "offline" {
+	if items := harness.Must(t, offline, err).GetItems(); len(items) != 1 || items[0].GetId() != f.workspaceID || items[0].GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE {
 		t.Fatal("revocation must leave the offline registration intact")
 	}
 	next := connectMachine()
 	after := f.runToEnd(t, next, "sh", "-c", "echo second >> runs")
 	original := f.waitForProcess(t, before.GetRef())
-	if original.GetResult() != "exit" || original.GetExitCode() != 7 || after.GetRef() == before.GetRef() || after.GetResult() != "exit" || after.ExitCode == nil || after.GetExitCode() != 0 {
+	if original.GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_EXIT || original.GetExitCode() != 7 || after.GetRef() == before.GetRef() || after.GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_EXIT || after.ExitCode == nil || after.GetExitCode() != 0 {
 		t.Fatal("expected distinct results across credential replacement")
 	}
 	if data, err := os.ReadFile(filepath.Join(project, "runs")); err != nil || string(data) != "first\nsecond\n" || f.processCount(t) != 2 {

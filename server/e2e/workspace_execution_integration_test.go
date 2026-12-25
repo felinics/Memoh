@@ -278,20 +278,22 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	observe := func() *workspacev1.Environment {
 		t.Helper()
 		info, getErr := f.owner.GetWorkspace(f.asOwner(), &workspacev1.GetWorkspaceRequest{WorkspaceId: f.workspaceID})
-		if getErr != nil || info.GetWorkspace().GetKind() != "user_machine" || info.GetWorkspace().GetOwnership() != "tenant" || info.GetWorkspace().GetLifecycle() != "registered" {
+		if getErr != nil || info.GetWorkspace().GetKind() != workspacev1.WorkspaceKind_WORKSPACE_KIND_USER_MACHINE || info.GetWorkspace().GetOwnership() != workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT || info.GetWorkspace().GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED {
 			t.Fatal(info, getErr)
 		}
 		return info.GetWorkspace().GetEnvironment()
 	}
-	if env := observe(); env.GetAvailability() != "offline" || env.GetFiles() || env.GetProcess() {
+	if env := observe(); env.GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE || env.GetFiles() || env.GetProcess() {
 		t.Fatal(env)
 	}
 	initial := t.TempDir()
 	plain := f.startAt(t, f.app.Public.URL, "--workdir", initial)
-	waitFor(t, "machine availability without a probe", func() bool { return observe().GetAvailability() == "online" })
+	waitFor(t, "machine availability without a probe", func() bool {
+		return observe().GetAvailability() == workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE
+	})
 	listed, listErr := f.owner.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
 	items := harness.Must(t, listed, listErr).GetItems()
-	if len(items) != 1 || items[0].GetId() != f.workspaceID || items[0].GetEnvironment().GetAvailability() != "online" || !items[0].GetEnvironment().GetProcess() || items[0].GetEnvironment().GetFiles() {
+	if len(items) != 1 || items[0].GetId() != f.workspaceID || items[0].GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE || !items[0].GetEnvironment().GetProcess() || items[0].GetEnvironment().GetFiles() {
 		t.Fatal("the list did not reflect the connected machine's capabilities")
 	}
 	if env := observe(); env.GetOs() != runtime.GOOS || env.GetArch() != runtime.GOARCH || env.GetFiles() || !env.GetProcess() || !env.GetPty() || f.processCount(t) != 0 {
@@ -310,14 +312,14 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 		t.Fatal(code)
 	}
 	waitFor(t, "disconnected machine without stale capabilities", func() bool {
-		return observe().GetAvailability() == "offline"
+		return observe().GetAvailability() == workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE
 	})
 	offline, listErr := f.owner.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
 	remaining := harness.Must(t, offline, listErr).GetItems()
-	if len(remaining) != 1 || remaining[0].GetId() != f.workspaceID || remaining[0].GetKind() != "user_machine" || remaining[0].GetOwnership() != "tenant" || remaining[0].GetLifecycle() != "registered" {
+	if len(remaining) != 1 || remaining[0].GetId() != f.workspaceID || remaining[0].GetKind() != workspacev1.WorkspaceKind_WORKSPACE_KIND_USER_MACHINE || remaining[0].GetOwnership() != workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT || remaining[0].GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED {
 		t.Fatal("disconnect changed the team registration")
 	}
-	if env := remaining[0].GetEnvironment(); env.GetAvailability() != "offline" || env.GetProcess() || env.GetPty() || env.GetFiles() || env.GetOs() != "" || env.GetArch() != "" {
+	if env := remaining[0].GetEnvironment(); env.GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE || env.GetProcess() || env.GetPty() || env.GetFiles() || env.GetOs() != "" || env.GetArch() != "" {
 		t.Fatal("list retained capabilities of the disconnected machine", env)
 	}
 	project := t.TempDir()
@@ -471,18 +473,18 @@ func TestMemohdProcessReferenceAcrossRPCAndWorkspaceAPI(t *testing.T) {
 	}
 	defer p.Detach()
 	input, err := f.processes.SendInput(f.asOwner(), &workspacev1.SendInputRequest{WorkspaceId: f.workspaceID, ProcessRef: string(ref), Data: []byte("input")})
-	if err != nil || input.GetOutcome() != "ok" {
+	if err != nil || input.GetOutcome() != workspacev1.InputOutcome_INPUT_OUTCOME_OK {
 		t.Fatal(input, err)
 	}
 	closed, err := f.processes.CloseStdin(f.asOwner(), &workspacev1.CloseStdinRequest{WorkspaceId: f.workspaceID, ProcessRef: string(ref)})
-	if err != nil || closed.GetOutcome() != "ok" {
+	if err != nil || closed.GetOutcome() != workspacev1.InputOutcome_INPUT_OUTCOME_OK {
 		t.Fatal(closed, err)
 	}
 	got := f.waitForProcess(t, string(ref))
 	if got.GetExitCode() != 13 || got.GetRef() != string(ref) || got.GetPtySize() != nil {
 		t.Fatal(got)
 	}
-	out, err := f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{WorkspaceId: f.workspaceID, ProcessRef: string(ref), Channel: "stdout", MaxBytes: 128})
+	out, err := f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{WorkspaceId: f.workspaceID, ProcessRef: string(ref), Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, MaxBytes: 128})
 	if err != nil || string(out.GetData()) != "out:input" || !out.GetEof() {
 		t.Fatalf("actual output: %v %v", out, err)
 	}
@@ -590,7 +592,7 @@ func checkProcessResume(t *testing.T, f *memohdFixture, hints <-chan workspace.P
 		t.Fatalf("wait with open stdin: %v", err)
 	}
 	closed, err := f.processes.CloseStdin(f.asOwner(), &workspacev1.CloseStdinRequest{WorkspaceId: f.workspaceID, ProcessRef: string(ref)})
-	if err != nil || closed.GetOutcome() != "ok" {
+	if err != nil || closed.GetOutcome() != workspacev1.InputOutcome_INPUT_OUTCOME_OK {
 		t.Fatal(closed, err)
 	}
 	var hint workspace.ProcessResultAvailableV1

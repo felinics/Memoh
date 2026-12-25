@@ -4,202 +4,159 @@ package connect_test
 
 import (
 	"context"
-	"errors"
-	"io/fs"
-	"maps"
 	"strings"
 	"testing"
 	"time"
 	"uuid"
 
-	"github.com/felinics/memoh/v2/cli/memohd/internal/proc/proctest"
-	"github.com/felinics/memoh/v2/server/domains/workspace/linktest"
-	"github.com/felinics/memoh/v2/server/domains/workspace/public"
-	"github.com/felinics/memoh/v2/server/kernel/authctx"
-	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 )
 
-func historyWorkspace(t *testing.T) (context.Context, public.Workspace) {
-	t.Helper()
-	srv := linktest.New(t)
-	stop := runDaemonUntil(t, srv, t.TempDir())
-	t.Cleanup(stop)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	t.Cleanup(cancel)
-	ctx = authctx.WithContext(ctx, authctxtest.Customer(uuid.NewV7(), srv.TenantID, public.PermRead, public.PermExecute, public.PermTeam))
-	if !proctest.Eventually(10*time.Second, func() bool {
-		_, err := srv.Daemon.CurrentBoot(ctx, srv.TenantID, srv.WorkspaceID)
-		return err == nil
-	}) {
-		t.Fatal("daemon did not connect")
-	}
-	ws, err := srv.API.Open(ctx, srv.WorkspaceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ctx, ws
-}
-
-func TestOfflineAttachmentResumesTheSamePipeAfterReconnect(t *testing.T) {
-	srv := linktest.New(t)
-	dialer := &dropReply{Dialer: newDialer(srv, srv.Workspace), server: srv}
-	stop := runWithDialer(t, srv.Workspace, t.TempDir(), dialer)
+func TestOfflinePipeResumesAfterReconnectOverWebSocket(t *testing.T) {
+	t.Parallel()
+	srv := newTestLinkServer(t)
+	dialer := &dropReply{Dialer: srv.NewDialer(), server: srv}
+	stop := runWithDialer(t, srv.testWorkspace, t.TempDir(), dialer)
 	defer stop()
-	awaitRoute(t, srv)
+	srv.AwaitRoute(t, srv.WorkspaceID)
+
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	ctx = authctx.WithContext(ctx, authctxtest.Customer(uuid.NewV7(), srv.TenantID, public.PermRead, public.PermExecute, public.PermTeam))
-	before, err := srv.Daemon.CurrentBoot(ctx, srv.TenantID, srv.WorkspaceID)
-	if err != nil {
-		t.Fatal(err)
+	beforeBoot, beforeEpoch, ok := srv.CurrentBoot(srv.WorkspaceID)
+	if !ok {
+		t.Fatal("missing initial route")
 	}
-	ws, err := srv.API.Open(ctx, srv.WorkspaceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := ws.Command("/bin/sh", "-c", "printf ready; cat; exit 7").Spawn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var prefix strings.Builder
-	for out, readErr := range p.Output(ctx) {
-		if readErr != nil || out.Stream != public.StreamStdout {
-			t.Fatalf("initial output: %v, %v", out, readErr)
-		}
-		prefix.Write(out.Data)
-		if prefix.Len() >= len("ready") {
-			break
-		}
-	}
-	ref, from := p.Ref(), p.Offsets()
-	if prefix.String() != "ready" || from[public.StreamStdout] != 5 {
-		t.Fatalf("prefix %q at %v", prefix.String(), from)
-	}
+
+	id := srv.Spawn(t, &linkv1.Command{
+		Argv:  []string{"/bin/sh", "-c", "printf ready; cat; exit 7"},
+		Stdin: true,
+	})
+	eventually(t, "initial prefix ready", func() bool {
+		return string(srv.Output(id, linkv1.Channel_CHANNEL_STDOUT)) == "ready"
+	})
+
 	srv.SetOffline(true)
 	eventually(t, "the old route to close", func() bool {
-		_, routeErr := srv.Daemon.CurrentBoot(ctx, srv.TenantID, srv.WorkspaceID)
-		return routeErr != nil
+		_, _, online := srv.CurrentBoot(srv.WorkspaceID)
+		return !online
 	})
-	short, end := context.WithTimeout(ctx, 100*time.Millisecond)
-	_, err = p.Wait(short)
-	end()
-	p.Detach()
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("offline wait: %v", err)
-	}
-	reopened, err := srv.API.Open(ctx, srv.WorkspaceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	next, err := reopened.Attach(ctx, ref, from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer next.Detach()
 	srv.SetOffline(false)
-	awaitRoute(t, srv)
-	after, err := srv.Daemon.CurrentBoot(ctx, srv.TenantID, srv.WorkspaceID)
-	if err != nil || after.Sequence != before.Sequence || after.Epoch <= before.Epoch {
-		t.Fatalf("expected a new connection on the original run: %v", err)
+	srv.AwaitRoute(t, srv.WorkspaceID)
+
+	afterBoot, afterEpoch, ok := srv.CurrentBoot(srv.WorkspaceID)
+	if !ok || afterBoot != beforeBoot || afterEpoch <= beforeEpoch {
+		t.Fatalf("expected reconnect on same boot: before=(%d,%d) after=(%d,%d)", beforeBoot, beforeEpoch, afterBoot, afterEpoch)
 	}
-	if err = next.SendInput(ctx, []byte("continued")); err != nil {
-		t.Fatal(err)
+
+	reply, err := srv.CallCommand(ctx, srv.WorkspaceID, &linkv1.Command{
+		Kind:       linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN,
+		TerminalId: id,
+		WriteId:    uuid.NewV7().String(),
+		Data:       []byte("continued"),
+	})
+	if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
+		t.Fatalf("write after reconnect = (%v, %v)", reply, err)
 	}
-	if err = next.CloseStdin(ctx); err != nil {
-		t.Fatal(err)
+	reply, err = srv.CallCommand(ctx, srv.WorkspaceID, &linkv1.Command{
+		Kind:       linkv1.CommandKind_COMMAND_KIND_CLOSE_STDIN,
+		TerminalId: id,
+	})
+	if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
+		t.Fatalf("close stdin after reconnect = (%v, %v)", reply, err)
 	}
+
+	ev := srv.WaitResult(t, id)
+	if ev.GetResult() != linkv1.ResultKind_RESULT_KIND_EXIT || ev.GetExitCode() != 7 {
+		t.Fatalf("exit = %+v, want 7", ev)
+	}
+
 	var tail strings.Builder
-	for out, readErr := range next.Output(ctx) {
-		if readErr != nil || out.Stream != public.StreamStdout {
-			t.Fatalf("resumed output: %v, %v", out, readErr)
+	offset := int64(5)
+	for {
+		out, readErr := srv.CallCommand(ctx, srv.WorkspaceID, &linkv1.Command{
+			Kind:       linkv1.CommandKind_COMMAND_KIND_READ_OUTPUT,
+			TerminalId: id,
+			Channel:    linkv1.Channel_CHANNEL_STDOUT,
+			Offset:     offset,
+			Limit:      64,
+		})
+		if readErr != nil || out.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
+			t.Fatalf("read tail = (%v, %v)", out, readErr)
 		}
-		tail.Write(out.Data)
+		if len(out.GetOutput()) == 0 {
+			break
+		}
+		tail.Write(out.GetOutput())
+		offset += int64(len(out.GetOutput()))
 	}
-	state, err := next.Wait(ctx)
-	if err != nil || state == nil || state.ExitCode != 7 || next.Ref() != ref || tail.String() != "continued" || dialer.spawns.Load() != 1 {
-		t.Fatalf("after reconnect: output=%q state=%v spawns=%d err=%v", tail.String(), state, dialer.spawns.Load(), err)
+	if tail.String() != "continued" || dialer.spawns.Load() != 1 {
+		t.Fatalf("tail=%q spawns=%d", tail.String(), dialer.spawns.Load())
 	}
 }
 
-func TestReadSavedOutputAfterWaitWithoutAdvancingLiveCursors(t *testing.T) {
+func TestReadSavedOutputAfterExitOverWebSocket(t *testing.T) {
 	t.Parallel()
-	ctx, ws := historyWorkspace(t)
-	p, err := ws.Command("/bin/sh", "-c", "printf abcdef; printf XYZ >&2; exit 17").Spawn(ctx)
-	if err != nil {
-		t.Fatal(err)
+	srv := newTestLinkServer(t)
+	stop := runDaemonUntil(t, srv.testWorkspace, t.TempDir())
+	defer stop()
+
+	id := srv.Spawn(t, &linkv1.Command{
+		Argv: []string{"/bin/sh", "-c", "printf abcdef; printf XYZ >&2; exit 17"},
+	})
+	ev := srv.WaitResult(t, id)
+	if ev.GetResult() != linkv1.ResultKind_RESULT_KIND_EXIT || ev.GetExitCode() != 17 {
+		t.Fatalf("exit = %+v", ev)
 	}
-	defer p.Detach()
-	state, err := p.Wait(ctx)
-	if err != nil || state == nil || state.ExitCode != 17 {
-		t.Fatalf("exit = %+v, %v", state, err)
-	}
-	r, ok := p.(public.OutputReader)
-	if !ok {
-		t.Fatal("no output history on a pipe process")
-	}
-	before := p.Offsets()
+
 	for _, tc := range []struct {
-		stream        public.Stream
+		channel       linkv1.Channel
 		offset, limit int64
 		want          string
-		eof           bool
 	}{
-		{public.StreamStdout, 2, 2, "cd", false},
-		{public.StreamStderr, 1, 10, "YZ", true},
-		{public.StreamStdout, 0, 6, "abcdef", true},
-		{public.StreamStdout, 6, 1, "", true},
-		{public.StreamStderr, 0, 1, "X", false},
+		{linkv1.Channel_CHANNEL_STDOUT, 2, 2, "cd"},
+		{linkv1.Channel_CHANNEL_STDERR, 1, 10, "YZ"},
+		{linkv1.Channel_CHANNEL_STDOUT, 0, 6, "abcdef"},
+		{linkv1.Channel_CHANNEL_STDOUT, 6, 1, ""},
+		{linkv1.Channel_CHANNEL_STDERR, 0, 1, "X"},
 	} {
-		chunk, readErr := r.ReadOutput(ctx, tc.stream, tc.offset, tc.limit)
-		if readErr != nil || chunk.Stream != tc.stream || chunk.Offset != tc.offset || string(chunk.Data) != tc.want || chunk.EOF != tc.eof || chunk.Lost != 0 {
-			t.Fatalf("read %+v = %+v, %v", tc, chunk, readErr)
+		reply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
+			Kind:       linkv1.CommandKind_COMMAND_KIND_READ_OUTPUT,
+			TerminalId: id,
+			Channel:    tc.channel,
+			Offset:     tc.offset,
+			Limit:      int32(tc.limit),
+		})
+		if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK || string(reply.GetOutput()) != tc.want {
+			t.Fatalf("read %+v = (%v, %v), want %q", tc, reply, err, tc.want)
 		}
-	}
-	if chunk, err := r.ReadOutput(ctx, public.StreamStdout, 7, 1); !errors.Is(err, fs.ErrInvalid) || chunk.EOF {
-		t.Fatalf("past end: %+v, %v", chunk, err)
-	}
-	if !maps.Equal(before, p.Offsets()) {
-		t.Fatal("reading history advanced the live cursor")
-	}
-	got := map[public.Stream]string{}
-	for chunk, readErr := range p.Output(ctx) {
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		got[chunk.Stream] += string(chunk.Data)
-	}
-	if got[public.StreamStdout] != "abcdef" || got[public.StreamStderr] != "XYZ" {
-		t.Fatalf("live output = %v", got)
-	}
-	if chunk, err := r.ReadOutput(ctx, public.StreamStdout, 0, 1); err != nil || string(chunk.Data) != "a" {
-		t.Fatalf("read after drain: %+v, %v", chunk, err)
 	}
 }
 
-func TestSavedOutputReadsDaemonFilesBeyondTheCachedPrefix(t *testing.T) {
+func TestSavedOutputReadsDaemonFilesBeyondOneMiB(t *testing.T) {
 	t.Parallel()
-	ctx, ws := historyWorkspace(t)
-	p, err := ws.Command("/bin/sh", "-c", "dd if=/dev/zero bs=65536 count=17 2>/dev/null && printf 'tail'").Spawn(ctx)
-	if err != nil {
-		t.Fatal(err)
+	srv := newTestLinkServer(t)
+	stop := runDaemonUntil(t, srv.testWorkspace, t.TempDir())
+	defer stop()
+
+	id := srv.Spawn(t, &linkv1.Command{
+		Argv: []string{"/bin/sh", "-c", "dd if=/dev/zero bs=65536 count=17 2>/dev/null && printf 'tail'"},
+	})
+	ev := srv.WaitResult(t, id)
+	if ev.GetResult() != linkv1.ResultKind_RESULT_KIND_EXIT || ev.GetExitCode() != 0 {
+		t.Fatalf("exit = %+v", ev)
 	}
-	defer p.Detach()
-	state, err := p.Wait(ctx)
-	if err != nil || !state.Success() {
-		t.Fatalf("exit = %+v, %v", state, err)
-	}
-	r, ok := p.(public.OutputReader)
-	if !ok {
-		t.Fatal("missing output history")
-	}
+
 	const tailAt = 17 * 65536
 	for range 2 {
-		got, readErr := r.ReadOutput(ctx, public.StreamStdout, tailAt, 16)
-		if readErr != nil || !got.EOF || got.Offset != tailAt || string(got.Data) != "tail" {
-			t.Fatalf("tail = %+v, %v", got, readErr)
+		reply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
+			Kind:       linkv1.CommandKind_COMMAND_KIND_READ_OUTPUT,
+			TerminalId: id,
+			Channel:    linkv1.Channel_CHANNEL_STDOUT,
+			Offset:     tailAt,
+			Limit:      16,
+		})
+		if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK || string(reply.GetOutput()) != "tail" {
+			t.Fatalf("tail = (%v, %v), want tail", reply, err)
 		}
-	}
-	if p.Offsets()[public.StreamStdout] != 0 {
-		t.Fatal("a random file read consumed the live stream")
 	}
 }

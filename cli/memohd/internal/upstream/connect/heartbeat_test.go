@@ -8,34 +8,37 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/cli/memohd/internal/proc/proctest"
-	"github.com/felinics/memoh/v2/server/domains/workspace/linktest"
 )
 
 func TestDaemonReconnectsWhenTheNetworkVanishes(t *testing.T) {
-	srv := linktest.New(t)
-	srv.SetSilenceLimit(t, 500*time.Millisecond)
-	_ = runDaemon(t, srv, t.TempDir())
+	t.Parallel()
+	srv := newTestLinkServer(t)
+	srv.SetSilenceLimit(500 * time.Millisecond)
+	stop := runDaemonUntil(t, srv.testWorkspace, t.TempDir())
+	defer stop()
+
 	first := filepath.Join(t.TempDir(), "pid")
-	firstID := startCommand(t, srv, first)
+	firstID := startLoopCommand(t, srv, first)
 	pid := proctest.WaitForPID(t, first, 10*time.Second)
 
-	// An idle connection outlives the limit.
+	// An idle connection outlives the silence limit via heartbeats.
 	time.Sleep(time.Second)
-	if _, err := srv.Daemon.CurrentBoot(t.Context(), srv.TenantID, srv.WorkspaceID); err != nil {
-		t.Fatalf("the idle connection was ended: %v", err)
+	if _, _, ok := srv.CurrentBoot(srv.WorkspaceID); !ok {
+		t.Fatal("the idle connection was ended")
 	}
 
 	srv.StallConnections()
 	eventually(t, "the silent connection to end", func() bool {
-		_, err := srv.Daemon.CurrentBoot(t.Context(), srv.TenantID, srv.WorkspaceID)
-		return err != nil
+		_, _, ok := srv.CurrentBoot(srv.WorkspaceID)
+		return !ok
 	})
+
 	second := filepath.Join(t.TempDir(), "pid")
-	secondID := startCommand(t, srv, second)
+	secondID := startLoopCommand(t, srv, second)
 	secondPID := proctest.WaitForPID(t, second, 10*time.Second)
 	if !proctest.Running(t, pid) {
 		t.Fatal("reconnecting ended the running command")
 	}
-	stopTestCommand(t, srv, firstID, pid)
-	stopTestCommand(t, srv, secondID, secondPID)
+	stopLoopCommand(t, srv, firstID, pid)
+	stopLoopCommand(t, srv, secondID, secondPID)
 }

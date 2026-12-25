@@ -106,8 +106,6 @@ func isKernelForbiddenImportPath(relPath, pkgPath string) bool {
 		ossModulePath + "/server/domains",
 		ossModulePath + "/server/bootstrap",
 		ossModulePath + "/server/cmd",
-		ossModulePath + "/cli/memoh",
-		ossModulePath + "/cli/memohcli",
 	} {
 		if matchesPackagePrefix(pkgPath, prefix) {
 			return true
@@ -117,8 +115,10 @@ func isKernelForbiddenImportPath(relPath, pkgPath string) bool {
 	isTest := strings.HasSuffix(relPath, "_test.go")
 	isServerKernel := relPath == "server/kernel" || strings.HasPrefix(relPath, "server/kernel/")
 
-	if isServerKernel && matchesPackagePrefix(pkgPath, ossModulePath+"/cli") {
-		return true
+	if matchesPackagePrefix(pkgPath, ossModulePath+"/cli") {
+		if isServerKernel || !matchesPackagePrefix(pkgPath, ossModulePath+"/cli/clikit") {
+			return true
+		}
 	}
 
 	if matchesPackagePrefix(pkgPath, ossModulePath+"/server/db") {

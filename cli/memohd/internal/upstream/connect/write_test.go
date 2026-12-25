@@ -10,14 +10,14 @@ import (
 	"testing"
 	"uuid"
 
+	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/cli/memohd/internal/upstream"
-	"github.com/felinics/memoh/v2/server/domains/workspace/linktest"
 )
 
 // dropReply cuts the actual WebSocket immediately before a successful reply.
 type dropReply struct {
 	upstream.Dialer
-	server *linktest.Server
+	server *testLinkServer
 	armed  atomic.Bool
 	spawns atomic.Int32
 }
@@ -53,53 +53,78 @@ func (c droppingConn) Reply(ctx context.Context, reply upstream.Reply) error {
 }
 
 func TestAppliedWriteSurvivesALostReplyAndReconnect(t *testing.T) {
-	srv := linktest.New(t)
-	dialer := &dropReply{Dialer: newDialer(srv, srv.Workspace), server: srv}
-	stop := runWithDialer(t, srv.Workspace, t.TempDir(), dialer)
+	t.Parallel()
+	srv := newTestLinkServer(t)
+	dialer := &dropReply{Dialer: srv.NewDialer(), server: srv}
+	stop := runWithDialer(t, srv.testWorkspace, t.TempDir(), dialer)
 	defer stop()
-	awaitRoute(t, srv)
+	srv.AwaitRoute(t, srv.WorkspaceID)
+
 	marker := filepath.Join(t.TempDir(), "received")
-	in := srv.Attempt("/bin/sh", "-c", `while read -r line; do [ "$line" = done ] && exit 0; echo "$line" >> "$0"; done`, marker)
-	in.PTY.Rows, in.PTY.Cols = 24, 80
-	record, launchErr := srv.API.Launch(srv.Manager(t.Context()), in)
-	if launchErr != nil {
-		t.Fatal(launchErr)
+	id := srv.Spawn(t, &linkv1.Command{
+		Kind:    linkv1.CommandKind_COMMAND_KIND_SPAWN_PTY,
+		Argv:    []string{"/bin/sh", "-c", `while read -r line; do [ "$line" = done ] && exit 0; echo "$line" >> "$0"; done`, marker},
+		PtySize: &linkv1.PtySize{Rows: 24, Cols: 80},
+	})
+	beforeBoot, _, ok := srv.CurrentBoot(srv.WorkspaceID)
+	if !ok {
+		t.Fatal("missing active boot")
 	}
-	id := record.ID.String()
-	before, beforeErr := srv.Daemon.CurrentBoot(t.Context(), srv.TenantID, srv.WorkspaceID)
-	if beforeErr != nil {
-		t.Fatal(beforeErr)
-	}
-	key, data := uuid.NewV7(), []byte("payload\n")
+
+	key, data := uuid.NewV7().String(), []byte("payload\n")
 	dialer.armed.Store(true)
-	if got, err := srv.API.SendPTYInput(t.Context(), record, key, data); err != nil || got != "unknown" || dialer.armed.Load() {
-		t.Fatalf("write with lost reply = %q, %v, want unknown after dropping the reply", got, err)
+	if _, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
+		Kind:          linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN,
+		TerminalId:    id,
+		StartSequence: beforeBoot,
+		WriteId:       key,
+		Data:          data,
+	}); err == nil || dialer.armed.Load() {
+		t.Fatalf("write with lost reply = %v, want connection error after dropping reply", err)
 	}
+
 	eventually(t, "the shell to receive the first write while disconnected", func() bool {
 		seen, readErr := os.ReadFile(marker)
-		_, routeErr := srv.Daemon.CurrentBoot(t.Context(), srv.TenantID, srv.WorkspaceID)
-		return routeErr != nil && readErr == nil && string(seen) == "payload\n"
+		_, _, online := srv.CurrentBoot(srv.WorkspaceID)
+		return !online && readErr == nil && string(seen) == "payload\n"
 	})
+
 	srv.SetOffline(false)
-	awaitRoute(t, srv)
-	after, afterErr := srv.Daemon.CurrentBoot(t.Context(), srv.TenantID, srv.WorkspaceID)
-	if afterErr != nil || after.Sequence != before.Sequence {
-		t.Fatalf("boot changed from %d to %d: %v", before.Sequence, after.Sequence, afterErr)
+	srv.AwaitRoute(t, srv.WorkspaceID)
+	afterBoot, _, ok := srv.CurrentBoot(srv.WorkspaceID)
+	if !ok || afterBoot != beforeBoot {
+		t.Fatalf("boot changed from %d to %d (ok=%t)", beforeBoot, afterBoot, ok)
 	}
-	if got, err := srv.API.SendPTYInput(t.Context(), record, key, data); err != nil || got != "ok" {
-		t.Fatalf("retry = %q, %v, want ok", got, err)
+
+	// Resending the same WriteId after reconnect is deduplicated by memohd.
+	reply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
+		Kind:          linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN,
+		TerminalId:    id,
+		StartSequence: beforeBoot,
+		WriteId:       key,
+		Data:          data,
+	})
+	if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
+		t.Fatalf("retry write = (%v, %v), want OK", reply, err)
 	}
-	key, data = uuid.NewV7(), []byte("done\n")
-	if got, err := srv.API.SendPTYInput(t.Context(), record, key, data); err != nil || got != "ok" {
-		t.Fatalf("final write = %q, %v, want ok", got, err)
+
+	reply, err = srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
+		Kind:          linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN,
+		TerminalId:    id,
+		StartSequence: beforeBoot,
+		WriteId:       uuid.NewV7().String(),
+		Data:          []byte("done\n"),
+	})
+	if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
+		t.Fatalf("final write = (%v, %v), want OK", reply, err)
 	}
-	waitResult(t, srv, id)
+
+	ev := srv.WaitResult(t, id)
 	if got := dialer.spawns.Load(); got != 1 {
 		t.Fatalf("input retry caused %d spawn deliveries, want one", got)
 	}
-	stored, lookupErr := srv.Lookup(t.Context(), id)
-	if lookupErr != nil || stored.Result == nil || stored.Result.Result != "exit" || stored.Result.ExitCode == nil || *stored.Result.ExitCode != 0 {
-		t.Fatalf("shell result = %+v, %v, want exit 0", stored.Result, lookupErr)
+	if ev.GetResult() != linkv1.ResultKind_RESULT_KIND_EXIT || ev.ExitCode == nil || ev.GetExitCode() != 0 {
+		t.Fatalf("shell result = %+v, want exit 0", ev)
 	}
 	if seen, err := os.ReadFile(marker); err != nil || string(seen) != "payload\n" {
 		t.Fatalf("received %q, %v, want one line", seen, err)

@@ -37,7 +37,7 @@ func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
 	invite, err := a.CreateTenantInvitation(asAdmin(), &iamv1.CreateTenantInvitationRequest{Email: "device@example.com", Role: string(iam.RoleMember)})
 	member := registerPasswordUser(t, b, "device@example.com", selfHostMemberPassword, "Member", extractInviteToken(t, harness.Must(t, invite, err).GetManualInvitePath()))
 	other := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(a.Client, app.Public.URL))
-	team, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "team", Ownership: "tenant"})
+	team, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "team", Ownership: pb.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT})
 	harness.Must(t, team, err)
 	personal, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "private"})
 	privateID, err := ws.ParseWorkspaceID(harness.Must(t, personal, err).GetWorkspace().GetId())
@@ -97,12 +97,12 @@ func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
 		})
 	}
 	t.Run("session retains only the explicit grant", func(t *testing.T) {
-		setAccess := func(access string) {
+		setAccess := func(access pb.WorkspaceAccessLevel) {
 			t.Helper()
 			resp, grantErr := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: uid.String(), Access: access})
 			harness.Must(t, resp, grantErr)
 		}
-		setAccess("read")
+		setAccess(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ)
 		setRole(iam.RoleAdmin)
 		// A prior member grant is not an owner-imposed administrator ceiling.
 		promoted := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(b.Client, app.Public.URL))
@@ -121,7 +121,7 @@ func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
 		}
 		_, err := cmd.Spawn(ctx)
 		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-		setAccess("none")
+		setAccess(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE)
 		_, err = env.Environment(ctx)
 		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	})
@@ -130,15 +130,15 @@ func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
 		asManager := harness.BrowserTenantContext(t.Context(), b, tenant)
 		rpc := rpckit.NewClient(b.Client, app.Public.URL)
 		manager := workspacev1connect.NewWorkspaceServiceClient(rpc)
-		adjust := func(access string) {
+		adjust := func(access pb.WorkspaceAccessLevel) {
 			t.Helper()
 			changed, e := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: uid.String(), Access: access})
 			harness.Must(t, changed, e)
 		}
-		adjust("inherit")
-		extra, e := manager.CreateWorkspace(asManager, &pb.CreateWorkspaceRequest{Name: "unrestricted", Ownership: "tenant"})
+		adjust(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_INHERIT)
+		extra, e := manager.CreateWorkspace(asManager, &pb.CreateWorkspaceRequest{Name: "unrestricted", Ownership: pb.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT})
 		unrestricted := harness.Must(t, extra, e).GetWorkspace().GetId()
-		_, e = manager.SetWorkspaceAccess(asManager, &pb.SetWorkspaceAccessRequest{WorkspaceId: unrestricted, UserId: admin.GetUser().GetId(), Access: "none"})
+		_, e = manager.SetWorkspaceAccess(asManager, &pb.SetWorkspaceAccessRequest{WorkspaceId: unrestricted, UserId: admin.GetUser().GetId(), Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE})
 		harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
 		rename := func(id string) error {
 			_, renameErr := manager.RenameWorkspace(asManager, &pb.RenameWorkspaceRequest{WorkspaceId: id, Name: "managed"})
@@ -153,7 +153,7 @@ func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
 		}
 		session := authctxtest.WithCustomer(t.Context(), uid.UUID(), tid.UUID(), ws.DefaultOwnerPermissions()...)
 		pat := authctxtest.WithMachine(t.Context(), uid.UUID(), tid.UUID(), authctx.CredentialPAT, ws.PermRead, ws.PermExecute, ws.PermTeam)
-		adjust("read")
+		adjust(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ)
 		harness.AssertCode(t, rename(wid.String()), connect.CodePermissionDenied, authctx.CodeForbidden)
 		if e = rename(unrestricted); e != nil {
 			t.Fatal(e)
@@ -163,7 +163,7 @@ func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
 		_, e = manager.IssueWorkspaceCredential(asManager, &pb.IssueWorkspaceCredentialRequest{WorkspaceId: wid.String()})
 		harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
 		for _, target := range []string{uid.String(), iam.NewUserID().String()} {
-			_, e = manager.SetWorkspaceAccess(asManager, &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: target, Access: "inherit"})
+			_, e = manager.SetWorkspaceAccess(asManager, &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: target, Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_INHERIT})
 			harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
 		}
 		for _, ctx := range []context.Context{session, pat} {
@@ -182,7 +182,7 @@ func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
 		harness.Must(t, item, e)
 		_, e = workspacev1connect.NewProcessServiceClient(machineRPC).SpawnProcess(keyCtx, &pb.SpawnProcessRequest{WorkspaceId: wid.String(), Argv: []string{"true"}})
 		harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
-		adjust("none")
+		adjust(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE)
 		for _, ctx := range []context.Context{session, pat} {
 			_, e = api.Open(ctx, wid)
 			_ = apperrtest.RequireCode(t, e, ws.CodeNotFound)
@@ -199,7 +199,7 @@ func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
 				t.Fatal("denied workspace leaked into pages")
 			}
 		}
-		adjust("inherit")
+		adjust(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_INHERIT)
 		if e = rename(wid.String()); e != nil {
 			t.Fatal("default management not restored", e)
 		}
@@ -253,7 +253,7 @@ func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
 		hidden()
 		_, e = reader.Environment(session)
 		_ = apperrtest.RequireCode(t, e, authctx.CodeForbidden)
-		revoke, e := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: uid.String(), Access: "none"})
+		revoke, e := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: uid.String(), Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE})
 		harness.Must(t, revoke, e)
 		change(false)
 		hidden()
@@ -286,7 +286,7 @@ func personalLifecycle(t *testing.T, action string) {
 	other, owner := workspacev1connect.NewWorkspaceServiceClient(ar), workspacev1connect.NewWorkspaceServiceClient(br)
 	created, err := owner.CreateWorkspace(asMember(), &pb.CreateWorkspaceRequest{Name: "personal"})
 	item := harness.Must(t, created, err).GetWorkspace()
-	if item.GetOwnership() != "personal" {
+	if item.GetOwnership() != pb.WorkspaceOwnership_WORKSPACE_OWNERSHIP_PERSONAL {
 		t.Fatal("default is not private")
 	}
 	id := item.GetId()
@@ -305,12 +305,19 @@ func personalLifecycle(t *testing.T, action string) {
 	revoke := &pb.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()}
 	_, err = other.RevokeWorkspaceCredential(asAdmin(), revoke)
 	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	grant := func(user, level string) error {
+	grant := func(user string, level pb.WorkspaceAccessLevel) error {
 		_, e := owner.SetWorkspaceAccess(asMember(), &pb.SetWorkspaceAccessRequest{WorkspaceId: id, UserId: user, Access: level})
 		return e
 	}
-	harness.AssertCode(t, grant(iam.NewUserID().String(), "write"), connect.CodePermissionDenied, authctx.CodeForbidden)
-	for _, level := range []string{"read", "write", "execute", "write_execute", "none", "inherit"} {
+	harness.AssertCode(t, grant(iam.NewUserID().String(), pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE), connect.CodePermissionDenied, authctx.CodeForbidden)
+	for _, level := range []pb.WorkspaceAccessLevel{
+		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ,
+		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE,
+		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_EXECUTE,
+		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE_EXECUTE,
+		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE,
+		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_INHERIT,
+	} {
 		harness.AssertCode(t, grant(admin.GetUser().GetId(), level), connect.CodePermissionDenied, authctx.CodeForbidden)
 	}
 	pg := app.Stack.DB.OpenSuperuser(t)
@@ -333,9 +340,9 @@ func personalLifecycle(t *testing.T, action string) {
 	}
 	_, err = other.GetWorkspace(asAdmin(), get)
 	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	_, err = other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: id, UserId: member.GetUser().GetId(), Access: "write"})
+	_, err = other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: id, UserId: member.GetUser().GetId(), Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE})
 	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	team, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "team", Ownership: "tenant"})
+	team, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "team", Ownership: pb.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT})
 	harness.Must(t, team, err)
 	extra, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "private"})
 	extraID := harness.Must(t, extra, err).GetWorkspace().GetId()
@@ -411,7 +418,7 @@ func personalLifecycle(t *testing.T, action string) {
 	harness.Must(t, replacement, err)
 	kept, err := other.IssueWorkspaceCredential(asAdmin(), &pb.IssueWorkspaceCredentialRequest{WorkspaceId: team.GetWorkspace().GetId()})
 	harness.Must(t, kept, err)
-	shared, err := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: team.GetWorkspace().GetId(), UserId: member.GetUser().GetId(), Access: "read"})
+	shared, err := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: team.GetWorkspace().GetId(), UserId: member.GetUser().GetId(), Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ})
 	harness.Must(t, shared, err)
 	if action == "erase" {
 		browserCtx := harness.BrowserContext(t.Context(), b)

@@ -3,73 +3,113 @@
 package connect_test
 
 import (
+	"errors"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/cli/memohd/internal/proc/proctest"
-	"github.com/felinics/memoh/v2/server/domains/workspace/linktest"
+	"github.com/felinics/memoh/v2/cli/memohd/internal/upstream"
 )
 
 func TestKillRequestedWhileOfflineIsCarriedOutAfterReconnecting(t *testing.T) {
-	srv := linktest.New(t)
-	runDaemon(t, srv, t.TempDir())
+	t.Parallel()
+	srv := newTestLinkServer(t)
+	stop := runDaemonUntil(t, srv.testWorkspace, t.TempDir())
+	defer stop()
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	id := startCommand(t, srv, pidFile)
+	id := startLoopCommand(t, srv, pidFile)
 	pid := proctest.WaitForPID(t, pidFile, 10*time.Second)
 
 	srv.SetOffline(true)
-	got, err := srv.API.KillProcess(t.Context(), srv.Record(t, id))
-	if err != nil || !got.KillRequested || got.Result != nil {
-		t.Fatalf("KillTerminal = (%+v, %v), want a stored request without a result", got, err)
-	}
+	eventually(t, "disconnection", func() bool {
+		_, _, ok := srv.CurrentBoot(srv.WorkspaceID)
+		return !ok
+	})
 	if !proctest.Running(t, pid) {
-		t.Fatal("the command ended before the daemon could know about the request")
+		t.Fatal("the command ended before the daemon could know about the kill request")
 	}
+
+	var killOnce sync.Once
+	srv.mu.Lock()
+	srv.onHello = func(_ string, conn *peerConn, hello *linkv1.Hello) {
+		if slices.Contains(hello.GetLiveTerminalIds(), id) {
+			killOnce.Do(func() {
+				_, _ = conn.callCommand(t.Context(), &linkv1.Command{
+					Kind:       linkv1.CommandKind_COMMAND_KIND_KILL,
+					TerminalId: id,
+				})
+			})
+		}
+	}
+	srv.mu.Unlock()
+
 	srv.SetOffline(false)
-	eventually(t, "the kill result", func() bool { return resultOf(t, srv, id) == "kill" })
+	ev := srv.WaitResult(t, id)
+	if ev.GetResult() != linkv1.ResultKind_RESULT_KIND_KILL {
+		t.Fatalf("result = %v, want kill", ev)
+	}
 	if proctest.Running(t, pid) {
 		t.Fatalf("process %d is still running", pid)
 	}
 }
 
-// The newer daemon has another state directory and knows nothing about the
-// terminal, so only its complete Hello can end it.
-func TestTerminalOfAReplacedDaemonIsLost(t *testing.T) {
-	srv := linktest.New(t)
-	runDaemon(t, srv, t.TempDir())
+// A newer daemon with another state directory sends a complete Hello with empty
+// live and pending lists, letting the server reconcile earlier terminals as lost.
+func TestTerminalOfAReplacedDaemonIsAbsentFromCompleteHello(t *testing.T) {
+	t.Parallel()
+	srv := newTestLinkServer(t)
+	older := runDaemon(t, srv, t.TempDir())
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	id := startCommand(t, srv, pidFile)
-	proctest.WaitForPID(t, pidFile, 10*time.Second)
-	runDaemon(t, srv, t.TempDir())
-	eventually(t, "the terminal to be lost", func() bool { return resultOf(t, srv, id) == "lost" })
+	id := startLoopCommand(t, srv, pidFile)
+	pid := proctest.WaitForPID(t, pidFile, 10*time.Second)
+
+	stopNew := runDaemonUntil(t, srv.testWorkspace, t.TempDir())
+	defer stopNew()
+	select {
+	case err := <-older:
+		if !errors.Is(err, upstream.ErrSuperseded) {
+			t.Fatalf("older daemon error = %v, want ErrSuperseded", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("older daemon did not stop when superseded")
+	}
+	eventually(t, "replacement complete Hello", func() bool {
+		boot, _, ok := srv.CurrentBoot(srv.WorkspaceID)
+		if !ok || boot < 2 {
+			return false
+		}
+		h, hasHello := srv.LastHello(srv.WorkspaceID)
+		return hasHello && h.GetStartSequence() == boot && h.GetComplete() &&
+			!slices.Contains(h.GetLiveTerminalIds(), id) && len(h.GetPendingEvents()) == 0
+	})
+	if proctest.Running(t, pid) {
+		t.Fatalf("superseded process %d is still running", pid)
+	}
 }
 
-// A restarted daemon with the same state directory still delivers the result
-// of the earlier run, so the terminal must not be declared lost first.
+// A restarted daemon with the same state directory terminates its leftover
+// process and reports the kill result instead of dropping the record.
 func TestResultHeldByARestartedDaemonIsNotReplacedByLost(t *testing.T) {
-	srv := linktest.New(t)
+	t.Parallel()
+	srv := newTestLinkServer(t)
 	stateDir := t.TempDir()
-	stop := runDaemonUntil(t, srv, stateDir)
+	stop := runDaemonUntil(t, srv.testWorkspace, stateDir)
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	id := startCommand(t, srv, pidFile)
-	proctest.WaitForPID(t, pidFile, 10*time.Second)
+	id := startLoopCommand(t, srv, pidFile)
+	pid := proctest.WaitForPID(t, pidFile, 10*time.Second)
 	stop()
-	runDaemon(t, srv, stateDir)
-	eventually(t, "the terminal to end", func() bool { return resultOf(t, srv, id) != "" })
-	if got := resultOf(t, srv, id); got != "kill" {
-		t.Fatalf("result = %q, want the kill of the leftover process", got)
-	}
-}
 
-func resultOf(t *testing.T, srv *linktest.Server, id string) string {
-	t.Helper()
-	got, err := srv.Lookup(t.Context(), id)
-	if err != nil {
-		t.Fatalf("GetTerminal: %v", err)
+	stopRestarted := runDaemonUntil(t, srv.testWorkspace, stateDir)
+	defer stopRestarted()
+	ev := srv.WaitResult(t, id)
+	if ev.GetResult() != linkv1.ResultKind_RESULT_KIND_KILL {
+		t.Fatalf("result = %v, want kill of leftover process", ev)
 	}
-	if got.Result == nil {
-		return ""
+	if proctest.Running(t, pid) {
+		t.Fatalf("leftover process %d is still running", pid)
 	}
-	return string(got.Result.Result)
 }

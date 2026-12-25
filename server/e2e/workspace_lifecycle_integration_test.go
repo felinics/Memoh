@@ -60,7 +60,7 @@ func TestWorkspaceLifecycleThroughPublicListener(t *testing.T) {
 	_, err = f.owner.RenameWorkspace(f.asOwner(), &pb.RenameWorkspaceRequest{WorkspaceId: f.workspaceID, Name: " \t "})
 	harness.AssertCode(t, err, connect.CodeInvalidArgument, ws.CodeInvalidInput)
 	rename, err := f.owner.RenameWorkspace(f.asOwner(), &pb.RenameWorkspaceRequest{WorkspaceId: f.workspaceID, Name: "  renamed  "})
-	if item := harness.Must(t, rename, err).GetWorkspace(); item.GetName() != "renamed" || item.GetId() != f.workspaceID || item.GetEnvironment().GetAvailability() != "online" {
+	if item := harness.Must(t, rename, err).GetWorkspace(); item.GetName() != "renamed" || item.GetId() != f.workspaceID || item.GetEnvironment().GetAvailability() != pb.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE {
 		t.Fatal("rename changed the binding", item)
 	}
 	if data, e := files.ReadFile(ctx, "kept"); e != nil || string(data) != "safe" {
@@ -71,7 +71,7 @@ func TestWorkspaceLifecycleThroughPublicListener(t *testing.T) {
 	}
 	for range 2 {
 		resp, e := f.owner.DisableWorkspace(f.asOwner(), &pb.DisableWorkspaceRequest{WorkspaceId: f.workspaceID})
-		if item := harness.Must(t, resp, e).GetWorkspace(); item.GetLifecycle() != "disabled" || item.GetEnvironment().GetProcess() || item.GetEnvironment().GetFiles() {
+		if item := harness.Must(t, resp, e).GetWorkspace(); item.GetLifecycle() != pb.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_DISABLED || item.GetEnvironment().GetProcess() || item.GetEnvironment().GetFiles() {
 			t.Fatal("disabled resource advertised capabilities", item)
 		}
 	}
@@ -106,7 +106,7 @@ func TestWorkspaceLifecycleThroughPublicListener(t *testing.T) {
 	harness.AssertCode(t, err, connect.CodeFailedPrecondition, ws.CodeWorkspaceDisabled)
 	for range 2 {
 		resp, e := f.owner.EnableWorkspace(f.asOwner(), &pb.EnableWorkspaceRequest{WorkspaceId: f.workspaceID})
-		if item := harness.Must(t, resp, e).GetWorkspace(); item.GetLifecycle() != "registered" || item.GetName() != "renamed" || item.GetEnvironment().GetAvailability() != "online" {
+		if item := harness.Must(t, resp, e).GetWorkspace(); item.GetLifecycle() != pb.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED || item.GetName() != "renamed" || item.GetEnvironment().GetAvailability() != pb.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE {
 			t.Fatal("enable lost the still-connected machine", item)
 		}
 	}
@@ -118,11 +118,11 @@ func TestWorkspaceLifecycleThroughPublicListener(t *testing.T) {
 		t.Fatal("lost result during pause")
 	}
 	prior, err := lookup(final.GetRef())
-	if got := harness.Must(t, prior, err).GetProcess(); got.GetExitCode() != 7 || got.GetResult() != "exit" {
+	if got := harness.Must(t, prior, err).GetProcess(); got.GetExitCode() != 7 || got.GetResult() != pb.ProcessResult_PROCESS_RESULT_EXIT {
 		t.Fatal("lost original result", got)
 	}
 	unfinished, err := lookup(ref)
-	if got := harness.Must(t, unfinished, err).GetProcess(); got.GetAccessRevokedAt() != nil || got.GetKillRequested() || got.GetResult() != "" {
+	if got := harness.Must(t, unfinished, err).GetProcess(); got.GetAccessRevokedAt() != nil || got.GetKillRequested() || got.Result != nil {
 		t.Fatal("pause revoked the process", got)
 	}
 	if err = old.Run(ctx); !errors.Is(err, ws.ErrWorkspaceRestarted) {
@@ -158,7 +158,7 @@ func TestWorkspaceLifecycleThroughPublicListener(t *testing.T) {
 	}
 	waitFor(t, "the revoked machine to terminate the child", func() bool { return errors.Is(syscall.Kill(victim, 0), syscall.ESRCH) })
 	enabled, err := f.owner.EnableWorkspace(f.asOwner(), &pb.EnableWorkspaceRequest{WorkspaceId: f.workspaceID})
-	if item := harness.Must(t, enabled, err).GetWorkspace(); item.GetEnvironment().GetAvailability() != "offline" {
+	if item := harness.Must(t, enabled, err).GetWorkspace(); item.GetEnvironment().GetAvailability() != pb.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE {
 		t.Fatal("revoked route restored", item)
 	}
 	_, _, err = openWorkspaceLink(t, f.app, f.credential.GetToken(), f.workspaceID)

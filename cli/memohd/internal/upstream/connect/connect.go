@@ -37,7 +37,7 @@ const (
 	// revokedCode is the error code the server refuses a revoked credential
 	// with, supersededCode the one for a replaced daemon instance, and
 	// protocolCode the one for an unsupported protocol version.
-	revokedCode    = "workspace.credential_revoked" // #nosec G101 -- public error code, not secret material.
+	revokedCode    = "workspace.credential_revoked"
 	supersededCode = "workspace.superseded"
 	protocolCode   = "workspace.protocol_unsupported"
 

@@ -82,8 +82,8 @@ func TestMemohdInteractiveCommandThroughTheCustomerAPI(t *testing.T) {
 	rpckittest.RequireCode(t, cursorErr, connect.CodeInvalidArgument, workspacepub.CodeInvalidInput)
 	write := func(data string) {
 		res, err := f.processes.SendInput(f.asOwner(), &workspacev1.SendInputRequest{WorkspaceId: f.workspaceID, ProcessRef: id, Data: []byte(data + "\n")})
-		if got := harness.Must(t, res, err).GetOutcome(); got != "ok" {
-			t.Fatalf("write outcome %q", got)
+		if got := harness.Must(t, res, err).GetOutcome(); got != workspacev1.InputOutcome_INPUT_OUTCOME_OK {
+			t.Fatalf("write outcome %v", got)
 		}
 	}
 	write("one")
@@ -94,7 +94,7 @@ func TestMemohdInteractiveCommandThroughTheCustomerAPI(t *testing.T) {
 		if trm.Result == nil {
 			return false
 		}
-		if trm.GetResult() != "exit" || trm.GetExitCode() != 7 || trm.GetPtySize().GetRows() != 24 {
+		if trm.GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_EXIT || trm.GetExitCode() != 7 || trm.GetPtySize().GetRows() != 24 {
 			t.Fatalf("result: %v", trm)
 		}
 		return true

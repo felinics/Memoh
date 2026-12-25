@@ -35,6 +35,7 @@ func TestOSSProductionBinariesContainNoDevSymbols(t *testing.T) {
 	}{
 		{name: "memoh-oss", pkg: "./server/cmd/memoh-oss"},
 		{name: "memoh", pkg: "./cli/memoh"},
+		{name: "memohd", pkg: "./cli/memohd"},
 	}
 
 	for _, target := range targets {

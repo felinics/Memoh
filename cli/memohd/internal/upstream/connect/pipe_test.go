@@ -4,74 +4,109 @@ package connect_test
 
 import (
 	"context"
-	"errors"
-	"io"
 	"strings"
 	"testing"
 	"time"
 	"uuid"
 
-	"github.com/felinics/memoh/v2/server/domains/workspace/linktest"
+	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 )
 
 func TestPipeInputSurvivesUnconfirmedStartAndClosesAtTheProcess(t *testing.T) {
-	for _, retry := range []bool{false, true} {
+	t.Parallel()
+	for _, dropStartReply := range []bool{false, true} {
 		name := "initial"
-		if retry {
+		if dropStartReply {
 			name = "start reply lost"
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			srv := linktest.New(t)
-			runDaemon(t, srv, t.TempDir())
-			awaitRoute(t, srv)
-			if retry {
-				srv.InterceptSpawn(func(send func() error) error { return errors.Join(send(), errInterrupted) })
-			}
+			srv := newTestLinkServer(t)
+			dialer := &dropReply{Dialer: srv.NewDialer(), server: srv}
+			stop := runWithDialer(t, srv.testWorkspace, t.TempDir(), dialer)
+			defer stop()
+			srv.AwaitRoute(t, srv.WorkspaceID)
+
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			in := srv.Attempt("sh", "-c", `cat; printf '|eof'`)
-			in.Stdin = true
-			record, err := srv.API.Launch(srv.Manager(ctx), in)
-			if retry {
-				if !errors.Is(err, errInterrupted) {
-					t.Fatalf("expected lost send, got %v", err)
-				}
-				srv.Restart(t)
-				awaitRoute(t, srv)
-				if row, readErr := srv.Lookup(ctx, record.ID.String()); readErr != nil || !row.SpawnMayHaveBeenSent || srv.SpawnCount(record.ID) != 1 {
-					t.Fatalf("restarted with an unexpected spawn: %v %v", row, readErr)
-				}
-			} else if err != nil {
-				t.Fatal(err)
+
+			id := "trm_" + uuid.NewV7().String()
+			cmd := &linkv1.Command{
+				Kind:       linkv1.CommandKind_COMMAND_KIND_SPAWN,
+				TerminalId: id,
+				Argv:       []string{"sh", "-c", `cat; printf '|eof'`},
+				Stdin:      true,
 			}
-			proc, err := srv.API.BindProcess(record, nil, uuid.NewV7())
-			if err != nil {
-				t.Fatal(err)
+			if dropStartReply {
+				dialer.armed.Store(true)
+				if _, err := srv.CallCommand(ctx, srv.WorkspaceID, cmd); err == nil || dialer.armed.Load() {
+					t.Fatalf("expected dropped spawn reply, got err=%v", err)
+				}
+				srv.SetOffline(false)
+				srv.AwaitRoute(t, srv.WorkspaceID)
+			} else {
+				reply, err := srv.CallCommand(ctx, srv.WorkspaceID, cmd)
+				if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
+					t.Fatalf("spawn = (%v, %v)", reply, err)
+				}
 			}
-			defer proc.Detach()
+
 			const input = "hello\x00world\n"
-			if err = proc.SendInput(ctx, []byte(input)); err != nil {
-				t.Fatal(err)
+			writeReply, err := srv.CallCommand(ctx, srv.WorkspaceID, &linkv1.Command{
+				Kind:       linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN,
+				TerminalId: id,
+				WriteId:    uuid.NewV7().String(),
+				Data:       []byte(input),
+			})
+			if err != nil || writeReply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
+				t.Fatalf("write stdin = (%v, %v)", writeReply, err)
 			}
-			if err = proc.CloseStdin(ctx); err != nil {
-				t.Fatal(err)
+
+			for range 2 {
+				closeReply, closeErr := srv.CallCommand(ctx, srv.WorkspaceID, &linkv1.Command{
+					Kind:       linkv1.CommandKind_COMMAND_KIND_CLOSE_STDIN,
+					TerminalId: id,
+				})
+				if closeErr != nil || closeReply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
+					t.Fatalf("close stdin = (%v, %v)", closeReply, closeErr)
+				}
 			}
-			if err = proc.CloseStdin(ctx); err != nil {
-				t.Fatalf("repeat close: %v", err)
+
+			lateReply, err := srv.CallCommand(ctx, srv.WorkspaceID, &linkv1.Command{
+				Kind:       linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN,
+				TerminalId: id,
+				WriteId:    uuid.NewV7().String(),
+				Data:       []byte("late"),
+			})
+			if err != nil || lateReply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_NOT_APPLIED {
+				t.Fatalf("write after close = (%v, %v), want NOT_APPLIED", lateReply, err)
 			}
-			if err = proc.SendInput(ctx, []byte("late")); !errors.Is(err, io.ErrClosedPipe) {
-				t.Fatalf("write after close: %v", err)
+
+			ev := srv.WaitResult(t, id)
+			if ev.GetResult() != linkv1.ResultKind_RESULT_KIND_EXIT || ev.GetExitCode() != 0 {
+				t.Fatalf("exit = %+v", ev)
 			}
 			var got strings.Builder
-			for out, readErr := range proc.Output(ctx) {
-				if readErr != nil {
-					t.Fatal(readErr)
+			var offset int64
+			for {
+				readReply, readErr := srv.CallCommand(ctx, srv.WorkspaceID, &linkv1.Command{
+					Kind:       linkv1.CommandKind_COMMAND_KIND_READ_OUTPUT,
+					TerminalId: id,
+					Channel:    linkv1.Channel_CHANNEL_STDOUT,
+					Offset:     offset,
+					Limit:      1024,
+				})
+				if readErr != nil || readReply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
+					t.Fatalf("read output = (%v, %v)", readReply, readErr)
 				}
-				got.Write(out.Data)
+				if len(readReply.GetOutput()) == 0 {
+					break
+				}
+				got.Write(readReply.GetOutput())
+				offset += int64(len(readReply.GetOutput()))
 			}
-			if state, waitErr := proc.Wait(ctx); waitErr != nil || !state.Success() || got.String() != input+"|eof" {
-				t.Fatalf("output %q, exit %+v, error %v", got.String(), state, waitErr)
+			if got.String() != input+"|eof" || dialer.spawns.Load() != 1 {
+				t.Fatalf("output %q, spawns %d", got.String(), dialer.spawns.Load())
 			}
 		})
 	}

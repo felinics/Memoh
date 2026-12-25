@@ -47,15 +47,15 @@ func TestWorkspaceRegistrationPagesStayWithinTenant(t *testing.T) {
 	names := []string{"laptop", "builder", "server"}
 	ids := make([]string, 0, len(names))
 	for _, name := range names {
-		created, err := client.CreateWorkspace(ctx, &workspacev1.CreateWorkspaceRequest{Ownership: "tenant", Name: name})
+		created, err := client.CreateWorkspace(ctx, &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: name})
 		ids = append(ids, harness.Must(t, created, err).GetWorkspace().GetId())
 	}
 	slices.Sort(ids)
-	foreign, err := other.CreateWorkspace(otherCtx, &workspacev1.CreateWorkspaceRequest{Ownership: "tenant", Name: "other"})
+	foreign, err := other.CreateWorkspace(otherCtx, &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "other"})
 	foreignID := harness.Must(t, foreign, err).GetWorkspace().GetId()
-	_, err = client.SetWorkspaceAccess(ctx, &workspacev1.SetWorkspaceAccessRequest{WorkspaceId: ids[0], UserId: foreignUser, Access: "write"})
+	_, err = client.SetWorkspaceAccess(ctx, &workspacev1.SetWorkspaceAccessRequest{WorkspaceId: ids[0], UserId: foreignUser, Access: workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
-	_, err = client.SetWorkspaceAccess(ctx, &workspacev1.SetWorkspaceAccessRequest{WorkspaceId: foreignID, UserId: foreignUser, Access: "read"})
+	_, err = client.SetWorkspaceAccess(ctx, &workspacev1.SetWorkspaceAccessRequest{WorkspaceId: foreignID, UserId: foreignUser, Access: workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ})
 	harness.AssertCode(t, err, connect.CodeNotFound, workspacepub.CodeNotFound)
 	first, err := client.ListWorkspaces(ctx, &workspacev1.ListWorkspacesRequest{PageSize: 2})
 	items := harness.Must(t, first, err).GetItems()
@@ -63,7 +63,7 @@ func TestWorkspaceRegistrationPagesStayWithinTenant(t *testing.T) {
 		t.Fatal("wrong first page")
 	}
 	for _, item := range items {
-		if item.GetLifecycle() != "registered" || item.GetEnvironment().GetAvailability() != "offline" {
+		if item.GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED || item.GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE {
 			t.Fatal("registration was confused with connectivity")
 		}
 	}
@@ -100,7 +100,7 @@ func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
 	owner := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(browser.Client, app.Public.URL))
 	asOwner := func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) }
 
-	created, err := owner.CreateWorkspace(asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: "tenant", Name: "builder"})
+	created, err := owner.CreateWorkspace(asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "builder"})
 	workspaceID := harness.Must(t, created, err).GetWorkspace().GetId()
 	const teammate = "workspace-member@example.com"
 	invite, err := browser.CreateTenantInvitation(asOwner(), &iamv1.CreateTenantInvitationRequest{Email: teammate, Role: string(iampub.RoleMember)})
@@ -117,7 +117,7 @@ func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
 	}
 	_, err = memberClient.GetWorkspace(memberCtx, &workspacev1.GetWorkspaceRequest{WorkspaceId: workspaceID})
 	harness.AssertCode(t, err, connect.CodeNotFound, workspacepub.CodeNotFound)
-	_, err = memberClient.CreateWorkspace(memberCtx, &workspacev1.CreateWorkspaceRequest{Ownership: "tenant", Name: "not allowed"})
+	_, err = memberClient.CreateWorkspace(memberCtx, &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "not allowed"})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 
 	issueResp, err := owner.IssueWorkspaceCredential(asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: workspaceID})
@@ -155,14 +155,14 @@ func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
 	if items := harness.Must(t, page, err).GetItems(); len(items) != 1 || items[0].GetId() != workspaceID {
 		t.Fatal("read-only client could not discover the registration")
 	}
-	_, err = machine.CreateWorkspace(readCtx, &workspacev1.CreateWorkspaceRequest{Ownership: "tenant", Name: "not allowed"})
+	_, err = machine.CreateWorkspace(readCtx, &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "not allowed"})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 
 	registerKey, err := browser.CreateTenantAPIKey(asOwner(), &iamv1.CreateTenantAPIKeyRequest{Name: "registration", Scopes: []string{string(workspacepub.PermTeam), string(workspacepub.PermManage)}})
 	registerCtx := harness.MachineContext(t.Context(), harness.Must(t, registerKey, err).GetRawKey(), tenant)
 	_, err = machine.CreateWorkspace(registerCtx, &workspacev1.CreateWorkspaceRequest{Name: "must not be personal"})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
-	team, err := machine.CreateWorkspace(registerCtx, &workspacev1.CreateWorkspaceRequest{Name: "shared", Ownership: "tenant"})
+	team, err := machine.CreateWorkspace(registerCtx, &workspacev1.CreateWorkspaceRequest{Name: "shared", Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT})
 	teamID := harness.Must(t, team, err).GetWorkspace().GetId()
 	_, err = machine.IssueWorkspaceCredential(registerCtx, &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: teamID})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
