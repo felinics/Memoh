@@ -244,6 +244,66 @@ describe('useOlderHistoryPagination reactive behavior', () => {
     ioCallback?.([{ isIntersecting } as IntersectionObserverEntry])
   }
 
+  it('backfills the new preview when the previous session finishes loading late', async () => {
+    const mock = createMockScrollContainer({
+      clientHeight: 500,
+      scrollHeight: 500,
+      scrollTop: 0,
+      sentinelTopInContent: 24,
+    })
+    const scope = effectScope()
+    const sessionKey = ref('A')
+    const loadingInitial = ref(false)
+    const cursor = ref<string | null>('a-first')
+    const sessions: string[] = []
+    const a = Promise.withResolvers<number>()
+    const b = Promise.withResolvers<number>()
+    try {
+      scope.run(() => useOlderHistoryPagination({
+        scrollEl: ref(mock.viewport),
+        sentinelEl: ref(mock.sentinel),
+        visible: ref(true),
+        loadingInitial,
+        scrollLocked: ref(false),
+        loadingOlder: ref(false),
+        hasMoreOlder: ref(true),
+        olderLoadFailed: ref(false),
+        cursor,
+        sessionKey,
+        loadOlder: () => {
+          sessions.push(sessionKey.value)
+          return sessionKey.value === 'A' ? a.promise : b.promise
+        },
+      }))
+      await flushFrames()
+      emitIntersection(true)
+      await flushFrames()
+      expect(sessions).toEqual(['A'])
+
+      // Reusing the same preview tab keeps the sentinel in view throughout.
+      sessionKey.value = 'B'
+      loadingInitial.value = true
+      cursor.value = null
+      await flushFrames()
+      cursor.value = 'b-first'
+      loadingInitial.value = false
+      await flushFrames()
+      expect(sessions).toEqual(['A', 'B'])
+
+      // Finishing A must not unlock B while its first request is pending.
+      a.resolve(1)
+      await flushFrames()
+      emitIntersection(true)
+      await flushFrames()
+      expect(sessions).toEqual(['A', 'B'])
+    } finally {
+      scope.stop()
+      a.resolve(0)
+      b.resolve(0)
+      mock.cleanup()
+    }
+  })
+
   it('rechecks after initial history settles when the sentinel stayed intersecting from empty state (#1854)', async () => {
     const mock = createMockScrollContainer({
       clientHeight: 500,

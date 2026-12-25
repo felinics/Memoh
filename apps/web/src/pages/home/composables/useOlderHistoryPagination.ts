@@ -107,7 +107,8 @@ export interface UseOlderHistoryPaginationOptions {
 export function useOlderHistoryPagination(options: UseOlderHistoryPaginationOptions) {
   const marginPx = options.marginPx ?? OLDER_HISTORY_ROOT_MARGIN_PX
   const autoPausedForCursor = ref<string | null>(null)
-  let inFlight = false
+  // A preview tab can switch sessions while the previous page is still loading.
+  const loadingSessions = new Set<string>()
   let disposed = false
   let recheckToken = 0
   let recheckRaf: number | null = null
@@ -123,7 +124,8 @@ export function useOlderHistoryPagination(options: UseOlderHistoryPaginationOpti
   }
 
   async function runLoad(trigger: 'observer' | 'recheck' | 'manual') {
-    if (disposed || inFlight) return
+    const sessionBefore = options.sessionKey.value
+    if (disposed || loadingSessions.has(sessionBefore)) return
 
     if (trigger === 'manual') {
       if (
@@ -146,11 +148,9 @@ export function useOlderHistoryPagination(options: UseOlderHistoryPaginationOpti
       return
     }
 
-    const sessionBefore = options.sessionKey.value
     const cursorBefore = options.cursor.value
     if (!cursorBefore) return
 
-    inFlight = true
     if (trigger === 'manual') {
       autoPausedForCursor.value = null
     }
@@ -159,6 +159,7 @@ export function useOlderHistoryPagination(options: UseOlderHistoryPaginationOpti
     }
 
     let loaded = 0
+    loadingSessions.add(sessionBefore)
     try {
       loaded = await options.loadOlder()
     } catch (error) {
@@ -168,7 +169,7 @@ export function useOlderHistoryPagination(options: UseOlderHistoryPaginationOpti
       console.error('Failed to load older messages:', error)
       return
     } finally {
-      inFlight = false
+      loadingSessions.delete(sessionBefore)
     }
 
     if (disposed || options.sessionKey.value !== sessionBefore) return
@@ -189,7 +190,7 @@ export function useOlderHistoryPagination(options: UseOlderHistoryPaginationOpti
   }
 
   function performRecheck(requireShortContent: boolean) {
-    if (disposed || inFlight) return
+    if (disposed || loadingSessions.has(options.sessionKey.value)) return
     if (!shouldLoadOlderHistory({
       visible: options.visible.value,
       loadingInitial: options.loadingInitial.value,
