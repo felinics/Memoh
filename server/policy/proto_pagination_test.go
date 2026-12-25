@@ -19,6 +19,9 @@ import (
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/template/v1"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/forwarding/v1"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/server/policy"
 )
 

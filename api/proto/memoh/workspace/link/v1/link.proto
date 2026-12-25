@@ -1,0 +1,354 @@
+syntax = "proto3";
+
+package memoh.workspace.link.v1;
+
+import "memoh/common/v1/options.proto";
+import "memoh/workspace/link/v1/filesystem.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1;linkv1";
+
+// LinkService carries one daemon's outbound connection. The daemon completes
+// the instance handshake, receives its boot sequence, then sends Hello before
+// the server routes commands to the connection.
+//
+// Only a Workspace credential may connect. The connection acts for the
+// Workspace the credential is bound to; the handshake must name the same one.
+//
+// A final event is answered by its ID with an EventAck, an EventReject, or an
+// EventRetry, and an output chunk by its request ID with an OutputAck or an
+// OutputReject. None of these answers ends the connection.
+service LinkService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // GetIdentity names the installation, tenant, and Workspace the credential
+  // belongs to. A daemon compares them with its state directory before it
+  // touches the processes and records found there.
+  rpc GetIdentity(GetIdentityRequest) returns (GetIdentityResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:connect"
+    };
+  }
+
+  rpc Connect(stream ConnectRequest) returns (stream ConnectResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:connect"
+    };
+  }
+}
+
+// ProtocolVersion is raised when a peer that does not know the change could
+// lose a result or wait forever. Peers refuse a version they do not support
+// during the handshake.
+enum ProtocolVersion {
+  PROTOCOL_VERSION_UNSPECIFIED = 0;
+  reserved 1, 2, 3;
+  // Both peers must enforce execution timeouts and recognize their results.
+  PROTOCOL_VERSION_EXECUTION_TIMEOUT = 4;
+}
+
+message GetIdentityRequest {
+  ProtocolVersion protocol_version = 1;
+}
+
+message GetIdentityResponse {
+  ProtocolVersion protocol_version = 1;
+  Identity identity = 2;
+}
+
+// Identity is what a daemon state directory is bound to. It does not change
+// when the credential is replaced.
+message Identity {
+  // The installation ID is generated once per server database.
+  string installation_id = 1;
+  string tenant_id = 2;
+  string workspace_id = 3;
+}
+
+message ConnectRequest {
+  oneof body {
+    Handshake handshake = 1;
+    Hello hello = 2;
+    CommandReply reply = 3;
+    FinalEvent event = 4;
+    OutputChunk output = 5;
+    Heartbeat heartbeat = 6;
+    // Additional evidence after an incomplete Hello. Never a final event.
+    UnresolvedReport unresolved = 7;
+    FileSystemReply file_reply = 8;
+  }
+}
+
+message ConnectResponse {
+  oneof body {
+    Welcome welcome = 1;
+    Command command = 2;
+    EventAck event_ack = 3;
+    OutputAck output_ack = 4;
+    Close close = 5;
+    EventReject event_reject = 6;
+    EventRetry event_retry = 7;
+    OutputReject output_reject = 8;
+    Heartbeat heartbeat = 9;
+    FileSystemRequest file_request = 10;
+  }
+}
+
+// Heartbeat shows that the connection still carries messages. The daemon sends
+// one every 10 seconds after its Hello, and the server answers each with one.
+// Each side ends a connection on which it has received nothing for 30 seconds.
+message Heartbeat {}
+
+message Handshake {
+  string workspace_id = 1;
+  string instance_id = 2;
+  ProtocolVersion protocol_version = 3;
+  // Send PTY commands only on connections advertising this capability.
+  // Never fall back to a non-interactive spawn.
+  bool supports_pty = 4;
+  bool supports_files = 5;
+  string os = 6;
+  string arch = 7;
+}
+
+message Welcome {
+  uint64 start_sequence = 1;
+  uint64 epoch = 2;
+  ProtocolVersion protocol_version = 3;
+  Identity identity = 4;
+}
+
+message Hello {
+  uint64 start_sequence = 1;
+  repeated string live_terminal_ids = 2;
+  repeated PendingEvent pending_events = 3;
+  // Events the server rejected or the daemon cannot read. The daemon keeps
+  // them but does not send them again; their terminals still have a result
+  // that was not delivered.
+  repeated PendingEvent quarantined_events = 4;
+  // Set only if the three lists contain every such terminal and event. The
+  // server declares a terminal of an earlier run lost only if it is missing
+  // from a complete Hello.
+  bool complete = 5;
+}
+
+// Each page identifies terminals with undelivered evidence. Pages cannot
+// complete a snapshot or authorize removal of a local event.
+message UnresolvedReport {
+  repeated string terminal_ids = 1;
+}
+
+message PendingEvent {
+  string event_id = 1;
+  string terminal_id = 2;
+}
+
+enum CommandKind {
+  COMMAND_KIND_UNSPECIFIED = 0;
+  COMMAND_KIND_SPAWN = 1;
+  COMMAND_KIND_KILL = 2;
+  COMMAND_KIND_READ_OUTPUT = 3;
+  COMMAND_KIND_WRITE_STDIN = 4;
+  // A distinct kind prevents a daemon without PTY support from running argv
+  // as a non-interactive command. All three commands require start_sequence.
+  COMMAND_KIND_SPAWN_PTY = 5;
+  COMMAND_KIND_UPDATE_VIEWER = 6;
+  COMMAND_KIND_READ_VIEWER = 7;
+  // Close the write end of an explicitly requested pipe in this daemon run.
+  COMMAND_KIND_CLOSE_STDIN = 8;
+}
+
+// PtySize gives the terminal dimensions in cells. Both must be in 1..32767.
+message PtySize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+// A new attachment advances session. Within a session, advance seq for
+// changes and repeat the latest update to renew the lease.
+message ViewerUpdate {
+  string viewer_id = 1;
+  int64 session = 2;
+  int64 seq = 3;
+  bool detach = 4;
+  // Required when attaching or resizing. Ignored when detaching.
+  PtySize size = 5;
+}
+
+// Sequence 1 gives the initial size. Each later record contains either
+// a size change or at most 4096 raw output bytes.
+message ViewerDelta {
+  uint64 seq = 1;
+  bytes output = 2;
+  PtySize size = 3;
+}
+
+enum Channel {
+  CHANNEL_UNSPECIFIED = 0;
+  CHANNEL_STDOUT = 1;
+  CHANNEL_STDERR = 2;
+}
+
+message Command {
+  string id = 1;
+  CommandKind kind = 2;
+  string terminal_id = 3;
+  // The start sequence the terminal is bound to (spawn, kill, write). A daemon run
+  // starts only terminals bound to it, and reports a killed terminal it does
+  // not know as canceled only if the terminal is bound to it: an earlier run
+  // may have started the terminal.
+  uint64 start_sequence = 4;
+  repeated string argv = 5;
+  repeated string env = 6;
+  string dir = 7;
+  Channel channel = 8;
+  int64 offset = 9;
+  int32 limit = 10;
+  // A UUID that identifies the write when it is sent again. A daemon run
+  // applies it at most once.
+  string write_id = 11;
+  bytes data = 12;
+  // Only SPAWN_PTY accepts and requires this field.
+  PtySize pty_size = 13;
+  // UPDATE_VIEWER applies one attachment, resize, renewal or detach.
+  ViewerUpdate viewer = 14;
+  // READ_VIEWER returns the next record after this cursor. Start at zero.
+  uint64 after_seq = 15;
+  // Only SPAWN can request an input pipe. Omission means immediate EOF.
+  bool stdin = 16;
+  // Ordered directory bindings. Resolve each path on the target before dir.
+  repeated string directories = 17;
+  // Relative to process release, independent of the link lifetime. Zero disables.
+  int64 timeout_nanos = 18;
+}
+
+enum ReplyStatus {
+  REPLY_STATUS_UNSPECIFIED = 0;
+  REPLY_STATUS_OK = 1;
+  REPLY_STATUS_STALE_BOOT = 2;
+  REPLY_STATUS_FINAL = 3;
+  REPLY_STATUS_START_FAILED = 4;
+  REPLY_STATUS_NOT_FOUND = 5;
+  REPLY_STATUS_ERROR = 6;
+  // The write was not and will not be applied.
+  REPLY_STATUS_NOT_APPLIED = 7;
+  // The write may have been applied, or may still be.
+  REPLY_STATUS_UNKNOWN_OUTCOME = 8;
+  // The next record was evicted. Do not skip it or treat output as a snapshot.
+  REPLY_STATUS_SNAPSHOT_REQUIRED = 9;
+  // The requested cursor is ahead of this terminal.
+  REPLY_STATUS_INVALID_CURSOR = 10;
+}
+
+message CommandReply {
+  string command_id = 1;
+  ReplyStatus status = 2;
+  // Failure details and final offsets belong to FinalEvent.
+  reserved 3, 4, 6;
+  bytes output = 5;
+  // READ_VIEWER replies immediately. OK without a record means caught up,
+  // FINAL means drained, and NOT_FOUND means no feed is available.
+  ViewerDelta viewer_delta = 7;
+}
+
+enum ResultKind {
+  RESULT_KIND_UNSPECIFIED = 0;
+  RESULT_KIND_EXIT = 1;
+  RESULT_KIND_START_FAILED = 2;
+  RESULT_KIND_KILL = 3;
+  RESULT_KIND_DIED = 4;
+  RESULT_KIND_CANCELED = 5;
+  RESULT_KIND_TIMEOUT = 6;
+}
+
+message FinalEvent {
+  string event_id = 1;
+  string terminal_id = 2;
+  ResultKind result = 3;
+  optional int32 exit_code = 4;
+  string signal = 5;
+  string failure_reason = 6;
+  optional int64 stdout_offset = 7;
+  optional int64 stderr_offset = 8;
+  bool output_may_be_incomplete = 9;
+}
+
+// EventAck reports that this event, with this content, is stored as the
+// terminal's result. The daemon may delete it.
+message EventAck {
+  string event_id = 1;
+  string terminal_id = 2;
+}
+
+enum EventRejectReason {
+  EVENT_REJECT_REASON_UNSPECIFIED = 0;
+  // The terminal does not exist or belongs to another Workspace.
+  EVENT_REJECT_REASON_TERMINAL_UNAVAILABLE = 1;
+  // The event can never be stored as sent.
+  EVENT_REJECT_REASON_INVALID_EVENT = 2;
+  // The terminal already has a result from another source.
+  EVENT_REJECT_REASON_RESULT_CONFLICT = 3;
+}
+
+// EventReject reports that sending the event again cannot succeed. The event
+// is not stored, so the daemon must keep it and stop sending it.
+message EventReject {
+  string event_id = 1;
+  EventRejectReason reason = 2;
+}
+
+// EventRetry reports that the event was not stored for a reason that may
+// pass. The daemon sends it again later under the same ID.
+message EventRetry {
+  string event_id = 1;
+}
+
+message OutputChunk {
+  string terminal_id = 1;
+  Channel channel = 2;
+  int64 offset = 3;
+  bytes data = 4;
+  // Correlates the chunk with its answer within the connection.
+  uint64 request_id = 5;
+}
+
+message OutputAck {
+  string terminal_id = 1;
+  Channel channel = 2;
+  bool accepted = 3;
+  int64 length = 4;
+  uint64 request_id = 5;
+}
+
+enum OutputRejectReason {
+  OUTPUT_REJECT_REASON_UNSPECIFIED = 0;
+  // The terminal does not exist or belongs to another Workspace.
+  OUTPUT_REJECT_REASON_TERMINAL_UNAVAILABLE = 1;
+  // The chunk can never be cached as sent.
+  OUTPUT_REJECT_REASON_INVALID_CHUNK = 2;
+  // The chunk may be sent again later.
+  OUTPUT_REJECT_REASON_TEMPORARY = 3;
+}
+
+// OutputReject reports that a chunk was not considered for the cache. It does
+// not tell the cached length.
+message OutputReject {
+  uint64 request_id = 1;
+  OutputRejectReason reason = 2;
+}
+
+enum CloseReason {
+  CLOSE_REASON_UNSPECIFIED = 0;
+  CLOSE_REASON_SUPERSEDED = 1;
+  CLOSE_REASON_REVOKED = 2;
+  CLOSE_REASON_SERVER_SHUTDOWN = 3;
+}
+
+message Close {
+  CloseReason reason = 1;
+}

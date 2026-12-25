@@ -1,0 +1,213 @@
+syntax = "proto3";
+
+package memoh.workspace.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
+
+message Workspace {
+  string id = 1;
+  string name = 2;
+  google.protobuf.Timestamp created_at = 3;
+  // Registration and connectivity have independent lifetimes.
+  string kind = 4;
+  string ownership = 5;
+  // A visible registration is registered or disabled, independently of connectivity.
+  string lifecycle = 6;
+  Environment environment = 7;
+}
+message Environment {
+  string availability = 1;
+  string os = 2;
+  string arch = 3;
+  bool files = 4;
+  bool process = 5;
+  bool pty = 6;
+}
+
+message CreateWorkspaceRequest {
+  string name = 1;
+  // Omission selects owner-only access. Specify tenant to register a team workspace.
+  string ownership = 2;
+}
+message CreateWorkspaceResponse {
+  Workspace workspace = 1;
+}
+message GetWorkspaceRequest {
+  string workspace_id = 1;
+}
+message GetWorkspaceResponse {
+  Workspace workspace = 1;
+}
+message ListWorkspacesRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+message ListWorkspacesResponse {
+  repeated Workspace items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+// WorkspaceCredential describes the credential a Workspace's daemon connects with.
+message WorkspaceCredential {
+  string id = 1;
+  string workspace_id = 2;
+  // Leading characters of the token, for display only.
+  string token_prefix = 3;
+  google.protobuf.Timestamp created_at = 4;
+  optional google.protobuf.Timestamp revoked_at = 5;
+}
+message IssueWorkspaceCredentialRequest {
+  string workspace_id = 1;
+}
+message IssueWorkspaceCredentialResponse {
+  WorkspaceCredential credential = 1;
+  // The secret token. It is returned only here and cannot be read again.
+  string token = 2;
+}
+message GetWorkspaceCredentialRequest {
+  string workspace_id = 1;
+}
+message GetWorkspaceCredentialResponse {
+  WorkspaceCredential credential = 1;
+}
+message RevokeWorkspaceCredentialRequest {
+  string credential_id = 1;
+}
+message RevokeWorkspaceCredentialResponse {
+  WorkspaceCredential credential = 1;
+}
+
+message RenameWorkspaceRequest {
+  string workspace_id = 1;
+  string name = 2;
+}
+message RenameWorkspaceResponse {
+  Workspace workspace = 1;
+}
+message DisableWorkspaceRequest {
+  string workspace_id = 1;
+}
+message DisableWorkspaceResponse {
+  Workspace workspace = 1;
+}
+message EnableWorkspaceRequest {
+  string workspace_id = 1;
+}
+message EnableWorkspaceResponse {
+  Workspace workspace = 1;
+}
+message DeleteWorkspaceRequest {
+  string workspace_id = 1;
+}
+message DeleteWorkspaceResponse {}
+
+message SetWorkspaceAccessRequest {
+  string workspace_id = 1;
+  string user_id = 2;
+  // Values: read, write, execute, write_execute, none, inherit. Positive
+  // grants include read, never management. Only the tenant owner can limit
+  // team administrators. none denies use; inherit restores the role default.
+  string access = 3;
+}
+message SetWorkspaceAccessResponse {}
+
+service WorkspaceService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // Change the display name without changing access or interrupting execution.
+  rpc RenameWorkspace(RenameWorkspaceRequest) returns (RenameWorkspaceResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:manage"
+    };
+  }
+  // Pause user access. Keep credentials, daemon connections and running processes.
+  rpc DisableWorkspace(DisableWorkspaceRequest) returns (DisableWorkspaceResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:manage"
+    };
+  }
+  // Require new handles. Existing valid credentials need not be reissued.
+  rpc EnableWorkspace(EnableWorkspaceRequest) returns (EnableWorkspaceResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:manage"
+    };
+  }
+  // Remove the registration from discovery and access. Never erase target files.
+  rpc DeleteWorkspace(DeleteWorkspaceRequest) returns (DeleteWorkspaceResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:manage"
+    };
+  }
+  // Only team workspaces accept member grants. Personal workspaces cannot be shared.
+  rpc SetWorkspaceAccess(SetWorkspaceAccessRequest) returns (SetWorkspaceAccessResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:manage"
+    };
+  }
+  rpc CreateWorkspace(CreateWorkspaceRequest) returns (CreateWorkspaceResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:manage"
+    };
+  }
+  rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:read"
+    };
+  }
+  // ListWorkspaces lists registrations by descending ID, including offline machines.
+  rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:read"
+    };
+  }
+  // IssueWorkspaceCredential creates the credential of a Workspace that has no active one.
+  rpc IssueWorkspaceCredential(IssueWorkspaceCredentialRequest) returns (IssueWorkspaceCredentialResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:manage"
+    };
+  }
+  // GetWorkspaceCredential returns the active credential of a Workspace.
+  rpc GetWorkspaceCredential(GetWorkspaceCredentialRequest) returns (GetWorkspaceCredentialResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:manage"
+    };
+  }
+  // RevokeWorkspaceCredential disables the credential and requests termination.
+  // An offline process may still run after this request succeeds.
+  rpc RevokeWorkspaceCredential(RevokeWorkspaceCredentialRequest) returns (RevokeWorkspaceCredentialResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:manage"
+    };
+  }
+}

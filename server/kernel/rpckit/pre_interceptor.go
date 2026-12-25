@@ -1,10 +1,12 @@
 package rpckit
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -168,6 +170,15 @@ func (c *connectErrorInterceptWriter) Flush() {
 			f.Flush()
 		}
 	}
+}
+
+// Hijack lets a WebSocket upgrade take over the connection after it writes its 101 response through c.
+func (c *connectErrorInterceptWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(c.w).Hijack()
+	if err == nil {
+		c.passthrough = true
+	}
+	return conn, rw, err
 }
 
 func copyHeaders(dst, src http.Header) {

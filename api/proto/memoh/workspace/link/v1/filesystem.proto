@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package memoh.workspace.link.v1;
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1;linkv1";
+
+// File operations belong to the authenticated connection, never a terminal.
+enum FileAction {
+  FILE_ACTION_UNSPECIFIED = 0;
+  FILE_ACTION_STAT = 1;
+  FILE_ACTION_READ = 2;
+  FILE_ACTION_LIST = 3;
+  FILE_ACTION_WRITE = 4;
+  FILE_ACTION_CREATE = 5;
+  FILE_ACTION_MKDIR = 6;
+  FILE_ACTION_RENAME = 7;
+  FILE_ACTION_MOVE = 8;
+  FILE_ACTION_REMOVE = 9;
+  FILE_ACTION_REMOVE_ALL = 10;
+  FILE_ACTION_COPY = 11;
+  FILE_ACTION_CHMOD = 12;
+  FILE_ACTION_READLINK = 13;
+  FILE_ACTION_CANONICALIZE = 14;
+  FILE_ACTION_STAT_TARGET = 15;
+}
+
+message FileSystemRequest {
+  string id = 1;
+  FileAction action = 2;
+  repeated string directories = 3;
+  string path = 4;
+  string destination = 5;
+  uint32 mode = 6;
+  bytes data = 7;
+  string expected_revision = 8;
+  int64 offset = 9;
+  int32 limit = 10;
+  string cursor = 11;
+}
+
+message FileEntry {
+  string name = 1;
+  uint32 mode = 2;
+  int64 size = 3;
+  int64 mod_time_unix_nanos = 4;
+}
+
+enum FileStatus {
+  FILE_STATUS_UNSPECIFIED = 0;
+  FILE_STATUS_OK = 1;
+  FILE_STATUS_NOT_FOUND = 2;
+  FILE_STATUS_EXISTS = 3;
+  FILE_STATUS_DENIED = 4;
+  FILE_STATUS_INVALID = 5;
+  FILE_STATUS_LIMIT = 6;
+  FILE_STATUS_CONFLICT = 7;
+  FILE_STATUS_UNSUPPORTED = 8;
+  FILE_STATUS_IO_ERROR = 9;
+  FILE_STATUS_UNKNOWN_OUTCOME = 10;
+}
+
+message FileSystemReply {
+  string id = 1;
+  FileStatus status = 2;
+  bytes data = 3;
+  FileEntry info = 4;
+  repeated FileEntry entries = 5;
+  string revision = 6;
+  string next_cursor = 7;
+  string path = 8;
+}

@@ -1,0 +1,203 @@
+syntax = "proto3";
+
+package memoh.workspace.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
+
+// A process runs with pipes or an attached PTY. A reference identifies this
+// execution in its workspace. It grants no access and is never a retry key.
+message Process {
+  string ref = 1;
+  string workspace_id = 2;
+  google.protobuf.Timestamp created_at = 3;
+  bool kill_requested = 4;
+  // Absent until a final outcome is recorded. A lost outcome cannot justify a retry.
+  optional string result = 5;
+  optional int32 exit_code = 6;
+  string signal = 7;
+  string failure_reason = 8;
+  optional int64 stdout_offset = 9;
+  optional int64 stderr_offset = 10;
+  bool output_may_be_incomplete = 11;
+  // Present only for PTY processes. Size changes appear in the viewer stream.
+  TerminalSize pty_size = 12;
+  // Access ended with no confirmed outcome. Do not wait for result or retry startup.
+  google.protobuf.Timestamp access_revoked_at = 13;
+}
+message SpawnProcessRequest {
+  string workspace_id = 1;
+  repeated string argv = 2;
+  string dir = 3;
+  map<string, string> env = 4;
+  int64 timeout_nanos = 5;
+  // One I/O mode for the entire lifetime. Omission selects pipes with closed input.
+  oneof mode {
+    PipeMode pipe = 6;
+    TerminalSize pty_size = 7;
+  }
+}
+message PipeMode {
+  // If true, use SendInput and finish with CloseStdin.
+  bool stdin = 1;
+}
+message SpawnProcessResponse {
+  Process process = 1;
+  // Startup may have happened. Query this reference without repeating SpawnProcess.
+  bool outcome_unknown = 2;
+}
+message GetProcessRequest {
+  string workspace_id = 1;
+  string process_ref = 2;
+}
+message GetProcessResponse {
+  Process process = 1;
+}
+message KillProcessRequest {
+  string workspace_id = 1;
+  string process_ref = 2;
+}
+message KillProcessResponse {
+  Process process = 1;
+}
+message SendInputRequest {
+  string workspace_id = 1;
+  string process_ref = 2;
+  bytes data = 3;
+}
+message SendInputResponse {
+  // ok means input accepted, failed means not applied, unknown must not be retried blindly.
+  string outcome = 1;
+}
+message CloseStdinRequest {
+  string workspace_id = 1;
+  string process_ref = 2;
+}
+message CloseStdinResponse {
+  string outcome = 1;
+}
+message ReadOutputRequest {
+  string workspace_id = 1;
+  string process_ref = 2;
+  string channel = 3;
+  int64 byte_offset = 4;
+  int32 max_bytes = 5;
+}
+message ReadOutputResponse {
+  bytes data = 1;
+  int64 next_byte_offset = 2;
+  bool eof = 3;
+}
+// Rows and columns are measured in cells, each in 1..32767.
+message TerminalSize {
+  int32 rows = 1;
+  int32 cols = 2;
+}
+
+message UpdatePtyViewerRequest {
+  string workspace_id = 1;
+  string process_ref = 2;
+  // Caller-generated UUID scoped to this principal and process.
+  string viewer_id = 3;
+  // Use positive numbers. Advance session on attachment and seq on change.
+  // Repeat the latest update to renew. Old updates cannot replace a newer one.
+  int64 session = 4;
+  int64 seq = 5;
+  bool detach = 6;
+  // Required for an attachment, resize or renewal. Omit on detach.
+  TerminalSize size = 7;
+}
+message UpdatePtyViewerResponse {}
+
+message ReadPtyViewerRequest {
+  string workspace_id = 1;
+  string process_ref = 2;
+  // Last applied record. Start at zero to read the initial dimensions.
+  uint64 after_seq = 3;
+}
+message ReadPtyViewerResponse {
+  // Positive only for a new record, containing either output or size.
+  // No record and no flag means caught up on a live feed.
+  uint64 seq = 1;
+  bytes output = 2;
+  TerminalSize size = 3;
+  // The feed ended. Read GetProcess for the authoritative result.
+  bool eof = 4;
+  // The next record is no longer retained. Never skip a gap or treat raw
+  // bytes as a screen snapshot.
+  bool snapshot_required = 5;
+}
+
+service ProcessService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+  // Never repeat startup on timeout, disconnection or an unconfirmed outcome.
+  rpc SpawnProcess(SpawnProcessRequest) returns (SpawnProcessResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:execute"
+    };
+  }
+  rpc GetProcess(GetProcessRequest) returns (GetProcessResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:execute"
+    };
+  }
+  rpc KillProcess(KillProcessRequest) returns (KillProcessResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:execute"
+    };
+  }
+  rpc ReadOutput(ReadOutputRequest) returns (ReadOutputResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:execute"
+    };
+  }
+  rpc SendInput(SendInputRequest) returns (SendInputResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:execute"
+    };
+  }
+  rpc CloseStdin(CloseStdinRequest) returns (CloseStdinResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:execute"
+    };
+  }
+  rpc UpdatePtyViewer(UpdatePtyViewerRequest) returns (UpdatePtyViewerResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:execute"
+    };
+  }
+  rpc ReadPtyViewer(ReadPtyViewerRequest) returns (ReadPtyViewerResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:execute"
+    };
+  }
+}

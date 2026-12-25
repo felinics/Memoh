@@ -364,6 +364,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "AdminTenantService",
     "AdminNotificationService",
     "AdminNotificationsService",
+    "LinkService",
     "InternalIAMService",
     "InternalCredentialService",
     "TemplateService",
@@ -405,8 +406,10 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "CredentialService",
     "LlmProviderService",
     "NotificationService",
+    "ProcessService",
     "SiteService",
     "TenantService",
+    "WorkspaceService",
   ]);
   assert.deepEqual(
     exportedServices.map((k) => customerSdk[k].typeName),
@@ -418,8 +421,10 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
       "memoh.iam.v1.CredentialService",
       "memoh.llmrequests.v1.LlmProviderService",
       "memoh.notifications.v1.NotificationService",
+      "memoh.workspace.v1.ProcessService",
       "memoh.site.v1.SiteService",
       "memoh.iam.v1.TenantService",
+      "memoh.workspace.v1.WorkspaceService",
     ],
   );
 
@@ -429,10 +434,26 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     .filter((k) => /\.(admin|authz|ingress)\./.test(customerSdk[k]?.typeName ?? ""));
   assert.deepEqual(leakedSchemas, []);
 
+  for (const daemonPackage of ["link", "forwarding"]) {
+    assert.equal(existsSync(join(genMemohDir, "workspace", daemonPackage)), false);
+  }
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "memoh", "template")), false);
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "template")), false);
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "memoh", "iam", "admin")), false);
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "memoh", "notifications", "admin")), false);
+});
+
+test("GetProcess preserves the distinction between missing and zero result fields", () => {
+  const method = customerSdk.ProcessService.method.getProcess;
+  assert.equal(method.input, customerSdk.GetProcessRequestSchema);
+  assert.equal(method.output, customerSdk.GetProcessResponseSchema);
+  const pending = create(method.output, { process: {} }).process;
+  assert.equal(pending.result, undefined);
+  assert.equal(pending.exitCode, undefined);
+  assert.equal(pending.stdoutOffset, undefined);
+  const exited = create(method.output, { process: { result: "exit", exitCode: 0, stdoutOffset: 0n } }).process;
+  assert.equal(exited.exitCode, 0);
+  assert.equal(exited.stdoutOffset, 0n);
 });
 
 test("./internal subpath exposes AuthzService and EventIngressService without customer/admin services", () => {
@@ -458,6 +479,7 @@ test("./internal subpath exposes AuthzService and EventIngressService without cu
   assert.equal(internalSdk.EventScope.GLOBAL, 2);
 
   for (const forbidden of [
+    "ProcessService",
     "SiteService",
     "AuthService",
     "AccountService",
@@ -471,6 +493,7 @@ test("./internal subpath exposes AuthzService and EventIngressService without cu
     "AdminStaffService",
     "AdminTenantService",
     "AdminNotificationService",
+    "LinkService",
     "InternalIAMService",
     "InternalCredentialService",
   ]) {
