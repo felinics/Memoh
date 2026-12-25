@@ -36,6 +36,7 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1/notificationsv1connect"
 	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -151,6 +152,18 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		t.Fatal("expected non-empty PublicRegistrar procedures")
 	}
 	validateRegistrarProcedures(t, "public", pubProcs)
+	if asm.Workspace == nil {
+		t.Fatal("Workspace module was not assembled")
+	}
+	if _, ok := asm.PublicRegistrar.RuleForProcedure(workspacev1connect.WorkspaceServiceCreateWorkspaceProcedure); !ok {
+		t.Fatal("WorkspaceService.CreateWorkspace was not mounted on the public registrar")
+	}
+	if _, ok := asm.PublicRegistrar.RuleForProcedure(workspacev1connect.ProcessServiceSpawnProcessProcedure); !ok {
+		t.Fatal("process RPC missing")
+	}
+	if definition, ok := asm.FlagRegistry.LookupRelease("workspace.enabled"); !ok || definition.DefaultEnabled {
+		t.Fatalf("workspace.enabled registration = (%+v, %v), want registered and disabled", definition, ok)
+	}
 
 	validateUniqueStrings(t, "public_connect_prefixes", asm.PublicRouter.ConnectPrefixes())
 	if len(asm.PublicRouter.ConnectPrefixes()) == 0 {
@@ -207,6 +220,10 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		t.Fatal("expected non-nil Notifications module, InAppWriter, and PreferenceReader on Assembly")
 	}
 
+	if slices.Contains(workerAsm.Registry.Kinds(), "workspace.terminal.spawn") {
+		t.Fatal("a separate worker assembly registered a spawn task")
+	}
+
 	// Verify custom event subscribers declared via Overlay.Modules register cleanly on WorkerAssembly.
 	customWA, err := bootstrap.AssembleWorkersWithExtension(
 		bootstrap.InfraDeps{},
@@ -258,7 +275,7 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		!caps.GetAllowTenantInviteSignup() ||
 		caps.GetTenancyMode() != sitev1.TenancyMode_TENANCY_MODE_SINGLE ||
 		!slices.Equal(caps.GetAuthMethods(), []string{"password"}) ||
-		!slices.Equal(caps.GetFeatures(), []string{"iam.invite_link", "notifications.in_app"}) ||
+		!slices.Equal(caps.GetFeatures(), []string{"iam.invite_link", "notifications.in_app", "workspace"}) ||
 		metaResp.GetDefaultLocale() != "en-US" ||
 		!slices.Equal(metaResp.GetSupportedLocales(), []string{"en-US", "zh-CN", "zh-HK", "ja-JP"}) {
 		t.Fatalf("unexpected OSS SiteMeta: %+v", metaResp)

@@ -69,7 +69,7 @@ func runResetPasswordWithRunner(
 	defer stop()
 
 	logger := telemetry.NewLogger(stderr, slog.LevelWarn)
-	if err := resetFn(sigCtx, cfg, trimmedEmail, newPassword, logger); err != nil {
+	if err := resetFn(sigCtx, cfg.AllInOneConfig, trimmedEmail, newPassword, logger); err != nil {
 		_, _ = fmt.Fprintf(stderr, "reset-password: %v\n", err)
 		return 1
 	}

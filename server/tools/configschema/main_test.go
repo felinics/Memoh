@@ -29,7 +29,7 @@ func (offlineSchemaLoader) Load(url string) (any, error) {
 func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	t.Parallel()
 
-	doc, err := config.BuildJSONSchemaDocument(ossSchemaIDBase+"allinone.schema.json", "Test AllInOneConfig", bootstrap.DefaultAllInOneConfig())
+	doc, err := config.BuildJSONSchemaDocument(ossSchemaIDBase+"allinone.schema.json", "Test AllInOneConfig", bootstrap.DefaultStandaloneConfig())
 	if err != nil {
 		t.Fatalf("BuildJSONSchemaDocument failed: %v", err)
 	}
@@ -61,6 +61,7 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		"telemetry",
 		"worker",
 		"worker_db",
+		"workspace",
 	}
 	gotTopLevelKeys := slices.Sorted(maps.Keys(doc.Properties))
 	if !slices.Equal(gotTopLevelKeys, wantTopLevelKeys) {

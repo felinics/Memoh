@@ -58,7 +58,7 @@ func runTransferTenantOwnerWithRunner(
 	defer stop()
 
 	logger := telemetry.NewLogger(stderr, slog.LevelWarn)
-	out, err := transferFn(sigCtx, cfg, trimmedTenant, trimmedEmail, logger)
+	out, err := transferFn(sigCtx, cfg.AllInOneConfig, trimmedTenant, trimmedEmail, logger)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "transfer-tenant-owner: %v\n", err)
 		return 1

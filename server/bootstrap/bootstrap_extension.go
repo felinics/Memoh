@@ -56,6 +56,20 @@ func (r *liveIAMPort) ListOwnedActiveTenants(ctx context.Context, ownerUserID ia
 	return r.mod.ListOwnedActiveTenants(ctx, ownerUserID)
 }
 
+func (r *liveIAMPort) MemberAccessTx(ctx context.Context, reader db.Reader, actor iampub.TenantActor) (iampub.MemberAccess, error) {
+	if r.mod == nil {
+		return iampub.MemberAccess{}, errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.MembershipGuard().MemberAccessTx(ctx, reader, actor)
+}
+
+func (r *liveIAMPort) LockMembersTx(ctx context.Context, tx db.Tx, tenant iampub.TenantID, users ...iampub.UserID) (bool, error) {
+	if r.mod == nil {
+		return false, errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.MembershipGuard().LockMembersTx(ctx, tx, tenant, users...)
+}
+
 func (r *liveIAMPort) IsTenantMember(ctx context.Context, tenantID iampub.TenantID, userID iampub.UserID) (bool, error) {
 	if r.mod == nil {
 		return false, errors.New("bootstrap: IAM port called before bootstrap completed")

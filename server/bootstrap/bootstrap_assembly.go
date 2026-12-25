@@ -25,6 +25,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/notifications"
 	"github.com/felinics/memoh/v2/server/domains/site"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/circuitbreaker"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -71,6 +72,7 @@ type coreAssembly struct {
 	cursorSealer    *pagination.Sealer
 	notifications   *notifications.Module
 	agentSession    *agentsession.Module
+	workspace       *workspace.Module
 	iam             *iam.Module
 	workers         *jobs.Registry
 }
@@ -126,6 +128,7 @@ func buildAssembly(core coreAssembly, planes assemblyPlanes, siteMod *site.Modul
 		IAM:               core.iam,
 		Notifications:     core.notifications,
 		AgentSession:      core.agentSession,
+		Workspace:         core.workspace,
 		meterProvider:     deps.MeterProvider,
 		tracerProvider:    deps.TracerProvider,
 	}
@@ -287,21 +290,21 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	flagReg, ownsFlagReg, flagStore, flagEval := initCoreFlags(deps)
 	breakerReg, ownsBreakerReg := initCoreBreakers(deps, flagEval)
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
-	notifMod, iamMod, overlay, closeIAMAvatarStorage, err := buildCoreDomainModules(
+	notifMod, workspaceMod, iamMod, overlay, closeIAMAvatarStorage, err := buildCoreDomainModules(
 		cfgs, deps, ext, infra, publisher, flagReg, flagStore, flagEval, breakerReg, localeMatcher, cursorSealer, sessionMod,
 	)
 	if err != nil {
 		return coreAssembly{}, Overlay{}, err
 	}
 
-	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, closeIAMAvatarStorage, notifMod, sessionMod, iamMod, overlay)
+	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, closeIAMAvatarStorage, notifMod, sessionMod, workspaceMod, iamMod, overlay)
 	if err != nil {
 		return coreAssembly{}, Overlay{}, err
 	}
 	core := coreAssembly{
 		container: container, publisher: publisher, flags: flagEval,
 		flagStore: flagStore, flagRegistry: flagReg, breakerRegistry: breakerReg, localeMatcher: localeMatcher,
-		cursorSealer: cursorSealer, notifications: notifMod, agentSession: sessionMod, iam: iamMod,
+		cursorSealer: cursorSealer, notifications: notifMod, agentSession: sessionMod, workspace: workspaceMod, iam: iamMod,
 	}
 	if err := core.bindEvents(cfgs, deps, txPublisher); err != nil {
 		_ = container.Close()
@@ -323,17 +326,24 @@ func buildCoreDomainModules(
 	localeMatcher *i18n.Matcher,
 	cursorSealer *pagination.Sealer,
 	sessionMod *agentsession.Module,
-) (*notifications.Module, *iam.Module, Overlay, func() error, error) {
+) (*notifications.Module, *workspace.Module, *iam.Module, Overlay, func() error, error) {
 	liveIAM := &liveIAMPort{}
 	iamAvatarStorage, closeIAMAvatarStorage, err := resolveIAMAvatarStorage(cfgs.iam, deps)
 	if err != nil {
-		return nil, nil, Overlay{}, nil, err
+		return nil, nil, nil, Overlay{}, nil, err
 	}
 	notifMod := notifications.New(cfgs.notifications, notifications.Dependencies{
 		Pool: deps.Pool, WorkerPool: deps.WorkerPool, LocaleMatcher: localeMatcher, CursorSealer: cursorSealer,
 		MeterProvider: deps.MeterProvider, Logger: deps.Logger, Now: deps.Now,
 		Users: liveIAM, Tenants: liveIAM, Extension: ext.Notifications,
 	})
+	workspaceMod, err := resolveWorkspaceModule(cfgs, deps, infra.systemReader, liveIAM, publisher, flagEval, cursorSealer)
+	if err != nil {
+		if closeIAMAvatarStorage != nil {
+			_ = closeIAMAvatarStorage()
+		}
+		return nil, nil, nil, Overlay{}, nil, err
+	}
 	overlay := resolveCoreExtension(ext, CoreRuntime{
 		Pool: deps.Pool, SystemReader: infra.systemReader, GlobalReader: infra.globalReader,
 		WorkerPool: deps.WorkerPool, Events: publisher,
@@ -344,9 +354,9 @@ func buildCoreDomainModules(
 		MeterProvider: deps.MeterProvider, TracerProvider: deps.TracerProvider, Logger: deps.Logger,
 		Now: deps.Now, IsDev: IsDevEnv(cfgs.env),
 	})
-	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, sessionMod, overlay)
+	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, sessionMod, workspaceMod, overlay)
 	liveIAM.mod = iamMod
-	return notifMod, iamMod, overlay, closeIAMAvatarStorage, nil
+	return notifMod, workspaceMod, iamMod, overlay, closeIAMAvatarStorage, nil
 }
 
 // Both roles need publisher topology, but only a worker registers consumers.
@@ -360,6 +370,27 @@ func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher
 	}
 	core.topoSubscribers = bindPublisherTopology(publisher, cfgs.events, deps, core.container, core.subscribers)
 	return nil
+}
+
+// Retention needs a worker pool for both the system read and the tenant delete.
+// The API owns the daemon connections and never lends its pool to cleanup.
+func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, systemReader db.SystemReadRunner, tenants workspace.TenantReader, publisher events.Publisher, flagEval flags.Evaluator, cursorSealer *pagination.Sealer) (*workspace.Module, error) {
+	if cfgs.includeWorkers {
+		maintenance := workspace.Dependencies{Logger: deps.Logger, Now: deps.Now}
+		if deps.WorkerPool != nil {
+			maintenance.TenantTx = deps.WorkerPool
+			maintenance.SystemReader = systemReader
+		}
+		return workspace.New(workspace.DefaultConfig(), maintenance), nil
+	}
+	keyring, err := cfgs.security.PaginationCursor.BuildKeyring()
+	if err != nil {
+		return nil, fmt.Errorf("bootstrap: build workspace keyring: %w", err)
+	}
+	return workspace.New(workspace.DefaultConfig(), workspace.Dependencies{
+		Pool: deps.Pool, Tenants: tenants, CredentialEnvironment: cfgs.iam.CredentialEnvironment, Events: publisher,
+		Keyring: keyring, CursorSealer: cursorSealer, Flags: flagEval, Logger: deps.Logger, Now: deps.Now,
+	}), nil
 }
 
 func bindPublisherTopology(
@@ -394,6 +425,7 @@ func assembleCoreContainer(
 	closeIAMAvatarStorage func() error,
 	notifMod *notifications.Module,
 	sessionMod *agentsession.Module,
+	workspaceMod *workspace.Module,
 	iamMod *iam.Module,
 	overlay Overlay,
 ) (*app.Container, error) {
@@ -409,6 +441,9 @@ func assembleCoreContainer(
 	}
 	if sessionMod != nil {
 		container.Add(sessionMod)
+	}
+	if workspaceMod != nil {
+		container.Add(workspaceMod)
 	}
 	if iamMod != nil {
 		container.Add(iamMod)
@@ -579,14 +614,20 @@ func buildIAMModule(
 	cursorSealer *pagination.Sealer,
 	notifMod *notifications.Module,
 	sessionMod *agentsession.Module,
+	workspaceMod *workspace.Module,
 	overlay Overlay,
 ) *iam.Module {
+	var cleanup iamspi.MemberRemoval
 	roleContainer := app.NewContainer()
 	if notifMod != nil {
 		roleContainer.Add(notifMod)
 	}
 	if sessionMod != nil {
 		roleContainer.Add(sessionMod)
+	}
+	if workspaceMod != nil {
+		roleContainer.Add(workspaceMod)
+		cleanup = iamspi.MemberRemoval(workspaceMod.MemberRemoval())
 	}
 	roleContainer.Add(overlay.Modules...)
 
@@ -598,6 +639,7 @@ func buildIAMModule(
 	iamExt.PermissionContributors = contributors
 
 	return iam.New(cfg, iam.Dependencies{
+		MemberRemoval:  cleanup,
 		Pool:           deps.Pool,
 		SystemReader:   infra.systemReader,
 		GlobalReader:   infra.globalReader,

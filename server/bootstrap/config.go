@@ -14,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/notifications"
+	"github.com/felinics/memoh/v2/server/domains/workspace"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -103,6 +104,12 @@ type WorkerProcessConfig struct {
 	Notifications notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
 }
 
+// StandaloneConfig adds only the settings managed by the memoh-oss binary.
+type StandaloneConfig struct {
+	AllInOneConfig
+	Workspace workspace.Config `json:"workspace,omitzero" doc:"Standalone user machine access for explicitly selected tenants"`
+}
+
 // AllInOneConfig composes API, migrator, and least-privilege River worker configurations for single-binary deployments.
 type AllInOneConfig struct {
 	Env           string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
@@ -125,6 +132,16 @@ type AllInOneConfig struct {
 	IAM           iam.Config                `json:"iam" doc:"IAM domain configuration"`
 	Notifications notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
 	LLMRequests   agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
+}
+
+// DefaultStandaloneConfig keeps workspace access off until explicitly selected.
+func DefaultStandaloneConfig() StandaloneConfig {
+	return StandaloneConfig{AllInOneConfig: DefaultAllInOneConfig(), Workspace: workspace.DefaultConfig()}
+}
+
+// Validate rejects invalid tenant lists before opening any database connections.
+func (c StandaloneConfig) Validate() error {
+	return errors.Join(c.AllInOneConfig.Validate(), c.Workspace.Validate())
 }
 
 // DefaultAPIConfig returns fail-closed defaults for API processes and offline contract verification.

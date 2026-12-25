@@ -36,12 +36,16 @@ type HTTPServers struct {
 // (only when enabled in cfg), and optional fail-closed diagnostics pprof server with all ServerConfig, EdgeConfig,
 // reflection, trusted proxy CIDRs, OTel, and SharedSecret fields wired strictly from explicit configuration.
 func NewHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger) HTTPServers {
+	resolver, pubAuthOpts := resolveServerAuthenticators(asm)
+	return newHTTPServers(cfg, asm, logger, NewPublicAuthenticator(cfg, resolver, pubAuthOpts...))
+}
+
+func newHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger, pubAuth *PublicAuthenticator) HTTPServers {
 	if asm == nil {
 		asm = &Assembly{}
 	}
 	mountEnabledReflections(cfg, asm)
 
-	resolver, pubAuthOpts := resolveServerAuthenticators(asm)
 	localeMatcher := resolveServerLocaleMatcher(cfg, asm)
 	otelOpts := edgeOTelOptions(asm)
 	allowPrivatePlain := cfg.Security.IsPrivateNetwork()
@@ -49,7 +53,7 @@ func NewHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger) HTTPServe
 	pubEdge := cfg.Edge
 	pubEdge.LocaleMatcher = localeMatcher
 	pubEdge.AllowPrivateNetworkPlainHTTP = allowPrivatePlain
-	publicHandler := httpkit.EdgeMiddleware(routerOrProbes(asm.PublicRouter), pubEdge, NewPublicAuthenticator(cfg, resolver, pubAuthOpts...), logger, otelOpts...)
+	publicHandler := httpkit.EdgeMiddleware(routerOrProbes(asm.PublicRouter), pubEdge, pubAuth, logger, otelOpts...)
 
 	var internalSrv *http.Server
 	if cfg.InternalRPC.Enabled {
@@ -164,9 +168,11 @@ func resolveServerAuthenticators(asm *Assembly) (iampub.CredentialResolver, []Pu
 	if asm == nil || asm.IAM == nil {
 		return nil, nil
 	}
-	return asm.IAM.CredentialResolver(), []PublicAuthOption{
-		WithDefaultTenantResolver(asm.IAM.DefaultTenantID),
+	opts := []PublicAuthOption{WithDefaultTenantResolver(asm.IAM.DefaultTenantID)}
+	if asm.Workspace != nil {
+		opts = append(opts, WithWorkspaceCredentials(asm.Workspace.CredentialAuthenticator()))
 	}
+	return asm.IAM.CredentialResolver(), opts
 }
 
 func resolveServerLocaleMatcher(cfg APIConfig, asm *Assembly) *i18n.Matcher {

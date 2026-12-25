@@ -84,6 +84,10 @@
     "worker_db": {
       "description": "Optional PostgreSQL pool (role_worker) for River workers and system reads",
       "$ref": "#/$defs/DbPoolConfig"
+    },
+    "workspace": {
+      "description": "Standalone user machine access for explicitly selected tenants",
+      "$ref": "#/$defs/WorkspaceConfig"
     }
   },
   "$defs": {
@@ -1946,6 +1950,19 @@
         "trace_sample_ratio": {
           "type": "number",
           "default": 0.1
+        }
+      }
+    },
+    "WorkspaceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled_tenant_ids": {
+          "description": "Tenant IDs allowed to use workspaces on a standalone server; empty disables access",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

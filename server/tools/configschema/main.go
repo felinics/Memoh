@@ -62,7 +62,7 @@ func exportConfigSchemas(outPath string) error {
 			filename: "allinone.schema.json",
 			id:       ossSchemaIDBase + "allinone.schema.json",
 			title:    "Memoh 2.0 AllInOneConfig",
-			defaults: bootstrap.DefaultAllInOneConfig(),
+			defaults: bootstrap.DefaultStandaloneConfig(),
 		},
 	}
 

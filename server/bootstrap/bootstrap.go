@@ -19,6 +19,7 @@ import (
 	notifspi "github.com/felinics/memoh/v2/server/domains/notifications/spi"
 	"github.com/felinics/memoh/v2/server/domains/site"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/circuitbreaker"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -163,6 +164,7 @@ type Assembly struct {
 	IAM               *iam.Module
 	Notifications     *notifications.Module
 	AgentSession      *agentsession.Module
+	Workspace         *workspace.Module
 	meterProvider     metric.MeterProvider
 	tracerProvider    trace.TracerProvider
 }

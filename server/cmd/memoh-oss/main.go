@@ -20,9 +20,9 @@ import (
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
-	"github.com/felinics/memoh/v2/server/kernel/circuitbreaker"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
@@ -56,15 +56,15 @@ type ossBackgroundHandle struct {
 	err    error
 }
 
-func defaultOSSConfig() bootstrap.AllInOneConfig {
-	cfg := bootstrap.DefaultAllInOneConfig()
+func defaultOSSConfig() bootstrap.StandaloneConfig {
+	cfg := bootstrap.DefaultStandaloneConfig()
 	cfg.Env = "production"
 	cfg.Security.TransportMode = bootstrap.TransportModePrivateNetwork
 	cfg.Telemetry = telemetry.DefaultConfig(serviceName)
 	return cfg
 }
 
-func loadOSSConfig(cfgPath string) (bootstrap.AllInOneConfig, error) {
+func loadOSSConfig(cfgPath string) (bootstrap.StandaloneConfig, error) {
 	var paths []string
 	if trimmed := strings.TrimSpace(cfgPath); trimmed != "" {
 		paths = []string{trimmed}
@@ -320,7 +320,7 @@ func printVersion(w io.Writer) error {
 	return err
 }
 
-func applyBuildInfoDefaults(cfg *bootstrap.AllInOneConfig) {
+func applyBuildInfoDefaults(cfg *bootstrap.StandaloneConfig) {
 	if strings.TrimSpace(cfg.Telemetry.Environment) == "" {
 		cfg.Telemetry.Environment = cfg.Env
 	}
@@ -340,7 +340,7 @@ func buildProcessLogger(base *slog.Logger, env, cellID string) *slog.Logger {
 func runOSSWithTelemetry(
 	ctx context.Context,
 	stopSignals func(),
-	cfg bootstrap.AllInOneConfig,
+	cfg bootstrap.StandaloneConfig,
 	logger *slog.Logger,
 	telRuntime *telemetry.Runtime,
 ) error {
@@ -355,7 +355,7 @@ func runOSSWithTelemetry(
 		return migErr
 	}
 
-	deps, err := openOSSRuntimeDeps(ctx, cfg, logger, telRuntime)
+	deps, err := openOSSRuntimeDeps(ctx, cfg.AllInOneConfig, logger, telRuntime)
 	if err != nil {
 		return err
 	}
@@ -364,7 +364,7 @@ func runOSSWithTelemetry(
 	return serveOSSRuntime(ctx, stopSignals, cfg, logger, deps)
 }
 
-func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.AllInOneConfig, logger *slog.Logger, deps *ossRuntimeDeps) error {
+func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.StandaloneConfig, logger *slog.Logger, deps *ossRuntimeDeps) error {
 	cfg.Worker.Logger = logger
 	cfg.Worker.MeterProvider = deps.mp
 	cfg.Worker.TracerProvider = deps.tp
@@ -375,7 +375,7 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.AllI
 	}
 	defer logOSSCloseErr(ctx, logger, "api", asm.Close)
 
-	workerAsm, err := assembleOSSWorkerAssembly(cfg, logger, deps, asm.BreakerRegistry)
+	workerAsm, err := assembleOSSWorkerAssembly(cfg.AllInOneConfig, logger, deps, asm)
 	if err != nil {
 		return err
 	}
@@ -383,7 +383,7 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.AllI
 
 	var agentAsm *bootstrap.AgentWorkerAssembly
 	if cfg.AgentWorker.Enabled {
-		agentAsm, err = assembleOSSAgentWorker(cfg, logger, deps)
+		agentAsm, err = assembleOSSAgentWorker(cfg.AllInOneConfig, logger, deps)
 		if err != nil {
 			return err
 		}
@@ -394,7 +394,7 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.AllI
 	defer cancelServe()
 
 	bg := startManagedOSSBackground(ctx, asm, logger, cancelServe)
-	drainers, err := startOSSWorkers(serveCtx, cfg, logger, deps, workerAsm, agentAsm)
+	drainers, err := startOSSWorkers(serveCtx, cfg.AllInOneConfig, logger, deps, workerAsm, agentAsm)
 	if err != nil {
 		return errors.Join(err, bg.Stop())
 	}
@@ -490,13 +490,18 @@ func runOSSServers(
 
 func assembleOSSAPIAssembly(
 	apiCfg bootstrap.APIConfig,
-	cfg bootstrap.AllInOneConfig,
+	cfg bootstrap.StandaloneConfig,
 	logger *slog.Logger,
 	deps *ossRuntimeDeps,
 ) (*bootstrap.Assembly, error) {
+	releases, err := cfg.Workspace.StandaloneReleases()
+	if err != nil {
+		return nil, err
+	}
 	return bootstrap.AssembleWithExtension(
 		apiCfg,
 		bootstrap.InfraDeps{
+			FlagStore:          flags.NewStoreWithRegistry(flags.NewRegistry(), nil, releases, nil),
 			Pool:               deps.pool,
 			WorkerPool:         deps.workerPool,
 			SystemReader:       deps.systemReader(),
@@ -546,7 +551,7 @@ func assembleOSSWorkerAssembly(
 	cfg bootstrap.AllInOneConfig,
 	logger *slog.Logger,
 	deps *ossRuntimeDeps,
-	breakerReg *circuitbreaker.Registry,
+	asm *bootstrap.Assembly,
 ) (*bootstrap.WorkerAssembly, error) {
 	workerPool := deps.effectiveWorkerPool()
 	workerEnqueuer, err := jobs.NewEnqueuer(workerPool)
@@ -554,7 +559,7 @@ func assembleOSSWorkerAssembly(
 		return nil, err
 	}
 	workerDeps := buildOSSWorkerInfraDeps(cfg.ToWorkerProcessConfig(), logger, deps, workerEnqueuer)
-	workerDeps.BreakerRegistry = breakerReg
+	workerDeps.BreakerRegistry = asm.BreakerRegistry
 	return bootstrap.AssembleWorkers(workerDeps)
 }
 

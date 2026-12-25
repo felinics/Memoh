@@ -56,7 +56,7 @@ func runResetMFAWithRunner(
 	defer stop()
 
 	logger := telemetry.NewLogger(stderr, slog.LevelWarn)
-	out, err := resetFn(sigCtx, cfg, trimmedEmail, logger)
+	out, err := resetFn(sigCtx, cfg.AllInOneConfig, trimmedEmail, logger)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "reset-mfa: %v\n", err)
 		return 1

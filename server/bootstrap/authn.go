@@ -13,6 +13,7 @@ import (
 
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
@@ -37,6 +38,7 @@ type PublicAuthenticator struct {
 	singleTenant      bool
 	defaultTenantID   func(context.Context) (uuid.UUID, bool, error)
 	resolver          iampub.CredentialResolver
+	workspace         workspace.CredentialAuthenticator
 }
 
 type explicitBearerKey struct{}
@@ -46,6 +48,13 @@ type explicitBearerKey struct{}
 func WithDefaultTenantResolver(fn func(context.Context) (uuid.UUID, bool, error)) PublicAuthOption {
 	return func(a *PublicAuthenticator) {
 		a.defaultTenantID = fn
+	}
+}
+
+// WithWorkspaceCredentials accepts Workspace credentials, which authn resolves, in addition to IAM credentials.
+func WithWorkspaceCredentials(authn workspace.CredentialAuthenticator) PublicAuthOption {
+	return func(a *PublicAuthenticator) {
+		a.workspace = authn
 	}
 }
 
@@ -133,7 +142,7 @@ func (a *PublicAuthenticator) resolveAndFinalize(
 		TenantSupplied:             supplied,
 		AllowPendingDeletionTenant: r.Method == http.MethodPost && r.URL.Path == iamv1connect.TenantServiceRestoreTenantProcedure,
 	}
-	ac, activity, err := a.resolver.ResolveCredential(r.Context(), req)
+	ac, activity, err := a.resolveCredential(r.Context(), req)
 	if err != nil {
 		return httpkit.AuthResult{}, err
 	}
@@ -158,6 +167,18 @@ func (a *PublicAuthenticator) resolveAndFinalize(
 		}, nil
 	})
 	return httpkit.AuthResult{Context: ac, Activity: actFn}, nil
+}
+
+// resolveCredential sends each credential kind to the domain that owns it.
+func (a *PublicAuthenticator) resolveCredential(ctx context.Context, req iampub.CredentialRequest) (authctx.AuthContext, iampub.SessionActivityRecorder, error) {
+	if req.Kind != authctx.CredentialWorkspace {
+		return a.resolver.ResolveCredential(ctx, req)
+	}
+	if a.workspace == nil {
+		return authctx.AuthContext{}, nil, apperr.New(apperr.KindUnauthenticated, errCodeUnauthenticatedCred, "invalid or expired credential")
+	}
+	ac, err := a.workspace.AuthenticateCredential(ctx, req.Token)
+	return ac, nil, err
 }
 
 func refreshedSessionCookies(secureName, localName string, local bool, token string, expires time.Time) []*http.Cookie {
@@ -208,6 +229,9 @@ func (a *PublicAuthenticator) extractCredentialToken(r *http.Request) (string, b
 
 func resolveCredentialKind(token string, bearer bool) authctx.CredentialKind {
 	if bearer {
+		if workspace.IsCredentialToken(token) {
+			return authctx.CredentialWorkspace
+		}
 		return iampub.MachineCredentialKind(token)
 	}
 	if iampub.IsSessionTokenShape(token) {
@@ -230,7 +254,7 @@ func finalizeResolvedPublicAuth(
 		return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, codeWrongPlane, "credential principal rejected on public plane")
 	}
 	tenantCleared := false
-	if (supplied && ac.TenantID != tenantID) || (!supplied && kind != authctx.CredentialTenantAPIKey) {
+	if (supplied && ac.TenantID != tenantID) || (!supplied && kind != authctx.CredentialTenantAPIKey && kind != authctx.CredentialWorkspace) {
 		if ac.TenantID != uuid.Nil() {
 			tenantCleared = true
 		}
