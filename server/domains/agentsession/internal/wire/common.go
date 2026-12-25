@@ -29,6 +29,7 @@ import (
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/httpclient"
+	"github.com/felinics/memoh/v2/server/kernel/textkit"
 )
 
 const (
@@ -1432,11 +1433,7 @@ func isContextWindowExceededError(status int, code, msg string) bool {
 
 func sanitizeErrorMessage(raw string) string {
 	cleaned := strings.Join(strings.Fields(raw), " ")
-	runes := []rune(cleaned)
-	if len(runes) > maxErrorMessageLen {
-		return string(runes[:maxErrorMessageLen])
-	}
-	return cleaned
+	return textkit.TruncateRunes(cleaned, maxErrorMessageLen)
 }
 
 // validateJSONObject requires raw to be a valid, non-empty JSON object without allocating a map.

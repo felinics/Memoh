@@ -20,6 +20,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/httpclient"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
+	"github.com/felinics/memoh/v2/server/kernel/textkit"
 )
 
 const (
@@ -305,8 +306,8 @@ func extractRequestMetaWithPolicy(
 	}
 	clientIP, clientAddr, clientValid := resolveClientIP(r, trustedProxies)
 	host := resolveRequestHost(r, trustedProxies)
-	ua := truncateUTF8Bytes(strings.TrimSpace(r.Header.Get(HeaderUserAgent)), maxUserAgentBytes)
-	al := truncateUTF8Bytes(strings.TrimSpace(r.Header.Get(HeaderAcceptLanguage)), maxAcceptLanguageBytes)
+	ua := textkit.TruncateUTF8(strings.TrimSpace(r.Header.Get(HeaderUserAgent)), maxUserAgentBytes)
+	al := textkit.TruncateUTF8(strings.TrimSpace(r.Header.Get(HeaderAcceptLanguage)), maxAcceptLanguageBytes)
 	localPlain := (allowLocalPlainHTTP && isLocalPlainHTTP(r) && (!clientValid || clientAddr.IsLoopback())) ||
 		(allowPrivateNetworkPlainHTTP && isPrivateNetworkPlainHTTP(r, clientAddr, clientValid))
 	return RequestMeta{
@@ -318,23 +319,6 @@ func extractRequestMetaWithPolicy(
 		AcceptLanguage:    al,
 		LocalPlainHTTP:    localPlain,
 	}
-}
-
-func truncateUTF8Bytes(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	cut := 0
-	for i := range s {
-		if i > maxBytes {
-			break
-		}
-		cut = i
-	}
-	return s[:cut]
 }
 
 func parseTrustedProxyCIDRs(cidrs []string) []netip.Prefix {

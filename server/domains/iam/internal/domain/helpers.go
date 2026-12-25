@@ -15,6 +15,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/textkit"
 	"github.com/felinics/memoh/v2/server/portalurl"
 )
 
@@ -253,7 +254,7 @@ func sanitizeDisplayNameCandidate(raw string, maxBytes, maxRunes int) (string, b
 	if trimmed == "" || !isValidDisplayNameText(trimmed) {
 		return "", false
 	}
-	bounded := strings.TrimSpace(strings.TrimRight(truncateUTF8(trimmed, maxBytes, maxRunes), string(zeroWidthJoinerRune)))
+	bounded := strings.TrimSpace(strings.TrimRight(textkit.TruncateUTF8(textkit.TruncateRunes(trimmed, maxRunes), maxBytes), string(zeroWidthJoinerRune)))
 	if bounded == "" || !hasVisibleDisplayNameRune(bounded) {
 		return "", false
 	}
@@ -270,23 +271,6 @@ func extractEmailLocalPart(rawEmail string) string {
 		return ""
 	}
 	return local
-}
-
-func truncateUTF8(s string, maxBytes, maxRunes int) string {
-	if maxBytes <= 0 || maxRunes <= 0 {
-		return ""
-	}
-	cut := 0
-	runes := 0
-	for i, r := range s {
-		end := i + utf8.RuneLen(r)
-		if end > maxBytes || runes >= maxRunes {
-			break
-		}
-		cut = end
-		runes++
-	}
-	return s[:cut]
 }
 
 // OrdinaryRole reports whether role is assignable via normal membership or invitation flows

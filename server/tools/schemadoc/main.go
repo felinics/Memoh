@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/felinics/memoh/v2/server/kernel/textkit"
 )
 
 const (
@@ -271,5 +273,5 @@ func truncateDiffLine(s string) string {
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "..."
+	return textkit.TruncateUTF8(s, maxLen) + "..."
 }

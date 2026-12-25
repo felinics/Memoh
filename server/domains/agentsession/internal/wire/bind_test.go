@@ -1,7 +1,9 @@
 package wire
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -28,5 +30,14 @@ func TestWireModelUsesBindingOrValidatesDirectRequest(t *testing.T) {
 	}
 	if _, err := validateNonEmptyModel("default", target); err == nil {
 		t.Fatal("another catalog row replaced the bound model")
+	}
+}
+
+func TestSanitizeErrorMessageTruncatesByRune(t *testing.T) {
+	t.Parallel()
+	raw := "  " + strings.Repeat("世", maxErrorMessageLen+10) + "\n\tignored  "
+	got := sanitizeErrorMessage(raw)
+	if !utf8.ValidString(got) || utf8.RuneCountInString(got) != maxErrorMessageLen {
+		t.Fatalf("sanitizeErrorMessage rune count = %d (valid=%v), want %d", utf8.RuneCountInString(got), utf8.ValidString(got), maxErrorMessageLen)
 	}
 }
