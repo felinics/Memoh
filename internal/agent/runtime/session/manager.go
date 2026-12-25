@@ -104,6 +104,7 @@ type runControl struct {
 	runID             string
 	ownerID           string
 	turnID            string
+	turnPosition      int64
 	generation        string
 	fencingToken      int64
 	abortCh           chan<- struct{}
@@ -184,7 +185,11 @@ func (c *runControl) handle() RunHandle {
 	if c == nil {
 		return RunHandle{}
 	}
-	return RunHandle{BotID: c.botID, SessionID: c.sessionID, RunID: c.runID, OwnerID: c.ownerID, TurnID: c.turnID, Generation: c.generation, FencingToken: c.fencingToken}
+	return RunHandle{
+		BotID: c.botID, SessionID: c.sessionID, RunID: c.runID, OwnerID: c.ownerID,
+		TurnID: c.turnID, TurnPosition: c.turnPosition,
+		Generation: c.generation, FencingToken: c.fencingToken,
+	}
 }
 
 func (c *runControl) beginDecisionWait(decisionID string, inline bool) {
@@ -1121,7 +1126,11 @@ func (m *Manager) startRun(ctx context.Context, start runStart) (RunHandle, Curs
 	ctx = admissionCtx
 
 	runGeneration := m.newGeneration()
-	handle := RunHandle{BotID: botID, SessionID: sessionID, RunID: runID, OwnerID: m.ownerID, TurnID: start.turnID, Generation: runGeneration, FencingToken: start.fencingToken}
+	handle := RunHandle{
+		BotID: botID, SessionID: sessionID, RunID: runID, OwnerID: m.ownerID,
+		TurnID: start.turnID, TurnPosition: start.turnPosition,
+		Generation: runGeneration, FencingToken: start.fencingToken,
+	}
 	if handle.FencingToken > 0 {
 		ctx = runtimefence.WithContext(ctx, runtimefence.Fence{
 			BotID:     handle.BotID,
@@ -1136,6 +1145,7 @@ func (m *Manager) startRun(ctx context.Context, start runStart) (RunHandle, Curs
 		runID:           runID,
 		ownerID:         m.ownerID,
 		turnID:          start.turnID,
+		turnPosition:    start.turnPosition,
 		generation:      runGeneration,
 		fencingToken:    start.fencingToken,
 		abortCh:         abortCh,
