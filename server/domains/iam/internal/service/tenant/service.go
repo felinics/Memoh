@@ -43,6 +43,7 @@ type AvatarStore interface {
 
 // Deps bundles the dependencies required by the tenant service.
 type Deps struct {
+	MemberRemoval   iamspi.MemberRemoval
 	Tx              db.TenantTransactor
 	SystemReader    db.SystemReadRunner
 	GlobalReader    db.GlobalReader
@@ -69,6 +70,7 @@ type Deps struct {
 
 // Service orchestrates tenant creation, queries, membership management, invitations, and tenant deletion lifecycle.
 type Service struct {
+	memberRemoval   iamspi.MemberRemoval
 	tx              db.TenantTransactor
 	crossRead       db.CrossTenantReader
 	store           *store.Store
@@ -107,6 +109,7 @@ func New(d Deps) *Service {
 		genSlug = domain.GenerateTenantSlug
 	}
 	return &Service{
+		memberRemoval:   d.MemberRemoval,
 		tx:              d.Tx,
 		crossRead:       shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
 		store:           d.Store,

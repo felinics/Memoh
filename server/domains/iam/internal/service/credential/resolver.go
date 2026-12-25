@@ -297,12 +297,13 @@ func (s *Service) resolveTenantKey(ctx context.Context, in public.CredentialRequ
 	}
 	keyWireID := public.FormatTenantAPIKeyID(resolved.Key.ID)
 	ac := authctx.AuthContext{
-		Plane:          authctx.PlaneMachine,
-		CredentialKind: in.Kind,
-		CredentialID:   keyWireID,
-		ActorID:        resolved.Key.ID,
-		TenantID:       resolved.Key.TenantID.UUID(),
-		Permissions:    domain.IntersectPermissions(s.policy.RolePermissions(public.RoleOwner), resolved.Key.Scopes),
+		Plane:              authctx.PlaneMachine,
+		CredentialKind:     in.Kind,
+		CredentialID:       keyWireID,
+		ActorID:            resolved.Key.ID,
+		CredentialIssuerID: resolved.Key.CreatedByUserID.UUID(),
+		TenantID:           resolved.Key.TenantID.UUID(),
+		Permissions:        domain.IntersectPermissions(s.policy.RolePermissions(public.RoleOwner), resolved.Key.Scopes),
 	}
 	if touchDue(resolved.Key.LastUsedAt, now) && s.lastUsed.allow(digest, now) {
 		if touchErr := s.tx.WithinTenantTx(ctx, resolved.Key.TenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {

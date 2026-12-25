@@ -49,6 +49,7 @@ func defaultDomainsConfig() Config {
 		"agentsession":  {Tables: []string{"agent_sessions", "agent_session_commits", "llm_providers"}},
 		"notifications": {Prefix: "notif_"},
 		"webhook":       {Prefix: "wh_"},
+		"workspace":     {Prefix: "ws_"},
 	}}
 }
 

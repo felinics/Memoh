@@ -328,25 +328,9 @@ func (s *Service) IsTenantMember(ctx context.Context, tenantID public.TenantID, 
 	}
 	var isMember bool
 	err := s.tx.WithinTenantRead(ctx, tenantID.UUID(), func(txCtx context.Context, r db.Reader) error {
-		tenant, readErr := s.store.GetTenantByID(txCtx, r, tenantID)
-		if readErr != nil {
-			if shared.HasCode(readErr, public.CodeTenantNotFound) {
-				return nil
-			}
-			return readErr
-		}
-		if !domain.RehydrateTenant(tenant, nil).IsVisible() {
-			return nil
-		}
-		member, memErr := s.store.GetTenantMember(txCtx, r, tenantID, userID)
-		if memErr != nil {
-			if shared.HasCode(memErr, public.CodeMemberNotFound) {
-				return nil
-			}
-			return memErr
-		}
-		isMember = member.UserStatus == public.UserActive
-		return nil
+		member, checkErr := s.MemberAccessTx(txCtx, r, public.TenantActor{TenantID: tenantID, ActorID: userID})
+		isMember = member.Active
+		return checkErr
 	})
 	if err != nil {
 		return false, err

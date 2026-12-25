@@ -167,10 +167,60 @@ func (s *Service) LeaveTenant(ctx context.Context, in public.TenantActor) error 
 	})
 }
 
+// MemberAccessTx reads role permissions and ownership from the same membership.
+func (s *Service) MemberAccessTx(ctx context.Context, r db.Reader, actor public.TenantActor) (public.MemberAccess, error) {
+	tenant, err := s.store.GetTenantByID(ctx, r, actor.TenantID)
+	if shared.HasCode(err, public.CodeTenantNotFound) {
+		return public.MemberAccess{}, nil
+	}
+	if err != nil {
+		return public.MemberAccess{}, err
+	}
+	if !domain.RehydrateTenant(tenant, nil).IsVisible() {
+		return public.MemberAccess{}, nil
+	}
+	return s.memberAccess(ctx, r, actor)
+}
+
+func (s *Service) memberAccess(ctx context.Context, r db.Reader, actor public.TenantActor) (public.MemberAccess, error) {
+	member, err := s.store.GetTenantMember(ctx, r, actor.TenantID, actor.ActorID)
+	if shared.HasCode(err, public.CodeMemberNotFound) {
+		return public.MemberAccess{}, nil
+	}
+	if err != nil {
+		return public.MemberAccess{}, err
+	}
+	// Keep the role visible for access administration during a temporary suspension.
+	return public.MemberAccess{Active: member.UserStatus == public.UserActive, Owner: s.policy.IsOwnerRole(member.Role), Permissions: s.policy.RolePermissions(member.Role)}, nil
+}
+
+// LockMembersTx uses the same tenant lock as removal and account erasure.
+// Read the members after acquiring the lock to observe a preceding removal.
+func (s *Service) LockMembersTx(ctx context.Context, tx db.Tx, tenant public.TenantID, users ...public.UserID) (bool, error) {
+	if len(users) == 0 {
+		return false, nil
+	}
+	if _, err := s.lockTenant(ctx, tx, tenant); err != nil {
+		return false, err
+	}
+	for _, id := range users {
+		member, err := s.memberAccess(ctx, tx, public.TenantActor{TenantID: tenant, ActorID: id})
+		if err != nil || !member.Active {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // RemoveMemberTx deletes a tenant membership and emits a tenant audit event inside tx.
 func (s *Service) RemoveMemberTx(ctx context.Context, tx db.Tx, in public.TenantActor, id public.UserID, action string) error {
 	if _, err := s.store.DeleteTenantMember(ctx, tx, in.TenantID, id); err != nil {
 		return err
+	}
+	if s.memberRemoval != nil {
+		if err := s.memberRemoval(ctx, tx, in.TenantID, id); err != nil {
+			return err
+		}
 	}
 	return s.security.RecordTenantAudit(ctx, tx, in.TenantID, in.ActorID, action, shared.AuditTargetUser, id.String(), nil)
 }

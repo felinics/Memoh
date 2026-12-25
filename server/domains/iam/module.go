@@ -103,6 +103,8 @@ type wiredServices struct {
 
 // Dependencies supplies explicit runtime collaborators for constructing the IAM module.
 type Dependencies struct {
+	// MemberRemoval cleans up dependent grants before a membership deletion commits.
+	MemberRemoval iamspi.MemberRemoval
 	// Pool is the tenant-scoped runtime PostgreSQL connection pool (role_app_tenant).
 	Pool *db.Pool
 	// SystemReader executes cross-tenant read-only queries under role_system_ro for background consumers.
@@ -306,7 +308,8 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	}
 
 	tenantSvc := tenant.New(tenant.Deps{
-		Tx: w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
+		MemberRemoval: w.deps.MemberRemoval,
+		Tx:            w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
 		Store: w.store, Avatars: tenantAvatars,
 		SignupAdmission: w.deps.Extension.SignupAdmission, Events: w.deps.Events, Jobs: w.deps.Jobs, Flags: w.deps.Flags, Mailer: w.mailer,
 		Middlewares: w.deps.Extension.TenantAdmissionMiddlewares, Sessions: w.sessions, Security: w.security,
@@ -676,6 +679,9 @@ func (m *Module) ResolveAdmissionPolicy(ctx context.Context) public.AdmissionPol
 func (m *Module) GetTenantSummary(ctx context.Context, tenantID public.TenantID) (public.TenantSummary, error) {
 	return m.tenantSvc.GetTenantSummary(ctx, tenantID)
 }
+
+// MembershipGuard checks live tenant members in a caller-owned write transaction.
+func (m *Module) MembershipGuard() iamspi.MembershipGuard { return m.tenantSvc }
 
 // TenantLifecycleTxReader returns a read-only same-transaction SPI reader for peer domains to inspect
 // live tenant lifecycle state after acquiring the shared tenant lifecycle advisory lock.

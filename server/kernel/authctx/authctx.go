@@ -18,7 +18,7 @@ const (
 	PlaneCustomer Plane = "customer"
 	// PlaneStaff indicates an authenticated platform staff session on the admin plane.
 	PlaneStaff Plane = "staff"
-	// PlaneMachine indicates a machine credential (PAT or tenant API key).
+	// PlaneMachine indicates a machine credential (PAT, tenant API key, or Workspace credential).
 	PlaneMachine Plane = "machine"
 )
 
@@ -30,6 +30,8 @@ const (
 	CredentialPAT CredentialKind = "pat"
 	// CredentialTenantAPIKey identifies a tenant-scoped API key.
 	CredentialTenantAPIKey CredentialKind = "tenant_api_key" // #nosec G101 -- public credential-kind discriminator, not secret material.
+	// CredentialWorkspace identifies a credential bound to one Workspace, held by its daemon.
+	CredentialWorkspace CredentialKind = "workspace"
 	// CredentialStaffSession identifies an admin-plane staff session.
 	CredentialStaffSession CredentialKind = "staff_session"
 	// CredentialStaffPAT identifies an admin-plane personal access token bound to a human staff user.
@@ -102,7 +104,10 @@ type AuthContext struct {
 	CredentialKind CredentialKind
 	// CredentialID identifies the underlying session, PAT, or API key record when applicable.
 	CredentialID string
-	// ActorID is the authenticated user or staff actor UUID.
+	// CredentialIssuerID identifies the verified issuer of a tenant key.
+	// Resource policies may narrow its scope, never impersonate this user.
+	CredentialIssuerID uuid.UUID
+	// ActorID is the authenticated principal, including the key itself for tenant keys.
 	ActorID uuid.UUID
 	// TenantID is the active tenant UUID when scoped to a tenant.
 	TenantID uuid.UUID

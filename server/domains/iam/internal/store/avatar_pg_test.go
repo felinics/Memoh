@@ -43,17 +43,19 @@ func TestAvatarMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 
 	assertAvatarColumnPresence(ctx, t, sqlDB, true)
 
-	downRes, err := provider.Down(ctx)
+	// Later migrations exist, so the version under test is addressed directly.
+	const avatarVersion = 20261221120000
+	downRes, err := provider.ApplyVersion(ctx, avatarVersion, false)
 	mustSucceed(t, err)
-	if downRes == nil || downRes.Source == nil || downRes.Source.Version != 20261221120000 {
-		t.Fatalf("expected Down to revert version 20261221120000, got %+v", downRes)
+	if downRes == nil || downRes.Source == nil || downRes.Source.Version != avatarVersion {
+		t.Fatalf("expected Down to revert version %d, got %+v", int64(avatarVersion), downRes)
 	}
 	assertAvatarColumnPresence(ctx, t, sqlDB, false)
 
 	upRes, err := provider.Up(ctx)
 	mustSucceed(t, err)
-	if len(upRes) != 1 || upRes[0].Source == nil || upRes[0].Source.Version != 20261221120000 {
-		t.Fatalf("expected Up to re-apply version 20261221120000, got %+v", upRes)
+	if len(upRes) != 1 || upRes[0].Source == nil || upRes[0].Source.Version != avatarVersion {
+		t.Fatalf("expected Up to re-apply version %d, got %+v", int64(avatarVersion), upRes)
 	}
 	assertAvatarColumnPresence(ctx, t, sqlDB, true)
 
