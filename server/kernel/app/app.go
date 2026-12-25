@@ -69,6 +69,13 @@ type BackgroundRunner interface {
 	RunBackground(ctx context.Context) error
 }
 
+// DrainHook is implemented by modules that must release or stop open-ended work
+// (such as long-lived stream observers) as soon as process draining begins.
+type DrainHook interface {
+	// OnDrain notifies the module that graceful draining has started.
+	OnDrain()
+}
+
 // Closer is implemented by modules owning resources that must be released on LIFO shutdown.
 type Closer interface {
 	// Close releases resources owned by the module.
@@ -295,6 +302,18 @@ func (c *Container) RunBackground(ctx context.Context) error {
 		}
 	}
 	return runConcurrent(ctx, c.logger, "app.run_background", runners)
+}
+
+// NotifyDrain invokes OnDrain on every registered DrainHook in registration order.
+func (c *Container) NotifyDrain() {
+	if c == nil {
+		return
+	}
+	for _, mod := range c.modules {
+		if hook, ok := mod.(DrainHook); ok {
+			hook.OnDrain()
+		}
+	}
 }
 
 // Close closes all registered Closers in LIFO reverse order and joins any returned errors.

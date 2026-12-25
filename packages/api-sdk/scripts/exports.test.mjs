@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { create } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import * as customerSdk from "../node_modules/.cache/api-sdk-test/index.js";
 import * as internalSdk from "../node_modules/.cache/api-sdk-test/internal.js";
 import * as errorTrackingSdk from "../node_modules/.cache/api-sdk-test/error-tracking.js";
@@ -41,6 +41,45 @@ function parseGeneratedExports(filePath) {
   }
   return { runtime, types };
 }
+
+test("chat admits inputs once and watches command results separately", () => {
+  const { submitControl, watchTurn } = customerSdk.AgentChatService.method;
+  assert.equal(submitControl.methodKind, "unary");
+  assert.equal(watchTurn.methodKind, "server_streaming");
+  assert.equal("runTurn" in customerSdk.AgentChatService.method, false);
+  const ids = { conversationId: "conversation", messageId: "message" };
+  const input = create(customerSdk.ChatInputSchema, { text: "next" });
+  const command = create(submitControl.input, { ...ids, action: { case: "input", value: input } });
+  const decoded = fromBinary(submitControl.input, toBinary(submitControl.input, command));
+  assert.deepEqual(decoded.action, { case: "input", value: input });
+  const receipt = create(submitControl.output, ids);
+  assert.equal(receipt.conversationId, ids.conversationId);
+  assert.equal(receipt.messageId, ids.messageId);
+  for (const event of [
+    { case: "controlApplied", value: create(customerSdk.ControlAppliedSchema) },
+    { case: "completedTurnClock", value: 9007199254740993n },
+  ]) {
+    const wire = toBinary(watchTurn.output, create(watchTurn.output, { event }));
+    assert.deepEqual(fromBinary(watchTurn.output, wire).event, event);
+  }
+});
+
+test("history, one-shot reads and subscriptions share the full conversation state", () => {
+  const state = create(customerSdk.ConversationStateSchema, {
+    conversationId: "conversation",
+    headCommitIndex: 7n,
+    turnOpen: true,
+    canAppend: true,
+    settings: { model: "chosen" },
+    latestUsage: { inputTokens: 0n },
+  });
+  const { getConversationState, observe } = customerSdk.AgentObservationService.method;
+  const { getConversation } = customerSdk.AgentChatService.method;
+  for (const { output } of [getConversation, getConversationState, observe]) {
+    const wire = toBinary(output, create(output, { state }));
+    assert.deepEqual(fromBinary(output, wire).state, state);
+  }
+});
 
 test("customer barrel exposes only public/customer services and omits Admin/Internal/Template/legacy services", () => {
   assert.ok(customerSdk.SiteService?.method?.getSiteMeta);
@@ -360,8 +399,11 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   const exportedServices = exportedKeys.filter((k) => /Service$/.test(k)).sort();
   assert.deepEqual(exportedServices, [
     "AccountService",
+    "AgentChatService",
+    "AgentObservationService",
     "AuthService",
     "CredentialService",
+    "LlmProviderService",
     "NotificationService",
     "SiteService",
     "TenantService",
@@ -370,8 +412,11 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     exportedServices.map((k) => customerSdk[k].typeName),
     [
       "memoh.iam.v1.AccountService",
+      "memoh.agentsession.v1.AgentChatService",
+      "memoh.agentsession.v1.AgentObservationService",
       "memoh.iam.v1.AuthService",
       "memoh.iam.v1.CredentialService",
+      "memoh.llmrequests.v1.LlmProviderService",
       "memoh.notifications.v1.NotificationService",
       "memoh.site.v1.SiteService",
       "memoh.iam.v1.TenantService",

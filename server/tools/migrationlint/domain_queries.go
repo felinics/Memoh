@@ -67,7 +67,7 @@ func lintDomainDir(root *os.Root, domainsDir, domain string, cfg Config) ([]Viol
 		}
 		displayPath := filepath.ToSlash(filepath.Join(domainsDir, relPath))
 		isStoreQuery := strings.HasPrefix(relPath, domain+"/internal/store/queries/")
-		violations = append(violations, lintDomainQueryFile(domain, string(rawBytes), displayPath, isStoreQuery, cfg.domain(domain))...)
+		violations = append(violations, lintDomainQueryFile(domain, string(rawBytes), displayPath, isStoreQuery, cfg)...)
 		return nil
 	})
 	if err != nil {
@@ -76,7 +76,7 @@ func lintDomainDir(root *os.Root, domainsDir, domain string, cfg Config) ([]Viol
 	return violations, nil
 }
 
-func lintDomainQueryFile(domain, sqlText, displayPath string, isStoreQuery bool, policy domainPolicy) []Violation {
+func lintDomainQueryFile(domain, sqlText, displayPath string, isStoreQuery bool, cfg Config) []Violation {
 	tree, err := parsePGSQL(sqlText)
 	if err != nil {
 		return []Violation{{
@@ -96,20 +96,20 @@ func lintDomainQueryFile(domain, sqlText, displayPath string, isStoreQuery bool,
 		violations = append(violations, checkWildcardRowSerializationAST(stmt, displayPath)...)
 		if isStoreQuery {
 			violations = append(violations, checkDomainQueryPerformanceAST(comments, stmt, displayPath)...)
-			violations = append(violations, checkDomainQueryBoundariesAST(domain, stmt, displayPath, policy)...)
+			violations = append(violations, checkDomainQueryBoundariesAST(domain, stmt, displayPath, cfg)...)
 		}
 	}
 	return violations
 }
 
-func checkDomainQueryBoundariesAST(domain string, stmt *pg_query.Node, displayPath string, policy domainPolicy) []Violation {
+func checkDomainQueryBoundariesAST(domain string, stmt *pg_query.Node, displayPath string, cfg Config) []Violation {
 	cteNames := collectCTENamesAST(stmt)
 	var violations []Violation
 	for _, ref := range collectQueryTableRefsAST(stmt) {
 		if (ref.Schema == "" && cteNames[ref.Table]) || isPGSystemCatalogRef(ref) {
 			continue
 		}
-		if v, ok := checkDomainQueryTableRefAST(domain, stmt, ref, displayPath, policy); ok {
+		if v, ok := checkDomainQueryTableRefAST(domain, stmt, ref, displayPath, cfg); ok {
 			violations = append(violations, v)
 		}
 	}
@@ -146,8 +146,9 @@ func checkDomainQueryTableRefAST(
 	stmt *pg_query.Node,
 	ref sqllex.TableRef,
 	displayPath string,
-	policy domainPolicy,
+	cfg Config,
 ) (Violation, bool) {
+	policy := cfg.domain(domain)
 	expectedSchema := policy.Schema
 	if ref.Table == tableSysEventInbox {
 		expectedSchema = schemaPublic
@@ -172,15 +173,45 @@ func checkDomainQueryTableRefAST(
 			Message: fmt.Sprintf("domain %q query must reference %q in schema %q", domain, ref.QualifiedKey(), expectedSchema),
 		}, true
 	}
-	if ref.Table == tableSysEventInbox || strings.HasPrefix(ref.Table, policy.Prefix) {
+	return checkDomainTableOwnershipAST(domain, ref, displayPath, policy, cfg)
+}
+
+func checkDomainTableOwnershipAST(
+	domain string,
+	ref sqllex.TableRef,
+	displayPath string,
+	policy domainPolicy,
+	cfg Config,
+) (Violation, bool) {
+	if owner, owned := cfg.explicitTableOwner(ref.Schema, ref.Table); owned {
+		if owner == domain {
+			return Violation{}, false
+		}
+		return Violation{
+			Check:   checkCrossDomainTable,
+			File:    displayPath,
+			Message: fmt.Sprintf("domain %q query references table %q owned by %q", domain, ref.Canonical(), owner),
+		}, true
+	}
+	if ref.Table == tableSysEventInbox || (policy.Prefix != "" && strings.HasPrefix(ref.Table, policy.Prefix)) {
 		return Violation{}, false
 	}
+	if policy.Prefix == "" && len(policy.Tables) > 0 {
+		return Violation{
+			Check: checkCrossDomainTable,
+			File:  displayPath,
+			Message: fmt.Sprintf(
+				"domain %q query references table %q outside allowed tables %q (or shared %q)",
+				domain, ref.Canonical(), policy.Tables, tableSysEventInbox,
+			),
+		}, true
+	}
 	return Violation{
-		Check: "check2_cross_domain_table",
+		Check: checkCrossDomainTable,
 		File:  displayPath,
 		Message: fmt.Sprintf(
-			"domain %q query references table %q outside allowed prefix %q (or shared \"sys_event_inbox\")",
-			domain, ref.Canonical(), policy.Prefix,
+			"domain %q query references table %q outside allowed prefix %q (or shared %q)",
+			domain, ref.Canonical(), policy.Prefix, tableSysEventInbox,
 		),
 	}, true
 }

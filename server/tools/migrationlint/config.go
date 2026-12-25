@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,6 +18,7 @@ const (
 	tableSysEventInbox              = "sys_event_inbox"
 	checkSQLSyntax                  = "check_sql_syntax"
 	checkMigrationFilename          = "check1_migration_filename"
+	checkCrossDomainTable           = "check2_cross_domain_table"
 	checkSchemaIsolation            = "check5_schema_isolation"
 	checkConcurrentIndexIdempotency = "check6_concurrent_index_idempotency"
 	checkMigrationTimeouts          = "check1_migration_timeouts"
@@ -36,15 +39,21 @@ type Config struct {
 type domainPolicy struct {
 	Schema           string   `json:"schema"`
 	Prefix           string   `json:"prefix"`
+	Tables           []string `json:"tables"`
 	MirrorReadTables []string `json:"mirrorReadTables"`
 }
 
-func loadConfig(filename string) (Config, error) {
-	cfg := Config{Domains: map[string]domainPolicy{
+func defaultDomainsConfig() Config {
+	return Config{Domains: map[string]domainPolicy{
 		"_template":     {Prefix: "template_"},
+		"agentsession":  {Tables: []string{"agent_sessions", "agent_session_commits", "llm_providers"}},
 		"notifications": {Prefix: "notif_"},
 		"webhook":       {Prefix: "wh_"},
 	}}
+}
+
+func loadConfig(filename string) (Config, error) {
+	cfg := defaultDomainsConfig()
 	if filename == "" {
 		return cfg, nil
 	}
@@ -59,9 +68,13 @@ func loadConfig(filename string) (Config, error) {
 		return Config{}, err
 	}
 	defer func() { _ = file.Close() }()
-	if err := json.UnmarshalRead(file, &cfg, json.RejectUnknownMembers(true)); err != nil {
+
+	var loaded Config
+	if err := json.UnmarshalRead(file, &loaded, json.RejectUnknownMembers(true)); err != nil {
 		return Config{}, fmt.Errorf("decode %q: %w", filename, err)
 	}
+	cfg.MigrationSchemas = loaded.MigrationSchemas
+	maps.Copy(cfg.Domains, loaded.Domains)
 	if err := validateConfig(cfg); err != nil {
 		return Config{}, fmt.Errorf("validate %q: %w", filename, err)
 	}
@@ -69,7 +82,41 @@ func loadConfig(filename string) (Config, error) {
 }
 
 func validateConfig(cfg Config) error {
-	for name, rawPolicy := range cfg.Domains {
+	if err := validateDomainTables(cfg); err != nil {
+		return err
+	}
+	return validateDomainMirrorReadTables(cfg)
+}
+
+func validateDomainTables(cfg Config) error {
+	owned := make(map[string]string)
+	for _, name := range slices.Sorted(maps.Keys(cfg.Domains)) {
+		rawPolicy := cfg.Domains[name]
+		if len(rawPolicy.Tables) == 0 {
+			continue
+		}
+		resolved := cfg.domain(name)
+		for _, rawTbl := range rawPolicy.Tables {
+			tbl := strings.ToLower(strings.TrimSpace(rawTbl))
+			if tbl == "" || strings.Contains(tbl, ".") {
+				return fmt.Errorf("domain %q tables entry %q must be an unqualified table name", name, rawTbl)
+			}
+			if tbl == tableSysEventInbox {
+				return fmt.Errorf("domain %q tables entry %q cannot claim shared kernel table %q", name, rawTbl, tableSysEventInbox)
+			}
+			key := resolved.Schema + "." + tbl
+			if prevOwner, dup := owned[key]; dup && prevOwner != name {
+				return fmt.Errorf("table %q in schema %q is claimed by multiple domains (%q and %q)", tbl, resolved.Schema, prevOwner, name)
+			}
+			owned[key] = name
+		}
+	}
+	return nil
+}
+
+func validateDomainMirrorReadTables(cfg Config) error {
+	for _, name := range slices.Sorted(maps.Keys(cfg.Domains)) {
+		rawPolicy := cfg.Domains[name]
 		if len(rawPolicy.MirrorReadTables) == 0 {
 			continue
 		}
@@ -82,8 +129,11 @@ func validateConfig(cfg Config) error {
 			if tbl == "" || strings.Contains(tbl, ".") {
 				return fmt.Errorf("domain %q mirrorReadTables entry %q must be an unqualified public table name", name, rawTbl)
 			}
-			if !strings.HasPrefix(tbl, resolved.Prefix) {
+			if resolved.Prefix == "" || !strings.HasPrefix(tbl, resolved.Prefix) {
 				return fmt.Errorf("domain %q mirrorReadTables entry %q must start with prefix %q", name, rawTbl, resolved.Prefix)
+			}
+			if owner, owned := cfg.explicitTableOwner(schemaPublic, tbl); owned && owner != name {
+				return fmt.Errorf("domain %q does not own mirrorReadTables entry %q (owned by %q)", name, rawTbl, owner)
 			}
 		}
 	}
@@ -111,7 +161,8 @@ func (c Config) domain(name string) domainPolicy {
 	} else {
 		policy.Schema = strings.ToLower(strings.TrimSpace(policy.Schema))
 	}
-	if policy.Prefix == "" {
+	policy.Tables = normalizeTableList(policy.Tables)
+	if policy.Prefix == "" && len(policy.Tables) == 0 {
 		if name == "_template" {
 			policy.Prefix = "template_"
 		} else {
@@ -120,12 +171,55 @@ func (c Config) domain(name string) domainPolicy {
 	} else {
 		policy.Prefix = strings.ToLower(strings.TrimSpace(policy.Prefix))
 	}
-	if len(policy.MirrorReadTables) > 0 {
-		normalized := make([]string, len(policy.MirrorReadTables))
-		for i, tbl := range policy.MirrorReadTables {
-			normalized[i] = strings.ToLower(strings.TrimSpace(tbl))
-		}
-		policy.MirrorReadTables = normalized
-	}
+	policy.MirrorReadTables = normalizeTableList(policy.MirrorReadTables)
 	return policy
+}
+
+func (c Config) explicitTableOwner(schema, table string) (string, bool) {
+	normSchema := strings.ToLower(strings.TrimSpace(schema))
+	if normSchema == "" {
+		normSchema = schemaPublic
+	}
+	normTable := strings.ToLower(strings.TrimSpace(table))
+	for _, name := range slices.Sorted(maps.Keys(c.Domains)) {
+		policy := c.domain(name)
+		if policy.Schema == normSchema && slices.Contains(policy.Tables, normTable) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func (c Config) prefixTableOwner(schema, table string) (string, bool) {
+	normSchema := strings.ToLower(strings.TrimSpace(schema))
+	if normSchema == "" {
+		normSchema = schemaPublic
+	}
+	normTable := strings.ToLower(strings.TrimSpace(table))
+	if normTable == "" || normTable == tableSysEventInbox {
+		return "", false
+	}
+	var (
+		bestDomain string
+		bestLen    int
+	)
+	for _, name := range slices.Sorted(maps.Keys(c.Domains)) {
+		policy := c.domain(name)
+		if policy.Schema == normSchema && policy.Prefix != "" && strings.HasPrefix(normTable, policy.Prefix) && len(policy.Prefix) > bestLen {
+			bestDomain = name
+			bestLen = len(policy.Prefix)
+		}
+	}
+	return bestDomain, bestDomain != ""
+}
+
+func normalizeTableList(tables []string) []string {
+	if len(tables) == 0 {
+		return nil
+	}
+	normalized := make([]string, len(tables))
+	for i, tbl := range tables {
+		normalized[i] = strings.ToLower(strings.TrimSpace(tbl))
+	}
+	return normalized
 }

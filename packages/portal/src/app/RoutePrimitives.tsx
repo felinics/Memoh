@@ -5,12 +5,14 @@ import { hasFeatureRoleAccess, type FeatureRoleGate } from '#shared/auth/capabil
 import { usePortalAccess, useSiteMetaQuery } from '#shared/auth/useAuth';
 import {
   DEFAULT_SETTINGS_SECTION,
+  PORTAL_ROUTE_PATHS,
   ossPortalHref,
   parseSettingsRouteSearch,
   searchStrToRecord,
   type PortalSettingsSearch,
 } from '#shared/deeplink/catalog';
 import { useMessages } from '#shared/i18n';
+import { useActiveTenantId } from '#shared/session/tenantStore';
 import { lazyPanel } from '#shared/ui/lazyPanel';
 
 export const LazyLoginPage = lazyPanel(() =>
@@ -38,6 +40,7 @@ export const LazyDevicePage = lazyPanel(() =>
 export const LazyHomePage = lazyPanel(() =>
   import('#features/home/HomePage').then((mod) => ({ default: mod.HomePage })),
 );
+const LazyChatPage = lazyPanel(() => import('#features/chat/ChatPage').then((mod) => ({ default: mod.ChatPage })));
 export const LazyNotificationsPage = lazyPanel(() =>
   import('#features/notifications/NotificationsPage').then((mod) => ({ default: mod.NotificationsPage })),
 );
@@ -46,6 +49,9 @@ export const LazyNotificationsPanel = lazyPanel(() =>
 );
 export const LazyTenantSection = lazyPanel(() =>
   import('#features/tenant/TenantSection').then((mod) => ({ default: mod.TenantSection })),
+);
+export const LazyProvidersSection = lazyPanel(() =>
+  import('#features/chat/ProviderManager').then((mod) => ({ default: mod.ProviderManager })),
 );
 export const LazyAccountSection = lazyPanel(() =>
   import('#features/account/AccountSection').then((mod) => ({ default: mod.AccountSection })),
@@ -61,6 +67,7 @@ export const LazyAboutSection = lazyPanel(() =>
 export function preloadCoreSettingsSections(): void {
   void LazyAccountSection.preload();
   void LazyTenantSection.preload();
+  void LazyProvidersSection.preload();
   void LazyNotificationsPanel.preload();
   void LazyAppearanceSection.preload();
   void LazyAboutSection.preload();
@@ -82,6 +89,24 @@ export interface LazyRouteProps {
 
 export function LazyRoute({ children, fallback }: LazyRouteProps) {
   return <Suspense fallback={fallback ?? <RouteFallback />}>{children}</Suspense>;
+}
+
+function ChatRouteContent() {
+  const activeTenantId = useActiveTenantId();
+  if (!activeTenantId) return <Navigate to="/" replace />;
+  return (
+    <LazyRoute>
+      <LazyChatPage />
+    </LazyRoute>
+  );
+}
+
+export function createChatRoute<TParentRoute extends AnyRoute>(getParentRoute: () => TParentRoute) {
+  return createRoute({
+    getParentRoute,
+    path: PORTAL_ROUTE_PATHS.chat,
+    component: ChatRouteContent,
+  });
 }
 
 export function PortalNotFound() {

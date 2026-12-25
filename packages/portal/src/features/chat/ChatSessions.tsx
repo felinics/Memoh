@@ -1,0 +1,192 @@
+import { createContext, useEffect, useState } from 'react';
+import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenantStore';
+import { useConversationDirectory } from './ConversationBrowser';
+import { currentTenant, firstSendWindow } from './chatHistory';
+import { currentSession, newChatId, rememberSession, type ChatDraft } from './chatTurn';
+import type { ModelSelection } from './providerApi';
+
+interface ProvisionalChat {
+  preview: string;
+  sentAt?: number;
+}
+
+interface LocalChat {
+  selection?: ModelSelection;
+  provisional?: ProvisionalChat;
+}
+
+function initialState(userId: string | null, tenantId: string | null) {
+  if (!userId || !tenantId) return null;
+  const { sentAt, ...session } = currentSession(userId, tenantId);
+  const local = new Map<string, LocalChat>();
+  if (sentAt !== undefined) local.set(session.conversationId, { provisional: { preview: '', sentAt } });
+  return {
+    session,
+    editorKey: 0,
+    drafts: new Map<string, ChatDraft>(),
+    local,
+    unsentId: session.resume ? undefined : session.conversationId,
+  };
+}
+
+// The shell outlives the chat route. Keep drafts in this tab, never in the shared query cache.
+export function useChatSessions(enabled: boolean, visible: boolean) {
+  const userId = useActiveTenantUserId();
+  const tenantId = useActiveTenantId();
+  const [state, setState] = useState(() => initialState(userId, tenantId));
+  const active = state?.session.userId === userId && state.session.tenantId === tenantId ? state.session : undefined;
+  const provisional = new Map<string, ProvisionalChat>();
+  let until = 0;
+  if (state && active) {
+    for (const [id, chat] of state.local) {
+      if (chat.provisional) {
+        const { sentAt } = chat.provisional;
+        if (sentAt !== undefined) until = Math.max(until, sentAt + firstSendWindow);
+        provisional.set(id, chat.provisional);
+      } else if (id !== state.unsentId) {
+        // New chat reopens the primary draft. Other drafts need a rail entry.
+        const preview = state.drafts.get(id)?.draft.trim();
+        if (preview) provisional.set(id, { preview });
+      }
+    }
+  }
+  const directory = useConversationDirectory(enabled ? active : undefined, visible, until, provisional);
+  const { byId, firstPageStartedAt } = directory;
+  const firstSentAt = active && provisional.get(active.conversationId)?.sentAt;
+  useEffect(() => {
+    if (active && currentTenant(active)) rememberSession(active, !active.resume, firstSentAt);
+  }, [active, firstSentAt]);
+
+  if (state ? !active : userId && tenantId) {
+    setState(initialState(userId, tenantId));
+    return null;
+  }
+  if (!enabled || !state || !active) return null;
+  const { drafts, local, unsentId } = state;
+  const { conversationId } = active;
+  const session = active;
+  // Reconcile against the same snapshot the rail renders. A late entry can
+  // retire its own shortcut, but only the selected ID can resume a read.
+  const found = session.resume && !session.listed && byId.has(conversationId);
+  let remaining = local;
+  for (const [id, entry] of provisional) {
+    if (entry.sentAt === undefined) continue;
+    const expired = !entry.preview && firstPageStartedAt >= entry.sentAt + firstSendWindow;
+    if (!expired && !byId.has(id)) continue;
+    if (remaining === local) remaining = new Map(local);
+    remaining.delete(id);
+  }
+  if (found || remaining !== local) {
+    setState({ ...state, local: remaining, session: found ? { ...session, listed: true } : session });
+    return null;
+  }
+
+  function select(id?: string) {
+    if (!currentTenant(session)) return;
+    const nextId = id ?? unsentId ?? newChatId();
+    if (nextId === conversationId) return;
+    const entry = provisional.get(nextId);
+    const resume = !!id && (!entry || entry.sentAt !== undefined);
+    const input = drafts.get(conversationId);
+    const drop = !session.resume && unsentId !== conversationId && !input?.draft.trim() && !input?.unconfirmed.length;
+    if (drop) drafts.delete(conversationId);
+    setState((prev) => {
+      if (prev?.drafts !== drafts || prev.session.conversationId !== conversationId) return prev;
+      const next = new Map(prev.local);
+      if (drop) next.delete(conversationId);
+      return {
+        ...prev,
+        local: next,
+        session: { ...session, conversationId: nextId, resume, listed: resume && byId.has(nextId) },
+        // Keep the textarea and any IME composition mounted until the user navigates.
+        editorKey: prev.editorKey + 1,
+        unsentId: id ? prev.unsentId : nextId,
+      };
+    });
+  }
+
+  function editDraft(selection?: ModelSelection) {
+    if (session.listed || !currentTenant(session)) return;
+    const input = drafts.get(conversationId);
+    const selected = local.get(conversationId)?.selection;
+    if (!selection) {
+      if (unsentId === conversationId) return;
+      const preview = input?.draft.trim() ?? '';
+      if (session.resume ? !preview : preview === (provisional.get(conversationId)?.preview ?? '')) return;
+    } else if (
+      selected &&
+      selected.providerId === selection.providerId &&
+      selected.model === selection.model &&
+      selected.custom === selection.custom &&
+      selected.reasoningEffort === selection.reasoningEffort &&
+      selected.serviceTier === selection.serviceTier
+    ) {
+      return;
+    }
+    // Keep an empty editor on the missing head until the user restores or types
+    // text. Choosing a model alone must not strand the original message.
+    const fork = session.resume && (!input?.unconfirmed.length || !!input.draft.trim());
+    const id = fork ? newChatId() : conversationId;
+    const sentAt = local.get(conversationId)?.provisional?.sentAt;
+    const waiting = sentAt !== undefined && firstPageStartedAt < sentAt + firstSendWindow;
+    if (fork && input?.draft) {
+      drafts.set(id, { draft: input.draft, unconfirmed: [] });
+      if (input.unconfirmed.length) drafts.set(conversationId, { ...input, draft: '' });
+      else drafts.delete(conversationId);
+    }
+    setState((prev) => {
+      if (prev?.drafts !== drafts || prev.session.conversationId !== conversationId) return prev;
+      const next = new Map(prev.local);
+      if (fork) {
+        // Reload restores the admission deadline, not the original message.
+        if (!input?.unconfirmed.length) {
+          if (waiting) next.set(conversationId, { provisional: { preview: '', sentAt } });
+          else next.delete(conversationId);
+        }
+        next.set(id, { selection: selection ?? selected });
+        return {
+          ...prev,
+          local: next,
+          session: { ...session, conversationId: id, resume: false, listed: false },
+          unsentId: prev.unsentId ?? id,
+        };
+      }
+      if (selection) next.set(id, { ...next.get(id), selection });
+      return { ...prev, local: next };
+    });
+  }
+
+  // Admission and directory visibility are separate: Redis can hold a first
+  // message before the worker has created its PostgreSQL conversation.
+  function onFirstSend(text: string) {
+    const sentAt = Date.now();
+    rememberSession(session, false, sentAt);
+    setState((prev) => {
+      if (prev?.drafts !== drafts) return prev;
+      const next = new Map(prev.local);
+      next.set(conversationId, { ...next.get(conversationId), provisional: { preview: text, sentAt } });
+      return {
+        ...prev,
+        local: next,
+        unsentId: prev.unsentId === conversationId ? undefined : prev.unsentId,
+        session:
+          prev.session.conversationId === conversationId
+            ? { ...prev.session, resume: true, listed: false }
+            : prev.session,
+      };
+    });
+  }
+
+  return {
+    session,
+    editorKey: state.editorKey,
+    drafts,
+    select,
+    selection: local.get(conversationId)?.selection,
+    editDraft,
+    onFirstSend,
+    directory,
+  };
+}
+
+export const ChatSessions = createContext<ReturnType<typeof useChatSessions>>(null);

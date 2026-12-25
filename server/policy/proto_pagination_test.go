@@ -10,10 +10,12 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/events/ingress/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/authz/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/template/v1"

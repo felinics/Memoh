@@ -95,6 +95,10 @@ func (m *stubModule) RunBackground(context.Context) error {
 	return m.bgErr
 }
 
+func (m *stubModule) OnDrain() {
+	m.record("drain")
+}
+
 func (m *stubModule) Close() error {
 	m.record("close")
 	return m.closeErr
@@ -220,6 +224,15 @@ func TestContainerMountFeaturesRolesLIFOCloseAndConcurrency(t *testing.T) {
 		t.Fatal("expected RunBackground to surface recovered panic error")
 	}
 
+	// NotifyDrain executes in registration order and skips non-DrainHook modules.
+	c.Add(funcRunner{fn: func(context.Context) error { return nil }})
+	trace = nil
+	c.NotifyDrain()
+	wantDrainOrder := []string{"a:drain", "b:drain"}
+	if !slices.Equal(trace, wantDrainOrder) {
+		t.Fatalf("NotifyDrain order = %v, want %v", trace, wantDrainOrder)
+	}
+
 	// Close executes in LIFO reverse order and joins errors.
 	trace = nil
 	closeErr := c.Close()
@@ -232,7 +245,9 @@ func TestContainerMountFeaturesRolesLIFOCloseAndConcurrency(t *testing.T) {
 	}
 
 	// Empty container and nil container are safe no-ops.
+	app.NewContainer().NotifyDrain()
 	var nilC *app.Container
+	nilC.NotifyDrain()
 	if err := nilC.RunBackground(t.Context()); err != nil {
 		t.Fatalf("nil Container.RunBackground = %v", err)
 	}

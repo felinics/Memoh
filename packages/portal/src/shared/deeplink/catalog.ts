@@ -9,9 +9,11 @@ export const PORTAL_ROUTE_PATHS = {
   device: '/device',
   tenantInvite: '/teams/invites/:token',
   settingsEmailChange: '/settings/email-change',
+  chat: '/chat',
   notifications: '/notifications',
   settingsAccount: '/settings/account',
   settingsTenant: '/settings/team',
+  settingsProviders: '/settings/providers',
   settingsNotifications: '/settings/notifications',
   settingsAppearance: '/settings/appearance',
   settingsAbout: '/settings/about',
@@ -22,7 +24,7 @@ export const SETTINGS_PATH_PREFIX = '/settings';
 export const TENANT_INVITE_PATH_PREFIX = '/teams/invites/';
 export const PUBLIC_SETTINGS_PATHS = [PORTAL_ROUTE_PATHS.settingsEmailChange] as const;
 
-export const OSS_SETTINGS_SECTIONS = ['account', 'team', 'notifications', 'appearance', 'about'] as const;
+export const OSS_SETTINGS_SECTIONS = ['account', 'team', 'providers', 'notifications', 'appearance', 'about'] as const;
 export type OssSettingsSection = (typeof OSS_SETTINGS_SECTIONS)[number];
 
 export const DEFAULT_SETTINGS_SECTION: OssSettingsSection = 'account';
@@ -436,6 +438,13 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
     modals: [],
   },
   {
+    id: 'chat',
+    path: PORTAL_ROUTE_PATHS.chat,
+    allowedParams: ['team_id'],
+    anchors: [],
+    modals: [],
+  },
+  {
     id: 'login',
     path: PORTAL_ROUTE_PATHS.login,
     allowedParams: ['return_to', 'outcome', 'error', 'invite_token', 'signup_invite_code'],
@@ -511,6 +520,13 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
     allowedParams: ['team_id', 'modal', 'focus'],
     anchors: TENANT_ANCHORS,
     modals: OSS_TENANT_MODALS,
+  },
+  {
+    id: 'settings.providers',
+    path: PORTAL_ROUTE_PATHS.settingsProviders,
+    allowedParams: ['team_id'],
+    anchors: [],
+    modals: [],
   },
   {
     id: 'settings.notifications',

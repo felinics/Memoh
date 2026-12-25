@@ -1,0 +1,281 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+)
+
+// ErrRetentionChanged reports that a non-system progress note or subagent creation event
+// was appended after AppendCommitGroupParams.RetentionReadThrough.
+var ErrRetentionChanged = errors.New("agentcore: retained non-main-track event appended after read-through index")
+
+// CreateSessionParams specifies inputs for creating a new persisted agent session.
+type CreateSessionParams struct {
+	ID       public.SessionID
+	TenantID uuid.UUID
+	Now      time.Time
+}
+
+// SessionCursor identifies an exact keyset position in the (UpdatedAt DESC, ID DESC) session ordering.
+type SessionCursor struct {
+	UpdatedAt time.Time
+	ID        public.SessionID
+}
+
+// SessionBaseline captures persisted session fence state read prior to lease verification.
+type SessionBaseline struct {
+	Exists          bool
+	RevertClock     int64
+	TurnClock       int64
+	TurnOpen        bool
+	RequestInFlight bool
+	LeaseTokenHash  string
+}
+
+// BeginTurnParams specifies inputs for atomically advancing turn_clock and opening the turn.
+type BeginTurnParams struct {
+	TenantID  uuid.UUID
+	SessionID public.SessionID
+	// ExpectedTurnClock optionally fences BeginTurn against a stale worker that lost ownership
+	// before acquiring the PostgreSQL session row lock.
+	ExpectedTurnClock *int64
+	// ExpectedLeaseTokenHash optionally fences BeginTurn against a concurrent lease holder
+	// change that occurred between the baseline read and acquiring FOR UPDATE.
+	ExpectedLeaseTokenHash *string
+	// VerifyOwnership checks the locked session and its post-lock head before advancing the clock.
+	VerifyOwnership func(context.Context, domain.Session) error
+	Now             time.Time
+}
+
+// StopTurnParams specifies inputs for closing turn_open at a matched SessionFence.
+type StopTurnParams struct {
+	TenantID  uuid.UUID
+	SessionID public.SessionID
+	Fence     domain.SessionFence
+	Now       time.Time
+}
+
+// CommitInput pairs an optional caller-assigned CommitID and idempotency SourceEventID with a CommitPayload.
+// Within one AppendCommitGroup call, SourceEventID must be either set on every part or empty on every part.
+type CommitInput struct {
+	ID            domain.CommitID
+	Payload       domain.CommitPayload
+	SourceEventID string
+}
+
+// AppendCommitGroupParams specifies a fenced atomic multi-part commit append.
+// Caller-supplied SourceEventID values within Commits must be either all populated or all empty
+// (mixed keyed and unkeyed parts in the same group are rejected).
+type AppendCommitGroupParams struct {
+	TenantID  uuid.UUID
+	SessionID public.SessionID
+	Fence     domain.SessionFence
+	// ExpectedMainTrackIndex optionally enforces optimistic fencing against the session's
+	// MainTrackCommitIndex (unaffected by concurrent non-main-track ProgressNote/AskUser/Log writes).
+	ExpectedMainTrackIndex *int64
+	// RetentionReadThrough optionally checks commit indices in (RetentionReadThrough, head] under
+	// the session FOR UPDATE lock and returns a conflict wrapping ErrRetentionChanged when a
+	// non-system ProgressNote or SubagentCreated commit arrived after the caller's read.
+	// Nil or equal to the locked head performs no extra read; negative values or values above
+	// head are rejected as invalid input.
+	RetentionReadThrough *int64
+	// RequestResult settles a dispatched model request with this group.
+	// A failure or cancellation always settles it, including tool settlement.
+	RequestResult bool
+	// AllowClosedTurn permits appending while turn_open is false (for example session initialization
+	// or out-of-turn control writes such as UserMessage/ProgressNote/AskUser while idle).
+	AllowClosedTurn bool
+	Commits         []CommitInput
+	Now             time.Time
+}
+
+// AppendCommitGroupResult reports the committed group index, persisted records, and whether
+// the call matched an already-committed SourceEventID idempotently.
+type AppendCommitGroupResult struct {
+	CommitIndex      int64
+	Records          []domain.CommitRecord
+	AlreadyCommitted bool
+}
+
+// PendingToolSettlement pairs an exact expected PendingToolCall instance with its completed result.
+// Matching requires InstanceID and exact record equality rather than matching another instance by CallID.
+type PendingToolSettlement struct {
+	ExpectedCall    domain.PendingToolCall
+	Result          domain.ToolResult
+	CompletedToolID domain.CommitID
+}
+
+// SettlePendingToolsParams atomically settles one or more exact-matched PendingToolCall instances
+// under FOR UPDATE (deduplicated by InstanceID and checked with exact record equality without
+// matching across batches by CallID), constructs authoritative Work.CompletedTool commits, writes
+// the updated Snapshot.PendingTools (preserving unknown fields on untouched pending calls), and
+// appends optional TrailingCommits under a single commit_index.
+type SettlePendingToolsParams struct {
+	// ExpectedMainTrackIndex fences a settlement of the entire observed batch.
+	ExpectedMainTrackIndex *int64
+	TenantID               uuid.UUID
+	SessionID              public.SessionID
+	Fence                  domain.SessionFence
+	Settlements            []PendingToolSettlement
+	SnapshotID             domain.CommitID
+	TrailingCommits        []CommitInput
+	AllowClosedTurn        bool
+	Now                    time.Time
+}
+
+// CompleteToolCallParams specifies an atomic single-call tool settlement with exact-instance CAS
+// (matching InstanceID and full record equality) and optional TrailingCommits.
+type CompleteToolCallParams struct {
+	TenantID        uuid.UUID
+	SessionID       public.SessionID
+	Fence           domain.SessionFence
+	ExpectedCall    domain.PendingToolCall
+	Result          domain.ToolResult
+	CompletedToolID domain.CommitID
+	SnapshotID      domain.CommitID
+	TrailingCommits []CommitInput
+	AllowClosedTurn bool
+	Now             time.Time
+}
+
+// ReplacePendingToolParams specifies an atomic exact-instance CAS replacement of ExpectedCall with
+// NewCall inside the latest Snapshot.PendingTools under FOR UPDATE.
+// NewCall may only advance execution fields; it must preserve the invocation identity, output index,
+// and call body (swapping to a different tool call is rejected).
+type ReplacePendingToolParams struct {
+	TenantID        uuid.UUID
+	SessionID       public.SessionID
+	Fence           domain.SessionFence
+	ExpectedCall    domain.PendingToolCall
+	NewCall         domain.PendingToolCall
+	SnapshotID      domain.CommitID
+	AllowClosedTurn bool
+	Now             time.Time
+}
+
+// RevertToParams specifies an atomic history truncation back to TargetCommitIndex (>= 1)
+// with two-clock fencing, post-truncation normalization (invalidating surviving continuations,
+// clearing synchronous CLI asks, settling retained pending tools), and optional TrailingCommits.
+type RevertToParams struct {
+	TenantID  uuid.UUID
+	SessionID public.SessionID
+	Fence     domain.SessionFence
+	// TargetCommitIndex must be >= 1, <= current head_commit_index, and retain a valid
+	// LlmSettingsSnapshotPayload at or before TargetCommitIndex.
+	TargetCommitIndex int64
+	// AllowClosedTurn permits reverting while turn_open is false (e.g. operator revert while idle).
+	AllowClosedTurn bool
+	// VerifyOwnership optionally re-checks the caller's lease under the session FOR UPDATE lock
+	// before truncating commits or advancing revert_clock.
+	VerifyOwnership func(context.Context) error
+	// TrailingCommits optionally appends post-revert commits (e.g. Resume, Completed.Success, or a
+	// system_notice ProgressNote) inside the same atomic normalization group.
+	// TrailingCommits must not contain Continuation, Snapshot.PendingTools, Snapshot.AskUser,
+	// or Work.CompletedTool payloads; post-revert normalization owns those entries.
+	TrailingCommits []CommitInput
+	Now             time.Time
+}
+
+// CommitRange defines a half-open commit_index interval (AfterCommitIndex, UpToCommitIndex]
+// optionally restricted to CommitTypes.
+type CommitRange struct {
+	AfterCommitIndex int64
+	UpToCommitIndex  *int64
+	CommitTypes      []domain.CommitType
+}
+
+// GetCommitExactParams selects all part_index rows belonging to one CommitIndex.
+type GetCommitExactParams struct {
+	TenantID            uuid.UUID
+	SessionID           public.SessionID
+	CommitIndex         int64
+	ExpectedRevertClock *int64
+}
+
+// ListCommitsRangeParams configures range and bounded group queries over commit history.
+type ListCommitsRangeParams struct {
+	TenantID            uuid.UUID
+	SessionID           public.SessionID
+	Range               CommitRange
+	GroupLimit          int32
+	FromEnd             bool
+	ExpectedRevertClock *int64
+}
+
+// ListCommitsInPosSpanParams reads commit rows within an inclusive 2D (CommitIndex, PartIndex) span
+// [FromPos, ToPos] for expanding folded work intervals or progress-note sub-ranges.
+type ListCommitsInPosSpanParams struct {
+	TenantID            uuid.UUID
+	SessionID           public.SessionID
+	FromPos             *public.CommitPos
+	ToPos               *public.CommitPos
+	CommitTypes         []domain.CommitType
+	Limit               int32
+	ExpectedRevertClock *int64
+}
+
+// CountCommitsParams configures indexed commit counting over a half-open range (After, UpTo].
+type CountCommitsParams struct {
+	TenantID            uuid.UUID
+	SessionID           public.SessionID
+	Range               CommitRange
+	ExpectedRevertClock *int64
+}
+
+// GetLatestCommitByTypeParams locates the latest commit matching CommitType up to an optional boundary.
+type GetLatestCommitByTypeParams struct {
+	TenantID            uuid.UUID
+	SessionID           public.SessionID
+	CommitType          domain.CommitType
+	UpToCommitIndex     *int64
+	ExpectedRevertClock *int64
+}
+
+// GetStateAtParams projects AgentState at an optional CommitIndex boundary (nil means latest head).
+type GetStateAtParams struct {
+	TenantID            uuid.UUID
+	SessionID           public.SessionID
+	UpToCommitIndex     *int64
+	ExpectedRevertClock *int64
+}
+
+// ListTopLevelIndexParams configures backward keyset pagination over outer-anchor (A = I - P) commits.
+type ListTopLevelIndexParams struct {
+	TenantID            uuid.UUID
+	SessionID           public.SessionID
+	Before              *public.CommitPos
+	Limit               int32
+	ExpectedRevertClock *int64
+	// ChatHistory anchors completions and folds only settled tools and progress notes.
+	ChatHistory bool
+}
+
+// WorkIntervalSummary describes one folded work interval S = W U P between two outer anchors.
+type WorkIntervalSummary struct {
+	WorkCount         int64
+	ProgressNoteCount int64
+	FirstPos          *public.CommitPos
+	FirstCreatedAt    *time.Time
+	LastPos           *public.CommitPos
+	LastCreatedAt     *time.Time
+}
+
+// TopLevelIndexEntry pairs one outer-anchor commit record with its immediately preceding folded work interval.
+type TopLevelIndexEntry struct {
+	Record        domain.CommitRecord
+	PrecedingWork WorkIntervalSummary
+}
+
+// TopLevelIndexPage represents one chronological page of outer-anchor commits, folded work summaries,
+// and (on page 1) the current open pending tool count within the same MVCC snapshot.
+type TopLevelIndexPage struct {
+	Entries          []TopLevelIndexEntry
+	TrailingWork     WorkIntervalSummary
+	OpenPendingCount int64
+	HasMore          bool
+}

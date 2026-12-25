@@ -79,6 +79,7 @@ type OSSAppOption func(*ossAppOptions)
 type ossAppOptions struct {
 	withMemoryMailer         bool
 	withWorker               bool
+	withAgentWorker          bool
 	plainHTTP                bool
 	noviceOSSDefaults        bool
 	configMutators           []func(*bootstrap.APIConfig)
@@ -101,13 +102,12 @@ type sharedInfraState struct {
 	preMigrated bool
 }
 
-// OSSClusterSpec returns the canonical content-addressed OSS PostgreSQL 18 template ClusterSpec
-// shared across OSS E2E, explain, seed, and IAM integration packages.
+// OSSClusterSpec includes all OSS River schemas (platform + isolated AgentCore wakeups).
 func OSSClusterSpec() dbtest.ClusterSpec {
 	return dbtest.ClusterSpec{
 		TemplateKey: dbtest.MigrationFingerprint(
 			"oss_full",
-			jobs.MigrateOptionsFingerprint(app.RiverMigrateOptions()),
+			bootstrap.RiverMigrationFingerprint(app.RiverMigrateOptions()),
 			migrations.FS,
 		),
 		Migrate: bootstrap.RunMigrations,
@@ -123,10 +123,17 @@ func WithMemoryMailer() OSSAppOption {
 	}
 }
 
-// WithWorker starts the OSS River worker against the isolated stack using bootstrap.AssembleWorkers.
+// WithWorker starts the OSS platform River worker against the isolated stack using bootstrap.AssembleWorkers.
 func WithWorker() OSSAppOption {
 	return func(o *ossAppOptions) {
 		o.withWorker = true
+	}
+}
+
+// WithAgentWorker starts an isolated AgentCore session wakeup worker on its own role_worker pool.
+func WithAgentWorker() OSSAppOption {
+	return func(o *ossAppOptions) {
+		o.withAgentWorker = true
 	}
 }
 
@@ -231,6 +238,9 @@ func StartOSSApp(t *testing.T, opts ...OSSAppOption) *OSSApp {
 			return bootstrap.AssembleWorkersWithExtension(d, ext)
 		}
 		startWorker(t, stack, assembleWorkers)
+	}
+	if cfg.withAgentWorker {
+		StartAgentWorker(t, stack)
 	}
 
 	return &OSSApp{
@@ -400,6 +410,7 @@ func startWorker(
 		Redis:         client,
 		Env:           cfg.API.Env,
 		Worker:        &workerCfg,
+		Security:      &cfg.API.Security,
 		I18N:          &cfg.API.I18N,
 		IAM:           &cfg.API.IAM,
 		Notifications: &cfg.API.Notifications,
@@ -408,18 +419,58 @@ func startWorker(
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = wa.Close() })
-	worker, err := jobs.NewWorkerClient(pool, wa.Registry, workerCfg)
+	workerClient, err := jobs.NewWorkerClient(pool, wa.Registry, workerCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := worker.Start(t.Context()); err != nil {
+	if err := workerClient.Start(context.WithoutCancel(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	drainer := jobs.NewDrainStop(workerClient, nil)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
+		if err := drainer.Wait(ctx); err != nil {
+			t.Errorf("stop River worker: %v", err)
+		}
+	})
+}
+
+// StartAgentWorker starts an isolated AgentCore wakeup worker against stack on its own role_worker pool.
+func StartAgentWorker(t *testing.T, cfg Stack) {
+	t.Helper()
+	testDB := cfg.DB
+	if testDB == nil {
+		testDB = &dbtest.TestDatabase{Worker: cfg.WorkerDB.DSN.ExposeSecret()}
+	}
+	pool := testDB.OpenRolePool(t, dbtest.RoleWorker, cfg.WorkerDB.MaxConns)
+	redisClient := openOptionalTestRedis(t, cfg.API.Redis, true)
+	agentCfg := bootstrap.DefaultAgentWorkerConfig()
+	agentCfg.Env = cfg.API.Env
+	agentCfg.Security = cfg.API.Security
+	agentCfg.Redis = cfg.API.Redis
+	agentCfg.LLMRequests = cfg.API.LLMRequests
+	agentCfg.AgentWorker.FetchPollInterval = 50 * time.Millisecond
+	agentCfg.AgentWorker.FetchCooldown = 25 * time.Millisecond
+	agentCfg.AgentWorker.DrainTimeout = 5 * time.Second
+
+	agentAsm, err := bootstrap.AssembleAgentWorker(agentCfg, bootstrap.AgentWorkerDeps{
+		Pool:  pool,
+		Redis: redisClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = agentAsm.Close() })
+	drainer, err := agentAsm.Start(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
 		defer cancel()
-		if err := worker.Stop(ctx); err != nil {
-			t.Errorf("stop River worker: %v", err)
+		if err := drainer.Wait(ctx); err != nil {
+			t.Errorf("stop AgentCore wakeup worker: %v", err)
 		}
 	})
 }

@@ -38,6 +38,7 @@ import {
   isUnauthenticatedError,
   isUserCanceledError,
   isWebAuthnCanceledError,
+  resolveChatErrorCode,
   resolveFieldLabel,
 } from './errors';
 import { CaptchaExecutionError, CaptchaLoadError } from '#shared/captcha';
@@ -114,6 +115,14 @@ describe('Portal multi-locale error catalog and formatter', () => {
       expect(zh.title, `zh-CN differs from en-US for kind=${kind}`).not.toBe(en.title);
       expect(ja.title, `ja-JP differs from en-US for kind=${kind}`).not.toBe(en.title);
     }
+  });
+
+  it.each(['agentcore.invalid_input', 'llmrequests.invalid_input'])('uses the actual error kind for %s', (code) => {
+    const m = getMessages();
+    const precondition = makeApiError({ code, kind: 'failed_precondition', status: 409 });
+    const invalid = makeApiError({ code, kind: 'invalid_input', status: 400 });
+    expect(formatErrorMessage(precondition)).toBe(m.error_kind_failed_precondition());
+    expect(formatErrorMessage(invalid)).toBe(m.error_kind_invalid_input());
   });
 
   it('interpolates retryAfterMs seconds for rate_limited errors across all 3 locales', () => {
@@ -436,6 +445,21 @@ describe('Portal multi-locale error catalog and formatter', () => {
       expect(formatErrorMessage(new WebAuthnCeremonyError('unsupported'), 'fallback', { locale })).toBe(
         m.error_webauthn_unsupported(),
       );
+    }
+  });
+
+  it('localizes chat codes for RPC errors and receipts but not OAuth callbacks', () => {
+    for (const locale of ALL_LOCALES) {
+      const m = getMessages(locale);
+      const chat = { locale, resolveErrorCode: resolveChatErrorCode };
+      for (const [code, message] of [
+        ['agentcore.request_limit', m.chat_turn_requestLimit()],
+        ['llmrequests.provider_disabled', m.error_code_llmrequests_provider_disabled()],
+      ] as const) {
+        expect(formatErrorCodeMessage(code, 'fallback', { locale })).toBe('fallback');
+        expect(formatErrorCodeMessage(code, 'fallback', chat)).toBe(message);
+        expect(formatErrorMessage(makeApiError({ code }), undefined, { locale })).toBe(message);
+      }
     }
   });
 

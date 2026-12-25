@@ -1,0 +1,239 @@
+syntax = "proto3";
+
+package memoh.agentsession.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/agentsession/v1/chat.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1";
+
+// Only persisted conversations owned by the signed-in customer are listed.
+// Order is most recently updated first, best effort during concurrent updates.
+message ListConversationsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ConversationSummary {
+  string conversation_id = 1;
+  string preview = 2;
+  google.protobuf.Timestamp created_at = 3;
+  google.protobuf.Timestamp updated_at = 4;
+  int64 turn_clock = 5;
+  // Logical activity, including queued work. Not a writer lease.
+  bool turn_open = 6;
+}
+
+message ListConversationsResponse {
+  repeated ConversationSummary items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+message ObserveRequest {
+  string conversation_id = 1;
+}
+
+// Refresh history when its head advances. Discard cached pages on revision
+// changes, and provisional output if WatchTurn can no longer resume it.
+message ObserveResponse {
+  reserved 1 to 23;
+  reserved "questions";
+
+  ConversationState state = 24;
+}
+
+message GetConversationStateRequest {
+  string conversation_id = 1;
+}
+
+message GetConversationStateResponse {
+  ConversationState state = 1;
+}
+
+// Only explicitly public fields are projected. Private work, continuation and
+// diagnostic records carry position, category and timestamp only.
+message ConversationRecord {
+  reserved 8, 10;
+  reserved "questions", "answered_ask_id";
+
+  ChatPosition pos = 1;
+  string commit_type = 2;
+  google.protobuf.Timestamp created_at = 3;
+  ChatItem message = 4;
+  ObservedSettings settings = 5;
+  ObservedUsage usage = 6;
+  repeated ObservedTool tools = 7;
+  string resume_reason = 9;
+}
+
+message ConversationWorkSpan {
+  ChatPosition first = 1;
+  ChatPosition last = 2;
+  int64 work_count = 3;
+  int64 progress_count = 4;
+}
+
+message ConversationIndexItem {
+  oneof item {
+    ConversationRecord anchor = 1;
+    ConversationWorkSpan work = 2;
+  }
+}
+
+message GetConversationIndexRequest {
+  string conversation_id = 1;
+  // Exclusive upper bound. Pass the revision from the previous page.
+  ChatPosition before = 2;
+  optional int64 expected_revert_clock = 3;
+  // Counts raw anchors, not the interleaved work spans.
+  int32 page_size = 4;
+}
+
+message GetConversationIndexResponse {
+  int64 revert_clock = 1;
+  int64 head_commit_index = 2;
+  repeated ConversationIndexItem items = 3;
+  // Follow even if a page has only hidden anchors.
+  ChatPosition next_before = 4;
+  int64 open_pending_count = 5;
+}
+
+// The half-open group interval (after_commit_index, up_to_commit_index].
+// Omit the upper bound for the current head. Reuse the first page's revision
+// and upper bound on subsequent reads. Empty commit_types matches all types.
+message ConversationRange {
+  string conversation_id = 1;
+  optional int64 expected_revert_clock = 2;
+  int64 after_commit_index = 3;
+  optional int64 up_to_commit_index = 4;
+  // Exact persisted categories, e.g. Work.Event, Snapshot.PendingTools, Log.ProviderRequest.
+  repeated string commit_types = 5;
+}
+
+message GetConversationHistoryRequest {
+  ConversationRange range = 1;
+  // Select the newest matching groups instead of the oldest.
+  bool from_end = 2;
+  // Number of matching groups. Never splits the matching parts of a group.
+  int32 page_size = 3;
+}
+
+message GetConversationHistoryResponse {
+  int64 revert_clock = 1;
+  int64 head_commit_index = 2;
+  // Always ascending by (commit_index, part_index), including reverse reads.
+  repeated ConversationRecord items = 3;
+  // The remaining range, already pinned to the original revision and head.
+  // Absent at exhaustion. Keep the original from_end direction.
+  ConversationRange next = 4;
+}
+
+message CountConversationHistoryRequest {
+  ConversationRange range = 1;
+}
+
+message CountConversationHistoryResponse {
+  int64 revert_clock = 1;
+  int64 head_commit_index = 2;
+  // Stored matching parts, including non-displayable records.
+  int64 count = 3;
+}
+
+message GetConversationUsageRequest {
+  string conversation_id = 1;
+  optional int64 expected_revert_clock = 2;
+  int64 after_commit_index = 3;
+  optional int64 up_to_commit_index = 4;
+}
+
+// Sums of reported values only, without inferring missing totals or adding
+// cached tokens to input. Read Log.ProviderRequest for individual records.
+message GetConversationUsageResponse {
+  int64 revert_clock = 1;
+  int64 head_commit_index = 2;
+  int64 request_count = 3;
+  int64 input_tokens = 4;
+  int64 output_tokens = 5;
+  int64 cached_tokens = 6;
+  int64 cache_creation_tokens = 7;
+  int64 reasoning_tokens = 8;
+  int64 total_tokens = 9;
+}
+
+service AgentObservationService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  rpc ListConversations(ListConversationsRequest) returns (ListConversationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  rpc GetConversationState(GetConversationStateRequest) returns (GetConversationStateResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  rpc GetConversationIndex(GetConversationIndexRequest) returns (GetConversationIndexResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  rpc GetConversationHistory(GetConversationHistoryRequest) returns (GetConversationHistoryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  rpc CountConversationHistory(CountConversationHistoryRequest) returns (CountConversationHistoryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  rpc GetConversationUsage(GetConversationUsageRequest) returns (GetConversationUsageResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // Each subscription starts with a full state. Use WatchTurn with the
+  // active_message_id for temporary output, not for the history window.
+  rpc Observe(ObserveRequest) returns (stream ObserveResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/notifications"
@@ -33,6 +34,7 @@ const (
 	//nolint:gosec // G101: deterministic local-dev sentinel explicitly rejected outside dev environments.
 	DevInternalRPCSharedSecret = "dev-internal-rpc-shared-secret-change-me"
 
+	defaultRedisKeyPrefix         = "memoh:"
 	workerPoolHeadroomNumerator   = 3
 	workerPoolHeadroomDenominator = 5
 	singleDSNAllInOneHTTPHeadroom = 8
@@ -80,6 +82,7 @@ type APIConfig struct {
 	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
 	IAM           iam.Config                `json:"iam" doc:"IAM domain configuration"`
 	Notifications notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
+	LLMRequests   agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
 }
 
 // WorkerProcessConfig is the least-privilege configuration for dedicated worker processes (zero HTTP or migrator credentials).
@@ -111,20 +114,23 @@ type AllInOneConfig struct {
 	InternalRPC   rpckit.ServerConfig       `json:"internal_rpc" doc:"Optional internal ConnectRPC H2C server configuration (:19090)"`
 	DB            db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
 	WorkerDB      db.PoolConfig             `json:"worker_db,omitzero" doc:"Optional PostgreSQL pool (role_worker) for River workers and system reads"`
+	AgentWorkerDB db.PoolConfig             `json:"agent_worker_db,omitzero" doc:"Optional dedicated PostgreSQL pool (role_worker) for the embedded AgentCore wakeup worker when agent_worker.enabled is true"`
 	Migrator      db.MigrateConfig          `json:"migrator" doc:"Primary OLTP PostgreSQL Goose and River schema migration configuration (falls back to db.dsn when omitted)"`
 	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
 	Worker        jobs.WorkerConfig         `json:"worker" doc:"River worker polling and queue concurrency settings"`
+	AgentWorker   AllInOneAgentWorkerConfig `json:"agent_worker,omitzero" doc:"Optional embedded AgentCore session wakeup worker configuration (defaults to enabled=false; requires redis.addrs when enabled)"`
 	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery settings"`
 	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
 	IAM           iam.Config                `json:"iam" doc:"IAM domain configuration"`
 	Notifications notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
+	LLMRequests   agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
 }
 
 // DefaultAPIConfig returns fail-closed defaults for API processes and offline contract verification.
 func DefaultAPIConfig() APIConfig {
 	redisCfg := redis.DefaultConfig()
 	redisCfg.Addrs = nil
-	redisCfg.KeyPrefix = "memoh:"
+	redisCfg.KeyPrefix = defaultRedisKeyPrefix
 
 	return APIConfig{
 		Env:           "",
@@ -141,6 +147,7 @@ func DefaultAPIConfig() APIConfig {
 		I18N:          i18n.DefaultConfig(),
 		IAM:           iam.DefaultConfig(),
 		Notifications: notifications.DefaultConfig(),
+		LLMRequests:   agentsession.DefaultConfig(),
 	}
 }
 
@@ -148,7 +155,7 @@ func DefaultAPIConfig() APIConfig {
 func DefaultWorkerProcessConfig() WorkerProcessConfig {
 	redisCfg := redis.DefaultConfig()
 	redisCfg.Addrs = nil
-	redisCfg.KeyPrefix = "memoh:"
+	redisCfg.KeyPrefix = defaultRedisKeyPrefix
 
 	return WorkerProcessConfig{
 		Env:           "",
@@ -182,13 +189,16 @@ func DefaultAllInOneConfig() AllInOneConfig {
 		InternalRPC:   api.InternalRPC,
 		DB:            api.DB,
 		WorkerDB:      db.DefaultPoolConfig(),
+		AgentWorkerDB: db.DefaultPoolConfig(),
 		Migrator:      db.DefaultMigrateConfig(),
 		Redis:         api.Redis,
 		Worker:        jobs.DefaultWorkerConfig(),
+		AgentWorker:   DefaultAllInOneAgentWorkerConfig(),
 		Events:        events.DefaultConfig(),
 		I18N:          api.I18N,
 		IAM:           api.IAM,
 		Notifications: api.Notifications,
+		LLMRequests:   api.LLMRequests,
 	}
 }
 
@@ -285,7 +295,7 @@ func (c APIConfig) ValidateWithOptions(opts ValidateOptions) error {
 	i18nCfg := ResolveI18NConfig(c.I18N)
 	resolved, resolveErr := c.ResolveSecurityDefaults()
 
-	errs := make([]error, 0, 21)
+	errs := make([]error, 0, 22)
 	errs = append(errs,
 		validateEnvAndCell(c.Env, c.CellID),
 		c.Security.ValidateEnv(c.Env, isDev),
@@ -307,6 +317,10 @@ func (c APIConfig) ValidateWithOptions(opts ValidateOptions) error {
 			EmailOTPEnabled:  opts.EmailOTPEnabled,
 		}),
 		c.Notifications.Validate(),
+		resolved.LLMRequests.ValidateWithOptions(agentsession.ValidateOptions{
+			IsDev:            isDev,
+			AllowPrivateHTTP: allowPrivate,
+		}),
 	)
 	errs = append(errs, validateOptionalPlanes(c, isDev)...)
 	errs = append(errs, validateAPINonDevRules(c, &resolved.IAM, isDev, strictTLS)...)
@@ -314,18 +328,19 @@ func (c APIConfig) ValidateWithOptions(opts ValidateOptions) error {
 }
 
 func (c APIConfig) resolveSecurityDefaultsWithDerived() (APIConfig, []string, error) {
-	secCfg, iamCfg, derivedKeys, err := deriveSecuritySubkeys(c.Security, c.IAM)
+	secCfg, iamCfg, llmCfg, derivedKeys, err := deriveSecuritySubkeys(c.Security, c.IAM, c.LLMRequests)
 	if err != nil {
 		return c, nil, err
 	}
 	c.Security = secCfg
 	c.IAM = iamCfg
+	c.LLMRequests = llmCfg
 	return c, derivedKeys, nil
 }
 
 // ResolveSecurityDefaults returns a copy of c with omitted domain sub-keys derived via HKDF-SHA256 from Security.SecretKey.
 func (c WorkerProcessConfig) ResolveSecurityDefaults() (WorkerProcessConfig, error) {
-	secCfg, iamCfg, _, err := deriveSecuritySubkeys(c.Security, c.IAM)
+	secCfg, iamCfg, _, err := deriveBaseSecuritySubkeys(c.Security, c.IAM)
 	if err != nil {
 		return c, err
 	}
@@ -395,6 +410,7 @@ func (c AllInOneConfig) ToAPIConfig() APIConfig {
 		I18N:          c.I18N,
 		IAM:           c.IAM,
 		Notifications: c.Notifications,
+		LLMRequests:   c.LLMRequests,
 	}
 }
 
@@ -421,6 +437,30 @@ func (c AllInOneConfig) ToWorkerProcessConfig() WorkerProcessConfig {
 	}
 }
 
+// ToAgentWorkerConfig projects the isolated AgentCore wakeup worker subset of AllInOneConfig,
+// using AgentWorkerDB when configured, then WorkerDB, and falling back to DB.
+func (c AllInOneConfig) ToAgentWorkerConfig() AgentWorkerConfig {
+	agentDB := c.AgentWorkerDB
+	if agentDB.DSN.IsEmpty() {
+		agentDB = c.WorkerDB
+	}
+	if agentDB.DSN.IsEmpty() {
+		agentDB = c.DB
+	}
+	return AgentWorkerConfig{
+		Env:         c.Env,
+		CellID:      c.CellID,
+		Security:    c.Security,
+		Telemetry:   c.Telemetry,
+		Diagnostics: c.Diagnostics,
+		ProbeHTTP:   httpkit.DefaultServerConfig(defaultAgentWorkerProbeAddr),
+		DB:          agentDB,
+		Redis:       c.Redis,
+		AgentWorker: c.AgentWorker.AgentWorkerSettings,
+		LLMRequests: c.LLMRequests,
+	}
+}
+
 // EffectiveMigratorConfig returns Migrator with its DSN falling back to DB.DSN when migrator.dsn is omitted.
 func (c AllInOneConfig) EffectiveMigratorConfig() db.MigrateConfig {
 	mig := c.Migrator
@@ -432,12 +472,13 @@ func (c AllInOneConfig) EffectiveMigratorConfig() db.MigrateConfig {
 
 // ResolveSecurityDefaults returns a copy of c with omitted domain sub-keys derived via HKDF-SHA256 from Security.SecretKey.
 func (c AllInOneConfig) ResolveSecurityDefaults() (AllInOneConfig, error) {
-	secCfg, iamCfg, _, err := deriveSecuritySubkeys(c.Security, c.IAM)
+	secCfg, iamCfg, llmCfg, _, err := deriveSecuritySubkeys(c.Security, c.IAM, c.LLMRequests)
 	if err != nil {
 		return c, err
 	}
 	c.Security = secCfg
 	c.IAM = iamCfg
+	c.LLMRequests = llmCfg
 	return c, nil
 }
 
@@ -451,7 +492,8 @@ func (c AllInOneConfig) Validate() error {
 	return c.ValidateWithOptions(ValidateOptions{})
 }
 
-// ValidateWithOptions enforces API, migration, worker pool, and River worker invariants using host-supplied ValidateOptions.
+// ValidateWithOptions enforces API, migration, worker pool, optional agent worker, and River worker invariants
+// using host-supplied ValidateOptions.
 func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 	isDev := c.IsDevEnv()
 	strictTLS := !isDev && !c.Security.IsPrivateNetwork()
@@ -462,6 +504,21 @@ func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.Worker.Validate(),
 	}
 	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "worker_db", c.WorkerDB)...)
+	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "agent_worker_db", c.AgentWorkerDB)...)
+	if c.AgentWorker.Enabled || c.AgentWorker != (AllInOneAgentWorkerConfig{}) {
+		errs = append(errs, c.AgentWorker.Validate())
+	}
+
+	errs = append(errs, validateAllInOneWorkerPools(isDev, c, opts.ExtraWorkerQueues)...)
+
+	if !isDev && !c.Migrator.DSN.IsEmpty() {
+		errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "migrator.dsn", c.Migrator.DSN)...)
+	}
+	return errors.Join(errs...)
+}
+
+func validateAllInOneWorkerPools(isDev bool, c AllInOneConfig, extraQueues map[string]int) []error {
+	platformSlots := EffectiveWorkerConcurrency(c.Worker, extraQueues)
 	workerPoolLabel := "worker_db.max_conns"
 	workerPoolMaxConns := c.WorkerDB.MaxConns
 	sharedWithHTTP := false
@@ -470,11 +527,31 @@ func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 		workerPoolMaxConns = c.DB.MaxConns
 		sharedWithHTTP = true
 	}
-	errs = append(errs, validateWorkerPoolHeadroom(isDev, workerPoolLabel, workerPoolMaxConns, sharedWithHTTP, c.Worker, opts.ExtraWorkerQueues))
-	if !isDev && !c.Migrator.DSN.IsEmpty() {
-		errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "migrator.dsn", c.Migrator.DSN)...)
+	if !c.AgentWorker.Enabled {
+		return []error{validateSlotPoolHeadroom(isDev, workerPoolLabel, workerPoolMaxConns, sharedWithHTTP, platformSlots)}
 	}
-	return errors.Join(errs...)
+
+	var errs []error
+	if !c.Redis.Enabled() {
+		errs = append(errs, errAgentWorkerRedisRequired)
+	}
+	workerSchema := strings.TrimSpace(c.Worker.Schema)
+	if workerSchema == "" {
+		workerSchema = "public"
+	}
+	wakeupSchema := c.AgentWorker.Normalized().WakeupRiverSchema
+	if workerSchema == wakeupSchema {
+		errs = append(errs, fmt.Errorf("agent_worker.wakeup_river_schema %q must differ from worker.schema %q", wakeupSchema, workerSchema))
+	}
+	if !c.AgentWorkerDB.DSN.IsEmpty() {
+		return append(errs,
+			validateSlotPoolHeadroom(isDev, workerPoolLabel, workerPoolMaxConns, sharedWithHTTP, platformSlots),
+			validateSlotPoolHeadroom(isDev, "agent_worker_db.max_conns", c.AgentWorkerDB.MaxConns, false, c.AgentWorker.WakeupWorkers),
+		)
+	}
+	return append(errs,
+		validateSlotPoolHeadroom(isDev, workerPoolLabel, workerPoolMaxConns, sharedWithHTTP, platformSlots+c.AgentWorker.WakeupWorkers),
+	)
 }
 
 func (e defaultInternalRPCSecretError) Error() string {
@@ -613,11 +690,17 @@ func validateWorkerPoolHeadroom(
 	workerCfg jobs.WorkerConfig,
 	extraQueues map[string]int,
 ) error {
-	if poolMaxConns <= 0 {
-		return nil
-	}
-	totalWorkers := EffectiveWorkerConcurrency(workerCfg, extraQueues)
-	if totalWorkers <= 0 {
+	return validateSlotPoolHeadroom(isDev, poolLabel, poolMaxConns, sharedWithHTTP, EffectiveWorkerConcurrency(workerCfg, extraQueues))
+}
+
+func validateSlotPoolHeadroom(
+	isDev bool,
+	poolLabel string,
+	poolMaxConns int32,
+	sharedWithHTTP bool,
+	totalWorkers int,
+) error {
+	if poolMaxConns <= 0 || totalWorkers <= 0 {
 		return nil
 	}
 	workerMinConns := (totalWorkers*workerPoolHeadroomNumerator + workerPoolHeadroomDenominator - 1) / workerPoolHeadroomDenominator

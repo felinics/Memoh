@@ -40,6 +40,7 @@ export {
   RouteFallback,
   SettingsIndexRedirect,
   SettingsRouteBackdrop,
+  createChatRoute,
   createSettingsRoutes,
   preloadCoreSettingsSections,
   type CreateSettingsRoutesOptions,
@@ -118,6 +119,7 @@ export {
   authClient,
   credentialClient,
   notificationClient,
+  observationClient,
   siteClient,
   tenantClient,
 } from './shared/api/clients';

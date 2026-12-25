@@ -1,0 +1,148 @@
+// Package turncontrol defines the shared admission and execution rules for queued inputs.
+package turncontrol
+
+import (
+	"crypto/sha256"
+	"errors"
+	"strings"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+)
+
+const (
+	CommandCompact  = "compact"
+	CommandConfig   = "config"
+	CommandResume   = "resume"
+	CommandProgress = "progress"
+)
+
+// Input is the queued intent. After acknowledgment, the message ID alone
+// identifies the committed group for recovery.
+type Input struct {
+	Text         string                             `json:"text,omitzero"`
+	Command      *Command                           `json:"command,omitzero"`
+	Actor        uuid.UUID                          `json:"actor,omitzero"`
+	Conversation uuid.UUID                          `json:"conversation,omitzero"`
+	Settings     *domain.LlmSettingsSnapshotPayload `json:"settings,omitzero"`
+	Predecessor  string                             `json:"predecessor,omitzero"`
+}
+
+// Command is the Redis receipt format. Retries compare the encoded bytes,
+// including field order and the presence of an explicit false resume flag.
+type Command struct {
+	Kind                 string              `json:"kind"`
+	ProviderID           llm.ProviderID      `json:"provider_id,omitzero"`
+	Model                string              `json:"model,omitzero"`
+	ReasoningEffort      llm.ReasoningEffort `json:"reasoning_effort,omitzero"`
+	ThinkingBudgetTokens *int                `json:"thinking_budget_tokens,omitzero"`
+	ServiceTier          *llm.ServiceTier    `json:"service_tier,omitzero"`
+	Resume               *bool               `json:"resume,omitzero"`
+	Text                 string              `json:"text,omitzero"`
+}
+
+// NewCommand converts a customer action once, before admission and encoding.
+func NewCommand(action op.Command) (Command, error) {
+	switch c := action.(type) {
+	case *op.ConfigCommand:
+		if c != nil {
+			return Command{
+				Kind: CommandConfig, ProviderID: c.ProviderID, Model: c.Model,
+				ReasoningEffort: c.ReasoningEffort, ThinkingBudgetTokens: c.ThinkingBudgetTokens,
+				ServiceTier: c.ServiceTier, Resume: new(c.Resume),
+			}, nil
+		}
+	case *op.CompactCommand:
+		if c != nil {
+			return Command{Kind: CommandCompact, Resume: new(c.Resume)}, nil
+		}
+	case *op.ResumeCommand:
+		if c != nil {
+			return Command{Kind: CommandResume}, nil
+		}
+	case *op.ProgressCommand:
+		if c != nil {
+			return Command{Kind: CommandProgress, Text: c.Text}, nil
+		}
+	}
+	return Command{}, Invalid("action", apperr.ViolationRequired, "select an action")
+}
+
+func hasSettings(cmd Command) bool {
+	return !cmd.ProviderID.IsZero() || cmd.Model != "" || cmd.ReasoningEffort != "" ||
+		cmd.ThinkingBudgetTokens != nil || cmd.ServiceTier != nil
+}
+
+func WakeupReason(cmd Command) (domain.WakeupReason, error) {
+	if cmd.Kind == CommandConfig || cmd.Kind == CommandCompact {
+		if cmd.Resume == nil {
+			return "", Invalid(CommandResume, apperr.ViolationRequired, "specify whether to resume after the operation")
+		}
+	} else if cmd.Resume != nil {
+		return "", Invalid(CommandResume, apperr.ViolationNotAllowed, "only config and compact accept a resume flag")
+	}
+	if hasSettings(cmd) && cmd.Kind != CommandConfig || cmd.Text != "" && cmd.Kind != CommandProgress {
+		return "", Invalid("action", apperr.ViolationConflict, "control fields do not match the action")
+	}
+	switch cmd.Kind {
+	case CommandResume:
+		return domain.WakeupReasonResume, nil
+	case CommandConfig:
+		if !hasSettings(cmd) {
+			return "", Invalid(CommandConfig, apperr.ViolationRequired, "specify at least one setting to change")
+		}
+		return domain.WakeupReasonSwitchLLM, nil
+	case CommandCompact:
+		return domain.WakeupReasonCompact, nil
+	case CommandProgress:
+		return domain.WakeupReasonSteer, nil
+	default:
+		return "", Invalid("action", apperr.ViolationInvalidEnum, "unknown chat control")
+	}
+}
+
+func ProgressNote(text string) (domain.ProgressNotePayload, error) {
+	note := domain.ProgressNotePayload{Message: strings.ReplaceAll(text, "\x00", "\uFFFD")}
+	if note.Validate() != nil {
+		return note, Invalid("text", apperr.ViolationRequired, "progress text is required")
+	}
+	return note, nil
+}
+
+func MissingSession(err error) bool {
+	e, ok := errors.AsType[*apperr.Error](err)
+	return ok && e.Code == public.CodeSessionNotFound
+}
+
+func Conflict() error {
+	return apperr.New(apperr.KindConflict, public.CodeClockConflict, "chat turn changed or message already submitted")
+}
+
+func SessionID(tenantID, actorID uuid.UUID, conversationID string) (public.SessionID, error) {
+	if tenantID == uuid.Nil() || actorID == uuid.Nil() {
+		return public.SessionID{}, apperr.New(apperr.KindUnauthenticated, public.CodeInvalidInput, "customer and tenant required")
+	}
+	clientID, err := uuid.Parse(conversationID)
+	if err != nil || clientID == uuid.Nil() {
+		return public.SessionID{}, Invalid("conversation_id", apperr.ViolationInvalidFormat, "expected a nonzero conversation UUID")
+	}
+	// Hash fixed-width UUIDs, then mark the custom derivation as UUIDv8.
+	key := [3]uuid.UUID{tenantID, actorID, clientID}
+	var data [48]byte
+	for i, part := range key {
+		copy(data[i*len(part):], part[:])
+	}
+	digest := sha256.Sum256(data[:])
+	id := uuid.UUID(digest[:16])
+	id[6] = id[6]&0x0f | 0x80
+	id[8] = id[8]&0x3f | 0x80
+	return public.SessionIDFromUUID(id), nil
+}
+
+func Invalid(field, violation, description string) error {
+	return apperr.FieldError(public.CodeInvalidInput, "invalid chat request", field, violation, description)
+}

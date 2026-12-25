@@ -1,0 +1,349 @@
+syntax = "proto3";
+
+package memoh.agentsession.v1;
+
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1";
+
+// WatchTurnRequest observes one command without submitting it.
+message WatchTurnRequest {
+  string conversation_id = 1;
+  string message_id = 2;
+  // Exclusive opaque cursor for this message. Empty starts at the first available event.
+  string after_offset = 3;
+}
+
+// StopTurnRequest targets one submission, never a later turn on the same conversation.
+message StopTurnRequest {
+  string conversation_id = 1;
+  string message_id = 2;
+  // Omit for cancellation. A nonblank message explicitly fails the target turn.
+  optional string failure_message = 3;
+}
+
+// Cancellation is asynchronous. Read the final outcome from GetConversation.
+message StopTurnResponse {}
+
+// SubmitControlRequest admits one operation. A receipt does not mean it has run.
+message SubmitControlRequest {
+  reserved 7, 8;
+  reserved "ask", "answer";
+
+  // A caller-assigned UUID scoped to the current tenant and actor.
+  string conversation_id = 1;
+  // A fresh UUID per operation. Never automatically resubmit after disconnect.
+  string message_id = 2;
+  // Zero for a new conversation, otherwise the last observed turn clock.
+  int64 expected_turn_clock = 3;
+  oneof action {
+    ChatResume resume = 4;
+    ChatConfig config = 5;
+    ChatCompact compact = 6;
+    ChatProgress progress = 9;
+    ChatInput input = 10;
+  }
+}
+
+// Identifies the admitted command. Use these IDs to watch its result.
+message SubmitControlResponse {
+  string conversation_id = 1;
+  string message_id = 2;
+}
+
+// Start a turn or append to the active turn. Only the first input of a new
+// conversation selects a provider, model, reasoning level or service tier.
+message ChatInput {
+  string text = 1;
+  string provider_id = 2;
+  string model = 3;
+  optional string reasoning_effort = 4;
+  optional string service_tier = 5;
+}
+
+message ChatResume {}
+
+message ChatConfig {
+  string provider_id = 1;
+  string model = 2;
+  optional string reasoning_effort = 3;
+  optional int32 thinking_budget_tokens = 4;
+  // Required. False applies the change without continuing inference.
+  optional bool resume = 5;
+  // Omit for no explicit change. Send "default" to return to standard service.
+  optional string service_tier = 6;
+}
+
+message ChatCompact {
+  // Required. False compacts without continuing inference.
+  optional bool resume = 1;
+}
+
+message ChatProgress {
+  string text = 1;
+}
+
+// The command took effect without closing a turn.
+message ControlApplied {}
+
+// The final event on success is either a positive completed_turn_clock or
+// control_applied. A disconnect alone does not establish the command's result.
+message WatchTurnResponse {
+  reserved 1, 6;
+  reserved "update", "accepted";
+
+  oneof event {
+    string text_delta = 13;
+    ChatTool tool = 2;
+    // A successful turn may complete several commands.
+    int64 completed_turn_clock = 3;
+    ControlApplied control_applied = 12;
+    // A committed customer notice, not the provider's diagnostic.
+    string failure_notice = 8;
+    // Retire all text previews for this request once history reaches this
+    // commit group, even if the request produced no visible text.
+    int64 request_commit_index = 9;
+  }
+  // One-based within this turn. Keep provisional replies from different model calls separate.
+  int32 request_index = 4;
+  // Native text item index within the request. Not a tool or history position.
+  int64 output_index = 5;
+  // Pass the last nonempty offset to WatchTurn after applying the event.
+  string offset = 7;
+  // Commit group of this tool result. Zero while the invocation is pending.
+  int64 tool_commit_index = 10;
+  // History head used to generate this text delta, including any preflight
+  // compaction or retry. Unlike request_commit_index, this is not a receipt.
+  int64 request_base_commit_index = 11;
+}
+
+// ChatPosition identifies a part within an ordered commit group.
+message ChatPosition {
+  int64 commit_index = 1;
+  int32 part_index = 2;
+}
+
+// GetConversationRequest reads the latest window unless before is set.
+message GetConversationRequest {
+  string conversation_id = 1;
+  // Exclusive upper bound returned by the next newer page.
+  ChatPosition before = 2;
+  optional int64 expected_revert_clock = 3;
+  // Only for refreshing the latest window in the same history revision.
+  optional int64 known_head_commit_index = 4;
+  // Check these user message IDs against the same snapshot, independently of paging.
+  repeated string check_message_ids = 5;
+}
+
+// The history window and checked message IDs refer to the head in state.
+message GetConversationResponse {
+  reserved 1 to 4, 7, 8, 10 to 17;
+  reserved "questions";
+
+  ConversationState state = 19;
+  repeated ChatItem items = 5;
+  // Absent when there are no earlier anchors.
+  ChatPosition next_before = 6;
+  // Reuse only the rows and paging boundary. Always consume state and receipts.
+  bool unchanged = 9;
+  // Subset of check_message_ids already persisted, even on an unchanged read.
+  repeated string recorded_message_ids = 18;
+}
+
+// Replace the whole observation, including empty fields. The revision and
+// head describe committed history only, not the live queue or append eligibility.
+message ConversationState {
+  string conversation_id = 1;
+  // False while creation is queued or if initialization failed.
+  bool initialized = 2;
+  int64 revert_clock = 3;
+  int64 head_commit_index = 4;
+  int64 turn_clock = 5;
+  // Logical activity, including queued work. Not a writer lease.
+  bool turn_open = 6;
+  // Persisted head; while queued it can still describe the preceding turn.
+  string stage = 7;
+  string phase = 8;
+  // Available before the first history write. Use this ID to watch or stop.
+  string active_message_id = 9;
+  repeated ChatUserMessage pending = 10;
+  string error_code = 11;
+  // Unspecified while turn_open is true. Use WatchTurn for a specific receipt.
+  ChatOutcome outcome = 12;
+  repeated ObservedTool pending_tools = 13;
+  // Absent when no committed or queued initial selection is available.
+  ObservedSettings settings = 14;
+  string resume_reason = 15;
+  ObservedUsage latest_usage = 16;
+  // Only the customer notice in the same commit as the failure.
+  string failure_notice = 17;
+  // The active turn can accept more input. Rechecked at admission.
+  bool can_append = 18;
+}
+
+// No arguments, dispatch tickets, event identifiers or result payloads.
+message ObservedTool {
+  reserved 3, 4;
+  reserved "awaiting", "timeout_at";
+
+  string instance_id = 1;
+  string name = 2;
+  bool is_error = 5;
+}
+
+message ObservedSettings {
+  string provider_id = 1;
+  string protocol = 2;
+  string model = 3;
+  string reasoning_effort = 4;
+  int64 thinking_budget_tokens = 5;
+  string service_tier = 6;
+}
+
+// Absent token counts were not reported. No provider metadata is included.
+message ObservedUsage {
+  string provider_id = 1;
+  string protocol = 2;
+  string model = 3;
+  optional int64 input_tokens = 4;
+  optional int64 output_tokens = 5;
+  optional int64 cached_tokens = 6;
+  optional int64 cache_creation_tokens = 7;
+  optional int64 reasoning_tokens = 8;
+  optional int64 total_tokens = 9;
+  optional int64 context_window_tokens = 10;
+  int64 duration_ms = 11;
+  int64 ttft_ms = 12;
+  int32 retries = 13;
+}
+
+// GetChatWorkRequest expands an inclusive interval from a single revision.
+message GetChatWorkRequest {
+  string conversation_id = 1;
+  int64 expected_revert_clock = 2;
+  ChatPosition first = 3;
+  ChatPosition last = 4;
+}
+
+message GetChatWorkResponse {
+  repeated ChatItem items = 1;
+  // First unread position within the original interval, if any.
+  ChatPosition next_first = 2;
+}
+
+message ChatUserMessage {
+  string message_id = 1;
+  string text = 2;
+}
+
+// ChatWorkGroup summarizes displayable work without loading its payloads.
+message ChatWorkGroup {
+  ChatPosition first = 1;
+  ChatPosition last = 2;
+  int64 tool_count = 3;
+  int64 progress_count = 4;
+}
+
+// ChatOutcome is safe to display without exposing upstream error details.
+enum ChatOutcome {
+  CHAT_OUTCOME_UNSPECIFIED = 0;
+  CHAT_OUTCOME_SUCCESS = 1;
+  CHAT_OUTCOME_FAILED = 2;
+  CHAT_OUTCOME_CANCELLED = 3;
+  CHAT_OUTCOME_INTERRUPTED = 4;
+  CHAT_OUTCOME_MAX_TOKENS = 5;
+  CHAT_OUTCOME_CONTENT_FILTER = 6;
+  CHAT_OUTCOME_INCOMPLETE = 7;
+  CHAT_OUTCOME_DEADLINE_EXCEEDED = 8;
+  CHAT_OUTCOME_UPSTREAM_FAILED = 9;
+  CHAT_OUTCOME_REQUEST_LIMIT = 10;
+  CHAT_OUTCOME_TOOL_LIMIT = 11;
+}
+
+// ChatItem represents a visible history row. Pending tools use their instance ID.
+message ChatItem {
+  ChatPosition pos = 1;
+  oneof content {
+    ChatUserMessage user = 2;
+    string commentary = 3;
+    string final_text = 4;
+    ChatTool tool = 5;
+    string progress = 6;
+    ChatOutcome outcome = 7;
+    ChatWorkGroup work = 8;
+    string failure_notice = 9;
+  }
+}
+
+// ChatTool represents one invocation, including any pending wait.
+message ChatTool {
+  // Update the existing invocation when the same instance_id appears again.
+  string instance_id = 1;
+  string name = 2;
+  string arguments_json = 3;
+  // Empty until the result is available.
+  string result_json = 4;
+  bool is_error = 5;
+}
+
+// AgentChatService serves the signed-in customer's conversations in the active tenant.
+service AgentChatService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // Admit an input or control once. Watch its original ID even if the receipt is lost.
+  // On dispatch failure, error metadata admitted_conversation_id and admitted_message_id
+  // confirm admission only when both match. Do not automatically resubmit.
+  rpc SubmitControl(SubmitControlRequest) returns (SubmitControlResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // Reconnect with the last applied offset. Disconnecting never stops the turn.
+  // A failed command names the requested ID in error metadata settled_message_id.
+  // Without that receipt an observation error does not settle the command.
+  rpc WatchTurn(WatchTurnRequest) returns (stream WatchTurnResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // StopTurn requests cancellation or explicit failure without closing subscriptions.
+  rpc StopTurn(StopTurnRequest) returns (StopTurnResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // Read visible history, input receipts and state in one request.
+  rpc GetConversation(GetConversationRequest) returns (GetConversationResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // GetChatWork reads tool calls and progress notes on demand.
+  rpc GetChatWork(GetChatWorkRequest) returns (GetChatWorkResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+}

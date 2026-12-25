@@ -103,10 +103,10 @@ function stripGoComments(source: string): string {
   return out;
 }
 
-function extractFunctionBody(source: string, signature: string): string {
+function extractBracedBody(source: string, signature: string): string {
   const start = source.indexOf(signature);
   if (start === -1) {
-    throw new Error(`Could not locate function signature: ${signature}`);
+    throw new Error(`Could not locate: ${signature}`);
   }
   const openBrace = source.indexOf('{', start);
   if (openBrace === -1) {
@@ -124,7 +124,7 @@ function extractFunctionBody(source: string, signature: string): string {
       }
     }
   }
-  throw new Error(`Unbalanced braces in function: ${signature}`);
+  throw new Error(`Unbalanced braces for: ${signature}`);
 }
 
 function parseAuthctxPermissions(strippedSource: string): Map<string, string> {
@@ -173,7 +173,7 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     setActiveLocale('en-US');
   });
 
-  it('maintains exact 1:1 Go-to-TS parity with OSS IAM and Notifications permissions and grantable scopes', () => {
+  it('maintains exact 1:1 Go-to-TS parity with OSS domain permissions and grantable scopes', () => {
     const ossServerRoot = resolve(import.meta.dirname, '../../../../../server');
     const authctxSource = stripGoComments(readFileSync(join(ossServerRoot, 'kernel/authctx/authctx.go'), 'utf8'));
     const authctxPerms = parseAuthctxPermissions(authctxSource);
@@ -203,12 +203,14 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
       }
     }
 
-    expect([...declaredPermByDomain.keys()].toSorted()).toEqual(['iam', 'notifications']);
+    // Permission prefixes can differ from the owning directory:
+    // agentsession/public/permissions.go declares both agentsession:* and llmrequests:* scopes.
+    expect([...declaredPermByDomain.keys()].toSorted()).toEqual(['agentsession', 'iam', 'notifications']);
 
-    // Verify GetGrantableScopes sources: IAM PermissionsForRole + Policy.AccountPerms (SelfRead) + Notifications AccountPerms.
+    // IAM grants built-in tenant role permissions and account-level self access.
     const iamPermsSource = stripGoComments(readFileSync(join(domainsRoot, 'iam/public/permissions.go'), 'utf8'));
     const iamPerms = declaredPermByDomain.get('iam') ?? new Map<string, string>();
-    const rolePermsBody = extractFunctionBody(iamPermsSource, 'func PermissionsForRole(role Role)');
+    const rolePermsBody = extractBracedBody(iamPermsSource, 'func PermissionsForRole(role Role)');
     const grantableScopes = new Set<string>();
     for (const match of rolePermsBody.matchAll(/\b(Perm[A-Z][A-Za-z0-9]*)\b/g)) {
       const ident = match[1] ?? '';
@@ -228,16 +230,18 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
       grantableScopes.add(selfRead);
     }
 
-    // Notifications Module.RolePermissions contributes AccountPerms to customer sessions and PATs.
-    const notifModuleSource = stripGoComments(readFileSync(join(domainsRoot, 'notifications/module.go'), 'utf8'));
-    const notifPerms = declaredPermByDomain.get('notifications') ?? new Map<string, string>();
-    const notifRolePermsBody = extractFunctionBody(notifModuleSource, 'func (*Module) RolePermissions()');
-    for (const match of notifRolePermsBody.matchAll(/\bpublic\.(Perm[A-Z][A-Za-z0-9]*)\b/g)) {
-      const ident = match[1] ?? '';
-      const val = notifPerms.get(ident);
-      expect(val, `Missing notifications permission constant for ${ident}`).toBeTruthy();
-      if (val) {
-        grantableScopes.add(val);
+    for (const [domain, permissions] of declaredPermByDomain) {
+      if (domain === 'iam') continue;
+      const source = stripGoComments(readFileSync(join(domainsRoot, domain, 'module.go'), 'utf8'));
+      const body = extractBracedBody(source, 'func (*Module) RolePermissions()');
+      const set = extractBracedBody(body, 'return app.RolePermissionSet');
+      for (const [field] of set.matchAll(/\b(?:AccountPerms|TenantRoles):[^,{}]*\{/g)) {
+        const grants = extractBracedBody(set, field);
+        for (const [, ident] of grants.matchAll(/\bpublic\.(Perm[A-Z][A-Za-z0-9]*)\b/g)) {
+          const scope = permissions.get(ident);
+          if (!scope) throw new Error(`Missing ${domain} permission constant for ${ident}`);
+          grantableScopes.add(scope);
+        }
       }
     }
 

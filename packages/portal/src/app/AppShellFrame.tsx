@@ -1,13 +1,15 @@
 import type { SiteCapabilities } from '@memoh/api-sdk';
-import { IconButton, Tooltip, cn, type ModalShellMobileView } from '@memoh/ui';
+import { IconButton, Tooltip, cn, useIsMobileViewport, type ModalShellMobileView } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Menu as MenuIcon, MessageCircle, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { toast } from 'sonner';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { PasskeyEnrollPrompt } from '#features/account/PasskeyEnrollPrompt';
 import { RecoveryCodesDialog } from '#features/account/RecoveryCodesDialog';
+import { ChatSessions, useChatSessions } from '#features/chat/ChatSessions';
+import { ConversationBrowser } from '#features/chat/ConversationBrowser';
 import { accountClient } from '#shared/api/clients';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { FEATURE_IAM_PASSKEY, hasSiteFeature } from '#shared/auth/capabilities';
@@ -20,6 +22,7 @@ import {
 } from '#shared/auth/useAuth';
 import {
   DEFAULT_SETTINGS_SECTION,
+  PORTAL_ROUTE_PATHS,
   ossPortalHref,
   parseSettingsPathname,
   type SettingsHrefQuery,
@@ -149,7 +152,7 @@ export function AppShellFrame({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { capabilities, tenants, activeTenantId, currentRole } = usePortalAccess();
+  const { capabilities, tenants, activeTenantId, activeMembership, currentRole } = usePortalAccess();
   const meQuery = useMeQuery();
   const unreadQuery = useUnreadCountQuery();
   const switchTenant = useSwitchTenant();
@@ -243,9 +246,13 @@ export function AppShellFrame({
   }, [authenticatedUserId, capabilitiesLoaded, passkeyFeatureEnabled, queryClient]);
 
   const [collapsed, setCollapsed] = useState(false);
+  const mobile = useIsMobileViewport();
   const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
   const [settingsMobileInitialView, setSettingsMobileInitialView] = useState<ModalShellMobileView>('detail');
-  const mobileOpen = mobileNavPath === pathname;
+  const mobileOpen = mobile && mobileNavPath === pathname;
+  const sessionsEnabled =
+    !!activeTenantId && activeMembership?.tenant?.id === activeTenantId && !activeMembership.tenant.suspended;
+  const chats = useChatSessions(sessionsEnabled, mobile ? mobileOpen : !collapsed);
   const mobileDrawerRef = useRef<HTMLDialogElement>(null);
   useModalDrawer(mobileOpen, mobileDrawerRef, () => setMobileNavPath(null));
 
@@ -379,8 +386,35 @@ export function AppShellFrame({
           )}
         </div>
 
-        {/* Reserved sessions rail region for upcoming conversation and bot modules. */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1" data-slot="sidebar-sessions-rail" />
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1" data-slot="sidebar-sessions-rail">
+          {sessionsEnabled && (
+            <Link
+              to={PORTAL_ROUTE_PATHS.chat}
+              onClick={() => setMobileNavPath(null)}
+              aria-label={m.chat_nav_label()}
+              title={isNarrow ? m.chat_nav_label() : undefined}
+              className={cn(
+                'flex h-9 items-center gap-2.5 rounded-item px-2.5 text-[14px] hover:bg-rail-hover focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
+                isNarrow && 'justify-center',
+              )}
+              activeProps={{ className: 'bg-rail-selected text-ink' }}
+            >
+              <MessageCircle size={17} aria-hidden="true" />
+              {!isNarrow && <span data-sentry-unmask="">{m.chat_nav_label()}</span>}
+            </Link>
+          )}
+          {chats && !isNarrow && mobile === isMobileDrawer && (
+            <ConversationBrowser
+              conversationID={pathname === PORTAL_ROUTE_PATHS.chat ? chats.session.conversationId : ''}
+              directory={chats.directory}
+              onSelect={(id) => {
+                chats.select(id);
+                setMobileNavPath(null);
+                if (pathname !== PORTAL_ROUTE_PATHS.chat) void navigate({ to: PORTAL_ROUTE_PATHS.chat });
+              }}
+            />
+          )}
+        </div>
 
         <div className="relative shrink-0 bg-rail p-2.5">
           <div
@@ -465,7 +499,9 @@ export function AppShellFrame({
           onClose={() => setConditionalUpgradeRecoveryCodes(null)}
         />
 
-        <main className="min-h-0 flex-1 overflow-y-auto">{children ?? <Outlet />}</main>
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <ChatSessions value={chats}>{children ?? <Outlet />}</ChatSessions>
+        </main>
       </div>
 
       <SettingsOverlay

@@ -20,6 +20,7 @@ import {
   Info,
   LogOut,
   Palette,
+  Plug,
   Plus,
   ShieldAlert,
   Users,
@@ -36,6 +37,7 @@ import {
   LazyAccountSection,
   LazyAppearanceSection,
   LazyNotificationsPanel,
+  LazyProvidersSection,
   LazyTenantSection,
 } from './RoutePrimitives';
 import { buildCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
@@ -43,6 +45,7 @@ import { SettingsSearchCombobox } from './SettingsSearchList';
 
 export const CORE_SETTINGS_SECTION_IDS = [
   'team',
+  'providers',
   'notifications',
   'account',
   'appearance',
@@ -157,6 +160,14 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           icon: Users,
           render: () => <LazyTenantSection />,
           preload: () => void LazyTenantSection.preload(),
+        },
+        {
+          kind: 'section',
+          id: 'providers',
+          label: m.chat_provider_title(),
+          icon: Plug,
+          render: () => <LazyProvidersSection />,
+          preload: () => void LazyProvidersSection.preload(),
         },
       ],
     },

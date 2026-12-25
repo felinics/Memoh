@@ -100,9 +100,14 @@ func TestOSSConfigAndOfflineAssembly(t *testing.T) {
 	if len(checksNoRedis) != 1 || checksNoRedis[0].Name != "db" {
 		t.Fatalf("expected only db readiness check without Redis, got %+v", checksNoRedis)
 	}
-	checksWithRedis := buildOSSReadinessChecks(&ossRuntimeDeps{pool: &db.Pool{}, redisClient: &redis.Client{}, workerPool: &db.Pool{}})
-	if len(checksWithRedis) != 3 || checksWithRedis[1].Name != "redis" || checksWithRedis[2].Name != "worker_db" {
-		t.Fatalf("expected db + redis + worker_db readiness checks, got %+v", checksWithRedis)
+	checksWithRedis := buildOSSReadinessChecks(&ossRuntimeDeps{
+		pool:            &db.Pool{},
+		redisClient:     &redis.Client{},
+		workerPool:      &db.Pool{},
+		agentWorkerPool: &db.Pool{},
+	})
+	if len(checksWithRedis) != 4 || checksWithRedis[1].Name != "redis" || checksWithRedis[2].Name != "worker_db" || checksWithRedis[3].Name != "agent_worker_db" {
+		t.Fatalf("expected db + redis + worker_db + agent_worker_db readiness checks, got %+v", checksWithRedis)
 	}
 }
 
@@ -148,6 +153,13 @@ func TestZeroFilePureEnvBootAndStrictExplicitMissingConfig(t *testing.T) {
 	}
 }
 
+// Enabling Redis alone (with agent_worker.enabled=false) keeps existing 28-conn single-DSN deployments valid.
+func setOperatorPoolEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("MEMOH_REDIS__ADDRS", "redis:6379")
+	t.Setenv("MEMOH_DB__MAX_CONNS", "28")
+}
+
 func TestResetPasswordCommandValidationAndNoSecretLeak(t *testing.T) {
 	clearMemohEnv(t)
 	t.Setenv("MEMOH_DB__DSN", "postgres://memoh:StrongSelfHostPass#2026@postgres:5432/memoh?sslmode=disable")
@@ -174,6 +186,7 @@ func TestResetPasswordCommandValidationAndNoSecretLeak(t *testing.T) {
 		targetEmail    = "owner@example.com"
 		secretPassword = "Correct Horse Battery Staple 2026!"
 	)
+	setOperatorPoolEnv(t)
 	var gotEmail, gotPassword string
 	stdout.Reset()
 	stderr.Reset()

@@ -36,6 +36,7 @@ func TestTransferTenantOwnerCommandValidationAndSummary(t *testing.T) {
 		t.Fatalf("unexpected positional arg exit code = %d, want 2", code)
 	}
 
+	setOperatorPoolEnv(t)
 	tenantID := iampub.TenantIDFromUUID(uuid.NewV7())
 	oldOwnerID := iampub.UserIDFromUUID(uuid.NewV7())
 	newOwnerID := iampub.UserIDFromUUID(uuid.NewV7())

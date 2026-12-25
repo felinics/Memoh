@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/felinics/memoh/v2/server/db/migrations"
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -79,10 +80,31 @@ func RunMigrationsWithRiverOptions(ctx context.Context, mainMig db.MigrateConfig
 	if err := db.MigrateUp(ctx, mainMig, migrations.FS); err != nil {
 		return fmt.Errorf("migrate primary sql: %w", err)
 	}
-	if err := jobs.MigrateWithConfig(ctx, mainMig, riverOpts); err != nil {
-		return fmt.Errorf("migrate river schema: %w", err)
+	return RunRiverMigrations(ctx, mainMig, riverOpts)
+}
+
+// RiverSchemaTargets returns the canonical OSS River migration targets (shared platform schema and isolated AgentCore wakeup schema).
+func RiverSchemaTargets(base jobs.MigrateOptions) []app.RiverSchemaTarget {
+	return []app.RiverSchemaTarget{
+		{Name: "platform", Options: base},
+		{Name: "agentcore_wakeups", Options: agentsession.DefaultWakeupConfig().RiverMigrateOptions(base)},
 	}
-	return nil
+}
+
+// RiverMigrationFingerprint computes a deterministic fingerprint across all OSS River schema migration targets.
+func RiverMigrationFingerprint(base jobs.MigrateOptions) string {
+	targets := RiverSchemaTargets(base)
+	opts := make([]jobs.MigrateOptions, len(targets))
+	for i, target := range targets {
+		opts[i] = target.Options
+	}
+	return app.RiverMigrationFingerprint(opts...)
+}
+
+// RunRiverMigrations applies the deployment's role grants across all OSS River schemas
+// after the host has migrated its application tables.
+func RunRiverMigrations(ctx context.Context, mainMig db.MigrateConfig, riverOpts jobs.MigrateOptions) error {
+	return app.MigrateRiverSchemas(ctx, mainMig, RiverSchemaTargets(riverOpts)...)
 }
 
 // ManagedServers returns the ManagedServer descriptors for all enabled OSS listeners.
@@ -99,7 +121,7 @@ func (s HTTPServers) ManagedServers() []httpkit.ManagedServer {
 	return managed
 }
 
-// MarkDraining transitions the mounted public and internal routers into readiness-draining state.
+// MarkDraining fails readiness probes and broadcasts graceful drain notifications to registered container modules.
 func (s HTTPServers) MarkDraining() {
 	if s.asm == nil {
 		return
@@ -109,6 +131,9 @@ func (s HTTPServers) MarkDraining() {
 	}
 	if s.asm.InternalRouter != nil {
 		s.asm.InternalRouter.SetDraining(true)
+	}
+	if s.asm.Container != nil {
+		s.asm.Container.NotifyDrain()
 	}
 }
 

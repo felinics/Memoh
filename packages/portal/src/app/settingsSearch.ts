@@ -14,6 +14,7 @@ import {
   LazyAccountSection,
   LazyAppearanceSection,
   LazyNotificationsPanel,
+  LazyProvidersSection,
   LazyTenantSection,
 } from './RoutePrimitives';
 import coreSearchKeywords from './settingsSearchKeywords.json';
@@ -460,8 +461,7 @@ const preloadAppearance = () => void LazyAppearanceSection.preload();
 const preloadAbout = () => void LazyAboutSection.preload();
 
 /**
- * Builds the declarative core OSS settings search index covering Team, Account, Notifications,
- * Appearance, and About cards, gated against deployment capabilities, tenant context, and role.
+ * Builds the core settings search index for the deployment, tenant and role.
  */
 export function buildCoreSettingsSearchEntries(
   m: PortalMessages,
@@ -553,6 +553,16 @@ export function buildCoreSettingsSearchEntries(
       destination: { kind: 'settings', section: 'team', query: { focus: 'team.lifecycle' } },
       accessDenied: !hasActiveTenant || !multiTenant,
       preload: preloadTeam,
+    },
+    {
+      id: 'providers.overview',
+      sectionId: 'providers',
+      label: m.chat_provider_title(),
+      sectionLabel: teamLabel,
+      keywords: coreSearchKeywords['providers.overview'],
+      destination: { kind: 'settings', section: 'providers' },
+      accessDenied: !hasActiveTenant,
+      preload: () => void LazyProvidersSection.preload(),
     },
     {
       id: 'account.profile',

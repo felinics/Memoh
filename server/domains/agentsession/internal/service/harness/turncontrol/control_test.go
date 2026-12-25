@@ -1,0 +1,156 @@
+package turncontrol
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+)
+
+func TestAdmittedCommandRetainsReceiptIdentity(t *testing.T) {
+	t.Parallel()
+	// Retries are compared to the exact payload of the admitted control.
+	const admitted = `{"command":{"kind":"config","model":"next","resume":false}}`
+	var in Input
+	if err := json.Unmarshal([]byte(admitted), &in); err != nil {
+		t.Fatal(err)
+	}
+	if in.Command == nil || in.Command.Kind != CommandConfig || in.Command.Model != "next" || in.Command.Resume == nil || *in.Command.Resume {
+		t.Fatalf("lost command or explicit resume flag: %+v", in.Command)
+	}
+	if reason, err := WakeupReason(*in.Command); err != nil || reason != domain.WakeupReasonSwitchLLM {
+		t.Fatalf("unexpected dispatch: %q, %v", reason, err)
+	}
+	cmd, err := NewCommand(&op.ConfigCommand{Model: "next", Resume: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := json.Marshal(Input{Command: &cmd})
+	if err != nil || string(retry) != admitted {
+		t.Fatalf("retry payload: %s, %v", retry, err)
+	}
+}
+
+func TestCommandReceiptEncoding(t *testing.T) {
+	t.Parallel()
+	id := llm.NewProviderID()
+	for _, tc := range []struct {
+		action   op.Command
+		admitted string
+		reason   domain.WakeupReason
+	}{
+		{
+			&op.ConfigCommand{
+				ProviderID: id, Model: "next", ReasoningEffort: llm.ReasoningEffortHigh,
+				ThinkingBudgetTokens: new(2048), ServiceTier: new(llm.ServiceTierDefault), Resume: true,
+			},
+			`{"command":{"kind":"config","provider_id":"` + id.String() + `","model":"next","reasoning_effort":"high","thinking_budget_tokens":2048,"service_tier":"default","resume":true}}`,
+			domain.WakeupReasonSwitchLLM,
+		},
+		{&op.ConfigCommand{ServiceTier: new(llm.ServiceTierPriority)}, `{"command":{"kind":"config","service_tier":"priority","resume":false}}`, domain.WakeupReasonSwitchLLM},
+		{&op.CompactCommand{Resume: false}, `{"command":{"kind":"compact","resume":false}}`, domain.WakeupReasonCompact},
+		{&op.ResumeCommand{}, `{"command":{"kind":"resume"}}`, domain.WakeupReasonResume},
+		{&op.ProgressCommand{Text: "working"}, `{"command":{"kind":"progress","text":"working"}}`, domain.WakeupReasonSteer},
+	} {
+		cmd, err := NewCommand(tc.action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retry, err := json.Marshal(Input{Command: &cmd})
+		if err != nil || string(retry) != tc.admitted {
+			t.Fatalf("%T retry: %s, %v; want %s", tc.action, retry, err, tc.admitted)
+		}
+		var in Input
+		if err = json.Unmarshal([]byte(tc.admitted), &in); err != nil || in.Command == nil {
+			t.Fatalf("%T decode: %+v, %v", tc.action, in, err)
+		}
+		if reason, err := WakeupReason(*in.Command); err != nil || reason != tc.reason {
+			t.Fatalf("%T dispatch: %q, %v", tc.action, reason, err)
+		}
+	}
+}
+
+func TestWakePreservesTighterDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+
+		// 1. Existing tighter deadline is preserved verbatim (never reset to 5s).
+		tightCtx, tightCancel := context.WithTimeout(t.Context(), 1200*time.Millisecond)
+		defer tightCancel()
+		wantDL, _ := tightCtx.Deadline()
+		var gotDL time.Time
+		if err := Wake(tightCtx, func(dCtx context.Context, _ domain.WakeupRequest) error {
+			gotDL, _ = dCtx.Deadline()
+			return nil
+		}, key, domain.WakeupReasonHandoff); err != nil {
+			t.Fatalf("Wake(tightCtx): %v", err)
+		}
+		if !gotDL.Equal(wantDL) {
+			t.Fatalf("Wake reset deadline: got %v, want %v", gotDL, wantDL)
+		}
+
+		// 2. Expired deadline returns immediately without invoking enqueue.
+		time.Sleep(1500 * time.Millisecond)
+		called := false
+		if err := Wake(tightCtx, func(context.Context, domain.WakeupRequest) error {
+			called = true
+			return nil
+		}, key, domain.WakeupReasonHandoff); !errors.Is(err, context.DeadlineExceeded) || called {
+			t.Fatalf("Wake(expired) = %v (called=%t), want DeadlineExceeded without enqueue", err, called)
+		}
+
+		// 3. Canceled caller with future deadline detaches cancel while preserving <= 5s bound.
+		canceledCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		cancel()
+		var detachedRemaining time.Duration
+		if err := Wake(canceledCtx, func(dCtx context.Context, _ domain.WakeupRequest) error {
+			if dCtx.Err() != nil {
+				t.Fatalf("expected detached context, got err=%v", dCtx.Err())
+			}
+			dl, ok := dCtx.Deadline()
+			if !ok {
+				t.Fatal("missing deadline on detached wake")
+			}
+			detachedRemaining = time.Until(dl)
+			return nil
+		}, key, domain.WakeupReasonSteer); err != nil {
+			t.Fatalf("Wake(canceledCtx): %v", err)
+		}
+		if detachedRemaining <= 0 || detachedRemaining > 2*time.Second {
+			t.Fatalf("detached wake remaining = %v, want in (0, 2s]", detachedRemaining)
+		}
+
+		// 4. Mid-flight caller cancellation under a <= 5s deadline does not abort dispatch
+		// and keeps the exact original deadline instead of resetting to 5s.
+		midCtx, midCancel := context.WithTimeout(t.Context(), 1200*time.Millisecond)
+		defer midCancel()
+		midWantDL, _ := midCtx.Deadline()
+		if err := Wake(midCtx, func(dCtx context.Context, _ domain.WakeupRequest) error {
+			midCancel()
+			if dCtx.Err() != nil {
+				t.Fatalf("mid-flight caller cancel aborted Wake dispatch: %v", dCtx.Err())
+			}
+			dl, ok := dCtx.Deadline()
+			if !ok || !dl.Equal(midWantDL) {
+				t.Fatalf("mid-flight Wake deadline = (%v, %t), want %v", dl, ok, midWantDL)
+			}
+			time.Sleep(1300 * time.Millisecond)
+			if !errors.Is(dCtx.Err(), context.DeadlineExceeded) {
+				t.Fatalf("expected original deadline to expire after 1.3s, got %v", dCtx.Err())
+			}
+			return nil
+		}, key, domain.WakeupReasonSteer); err != nil {
+			t.Fatalf("Wake(midCtx): %v", err)
+		}
+	})
+}

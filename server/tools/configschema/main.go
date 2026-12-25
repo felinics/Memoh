@@ -53,6 +53,12 @@ func exportConfigSchemas(outPath string) error {
 			defaults: bootstrap.DefaultWorkerProcessConfig(),
 		},
 		{
+			filename: "agent-worker.schema.json",
+			id:       ossSchemaIDBase + "agent-worker.schema.json",
+			title:    "Memoh 2.0 AgentWorkerConfig",
+			defaults: bootstrap.DefaultAgentWorkerConfig(),
+		},
+		{
 			filename: "allinone.schema.json",
 			id:       ossSchemaIDBase + "allinone.schema.json",
 			title:    "Memoh 2.0 AllInOneConfig",

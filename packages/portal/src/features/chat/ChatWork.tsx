@@ -1,0 +1,331 @@
+import type { ChatItem, ChatPosition, ChatTool, ChatWorkGroup } from '@memoh/api-sdk';
+import { Button, Spinner, cn } from '@memoh/ui';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { ChevronRight, Clock, FileText, MessageSquare, Terminal, Wrench } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { portalQueryKeys } from '#shared/api/queryKeys';
+import { useMessages } from '#shared/i18n';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
+import { chatClient, earlier, readForTenant, type ChatSession } from './chatHistory';
+
+type WorkTool = { key: string; tool: ChatTool };
+type WorkSection = WorkTool | { key: string; progress: string; tools: WorkTool[] };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function posKey(pos?: ChatPosition) {
+  return pos ? `${pos.commitIndex}:${pos.partIndex}` : '';
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+type WorkRange = Pick<ChatWorkGroup, 'first' | 'last'>;
+
+function nextWorkRange(range: WorkRange, next?: ChatPosition, last?: ChatPosition) {
+  if (!range.first || !range.last || !last) return;
+  if (next) {
+    if (!earlier(range.first, next) || earlier(range.last, next) || earlier(last, next)) return;
+    return { first: next, last };
+  }
+  if (!earlier(range.last, last)) return;
+  // The request is inclusive. Even an empty visible page covers its entire scanned interval.
+  const { commitIndex, partIndex } = range.last;
+  const first =
+    partIndex === 0x7fffffff
+      ? { ...range.last, commitIndex: commitIndex + 1n, partIndex: 0 }
+      : { ...range.last, partIndex: partIndex + 1 };
+  return { first, last };
+}
+
+function buildSections(items: ChatItem[], last?: ChatPosition): WorkSection[] {
+  const sections: WorkSection[] = [];
+  const pending: WorkTool[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (item.pos && last && earlier(last, item.pos)) break;
+    const pos = posKey(item.pos);
+    if (pos && seen.has(pos)) continue;
+    if (pos) seen.add(pos);
+    if (item.content.case === 'tool') {
+      pending.push({ key: pos || item.content.value.instanceId, tool: item.content.value });
+    } else if (item.content.case === 'progress') {
+      sections.push({
+        key: pos || `progress:${sections.length}`,
+        progress: item.content.value,
+        tools: pending.splice(0),
+      });
+    }
+  }
+  sections.push(...pending);
+  return sections;
+}
+
+function JsonBlock({ raw, value }: { raw: string; value: unknown }) {
+  const text = value == null ? raw : (JSON.stringify(value, null, 2) ?? raw);
+  return (
+    <pre dir="ltr" className="scroll-thin max-h-72 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+      {text}
+    </pre>
+  );
+}
+
+export function ProgressNote({ text }: { text: string }) {
+  return (
+    <p className="flex items-start gap-2 text-[13px] leading-5 text-ink-2">
+      <span className="mt-2 size-1.5 shrink-0 rounded-full bg-ink-3" aria-hidden="true" />
+      <span dir="auto" className="min-w-0 font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {text}
+      </span>
+    </p>
+  );
+}
+
+export function ToolRow({ tool }: { tool: ChatTool }) {
+  const m = useMessages();
+  const hasResult = !!tool.resultJson;
+  const parsed = parseJson(tool.argumentsJson);
+  const args = isRecord(parsed) ? parsed : null;
+  const result = hasResult ? parseJson(tool.resultJson) : null;
+  let label: string = m.chat_turn_call();
+  let detail: string | undefined;
+  let extra: string | undefined;
+  let Icon = Wrench;
+  if (tool.name === 'spawn_terminal') {
+    Icon = Terminal;
+    label = m.chat_turn_terminal();
+    if (typeof args?.cmd === 'string') detail = args.cmd.replace(/\s+/g, ' ').trim() || undefined;
+  } else if (tool.name === 'apply_patch') {
+    Icon = FileText;
+    label = m.chat_turn_patch();
+    const patch = typeof args?.patch === 'string' ? args.patch : '';
+    const paths = [
+      ...new Set(
+        Array.from(patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File:\s*(.+?)\s*$/gm), (match) =>
+          match[1].trim(),
+        ).filter(Boolean),
+      ),
+    ];
+    if (paths.length) {
+      detail = paths[0].split(/[\\/]/).findLast(Boolean) ?? paths[0];
+      if (paths.length > 1) extra = `+${paths.length - 1}`;
+    }
+  } else if (tool.name === 'await_event') {
+    Icon = Clock;
+    label = m.chat_turn_wait();
+    detail = typeof args?.message === 'string' ? args.message : undefined;
+    const rawIds = args?.event_ids ?? args?.events;
+    if (!detail && Array.isArray(rawIds)) {
+      const list: unknown[] = rawIds;
+      const ids: string[] = [];
+      for (const id of list) {
+        if (typeof id === 'string' && id.trim()) ids.push(id.trim());
+      }
+      if (ids.length) detail = ids.join(', ');
+    }
+  } else if (tool.name) {
+    label = tool.name;
+  }
+  const cancelled = tool.isError && result === 'Tool execution cancelled.';
+  const failed = hasResult && tool.isError && !cancelled;
+  let status = m.chat_turn_call();
+  if (cancelled) status = m.chat_turn_cancelled();
+  else if (failed) status = m.chat_turn_toolError();
+  else if (hasResult) {
+    status = m.chat_turn_result();
+    if (isRecord(result)) {
+      if (result.simulated === true) status = m.chat_turn_simulated();
+      else if (result.type === 'Work.Event.AwaitTimedOut') status = m.chat_turn_waitExpired();
+      else if (result.interrupted === true && result.reason === 'incoming_message') {
+        status = m.chat_turn_waitInterrupted();
+      }
+    }
+  }
+  return (
+    <details className="group/tool text-[13px] text-ink-2">
+      <summary className="flex w-fit max-w-full cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-0.5 rounded-control py-1 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+        <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="shrink-0 font-medium text-ink-2">{label}</span>
+        {detail && (
+          <code className="min-w-0 truncate text-[12px] text-ink-3" title={detail}>
+            {detail}
+          </code>
+        )}
+        {extra && <span className="shrink-0 text-[12px] text-ink-3">{extra}</span>}
+        <span className={cn('text-ink-3', failed && 'text-danger')}>{status}</span>
+        <ChevronRight className="size-3.5 shrink-0 group-open/tool:rotate-90" aria-hidden="true" />
+      </summary>
+      <dl className="mt-1 space-y-1 border-l border-line pl-4 text-[12px] leading-relaxed">
+        <dt className="text-ink-3">{m.chat_turn_arguments()}</dt>
+        <dd>
+          <JsonBlock raw={tool.argumentsJson} value={parsed} />
+        </dd>
+        {hasResult && (
+          <>
+            <dt className={cn('pt-1', failed ? 'text-danger' : 'text-ink-3')}>{status}</dt>
+            <dd>
+              <JsonBlock raw={tool.resultJson} value={result} />
+            </dd>
+          </>
+        )}
+      </dl>
+    </details>
+  );
+}
+
+export function WorkGroupView({
+  session,
+  revertClock,
+  group,
+  active,
+}: {
+  session: ChatSession;
+  revertClock: bigint;
+  group: ChatWorkGroup;
+  active: boolean;
+}) {
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
+  const total = group.toolCount + group.progressCount;
+  const loadable = active && !!group.first && !!group.last && total > 0n;
+  const enabled = expanded && loadable;
+  const query = useInfiniteQuery({
+    // The group is stable within a revision. Each page param owns its actual request bounds.
+    queryKey: [
+      ...portalQueryKeys.currentTenant(session.tenantId),
+      'chat',
+      session.userId,
+      session.conversationId,
+      'work',
+      revertClock.toString(),
+      posKey(group.first),
+    ],
+    queryFn: ({ pageParam, signal }) =>
+      readForTenant(session, signal, (options) =>
+        chatClient.getChatWork(
+          {
+            conversationId: session.conversationId,
+            expectedRevertClock: revertClock,
+            ...pageParam,
+          },
+          options,
+        ),
+      ),
+    initialPageParam: { first: group.first, last: group.last },
+    getNextPageParam: (page, _pages, range) => nextWorkRange(range, page.nextFirst, group.last),
+    enabled,
+    staleTime: Infinity,
+  });
+  const pages = query.data?.pages;
+  const { fetchNextPage, hasNextPage, fetchStatus, isSuccess } = query;
+  // Only follow a previously exhausted tail. Leave unread pages behind the load-more button.
+  const follow = enabled && isSuccess && hasNextPage && fetchStatus === 'idle';
+  useEffect(() => {
+    if (follow && !pages?.at(-1)?.nextFirst) void fetchNextPage({ cancelRefetch: false });
+  }, [follow, fetchNextPage, pages]);
+  const sections = useMemo(
+    () => buildSections(pages?.flatMap((page) => page.items) ?? [], group.last),
+    [pages, group.last],
+  );
+  const loadMore = () => void fetchNextPage({ cancelRefetch: false });
+  const retry = query.isFetchNextPageError ? loadMore : () => void query.refetch();
+  if (total <= 0n) return null;
+
+  let body: ReactNode = null;
+  if (enabled) {
+    if (query.isPending) {
+      body = (
+        <p className="flex items-center gap-2 py-1 text-[12px] text-ink-3">
+          {query.fetchStatus === 'paused' ? (
+            m.error_offlineBanner()
+          ) : (
+            <>
+              <Spinner size="sm" />
+              {m.common_loading()}
+            </>
+          )}
+        </p>
+      );
+    } else if (!pages) {
+      body = <QueryErrorState compact error={query.error} retrying={query.isFetching} onRetry={retry} />;
+    } else {
+      body = (
+        <>
+          {sections.map((section) => {
+            if ('tool' in section) return <ToolRow key={section.key} tool={section.tool} />;
+            if (!section.tools.length) return <ProgressNote key={section.key} text={section.progress} />;
+            return (
+              <details key={section.key} className="group/progress text-[13px] text-ink-2">
+                <summary className="flex w-fit max-w-full cursor-pointer list-none items-start gap-2 rounded-control py-1 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+                  <ChevronRight className="mt-0.5 size-3.5 shrink-0 group-open/progress:rotate-90" aria-hidden="true" />
+                  <span dir="auto" className="min-w-0 font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {section.progress}
+                  </span>
+                  <span className="shrink-0 text-[12px] text-ink-3">{section.tools.length}</span>
+                </summary>
+                <div className="mt-1 space-y-1 border-l border-line pl-4">
+                  {section.tools.map((entry) => (
+                    <ToolRow key={entry.key} tool={entry.tool} />
+                  ))}
+                </div>
+              </details>
+            );
+          })}
+          {query.isError && <QueryErrorState compact error={query.error} retrying={query.isFetching} onRetry={retry} />}
+          {hasNextPage && !query.isError && (
+            <Button
+              variant="ghost"
+              size="xs"
+              loading={query.isFetchingNextPage}
+              disabled={query.isFetching}
+              onClick={loadMore}
+            >
+              {m.chat_turn_moreWork()}
+            </Button>
+          )}
+        </>
+      );
+    }
+  }
+
+  return (
+    <div className="text-[13px] text-ink-2">
+      <button
+        type="button"
+        className="flex w-fit max-w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-control py-1 text-left hover:text-ink focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60 disabled:hover:text-ink-2"
+        aria-expanded={loadable ? expanded : undefined}
+        disabled={!loadable}
+        onClick={() => {
+          if (loadable) setExpanded((value) => !value);
+        }}
+      >
+        <ChevronRight
+          className={cn('size-3.5 shrink-0 transition-transform', expanded && loadable && 'rotate-90')}
+          aria-hidden="true"
+        />
+        <span className="min-w-0 font-medium">{m.chat_turn_work()}</span>
+        {group.toolCount > 0n && (
+          <span className="flex shrink-0 items-center gap-1 text-[12px] text-ink-3">
+            <Wrench className="size-3" aria-hidden="true" />
+            {group.toolCount.toString()}
+          </span>
+        )}
+        {group.progressCount > 0n && (
+          <span className="flex shrink-0 items-center gap-1 text-[12px] text-ink-3">
+            <MessageSquare className="size-3" aria-hidden="true" />
+            {group.progressCount.toString()}
+          </span>
+        )}
+      </button>
+      {body && <div className="mt-1 space-y-1.5 border-l border-line pl-3">{body}</div>}
+    </div>
+  );
+}

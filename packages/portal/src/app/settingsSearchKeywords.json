@@ -96,6 +96,7 @@
     "チーム削除",
     "チームから退出"
   ],
+  "providers.overview": ["provider", "models", "LLM", "模型", "服务商", "模型提供商", "モデル", "プロバイダー"],
   "account.profile": [
     "profile",
     "display name",

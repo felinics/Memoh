@@ -323,10 +323,10 @@ func lintMigrationFile(
 	violations := validateMigrationFilename(baseName, displayPath, group, refNow, seenVersions, peerCatalog.versions)
 	expectedSchema := cfg.migrationSchema(group)
 
-	upStmts, upViolations := lintMigrationUpSection(content, displayPath, expectedSchema, ownedPublicIndexes, peerCatalog, rlsTables)
+	upStmts, upViolations := lintMigrationUpSection(content, displayPath, expectedSchema, cfg, ownedPublicIndexes, peerCatalog, rlsTables)
 	violations = append(violations, upViolations...)
 
-	downStmts, downViolations := lintMigrationDownSection(content, displayPath, expectedSchema, ownedPublicIndexes, peerCatalog)
+	downStmts, downViolations := lintMigrationDownSection(content, displayPath, expectedSchema, cfg, ownedPublicIndexes, peerCatalog)
 	violations = append(violations, downViolations...)
 
 	allStmts := make([]parsedMigrationStmt, 0, len(upStmts)+len(downStmts))
@@ -400,6 +400,7 @@ func validateMigrationFilename(
 
 func lintMigrationUpSection(
 	content, displayPath, expectedSchema string,
+	cfg Config,
 	ownedPublicIndexes map[string]bool,
 	peerCatalog peerMigrationCatalog,
 	rlsTables map[string]*tenantTableState,
@@ -421,7 +422,7 @@ func lintMigrationUpSection(
 	violations = append(violations, checkMigrationSectionTimeouts(expanded, displayPath, "-- +goose Up", noTx)...)
 	collectMigrationRLSStateAST(expanded, displayPath, rlsTables)
 	violations = append(violations, checkMigrationSchemaIsolationAST(expanded, displayPath, expectedSchema, ownedPublicIndexes, peerCatalog)...)
-	violations = append(violations, checkCrossDomainForeignKeysAST(expanded, displayPath)...)
+	violations = append(violations, checkCrossDomainForeignKeysAST(expanded, displayPath, cfg)...)
 	violations = append(violations, checkConcurrentIndexRulesAST(content, topStmts, displayPath, expectedSchema)...)
 	violations = append(violations, checkMigrationRLSInitPlanAST(expanded, displayPath)...)
 	return expanded, violations
@@ -429,6 +430,7 @@ func lintMigrationUpSection(
 
 func lintMigrationDownSection(
 	content, displayPath, expectedSchema string,
+	cfg Config,
 	ownedPublicIndexes map[string]bool,
 	peerCatalog peerMigrationCatalog,
 ) ([]parsedMigrationStmt, []Violation) {
@@ -447,7 +449,7 @@ func lintMigrationDownSection(
 	violations := append([]Violation(nil), parseViols...)
 	violations = append(violations, checkMigrationSectionTimeouts(expanded, displayPath, "-- +goose Down", noTx)...)
 	violations = append(violations, checkMigrationSchemaIsolationAST(expanded, displayPath, expectedSchema, ownedPublicIndexes, peerCatalog)...)
-	violations = append(violations, checkCrossDomainForeignKeysAST(expanded, displayPath)...)
+	violations = append(violations, checkCrossDomainForeignKeysAST(expanded, displayPath, cfg)...)
 	return expanded, violations
 }
 

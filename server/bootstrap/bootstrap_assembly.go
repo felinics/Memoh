@@ -17,6 +17,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
@@ -41,6 +43,7 @@ import (
 type coreConfigs struct {
 	security            SecurityConfig
 	notifications       notifications.Config
+	llmRequests         agentsession.Config
 	events              events.Config
 	iam                 iam.Config
 	i18n                i18n.Config
@@ -67,6 +70,7 @@ type coreAssembly struct {
 	localeMatcher   *i18n.Matcher
 	cursorSealer    *pagination.Sealer
 	notifications   *notifications.Module
+	agentSession    *agentsession.Module
 	iam             *iam.Module
 	workers         *jobs.Registry
 }
@@ -121,6 +125,7 @@ func buildAssembly(core coreAssembly, planes assemblyPlanes, siteMod *site.Modul
 		Site:              siteMod,
 		IAM:               core.iam,
 		Notifications:     core.notifications,
+		AgentSession:      core.agentSession,
 		meterProvider:     deps.MeterProvider,
 		tracerProvider:    deps.TracerProvider,
 	}
@@ -229,6 +234,39 @@ func resolveOptionalCursorSealer(cfgs coreConfigs, deps InfraDeps) (*pagination.
 	return resolveCursorSealer(cfgs.security, deps)
 }
 
+func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *pagination.Sealer, ext sessionspi.Extension) (*agentsession.Module, error) {
+	wakeupCfg := agentsession.DefaultWakeupConfig()
+	if cfgs.llmRequests.WakeupMaxAttempts > 0 {
+		wakeupCfg.WakeupMaxAttempts = cfgs.llmRequests.WakeupMaxAttempts
+	}
+	if deps.AgentWakeup != nil {
+		wakeupCfg = deps.AgentWakeup.Normalized()
+	}
+	if err := wakeupCfg.Validate(); err != nil {
+		return nil, fmt.Errorf("bootstrap: invalid agent wakeup config: %w", err)
+	}
+	sessionDeps := agentsession.Dependencies{
+		Pool:           deps.Pool,
+		CursorSealer:   cursorSealer,
+		MeterProvider:  deps.MeterProvider,
+		TracerProvider: deps.TracerProvider,
+		Logger:         deps.Logger,
+		Now:            deps.Now,
+		Redis:          deps.Redis,
+		Worker:         false,
+		Extension:      ext,
+		WakeupConfig:   wakeupCfg,
+	}
+	if deps.Pool != nil && deps.Redis.Enabled() && !deps.DisableAgentWakeup {
+		enqueuer, err := jobs.NewEnqueuer(deps.Pool, jobs.WithSchema(wakeupCfg.WakeupRiverSchema))
+		if err != nil {
+			return nil, fmt.Errorf("bootstrap: create session wakeup enqueuer: %w", err)
+		}
+		sessionDeps.WakeupEnqueuer = enqueuer
+	}
+	return agentsession.New(cfgs.llmRequests, sessionDeps), nil
+}
+
 func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly, Overlay, error) {
 	if err := hardenCorePools(cfgs, deps); err != nil {
 		return coreAssembly{}, Overlay{}, err
@@ -237,16 +275,59 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	if err != nil {
 		return coreAssembly{}, Overlay{}, err
 	}
+	var sessionMod *agentsession.Module
+	if !cfgs.includeWorkers {
+		sessionMod, err = buildAgentSession(cfgs, deps, cursorSealer, ext.AgentSession)
+		if err != nil {
+			return coreAssembly{}, Overlay{}, err
+		}
+	}
 	infra := resolveCoreInfra(deps)
 	txPublisher, publisher := initCoreEventPublisher(deps)
 	flagReg, ownsFlagReg, flagStore, flagEval := initCoreFlags(deps)
 	breakerReg, ownsBreakerReg := initCoreBreakers(deps, flagEval)
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
-	liveIAM := &liveIAMPort{}
-
-	iamAvatarStorage, closeIAMAvatarStorage, err := resolveIAMAvatarStorage(cfgs.iam, deps)
+	notifMod, iamMod, overlay, closeIAMAvatarStorage, err := buildCoreDomainModules(
+		cfgs, deps, ext, infra, publisher, flagReg, flagStore, flagEval, breakerReg, localeMatcher, cursorSealer, sessionMod,
+	)
 	if err != nil {
 		return coreAssembly{}, Overlay{}, err
+	}
+
+	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, closeIAMAvatarStorage, notifMod, sessionMod, iamMod, overlay)
+	if err != nil {
+		return coreAssembly{}, Overlay{}, err
+	}
+	core := coreAssembly{
+		container: container, publisher: publisher, flags: flagEval,
+		flagStore: flagStore, flagRegistry: flagReg, breakerRegistry: breakerReg, localeMatcher: localeMatcher,
+		cursorSealer: cursorSealer, notifications: notifMod, agentSession: sessionMod, iam: iamMod,
+	}
+	if err := core.bindEvents(cfgs, deps, txPublisher); err != nil {
+		_ = container.Close()
+		return coreAssembly{}, Overlay{}, err
+	}
+	return core, overlay, nil
+}
+
+func buildCoreDomainModules(
+	cfgs coreConfigs,
+	deps InfraDeps,
+	ext Extension,
+	infra coreInfra,
+	publisher events.Publisher,
+	flagReg *flags.Registry,
+	flagStore *flags.Store,
+	flagEval flags.Evaluator,
+	breakerReg *circuitbreaker.Registry,
+	localeMatcher *i18n.Matcher,
+	cursorSealer *pagination.Sealer,
+	sessionMod *agentsession.Module,
+) (*notifications.Module, *iam.Module, Overlay, func() error, error) {
+	liveIAM := &liveIAMPort{}
+	iamAvatarStorage, closeIAMAvatarStorage, err := resolveIAMAvatarStorage(cfgs.iam, deps)
+	if err != nil {
+		return nil, nil, Overlay{}, nil, err
 	}
 	notifMod := notifications.New(cfgs.notifications, notifications.Dependencies{
 		Pool: deps.Pool, WorkerPool: deps.WorkerPool, LocaleMatcher: localeMatcher, CursorSealer: cursorSealer,
@@ -263,31 +344,22 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 		MeterProvider: deps.MeterProvider, TracerProvider: deps.TracerProvider, Logger: deps.Logger,
 		Now: deps.Now, IsDev: IsDevEnv(cfgs.env),
 	})
-	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, overlay)
+	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, sessionMod, overlay)
 	liveIAM.mod = iamMod
+	return notifMod, iamMod, overlay, closeIAMAvatarStorage, nil
+}
 
-	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, closeIAMAvatarStorage, notifMod, iamMod, overlay)
-	if err != nil {
-		return coreAssembly{}, Overlay{}, err
-	}
-	var (
-		eventSubscribers *events.SubscriberRegistry
-		workers          *jobs.Registry
-	)
+// Both roles need publisher topology, but only a worker registers consumers.
+func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher *events.TxPublisher) error {
 	if cfgs.includeWorkers {
-		var wireErr error
-		eventSubscribers, workers, wireErr = wireSubscribersAndWorkers(deps, container)
-		if wireErr != nil {
-			_ = container.Close()
-			return coreAssembly{}, Overlay{}, wireErr
+		var err error
+		core.subscribers, core.workers, err = wireSubscribersAndWorkers(deps, core.container)
+		if err != nil {
+			return err
 		}
 	}
-	topoSubs := bindPublisherTopology(txPublisher, cfgs.events, deps, container, eventSubscribers)
-	return coreAssembly{
-		container: container, subscribers: eventSubscribers, topoSubscribers: topoSubs, publisher: publisher, flags: flagEval,
-		flagStore: flagStore, flagRegistry: flagReg, breakerRegistry: breakerReg, localeMatcher: localeMatcher,
-		cursorSealer: cursorSealer, notifications: notifMod, iam: iamMod, workers: workers,
-	}, overlay, nil
+	core.topoSubscribers = bindPublisherTopology(publisher, cfgs.events, deps, core.container, core.subscribers)
+	return nil
 }
 
 func bindPublisherTopology(
@@ -321,6 +393,7 @@ func assembleCoreContainer(
 	ownsBreakerReg bool,
 	closeIAMAvatarStorage func() error,
 	notifMod *notifications.Module,
+	sessionMod *agentsession.Module,
 	iamMod *iam.Module,
 	overlay Overlay,
 ) (*app.Container, error) {
@@ -331,7 +404,15 @@ func assembleCoreContainer(
 	if closeIAMAvatarStorage != nil {
 		container.Add(closerFunc(closeIAMAvatarStorage))
 	}
-	container.Add(notifMod, iamMod)
+	if notifMod != nil {
+		container.Add(notifMod)
+	}
+	if sessionMod != nil {
+		container.Add(sessionMod)
+	}
+	if iamMod != nil {
+		container.Add(iamMod)
+	}
 	container.Add(overlay.Modules...)
 
 	if err := registerAllFlags(flagReg, ownsFlagReg, container); err != nil {
@@ -497,11 +578,15 @@ func buildIAMModule(
 	localeMatcher *i18n.Matcher,
 	cursorSealer *pagination.Sealer,
 	notifMod *notifications.Module,
+	sessionMod *agentsession.Module,
 	overlay Overlay,
 ) *iam.Module {
 	roleContainer := app.NewContainer()
 	if notifMod != nil {
 		roleContainer.Add(notifMod)
+	}
+	if sessionMod != nil {
+		roleContainer.Add(sessionMod)
 	}
 	roleContainer.Add(overlay.Modules...)
 

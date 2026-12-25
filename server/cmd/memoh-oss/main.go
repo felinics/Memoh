@@ -37,14 +37,15 @@ const (
 )
 
 type ossRuntimeDeps struct {
-	pool        *db.Pool
-	workerPool  *db.Pool
-	redisClient *redis.Client
-	enqueuer    jobs.Enqueuer
-	readyChecks []httpkit.ReadinessCheck
-	mp          metric.MeterProvider
-	tp          trace.TracerProvider
-	logger      *slog.Logger
+	pool            *db.Pool
+	workerPool      *db.Pool
+	agentWorkerPool *db.Pool
+	redisClient     *redis.Client
+	enqueuer        jobs.Enqueuer
+	readyChecks     []httpkit.ReadinessCheck
+	mp              metric.MeterProvider
+	tp              trace.TracerProvider
+	logger          *slog.Logger
 }
 
 type ossBackgroundHandle struct {
@@ -126,6 +127,9 @@ func (d *ossRuntimeDeps) Close(ctx context.Context) {
 			d.logger.WarnContext(context.WithoutCancel(ctx), "oss_redis_close_failed", slog.String("error", err.Error()))
 		}
 	}
+	if d.agentWorkerPool != nil {
+		d.agentWorkerPool.Close()
+	}
 	if d.workerPool != nil {
 		d.workerPool.Close()
 	}
@@ -139,6 +143,13 @@ func (d *ossRuntimeDeps) effectiveWorkerPool() *db.Pool {
 		return d.workerPool
 	}
 	return d.pool
+}
+
+func (d *ossRuntimeDeps) effectiveAgentWorkerPool() *db.Pool {
+	if d.agentWorkerPool != nil {
+		return d.agentWorkerPool
+	}
+	return d.effectiveWorkerPool()
 }
 
 func (d *ossRuntimeDeps) systemReader() db.SystemReadRunner {
@@ -210,6 +221,14 @@ func openOSSDBPools(
 			slog.Bool("system_reader_enabled", false),
 		)
 	}
+	if cfg.AgentWorker.Enabled && !cfg.AgentWorkerDB.DSN.IsEmpty() {
+		agentPoolCfg := bootstrap.ApplyDefaultPoolHardening(cfg.AgentWorkerDB, cfg.Env, cfg.IAM.Tenancy.Mode)
+		deps.agentWorkerPool, err = openNamedPool(ctx, agentPoolCfg, "agent_worker", logger, mp, tp)
+		if err != nil {
+			deps.Close(ctx)
+			return nil, err
+		}
+	}
 	return deps, nil
 }
 
@@ -241,6 +260,9 @@ func buildOSSReadinessChecks(deps *ossRuntimeDeps) []httpkit.ReadinessCheck {
 	}
 	if deps.workerPool != nil {
 		checks = append(checks, httpkit.ReadinessCheck{Name: "worker_db", Check: deps.workerPool.Ping})
+	}
+	if deps.agentWorkerPool != nil {
+		checks = append(checks, httpkit.ReadinessCheck{Name: "agent_worker_db", Check: deps.agentWorkerPool.Ping})
 	}
 	return checks
 }
@@ -280,6 +302,7 @@ func run(cfgPath string) error {
 		slog.String("transport_mode", cfg.Security.EffectiveTransportMode()),
 		slog.Bool("redis_enabled", cfg.Redis.Enabled()),
 		slog.Bool("worker_db_configured", !cfg.WorkerDB.DSN.IsEmpty()),
+		slog.Bool("agent_worker_enabled", cfg.AgentWorker.Enabled),
 	)
 
 	if runErr := runOSSWithTelemetry(ctx, stop, cfg, logger, telRuntime); runErr != nil {
@@ -350,36 +373,92 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.AllI
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := asm.Close(); closeErr != nil {
-			logger.WarnContext(context.WithoutCancel(ctx), "oss_assembly_close_failed", slog.String("error", closeErr.Error()))
-		}
-	}()
+	defer logOSSCloseErr(ctx, logger, "api", asm.Close)
 
 	workerAsm, err := assembleOSSWorkerAssembly(cfg, logger, deps, asm.BreakerRegistry)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := workerAsm.Close(); closeErr != nil {
-			logger.WarnContext(context.WithoutCancel(ctx), "oss_worker_assembly_close_failed", slog.String("error", closeErr.Error()))
+	defer logOSSCloseErr(ctx, logger, "worker", workerAsm.Close)
+
+	var agentAsm *bootstrap.AgentWorkerAssembly
+	if cfg.AgentWorker.Enabled {
+		agentAsm, err = assembleOSSAgentWorker(cfg, logger, deps)
+		if err != nil {
+			return err
 		}
-	}()
+		defer logOSSCloseErr(ctx, logger, "agent_worker", agentAsm.Close)
+	}
 
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
 
 	bg := startManagedOSSBackground(ctx, asm, logger, cancelServe)
-	workerClient, err := startOSSWorkerClient(serveCtx, deps.effectiveWorkerPool(), workerAsm.Registry, cfg.Worker)
+	drainers, err := startOSSWorkers(serveCtx, cfg, logger, deps, workerAsm, agentAsm)
 	if err != nil {
 		return errors.Join(err, bg.Stop())
 	}
-	logger.InfoContext(ctx, "worker_client_started")
 
-	serveErr := runOSSServers(serveCtx, stopSignals, apiCfg, asm, workerClient, func() {
+	serveErr := runOSSServers(serveCtx, stopSignals, apiCfg, asm, drainers, func() {
 		_ = bg.Stop()
 	}, logger)
 	return errors.Join(serveErr, bg.Err())
+}
+
+func logOSSCloseErr(ctx context.Context, logger *slog.Logger, component string, closeFn func() error) {
+	if closeErr := closeFn(); closeErr != nil {
+		logger.WarnContext(context.WithoutCancel(ctx), "oss_assembly_close_failed",
+			slog.String("component", component),
+			slog.String("error", closeErr.Error()),
+		)
+	}
+}
+
+func assembleOSSAgentWorker(
+	cfg bootstrap.AllInOneConfig,
+	logger *slog.Logger,
+	deps *ossRuntimeDeps,
+) (*bootstrap.AgentWorkerAssembly, error) {
+	return bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{
+		Pool:           deps.effectiveAgentWorkerPool(),
+		Redis:          deps.redisClient,
+		Logger:         logger,
+		MeterProvider:  deps.mp,
+		TracerProvider: deps.tp,
+	})
+}
+
+func startOSSWorkers(
+	ctx context.Context,
+	cfg bootstrap.AllInOneConfig,
+	logger *slog.Logger,
+	deps *ossRuntimeDeps,
+	workerAsm *bootstrap.WorkerAssembly,
+	agentAsm *bootstrap.AgentWorkerAssembly,
+) ([]*jobs.DrainStop, error) {
+	workerClient, err := jobs.NewWorkerClient(deps.effectiveWorkerPool(), workerAsm.Registry, cfg.Worker)
+	if err != nil {
+		return nil, err
+	}
+	if err := workerClient.Start(context.WithoutCancel(ctx)); err != nil {
+		return nil, err
+	}
+	platformDrainer := jobs.NewDrainStop(workerClient, logger)
+	logger.InfoContext(ctx, "worker_client_started")
+
+	drainers := []*jobs.DrainStop{platformDrainer}
+	if agentAsm != nil {
+		agentDrainer, startErr := agentAsm.Start(ctx)
+		if startErr != nil {
+			return nil, errors.Join(startErr, platformDrainer.Wait(context.WithoutCancel(ctx)))
+		}
+		drainers = append(drainers, agentDrainer)
+		logger.InfoContext(ctx, "agent_worker_started",
+			slog.String("wakeup_river_schema", cfg.AgentWorker.Normalized().WakeupRiverSchema),
+			slog.Int("wakeup_workers", cfg.AgentWorker.WakeupWorkers),
+		)
+	}
+	return drainers, nil
 }
 
 func runOSSServers(
@@ -387,21 +466,24 @@ func runOSSServers(
 	stopSignals func(),
 	apiCfg bootstrap.APIConfig,
 	asm *bootstrap.Assembly,
-	workerClient *jobs.Client,
+	drainers []*jobs.DrainStop,
 	stopBG func(),
 	logger *slog.Logger,
 ) error {
-	drainer := jobs.NewDrainStop(workerClient, logger)
-
 	servers := bootstrap.NewHTTPServers(apiCfg, asm, logger)
 	httpErr := servers.StartAndServe(ctx, logger, func() {
 		if stopSignals != nil {
 			stopSignals()
 		}
-		drainer.Start(ctx)
+		for _, d := range drainers {
+			d.Start(ctx)
+		}
 	})
 
-	workerStopErr := drainer.Wait(ctx)
+	var workerStopErr error
+	for _, d := range drainers {
+		workerStopErr = errors.Join(workerStopErr, d.Wait(ctx))
+	}
 	stopBG()
 	return errors.Join(httpErr, workerStopErr)
 }
@@ -415,38 +497,24 @@ func assembleOSSAPIAssembly(
 	return bootstrap.AssembleWithExtension(
 		apiCfg,
 		bootstrap.InfraDeps{
-			Pool:           deps.pool,
-			WorkerPool:     deps.workerPool,
-			SystemReader:   deps.systemReader(),
-			Redis:          deps.redisClient,
-			Enqueuer:       deps.enqueuer,
-			Logger:         logger,
-			ReadyChecks:    deps.readyChecks,
-			Env:            cfg.Env,
-			Security:       &cfg.Security,
-			Worker:         &cfg.Worker,
-			Events:         &cfg.Events,
-			MeterProvider:  deps.mp,
-			TracerProvider: deps.tp,
+			Pool:               deps.pool,
+			WorkerPool:         deps.workerPool,
+			SystemReader:       deps.systemReader(),
+			Redis:              deps.redisClient,
+			Enqueuer:           deps.enqueuer,
+			Logger:             logger,
+			ReadyChecks:        deps.readyChecks,
+			Env:                cfg.Env,
+			Security:           &cfg.Security,
+			Worker:             &cfg.Worker,
+			AgentWakeup:        &cfg.AgentWorker.WakeupConfig,
+			DisableAgentWakeup: !cfg.AgentWorker.Enabled,
+			Events:             &cfg.Events,
+			MeterProvider:      deps.mp,
+			TracerProvider:     deps.tp,
 		},
 		bootstrap.Extension{},
 	)
-}
-
-func startOSSWorkerClient(
-	ctx context.Context,
-	pool *db.Pool,
-	reg *jobs.Registry,
-	cfg jobs.WorkerConfig,
-) (*jobs.Client, error) {
-	workerClient, err := jobs.NewWorkerClient(pool, reg, cfg)
-	if err != nil {
-		return nil, err
-	}
-	if startErr := workerClient.Start(context.WithoutCancel(ctx)); startErr != nil {
-		return nil, startErr
-	}
-	return workerClient, nil
 }
 
 func buildOSSWorkerInfraDeps(
@@ -531,6 +599,9 @@ func markOSSAssemblyDraining(asm *bootstrap.Assembly) {
 	}
 	if asm.InternalRouter != nil {
 		asm.InternalRouter.SetDraining(true)
+	}
+	if asm.Container != nil {
+		asm.Container.NotifyDrain()
 	}
 }
 

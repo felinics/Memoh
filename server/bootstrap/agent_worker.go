@@ -1,0 +1,271 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
+	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/jobs"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
+	"github.com/felinics/memoh/v2/server/kernel/telemetry"
+)
+
+const (
+	defaultAgentWorkerProbeAddr = ":18091"
+	agentWorkerServiceName      = "memoh-agent-worker"
+)
+
+var errAgentWorkerRedisRequired = errors.New("agent_worker requires non-empty redis.addrs")
+
+// AgentWorkerSettings configures isolated AgentCore River wakeup execution, polling cadence, and shutdown draining.
+type AgentWorkerSettings struct {
+	agentsession.WakeupConfig
+	// FetchPollInterval sets how often PollOnly wakeup workers poll PostgreSQL for available wakeups.
+	FetchPollInterval time.Duration `json:"fetch_poll_interval,omitzero" doc:"PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 250ms)"`
+	// FetchCooldown sets the minimum delay between consecutive wakeup fetch cycles.
+	FetchCooldown time.Duration `json:"fetch_cooldown,omitzero" doc:"Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 15ms)"`
+	// DrainTimeout bounds the single shared shutdown deadline for draining wakeup jobs and handing off active turns.
+	DrainTimeout time.Duration `json:"drain_timeout,omitzero" doc:"Single shared shutdown deadline for draining AgentCore wakeup jobs and handing off active turns (defaults to 15s)"`
+}
+
+// AllInOneAgentWorkerConfig configures the optional embedded AgentCore wakeup worker in single-binary deployments.
+type AllInOneAgentWorkerConfig struct {
+	// Enabled opts in to running the isolated AgentCore wakeup worker inside the all-in-one binary (defaults to false).
+	Enabled bool `json:"enabled,omitzero" doc:"Enable the isolated AgentCore session wakeup worker inside the single-binary process (defaults to false; requires redis.addrs when enabled)"`
+	AgentWorkerSettings
+}
+
+// AgentWorkerConfig is the least-privilege startup configuration for dedicated AgentCore wakeup worker processes.
+type AgentWorkerConfig struct {
+	Env         string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
+	CellID      string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
+	Security    SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
+	Telemetry   telemetry.Config          `json:"telemetry" doc:"Structured logging and OpenTelemetry tracing configuration"`
+	Diagnostics httpkit.DiagnosticsConfig `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
+	ProbeHTTP   httpkit.ServerConfig      `json:"probe_http" doc:"Kubernetes /healthz and /readyz HTTP probe listener (:18091)"`
+	DB          db.PoolConfig             `json:"db" doc:"Dedicated PostgreSQL connection pool (role_worker) for AgentCore session wakeups and turn execution"`
+	Redis       redis.Config              `json:"redis" doc:"Required Redis/Valkey multiplexed client configuration for AgentCore turn control and lease state"`
+	AgentWorker AgentWorkerSettings       `json:"agent_worker" doc:"Isolated AgentCore River wakeup concurrency, timeout, polling, and drain configuration (fixed agentcore_jobs schema)"`
+	LLMRequests agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
+}
+
+// AgentWorkerDeps carries live runtime handles injected by dedicated agent-worker or all-in-one entrypoints.
+type AgentWorkerDeps struct {
+	Pool           *db.Pool
+	Redis          *redis.Client
+	Logger         *slog.Logger
+	MeterProvider  metric.MeterProvider
+	TracerProvider trace.TracerProvider
+	Now            func() time.Time
+	Extension      sessionspi.Extension
+}
+
+// AgentWorkerAssembly holds the isolated AgentCore worker module, River base settings, and closable container.
+type AgentWorkerAssembly struct {
+	AgentSession *agentsession.Module
+	workerCfg    jobs.WorkerConfig
+	container    *app.Container
+}
+
+// DefaultAgentWorkerSettings returns fail-safe polling, drain, and isolated wakeup queue defaults.
+func DefaultAgentWorkerSettings() AgentWorkerSettings {
+	def := jobs.DefaultWorkerConfig()
+	return AgentWorkerSettings{
+		WakeupConfig:      agentsession.DefaultWakeupConfig(),
+		FetchPollInterval: def.FetchPollInterval,
+		FetchCooldown:     def.FetchCooldown,
+		DrainTimeout:      def.DrainTimeout,
+	}
+}
+
+// DefaultAllInOneAgentWorkerConfig returns fail-closed embedded AgentCore worker defaults (Enabled=false).
+func DefaultAllInOneAgentWorkerConfig() AllInOneAgentWorkerConfig {
+	return AllInOneAgentWorkerConfig{
+		Enabled:             false,
+		AgentWorkerSettings: DefaultAgentWorkerSettings(),
+	}
+}
+
+// DefaultAgentWorkerConfig returns fail-closed defaults for dedicated AgentCore wakeup worker processes.
+func DefaultAgentWorkerConfig() AgentWorkerConfig {
+	redisCfg := redis.DefaultConfig()
+	redisCfg.Addrs = nil
+	redisCfg.KeyPrefix = defaultRedisKeyPrefix
+
+	return AgentWorkerConfig{
+		Env:         "",
+		CellID:      "",
+		Security:    DefaultSecurityConfig(),
+		Telemetry:   telemetry.DefaultConfig(agentWorkerServiceName),
+		Diagnostics: httpkit.DefaultDiagnosticsConfig(),
+		ProbeHTTP:   httpkit.DefaultServerConfig(defaultAgentWorkerProbeAddr),
+		DB:          db.DefaultPoolConfig(),
+		Redis:       redisCfg,
+		AgentWorker: DefaultAgentWorkerSettings(),
+		LLMRequests: agentsession.DefaultConfig(),
+	}
+}
+
+// Validate enforces isolated wakeup schema, concurrency, timeout, polling, and drain bounds.
+func (c AgentWorkerSettings) Validate() error {
+	var errs []error
+	if err := c.WakeupConfig.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if c.FetchPollInterval <= 0 {
+		errs = append(errs, errors.New("agent_worker.fetch_poll_interval must be > 0"))
+	}
+	if c.FetchCooldown < 0 {
+		errs = append(errs, errors.New("agent_worker.fetch_cooldown must be >= 0"))
+	}
+	if c.DrainTimeout <= 0 {
+		errs = append(errs, errors.New("agent_worker.drain_timeout must be > 0"))
+	}
+	return errors.Join(errs...)
+}
+
+// ToBaseWorkerConfig builds the River polling and drain base config for agentsession.Module.StartWakeupWorker.
+func (c AgentWorkerSettings) ToBaseWorkerConfig(logger *slog.Logger, mp metric.MeterProvider, tp trace.TracerProvider) jobs.WorkerConfig {
+	base := jobs.DefaultWorkerConfig()
+	if c.FetchPollInterval > 0 {
+		base.FetchPollInterval = c.FetchPollInterval
+	}
+	if c.FetchCooldown >= 0 {
+		base.FetchCooldown = c.FetchCooldown
+	}
+	if c.DrainTimeout > 0 {
+		base.DrainTimeout = c.DrainTimeout
+	}
+	base.Logger = logger
+	base.MeterProvider = mp
+	base.TracerProvider = tp
+	return base
+}
+
+// IsDevEnv reports whether c.Env is an explicit local development or test environment.
+func (c AgentWorkerConfig) IsDevEnv() bool {
+	return IsDevEnv(c.Env)
+}
+
+// ResolveSecurityDefaults derives omitted llm_requests.secret_encryption_key via HKDF-SHA256 from Security.SecretKey.
+func (c AgentWorkerConfig) ResolveSecurityDefaults() (AgentWorkerConfig, error) {
+	resolved, _, err := c.resolveSecurityDefaultsWithDerived()
+	return resolved, err
+}
+
+// Validate enforces all startup invariants for a dedicated AgentCore wakeup worker process.
+func (c AgentWorkerConfig) Validate() error {
+	isDev := c.IsDevEnv()
+	allowPrivate := c.Security.IsPrivateNetwork()
+	strictTLS := !isDev && !allowPrivate
+	resolved, resolveErr := c.ResolveSecurityDefaults()
+
+	errs := []error{
+		validateEnvAndCell(c.Env, c.CellID),
+		c.Security.ValidateEnv(c.Env, isDev),
+		resolveErr,
+		c.Telemetry.Validate(),
+		c.Diagnostics.ValidateEnv(isDev),
+		c.ProbeHTTP.Validate(),
+		c.DB.Validate(),
+		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
+		c.AgentWorker.Validate(),
+		validateSlotPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.AgentWorker.WakeupWorkers),
+		resolved.LLMRequests.ValidateWithOptions(agentsession.ValidateOptions{
+			IsDev:            isDev,
+			AllowPrivateHTTP: allowPrivate,
+		}),
+	}
+	if !c.Redis.Enabled() {
+		errs = append(errs, errAgentWorkerRedisRequired)
+	}
+	if !isDev {
+		errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "db.dsn", c.DB.DSN)...)
+	}
+	return errors.Join(errs...)
+}
+
+func (c AgentWorkerConfig) resolveSecurityDefaultsWithDerived() (AgentWorkerConfig, []string, error) {
+	llmCfg, derivedKeys, err := deriveLLMRequestsSecretKey(c.Security, c.LLMRequests)
+	if err != nil {
+		return c, nil, err
+	}
+	c.LLMRequests = llmCfg
+	return c, derivedKeys, nil
+}
+
+// AssembleAgentWorker constructs an isolated AgentCore session worker assembly with its own
+// isolated-schema River wakeup enqueuer and module container.
+func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWorkerAssembly, error) {
+	resolvedCfg, derivedKeys, err := cfg.resolveSecurityDefaultsWithDerived()
+	if err != nil {
+		return nil, err
+	}
+	logDerivedSecurityKeys(deps.Logger, "agent_worker", derivedKeys)
+
+	if deps.Pool != nil {
+		if gucErr := deps.Pool.RegisterExtraResetGUCs(DefaultExtraResetGUCs()...); gucErr != nil {
+			return nil, fmt.Errorf("bootstrap: register OSS extra reset GUCs on agent worker pool: %w", gucErr)
+		}
+	}
+
+	wakeupCfg := resolvedCfg.AgentWorker.Normalized()
+	if err := wakeupCfg.Validate(); err != nil {
+		return nil, fmt.Errorf("bootstrap: invalid agent wakeup config: %w", err)
+	}
+
+	sessionDeps := agentsession.Dependencies{
+		Pool:           deps.Pool,
+		Redis:          deps.Redis,
+		Worker:         true,
+		MeterProvider:  deps.MeterProvider,
+		TracerProvider: deps.TracerProvider,
+		Logger:         deps.Logger,
+		Now:            deps.Now,
+		Extension:      deps.Extension,
+		WakeupConfig:   wakeupCfg,
+	}
+	if deps.Pool != nil && deps.Redis.Enabled() {
+		enqueuer, enqErr := jobs.NewEnqueuer(deps.Pool, jobs.WithSchema(wakeupCfg.WakeupRiverSchema))
+		if enqErr != nil {
+			return nil, fmt.Errorf("bootstrap: create agent worker wakeup enqueuer: %w", enqErr)
+		}
+		sessionDeps.WakeupEnqueuer = enqueuer
+	}
+
+	sessionMod := agentsession.New(resolvedCfg.LLMRequests, sessionDeps)
+	container := app.NewContainer(app.WithLogger(deps.Logger))
+	container.Add(sessionMod)
+
+	return &AgentWorkerAssembly{
+		AgentSession: sessionMod,
+		workerCfg:    resolvedCfg.AgentWorker.ToBaseWorkerConfig(deps.Logger, deps.MeterProvider, deps.TracerProvider),
+		container:    container,
+	}, nil
+}
+
+// Start launches the isolated AgentCore River wakeup client and turn runner.
+func (a *AgentWorkerAssembly) Start(ctx context.Context) (*jobs.DrainStop, error) {
+	if a == nil || a.AgentSession == nil {
+		return nil, errors.New("bootstrap: agent worker assembly is nil")
+	}
+	return a.AgentSession.StartWakeupWorker(ctx, a.workerCfg)
+}
+
+// Close releases all agent worker assembly-owned resources in LIFO order.
+func (a *AgentWorkerAssembly) Close() error {
+	if a == nil || a.container == nil {
+		return nil
+	}
+	return a.container.Close()
+}

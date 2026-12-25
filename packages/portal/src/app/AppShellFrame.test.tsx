@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   finishPasskeyRegistration: vi.fn<(req: unknown) => Promise<unknown>>(),
   listMyTenants: vi.fn<() => Promise<unknown>>(),
   getUnreadCount: vi.fn<() => Promise<unknown>>(),
+  listConversations: vi.fn<() => Promise<unknown>>(),
   logout: vi.fn<() => Promise<unknown>>(),
 }));
 
@@ -47,8 +48,25 @@ vi.mock('#shared/api/clients', () => ({
   },
   tenantClient: { listMyTenants: mocks.listMyTenants },
   notificationClient: { getUnreadCount: mocks.getUnreadCount },
+  observationClient: { listConversations: mocks.listConversations },
   authClient: { logout: mocks.logout },
 }));
+
+function mockMobileViewport(matches: () => boolean) {
+  return vi.spyOn(window, 'matchMedia').mockImplementation(
+    (query: string) =>
+      ({
+        matches: query === MOBILE_VIEWPORT_MEDIA_QUERY && matches(),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList,
+  );
+}
 
 function LocationEcho() {
   const location = useLocation();
@@ -147,12 +165,26 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       items: [{ tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'OWNER' } }],
     });
     mocks.getUnreadCount.mockResolvedValue({ unreadCount: 3n });
+    mocks.listConversations.mockResolvedValue({ items: [], nextPageToken: '' });
     mocks.logout.mockResolvedValue({});
   });
 
   afterEach(() => {
     setActiveTenantId(null);
     cleanup();
+  });
+
+  it('keeps notifications available without loading sessions for a suspended team', async () => {
+    mocks.listMyTenants.mockResolvedValue({
+      items: [
+        { tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme', suspended: true }, member: { role: 'OWNER' } },
+      ],
+    });
+    renderAppShellFrame({ initialEntry: '/notifications' });
+    expect((await screen.findByTestId('pathname')).textContent).toBe('/notifications');
+    expect(await screen.findByText('Alice')).toBeTruthy();
+    expect(document.querySelector('[data-slot="sidebar-sessions-rail"] a')).toBeNull();
+    expect(mocks.listConversations).not.toHaveBeenCalled();
   });
 
   it('keeps main sidebar free of legacy settings tabs and routes settings/notifications via canonical /settings/<section> paths', async () => {
@@ -458,6 +490,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
   });
 
   it('opens the mobile navigation drawer as a focused modal dialog, inerts the page, and restores focus on Escape', async () => {
+    using _viewport = mockMobileViewport(() => true);
     const user = userEvent.setup();
     const { container } = renderAppShellFrame({ initialEntry: '/notifications' });
 
@@ -474,14 +507,12 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     expect(mainColumn?.hasAttribute('inert')).toBe(true);
 
     // The drawer keeps a 44px touch-height account row.
-    const drawerTrigger = within(drawer).getByRole('button', { name: 'Alice' });
+    const drawerTrigger = within(drawer).getByRole('button', { name: 'Settings' });
     expect(drawerTrigger.className).toContain('h-11');
+    expect(within(drawerTrigger).getByText('Alice')).toBeTruthy();
 
-    // Escape inside a portaled account menu only dismisses that menu, not the drawer behind it.
-    await user.click(drawerTrigger);
-    await screen.findByRole('menuitem', { name: /Settings/ });
-    await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('menuitem', { name: /Settings/ })).toBeNull());
+    // Escape handled outside the drawer, e.g. by a portal, must not dismiss it.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.getByRole('dialog', { name: 'Navigation' })).toBeTruthy();
 
     drawer.focus();
@@ -494,6 +525,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
   });
 
   it('restores focus to the opener when the mobile drawer is dismissed with its close button', async () => {
+    using _viewport = mockMobileViewport(() => true);
     const user = userEvent.setup();
     renderAppShellFrame({ initialEntry: '/notifications' });
 
@@ -676,19 +708,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     const onPreloadAction = vi.fn<() => void>();
 
     let isMobileViewport = false;
-    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(
-      (query: string) =>
-        ({
-          matches: query === MOBILE_VIEWPORT_MEDIA_QUERY ? isMobileViewport : false,
-          media: query,
-          onchange: null,
-          addListener: () => {},
-          removeListener: () => {},
-          addEventListener: () => {},
-          removeEventListener: () => {},
-          dispatchEvent: () => false,
-        }) as MediaQueryList,
-    );
+    const matchMediaSpy = mockMobileViewport(() => isMobileViewport);
 
     try {
       const shellProps: AppShellFrameProps = {

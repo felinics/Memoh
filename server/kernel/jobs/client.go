@@ -72,6 +72,12 @@ type validatedMigrateOptions struct {
 	hasGrants     bool
 }
 
+// Validate checks that Schema and all configured role names are valid PostgreSQL identifiers.
+func (o MigrateOptions) Validate() error {
+	_, err := validateMigrateOptions(o)
+	return err
+}
+
 // MigrateWithConfig validates cfg and opts, acquires a PostgreSQL session advisory lock on a
 // dedicated connection, lazily opens a single-connection migrator pool (MaxConns=1, MinConns=0,
 // PoolName="migrator", DisablePoolStats=true) strictly for River schema migrations, applies
@@ -358,7 +364,7 @@ func (c *Client) JobIDsByKind(ctx context.Context, kind string, states ...JobSta
 }
 
 func (c *Client) stopContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if _, hasDeadline := ctx.Deadline(); hasDeadline && ctx.Err() == nil {
+	if hasActiveOrExpiredDeadline(ctx) {
 		return ctx, func() {}
 	}
 	budget := c.drainTimeout
@@ -787,14 +793,12 @@ func insertResultFromRiver(res *rivertype.JobInsertResult) InsertResult {
 	if res == nil {
 		return InsertResult{}
 	}
-	var id int64
+	out := InsertResult{Deduplicated: res.UniqueSkippedAsDuplicate}
 	if res.Job != nil {
-		id = res.Job.ID
+		out.JobID = res.Job.ID
+		out.State = JobState(res.Job.State)
 	}
-	return InsertResult{
-		JobID:        id,
-		Deduplicated: res.UniqueSkippedAsDuplicate,
-	}
+	return out
 }
 
 func batchResultFromRiver(results []*rivertype.JobInsertResult) BatchResult {

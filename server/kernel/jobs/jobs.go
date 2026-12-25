@@ -221,6 +221,8 @@ type InsertResult struct {
 	JobID int64
 	// Deduplicated reports whether insertion was skipped due to UniqueOpts deduplication.
 	Deduplicated bool
+	// State is the returned row's state at insertion, including on a uniqueness conflict.
+	State JobState
 }
 
 // BatchItem pairs JobArgs with optional InsertOpts for batch job insertion.

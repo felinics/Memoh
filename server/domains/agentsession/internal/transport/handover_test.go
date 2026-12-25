@@ -1,0 +1,332 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"testing"
+	"uuid"
+
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+
+	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/rpckit"
+	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
+)
+
+type chatOperator struct {
+	op.Service
+	submitted  op.Submission
+	admission  op.Admission
+	submitErr  error
+	events     []op.Event
+	settlement op.Settlement
+	watchErr   error
+	page       op.Conversation
+}
+
+type chatObserver struct {
+	op.Observer
+	view op.Observation
+}
+
+func (s *chatOperator) SubmitControl(_ context.Context, req op.Submission) (op.Admission, error) {
+	s.submitted = req
+	return s.admission, s.submitErr
+}
+
+func (s *chatOperator) WatchTurn(ctx context.Context, tenant, actor uuid.UUID, conversation, message, after string, emit func(op.Event) error) (op.Settlement, error) {
+	ac, _ := authctx.FromContext(ctx)
+	if tenant != ac.TenantID || actor != ac.ActorID || conversation != s.admission.ConversationID || message != s.admission.MessageID || after != "10-2" {
+		return op.Settlement{}, errors.New("incorrect watch scope or cursor")
+	}
+	for _, event := range s.events {
+		if err := emit(event); err != nil {
+			return op.Settlement{}, err
+		}
+	}
+	return s.settlement, s.watchErr
+}
+
+func (s *chatOperator) GetConversation(context.Context, uuid.UUID, uuid.UUID, op.ConversationRequest) (op.Conversation, error) {
+	return s.page, nil
+}
+
+func (s *chatOperator) Observer(context.Context, uuid.UUID, uuid.UUID) (op.Observer, error) {
+	return &chatObserver{view: s.page.State}, nil
+}
+
+func (o *chatObserver) State(context.Context, string) (op.Observation, error) {
+	return o.view, nil
+}
+
+func (o *chatObserver) Observe(_ context.Context, _ string, emit func(op.Observation) error) error {
+	if err := emit(o.view); err != nil {
+		return err
+	}
+	next := o.view
+	next.CanAppend, next.Pending = false, nil
+	return emit(next)
+}
+
+func TestSubmitControlAdmitsChatInput(t *testing.T) {
+	t.Parallel()
+	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse)
+	svc := &chatOperator{admission: op.Admission{ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String()}}
+	id := llm.NewProviderID()
+	input := &agentsessionv1.ChatInput{
+		Text: "first", ProviderId: id.String(), Model: "selected", ReasoningEffort: new("high"), ServiceTier: new("priority"),
+	}
+	req := &agentsessionv1.SubmitControlRequest{
+		ConversationId: uuid.NewV7().String(), MessageId: uuid.NewV7().String(),
+		Action: &agentsessionv1.SubmitControlRequest_Input{Input: input},
+	}
+	h := NewChatHandler(svc)
+	ctx := authctx.WithContext(t.Context(), ac)
+	resp, err := h.SubmitControl(ctx, req)
+	if err != nil || resp.GetConversationId() != svc.admission.ConversationID || resp.GetMessageId() != svc.admission.MessageID {
+		t.Fatalf("admission: %v, %v", resp, err)
+	}
+	got := svc.submitted
+	if got.TenantID != ac.TenantID || got.ActorID != ac.ActorID || got.ConversationID != req.GetConversationId() || got.MessageID != req.GetMessageId() || got.ExpectedTurnClock != 0 {
+		t.Fatalf("submission: %+v", got)
+	}
+	cmd, ok := got.Action.(*op.InputCommand)
+	if !ok || cmd.Text != "first" || cmd.ProviderID != id || cmd.Model != "selected" ||
+		cmd.ReasoningEffort == nil || *cmd.ReasoningEffort != llm.ReasoningEffortHigh ||
+		cmd.ServiceTier == nil || *cmd.ServiceTier != llm.ServiceTierPriority {
+		t.Fatalf("initial input: %+v", got.Action)
+	}
+	req.ExpectedTurnClock = 4
+	req.MessageId = uuid.NewV7().String()
+	req.Action = &agentsessionv1.SubmitControlRequest_Input{Input: &agentsessionv1.ChatInput{Text: "follow-up"}}
+	_, err = h.SubmitControl(ctx, req)
+	cmd, ok = svc.submitted.Action.(*op.InputCommand)
+	if err != nil || !ok || svc.submitted.ExpectedTurnClock != 4 || *cmd != (op.InputCommand{Text: "follow-up"}) {
+		t.Fatalf("follow-up: %+v, %v", svc.submitted, err)
+	}
+}
+
+func TestSubmitControlFailureKeepsOnlyConfirmedAdmission(t *testing.T) {
+	t.Parallel()
+	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse)
+	req := &agentsessionv1.SubmitControlRequest{
+		ConversationId: uuid.NewV7().String(), MessageId: uuid.NewV7().String(),
+		Action: &agentsessionv1.SubmitControlRequest_Input{Input: &agentsessionv1.ChatInput{Text: "follow-up"}},
+	}
+	admitted := op.Admission{ConversationID: req.GetConversationId(), MessageID: req.GetMessageId()}
+	timeout := apperr.Wrap(context.DeadlineExceeded, apperr.KindTimeout, public.CodeWakeupEnqueueFailed, "wakeup timeout")
+	insert := apperr.Wrap(errors.New("insert failed"), apperr.KindInternal, public.CodeWakeupEnqueueFailed, "failed to enqueue session wakeup")
+	for _, tc := range []struct {
+		admission op.Admission
+		failure   error
+		code      connect.Code
+		status    int32
+	}{
+		{op.Admission{}, timeout, connect.CodeDeadlineExceeded, http.StatusGatewayTimeout},
+		{admitted, timeout, connect.CodeDeadlineExceeded, http.StatusGatewayTimeout},
+		{admitted, insert, connect.CodeInternal, http.StatusInternalServerError},
+	} {
+		svc := &chatOperator{admission: tc.admission, submitErr: tc.failure}
+		srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterPublic, rpckittest.WithStaticAuth(ac))
+		client := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
+		_, err := client.SubmitControl(t.Context(), req)
+		detail, ok := rpckit.ExtractErrorDetail(err)
+		if !ok || detail.GetCode() != public.CodeWakeupEnqueueFailed || connect.CodeOf(err) != tc.code || detail.GetHttpStatus() != tc.status {
+			t.Fatalf("dispatch error changed: %v, %v", err, detail)
+		}
+		meta := detail.GetMetadata()
+		if meta["admitted_conversation_id"] != tc.admission.ConversationID || meta["admitted_message_id"] != tc.admission.MessageID || meta["settled_message_id"] != "" {
+			t.Fatalf("wrong receipt for %+v: %v", tc.admission, meta)
+		}
+	}
+}
+
+func TestChatCommandRequiresActionAndValidProvider(t *testing.T) {
+	t.Parallel()
+	req := &agentsessionv1.SubmitControlRequest{}
+	_, err := chatCommand(req)
+	_ = apperrtest.RequireViolation(t, err, "action", apperr.ViolationRequired)
+	req.Action = &agentsessionv1.SubmitControlRequest_Input{}
+	_, err = chatCommand(req)
+	_ = apperrtest.RequireViolation(t, err, "action", apperr.ViolationRequired)
+	req.Action = &agentsessionv1.SubmitControlRequest_Input{Input: &agentsessionv1.ChatInput{ProviderId: "invalid"}}
+	_, err = chatCommand(req)
+	_ = apperrtest.RequireViolation(t, err, fieldProviderID, apperr.ViolationInvalidFormat)
+}
+
+func TestChatCommandRequiresExplicitResume(t *testing.T) {
+	t.Parallel()
+	id := llm.NewProviderID()
+	cfg := &agentsessionv1.ChatConfig{
+		ProviderId: id.String(), ServiceTier: new("default"), ReasoningEffort: new("high"),
+	}
+	req := &agentsessionv1.SubmitControlRequest{Action: &agentsessionv1.SubmitControlRequest_Config{Config: cfg}}
+	_, err := chatCommand(req)
+	_ = apperrtest.RequireViolation(t, err, "config.resume", apperr.ViolationRequired)
+	cfg.Resume = new(false)
+	cmd, err := chatCommand(req)
+	config, ok := cmd.(*op.ConfigCommand)
+	if err != nil || !ok || config.Resume || config.ProviderID != id || config.ReasoningEffort != llm.ReasoningEffortHigh ||
+		config.ServiceTier == nil || *config.ServiceTier != llm.ServiceTierDefault {
+		t.Fatalf("config: %+v, %v", cmd, err)
+	}
+	cfg.ProviderId = "invalid"
+	_, err = chatCommand(req)
+	_ = apperrtest.RequireViolation(t, err, fieldProviderID, apperr.ViolationInvalidFormat)
+
+	compact := &agentsessionv1.ChatCompact{}
+	req.Action = &agentsessionv1.SubmitControlRequest_Compact{Compact: compact}
+	_, err = chatCommand(req)
+	_ = apperrtest.RequireViolation(t, err, "compact.resume", apperr.ViolationRequired)
+	compact.Resume = new(false)
+	cmd, err = chatCommand(req)
+	if c, ok := cmd.(*op.CompactCommand); err != nil || !ok || c.Resume {
+		t.Fatalf("compact: %+v, %v", cmd, err)
+	}
+}
+
+func TestWatchTurnSettlement(t *testing.T) {
+	t.Parallel()
+	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse)
+	for _, tc := range []struct {
+		name   string
+		clock  *int64
+		events []op.Event
+		want   []*agentsessionv1.WatchTurnResponse
+		err    error
+		code   connect.Code
+	}{
+		{
+			name: "standalone control",
+			want: []*agentsessionv1.WatchTurnResponse{
+				{Event: &agentsessionv1.WatchTurnResponse_ControlApplied{ControlApplied: &agentsessionv1.ControlApplied{}}},
+			},
+		},
+		{
+			name: "closed turn", clock: new(int64(4)),
+			events: []op.Event{
+				{RequestIndex: 2, Offset: "10-3", Content: op.TextDelta{RequestBaseCommitIndex: 7, OutputIndex: 1, Text: "preview"}},
+				{RequestIndex: 2, Offset: "10-4", CommitIndex: 8, Content: op.RequestCommitted{}},
+				{RequestIndex: 2, Offset: "10-5", CommitIndex: 9, Content: op.Tool{InstanceID: "call", Name: "tool"}},
+			},
+			want: []*agentsessionv1.WatchTurnResponse{
+				{RequestIndex: 2, Offset: "10-3", RequestBaseCommitIndex: 7, OutputIndex: 1, Event: &agentsessionv1.WatchTurnResponse_TextDelta{TextDelta: "preview"}},
+				{RequestIndex: 2, Offset: "10-4", Event: &agentsessionv1.WatchTurnResponse_RequestCommitIndex{RequestCommitIndex: 8}},
+				{RequestIndex: 2, Offset: "10-5", ToolCommitIndex: 9, Event: &agentsessionv1.WatchTurnResponse_Tool{Tool: &agentsessionv1.ChatTool{InstanceId: "call", Name: "tool"}}},
+				{Event: &agentsessionv1.WatchTurnResponse_CompletedTurnClock{CompletedTurnClock: 4}},
+			},
+		},
+		{
+			name:   "notice before failure",
+			events: []op.Event{{Content: op.FailureNotice("failed")}},
+			want:   []*agentsessionv1.WatchTurnResponse{{Event: &agentsessionv1.WatchTurnResponse_FailureNotice{FailureNotice: "failed"}}},
+			err:    apperr.New(apperr.KindResourceExhausted, public.CodeRequestLimit, "request limit"), code: connect.CodeResourceExhausted,
+		},
+		{name: "unknown result", err: apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "expired"), code: connect.CodeNotFound},
+		{name: "unknown event", events: []op.Event{{}}, code: connect.CodeInternal},
+		{name: "zero clock", clock: new(int64), code: connect.CodeInternal},
+		{name: "negative clock", clock: new(int64(-1)), code: connect.CodeInternal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &chatOperator{
+				admission: op.Admission{ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String()},
+				events:    tc.events, settlement: op.Settlement{CompletedTurnClock: tc.clock}, watchErr: tc.err,
+			}
+			srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterPublic, rpckittest.WithStaticAuth(ac))
+			client := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
+			stream, err := client.WatchTurn(t.Context(), &agentsessionv1.WatchTurnRequest{
+				ConversationId: svc.admission.ConversationID, MessageId: svc.admission.MessageID, AfterOffset: "10-2",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stream.Close() }()
+			for i, want := range tc.want {
+				if got, recvErr := stream.Receive(); recvErr != nil || !proto.Equal(got, want) {
+					t.Fatalf("event %d: got %v, %v; want %v", i, got, recvErr, want)
+				}
+			}
+			extra, err := stream.Receive()
+			if tc.code != 0 {
+				rpckittest.RequireCode(t, err, tc.code, "")
+			} else if !errors.Is(err, io.EOF) {
+				t.Fatalf("unexpected event after settlement: %v, %v", extra, err)
+			}
+		})
+	}
+}
+
+func TestConversationStateAcrossReads(t *testing.T) {
+	t.Parallel()
+	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse)
+	conversation, active, pending := uuid.NewV7().String(), uuid.NewV7().String(), uuid.NewV7().String()
+	id := llm.NewProviderID()
+	view := op.Observation{
+		ConversationID: conversation, Initialized: true, RevertClock: 2, HeadCommitIndex: 8,
+		TurnClock: 3, TurnOpen: true, CanAppend: true, Phase: "streaming", ActiveMessageID: active,
+		Pending: []op.UserMessage{{MessageID: pending, Text: "next"}},
+		Tools:   []op.ObservedTool{{InstanceID: "call", Name: "tool"}},
+		Settings: op.ObservedSettings{
+			ProviderID: id, Model: "selected", Protocol: llm.ProtocolResponses,
+			ReasoningEffort: llm.ReasoningEffortHigh, ThinkingBudgetTokens: 256, ServiceTier: llm.ServiceTierPriority,
+		},
+		LatestUsage: &op.ObservedUsage{InputTokens: new(int64)},
+	}
+	svc := &chatOperator{page: op.Conversation{State: view, Unchanged: true, RecordedMessageIDs: []string{active}}}
+	srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterPublic, rpckittest.WithStaticAuth(ac))
+	client := srv.ConnectClient()
+	chat := agentsessionv1connect.NewAgentChatServiceClient(client)
+	observer := agentsessionv1connect.NewAgentObservationServiceClient(client)
+	page, err := chat.GetConversation(t.Context(), &agentsessionv1.GetConversationRequest{
+		ConversationId: conversation, KnownHeadCommitIndex: new(int64(8)), ExpectedRevertClock: new(int64(2)), CheckMessageIds: []string{active, pending},
+	})
+	if err != nil || !page.GetUnchanged() || len(page.GetRecordedMessageIds()) != 1 || page.GetRecordedMessageIds()[0] != active {
+		t.Fatalf("conditional read: %v, %v", page, err)
+	}
+	want := &agentsessionv1.ConversationState{
+		ConversationId: conversation, Initialized: true, RevertClock: 2, HeadCommitIndex: 8, TurnClock: 3,
+		TurnOpen: true, CanAppend: true, Phase: "streaming", ActiveMessageId: active,
+		Pending:      []*agentsessionv1.ChatUserMessage{{MessageId: pending, Text: "next"}},
+		PendingTools: []*agentsessionv1.ObservedTool{{InstanceId: "call", Name: "tool"}},
+		Settings: &agentsessionv1.ObservedSettings{
+			ProviderId: id.String(), Model: "selected", Protocol: string(llm.ProtocolResponses),
+			ReasoningEffort: "high", ThinkingBudgetTokens: 256, ServiceTier: "priority",
+		},
+		LatestUsage: &agentsessionv1.ObservedUsage{InputTokens: new(int64)},
+	}
+	if !proto.Equal(page.GetState(), want) {
+		t.Fatalf("history state: got %v, want %v", page.GetState(), want)
+	}
+	state, err := observer.GetConversationState(t.Context(), &agentsessionv1.GetConversationStateRequest{ConversationId: conversation})
+	if err != nil || !proto.Equal(state.GetState(), want) {
+		t.Fatalf("state: %v, %v", state, err)
+	}
+	stream, err := observer.Observe(t.Context(), &agentsessionv1.ObserveRequest{ConversationId: conversation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+	frame, err := stream.Receive()
+	if err != nil || !proto.Equal(frame.GetState(), want) {
+		t.Fatalf("observation: %v, %v", frame, err)
+	}
+	want.CanAppend, want.Pending = false, nil
+	frame, err = stream.Receive()
+	if err != nil || !proto.Equal(frame.GetState(), want) {
+		t.Fatalf("replacement at the same head: %v, %v", frame, err)
+	}
+	if empty := toConversationState(op.Observation{}); empty.GetSettings() != nil || empty.GetLatestUsage() != nil {
+		t.Fatalf("missing state fabricated settings or usage: %v", empty)
+	}
+}

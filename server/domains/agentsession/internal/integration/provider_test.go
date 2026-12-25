@@ -1,0 +1,621 @@
+package integration_test
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore/statemachine"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+
+type providerPGSession struct {
+	t         *testing.T
+	pool      db.TenantTransactor
+	store     *store.Store
+	tenantID  uuid.UUID
+	sessionID public.SessionID
+	settings  domain.LlmSettingsSnapshotPayload
+	caps      llm.ProviderCapabilities
+	fence     domain.SessionFence
+	lastIdx   int64
+}
+
+type providerStubTurn struct {
+	res    llm.StreamResult
+	events []llm.StreamEvent
+	err    error
+}
+
+type providerModelStub struct {
+	t           *testing.T
+	tenantID    uuid.UUID
+	providerID  llm.ProviderID
+	profile     llm.ModelProfile
+	turns       []providerStubTurn
+	streamReqs  []llm.StreamRequest
+	boundModels []string
+}
+
+type providerBoundModel struct {
+	stub  *providerModelStub
+	model string
+	used  bool
+}
+
+func seedProviderPGSession(t *testing.T, cfg llm.ProtocolConfig, model, prompt string) *providerPGSession {
+	t.Helper()
+
+	_, pools, st := openTestEnv(t)
+	sess := &providerPGSession{
+		t:         t,
+		pool:      pools.App,
+		store:     st,
+		tenantID:  uuid.NewV7(),
+		sessionID: public.NewSessionID(),
+		caps:      llm.CapabilitiesFor(cfg),
+		settings: domain.LlmSettingsSnapshotPayload{
+			ProviderID: llm.NewProviderID(),
+			Protocol:   cfg.Protocol(),
+			Model:      model,
+			Cwd:        &domain.WorkspaceCwd{EnvironmentID: "env_local", Path: "/workspace"},
+		},
+		lastIdx: 1,
+	}
+
+	if txErr := sess.pool.WithinTenantTx(t.Context(), sess.tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		if _, cErr := sess.store.CreateSession(txCtx, tx, store.CreateSessionParams{
+			ID:       sess.sessionID,
+			TenantID: sess.tenantID,
+		}); cErr != nil {
+			return cErr
+		}
+		turn, bErr := sess.store.BeginTurn(txCtx, tx, store.BeginTurnParams{
+			TenantID:  sess.tenantID,
+			SessionID: sess.sessionID,
+		})
+		if bErr != nil {
+			return bErr
+		}
+		sess.fence = turn.Fence()
+		_, aErr := sess.store.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID:  sess.tenantID,
+			SessionID: sess.sessionID,
+			Fence:     sess.fence,
+			Commits: []store.CommitInput{
+				{Payload: sess.settings},
+				{Payload: domain.UserMessagePayload{
+					Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: prompt}},
+				}},
+			},
+		})
+		return aErr
+	}); txErr != nil {
+		t.Fatalf("seedProviderPGSession: %v", txErr)
+	}
+	return sess
+}
+
+func (s *providerPGSession) newModelStub(contextWindow int64, turns ...providerStubTurn) *providerModelStub {
+	return &providerModelStub{
+		t:          s.t,
+		tenantID:   s.tenantID,
+		providerID: s.settings.ProviderID,
+		profile: llm.ModelProfile{
+			Protocol:       s.settings.Protocol,
+			Stateful:       s.caps.SupportsContinuation,
+			EndpointDigest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			Model:          llm.ModelSpec{ID: s.settings.Model, ContextWindow: new(contextWindow)},
+			Capabilities:   s.caps,
+			Compaction:     llm.CompactionStrategy{Mode: llm.CompactionStrategyAuto},
+		},
+		turns: turns,
+	}
+}
+
+func (s *providerPGSession) openProvider(
+	models llm.ModelResolver,
+	loadPrefix func(context.Context, *domain.WorkspaceCwd) (string, error),
+) domain.LlmTurn {
+	s.t.Helper()
+
+	prov, err := statemachine.New(domain.ProviderTurn{
+		TenantID:   s.tenantID,
+		SessionID:  s.sessionID,
+		Fence:      s.fence,
+		Tools:      []llm.ToolDefinition{{Name: "lookup", Parameters: jsontext.Value(`{"type":"object"}`)}},
+		LoadPrefix: loadPrefix,
+	}, s.pool, s.store, models)
+	if err != nil {
+		s.t.Fatalf("bind test turn: %v", err)
+	}
+	return prov
+}
+
+func (s *providerPGSession) readGroup(idx int64, stepErr error) (domain.AgentState, map[domain.CommitType]domain.CommitPayload) {
+	s.t.Helper()
+
+	if stepErr != nil || idx <= s.lastIdx {
+		s.t.Fatalf("provider step returned (%d, %v), want commit index > %d", idx, stepErr, s.lastIdx)
+	}
+	s.lastIdx = idx
+
+	var state domain.AgentState
+	byType := make(map[domain.CommitType]domain.CommitPayload)
+	if readErr := s.pool.WithinTenantRead(s.t.Context(), s.tenantID, func(rCtx context.Context, r db.Reader) error {
+		recs, recErr := s.store.GetCommitExact(rCtx, r, store.GetCommitExactParams{
+			TenantID:    s.tenantID,
+			SessionID:   s.sessionID,
+			CommitIndex: idx,
+		})
+		if recErr != nil {
+			return recErr
+		}
+		for _, rec := range recs {
+			byType[rec.CommitType] = rec.Payload
+		}
+		var stateErr error
+		state, stateErr = s.store.GetStateAt(rCtx, r, store.GetStateAtParams{
+			TenantID:  s.tenantID,
+			SessionID: s.sessionID,
+		})
+		return stateErr
+	}); readErr != nil {
+		s.t.Fatalf("readGroup(%d): %v", idx, readErr)
+	}
+	return state, byType
+}
+
+func (s *providerPGSession) readHead() (int64, domain.AgentState) {
+	s.t.Helper()
+
+	var (
+		head  int64
+		state domain.AgentState
+	)
+	if readErr := s.pool.WithinTenantRead(s.t.Context(), s.tenantID, func(rCtx context.Context, r db.Reader) error {
+		session, sessErr := s.store.GetSession(rCtx, r, s.tenantID, s.sessionID)
+		if sessErr != nil {
+			return sessErr
+		}
+		head = session.HeadCommitIndex
+		var stateErr error
+		state, stateErr = s.store.GetStateAt(rCtx, r, store.GetStateAtParams{
+			TenantID:  s.tenantID,
+			SessionID: s.sessionID,
+		})
+		return stateErr
+	}); readErr != nil {
+		s.t.Fatalf("readHead: %v", readErr)
+	}
+	return head, state
+}
+
+func (m *providerModelStub) BindModel(
+	_ context.Context,
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	model string,
+) (llm.BoundModel, error) {
+	wantSummary := m.profile.Compaction.SummaryModel
+	if tenantID != m.tenantID || providerID != m.providerID || (model != m.profile.Model.ID && (wantSummary == "" || model != wantSummary)) {
+		m.t.Fatalf("BindModel(%s, %s, %q) mismatch", tenantID, providerID, model)
+	}
+	m.boundModels = append(m.boundModels, model)
+	return &providerBoundModel{stub: m, model: model}, nil
+}
+
+func (b *providerBoundModel) Profile() llm.ModelProfile {
+	p := b.stub.profile
+	p.Model.ID = b.model
+	return p
+}
+
+func (b *providerBoundModel) Stream(
+	_ context.Context,
+	req llm.StreamRequest,
+	onEvent func(llm.StreamEvent) error,
+) (llm.StreamResult, error) {
+	b.consume(req.TenantID, req.ProviderID, req.Model)
+	b.stub.streamReqs = append(b.stub.streamReqs, req)
+	turn := b.stub.turns[len(b.stub.streamReqs)-1]
+	for _, ev := range turn.events {
+		if err := onEvent(ev); err != nil {
+			return llm.StreamResult{}, err
+		}
+	}
+	res := turn.res
+	if turn.err == nil {
+		if res.Model == "" {
+			res.Model = b.model
+		}
+		if res.FinishReason == "" {
+			res.FinishReason = llm.FinishReasonStop
+		}
+	}
+	return res, turn.err
+}
+
+func (b *providerBoundModel) consume(tenantID uuid.UUID, providerID llm.ProviderID, model string) {
+	if b.used {
+		b.stub.t.Fatalf("BoundModel reused after single operation")
+	}
+	if (tenantID != uuid.Nil() && tenantID != b.stub.tenantID) ||
+		(!providerID.IsZero() && providerID != b.stub.providerID) ||
+		(model != "" && model != b.model) {
+		b.stub.t.Fatalf("BoundModel request identity mismatch: tenant=%s provider=%s model=%q", tenantID, providerID, model)
+	}
+	b.used = true
+}
+
+func assistantStopTurn(id string, phase llm.MessagePhase, text string, usage llm.Usage) providerStubTurn {
+	return providerStubTurn{
+		res: llm.StreamResult{Usage: usage},
+		events: []llm.StreamEvent{
+			llm.OutputItemEvent{Item: llm.MessageItem{
+				ID:    id,
+				Role:  llm.RoleAssistant,
+				Phase: phase,
+				Text:  text,
+			}},
+		},
+	}
+}
+
+func TestAgentCoreProviderGeminiInteractionsTurn(t *testing.T) {
+	ctx := t.Context()
+	sess := seedProviderPGSession(t, llm.GeminiInteractionsConfig{}, "gemini-2.5-flash", "check status")
+
+	prefix := "System instructions and catalog."
+	toolArgs := `{"id":"srv-1"}`
+	turn1Usage := llm.Usage{InputTokens: new(int64(40)), OutputTokens: new(int64(12)), CachedTokens: nil, CacheCreationTokens: new(int64(0)), TotalTokens: new(int64(52))}
+	turn2Usage := llm.Usage{InputTokens: new(int64(65)), OutputTokens: new(int64(8)), CachedTokens: new(int64(0)), CacheCreationTokens: nil, TotalTokens: new(int64(73))}
+	expiredErr := apperr.Wrap(
+		&llm.ProtocolError{
+			StatusCode:          http.StatusNotFound,
+			Protocol:            llm.ProtocolGeminiInteractions,
+			Code:                "previous_interaction_not_found",
+			Message:             "expired",
+			ContinuationExpired: true,
+		},
+		apperr.KindPrecondition,
+		llm.CodeContinuationExpired,
+		"upstream LLM continuation expired or not found",
+	)
+	models := sess.newModelStub(
+		128000,
+		providerStubTurn{
+			res: llm.StreamResult{ContinuationID: "interaction_1", FinishReason: llm.FinishReasonToolCalls, Usage: turn1Usage},
+			events: []llm.StreamEvent{
+				llm.ContinuationEvent{ContinuationID: "interaction_1"},
+				llm.ToolCallDeltaEvent{CallID: "call_1", ToolName: "lookup", ArgumentsDelta: toolArgs},
+				llm.OutputItemEvent{Item: llm.ToolCallItem{
+					ID:        "fc_1",
+					CallID:    "call_1",
+					Name:      "lookup",
+					Arguments: jsontext.Value(toolArgs),
+				}},
+				llm.UsageEvent{Usage: turn1Usage},
+				llm.CompletedEvent{FinishReason: llm.FinishReasonToolCalls},
+			},
+		},
+		providerStubTurn{err: expiredErr},
+		providerStubTurn{
+			res: llm.StreamResult{ContinuationID: "interaction_2", Usage: turn2Usage},
+			events: []llm.StreamEvent{
+				llm.ContinuationEvent{ContinuationID: "interaction_2"},
+				llm.TextDeltaEvent{Text: "All healthy."},
+				llm.OutputItemEvent{Item: llm.MessageItem{
+					ID:    "msg_final",
+					Role:  llm.RoleAssistant,
+					Phase: llm.MessagePhaseFinal,
+					Text:  "All healthy.",
+				}},
+				llm.UsageEvent{Usage: turn2Usage},
+				llm.CompletedEvent{FinishReason: llm.FinishReasonStop},
+			},
+		},
+		assistantStopTurn(
+			"msg_summary",
+			llm.MessagePhaseFinal,
+			"Summary of status check.",
+			turn2Usage,
+		),
+	)
+
+	var (
+		prefixLoads int
+		gotCwd      *domain.WorkspaceCwd
+		deltas      []llm.StreamEvent
+		baseIndex   int64
+	)
+	prov := sess.openProvider(models, func(_ context.Context, c *domain.WorkspaceCwd) (string, error) {
+		prefixLoads++
+		gotCwd = c
+		return prefix, nil
+	})
+	onDelta := func(head int64, ev llm.StreamEvent) error {
+		switch ev.(type) {
+		case llm.TextDeltaEvent, llm.ToolCallDeltaEvent:
+			deltas = append(deltas, ev)
+			baseIndex = head
+			return nil
+		}
+		return apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected non-delta event")
+	}
+
+	// 1. Initial tool-calling step persists PendingTools, Continuation, and ProviderRequest log.
+	st1, g1 := sess.readGroup(prov.RequestLLM(ctx, onDelta))
+	if gotCwd == nil || *gotCwd != *sess.settings.Cwd {
+		t.Fatalf("LoadPrefix cwd = %+v, want %+v", gotCwd, sess.settings.Cwd)
+	}
+	if st1.Stage != domain.StateStageToolPending || len(st1.PendingCalls) != 1 {
+		t.Fatalf("post-call state = %+v, want ToolPending with 1 call", st1)
+	}
+	if pending := st1.PendingCalls[0]; pending.ItemID != "fc_1" || pending.CallID != "call_1" || pending.Name != "lookup" {
+		t.Fatalf("pending tool call = %+v, want fc_1/call_1/lookup", pending)
+	}
+	cont1, okCont := g1[domain.CommitTypeContinuation].(domain.ContinuationGeminiPayload)
+	if !okCont || cont1.InteractionID != "interaction_1" || cont1.ProviderID != sess.settings.ProviderID {
+		t.Fatalf("continuation #1 = %+v (ok=%v)", cont1, okCont)
+	}
+	log1, okLog1 := g1[domain.CommitTypeLogProviderRequest].(domain.ProviderRequestLogPayload)
+	if !okLog1 || log1.Model != sess.settings.Model || log1.InputTokens == nil || *log1.InputTokens != 40 || log1.OutputTokens == nil || *log1.OutputTokens != 12 {
+		t.Fatalf("provider log #1 = %+v (ok=%v)", log1, okLog1)
+	}
+	if log1.CachedTokens != nil || log1.CacheCreationTokens == nil || *log1.CacheCreationTokens != 0 {
+		t.Fatalf("provider log #1 cache counts = (cached=%v, creation=%v), want (nil, 0)", log1.CachedTokens, log1.CacheCreationTokens)
+	}
+
+	// 2. CompleteToolCall settles the pending call; RequestLLM tries the continuation,
+	// falls back to full replay with ID fidelity on expiry, and commits AssistantFinal + Completed.Success.
+	stDone, _ := sess.readGroup(prov.CompleteToolCall(ctx, st1.PendingCalls[0], domain.ToolResult{Output: jsontext.Value(`"healthy"`)}))
+	if stDone.Stage != domain.StateStageToolCompleted {
+		t.Fatalf("post-tool stage = %s, want %s", stDone.Stage, domain.StateStageToolCompleted)
+	}
+
+	st2, g2 := sess.readGroup(prov.RequestLLM(ctx, onDelta))
+	if len(models.streamReqs) != 3 {
+		t.Fatalf("stream request count = %d, want 3", len(models.streamReqs))
+	}
+	if len(deltas) != 2 {
+		t.Fatalf("provisional delta count = %d, want 2 (%#v)", len(deltas), deltas)
+	}
+	if _, okD0 := deltas[0].(llm.ToolCallDeltaEvent); !okD0 {
+		t.Fatalf("deltas[0] = %#v, want ToolCallDeltaEvent", deltas[0])
+	}
+	if _, okD1 := deltas[1].(llm.TextDeltaEvent); !okD1 || baseIndex != sess.lastIdx-1 {
+		t.Fatalf("deltas[1] = %#v, want TextDeltaEvent based on the rejection at %d", deltas[1], sess.lastIdx-1)
+	}
+
+	wantResult := llm.ToolResultItem{CallID: "call_1", Name: "lookup", Output: "healthy"}
+	inc := models.streamReqs[1]
+	if inc.ContinuationID != "interaction_1" || !reflect.DeepEqual(inc.Input, []llm.InputItem{wantResult}) {
+		t.Fatalf("incremental request = (cont=%q, input=%#v), want interaction_1 + only tool result", inc.ContinuationID, inc.Input)
+	}
+
+	full := models.streamReqs[2]
+	if full.ContinuationID != "" || full.SystemPrompt != prefix || len(full.Input) != 3 {
+		t.Fatalf("full replay request = (cont=%q, prompt=%q, len=%d)", full.ContinuationID, full.SystemPrompt, len(full.Input))
+	}
+	wantUser := llm.MessageItem{Role: llm.RoleUser, Text: "check status"}
+	if !reflect.DeepEqual(full.Input[0], wantUser) {
+		t.Fatalf("full replay input[0] = %#v, want %#v", full.Input[0], wantUser)
+	}
+	tc, okTC := full.Input[1].(llm.ToolCallItem)
+	if !okTC || tc.ID != "fc_1" || tc.CallID != "call_1" || tc.Name != "lookup" {
+		t.Fatalf("full replay input[1] = %#v, want ToolCallItem fc_1/call_1/lookup", full.Input[1])
+	}
+	if argsErr := tc.Arguments.Compact(); argsErr != nil || string(tc.Arguments) != toolArgs {
+		t.Fatalf("full replay tool args = %s (err=%v), want %s", tc.Arguments, argsErr, toolArgs)
+	}
+	if !reflect.DeepEqual(full.Input[2], wantResult) {
+		t.Fatalf("full replay input[2] = %#v, want %#v", full.Input[2], wantResult)
+	}
+
+	if st2.Stage != domain.StateStageCompletedSuccess {
+		t.Fatalf("final stage = %s, want %s", st2.Stage, domain.StateStageCompletedSuccess)
+	}
+	finalMsg, okFinal := g2[domain.CommitTypeAssistantMessageFinal].(domain.AssistantFinalPayload)
+	if !okFinal || finalMsg.ItemID != "msg_final" || len(finalMsg.Parts) != 1 || finalMsg.Parts[0].Text != "All healthy." {
+		t.Fatalf("assistant final payload = %+v (ok=%v)", finalMsg, okFinal)
+	}
+	if _, okDone := g2[domain.CommitTypeCompletedSuccess].(domain.CompletedSuccessPayload); !okDone {
+		t.Fatalf("missing Completed.Success in final group: %+v", g2)
+	}
+	log2, okLog2 := g2[domain.CommitTypeLogProviderRequest].(domain.ProviderRequestLogPayload)
+	if !okLog2 || log2.CachedTokens == nil || *log2.CachedTokens != 0 || log2.CacheCreationTokens != nil {
+		t.Fatalf("provider log #2 cache counts = (ok=%v, cached=%v, creation=%v), want (true, 0, nil)", okLog2, log2.CachedTokens, log2.CacheCreationTokens)
+	}
+	if prefixLoads != 1 {
+		t.Fatalf("prefixLoads = %d, want 1", prefixLoads)
+	}
+
+	// 3. Manual Compact(resume=false) from Completed.Success commits summary compaction and stays Completed.Success.
+	st3, g3 := sess.readGroup(prov.Compact(ctx, false))
+	if st3.Stage != domain.StateStageCompletedSuccess {
+		t.Fatalf("post-compact stage = %s, want %s", st3.Stage, domain.StateStageCompletedSuccess)
+	}
+	cmp, okCmp := g3[domain.CommitTypeCompactionPoint].(domain.CompactionSummaryPayload)
+	if !okCmp || cmp.Summary != "Summary of status check." {
+		t.Fatalf("compaction payload = %+v (ok=%v)", cmp, okCmp)
+	}
+	if len(models.streamReqs) != 4 {
+		t.Fatalf("stream request count after compact = %d, want 4", len(models.streamReqs))
+	}
+	sumReq := models.streamReqs[3]
+	if !strings.HasPrefix(sumReq.SystemPrompt, prefix+"\n\nSummarize") || sumReq.ContinuationID != "" || len(sumReq.Tools) != 0 || sumReq.Store == nil || *sumReq.Store {
+		t.Fatalf("summary request = (prompt=%q, cont=%q, tools=%d, store=%v)", sumReq.SystemPrompt, sumReq.ContinuationID, len(sumReq.Tools), sumReq.Store)
+	}
+	if len(sumReq.Input) != 4 || !reflect.DeepEqual(sumReq.Input[0], wantUser) {
+		t.Fatalf("summary input = %#v, want 4 history items starting with %#v", sumReq.Input, wantUser)
+	}
+	if prefixLoads != 1 {
+		t.Fatalf("prefixLoads after compact = %d, want 1", prefixLoads)
+	}
+}
+
+func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
+	ctx := t.Context()
+	// ContextWindow=25 is smaller than prefix+tools+prompt (11+7+11=29) and
+	// smaller than prefix + the single complete exchange [UserMessage, AssistantCommentary] (11+11+16=38).
+	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "gpt-5.4", "check full repository status thoroughly now")
+	transient503 := apperr.Wrap(
+		&llm.ProtocolError{
+			StatusCode: http.StatusServiceUnavailable,
+			Protocol:   llm.ProtocolResponses,
+			Code:       "service_unavailable",
+			Message:    "temporary outage",
+			Retryable:  true,
+		},
+		apperr.KindDependency,
+		llm.CodeUpstreamFailed,
+		"upstream LLM request failed",
+	).WithRetryable(true)
+	models := sess.newModelStub(
+		25,
+		providerStubTurn{err: transient503},
+		assistantStopTurn(
+			"msg_commentary",
+			llm.MessagePhaseCommentary,
+			"Investigating the service status across every configured host.",
+			llm.Usage{InputTokens: new(int64(24)), OutputTokens: new(int64(16)), TotalTokens: new(int64(40))},
+		),
+		assistantStopTurn(
+			"msg_final",
+			llm.MessagePhaseFinal,
+			"Done.",
+			llm.Usage{InputTokens: new(int64(40)), OutputTokens: new(int64(6)), TotalTokens: new(int64(46))},
+		),
+	)
+	prov := sess.openProvider(models, func(context.Context, *domain.WorkspaceCwd) (string, error) {
+		return "System instructions and workspace catalog.", nil
+	})
+
+	// 1. Over budget with no consumable original history still issues one inference;
+	// a transient 5xx leaves history unchanged without persisting Completed.Failure.
+	if idx, err := prov.RequestLLM(ctx, nil); idx != 0 || !llm.IsRetryableProtocolError(err) {
+		t.Fatalf("transient 5xx RequestLLM = (%d, %v), want (0, retryable ProtocolError)", idx, err)
+	}
+	if len(models.streamReqs) != 1 {
+		t.Fatalf("after step 1: streamReqs=%d, want 1", len(models.streamReqs))
+	}
+	if head, st := sess.readHead(); head != 1 || st.Stage != domain.StateStageUserMessage {
+		t.Fatalf("post-5xx head/state = (%d, %s), want (1, %s)", head, st.Stage, domain.StateStageUserMessage)
+	}
+
+	// 2. Persist one complete exchange that exceeds the compaction budget on its own.
+	if st1, _ := sess.readGroup(prov.RequestLLM(ctx, nil)); st1.Stage != domain.StateStageAssistantCommentary {
+		t.Fatalf("step 2 stage = %s, want %s", st1.Stage, domain.StateStageAssistantCommentary)
+	}
+
+	// 3. Over budget with one completed exchange that does not fit compaction still issues one inference.
+	st2, g2 := sess.readGroup(prov.RequestLLM(ctx, nil))
+	if len(models.streamReqs) != 3 {
+		t.Fatalf("after step 3: streamReqs=%d, want 3", len(models.streamReqs))
+	}
+	if req := models.streamReqs[2]; req.ContinuationID != "" || req.Store != nil || len(req.Input) != 2 || g2[domain.CommitTypeContinuation] != nil {
+		t.Fatalf("expected local replay of the whole Responses exchange, got %+v", req)
+	}
+	if st2.Stage != domain.StateStageCompletedSuccess {
+		t.Fatalf("final stage = %s, want %s", st2.Stage, domain.StateStageCompletedSuccess)
+	}
+	finalMsg, okFinal := g2[domain.CommitTypeAssistantMessageFinal].(domain.AssistantFinalPayload)
+	if !okFinal || finalMsg.ItemID != "msg_final" || len(finalMsg.Parts) != 1 || finalMsg.Parts[0].Text != "Done." {
+		t.Fatalf("final assistant payload = %+v (ok=%v)", finalMsg, okFinal)
+	}
+	if _, okDone := g2[domain.CommitTypeCompletedSuccess].(domain.CompletedSuccessPayload); !okDone {
+		t.Fatalf("missing Completed.Success in final group: %+v", g2)
+	}
+}
+
+func TestAgentCoreProviderDisabledAutoAndSummaryModel(t *testing.T) {
+	ctx := t.Context()
+	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "gpt-5.4", "check status")
+	const summaryModel = "gpt-5.4-mini"
+
+	contextExceeded := apperr.Wrap(
+		&llm.ProtocolError{
+			StatusCode:            http.StatusBadRequest,
+			Protocol:              llm.ProtocolResponses,
+			Code:                  "context_length_exceeded",
+			Message:               "too long",
+			ContextWindowExceeded: true,
+		},
+		apperr.KindPrecondition,
+		public.CodeInvalidInput,
+		"context window exceeded",
+	)
+	models := sess.newModelStub(
+		200,
+		assistantStopTurn(
+			"msg_commentary",
+			llm.MessagePhaseCommentary,
+			"Checking status across every host.",
+			llm.Usage{InputTokens: new(int64(12)), OutputTokens: new(int64(8)), TotalTokens: new(int64(20))},
+		),
+		providerStubTurn{err: contextExceeded},
+		assistantStopTurn(
+			"msg_summary",
+			llm.MessagePhaseFinal,
+			"Summary via explicit model.",
+			llm.Usage{InputTokens: new(int64(16)), OutputTokens: new(int64(6)), TotalTokens: new(int64(22))},
+		),
+	)
+	models.profile.Compaction = llm.CompactionStrategy{
+		Mode:         llm.CompactionStrategyDisabled,
+		SummaryModel: summaryModel,
+	}
+	prov := sess.openProvider(models, func(context.Context, *domain.WorkspaceCwd) (string, error) {
+		return "sys", nil
+	})
+
+	if st1, _ := sess.readGroup(prov.RequestLLM(ctx, nil)); st1.Stage != domain.StateStageAssistantCommentary {
+		t.Fatalf("step 1 stage = %s, want %s", st1.Stage, domain.StateStageAssistantCommentary)
+	}
+
+	idx, err := prov.RequestLLM(ctx, nil)
+	if idx <= sess.lastIdx || err == nil {
+		t.Fatalf("disabled auto RequestLLM = (%d, %v), want failure commit > %d", idx, err, sess.lastIdx)
+	}
+	sess.lastIdx = idx
+	if len(models.streamReqs) != 2 {
+		t.Fatalf("after disabled context overflow: streamReqs=%d, want 2", len(models.streamReqs))
+	}
+	if _, st := sess.readHead(); st.Stage != domain.StateStageCompletedFailure {
+		t.Fatalf("post-overflow stage = %s, want %s", st.Stage, domain.StateStageCompletedFailure)
+	}
+
+	st3, g3 := sess.readGroup(prov.Compact(ctx, false))
+	if st3.Stage != domain.StateStageCompletedSuccess {
+		t.Fatalf("post-compact stage = %s, want %s", st3.Stage, domain.StateStageCompletedSuccess)
+	}
+	cmp, okCmp := g3[domain.CommitTypeCompactionPoint].(domain.CompactionSummaryPayload)
+	if !okCmp || cmp.Summary != "Summary via explicit model." {
+		t.Fatalf("compaction payload = %+v (ok=%v)", cmp, okCmp)
+	}
+	log3, okLog3 := g3[domain.CommitTypeLogProviderRequest].(domain.ProviderRequestLogPayload)
+	if !okLog3 || log3.Model != summaryModel {
+		t.Fatalf("summary log = %+v (ok=%v), want model %q", log3, okLog3, summaryModel)
+	}
+	if len(models.streamReqs) != 3 {
+		t.Fatalf("stream request count after manual compact = %d, want 3", len(models.streamReqs))
+	}
+	sumReq := models.streamReqs[2]
+	if !strings.HasPrefix(sumReq.SystemPrompt, "sys\n\nSummarize") || sumReq.ContinuationID != "" || len(sumReq.Tools) != 0 || sumReq.Store != nil || len(sumReq.Input) != 2 {
+		t.Fatalf("summary request mismatch: prompt=%q cont=%q tools=%d store=%v input_len=%d", sumReq.SystemPrompt, sumReq.ContinuationID, len(sumReq.Tools), sumReq.Store, len(sumReq.Input))
+	}
+	wantBound := []string{sess.settings.Model, sess.settings.Model, sess.settings.Model, summaryModel}
+	if !reflect.DeepEqual(models.boundModels, wantBound) {
+		t.Fatalf("boundModels = %v, want %v", models.boundModels, wantBound)
+	}
+}

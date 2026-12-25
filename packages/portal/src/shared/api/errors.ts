@@ -289,6 +289,34 @@ const OSS_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   [CAPTCHA_PROVIDER_UNAVAILABLE_CODE]: (m) => m.error_code_captcha_provider_unavailable(),
 };
 
+// Only RPC errors and chat receipts use these messages, not OAuth callback query parameters.
+const CHAT_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
+  'agentcore.session_not_found': (m) => m.error_code_agentcore_session_not_found(),
+  'agentcore.session_already_exists': (m) => m.error_code_agentcore_session_already_exists(),
+  'agentcore.clock_conflict': (m) => m.error_code_agentcore_clock_conflict(),
+  'agentcore.request_limit': (m) => m.chat_turn_requestLimit(),
+  'agentcore.tool_limit': (m) => m.chat_turn_toolLimit(),
+  'agentcore.invalid_commit_index': (m) => m.error_code_agentcore_invalid_commit_index(),
+  'agentcore.invalid_payload': (m) => m.error_code_agentcore_invalid_payload(),
+  'agentcore.wakeup_enqueue_failed': (m) => m.error_code_agentcore_wakeup_enqueue_failed(),
+  'llmrequests.provider_not_found': (m) => m.error_code_llmrequests_provider_not_found(),
+  'llmrequests.provider_disabled': (m) => m.error_code_llmrequests_provider_disabled(),
+  'llmrequests.provider_name_conflict': (m) => m.error_code_llmrequests_provider_name_conflict(),
+  'llmrequests.missing_secret': (m) => m.error_code_llmrequests_missing_secret(),
+  'llmrequests.encryption_unavailable': (m) => m.error_code_llmrequests_encryption_unavailable(),
+  'llmrequests.upstream_failed': (m) => m.error_code_llmrequests_upstream_failed(),
+  'llmrequests.continuation_expired': (m) => m.error_code_llmrequests_continuation_expired(),
+  'llmrequests.context_window_exceeded': (m) => m.error_code_llmrequests_context_window_exceeded(),
+  'llmrequests.auth_unsupported': (m) => m.error_code_llmrequests_auth_unsupported(),
+  'llmrequests.transport_unsupported': (m) => m.error_code_llmrequests_transport_unsupported(),
+  'llmrequests.continuation_unsupported': (m) => m.error_code_llmrequests_continuation_unsupported(),
+  'llmrequests.store_unsupported': (m) => m.error_code_llmrequests_store_unsupported(),
+  'llmrequests.consumer_aborted': (m) => m.error_code_llmrequests_consumer_aborted(),
+};
+
+export const resolveChatErrorCode: PortalErrorCodeResolver = (code, _err, locale) =>
+  Object.hasOwn(CHAT_ERROR_CODE_GETTERS, code) ? CHAT_ERROR_CODE_GETTERS[code]?.(getMessages(locale)) : undefined;
+
 function nonEmpty(value: string | null | undefined): string | undefined {
   if (!value) {
     return undefined;
@@ -606,6 +634,7 @@ function resolveCodeMessage(
   m: PortalMessages,
   retryAfterSeconds: number | null,
   resolveErrorCode?: PortalErrorCodeResolver,
+  additionalGetter?: MessageGetter,
 ): ResolvedCodeResult {
   const custom = nonEmpty(resolveErrorCode?.(apiErr.code, apiErr, locale));
   if (custom) {
@@ -628,7 +657,7 @@ function resolveCodeMessage(
     return { message: m.error_kind_invalid_input(), specific: false };
   }
 
-  const getter = OSS_ERROR_CODE_GETTERS[apiErr.code];
+  const getter = OSS_ERROR_CODE_GETTERS[apiErr.code] ?? additionalGetter;
   if (getter) {
     return { message: getter(m), specific: true };
   }
@@ -767,7 +796,14 @@ function describeInternal(
     describeViolation(violation, locale, m, options?.fieldLabels),
   );
 
-  const codeResult = resolveCodeMessage(apiErr, locale, m, retryAfterSeconds, options?.resolveErrorCode);
+  const codeResult = resolveCodeMessage(
+    apiErr,
+    locale,
+    m,
+    retryAfterSeconds,
+    options?.resolveErrorCode,
+    CHAT_ERROR_CODE_GETTERS[apiErr.code],
+  );
   const title = codeResult.message ?? resolveKindMessage(apiErr.kind, m, retryAfterSeconds);
   const requestId = nonEmpty(apiErr.requestId) ?? null;
   const showReferenceId = Boolean(

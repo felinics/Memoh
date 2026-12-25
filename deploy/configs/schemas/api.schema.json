@@ -41,6 +41,10 @@
       "description": "Optional internal ConnectRPC H2C server configuration (:19090)",
       "$ref": "#/$defs/RpckitServerConfig"
     },
+    "llm_requests": {
+      "description": "Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration",
+      "$ref": "#/$defs/AgentsessionConfig"
+    },
     "notifications": {
       "description": "Personal in-app inbox and 4NF notification preference configuration",
       "$ref": "#/$defs/NotificationsConfig"
@@ -63,6 +67,80 @@
     }
   },
   "$defs": {
+    "AgentsessionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_insecure_custom_base_url": {
+          "description": "Allow HTTP or loopback/private custom LLM base_url values for local development proxies (must be false in strict_tls non-dev environments)",
+          "type": "boolean",
+          "default": false
+        },
+        "default_page_size": {
+          "description": "Default page size for tenant LLM provider list queries (0 uses default 50)",
+          "type": "integer",
+          "default": 50
+        },
+        "max_page_size": {
+          "description": "Maximum page size for tenant LLM provider list queries (0 uses default 200)",
+          "type": "integer",
+          "default": 200
+        },
+        "previous_secret_encryption_keys": {
+          "description": "Optional prior LLM provider secret encryption keys keyed by kid for zero-downtime key rotation",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "request_timeout": {
+          "description": "Timeout for provider probes and maximum idle time when reading upstream error bodies (0 uses default 60s)",
+          "type": "string",
+          "default": "1m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "response_header_timeout": {
+          "description": "Response header (TTFT) timeout for streaming LLM requests (0 uses default 60s)",
+          "type": "string",
+          "default": "1m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "secret_encryption_key": {
+          "description": "32+ char secret key used to encrypt LLM provider API keys at rest (derived from security.secret_key when omitted)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "secret_encryption_key_id": {
+          "description": "Active key identifier (kid) for LLM provider secret AEAD encryption (empty uses default v1)",
+          "type": "string",
+          "default": "v1"
+        },
+        "stream_idle_timeout": {
+          "description": "Maximum idle timeout between consecutive streaming SSE body reads (0 uses default 120s)",
+          "type": "string",
+          "default": "2m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "wakeup_max_attempts": {
+          "description": "Optional maximum total attempts for AgentCore session wakeup jobs enqueued by API processes (0 uses default 5)",
+          "type": "integer",
+          "default": 0
+        }
+      }
+    },
     "DbPoolConfig": {
       "type": "object",
       "additionalProperties": false,

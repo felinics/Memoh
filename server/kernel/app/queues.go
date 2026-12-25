@@ -1,6 +1,12 @@
 package app
 
 import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 )
@@ -32,6 +38,8 @@ const (
 	// RiverLockNamespace is the advisory lock namespace used during River schema migrations.
 	RiverLockNamespace = "memoh.migrate.river"
 
+	defaultRiverSchema = "public"
+
 	roleAppTenant = "role_app_tenant"
 	roleAdminRW   = "role_admin_rw"
 	roleAdminRO   = "role_admin_ro"
@@ -51,6 +59,14 @@ type StandardQueues struct {
 	EventRelay jobs.Queue
 	// DomainEvents is the queue for isolated per-subscriber and per-peer domain event deliveries.
 	DomainEvents jobs.Queue
+}
+
+// RiverSchemaTarget pairs an optional descriptive label with River migration options for one schema.
+type RiverSchemaTarget struct {
+	// Name identifies this target in migration error messages (defaults to the canonical schema name when empty).
+	Name string
+	// Options configures the target PostgreSQL schema, advisory lock namespace, and role grants.
+	Options jobs.MigrateOptions
 }
 
 // StandardQueueCapacities returns a fresh copy of the default worker capacities for standard application queues.
@@ -91,7 +107,7 @@ func RegisterStandardQueues(reg *jobs.Registry) StandardQueues {
 // matching role_admin_ro while staying enqueue-only on river_job.
 func RiverMigrateOptions() jobs.MigrateOptions {
 	return jobs.MigrateOptions{
-		Schema:        "public",
+		Schema:        defaultRiverSchema,
 		LockNamespace: RiverLockNamespace,
 		WorkerRoles:   []string{roleWorker, roleAppTenant},
 		EnqueuerRoles: []string{roleAdminRW},
@@ -105,10 +121,81 @@ func RiverMigrateOptions() jobs.MigrateOptions {
 // role_admin_rw pairs enqueue-only river_job writes with read-only inspection on auxiliary river_* tables.
 func IsolatedWorkerRiverMigrateOptions() jobs.MigrateOptions {
 	return jobs.MigrateOptions{
-		Schema:        "public",
+		Schema:        defaultRiverSchema,
 		LockNamespace: RiverLockNamespace,
 		WorkerRoles:   []string{roleWorker},
 		EnqueuerRoles: []string{roleAppTenant, roleAdminRW},
 		ReadOnlyRoles: []string{roleAdminRO, roleAdminRW, roleSystemRO},
 	}
+}
+
+// MigrateRiverSchemas validates all targets up front (rejecting colliding schemas and
+// invalid migration options before opening any database connection) and runs River schema
+// migrations sequentially in target order.
+func MigrateRiverSchemas(ctx context.Context, mainMig db.MigrateConfig, targets ...RiverSchemaTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	if err := validateRiverSchemaTargets(targets); err != nil {
+		return err
+	}
+	if err := mainMig.Validate(); err != nil {
+		return err
+	}
+	for _, target := range targets {
+		if err := jobs.MigrateWithConfig(ctx, mainMig, target.Options); err != nil {
+			return formatRiverMigrateTargetErr(target, err)
+		}
+	}
+	return nil
+}
+
+// RiverMigrationFingerprint computes a deterministic, order-independent fingerprint
+// across one or more River migration option sets for content-addressed test template keys.
+func RiverMigrationFingerprint(targets ...jobs.MigrateOptions) string {
+	if len(targets) == 0 {
+		return ""
+	}
+	parts := make([]string, len(targets))
+	for i, opts := range targets {
+		parts[i] = jobs.MigrateOptionsFingerprint(opts)
+	}
+	slices.Sort(parts)
+	parts = slices.Compact(parts)
+	return strings.Join(parts, ":")
+}
+
+func validateRiverSchemaTargets(targets []RiverSchemaTarget) error {
+	seen := make(map[string]string, len(targets))
+	for i, target := range targets {
+		if err := target.Options.Validate(); err != nil {
+			return formatRiverMigrateTargetErr(target, err)
+		}
+		schema := canonicalRiverSchema(target.Options.Schema)
+		label := strings.TrimSpace(target.Name)
+		if label == "" {
+			label = fmt.Sprintf("target[%d]", i)
+		}
+		if prev, dup := seen[schema]; dup {
+			return fmt.Errorf("app: duplicate river migration schema %q across targets %q and %q", schema, prev, label)
+		}
+		seen[schema] = label
+	}
+	return nil
+}
+
+func canonicalRiverSchema(schema string) string {
+	trimmed := strings.TrimSpace(schema)
+	if trimmed == "" {
+		return defaultRiverSchema
+	}
+	return trimmed
+}
+
+func formatRiverMigrateTargetErr(target RiverSchemaTarget, err error) error {
+	schema := canonicalRiverSchema(target.Options.Schema)
+	if name := strings.TrimSpace(target.Name); name != "" {
+		return fmt.Errorf("app: migrate river schema %q (%s): %w", schema, name, err)
+	}
+	return fmt.Errorf("app: migrate river schema %q: %w", schema, err)
 }

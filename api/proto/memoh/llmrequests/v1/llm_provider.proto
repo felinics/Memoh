@@ -1,0 +1,244 @@
+syntax = "proto3";
+
+package memoh.llmrequests.v1;
+
+import "memoh/common/v1/options.proto";
+import "memoh/llmrequests/v1/types.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1;llmrequestsv1";
+
+// CreateProviderRequest registers a new tenant-scoped LLM provider configuration.
+message CreateProviderRequest {
+  reserved 2, 3, 4, 5, 15;
+  reserved "openai", "anthropic", "gemini", "deepseek", "gemini_generate_content";
+
+  string display_name = 1;
+  oneof protocol_config {
+    ResponsesProviderConfig responses = 11;
+    DeepSeekResponsesProviderConfig deep_seek_responses = 16;
+    ChatCompletionsProviderConfig chat_completions = 12;
+    MessagesProviderConfig messages = 13;
+    GeminiInteractionsProviderConfig gemini_interactions = 14;
+    AcpProviderConfig acp = 8;
+  }
+  string api_key = 6;
+  optional bool enabled = 7;
+  AuthMode auth_mode = 9;
+  // An empty list supplies no initial catalog.
+  repeated ModelSpec models = 10;
+}
+
+// CreateProviderResponse returns the persisted LLM provider without exposing secret material.
+message CreateProviderResponse {
+  LlmProvider provider = 1;
+}
+
+// GetProviderRequest fetches one tenant-scoped LLM provider by identifier.
+message GetProviderRequest {
+  string provider_id = 1;
+}
+
+// GetProviderResponse returns the requested LLM provider without exposing secret material.
+message GetProviderResponse {
+  LlmProvider provider = 1;
+}
+
+// ListProvidersRequest queries tenant-scoped LLM providers with keyset pagination.
+message ListProvidersRequest {
+  optional bool enabled = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+  Protocol protocol = 5;
+}
+
+// ListProvidersResponse returns a page of tenant-scoped LLM providers.
+message ListProvidersResponse {
+  repeated LlmProvider items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+// GetModelCatalogRequest identifies one connection, not a conversation or turn.
+message GetModelCatalogRequest {
+  string provider_id = 1;
+}
+
+// GetModelCatalogResponse reports saved selection facts, not an execution grant.
+message GetModelCatalogResponse {
+  message Http {
+    // A configured default is not evidence of a discovered model.
+    string default_model = 1;
+    // Absent permits custom IDs. A present catalog is authoritative, even if empty.
+    ModelCatalog catalog = 2;
+  }
+
+  message Acp {
+    // The configured override is distinct from the peer's last observed value.
+    string default_model = 1;
+    // Absent if no model option was observed. Choices may be empty.
+    AcpConfigOption model_option = 2;
+  }
+
+  oneof catalog {
+    Http http = 1;
+    Acp acp = 2;
+  }
+}
+
+// UpdateProviderRequest updates display metadata, protocol settings, catalog, auth mode, enabled state, or encrypted secret.
+// Omitting api_key (or passing a whitespace-only api_key) while clear_secret is false preserves the stored secret.
+message UpdateProviderRequest {
+  reserved 3, 4, 5, 6, 13, 18;
+  reserved "openai", "anthropic", "gemini", "deepseek", "expected_generation", "gemini_generate_content";
+
+  string provider_id = 1;
+  optional string display_name = 2;
+  oneof protocol_config {
+    ResponsesProviderConfig responses = 14;
+    DeepSeekResponsesProviderConfig deep_seek_responses = 19;
+    ChatCompletionsProviderConfig chat_completions = 15;
+    MessagesProviderConfig messages = 16;
+    GeminiInteractionsProviderConfig gemini_interactions = 17;
+    AcpProviderConfig acp = 10;
+  }
+  optional string api_key = 7;
+  bool clear_secret = 8;
+  optional bool enabled = 9;
+  optional AuthMode auth_mode = 11;
+  // Omit to keep the catalog. An empty message replaces it with an empty catalog.
+  ModelCatalog model_catalog = 12;
+}
+
+// UpdateProviderResponse returns the updated LLM provider without exposing secret material.
+message UpdateProviderResponse {
+  LlmProvider provider = 1;
+  // Discover models after this update enabled an HTTP provider or invalidated
+  // its connection while enabled. An explicit catalog takes precedence.
+  bool discover_models = 2;
+}
+
+// DeleteProviderRequest permanently removes a tenant-scoped LLM provider configuration.
+message DeleteProviderRequest {
+  string provider_id = 1;
+}
+
+// DeleteProviderResponse confirms deletion of the LLM provider.
+message DeleteProviderResponse {}
+
+// ProbeProviderRequest tests live upstream connectivity and credential validity for a configured provider.
+message ProbeProviderRequest {
+  string provider_id = 1;
+  optional string model = 2;
+}
+
+// ProbeProviderResponse reports the outcome and latency of a live provider connectivity probe.
+message ProbeProviderResponse {
+  bool ok = 1;
+  string model = 2;
+  int64 ttft_ms = 3;
+  int64 elapsed_ms = 4;
+  string message = 5;
+}
+
+// RefreshModelCatalogRequest selects a saved provider without overriding its endpoint or credentials.
+message RefreshModelCatalogRequest {
+  string provider_id = 1;
+  // Optional models.dev catalog source key explicitly specified by the administrator.
+  // Empty keeps the default refresh without requesting any third-party catalog.
+  string models_dev_source = 2;
+}
+
+// RefreshModelCatalogResponse returns the updated provider without exposing secret material.
+message RefreshModelCatalogResponse {
+  LlmProvider provider = 1;
+  // Number of model context windows actually filled during this refresh.
+  int32 filled_context_windows = 2;
+}
+
+// LlmProviderService manages tenant-scoped LLM provider configurations and connectivity probes.
+service LlmProviderService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // CreateProvider registers a new tenant-scoped LLM provider.
+  rpc CreateProvider(CreateProviderRequest) returns (CreateProviderResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:write"
+    };
+  }
+
+  // GetProvider fetches one tenant-scoped LLM provider by ID.
+  rpc GetProvider(GetProviderRequest) returns (GetProviderResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:read"
+    };
+  }
+
+  // ListProviders returns keyset-paginated tenant-scoped LLM providers.
+  rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:read"
+    };
+  }
+
+  // GetModelCatalog reads the existing catalog without probing the provider or opening a turn.
+  rpc GetModelCatalog(GetModelCatalogRequest) returns (GetModelCatalogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:read"
+    };
+  }
+
+  // UpdateProvider modifies an existing tenant-scoped LLM provider.
+  rpc UpdateProvider(UpdateProviderRequest) returns (UpdateProviderResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:write"
+    };
+  }
+
+  // DeleteProvider removes an existing tenant-scoped LLM provider.
+  rpc DeleteProvider(DeleteProviderRequest) returns (DeleteProviderResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:write"
+    };
+  }
+
+  // ProbeProvider executes a minimal live request against a configured provider to verify credentials and latency.
+  rpc ProbeProvider(ProbeProviderRequest) returns (ProbeProviderResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:write"
+    };
+  }
+
+  // RefreshModelCatalog fetches and saves the model catalog using the provider's stored configuration.
+  rpc RefreshModelCatalog(RefreshModelCatalogRequest) returns (RefreshModelCatalogResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:write"
+    };
+  }
+}

@@ -1,0 +1,153 @@
+package sessionoperator
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"slices"
+	"testing"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+)
+
+func TestObserveRecordPreservesNoticeAndHidesSignature(t *testing.T) {
+	t.Parallel()
+	record := domain.CommitRecord{
+		CommitIndex: 3, PartIndex: 1, CommitType: domain.CommitTypeIndexEventNoSteer,
+		Payload: domain.FailureNoticePayload{Message: "Stopped", Cancelled: true},
+	}
+	got := observeRecord(record)
+	if got == nil || got.Message == nil || got.Message.Content != op.FailureNotice("Stopped") || got.Pos != record.Pos() {
+		t.Fatalf("unexpected failure notice: %+v", got)
+	}
+	if hidden := observeRecord(domain.CommitRecord{Payload: domain.AssistantFinalPayload{Signature: "opaque"}}); hidden != nil {
+		t.Fatalf("signature-only message: %+v", hidden)
+	}
+}
+
+func TestObservationProjectsOnlyCustomerSettingsAndUsage(t *testing.T) {
+	t.Parallel()
+	id := llm.NewProviderID()
+	settings := observeRecord(domain.CommitRecord{
+		CommitType: domain.CommitTypeSnapshotLlmSettings,
+		Payload: domain.LlmSettingsSnapshotPayload{
+			ProviderID: id, Protocol: llm.ProtocolMessages, Model: "model", ThinkingBudgetTokens: 2048,
+			ACPConfigOverrides: map[string]string{"private": "not visible"},
+		},
+	})
+	want := op.ObservedSettings{ProviderID: id, Protocol: llm.ProtocolMessages, Model: "model", ThinkingBudgetTokens: 2048}
+	if settings.CommitType != op.HistorySnapshotLlmSettings || settings.Settings == nil || *settings.Settings != want {
+		t.Fatalf("observed settings: %+v", settings)
+	}
+	usage := observeRecord(domain.CommitRecord{
+		CommitType: domain.CommitTypeLogProviderRequest,
+		Payload: domain.ProviderRequestLogPayload{
+			ProviderID: id, PrefixDigest: "hidden", EndpointDigest: "hidden", InputTokens: new(int64),
+		},
+	})
+	if usage.CommitType != op.HistoryLogProviderRequest || usage.Usage == nil || usage.Usage.ProviderID != id ||
+		usage.Usage.InputTokens == nil || *usage.Usage.InputTokens != 0 || usage.Usage.TotalTokens != nil {
+		t.Fatalf("unknown and zero token counts must remain distinct: %+v", usage)
+	}
+}
+
+func TestConversationLiveProjection(t *testing.T) {
+	t.Parallel()
+	owner, next := uuid.NewV7().String(), uuid.NewV7().String()
+	live := store.TurnSnapshot{MessageID: owner, Running: true, Phase: "unknown", Pending: []store.TurnControl{
+		{MessageID: uuid.NewV7().String(), ExpectedTurnClock: 1, Payload: `{"text":"committed"}`},
+		{MessageID: next, ExpectedTurnClock: 1, Payload: `{"text":"follow-up","predecessor":"` + owner + `"}`},
+	}}
+	var key store.TurnKey
+	actor := uuid.NewV7()
+	view := op.Observation{TurnClock: 2, Settings: op.ObservedSettings{Model: "saved"}}
+	if err := mergeLive(&view, key, actor, live, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []op.UserMessage{{MessageID: next, Text: "follow-up"}}
+	if !view.TurnOpen || view.Phase != "running" || view.ActiveMessageID != owner || !slices.Equal(view.Pending, want) || view.Settings.Model != "saved" {
+		t.Fatalf("live projection: %+v", view)
+	}
+	live.MessageID, live.Running = "", false
+	live.Pending[0] = store.TurnControl{MessageID: "internal:event"}
+	view = op.Observation{TurnClock: 2}
+	if err := mergeLive(&view, key, actor, live, nil); err != nil {
+		t.Fatal(err)
+	}
+	if view.ActiveMessageID != "" || view.Phase != "queued" || !slices.Equal(view.Pending, want) {
+		t.Fatalf("internal queue head: %+v", view)
+	}
+}
+
+func TestConversationBeforeCreation(t *testing.T) {
+	t.Parallel()
+	tenant, actor, conversation := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
+	id, err := turncontrol.SessionID(tenant, actor, conversation.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := store.TurnKey{TenantID: tenant, SessionID: id}
+	settings := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "selected"}
+	payload, err := json.Marshal(turncontrol.Input{Actor: actor, Conversation: conversation, Settings: &settings, Text: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := uuid.NewV7().String()
+	live := store.TurnSnapshot{Pending: []store.TurnControl{{MessageID: first, Payload: string(payload)}}}
+	missing := apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "not created")
+	var view op.Observation
+	if err = mergeLive(&view, key, actor, live, missing); err != nil {
+		t.Fatal(err)
+	}
+	if view.Initialized || !view.TurnOpen || view.CanAppend || view.ActiveMessageID != first || view.Phase != "queued" ||
+		view.Settings.ProviderID != settings.ProviderID || view.Settings.Model != settings.Model {
+		t.Fatalf("pending creation: %+v", view)
+	}
+	_ = apperrtest.RequireCode(t, mergeLive(&op.Observation{}, key, uuid.NewV7(), live, missing), public.CodeSessionNotFound)
+	if err = mergeLive(&op.Observation{}, key, actor, live, context.DeadlineExceeded); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lost read error: %v", err)
+	}
+	live.Pending[0].Payload = "{"
+	_ = apperrtest.RequireCode(t, mergeLive(&op.Observation{}, key, actor, live, nil), public.CodeInvalidPayload)
+}
+
+func TestStopWithAcceptedFollowUp(t *testing.T) {
+	t.Parallel()
+	svc := Operator{store: store.New()}
+	current := domain.Session{ID: public.NewSessionID(), TenantID: uuid.NewV7(), TurnOpen: true, TurnClock: 2}
+	live := store.TurnSnapshot{MessageID: uuid.NewV7().String(), Pending: []store.TurnControl{{
+		MessageID: uuid.NewV7().String(), ExpectedTurnClock: 2, Payload: `{"text":"next"}`,
+	}}}
+	r := dbtest.FakeReader()
+	if err := svc.checkStopHead(t.Context(), r, current, live); err != nil {
+		t.Fatalf("open turn with queued work: %v", err)
+	}
+	current.TurnOpen = false
+	_ = apperrtest.RequireCode(t, svc.checkStopHead(t.Context(), r, current, live), public.CodeClockConflict)
+	live.MessageID = ""
+	current.TurnClock++
+	_ = apperrtest.RequireCode(t, svc.checkStopHead(t.Context(), r, current, live), public.CodeClockConflict)
+}
+
+func TestDirectoryWithoutCoordination(t *testing.T) {
+	t.Parallel()
+	o := observer{svc: &Operator{store: store.New()}, tenant: uuid.NewV7(), actor: uuid.NewV7()}
+	items, err := o.summaries(t.Context(), dbtest.FakeReader(), nil)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("empty directory: %+v, %v", items, err)
+	}
+	conversation := uuid.NewV7().String()
+	ctx := customerContext(t.Context(), o.tenant, o.actor)
+	_ = apperrtest.RequireError(t, o.Observe(ctx, conversation, nil), apperr.KindPrecondition, public.CodeStoreFailed)
+	err = o.svc.StopTurn(ctx, o.tenant, o.actor, conversation, uuid.NewV7().String(), nil)
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeStoreFailed)
+}

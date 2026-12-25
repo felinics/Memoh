@@ -29,15 +29,15 @@ const (
 )
 
 type embeddedOSSStack struct {
-	infra     *benchlib.DurableInfra
-	appPool   *db.Pool
-	workPool  *db.Pool
-	redisCli  *redis.Client
-	asm       *bootstrap.Assembly
-	workerAsm *bootstrap.WorkerAssembly
-	workerCli *jobs.Client
-	pubSrv    *http.Server
-	baseURL   string
+	infra       *benchlib.DurableInfra
+	appPool     *db.Pool
+	workPool    *db.Pool
+	redisCli    *redis.Client
+	asm         *bootstrap.Assembly
+	workerAsm   *bootstrap.WorkerAssembly
+	workerDrain *jobs.DrainStop
+	pubSrv      *http.Server
+	baseURL     string
 }
 
 type benchEventSubscriberModule struct{}
@@ -70,9 +70,7 @@ func (s *embeddedOSSStack) Close(ctx context.Context) error {
 	if s.pubSrv != nil {
 		errs = append(errs, s.pubSrv.Shutdown(stopCtx))
 	}
-	if s.workerCli != nil {
-		errs = append(errs, s.workerCli.Stop(stopCtx))
-	}
+	errs = append(errs, s.workerDrain.Wait(stopCtx))
 	if s.workerAsm != nil {
 		errs = append(errs, s.workerAsm.Close())
 	}
@@ -132,12 +130,8 @@ func (s *embeddedOSSStack) assembleAndServe(ctx context.Context) error {
 	if err := s.assembleAPI(cfg, logger, ext); err != nil {
 		return err
 	}
-	workerCfg := jobs.DefaultWorkerConfig()
-	if err := s.assembleWorker(cfg, workerCfg, logger, ext); err != nil {
+	if err := s.startWorker(ctx, cfg, logger, ext); err != nil {
 		return err
-	}
-	if err := s.workerCli.Start(ctx); err != nil {
-		return fmt.Errorf("start River worker client: %w", err)
 	}
 	return s.startHTTPListeners(ctx, cfg, logger)
 }
@@ -166,9 +160,9 @@ func (s *embeddedOSSStack) assembleAPI(cfg bootstrap.APIConfig, logger *slog.Log
 	return nil
 }
 
-func (s *embeddedOSSStack) assembleWorker(
+func (s *embeddedOSSStack) startWorker(
+	ctx context.Context,
 	cfg bootstrap.APIConfig,
-	workerCfg jobs.WorkerConfig,
 	logger *slog.Logger,
 	ext bootstrap.Extension,
 ) error {
@@ -176,6 +170,8 @@ func (s *embeddedOSSStack) assembleWorker(
 	if err != nil {
 		return fmt.Errorf("new worker enqueuer: %w", err)
 	}
+	workerCfg := jobs.DefaultWorkerConfig()
+	workerCfg.Logger = logger
 	s.workerAsm, err = bootstrap.AssembleWorkersWithExtension(bootstrap.InfraDeps{
 		Pool:          s.workPool,
 		WorkerPool:    s.workPool,
@@ -184,6 +180,7 @@ func (s *embeddedOSSStack) assembleWorker(
 		Redis:         s.redisCli,
 		Logger:        logger,
 		Env:           cfg.Env,
+		Security:      &cfg.Security,
 		Worker:        &workerCfg,
 		I18N:          &cfg.I18N,
 		IAM:           &cfg.IAM,
@@ -192,10 +189,14 @@ func (s *embeddedOSSStack) assembleWorker(
 	if err != nil {
 		return fmt.Errorf("assemble OSS workers: %w", err)
 	}
-	s.workerCli, err = jobs.NewWorkerClient(s.workPool, s.workerAsm.Registry, workerCfg)
+	workerClient, err := jobs.NewWorkerClient(s.workPool, s.workerAsm.Registry, workerCfg)
 	if err != nil {
-		return fmt.Errorf("new River worker client: %w", err)
+		return fmt.Errorf("create OSS worker client: %w", err)
 	}
+	if err := workerClient.Start(context.WithoutCancel(ctx)); err != nil {
+		return fmt.Errorf("start OSS workers: %w", err)
+	}
+	s.workerDrain = jobs.NewDrainStop(workerClient, logger)
 	return nil
 }
 

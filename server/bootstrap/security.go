@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -21,17 +22,18 @@ const (
 	// disabling public gRPC reflection outside development environments.
 	TransportModePrivateNetwork = "private_network"
 
-	minSecuritySecretKeyLen       = 32
-	hkdfDomainIAMTOTPKey          = "bootstrap.iam.totp_encryption_key.v1"
-	hkdfDomainIAMOTPPepper        = "bootstrap.iam.otp_pepper.v1"
-	hkdfDomainPaginationCursorKey = "bootstrap.pagination.cursor_encryption_key.v1"
+	minSecuritySecretKeyLen          = 32
+	hkdfDomainIAMTOTPKey             = "bootstrap.iam.totp_encryption_key.v1"
+	hkdfDomainIAMOTPPepper           = "bootstrap.iam.otp_pepper.v1"
+	hkdfDomainPaginationCursorKey    = "bootstrap.pagination.cursor_encryption_key.v1"
+	hkdfDomainLLMRequestsProviderKey = "bootstrap.llmrequests.provider_key.v1"
 )
 
 // SecurityConfig decouples master-secret HKDF sub-key derivation and transport TLS policy from Env labels.
 type SecurityConfig struct {
 	// SecretKey is an optional 32+ character master secret from which omitted domain sub-keys
-	// (such as iam.totp_encryption_key, iam.otp_pepper, and security.pagination_cursor.encryption_key)
-	// are deterministically derived via HKDF-SHA256.
+	// (iam.totp_encryption_key, iam.otp_pepper, security.pagination_cursor.encryption_key, and
+	// llm_requests.secret_encryption_key) are deterministically derived via HKDF-SHA256.
 	SecretKey config.Secret `json:"secret_key,omitzero" doc:"Optional 32+ char master secret used to derive omitted domain sub-keys via HKDF-SHA256 (explicit sub-keys take precedence)"`
 	// TransportMode controls whether TLS/HTTPS transport checks are strictly enforced (strict_tls)
 	// or relaxed for trusted private/LAN/container networks (private_network).
@@ -83,7 +85,10 @@ func (c SecurityConfig) ValidateEnv(env string, isDev bool) error {
 	return errors.Join(errs...)
 }
 
-func deriveSecuritySubkeys(sec SecurityConfig, iamCfg iam.Config) (SecurityConfig, iam.Config, []string, error) {
+func deriveBaseSecuritySubkeys(
+	sec SecurityConfig,
+	iamCfg iam.Config,
+) (SecurityConfig, iam.Config, []string, error) {
 	if sec.SecretKey.IsEmpty() {
 		return sec, iamCfg, nil, nil
 	}
@@ -92,33 +97,69 @@ func deriveSecuritySubkeys(sec SecurityConfig, iamCfg iam.Config) (SecurityConfi
 		// Short keys are rejected by SecurityConfig.ValidateEnv instead of deriving sub-keys.
 		return sec, iamCfg, nil, nil
 	}
-	var derivedNames []string
+	derivedNames := make([]string, 0, 3)
 	if iamCfg.TOTPEncryptionKey.IsEmpty() && len(iamCfg.PreviousTOTPKeys) == 0 {
-		derived, err := crypto.DeriveSubkeyString(master, hkdfDomainIAMTOTPKey)
-		if err != nil {
-			return sec, iamCfg, nil, fmt.Errorf("bootstrap: derive iam.totp_encryption_key: %w", err)
+		if err := deriveSubkeyInto(master, hkdfDomainIAMTOTPKey, "iam.totp_encryption_key", &iamCfg.TOTPEncryptionKey, &derivedNames); err != nil {
+			return sec, iamCfg, nil, err
 		}
-		iamCfg.TOTPEncryptionKey = config.NewSecret(derived)
-		derivedNames = append(derivedNames, "iam.totp_encryption_key")
 	}
 	if iamCfg.OTPPepper.IsEmpty() {
-		derived, err := crypto.DeriveSubkeyString(master, hkdfDomainIAMOTPPepper)
-		if err != nil {
-			return sec, iamCfg, nil, fmt.Errorf("bootstrap: derive iam.otp_pepper: %w", err)
+		if err := deriveSubkeyInto(master, hkdfDomainIAMOTPPepper, "iam.otp_pepper", &iamCfg.OTPPepper, &derivedNames); err != nil {
+			return sec, iamCfg, nil, err
 		}
-		iamCfg.OTPPepper = config.NewSecret(derived)
-		derivedNames = append(derivedNames, "iam.otp_pepper")
 	}
 	if !sec.PaginationCursor.IsConfigured() && len(sec.PaginationCursor.PreviousKeys) == 0 {
-		derived, err := crypto.DeriveSubkeyString(master, hkdfDomainPaginationCursorKey)
-		if err != nil {
-			return sec, iamCfg, nil, fmt.Errorf("bootstrap: derive security.pagination_cursor.encryption_key: %w", err)
-		}
 		sec.PaginationCursor.KeyID = sec.PaginationCursor.EffectiveKeyID()
-		sec.PaginationCursor.EncryptionKey = config.NewSecret(derived)
-		derivedNames = append(derivedNames, "security.pagination_cursor.encryption_key")
+		if err := deriveSubkeyInto(master, hkdfDomainPaginationCursorKey, "security.pagination_cursor.encryption_key", &sec.PaginationCursor.EncryptionKey, &derivedNames); err != nil {
+			return sec, iamCfg, nil, err
+		}
 	}
 	return sec, iamCfg, derivedNames, nil
+}
+
+func deriveSecuritySubkeys(
+	sec SecurityConfig,
+	iamCfg iam.Config,
+	llmCfg agentsession.Config,
+) (SecurityConfig, iam.Config, agentsession.Config, []string, error) {
+	sec, iamCfg, derivedNames, err := deriveBaseSecuritySubkeys(sec, iamCfg)
+	if err != nil {
+		return sec, iamCfg, llmCfg, nil, err
+	}
+	llmCfg, llmDerived, err := deriveLLMRequestsSecretKey(sec, llmCfg)
+	if err != nil {
+		return sec, iamCfg, llmCfg, nil, err
+	}
+	derivedNames = append(derivedNames, llmDerived...)
+	return sec, iamCfg, llmCfg, derivedNames, nil
+}
+
+func deriveLLMRequestsSecretKey(sec SecurityConfig, llmCfg agentsession.Config) (agentsession.Config, []string, error) {
+	if sec.SecretKey.IsEmpty() {
+		return llmCfg, nil, nil
+	}
+	master := strings.TrimSpace(sec.SecretKey.ExposeSecret())
+	if len(master) < minSecuritySecretKeyLen {
+		// Short keys are rejected by SecurityConfig.ValidateEnv instead of deriving sub-keys.
+		return llmCfg, nil, nil
+	}
+	derivedNames := make([]string, 0, 1)
+	if llmCfg.SecretEncryptionKey.IsEmpty() && len(llmCfg.PreviousSecretEncryptionKeys) == 0 {
+		if err := deriveSubkeyInto(master, hkdfDomainLLMRequestsProviderKey, "llm_requests.secret_encryption_key", &llmCfg.SecretEncryptionKey, &derivedNames); err != nil {
+			return llmCfg, nil, err
+		}
+	}
+	return llmCfg, derivedNames, nil
+}
+
+func deriveSubkeyInto(master, hkdfDomain, fieldName string, dst *config.Secret, derivedNames *[]string) error {
+	derived, err := crypto.DeriveSubkeyString(master, hkdfDomain)
+	if err != nil {
+		return fmt.Errorf("bootstrap: derive %s: %w", fieldName, err)
+	}
+	*dst = config.NewSecret(derived)
+	*derivedNames = append(*derivedNames, fieldName)
+	return nil
 }
 
 func logDerivedSecurityKeys(logger *slog.Logger, component string, derivedKeys []string) {

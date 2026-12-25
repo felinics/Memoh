@@ -1,0 +1,50 @@
+// Package sessionoperator defines customer commands and observations for agent sessions.
+package sessionoperator
+
+import (
+	"context"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+)
+
+// Service accepts work for a customer. The tenant and actor must match the
+// authenticated customer on every call. Disconnecting never stops a turn.
+type Service interface {
+	// SubmitControl admits one input or control. A receipt does not prove execution.
+	// A nonempty admission with an error means dispatch failed after admission.
+	// If the result is uncertain, watch the original message rather than submitting again.
+	SubmitControl(ctx context.Context, req Submission) (Admission, error)
+	// WatchTurn reads output after an exclusive offset and waits for the named
+	// command's result. It never submits work. Only a nil error confirms success.
+	// A failed command identifies the watched ID in the settled_message_id error
+	// field. An observation error without that receipt does not settle the command.
+	WatchTurn(ctx context.Context, tenant, actor uuid.UUID, conversation, message, after string, emit func(Event) error) (Settlement, error)
+	// StopTurn cancels the named turn, or fails it with a caller-supplied message.
+	StopTurn(ctx context.Context, tenant, actor uuid.UUID, conversation, message string, failure *string) error
+	// GetConversation reads a history window, checked input receipts and current state.
+	GetConversation(ctx context.Context, tenant, actor uuid.UUID, req ConversationRequest) (Conversation, error)
+	// GetChatWork expands a bounded span referenced by a visible history item.
+	GetChatWork(ctx context.Context, tenant, actor uuid.UUID, req WorkRequest) (WorkPage, error)
+	// Observer binds subsequent directory and history reads to the current customer.
+	Observer(ctx context.Context, tenant, actor uuid.UUID) (Observer, error)
+}
+
+// Observer binds a customer's directory and conversation reads to the original
+// tenant and actor. Each call needs its own matching authenticated context.
+type Observer interface {
+	// ListConversations pages through this customer's conversations using an opaque token.
+	ListConversations(ctx context.Context, pageSize int32, token string) (ConversationPage, error)
+	// Observe emits replacement snapshots, starting with the current state.
+	Observe(ctx context.Context, conversation string, emit func(Observation) error) error
+	// State reads one observation without subscribing to further changes.
+	State(ctx context.Context, conversation string) (Observation, error)
+	// Index returns folded history before an exclusive position, optionally checking the revert clock.
+	Index(ctx context.Context, conversation string, expected *int64, before *public.CommitPos, pageSize int32) (IndexPage, error)
+	// History pages by whole groups, returning records in chronological order.
+	History(ctx context.Context, q HistoryRange, fromEnd bool, pageSize int32) (HistoryPage, error)
+	// Count includes all matching parts, even those without a visible message.
+	Count(ctx context.Context, q HistoryRange) (HistoryHead, int64, error)
+	// Usage sums all model requests within the selected bounds.
+	Usage(ctx context.Context, q HistoryRange) (HistoryHead, ConversationUsage, error)
+}

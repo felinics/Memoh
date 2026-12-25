@@ -4,6 +4,7 @@ import {
   GetMeResponseSchema,
   GetSiteMetaResponseSchema,
   GetUnreadCountResponseSchema,
+  ListConversationsResponseSchema,
   ListMyTenantsResponseSchema,
   ListOAuthIdentitiesResponseSchema,
   SiteCapabilitiesSchema,
@@ -20,6 +21,7 @@ import {
   accountClient,
   authClient,
   notificationClient,
+  observationClient,
   setActiveLocale,
   setActiveTenantId,
   siteClient,
@@ -27,7 +29,7 @@ import {
 } from '@memoh/portal';
 import { QueryClient } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOssRouter } from './router';
 
@@ -42,6 +44,7 @@ function createTestQueryClient() {
 
 describe('OSS host router composition', () => {
   beforeEach(() => {
+    vi.spyOn(observationClient, 'listConversations').mockResolvedValue(create(ListConversationsResponseSchema));
     setActiveLocale('en-US');
     setActiveTenantId(null);
     vi.spyOn(siteClient, 'getSiteMeta').mockResolvedValue(
@@ -106,7 +109,7 @@ describe('OSS host router composition', () => {
     queryClient.clear();
   });
 
-  it('renders clean blank sessions rail and opens core SettingsOverlay on canonical /settings/appearance', async () => {
+  it('exposes the session rail after closing the settings overlay at /settings/appearance', async () => {
     vi.spyOn(accountClient, 'getMe').mockResolvedValue(
       create(GetMeResponseSchema, {
         user: create(UserSchema, {
@@ -150,16 +153,19 @@ describe('OSS host router composition', () => {
       expect(container.querySelector('main h1')?.textContent).toBeTruthy();
     });
 
-    const sessionsRail = container.querySelector('[data-slot="sidebar-sessions-rail"]');
-    expect(sessionsRail?.childElementCount).toBe(0);
-
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('Appearance');
     expect(dialog.textContent).toContain('Account');
     expect(dialog.textContent).toContain('Team');
+    expect(dialog.textContent).toContain('Model providers');
     expect(dialog.textContent).toContain('Notifications');
     expect(dialog.textContent).toContain('About');
     expect(router.state.location.pathname).toBe('/settings/appearance');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    const chatLink = await screen.findByRole('link', { name: 'Session' });
+    expect(chatLink.getAttribute('href')).toBe('/chat');
+    expect(chatLink.closest('[data-slot="sidebar-sessions-rail"]')).toBeTruthy();
 
     queryClient.clear();
   });

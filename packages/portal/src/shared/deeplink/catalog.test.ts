@@ -25,7 +25,7 @@ import {
 
 describe('OSS deep-link catalog, parsers, and builders', () => {
   it('keeps route paths, sections, tabs, modals, anchors, and metadata catalog self-consistent', () => {
-    expect(OSS_SETTINGS_SECTIONS).toEqual(['account', 'team', 'notifications', 'appearance', 'about']);
+    expect(OSS_SETTINGS_SECTIONS).toEqual(['account', 'team', 'providers', 'notifications', 'appearance', 'about']);
     expect(OSS_NOTIFICATIONS_TABS).toEqual(['inbox', 'preferences']);
     expect(OSS_NOTIFICATIONS_FILTERS).toEqual(['all', 'unread']);
     expect(OSS_TENANT_MODALS).toEqual(['invite', 'create-team']);

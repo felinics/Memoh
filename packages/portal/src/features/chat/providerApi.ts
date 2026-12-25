@@ -1,0 +1,551 @@
+import {
+  AuthMode,
+  createClient,
+  LlmProviderService,
+  ProviderTransport,
+  type GetMeResponse,
+  type GetModelCatalogResponse,
+  type LlmProvider,
+  type RefreshModelCatalogResponse,
+} from '@memoh/api-sdk';
+import {
+  skipToken,
+  useIsMutating,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { isUnauthenticatedError } from '#shared/api/errors';
+import { portalQueryKeys } from '#shared/api/queryKeys';
+import { portalTransport } from '#shared/api/transport';
+import type { PortalMessages } from '#shared/i18n';
+import { useActiveTenantId, useActiveTenantUserId, useTenantStore } from '#shared/session/tenantStore';
+import { chatOptions, currentTenant, readForTenant } from './chatHistory';
+
+export type { LlmProvider };
+export const providerClient = createClient(LlmProviderService, portalTransport);
+
+export function providerKey(tenantId: string | null, userId: string | null) {
+  return [...portalQueryKeys.currentTenant(tenantId), 'chatProviders', userId] as const;
+}
+
+export function modelCatalogKey(tenantId: string | null, userId: string | null, providerId: string | undefined) {
+  return [...providerKey(tenantId, userId), 'models', providerId] as const;
+}
+
+function refreshKey(tenantId: string | null, userId: string | null) {
+  return [...providerKey(tenantId, userId), 'refresh'] as const;
+}
+
+type RefreshInput = { providerId: string; afterSave?: boolean; modelsDevSource?: string };
+
+function refreshProviderId(input: unknown) {
+  return input && typeof input === 'object' && 'providerId' in input && typeof input.providerId === 'string'
+    ? input.providerId
+    : undefined;
+}
+
+function useRefreshingProviders(tenantId: string | null, userId: string | null) {
+  return useMutationState({
+    filters: { mutationKey: refreshKey(tenantId, userId), exact: true, status: 'pending' },
+    select: ({ state }) => refreshProviderId(state.variables),
+  });
+}
+
+async function listProviders(tenantId: string, userId: string, signal: AbortSignal) {
+  const items: LlmProvider[] = [];
+  async function readPage(pageToken: string): Promise<LlmProvider[]> {
+    const page = await readForTenant({ tenantId, userId }, signal, (options) =>
+      providerClient.listProviders({ pageToken, pageSize: 100 }, options),
+    );
+    items.push(...page.items);
+    return page.nextPageToken ? readPage(page.nextPageToken) : items;
+  }
+  return readPage('');
+}
+
+export function useChatProviders() {
+  const tenantId = useActiveTenantId();
+  const userId = useActiveTenantUserId();
+  return useQuery({
+    queryKey: providerKey(tenantId, userId),
+    queryFn: tenantId && userId ? ({ signal }) => listProviders(tenantId, userId, signal) : skipToken,
+  });
+}
+
+type Providers = ReturnType<typeof useChatProviders>;
+
+export function useModelCatalog(providerId: string | undefined, kind: 'http' | 'acp') {
+  const tenantId = useActiveTenantId();
+  const userId = useActiveTenantUserId();
+  const client = useQueryClient();
+  const providersKey = providerKey(tenantId, userId);
+  const queryKey = modelCatalogKey(tenantId, userId, providerId);
+  const refreshing = useRefreshingProviders(tenantId, userId).includes(providerId ?? '');
+  const query = useQuery({
+    queryKey,
+    enabled: !refreshing,
+    queryFn:
+      tenantId && userId && providerId
+        ? ({ signal }) =>
+            readForTenant({ tenantId, userId }, signal, async (options) => {
+              const response: GetModelCatalogResponse = await providerClient.getModelCatalog({ providerId }, options);
+              if (response.catalog.case !== kind) throw new Error('Unexpected model catalog protocol');
+              return response.catalog;
+            })
+        : skipToken,
+  });
+
+  // A provider edit can invalidate both reads before the observers render again.
+  function matches(key: readonly unknown[], data: unknown) {
+    const state = client.getQueryState(key);
+    return state?.status === 'success' && !state.isInvalidated && state.fetchStatus === 'idle' && state.data === data;
+  }
+
+  return {
+    query,
+    isCurrent: (providers: Providers) => matches(providersKey, providers.data) && matches(queryKey, query.data),
+  };
+}
+
+export interface ModelSelection {
+  providerId: string;
+  // Only an omitted model follows the configured default. An empty custom ID is an unfinished edit.
+  model?: string;
+  custom?: boolean;
+  reasoningEffort?: string;
+  serviceTier?: string;
+}
+
+type ModelSpec = LlmProvider['models'][number];
+
+const effortLabels = new Map<string, (m: PortalMessages) => string>([
+  ['auto', (m) => m.chat_control_auto()],
+  ['none', (m) => m.chat_control_none()],
+  ['minimal', (m) => m.chat_control_minimal()],
+  ['low', (m) => m.chat_control_low()],
+  ['medium', (m) => m.chat_control_medium()],
+  ['high', (m) => m.chat_control_high()],
+  ['xhigh', (m) => m.chat_control_xhigh()],
+  ['max', (m) => m.chat_control_max()],
+]);
+
+const tierLabels = new Map<string, (m: PortalMessages) => string>([
+  ['default', (m) => m.chat_model_default()],
+  ['priority', (m) => m.chat_tier_fast()],
+  ['flex', (m) => m.chat_tier_flex()],
+  ['ultrafast', (m) => m.chat_tier_ultrafast()],
+]);
+
+export function modelOptions(protocol: HttpConfig['case'], spec?: ModelSpec) {
+  const effort = protocol !== 'messages' && spec?.supportsReasoning !== false ? spec?.effort : undefined;
+  const levels = (effort?.supportedLevels ?? []).flatMap((value) => {
+    const label = effortLabels.get(value);
+    return label ? [{ value, label }] : [];
+  });
+  const defaultLevel = levels.find(({ value }) => value === effort?.defaultLevel)?.value;
+  const tiers = protocol === 'responses' ? ['default', ...(spec?.serviceTiers ?? [])] : [];
+  return { levels, defaultLevel, tiers: tiers.filter((tier) => tierLabels.has(tier)) };
+}
+
+export function tierLabel(m: PortalMessages, tier: string) {
+  return tierLabels.get(tier)?.(m);
+}
+
+export function targetLabel(m: PortalMessages, target: HttpModel) {
+  const { model, effectiveLevel, serviceTier, unavailable } = target;
+  const provider = target.provider?.label;
+  const showOptions = !!model && !unavailable;
+  const effort = showOptions && effectiveLevel ? effortLabels.get(effectiveLevel)?.(m) : undefined;
+  const tier = showOptions && serviceTier && serviceTier !== 'default' ? tierLabel(m, serviceTier) : undefined;
+  const text = model ? [model, effort, tier, provider].filter(Boolean).join('\n') : m.chat_model_choose();
+  return { model, effort, tier, text };
+}
+
+function supportsChat(model: ModelSpec) {
+  return model.supportsTools !== false;
+}
+
+export function useHttpModel(
+  providers: Providers,
+  selection: ModelSelection | undefined,
+  purpose: 'chat' | 'bound' | 'probe',
+  thinkingBudgetTokens?: bigint,
+) {
+  const connections = useMemo(
+    () =>
+      (providers.data ?? []).flatMap((provider) => {
+        const config = httpConfig(provider);
+        if (!provider.enabled || !config || provider.capabilities?.transport !== ProviderTransport.HTTP) return [];
+        const available = !provider.hasModelCatalog || provider.models.some(supportsChat);
+        const protocol = config.case;
+        const needsRefresh =
+          protocol === 'deepSeekResponses' &&
+          !provider.models.some((spec) => supportsChat(spec) && modelOptions(protocol, spec).levels.length);
+        return [{ value: provider.id, label: provider.displayName, protocol, available, needsRefresh }];
+      }),
+    [providers.data],
+  );
+  const providerId = selection?.providerId ?? '';
+  const provider = connections.find((option) => option.value === providerId);
+  const { query, isCurrent } = useModelCatalog(provider?.value, 'http');
+  const http = query.data?.case === 'http' ? query.data.value : undefined;
+  const models = useMemo(() => {
+    if (!http?.catalog) return undefined;
+    const candidates = purpose === 'probe' ? http.catalog.models : http.catalog.models.filter(supportsChat);
+    return new Map(candidates.map((spec) => [spec.id, spec]));
+  }, [http, purpose]);
+  // The selected connection's catalog takes precedence over the list snapshot.
+  const providerOptions = connections.filter((option) =>
+    option === provider && http ? models?.size !== 0 : option.available,
+  );
+  const configured = http?.defaultModel ?? '';
+  const defaultModel = configured.trim() && (!models || models.has(configured)) ? configured : '';
+  const model = selection?.model ?? defaultModel;
+  const providersReady = providers.isSuccess && providers.fetchStatus === 'idle';
+  const ready =
+    providersReady && !!provider && query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
+  const spec = models?.get(model);
+  const allowed = !models || !!spec;
+  const protocol = provider?.protocol;
+  const deepSeek = protocol === 'deepSeekResponses';
+  const options = protocol && modelOptions(protocol, spec);
+  const { levels = [], defaultLevel, tiers = [] } = options ?? {};
+  const reasoningDisabled = spec?.supportsReasoning === false;
+  const invalidBudget = protocol === 'messages' && reasoningDisabled && (thinkingBudgetTokens ?? 0n) > 0n;
+  const reasoningEffort = selection?.reasoningEffort || undefined;
+  const serviceTier = selection?.serviceTier || undefined;
+  const listed = levels.some(({ value }) => value === reasoningEffort);
+  const selectedLevel = reasoningEffort === 'auto' && !listed ? undefined : reasoningEffort;
+  // Only DeepSeek substitutes the catalog default before dispatch.
+  const effectiveLevel = selectedLevel ?? (deepSeek ? defaultLevel : undefined);
+  const invalidLevel =
+    !!reasoningEffort &&
+    reasoningEffort !== 'auto' &&
+    !listed &&
+    (purpose !== 'bound' ||
+      deepSeek ||
+      protocol === 'messages' ||
+      (protocol === 'geminiInteractions' && reasoningEffort === 'none') ||
+      !!spec?.effort ||
+      reasoningDisabled);
+  const invalidTier = !!serviceTier && serviceTier !== 'default' && !tiers.includes(serviceTier);
+  // Probes cannot supply an explicit reasoning level.
+  const effortUnavailable =
+    ready && deepSeek && allowed && (!models || !!model) && (!levels.length || (purpose === 'probe' && !defaultLevel));
+  const unavailable =
+    (providersReady && !!selection && !provider) ||
+    (ready && (models?.size === 0 || (!!model && (!allowed || invalidTier || invalidLevel || invalidBudget))));
+  const valid = ready && !!model.trim() && !unavailable && !effortUnavailable && (!deepSeek || !!effectiveLevel);
+
+  return {
+    providers,
+    providersReady,
+    providerOptions,
+    provider,
+    providerId,
+    query,
+    models,
+    levels,
+    effectiveLevel,
+    reasoningEffort,
+    invalidBudget,
+    serviceTier,
+    invalidTier,
+    effortUnavailable,
+    defaultModel,
+    model,
+    custom: !!http && !models && (selection?.custom || !defaultModel || model !== defaultModel),
+    ready,
+    valid,
+    unavailable,
+    isCurrent: () => ready && isCurrent(providers),
+    canSubmit: () => valid && isCurrent(providers),
+  };
+}
+
+export type HttpModel = ReturnType<typeof useHttpModel>;
+
+// A different target resets omitted options on the server. On the same model,
+// omit unchanged options and explicitly clear settings withdrawn by the catalog.
+export function modelChange(bound: HttpModel, next: ModelSelection) {
+  const { providerId } = next;
+  const model = next.model?.trim();
+  if (!providerId || !model) return undefined;
+  let { reasoningEffort, serviceTier } = next;
+  if (providerId === bound.providerId && model === bound.model.trim()) {
+    if (reasoningEffort === bound.reasoningEffort) reasoningEffort = undefined;
+    if (!bound.levels.length && (bound.invalidBudget || (bound.reasoningEffort && bound.reasoningEffort !== 'auto'))) {
+      reasoningEffort = 'auto';
+    }
+    if (!serviceTier && bound.invalidTier && bound.provider?.protocol === 'responses') serviceTier = 'default';
+    if (serviceTier === (bound.serviceTier ?? 'default')) serviceTier = undefined;
+    if (!reasoningEffort && !serviceTier) return undefined;
+  }
+  return { providerId, model, reasoningEffort, serviceTier };
+}
+
+type ProviderOptions = ReturnType<typeof chatOptions>;
+
+interface ProviderMutationHandlers<Input, Output> {
+  onSuccess: (result: Output, input: Input) => void;
+  onError: (error: unknown, input: Input) => void;
+}
+
+function useProviderRequest<Input, Output>(
+  tenantId: string,
+  request: (input: Input, options: ProviderOptions) => Promise<Output>,
+  handlers: ProviderMutationHandlers<Input, Output>,
+) {
+  const cache = useQueryClient().getQueryCache();
+  const userId = useActiveTenantUserId();
+  return async (input: Input) => {
+    const me = cache.find<GetMeResponse>({ queryKey: portalQueryKeys.me });
+    if (!userId || me?.state.data?.user?.id !== userId) return;
+    const session = { tenantId, userId };
+    if (!currentTenant(session)) return;
+
+    // Saving and discovery outlive the settings panel, but never a change of principal.
+    const controller = new AbortController();
+    const stopTenant = useTenantStore.subscribe(() => {
+      if (!currentTenant(session)) controller.abort();
+    });
+    const stopUser = cache.subscribe(({ query, type }) => {
+      if (query === me && (type === 'removed' || me.state.data?.user?.id !== userId)) controller.abort();
+    });
+    try {
+      const result = await request(input, chatOptions(session, controller.signal));
+      if (!controller.signal.aborted) handlers.onSuccess(result, input);
+    } catch (error) {
+      // A previous session's 401 must not reach the portal's global mutation handler.
+      if (controller.signal.aborted) return;
+      if (!isUnauthenticatedError(error)) handlers.onError(error, input);
+      throw error;
+    } finally {
+      stopTenant();
+      stopUser();
+    }
+  };
+}
+
+export function useProviderMutation<Input, Output>(
+  tenantId: string,
+  request: (input: Input, options: ProviderOptions) => Promise<Output>,
+  handlers: ProviderMutationHandlers<Input, Output>,
+) {
+  const client = useQueryClient();
+  const mutationKey = [...providerKey(tenantId, useActiveTenantUserId()), 'write'];
+  const mutationFn = useProviderRequest(tenantId, request, handlers);
+  const mutation = useMutation({ mutationKey, gcTime: 0, mutationFn });
+  const pending = useIsMutating({ mutationKey });
+  return {
+    isPending: pending > 0,
+    variables: mutation.isPending ? mutation.variables : undefined,
+    async submit(input: Input) {
+      // Include double submits before React renders and saves still running after navigation.
+      if (client.isMutating({ mutationKey })) return;
+      await mutation.mutateAsync(input).catch(() => undefined);
+    },
+  };
+}
+
+export function useCatalogRefresh(
+  tenantId: string,
+  userId: string,
+  handlers: ProviderMutationHandlers<RefreshInput, RefreshModelCatalogResponse>,
+) {
+  const client = useQueryClient();
+  const mutationKey = refreshKey(tenantId, userId);
+  const refreshing = useRefreshingProviders(tenantId, userId);
+  const mutationFn = useProviderRequest<RefreshInput, RefreshModelCatalogResponse>(
+    tenantId,
+    ({ providerId, modelsDevSource }, options) =>
+      providerClient.refreshModelCatalog(modelsDevSource ? { providerId, modelsDevSource } : { providerId }, options),
+    handlers,
+  );
+
+  function refresh(input: RefreshInput) {
+    const { providerId, afterSave } = input;
+    // Check the mutation cache synchronously, including clicks before the next render.
+    const pending = client.isMutating({
+      mutationKey,
+      predicate: ({ state }) => refreshProviderId(state.variables) === providerId,
+    });
+    if (pending) return;
+    const queryKey = modelCatalogKey(tenantId, userId, providerId);
+    void client.cancelQueries({ queryKey, exact: true });
+    if (afterSave) void client.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
+    // A save can finish after the last settings observer has unsubscribed.
+    const mutation = client.getMutationCache().build(client, { mutationKey, mutationFn });
+    void mutation.execute(input).catch(() => undefined);
+  }
+
+  return { refresh, refreshing };
+}
+
+export const protocolFields = {
+  responses: 'responses',
+  deepSeekResponses: 'deep_seek_responses',
+  chatCompletions: 'chat_completions',
+  messages: 'messages',
+  geminiInteractions: 'gemini_interactions',
+} as const;
+
+type HttpConfig = Extract<LlmProvider['protocolConfig'], { case: keyof typeof protocolFields }>;
+
+export const deepSeekBaseUrl = 'https://api.deepseek.com';
+
+export function protocolLabels(m: PortalMessages) {
+  return {
+    responses: 'OpenAI Responses',
+    deepSeekResponses: 'DeepSeek Responses',
+    chatCompletions: m.chat_provider_chatCompletions(),
+    messages: 'Anthropic Messages',
+    geminiInteractions: 'Gemini Interactions',
+  } satisfies Record<HttpConfig['case'], string>;
+}
+
+function isHttpConfig(config?: LlmProvider['protocolConfig']): config is HttpConfig {
+  return !!config?.case && Object.hasOwn(protocolFields, config.case);
+}
+
+export function httpConfig(provider?: LlmProvider) {
+  const config = provider?.protocolConfig;
+  return isHttpConfig(config) ? config : undefined;
+}
+
+export function providerDefaults(provider?: LlmProvider) {
+  return {
+    displayName: provider?.displayName ?? '',
+    auth: provider?.authMode === AuthMode.NONE ? 'none' : 'key',
+    enabled: provider?.enabled ?? true,
+    clearSecret: false,
+    ...protocolDefaults(httpConfig(provider)),
+  };
+}
+
+function protocolDefaults(config?: HttpConfig) {
+  const store = config?.case === 'geminiInteractions' ? config.value.store : undefined;
+  return {
+    protocol: config?.case ?? 'responses',
+    baseUrl: config?.value.baseUrl || (config?.case === 'deepSeekResponses' ? deepSeekBaseUrl : ''),
+    defaultModel: config?.value.defaultModel ?? '',
+    store: store === undefined ? 'default' : String(store),
+    systemForDeveloper: config?.case === 'chatCompletions' && config.value.systemForDeveloper,
+    organization: config?.case === 'responses' || config?.case === 'chatCompletions' ? config.value.organization : '',
+    apiVersion: config?.case === 'messages' ? config.value.apiVersion : '',
+    betaHeaders: config?.case === 'messages' ? config.value.betaHeaders.join('\n') : '',
+  };
+}
+
+export type ProviderFields = ReturnType<typeof providerDefaults>;
+export interface SavedProvider {
+  provider?: LlmProvider;
+  providerId?: string;
+  discoverModels: boolean;
+}
+
+export function reconcileSavedCatalog(
+  client: QueryClient,
+  queryKey: ReturnType<typeof modelCatalogKey>,
+  { provider, discoverModels }: SavedProvider,
+) {
+  const filter = { queryKey, exact: true };
+  if (!discoverModels) {
+    // Even a rename can return a catalog replaced by another editor.
+    void client.resetQueries(filter);
+  } else if (!provider?.hasModelCatalog) {
+    // Discovery may fail. Never keep a previous connection's models as a fallback.
+    client.removeQueries(filter);
+  }
+}
+
+export function lines(value: string) {
+  return value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function protocolSettings(fields: ReturnType<typeof protocolDefaults>) {
+  const common = { baseUrl: fields.baseUrl.trim(), defaultModel: fields.defaultModel.trim() };
+  const organization = fields.organization.trim();
+  switch (fields.protocol) {
+    case 'responses':
+      return { case: 'responses', value: { ...common, organization } } as const;
+    case 'deepSeekResponses':
+      return { case: 'deepSeekResponses', value: common } as const;
+    case 'chatCompletions':
+      return {
+        case: 'chatCompletions',
+        value: { ...common, organization, systemForDeveloper: fields.systemForDeveloper },
+      } as const;
+    case 'messages':
+      return {
+        case: 'messages',
+        value: { ...common, apiVersion: fields.apiVersion.trim(), betaHeaders: lines(fields.betaHeaders) },
+      } as const;
+    case 'geminiInteractions': {
+      const store = fields.store === 'default' ? undefined : fields.store === 'true';
+      return { case: 'geminiInteractions', value: { ...common, store } } as const;
+    }
+    default:
+      throw new Error('Unsupported provider protocol');
+  }
+}
+
+export async function saveProvider(
+  options: ProviderOptions,
+  provider: LlmProvider | undefined,
+  fields: ProviderFields,
+  newKey: string | undefined,
+): Promise<SavedProvider | undefined> {
+  const displayName = fields.displayName.trim();
+  const authMode = fields.auth === 'none' ? AuthMode.NONE : AuthMode.API_KEY;
+  const apiKey = authMode === AuthMode.API_KEY && !fields.clearSecret ? newKey : undefined;
+  const { enabled } = fields;
+  const protocolConfig = protocolSettings(fields);
+  if (!provider) {
+    const result = await providerClient.createProvider(
+      { displayName, protocolConfig, enabled, authMode, apiKey },
+      options,
+    );
+    return { provider: result.provider, discoverModels: result.provider?.enabled ?? enabled };
+  }
+
+  const config = httpConfig(provider);
+  if (!config || config.case !== protocolConfig.case) throw new Error('Provider protocol cannot change');
+
+  // Compare only editable settings. A name-only edit must not replace a newer configuration.
+  const initial = protocolSettings(protocolDefaults(config));
+  const settingsChanged = JSON.stringify(protocolConfig) !== JSON.stringify(initial);
+  if (
+    !settingsChanged &&
+    displayName === provider.displayName &&
+    enabled === provider.enabled &&
+    authMode === provider.authMode &&
+    !apiKey &&
+    !fields.clearSecret
+  ) {
+    return undefined;
+  }
+  // Updates replace the whole oneof. Preserve internal settings without putting them in the form.
+  const updatedConfig = settingsChanged ? { ...config } : undefined;
+  if (updatedConfig) updatedConfig.value = { ...config.value, ...protocolConfig.value };
+  const result = await providerClient.updateProvider(
+    {
+      providerId: provider.id,
+      displayName: displayName !== provider.displayName ? displayName : undefined,
+      enabled: enabled !== provider.enabled ? enabled : undefined,
+      authMode: authMode !== provider.authMode ? authMode : undefined,
+      apiKey,
+      clearSecret: fields.clearSecret,
+      protocolConfig: updatedConfig,
+    },
+    options,
+  );
+  return { providerId: provider.id, ...result };
+}

@@ -41,6 +41,8 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		t.Fatalf("unexpected $id: %q", doc.ID)
 	}
 	wantTopLevelKeys := []string{
+		"agent_worker",
+		"agent_worker_db",
 		"cell_id",
 		"db",
 		"diagnostics",
@@ -50,6 +52,7 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		"i18n",
 		"iam",
 		"internal_rpc",
+		"llm_requests",
 		"migrator",
 		"notifications",
 		"public_http",
@@ -163,6 +166,32 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	if _, hasSMTP := doc.Defs["NotificationsSMTPConfig"]; hasSMTP {
 		t.Fatal("pure OSS config schema must not define NotificationsSMTPConfig")
 	}
+	llmProps := doc.Defs["AgentsessionConfig"].Properties
+	if llmProps["secret_encryption_key"] == nil || !llmProps["secret_encryption_key"].WriteOnly || llmProps["secret_encryption_key"].Default != nil {
+		t.Fatalf("expected write-only llm_requests.secret_encryption_key without default, got %+v", llmProps["secret_encryption_key"])
+	}
+	if llmProps["request_timeout"] == nil || llmProps["request_timeout"].Type != "string" || llmProps["request_timeout"].Pattern == "" || len(llmProps["request_timeout"].Examples) == 0 || llmProps["request_timeout"].Default != "1m0s" {
+		t.Fatalf("expected llm_requests.request_timeout duration default 1m0s with pattern and examples, got %+v", llmProps["request_timeout"])
+	}
+	if llmProps["default_page_size"] == nil || llmProps["default_page_size"].Default != int64(50) {
+		t.Fatalf("expected llm_requests.default_page_size default 50, got %+v", llmProps["default_page_size"])
+	}
+	agentWorkerProps := doc.Defs["AllInOneAgentWorkerConfig"].Properties
+	if agentWorkerProps["enabled"] == nil || agentWorkerProps["enabled"].Type != "boolean" || agentWorkerProps["enabled"].Default != false {
+		t.Fatalf("expected agent_worker.enabled boolean with false default, got %+v", agentWorkerProps["enabled"])
+	}
+	if agentWorkerProps["wakeup_river_schema"] != nil {
+		t.Fatalf("fixed agent_worker.wakeup_river_schema must not be exposed in JSON Schema, got %+v", agentWorkerProps["wakeup_river_schema"])
+	}
+	if agentWorkerProps["wakeup_workers"] == nil || agentWorkerProps["wakeup_workers"].Default != int64(16) {
+		t.Fatalf("expected agent_worker.wakeup_workers default 16, got %+v", agentWorkerProps["wakeup_workers"])
+	}
+	if agentWorkerProps["wakeup_timeout"] == nil || agentWorkerProps["wakeup_timeout"].Default != "10s" {
+		t.Fatalf("expected agent_worker.wakeup_timeout default 10s, got %+v", agentWorkerProps["wakeup_timeout"])
+	}
+	if agentWorkerProps["wakeup_max_attempts"] == nil || agentWorkerProps["wakeup_max_attempts"].Default != int64(5) {
+		t.Fatalf("expected agent_worker.wakeup_max_attempts default 5, got %+v", agentWorkerProps["wakeup_max_attempts"])
+	}
 
 	dirA := t.TempDir()
 	dirB := t.TempDir()
@@ -173,7 +202,7 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		t.Fatalf("exportConfigSchemas(dirB): %v", err)
 	}
 
-	for _, filename := range []string{"api.schema.json", "worker.schema.json", "allinone.schema.json"} {
+	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "allinone.schema.json"} {
 		rel := filepath.Join("schemas", filename)
 		bytesA, err := os.ReadFile(filepath.Join(dirA, rel))
 		if err != nil {
@@ -201,8 +230,8 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 		t.Fatalf("exportConfigSchemas: %v", err)
 	}
 
-	compiled := make(map[string]*jsonschema.Schema, 3)
-	for _, filename := range []string{"api.schema.json", "worker.schema.json", "allinone.schema.json"} {
+	compiled := make(map[string]*jsonschema.Schema, 4)
+	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "allinone.schema.json"} {
 		raw, err := os.ReadFile(filepath.Join(outDir, "schemas", filename))
 		if err != nil {
 			t.Fatalf("read exported %s: %v", filename, err)
@@ -299,6 +328,26 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 			name:       "null_pointer_int_field",
 			schemaFile: "api.schema.json",
 			yamlBody:   "env: local\niam:\n  pat_rotation_grace_minutes: null\n",
+		},
+		{
+			name:       "cross_process_public_http_in_agent_worker",
+			schemaFile: "agent-worker.schema.json",
+			yamlBody:   "env: local\npublic_http:\n  addr: \":18080\"\n",
+		},
+		{
+			name:       "cross_process_worker_in_agent_worker",
+			schemaFile: "agent-worker.schema.json",
+			yamlBody:   "env: local\nworker:\n  default_queue_workers: 8\n",
+		},
+		{
+			name:       "fixed_wakeup_river_schema_in_agent_worker",
+			schemaFile: "agent-worker.schema.json",
+			yamlBody:   "env: local\nagent_worker:\n  wakeup_river_schema: custom_jobs\n",
+		},
+		{
+			name:       "cross_process_llm_requests_in_worker",
+			schemaFile: "worker.schema.json",
+			yamlBody:   "env: local\nllm_requests:\n  request_timeout: 1m\n",
 		},
 	}
 

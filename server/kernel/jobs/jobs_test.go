@@ -837,9 +837,15 @@ func TestMigrateWithConfigValidationAndPoolConfig(t *testing.T) {
 		{EnqueuerRoles: []string{"123_starts_digit"}},
 		{ReadOnlyRoles: []string{""}},
 	} {
+		if err := badOpts.Validate(); err == nil {
+			t.Fatalf("expected MigrateOptions.Validate to reject %+v", badOpts)
+		}
 		if err := MigrateWithConfig(t.Context(), cfg, badOpts); err == nil {
 			t.Fatalf("expected MigrateWithConfig to reject invalid MigrateOptions %+v", badOpts)
 		}
+	}
+	if err := (MigrateOptions{}).Validate(); err != nil {
+		t.Fatalf("expected default MigrateOptions.Validate() = nil, got %v", err)
 	}
 
 	// Default schema + lock namespace resolution.
@@ -1259,4 +1265,54 @@ func TestDiscardReconcilerLeaseCoversFullBatchAndMetadataHelpers(t *testing.T) {
 	if gotExplicitErr == nil || gotExplicitErr.Error() != "upstream timeout" {
 		t.Fatalf("extractLastAttemptError with attempt error = %v, want upstream timeout", gotExplicitErr)
 	}
+}
+
+func TestClientStopContextPreservesExpiredDeadlineAndDetachesCancel(t *testing.T) {
+	t.Parallel()
+
+	c := &Client{drainTimeout: 15 * time.Second}
+
+	t.Run("preserves_expired_deadline_without_refreshing", func(t *testing.T) {
+		t.Parallel()
+		expiredCtx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		stopCtx, stopCancel := c.stopContext(expiredCtx)
+		defer stopCancel()
+
+		if !errors.Is(stopCtx.Err(), context.DeadlineExceeded) {
+			t.Fatalf("stopContext(expiredCtx).Err() = %v, want context.DeadlineExceeded", stopCtx.Err())
+		}
+	})
+
+	t.Run("preserves_active_deadline", func(t *testing.T) {
+		t.Parallel()
+		activeCtx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		wantDeadline, _ := activeCtx.Deadline()
+
+		stopCtx, stopCancel := c.stopContext(activeCtx)
+		defer stopCancel()
+
+		gotDeadline, ok := stopCtx.Deadline()
+		if !ok || !gotDeadline.Equal(wantDeadline) {
+			t.Fatalf("stopContext(activeCtx) deadline = (%v, %v), want %v", gotDeadline, ok, wantDeadline)
+		}
+	})
+
+	t.Run("detaches_sigterm_cancel_and_applies_drain_timeout", func(t *testing.T) {
+		t.Parallel()
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		stopCtx, stopCancel := c.stopContext(canceledCtx)
+		defer stopCancel()
+
+		if stopCtx.Err() != nil {
+			t.Fatalf("stopContext(canceledCtx).Err() = %v, want nil", stopCtx.Err())
+		}
+		if deadline, ok := stopCtx.Deadline(); !ok || time.Until(deadline) <= 0 {
+			t.Fatalf("expected positive drain deadline, got (%v, %v)", deadline, ok)
+		}
+	})
 }

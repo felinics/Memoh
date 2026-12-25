@@ -731,7 +731,7 @@ func isPGSystemCatalogRef(ref sqllex.TableRef) bool {
 	return ref.Schema == "" && strings.HasPrefix(strings.ToLower(ref.Table), "pg_")
 }
 
-func checkCrossDomainForeignKeysAST(stmts []parsedMigrationStmt, displayPath string) []Violation {
+func checkCrossDomainForeignKeysAST(stmts []parsedMigrationStmt, displayPath string, cfg Config) []Violation {
 	var violations []Violation
 	for _, s := range stmts {
 		if s.node == nil {
@@ -739,20 +739,20 @@ func checkCrossDomainForeignKeysAST(stmts []parsedMigrationStmt, displayPath str
 		}
 		if cs := s.node.GetCreateStmt(); cs != nil {
 			srcRef := rangeVarRef(cs.GetRelation())
-			violations = append(violations, checkFKConstraintsInNode(srcRef, s.node, displayPath)...)
+			violations = append(violations, checkFKConstraintsInNode(srcRef, s.node, displayPath, cfg)...)
 			continue
 		}
 		if ats := s.node.GetAlterTableStmt(); ats != nil && ats.GetObjtype() == pg_query.ObjectType_OBJECT_TABLE {
 			srcRef := rangeVarRef(ats.GetRelation())
-			violations = append(violations, checkFKConstraintsInNode(srcRef, s.node, displayPath)...)
+			violations = append(violations, checkFKConstraintsInNode(srcRef, s.node, displayPath, cfg)...)
 		}
 	}
 	return violations
 }
 
-func checkFKConstraintsInNode(srcRef sqllex.TableRef, node *pg_query.Node, displayPath string) []Violation {
+func checkFKConstraintsInNode(srcRef sqllex.TableRef, node *pg_query.Node, displayPath string, cfg Config) []Violation {
 	srcSchema := srcRef.NormSchema()
-	srcPrefix := tableOwnerPrefix(srcRef.Table)
+	srcOwnerKey, srcOwnerLabel := tableFKOwner(srcSchema, srcRef.Table, cfg)
 	var violations []Violation
 
 	walkAST(node, func(n any) bool {
@@ -772,8 +772,8 @@ func checkFKConstraintsInNode(srcRef sqllex.TableRef, node *pg_query.Node, displ
 			})
 		}
 		targetSchema := targetRef.NormSchema()
-		targetPrefix := tableOwnerPrefix(targetRef.Table)
-		if srcSchema == targetSchema && srcPrefix != "" && srcPrefix == targetPrefix {
+		targetOwnerKey, targetOwnerLabel := tableFKOwner(targetSchema, targetRef.Table, cfg)
+		if srcSchema == targetSchema && srcOwnerKey != "" && srcOwnerKey == targetOwnerKey {
 			return true
 		}
 		violations = append(violations, Violation{
@@ -781,12 +781,29 @@ func checkFKConstraintsInNode(srcRef sqllex.TableRef, node *pg_query.Node, displ
 			File:  displayPath,
 			Message: fmt.Sprintf(
 				"cross-domain foreign key is forbidden: table %q (owner %q) must not reference %q (owner %q)",
-				srcRef.Canonical(), srcPrefix, targetRef.Canonical(), targetPrefix,
+				srcRef.Canonical(), srcOwnerLabel, targetRef.Canonical(), targetOwnerLabel,
 			),
 		})
 		return true
 	})
 	return violations
+}
+
+func tableFKOwner(schema, table string, cfg Config) (string, string) {
+	if strings.EqualFold(strings.TrimSpace(table), tableSysEventInbox) {
+		return "prefix:" + tableSysEventInbox, tableSysEventInbox
+	}
+	if owner, owned := cfg.explicitTableOwner(schema, table); owned {
+		return "domain:" + owner, owner
+	}
+	if owner, matched := cfg.prefixTableOwner(schema, table); matched {
+		return "domain:" + owner, owner
+	}
+	prefix := tableOwnerPrefix(table)
+	if prefix == "" {
+		return "", ""
+	}
+	return "prefix:" + prefix, prefix
 }
 
 func tableOwnerPrefix(tableName string) string {

@@ -2,10 +2,13 @@ package app_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/config"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 )
@@ -93,5 +96,120 @@ func TestRiverMigrateOptionsLeastPrivilegeSplit(t *testing.T) {
 		!slices.Equal(isoOpts.EnqueuerRoles, []string{"role_app_tenant", "role_admin_rw"}) ||
 		!slices.Equal(isoOpts.ReadOnlyRoles, []string{"role_admin_ro", "role_admin_rw", "role_system_ro"}) {
 		t.Fatalf("unexpected isolated migrate roles: %+v", isoOpts)
+	}
+}
+
+func TestMigrateRiverSchemasValidation(t *testing.T) {
+	t.Parallel()
+
+	validMig := db.DefaultMigrateConfig()
+	validMig.DSN = config.NewSecret("postgres://role_migrator:pw@127.0.0.1:5432/app?sslmode=disable")
+
+	if err := app.MigrateRiverSchemas(t.Context(), validMig); err != nil {
+		t.Fatalf("MigrateRiverSchemas with no targets = %v, want nil", err)
+	}
+
+	cases := []struct {
+		name    string
+		mig     db.MigrateConfig
+		targets []app.RiverSchemaTarget
+		wantErr string
+	}{
+		{
+			name: "rejects_duplicate_explicit_schema",
+			mig:  validMig,
+			targets: []app.RiverSchemaTarget{
+				{Name: "primary", Options: app.RiverMigrateOptions()},
+				{Name: "secondary", Options: jobs.MigrateOptions{Schema: "public"}},
+			},
+			wantErr: `duplicate river migration schema "public"`,
+		},
+		{
+			name: "rejects_implicit_public_collision",
+			mig:  validMig,
+			targets: []app.RiverSchemaTarget{
+				{Options: jobs.MigrateOptions{}},
+				{Name: "explicit_public", Options: jobs.MigrateOptions{Schema: "public"}},
+			},
+			wantErr: `duplicate river migration schema "public"`,
+		},
+		{
+			name: "rejects_whitespace_padded_collision",
+			mig:  validMig,
+			targets: []app.RiverSchemaTarget{
+				{Name: "first", Options: jobs.MigrateOptions{Schema: "isolated_jobs"}},
+				{Name: "second", Options: jobs.MigrateOptions{Schema: " isolated_jobs "}},
+			},
+			wantErr: `duplicate river migration schema "isolated_jobs"`,
+		},
+		{
+			name: "rejects_invalid_target_options_up_front",
+			mig:  validMig,
+			targets: []app.RiverSchemaTarget{
+				{Name: "primary", Options: app.RiverMigrateOptions()},
+				{Name: "bad", Options: jobs.MigrateOptions{Schema: "Bad-Schema"}},
+			},
+			wantErr: `migrate river schema "Bad-Schema" (bad)`,
+		},
+		{
+			name: "rejects_invalid_migrate_config",
+			mig:  db.DefaultMigrateConfig(),
+			targets: []app.RiverSchemaTarget{
+				{Name: "primary", Options: app.RiverMigrateOptions()},
+			},
+			wantErr: "dsn",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := app.MigrateRiverSchemas(t.Context(), tc.mig, tc.targets...)
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.wantErr)) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestRiverMigrationFingerprintStability(t *testing.T) {
+	t.Parallel()
+
+	if got := app.RiverMigrationFingerprint(); got != "" {
+		t.Fatalf("RiverMigrationFingerprint() = %q, want empty string", got)
+	}
+
+	primary := app.RiverMigrateOptions()
+	isolated := jobs.MigrateOptions{
+		Schema:        "isolated_jobs",
+		LockNamespace: app.RiverLockNamespace,
+		WorkerRoles:   []string{"role_worker"},
+		EnqueuerRoles: []string{"role_app_tenant"},
+		ReadOnlyRoles: []string{"role_admin_ro", "role_system_ro"},
+	}
+
+	if got, want := app.RiverMigrationFingerprint(primary), jobs.MigrateOptionsFingerprint(primary); got != want {
+		t.Fatalf("single target fingerprint = %q, want %q", got, want)
+	}
+
+	fpAB := app.RiverMigrationFingerprint(primary, isolated)
+	fpBA := app.RiverMigrationFingerprint(isolated, primary)
+	if fpAB != fpBA {
+		t.Fatalf("fingerprint must be order-independent: %q != %q", fpAB, fpBA)
+	}
+	if !strings.Contains(fpAB, ":") {
+		t.Fatalf("expected multi-target fingerprint to combine parts, got %q", fpAB)
+	}
+	if got := app.RiverMigrationFingerprint(primary, primary); got != jobs.MigrateOptionsFingerprint(primary) {
+		t.Fatalf("duplicate target fingerprint = %q, want deduplicated %q", got, jobs.MigrateOptionsFingerprint(primary))
+	}
+
+	modified := isolated
+	modified.EnqueuerRoles = []string{"role_app_tenant", "role_admin_rw"}
+	if fpMod := app.RiverMigrationFingerprint(primary, modified); fpMod == fpAB {
+		t.Fatalf("role grant change must change fingerprint: both %q", fpMod)
 	}
 }

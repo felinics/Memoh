@@ -4,14 +4,15 @@ import { formatFallbackDomainTitle } from '#shared/lib/credentialScopes';
 /**
  * Built-in OSS credential scope domains.
  * Kept in 1:1 parity with OSS backend customer-grantable permission domains.
+ * The agentsession directory owns both the agentsession and llmrequests domains.
  */
-export const OSS_SCOPE_DOMAINS = ['iam', 'notifications'] as const;
+export const OSS_SCOPE_DOMAINS = ['iam', 'notifications', 'agentsession', 'llmrequests'] as const;
 
 export type OssScopeDomain = (typeof OSS_SCOPE_DOMAINS)[number];
 
 /**
  * Built-in OSS customer-grantable credential scopes (PAT and Tenant API Key).
- * Kept in 1:1 parity with OSS backend IAM and Notifications permission constants.
+ * Kept in 1:1 parity with OSS backend IAM, Notifications, and AgentSession permission constants.
  */
 export const OSS_GRANTABLE_SCOPES = [
   'iam:self:read',
@@ -26,6 +27,9 @@ export const OSS_GRANTABLE_SCOPES = [
   'iam:tenant_key:manage',
   'notifications:inbox:read',
   'notifications:inbox:write',
+  'agentsession:chat:use',
+  'llmrequests:providers:read',
+  'llmrequests:providers:write',
 ] as const;
 
 export type OssGrantableScope = (typeof OSS_GRANTABLE_SCOPES)[number];
@@ -67,6 +71,8 @@ export interface FormatScopeLabelOptions {
 const DOMAIN_MESSAGE_RECORD: Readonly<Record<OssScopeDomain, (m: PortalMessages) => string>> = {
   iam: (m) => m.credential_scopeGroup_iam(),
   notifications: (m) => m.credential_scopeGroup_notifications(),
+  agentsession: (m) => m.credential_scopeGroup_agentsession(),
+  llmrequests: (m) => m.credential_scopeGroup_llmrequests(),
 };
 
 const SCOPE_MESSAGE_RECORD: Readonly<Record<OssGrantableScope, (m: PortalMessages) => string>> = {
@@ -82,6 +88,9 @@ const SCOPE_MESSAGE_RECORD: Readonly<Record<OssGrantableScope, (m: PortalMessage
   'iam:tenant_key:manage': (m) => m.credential_scope_iam_tenant_key_manage(),
   'notifications:inbox:read': (m) => m.credential_scope_notifications_inbox_read(),
   'notifications:inbox:write': (m) => m.credential_scope_notifications_inbox_write(),
+  'agentsession:chat:use': (m) => m.credential_scope_agentsession_chat_use(),
+  'llmrequests:providers:read': (m) => m.credential_scope_llmrequests_providers_read(),
+  'llmrequests:providers:write': (m) => m.credential_scope_llmrequests_providers_write(),
 };
 
 const DOMAIN_LOOKUP = new Map<string, (m: PortalMessages) => string>(Object.entries(DOMAIN_MESSAGE_RECORD));
@@ -113,7 +122,7 @@ export function lookupScopeDomainLabel(domain: string, options?: FormatScopeDoma
 }
 
 /**
- * Formats a credential scope domain identifier (e.g. iam, notifications)
+ * Formats a credential scope domain identifier (e.g. iam, notifications, agentsession, llmrequests)
  * into a localized title, falling back to a readable title for unknown domains.
  */
 export function formatScopeDomainLabel(domain: string, options?: FormatScopeDomainOptions): string {

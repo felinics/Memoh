@@ -35,6 +35,10 @@ func TestResetMFACommandValidationAndSummary(t *testing.T) {
 		t.Fatalf("unexpected positional arg exit code = %d, want 2", code)
 	}
 
+	setOperatorPoolEnv(t)
+	if _, err := loadOSSConfig(""); err != nil {
+		t.Fatalf("single-DSN Redis config with agent_worker disabled should validate with max_conns=28, got %v", err)
+	}
 	const targetEmail = "owner@example.com"
 	var gotEmail string
 	stdout.Reset()
@@ -47,6 +51,9 @@ func TestResetMFACommandValidationAndSummary(t *testing.T) {
 		func(_ context.Context, cfg bootstrap.AllInOneConfig, email string, _ *slog.Logger) (iampub.MFAResetResult, error) {
 			if cfg.DB.DSN.IsEmpty() {
 				t.Error("expected loaded DB DSN in reset-mfa runner")
+			}
+			if !cfg.Redis.Enabled() || cfg.DB.MaxConns != 28 {
+				t.Error("operator must receive the original Redis and pool settings")
 			}
 			gotEmail = email
 			return iampub.MFAResetResult{TOTPRemoved: true, PasskeysRemoved: 2, RecoveryCodesRevoked: 7, SessionsRevoked: 3}, nil
@@ -79,5 +86,19 @@ func TestResetMFACommandValidationAndSummary(t *testing.T) {
 	)
 	if failCode != 1 || !strings.Contains(stderr.String(), "user not found") || stdout.Len() != 0 {
 		t.Fatalf("unexpected failure handling: code=%d stdout=%q stderr=%q", failCode, stdout.String(), stderr.String())
+	}
+
+	t.Setenv("MEMOH_DB__MAX_CONNS", "22")
+	stderr.Reset()
+	code = runResetMFAWithRunner(t.Context(), []string{"-email", targetEmail}, &stdout, &stderr, unexpectedRunner)
+	if code != 1 || !strings.Contains(stderr.String(), "minimum 23") {
+		t.Fatalf("expected shared queue capacity check, got code=%d stderr=%q", code, stderr.String())
+	}
+
+	// Explicitly opting in to the embedded AgentCore wakeup worker enforces its additional pool headroom.
+	t.Setenv("MEMOH_DB__MAX_CONNS", "28")
+	t.Setenv("MEMOH_AGENT_WORKER__ENABLED", "true")
+	if _, err := loadOSSConfig(""); err == nil || !strings.Contains(err.Error(), "minimum 32") {
+		t.Fatalf("enabling agent_worker on single-DSN pool should require minimum 32 conns, got %v", err)
 	}
 }

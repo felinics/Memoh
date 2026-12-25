@@ -30,6 +30,76 @@ func TestAllowedTablePrefixMapping(t *testing.T) {
 	}
 }
 
+func TestAgentSessionForeignKeys(t *testing.T) {
+	t.Parallel()
+
+	cfg := defaultConfig(t)
+	for _, tc := range []struct{ source, target, wantCheck string }{
+		{"public.agent_session_commits", "public.agent_sessions", ""},
+		{"public.agent_sessions", "public.llm_providers", ""},
+		{"public.agent_tasks", "public.agent_sessions", "check4_cross_domain_fk"},
+		{"public.llm_providers", "public.llm_models", "check4_cross_domain_fk"},
+		{"extension.agent_tasks", "extension.agent_sessions", ""},
+		{"extension.agent_sessions", "public.agent_sessions", "check4_cross_domain_fk"},
+	} {
+		t.Run(tc.source+"_to_"+tc.target, func(t *testing.T) {
+			t.Parallel()
+			sql := "CREATE TABLE " + tc.source + " (id UUID REFERENCES " + tc.target + "(id));"
+			_, stmts, violations := parseMigrationSection(sql, "fk.sql")
+			assertViolationMatch(t, violations, "")
+			assertViolationMatch(t, checkCrossDomainForeignKeysAST(stmts, "fk.sql", cfg), tc.wantCheck)
+		})
+	}
+}
+
+func TestDeclarativeTablesForeignKeysAndQueries(t *testing.T) {
+	t.Parallel()
+
+	cfg := fixtureConfig(t, `{"domains":{"customdom":{"tables":["alpha_items","alpha_events","beta_configs","sessions","commits"]},"hybrid":{"prefix":"hyb_","tables":["legacy_items"]}}}`)
+
+	for _, tc := range []struct {
+		source, target, wantCheck string
+		wantMsgSubstr             string
+	}{
+		{"public.alpha_events", "public.alpha_items", "", ""},
+		{"public.alpha_items", "public.beta_configs", "", ""},
+		{"public.sessions", "public.commits", "", ""},
+		{"public.hyb_records", "public.legacy_items", "", ""},
+		{"public.alpha_other", "public.alpha_items", "check4_cross_domain_fk", `(owner "alpha_") must not reference "alpha_items" (owner "customdom")`},
+		{"public.beta_configs", "public.beta_other", "check4_cross_domain_fk", `(owner "customdom") must not reference "beta_other" (owner "beta_")`},
+		{"public.sessions", "public.legacy_items", "check4_cross_domain_fk", `(owner "customdom") must not reference "legacy_items" (owner "hybrid")`},
+		{"extension.alpha_other", "extension.alpha_items", "", ""},
+	} {
+		t.Run("fk/"+tc.source+"_to_"+tc.target, func(t *testing.T) {
+			t.Parallel()
+			sql := "CREATE TABLE " + tc.source + " (id UUID REFERENCES " + tc.target + "(id));"
+			_, stmts, violations := parseMigrationSection(sql, "fk.sql")
+			assertViolationMatch(t, violations, "")
+			got := checkCrossDomainForeignKeysAST(stmts, "fk.sql", cfg)
+			assertViolationMatch(t, got, tc.wantCheck)
+			if tc.wantMsgSubstr != "" && (len(got) != 1 || !strings.Contains(got[0].Message, tc.wantMsgSubstr)) {
+				t.Fatalf("FK violation = %v, want message containing %q", got, tc.wantMsgSubstr)
+			}
+		})
+	}
+
+	for _, tc := range []struct{ domain, table, wantCheck string }{
+		{"customdom", "public.alpha_items", ""},
+		{"customdom", "public.alpha_events", ""},
+		{"customdom", "public.beta_configs", ""},
+		{"alpha", "public.alpha_items", "check2_cross_domain_table"},
+		{"beta", "public.beta_configs", "check2_cross_domain_table"},
+		{"customdom", "public.alpha_other", "check2_cross_domain_table"},
+		{"customdom", "public.customdom_extra", "check2_cross_domain_table"},
+	} {
+		t.Run("query/"+tc.domain+"/"+tc.table, func(t *testing.T) {
+			t.Parallel()
+			got := lintDomainQueryFile(tc.domain, "SELECT id FROM "+tc.table, "query.sql", true, cfg)
+			assertViolationMatch(t, got, tc.wantCheck)
+		})
+	}
+}
+
 func TestLintMigrationsCases(t *testing.T) {
 	t.Parallel()
 
@@ -1293,6 +1363,47 @@ $$;
 	}
 }
 
+func TestAgentSessionQueryOwnership(t *testing.T) {
+	t.Parallel()
+
+	cfg := defaultConfig(t)
+	ext := fixtureConfig(t, `{"domains":{"agentsession":{"schema":"extension","prefix":"agent_"}}}`)
+	for _, tc := range []struct {
+		cfg                      Config
+		domain, table, wantCheck string
+	}{
+		{cfg, "agentsession", "public.agent_sessions", ""},
+		{cfg, "agentsession", "public.agent_session_commits", ""},
+		{cfg, "agentsession", "public.llm_providers", ""},
+		{cfg, "agent", "public.agent_sessions", "check2_cross_domain_table"},
+		{cfg, "agent", "public.agent_session_commits", "check2_cross_domain_table"},
+		{cfg, "llm", "public.llm_providers", "check2_cross_domain_table"},
+		{cfg, "agentsession", "public.agent_tasks", "check2_cross_domain_table"},
+		{cfg, "agentsession", "public.llm_models", "check2_cross_domain_table"},
+		{ext, "agentsession", "extension.agent_sessions", ""},
+		{ext, "agentsession", "extension.llm_providers", "check2_cross_domain_table"},
+		{ext, "agentsession", "public.agent_sessions", checkSchemaIsolation},
+	} {
+		policy := tc.cfg.domain(tc.domain)
+		t.Run(policy.Schema+"/"+tc.domain+"/"+tc.table, func(t *testing.T) {
+			t.Parallel()
+			got := lintDomainQueryFile(tc.domain, "SELECT id FROM "+tc.table, "query.sql", true, tc.cfg)
+			assertViolationMatch(t, got, tc.wantCheck)
+		})
+	}
+}
+
+func TestDomainPrefixDiagnostic(t *testing.T) {
+	t.Parallel()
+
+	cfg := defaultConfig(t)
+	got := lintDomainQueryFile("notifications", "SELECT id FROM public.iam_users", "query.sql", true, cfg)
+	const want = `domain "notifications" query references table "iam_users" outside allowed prefix "notif_" (or shared "sys_event_inbox")`
+	if len(got) != 1 || got[0].Check != "check2_cross_domain_table" || got[0].Message != want {
+		t.Fatalf("expected prefix diagnostic %q, got %v", want, got)
+	}
+}
+
 func TestLintDomainsCases(t *testing.T) {
 	t.Parallel()
 
@@ -1656,9 +1767,38 @@ func TestLoadConfigMirrorReadTablesValidation(t *testing.T) {
 			wantErr: "must start with prefix",
 		},
 		{
+			name:    "rejects_mirror_of_session_table_with_matching_prefix",
+			content: `{"domains":{"llm":{"schema":"extension","mirrorReadTables":["llm_providers"]}}}`,
+			wantErr: "does not own mirrorReadTables entry",
+		},
+		{
 			name:    "rejects_mirror_table_with_schema_dot",
 			content: `{"domains":{"iam":{"schema":"cloud","prefix":"iam_","mirrorReadTables":["public.iam_users"]}}}`,
 			wantErr: "unqualified public table name",
+		},
+		{
+			name:    "valid_declarative_tables_across_distinct_schemas",
+			content: `{"domains":{"alpha":{"tables":["shared_items"]},"beta":{"schema":"cloud","tables":["shared_items"]}}}`,
+		},
+		{
+			name:    "rejects_tables_entry_with_schema_dot",
+			content: `{"domains":{"alpha":{"tables":["public.alpha_items"]}}}`,
+			wantErr: "must be an unqualified table name",
+		},
+		{
+			name:    "rejects_empty_tables_entry",
+			content: `{"domains":{"alpha":{"tables":[" "]}}}`,
+			wantErr: "must be an unqualified table name",
+		},
+		{
+			name:    "rejects_claiming_shared_kernel_table",
+			content: `{"domains":{"alpha":{"tables":["sys_event_inbox"]}}}`,
+			wantErr: "cannot claim shared kernel table",
+		},
+		{
+			name:    "rejects_duplicate_table_claim_across_domains_in_same_schema",
+			content: `{"domains":{"alpha":{"tables":["shared_items"]},"beta":{"tables":["shared_items"]}}}`,
+			wantErr: "claimed by multiple domains",
 		},
 	}
 

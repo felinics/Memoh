@@ -46,7 +46,7 @@ The official `memoh-oss` image uses `gcr.io/distroless/static-debian13:nonroot` 
 
 When you run `memoh-oss -healthcheck`, the binary sends an HTTP `GET` request to `/readyz` with a 2-second timeout. It does not follow redirects, open database pools, or run full configuration validation. The command exits `0` only on HTTP `200 OK`, and exits `1` with an error on stderr for any other status or connection failure.
 
-The `/readyz` endpoint checks active pools (`db`, plus `redis` and `worker_db` when configured) under a 2-second deadline. It returns `503 Service Unavailable` immediately when shutdown draining begins. Use `/healthz` or `/livez` for liveness probes.
+The `/readyz` endpoint checks active pools (`db`, plus `redis`, `worker_db`, and `agent_worker_db` when configured) under a 2-second deadline. It returns `503 Service Unavailable` immediately when shutdown draining begins. Use `/healthz` or `/livez` for liveness probes.
 
 `memoh-oss -healthcheck` resolves the probe target URL in this order:
 
@@ -201,10 +201,12 @@ iam:
       dir: "/var/lib/memoh/avatars"
 ```
 
-`memoh-oss` runs 24 default River worker slots across four standard queues (`default`: 8, `domain_events`: 12, `scheduler`: 2, `maintenance`: 2). Startup checks database pool headroom against your effective worker concurrency (including `worker.default_queue_workers` and `worker.queue_workers` overrides):
+`memoh-oss` runs 24 shared platform River worker slots by default. Embedded AgentCore session wakeup execution (`agent_worker.enabled`) defaults to `false`, so enabling Redis alone for shared rate limiting or OAuth state keeps existing 24-slot pool sizing valid (`db.max_conns: 28` needs no change).
 
-- Single-DSN deployments outside dev share `db` between HTTP requests and River workers. Startup requires `db.max_conns >= ceil(total_workers * 0.6) + 8` (`23` for 24 default slots; the built-in default is `40` and the template sets `28`).
-- Deployments with a separate `worker_db` pool require `worker_db.max_conns >= ceil(total_workers * 0.6)` (`15` for 24 default slots).
+When you opt in to embedded AgentCore wakeup execution (`agent_worker.enabled: true`, which requires `redis.addrs`), the isolated `agentcore_jobs` worker adds `agent_worker.wakeup_workers` slots (default `16`). Startup validates pool headroom for each configured pool:
+
+- Single-DSN deployments outside dev share `db` between HTTP requests and River workers (`db.max_conns >= ceil(total_workers * 0.6) + 8`): `23` by default (even with Redis enabled), or `32` when `agent_worker.enabled: true` shares `db` at default concurrency.
+- Deployments with a separate `worker_db` pool require `worker_db.max_conns >= ceil(platform_workers * 0.6)` (`15` for the default 24 platform slots). When `agent_worker.enabled: true`, either configure a dedicated `agent_worker_db` pool (`agent_worker_db.max_conns >= ceil(wakeup_workers * 0.6)`, `10` for 16 slots) or size the shared `worker_db` for all 40 slots (`24`).
 
 ## Emergency password recovery
 
@@ -303,7 +305,7 @@ db:
   max_conns: 40
 worker_db:
   dsn: "postgres://role_worker@db.internal:5432/memoh?sslmode=verify-full"
-  max_conns: 16
+  max_conns: 24
 migrator:
   dsn: "postgres://role_migrator@db.internal:5432/memoh?sslmode=verify-full"
 
@@ -375,11 +377,11 @@ Inject secrets with `MEMOH_*_FILE` environment variables pointing to mounted sec
 - Startup fails if any `dev-*` placeholder secret remains configured, even in `private_network` mode. In `strict_tls` mode, startup also rejects `http://` URLs and non-TLS database or Redis links.
 - Both `diagnostics.pprof_enabled` (bound to loopback `diagnostics.pprof_addr`, default `127.0.0.1:6060`) and per-listener `grpc_reflection_enabled` stay disabled by default. Public gRPC reflection is rejected outside dev.
 - Built with Go 1.27, TLS 1.3 connections prioritize `X25519MLKEM768` hybrid post-quantum key exchange with compatible peers. They also negotiate `X25519`, `CurveP256`, and `CurveP384` with standard reverse proxies (Envoy, Nginx, Caddy).
-- On `SIGTERM` or `SIGINT`, `/readyz` returns `503` immediately and starts River worker draining (`worker.drain_timeout`, default `15s`) in parallel with HTTP draining. HTTP listeners wait `drain_delay` (default `3s`) for load balancers to stop routing, then shut down within `shutdown_timeout` (default `20s`). Background collectors stop next, and Redis and PostgreSQL pools close last.
+- On `SIGTERM` or `SIGINT`, `/readyz` returns `503` immediately, releases open-ended session observations through container drain hooks, and starts platform River worker draining (`worker.drain_timeout`, default `15s`) — plus isolated AgentCore wakeup draining (`agent_worker.drain_timeout`, default `15s`) when `agent_worker.enabled` is `true` — in parallel with HTTP draining. HTTP listeners wait `drain_delay` (default `3s`) for load balancers to stop routing, then shut down within `shutdown_timeout` (default `20s`). Background collectors stop next, and Redis and PostgreSQL pools close last.
 
 ## Backup, point-in-time recovery, and failed migrations
 
-PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `sys_*`, `river_*`, and `goose_db_version`). When avatar storage is enabled, back up either the local `memoh_data` volume (`iam.avatar_storage.local.dir`) or each configured S3 bucket as well. Redis stores only ephemeral rate limits and ceremony state.
+PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `agent_*`, `llm_*`, `sys_*`, `river_*`, `goose_db_version`, plus `agentcore_jobs.river_*`). When avatar storage is enabled, back up either the local `memoh_data` volume (`iam.avatar_storage.local.dir`) or each configured S3 bucket as well. Redis stores only ephemeral rate limits, control intents, and ceremony state.
 
 **Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Flush Redis instead so caches and pending ceremonies cannot diverge from restored database state.
 

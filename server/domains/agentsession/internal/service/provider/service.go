@@ -1,0 +1,693 @@
+// Package provider manages tenant connections and their model catalogs.
+package provider
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"math"
+	"slices"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
+)
+
+const procListProviders = "/memoh.llmrequests.v1.LlmProviderService/ListProviders"
+
+var _ llm.Service = (*Service)(nil)
+
+// Prober executes live provider connectivity probes.
+type Prober interface {
+	Probe(ctx context.Context, in llm.ProbeProviderInput) (llm.ProbeResult, error)
+}
+
+// Options holds normalized runtime policy settings for provider management.
+type Options struct {
+	DefaultPageSize            int32
+	MaxPageSize                int32
+	AllowInsecureCustomBaseURL bool
+}
+
+// Dependencies supplies persistence, encryption, pagination, probing, and observability handles.
+type Dependencies struct {
+	TenantTx     db.TenantTransactor
+	Store        *store.Store
+	Keyring      *crypto.Keyring
+	CursorSealer *pagination.Sealer
+	Prober       Prober
+	FetchModels  func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
+	FillWindows  func(context.Context, string, []llm.ModelSpec) (int32, error)
+	Logger       *slog.Logger
+	Now          func() time.Time
+}
+
+// Service manages providers with tenant-isolated FORCE RLS transactions and AEAD secret encryption.
+type Service struct {
+	opts         Options
+	tenantTx     db.TenantTransactor
+	store        *store.Store
+	keyring      *crypto.Keyring
+	cursorSealer *pagination.Sealer
+	prober       Prober
+	fetchModels  func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
+	fillWindows  func(context.Context, string, []llm.ModelSpec) (int32, error)
+	logger       *slog.Logger
+	now          func() time.Time
+}
+
+type providerUpdate struct {
+	store.ProviderRecord
+	discoverModels bool
+}
+
+// New constructs a provider management Service.
+func New(opts Options, deps Dependencies) *Service {
+	if opts.DefaultPageSize <= 0 {
+		opts.DefaultPageSize = pagination.DefaultPageSize
+	}
+	if opts.MaxPageSize <= 0 {
+		opts.MaxPageSize = pagination.MaxPageSize
+	}
+	logger := deps.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	nowFn := deps.Now
+	if nowFn == nil {
+		nowFn = func() time.Time { return time.Now().UTC() }
+	}
+	return &Service{
+		opts:         opts,
+		tenantTx:     deps.TenantTx,
+		store:        deps.Store,
+		keyring:      deps.Keyring,
+		cursorSealer: deps.CursorSealer,
+		prober:       deps.Prober,
+		fetchModels:  deps.FetchModels,
+		fillWindows:  deps.FillWindows,
+		logger:       logger,
+		now:          nowFn,
+	}
+}
+
+// CreateProvider validates the full aggregate state, encrypts any supplied API key, and persists a new tenant-scoped provider.
+func (s *Service) CreateProvider(ctx context.Context, in llm.CreateProviderInput) (llm.Provider, error) {
+	if err := shared.AuthorizeProvider(ctx, in.TenantID, public.PermProvidersWrite); err != nil {
+		return llm.Provider{}, err
+	}
+	displayName, err := domain.ValidateDisplayName(in.DisplayName)
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	normCfg, normModels, authMode, enabled, err := s.prepareCreateCandidate(in)
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	cfgJSON, modelsJSON, err := marshalProviderBlobs(normCfg, normModels)
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	if storeErr := s.requireStore(); storeErr != nil {
+		return llm.Provider{}, storeErr
+	}
+
+	providerID := llm.NewProviderID()
+	ciphertext, hint, err := domain.EncryptProviderSecret(s.keyring, in.TenantID, providerID, in.Secret)
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	ts := s.now().UTC()
+
+	var created store.ProviderView
+	err = s.tenantTx.WithinTenantTx(ctx, in.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		var createErr error
+		created, createErr = s.store.CreateProvider(txCtx, tx, store.ProviderRecord{
+			ID:               providerID,
+			TenantID:         in.TenantID,
+			DisplayName:      displayName,
+			Protocol:         normCfg.Protocol(),
+			ConfigJSON:       cfgJSON,
+			ModelsJSON:       modelsJSON,
+			AuthMode:         authMode,
+			SecretCiphertext: ciphertext,
+			SecretHint:       hint,
+			Enabled:          enabled,
+			CreatedAt:        ts,
+			UpdatedAt:        ts,
+		})
+		return createErr
+	})
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	s.logger.InfoContext(ctx, "llmrequests_provider_created",
+		slog.String("tenant_id", in.TenantID.String()),
+		slog.String("provider_id", created.ID.String()),
+		slog.String("protocol", string(created.Protocol)),
+	)
+	return toSafeProvider(created, normCfg, normModels), nil
+}
+
+// GetProvider loads one tenant-scoped safe Provider view without returning any secret material.
+func (s *Service) GetProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (llm.Provider, error) {
+	if err := shared.AuthorizeProvider(ctx, tenantID, public.PermProvidersRead); err != nil {
+		return llm.Provider{}, err
+	}
+	return s.getProvider(ctx, tenantID, providerID)
+}
+
+// ListModels uses only the same tenant-scoped, credential-free read as GetProvider.
+func (s *Service) ListModels(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (llm.ModelCatalog, error) {
+	p, err := s.GetProvider(ctx, tenantID, providerID)
+	if err != nil {
+		return nil, err
+	}
+	return domain.ListModels(p)
+}
+
+// ListProviders returns one keyset-paginated page of tenant-scoped safe Provider views.
+func (s *Service) ListProviders(ctx context.Context, params llm.ListProvidersParams) (llm.ProviderPage, error) {
+	if err := shared.AuthorizeProvider(ctx, params.TenantID, public.PermProvidersRead); err != nil {
+		return llm.ProviderPage{}, err
+	}
+	query, scope, cursor, pageSize, err := s.buildListQuery(params)
+	if err != nil {
+		return llm.ProviderPage{}, err
+	}
+	if storeErr := s.requireStore(); storeErr != nil {
+		return llm.ProviderPage{}, storeErr
+	}
+	rows, err := s.fetchProviderList(ctx, params.TenantID, query)
+	if err != nil {
+		return llm.ProviderPage{}, err
+	}
+	page, err := pagination.FinalizePageWithFallback(
+		ctx,
+		s.cursorSealer,
+		scope,
+		cursor,
+		rows,
+		pageSize,
+		func(row store.ProviderView) pagination.Cursor {
+			return pagination.TimeUUIDCursor(row.UpdatedAt, row.ID.UUID())
+		},
+		func(fbCtx context.Context) ([]store.ProviderView, error) {
+			firstQuery := query
+			firstQuery.CursorTS = nil
+			firstQuery.CursorID = nil
+			firstQuery.Backward = false
+			return s.fetchProviderList(fbCtx, params.TenantID, firstQuery)
+		},
+	)
+	if err != nil {
+		return llm.ProviderPage{}, err
+	}
+	items, err := decodeProviderViews(page.Items)
+	if err != nil {
+		return llm.ProviderPage{}, err
+	}
+	return llm.ProviderPage{
+		Items:         items,
+		NextPageToken: page.NextPageToken,
+		PrevPageToken: page.PrevPageToken,
+	}, nil
+}
+
+// UpdateProvider merges and validates changes under the provider row lock.
+// It returns the saved provider and whether its HTTP connection needs model discovery.
+func (s *Service) UpdateProvider(ctx context.Context, in llm.UpdateProviderInput) (llm.Provider, bool, error) {
+	if err := shared.AuthorizeProvider(ctx, in.TenantID, public.PermProvidersWrite); err != nil {
+		return llm.Provider{}, false, err
+	}
+	return s.updateProvider(ctx, in, nil)
+}
+
+// DeleteProvider permanently removes one tenant-scoped provider row.
+func (s *Service) DeleteProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) error {
+	if err := shared.AuthorizeProvider(ctx, tenantID, public.PermProvidersWrite); err != nil {
+		return err
+	}
+	if err := domain.ValidateTenantAndProvider(tenantID, providerID); err != nil {
+		return err
+	}
+	if err := s.requireStore(); err != nil {
+		return err
+	}
+	if err := s.tenantTx.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		deleted, delErr := s.store.DeleteProvider(txCtx, tx, tenantID, providerID)
+		if delErr != nil {
+			return delErr
+		}
+		if !deleted {
+			return apperr.New(apperr.KindNotFound, llm.CodeProviderNotFound, "LLM provider not found")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.logger.InfoContext(ctx, "llmrequests_provider_deleted",
+		slog.String("tenant_id", tenantID.String()),
+		slog.String("provider_id", providerID.String()),
+	)
+	return nil
+}
+
+// ProbeProvider delegates live credential and latency probing to the configured LLM Client.
+func (s *Service) ProbeProvider(ctx context.Context, in llm.ProbeProviderInput) (llm.ProbeResult, error) {
+	if err := shared.AuthorizeProvider(ctx, in.TenantID, public.PermProvidersWrite); err != nil {
+		return llm.ProbeResult{}, err
+	}
+	if s.prober == nil {
+		return llm.ProbeResult{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "LLM prober is not configured")
+	}
+	return s.prober.Probe(ctx, in)
+}
+
+func (s *Service) getProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (llm.Provider, error) {
+	if err := domain.ValidateTenantAndProvider(tenantID, providerID); err != nil {
+		return llm.Provider{}, err
+	}
+	if storeErr := s.requireStore(); storeErr != nil {
+		return llm.Provider{}, storeErr
+	}
+	var view store.ProviderView
+	err := s.tenantTx.WithinTenantRead(ctx, tenantID, func(txCtx context.Context, r db.Reader) error {
+		var loadErr error
+		view, loadErr = s.store.GetProvider(txCtx, r, tenantID, providerID)
+		return loadErr
+	})
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	return DecodeProviderView(view)
+}
+
+func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput, expectedUpdatedAt *time.Time) (llm.Provider, bool, error) {
+	if err := domain.ValidateTenantAndProvider(in.TenantID, in.ProviderID); err != nil {
+		return llm.Provider{}, false, err
+	}
+	if err := s.requireStore(); err != nil {
+		return llm.Provider{}, false, err
+	}
+	var updated llm.Provider
+	var changed, discover bool
+	err := s.tenantTx.WithinTenantTx(ctx, in.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		cur, err := s.store.GetProviderForUpdate(txCtx, tx, in.TenantID, in.ProviderID)
+		if err != nil {
+			return err
+		}
+		if expectedUpdatedAt != nil && !cur.UpdatedAt.Equal(*expectedUpdatedAt) {
+			return apperr.New(apperr.KindPrecondition, llm.CodeProviderInvalidInput, "provider changed during discovery; refresh again")
+		}
+		next, cfg, models, err := s.applyUpdate(cur, in)
+		if err != nil {
+			return err
+		}
+		changed, discover = !next.UpdatedAt.Equal(cur.UpdatedAt), next.discoverModels
+		if !changed {
+			updated = toSafeProvider(store.ProviderView{
+				ID: cur.ID, TenantID: cur.TenantID, DisplayName: cur.DisplayName,
+				AuthMode: cur.AuthMode, HasSecret: len(cur.SecretCiphertext) != 0, SecretHint: cur.SecretHint,
+				Enabled: cur.Enabled, CreatedAt: cur.CreatedAt, UpdatedAt: cur.UpdatedAt,
+			}, cfg, models)
+			return nil
+		}
+		saved, err := s.store.UpdateProvider(txCtx, tx, next.ProviderRecord)
+		if err != nil {
+			return err
+		}
+		updated = toSafeProvider(saved, cfg, models)
+		return nil
+	})
+	if err != nil {
+		return llm.Provider{}, false, err
+	}
+	if changed {
+		s.logger.InfoContext(ctx, "llmrequests_provider_updated",
+			slog.String("tenant_id", in.TenantID.String()),
+			slog.String("provider_id", updated.ID.String()),
+		)
+	}
+	return updated, discover, nil
+}
+
+func (s *Service) prepareCreateCandidate(
+	in llm.CreateProviderInput,
+) (llm.ProtocolConfig, []llm.ModelSpec, llm.AuthMode, bool, error) {
+	normCfg, err := domain.NormalizeAndValidateProtocolConfig(in.Config, s.opts.AllowInsecureCustomBaseURL)
+	if err != nil {
+		return nil, nil, "", false, err
+	}
+	normModels, err := domain.NormalizeAndValidateModels(normCfg.Protocol(), in.Models)
+	if err != nil {
+		return nil, nil, "", false, err
+	}
+	authMode := in.AuthMode
+	if authMode == "" {
+		authMode = domain.DefaultAuthMode(normCfg.Protocol())
+	}
+	rawKey, err := domain.ValidateAPIKey(in.Secret)
+	if err != nil {
+		return nil, nil, "", false, err
+	}
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	if err := domain.ValidateProviderAggregate(normCfg, normModels, authMode, rawKey != "", enabled); err != nil {
+		return nil, nil, "", false, err
+	}
+	return normCfg, normModels, authMode, enabled, nil
+}
+
+func (s *Service) fetchProviderList(ctx context.Context, tenantID uuid.UUID, query store.ProviderListQuery) ([]store.ProviderView, error) {
+	var rows []store.ProviderView
+	if err := s.tenantTx.WithinTenantRead(ctx, tenantID, func(txCtx context.Context, r db.Reader) error {
+		var listErr error
+		rows, listErr = s.store.ListProviders(txCtx, r, query)
+		return listErr
+	}); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// DecodeProviderView decodes a credential-free provider projection without opening a transaction.
+func DecodeProviderView(row store.ProviderView) (llm.Provider, error) {
+	cfg, err := domain.UnmarshalProtocolConfig(row.Protocol, row.ConfigJSON)
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	models, err := domain.UnmarshalModels(row.ModelsJSON)
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	return toSafeProvider(row, cfg, models), nil
+}
+
+func decodeProviderViews(rows []store.ProviderView) ([]llm.Provider, error) {
+	items := make([]llm.Provider, 0, len(rows))
+	for _, row := range rows {
+		item, err := DecodeProviderView(row)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func (s *Service) applyUpdate(
+	cur store.ProviderRecord,
+	in llm.UpdateProviderInput,
+) (providerUpdate, llm.ProtocolConfig, []llm.ModelSpec, error) {
+	next := cur
+	if in.DisplayName != nil {
+		name, err := domain.ValidateDisplayName(*in.DisplayName)
+		if err != nil {
+			return providerUpdate{}, nil, nil, err
+		}
+		next.DisplayName = name
+	}
+	explicitCatalog := in.Models != nil
+	finalCfg, finalModels, err := s.resolveUpdatedCatalog(cur, &in)
+	if err != nil {
+		return providerUpdate{}, nil, nil, err
+	}
+	if in.AuthMode != nil {
+		next.AuthMode = *in.AuthMode
+	}
+	if in.Enabled != nil {
+		next.Enabled = *in.Enabled
+	}
+	if err := validateAndEncodeUpdate(&next, in, finalCfg, finalModels); err != nil {
+		return providerUpdate{}, nil, nil, err
+	}
+	if !providerChanged(cur, next, &in) {
+		return providerUpdate{ProviderRecord: cur}, finalCfg, finalModels, nil
+	}
+	if err := s.applySecretUpdate(&next, in); err != nil {
+		return providerUpdate{}, nil, nil, err
+	}
+	// A late discovery must not publish across an edit followed by its inverse.
+	next.UpdatedAt = s.now().UTC().Truncate(time.Microsecond)
+	if !next.UpdatedAt.After(cur.UpdatedAt) {
+		next.UpdatedAt = cur.UpdatedAt.Add(time.Microsecond)
+	}
+	// Only connection invalidation turns an omitted catalog into a catalog write.
+	discover := next.Enabled && cur.Protocol != llm.ProtocolACP && !explicitCatalog && (!cur.Enabled || in.Models != nil)
+	return providerUpdate{ProviderRecord: next, discoverModels: discover}, finalCfg, finalModels, nil
+}
+
+func providerChanged(cur, next store.ProviderRecord, in *llm.UpdateProviderInput) bool {
+	// JSONB may reorder keys and change whitespace, but null and [] are distinct catalogs.
+	equalJSON := func(a, b []byte) bool {
+		return bytes.Equal(a, b) || domain.JSONValuesEqualLossless(a, b)
+	}
+	return cur.DisplayName != next.DisplayName || cur.Enabled != next.Enabled || changesCredentials(cur, in) ||
+		!equalJSON(cur.ConfigJSON, next.ConfigJSON) || !equalJSON(cur.ModelsJSON, next.ModelsJSON)
+}
+
+func validateAndEncodeUpdate(
+	rec *store.ProviderRecord,
+	in llm.UpdateProviderInput,
+	cfg llm.ProtocolConfig,
+	models []llm.ModelSpec,
+) error {
+	willHaveSecret, err := previewSecretTransition(len(rec.SecretCiphertext) > 0, in.SecretUpdate)
+	if err != nil {
+		return err
+	}
+	if err := domain.ValidateProviderAggregate(cfg, models, rec.AuthMode, willHaveSecret, rec.Enabled); err != nil {
+		return err
+	}
+	if in.Config != nil {
+		rawCfg, err := domain.MarshalProtocolConfig(cfg)
+		if err != nil {
+			return err
+		}
+		rec.ConfigJSON = rawCfg
+	}
+	if in.Models != nil {
+		rawModels, err := domain.MarshalModels(models)
+		if err != nil {
+			return err
+		}
+		rec.ModelsJSON = rawModels
+	}
+	return nil
+}
+
+func (s *Service) resolveUpdatedConfig(cur store.ProviderRecord, in *llm.UpdateProviderInput) (llm.ProtocolConfig, error) {
+	if in.Config != nil {
+		cfg, err := domain.NormalizeAndValidateProtocolConfig(in.Config, s.opts.AllowInsecureCustomBaseURL)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.Protocol() != cur.Protocol {
+			return nil, apperr.FieldError(
+				llm.CodeProviderInvalidInput,
+				"provider protocol is immutable",
+				"protocol_config",
+				apperr.ViolationNotAllowed,
+				"protocol_config must match existing provider protocol",
+			)
+		}
+		// An explicit HTTP catalog belongs to the supplied connection.
+		if in.Models != nil && cur.Protocol != llm.ProtocolACP {
+			return cfg, nil
+		}
+		in.Config = cfg
+	}
+	existingCfg, err := domain.UnmarshalProtocolConfig(cur.Protocol, cur.ConfigJSON)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Protocol != llm.ProtocolACP {
+		return resolveHTTPConfig(cur, existingCfg, in)
+	}
+	curACP, curOK := existingCfg.(llm.ACPConfig)
+	nextACP, nextOK := in.Config.(llm.ACPConfig)
+	if !curOK || !nextOK {
+		return existingCfg, nil
+	}
+	if nextACP.EnvironmentID != curACP.EnvironmentID {
+		return nil, apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"ACP provider environment_id is immutable",
+			"acp.environment_id",
+			apperr.ViolationNotAllowed,
+			"environment_id cannot be mutated after provider creation",
+		)
+	}
+	if strings.TrimSpace(curACP.Command) != nextACP.Command || !slices.Equal(curACP.Args, nextACP.Args) {
+		nextACP.CachedConfigOptions = nil
+	}
+	return nextACP, nil
+}
+
+func (s *Service) resolveUpdatedCatalog(cur store.ProviderRecord, in *llm.UpdateProviderInput) (llm.ProtocolConfig, []llm.ModelSpec, error) {
+	cfg, err := s.resolveUpdatedConfig(cur, in)
+	if err != nil {
+		return nil, nil, err
+	}
+	var models []llm.ModelSpec
+	if in.Models != nil {
+		models = *in.Models
+	} else {
+		models, err = domain.UnmarshalModels(cur.ModelsJSON)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	models, err = domain.NormalizeAndValidateModels(cur.Protocol, models)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Only inherited choices can be retired silently. Validate explicit choices as submitted.
+	if in.Models != nil && models != nil && in.Config == nil {
+		cfg = domain.ReconcileModelChoices(cfg, models)
+		in.Config = cfg
+	}
+	return cfg, models, nil
+}
+
+func previewSecretTransition(curHasSecret bool, upd llm.SecretUpdate) (bool, error) {
+	switch upd.Kind() {
+	case llm.SecretUpdateClear:
+		return false, nil
+	case llm.SecretUpdateReplace:
+		if _, err := domain.ValidateAPIKey(upd.Secret()); err != nil {
+			return false, err
+		}
+		return true, nil
+	default:
+		return curHasSecret, nil
+	}
+}
+
+func (s *Service) applySecretUpdate(rec *store.ProviderRecord, in llm.UpdateProviderInput) error {
+	switch in.SecretUpdate.Kind() {
+	case llm.SecretUpdateClear:
+		rec.SecretCiphertext = nil
+		rec.SecretHint = ""
+		return nil
+	case llm.SecretUpdateReplace:
+		ct, hint, err := domain.EncryptProviderSecret(s.keyring, in.TenantID, in.ProviderID, in.SecretUpdate.Secret())
+		if err != nil {
+			return err
+		}
+		rec.SecretCiphertext = ct
+		rec.SecretHint = hint
+		return nil
+	default:
+		return nil
+	}
+}
+
+func marshalProviderBlobs(cfg llm.ProtocolConfig, models []llm.ModelSpec) ([]byte, []byte, error) {
+	cfgJSON, err := domain.MarshalProtocolConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	modelsJSON, err := domain.MarshalModels(models)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfgJSON, modelsJSON, nil
+}
+
+func (s *Service) buildListQuery(params llm.ListProvidersParams) (store.ProviderListQuery, pagination.Scope, *pagination.Cursor, int32, error) {
+	if params.Protocol != "" && !params.Protocol.Valid() {
+		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid protocol filter",
+			"protocol",
+			apperr.ViolationInvalidEnum,
+			"expected a supported provider protocol",
+		)
+	}
+	pageSize, err := pagination.ValidatePageSize(params.PageSize, s.opts.DefaultPageSize, s.opts.MaxPageSize)
+	if err != nil {
+		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, err
+	}
+	if pageSize == math.MaxInt32 {
+		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, apperr.New(
+			apperr.KindInternal,
+			llm.CodeProviderStoreFailed,
+			"provider pagination page size exceeds int32 lookahead bound",
+		)
+	}
+
+	filterDigest := pagination.NewFilterHasher().
+		String("protocol", string(params.Protocol)).
+		OptionalBool("enabled", params.Enabled).
+		Hex()
+	scope, err := pagination.BindScope(procListProviders, pagination.PrincipalTenant(params.TenantID), "updated_at", pagination.SortDesc, filterDigest)
+	if err != nil {
+		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, apperr.Wrap(err, apperr.KindInternal, llm.CodeProviderStoreFailed, "failed to bind provider pagination scope")
+	}
+	cursor, err := s.openCursor(params.PageToken, scope)
+	if err != nil {
+		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, err
+	}
+	query := store.ProviderListQuery{
+		TenantID:  params.TenantID,
+		Protocol:  params.Protocol,
+		Enabled:   params.Enabled,
+		PageLimit: pageSize + 1,
+	}
+	if cursor != nil {
+		query.CursorTS = cursor.TimeParam()
+		query.CursorID = cursor.UUIDParam()
+		query.Backward = cursor.IsBackward()
+	}
+	return query, scope, cursor, pageSize, nil
+}
+
+func (s *Service) openCursor(token string, scope pagination.Scope) (*pagination.Cursor, error) {
+	cursor, err := s.cursorSealer.Open(token, scope)
+	if err != nil || cursor == nil {
+		return nil, err
+	}
+	if err := cursor.RequireTime(false); err != nil {
+		return nil, err
+	}
+	if err := cursor.RequireUUID(); err != nil {
+		return nil, err
+	}
+	return cursor, nil
+}
+
+func (s *Service) requireStore() error {
+	if s.tenantTx == nil || s.store == nil {
+		return apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "LLM provider persistence is not configured")
+	}
+	return nil
+}
+
+func toSafeProvider(view store.ProviderView, cfg llm.ProtocolConfig, models []llm.ModelSpec) llm.Provider {
+	return llm.Provider{
+		ID:          view.ID,
+		TenantID:    view.TenantID,
+		DisplayName: view.DisplayName,
+		Config:      cfg,
+		Models:      models,
+		AuthMode:    view.AuthMode,
+		HasSecret:   view.HasSecret,
+		SecretHint:  view.SecretHint,
+		Enabled:     view.Enabled,
+		CreatedAt:   view.CreatedAt,
+		UpdatedAt:   view.UpdatedAt,
+	}
+}

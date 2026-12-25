@@ -10,6 +10,8 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
@@ -53,31 +55,33 @@ type IAMPort interface {
 // InfraDeps carries optional live runtime handles injected explicitly by cmd/ entrypoints.
 // Passing a zero-value InfraDeps constructs routers, ConnectRPC registrars, and worker registries safely offline.
 type InfraDeps struct {
-	Pool             *db.Pool
-	WorkerPool       *db.Pool
-	SystemReader     db.SystemReadRunner
-	GlobalReader     db.GlobalReader
-	Redis            *redis.Client
-	Limiter          redis.RateLimiter
-	IAMAvatarStorage storage.Store
-	Enqueuer         jobs.Enqueuer
-	Flags            flags.Evaluator
-	FlagStore        *flags.Store
-	FlagRegistry     *flags.Registry
-	BreakerRegistry  *circuitbreaker.Registry
-	CursorSealer     *pagination.Sealer
-	Logger           *slog.Logger
-	ReadyChecks      []httpkit.ReadinessCheck
-	Env              string
-	Security         *SecurityConfig
-	Worker           *jobs.WorkerConfig
-	Events           *events.Config
-	I18N             *i18n.Config
-	IAM              *iam.Config
-	Notifications    *notifications.Config
-	MeterProvider    metric.MeterProvider
-	TracerProvider   trace.TracerProvider
-	Now              func() time.Time
+	Pool               *db.Pool
+	WorkerPool         *db.Pool
+	SystemReader       db.SystemReadRunner
+	GlobalReader       db.GlobalReader
+	Redis              *redis.Client
+	Limiter            redis.RateLimiter
+	IAMAvatarStorage   storage.Store
+	Enqueuer           jobs.Enqueuer
+	Flags              flags.Evaluator
+	FlagStore          *flags.Store
+	FlagRegistry       *flags.Registry
+	BreakerRegistry    *circuitbreaker.Registry
+	CursorSealer       *pagination.Sealer
+	Logger             *slog.Logger
+	ReadyChecks        []httpkit.ReadinessCheck
+	Env                string
+	Security           *SecurityConfig
+	Worker             *jobs.WorkerConfig
+	Events             *events.Config
+	I18N               *i18n.Config
+	IAM                *iam.Config
+	Notifications      *notifications.Config
+	AgentWakeup        *agentsession.WakeupConfig
+	DisableAgentWakeup bool
+	MeterProvider      metric.MeterProvider
+	TracerProvider     trace.TracerProvider
+	Now                func() time.Time
 }
 
 // CoreRuntime exposes constructed OSS core modules and infrastructure ports to overlay extensions.
@@ -127,7 +131,7 @@ type Overlay struct {
 	Captcha *CaptchaExtension
 }
 
-// Extension allows an optional host module to supply Phase-1 Notifications extensions and a Phase-2
+// Extension allows an optional host module to supply core dependencies and a Phase-2
 // BuildOverlay factory without build tags or reverse module imports.
 //
 // Notifications inbox template packs, templates, categories, and preference channels must be supplied
@@ -135,6 +139,8 @@ type Overlay struct {
 type Extension struct {
 	// Notifications supplies pre-core notification categories, inbox template packs, and preference channels.
 	Notifications notifspi.Extension
+	// AgentSession supplies model resolution and metering when constructing API services.
+	AgentSession sessionspi.Extension
 	// BuildOverlay constructs Phase-2 host modules and IAM/Site extensions once CoreRuntime is available.
 	BuildOverlay func(rt CoreRuntime) Overlay
 }
@@ -156,6 +162,7 @@ type Assembly struct {
 	Site              *site.Module
 	IAM               *iam.Module
 	Notifications     *notifications.Module
+	AgentSession      *agentsession.Module
 	meterProvider     metric.MeterProvider
 	tracerProvider    trace.TracerProvider
 }
@@ -190,6 +197,7 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 	core, overlay, err := assembleCore(coreConfigs{
 		security:            resolvedCfg.Security,
 		notifications:       resolvedCfg.Notifications,
+		llmRequests:         resolvedCfg.LLMRequests,
 		events:              resolvedCfg.Events,
 		iam:                 resolvedCfg.IAM,
 		i18n:                resolvedCfg.I18N,
@@ -257,7 +265,7 @@ func AssembleWorkersWithExtension(deps InfraDeps, ext Extension) (*WorkerAssembl
 			derivedKeys []string
 			secErr      error
 		)
-		secCfg, iamCfg, derivedKeys, secErr = deriveSecuritySubkeys(*deps.Security, iamCfg)
+		secCfg, iamCfg, derivedKeys, secErr = deriveBaseSecuritySubkeys(*deps.Security, iamCfg)
 		if secErr != nil {
 			return nil, secErr
 		}

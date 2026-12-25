@@ -57,10 +57,23 @@ iam:
   #     # Provide client_secret via MEMOH_IAM__OAUTH__OIDC__CLIENT_SECRET
 
 # Optional Redis (omit for single-node in-memory rate limiting and OAuth state):
+# Enabling Redis alone does not start embedded AgentCore wakeup workers, so db.max_conns: 28 remains valid.
 # redis:
 #   addrs:
 #     - "redis:6379"
 #   tls_enabled: false
+
+# Optional embedded AgentCore session wakeup worker (disabled by default; requires redis.addrs):
+# On a single shared db pool, raise db.max_conns to at least 32 (40 combined slots + 8 HTTP headroom),
+# or configure a dedicated agent_worker_db pool (max_conns >= 10 for 16 wakeup_workers).
+# agent_worker:
+#   enabled: true
+#   wakeup_workers: 16
+#   wakeup_timeout: 10s
+#   wakeup_max_attempts: 5
+# agent_worker_db:
+#   dsn: "postgres://role_worker:<strong-password>@postgres:5432/memoh?sslmode=disable"
+#   max_conns: 16
 
 # Optional internal RPC (disabled by default in OSS):
 # internal_rpc:

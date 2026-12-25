@@ -1,0 +1,652 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/felinics/memoh/main/deploy/configs/schemas/agent-worker.schema.json",
+  "title": "Memoh 2.0 AgentWorkerConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "agent_worker": {
+      "description": "Isolated AgentCore River wakeup concurrency, timeout, polling, and drain configuration (fixed agentcore_jobs schema)",
+      "$ref": "#/$defs/AgentWorkerSettings"
+    },
+    "cell_id": {
+      "description": "Optional share-nothing deployment cell identifier (empty for standalone OSS)",
+      "type": "string"
+    },
+    "db": {
+      "description": "Dedicated PostgreSQL connection pool (role_worker) for AgentCore session wakeups and turn execution",
+      "$ref": "#/$defs/DbPoolConfig"
+    },
+    "diagnostics": {
+      "description": "Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)",
+      "$ref": "#/$defs/HttpkitDiagnosticsConfig"
+    },
+    "env": {
+      "description": "Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test",
+      "type": "string"
+    },
+    "llm_requests": {
+      "description": "Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration",
+      "$ref": "#/$defs/AgentsessionConfig"
+    },
+    "probe_http": {
+      "description": "Kubernetes /healthz and /readyz HTTP probe listener (:18091)",
+      "$ref": "#/$defs/HttpkitServerConfig"
+    },
+    "redis": {
+      "description": "Required Redis/Valkey multiplexed client configuration for AgentCore turn control and lease state",
+      "$ref": "#/$defs/RedisConfig"
+    },
+    "security": {
+      "description": "Master secret HKDF derivation and transport TLS policy configuration",
+      "$ref": "#/$defs/SecurityConfig"
+    },
+    "telemetry": {
+      "description": "Structured logging and OpenTelemetry tracing configuration",
+      "$ref": "#/$defs/TelemetryConfig"
+    }
+  },
+  "$defs": {
+    "AgentWorkerSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "drain_timeout": {
+          "description": "Single shared shutdown deadline for draining AgentCore wakeup jobs and handing off active turns (defaults to 15s)",
+          "type": "string",
+          "default": "15s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "fetch_cooldown": {
+          "description": "Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 15ms)",
+          "type": "string",
+          "default": "15ms",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "fetch_poll_interval": {
+          "description": "PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 250ms)",
+          "type": "string",
+          "default": "250ms",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "wakeup_max_attempts": {
+          "description": "Maximum total attempts including the initial attempt for AgentCore session wakeup jobs (defaults to 5)",
+          "type": "integer",
+          "default": 5
+        },
+        "wakeup_timeout": {
+          "description": "Per-attempt timeout for AgentCore session wakeup jobs (defaults to 10s)",
+          "type": "string",
+          "default": "10s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "wakeup_workers": {
+          "description": "Maximum concurrent River workers processing agentcore_wakeups (defaults to 16)",
+          "type": "integer",
+          "default": 16
+        }
+      }
+    },
+    "AgentsessionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_insecure_custom_base_url": {
+          "description": "Allow HTTP or loopback/private custom LLM base_url values for local development proxies (must be false in strict_tls non-dev environments)",
+          "type": "boolean",
+          "default": false
+        },
+        "default_page_size": {
+          "description": "Default page size for tenant LLM provider list queries (0 uses default 50)",
+          "type": "integer",
+          "default": 50
+        },
+        "max_page_size": {
+          "description": "Maximum page size for tenant LLM provider list queries (0 uses default 200)",
+          "type": "integer",
+          "default": 200
+        },
+        "previous_secret_encryption_keys": {
+          "description": "Optional prior LLM provider secret encryption keys keyed by kid for zero-downtime key rotation",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "request_timeout": {
+          "description": "Timeout for provider probes and maximum idle time when reading upstream error bodies (0 uses default 60s)",
+          "type": "string",
+          "default": "1m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "response_header_timeout": {
+          "description": "Response header (TTFT) timeout for streaming LLM requests (0 uses default 60s)",
+          "type": "string",
+          "default": "1m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "secret_encryption_key": {
+          "description": "32+ char secret key used to encrypt LLM provider API keys at rest (derived from security.secret_key when omitted)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "secret_encryption_key_id": {
+          "description": "Active key identifier (kid) for LLM provider secret AEAD encryption (empty uses default v1)",
+          "type": "string",
+          "default": "v1"
+        },
+        "stream_idle_timeout": {
+          "description": "Maximum idle timeout between consecutive streaming SSE body reads (0 uses default 120s)",
+          "type": "string",
+          "default": "2m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "wakeup_max_attempts": {
+          "description": "Optional maximum total attempts for AgentCore session wakeup jobs enqueued by API processes (0 uses default 5)",
+          "type": "integer",
+          "default": 0
+        }
+      }
+    },
+    "DbPoolConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "connect_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "5s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "disable_pool_stats": {
+          "type": "boolean",
+          "default": false
+        },
+        "dsn": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "extra_reset_gucs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "health_check_period": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "30s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "idle_in_tx_session_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "30s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "lock_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "3s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "max_conn_idle_time": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "10m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "max_conn_lifetime": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "30m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "max_conn_lifetime_jitter": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "5m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "max_conns": {
+          "type": "integer",
+          "default": 40
+        },
+        "min_conns": {
+          "type": "integer",
+          "default": 2
+        },
+        "pool_name": {
+          "type": "string"
+        },
+        "rollback_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "5s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "statement_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "15s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "tls_allow_tls12": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "HttpkitDiagnosticsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pprof_addr": {
+          "description": "Listen address for dedicated pprof diagnostics server (default 127.0.0.1:6060; must be loopback in non-dev)",
+          "type": "string",
+          "default": "127.0.0.1:6060"
+        },
+        "pprof_enabled": {
+          "description": "Enable dedicated loopback-only net/http/pprof diagnostics listener (default false)",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "HttpkitServerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "addr": {
+          "type": "string",
+          "default": ":18091"
+        },
+        "drain_delay": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "3s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "grpc_reflection_enabled": {
+          "description": "Enable gRPC Server Reflection v1/v1alpha for ConnectRPC services on this listener (default false; forbidden on public plane in non-dev)",
+          "type": "boolean",
+          "default": false
+        },
+        "idle_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "2m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "max_body_bytes": {
+          "type": "integer",
+          "default": 4194304
+        },
+        "max_header_bytes": {
+          "type": "integer",
+          "default": 65536
+        },
+        "max_header_count": {
+          "type": "integer",
+          "default": 100
+        },
+        "read_header_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "5s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "read_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "30s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "shutdown_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "20s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "write_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        }
+      }
+    },
+    "PaginationCursorKeyConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "encryption_key": {
+          "description": "32+ char secret key used to derive AES-256-GCM subkeys for opaque pagination cursors (derived from security.secret_key when omitted)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "key_id": {
+          "description": "Active key identifier (kid) for pagination cursor AEAD encryption (defaults to v1)",
+          "type": "string",
+          "default": "v1"
+        },
+        "previous_keys": {
+          "description": "Optional prior pagination cursor encryption secrets keyed by key_id for zero-downtime key rotation",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "writeOnly": true
+          }
+        }
+      }
+    },
+    "RedisConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "addrs": {
+          "description": "One or more Redis/Sentinel/Cluster host:port endpoints (single configuration/discovery endpoint supported in cluster mode)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "db": {
+          "description": "Logical Redis database index (must be 0 in cluster mode; default 0)",
+          "type": "integer",
+          "default": 0
+        },
+        "dial_timeout": {
+          "description": "TCP/TLS dial timeout; must be positive (default 3s)",
+          "type": "string",
+          "default": "3s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "io_timeout": {
+          "description": "Socket write deadline and idle PING reply timeout via rueidis ConnWriteTimeout (0 uses default 5s; in pipelined mode per-command timeouts come from caller ctx and silent dead-connection teardown is bounded by 2*ping_interval+io_timeout)",
+          "type": "string",
+          "default": "5s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "key_prefix": {
+          "description": "Namespace prefix prepended to keys and Pub/Sub channels (default \"memoh:\")",
+          "type": "string",
+          "default": "memoh:"
+        },
+        "master_name": {
+          "description": "Redis Sentinel master set name (required when mode=sentinel)",
+          "type": "string"
+        },
+        "max_retries": {
+          "description": "Maximum retries for retryable Redis commands on transient errors; must be >= 0 (default 2)",
+          "type": "integer",
+          "default": 2
+        },
+        "mode": {
+          "description": "Redis topology mode: standalone (default), sentinel, or cluster",
+          "type": "string",
+          "default": "standalone",
+          "enum": [
+            "standalone",
+            "sentinel",
+            "cluster"
+          ]
+        },
+        "password": {
+          "description": "Optional Redis authentication password (prefer MEMOH_REDIS__PASSWORD or _FILE secret injection)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "ping_interval": {
+          "description": "TCP keepalive and idle PING probe interval via net.Dialer.KeepAlive (0 uses default 3s; combined with io_timeout, bounds silent dead-connection teardown to 2*ping_interval+io_timeout)",
+          "type": "string",
+          "default": "3s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "sentinel_password": {
+          "description": "Optional Redis Sentinel authentication password (only valid when mode=sentinel; prefer env or _FILE secret injection)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "sentinel_username": {
+          "description": "Optional Redis Sentinel ACL username (only valid when mode=sentinel)",
+          "type": "string"
+        },
+        "tls_allow_tls12": {
+          "description": "Allow TLS 1.2 minimum instead of TLS 1.3 for legacy Redis endpoints (default false)",
+          "type": "boolean",
+          "default": false
+        },
+        "tls_enabled": {
+          "description": "Enable TLS transport encryption (required outside dev when strict TLS is active)",
+          "type": "boolean",
+          "default": false
+        },
+        "tls_server_name": {
+          "description": "Optional TLS SNI hostname override (requires tls_enabled=true)",
+          "type": "string"
+        },
+        "username": {
+          "description": "Optional Redis ACL username",
+          "type": "string"
+        }
+      }
+    },
+    "SecurityConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pagination_cursor": {
+          "description": "Dedicated AEAD keyring for keyset pagination cursor tokens (derived from security.secret_key when omitted)",
+          "$ref": "#/$defs/PaginationCursorKeyConfig"
+        },
+        "secret_key": {
+          "description": "Optional 32+ char master secret used to derive omitted domain sub-keys via HKDF-SHA256 (explicit sub-keys take precedence)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "transport_mode": {
+          "description": "Transport TLS policy: strict_tls (enforce HTTPS/TLS outside dev) or private_network (permit plain HTTP/LAN/container transport while still enforcing strong secrets)",
+          "type": "string",
+          "default": "strict_tls",
+          "enum": [
+            "strict_tls",
+            "private_network"
+          ]
+        }
+      }
+    },
+    "TelemetryConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "add_source": {
+          "type": "boolean",
+          "default": false
+        },
+        "client_replay_on_error_sample_rate": {
+          "description": "Optional client error-triggered replay sample rate in [0, 1] (0 disables replay on error)",
+          "type": "number",
+          "default": 0
+        },
+        "client_replay_session_sample_rate": {
+          "description": "Optional client session replay sample rate in [0, 1] (0 disables replay)",
+          "type": "number",
+          "default": 0
+        },
+        "client_sentry_dsn": {
+          "description": "Optional public Sentry DSN advertised to browser and desktop clients",
+          "type": "string"
+        },
+        "client_sentry_tunnel": {
+          "description": "Optional same-origin path or HTTPS tunnel URL for browser error-tracking envelopes",
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "log_format": {
+          "description": "Structured log encoder format (json or text)",
+          "type": "string",
+          "default": "json",
+          "enum": [
+            "json",
+            "text"
+          ]
+        },
+        "log_level": {
+          "description": "Minimum structured log level (debug, info, warn, or error)",
+          "type": "string",
+          "default": "info",
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        },
+        "otlp_endpoint": {
+          "type": "string"
+        },
+        "otlp_insecure": {
+          "type": "boolean",
+          "default": false
+        },
+        "sentry_capture_dependency_errors": {
+          "description": "Whether HTTP 503 dependency outage errors are reported to Sentry",
+          "type": "boolean",
+          "default": false
+        },
+        "sentry_dsn": {
+          "description": "Optional private Sentry DSN for backend error and panic capture",
+          "type": "string",
+          "writeOnly": true
+        },
+        "sentry_environment": {
+          "description": "Optional Sentry deployment environment override (defaults to telemetry.environment)",
+          "type": "string"
+        },
+        "sentry_release": {
+          "description": "Optional Sentry release identifier override (defaults to build VCS revision)",
+          "type": "string"
+        },
+        "sentry_sample_rate": {
+          "description": "Sentry backend error event sample rate in [0, 1]",
+          "type": "number",
+          "default": 1
+        },
+        "service_name": {
+          "type": "string",
+          "default": "memoh-agent-worker"
+        },
+        "trace_sample_ratio": {
+          "type": "number",
+          "default": 0.1
+        }
+      }
+    }
+  }
+}

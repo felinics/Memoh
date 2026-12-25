@@ -52,3 +52,16 @@ sql:
         emit_empty_slices: true
         emit_pointers_for_null_types: true
         omit_unused_structs: true
+
+  - engine: "postgresql"
+    schema: "db/migrations"
+    queries: "domains/agentsession/internal/store/queries"
+    gen:
+      go:
+        package: "sqlcgen"
+        out: "domains/agentsession/internal/store/sqlcgen"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        omit_unused_structs: true

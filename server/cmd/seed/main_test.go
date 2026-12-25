@@ -24,9 +24,8 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1/notificationsv1connect"
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/cmd/seed/seedlib"
-	"github.com/felinics/memoh/v2/server/db/migrations"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
-	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/e2e/harness"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
@@ -34,10 +33,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
-var ossSeedCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
-	TemplateKey: dbtest.MigrationFingerprint("oss_full", jobs.MigrateOptionsFingerprint(app.RiverMigrateOptions()), migrations.FS),
-	Migrate:     bootstrap.RunMigrations,
-})
+var ossSeedCluster = dbtest.NewManagedCluster(harness.OSSClusterSpec())
 
 func TestMain(m *testing.M) {
 	os.Exit(ossSeedCluster.RunMain(m))

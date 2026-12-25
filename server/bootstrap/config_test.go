@@ -12,10 +12,16 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"uuid"
 
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	sessionop "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -29,9 +35,23 @@ type lifecycleTestModule struct {
 	order *[]string
 }
 
+type sessionUsageRecorder []sessionspi.UsageEvent
+
+type sessionTargetResolver struct {
+	target sessionspi.ResolvedTarget
+}
+
 func (m lifecycleTestModule) Close() error {
 	*m.order = append(*m.order, m.name)
 	return nil
+}
+
+func (r *sessionUsageRecorder) RecordUsage(_ context.Context, ev sessionspi.UsageEvent) {
+	*r = append(*r, ev)
+}
+
+func (r *sessionTargetResolver) ResolveTarget(context.Context, uuid.UUID, llm.ProviderID) (sessionspi.ResolvedTarget, bool, error) {
+	return r.target, true, nil
 }
 
 func loadHardenedNonDevAllInOneConfig(t *testing.T) AllInOneConfig {
@@ -520,7 +540,7 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 
 		base := loadHardenedNonDevAllInOneConfig(t).ToWorkerProcessConfig()
 
-		// 24 workers -> ceil(24 * 0.6) = 15.
+		// Pure platform worker has 24 OSS slots -> ceil(24 * 0.6) = 15, regardless of Redis.
 		okMin := base
 		okMin.DB.MaxConns = 15
 		if err := okMin.Validate(); err != nil {
@@ -554,8 +574,11 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 		t.Parallel()
 
 		base := loadHardenedNonDevAllInOneConfig(t)
+		if base.AgentWorker.Enabled {
+			t.Fatal("expected AllInOneConfig.AgentWorker.Enabled to default to false")
+		}
 
-		// Dedicated worker_db in non-dev enforces ceil(24 * 0.6) = 15 on worker_db.max_conns without HTTP headroom.
+		// Dedicated worker_db needs no HTTP headroom (24 platform slots -> min 15).
 		dedicatedOK := base
 		dedicatedOK.WorkerDB.MaxConns = 15
 		if err := dedicatedOK.Validate(); err != nil {
@@ -569,7 +592,7 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 			t.Fatalf("expected dedicated worker_db.max_conns=14 to fail, got %v", err)
 		}
 
-		// Single-DSN AllInOne (WorkerDB omitted) in non-dev enforces ceil(24 * 0.6) + 8 = 23 on db.max_conns.
+		// A non-dev single DSN needs 15 worker connections and 8 for HTTP (23 total) even with Redis enabled.
 		singleNonDev := base
 		singleNonDev.WorkerDB = db.PoolConfig{}
 		singleNonDev.DB.MaxConns = 22
@@ -584,7 +607,7 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 			t.Fatalf("expected single-DSN non-dev db.max_conns=23 to pass, got %v", err)
 		}
 
-		// Single-DSN AllInOne in dev enforces ceil(24 * 0.6) = 15 without extra non-dev HTTP headroom.
+		// A dev single DSN needs no extra HTTP headroom.
 		singleDev := base
 		singleDev.Env = "local"
 		singleDev.WorkerDB = db.PoolConfig{}
@@ -595,6 +618,81 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 		singleDev.DB.MaxConns = 14
 		if err := singleDev.Validate(); err == nil || !strings.Contains(err.Error(), "minimum 15") {
 			t.Fatalf("expected single-DSN dev db.max_conns=14 to fail, got %v", err)
+		}
+	})
+
+	t.Run("agent_worker_isolation_and_headroom", func(t *testing.T) {
+		t.Parallel()
+
+		base := loadHardenedNonDevAllInOneConfig(t)
+
+		// Dedicated AgentWorkerConfig: 16 wakeup slots -> ceil(16 * 0.6) = 10, requires Redis and non-public schema.
+		agentCfg := base.ToAgentWorkerConfig()
+		agentCfg.DB.MaxConns = 10
+		if err := agentCfg.Validate(); err != nil {
+			t.Fatalf("expected dedicated AgentWorkerConfig db.max_conns=10 to pass, got %v", err)
+		}
+		agentLow := agentCfg
+		agentLow.DB.MaxConns = 9
+		if err := agentLow.Validate(); err == nil || !strings.Contains(err.Error(), "minimum 10") {
+			t.Fatalf("expected AgentWorkerConfig db.max_conns=9 to fail, got %v", err)
+		}
+		agentNoRedis := agentCfg
+		agentNoRedis.Redis.Addrs = nil
+		if err := agentNoRedis.Validate(); !errors.Is(err, errAgentWorkerRedisRequired) {
+			t.Fatalf("expected AgentWorkerConfig without Redis to fail with %v, got %v", errAgentWorkerRedisRequired, err)
+		}
+		agentPublic := agentCfg
+		agentPublic.AgentWorker.WakeupRiverSchema = "public"
+		if err := agentPublic.Validate(); err == nil || !strings.Contains(err.Error(), "wakeup_river_schema") {
+			t.Fatalf("expected AgentWorkerConfig with public schema to fail, got %v", err)
+		}
+
+		// AllInOne with agent_worker.enabled=true without Redis fails closed.
+		noRedisAll := base
+		noRedisAll.AgentWorker.Enabled = true
+		noRedisAll.Redis.Addrs = nil
+		if err := noRedisAll.Validate(); !errors.Is(err, errAgentWorkerRedisRequired) {
+			t.Fatalf("expected AllInOne agent_worker.enabled=true without Redis to fail, got %v", err)
+		}
+
+		// AllInOne with dedicated agent_worker_db isolates pool headroom from worker_db.
+		isolatedAll := base
+		isolatedAll.AgentWorker.Enabled = true
+		isolatedAll.WorkerDB.MaxConns = 15
+		isolatedAll.AgentWorkerDB = base.WorkerDB
+		isolatedAll.AgentWorkerDB.MaxConns = 10
+		if err := isolatedAll.Validate(); err != nil {
+			t.Fatalf("expected isolated worker_db=15 + agent_worker_db=10 to pass, got %v", err)
+		}
+		isolatedAll.AgentWorkerDB.MaxConns = 9
+		if err := isolatedAll.Validate(); err == nil || !strings.Contains(err.Error(), "agent_worker_db.max_conns (9)") || !strings.Contains(err.Error(), "minimum 10") {
+			t.Fatalf("expected isolated agent_worker_db.max_conns=9 to fail, got %v", err)
+		}
+
+		// AllInOne sharing worker_db between platform and agent_worker requires ceil((24+16)*0.6) = 24.
+		sharedWorkerDB := base
+		sharedWorkerDB.AgentWorker.Enabled = true
+		sharedWorkerDB.WorkerDB.MaxConns = 23
+		if err := sharedWorkerDB.Validate(); err == nil || !strings.Contains(err.Error(), "worker_db.max_conns (23)") || !strings.Contains(err.Error(), "minimum 24") {
+			t.Fatalf("expected shared worker_db.max_conns=23 for 40 slots to fail, got %v", err)
+		}
+		sharedWorkerDB.WorkerDB.MaxConns = 24
+		if err := sharedWorkerDB.Validate(); err != nil {
+			t.Fatalf("expected shared worker_db.max_conns=24 for 40 slots to pass, got %v", err)
+		}
+
+		// AllInOne single-DSN non-dev with agent_worker.enabled=true requires 24 + 8 = 32.
+		singleEnabled := base
+		singleEnabled.WorkerDB = db.PoolConfig{}
+		singleEnabled.AgentWorker.Enabled = true
+		singleEnabled.DB.MaxConns = 31
+		if err := singleEnabled.Validate(); err == nil || !strings.Contains(err.Error(), "db.max_conns (31)") || !strings.Contains(err.Error(), "minimum 32") {
+			t.Fatalf("expected single-DSN non-dev agent_worker enabled db.max_conns=31 to fail, got %v", err)
+		}
+		singleEnabled.DB.MaxConns = 32
+		if err := singleEnabled.Validate(); err != nil {
+			t.Fatalf("expected single-DSN non-dev agent_worker enabled db.max_conns=32 to pass, got %v", err)
 		}
 	})
 
@@ -791,6 +889,165 @@ func TestOSSConfigLoadRejectsLegacyTopLevelStorage(t *testing.T) {
 	t.Setenv(envPrefix+"STORAGE__ENDPOINT", "http://127.0.0.1:19000")
 	if _, err := config.Load(DefaultAllInOneConfig(), []string{ossYAML}, envPrefix); err == nil {
 		t.Fatal("expected strict OSS config.Load to reject removed MEMOH_STORAGE__* env var")
+	}
+}
+
+func TestBootstrapDerivesLLMRequestsKeyAndValidatesSSRF(t *testing.T) {
+	t.Parallel()
+
+	cfg := DefaultAPIConfig()
+	cfg.Security.SecretKey = config.NewSecret("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
+	resolved, err := cfg.ResolveSecurityDefaults()
+	if err != nil {
+		t.Fatalf("ResolveSecurityDefaults: %v", err)
+	}
+	if resolved.LLMRequests.SecretEncryptionKey.IsEmpty() {
+		t.Fatal("expected llm_requests.secret_encryption_key to be derived from security.secret_key")
+	}
+	if resolved.LLMRequests.SecretEncryptionKey.ExposeSecret() == resolved.IAM.TOTPEncryptionKey.ExposeSecret() {
+		t.Fatal("expected distinct HKDF subkeys for llm_requests and iam")
+	}
+
+	explicit := cfg
+	explicit.LLMRequests.SecretEncryptionKey = config.NewSecret("2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae")
+	resolvedExplicit, err := explicit.ResolveSecurityDefaults()
+	if err != nil {
+		t.Fatalf("ResolveSecurityDefaults(explicit): %v", err)
+	}
+	if resolvedExplicit.LLMRequests.SecretEncryptionKey.ExposeSecret() != explicit.LLMRequests.SecretEncryptionKey.ExposeSecret() {
+		t.Fatal("explicit llm_requests.secret_encryption_key must take precedence over HKDF derivation")
+	}
+
+	// Non-dev strict_tls rejects allow_insecure_custom_base_url across API, AgentWorker, and AllInOne configs.
+	strictAll := loadHardenedNonDevAllInOneConfig(t)
+	strictAll.LLMRequests.AllowInsecureCustomBaseURL = true
+	if vErr := strictAll.Validate(); vErr == nil || !strings.Contains(vErr.Error(), "allow_insecure_custom_base_url") {
+		t.Fatalf("expected strict_tls AllInOneConfig to reject allow_insecure_custom_base_url, got %v", vErr)
+	}
+	if vErr := strictAll.ToAPIConfig().Validate(); vErr == nil || !strings.Contains(vErr.Error(), "allow_insecure_custom_base_url") {
+		t.Fatalf("expected strict_tls APIConfig to reject allow_insecure_custom_base_url, got %v", vErr)
+	}
+	if vErr := strictAll.ToAgentWorkerConfig().Validate(); vErr == nil || !strings.Contains(vErr.Error(), "allow_insecure_custom_base_url") {
+		t.Fatalf("expected strict_tls AgentWorkerConfig to reject allow_insecure_custom_base_url, got %v", vErr)
+	}
+
+	// private_network permits allow_insecure_custom_base_url for self-hosted gateways.
+	privAll := strictAll
+	privAll.Security.TransportMode = TransportModePrivateNetwork
+	if vErr := privAll.Validate(); vErr != nil {
+		t.Fatalf("expected private_network AllInOneConfig to allow allow_insecure_custom_base_url, got %v", vErr)
+	}
+}
+
+func TestAgentSessionDependencies(t *testing.T) {
+	t.Parallel()
+
+	req := llm.StreamRequest{
+		TenantID:   uuid.NewV7(),
+		ProviderID: llm.NewProviderID(),
+		Input:      []llm.InputItem{llm.MessageItem{Role: llm.RoleUser, Text: "hello"}},
+	}
+	resolver := &sessionTargetResolver{target: sessionspi.ResolvedTarget{
+		TenantID:   req.TenantID,
+		ProviderID: req.ProviderID,
+		Config:     llm.ResponsesConfig{BaseURL: "https://model.invalid/v1", DefaultModel: "host-model"},
+		Credential: sessionspi.NoCredential(),
+	}}
+	var usage sessionUsageRecorder
+	ext := Extension{AgentSession: sessionspi.Extension{TargetResolver: resolver, Metering: &usage}}
+	api, err := AssembleWithExtension(DefaultAPIConfig(), InfraDeps{}, ext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = api.Close() })
+
+	// Platform worker assembly stays strictly decoupled from AgentCore wakeup execution.
+	platformWorker, err := AssembleWorkersWithExtension(InfraDeps{}, ext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = platformWorker.Close() })
+	if _, leaked := platformWorker.Registry.Queues()[sessionpub.WakeupQueueName]; leaked {
+		t.Fatalf("platform WorkerAssembly must not register %q queue", sessionpub.WakeupQueueName)
+	}
+
+	// Dedicated AgentCore worker assembly owns the turn-execution module without an Operator,
+	// normalizes empty wakeup schema to agentcore_jobs, and rejects explicit "public".
+	emptySchemaCfg := DefaultAgentWorkerConfig()
+	emptySchemaCfg.AgentWorker.WakeupRiverSchema = ""
+	agentWorker, err := AssembleAgentWorker(emptySchemaCfg, AgentWorkerDeps{
+		Extension: ext.AgentSession,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = agentWorker.Close() })
+	if agentWorker.AgentSession.WakeupConfig().WakeupRiverSchema != sessionpub.DefaultWakeupRiverSchema {
+		t.Fatalf("expected empty wakeup schema to normalize to %q, got %q", sessionpub.DefaultWakeupRiverSchema, agentWorker.AgentSession.WakeupConfig().WakeupRiverSchema)
+	}
+	if api.AgentSession.Operator() == nil || agentWorker.AgentSession.Operator() != nil {
+		t.Fatal("only the API may accept session commands")
+	}
+
+	publicSchemaCfg := DefaultAgentWorkerConfig()
+	publicSchemaCfg.AgentWorker.WakeupRiverSchema = "public"
+	if _, pubErr := AssembleAgentWorker(publicSchemaCfg, AgentWorkerDeps{}); pubErr == nil {
+		t.Fatal("AssembleAgentWorker must reject explicit public wakeup schema")
+	}
+	publicWakeup := DefaultAgentWorkerConfig().AgentWorker.WakeupConfig
+	publicWakeup.WakeupRiverSchema = "public"
+	if _, pubErr := AssembleWithExtension(DefaultAPIConfig(), InfraDeps{AgentWakeup: &publicWakeup}, ext); pubErr == nil {
+		t.Fatal("AssembleWithExtension must reject explicit public wakeup schema")
+	}
+
+	// Producer-side llm_requests.wakeup_max_attempts propagates to split cmd/api assemblies without agent_worker config.
+	customAPICfg := DefaultAPIConfig()
+	customAPICfg.LLMRequests.WakeupMaxAttempts = 3
+	customAPI, err := AssembleWithExtension(customAPICfg, InfraDeps{}, ext)
+	if err != nil {
+		t.Fatalf("AssembleWithExtension(custom llm_requests.wakeup_max_attempts): %v", err)
+	}
+	t.Cleanup(func() { _ = customAPI.Close() })
+	if got := customAPI.AgentSession.WakeupConfig().WakeupMaxAttempts; got != 3 {
+		t.Fatalf("API AgentSession WakeupMaxAttempts = %d, want 3", got)
+	}
+	badAPICfg := DefaultAPIConfig()
+	badAPICfg.LLMRequests.WakeupMaxAttempts = -1
+	if valErr := badAPICfg.Validate(); valErr == nil {
+		t.Fatal("expected negative llm_requests.wakeup_max_attempts to fail validation")
+	}
+
+	// DisableAgentWakeup prevents single-binary deployments from admitting blackhole wakeups when agent_worker.enabled=false.
+	disabledAPI, err := AssembleWithExtension(DefaultAPIConfig(), InfraDeps{DisableAgentWakeup: true}, ext)
+	if err != nil {
+		t.Fatalf("AssembleWithExtension(DisableAgentWakeup): %v", err)
+	}
+	t.Cleanup(func() { _ = disabledAPI.Close() })
+	chatActor := uuid.NewV7()
+	chatCtx := authctxtest.WithCustomer(t.Context(), chatActor, req.TenantID, sessionpub.PermChatUse)
+	_, submitErr := disabledAPI.AgentSession.Operator().SubmitControl(chatCtx, sessionop.Submission{
+		TenantID: req.TenantID, ActorID: chatActor,
+		ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String(),
+		Action: &sessionop.InputCommand{Text: "hello", ProviderID: req.ProviderID},
+	})
+	if submitErr == nil || !strings.Contains(submitErr.Error(), "turn coordination is not configured") {
+		t.Fatalf("SubmitControl with DisableAgentWakeup err = %v, want precondition coordination unavailable", submitErr)
+	}
+
+	// MarkDraining broadcasts via Container.NotifyDrain without direct AgentSession coupling.
+	NewHTTPServers(DefaultAPIConfig(), api, nil).MarkDraining()
+
+	// Exercise both clients without dialing the resolved endpoint.
+	ctx, cancel := context.WithCancel(authctxtest.WithCustomer(t.Context(), uuid.NewV7(), req.TenantID, sessionpub.PermProvidersWrite))
+	cancel()
+	for i, client := range []llm.Client{api.AgentSession.Client(), agentWorker.AgentSession.Client()} {
+		if _, err = client.Stream(ctx, req, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("client %d: expected cancellation, got %v", i, err)
+		}
+		if len(usage) != i+1 || usage[i].Operation != sessionspi.OperationStream ||
+			usage[i].TenantID != req.TenantID || usage[i].ProviderID != req.ProviderID || usage[i].Model != "host-model" {
+			t.Fatalf("client %d: expected one metered call to the host target, got %+v", i, usage)
+		}
 	}
 }
 

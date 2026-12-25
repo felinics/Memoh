@@ -1,5 +1,6 @@
 import {
   AccountService,
+  AgentObservationService,
   AuthService,
   CredentialService,
   NotificationService,
@@ -15,3 +16,4 @@ export const accountClient = createClient(AccountService, portalTransport);
 export const tenantClient = createClient(TenantService, portalTransport);
 export const credentialClient = createClient(CredentialService, portalTransport);
 export const notificationClient = createClient(NotificationService, portalTransport);
+export const observationClient = createClient(AgentObservationService, portalTransport);

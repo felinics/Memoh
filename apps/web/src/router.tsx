@@ -15,6 +15,7 @@ import {
   PortalEmbeddedRouteError,
   PortalNotFound,
   PortalRouteError,
+  createChatRoute,
   createSettingsRoutes,
 } from '@memoh/portal';
 import { Outlet, createRootRoute, createRoute, createRouter, type RouterHistory } from '@tanstack/react-router';
@@ -144,6 +145,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
     ),
   });
 
+  const chatRoute = createChatRoute(() => shellLayoutRoute);
   const settingsRoutes = createSettingsRoutes(() => shellLayoutRoute);
 
   const routeTree = rootRoute.addChildren([
@@ -156,7 +158,7 @@ export function createOssRouter(options?: CreateOssRouterOptions) {
     emailChangeCancelRoute,
     authLayoutRoute.addChildren([
       deviceRoute,
-      shellLayoutRoute.addChildren([homeRoute, notificationsRoute, ...settingsRoutes]),
+      shellLayoutRoute.addChildren([homeRoute, chatRoute, notificationsRoute, ...settingsRoutes]),
     ]),
   ]);
 
