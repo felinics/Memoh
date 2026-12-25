@@ -20,8 +20,8 @@ func (f *fakeBackgroundSessionService) Get(ctx context.Context, sessionID string
 	return f.getFn(ctx, sessionID)
 }
 
-func (*fakeBackgroundSessionService) UpdateTitle(context.Context, string, string) (session.Thread, error) {
-	return session.Thread{}, errors.New("unexpected UpdateTitle call")
+func (*fakeBackgroundSessionService) UpdateTitleIfUnchanged(context.Context, string, string, string) (bool, error) {
+	return false, errors.New("unexpected UpdateTitleIfUnchanged call")
 }
 
 func (f *fakeBackgroundSessionService) UpdateMetadata(ctx context.Context, sessionID string, metadata map[string]any) (session.Thread, error) {

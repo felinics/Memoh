@@ -920,6 +920,9 @@ func (s *Service) persistRuntimeRound(
 	}
 	if err == nil {
 		s.publishRuntimeSteerHistory(ctx, req, result.SteerInputIDs, persisted)
+		if promptErr == nil && turnCompleted {
+			s.maybeTitleFromReply(ctx, req, result.Output)
+		}
 	}
 	if err == nil && promptErr == nil && (req.UserMessagePersisted || req.ReusePersistedUserMessage) && !req.SkipMemoryExtraction {
 		s.storeMemory(context.WithoutCancel(ctx), req, persisted)

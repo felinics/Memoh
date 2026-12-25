@@ -194,8 +194,8 @@ func (f failingSessionService) Get(context.Context, string) (session.Thread, err
 	return session.Thread{}, f.err
 }
 
-func (f failingSessionService) UpdateTitle(context.Context, string, string) (session.Thread, error) {
-	return session.Thread{}, f.err
+func (f failingSessionService) UpdateTitleIfUnchanged(context.Context, string, string, string) (bool, error) {
+	return false, f.err
 }
 
 func (f failingSessionService) UpdateMetadata(context.Context, string, map[string]any) (session.Thread, error) {

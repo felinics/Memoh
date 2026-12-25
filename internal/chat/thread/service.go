@@ -1490,6 +1490,19 @@ func (s *Service) ListSubagentsByParent(ctx context.Context, parentSessionID str
 
 // UpdateTitle updates a session's title.
 func (s *Service) UpdateTitle(ctx context.Context, sessionID, title string) (Thread, error) {
+	return s.updateTitle(ctx, sessionID, title, pgtype.Text{})
+}
+
+// UpdateTitleIfUnchanged lets a background title job yield to a concurrent rename.
+func (s *Service) UpdateTitleIfUnchanged(ctx context.Context, sessionID, expected, title string) (bool, error) {
+	_, err := s.updateTitle(ctx, sessionID, title, pgtype.Text{String: expected, Valid: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *Service) updateTitle(ctx context.Context, sessionID, title string, expected pgtype.Text) (Thread, error) {
 	pgID, err := dbpkg.ParseUUID(sessionID)
 	if err != nil {
 		return Thread{}, fmt.Errorf("invalid session id: %w", err)
@@ -1508,18 +1521,20 @@ func (s *Service) UpdateTitle(ctx context.Context, sessionID, title string) (Thr
 			return Thread{}, fmt.Errorf("invalid runtime fence bot id: %w", parseErr)
 		}
 		row, err = writer.UpdateSessionTitleWithRuntimeFence(ctx, sqlc.UpdateSessionTitleWithRuntimeFenceParams{
+			ExpectedTitle:       expected,
 			Title:               title,
 			ID:                  pgID,
 			BotID:               pgBotID,
 			RuntimeFencingToken: fence.Token,
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
+		if !expected.Valid && errors.Is(err, pgx.ErrNoRows) {
 			return Thread{}, runtimefence.ErrStale
 		}
 	} else {
 		row, err = s.queries.UpdateSessionTitle(ctx, sqlc.UpdateSessionTitleParams{
-			ID:    pgID,
-			Title: title,
+			ExpectedTitle: expected,
+			ID:            pgID,
+			Title:         title,
 		})
 	}
 	if err != nil {

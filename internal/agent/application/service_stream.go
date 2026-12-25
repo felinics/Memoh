@@ -579,6 +579,9 @@ func (s *Service) StreamChat(ctx context.Context, req ChatRequest) (<-chan Strea
 			}
 			outcome.reportIdleTimeout()
 		}
+		if stored && hasSnapshot && outcome.cause == nil && !outcome.deferred {
+			s.maybeTitleFromReply(streamCtx, streamReq, lastSnapshot.sdkMessages)
+		}
 		if outcome.reported != nil {
 			fail(outcome.reported)
 		}
@@ -910,6 +913,9 @@ func (s *Service) streamChatWSResultWithHooks(
 
 	if idleCancel.DidFire() {
 		return persistedMessages, RunOutcome{}, context.Cause(idleCtx)
+	}
+	if stored && hasSnapshot && outcome.cause == nil && !outcome.deferred {
+		s.maybeTitleFromReply(ctx, req, lastSnapshot.sdkMessages)
 	}
 	// A failure found in the stream was already delivered there, so it is not
 	// returned as an error; the outcome still names it for the terminal write.
