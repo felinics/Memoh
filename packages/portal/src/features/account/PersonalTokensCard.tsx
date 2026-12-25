@@ -39,6 +39,7 @@ import {
   PAT_EXPIRY_OPTIONS,
   computeDefaultScopes,
   computeExpiryTimestamp,
+  hasIncompleteWorkspaceScopes,
   pruneSelectedScopes,
   summarizeVisibleScopes,
   type PatExpiryOption,
@@ -137,6 +138,7 @@ export function PersonalTokensCard() {
   }
 
   const effectiveScopes = draftScopes === null ? defaultScopes : pruneSelectedScopes(draftScopes, grantableScopes);
+  const incompleteWorkspace = hasIncompleteWorkspaceScopes(effectiveScopes);
   const showScopesRequiredError =
     !grantableScopesQuery.isPending &&
     !grantableScopesQuery.isError &&
@@ -277,7 +279,7 @@ export function PersonalTokensCard() {
     if (grantableScopesQuery.isPending || grantableScopesQuery.isError) {
       return;
     }
-    if (effectiveScopes.length === 0) {
+    if (effectiveScopes.length === 0 || incompleteWorkspace) {
       setScopesTouched(true);
       return;
     }
@@ -612,7 +614,13 @@ export function PersonalTokensCard() {
                 error={grantableScopesQuery.isError ? grantableScopesQuery.error : null}
                 retrying={grantableScopesQuery.isFetching}
                 disabled={createPatMutation.isPending}
-                validationError={showScopesRequiredError ? m.credential_scopesRequired() : undefined}
+                validationError={
+                  incompleteWorkspace
+                    ? m.credential_workspaceScopesIncomplete()
+                    : showScopesRequiredError
+                      ? m.credential_scopesRequired()
+                      : undefined
+                }
                 onRetry={() => void grantableScopesQuery.refetch()}
                 onChange={(next) => {
                   setScopesTouched(true);
@@ -645,7 +653,8 @@ export function PersonalTokensCard() {
                   !watchedPatName.trim() ||
                   grantableScopesQuery.isPending ||
                   grantableScopesQuery.isError ||
-                  effectiveScopes.length === 0
+                  effectiveScopes.length === 0 ||
+                  incompleteWorkspace
                 }
               >
                 {m.common_create()}

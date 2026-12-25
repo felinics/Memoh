@@ -173,7 +173,7 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     setActiveLocale('en-US');
   });
 
-  it('maintains exact 1:1 Go-to-TS parity with OSS domain permissions and grantable scopes', () => {
+  it('matches every customer-grantable OSS permission and excludes daemon-only access', () => {
     const ossServerRoot = resolve(import.meta.dirname, '../../../../../server');
     const authctxSource = stripGoComments(readFileSync(join(ossServerRoot, 'kernel/authctx/authctx.go'), 'utf8'));
     const authctxPerms = parseAuthctxPermissions(authctxSource);
@@ -203,23 +203,29 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
       }
     }
 
-    // Permission prefixes can differ from the owning directory:
-    // agentsession/public/permissions.go declares both agentsession:* and llmrequests:* scopes.
-    expect([...declaredPermByDomain.keys()].toSorted()).toEqual(['agentsession', 'iam', 'notifications']);
+    expect([...declaredPermByDomain.keys()].toSorted()).toEqual(['agentsession', 'iam', 'notifications', 'workspace']);
 
-    // IAM grants built-in tenant role permissions and account-level self access.
-    const iamPermsSource = stripGoComments(readFileSync(join(domainsRoot, 'iam/public/permissions.go'), 'utf8'));
-    const iamPerms = declaredPermByDomain.get('iam') ?? new Map<string, string>();
-    const rolePermsBody = extractBracedBody(iamPermsSource, 'func PermissionsForRole(role Role)');
     const grantableScopes = new Set<string>();
-    for (const match of rolePermsBody.matchAll(/\b(Perm[A-Z][A-Za-z0-9]*)\b/g)) {
-      const ident = match[1] ?? '';
-      const val = iamPerms.get(ident);
-      expect(val, `Missing IAM permission constant for ${ident}`).toBeTruthy();
-      if (val) {
-        grantableScopes.add(val);
+    function collectRolePermissions(domain: string, signature: string) {
+      const source = stripGoComments(readFileSync(join(domainsRoot, domain, 'public/permissions.go'), 'utf8'));
+      const body = extractBracedBody(source, signature);
+      for (const [ident] of body.matchAll(/\bPerm[A-Z][A-Za-z0-9]*\b/g)) {
+        const value = declaredPermByDomain.get(domain)?.get(ident);
+        expect(value, `Missing ${domain} permission constant for ${ident}`).toBeTruthy();
+        if (value) grantableScopes.add(value);
       }
     }
+    collectRolePermissions('iam', 'func PermissionsForRole(role Role)');
+
+    // Workspace contributes tenant role grants. Only a daemon credential can connect.
+    const workspaceModule = stripGoComments(readFileSync(join(domainsRoot, 'workspace/module.go'), 'utf8'));
+    const workspaceRoles = extractBracedBody(workspaceModule, 'func (m *Module) RolePermissions()');
+    const roles = [...workspaceRoles.matchAll(/"(\w+)"\s*:\s*public\.DefaultOwnerPermissions\(\)/g)];
+    expect(roles.map((match) => match[1]).toSorted()).toEqual(['ADMIN', 'OWNER']);
+    expect(workspaceRoles).not.toMatch(/PermConnect|workspace:connect/);
+    collectRolePermissions('workspace', 'func DefaultOwnerPermissions()');
+    expect(declaredPermByDomain.get('workspace')?.get('PermConnect')).toBe('workspace:connect');
+    expect(grantableScopes.has('workspace:connect')).toBe(false);
 
     // Policy.NewPolicy seeds AccountPermissions with authctx.SelfRead.
     const iamPolicySource = stripGoComments(
@@ -231,7 +237,7 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     }
 
     for (const [domain, permissions] of declaredPermByDomain) {
-      if (domain === 'iam') continue;
+      if (domain === 'iam' || domain === 'workspace') continue;
       const source = stripGoComments(readFileSync(join(domainsRoot, domain, 'module.go'), 'utf8'));
       const body = extractBracedBody(source, 'func (*Module) RolePermissions()');
       const set = extractBracedBody(body, 'return app.RolePermissionSet');
@@ -250,7 +256,7 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     const sortedTsScopes = [...OSS_GRANTABLE_SCOPES].toSorted();
 
     // 0 missing scopes and 0 stale/ghost scopes.
-    expect(sortedTsScopes).toEqual(sortedDeclaredFromGo);
+    expect([...sortedTsScopes, 'workspace:connect'].toSorted()).toEqual(sortedDeclaredFromGo);
     expect(sortedTsScopes).toEqual(sortedGrantableFromGo);
 
     // 0 missing domains and 0 stale/ghost domains.

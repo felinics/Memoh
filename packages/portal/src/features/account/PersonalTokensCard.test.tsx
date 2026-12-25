@@ -116,6 +116,28 @@ describe('PersonalTokensCard', () => {
     cleanup();
   });
 
+  it('requires both team scope and an action without adding permissions automatically', async () => {
+    mocks.getGrantableScopes.mockResolvedValue({ scopes: ['iam:tenant:read', 'workspace:write', 'workspace:team'] });
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(screen.getByRole('button', { name: 'Create token' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const write = await dialog.findByRole('checkbox', { name: /workspace:write/ });
+    const team = dialog.getByRole('checkbox', { name: /workspace:team/ });
+    const create = dialog.getByRole<HTMLButtonElement>('button', { name: 'Create' });
+    await user.type(dialog.getByLabelText(/Name/), 'runner');
+    await user.click(write);
+    expect(create.disabled).toBe(true);
+    expect(team.getAttribute('aria-checked')).toBe('false');
+    expect(dialog.getByText('Select team workspaces and at least one workspace action together.')).toBeTruthy();
+    await user.click(team);
+    expect(create.disabled).toBe(false);
+    await user.click(write);
+    expect(create.disabled).toBe(true);
+    await user.click(team);
+    expect(create.disabled).toBe(false);
+  });
+
   it('creates a personal access token with default scopes and 90-day expiry without an environment selector', async () => {
     const user = userEvent.setup();
     const rawToken = 'mc_pat_live_exampleRawSecretValue654321';

@@ -63,6 +63,11 @@ describe('CredentialScopePicker', () => {
             'iam:tenant:read',
             'iam:tenant:write',
             'notifications:inbox:read',
+            'workspace:team',
+            'workspace:read',
+            'workspace:write',
+            'workspace:execute',
+            'workspace:manage',
             'acme:widgets:read',
             'unknown:ops:run',
             'constructor:items:read',
@@ -91,6 +96,14 @@ describe('CredentialScopePicker', () => {
     expect(screen.getByText(en.credential_scopeGroup_notifications())).toBeTruthy();
     expect(screen.getByText(en.credential_scope_iam_tenant_write())).toBeTruthy();
     expect(screen.getByText(en.credential_scope_notifications_inbox_read())).toBeTruthy();
+    expect(screen.getByText(en.credential_scopeGroup_workspace())).toBeTruthy();
+    expect(screen.getByText(en.credential_scope_workspace_manage())).toBeTruthy();
+    fireEvent.click(screen.getByText(en.credential_scope_workspace_team()));
+    expect(onChange).toHaveBeenLastCalledWith(['iam:tenant:read', 'workspace:team']);
+    fireEvent.click(screen.getByText(en.credential_scope_workspace_write()));
+    expect(onChange).toHaveBeenCalledWith(['iam:tenant:read', 'workspace:write']);
+    fireEvent.click(screen.getByText(en.credential_scope_workspace_execute()));
+    expect(onChange).toHaveBeenCalledWith(['iam:tenant:read', 'workspace:execute']);
 
     // Unknown and prototype-key scopes/domains render safely without crashing or duplicating labels.
     expect(screen.getByText('Unknown')).toBeTruthy();
@@ -106,6 +119,9 @@ describe('CredentialScopePicker', () => {
     const zh = getMessages('zh-CN');
     expect(screen.getByText(zh.credential_scopeGroup_notifications())).toBeTruthy();
     expect(screen.getByText(zh.credential_scope_iam_tenant_write())).toBeTruthy();
+    expect(screen.getByText(zh.credential_scope_workspace_team())).toBeTruthy();
+    expect(screen.getByText(zh.credential_scope_workspace_write())).toBeTruthy();
+    expect(screen.getByText(zh.credential_scope_workspace_execute())).toBeTruthy();
 
     act(() => {
       setActiveLocale('ja-JP');
@@ -113,6 +129,8 @@ describe('CredentialScopePicker', () => {
     const ja = getMessages('ja-JP');
     expect(screen.getByText(ja.credential_scopeGroup_notifications())).toBeTruthy();
     expect(screen.getByText(ja.credential_scope_notifications_inbox_read())).toBeTruthy();
+    expect(screen.getByText(ja.credential_scope_workspace_team())).toBeTruthy();
+    expect(screen.getByText(ja.credential_scope_workspace_read())).toBeTruthy();
   });
 
   it('renders QueryErrorState with Retry and Reference ID on 5xx scope-load failures without leaking raw messages', () => {

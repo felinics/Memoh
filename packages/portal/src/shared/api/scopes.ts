@@ -6,13 +6,13 @@ import { formatFallbackDomainTitle } from '#shared/lib/credentialScopes';
  * Kept in 1:1 parity with OSS backend customer-grantable permission domains.
  * The agentsession directory owns both the agentsession and llmrequests domains.
  */
-export const OSS_SCOPE_DOMAINS = ['iam', 'notifications', 'agentsession', 'llmrequests'] as const;
+export const OSS_SCOPE_DOMAINS = ['iam', 'notifications', 'agentsession', 'llmrequests', 'workspace'] as const;
 
 export type OssScopeDomain = (typeof OSS_SCOPE_DOMAINS)[number];
 
 /**
  * Built-in OSS customer-grantable credential scopes (PAT and Tenant API Key).
- * Kept in 1:1 parity with OSS backend IAM, Notifications, and AgentSession permission constants.
+ * Daemon credentials have their own connection permission outside this catalog.
  */
 export const OSS_GRANTABLE_SCOPES = [
   'iam:self:read',
@@ -30,6 +30,11 @@ export const OSS_GRANTABLE_SCOPES = [
   'agentsession:chat:use',
   'llmrequests:providers:read',
   'llmrequests:providers:write',
+  'workspace:team',
+  'workspace:read',
+  'workspace:write',
+  'workspace:execute',
+  'workspace:manage',
 ] as const;
 
 export type OssGrantableScope = (typeof OSS_GRANTABLE_SCOPES)[number];
@@ -73,6 +78,7 @@ const DOMAIN_MESSAGE_RECORD: Readonly<Record<OssScopeDomain, (m: PortalMessages)
   notifications: (m) => m.credential_scopeGroup_notifications(),
   agentsession: (m) => m.credential_scopeGroup_agentsession(),
   llmrequests: (m) => m.credential_scopeGroup_llmrequests(),
+  workspace: (m) => m.credential_scopeGroup_workspace(),
 };
 
 const SCOPE_MESSAGE_RECORD: Readonly<Record<OssGrantableScope, (m: PortalMessages) => string>> = {
@@ -91,6 +97,11 @@ const SCOPE_MESSAGE_RECORD: Readonly<Record<OssGrantableScope, (m: PortalMessage
   'agentsession:chat:use': (m) => m.credential_scope_agentsession_chat_use(),
   'llmrequests:providers:read': (m) => m.credential_scope_llmrequests_providers_read(),
   'llmrequests:providers:write': (m) => m.credential_scope_llmrequests_providers_write(),
+  'workspace:team': (m) => m.credential_scope_workspace_team(),
+  'workspace:read': (m) => m.credential_scope_workspace_read(),
+  'workspace:write': (m) => m.credential_scope_workspace_write(),
+  'workspace:execute': (m) => m.credential_scope_workspace_execute(),
+  'workspace:manage': (m) => m.credential_scope_workspace_manage(),
 };
 
 const DOMAIN_LOOKUP = new Map<string, (m: PortalMessages) => string>(Object.entries(DOMAIN_MESSAGE_RECORD));

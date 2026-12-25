@@ -26,6 +26,15 @@ export interface VisibleScopesSummary {
   readonly overflowCount: number;
 }
 
+// Tokens cannot access personal workspaces or inherit individual team grants.
+export function hasIncompleteWorkspaceScopes(scopes: readonly string[]): boolean {
+  const team = scopes.includes('workspace:team');
+  const action = scopes.some(
+    (s) => s === 'workspace:read' || s === 'workspace:write' || s === 'workspace:execute' || s === 'workspace:manage',
+  );
+  return team !== action;
+}
+
 export function expiryDaysForOption(option: CredentialExpiryOption): number | null {
   switch (option) {
     case '30d':

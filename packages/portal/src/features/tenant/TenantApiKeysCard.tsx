@@ -37,6 +37,7 @@ import {
   TENANT_API_KEY_EXPIRY_OPTIONS,
   computeDefaultScopes,
   computeExpiryTimestamp,
+  hasIncompleteWorkspaceScopes,
   pruneSelectedScopes,
   summarizeVisibleScopes,
   type TenantApiKeyExpiryOption,
@@ -131,6 +132,7 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
   }
 
   const effectiveScopes = draftScopes === null ? defaultScopes : pruneSelectedScopes(draftScopes, grantableScopes);
+  const incompleteWorkspace = hasIncompleteWorkspaceScopes(effectiveScopes);
   const showScopesRequiredError =
     !grantableScopesQuery.isPending &&
     !grantableScopesQuery.isError &&
@@ -239,7 +241,7 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
     if (grantableScopesQuery.isPending || grantableScopesQuery.isError) {
       return;
     }
-    if (effectiveScopes.length === 0) {
+    if (effectiveScopes.length === 0 || incompleteWorkspace) {
       setScopesTouched(true);
       return;
     }
@@ -551,7 +553,13 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
                 error={grantableScopesQuery.isError ? grantableScopesQuery.error : null}
                 retrying={grantableScopesQuery.isFetching}
                 disabled={createApiKeyMutation.isPending}
-                validationError={showScopesRequiredError ? m.credential_scopesRequired() : undefined}
+                validationError={
+                  incompleteWorkspace
+                    ? m.credential_workspaceScopesIncomplete()
+                    : showScopesRequiredError
+                      ? m.credential_scopesRequired()
+                      : undefined
+                }
                 onRetry={() => void grantableScopesQuery.refetch()}
                 onChange={(next) => {
                   setScopesTouched(true);
@@ -584,7 +592,8 @@ export function TenantApiKeysCard({ canManageTenant }: { readonly canManageTenan
                   !watchedApiKeyName.trim() ||
                   grantableScopesQuery.isPending ||
                   grantableScopesQuery.isError ||
-                  effectiveScopes.length === 0
+                  effectiveScopes.length === 0 ||
+                  incompleteWorkspace
                 }
               >
                 {m.common_create()}
