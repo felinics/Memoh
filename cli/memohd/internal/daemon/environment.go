@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"errors"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -24,8 +23,7 @@ func processSpec(spawn upstream.SpawnSpec, base string) (proc.Spec, error) {
 			return proc.Spec{}, err
 		}
 	}
-	cmd := exec.Cmd{Dir: dir}
-	env := slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+	env := slices.DeleteFunc(proc.Environment(dir), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		return strings.HasPrefix(strings.ToUpper(key), "MEMOHD_")
 	})

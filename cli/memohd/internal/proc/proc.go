@@ -154,6 +154,13 @@ func (r StartReason) String() string {
 	}
 }
 
+// Environment returns the daemon's inherited environment adjusted for dir,
+// matching what a child process started in dir observes.
+func Environment(dir string) []string {
+	cmd := exec.Cmd{Dir: dir}
+	return cmd.Environ()
+}
+
 // checkWorkDir reports a StartError unless dir is empty or an existing
 // directory.
 func checkWorkDir(dir string) error {
