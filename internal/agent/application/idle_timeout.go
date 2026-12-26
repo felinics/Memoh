@@ -10,24 +10,26 @@ import (
 	"github.com/felinics/memoh/internal/agent/runtime/native"
 	"github.com/felinics/memoh/internal/apperror"
 	"github.com/felinics/memoh/internal/reasoning"
+	"github.com/felinics/memoh/internal/runtimekind"
 )
 
 // idleCancel watches the currently executing phase. Model silence, tool
 // silence and human decisions have separate owners; completed tools never
 // increase the budget of later model calls.
 type idleCancel struct {
-	cancel      context.CancelCauseFunc
-	timer       *time.Timer
-	mu          sync.Mutex
-	fired       bool
-	stopped     bool
-	paused      bool
-	baseTimeout time.Duration
-	maxTimeout  time.Duration
-	toolTimeout time.Duration
-	deadline    time.Time
-	tools       map[string]idleTool
-	decisions   map[string]string
+	cancel             context.CancelCauseFunc
+	timer              *time.Timer
+	mu                 sync.Mutex
+	fired              bool
+	stopped            bool
+	paused             bool
+	baseTimeout        time.Duration
+	maxTimeout         time.Duration
+	toolTimeout        time.Duration
+	deadline           time.Time
+	compactionDeadline time.Time
+	tools              map[string]idleTool
+	decisions          map[string]string
 }
 
 type idleTool struct {
@@ -39,6 +41,28 @@ func (ic *idleCancel) Reset() {
 	ic.mu.Lock()
 	defer ic.mu.Unlock()
 	ic.rearmLocked(time.Now())
+}
+
+// Codex brackets automatic compaction with runtime status events. Only
+// its matching completion clears the phase. Usage reports and retries must
+// neither restore the shorter model window nor extend the absolute limit.
+func (ic *idleCancel) observeRuntime(runtimeType string, ev native.StreamEvent) {
+	if runtimeType != string(runtimekind.Codex) || ev.Type != event.RuntimeStatus {
+		ic.Observe(ev)
+		return
+	}
+	ic.mu.Lock()
+	defer ic.mu.Unlock()
+	now := time.Now()
+	switch ev.Code {
+	case "compacting":
+		if ic.compactionDeadline.IsZero() {
+			ic.compactionDeadline = now.Add(ic.maxTimeout)
+		}
+	case "":
+		ic.compactionDeadline = time.Time{}
+	}
+	ic.rearmLocked(now)
 }
 
 // Observe is called before publishing an event. Waiting for a decision pauses
@@ -101,8 +125,10 @@ func (ic *idleCancel) rearmLocked(now time.Time) {
 		return
 	}
 	ic.timer.Stop()
-	ic.deadline = time.Time{}
-	if len(ic.tools) == 0 && len(ic.decisions) == 0 {
+	// Compaction replaces the model timer. An independent tool deadline
+	// can still expire first.
+	ic.deadline = ic.compactionDeadline
+	if ic.deadline.IsZero() && len(ic.tools) == 0 && len(ic.decisions) == 0 {
 		ic.deadline = now.Add(ic.currentTimeout())
 	} else {
 		for id, tool := range ic.tools {
@@ -140,7 +166,9 @@ func (ic *idleCancel) expire() {
 	}
 	ic.fired = true
 	code := apperror.CodeAgentResponseTimeout
-	if len(ic.tools) > 0 {
+	if ic.deadline.Equal(ic.compactionDeadline) {
+		code = apperror.CodeAgentCompactionTimeout
+	} else if len(ic.tools) > 0 {
 		code = apperror.CodeAgentToolTimeout
 	}
 	ic.cancel(apperror.Wrap(code, context.DeadlineExceeded, nil))

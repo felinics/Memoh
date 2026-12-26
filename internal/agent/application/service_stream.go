@@ -63,6 +63,7 @@ func snapshotFailureArgs(idleFired bool, cause error) map[string]string {
 func historyFailureCode(code apperror.Code) apperror.Code {
 	switch code {
 	case apperror.CodeAgentResponseTimeout,
+		apperror.CodeAgentCompactionTimeout,
 		apperror.CodeAgentToolTimeout,
 		apperror.CodeScheduleExecutionTimeout,
 		apperror.CodeAgentResponseInterrupted,

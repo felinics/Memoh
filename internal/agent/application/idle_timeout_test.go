@@ -264,3 +264,71 @@ func TestIdleTimeoutToolOutputIsNotAgentActivity(t *testing.T) {
 		}
 	})
 }
+
+func TestCodexCompactionReturnsToModelWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, idle := withIdleTimeout(t.Context(), time.Minute, 4*time.Minute)
+		defer idle.Stop()
+		for range 2 {
+			idle.observeRuntime("codex", event.StreamEvent{Type: event.RuntimeStatus, Code: "compacting"})
+			time.Sleep(3*time.Minute + 30*time.Second)
+			synctest.Wait()
+			if ctx.Err() != nil {
+				t.Fatalf("premature timeout while compacting: %v", context.Cause(ctx))
+			}
+			idle.observeRuntime("codex", event.StreamEvent{Type: event.RuntimeStatus})
+			time.Sleep(45 * time.Second)
+			synctest.Wait()
+			if ctx.Err() != nil {
+				t.Fatalf("old deadline interrupted the next request: %v", context.Cause(ctx))
+			}
+		}
+		time.Sleep(15 * time.Second)
+		synctest.Wait()
+		if got := apperror.CodeOf(context.Cause(ctx)); got != apperror.CodeAgentResponseTimeout {
+			t.Fatalf("ordinary model timeout = %q", got)
+		}
+	})
+}
+
+func TestCodexCompactionRespectsOtherDeadlines(t *testing.T) {
+	start := event.StreamEvent{Type: event.RuntimeStatus, Code: "compacting"}
+	t.Run("user stop", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			parent, stop := context.WithCancel(t.Context())
+			ctx, idle := withIdleTimeout(parent)
+			defer idle.Stop()
+			idle.observeRuntime("codex", start)
+			stop()
+			if ctx.Err() != context.Canceled || idle.DidFire() {
+				t.Fatal("compaction blocked the user stop")
+			}
+		})
+	})
+	t.Run("parallel tool", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, idle := withIdleTimeout(t.Context())
+			defer idle.Stop()
+			idle.Observe(event.StreamEvent{Type: event.ToolCallStart, ToolCallID: "tool"})
+			time.Sleep(4 * time.Minute)
+			idle.observeRuntime("codex", start)
+			time.Sleep(11 * time.Minute)
+			synctest.Wait()
+			if got := apperror.CodeOf(context.Cause(ctx)); got != apperror.CodeAgentToolTimeout {
+				t.Fatalf("tool deadline lost to compaction: %q", got)
+			}
+		})
+	})
+	t.Run("other runtime", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, idle := withIdleTimeout(t.Context())
+			defer idle.Stop()
+			idle.observeRuntime("claude-code", start)
+			time.Sleep(5 * time.Minute)
+			synctest.Wait()
+			if got := apperror.CodeOf(context.Cause(ctx)); got != apperror.CodeAgentResponseTimeout {
+				t.Fatalf("changed another runtime's timeout: %q", got)
+			}
+		})
+	})
+}

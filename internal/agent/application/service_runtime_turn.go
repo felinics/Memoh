@@ -385,7 +385,7 @@ func (s *Service) streamRuntimeWS(ctx context.Context, driver external.Driver, r
 		}
 	}
 	emit := func(ev native.StreamEvent) {
-		idleCancel.Observe(ev)
+		idleCancel.observeRuntime(runtimeType, ev)
 		emitWithContext(streamCtx, ev)
 	}
 
@@ -434,7 +434,7 @@ func (s *Service) streamRuntimeWS(ctx context.Context, driver external.Driver, r
 		// Drivers normalize cancellation into a partial nil-error result so the
 		// application can persist interrupted output. Restore the watchdog's
 		// stable cause here; unlike a user stop or client disconnect, an idle
-		// timeout is a failed turn and must carry agent.response_timeout through
+		// timeout is a failed turn and must carry its timeout code through
 		// history, lifecycle, and the live stream.
 		err = runtimeTurnError(runtimeType, context.Cause(idleCtx))
 		configurationFailure = false
@@ -693,7 +693,7 @@ func (s *Service) triggerScheduleRuntime(ctx context.Context, botID string, payl
 		Sink: external.EventSinkFunc(func(ev native.StreamEvent) {
 			ev = publicRuntimeNotice(ev)
 			notices.observe(ev)
-			idleCancel.Observe(ev)
+			idleCancel.observeRuntime(runtimeType, ev)
 			reasoningTiming.observe(ev)
 		}),
 	})
