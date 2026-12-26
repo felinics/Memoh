@@ -119,7 +119,8 @@ func TestIAMSessionSlidingRenewalPostgres18(t *testing.T) {
 
 		// 4b. Handler-level 403 (e.g. BeginEmailChange without fresh step-up -> iam.step_up_required)
 		// MUST NOT mutate DB expires_at or emit Set-Cookie, so the subsequent 200 OK still renews both DB and cookie in lockstep.
-		if _, stepErr := pg.Exec(ctx, `UPDATE iam_sessions SET step_up_verified_at = now() - interval '10 minutes' WHERE token_sha256 = $1`, digest[:]); stepErr != nil {
+		expiredStepUp := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Microsecond)
+		if _, stepErr := pg.Exec(ctx, `UPDATE iam_sessions SET step_up_verified_at = $1 WHERE token_sha256 = $2`, expiredStepUp, digest[:]); stepErr != nil {
 			t.Fatalf("expire step-up window: %v", stepErr)
 		}
 		denyCtx, denyInfo := connect.NewClientContext(harness.BrowserContext(ctx, owner))
@@ -184,11 +185,12 @@ func TestIAMSessionSlidingRenewalPostgres18(t *testing.T) {
 
 		// 7. ConfirmEmailChange has skip_session_renewal=true and preserves the locked session's expires_at
 		// without extending it or recomputing from created_at + config (even if created_at is older than SessionMaxTTLHours).
-		preservedExp := time.Now().UTC().Add(10 * time.Hour).Truncate(time.Microsecond)
-		preservedAbs := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Microsecond)
-		oldCreated := time.Now().UTC().Add(-72 * time.Hour).Truncate(time.Microsecond)
-		if _, prepErr := pg.Exec(ctx, `UPDATE iam_sessions SET created_at = $1, expires_at = $2, absolute_expires_at = $3, step_up_verified_at = now() WHERE token_sha256 = $4`,
-			oldCreated, preservedExp, preservedAbs, digest[:]); prepErr != nil {
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		preservedExp := now.Add(10 * time.Hour)
+		preservedAbs := now.Add(48 * time.Hour)
+		oldCreated := now.Add(-72 * time.Hour)
+		if _, prepErr := pg.Exec(ctx, `UPDATE iam_sessions SET created_at = $1, expires_at = $2, absolute_expires_at = $3, step_up_verified_at = $4 WHERE token_sha256 = $5`,
+			oldCreated, preservedExp, preservedAbs, now, digest[:]); prepErr != nil {
 			t.Fatalf("prepare email change session: %v", prepErr)
 		}
 		const newEmail = "sliding-owner-moved@example.net"

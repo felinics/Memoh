@@ -564,8 +564,8 @@ func markSessionStepUpVerified(t *testing.T, appPool *db.Pool, userID iampub.Use
 	t.Helper()
 	if _, err := appPool.RawPool().Exec(
 		t.Context(),
-		`UPDATE iam_sessions SET step_up_verified_at = now() WHERE user_id = $1`,
-		userID.UUID(),
+		`UPDATE iam_sessions SET step_up_verified_at = $1 WHERE user_id = $2`,
+		time.Now().UTC().Truncate(time.Microsecond), userID.UUID(),
 	); err != nil {
 		t.Fatalf("markSessionStepUpVerified(%s): %v", userID, err)
 	}

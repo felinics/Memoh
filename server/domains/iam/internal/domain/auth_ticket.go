@@ -11,6 +11,11 @@ import (
 // DefaultMFAMaxAttempts is the hard upper bound on verification attempts per MFA challenge ticket.
 const DefaultMFAMaxAttempts int32 = 5
 
+// maxClockSkew bounds tolerated forward clock drift between replicas when checking
+// persisted past-event timestamps such as step-up verification and session creation,
+// while still failing closed against far-future timestamps.
+const maxClockSkew = 5 * time.Second
+
 // OTPChallenge is the auth ceremony aggregate governing OTP expiry, attempt budget, and single consumption.
 type OTPChallenge struct {
 	Record OTPChallengeRecord
@@ -204,7 +209,26 @@ func CheckEnrollmentForAssurance(sessionCreatedAt time.Time, sessionAAL string, 
 	return CheckStepUpForAssurance(sessionAAL, stepUpVerifiedAt, hasStrongFactor, stepUpWindow, now)
 }
 
-// RecentAt reports whether at is non-nil and falls within [now-window, now].
+// RecentAt reports whether at is non-nil and falls within [now-window, now+maxClockSkew].
 func RecentAt(at *time.Time, now time.Time, window time.Duration) bool {
-	return at != nil && window > 0 && !at.After(now) && !at.Before(now.Add(-window))
+	return at != nil && window > 0 && !at.After(now.Add(maxClockSkew)) && !at.Before(now.Add(-window))
+}
+
+// StepUpExpiresAt returns the remaining step-up expiry for an active session at now,
+// or nil when the session is expired or stepUpVerifiedAt falls outside [now-window, now+maxClockSkew].
+// Forward replica skew is clamped to now+window so the advertised TTL never exceeds window,
+// and the expiry never extends past sessionExpiresAt.
+func StepUpExpiresAt(stepUpVerifiedAt *time.Time, sessionExpiresAt time.Time, window time.Duration, now time.Time) *time.Time {
+	if !sessionExpiresAt.After(now) || !RecentAt(stepUpVerifiedAt, now, window) {
+		return nil
+	}
+	exp := stepUpVerifiedAt.UTC().Add(window)
+	maxExp := now.UTC().Add(window)
+	if exp.After(maxExp) {
+		exp = maxExp
+	}
+	if exp.After(sessionExpiresAt) {
+		exp = sessionExpiresAt.UTC()
+	}
+	return &exp
 }

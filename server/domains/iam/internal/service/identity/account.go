@@ -51,13 +51,11 @@ func (s *Service) GetMe(ctx context.Context, actor public.UserID, sessionID uuid
 			return sessErr
 		}
 		now := s.clock.Now()
-		if sess.RevokedAt == nil && sess.ExpiresAt.After(now) && domain.RecentAt(sess.StepUpVerifiedAt, now, s.settings.StepUpWindow) {
-			exp := sess.StepUpVerifiedAt.UTC().Add(s.settings.StepUpWindow)
-			if exp.After(sess.ExpiresAt) {
-				exp = sess.ExpiresAt.UTC()
+		if sess.RevokedAt == nil {
+			if exp := domain.StepUpExpiresAt(sess.StepUpVerifiedAt, sess.ExpiresAt, s.settings.StepUpWindow, now); exp != nil {
+				stepUpExpiresAt = exp
+				sessionAAL = sess.AAL
 			}
-			stepUpExpiresAt = &exp
-			sessionAAL = sess.AAL
 		}
 		return nil
 	})
