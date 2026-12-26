@@ -4,12 +4,15 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -18,34 +21,54 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
-const heartbeat = 5 * time.Second
+const (
+	heartbeat             = 5 * time.Second
+	defaultHandoffTimeout = 5 * time.Second
+	drainSnoozeDelay      = 50 * time.Millisecond
+	busySnoozeDelay       = 250 * time.Millisecond
+)
+
+// Option configures optional Runner behavior.
+type Option func(*Runner)
+
+type leaseReleaseContext struct{ context.Context }
 
 // Runner owns executions independently of River job contexts and RPC streams.
 type Runner struct {
-	pool         db.TenantTransactor
-	store        *store.Store
-	models       llm.ModelResolver
-	turns        *store.TurnStore
-	enqueue      domain.WakeupHandler
-	logger       *slog.Logger
-	slots        chan struct{}
-	mu           sync.Mutex
-	ctx          context.Context
-	cancel       context.CancelFunc
-	stopDeadline time.Time
-	launch       func(store.TurnLease)
-	wg           sync.WaitGroup
-	nudgeWG      sync.WaitGroup
+	pool           db.TenantTransactor
+	store          *store.Store
+	models         llm.ModelResolver
+	turns          *store.TurnStore
+	enqueue        domain.WakeupHandler
+	logger         *slog.Logger
+	metrics        *metrics.Recorder
+	handoffTimeout time.Duration
+	slots          chan struct{}
+	draining       atomic.Bool
+	mu             sync.Mutex
+	acceptCtx      context.Context
+	acceptCancel   context.CancelFunc
+	turnCtx        context.Context
+	turnCancel     context.CancelFunc
+	stopDeadline   time.Time
+	cleanupCtx     context.Context
+	expireCleanup  context.CancelFunc
+	cleanupTimer   *time.Timer
+	drainErrs      []error
+	handedOff      bool
+	launch         func(store.TurnLease)
+	wg             sync.WaitGroup
+	nudgeWG        sync.WaitGroup
 }
 
 // A turn has two cancellation scopes. Losing the lease aborts all work,
 // while a user stop interrupts execution but leaves authority for StopTx.
 type turn struct {
-	pool    db.TenantTransactor
-	models  llm.ModelResolver
-	turns   *store.TurnStore
-	enqueue domain.WakeupHandler
-	lease   store.TurnLease
+	pool        db.TenantTransactor
+	models      llm.ModelResolver
+	turns       *store.TurnStore
+	wakePending func(context.Context, store.TurnKey)
+	lease       store.TurnLease
 	// Only opening and settlement retain write authority after a user stop.
 	store              *store.Store
 	owner              *store.Store
@@ -53,6 +76,7 @@ type turn struct {
 	messageID          string
 	resultCode         string
 	notice             string
+	outcome            metrics.TurnOutcome
 	requests           int32
 	calls              int64
 	inFlight           bool
@@ -69,54 +93,216 @@ type turn struct {
 	interrupt          context.CancelFunc
 }
 
+// WithMetrics attaches a worker metrics Recorder and registers live slot and drain gauges.
+func WithMetrics(rec *metrics.Recorder) Option {
+	return func(r *Runner) {
+		r.metrics = rec
+	}
+}
+
+// WithHandoffTimeout bounds shutdown handoffs, not ordinary turn recovery.
+func WithHandoffTimeout(d time.Duration) Option {
+	return func(r *Runner) {
+		if d > 0 {
+			r.handoffTimeout = d
+		}
+	}
+}
+
 // New binds worker dependencies independently of customer-facing services.
-func New(pool db.TenantTransactor, st *store.Store, models llm.ModelResolver, turns *store.TurnStore, enqueue domain.WakeupHandler, logger *slog.Logger, workers int) *Runner {
+func New(
+	pool db.TenantTransactor,
+	st *store.Store,
+	models llm.ModelResolver,
+	turns *store.TurnStore,
+	enqueue domain.WakeupHandler,
+	logger *slog.Logger,
+	workers int,
+	opts ...Option,
+) *Runner {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Runner{
-		pool: pool, store: st, models: models, turns: turns, enqueue: enqueue,
-		logger: logger, slots: make(chan struct{}, workers),
+	r := &Runner{
+		pool:           pool,
+		store:          st,
+		models:         models,
+		turns:          turns,
+		enqueue:        enqueue,
+		logger:         logger,
+		handoffTimeout: defaultHandoffTimeout,
+		slots:          make(chan struct{}, workers),
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(r)
+		}
+	}
+	if r.metrics != nil {
+		_ = r.metrics.RegisterWorker(func() metrics.WorkerSnapshot {
+			return metrics.WorkerSnapshot{
+				ActiveTurns: r.ActiveTurns(),
+				MaxTurns:    r.MaxTurns(),
+				Draining:    r.Draining(),
+			}
+		})
+	}
+	return r
 }
 
 // Start binds turn execution to the worker lifetime, not the RPC stream.
 func (r *Runner) Start(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ctx != nil || r.turns == nil || r.pool == nil || r.enqueue == nil || r.store == nil || r.models == nil {
+	if r.turnCtx != nil || r.turns == nil || r.pool == nil || r.enqueue == nil || r.store == nil || r.models == nil {
 		return errors.New("chat: turn worker already started or not configured")
 	}
-	worker, cancel := context.WithCancel(ctx)
-	r.ctx, r.cancel = worker, cancel
+	acceptCtx, acceptCancel := context.WithCancel(ctx)
+	turnCtx, turnCancel := context.WithCancel(ctx)
+	r.acceptCtx, r.acceptCancel = acceptCtx, acceptCancel
+	r.turnCtx, r.turnCancel = turnCtx, turnCancel
+	r.draining.Store(false)
 	// Only the worker lifetime owns a turn. A River job hands over a lease,
 	// not its cancellation scope or request-scoped values.
 	r.launch = func(lease store.TurnLease) {
-		r.wg.Go(func() { r.runTurn(worker, lease) })
+		r.wg.Go(func() { r.runTurn(turnCtx, lease) })
 	}
-	r.nudgeWG.Go(func() { r.watchNudges(worker) })
+	r.nudgeWG.Go(func() { r.watchNudges(acceptCtx) })
 	return nil
+}
+
+// BeginDrain closes intake and publishes the total deadline before River stops.
+// In-flight turns keep running until Stop, including during the soft wait.
+func (r *Runner) BeginDrain(total context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.beginDrainLocked(total)
+}
+
+// Drain stops accepting new wakeups and waits for in-flight turns to complete naturally up to ctx.Done().
+// It leaves active turn contexts running if ctx expires so callers can fall back to Stop,
+// and cancels turnCtx once all in-flight turns have finished.
+func (r *Runner) Drain(ctx context.Context) error {
+	// The soft wait must not consume the reserved handoff window.
+	r.BeginDrain(context.WithoutCancel(ctx))
+	if err := r.waitGroup(ctx); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.turnCancel != nil {
+		r.turnCancel()
+	}
+	return errors.Join(r.drainErrs...)
 }
 
 // Stop cancels in-flight I/O and waits for lease owners up to ctx.Done().
 func (r *Runner) Stop(ctx context.Context) error {
 	r.mu.Lock()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		r.stopDeadline = time.Unix(0, 0)
-	} else if dl, ok := ctx.Deadline(); ok {
-		if r.stopDeadline.IsZero() || dl.Before(r.stopDeadline) {
-			r.stopDeadline = dl
-		}
-	}
-	if r.cancel != nil {
-		r.cancel()
+	r.beginDrainLocked(ctx)
+	if r.turnCancel != nil {
+		r.turnCancel()
 	}
 	r.mu.Unlock()
 
+	err := r.waitGroup(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return errors.Join(err, errors.Join(r.drainErrs...))
+}
+
+// HandedOff reports a confirmed wakeup during this drain, not a slot count.
+func (r *Runner) HandedOff() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.handedOff
+}
+
+// ActiveTurns returns the number of currently occupied turn execution slots.
+func (r *Runner) ActiveTurns() int {
+	return len(r.slots)
+}
+
+// MaxTurns returns the configured maximum concurrent turn execution slots.
+func (r *Runner) MaxTurns() int {
+	return cap(r.slots)
+}
+
+// Draining reports whether the runner has entered draining state and stopped accepting new work.
+func (r *Runner) Draining() bool {
+	return r.draining.Load()
+}
+
+// Wake returns after handoff. Keep the River job pending when draining or when all slots are busy.
+func (r *Runner) Wake(ctx context.Context, req domain.WakeupRequest) error {
+	// Join shutdown before touching Redis, including the interval between
+	// receiving the grant and starting its owner. Never hold mu across I/O.
+	r.mu.Lock()
+	if r.turnCtx == nil || r.turnCtx.Err() != nil {
+		r.mu.Unlock()
+		return errors.New("chat: turn worker is stopping")
+	}
+	if r.draining.Load() || (r.acceptCtx != nil && r.acceptCtx.Err() != nil) {
+		r.mu.Unlock()
+		return kerneljobs.Snooze(drainSnoozeDelay)
+	}
+	r.wg.Add(1)
+	r.mu.Unlock()
+	defer r.wg.Done()
+	select {
+	case r.slots <- struct{}{}:
+	default:
+		r.metrics.RecordSlotSaturated(ctx, metrics.SaturationSourceRiver)
+		return kerneljobs.Snooze(busySnoozeDelay)
+	}
+	key := store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID}
+	lease, acquired, err := r.turns.Acquire(ctx, key)
+	if err != nil || !acquired {
+		<-r.slots
+		return err
+	}
+	r.launch(lease)
+	return nil
+}
+
+func (r *Runner) beginDrainLocked(total context.Context) {
+	r.draining.Store(true)
+	if r.acceptCancel != nil {
+		r.acceptCancel()
+	}
+	dl, ok := total.Deadline()
+	if errors.Is(total.Err(), context.DeadlineExceeded) || (ok && dl.IsZero()) {
+		dl, ok = time.Unix(0, 0), true
+	}
+	if !ok || (!r.stopDeadline.IsZero() && !dl.Before(r.stopDeadline)) {
+		return
+	}
+	r.stopDeadline = dl
+	// A recovery already in Redis or Dispatch cannot have its deadline
+	// changed. Cancel its shared parent when the tighter deadline arrives.
+	if r.expireCleanup == nil {
+		return
+	}
+	if r.cleanupTimer != nil {
+		r.cleanupTimer.Stop()
+	}
+	if remaining := time.Until(dl); remaining > 0 {
+		r.cleanupTimer = time.AfterFunc(remaining, r.expireCleanup)
+	} else {
+		r.expireCleanup()
+	}
+}
+
+func (r *Runner) waitGroup(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		r.nudgeWG.Wait()
 		r.wg.Wait()
+		r.mu.Lock()
+		if r.cleanupTimer != nil {
+			r.cleanupTimer.Stop()
+		}
+		r.mu.Unlock()
 		close(done)
 	}()
 
@@ -133,33 +319,6 @@ func (r *Runner) Stop(ctx context.Context) error {
 	}
 }
 
-// Wake returns after handoff. Keep the River job pending when all slots are busy.
-func (r *Runner) Wake(ctx context.Context, req domain.WakeupRequest) error {
-	// Join shutdown before touching Redis, including the interval between
-	// receiving the grant and starting its owner. Never hold mu across I/O.
-	r.mu.Lock()
-	if r.ctx == nil || r.ctx.Err() != nil {
-		r.mu.Unlock()
-		return errors.New("chat: turn worker is stopping")
-	}
-	r.wg.Add(1)
-	r.mu.Unlock()
-	defer r.wg.Done()
-	select {
-	case r.slots <- struct{}{}:
-	default:
-		return kerneljobs.Snooze(250 * time.Millisecond)
-	}
-	key := store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID}
-	lease, acquired, err := r.turns.Acquire(ctx, key)
-	if err != nil || !acquired {
-		<-r.slots
-		return err
-	}
-	r.launch(lease)
-	return nil
-}
-
 func (r *Runner) watchNudges(ctx context.Context) {
 	_ = r.turns.WatchWakeupNudge(ctx, func(sigCtx context.Context, _ redis.Signal) {
 		r.drainNudges(sigCtx)
@@ -168,9 +327,10 @@ func (r *Runner) watchNudges(ctx context.Context) {
 
 func (r *Runner) drainNudges(ctx context.Context) {
 	const maxNudgeBatch = 16
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && !r.draining.Load() {
 		free := cap(r.slots) - len(r.slots)
 		if free <= 0 {
+			r.metrics.RecordSlotSaturated(ctx, metrics.SaturationSourceNudge)
 			return
 		}
 		batch := min(free, maxNudgeBatch)
@@ -190,9 +350,13 @@ func (r *Runner) drainNudges(ctx context.Context) {
 }
 
 func (r *Runner) tryWake(ctx context.Context, key store.TurnKey) bool {
+	if r.draining.Load() || ctx.Err() != nil {
+		return false
+	}
 	select {
 	case r.slots <- struct{}{}:
 	default:
+		r.metrics.RecordSlotSaturated(ctx, metrics.SaturationSourceNudge)
 		return false
 	}
 	lease, acquired, err := r.turns.Acquire(ctx, key)
@@ -205,21 +369,27 @@ func (r *Runner) tryWake(ctx context.Context, key store.TurnKey) bool {
 }
 
 func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease) {
+	started := time.Now()
 	session := slog.String("session_id", lease.SessionID.String())
+	outcome := metrics.TurnOutcomeHandoff
 	var err error
 	defer func() {
 		<-r.slots
 		if recovered := recover(); recovered != nil {
+			outcome = metrics.TurnOutcomePanicked
 			r.logger.ErrorContext(ctx, "turn panicked", session, slog.Any("panic", recovered), slog.String("stack", string(debug.Stack())))
-		} else if err == nil && ctx.Err() == nil {
-			return
+			r.handoff(ctx, lease)
+		} else if err != nil {
+			outcome = metrics.TurnOutcomeHandoff
+			r.handoff(ctx, lease)
 		}
-		r.handoff(ctx, lease)
+		r.metrics.RecordTurn(context.WithoutCancel(ctx), outcome, time.Since(started))
 	}()
-	if ctx.Err() != nil {
+	if err = ctx.Err(); err != nil {
 		return
 	}
-	if err = r.run(ctx, lease); err != nil && ctx.Err() == nil {
+	outcome, err = r.run(ctx, lease)
+	if err != nil && ctx.Err() == nil {
 		r.logger.WarnContext(ctx, "turn execution interrupted", session, slog.Any("error", err))
 	}
 }
@@ -227,35 +397,105 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease) {
 // The River job has already handed off execution. Only the departing owner
 // can request another wakeup, and only after releasing its grant.
 func (r *Runner) handoff(ctx context.Context, lease store.TurnLease) {
-	now := time.Now()
-	deadline := now.Add(heartbeat)
-	r.mu.Lock()
-	stopDL := r.stopDeadline
-	r.mu.Unlock()
-	if !stopDL.IsZero() {
-		if !stopDL.After(now) {
-			return
-		}
-		if stopDL.Before(deadline) {
-			deadline = stopDL
-		}
-	}
-	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	shutdown := ctx.Err() != nil
+	cleanup, cancel := r.cleanupContext(ctx, shutdown)
 	defer cancel()
-	wake, err := r.turns.Relinquish(cleanup, lease, ctx.Err() != nil)
-	if err == nil && wake {
-		err = turncontrol.Wake(cleanup, r.enqueue, lease.TurnKey, domain.WakeupReasonHandoff)
+	sent, err := r.transfer(cleanup, lease, shutdown)
+	r.recordWakeup(cleanup, lease.TurnKey, domain.WakeupReasonHandoff, sent, err)
+}
+
+// Finish has already removed the lease. This is a signal for the next
+// control, not an execution failure that can be retried via Relinquish.
+func (r *Runner) wakePending(ctx context.Context, key store.TurnKey) {
+	cleanup, cancel := r.cleanupContext(ctx, false)
+	defer cancel()
+	err := r.dispatch(cleanup, key, domain.WakeupReasonSteer)
+	r.recordWakeup(cleanup, key, domain.WakeupReasonSteer, false, err)
+}
+
+func (r *Runner) recordWakeup(ctx context.Context, key store.TurnKey, reason domain.WakeupReason, handedOff bool, err error) {
+	// Settle before logging and leaving the wait group. Do not carry
+	// historical recovery failures into an unrelated future shutdown.
+	r.mu.Lock()
+	if r.draining.Load() || (r.turnCtx != nil && r.turnCtx.Err() != nil) {
+		r.handedOff = r.handedOff || handedOff
+		if !r.stopDeadline.IsZero() && !time.Now().Before(r.stopDeadline) && !errors.Is(err, context.DeadlineExceeded) {
+			err = errors.Join(err, context.DeadlineExceeded)
+		}
+		if err != nil {
+			r.drainErrs = append(r.drainErrs, fmt.Errorf("turn %s for %s: %w", reason, key.SessionID, err))
+		}
 	}
+	r.mu.Unlock()
 	if err != nil {
-		r.logger.WarnContext(cleanup, "turn handoff failed", slog.String("session_id", lease.SessionID.String()), slog.Any("error", err))
+		r.logger.WarnContext(ctx, "turn wakeup failed", slog.String("session_id", key.SessionID.String()), slog.String("reason", string(reason)), slog.Any("error", err))
 	}
 }
 
-func (r *Runner) run(ctx context.Context, l store.TurnLease) error {
+func (r *Runner) cleanupContext(ctx context.Context, shutdown bool) (context.Context, context.CancelFunc) {
+	budget := defaultHandoffTimeout
+	if shutdown {
+		budget = r.handoffTimeout
+	}
+	deadline := time.Now().Add(budget)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cleanupCtx == nil {
+		r.cleanupCtx, r.expireCleanup = context.WithCancel(context.WithoutCancel(ctx))
+	}
+	if !r.stopDeadline.IsZero() && r.stopDeadline.Before(deadline) {
+		deadline = r.stopDeadline
+	}
+	return context.WithDeadline(r.cleanupCtx, deadline)
+}
+
+// Keep Done and Err: a fixed socket deadline would prevent rueidis from
+// observing a shorter drain deadline published during the lease release.
+func withoutSocketDeadline(ctx context.Context) context.Context {
+	return leaseReleaseContext{ctx}
+}
+
+func (leaseReleaseContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+
+func (r *Runner) transfer(ctx context.Context, lease store.TurnLease, shutdown bool) (bool, error) {
+	deadline, _ := ctx.Deadline()
+	if ctx.Err() != nil || !time.Now().Before(deadline) {
+		return false, context.DeadlineExceeded
+	}
+	wake, err := r.turns.Relinquish(withoutSocketDeadline(ctx), lease, shutdown)
+	if err != nil || !wake {
+		return false, err
+	}
+	err = r.dispatch(ctx, lease.TurnKey, domain.WakeupReasonHandoff)
+	return err == nil, err
+}
+
+// Dispatch shares the remaining budget with Relinquish. Wake would
+// detach cancellation again and impose its own five-second timeout.
+func (r *Runner) dispatch(ctx context.Context, key store.TurnKey, reason domain.WakeupReason) error {
+	deadline, _ := ctx.Deadline()
+	r.mu.Lock()
+	stopDeadline := r.stopDeadline
+	r.mu.Unlock()
+	if !stopDeadline.IsZero() && stopDeadline.Before(deadline) {
+		deadline = stopDeadline
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	if ctx.Err() != nil || !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return r.enqueue(ctx, domain.WakeupRequest{
+		TenantID: key.TenantID, SessionID: key.SessionID, Reason: reason,
+	})
+}
+
+func (r *Runner) run(ctx context.Context, l store.TurnLease) (metrics.TurnOutcome, error) {
 	live, revoke := context.WithCancel(ctx)
 	work, interrupt := context.WithCancel(live)
 	t := &turn{
-		pool: r.pool, turns: r.turns, enqueue: r.enqueue, models: r.models,
+		pool: r.pool, turns: r.turns, wakePending: r.wakePending, models: r.models,
 		lease: l, interrupt: interrupt,
 		store: r.store.WithLease(l.Token),
 		owner: r.store.WithLease(l.Token),
@@ -268,11 +508,11 @@ func (r *Runner) run(ctx context.Context, l store.TurnLease) error {
 	}()
 	sub, err := t.turns.SubscribeControl(live, l.TurnKey)
 	if err != nil {
-		return err
+		return metrics.TurnOutcomeHandoff, err
 	}
 	defer turncontrol.CloseSubscription(live, r.logger, sub)
 	if err := t.refresh(live); err != nil {
-		return err
+		return metrics.TurnOutcomeHandoff, err
 	}
 	watchers.Go(func() {
 		tick := time.NewTicker(heartbeat)
@@ -290,7 +530,13 @@ func (r *Runner) run(ctx context.Context, l store.TurnLease) error {
 		}
 	})
 	watchers.Go(func() { t.listen(live, sub, revoke) })
-	return t.execute(live, work)
+	if err := t.execute(live, work); err != nil {
+		return metrics.TurnOutcomeHandoff, err
+	}
+	if t.outcome == "" {
+		return metrics.TurnOutcomeCompleted, nil
+	}
+	return t.outcome, nil
 }
 
 func (t *turn) activeReceiptIDs() []string {

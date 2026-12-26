@@ -10,6 +10,7 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore/statemachine"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/prefix"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/simulation"
@@ -99,11 +100,13 @@ func (t *turn) startExecution(ctx context.Context, view store.TurnSnapshot) (boo
 		head := view.Pending[0]
 		t.messageID = head.MessageID
 		if err := json.Unmarshal([]byte(head.Payload), &first); err != nil {
+			t.outcome = metrics.TurnOutcomeFailed
 			return false, t.release(ctx, public.CodeInvalidPayload)
 		}
 	}
 	if err := t.open(ctx, first, view); err != nil {
 		if code := rejectionCode(err); code != "" && view.MessageID == "" {
+			t.outcome = metrics.TurnOutcomeFailed
 			return false, t.release(ctx, code)
 		}
 		return false, err
@@ -341,6 +344,9 @@ func (t *turn) reconcileClose(ctx context.Context, r db.Reader, first turncontro
 	}
 	decision, found, err := t.findControl(ctx, r, t.messageID, first.Command.Kind)
 	t.resultCode = controlRejection(decision)
+	if found {
+		t.outcome = commandTurnOutcome(t.resultCode)
+	}
 	return found, err
 }
 
@@ -485,7 +491,10 @@ func (t *turn) machine(owned *store.Store) (domain.AgentStateMachine, error) {
 	}
 	if t.turns != nil {
 		spec.BeforeTerminalCommit = t.sealBeforeTerminalCommit
-		spec.OnTurnClosed = func() { t.closedInStep = true }
+		spec.OnTurnClosed = func() {
+			t.closedInStep = true
+			t.outcome = metrics.TurnOutcomeCompleted
+		}
 	}
 	return statemachine.New(spec, tx, owned, models)
 }
@@ -619,6 +628,7 @@ func (t *turn) close(ctx context.Context, runErr error) error {
 			t.completedSuccessAt > 0 &&
 			locked.Session.HeadCommitIndex == t.completedSuccessAt &&
 			(view.Stop == nil || view.MessageID != "") {
+			t.outcome = metrics.TurnOutcomeCompleted
 			_, stopErr := t.owner.StopTurnLocked(ctx, tx, locked.Session, time.Time{})
 			return stopErr
 		}
@@ -692,6 +702,7 @@ func (t *turn) settleHead(ctx context.Context, tx db.Tx, locked store.LockedSess
 // Rejections have no model decision. Record the code in the close transaction
 // without changing the preceding outcome or exposing a provider diagnostic.
 func (t *turn) settleCommand(ctx context.Context, tx db.Tx, current domain.Session) error {
+	t.outcome = commandTurnOutcome(t.resultCode)
 	if t.resultCode == "" {
 		return nil
 	}
@@ -725,6 +736,7 @@ func (t *turn) commitStop(ctx context.Context, tx db.Tx, locked store.LockedSess
 	}
 	t.resultCode = turnview.ErrorCode(turnview.FailureOutcome(stop.Failure))
 	t.notice = stop.UserMessage
+	t.outcome = failureTurnOutcome(stop.Failure)
 	return nil
 }
 
@@ -748,13 +760,14 @@ func (t *turn) release(ctx context.Context, code string) error {
 	}
 	more, err := t.turns.Finish(ctx, t.lease, t.messageID, result)
 	if err == nil && more {
-		return turncontrol.Wake(ctx, t.enqueue, t.lease.TurnKey, domain.WakeupReasonSteer)
+		t.wakePending(ctx, t.lease.TurnKey)
 	}
 	return err
 }
 
 func (t *turn) readTerminal(ctx context.Context, r db.Reader, current domain.Session, state domain.AgentState) error {
 	if state.Stage != domain.StateStageCompletedFailure {
+		t.outcome = metrics.TurnOutcomeCompleted
 		return nil
 	}
 	record, _, err := t.owner.GetLatestCommitByType(ctx, r, store.GetLatestCommitByTypeParams{
@@ -773,9 +786,27 @@ func (t *turn) readFailure(ctx context.Context, r db.Reader, record domain.Commi
 		return apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "missing failure outcome")
 	}
 	t.resultCode = turnview.ErrorCode(turnview.FailureOutcome(failure))
+	t.outcome = failureTurnOutcome(failure)
 	var err error
 	t.notice, err = turnview.FailureNotice(ctx, t.store, r, record)
 	return err
+}
+
+func commandTurnOutcome(resultCode string) metrics.TurnOutcome {
+	if resultCode != "" {
+		return metrics.TurnOutcomeFailed
+	}
+	return metrics.TurnOutcomeCompleted
+}
+
+func failureTurnOutcome(failure domain.CompletedFailurePayload) metrics.TurnOutcome {
+	if failure.Kind == domain.FailureKindCancelled {
+		return metrics.TurnOutcomeCancelled
+	}
+	if failure.AbortReason == domain.AbortReasonInterrupted {
+		return metrics.TurnOutcomeInterrupted
+	}
+	return metrics.TurnOutcomeFailed
 }
 
 func rejectionCode(err error) string {

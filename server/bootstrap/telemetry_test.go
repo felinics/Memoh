@@ -23,6 +23,8 @@ func TestTelemetryOptionsBindOSSDomainLatencyBuckets(t *testing.T) {
 
 	meter := otel.Meter("oss-bootstrap-test")
 	wantInstruments := []string{
+		"agentsession.worker.turns.duration",
+		"agentsession.worker.drain.duration",
 		"iam.oauth.provider.duration",
 		"iam.access_resolve.duration",
 		"notifications.provider.send.duration",

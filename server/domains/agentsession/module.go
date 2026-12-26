@@ -12,6 +12,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	agentjobs "github.com/felinics/memoh/v2/server/domains/agentsession/internal/jobs"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/client"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/runner"
 	operator "github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/sessionoperator"
@@ -38,6 +39,7 @@ var (
 	_ app.PublicMounter             = (*Module)(nil)
 	_ app.RolePermissionContributor = (*Module)(nil)
 	_ app.DrainHook                 = (*Module)(nil)
+	_ app.Closer                    = (*Module)(nil)
 )
 
 // Dependencies supplies the session and provider services. Zero values allow offline wiring.
@@ -81,6 +83,7 @@ type Module struct {
 	operator       sessionoperator.Service
 	drainObservers context.CancelFunc
 	runner         *runner.Runner
+	metrics        *metrics.Recorder
 	wakeupConfig   WakeupConfig
 	logger         *slog.Logger
 	meterProvider  metric.MeterProvider
@@ -166,11 +169,26 @@ func New(cfg Config, deps Dependencies) *Module {
 		wakeups := agentjobs.NewWakeupEnqueuer(deps.WakeupEnqueuer, wakeupConfig.WakeupMaxAttempts).WithNudger(func(ctx context.Context, req domain.WakeupRequest) {
 			_ = turns.PushWakeupNudge(ctx, store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID})
 		})
+		if deps.Worker {
+			wakeups.WithoutBatching()
+		}
 		enqueue = wakeups.Dispatch
 	}
 	if deps.Worker {
 		if turns != nil && enqueue != nil && deps.TenantTx != nil {
-			m.runner = runner.New(deps.TenantTx, st, client.WorkerModels(clientSvc), turns, enqueue, deps.Logger, wakeupConfig.MaxActiveTurns)
+			rec := metrics.New(deps.MeterProvider, deps.Logger)
+			m.metrics = rec
+			m.runner = runner.New(
+				deps.TenantTx,
+				st,
+				client.WorkerModels(clientSvc),
+				turns,
+				enqueue,
+				deps.Logger,
+				wakeupConfig.MaxActiveTurns,
+				runner.WithMetrics(rec),
+				runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
+			)
 		}
 	} else {
 		op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).WithCursorSealer(deps.CursorSealer)
@@ -215,6 +233,14 @@ func (m *Module) DrainObservers() {
 // OnDrain releases open-ended session observations during graceful server shutdown.
 func (m *Module) OnDrain() {
 	m.DrainObservers()
+}
+
+// Close unregisters worker OpenTelemetry gauge callbacks idempotently.
+func (m *Module) Close() error {
+	if m == nil || m.metrics == nil {
+		return nil
+	}
+	return m.metrics.Close()
 }
 
 // RegisterPublic mounts the same provider and session services available to Go callers.

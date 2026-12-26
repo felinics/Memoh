@@ -10,6 +10,8 @@ import (
 	"uuid"
 
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
@@ -66,6 +68,8 @@ func TestConfigValidate(t *testing.T) {
 		{name: "zero max active turns", mutate: func(c *agentsession.WakeupConfig) { c.MaxActiveTurns = 0 }},
 		{name: "non-positive wakeup timeout", mutate: func(c *agentsession.WakeupConfig) { c.WakeupTimeout = 0 }},
 		{name: "zero wakeup max attempts", mutate: func(c *agentsession.WakeupConfig) { c.WakeupMaxAttempts = 0 }},
+		{name: "zero turn handoff timeout", mutate: func(c *agentsession.WakeupConfig) { c.TurnHandoffTimeout = 0 }},
+		{name: "negative turn handoff timeout", mutate: func(c *agentsession.WakeupConfig) { c.TurnHandoffTimeout = -time.Second }},
 	}
 
 	for _, tc := range cases {
@@ -299,5 +303,90 @@ func TestModuleIsolatedRiverWiringAndFailClosedRunner(t *testing.T) {
 	}
 	if _, err := completeWorker.StartWakeupWorker(t.Context(), base); err == nil {
 		t.Fatal("StartWakeupWorker with nil pool must fail closed")
+	}
+	if err := completeWorker.Close(); err != nil {
+		t.Fatalf("completeWorker.Close() failed: %v", err)
+	}
+}
+
+func TestModuleCloseUnregistersWorkerMetricCallbacksIdempotently(t *testing.T) {
+	t.Parallel()
+
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(t.Context()) })
+
+	redisClient, err := redis.Open(redis.DefaultConfig())
+	if err != nil {
+		t.Fatalf("redis.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = redisClient.Close() })
+
+	var _ app.Closer = (*agentsession.Module)(nil)
+	workerMod := agentsession.New(agentsession.DefaultConfig(), agentsession.Dependencies{
+		WakeupConfig: agentsession.WakeupConfig{
+			WakeupRiverSchema:  public.DefaultWakeupRiverSchema,
+			WakeupWorkers:      12,
+			MaxActiveTurns:     256,
+			WakeupTimeout:      10 * time.Second,
+			WakeupMaxAttempts:  5,
+			TurnHandoffTimeout: 5 * time.Second,
+		},
+		Worker:         true,
+		TenantTx:       stubTenantTransactor{},
+		Redis:          redisClient,
+		WakeupEnqueuer: stubWakeupEnqueuer{},
+		MeterProvider:  mp,
+	})
+
+	collectWorkerGaugeCount := func() (map[string]int64, error) {
+		var rm metricdata.ResourceMetrics
+		if collectErr := reader.Collect(t.Context(), &rm); collectErr != nil {
+			return nil, collectErr
+		}
+		out := make(map[string]int64)
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				if g, ok := m.Data.(metricdata.Gauge[int64]); ok && len(g.DataPoints) == 1 {
+					out[m.Name] = g.DataPoints[0].Value
+				}
+			}
+		}
+		return out, nil
+	}
+
+	before, err := collectWorkerGaugeCount()
+	if err != nil {
+		t.Fatalf("Collect before Close: %v", err)
+	}
+	if before["agentsession.worker.turns.limit"] != 256 ||
+		before["agentsession.worker.turns.active"] != 0 ||
+		before["agentsession.worker.draining"] != 0 {
+		t.Fatalf("unexpected worker gauges before Close: %v", before)
+	}
+
+	if closeErr := workerMod.Close(); closeErr != nil {
+		t.Fatalf("first Module.Close(): %v", closeErr)
+	}
+	if closeErr := workerMod.Close(); closeErr != nil {
+		t.Fatalf("second Module.Close(): %v", closeErr)
+	}
+
+	after, err := collectWorkerGaugeCount()
+	if err != nil {
+		t.Fatalf("Collect after Close: %v", err)
+	}
+	if len(after) != 0 {
+		t.Fatalf("expected 0 worker gauges after Module.Close(), got %v", after)
+	}
+
+	// Nil module and API module Close() remain safe no-ops.
+	var nilMod *agentsession.Module
+	if closeErr := nilMod.Close(); closeErr != nil {
+		t.Fatalf("nil Module.Close() = %v, want nil", closeErr)
+	}
+	apiMod := agentsession.New(agentsession.DefaultConfig(), agentsession.Dependencies{MeterProvider: mp})
+	if closeErr := apiMod.Close(); closeErr != nil {
+		t.Fatalf("API Module.Close() = %v, want nil", closeErr)
 	}
 }

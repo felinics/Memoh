@@ -36,8 +36,10 @@ type AgentWorkerSettings struct {
 	FetchPollInterval time.Duration `json:"fetch_poll_interval,omitzero" doc:"PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 150ms)"`
 	// FetchCooldown sets the minimum delay between consecutive wakeup fetch cycles.
 	FetchCooldown time.Duration `json:"fetch_cooldown,omitzero" doc:"Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 5ms)"`
-	// DrainTimeout bounds the single shared shutdown deadline for draining wakeup jobs and handing off active turns.
-	DrainTimeout time.Duration `json:"drain_timeout,omitzero" doc:"Single shared shutdown deadline for draining AgentCore wakeup jobs and handing off active turns (defaults to 15s)"`
+	// DrainTimeout bounds the single shared shutdown deadline for stopping wakeup intake, soft-draining active turns, and handing off remaining turns.
+	DrainTimeout time.Duration `json:"drain_timeout,omitzero" doc:"Single shared shutdown deadline for stopping AgentCore wakeup intake, soft-draining active turns, and handing off remaining turns (defaults to 15s)"`
+	// Only an omitted reserve may be shortened to fit the drain budget.
+	TurnHandoffTimeout *time.Duration `json:"turn_handoff_timeout,omitzero" doc:"Time reserved for handing off remaining active turns during shutdown (defaults to the smaller of 5s and drain_timeout; must be > 0 and <= drain_timeout)"`
 }
 
 // AllInOneAgentWorkerConfig configures the optional embedded AgentCore wakeup worker in single-binary deployments.
@@ -118,10 +120,17 @@ func DefaultAgentWorkerConfig() AgentWorkerConfig {
 	}
 }
 
+// Normalized returns the effective wakeup settings without defaulting explicit handoff timeouts.
+func (c AgentWorkerSettings) Normalized() agentsession.WakeupConfig {
+	c.WakeupConfig = c.WakeupConfig.Normalized()
+	return c.withHandoffTimeout()
+}
+
 // Validate enforces isolated wakeup schema, concurrency, timeout, polling, and drain bounds.
 func (c AgentWorkerSettings) Validate() error {
 	var errs []error
-	if err := c.WakeupConfig.Validate(); err != nil {
+	wakeup := c.withHandoffTimeout()
+	if err := wakeup.Validate(); err != nil {
 		errs = append(errs, err)
 	}
 	if c.FetchPollInterval <= 0 {
@@ -132,6 +141,8 @@ func (c AgentWorkerSettings) Validate() error {
 	}
 	if c.DrainTimeout <= 0 {
 		errs = append(errs, errors.New("agent_worker.drain_timeout must be > 0"))
+	} else if wakeup.TurnHandoffTimeout > c.DrainTimeout {
+		errs = append(errs, errors.New("agent_worker.turn_handoff_timeout must be <= agent_worker.drain_timeout"))
 	}
 	return errors.Join(errs...)
 }
@@ -152,6 +163,16 @@ func (c AgentWorkerSettings) ToBaseWorkerConfig(logger *slog.Logger, mp metric.M
 	base.MeterProvider = mp
 	base.TracerProvider = tp
 	return base
+}
+
+func (c AgentWorkerSettings) withHandoffTimeout() agentsession.WakeupConfig {
+	wakeup := c.WakeupConfig
+	if c.TurnHandoffTimeout != nil {
+		wakeup.TurnHandoffTimeout = *c.TurnHandoffTimeout
+	} else if c.DrainTimeout > 0 {
+		wakeup.TurnHandoffTimeout = min(wakeup.TurnHandoffTimeout, c.DrainTimeout)
+	}
+	return wakeup
 }
 
 // IsDevEnv reports whether c.Env is an explicit local development or test environment.

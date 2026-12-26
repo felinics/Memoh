@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	defaultWakeupWorkers  = 16
-	defaultMaxActiveTurns = 1024
-	defaultWakeupTimeout  = 10 * time.Second
+	defaultWakeupWorkers      = 16
+	defaultMaxActiveTurns     = 1024
+	defaultWakeupTimeout      = 10 * time.Second
+	defaultTurnHandoffTimeout = 5 * time.Second
 )
 
 var pgSchemaIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
@@ -21,21 +22,23 @@ var pgSchemaIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 // WakeupRiverSchema is fixed to agentcore_jobs for YAML/env/JSON Schema configuration so
 // migrations, API enqueuers, workers, and observability queries remain aligned.
 type WakeupConfig struct {
-	WakeupRiverSchema string        `json:"-"`
-	WakeupWorkers     int           `json:"wakeup_workers" doc:"Maximum concurrent River workers processing agentcore_wakeups (defaults to 16)"`
-	MaxActiveTurns    int           `json:"max_active_turns,omitzero" doc:"Maximum concurrent active AgentCore turns owned by this worker (defaults to 1024)"`
-	WakeupTimeout     time.Duration `json:"wakeup_timeout" doc:"Per-attempt timeout for AgentCore session wakeup jobs (defaults to 10s)"`
-	WakeupMaxAttempts int           `json:"wakeup_max_attempts" doc:"Maximum total attempts including the initial attempt for AgentCore session wakeup jobs (defaults to 5)"`
+	WakeupRiverSchema  string        `json:"-"`
+	WakeupWorkers      int           `json:"wakeup_workers" doc:"Maximum concurrent River workers processing agentcore_wakeups (defaults to 16)"`
+	MaxActiveTurns     int           `json:"max_active_turns,omitzero" doc:"Maximum concurrent active AgentCore turns owned by this worker (defaults to 1024)"`
+	WakeupTimeout      time.Duration `json:"wakeup_timeout" doc:"Per-attempt timeout for AgentCore session wakeup jobs (defaults to 10s)"`
+	WakeupMaxAttempts  int           `json:"wakeup_max_attempts" doc:"Maximum total attempts including the initial attempt for AgentCore session wakeup jobs (defaults to 5)"`
+	TurnHandoffTimeout time.Duration `json:"-"`
 }
 
 // DefaultWakeupConfig returns fail-safe defaults for isolated wakeup workers.
 func DefaultWakeupConfig() WakeupConfig {
 	return WakeupConfig{
-		WakeupRiverSchema: public.DefaultWakeupRiverSchema,
-		WakeupWorkers:     defaultWakeupWorkers,
-		MaxActiveTurns:    defaultMaxActiveTurns,
-		WakeupTimeout:     defaultWakeupTimeout,
-		WakeupMaxAttempts: public.DefaultWakeupMaxAttempts,
+		WakeupRiverSchema:  public.DefaultWakeupRiverSchema,
+		WakeupWorkers:      defaultWakeupWorkers,
+		MaxActiveTurns:     defaultMaxActiveTurns,
+		WakeupTimeout:      defaultWakeupTimeout,
+		WakeupMaxAttempts:  public.DefaultWakeupMaxAttempts,
+		TurnHandoffTimeout: defaultTurnHandoffTimeout,
 	}
 }
 
@@ -58,6 +61,9 @@ func (c WakeupConfig) Validate() error {
 	}
 	if c.WakeupMaxAttempts < 1 {
 		errs = append(errs, errors.New("agentcore: wakeup_max_attempts must be >= 1"))
+	}
+	if c.TurnHandoffTimeout <= 0 {
+		errs = append(errs, errors.New("agentcore: turn_handoff_timeout must be > 0"))
 	}
 	return errors.Join(errs...)
 }
@@ -82,6 +88,9 @@ func (c WakeupConfig) Normalized() WakeupConfig {
 	}
 	if c.WakeupMaxAttempts <= 0 {
 		c.WakeupMaxAttempts = def.WakeupMaxAttempts
+	}
+	if c.TurnHandoffTimeout <= 0 {
+		c.TurnHandoffTimeout = def.TurnHandoffTimeout
 	}
 	return c
 }

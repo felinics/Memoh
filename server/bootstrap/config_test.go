@@ -882,6 +882,80 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 	})
 }
 
+func TestAgentWorkerTurnHandoffTimeout(t *testing.T) {
+	const (
+		prefix      = "TEST_MEMOH_HANDOFF_"
+		nonPositive = "turn_handoff_timeout must be > 0"
+		overDrain   = "turn_handoff_timeout must be <= agent_worker.drain_timeout"
+	)
+	for _, tc := range []struct {
+		name, yaml, drainEnv, handoffEnv string
+		drain, handoff                   time.Duration
+		wantErr                          string
+	}{
+		{name: "defaults", drain: 15 * time.Second, handoff: 5 * time.Second},
+		{name: "legacy YAML", yaml: "drain_timeout: 3s", drain: 3 * time.Second, handoff: 3 * time.Second},
+		{name: "legacy env", drainEnv: "3s", drain: 3 * time.Second, handoff: 3 * time.Second},
+		{name: "equal to drain", yaml: "drain_timeout: 3s, turn_handoff_timeout: 3s", drain: 3 * time.Second, handoff: 3 * time.Second},
+		{name: "longer than default", yaml: "turn_handoff_timeout: 6s", drain: 15 * time.Second, handoff: 6 * time.Second},
+		{name: "env overrides YAML", yaml: "drain_timeout: 3s, turn_handoff_timeout: 5s", handoffEnv: "250ms", drain: 3 * time.Second, handoff: 250 * time.Millisecond},
+		{name: "zero", yaml: "turn_handoff_timeout: 0s", wantErr: nonPositive},
+		{name: "negative", handoffEnv: "-1s", wantErr: nonPositive},
+		{name: "explicit default", yaml: "drain_timeout: 3s, turn_handoff_timeout: 5s", wantErr: overDrain},
+		{name: "env over drain", drainEnv: "5s", handoffEnv: "6s", wantErr: overDrain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			if tc.yaml != "" {
+				path := filepath.Join(t.TempDir(), "worker.yaml")
+				if err := os.WriteFile(path, []byte("agent_worker: {"+tc.yaml+"}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				paths = []string{path}
+			}
+			if tc.drainEnv != "" {
+				t.Setenv(prefix+"AGENT_WORKER__DRAIN_TIMEOUT", tc.drainEnv)
+			}
+			if tc.handoffEnv != "" {
+				t.Setenv(prefix+"AGENT_WORKER__TURN_HANDOFF_TIMEOUT", tc.handoffEnv)
+			}
+			check := func(mode string, cfg AgentWorkerConfig, loadErr error) {
+				t.Helper()
+				if tc.wantErr != "" {
+					if loadErr == nil || !strings.Contains(loadErr.Error(), tc.wantErr) {
+						t.Fatalf("%s: load error = %v, want %q", mode, loadErr, tc.wantErr)
+					}
+					return
+				}
+				if loadErr != nil {
+					t.Fatalf("%s: load: %v", mode, loadErr)
+				}
+				worker, err := AssembleAgentWorker(cfg, AgentWorkerDeps{})
+				if err != nil {
+					t.Fatalf("%s: assemble: %v", mode, err)
+				}
+				t.Cleanup(func() { _ = worker.Close() })
+				if got := worker.workerCfg.DrainTimeout; got != tc.drain {
+					t.Fatalf("%s: drain timeout = %s, want %s", mode, got, tc.drain)
+				}
+				if got := worker.AgentSession.WakeupConfig().TurnHandoffTimeout; got != tc.handoff {
+					t.Fatalf("%s: turn handoff timeout = %s, want %s", mode, got, tc.handoff)
+				}
+			}
+
+			base := loadHardenedNonDevAllInOneConfig(t)
+			base.WorkerDB.MaxConns = 24
+			dedicated, err := config.Load(base.ToAgentWorkerConfig(), paths, prefix)
+			check("dedicated", dedicated, err)
+			for mode, enabled := range map[string]bool{"embedded": true, "disabled": false} {
+				base.AgentWorker.Enabled = enabled
+				all, loadErr := config.Load(base, paths, prefix)
+				check(mode, all.ToAgentWorkerConfig(), loadErr)
+			}
+		})
+	}
+}
+
 func TestOSSConfigLoadRejectsLegacyTopLevelStorage(t *testing.T) {
 	ossYAML := filepath.Join("..", "..", "deploy", "configs", "oss.yaml")
 

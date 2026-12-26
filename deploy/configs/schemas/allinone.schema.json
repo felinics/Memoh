@@ -170,7 +170,7 @@
       "additionalProperties": false,
       "properties": {
         "drain_timeout": {
-          "description": "Single shared shutdown deadline for draining AgentCore wakeup jobs and handing off active turns (defaults to 15s)",
+          "description": "Single shared shutdown deadline for stopping AgentCore wakeup intake, soft-draining active turns, and handing off remaining turns (defaults to 15s)",
           "type": "string",
           "default": "15s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -208,6 +208,15 @@
           "description": "Maximum concurrent active AgentCore turns owned by this worker (defaults to 1024)",
           "type": "integer",
           "default": 1024
+        },
+        "turn_handoff_timeout": {
+          "description": "Time reserved for handing off remaining active turns during shutdown (defaults to the smaller of 5s and drain_timeout; must be > 0 and <= drain_timeout)",
+          "type": "string",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
         },
         "wakeup_max_attempts": {
           "description": "Maximum total attempts including the initial attempt for AgentCore session wakeup jobs (defaults to 5)",

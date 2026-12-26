@@ -80,6 +80,7 @@ type WakeupEnqueuer struct {
 	enqueuer    kerneljobs.Enqueuer
 	maxAttempts int
 	nudger      func(context.Context, domain.WakeupRequest)
+	direct      bool
 	shards      [numWakeupShards]wakeupShard
 }
 
@@ -99,6 +100,13 @@ func (e *WakeupEnqueuer) WithNudger(fn func(context.Context, domain.WakeupReques
 	if e != nil {
 		e.nudger = fn
 	}
+	return e
+}
+
+// WithoutBatching keeps each worker-owned insert on its own deadline.
+// A shared batch deliberately outlives any one request's cancellation.
+func (e *WakeupEnqueuer) WithoutBatching() *WakeupEnqueuer {
+	e.direct = true
 	return e
 }
 
@@ -144,6 +152,9 @@ func (e *WakeupEnqueuer) Enqueue(ctx context.Context, req domain.WakeupRequest) 
 	if err = ctx.Err(); err != nil {
 		return kerneljobs.InsertResult{}, wrapEnqueueErr(err)
 	}
+	if e.direct {
+		return e.insertOne(ctx, args, opts)
+	}
 	key := wakeupBatchKey{tenantID: args.TenantID, sessionID: args.SessionID}
 	shard := e.shardFor(key)
 	w := &wakeupWaiter{
@@ -158,11 +169,7 @@ func (e *WakeupEnqueuer) Enqueue(ctx context.Context, req domain.WakeupRequest) 
 		shard.inFlight = true
 		shard.mu.Unlock()
 		defer shard.finishLeader()
-		res, insertErr := e.enqueuer.Insert(ctx, args, opts)
-		if insertErr != nil {
-			return kerneljobs.InsertResult{}, wrapEnqueueErr(insertErr)
-		}
-		return res, nil
+		return e.insertOne(ctx, args, opts)
 	}
 	shard.pending = append(shard.pending, w)
 	shard.mu.Unlock()
@@ -221,6 +228,14 @@ func (e *WakeupEnqueuer) EnqueueTx(ctx context.Context, tx db.WriteTx, req domai
 	res, err := e.enqueuer.InsertTx(ctx, tx, args, opts)
 	if err != nil {
 		return kerneljobs.InsertResult{}, apperr.Wrap(err, apperr.KindInternal, public.CodeWakeupEnqueueFailed, "failed to enqueue transactional session wakeup")
+	}
+	return res, nil
+}
+
+func (e *WakeupEnqueuer) insertOne(ctx context.Context, args kerneljobs.JobArgs, opts *kerneljobs.InsertOpts) (kerneljobs.InsertResult, error) {
+	res, err := e.enqueuer.Insert(ctx, args, opts)
+	if err != nil {
+		return kerneljobs.InsertResult{}, wrapEnqueueErr(err)
 	}
 	return res, nil
 }
@@ -318,10 +333,7 @@ func (e *WakeupEnqueuer) runBatchAsLeader(ctx context.Context, shard *wakeupShar
 			runCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), defaultWakeupTimeout)
 			defer cancel()
 		}
-		res, err := e.enqueuer.Insert(runCtx, items[0].Args, items[0].Opts)
-		if err != nil {
-			err = wrapEnqueueErr(err)
-		}
+		res, err := e.insertOne(runCtx, items[0].Args, items[0].Opts)
 		return deliverSingleBatchOutcome(leader, groups[0], wakeupOutcome{res: res, err: err})
 	}
 
