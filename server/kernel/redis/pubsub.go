@@ -100,7 +100,7 @@ type SignalSubscription struct {
 type PubSubBus struct {
 	client *Client
 
-	mu       sync.Mutex
+	mu       sync.RWMutex
 	closed   bool
 	channels map[string]*channelEntry
 	closeCh  chan struct{}
@@ -182,6 +182,15 @@ func (s *SignalSubscription) Next(ctx context.Context) (Signal, error) {
 	return s.sub.nextSignal(ctx)
 }
 
+// Drain atomically consumes any already-accumulated messages or reconnect notifications without
+// blocking so burst coalescing does not immediately re-trigger a redundant Next wakeup.
+func (s *SignalSubscription) Drain() Signal {
+	if s == nil || s.sub == nil {
+		return Signal{}
+	}
+	return s.sub.drainSignal()
+}
+
 // Close idempotently detaches this subscription locally and unsubscribes on Redis once no subscribers remain.
 func (s *SignalSubscription) Close() error {
 	if s == nil || s.bus == nil || s.sub == nil {
@@ -242,9 +251,9 @@ func (b *PubSubBus) validateChannel(ctx context.Context, channel string) (string
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	b.mu.Lock()
+	b.mu.RLock()
 	closed := b.closed
-	b.mu.Unlock()
+	b.mu.RUnlock()
 	if closed {
 		return "", ErrPubSubBusClosed
 	}
@@ -447,9 +456,9 @@ func (b *PubSubBus) sendUnsubscribeFence(chCtx context.Context, wireName string,
 	if unsubWire == nil {
 		return
 	}
-	b.mu.Lock()
+	b.mu.RLock()
 	closed := b.closed
-	b.mu.Unlock()
+	b.mu.RUnlock()
 	if closed {
 		return
 	}
@@ -533,9 +542,22 @@ func (b *PubSubBus) onChannelAck(entry *channelEntry) {
 }
 
 func (b *PubSubBus) fanOutMessage(entry *channelEntry) {
-	b.mu.Lock()
+	b.mu.RLock()
 	if b.closed || entry.stopping || !entry.acked {
-		b.mu.Unlock()
+		b.mu.RUnlock()
+		return
+	}
+	if len(entry.subs) == 1 {
+		var single *busSubscriber
+		for sub := range entry.subs {
+			if sub.confirmed {
+				single = sub
+			}
+		}
+		b.mu.RUnlock()
+		if single != nil {
+			single.deliverMessage()
+		}
 		return
 	}
 	targets := make([]*busSubscriber, 0, len(entry.subs))
@@ -544,7 +566,7 @@ func (b *PubSubBus) fanOutMessage(entry *channelEntry) {
 			targets = append(targets, sub)
 		}
 	}
-	b.mu.Unlock()
+	b.mu.RUnlock()
 
 	for _, sub := range targets {
 		sub.deliverMessage()
@@ -630,6 +652,19 @@ func (s *busSubscriber) terminate(cause error) {
 	s.sigReconnected = false
 	close(s.closeCh)
 	s.mu.Unlock()
+}
+
+func (s *busSubscriber) drainSignal() Signal {
+	s.mu.Lock()
+	sig := Signal{Messages: s.sigMessages, Reconnected: s.sigReconnected}
+	s.sigMessages = 0
+	s.sigReconnected = false
+	select {
+	case <-s.notifyCh:
+	default:
+	}
+	s.mu.Unlock()
+	return sig
 }
 
 func (s *busSubscriber) nextSignal(ctx context.Context) (Signal, error) {

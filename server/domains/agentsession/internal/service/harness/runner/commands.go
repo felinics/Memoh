@@ -41,12 +41,12 @@ func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateM
 	case turncontrol.CommandConfig:
 		// Re-resolve at the worker's head, then release the reader before binding.
 		var changes domain.SettingsChanges
-		err = t.pool.WithinTenantRead(ctx, t.lease.TenantID, func(ctx context.Context, r db.Reader) error {
+		err = db.WithinTenantReadOpts(ctx, t.pool, t.lease.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
 			current, readErr := t.store.GetSession(ctx, r, t.lease.TenantID, t.lease.SessionID)
 			if readErr != nil {
 				return readErr
 			}
-			changes, readErr = turncontrol.ConfigChanges(ctx, t.store, r, current, cmd)
+			changes, readErr = turncontrol.ConfigChangesLocked(ctx, t.store, r, current, cmd)
 			return readErr
 		})
 		if err != nil {

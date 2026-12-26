@@ -27,12 +27,24 @@ func (m *Module) StartTurns(ctx context.Context) error {
 	if m == nil || m.runner == nil {
 		return errors.New("agentsession: no turn worker configured")
 	}
-	return m.runner.Start(ctx)
+	if err := m.runner.Start(ctx); err != nil {
+		return err
+	}
+	if m.clientSvc != nil {
+		m.clientSvc.StartProviderCache(ctx)
+	}
+	return nil
 }
 
 // StopTurns cancels and joins all handed-off executions before pools close.
 func (m *Module) StopTurns(ctx context.Context) error {
-	if m == nil || m.runner == nil {
+	if m == nil {
+		return nil
+	}
+	if m.clientSvc != nil {
+		m.clientSvc.StopProviderCache()
+	}
+	if m.runner == nil {
 		return nil
 	}
 	return m.runner.Stop(ctx)

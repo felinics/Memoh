@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -34,6 +35,7 @@ type Runner struct {
 	stopDeadline time.Time
 	launch       func(store.TurnLease)
 	wg           sync.WaitGroup
+	nudgeWG      sync.WaitGroup
 }
 
 // A turn has two cancellation scopes. Losing the lease aborts all work,
@@ -45,20 +47,26 @@ type turn struct {
 	enqueue domain.WakeupHandler
 	lease   store.TurnLease
 	// Only opening and settlement retain write authority after a user stop.
-	store           *store.Store
-	owner           *store.Store
-	session         domain.Session
-	messageID       string
-	resultCode      string
-	notice          string
-	requests        int32
-	calls           int64
-	inFlight        bool
-	recovering      bool
-	completedAtOpen bool
-	mu              sync.Mutex
-	mirror          store.TurnSnapshot
-	interrupt       context.CancelFunc
+	store              *store.Store
+	owner              *store.Store
+	session            domain.Session
+	messageID          string
+	resultCode         string
+	notice             string
+	requests           int32
+	calls              int64
+	inFlight           bool
+	recovering         bool
+	completedAtOpen    bool
+	wasOpenAtBaseline  bool
+	closedInStep       bool
+	knownState         *domain.AgentState
+	initialCommits     []domain.CommitRecord
+	completedSuccessAt int64
+	refreshMu          sync.Mutex
+	mu                 sync.Mutex
+	mirror             store.TurnSnapshot
+	interrupt          context.CancelFunc
 }
 
 // New binds worker dependencies independently of customer-facing services.
@@ -86,6 +94,7 @@ func (r *Runner) Start(ctx context.Context) error {
 	r.launch = func(lease store.TurnLease) {
 		r.wg.Go(func() { r.runTurn(worker, lease) })
 	}
+	r.nudgeWG.Go(func() { r.watchNudges(worker) })
 	return nil
 }
 
@@ -106,6 +115,7 @@ func (r *Runner) Stop(ctx context.Context) error {
 
 	done := make(chan struct{})
 	go func() {
+		r.nudgeWG.Wait()
 		r.wg.Wait()
 		close(done)
 	}()
@@ -138,7 +148,7 @@ func (r *Runner) Wake(ctx context.Context, req domain.WakeupRequest) error {
 	select {
 	case r.slots <- struct{}{}:
 	default:
-		return kerneljobs.Snooze(time.Second)
+		return kerneljobs.Snooze(250 * time.Millisecond)
 	}
 	key := store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID}
 	lease, acquired, err := r.turns.Acquire(ctx, key)
@@ -150,13 +160,57 @@ func (r *Runner) Wake(ctx context.Context, req domain.WakeupRequest) error {
 	return nil
 }
 
+func (r *Runner) watchNudges(ctx context.Context) {
+	_ = r.turns.WatchWakeupNudge(ctx, func(sigCtx context.Context, _ redis.Signal) {
+		r.drainNudges(sigCtx)
+	})
+}
+
+func (r *Runner) drainNudges(ctx context.Context) {
+	const maxNudgeBatch = 16
+	for ctx.Err() == nil {
+		free := cap(r.slots) - len(r.slots)
+		if free <= 0 {
+			return
+		}
+		batch := min(free, maxNudgeBatch)
+		keys, err := r.turns.PopWakeupNudges(ctx, batch)
+		if err != nil || len(keys) == 0 {
+			return
+		}
+		for _, key := range keys {
+			if !r.tryWake(ctx, key) {
+				return
+			}
+		}
+		if len(keys) < batch {
+			return
+		}
+	}
+}
+
+func (r *Runner) tryWake(ctx context.Context, key store.TurnKey) bool {
+	select {
+	case r.slots <- struct{}{}:
+	default:
+		return false
+	}
+	lease, acquired, err := r.turns.Acquire(ctx, key)
+	if err != nil || !acquired {
+		<-r.slots
+		return true
+	}
+	r.launch(lease)
+	return true
+}
+
 func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease) {
 	session := slog.String("session_id", lease.SessionID.String())
 	var err error
 	defer func() {
 		<-r.slots
-		if recover() != nil {
-			r.logger.ErrorContext(ctx, "turn panicked", session)
+		if recovered := recover(); recovered != nil {
+			r.logger.ErrorContext(ctx, "turn panicked", session, slog.Any("panic", recovered), slog.String("stack", string(debug.Stack())))
 		} else if err == nil && ctx.Err() == nil {
 			return
 		}
@@ -220,11 +274,6 @@ func (r *Runner) run(ctx context.Context, l store.TurnLease) error {
 	if err := t.refresh(live); err != nil {
 		return err
 	}
-	// Refresh receipts and stream backstop TTLs immediately on acquisition so long-queued
-	// entries cannot expire ahead of state/controls before Ack or Finish.
-	if err := t.turns.Renew(live, l, t.activeReceiptIDs()...); err != nil {
-		return err
-	}
 	watchers.Go(func() {
 		tick := time.NewTicker(heartbeat)
 		defer tick.Stop()
@@ -275,18 +324,25 @@ func (t *turn) listen(ctx context.Context, sub *redis.SignalSubscription, revoke
 
 // Serialize reads, including those after an ACK, so a late signal cannot
 // overwrite a newer snapshot with an already consumed queue head.
+// Never hold mu across Redis I/O so heartbeats and controls() reads never stall.
 func (t *turn) refresh(ctx context.Context) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.refreshMu.Lock()
+	defer t.refreshMu.Unlock()
 	snapshot, err := t.turns.Inspect(ctx, t.lease.TurnKey)
 	if err != nil {
 		return err
 	}
+	t.storeMirror(snapshot)
+	return nil
+}
+
+func (t *turn) storeMirror(snapshot store.TurnSnapshot) {
+	t.mu.Lock()
 	t.mirror = snapshot
+	t.mu.Unlock()
 	if snapshot.Stop != nil {
 		t.interrupt()
 	}
-	return nil
 }
 
 func (t *turn) controls() store.TurnSnapshot {

@@ -63,6 +63,7 @@ func TestConfigValidate(t *testing.T) {
 		{name: "public schema rejected", mutate: func(c *agentsession.WakeupConfig) { c.WakeupRiverSchema = "public" }},
 		{name: "invalid schema ident", mutate: func(c *agentsession.WakeupConfig) { c.WakeupRiverSchema = "AgentCore-Jobs" }},
 		{name: "zero wakeup workers", mutate: func(c *agentsession.WakeupConfig) { c.WakeupWorkers = 0 }},
+		{name: "zero max active turns", mutate: func(c *agentsession.WakeupConfig) { c.MaxActiveTurns = 0 }},
 		{name: "non-positive wakeup timeout", mutate: func(c *agentsession.WakeupConfig) { c.WakeupTimeout = 0 }},
 		{name: "zero wakeup max attempts", mutate: func(c *agentsession.WakeupConfig) { c.WakeupMaxAttempts = 0 }},
 	}

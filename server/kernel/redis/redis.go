@@ -534,19 +534,20 @@ func (c *Client) buildRueidisOption() rueidis.ClientOption {
 	dialer := net.Dialer{Timeout: c.cfg.DialTimeout, KeepAlive: pingInterval}
 	// ConnLifetime is intentionally omitted so rueidis never emits errConnExpired and replays
 	// non-idempotent commands (INCR, PUBLISH, Lua scripts) across connection rotation.
+	// Leave PipelineMultiplex at 0 (rueidis default: up to 4 multiplexed pipes per node) so
+	// concurrent commands spread across TCP connections while noreply SUBSCRIBE stays pinned to pipe 0.
 	opt := rueidis.ClientOption{
-		InitAddress:       slices.Clone(c.cfg.Addrs),
-		Username:          c.cfg.Username,
-		Password:          c.cfg.Password.ExposeSecret(),
-		SelectDB:          c.cfg.DB,
-		TLSConfig:         c.tlsCfg,
-		Dialer:            dialer,
-		ConnWriteTimeout:  ioTimeout,
-		ClientSetInfo:     rueidis.DisableClientSetInfo,
-		DisableCache:      true,
-		PipelineMultiplex: -1,
-		RetryDelay:        c.retryDelayFunc(),
-		DialCtxFn:         c.dialWithClose,
+		InitAddress:      slices.Clone(c.cfg.Addrs),
+		Username:         c.cfg.Username,
+		Password:         c.cfg.Password.ExposeSecret(),
+		SelectDB:         c.cfg.DB,
+		TLSConfig:        c.tlsCfg,
+		Dialer:           dialer,
+		ConnWriteTimeout: ioTimeout,
+		ClientSetInfo:    rueidis.DisableClientSetInfo,
+		DisableCache:     true,
+		RetryDelay:       c.retryDelayFunc(),
+		DialCtxFn:        c.dialWithClose,
 	}
 	switch c.cfg.resolvedMode() {
 	case ModeSentinel:

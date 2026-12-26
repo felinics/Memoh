@@ -23,6 +23,7 @@ type AgentSession struct {
 	LeaseTokenHash  string
 	ActorID         *uuid.UUID
 	ConversationID  *uuid.UUID
+	CommitSeq       int64
 }
 
 type AgentSessionCommit struct {

@@ -9,6 +9,8 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -106,19 +108,12 @@ func (s *Operator) admit(ctx context.Context, key store.TurnKey, actor, conversa
 		return !state.Consumed, lookupErr
 	}
 	creating := cmd.input != nil && cmd.control.ExpectedTurnClock == 0
-	readErr := s.pool.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
-		current, err := s.store.GetSession(ctx, r, key.TenantID, key.SessionID)
-		switch {
-		case creating && turncontrol.MissingSession(err):
-			return s.prepareFirst(ctx, r, key.TenantID, actor, conversation, &cmd)
-		case err != nil:
-			return err
-		case creating:
-			return turncontrol.Conflict()
-		default:
-			return s.prepareExisting(ctx, r, current, state.Current, &cmd)
-		}
-	})
+	var readErr error
+	if creating {
+		readErr = s.admitCreating(ctx, key, actor, conversation, &cmd)
+	} else {
+		readErr = s.admitExisting(ctx, key, state.Current, &cmd)
+	}
 	if readErr != nil {
 		// Another concurrent retry with the same message ID may have been admitted while we read PG.
 		prior, checkErr := s.turns.CheckAdmission(ctx, key, cmd.control)
@@ -139,9 +134,27 @@ func (s *Operator) admit(ctx context.Context, key store.TurnKey, actor, conversa
 	return wake, nil
 }
 
-func (s *Operator) prepareFirst(ctx context.Context, r db.Reader, tenant, actor, conversation uuid.UUID, cmd *submission) error {
+func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, conversation uuid.UUID, cmd *submission) error {
+	var adm store.SessionCreationAdmission
+	if err := db.SingleTenantRead(ctx, s.pool, key.TenantID, func(rCtx context.Context, r db.Reader) error {
+		var readErr error
+		adm, readErr = s.store.GetSessionCreationAdmission(rCtx, r, key.TenantID, key.SessionID, cmd.input.ProviderID)
+		return readErr
+	}); err != nil {
+		return err
+	}
+	if adm.SessionExists {
+		return turncontrol.Conflict()
+	}
+	if !adm.HasProvider {
+		return apperr.New(apperr.KindNotFound, llm.CodeProviderNotFound, "LLM provider not found")
+	}
+	return s.prepareFirstFromView(adm.Provider, actor, conversation, cmd)
+}
+
+func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversation uuid.UUID, cmd *submission) error {
 	input := cmd.input
-	settings, spec, err := turncontrol.ResolveSettings(ctx, s.store, r, tenant, input.ProviderID, input.Model)
+	settings, spec, err := turncontrol.ResolveSettingsFromView(view, input.Model)
 	if err != nil {
 		return err
 	}
@@ -157,46 +170,111 @@ func (s *Operator) prepareFirst(ctx context.Context, r db.Reader, tenant, actor,
 	return cmd.encodeInput(turncontrol.Input{Text: input.Text, Actor: actor, Conversation: conversation, Settings: &settings})
 }
 
-func (s *Operator) prepareExisting(ctx context.Context, r db.Reader, current domain.Session, owner string, cmd *submission) error {
-	if current.TurnClock != cmd.control.ExpectedTurnClock || current.TurnOpen != (owner != "") {
-		return turncontrol.Conflict()
-	}
-	// A durable effect outlives its Redis receipt. Without the original
-	// digest we cannot certify an exact retry, even across command kinds.
+func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, owner string, cmd *submission) error {
 	id := cmd.control.MessageID
-	recorded, err := s.store.RecordedSourceIDs(ctx, r, current.TenantID, current.ID, []string{
-		id, "control:" + id, "progress:" + id, "stop:" + string(domain.CommitTypeCompletedFailure) + ":control:" + id,
-	})
-	if err != nil {
+	var overrideProvider llm.ProviderID
+	if cmd.command != nil && cmd.command.Kind == turncontrol.CommandConfig {
+		overrideProvider = cmd.command.ProviderID
+	}
+	openingID := ""
+	if cmd.command == nil && owner != "" {
+		openingID = observedMessageID(owner)
+	}
+	var adm store.ExistingSessionAdmission
+	if err := db.SingleTenantRead(ctx, s.pool, key.TenantID, func(rCtx context.Context, r db.Reader) error {
+		var readErr error
+		adm, readErr = s.store.GetExistingSessionAdmission(rCtx, r, store.ExistingSessionAdmissionParams{
+			TenantID:  key.TenantID,
+			SessionID: key.SessionID,
+			SourceEventIDs: []string{
+				id, "control:" + id, "progress:" + id, "stop:" + string(domain.CommitTypeCompletedFailure) + ":control:" + id,
+			},
+			OpeningMessageID:   openingID,
+			OverrideProviderID: overrideProvider,
+		})
+		return readErr
+	}); err != nil {
 		return err
 	}
-	if len(recorded) != 0 {
+	return s.prepareExistingFromAdmission(ctx, key.TenantID, adm, owner, cmd)
+}
+
+func (s *Operator) prepareExistingFromAdmission(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	adm store.ExistingSessionAdmission,
+	owner string,
+	cmd *submission,
+) error {
+	if adm.Session.TurnClock != cmd.control.ExpectedTurnClock || adm.Session.TurnOpen != (owner != "") {
+		return turncontrol.Conflict()
+	}
+	if adm.HasRecordedSourceID {
 		return turncontrol.Conflict()
 	}
 	if cmd.command != nil {
-		switch cmd.command.Kind {
-		case turncontrol.CommandConfig:
-			_, err = turncontrol.ConfigChanges(ctx, s.store, r, current, *cmd.command)
-			return err
-		case turncontrol.CommandProgress:
-			return nil
-		default:
-			return turncontrol.CheckTarget(ctx, s.store, r, current)
-		}
+		return s.prepareExistingCommand(ctx, tenantID, adm, *cmd.command)
 	}
-	if current.TurnOpen {
-		ok, checkErr := s.canAppend(ctx, r, current, store.TurnSnapshot{MessageID: owner})
-		if checkErr != nil {
-			return checkErr
-		}
-		if !ok {
-			return turncontrol.Conflict()
-		}
+	if adm.Session.TurnOpen && !adm.OpeningIsUserMessage {
+		return turncontrol.Conflict()
 	}
-	if err = turncontrol.CheckTarget(ctx, s.store, r, current); err != nil {
+	view, err := s.resolveAdmissionProvider(ctx, tenantID, adm, llm.ProviderID{})
+	if err != nil {
+		return err
+	}
+	if err = turncontrol.CheckTargetFromView(adm.Settings, view); err != nil {
 		return err
 	}
 	return cmd.encodeInput(turncontrol.Input{Text: cmd.input.Text, Predecessor: owner})
+}
+
+func (s *Operator) prepareExistingCommand(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	adm store.ExistingSessionAdmission,
+	cmd turncontrol.Command,
+) error {
+	switch cmd.Kind {
+	case turncontrol.CommandConfig:
+		view, err := s.resolveAdmissionProvider(ctx, tenantID, adm, cmd.ProviderID)
+		if err != nil {
+			return err
+		}
+		_, err = turncontrol.ConfigChangesFromView(adm.Settings, view, cmd)
+		return err
+	case turncontrol.CommandProgress:
+		return nil
+	default:
+		view, err := s.resolveAdmissionProvider(ctx, tenantID, adm, llm.ProviderID{})
+		if err != nil {
+			return err
+		}
+		return turncontrol.CheckTargetFromView(adm.Settings, view)
+	}
+}
+
+func (s *Operator) resolveAdmissionProvider(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	adm store.ExistingSessionAdmission,
+	override llm.ProviderID,
+) (store.ProviderView, error) {
+	if !adm.HasSettings {
+		return store.ProviderView{}, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "missing conversation settings")
+	}
+	if !override.IsZero() {
+		if !adm.HasProvider {
+			return store.ProviderView{}, apperr.New(apperr.KindNotFound, llm.CodeProviderNotFound, "LLM provider not found")
+		}
+		return adm.Provider, nil
+	}
+	var view store.ProviderView
+	err := db.SingleTenantRead(ctx, s.pool, tenantID, func(rCtx context.Context, r db.Reader) error {
+		var loadErr error
+		view, loadErr = s.store.GetProvider(rCtx, r, tenantID, adm.Settings.ProviderID)
+		return loadErr
+	})
+	return view, err
 }
 
 func (cmd *submission) encodeInput(in turncontrol.Input) error {

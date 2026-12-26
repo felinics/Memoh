@@ -3,10 +3,37 @@ package store
 import (
 	"slices"
 	"testing"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 )
+
+func TestValidateCreateSessionParamsRejectsNilOwnerUUIDs(t *testing.T) {
+	t.Parallel()
+	tenant := uuid.NewV7()
+	session := public.NewSessionID()
+	valid := uuid.NewV7()
+	nilUUID := uuid.Nil()
+
+	for _, tc := range []struct {
+		name   string
+		params CreateSessionParams
+		wantOK bool
+	}{
+		{"unowned", CreateSessionParams{TenantID: tenant, ID: session}, true},
+		{"owned valid", CreateSessionParams{TenantID: tenant, ID: session, ActorID: &valid, ConversationID: &valid}, true},
+		{"missing conversation", CreateSessionParams{TenantID: tenant, ID: session, ActorID: &valid}, false},
+		{"nil actor pointer value", CreateSessionParams{TenantID: tenant, ID: session, ActorID: &nilUUID, ConversationID: &valid}, false},
+		{"nil conversation pointer value", CreateSessionParams{TenantID: tenant, ID: session, ActorID: &valid, ConversationID: &nilUUID}, false},
+	} {
+		err := validateCreateSessionParams(tc.params)
+		if (err == nil) != tc.wantOK {
+			t.Errorf("%s: validateCreateSessionParams err = %v, wantOK = %t", tc.name, err, tc.wantOK)
+		}
+	}
+}
 
 func TestSettingsControlReceipt(t *testing.T) {
 	t.Parallel()

@@ -61,7 +61,7 @@ func (q *Queries) GetConversationPreviews(ctx context.Context, db DBTX, arg GetC
 }
 
 const listOwnedConversationsFirst = `-- name: ListOwnedConversationsFirst :many
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
@@ -98,6 +98,7 @@ func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg 
 			&i.LeaseTokenHash,
 			&i.ActorID,
 			&i.ConversationID,
+			&i.CommitSeq,
 		); err != nil {
 			return nil, err
 		}
@@ -110,7 +111,7 @@ func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg 
 }
 
 const listOwnedConversationsNewer = `-- name: ListOwnedConversationsNewer :many
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
@@ -156,6 +157,7 @@ func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg 
 			&i.LeaseTokenHash,
 			&i.ActorID,
 			&i.ConversationID,
+			&i.CommitSeq,
 		); err != nil {
 			return nil, err
 		}
@@ -168,7 +170,7 @@ func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg 
 }
 
 const listOwnedConversationsOlder = `-- name: ListOwnedConversationsOlder :many
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
@@ -214,6 +216,7 @@ func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg 
 			&i.LeaseTokenHash,
 			&i.ActorID,
 			&i.ConversationID,
+			&i.CommitSeq,
 		); err != nil {
 			return nil, err
 		}

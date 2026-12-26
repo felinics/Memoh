@@ -141,23 +141,7 @@ func (o *observer) Observe(ctx context.Context, conversation string, emit func(o
 		return err
 	}
 	key := store.TurnKey{TenantID: o.tenant, SessionID: id}
-	sub, err := o.svc.turns.SubscribeState(ctx, key)
-	if err != nil {
-		return err
-	}
-	defer turncontrol.CloseSubscription(ctx, o.svc.logger, sub)
-	for {
-		view, err := o.snapshot(ctx, key, conversation)
-		if err != nil {
-			return err
-		}
-		if err = emit(view); err != nil {
-			return err
-		}
-		if _, err = sub.Next(ctx); err != nil {
-			return subscriptionError(err)
-		}
-	}
+	return o.observeShared(ctx, key, conversation, emit)
 }
 
 // State reads the same snapshot served by Observe without opening a subscription.
@@ -228,15 +212,15 @@ func (o *observer) read(ctx context.Context, id public.SessionID, expected *int6
 	if err := o.svc.requireStorage(); err != nil {
 		return err
 	}
-	return o.svc.pool.WithinTenantTx(ctx, o.tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, tx db.Tx) error {
-		session, err := o.svc.store.GetSession(ctx, tx, o.tenant, id)
+	return db.WithinTenantReadOpts(ctx, o.svc.pool, o.tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+		session, err := o.svc.store.GetSession(ctx, r, o.tenant, id)
 		if err != nil {
 			return err
 		}
 		if expected != nil && *expected != session.RevertClock {
 			return apperr.New(apperr.KindConflict, public.CodeClockConflict, "conversation history changed")
 		}
-		return load(ctx, tx, session)
+		return load(ctx, r, session)
 	})
 }
 
@@ -286,26 +270,80 @@ func (o *observer) conversation(ctx context.Context, key store.TurnKey, req op.C
 }
 
 func (o *observer) readConversation(ctx context.Context, id public.SessionID, req op.ConversationRequest, withHistory bool, live store.TurnSnapshot) (op.Conversation, error) {
+	if req.ExpectedRevertClock != nil && *req.ExpectedRevertClock < 0 {
+		return op.Conversation{}, turncontrol.Invalid("expected_revert_clock", apperr.ViolationMinValue, "revert clock must be non-negative")
+	}
+	if err := o.svc.requireStorage(); err != nil {
+		return op.Conversation{}, err
+	}
+	snapParams := o.turnSnapshotParams(id, live)
+	if !withHistory {
+		return o.readConversationStateOnly(ctx, snapParams, req.ExpectedRevertClock, live)
+	}
+	return o.readConversationWithHistory(ctx, snapParams, req, live)
+}
+
+func (o *observer) turnSnapshotParams(id public.SessionID, live store.TurnSnapshot) store.TurnSnapshotParams {
+	openingID := ""
+	if live.Stop == nil && observedMessageID(live.MessageID) != "" {
+		openingID = live.MessageID
+	}
+	return store.TurnSnapshotParams{
+		TenantID:         o.tenant,
+		SessionID:        id,
+		IncludeSettings:  true,
+		OpeningMessageID: openingID,
+	}
+}
+
+func (o *observer) readConversationStateOnly(
+	ctx context.Context,
+	snapParams store.TurnSnapshotParams,
+	expectedRevertClock *int64,
+	live store.TurnSnapshot,
+) (op.Conversation, error) {
+	var snap store.TurnSnapshotResult
+	err := db.SingleTenantRead(ctx, o.svc.pool, o.tenant, func(ctx context.Context, r db.Reader) error {
+		var readErr error
+		snap, readErr = o.svc.store.GetTurnSnapshot(ctx, r, snapParams)
+		return readErr
+	})
+	if err != nil {
+		return op.Conversation{}, err
+	}
+	if expectedRevertClock != nil && *expectedRevertClock != snap.Session.RevertClock {
+		return op.Conversation{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "conversation history changed")
+	}
+	state, err := persistedStateFromSnapshot(snap, live)
+	if err != nil {
+		return op.Conversation{}, err
+	}
+	return op.Conversation{State: state}, nil
+}
+
+func (o *observer) readConversationWithHistory(
+	ctx context.Context,
+	snapParams store.TurnSnapshotParams,
+	req op.ConversationRequest,
+	live store.TurnSnapshot,
+) (op.Conversation, error) {
 	var page op.Conversation
-	err := o.read(ctx, id, req.ExpectedRevertClock, func(ctx context.Context, r db.Reader, session domain.Session) error {
-		if req.Before != nil && req.Before.CommitIndex > session.HeadCommitIndex {
-			return turncontrol.Invalid("before", apperr.ViolationOutOfRange, "position outside conversation")
-		}
-		// read already checked the revision in this snapshot. The per-query
-		// before/after checks are only needed under read committed.
-		state, readErr := o.svc.store.GetStateAt(ctx, r, store.GetStateAtParams{
-			TenantID: o.tenant, SessionID: session.ID, UpToCommitIndex: &session.HeadCommitIndex,
-		})
+	err := db.WithinTenantReadOpts(ctx, o.svc.pool, o.tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+		snap, readErr := o.svc.store.GetTurnSnapshot(ctx, r, snapParams)
 		if readErr != nil {
 			return readErr
 		}
-		if withHistory {
-			page, readErr = o.svc.readPage(ctx, r, session, req, state.PendingCalls)
-			if readErr != nil {
-				return readErr
-			}
+		if req.ExpectedRevertClock != nil && *req.ExpectedRevertClock != snap.Session.RevertClock {
+			return apperr.New(apperr.KindConflict, public.CodeClockConflict, "conversation history changed")
 		}
-		page.State, readErr = o.persistedState(ctx, r, session, state, live)
+		if req.Before != nil && req.Before.CommitIndex > snap.Session.HeadCommitIndex {
+			return turncontrol.Invalid("before", apperr.ViolationOutOfRange, "position outside conversation")
+		}
+		page, readErr = o.svc.readPage(ctx, r, snap.Session, req, snap.State.PendingCalls)
+		if readErr != nil {
+			return readErr
+		}
+		page.State, readErr = persistedStateFromSnapshot(snap, live)
 		return readErr
 	})
 	return page, err
@@ -362,39 +400,34 @@ func (s *Operator) canAppend(ctx context.Context, r db.Reader, session domain.Se
 	return user, nil
 }
 
-func (o *observer) persistedState(ctx context.Context, r db.Reader, session domain.Session, state domain.AgentState, live store.TurnSnapshot) (op.Observation, error) {
+func persistedStateFromSnapshot(snap store.TurnSnapshotResult, live store.TurnSnapshot) (op.Observation, error) {
+	session, state := snap.Session, snap.State
 	view := op.Observation{
 		HistoryHead: historyHead(session), TurnClock: session.TurnClock,
 		TurnOpen: session.TurnOpen,
 		Stage:    op.Stage(state.Stage), ResumeReason: op.ResumeReason(state.ResumeReason), Tools: observedTools(state.PendingCalls),
 	}
-	cfg, _, err := o.latestAtHead(ctx, r, session, domain.CommitTypeSnapshotLlmSettings)
-	if err != nil {
-		return op.Observation{}, err
-	}
-	settings, ok := cfg.Payload.(domain.LlmSettingsSnapshotPayload)
-	if !ok {
+	settings, ok := snap.Settings.Payload.(domain.LlmSettingsSnapshotPayload)
+	if !snap.HasSettings || !ok {
 		return op.Observation{}, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "missing conversation settings")
 	}
 	view.Settings = observedSettings(settings)
-	usage, found, err := o.latestAtHead(ctx, r, session, domain.CommitTypeLogProviderRequest)
-	if err != nil {
-		return op.Observation{}, err
-	}
-	if p, ok := usage.Payload.(domain.ProviderRequestLogPayload); found && ok {
+	if p, ok := snap.Usage.Payload.(domain.ProviderRequestLogPayload); snap.HasUsage && ok {
 		view.LatestUsage = observedUsage(p)
 	}
 	// Until the queue and the execution have settled, a terminal PG head may
 	// still belong to the preceding turn. Its outcome remains in history.
 	if view.TurnOpen || live.Active() {
-		view.CanAppend, err = o.svc.canAppend(ctx, r, session, live)
-		return view, err
+		if session.TurnOpen && live.Stop == nil && observedMessageID(live.MessageID) != "" && snap.OpeningInput != nil {
+			_, view.CanAppend = snap.OpeningInput.Payload.(domain.UserMessagePayload)
+		}
+		return view, nil
 	}
 	switch state.AtSafePoint().Stage {
 	case domain.StateStageCompletedSuccess:
 		view.Outcome = op.OutcomeSuccess
 	case domain.StateStageCompletedFailure:
-		if err = o.readFailure(ctx, r, session, &view); err != nil {
+		if err := applyFailureFromGroup(snap.StateGroup, &view); err != nil {
 			return op.Observation{}, err
 		}
 	default:
@@ -403,26 +436,30 @@ func (o *observer) persistedState(ctx context.Context, r db.Reader, session doma
 	return view, nil
 }
 
-func (o *observer) readFailure(ctx context.Context, r db.Reader, session domain.Session, view *op.Observation) error {
-	failure, found, err := o.latestAtHead(ctx, r, session, domain.CommitTypeCompletedFailure)
-	if err != nil {
-		return err
+func applyFailureFromGroup(group []domain.CommitRecord, view *op.Observation) error {
+	var (
+		failure domain.CompletedFailurePayload
+		found   bool
+		notice  string
+	)
+	for _, part := range group {
+		switch p := part.Payload.(type) {
+		case domain.CompletedFailurePayload:
+			failure = p
+			found = true
+		case domain.FailureNoticePayload:
+			if notice == "" {
+				notice = p.Message
+			}
+		}
 	}
-	p, ok := failure.Payload.(domain.CompletedFailurePayload)
-	if !found || !ok {
+	if !found {
 		return apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "missing conversation outcome")
 	}
-	view.Outcome = turnview.FailureOutcome(p)
+	view.Outcome = turnview.FailureOutcome(failure)
 	view.ErrorCode = turnview.ErrorCode(view.Outcome)
-	// Only the customer notice in this exact group is safe to display.
-	view.FailureNotice, err = turnview.FailureNotice(ctx, o.svc.store, r, failure)
-	return err
-}
-
-func (o *observer) latestAtHead(ctx context.Context, r db.Reader, session domain.Session, kind domain.CommitType) (domain.CommitRecord, bool, error) {
-	return o.svc.store.GetLatestCommitByType(ctx, r, store.GetLatestCommitByTypeParams{
-		TenantID: o.tenant, SessionID: session.ID, CommitType: kind, UpToCommitIndex: &session.HeadCommitIndex,
-	})
+	view.FailureNotice = notice
+	return nil
 }
 
 // Internal wakeups and event deliveries may use composite IDs. Only a customer

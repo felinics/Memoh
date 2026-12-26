@@ -8,17 +8,78 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 )
 
 // ErrRetentionChanged reports that a non-system progress note or subagent creation event
 // was appended after AppendCommitGroupParams.RetentionReadThrough.
 var ErrRetentionChanged = errors.New("agentcore: retained non-main-track event appended after read-through index")
 
+// SessionCreationAdmission holds the single-query admission read for a brand-new conversation turn.
+type SessionCreationAdmission struct {
+	SessionExists bool
+	HasProvider   bool
+	Provider      ProviderView
+}
+
+// ExistingSessionAdmissionParams configures the single-query admission read for an existing session.
+type ExistingSessionAdmissionParams struct {
+	TenantID           uuid.UUID
+	SessionID          public.SessionID
+	SourceEventIDs     []string
+	OpeningMessageID   string
+	OverrideProviderID llm.ProviderID
+}
+
+// ExistingSessionAdmission holds the single-query admission read for an existing session control.
+type ExistingSessionAdmission struct {
+	Session              domain.Session
+	HasRecordedSourceID  bool
+	OpeningIsUserMessage bool
+	HasSettings          bool
+	Settings             domain.LlmSettingsSnapshotPayload
+	HasProvider          bool
+	Provider             ProviderView
+}
+
 // CreateSessionParams specifies inputs for creating a new persisted agent session.
 type CreateSessionParams struct {
-	ID       public.SessionID
-	TenantID uuid.UUID
-	Now      time.Time
+	ID             public.SessionID
+	TenantID       uuid.UUID
+	ActorID        *uuid.UUID
+	ConversationID *uuid.UUID
+	Now            time.Time
+}
+
+// LockedSession carries row-locked session state observed under FOR UPDATE in an active transaction.
+type LockedSession struct {
+	Session         domain.Session
+	RequestInFlight bool
+	RequestSource   string
+	LeaseTokenHash  string
+}
+
+// TurnSnapshotParams configures a single-query MVCC snapshot of session header, state, and optional anchors.
+type TurnSnapshotParams struct {
+	TenantID          uuid.UUID
+	SessionID         public.SessionID
+	IncludeSettings   bool
+	IncludeCompaction bool
+	OpeningMessageID  string
+}
+
+// TurnSnapshotResult holds the consistent session header, projected state, and optional anchors read in one query.
+type TurnSnapshotResult struct {
+	Session      domain.Session
+	State        domain.AgentState
+	StateGroup   []domain.CommitRecord
+	Settings     domain.CommitRecord
+	HasSettings  bool
+	Compaction   domain.CommitRecord
+	Continuation domain.CommitRecord
+	Usage        domain.CommitRecord
+	HasUsage     bool
+	OpeningInput *domain.CommitRecord
 }
 
 // SessionCursor identifies an exact keyset position in the (UpdatedAt DESC, ID DESC) session ordering.
@@ -78,6 +139,10 @@ type AppendCommitGroupParams struct {
 	// ExpectedMainTrackIndex optionally enforces optimistic fencing against the session's
 	// MainTrackCommitIndex (unaffected by concurrent non-main-track ProgressNote/AskUser/Log writes).
 	ExpectedMainTrackIndex *int64
+	// ExpectedHeadIndex and ExpectedCommitSeq optionally enable a single-statement fenced
+	// commit path for open leased turns; any mismatch falls back to the full locked path.
+	ExpectedHeadIndex *int64
+	ExpectedCommitSeq *int64
 	// RetentionReadThrough optionally checks commit indices in (RetentionReadThrough, head] under
 	// the session FOR UPDATE lock and returns a conflict wrapping ErrRetentionChanged when a
 	// non-system ProgressNote or SubagentCreated commit arrived after the caller's read.
@@ -87,6 +152,10 @@ type AppendCommitGroupParams struct {
 	// RequestResult settles a dispatched model request with this group.
 	// A failure or cancellation always settles it, including tool settlement.
 	RequestResult bool
+	// CloseTurn atomically closes the turn (turn_open=false, request_in_flight=false,
+	// lease_token_hash='') in the same transaction after inserting Commits.
+	// Requires AllowClosedTurn == false and an active open turn.
+	CloseTurn bool
 	// AllowClosedTurn permits appending while turn_open is false (for example session initialization
 	// or out-of-turn control writes such as UserMessage/ProgressNote/AskUser while idle).
 	AllowClosedTurn bool
@@ -118,14 +187,20 @@ type PendingToolSettlement struct {
 type SettlePendingToolsParams struct {
 	// ExpectedMainTrackIndex fences a settlement of the entire observed batch.
 	ExpectedMainTrackIndex *int64
-	TenantID               uuid.UUID
-	SessionID              public.SessionID
-	Fence                  domain.SessionFence
-	Settlements            []PendingToolSettlement
-	SnapshotID             domain.CommitID
-	TrailingCommits        []CommitInput
-	AllowClosedTurn        bool
-	Now                    time.Time
+	// ExpectedHeadIndex, ExpectedCommitSeq, and ExpectedPendingCalls optionally enable a
+	// single-statement fenced tool settlement path for open leased turns; any mismatch
+	// falls back to the full locked path.
+	ExpectedHeadIndex    *int64
+	ExpectedCommitSeq    *int64
+	ExpectedPendingCalls []domain.PendingToolCall
+	TenantID             uuid.UUID
+	SessionID            public.SessionID
+	Fence                domain.SessionFence
+	Settlements          []PendingToolSettlement
+	SnapshotID           domain.CommitID
+	TrailingCommits      []CommitInput
+	AllowClosedTurn      bool
+	Now                  time.Time
 }
 
 // CompleteToolCallParams specifies an atomic single-call tool settlement with exact-instance CAS

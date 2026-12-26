@@ -193,6 +193,9 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	if agentWorkerProps["wakeup_workers"] == nil || agentWorkerProps["wakeup_workers"].Default != int64(16) {
 		t.Fatalf("expected agent_worker.wakeup_workers default 16, got %+v", agentWorkerProps["wakeup_workers"])
 	}
+	if agentWorkerProps["max_active_turns"] == nil || agentWorkerProps["max_active_turns"].Default != int64(1024) {
+		t.Fatalf("expected agent_worker.max_active_turns default 1024, got %+v", agentWorkerProps["max_active_turns"])
+	}
 	if agentWorkerProps["wakeup_timeout"] == nil || agentWorkerProps["wakeup_timeout"].Default != "10s" {
 		t.Fatalf("expected agent_worker.wakeup_timeout default 10s, got %+v", agentWorkerProps["wakeup_timeout"])
 	}

@@ -30,6 +30,8 @@ type Operator struct {
 	logger       *slog.Logger
 	cursorSealer *pagination.Sealer
 	observers    context.Context
+	streams      streamHub
+	observe      observeHub
 }
 
 // New connects the operator to the isolated wakeup queue.
@@ -61,7 +63,7 @@ func (s *Operator) StopTurn(ctx context.Context, tenant, actor uuid.UUID, conver
 		return turncontrol.Conflict()
 	}
 	if view.Stop == nil {
-		err = s.pool.WithinTenantRead(ctx, tenant, func(ctx context.Context, r db.Reader) error {
+		err = db.WithinTenantReadOpts(ctx, s.pool, tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
 			return s.checkStopTarget(ctx, r, key, view)
 		})
 		if err != nil {
@@ -101,7 +103,7 @@ func (s *Operator) checkStopHead(ctx context.Context, r db.Reader, current domai
 	if len(view.Pending) != 0 {
 		return nil
 	}
-	state, err := turncontrol.StateAtHead(ctx, s.store, r, current)
+	state, err := turncontrol.StateAtHeadLocked(ctx, s.store, r, current)
 	if err != nil {
 		return err
 	}

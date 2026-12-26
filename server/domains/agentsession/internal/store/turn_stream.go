@@ -10,6 +10,11 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
+// FramePageSize is the maximum number of frames returned by a single TurnStore.Read call.
+// Any page with fewer than FramePageSize frames is guaranteed to have reached the stream tail
+// and checked the receipt atomically in the same Redis Lua snapshot.
+const FramePageSize = framePageSize
+
 // The stream belongs to the unfinished execution, not to a single lease.
 // Active appends bound length and refresh finite backstop TTLs; Finish converges
 // stream and receipt expiry to the post-completion retention window.
@@ -17,6 +22,23 @@ var appendFrame = rueidis.NewLuaScript(requireRunning + `
 if redis.call("HGET", state, "current") ~= ARGV[2] then return -1 end
 local id = redis.call("XADD", stream, "MAXLEN", "~", ` + maxStreamLen + `, "*", "payload", ARGV[3])
 redis.call("HSETNX", receipt, "stream_first", id)
+refreshTTL(stream)
+refreshTTL(state)
+refreshTTL(receipt)
+redis.call("PUBLISH", state, "")
+return 1
+`)
+
+var appendFrames = rueidis.NewLuaScript(requireRunning + `
+if redis.call("HGET", state, "current") ~= ARGV[2] then return -1 end
+local firstID = nil
+for i = 3, #ARGV do
+  local id = redis.call("XADD", stream, "MAXLEN", "~", ` + maxStreamLen + `, "*", "payload", ARGV[i])
+  firstID = firstID or id
+end
+if firstID then
+  redis.call("HSETNX", receipt, "stream_first", firstID)
+end
 refreshTTL(stream)
 refreshTTL(state)
 refreshTTL(receipt)
@@ -54,6 +76,24 @@ func (s *TurnStore) Append(ctx context.Context, l TurnLease, messageID, payload 
 		return ErrTurnConflict
 	}
 	_, err := status(s.run(ctx, l.TurnKey, appendFrame, messageID, l.Token, messageID, payload))
+	return err
+}
+
+// AppendBatch writes multiple stream frames atomically under one lease/stop check and one PUBLISH.
+func (s *TurnStore) AppendBatch(ctx context.Context, l TurnLease, messageID string, payloads ...string) error {
+	if len(payloads) == 0 {
+		return nil
+	}
+	if len(payloads) == 1 {
+		return s.Append(ctx, l, messageID, payloads[0])
+	}
+	if messageID == "" {
+		return ErrTurnConflict
+	}
+	args := make([]string, 0, 2+len(payloads))
+	args = append(args, l.Token, messageID)
+	args = append(args, payloads...)
+	_, err := status(s.run(ctx, l.TurnKey, appendFrames, messageID, args...))
 	return err
 }
 

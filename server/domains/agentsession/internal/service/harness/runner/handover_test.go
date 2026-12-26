@@ -145,7 +145,7 @@ func closeTestControl(ctx context.Context, tx db.Tx, worker *turn) error {
 		return err
 	}
 	state := domain.AgentState{Stage: domain.StateStageCompletedSuccess}
-	if err = worker.settleHead(ctx, tx, current, state, store.TurnSnapshot{}, errCommandDone); err != nil {
+	if err = worker.settleHead(ctx, tx, store.LockedSession{Session: current}, state, store.TurnSnapshot{}, errCommandDone); err != nil {
 		return err
 	}
 	_, err = worker.owner.StopTurn(ctx, tx, worker.stopParams())
@@ -653,7 +653,7 @@ func TestStopRaceAfterCompletedSuccessPreservesDurableOutcome(t *testing.T) {
 	}
 	if err := pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		state := domain.AgentState{Stage: domain.StateStageCompletedSuccess}
-		if err := worker.settleHead(txCtx, tx, openSession, state, stopView, nil); err != nil {
+		if err := worker.settleHead(txCtx, tx, store.LockedSession{Session: openSession}, state, stopView, nil); err != nil {
 			return err
 		}
 		_, err := worker.owner.StopTurn(txCtx, tx, worker.stopParams())
@@ -680,5 +680,94 @@ func TestStopRaceAfterCompletedSuccessPreservesDurableOutcome(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOpenClosedAwaitPendingPreservesAwaitStage(t *testing.T) {
+	dbtest.RequirePostgres(t)
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
+		return db.MigrateUp(ctx, cfg, migrations.FS)
+	}})
+	pool := cluster.NewDatabase(t).OpenRolePool(t, dbtest.RoleAppTenant, 2)
+	st := store.New().WithLease("lease-await")
+	ctx := t.Context()
+
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	awaitTimeout := time.Now().UTC().Add(time.Minute)
+	awaitCall := domain.PendingToolCall{
+		InstanceID: domain.NewToolInstanceID(),
+		CallID:     "call_await_1",
+		Name:       "await_event",
+		Arguments:  []byte(`{"message":"waiting","timeout":30}`),
+		Kind:       domain.PendingCallKindAwaitEvent,
+		TimeoutAt:  &awaitTimeout,
+	}
+	var closedSession domain.Session
+	if err := pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		if _, err := st.CreateSession(txCtx, tx, store.CreateSessionParams{ID: key.SessionID, TenantID: key.TenantID}); err != nil {
+			return err
+		}
+		open, err := st.BeginTurn(txCtx, tx, store.BeginTurnParams{TenantID: key.TenantID, SessionID: key.SessionID})
+		if err != nil {
+			return err
+		}
+		if _, err = st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID: key.TenantID, SessionID: key.SessionID, Fence: open.Fence(),
+			Commits: []store.CommitInput{
+				{SourceEventID: "m1", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "first"}}}},
+			},
+		}); err != nil {
+			return err
+		}
+		if _, err = st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID: key.TenantID, SessionID: key.SessionID, Fence: open.Fence(),
+			Commits: []store.CommitInput{
+				{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{awaitCall}}},
+			},
+		}); err != nil {
+			return err
+		}
+		closedSession, err = st.StopTurn(txCtx, tx, store.StopTurnParams{TenantID: key.TenantID, SessionID: key.SessionID, Fence: open.Fence()})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	worker := turn{
+		pool: pool, store: st, owner: st,
+		lease:     store.TurnLease{TurnKey: key, Token: "lease-await"},
+		messageID: "m2",
+	}
+	baseline := store.SessionBaseline{
+		Exists:      true,
+		RevertClock: closedSession.RevertClock,
+		TurnClock:   closedSession.TurnClock,
+		TurnOpen:    false,
+	}
+	view := store.TurnSnapshot{
+		Pending: []store.TurnControl{{MessageID: "m2", ExpectedTurnClock: closedSession.TurnClock}},
+	}
+	first := turncontrol.Input{Text: "follow-up while awaiting"}
+	if err := pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		locked, err := st.WithLease("").LockSessionStateMatchingBaseline(txCtx, tx, key.TenantID, key.SessionID, baseline)
+		if err != nil {
+			return err
+		}
+		state, err := turncontrol.StateAtHeadLocked(txCtx, st, tx, locked.Session)
+		if err != nil {
+			return err
+		}
+		return worker.finalizeOpenLocked(txCtx, tx, locked, first, view, baseline, state.AtSafePoint(), 0)
+	}); err != nil {
+		t.Fatalf("finalizeOpenLocked on closed AwaitPending: %v", err)
+	}
+	if worker.knownState == nil {
+		t.Fatal("knownState = nil, want AwaitPending state")
+	}
+	if worker.knownState.Stage != domain.StateStageAwaitPending {
+		t.Fatalf("knownState.Stage = %s, want %s", worker.knownState.Stage, domain.StateStageAwaitPending)
+	}
+	if len(worker.knownState.PendingCalls) != 1 || worker.knownState.PendingCalls[0].InstanceID != awaitCall.InstanceID {
+		t.Fatalf("knownState.PendingCalls = %+v, want [%s]", worker.knownState.PendingCalls, awaitCall.InstanceID)
 	}
 }

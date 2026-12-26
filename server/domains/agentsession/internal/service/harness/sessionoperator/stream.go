@@ -42,6 +42,13 @@ func (s *Operator) watch(ctx context.Context, key store.TurnKey, messageID, afte
 	if err := ctx.Err(); err != nil {
 		return op.Settlement{}, err
 	}
+	if after == "" {
+		return s.watchShared(ctx, key, messageID, emit)
+	}
+	return s.watchDirect(ctx, key, messageID, after, emit)
+}
+
+func (s *Operator) watchDirect(ctx context.Context, key store.TurnKey, messageID, after string, emit func(op.Event) error) (op.Settlement, error) {
 	sub, err := s.turns.Subscribe(ctx, key)
 	if err != nil {
 		return op.Settlement{}, err
@@ -63,8 +70,9 @@ func (s *Operator) watch(ctx context.Context, key store.TurnKey, messageID, afte
 		if page.Result != nil {
 			return emitResult(messageID, *page.Result, emit)
 		}
-		// One signal can cover several pages and the final receipt.
-		if len(page.Frames) != 0 {
+		// Only a full page can leave unread frames or a deferred receipt behind;
+		// short pages already checked the receipt atomically inside readFrames.
+		if len(page.Frames) >= store.FramePageSize {
 			continue
 		}
 		signal, nextErr := sub.Next(ctx)

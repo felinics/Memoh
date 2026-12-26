@@ -185,9 +185,9 @@
           "default": false
         },
         "fetch_cooldown": {
-          "description": "Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 15ms)",
+          "description": "Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 5ms)",
           "type": "string",
-          "default": "15ms",
+          "default": "5ms",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
@@ -195,14 +195,19 @@
           ]
         },
         "fetch_poll_interval": {
-          "description": "PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 250ms)",
+          "description": "PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 150ms)",
           "type": "string",
-          "default": "250ms",
+          "default": "150ms",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
             "250ms"
           ]
+        },
+        "max_active_turns": {
+          "description": "Maximum concurrent active AgentCore turns owned by this worker (defaults to 1024)",
+          "type": "integer",
+          "default": 1024
         },
         "wakeup_max_attempts": {
           "description": "Maximum total attempts including the initial attempt for AgentCore session wakeup jobs (defaults to 5)",

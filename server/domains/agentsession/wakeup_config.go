@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	defaultWakeupWorkers = 16
-	defaultWakeupTimeout = 10 * time.Second
+	defaultWakeupWorkers  = 16
+	defaultMaxActiveTurns = 1024
+	defaultWakeupTimeout  = 10 * time.Second
 )
 
 var pgSchemaIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
@@ -22,6 +23,7 @@ var pgSchemaIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 type WakeupConfig struct {
 	WakeupRiverSchema string        `json:"-"`
 	WakeupWorkers     int           `json:"wakeup_workers" doc:"Maximum concurrent River workers processing agentcore_wakeups (defaults to 16)"`
+	MaxActiveTurns    int           `json:"max_active_turns,omitzero" doc:"Maximum concurrent active AgentCore turns owned by this worker (defaults to 1024)"`
 	WakeupTimeout     time.Duration `json:"wakeup_timeout" doc:"Per-attempt timeout for AgentCore session wakeup jobs (defaults to 10s)"`
 	WakeupMaxAttempts int           `json:"wakeup_max_attempts" doc:"Maximum total attempts including the initial attempt for AgentCore session wakeup jobs (defaults to 5)"`
 }
@@ -31,13 +33,14 @@ func DefaultWakeupConfig() WakeupConfig {
 	return WakeupConfig{
 		WakeupRiverSchema: public.DefaultWakeupRiverSchema,
 		WakeupWorkers:     defaultWakeupWorkers,
+		MaxActiveTurns:    defaultMaxActiveTurns,
 		WakeupTimeout:     defaultWakeupTimeout,
 		WakeupMaxAttempts: public.DefaultWakeupMaxAttempts,
 	}
 }
 
 // Validate enforces dedicated non-public River schema isolation and positive wakeup worker
-// concurrency, timeout, and total attempt settings.
+// concurrency, active turn capacity, timeout, and total attempt settings.
 func (c WakeupConfig) Validate() error {
 	var errs []error
 	schema := strings.TrimSpace(c.WakeupRiverSchema)
@@ -46,6 +49,9 @@ func (c WakeupConfig) Validate() error {
 	}
 	if c.WakeupWorkers < 1 {
 		errs = append(errs, errors.New("agentcore: wakeup_workers must be >= 1"))
+	}
+	if c.MaxActiveTurns < 1 {
+		errs = append(errs, errors.New("agentcore: max_active_turns must be >= 1"))
 	}
 	if c.WakeupTimeout <= 0 {
 		errs = append(errs, errors.New("agentcore: wakeup_timeout must be > 0"))
@@ -67,6 +73,9 @@ func (c WakeupConfig) Normalized() WakeupConfig {
 	}
 	if c.WakeupWorkers <= 0 {
 		c.WakeupWorkers = def.WakeupWorkers
+	}
+	if c.MaxActiveTurns <= 0 {
+		c.MaxActiveTurns = def.MaxActiveTurns
 	}
 	if c.WakeupTimeout <= 0 {
 		c.WakeupTimeout = def.WakeupTimeout

@@ -23,32 +23,60 @@ func (s *step) commitOutput(ctx context.Context, items []llm.InputItem, result l
 	if err != nil {
 		return 0, err
 	}
-	contID := result.ContinuationID
-	switch result.FinishReason {
-	case llm.FinishReasonToolCalls:
-		if len(calls) == 0 {
-			return 0, errors.New("agentcore: tool stop without complete tool calls")
-		}
-		parts = append(parts, domain.PendingToolsSnapshotPayload{Calls: calls})
-	case llm.FinishReasonStop:
-		if len(calls) != 0 {
-			return 0, errors.New("agentcore: unexpected tool calls at final stop")
-		}
-		// Commentary remains eligible for another inference, however many
-		// commentary steps preceded it. An empty normal stop is a success.
-		if hasFinal || len(parts) == 0 {
-			parts = append(parts, domain.CompletedSuccessPayload{})
-		}
-	default:
-		parts = appendStopFailure(parts, result.FinishReason)
-		contID = ""
+	parts, contID, terminalSuccess, err := appendOutputTermination(parts, calls, hasFinal, result)
+	if err != nil {
+		return 0, err
 	}
 	if c := s.nextContinuation(contID); c != nil {
 		parts = append(parts, c)
 	}
 	log := s.requestLog(s.profile, result.Model, result.Usage, result.Elapsed, result.TTFT)
 	log.Retries = retries
-	return s.appendGroup(ctx, append(parts, log))
+	closeTurn, err := s.prepareTerminalClose(ctx, terminalSuccess)
+	if err != nil {
+		return 0, err
+	}
+	res, err := s.appendGroupResult(ctx, append(parts, log), closeTurn)
+	if err != nil {
+		return 0, err
+	}
+	s.Owner.RecordCommittedGroup(res, closeTurn)
+	return res.CommitIndex, nil
+}
+
+func appendOutputTermination(
+	parts []domain.CommitPayload,
+	calls []domain.PendingToolCall,
+	hasFinal bool,
+	result llm.StreamResult,
+) ([]domain.CommitPayload, string, bool, error) {
+	contID := result.ContinuationID
+	switch result.FinishReason {
+	case llm.FinishReasonToolCalls:
+		if len(calls) == 0 {
+			return nil, "", false, errors.New("agentcore: tool stop without complete tool calls")
+		}
+		return append(parts, domain.PendingToolsSnapshotPayload{Calls: calls}), contID, false, nil
+	case llm.FinishReasonStop:
+		if len(calls) != 0 {
+			return nil, "", false, errors.New("agentcore: unexpected tool calls at final stop")
+		}
+		// Commentary remains eligible for another inference, however many
+		// commentary steps preceded it. An empty normal stop is a success.
+		if hasFinal || len(parts) == 0 {
+			return append(parts, domain.CompletedSuccessPayload{}), contID, true, nil
+		}
+		return parts, contID, false, nil
+	default:
+		return appendStopFailure(parts, result.FinishReason), "", false, nil
+	}
+}
+
+func (s *step) prepareTerminalClose(ctx context.Context, terminalSuccess bool) (bool, error) {
+	if !terminalSuccess || s.Owner.Spec.BeforeTerminalCommit == nil {
+		return false, nil
+	}
+	return s.Owner.Spec.BeforeTerminalCommit(ctx)
 }
 
 func (s *step) collectOutput(items []llm.InputItem, finish llm.FinishReason) ([]domain.CommitPayload, []domain.PendingToolCall, bool, error) {

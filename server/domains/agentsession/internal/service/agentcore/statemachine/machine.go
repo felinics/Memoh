@@ -41,6 +41,7 @@ func (m *machine) Resume(ctx context.Context, reason domain.ResumeReason) (int64
 	if reason != "" && !reason.IsValid() {
 		return 0, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "invalid resume reason")
 	}
+	m.InvalidateCache()
 	s, err := m.ReadSnapshot(ctx, false)
 	if err != nil {
 		return 0, err

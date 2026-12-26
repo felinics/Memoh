@@ -21,8 +21,10 @@ import (
 )
 
 const (
-	defaultAgentWorkerProbeAddr = ":18091"
-	agentWorkerServiceName      = "memoh-agent-worker"
+	defaultAgentWorkerProbeAddr         = ":18091"
+	agentWorkerServiceName              = "memoh-agent-worker"
+	defaultAgentWorkerFetchPollInterval = 150 * time.Millisecond
+	defaultAgentWorkerFetchCooldown     = 5 * time.Millisecond
 )
 
 var errAgentWorkerRedisRequired = errors.New("agent_worker requires non-empty redis.addrs")
@@ -31,9 +33,9 @@ var errAgentWorkerRedisRequired = errors.New("agent_worker requires non-empty re
 type AgentWorkerSettings struct {
 	agentsession.WakeupConfig
 	// FetchPollInterval sets how often PollOnly wakeup workers poll PostgreSQL for available wakeups.
-	FetchPollInterval time.Duration `json:"fetch_poll_interval,omitzero" doc:"PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 250ms)"`
+	FetchPollInterval time.Duration `json:"fetch_poll_interval,omitzero" doc:"PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 150ms)"`
 	// FetchCooldown sets the minimum delay between consecutive wakeup fetch cycles.
-	FetchCooldown time.Duration `json:"fetch_cooldown,omitzero" doc:"Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 15ms)"`
+	FetchCooldown time.Duration `json:"fetch_cooldown,omitzero" doc:"Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 5ms)"`
 	// DrainTimeout bounds the single shared shutdown deadline for draining wakeup jobs and handing off active turns.
 	DrainTimeout time.Duration `json:"drain_timeout,omitzero" doc:"Single shared shutdown deadline for draining AgentCore wakeup jobs and handing off active turns (defaults to 15s)"`
 }
@@ -82,8 +84,8 @@ func DefaultAgentWorkerSettings() AgentWorkerSettings {
 	def := jobs.DefaultWorkerConfig()
 	return AgentWorkerSettings{
 		WakeupConfig:      agentsession.DefaultWakeupConfig(),
-		FetchPollInterval: def.FetchPollInterval,
-		FetchCooldown:     def.FetchCooldown,
+		FetchPollInterval: defaultAgentWorkerFetchPollInterval,
+		FetchCooldown:     defaultAgentWorkerFetchCooldown,
 		DrainTimeout:      def.DrainTimeout,
 	}
 }

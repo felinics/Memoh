@@ -100,7 +100,7 @@ func (t *turn) compactFailure(ctx context.Context, id string, cause error, code 
 		return "", handoff{cause}
 	}
 	var source string
-	err := t.pool.WithinTenantRead(ctx, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
+	err := db.SingleTenantRead(ctx, t.pool, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
 		var readErr error
 		source, readErr = t.store.RequestSource(ctx, r, t.session.TenantID, t.session.ID)
 		return readErr
@@ -153,6 +153,14 @@ func (t *turn) findControl(ctx context.Context, r db.Reader, id, kind string) (*
 
 func (t *turn) readControl(ctx context.Context, id, kind string) (*domain.CommitRecord, error) {
 	var decision *domain.CommitRecord
+	if kind != turncontrol.CommandProgress {
+		err := db.SingleTenantRead(ctx, t.pool, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
+			var readErr error
+			decision, _, readErr = t.owner.FindInput(ctx, r, t.session.TenantID, t.session.ID, controlSource(id))
+			return readErr
+		})
+		return decision, err
+	}
 	err := t.pool.WithinTenantRead(ctx, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
 		var readErr error
 		decision, _, readErr = t.findControl(ctx, r, id, kind)

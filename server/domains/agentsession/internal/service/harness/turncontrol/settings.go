@@ -16,11 +16,30 @@ import (
 )
 
 func CheckTarget(ctx context.Context, st *store.Store, tx db.Reader, current domain.Session) error {
-	settings, err := SettingsAtHead(ctx, st, tx, current)
+	return checkTarget(ctx, st, tx, current, true)
+}
+
+// CheckTargetLocked validates the saved target without revert_clock sandwich reads.
+// Callers must hold FOR UPDATE on the session row or execute inside a REPEATABLE READ snapshot.
+func CheckTargetLocked(ctx context.Context, st *store.Store, tx db.Reader, current domain.Session) error {
+	return checkTarget(ctx, st, tx, current, false)
+}
+
+func checkTarget(ctx context.Context, st *store.Store, tx db.Reader, current domain.Session, checkRevertClock bool) error {
+	settings, err := settingsAtHead(ctx, st, tx, current, checkRevertClock)
 	if err != nil {
 		return err
 	}
-	target, spec, err := ResolveSettings(ctx, st, tx, current.TenantID, settings.ProviderID, settings.Model)
+	view, err := st.GetProvider(ctx, tx, current.TenantID, settings.ProviderID)
+	if err != nil {
+		return err
+	}
+	return CheckTargetFromView(settings, view)
+}
+
+// CheckTargetFromView validates saved session settings against a preloaded safe provider view.
+func CheckTargetFromView(settings domain.LlmSettingsSnapshotPayload, view store.ProviderView) error {
+	target, spec, err := ResolveSettingsFromView(view, settings.Model)
 	if err != nil {
 		return err
 	}
@@ -32,11 +51,16 @@ func CheckTarget(ctx context.Context, st *store.Store, tx db.Reader, current dom
 
 // ResolveSettings reads the same credential-free catalog for admission and execution.
 func ResolveSettings(ctx context.Context, st *store.Store, r db.Reader, tenant uuid.UUID, id llm.ProviderID, requested string) (domain.LlmSettingsSnapshotPayload, llm.ModelSpec, error) {
-	var settings domain.LlmSettingsSnapshotPayload
 	view, err := st.GetProvider(ctx, r, tenant, id)
 	if err != nil {
-		return settings, llm.ModelSpec{}, err
+		return domain.LlmSettingsSnapshotPayload{}, llm.ModelSpec{}, err
 	}
+	return ResolveSettingsFromView(view, requested)
+}
+
+// ResolveSettingsFromView validates a previously loaded safe provider view and resolves the requested model.
+func ResolveSettingsFromView(view store.ProviderView, requested string) (domain.LlmSettingsSnapshotPayload, llm.ModelSpec, error) {
+	var settings domain.LlmSettingsSnapshotPayload
 	p, err := provider.DecodeProviderView(view)
 	if err != nil {
 		return settings, llm.ModelSpec{}, err
@@ -60,11 +84,34 @@ func ResolveSettings(ctx context.Context, st *store.Store, r db.Reader, tenant u
 
 // ConfigChanges validates the proposed target even if the old provider is disabled.
 func ConfigChanges(ctx context.Context, st *store.Store, r db.Reader, current domain.Session, cmd Command) (domain.SettingsChanges, error) {
+	return configChanges(ctx, st, r, current, cmd, true)
+}
+
+// ConfigChangesLocked validates the proposed target inside a FOR UPDATE or REPEATABLE READ snapshot.
+func ConfigChangesLocked(ctx context.Context, st *store.Store, r db.Reader, current domain.Session, cmd Command) (domain.SettingsChanges, error) {
+	return configChanges(ctx, st, r, current, cmd, false)
+}
+
+func configChanges(ctx context.Context, st *store.Store, r db.Reader, current domain.Session, cmd Command, checkRevertClock bool) (domain.SettingsChanges, error) {
 	var changes domain.SettingsChanges
-	saved, err := SettingsAtHead(ctx, st, r, current)
+	saved, err := settingsAtHead(ctx, st, r, current, checkRevertClock)
 	if err != nil {
 		return changes, err
 	}
+	id := saved.ProviderID
+	if !cmd.ProviderID.IsZero() {
+		id = cmd.ProviderID
+	}
+	view, err := st.GetProvider(ctx, r, current.TenantID, id)
+	if err != nil {
+		return changes, err
+	}
+	return ConfigChangesFromView(saved, view, cmd)
+}
+
+// ConfigChangesFromView validates a proposed configuration patch against preloaded saved settings and provider view.
+func ConfigChangesFromView(saved domain.LlmSettingsSnapshotPayload, view store.ProviderView, cmd Command) (domain.SettingsChanges, error) {
+	var changes domain.SettingsChanges
 	id := saved.ProviderID
 	if !cmd.ProviderID.IsZero() {
 		id = cmd.ProviderID
@@ -73,7 +120,7 @@ func ConfigChanges(ctx context.Context, st *store.Store, r db.Reader, current do
 	if model == "" && id == saved.ProviderID {
 		model = saved.Model
 	}
-	target, spec, err := ResolveSettings(ctx, st, r, current.TenantID, id, model)
+	target, spec, err := ResolveSettingsFromView(view, model)
 	if err != nil {
 		return changes, err
 	}
@@ -113,9 +160,17 @@ func ValidateModelSettings(settings domain.LlmSettingsSnapshotPayload, spec llm.
 }
 
 func SettingsAtHead(ctx context.Context, st *store.Store, r db.Reader, session domain.Session) (domain.LlmSettingsSnapshotPayload, error) {
+	return settingsAtHead(ctx, st, r, session, true)
+}
+
+func settingsAtHead(ctx context.Context, st *store.Store, r db.Reader, session domain.Session, checkRevertClock bool) (domain.LlmSettingsSnapshotPayload, error) {
+	var expectedRevert *int64
+	if checkRevertClock {
+		expectedRevert = &session.RevertClock
+	}
 	cfg, _, err := st.GetLatestCommitByType(ctx, r, store.GetLatestCommitByTypeParams{
 		TenantID: session.TenantID, SessionID: session.ID, CommitType: domain.CommitTypeSnapshotLlmSettings,
-		UpToCommitIndex: &session.HeadCommitIndex, ExpectedRevertClock: &session.RevertClock,
+		UpToCommitIndex: &session.HeadCommitIndex, ExpectedRevertClock: expectedRevert,
 	})
 	if err != nil {
 		return domain.LlmSettingsSnapshotPayload{}, err

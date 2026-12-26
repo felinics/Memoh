@@ -40,29 +40,31 @@ type Options struct {
 
 // Dependencies supplies persistence, encryption, pagination, probing, and observability handles.
 type Dependencies struct {
-	TenantTx     db.TenantTransactor
-	Store        *store.Store
-	Keyring      *crypto.Keyring
-	CursorSealer *pagination.Sealer
-	Prober       Prober
-	FetchModels  func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
-	FillWindows  func(context.Context, string, []llm.ModelSpec) (int32, error)
-	Logger       *slog.Logger
-	Now          func() time.Time
+	TenantTx          db.TenantTransactor
+	Store             *store.Store
+	Keyring           *crypto.Keyring
+	CursorSealer      *pagination.Sealer
+	Prober            Prober
+	FetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
+	FillWindows       func(context.Context, string, []llm.ModelSpec) (int32, error)
+	OnProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
+	Logger            *slog.Logger
+	Now               func() time.Time
 }
 
 // Service manages providers with tenant-isolated FORCE RLS transactions and AEAD secret encryption.
 type Service struct {
-	opts         Options
-	tenantTx     db.TenantTransactor
-	store        *store.Store
-	keyring      *crypto.Keyring
-	cursorSealer *pagination.Sealer
-	prober       Prober
-	fetchModels  func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
-	fillWindows  func(context.Context, string, []llm.ModelSpec) (int32, error)
-	logger       *slog.Logger
-	now          func() time.Time
+	opts              Options
+	tenantTx          db.TenantTransactor
+	store             *store.Store
+	keyring           *crypto.Keyring
+	cursorSealer      *pagination.Sealer
+	prober            Prober
+	fetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
+	fillWindows       func(context.Context, string, []llm.ModelSpec) (int32, error)
+	onProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
+	logger            *slog.Logger
+	now               func() time.Time
 }
 
 type providerUpdate struct {
@@ -87,16 +89,17 @@ func New(opts Options, deps Dependencies) *Service {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
 	return &Service{
-		opts:         opts,
-		tenantTx:     deps.TenantTx,
-		store:        deps.Store,
-		keyring:      deps.Keyring,
-		cursorSealer: deps.CursorSealer,
-		prober:       deps.Prober,
-		fetchModels:  deps.FetchModels,
-		fillWindows:  deps.FillWindows,
-		logger:       logger,
-		now:          nowFn,
+		opts:              opts,
+		tenantTx:          deps.TenantTx,
+		store:             deps.Store,
+		keyring:           deps.Keyring,
+		cursorSealer:      deps.CursorSealer,
+		prober:            deps.Prober,
+		fetchModels:       deps.FetchModels,
+		fillWindows:       deps.FillWindows,
+		onProviderChanged: deps.OnProviderChanged,
+		logger:            logger,
+		now:               nowFn,
 	}
 }
 
@@ -255,6 +258,9 @@ func (s *Service) DeleteProvider(ctx context.Context, tenantID uuid.UUID, provid
 	}); err != nil {
 		return err
 	}
+	if s.onProviderChanged != nil {
+		s.onProviderChanged(ctx, tenantID, providerID)
+	}
 	s.logger.InfoContext(ctx, "llmrequests_provider_deleted",
 		slog.String("tenant_id", tenantID.String()),
 		slog.String("provider_id", providerID.String()),
@@ -333,6 +339,9 @@ func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput
 		return llm.Provider{}, false, err
 	}
 	if changed {
+		if s.onProviderChanged != nil {
+			s.onProviderChanged(ctx, in.TenantID, updated.ID)
+		}
 		s.logger.InfoContext(ctx, "llmrequests_provider_updated",
 			slog.String("tenant_id", in.TenantID.String()),
 			slog.String("provider_id", updated.ID.String()),

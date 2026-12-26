@@ -19,6 +19,7 @@ type Provider struct {
 
 type step struct {
 	agentcore.Snapshot
+	fromCache bool
 	// This step holds the reservation until a result or rejection commits.
 	// A local retention retry still belongs to the same request.
 	reserved bool
@@ -30,17 +31,33 @@ type step struct {
 }
 
 func (r *Provider) prepare(ctx context.Context, compact bool) (*step, llm.BoundModel, error) {
-	current, err := r.ReadSnapshot(ctx, true)
+	if compact {
+		r.InvalidateCache()
+	}
+	current, fromCache, err := r.ReadSnapshotCached(ctx, true)
 	if err != nil {
 		return nil, nil, err
 	}
+	s, model, err := r.prepareFromSnapshot(ctx, current, fromCache, compact)
+	if err != nil && fromCache {
+		r.InvalidateCache()
+		fresh, freshErr := r.ReadSnapshot(ctx, true)
+		if freshErr != nil {
+			return nil, nil, freshErr
+		}
+		return r.prepareFromSnapshot(ctx, fresh, false, compact)
+	}
+	return s, model, err
+}
+
+func (r *Provider) prepareFromSnapshot(ctx context.Context, current *agentcore.Snapshot, fromCache, compact bool) (*step, llm.BoundModel, error) {
 	if (compact && !current.State.CanCompact()) || (!compact && !current.State.CanRequestLLM()) {
 		return nil, nil, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "provider operation is not allowed at this execution position")
 	}
 	if current.Settings.Protocol == llm.ProtocolACP || r.Models == nil {
 		return nil, nil, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "no transport configured for this provider")
 	}
-	s := &step{Snapshot: *current}
+	s := &step{Snapshot: *current, fromCache: fromCache}
 	model, err := s.bind(ctx, s.Settings.Model)
 	if err != nil {
 		return nil, nil, err
@@ -83,6 +100,18 @@ func (s *step) bind(ctx context.Context, id string) (llm.BoundModel, error) {
 
 func (s *step) appendGroup(ctx context.Context, payloads []domain.CommitPayload) (int64, error) {
 	return s.appendGroupAt(ctx, payloads, nil)
+}
+
+func (s *step) appendGroupResult(ctx context.Context, payloads []domain.CommitPayload, closeTurn bool) (store.AppendCommitGroupResult, error) {
+	inputs := make([]store.CommitInput, len(payloads))
+	for i, payload := range payloads {
+		inputs[i].Payload = payload
+	}
+	res, err := s.AppendGroupWithClose(ctx, inputs, nil, s.reserved, closeTurn)
+	if err == nil {
+		s.reserved = false
+	}
+	return res, err
 }
 
 func (s *step) appendGroupAt(ctx context.Context, payloads []domain.CommitPayload, retentionReadThrough *int64) (int64, error) {

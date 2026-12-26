@@ -84,8 +84,8 @@ func TestConversationQueueRefresh(t *testing.T) {
 	}
 }
 
-func (g afterPageRead) WithinTenantTx(ctx context.Context, tenant uuid.UUID, opts *db.TxOptions, fn func(context.Context, db.Tx) error) error {
-	if err := g.TenantTransactor.WithinTenantTx(ctx, tenant, opts, fn); err != nil {
+func (g afterPageRead) WithinTenantRead(ctx context.Context, tenant uuid.UUID, fn func(context.Context, db.Reader) error) error {
+	if err := db.WithinTenantReadOpts(ctx, g.TenantTransactor, tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, fn); err != nil {
 		return err
 	}
 	g.run()

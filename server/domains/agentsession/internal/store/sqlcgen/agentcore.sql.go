@@ -17,14 +17,16 @@ UPDATE public.agent_sessions AS s
 SET turn_clock = s.turn_clock + 1,
     turn_open = true,
     lease_token_hash = $1,
-    updated_at = $2
-WHERE s.tenant_id = $3
-  AND s.id = $4
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+    commit_seq = s.commit_seq + $2::bigint,
+    updated_at = $3
+WHERE s.tenant_id = $4
+  AND s.id = $5
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type AdvanceTurnParams struct {
 	LeaseTokenHash string
+	CommitSeqDelta int64
 	Now            time.Time
 	TenantID       uuid.UUID
 	ID             uuid.UUID
@@ -33,6 +35,7 @@ type AdvanceTurnParams struct {
 func (q *Queries) AdvanceTurn(ctx context.Context, db DBTX, arg AdvanceTurnParams) (AgentSession, error) {
 	row := db.QueryRow(ctx, advanceTurn,
 		arg.LeaseTokenHash,
+		arg.CommitSeqDelta,
 		arg.Now,
 		arg.TenantID,
 		arg.ID,
@@ -51,17 +54,158 @@ func (q *Queries) AdvanceTurn(ctx context.Context, db DBTX, arg AdvanceTurnParam
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
+		&i.CommitSeq,
 	)
 	return i, err
+}
+
+const appendCommitGroupFenced = `-- name: AppendCommitGroupFenced :execrows
+WITH updated_session AS (
+    UPDATE public.agent_sessions AS s
+    SET commit_seq = s.commit_seq + 1,
+        turn_open = CASE WHEN $3::boolean THEN false ELSE s.turn_open END,
+        request_in_flight = CASE
+            WHEN $3::boolean OR $4::boolean THEN false
+            ELSE s.request_in_flight
+        END,
+        request_source = CASE
+            WHEN $3::boolean OR $4::boolean THEN ''
+            ELSE s.request_source
+        END,
+        lease_token_hash = CASE
+            WHEN $3::boolean THEN ''
+            ELSE s.lease_token_hash
+        END,
+        updated_at = CASE
+            WHEN $3::boolean THEN $2
+            ELSE s.updated_at
+        END
+    WHERE s.tenant_id = $5
+      AND s.id = $6
+      AND s.revert_clock = $7
+      AND s.turn_clock = $8
+      AND s.turn_open = true
+      AND s.lease_token_hash = $9
+      AND s.commit_seq = $10
+      AND (
+          NOT $11::boolean
+          OR (s.request_in_flight = true AND s.request_source = '')
+      )
+      AND (
+          NOT $12::boolean
+          OR COALESCE((
+              SELECT jsonb_array_length(c.payload -> 'calls')
+              FROM public.agent_session_commits AS c
+              WHERE c.tenant_id = s.tenant_id
+                AND c.agent_session_id = s.id
+                AND c.commit_type = 'Snapshot.PendingTools'
+              ORDER BY c.commit_index DESC, c.part_index DESC
+              LIMIT 1
+          ), 0) = 0
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM public.agent_session_commits AS c
+          WHERE cardinality($13::text[]) > 0
+            AND c.tenant_id = $5
+            AND c.agent_session_id = $6
+            AND c.commit_type IN ('Work.CompletedTool', 'Snapshot.PendingTools')
+            AND jsonb_path_query_array(
+                CASE c.commit_type WHEN 'Work.CompletedTool' THEN c.payload -> 'call' ELSE c.payload -> 'calls' END,
+                '$[*].instance_id'
+            ) ?| $13::text[]
+      )
+    RETURNING s.tenant_id, s.id
+),
+batch AS (
+    SELECT
+        unnest($14::uuid[]) AS id,
+        unnest($15::int[]) AS part_index,
+        unnest($16::text[]) AS commit_type,
+        unnest($17::text[]) AS payload,
+        unnest($18::text[]) AS source_event_id
+)
+INSERT INTO public.agent_session_commits (
+    id,
+    tenant_id,
+    agent_session_id,
+    commit_index,
+    part_index,
+    commit_type,
+    payload,
+    source_event_id,
+    created_at
+)
+SELECT
+    b.id,
+    u.tenant_id,
+    u.id,
+    $1::bigint,
+    b.part_index,
+    b.commit_type,
+    b.payload::jsonb,
+    NULLIF(b.source_event_id, ''),
+    $2
+FROM updated_session AS u
+CROSS JOIN batch AS b
+`
+
+type AppendCommitGroupFencedParams struct {
+	CommitIndex          int64
+	Now                  time.Time
+	CloseTurn            bool
+	SettleRequest        bool
+	TenantID             uuid.UUID
+	AgentSessionID       uuid.UUID
+	RevertClock          int64
+	TurnClock            int64
+	LeaseTokenHash       string
+	ExpectedCommitSeq    int64
+	RequestResult        bool
+	RequireNoOpenPending bool
+	ToolInstanceIds      []string
+	Ids                  []uuid.UUID
+	PartIndices          []int32
+	CommitTypes          []string
+	Payloads             []string
+	SourceEventIds       []string
+}
+
+func (q *Queries) AppendCommitGroupFenced(ctx context.Context, db DBTX, arg AppendCommitGroupFencedParams) (int64, error) {
+	result, err := db.Exec(ctx, appendCommitGroupFenced,
+		arg.CommitIndex,
+		arg.Now,
+		arg.CloseTurn,
+		arg.SettleRequest,
+		arg.TenantID,
+		arg.AgentSessionID,
+		arg.RevertClock,
+		arg.TurnClock,
+		arg.LeaseTokenHash,
+		arg.ExpectedCommitSeq,
+		arg.RequestResult,
+		arg.RequireNoOpenPending,
+		arg.ToolInstanceIds,
+		arg.Ids,
+		arg.PartIndices,
+		arg.CommitTypes,
+		arg.Payloads,
+		arg.SourceEventIds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const bumpRevertClock = `-- name: BumpRevertClock :one
 UPDATE public.agent_sessions
 SET revert_clock = revert_clock + 1,
+    commit_seq = commit_seq + 1,
     updated_at = $1
 WHERE tenant_id = $2
   AND id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type BumpRevertClockParams struct {
@@ -86,33 +230,44 @@ func (q *Queries) BumpRevertClock(ctx context.Context, db DBTX, arg BumpRevertCl
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
+		&i.CommitSeq,
 	)
 	return i, err
 }
 
+const bumpSessionCommitSeq = `-- name: BumpSessionCommitSeq :exec
+UPDATE public.agent_sessions
+SET commit_seq = commit_seq + 1
+WHERE tenant_id = $1
+  AND id = $2
+`
+
+type BumpSessionCommitSeqParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) BumpSessionCommitSeq(ctx context.Context, db DBTX, arg BumpSessionCommitSeqParams) error {
+	_, err := db.Exec(ctx, bumpSessionCommitSeq, arg.TenantID, arg.ID)
+	return err
+}
+
 const claimSessionLease = `-- name: ClaimSessionLease :one
 UPDATE public.agent_sessions AS s
-SET lease_token_hash = $1,
-    updated_at = $2
-WHERE s.tenant_id = $3
-  AND s.id = $4
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+SET lease_token_hash = $1
+WHERE s.tenant_id = $2
+  AND s.id = $3
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type ClaimSessionLeaseParams struct {
 	LeaseTokenHash string
-	Now            time.Time
 	TenantID       uuid.UUID
 	ID             uuid.UUID
 }
 
 func (q *Queries) ClaimSessionLease(ctx context.Context, db DBTX, arg ClaimSessionLeaseParams) (AgentSession, error) {
-	row := db.QueryRow(ctx, claimSessionLease,
-		arg.LeaseTokenHash,
-		arg.Now,
-		arg.TenantID,
-		arg.ID,
-	)
+	row := db.QueryRow(ctx, claimSessionLease, arg.LeaseTokenHash, arg.TenantID, arg.ID)
 	var i AgentSession
 	err := row.Scan(
 		&i.ID,
@@ -127,8 +282,28 @@ func (q *Queries) ClaimSessionLease(ctx context.Context, db DBTX, arg ClaimSessi
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
+		&i.CommitSeq,
 	)
 	return i, err
+}
+
+const clearRequestInFlight = `-- name: ClearRequestInFlight :exec
+UPDATE public.agent_sessions
+SET commit_seq = commit_seq + 1,
+    request_in_flight = false,
+    request_source = ''
+WHERE tenant_id = $1
+  AND id = $2
+`
+
+type ClearRequestInFlightParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) ClearRequestInFlight(ctx context.Context, db DBTX, arg ClearRequestInFlightParams) error {
+	_, err := db.Exec(ctx, clearRequestInFlight, arg.TenantID, arg.ID)
+	return err
 }
 
 const countCommitsInRangeAll = `-- name: CountCommitsInRangeAll :one
@@ -137,7 +312,7 @@ FROM public.agent_session_commits
 WHERE tenant_id = $1
   AND agent_session_id = $2
   AND commit_index > $3
-  AND ($4::bigint IS NULL OR commit_index <= $4::bigint)
+  AND commit_index <= COALESCE($4::bigint, 9223372036854775807)
 `
 
 type CountCommitsInRangeAllParams struct {
@@ -166,7 +341,7 @@ WHERE tenant_id = $1
   AND agent_session_id = $2
   AND commit_type = ANY($3::text[])
   AND commit_index > $4
-  AND ($5::bigint IS NULL OR commit_index <= $5::bigint)
+  AND commit_index <= COALESCE($5::bigint, 9223372036854775807)
 `
 
 type CountCommitsInRangeByTypesParams struct {
@@ -197,6 +372,9 @@ INSERT INTO public.agent_sessions (
     revert_clock,
     turn_clock,
     turn_open,
+    lease_token_hash,
+    actor_id,
+    conversation_id,
     created_at,
     updated_at
 )
@@ -204,22 +382,39 @@ VALUES (
     $1,
     $2,
     0,
-    0,
-    false,
     $3,
-    $3
+    $4,
+    $5,
+    $6,
+    $7,
+    $8,
+    $8
 )
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type CreateSessionParams struct {
-	ID       uuid.UUID
-	TenantID uuid.UUID
-	Now      time.Time
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	TurnClock      int64
+	TurnOpen       bool
+	LeaseTokenHash string
+	ActorID        *uuid.UUID
+	ConversationID *uuid.UUID
+	Now            time.Time
 }
 
 func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionParams) (AgentSession, error) {
-	row := db.QueryRow(ctx, createSession, arg.ID, arg.TenantID, arg.Now)
+	row := db.QueryRow(ctx, createSession,
+		arg.ID,
+		arg.TenantID,
+		arg.TurnClock,
+		arg.TurnOpen,
+		arg.LeaseTokenHash,
+		arg.ActorID,
+		arg.ConversationID,
+		arg.Now,
+	)
 	var i AgentSession
 	err := row.Scan(
 		&i.ID,
@@ -234,6 +429,141 @@ func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionP
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
+		&i.CommitSeq,
+	)
+	return i, err
+}
+
+const createSessionWithInitialCommits = `-- name: CreateSessionWithInitialCommits :one
+WITH created AS (
+    INSERT INTO public.agent_sessions (
+        id,
+        tenant_id,
+        revert_clock,
+        turn_clock,
+        turn_open,
+        lease_token_hash,
+        actor_id,
+        conversation_id,
+        commit_seq,
+        created_at,
+        updated_at
+    )
+    VALUES (
+        $1,
+        $2,
+        0,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        1,
+        $8,
+        $8
+    )
+    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+),
+batch AS (
+    SELECT
+        unnest($9::uuid[]) AS id,
+        unnest($10::int[]) AS part_index,
+        unnest($11::text[]) AS commit_type,
+        unnest($12::text[]) AS payload,
+        unnest($13::text[]) AS source_event_id
+),
+inserted_commits AS (
+    INSERT INTO public.agent_session_commits (
+        id,
+        tenant_id,
+        agent_session_id,
+        commit_index,
+        part_index,
+        commit_type,
+        payload,
+        source_event_id,
+        created_at
+    )
+    SELECT
+        b.id,
+        c.tenant_id,
+        c.id,
+        1::bigint,
+        b.part_index,
+        b.commit_type,
+        b.payload::jsonb,
+        NULLIF(b.source_event_id, ''),
+        $8
+    FROM created AS c
+    CROSS JOIN batch AS b
+)
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+FROM created
+`
+
+type CreateSessionWithInitialCommitsParams struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	TurnClock      int64
+	TurnOpen       bool
+	LeaseTokenHash string
+	ActorID        *uuid.UUID
+	ConversationID *uuid.UUID
+	Now            time.Time
+	Ids            []uuid.UUID
+	PartIndices    []int32
+	CommitTypes    []string
+	Payloads       []string
+	SourceEventIds []string
+}
+
+type CreateSessionWithInitialCommitsRow struct {
+	ID              uuid.UUID
+	TenantID        uuid.UUID
+	RevertClock     int64
+	TurnClock       int64
+	TurnOpen        bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	RequestInFlight bool
+	RequestSource   string
+	LeaseTokenHash  string
+	ActorID         *uuid.UUID
+	ConversationID  *uuid.UUID
+	CommitSeq       int64
+}
+
+func (q *Queries) CreateSessionWithInitialCommits(ctx context.Context, db DBTX, arg CreateSessionWithInitialCommitsParams) (CreateSessionWithInitialCommitsRow, error) {
+	row := db.QueryRow(ctx, createSessionWithInitialCommits,
+		arg.ID,
+		arg.TenantID,
+		arg.TurnClock,
+		arg.TurnOpen,
+		arg.LeaseTokenHash,
+		arg.ActorID,
+		arg.ConversationID,
+		arg.Now,
+		arg.Ids,
+		arg.PartIndices,
+		arg.CommitTypes,
+		arg.Payloads,
+		arg.SourceEventIds,
+	)
+	var i CreateSessionWithInitialCommitsRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.RevertClock,
+		&i.TurnClock,
+		&i.TurnOpen,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequestInFlight,
+		&i.RequestSource,
+		&i.LeaseTokenHash,
+		&i.ActorID,
+		&i.ConversationID,
+		&i.CommitSeq,
 	)
 	return i, err
 }
@@ -372,6 +702,146 @@ func (q *Queries) GetCommitsBySourceEventIDs(ctx context.Context, db DBTX, arg G
 	return items, nil
 }
 
+const getExistingSessionAdmission = `-- name: GetExistingSessionAdmission :one
+WITH session_row AS MATERIALIZED (
+    SELECT
+        s.id,
+        s.tenant_id,
+        s.revert_clock,
+        s.turn_clock,
+        s.turn_open,
+        s.created_at,
+        s.updated_at
+    FROM public.agent_sessions AS s
+    WHERE s.tenant_id = $4
+      AND s.id = $5
+),
+latest_settings AS (
+    SELECT c.payload
+    FROM session_row AS sr
+    CROSS JOIN LATERAL (
+        SELECT c.payload
+        FROM public.agent_session_commits AS c
+        WHERE c.tenant_id = sr.tenant_id
+          AND c.agent_session_id = sr.id
+          AND c.commit_type = 'Snapshot.LlmSettings'
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS c
+)
+SELECT
+    sr.id,
+    sr.tenant_id,
+    sr.revert_clock,
+    sr.turn_clock,
+    sr.turn_open,
+    sr.created_at,
+    sr.updated_at,
+    EXISTS (
+        SELECT 1
+        FROM public.agent_session_commits AS c
+        WHERE c.tenant_id = sr.tenant_id
+          AND c.agent_session_id = sr.id
+          AND c.source_event_id = ANY($1::text[])
+    ) AS has_recorded_source_id,
+    (CASE
+        WHEN $2::text = '' THEN false
+        ELSE EXISTS (
+            SELECT 1
+            FROM public.agent_session_commits AS c
+            WHERE c.tenant_id = sr.tenant_id
+              AND c.agent_session_id = sr.id
+              AND c.source_event_id = $2::text
+              AND c.commit_type = 'IndexEvent.Steer'
+              AND c.payload ->> 'type' = 'IndexEvent.Steer.UserMessage'
+        )
+    END)::boolean AS opening_is_user_message,
+    (SELECT ls.payload FROM latest_settings AS ls) AS settings_payload,
+    p.id AS provider_id,
+    p.tenant_id AS provider_tenant_id,
+    p.display_name,
+    p.protocol,
+    p.config_json,
+    p.models_json,
+    p.auth_mode,
+    p.secret_hint,
+    p.enabled,
+    p.created_at AS provider_created_at,
+    p.updated_at AS provider_updated_at
+FROM session_row AS sr
+LEFT JOIN public.llm_providers AS p
+  ON $3::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
+ AND p.tenant_id = sr.tenant_id
+ AND p.id = $3::uuid
+`
+
+type GetExistingSessionAdmissionParams struct {
+	SourceEventIds     []string
+	OpeningMessageID   string
+	OverrideProviderID uuid.UUID
+	TenantID           uuid.UUID
+	SessionID          uuid.UUID
+}
+
+type GetExistingSessionAdmissionRow struct {
+	ID                   uuid.UUID
+	TenantID             uuid.UUID
+	RevertClock          int64
+	TurnClock            int64
+	TurnOpen             bool
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	HasRecordedSourceID  bool
+	OpeningIsUserMessage bool
+	SettingsPayload      []byte
+	ProviderID           *uuid.UUID
+	ProviderTenantID     *uuid.UUID
+	DisplayName          *string
+	Protocol             *string
+	ConfigJson           []byte
+	ModelsJson           []byte
+	AuthMode             *string
+	SecretHint           *string
+	Enabled              *bool
+	ProviderCreatedAt    *time.Time
+	ProviderUpdatedAt    *time.Time
+}
+
+func (q *Queries) GetExistingSessionAdmission(ctx context.Context, db DBTX, arg GetExistingSessionAdmissionParams) (GetExistingSessionAdmissionRow, error) {
+	row := db.QueryRow(ctx, getExistingSessionAdmission,
+		arg.SourceEventIds,
+		arg.OpeningMessageID,
+		arg.OverrideProviderID,
+		arg.TenantID,
+		arg.SessionID,
+	)
+	var i GetExistingSessionAdmissionRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.RevertClock,
+		&i.TurnClock,
+		&i.TurnOpen,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HasRecordedSourceID,
+		&i.OpeningIsUserMessage,
+		&i.SettingsPayload,
+		&i.ProviderID,
+		&i.ProviderTenantID,
+		&i.DisplayName,
+		&i.Protocol,
+		&i.ConfigJson,
+		&i.ModelsJson,
+		&i.AuthMode,
+		&i.SecretHint,
+		&i.Enabled,
+		&i.ProviderCreatedAt,
+		&i.ProviderUpdatedAt,
+	)
+	return i, err
+}
+
 const getHeadCommitIndices = `-- name: GetHeadCommitIndices :one
 SELECT
     COALESCE((
@@ -416,7 +886,7 @@ FROM public.agent_session_commits
 WHERE tenant_id = $1
   AND agent_session_id = $2
   AND commit_type = $3
-  AND ($4::bigint IS NULL OR commit_index <= $4::bigint)
+  AND commit_index <= COALESCE($4::bigint, 9223372036854775807)
 ORDER BY commit_index DESC, part_index DESC
 LIMIT 1
 `
@@ -513,6 +983,7 @@ SELECT
     s.revert_clock,
     s.turn_clock,
     s.turn_open,
+    s.commit_seq,
     s.created_at,
     s.updated_at,
     COALESCE((
@@ -548,6 +1019,7 @@ type GetSessionRow struct {
 	RevertClock          int64
 	TurnClock            int64
 	TurnOpen             bool
+	CommitSeq            int64
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	HeadCommitIndex      int64
@@ -563,6 +1035,7 @@ func (q *Queries) GetSession(ctx context.Context, db DBTX, arg GetSessionParams)
 		&i.RevertClock,
 		&i.TurnClock,
 		&i.TurnOpen,
+		&i.CommitSeq,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.HeadCommitIndex,
@@ -604,6 +1077,72 @@ func (q *Queries) GetSessionBaseline(ctx context.Context, db DBTX, arg GetSessio
 	return i, err
 }
 
+const getSessionCreationAdmission = `-- name: GetSessionCreationAdmission :one
+SELECT
+    EXISTS (
+        SELECT 1
+        FROM public.agent_sessions AS s
+        WHERE s.tenant_id = $1
+          AND s.id = $2
+    ) AS session_exists,
+    p.id AS provider_id,
+    p.tenant_id AS provider_tenant_id,
+    p.display_name,
+    p.protocol,
+    p.config_json,
+    p.models_json,
+    p.auth_mode,
+    p.secret_hint,
+    p.enabled,
+    p.created_at,
+    p.updated_at
+FROM (SELECT 1) AS _one
+LEFT JOIN public.llm_providers AS p
+  ON p.tenant_id = $1
+ AND p.id = $3
+`
+
+type GetSessionCreationAdmissionParams struct {
+	TenantID   uuid.UUID
+	SessionID  uuid.UUID
+	ProviderID uuid.UUID
+}
+
+type GetSessionCreationAdmissionRow struct {
+	SessionExists    bool
+	ProviderID       *uuid.UUID
+	ProviderTenantID *uuid.UUID
+	DisplayName      *string
+	Protocol         *string
+	ConfigJson       []byte
+	ModelsJson       []byte
+	AuthMode         *string
+	SecretHint       *string
+	Enabled          *bool
+	CreatedAt        *time.Time
+	UpdatedAt        *time.Time
+}
+
+func (q *Queries) GetSessionCreationAdmission(ctx context.Context, db DBTX, arg GetSessionCreationAdmissionParams) (GetSessionCreationAdmissionRow, error) {
+	row := db.QueryRow(ctx, getSessionCreationAdmission, arg.TenantID, arg.SessionID, arg.ProviderID)
+	var i GetSessionCreationAdmissionRow
+	err := row.Scan(
+		&i.SessionExists,
+		&i.ProviderID,
+		&i.ProviderTenantID,
+		&i.DisplayName,
+		&i.Protocol,
+		&i.ConfigJson,
+		&i.ModelsJson,
+		&i.AuthMode,
+		&i.SecretHint,
+		&i.Enabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getSessionRevertClock = `-- name: GetSessionRevertClock :one
 SELECT revert_clock
 FROM public.agent_sessions
@@ -624,7 +1163,7 @@ func (q *Queries) GetSessionRevertClock(ctx context.Context, db DBTX, arg GetSes
 }
 
 const getStateSnapshot = `-- name: GetStateSnapshot :many
-WITH session_exists AS (
+WITH session_exists AS MATERIALIZED (
     SELECT
         s.id,
         s.tenant_id,
@@ -656,14 +1195,66 @@ latest_pending AS (
         LIMIT 1
     ) AS c
 ),
-latest_state_idx AS (
-    SELECT MAX(per_type.commit_index)::bigint AS commit_index
+head_idx AS MATERIALIZED (
+    SELECT h.commit_index
     FROM session_exists AS se
-    CROSS JOIN unnest($4::text[]) AS t(commit_type)
     CROSS JOIN LATERAL (
         SELECT c.commit_index
         FROM public.agent_session_commits AS c
         WHERE c.tenant_id = se.tenant_id
+          AND c.agent_session_id = se.id
+          AND c.commit_index <= $3::bigint
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS h
+),
+head_group AS MATERIALIZED (
+    SELECT
+        c.id,
+        c.tenant_id,
+        c.agent_session_id,
+        c.commit_index,
+        c.part_index,
+        c.commit_type,
+        c.payload,
+        c.source_event_id,
+        c.created_at
+    FROM session_exists AS se
+    JOIN head_idx AS h ON true
+    CROSS JOIN LATERAL (
+        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+        FROM public.agent_session_commits AS c
+        WHERE c.tenant_id = se.tenant_id
+          AND c.agent_session_id = se.id
+          AND c.commit_index = h.commit_index
+        ORDER BY c.part_index ASC
+    ) AS c
+),
+head_has_state AS MATERIALIZED (
+    SELECT EXISTS (
+        SELECT 1
+        FROM head_group AS g
+        WHERE g.commit_type = ANY($4::text[])
+          AND NOT (
+              g.commit_type = 'CompactionPoint'
+              AND COALESCE(g.payload ->> 'type', '') IN (
+                  'CompactionPoint.SwitchRepair',
+                  'CompactionPoint.SwitchPrune',
+                  'CompactionPoint.Handoff'
+              )
+          )
+    ) AS ok
+),
+fallback_state_idx AS MATERIALIZED (
+    SELECT MAX(per_type.commit_index)::bigint AS commit_index
+    FROM session_exists AS se
+    CROSS JOIN head_has_state AS hhs
+    CROSS JOIN unnest($4::text[]) AS t(commit_type)
+    CROSS JOIN LATERAL (
+        SELECT c.commit_index
+        FROM public.agent_session_commits AS c
+        WHERE NOT hhs.ok
+          AND c.tenant_id = se.tenant_id
           AND c.agent_session_id = se.id
           AND c.commit_type = t.commit_type
           AND c.commit_index <= $3::bigint
@@ -678,8 +1269,22 @@ latest_state_idx AS (
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ) AS per_type
+    WHERE NOT hhs.ok
 ),
 latest_state_group AS (
+    SELECT
+        g.id,
+        g.tenant_id,
+        g.agent_session_id,
+        g.commit_index,
+        g.part_index,
+        g.commit_type,
+        g.payload,
+        g.source_event_id,
+        g.created_at
+    FROM head_group AS g
+    WHERE (SELECT ok FROM head_has_state)
+    UNION ALL
     SELECT
         c.id,
         c.tenant_id,
@@ -690,10 +1295,17 @@ latest_state_group AS (
         c.payload,
         c.source_event_id,
         c.created_at
-    FROM public.agent_session_commits AS c
-    JOIN latest_state_idx AS l ON l.commit_index = c.commit_index
-    WHERE c.tenant_id = $1
-      AND c.agent_session_id = $2
+    FROM session_exists AS se
+    JOIN fallback_state_idx AS l ON l.commit_index IS NOT NULL
+    CROSS JOIN LATERAL (
+        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+        FROM public.agent_session_commits AS c
+        WHERE c.tenant_id = se.tenant_id
+          AND c.agent_session_id = se.id
+          AND c.commit_index = l.commit_index
+        ORDER BY c.part_index ASC
+    ) AS c
+    WHERE NOT (SELECT ok FROM head_has_state)
 )
 SELECT
     -1::int AS row_kind,
@@ -793,6 +1405,554 @@ func (q *Queries) GetStateSnapshot(ctx context.Context, db DBTX, arg GetStateSna
 	return items, nil
 }
 
+const getTurnSnapshot = `-- name: GetTurnSnapshot :many
+WITH session_row AS MATERIALIZED (
+    SELECT
+        s.id,
+        s.tenant_id,
+        s.revert_clock,
+        s.turn_clock,
+        s.turn_open,
+        s.commit_seq,
+        s.created_at,
+        s.updated_at
+    FROM public.agent_sessions AS s
+    WHERE s.tenant_id = $1
+      AND s.id = $2
+),
+head_idx AS MATERIALIZED (
+    SELECT h.commit_index
+    FROM session_row AS sr
+    CROSS JOIN LATERAL (
+        SELECT c.commit_index
+        FROM public.agent_session_commits AS c
+        WHERE c.tenant_id = sr.tenant_id
+          AND c.agent_session_id = sr.id
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS h
+),
+head_group AS MATERIALIZED (
+    SELECT
+        c.id,
+        c.tenant_id,
+        c.agent_session_id,
+        c.commit_index,
+        c.part_index,
+        c.commit_type,
+        c.payload,
+        c.source_event_id,
+        c.created_at
+    FROM session_row AS sr
+    JOIN head_idx AS h ON true
+    CROSS JOIN LATERAL (
+        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+        FROM public.agent_session_commits AS c
+        WHERE c.tenant_id = sr.tenant_id
+          AND c.agent_session_id = sr.id
+          AND c.commit_index = h.commit_index
+        ORDER BY c.part_index ASC
+    ) AS c
+),
+head_flags AS MATERIALIZED (
+    SELECT
+        COALESCE((SELECT h.commit_index FROM head_idx AS h), 0)::bigint AS head_commit_index,
+        EXISTS (
+            SELECT 1
+            FROM head_group AS g
+            WHERE g.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+        ) AS head_is_main_track,
+        EXISTS (
+            SELECT 1
+            FROM head_group AS g
+            WHERE g.commit_type = ANY($3::text[])
+              AND NOT (
+                  g.commit_type = 'CompactionPoint'
+                  AND COALESCE(g.payload ->> 'type', '') IN (
+                      'CompactionPoint.SwitchRepair',
+                      'CompactionPoint.SwitchPrune',
+                      'CompactionPoint.Handoff'
+                  )
+              )
+        ) AS head_has_state
+),
+session_meta AS MATERIALIZED (
+    SELECT
+        sr.id,
+        sr.tenant_id,
+        sr.revert_clock,
+        sr.turn_clock,
+        sr.turn_open,
+        sr.commit_seq,
+        sr.created_at,
+        sr.updated_at,
+        hf.head_commit_index,
+        CASE
+            WHEN hf.head_commit_index = 0 THEN 0::bigint
+            WHEN hf.head_is_main_track THEN hf.head_commit_index
+            ELSE COALESCE((
+                SELECT c.commit_index
+                FROM public.agent_session_commits AS c
+                WHERE c.tenant_id = sr.tenant_id
+                  AND c.agent_session_id = sr.id
+                  AND c.commit_index < hf.head_commit_index
+                  AND c.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+                ORDER BY c.commit_index DESC, c.part_index DESC
+                LIMIT 1
+            ), 0)::bigint
+        END AS main_track_commit_index
+    FROM session_row AS sr
+    CROSS JOIN head_flags AS hf
+),
+latest_pending AS (
+    SELECT
+        c.id,
+        c.tenant_id,
+        c.agent_session_id,
+        c.commit_index,
+        c.part_index,
+        c.commit_type,
+        c.payload,
+        c.source_event_id,
+        c.created_at
+    FROM session_meta AS sm
+    CROSS JOIN LATERAL (
+        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+        FROM public.agent_session_commits AS c
+        WHERE sm.head_commit_index > 0
+          AND c.tenant_id = sm.tenant_id
+          AND c.agent_session_id = sm.id
+          AND c.commit_type = 'Snapshot.PendingTools'
+          AND c.commit_index <= sm.head_commit_index
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS c
+),
+fallback_state_idx AS MATERIALIZED (
+    SELECT MAX(per_type.commit_index)::bigint AS commit_index
+    FROM session_meta AS sm
+    CROSS JOIN head_flags AS hf
+    CROSS JOIN unnest($3::text[]) AS t(commit_type)
+    CROSS JOIN LATERAL (
+        SELECT c.commit_index
+        FROM public.agent_session_commits AS c
+        WHERE NOT hf.head_has_state
+          AND sm.head_commit_index > 0
+          AND c.tenant_id = sm.tenant_id
+          AND c.agent_session_id = sm.id
+          AND c.commit_type = t.commit_type
+          AND c.commit_index <= sm.head_commit_index
+          AND NOT (
+              c.commit_type = 'CompactionPoint'
+              AND COALESCE(c.payload ->> 'type', '') IN (
+                  'CompactionPoint.SwitchRepair',
+                  'CompactionPoint.SwitchPrune',
+                  'CompactionPoint.Handoff'
+              )
+          )
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS per_type
+    WHERE NOT hf.head_has_state AND sm.head_commit_index > 0
+),
+latest_settings AS MATERIALIZED (
+    SELECT
+        c.id,
+        c.tenant_id,
+        c.agent_session_id,
+        c.commit_index,
+        c.part_index,
+        c.commit_type,
+        c.payload,
+        c.source_event_id,
+        c.created_at
+    FROM session_meta AS sm
+    CROSS JOIN LATERAL (
+        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+        FROM public.agent_session_commits AS c
+        WHERE ($4::boolean OR $5::boolean)
+          AND sm.head_commit_index > 0
+          AND c.tenant_id = sm.tenant_id
+          AND c.agent_session_id = sm.id
+          AND c.commit_type = 'Snapshot.LlmSettings'
+          AND c.commit_index <= sm.head_commit_index
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS c
+    WHERE ($4::boolean OR $5::boolean) AND sm.head_commit_index > 0
+),
+latest_compaction AS (
+    SELECT
+        c.id,
+        c.tenant_id,
+        c.agent_session_id,
+        c.commit_index,
+        c.part_index,
+        c.commit_type,
+        c.payload,
+        c.source_event_id,
+        c.created_at
+    FROM session_meta AS sm
+    CROSS JOIN LATERAL (
+        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+        FROM public.agent_session_commits AS c
+        WHERE $5::boolean
+          AND sm.head_commit_index > 0
+          AND c.tenant_id = sm.tenant_id
+          AND c.agent_session_id = sm.id
+          AND c.commit_type = 'CompactionPoint'
+          AND c.commit_index <= sm.head_commit_index
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS c
+    WHERE $5::boolean AND sm.head_commit_index > 0
+),
+latest_continuation AS (
+    SELECT
+        c.id,
+        c.tenant_id,
+        c.agent_session_id,
+        c.commit_index,
+        c.part_index,
+        c.commit_type,
+        c.payload,
+        c.source_event_id,
+        c.created_at
+    FROM session_meta AS sm
+    JOIN latest_settings AS ls ON (ls.payload ->> 'protocol') IN ('gemini_interactions', 'acp')
+    CROSS JOIN LATERAL (
+        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+        FROM public.agent_session_commits AS c
+        WHERE $5::boolean
+          AND sm.head_commit_index > 0
+          AND c.tenant_id = sm.tenant_id
+          AND c.agent_session_id = sm.id
+          AND c.commit_type = 'Continuation'
+          AND c.commit_index <= sm.head_commit_index
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS c
+    WHERE $5::boolean AND sm.head_commit_index > 0
+),
+latest_usage AS (
+    SELECT
+        c.id,
+        c.tenant_id,
+        c.agent_session_id,
+        c.commit_index,
+        c.part_index,
+        c.commit_type,
+        c.payload,
+        c.source_event_id,
+        c.created_at
+    FROM session_meta AS sm
+    CROSS JOIN LATERAL (
+        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+        FROM public.agent_session_commits AS c
+        WHERE $4::boolean
+          AND sm.head_commit_index > 0
+          AND c.tenant_id = sm.tenant_id
+          AND c.agent_session_id = sm.id
+          AND c.commit_type = 'Log.ProviderRequest'
+          AND c.commit_index <= sm.head_commit_index
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS c
+    WHERE $4::boolean AND sm.head_commit_index > 0
+),
+opening_input AS (
+    SELECT
+        c.id,
+        c.tenant_id,
+        c.agent_session_id,
+        c.commit_index,
+        c.part_index,
+        c.commit_type,
+        c.payload,
+        c.source_event_id,
+        c.created_at
+    FROM session_meta AS sm
+    CROSS JOIN LATERAL (
+        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+        FROM public.agent_session_commits AS c
+        WHERE $6::text <> ''
+          AND sm.head_commit_index > 0
+          AND c.tenant_id = sm.tenant_id
+          AND c.agent_session_id = sm.id
+          AND c.source_event_id = $6::text
+        LIMIT 1
+    ) AS c
+    WHERE $6::text <> '' AND sm.head_commit_index > 0
+)
+SELECT
+    -1::int AS row_kind,
+    sm.id,
+    sm.tenant_id,
+    sm.id AS agent_session_id,
+    0::bigint AS commit_index,
+    0::int AS part_index,
+    ''::text AS commit_type,
+    '{}'::jsonb AS payload,
+    NULL::text AS source_event_id,
+    sm.created_at,
+    sm.revert_clock,
+    sm.turn_clock,
+    sm.turn_open,
+    sm.updated_at,
+    sm.head_commit_index,
+    sm.main_track_commit_index,
+    sm.commit_seq
+FROM session_meta AS sm
+UNION ALL
+SELECT
+    0::int AS row_kind,
+    lp.id,
+    lp.tenant_id,
+    lp.agent_session_id,
+    lp.commit_index,
+    lp.part_index,
+    lp.commit_type,
+    lp.payload,
+    lp.source_event_id,
+    lp.created_at,
+    0::bigint AS revert_clock,
+    0::bigint AS turn_clock,
+    false AS turn_open,
+    lp.created_at AS updated_at,
+    0::bigint AS head_commit_index,
+    0::bigint AS main_track_commit_index,
+    0::bigint AS commit_seq
+FROM latest_pending AS lp
+UNION ALL
+SELECT
+    1::int AS row_kind,
+    g.id,
+    g.tenant_id,
+    g.agent_session_id,
+    g.commit_index,
+    g.part_index,
+    g.commit_type,
+    g.payload,
+    g.source_event_id,
+    g.created_at,
+    0::bigint AS revert_clock,
+    0::bigint AS turn_clock,
+    false AS turn_open,
+    g.created_at AS updated_at,
+    0::bigint AS head_commit_index,
+    0::bigint AS main_track_commit_index,
+    0::bigint AS commit_seq
+FROM head_group AS g
+WHERE (SELECT head_has_state FROM head_flags)
+UNION ALL
+SELECT
+    1::int AS row_kind,
+    c.id,
+    c.tenant_id,
+    c.agent_session_id,
+    c.commit_index,
+    c.part_index,
+    c.commit_type,
+    c.payload,
+    c.source_event_id,
+    c.created_at,
+    0::bigint AS revert_clock,
+    0::bigint AS turn_clock,
+    false AS turn_open,
+    c.created_at AS updated_at,
+    0::bigint AS head_commit_index,
+    0::bigint AS main_track_commit_index,
+    0::bigint AS commit_seq
+FROM session_meta AS sm
+JOIN fallback_state_idx AS l ON l.commit_index IS NOT NULL
+CROSS JOIN LATERAL (
+    SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+    FROM public.agent_session_commits AS c
+    WHERE c.tenant_id = sm.tenant_id
+      AND c.agent_session_id = sm.id
+      AND c.commit_index = l.commit_index
+    ORDER BY c.part_index ASC
+) AS c
+WHERE NOT (SELECT head_has_state FROM head_flags)
+UNION ALL
+SELECT
+    2::int AS row_kind,
+    ls.id,
+    ls.tenant_id,
+    ls.agent_session_id,
+    ls.commit_index,
+    ls.part_index,
+    ls.commit_type,
+    ls.payload,
+    ls.source_event_id,
+    ls.created_at,
+    0::bigint AS revert_clock,
+    0::bigint AS turn_clock,
+    false AS turn_open,
+    ls.created_at AS updated_at,
+    0::bigint AS head_commit_index,
+    0::bigint AS main_track_commit_index,
+    0::bigint AS commit_seq
+FROM latest_settings AS ls
+WHERE $4::boolean
+UNION ALL
+SELECT
+    3::int AS row_kind,
+    lc.id,
+    lc.tenant_id,
+    lc.agent_session_id,
+    lc.commit_index,
+    lc.part_index,
+    lc.commit_type,
+    lc.payload,
+    lc.source_event_id,
+    lc.created_at,
+    0::bigint AS revert_clock,
+    0::bigint AS turn_clock,
+    false AS turn_open,
+    lc.created_at AS updated_at,
+    0::bigint AS head_commit_index,
+    0::bigint AS main_track_commit_index,
+    0::bigint AS commit_seq
+FROM latest_compaction AS lc
+UNION ALL
+SELECT
+    4::int AS row_kind,
+    lt.id,
+    lt.tenant_id,
+    lt.agent_session_id,
+    lt.commit_index,
+    lt.part_index,
+    lt.commit_type,
+    lt.payload,
+    lt.source_event_id,
+    lt.created_at,
+    0::bigint AS revert_clock,
+    0::bigint AS turn_clock,
+    false AS turn_open,
+    lt.created_at AS updated_at,
+    0::bigint AS head_commit_index,
+    0::bigint AS main_track_commit_index,
+    0::bigint AS commit_seq
+FROM latest_continuation AS lt
+UNION ALL
+SELECT
+    5::int AS row_kind,
+    lu.id,
+    lu.tenant_id,
+    lu.agent_session_id,
+    lu.commit_index,
+    lu.part_index,
+    lu.commit_type,
+    lu.payload,
+    lu.source_event_id,
+    lu.created_at,
+    0::bigint AS revert_clock,
+    0::bigint AS turn_clock,
+    false AS turn_open,
+    lu.created_at AS updated_at,
+    0::bigint AS head_commit_index,
+    0::bigint AS main_track_commit_index,
+    0::bigint AS commit_seq
+FROM latest_usage AS lu
+UNION ALL
+SELECT
+    6::int AS row_kind,
+    oi.id,
+    oi.tenant_id,
+    oi.agent_session_id,
+    oi.commit_index,
+    oi.part_index,
+    oi.commit_type,
+    oi.payload,
+    oi.source_event_id,
+    oi.created_at,
+    0::bigint AS revert_clock,
+    0::bigint AS turn_clock,
+    false AS turn_open,
+    oi.created_at AS updated_at,
+    0::bigint AS head_commit_index,
+    0::bigint AS main_track_commit_index,
+    0::bigint AS commit_seq
+FROM opening_input AS oi
+ORDER BY row_kind ASC, part_index ASC
+`
+
+type GetTurnSnapshotParams struct {
+	TenantID          uuid.UUID
+	AgentSessionID    uuid.UUID
+	StateCommitTypes  []string
+	IncludeSettings   bool
+	IncludeCompaction bool
+	OpeningMessageID  string
+}
+
+type GetTurnSnapshotRow struct {
+	RowKind              int32
+	ID                   uuid.UUID
+	TenantID             uuid.UUID
+	AgentSessionID       uuid.UUID
+	CommitIndex          int64
+	PartIndex            int32
+	CommitType           string
+	Payload              []byte
+	SourceEventID        *string
+	CreatedAt            time.Time
+	RevertClock          int64
+	TurnClock            int64
+	TurnOpen             bool
+	UpdatedAt            time.Time
+	HeadCommitIndex      int64
+	MainTrackCommitIndex int64
+	CommitSeq            int64
+}
+
+// migrationlint:allow-unbounded-list returns one session sentinel plus bounded single-row anchors and one atomic head/state commit group
+func (q *Queries) GetTurnSnapshot(ctx context.Context, db DBTX, arg GetTurnSnapshotParams) ([]GetTurnSnapshotRow, error) {
+	rows, err := db.Query(ctx, getTurnSnapshot,
+		arg.TenantID,
+		arg.AgentSessionID,
+		arg.StateCommitTypes,
+		arg.IncludeSettings,
+		arg.IncludeCompaction,
+		arg.OpeningMessageID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetTurnSnapshotRow{}
+	for rows.Next() {
+		var i GetTurnSnapshotRow
+		if err := rows.Scan(
+			&i.RowKind,
+			&i.ID,
+			&i.TenantID,
+			&i.AgentSessionID,
+			&i.CommitIndex,
+			&i.PartIndex,
+			&i.CommitType,
+			&i.Payload,
+			&i.SourceEventID,
+			&i.CreatedAt,
+			&i.RevertClock,
+			&i.TurnClock,
+			&i.TurnOpen,
+			&i.UpdatedAt,
+			&i.HeadCommitIndex,
+			&i.MainTrackCommitIndex,
+			&i.CommitSeq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const hasToolInstanceIDs = `-- name: HasToolInstanceIDs :one
 SELECT EXISTS (
     SELECT 1
@@ -820,7 +1980,7 @@ func (q *Queries) HasToolInstanceIDs(ctx context.Context, db DBTX, arg HasToolIn
 	return exists, err
 }
 
-const insertCommitGroup = `-- name: InsertCommitGroup :many
+const insertCommitGroup = `-- name: InsertCommitGroup :exec
 WITH batch AS (
     SELECT
         unnest($5::uuid[]) AS id,
@@ -851,8 +2011,6 @@ SELECT
     NULLIF(b.source_event_id, ''),
     $4
 FROM batch AS b
-ORDER BY b.part_index ASC
-RETURNING id, tenant_id, agent_session_id, commit_index, part_index, commit_type, payload, source_event_id, created_at
 `
 
 type InsertCommitGroupParams struct {
@@ -867,8 +2025,8 @@ type InsertCommitGroupParams struct {
 	SourceEventIds []string
 }
 
-func (q *Queries) InsertCommitGroup(ctx context.Context, db DBTX, arg InsertCommitGroupParams) ([]AgentSessionCommit, error) {
-	rows, err := db.Query(ctx, insertCommitGroup,
+func (q *Queries) InsertCommitGroup(ctx context.Context, db DBTX, arg InsertCommitGroupParams) error {
+	_, err := db.Exec(ctx, insertCommitGroup,
 		arg.TenantID,
 		arg.AgentSessionID,
 		arg.CommitIndex,
@@ -879,32 +2037,7 @@ func (q *Queries) InsertCommitGroup(ctx context.Context, db DBTX, arg InsertComm
 		arg.Payloads,
 		arg.SourceEventIds,
 	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AgentSessionCommit{}
-	for rows.Next() {
-		var i AgentSessionCommit
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.AgentSessionID,
-			&i.CommitIndex,
-			&i.PartIndex,
-			&i.CommitType,
-			&i.Payload,
-			&i.SourceEventID,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+	return err
 }
 
 const lastCommitIndexInRange = `-- name: LastCommitIndexInRange :one
@@ -947,15 +2080,26 @@ WITH selected_groups AS (
     WHERE c.tenant_id = $1
       AND c.agent_session_id = $2
       AND c.commit_index > $3
-      AND ($4::bigint IS NULL OR c.commit_index <= $4::bigint)
+      AND c.commit_index <= COALESCE($4::bigint, 9223372036854775807)
     ORDER BY c.commit_index ASC
     LIMIT $5::int
+),
+bounds AS MATERIALIZED (
+    SELECT MAX(commit_index)::bigint AS max_commit_index
+    FROM selected_groups
 )
 SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
-FROM public.agent_session_commits AS c
-JOIN selected_groups AS sg ON sg.commit_index = c.commit_index
-WHERE c.tenant_id = $1
-  AND c.agent_session_id = $2
+FROM bounds AS b
+CROSS JOIN LATERAL (
+    SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+    FROM public.agent_session_commits AS c
+    WHERE b.max_commit_index IS NOT NULL
+      AND c.tenant_id = $1
+      AND c.agent_session_id = $2
+      AND c.commit_index > $3
+      AND c.commit_index <= b.max_commit_index
+    ORDER BY c.commit_index ASC, c.part_index ASC
+) AS c
 ORDER BY c.commit_index ASC, c.part_index ASC
 `
 
@@ -967,7 +2111,7 @@ type ListCommitGroupsAscAllParams struct {
 	GroupLimit       *int32
 }
 
-// migrationlint:allow-unbounded-list outer join hydrates all atomic part_index rows for the group_limit-bounded commit_index CTE
+// migrationlint:allow-unbounded-list single range scan hydrates all atomic part_index rows for the group_limit-bounded commit_index CTE
 func (q *Queries) ListCommitGroupsAscAll(ctx context.Context, db DBTX, arg ListCommitGroupsAscAllParams) ([]AgentSessionCommit, error) {
 	rows, err := db.Query(ctx, listCommitGroupsAscAll,
 		arg.TenantID,
@@ -1012,7 +2156,7 @@ WITH selected_groups AS (
       AND c.agent_session_id = $2
       AND c.commit_type = ANY($3::text[])
       AND c.commit_index > $4
-      AND ($5::bigint IS NULL OR c.commit_index <= $5::bigint)
+      AND c.commit_index <= COALESCE($5::bigint, 9223372036854775807)
     ORDER BY c.commit_index ASC
     LIMIT $6::int
 )
@@ -1079,15 +2223,28 @@ WITH selected_groups AS (
     WHERE c.tenant_id = $1
       AND c.agent_session_id = $2
       AND c.commit_index > $3
-      AND ($4::bigint IS NULL OR c.commit_index <= $4::bigint)
+      AND c.commit_index <= COALESCE($4::bigint, 9223372036854775807)
     ORDER BY c.commit_index DESC
     LIMIT $5::int
+),
+bounds AS MATERIALIZED (
+    SELECT
+        MIN(commit_index)::bigint AS min_commit_index,
+        MAX(commit_index)::bigint AS max_commit_index
+    FROM selected_groups
 )
 SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
-FROM public.agent_session_commits AS c
-JOIN selected_groups AS sg ON sg.commit_index = c.commit_index
-WHERE c.tenant_id = $1
-  AND c.agent_session_id = $2
+FROM bounds AS b
+CROSS JOIN LATERAL (
+    SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
+    FROM public.agent_session_commits AS c
+    WHERE b.min_commit_index IS NOT NULL
+      AND c.tenant_id = $1
+      AND c.agent_session_id = $2
+      AND c.commit_index >= b.min_commit_index
+      AND c.commit_index <= b.max_commit_index
+    ORDER BY c.commit_index ASC, c.part_index ASC
+) AS c
 ORDER BY c.commit_index ASC, c.part_index ASC
 `
 
@@ -1099,7 +2256,7 @@ type ListCommitGroupsDescAllParams struct {
 	GroupLimit       *int32
 }
 
-// migrationlint:allow-unbounded-list outer join hydrates all atomic part_index rows for the group_limit-bounded commit_index CTE
+// migrationlint:allow-unbounded-list single range scan hydrates all atomic part_index rows for the group_limit-bounded commit_index CTE
 func (q *Queries) ListCommitGroupsDescAll(ctx context.Context, db DBTX, arg ListCommitGroupsDescAllParams) ([]AgentSessionCommit, error) {
 	rows, err := db.Query(ctx, listCommitGroupsDescAll,
 		arg.TenantID,
@@ -1144,7 +2301,7 @@ WITH selected_groups AS (
       AND c.agent_session_id = $2
       AND c.commit_type = ANY($3::text[])
       AND c.commit_index > $4
-      AND ($5::bigint IS NULL OR c.commit_index <= $5::bigint)
+      AND c.commit_index <= COALESCE($5::bigint, 9223372036854775807)
     ORDER BY c.commit_index DESC
     LIMIT $6::int
 )
@@ -1298,6 +2455,59 @@ func (q *Queries) ListCommitsInPosSpanByTypes(ctx context.Context, db DBTX, arg 
 		arg.ToCommitIndex,
 		arg.ToPartIndex,
 		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentSessionCommit{}
+	for rows.Next() {
+		var i AgentSessionCommit
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.AgentSessionID,
+			&i.CommitIndex,
+			&i.PartIndex,
+			&i.CommitType,
+			&i.Payload,
+			&i.SourceEventID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCommitsInRangeAll = `-- name: ListCommitsInRangeAll :many
+SELECT id, tenant_id, agent_session_id, commit_index, part_index, commit_type, payload, source_event_id, created_at
+FROM public.agent_session_commits
+WHERE tenant_id = $1
+  AND agent_session_id = $2
+  AND commit_index > $3
+  AND commit_index <= $4
+ORDER BY commit_index ASC, part_index ASC
+`
+
+type ListCommitsInRangeAllParams struct {
+	TenantID         uuid.UUID
+	AgentSessionID   uuid.UUID
+	AfterCommitIndex int64
+	UpToCommitIndex  int64
+}
+
+// migrationlint:allow-unbounded-list caller bounds commit_index span to at most group_limit distinct integer groups
+func (q *Queries) ListCommitsInRangeAll(ctx context.Context, db DBTX, arg ListCommitsInRangeAllParams) ([]AgentSessionCommit, error) {
+	rows, err := db.Query(ctx, listCommitsInRangeAll,
+		arg.TenantID,
+		arg.AgentSessionID,
+		arg.AfterCommitIndex,
+		arg.UpToCommitIndex,
 	)
 	if err != nil {
 		return nil, err
@@ -1822,7 +3032,8 @@ SELECT
     s.request_source,
     s.lease_token_hash,
     s.actor_id,
-    s.conversation_id
+    s.conversation_id,
+    s.commit_seq
 FROM public.agent_sessions AS s
 WHERE s.tenant_id = $1
   AND s.id = $2
@@ -1850,13 +3061,15 @@ func (q *Queries) LockSessionForWrite(ctx context.Context, db DBTX, arg LockSess
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
+		&i.CommitSeq,
 	)
 	return i, err
 }
 
 const recordSessionCommit = `-- name: RecordSessionCommit :exec
 UPDATE public.agent_sessions
-SET updated_at = $1,
+SET commit_seq = commit_seq + 1,
+    updated_at = $1,
     request_in_flight = request_in_flight AND NOT $2::boolean,
     request_source = CASE WHEN $2::boolean THEN '' ELSE request_source END
 WHERE tenant_id = $3
@@ -1905,16 +3118,144 @@ func (q *Queries) SetRequestInFlight(ctx context.Context, db DBTX, arg SetReques
 	return err
 }
 
+const setRequestInFlightFenced = `-- name: SetRequestInFlightFenced :execrows
+UPDATE public.agent_sessions AS s
+SET request_in_flight = $1::boolean,
+    request_source = CASE WHEN $1::boolean THEN $2::text ELSE '' END
+WHERE s.tenant_id = $3
+  AND s.id = $4
+  AND s.revert_clock = $5
+  AND s.turn_clock = $6
+  AND s.turn_open = true
+  AND s.lease_token_hash = $7
+  AND s.commit_seq = $8
+  AND s.request_in_flight = NOT $1::boolean
+  AND ($1::boolean OR s.request_source = $2::text)
+`
+
+type SetRequestInFlightFencedParams struct {
+	RequestInFlight   bool
+	RequestSource     string
+	TenantID          uuid.UUID
+	ID                uuid.UUID
+	RevertClock       int64
+	TurnClock         int64
+	LeaseTokenHash    string
+	ExpectedCommitSeq int64
+}
+
+func (q *Queries) SetRequestInFlightFenced(ctx context.Context, db DBTX, arg SetRequestInFlightFencedParams) (int64, error) {
+	result, err := db.Exec(ctx, setRequestInFlightFenced,
+		arg.RequestInFlight,
+		arg.RequestSource,
+		arg.TenantID,
+		arg.ID,
+		arg.RevertClock,
+		arg.TurnClock,
+		arg.LeaseTokenHash,
+		arg.ExpectedCommitSeq,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const settlePendingToolsFenced = `-- name: SettlePendingToolsFenced :execrows
+WITH updated_session AS (
+    UPDATE public.agent_sessions AS s
+    SET commit_seq = s.commit_seq + 1
+    WHERE s.tenant_id = $3
+      AND s.id = $4
+      AND s.revert_clock = $5
+      AND s.turn_clock = $6
+      AND s.turn_open = true
+      AND s.lease_token_hash = $7
+      AND s.commit_seq = $8
+    RETURNING s.tenant_id, s.id
+),
+batch AS (
+    SELECT
+        unnest($9::uuid[]) AS id,
+        unnest($10::int[]) AS part_index,
+        unnest($11::text[]) AS commit_type,
+        unnest($12::text[]) AS payload,
+        unnest($13::text[]) AS source_event_id
+)
+INSERT INTO public.agent_session_commits (
+    id,
+    tenant_id,
+    agent_session_id,
+    commit_index,
+    part_index,
+    commit_type,
+    payload,
+    source_event_id,
+    created_at
+)
+SELECT
+    b.id,
+    u.tenant_id,
+    u.id,
+    $1::bigint,
+    b.part_index,
+    b.commit_type,
+    b.payload::jsonb,
+    NULLIF(b.source_event_id, ''),
+    $2
+FROM updated_session AS u
+CROSS JOIN batch AS b
+`
+
+type SettlePendingToolsFencedParams struct {
+	CommitIndex       int64
+	Now               time.Time
+	TenantID          uuid.UUID
+	AgentSessionID    uuid.UUID
+	RevertClock       int64
+	TurnClock         int64
+	LeaseTokenHash    string
+	ExpectedCommitSeq int64
+	Ids               []uuid.UUID
+	PartIndices       []int32
+	CommitTypes       []string
+	Payloads          []string
+	SourceEventIds    []string
+}
+
+func (q *Queries) SettlePendingToolsFenced(ctx context.Context, db DBTX, arg SettlePendingToolsFencedParams) (int64, error) {
+	result, err := db.Exec(ctx, settlePendingToolsFenced,
+		arg.CommitIndex,
+		arg.Now,
+		arg.TenantID,
+		arg.AgentSessionID,
+		arg.RevertClock,
+		arg.TurnClock,
+		arg.LeaseTokenHash,
+		arg.ExpectedCommitSeq,
+		arg.Ids,
+		arg.PartIndices,
+		arg.CommitTypes,
+		arg.Payloads,
+		arg.SourceEventIds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const stopTurn = `-- name: StopTurn :one
 UPDATE public.agent_sessions AS s
 SET turn_open = false,
     request_in_flight = false,
     request_source = '',
     lease_token_hash = '',
+    commit_seq = s.commit_seq + 1,
     updated_at = $1
 WHERE s.tenant_id = $2
   AND s.id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type StopTurnParams struct {
@@ -1939,6 +3280,7 @@ func (q *Queries) StopTurn(ctx context.Context, db DBTX, arg StopTurnParams) (Ag
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
+		&i.CommitSeq,
 	)
 	return i, err
 }

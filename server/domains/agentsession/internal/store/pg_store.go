@@ -16,6 +16,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
@@ -92,29 +93,85 @@ func (s *Store) Coordinated() bool {
 // row is visible to FOR UPDATE. Read the row in a new statement after the lock.
 func (s *Store) LockSessionCreation(ctx context.Context, tx db.Tx, id public.SessionID) error {
 	if err := s.q.LockSessionCreation(ctx, raw.UnwrapTx(tx), id.UUID().String()); err != nil {
-		return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to lock session creation")
+		return wrapStoreErr(ctx, err, "failed to lock session creation")
 	}
 	return nil
 }
 
 // CreateSession inserts a new agent session row initialized with zero logical clocks and turn_open = false.
 func (s *Store) CreateSession(ctx context.Context, tx db.Tx, params CreateSessionParams) (domain.Session, error) {
-	if err := validateTenantAndSession(params.TenantID, params.ID); err != nil {
+	if err := validateCreateSessionParams(params); err != nil {
 		return domain.Session{}, err
 	}
 	now := resolveTimestamp(params.Now)
 	row, err := s.q.CreateSession(ctx, raw.UnwrapTx(tx), sqlcgen.CreateSessionParams{
-		ID:       params.ID.UUID(),
-		TenantID: params.TenantID,
-		Now:      now,
+		ID:             params.ID.UUID(),
+		TenantID:       params.TenantID,
+		TurnClock:      0,
+		TurnOpen:       false,
+		LeaseTokenHash: "",
+		ActorID:        params.ActorID,
+		ConversationID: params.ConversationID,
+		Now:            now,
 	})
 	if err != nil {
 		if isPGCode(err, pgerrcode.UniqueViolation) {
 			return domain.Session{}, apperr.Wrap(err, apperr.KindConflict, public.CodeSessionAlreadyExists, "agent session already exists")
 		}
-		return domain.Session{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to create agent session")
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to create agent session")
 	}
 	return sessionFromModel(row, 0, 0), nil
+}
+
+// CreateSessionAndOpenTurn creates a brand-new session already opened at turn_clock=1 with
+// the current lease digest and owner pair, and atomically inserts its initial commit group at
+// commit_index=1 in one PostgreSQL statement without follow-up locks or UPDATEs on agent_sessions.
+func (s *Store) CreateSessionAndOpenTurn(
+	ctx context.Context,
+	tx db.Tx,
+	params CreateSessionParams,
+	commits []CommitInput,
+) (domain.Session, []domain.CommitRecord, error) {
+	if err := validateCreateSessionParams(params); err != nil {
+		return domain.Session{}, nil, err
+	}
+	encoded, hasMainTrack, err := s.prepareNewSessionBatch(commits)
+	if err != nil {
+		return domain.Session{}, nil, err
+	}
+	now := resolveTimestamp(params.Now)
+	conn := raw.UnwrapTx(tx)
+	row, err := s.q.CreateSessionWithInitialCommits(ctx, conn, sqlcgen.CreateSessionWithInitialCommitsParams{
+		ID:             params.ID.UUID(),
+		TenantID:       params.TenantID,
+		TurnClock:      1,
+		TurnOpen:       true,
+		LeaseTokenHash: s.leaseTokenHash,
+		ActorID:        params.ActorID,
+		ConversationID: params.ConversationID,
+		Now:            now,
+		Ids:            encoded.ids,
+		PartIndices:    encoded.partIndices,
+		CommitTypes:    encoded.commitTypes,
+		Payloads:       encoded.payloads,
+		SourceEventIds: encoded.sourceEventIDs,
+	})
+	if err != nil {
+		if isPGCode(err, pgerrcode.UniqueViolation) {
+			return domain.Session{}, nil, apperr.Wrap(err, apperr.KindConflict, public.CodeSessionAlreadyExists, "agent session already exists")
+		}
+		return domain.Session{}, nil, wrapStoreErr(ctx, err, "failed to create agent session")
+	}
+	records, err := buildCommittedRecords(params.TenantID, params.ID, 1, encoded, now)
+	if err != nil {
+		return domain.Session{}, nil, err
+	}
+	mainTrack := int64(0)
+	if hasMainTrack {
+		mainTrack = 1
+	}
+	sess := sessionFromModel(sqlcgen.AgentSession(row), 1, mainTrack)
+	return sess, records, nil
 }
 
 // GetSessionBaseline loads the session fence baseline without commit subqueries.
@@ -131,7 +188,7 @@ func (s *Store) GetSessionBaseline(ctx context.Context, r db.Reader, tenantID uu
 		return SessionBaseline{}, nil
 	}
 	if err != nil {
-		return SessionBaseline{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to load agent session baseline")
+		return SessionBaseline{}, wrapStoreErr(ctx, err, "failed to load agent session baseline")
 	}
 	return SessionBaseline{
 		Exists:          true,
@@ -153,27 +210,40 @@ func (s *Store) LockSessionMatchingBaseline(
 	sessionID public.SessionID,
 	baseline SessionBaseline,
 ) (domain.Session, error) {
+	locked, err := s.LockSessionStateMatchingBaseline(ctx, tx, tenantID, sessionID, baseline)
+	return locked.Session, err
+}
+
+// LockSessionStateMatchingBaseline locks the session FOR UPDATE, verifies the pre-verification
+// baseline snapshot, and returns the full locked session state including request_in_flight and lease digest.
+func (s *Store) LockSessionStateMatchingBaseline(
+	ctx context.Context,
+	tx db.Tx,
+	tenantID uuid.UUID,
+	sessionID public.SessionID,
+	baseline SessionBaseline,
+) (LockedSession, error) {
 	if err := validateTenantAndSession(tenantID, sessionID); err != nil {
-		return domain.Session{}, err
+		return LockedSession{}, err
 	}
 	locked, err := s.lockSessionForWrite(ctx, raw.UnwrapTx(tx), tenantID, sessionID)
 	if err != nil {
-		return domain.Session{}, err
+		return LockedSession{}, err
 	}
 	if locked.session.RevertClock != baseline.RevertClock ||
 		locked.session.TurnClock != baseline.TurnClock ||
 		locked.session.TurnOpen != baseline.TurnOpen ||
 		locked.session.RequestInFlight != baseline.RequestInFlight ||
 		locked.session.LeaseTokenHash != baseline.LeaseTokenHash {
-		return domain.Session{}, ErrTurnLeaseLost
+		return LockedSession{}, ErrTurnLeaseLost
 	}
-	return sessionFromModel(locked.session, locked.headCommitIndex, locked.mainTrackCommitIndex), nil
+	return lockedSessionFromState(locked), nil
 }
 
 // ClaimSessionLease records the current lease digest on an already-locked session without
 // advancing turn_clock or opening a turn, fencing stale workers before a pre-turn rejection
 // settles in Redis.
-func (s *Store) ClaimSessionLease(ctx context.Context, tx db.Tx, tenantID uuid.UUID, sessionID public.SessionID, now time.Time) (domain.Session, error) {
+func (s *Store) ClaimSessionLease(ctx context.Context, tx db.Tx, tenantID uuid.UUID, sessionID public.SessionID, _ time.Time) (domain.Session, error) {
 	if err := validateTenantAndSession(tenantID, sessionID); err != nil {
 		return domain.Session{}, err
 	}
@@ -187,12 +257,11 @@ func (s *Store) ClaimSessionLease(ctx context.Context, tx db.Tx, tenantID uuid.U
 	}
 	row, err := s.q.ClaimSessionLease(ctx, conn, sqlcgen.ClaimSessionLeaseParams{
 		LeaseTokenHash: s.leaseTokenHash,
-		Now:            resolveTimestamp(now),
 		TenantID:       tenantID,
 		ID:             sessionID.UUID(),
 	})
 	if err != nil {
-		return domain.Session{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to claim agent session lease")
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to claim agent session lease")
 	}
 	return sessionFromModel(row, locked.headCommitIndex, locked.mainTrackCommitIndex), nil
 }
@@ -210,9 +279,99 @@ func (s *Store) GetSession(ctx context.Context, r db.Reader, tenantID uuid.UUID,
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Session{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeSessionNotFound, "agent session not found")
 		}
-		return domain.Session{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to load agent session")
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to load agent session")
 	}
 	return sessionFromGetRow(row), nil
+}
+
+// VerifyRevertClock verifies that the session still exists and matches expected revert_clock.
+func (s *Store) VerifyRevertClock(ctx context.Context, r db.Reader, tenantID uuid.UUID, sessionID public.SessionID, expected int64) error {
+	if err := validateTenantAndSession(tenantID, sessionID); err != nil {
+		return err
+	}
+	if expected < 0 {
+		return invalidField("expected_revert_clock", apperr.ViolationMinValue, "expected_revert_clock must be non-negative")
+	}
+	return s.verifyExpectedRevertClock(ctx, raw.UnwrapReader(r), tenantID, sessionID, &expected)
+}
+
+// GetSessionCreationAdmission checks whether a session already exists and loads the requested
+// tenant provider view in a single read statement for brand-new turn admission.
+func (s *Store) GetSessionCreationAdmission(
+	ctx context.Context,
+	r db.Reader,
+	tenantID uuid.UUID,
+	sessionID public.SessionID,
+	providerID llm.ProviderID,
+) (SessionCreationAdmission, error) {
+	if err := validateTenantAndSession(tenantID, sessionID); err != nil {
+		return SessionCreationAdmission{}, err
+	}
+	row, err := s.q.GetSessionCreationAdmission(ctx, raw.UnwrapReader(r), sqlcgen.GetSessionCreationAdmissionParams{
+		TenantID:   tenantID,
+		SessionID:  sessionID.UUID(),
+		ProviderID: providerID.UUID(),
+	})
+	if err != nil {
+		return SessionCreationAdmission{}, wrapStoreErr(ctx, err, "failed to load session creation admission")
+	}
+	out := SessionCreationAdmission{SessionExists: row.SessionExists}
+	out.Provider, out.HasProvider = decodeOptionalProviderView(
+		row.ProviderID, row.ProviderTenantID, row.DisplayName, row.Protocol,
+		row.ConfigJson, row.ModelsJson, row.AuthMode, row.SecretHint, row.Enabled,
+		row.CreatedAt, row.UpdatedAt,
+	)
+	return out, nil
+}
+
+// GetExistingSessionAdmission loads session header, source receipt existence, optional opening user
+// message check, effective settings, and target provider view in a single MVCC statement.
+func (s *Store) GetExistingSessionAdmission(
+	ctx context.Context,
+	r db.Reader,
+	params ExistingSessionAdmissionParams,
+) (ExistingSessionAdmission, error) {
+	if err := validateTenantAndSession(params.TenantID, params.SessionID); err != nil {
+		return ExistingSessionAdmission{}, err
+	}
+	sourceIDs := params.SourceEventIDs
+	if sourceIDs == nil {
+		sourceIDs = []string{}
+	}
+	row, err := s.q.GetExistingSessionAdmission(ctx, raw.UnwrapReader(r), sqlcgen.GetExistingSessionAdmissionParams{
+		SourceEventIds:     sourceIDs,
+		OpeningMessageID:   strings.TrimSpace(params.OpeningMessageID),
+		TenantID:           params.TenantID,
+		SessionID:          params.SessionID.UUID(),
+		OverrideProviderID: params.OverrideProviderID.UUID(),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ExistingSessionAdmission{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeSessionNotFound, "agent session not found")
+		}
+		return ExistingSessionAdmission{}, wrapStoreErr(ctx, err, "failed to load existing session admission")
+	}
+	return decodeExistingSessionAdmissionRow(row)
+}
+
+// GetTurnSnapshot loads session header, head/main-track indices, projected AgentState, and optional
+// settings/compaction/continuation/usage/opening-input anchors in a single PostgreSQL MVCC statement.
+func (s *Store) GetTurnSnapshot(ctx context.Context, r db.Reader, params TurnSnapshotParams) (TurnSnapshotResult, error) {
+	if err := validateTenantAndSession(params.TenantID, params.SessionID); err != nil {
+		return TurnSnapshotResult{}, err
+	}
+	rows, err := s.q.GetTurnSnapshot(ctx, raw.UnwrapReader(r), sqlcgen.GetTurnSnapshotParams{
+		TenantID:          params.TenantID,
+		AgentSessionID:    params.SessionID.UUID(),
+		StateCommitTypes:  stateHistoryCommitTypeStrings,
+		IncludeSettings:   params.IncludeSettings,
+		IncludeCompaction: params.IncludeCompaction,
+		OpeningMessageID:  strings.TrimSpace(params.OpeningMessageID),
+	})
+	if err != nil {
+		return TurnSnapshotResult{}, wrapStoreErr(ctx, err, "failed to load turn snapshot")
+	}
+	return decodeTurnSnapshotRows(rows)
 }
 
 // FindInput returns the input or control receipt for a source key and whether it was found.
@@ -227,7 +386,7 @@ func (s *Store) FindInput(ctx context.Context, r db.Reader, tenant uuid.UUID, id
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to find session input")
+		return nil, false, wrapStoreErr(ctx, err, "failed to find session input")
 	}
 	record, err := decodeCommitRow(row)
 	if err != nil {
@@ -248,7 +407,7 @@ func (s *Store) RecordedSourceIDs(ctx context.Context, r db.Reader, tenant uuid.
 		TenantID: tenant, AgentSessionID: id.UUID(), SourceEventIds: ids,
 	})
 	if err != nil {
-		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to check session receipts")
+		return nil, wrapStoreErr(ctx, err, "failed to check session receipts")
 	}
 	found := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -281,6 +440,9 @@ func (s *Store) SetRequestInFlight(ctx context.Context, tx db.Tx, expected domai
 		return err
 	}
 	conn := raw.UnwrapTx(tx)
+	if applied, err := s.trySetRequestInFlightFenced(ctx, conn, expected, active); err != nil || applied {
+		return err
+	}
 	locked, err := s.lockAndCheckFence(ctx, conn, expected.TenantID, expected.ID, expected.Fence(), false)
 	if err != nil {
 		return err
@@ -305,7 +467,7 @@ func (s *Store) SetRequestInFlight(ctx context.Context, tx db.Tx, expected domai
 	if err := s.q.SetRequestInFlight(ctx, conn, sqlcgen.SetRequestInFlightParams{
 		TenantID: expected.TenantID, ID: expected.ID.UUID(), RequestInFlight: active, RequestSource: s.controlSource,
 	}); err != nil {
-		return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to update model request status")
+		return wrapStoreErr(ctx, err, "failed to update model request status")
 	}
 	return nil
 }
@@ -338,27 +500,83 @@ func (s *Store) BeginTurn(ctx context.Context, tx db.Tx, params BeginTurnParams)
 	}
 	row, err := s.q.AdvanceTurn(ctx, conn, sqlcgen.AdvanceTurnParams{
 		LeaseTokenHash: s.leaseTokenHash,
+		CommitSeqDelta: 0,
 		Now:            resolveTimestamp(params.Now),
 		TenantID:       params.TenantID,
 		ID:             params.SessionID.UUID(),
 	})
 	if err != nil {
-		return domain.Session{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to advance agent turn")
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to advance agent turn")
 	}
 	return sessionFromModel(row, locked.headCommitIndex, locked.mainTrackCommitIndex), nil
+}
+
+// BeginTurnAndAppendLocked advances turn_clock on a session already locked FOR UPDATE in tx
+// and optionally inserts initial commits in the same transaction without re-locking or issuing
+// a second UPDATE on agent_sessions.
+func (s *Store) BeginTurnAndAppendLocked(
+	ctx context.Context,
+	tx db.Tx,
+	locked LockedSession,
+	expectedClock int64,
+	expectedLeaseHash string,
+	commits []CommitInput,
+	now time.Time,
+) (domain.Session, error) {
+	if err := validateTenantAndSession(locked.Session.TenantID, locked.Session.ID); err != nil {
+		return domain.Session{}, err
+	}
+	if locked.Session.TurnClock != expectedClock {
+		return domain.Session{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session turn clock conflict")
+	}
+	if locked.LeaseTokenHash != expectedLeaseHash {
+		return domain.Session{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session lease conflict")
+	}
+	ts := resolveTimestamp(now)
+	conn := raw.UnwrapTx(tx)
+	commitSeqDelta := int64(0)
+	if len(commits) > 0 {
+		commitSeqDelta = 1
+	}
+	row, err := s.q.AdvanceTurn(ctx, conn, sqlcgen.AdvanceTurnParams{
+		LeaseTokenHash: s.leaseTokenHash,
+		CommitSeqDelta: commitSeqDelta,
+		Now:            ts,
+		TenantID:       locked.Session.TenantID,
+		ID:             locked.Session.ID.UUID(),
+	})
+	if err != nil {
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to advance agent turn")
+	}
+	head := locked.Session.HeadCommitIndex
+	mainTrack := locked.Session.MainTrackCommitIndex
+	if len(commits) == 0 {
+		return sessionFromModel(row, head, mainTrack), nil
+	}
+	nextHead, nextMain, err := s.appendCommitGroupNoTouch(ctx, conn, locked.Session.TenantID, locked.Session.ID, head, mainTrack, commits, ts)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	return sessionFromModel(row, nextHead, nextMain), nil
 }
 
 // LockTurn returns the fenced head under FOR UPDATE, including an already
 // closed turn so the owner can reconcile an uncertain commit.
 func (s *Store) LockTurn(ctx context.Context, tx db.Tx, params StopTurnParams) (domain.Session, error) {
+	locked, err := s.LockTurnState(ctx, tx, params)
+	return locked.Session, err
+}
+
+// LockTurnState returns the fenced head and request dispatch metadata under FOR UPDATE.
+func (s *Store) LockTurnState(ctx context.Context, tx db.Tx, params StopTurnParams) (LockedSession, error) {
 	if err := validateFencedMutation(params.TenantID, params.SessionID, params.Fence); err != nil {
-		return domain.Session{}, err
+		return LockedSession{}, err
 	}
 	locked, err := s.lockAndCheckFence(ctx, raw.UnwrapTx(tx), params.TenantID, params.SessionID, params.Fence, true)
 	if err != nil {
-		return domain.Session{}, err
+		return LockedSession{}, err
 	}
-	return sessionFromModel(locked.session, locked.headCommitIndex, locked.mainTrackCommitIndex), nil
+	return lockedSessionFromState(locked), nil
 }
 
 // StopTurn closes the turn and retires its dispatch under the same fence.
@@ -367,13 +585,18 @@ func (s *Store) StopTurn(ctx context.Context, tx db.Tx, params StopTurnParams) (
 	if err != nil {
 		return domain.Session{}, err
 	}
+	return s.StopTurnLocked(ctx, tx, locked, params.Now)
+}
+
+// StopTurnLocked closes a turn whose session row is already locked and fenced in tx.
+func (s *Store) StopTurnLocked(ctx context.Context, tx db.Tx, locked domain.Session, now time.Time) (domain.Session, error) {
 	row, err := s.q.StopTurn(ctx, raw.UnwrapTx(tx), sqlcgen.StopTurnParams{
-		TenantID: params.TenantID,
-		ID:       params.SessionID.UUID(),
-		Now:      resolveTimestamp(params.Now),
+		TenantID: locked.TenantID,
+		ID:       locked.ID.UUID(),
+		Now:      resolveTimestamp(now),
 	})
 	if err != nil {
-		return domain.Session{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to stop agent turn")
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to stop agent turn")
 	}
 	return sessionFromModel(row, locked.HeadCommitIndex, locked.MainTrackCommitIndex), nil
 }
@@ -386,7 +609,13 @@ func (s *Store) AppendCommitGroup(ctx context.Context, tx db.Tx, params AppendCo
 		return AppendCommitGroupResult{}, err
 	}
 	params.Commits = s.controlInputs(params.Commits)
+	if params.CloseTurn && params.AllowClosedTurn {
+		return AppendCommitGroupResult{}, invalidField("close_turn", apperr.ViolationConflict, "close_turn requires an open turn")
+	}
 	conn := raw.UnwrapTx(tx)
+	if res, applied, fastErr := s.tryAppendCommitGroupFenced(ctx, conn, params); fastErr != nil || applied {
+		return res, fastErr
+	}
 	locked, err := s.lockAndCheckFence(ctx, conn, params.TenantID, params.SessionID, params.Fence, params.AllowClosedTurn)
 	if err != nil {
 		return AppendCommitGroupResult{}, err
@@ -417,6 +646,9 @@ func (s *Store) SettlePendingTools(ctx context.Context, tx db.Tx, params SettleP
 	}
 	params.TrailingCommits = s.controlInputs(params.TrailingCommits)
 	conn := raw.UnwrapTx(tx)
+	if res, applied, fastErr := s.trySettlePendingToolsFenced(ctx, conn, params); fastErr != nil || applied {
+		return res, fastErr
+	}
 	locked, err := s.lockAndCheckFence(ctx, conn, params.TenantID, params.SessionID, params.Fence, params.AllowClosedTurn)
 	if err != nil {
 		return AppendCommitGroupResult{}, err
@@ -538,7 +770,7 @@ func (s *Store) GetCommitExact(ctx context.Context, r db.Reader, params GetCommi
 			CommitIndex:    params.CommitIndex,
 		})
 		if qErr != nil {
-			return nil, apperr.Wrap(qErr, apperr.KindInternal, public.CodeStoreFailed, "failed to load commit group")
+			return nil, wrapStoreErr(ctx, qErr, "failed to load commit group")
 		}
 		return got, nil
 	})
@@ -567,7 +799,7 @@ func (s *Store) ListCommitsRange(ctx context.Context, r db.Reader, params ListCo
 	rows, err := withRevertClockFence(ctx, s, conn, params.TenantID, params.SessionID, params.ExpectedRevertClock, func() ([]sqlcgen.AgentSessionCommit, error) {
 		got, qErr := s.queryCommitsRange(ctx, conn, params)
 		if qErr != nil {
-			return nil, apperr.Wrap(qErr, apperr.KindInternal, public.CodeStoreFailed, "failed to list commits")
+			return nil, wrapStoreErr(ctx, qErr, "failed to list commits")
 		}
 		return got, nil
 	})
@@ -603,7 +835,7 @@ func (s *Store) ListCommitPage(ctx context.Context, r db.Reader, params ListComm
 		AfterCommitIndex: next.AfterCommitIndex, UpToCommitIndex: end,
 	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to find last matching commit group")
+		return nil, nil, wrapStoreErr(ctx, err, "failed to find last matching commit group")
 	}
 	if err := s.verifyExpectedRevertClock(ctx, conn, params.TenantID, params.SessionID, params.ExpectedRevertClock); err != nil {
 		return nil, nil, err
@@ -627,7 +859,7 @@ func (s *Store) ListCommitsInPosSpan(ctx context.Context, r db.Reader, params Li
 	rows, err := withRevertClockFence(ctx, s, conn, params.TenantID, params.SessionID, params.ExpectedRevertClock, func() ([]sqlcgen.AgentSessionCommit, error) {
 		got, qErr := s.queryCommitsInPosSpan(ctx, conn, params)
 		if qErr != nil {
-			return nil, apperr.Wrap(qErr, apperr.KindInternal, public.CodeStoreFailed, "failed to list commits in position span")
+			return nil, wrapStoreErr(ctx, qErr, "failed to list commits in position span")
 		}
 		return got, nil
 	})
@@ -652,7 +884,7 @@ func (s *Store) CountCommitsInRange(ctx context.Context, r db.Reader, params Cou
 	return withRevertClockFence(ctx, s, conn, params.TenantID, params.SessionID, params.ExpectedRevertClock, func() (int64, error) {
 		count, qErr := s.queryCountCommits(ctx, conn, params)
 		if qErr != nil {
-			return 0, apperr.Wrap(qErr, apperr.KindInternal, public.CodeStoreFailed, "failed to count commits")
+			return 0, wrapStoreErr(ctx, qErr, "failed to count commits")
 		}
 		return count, nil
 	})
@@ -707,7 +939,7 @@ func (s *Store) GetStateAt(ctx context.Context, r db.Reader, params GetStateAtPa
 			StateCommitTypes: stateHistoryCommitTypeStrings,
 		})
 		if qErr != nil {
-			return nil, apperr.Wrap(qErr, apperr.KindInternal, public.CodeStoreFailed, "failed to load agent state snapshot")
+			return nil, wrapStoreErr(ctx, qErr, "failed to load agent state snapshot")
 		}
 		return got, nil
 	})
@@ -752,7 +984,7 @@ func (s *Store) requestStatus(ctx context.Context, r db.Reader, tenant uuid.UUID
 		return sqlcgen.GetRequestStatusRow{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeSessionNotFound, "agent session not found")
 	}
 	if err != nil {
-		return sqlcgen.GetRequestStatusRow{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to read model request status")
+		return sqlcgen.GetRequestStatusRow{}, wrapStoreErr(ctx, err, "failed to read model request status")
 	}
 	return status, nil
 }
@@ -814,7 +1046,7 @@ func (s *Store) executeRevertLocked(ctx context.Context, conn raw.DBTX, params R
 		AgentSessionID:    params.SessionID.UUID(),
 		TargetCommitIndex: params.TargetCommitIndex,
 	}); delErr != nil {
-		return domain.Session{}, apperr.Wrap(delErr, apperr.KindInternal, public.CodeStoreFailed, "failed to truncate commits")
+		return domain.Session{}, wrapStoreErr(ctx, delErr, "failed to truncate commits")
 	}
 	now := resolveTimestamp(params.Now)
 	updated, err := s.q.BumpRevertClock(ctx, conn, sqlcgen.BumpRevertClockParams{
@@ -823,7 +1055,7 @@ func (s *Store) executeRevertLocked(ctx context.Context, conn raw.DBTX, params R
 		Now:      now,
 	})
 	if err != nil {
-		return domain.Session{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to increment revert clock")
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to increment revert clock")
 	}
 	normCommits, err := s.buildRevertNormalizationCommits(ctx, conn, params, survivingPending, completedEvidence)
 	if err != nil {
@@ -839,7 +1071,7 @@ func (s *Store) executeRevertLocked(ctx context.Context, conn raw.DBTX, params R
 		AgentSessionID: params.SessionID.UUID(),
 	})
 	if err != nil {
-		return domain.Session{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to read post-revert head indices")
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to read post-revert head indices")
 	}
 	return sessionFromModel(updated, indices.HeadCommitIndex, indices.MainTrackCommitIndex), nil
 }
@@ -882,7 +1114,7 @@ func (s *Store) buildRevertContinuationInvalidation(
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ContinuationInvalidPayload{}, false, nil
 		}
-		return domain.ContinuationInvalidPayload{}, false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to inspect retained continuation")
+		return domain.ContinuationInvalidPayload{}, false, wrapStoreErr(ctx, err, "failed to inspect retained continuation")
 	}
 	if domain.CommitType(row.CommitType) != domain.CommitTypeContinuation {
 		return domain.ContinuationInvalidPayload{}, false, nil
@@ -946,7 +1178,7 @@ func (s *Store) loadSurvivingPendingTools(
 		StateCommitTypes: stateHistoryCommitTypeStrings,
 	})
 	if err != nil {
-		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to inspect retained pending state")
+		return nil, wrapStoreErr(ctx, err, "failed to inspect retained pending state")
 	}
 	st, err := projectStateSnapshotRows(rows)
 	if err != nil {
@@ -982,7 +1214,7 @@ func (s *Store) scanCommitGroupsByTypes(
 			GroupLimit: s.defaultPageSize,
 		})
 		if err != nil {
-			return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, scanErrMsg)
+			return wrapStoreErr(ctx, err, scanErrMsg)
 		}
 		if len(rows) == 0 {
 			return nil
@@ -1032,7 +1264,7 @@ func (s *Store) rejectExistingToolInstanceIDs(
 		InstanceIds:    instanceIDs,
 	})
 	if err != nil {
-		return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to check tool instance history")
+		return wrapStoreErr(ctx, err, "failed to check tool instance history")
 	}
 	if exists {
 		return apperr.Wrap(

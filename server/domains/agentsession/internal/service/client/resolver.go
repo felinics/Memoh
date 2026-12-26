@@ -77,7 +77,7 @@ func (s *Service) storedACPEnvironment(ctx context.Context, tenantID uuid.UUID, 
 		return "", apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "LLM provider persistence is not configured")
 	}
 	var rec store.ProviderView
-	err := s.tenantTx.WithinTenantRead(ctx, tenantID, func(txCtx context.Context, reader db.Reader) error {
+	err := db.SingleTenantRead(ctx, s.tenantTx, tenantID, func(txCtx context.Context, reader db.Reader) error {
 		var loadErr error
 		rec, loadErr = s.store.GetProvider(txCtx, reader, tenantID, id)
 		return loadErr
@@ -103,8 +103,11 @@ func (s *Service) resolveStoredTarget(ctx context.Context, tenantID uuid.UUID, p
 	if s.tenantTx == nil || s.store == nil {
 		return domain.ResolvedTarget{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "LLM provider persistence is not configured")
 	}
+	if s.cache != nil && s.cache.active.Load() {
+		return s.resolveStoredTargetCached(ctx, tenantID, providerID)
+	}
 	var rec store.ProviderRecord
-	err := s.tenantTx.WithinTenantRead(ctx, tenantID, func(txCtx context.Context, reader db.Reader) error {
+	err := db.SingleTenantRead(ctx, s.tenantTx, tenantID, func(txCtx context.Context, reader db.Reader) error {
 		var loadErr error
 		rec, loadErr = s.store.GetProviderForResolution(txCtx, reader, tenantID, providerID)
 		return loadErr

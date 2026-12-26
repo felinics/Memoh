@@ -109,6 +109,7 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 	clientSvc := client.New(client.Dependencies{
 		TenantTx:                   deps.TenantTx,
 		Store:                      st,
+		Redis:                      deps.Redis,
 		Keyring:                    keyring,
 		Wire:                       wireExec,
 		TargetResolver:             deps.Extension.TargetResolver,
@@ -132,8 +133,9 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 			filled, err := wireExec.FillContextWindows(ctx, source, catalog)
 			return filled, client.MapWireError(err)
 		},
-		Logger: deps.Logger,
-		Now:    deps.Now,
+		OnProviderChanged: clientSvc.InvalidateProvider,
+		Logger:            deps.Logger,
+		Now:               deps.Now,
 	})
 }
 
@@ -161,11 +163,14 @@ func New(cfg Config, deps Dependencies) *Module {
 	var enqueue domain.WakeupHandler
 	if deps.Redis.Enabled() && deps.WakeupEnqueuer != nil {
 		turns = store.NewTurnStore(deps.Redis)
-		enqueue = agentjobs.NewWakeupEnqueuer(deps.WakeupEnqueuer, wakeupConfig.WakeupMaxAttempts).Dispatch
+		wakeups := agentjobs.NewWakeupEnqueuer(deps.WakeupEnqueuer, wakeupConfig.WakeupMaxAttempts).WithNudger(func(ctx context.Context, req domain.WakeupRequest) {
+			_ = turns.PushWakeupNudge(ctx, store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID})
+		})
+		enqueue = wakeups.Dispatch
 	}
 	if deps.Worker {
 		if turns != nil && enqueue != nil && deps.TenantTx != nil {
-			m.runner = runner.New(deps.TenantTx, st, client.WorkerModels(clientSvc), turns, enqueue, deps.Logger, wakeupConfig.WakeupWorkers)
+			m.runner = runner.New(deps.TenantTx, st, client.WorkerModels(clientSvc), turns, enqueue, deps.Logger, wakeupConfig.MaxActiveTurns)
 		}
 	} else {
 		op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).WithCursorSealer(deps.CursorSealer)

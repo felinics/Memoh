@@ -141,6 +141,12 @@ type (
 	singleTenantReadRunner interface {
 		singleTenantRead(ctx context.Context, tenantID uuid.UUID, fn func(ctx context.Context, r Reader) error) error
 	}
+	tenantReadOptsRunner interface {
+		withinTenantReadOpts(ctx context.Context, tenantID uuid.UUID, opts *TxOptions, fn func(ctx context.Context, r Reader) error) error
+	}
+	tenantReadUnwrapper interface {
+		UnwrapTenantRead() TenantTransactor
+	}
 	singleActorReadRunner interface {
 		singleActorRead(ctx context.Context, actorID uuid.UUID, fn func(ctx context.Context, r GlobalReader) error) error
 	}
@@ -148,6 +154,20 @@ type (
 		singleGlobalRead(ctx context.Context, opts *TxOptions, fn func(ctx context.Context, r GlobalReader) error) error
 	}
 )
+
+func unwrapTenantRead(tx TenantTransactor) TenantTransactor {
+	for {
+		u, ok := tx.(tenantReadUnwrapper)
+		if !ok {
+			return tx
+		}
+		inner := u.UnwrapTenantRead()
+		if inner == nil || inner == tx {
+			return tx
+		}
+		tx = inner
+	}
+}
 
 // SingleTenantRead executes a single-statement READ ONLY tenant-scoped FORCE RLS query.
 // When tx is backed by *Pool, BEGIN READ ONLY, scope set_config, the query, and COMMIT are pipelined
@@ -158,10 +178,28 @@ func SingleTenantRead(
 	tenantID uuid.UUID,
 	fn func(ctx context.Context, r Reader) error,
 ) error {
-	if sr, ok := tx.(singleTenantReadRunner); ok {
+	base := unwrapTenantRead(tx)
+	if sr, ok := base.(singleTenantReadRunner); ok {
 		return sr.singleTenantRead(ctx, tenantID, fn)
 	}
-	return tx.WithinTenantRead(ctx, tenantID, fn)
+	return base.WithinTenantRead(ctx, tenantID, fn)
+}
+
+// WithinTenantReadOpts executes fn inside a READ ONLY tenant-scoped FORCE RLS transaction with
+// optional isolation level and statement timeout (for example IsoRepeatableRead for multi-query snapshots).
+// When tx is backed by *Pool, BEGIN <iso>, READ ONLY and scope set_config are pipelined with the first query.
+func WithinTenantReadOpts(
+	ctx context.Context,
+	tx TenantTransactor,
+	tenantID uuid.UUID,
+	opts *TxOptions,
+	fn func(ctx context.Context, r Reader) error,
+) error {
+	base := unwrapTenantRead(tx)
+	if rr, ok := base.(tenantReadOptsRunner); ok {
+		return rr.withinTenantReadOpts(ctx, tenantID, opts, fn)
+	}
+	return base.WithinTenantRead(ctx, tenantID, fn)
 }
 
 // SingleActorRead executes a single-statement READ ONLY actor-scoped FORCE RLS query in one DB round trip

@@ -41,4 +41,17 @@ type ProviderTurn struct {
 	LoadPrefix func(context.Context, *WorkspaceCwd) (string, error)
 	// ResolveMedia resolves storage keys in one tenant-scoped batch to data or public URLs.
 	ResolveMedia func(context.Context, uuid.UUID, []string) (map[string]string, error)
+	// BeforeTerminalCommit optionally seals Redis coordination before committing a terminal
+	// Completed.Success output. When it returns closeTurn=true, the commit transaction closes
+	// turn_open atomically in the same PostgreSQL write.
+	BeforeTerminalCommit func(context.Context) (closeTurn bool, err error)
+	// OnTurnClosed reports that the terminal commit atomically closed turn_open in PostgreSQL.
+	OnTurnClosed func()
+	// EnableTurnCache enables per-turn in-memory snapshot and commit history reuse across
+	// inference and tool steps owned by this lease. Every PostgreSQL write remains fenced.
+	EnableTurnCache bool
+	// InitialSession and InitialCommits optionally seed a newly opened turn's cache with the
+	// commit_index=1 group created atomically by CreateSessionAndOpenTurn.
+	InitialSession *Session
+	InitialCommits []CommitRecord
 }

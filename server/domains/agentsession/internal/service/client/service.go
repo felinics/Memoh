@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
 const (
@@ -45,6 +46,7 @@ type WireExecutor interface {
 type Dependencies struct {
 	TenantTx                   db.TenantTransactor
 	Store                      *store.Store
+	Redis                      *redis.Client
 	Keyring                    *crypto.Keyring
 	Wire                       WireExecutor
 	TargetResolver             spi.TargetResolver
@@ -58,6 +60,8 @@ type Dependencies struct {
 type Service struct {
 	tenantTx      db.TenantTransactor
 	store         *store.Store
+	redis         *redis.Client
+	cache         *providerCache
 	keyring       *crypto.Keyring
 	hostResolver  spi.TargetResolver
 	wire          WireExecutor
@@ -90,6 +94,8 @@ func New(deps Dependencies) *Service {
 	return &Service{
 		tenantTx:      deps.TenantTx,
 		store:         deps.Store,
+		redis:         deps.Redis,
+		cache:         newProviderCache(deps.Redis),
 		keyring:       deps.Keyring,
 		hostResolver:  deps.TargetResolver,
 		wire:          deps.Wire,

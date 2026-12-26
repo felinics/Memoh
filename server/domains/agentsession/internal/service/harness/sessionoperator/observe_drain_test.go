@@ -3,6 +3,8 @@ package sessionoperator
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -103,5 +105,264 @@ func TestDrainDetachesDisplayWithoutStoppingTurn(t *testing.T) {
 	result, err := next.watch(request, key, id, offset, func(op.Event) error { return errors.New("replayed delivered frame") })
 	if err != nil || offset == "" || result.CompletedTurnClock == nil || *result.CompletedTurnClock != 1 {
 		t.Fatalf("settlement after drain: %+v, %v", result, err)
+	}
+}
+
+func TestWatchTurnSharedFanoutHub(t *testing.T) {
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	svc := New(nil, nil, turns, nil, nil)
+	ctx := t.Context()
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	id := uuid.NewV7().String()
+	if _, err := turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: id, Payload: `{"text":"hello"}`}); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := turns.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t %v", ok, err)
+	}
+	if err = turns.Ack(ctx, lease, id); err != nil {
+		t.Fatal(err)
+	}
+
+	const watchers = 3
+	gotTexts := make([][]string, watchers)
+	gotClocks := make([]int64, watchers)
+	errs := make([]error, watchers)
+	var wg sync.WaitGroup
+	for i := range watchers {
+		wg.Go(func() {
+			watchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			res, wErr := svc.watch(watchCtx, key, id, "", func(ev op.Event) error {
+				if d, isDelta := ev.Content.(op.TextDelta); isDelta {
+					gotTexts[i] = append(gotTexts[i], d.Text)
+				}
+				return nil
+			})
+			errs[i] = wErr
+			if res.CompletedTurnClock != nil {
+				gotClocks[i] = *res.CompletedTurnClock
+			}
+		})
+	}
+	if err = turns.AppendBatch(ctx, lease, id,
+		`{"request":1,"text":"chunk-1"}`,
+		`{"request":1,"text":"chunk-2"}`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err = turns.Append(ctx, lease, id, `{"request":1,"text":"chunk-3"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	wantTexts := []string{"chunk-1", "chunk-2", "chunk-3"}
+	for i := range watchers {
+		if errs[i] != nil {
+			t.Fatalf("watcher %d err = %v", i, errs[i])
+		}
+		if gotClocks[i] != 1 {
+			t.Fatalf("watcher %d clock = %d, want 1", i, gotClocks[i])
+		}
+		if !slices.Equal(gotTexts[i], wantTexts) {
+			t.Fatalf("watcher %d texts = %v, want %v", i, gotTexts[i], wantTexts)
+		}
+	}
+}
+
+func TestWatchTurnSharedFanoutHubOverflowFallback(t *testing.T) {
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	svc := New(nil, nil, turns, nil, nil)
+	svc.streams.maxFrames = 2
+	ctx := t.Context()
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	id := uuid.NewV7().String()
+	if _, err := turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: id, Payload: `{"text":"hello"}`}); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := turns.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t %v", ok, err)
+	}
+	if err = turns.Ack(ctx, lease, id); err != nil {
+		t.Fatal(err)
+	}
+
+	const watchers = 3
+	gotTexts := make([][]string, watchers)
+	gotClocks := make([]int64, watchers)
+	errs := make([]error, watchers)
+	var wg sync.WaitGroup
+	for i := range watchers {
+		wg.Go(func() {
+			watchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			res, wErr := svc.watch(watchCtx, key, id, "", func(ev op.Event) error {
+				if d, isDelta := ev.Content.(op.TextDelta); isDelta {
+					gotTexts[i] = append(gotTexts[i], d.Text)
+				}
+				return nil
+			})
+			errs[i] = wErr
+			if res.CompletedTurnClock != nil {
+				gotClocks[i] = *res.CompletedTurnClock
+			}
+		})
+	}
+	if err = turns.AppendBatch(ctx, lease, id,
+		`{"request":1,"text":"c1"}`,
+		`{"request":1,"text":"c2"}`,
+		`{"request":1,"text":"c3"}`,
+		`{"request":1,"text":"c4"}`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	wantTexts := []string{"c1", "c2", "c3", "c4"}
+	for i := range watchers {
+		if errs[i] != nil {
+			t.Fatalf("watcher %d err = %v", i, errs[i])
+		}
+		if gotClocks[i] != 1 {
+			t.Fatalf("watcher %d clock = %d, want 1", i, gotClocks[i])
+		}
+		if !slices.Equal(gotTexts[i], wantTexts) {
+			t.Fatalf("watcher %d texts = %v, want %v", i, gotTexts[i], wantTexts)
+		}
+	}
+}
+
+func TestWatchTurnSharedFanoutHubLeaderCancelHandsOffRead(t *testing.T) {
+	t.Run("cancel_after_subscribe_before_read", func(t *testing.T) {
+		verifyLeaderCancelHandsOffRead(t, false)
+	})
+	t.Run("cancel_after_sub_next_before_read", func(t *testing.T) {
+		verifyLeaderCancelHandsOffRead(t, true)
+	})
+}
+
+func setupActiveTurnForWatch(t *testing.T) (*store.TurnStore, *Operator, store.TurnKey, string, store.TurnLease) {
+	t.Helper()
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	svc := New(nil, nil, turns, nil, nil)
+	ctx := t.Context()
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	id := uuid.NewV7().String()
+	if _, err := turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: id, Payload: `{"text":"hello"}`}); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := turns.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t %v", ok, err)
+	}
+	if err = turns.Ack(ctx, lease, id); err != nil {
+		t.Fatal(err)
+	}
+	return turns, svc, key, id, lease
+}
+
+func publishHandoffFinish(t *testing.T, turns *store.TurnStore, lease store.TurnLease, id string) {
+	t.Helper()
+	ctx := t.Context()
+	if err := turns.Append(ctx, lease, id, `{"request":1,"text":"handoff"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func verifyLeaderCancelHandsOffRead(t *testing.T, afterSubNext bool) {
+	t.Helper()
+	turns, svc, key, id, lease := setupActiveTurnForWatch(t)
+	ctx := t.Context()
+
+	entry, joined := svc.streams.acquire(key, id)
+	if !joined {
+		t.Fatal("leader failed to join stream hub")
+	}
+	idx := 0
+	if afterSubNext {
+		if step := entry.nextStep(&idx); !step.pull {
+			t.Fatalf("initial step = %+v, want pull=true", step)
+		}
+		if err := entry.pullOnce(ctx, key, id, turns); err != nil {
+			t.Fatalf("initial pullOnce: %v", err)
+		}
+	}
+	if step := entry.nextStep(&idx); !step.pull {
+		t.Fatalf("leader step = %+v, want pull=true", step)
+	}
+	if afterSubNext {
+		publishHandoffFinish(t, turns, lease, id)
+	}
+	ready, err := entry.preparePull(ctx, key, id, turns)
+	if err != nil || !ready {
+		t.Fatalf("leader preparePull = (%t, %v), want (true, nil)", ready, err)
+	}
+	if !afterSubNext {
+		publishHandoffFinish(t, turns, lease, id)
+		_, _ = entry.sub.Next(ctx)
+		_ = entry.sub.Drain()
+	}
+
+	followerDone := make(chan struct{})
+	var (
+		followerTexts []string
+		followerRes   op.Settlement
+		followerErr   error
+	)
+	go func() {
+		defer close(followerDone)
+		watchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		followerRes, followerErr = svc.watch(watchCtx, key, id, "", func(ev op.Event) error {
+			if d, isDelta := ev.Content.(op.TextDelta); isDelta {
+				followerTexts = append(followerTexts, d.Text)
+			}
+			return nil
+		})
+	}()
+
+	waitForEntryRefs(t, &svc.streams, entry, 2)
+	entry.releaseReader()
+	svc.streams.release(ctx, svc, key, id, entry)
+
+	select {
+	case <-followerDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("follower hung after leader canceled before turns.Read")
+	}
+	if followerErr != nil {
+		t.Fatalf("follower err = %v, want nil", followerErr)
+	}
+	if followerRes.CompletedTurnClock == nil || *followerRes.CompletedTurnClock != 1 {
+		t.Fatalf("follower settlement = %+v, want clock=1", followerRes)
+	}
+	if !slices.Equal(followerTexts, []string{"handoff"}) {
+		t.Fatalf("follower texts = %v, want [handoff]", followerTexts)
+	}
+}
+
+func waitForEntryRefs(t *testing.T, hub *streamHub, entry *streamEntry, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		refs := entry.refs
+		hub.mu.Unlock()
+		if refs >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for stream entry refs >= %d", want)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

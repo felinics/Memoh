@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -13,10 +14,28 @@ import (
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
 
+type multiDeltaMachine struct {
+	domain.AgentStateMachine
+	events []struct {
+		head  int64
+		event llm.StreamEvent
+	}
+	err error
+}
+
 type previewMachine struct {
 	domain.AgentStateMachine
 	delta string
 	err   error
+}
+
+func (m multiDeltaMachine) RequestLLM(_ context.Context, onDelta domain.DeltaHandler) (int64, error) {
+	for _, item := range m.events {
+		if err := onDelta(item.head, item.event); err != nil {
+			return 0, err
+		}
+	}
+	return 41, m.err
 }
 
 func (m previewMachine) RequestLLM(_ context.Context, onDelta domain.DeltaHandler) (int64, error) {
@@ -26,6 +45,42 @@ func (m previewMachine) RequestLLM(_ context.Context, onDelta domain.DeltaHandle
 		}
 	}
 	return 41, m.err
+}
+
+func TestPreviewTextDeltaCoalescing(t *testing.T) {
+	t.Parallel()
+	big := strings.Repeat("x", previewFlushBytes)
+	m := multiDeltaMachine{
+		events: []struct {
+			head  int64
+			event llm.StreamEvent
+		}{
+			{40, llm.TextDeltaEvent{OutputIndex: 0, Text: "first"}},
+			{40, llm.TextDeltaEvent{OutputIndex: 0, Text: " a"}},
+			{40, llm.TextDeltaEvent{OutputIndex: 0, Text: " b"}},
+			{40, llm.TextDeltaEvent{OutputIndex: 1, Text: "other-idx"}},
+			{40, llm.TextDeltaEvent{OutputIndex: 1, Text: big}},
+			{40, llm.TextDeltaEvent{OutputIndex: 1, Text: "tail"}},
+		},
+	}
+	var got []op.Event
+	err := streamReply(t.Context(), m, 2, func(_ context.Context, event op.Event) error {
+		got = append(got, event)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("streamReply: %v", err)
+	}
+	want := []op.Event{
+		{RequestIndex: 2, Content: op.TextDelta{RequestBaseCommitIndex: 40, OutputIndex: 0, Text: "first"}},
+		{RequestIndex: 2, Content: op.TextDelta{RequestBaseCommitIndex: 40, OutputIndex: 0, Text: " a b"}},
+		{RequestIndex: 2, Content: op.TextDelta{RequestBaseCommitIndex: 40, OutputIndex: 1, Text: "other-idx" + big}},
+		{RequestIndex: 2, Content: op.TextDelta{RequestBaseCommitIndex: 40, OutputIndex: 1, Text: "tail"}},
+		{RequestIndex: 2, CommitIndex: 41, Content: op.RequestCommitted{}},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("coalesced events = %#v\nwant = %#v", got, want)
+	}
 }
 
 func TestPreviewRequestBoundary(t *testing.T) {

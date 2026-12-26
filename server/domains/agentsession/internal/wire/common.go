@@ -36,6 +36,8 @@ const (
 	defaultRequestTimeout        = 60 * time.Second
 	defaultResponseHeaderTimeout = 60 * time.Second
 	defaultStreamIdleTimeout     = 120 * time.Second
+	wireMaxIdleConns             = 1024
+	wireMaxIdleConnsPerHost      = 512
 	maxSSEEventSize              = 8 << 20
 	maxErrorBodyBytes            = 64 << 10
 	maxErrorMessageLen           = 512
@@ -150,7 +152,7 @@ type idleTimeoutReader struct {
 	mu       sync.Mutex
 	closed   bool
 	armed    bool
-	gen      uint64
+	deadline time.Time
 	timer    *time.Timer
 
 	// Only SSE carries unused read time across chunks until a substantive event.
@@ -186,11 +188,15 @@ func NewExecutor(opts Options) *Executor {
 	officialCfg := httpclient.DefaultTrustedConfig()
 	officialCfg.Timeout = 0
 	officialCfg.ResponseHeaderTimeout = hdrTimeout
+	officialCfg.MaxIdleConns = wireMaxIdleConns
+	officialCfg.MaxIdleConnsPerHost = wireMaxIdleConnsPerHost
 	officialCfg.DisableRedirects = true
 
 	customCfg := httpclient.DefaultUntrustedConfig()
 	customCfg.Timeout = 0
 	customCfg.ResponseHeaderTimeout = hdrTimeout
+	customCfg.MaxIdleConns = wireMaxIdleConns
+	customCfg.MaxIdleConnsPerHost = wireMaxIdleConnsPerHost
 	customCfg.DisableRedirects = true
 
 	exec.officialClient = httpclient.NewExternal(officialCfg, otelOpts...)
@@ -748,7 +754,6 @@ func (r *idleTimeoutReader) Close() error {
 	r.mu.Lock()
 	r.closed = true
 	r.armed = false
-	r.gen++
 	if r.timer != nil {
 		r.timer.Stop()
 		r.timer = nil
@@ -764,32 +769,32 @@ func (r *idleTimeoutReader) arm(timeout time.Duration) {
 		return
 	}
 	r.armed = true
-	r.gen++
-	gen := r.gen
-	if r.timer != nil {
-		r.timer.Stop()
+	r.deadline = time.Now().Add(timeout)
+	if r.timer == nil {
+		r.timer = time.AfterFunc(timeout, r.onTimeout)
+		return
 	}
-	r.timer = time.AfterFunc(timeout, func() {
-		r.mu.Lock()
-		if r.closed || !r.armed || r.gen != gen {
-			r.mu.Unlock()
-			return
-		}
-		r.armed = false
-		r.timedOut.Store(true)
+	r.timer.Reset(timeout)
+}
+
+func (r *idleTimeoutReader) onTimeout() {
+	r.mu.Lock()
+	if r.closed || !r.armed || time.Until(r.deadline) > 0 {
 		r.mu.Unlock()
-		_ = r.body.Close()
-	})
+		return
+	}
+	r.armed = false
+	r.timedOut.Store(true)
+	r.mu.Unlock()
+	_ = r.body.Close()
 }
 
 func (r *idleTimeoutReader) disarm() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.armed = false
-	r.gen++
 	if r.timer != nil {
 		r.timer.Stop()
-		r.timer = nil
 	}
 }
 

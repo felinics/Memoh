@@ -41,7 +41,7 @@ func (s *Store) SetConversationOwner(ctx context.Context, tx db.Tx, tenant, acto
 		TenantID: tenant, ID: id.UUID(), OwnerID: actor, ConversationID: conversation,
 	})
 	if err != nil {
-		return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to assign conversation owner")
+		return wrapStoreErr(ctx, err, "failed to assign conversation owner")
 	}
 	if n != 1 {
 		return apperr.New(apperr.KindConflict, public.CodeClockConflict, "conversation ownership changed")
@@ -77,7 +77,7 @@ func (s *Store) ListOwnedConversations(ctx context.Context, r db.Reader, tenant,
 		})
 	}
 	if err != nil {
-		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list conversations")
+		return nil, wrapStoreErr(ctx, err, "failed to list conversations")
 	}
 	items := make([]OwnedConversation, 0, len(rows))
 	for _, row := range rows {
@@ -101,7 +101,7 @@ func (s *Store) ConversationPreviews(ctx context.Context, r db.Reader, tenant, a
 		TenantID: tenant, OwnerID: actor, SessionIds: ids,
 	})
 	if err != nil {
-		return nil, false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to load conversation previews")
+		return nil, false, wrapStoreErr(ctx, err, "failed to load conversation previews")
 	}
 	out := make(map[uuid.UUID]string, len(rows))
 	for _, row := range rows {
@@ -119,7 +119,7 @@ func (s *Store) SumConversationUsage(ctx context.Context, r db.Reader, tenant uu
 		TenantID: tenant, AgentSessionID: id.UUID(), AfterCommitIndex: after, UpToCommitIndex: upTo,
 	})
 	if err != nil {
-		return ConversationUsage{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to read conversation usage")
+		return ConversationUsage{}, wrapStoreErr(ctx, err, "failed to read conversation usage")
 	}
 	return ConversationUsage{
 		RequestCount: row.RequestCount, InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,

@@ -96,7 +96,7 @@ func (s *step) restoreSummaryOrigin(ctx context.Context, reader db.Reader, rows 
 		if !slices.ContainsFunc(p.RetainedItems, needsCheckpointOrigin) {
 			return nil
 		}
-		rec, err := s.Latest(ctx, reader, domain.CommitTypeSnapshotLlmSettings, s.Checkpoint.CommitIndex)
+		rec, err := s.LatestInSnapshot(ctx, reader, domain.CommitTypeSnapshotLlmSettings, s.Checkpoint.CommitIndex)
 		if err != nil {
 			return err
 		}
@@ -146,10 +146,21 @@ func (s *step) readHistory(ctx context.Context, incremental bool, media *mediaKe
 	boundary := s.Checkpoint.Pos()
 	if incremental {
 		boundary = s.Continuation.Pos()
+	} else if cached, ok := s.Owner.CachedHistory(s.Session.HeadCommitIndex, boundary); ok {
+		if s.Settings.Protocol == llm.ProtocolResponses {
+			s.portableThrough = rejectedPrefix(cached)
+		}
+		if err := s.resolveMedia(ctx, cached, media); err != nil {
+			return nil, err
+		}
+		return cached, nil
 	}
 	var records []domain.CommitRecord
-	err := s.Owner.Tx.WithinTenantRead(ctx, s.Session.TenantID, func(ctx context.Context, reader db.Reader) error {
-		rows, err := s.ReadRange(ctx, reader, max(boundary.CommitIndex-1, 0), s.Session.HeadCommitIndex)
+	err := db.WithinTenantReadOpts(ctx, s.Owner.Tx, s.Session.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, reader db.Reader) error {
+		if err := s.Owner.Store.VerifyRevertClock(ctx, reader, s.Session.TenantID, s.Session.ID, s.Session.RevertClock); err != nil {
+			return err
+		}
+		rows, err := s.ReadRangeInSnapshot(ctx, reader, max(boundary.CommitIndex-1, 0), s.Session.HeadCommitIndex)
 		if err != nil {
 			return err
 		}
@@ -168,6 +179,9 @@ func (s *step) readHistory(ctx context.Context, incremental bool, media *mediaKe
 	})
 	if err != nil {
 		return nil, err
+	}
+	if !incremental {
+		s.Owner.SeedFromHistoryRead(s.Snapshot, records)
 	}
 	if err := s.resolveMedia(ctx, records, media); err != nil {
 		return nil, err

@@ -15,6 +15,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
+var errStaleCache = errors.New("agentcore: cached turn snapshot superseded before dispatch")
+
 // A new checkpoint changes the replay window, not the retry budget or the
 // upstream's rejection of server-side storage for this inference.
 type inference struct {
@@ -45,6 +47,10 @@ func (r *Provider) RequestLLM(ctx context.Context, onDelta domain.DeltaHandler) 
 			s.profile.Stateful = false
 		}
 		next, compacted, err := s.infer(ctx, model, &call)
+		if errors.Is(err, errStaleCache) {
+			r.InvalidateCache()
+			continue
+		}
 		if err != nil || !compacted {
 			return next, err
 		}
@@ -165,6 +171,9 @@ func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.Strea
 		return llm.StreamResult{}, err
 	}
 	if err := s.setRequestInFlight(ctx, true); err != nil {
+		if s.fromCache && isClockConflict(err) {
+			return llm.StreamResult{}, errStaleCache
+		}
 		return llm.StreamResult{}, err
 	}
 	out.baseIndex = s.Session.HeadCommitIndex
@@ -233,6 +242,7 @@ func (s *step) streamRequest(input []llm.InputItem, continuationID string) llm.S
 
 // Only our own rejection record may advance the fixed head before redispatch.
 func (s *step) commitRejection(ctx context.Context, payload domain.CommitPayload) error {
+	s.Owner.InvalidateCache()
 	index, err := s.appendGroup(ctx, []domain.CommitPayload{payload})
 	if err != nil {
 		return err
@@ -265,6 +275,7 @@ func (s *step) backoff(ctx context.Context) error {
 }
 
 func (s *step) failRequest(ctx context.Context, err error) (int64, error) {
+	s.Owner.InvalidateCache()
 	const notice = "The provider could not complete the request."
 	index, writeErr := s.appendGroup(ctx, []domain.CommitPayload{
 		domain.FailureNoticePayload{Message: notice},
@@ -294,4 +305,9 @@ func (o *output) accept(event llm.StreamEvent) error {
 		return o.onDelta(o.baseIndex, event)
 	}
 	return nil
+}
+
+func isClockConflict(err error) bool {
+	ae, ok := errors.AsType[*apperr.Error](err)
+	return ok && ae.Code == public.CodeClockConflict
 }

@@ -315,6 +315,8 @@ type Session struct {
 	HeadCommitIndex int64
 	// MainTrackCommitIndex is the highest committed logical index excluding non-main-track commit types.
 	MainTrackCommitIndex int64
+	// CommitSeq is the monotonic per-session commit-mutation sequence stored on agent_sessions.
+	CommitSeq int64
 	// CreatedAt is the UTC creation timestamp of the session.
 	CreatedAt time.Time
 	// UpdatedAt is the UTC timestamp of the latest session or commit mutation.

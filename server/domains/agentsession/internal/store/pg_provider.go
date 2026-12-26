@@ -42,7 +42,7 @@ func (s *Store) CreateProvider(ctx context.Context, tx db.Tx, rec ProviderRecord
 		UpdatedAt:        rec.UpdatedAt,
 	})
 	if err != nil {
-		return ProviderView{}, mapStoreErr(err, "failed to create LLM provider")
+		return ProviderView{}, mapStoreErr(ctx, err, "failed to create LLM provider")
 	}
 	return toProviderView(row), nil
 }
@@ -54,7 +54,7 @@ func (s *Store) GetProvider(ctx context.Context, r db.Reader, tenantID uuid.UUID
 		ID:       providerID.UUID(),
 	})
 	if err != nil {
-		return ProviderView{}, mapStoreErr(err, "failed to load LLM provider")
+		return ProviderView{}, mapStoreErr(ctx, err, "failed to load LLM provider")
 	}
 	return toProviderView(row), nil
 }
@@ -66,7 +66,7 @@ func (s *Store) GetProviderForResolution(ctx context.Context, r db.Reader, tenan
 		ID:       providerID.UUID(),
 	})
 	if err != nil {
-		return ProviderRecord{}, mapStoreErr(err, "failed to load LLM provider")
+		return ProviderRecord{}, mapStoreErr(ctx, err, "failed to load LLM provider")
 	}
 	return toProviderRecord(row), nil
 }
@@ -78,7 +78,7 @@ func (s *Store) GetProviderForUpdate(ctx context.Context, tx db.Tx, tenantID uui
 		ID:       providerID.UUID(),
 	})
 	if err != nil {
-		return ProviderRecord{}, mapStoreErr(err, "failed to lock LLM provider")
+		return ProviderRecord{}, mapStoreErr(ctx, err, "failed to lock LLM provider")
 	}
 	return toProviderRecord(row), nil
 }
@@ -98,7 +98,7 @@ func (s *Store) UpdateProvider(ctx context.Context, tx db.Tx, rec ProviderRecord
 		UpdatedAt:        rec.UpdatedAt,
 	})
 	if err != nil {
-		return ProviderView{}, mapStoreErr(err, "failed to update LLM provider")
+		return ProviderView{}, mapStoreErr(ctx, err, "failed to update LLM provider")
 	}
 	return toProviderView(row), nil
 }
@@ -110,7 +110,7 @@ func (s *Store) DeleteProvider(ctx context.Context, tx db.Tx, tenantID uuid.UUID
 		ID:       providerID.UUID(),
 	})
 	if err != nil {
-		return false, mapStoreErr(err, "failed to delete LLM provider")
+		return false, mapStoreErr(ctx, err, "failed to delete LLM provider")
 	}
 	return n > 0, nil
 }
@@ -126,7 +126,7 @@ func (s *Store) ListProviders(ctx context.Context, r db.Reader, q ProviderListQu
 			PageLimit: q.PageLimit,
 		})
 		if err != nil {
-			return nil, mapStoreErr(err, "failed to list LLM providers")
+			return nil, mapStoreErr(ctx, err, "failed to list LLM providers")
 		}
 		return mapProviderViewRows(rows), nil
 	}
@@ -140,7 +140,7 @@ func (s *Store) ListProviders(ctx context.Context, r db.Reader, q ProviderListQu
 			PageLimit: q.PageLimit,
 		})
 		if err != nil {
-			return nil, mapStoreErr(err, "failed to list LLM providers")
+			return nil, mapStoreErr(ctx, err, "failed to list LLM providers")
 		}
 		return mapProviderViewRows(rows), nil
 	}
@@ -153,7 +153,7 @@ func (s *Store) ListProviders(ctx context.Context, r db.Reader, q ProviderListQu
 		PageLimit: q.PageLimit,
 	})
 	if err != nil {
-		return nil, mapStoreErr(err, "failed to list LLM providers")
+		return nil, mapStoreErr(ctx, err, "failed to list LLM providers")
 	}
 	return mapProviderViewRows(rows), nil
 }
@@ -201,7 +201,13 @@ func mapProviderViewRows[R providerViewRow](rows []R) []ProviderView {
 	return out
 }
 
-func mapStoreErr(err error, msg string) error {
+func mapStoreErr(ctx context.Context, err error, msg string) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if ctx.Err() != nil && isPGCode(err, pgerrcode.QueryCanceled) {
+		return ctx.Err()
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return apperr.New(apperr.KindNotFound, llm.CodeProviderNotFound, "LLM provider not found")
 	}

@@ -48,7 +48,7 @@ local conflict = previous and (original ~= digest or previous ~= expected)
 local consumed = previous and (clock or alias or redis.call("HGET", state, "current") == id)
 `
 
-var inspect = rueidis.NewLuaScript(sessionKeys + `
+const inspectBody = `
 local current, cancel, phase, version = unpack(redis.call("HMGET", state, "current", "cancel", "phase", "version"))
 local pending = redis.call("LRANGE", controls, 0, -1)
 if #pending % 3 ~= 0 then return {} end
@@ -58,7 +58,43 @@ if not running and (current or #pending > 0) then phase = false end
 local view = {current or "", cancel or "", running and "1" or "", phase or "", version or ""}
 for _, value in ipairs(pending) do view[#view + 1] = value end
 return view
-`)
+`
+
+var inspect = rueidis.NewLuaScript(sessionKeys + inspectBody)
+
+var ackAndInspect = rueidis.NewLuaScript(sessionKeys + `
+if redis.call("GET", lease) ~= ARGV[1] or redis.call("PTTL", lease) <= 0 then
+  return {"-2"}
+end
+` + target + `
+if target ~= ARGV[2] then return {"-1"} end
+if redis.call("HEXISTS", receipt, "expected") == 0 then
+  local exp = (not current and redis.call("LINDEX", controls, 1)) or "0"
+  redis.call("HSET", receipt, "expected", exp)
+end
+if current then
+  refreshTTL(state)
+  refreshTTL(controls)
+  refreshTTL(receipt)
+else
+  redis.call("HSET", state, "current", target, "version", ARGV[3])
+  redis.call("LPOP", controls, 3)
+  refreshTTL(state)
+  refreshTTL(controls)
+  refreshTTL(receipt)
+  notify(state, controls)
+end
+` + inspectBody)
+
+var sealAndInspect = rueidis.NewLuaScript(sessionKeys + `
+if redis.call("GET", lease) ~= ARGV[1] or redis.call("PTTL", lease) <= 0 then
+  return {"-2"}
+end
+if redis.call("HEXISTS", state, "cancel") == 0 then
+  redis.call("HSET", state, "closing", "1")
+  refreshTTL(state)
+end
+` + inspectBody)
 
 var readTarget = rueidis.NewLuaScript(sessionKeys + target + `
 local cancel = redis.call("HGET", state, "cancel")
@@ -186,6 +222,18 @@ func (s *TurnStore) Inspect(ctx context.Context, key TurnKey) (TurnSnapshot, err
 	if err != nil {
 		return TurnSnapshot{}, mapTurnErr(err)
 	}
+	return decodeTurnSnapshot(fields)
+}
+
+func decodeTurnSnapshot(fields []string) (TurnSnapshot, error) {
+	if len(fields) == 1 {
+		switch fields[0] {
+		case "-1":
+			return TurnSnapshot{}, ErrTurnConflict
+		case "-2":
+			return TurnSnapshot{}, ErrTurnLeaseLost
+		}
+	}
 	const header, stride = 5, 3
 	if len(fields) < header || (len(fields)-header)%stride != 0 {
 		return TurnSnapshot{}, mapTurnErr(errReply)
@@ -196,6 +244,7 @@ func (s *TurnStore) Inspect(ctx context.Context, key TurnKey) (TurnSnapshot, err
 		Phase:     fields[3],
 		Version:   fields[4],
 	}
+	var err error
 	if fields[1] != "" {
 		view.Stop, err = decodeStop(fields[1])
 		if err != nil {
@@ -203,9 +252,9 @@ func (s *TurnStore) Inspect(ctx context.Context, key TurnKey) (TurnSnapshot, err
 		}
 	}
 	for i := header; i < len(fields); i += stride {
-		clock, err := strconv.ParseInt(fields[i+1], 10, 64)
-		if err != nil {
-			return TurnSnapshot{}, mapTurnErr(err)
+		clock, parseErr := strconv.ParseInt(fields[i+1], 10, 64)
+		if parseErr != nil {
+			return TurnSnapshot{}, mapTurnErr(parseErr)
 		}
 		view.Pending = append(view.Pending, TurnControl{MessageID: fields[i], ExpectedTurnClock: clock, Payload: fields[i+2]})
 	}
@@ -345,6 +394,28 @@ func (s *TurnStore) Ack(ctx context.Context, l TurnLease, messageID string) erro
 	}
 	_, err := status(s.run(ctx, l.TurnKey, ack, messageID, l.Token, messageID, uuid.NewV4().String()))
 	return err
+}
+
+// AckAndInspect atomically acknowledges messageID and returns the resulting TurnSnapshot in one round-trip.
+func (s *TurnStore) AckAndInspect(ctx context.Context, l TurnLease, messageID string) (TurnSnapshot, error) {
+	if messageID == "" {
+		return TurnSnapshot{}, ErrTurnConflict
+	}
+	fields, err := s.run(ctx, l.TurnKey, ackAndInspect, messageID, l.Token, messageID, uuid.NewV4().String()).AsStrSlice()
+	if err != nil {
+		return TurnSnapshot{}, mapTurnErr(err)
+	}
+	return decodeTurnSnapshot(fields)
+}
+
+// SealAndInspect atomically seals the turn against late stops or follow-ups (unless a stop
+// intent was already recorded) and returns the resulting TurnSnapshot in one round-trip.
+func (s *TurnStore) SealAndInspect(ctx context.Context, l TurnLease) (TurnSnapshot, error) {
+	fields, err := s.run(ctx, l.TurnKey, sealAndInspect, "", l.Token).AsStrSlice()
+	if err != nil {
+		return TurnSnapshot{}, mapTurnErr(err)
+	}
+	return decodeTurnSnapshot(fields)
 }
 
 // Consume settles a separate command without closing the current execution.
