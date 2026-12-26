@@ -62,6 +62,27 @@ func bad() *http.ServeMux { return &http.ServeMux{} }
 			wantRule: ruleNoRawHTTPMux,
 		},
 		{
+			name:  "rejects_raw_serve_mux_in_daemon",
+			rules: ossRules,
+			files: map[string]string{
+				"daemon/memohd/internal/httpbad/bad.go": `package httpbad
+import "net/http"
+func bad() *http.ServeMux { return http.NewServeMux() }
+`,
+			},
+			wantRule: ruleNoRawHTTPMux,
+		},
+		{
+			name:  "rejects_pprof_import_in_daemon",
+			rules: ossRules,
+			files: map[string]string{
+				"daemon/memohd/bad_pprof.go": `package main
+import _ "net/http/pprof"
+`,
+			},
+			wantRule: ruleNoRawPprofImport,
+		},
+		{
 			name:  "rejects_default_serve_mux_and_listen_and_serve",
 			rules: ossRules,
 			files: map[string]string{

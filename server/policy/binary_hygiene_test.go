@@ -33,6 +33,7 @@ var (
 
 	ossProductionBinaryRoots = []string{
 		"cli",
+		"daemon",
 		"server/cmd",
 	}
 
@@ -82,7 +83,7 @@ func TestDiscoverOSSProductionBinaries(t *testing.T) {
 		for _, target := range targets {
 			gotPkgs = append(gotPkgs, target.pkg)
 		}
-		for _, want := range []string{"./cli/memoh", "./cli/memohd", "./server/cmd/memoh-oss"} {
+		for _, want := range []string{"./cli/memoh", "./daemon/memohd", "./server/cmd/memoh-oss"} {
 			if !slices.Contains(gotPkgs, want) {
 				t.Errorf("expected discovered live OSS binaries %v to include %q", gotPkgs, want)
 			}
@@ -92,12 +93,11 @@ func TestDiscoverOSSProductionBinaries(t *testing.T) {
 		}
 	})
 
-	t.Run("auto_discovers_new_cli_and_cmd_mains_while_excluding_libraries_tests_ignored_and_seed", func(t *testing.T) {
+	t.Run("auto_discovers_new_cli_daemon_and_cmd_mains_while_excluding_libraries_tests_ignored_and_seed", func(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
 		writeFixtureFile(t, dir, "cli/memoh/main.go", "package main\nfunc main() {}\n")
-		writeFixtureFile(t, dir, "cli/memohd/main.go", "package main\nfunc main() {}\n")
 		writeFixtureFile(t, dir, "cli/clikit/kit.go", "package clikit\n")
 		writeFixtureFile(t, dir, "cli/memohcli/app.go", "package memohcli\n")
 		writeFixtureFile(t, dir, "cli/helper/helper_test.go", "package main\n")
@@ -106,6 +106,11 @@ func TestDiscoverOSSProductionBinaries(t *testing.T) {
 		writeFixtureFile(t, dir, "cli/_scratch/main.go", "package main\nfunc main() {}\n")
 		writeFixtureFile(t, dir, "cli/nestedmod/go.mod", "module example.com/nested\n")
 		writeFixtureFile(t, dir, "cli/nestedmod/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "daemon/memohd/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "daemon/memohd/internal/sub/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "daemon/helper/helper_test.go", "package main\n")
+		writeFixtureFile(t, dir, "daemon/ignored/main.go", "//go:build ignore\n\npackage main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "daemon/testdata/sample/main.go", "package main\nfunc main() {}\n")
 		writeFixtureFile(t, dir, "server/cmd/memoh-oss/main.go", "package main\nfunc main() {}\n")
 		writeFixtureFile(t, dir, "server/cmd/worker/main.go", "package main\nfunc main() {}\n")
 		writeFixtureFile(t, dir, "server/cmd/seed/main.go", "package main\nfunc main() {}\n")
@@ -121,7 +126,7 @@ func TestDiscoverOSSProductionBinaries(t *testing.T) {
 		}
 		wantPkgs := []string{
 			"./cli/memoh",
-			"./cli/memohd",
+			"./daemon/memohd",
 			"./server/cmd/memoh-oss",
 			"./server/cmd/worker",
 		}

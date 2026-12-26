@@ -465,6 +465,42 @@ import _ "github.com/felinics/memoh/v2/server/cmd/seed"
 			wantRule: ruleNoDevToolImports,
 		},
 		{
+			name: "rule_no_dev_tool_imports_rejects_daemon_importing_cmd_seed",
+			files: map[string]string{
+				"daemon/memohd/main.go": `package main
+import _ "github.com/felinics/memoh/v2/server/cmd/seed"
+`,
+			},
+			wantRule: ruleNoDevToolImports,
+		},
+		{
+			name: "rule_no_dev_tool_imports_rejects_daemon_importing_tools",
+			files: map[string]string{
+				"daemon/memohd/internal/daemon/bad_tool.go": `package daemon
+import _ "github.com/felinics/memoh/v2/server/tools/devsim"
+`,
+			},
+			wantRule: ruleNoDevToolImports,
+		},
+		{
+			name: "rule_no_dev_tool_imports_rejects_daemon_importing_policy",
+			files: map[string]string{
+				"daemon/memohd/internal/daemon/bad_policy.go": `package daemon
+import _ "github.com/felinics/memoh/v2/server/policy"
+`,
+			},
+			wantRule: ruleNoDevToolImports,
+		},
+		{
+			name: "rule_no_dev_tool_imports_rejects_daemon_importing_e2e",
+			files: map[string]string{
+				"daemon/memohd/internal/daemon/bad_e2e.go": `package daemon
+import _ "github.com/felinics/memoh/v2/server/e2e/harness"
+`,
+			},
+			wantRule: ruleNoDevToolImports,
+		},
+		{
 			name: "rule_no_dev_tool_imports_allows_tools_importing_tools",
 			files: map[string]string{
 				"server/tools/scaffold/ok.go": `package main
@@ -509,10 +545,28 @@ import _ "github.com/felinics/memoh/v2/server/bootstrap"
 			wantRule: "rule_kernel_no_domain_imports",
 		},
 		{
-			name: "rule_kernel_no_domain_imports_rejects_clikit_importing_business_cli",
+			name: "rule_kernel_no_domain_imports_rejects_clikit_importing_daemon_internal",
 			files: map[string]string{
 				"cli/clikit/bad_memohd.go": `package clikit
-import _ "github.com/felinics/memoh/v2/cli/memohd/internal/daemon"
+import _ "github.com/felinics/memoh/v2/daemon/memohd/internal/daemon"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_rejects_clikit_importing_daemon_root",
+			files: map[string]string{
+				"cli/clikit/bad_daemon.go": `package clikit
+import _ "github.com/felinics/memoh/v2/daemon/memohd"
+`,
+			},
+			wantRule: "rule_kernel_no_domain_imports",
+		},
+		{
+			name: "rule_kernel_no_domain_imports_rejects_server_kernel_importing_daemon",
+			files: map[string]string{
+				"server/kernel/httpkit/bad_daemon.go": `package httpkit
+import _ "github.com/felinics/memoh/v2/daemon/memohd"
 `,
 			},
 			wantRule: "rule_kernel_no_domain_imports",
@@ -529,8 +583,8 @@ import _ "github.com/felinics/memoh/v2/cli/clikit"
 		{
 			name: "rule_kernel_no_domain_imports_rejects_clikit_importing_any_other_cli_package",
 			files: map[string]string{
-				"cli/clikit/bad_memohd.go": `package clikit
-import _ "github.com/felinics/memoh/v2/cli/memohd"
+				"cli/clikit/bad_memoh.go": `package clikit
+import _ "github.com/felinics/memoh/v2/cli/memoh"
 `,
 			},
 			wantRule: "rule_kernel_no_domain_imports",

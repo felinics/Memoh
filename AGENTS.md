@@ -1,6 +1,6 @@
 # Memoh Agent Guide
 
-Standalone open-source module (`github.com/felinics/memoh/v2`, zero `replace` directives) for individuals and self-hosted teams across 7 top-level directories: `api / apps / cli / deploy / docs / packages / server`. Every `mise run` task sets `GOWORK=off` and `PAGER=cat`, and `pnpm-workspace.yaml` scopes frontend workspaces to `apps/*` and `packages/*`.
+Standalone open-source module (`github.com/felinics/memoh/v2`, zero `replace` directives) for individuals and self-hosted teams across 8 top-level directories: `api / apps / cli / daemon / deploy / docs / packages / server`. Every `mise run` task sets `GOWORK=off` and `PAGER=cat`, and `pnpm-workspace.yaml` scopes frontend workspaces to `apps/*` and `packages/*`.
 
 Compiler checks, `golangci-lint`, `migrationlint`, and `server/policy/` enforce Go/SQL syntax, layer imports, contract annotations, and binary hygiene automatically; those rules are not repeated here.
 

@@ -13,7 +13,7 @@ Owns tenant-scoped execution environment registrations (`ws_workspaces`), daemon
 - `internal/transport/` & `internal/transport/link/`: ConnectRPC customer handlers (`WorkspaceService`, `ProcessService`) and WebSocket daemon link handler (`LinkService`), owning all Protobuf wire mappings.
 - Protobuf contracts:
   - Customer API (`api/proto/memoh/workspace/v1/`): `WorkspaceService` and `ProcessService` (`PLANE_CUSTOMER`, exported in `@memoh/api-sdk`).
-  - Daemon link protocol (`api/proto/memoh/workspace/link/v1/`): `LinkService` (`PLANE_CUSTOMER`, requiring `workspace:connect`, physically excluded from the Web SDK).
+  - Daemon link protocol (`api/proto/memoh/workspace/link/v1/`): `LinkService` (`PLANE_CUSTOMER`, requiring `workspace:connect`, physically excluded from the Web SDK); consumed by the standalone user-machine daemon in `daemon/memohd/`.
 
 ## Core Invariants
 

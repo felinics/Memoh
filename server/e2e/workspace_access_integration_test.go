@@ -363,7 +363,7 @@ func personalLifecycle(t *testing.T, action string) {
 	if err = os.WriteFile(filepath.Join(root, "marker"), []byte("ok"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f := &memohdFixture{app: app, owner: owner, processes: workspacev1connect.NewProcessServiceClient(br), asOwner: asMember, workspaceID: id, credential: issued, bin: buildWorkspaceBinary(t, "./cli/memohd"), stateDir: t.TempDir(), pg: pg}
+	f := &memohdFixture{app: app, owner: owner, processes: workspacev1connect.NewProcessServiceClient(br), asOwner: asMember, workspaceID: id, credential: issued, bin: buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(), pg: pg}
 	daemon := f.startAt(t, app.Public.URL, "--file-root", root, "--workdir", root)
 	terminal := f.runToEnd(t, daemon, "echo", "original")
 	tid, err := iam.ParseTenantID(tenant)

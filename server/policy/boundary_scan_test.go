@@ -106,6 +106,7 @@ func isKernelForbiddenImportPath(relPath, pkgPath string) bool {
 		ossModulePath + "/server/domains",
 		ossModulePath + "/server/bootstrap",
 		ossModulePath + "/server/cmd",
+		ossModulePath + "/daemon",
 	} {
 		if matchesPackagePrefix(pkgPath, prefix) {
 			return true
@@ -212,7 +213,7 @@ func isProdRuntimePath(relPath string) bool {
 	if strings.HasPrefix(relPath, "server/cmd/seed/") {
 		return false
 	}
-	for _, prefix := range []string{"server/kernel/", "server/domains/", "server/bootstrap/", "cli/", "server/cmd/"} {
+	for _, prefix := range []string{"server/kernel/", "server/domains/", "server/bootstrap/", "cli/", "daemon/", "server/cmd/"} {
 		if strings.HasPrefix(relPath, prefix) {
 			return true
 		}

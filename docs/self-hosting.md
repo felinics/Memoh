@@ -281,7 +281,7 @@ The daemon connects to the public listener over WebSocket. Use HTTPS except for 
    Use a private state directory outside the project. Keep it across restarts and never share it between machines.
 
 ```sh
-go build -o ./memohd ./cli/memohd
+go build -o ./memohd ./daemon/memohd
 ./memohd --workdir "$PROJECT_DIR"
 ```
 

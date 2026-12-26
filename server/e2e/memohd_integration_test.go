@@ -284,7 +284,7 @@ func newMemohdFixture(t *testing.T, options ...harness.OSSAppOption) *memohdFixt
 		processes: workspacev1connect.NewProcessServiceClient(rpckit.NewClient(browser.Client, app.Public.URL)),
 		owner:     workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(browser.Client, app.Public.URL)),
 		asOwner:   func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) },
-		bin:       buildWorkspaceBinary(t, "./cli/memohd"), stateDir: t.TempDir(),
+		bin:       buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(),
 	}
 	created, err := f.owner.CreateWorkspace(f.asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "laptop"})
 	f.workspaceID = harness.Must(t, created, err).GetWorkspace().GetId()

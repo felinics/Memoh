@@ -210,7 +210,7 @@ func isEdgeRuntimeGoFile(relPath string) bool {
 	if strings.HasPrefix(relPath, "server/cmd/seed/") {
 		return false
 	}
-	for _, prefix := range []string{"server/domains/", "server/bootstrap/", "cli/", "server/cmd/", "server/kernel/"} {
+	for _, prefix := range []string{"server/domains/", "server/bootstrap/", "cli/", "daemon/", "server/cmd/", "server/kernel/"} {
 		if strings.HasPrefix(relPath, prefix) {
 			return true
 		}

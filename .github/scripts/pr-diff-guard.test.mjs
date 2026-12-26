@@ -82,7 +82,7 @@ test("ignores //nolint inside Go string literals and removed lines", () => {
 });
 
 test("blocks bare, invalid, punctuation-delimited, lowercase, multi-line, and gosec:disable directives in Go files", () => {
-  const diff = makeDiff("cli/memohd/internal/config/config.go", [
+  const diff = makeDiff("daemon/memohd/internal/config/config.go", [
     "x := 1 // #nosec",
     "y := 2 //#nosec",
     "z := 3 /* #nosec */",
@@ -138,7 +138,7 @@ test("blocks bare, invalid, punctuation-delimited, lowercase, multi-line, and go
 
   // Also verify --unified=0 single-line edits inside existing multi-line block comments and raw strings via readFileLines.
   const singleBlockEdit = makeDiff(
-    "cli/memohd/internal/config/config.go",
+    "daemon/memohd/internal/config/config.go",
     [" * #nosec"],
     2,
   );
@@ -151,7 +151,7 @@ test("blocks bare, invalid, punctuation-delimited, lowercase, multi-line, and go
   );
 
   const singleRawEdit = makeDiff(
-    "cli/memohd/internal/config/config.go",
+    "daemon/memohd/internal/config/config.go",
     ["FROM t` // #nosec"],
     2,
   );
@@ -165,7 +165,7 @@ test("blocks bare, invalid, punctuation-delimited, lowercase, multi-line, and go
 });
 
 test("allows justified #nosec / gosec:disable directives, supports colon style, and deduplicates same-line highlights", () => {
-  const diff = makeDiff("cli/memohd/internal/quarantine/quarantine.go", [
+  const diff = makeDiff("daemon/memohd/internal/quarantine/quarantine.go", [
     "n := int32(limit) // #nosec G115 -- limit is bounded to [1, 10000].",
     "/* #nosec G304 -- path is rooted via os.OpenRoot */ f, err := root.Open(rel)",
     "resp, err := client.Do(req) // #nosec G101,G704 // validated loopback endpoint",

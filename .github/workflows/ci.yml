@@ -91,10 +91,10 @@ jobs:
       - name: Run fast backend static, format, lint, contract, and CI hygiene gates
         run: mise run check:static:backend
 
-      - name: Build OSS server and CLI binaries (reuses non-race Go build cache)
+      - name: Build OSS server, CLI, and daemon binaries (reuses non-race Go build cache)
         env:
           GOWORK: "off"
-        run: go build ./server/cmd/... ./cli/...
+        run: go build ./server/cmd/... ./cli/... ./daemon/...
 
   # Isolated from static-contracts so pull-requests: write stays scoped to static
   # buf inspection (no Go/Node test execution). Pre-GA advisory only; at GA pass

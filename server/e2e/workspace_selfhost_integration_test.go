@@ -73,7 +73,7 @@ func TestWorkspaceStandaloneEnrollment(t *testing.T) {
 	}
 	f := &memohdFixture{
 		owner: owner, processes: workspacev1connect.NewProcessServiceClient(rpc), asOwner: asOwner, workspaceID: items[0].GetId(),
-		bin: buildWorkspaceBinary(t, "./cli/memohd"), stateDir: t.TempDir(), pg: stack.DB.OpenSuperuser(t),
+		bin: buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(), pg: stack.DB.OpenSuperuser(t),
 	}
 	f.checkReenrollment(t, base)
 	if status := enabled.stop(t); status != 0 {
