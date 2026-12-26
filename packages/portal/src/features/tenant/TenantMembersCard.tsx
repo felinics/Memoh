@@ -80,8 +80,12 @@ export function TenantMembersCard({ myUserId, myRole, canManageTenant, onOpenInv
 
   const removeMemberMutation = useMutation({
     mutationFn: (userId: string) => tenantClient.removeTenantMember({ userId }),
-    onSuccess() {
+    onSuccess(_data, userId) {
       setRemoveTargetUserId(null);
+      // An empty page has no cursor back to the remaining members.
+      if (pageToken && members.length === 1 && members[0].userId === userId) {
+        setPageToken('');
+      }
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.tenantMembersRoot(activeTenantId) });
       toast.success(m.common_saved());
     },
