@@ -360,7 +360,7 @@ Override profile settings for one command with flags or environment variables:
 | `--token` | `MEMOH_TOKEN` | From active profile | Bearer credential (`mc_pat_*` or `mc_tk_*`). |
 | `--team` | `MEMOH_TEAM` | From active profile | Tenant ID (`tnt_*`) sent in `X-Memoh-Tenant-ID`. Optional in `single_tenant` mode. |
 | `--profile` | `MEMOH_PROFILE` | `default` | Named profile in `config.json`. |
-| `--output` | None | `table` | Output format: `table` or `json` (shorthand `--json`). |
+| `--output` | `MEMOH_OUTPUT` | `table` | Output format (`table`, `json`, `jsonl`, or `auto`). Use `--json` for JSON. |
 
 ### Sign-in methods
 
@@ -389,7 +389,9 @@ The CLI covers account, team, credential, and inbox tasks:
 | `memoh site` | `meta` prints `SiteService/GetSiteMeta` capabilities |
 | `memoh version` | Prints the CLI build version |
 
-Table output adapts to your terminal and honors `NO_COLOR`. Interactive entrypoints (`memoh team`, `memoh team-key`, `--team`, `MEMOH_TEAM`, help text, and the custom `memoh team switch` view) use `Team` wording matching the web portal, while generic unary table headers (such as `TENANT.ID` and `TENANT.SLUG`), RPC payload flags (such as `--scoped-tenant-id` and `--scope-tenant-id`), `config.json` profiles, and machine output (`--json` / `--jsonl`, including `auth status --json` and `profile * --json`) pass through the underlying API contract fields (`tenant_id`, `tnt_*`) directly. List commands page with `--limit`, `--page-token`, or `--all`. Errors print the server error code with `request_id` and `trace_id` for log correlation.
+Table output adapts to your terminal and honors `NO_COLOR`. Interactive entrypoints (`memoh team`, `memoh team-key`, `--team`, `MEMOH_TEAM`, help text, and the custom `memoh team switch` view) use `Team` wording matching the web portal, while generic unary table headers (such as `TENANT.ID` and `TENANT.SLUG`), RPC payload flags (such as `--scoped-tenant-id` and `--scope-tenant-id`), `config.json` profiles, and machine output (`--json` / `-o jsonl`, including `auth status --json` and `profile * --json`) pass through the underlying API contract fields (`tenant_id`, `tnt_*`) directly. Errors print the server error code with `request_id` and `trace_id` for log correlation.
+
+Use `--page-size` to limit each request, `--all` to follow pages, and `--max-items` to cap the total output. For example, `memoh team members --all --page-size 2 --max-items 3 --json` requests two members and then at most one more. If more members remain, pass the returned `next_page_token` to `--page-token` to resume at the fourth member. With `-o jsonl`, the continuation hint goes to stderr.
 
 ### Exit codes
 

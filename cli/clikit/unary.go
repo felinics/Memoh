@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -588,6 +589,21 @@ func (s *unarySpec) checkRequired(req proto.Message) error {
 	return nil
 }
 
+// The server anchors next_page_token to the last item it returns. Trimming an
+// oversized page locally would skip the undisplayed items on the next request.
+func (s *unarySpec) limitPageSize(msg protoreflect.Message, remaining int) {
+	if remaining <= 0 || remaining > math.MaxInt32 || !s.paged || s.listFieldFD == nil {
+		return
+	}
+	fd := s.pageSizeFD
+	if fd == nil || fd.IsList() || fd.Kind() != protoreflect.Int32Kind {
+		return
+	}
+	if size := msg.Get(fd).Int(); size == 0 || size > int64(remaining) {
+		msg.Set(fd, protoreflect.ValueOfInt32(int32(remaining)))
+	}
+}
+
 func (s *unarySpec) streamAllJSONL(
 	ctx context.Context,
 	inv *Invocation,
@@ -600,6 +616,7 @@ func (s *unarySpec) streamAllJSONL(
 	nextFD := s.res.Fields().ByName(fieldNextPageToken)
 	emitted := 0
 	for range maxAutoPages {
+		s.limitPageSize(msg, maxItems-emitted)
 		page, err := call(ctx, req)
 		if err != nil {
 			return err
@@ -679,12 +696,17 @@ func (s *unarySpec) fetchBuffered(
 	maxItems int,
 	call func(context.Context, proto.Message) (proto.Message, error),
 ) (pageCallResult, error) {
+	s.limitPageSize(req.ProtoReflect(), maxItems)
 	res, err := call(ctx, req)
 	if err != nil {
 		return pageCallResult{}, err
 	}
 	if !s.paged || !inv.Bool(flagAll) {
 		truncated := s.trimList(res, maxItems)
+		if !truncated && s.paged && maxItems > 0 && s.itemCount(res) == maxItems {
+			nextFD := s.res.Fields().ByName(fieldNextPageToken)
+			truncated = res.ProtoReflect().Get(nextFD).String() != ""
+		}
 		return pageCallResult{res: res, truncated: truncated, limit: maxItems}, nil
 	}
 	return s.fetchAllBuffered(ctx, req, res, maxItems, call)
@@ -700,15 +722,17 @@ func (s *unarySpec) fetchAllBuffered(
 	tokenFD := msg.Descriptor().Fields().ByName(fieldPageToken)
 	nextFD := res.ProtoReflect().Descriptor().Fields().ByName(fieldNextPageToken)
 	prevFD := res.ProtoReflect().Descriptor().Fields().ByName(fieldPrevPageToken)
-	truncated := false
 	for range maxAutoPages {
-		if s.reachedLimit(res, maxItems) {
-			truncated = s.trimList(res, maxItems) || res.ProtoReflect().Get(nextFD).String() != ""
-			break
-		}
 		token := res.ProtoReflect().Get(nextFD).String()
 		if token == "" {
 			break
+		}
+		if maxItems > 0 {
+			remaining := maxItems - s.itemCount(res)
+			if remaining <= 0 {
+				break
+			}
+			s.limitPageSize(msg, remaining)
 		}
 		msg.Set(tokenFD, protoreflect.ValueOfString(token))
 		page, err := call(ctx, req)
@@ -718,12 +742,7 @@ func (s *unarySpec) fetchAllBuffered(
 		res.ProtoReflect().Clear(nextFD)
 		proto.Merge(res, page)
 	}
-	if s.trimList(res, maxItems) {
-		truncated = true
-	}
-	if !truncated && res.ProtoReflect().Get(nextFD).String() != "" {
-		truncated = true
-	}
+	truncated := s.trimList(res, maxItems) || res.ProtoReflect().Get(nextFD).String() != ""
 	if !truncated {
 		res.ProtoReflect().Clear(nextFD)
 		if prevFD != nil {
@@ -733,11 +752,11 @@ func (s *unarySpec) fetchAllBuffered(
 	return pageCallResult{res: res, truncated: truncated, limit: maxItems}, nil
 }
 
-func (s *unarySpec) reachedLimit(res proto.Message, maxItems int) bool {
-	if maxItems <= 0 || s.listFieldFD == nil {
-		return false
+func (s *unarySpec) itemCount(res proto.Message) int {
+	if s.listFieldFD == nil {
+		return 0
 	}
-	return res.ProtoReflect().Get(s.listFieldFD).List().Len() >= maxItems
+	return res.ProtoReflect().Get(s.listFieldFD).List().Len()
 }
 
 func (s *unarySpec) trimList(res proto.Message, maxItems int) bool {
