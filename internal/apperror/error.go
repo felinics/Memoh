@@ -181,6 +181,7 @@ const (
 	CodeHookUserMessageFailed                    Code = "hook.user_message_failed"
 	CodeSessionPublishFailed                     Code = "session_runtime.publish_failed"
 	CodeSessionAbortFailed                       Code = "session_runtime.abort_failed"
+	CodeAgentCompactionTimeout                   Code = "agent.compaction_timeout"
 	CodeAgentResponseTimeout                     Code = "agent.response_timeout"
 	CodeSessionInterrupted                       Code = "session_runtime.interrupted"
 	CodeAgentToolTimeout                         Code = "agent.tool_timeout"
@@ -1179,6 +1180,11 @@ var catalog = map[Code]Definition{
 		Detail:     "The conversation was deleted, but its running task could not be stopped. Refresh and try again.",
 	},
 	CodeSessionInterrupted: {HTTPStatus: http.StatusServiceUnavailable, Detail: "The server interrupted this run during shutdown. It can resume from saved progress after restart."},
+	CodeAgentCompactionTimeout: {
+		HTTPStatus: http.StatusGatewayTimeout,
+		Detail:     "Context compaction timed out. Try again or start a new conversation.",
+		Fault:      FaultDependency,
+	},
 	CodeAgentToolTimeout: {
 		HTTPStatus:  http.StatusGatewayTimeout,
 		Detail:      "The tool stopped reporting progress. Review its saved result before retrying.",

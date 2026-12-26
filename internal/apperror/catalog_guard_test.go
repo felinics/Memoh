@@ -336,6 +336,7 @@ var declaredFaults = map[Code]Fault{
 	CodeAgentProviderUnreachable:           FaultDependency,
 	CodeAgentResponseInterrupted:           FaultDependency,
 	CodeAgentEmptyResponse:                 FaultDependency,
+	CodeAgentCompactionTimeout:             FaultDependency,
 	CodeAgentResponseTimeout:               FaultDependency,
 	CodeRuntimePromptFailed:                FaultDependency,
 	CodeExternalRuntimeSessionResumeFailed: FaultDependency,

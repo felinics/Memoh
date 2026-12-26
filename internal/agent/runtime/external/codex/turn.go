@@ -75,6 +75,9 @@ type turnState struct {
 	closed   bool
 	doneOnce sync.Once
 
+	// Only the notification read loop accesses the active compaction item.
+	compactionID string
+
 	// stream decouples the shared connection read loop from sink delivery: a
 	// stalled consumer must not head-of-line block the bot's other threads.
 	stream *external.TurnStream
@@ -370,6 +373,9 @@ func (t *turnState) handleNotification(decoded any) {
 		t.turn = &turn
 		finish := !t.followsGoal || (!t.goalStarting && !t.goalActive) || turn.Status != protocol.TurnStatusCompleted
 		t.mu.Unlock()
+		// Failed or interrupted turns can end without item/completed. A
+		// goal continuation shares this stream with the preceding turn.
+		t.endCompaction()
 		if finish {
 			t.finish()
 		}
@@ -403,6 +409,13 @@ func (t *turnState) handleNotification(decoded any) {
 	}
 }
 
+func (t *turnState) endCompaction() {
+	if t.compactionID != "" {
+		t.compactionID = ""
+		t.emit(event.StreamEvent{Type: event.RuntimeStatus})
+	}
+}
+
 func (t *turnState) handleItemStarted(item *protocol.ThreadItem) {
 	if item.UserMessage != nil && item.UserMessage.ClientID != nil {
 		t.recordSteerInput(*item.UserMessage.ClientID)
@@ -410,6 +423,13 @@ func (t *turnState) handleItemStarted(item *protocol.ThreadItem) {
 	}
 
 	switch {
+	case item.ContextCompaction != nil:
+		if id := item.ContextCompaction.ID; id != "" {
+			if t.compactionID == "" {
+				t.emit(event.StreamEvent{Type: event.RuntimeStatus, Code: "compacting"})
+			}
+			t.compactionID = id
+		}
 	case item.CommandExecution != nil:
 		cmd := item.CommandExecution
 		t.rememberTool(cmd.ID, "exec")
@@ -454,6 +474,10 @@ func (t *turnState) handleItemCompleted(item *protocol.ThreadItem) {
 	}
 
 	switch {
+	case item.ContextCompaction != nil:
+		if item.ContextCompaction.ID == t.compactionID {
+			t.endCompaction()
+		}
 	case item.Plan != nil:
 		// The completed plan is authoritative; partial plan deltas may differ.
 		// Deliver it through the ordinary assistant transcript so it survives reload.
