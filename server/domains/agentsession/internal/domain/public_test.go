@@ -457,3 +457,32 @@ func TestCommitPayloadPointerSafetyAndReadValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestReasoningPayloadLegacyAndPrivateStateJSON(t *testing.T) {
+	legacy, err := domain.UnmarshalCommitPayload(domain.CommitTypeWorkReasoning, []byte(`{"type":"Work.Reasoning","protocol":"responses","visible_text":"legacy"}`))
+	if err != nil {
+		t.Fatalf("unmarshal legacy reasoning: %v", err)
+	}
+	gotLegacy, ok := legacy.(domain.ReasoningPayload)
+	if !ok || gotLegacy.VisibleText != "legacy" {
+		t.Fatalf("legacy reasoning = %+v", legacy)
+	}
+	for _, tc := range []domain.ReasoningPayload{
+		{Protocol: llm.ProtocolResponses, EncryptedContent: "enc"},
+		{Protocol: llm.ProtocolGeminiInteractions, Signature: "sig"},
+		{Protocol: llm.ProtocolMessages, RedactedData: "red"},
+	} {
+		_, raw, marshalErr := domain.MarshalCommitPayload(tc)
+		if marshalErr != nil {
+			t.Fatalf("marshal private-state reasoning %+v: %v", tc, marshalErr)
+		}
+		decoded, unmarshalErr := domain.UnmarshalCommitPayload(domain.CommitTypeWorkReasoning, raw)
+		if unmarshalErr != nil {
+			t.Fatalf("unmarshal private-state reasoning %s: %v", raw, unmarshalErr)
+		}
+		got, isReasoning := decoded.(domain.ReasoningPayload)
+		if !isReasoning || got.VisibleText != "" {
+			t.Fatalf("unexpected decoded reasoning = %+v, raw = %s", decoded, raw)
+		}
+	}
+}

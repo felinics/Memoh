@@ -286,12 +286,20 @@ func (s *anthropicStreamState) handleBlockStart(msg anthropicSSEEvent, onEvent f
 		initialInput: bytes.Clone(hdr.Input),
 		rawBlock:     bytes.Clone(trimmed),
 	}
-	blk.text.WriteString(hdr.Text)
-	blk.text.WriteString(hdr.Thinking)
+	switch blk.blockType {
+	case wireTypeText:
+		blk.text.WriteString(hdr.Text)
+	case wireTypeThinking:
+		blk.text.WriteString(hdr.Thinking)
+	}
 	blk.signature.WriteString(hdr.Signature)
 	if err := s.openBlock(idx, blk); err != nil {
 		return err
 	}
+	return emitAnthropicBlockStart(idx, blk, hdr, onEvent)
+}
+
+func emitAnthropicBlockStart(idx int, blk *anthropicBlockState, hdr anthropicContentBlockHeader, onEvent func(llm.StreamEvent) error) error {
 	switch blk.blockType {
 	case wireTypeToolUse:
 		return onEvent(llm.ToolCallDeltaEvent{
@@ -304,7 +312,7 @@ func (s *anthropicStreamState) handleBlockStart(msg anthropicSSEEvent, onEvent f
 		}
 	case wireTypeThinking:
 		if hdr.Thinking != "" {
-			return onEvent(llm.ReasoningDeltaEvent{Text: hdr.Thinking})
+			return onEvent(llm.ReasoningDeltaEvent{OutputIndex: idx, Text: hdr.Thinking})
 		}
 	}
 	return nil
@@ -360,7 +368,7 @@ func (s *anthropicStreamState) applyBlockDelta(idx int, blk *anthropicBlockState
 			return nil
 		}
 		blk.text.WriteString(delta.Thinking)
-		return onEvent(llm.ReasoningDeltaEvent{Text: delta.Thinking})
+		return onEvent(llm.ReasoningDeltaEvent{OutputIndex: idx, Text: delta.Thinking})
 	case "signature_delta":
 		if blk.blockType != wireTypeThinking {
 			return nil
@@ -428,7 +436,10 @@ func (blk *anthropicBlockState) outputItem() (llm.InputItem, error) {
 	case wireTypeText:
 		return llm.MessageItem{Role: llm.RoleAssistant, Text: blk.text.String()}, nil
 	case wireTypeThinking:
-		return llm.ReasoningItem{Text: blk.text.String(), Signature: blk.signature.String()}, nil
+		return llm.ReasoningItem{
+			Text:      blk.text.String(),
+			Signature: blk.signature.String(),
+		}, nil
 	case "redacted_thinking":
 		return llm.ReasoningItem{RedactedData: blk.redactedData}, nil
 	case wireTypeToolUse:

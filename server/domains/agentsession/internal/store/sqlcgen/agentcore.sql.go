@@ -2073,6 +2073,77 @@ func (q *Queries) LastCommitIndexInRange(ctx context.Context, db DBTX, arg LastC
 	return commit_index, err
 }
 
+const listChatWorkInPosSpan = `-- name: ListChatWorkInPosSpan :many
+SELECT id, tenant_id, agent_session_id, commit_index, part_index, commit_type, payload, source_event_id, created_at
+FROM public.agent_session_commits
+WHERE tenant_id = $1
+  AND agent_session_id = $2
+  AND (commit_index, part_index) >= ($3::bigint, $4::int)
+  AND (commit_index, part_index) <= ($5::bigint, $6::int)
+  AND commit_type IN ('Work.CompletedTool', 'IndexEvent.NoSteer', 'Work.Reasoning')
+  AND CASE commit_type
+      WHEN 'Work.CompletedTool' THEN true
+      WHEN 'IndexEvent.NoSteer' THEN
+          payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
+          AND COALESCE(payload ->> 'system_notice', 'false') <> 'true'
+      WHEN 'Work.Reasoning' THEN
+          payload ->> 'type' = 'Work.Reasoning'
+          AND jsonb_typeof(payload -> 'visible_text') = 'string'
+          AND btrim(payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+      ELSE false
+  END
+ORDER BY commit_index ASC, part_index ASC
+LIMIT $7::int
+`
+
+type ListChatWorkInPosSpanParams struct {
+	TenantID        uuid.UUID
+	AgentSessionID  uuid.UUID
+	FromCommitIndex int64
+	FromPartIndex   int32
+	ToCommitIndex   int64
+	ToPartIndex     int32
+	RowLimit        int32
+}
+
+func (q *Queries) ListChatWorkInPosSpan(ctx context.Context, db DBTX, arg ListChatWorkInPosSpanParams) ([]AgentSessionCommit, error) {
+	rows, err := db.Query(ctx, listChatWorkInPosSpan,
+		arg.TenantID,
+		arg.AgentSessionID,
+		arg.FromCommitIndex,
+		arg.FromPartIndex,
+		arg.ToCommitIndex,
+		arg.ToPartIndex,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentSessionCommit{}
+	for rows.Next() {
+		var i AgentSessionCommit
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.AgentSessionID,
+			&i.CommitIndex,
+			&i.PartIndex,
+			&i.CommitType,
+			&i.Payload,
+			&i.SourceEventID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommitGroupsAscAll = `-- name: ListCommitGroupsAscAll :many
 WITH selected_groups AS (
     SELECT DISTINCT c.commit_index
@@ -2540,7 +2611,7 @@ func (q *Queries) ListCommitsInRangeAll(ctx context.Context, db DBTX, arg ListCo
 const listTopLevelIndexBefore = `-- name: ListTopLevelIndexBefore :many
 WITH per_type_top AS (
     SELECT per_type.id, per_type.tenant_id, per_type.agent_session_id, per_type.commit_index, per_type.part_index, per_type.commit_type, per_type.payload, per_type.source_event_id, per_type.created_at
-    FROM unnest($6::text[]) AS t(commit_type)
+    FROM unnest($7::text[]) AS t(commit_type)
     CROSS JOIN LATERAL (
         SELECT
             c.id,
@@ -2553,17 +2624,17 @@ WITH per_type_top AS (
             c.source_event_id,
             c.created_at
         FROM public.agent_session_commits AS c
-        WHERE c.tenant_id = $3
-          AND c.agent_session_id = $4
+        WHERE c.tenant_id = $4
+          AND c.agent_session_id = $5
           AND c.commit_type = t.commit_type
-          AND (c.commit_index, c.part_index) < ($7::bigint, $8::int)
+          AND (c.commit_index, c.part_index) < ($8::bigint, $9::int)
           AND (
               c.commit_type <> 'IndexEvent.NoSteer'
               OR c.payload ->> 'type' <> 'IndexEvent.NoSteer.ProgressNote'
               OR COALESCE(c.payload ->> 'system_notice', 'false') = 'true'
           )
         ORDER BY c.commit_index DESC, c.part_index DESC
-        LIMIT $5
+        LIMIT $6
     ) AS per_type
 ),
 raw_top AS (
@@ -2579,7 +2650,7 @@ raw_top AS (
         p.created_at
     FROM per_type_top AS p
     ORDER BY p.commit_index DESC, p.part_index DESC
-    LIMIT $5
+    LIMIT $6
 ),
 ordered_top AS (
     SELECT
@@ -2609,6 +2680,7 @@ SELECT
     o.created_at,
     COALESCE(pw.work_count, 0::bigint)::bigint AS preceding_work_count,
     COALESCE(pw.progress_note_count, 0::bigint)::bigint AS preceding_progress_note_count,
+    COALESCE(pw.reasoning_count, 0::bigint)::bigint AS preceding_reasoning_count,
     COALESCE(pw.first_commit_index, 0::bigint)::bigint AS preceding_first_commit_index,
     COALESCE(pw.first_part_index, -1::int)::int AS preceding_first_part_index,
     COALESCE(pw.first_created_at, to_timestamp(0))::timestamptz AS preceding_first_created_at,
@@ -2620,6 +2692,7 @@ LEFT JOIN LATERAL (
     SELECT
         COUNT(*) FILTER (WHERE s.commit_type = ANY($1::text[]))::bigint AS work_count,
         COUNT(*) FILTER (WHERE s.commit_type = 'IndexEvent.NoSteer')::bigint AS progress_note_count,
+        COUNT(*) FILTER (WHERE $2::boolean AND s.commit_type = 'Work.Reasoning')::bigint AS reasoning_count,
         MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS first_commit_index,
         MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS first_part_index,
         MAX(s.created_at) FILTER (WHERE s.rn = 1)::timestamptz AS first_created_at,
@@ -2635,9 +2708,9 @@ LEFT JOIN LATERAL (
             ROW_NUMBER() OVER (ORDER BY w.commit_index ASC, w.part_index ASC) AS rn,
             COUNT(*) OVER () AS total_rows
         FROM public.agent_session_commits AS w
-        WHERE o.desc_rn <= $2::bigint
-          AND w.tenant_id = $3
-          AND w.agent_session_id = $4
+        WHERE o.desc_rn <= $3::bigint
+          AND w.tenant_id = $4
+          AND w.agent_session_id = $5
           AND (w.commit_index, w.part_index) > (o.prev_commit_index, o.prev_part_index)
           AND (w.commit_index, w.part_index) < (o.commit_index, o.part_index)
           AND (
@@ -2647,15 +2720,23 @@ LEFT JOIN LATERAL (
                   AND w.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
                   AND COALESCE(w.payload ->> 'system_notice', 'false') <> 'true'
               )
+              OR (
+                  $2::boolean
+                  AND w.commit_type = 'Work.Reasoning'
+                  AND w.payload ->> 'type' = 'Work.Reasoning'
+                  AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
+                  AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+              )
           )
     ) AS s
 ) AS pw ON true
 ORDER BY o.commit_index ASC, o.part_index ASC
-LIMIT $5
+LIMIT $6
 `
 
 type ListTopLevelIndexBeforeParams struct {
 	WorkCommitTypes     []string
+	ChatHistory         bool
 	PageLimit           int64
 	TenantID            uuid.UUID
 	AgentSessionID      uuid.UUID
@@ -2677,6 +2758,7 @@ type ListTopLevelIndexBeforeRow struct {
 	CreatedAt                  time.Time
 	PrecedingWorkCount         int64
 	PrecedingProgressNoteCount int64
+	PrecedingReasoningCount    int64
 	PrecedingFirstCommitIndex  int64
 	PrecedingFirstPartIndex    int32
 	PrecedingFirstCreatedAt    time.Time
@@ -2688,6 +2770,7 @@ type ListTopLevelIndexBeforeRow struct {
 func (q *Queries) ListTopLevelIndexBefore(ctx context.Context, db DBTX, arg ListTopLevelIndexBeforeParams) ([]ListTopLevelIndexBeforeRow, error) {
 	rows, err := db.Query(ctx, listTopLevelIndexBefore,
 		arg.WorkCommitTypes,
+		arg.ChatHistory,
 		arg.PageLimit,
 		arg.TenantID,
 		arg.AgentSessionID,
@@ -2715,6 +2798,7 @@ func (q *Queries) ListTopLevelIndexBefore(ctx context.Context, db DBTX, arg List
 			&i.CreatedAt,
 			&i.PrecedingWorkCount,
 			&i.PrecedingProgressNoteCount,
+			&i.PrecedingReasoningCount,
 			&i.PrecedingFirstCommitIndex,
 			&i.PrecedingFirstPartIndex,
 			&i.PrecedingFirstCreatedAt,
@@ -2735,7 +2819,7 @@ func (q *Queries) ListTopLevelIndexBefore(ctx context.Context, db DBTX, arg List
 const listTopLevelIndexFirst = `-- name: ListTopLevelIndexFirst :many
 WITH per_type_top AS (
     SELECT per_type.id, per_type.tenant_id, per_type.agent_session_id, per_type.commit_index, per_type.part_index, per_type.commit_type, per_type.payload, per_type.source_event_id, per_type.created_at
-    FROM unnest($6::text[]) AS t(commit_type)
+    FROM unnest($7::text[]) AS t(commit_type)
     CROSS JOIN LATERAL (
         SELECT
             c.id,
@@ -2748,8 +2832,8 @@ WITH per_type_top AS (
             c.source_event_id,
             c.created_at
         FROM public.agent_session_commits AS c
-        WHERE c.tenant_id = $3
-          AND c.agent_session_id = $4
+        WHERE c.tenant_id = $4
+          AND c.agent_session_id = $5
           AND c.commit_type = t.commit_type
           AND (
               c.commit_type <> 'IndexEvent.NoSteer'
@@ -2757,7 +2841,7 @@ WITH per_type_top AS (
               OR COALESCE(c.payload ->> 'system_notice', 'false') = 'true'
           )
         ORDER BY c.commit_index DESC, c.part_index DESC
-        LIMIT $5
+        LIMIT $6
     ) AS per_type
 ),
 raw_top AS (
@@ -2773,7 +2857,7 @@ raw_top AS (
         p.created_at
     FROM per_type_top AS p
     ORDER BY p.commit_index DESC, p.part_index DESC
-    LIMIT $5
+    LIMIT $6
 ),
 ordered_top AS (
     SELECT
@@ -2807,6 +2891,7 @@ trailing_work AS (
     SELECT
         COUNT(*) FILTER (WHERE s.commit_type = ANY($1::text[]))::bigint AS trailing_work_count,
         COUNT(*) FILTER (WHERE s.commit_type = 'IndexEvent.NoSteer')::bigint AS trailing_progress_note_count,
+        COUNT(*) FILTER (WHERE $2::boolean AND s.commit_type = 'Work.Reasoning')::bigint AS trailing_reasoning_count,
         MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS trailing_first_commit_index,
         MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS trailing_first_part_index,
         MAX(s.created_at) FILTER (WHERE s.rn = 1)::timestamptz AS trailing_first_created_at,
@@ -2823,8 +2908,8 @@ trailing_work AS (
             COUNT(*) OVER () AS total_rows
         FROM public.agent_session_commits AS w
         CROSS JOIN last_top AS lt
-        WHERE w.tenant_id = $3
-          AND w.agent_session_id = $4
+        WHERE w.tenant_id = $4
+          AND w.agent_session_id = $5
           AND (w.commit_index, w.part_index) > (lt.last_commit_index, lt.last_part_index)
           AND (
               w.commit_type = ANY($1::text[])
@@ -2832,6 +2917,13 @@ trailing_work AS (
                   w.commit_type = 'IndexEvent.NoSteer'
                   AND w.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
                   AND COALESCE(w.payload ->> 'system_notice', 'false') <> 'true'
+              )
+              OR (
+                  $2::boolean
+                  AND w.commit_type = 'Work.Reasoning'
+                  AND w.payload ->> 'type' = 'Work.Reasoning'
+                  AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
+                  AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
               )
           )
     ) AS s
@@ -2842,8 +2934,8 @@ open_pending AS (
     LEFT JOIN LATERAL (
         SELECT c.payload
         FROM public.agent_session_commits AS c
-        WHERE c.tenant_id = $3
-          AND c.agent_session_id = $4
+        WHERE c.tenant_id = $4
+          AND c.agent_session_id = $5
           AND c.commit_type = 'Snapshot.PendingTools'
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
@@ -2861,6 +2953,7 @@ SELECT
     o.created_at,
     COALESCE(pw.work_count, 0::bigint)::bigint AS preceding_work_count,
     COALESCE(pw.progress_note_count, 0::bigint)::bigint AS preceding_progress_note_count,
+    COALESCE(pw.reasoning_count, 0::bigint)::bigint AS preceding_reasoning_count,
     COALESCE(pw.first_commit_index, 0::bigint)::bigint AS preceding_first_commit_index,
     COALESCE(pw.first_part_index, -1::int)::int AS preceding_first_part_index,
     COALESCE(pw.first_created_at, to_timestamp(0))::timestamptz AS preceding_first_created_at,
@@ -2869,6 +2962,7 @@ SELECT
     COALESCE(pw.last_created_at, to_timestamp(0))::timestamptz AS preceding_last_created_at,
     tw.trailing_work_count,
     tw.trailing_progress_note_count,
+    tw.trailing_reasoning_count,
     COALESCE(tw.trailing_first_commit_index, 0::bigint)::bigint AS trailing_first_commit_index,
     COALESCE(tw.trailing_first_part_index, -1::int)::int AS trailing_first_part_index,
     COALESCE(tw.trailing_first_created_at, to_timestamp(0))::timestamptz AS trailing_first_created_at,
@@ -2883,6 +2977,7 @@ LEFT JOIN LATERAL (
     SELECT
         COUNT(*) FILTER (WHERE s.commit_type = ANY($1::text[]))::bigint AS work_count,
         COUNT(*) FILTER (WHERE s.commit_type = 'IndexEvent.NoSteer')::bigint AS progress_note_count,
+        COUNT(*) FILTER (WHERE $2::boolean AND s.commit_type = 'Work.Reasoning')::bigint AS reasoning_count,
         MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS first_commit_index,
         MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS first_part_index,
         MAX(s.created_at) FILTER (WHERE s.rn = 1)::timestamptz AS first_created_at,
@@ -2899,9 +2994,9 @@ LEFT JOIN LATERAL (
             COUNT(*) OVER () AS total_rows
         FROM public.agent_session_commits AS w
         WHERE o.id IS NOT NULL
-          AND o.desc_rn <= $2::bigint
-          AND w.tenant_id = $3
-          AND w.agent_session_id = $4
+          AND o.desc_rn <= $3::bigint
+          AND w.tenant_id = $4
+          AND w.agent_session_id = $5
           AND (w.commit_index, w.part_index) > (o.prev_commit_index, o.prev_part_index)
           AND (w.commit_index, w.part_index) < (o.commit_index, o.part_index)
           AND (
@@ -2911,15 +3006,23 @@ LEFT JOIN LATERAL (
                   AND w.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
                   AND COALESCE(w.payload ->> 'system_notice', 'false') <> 'true'
               )
+              OR (
+                  $2::boolean
+                  AND w.commit_type = 'Work.Reasoning'
+                  AND w.payload ->> 'type' = 'Work.Reasoning'
+                  AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
+                  AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+              )
           )
     ) AS s
 ) AS pw ON true
 ORDER BY o.commit_index ASC, o.part_index ASC
-LIMIT $5
+LIMIT $6
 `
 
 type ListTopLevelIndexFirstParams struct {
 	WorkCommitTypes     []string
+	ChatHistory         bool
 	PageLimit           int64
 	TenantID            uuid.UUID
 	AgentSessionID      uuid.UUID
@@ -2939,6 +3042,7 @@ type ListTopLevelIndexFirstRow struct {
 	CreatedAt                  *time.Time
 	PrecedingWorkCount         int64
 	PrecedingProgressNoteCount int64
+	PrecedingReasoningCount    int64
 	PrecedingFirstCommitIndex  int64
 	PrecedingFirstPartIndex    int32
 	PrecedingFirstCreatedAt    time.Time
@@ -2947,6 +3051,7 @@ type ListTopLevelIndexFirstRow struct {
 	PrecedingLastCreatedAt     time.Time
 	TrailingWorkCount          int64
 	TrailingProgressNoteCount  int64
+	TrailingReasoningCount     int64
 	TrailingFirstCommitIndex   int64
 	TrailingFirstPartIndex     int32
 	TrailingFirstCreatedAt     time.Time
@@ -2959,6 +3064,7 @@ type ListTopLevelIndexFirstRow struct {
 func (q *Queries) ListTopLevelIndexFirst(ctx context.Context, db DBTX, arg ListTopLevelIndexFirstParams) ([]ListTopLevelIndexFirstRow, error) {
 	rows, err := db.Query(ctx, listTopLevelIndexFirst,
 		arg.WorkCommitTypes,
+		arg.ChatHistory,
 		arg.PageLimit,
 		arg.TenantID,
 		arg.AgentSessionID,
@@ -2984,6 +3090,7 @@ func (q *Queries) ListTopLevelIndexFirst(ctx context.Context, db DBTX, arg ListT
 			&i.CreatedAt,
 			&i.PrecedingWorkCount,
 			&i.PrecedingProgressNoteCount,
+			&i.PrecedingReasoningCount,
 			&i.PrecedingFirstCommitIndex,
 			&i.PrecedingFirstPartIndex,
 			&i.PrecedingFirstCreatedAt,
@@ -2992,6 +3099,7 @@ func (q *Queries) ListTopLevelIndexFirst(ctx context.Context, db DBTX, arg ListT
 			&i.PrecedingLastCreatedAt,
 			&i.TrailingWorkCount,
 			&i.TrailingProgressNoteCount,
+			&i.TrailingReasoningCount,
 			&i.TrailingFirstCommitIndex,
 			&i.TrailingFirstPartIndex,
 			&i.TrailingFirstCreatedAt,

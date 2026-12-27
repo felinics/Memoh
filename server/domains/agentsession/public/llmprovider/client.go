@@ -244,8 +244,8 @@ type StreamEvent interface {
 
 // TextDeltaEvent delivers an incremental assistant text fragment.
 type TextDeltaEvent struct {
-	// OutputIndex identifies the output item within this request, not the chunk.
-	// Protocols with a single assistant message use zero.
+	// OutputIndex identifies the stable preview item within this request, not the chunk.
+	// Adapters assign distinct indexes when providers omit them.
 	OutputIndex int
 	// Text is the incremental assistant text delta.
 	Text string
@@ -253,6 +253,9 @@ type TextDeltaEvent struct {
 
 // ReasoningDeltaEvent delivers an incremental reasoning/thinking text fragment.
 type ReasoningDeltaEvent struct {
+	// OutputIndex identifies the stable preview item within this request, not the chunk.
+	// Adapters assign distinct indexes when providers omit them.
+	OutputIndex int
 	// Text is the incremental reasoning or thinking text delta.
 	Text string
 }

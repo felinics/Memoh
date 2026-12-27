@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/simulation"
@@ -21,6 +22,13 @@ import (
 const (
 	previewFlushInterval = 25 * time.Millisecond
 	previewFlushBytes    = 1024
+	maxPreviewChunkBytes = 64 * 1024
+)
+
+const (
+	previewNone previewKind = iota
+	previewText
+	previewReasoning
 )
 
 type recordedStateSource interface {
@@ -35,14 +43,24 @@ type batchToolCompleter interface {
 	CompleteToolCalls(ctx context.Context, settlements []store.PendingToolSettlement) (int64, error)
 }
 
+type previewKind uint8
+
+type previewKey struct {
+	head        int64
+	outputIndex int
+}
+
 type previewCoalescer struct {
-	requestIndex int32
-	emit         func(context.Context, ...op.Event) error
-	emittedFirst bool
-	buf          strings.Builder
-	head         int64
-	outputIndex  int
-	since        time.Time
+	requestIndex          int32
+	emit                  func(context.Context, ...op.Event) error
+	emittedFirstText      bool
+	emittedFirstReasoning bool
+	seenNonSpaceReasoning map[previewKey]bool
+	kind                  previewKind
+	buf                   strings.Builder
+	head                  int64
+	outputIndex           int
+	since                 time.Time
 }
 
 func (t *turn) drive(ctx context.Context, machine domain.AgentStateMachine) error {
@@ -125,15 +143,41 @@ func (t *turn) step(ctx context.Context, machine domain.AgentStateMachine, state
 	}
 }
 
+func (p *previewCoalescer) buildEvent(kind previewKind, head int64, outputIndex int, text string) op.Event {
+	if kind == previewReasoning {
+		return op.Event{RequestIndex: p.requestIndex, Content: op.ReasoningDelta{
+			RequestBaseCommitIndex: head, OutputIndex: outputIndex, Text: text,
+		}}
+	}
+	return op.Event{RequestIndex: p.requestIndex, Content: op.TextDelta{
+		RequestBaseCommitIndex: head, OutputIndex: outputIndex, Text: text,
+	}}
+}
+
+func (p *previewCoalescer) shouldEmitReasoning(head int64, outputIndex int, text string) bool {
+	key := previewKey{head: head, outputIndex: outputIndex}
+	if p.seenNonSpaceReasoning[key] {
+		return true
+	}
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	if p.seenNonSpaceReasoning == nil {
+		p.seenNonSpaceReasoning = make(map[previewKey]bool)
+	}
+	p.seenNonSpaceReasoning[key] = true
+	return true
+}
+
 func (p *previewCoalescer) take() (op.Event, bool) {
 	if p.buf.Len() == 0 {
 		return op.Event{}, false
 	}
+	kind := p.kind
 	text := p.buf.String()
 	p.buf.Reset()
-	return op.Event{RequestIndex: p.requestIndex, Content: op.TextDelta{
-		RequestBaseCommitIndex: p.head, OutputIndex: p.outputIndex, Text: text,
-	}}, true
+	p.kind = previewNone
+	return p.buildEvent(kind, p.head, p.outputIndex, text), true
 }
 
 func (p *previewCoalescer) flush(ctx context.Context) error {
@@ -144,25 +188,60 @@ func (p *previewCoalescer) flush(ctx context.Context) error {
 	return p.emit(ctx, ev)
 }
 
-func (p *previewCoalescer) push(ctx context.Context, head int64, delta llm.TextDeltaEvent) error {
-	// Flush the very first delta immediately so TTFT never waits on the coalescing window.
-	if !p.emittedFirst {
-		p.emittedFirst = true
-		return p.emit(ctx, op.Event{RequestIndex: p.requestIndex, Content: op.TextDelta{
-			RequestBaseCommitIndex: head, OutputIndex: delta.OutputIndex, Text: delta.Text,
-		}})
+func nextPreviewChunk(s string) string {
+	if len(s) <= maxPreviewChunkBytes {
+		return s
 	}
-	if p.buf.Len() > 0 && (p.head != head || p.outputIndex != delta.OutputIndex) {
+	n := maxPreviewChunkBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	if n == 0 {
+		_, n = utf8.DecodeRuneInString(s)
+	}
+	return s[:n]
+}
+
+func (p *previewCoalescer) push(ctx context.Context, kind previewKind, head int64, outputIndex int, text string) error {
+	if kind == previewReasoning && !p.shouldEmitReasoning(head, outputIndex, text) {
+		return nil
+	}
+	for text != "" {
+		chunk := nextPreviewChunk(text)
+		text = text[len(chunk):]
+		if err := p.pushChunk(ctx, kind, head, outputIndex, chunk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *previewCoalescer) pushChunk(ctx context.Context, kind previewKind, head int64, outputIndex int, chunk string) error {
+	emitted := &p.emittedFirstText
+	if kind == previewReasoning {
+		emitted = &p.emittedFirstReasoning
+	}
+	// Flush the very first chunk of each kind immediately so TTFT never waits on the coalescing window.
+	if !*emitted {
+		*emitted = true
+		first := p.buildEvent(kind, head, outputIndex, chunk)
+		if tail, ok := p.take(); ok {
+			return p.emit(ctx, tail, first)
+		}
+		return p.emit(ctx, first)
+	}
+	if p.buf.Len() > 0 && (p.kind != kind || p.head != head || p.outputIndex != outputIndex || p.buf.Len()+len(chunk) > maxPreviewChunkBytes) {
 		if err := p.flush(ctx); err != nil {
 			return err
 		}
 	}
 	if p.buf.Len() == 0 {
+		p.kind = kind
 		p.head = head
-		p.outputIndex = delta.OutputIndex
+		p.outputIndex = outputIndex
 		p.since = time.Now()
 	}
-	p.buf.WriteString(delta.Text)
+	p.buf.WriteString(chunk)
 	if p.buf.Len() >= previewFlushBytes || time.Since(p.since) >= previewFlushInterval {
 		return p.flush(ctx)
 	}
@@ -183,8 +262,15 @@ func streamReply(ctx context.Context, machine domain.AgentStateMachine, requestI
 func streamReplyBatch(ctx context.Context, machine domain.AgentStateMachine, requestIndex int32, emit func(context.Context, ...op.Event) error) error {
 	coalescer := previewCoalescer{requestIndex: requestIndex, emit: emit}
 	index, err := machine.RequestLLM(ctx, func(head int64, event llm.StreamEvent) error {
-		if delta, ok := event.(llm.TextDeltaEvent); ok && delta.Text != "" {
-			return coalescer.push(ctx, head, delta)
+		switch delta := event.(type) {
+		case llm.TextDeltaEvent:
+			if delta.Text != "" {
+				return coalescer.push(ctx, previewText, head, delta.OutputIndex, delta.Text)
+			}
+		case llm.ReasoningDeltaEvent:
+			if delta.Text != "" {
+				return coalescer.push(ctx, previewReasoning, head, delta.OutputIndex, delta.Text)
+			}
 		}
 		return nil
 	})

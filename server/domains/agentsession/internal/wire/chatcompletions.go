@@ -212,20 +212,20 @@ func (s *chatStreamState) handleChoice(
 	}
 	if reasoningDelta != "" {
 		s.reasoning.WriteString(reasoningDelta)
-		if err := onEvent(llm.ReasoningDeltaEvent{Text: reasoningDelta}); err != nil {
+		if err := onEvent(llm.ReasoningDeltaEvent{OutputIndex: 0, Text: reasoningDelta}); err != nil {
 			return err
 		}
 	}
 	if contentDelta != "" {
 		s.text.WriteString(contentDelta)
-		if err := onEvent(llm.TextDeltaEvent{Text: contentDelta}); err != nil {
+		if err := onEvent(llm.TextDeltaEvent{OutputIndex: 1, Text: contentDelta}); err != nil {
 			return err
 		}
 	}
 	if refusalDelta != "" {
 		s.sawRefusal = true
 		s.text.WriteString(refusalDelta)
-		if err := onEvent(llm.TextDeltaEvent{Text: refusalDelta}); err != nil {
+		if err := onEvent(llm.TextDeltaEvent{OutputIndex: 1, Text: refusalDelta}); err != nil {
 			return err
 		}
 	}

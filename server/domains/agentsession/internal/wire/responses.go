@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -22,9 +23,28 @@ import (
 const (
 	wireRefusal                   = "refusal"
 	wireTypeFunctionCallOutput    = "function_call_output"
+	wireTypeSummaryText           = "summary_text"
+	wireTypeMessage               = "message"
 	msgResponsesTerminalConflict  = "response terminal output conflicted with previously emitted output_item.done"
 	msgResponsesTerminalAmbiguous = "response terminal output could not be uniquely aligned with output_item.done"
 	msgResponsesArgumentConflict  = "response.function_call_arguments.done conflicted with the completed call"
+)
+
+const (
+	previewKindReasoning previewKind = iota + 1
+	previewKindMessage
+)
+
+const (
+	reasoningKindNone reasoningKind = iota
+	reasoningKindSummary
+	reasoningKindContent
+)
+
+const (
+	previewRoleStart previewEventRole = iota
+	previewRoleFragment
+	previewRoleFinalize
 )
 
 type responsesRequest struct {
@@ -77,15 +97,19 @@ type responsesArgumentFrame struct {
 
 type responsesSSEPayload struct {
 	responsesArgumentFrame
-	Output   []jsontext.Value   `json:"output"`
-	Type     string             `json:"type"`
-	Delta    string             `json:"delta"`
-	Item     jsontext.Value     `json:"item"`
-	Code     any                `json:"code"`
-	Param    string             `json:"param"`
-	Message  string             `json:"message"`
-	Response *responsesEnvelope `json:"response"`
-	Error    *errorBody         `json:"error"`
+	Output       []jsontext.Value   `json:"output"`
+	Type         string             `json:"type"`
+	Delta        string             `json:"delta"`
+	Text         string             `json:"text"`
+	Part         jsontext.Value     `json:"part"`
+	SummaryIndex *int               `json:"summary_index"`
+	ContentIndex *int               `json:"content_index"`
+	Item         jsontext.Value     `json:"item"`
+	Code         any                `json:"code"`
+	Param        string             `json:"param"`
+	Message      string             `json:"message"`
+	Response     *responsesEnvelope `json:"response"`
+	Error        *errorBody         `json:"error"`
 }
 
 type responsesEnvelope struct {
@@ -113,19 +137,16 @@ type responsesUsage struct {
 }
 
 type responsesWireItem struct {
-	Type             string         `json:"type"`
-	ID               string         `json:"id"`
-	Role             string         `json:"role"`
-	Phase            string         `json:"phase"`
-	CallID           string         `json:"call_id"`
-	Name             string         `json:"name"`
-	Arguments        jsontext.Value `json:"arguments"`
-	EncryptedContent string         `json:"encrypted_content"`
-	Content          jsontext.Value `json:"content"`
-	Summary          []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	} `json:"summary"`
+	Type             string                 `json:"type"`
+	ID               string                 `json:"id"`
+	Role             string                 `json:"role"`
+	Phase            string                 `json:"phase"`
+	CallID           string                 `json:"call_id"`
+	Name             string                 `json:"name"`
+	Arguments        jsontext.Value         `json:"arguments"`
+	EncryptedContent string                 `json:"encrypted_content"`
+	Content          jsontext.Value         `json:"content"`
+	Summary          []responsesContentPart `json:"summary"`
 }
 
 type responsesContentPart struct {
@@ -141,16 +162,100 @@ type responsesStreamState struct {
 	callByItemID      map[string]responsesCallMeta
 	callByOutputIndex map[int]responsesCallMeta
 	callByCallID      map[string]responsesCallMeta
+	previewSlots      *previewSlotAllocator
+	reasoningPreviews map[int]*reasoningOutputPreview
 	doneArguments     []responsesArgumentFrame
 	toolErr           error
 	doneByIndex       map[int]llm.InputItem
+	doneRawByIndex    map[int]jsontext.Value
 	seenNoIndexItems  []llm.InputItem
+	seenNoIndexSlots  []int
 	seenCallIDs       map[string]struct{}
 	finishReason      llm.FinishReason
 	usage             llm.Usage
 	hasUsage          bool
 	hasRefusal        bool
 	emittedFinish     bool
+}
+
+type previewKind uint8
+
+type reasoningKind uint8
+
+type previewEventRole uint8
+
+type previewSlotKey struct {
+	kind   previewKind
+	itemID string
+}
+
+type previewNativeKey struct {
+	kind  previewKind
+	index int
+}
+
+type previewSlotMeta struct {
+	kind      previewKind
+	itemID    string
+	nativeIdx *int
+	closed    bool
+	emitted   bool
+}
+
+type previewSlotAllocator struct {
+	slots    map[int]*previewSlotMeta
+	byItemID map[previewSlotKey]int
+	byNative map[previewNativeKey]int
+}
+
+type reasoningPartState struct {
+	buf       strings.Builder
+	done      bool
+	emitted   int
+	sepSent   bool
+	ambiguous bool
+}
+
+type reasoningSource struct {
+	parts   map[int]*reasoningPartState
+	tainted bool
+}
+
+type reasoningOutputPreview struct {
+	slot             int
+	contentImmediate bool
+	summary          reasoningSource
+	content          reasoningSource
+	chosen           reasoningKind
+	emittedUpTo      int
+	emittedMax       bool
+	emittedText      strings.Builder
+}
+
+type reasoningEmitStep struct {
+	idx     int
+	emitted int
+	sepSent bool
+}
+
+type terminalReasoningPlan struct {
+	origIdx int
+	item    responsesWireItem
+	partial bool
+}
+
+type responsesStrictDTO struct {
+	Type             string         `json:"type"`
+	ID               string         `json:"id"`
+	EncryptedContent *string        `json:"encrypted_content"`
+	Summary          jsontext.Value `json:"summary"`
+	Content          jsontext.Value `json:"content"`
+	Role             string         `json:"role"`
+	Phase            string         `json:"phase"`
+	CallID           string         `json:"call_id"`
+	Name             string         `json:"name"`
+	Namespace        *string        `json:"namespace"`
+	Arguments        jsontext.Value `json:"arguments"`
 }
 
 type responsesCallMeta struct {
@@ -160,6 +265,418 @@ type responsesCallMeta struct {
 
 // A call ID identifies a pending function, not an entire conversation.
 type responsesToolBatch map[string]string
+
+func newPreviewSlotAllocator() *previewSlotAllocator {
+	return &previewSlotAllocator{
+		slots:    make(map[int]*previewSlotMeta),
+		byItemID: make(map[previewSlotKey]int),
+		byNative: make(map[previewNativeKey]int),
+	}
+}
+
+func (a *previewSlotAllocator) lookupKeys(kind previewKind, itemID string, nativeIdx *int) (int, bool, int, bool) {
+	var idSlot, natSlot int
+	var idOK, natOK bool
+	if itemID != "" {
+		idSlot, idOK = a.byItemID[previewSlotKey{kind: kind, itemID: itemID}]
+	}
+	if nativeIdx != nil && *nativeIdx >= 0 {
+		natSlot, natOK = a.byNative[previewNativeKey{kind: kind, index: *nativeIdx}]
+	}
+	return idSlot, idOK, natSlot, natOK
+}
+
+func (a *previewSlotAllocator) slotIdentityCompatible(slot int, itemID string, nativeIdx *int) bool {
+	meta := a.slots[slot]
+	if meta == nil {
+		return false
+	}
+	if itemID != "" && meta.itemID != "" && meta.itemID != itemID {
+		return false
+	}
+	if nativeIdx != nil && *nativeIdx >= 0 && meta.nativeIdx != nil && *meta.nativeIdx != *nativeIdx {
+		return false
+	}
+	return true
+}
+
+func (a *previewSlotAllocator) lookupExisting(kind previewKind, itemID string, nativeIdx *int) (int, bool) {
+	idSlot, idOK, natSlot, natOK := a.lookupKeys(kind, itemID, nativeIdx)
+	if idOK && natOK {
+		if idSlot != natSlot {
+			return -1, false
+		}
+		return idSlot, true
+	}
+	if idOK && a.slotIdentityCompatible(idSlot, itemID, nativeIdx) {
+		return idSlot, true
+	}
+	if natOK && a.slotIdentityCompatible(natSlot, itemID, nativeIdx) {
+		return natSlot, true
+	}
+	return -1, false
+}
+
+func (a *previewSlotAllocator) bindSlot(slot int, itemID string, nativeIdx *int) {
+	meta := a.slots[slot]
+	if itemID != "" && meta.itemID == "" {
+		meta.itemID = itemID
+		a.byItemID[previewSlotKey{kind: meta.kind, itemID: itemID}] = slot
+	}
+	if nativeIdx != nil && *nativeIdx >= 0 && meta.nativeIdx == nil {
+		idx := *nativeIdx
+		meta.nativeIdx = &idx
+		a.byNative[previewNativeKey{kind: meta.kind, index: idx}] = slot
+	}
+}
+
+func (a *previewSlotAllocator) detachAndClose(slot int) {
+	meta := a.slots[slot]
+	if meta == nil {
+		return
+	}
+	if meta.itemID != "" {
+		delete(a.byItemID, previewSlotKey{kind: meta.kind, itemID: meta.itemID})
+		meta.itemID = ""
+	}
+	if meta.nativeIdx != nil {
+		delete(a.byNative, previewNativeKey{kind: meta.kind, index: *meta.nativeIdx})
+		meta.nativeIdx = nil
+	}
+	meta.closed = true
+}
+
+func (a *previewSlotAllocator) alloc(kind previewKind, itemID string, nativeIdx *int) int {
+	var slot int
+	if nativeIdx != nil && *nativeIdx >= 0 && a.slots[*nativeIdx] == nil {
+		slot = *nativeIdx
+	} else {
+		for candidate := 0; ; candidate++ {
+			if a.slots[candidate] == nil {
+				slot = candidate
+				break
+			}
+		}
+	}
+	a.slots[slot] = &previewSlotMeta{kind: kind}
+	a.bindSlot(slot, itemID, nativeIdx)
+	return slot
+}
+
+func (a *previewSlotAllocator) uniqueMatchingSlot(kind previewKind, reserved map[int]bool, match func(*previewSlotMeta) bool) (int, bool) {
+	found := -1
+	for slot, meta := range a.slots {
+		if meta.kind != kind || meta.closed || reserved[slot] || !match(meta) {
+			continue
+		}
+		if found >= 0 {
+			return 0, false
+		}
+		found = slot
+	}
+	return found, found >= 0
+}
+
+func (a *previewSlotAllocator) resolveSingleHit(slot int, itemID string, nativeIdx *int) int {
+	if a.slots[slot].closed || !a.slotIdentityCompatible(slot, itemID, nativeIdx) {
+		return -1
+	}
+	a.bindSlot(slot, itemID, nativeIdx)
+	return slot
+}
+
+func (a *previewSlotAllocator) resolveUnmatched(kind previewKind, itemID string, nativeIdx *int, role previewEventRole, reserved map[int]bool) int {
+	hasNative := nativeIdx != nil && *nativeIdx >= 0
+	if itemID == "" && !hasNative {
+		if slot, ok := a.uniqueMatchingSlot(kind, reserved, func(m *previewSlotMeta) bool {
+			return m.itemID == "" && m.nativeIdx == nil
+		}); ok {
+			return slot
+		}
+		if slot, ok := a.uniqueMatchingSlot(kind, reserved, func(*previewSlotMeta) bool { return true }); ok {
+			return slot
+		}
+		return a.alloc(kind, "", nil)
+	}
+	if role == previewRoleFinalize {
+		if slot, ok := a.uniqueMatchingSlot(kind, reserved, func(m *previewSlotMeta) bool {
+			idOK := itemID == "" || m.itemID == "" || m.itemID == itemID
+			natOK := !hasNative || m.nativeIdx == nil || *m.nativeIdx == *nativeIdx
+			return idOK && natOK
+		}); ok {
+			a.bindSlot(slot, itemID, nativeIdx)
+			return slot
+		}
+	}
+	return a.alloc(kind, itemID, nativeIdx)
+}
+
+func (a *previewSlotAllocator) closeSlot(slot int) {
+	if meta := a.slots[slot]; meta != nil {
+		meta.closed = true
+	}
+}
+
+func (src *reasoningSource) ensurePart(idx int) *reasoningPartState {
+	if src.parts == nil {
+		src.parts = make(map[int]*reasoningPartState)
+	}
+	p := src.parts[idx]
+	if p == nil {
+		p = &reasoningPartState{}
+		src.parts[idx] = p
+	}
+	return p
+}
+
+func (src *reasoningSource) hasNonBlank() bool {
+	for _, p := range src.parts {
+		if strings.TrimSpace(p.buf.String()) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (src *reasoningSource) hasEmittedAfter(partIdx int) bool {
+	for idx, p := range src.parts {
+		if idx > partIdx && (p.sepSent || p.emitted > 0) {
+			return true
+		}
+	}
+	return false
+}
+
+func newReasoningOutputPreview(slot int, contentImmediate bool) *reasoningOutputPreview {
+	return &reasoningOutputPreview{
+		slot:             slot,
+		contentImmediate: contentImmediate,
+	}
+}
+
+func (o *reasoningOutputPreview) sourceFor(kind reasoningKind) *reasoningSource {
+	if kind == reasoningKindSummary {
+		return &o.summary
+	}
+	return &o.content
+}
+
+func (o *reasoningOutputPreview) recordGrowth(kind reasoningKind, src *reasoningSource, partIdx int) {
+	if o.chosen != kind || (!o.emittedMax && partIdx >= o.emittedUpTo) {
+		return
+	}
+	if src.hasEmittedAfter(partIdx) {
+		src.tainted = true
+		return
+	}
+	o.emittedMax = false
+	o.emittedUpTo = partIdx
+}
+
+func (o *reasoningOutputPreview) applyDelta(kind reasoningKind, partIdx int, delta string) {
+	if delta == "" || (o.chosen != reasoningKindNone && o.chosen != kind) {
+		return
+	}
+	src := o.sourceFor(kind)
+	if src.tainted {
+		return
+	}
+	src.ensurePart(partIdx).buf.WriteString(delta)
+	o.recordGrowth(kind, src, partIdx)
+}
+
+func (o *reasoningOutputPreview) applySnapshot(kind reasoningKind, partIdx int, full string, markDone bool) {
+	if o.chosen != reasoningKindNone && o.chosen != kind {
+		return
+	}
+	src := o.sourceFor(kind)
+	if src.tainted {
+		return
+	}
+	p := src.ensurePart(partIdx)
+	prev := p.buf.String()
+	if p.ambiguous {
+		prev = prev[:p.emitted]
+		p.buf.Reset()
+		p.buf.WriteString(prev)
+		p.ambiguous = false
+	}
+	switch {
+	case p.emitted == 0 && !p.sepSent:
+		p.buf.Reset()
+		p.buf.WriteString(full)
+	case full == prev:
+	case strings.HasPrefix(full, prev):
+		p.buf.WriteString(full[len(prev):])
+		o.recordGrowth(kind, src, partIdx)
+	case strings.HasPrefix(prev, full):
+	default:
+		src.tainted = true
+	}
+	if markDone {
+		p.done = true
+	}
+}
+
+func (o *reasoningOutputPreview) selectSource(closed bool) reasoningKind {
+	if o.chosen != reasoningKindNone {
+		if o.sourceFor(o.chosen).tainted {
+			return reasoningKindNone
+		}
+		return o.chosen
+	}
+	if !o.summary.tainted && o.summary.hasNonBlank() {
+		return reasoningKindSummary
+	}
+	if (closed || o.contentImmediate) && !o.content.tainted && o.content.hasNonBlank() {
+		return reasoningKindContent
+	}
+	return reasoningKindNone
+}
+
+func (o *reasoningOutputPreview) collectFlushChunk(src *reasoningSource, closed bool) (string, []reasoningEmitStep, int, bool) {
+	if o.emittedMax {
+		return "", nil, o.emittedUpTo, true
+	}
+	if !closed {
+		return o.collectOpenFlushChunk(src)
+	}
+	return o.collectClosedFlushChunk(src)
+}
+
+func (o *reasoningOutputPreview) appendFlushPart(chunk *strings.Builder, steps *[]reasoningEmitStep, anyPart *bool, nextUpTo *int, hitMax *bool, idx int, p *reasoningPartState) {
+	text := p.buf.String()
+	step := reasoningEmitStep{idx: idx, emitted: p.emitted, sepSent: p.sepSent}
+	if !p.sepSent {
+		if *anyPart {
+			chunk.WriteString("\n\n")
+		}
+		step.sepSent = true
+	}
+	if p.emitted < len(text) {
+		chunk.WriteString(text[p.emitted:])
+		step.emitted = len(text)
+	}
+	*anyPart = true
+	*steps = append(*steps, step)
+	if !p.done {
+		return
+	}
+	if idx == math.MaxInt {
+		*hitMax = true
+		return
+	}
+	*nextUpTo = idx + 1
+}
+
+func (o *reasoningOutputPreview) collectOpenFlushChunk(src *reasoningSource) (string, []reasoningEmitStep, int, bool) {
+	var chunk strings.Builder
+	var steps []reasoningEmitStep
+	anyPart, nextUpTo, hitMax := o.emittedText.Len() > 0, o.emittedUpTo, false
+	for i := o.emittedUpTo; ; {
+		p := src.parts[i]
+		if p == nil || p.ambiguous || (p.buf.Len() == 0 && !p.done) {
+			break
+		}
+		o.appendFlushPart(&chunk, &steps, &anyPart, &nextUpTo, &hitMax, i, p)
+		if !p.done || hitMax {
+			break
+		}
+		i = nextUpTo
+	}
+	return chunk.String(), steps, nextUpTo, hitMax
+}
+
+func (o *reasoningOutputPreview) collectClosedFlushChunk(src *reasoningSource) (string, []reasoningEmitStep, int, bool) {
+	var chunk strings.Builder
+	var steps []reasoningEmitStep
+	anyPart, nextUpTo, hitMax := o.emittedText.Len() > 0, o.emittedUpTo, false
+	for _, idx := range slices.Sorted(maps.Keys(src.parts)) {
+		if hitMax || idx < o.emittedUpTo {
+			continue
+		}
+		p := src.parts[idx]
+		if p.ambiguous {
+			break
+		}
+		o.appendFlushPart(&chunk, &steps, &anyPart, &nextUpTo, &hitMax, idx, p)
+	}
+	return chunk.String(), steps, nextUpTo, hitMax
+}
+
+func (o *reasoningOutputPreview) flush(meta *previewSlotMeta, onEvent func(llm.StreamEvent) error) error {
+	closed := meta != nil && meta.closed
+	kind := o.selectSource(closed)
+	if kind == reasoningKindNone {
+		return nil
+	}
+	src := o.sourceFor(kind)
+	out, steps, nextUpTo, hitMax := o.collectFlushChunk(src, closed)
+	if len(steps) == 0 || (o.emittedText.Len() == 0 && strings.TrimSpace(out) == "") {
+		return nil
+	}
+	if out != "" {
+		if err := onEvent(llm.ReasoningDeltaEvent{OutputIndex: o.slot, Text: out}); err != nil {
+			return err
+		}
+		o.chosen = kind
+		o.emittedText.WriteString(out)
+		if meta != nil {
+			meta.emitted = true
+		}
+	}
+	for _, st := range steps {
+		p := src.parts[st.idx]
+		p.emitted = st.emitted
+		p.sepSent = st.sepSent
+	}
+	o.emittedUpTo = nextUpTo
+	o.emittedMax = hitMax
+	return nil
+}
+
+func (o *reasoningOutputPreview) finalizeAuthoritative(meta *previewSlotMeta, authKind reasoningKind, fullText string, onEvent func(llm.StreamEvent) error) error {
+	if o.chosen != reasoningKindNone {
+		if o.sourceFor(o.chosen).tainted || authKind != o.chosen {
+			return nil
+		}
+	} else if o.summary.tainted && o.content.tainted {
+		return nil
+	}
+	out, ok := o.authoritativeTail(authKind, fullText)
+	if !ok {
+		return nil
+	}
+	if err := onEvent(llm.ReasoningDeltaEvent{OutputIndex: o.slot, Text: out}); err != nil {
+		return err
+	}
+	if o.chosen == reasoningKindNone {
+		o.chosen = authKind
+	}
+	o.emittedText.WriteString(out)
+	if meta != nil {
+		meta.emitted = true
+	}
+	return nil
+}
+
+func (o *reasoningOutputPreview) authoritativeTail(authKind reasoningKind, fullText string) (string, bool) {
+	if o.emittedText.Len() == 0 {
+		if authKind == reasoningKindNone || strings.TrimSpace(fullText) == "" {
+			return "", false
+		}
+		return fullText, true
+	}
+	prev := o.emittedText.String()
+	if fullText == prev {
+		return "", false
+	}
+	if strings.HasPrefix(fullText, prev) {
+		return fullText[len(prev):], true
+	}
+	o.sourceFor(o.chosen).tainted = true
+	return "", false
+}
 
 func (e *Executor) streamResponses(
 	ctx context.Context,
@@ -189,7 +706,10 @@ func (e *Executor) streamResponses(
 		callByItemID:      make(map[string]responsesCallMeta),
 		callByOutputIndex: make(map[int]responsesCallMeta),
 		callByCallID:      make(map[string]responsesCallMeta),
+		previewSlots:      newPreviewSlotAllocator(),
+		reasoningPreviews: make(map[int]*reasoningOutputPreview),
 		doneByIndex:       make(map[int]llm.InputItem),
+		doneRawByIndex:    make(map[int]jsontext.Value),
 		seenCallIDs:       make(map[string]struct{}),
 	}
 	var ttft time.Duration
@@ -270,11 +790,25 @@ func (s *responsesStreamState) dispatchEvent(eventType string, msg responsesSSEP
 		return s.buildStreamProtocolError(msg)
 	}
 	s.responseStarted = true
+	return s.dispatchStreamEvent(eventType, msg, onEvent)
+}
+
+func (s *responsesStreamState) dispatchStreamEvent(eventType string, msg responsesSSEPayload, onEvent func(llm.StreamEvent) error) error {
 	switch eventType {
 	case "response.output_text.delta":
 		return s.emitOptionalTextDelta(msg, onEvent)
-	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
-		return emitOptionalReasoningDelta(msg.Delta, onEvent)
+	case "response.reasoning_summary_part.added":
+		return s.handleReasoningSummaryPart(msg, false, onEvent)
+	case "response.reasoning_summary_part.done":
+		return s.handleReasoningSummaryPart(msg, true, onEvent)
+	case "response.reasoning_summary_text.delta":
+		return s.handleReasoningDelta(reasoningKindSummary, msg.SummaryIndex, "summary_index", msg, onEvent)
+	case "response.reasoning_summary_text.done":
+		return s.handleReasoningPartDone(reasoningKindSummary, msg.SummaryIndex, "summary_index", msg, onEvent)
+	case "response.reasoning_text.delta":
+		return s.handleReasoningDelta(reasoningKindContent, msg.ContentIndex, "content_index", msg, onEvent)
+	case "response.reasoning_text.done":
+		return s.handleReasoningPartDone(reasoningKindContent, msg.ContentIndex, "content_index", msg, onEvent)
 	case "response.output_item.added":
 		return s.handleItemAdded(msg.OutputIndex, msg.Item, onEvent)
 	case "response.function_call_arguments.delta":
@@ -284,31 +818,239 @@ func (s *responsesStreamState) dispatchEvent(eventType string, msg responsesSSEP
 		s.doneArguments = append(s.doneArguments, msg.responsesArgumentFrame)
 		return nil
 	case "response.output_item.done":
-		return s.handleItemDone(msg.OutputIndex, msg.Item)
+		return s.handleItemDone(msg.OutputIndex, msg.Item, onEvent)
 	default:
 		return nil
 	}
+}
+
+func (s *responsesStreamState) ensurePreviewState() {
+	if s.previewSlots == nil {
+		s.previewSlots = newPreviewSlotAllocator()
+	}
+	if s.reasoningPreviews == nil {
+		s.reasoningPreviews = make(map[int]*reasoningOutputPreview)
+	}
+}
+
+func (s *responsesStreamState) resolvePreviewSlot(kind previewKind, itemID string, nativeIdx *int, role previewEventRole, reserved map[int]bool) int {
+	s.ensurePreviewState()
+	a := s.previewSlots
+	idSlot, idOK, natSlot, natOK := a.lookupKeys(kind, itemID, nativeIdx)
+	if idOK && natOK {
+		if idSlot == natSlot {
+			if a.slots[idSlot].closed {
+				return -1
+			}
+			return idSlot
+		}
+		return s.mergeComplementarySlots(kind, itemID, *nativeIdx, idSlot, natSlot)
+	}
+	if idOK {
+		return a.resolveSingleHit(idSlot, itemID, nativeIdx)
+	}
+	if natOK {
+		return a.resolveSingleHit(natSlot, itemID, nativeIdx)
+	}
+	return a.resolveUnmatched(kind, itemID, nativeIdx, role, reserved)
+}
+
+func (s *responsesStreamState) mergeComplementarySlots(kind previewKind, itemID string, nativeIdx, idSlot, natSlot int) int {
+	a := s.previewSlots
+	idMeta, natMeta := a.slots[idSlot], a.slots[natSlot]
+	if idMeta.closed || natMeta.closed || idMeta.nativeIdx != nil || natMeta.itemID != "" {
+		return -1
+	}
+	if kind == previewKindReasoning && idMeta.emitted && natMeta.emitted {
+		for _, slot := range []int{idSlot, natSlot} {
+			a.closeSlot(slot)
+			if p := s.reasoningPreviews[slot]; p != nil {
+				p.summary.tainted = true
+				p.content.tainted = true
+			}
+		}
+		return -1
+	}
+	keep, drop := natSlot, idSlot
+	if idMeta.emitted && !natMeta.emitted {
+		keep, drop = idSlot, natSlot
+	}
+	if kind == previewKindReasoning {
+		s.mergeReasoningPreview(keep, drop)
+	}
+	a.detachAndClose(drop)
+	idx := nativeIdx
+	a.bindSlot(keep, itemID, &idx)
+	return keep
+}
+
+func (s *responsesStreamState) mergeReasoningPreview(keepSlot, dropSlot int) {
+	drop := s.reasoningPreviews[dropSlot]
+	if drop == nil {
+		return
+	}
+	keep := s.reasoningPreviews[keepSlot]
+	if keep == nil {
+		keep = newReasoningOutputPreview(keepSlot, s.protocol == llm.ProtocolDeepSeekResponses)
+		s.reasoningPreviews[keepSlot] = keep
+	}
+	mergeReasoningSource(keep, reasoningKindSummary, &keep.summary, &drop.summary)
+	mergeReasoningSource(keep, reasoningKindContent, &keep.content, &drop.content)
+	delete(s.reasoningPreviews, dropSlot)
+}
+
+func mergeReasoningSource(keep *reasoningOutputPreview, kind reasoningKind, dst, src *reasoningSource) {
+	if keep.chosen != reasoningKindNone && keep.chosen != kind {
+		return
+	}
+	for partIdx, sp := range src.parts {
+		if dst.parts == nil || dst.parts[partIdx] == nil {
+			if dst.parts == nil {
+				dst.parts = make(map[int]*reasoningPartState)
+			}
+			dst.parts[partIdx] = sp
+			if keep.chosen == kind && sp.buf.Len() > 0 {
+				keep.recordGrowth(kind, dst, partIdx)
+			}
+			continue
+		}
+		// Keep dst state when both sides touch the same part; pause streaming until a snapshot resolves ambiguity.
+		dstPart := dst.parts[partIdx]
+		dstPart.done = dstPart.done || sp.done
+		if sp.buf.Len() > 0 {
+			dstPart.ambiguous = true
+		}
+	}
+}
+
+func (s *responsesStreamState) reasoningPreviewFor(itemID string, outputIndex *int, role previewEventRole, reserved map[int]bool) (*reasoningOutputPreview, *previewSlotMeta, bool, error) {
+	if outputIndex != nil && *outputIndex < 0 {
+		return nil, nil, false, protocolViolationError(s.protocol, "negative reasoning output_index", true)
+	}
+	slot := s.resolvePreviewSlot(previewKindReasoning, itemID, outputIndex, role, reserved)
+	if slot < 0 {
+		return nil, nil, false, nil
+	}
+	preview := s.reasoningPreviews[slot]
+	if preview == nil {
+		preview = newReasoningOutputPreview(slot, s.protocol == llm.ProtocolDeepSeekResponses)
+		s.reasoningPreviews[slot] = preview
+	}
+	return preview, s.previewSlots.slots[slot], true, nil
+}
+
+func (s *responsesStreamState) requirePartIndex(raw *int, field string) (int, error) {
+	if raw == nil {
+		return 0, nil
+	}
+	if *raw < 0 {
+		return 0, protocolViolationError(s.protocol, "negative reasoning "+field, true)
+	}
+	return *raw, nil
 }
 
 func (s *responsesStreamState) emitOptionalTextDelta(msg responsesSSEPayload, onEvent func(llm.StreamEvent) error) error {
 	if msg.Delta == "" {
 		return nil
 	}
-	delta := llm.TextDeltaEvent{Text: msg.Delta}
-	if msg.OutputIndex != nil {
-		if *msg.OutputIndex < 0 {
-			return protocolViolationError(s.protocol, "negative text output_index", true)
-		}
-		delta.OutputIndex = *msg.OutputIndex
+	if msg.OutputIndex != nil && *msg.OutputIndex < 0 {
+		return protocolViolationError(s.protocol, "negative text output_index", true)
 	}
-	return onEvent(delta)
-}
-
-func emitOptionalReasoningDelta(delta string, onEvent func(llm.StreamEvent) error) error {
-	if delta == "" {
+	slot := s.resolvePreviewSlot(previewKindMessage, msg.ItemID, msg.OutputIndex, previewRoleFragment, nil)
+	if slot < 0 {
 		return nil
 	}
-	return onEvent(llm.ReasoningDeltaEvent{Text: delta})
+	if err := onEvent(llm.TextDeltaEvent{OutputIndex: slot, Text: msg.Delta}); err != nil {
+		return err
+	}
+	if meta := s.previewSlots.slots[slot]; meta != nil {
+		meta.emitted = true
+	}
+	return nil
+}
+
+func (s *responsesStreamState) handleReasoningSummaryPart(msg responsesSSEPayload, markDone bool, onEvent func(llm.StreamEvent) error) error {
+	if s.protocol == llm.ProtocolDeepSeekResponses {
+		return nil
+	}
+	partIdx, err := s.requirePartIndex(msg.SummaryIndex, "summary_index")
+	if err != nil {
+		return err
+	}
+	var part responsesContentPart
+	if len(bytes.TrimSpace(msg.Part)) == 0 {
+		return nil
+	}
+	if json.Unmarshal(msg.Part, &part) == nil && part.Type == wireTypeSummaryText && part.Text != nil {
+		preview, meta, ok, pErr := s.reasoningPreviewFor(msg.ItemID, msg.OutputIndex, previewRoleFragment, nil)
+		if pErr != nil || !ok {
+			return pErr
+		}
+		preview.applySnapshot(reasoningKindSummary, partIdx, *part.Text, markDone)
+		return preview.flush(meta, onEvent)
+	}
+	return nil
+}
+
+func (s *responsesStreamState) handleReasoningDelta(kind reasoningKind, rawPartIdx *int, field string, msg responsesSSEPayload, onEvent func(llm.StreamEvent) error) error {
+	if kind == reasoningKindSummary && s.protocol == llm.ProtocolDeepSeekResponses {
+		return nil
+	}
+	if msg.Delta == "" {
+		return nil
+	}
+	partIdx, err := s.requirePartIndex(rawPartIdx, field)
+	if err != nil {
+		return err
+	}
+	preview, meta, ok, err := s.reasoningPreviewFor(msg.ItemID, msg.OutputIndex, previewRoleFragment, nil)
+	if err != nil || !ok {
+		return err
+	}
+	preview.applyDelta(kind, partIdx, msg.Delta)
+	return preview.flush(meta, onEvent)
+}
+
+func (s *responsesStreamState) handleReasoningPartDone(kind reasoningKind, rawPartIdx *int, field string, msg responsesSSEPayload, onEvent func(llm.StreamEvent) error) error {
+	if kind == reasoningKindSummary && s.protocol == llm.ProtocolDeepSeekResponses {
+		return nil
+	}
+	partIdx, err := s.requirePartIndex(rawPartIdx, field)
+	if err != nil {
+		return err
+	}
+	preview, meta, ok, err := s.reasoningPreviewFor(msg.ItemID, msg.OutputIndex, previewRoleFragment, nil)
+	if err != nil || !ok {
+		return err
+	}
+	preview.applySnapshot(kind, partIdx, msg.Text, true)
+	return preview.flush(meta, onEvent)
+}
+
+func (s *responsesStreamState) applyReasoningItemStart(outputIndex *int, wi responsesWireItem, onEvent func(llm.StreamEvent) error) error {
+	preview, meta, ok, err := s.reasoningPreviewFor(wi.ID, outputIndex, previewRoleStart, nil)
+	if err != nil || !ok {
+		return err
+	}
+	if s.protocol != llm.ProtocolDeepSeekResponses {
+		for i, part := range wi.Summary {
+			if part.Type == wireTypeSummaryText && part.Text != nil {
+				preview.applySnapshot(reasoningKindSummary, i, *part.Text, false)
+			}
+		}
+	}
+	for i, part := range decodeResponsesContentPartArray(wi.Content) {
+		if part.Text != nil && isResponsesReasoningContentType(part.Type) {
+			preview.applySnapshot(reasoningKindContent, i, *part.Text, false)
+		}
+	}
+	return preview.flush(meta, onEvent)
+}
+
+func (s *responsesStreamState) finalizeReasoningPreview(preview *reasoningOutputPreview, meta *previewSlotMeta, wi responsesWireItem, onEvent func(llm.StreamEvent) error) error {
+	meta.closed = true
+	authKind, fullText := extractResponsesReasoningChoice(s.protocol, wi)
+	return preview.finalizeAuthoritative(meta, authKind, fullText, onEvent)
 }
 
 func (s *responsesStreamState) resolveCallMeta(msg responsesSSEPayload) responsesCallMeta {
@@ -338,7 +1080,17 @@ func (s *responsesStreamState) handleItemAdded(outputIndex *int, raw jsontext.Va
 	if err := json.Unmarshal(raw, &wi); err != nil {
 		return err
 	}
-	if wi.Type != wireTypeFunctionCall {
+	switch wi.Type {
+	case wireTypeReasoning:
+		return s.applyReasoningItemStart(outputIndex, wi, onEvent)
+	case wireTypeMessage:
+		if outputIndex != nil && *outputIndex < 0 {
+			return protocolViolationError(s.protocol, "negative text output_index", true)
+		}
+		s.resolvePreviewSlot(previewKindMessage, wi.ID, outputIndex, previewRoleStart, nil)
+		return nil
+	case wireTypeFunctionCall:
+	default:
 		return nil
 	}
 	meta := responsesCallMeta{callID: wi.CallID, name: wi.Name}
@@ -364,11 +1116,33 @@ func isResponsesErrorPayload(eventType string, msg responsesSSEPayload) bool {
 	return strings.HasSuffix(eventType, "_error") && (msg.Message != "" || msg.Code != nil)
 }
 
-func (s *responsesStreamState) handleItemDone(outputIndex *int, raw jsontext.Value) error {
+func (s *responsesStreamState) handleItemDone(outputIndex *int, raw jsontext.Value, onEvent func(llm.StreamEvent) error) error {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
 	}
-	return s.recordDoneItem(outputIndex, s.decodeItem(raw))
+	if err := s.recordDoneItem(outputIndex, s.decodeItem(raw), raw); err != nil {
+		return err
+	}
+	var wi responsesWireItem
+	if json.Unmarshal(raw, &wi) == nil {
+		switch wi.Type {
+		case wireTypeReasoning:
+			preview, meta, ok, err := s.reasoningPreviewFor(wi.ID, outputIndex, previewRoleFinalize, nil)
+			if err != nil || !ok {
+				return err
+			}
+			if outputIndex == nil && len(s.seenNoIndexSlots) > 0 {
+				s.seenNoIndexSlots[len(s.seenNoIndexSlots)-1] = preview.slot
+			}
+			return s.finalizeReasoningPreview(preview, meta, wi, onEvent)
+		case wireTypeMessage:
+			slot := s.resolvePreviewSlot(previewKindMessage, wi.ID, outputIndex, previewRoleFinalize, nil)
+			if slot >= 0 {
+				s.previewSlots.closeSlot(slot)
+			}
+		}
+	}
+	return nil
 }
 
 // A truncated call may precede the refusal or token limit that explains it.
@@ -382,9 +1156,9 @@ func (s *responsesStreamState) decodeItem(raw jsontext.Value) llm.InputItem {
 	return item
 }
 
-func (s *responsesStreamState) recordDoneItem(outputIndex *int, item llm.InputItem) error {
+func (s *responsesStreamState) recordDoneItem(outputIndex *int, item llm.InputItem, raw jsontext.Value) error {
 	if outputIndex != nil {
-		return s.recordIndexedItem(*outputIndex, item)
+		return s.recordIndexedItem(*outputIndex, item, raw)
 	}
 	if len(s.doneByIndex) > 0 {
 		return protocolViolationError(s.protocol, "responses stream mixed indexed and unindexed output_item.done events", s.responseStarted)
@@ -393,10 +1167,11 @@ func (s *responsesStreamState) recordDoneItem(outputIndex *int, item llm.InputIt
 		return err
 	}
 	s.seenNoIndexItems = append(s.seenNoIndexItems, item)
+	s.seenNoIndexSlots = append(s.seenNoIndexSlots, -1)
 	return nil
 }
 
-func (s *responsesStreamState) recordIndexedItem(idx int, item llm.InputItem) error {
+func (s *responsesStreamState) recordIndexedItem(idx int, item llm.InputItem, raw jsontext.Value) error {
 	if idx < 0 {
 		return protocolViolationError(s.protocol, "responses output_item.done carried negative output_index", s.responseStarted)
 	}
@@ -410,6 +1185,12 @@ func (s *responsesStreamState) recordIndexedItem(idx int, item llm.InputItem) er
 		return err
 	}
 	s.doneByIndex[idx] = item
+	if s.protocol == llm.ProtocolDeepSeekResponses {
+		if s.doneRawByIndex == nil {
+			s.doneRawByIndex = make(map[int]jsontext.Value)
+		}
+		s.doneRawByIndex[idx] = bytes.Clone(raw)
+	}
 	return nil
 }
 
@@ -457,7 +1238,7 @@ func (s *responsesStreamState) handleTerminal(eventType string, resp *responsesE
 	if err != nil {
 		return err
 	}
-	reconciled, err := s.terminalOutput(resp, reason)
+	reconciled, plans, partial, err := s.terminalOutput(resp, reason)
 	if err != nil {
 		return err
 	}
@@ -465,6 +1246,9 @@ func (s *responsesStreamState) handleTerminal(eventType string, resp *responsesE
 		reason = llm.FinishReasonContentFilter
 	}
 	reason = normalizeTerminalFinishReason(reason, len(s.seenCallIDs) > 0)
+	if err := s.flushTerminalReasoningPreviews(resp, partial, plans, onEvent); err != nil {
+		return err
+	}
 	for _, item := range reconciled {
 		if err := onEvent(llm.OutputItemEvent{Item: item}); err != nil {
 			return err
@@ -481,6 +1265,115 @@ func (s *responsesStreamState) handleTerminal(eventType string, resp *responsesE
 		return err
 	}
 	return errStreamDone
+}
+
+func (s *responsesStreamState) findClosedPartialSlot(plan terminalReasoningPlan, reserved map[int]bool) (int, bool) {
+	s.ensurePreviewState()
+	origIdx := plan.origIdx
+	if slot, ok := s.previewSlots.lookupExisting(previewKindReasoning, plan.item.ID, &origIdx); ok {
+		return slot, true
+	}
+	if len(s.doneByIndex) != 0 || origIdx < 0 || origIdx >= len(s.seenNoIndexSlots) {
+		return -1, false
+	}
+	slot := s.seenNoIndexSlots[origIdx]
+	if slot < 0 || reserved[slot] {
+		return -1, false
+	}
+	meta := s.previewSlots.slots[slot]
+	if meta == nil || meta.kind != previewKindReasoning || !meta.closed || !s.previewSlots.slotIdentityCompatible(slot, plan.item.ID, &origIdx) {
+		return -1, false
+	}
+	return slot, true
+}
+
+func (s *responsesStreamState) flushClosedPartialPlan(plan terminalReasoningPlan, reserved map[int]bool, onEvent func(llm.StreamEvent) error) (bool, error) {
+	if !plan.partial {
+		return false, nil
+	}
+	slot, ok := s.findClosedPartialSlot(plan, reserved)
+	if !ok {
+		return false, nil
+	}
+	meta := s.previewSlots.slots[slot]
+	if meta == nil || !meta.closed {
+		return false, nil
+	}
+	if p := s.reasoningPreviews[slot]; p != nil {
+		return true, s.finalizeReasoningPreview(p, meta, plan.item, onEvent)
+	}
+	return true, nil
+}
+
+func (s *responsesStreamState) reserveTerminalPlanSlots(plans []terminalReasoningPlan) map[int]bool {
+	s.ensurePreviewState()
+	var reserved map[int]bool
+	reserve := func(slot int) {
+		if reserved == nil {
+			reserved = make(map[int]bool)
+		}
+		reserved[slot] = true
+	}
+	for _, plan := range plans {
+		origIdx := plan.origIdx
+		idSlot, idOK, natSlot, natOK := s.previewSlots.lookupKeys(previewKindReasoning, plan.item.ID, &origIdx)
+		if idOK {
+			reserve(idSlot)
+		}
+		if natOK {
+			reserve(natSlot)
+		}
+	}
+	return reserved
+}
+
+func (s *responsesStreamState) flushTerminalReasoningPreviews(resp *responsesEnvelope, partial bool, plans []terminalReasoningPlan, onEvent func(llm.StreamEvent) error) error {
+	if resp == nil || resp.Output == nil {
+		return s.flushOpenReasoningPreviews(partial, onEvent)
+	}
+	reserved := s.reserveTerminalPlanSlots(plans)
+	for _, plan := range plans {
+		handled, err := s.flushClosedPartialPlan(plan, reserved, onEvent)
+		if err != nil {
+			return err
+		}
+		if handled {
+			continue
+		}
+		origIdx := plan.origIdx
+		preview, meta, ok, err := s.reasoningPreviewFor(plan.item.ID, &origIdx, previewRoleFinalize, reserved)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if err := s.finalizeReasoningPreview(preview, meta, plan.item, onEvent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *responsesStreamState) flushOpenReasoningPreviews(partial bool, onEvent func(llm.StreamEvent) error) error {
+	if s.previewSlots == nil || len(s.reasoningPreviews) == 0 {
+		return nil
+	}
+	for _, slot := range slices.Sorted(maps.Keys(s.reasoningPreviews)) {
+		meta := s.previewSlots.slots[slot]
+		if meta == nil || meta.closed {
+			continue
+		}
+		p := s.reasoningPreviews[slot]
+		meta.closed = true
+		if !partial && p.chosen == reasoningKindNone {
+			continue
+		}
+		if err := p.flush(meta, onEvent); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *responsesStreamState) validateTerminalStatus(eventType string, resp *responsesEnvelope) error {
@@ -537,7 +1430,7 @@ func (s *responsesStreamState) orderedDoneItems() ([]llm.InputItem, []int) {
 	return slices.Clone(s.seenNoIndexItems), nil
 }
 
-func (s *responsesStreamState) terminalOutput(resp *responsesEnvelope, reason llm.FinishReason) ([]llm.InputItem, error) {
+func (s *responsesStreamState) terminalOutput(resp *responsesEnvelope, reason llm.FinishReason) ([]llm.InputItem, []terminalReasoningPlan, bool, error) {
 	var items []llm.InputItem
 	var indices []int
 	hasOutput := resp != nil && resp.Output != nil
@@ -549,38 +1442,221 @@ func (s *responsesStreamState) terminalOutput(resp *responsesEnvelope, reason ll
 	} else {
 		items, indices = s.orderedDoneItems()
 	}
-	if reason != llm.FinishReasonStop || s.hasRefusal {
+	partial := reason != llm.FinishReasonStop || s.hasRefusal
+	if partial {
+		var plans []terminalReasoningPlan
+		if hasOutput {
+			plans = collectTerminalReasoningPlans(*resp.Output, items, nil, true)
+		}
 		return slices.DeleteFunc(items, func(item llm.InputItem) bool {
 			_, call := item.(llm.ToolCallItem)
 			return item == nil || call
-		}), nil
+		}), plans, true, nil
 	}
 	if s.toolErr != nil {
-		return nil, s.toolErr
+		return nil, nil, false, s.toolErr
 	}
+	var plans []terminalReasoningPlan
 	if hasOutput {
 		var err error
-		items, err = s.reconcileTerminalOutput(items)
+		items, plans, err = s.reconcileTerminalOutput(items, resp.Output)
 		if err != nil {
-			return nil, err
+			return nil, nil, false, err
 		}
 	}
 	if err := s.validateArguments(items, indices); err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
-	return items, nil
+	return items, plans, false, nil
 }
 
-func (s *responsesStreamState) reconcileTerminalOutput(terminal []llm.InputItem) ([]llm.InputItem, error) {
-	reconciled, posErr := s.tryReconcilePositional(terminal)
-	if posErr == nil || s.protocol != llm.ProtocolDeepSeekResponses || len(terminal) == 0 || isProtocolErrCode(posErr, codeDuplicateToolCallID) {
-		return reconciled, posErr
+func collectTerminalReasoningPlans(rawOutput []jsontext.Value, items []llm.InputItem, onlyIndices []int, partial bool) []terminalReasoningPlan {
+	var plans []terminalReasoningPlan
+	appendAt := func(origIdx int) {
+		if _, ok := items[origIdx].(llm.ReasoningItem); !ok {
+			return
+		}
+		var wi responsesWireItem
+		if json.Unmarshal(rawOutput[origIdx], &wi) != nil || wi.Type != wireTypeReasoning {
+			return
+		}
+		plans = append(plans, terminalReasoningPlan{
+			origIdx: origIdx,
+			item:    wi,
+			partial: partial,
+		})
+	}
+	if onlyIndices == nil {
+		for idx := range items {
+			appendAt(idx)
+		}
+		return plans
+	}
+	for _, idx := range onlyIndices {
+		appendAt(idx)
+	}
+	return plans
+}
+
+func (s *responsesStreamState) observedItemAt(idx int) (llm.InputItem, bool) {
+	if prev, ok := s.doneByIndex[idx]; ok {
+		return prev, true
+	}
+	if len(s.doneByIndex) == 0 && idx >= 0 && idx < len(s.seenNoIndexItems) {
+		return s.seenNoIndexItems[idx], true
+	}
+	return nil, false
+}
+
+func (s *responsesStreamState) reconcileTerminalOutput(terminal []llm.InputItem, rawTerminal *[]jsontext.Value) ([]llm.InputItem, []terminalReasoningPlan, error) {
+	reconciled, unmatched, posErr := s.tryReconcilePositional(terminal)
+	if posErr == nil {
+		var plans []terminalReasoningPlan
+		if rawTerminal != nil && len(unmatched) > 0 {
+			plans = collectTerminalReasoningPlans(*rawTerminal, terminal, unmatched, false)
+		}
+		return reconciled, plans, nil
+	}
+	if s.protocol != llm.ProtocolDeepSeekResponses || len(terminal) == 0 || isProtocolErrCode(posErr, codeDuplicateToolCallID) {
+		return nil, nil, posErr
 	}
 	done, ok := s.contiguousDoneItems()
 	if !ok || len(done) == 0 {
-		return nil, posErr
+		return nil, nil, posErr
 	}
-	return s.reconcileTextReasoningOmission(done, terminal)
+	if len(s.doneByIndex) == len(terminal) && rawTerminal != nil && matchesReissuedIDs(done, s.doneRawByIndex, *rawTerminal) {
+		return done, nil, nil
+	}
+	items, err := s.reconcileTextReasoningOmission(done, terminal)
+	return items, nil, err
+}
+
+func matchesReissuedIDs(done []llm.InputItem, doneRaw map[int]jsontext.Value, terminalRaw []jsontext.Value) bool {
+	n := len(terminalRaw)
+	if n == 0 || len(done) != n || len(doneRaw) != n {
+		return false
+	}
+	seenIDs := make(map[string]int, n)
+	changed := false
+	registerID := func(id string, slot int) bool {
+		if strings.TrimSpace(id) == "" {
+			return false
+		}
+		if prev, exists := seenIDs[id]; exists && prev != slot {
+			return false
+		}
+		seenIDs[id] = slot
+		return true
+	}
+	for i := range n {
+		dRaw, ok := doneRaw[i]
+		if !ok {
+			return false
+		}
+		doneID, termID, equal := compareReissuedItemDTOs(done[i], dRaw, terminalRaw[i])
+		if !equal || !registerID(doneID, i) || !registerID(termID, i) {
+			return false
+		}
+		if doneID != termID {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func compareReissuedItemDTOs(doneItem llm.InputItem, doneRaw, termRaw jsontext.Value) (string, string, bool) {
+	var a, b responsesStrictDTO
+	if json.Unmarshal(doneRaw, &a) != nil || json.Unmarshal(termRaw, &b) != nil || a.Type != b.Type {
+		return "", "", false
+	}
+	return a.ID, b.ID, reissuedDTOEqual(doneItem, a, b)
+}
+
+func reissuedDTOEqual(doneItem llm.InputItem, a, b responsesStrictDTO) bool {
+	switch a.Type {
+	case wireTypeReasoning:
+		return reissuedReasoningEqual(doneItem, a, b)
+	case wireTypeMessage:
+		return reissuedMessageEqual(doneItem, a, b)
+	case wireTypeFunctionCall:
+		_, ok := doneItem.(llm.ToolCallItem)
+		return ok && a.Namespace == nil && b.Namespace == nil &&
+			a.CallID == b.CallID && a.Name == b.Name &&
+			strictJSONStringEqual(a.Arguments, b.Arguments)
+	default:
+		return false
+	}
+}
+
+func reissuedReasoningEqual(doneItem llm.InputItem, a, b responsesStrictDTO) bool {
+	_, ok := doneItem.(llm.ReasoningItem)
+	return ok &&
+		optionalStringPtrEqual(a.EncryptedContent, b.EncryptedContent) &&
+		summaryJSONEqualLossless(a.Summary, b.Summary) &&
+		isAbsentNullOrArray(a.Content) && isAbsentNullOrArray(b.Content) &&
+		contentJSONEqualLossless(a.Content, b.Content)
+}
+
+func reissuedMessageEqual(doneItem llm.InputItem, a, b responsesStrictDTO) bool {
+	_, isMsg := doneItem.(llm.MessageItem)
+	return isMsg &&
+		(a.Role == "" || a.Role == wireRoleAssistant) &&
+		a.Role == b.Role && a.Phase == b.Phase &&
+		contentJSONEqualLossless(a.Content, b.Content)
+}
+
+func isAbsentNullOrArray(raw jsontext.Value) bool {
+	trimmed := jsontext.Value(bytes.TrimSpace(raw))
+	return len(trimmed) == 0 || (trimmed.IsValid() && (trimmed.Kind() == 'n' || trimmed.Kind() == '['))
+}
+
+func optionalStringPtrEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func strictJSONStringEqual(a, b jsontext.Value) bool {
+	sa, okA := strictJSONString(a)
+	sb, okB := strictJSONString(b)
+	return okA && okB && sa == sb
+}
+
+func strictJSONString(raw jsontext.Value) (string, bool) {
+	trimmed := jsontext.Value(bytes.TrimSpace(raw))
+	if len(trimmed) == 0 || !trimmed.IsValid() || trimmed.Kind() != '"' {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func summaryJSONEqualLossless(a, b jsontext.Value) bool {
+	ta := jsontext.Value(bytes.TrimSpace(a))
+	tb := jsontext.Value(bytes.TrimSpace(b))
+	if len(ta) == 0 {
+		ta = jsontext.Value("[]")
+	}
+	if len(tb) == 0 {
+		tb = jsontext.Value("[]")
+	}
+	return ta.IsValid() && ta.Kind() == '[' && tb.IsValid() && tb.Kind() == '[' && domain.JSONValuesEqualLossless(ta, tb)
+}
+
+func contentJSONEqualLossless(a, b jsontext.Value) bool {
+	ta := jsontext.Value(bytes.TrimSpace(a))
+	tb := jsontext.Value(bytes.TrimSpace(b))
+	if len(ta) == 0 {
+		ta = jsontext.Value("null")
+	}
+	if len(tb) == 0 {
+		tb = jsontext.Value("null")
+	}
+	return domain.JSONValuesEqualLossless(ta, tb)
 }
 
 // Check final arguments only after restoring the stream order, including any
@@ -623,28 +1699,30 @@ func (s *responsesStreamState) validateArguments(items []llm.InputItem, indices 
 	return nil
 }
 
-func (s *responsesStreamState) tryReconcilePositional(terminal []llm.InputItem) ([]llm.InputItem, error) {
+func (s *responsesStreamState) tryReconcilePositional(terminal []llm.InputItem) ([]llm.InputItem, []int, error) {
 	if err := s.validateTerminalOutputBounds(len(terminal)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	reconciled := make([]llm.InputItem, len(terminal))
+	var unmatched []int
 	var newCalls []llm.InputItem
 	for idx, item := range terminal {
 		merged, matched, err := s.reconcileOnePositionalItem(idx, item)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !matched {
+			unmatched = append(unmatched, idx)
 			newCalls = append(newCalls, merged)
 		}
 		reconciled[idx] = merged
 	}
 	for _, item := range newCalls {
 		if err := s.registerToolCall(item); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return reconciled, nil
+	return reconciled, unmatched, nil
 }
 
 func (s *responsesStreamState) validateTerminalOutputBounds(outputLen int) error {
@@ -660,10 +1738,7 @@ func (s *responsesStreamState) validateTerminalOutputBounds(outputLen int) error
 }
 
 func (s *responsesStreamState) reconcileOnePositionalItem(idx int, item llm.InputItem) (llm.InputItem, bool, error) {
-	prev, exists := s.doneByIndex[idx]
-	if !exists && len(s.doneByIndex) == 0 && idx < len(s.seenNoIndexItems) {
-		prev, exists = s.seenNoIndexItems[idx], true
-	}
+	prev, exists := s.observedItemAt(idx)
 	if !exists {
 		return item, false, nil
 	}
@@ -1208,7 +2283,7 @@ func encodeResponsesMessage(protocol llm.Protocol, item llm.MessageItem) (jsonte
 	}
 	content := encodeResponsesContentParts(effectiveMessageParts(item), textType)
 	m := map[string]any{
-		wireKeyType:    "message",
+		wireKeyType:    wireTypeMessage,
 		"role":         role,
 		wireKeyContent: content,
 	}
@@ -1297,7 +2372,7 @@ func encodeResponsesReasoning(protocol llm.Protocol, item llm.ReasoningItem) (js
 	}
 	summary := make([]map[string]string, 0, 1)
 	if item.Text != "" {
-		summary = append(summary, map[string]string{wireKeyType: "summary_text", wireTypeText: item.Text})
+		summary = append(summary, map[string]string{wireKeyType: wireTypeSummaryText, wireTypeText: item.Text})
 	}
 	raw, err := marshalRequestJSON(map[string]any{
 		wireKeyType:         wireTypeReasoning,
@@ -1311,7 +2386,7 @@ func decodeResponsesItem(protocol llm.Protocol, raw jsontext.Value) (llm.InputIt
 	var wi responsesWireItem
 	if json.Unmarshal(raw, &wi) == nil {
 		switch wi.Type {
-		case "message":
+		case wireTypeMessage:
 			item, hasRefusal := decodeResponsesMessageItem(protocol, wi, raw)
 			return item, hasRefusal, nil
 		case wireTypeReasoning:
@@ -1326,28 +2401,37 @@ func decodeResponsesItem(protocol llm.Protocol, raw jsontext.Value) (llm.InputIt
 	return llm.UnknownItem{Protocol: protocol, Raw: bytes.Clone(raw)}, false, nil
 }
 
-func decodeResponsesReasoningItem(protocol llm.Protocol, wi responsesWireItem) llm.ReasoningItem {
+func extractResponsesReasoningChoice(protocol llm.Protocol, wi responsesWireItem) (reasoningKind, string) {
 	if protocol == llm.ProtocolDeepSeekResponses {
 		// Some servers return an encrypted_content placeholder. It must not
 		// become OpenAI replay state, nor may a summary stand in for the chain.
-		text, _ := decodeResponsesReasoningContent(wi.Content)
+		text := extractResponsesReasoningParts(wi.Content)
+		if strings.TrimSpace(text) != "" {
+			return reasoningKindContent, text
+		}
+		return reasoningKindNone, text
+	}
+	if text := extractResponsesSummaryText(wi.Summary); text != "" {
+		return reasoningKindSummary, text
+	}
+	text := extractResponsesReasoningParts(wi.Content)
+	if strings.TrimSpace(text) != "" {
+		return reasoningKindContent, text
+	}
+	return reasoningKindNone, text
+}
+
+func decodeResponsesReasoningItem(protocol llm.Protocol, wi responsesWireItem) llm.ReasoningItem {
+	_, text := extractResponsesReasoningChoice(protocol, wi)
+	if protocol == llm.ProtocolDeepSeekResponses {
 		return llm.ReasoningItem{ID: wi.ID, Text: text}
 	}
 	if strings.TrimSpace(wi.EncryptedContent) == "" {
 		wi.EncryptedContent = ""
 	}
-	var sb strings.Builder
-	for _, part := range wi.Summary {
-		sb.WriteString(part.Text)
-	}
-	if sb.Len() == 0 && len(bytes.TrimSpace(wi.Content)) > 0 {
-		if text, ok := decodeResponsesReasoningContent(wi.Content); ok {
-			sb.WriteString(text)
-		}
-	}
 	return llm.ReasoningItem{
 		ID:               wi.ID,
-		Text:             sb.String(),
+		Text:             text,
 		EncryptedContent: wi.EncryptedContent,
 	}
 }
@@ -1421,22 +2505,59 @@ func decodeResponsesPhase(raw string) llm.MessagePhase {
 	}
 }
 
-func decodeResponsesReasoningContent(raw jsontext.Value) (string, bool) {
+func extractResponsesSummaryText(parts []responsesContentPart) string {
+	texts, hasNonBlank := selectResponsesReasoningParts(parts, true)
+	if !hasNonBlank {
+		return ""
+	}
+	return strings.Join(texts, "\n\n")
+}
+
+func decodeResponsesContentPartArray(raw jsontext.Value) []responsesContentPart {
 	trimmed := jsontext.Value(bytes.TrimSpace(raw))
 	if len(trimmed) == 0 || !trimmed.IsValid() || trimmed.Kind() != '[' {
-		return "", false
+		return nil
 	}
 	var parts []responsesContentPart
 	if json.Unmarshal(trimmed, &parts) != nil {
-		return "", false
+		return nil
 	}
-	var sb strings.Builder
+	return parts
+}
+
+func extractResponsesReasoningParts(raw jsontext.Value) string {
+	parts := decodeResponsesContentPartArray(raw)
+	if len(parts) == 0 {
+		return ""
+	}
+	texts, _ := selectResponsesReasoningParts(parts, false)
+	return strings.Join(texts, "\n\n")
+}
+
+func isResponsesReasoningContentType(partType string) bool {
+	return partType == "reasoning_text" || partType == wireTypeText || partType == wireTypeOutputText
+}
+
+func selectResponsesReasoningParts(parts []responsesContentPart, summary bool) ([]string, bool) {
+	var texts []string
+	hasNonBlank := false
 	for _, part := range parts {
-		if (part.Type == "reasoning_text" || part.Type == wireTypeText || part.Type == wireTypeOutputText) && part.Text != nil {
-			sb.WriteString(*part.Text)
+		if part.Text == nil {
+			continue
+		}
+		if summary {
+			if part.Type != wireTypeSummaryText {
+				continue
+			}
+		} else if !isResponsesReasoningContentType(part.Type) {
+			continue
+		}
+		texts = append(texts, *part.Text)
+		if strings.TrimSpace(*part.Text) != "" {
+			hasNonBlank = true
 		}
 	}
-	return sb.String(), sb.Len() > 0
+	return texts, hasNonBlank
 }
 
 func decodeResponsesMessageContent(raw jsontext.Value, isAssistant bool) (string, bool, bool) {

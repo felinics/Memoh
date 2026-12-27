@@ -33,6 +33,7 @@ type chatOperator struct {
 	settlement op.Settlement
 	watchErr   error
 	page       op.Conversation
+	workPage   op.WorkPage
 }
 
 type chatObserver struct {
@@ -60,6 +61,10 @@ func (s *chatOperator) WatchTurn(ctx context.Context, tenant, actor uuid.UUID, c
 
 func (s *chatOperator) GetConversation(context.Context, uuid.UUID, uuid.UUID, op.ConversationRequest) (op.Conversation, error) {
 	return s.page, nil
+}
+
+func (s *chatOperator) GetChatWork(context.Context, uuid.UUID, uuid.UUID, op.WorkRequest) (op.WorkPage, error) {
+	return s.workPage, nil
 }
 
 func (s *chatOperator) Observer(context.Context, uuid.UUID, uuid.UUID) (op.Observer, error) {
@@ -216,11 +221,13 @@ func TestWatchTurnSettlement(t *testing.T) {
 		{
 			name: "closed turn", clock: new(int64(4)),
 			events: []op.Event{
+				{RequestIndex: 2, Offset: "10-2a", Content: op.ReasoningDelta{RequestBaseCommitIndex: 7, OutputIndex: 0, Text: "plan"}},
 				{RequestIndex: 2, Offset: "10-3", Content: op.TextDelta{RequestBaseCommitIndex: 7, OutputIndex: 1, Text: "preview"}},
 				{RequestIndex: 2, Offset: "10-4", CommitIndex: 8, Content: op.RequestCommitted{}},
 				{RequestIndex: 2, Offset: "10-5", CommitIndex: 9, Content: op.Tool{InstanceID: "call", Name: "tool"}},
 			},
 			want: []*agentsessionv1.WatchTurnResponse{
+				{RequestIndex: 2, Offset: "10-2a", RequestBaseCommitIndex: 7, OutputIndex: 0, Event: &agentsessionv1.WatchTurnResponse_ReasoningDelta{ReasoningDelta: "plan"}},
 				{RequestIndex: 2, Offset: "10-3", RequestBaseCommitIndex: 7, OutputIndex: 1, Event: &agentsessionv1.WatchTurnResponse_TextDelta{TextDelta: "preview"}},
 				{RequestIndex: 2, Offset: "10-4", Event: &agentsessionv1.WatchTurnResponse_RequestCommitIndex{RequestCommitIndex: 8}},
 				{RequestIndex: 2, Offset: "10-5", ToolCommitIndex: 9, Event: &agentsessionv1.WatchTurnResponse_Tool{Tool: &agentsessionv1.ChatTool{InstanceId: "call", Name: "tool"}}},
@@ -328,5 +335,49 @@ func TestConversationStateAcrossReads(t *testing.T) {
 	}
 	if empty := toConversationState(op.Observation{}); empty.GetSettings() != nil || empty.GetLatestUsage() != nil {
 		t.Fatalf("missing state fabricated settings or usage: %v", empty)
+	}
+}
+
+func TestChatWorkAndReasoningMapping(t *testing.T) {
+	t.Parallel()
+	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse)
+	first := &public.CommitPos{CommitIndex: 2, PartIndex: 0}
+	last := &public.CommitPos{CommitIndex: 4, PartIndex: 1}
+	svc := &chatOperator{
+		page: op.Conversation{
+			Items: []op.Item{{
+				Pos: first,
+				Content: op.WorkGroup{
+					First: first, Last: last, ToolCount: 1, ProgressCount: 2, ReasoningCount: 3,
+				},
+			}},
+		},
+		workPage: op.WorkPage{
+			Items: []op.Item{{
+				Pos:     first,
+				Content: op.ReasoningText("visible reasoning"),
+			}},
+		},
+	}
+	srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterPublic, rpckittest.WithStaticAuth(ac))
+	client := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
+
+	conv, err := client.GetConversation(t.Context(), &agentsessionv1.GetConversationRequest{ConversationId: uuid.NewV7().String()})
+	if err != nil || len(conv.GetItems()) != 1 {
+		t.Fatalf("GetConversation: %v, %v", conv, err)
+	}
+	wantWork := &agentsessionv1.ChatWorkGroup{
+		First: toChatPosition(first), Last: toChatPosition(last),
+		ToolCount: 1, ProgressCount: 2, ReasoningCount: 3,
+	}
+	if !proto.Equal(conv.GetItems()[0].GetWork(), wantWork) {
+		t.Fatalf("work group = %v, want %v", conv.GetItems()[0].GetWork(), wantWork)
+	}
+
+	work, err := client.GetChatWork(t.Context(), &agentsessionv1.GetChatWorkRequest{
+		ConversationId: uuid.NewV7().String(), First: toChatPosition(first), Last: toChatPosition(last),
+	})
+	if err != nil || len(work.GetItems()) != 1 || work.GetItems()[0].GetReasoningText() != "visible reasoning" {
+		t.Fatalf("GetChatWork: %v, %v", work, err)
 	}
 }

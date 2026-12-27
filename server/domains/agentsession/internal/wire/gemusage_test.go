@@ -74,7 +74,7 @@ func TestGeminiInteractionsOrderedContent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(events) != 5 || events[0] != (llm.ReasoningDeltaEvent{Text: "plan"}) ||
+	if len(events) != 5 || events[0] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "plan"}) ||
 		events[1] != (llm.TextDeltaEvent{OutputIndex: 1, Text: "AB"}) || events[2] != (llm.TextDeltaEvent{OutputIndex: 1, Text: "C"}) ||
 		events[3] != (llm.OutputItemEvent{Item: llm.ReasoningItem{Text: "plan", Signature: "sig"}}) {
 		t.Fatalf("unexpected stream: %+v", events)
@@ -89,5 +89,50 @@ func TestGeminiInteractionsOrderedContent(t *testing.T) {
 	}
 	if !ok || !native || item.Text != "ABC" || !slices.Equal(item.Parts, wantParts) || !domain.JSONValuesEqualLossless(item.Raw, wantRaw) {
 		t.Fatalf("unexpected model output: %+v, raw: %s", events[4], item.Raw)
+	}
+}
+
+func TestGeminiThoughtConcatenatesPartsAndDeltas(t *testing.T) {
+	t.Parallel()
+
+	state := geminiInteractionsState{
+		steps:            make(map[int]*geminiInteractStepState),
+		completedItems:   make(map[int]llm.InputItem),
+		completedIndices: make(map[int]bool),
+	}
+	var deltas []llm.ReasoningDeltaEvent
+	var items []llm.InputItem
+	emit := func(ev llm.StreamEvent) error {
+		switch e := ev.(type) {
+		case llm.ReasoningDeltaEvent:
+			deltas = append(deltas, e)
+		case llm.OutputItemEvent:
+			items = append(items, e.Item)
+		}
+		return nil
+	}
+	for _, ev := range []sse.Event{
+		{Type: "step.start", Data: `{"index":0,"step":{"type":"thought","content":[{"type":"text","text":"raw"},{"type":"image","uri":"https://example.com/x"},{"text":"tail"}]}}`},
+		{Type: "step.delta", Data: `{"index":0,"delta":{"type":"thought_summary","text":"-more"}}`},
+		{Type: "step.delta", Data: `{"index":0,"delta":{"type":"thought_signature","signature":"sig"}}`},
+		{Type: "step.stop", Data: `{"index":0}`},
+	} {
+		if err := state.handleEvent(ev, emit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantDeltas := []llm.ReasoningDeltaEvent{
+		{OutputIndex: 0, Text: "raw\n\ntail"},
+		{OutputIndex: 0, Text: "-more"},
+	}
+	if !slices.Equal(deltas, wantDeltas) {
+		t.Fatalf("deltas = %+v, want %+v", deltas, wantDeltas)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %+v, want 1 item", items)
+	}
+	got, ok := items[0].(llm.ReasoningItem)
+	if !ok || got.Text != "raw\n\ntail-more" || got.Signature != "sig" {
+		t.Fatalf("unexpected thought item: %+v", items[0])
 	}
 }

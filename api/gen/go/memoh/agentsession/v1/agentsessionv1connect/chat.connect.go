@@ -94,7 +94,7 @@ type AgentChatServiceClient interface {
 	StopTurn(context.Context, *v1.StopTurnRequest) (*v1.StopTurnResponse, error)
 	// Read visible history, input receipts and state in one request.
 	GetConversation(context.Context, *v1.GetConversationRequest) (*v1.GetConversationResponse, error)
-	// GetChatWork reads tool calls and progress notes on demand.
+	// GetChatWork reads settled tools, progress notes, and visible reasoning on demand.
 	GetChatWork(context.Context, *v1.GetChatWorkRequest) (*v1.GetChatWorkResponse, error)
 }
 
@@ -140,7 +140,7 @@ type AgentChatServiceHandler interface {
 	StopTurn(context.Context, *v1.StopTurnRequest) (*v1.StopTurnResponse, error)
 	// Read visible history, input receipts and state in one request.
 	GetConversation(context.Context, *v1.GetConversationRequest) (*v1.GetConversationResponse, error)
-	// GetChatWork reads tool calls and progress notes on demand.
+	// GetChatWork reads settled tools, progress notes, and visible reasoning on demand.
 	GetChatWork(context.Context, *v1.GetChatWorkRequest) (*v1.GetChatWorkResponse, error)
 }
 

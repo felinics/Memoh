@@ -13,6 +13,10 @@ import (
 	pb "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/sessionoperator"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
@@ -429,4 +433,66 @@ func (g *openingGate) checkAck(ctx context.Context, t *testing.T, chat op.Servic
 		t.Fatalf("conditional refresh after Ack: %+v, %v", after, err)
 	}
 	close(g.advance)
+}
+
+func TestOperatorGetChatWorkPaginationPG(t *testing.T) {
+	t.Parallel()
+	_, pools, st := openTestEnv(t)
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	conversation := uuid.NewV7().String()
+	sessionID, err := turncontrol.SessionID(tenant, actor, conversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err = pools.App.WithinTenantTx(t.Context(), tenant, nil, func(txCtx context.Context, tx db.Tx) error {
+		if _, createErr := st.CreateSession(txCtx, tx, store.CreateSessionParams{ID: sessionID, TenantID: tenant, Now: now}); createErr != nil {
+			return createErr
+		}
+		turn, turnErr := st.BeginTurn(txCtx, tx, store.BeginTurnParams{TenantID: tenant, SessionID: sessionID, Now: now})
+		if turnErr != nil {
+			return turnErr
+		}
+		var inputs []store.CommitInput
+		for i := range 33 {
+			inputs = append(inputs, store.CommitInput{Payload: domain.ReasoningPayload{
+				Protocol: llm.ProtocolResponses, EncryptedContent: "enc",
+			}})
+			inputs = append(inputs, store.CommitInput{Payload: domain.ReasoningPayload{
+				Protocol: llm.ProtocolResponses, VisibleText: "vis-" + string(rune('a'+(i%26))),
+			}})
+		}
+		_, appendErr := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID: tenant, SessionID: sessionID, Fence: turn.Fence(), Commits: inputs, Now: now,
+		})
+		return appendErr
+	}); err != nil {
+		t.Fatalf("seed chat work session: %v", err)
+	}
+
+	ac := authctxtest.Customer(actor, tenant, public.PermChatUse)
+	ctx := authctx.WithContext(t.Context(), ac)
+	svc := sessionoperator.New(pools.App, st, nil, nil, nil)
+	first := &public.CommitPos{CommitIndex: 1, PartIndex: 0}
+	last := &public.CommitPos{CommitIndex: 1, PartIndex: 200}
+
+	page1, err := svc.GetChatWork(ctx, tenant, actor, op.WorkRequest{
+		ConversationID: conversation, ExpectedRevertClock: 0, First: first, Last: last,
+	})
+	if err != nil || len(page1.Items) != 32 || page1.NextFirst == nil || *page1.NextFirst != (public.CommitPos{CommitIndex: 1, PartIndex: 65}) {
+		t.Fatalf("page1 = (len=%d, next=%v, err=%v), want 32 items and next=(1,65)", len(page1.Items), page1.NextFirst, err)
+	}
+	if got, ok := page1.Items[0].Content.(op.ReasoningText); !ok || got != "vis-a" {
+		t.Fatalf("page1[0] = %#v, want ReasoningText(vis-a)", page1.Items[0].Content)
+	}
+
+	page2, err := svc.GetChatWork(ctx, tenant, actor, op.WorkRequest{
+		ConversationID: conversation, ExpectedRevertClock: 0, First: page1.NextFirst, Last: last,
+	})
+	if err != nil || len(page2.Items) != 1 || page2.NextFirst != nil {
+		t.Fatalf("page2 = (len=%d, next=%v, err=%v), want 1 item and nil next", len(page2.Items), page2.NextFirst, err)
+	}
+	if got, ok := page2.Items[0].Content.(op.ReasoningText); !ok || got != "vis-g" {
+		t.Fatalf("page2[0] = %#v, want ReasoningText(vis-g)", page2.Items[0].Content)
+	}
 }

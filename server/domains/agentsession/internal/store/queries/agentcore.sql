@@ -719,6 +719,28 @@ WHERE tenant_id = sqlc.arg(tenant_id)
 ORDER BY commit_index ASC, part_index ASC
 LIMIT sqlc.narg(row_limit)::int;
 
+-- name: ListChatWorkInPosSpan :many
+SELECT id, tenant_id, agent_session_id, commit_index, part_index, commit_type, payload, source_event_id, created_at
+FROM public.agent_session_commits
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND agent_session_id = sqlc.arg(agent_session_id)
+  AND (commit_index, part_index) >= (sqlc.arg(from_commit_index)::bigint, sqlc.arg(from_part_index)::int)
+  AND (commit_index, part_index) <= (sqlc.arg(to_commit_index)::bigint, sqlc.arg(to_part_index)::int)
+  AND commit_type IN ('Work.CompletedTool', 'IndexEvent.NoSteer', 'Work.Reasoning')
+  AND CASE commit_type
+      WHEN 'Work.CompletedTool' THEN true
+      WHEN 'IndexEvent.NoSteer' THEN
+          payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
+          AND COALESCE(payload ->> 'system_notice', 'false') <> 'true'
+      WHEN 'Work.Reasoning' THEN
+          payload ->> 'type' = 'Work.Reasoning'
+          AND jsonb_typeof(payload -> 'visible_text') = 'string'
+          AND btrim(payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+      ELSE false
+  END
+ORDER BY commit_index ASC, part_index ASC
+LIMIT sqlc.arg(row_limit)::int;
+
 -- name: CountCommitsInRangeAll :one
 SELECT COUNT(*)::bigint
 FROM public.agent_session_commits
@@ -1489,6 +1511,7 @@ trailing_work AS (
     SELECT
         COUNT(*) FILTER (WHERE s.commit_type = ANY(sqlc.arg(work_commit_types)::text[]))::bigint AS trailing_work_count,
         COUNT(*) FILTER (WHERE s.commit_type = 'IndexEvent.NoSteer')::bigint AS trailing_progress_note_count,
+        COUNT(*) FILTER (WHERE sqlc.arg(chat_history)::boolean AND s.commit_type = 'Work.Reasoning')::bigint AS trailing_reasoning_count,
         MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS trailing_first_commit_index,
         MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS trailing_first_part_index,
         MAX(s.created_at) FILTER (WHERE s.rn = 1)::timestamptz AS trailing_first_created_at,
@@ -1514,6 +1537,13 @@ trailing_work AS (
                   w.commit_type = 'IndexEvent.NoSteer'
                   AND w.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
                   AND COALESCE(w.payload ->> 'system_notice', 'false') <> 'true'
+              )
+              OR (
+                  sqlc.arg(chat_history)::boolean
+                  AND w.commit_type = 'Work.Reasoning'
+                  AND w.payload ->> 'type' = 'Work.Reasoning'
+                  AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
+                  AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
               )
           )
     ) AS s
@@ -1543,6 +1573,7 @@ SELECT
     o.created_at,
     COALESCE(pw.work_count, 0::bigint)::bigint AS preceding_work_count,
     COALESCE(pw.progress_note_count, 0::bigint)::bigint AS preceding_progress_note_count,
+    COALESCE(pw.reasoning_count, 0::bigint)::bigint AS preceding_reasoning_count,
     COALESCE(pw.first_commit_index, 0::bigint)::bigint AS preceding_first_commit_index,
     COALESCE(pw.first_part_index, -1::int)::int AS preceding_first_part_index,
     COALESCE(pw.first_created_at, to_timestamp(0))::timestamptz AS preceding_first_created_at,
@@ -1551,6 +1582,7 @@ SELECT
     COALESCE(pw.last_created_at, to_timestamp(0))::timestamptz AS preceding_last_created_at,
     tw.trailing_work_count,
     tw.trailing_progress_note_count,
+    tw.trailing_reasoning_count,
     COALESCE(tw.trailing_first_commit_index, 0::bigint)::bigint AS trailing_first_commit_index,
     COALESCE(tw.trailing_first_part_index, -1::int)::int AS trailing_first_part_index,
     COALESCE(tw.trailing_first_created_at, to_timestamp(0))::timestamptz AS trailing_first_created_at,
@@ -1565,6 +1597,7 @@ LEFT JOIN LATERAL (
     SELECT
         COUNT(*) FILTER (WHERE s.commit_type = ANY(sqlc.arg(work_commit_types)::text[]))::bigint AS work_count,
         COUNT(*) FILTER (WHERE s.commit_type = 'IndexEvent.NoSteer')::bigint AS progress_note_count,
+        COUNT(*) FILTER (WHERE sqlc.arg(chat_history)::boolean AND s.commit_type = 'Work.Reasoning')::bigint AS reasoning_count,
         MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS first_commit_index,
         MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS first_part_index,
         MAX(s.created_at) FILTER (WHERE s.rn = 1)::timestamptz AS first_created_at,
@@ -1592,6 +1625,13 @@ LEFT JOIN LATERAL (
                   w.commit_type = 'IndexEvent.NoSteer'
                   AND w.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
                   AND COALESCE(w.payload ->> 'system_notice', 'false') <> 'true'
+              )
+              OR (
+                  sqlc.arg(chat_history)::boolean
+                  AND w.commit_type = 'Work.Reasoning'
+                  AND w.payload ->> 'type' = 'Work.Reasoning'
+                  AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
+                  AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
               )
           )
     ) AS s
@@ -1671,6 +1711,7 @@ SELECT
     o.created_at,
     COALESCE(pw.work_count, 0::bigint)::bigint AS preceding_work_count,
     COALESCE(pw.progress_note_count, 0::bigint)::bigint AS preceding_progress_note_count,
+    COALESCE(pw.reasoning_count, 0::bigint)::bigint AS preceding_reasoning_count,
     COALESCE(pw.first_commit_index, 0::bigint)::bigint AS preceding_first_commit_index,
     COALESCE(pw.first_part_index, -1::int)::int AS preceding_first_part_index,
     COALESCE(pw.first_created_at, to_timestamp(0))::timestamptz AS preceding_first_created_at,
@@ -1682,6 +1723,7 @@ LEFT JOIN LATERAL (
     SELECT
         COUNT(*) FILTER (WHERE s.commit_type = ANY(sqlc.arg(work_commit_types)::text[]))::bigint AS work_count,
         COUNT(*) FILTER (WHERE s.commit_type = 'IndexEvent.NoSteer')::bigint AS progress_note_count,
+        COUNT(*) FILTER (WHERE sqlc.arg(chat_history)::boolean AND s.commit_type = 'Work.Reasoning')::bigint AS reasoning_count,
         MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS first_commit_index,
         MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS first_part_index,
         MAX(s.created_at) FILTER (WHERE s.rn = 1)::timestamptz AS first_created_at,
@@ -1708,6 +1750,13 @@ LEFT JOIN LATERAL (
                   w.commit_type = 'IndexEvent.NoSteer'
                   AND w.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
                   AND COALESCE(w.payload ->> 'system_notice', 'false') <> 'true'
+              )
+              OR (
+                  sqlc.arg(chat_history)::boolean
+                  AND w.commit_type = 'Work.Reasoning'
+                  AND w.payload ->> 'type' = 'Work.Reasoning'
+                  AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
+                  AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
               )
           )
     ) AS s

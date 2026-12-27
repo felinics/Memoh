@@ -433,14 +433,14 @@ func (s *geminiInteractionsState) initializeStartedStep(
 		s.steps[idx] = step
 		return onEvent(llm.ToolCallDeltaEvent{CallID: step.callID, ToolName: step.name})
 	case wireTypeThought:
-		initText := extractGeminiStepText(wireStep.Summary)
-		if initText == "" {
-			initText = extractGeminiStepText(wireStep.Content)
+		initText := extractGeminiStepParts(wireStep.Summary)
+		if strings.TrimSpace(initText) == "" {
+			initText = extractGeminiStepParts(wireStep.Content)
 		}
 		step.thought.WriteString(initText)
 		s.steps[idx] = step
 		if initText != "" {
-			return onEvent(llm.ReasoningDeltaEvent{Text: initText})
+			return onEvent(llm.ReasoningDeltaEvent{OutputIndex: idx, Text: initText})
 		}
 		return nil
 	case wireTypeModelOutput:
@@ -614,15 +614,18 @@ func (s *geminiInteractionsState) applyThoughtDelta(
 ) error {
 	switch delta.Type {
 	case wireTypeText:
+		if delta.Text == "" {
+			return nil
+		}
 		step.thought.WriteString(delta.Text)
-		return onEvent(llm.ReasoningDeltaEvent{Text: delta.Text})
+		return onEvent(llm.ReasoningDeltaEvent{OutputIndex: step.index, Text: delta.Text})
 	case "thought_summary", wireTypeThought:
 		thoughtText := extractGeminiThoughtDelta(delta)
 		if thoughtText == "" {
 			return nil
 		}
 		step.thought.WriteString(thoughtText)
-		return onEvent(llm.ReasoningDeltaEvent{Text: thoughtText})
+		return onEvent(llm.ReasoningDeltaEvent{OutputIndex: step.index, Text: thoughtText})
 	case "thought_signature":
 		return s.applyStepSignature(step, delta.Signature)
 	default:
@@ -695,7 +698,10 @@ func (s *geminiInteractionsState) materializeStep(step *geminiInteractStepState)
 		if step.thought.Len() == 0 && step.signature == "" {
 			return nil, false, nil
 		}
-		return llm.ReasoningItem{Text: step.thought.String(), Signature: step.signature}, true, nil
+		return llm.ReasoningItem{
+			Text:      step.thought.String(),
+			Signature: step.signature,
+		}, true, nil
 	case wireTypeModelOutput:
 		item, hasItem, err := step.modelOutput()
 		s.hasModelOutput = s.hasModelOutput || hasItem
@@ -1216,7 +1222,7 @@ func decodeJSONArrayValues(trimmed jsontext.Value) ([]jsontext.Value, error) {
 }
 
 func extractGeminiThoughtDelta(delta geminiInteractDelta) string {
-	if delta.Content != nil && delta.Content.Text != "" {
+	if delta.Content != nil && delta.Content.Text != "" && (delta.Content.Type == "" || delta.Content.Type == wireTypeText) {
 		return delta.Content.Text
 	}
 	if delta.Text != "" {
@@ -1225,7 +1231,7 @@ func extractGeminiThoughtDelta(delta geminiInteractDelta) string {
 	return delta.Thought
 }
 
-func extractGeminiStepText(raw jsontext.Value) string {
+func extractGeminiStepParts(raw jsontext.Value) string {
 	trimmed := jsontext.Value(bytes.TrimSpace(raw))
 	if len(trimmed) == 0 || !trimmed.IsValid() {
 		return ""
@@ -1241,16 +1247,20 @@ func extractGeminiStepText(raw jsontext.Value) string {
 		return ""
 	}
 	var parts []struct {
-		Text string `json:"text"`
+		Type string  `json:"type"`
+		Text *string `json:"text"`
 	}
 	if json.Unmarshal(trimmed, &parts) != nil {
 		return ""
 	}
-	var sb strings.Builder
+	var texts []string
 	for _, p := range parts {
-		sb.WriteString(p.Text)
+		if p.Text == nil || (p.Type != "" && p.Type != wireTypeText) {
+			continue
+		}
+		texts = append(texts, *p.Text)
 	}
-	return sb.String()
+	return strings.Join(texts, "\n\n")
 }
 
 func buildGeminiInteractionRequest(model string, req llm.StreamRequest) (geminiInteractionRequest, error) {

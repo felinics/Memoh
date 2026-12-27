@@ -2,6 +2,7 @@ package sessionoperator
 
 import (
 	"context"
+	"strings"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -106,10 +107,9 @@ func (s *Operator) GetChatWork(ctx context.Context, tenantID, actorID uuid.UUID,
 	var records []domain.CommitRecord
 	err = s.pool.WithinTenantRead(ctx, tenantID, func(ctx context.Context, r db.Reader) error {
 		var readErr error
-		records, readErr = s.store.ListCommitsInPosSpan(ctx, r, store.ListCommitsInPosSpanParams{
+		records, readErr = s.store.ListChatWorkInPosSpan(ctx, r, store.ListCommitsInPosSpanParams{
 			TenantID: tenantID, SessionID: id, ExpectedRevertClock: &req.ExpectedRevertClock,
 			FromPos: req.First, ToPos: req.Last, Limit: historyPageSize + 1,
-			CommitTypes: []domain.CommitType{domain.CommitTypeWorkCompletedTool, domain.CommitTypeIndexEventNoSteer},
 		})
 		return readErr
 	})
@@ -122,24 +122,35 @@ func (s *Operator) GetChatWork(ctx context.Context, tenantID, actorID uuid.UUID,
 		records = records[:historyPageSize]
 	}
 	for _, record := range records {
-		item := op.Item{Pos: new(record.Pos())}
-		switch p := record.Payload.(type) {
-		case domain.CompletedToolPayload:
-			item.Content = op.Tool{
-				InstanceID: p.Call.InstanceID, Name: p.Call.Name, ArgumentsJSON: string(p.Call.Arguments),
-				ResultJSON: string(p.Result.Output), IsError: p.Result.IsError,
-			}
-		case domain.ProgressNotePayload:
-			if p.SystemNotice {
-				continue
-			}
-			item.Content = op.Progress(p.Message)
-		default:
+		content := workItemContent(record.Payload)
+		if content == nil {
 			continue
 		}
-		page.Items = append(page.Items, item)
+		page.Items = append(page.Items, op.Item{Pos: new(record.Pos()), Content: content})
 	}
 	return page, nil
+}
+
+func workItemContent(payload domain.CommitPayload) op.ItemContent {
+	switch p := payload.(type) {
+	case domain.CompletedToolPayload:
+		return op.Tool{
+			InstanceID: p.Call.InstanceID, Name: p.Call.Name, ArgumentsJSON: string(p.Call.Arguments),
+			ResultJSON: string(p.Result.Output), IsError: p.Result.IsError,
+		}
+	case domain.ProgressNotePayload:
+		if p.SystemNotice {
+			return nil
+		}
+		return op.Progress(p.Message)
+	case domain.ReasoningPayload:
+		if strings.TrimSpace(p.VisibleText) == "" {
+			return nil
+		}
+		return op.ReasoningText(p.VisibleText)
+	default:
+		return nil
+	}
 }
 
 func addWork(c *op.Conversation, work store.WorkIntervalSummary) {
@@ -149,6 +160,7 @@ func addWork(c *op.Conversation, work store.WorkIntervalSummary) {
 	c.Items = append(c.Items, op.Item{Pos: work.FirstPos, Content: op.WorkGroup{
 		First: work.FirstPos, Last: work.LastPos,
 		ToolCount: work.WorkCount, ProgressCount: work.ProgressNoteCount,
+		ReasoningCount: work.ReasoningCount,
 	}})
 }
 

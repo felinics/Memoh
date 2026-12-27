@@ -869,6 +869,47 @@ func (s *Store) ListCommitsInPosSpan(ctx context.Context, r db.Reader, params Li
 	return decodeCommitRows(rows)
 }
 
+// ListChatWorkInPosSpan returns settled tools, non-system progress notes, and explicitly
+// customer-visible reasoning within the inclusive 2D span [FromPos, ToPos] in canonical order.
+func (s *Store) ListChatWorkInPosSpan(ctx context.Context, r db.Reader, params ListCommitsInPosSpanParams) ([]domain.CommitRecord, error) {
+	if err := validatePosSpanParams(params); err != nil {
+		return nil, err
+	}
+	if params.FromPos == nil {
+		return nil, invalidField("from_pos", apperr.ViolationRequired, "from_pos is required")
+	}
+	if params.ToPos == nil {
+		return nil, invalidField("to_pos", apperr.ViolationRequired, "to_pos is required")
+	}
+	if params.Limit <= 0 {
+		return nil, invalidField("limit", apperr.ViolationMinValue, "limit must be positive")
+	}
+	if len(params.CommitTypes) > 0 {
+		return nil, invalidField("commit_types", apperr.ViolationNotAllowed, "commit_types is fixed for chat work reads")
+	}
+	fromCI, fromPI, toCI, toPI, _ := posSpanBounds(params)
+	conn := raw.UnwrapReader(r)
+	rows, err := withRevertClockFence(ctx, s, conn, params.TenantID, params.SessionID, params.ExpectedRevertClock, func() ([]sqlcgen.AgentSessionCommit, error) {
+		got, qErr := s.q.ListChatWorkInPosSpan(ctx, conn, sqlcgen.ListChatWorkInPosSpanParams{
+			TenantID:        params.TenantID,
+			AgentSessionID:  params.SessionID.UUID(),
+			FromCommitIndex: fromCI,
+			FromPartIndex:   fromPI,
+			ToCommitIndex:   toCI,
+			ToPartIndex:     toPI,
+			RowLimit:        params.Limit,
+		})
+		if qErr != nil {
+			return nil, wrapStoreErr(ctx, qErr, "failed to list chat work in position span")
+		}
+		return got, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return decodeCommitRows(rows)
+}
+
 // CountCommitsInRange returns the number of commit rows matching Range.
 func (s *Store) CountCommitsInRange(ctx context.Context, r db.Reader, params CountCommitsParams) (int64, error) {
 	if err := validateTenantAndSession(params.TenantID, params.SessionID); err != nil {

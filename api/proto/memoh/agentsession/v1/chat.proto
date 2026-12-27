@@ -94,25 +94,28 @@ message WatchTurnResponse {
 
   oneof event {
     string text_delta = 13;
+    // Provisional reasoning text. Append separately from text_delta.
+    string reasoning_delta = 14;
     ChatTool tool = 2;
     // A successful turn may complete several commands.
     int64 completed_turn_clock = 3;
     ControlApplied control_applied = 12;
     // A committed customer notice, not the provider's diagnostic.
     string failure_notice = 8;
-    // Retire all text previews for this request once history reaches this
-    // commit group, even if the request produced no visible text.
+    // Retire all text and reasoning previews for this request once history
+    // reaches this commit group, even if the request produced no visible output.
     int64 request_commit_index = 9;
   }
   // One-based within this turn. Keep provisional replies from different model calls separate.
   int32 request_index = 4;
-  // Native text item index within the request. Not a tool or history position.
+  // Stable preview item index within this request. The adapter assigns
+  // distinct indexes when the provider omits them. Not a history position.
   int64 output_index = 5;
   // Pass the last nonempty offset to WatchTurn after applying the event.
   string offset = 7;
   // Commit group of this tool result. Zero while the invocation is pending.
   int64 tool_commit_index = 10;
-  // History head used to generate this text delta, including any preflight
+  // History head used to generate this text or reasoning delta, including any preflight
   // compaction or retry. Unlike request_commit_index, this is not a receipt.
   int64 request_base_commit_index = 11;
 }
@@ -236,12 +239,14 @@ message ChatUserMessage {
   string text = 2;
 }
 
-// ChatWorkGroup summarizes displayable work without loading its payloads.
+// ChatWorkGroup summarizes displayable work without returning its payloads.
 message ChatWorkGroup {
   ChatPosition first = 1;
   ChatPosition last = 2;
   int64 tool_count = 3;
   int64 progress_count = 4;
+  // Number of reasoning items with nonblank text in this interval.
+  int64 reasoning_count = 5;
 }
 
 // ChatOutcome is safe to display without exposing upstream error details.
@@ -272,6 +277,8 @@ message ChatItem {
     ChatOutcome outcome = 7;
     ChatWorkGroup work = 8;
     string failure_notice = 9;
+    // Committed reasoning text returned by GetChatWork, without replay state.
+    string reasoning_text = 10;
   }
 }
 
@@ -336,7 +343,7 @@ service AgentChatService {
     };
   }
 
-  // GetChatWork reads tool calls and progress notes on demand.
+  // GetChatWork reads settled tools, progress notes, and visible reasoning on demand.
   rpc GetChatWork(GetChatWorkRequest) returns (GetChatWorkResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (memoh.common.v1.method_auth) = {

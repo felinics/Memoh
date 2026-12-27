@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -982,12 +983,18 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 
 	tenantID := uuid.NewV7()
 	targetSession := public.NewSessionID()
+	largeSession := public.NewSessionID()
 
 	if err := pools.App.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		for sIdx := range 8 {
+		for sIdx := range 9 {
 			sid := public.NewSessionID()
-			if sIdx == 0 {
+			groups := 20
+			switch sIdx {
+			case 0:
 				sid = targetSession
+			case 8:
+				sid = largeSession
+				groups = 200
 			}
 			if _, err := st.CreateSession(txCtx, tx, store.CreateSessionParams{ID: sid, TenantID: tenantID, Now: now}); err != nil {
 				return err
@@ -996,13 +1003,17 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for g := range 20 {
+			for g := range groups {
 				batch := make([]store.CommitInput, 10)
 				for j := range 10 {
 					var p domain.CommitPayload = domain.ProgressNotePayload{Message: "note"}
 					switch {
 					case j == 1:
 						p = domain.PendingToolsSnapshotPayload{Calls: nil}
+					case j == 2:
+						p = domain.ReasoningPayload{Protocol: llm.ProtocolResponses, VisibleText: "vis-plan"}
+					case j == 3:
+						p = domain.ReasoningPayload{Protocol: llm.ProtocolResponses, EncryptedContent: "enc"}
 					case (g*10+j)%5 == 0:
 						p = domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "msg"}}}
 					}
@@ -1044,13 +1055,17 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 
 	queries := []struct {
 		name               string
+		sqlName            string
 		read               func(context.Context, db.Reader) error
 		wantIndex          string
 		wantMinIndexScans  int
 		wantMinCommitScans int
+		forbidSort         bool
+		forceGenericPlan   bool
 	}{
 		{
-			name: "GetLatestCommitByType",
+			name:    "GetLatestCommitByType",
+			sqlName: "GetLatestCommitByType",
 			read: func(ctx context.Context, r db.Reader) error {
 				_, _, err := st.GetLatestCommitByType(ctx, r, store.GetLatestCommitByTypeParams{
 					TenantID:   tenantID,
@@ -1064,7 +1079,8 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 			wantMinCommitScans: 1,
 		},
 		{
-			name: "GetStateSnapshot",
+			name:    "GetStateSnapshot",
+			sqlName: "GetStateSnapshot",
 			read: func(ctx context.Context, r db.Reader) error {
 				_, err := st.GetStateAt(ctx, r, store.GetStateAtParams{
 					TenantID:  tenantID,
@@ -1077,7 +1093,8 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 			wantMinCommitScans: 3,
 		},
 		{
-			name: "ListCommitsInPosSpanAll",
+			name:    "ListCommitsInPosSpanAll",
+			sqlName: "ListCommitsInPosSpanAll",
 			read: func(ctx context.Context, r db.Reader) error {
 				_, err := st.ListCommitsInPosSpan(ctx, r, store.ListCommitsInPosSpanParams{
 					TenantID:  tenantID,
@@ -1092,7 +1109,8 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 			wantMinCommitScans: 1,
 		},
 		{
-			name: "ListTopLevelIndexFirst",
+			name:    "ListTopLevelIndexFirst_Observe",
+			sqlName: "ListTopLevelIndexFirst",
 			read: func(ctx context.Context, r db.Reader) error {
 				_, err := st.ListTopLevelIndex(ctx, r, store.ListTopLevelIndexParams{
 					TenantID:  tenantID,
@@ -1106,7 +1124,8 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 			wantMinCommitScans: 3,
 		},
 		{
-			name: "ListTopLevelIndexBefore",
+			name:    "ListTopLevelIndexBefore_Observe",
+			sqlName: "ListTopLevelIndexBefore",
 			read: func(ctx context.Context, r db.Reader) error {
 				_, err := st.ListTopLevelIndex(ctx, r, store.ListTopLevelIndexParams{
 					TenantID:  tenantID,
@@ -1120,6 +1139,76 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 			wantMinIndexScans:  1,
 			wantMinCommitScans: 2,
 		},
+		{
+			name:    "ListTopLevelIndexFirst_ChatHistory",
+			sqlName: "ListTopLevelIndexFirst",
+			read: func(ctx context.Context, r db.Reader) error {
+				_, err := st.ListTopLevelIndex(ctx, r, store.ListTopLevelIndexParams{
+					TenantID:    tenantID,
+					SessionID:   targetSession,
+					Limit:       20,
+					ChatHistory: true,
+				})
+				return err
+			},
+			wantIndex:          typeCommitIdx,
+			wantMinIndexScans:  1,
+			wantMinCommitScans: 3,
+		},
+		{
+			name:    "ListTopLevelIndexBefore_ChatHistory",
+			sqlName: "ListTopLevelIndexBefore",
+			read: func(ctx context.Context, r db.Reader) error {
+				_, err := st.ListTopLevelIndex(ctx, r, store.ListTopLevelIndexParams{
+					TenantID:    tenantID,
+					SessionID:   targetSession,
+					Limit:       20,
+					Before:      &public.CommitPos{CommitIndex: 500},
+					ChatHistory: true,
+				})
+				return err
+			},
+			wantIndex:          typeCommitIdx,
+			wantMinIndexScans:  1,
+			wantMinCommitScans: 2,
+		},
+		{
+			name:    "ListChatWorkInPosSpan_GenericPlan",
+			sqlName: "ListChatWorkInPosSpan",
+			read: func(ctx context.Context, r db.Reader) error {
+				_, err := st.ListChatWorkInPosSpan(ctx, r, store.ListCommitsInPosSpanParams{
+					TenantID:  tenantID,
+					SessionID: targetSession,
+					FromPos:   &public.CommitPos{CommitIndex: 1},
+					ToPos:     &public.CommitPos{CommitIndex: 10, PartIndex: 5},
+					Limit:     33,
+				})
+				return err
+			},
+			wantIndex:          "uq_agent_session_commits_tenant_session_commit",
+			wantMinIndexScans:  1,
+			wantMinCommitScans: 1,
+			forbidSort:         true,
+			forceGenericPlan:   true,
+		},
+		{
+			name:    "ListChatWorkInPosSpan_LargeSpan",
+			sqlName: "ListChatWorkInPosSpan",
+			read: func(ctx context.Context, r db.Reader) error {
+				_, err := st.ListChatWorkInPosSpan(ctx, r, store.ListCommitsInPosSpanParams{
+					TenantID:  tenantID,
+					SessionID: largeSession,
+					FromPos:   &public.CommitPos{CommitIndex: 1},
+					ToPos:     &public.CommitPos{CommitIndex: 150, PartIndex: 5},
+					Limit:     33,
+				})
+				return err
+			},
+			wantIndex:          "uq_agent_session_commits_tenant_session_commit",
+			wantMinIndexScans:  1,
+			wantMinCommitScans: 1,
+			forbidSort:         true,
+		},
 	}
 
 	for _, q := range queries {
@@ -1127,8 +1216,8 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 		if err := reads.WithinTenantRead(ctx, tenantID, q.read); err != nil {
 			t.Fatalf("read %s: %v", q.name, err)
 		}
-		if !strings.HasPrefix(tracer.query.SQL, "-- name: "+q.name+" ") {
-			t.Fatalf("%s did not capture production sqlc query", q.name)
+		if !strings.HasPrefix(tracer.query.SQL, "-- name: "+q.sqlName+" ") {
+			t.Fatalf("%s did not capture production sqlc query %s", q.name, q.sqlName)
 		}
 		tx, err := pools.App.RawPool().Begin(ctx)
 		if err != nil {
@@ -1139,12 +1228,29 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 			t.Fatalf("set tenant for %s: %v", q.name, err)
 		}
 		var planJSON []byte
-		err = tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON)\n"+tracer.query.SQL, tracer.query.Args...).Scan(&planJSON)
+		if q.forceGenericPlan {
+			if _, err = tx.Exec(ctx, `SET LOCAL plan_cache_mode = force_generic_plan`); err == nil {
+				const stmtName = "explain_generic_stmt"
+				if _, err = tx.Exec(ctx, "PREPARE "+stmtName+" AS "+tracer.query.SQL); err == nil {
+					execArgs := formatExplainExecArgs(t, q.name, tracer.query.Args)
+					err = tx.QueryRow(
+						ctx,
+						"EXPLAIN (FORMAT JSON) EXECUTE "+stmtName+"("+strings.Join(execArgs, ", ")+")",
+					).Scan(&planJSON)
+					_, _ = tx.Exec(ctx, "DEALLOCATE "+stmtName)
+				}
+			}
+		} else {
+			err = tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON)\n"+tracer.query.SQL, tracer.query.Args...).Scan(&planJSON)
+		}
 		_ = tx.Rollback(ctx)
 		if err != nil {
 			t.Fatalf("EXPLAIN %s failed: %v", q.name, err)
 		}
 		assertExplainPlanTree(t, q.name, planJSON, q.wantIndex, q.wantMinIndexScans, q.wantMinCommitScans)
+		if q.forbidSort {
+			assertExplainNoSort(t, q.name, planJSON)
+		}
 	}
 }
 
@@ -1660,6 +1766,44 @@ func assertExplainPlanTree(t *testing.T, queryName string, planJSON []byte, want
 	}
 }
 
+func formatExplainExecArgs(t *testing.T, queryName string, args []any) []string {
+	t.Helper()
+	out := make([]string, len(args))
+	for i, arg := range args {
+		switch v := arg.(type) {
+		case uuid.UUID:
+			out[i] = "'" + v.String() + "'::uuid"
+		case int64:
+			out[i] = strconv.FormatInt(v, 10) + "::bigint"
+		case int32:
+			out[i] = strconv.FormatInt(int64(v), 10) + "::int"
+		case int:
+			out[i] = strconv.Itoa(v) + "::int"
+		default:
+			t.Fatalf("unsupported EXPLAIN EXECUTE arg[%d] type %T for %s", i, arg, queryName)
+		}
+	}
+	return out
+}
+
+func assertExplainNoSort(t *testing.T, queryName string, planJSON []byte) {
+	t.Helper()
+	var docs []explainDoc
+	if err := json.Unmarshal(planJSON, &docs); err != nil || len(docs) == 0 {
+		t.Fatalf("invalid EXPLAIN JSON for %s: %v\n%s", queryName, err, string(planJSON))
+	}
+	var walk func(node explainPlanNode)
+	walk = func(node explainPlanNode) {
+		if node.NodeType == "Sort" {
+			t.Fatalf("%s unexpectedly introduced a Sort node:\n%s", queryName, string(planJSON))
+		}
+		for _, child := range node.Plans {
+			walk(child)
+		}
+	}
+	walk(docs[0].Plan)
+}
+
 func (tr *explainTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	tr.capture(data.SQL, data.Args)
 	return ctx
@@ -1832,5 +1976,257 @@ func TestAgentCoreIsolatedRiverWakeups(t *testing.T) {
 	}
 	if got := deliveries.Load(); got != 2 {
 		t.Fatalf("total wakeup deliveries = %d, want 2", got)
+	}
+}
+
+func TestAgentCoreChatVisibleReasoningIntervalsAndPagination(t *testing.T) {
+	ctx := t.Context()
+	_, pools, st := openTestEnv(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenantID := uuid.NewV7()
+	sessionID := public.NewSessionID()
+
+	// Seed session:
+	// 1: UserMessage ("u1")
+	// 2: hidden-only interval (whitespace, encrypted, signature, redacted)
+	// 3: AssistantFinal ("a1")
+	// 4: pure visible reasoning ("pure")
+	// 5: AssistantFinal ("a2")
+	// 6: private before + visible reasoning ("mid") + private middle + tool + visible note + private after
+	// 7: AssistantFinal ("a3")
+	// 8: trailing 33 visible items interleaved with private-state-only rows
+	// Also inject malformed raw JSON rows via SQL to verify JSON predicates in SQL.
+	if err := pools.App.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		if _, err := st.CreateSession(txCtx, tx, store.CreateSessionParams{ID: sessionID, TenantID: tenantID, Now: now}); err != nil {
+			return err
+		}
+		turn, err := st.BeginTurn(txCtx, tx, store.BeginTurnParams{TenantID: tenantID, SessionID: sessionID, Now: now})
+		if err != nil {
+			return err
+		}
+		appendGroup := func(parts ...domain.CommitPayload) error {
+			inputs := make([]store.CommitInput, len(parts))
+			for i, p := range parts {
+				inputs[i] = store.CommitInput{Payload: p}
+			}
+			_, err := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+				TenantID: tenantID, SessionID: sessionID, Fence: turn.Fence(), Commits: inputs, Now: now,
+			})
+			return err
+		}
+		if err := appendGroup(domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "u1"}}}); err != nil {
+			return err
+		}
+		if err := appendGroup(
+			domain.ReasoningPayload{Protocol: llm.ProtocolResponses, VisibleText: " \t\n\r\u000B\u00A0\u1680\u202F\u3000", EncryptedContent: "enc-blank"},
+			domain.ReasoningPayload{Protocol: llm.ProtocolResponses, VisibleText: "\u000B", EncryptedContent: "enc-vt"},
+			domain.ReasoningPayload{Protocol: llm.ProtocolResponses, EncryptedContent: "enc"},
+			domain.ReasoningPayload{Protocol: llm.ProtocolGeminiInteractions, Signature: "sig"},
+			domain.ReasoningPayload{Protocol: llm.ProtocolMessages, RedactedData: "red"},
+		); err != nil {
+			return err
+		}
+		if err := appendGroup(domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "a1"}}}); err != nil {
+			return err
+		}
+		// Legacy record carrying only visible_text (no extra fields) must remain visible with count 1.
+		if err := appendGroup(domain.ReasoningPayload{VisibleText: "pure"}); err != nil {
+			return err
+		}
+		if err := appendGroup(domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "a2"}}}); err != nil {
+			return err
+		}
+		if err := appendGroup(
+			domain.ReasoningPayload{Protocol: llm.ProtocolResponses, EncryptedContent: "enc-before"},
+			domain.ReasoningPayload{Protocol: llm.ProtocolResponses, VisibleText: "mid"},
+			domain.ReasoningPayload{Protocol: llm.ProtocolGeminiInteractions, Signature: "sig-mid"},
+			domain.CompletedToolPayload{Call: domain.ToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "c1", Name: "ls"}},
+			domain.ProgressNotePayload{Message: "note"},
+			domain.ReasoningPayload{Protocol: llm.ProtocolMessages, RedactedData: "red-after"},
+			domain.ReasoningPayload{VisibleText: "v"},
+			domain.ReasoningPayload{VisibleText: " v "},
+			domain.ReasoningPayload{VisibleText: "\u000B", EncryptedContent: "enc-vt"},
+		); err != nil {
+			return err
+		}
+		if err := appendGroup(domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "a3"}}}); err != nil {
+			return err
+		}
+		var trailing []domain.CommitPayload
+		for range 33 {
+			trailing = append(trailing, domain.ReasoningPayload{Protocol: llm.ProtocolResponses, EncryptedContent: "enc"})
+			trailing = append(trailing, domain.ReasoningPayload{Protocol: llm.ProtocolResponses, VisibleText: "t"})
+		}
+		if err := appendGroup(trailing...); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed failed: %v", err)
+	}
+
+	// Inject raw malformed Work.Reasoning rows into commit 2 (still hidden-only) and commit 6 (middle).
+	rawTx, err := pools.App.RawPool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rawTx.Rollback(ctx) }()
+	if _, err := rawTx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawTx.Exec(ctx, `INSERT INTO public.agent_session_commits
+		(id, tenant_id, agent_session_id, commit_index, part_index, commit_type, payload)
+		VALUES
+		(uuidv7(), $1, $2, 2, 10, 'Work.Reasoning', '{"type":"Work.Reasoning","encrypted_content":"enc-raw"}'::jsonb),
+		(uuidv7(), $1, $2, 2, 11, 'Work.Reasoning', E'{"type":"Work.Reasoning","visible_text":" \\t\\n\\r\\u000B\u00A0\u1680\u202F\u3000"}'::jsonb),
+		(uuidv7(), $1, $2, 2, 12, 'Work.Reasoning', '{"type":"Work.Reasoning","visible_text":123}'::jsonb),
+		(uuidv7(), $1, $2, 2, 13, 'Work.Reasoning', '{"type":"Work.Reasoning","visible_text":null}'::jsonb),
+		(uuidv7(), $1, $2, 2, 14, 'Work.Reasoning', E'{"type":"Work.Reasoning","visible_text":"\\u000B"}'::jsonb),
+		(uuidv7(), $1, $2, 6, 10, 'Work.Reasoning', '{"type":"Work.Reasoning","encrypted_content":"enc-raw"}'::jsonb),
+		(uuidv7(), $1, $2, 6, 11, 'Work.Reasoning', E'{"type":"Work.Reasoning","visible_text":" \\t\\n\\r\\u000B\u00A0\u1680\u202F\u3000"}'::jsonb),
+		(uuidv7(), $1, $2, 6, 12, 'Work.Reasoning', '{"type":"Work.Reasoning","visible_text":123}'::jsonb),
+		(uuidv7(), $1, $2, 6, 13, 'Work.Reasoning', '{"type":"Work.Reasoning","visible_text":null}'::jsonb),
+		(uuidv7(), $1, $2, 6, 14, 'Work.Reasoning', E'{"type":"Work.Reasoning","visible_text":"\\u000B"}'::jsonb)`,
+		tenantID, sessionID.UUID()); err != nil {
+		t.Fatalf("insert raw malformed rows: %v", err)
+	}
+	if err := rawTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := pools.App.WithinTenantRead(ctx, tenantID, func(rCtx context.Context, r db.Reader) error {
+		page1, err := st.ListTopLevelIndex(rCtx, r, store.ListTopLevelIndexParams{
+			TenantID: tenantID, SessionID: sessionID, Limit: 2, ChatHistory: true,
+		})
+		if err != nil {
+			return err
+		}
+		if !page1.HasMore || len(page1.Entries) != 2 {
+			t.Fatalf("page1 = %+v", page1)
+		}
+		// Entry 0 is a2 (5,0): preceded by pure visible reasoning at (4,0).
+		e0 := page1.Entries[0]
+		if e0.Record.CommitIndex != 5 ||
+			e0.PrecedingWork.WorkCount != 0 || e0.PrecedingWork.ProgressNoteCount != 0 || e0.PrecedingWork.ReasoningCount != 1 ||
+			e0.PrecedingWork.FirstPos == nil || *e0.PrecedingWork.FirstPos != (public.CommitPos{CommitIndex: 4, PartIndex: 0}) ||
+			e0.PrecedingWork.LastPos == nil || *e0.PrecedingWork.LastPos != (public.CommitPos{CommitIndex: 4, PartIndex: 0}) {
+			t.Fatalf("pure reasoning group mismatch: %+v", e0.PrecedingWork)
+		}
+		// Entry 1 is a3 (7,0): preceded by (6,1) "mid", (6,3) tool, (6,4) note, (6,6) "v", (6,7) " v ";
+		// private rows (6,0)/(6,2)/(6,5) and vertical tab (6,8)/(6,14) are excluded.
+		e1 := page1.Entries[1]
+		if e1.Record.CommitIndex != 7 ||
+			e1.PrecedingWork.WorkCount != 1 || e1.PrecedingWork.ProgressNoteCount != 1 || e1.PrecedingWork.ReasoningCount != 3 ||
+			e1.PrecedingWork.FirstPos == nil || *e1.PrecedingWork.FirstPos != (public.CommitPos{CommitIndex: 6, PartIndex: 1}) ||
+			e1.PrecedingWork.LastPos == nil || *e1.PrecedingWork.LastPos != (public.CommitPos{CommitIndex: 6, PartIndex: 7}) {
+			t.Fatalf("mixed group mismatch: %+v", e1.PrecedingWork)
+		}
+		// TrailingWork holds 33 visible reasoning items at odd parts 1..65.
+		if page1.TrailingWork.WorkCount != 0 || page1.TrailingWork.ProgressNoteCount != 0 || page1.TrailingWork.ReasoningCount != 33 ||
+			page1.TrailingWork.FirstPos == nil || *page1.TrailingWork.FirstPos != (public.CommitPos{CommitIndex: 8, PartIndex: 1}) ||
+			page1.TrailingWork.LastPos == nil || *page1.TrailingWork.LastPos != (public.CommitPos{CommitIndex: 8, PartIndex: 65}) {
+			t.Fatalf("trailing work mismatch: %+v", page1.TrailingWork)
+		}
+
+		// Before page: entries u1 (1,0) and a1 (3,0). Hidden-only group 2 must yield empty PrecedingWork!
+		before := e0.Record.Pos()
+		page2, err := st.ListTopLevelIndex(rCtx, r, store.ListTopLevelIndexParams{
+			TenantID: tenantID, SessionID: sessionID, Before: &before, Limit: 2, ChatHistory: true,
+		})
+		if err != nil || page2.HasMore || len(page2.Entries) != 2 {
+			t.Fatalf("page2 = %+v, err = %v", page2, err)
+		}
+		if page2.Entries[1].Record.CommitIndex != 3 ||
+			page2.Entries[1].PrecedingWork != (store.WorkIntervalSummary{}) {
+			t.Fatalf("hidden-only group was not empty: %+v", page2.Entries[1].PrecedingWork)
+		}
+
+		// Positive Before pagination assertion hitting the pure visible reasoning group preceding a2 (5,0).
+		beforeMixed := e1.Record.Pos()
+		pageBeforeVisible, err := st.ListTopLevelIndex(rCtx, r, store.ListTopLevelIndexParams{
+			TenantID: tenantID, SessionID: sessionID, Before: &beforeMixed, Limit: 1, ChatHistory: true,
+		})
+		if err != nil || !pageBeforeVisible.HasMore || len(pageBeforeVisible.Entries) != 1 {
+			t.Fatalf("pageBeforeVisible = %+v, err = %v", pageBeforeVisible, err)
+		}
+		bv := pageBeforeVisible.Entries[0]
+		if bv.Record.CommitIndex != 5 || bv.PrecedingWork.ReasoningCount != 1 ||
+			bv.PrecedingWork.FirstPos == nil || *bv.PrecedingWork.FirstPos != (public.CommitPos{CommitIndex: 4, PartIndex: 0}) ||
+			bv.PrecedingWork.LastPos == nil || *bv.PrecedingWork.LastPos != (public.CommitPos{CommitIndex: 4, PartIndex: 0}) {
+			t.Fatalf("before visible reasoning group mismatch: %+v", bv.PrecedingWork)
+		}
+
+		// Observation mode (ChatHistory=false) preserves ReasoningCount=0 and counts Work.Reasoning in WorkCount.
+		obs, err := st.ListTopLevelIndex(rCtx, r, store.ListTopLevelIndexParams{
+			TenantID: tenantID, SessionID: sessionID, Limit: 2, ChatHistory: false,
+		})
+		if err != nil {
+			return err
+		}
+		if obs.TrailingWork.ReasoningCount != 0 || obs.TrailingWork.WorkCount != 66 {
+			t.Fatalf("observation trailing work changed: %+v", obs.TrailingWork)
+		}
+
+		// 32/33 pagination across ListChatWorkInPosSpan skips hidden rows before LIMIT.
+		expectedRev := int64(0)
+		p1, err := st.ListChatWorkInPosSpan(rCtx, r, store.ListCommitsInPosSpanParams{
+			TenantID: tenantID, SessionID: sessionID, ExpectedRevertClock: &expectedRev,
+			FromPos: page1.TrailingWork.FirstPos, ToPos: page1.TrailingWork.LastPos, Limit: 33,
+		})
+		if err != nil || len(p1) != 33 || p1[32].PartIndex != 65 {
+			t.Fatalf("first 33 page mismatch: len=%d err=%v", len(p1), err)
+		}
+		nextFirst := p1[32].Pos()
+		p2, err := st.ListChatWorkInPosSpan(rCtx, r, store.ListCommitsInPosSpanParams{
+			TenantID: tenantID, SessionID: sessionID, ExpectedRevertClock: &expectedRev,
+			FromPos: &nextFirst, ToPos: page1.TrailingWork.LastPos, Limit: 33,
+		})
+		if err != nil || len(p2) != 1 || p2[0].Pos() != nextFirst {
+			t.Fatalf("second page mismatch: %+v err=%v", p2, err)
+		}
+
+		// Verify literal "v" / " v " are returned verbatim while private, vertical tab, and malformed rows in commit 6 are omitted.
+		mixed, err := st.ListChatWorkInPosSpan(rCtx, r, store.ListCommitsInPosSpanParams{
+			TenantID: tenantID, SessionID: sessionID, ExpectedRevertClock: &expectedRev,
+			FromPos: &public.CommitPos{CommitIndex: 6, PartIndex: 0},
+			ToPos:   &public.CommitPos{CommitIndex: 6, PartIndex: 20},
+			Limit:   33,
+		})
+		if err != nil || len(mixed) != 5 ||
+			mixed[0].Pos() != (public.CommitPos{CommitIndex: 6, PartIndex: 1}) ||
+			mixed[1].Pos() != (public.CommitPos{CommitIndex: 6, PartIndex: 3}) ||
+			mixed[2].Pos() != (public.CommitPos{CommitIndex: 6, PartIndex: 4}) ||
+			mixed[3].Pos() != (public.CommitPos{CommitIndex: 6, PartIndex: 6}) ||
+			mixed[4].Pos() != (public.CommitPos{CommitIndex: 6, PartIndex: 7}) {
+			t.Fatalf("mixed expansion mismatch: %+v err=%v", mixed, err)
+		}
+		if rV, ok := mixed[3].Payload.(domain.ReasoningPayload); !ok || rV.VisibleText != "v" {
+			t.Fatalf("literal v payload mismatch: %+v", mixed[3].Payload)
+		}
+		if rVPadded, ok := mixed[4].Payload.(domain.ReasoningPayload); !ok || rVPadded.VisibleText != " v " {
+			t.Fatalf("padded v payload mismatch: %+v", mixed[4].Payload)
+		}
+
+		// Revert clock fence rejects stale revision; bounds and limit are required.
+		staleRev := int64(99)
+		if _, err := st.ListChatWorkInPosSpan(rCtx, r, store.ListCommitsInPosSpanParams{
+			TenantID: tenantID, SessionID: sessionID, ExpectedRevertClock: &staleRev,
+			FromPos: page1.TrailingWork.FirstPos, ToPos: page1.TrailingWork.LastPos, Limit: 33,
+		}); !hasErrCode(err, public.CodeClockConflict) {
+			t.Fatalf("expected clock conflict, got %v", err)
+		}
+		for _, bad := range []store.ListCommitsInPosSpanParams{
+			{TenantID: tenantID, SessionID: sessionID, ToPos: page1.TrailingWork.LastPos, Limit: 10},
+			{TenantID: tenantID, SessionID: sessionID, FromPos: page1.TrailingWork.FirstPos, Limit: 10},
+			{TenantID: tenantID, SessionID: sessionID, FromPos: page1.TrailingWork.FirstPos, ToPos: page1.TrailingWork.LastPos, Limit: 0},
+			{TenantID: tenantID, SessionID: sessionID, FromPos: page1.TrailingWork.FirstPos, ToPos: page1.TrailingWork.LastPos, Limit: 10, CommitTypes: []domain.CommitType{domain.CommitTypeWorkCompletedTool}},
+		} {
+			if _, err := st.ListChatWorkInPosSpan(rCtx, r, bad); !hasErrCode(err, public.CodeInvalidInput) {
+				t.Fatalf("expected invalid input for %+v, got %v", bad, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verification read failed: %v", err)
 	}
 }

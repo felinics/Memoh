@@ -65,21 +65,9 @@ func (h *ChatHandler) WatchTurn(
 	}
 	setNoStore(ctx)
 	emit := func(event sessionoperator.Event) error {
-		resp := &agentsessionv1.WatchTurnResponse{RequestIndex: event.RequestIndex, Offset: event.Offset}
-		switch content := event.Content.(type) {
-		case sessionoperator.FailureNotice:
-			resp.Event = &agentsessionv1.WatchTurnResponse_FailureNotice{FailureNotice: string(content)}
-		case sessionoperator.TextDelta:
-			resp.RequestBaseCommitIndex = content.RequestBaseCommitIndex
-			resp.OutputIndex = int64(content.OutputIndex)
-			resp.Event = &agentsessionv1.WatchTurnResponse_TextDelta{TextDelta: content.Text}
-		case sessionoperator.RequestCommitted:
-			resp.Event = &agentsessionv1.WatchTurnResponse_RequestCommitIndex{RequestCommitIndex: event.CommitIndex}
-		case sessionoperator.Tool:
-			resp.ToolCommitIndex = event.CommitIndex
-			resp.Event = &agentsessionv1.WatchTurnResponse_Tool{Tool: toChatTool(content)}
-		default:
-			return apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat stream content")
+		resp, convErr := toWatchTurnEvent(event)
+		if convErr != nil {
+			return convErr
 		}
 		return stream.Send(resp)
 	}
@@ -99,6 +87,30 @@ func (h *ChatHandler) WatchTurn(
 	return stream.Send(&agentsessionv1.WatchTurnResponse{
 		Event: &agentsessionv1.WatchTurnResponse_CompletedTurnClock{CompletedTurnClock: *clock},
 	})
+}
+
+func toWatchTurnEvent(event sessionoperator.Event) (*agentsessionv1.WatchTurnResponse, error) {
+	resp := &agentsessionv1.WatchTurnResponse{RequestIndex: event.RequestIndex, Offset: event.Offset}
+	switch content := event.Content.(type) {
+	case sessionoperator.FailureNotice:
+		resp.Event = &agentsessionv1.WatchTurnResponse_FailureNotice{FailureNotice: string(content)}
+	case sessionoperator.TextDelta:
+		resp.RequestBaseCommitIndex = content.RequestBaseCommitIndex
+		resp.OutputIndex = int64(content.OutputIndex)
+		resp.Event = &agentsessionv1.WatchTurnResponse_TextDelta{TextDelta: content.Text}
+	case sessionoperator.ReasoningDelta:
+		resp.RequestBaseCommitIndex = content.RequestBaseCommitIndex
+		resp.OutputIndex = int64(content.OutputIndex)
+		resp.Event = &agentsessionv1.WatchTurnResponse_ReasoningDelta{ReasoningDelta: content.Text}
+	case sessionoperator.RequestCommitted:
+		resp.Event = &agentsessionv1.WatchTurnResponse_RequestCommitIndex{RequestCommitIndex: event.CommitIndex}
+	case sessionoperator.Tool:
+		resp.ToolCommitIndex = event.CommitIndex
+		resp.Event = &agentsessionv1.WatchTurnResponse_Tool{Tool: toChatTool(content)}
+	default:
+		return nil, apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat stream content")
+	}
+	return resp, nil
 }
 
 // StopTurn accepts a stop reason, not a completion acknowledgement.
@@ -322,6 +334,8 @@ func toChatItems(items []sessionoperator.Item) ([]*agentsessionv1.ChatItem, erro
 			out.Content = &agentsessionv1.ChatItem_Tool{Tool: toChatTool(content)}
 		case sessionoperator.Progress:
 			out.Content = &agentsessionv1.ChatItem_Progress{Progress: string(content)}
+		case sessionoperator.ReasoningText:
+			out.Content = &agentsessionv1.ChatItem_ReasoningText{ReasoningText: string(content)}
 		case sessionoperator.FailureNotice:
 			out.Content = &agentsessionv1.ChatItem_FailureNotice{FailureNotice: string(content)}
 		case sessionoperator.Outcome:
@@ -330,6 +344,7 @@ func toChatItems(items []sessionoperator.Item) ([]*agentsessionv1.ChatItem, erro
 			out.Content = &agentsessionv1.ChatItem_Work{Work: &agentsessionv1.ChatWorkGroup{
 				First: toChatPosition(content.First), Last: toChatPosition(content.Last),
 				ToolCount: content.ToolCount, ProgressCount: content.ProgressCount,
+				ReasoningCount: content.ReasoningCount,
 			}}
 		default:
 			return nil, apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat history content")

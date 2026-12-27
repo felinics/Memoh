@@ -804,6 +804,7 @@ type WatchTurnResponse struct {
 	// Types that are valid to be assigned to Event:
 	//
 	//	*WatchTurnResponse_TextDelta
+	//	*WatchTurnResponse_ReasoningDelta
 	//	*WatchTurnResponse_Tool
 	//	*WatchTurnResponse_CompletedTurnClock
 	//	*WatchTurnResponse_ControlApplied
@@ -812,13 +813,14 @@ type WatchTurnResponse struct {
 	Event isWatchTurnResponse_Event `protobuf_oneof:"event"`
 	// One-based within this turn. Keep provisional replies from different model calls separate.
 	RequestIndex int32 `protobuf:"varint,4,opt,name=request_index,json=requestIndex,proto3" json:"request_index,omitempty"`
-	// Native text item index within the request. Not a tool or history position.
+	// Stable preview item index within this request. The adapter assigns
+	// distinct indexes when the provider omits them. Not a history position.
 	OutputIndex int64 `protobuf:"varint,5,opt,name=output_index,json=outputIndex,proto3" json:"output_index,omitempty"`
 	// Pass the last nonempty offset to WatchTurn after applying the event.
 	Offset string `protobuf:"bytes,7,opt,name=offset,proto3" json:"offset,omitempty"`
 	// Commit group of this tool result. Zero while the invocation is pending.
 	ToolCommitIndex int64 `protobuf:"varint,10,opt,name=tool_commit_index,json=toolCommitIndex,proto3" json:"tool_commit_index,omitempty"`
-	// History head used to generate this text delta, including any preflight
+	// History head used to generate this text or reasoning delta, including any preflight
 	// compaction or retry. Unlike request_commit_index, this is not a receipt.
 	RequestBaseCommitIndex int64 `protobuf:"varint,11,opt,name=request_base_commit_index,json=requestBaseCommitIndex,proto3" json:"request_base_commit_index,omitempty"`
 	unknownFields          protoimpl.UnknownFields
@@ -866,6 +868,15 @@ func (x *WatchTurnResponse) GetTextDelta() string {
 	if x != nil {
 		if x, ok := x.Event.(*WatchTurnResponse_TextDelta); ok {
 			return x.TextDelta
+		}
+	}
+	return ""
+}
+
+func (x *WatchTurnResponse) GetReasoningDelta() string {
+	if x != nil {
+		if x, ok := x.Event.(*WatchTurnResponse_ReasoningDelta); ok {
+			return x.ReasoningDelta
 		}
 	}
 	return ""
@@ -959,6 +970,11 @@ type WatchTurnResponse_TextDelta struct {
 	TextDelta string `protobuf:"bytes,13,opt,name=text_delta,json=textDelta,proto3,oneof"`
 }
 
+type WatchTurnResponse_ReasoningDelta struct {
+	// Provisional reasoning text. Append separately from text_delta.
+	ReasoningDelta string `protobuf:"bytes,14,opt,name=reasoning_delta,json=reasoningDelta,proto3,oneof"`
+}
+
 type WatchTurnResponse_Tool struct {
 	Tool *ChatTool `protobuf:"bytes,2,opt,name=tool,proto3,oneof"`
 }
@@ -978,12 +994,14 @@ type WatchTurnResponse_FailureNotice struct {
 }
 
 type WatchTurnResponse_RequestCommitIndex struct {
-	// Retire all text previews for this request once history reaches this
-	// commit group, even if the request produced no visible text.
+	// Retire all text and reasoning previews for this request once history
+	// reaches this commit group, even if the request produced no visible output.
 	RequestCommitIndex int64 `protobuf:"varint,9,opt,name=request_commit_index,json=requestCommitIndex,proto3,oneof"`
 }
 
 func (*WatchTurnResponse_TextDelta) isWatchTurnResponse_Event() {}
+
+func (*WatchTurnResponse_ReasoningDelta) isWatchTurnResponse_Event() {}
 
 func (*WatchTurnResponse_Tool) isWatchTurnResponse_Event() {}
 
@@ -1858,15 +1876,17 @@ func (x *ChatUserMessage) GetText() string {
 	return ""
 }
 
-// ChatWorkGroup summarizes displayable work without loading its payloads.
+// ChatWorkGroup summarizes displayable work without returning its payloads.
 type ChatWorkGroup struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	First         *ChatPosition          `protobuf:"bytes,1,opt,name=first,proto3" json:"first,omitempty"`
 	Last          *ChatPosition          `protobuf:"bytes,2,opt,name=last,proto3" json:"last,omitempty"`
 	ToolCount     int64                  `protobuf:"varint,3,opt,name=tool_count,json=toolCount,proto3" json:"tool_count,omitempty"`
 	ProgressCount int64                  `protobuf:"varint,4,opt,name=progress_count,json=progressCount,proto3" json:"progress_count,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Number of reasoning items with nonblank text in this interval.
+	ReasoningCount int64 `protobuf:"varint,5,opt,name=reasoning_count,json=reasoningCount,proto3" json:"reasoning_count,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ChatWorkGroup) Reset() {
@@ -1927,6 +1947,13 @@ func (x *ChatWorkGroup) GetProgressCount() int64 {
 	return 0
 }
 
+func (x *ChatWorkGroup) GetReasoningCount() int64 {
+	if x != nil {
+		return x.ReasoningCount
+	}
+	return 0
+}
+
 // ChatItem represents a visible history row. Pending tools use their instance ID.
 type ChatItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1941,6 +1968,7 @@ type ChatItem struct {
 	//	*ChatItem_Outcome
 	//	*ChatItem_Work
 	//	*ChatItem_FailureNotice
+	//	*ChatItem_ReasoningText
 	Content       isChatItem_Content `protobuf_oneof:"content"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2062,6 +2090,15 @@ func (x *ChatItem) GetFailureNotice() string {
 	return ""
 }
 
+func (x *ChatItem) GetReasoningText() string {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_ReasoningText); ok {
+			return x.ReasoningText
+		}
+	}
+	return ""
+}
+
 type isChatItem_Content interface {
 	isChatItem_Content()
 }
@@ -2098,6 +2135,11 @@ type ChatItem_FailureNotice struct {
 	FailureNotice string `protobuf:"bytes,9,opt,name=failure_notice,json=failureNotice,proto3,oneof"`
 }
 
+type ChatItem_ReasoningText struct {
+	// Committed reasoning text returned by GetChatWork, without replay state.
+	ReasoningText string `protobuf:"bytes,10,opt,name=reasoning_text,json=reasoningText,proto3,oneof"`
+}
+
 func (*ChatItem_User) isChatItem_Content() {}
 
 func (*ChatItem_Commentary) isChatItem_Content() {}
@@ -2113,6 +2155,8 @@ func (*ChatItem_Outcome) isChatItem_Content() {}
 func (*ChatItem_Work) isChatItem_Content() {}
 
 func (*ChatItem_FailureNotice) isChatItem_Content() {}
+
+func (*ChatItem_ReasoningText) isChatItem_Content() {}
 
 // ChatTool represents one invocation, including any pending wait.
 type ChatTool struct {
@@ -2255,10 +2299,11 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\a_resume\"\"\n" +
 	"\fChatProgress\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\"\x10\n" +
-	"\x0eControlApplied\"\xbc\x04\n" +
+	"\x0eControlApplied\"\xe7\x04\n" +
 	"\x11WatchTurnResponse\x12\x1f\n" +
 	"\n" +
-	"text_delta\x18\r \x01(\tH\x00R\ttextDelta\x125\n" +
+	"text_delta\x18\r \x01(\tH\x00R\ttextDelta\x12)\n" +
+	"\x0freasoning_delta\x18\x0e \x01(\tH\x00R\x0ereasoningDelta\x125\n" +
 	"\x04tool\x18\x02 \x01(\v2\x1f.memoh.agentsession.v1.ChatToolH\x00R\x04tool\x122\n" +
 	"\x14completed_turn_clock\x18\x03 \x01(\x03H\x00R\x12completedTurnClock\x12P\n" +
 	"\x0fcontrol_applied\x18\f \x01(\v2%.memoh.agentsession.v1.ControlAppliedH\x00R\x0econtrolApplied\x12'\n" +
@@ -2364,13 +2409,14 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x0fChatUserMessage\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x01 \x01(\tR\tmessageId\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"\xc9\x01\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"\xf2\x01\n" +
 	"\rChatWorkGroup\x129\n" +
 	"\x05first\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x05first\x127\n" +
 	"\x04last\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x04last\x12\x1d\n" +
 	"\n" +
 	"tool_count\x18\x03 \x01(\x03R\ttoolCount\x12%\n" +
-	"\x0eprogress_count\x18\x04 \x01(\x03R\rprogressCount\"\xc7\x03\n" +
+	"\x0eprogress_count\x18\x04 \x01(\x03R\rprogressCount\x12'\n" +
+	"\x0freasoning_count\x18\x05 \x01(\x03R\x0ereasoningCount\"\xf0\x03\n" +
 	"\bChatItem\x125\n" +
 	"\x03pos\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x03pos\x12<\n" +
 	"\x04user\x18\x02 \x01(\v2&.memoh.agentsession.v1.ChatUserMessageH\x00R\x04user\x12 \n" +
@@ -2383,7 +2429,9 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\bprogress\x18\x06 \x01(\tH\x00R\bprogress\x12>\n" +
 	"\aoutcome\x18\a \x01(\x0e2\".memoh.agentsession.v1.ChatOutcomeH\x00R\aoutcome\x12:\n" +
 	"\x04work\x18\b \x01(\v2$.memoh.agentsession.v1.ChatWorkGroupH\x00R\x04work\x12'\n" +
-	"\x0efailure_notice\x18\t \x01(\tH\x00R\rfailureNoticeB\t\n" +
+	"\x0efailure_notice\x18\t \x01(\tH\x00R\rfailureNotice\x12'\n" +
+	"\x0ereasoning_text\x18\n" +
+	" \x01(\tH\x00R\rreasoningTextB\t\n" +
 	"\acontent\"\xa2\x01\n" +
 	"\bChatTool\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
@@ -2519,6 +2567,7 @@ func file_memoh_agentsession_v1_chat_proto_init() {
 	file_memoh_agentsession_v1_chat_proto_msgTypes[8].OneofWrappers = []any{}
 	file_memoh_agentsession_v1_chat_proto_msgTypes[11].OneofWrappers = []any{
 		(*WatchTurnResponse_TextDelta)(nil),
+		(*WatchTurnResponse_ReasoningDelta)(nil),
 		(*WatchTurnResponse_Tool)(nil),
 		(*WatchTurnResponse_CompletedTurnClock)(nil),
 		(*WatchTurnResponse_ControlApplied)(nil),
@@ -2536,6 +2585,7 @@ func file_memoh_agentsession_v1_chat_proto_init() {
 		(*ChatItem_Outcome)(nil),
 		(*ChatItem_Work)(nil),
 		(*ChatItem_FailureNotice)(nil),
+		(*ChatItem_ReasoningText)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

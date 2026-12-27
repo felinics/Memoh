@@ -32,6 +32,13 @@ func TestObserveRecordPreservesNoticeAndHidesSignature(t *testing.T) {
 	if hidden := observeRecord(domain.CommitRecord{Payload: domain.AssistantFinalPayload{Signature: "opaque"}}); hidden != nil {
 		t.Fatalf("signature-only message: %+v", hidden)
 	}
+	reasoning := observeRecord(domain.CommitRecord{
+		CommitIndex: 4, PartIndex: 0, CommitType: domain.CommitTypeWorkReasoning,
+		Payload: domain.ReasoningPayload{Protocol: llm.ProtocolResponses, VisibleText: "public summary"},
+	})
+	if reasoning == nil || reasoning.CommitType != op.HistoryWorkReasoning || reasoning.Message != nil {
+		t.Fatalf("observation exposed reasoning body: %+v", reasoning)
+	}
 }
 
 func TestObservationProjectsOnlyCustomerSettingsAndUsage(t *testing.T) {
@@ -150,4 +157,46 @@ func TestDirectoryWithoutCoordination(t *testing.T) {
 	_ = apperrtest.RequireError(t, o.Observe(ctx, conversation, nil), apperr.KindPrecondition, public.CodeStoreFailed)
 	err = o.svc.StopTurn(ctx, o.tenant, o.actor, conversation, uuid.NewV7().String(), nil)
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeStoreFailed)
+}
+
+func TestWorkItemContentAndAddWorkReasoning(t *testing.T) {
+	t.Parallel()
+	tool := domain.CompletedToolPayload{
+		Call:   domain.ToolCall{InstanceID: "i1", CallID: "c1", Name: "run"},
+		Result: domain.ToolResult{Output: []byte(`"ok"`), IsError: true},
+	}
+	if got := workItemContent(tool); got != (op.Tool{InstanceID: "i1", Name: "run", ResultJSON: `"ok"`, IsError: true}) {
+		t.Fatalf("tool content = %#v", got)
+	}
+	if got := workItemContent(domain.ProgressNotePayload{Message: "note"}); got != op.Progress("note") {
+		t.Fatalf("progress content = %#v", got)
+	}
+	if got := workItemContent(domain.ProgressNotePayload{Message: "sys", SystemNotice: true}); got != nil {
+		t.Fatalf("system notice leaked: %#v", got)
+	}
+	if got := workItemContent(domain.ReasoningPayload{VisibleText: "public"}); got != op.ReasoningText("public") {
+		t.Fatalf("visible reasoning content = %#v", got)
+	}
+	if got := workItemContent(domain.ReasoningPayload{EncryptedContent: "enc"}); got != nil {
+		t.Fatalf("ciphertext-only reasoning leaked: %#v", got)
+	}
+	if got := workItemContent(domain.ReasoningPayload{VisibleText: "  \n", Signature: "sig"}); got != nil {
+		t.Fatalf("whitespace reasoning leaked: %#v", got)
+	}
+	if got := workItemContent(domain.ResumePayload{}); got != nil {
+		t.Fatalf("unexpected non-work payload: %#v", got)
+	}
+
+	var conv op.Conversation
+	addWork(&conv, store.WorkIntervalSummary{ReasoningCount: 2})
+	if len(conv.Items) != 0 {
+		t.Fatalf("empty span emitted work group: %+v", conv.Items)
+	}
+	first := &public.CommitPos{CommitIndex: 3, PartIndex: 0}
+	last := &public.CommitPos{CommitIndex: 4, PartIndex: 1}
+	addWork(&conv, store.WorkIntervalSummary{FirstPos: first, LastPos: last, WorkCount: 1, ProgressNoteCount: 2, ReasoningCount: 3})
+	want := op.WorkGroup{First: first, Last: last, ToolCount: 1, ProgressCount: 2, ReasoningCount: 3}
+	if len(conv.Items) != 1 || conv.Items[0].Content != want {
+		t.Fatalf("addWork = %#v, want %#v", conv.Items, want)
+	}
 }

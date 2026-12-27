@@ -937,11 +937,7 @@ func (s *Store) queryCommitsRange(
 	})
 }
 
-func (s *Store) queryCommitsInPosSpan(
-	ctx context.Context,
-	conn raw.DBTX,
-	params ListCommitsInPosSpanParams,
-) ([]sqlcgen.AgentSessionCommit, error) {
+func posSpanBounds(params ListCommitsInPosSpanParams) (int64, int32, int64, int32, *int32) {
 	fromCI, fromPI := int64(0), int32(0)
 	if params.FromPos != nil {
 		fromCI, fromPI = params.FromPos.CommitIndex, params.FromPos.PartIndex
@@ -954,6 +950,15 @@ func (s *Store) queryCommitsInPosSpan(
 	if params.Limit > 0 {
 		limitPtr = &params.Limit
 	}
+	return fromCI, fromPI, toCI, toPI, limitPtr
+}
+
+func (s *Store) queryCommitsInPosSpan(
+	ctx context.Context,
+	conn raw.DBTX,
+	params ListCommitsInPosSpanParams,
+) ([]sqlcgen.AgentSessionCommit, error) {
+	fromCI, fromPI, toCI, toPI, limitPtr := posSpanBounds(params)
 	if len(params.CommitTypes) == 0 {
 		return s.q.ListCommitsInPosSpanAll(ctx, conn, sqlcgen.ListCommitsInPosSpanAllParams{
 			TenantID:        params.TenantID,
@@ -1062,6 +1067,7 @@ func (s *Store) fetchTopLevelPage(
 			AgentSessionID:      params.SessionID.UUID(),
 			TopLevelCommitTypes: anchors,
 			WorkCommitTypes:     work,
+			ChatHistory:         params.ChatHistory,
 			PageLimitPlusOne:    limit + 1,
 		})
 		if err != nil {
@@ -1075,6 +1081,7 @@ func (s *Store) fetchTopLevelPage(
 		AgentSessionID:      params.SessionID.UUID(),
 		TopLevelCommitTypes: anchors,
 		WorkCommitTypes:     work,
+		ChatHistory:         params.ChatHistory,
 		BeforeCommitIndex:   params.Before.CommitIndex,
 		BeforePartIndex:     params.Before.PartIndex,
 		PageLimitPlusOne:    limit + 1,
@@ -1673,6 +1680,7 @@ func decodeTopLevelFirstPage(rows []sqlcgen.ListTopLevelIndexFirstRow, limit int
 	trailing := buildWorkIntervalSummary(
 		first.TrailingWorkCount,
 		first.TrailingProgressNoteCount,
+		first.TrailingReasoningCount,
 		first.TrailingFirstCommitIndex,
 		first.TrailingFirstPartIndex,
 		first.TrailingFirstCreatedAt,
@@ -1726,6 +1734,7 @@ func decodeTopLevelFirstEntries(rows []sqlcgen.ListTopLevelIndexFirstRow) ([]Top
 			PrecedingWork: buildWorkIntervalSummary(
 				row.PrecedingWorkCount,
 				row.PrecedingProgressNoteCount,
+				row.PrecedingReasoningCount,
 				row.PrecedingFirstCommitIndex,
 				row.PrecedingFirstPartIndex,
 				row.PrecedingFirstCreatedAt,
@@ -1761,6 +1770,7 @@ func decodeTopLevelBeforeRows(rows []sqlcgen.ListTopLevelIndexBeforeRow, limit i
 			PrecedingWork: buildWorkIntervalSummary(
 				row.PrecedingWorkCount,
 				row.PrecedingProgressNoteCount,
+				row.PrecedingReasoningCount,
 				row.PrecedingFirstCommitIndex,
 				row.PrecedingFirstPartIndex,
 				row.PrecedingFirstCreatedAt,
@@ -1774,16 +1784,17 @@ func decodeTopLevelBeforeRows(rows []sqlcgen.ListTopLevelIndexBeforeRow, limit i
 }
 
 func buildWorkIntervalSummary(
-	workCount, progressNoteCount int64,
+	workCount, progressNoteCount, reasoningCount int64,
 	firstCI int64, firstPI int32, firstCreatedAt time.Time,
 	lastCI int64, lastPI int32, lastCreatedAt time.Time,
 ) WorkIntervalSummary {
-	if workCount == 0 && progressNoteCount == 0 {
+	if workCount == 0 && progressNoteCount == 0 && reasoningCount == 0 {
 		return WorkIntervalSummary{}
 	}
 	summary := WorkIntervalSummary{
 		WorkCount:         workCount,
 		ProgressNoteCount: progressNoteCount,
+		ReasoningCount:    reasoningCount,
 	}
 	if firstCI > 0 && firstPI >= 0 {
 		summary.FirstPos = &public.CommitPos{CommitIndex: firstCI, PartIndex: firstPI}

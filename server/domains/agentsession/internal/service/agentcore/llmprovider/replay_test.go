@@ -2,6 +2,7 @@ package llmprovider
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"math"
 	"reflect"
 	"strings"
@@ -287,6 +288,16 @@ func TestReplayProtocolAndCapabilities(t *testing.T) {
 	textReasoning, ok := ds.reasoningPayload(llm.ReasoningItem{Text: "plain", EncryptedContent: "placeholder"})
 	if !ok || textReasoning.VisibleText != "plain" || textReasoning.EncryptedContent != "" {
 		t.Fatalf("unexpected DeepSeek reasoning payload: %+v", textReasoning)
+	}
+	if blank, ok := ds.reasoningPayload(llm.ReasoningItem{Text: "   ", EncryptedContent: "enc"}); ok || blank.VisibleText != "" {
+		t.Fatalf("whitespace DeepSeek reasoning with placeholder ciphertext kept: %+v (ok=%t)", blank, ok)
+	}
+	oai := step{Settings: domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolResponses}}
+	if blank, ok := oai.reasoningPayload(llm.ReasoningItem{Text: "   ", EncryptedContent: "enc"}); !ok || blank.EncryptedContent != "enc" {
+		t.Fatalf("whitespace Responses reasoning with ciphertext dropped: %+v (ok=%t)", blank, ok)
+	}
+	if raw, encErr := json.Marshal(llm.ReasoningItem{Text: "plan"}); encErr != nil || string(raw) != `{"text":"plan"}` {
+		t.Fatalf("unexpected replay JSON: %s (err=%v)", raw, encErr)
 	}
 
 	replayCases := []struct {

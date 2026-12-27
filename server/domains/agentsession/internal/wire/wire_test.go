@@ -1505,10 +1505,13 @@ func TestGeminiInteractionsStateMachineHardening(t *testing.T) {
 		res.Usage.TotalTokens == nil || *res.Usage.TotalTokens != 20 {
 		t.Fatalf("ordered Interactions stream failed: res=%+v sawCont=%v err=%v", res, sawCont, err)
 	}
-	if len(items) != 3 ||
-		mustItem[llm.ReasoningItem](t, items[0]).Text != "init-deep" ||
-		mustItem[llm.ReasoningItem](t, items[0]).Signature != "sig_same" ||
-		mustItem[llm.MessageItem](t, items[1]).Text != "head-tail" ||
+	if len(items) != 3 {
+		t.Fatalf("unexpected ordered Interactions output count: %+v", items)
+	}
+	if got := mustItem[llm.ReasoningItem](t, items[0]); got.Text != "init-deep" || got.Signature != "sig_same" {
+		t.Fatalf("unexpected ordered reasoning item: %+v", got)
+	}
+	if mustItem[llm.MessageItem](t, items[1]).Text != "head-tail" ||
 		mustItem[llm.UnknownItem](t, items[2]).Protocol != llm.ProtocolGeminiInteractions {
 		t.Fatalf("unexpected ordered Interactions output items: %+v", items)
 	}
@@ -2255,5 +2258,196 @@ func writeSSE(w http.ResponseWriter, eventType, data string) {
 	_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
+	}
+}
+
+func TestReasoningVisibilityAndOutputIndexAcrossProtocols(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch r.URL.Path {
+		case "/openai/responses":
+			writeSSE(w, "response.reasoning_summary_text.delta", `{"type":"response.reasoning_summary_text.delta","output_index":2,"delta":"sum"}`)
+			writeSSE(w, "response.reasoning_text.delta", `{"type":"response.reasoning_text.delta","output_index":3,"delta":"raw"}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_sum","summary":[{"type":"summary_text","text":"pub"}],"encrypted_content":"enc_1"}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":1,"item":{"type":"reasoning","id":"rs_mix","summary":[{"type":"summary_text","text":"pub"},{"type":"other","text":"x"}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":2,"item":{"type":"reasoning","id":"rs_blank","summary":[{"type":"summary_text","text":"  \n"}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":3,"item":{"type":"reasoning","id":"rs_fb","summary":[],"content":[{"type":"reasoning_text","text":"fallback"}]}}`)
+			writeSSE(w, "response.completed", `{"type":"response.completed","response":{"status":"completed"}}`)
+		case "/openai-neg/responses":
+			writeSSE(w, "response.reasoning_summary_text.delta", `{"type":"response.reasoning_summary_text.delta","output_index":-1,"delta":"bad"}`)
+		case "/deepseek/responses":
+			writeSSE(w, "response.reasoning_text.delta", `{"type":"response.reasoning_text.delta","output_index":1,"delta":"ds"}`)
+			writeSSE(w, "response.reasoning_summary_text.delta", `{"type":"response.reasoning_summary_text.delta","output_index":2,"delta":"sum"}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"ds_ok","content":[{"type":"reasoning_text","text":"strict"},{"type":"text","text":""}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":1,"item":{"type":"reasoning","id":"ds_mix","content":[{"type":"reasoning_text","text":"strict"},{"type":"output_text","text":"fb"}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":2,"item":{"type":"reasoning","id":"ds_fb","content":[{"type":"text","text":"fb"}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":3,"item":{"type":"reasoning","id":"ds_blank","content":[{"type":"reasoning_text","text":"   "}]}}`)
+			writeSSE(w, "response.completed", `{"type":"response.completed","response":{"status":"completed"}}`)
+		case "/anthropic/v1/messages":
+			writeSSE(w, "message_start", `{"type":"message_start"}`)
+			writeSSE(w, "content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","text":"leak","thinking":"init"}}`)
+			writeSSE(w, "content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":" more"}}`)
+			writeSSE(w, "content_block_stop", `{"type":"content_block_stop","index":0}`)
+			writeSSE(w, "content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":"   "}}`)
+			writeSSE(w, "content_block_stop", `{"type":"content_block_stop","index":1}`)
+			writeSSE(w, "content_block_start", `{"type":"content_block_start","index":2,"content_block":{"type":"redacted_thinking","data":"red"}}`)
+			writeSSE(w, "content_block_stop", `{"type":"content_block_stop","index":2}`)
+			writeSSE(w, "content_block_start", `{"type":"content_block_start","index":3,"content_block":{"type":"text","text":"msg","thinking":"leak"}}`)
+			writeSSE(w, "content_block_stop", `{"type":"content_block_stop","index":3}`)
+			writeSSE(w, "message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`)
+			writeSSE(w, "message_stop", `{"type":"message_stop"}`)
+		case "/chat/chat/completions":
+			writeSSE(w, "", `{"choices":[{"delta":{"reasoning_content":"ext"}}]}`)
+			writeSSE(w, "", `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
+			writeSSE(w, "", `[DONE]`)
+		case "/gemini/v1beta/interactions":
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":0,"step":{"type":"thought","summary":[{"type":"text","text":"s1"},{"text":"s2"}]}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":0,"delta":{"type":"thought_summary","content":{"type":"text","text":"s3"}}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":0,"delta":{"type":"thought_summary","text":"s4"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":0}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":1,"step":{"type":"thought","summary":"ok"}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":1,"delta":{"type":"thought_summary","thought":"raw"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":1}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":2,"step":{"type":"thought","content":"fb"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":2}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":3,"step":{"type":"thought","summary":"ok"}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":3,"delta":{"type":"thought_summary","content":{"type":"thought","text":"x"}}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":3}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":4,"step":{"type":"thought","summary":"ok"}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":4,"delta":{"type":"text","text":"x"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":4}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":5,"step":{"type":"thought","signature":"sig_only"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":5}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":6,"step":{"type":"model_output","content":[{"type":"text","text":"done"}]}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":6}`)
+			writeSSE(w, "interaction.completed", `{"event_type":"interaction.completed","interaction":{"id":"i1","status":"completed"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	exec := wire.NewExecutor(wire.Options{AllowInsecureCustomBaseURL: true, HTTPClient: srv.Client()})
+	collect := func(target domain.ResolvedTarget, req llm.StreamRequest) ([]llm.ReasoningDeltaEvent, []llm.TextDeltaEvent, []llm.InputItem, error) {
+		var deltas []llm.ReasoningDeltaEvent
+		var texts []llm.TextDeltaEvent
+		var items []llm.InputItem
+		_, err := exec.Stream(t.Context(), target, req, func(ev llm.StreamEvent) error {
+			switch e := ev.(type) {
+			case llm.ReasoningDeltaEvent:
+				deltas = append(deltas, e)
+			case llm.TextDeltaEvent:
+				texts = append(texts, e)
+			case llm.OutputItemEvent:
+				items = append(items, e.Item)
+			}
+			return nil
+		})
+		return deltas, texts, items, err
+	}
+
+	deltas, _, items, err := collect(newResponsesTestTarget(llm.ResponsesConfig{}, srv.URL+"/openai"), llm.StreamRequest{})
+	if err != nil || len(deltas) != 4 ||
+		deltas[0] != (llm.ReasoningDeltaEvent{OutputIndex: 2, Text: "sum"}) ||
+		deltas[1] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "pub"}) ||
+		deltas[2] != (llm.ReasoningDeltaEvent{OutputIndex: 1, Text: "pub"}) ||
+		deltas[3] != (llm.ReasoningDeltaEvent{OutputIndex: 3, Text: "fallback"}) {
+		t.Fatalf("openai deltas = %+v, err = %v", deltas, err)
+	}
+	if len(items) != 4 ||
+		mustItem[llm.ReasoningItem](t, items[0]).Text != "pub" || mustItem[llm.ReasoningItem](t, items[0]).EncryptedContent != "enc_1" ||
+		mustItem[llm.ReasoningItem](t, items[1]).Text != "pub" ||
+		mustItem[llm.ReasoningItem](t, items[2]).Text != "" ||
+		mustItem[llm.ReasoningItem](t, items[3]).Text != "fallback" {
+		t.Fatalf("openai items = %+v", items)
+	}
+
+	if _, _, _, negErr := collect(newResponsesTestTarget(llm.ResponsesConfig{}, srv.URL+"/openai-neg"), llm.StreamRequest{}); negErr == nil || !strings.Contains(negErr.Error(), "negative reasoning output_index") {
+		t.Fatalf("expected negative reasoning output_index error, got %v", negErr)
+	}
+
+	deltas, _, items, err = collect(newResponsesTestTarget(llm.DeepSeekResponsesConfig{}, srv.URL+"/deepseek"), llm.StreamRequest{ReasoningEffort: llm.ReasoningEffortHigh})
+	if err != nil || len(deltas) != 3 ||
+		deltas[0] != (llm.ReasoningDeltaEvent{OutputIndex: 1, Text: "ds"}) ||
+		deltas[1] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "strict\n\n"}) ||
+		deltas[2] != (llm.ReasoningDeltaEvent{OutputIndex: 2, Text: "fb"}) {
+		t.Fatalf("deepseek deltas = %+v, err = %v", deltas, err)
+	}
+	if len(items) != 4 ||
+		mustItem[llm.ReasoningItem](t, items[0]).Text != "strict\n\n" ||
+		mustItem[llm.ReasoningItem](t, items[1]).Text != "strict\n\nfb" ||
+		mustItem[llm.ReasoningItem](t, items[2]).Text != "fb" ||
+		mustItem[llm.ReasoningItem](t, items[3]).Text != "   " {
+		t.Fatalf("deepseek items = %+v", items)
+	}
+
+	antTarget := domain.ResolvedTarget{
+		ProviderID:   llm.NewProviderID(),
+		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + "/anthropic", IsCustomBaseURL: true, DefaultModel: "claude"},
+		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
+		Credential:   domain.NoCredential(),
+	}
+	deltas, _, items, err = collect(antTarget, llm.StreamRequest{})
+	if err != nil || len(deltas) != 3 ||
+		deltas[0] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "init"}) ||
+		deltas[1] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: " more"}) ||
+		deltas[2] != (llm.ReasoningDeltaEvent{OutputIndex: 1, Text: "   "}) {
+		t.Fatalf("anthropic deltas = %+v, err = %v", deltas, err)
+	}
+	if len(items) != 4 ||
+		mustItem[llm.ReasoningItem](t, items[0]).Text != "init more" ||
+		mustItem[llm.ReasoningItem](t, items[1]).Text != "   " ||
+		mustItem[llm.ReasoningItem](t, items[2]).RedactedData != "red" || mustItem[llm.ReasoningItem](t, items[2]).Text != "" ||
+		mustItem[llm.MessageItem](t, items[3]).Text != "msg" {
+		t.Fatalf("anthropic items = %+v", items)
+	}
+
+	chatTarget := domain.ResolvedTarget{
+		ProviderID:   llm.NewProviderID(),
+		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/chat", IsCustomBaseURL: true, DefaultModel: "m"},
+		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}),
+		Credential:   domain.NoCredential(),
+	}
+	deltas, texts, items, err := collect(chatTarget, llm.StreamRequest{})
+	if err != nil || len(deltas) != 1 || deltas[0] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "ext"}) {
+		t.Fatalf("chat deltas = %+v, err = %v", deltas, err)
+	}
+	if len(texts) != 1 || texts[0] != (llm.TextDeltaEvent{OutputIndex: 1, Text: "ok"}) {
+		t.Fatalf("chat texts = %+v", texts)
+	}
+	if len(items) != 2 || mustItem[llm.ReasoningItem](t, items[0]).Text != "ext" || mustItem[llm.MessageItem](t, items[1]).Text != "ok" {
+		t.Fatalf("chat items = %+v", items)
+	}
+
+	deltas, _, items, err = collect(newGeminiInteractionsTestTarget(srv.URL+"/gemini"), llm.StreamRequest{})
+	wantGem := []llm.ReasoningDeltaEvent{
+		{OutputIndex: 0, Text: "s1\n\ns2"},
+		{OutputIndex: 0, Text: "s3"},
+		{OutputIndex: 0, Text: "s4"},
+		{OutputIndex: 1, Text: "ok"},
+		{OutputIndex: 1, Text: "raw"},
+		{OutputIndex: 2, Text: "fb"},
+		{OutputIndex: 3, Text: "ok"},
+		{OutputIndex: 4, Text: "ok"},
+		{OutputIndex: 4, Text: "x"},
+	}
+	if err != nil || len(deltas) != len(wantGem) {
+		t.Fatalf("gemini deltas = %+v, want %+v, err = %v", deltas, wantGem, err)
+	}
+	for i := range wantGem {
+		if deltas[i] != wantGem[i] {
+			t.Fatalf("gemini delta[%d] = %+v, want %+v", i, deltas[i], wantGem[i])
+		}
+	}
+	if len(items) != 7 ||
+		mustItem[llm.ReasoningItem](t, items[0]).Text != "s1\n\ns2s3s4" ||
+		mustItem[llm.ReasoningItem](t, items[1]).Text != "okraw" ||
+		mustItem[llm.ReasoningItem](t, items[2]).Text != "fb" ||
+		mustItem[llm.ReasoningItem](t, items[3]).Text != "ok" ||
+		mustItem[llm.ReasoningItem](t, items[4]).Text != "okx" ||
+		mustItem[llm.ReasoningItem](t, items[5]).Text != "" || mustItem[llm.ReasoningItem](t, items[5]).Signature != "sig_only" {
+		t.Fatalf("gemini items = %+v", items)
 	}
 }

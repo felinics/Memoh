@@ -56,9 +56,9 @@ type WorkRequest struct {
 	First, Last *public.CommitPos
 }
 
-// WorkPage contains settled tools and progress in ascending position order.
+// WorkPage contains settled tools, progress notes, and visible reasoning in ascending position order.
 type WorkPage struct {
-	// Items lists visible tool results and progress notes in increasing history order.
+	// Items lists visible tool results, progress notes, and reasoning items in increasing history order.
 	Items []Item
 	// NextFirst is the inclusive start for the next page with the same Last, or nil at the end.
 	NextFirst *public.CommitPos
@@ -68,7 +68,7 @@ type WorkPage struct {
 type Item struct {
 	// Pos identifies the committed part, or the first part of a group. It is nil for pending tools.
 	Pos *public.CommitPos
-	// Content holds the visible message, tool, work group, notice, or turn outcome.
+	// Content holds the visible message, reasoning, tool, work group, notice, or turn outcome.
 	Content ItemContent
 }
 
@@ -92,6 +92,9 @@ type FinalText string
 // Progress is a progress note or system notice.
 type Progress string
 
+// ReasoningText is customer-visible reasoning text returned on demand from a work group.
+type ReasoningText string
+
 // FailureNotice is the display-only part of a failure group.
 type FailureNotice string
 
@@ -109,12 +112,13 @@ type Tool struct {
 	IsError bool
 }
 
-// WorkGroup covers only settled tools and non-system progress notes.
+// WorkGroup covers only settled tools, non-system progress notes, and customer-visible reasoning.
 type WorkGroup struct {
 	// First and Last bound the group inclusively for GetChatWork.
 	First, Last *public.CommitPos
-	// ToolCount and ProgressCount count settled tool calls and non-system progress notes, respectively.
-	ToolCount, ProgressCount int64
+	// ToolCount, ProgressCount, and ReasoningCount count settled tool calls,
+	// non-system progress notes, and customer-visible reasoning items, respectively.
+	ToolCount, ProgressCount, ReasoningCount int64
 }
 
 // Outcome is the customer-visible result of one completed turn.
@@ -124,6 +128,7 @@ func (UserMessage) historyContent()   {}
 func (Commentary) historyContent()    {}
 func (FinalText) historyContent()     {}
 func (Progress) historyContent()      {}
+func (ReasoningText) historyContent() {}
 func (Tool) historyContent()          {}
 func (WorkGroup) historyContent()     {}
 func (Outcome) historyContent()       {}
