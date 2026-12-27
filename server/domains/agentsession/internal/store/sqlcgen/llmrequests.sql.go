@@ -36,7 +36,6 @@ RETURNING
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -66,7 +65,6 @@ type CreateProviderRow struct {
 	ConfigJson  []byte
 	ModelsJson  []byte
 	AuthMode    string
-	HasSecret   bool
 	SecretHint  string
 	Enabled     bool
 	CreatedAt   time.Time
@@ -97,7 +95,6 @@ func (q *Queries) CreateProvider(ctx context.Context, db DBTX, arg CreateProvide
 		&i.ConfigJson,
 		&i.ModelsJson,
 		&i.AuthMode,
-		&i.HasSecret,
 		&i.SecretHint,
 		&i.Enabled,
 		&i.CreatedAt,
@@ -134,7 +131,6 @@ SELECT
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -157,7 +153,6 @@ type GetProviderRow struct {
 	ConfigJson  []byte
 	ModelsJson  []byte
 	AuthMode    string
-	HasSecret   bool
 	SecretHint  string
 	Enabled     bool
 	CreatedAt   time.Time
@@ -175,7 +170,6 @@ func (q *Queries) GetProvider(ctx context.Context, db DBTX, arg GetProviderParam
 		&i.ConfigJson,
 		&i.ModelsJson,
 		&i.AuthMode,
-		&i.HasSecret,
 		&i.SecretHint,
 		&i.Enabled,
 		&i.CreatedAt,
@@ -282,7 +276,6 @@ SELECT
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -291,8 +284,8 @@ FROM public.llm_providers
 WHERE tenant_id = $1
   AND ($2::text = '' OR protocol = $2::text)
   AND ($3::boolean IS NULL OR enabled = $3::boolean)
-  AND (updated_at, id) > ($4::timestamptz, $5::uuid)
-ORDER BY updated_at ASC, id ASC
+  AND (created_at, id) > ($4::timestamptz, $5::uuid)
+ORDER BY created_at ASC, id ASC
 LIMIT $6
 `
 
@@ -313,7 +306,6 @@ type ListProvidersAscSeekRow struct {
 	ConfigJson  []byte
 	ModelsJson  []byte
 	AuthMode    string
-	HasSecret   bool
 	SecretHint  string
 	Enabled     bool
 	CreatedAt   time.Time
@@ -344,7 +336,6 @@ func (q *Queries) ListProvidersAscSeek(ctx context.Context, db DBTX, arg ListPro
 			&i.ConfigJson,
 			&i.ModelsJson,
 			&i.AuthMode,
-			&i.HasSecret,
 			&i.SecretHint,
 			&i.Enabled,
 			&i.CreatedAt,
@@ -369,7 +360,6 @@ SELECT
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -378,8 +368,8 @@ FROM public.llm_providers
 WHERE tenant_id = $1
   AND ($2::text = '' OR protocol = $2::text)
   AND ($3::boolean IS NULL OR enabled = $3::boolean)
-  AND (updated_at, id) < ($4::timestamptz, $5::uuid)
-ORDER BY updated_at DESC, id DESC
+  AND (created_at, id) < ($4::timestamptz, $5::uuid)
+ORDER BY created_at DESC, id DESC
 LIMIT $6
 `
 
@@ -400,7 +390,6 @@ type ListProvidersDescSeekRow struct {
 	ConfigJson  []byte
 	ModelsJson  []byte
 	AuthMode    string
-	HasSecret   bool
 	SecretHint  string
 	Enabled     bool
 	CreatedAt   time.Time
@@ -431,7 +420,6 @@ func (q *Queries) ListProvidersDescSeek(ctx context.Context, db DBTX, arg ListPr
 			&i.ConfigJson,
 			&i.ModelsJson,
 			&i.AuthMode,
-			&i.HasSecret,
 			&i.SecretHint,
 			&i.Enabled,
 			&i.CreatedAt,
@@ -456,7 +444,6 @@ SELECT
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -465,7 +452,7 @@ FROM public.llm_providers
 WHERE tenant_id = $1
   AND ($2::text = '' OR protocol = $2::text)
   AND ($3::boolean IS NULL OR enabled = $3::boolean)
-ORDER BY updated_at DESC, id DESC
+ORDER BY created_at DESC, id DESC
 LIMIT $4
 `
 
@@ -484,7 +471,6 @@ type ListProvidersFirstRow struct {
 	ConfigJson  []byte
 	ModelsJson  []byte
 	AuthMode    string
-	HasSecret   bool
 	SecretHint  string
 	Enabled     bool
 	CreatedAt   time.Time
@@ -513,7 +499,6 @@ func (q *Queries) ListProvidersFirst(ctx context.Context, db DBTX, arg ListProvi
 			&i.ConfigJson,
 			&i.ModelsJson,
 			&i.AuthMode,
-			&i.HasSecret,
 			&i.SecretHint,
 			&i.Enabled,
 			&i.CreatedAt,
@@ -527,6 +512,31 @@ func (q *Queries) ListProvidersFirst(ctx context.Context, db DBTX, arg ListProvi
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockProviderVersion = `-- name: LockProviderVersion :one
+SELECT enabled, updated_at
+FROM public.llm_providers
+WHERE tenant_id = $1
+  AND id = $2
+FOR UPDATE
+`
+
+type LockProviderVersionParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+type LockProviderVersionRow struct {
+	Enabled   bool
+	UpdatedAt time.Time
+}
+
+func (q *Queries) LockProviderVersion(ctx context.Context, db DBTX, arg LockProviderVersionParams) (LockProviderVersionRow, error) {
+	row := db.QueryRow(ctx, lockProviderVersion, arg.TenantID, arg.ID)
+	var i LockProviderVersionRow
+	err := row.Scan(&i.Enabled, &i.UpdatedAt)
+	return i, err
 }
 
 const updateProvider = `-- name: UpdateProvider :one
@@ -549,7 +559,6 @@ RETURNING
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -577,7 +586,6 @@ type UpdateProviderRow struct {
 	ConfigJson  []byte
 	ModelsJson  []byte
 	AuthMode    string
-	HasSecret   bool
 	SecretHint  string
 	Enabled     bool
 	CreatedAt   time.Time
@@ -606,7 +614,6 @@ func (q *Queries) UpdateProvider(ctx context.Context, db DBTX, arg UpdateProvide
 		&i.ConfigJson,
 		&i.ModelsJson,
 		&i.AuthMode,
-		&i.HasSecret,
 		&i.SecretHint,
 		&i.Enabled,
 		&i.CreatedAt,

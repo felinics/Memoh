@@ -21,6 +21,7 @@ import {
   writeUserLastTenantId,
 } from '#shared/session/tenantStore';
 import {
+  invalidateTenantMetadata,
   prepareAuthenticatedSession,
   removeTenantFromMyTenantsCache,
   resetPortalTenantQueries,
@@ -104,6 +105,15 @@ describe('tenantLifecycle cache and session handoff helpers', () => {
     });
     expect(getActiveTenantId()).toBe('tnt_fresh');
     expect(getActiveTenantUserId()).toBeNull();
+  });
+
+  it('invalidating a single key preserves its strict descendants and siblings', () => {
+    const qc = new QueryClient();
+    const current = portalQueryKeys.currentTenant('a');
+    const keys = [current, [...current, 0], [...current, 0, 1], portalQueryKeys.currentTenant('b')];
+    for (const key of keys) qc.setQueryData(key, true);
+    invalidateTenantMetadata(qc, 'a');
+    for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(key === current);
   });
 
   it('resets only tenant-scoped queries and optimistically updates myTenants cache cleanly', () => {

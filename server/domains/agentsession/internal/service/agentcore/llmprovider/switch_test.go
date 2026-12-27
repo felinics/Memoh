@@ -92,11 +92,11 @@ func TestSwitchPreservesSummaryAndUnansweredBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := s.project([]domain.CommitRecord{{CommitIndex: 8, Payload: point}}, "", false, nil)
+	w, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 8, Payload: point}}}, false, nil)
 	if err != nil || w.compacted != 1 || w.processed != 1 || w.pending() != 5 || !slices.Equal(w.progress, []int{5}) || s.canAutoCompact(w) {
 		t.Fatalf("changed summary or pending boundary: %+v, %v", w, err)
 	}
-	want, err := s.project(slices.Delete(records, 1, 2), "", true, nil)
+	want, err := s.project(replayInput{records: slices.Delete(records, 1, 2)}, true, nil)
 	if err != nil || !reflect.DeepEqual(w.items, want.items) || !reflect.DeepEqual(w.portableTools, want.portableTools) {
 		t.Fatalf("pending tool batch, note or input changed: %+v, want %+v, %v", w, want, err)
 	}
@@ -131,7 +131,7 @@ func TestSwitchRejectsOversizedUnansweredBatch(t *testing.T) {
 	records := switchHistory()
 	s.Checkpoint = records[0]
 	// The summary, progress and user message fit only if the batch is lost.
-	withoutBatch, err := s.project([]domain.CommitRecord{records[0], records[5], records[6]}, "", true, nil)
+	withoutBatch, err := s.project(replayInput{records: []domain.CommitRecord{records[0], records[5], records[6]}}, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

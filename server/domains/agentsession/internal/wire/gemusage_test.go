@@ -24,10 +24,10 @@ func TestGeminiInteractionsUsage(t *testing.T) {
 		},
 		{"missing input", `"total_output_tokens":7,"total_thought_tokens":3`, `{"output_tokens":10,"reasoning_tokens":3}`},
 		{"missing output", `"total_input_tokens":10,"total_thought_tokens":3`, `{"input_tokens":10,"reasoning_tokens":3}`},
-		{"missing thoughts", `"total_input_tokens":10,"total_output_tokens":7`, `{"input_tokens":10,"output_tokens":7,"total_tokens":17}`},
+		{"missing thoughts", `"total_input_tokens":10,"total_output_tokens":7`, `{"input_tokens":10,"output_tokens":7}`},
 		{
 			"zero visible", `"total_input_tokens":0,"total_output_tokens":0,"total_thought_tokens":3`,
-			`{"input_tokens":0,"output_tokens":3,"reasoning_tokens":3,"total_tokens":3}`,
+			`{"input_tokens":0,"output_tokens":3,"reasoning_tokens":3}`,
 		},
 		{"zero counts", `"total_output_tokens":0,"total_thought_tokens":0,"total_tokens":0`, `{"output_tokens":0,"reasoning_tokens":0,"total_tokens":0}`},
 		{"output overflow", `"total_input_tokens":0,"total_output_tokens":9223372036854775807,"total_thought_tokens":1`, `{"input_tokens":0,"reasoning_tokens":1}`},
@@ -39,7 +39,7 @@ func TestGeminiInteractionsUsage(t *testing.T) {
 		var state geminiInteractionsState
 		snapshot := sse.Event{Type: "interaction.status_update", Data: `{"usage":{` + tc.usage + `}}`}
 		for range 2 {
-			if err := state.handleEvent(snapshot, func(llm.StreamEvent) error { return nil }); err != nil {
+			if err := state.handleEvent(snapshot, nil, func(llm.StreamEvent) error { return nil }); err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
 			}
 		}
@@ -67,7 +67,7 @@ func TestGeminiInteractionsOrderedContent(t *testing.T) {
 		{Type: "step.stop", Data: `{"index":1}`},
 		{Type: "step.stop", Data: `{"index":0}`},
 	} {
-		if err := state.handleEvent(ev, func(event llm.StreamEvent) error {
+		if err := state.handleEvent(ev, nil, func(event llm.StreamEvent) error {
 			events = append(events, event)
 			return nil
 		}); err != nil {
@@ -117,7 +117,7 @@ func TestGeminiThoughtConcatenatesPartsAndDeltas(t *testing.T) {
 		{Type: "step.delta", Data: `{"index":0,"delta":{"type":"thought_signature","signature":"sig"}}`},
 		{Type: "step.stop", Data: `{"index":0}`},
 	} {
-		if err := state.handleEvent(ev, emit); err != nil {
+		if err := state.handleEvent(ev, nil, emit); err != nil {
 			t.Fatal(err)
 		}
 	}

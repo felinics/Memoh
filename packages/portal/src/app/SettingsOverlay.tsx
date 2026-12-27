@@ -39,6 +39,7 @@ import {
   LazyNotificationsPanel,
   LazyProvidersSection,
   LazyTenantSection,
+  ProvidersSection,
 } from './RoutePrimitives';
 import { buildCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
 import { SettingsSearchCombobox } from './SettingsSearchList';
@@ -133,6 +134,26 @@ function isRenderableSection(item: SettingsNavItem): item is SettingsSectionNavI
   return item.kind === 'section';
 }
 
+const settingsRoot = 'portal-settings-root';
+
+function settingsShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey) return null;
+  if (!event.metaKey && !event.ctrlKey) return event.key === '/' ? 'search' : null;
+  if (event.shiftKey) return null;
+  if (event.key === ',') return 'toggle';
+  return event.key.toLowerCase() === 'k' ? 'search' : null;
+}
+
+export function canToggleSettings(event: KeyboardEvent, open: boolean) {
+  if (settingsShortcut(event) !== 'toggle') return false;
+  for (const dialog of document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')) {
+    if (open && dialog.classList.contains(settingsRoot)) continue;
+    if (dialog.matches('[data-closed], [data-ending-style]')) continue;
+    if (!dialog.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+  }
+  return true;
+}
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
@@ -166,7 +187,7 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           id: 'providers',
           label: m.chat_provider_title(),
           icon: Plug,
-          render: () => <LazyProvidersSection />,
+          render: () => <ProvidersSection />,
           preload: () => void LazyProvidersSection.preload(),
         },
       ],
@@ -393,18 +414,7 @@ export function SettingsOverlay({
   }
 
   const handleQuickFocusShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!open || confirmLogoutOpen || event.defaultPrevented) {
-      return;
-    }
-    if (event.isComposing || event.keyCode === 229) {
-      return;
-    }
-    const isSlash = event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey;
-    const isCmdK =
-      (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k';
-    if (!isSlash && !isCmdK) {
-      return;
-    }
+    if (!open || confirmLogoutOpen || settingsShortcut(event) !== 'search') return;
     if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) {
       return;
     }
@@ -666,6 +676,7 @@ export function SettingsOverlay({
   return (
     <>
       <ModalShell
+        className={settingsRoot}
         open={open}
         onOpenChange={(next) => {
           if (!next) onClose();

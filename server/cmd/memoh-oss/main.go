@@ -452,10 +452,6 @@ func startOSSWorkers(
 			return nil, errors.Join(startErr, platformDrainer.Wait(context.WithoutCancel(ctx)))
 		}
 		drainers = append(drainers, agentDrainer)
-		logger.InfoContext(ctx, "agent_worker_started",
-			slog.String("wakeup_river_schema", cfg.AgentWorker.Normalized().WakeupRiverSchema),
-			slog.Int("wakeup_workers", cfg.AgentWorker.WakeupWorkers),
-		)
 	}
 	return drainers, nil
 }
@@ -492,6 +488,7 @@ func assembleOSSAPIAssembly(
 	logger *slog.Logger,
 	deps *ossRuntimeDeps,
 ) (*bootstrap.Assembly, error) {
+	wakeup := cfg.AgentWorker.WakeupConfig()
 	return bootstrap.AssembleStandalone(
 		cfg,
 		bootstrap.InfraDeps{
@@ -505,7 +502,7 @@ func assembleOSSAPIAssembly(
 			Env:                cfg.Env,
 			Security:           &cfg.Security,
 			Worker:             &cfg.Worker,
-			AgentWakeup:        &cfg.AgentWorker.WakeupConfig,
+			AgentWakeup:        &wakeup,
 			DisableAgentWakeup: !cfg.AgentWorker.Enabled,
 			Events:             &cfg.Events,
 			MeterProvider:      deps.mp,

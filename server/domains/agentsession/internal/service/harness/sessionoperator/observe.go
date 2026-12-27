@@ -49,35 +49,32 @@ func (o *observer) ListConversations(ctx context.Context, pageSize int32, token 
 	if err = o.svc.requireStorage(); err != nil {
 		return result, err
 	}
-	scope, err := pagination.BindScope("/memoh.agentsession.v1.AgentObservationService/ListConversations",
-		pagination.PrincipalTenant(o.tenant), "updated_at", pagination.SortDesc,
-		pagination.NewFilterHasher().UUID("actor_id", &o.actor).Hex())
-	if err != nil {
-		return result, err
-	}
 	sealer := o.svc.cursorSealer
-	cursor, err := sealer.Open(token, scope)
+	plan, err := pagination.PrepareList(sealer, pagination.ListRequest{
+		Procedure:      "/memoh.agentsession.v1.AgentObservationService/ListConversations",
+		PrincipalScope: pagination.PrincipalTenant(o.tenant),
+		SortField:      "updated_at",
+		SortDirection:  pagination.SortDesc,
+		CursorKind:     pagination.CursorTime,
+		FilterDigest:   pagination.NewFilterHasher().UUID("actor_id", &o.actor).Hex(),
+		PageSize:       size,
+		PageToken:      token,
+	})
 	if err != nil {
 		return result, err
-	}
-	var before *store.SessionCursor
-	if cursor != nil {
-		if cursor.RequireTime(false) != nil || cursor.RequireUUID() != nil {
-			return result, pagination.InvalidPageTokenError()
-		}
-		before = &store.SessionCursor{UpdatedAt: *cursor.Time, ID: public.SessionIDFromUUID(*cursor.UUID)}
 	}
 	var pageItems []store.OwnedConversation
 	err = o.svc.pool.WithinTenantRead(ctx, o.tenant, func(ctx context.Context, r db.Reader) error {
-		rows, readErr := o.svc.store.ListOwnedConversations(ctx, r, o.tenant, o.actor, before, cursor.IsBackward(), size+1)
-		if readErr != nil {
-			return readErr
-		}
-		page, readErr := pagination.FinalizePageWithFallback(ctx, sealer, scope, cursor, rows, size,
+		page, readErr := pagination.FetchPage(ctx, sealer, plan,
+			func(ctx context.Context, cur *pagination.Cursor) ([]store.OwnedConversation, error) {
+				var before *store.SessionCursor
+				if cur != nil {
+					before = &store.SessionCursor{UpdatedAt: *cur.Time, ID: public.SessionIDFromUUID(*cur.UUID)}
+				}
+				return o.svc.store.ListOwnedConversations(ctx, r, o.tenant, o.actor, before, cur.IsBackward(), plan.Limit)
+			},
 			func(row store.OwnedConversation) pagination.Cursor {
 				return pagination.TimeUUIDCursor(row.UpdatedAt, row.ID.UUID())
-			}, func(ctx context.Context) ([]store.OwnedConversation, error) {
-				return o.svc.store.ListOwnedConversations(ctx, r, o.tenant, o.actor, nil, false, size+1)
 			})
 		if readErr != nil {
 			return readErr
@@ -190,7 +187,7 @@ func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.Owne
 			TurnClock: row.TurnClock, TurnOpen: row.TurnOpen,
 		}
 	}
-	previews, _, err := o.svc.store.ConversationPreviews(ctx, r, o.tenant, o.actor, ids)
+	previews, err := o.svc.store.ConversationPreviews(ctx, r, o.tenant, o.actor, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +243,7 @@ func (o *observer) conversation(ctx context.Context, key store.TurnKey, req op.C
 	}
 	for range 2 {
 		page, readErr := o.readConversation(ctx, key.SessionID, req, withHistory, live)
-		if readErr == nil && live.Active() {
+		if readErr == nil && o.svc.turns != nil && (live.Active() || page.State.TurnOpen || live.Phase == phaseFailed) {
 			current, confirmed, checkErr := o.svc.confirmActivity(ctx, key, live)
 			if checkErr != nil {
 				return op.Conversation{}, checkErr
@@ -350,6 +347,10 @@ func (o *observer) readConversationWithHistory(
 }
 
 func (s *Operator) confirmActivity(ctx context.Context, key store.TurnKey, live store.TurnSnapshot) (store.TurnSnapshot, bool, error) {
+	if !live.Active() {
+		view, err := s.readQueue(ctx, key)
+		return view, false, err
+	}
 	target, stop, err := s.turns.Target(ctx, key)
 	if err != nil {
 		return store.TurnSnapshot{}, false, err
@@ -366,6 +367,10 @@ func (s *Operator) confirmActivity(ctx context.Context, key store.TurnKey, live 
 // A different target or removal from the FIFO can put an input in history
 // after the first read. Refresh the page and its receipts together, once.
 func needsHistoryRefresh(before, after store.TurnSnapshot) bool {
+	// A whole turn may have started and finished between two idle samples.
+	if !before.Active() && before.Version != after.Version {
+		return true
+	}
 	return activeTarget(before) != activeTarget(after) || len(before.Pending) > 0 &&
 		(len(after.Pending) == 0 || before.Pending[0].MessageID != after.Pending[0].MessageID)
 }
@@ -508,7 +513,7 @@ func mergePending(view *op.Observation, key store.TurnKey, actor uuid.UUID, pend
 			view.Settings = observedSettings(*in.Settings)
 		}
 	}
-	if in.Text != "" && (in.Predecessor != "" || view.TurnClock <= pending.ExpectedTurnClock) {
+	if in.Text != "" && (in.IsFollowUp() || view.TurnClock <= pending.ExpectedTurnClock) {
 		view.Pending = append(view.Pending, op.UserMessage{MessageID: messageID, Text: in.Text})
 	}
 	return nil

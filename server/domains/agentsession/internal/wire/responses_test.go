@@ -35,7 +35,7 @@ func runResponsesEvents(t *testing.T, protocol llm.Protocol, events []sse.Event)
 		return nil
 	}
 	for _, ev := range events {
-		if err := state.handleEvent(ev, emit); err != nil {
+		if err := state.handleEvent(ev, nil, emit); err != nil {
 			if errors.Is(err, errStreamDone) {
 				return out, nil
 			}
@@ -220,14 +220,14 @@ func TestResponsesReasoningPreviewIncrementalAndTail(t *testing.T) {
 	if err := state.handleEvent(sse.Event{
 		Type: "response.reasoning_summary_text.delta",
 		Data: `{"output_index":0,"item_id":"rs_e","summary_index":0,"delta":"ab"}`,
-	}, func(llm.StreamEvent) error { return boom }); !errors.Is(err, boom) {
+	}, nil, func(llm.StreamEvent) error { return boom }); !errors.Is(err, boom) {
 		t.Fatalf("expected callback error, got %v", err)
 	}
 	var retried []llm.StreamEvent
 	if err := state.handleEvent(sse.Event{
 		Type: "response.reasoning_summary_text.done",
 		Data: `{"output_index":0,"item_id":"rs_e","summary_index":0,"text":"abc"}`,
-	}, func(ev llm.StreamEvent) error {
+	}, nil, func(ev llm.StreamEvent) error {
 		retried = append(retried, ev)
 		return nil
 	}); err != nil {
@@ -617,7 +617,7 @@ func TestResponsesSlotBijectionInvariants(t *testing.T) {
 		state := newTestResponsesState(llm.ProtocolResponses)
 		var out []llm.StreamEvent
 		for _, ev := range seq {
-			if err := state.handleEvent(ev, func(e llm.StreamEvent) error { out = append(out, e); return nil }); err != nil {
+			if err := state.handleEvent(ev, nil, func(e llm.StreamEvent) error { out = append(out, e); return nil }); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
 			assertPreviewBijection(t, state.previewSlots)
@@ -637,7 +637,7 @@ func TestResponsesSlotBijectionInvariants(t *testing.T) {
 		{Type: "response.reasoning_summary_text.delta", Data: `{"item_id":"r_closed","output_index":0,"delta":"bad"}`},
 		{Type: "response.reasoning_summary_text.delta", Data: `{"output_index":0,"delta":"-ok"}`},
 	} {
-		if err := state.handleEvent(ev, emit); err != nil {
+		if err := state.handleEvent(ev, nil, emit); err != nil {
 			t.Fatal(err)
 		}
 		assertPreviewBijection(t, state.previewSlots)
@@ -659,7 +659,7 @@ func TestResponsesSlotBijectionInvariants(t *testing.T) {
 		{Type: "response.output_text.delta", Data: `{"output_index":0,"delta":"m2"}`},
 		{Type: "response.output_text.delta", Data: `{"output_index":0,"delta":"m3"}`},
 	} {
-		if err := state.handleEvent(ev, emit); err != nil {
+		if err := state.handleEvent(ev, nil, emit); err != nil {
 			t.Fatal(err)
 		}
 		assertPreviewBijection(t, state.previewSlots)
@@ -681,7 +681,7 @@ func TestResponsesSlotBijectionInvariants(t *testing.T) {
 		{Type: "response.reasoning_summary_text.delta", Data: `{"item_id":"rb","summary_index":1,"delta":"buf"}`},
 		{Type: "response.output_item.done", Data: `{"output_index":0,"item":{"type":"reasoning","id":"rb","summary":[{"type":"summary_text","text":"AB"},{"type":"summary_text","text":"buf"}]}}`},
 	} {
-		if err := state.handleEvent(ev, emit); err != nil {
+		if err := state.handleEvent(ev, nil, emit); err != nil {
 			t.Fatal(err)
 		}
 		assertPreviewBijection(t, state.previewSlots)
@@ -701,7 +701,7 @@ func TestResponsesSlotBijectionInvariants(t *testing.T) {
 		{Type: "response.reasoning_summary_text.delta", Data: `{"output_index":0,"summary_index":0,"delta":"A"}`},
 		{Type: "response.reasoning_summary_text.done", Data: `{"item_id":"rm","output_index":0,"summary_index":0,"text":"A"}`},
 	} {
-		if err := state.handleEvent(ev, emit); err != nil {
+		if err := state.handleEvent(ev, nil, emit); err != nil {
 			t.Fatal(err)
 		}
 		assertPreviewBijection(t, state.previewSlots)
@@ -766,14 +766,14 @@ func TestResponsesReasoningProjectionAndPartDoneInvariants(t *testing.T) {
 	if failErr := state.handleEvent(sse.Event{
 		Type: "response.reasoning_summary_text.delta",
 		Data: `{"output_index":0,"item_id":"p5","summary_index":0,"delta":"sum"}`,
-	}, func(llm.StreamEvent) error { return boom }); !errors.Is(failErr, boom) {
+	}, nil, func(llm.StreamEvent) error { return boom }); !errors.Is(failErr, boom) {
 		t.Fatalf("P5 expected boom, got %v", failErr)
 	}
 	var retried []llm.StreamEvent
 	if retryErr := state.handleEvent(sse.Event{
 		Type: "response.output_item.done",
 		Data: `{"output_index":0,"item":{"type":"reasoning","id":"p5","summary":[{"type":"summary_text","text":""}],"content":[{"type":"reasoning_text","text":"fallback"}]}}`,
-	}, func(ev llm.StreamEvent) error { retried = append(retried, ev); return nil }); retryErr != nil {
+	}, nil, func(ev llm.StreamEvent) error { retried = append(retried, ev); return nil }); retryErr != nil {
 		t.Fatal(retryErr)
 	}
 	if got := reasoningDeltasOf(retried); !slices.Equal(got, []llm.ReasoningDeltaEvent{{OutputIndex: 0, Text: "fallback"}}) {

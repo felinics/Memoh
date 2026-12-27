@@ -1,8 +1,8 @@
-import { isInvalidPageTokenError } from '@memoh/api-sdk';
+import { isInvalidPageTokenError, withPassiveSessionActivity } from '@memoh/api-sdk';
 import { Button, IconButton, cn } from '@memoh/ui';
-import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { focusManager, useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useEffectEvent, useMemo } from 'react';
 import { observationClient } from '#shared/api/clients';
 import { useLocale, useMessages } from '#shared/i18n';
 import { timestampToDate } from '#shared/lib/format';
@@ -11,8 +11,10 @@ import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import {
   chatConversationsKey,
   currentTenant,
+  directoryHead,
   directoryRefreshInterval,
   readForTenant,
+  useReadActivity,
   type ChatSession,
   type DirectoryItem,
 } from './chatHistory';
@@ -35,36 +37,56 @@ export function useConversationDirectory(
   until: number,
   provisional: ReadonlyMap<string, { preview: string }>,
 ) {
-  const principal = session ?? { tenantId: '', userId: '' };
-  const queryKey = chatConversationsKey(principal);
+  const tenantId = session?.tenantId ?? '';
+  const userId = session?.userId ?? '';
+  const principal = useMemo(() => ({ tenantId, userId }), [tenantId, userId]);
+  const queryKey = useMemo(() => chatConversationsKey(principal), [principal]);
+  const client = useQueryClient();
+  const activity = useReadActivity();
   const query = useInfiniteQuery({
     queryKey,
     initialPageParam: '',
     queryFn: ({ pageParam, signal }) =>
       readForTenant(principal, signal, async (options) => {
         const startedAt = Date.now();
+        const { refresh } = directoryHead(client, queryKey);
         const { items, nextPageToken } = await observationClient.listConversations(
           { pageToken: pageParam, pageSize: 15 },
-          options,
+          activity.passive(signal) ? withPassiveSessionActivity(options) : options,
         );
-        return { items, nextPageToken, startedAt };
+        return { items, nextPageToken, startedAt, refresh };
       }),
     getNextPageParam: ({ nextPageToken }, _pages, _lastToken, tokens) =>
       nextPageToken && !tokens.includes(nextPageToken) ? nextPageToken : undefined,
     enabled: ({ state }) => !!session && (visible || firstPageStart(state.data) < until),
     staleTime: directoryRefreshInterval,
-    refetchIntervalInBackground: false,
-    refetchInterval: ({ state }) => {
-      const pages = state.data?.pages;
-      if (!session || state.status !== 'success' || state.fetchStatus !== 'idle' || !pages) return false;
-      // Finish the handoff on a normal refresh, never a millisecond tail timer.
-      const interval = directoryRefreshInterval * pages.length;
-      const remaining = until - firstPageStart(state.data);
-      if (remaining > 0) return Math.max(directoryRefreshInterval, Math.min(interval, remaining));
-      return visible && pages.some((page) => page.items.some((item) => item.turnOpen)) ? interval : false;
-    },
   });
-  const { data } = query;
+  const { data, isSuccess, fetchStatus } = query;
+  const entry = directoryHead(client, queryKey).query;
+  // Own the tick so a manual refetch of the same key never looks like a poll.
+  const poll = useEffectEvent(() => {
+    if (!focusManager.isFocused() || !currentTenant(principal) || entry?.state.fetchStatus !== 'idle') return;
+    if (directoryHead(client, queryKey).query !== entry) return;
+    void activity.start(() => query.refetch({ cancelRefetch: false }));
+  });
+  useEffect(() => {
+    if (!entry || !isSuccess || fetchStatus !== 'idle' || !data || !currentTenant(principal)) return undefined;
+    const head = directoryHead(client, queryKey);
+    const { state } = entry;
+    if (entry !== head.query || state.data !== data || state.status !== 'success' || state.fetchStatus !== 'idle')
+      return undefined;
+    if (head.pending) {
+      void client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
+      return undefined;
+    }
+    const remaining = until - firstPageStart(data);
+    if (remaining <= 0 && (!visible || !data.pages.some((page) => page.items.some((item) => item.turnOpen))))
+      return undefined;
+    const interval = directoryRefreshInterval * data.pages.length;
+    const delay = remaining > 0 ? Math.max(directoryRefreshInterval, Math.min(interval, remaining)) : interval;
+    const timer = setInterval(poll, delay);
+    return () => clearInterval(timer);
+  }, [client, data, entry, fetchStatus, isSuccess, principal, queryKey, until, visible]);
   const byId = useMemo(() => {
     const items = new Map<string, DirectoryItem>();
     for (const page of data?.pages ?? []) {

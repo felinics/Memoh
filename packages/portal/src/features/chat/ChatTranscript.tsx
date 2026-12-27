@@ -279,7 +279,12 @@ export function ChatTranscript({
           </div>
         )}
         {children}
-        <div role="log" aria-label={m.chat_nav_label()} className="space-y-4 text-[14.5px] leading-6 text-ink">
+        <div
+          role="log"
+          data-sentry-block=""
+          aria-label={m.chat_nav_label()}
+          className="space-y-4 text-[14.5px] leading-6 text-ink"
+        >
           {items.map((row) => (
             <TranscriptRow
               key={`${resetKey}:${row.key}`}

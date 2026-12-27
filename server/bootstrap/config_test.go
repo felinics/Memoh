@@ -882,6 +882,37 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 	})
 }
 
+func TestSharedWorkerSchemaIsolation(t *testing.T) {
+	t.Parallel()
+	w := jobs.DefaultWorkerConfig()
+	for _, schema := range []*string{&w.Schema, &w.PeriodicSchema} {
+		*schema = DefaultAgentWorkerSettings().WakeupRiverSchema
+		if w.Validate() != nil || validateSharedWorkerConfig(w, "") == nil {
+			t.Fatalf("schema %q must be valid only for dedicated workers", *schema)
+		}
+		*schema = ""
+	}
+}
+
+func TestWakeupAttemptProjection(t *testing.T) {
+	t.Parallel()
+	settings := DefaultAgentWorkerSettings()
+	if settings.WakeupConfig().WakeupMaxAttempts != 0 || settings.Validate() != nil {
+		t.Fatal("omission must preserve inheritance")
+	}
+	for n := range 10 {
+		settings.WakeupMaxAttempts = &n
+		if (settings.Validate() == nil) != (n >= 1 && n <= 8) {
+			t.Fatalf("unexpected worker attempt boundary: %d", n)
+		}
+		for producer := 1; producer <= 8; producer++ {
+			if (settings.validate(producer) == nil) != (n == producer) {
+				t.Fatalf("worker=%d producer=%d", n, producer)
+			}
+		}
+	}
+}
+
 func TestAgentWorkerTurnHandoffTimeout(t *testing.T) {
 	const (
 		prefix      = "TEST_MEMOH_HANDOFF_"
@@ -1057,6 +1088,7 @@ func TestAgentSessionDependencies(t *testing.T) {
 	// normalizes empty wakeup schema to agentcore_jobs, and rejects explicit "public".
 	emptySchemaCfg := DefaultAgentWorkerConfig()
 	emptySchemaCfg.AgentWorker.WakeupRiverSchema = ""
+	emptySchemaCfg.LLMRequests.WakeupMaxAttempts = 3
 	agentWorker, err := AssembleAgentWorker(emptySchemaCfg, AgentWorkerDeps{
 		Extension: ext.AgentSession,
 	})
@@ -1064,6 +1096,9 @@ func TestAgentSessionDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = agentWorker.Close() })
+	if got := agentWorker.AgentSession.WakeupConfig().WakeupMaxAttempts; got != emptySchemaCfg.LLMRequests.WakeupMaxAttempts {
+		t.Fatalf("omitted worker budget did not preserve the producer budget: %d", got)
+	}
 	if agentWorker.AgentSession.WakeupConfig().WakeupRiverSchema != sessionpub.DefaultWakeupRiverSchema {
 		t.Fatalf("expected empty wakeup schema to normalize to %q, got %q", sessionpub.DefaultWakeupRiverSchema, agentWorker.AgentSession.WakeupConfig().WakeupRiverSchema)
 	}
@@ -1076,7 +1111,7 @@ func TestAgentSessionDependencies(t *testing.T) {
 	if _, pubErr := AssembleAgentWorker(publicSchemaCfg, AgentWorkerDeps{}); pubErr == nil {
 		t.Fatal("AssembleAgentWorker must reject explicit public wakeup schema")
 	}
-	publicWakeup := DefaultAgentWorkerConfig().AgentWorker.WakeupConfig
+	publicWakeup := DefaultAgentWorkerConfig().AgentWorker.WakeupConfig()
 	publicWakeup.WakeupRiverSchema = "public"
 	if _, pubErr := AssembleWithExtension(DefaultAPIConfig(), InfraDeps{AgentWakeup: &publicWakeup}, ext); pubErr == nil {
 		t.Fatal("AssembleWithExtension must reject explicit public wakeup schema")

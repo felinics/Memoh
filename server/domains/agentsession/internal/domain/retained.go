@@ -20,6 +20,10 @@ func DecodeRetainedItem(raw jsontext.Value) (llm.InputItem, error) {
 	if err := json.Unmarshal(raw, &tagged); err != nil {
 		return nil, err
 	}
+	return decodeRetainedFields(tagged)
+}
+
+func decodeRetainedFields(tagged map[string]jsontext.Value) (llm.InputItem, error) {
 	if len(tagged) != 1 {
 		return nil, errors.New("retained item requires exactly one kind")
 	}
@@ -55,44 +59,53 @@ func decodeRetainedItem[T llm.InputItem](raw jsontext.Value) (llm.InputItem, err
 	return item, nil
 }
 
-// validateRetainedItem accepts either a single-key tagged retained item or the
-// item with storage, native origin or portable tool metadata, decoding via DecodeRetainedItem and
-// enforcing canonical InputItem semantics.
-func validateRetainedItem(raw jsontext.Value, note bool) error {
+// Bare items already contain the tag. Only a metadata wrapper needs another decode.
+func validateRetainedItem(raw jsontext.Value, note, anchor bool) error {
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	rawKeys, hasKeys := fields["storage_keys"]
-	rawItem, hasItem := fields["item"]
-	var indices []int
-	if hasItem {
+	body, wrapped := fields["item"]
+	if wrapped {
 		if err := validateRetainedMetadata(fields); err != nil {
 			return err
 		}
-		raw = rawItem
 	}
-	if hasKeys {
-		var err error
+	var indices []int
+	var err error
+	if rawKeys, hasKeys := fields["storage_keys"]; hasKeys {
 		indices, err = parseRetainedMediaKeys(rawKeys)
 		if err != nil {
 			return err
 		}
 	}
-	item, err := DecodeRetainedItem(raw)
+	var item llm.InputItem
+	if wrapped {
+		item, err = DecodeRetainedItem(body)
+	} else {
+		item, err = decodeRetainedFields(fields)
+	}
 	if err != nil {
 		return err
 	}
+	return validateRetainedProjection(item, fields, indices, note, anchor)
+}
+
+func validateRetainedProjection(item llm.InputItem, fields map[string]jsontext.Value, indices []int, note, anchor bool) error {
+	msg, message := item.(llm.MessageItem)
 	if _, portableTool := fields["portable_tool"]; portableTool {
-		if _, ok := item.(llm.MessageItem); !ok || note || fields["origin"] != nil {
+		if !message || note || anchor || fields["origin"] != nil {
 			return errors.New("portable tool must be a projected message")
 		}
 	}
-	if note {
-		msg, ok := item.(llm.MessageItem)
-		if !ok || msg.Role == llm.RoleAssistant || msg.Text == "" {
-			return errors.New("progress offset must refer to a non-assistant text message")
-		}
+	if note && (!message || msg.Role == llm.RoleAssistant || msg.Text == "") {
+		return errors.New("progress offset must refer to a non-assistant text message")
+	}
+	if anchor && (note || !message || msg.Role != llm.RoleUser) {
+		return errors.New("question must refer to a user message")
+	}
+	if message {
+		return validateRetainedMessage(msg, indices, anchor)
 	}
 	return validateRetainedInputItem(item, indices)
 }
@@ -149,8 +162,6 @@ func parseRetainedMediaKeys(raw jsontext.Value) ([]int, error) {
 
 func validateRetainedInputItem(item llm.InputItem, mediaIndices []int) error {
 	switch v := item.(type) {
-	case llm.MessageItem:
-		return validateRetainedMessage(v, mediaIndices)
 	case llm.ReasoningItem:
 		if len(mediaIndices) != 0 {
 			return fmt.Errorf("retained storage_keys unsupported for %T", item)
@@ -170,7 +181,15 @@ func validateRetainedInputItem(item llm.InputItem, mediaIndices []int) error {
 	}
 }
 
-func validateRetainedMessage(v llm.MessageItem, mediaIndices []int) error {
+func validateRetainedMessage(v llm.MessageItem, mediaIndices []int, anchor bool) error {
+	if err := ValidateNativeStrings(v.ID, v.Signature, signedText(v.Signature, v.Text)); err != nil {
+		return err
+	}
+	if v.Signature != "" && slices.ContainsFunc(v.Parts, func(part llm.ContentPart) bool {
+		return ValidateNativeStrings(part.Text) != nil
+	}) {
+		return ErrNativeNUL
+	}
 	switch v.Role {
 	case llm.RoleUser, llm.RoleAssistant, llm.RoleDeveloper:
 	default:
@@ -183,8 +202,8 @@ func validateRetainedMessage(v llm.MessageItem, mediaIndices []int) error {
 	if err != nil {
 		return err
 	}
-	hasIDEmptyBody := len(v.Parts) == 0 && strings.TrimSpace(v.ID) != ""
-	if !hasSubstantivePart && !hasIDEmptyBody && strings.TrimSpace(v.Text) == "" && strings.TrimSpace(v.Signature) == "" {
+	hasNativeBody := len(v.Parts) == 0 && strings.TrimSpace(v.ID) != "" || strings.TrimSpace(v.Signature) != ""
+	if !hasSubstantivePart && strings.TrimSpace(v.Text) == "" && (anchor || !hasNativeBody) {
 		return errors.New("retained message must not be empty")
 	}
 	return nil
@@ -197,10 +216,13 @@ func validateRetainedReasoning(v llm.ReasoningItem) error {
 		strings.TrimSpace(v.RedactedData) == "" {
 		return errors.New("retained reasoning requires text, encrypted_content, signature, or redacted_data")
 	}
-	return nil
+	return validateReasoningIdentity(v.ID, v.Signature, v.Text, v.EncryptedContent, v.RedactedData)
 }
 
 func validateRetainedToolCall(v llm.ToolCallItem) error {
+	if err := ValidateNativeStrings(v.ID, v.CallID, v.Name, v.Signature); err != nil {
+		return err
+	}
 	if strings.TrimSpace(v.CallID) == "" {
 		return errors.New("retained tool_call call_id must not be empty")
 	}
@@ -214,10 +236,13 @@ func validateRetainedToolCall(v llm.ToolCallItem) error {
 	if !trimmed.IsValid() || trimmed.Kind() != '{' {
 		return errors.New("retained tool_call arguments must be a valid JSON object")
 	}
-	return nil
+	return checkNativeJSON(trimmed)
 }
 
 func validateRetainedToolResult(v llm.ToolResultItem, mediaIndices []int) error {
+	if err := ValidateNativeStrings(v.CallID, v.Name); err != nil {
+		return err
+	}
 	if strings.TrimSpace(v.CallID) == "" {
 		return errors.New("retained tool_result call_id must not be empty")
 	}
@@ -236,6 +261,9 @@ func validateRetainedUnknown(v llm.UnknownItem, mediaIndices []int) error {
 	if len(trimmed) == 0 || !trimmed.IsValid() || trimmed.Kind() != '{' {
 		return errors.New("retained unknown raw must be a valid JSON object")
 	}
+	if err := checkNativeJSON(trimmed); err != nil {
+		return err
+	}
 	// storage_keys indexes only Responses raw media arrays, never UnknownItem.Parts.
 	if _, err := validateRetainedContentParts(v.Parts, nil); err != nil {
 		return err
@@ -252,7 +280,10 @@ func validateRetainedContentParts(parts []llm.ContentPart, mediaIndices []int) (
 	}
 	hasSubstantive := false
 	for i, part := range parts {
-		_, placeholder := slices.BinarySearch(mediaIndices, i)
+		placeholder := len(mediaIndices) > 0 && mediaIndices[0] == i
+		if placeholder {
+			mediaIndices = mediaIndices[1:]
+		}
 		substantive, err := validateRetainedContentPart(part, placeholder)
 		if err != nil {
 			return false, fmt.Errorf("retained parts[%d]: %w", i, err)

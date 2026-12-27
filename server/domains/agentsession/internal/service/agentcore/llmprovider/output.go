@@ -11,43 +11,50 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 const messageItemType = "message"
 
 // A tool becomes dispatchable only after the response, pending set,
 // continuation and usage share one committed group.
-func (s *step) commitOutput(ctx context.Context, items []llm.InputItem, result llm.StreamResult, retries int32) (int64, error) {
-	parts, calls, hasFinal, err := s.collectOutput(items, result.FinishReason)
+func (s *step) commitOutput(ctx context.Context, out *output, result llm.StreamResult) (int64, error) {
+	parts, calls, err := s.collectOutput(out.items, result.FinishReason)
 	if err != nil {
 		return 0, err
 	}
-	parts, contID, terminalSuccess, err := appendOutputTermination(parts, calls, hasFinal, result)
+	parts, contID, terminalSuccess, err := appendOutputTermination(parts, calls, result)
 	if err != nil {
 		return 0, err
 	}
 	if c := s.nextContinuation(contID); c != nil {
 		parts = append(parts, c)
 	}
-	log := s.requestLog(s.profile, result.Model, result.Usage, result.Elapsed, result.TTFT)
-	log.Retries = retries
 	closeTurn, err := s.prepareTerminalClose(ctx, terminalSuccess)
 	if err != nil {
 		return 0, err
 	}
-	res, err := s.appendGroupResult(ctx, append(parts, log), closeTurn)
+	res, err := s.appendGroupResult(ctx, append(parts, out.log), closeTurn)
 	if err != nil {
+		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindInvalidInput &&
+			ae.Code == public.CodeInvalidPayload && errors.Is(err, domain.ErrNativeNUL) {
+			return 0, invalidNativeOutput(err)
+		}
 		return 0, err
 	}
 	s.Owner.RecordCommittedGroup(res, closeTurn)
 	return res.CommitIndex, nil
 }
 
+func invalidNativeOutput(err error) error {
+	return apperr.Wrap(err, apperr.KindDependency, llm.CodeUpstreamFailed, "upstream response contains an invalid native value")
+}
+
 func appendOutputTermination(
 	parts []domain.CommitPayload,
 	calls []domain.PendingToolCall,
-	hasFinal bool,
 	result llm.StreamResult,
 ) ([]domain.CommitPayload, string, bool, error) {
 	contID := result.ContinuationID
@@ -61,12 +68,7 @@ func appendOutputTermination(
 		if len(calls) != 0 {
 			return nil, "", false, errors.New("agentcore: unexpected tool calls at final stop")
 		}
-		// Commentary remains eligible for another inference, however many
-		// commentary steps preceded it. An empty normal stop is a success.
-		if hasFinal || len(parts) == 0 {
-			return append(parts, domain.CompletedSuccessPayload{}), contID, true, nil
-		}
-		return parts, contID, false, nil
+		return append(parts, domain.CompletedSuccessPayload{}), contID, true, nil
 	default:
 		return appendStopFailure(parts, result.FinishReason), "", false, nil
 	}
@@ -79,82 +81,76 @@ func (s *step) prepareTerminalClose(ctx context.Context, terminalSuccess bool) (
 	return s.Owner.Spec.BeforeTerminalCommit(ctx)
 }
 
-func (s *step) collectOutput(items []llm.InputItem, finish llm.FinishReason) ([]domain.CommitPayload, []domain.PendingToolCall, bool, error) {
+func (s *step) collectOutput(items []llm.InputItem, finish llm.FinishReason) ([]domain.CommitPayload, []domain.PendingToolCall, error) {
 	parts := make([]domain.CommitPayload, 0, len(items)+4)
 	var calls []domain.PendingToolCall
-	hasFinal := false
 	for _, it := range items {
 		switch v := it.(type) {
 		case llm.ToolCallItem:
 			calls = append(calls, pendingCall(v, len(parts)+len(calls)))
 		case llm.MessageItem:
-			var isFinal bool
 			var err error
-			parts, isFinal, err = appendAssistantMessage(parts, v, finish)
+			parts, err = appendAssistantMessage(parts, v, finish)
 			if err != nil {
-				return nil, nil, false, err
+				return nil, nil, err
 			}
-			hasFinal = hasFinal || isFinal
 		case llm.ReasoningItem:
 			if p, ok := s.reasoningPayload(v); ok {
 				parts = append(parts, p)
 			}
 		case llm.UnknownItem:
-			p, isFinal, err := s.unknownPayload(v, finish)
+			p, err := s.unknownPayload(v, finish)
 			if err != nil {
-				return nil, nil, false, err
+				return nil, nil, err
 			}
 			parts = append(parts, p)
-			hasFinal = hasFinal || isFinal
 		default:
-			return nil, nil, false, fmt.Errorf("agentcore: unsupported provider output %T", it)
+			return nil, nil, fmt.Errorf("agentcore: unsupported provider output %T", it)
 		}
 	}
-	return parts, calls, hasFinal, nil
+	return parts, calls, nil
 }
 
-func (s *step) unknownPayload(v llm.UnknownItem, finish llm.FinishReason) (domain.CommitPayload, bool, error) {
+func (s *step) unknownPayload(v llm.UnknownItem, finish llm.FinishReason) (domain.CommitPayload, error) {
 	protocol := cmp.Or(v.Protocol, s.Settings.Protocol)
 	rawUnknown := domain.WorkUnknownPayload{
 		Protocol: protocol,
 		Raw:      v.Raw,
 	}
-	isFinal := finish == llm.FinishReasonStop && isFinalUnknown(rawUnknown)
 	parts, err := assistantParts(llm.MessageItem{Text: v.Text, Parts: v.Parts})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if len(parts) == 0 {
-		return rawUnknown, isFinal, nil
+		return rawUnknown, nil
 	}
 	// The outer message owns the readable projection; keep the native
 	// representation for same-origin replay without another copy of Parts.
 	providerItem, err := encodeItem(llm.UnknownItem{Protocol: protocol, Raw: v.Raw})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if isFinal {
-		return domain.AssistantFinalPayload{Parts: parts, ProviderItem: providerItem}, true, nil
+	if finish == llm.FinishReasonStop && isFinalUnknown(rawUnknown) {
+		return domain.AssistantFinalPayload{Parts: parts, ProviderItem: providerItem}, nil
 	}
-	return domain.AssistantCommentaryPayload{Parts: parts, ProviderItem: providerItem}, false, nil
+	return domain.AssistantCommentaryPayload{Parts: parts, ProviderItem: providerItem}, nil
 }
 
-func appendAssistantMessage(parts []domain.CommitPayload, v llm.MessageItem, finish llm.FinishReason) ([]domain.CommitPayload, bool, error) {
+func appendAssistantMessage(parts []domain.CommitPayload, v llm.MessageItem, finish llm.FinishReason) ([]domain.CommitPayload, error) {
 	if v.Role != llm.RoleAssistant {
-		return nil, false, errors.New("agentcore: invalid provider output role")
+		return nil, errors.New("agentcore: invalid provider output role")
 	}
-	isFinal := finish == llm.FinishReasonStop && v.Phase != llm.MessagePhaseCommentary
 	msgParts, err := assistantParts(v)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if len(msgParts) == 0 && strings.TrimSpace(v.Signature) == "" {
-		return parts, isFinal, nil
+		return parts, nil
 	}
-	if !isFinal {
-		return append(parts, domain.AssistantCommentaryPayload{ItemID: v.ID, Signature: v.Signature, Parts: msgParts}), false, nil
+	if finish != llm.FinishReasonStop || v.Phase == llm.MessagePhaseCommentary {
+		return append(parts, domain.AssistantCommentaryPayload{ItemID: v.ID, Signature: v.Signature, Parts: msgParts}), nil
 	}
-	return append(parts, domain.AssistantFinalPayload{ItemID: v.ID, Signature: v.Signature, Parts: msgParts}), true, nil
+	return append(parts, domain.AssistantFinalPayload{ItemID: v.ID, Signature: v.Signature, Parts: msgParts}), nil
 }
 
 func (s *step) reasoningPayload(v llm.ReasoningItem) (domain.ReasoningPayload, bool) {
@@ -206,7 +202,7 @@ func usageBase(log domain.ProviderRequestLogPayload) (int64, bool) {
 	if input < 0 || output < 0 || total < 0 || input > math.MaxInt64-output {
 		return 0, false
 	}
-	// Adapters may synthesize total from output alone when input is unknown.
+	// Output alone does not establish how much context the prompt consumed.
 	if input == 0 && total <= output {
 		return 0, false
 	}
@@ -234,7 +230,7 @@ func assistantParts(v llm.MessageItem) ([]domain.MessagePart, error) {
 }
 
 func assistantPart(p llm.ContentPart) (domain.MessagePart, bool, error) {
-	part := domain.MessagePart{Text: p.Text, URL: p.URL, Name: p.Filename, MIMEType: p.MIMEType}
+	part := domain.MessagePart{Text: p.Text, URL: partURL(p), Name: p.Filename, MIMEType: p.MIMEType}
 	switch p.Type {
 	case llm.ContentPartTypeText:
 		if strings.TrimSpace(p.Text) == "" {
@@ -247,14 +243,6 @@ func assistantPart(p llm.ContentPart) (domain.MessagePart, bool, error) {
 		part.Type = domain.MessagePartTypeFile
 	default:
 		return domain.MessagePart{}, false, errors.New("agentcore: unsupported assistant content")
-	}
-	if p.Data != "" {
-		if strings.HasPrefix(p.Data, "data:") {
-			part.URL = p.Data
-		} else {
-			mime := cmp.Or(strings.TrimSpace(p.MIMEType), "application/octet-stream")
-			part.URL = "data:" + mime + ";base64," + p.Data
-		}
 	}
 	return part, true, nil
 }
@@ -277,26 +265,22 @@ func isFinalUnknown(p domain.WorkUnknownPayload) bool {
 func appendStopFailure(parts []domain.CommitPayload, reason llm.FinishReason) []domain.CommitPayload {
 	raw := string(reason)
 	cause := domain.AbortReasonNonMessageStop
-	var detail, notice string
+	var detail string
 	switch reason {
 	case llm.FinishReasonMaxTokens:
 		cause = domain.AbortReasonMaxTokens
 		detail = "model output reached max_tokens limit"
-		notice = "The response stopped because it reached the model's output token limit."
 	case llm.FinishReasonContentFilter:
 		cause = domain.AbortReasonContentFilter
 		detail = "model output stopped by content_filter"
-		notice = "The response was stopped by the provider's content filter."
 	default:
 		detail = "model stopped with incomplete finish reason"
 		if raw != "" {
 			detail += ": " + raw
 		}
-		notice = "The provider did not complete the response."
 	}
 	return append(parts,
 		domain.TurnAbortedPayload{AbortReason: cause, Message: detail, RawStopReason: raw},
-		domain.FailureNoticePayload{Message: notice},
 		domain.CompletedFailurePayload{Kind: domain.FailureKindFailed, AbortReason: cause, Message: detail},
 	)
 }

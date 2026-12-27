@@ -24,12 +24,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 )
 
-type lockedSessionState struct {
-	session              sqlcgen.AgentSession
-	headCommitIndex      int64
-	mainTrackCommitIndex int64
-}
-
 type encodedCommitBatch struct {
 	ids            []uuid.UUID
 	partIndices    []int32
@@ -60,15 +54,6 @@ func wrapStoreErr(ctx context.Context, err error, msg string) error {
 	return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, msg)
 }
 
-func lockedSessionFromState(locked lockedSessionState) LockedSession {
-	return LockedSession{
-		Session:         sessionFromModel(locked.session, locked.headCommitIndex, locked.mainTrackCommitIndex),
-		RequestInFlight: locked.session.RequestInFlight,
-		RequestSource:   locked.session.RequestSource,
-		LeaseTokenHash:  locked.session.LeaseTokenHash,
-	}
-}
-
 func (s *Store) lockAndCheckFence(
 	ctx context.Context,
 	conn raw.DBTX,
@@ -76,19 +61,19 @@ func (s *Store) lockAndCheckFence(
 	sessionID public.SessionID,
 	fence domain.SessionFence,
 	allowClosedTurn bool,
-) (lockedSessionState, error) {
+) (LockedSession, error) {
 	locked, err := s.lockSessionForWrite(ctx, conn, tenantID, sessionID)
 	if err != nil {
-		return lockedSessionState{}, err
+		return LockedSession{}, err
 	}
-	if locked.session.RevertClock != fence.RevertClock || locked.session.TurnClock != fence.TurnClock {
-		return lockedSessionState{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session clock conflict")
+	if locked.Session.Fence() != fence {
+		return LockedSession{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session clock conflict")
 	}
-	if s.leaseTokenHash != "" && locked.session.LeaseTokenHash != s.leaseTokenHash {
-		return lockedSessionState{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session lease conflict")
+	if s.leaseTokenHash != "" && locked.LeaseTokenHash != s.leaseTokenHash {
+		return LockedSession{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session lease conflict")
 	}
-	if !allowClosedTurn && !locked.session.TurnOpen {
-		return lockedSessionState{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session turn is closed")
+	if !allowClosedTurn && !locked.Session.TurnOpen {
+		return LockedSession{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session turn is closed")
 	}
 	return locked, nil
 }
@@ -101,29 +86,39 @@ func (s *Store) lockSessionForWrite(
 	conn raw.DBTX,
 	tenantID uuid.UUID,
 	sessionID public.SessionID,
-) (lockedSessionState, error) {
+) (LockedSession, error) {
 	sess, err := s.q.LockSessionForWrite(ctx, conn, sqlcgen.LockSessionForWriteParams{
 		TenantID: tenantID,
 		ID:       sessionID.UUID(),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return lockedSessionState{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeSessionNotFound, "agent session not found")
+			return LockedSession{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeSessionNotFound, "agent session not found")
 		}
-		return lockedSessionState{}, wrapStoreErr(ctx, err, "failed to lock agent session")
+		return LockedSession{}, wrapStoreErr(ctx, err, "failed to lock agent session")
 	}
+	session, err := s.sessionWithLockedHeads(ctx, conn, sess)
+	if err != nil {
+		return LockedSession{}, wrapStoreErr(ctx, err, "failed to read head commit indices")
+	}
+	return LockedSession{
+		Session:         session,
+		RequestInFlight: sess.RequestInFlight,
+		RequestSource:   sess.RequestSource,
+		LeaseTokenHash:  sess.LeaseTokenHash,
+	}, nil
+}
+
+func (s *Store) sessionWithLockedHeads(ctx context.Context, conn raw.DBTX, row sqlcgen.AgentSession) (domain.Session, error) {
 	indices, err := s.q.GetHeadCommitIndices(ctx, conn, sqlcgen.GetHeadCommitIndicesParams{
-		TenantID:       tenantID,
-		AgentSessionID: sessionID.UUID(),
+		TenantID:                row.TenantID,
+		AgentSessionID:          row.ID,
+		NonMainTrackCommitTypes: nonMainTrackCommitTypeStrings,
 	})
 	if err != nil {
-		return lockedSessionState{}, wrapStoreErr(ctx, err, "failed to read head commit indices")
+		return domain.Session{}, err
 	}
-	return lockedSessionState{
-		session:              sess,
-		headCommitIndex:      indices.HeadCommitIndex,
-		mainTrackCommitIndex: indices.MainTrackCommitIndex,
-	}, nil
+	return sessionFromModel(row, indices.HeadCommitIndex, indices.MainTrackCommitIndex), nil
 }
 
 // Key only the control's decision, never a standalone retry log. Leave
@@ -699,7 +694,6 @@ func decodeOptionalProviderView(
 		ConfigJSON:  configJSON,
 		ModelsJSON:  modelsJSON,
 		AuthMode:    llm.AuthMode(*authMode),
-		HasSecret:   *secretHint != "",
 		SecretHint:  *secretHint,
 		Enabled:     *enabled,
 		CreatedAt:   createdAt.UTC(),
@@ -1849,9 +1843,6 @@ func sessionFromGetRow(row sqlcgen.GetSessionRow) domain.Session {
 }
 
 func commitTypesToStrings(types []domain.CommitType) []string {
-	if len(types) == 0 {
-		return []string{}
-	}
 	out := make([]string, len(types))
 	for i, ct := range types {
 		out[i] = string(ct)

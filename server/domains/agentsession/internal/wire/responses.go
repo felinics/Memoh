@@ -159,6 +159,7 @@ type responsesContentPart struct {
 type responsesStreamState struct {
 	protocol          llm.Protocol
 	responseStarted   bool
+	progressStatus    string
 	callByItemID      map[string]responsesCallMeta
 	callByOutputIndex map[int]responsesCallMeta
 	callByCallID      map[string]responsesCallMeta
@@ -175,7 +176,6 @@ type responsesStreamState struct {
 	usage             llm.Usage
 	hasUsage          bool
 	hasRefusal        bool
-	emittedFinish     bool
 }
 
 type previewKind uint8
@@ -684,12 +684,8 @@ func (e *Executor) streamResponses(
 	req llm.StreamRequest,
 	onEvent func(llm.StreamEvent) error,
 ) (llm.StreamResult, error) {
-	model, err := validateNonEmptyModel(req.Model, target)
-	if err != nil {
-		return llm.StreamResult{}, err
-	}
 	protocol := target.Endpoint.Protocol
-	payload, err := buildResponsesRequest(protocol, target.Capabilities, model, req)
+	payload, err := buildResponsesRequest(protocol, target.Capabilities, req)
 	if err != nil {
 		return llm.StreamResult{}, err
 	}
@@ -712,44 +708,52 @@ func (e *Executor) streamResponses(
 		doneRawByIndex:    make(map[int]jsontext.Value),
 		seenCallIDs:       make(map[string]struct{}),
 	}
-	var ttft time.Duration
-	partialResult := func() llm.StreamResult {
-		return llm.StreamResult{
-			Model:   model,
-			Usage:   state.usage,
-			TTFT:    ttft,
-			Elapsed: time.Since(start),
-		}
-	}
-	streamErr := e.readSSEStream(ctx, protocol, resp.Body, start, func() bool { return state.responseStarted }, func(d time.Duration) { ttft = d }, func(ev sse.Event) error {
-		return state.handleEvent(ev, onEvent)
-	})
+	ttft, done, streamErr := e.readSSEStream(ctx, protocol, resp.Body, start, &state.responseStarted, state.handleEvent, onEvent)
+	res := llm.StreamResult{Model: req.Model, Usage: state.usage, TTFT: ttft, Elapsed: time.Since(start)}
 	if streamErr != nil {
-		return partialResult(), streamErr
+		return res, streamErr
 	}
-	if !state.emittedFinish {
+	if !done {
 		if state.toolErr != nil {
-			return partialResult(), classifyStreamFailure(ctx, protocol, state.toolErr, false, state.responseStarted)
+			return res, classifyStreamFailure(ctx, protocol, state.toolErr, false, state.responseStarted)
 		}
-		return partialResult(), streamTruncatedError(protocol, "responses stream ended before response.completed or response.incomplete")
+		return res, streamTruncatedError(protocol, "responses stream ended before response.completed or response.incomplete")
 	}
-	res := partialResult()
 	res.FinishReason = state.finishReason
 	return res, nil
 }
 
-func (s *responsesStreamState) handleEvent(ev sse.Event, onEvent func(llm.StreamEvent) error) error {
-	trimmed := strings.TrimSpace(ev.Data)
-	if trimmed == "" || trimmed == sseDoneToken {
+func (s *responsesStreamState) madeProgress(kind, delta string) bool {
+	switch kind {
+	case "response.created", "response.queued", "response.in_progress":
+		return advanceStatus(&s.progressStatus, kind)
+	case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta":
+		return delta != ""
+	default:
+		return strings.HasSuffix(kind, ".added") || strings.HasSuffix(kind, ".done") || kind == wireEventResponseCompleted || kind == wireEventResponseIncomplete
+	}
+}
+
+func (s *responsesStreamState) handleEvent(ev sse.Event, progress streamProgress, onEvent func(llm.StreamEvent) error) error {
+	if ev.Data == sseDoneToken {
 		return nil
 	}
 	var msg responsesSSEPayload
-	if err := json.Unmarshal([]byte(trimmed), &msg); err != nil {
+	data := []byte(ev.Data)
+	if err := json.Unmarshal(data, &msg); err != nil {
+		// A malformed unrelated field must not hide the first valid delta.
+		var probe struct {
+			Type  string `json:"type"`
+			Delta string `json:"delta"`
+		}
+		if progress != nil && json.Unmarshal(data, &probe) == nil && s.madeProgress(cmp.Or(probe.Type, ev.Type), probe.Delta) {
+			progress()
+		}
 		return err
 	}
-	eventType := msg.Type
-	if eventType == "" {
-		eventType = strings.TrimSpace(ev.Type)
+	eventType := cmp.Or(msg.Type, ev.Type)
+	if progress != nil && s.madeProgress(eventType, msg.Delta) {
+		progress()
 	}
 	return s.dispatchEvent(eventType, msg, onEvent)
 }
@@ -1254,16 +1258,10 @@ func (s *responsesStreamState) handleTerminal(eventType string, resp *responsesE
 			return err
 		}
 	}
-	if s.hasUsage {
-		if err := onEvent(llm.UsageEvent{Usage: s.usage}); err != nil {
-			return err
-		}
-	}
-	s.finishReason = reason
-	s.emittedFinish = true
-	if err := onEvent(llm.CompletedEvent{FinishReason: reason}); err != nil {
+	if err := emitCompletion(onEvent, reason, s.usage, s.hasUsage); err != nil {
 		return err
 	}
+	s.finishReason = reason
 	return errStreamDone
 }
 
@@ -2035,7 +2033,7 @@ func (s *responsesStreamState) buildStreamProtocolError(msg responsesSSEPayload)
 	}
 }
 
-func buildResponsesRequest(protocol llm.Protocol, caps llm.ProviderCapabilities, model string, req llm.StreamRequest) (any, error) {
+func buildResponsesRequest(protocol llm.Protocol, caps llm.ProviderCapabilities, req llm.StreamRequest) (any, error) {
 	if protocol == llm.ProtocolDeepSeekResponses && !req.ReasoningEffort.IsDeepSeekLevel() {
 		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "unresolved DeepSeek reasoning effort", "reasoning_effort", apperr.ViolationRequired, "resolve the model's reasoning effort before dispatch")
 	}
@@ -2044,7 +2042,7 @@ func buildResponsesRequest(protocol llm.Protocol, caps llm.ProviderCapabilities,
 		return nil, err
 	}
 	base := responsesRequest{
-		Model:           model,
+		Model:           req.Model,
 		Instructions:    req.SystemPrompt,
 		Input:           items,
 		MaxOutputTokens: req.MaxOutputTokens,
@@ -2092,30 +2090,27 @@ func buildResponsesRequest(protocol llm.Protocol, caps llm.ProviderCapabilities,
 func encodeResponsesInput(protocol llm.Protocol, caps llm.ProviderCapabilities, items []llm.InputItem) ([]jsontext.Value, error) {
 	out := make([]jsontext.Value, 0, len(items))
 	pending := make(responsesToolBatch)
-	for len(items) > 0 {
-		if protocol == llm.ProtocolDeepSeekResponses {
-			switch items[0].(type) {
-			case llm.ToolCallItem, llm.ToolResultItem:
-				var err error
-				out, items, err = appendDeepSeekTools(out, items, caps)
-				if err != nil {
-					return nil, err
-				}
-				continue
-			}
-		} else if err := pending.trackOpenAI(items[0]); err != nil {
+	settling := false
+	for _, item := range items {
+		if protocol == llm.ProtocolDeepSeekResponses && len(pending) != 0 && !inDeepSeekBatch(item, settling) {
+			return nil, missingDeepSeekResult()
+		}
+		if err := pending.track(protocol, item); err != nil {
 			return nil, err
 		}
-		encoded, include, err := encodeOneResponsesItem(protocol, caps, items[0])
+		_, settling = item.(llm.ToolResultItem)
+		encoded, include, err := encodeOneResponsesItem(protocol, caps, item)
 		if err != nil {
 			return nil, err
 		}
 		if include {
 			out = append(out, encoded)
 		}
-		items = items[1:]
 	}
 	if len(pending) != 0 {
+		if protocol == llm.ProtocolDeepSeekResponses {
+			return nil, missingDeepSeekResult()
+		}
 		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "missing OpenAI tool result", "input.tool_result", apperr.ViolationRequired, "each call requires a result in the same request")
 	}
 	return out, nil
@@ -2129,13 +2124,6 @@ func (calls responsesToolBatch) add(id, name string) error {
 	return nil
 }
 
-func (calls responsesToolBatch) checkResult(id, name string) error {
-	if want := calls[id]; want == "" || (name != "" && name != want) {
-		return apperr.FieldError(llm.CodeProviderInvalidInput, "unmatched Responses tool result", "input.tool_result", apperr.ViolationInvalidFormat, "each result must match one preceding call")
-	}
-	return nil
-}
-
 // Read the discriminator independently: a mistyped call_id must not turn a
 // function call or result into opaque history that bypasses pairing checks.
 func isResponsesToolItem(raw jsontext.Value) bool {
@@ -2146,8 +2134,7 @@ func isResponsesToolItem(raw jsontext.Value) bool {
 		(header.Type == wireTypeFunctionCall || header.Type == wireTypeFunctionCallOutput)
 }
 
-// Keep OpenAI history in place, including native items retained for replay.
-func (calls responsesToolBatch) trackOpenAI(raw llm.InputItem) error {
+func (calls responsesToolBatch) track(protocol llm.Protocol, raw llm.InputItem) error {
 	var id, name string
 	switch item := raw.(type) {
 	case llm.ToolCallItem:
@@ -2155,7 +2142,7 @@ func (calls responsesToolBatch) trackOpenAI(raw llm.InputItem) error {
 	case llm.ToolResultItem:
 		id, name = item.CallID, item.Name
 	case llm.UnknownItem:
-		if !isResponsesToolItem(item.Raw) {
+		if protocol == llm.ProtocolDeepSeekResponses || !isResponsesToolItem(item.Raw) {
 			return nil
 		}
 		var wi responsesWireItem
@@ -2169,85 +2156,30 @@ func (calls responsesToolBatch) trackOpenAI(raw llm.InputItem) error {
 	default:
 		return nil
 	}
-	if err := calls.checkResult(id, name); err != nil {
-		return err
+	if want := calls[id]; want == "" || (name != "" && name != want) {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "unmatched Responses tool result", "input.tool_result", apperr.ViolationInvalidFormat, "each result must match one preceding call")
 	}
 	delete(calls, id)
 	return nil
 }
 
-// Only consecutive, distinct call/result pairs are indistinguishable from
-// legacy interleaved history. A reused ID starts a new batch.
-func (calls responsesToolBatch) startsPair(items []llm.InputItem) bool {
-	if len(items) < 2 {
-		return false
-	}
-	call, ok := items[0].(llm.ToolCallItem)
-	if !ok {
-		return false
-	}
-	_, used := calls[call.CallID]
-	result, ok := items[1].(llm.ToolResultItem)
-	return !used && ok && result.CallID == call.CallID
-}
-
 // Full replay preserves model output slots, including reasoning and assistant
 // text. Once settlement begins, only the remaining results belong to this batch.
-func (calls responsesToolBatch) acceptDeepSeek(raw llm.InputItem, settling bool) (bool, error) {
+func inDeepSeekBatch(raw llm.InputItem, settling bool) bool {
 	switch item := raw.(type) {
-	case llm.ToolCallItem:
-		if settling {
-			return false, nil
-		}
-		return true, calls.add(item.CallID, item.Name)
 	case llm.ToolResultItem:
-		if err := calls.checkResult(item.CallID, item.Name); err != nil {
-			return false, err
-		}
-		// Keep settled IDs reserved until this DeepSeek batch closes.
-		calls[item.CallID] = ""
-	case llm.ReasoningItem:
-		return !settling, nil
+		return true
+	case llm.ToolCallItem, llm.ReasoningItem:
+		return !settling
 	case llm.MessageItem:
-		return !settling && item.Role == llm.RoleAssistant, nil
+		return !settling && item.Role == llm.RoleAssistant
 	default:
-		return false, nil
+		return false
 	}
-	return true, nil
 }
 
-// Buffer only results. Close a balanced batch before inspecting the next
-// hop's model output, except for a run of adjacent legacy pairs.
-func appendDeepSeekTools(out []jsontext.Value, items []llm.InputItem, caps llm.ProviderCapabilities) ([]jsontext.Value, []llm.InputItem, error) {
-	calls := make(responsesToolBatch)
-	legacy := calls.startsPair(items)
-	var results []jsontext.Value
-	for len(items) > 0 {
-		accepted, err := calls.acceptDeepSeek(items[0], !legacy && len(results) != 0)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !accepted {
-			break
-		}
-		raw, include, err := encodeOneResponsesItem(llm.ProtocolDeepSeekResponses, caps, items[0])
-		if err != nil {
-			return nil, nil, err
-		}
-		if _, isResult := items[0].(llm.ToolResultItem); isResult {
-			results = append(results, raw)
-		} else if include {
-			out = append(out, raw)
-		}
-		items = items[1:]
-		if len(results) == len(calls) && (!legacy || !calls.startsPair(items)) {
-			break
-		}
-	}
-	if len(results) != len(calls) {
-		return nil, nil, apperr.FieldError(llm.CodeProviderInvalidInput, "missing DeepSeek tool result", "input.tool_result", apperr.ViolationRequired, "each call requires a result in the same group")
-	}
-	return append(out, results...), items, nil
+func missingDeepSeekResult() error {
+	return apperr.FieldError(llm.CodeProviderInvalidInput, "missing DeepSeek tool result", "input.tool_result", apperr.ViolationRequired, "each call requires a result in the same group")
 }
 
 func encodeOneResponsesItem(protocol llm.Protocol, caps llm.ProviderCapabilities, rawItem llm.InputItem) (jsontext.Value, bool, error) {
@@ -2662,7 +2594,7 @@ func mapResponsesUsage(u *responsesUsage) llm.Usage {
 		OutputTokens:    output,
 		CachedTokens:    cached,
 		ReasoningTokens: reasoning,
-		TotalTokens:     totalTokens(u.TotalTokens, input, output),
+		TotalTokens:     tokenCount(u.TotalTokens),
 	}
 }
 

@@ -208,6 +208,15 @@ When you opt in to embedded AgentCore wakeup execution (`agent_worker.enabled: t
 - Single-DSN deployments outside dev share `db` between HTTP requests and River workers (`db.max_conns >= ceil(total_workers * 0.6) + 8`): `23` by default (even with Redis enabled), or `32` when `agent_worker.enabled: true` shares `db` at default concurrency.
 - Deployments with a separate `worker_db` pool require `worker_db.max_conns >= ceil(platform_workers * 0.6)` (`15` for the default 24 platform slots). When `agent_worker.enabled: true`, either configure a dedicated `agent_worker_db` pool (`agent_worker_db.max_conns >= ceil(wakeup_workers * 0.6)`, `10` for 16 slots) or size the shared `worker_db` for all 40 slots (`24`).
 
+### Check worker settings before upgrading
+
+Review YAML, environment variables and file overrides on every replica. Invalid settings also block recovery commands and development seeding, even when the embedded worker is disabled.
+
+- Keep `worker.schema` and `worker.periodic_schema` out of `agentcore_jobs`, even with periodic scheduling disabled. Correcting these settings does not move existing jobs.
+- Set 1 to 8 total attempts per new wakeup job, including the first attempt. Existing jobs keep their original limits.
+- Omit `agent_worker.wakeup_max_attempts` to inherit a positive `llm_requests.wakeup_max_attempts`. A missing or zero `llm_requests.wakeup_max_attempts` leaves the limit unset. If neither key sets a limit, new jobs get 5 attempts.
+- If you set both keys to positive values, they must match. Remove an explicit worker value of `5` from older configurations to inherit a different limit.
+
 ## Emergency password recovery
 
 **Warning:** Never pass a password as a command-line argument. Arguments appear in `ps aux` output and shell history. Always pipe the password through `-password-stdin`.

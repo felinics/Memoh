@@ -86,6 +86,12 @@ func (s *Operator) watchDirect(ctx context.Context, key store.TurnKey, messageID
 }
 
 func emitResult(messageID string, result store.TurnResult, emit func(op.Event) error) (op.Settlement, error) {
+	// Older receipts duplicated these structured outcomes in English.
+	switch result.Code {
+	case turnview.ErrorCode(op.OutcomeMaxTokens), turnview.ErrorCode(op.OutcomeContentFilter),
+		turnview.ErrorCode(op.OutcomeIncomplete), turnview.ErrorCode(op.OutcomeUpstreamFailed):
+		result.Notice = ""
+	}
 	if result.Notice != "" {
 		if err := emit(op.Event{Content: op.FailureNotice(result.Notice)}); err != nil {
 			return op.Settlement{}, err

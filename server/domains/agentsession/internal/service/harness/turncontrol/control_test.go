@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -70,7 +71,7 @@ func TestCommandReceiptEncoding(t *testing.T) {
 			t.Fatalf("%T retry: %s, %v; want %s", tc.action, retry, err, tc.admitted)
 		}
 		var in Input
-		if err = json.Unmarshal([]byte(tc.admitted), &in); err != nil || in.Command == nil {
+		if err = json.Unmarshal([]byte(tc.admitted), &in); err != nil || !reflect.DeepEqual(in.Command, &cmd) {
 			t.Fatalf("%T decode: %+v, %v", tc.action, in, err)
 		}
 		if reason, err := WakeupReason(*in.Command); err != nil || reason != tc.reason {

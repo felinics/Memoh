@@ -463,6 +463,14 @@ describe('Portal multi-locale error catalog and formatter', () => {
     }
   });
 
+  it('treats inherited keys as absent without reserving them in explicit maps', () => {
+    for (const key of Object.getOwnPropertyNames(Object.prototype)) {
+      expect(formatErrorCodeMessage(key)).toBe(formatErrorCodeMessage(''));
+      expect(resolveFieldLabel(key, {})).toBeNull();
+      expect(resolveFieldLabel(key, { [key]: key })).toBe(key);
+    }
+  });
+
   it('localizes bare query-string error codes with host resolvers and a safe fallback', () => {
     for (const locale of ALL_LOCALES) {
       const m = getMessages(locale);

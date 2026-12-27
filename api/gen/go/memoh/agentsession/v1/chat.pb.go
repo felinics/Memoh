@@ -593,7 +593,11 @@ type ChatConfig struct {
 	ThinkingBudgetTokens *int32                 `protobuf:"varint,4,opt,name=thinking_budget_tokens,json=thinkingBudgetTokens,proto3,oneof" json:"thinking_budget_tokens,omitempty"`
 	// Required. False applies the change without continuing inference.
 	Resume *bool `protobuf:"varint,5,opt,name=resume,proto3,oneof" json:"resume,omitempty"`
-	// Omit for no explicit change. Send "default" to return to standard service.
+	// Omission keeps the preference for the same provider, protocol and model,
+	// but resets it if any of them changes. Sending "" alone clears the preference:
+	// observations show "" and subsequent requests omit service_tier.
+	// "default" explicitly requests standard service. Nonempty values require
+	// OpenAI Responses; other tiers must also be advertised by the selected model.
 	ServiceTier   *string `protobuf:"bytes,6,opt,name=service_tier,json=serviceTier,proto3,oneof" json:"service_tier,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

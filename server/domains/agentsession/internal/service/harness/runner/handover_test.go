@@ -107,36 +107,36 @@ func TestControlHandoverAfterClose(t *testing.T) {
 	ctx := t.Context()
 	for _, code := range []string{"", llm.CodeProviderDisabled} {
 		key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
-		worker := turn{pool: pool, store: st, owner: st, lease: store.TurnLease{TurnKey: key}, messageID: "switch", resultCode: code}
+		worker := turn{pool: pool, store: st, lease: store.TurnLease{TurnKey: key}, messageID: "switch", result: store.TurnResult{Code: code}}
 		if err := pool.WithinTenantTx(ctx, key.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
 			return closeTestControl(ctx, tx, &worker)
 		}); err != nil {
 			t.Fatal(err)
 		}
-		next := turn{pool: pool, store: st, owner: st, lease: worker.lease, messageID: worker.messageID}
+		next := turn{pool: pool, store: st, lease: worker.lease, messageID: worker.messageID}
 		view := store.TurnSnapshot{Pending: []store.TurnControl{{MessageID: worker.messageID}}}
 		first := turncontrol.Input{Command: &turncontrol.Command{Kind: turncontrol.CommandConfig, Model: "next", Resume: new(false)}}
 		if err := next.open(ctx, first, view); err != nil {
 			t.Fatal(err)
 		}
-		if next.session.TurnOpen || next.session.TurnClock != 1 || next.resultCode != code {
-			t.Fatalf("lost Finish: open=%t clock=%d code=%q, want closed clock=1 code=%q", next.session.TurnOpen, next.session.TurnClock, next.resultCode, code)
+		if next.session.TurnOpen || next.session.TurnClock != 1 || next.result != (store.TurnResult{Code: code}) {
+			t.Fatalf("lost Finish: open=%t clock=%d result=%+v, want closed clock=1 code=%q", next.session.TurnOpen, next.session.TurnClock, next.result, code)
 		}
 	}
 }
 
 func closeTestControl(ctx context.Context, tx db.Tx, worker *turn) error {
 	key := worker.lease.TurnKey
-	if _, err := worker.owner.CreateSession(ctx, tx, store.CreateSessionParams{ID: key.SessionID, TenantID: key.TenantID}); err != nil {
+	if _, err := worker.store.CreateSession(ctx, tx, store.CreateSessionParams{ID: key.SessionID, TenantID: key.TenantID}); err != nil {
 		return err
 	}
-	current, err := worker.owner.BeginTurn(ctx, tx, store.BeginTurnParams{SessionID: key.SessionID, TenantID: key.TenantID})
+	current, err := worker.store.BeginTurn(ctx, tx, store.BeginTurnParams{SessionID: key.SessionID, TenantID: key.TenantID})
 	if err != nil {
 		return err
 	}
 	worker.session = current
-	if worker.resultCode == "" {
-		_, err = worker.owner.WithControl("control:switch").AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
+	if worker.result.Code == "" {
+		_, err = worker.store.WithControl("control:switch").AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
 			TenantID: key.TenantID, SessionID: key.SessionID, Fence: current.Fence(),
 			Commits: []store.CommitInput{{Payload: domain.CompletedSuccessPayload{}}},
 		})
@@ -148,7 +148,7 @@ func closeTestControl(ctx context.Context, tx db.Tx, worker *turn) error {
 	if err = worker.settleHead(ctx, tx, store.LockedSession{Session: current}, state, store.TurnSnapshot{}, errCommandDone); err != nil {
 		return err
 	}
-	_, err = worker.owner.StopTurn(ctx, tx, worker.stopParams())
+	_, err = worker.store.StopTurn(ctx, tx, worker.stopParams())
 	return err
 }
 
@@ -238,7 +238,7 @@ func runStaleWorkerOpenTakeover(
 				t.Fatalf("acquire leaseB: ok=%t err=%v", gotB, acqErr)
 			}
 			workerB = turn{
-				pool: pool, turns: turns, store: st.WithLease(leaseB.Token), owner: st.WithLease(leaseB.Token),
+				pool: pool, turns: turns, store: st.WithLease(leaseB.Token),
 				lease: leaseB, messageID: msgID,
 			}
 			if openErr := workerB.open(ctx, first, view); openErr != nil {
@@ -254,7 +254,7 @@ func runStaleWorkerOpenTakeover(
 		},
 	}
 	workerA := turn{
-		pool: pausedPool, turns: turns, store: st.WithLease(leaseA.Token), owner: st.WithLease(leaseA.Token),
+		pool: pausedPool, turns: turns, store: st.WithLease(leaseA.Token),
 		lease: leaseA, messageID: msgID,
 	}
 	if openErr := workerA.open(ctx, first, view); !errors.Is(openErr, store.ErrTurnLeaseLost) {
@@ -278,14 +278,14 @@ func assertWorkerBStillOwnsTurn(t *testing.T, pool *db.Pool, st *store.Store, wo
 	}); err != nil {
 		t.Fatalf("read post-race baseline: %v", err)
 	}
-	if err := workerB.lockedPG(ctx, workerB.owner, func(txCtx context.Context, tx db.Tx, current domain.Session) error {
-		if _, err := workerB.owner.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+	if err := workerB.lockedPG(ctx, func(txCtx context.Context, tx db.Tx, current domain.Session) error {
+		if _, err := workerB.store.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(),
 			Commits: []store.CommitInput{{Payload: domain.CompletedSuccessPayload{}}},
 		}); err != nil {
 			return err
 		}
-		_, err := workerB.owner.StopTurn(txCtx, tx, workerB.stopParams())
+		_, err := workerB.store.StopTurn(txCtx, tx, workerB.stopParams())
 		return err
 	}); err != nil {
 		t.Fatalf("successor Worker B fenced close failed after stale Worker A attempted open: %v", err)
@@ -483,7 +483,7 @@ func TestStaleWorkerOpenFencedAfterSuccessorPreTurnRejection(t *testing.T) {
 				t.Fatalf("acquire leaseB: ok=%t err=%v", gotB, acqErr)
 			}
 			workerB := turn{
-				pool: pool, turns: turns, store: st.WithLease(leaseB.Token), owner: st.WithLease(leaseB.Token),
+				pool: pool, turns: turns, store: st.WithLease(leaseB.Token),
 				lease: leaseB, mirror: view,
 			}
 			ready, startErr := workerB.startExecution(ctx, view)
@@ -504,7 +504,7 @@ func TestStaleWorkerOpenFencedAfterSuccessorPreTurnRejection(t *testing.T) {
 	}
 
 	workerA := turn{
-		pool: pausedPool, turns: turns, store: st.WithLease(leaseA.Token), owner: st.WithLease(leaseA.Token),
+		pool: pausedPool, turns: turns, store: st.WithLease(leaseA.Token),
 		lease: leaseA, mirror: view,
 	}
 	if _, startErr := workerA.startExecution(ctx, view); !errors.Is(startErr, store.ErrTurnLeaseLost) {
@@ -646,7 +646,7 @@ func TestStopRaceAfterCompletedSuccessPreservesDurableOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	worker := turn{pool: pool, store: st, owner: st, session: openSession, messageID: "m1"}
+	worker := turn{pool: pool, store: st, session: openSession, messageID: "m1"}
 	stopView := store.TurnSnapshot{
 		MessageID: "m1",
 		Stop:      &domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled},
@@ -656,13 +656,13 @@ func TestStopRaceAfterCompletedSuccessPreservesDurableOutcome(t *testing.T) {
 		if err := worker.settleHead(txCtx, tx, store.LockedSession{Session: openSession}, state, stopView, nil); err != nil {
 			return err
 		}
-		_, err := worker.owner.StopTurn(txCtx, tx, worker.stopParams())
+		_, err := worker.store.StopTurn(txCtx, tx, worker.stopParams())
 		return err
 	}); err != nil {
 		t.Fatalf("settleHead on completed turn with late stop: %v", err)
 	}
-	if worker.resultCode != "" {
-		t.Fatalf("resultCode = %q, want empty (CompletedSuccess must not be overwritten)", worker.resultCode)
+	if worker.result != (store.TurnResult{}) {
+		t.Fatalf("result = %+v, want empty (CompletedSuccess must not be overwritten)", worker.result)
 	}
 	if err := pool.WithinTenantRead(ctx, key.TenantID, func(rCtx context.Context, r db.Reader) error {
 		sess, err := st.GetSession(rCtx, r, key.TenantID, key.SessionID)
@@ -734,7 +734,7 @@ func TestOpenClosedAwaitPendingPreservesAwaitStage(t *testing.T) {
 	}
 
 	worker := turn{
-		pool: pool, store: st, owner: st,
+		pool: pool, store: st,
 		lease:     store.TurnLease{TurnKey: key, Token: "lease-await"},
 		messageID: "m2",
 	}

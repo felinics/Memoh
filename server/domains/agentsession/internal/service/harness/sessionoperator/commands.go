@@ -171,7 +171,6 @@ func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversa
 }
 
 func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, owner string, cmd *submission) error {
-	id := cmd.control.MessageID
 	var overrideProvider llm.ProviderID
 	if cmd.command != nil && cmd.command.Kind == turncontrol.CommandConfig {
 		overrideProvider = cmd.command.ProviderID
@@ -184,11 +183,9 @@ func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, owner s
 	if err := db.SingleTenantRead(ctx, s.pool, key.TenantID, func(rCtx context.Context, r db.Reader) error {
 		var readErr error
 		adm, readErr = s.store.GetExistingSessionAdmission(rCtx, r, store.ExistingSessionAdmissionParams{
-			TenantID:  key.TenantID,
-			SessionID: key.SessionID,
-			SourceEventIDs: []string{
-				id, "control:" + id, "progress:" + id, "stop:" + string(domain.CommitTypeCompletedFailure) + ":control:" + id,
-			},
+			TenantID:           key.TenantID,
+			SessionID:          key.SessionID,
+			SourceEventIDs:     domain.AdmissionSourceIDs(cmd.control.MessageID),
 			OpeningMessageID:   openingID,
 			OverrideProviderID: overrideProvider,
 		})

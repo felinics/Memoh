@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -112,12 +113,12 @@ type anthropicStreamState struct {
 	nextOutput      int
 	seenCallIDs     map[string]struct{}
 	responseStarted bool
+	progressStatus  string
 	baseInput       *int64
 	cachedInput     *int64
 	cacheCreation   *int64
 	outputTokens    *int64
 	finishReason    llm.FinishReason
-	emittedFinish   bool
 }
 
 func (e *Executor) streamAnthropic(
@@ -126,11 +127,7 @@ func (e *Executor) streamAnthropic(
 	req llm.StreamRequest,
 	onEvent func(llm.StreamEvent) error,
 ) (llm.StreamResult, error) {
-	model, err := validateNonEmptyModel(req.Model, target)
-	if err != nil {
-		return llm.StreamResult{}, err
-	}
-	payload, err := buildAnthropicRequest(model, req)
+	payload, err := buildAnthropicRequest(req)
 	if err != nil {
 		return llm.StreamResult{}, err
 	}
@@ -147,46 +144,24 @@ func (e *Executor) streamAnthropic(
 		completed:   make(map[int]*anthropicBlockState),
 		seenCallIDs: make(map[string]struct{}),
 	}
-	var ttft time.Duration
-	partialResult := func() llm.StreamResult {
-		return llm.StreamResult{
-			Model:   model,
-			Usage:   state.usage(),
-			TTFT:    ttft,
-			Elapsed: time.Since(start),
-		}
-	}
-	streamErr := e.readSSEStream(ctx, llm.ProtocolMessages, resp.Body, start, func() bool { return state.responseStarted }, func(d time.Duration) { ttft = d }, func(ev sse.Event) error {
-		return state.handleEvent(ev, onEvent)
-	})
+	ttft, done, streamErr := e.readSSEStream(ctx, llm.ProtocolMessages, resp.Body, start, &state.responseStarted, state.handleEvent, onEvent)
+	res := llm.StreamResult{Model: req.Model, Usage: state.usage(), TTFT: ttft, Elapsed: time.Since(start)}
 	if streamErr != nil {
-		return partialResult(), streamErr
+		return res, streamErr
 	}
-	if !state.emittedFinish {
-		return partialResult(), streamTruncatedError(llm.ProtocolMessages, "anthropic stream ended before message_stop")
+	if !done {
+		return res, streamTruncatedError(llm.ProtocolMessages, "anthropic stream ended before message_stop")
 	}
-	res := partialResult()
 	res.FinishReason = state.finishReason
 	return res, nil
 }
 
-func (s *anthropicStreamState) handleEvent(ev sse.Event, onEvent func(llm.StreamEvent) error) error {
-	trimmed := strings.TrimSpace(ev.Data)
-	if trimmed == "" {
-		return nil
-	}
+func (s *anthropicStreamState) handleEvent(ev sse.Event, progress streamProgress, onEvent func(llm.StreamEvent) error) error {
 	var msg anthropicSSEEvent
-	if err := json.Unmarshal([]byte(trimmed), &msg); err != nil {
+	if err := json.Unmarshal([]byte(ev.Data), &msg); err != nil {
 		return err
 	}
-	eventType := msg.Type
-	if eventType == "" {
-		eventType = strings.TrimSpace(ev.Type)
-	}
-	return s.dispatchEvent(eventType, msg, onEvent)
-}
-
-func (s *anthropicStreamState) dispatchEvent(eventType string, msg anthropicSSEEvent, onEvent func(llm.StreamEvent) error) error {
+	eventType := cmp.Or(msg.Type, ev.Type)
 	if eventType == "ping" {
 		return nil
 	}
@@ -197,35 +172,34 @@ func (s *anthropicStreamState) dispatchEvent(eventType string, msg anthropicSSEE
 	}
 	s.responseStarted = true
 	switch eventType {
-	case "message_start":
-		s.captureStartUsage(msg)
-		return nil
+	case "message_start", "message_delta":
+		if progress != nil && advanceStatus(&s.progressStatus, eventType) {
+			progress()
+		}
+		return s.captureMessage(eventType, msg)
 	case "content_block_start":
+		progress.mark()
 		return s.handleBlockStart(msg, onEvent)
 	case "content_block_delta":
-		return s.handleBlockDelta(msg, onEvent)
+		return s.handleBlockDelta(msg, progress, onEvent)
 	case "content_block_stop":
+		progress.mark()
 		return s.handleBlockStop(msg, onEvent)
-	case "message_delta":
-		return s.captureDelta(msg)
 	case "message_stop":
-		if err := s.emitTerminal(onEvent); err != nil {
-			return err
-		}
-		return errStreamDone
+		progress.mark()
+		return s.emitTerminal(onEvent)
 	default:
 		return nil
 	}
 }
 
-func (s *anthropicStreamState) captureStartUsage(msg anthropicSSEEvent) {
-	if msg.Message == nil {
-		return
+func (s *anthropicStreamState) captureMessage(eventType string, msg anthropicSSEEvent) error {
+	if eventType == "message_start" {
+		if msg.Message != nil {
+			s.mergeUsage(msg.Message.Usage)
+		}
+		return nil
 	}
-	s.mergeUsage(msg.Message.Usage)
-}
-
-func (s *anthropicStreamState) captureDelta(msg anthropicSSEEvent) error {
 	s.mergeUsage(msg.Usage)
 	if msg.Delta != nil && msg.Delta.StopReason != "" {
 		reason := normalizeAnthropicStopReason(msg.Delta.StopReason)
@@ -320,6 +294,9 @@ func emitAnthropicBlockStart(idx int, blk *anthropicBlockState, hdr anthropicCon
 
 func (s *anthropicStreamState) openBlock(idx int, blk *anthropicBlockState) error {
 	if blk.blockType == wireTypeToolUse {
+		if s.finishReason == llm.FinishReasonStop {
+			return protocolViolationError(llm.ProtocolMessages, "new tool use after stop", s.responseStarted)
+		}
 		if err := validateToolCallIdentity(llm.ProtocolMessages, blk.callID, blk.name); err != nil {
 			return err
 		}
@@ -332,7 +309,10 @@ func (s *anthropicStreamState) openBlock(idx int, blk *anthropicBlockState) erro
 	return nil
 }
 
-func (s *anthropicStreamState) handleBlockDelta(msg anthropicSSEEvent, onEvent func(llm.StreamEvent) error) error {
+func (s *anthropicStreamState) handleBlockDelta(msg anthropicSSEEvent, progress streamProgress, onEvent func(llm.StreamEvent) error) error {
+	if d := msg.Delta; d != nil && (d.Text != "" || d.Thinking != "" || d.PartialJSON != "" || d.Signature != "") {
+		progress.mark()
+	}
 	idx, err := s.requireBlockIndex(msg, "content_block_delta")
 	if err != nil {
 		return err
@@ -475,7 +455,6 @@ func (s *anthropicStreamState) usage() llm.Usage {
 		OutputTokens:        output,
 		CachedTokens:        cached,
 		CacheCreationTokens: cacheCreation,
-		TotalTokens:         totalTokens(nil, inputTotal, output),
 	}
 }
 
@@ -497,15 +476,12 @@ func (s *anthropicStreamState) emitTerminal(onEvent func(llm.StreamEvent) error)
 			return err
 		}
 	}
-	s.emittedFinish = true
 	s.finishReason = normalizeTerminalFinishReason(s.finishReason, hasToolCalls)
 	u := s.usage()
-	if hasAnthropicUsage(u) {
-		if err := onEvent(llm.UsageEvent{Usage: u}); err != nil {
-			return err
-		}
+	if err := emitCompletion(onEvent, s.finishReason, u, u != (llm.Usage{})); err != nil {
+		return err
 	}
-	return onEvent(llm.CompletedEvent{FinishReason: s.finishReason})
+	return errStreamDone
 }
 
 func finalizeAnthropicServerToolBlock(blk *anthropicBlockState) (jsontext.Value, error) {
@@ -531,16 +507,7 @@ func finalizeAnthropicServerToolBlock(blk *anthropicBlockState) (jsontext.Value,
 	return jsontext.Value(patched), nil
 }
 
-func hasAnthropicUsage(u llm.Usage) bool {
-	return u.InputTokens != nil ||
-		u.OutputTokens != nil ||
-		u.CachedTokens != nil ||
-		u.CacheCreationTokens != nil ||
-		u.ReasoningTokens != nil ||
-		u.TotalTokens != nil
-}
-
-func buildAnthropicRequest(model string, req llm.StreamRequest) (anthropicRequest, error) {
+func buildAnthropicRequest(req llm.StreamRequest) (anthropicRequest, error) {
 	maxTokens, err := req.EffectiveMaxOutputTokens(llm.ProtocolMessages, nil)
 	if err != nil {
 		return anthropicRequest{}, err
@@ -559,7 +526,7 @@ func buildAnthropicRequest(model string, req llm.StreamRequest) (anthropicReques
 		return anthropicRequest{}, err
 	}
 	out := anthropicRequest{
-		Model:       model,
+		Model:       req.Model,
 		MaxTokens:   maxTokens,
 		Messages:    msgs,
 		Temperature: req.Temperature,

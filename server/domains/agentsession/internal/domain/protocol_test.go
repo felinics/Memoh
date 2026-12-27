@@ -269,12 +269,16 @@ func TestSecretEnvelopeAndModelValidation(t *testing.T) {
 	if err != nil || hint != "...9999" || len(ct) == 0 {
 		t.Fatalf("EncryptProviderSecret = (len=%d, %q, %v)", len(ct), hint, err)
 	}
-	plain, err := domain.DecryptProviderSecret(kr, tenantID, providerID, ct)
-	if err != nil || plain.Reveal() != "sk-valid-secret-9999" {
-		t.Fatalf("DecryptProviderSecret = (%q, %v)", plain.Reveal(), err)
+	resolved, err := domain.DecryptProviderSecret(kr, tenantID, providerID, ct)
+	if key, ok := resolved.APIKey(); err != nil || !ok || key.Reveal() != "sk-valid-secret-9999" {
+		t.Fatalf("credential round trip failed: %v", err)
 	}
-	if _, aadErr := domain.DecryptProviderSecret(kr, uuid.NewV7(), providerID, ct); !isErrCode(aadErr, llm.CodeProviderStoreFailed) {
-		t.Fatalf("wrong tenant AAD = %v, want %s", aadErr, llm.CodeProviderStoreFailed)
+
+	if cred, aadErr := domain.DecryptProviderSecret(kr, uuid.NewV7(), providerID, ct); !isErrCode(aadErr, llm.CodeProviderStoreFailed) || cred.Mode() != "" {
+		t.Fatal("credential not bound to tenant")
+	}
+	if cred, aadErr := domain.DecryptProviderSecret(kr, tenantID, llm.NewProviderID(), ct); !isErrCode(aadErr, llm.CodeProviderStoreFailed) || cred.Mode() != "" {
+		t.Fatal("credential not bound to provider")
 	}
 	if _, corruptErr := domain.DecryptProviderSecret(kr, tenantID, providerID, []byte("not-json")); !isErrCode(corruptErr, llm.CodeProviderStoreFailed) {
 		t.Fatalf("corrupted ciphertext = %v, want %s", corruptErr, llm.CodeProviderStoreFailed)
@@ -300,7 +304,7 @@ func TestSecretEnvelopeAndModelValidation(t *testing.T) {
 
 	for _, badKey := range []string{"sk-bad\r\nX-Injected: 1", "sk-bad\x00key", strings.Repeat("a", 4097)} {
 		if _, _, encErr := domain.EncryptProviderSecret(kr, tenantID, providerID, crypto.NewBearer(badKey)); !isErrCode(encErr, llm.CodeProviderInvalidInput) {
-			t.Fatalf("EncryptProviderSecret(%q...) = %v, want %s", badKey[:min(12, len(badKey))], encErr, llm.CodeProviderInvalidInput)
+			t.Fatal("invalid credential was not rejected with the expected code")
 		}
 	}
 

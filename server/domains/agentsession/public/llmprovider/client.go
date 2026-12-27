@@ -233,7 +233,7 @@ type Usage struct {
 	CacheCreationTokens *int64 `json:"cache_creation_tokens,omitzero"`
 	// ReasoningTokens is the subset of output tokens spent on reasoning/thinking when reported.
 	ReasoningTokens *int64 `json:"reasoning_tokens,omitzero"`
-	// TotalTokens is the total token count reported or derived as InputTokens + OutputTokens.
+	// TotalTokens is the upstream total, or nil when no valid total was reported.
 	TotalTokens *int64 `json:"total_tokens,omitzero"`
 }
 

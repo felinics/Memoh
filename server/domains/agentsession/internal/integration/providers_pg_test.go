@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -560,6 +561,12 @@ func verifyPaginationAndCleanup(
 	if err != nil || len(page1.GetItems()) != 2 || page1.GetNextPageToken() == "" || page1.GetPrevPageToken() != "" {
 		t.Fatalf("unexpected page1: len=%d next=%q prev=%q err=%v", len(page1.GetItems()), page1.GetNextPageToken(), page1.GetPrevPageToken(), err)
 	}
+	// Mutating a non-key attribute must preserve the partition at the cursor.
+	if _, renameErr := cli.UpdateProvider(ctx, &llmrequestsv1.UpdateProviderRequest{
+		ProviderId: firstID, DisplayName: new("Renamed after first page"),
+	}); renameErr != nil {
+		t.Fatal(renameErr)
+	}
 	page2, err := cli.ListProviders(ctx, &llmrequestsv1.ListProvidersRequest{PageSize: 2, PageToken: page1.GetNextPageToken()})
 	if err != nil || len(page2.GetItems()) != 1 || page2.GetNextPageToken() != "" || page2.GetPrevPageToken() == "" {
 		t.Fatalf("unexpected page2: len=%d next=%q prev=%q err=%v", len(page2.GetItems()), page2.GetNextPageToken(), page2.GetPrevPageToken(), err)
@@ -567,6 +574,28 @@ func verifyPaginationAndCleanup(
 	backTo1, err := cli.ListProviders(ctx, &llmrequestsv1.ListProvidersRequest{PageSize: 2, PageToken: page2.GetPrevPageToken()})
 	if err != nil || len(backTo1.GetItems()) != 2 || backTo1.GetItems()[0].GetId() != page1.GetItems()[0].GetId() {
 		t.Fatalf("backward pagination mismatch: got=%+v err=%v", backTo1.GetItems(), err)
+	}
+
+	for i, item := range page1.GetItems() {
+		if item.GetId() != backTo1.GetItems()[i].GetId() {
+			t.Fatal("backward traversal changed page order")
+		}
+	}
+	remaining := map[string]bool{firstID: true, p2.GetProvider().GetId(): true, p3.GetProvider().GetId(): true}
+	items := slices.Concat(page1.GetItems(), page2.GetItems())
+	for i, item := range items {
+		if !remaining[item.GetId()] || item.GetHasSecret() != (item.GetSecretHint() != "") {
+			t.Fatal("unexpected ID or inconsistent projection")
+		}
+		delete(remaining, item.GetId())
+		if i == 0 {
+			continue
+		}
+		prev := items[i-1]
+		order := prev.GetCreatedAt().AsTime().Compare(item.GetCreatedAt().AsTime())
+		if order < 0 || order == 0 && prev.GetId() <= item.GetId() {
+			t.Fatal("pages are not strictly descending by creation time and ID")
+		}
 	}
 
 	// Clearing secret on an enabled api_key provider must be rejected with FailedPrecondition,

@@ -2,6 +2,7 @@ package turncontrol
 
 import (
 	"context"
+	"strings"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -112,6 +113,9 @@ func configChanges(ctx context.Context, st *store.Store, r db.Reader, current do
 // ConfigChangesFromView validates a proposed configuration patch against preloaded saved settings and provider view.
 func ConfigChangesFromView(saved domain.LlmSettingsSnapshotPayload, view store.ProviderView, cmd Command) (domain.SettingsChanges, error) {
 	var changes domain.SettingsChanges
+	if strings.TrimSpace(cmd.Model) != cmd.Model {
+		return changes, apperr.FieldError(llm.CodeProviderInvalidInput, "invalid model", "model", apperr.ViolationInvalidFormat, "model identifiers must not start or end with whitespace")
+	}
 	id := saved.ProviderID
 	if !cmd.ProviderID.IsZero() {
 		id = cmd.ProviderID

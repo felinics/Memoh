@@ -2,14 +2,11 @@ import type { ChatItem, ChatPosition, ChatTool, ChatWorkGroup } from '@memoh/api
 import { Button, Spinner, cn } from '@memoh/ui';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ChevronRight, Clock, FileText, MessageSquare, Terminal, Wrench } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useMessages } from '#shared/i18n';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { chatClient, earlier, readForTenant, type ChatSession } from './chatHistory';
-
-type WorkTool = { key: string; tool: ChatTool };
-type WorkSection = WorkTool | { key: string; progress: string; tools: WorkTool[] };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -46,26 +43,30 @@ function nextWorkRange(range: WorkRange, next?: ChatPosition, last?: ChatPositio
   return { first, last };
 }
 
-function buildSections(items: ChatItem[], last?: ChatPosition): WorkSection[] {
-  const sections: WorkSection[] = [];
-  const pending: WorkTool[] = [];
+// A note closes the preceding run, but never changes its identity.
+function renderSections(items: ChatItem[], last?: ChatPosition) {
+  const sections: ReactElement[] = [];
+  let tools: ReactElement[] = [];
   const seen = new Set<string>();
-  for (const item of items) {
-    if (item.pos && last && earlier(last, item.pos)) break;
-    const pos = posKey(item.pos);
-    if (pos && seen.has(pos)) continue;
-    if (pos) seen.add(pos);
-    if (item.content.case === 'tool') {
-      pending.push({ key: pos || item.content.value.instanceId, tool: item.content.value });
-    } else if (item.content.case === 'progress') {
-      sections.push({
-        key: pos || `progress:${sections.length}`,
-        progress: item.content.value,
-        tools: pending.splice(0),
-      });
+  for (const { pos, content } of items) {
+    if (pos && last && earlier(last, pos)) break;
+    const key = posKey(pos);
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    if (content.case === 'tool') {
+      tools.push(<ToolRow key={key || content.value.instanceId} tool={content.value} />);
+    } else if (content.case === 'progress') {
+      sections.push(
+        tools.length ? (
+          <ToolSection key={tools[0].key} tools={tools} progress={content.value} />
+        ) : (
+          <ProgressNote key={key || `progress:${sections.length}`} text={content.value} />
+        ),
+      );
+      tools = [];
     }
   }
-  sections.push(...pending);
+  if (tools.length) sections.push(<ToolSection key={tools[0].key} tools={tools} />);
   return sections;
 }
 
@@ -181,6 +182,39 @@ export function ToolRow({ tool }: { tool: ChatTool }) {
   );
 }
 
+function ToolSection({ tools, progress }: { tools: ReactElement[]; progress?: string }) {
+  const section = useRef<HTMLDetailsElement>(null);
+  const grouped = progress !== undefined;
+  // Only reconcile when a note arrives or disappears. Native details own subsequent toggles.
+  useLayoutEffect(() => {
+    const parent = section.current;
+    if (!parent) return;
+    const open = !grouped || !!parent.querySelector('details[open]');
+    if (!open && parent.contains(document.activeElement)) parent.querySelector('summary')?.focus();
+    if (parent.open !== open) parent.open = open;
+  }, [grouped]);
+
+  return (
+    <details ref={section} className="group/progress text-[13px] text-ink-2">
+      <summary
+        hidden={!grouped}
+        className={
+          grouped
+            ? 'flex w-fit max-w-full cursor-pointer list-none items-start gap-2 rounded-control py-1 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden'
+            : undefined
+        }
+      >
+        <ChevronRight className="mt-0.5 size-3.5 shrink-0 group-open/progress:rotate-90" aria-hidden="true" />
+        <span dir="auto" className="min-w-0 font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {progress}
+        </span>
+        <span className="shrink-0 text-[12px] text-ink-3">{grouped && tools.length}</span>
+      </summary>
+      <div className={grouped ? 'mt-1 space-y-1 border-l border-line pl-4' : 'space-y-1.5'}>{tools}</div>
+    </details>
+  );
+}
+
 export function WorkGroupView({
   session,
   revertClock,
@@ -197,17 +231,18 @@ export function WorkGroupView({
   const total = group.toolCount + group.progressCount;
   const loadable = active && !!group.first && !!group.last && total > 0n;
   const enabled = expanded && loadable;
+  // The group is stable within a revision. Each page param owns its actual request bounds.
+  const queryKey = [
+    ...portalQueryKeys.currentTenant(session.tenantId),
+    'chat',
+    session.userId,
+    session.conversationId,
+    'work',
+    revertClock.toString(),
+    posKey(group.first),
+  ];
   const query = useInfiniteQuery({
-    // The group is stable within a revision. Each page param owns its actual request bounds.
-    queryKey: [
-      ...portalQueryKeys.currentTenant(session.tenantId),
-      'chat',
-      session.userId,
-      session.conversationId,
-      'work',
-      revertClock.toString(),
-      posKey(group.first),
-    ],
+    queryKey,
     queryFn: ({ pageParam, signal }) =>
       readForTenant(session, signal, (options) =>
         chatClient.getChatWork(
@@ -232,69 +267,12 @@ export function WorkGroupView({
     if (follow && !pages?.at(-1)?.nextFirst) void fetchNextPage({ cancelRefetch: false });
   }, [follow, fetchNextPage, pages]);
   const sections = useMemo(
-    () => buildSections(pages?.flatMap((page) => page.items) ?? [], group.last),
+    () => renderSections(pages?.flatMap((page) => page.items) ?? [], group.last),
     [pages, group.last],
   );
   const loadMore = () => void fetchNextPage({ cancelRefetch: false });
   const retry = query.isFetchNextPageError ? loadMore : () => void query.refetch();
   if (total <= 0n) return null;
-
-  let body: ReactNode = null;
-  if (enabled) {
-    if (query.isPending) {
-      body = (
-        <p className="flex items-center gap-2 py-1 text-[12px] text-ink-3">
-          {query.fetchStatus === 'paused' ? (
-            m.error_offlineBanner()
-          ) : (
-            <>
-              <Spinner size="sm" />
-              {m.common_loading()}
-            </>
-          )}
-        </p>
-      );
-    } else if (!pages) {
-      body = <QueryErrorState compact error={query.error} retrying={query.isFetching} onRetry={retry} />;
-    } else {
-      body = (
-        <>
-          {sections.map((section) => {
-            if ('tool' in section) return <ToolRow key={section.key} tool={section.tool} />;
-            if (!section.tools.length) return <ProgressNote key={section.key} text={section.progress} />;
-            return (
-              <details key={section.key} className="group/progress text-[13px] text-ink-2">
-                <summary className="flex w-fit max-w-full cursor-pointer list-none items-start gap-2 rounded-control py-1 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
-                  <ChevronRight className="mt-0.5 size-3.5 shrink-0 group-open/progress:rotate-90" aria-hidden="true" />
-                  <span dir="auto" className="min-w-0 font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    {section.progress}
-                  </span>
-                  <span className="shrink-0 text-[12px] text-ink-3">{section.tools.length}</span>
-                </summary>
-                <div className="mt-1 space-y-1 border-l border-line pl-4">
-                  {section.tools.map((entry) => (
-                    <ToolRow key={entry.key} tool={entry.tool} />
-                  ))}
-                </div>
-              </details>
-            );
-          })}
-          {query.isError && <QueryErrorState compact error={query.error} retrying={query.isFetching} onRetry={retry} />}
-          {hasNextPage && !query.isError && (
-            <Button
-              variant="ghost"
-              size="xs"
-              loading={query.isFetchingNextPage}
-              disabled={query.isFetching}
-              onClick={loadMore}
-            >
-              {m.chat_turn_moreWork()}
-            </Button>
-          )}
-        </>
-      );
-    }
-  }
 
   return (
     <div className="text-[13px] text-ink-2">
@@ -303,12 +281,10 @@ export function WorkGroupView({
         className="flex w-fit max-w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-control py-1 text-left hover:text-ink focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60 disabled:hover:text-ink-2"
         aria-expanded={loadable ? expanded : undefined}
         disabled={!loadable}
-        onClick={() => {
-          if (loadable) setExpanded((value) => !value);
-        }}
+        onClick={() => setExpanded((value) => !value)}
       >
         <ChevronRight
-          className={cn('size-3.5 shrink-0 transition-transform', expanded && loadable && 'rotate-90')}
+          className={cn('size-3.5 shrink-0 transition-transform', enabled && 'rotate-90')}
           aria-hidden="true"
         />
         <span className="min-w-0 font-medium">{m.chat_turn_work()}</span>
@@ -325,7 +301,29 @@ export function WorkGroupView({
           </span>
         )}
       </button>
-      {body && <div className="mt-1 space-y-1.5 border-l border-line pl-3">{body}</div>}
+      {enabled && (
+        <div key={JSON.stringify(queryKey)} className="mt-1 space-y-1.5 border-l border-line pl-3">
+          {query.isPending && (
+            <p className="flex items-center gap-2 py-1 text-[12px] text-ink-3">
+              {fetchStatus !== 'paused' && <Spinner size="sm" />}
+              {fetchStatus === 'paused' ? m.error_offlineBanner() : m.common_loading()}
+            </p>
+          )}
+          {sections}
+          {query.isError && <QueryErrorState compact error={query.error} retrying={query.isFetching} onRetry={retry} />}
+          {hasNextPage && isSuccess && (
+            <Button
+              variant="ghost"
+              size="xs"
+              loading={query.isFetchingNextPage}
+              disabled={query.isFetching}
+              onClick={loadMore}
+            >
+              {m.chat_turn_moreWork()}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

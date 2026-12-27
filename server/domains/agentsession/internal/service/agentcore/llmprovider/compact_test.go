@@ -29,8 +29,8 @@ func TestCompactRetainedGeminiFinal(t *testing.T) {
 		Protocol: s.Settings.Protocol, Text: "answer",
 		Raw: []byte(`{"type":"model_output","signature":"out","content":[{"type":"text","text":"answer","annotations":[{"id":1}]}]}`),
 	}
-	answer, final, err := s.unknownPayload(native, llm.FinishReasonStop)
-	if err != nil || !final {
+	answer, err := s.unknownPayload(native, llm.FinishReasonStop)
+	if _, final := answer.(domain.AssistantFinalPayload); err != nil || !final {
 		t.Fatalf("native stop: %T, %v", answer, err)
 	}
 	log := s.requestLog(s.profile, s.Settings.Model, llm.Usage{}, 0, 0)
@@ -47,7 +47,7 @@ func TestCompactRetainedGeminiFinal(t *testing.T) {
 	call := llm.ToolCallItem{CallID: "a", Name: "read", Arguments: []byte(`{}`)}
 	next := llm.ToolCallItem{CallID: "b", Name: "list", Arguments: []byte(`{}`)}
 	for _, output := range [][]llm.InputItem{{native, call}, {next}} {
-		parts, calls, _, collectErr := s.collectOutput(output, llm.FinishReasonToolCalls)
+		parts, calls, collectErr := s.collectOutput(output, llm.FinishReasonToolCalls)
 		if collectErr != nil {
 			t.Fatal(collectErr)
 		}
@@ -124,7 +124,7 @@ func checkRetainedGeminiFinal(t *testing.T, s *step, rows []domain.CommitRecord,
 		t.Fatalf("summary after switch: consumed=%d pending=%d input=%+v, %v", after.consumed, portable.pending(), after.request.Input, err)
 	}
 	if pending != 0 {
-		direct, err := target.projectWindow(rows, "", nil)
+		direct, err := target.projectWindow(replayInput{records: rows}, nil)
 		if err != nil || portable.compactable() != 3 || len(portable.items) != 9 || !reflect.DeepEqual(portable.items[5:], direct.items[6:]) ||
 			!reflect.DeepEqual(portable.portableTools, map[int]bool{5: false, 6: true, 7: false, 8: true}) {
 			t.Fatalf("switch changed the unanswered tool batches: %+v, %v", portable, err)
@@ -138,7 +138,7 @@ func TestCompactUnansweredTurn(t *testing.T) {
 	text := func(v string) []domain.MessagePart {
 		return []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: v}}
 	}
-	comment, _, payloadErr := s.unknownPayload(llm.UnknownItem{Text: "checking", Raw: []byte(`{"type":"model_output","signature":"out","content":"checking"}`)}, llm.FinishReasonToolCalls)
+	comment, payloadErr := s.unknownPayload(llm.UnknownItem{Text: "checking", Raw: []byte(`{"type":"model_output","signature":"out","content":"checking"}`)}, llm.FinishReasonToolCalls)
 	if payloadErr != nil {
 		t.Fatal(payloadErr)
 	}
@@ -158,7 +158,7 @@ func TestCompactUnansweredTurn(t *testing.T) {
 		domain.CommitRecord{CommitIndex: 6, Payload: comment}, batch[0], s.Usage)
 	rows = append(rows, batch[1:]...)
 	for _, open := range [][]domain.CommitRecord{rows[2:5], append([]domain.CommitRecord{rows[2]}, rows[5:10]...)} {
-		live, err := s.projectWindow(open, "", nil)
+		live, err := s.projectWindow(replayInput{records: open}, nil)
 		if err != nil || s.canAutoCompact(live) || len(live.items) == 0 || !reflect.DeepEqual(live.items[0], llm.MessageItem{Role: llm.RoleUser, Text: "question"}) {
 			t.Fatalf("unanswered request alone: %+v, %v", live, err)
 		}
@@ -191,7 +191,7 @@ func TestCompactUnansweredTurn(t *testing.T) {
 		{CommitIndex: 11, PartIndex: 2, Payload: s.Usage.Payload},
 		{CommitIndex: 12, Payload: domain.AssistantFinalPayload{Parts: text("done")}},
 	}
-	again, err := s.projectWindow(rows[:3], "", nil)
+	again, err := s.projectWindow(replayInput{records: rows[:3]}, nil)
 	if err != nil || !reflect.DeepEqual(again.items[1:], w.items[2:]) || again.pending() != 6 || s.canAutoCompact(again) {
 		t.Fatalf("checkpoint changed or reopened the unanswered turn: %+v, %v", again, err)
 	}

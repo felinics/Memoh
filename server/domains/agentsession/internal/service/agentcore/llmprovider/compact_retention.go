@@ -16,12 +16,29 @@ type retainedTail struct {
 }
 
 func encodeTail(window replayWindow, consumed int, media *mediaKeys) (retainedTail, error) {
+	// A switch consumes nothing and preserves a parked failure. A successful
+	// summary releases the failed turn, but must still protect unread input.
+	if consumed > 0 && window.afterFailure {
+		window.unansweredAt = window.pendingUserAt
+		window.afterFailure = false
+	}
+	if err := window.remove(0, consumed); err != nil {
+		return retainedTail{}, err
+	}
 	media.portableTools = window.portableTools
 	encoded, err := media.encodeRetained(window.items[consumed:], consumed)
 	if err != nil {
 		return retainedTail{}, err
 	}
-	tail := retainedTail{items: encoded, PendingItems: window.pending()}
+	tail := retainedTail{
+		items:        encoded,
+		PendingItems: window.pending(),
+		UnansweredAt: new(window.unansweredAt),
+		AfterFailure: window.afterFailure && window.unansweredAt != 0,
+	}
+	if window.pendingUserAt != window.unansweredAt {
+		tail.PendingUserAt = window.pendingUserAt
+	}
 	for _, i := range window.progress {
 		tail.ProgressOffsets = append(tail.ProgressOffsets, i-window.processed)
 	}
@@ -53,7 +70,7 @@ func (s *step) commitCompaction(
 		point.RetainedItems = tail.items
 		point.PendingSuffix = tail.PendingSuffix
 		index, err := s.appendGroupAt(ctx, []domain.CommitPayload{point, decision, log}, &readThrough)
-		if err == nil || !errors.Is(err, store.ErrRetentionChanged) {
+		if !errors.Is(err, store.ErrRetentionChanged) {
 			return index, err
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -63,19 +80,18 @@ func (s *step) commitCompaction(
 		if err != nil {
 			return 0, err
 		}
-		if len(records) > 0 {
-			projected, err := s.project(records, "", true, nil)
-			if err != nil {
-				return 0, err
-			}
-			if len(projected.items) > 0 {
-				encoded, err := new(mediaKeys).encodeRetained(projected.items, 0)
-				if err != nil {
-					return 0, err
-				}
-				tail.appendProgress(encoded)
-			}
-		}
 		readThrough = nextHead
+		if len(records) == 0 {
+			continue
+		}
+		projected, err := s.project(replayInput{records: records}, true, nil)
+		if err != nil {
+			return 0, err
+		}
+		encoded, err := new(mediaKeys).encodeRetained(projected.items, 0)
+		if err != nil {
+			return 0, err
+		}
+		tail.appendProgress(encoded)
 	}
 }

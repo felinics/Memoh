@@ -40,8 +40,8 @@ import {
 } from '#shared/session/conditionalPasskeyUpgrade';
 import { subscribePortalSessionEnded } from '#shared/session/sessionSync';
 import { OfflineBanner } from './OfflineBanner';
-import { preloadCoreSettingsSections } from './RoutePrimitives';
-import { SettingsOverlay, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
+import { preloadCoreSettingsSections, useChatAccess } from './RoutePrimitives';
+import { SettingsOverlay, canToggleSettings, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
 import { useCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
 import { UserAccountMenu } from './UserAccountMenu';
 
@@ -152,7 +152,8 @@ export function AppShellFrame({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { capabilities, tenants, activeTenantId, activeMembership, currentRole } = usePortalAccess();
+  const access = usePortalAccess();
+  const { capabilities, tenants, activeTenantId, currentRole } = access;
   const meQuery = useMeQuery();
   const unreadQuery = useUnreadCountQuery();
   const switchTenant = useSwitchTenant();
@@ -250,9 +251,8 @@ export function AppShellFrame({
   const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
   const [settingsMobileInitialView, setSettingsMobileInitialView] = useState<ModalShellMobileView>('detail');
   const mobileOpen = mobile && mobileNavPath === pathname;
-  const sessionsEnabled =
-    !!activeTenantId && activeMembership?.tenant?.id === activeTenantId && !activeMembership.tenant.suspended;
-  const chats = useChatSessions(sessionsEnabled, mobile ? mobileOpen : !collapsed);
+  const chatAccess = useChatAccess(access);
+  const chats = useChatSessions(chatAccess === 'active', mobile ? mobileOpen : !collapsed);
   const mobileDrawerRef = useRef<HTMLDialogElement>(null);
   useModalDrawer(mobileOpen, mobileDrawerRef, () => setMobileNavPath(null));
 
@@ -328,23 +328,16 @@ export function AppShellFrame({
     typeof userMenuSupportItems === 'function' ? userMenuSupportItems(slotContext) : userMenuSupportItems;
   const renderedExtraOverlays = typeof extraOverlays === 'function' ? extraOverlays(slotContext) : extraOverlays;
 
-  const toggleSettingsShortcut = useEffectEvent(() => {
-    if (settingsOpen) {
-      closeSettings();
-    } else {
-      openSettings(DEFAULT_SETTINGS_SECTION);
-    }
+  const toggleSettingsShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!canToggleSettings(event, settingsOpen)) return;
+    event.preventDefault();
+    if (settingsOpen) closeSettings();
+    else openSettings(DEFAULT_SETTINGS_SECTION);
   });
 
   useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key === ',') {
-        event.preventDefault();
-        toggleSettingsShortcut();
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', toggleSettingsShortcut);
+    return () => window.removeEventListener('keydown', toggleSettingsShortcut);
   }, []);
 
   const sidebarContent = (isMobileDrawer: boolean) => {
@@ -387,7 +380,7 @@ export function AppShellFrame({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1" data-slot="sidebar-sessions-rail">
-          {sessionsEnabled && (
+          {chats && (
             <Link
               to={PORTAL_ROUTE_PATHS.chat}
               onClick={() => setMobileNavPath(null)}
@@ -510,7 +503,7 @@ export function AppShellFrame({
         groups={resolvedSettingsGroups}
         capabilities={capabilities}
         currentRole={currentRole}
-        initialMobileView={settingsMobileInitialView}
+        initialMobileView={activeSettingsSection === DEFAULT_SETTINGS_SECTION ? settingsMobileInitialView : 'detail'}
         sectionResetKey={activeTenantId ?? ''}
         onClose={closeSettings}
         onSelectSection={(next, query) => openSettings(next, query)}

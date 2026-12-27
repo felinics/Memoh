@@ -123,7 +123,7 @@ SELECT
         FROM public.agent_session_commits AS c
         WHERE c.tenant_id = s.tenant_id
           AND c.agent_session_id = s.id
-          AND c.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+          AND NOT (c.commit_type = ANY(sqlc.arg(non_main_track_commit_types)::text[]))
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ), 0)::bigint AS main_track_commit_index
@@ -325,7 +325,7 @@ SELECT
         FROM public.agent_session_commits AS c
         WHERE c.tenant_id = sqlc.arg(tenant_id)
           AND c.agent_session_id = sqlc.arg(agent_session_id)
-          AND c.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+          AND NOT (c.commit_type = ANY(sqlc.arg(non_main_track_commit_types)::text[]))
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ), 0)::bigint AS main_track_commit_index;
@@ -1019,7 +1019,7 @@ head_flags AS MATERIALIZED (
         EXISTS (
             SELECT 1
             FROM head_group AS g
-            WHERE g.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+            WHERE NOT (g.commit_type = ANY(sqlc.arg(non_main_track_commit_types)::text[]))
         ) AS head_is_main_track,
         EXISTS (
             SELECT 1
@@ -1055,7 +1055,7 @@ session_meta AS MATERIALIZED (
                 WHERE c.tenant_id = sr.tenant_id
                   AND c.agent_session_id = sr.id
                   AND c.commit_index < hf.head_commit_index
-                  AND c.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+                  AND NOT (c.commit_type = ANY(sqlc.arg(non_main_track_commit_types)::text[]))
                 ORDER BY c.commit_index DESC, c.part_index DESC
                 LIMIT 1
             ), 0)::bigint

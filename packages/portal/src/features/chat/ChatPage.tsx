@@ -1,29 +1,24 @@
+import { isApiErrorCode } from '@memoh/api-sdk';
 import { Button, IconButton, Textarea, cn, composerSurfaceClass } from '@memoh/ui';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, Plus, Settings2, Square, X } from 'lucide-react';
-import { useContext, useEffectEvent, useLayoutEffect, type ContextType } from 'react';
+import { useEffectEvent, useLayoutEffect, useState, type ContextType } from 'react';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { TURN_QUEUE_FULL_CODE } from '#shared/api/errors';
 import { ossPortalHref } from '#shared/deeplink/catalog';
 import { useMessages } from '#shared/i18n';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { ControlReceipts } from './ChatControls';
-import { ChatSessions } from './ChatSessions';
+import type { ChatSessions } from './ChatSessions';
 import { ChatTranscript } from './ChatTranscript';
-import { ModelStatus, TargetPicker } from './ModelPicker';
+import { ModelStatus, TargetPicker, queryError } from './ModelPicker';
 import { initializationFailed } from './chatHistory';
-import { useChatTurn } from './chatTurn';
+import { useChatTurn, type SubmissionResult } from './chatTurn';
 import { modelChange, useChatProviders, useHttpModel, type ModelSelection } from './providerApi';
 
-export function ChatPage() {
-  const chats = useContext(ChatSessions);
-  if (!chats) return null;
-  const { userId, tenantId } = chats.session;
-  return <Conversation key={`${userId}:${tenantId}:${chats.editorKey}`} chats={chats} />;
-}
-
-function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSessions>> }) {
+export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof ChatSessions>> }) {
   const { session, select, drafts, selection, editDraft, onFirstSend } = chats;
   const m = useMessages();
   const { formatError, formatErrorCode } = usePortalErrorFormatter();
@@ -69,15 +64,29 @@ function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSes
       ? 'live'
       : 'draft';
 
-  function chooseModel(next: ModelSelection) {
-    if (pickerDisabled) return;
+  const [manualRejection, setManualRejection] = useState<string>();
+  const refresh = () => void turn.refresh();
+  const historyBusy = history.fetchStatus !== 'idle';
+  const historyError = (retry: () => void) =>
+    history.isError &&
+    fixed && <InlineRefreshErrorBanner error={history.error} onRetry={retry} retrying={historyBusy} />;
+
+  function draftAlert() {
+    if (turn.turnError == null) return m.chat_turn_interrupted();
+    const message = formatError(turn.turnError);
+    return isApiErrorCode(turn.turnError, TURN_QUEUE_FULL_CODE) ? message : `${m.chat_turn_interrupted()} ${message}`;
+  }
+
+  async function chooseModel(next: ModelSelection): Promise<SubmissionResult | { status: 'local' }> {
+    if (pickerDisabled) return { status: 'notSent', reason: 'unavailable' };
     if (!fixed) {
       editDraft(next);
-      return;
+      return { status: 'local' };
     }
     const change = modelChange(target, next);
-    if (change) void turn.submitControl({ case: 'config', value: { ...change, resume: false } });
-    else if (turn.controlError) turn.dismissControlError();
+    if (change) return turn.submitControl({ case: 'config', value: { ...change, resume: false } });
+    if (turn.controlErrorId) turn.dismissControlError();
+    return { status: 'local' };
   }
 
   // Text can precede the missing head (typing during submission) or follow it
@@ -96,7 +105,7 @@ function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSes
     if (!canSend || !target.canSubmit()) return;
     void turn.send({
       providerId: target.providerId,
-      model: target.model.trim(),
+      model: fixed ? target.model : target.model.trim(),
       ...(fixed ? {} : { reasoningEffort: selection?.reasoningEffort, serviceTier: selection?.serviceTier }),
     });
   }
@@ -113,7 +122,7 @@ function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSes
   else if (phase === 'queued') status = m.chat_turn_queued();
   else if (phase === 'executing') status = m.chat_turn_executing();
   else if (phase === 'streaming' || phase === 'running') status = m.chat_turn_generating();
-  else if (!live && saved?.turnOpen && !startFailed && !history.isError) status = m.chat_turn_open();
+  else if (!live && turn.unknownTurn && !startFailed && !history.isError) status = m.chat_turn_open();
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-page text-ink">
@@ -133,19 +142,9 @@ function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSes
         loadingOlder={older.fetchStatus !== 'idle'}
       >
         {history.isError && !fixed ? (
-          <QueryErrorState
-            compact
-            error={history.error}
-            onRetry={() => void turn.refresh()}
-            retrying={history.isFetching}
-          />
+          <QueryErrorState compact error={history.error} onRetry={refresh} retrying={history.isFetching} />
         ) : !fixed && !restoring && providers.isError && !providers.data ? (
-          <QueryErrorState
-            compact
-            error={providers.error}
-            onRetry={() => void providers.refetch()}
-            retrying={providers.isFetching}
-          />
+          queryError(providers, true)
         ) : !fixed && !status ? (
           <div className="flex flex-col items-center gap-3 text-center">
             <img src={memohLogoUrl} alt="" className="size-10 opacity-85 select-none" />
@@ -180,13 +179,13 @@ function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSes
             <span className="min-w-0 flex-[1_1_14rem]">
               {turn.unconfirmed ? m.chat_control_unconfirmed() : m.chat_turn_open()}
             </span>
-            <Button size="xs" disabled={history.fetchStatus !== 'idle'} onClick={() => void turn.refresh()}>
+            <Button size="xs" disabled={historyBusy} onClick={refresh}>
               {m.common_refresh()}
             </Button>
             {turn.unconfirmed && (
               <Button
                 size="xs"
-                disabled={!!live || history.fetchStatus !== 'idle' || !saved || saved.turnOpen}
+                disabled={!!live || historyBusy || !saved || saved.turnOpen}
                 onClick={turn.confirmSettings}
               >
                 {m.common_confirm()}
@@ -194,12 +193,12 @@ function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSes
             )}
           </div>
         )}
-        {turn.controlError && (
+        {turn.controlError && (!manualRejection || manualRejection !== turn.controlErrorId) && (
           <div role="alert" className="flex items-center justify-between gap-2 px-2 text-[13px] text-danger">
             {awaitingDispatch ? (
               <>
                 <span className="flex-1">{m.chat_control_received()}</span>
-                <Button size="xs" disabled={history.fetchStatus !== 'idle'} onClick={() => void turn.refresh()}>
+                <Button size="xs" disabled={historyBusy} onClick={refresh}>
                   {m.common_refresh()}
                 </Button>
               </>
@@ -216,22 +215,16 @@ function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSes
             {m.chat_turn_startFailed()}
           </p>
         )}
-        {turn.stopError && !turn.stopping && (
+        {turn.stopError && (
           <p role="alert" className="px-2 text-[13px] text-danger">
             {formatError(turn.stopError)}
           </p>
         )}
-        {history.isError && fixed && (
-          <InlineRefreshErrorBanner
-            error={history.error}
-            onRetry={() => void turn.refresh()}
-            retrying={history.fetchStatus !== 'idle'}
-          />
-        )}
+        {historyError(refresh)}
         {!history.isError && live?.phase === 'retained' && (
           <div role="alert" className="flex items-center gap-2 px-2 text-[13px] text-danger">
             {m.chat_turn_interrupted()}
-            <Button size="xs" onClick={() => void turn.refresh()}>
+            <Button size="xs" onClick={refresh}>
               {m.common_retry()}
             </Button>
           </div>
@@ -241,8 +234,7 @@ function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSes
         )}
         {turn.recoverable && !history.isError && !startFailed && (
           <p role="alert" className="px-2 text-[13px] leading-5 text-danger">
-            {m.chat_turn_interrupted()}
-            {turn.turnError != null && ` ${formatError(turn.turnError)}`}
+            {draftAlert()}
           </p>
         )}
         {turn.recoverable && (
@@ -284,13 +276,23 @@ function Conversation({ chats }: { chats: NonNullable<ContextType<typeof ChatSes
               className="max-h-[25dvh] min-h-9 w-full px-2.5 pt-1.5 text-[16px] leading-6 sm:text-[14.5px]"
             />
             <div className="flex min-w-0 items-center justify-between gap-2">
-              <TargetPicker key={pickerKey} target={target} disabled={pickerDisabled} onChange={chooseModel} />
+              <TargetPicker
+                key={pickerKey}
+                target={target}
+                disabled={pickerDisabled}
+                onChange={chooseModel}
+                onRejection={setManualRejection}
+                onDismiss={(id) => {
+                  if (id === turn.controlErrorId) turn.dismissControlError();
+                }}
+                historyError={historyError(() => void turn.reload())}
+              />
               <div className="flex shrink-0 items-center gap-1">
                 {turn.stop && (
                   <Button
-                    key="stop"
+                    key={turn.stopId}
                     type="button"
-                    disabled={turn.stopping}
+                    disabled={turn.stopDisabled}
                     variant="secondary"
                     size="sm"
                     className="size-9 p-0"

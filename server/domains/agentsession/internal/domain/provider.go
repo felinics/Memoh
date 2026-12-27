@@ -46,16 +46,19 @@ func NormalizeAndValidateModels(protocol llm.Protocol, models []llm.ModelSpec) (
 		if err != nil {
 			return nil, err
 		}
-		if norm.Effort != nil {
-			normalizeModelEffort(protocol, norm.Effort)
-		}
+		NormalizeModelEffort(protocol, norm.Effort)
 		norm.ServiceTiers = normalizeServiceTiers(protocol, norm.ServiceTiers)
 		out = append(out, norm)
 	}
 	return out, nil
 }
 
-func normalizeModelEffort(protocol llm.Protocol, e *llm.ModelEffort) {
+// NormalizeModelEffort filters a newly decoded or deep-cloned menu in place.
+// The caller must own both the menu and its levels.
+func NormalizeModelEffort(protocol llm.Protocol, e *llm.ModelEffort) {
+	if e == nil {
+		return
+	}
 	levels := e.SupportedLevels[:0]
 	for _, advertised := range e.SupportedLevels {
 		level := catalogEffortLevel(protocol, advertised)
@@ -79,6 +82,11 @@ func catalogEffortLevel(protocol llm.Protocol, level llm.ReasoningEffort) llm.Re
 	if llm.ValidateReasoning(protocol, level, 0) != nil {
 		return ""
 	}
+	return WireEffortLevel(protocol, level)
+}
+
+// WireEffortLevel maps a validated effort to the level sent by the protocol.
+func WireEffortLevel(protocol llm.Protocol, level llm.ReasoningEffort) llm.ReasoningEffort {
 	if protocol == llm.ProtocolChatCompletions && level == llm.ReasoningEffortMax {
 		return llm.ReasoningEffortHigh
 	}

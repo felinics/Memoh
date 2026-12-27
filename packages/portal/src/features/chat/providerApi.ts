@@ -57,14 +57,24 @@ function useRefreshingProviders(tenantId: string | null, userId: string | null) 
 
 async function listProviders(tenantId: string, userId: string, signal: AbortSignal) {
   const items: LlmProvider[] = [];
-  async function readPage(pageToken: string): Promise<LlmProvider[]> {
+  let pageToken = '';
+  do {
     const page = await readForTenant({ tenantId, userId }, signal, (options) =>
       providerClient.listProviders({ pageToken, pageSize: 100 }, options),
     );
     items.push(...page.items);
-    return page.nextPageToken ? readPage(page.nextPageToken) : items;
-  }
-  return readPage('');
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  // Pagination follows creation order; display the most recently updated providers first.
+  return items.sort((a, b) => {
+    const left = a.updatedAt;
+    const right = b.updatedAt;
+    if (left && right) {
+      if (left.seconds !== right.seconds) return left.seconds > right.seconds ? -1 : 1;
+      if (left.nanos !== right.nanos) return right.nanos - left.nanos;
+    } else if (left || right) return left ? -1 : 1;
+    return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
+  });
 }
 
 export function useChatProviders() {
@@ -215,7 +225,10 @@ export function useHttpModel(
   const options = protocol && modelOptions(protocol, spec);
   const { levels = [], defaultLevel, tiers = [] } = options ?? {};
   const reasoningDisabled = spec?.supportsReasoning === false;
-  const invalidBudget = protocol === 'messages' && reasoningDisabled && (thinkingBudgetTokens ?? 0n) > 0n;
+  const budget = thinkingBudgetTokens ?? 0n;
+  const limit = spec?.maxOutputTokens;
+  const invalidBudget =
+    protocol === 'messages' && budget > 0n && (reasoningDisabled || (limit !== undefined && budget >= limit));
   const reasoningEffort = selection?.reasoningEffort || undefined;
   const serviceTier = selection?.serviceTier || undefined;
   const listed = levels.some(({ value }) => value === reasoningEffort);
@@ -239,7 +252,8 @@ export function useHttpModel(
   const unavailable =
     (providersReady && !!selection && !provider) ||
     (ready && (models?.size === 0 || (!!model && (!allowed || invalidTier || invalidLevel || invalidBudget))));
-  const valid = ready && !!model.trim() && !unavailable && !effortUnavailable && (!deepSeek || !!effectiveLevel);
+  const hasModel = purpose === 'bound' ? !!model : !!model.trim();
+  const valid = ready && hasModel && !unavailable && !effortUnavailable && (!deepSeek || !!effectiveLevel);
 
   return {
     providers,
@@ -272,11 +286,11 @@ export type HttpModel = ReturnType<typeof useHttpModel>;
 // A different target resets omitted options on the server. On the same model,
 // omit unchanged options and explicitly clear settings withdrawn by the catalog.
 export function modelChange(bound: HttpModel, next: ModelSelection) {
-  const { providerId } = next;
-  const model = next.model?.trim();
-  if (!providerId || !model) return undefined;
+  const { providerId, model } = next;
+  // Catalog IDs are exact. Unlike Unicode White_Space, JS trim also removes U+FEFF.
+  if (!providerId || !model || !/\P{White_Space}/u.test(model)) return undefined;
   let { reasoningEffort, serviceTier } = next;
-  if (providerId === bound.providerId && model === bound.model.trim()) {
+  if (providerId === bound.providerId && model === bound.model) {
     if (reasoningEffort === bound.reasoningEffort) reasoningEffort = undefined;
     if (!bound.levels.length && (bound.invalidBudget || (bound.reasoningEffort && bound.reasoningEffort !== 'auto'))) {
       reasoningEffort = 'auto';

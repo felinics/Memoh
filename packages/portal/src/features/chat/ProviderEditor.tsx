@@ -11,7 +11,7 @@ import {
   Switch,
   Textarea,
 } from '@memoh/ui';
-import { useId, useRef } from 'react';
+import { useId, useRef, type ReactElement } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { useMessages } from '#shared/i18n';
@@ -32,14 +32,15 @@ import {
 interface ProviderEditorProps {
   tenantId: string;
   provider?: LlmProvider;
+  refreshError: ReactElement | null;
   onClose: () => void;
   onSaved: (result: SavedProvider) => void;
 }
 
-type ErrorField = keyof ProviderFields | 'root.key';
+type ErrorField = keyof ProviderFields | 'root.key' | 'root.clearSecret';
 const advancedFields: ErrorField[] = ['organization', 'apiVersion', 'betaHeaders', 'store'];
 
-export function ProviderEditor({ tenantId, provider, onClose, onSaved }: ProviderEditorProps) {
+export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSaved }: ProviderEditorProps) {
   const m = useMessages();
   const { applyFormError } = usePortalErrorFormatter();
   const id = useId();
@@ -81,14 +82,14 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
       onError(error, values) {
         const prefix = protocolFields[values.protocol];
         const { summary } = applyFormError<ErrorField>(error, {
-          fields: ['displayName', 'baseUrl', 'defaultModel', 'auth', 'root.key', ...advancedFields],
+          fields: ['displayName', 'baseUrl', 'defaultModel', 'auth', 'root.key', 'root.clearSecret', ...advancedFields],
           aliases: {
             display_name: 'displayName',
             base_url: 'baseUrl',
             default_model: 'defaultModel',
             auth_mode: 'auth',
             api_key: 'root.key',
-            clear_secret: 'auth',
+            clear_secret: 'root.clearSecret',
             [`${prefix}.base_url`]: 'baseUrl',
             [`${prefix}.default_model`]: 'defaultModel',
             'deepseek_responses.base_url': 'baseUrl',
@@ -110,6 +111,15 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
   );
 
   const isSubmitting = submitting || save.isPending;
+  const canSubmit = !refreshError && !isSubmitting;
+  const clearError = errors.root?.clearSecret?.message;
+  const summary = [!canClear && clearError, errors.root?.server?.message].filter(Boolean).join(' ');
+
+  function editSecret(clear?: boolean) {
+    clearErrors('root.key');
+    clearErrors('root.clearSecret');
+    if (clear !== undefined) setValue('clearSecret', clear);
+  }
 
   function changeProtocol(next: ProviderFields['protocol']) {
     reset({
@@ -129,8 +139,8 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
   }
 
   async function submit(values: ProviderFields) {
-    if (auth === 'none' && provider?.hasSecret && !clearSecret) {
-      setError('clearSecret', { message: m.chat_provider_confirmClear() });
+    if (values.auth === 'none' && provider?.hasSecret && !values.clearSecret) {
+      setError('root.clearSecret', { message: m.chat_provider_confirmClear() });
       return;
     }
     if (needsKey && !keyInput.current?.value.trim()) {
@@ -197,17 +207,16 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
       mobilePresentation="sheet"
       title={provider ? m.chat_provider_edit() : m.chat_provider_add()}
       loading={isSubmitting}
-      onOpenChange={(open) => {
-        if (!open && !isSubmitting) onClose();
-      }}
+      onOpenChange={(open) => !open && onClose()}
     >
       <form
         className="flex min-h-0 flex-1 flex-col"
         autoComplete="off"
         noValidate
-        onSubmit={(event) => void handleSubmit(submit)(event)}
+        onSubmit={(event) => (canSubmit ? void handleSubmit(submit)(event) : event.preventDefault())}
       >
         <DialogBody>
+          {refreshError}
           <fieldset disabled={isSubmitting} className="grid min-w-0 gap-3 sm:grid-cols-2">
             <FieldStack
               label={m.chat_provider_name()}
@@ -275,10 +284,9 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
                     ]}
                     onValueChange={(value) => {
                       updateDefaultUrl(value);
-                      clearErrors(['auth', 'clearSecret']);
-                      clearErrors('root.key');
+                      clearErrors('auth');
                       field.onChange(value);
-                      setValue('clearSecret', false);
+                      editSecret(false);
                     }}
                   />
                 )}
@@ -299,14 +307,15 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
                   autoComplete="new-password"
                   data-sentry-block=""
                   invalid={!!errors.root?.key}
+                  onChange={() => editSecret()}
                   placeholder={provider?.hasSecret ? m.chat_provider_keep() : undefined}
                 />
               </FieldStack>
             )}
             {canClear && (
-              <FieldStack className="sm:col-span-2" error={errors.clearSecret?.message}>
+              <FieldStack className="sm:col-span-2" error={clearError}>
                 <label className="flex items-center gap-2 text-[13px] text-ink">
-                  <Checkbox checked={clearSecret} onCheckedChange={(checked) => setValue('clearSecret', checked)} />
+                  <Checkbox checked={clearSecret} disabled={isSubmitting} onCheckedChange={editSecret} />
                   {m.chat_provider_clear()}
                 </label>
               </FieldStack>
@@ -411,15 +420,16 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
                 disabled={isSubmitting}
                 onCheckedChange={(checked) => {
                   setValue('enabled', checked);
-                  if (checked && auth === 'key') setValue('clearSecret', false);
+                  if (auth === 'key') editSecret(checked ? false : undefined);
+                  else clearErrors('root.key');
                 }}
               />
               {m.common_enabled()}
             </label>
           </fieldset>
-          {errors.root?.server?.message && (
+          {summary && (
             <CalloutBanner className="mt-3" tone="danger">
-              {errors.root.server.message}
+              {summary}
             </CalloutBanner>
           )}
         </DialogBody>
@@ -427,7 +437,7 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
           <Button type="button" variant="ghost" disabled={isSubmitting} onClick={onClose}>
             {m.common_cancel()}
           </Button>
-          <Button type="submit" variant="primary" loading={isSubmitting}>
+          <Button type="submit" variant="primary" loading={isSubmitting} disabled={!canSubmit}>
             {provider ? m.common_save() : m.common_create()}
           </Button>
         </DialogFooter>

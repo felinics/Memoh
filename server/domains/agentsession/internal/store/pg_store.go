@@ -27,6 +27,18 @@ var (
 	topLevelCommitTypeStrings     = commitTypesToStrings(domain.TopLevelCommitTypes())
 	workCommitTypeStrings         = commitTypesToStrings(domain.WorkCommitTypes())
 	stateHistoryCommitTypeStrings = commitTypesToStrings(domain.StateHistoryCommitTypes())
+	nonMainTrackCommitTypeStrings = func() []string {
+		types := domain.NonMainTrackCommitTypes()
+		if len(types) == 0 {
+			panic("empty non-main-track commit type set")
+		}
+		for _, t := range types {
+			if !t.IsValid() {
+				panic("invalid non-main-track commit type: " + string(t))
+			}
+		}
+		return commitTypesToStrings(types)
+	}()
 )
 
 // Options configures Store pagination bounds. Zero values fall back to kernel pagination defaults.
@@ -230,14 +242,14 @@ func (s *Store) LockSessionStateMatchingBaseline(
 	if err != nil {
 		return LockedSession{}, err
 	}
-	if locked.session.RevertClock != baseline.RevertClock ||
-		locked.session.TurnClock != baseline.TurnClock ||
-		locked.session.TurnOpen != baseline.TurnOpen ||
-		locked.session.RequestInFlight != baseline.RequestInFlight ||
-		locked.session.LeaseTokenHash != baseline.LeaseTokenHash {
+	if locked.Session.RevertClock != baseline.RevertClock ||
+		locked.Session.TurnClock != baseline.TurnClock ||
+		locked.Session.TurnOpen != baseline.TurnOpen ||
+		locked.RequestInFlight != baseline.RequestInFlight ||
+		locked.LeaseTokenHash != baseline.LeaseTokenHash {
 		return LockedSession{}, ErrTurnLeaseLost
 	}
-	return lockedSessionFromState(locked), nil
+	return locked, nil
 }
 
 // ClaimSessionLease records the current lease digest on an already-locked session without
@@ -263,7 +275,7 @@ func (s *Store) ClaimSessionLease(ctx context.Context, tx db.Tx, tenantID uuid.U
 	if err != nil {
 		return domain.Session{}, wrapStoreErr(ctx, err, "failed to claim agent session lease")
 	}
-	return sessionFromModel(row, locked.headCommitIndex, locked.mainTrackCommitIndex), nil
+	return sessionFromModel(row, locked.Session.HeadCommitIndex, locked.Session.MainTrackCommitIndex), nil
 }
 
 // GetSession loads an agent session header and its current head and main-track commit indices.
@@ -272,8 +284,9 @@ func (s *Store) GetSession(ctx context.Context, r db.Reader, tenantID uuid.UUID,
 		return domain.Session{}, err
 	}
 	row, err := s.q.GetSession(ctx, raw.UnwrapReader(r), sqlcgen.GetSessionParams{
-		TenantID: tenantID,
-		ID:       sessionID.UUID(),
+		TenantID:                tenantID,
+		ID:                      sessionID.UUID(),
+		NonMainTrackCommitTypes: nonMainTrackCommitTypeStrings,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -361,12 +374,13 @@ func (s *Store) GetTurnSnapshot(ctx context.Context, r db.Reader, params TurnSna
 		return TurnSnapshotResult{}, err
 	}
 	rows, err := s.q.GetTurnSnapshot(ctx, raw.UnwrapReader(r), sqlcgen.GetTurnSnapshotParams{
-		TenantID:          params.TenantID,
-		AgentSessionID:    params.SessionID.UUID(),
-		StateCommitTypes:  stateHistoryCommitTypeStrings,
-		IncludeSettings:   params.IncludeSettings,
-		IncludeCompaction: params.IncludeCompaction,
-		OpeningMessageID:  strings.TrimSpace(params.OpeningMessageID),
+		TenantID:                params.TenantID,
+		AgentSessionID:          params.SessionID.UUID(),
+		NonMainTrackCommitTypes: nonMainTrackCommitTypeStrings,
+		StateCommitTypes:        stateHistoryCommitTypeStrings,
+		IncludeSettings:         params.IncludeSettings,
+		IncludeCompaction:       params.IncludeCompaction,
+		OpeningMessageID:        strings.TrimSpace(params.OpeningMessageID),
 	})
 	if err != nil {
 		return TurnSnapshotResult{}, wrapStoreErr(ctx, err, "failed to load turn snapshot")
@@ -447,10 +461,10 @@ func (s *Store) SetRequestInFlight(ctx context.Context, tx db.Tx, expected domai
 	if err != nil {
 		return err
 	}
-	if locked.headCommitIndex != expected.HeadCommitIndex || locked.mainTrackCommitIndex != expected.MainTrackCommitIndex {
+	if locked.Session.HeadCommitIndex != expected.HeadCommitIndex || locked.Session.MainTrackCommitIndex != expected.MainTrackCommitIndex {
 		return apperr.New(apperr.KindConflict, public.CodeClockConflict, "session changed before model request")
 	}
-	if locked.session.RequestInFlight == active || (!active && locked.session.RequestSource != s.controlSource) {
+	if locked.RequestInFlight == active || (!active && locked.RequestSource != s.controlSource) {
 		return apperr.New(apperr.KindConflict, public.CodeClockConflict, "model request status conflict")
 	}
 	// A manual summary can already be committed even if its queue entry
@@ -486,29 +500,18 @@ func (s *Store) BeginTurn(ctx context.Context, tx db.Tx, params BeginTurnParams)
 	if err != nil {
 		return domain.Session{}, err
 	}
-	if params.ExpectedTurnClock != nil && locked.session.TurnClock != *params.ExpectedTurnClock {
+	if params.ExpectedTurnClock != nil && locked.Session.TurnClock != *params.ExpectedTurnClock {
 		return domain.Session{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session turn clock conflict")
 	}
-	if params.ExpectedLeaseTokenHash != nil && locked.session.LeaseTokenHash != *params.ExpectedLeaseTokenHash {
+	if params.ExpectedLeaseTokenHash != nil && locked.LeaseTokenHash != *params.ExpectedLeaseTokenHash {
 		return domain.Session{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session lease conflict")
 	}
 	if params.VerifyOwnership != nil {
-		current := sessionFromModel(locked.session, locked.headCommitIndex, locked.mainTrackCommitIndex)
-		if verifyErr := params.VerifyOwnership(ctx, current); verifyErr != nil {
+		if verifyErr := params.VerifyOwnership(ctx, locked.Session); verifyErr != nil {
 			return domain.Session{}, verifyErr
 		}
 	}
-	row, err := s.q.AdvanceTurn(ctx, conn, sqlcgen.AdvanceTurnParams{
-		LeaseTokenHash: s.leaseTokenHash,
-		CommitSeqDelta: 0,
-		Now:            resolveTimestamp(params.Now),
-		TenantID:       params.TenantID,
-		ID:             params.SessionID.UUID(),
-	})
-	if err != nil {
-		return domain.Session{}, wrapStoreErr(ctx, err, "failed to advance agent turn")
-	}
-	return sessionFromModel(row, locked.headCommitIndex, locked.mainTrackCommitIndex), nil
+	return s.advanceTurnLocked(ctx, conn, locked.Session, nil, params.Now)
 }
 
 // BeginTurnAndAppendLocked advances turn_clock on a session already locked FOR UPDATE in tx
@@ -532,32 +535,7 @@ func (s *Store) BeginTurnAndAppendLocked(
 	if locked.LeaseTokenHash != expectedLeaseHash {
 		return domain.Session{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session lease conflict")
 	}
-	ts := resolveTimestamp(now)
-	conn := raw.UnwrapTx(tx)
-	commitSeqDelta := int64(0)
-	if len(commits) > 0 {
-		commitSeqDelta = 1
-	}
-	row, err := s.q.AdvanceTurn(ctx, conn, sqlcgen.AdvanceTurnParams{
-		LeaseTokenHash: s.leaseTokenHash,
-		CommitSeqDelta: commitSeqDelta,
-		Now:            ts,
-		TenantID:       locked.Session.TenantID,
-		ID:             locked.Session.ID.UUID(),
-	})
-	if err != nil {
-		return domain.Session{}, wrapStoreErr(ctx, err, "failed to advance agent turn")
-	}
-	head := locked.Session.HeadCommitIndex
-	mainTrack := locked.Session.MainTrackCommitIndex
-	if len(commits) == 0 {
-		return sessionFromModel(row, head, mainTrack), nil
-	}
-	nextHead, nextMain, err := s.appendCommitGroupNoTouch(ctx, conn, locked.Session.TenantID, locked.Session.ID, head, mainTrack, commits, ts)
-	if err != nil {
-		return domain.Session{}, err
-	}
-	return sessionFromModel(row, nextHead, nextMain), nil
+	return s.advanceTurnLocked(ctx, raw.UnwrapTx(tx), locked.Session, commits, now)
 }
 
 // LockTurn returns the fenced head under FOR UPDATE, including an already
@@ -572,11 +550,7 @@ func (s *Store) LockTurnState(ctx context.Context, tx db.Tx, params StopTurnPara
 	if err := validateFencedMutation(params.TenantID, params.SessionID, params.Fence); err != nil {
 		return LockedSession{}, err
 	}
-	locked, err := s.lockAndCheckFence(ctx, raw.UnwrapTx(tx), params.TenantID, params.SessionID, params.Fence, true)
-	if err != nil {
-		return LockedSession{}, err
-	}
-	return lockedSessionFromState(locked), nil
+	return s.lockAndCheckFence(ctx, raw.UnwrapTx(tx), params.TenantID, params.SessionID, params.Fence, true)
 }
 
 // StopTurn closes the turn and retires its dispatch under the same fence.
@@ -623,16 +597,16 @@ func (s *Store) AppendCommitGroup(ctx context.Context, tx db.Tx, params AppendCo
 	if res, handled, idempErr := s.checkSourceEventIdempotency(ctx, conn, params.TenantID, params.SessionID, params.Commits); idempErr != nil || handled {
 		return res, idempErr
 	}
-	if params.ExpectedMainTrackIndex != nil && locked.mainTrackCommitIndex != *params.ExpectedMainTrackIndex {
+	if params.ExpectedMainTrackIndex != nil && locked.Session.MainTrackCommitIndex != *params.ExpectedMainTrackIndex {
 		return AppendCommitGroupResult{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session main-track head index conflict")
 	}
-	if err := s.checkRetentionLocked(ctx, conn, params, locked.headCommitIndex); err != nil {
+	if err := s.checkRetentionLocked(ctx, conn, params, locked.Session.HeadCommitIndex); err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	if params.RequestResult && (!locked.session.RequestInFlight || locked.session.RequestSource != s.controlSource) {
+	if params.RequestResult && (!locked.RequestInFlight || locked.RequestSource != s.controlSource) {
 		return AppendCommitGroupResult{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "model request reservation changed")
 	}
-	return s.appendOrdinaryGroupLocked(ctx, conn, params, locked.headCommitIndex)
+	return s.appendOrdinaryGroupLocked(ctx, conn, params, locked.Session.HeadCommitIndex)
 }
 
 // SettlePendingTools atomically settles one or more exact-matched PendingToolCall records under
@@ -656,7 +630,7 @@ func (s *Store) SettlePendingTools(ctx context.Context, tx db.Tx, params SettleP
 	if res, handled, idempErr := s.checkSourceEventIdempotency(ctx, conn, params.TenantID, params.SessionID, params.TrailingCommits); idempErr != nil || handled {
 		return res, idempErr
 	}
-	if params.ExpectedMainTrackIndex != nil && locked.mainTrackCommitIndex != *params.ExpectedMainTrackIndex {
+	if params.ExpectedMainTrackIndex != nil && locked.Session.MainTrackCommitIndex != *params.ExpectedMainTrackIndex {
 		return AppendCommitGroupResult{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "pending tool batch changed")
 	}
 	pending, err := s.loadLatestPendingTools(ctx, conn, params.TenantID, params.SessionID)
@@ -667,7 +641,7 @@ func (s *Store) SettlePendingTools(ctx context.Context, tx db.Tx, params SettleP
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	return s.insertTrustedGroupLocked(ctx, conn, params.TenantID, params.SessionID, locked.headCommitIndex+1, commits, params.Now)
+	return s.insertTrustedGroupLocked(ctx, conn, params.TenantID, params.SessionID, locked.Session.HeadCommitIndex+1, commits, params.Now)
 }
 
 // CompleteToolCall atomically settles one exact-matched PendingToolCall record via SettlePendingTools.
@@ -711,7 +685,7 @@ func (s *Store) ReplacePendingTool(ctx context.Context, tx db.Tx, params Replace
 		ID:      params.SnapshotID,
 		Payload: domain.PendingToolsSnapshotPayload{Calls: updated},
 	}}
-	return s.insertTrustedGroupLocked(ctx, conn, params.TenantID, params.SessionID, locked.headCommitIndex+1, inputs, params.Now)
+	return s.insertTrustedGroupLocked(ctx, conn, params.TenantID, params.SessionID, locked.Session.HeadCommitIndex+1, inputs, params.Now)
 }
 
 // RevertTo validates TrailingCommits, locks and fences the session, ensures a valid
@@ -731,7 +705,7 @@ func (s *Store) RevertTo(ctx context.Context, tx db.Tx, params RevertToParams) (
 	if err != nil {
 		return domain.Session{}, err
 	}
-	if params.TargetCommitIndex > locked.headCommitIndex {
+	if params.TargetCommitIndex > locked.Session.HeadCommitIndex {
 		return domain.Session{}, apperr.FieldError(
 			public.CodeInvalidCommitIndex,
 			"target commit index exceeds session head",
@@ -748,7 +722,7 @@ func (s *Store) RevertTo(ctx context.Context, tx db.Tx, params RevertToParams) (
 	if err := s.validateRevertRetainedSettings(ctx, conn, params.TenantID, params.SessionID, params.TargetCommitIndex); err != nil {
 		return domain.Session{}, err
 	}
-	return s.executeRevertLocked(ctx, conn, params, locked.headCommitIndex)
+	return s.executeRevertLocked(ctx, conn, params, locked.Session.HeadCommitIndex)
 }
 
 // GetCommitExact returns all part_index rows belonging to CommitIndex in ascending part_index order.
@@ -1014,6 +988,32 @@ func (s *Store) ListTopLevelIndex(ctx context.Context, r db.Reader, params ListT
 	})
 }
 
+func (s *Store) advanceTurnLocked(ctx context.Context, conn raw.DBTX, session domain.Session, commits []CommitInput, now time.Time) (domain.Session, error) {
+	ts := resolveTimestamp(now)
+	commitSeqDelta := int64(0)
+	if len(commits) > 0 {
+		commitSeqDelta = 1
+	}
+	row, err := s.q.AdvanceTurn(ctx, conn, sqlcgen.AdvanceTurnParams{
+		LeaseTokenHash: s.leaseTokenHash,
+		CommitSeqDelta: commitSeqDelta,
+		Now:            ts,
+		TenantID:       session.TenantID,
+		ID:             session.ID.UUID(),
+	})
+	if err != nil {
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to advance agent turn")
+	}
+	head, mainTrack := session.HeadCommitIndex, session.MainTrackCommitIndex
+	if len(commits) > 0 {
+		head, mainTrack, err = s.appendCommitGroupNoTouch(ctx, conn, session.TenantID, session.ID, head, mainTrack, commits, ts)
+		if err != nil {
+			return domain.Session{}, err
+		}
+	}
+	return sessionFromModel(row, head, mainTrack), nil
+}
+
 func (s *Store) requestStatus(ctx context.Context, r db.Reader, tenant uuid.UUID, id public.SessionID) (sqlcgen.GetRequestStatusRow, error) {
 	if err := validateTenantAndSession(tenant, id); err != nil {
 		return sqlcgen.GetRequestStatusRow{}, err
@@ -1107,14 +1107,11 @@ func (s *Store) executeRevertLocked(ctx context.Context, conn raw.DBTX, params R
 			return domain.Session{}, insErr
 		}
 	}
-	indices, err := s.q.GetHeadCommitIndices(ctx, conn, sqlcgen.GetHeadCommitIndicesParams{
-		TenantID:       params.TenantID,
-		AgentSessionID: params.SessionID.UUID(),
-	})
+	session, err := s.sessionWithLockedHeads(ctx, conn, updated)
 	if err != nil {
 		return domain.Session{}, wrapStoreErr(ctx, err, "failed to read post-revert head indices")
 	}
-	return sessionFromModel(updated, indices.HeadCommitIndex, indices.MainTrackCommitIndex), nil
+	return session, nil
 }
 
 func (s *Store) buildRevertNormalizationCommits(

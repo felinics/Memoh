@@ -10,6 +10,8 @@ const (
 	CodeSessionAlreadyExists = "agentcore.session_already_exists"
 	// CodeClockConflict indicates a revert_clock, turn_clock, turn_open, main-track head, or pending-tool CAS fencing conflict.
 	CodeClockConflict = "agentcore.clock_conflict"
+	// CodeTurnQueueFull means the turn has no room to admit another command.
+	CodeTurnQueueFull = "agentcore.turn_queue_full"
 	// CodeRequestLimit and CodeToolLimit distinguish local turn limits from upstream throttling.
 	CodeRequestLimit = "agentcore.request_limit"
 	CodeToolLimit    = "agentcore.tool_limit"

@@ -18,12 +18,7 @@ import (
 // must not inherit the outcome of the preceding conversation turn.
 var errCommandDone = errors.New("chat: standalone command settled")
 
-func controlSource(id string) string { return "control:" + id }
-
 func controlRejection(decision *domain.CommitRecord) string {
-	if decision == nil {
-		return ""
-	}
 	rejection, _ := decision.Payload.(domain.DiagnosticLogPayload)
 	return rejection.Code
 }
@@ -60,14 +55,12 @@ func (t *turn) consume(ctx context.Context, c store.TurnControl, state domain.Ag
 		return t.receipt(ctx, c.MessageID, code, join, state)
 	}
 	join, err := t.applyControl(ctx, c.MessageID, in)
-	code := rejectionCode(err)
 	if err != nil && in.Command != nil && in.Command.Kind == turncontrol.CommandCompact {
-		var failure error
-		code, failure = t.compactFailure(ctx, c.MessageID, err, code)
-		if failure != nil {
+		if failure := t.compactFailure(ctx, c.MessageID, err); failure != nil {
 			return failure
 		}
 	}
+	code := rejectionCode(err)
 	if err != nil && code == "" {
 		return handoff{err}
 	}
@@ -79,7 +72,7 @@ func (t *turn) applyControl(ctx context.Context, id string, in turncontrol.Input
 		if in.Text == "" {
 			return false, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "empty turn control")
 		}
-		return true, t.locked(ctx, t.store, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+		return true, t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
 			return statemachine.AppendUserTx(ctx, tx, t.store, current, id, in.Text, in.Settings)
 		})
 	}
@@ -95,9 +88,9 @@ func (t *turn) applyControl(ctx context.Context, id string, in turncontrol.Input
 
 // An unresolved dispatch needs durable termination even when a provider
 // returns what looks like a business rejection.
-func (t *turn) compactFailure(ctx context.Context, id string, cause error, code string) (string, error) {
+func (t *turn) compactFailure(ctx context.Context, id string, cause error) error {
 	if ctx.Err() != nil {
-		return "", handoff{cause}
+		return handoff{cause}
 	}
 	var source string
 	err := db.SingleTenantRead(ctx, t.pool, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
@@ -106,21 +99,22 @@ func (t *turn) compactFailure(ctx context.Context, id string, cause error, code 
 		return readErr
 	})
 	if err != nil {
-		return "", handoff{err}
+		return handoff{err}
 	}
-	if source == controlSource(id) {
-		return "", cause
+	if source == domain.ControlSourceID(id) {
+		return cause
 	}
-	if ae, ok := errors.AsType[*apperr.Error](cause); code == "" && (!ok || ae.Code != public.CodeStoreFailed) {
-		code = public.CodeInvalidInput
-	}
-	return code, nil
+	return nil
+}
+
+func settlesIndependently(code string, join bool, state domain.AgentState) bool {
+	return code != "" || !join && turncontrol.Completed(state)
 }
 
 func (t *turn) receipt(ctx context.Context, id, code string, join bool, state domain.AgentState) error {
 	standalone := t.controls().MessageID == ""
-	if standalone && (code != "" || !join && turncontrol.Completed(state)) {
-		t.resultCode = code
+	if standalone && settlesIndependently(code, join, state) {
+		t.result = store.TurnResult{Code: code}
 		return errCommandDone
 	}
 	var err error
@@ -144,28 +138,26 @@ func (t *turn) receipt(ctx context.Context, id, code string, join bool, state do
 
 func (t *turn) findControl(ctx context.Context, r db.Reader, id, kind string) (*domain.CommitRecord, bool, error) {
 	current := t.session
-	decision, found, err := t.owner.FindInput(ctx, r, current.TenantID, current.ID, controlSource(id))
+	decision, found, err := t.store.FindInput(ctx, r, current.TenantID, current.ID, domain.ControlSourceID(id))
 	if err != nil || found || kind != turncontrol.CommandProgress {
 		return decision, found, err
 	}
-	return t.owner.FindInput(ctx, r, current.TenantID, current.ID, "progress:"+id)
+	return t.store.FindInput(ctx, r, current.TenantID, current.ID, domain.ProgressSourceID(id))
 }
 
 func (t *turn) readControl(ctx context.Context, id, kind string) (*domain.CommitRecord, error) {
 	var decision *domain.CommitRecord
-	if kind != turncontrol.CommandProgress {
-		err := db.SingleTenantRead(ctx, t.pool, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
-			var readErr error
-			decision, _, readErr = t.owner.FindInput(ctx, r, t.session.TenantID, t.session.ID, controlSource(id))
-			return readErr
-		})
-		return decision, err
+	read := func(ctx context.Context, r db.Reader) error {
+		var err error
+		decision, _, err = t.findControl(ctx, r, id, kind)
+		return err
 	}
-	err := t.pool.WithinTenantRead(ctx, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
-		var readErr error
-		decision, _, readErr = t.findControl(ctx, r, id, kind)
-		return readErr
-	})
+	var err error
+	if kind == turncontrol.CommandProgress {
+		err = t.pool.WithinTenantRead(ctx, t.session.TenantID, read)
+	} else {
+		err = db.SingleTenantRead(ctx, t.pool, t.session.TenantID, read)
+	}
 	return decision, err
 }
 
@@ -180,7 +172,7 @@ func (t *turn) modelCommand(ctx context.Context, id string, cmd turncontrol.Comm
 		}
 		return nil
 	}
-	machine, err := t.machine(t.store.WithControl(controlSource(id)))
+	machine, err := t.machine(t.store.WithControl(domain.ControlSourceID(id)))
 	if err != nil {
 		return err
 	}

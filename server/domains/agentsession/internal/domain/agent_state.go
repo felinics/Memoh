@@ -1,39 +1,41 @@
 package domain
 
+import op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+
 // StateStage enumerates the 11 discrete persisted execution positions of an agent session.
 const (
 	// StateStageEmpty indicates the session has no state-bearing commits yet.
-	StateStageEmpty StateStage = "empty"
+	StateStageEmpty = StateStage(op.StageEmpty)
 	// StateStageUserMessage indicates pending user or process input ready for LLM inference.
-	StateStageUserMessage StateStage = "user_message"
+	StateStageUserMessage = StateStage(op.StageUserMessage)
 	// StateStageAssistantCommentary indicates interim commentary or reasoning ready to continue.
-	StateStageAssistantCommentary StateStage = "assistant_commentary"
+	StateStageAssistantCommentary = StateStage(op.StageAssistantCommentary)
 	// StateStageAssistantFinal indicates a final assistant reply awaiting safe-point closure.
-	StateStageAssistantFinal StateStage = "assistant_final"
+	StateStageAssistantFinal = StateStage(op.StageAssistantFinal)
 	// StateStageToolPending indicates at least one ordinary tool call is still pending.
-	StateStageToolPending StateStage = "tool_pending"
+	StateStageToolPending = StateStage(op.StageToolPending)
 	// StateStageAwaitPending indicates only asynchronous await calls remain pending.
-	StateStageAwaitPending StateStage = "await_pending"
+	StateStageAwaitPending = StateStage(op.StageAwaitPending)
 	// StateStageToolCompleted indicates tool execution converged with no remaining pending calls.
-	StateStageToolCompleted StateStage = "tool_completed"
+	StateStageToolCompleted = StateStage(op.StageToolCompleted)
 	// StateStageResuming indicates an explicit Resume anchor is ready to continue inference.
-	StateStageResuming StateStage = "resuming"
+	StateStageResuming = StateStage(op.StageResuming)
 	// StateStageCompacted indicates a standalone non-transparent CompactionPoint without a Resume anchor.
-	StateStageCompacted StateStage = "compacted"
+	StateStageCompacted = StateStage(op.StageCompacted)
 	// StateStageCompletedSuccess indicates a parked terminal success state.
-	StateStageCompletedSuccess StateStage = "completed_success"
+	StateStageCompletedSuccess = StateStage(op.StageCompletedSuccess)
 	// StateStageCompletedFailure indicates a parked terminal failure or cancellation state.
-	StateStageCompletedFailure StateStage = "completed_failure"
+	StateStageCompletedFailure = StateStage(op.StageCompletedFailure)
 )
 
 // ResumeReason specifies the continuation policy carried by Resume commits and controls.
 const (
 	// ResumeReasonUserRequest indicates explicit user-initiated continuation (may retry terminal states).
-	ResumeReasonUserRequest ResumeReason = "user_request"
+	ResumeReasonUserRequest = ResumeReason(op.ResumeUserRequest)
 	// ResumeReasonRecovery continues an interrupted turn (never retries terminal states).
-	ResumeReasonRecovery ResumeReason = "recovery"
+	ResumeReasonRecovery = ResumeReason(op.ResumeRecovery)
 	// ResumeReasonHandoff indicates continuation after a hard window reset requiring history handoff instructions.
-	ResumeReasonHandoff ResumeReason = "handoff"
+	ResumeReasonHandoff = ResumeReason(op.ResumeHandoff)
 )
 
 // StateStage identifies the persisted execution position of an agent session.

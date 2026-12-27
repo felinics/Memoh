@@ -1,5 +1,5 @@
 import { apiRetryDelay, shouldRetryApiError, type ListMyTenantsResponse } from '@memoh/api-sdk';
-import { MutationCache, QueryCache, QueryClient, onlineManager } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, onlineManager, type Mutation } from '@tanstack/react-query';
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { isTenantAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
@@ -86,38 +86,38 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
   ensureOnlineManagerSync();
 
   let redirecting = false;
-  let lastRevokedTenantId: string | null = null;
-  let lastRevokedAt = 0;
-  let client: QueryClient;
+  let lastRecheck: { tenantId: string; at: number } | undefined;
+  const mutationTenants = new WeakMap<Mutation<unknown, unknown>, string | null>();
 
-  function handleTenantAccessRevoked(error: unknown) {
+  function handleError(error: unknown, mutation?: Mutation<unknown, unknown>) {
+    if (isUnauthenticatedError(error)) handleUnauthenticated();
     if (!isTenantAccessRevokedError(error)) return;
     const activeTenantId = getActiveTenantId();
     if (!activeTenantId) return;
+    if (mutation) {
+      if (mutationTenants.get(mutation) !== activeTenantId) return;
+      const cached = client.getMutationCache().getAll();
+      if (!cached.some((entry) => Object.is(entry, mutation))) return;
+    }
     const tenants = client.getQueryData<ListMyTenantsResponse>(portalQueryKeys.myTenants)?.items;
     const activeMembership = tenants?.find((entry) => entry.tenant?.id === activeTenantId);
     if (activeMembership?.tenant?.status?.toUpperCase() === 'PENDING_DELETION') {
       return;
     }
     const now = Date.now();
-    if (lastRevokedTenantId === activeTenantId && now - lastRevokedAt < 5000) {
-      return;
-    }
-    lastRevokedTenantId = activeTenantId;
-    lastRevokedAt = now;
+    if (lastRecheck?.tenantId === activeTenantId && now - lastRecheck.at < 5000) return;
+    lastRecheck = { tenantId: activeTenantId, at: now };
     void client.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
   }
 
-  function handleUnauthenticated(error: unknown) {
-    if (!isUnauthenticatedError(error)) return;
+  function handleUnauthenticated() {
     if (typeof window === 'undefined') return;
     const { pathname, search, hash } = window.location;
     if (isPublicAuthPath(pathname, resolveExtraPublicPathPrefixes(options.extraPublicPathPrefixes))) return;
     if (redirecting) return;
 
     redirecting = true;
-    lastRevokedTenantId = null;
-    lastRevokedAt = 0;
+    lastRecheck = undefined;
     setActiveTenantId(null);
     clearPendingMfaChallenge();
     clearPendingConditionalPasskeyUpgrade();
@@ -142,16 +142,14 @@ export function createPortalQueryClient(options: CreatePortalQueryClientOptions 
     }, 1000);
   }
 
-  client = new QueryClient({
-    queryCache: new QueryCache({
-      onError(error) {
-        handleUnauthenticated(error);
-        handleTenantAccessRevoked(error);
-      },
-    }),
+  const client = new QueryClient({
+    queryCache: new QueryCache({ onError: (error) => handleError(error) }),
     mutationCache: new MutationCache({
-      onError(error) {
-        handleUnauthenticated(error);
+      onMutate(_variables, mutation) {
+        mutationTenants.set(mutation, getActiveTenantId());
+      },
+      onError(error, _variables, _context, mutation) {
+        handleError(error, mutation);
       },
     }),
     defaultOptions: {

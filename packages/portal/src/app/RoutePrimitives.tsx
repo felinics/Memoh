@@ -1,6 +1,15 @@
-import { Spinner } from '@memoh/ui';
-import { Navigate, createRoute, useLocation, useNavigate, type AnyRoute } from '@tanstack/react-router';
-import { Suspense, useEffect, useRef, type ReactNode } from 'react';
+import { Button, EmptyState, Spinner } from '@memoh/ui';
+import {
+  CatchBoundary,
+  Navigate,
+  createRoute,
+  useLocation,
+  useMatch,
+  useNavigate,
+  type AnyRoute,
+} from '@tanstack/react-router';
+import { Suspense, useContext, useEffect, useRef, type ReactNode } from 'react';
+import { ChatSessions } from '#features/chat/ChatSessions';
 import { hasFeatureRoleAccess, type FeatureRoleGate } from '#shared/auth/capabilities';
 import { usePortalAccess, useSiteMetaQuery } from '#shared/auth/useAuth';
 import {
@@ -11,9 +20,11 @@ import {
   searchStrToRecord,
   type PortalSettingsSearch,
 } from '#shared/deeplink/catalog';
+import { useOptionalPortalLocation } from '#shared/deeplink/routerLocation';
 import { useMessages } from '#shared/i18n';
-import { useActiveTenantId } from '#shared/session/tenantStore';
+import { useActiveTenantUserId } from '#shared/session/tenantStore';
 import { lazyPanel } from '#shared/ui/lazyPanel';
+import { PortalEmbeddedRouteError } from './PortalRouteError';
 
 export const LazyLoginPage = lazyPanel(() =>
   import('#features/auth/LoginPage').then((mod) => ({ default: mod.LoginPage })),
@@ -91,13 +102,67 @@ export function LazyRoute({ children, fallback }: LazyRouteProps) {
   return <Suspense fallback={fallback ?? <RouteFallback />}>{children}</Suspense>;
 }
 
-function ChatRouteContent() {
-  const activeTenantId = useActiveTenantId();
-  if (!activeTenantId) return <Navigate to="/" replace />;
+export function useChatAccess(access: ReturnType<typeof usePortalAccess>) {
+  const userId = useActiveTenantUserId();
+  const { isPending, activeTenantId, tenants, activeMembership } = access;
+  if (isPending) return 'waiting';
+  if (!activeTenantId) return tenants.length ? 'waiting' : 'empty';
+  const tenant = activeMembership?.tenant;
+  if (!userId || tenant?.id !== activeTenantId) return 'waiting';
+  if (tenant.suspended) return 'suspended';
+  const status = tenant.status?.trim().toUpperCase();
+  if (status === 'ACTIVE') return 'active';
+  return status === 'PENDING_DELETION' ? 'deleting' : 'unknown';
+}
+
+function useChatFallback(page: 'chat' | 'providers') {
+  const access = useChatAccess(usePortalAccess());
+  const { navigateHref } = useOptionalPortalLocation();
+  const m = useMessages();
+  const settings = page === 'providers';
+  if (access === 'active') return null;
+  if (access === 'waiting') return <RouteFallback />;
+  if (access === 'empty') return settings ? <p>{m.tenant_noTenantTitle()}</p> : <Navigate to="/" replace />;
+
+  const title = <span data-sentry-unmask="">{m.settings_accessDeniedTitle()}</span>;
+  if (access === 'unknown') return <EmptyState title={title} />;
+  const [description, label, href] =
+    access === 'suspended'
+      ? [m.error_code_auth_tenant_suspended(), m.nav_notifications(), PORTAL_ROUTE_PATHS.notifications]
+      : [m.tenant_pendingDeletionNotice(), m.nav_tenant(), ossPortalHref.settings('team')];
   return (
-    <LazyRoute>
-      <LazyChatPage />
-    </LazyRoute>
+    <EmptyState
+      title={title}
+      description={<span data-sentry-unmask="">{description}</span>}
+      action={
+        <Button size="sm" data-sentry-unmask="" onClick={() => navigateHref(href, { replace: settings })}>
+          {label}
+        </Button>
+      }
+    />
+  );
+}
+
+export function ProvidersSection() {
+  return useChatFallback('providers') ?? <LazyProvidersSection />;
+}
+
+function ChatRouteContent() {
+  const fallback = useChatFallback('chat');
+  const chats = useContext(ChatSessions);
+  const match = useMatch({ strict: false });
+  if (fallback || !chats) return fallback;
+  const { userId, tenantId } = chats.session;
+  return (
+    <CatchBoundary
+      key={`${userId}:${tenantId}:${chats.editorKey}`}
+      getResetKey={() => match}
+      errorComponent={PortalEmbeddedRouteError}
+    >
+      <LazyRoute>
+        <LazyChatPage chats={chats} />
+      </LazyRoute>
+    </CatchBoundary>
   );
 }
 
@@ -106,6 +171,7 @@ export function createChatRoute<TParentRoute extends AnyRoute>(getParentRoute: (
     getParentRoute,
     path: PORTAL_ROUTE_PATHS.chat,
     component: ChatRouteContent,
+    errorComponent: PortalEmbeddedRouteError,
   });
 }
 

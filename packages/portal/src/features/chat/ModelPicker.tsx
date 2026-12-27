@@ -3,6 +3,7 @@ import {
   Dialog,
   DialogBody,
   DialogFooter,
+  FieldError,
   IconButton,
   Input,
   Menu,
@@ -20,19 +21,23 @@ import {
 } from '@memoh/ui';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, Undo2 } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
-import { useMessages } from '#shared/i18n';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
+import { usePortalErrorFormatter, type PortalErrorFormatter } from '#shared/api/errorContext';
+import { getMessages, useMessages } from '#shared/i18n';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
+import type { SubmissionResult } from './chatTurn';
 import { modelOptions, targetLabel, tierLabel, useHttpModel, type HttpModel, type ModelSelection } from './providerApi';
+
+export function queryError(query: UseQueryResult, compact = false) {
+  if (!query.isError) return null;
+  const props = { error: query.error, onRetry: () => void query.refetch(), retrying: query.isFetching };
+  return query.data ? <InlineRefreshErrorBanner {...props} /> : <QueryErrorState compact={compact} {...props} />;
+}
 
 export function CatalogStatus({ query }: { query: UseQueryResult }) {
   const m = useMessages();
-  if (query.isError) {
-    const props = { error: query.error, onRetry: () => void query.refetch(), retrying: query.isFetching };
-    return query.data ? <InlineRefreshErrorBanner {...props} /> : <QueryErrorState compact {...props} />;
-  }
-  if (query.fetchStatus === 'idle') return null;
+  if (query.isError || query.fetchStatus === 'idle') return queryError(query, true);
   return (
     <output className="px-2 text-[13px] text-ink-2">
       {query.isPaused ? m.error_offlineBanner() : m.common_loading()}
@@ -45,18 +50,17 @@ export function ModelStatus({ target, bound = false }: { target: HttpModel; boun
   if (target.providers.isError || (target.providerId && !target.providersReady)) {
     return <CatalogStatus query={target.providers} />;
   }
+  let message: string;
   if (target.effortUnavailable) {
-    return (
-      <p role="alert" className="px-2 text-[13px] text-danger">
-        {target.levels.length ? m.chat_model_probeNeedsDefault() : m.chat_model_effortRefresh()}
-      </p>
-    );
-  }
-  if (!target.unavailable && !(bound && target.ready && !target.valid)) return <CatalogStatus query={target.query} />;
-  const empty = target.models?.size === 0;
+    message = target.levels.length ? m.chat_model_probeNeedsDefault() : m.chat_model_effortRefresh();
+  } else if (bound && target.ready && target.invalidBudget) {
+    message = m.chat_model_invalidBudget();
+  } else if (target.unavailable || (bound && target.ready && !target.valid)) {
+    message = !bound && target.models?.size === 0 ? m.chat_model_empty() : m.chat_turn_unavailable();
+  } else return <CatalogStatus query={target.query} />;
   return (
     <p role="alert" className="px-2 text-[13px] text-danger">
-      {!bound && empty ? m.chat_model_empty() : m.chat_turn_unavailable()}
+      {message}
     </p>
   );
 }
@@ -65,6 +69,13 @@ interface PickerProps {
   target: HttpModel;
   onChange: (next: ModelSelection) => void;
   disabled?: boolean;
+}
+
+interface TargetPickerProps extends Omit<PickerProps, 'onChange'> {
+  onChange: (next: ModelSelection) => Promise<SubmissionResult | { status: 'local' }>;
+  onRejection?: (messageId?: string) => void;
+  onDismiss?: (messageId: string) => void;
+  historyError?: ReactNode;
 }
 
 export function modelOption({ id, displayName }: { id: string; displayName: string }) {
@@ -129,7 +140,7 @@ function ProviderModels({
   providerId,
   onChange,
   onCustom,
-}: PickerProps & { providerId: string; onCustom: () => void }) {
+}: TargetPickerProps & { providerId: string; onCustom: () => void }) {
   const m = useMessages();
   const mobile = useIsMobileViewport();
   // Opening a branch reads its own authoritative catalog, never changes the committed target.
@@ -167,7 +178,7 @@ function ProviderModels({
     const modelRow = { label, checked, trailing: model === defaultModel ? m.chat_model_default() : undefined };
     function service(row: Row, reasoningEffort?: string) {
       function choose(serviceTier?: string) {
-        if (branch.isCurrent()) onChange({ providerId, model, reasoningEffort, serviceTier });
+        if (branch.isCurrent()) void onChange({ providerId, model, reasoningEffort, serviceTier });
       }
       const key = reasoningEffort ?? model;
       if (tiers.length < 2) {
@@ -222,7 +233,7 @@ function ProviderModels({
       {items}
       {missingLevels && <MenuGroupLabel>{m.chat_model_effortRefresh()}</MenuGroupLabel>}
       {!models && !deepSeek && (
-        <MenuItem checked={active && !!target.custom} onClick={() => branch.isCurrent() && onCustom()}>
+        <MenuItem checked={active && target.custom} onClick={() => branch.isCurrent() && onCustom()}>
           {m.chat_model_custom()}
         </MenuItem>
       )}
@@ -243,7 +254,8 @@ function TargetSummary({ model, effort, tier, text }: ReturnType<typeof targetLa
   );
 }
 
-export function TargetPicker({ target, onChange, disabled }: PickerProps) {
+export function TargetPicker(props: TargetPickerProps) {
+  const { target, onChange, disabled } = props;
   const m = useMessages();
   const mobile = useIsMobileViewport();
   const label = targetLabel(m, target);
@@ -289,15 +301,35 @@ export function TargetPicker({ target, onChange, disabled }: PickerProps) {
       </Menu>
       {manual && (
         <CustomModel
-          target={target}
+          {...props}
           initial={manual}
-          disabled={disabled}
-          onChange={onChange}
-          close={() => setManual(undefined)}
+          close={() => setManual((current) => (current === manual ? undefined : current))}
         />
       )}
     </>
   );
+}
+
+type ModelSubmission = { status: 'pending' } | Extract<SubmissionResult, { status: 'rejected' | 'notSent' }>;
+
+function modelErrors(failure: ModelSubmission | undefined, { applyFormError, locale }: PortalErrorFormatter) {
+  if (!failure || failure.status === 'pending') return {};
+  const m = getMessages(locale);
+  if (failure.status === 'notSent') {
+    return { summary: failure.reason === 'offline' ? m.error_offlineBanner() : m.chat_model_notSent() };
+  }
+  let fieldError: string | undefined;
+  const { summary, described } = applyFormError(failure.error, {
+    fields: ['model'],
+    setError: (_, error) => {
+      fieldError = error.message;
+    },
+  });
+  if (described.apiError?.code === 'llmrequests.invalid_input') {
+    const invalid = described.violations.find((v) => v.field === 'model' && v.code === 'invalid_format');
+    if (invalid) fieldError = fieldError?.replace(invalid.reason, m.chat_model_invalidId());
+  }
+  return { fieldError, summary };
 }
 
 function CustomModel({
@@ -305,45 +337,106 @@ function CustomModel({
   initial,
   disabled,
   onChange,
+  onRejection,
+  onDismiss,
+  historyError,
   close,
-}: PickerProps & { initial: ModelSelection; close: () => void }) {
+}: TargetPickerProps & { initial: ModelSelection; close: () => void }) {
   const m = useMessages();
   const [model, setModel] = useState(initial.model ?? '');
   const providerId = initial.providerId;
-  const draft = useHttpModel(target.providers, { providerId, model: model.trim() }, 'chat');
+  const original = providerId === target.providerId && model === initial.model;
+  const draft = useHttpModel(
+    target.providers,
+    { providerId, model: original ? model : model.trim() },
+    original ? 'bound' : 'chat',
+  );
+  const input = useRef<HTMLInputElement>(null);
+  const errorId = useId();
+  const [submission, setSubmission] = useState<ModelSubmission>();
+  const { fieldError, summary } = modelErrors(submission, usePortalErrorFormatter());
+  const waiting = submission?.status === 'pending';
+  const locked = waiting || disabled || !draft.ready || !!draft.models;
+  const rejectedId = submission?.status === 'rejected' ? submission.messageId : undefined;
+  // A readback can replace the picker. Only the mounted editor owns its rejection.
+  useLayoutEffect(() => {
+    if (!rejectedId) return undefined;
+    onRejection?.(rejectedId);
+    return () => onRejection?.();
+  }, [onRejection, rejectedId]);
+  const focused = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (!locked && fieldError && rejectedId && focused.current !== rejectedId) {
+      input.current?.focus();
+      focused.current = rejectedId;
+    }
+  }, [locked, fieldError, rejectedId]);
+
+  // Block a second form event even before React commits the pending state.
+  const submitting = useRef(false);
+  function dismiss() {
+    if (rejectedId) onDismiss?.(rejectedId);
+  }
+
+  function cancel() {
+    if (submitting.current) return;
+    dismiss();
+    close();
+  }
+
+  async function confirm(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (submitting.current) return;
+    if (locked || !draft.canSubmit()) {
+      setSubmission({ status: 'notSent', reason: 'unavailable' });
+      return;
+    }
+    submitting.current = true;
+    dismiss();
+    setSubmission({ status: 'pending' });
+    const result = await onChange({ providerId, model: draft.model });
+    if (result.status === 'rejected' || result.status === 'notSent') {
+      submitting.current = false;
+      setSubmission(result);
+    } else close();
+  }
+
   return (
     <Dialog
       open
+      loading={waiting}
       title={m.chat_model_custom()}
       description={draft.provider?.label}
-      onOpenChange={(open) => !open && close()}
+      onOpenChange={(open) => !open && cancel()}
     >
-      <form
-        className="flex min-h-0 flex-col"
-        onSubmit={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (disabled || draft.models || !draft.canSubmit()) return;
-          onChange({ providerId, model: draft.model });
-          close();
-        }}
-      >
+      <form className="flex min-h-0 flex-col" onSubmit={(event) => void confirm(event)}>
         <DialogBody>
+          {historyError}
           <Input
+            ref={input}
             aria-label={m.chat_provider_probeModel()}
+            aria-invalid={!!fieldError}
+            aria-describedby={fieldError ? errorId : undefined}
             autoComplete="off"
             spellCheck={false}
             value={model}
-            disabled={disabled || !draft.ready || !!draft.models}
-            onChange={(event) => setModel(event.target.value)}
+            disabled={locked}
+            onChange={(event) => {
+              dismiss();
+              setSubmission(undefined);
+              setModel(event.target.value);
+            }}
           />
+          <FieldError id={errorId} message={fieldError} className="mt-0 text-[13px] leading-normal" />
+          <FieldError message={summary} className="mt-0 text-[13px] leading-normal" />
           {draft.models?.size ? <p role="alert">{m.chat_model_choose()}</p> : <ModelStatus target={draft} />}
         </DialogBody>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={close}>
+          <Button type="button" variant="ghost" disabled={waiting} onClick={cancel}>
             {m.common_cancel()}
           </Button>
-          <Button type="submit" variant="primary" disabled={disabled || !!draft.models || !draft.valid}>
+          <Button type="submit" variant="primary" disabled={locked || !draft.valid}>
             {m.common_confirm()}
           </Button>
         </DialogFooter>

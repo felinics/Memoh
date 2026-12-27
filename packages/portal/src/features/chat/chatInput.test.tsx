@@ -592,6 +592,107 @@ it('keeps a live owner and cursor through repeated connection failures', async (
   finish.open();
 });
 
+const owner = { conversationId: session.conversationId, messageId: 'owner' };
+
+async function failedStop(error = new Error('timeout'), request?: Promise<void>) {
+  const cancelling = page({ state: { ...open, canAppend: false, phase: 'cancelling' } });
+  const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: open }));
+  const stop = vi
+    .spyOn(chatClient, 'stopTurn')
+    .mockImplementationOnce(async () => {
+      await request;
+      throw error;
+    })
+    .mockResolvedValue(create(AgentChatService.method.stopTurn.output));
+  const result = composer();
+  await waitFor(() => expect(result.current.turn.stopId).toBe('owner'));
+  read.mockResolvedValue(cancelling);
+  return { result, stop, read, cancelling };
+}
+
+it('locks the confirmed owner after a successful stop retry', async () => {
+  const request = gate();
+  const refresh = gate();
+  const timeout = failure('timeout', 'rpc.deadline_exceeded', 504);
+  const { result, stop, read, cancelling } = await failedStop(timeout, request.pending);
+  const original = result.current.turn.stop!;
+  act(() => {
+    original();
+    original();
+  });
+  await waitFor(() => expect(result.current.turn.stopDisabled).toBe(true));
+  expect(stop).toHaveBeenCalledTimes(1);
+  read.mockImplementation(() => refresh.pending.then(() => cancelling));
+  request.open();
+  await waitFor(() => expect(result.current.turn.stopError).toBe(timeout));
+  expect(result.current.turn.stopDisabled).toBe(true);
+  refresh.open();
+  await waitFor(() => expect(result.current.turn.stopDisabled).toBe(false));
+  expect(result.current.turn).toMatchObject({ stopping: true, stopError: timeout });
+  const success = gate();
+  read.mockImplementation(() => success.pending.then(() => cancelling));
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(result.current.turn.history.fetchStatus).toBe('fetching'));
+  success.open();
+  await waitFor(() => expect(result.current.turn.history.fetchStatus).toBe('idle'));
+  expect(result.current.turn.history.data?.phase).toBe('cancelling');
+  expect(result.current.turn).toMatchObject({ stopDisabled: true, stopError: null });
+  expect(stop.mock.calls.map(([req]) => req)).toEqual([owner, owner]);
+});
+
+it('drops the old stop and ignores its callback after a handoff', async () => {
+  const { read, result, stop } = await failedStop();
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(result.current.turn).toMatchObject({ stopDisabled: false, stopping: true }));
+  const retry = result.current.turn.stop!;
+  read.mockResolvedValue(page({ state: { ...open, turnClock: 6n, activeMessageId: 'next' } }));
+  await act(async () => {
+    await result.current.turn.reload();
+  });
+  await waitFor(() => expect(result.current.turn.stopId).toBe('next'));
+  expect(result.current.turn).toMatchObject({ stopping: false, stopDisabled: false, stopError: null });
+  await act(async () => retry());
+  expect(stop).toHaveBeenCalledTimes(1);
+});
+
+it('waits for the owner before retrying a cancellation on a cold mount', async () => {
+  const error = failure('internal', 'agentcore.wakeup_enqueue_failed', 500);
+  const { result: first, read, cancelling, stop } = await failedStop(error);
+  act(first.current.turn.stop!);
+  await waitFor(() => expect(first.current.turn.stopError).toBe(error));
+  cleanup();
+  const mount = gate();
+  read.mockImplementation(() => mount.pending.then(() => cancelling));
+  const result = composer();
+  expect(result.current.turn.history.fetchStatus).toBe('fetching');
+  expect(result.current.turn.stop).toBeUndefined();
+  mount.open();
+  await waitFor(() =>
+    expect(result.current.turn).toMatchObject({ stopping: true, stopDisabled: false, stopError: null }),
+  );
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(stop.mock.calls.map(([req]) => req)).toEqual([owner, owner]));
+});
+
+it('allows retrying an accepted first message before history exists', async () => {
+  vi.spyOn(chatClient, 'getConversation').mockRejectedValue(notFound);
+  vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
+  const stop = vi
+    .spyOn(chatClient, 'stopTurn')
+    .mockRejectedValueOnce(new Error('timeout'))
+    .mockResolvedValue(create(AgentChatService.method.stopTurn.output));
+  const result = composer(false);
+  act(() => result.current.turn.setDraft('hello'));
+  await act(() => result.current.turn.send(target));
+  await waitFor(() => expect(result.current.turn.live?.accepted).toBe(true));
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(result.current.turn.stopError).toBeTruthy());
+  await waitFor(() => expect(result.current.turn.history).toMatchObject({ data: null, fetchStatus: 'idle' }));
+  expect(result.current.turn.stopDisabled).toBe(false);
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
+});
+
 it('resumes only the interrupted watch at its last offset and stops the same owner without resubmitting', async () => {
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation((request) => {
@@ -672,7 +773,7 @@ it('checks lost receipts by ID on remount even after the input has left the late
     ),
   );
   const client = new QueryClient();
-  const { result } = renderHook(() => useChatTurn(session, drafts, vi.fn<(text: string) => void>()), {
+  const { result } = renderHook(() => useChatTurn(session, drafts, vi.fn<(text: string) => () => boolean>()), {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
   await waitFor(() => expect(result.current.history.isSuccess).toBe(true));

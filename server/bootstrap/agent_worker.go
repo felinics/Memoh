@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -31,7 +32,11 @@ var errAgentWorkerRedisRequired = errors.New("agent_worker requires non-empty re
 
 // AgentWorkerSettings configures isolated AgentCore River wakeup execution, polling cadence, and shutdown draining.
 type AgentWorkerSettings struct {
-	agentsession.WakeupConfig
+	WakeupRiverSchema string        `json:"-"`
+	WakeupWorkers     int           `json:"wakeup_workers" doc:"Maximum concurrent River workers processing agentcore_wakeups (defaults to 16)"`
+	MaxActiveTurns    int           `json:"max_active_turns,omitzero" doc:"Maximum concurrent active AgentCore turns owned by this worker (defaults to 1024)"`
+	WakeupTimeout     time.Duration `json:"wakeup_timeout" doc:"Per-attempt timeout for AgentCore session wakeup jobs (defaults to 10s)"`
+	WakeupMaxAttempts *int          `json:"wakeup_max_attempts,omitzero" schema:"range=1..8" doc:"Total attempts per new wakeup job including the first (1..8). Omit to inherit a positive llm_requests.wakeup_max_attempts or use 5. Conflicting positive values prevent startup."`
 	// FetchPollInterval sets how often PollOnly wakeup workers poll PostgreSQL for available wakeups.
 	FetchPollInterval time.Duration `json:"fetch_poll_interval,omitzero" doc:"PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 150ms)"`
 	// FetchCooldown sets the minimum delay between consecutive wakeup fetch cycles.
@@ -83,12 +88,15 @@ type AgentWorkerAssembly struct {
 
 // DefaultAgentWorkerSettings returns fail-safe polling, drain, and isolated wakeup queue defaults.
 func DefaultAgentWorkerSettings() AgentWorkerSettings {
-	def := jobs.DefaultWorkerConfig()
+	def := agentsession.DefaultWakeupConfig()
 	return AgentWorkerSettings{
-		WakeupConfig:      agentsession.DefaultWakeupConfig(),
+		WakeupRiverSchema: def.WakeupRiverSchema,
+		WakeupWorkers:     def.WakeupWorkers,
+		MaxActiveTurns:    def.MaxActiveTurns,
+		WakeupTimeout:     def.WakeupTimeout,
 		FetchPollInterval: defaultAgentWorkerFetchPollInterval,
 		FetchCooldown:     defaultAgentWorkerFetchCooldown,
-		DrainTimeout:      def.DrainTimeout,
+		DrainTimeout:      jobs.DefaultWorkerConfig().DrainTimeout,
 	}
 }
 
@@ -120,31 +128,29 @@ func DefaultAgentWorkerConfig() AgentWorkerConfig {
 	}
 }
 
-// Normalized returns the effective wakeup settings without defaulting explicit handoff timeouts.
-func (c AgentWorkerSettings) Normalized() agentsession.WakeupConfig {
-	c.WakeupConfig = c.WakeupConfig.Normalized()
-	return c.withHandoffTimeout()
+// WakeupConfig leaves an omitted attempt budget at zero for agentsession.New to resolve.
+func (c AgentWorkerSettings) WakeupConfig() agentsession.WakeupConfig {
+	wakeup := agentsession.WakeupConfig{
+		WakeupRiverSchema:  c.WakeupRiverSchema,
+		WakeupWorkers:      c.WakeupWorkers,
+		MaxActiveTurns:     c.MaxActiveTurns,
+		WakeupTimeout:      c.WakeupTimeout,
+		TurnHandoffTimeout: agentsession.DefaultWakeupConfig().TurnHandoffTimeout,
+	}
+	if c.WakeupMaxAttempts != nil {
+		wakeup.WakeupMaxAttempts = *c.WakeupMaxAttempts
+	}
+	if c.TurnHandoffTimeout != nil {
+		wakeup.TurnHandoffTimeout = *c.TurnHandoffTimeout
+	} else if c.DrainTimeout > 0 {
+		wakeup.TurnHandoffTimeout = min(wakeup.TurnHandoffTimeout, c.DrainTimeout)
+	}
+	return wakeup
 }
 
 // Validate enforces isolated wakeup schema, concurrency, timeout, polling, and drain bounds.
 func (c AgentWorkerSettings) Validate() error {
-	var errs []error
-	wakeup := c.withHandoffTimeout()
-	if err := wakeup.Validate(); err != nil {
-		errs = append(errs, err)
-	}
-	if c.FetchPollInterval <= 0 {
-		errs = append(errs, errors.New("agent_worker.fetch_poll_interval must be > 0"))
-	}
-	if c.FetchCooldown < 0 {
-		errs = append(errs, errors.New("agent_worker.fetch_cooldown must be >= 0"))
-	}
-	if c.DrainTimeout <= 0 {
-		errs = append(errs, errors.New("agent_worker.drain_timeout must be > 0"))
-	} else if wakeup.TurnHandoffTimeout > c.DrainTimeout {
-		errs = append(errs, errors.New("agent_worker.turn_handoff_timeout must be <= agent_worker.drain_timeout"))
-	}
-	return errors.Join(errs...)
+	return c.validate(0)
 }
 
 // ToBaseWorkerConfig builds the River polling and drain base config for agentsession.Module.StartWakeupWorker.
@@ -165,14 +171,32 @@ func (c AgentWorkerSettings) ToBaseWorkerConfig(logger *slog.Logger, mp metric.M
 	return base
 }
 
-func (c AgentWorkerSettings) withHandoffTimeout() agentsession.WakeupConfig {
-	wakeup := c.WakeupConfig
-	if c.TurnHandoffTimeout != nil {
-		wakeup.TurnHandoffTimeout = *c.TurnHandoffTimeout
-	} else if c.DrainTimeout > 0 {
-		wakeup.TurnHandoffTimeout = min(wakeup.TurnHandoffTimeout, c.DrainTimeout)
+func (c AgentWorkerSettings) validate(producerAttempts int) error {
+	wakeup := c.WakeupConfig()
+	conflict := validateWakeupAttemptConflict(producerAttempts, wakeup.WakeupMaxAttempts)
+	if c.WakeupMaxAttempts == nil {
+		wakeup.WakeupMaxAttempts = sessionpub.DefaultWakeupMaxAttempts
 	}
-	return wakeup
+	errs := []error{wakeup.Validate(), conflict}
+	if c.FetchPollInterval <= 0 {
+		errs = append(errs, errors.New("agent_worker.fetch_poll_interval must be > 0"))
+	}
+	if c.FetchCooldown < 0 {
+		errs = append(errs, errors.New("agent_worker.fetch_cooldown must be >= 0"))
+	}
+	if c.DrainTimeout <= 0 {
+		errs = append(errs, errors.New("agent_worker.drain_timeout must be > 0"))
+	} else if wakeup.TurnHandoffTimeout > c.DrainTimeout {
+		errs = append(errs, errors.New("agent_worker.turn_handoff_timeout must be <= agent_worker.drain_timeout"))
+	}
+	return errors.Join(errs...)
+}
+
+func validateWakeupAttemptConflict(llm, worker int) error {
+	if llm > 0 && worker > 0 && llm != worker {
+		return fmt.Errorf("agent_worker.wakeup_max_attempts (%d) must match llm_requests.wakeup_max_attempts (%d)", worker, llm)
+	}
+	return nil
 }
 
 // IsDevEnv reports whether c.Env is an explicit local development or test environment.
@@ -202,7 +226,7 @@ func (c AgentWorkerConfig) Validate() error {
 		c.ProbeHTTP.Validate(),
 		c.DB.Validate(),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
-		c.AgentWorker.Validate(),
+		c.AgentWorker.validate(c.LLMRequests.WakeupMaxAttempts),
 		validateSlotPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.AgentWorker.WakeupWorkers),
 		resolved.LLMRequests.ValidateWithOptions(agentsession.ValidateOptions{
 			IsDev:            isDev,
@@ -242,31 +266,19 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 		}
 	}
 
-	wakeupCfg := resolvedCfg.AgentWorker.Normalized()
-	if err := wakeupCfg.Validate(); err != nil {
-		return nil, fmt.Errorf("bootstrap: invalid agent wakeup config: %w", err)
-	}
-
-	sessionDeps := agentsession.Dependencies{
+	sessionMod, err := assembleAgentSession(resolvedCfg.LLMRequests, agentsession.Dependencies{
 		Pool:           deps.Pool,
 		Redis:          deps.Redis,
-		Worker:         true,
 		MeterProvider:  deps.MeterProvider,
 		TracerProvider: deps.TracerProvider,
 		Logger:         deps.Logger,
 		Now:            deps.Now,
 		Extension:      deps.Extension,
-		WakeupConfig:   wakeupCfg,
-	}
-	if deps.Pool != nil && deps.Redis.Enabled() {
-		enqueuer, enqErr := jobs.NewEnqueuer(deps.Pool, jobs.WithSchema(wakeupCfg.WakeupRiverSchema))
-		if enqErr != nil {
-			return nil, fmt.Errorf("bootstrap: create agent worker wakeup enqueuer: %w", enqErr)
-		}
-		sessionDeps.WakeupEnqueuer = enqueuer
+	}, &resolvedCfg.AgentWorker, false)
+	if err != nil {
+		return nil, err
 	}
 
-	sessionMod := agentsession.New(resolvedCfg.LLMRequests, sessionDeps)
 	container := app.NewContainer(app.WithLogger(deps.Logger))
 	container.Add(sessionMod)
 
@@ -282,7 +294,15 @@ func (a *AgentWorkerAssembly) Start(ctx context.Context) (*jobs.DrainStop, error
 	if a == nil || a.AgentSession == nil {
 		return nil, errors.New("bootstrap: agent worker assembly is nil")
 	}
-	return a.AgentSession.StartWakeupWorker(ctx, a.workerCfg)
+	drainer, err := a.AgentSession.StartWakeupWorker(ctx, a.workerCfg)
+	if err == nil && a.workerCfg.Logger != nil {
+		wakeup := a.AgentSession.WakeupConfig()
+		a.workerCfg.Logger.InfoContext(ctx, "agent_worker_started",
+			slog.String("wakeup_river_schema", wakeup.WakeupRiverSchema),
+			slog.Int("wakeup_workers", wakeup.WakeupWorkers),
+		)
+	}
+	return drainer, err
 }
 
 // Close releases all agent worker assembly-owned resources in LIFO order.

@@ -126,6 +126,7 @@ describe('OSS host router composition', () => {
             member: create(TenantMemberSchema, { role: 'OWNER' }),
             tenant: create(TenantSchema, {
               id: 'tenant_oss_1',
+              status: 'ACTIVE',
               slug: 'default',
               displayName: 'Self Hosted Team',
             }),

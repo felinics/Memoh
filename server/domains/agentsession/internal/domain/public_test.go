@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,6 +46,7 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		Metadata: jsontext.Value(`{"lang":"zh","nested":[1,true]}`),
 	}
 	cwd := &domain.WorkspaceCwd{EnvironmentID: "env_local", Path: "/workspace/app"}
+	items := []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"hi"}}`)}
 
 	payloads := []domain.CommitPayload{
 		domain.UserMessagePayload{Parts: []domain.MessagePart{samplePart}},
@@ -63,7 +65,9 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		domain.AssistantFinalPayload{Parts: []domain.MessagePart{samplePart}, ProviderItem: jsontext.Value(`{"finish":"stop"}`)},
 		domain.CompactionSummaryPayload{Summary: "ctx summary", RetainedItems: []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"note"}}`)}},
 		domain.CompactionSwitchRepairPayload{Protocol: llm.ProtocolResponses, Items: []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"hi"}}`)}},
-		domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"hi"}}`)}},
+		domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: items},
+		domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: items, UnansweredAt: new(0)},
+		domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: items, UnansweredAt: new(1)},
 		domain.CompactionHandoffPayload{ThroughCommitIndex: 8, ThroughPartIndex: 1, Summary: "handoff", RetainedItems: []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"keep"}}`)}},
 		domain.ContinuationGeminiPayload{ProviderID: geminiProvID, InteractionID: "int_123", Model: "gemini-2.5-flash"},
 		domain.ContinuationACPPayload{ProviderID: acpProvID, ExternalSessionID: "ext_1", Cwd: cwd, LastDispatchedCommitIndex: &lastDispatched},
@@ -311,6 +315,35 @@ func TestCommitPayloadMismatchAndForwardCompat(t *testing.T) {
 	}
 	if _, err := domain.UnmarshalCommitPayload(domain.CommitTypeWorkEvent, futureRaw); err == nil {
 		t.Fatal("expected error when unknown payload.type prefix disagrees with commit_type")
+	}
+}
+
+func TestNativeJSONRoundTripOrReject(t *testing.T) {
+	for _, text := range []string{"", `\u0000`, "\uFFFD", "\x00"} {
+		args, err := json.Marshal(map[string]string{text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := domain.PendingToolCall{InstanceID: "i", CallID: "c", Name: "f", Arguments: args}
+		for _, p := range []domain.CommitPayload{
+			domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call}},
+			domain.CompletedToolPayload{Call: call.ToolCall()},
+		} {
+			kind, data, encErr := domain.MarshalCommitPayload(p)
+			if domain.SanitizeTextForPostgres(text) != text {
+				if !errors.Is(encErr, domain.ErrNativeNUL) || data != nil {
+					t.Fatalf("%T: lossy encoding was not rejected", p)
+				}
+				continue
+			}
+			got, decErr := domain.UnmarshalCommitPayload(kind, data)
+			if encErr != nil || decErr != nil || !reflect.DeepEqual(got, p) {
+				t.Fatalf("%T: native JSON did not round trip", p)
+			}
+		}
+	}
+	if _, err := domain.SanitizeJSONForPostgres([]byte(`{"\u0000":1,"\ufffd":2}`)); !errors.Is(err, jsontext.ErrDuplicateName) {
+		t.Fatal("non-injective key mapping must fail")
 	}
 }
 

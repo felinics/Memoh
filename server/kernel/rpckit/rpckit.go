@@ -72,7 +72,7 @@ func ToConnectError(ctx context.Context, err error) error {
 	}
 	markConnectErrorHandled(ctx)
 
-	if ce, ok := errors.AsType[*connect.Error](err); ok && !ce.IsRemote() {
+	if ce, _ := firstConnectError(err); ce != nil && !ce.IsRemote() {
 		return enrichConnectError(ctx, ce)
 	}
 
@@ -85,22 +85,53 @@ func ToConnectError(ctx context.Context, err error) error {
 	return httpkit.BuildConnectErrorFromEnvelope(env)
 }
 
+// Follow errors.As order. An application error owns the public response for
+// its cause, but not for an independent sibling in an errors.Join tree.
+func firstConnectError(err error) (*connect.Error, bool) {
+	for ; err != nil; err = errors.Unwrap(err) {
+		// Inspect only this node: searching its descendants here would skip
+		// the application error that owns a nested Connect error.
+		switch e := any(err).(type) {
+		case *connect.Error:
+			return e, true
+		case *apperr.Error:
+			if e == nil {
+				return nil, false
+			}
+			_, found := errors.AsType[*connect.Error](e)
+			return nil, found
+		case interface{ Unwrap() []error }:
+			for _, child := range e.Unwrap() {
+				if ce, found := firstConnectError(child); found {
+					return ce, true
+				}
+			}
+		}
+	}
+	return nil, false
+}
+
 // ExtractErrorDetail extracts the first memoh.common.v1.ErrorDetail payload from err if err is a *connect.Error.
 func ExtractErrorDetail(err error) (*commonv1.ErrorDetail, bool) {
-	ce, ok := errors.AsType[*connect.Error](err)
-	if !ok {
+	ce, _ := errors.AsType[*connect.Error](err)
+	if ce == nil {
 		return nil, false
 	}
-	for _, detail := range ce.Details() {
+	ed, _ := findErrorDetail(ce.Details())
+	return ed, ed != nil
+}
+
+func findErrorDetail(details []*connect.ErrorDetail) (*commonv1.ErrorDetail, int) {
+	for i, detail := range details {
 		msg, valErr := connectproto.UnmarshalErrorDetail(detail)
 		if valErr != nil {
 			continue
 		}
 		if ed, isED := msg.(*commonv1.ErrorDetail); isED {
-			return ed, true
+			return ed, i
 		}
 	}
-	return nil, false
+	return nil, -1
 }
 
 // Validate enforces internal RPC HTTP listener configuration invariants when enabled.
@@ -112,99 +143,77 @@ func (c ServerConfig) Validate() error {
 }
 
 func enrichConnectError(ctx context.Context, ce *connect.Error) *connect.Error {
-	var traceID string
-	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
-		traceID = sc.TraceID().String()
-	}
-	reqID := telemetry.RequestIDFromContext(ctx)
-	if reqID == "" {
-		reqID = httpkit.RequestMetaFromContext(ctx).RequestID
-	}
-
-	fallbackKind := kindFromConnectCode(ce.Code())
-	if existing, ok := ExtractErrorDetail(ce); ok {
-		return enrichExistingConnectError(ctx, ce, existing, reqID, traceID, fallbackKind)
-	}
-	return enrichBareConnectError(ctx, ce, reqID, traceID, fallbackKind)
-}
-
-func enrichExistingConnectError(
-	ctx context.Context,
-	ce *connect.Error,
-	existing *commonv1.ErrorDetail,
-	reqID, traceID string,
-	fallbackKind apperr.Kind,
-) *connect.Error {
-	kind := parseEnvelopeKind(existing.GetKind(), fallbackKind)
-	mutated := backfillErrorDetail(existing, reqID, traceID, kind)
-	httpStatus := int(existing.GetHttpStatus())
-	if httpStatus <= 0 {
-		httpStatus = kind.HTTPStatus()
-	}
-	cause := ce.Unwrap()
-	safeMsg := ce.Message()
-	var internalErr string
-	if kind == apperr.KindInternal || httpStatus >= http.StatusInternalServerError {
-		if cause == nil {
-			cause = ce
-		}
-		internalErr = cause.Error()
-		if kind == apperr.KindInternal {
-			safeMsg = sanitizedInternalMsg
-		}
-	}
-	httpkit.RecordErrorTelemetry(ctx, apperr.Envelope{
-		Code:          existing.GetCode(),
-		Kind:          kind,
-		HTTPStatus:    httpStatus,
-		Message:       safeMsg,
-		InternalError: internalErr,
-		Retryable:     existing.GetRetryable(),
-		RequestID:     existing.GetRequestId(),
-		TraceID:       existing.GetTraceId(),
-	}, cause)
-	if mutated || safeMsg != ce.Message() {
-		return rebuildConnectErrorWithDetail(ce, safeMsg, ce.Unwrap(), existing)
-	}
-	return ce
-}
-
-func enrichBareConnectError(
-	ctx context.Context,
-	ce *connect.Error,
-	reqID, traceID string,
-	kind apperr.Kind,
-) *connect.Error {
-	code := rpcCodePrefix + ce.Code().String()
-	safeMsg := ce.Message()
-	cause := ce.Unwrap()
-	var internalErr string
-	if kind == apperr.KindInternal {
-		if cause == nil {
-			cause = ce
-		}
-		internalErr = cause.Error()
-		safeMsg = sanitizedInternalMsg
-	}
 	env := apperr.Envelope{
-		Code:          code,
-		Kind:          kind,
-		HTTPStatus:    kind.HTTPStatus(),
-		Message:       safeMsg,
-		InternalError: internalErr,
-		RequestID:     reqID,
-		TraceID:       traceID,
+		Kind:      kindFromConnectCode(ce.Code()),
+		Message:   ce.Message(),
+		RequestID: telemetry.RequestIDFromContext(ctx),
 	}
-	applyServerRetryAfterHeader(ctx, &env)
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		env.TraceID = sc.TraceID().String()
+	}
+	if env.RequestID == "" {
+		env.RequestID = httpkit.RequestMetaFromContext(ctx).RequestID
+	}
+
+	// An explicit detail owns its classification and retry policy. Only bare
+	// errors derive those fields from the transport.
+	details := ce.Details()
+	ed, index := findErrorDetail(details)
+	changed := false
+	if ed == nil {
+		env.Code = rpcCodePrefix + ce.Code().String()
+		applyServerRetryAfterHeader(ctx, &env)
+	} else {
+		env.Kind = parseEnvelopeKind(ed.GetKind(), env.Kind)
+		changed = backfillErrorDetail(ed, env.RequestID, env.TraceID, env.Kind)
+		env.Code, env.HTTPStatus = ed.GetCode(), int(ed.GetHttpStatus())
+		env.RequestID, env.TraceID = ed.GetRequestId(), ed.GetTraceId()
+		env.Retryable = ed.GetRetryable()
+	}
+	if env.HTTPStatus <= 0 {
+		env.HTTPStatus = env.Kind.HTTPStatus()
+	}
+	cause := ce.Unwrap()
+	if env.Kind == apperr.KindInternal || (ed != nil && env.HTTPStatus >= http.StatusInternalServerError) {
+		if cause == nil {
+			cause = ce
+		}
+		env.InternalError = cause.Error()
+	}
+	if env.Kind == apperr.KindInternal {
+		env.Message = sanitizedInternalMsg
+	}
 	httpkit.RecordErrorTelemetry(ctx, env, cause)
-	ed := httpkit.ToCommonErrorDetail(env)
-	if safeMsg != ce.Message() {
-		return rebuildConnectErrorWithDetail(ce, safeMsg, cause, ed)
+
+	switch {
+	case ed == nil:
+		ed = httpkit.ToCommonErrorDetail(env)
+	case !changed && env.Message == ce.Message():
+		return ce
+	default:
+		cause = ce.Unwrap()
 	}
-	if detail, detailErr := connectproto.NewErrorDetail(ed); detailErr == nil {
-		ce = ce.WithDetail(detail)
+	return attachErrorDetail(ce, env.Message, cause, ed, details, index)
+}
+
+func attachErrorDetail(ce *connect.Error, message string, cause error, ed *commonv1.ErrorDetail, details []*connect.ErrorDetail, index int) *connect.Error {
+	detail, err := connectproto.NewErrorDetail(ed)
+	if err != nil {
+		return ce
 	}
-	return ce
+	if index < 0 {
+		if message == ce.Message() {
+			return ce.WithDetail(detail)
+		}
+		details = append(details, detail)
+	} else {
+		details[index] = detail
+	}
+	result := connect.NewError(ce.Code(), message).WithCause(cause)
+	for _, d := range details {
+		result = result.WithDetail(d)
+	}
+	return result
 }
 
 func parseEnvelopeKind(raw string, fallback apperr.Kind) apperr.Kind {
@@ -233,34 +242,6 @@ func backfillErrorDetail(ed *commonv1.ErrorDetail, reqID, traceID string, kind a
 		mutated = true
 	}
 	return mutated
-}
-
-func rebuildConnectErrorWithDetail(ce *connect.Error, msg string, cause error, updated *commonv1.ErrorDetail) *connect.Error {
-	newDetail, err := connectproto.NewErrorDetail(updated)
-	if err != nil {
-		return ce
-	}
-	rebuilt := connect.NewError(ce.Code(), msg)
-	if cause != nil {
-		rebuilt = rebuilt.WithCause(cause)
-	}
-	replaced := false
-	for _, detail := range ce.Details() {
-		if !replaced {
-			if unmarshaled, uErr := connectproto.UnmarshalErrorDetail(detail); uErr == nil {
-				if _, isED := unmarshaled.(*commonv1.ErrorDetail); isED {
-					rebuilt = rebuilt.WithDetail(newDetail)
-					replaced = true
-					continue
-				}
-			}
-		}
-		rebuilt = rebuilt.WithDetail(detail)
-	}
-	if !replaced {
-		rebuilt = rebuilt.WithDetail(newDetail)
-	}
-	return rebuilt
 }
 
 func applyServerRetryAfterHeader(ctx context.Context, env *apperr.Envelope) {

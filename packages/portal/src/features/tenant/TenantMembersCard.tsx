@@ -21,10 +21,12 @@ import { tenantClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { TENANT_ID_HEADER } from '#shared/api/transport';
 import { formatTenantRoleLabel } from '#shared/auth/labels';
 import { useStepUp } from '#shared/auth/stepUpContext';
+import { invalidateTenantMetadata } from '#shared/auth/tenantLifecycle';
 import { useMessages } from '#shared/i18n';
-import { useActiveTenantId } from '#shared/session/tenantStore';
+import { getActiveTenantId, useActiveTenantId } from '#shared/session/tenantStore';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 
@@ -91,16 +93,19 @@ export function TenantMembersCard({ myUserId, myRole, canManageTenant, onOpenInv
   });
 
   const transferOwnerMutation = useMutation({
-    mutationFn: (userId: string) => runWithStepUp(() => tenantClient.transferTenantOwnership({ userId })),
-    onSuccess() {
+    mutationFn: ({ tenantId, userId }: { tenantId: string; userId: string }) =>
+      runWithStepUp(() =>
+        tenantClient.transferTenantOwnership({ userId }, { headers: { [TENANT_ID_HEADER]: tenantId } }),
+      ),
+    onSuccess(_, { tenantId }) {
       setTransferTargetUserId(null);
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.tenantMembersRoot(activeTenantId) });
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(activeTenantId) });
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
-      toast.success(m.common_saved());
+      if (!getActiveTenantId()) return;
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.tenantMembersRoot(tenantId) });
+      invalidateTenantMetadata(queryClient, tenantId);
+      if (getActiveTenantId() === tenantId) toast.success(m.common_saved());
     },
-    onError(error) {
-      if (isStepUpCanceledError(error)) return;
+    onError(error, { tenantId }) {
+      if (getActiveTenantId() !== tenantId || isStepUpCanceledError(error)) return;
       toast.error(formatError(error, m.common_unknownError()));
     },
   });
@@ -274,8 +279,8 @@ export function TenantMembersCard({ myUserId, myRole, canManageTenant, onOpenInv
         tone="danger"
         loading={transferOwnerMutation.isPending}
         onConfirm={() => {
-          if (transferTargetUserId) {
-            transferOwnerMutation.mutate(transferTargetUserId);
+          if (transferTargetUserId && activeTenantId) {
+            transferOwnerMutation.mutate({ userId: transferTargetUserId, tenantId: activeTenantId });
           }
         }}
       />

@@ -25,17 +25,20 @@ func TestAgentCoreRejectedEncryptedPrefix(t *testing.T) {
 	}}, commentary("fresh"), assistantStopTurn("done", llm.MessagePhaseFinal, "Done.", llm.Usage{}))
 	turn := sess.openProvider(models, nil)
 	sess.readGroup(turn.RequestLLM(ctx, nil))
+	sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
 	sess.readGroup(turn.RequestLLM(ctx, nil))
+	sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
 	sess.readGroup(sess.openProvider(models, nil).RequestLLM(ctx, nil))
 	if len(models.streamReqs) != 4 {
 		t.Fatalf("dispatches = %d, want one portable retry", len(models.streamReqs))
 	}
 	user := llm.MessageItem{Role: llm.RoleUser, Text: "check status"}
+	resume := llm.MessageItem{Role: llm.RoleUser, Text: "Please continue the previous task."}
 	old := llm.MessageItem{Role: llm.RoleAssistant, Phase: llm.MessagePhaseCommentary, Text: "old"}
 	want := [][]llm.InputItem{
-		{user, llm.ReasoningItem{ID: "rs_old", EncryptedContent: "old"}, llm.MessageItem{ID: "msg_old", Role: old.Role, Phase: old.Phase, Text: old.Text}},
-		{user, old},
-		{user, old, llm.ReasoningItem{ID: "rs_fresh", EncryptedContent: "fresh"}, llm.MessageItem{ID: "msg_fresh", Role: old.Role, Phase: old.Phase, Text: "fresh"}},
+		{user, llm.ReasoningItem{ID: "rs_old", EncryptedContent: "old"}, llm.MessageItem{ID: "msg_old", Role: old.Role, Phase: old.Phase, Text: old.Text}, resume},
+		{user, old, resume},
+		{user, old, llm.ReasoningItem{ID: "rs_fresh", EncryptedContent: "fresh"}, llm.MessageItem{ID: "msg_fresh", Role: old.Role, Phase: old.Phase, Text: "fresh"}, resume},
 	}
 	for i, input := range want {
 		req := models.streamReqs[i+1]
@@ -58,14 +61,12 @@ func TestAgentCoreExpiredContinuationAfterFailedReplay(t *testing.T) {
 			}}, providerStubTurn{err: failure}, providerStubTurn{res: llm.StreamResult{ContinuationID: "fresh"}})
 			turn := sess.openProvider(models, nil)
 			sess.readGroup(turn.RequestLLM(ctx, nil))
+			sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
 			idx, err := turn.RequestLLM(ctx, nil)
 			if !errors.Is(err, failure) || (idx == 0) != failure.Retryable {
 				t.Fatalf("failed replay = (%d, %v), want %v", idx, err, failure)
 			}
-			reopened, ok := sess.openProvider(models, nil).(domain.AgentStateMachine)
-			if !ok {
-				t.Fatal("provider does not support resuming a failed turn")
-			}
+			reopened := sess.openProvider(models, nil)
 			if !failure.Retryable {
 				sess.readGroup(reopened.Resume(ctx, domain.ResumeReasonUserRequest))
 			}

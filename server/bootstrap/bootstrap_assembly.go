@@ -240,16 +240,6 @@ func resolveOptionalCursorSealer(cfgs coreConfigs, deps InfraDeps) (*pagination.
 }
 
 func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *pagination.Sealer, ext sessionspi.Extension) (*agentsession.Module, error) {
-	wakeupCfg := agentsession.DefaultWakeupConfig()
-	if cfgs.llmRequests.WakeupMaxAttempts > 0 {
-		wakeupCfg.WakeupMaxAttempts = cfgs.llmRequests.WakeupMaxAttempts
-	}
-	if deps.AgentWakeup != nil {
-		wakeupCfg = deps.AgentWakeup.Normalized()
-	}
-	if err := wakeupCfg.Validate(); err != nil {
-		return nil, fmt.Errorf("bootstrap: invalid agent wakeup config: %w", err)
-	}
 	sessionDeps := agentsession.Dependencies{
 		Pool:           deps.Pool,
 		CursorSealer:   cursorSealer,
@@ -258,18 +248,42 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 		Logger:         deps.Logger,
 		Now:            deps.Now,
 		Redis:          deps.Redis,
-		Worker:         false,
 		Extension:      ext,
-		WakeupConfig:   wakeupCfg,
 	}
-	if deps.Pool != nil && deps.Redis.Enabled() && !deps.DisableAgentWakeup {
-		enqueuer, err := jobs.NewEnqueuer(deps.Pool, jobs.WithSchema(wakeupCfg.WakeupRiverSchema))
+	if deps.AgentWakeup != nil {
+		sessionDeps.WakeupConfig = *deps.AgentWakeup
+	}
+	return assembleAgentSession(cfgs.llmRequests, sessionDeps, nil, deps.DisableAgentWakeup)
+}
+
+func assembleAgentSession(cfg agentsession.Config, deps agentsession.Dependencies, worker *AgentWorkerSettings, disableWakeup bool) (*agentsession.Module, error) {
+	if worker != nil {
+		deps.Worker = true
+		deps.WakeupConfig = worker.WakeupConfig()
+	}
+	// Validate a copy so an omitted attempt count still inherits the producer budget in New.
+	wakeup := deps.WakeupConfig.Normalized()
+	if worker != nil {
+		if worker.WakeupMaxAttempts != nil {
+			wakeup.WakeupMaxAttempts = *worker.WakeupMaxAttempts
+		}
+		wakeup.TurnHandoffTimeout = deps.WakeupConfig.TurnHandoffTimeout
+	}
+	if err := errors.Join(wakeup.Validate(), cfg.ValidateWakeupMaxAttempts(),
+		validateWakeupAttemptConflict(cfg.WakeupMaxAttempts, deps.WakeupConfig.WakeupMaxAttempts)); err != nil {
+		return nil, fmt.Errorf("bootstrap: invalid agent wakeup config: %w", err)
+	}
+	if !disableWakeup && deps.Pool != nil && deps.Redis.Enabled() {
+		enqueuer, err := jobs.NewEnqueuer(deps.Pool, jobs.WithSchema(wakeup.WakeupRiverSchema))
 		if err != nil {
+			if deps.Worker {
+				return nil, fmt.Errorf("bootstrap: create agent worker wakeup enqueuer: %w", err)
+			}
 			return nil, fmt.Errorf("bootstrap: create session wakeup enqueuer: %w", err)
 		}
-		sessionDeps.WakeupEnqueuer = enqueuer
+		deps.WakeupEnqueuer = enqueuer
 	}
-	return agentsession.New(cfgs.llmRequests, sessionDeps), nil
+	return agentsession.New(cfg, deps), nil
 }
 
 func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly, Overlay, error) {

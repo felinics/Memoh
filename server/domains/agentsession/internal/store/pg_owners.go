@@ -54,33 +54,36 @@ func (s *Store) ListOwnedConversations(ctx context.Context, r db.Reader, tenant,
 	if actor == uuid.Nil() || tenant == uuid.Nil() || limit < 1 || limit > s.maxPageSize+1 {
 		return nil, invalidField("conversation", apperr.ViolationInvalidFormat, "invalid conversation list scope or size")
 	}
-	if cursor != nil {
-		if err := validateSessionCursor(*cursor); err != nil {
-			return nil, err
-		}
-	}
-	conn := raw.UnwrapReader(r)
-	var rows []sqlcgen.AgentSession
-	var err error
-	switch {
-	case cursor == nil:
-		rows, err = s.q.ListOwnedConversationsFirst(ctx, conn, sqlcgen.ListOwnedConversationsFirstParams{
+	if cursor == nil {
+		rows, err := s.q.ListOwnedConversationsFirst(ctx, raw.UnwrapReader(r), sqlcgen.ListOwnedConversationsFirstParams{
 			TenantID: tenant, OwnerID: actor, RowLimit: limit,
 		})
-	case backward:
-		rows, err = s.q.ListOwnedConversationsNewer(ctx, conn, sqlcgen.ListOwnedConversationsNewerParams{
-			TenantID: tenant, OwnerID: actor, CursorTime: cursor.UpdatedAt, CursorID: cursor.ID.UUID(), RowLimit: limit,
-		})
-	default:
-		rows, err = s.q.ListOwnedConversationsOlder(ctx, conn, sqlcgen.ListOwnedConversationsOlderParams{
-			TenantID: tenant, OwnerID: actor, CursorTime: cursor.UpdatedAt, CursorID: cursor.ID.UUID(), RowLimit: limit,
-		})
+		return ownedConversations(ctx, actor, rows, err)
 	}
+	if err := validateSessionCursor(*cursor); err != nil {
+		return nil, err
+	}
+	conn := raw.UnwrapReader(r)
+	seek := sqlcgen.ListOwnedConversationsOlderParams{
+		TenantID: tenant, OwnerID: actor, CursorTime: cursor.UpdatedAt, CursorID: cursor.ID.UUID(), RowLimit: limit,
+	}
+	if backward {
+		rows, err := s.q.ListOwnedConversationsNewer(ctx, conn, sqlcgen.ListOwnedConversationsNewerParams(seek))
+		return ownedConversations(ctx, actor, rows, err)
+	}
+	rows, err := s.q.ListOwnedConversationsOlder(ctx, conn, seek)
+	return ownedConversations(ctx, actor, rows, err)
+}
+
+func ownedConversations[T sqlcgen.ListOwnedConversationsFirstRow | sqlcgen.ListOwnedConversationsOlderRow | sqlcgen.ListOwnedConversationsNewerRow](
+	ctx context.Context, actor uuid.UUID, rows []T, err error,
+) ([]OwnedConversation, error) {
 	if err != nil {
 		return nil, wrapStoreErr(ctx, err, "failed to list conversations")
 	}
 	items := make([]OwnedConversation, 0, len(rows))
-	for _, row := range rows {
+	for _, rawRow := range rows {
+		row := sqlcgen.ListOwnedConversationsFirstRow(rawRow)
 		if row.ActorID == nil || *row.ActorID != actor || row.ConversationID == nil {
 			return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid conversation owner")
 		}
@@ -92,22 +95,22 @@ func (s *Store) ListOwnedConversations(ctx context.Context, r db.Reader, tenant,
 	return items, nil
 }
 
-// ConversationPreviews reports whether any verified IDs have matching rows.
-func (s *Store) ConversationPreviews(ctx context.Context, r db.Reader, tenant, actor uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, bool, error) {
+// ConversationPreviews loads preview text for verified session IDs in one batch.
+func (s *Store) ConversationPreviews(ctx context.Context, r db.Reader, tenant, actor uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error) {
 	if len(ids) == 0 {
-		return nil, false, nil
+		return map[uuid.UUID]string{}, nil
 	}
 	rows, err := s.q.GetConversationPreviews(ctx, raw.UnwrapReader(r), sqlcgen.GetConversationPreviewsParams{
 		TenantID: tenant, OwnerID: actor, SessionIds: ids,
 	})
 	if err != nil {
-		return nil, false, wrapStoreErr(ctx, err, "failed to load conversation previews")
+		return nil, wrapStoreErr(ctx, err, "failed to load conversation previews")
 	}
 	out := make(map[uuid.UUID]string, len(rows))
 	for _, row := range rows {
 		out[row.ID] = row.Preview
 	}
-	return out, len(out) > 0, nil
+	return out, nil
 }
 
 // SumConversationUsage aggregates a fixed, revision-checked session range.

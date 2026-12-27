@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -129,6 +130,8 @@ type geminiInteractionsState struct {
 	storeDisabled    bool
 	storeRequired    bool
 	responseStarted  bool
+	progressStatus   string
+	sawCreation      bool
 	interactionID    string
 	continuation     string
 	steps            map[int]*geminiInteractStepState
@@ -139,9 +142,7 @@ type geminiInteractionsState struct {
 	hasToolCalls     bool
 	hasModelOutput   bool
 	rawUsage         geminiInteractUsage
-	hasUsage         bool
 	finishReason     llm.FinishReason
-	emittedFinish    bool
 }
 
 func geminiHeaders(target domain.ResolvedTarget) map[string]string {
@@ -160,11 +161,7 @@ func (e *Executor) streamGeminiInteractions(
 	req llm.StreamRequest,
 	onEvent func(llm.StreamEvent) error,
 ) (llm.StreamResult, error) {
-	model, err := validateNonEmptyModel(req.Model, target)
-	if err != nil {
-		return llm.StreamResult{}, err
-	}
-	payload, err := buildGeminiInteractionRequest(model, req)
+	payload, err := buildGeminiInteractionRequest(req)
 	if err != nil {
 		return llm.StreamResult{}, err
 	}
@@ -189,65 +186,49 @@ func (e *Executor) streamGeminiInteractions(
 		completedIndices: make(map[int]bool),
 		seenCallIDs:      make(map[string]struct{}),
 	}
-	var ttft time.Duration
-	partialResult := func() llm.StreamResult {
-		return llm.StreamResult{
-			Model:          model,
-			ContinuationID: state.continuation,
-			Usage:          state.usage(),
-			TTFT:           ttft,
-			Elapsed:        time.Since(start),
-		}
+	ttft, done, streamErr := e.readSSEStream(ctx, llm.ProtocolGeminiInteractions, resp.Body, start, &state.responseStarted, state.handleEvent, onEvent)
+	res := llm.StreamResult{
+		Model:          req.Model,
+		ContinuationID: state.continuation,
+		Usage:          state.usage(),
+		TTFT:           ttft,
+		Elapsed:        time.Since(start),
 	}
-	streamErr := e.readSSEStream(ctx, llm.ProtocolGeminiInteractions, resp.Body, start, func() bool { return state.responseStarted }, func(d time.Duration) { ttft = d }, func(ev sse.Event) error {
-		return state.handleEvent(ev, onEvent)
-	})
 	if streamErr != nil {
-		return partialResult(), streamErr
+		return res, streamErr
 	}
-	if !state.emittedFinish {
-		return partialResult(), streamTruncatedError(llm.ProtocolGeminiInteractions, "gemini interactions stream ended before interaction.completed")
+	if !done {
+		return res, streamTruncatedError(llm.ProtocolGeminiInteractions, "gemini interactions stream ended before interaction.completed")
 	}
-	res := partialResult()
 	res.FinishReason = state.finishReason
 	return res, nil
 }
 
-func (s *geminiInteractionsState) handleEvent(ev sse.Event, onEvent func(llm.StreamEvent) error) error {
-	trimmed := strings.TrimSpace(ev.Data)
-	if trimmed == "" || trimmed == sseDoneToken {
+func (s *geminiInteractionsState) handleEvent(ev sse.Event, progress streamProgress, onEvent func(llm.StreamEvent) error) error {
+	if ev.Data == sseDoneToken {
 		return nil
 	}
 	var msg geminiInteractEvent
-	if err := json.Unmarshal([]byte(trimmed), &msg); err != nil {
+	if err := json.Unmarshal([]byte(ev.Data), &msg); err != nil {
 		return err
 	}
-	eventType := msg.EventType
-	if eventType == "" {
-		eventType = strings.TrimSpace(ev.Type)
-	}
-	return s.dispatchEvent(eventType, msg, onEvent)
-}
-
-func (s *geminiInteractionsState) dispatchEvent(eventType string, msg geminiInteractEvent, onEvent func(llm.StreamEvent) error) error {
+	eventType := cmp.Or(msg.EventType, ev.Type)
 	switch eventType {
 	case "interaction.created", geminiStatusUpdate:
-		s.responseStarted = true
-		if err := s.validateStatusUpdate(eventType, msg); err != nil {
-			return err
-		}
-		return s.captureInteractionMeta(msg, onEvent)
+		return s.handleInteractionStatus(eventType, msg, progress, onEvent)
 	case "step.start":
+		progress.mark()
 		s.responseStarted = true
 		return s.handleStepStart(msg, onEvent)
 	case "step.delta":
 		s.responseStarted = true
-		return s.handleStepDelta(msg, onEvent)
+		return s.handleStepDelta(msg, progress, onEvent)
 	case "step.stop":
+		progress.mark()
 		s.responseStarted = true
 		return s.handleStepStop(msg, onEvent)
 	case "interaction.completed":
-		s.responseStarted = true
+		progress.mark()
 		return s.handleComplete(msg, onEvent)
 	case "interaction.failed", wireEventError:
 		return streamProtocolError(llm.ProtocolGeminiInteractions, extractGeminiErrorBody(msg), errorClassificationCtx{
@@ -259,33 +240,40 @@ func (s *geminiInteractionsState) dispatchEvent(eventType string, msg geminiInte
 	}
 }
 
-func (s *geminiInteractionsState) validateStatusUpdate(eventType string, msg geminiInteractEvent) error {
-	if eventType != geminiStatusUpdate {
-		return nil
+func (s *geminiInteractionsState) handleInteractionStatus(eventType string, msg geminiInteractEvent, progress func(), onEvent func(llm.StreamEvent) error) error {
+	s.responseStarted = true
+	status, err := resolveGeminiEventStatus(msg)
+	if progress != nil {
+		first := eventType != geminiStatusUpdate && !s.sawCreation
+		s.sawCreation = s.sawCreation || first
+		if err == nil && (advanceStatus(&s.progressStatus, status) || first) {
+			progress()
+		}
 	}
-	st, err := resolveGeminiEventStatus(msg, s.responseStarted)
-	if err != nil {
+	if eventType == geminiStatusUpdate {
+		if err != nil {
+			return err
+		}
+		if status == "requires_continuation" {
+			return protocolViolationError(llm.ProtocolGeminiInteractions, "gemini interaction requested unsupported requires_continuation status", true)
+		}
+	}
+	if err := s.captureInteractionMeta(msg); err != nil {
 		return err
 	}
-	if st == "requires_continuation" {
-		return protocolViolationError(llm.ProtocolGeminiInteractions, "gemini interaction requested unsupported requires_continuation status", s.responseStarted)
-	}
-	return nil
+	return s.publishContinuation(onEvent)
 }
 
-func resolveGeminiEventStatus(msg geminiInteractEvent, responseStarted bool) (string, error) {
+func resolveGeminiEventStatus(msg geminiInteractEvent) (string, error) {
 	topStatus := strings.ToLower(strings.TrimSpace(msg.Status))
 	nestedStatus := ""
 	if msg.Interaction != nil {
 		nestedStatus = strings.ToLower(strings.TrimSpace(msg.Interaction.Status))
 	}
 	if topStatus != "" && nestedStatus != "" && topStatus != nestedStatus {
-		return "", protocolViolationError(llm.ProtocolGeminiInteractions, "gemini event carried conflicting top-level and nested interaction statuses", responseStarted)
+		return "", protocolViolationError(llm.ProtocolGeminiInteractions, "gemini event carried conflicting top-level and nested interaction statuses", true)
 	}
-	if topStatus != "" {
-		return topStatus, nil
-	}
-	return nestedStatus, nil
+	return cmp.Or(topStatus, nestedStatus), nil
 }
 
 func extractGeminiErrorBody(msg geminiInteractEvent) *errorBody {
@@ -301,80 +289,68 @@ func extractGeminiErrorBody(msg geminiInteractEvent) *errorBody {
 	return nil
 }
 
-func (s *geminiInteractionsState) captureInteractionMeta(msg geminiInteractEvent, onEvent func(llm.StreamEvent) error) error {
+func (s *geminiInteractionsState) captureInteractionMeta(msg geminiInteractEvent) error {
 	s.mergeEventUsage(msg)
-	id, err := resolveGeminiEventInteractionID(msg, s.responseStarted)
+	id, err := resolveGeminiEventInteractionID(msg)
 	if err != nil || id == "" {
 		return err
 	}
 	if s.interactionID != "" && s.interactionID != id {
-		return protocolViolationError(llm.ProtocolGeminiInteractions, "gemini interaction.id changed mid-stream", s.responseStarted)
+		return protocolViolationError(llm.ProtocolGeminiInteractions, "gemini interaction.id changed mid-stream", true)
 	}
 	s.interactionID = id
+	return nil
+}
+
+func (s *geminiInteractionsState) publishContinuation(onEvent func(llm.StreamEvent) error) error {
+	id := s.interactionID
 	if s.storeDisabled || id == s.continuation {
 		return nil
+	}
+	if domain.ValidateNativeStrings(id) != nil {
+		return protocolViolationError(llm.ProtocolGeminiInteractions, "gemini interaction.id contains NUL", s.responseStarted)
 	}
 	s.continuation = id
 	return onEvent(llm.ContinuationEvent{ContinuationID: s.continuation})
 }
 
 func (s *geminiInteractionsState) mergeEventUsage(msg geminiInteractEvent) {
-	if msg.Usage != nil {
-		s.mergeUsage(msg.Usage)
-	}
-	if msg.Metadata != nil && msg.Metadata.TotalUsage != nil {
+	s.mergeUsage(msg.Usage)
+	if msg.Metadata != nil {
 		s.mergeUsage(msg.Metadata.TotalUsage)
 	}
-	if msg.Interaction != nil && msg.Interaction.Usage != nil {
+	if msg.Interaction != nil {
 		s.mergeUsage(msg.Interaction.Usage)
 	}
 }
 
-func resolveGeminiEventInteractionID(msg geminiInteractEvent, responseStarted bool) (string, error) {
+func resolveGeminiEventInteractionID(msg geminiInteractEvent) (string, error) {
 	topID := strings.TrimSpace(msg.InteractionID)
 	nestedID := ""
 	if msg.Interaction != nil {
 		nestedID = strings.TrimSpace(msg.Interaction.ID)
 	}
 	if topID != "" && nestedID != "" && topID != nestedID {
-		return "", protocolViolationError(llm.ProtocolGeminiInteractions, "gemini event carried conflicting top-level and nested interaction IDs", responseStarted)
+		return "", protocolViolationError(llm.ProtocolGeminiInteractions, "gemini event carried conflicting top-level and nested interaction IDs", true)
 	}
-	if topID != "" {
-		return topID, nil
-	}
-	return nestedID, nil
+	return cmp.Or(topID, nestedID), nil
 }
 
 func (s *geminiInteractionsState) mergeUsage(u *geminiInteractUsage) {
 	if u == nil {
 		return
 	}
-	hasValid := mergeMaxTokenCount(&s.rawUsage.TotalInputTokens, u.TotalInputTokens)
-	hasValid = mergeMaxTokenCount(&s.rawUsage.TotalOutputTokens, u.TotalOutputTokens) || hasValid
-	hasValid = mergeMaxTokenCount(&s.rawUsage.TotalCachedTokens, u.TotalCachedTokens) || hasValid
-	hasValid = mergeMaxTokenCount(&s.rawUsage.TotalThoughtTokens, u.TotalThoughtTokens) || hasValid
-	hasValid = mergeMaxTokenCount(&s.rawUsage.TotalTokens, u.TotalTokens) || hasValid
-	if hasValid {
-		s.hasUsage = true
-	}
+	mergeMaxTokenCount(&s.rawUsage.TotalInputTokens, u.TotalInputTokens)
+	mergeMaxTokenCount(&s.rawUsage.TotalOutputTokens, u.TotalOutputTokens)
+	mergeMaxTokenCount(&s.rawUsage.TotalCachedTokens, u.TotalCachedTokens)
+	mergeMaxTokenCount(&s.rawUsage.TotalThoughtTokens, u.TotalThoughtTokens)
+	mergeMaxTokenCount(&s.rawUsage.TotalTokens, u.TotalTokens)
 }
 
-func mergeMaxTokenCount(dst **int64, src *int64) bool {
-	if src == nil {
-		return false
+func mergeMaxTokenCount(dst **int64, src *int64) {
+	if src != nil && *src >= 0 && (*dst == nil || *src > **dst) {
+		*dst = new(*src)
 	}
-	if *dst == nil || *src > **dst {
-		v := *src
-		*dst = &v
-	}
-	return tokenCount(src) != nil
-}
-
-func (s *geminiInteractionsState) usage() llm.Usage {
-	if !s.hasUsage {
-		return llm.Usage{}
-	}
-	return mapGeminiInteractUsage(&s.rawUsage)
 }
 
 func (s *geminiInteractionsState) requireStepIndex(msg geminiInteractEvent, eventName string) (int, error) {
@@ -469,7 +445,19 @@ func (s *geminiInteractionsState) initializeModelOutputStep(
 	return nil
 }
 
-func (s *geminiInteractionsState) handleStepDelta(msg geminiInteractEvent, onEvent func(llm.StreamEvent) error) error {
+func (delta geminiInteractDelta) madeProgress() bool {
+	return extractGeminiThoughtDelta(delta) != "" || delta.Signature != "" || len(delta.Arguments) > 2 ||
+		isGeminiMediaContentType(delta.Type) || strings.HasSuffix(delta.Type, "_annotation_delta")
+}
+
+func (s *geminiInteractionsState) handleStepDelta(msg geminiInteractEvent, progress func(), onEvent func(llm.StreamEvent) error) error {
+	rawDelta := jsontext.Value(bytes.TrimSpace(msg.RawDelta))
+	var delta geminiInteractDelta
+	decodeErr := json.Unmarshal(rawDelta, &delta)
+	if progress != nil && decodeErr == nil && delta.madeProgress() {
+		progress()
+	}
+	// Count progress before validation, but retain index and usage precedence.
 	idx, err := s.requireStepIndex(msg, "step.delta")
 	if err != nil {
 		return err
@@ -477,13 +465,11 @@ func (s *geminiInteractionsState) handleStepDelta(msg geminiInteractEvent, onEve
 	if msg.Metadata != nil && msg.Metadata.TotalUsage != nil {
 		s.mergeUsage(msg.Metadata.TotalUsage)
 	}
-	rawDelta := jsontext.Value(bytes.TrimSpace(msg.RawDelta))
 	if len(rawDelta) == 0 || bytes.Equal(rawDelta, []byte("null")) {
 		return protocolViolationError(llm.ProtocolGeminiInteractions, "gemini step.delta missing delta payload", s.responseStarted)
 	}
-	var delta geminiInteractDelta
-	if err := json.Unmarshal(rawDelta, &delta); err != nil {
-		return err
+	if decodeErr != nil {
+		return decodeErr
 	}
 	if delta.Metadata != nil && delta.Metadata.TotalUsage != nil {
 		s.mergeUsage(delta.Metadata.TotalUsage)
@@ -844,47 +830,46 @@ func (s *geminiInteractionsState) flushAllRemainingCompleted(onEvent func(llm.St
 }
 
 func (s *geminiInteractionsState) handleComplete(msg geminiInteractEvent, onEvent func(llm.StreamEvent) error) error {
-	if err := s.captureInteractionMeta(msg, onEvent); err != nil {
+	if err := s.captureInteractionMeta(msg); err != nil {
 		return err
-	}
-	if len(s.steps) > 0 {
-		return streamTruncatedError(llm.ProtocolGeminiInteractions, "gemini interaction.completed arrived with unclosed steps")
 	}
 	reason, err := s.validateTerminalInteractionStatus(msg)
 	if err != nil {
 		return err
 	}
+	if err := s.publishContinuation(onEvent); err != nil {
+		return err
+	}
 	if err := s.flushAllRemainingCompleted(onEvent); err != nil {
 		return err
 	}
-	if s.hasUsage {
-		if err := onEvent(llm.UsageEvent{Usage: s.usage()}); err != nil {
-			return err
-		}
-	}
-	if err := onEvent(llm.CompletedEvent{FinishReason: reason}); err != nil {
+	u := s.usage()
+	if err := emitCompletion(onEvent, reason, u, u != (llm.Usage{})); err != nil {
 		return err
 	}
 	s.finishReason = reason
-	s.emittedFinish = true
 	return errStreamDone
 }
 
 func (s *geminiInteractionsState) validateTerminalInteractionStatus(msg geminiInteractEvent) (llm.FinishReason, error) {
-	status, err := resolveGeminiEventStatus(msg, s.responseStarted)
+	status, err := resolveGeminiEventStatus(msg)
 	if err != nil {
 		return "", err
 	}
 	switch status {
 	case "completed", "requires_action":
+		s.responseStarted = true
 		if msg.Error != nil || msg.Interaction != nil && msg.Interaction.Error != nil {
 			return "", protocolViolationError(llm.ProtocolGeminiInteractions, "gemini interaction.completed reported success with an embedded error", s.responseStarted)
+		}
+		if len(s.steps) > 0 {
+			return "", streamTruncatedError(llm.ProtocolGeminiInteractions, "gemini interaction.completed arrived with unclosed steps")
 		}
 		return s.validateSuccessTerminalStatus(status)
 	case "failed", "cancelled", "canceled", wireStatusIncomplete:
 		return "", s.buildTerminalFailureError(status, msg)
 	default:
-		return "", protocolViolationError(llm.ProtocolGeminiInteractions, "gemini interaction.completed carried missing or unexpected status "+status, s.responseStarted)
+		return "", protocolViolationError(llm.ProtocolGeminiInteractions, "gemini interaction.completed carried missing or unexpected status "+status, true)
 	}
 }
 
@@ -908,10 +893,12 @@ func (s *geminiInteractionsState) validateSuccessTerminalStatus(status string) (
 }
 
 func (s *geminiInteractionsState) buildTerminalFailureError(status string, msg geminiInteractEvent) error {
-	if msg.Interaction != nil && msg.Interaction.Error != nil {
-		return streamProtocolError(llm.ProtocolGeminiInteractions, msg.Interaction.Error, errorClassificationCtx{
+	output, thoughts := s.rawUsage.TotalOutputTokens, s.rawUsage.TotalThoughtTokens
+	accepted := s.responseStarted || output != nil && *output > 0 || thoughts != nil && *thoughts > 0
+	if body := extractGeminiErrorBody(msg); body != nil {
+		return streamProtocolError(llm.ProtocolGeminiInteractions, body, errorClassificationCtx{
 			hasContinuation: s.hasContinuation,
-			responseStarted: s.responseStarted,
+			responseStarted: accepted,
 		})
 	}
 	return &llm.ProtocolError{
@@ -919,7 +906,7 @@ func (s *geminiInteractionsState) buildTerminalFailureError(status string, msg g
 		Code:             "interaction_" + status,
 		Message:          "gemini interaction ended with terminal status " + status,
 		Retryable:        status == "failed" || status == wireStatusIncomplete,
-		OutcomeUncertain: s.responseStarted,
+		OutcomeUncertain: accepted,
 	}
 }
 
@@ -1263,7 +1250,7 @@ func extractGeminiStepParts(raw jsontext.Value) string {
 	return strings.Join(texts, "\n\n")
 }
 
-func buildGeminiInteractionRequest(model string, req llm.StreamRequest) (geminiInteractionRequest, error) {
+func buildGeminiInteractionRequest(req llm.StreamRequest) (geminiInteractionRequest, error) {
 	continuationID := strings.TrimSpace(req.ContinuationID)
 	if req.Store != nil && !*req.Store && continuationID != "" {
 		return geminiInteractionRequest{}, apperr.FieldError(
@@ -1274,13 +1261,13 @@ func buildGeminiInteractionRequest(model string, req llm.StreamRequest) (geminiI
 			"omit continuation_id when store is false",
 		)
 	}
-	thinkingLevel := mapGeminiThinkingLevel(req.ReasoningEffort)
+	thinkingLevel := string(domain.WireEffortLevel(llm.ProtocolGeminiInteractions, req.ReasoningEffort))
 	input, err := encodeGeminiInteractionInput(req.Input, continuationID != "")
 	if err != nil {
 		return geminiInteractionRequest{}, err
 	}
 	out := geminiInteractionRequest{
-		Model:                 model,
+		Model:                 req.Model,
 		SystemInstruction:     req.SystemPrompt,
 		PreviousInteractionID: continuationID,
 		Store:                 req.Store,
@@ -1307,23 +1294,6 @@ func buildGeminiInteractionRequest(model string, req llm.StreamRequest) (geminiI
 		})
 	}
 	return out, nil
-}
-
-func mapGeminiThinkingLevel(e llm.ReasoningEffort) string {
-	switch e {
-	case "", llm.ReasoningEffortNone, llm.ReasoningEffortAuto:
-		return ""
-	case llm.ReasoningEffortMinimal:
-		return "minimal"
-	case llm.ReasoningEffortLow:
-		return "low"
-	case llm.ReasoningEffortMedium:
-		return "medium"
-	case llm.ReasoningEffortHigh, llm.ReasoningEffortXHigh, llm.ReasoningEffortMax:
-		return "high"
-	default:
-		return ""
-	}
 }
 
 func encodeGeminiInteractionInput(items []llm.InputItem, hasContinuation bool) ([]any, error) {
@@ -1463,10 +1433,8 @@ func encodeGeminiFunctionResultStep(item llm.ToolResultItem) map[string]any {
 	return step
 }
 
-func mapGeminiInteractUsage(u *geminiInteractUsage) llm.Usage {
-	if u == nil {
-		return llm.Usage{}
-	}
+func (s *geminiInteractionsState) usage() llm.Usage {
+	u := &s.rawUsage
 	inputTokens := tokenCount(u.TotalInputTokens)
 	outputTokens := tokenCount(u.TotalOutputTokens)
 	cachedTokens := tokenCount(u.TotalCachedTokens)
@@ -1480,6 +1448,6 @@ func mapGeminiInteractUsage(u *geminiInteractUsage) llm.Usage {
 		OutputTokens:    outputTokens,
 		CachedTokens:    cachedTokens,
 		ReasoningTokens: reasoningTokens,
-		TotalTokens:     totalTokens(u.TotalTokens, inputTokens, outputTokens),
+		TotalTokens:     tokenCount(u.TotalTokens),
 	}
 }

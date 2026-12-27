@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +34,39 @@ func TestUsageBase(t *testing.T) {
 	}
 }
 
+// A transparent checkpoint preserves the window even when every item looks
+// identical and the processing cut separates two unanswered inputs.
+func TestCheckpointProjectionIdentity(t *testing.T) {
+	t.Parallel()
+	s := switchStep()
+	const size = 3
+	for cut := range size + 1 {
+		for mask := range 1 << (size + 1) {
+			var w replayWindow
+			for i := range size {
+				w.items = append(w.items, llm.MessageItem{Role: llm.RoleUser, Text: "x"})
+				if mask&(1<<i) != 0 {
+					w.markInput(i + 1)
+				}
+				if i+1 == cut {
+					w.setProcessed(cut)
+				}
+			}
+			w.afterFailure = w.unansweredAt != 0 && mask&(1<<size) != 0
+			want := w
+			want.items = slices.Clone(w.items)
+			point, err := s.rewriteWindow(&w, new(mediaKeys))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.projectWindow(replayInput{records: appendReplayGroup(t, nil, point)}, nil)
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("cut %d mask %b: %+v became %+v, %v", cut, mask, want, got, err)
+			}
+		}
+	}
+}
+
 func TestReplayToolBatchBoundaries(t *testing.T) {
 	t.Parallel()
 	s := step{profile: llm.ModelProfile{
@@ -52,7 +86,7 @@ func TestReplayToolBatchBoundaries(t *testing.T) {
 		{CommitIndex: 4, Payload: domain.CompletedToolPayload{Call: b2.ToolCall()}},
 		{CommitIndex: 5, Payload: domain.CompletedToolPayload{Call: a2.ToolCall()}},
 	}
-	w, err := s.project(records, "", true, nil)
+	w, err := s.project(replayInput{records: records}, true, nil)
 	if err != nil || w.processed != 2 || w.metered != 4 || w.pending() != 4 {
 		t.Fatalf("latest batch must stay intact, but only results are unmetered: %+v, %v", w, err)
 	}
@@ -71,10 +105,10 @@ func TestReplayToolBatchBoundaries(t *testing.T) {
 
 	// An empty response consumes the results. The budget still cuts inside the second batch.
 	s.Usage.CommitIndex, s.Usage.PartIndex = 6, 1
-	done, err := s.project(append(records,
+	done, err := s.project(replayInput{records: append(records,
 		domain.CommitRecord{CommitIndex: 6, PartIndex: 0, Payload: domain.CompletedSuccessPayload{}},
 		s.Usage,
-	), "", true, nil)
+	)}, true, nil)
 	if err != nil || done.pending() != 0 || done.metered != 6 {
 		t.Fatalf("empty response left outstanding input: %+v, %v", done, err)
 	}
@@ -96,7 +130,7 @@ func TestReplayToolBatchBoundaries(t *testing.T) {
 		Summary: "first batch", RetainedItems: tail, PendingSuffix: domain.PendingSuffix{PendingItems: 1},
 	}}
 	s.Usage.CommitIndex, s.Usage.PartIndex = 7, 1
-	again, err := s.project([]domain.CommitRecord{s.Checkpoint, s.Usage}, "", false, nil)
+	again, err := s.project(replayInput{records: []domain.CommitRecord{s.Checkpoint, s.Usage}}, false, nil)
 	if err != nil || again.compacted != 1 || again.metered != 0 || again.pending() != 1 ||
 		!reflect.DeepEqual(again.items[1:], append(w.items[2:], unanswered)) {
 		t.Fatalf("summary did not preserve the completed batch and new input: %+v, %v", again, err)
@@ -142,7 +176,7 @@ func TestSummaryMessagesBoundary(t *testing.T) {
 		Summary: "older\n\"note\"", RetainedItems: retained,
 		PendingItems: 2, ProgressOffsets: []int{1},
 	}
-	w, err := s.project([]domain.CommitRecord{{CommitIndex: 1, Payload: point}}, "", true, nil)
+	w, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 1, Payload: point}}}, true, nil)
 	if err != nil || w.compacted != 1 || w.processed != 2 || w.pending() != 2 {
 		t.Fatalf("old checkpoint: %+v, %v", w, err)
 	}
@@ -174,7 +208,7 @@ func TestSummaryMessagesBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := domain.CompactionSummaryPayload{Summary: "new", RetainedItems: tail.items, PendingSuffix: tail.PendingSuffix}
-	again, err := s.project([]domain.CommitRecord{{CommitIndex: 2, Payload: next}}, "", false, nil)
+	again, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 2, Payload: next}}}, false, nil)
 	if err != nil || again.processed != 1 || again.pending() != 2 || !reflect.DeepEqual(again.progress, []int{2}) ||
 		!reflect.DeepEqual(again.items[1:], items[1:]) {
 		t.Fatalf("updated summary changed the pending suffix: %+v, %v", again, err)
@@ -212,11 +246,11 @@ func TestReplayProgressIsNotInput(t *testing.T) {
 		{CommitIndex: 1, Payload: domain.ProgressNotePayload{Message: "saved"}},
 		{CommitIndex: 2, Payload: domain.ProgressNotePayload{Message: "notice", SystemNotice: true}},
 	}
-	live, err := s.project(records, "", false, nil)
+	live, err := s.project(replayInput{records: records}, false, nil)
 	if err != nil || len(live.items) != 0 {
 		t.Fatalf("progress leaked into inference: %+v, %v", live, err)
 	}
-	compact, err := s.project(records, "", true, nil)
+	compact, err := s.project(replayInput{records: records}, true, nil)
 	if err != nil || len(compact.items) != 1 || compact.pending() != 0 {
 		t.Fatalf("expected only completed progress: %+v, %v", compact, err)
 	}
@@ -258,7 +292,7 @@ func TestReplayProtocolAndCapabilities(t *testing.T) {
 			Settings: domain.LlmSettingsSnapshotPayload{Protocol: tc.cfg.Protocol()},
 			profile:  llm.ModelProfile{Protocol: tc.cfg.Protocol(), Capabilities: llm.CapabilitiesFor(tc.cfg)},
 		}
-		w, err := s.project(roleRecs, "", false, nil)
+		w, err := s.project(replayInput{records: roleRecs}, false, nil)
 		if err != nil {
 			t.Fatalf("%s: project() error: %v", tc.name, err)
 		}
@@ -331,7 +365,7 @@ func TestReplayProtocolAndCapabilities(t *testing.T) {
 				ProviderID: provA, Protocol: tc.cfg.Protocol(), Model: "m1", EndpointDigest: digestA,
 			}},
 		}
-		_, projErr := s.project(recs, "", false, nil)
+		_, projErr := s.project(replayInput{records: recs}, false, nil)
 		if (projErr != nil) != tc.wantErr {
 			t.Fatalf("%s: project() err = %v, wantErr = %t", tc.name, projErr, tc.wantErr)
 		}

@@ -19,7 +19,7 @@ func (t *turn) appendProgress(ctx context.Context, id, text string) error {
 	if err != nil {
 		return err
 	}
-	return t.locked(ctx, t.store, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+	return t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
 		return statemachine.AppendProgressTx(ctx, tx, t.store, current, id, note)
 	})
 }

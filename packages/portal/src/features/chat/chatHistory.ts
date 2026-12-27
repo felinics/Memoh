@@ -5,6 +5,7 @@ import {
   createClient,
   parseApiError,
   shouldRetryApiError,
+  withPassiveSessionActivity,
   type ChatPosition,
   type ConversationState,
   type GetConversationRequest,
@@ -16,6 +17,8 @@ import {
   onlineManager,
   useQuery,
   useQueryClient,
+  type InfiniteData,
+  type QueryClient,
   type QueryKey,
   type QueryObserverResult,
 } from '@tanstack/react-query';
@@ -42,6 +45,52 @@ export const firstSendWindow = 3 * directoryRefreshInterval;
 
 export function chatConversationsKey({ tenantId, userId }: Principal) {
   return [...portalQueryKeys.currentTenant(tenantId), 'chatConversations', userId] as const;
+}
+
+// Only a synchronous start identifies a background fetch. Pages and retries
+// share its signal; a paused start or an unrelated fetch stays interactive.
+export function useReadActivity() {
+  const background = useRef<AbortSignal | 'starting' | undefined>(undefined);
+  return {
+    start<T>(read: () => T) {
+      background.current = 'starting';
+      try {
+        return read();
+      } finally {
+        if (background.current === 'starting') background.current = undefined;
+      }
+    },
+    passive(signal: AbortSignal) {
+      if (background.current === 'starting') background.current = signal;
+      return background.current === signal;
+    },
+    interact() {
+      background.current = undefined;
+    },
+  };
+}
+
+// An append clears Query's invalidation bit without reading the first page.
+// Count deferred refreshes on the cache entry, not on a particular chat route.
+const directoryRefreshes = new WeakMap<object, number>();
+
+export function directoryHead(client: QueryClient, queryKey: QueryKey) {
+  const query = client.getQueryCache().find<InfiniteData<{ refresh: number }>>({ queryKey, exact: true });
+  const refresh = query ? (directoryRefreshes.get(query) ?? 0) : 0;
+  return { query, refresh, pending: refresh > (query?.state.data?.pages[0]?.refresh ?? 0) };
+}
+
+function refreshDirectory(client: QueryClient, principal: Principal) {
+  const queryKey = chatConversationsKey(principal);
+  const { query, refresh, pending } = directoryHead(client, queryKey);
+  if (!query) return;
+  const { fetchMeta, fetchStatus, status } = query.state;
+  const busy = fetchStatus !== 'idle' || status === 'error';
+  if (pending || (busy && fetchMeta?.fetchMore?.direction === 'forward')) {
+    directoryRefreshes.set(query, refresh + 1);
+    if (busy) return;
+  }
+  void client.invalidateQueries({ queryKey, exact: true });
 }
 
 export function chatOptions({ tenantId }: Principal, signal: AbortSignal) {
@@ -123,7 +172,15 @@ function needsStateCheck(a: Activity, b: Activity, source: 'update' | 'check' = 
       return true;
   }
   if (!a.activeMessageId) return (a.phase === 'failed') !== (b.phase === 'failed');
-  return a.phase !== 'cancelling' && b.phase !== 'cancelling' && a.canAppend !== b.canAppend;
+  const stopping = a.phase === 'cancelling';
+  if (stopping !== (b.phase === 'cancelling')) return false;
+  if (!stopping && a.canAppend !== b.canAppend) return true;
+  if (source === 'check') return false;
+  // The owner can be acknowledged without moving the head. Follow-ups can
+  // only grow at the tail; while stopping, even growth can be a stale queue.
+  const next = a.pending.filter((item) => item.messageId !== a.activeMessageId);
+  const saved = b.pending.filter((item) => item.messageId !== b.activeMessageId);
+  return (stopping && next.length !== saved.length) || saved.some((item, i) => item.messageId !== next[i]?.messageId);
 }
 
 function behind(a: Clocks, b: Clocks) {
@@ -162,17 +219,21 @@ export async function readForTenant<T>(
 }
 
 type Page = GetConversationResponse & { state: ConversationState };
+type WindowRead = { session: ChatSession; signal: AbortSignal; passive?: boolean };
 
 async function page(
-  session: ChatSession,
-  signal: AbortSignal,
+  read: WindowRead,
   selection: Partial<
     Pick<GetConversationRequest, 'before' | 'expectedRevertClock' | 'knownHeadCommitIndex' | 'checkMessageIds'>
   >,
 ): Promise<Page> {
+  const { session, signal, passive } = read;
   const { before } = selection;
   const result = await readForTenant(session, signal, (options) =>
-    chatClient.getConversation({ ...selection, conversationId: session.conversationId }, options),
+    chatClient.getConversation(
+      { ...selection, conversationId: session.conversationId },
+      passive ? withPassiveSessionActivity(options) : options,
+    ),
   );
   const { state } = result;
   if (state?.conversationId !== session.conversationId) throw new Error('Invalid conversation state');
@@ -181,7 +242,7 @@ async function page(
   }
   if (result.unchanged || result.items.length || !result.nextBefore) return { ...result, state };
   // An empty visible page can still have an earlier raw anchor.
-  const previous = await page(session, signal, { expectedRevertClock: state.revertClock, before: result.nextBefore });
+  const previous = await page(read, { expectedRevertClock: state.revertClock, before: result.nextBefore });
   if (previous.state.revertClock !== state.revertClock) throw new Error('Conversation changed during paging');
   return { ...result, state, items: previous.items, nextBefore: previous.nextBefore };
 }
@@ -204,15 +265,14 @@ function prepend(base: Pick<ConversationView, 'items' | 'nextBefore' | 'headComm
 }
 
 async function latest(
-  session: ChatSession,
-  signal: AbortSignal,
+  read: WindowRead,
   saved: Conversation | undefined,
   completedClock?: bigint,
   checkMessageIds?: string[],
 ): Promise<Conversation> {
   let head: Page;
   try {
-    head = await page(session, signal, {
+    head = await page(read, {
       expectedRevertClock: saved?.revertClock,
       knownHeadCommitIndex: saved?.headCommitIndex,
       checkMessageIds,
@@ -220,10 +280,11 @@ async function latest(
   } catch (error) {
     const code = parseApiError(error).code;
     // Only a read started before directory publication can miss admission.
-    if (code === 'agentcore.session_not_found' && !session.listed && !saved?.turnClock && !completedClock) return null;
+    if (code === 'agentcore.session_not_found' && !read.session.listed && !saved?.turnClock && !completedClock)
+      return null;
     if (!saved || code !== 'agentcore.clock_conflict') throw error;
     // A revert invalidates both the cursor and the conditional head.
-    head = await page(session, signal, { checkMessageIds });
+    head = await page(read, { checkMessageIds });
   }
 
   const { state, recordedMessageIds } = head;
@@ -270,33 +331,48 @@ function publish(base: unknown, incoming: unknown, observed?: ConversationState)
 }
 
 type StateCheck = {
-  signal: AbortSignal;
-  request: Promise<ConversationState>;
-  intervening?: Activity;
-  trailing?: Promise<ConversationState>;
+  windowSignal?: AbortSignal;
+  request: Promise<ConversationState | undefined>;
+  observed?: ConversationState;
+  window?: ConversationView;
+  repeat?: boolean;
 };
+
+type Refresh = 'manual' | 'background' | 'observe';
 
 type RefreshSlot = {
   queryKey: QueryKey;
   observed?: ConversationState;
+  window?: ConversationView;
   checking?: StateCheck;
   reading?: {
+    signal: AbortSignal;
+    publishing: boolean;
     atStart?: ConversationState;
     trailing?: Promise<QueryObserverResult<Conversation>>;
-    force?: boolean;
+    demand?: Exclude<Refresh, 'observe'>;
   };
   lastHead?: ConversationView;
 };
 
 class ObservationEnded extends Error {}
 
-export function retryRead(attempt: number, error: unknown) {
+function terminalRead({ kind, status }: ReturnType<typeof parseApiError>) {
+  return kind !== 'rate_limited' && status >= 400 && status < 500 && status !== 408;
+}
+
+function retryHistory(attempt: number, error: unknown) {
+  const parsed = parseApiError(error);
+  return !terminalRead(parsed) && shouldRetryApiError(attempt, parsed);
+}
+
+export function retryStream(attempt: number, error: unknown) {
   if (error instanceof ObservationEnded) return true;
-  const { code, kind, status } = parseApiError(error);
-  if (code === 'rpc.canceled') return true;
-  if (kind === 'rate_limited') return shouldRetryApiError(attempt, error);
-  if (status >= 400 && status < 500 && status !== 408) return false;
-  return kind === 'network' || kind === 'timeout' || kind === 'dependency' || shouldRetryApiError(attempt, error);
+  const parsed = parseApiError(error);
+  if (parsed.code === 'rpc.canceled') return true;
+  if (terminalRead(parsed)) return false;
+  const { kind } = parsed;
+  return kind === 'network' || kind === 'timeout' || kind === 'dependency' || shouldRetryApiError(attempt, parsed);
 }
 
 export function useChatHistory(
@@ -307,6 +383,7 @@ export function useChatHistory(
 ) {
   const { tenantId, userId, conversationId, resume } = session;
   const client = useQueryClient();
+  const activity = useReadActivity();
   const queryKey = useMemo(
     () => [...portalQueryKeys.currentTenant(tenantId), 'chat', userId, conversationId],
     [tenantId, userId, conversationId],
@@ -332,37 +409,60 @@ export function useChatHistory(
 
   // A check covers only conflicts known at its start. The other reader can
   // publish meanwhile, or require one fresh sample behind the active request.
-  async function checkState(slot: RefreshSlot, signal: AbortSignal): Promise<ConversationState> {
-    const activeCheck = slot.checking;
-    if (activeCheck) {
-      activeCheck.trailing ??= activeCheck.request
-        .catch((error: unknown) => {
-          // Only cancellation belongs to the other reader. Both queries must
-          // apply their normal retry policy to a failed state read.
-          if (!activeCheck.signal.aborted) throw error;
-        })
-        .then(() => checkState(slot, signal));
-      return activeCheck.trailing;
-    }
+  function startCheck(slot: RefreshSlot, signal: AbortSignal, windowSignal?: AbortSignal): StateCheck {
+    // Observation is passive. Recheck the participating window at dispatch:
+    // a manual refresh can join a background read before the trailing check.
+    const passive = !windowSignal || windowSignal.aborted || activity.passive(windowSignal);
     const check: StateCheck = {
-      signal,
+      windowSignal,
+      observed: slot.observed,
+      window: slot.window,
       request: readForTenant(session, signal, async (options) => {
-        const { state } = await observationClient.getConversationState({ conversationId }, options);
+        const { state } = await observationClient.getConversationState(
+          { conversationId },
+          passive ? withPassiveSessionActivity(options) : options,
+        );
         if (state?.conversationId !== conversationId) throw new Error('Invalid conversation state');
         return state;
+      }).catch((error: unknown) => {
+        // Only cancellation belongs to one reader. Both must see a failed check.
+        if (!signal.aborted) throw error;
+        return undefined;
       }),
     };
     slot.checking = check;
-    let state: ConversationState;
-    try {
-      state = await check.request;
-    } finally {
-      slot.checking = undefined;
+    return check;
+  }
+
+  async function checkState(
+    slot: RefreshSlot,
+    signal: AbortSignal,
+    source: 'window' | 'observed',
+    accept: (state: ConversationState) => void,
+  ) {
+    const windowSignal = source === 'window' ? signal : undefined;
+    let check = slot.checking;
+    if (check) {
+      check.repeat = true;
+      if (windowSignal) check.windowSignal = windowSignal;
+    } else check = startCheck(slot, signal, windowSignal);
+    const other = source === 'window' ? 'observed' : 'window';
+    for (;;) {
+      let state: ConversationState | undefined;
+      try {
+        state = await check.request;
+      } finally {
+        if (slot.checking === check) slot.checking = undefined;
+      }
+      signal.throwIfAborted();
+      if (slot !== binding() || !currentTenant(session)) throw new DOMException('Chat session changed', 'AbortError');
+      const evidence = slot[other];
+      // The first surviving waiter starts the next sample, the other joins it.
+      if (state && !check.repeat && !slot.checking) {
+        if (!evidence || evidence === check[other] || !needsStateCheck(state, evidence, 'check')) return accept(state);
+      }
+      check = slot.checking ?? startCheck(slot, signal, check.windowSignal);
     }
-    if (check.intervening && needsStateCheck(state, check.intervening, 'check')) {
-      return check.trailing ?? checkState(slot, signal);
-    }
-    return state;
   }
 
   const history = useQuery<Conversation>({
@@ -371,28 +471,29 @@ export function useChatHistory(
       const slot = binding();
       if (!slot) throw new DOMException('Chat session changed', 'AbortError');
       const atStart = slot.observed;
-      slot.reading = { atStart };
+      const reading = { atStart, signal, publishing: false };
+      slot.reading = reading;
       const base = cached();
       const changed = base && atStart && atStart.revertClock > base.revertClock;
       const view = await latest(
-        session,
-        signal,
+        { session, signal, passive: activity.passive(signal) },
         changed ? undefined : base,
         pending.current?.completedClock,
         unconfirmedIds?.(),
       );
+      signal.throwIfAborted();
+      if (!view || slot !== binding() || !currentTenant(session)) return view;
+      slot.window = view;
       const during = slot.observed;
-      if (view && during && during !== atStart && needsStateCheck(view, during)) {
-        const state = await checkState(slot, signal);
-        if (slot === binding() && !behind(state, view) && (!slot.observed || !behind(state, slot.observed))) {
-          slot.observed = keepStop(state, slot.observed);
-          if (!sameHead(state, view)) void reload(false);
-        }
-      } else if (view && slot.checking) {
-        // A new read can see idle again after a short-lived admission. Even
-        // identical fields are new evidence; loading an older page is not.
-        slot.checking.intervening = view;
-      }
+      if (during && during !== atStart && needsStateCheck(during, view)) {
+        await checkState(slot, signal, 'window', (state) => {
+          if (!behind(state, view) && (!slot.observed || !behind(state, slot.observed))) {
+            slot.observed = keepStop(state, slot.observed);
+            if (!sameHead(state, view)) void reload('observe');
+          }
+          reading.publishing = true;
+        });
+      } else reading.publishing = true;
       return view;
     },
     structuralSharing: (previous, incoming) => {
@@ -400,7 +501,7 @@ export function useChatHistory(
       return publish(previous, incoming, slot?.observed !== slot?.reading?.atStart ? slot?.observed : undefined);
     },
     enabled: (query) => (resume && draft !== queryKey) || listed || !!query.state.data,
-    retry: retryRead,
+    retry: retryHistory,
     retryDelay: apiRetryDelay,
     refetchOnReconnect: (query) => query.state.status !== 'error',
     refetchOnWindowFocus: false,
@@ -434,26 +535,30 @@ export function useChatHistory(
     }
     // Switching away can miss admission or completion. Skip only an up-to-date first read.
     if (!previous && directoryItem?.turnClock === head.turnClock && directoryItem.turnOpen === head.turnOpen) return;
-    void client.invalidateQueries({ queryKey: chatConversationsKey({ tenantId, userId }), exact: true });
+    refreshDirectory(client, { tenantId, userId });
   }, [client, directoryItem, history.data, tenantId, userId, queryKey]);
 
   // TanStack serializes reads. Share one trailing request among notifications
   // that the active read cannot cover. A receipt always needs a read begun
   // after it arrived, even if the history position did not move.
   const read = () => history.refetch({ cancelRefetch: false });
-  function reload(force = true) {
+  const start = (source: Refresh) => (source === 'manual' ? read() : activity.start(read));
+  function reload(source: Refresh = 'manual') {
     const slot = binding();
     if (!slot || !currentTenant(session)) return Promise.resolve(history);
+    if (source === 'manual') activity.interact();
     const reading = slot.reading;
-    if (!reading || client.getQueryState(queryKey)?.fetchStatus === 'idle') return read();
-    reading.force ||= force;
+    if (!reading || client.getQueryState(queryKey)?.fetchStatus === 'idle') return start(source);
+    // A forced read subsumes a hint, and user activity takes precedence.
+    if (source !== 'observe' && reading.demand !== 'manual') reading.demand = source;
     reading.trailing ??= read().then((result) => {
       reading.trailing = undefined;
       if (slot !== active.current || !currentTenant(session)) return result;
       // A retry or revision change may have already started a covering read.
       if (reading !== slot.reading) return result.fetchStatus === 'idle' ? result : read();
-      const required = reading.force || !result.data || (slot.observed && behind(result.data, slot.observed));
-      return required && !result.isError ? read() : result;
+      if (result.isError) return result;
+      if (reading.demand) return start(reading.demand);
+      return !result.data || (slot.observed && behind(result.data, slot.observed)) ? start('observe') : result;
     });
     return reading.trailing;
   }
@@ -463,7 +568,7 @@ export function useChatHistory(
     enabled: listed || !!history.data,
     gcTime: 0,
     retryDelay: apiRetryDelay,
-    retry: retryRead,
+    retry: retryStream,
     refetchOnReconnect: (query) => query.state.status !== 'error',
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
@@ -475,24 +580,10 @@ export function useChatHistory(
       });
       try {
         return await readForTenant(session, signal, async (options) => {
-          const stream = observationClient.observe(
-            { conversationId },
-            { ...options, signal: AbortSignal.any([signal, connection.signal]) },
-          );
-          for await (const frame of stream) {
-            if (signal.aborted || connection.signal.aborted || slot !== active.current || !currentTenant(session))
-              break;
-            let state = frame.state;
-            if (state?.conversationId !== conversationId) throw new Error('Invalid conversation state');
-            setReconnecting(undefined);
-            const saved = cached();
-            if (saved && needsStateCheck(state, saved)) {
-              state = await checkState(slot, AbortSignal.any([signal, connection.signal]));
-              if (signal.aborted || connection.signal.aborted || slot !== active.current || !currentTenant(session))
-                break;
-            } else if (slot.checking) {
-              slot.checking.intervening = state;
-            }
+          const streamSignal = AbortSignal.any([signal, connection.signal]);
+          const current = () => !streamSignal.aborted && slot === binding() && currentTenant(session);
+          const stream = observationClient.observe({ conversationId }, { ...options, signal: streamSignal });
+          const accept = (state: ConversationState) => {
             const query = client.getQueryState<Conversation>(queryKey);
             const base = query?.data;
             const previous = slot.observed;
@@ -502,12 +593,12 @@ export function useChatHistory(
                 const stopped = keepStop(base, state);
                 if (stopped !== base) client.setQueryData(queryKey, stopped);
               }
-              continue;
+              return;
             }
             state = keepStop(state, base, previous);
             slot.observed = state;
             // A manual retry keeps the prior error until its data arrives.
-            if (!query || (query.status === 'error' && query.fetchStatus === 'idle')) continue;
+            if (!query || (query.status === 'error' && query.fetchStatus === 'idle')) return;
             if (base && sameHead(base, state)) {
               client.setQueryData<Conversation>(queryKey, project(state, base));
             } else if (
@@ -520,8 +611,28 @@ export function useChatHistory(
               if (!base) void client.cancelQueries({ queryKey, exact: true });
               void history.refetch({ cancelRefetch: true });
             } else {
-              void reload(false);
+              void reload('observe');
             }
+          };
+          for await (const { state } of stream) {
+            if (!current()) break;
+            // A resolved query function can still be waiting for cache publication.
+            // Join only that final handoff, never a page still awaiting a check.
+            const reading = slot.reading;
+            if (
+              reading?.publishing &&
+              !reading.signal.aborted &&
+              client.getQueryState(queryKey)?.fetchStatus === 'fetching'
+            ) {
+              await read();
+              if (!current()) break;
+            }
+            if (state?.conversationId !== conversationId) throw new Error('Invalid conversation state');
+            setReconnecting(undefined);
+            const saved = cached();
+            if (saved && needsStateCheck(state, saved)) {
+              await checkState(slot, streamSignal, 'observed', accept);
+            } else accept(state);
           }
           throw new ObservationEnded('Chat observation ended');
         });
@@ -544,12 +655,12 @@ export function useChatHistory(
     queryKey: [...queryKey, 'older', revision?.toString(), before?.commitIndex.toString(), before?.partIndex],
     enabled: false,
     gcTime: 0,
-    retry: retryRead,
+    retry: retryHistory,
     retryDelay: apiRetryDelay,
     queryFn: async ({ signal }) => {
       if (!before || revision === undefined) return null;
       try {
-        const { state, items, nextBefore } = await page(session, signal, { expectedRevertClock: revision, before });
+        const { state, items, nextBefore } = await page({ session, signal }, { expectedRevertClock: revision, before });
         return state.revertClock === revision ? { items, nextBefore, headCommitIndex: state.headCommitIndex } : null;
       } catch (error) {
         if (parseApiError(error).code === 'agentcore.clock_conflict') return null;

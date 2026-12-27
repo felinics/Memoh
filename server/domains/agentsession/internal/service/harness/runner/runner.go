@@ -69,13 +69,11 @@ type turn struct {
 	turns       *store.TurnStore
 	wakePending func(context.Context, store.TurnKey)
 	lease       store.TurnLease
-	// Only opening and settlement retain write authority after a user stop.
+	// Opening and settlement share the lease but allow a pending user stop.
 	store              *store.Store
-	owner              *store.Store
 	session            domain.Session
 	messageID          string
-	resultCode         string
-	notice             string
+	result             store.TurnResult
 	outcome            metrics.TurnOutcome
 	requests           int32
 	calls              int64
@@ -498,7 +496,6 @@ func (r *Runner) run(ctx context.Context, l store.TurnLease) (metrics.TurnOutcom
 		pool: r.pool, turns: r.turns, wakePending: r.wakePending, models: r.models,
 		lease: l, interrupt: interrupt,
 		store: r.store.WithLease(l.Token),
-		owner: r.store.WithLease(l.Token),
 	}
 	var watchers sync.WaitGroup
 	defer func() {
@@ -532,9 +529,6 @@ func (r *Runner) run(ctx context.Context, l store.TurnLease) (metrics.TurnOutcom
 	watchers.Go(func() { t.listen(live, sub, revoke) })
 	if err := t.execute(live, work); err != nil {
 		return metrics.TurnOutcomeHandoff, err
-	}
-	if t.outcome == "" {
-		return metrics.TurnOutcomeCompleted, nil
 	}
 	return t.outcome, nil
 }

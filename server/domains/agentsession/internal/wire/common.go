@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,6 +101,7 @@ type Options struct {
 type Executor struct {
 	allowInsecure     bool
 	requestTimeout    time.Duration
+	headerTimeout     time.Duration
 	streamIdleTimeout time.Duration
 	overrideClient    *http.Client
 	officialClient    *http.Client
@@ -138,11 +140,11 @@ type errorClassificationCtx struct {
 	responseStarted bool
 }
 
-// Idle accounting is independent of acceptance. Even a frame that buys no
-// more read time must reach the adapter for validation and retry decisions.
-type sseProgress struct {
-	created bool
-	status  string
+type streamProgress func()
+
+type postBody struct {
+	io.Reader
+	close func() error
 }
 
 type idleTimeoutReader struct {
@@ -176,6 +178,7 @@ func NewExecutor(opts Options) *Executor {
 	exec := &Executor{
 		allowInsecure:     opts.AllowInsecureCustomBaseURL,
 		requestTimeout:    reqTimeout,
+		headerTimeout:     hdrTimeout,
 		streamIdleTimeout: idleTimeout,
 		overrideClient:    opts.HTTPClient,
 	}
@@ -218,25 +221,30 @@ func (e *Executor) Stream(
 	if err != nil {
 		return llm.StreamResult{}, err
 	}
-	if err := checkProtocolReasoningOptions(target.Endpoint.Protocol, normReq); err != nil {
+	if err = checkProtocolReasoningOptions(target.Endpoint.Protocol, normReq); err != nil {
 		return llm.StreamResult{}, err
 	}
-	wrappedOnEvent := wrapConsumerCallback(onEvent)
-	if err := e.checkTargetURL(target); err != nil {
+	if err = e.checkTargetURL(target); err != nil {
 		return llm.StreamResult{}, err
 	}
+	var stream func(context.Context, domain.ResolvedTarget, llm.StreamRequest, func(llm.StreamEvent) error) (llm.StreamResult, error)
 	switch target.Endpoint.Protocol {
 	case llm.ProtocolResponses, llm.ProtocolDeepSeekResponses:
-		return e.streamResponses(ctx, target, normReq, wrappedOnEvent)
+		stream = e.streamResponses
 	case llm.ProtocolChatCompletions:
-		return e.streamChatCompletions(ctx, target, normReq, wrappedOnEvent)
+		stream = e.streamChatCompletions
 	case llm.ProtocolMessages:
-		return e.streamAnthropic(ctx, target, normReq, wrappedOnEvent)
+		stream = e.streamAnthropic
 	case llm.ProtocolGeminiInteractions:
-		return e.streamGeminiInteractions(ctx, target, normReq, wrappedOnEvent)
+		stream = e.streamGeminiInteractions
 	default:
 		return llm.StreamResult{}, apperr.FieldError(llm.CodeProviderInvalidInput, "unsupported LLM protocol", "protocol", apperr.ViolationInvalidEnum, "unsupported LLM protocol")
 	}
+	normReq.Model, err = validateNonEmptyModel(normReq.Model, target)
+	if err != nil {
+		return llm.StreamResult{}, err
+	}
+	return stream(ctx, target, normReq, wrapConsumerCallback(onEvent))
 }
 
 func checkStreamCapabilities(caps llm.ProviderCapabilities, req llm.StreamRequest) error {
@@ -563,13 +571,6 @@ func sumTokens(a, b *int64) *int64 {
 	return &sum
 }
 
-func totalTokens(reported, input, output *int64) *int64 {
-	if total := tokenCount(reported); total != nil {
-		return total
-	}
-	return sumTokens(input, output)
-}
-
 func effectiveMessageParts(item llm.MessageItem) []llm.ContentPart {
 	if len(item.Parts) > 0 {
 		return item.Parts
@@ -597,7 +598,7 @@ func joinTextParts(parts []llm.ContentPart) string {
 }
 
 func toDataURL(mimeType, b64 string) string {
-	if strings.HasPrefix(b64, "data:") {
+	if len(b64) >= 5 && strings.EqualFold(b64[:5], "data:") {
 		return b64
 	}
 	mt := strings.TrimSpace(mimeType)
@@ -659,31 +660,85 @@ func (e *Executor) doJSONPost(
 		}
 	}
 
-	resp, err := e.httpClient(target.Endpoint.IsCustomBaseURL).Do(httpReq)
+	resp, err := e.postUntilHeaders(httpReq, target.Endpoint)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, e.readProtocolError(target.Endpoint.Protocol, resp, hasContinuation)
+		return nil, e.readProtocolError(ctx, target.Endpoint.Protocol, resp, hasContinuation)
 	}
 	return resp, nil
 }
 
-func (e *Executor) errorBodyTimeout() time.Duration {
-	if e.streamIdleTimeout > 0 && e.requestTimeout > 0 {
-		return min(e.streamIdleTimeout, e.requestTimeout)
+func (b *postBody) Close() error { return b.close() }
+
+// Transport.ResponseHeaderTimeout starts after the upload. Start one shared
+// budget on the first connection instead, then hand off to the body reader.
+func (e *Executor) postUntilHeaders(req *http.Request, ep domain.ResolvedEndpoint) (*http.Response, error) {
+	parent := req.Context()
+	ctx, cancel := context.WithCancelCause(parent)
+	var mu sync.Mutex
+	var deadline time.Time
+	var timer *time.Timer
+	handedOff := false
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
+		mu.Lock()
+		defer mu.Unlock()
+		if handedOff || timer != nil {
+			return
+		}
+		deadline = time.Now().Add(e.headerTimeout)
+		timer = time.AfterFunc(time.Until(deadline), func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if !handedOff {
+				cancel(context.DeadlineExceeded)
+			}
+		})
+	}}
+	resp, err := e.httpClient(ep.IsCustomBaseURL).Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
+	mu.Lock()
+	handedOff = true
+	if timer != nil {
+		timer.Stop()
 	}
-	if e.streamIdleTimeout > 0 {
-		return e.streamIdleTimeout
+	parentErr := parent.Err()
+	expired := timer != nil && !time.Now().Before(deadline)
+	mu.Unlock()
+
+	if parentErr != nil || expired {
+		cancel(cmp.Or(parentErr, context.DeadlineExceeded))
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		if parentErr != nil {
+			return nil, parentErr
+		}
+		return nil, &llm.ProtocolError{
+			Protocol: ep.Protocol, Message: "upstream upload or response headers timed out",
+			Retryable: true, OutcomeUncertain: true, Err: context.DeadlineExceeded,
+		}
 	}
-	if e.requestTimeout > 0 {
-		return e.requestTimeout
+	if err != nil {
+		cancel(err)
+		return nil, err
 	}
-	return defaultRequestTimeout
+	body := resp.Body
+	resp.Body = &postBody{Reader: body, close: sync.OnceValue(func() error {
+		defer cancel(nil)
+		return body.Close()
+	})}
+	return resp, nil
 }
 
-func (e *Executor) readProtocolError(protocol llm.Protocol, resp *http.Response, hasContinuation bool) *llm.ProtocolError {
-	reader := newIdleTimeoutReader(resp.Body, e.errorBodyTimeout())
+func (e *Executor) readProtocolError(ctx context.Context, protocol llm.Protocol, resp *http.Response, hasContinuation bool) *llm.ProtocolError {
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		_ = resp.Body.Close()
+		pe := protocolViolationError(protocol, "unexpected upstream protocol upgrade", false)
+		pe.StatusCode, pe.Err = resp.StatusCode, ctx.Err()
+		return pe
+	}
+	reader := newIdleTimeoutReader(resp.Body, min(e.streamIdleTimeout, e.requestTimeout))
 	defer func() { _ = reader.Close() }()
 	// Only a 429 permits replay. Probe one extra byte to distinguish EOF at
 	// the limit from a prefix that could be hiding output.
@@ -692,22 +747,66 @@ func (e *Executor) readProtocolError(protocol llm.Protocol, resp *http.Response,
 	if rateLimited {
 		limit++
 	}
-	body, readErr := io.ReadAll(io.LimitReader(reader, limit))
-	if reader.timedOut.Load() {
+	// Bound the whole read, not the silence between individual chunks. Read
+	// directly so bytes returned with the final error still count as output.
+	start := time.Now()
+	reader.arm(reader.timeout)
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, limit))
+	reader.disarm()
+	var budgetErr error
+	if reader.timedOut.Load() || time.Since(start) >= reader.timeout {
+		budgetErr = context.DeadlineExceeded
+	}
+	ctxErr := ctx.Err()
+	cause := errors.Join(readErr, ctxErr, budgetErr)
+	incomplete := readErr != nil || len(body) > maxErrorBodyBytes
+	body = body[:min(len(body), maxErrorBodyBytes)]
+	canceled := errors.Is(cause, context.Canceled)
+	if canceled || domain.IsTimeout(cause) {
+		code := ""
+		if !canceled && budgetErr != nil {
+			code = codeStreamIdleTimeout
+		}
 		return &llm.ProtocolError{
 			StatusCode:       resp.StatusCode,
 			Protocol:         protocol,
-			Code:             codeStreamIdleTimeout,
-			Message:          "upstream error response body exceeded idle timeout",
-			Retryable:        true,
-			OutcomeUncertain: rateLimited,
+			Code:             code,
+			Message:          "upstream error response body read interrupted",
+			Retryable:        !errors.Is(ctxErr, context.Canceled),
+			OutcomeUncertain: rateLimited || interruptedBodyHasOutput(protocol, body),
+			Err:              cause,
 		}
 	}
-	incomplete := readErr != nil || len(body) > maxErrorBodyBytes
-	return parseProtocolError(protocol, resp.StatusCode, body[:min(len(body), maxErrorBodyBytes)], errorClassificationCtx{
+	return parseProtocolError(protocol, resp.StatusCode, body, errorClassificationCtx{
 		hasContinuation: hasContinuation,
 		responseStarted: rateLimited && incomplete,
 	})
+}
+
+func interruptedBodyHasOutput(protocol llm.Protocol, body []byte) bool {
+	if !protocol.IsResponses() {
+		return false
+	}
+	if meta, _ := extractUpstreamError(body); meta.code != "" {
+		return responsesErrorMayHaveOutput(body)
+	}
+	// Without a rejection code, require positive evidence in a decodable
+	// element. A malformed sibling must not hide output in the same batch.
+	var items []jsontext.Value
+	if jsontext.Value(body).Kind() == '[' {
+		if json.Unmarshal(body, &items) != nil {
+			return false
+		}
+	} else {
+		items = []jsontext.Value{body}
+	}
+	for _, item := range items {
+		var msg responsesSSEPayload
+		if json.Unmarshal(item, &msg) == nil && msg.hasOutput() {
+			return true
+		}
+	}
+	return false
 }
 
 func wrapConsumerCallback(onEvent func(llm.StreamEvent) error) func(llm.StreamEvent) error {
@@ -798,51 +897,73 @@ func (r *idleTimeoutReader) disarm() {
 	}
 }
 
+func (p streamProgress) mark() {
+	if p != nil {
+		p()
+	}
+}
+
+// A clean EOF is distinct from a terminal frame:
+// only Chat can finalize at EOF, and only with a finish reason.
 func (e *Executor) readSSEStream(
 	ctx context.Context,
 	protocol llm.Protocol,
 	body io.ReadCloser,
 	start time.Time,
-	isStarted func() bool,
-	onFirstEvent func(time.Duration),
-	handle func(sse.Event) error,
-) error {
+	responseStarted *bool,
+	handle func(sse.Event, streamProgress, func(llm.StreamEvent) error) error,
+	onEvent func(llm.StreamEvent) error,
+) (time.Duration, bool, error) {
 	reader := newIdleTimeoutReader(body, e.streamIdleTimeout)
 	reader.eventBudget = reader.timeout
 	defer func() { _ = reader.Close() }()
 
-	var progress sseProgress
+	var ttft time.Duration
 	seenFirst := false
-	streamAccepted := func() bool {
-		if isStarted != nil {
-			return isStarted()
+	progress := func() {
+		reader.eventBudget = reader.timeout
+		if !seenFirst {
+			ttft = time.Since(start)
+			seenFirst = true
 		}
-		return seenFirst
 	}
 	for ev, err := range sse.Read(reader, &sse.ReadConfig{MaxEventSize: maxSSEEventSize}) {
 		if err != nil {
 			// HTTP already succeeded. A broken body, even before the first
 			// event, cannot establish that the server rejected the request.
-			return classifyStreamFailure(ctx, protocol, err, reader.timedOut.Load(), true)
+			return ttft, false, classifyStreamFailure(ctx, protocol, err, reader.timedOut.Load(), true)
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return ttft, false, ctx.Err()
 		}
-		if progress.record(protocol, ev) {
-			reader.eventBudget = reader.timeout
-			if !seenFirst && onFirstEvent != nil {
-				onFirstEvent(time.Since(start))
-			}
-			seenFirst = true
+		ev.Data = strings.TrimSpace(ev.Data)
+		if ev.Data == "" {
+			continue
 		}
-		if handleErr := handle(ev); handleErr != nil {
+		// A ping can carry a real payload. Dispatch it without advancing
+		// either the read budget or the adapter's progress history.
+		notify := progress
+		ev.Type = strings.TrimSpace(ev.Type)
+		if strings.EqualFold(ev.Type, "ping") {
+			notify = nil
+		}
+		if handleErr := handle(ev, notify, onEvent); handleErr != nil {
 			if errors.Is(handleErr, errStreamDone) {
-				return nil
+				return ttft, true, nil
 			}
-			return classifyStreamFailure(ctx, protocol, handleErr, false, streamAccepted())
+			return ttft, false, classifyStreamFailure(ctx, protocol, handleErr, false, *responseStarted)
 		}
 	}
-	return ctx.Err()
+	return ttft, false, ctx.Err()
+}
+
+func emitCompletion(onEvent func(llm.StreamEvent) error, reason llm.FinishReason, usage llm.Usage, hasUsage bool) error {
+	if hasUsage {
+		if err := onEvent(llm.UsageEvent{Usage: usage}); err != nil {
+			return err
+		}
+	}
+	return onEvent(llm.CompletedEvent{FinishReason: reason})
 }
 
 func classifyStreamFailure(
@@ -890,105 +1011,12 @@ func classifyStreamFailure(
 	return truncated
 }
 
-func (p *sseProgress) advance(status string) bool {
-	if status == "" || status == p.status {
+func advanceStatus(previous *string, status string) bool {
+	if status == "" || status == *previous {
 		return false
 	}
-	p.status = status
+	*previous = status
 	return true
-}
-
-func (p *sseProgress) record(protocol llm.Protocol, ev sse.Event) bool {
-	evType := strings.TrimSpace(ev.Type)
-	data := strings.TrimSpace(ev.Data)
-	if strings.EqualFold(evType, "ping") || data == "" || data == sseDoneToken {
-		return false
-	}
-	switch protocol {
-	case llm.ProtocolGeminiInteractions:
-		return p.gemini(evType, []byte(data))
-	case llm.ProtocolChatCompletions:
-		return chatProgress([]byte(data))
-	case llm.ProtocolMessages:
-		return p.messages(evType, []byte(data))
-	default:
-		var msg struct {
-			Type  string `json:"type"`
-			Delta string `json:"delta"`
-		}
-		if json.Unmarshal([]byte(data), &msg) != nil {
-			return false
-		}
-		kind := cmp.Or(msg.Type, evType)
-		switch kind {
-		case "response.created", "response.queued", "response.in_progress":
-			return p.advance(kind)
-		case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta":
-			return msg.Delta != ""
-		default:
-			return strings.HasSuffix(kind, ".added") || strings.HasSuffix(kind, ".done") || kind == wireEventResponseCompleted || kind == wireEventResponseIncomplete
-		}
-	}
-}
-
-func chatProgress(data []byte) bool {
-	var chunk chatSSEChunk
-	if json.Unmarshal(data, &chunk) != nil || len(chunk.Choices) == 0 {
-		return false
-	}
-	choice := chunk.Choices[0]
-	delta := choice.Delta
-	if choice.FinishReason != "" || delta.Content != "" || delta.ReasoningContent != "" || delta.Refusal != "" {
-		return true
-	}
-	return slices.ContainsFunc(delta.ToolCalls, func(call chatToolCallDelta) bool {
-		return call.ID != "" || call.Function.Name != "" || len(call.Function.Arguments) > 2
-	})
-}
-
-func (p *sseProgress) messages(evType string, data []byte) bool {
-	var msg anthropicSSEEvent
-	if json.Unmarshal(data, &msg) != nil {
-		return false
-	}
-	kind := cmp.Or(msg.Type, evType)
-	switch kind {
-	case "message_start", "message_delta":
-		return p.advance(kind)
-	case "content_block_start", "content_block_stop", "message_stop":
-		return true
-	case "content_block_delta":
-		d := msg.Delta
-		return d != nil && (d.Text != "" || d.Thinking != "" || d.PartialJSON != "" || d.Signature != "")
-	default:
-		return false
-	}
-}
-
-func (p *sseProgress) gemini(evType string, data []byte) bool {
-	var msg geminiInteractEvent
-	if json.Unmarshal(data, &msg) != nil {
-		return false
-	}
-	kind := cmp.Or(msg.EventType, evType)
-	switch kind {
-	case "interaction.created", geminiStatusUpdate:
-		first := kind != geminiStatusUpdate && !p.created
-		p.created = p.created || first
-		status, err := resolveGeminiEventStatus(msg, true)
-		return err == nil && (p.advance(status) || first)
-	case "step.start", "step.stop", "interaction.completed":
-		return true
-	case "step.delta":
-		var delta geminiInteractDelta
-		if json.Unmarshal(msg.RawDelta, &delta) != nil {
-			return false
-		}
-		return extractGeminiThoughtDelta(delta) != "" || delta.Signature != "" || len(delta.Arguments) > 2 ||
-			isGeminiMediaContentType(delta.Type) || strings.HasSuffix(delta.Type, "_annotation_delta")
-	default:
-		return false
-	}
 }
 
 func streamTruncatedError(protocol llm.Protocol, detail string) *llm.ProtocolError {
@@ -1024,6 +1052,9 @@ func validateToolCallIdentity(protocol llm.Protocol, callID, name string) error 
 	}
 	if strings.TrimSpace(name) == "" {
 		return invalidToolCallError(protocol, "upstream tool call missing required tool name")
+	}
+	if domain.ValidateNativeStrings(callID, name) != nil {
+		return invalidToolCallError(protocol, "upstream tool identity contains NUL")
 	}
 	return nil
 }

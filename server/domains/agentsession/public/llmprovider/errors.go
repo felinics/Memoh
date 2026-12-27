@@ -59,7 +59,7 @@ type ProtocolError struct {
 	EncryptedContentRejected bool
 	// ContextWindowExceeded reports whether the upstream rejected the request for exceeding context length.
 	ContextWindowExceeded bool
-	// OutcomeUncertain reports whether the failure occurred after the upstream already accepted/started streaming the response.
+	// OutcomeUncertain rules out replay when upstream acceptance is known or cannot be excluded.
 	OutcomeUncertain bool
 	// Err optionally wraps the underlying transport or decoding error cause.
 	Err error

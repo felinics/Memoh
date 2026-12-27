@@ -189,7 +189,7 @@ func (s *Service) Probe(ctx context.Context, in llm.ProbeProviderInput) (llm.Pro
 			Model:   model,
 			TTFT:    res.TTFT,
 			Elapsed: elapsed,
-			Message: sanitizeProbeFailure(runErr),
+			Message: sanitizeProbeFailure(wrapped),
 		}, nil
 	}
 	s.emitUsage(ctx, buildUsageEvent(in.TenantID, target, res.Model, spi.OperationProbe, res.Usage, res.TTFT, res.Elapsed, nil, nil))
@@ -244,7 +244,7 @@ func (s *Service) resolveActiveTarget(ctx context.Context, tenantID uuid.UUID, p
 		return domain.ResolvedTarget{}, err
 	}
 	if handled {
-		return s.prepareExecutionTarget(tenantID, providerID, raw, nil)
+		return s.prepareHostTarget(raw)
 	}
 	return s.resolveStoredTarget(ctx, tenantID, providerID)
 }
@@ -334,7 +334,7 @@ func (b *boundModel) acquireTarget(tenantID uuid.UUID, providerID llm.ProviderID
 		return domain.ResolvedTarget{}, apperr.New(apperr.KindPrecondition, llm.CodeProviderInvalidInput, "bound model may only be used for a single operation")
 	}
 	target := b.target
-	b.target.Credential = domain.ResolvedCredential{}
+	b.target.Credential = spi.ResolvedCredential{}
 	return target, nil
 }
 
@@ -459,6 +459,12 @@ func MapWireError(err error) error {
 	if ae, ok := errors.AsType[*apperr.Error](err); ok {
 		return ae
 	}
+	if errors.Is(err, context.Canceled) {
+		return apperr.Wrap(err, apperr.KindCanceled, llm.CodeUpstreamFailed, "LLM request canceled")
+	}
+	if domain.IsTimeout(err) {
+		return apperr.Wrap(err, apperr.KindTimeout, llm.CodeUpstreamFailed, "LLM request timed out").WithRetryable(true)
+	}
 	pe, isProtocol := errors.AsType[*llm.ProtocolError](err)
 	if isProtocol {
 		if pe.ContinuationUnsupported {
@@ -473,20 +479,20 @@ func MapWireError(err error) error {
 		if pe.StatusCode == http.StatusTooManyRequests {
 			return apperr.Wrap(pe, apperr.KindRateLimited, llm.CodeUpstreamFailed, "upstream LLM rate limit exceeded").WithRetryable(pe.Retryable)
 		}
-	}
-	if errors.Is(err, context.Canceled) {
-		return apperr.Wrap(err, apperr.KindCanceled, llm.CodeUpstreamFailed, "LLM request canceled")
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return apperr.Wrap(err, apperr.KindTimeout, llm.CodeUpstreamFailed, "LLM request timed out").WithRetryable(true)
-	}
-	if isProtocol {
 		return apperr.Wrap(pe, apperr.KindDependency, llm.CodeUpstreamFailed, "upstream LLM request failed").WithRetryable(pe.Retryable)
 	}
 	return apperr.Wrap(err, apperr.KindDependency, llm.CodeUpstreamFailed, "upstream LLM transport error").WithRetryable(true)
 }
 
 func sanitizeProbeFailure(err error) string {
+	if ae, ok := errors.AsType[*apperr.Error](err); ok {
+		if ae.Kind == apperr.KindCanceled {
+			return "probe canceled"
+		}
+		if ae.Kind == apperr.KindTimeout {
+			return "probe timed out"
+		}
+	}
 	if pe, ok := errors.AsType[*llm.ProtocolError](err); ok {
 		if pe.Code != "" {
 			return "upstream rejected probe (" + pe.Code + ")"
@@ -494,12 +500,6 @@ func sanitizeProbeFailure(err error) string {
 		if pe.StatusCode > 0 {
 			return "upstream rejected probe"
 		}
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "probe timed out"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "probe canceled"
 	}
 	return "upstream connection failed"
 }

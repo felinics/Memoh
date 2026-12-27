@@ -34,9 +34,10 @@ func AppendUserTx(ctx context.Context, tx db.Tx, st *store.Store, current domain
 
 // AppendProgressTx records a non-steering note without advancing the main history.
 func AppendProgressTx(ctx context.Context, tx db.Tx, st *store.Store, current domain.Session, id string, note domain.ProgressNotePayload) error {
+	note.Message = domain.SanitizeTextForPostgres(note.Message)
 	group, err := st.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
 		TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(),
-		Commits: []store.CommitInput{{Payload: note, SourceEventID: "progress:" + id}},
+		Commits: []store.CommitInput{{Payload: note, SourceEventID: domain.ProgressSourceID(id)}},
 	})
 	if err == nil && group.AlreadyCommitted && (len(group.Records) != 1 || group.Records[0].Payload != note) {
 		return apperr.FieldError(public.CodeInvalidInput, "invalid chat request", "message_id", apperr.ViolationConflict, "progress command already used for another note")

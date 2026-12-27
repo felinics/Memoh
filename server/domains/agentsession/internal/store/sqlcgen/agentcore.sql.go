@@ -857,15 +857,16 @@ SELECT
         FROM public.agent_session_commits AS c
         WHERE c.tenant_id = $1
           AND c.agent_session_id = $2
-          AND c.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+          AND NOT (c.commit_type = ANY($3::text[]))
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ), 0)::bigint AS main_track_commit_index
 `
 
 type GetHeadCommitIndicesParams struct {
-	TenantID       uuid.UUID
-	AgentSessionID uuid.UUID
+	TenantID                uuid.UUID
+	AgentSessionID          uuid.UUID
+	NonMainTrackCommitTypes []string
 }
 
 type GetHeadCommitIndicesRow struct {
@@ -874,7 +875,7 @@ type GetHeadCommitIndicesRow struct {
 }
 
 func (q *Queries) GetHeadCommitIndices(ctx context.Context, db DBTX, arg GetHeadCommitIndicesParams) (GetHeadCommitIndicesRow, error) {
-	row := db.QueryRow(ctx, getHeadCommitIndices, arg.TenantID, arg.AgentSessionID)
+	row := db.QueryRow(ctx, getHeadCommitIndices, arg.TenantID, arg.AgentSessionID, arg.NonMainTrackCommitTypes)
 	var i GetHeadCommitIndicesRow
 	err := row.Scan(&i.HeadCommitIndex, &i.MainTrackCommitIndex)
 	return i, err
@@ -999,18 +1000,19 @@ SELECT
         FROM public.agent_session_commits AS c
         WHERE c.tenant_id = s.tenant_id
           AND c.agent_session_id = s.id
-          AND c.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+          AND NOT (c.commit_type = ANY($1::text[]))
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ), 0)::bigint AS main_track_commit_index
 FROM public.agent_sessions AS s
-WHERE s.tenant_id = $1
-  AND s.id = $2
+WHERE s.tenant_id = $2
+  AND s.id = $3
 `
 
 type GetSessionParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
+	NonMainTrackCommitTypes []string
+	TenantID                uuid.UUID
+	ID                      uuid.UUID
 }
 
 type GetSessionRow struct {
@@ -1027,7 +1029,7 @@ type GetSessionRow struct {
 }
 
 func (q *Queries) GetSession(ctx context.Context, db DBTX, arg GetSessionParams) (GetSessionRow, error) {
-	row := db.QueryRow(ctx, getSession, arg.TenantID, arg.ID)
+	row := db.QueryRow(ctx, getSession, arg.NonMainTrackCommitTypes, arg.TenantID, arg.ID)
 	var i GetSessionRow
 	err := row.Scan(
 		&i.ID,
@@ -1460,12 +1462,12 @@ head_flags AS MATERIALIZED (
         EXISTS (
             SELECT 1
             FROM head_group AS g
-            WHERE g.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+            WHERE NOT (g.commit_type = ANY($3::text[]))
         ) AS head_is_main_track,
         EXISTS (
             SELECT 1
             FROM head_group AS g
-            WHERE g.commit_type = ANY($3::text[])
+            WHERE g.commit_type = ANY($4::text[])
               AND NOT (
                   g.commit_type = 'CompactionPoint'
                   AND COALESCE(g.payload ->> 'type', '') IN (
@@ -1496,7 +1498,7 @@ session_meta AS MATERIALIZED (
                 WHERE c.tenant_id = sr.tenant_id
                   AND c.agent_session_id = sr.id
                   AND c.commit_index < hf.head_commit_index
-                  AND c.commit_type NOT IN ('IndexEvent.NoSteer', 'Snapshot.AskUser', 'Log.ProviderRequest', 'Log.Other')
+                  AND NOT (c.commit_type = ANY($3::text[]))
                 ORDER BY c.commit_index DESC, c.part_index DESC
                 LIMIT 1
             ), 0)::bigint
@@ -1532,7 +1534,7 @@ fallback_state_idx AS MATERIALIZED (
     SELECT MAX(per_type.commit_index)::bigint AS commit_index
     FROM session_meta AS sm
     CROSS JOIN head_flags AS hf
-    CROSS JOIN unnest($3::text[]) AS t(commit_type)
+    CROSS JOIN unnest($4::text[]) AS t(commit_type)
     CROSS JOIN LATERAL (
         SELECT c.commit_index
         FROM public.agent_session_commits AS c
@@ -1570,7 +1572,7 @@ latest_settings AS MATERIALIZED (
     CROSS JOIN LATERAL (
         SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
         FROM public.agent_session_commits AS c
-        WHERE ($4::boolean OR $5::boolean)
+        WHERE ($5::boolean OR $6::boolean)
           AND sm.head_commit_index > 0
           AND c.tenant_id = sm.tenant_id
           AND c.agent_session_id = sm.id
@@ -1579,7 +1581,7 @@ latest_settings AS MATERIALIZED (
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ) AS c
-    WHERE ($4::boolean OR $5::boolean) AND sm.head_commit_index > 0
+    WHERE ($5::boolean OR $6::boolean) AND sm.head_commit_index > 0
 ),
 latest_compaction AS (
     SELECT
@@ -1596,7 +1598,7 @@ latest_compaction AS (
     CROSS JOIN LATERAL (
         SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
         FROM public.agent_session_commits AS c
-        WHERE $5::boolean
+        WHERE $6::boolean
           AND sm.head_commit_index > 0
           AND c.tenant_id = sm.tenant_id
           AND c.agent_session_id = sm.id
@@ -1605,7 +1607,7 @@ latest_compaction AS (
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ) AS c
-    WHERE $5::boolean AND sm.head_commit_index > 0
+    WHERE $6::boolean AND sm.head_commit_index > 0
 ),
 latest_continuation AS (
     SELECT
@@ -1623,7 +1625,7 @@ latest_continuation AS (
     CROSS JOIN LATERAL (
         SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
         FROM public.agent_session_commits AS c
-        WHERE $5::boolean
+        WHERE $6::boolean
           AND sm.head_commit_index > 0
           AND c.tenant_id = sm.tenant_id
           AND c.agent_session_id = sm.id
@@ -1632,7 +1634,7 @@ latest_continuation AS (
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ) AS c
-    WHERE $5::boolean AND sm.head_commit_index > 0
+    WHERE $6::boolean AND sm.head_commit_index > 0
 ),
 latest_usage AS (
     SELECT
@@ -1649,7 +1651,7 @@ latest_usage AS (
     CROSS JOIN LATERAL (
         SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
         FROM public.agent_session_commits AS c
-        WHERE $4::boolean
+        WHERE $5::boolean
           AND sm.head_commit_index > 0
           AND c.tenant_id = sm.tenant_id
           AND c.agent_session_id = sm.id
@@ -1658,7 +1660,7 @@ latest_usage AS (
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ) AS c
-    WHERE $4::boolean AND sm.head_commit_index > 0
+    WHERE $5::boolean AND sm.head_commit_index > 0
 ),
 opening_input AS (
     SELECT
@@ -1675,14 +1677,14 @@ opening_input AS (
     CROSS JOIN LATERAL (
         SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
         FROM public.agent_session_commits AS c
-        WHERE $6::text <> ''
+        WHERE $7::text <> ''
           AND sm.head_commit_index > 0
           AND c.tenant_id = sm.tenant_id
           AND c.agent_session_id = sm.id
-          AND c.source_event_id = $6::text
+          AND c.source_event_id = $7::text
         LIMIT 1
     ) AS c
-    WHERE $6::text <> '' AND sm.head_commit_index > 0
+    WHERE $7::text <> '' AND sm.head_commit_index > 0
 )
 SELECT
     -1::int AS row_kind,
@@ -1794,7 +1796,7 @@ SELECT
     0::bigint AS main_track_commit_index,
     0::bigint AS commit_seq
 FROM latest_settings AS ls
-WHERE $4::boolean
+WHERE $5::boolean
 UNION ALL
 SELECT
     3::int AS row_kind,
@@ -1879,12 +1881,13 @@ ORDER BY row_kind ASC, part_index ASC
 `
 
 type GetTurnSnapshotParams struct {
-	TenantID          uuid.UUID
-	AgentSessionID    uuid.UUID
-	StateCommitTypes  []string
-	IncludeSettings   bool
-	IncludeCompaction bool
-	OpeningMessageID  string
+	TenantID                uuid.UUID
+	AgentSessionID          uuid.UUID
+	NonMainTrackCommitTypes []string
+	StateCommitTypes        []string
+	IncludeSettings         bool
+	IncludeCompaction       bool
+	OpeningMessageID        string
 }
 
 type GetTurnSnapshotRow struct {
@@ -1912,6 +1915,7 @@ func (q *Queries) GetTurnSnapshot(ctx context.Context, db DBTX, arg GetTurnSnaps
 	rows, err := db.Query(ctx, getTurnSnapshot,
 		arg.TenantID,
 		arg.AgentSessionID,
+		arg.NonMainTrackCommitTypes,
 		arg.StateCommitTypes,
 		arg.IncludeSettings,
 		arg.IncludeCompaction,

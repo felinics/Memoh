@@ -119,7 +119,7 @@
           }
         },
         "request_timeout": {
-          "description": "Timeout for provider probes and maximum idle time when reading upstream error bodies (0 uses default 60s)",
+          "description": "Total timeout for probes and catalog requests; each inference error body has a total budget of the smaller of this and stream_idle_timeout (0 uses default 60s)",
           "type": "string",
           "default": "1m0s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -129,7 +129,7 @@
           ]
         },
         "response_header_timeout": {
-          "description": "Response header (TTFT) timeout for streaming LLM requests (0 uses default 60s)",
+          "description": "Shared upload and response header timeout from first connection acquisition to final response headers, excluding the SSE stream (0 uses default 60s)",
           "type": "string",
           "default": "1m0s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -159,9 +159,11 @@
           ]
         },
         "wakeup_max_attempts": {
-          "description": "Optional maximum total attempts for AgentCore session wakeup jobs enqueued by API processes (0 uses default 5)",
+          "description": "Total attempts per new wakeup job including the first (1..8; 0 leaves this unset). Defaults to 5 if neither setting is supplied. A positive value must match any explicit agent_worker.wakeup_max_attempts.",
           "type": "integer",
-          "default": 0
+          "default": 0,
+          "minimum": 0,
+          "maximum": 8
         }
       }
     },
@@ -219,9 +221,10 @@
           ]
         },
         "wakeup_max_attempts": {
-          "description": "Maximum total attempts including the initial attempt for AgentCore session wakeup jobs (defaults to 5)",
+          "description": "Total attempts per new wakeup job including the first (1..8). Omit to inherit a positive llm_requests.wakeup_max_attempts or use 5. Conflicting positive values prevent startup.",
           "type": "integer",
-          "default": 5
+          "minimum": 1,
+          "maximum": 8
         },
         "wakeup_timeout": {
           "description": "Per-attempt timeout for AgentCore session wakeup jobs (defaults to 10s)",

@@ -33,7 +33,6 @@ type ProviderView struct {
 	ConfigJSON  []byte
 	ModelsJSON  []byte
 	AuthMode    llm.AuthMode
-	HasSecret   bool
 	SecretHint  string
 	Enabled     bool
 	CreatedAt   time.Time

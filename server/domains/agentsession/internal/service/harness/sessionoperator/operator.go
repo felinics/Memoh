@@ -3,6 +3,7 @@ package sessionoperator
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"log/slog"
 	"strings"
@@ -64,7 +65,7 @@ func (s *Operator) StopTurn(ctx context.Context, tenant, actor uuid.UUID, conver
 	}
 	if view.Stop == nil {
 		err = db.WithinTenantReadOpts(ctx, s.pool, tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
-			return s.checkStopTarget(ctx, r, key, view)
+			return s.checkStopTarget(ctx, r, key, view, id)
 		})
 		if err != nil {
 			return controlError(err)
@@ -77,7 +78,7 @@ func (s *Operator) StopTurn(ctx context.Context, tenant, actor uuid.UUID, conver
 	return turncontrol.Wake(ctx, s.enqueue, key, domain.WakeupReasonStop)
 }
 
-func (s *Operator) checkStopTarget(ctx context.Context, r db.Reader, key store.TurnKey, view store.TurnSnapshot) error {
+func (s *Operator) checkStopTarget(ctx context.Context, r db.Reader, key store.TurnKey, view store.TurnSnapshot, id string) error {
 	current, err := s.store.GetSession(ctx, r, key.TenantID, key.SessionID)
 	if turncontrol.MissingSession(err) {
 		return nil
@@ -85,13 +86,19 @@ func (s *Operator) checkStopTarget(ctx context.Context, r db.Reader, key store.T
 	if err != nil {
 		return err
 	}
-	return s.checkStopHead(ctx, r, current, view)
+	return s.checkStopHead(ctx, r, current, view, id)
 }
 
-func (s *Operator) checkStopHead(ctx context.Context, r db.Reader, current domain.Session, view store.TurnSnapshot) error {
+func (s *Operator) checkStopHead(ctx context.Context, r db.Reader, current domain.Session, view store.TurnSnapshot, id string) error {
 	if view.MessageID == "" {
 		if !current.TurnOpen && len(view.Pending) > 0 && view.Pending[0].ExpectedTurnClock < current.TurnClock {
-			return turncontrol.Conflict()
+			// A follow-up can outlive its predecessor. Only this head may
+			// cross the clock fence, even if Cancel sees a different head.
+			head := view.Pending[0]
+			var in turncontrol.Input
+			if id != head.MessageID || json.Unmarshal([]byte(head.Payload), &in) != nil || !in.IsFollowUp() {
+				return turncontrol.Conflict()
+			}
 		}
 		return nil
 	}
@@ -178,7 +185,7 @@ func controlError(err error) error {
 		return turncontrol.Conflict()
 	}
 	if errors.Is(err, store.ErrTurnQueueFull) {
-		return apperr.New(apperr.KindResourceExhausted, public.CodeRequestLimit, "too many pending controls queued for this turn")
+		return apperr.New(apperr.KindResourceExhausted, public.CodeTurnQueueFull, "too many pending controls queued for this turn")
 	}
 	return err
 }

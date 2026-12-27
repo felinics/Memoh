@@ -616,7 +616,9 @@ export const LlmProviderService: GenService<{
     output: typeof GetProviderResponseSchema;
   },
   /**
-   * ListProviders returns keyset-paginated tenant-scoped LLM providers.
+   * ListProviders orders tenant providers by created_at DESC, id DESC.
+   * Pages do not form a snapshot: inserts, deletions and changes to filter
+   * membership may affect subsequent pages.
    *
    * @generated from rpc memoh.llmrequests.v1.LlmProviderService.ListProviders
    */

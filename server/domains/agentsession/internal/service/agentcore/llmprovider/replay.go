@@ -22,17 +22,22 @@ type replayWindow struct {
 	items          []llm.InputItem
 	continuationID string
 	compacted      int
-	unansweredAt   int // End of the first unanswered user item, or zero.
-	afterFailure   bool
-	processed      int
-	metered        int
-	responseIndex  int64
-	progress       []int
+	questionBoundary
+	processed     int
+	metered       int
+	responseIndex int64
+	progress      []int
 	// A portable exchange is text on the wire. Keep its positions for
 	// subsequent pruning and summary boundaries (false: call, true: result).
 	portableTools  map[int]bool
 	repaired       bool
 	lostCheckpoint bool
+}
+
+type questionBoundary struct {
+	unansweredAt  int // End of the first unanswered user item, or zero.
+	pendingUserAt int // First user item not yet consumed by the model.
+	afterFailure  bool
 }
 
 // A native content part may be skipped when converting to portable history.
@@ -51,29 +56,41 @@ func (w *replayWindow) pending() int {
 
 // Keep the entire turn in order, including exchanges already read by the model.
 func (w *replayWindow) compactable() int {
-	if w.unansweredAt != 0 {
+	if w.unansweredAt != 0 && !w.afterFailure {
 		return min(w.processed, w.unansweredAt-1)
 	}
 	return w.processed
 }
 
-func (w *replayWindow) markInput(end int) {
-	if w.unansweredAt == 0 || w.afterFailure {
-		w.unansweredAt = end
-		w.afterFailure = false
+func (q *questionBoundary) markInput(end int) {
+	if q.unansweredAt == 0 || q.afterFailure {
+		*q = questionBoundary{unansweredAt: end, pendingUserAt: end}
+	} else if q.pendingUserAt == 0 {
+		q.pendingUserAt = end
 	}
+}
+
+// Positions are one-based ends. Removing a range shifts only later questions.
+func (q *questionBoundary) remove(start, count int) error {
+	for _, at := range []*int{&q.unansweredAt, &q.pendingUserAt} {
+		if *at <= start {
+			continue
+		}
+		if *at <= start+count {
+			return fmt.Errorf("cannot drop retained question at position %d", *at)
+		}
+		*at -= count
+	}
+	return nil
 }
 
 func (w *replayWindow) setProcessed(p int) {
 	w.processed = p
-	keep := 0
-	for _, idx := range w.progress {
-		if idx >= p {
-			w.progress[keep] = idx
-			keep++
-		}
+	if w.pendingUserAt <= p {
+		w.pendingUserAt = 0
 	}
-	w.progress = w.progress[:keep]
+	first, _ := slices.BinarySearch(w.progress, p)
+	w.progress = w.progress[first:]
 }
 
 func (w *replayWindow) markProgress(before, end int) {
@@ -87,21 +104,21 @@ func (w *replayWindow) markProgress(before, end int) {
 }
 
 func (s *step) restoreWindow(ctx context.Context, id string, media *mediaKeys) (replayWindow, error) {
-	records, err := s.readHistory(ctx, id != "", media)
+	input, err := s.readHistory(ctx, id, media)
 	if err != nil {
 		return replayWindow{}, err
 	}
-	return s.projectWindow(records, id, media)
+	return s.projectWindow(input, media)
 }
 
 // Stored Responses history may contain opaque state that is not valid input.
 // Direct inputs still go through checkReplay without this conversion.
-func (s *step) projectWindow(records []domain.CommitRecord, id string, media *mediaKeys) (replayWindow, error) {
+func (s *step) projectWindow(input replayInput, media *mediaKeys) (replayWindow, error) {
 	caps := s.profile.Capabilities
 	if !s.Settings.Protocol.IsResponses() {
-		return s.project(records, id, media != nil, media)
+		return s.project(input, media != nil, media)
 	}
-	w, err := s.assemble(records, id, media != nil, media)
+	w, err := s.assemble(input, media != nil, media)
 	if err != nil {
 		return replayWindow{}, err
 	}
@@ -121,11 +138,15 @@ func (w *replayWindow) restorePortableItems(caps llm.ProviderCapabilities, media
 
 func (w *replayWindow) rewriteItems(media *mediaKeys, prune bool, rewrite func(int, llm.InputItem) llm.InputItem) error {
 	positions := make([]int, len(w.items)+1)
+	questions := w.questionBoundary
 	out := w.items[:0]
 	for i, item := range w.items {
 		positions[i] = len(out)
 		next := rewrite(i, item)
 		if next == nil {
+			if err := questions.remove(len(out), 1); err != nil {
+				return err
+			}
 			if media != nil && len(media.byIndex[i]) != 0 {
 				if !prune {
 					return fmt.Errorf("cannot omit native item %d with retained media", i)
@@ -141,6 +162,7 @@ func (w *replayWindow) rewriteItems(media *mediaKeys, prune bool, rewrite func(i
 		out = append(out, next)
 	}
 	positions[len(w.items)] = len(out)
+	w.questionBoundary = questions
 	w.remapPositions(positions)
 	clear(w.items[len(out):])
 	w.items = out
@@ -149,7 +171,6 @@ func (w *replayWindow) rewriteItems(media *mediaKeys, prune bool, rewrite func(i
 
 func (w *replayWindow) remapPositions(positions []int) {
 	w.compacted, w.processed, w.metered = positions[w.compacted], positions[w.processed], positions[w.metered]
-	w.unansweredAt = positions[w.unansweredAt]
 	for i, pos := range w.progress {
 		w.progress[i] = positions[pos]
 	}
@@ -179,37 +200,41 @@ func portableResponsesItem(item llm.InputItem, caps llm.ProviderCapabilities) ll
 	return llm.MessageItem{Role: llm.RoleAssistant, Text: v.Text, Parts: v.Parts}
 }
 
-func (s *step) project(records []domain.CommitRecord, id string, compacting bool, media *mediaKeys) (replayWindow, error) {
-	w, err := s.assemble(records, id, compacting, media)
+func (s *step) project(input replayInput, compacting bool, media *mediaKeys) (replayWindow, error) {
+	w, err := s.assemble(input, compacting, media)
 	if err != nil {
 		return replayWindow{}, err
 	}
 	return w, checkReplay(w.items, s.Settings, s.profile.Capabilities)
 }
 
-func (s *step) assemble(records []domain.CommitRecord, id string, compacting bool, media *mediaKeys) (replayWindow, error) {
-	w := replayWindow{continuationID: id}
-	if id != "" {
-		w.responseIndex = s.Continuation.CommitIndex
-	}
+func (s *step) assemble(input replayInput, compacting bool, media *mediaKeys) (replayWindow, error) {
+	w := replayWindow{continuationID: input.continuationID}
 	batch := toolBatch{open: make(map[string]toolSlot)}
+	if w.continuationID != "" {
+		w.responseIndex = s.Continuation.CommitIndex
+		for _, call := range input.manifest {
+			batch.addResultSlot(&w, call)
+		}
+	}
+	records := input.records
 	for i := 0; i < len(records); {
 		j := i + 1
 		for j < len(records) && records[j].CommitIndex == records[i].CommitIndex {
 			j++
 		}
-		if err := s.applyGroup(&w, &batch, records[i:j], id, compacting, media); err != nil {
+		if err := s.applyGroup(&w, &batch, records[i:j], compacting, media); err != nil {
 			return replayWindow{}, err
 		}
 		i = j
 	}
 	// A switch checks the proposed resume before it is committed. A parked
 	// failure without a retry does not pin that turn in the window.
-	if w.afterFailure && s.State.Stage != domain.StateStageResuming {
-		w.unansweredAt = 0
+	if s.State.Stage == domain.StateStageResuming {
+		w.afterFailure = false
 	}
 	if len(batch.open) != 0 {
-		if id != "" {
+		if w.continuationID != "" {
 			return replayWindow{}, errFullReplay
 		}
 		return replayWindow{}, fmt.Errorf("replay has %d unresolved tool calls", len(batch.open))
@@ -274,7 +299,7 @@ func (s *step) appendRecord(w *replayWindow, record domain.CommitRecord, opts re
 	case domain.UserMessagePayload:
 		w.markInput(end)
 	case domain.AssistantFinalPayload:
-		w.unansweredAt = 0
+		w.questionBoundary = questionBoundary{}
 	}
 	if domain.IsRetainedNoSteerEvent(record.Payload) {
 		w.markProgress(before, end)
@@ -358,6 +383,19 @@ func (s *step) appendCheckpoint(w *replayWindow, record domain.CommitRecord, mat
 	return s.appendRetainedItems(w, record.Pos(), checkpointRetained(record.Payload), pending, matched, media)
 }
 
+func retainedQuestions(pending domain.PendingSuffix, processed, base int) questionBoundary {
+	if pending.UnansweredAt == nil || *pending.UnansweredAt == 0 {
+		return questionBoundary{}
+	}
+	q := questionBoundary{unansweredAt: base + *pending.UnansweredAt, afterFailure: pending.AfterFailure}
+	if *pending.UnansweredAt > processed {
+		q.pendingUserAt = q.unansweredAt
+	} else if pending.PendingUserAt != 0 {
+		q.pendingUserAt = base + pending.PendingUserAt
+	}
+	return q
+}
+
 func (s *step) appendRetainedItems(
 	w *replayWindow,
 	pos public.CommitPos,
@@ -368,6 +406,10 @@ func (s *step) appendRetainedItems(
 ) error {
 	first := len(values) - pending.Span()
 	w.setProcessed(len(w.items))
+	// Legacy inference also identifies Gemini answers for portable replay.
+	// It must never override explicit checkpoint boundaries.
+	saved := retainedQuestions(pending, first, len(w.items))
+	w.questionBoundary = questionBoundary{}
 	progress := pending.ProgressOffsets
 	toolNames := make(map[string]string)
 	var outputEnd int
@@ -381,15 +423,15 @@ func (s *step) appendRetainedItems(
 			return fmt.Errorf("retained item %d: %w", i, err)
 		}
 		w.repaired = w.repaired || proj.repaired
-		if proj.item == nil {
-			if media != nil && len(media.bySource[pos][i]) != 0 {
-				return fmt.Errorf("dropped retained item %d had unresolved media reference", i)
-			}
-			continue
-		}
 		before := len(w.items)
 		if err = media.captureItem(pos, i, before, proj.item, proj.partMap); err != nil {
 			return err
+		}
+		if proj.item == nil {
+			if err = saved.remove(before, 1); err != nil {
+				return err
+			}
+			continue
 		}
 		outputEnd = w.appendRetained(proj, isNote, outputEnd)
 		if i < first || isNote {
@@ -397,6 +439,9 @@ func (s *step) appendRetainedItems(
 		}
 	}
 	w.finishRetainedAnswer(outputEnd)
+	if pending.UnansweredAt != nil {
+		w.questionBoundary = saved
+	}
 	return nil
 }
 
@@ -424,7 +469,7 @@ func (w *replayWindow) appendRetained(proj projectedItem, isNote bool, outputEnd
 		w.finishRetainedAnswer(outputEnd)
 		w.markInput(len(w.items))
 	} else if msg.Role == llm.RoleAssistant && msg.Phase == llm.MessagePhaseFinal {
-		w.unansweredAt = 0
+		w.questionBoundary = questionBoundary{}
 	}
 	return 0
 }
@@ -433,7 +478,7 @@ func (w *replayWindow) finishRetainedAnswer(outputEnd int) {
 	if w.unansweredAt == 0 || outputEnd == 0 || outputEnd > w.processed {
 		return
 	}
-	w.unansweredAt = 0
+	w.questionBoundary = questionBoundary{}
 	// A switch checkpoint will no longer have the native item to inspect.
 	if msg, portable := w.items[outputEnd-1].(llm.MessageItem); portable {
 		msg.Phase = llm.MessagePhaseFinal

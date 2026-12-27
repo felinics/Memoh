@@ -593,7 +593,7 @@ func TestRunnerDrainReportsWakeFailureAfterFinish(t *testing.T) {
 	}, nil, 1)
 	r.BeginDrain(total)
 	owner := turn{turns: turns, lease: lease, messageID: current, wakePending: r.wakePending}
-	if err = owner.release(ctx, ""); err != nil {
+	if err = owner.release(ctx, store.TurnResult{}); err != nil {
 		t.Fatalf("Finish succeeded; the released lease must not enter handoff: %v", err)
 	}
 	if err = r.Drain(total); !errors.Is(err, dispatchErr) {

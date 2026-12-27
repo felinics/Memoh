@@ -789,6 +789,11 @@ func TestAgentCoreRevertToNormalizationAndCompletionAutoReset(t *testing.T) {
 		if reverted.RevertClock != 1 || reverted.HeadCommitIndex != 3 {
 			t.Fatalf("reverted = %+v, want revert_clock=1 head=3 (with normalization group)", reverted)
 		}
+		stored, readErr := st.GetSession(txCtx, tx, tenantID, sessionID)
+		if readErr != nil || stored.Fence() != reverted.Fence() || stored.HeadCommitIndex != reverted.HeadCommitIndex ||
+			stored.MainTrackCommitIndex != reverted.MainTrackCommitIndex {
+			t.Fatalf("revert and locked read disagree: %+v vs %+v, %v", reverted, stored, readErr)
+		}
 		return nil
 	}); err != nil {
 		t.Fatalf("revert tx failed: %v", err)

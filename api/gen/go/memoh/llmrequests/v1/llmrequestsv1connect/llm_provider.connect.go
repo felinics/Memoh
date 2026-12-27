@@ -118,7 +118,9 @@ type LlmProviderServiceClient interface {
 	CreateProvider(context.Context, *v1.CreateProviderRequest) (*v1.CreateProviderResponse, error)
 	// GetProvider fetches one tenant-scoped LLM provider by ID.
 	GetProvider(context.Context, *v1.GetProviderRequest) (*v1.GetProviderResponse, error)
-	// ListProviders returns keyset-paginated tenant-scoped LLM providers.
+	// ListProviders orders tenant providers by created_at DESC, id DESC.
+	// Pages do not form a snapshot: inserts, deletions and changes to filter
+	// membership may affect subsequent pages.
 	ListProviders(context.Context, *v1.ListProvidersRequest) (*v1.ListProvidersResponse, error)
 	// GetModelCatalog reads the existing catalog without probing the provider or opening a turn.
 	GetModelCatalog(context.Context, *v1.GetModelCatalogRequest) (*v1.GetModelCatalogResponse, error)
@@ -145,7 +147,9 @@ type LlmProviderServiceHandler interface {
 	CreateProvider(context.Context, *v1.CreateProviderRequest) (*v1.CreateProviderResponse, error)
 	// GetProvider fetches one tenant-scoped LLM provider by ID.
 	GetProvider(context.Context, *v1.GetProviderRequest) (*v1.GetProviderResponse, error)
-	// ListProviders returns keyset-paginated tenant-scoped LLM providers.
+	// ListProviders orders tenant providers by created_at DESC, id DESC.
+	// Pages do not form a snapshot: inserts, deletions and changes to filter
+	// membership may affect subsequent pages.
 	ListProviders(context.Context, *v1.ListProvidersRequest) (*v1.ListProvidersResponse, error)
 	// GetModelCatalog reads the existing catalog without probing the provider or opening a turn.
 	GetModelCatalog(context.Context, *v1.GetModelCatalogRequest) (*v1.GetModelCatalogResponse, error)

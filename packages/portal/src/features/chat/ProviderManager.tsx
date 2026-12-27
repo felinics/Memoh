@@ -15,12 +15,11 @@ import { Plus } from 'lucide-react';
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isTenantAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
 import { useCurrentTenantQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenantStore';
-import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
-import { QueryErrorState } from '#shared/ui/QueryErrorState';
-import { CatalogStatus, ModelPicker, ModelStatus } from './ModelPicker';
+import { CatalogStatus, ModelPicker, ModelStatus, queryError } from './ModelPicker';
 import { ProviderEditor } from './ProviderEditor';
 import {
   httpConfig,
@@ -76,10 +75,21 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   const providers = useChatProviders();
   const tenant = useCurrentTenantQuery();
   const role = tenant.data?.myRole;
-  const roleConfirmed = tenant.isSuccess;
-  const writable = roleConfirmed && (role === 'OWNER' || role === 'ADMIN');
+  const manager = role === 'OWNER' || role === 'ADMIN';
+  const writable = tenant.isSuccess && manager;
   const { formatError } = usePortalErrorFormatter();
   const [panel, setPanel] = useState<Panel | null>(null);
+  const tenantError = queryError(tenant);
+  if (panel && !writable && panel.kind !== 'catalog') {
+    // Only an existing editor can survive a transient loss of role confirmation.
+    const paused = panel.kind === 'edit' && manager && tenant.isError;
+    if (!paused || isUnauthenticatedError(tenant.error) || isTenantAccessRevokedError(tenant.error)) setPanel(null);
+  }
+
+  function closePanel() {
+    setPanel((open) => (open === panel ? null : open));
+  }
+
   const fillProvider = panel?.kind === 'fill' && providers.data?.find(({ id }) => id === panel.providerId);
   const probe = useHttpModel(
     providers,
@@ -121,7 +131,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
 
   const { refresh, refreshing } = useCatalogRefresh(tenantId, userId, {
     onSuccess({ provider, filledContextWindows }, { providerId, modelsDevSource }) {
-      if (modelsDevSource) setPanel((open) => (open === panel ? null : open));
+      if (modelsDevSource) closePanel();
       if (!updateList(provider)) return;
       reloadCatalog(providerId);
       if (modelsDevSource) {
@@ -139,7 +149,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   });
 
   function saved(result: SavedProvider) {
-    setPanel((open) => (open === panel ? null : open));
+    closePanel();
     const { provider, providerId, discoverModels } = result;
     if (!updateList(provider, !providerId)) return;
     const id = provider?.id || providerId;
@@ -171,7 +181,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
     {
       onSuccess(result, { providerId }) {
         if (!result) {
-          setPanel((open) => (open === panel ? null : open));
+          closePanel();
           void queryClient.cancelQueries(listFilter);
           queryClient.setQueryData<LlmProvider[]>(listKey, (list) => list?.filter((item) => item.id !== providerId));
           queryClient.removeQueries({ queryKey: modelCatalogKey(tenantId, userId, providerId) });
@@ -179,7 +189,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
         } else if ('ok' in result) {
           if (result.ok) {
             toast.success(m.chat_provider_connected({ model: result.model, ms: String(result.elapsedMs) }));
-            setPanel((open) => (open === panel ? null : open));
+            closePanel();
           } else {
             toast.error(m.chat_provider_failed());
           }
@@ -211,30 +221,8 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
       }
     >
       {(tenant.isPending || providers.isPending) && <Skeleton className="h-20 w-full" />}
-      {tenant.isError &&
-        (tenant.data ? (
-          <InlineRefreshErrorBanner
-            error={tenant.error}
-            retrying={tenant.isFetching}
-            onRetry={() => void tenant.refetch()}
-          />
-        ) : (
-          <QueryErrorState error={tenant.error} retrying={tenant.isFetching} onRetry={() => void tenant.refetch()} />
-        ))}
-      {providers.isError &&
-        (providers.data ? (
-          <InlineRefreshErrorBanner
-            error={providers.error}
-            retrying={providers.isFetching}
-            onRetry={() => void providers.refetch()}
-          />
-        ) : (
-          <QueryErrorState
-            error={providers.error}
-            retrying={providers.isFetching}
-            onRetry={() => void providers.refetch()}
-          />
-        ))}
+      {panel?.kind !== 'edit' && tenantError}
+      {queryError(providers)}
       {providers.data && (
         <ul className="divide-y divide-card-border rounded-[var(--radius-card)] border border-card-border bg-surface">
           {!providers.data.length && <li className="p-6 text-center text-sm text-ink-2">{m.chat_provider_empty()}</li>}
@@ -264,7 +252,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                     {config && provider.hasModelCatalog && !provider.models.length && (
                       <span>{m.chat_model_empty()}</span>
                     )}
-                    {(!config || (roleConfirmed && !writable)) && <span>{m.chat_provider_readOnly()}</span>}
+                    {(!config || (tenant.isSuccess && !manager)) && <span>{m.chat_provider_readOnly()}</span>}
                   </div>
                 </div>
                 {provider.protocolConfig.case === 'acp' && (
@@ -332,8 +320,14 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           })}
         </ul>
       )}
-      {writable && panel?.kind === 'edit' && (
-        <ProviderEditor tenantId={tenantId} provider={panel.provider} onClose={() => setPanel(null)} onSaved={saved} />
+      {panel?.kind === 'edit' && (
+        <ProviderEditor
+          tenantId={tenantId}
+          provider={panel.provider}
+          refreshError={tenantError}
+          onClose={closePanel}
+          onSaved={saved}
+        />
       )}
       {writable && panel?.kind === 'delete' && (
         <AlertDialog
@@ -343,18 +337,16 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           detail={panel.provider.displayName}
           confirmLabel={m.common_delete()}
           loading={execute.isPending}
-          onOpenChange={(open) => {
-            if (!open) setPanel(null);
-          }}
+          onOpenChange={(open) => !open && closePanel()}
           onConfirm={() => run('delete', panel.provider)}
         />
       )}
-      {panel?.kind === 'catalog' && <AcpCatalog provider={panel.provider} close={() => setPanel(null)} />}
+      {panel?.kind === 'catalog' && <AcpCatalog provider={panel.provider} close={closePanel} />}
       {writable && fillProvider && canFillWindows(fillProvider) && (
         <FillContextWindows
           provider={fillProvider}
           busy={execute.isPending || refreshing.includes(fillProvider.id)}
-          close={() => setPanel(null)}
+          close={closePanel}
           onFill={(modelsDevSource) => refresh({ providerId: fillProvider.id, modelsDevSource })}
         />
       )}
@@ -364,9 +356,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           title={m.chat_provider_probe()}
           description={panel.provider.displayName}
           loading={execute.isPending}
-          onOpenChange={(open) => {
-            if (!open && !execute.isPending) setPanel(null);
-          }}
+          onOpenChange={(open) => !open && closePanel()}
         >
           <DialogBody>
             <FieldStack label={m.chat_provider_probeModel()} htmlFor={modelInputId} hint={m.chat_provider_probeHint()}>
@@ -381,7 +371,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
             </FieldStack>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" disabled={execute.isPending} onClick={() => setPanel(null)}>
+            <Button variant="ghost" disabled={execute.isPending} onClick={closePanel}>
               {m.common_cancel()}
             </Button>
             <Button
@@ -423,9 +413,7 @@ function FillContextWindows({
       description={provider.displayName}
       mobilePresentation="sheet"
       loading={busy}
-      onOpenChange={(open) => {
-        if (!open && !busy) close();
-      }}
+      onOpenChange={(open) => !open && close()}
     >
       <form
         className="flex min-h-0 flex-col"

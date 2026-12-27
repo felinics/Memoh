@@ -202,7 +202,7 @@ redis.call("HDEL", state, "current", "cancel", "phase", "closing")
 redis.call("DEL", lease)
 local more = redis.call("LLEN", controls) > 0
 if not more then
-  if not current and ARGV[5] ~= "" then redis.call("HSET", state, "phase", "failed") end
+  if not current and clock == 0 and ARGV[5] ~= "" then redis.call("HSET", state, "phase", "failed") end
   redis.call("EXPIRE", state, ttl)
 else
   refreshTTL(state)

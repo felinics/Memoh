@@ -61,7 +61,7 @@ func (q *Queries) GetConversationPreviews(ctx context.Context, db DBTX, arg GetC
 }
 
 const listOwnedConversationsFirst = `-- name: ListOwnedConversationsFirst :many
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
@@ -76,29 +76,33 @@ type ListOwnedConversationsFirstParams struct {
 	RowLimit int32
 }
 
-func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg ListOwnedConversationsFirstParams) ([]AgentSession, error) {
+type ListOwnedConversationsFirstRow struct {
+	ID             uuid.UUID
+	TurnClock      int64
+	TurnOpen       bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	ActorID        *uuid.UUID
+	ConversationID *uuid.UUID
+}
+
+func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg ListOwnedConversationsFirstParams) ([]ListOwnedConversationsFirstRow, error) {
 	rows, err := db.Query(ctx, listOwnedConversationsFirst, arg.TenantID, arg.OwnerID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AgentSession{}
+	items := []ListOwnedConversationsFirstRow{}
 	for rows.Next() {
-		var i AgentSession
+		var i ListOwnedConversationsFirstRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TenantID,
-			&i.RevertClock,
 			&i.TurnClock,
 			&i.TurnOpen,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.RequestInFlight,
-			&i.RequestSource,
-			&i.LeaseTokenHash,
 			&i.ActorID,
 			&i.ConversationID,
-			&i.CommitSeq,
 		); err != nil {
 			return nil, err
 		}
@@ -111,7 +115,7 @@ func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg 
 }
 
 const listOwnedConversationsNewer = `-- name: ListOwnedConversationsNewer :many
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
@@ -129,7 +133,17 @@ type ListOwnedConversationsNewerParams struct {
 	RowLimit   int32
 }
 
-func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg ListOwnedConversationsNewerParams) ([]AgentSession, error) {
+type ListOwnedConversationsNewerRow struct {
+	ID             uuid.UUID
+	TurnClock      int64
+	TurnOpen       bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	ActorID        *uuid.UUID
+	ConversationID *uuid.UUID
+}
+
+func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg ListOwnedConversationsNewerParams) ([]ListOwnedConversationsNewerRow, error) {
 	rows, err := db.Query(ctx, listOwnedConversationsNewer,
 		arg.TenantID,
 		arg.OwnerID,
@@ -141,23 +155,17 @@ func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AgentSession{}
+	items := []ListOwnedConversationsNewerRow{}
 	for rows.Next() {
-		var i AgentSession
+		var i ListOwnedConversationsNewerRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TenantID,
-			&i.RevertClock,
 			&i.TurnClock,
 			&i.TurnOpen,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.RequestInFlight,
-			&i.RequestSource,
-			&i.LeaseTokenHash,
 			&i.ActorID,
 			&i.ConversationID,
-			&i.CommitSeq,
 		); err != nil {
 			return nil, err
 		}
@@ -170,7 +178,7 @@ func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg 
 }
 
 const listOwnedConversationsOlder = `-- name: ListOwnedConversationsOlder :many
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
@@ -188,7 +196,17 @@ type ListOwnedConversationsOlderParams struct {
 	RowLimit   int32
 }
 
-func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg ListOwnedConversationsOlderParams) ([]AgentSession, error) {
+type ListOwnedConversationsOlderRow struct {
+	ID             uuid.UUID
+	TurnClock      int64
+	TurnOpen       bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	ActorID        *uuid.UUID
+	ConversationID *uuid.UUID
+}
+
+func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg ListOwnedConversationsOlderParams) ([]ListOwnedConversationsOlderRow, error) {
 	rows, err := db.Query(ctx, listOwnedConversationsOlder,
 		arg.TenantID,
 		arg.OwnerID,
@@ -200,23 +218,17 @@ func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AgentSession{}
+	items := []ListOwnedConversationsOlderRow{}
 	for rows.Next() {
-		var i AgentSession
+		var i ListOwnedConversationsOlderRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TenantID,
-			&i.RevertClock,
 			&i.TurnClock,
 			&i.TurnOpen,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.RequestInFlight,
-			&i.RequestSource,
-			&i.LeaseTokenHash,
 			&i.ActorID,
 			&i.ConversationID,
-			&i.CommitSeq,
 		); err != nil {
 			return nil, err
 		}

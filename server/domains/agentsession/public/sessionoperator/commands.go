@@ -65,7 +65,11 @@ type ConfigCommand struct {
 	ReasoningEffort llm.ReasoningEffort
 	// ThinkingBudgetTokens sets the reasoning budget. Nil leaves it unspecified.
 	ThinkingBudgetTokens *int
-	// ServiceTier sets the tier, including an explicit return to default. Nil requests no change.
+	// ServiceTier, when nil, keeps the preference for the same provider, protocol
+	// and model, but resets it if any of them changes. Sending "" alone clears
+	// the preference: observations show "" and subsequent requests omit service_tier.
+	// "default" explicitly requests standard service. Nonempty values require
+	// OpenAI Responses; other tiers must also be advertised by the selected model.
 	ServiceTier *llm.ServiceTier
 	// Resume requests inference after applying the settings.
 	Resume bool

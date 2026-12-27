@@ -1,10 +1,10 @@
 import { ProviderTransport } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { getMessages } from '#shared/i18n';
 import { TargetPicker } from './ModelPicker';
-import { modelCatalogKey, providerKey, useChatProviders, useHttpModel, type ModelSelection } from './providerApi';
+import { modelCatalogKey, providerKey, useChatProviders, useHttpModel } from './providerApi';
 
 const m = getMessages();
 
@@ -39,7 +39,7 @@ it.each([
 
   function Picker() {
     const target = useHttpModel(useChatProviders(), selection, 'bound');
-    return <TargetPicker target={target} onChange={vi.fn<(next: ModelSelection) => void>()} />;
+    return <TargetPicker target={target} onChange={async () => ({ status: 'local' })} />;
   }
 
   const { getByRole } = render(

@@ -135,14 +135,15 @@ func TestStopWithAcceptedFollowUp(t *testing.T) {
 		MessageID: uuid.NewV7().String(), ExpectedTurnClock: 2, Payload: `{"text":"next"}`,
 	}}}
 	r := dbtest.FakeReader()
-	if err := svc.checkStopHead(t.Context(), r, current, live); err != nil {
+	id := live.Pending[0].MessageID
+	if err := svc.checkStopHead(t.Context(), r, current, live, id); err != nil {
 		t.Fatalf("open turn with queued work: %v", err)
 	}
 	current.TurnOpen = false
-	_ = apperrtest.RequireCode(t, svc.checkStopHead(t.Context(), r, current, live), public.CodeClockConflict)
+	_ = apperrtest.RequireCode(t, svc.checkStopHead(t.Context(), r, current, live, id), public.CodeClockConflict)
 	live.MessageID = ""
 	current.TurnClock++
-	_ = apperrtest.RequireCode(t, svc.checkStopHead(t.Context(), r, current, live), public.CodeClockConflict)
+	_ = apperrtest.RequireCode(t, svc.checkStopHead(t.Context(), r, current, live, id), public.CodeClockConflict)
 }
 
 func TestDirectoryWithoutCoordination(t *testing.T) {

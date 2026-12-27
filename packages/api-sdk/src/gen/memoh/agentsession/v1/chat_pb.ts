@@ -269,7 +269,11 @@ export type ChatConfig = Message<"memoh.agentsession.v1.ChatConfig"> & {
   resume?: boolean | undefined;
 
   /**
-   * Omit for no explicit change. Send "default" to return to standard service.
+   * Omission keeps the preference for the same provider, protocol and model,
+   * but resets it if any of them changes. Sending "" alone clears the preference:
+   * observations show "" and subsequent requests omit service_tier.
+   * "default" explicitly requests standard service. Nonempty values require
+   * OpenAI Responses; other tiers must also be advertised by the selected model.
    *
    * @generated from field: optional string service_tier = 6;
    */

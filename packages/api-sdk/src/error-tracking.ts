@@ -156,7 +156,7 @@ export function createErrorTracker(
       functionToStringIntegration(),
       browserApiErrorsIntegration(),
       breadcrumbsIntegration({
-        dom: true,
+        dom: false,
         history: true,
         fetch: false,
         xhr: false,

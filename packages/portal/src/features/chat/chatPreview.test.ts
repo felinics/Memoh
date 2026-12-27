@@ -31,6 +31,20 @@ function stream(draft?: string) {
 }
 
 describe('chat preview boundaries', () => {
+  it('projects disjoint requests independently of later progress', () => {
+    const { send, read } = stream();
+    const parts = Array.from({ length: 5 }, (_, i) => {
+      const part = stream();
+      const delta = { requestBaseCommitIndex: BigInt(i * 2), event: { case: 'textDelta', value: 'x' } } as const;
+      send(i + 1, delta);
+      part.send(i + 1, delta);
+      return part;
+    });
+    for (let head = 0n; head <= BigInt(parts.length * 2); head++) {
+      expect(read(head)).toEqual(parts.flatMap((part) => part.read(head)));
+    }
+  });
+
   it('removes only recorded echoes when the original input has left the window', () => {
     const { send, read } = stream('same text');
     send(1, { event: { case: 'textDelta', value: 'old preview' } });

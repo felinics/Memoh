@@ -199,8 +199,14 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	if agentWorkerProps["wakeup_timeout"] == nil || agentWorkerProps["wakeup_timeout"].Default != "10s" {
 		t.Fatalf("expected agent_worker.wakeup_timeout default 10s, got %+v", agentWorkerProps["wakeup_timeout"])
 	}
-	if agentWorkerProps["wakeup_max_attempts"] == nil || agentWorkerProps["wakeup_max_attempts"].Default != int64(5) {
-		t.Fatalf("expected agent_worker.wakeup_max_attempts default 5, got %+v", agentWorkerProps["wakeup_max_attempts"])
+	attempts := agentWorkerProps["wakeup_max_attempts"]
+	if attempts == nil || attempts.Type != "integer" || attempts.Default != nil ||
+		attempts.Minimum == nil || *attempts.Minimum != 1 || attempts.Maximum == nil || *attempts.Maximum != 8 {
+		t.Fatalf("expected optional agent_worker.wakeup_max_attempts in 1..8 with inherited default, got %+v", attempts)
+	}
+	producer := llmProps["wakeup_max_attempts"]
+	if producer == nil || producer.Minimum == nil || *producer.Minimum != 0 || producer.Maximum == nil || *producer.Maximum != 8 {
+		t.Fatalf("expected llm_requests.wakeup_max_attempts in 0..8, got %+v", producer)
 	}
 
 	dirA := t.TempDir()

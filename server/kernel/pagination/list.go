@@ -21,6 +21,9 @@ const (
 	CursorInt32
 )
 
+// ErrPageLimitOverflow means the clamped page size leaves no room for a lookahead row.
+var ErrPageLimitOverflow = errors.New("pagination: page size exceeds int32 lookahead bound")
+
 // CursorKind classifies the typed primary sort value stored alongside a UUID tiebreaker in a keyset cursor.
 type CursorKind uint8
 
@@ -89,11 +92,14 @@ type PreparedList struct {
 
 // PrepareList validates page size, resolves sort ordering when req.Sort.Axes is populated,
 // binds the AAD cursor scope, and authenticates req.PageToken before any database read executes.
+// It returns ErrPageLimitOverflow if the lookahead limit would overflow int32.
 func PrepareList(sealer *Sealer, req ListRequest) (PreparedList, error) {
-	defSize, maxSize := resolvePageBounds(req.DefaultPageSize, req.MaxPageSize)
-	pageSize, err := ValidatePageSize(req.PageSize, defSize, maxSize)
+	pageSize, err := ValidatePageSize(req.PageSize, req.DefaultPageSize, req.MaxPageSize)
 	if err != nil {
 		return PreparedList{}, err
+	}
+	if pageSize == math.MaxInt32 {
+		return PreparedList{}, ErrPageLimitOverflow
 	}
 	sortField, sortDir, kind, err := resolveListSort(req)
 	if err != nil {
@@ -170,16 +176,6 @@ func (s SortSpec) resolve(rawField string, rawDir SortDir) (string, SortDir, Cur
 		kind = CursorTime
 	}
 	return field, dir, kind, nil
-}
-
-func resolvePageBounds(defSize, maxSize int32) (int32, int32) {
-	if defSize <= 0 {
-		defSize = DefaultPageSize
-	}
-	if maxSize < defSize {
-		maxSize = max(MaxPageSize, defSize)
-	}
-	return defSize, maxSize
 }
 
 func resolveListSort(req ListRequest) (string, SortDir, CursorKind, error) {

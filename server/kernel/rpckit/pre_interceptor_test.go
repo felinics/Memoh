@@ -2,6 +2,7 @@ package rpckit
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -20,6 +21,21 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 )
+
+func TestConnectProjectionRespectsAncestry(t *testing.T) {
+	t.Parallel()
+	inner := connect.NewError(connect.CodeInvalidArgument, "inner")
+	other := connect.NewError(connect.CodeNotFound, "other")
+	opaque := apperr.Wrap(inner, apperr.KindInternal, "outer", "outer")
+	for _, tail := range []error{nil, inner, other, errors.Join(inner, other)} {
+		if got, found := firstConnectError(errors.Join(opaque, tail)); got != nil || !found {
+			t.Fatal("adding siblings exposed a masked cause")
+		}
+		if got, _ := firstConnectError(errors.Join(other, opaque, tail)); got != other {
+			t.Fatal("adding siblings changed the first unmasked error")
+		}
+	}
+}
 
 func TestClassifyPreInterceptorRejectionExtractsSanitizedFieldViolations(t *testing.T) {
 	t.Parallel()

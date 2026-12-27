@@ -1,6 +1,7 @@
 package agentsession
 
 import (
+	"cmp"
 	"errors"
 	"regexp"
 	"strings"
@@ -14,6 +15,7 @@ const (
 	defaultMaxActiveTurns     = 1024
 	defaultWakeupTimeout      = 10 * time.Second
 	defaultTurnHandoffTimeout = 5 * time.Second
+	maxWakeupAttempts         = 8
 )
 
 var pgSchemaIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
@@ -23,10 +25,10 @@ var pgSchemaIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 // migrations, API enqueuers, workers, and observability queries remain aligned.
 type WakeupConfig struct {
 	WakeupRiverSchema  string        `json:"-"`
-	WakeupWorkers      int           `json:"wakeup_workers" doc:"Maximum concurrent River workers processing agentcore_wakeups (defaults to 16)"`
-	MaxActiveTurns     int           `json:"max_active_turns,omitzero" doc:"Maximum concurrent active AgentCore turns owned by this worker (defaults to 1024)"`
-	WakeupTimeout      time.Duration `json:"wakeup_timeout" doc:"Per-attempt timeout for AgentCore session wakeup jobs (defaults to 10s)"`
-	WakeupMaxAttempts  int           `json:"wakeup_max_attempts" doc:"Maximum total attempts including the initial attempt for AgentCore session wakeup jobs (defaults to 5)"`
+	WakeupWorkers      int           `json:"wakeup_workers"`
+	MaxActiveTurns     int           `json:"max_active_turns,omitzero"`
+	WakeupTimeout      time.Duration `json:"wakeup_timeout"`
+	WakeupMaxAttempts  int           `json:"wakeup_max_attempts"`
 	TurnHandoffTimeout time.Duration `json:"-"`
 }
 
@@ -59,8 +61,8 @@ func (c WakeupConfig) Validate() error {
 	if c.WakeupTimeout <= 0 {
 		errs = append(errs, errors.New("agentcore: wakeup_timeout must be > 0"))
 	}
-	if c.WakeupMaxAttempts < 1 {
-		errs = append(errs, errors.New("agentcore: wakeup_max_attempts must be >= 1"))
+	if c.WakeupMaxAttempts < 1 || c.WakeupMaxAttempts > maxWakeupAttempts {
+		errs = append(errs, errors.New("agent_worker.wakeup_max_attempts must be 1..8 including the initial attempt"))
 	}
 	if c.TurnHandoffTimeout <= 0 {
 		errs = append(errs, errors.New("agentcore: turn_handoff_timeout must be > 0"))
@@ -72,11 +74,7 @@ func (c WakeupConfig) Validate() error {
 // Explicit non-empty invalid schemas (such as "public") are preserved so Validate rejects them fail-closed.
 func (c WakeupConfig) Normalized() WakeupConfig {
 	def := DefaultWakeupConfig()
-	if strings.TrimSpace(c.WakeupRiverSchema) == "" {
-		c.WakeupRiverSchema = def.WakeupRiverSchema
-	} else {
-		c.WakeupRiverSchema = strings.TrimSpace(c.WakeupRiverSchema)
-	}
+	c.WakeupRiverSchema = cmp.Or(strings.TrimSpace(c.WakeupRiverSchema), def.WakeupRiverSchema)
 	if c.WakeupWorkers <= 0 {
 		c.WakeupWorkers = def.WakeupWorkers
 	}

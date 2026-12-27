@@ -10,7 +10,7 @@ import {
   createRouter,
   useLocation,
 } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -175,9 +175,13 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
   });
 
   it('keeps notifications available without loading sessions for a suspended team', async () => {
+    setActiveTenantId('tenant_1', { userId: 'user_1' });
     mocks.listMyTenants.mockResolvedValue({
       items: [
-        { tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme', suspended: true }, member: { role: 'OWNER' } },
+        {
+          tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme', status: 'ACTIVE', suspended: true },
+          member: { role: 'OWNER' },
+        },
       ],
     });
     renderAppShellFrame({ initialEntry: '/notifications' });
@@ -375,6 +379,9 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       expect(router.state.location.pathname).toBe('/settings/team');
       expect(router.state.location.searchStr).toBe('?modal=create-team');
     });
+
+    // Dismiss the child route before using the settings shortcut.
+    await act(() => router.navigate({ href: '/settings/team', replace: true }));
 
     // Close settings overlay and verify logout lifecycle hooks.
     fireEvent.keyDown(window, { key: ',', metaKey: true });

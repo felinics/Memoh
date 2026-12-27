@@ -85,7 +85,7 @@ func stopCommits(request domain.StopRequest) []store.CommitInput {
 	// A retry may now see no pending tools. Both write paths use the same keys.
 	if id := failure.StopCommandID; id != "" {
 		for i, input := range tail {
-			tail[i].SourceEventID = "stop:" + string(input.Payload.CommitType()) + ":" + id
+			tail[i].SourceEventID = domain.StopSourceID(input.Payload.CommitType(), id)
 		}
 	}
 	return tail

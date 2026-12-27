@@ -1,4 +1,4 @@
-import type { GetCurrentTenantResponse, ListMyTenantsResponse, SiteCapabilities, Tenant } from '@memoh/api-sdk';
+import type { GetCurrentTenantResponse, SiteCapabilities, Tenant } from '@memoh/api-sdk';
 import {
   Badge,
   Button,
@@ -22,6 +22,7 @@ import { TENANT_ID_HEADER } from '#shared/api/transport';
 import { CreateTenantDialog } from '#shared/auth/CreateTenantDialog';
 import { FEATURE_IAM_AVATAR_UPLOAD, hasSiteFeature } from '#shared/auth/capabilities';
 import { formatTenantRoleLabel } from '#shared/auth/labels';
+import { invalidateTenantMetadata, updateTenantInMyTenantsCache } from '#shared/auth/tenantLifecycle';
 import { useMessages } from '#shared/i18n';
 import { getActiveTenantId, useActiveTenantId } from '#shared/session/tenantStore';
 import { AvatarEditor, type AvatarUploadPayload } from '#shared/ui/AvatarEditor';
@@ -81,8 +82,7 @@ export function TenantInfoCard({
     onSuccess() {
       setNameError(null);
       setEditingName(false);
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(activeTenantId) });
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
+      invalidateTenantMetadata(queryClient, activeTenantId);
       toast.success(m.common_saved());
     },
     onError(mutationError) {
@@ -110,8 +110,7 @@ export function TenantInfoCard({
     onSuccess() {
       setSlugError(null);
       setEditingSlug(false);
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(activeTenantId) });
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
+      invalidateTenantMetadata(queryClient, activeTenantId);
       toast.success(m.common_saved());
     },
     onError(mutationError) {
@@ -137,30 +136,25 @@ export function TenantInfoCard({
     },
   });
 
-  function applyTenantAvatarUpdate(updatedTenant: Tenant | undefined, targetTenantId: string) {
-    const liveActiveTenantId = getActiveTenantId();
-    if (!liveActiveTenantId) return;
-    if (updatedTenant) {
-      queryClient.setQueryData<GetCurrentTenantResponse>(portalQueryKeys.currentTenant(targetTenantId), (prev) =>
-        prev ? { ...prev, tenant: updatedTenant } : prev,
-      );
-      queryClient.setQueryData<ListMyTenantsResponse>(portalQueryKeys.myTenants, (prev) =>
-        prev
-          ? {
-              ...prev,
-              items: prev.items.map((item) =>
-                item.tenant?.id === targetTenantId ? { ...item, tenant: updatedTenant } : item,
-              ),
-            }
-          : prev,
-      );
-    }
-    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(targetTenantId) });
-    void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
-    if (liveActiveTenantId === targetTenantId) {
-      toast.success(m.common_saved());
-    }
-  }
+  const avatarCallbacks = {
+    onSuccess(resp: { tenant?: Tenant }, { targetTenantId }: { targetTenantId: string }) {
+      const current = getActiveTenantId();
+      if (!current) return;
+      const updated = resp?.tenant;
+      if (updated) {
+        queryClient.setQueryData<GetCurrentTenantResponse>(portalQueryKeys.currentTenant(targetTenantId), (prev) =>
+          prev ? { ...prev, tenant: updated } : prev,
+        );
+        updateTenantInMyTenantsCache(queryClient, updated, targetTenantId);
+      }
+      invalidateTenantMetadata(queryClient, targetTenantId);
+      if (current === targetTenantId) toast.success(m.common_saved());
+    },
+    onError(mutationError: unknown, { targetTenantId }: { targetTenantId: string }) {
+      if (getActiveTenantId() !== targetTenantId) return;
+      toast.error(formatError(mutationError, m.common_unknownError()));
+    },
+  };
 
   const uploadAvatarMutation = useMutation({
     mutationFn: ({
@@ -177,25 +171,13 @@ export function TenantInfoCard({
         },
         { headers: { [TENANT_ID_HEADER]: targetTenantId } },
       ),
-    onSuccess(resp, variables) {
-      applyTenantAvatarUpdate(resp?.tenant, variables.targetTenantId);
-    },
-    onError(mutationError, variables) {
-      if (getActiveTenantId() !== variables.targetTenantId) return;
-      toast.error(formatError(mutationError, m.common_unknownError()));
-    },
+    ...avatarCallbacks,
   });
 
   const deleteAvatarMutation = useMutation({
     mutationFn: ({ targetTenantId }: { readonly targetTenantId: string }) =>
       tenantClient.deleteTenantAvatar({}, { headers: { [TENANT_ID_HEADER]: targetTenantId } }),
-    onSuccess(resp, variables) {
-      applyTenantAvatarUpdate(resp?.tenant, variables.targetTenantId);
-    },
-    onError(mutationError, variables) {
-      if (getActiveTenantId() !== variables.targetTenantId) return;
-      toast.error(formatError(mutationError, m.common_unknownError()));
-    },
+    ...avatarCallbacks,
   });
 
   function openCreateTenant() {

@@ -13,9 +13,8 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
-	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
@@ -245,70 +244,50 @@ func (s *Service) resolveStoredTargetCached(ctx context.Context, tenantID uuid.U
 
 func (s *Service) loadAndParseProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (cachedProvider, error) {
 	loadGen := s.cache.currentGen()
-	var rec store.ProviderRecord
-	err := db.SingleTenantRead(ctx, s.tenantTx, tenantID, func(txCtx context.Context, reader db.Reader) error {
-		var loadErr error
-		rec, loadErr = s.store.GetProviderForResolution(txCtx, reader, tenantID, providerID)
-		return loadErr
-	})
+	rec, err := s.loadProviderRecord(ctx, tenantID, providerID)
 	if err != nil {
 		return cachedProvider{}, err
 	}
-	if !rec.Enabled {
-		return cachedProvider{}, apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "LLM provider is disabled")
-	}
-	cfg, err := domain.UnmarshalProtocolConfig(rec.Protocol, rec.ConfigJSON)
+	cfg, models, err := decodeStoredRecord(rec)
 	if err != nil {
 		return cachedProvider{}, err
 	}
-	models, err := domain.UnmarshalModels(rec.ModelsJSON)
+	entry, err := s.prepareStoredProvider(rec, cfg, models)
 	if err != nil {
 		return cachedProvider{}, err
-	}
-	normCfg, err := domain.NormalizeAndValidateProtocolConfig(cfg, s.allowInsecure)
-	if err != nil {
-		return cachedProvider{}, err
-	}
-	normModels, err := domain.NormalizeAndValidateModels(normCfg.Protocol(), models)
-	if err != nil {
-		return cachedProvider{}, err
-	}
-	ep, err := domain.ResolveEndpoint(normCfg)
-	if err != nil {
-		return cachedProvider{}, err
-	}
-	digest := ep.EndpointDigest()
-	if digest != "" && rec.AuthMode == llm.AuthModeAPIKey && len(rec.SecretCiphertext) != 0 {
-		digest = crypto.SHA256Hex("db:" + digest + string(rec.SecretCiphertext))
 	}
 	now := time.Now()
-	entry := cachedProvider{
-		rec:            rec,
-		endpoint:       ep,
-		capabilities:   llm.CapabilitiesFor(normCfg),
-		models:         normModels,
-		endpointDigest: digest,
-		expiresAt:      now.Add(providerCacheTTL),
-	}
+	entry.expiresAt = now.Add(providerCacheTTL)
 	s.cache.put(providerCacheKey{tenantID: tenantID, providerID: providerID}, entry, loadGen, now)
 	return entry, nil
 }
 
 func (s *Service) materializeCachedTarget(entry cachedProvider) (domain.ResolvedTarget, error) {
-	rawCred, err := s.resolveRecordCredential(entry.rec)
+	cred, err := s.resolveRecordCredential(entry.rec)
 	if err != nil {
 		return domain.ResolvedTarget{}, err
 	}
-	cred, err := domainCredential(rawCred)
-	if err != nil {
-		return domain.ResolvedTarget{}, err
-	}
+	return entry.withCredential(entry.rec.ID, cred)
+}
+
+func (entry cachedProvider) withCredential(id llm.ProviderID, cred spi.ResolvedCredential) (domain.ResolvedTarget, error) {
 	_, hasKey := cred.APIKey()
-	if err = entry.endpoint.ValidateHTTPAggregate(entry.models, rawCred.Mode(), hasKey, true); err != nil {
+	switch cred.Mode() {
+	case "":
+		return domain.ResolvedTarget{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "resolved provider target missing credential")
+	case llm.AuthModeAPIKey:
+		if !hasKey {
+			return domain.ResolvedTarget{}, apperr.New(apperr.KindPrecondition, llm.CodeMissingSecret, "LLM provider does not have an API key configured")
+		}
+	case llm.AuthModeNone:
+	default:
+		return domain.ResolvedTarget{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "unknown resolved provider auth_mode")
+	}
+	if err := entry.endpoint.ValidateHTTPAggregate(entry.models, cred.Mode(), hasKey, true); err != nil {
 		return domain.ResolvedTarget{}, err
 	}
 	return domain.ResolvedTarget{
-		ProviderID:     entry.rec.ID,
+		ProviderID:     id,
 		Endpoint:       entry.endpoint,
 		EndpointDigest: entry.endpointDigest,
 		Capabilities:   entry.capabilities,

@@ -94,7 +94,8 @@ func (s *step) projectCheckpoint(records []domain.CommitRecord, media *mediaKeys
 	if _, unknown := s.Checkpoint.Payload.(domain.RawPayload); unknown {
 		return store.CommitInput{}, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "cannot switch from an unknown history checkpoint")
 	}
-	w, err := s.assemble(records, "", false, media)
+	input := replayInput{records: records}
+	w, err := s.assemble(input, false, media)
 	if err != nil {
 		return store.CommitInput{}, err
 	}
@@ -114,7 +115,7 @@ func (s *step) projectCheckpoint(records []domain.CommitRecord, media *mediaKeys
 	// the window, without ever treating it as unanswered input.
 	if notes {
 		media.byIndex = nil
-		w, err = s.assemble(records, "", true, media)
+		w, err = s.assemble(input, true, media)
 		if err != nil {
 			return store.CommitInput{}, err
 		}

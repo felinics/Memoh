@@ -148,21 +148,25 @@ func (h *ChatHandler) SubmitControl(
 		ConversationID: req.GetConversationId(), MessageID: req.GetMessageId(),
 		ExpectedTurnClock: req.GetExpectedTurnClock(), Action: cmd,
 	})
-	if err != nil {
-		// A unary error has no response body. Keep the admission on the error
-		// without presenting a failed dispatch as successful execution.
-		if admission.MessageID != "" && admission.ConversationID != "" {
-			failure, ok := errors.AsType[*apperr.Error](err)
-			if !ok {
-				failure = apperr.Wrap(err, apperr.KindInternal, public.CodeWakeupEnqueueFailed, "failed to schedule admitted command")
-			}
-			return nil, failure.WithField("admitted_conversation_id", admission.ConversationID).WithField("admitted_message_id", admission.MessageID)
-		}
+	if err == nil {
+		return &agentsessionv1.SubmitControlResponse{
+			ConversationId: admission.ConversationID, MessageId: admission.MessageID,
+		}, nil
+	}
+	if admission.MessageID == "" || admission.ConversationID == "" {
 		return nil, err
 	}
-	return &agentsessionv1.SubmitControlResponse{
-		ConversationId: admission.ConversationID, MessageId: admission.MessageID,
-	}, nil
+	// A unary error has no response body. Keep the admission on the error
+	// without presenting a failed dispatch as successful execution.
+	failure, ok := errors.AsType[*apperr.Error](err)
+	if !ok {
+		kind := apperr.KindInternal
+		if errors.Is(err, context.DeadlineExceeded) {
+			kind = apperr.KindTimeout
+		}
+		failure = apperr.Wrap(err, kind, public.CodeWakeupEnqueueFailed, "failed to schedule admitted command")
+	}
+	return nil, failure.WithField("admitted_conversation_id", admission.ConversationID).WithField("admitted_message_id", admission.MessageID)
 }
 
 func chatProviderID(raw string) (llm.ProviderID, error) {

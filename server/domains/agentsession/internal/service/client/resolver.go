@@ -106,16 +106,21 @@ func (s *Service) resolveStoredTarget(ctx context.Context, tenantID uuid.UUID, p
 	if s.cache != nil && s.cache.active.Load() {
 		return s.resolveStoredTargetCached(ctx, tenantID, providerID)
 	}
+	rec, err := s.loadProviderRecord(ctx, tenantID, providerID)
+	if err != nil {
+		return domain.ResolvedTarget{}, err
+	}
+	return s.resolveStoredRecord(rec)
+}
+
+func (s *Service) loadProviderRecord(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (store.ProviderRecord, error) {
 	var rec store.ProviderRecord
 	err := db.SingleTenantRead(ctx, s.tenantTx, tenantID, func(txCtx context.Context, reader db.Reader) error {
 		var loadErr error
 		rec, loadErr = s.store.GetProviderForResolution(txCtx, reader, tenantID, providerID)
 		return loadErr
 	})
-	if err != nil {
-		return domain.ResolvedTarget{}, err
-	}
-	return s.resolveStoredRecord(rec)
+	return rec, err
 }
 
 // CatalogFetcher connects discovery to the saved provider, never a host override.
@@ -133,15 +138,20 @@ func CatalogFetcher(
 	}
 }
 
-func (s *Service) resolveStoredRecord(rec store.ProviderRecord) (domain.ResolvedTarget, error) {
+func decodeStoredRecord(rec store.ProviderRecord) (llm.ProtocolConfig, []llm.ModelSpec, error) {
 	if !rec.Enabled {
-		return domain.ResolvedTarget{}, apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "LLM provider is disabled")
+		return nil, nil, apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "LLM provider is disabled")
 	}
 	cfg, err := domain.UnmarshalProtocolConfig(rec.Protocol, rec.ConfigJSON)
 	if err != nil {
-		return domain.ResolvedTarget{}, err
+		return nil, nil, err
 	}
 	models, err := domain.UnmarshalModels(rec.ModelsJSON)
+	return cfg, models, err
+}
+
+func (s *Service) resolveStoredRecord(rec store.ProviderRecord) (domain.ResolvedTarget, error) {
+	cfg, models, err := decodeStoredRecord(rec)
 	if err != nil {
 		return domain.ResolvedTarget{}, err
 	}
@@ -149,9 +159,11 @@ func (s *Service) resolveStoredRecord(rec store.ProviderRecord) (domain.Resolved
 	if err != nil {
 		return domain.ResolvedTarget{}, err
 	}
-	return s.prepareExecutionTarget(rec.TenantID, rec.ID, spi.ResolvedTarget{
-		TenantID: rec.TenantID, ProviderID: rec.ID, Config: cfg, Models: models, Credential: cred,
-	}, rec.SecretCiphertext)
+	entry, err := s.prepareStoredProvider(rec, cfg, models)
+	if err != nil {
+		return domain.ResolvedTarget{}, err
+	}
+	return entry.withCredential(rec.ID, cred)
 }
 
 func (s *Service) resolveRecordCredential(rec store.ProviderRecord) (spi.ResolvedCredential, error) {
@@ -159,11 +171,7 @@ func (s *Service) resolveRecordCredential(rec store.ProviderRecord) (spi.Resolve
 	case llm.AuthModeNone:
 		return spi.NoCredential(), nil
 	case llm.AuthModeAPIKey:
-		secret, err := domain.DecryptProviderSecret(s.keyring, rec.TenantID, rec.ID, rec.SecretCiphertext)
-		if err != nil {
-			return spi.ResolvedCredential{}, err
-		}
-		return spi.APIKeyCredential(secret)
+		return domain.DecryptProviderSecret(s.keyring, rec.TenantID, rec.ID, rec.SecretCiphertext)
 	case llm.AuthModeOAuth:
 		return spi.ResolvedCredential{}, apperr.New(apperr.KindPrecondition, llm.CodeAuthUnsupported, "OAuth provider authentication is not yet supported")
 	default:
@@ -171,68 +179,51 @@ func (s *Service) resolveRecordCredential(rec store.ProviderRecord) (spi.Resolve
 	}
 }
 
-func (s *Service) prepareExecutionTarget(
-	tenantID uuid.UUID, providerID llm.ProviderID, raw spi.ResolvedTarget, envelope []byte,
-) (domain.ResolvedTarget, error) {
-	if raw.TenantID != tenantID || raw.ProviderID != providerID {
-		return domain.ResolvedTarget{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "resolved provider target identity mismatch")
-	}
-	cfg, err := domain.NormalizeAndValidateProtocolConfig(raw.Config, s.allowInsecure)
+func (s *Service) normalizeProvider(config llm.ProtocolConfig, catalog []llm.ModelSpec) (cachedProvider, error) {
+	cfg, err := domain.NormalizeAndValidateProtocolConfig(config, s.allowInsecure)
 	if err != nil {
-		return domain.ResolvedTarget{}, err
+		return cachedProvider{}, err
 	}
-	models, err := domain.NormalizeAndValidateModels(cfg.Protocol(), raw.Models)
+	models, err := domain.NormalizeAndValidateModels(cfg.Protocol(), catalog)
 	if err != nil {
-		return domain.ResolvedTarget{}, err
+		return cachedProvider{}, err
 	}
 	ep, err := domain.ResolveEndpoint(cfg)
 	if err != nil {
-		return domain.ResolvedTarget{}, err
+		return cachedProvider{}, err
 	}
-	mode := raw.Credential.Mode()
-	if mode == "" {
-		return domain.ResolvedTarget{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "resolved provider target missing credential")
-	}
-	cred, err := domainCredential(raw.Credential)
-	if err != nil {
-		return domain.ResolvedTarget{}, err
-	}
-	_, hasKey := cred.APIKey()
-	if err = ep.ValidateHTTPAggregate(models, mode, hasKey, true); err != nil {
-		return domain.ResolvedTarget{}, err
-	}
-	return domain.ResolvedTarget{
-		ProviderID: providerID, Endpoint: ep, EndpointDigest: scopedEndpointDigest(ep.EndpointDigest(), raw, envelope),
-		Capabilities: llm.CapabilitiesFor(cfg), Credential: cred, Models: models,
+	return cachedProvider{
+		endpoint: ep, endpointDigest: ep.EndpointDigest(),
+		capabilities: llm.CapabilitiesFor(cfg), models: models,
 	}, nil
 }
 
-func domainCredential(raw spi.ResolvedCredential) (domain.ResolvedCredential, error) {
-	switch raw.Mode() {
-	case llm.AuthModeNone:
-		return domain.NoCredential(), nil
-	case llm.AuthModeAPIKey:
-		key, ok := raw.APIKey()
-		if !ok {
-			return domain.ResolvedCredential{}, apperr.New(apperr.KindPrecondition, llm.CodeMissingSecret, "LLM provider does not have an API key configured")
-		}
-		return domain.APIKeyCredential(key)
-	default:
-		return domain.ResolvedCredential{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "unknown resolved provider auth_mode")
+func (s *Service) prepareStoredProvider(rec store.ProviderRecord, cfg llm.ProtocolConfig, models []llm.ModelSpec) (cachedProvider, error) {
+	entry, err := s.normalizeProvider(cfg, models)
+	if err != nil {
+		return cachedProvider{}, err
 	}
+	// A new envelope changes the state scope, even for the same endpoint.
+	if entry.endpointDigest != "" && rec.AuthMode == llm.AuthModeAPIKey && len(rec.SecretCiphertext) != 0 {
+		entry.endpointDigest = crypto.SHA256Hex("db:" + entry.endpointDigest + string(rec.SecretCiphertext))
+	}
+	entry.rec = rec
+	return entry, nil
 }
 
-func scopedEndpointDigest(base string, raw spi.ResolvedTarget, envelope []byte) string {
-	key, ok := raw.Credential.APIKey()
-	if base == "" || !ok {
-		return base
+func (s *Service) prepareHostTarget(raw spi.ResolvedTarget) (domain.ResolvedTarget, error) {
+	entry, err := s.normalizeProvider(raw.Config, raw.Models)
+	if err != nil {
+		return domain.ResolvedTarget{}, err
 	}
-	if len(envelope) != 0 {
-		// Decryption already authenticated the randomized envelope against
-		// this tenant and provider. Re-sealing also changes its state scope.
-		return crypto.SHA256Hex("db:" + base + string(envelope))
+	target, err := entry.withCredential(raw.ProviderID, raw.Credential)
+	if err != nil {
+		return domain.ResolvedTarget{}, err
 	}
-	// The fixed-width namespace precedes the variable-length host credential.
-	scope := base + raw.TenantID.String() + raw.ProviderID.UUID().String()
-	return hex.EncodeToString(crypto.HMACSHA256(hostScopeKey, scope+key.Reveal()))
+	if key, ok := raw.Credential.APIKey(); ok && target.EndpointDigest != "" {
+		// The fixed-width namespace precedes the variable-length host credential.
+		scope := target.EndpointDigest + raw.TenantID.String() + raw.ProviderID.UUID().String()
+		target.EndpointDigest = hex.EncodeToString(crypto.HMACSHA256(hostScopeKey, scope+key.Reveal()))
+	}
+	return target, nil
 }

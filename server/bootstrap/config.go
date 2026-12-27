@@ -2,6 +2,7 @@
 package bootstrap
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/notifications"
@@ -391,7 +393,7 @@ func (c WorkerProcessConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.ProbeHTTP.Validate(),
 		c.DB.Validate(),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
-		c.Worker.Validate(),
+		validateSharedWorkerConfig(c.Worker, ""),
 		c.Events.Validate(),
 		validateWorkerPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.Worker, opts.ExtraWorkerQueues),
 		i18nCfg.Validate(),
@@ -517,21 +519,41 @@ func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 	isDev := c.IsDevEnv()
 	strictTLS := !isDev && !c.Security.IsPrivateNetwork()
 	effMigrator := c.EffectiveMigratorConfig()
+	var wakeupSchema string
+	if c.AgentWorker.Enabled {
+		wakeupSchema = strings.TrimSpace(c.AgentWorker.WakeupRiverSchema)
+	}
 	errs := []error{
 		c.ToAPIConfig().ValidateWithOptions(opts),
 		effMigrator.Validate(),
-		c.Worker.Validate(),
+		validateSharedWorkerConfig(c.Worker, wakeupSchema),
 	}
 	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "worker_db", c.WorkerDB)...)
 	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "agent_worker_db", c.AgentWorkerDB)...)
-	if c.AgentWorker.Enabled || c.AgentWorker != (AllInOneAgentWorkerConfig{}) {
-		errs = append(errs, c.AgentWorker.Validate())
+	if c.AgentWorker != (AllInOneAgentWorkerConfig{}) {
+		errs = append(errs, c.AgentWorker.validate(c.LLMRequests.WakeupMaxAttempts))
 	}
 
 	errs = append(errs, validateAllInOneWorkerPools(isDev, c, opts.ExtraWorkerQueues)...)
 
 	if !isDev && !c.Migrator.DSN.IsEmpty() {
 		errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "migrator.dsn", c.Migrator.DSN)...)
+	}
+	return errors.Join(errs...)
+}
+
+func validateSharedWorkerConfig(w jobs.WorkerConfig, embeddedWakeupSchema string) error {
+	const reserved = sessionpub.DefaultWakeupRiverSchema
+	errs := []error{w.Validate()}
+	schema := cmp.Or(strings.TrimSpace(w.Schema), "public")
+	switch schema {
+	case reserved:
+		errs = append(errs, fmt.Errorf("worker.schema %q is reserved for AgentCore wakeups", reserved))
+	case embeddedWakeupSchema:
+		errs = append(errs, fmt.Errorf("agent_worker.wakeup_river_schema %q must differ from worker.schema %q", embeddedWakeupSchema, schema))
+	}
+	if strings.TrimSpace(w.PeriodicSchema) == reserved {
+		errs = append(errs, fmt.Errorf("worker.periodic_schema %q is reserved for AgentCore wakeups", reserved))
 	}
 	return errors.Join(errs...)
 }
@@ -553,14 +575,6 @@ func validateAllInOneWorkerPools(isDev bool, c AllInOneConfig, extraQueues map[s
 	var errs []error
 	if !c.Redis.Enabled() {
 		errs = append(errs, errAgentWorkerRedisRequired)
-	}
-	workerSchema := strings.TrimSpace(c.Worker.Schema)
-	if workerSchema == "" {
-		workerSchema = "public"
-	}
-	wakeupSchema := c.AgentWorker.Normalized().WakeupRiverSchema
-	if workerSchema == wakeupSchema {
-		errs = append(errs, fmt.Errorf("agent_worker.wakeup_river_schema %q must differ from worker.schema %q", wakeupSchema, workerSchema))
 	}
 	if !c.AgentWorkerDB.DSN.IsEmpty() {
 		return append(errs,

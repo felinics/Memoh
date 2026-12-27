@@ -18,6 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/wire"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
@@ -286,10 +287,11 @@ func TestResponsesWireAndStreamErrors(t *testing.T) {
 		t.Fatalf("unexpected DeepSeek history: %s", body)
 	}
 	for i, id := range []string{"a", "b"} {
-		call, _ := in[1+i].(map[string]any)
-		result, _ := in[3+i].(map[string]any)
-		if call["type"] != "function_call" || call["call_id"] != id || result["type"] != "function_call_output" || result["call_id"] != id {
-			t.Fatalf("unexpected DeepSeek tool grouping: %+v", in)
+		call, _ := in[1+2*i].(map[string]any)
+		result, _ := in[2+2*i].(map[string]any)
+		if call["type"] != "function_call" || call["call_id"] != id || call["arguments"] != "{}" ||
+			result["type"] != "function_call_output" || result["call_id"] != id || result["output"] != []string{"first", "second"}[i] {
+			t.Fatalf("unexpected DeepSeek tool order: %+v", in)
 		}
 	}
 }
@@ -776,7 +778,7 @@ func TestWireErrorsConsumerAbortStrictArgsAndSSRF(t *testing.T) {
 	abortRes, cbErr := exec.Stream(t.Context(), streamTarget, llm.StreamRequest{}, func(llm.StreamEvent) error {
 		return sentinel
 	})
-	if ce, ok := errors.AsType[*domain.ConsumerError](cbErr); !ok || !errors.Is(ce, sentinel) || abortRes.TTFT <= 0 {
+	if ce, ok := errors.AsType[*domain.ConsumerError](cbErr); !ok || !errors.Is(ce, sentinel) || abortRes.TTFT <= 0 || abortRes.FinishReason != "" {
 		t.Fatalf("expected *domain.ConsumerError wrapping sentinel with partial TTFT, got res=%+v err=%v", abortRes, cbErr)
 	}
 
@@ -1126,11 +1128,11 @@ func TestCapabilitiesGatingKeylessHeadersAndDuplicateChatCallIDs(t *testing.T) {
 		authHeader string
 	}{
 		{
-			domain.ResolvedTarget{ProviderID: llm.NewProviderID(), Endpoint: domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/v1", IsCustomBaseURL: true, DefaultModel: "local-m"}, Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}), Credential: domain.NoCredential()},
+			domain.ResolvedTarget{ProviderID: llm.NewProviderID(), Endpoint: domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/v1", IsCustomBaseURL: true, DefaultModel: "local-m"}, Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}), Credential: spi.NoCredential()},
 			"Authorization",
 		},
 		{
-			domain.ResolvedTarget{ProviderID: llm.NewProviderID(), Endpoint: domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL, IsCustomBaseURL: true, DefaultModel: "local-c"}, Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}), Credential: domain.NoCredential()},
+			domain.ResolvedTarget{ProviderID: llm.NewProviderID(), Endpoint: domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL, IsCustomBaseURL: true, DefaultModel: "local-c"}, Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}), Credential: spi.NoCredential()},
 			"x-api-key",
 		},
 		{
@@ -1154,7 +1156,7 @@ func TestCapabilitiesGatingKeylessHeadersAndDuplicateChatCallIDs(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/dup", IsCustomBaseURL: true, DefaultModel: "custom-model"},
 		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	var finalizedEmitted int
 	_, dupErr := exec.Stream(t.Context(), dupChatTarget, llm.StreamRequest{
@@ -1175,7 +1177,7 @@ func TestCapabilitiesGatingKeylessHeadersAndDuplicateChatCallIDs(t *testing.T) {
 	acpTarget := domain.ResolvedTarget{
 		ProviderID:   llm.NewProviderID(),
 		Capabilities: llm.CapabilitiesFor(llm.ACPConfig{EnvironmentID: "env-1", Command: "agy"}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), acpTarget, llm.StreamRequest{}, nil); !isAppErrCode(err, llm.CodeTransportUnsupported) {
 		t.Fatalf("ACP Stream = %v, want %s", err, llm.CodeTransportUnsupported)
@@ -1250,7 +1252,7 @@ func TestWireErrorBodiesDuplicateCallIDsAndAnthropicFinishNormalization(t *testi
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + "/tool-endturn", IsCustomBaseURL: true, DefaultModel: "claude-haiku-4.5"},
 		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}, req, nil)
 	if err != nil || anthRes.FinishReason != llm.FinishReasonToolCalls {
 		t.Fatalf("Anthropic tool_use+end_turn = (%+v, %v), want FinishReasonToolCalls", anthRes, err)
@@ -1259,7 +1261,7 @@ func TestWireErrorBodiesDuplicateCallIDsAndAnthropicFinishNormalization(t *testi
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + "/dup", IsCustomBaseURL: true, DefaultModel: "claude-haiku-4.5"},
 		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}, req, nil); !isProtocolCode(err, "duplicate_tool_call_id", false) {
 		t.Fatalf("Anthropic duplicate call_id = %v, want duplicate_tool_call_id", err)
 	}
@@ -1502,7 +1504,7 @@ func TestGeminiInteractionsStateMachineHardening(t *testing.T) {
 		res.Usage.InputTokens == nil || *res.Usage.InputTokens != 10 ||
 		res.Usage.OutputTokens == nil || *res.Usage.OutputTokens != 10 ||
 		res.Usage.ReasoningTokens == nil || *res.Usage.ReasoningTokens != 3 ||
-		res.Usage.TotalTokens == nil || *res.Usage.TotalTokens != 20 {
+		res.Usage.TotalTokens != nil {
 		t.Fatalf("ordered Interactions stream failed: res=%+v sawCont=%v err=%v", res, sawCont, err)
 	}
 	if len(items) != 3 {
@@ -1626,7 +1628,7 @@ func TestAnthropicChatGeminiParityIdleTimeoutAndContextWindow(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolResponses, BaseURL: srv.URL + "/idle/v1", IsCustomBaseURL: true, DefaultModel: "gpt-5"},
 		Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), idleTarget, llm.StreamRequest{}, nil); !isProtocolCode(err, "stream_idle_timeout", true) || !llm.IsOutcomeUncertain(err) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("idle stream = %v, want retryable stream_idle_timeout with uncertain outcome and deadline cause", err)
@@ -1642,7 +1644,7 @@ func TestAnthropicChatGeminiParityIdleTimeoutAndContextWindow(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + "/ctx", IsCustomBaseURL: true, DefaultModel: "claude"},
 		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), ctxAnth, llm.StreamRequest{}, nil); !llm.IsContextWindowExceeded(err) {
 		t.Fatalf("Anthropic prompt too long = %v, want IsContextWindowExceeded", err)
@@ -1653,7 +1655,7 @@ func TestAnthropicChatGeminiParityIdleTimeoutAndContextWindow(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/v1", IsCustomBaseURL: true, DefaultModel: "custom-model"},
 		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), chatTarget, llm.StreamRequest{ReasoningEffort: llm.ReasoningEffortMedium, Input: multimodalInput}, nil); err != nil {
 		t.Fatalf("Chat Completions multimodal + reasoning_effort failed: %v", err)
@@ -1677,7 +1679,7 @@ func TestAnthropicChatGeminiParityIdleTimeoutAndContextWindow(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL, IsCustomBaseURL: true, DefaultModel: "claude"},
 		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if res, err := exec.Stream(t.Context(), anthTarget, llm.StreamRequest{Input: multimodalInput}, nil); err != nil || res.TTFT <= 0 || lastAnthBody["messages"] == nil {
 		t.Fatalf("Anthropic multimodal stream failed: res=%+v err=%v", res, err)
@@ -2114,7 +2116,7 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolResponses, BaseURL: srv.URL + "/slowerr", IsCustomBaseURL: true, DefaultModel: "gpt-5"},
 		Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}, llm.StreamRequest{}, nil); !isProtocolCode(err, "stream_idle_timeout", true) || llm.IsOutcomeUncertain(err) {
 		t.Fatalf("stalled 500 error body = %v, want retryable stream_idle_timeout with OutcomeUncertain=false", err)
 	}
@@ -2125,7 +2127,7 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 			ProviderID:   llm.NewProviderID(),
 			Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + pfx, IsCustomBaseURL: true, DefaultModel: "claude"},
 			Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-			Credential:   domain.NoCredential(),
+			Credential:   spi.NoCredential(),
 		}, llm.StreamRequest{}, nil); !isProtocolCode(err, "protocol_violation", false) {
 			t.Fatalf("Anthropic %s = %v, want protocol_violation", pfx, err)
 		}
@@ -2135,7 +2137,7 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/badfin/v1", IsCustomBaseURL: true, DefaultModel: "custom-model"},
 		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}, llm.StreamRequest{}, nil); !isProtocolCode(err, "invalid_tool_arguments", false) || !llm.IsOutcomeUncertain(err) {
 		t.Fatalf("Chat finalize error = %v, want invalid_tool_arguments with OutcomeUncertain=true", err)
 	}
@@ -2146,7 +2148,7 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/v1", IsCustomBaseURL: true, DefaultModel: "custom-model"},
 		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{SystemForDeveloper: true}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), customChat, llm.StreamRequest{
 		Input: []llm.InputItem{
@@ -2193,9 +2195,9 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 	}
 }
 
-func mustAPIKeyCred(t *testing.T, key string) domain.ResolvedCredential {
+func mustAPIKeyCred(t *testing.T, key string) spi.ResolvedCredential {
 	t.Helper()
-	cred, err := domain.APIKeyCredential(crypto.NewBearer(key))
+	cred, err := spi.APIKeyCredential(crypto.NewBearer(key))
 	if err != nil {
 		t.Fatalf("APIKeyCredential: %v", err)
 	}
@@ -2232,7 +2234,7 @@ func newResponsesTestTarget(cfg llm.ProtocolConfig, baseURL string) domain.Resol
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: cfg.Protocol(), BaseURL: baseURL, IsCustomBaseURL: true, DefaultModel: "test-model"},
 		Capabilities: llm.CapabilitiesFor(cfg),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 }
 
@@ -2241,7 +2243,7 @@ func newGeminiInteractionsTestTarget(baseURL string) domain.ResolvedTarget {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolGeminiInteractions, BaseURL: baseURL, IsCustomBaseURL: true, DefaultModel: "gemini-2.5-flash"},
 		Capabilities: llm.CapabilitiesFor(llm.GeminiInteractionsConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 }
 
@@ -2387,7 +2389,7 @@ func TestReasoningVisibilityAndOutputIndexAcrossProtocols(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + "/anthropic", IsCustomBaseURL: true, DefaultModel: "claude"},
 		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	deltas, _, items, err = collect(antTarget, llm.StreamRequest{})
 	if err != nil || len(deltas) != 3 ||
@@ -2408,7 +2410,7 @@ func TestReasoningVisibilityAndOutputIndexAcrossProtocols(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/chat", IsCustomBaseURL: true, DefaultModel: "m"},
 		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	deltas, texts, items, err := collect(chatTarget, llm.StreamRequest{})
 	if err != nil || len(deltas) != 1 || deltas[0] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "ext"}) {

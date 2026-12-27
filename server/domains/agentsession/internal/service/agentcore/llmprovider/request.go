@@ -20,9 +20,9 @@ var errStaleCache = errors.New("agentcore: cached turn snapshot superseded befor
 // A new checkpoint changes the replay window, not the retry budget or the
 // upstream's rejection of server-side storage for this inference.
 type inference struct {
-	onDelta   domain.DeltaHandler
-	retries   int32
-	stateless bool
+	onDelta    domain.DeltaHandler
+	retried429 bool
+	stateless  bool
 }
 
 type output struct {
@@ -30,6 +30,8 @@ type output struct {
 	onDelta   domain.DeltaHandler
 	started   bool
 	baseIndex int64
+	attempts  int32
+	log       domain.ProviderRequestLogPayload
 }
 
 func (r *Provider) RequestLLM(ctx context.Context, onDelta domain.DeltaHandler) (int64, error) {
@@ -60,9 +62,10 @@ func (r *Provider) RequestLLM(ctx context.Context, onDelta domain.DeltaHandler) 
 
 func (s *step) infer(ctx context.Context, model llm.BoundModel, call *inference) (int64, bool, error) {
 	var history windowHistory
+	out := output{onDelta: call.onDelta}
 	input, err := s.requestInput(ctx, &history)
 	for err == nil {
-		index, compacted, attemptErr := s.inferOnce(ctx, model, call, input, &history)
+		index, compacted, attemptErr := s.inferOnce(ctx, model, call, input, &history, &out)
 		if !errors.Is(attemptErr, errFullReplay) {
 			return index, compacted, attemptErr
 		}
@@ -75,15 +78,14 @@ func (s *step) infer(ctx context.Context, model llm.BoundModel, call *inference)
 	return 0, false, err
 }
 
-func (s *step) inferOnce(ctx context.Context, model llm.BoundModel, call *inference, input replayWindow, history *windowHistory) (int64, bool, error) {
+func (s *step) inferOnce(ctx context.Context, model llm.BoundModel, call *inference, input replayWindow, history *windowHistory, out *output) (int64, bool, error) {
 	index, err := s.preCompact(ctx, model, input, history)
 	if err != nil || index != 0 {
 		return index, err == nil, err
 	}
-	out := output{onDelta: call.onDelta}
-	res, err := call.stream(ctx, s, model, input, &out)
+	res, err := call.stream(ctx, s, model, input, out)
 	if err == nil {
-		index, err = s.commitOutput(ctx, out.items, res, call.retries)
+		index, err = s.commitOutput(ctx, out, res)
 		return index, false, err
 	}
 	pe, rejected := out.rejection(ctx, err)
@@ -177,15 +179,20 @@ func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.Strea
 		return llm.StreamResult{}, err
 	}
 	out.baseIndex = s.Session.HeadCommitIndex
+	out.attempts++
 	res, err := model.Stream(ctx, req, out.accept)
+	if err == nil {
+		// Count every dispatch for this window, but bill only the successful binding.
+		out.log = s.requestLog(profile, res.Model, res.Usage, res.Elapsed, res.TTFT)
+		out.log.Retries = out.attempts - 1
+		return res, nil
+	}
 	// A direct caller can explicitly repeat a transient HTTP rejection.
 	// A worker must instead settle it, so a crash cannot turn an upstream
 	// error into an automatic retry. Neither path retries uncertain output.
-	if err != nil && !s.Owner.Store.Coordinated() {
-		if pe, rejected := out.rejection(ctx, err); rejected && pe.Retryable && pe.StatusCode >= http.StatusBadRequest {
-			if releaseErr := s.setRequestInFlight(ctx, false); releaseErr != nil {
-				return res, releaseErr
-			}
+	if pe, rejected := out.rejection(ctx, err); rejected && pe.Retryable && pe.StatusCode >= http.StatusBadRequest && !s.Owner.Store.Coordinated() {
+		if releaseErr := s.setRequestInFlight(ctx, false); releaseErr != nil {
+			return res, releaseErr
 		}
 	}
 	return res, err
@@ -196,11 +203,8 @@ func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.Strea
 func (call *inference) stream(ctx context.Context, s *step, model llm.BoundModel, input replayWindow, out *output) (llm.StreamResult, error) {
 	req := s.streamRequest(input.items, input.continuationID)
 	res, err := s.dispatch(ctx, model, req, out)
-	if err == nil || call.retries != 0 {
-		return res, err
-	}
 	pe, rejected := out.rejection(ctx, err)
-	if !rejected || !pe.Retryable || pe.StatusCode != http.StatusTooManyRequests {
+	if !rejected || call.retried429 || !pe.Retryable || pe.StatusCode != http.StatusTooManyRequests {
 		return res, err
 	}
 	if err = s.backoff(ctx); err != nil {
@@ -210,7 +214,7 @@ func (call *inference) stream(ctx context.Context, s *step, model llm.BoundModel
 	if err != nil {
 		return res, err
 	}
-	call.retries++
+	call.retried429 = true
 	return s.dispatch(ctx, model, req, out)
 }
 
@@ -276,13 +280,11 @@ func (s *step) backoff(ctx context.Context) error {
 
 func (s *step) failRequest(ctx context.Context, err error) (int64, error) {
 	s.Owner.InvalidateCache()
-	const notice = "The provider could not complete the request."
 	index, writeErr := s.appendGroup(ctx, []domain.CommitPayload{
-		domain.FailureNoticePayload{Message: notice},
 		domain.CompletedFailurePayload{
 			Kind:        domain.FailureKindFailed,
 			AbortReason: domain.AbortReasonUpstreamFailed,
-			Message:     notice,
+			Message:     "The provider could not complete the request.",
 		},
 	})
 	if writeErr != nil {

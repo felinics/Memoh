@@ -4,7 +4,6 @@ package turncontrol
 import (
 	"crypto/sha256"
 	"errors"
-	"strings"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -43,6 +42,11 @@ type Command struct {
 	ServiceTier          *llm.ServiceTier    `json:"service_tier,omitzero"`
 	Resume               *bool               `json:"resume,omitzero"`
 	Text                 string              `json:"text,omitzero"`
+}
+
+// IsFollowUp identifies user text admitted behind an acknowledged input.
+func (in Input) IsFollowUp() bool {
+	return in.Command == nil && in.Text != "" && in.Predecessor != ""
 }
 
 // NewCommand converts a customer action once, before admission and encoding.
@@ -106,7 +110,7 @@ func WakeupReason(cmd Command) (domain.WakeupReason, error) {
 }
 
 func ProgressNote(text string) (domain.ProgressNotePayload, error) {
-	note := domain.ProgressNotePayload{Message: strings.ReplaceAll(text, "\x00", "\uFFFD")}
+	note := domain.ProgressNotePayload{Message: text}
 	if note.Validate() != nil {
 		return note, Invalid("text", apperr.ViolationRequired, "progress text is required")
 	}

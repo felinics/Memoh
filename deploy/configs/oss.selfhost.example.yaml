@@ -70,7 +70,7 @@ iam:
 #   enabled: true
 #   wakeup_workers: 16
 #   wakeup_timeout: 10s
-#   wakeup_max_attempts: 5
+#   # wakeup_max_attempts: 5  # 1..8; omit to inherit llm_requests.wakeup_max_attempts or use 5.
 #   drain_timeout: 15s
 #   turn_handoff_timeout: 5s
 # agent_worker_db:

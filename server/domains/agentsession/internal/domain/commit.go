@@ -15,47 +15,48 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
 
 // CommitType constants store the 18 coarse-grained index categories persisted in
 // public.agent_session_commits.commit_type.
 const (
 	// CommitTypeIndexEventSteer marks user inputs and external wakeup events routed through steer.
-	CommitTypeIndexEventSteer CommitType = "IndexEvent.Steer"
+	CommitTypeIndexEventSteer = CommitType(op.HistoryIndexEventSteer)
 	// CommitTypeIndexEventNoSteer marks top-level non-steering side effects and notices.
-	CommitTypeIndexEventNoSteer CommitType = "IndexEvent.NoSteer"
+	CommitTypeIndexEventNoSteer = CommitType(op.HistoryIndexEventNoSteer)
 	// CommitTypeAssistantMessageCommentary marks interim assistant commentary rendered top-level.
-	CommitTypeAssistantMessageCommentary CommitType = "AssistantMessage.Commentary"
+	CommitTypeAssistantMessageCommentary = CommitType(op.HistoryAssistantMessageCommentary)
 	// CommitTypeAssistantMessageFinal marks the final assistant reply for a turn.
-	CommitTypeAssistantMessageFinal CommitType = "AssistantMessage.Final"
+	CommitTypeAssistantMessageFinal = CommitType(op.HistoryAssistantMessageFinal)
 	// CommitTypeCompactionPoint marks a new context-window replay boundary.
-	CommitTypeCompactionPoint CommitType = "CompactionPoint"
+	CommitTypeCompactionPoint = CommitType(op.HistoryCompactionPoint)
 	// CommitTypeContinuation marks a remote provider continuation identifier or explicit invalidation.
-	CommitTypeContinuation CommitType = "Continuation"
+	CommitTypeContinuation = CommitType(op.HistoryContinuation)
 	// CommitTypeCompletedSuccess marks a clean turn completion lifecycle anchor.
-	CommitTypeCompletedSuccess CommitType = "Completed.Success"
+	CommitTypeCompletedSuccess = CommitType(op.HistoryCompletedSuccess)
 	// CommitTypeCompletedFailure marks a failed or cancelled turn lifecycle anchor.
-	CommitTypeCompletedFailure CommitType = "Completed.Failure"
+	CommitTypeCompletedFailure = CommitType(op.HistoryCompletedFailure)
 	// CommitTypeResume marks an explicit resume lifecycle anchor.
-	CommitTypeResume CommitType = "Resume"
+	CommitTypeResume = CommitType(op.HistoryResume)
 	// CommitTypeWorkCompletedTool marks a paired tool call and result collapsed in work groups.
-	CommitTypeWorkCompletedTool CommitType = "Work.CompletedTool"
+	CommitTypeWorkCompletedTool = CommitType(op.HistoryWorkCompletedTool)
 	// CommitTypeWorkEvent marks a process-level wakeup event collapsed in work groups.
-	CommitTypeWorkEvent CommitType = "Work.Event"
+	CommitTypeWorkEvent = CommitType(op.HistoryWorkEvent)
 	// CommitTypeWorkReasoning marks model reasoning output (visible or provider-encrypted).
-	CommitTypeWorkReasoning CommitType = "Work.Reasoning"
+	CommitTypeWorkReasoning = CommitType(op.HistoryWorkReasoning)
 	// CommitTypeWorkUnknown marks an unrecognized native provider item preserved losslessly.
-	CommitTypeWorkUnknown CommitType = "Work.Unknown"
+	CommitTypeWorkUnknown = CommitType(op.HistoryWorkUnknown)
 	// CommitTypeSnapshotLlmSettings marks an effective LLM execution configuration snapshot.
-	CommitTypeSnapshotLlmSettings CommitType = "Snapshot.LlmSettings"
+	CommitTypeSnapshotLlmSettings = CommitType(op.HistorySnapshotLlmSettings)
 	// CommitTypeSnapshotPendingTools marks the current snapshot of pending tool and await calls.
-	CommitTypeSnapshotPendingTools CommitType = "Snapshot.PendingTools"
+	CommitTypeSnapshotPendingTools = CommitType(op.HistorySnapshotPendingTools)
 	// CommitTypeSnapshotAskUser marks the current state of pending and answered ask-user forms.
-	CommitTypeSnapshotAskUser CommitType = "Snapshot.AskUser"
+	CommitTypeSnapshotAskUser = CommitType(op.HistorySnapshotAskUser)
 	// CommitTypeLogProviderRequest marks token usage and latency telemetry for a provider call.
-	CommitTypeLogProviderRequest CommitType = "Log.ProviderRequest"
+	CommitTypeLogProviderRequest = CommitType(op.HistoryLogProviderRequest)
 	// CommitTypeLogOther marks auxiliary diagnostic, observation, and retry logs excluded from model replay.
-	CommitTypeLogOther CommitType = "Log.Other"
+	CommitTypeLogOther = CommitType(op.HistoryLogOther)
 )
 
 // Discriminated payload.type values for leaf commit subtypes.
@@ -204,26 +205,8 @@ const (
 )
 
 var (
-	knownCommitTypes = map[CommitType]struct{}{
-		CommitTypeIndexEventSteer:            {},
-		CommitTypeIndexEventNoSteer:          {},
-		CommitTypeAssistantMessageCommentary: {},
-		CommitTypeAssistantMessageFinal:      {},
-		CommitTypeCompactionPoint:            {},
-		CommitTypeContinuation:               {},
-		CommitTypeCompletedSuccess:           {},
-		CommitTypeCompletedFailure:           {},
-		CommitTypeResume:                     {},
-		CommitTypeWorkCompletedTool:          {},
-		CommitTypeWorkEvent:                  {},
-		CommitTypeWorkReasoning:              {},
-		CommitTypeWorkUnknown:                {},
-		CommitTypeSnapshotLlmSettings:        {},
-		CommitTypeSnapshotPendingTools:       {},
-		CommitTypeSnapshotAskUser:            {},
-		CommitTypeLogProviderRequest:         {},
-		CommitTypeLogOther:                   {},
-	}
+	// ErrNativeNUL signals that JSONB storage would change a provider identity or replay value.
+	ErrNativeNUL = errors.New("agentcore: native value contains NUL")
 
 	topLevelCommitTypes = []CommitType{
 		CommitTypeIndexEventSteer,
@@ -591,8 +574,9 @@ type payloadCodec struct {
 }
 
 type payloadCodecRegistry struct {
-	byName map[string]payloadCodec
-	byType map[reflect.Type]payloadCodec
+	byName     map[string]payloadCodec
+	byType     map[reflect.Type]payloadCodec
+	categories map[CommitType]struct{}
 }
 
 // Fence extracts the current two-clock write fence from s.
@@ -613,7 +597,7 @@ func (r CommitRecord) Pos() public.CommitPos {
 
 // IsValid reports whether t is one of the 18 canonical CommitType categories.
 func (t CommitType) IsValid() bool {
-	_, ok := knownCommitTypes[t]
+	_, ok := payloadCodecs.categories[t]
 	return ok
 }
 
@@ -704,17 +688,42 @@ func MarshalCommitPayload(p CommitPayload) (CommitType, []byte, error) {
 	return codec.commitType, sanitized, nil
 }
 
-// SanitizeJSONForPostgres recursively replaces U+0000 inside JSON object keys and string values
-// with U+FFFD so the encoded document is always accepted by PostgreSQL JSONB without corrupting
-// literal backslash escapes.
+// ValidateNativeStrings rejects values that cannot survive JSONB storage verbatim.
+func ValidateNativeStrings(values ...string) error {
+	for _, value := range values {
+		if strings.IndexByte(value, 0) >= 0 {
+			return ErrNativeNUL
+		}
+	}
+	return nil
+}
+
+// SanitizeTextForPostgres returns the stored representation of free text.
+func SanitizeTextForPostgres(text string) string {
+	return strings.ReplaceAll(text, "\x00", "\uFFFD")
+}
+
+// SanitizeJSONForPostgres replaces NUL in decoded keys and strings, rejecting key collisions.
 func SanitizeJSONForPostgres(raw []byte) ([]byte, error) {
+	return processJSONForPostgres(raw, false)
+}
+
+func checkNativeJSON(raw jsontext.Value) error {
+	_, err := processJSONForPostgres(raw, true)
+	return err
+}
+
+func processJSONForPostgres(raw []byte, rejectNUL bool) ([]byte, error) {
 	if bytes.IndexByte(raw, 0) < 0 && !bytes.Contains(raw, []byte(`\u`)) {
 		return raw, nil
 	}
 	var out bytes.Buffer
-	out.Grow(len(raw))
+	var enc *jsontext.Encoder
+	if !rejectNUL {
+		out.Grow(len(raw))
+		enc = jsontext.NewEncoder(&out)
+	}
 	dec := jsontext.NewDecoder(bytes.NewReader(raw))
-	enc := jsontext.NewEncoder(&out)
 	for {
 		tok, err := dec.ReadToken()
 		if errors.Is(err, io.EOF) {
@@ -725,11 +734,20 @@ func SanitizeJSONForPostgres(raw []byte) ([]byte, error) {
 		}
 		if tok.Kind() == '"' {
 			s := tok.String()
-			if strings.ContainsRune(s, '\x00') {
-				tok = jsontext.String(strings.ReplaceAll(s, "\x00", "\uFFFD"))
+			if err := ValidateNativeStrings(s); err != nil {
+				if rejectNUL {
+					return nil, err
+				}
+				tok = jsontext.String(SanitizeTextForPostgres(s))
 			}
 		}
+		if rejectNUL {
+			continue
+		}
 		if err := enc.WriteToken(tok); err != nil {
+			if errors.Is(err, jsontext.ErrDuplicateName) {
+				return nil, fmt.Errorf("JSON key collision after NUL replacement: %w", err)
+			}
 			return nil, err
 		}
 	}
@@ -832,10 +850,13 @@ func (c ToolCall) Validate() error {
 	if strings.TrimSpace(c.Name) == "" {
 		return errors.New("agentcore: tool name must not be empty")
 	}
-	if err := validateOptionalJSON("tool_call.arguments", c.Arguments); err != nil {
+	if err := ValidateNativeStrings(c.InstanceID, c.CallID, c.Name, c.ItemID, c.Signature); err != nil {
 		return err
 	}
-	return validateOptionalJSON("tool_call.raw", c.Raw)
+	if err := validateNativeJSON("tool_call.arguments", c.Arguments); err != nil {
+		return err
+	}
+	return validateNativeJSON("tool_call.raw", c.Raw)
 }
 
 // Validate checks ToolResult structural invariants.
@@ -850,7 +871,7 @@ func (r ToolResult) Validate() error {
 	} else if err := validateOptionalJSON("tool_result.output", r.Output); err != nil {
 		return err
 	}
-	return validateOptionalJSON("tool_result.raw", r.Raw)
+	return validateNativeJSON("tool_result.raw", r.Raw)
 }
 
 // IsAwaitCall reports whether c represents an asynchronous await invocation.
@@ -932,7 +953,7 @@ func (c PendingToolCall) validateCoreIdentity() error {
 	}
 	switch c.Kind {
 	case "", PendingCallKindTool, PendingCallKindSpawnTerminal, PendingCallKindSpawnTerminalAwait, PendingCallKindAwaitEvent:
-		return nil
+		return ValidateNativeStrings(c.InstanceID, c.CallID, c.Name, c.ItemID, c.Signature)
 	default:
 		return fmt.Errorf("agentcore: invalid pending tool kind %q", c.Kind)
 	}
@@ -970,7 +991,7 @@ func (c PendingToolCall) validateNoAwaitFields() error {
 }
 
 func (c PendingToolCall) validateJSONFields() error {
-	if err := validateOptionalJSON("pending_tool.arguments", c.Arguments); err != nil {
+	if err := validateNativeJSON("pending_tool.arguments", c.Arguments); err != nil {
 		return err
 	}
 	if err := validateOptionalJSON("pending_tool.await_meta", c.AwaitMeta); err != nil {
@@ -979,7 +1000,10 @@ func (c PendingToolCall) validateJSONFields() error {
 	if err := validateOptionalJSON("pending_tool.immediate_outcome", c.ImmediateOutcome); err != nil {
 		return err
 	}
-	return validateOptionalJSON("pending_tool.raw", c.Raw)
+	if err := validateNativeJSON("pending_tool.raw", c.Raw); err != nil {
+		return err
+	}
+	return validateNativeJSON("pending_tool.extra", c.Extra)
 }
 
 // CommitType returns CommitTypeIndexEventSteer.
@@ -1189,7 +1213,7 @@ func (AssistantCommentaryPayload) PayloadType() string {
 
 // Validate accepts a standalone signed assistant part even without visible text.
 func (p AssistantCommentaryPayload) Validate() error {
-	return validateAssistantContent("assistant_commentary", p.Parts, p.ProviderItem, p.Signature)
+	return validateAssistantContent("assistant_commentary", p.Parts, p.ProviderItem, p.ItemID, p.Signature)
 }
 func (AssistantCommentaryPayload) sealedCommitPayload() {}
 
@@ -1201,6 +1225,6 @@ func (AssistantFinalPayload) PayloadType() string { return string(CommitTypeAssi
 
 // Validate accepts a standalone signed assistant part even without visible text.
 func (p AssistantFinalPayload) Validate() error {
-	return validateAssistantContent("assistant_final", p.Parts, p.ProviderItem, p.Signature)
+	return validateAssistantContent("assistant_final", p.Parts, p.ProviderItem, p.ItemID, p.Signature)
 }
 func (AssistantFinalPayload) sealedCommitPayload() {}

@@ -104,7 +104,7 @@ func TestSummaryRetainsMainModelOrigin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		input, err := s.projectWindow(rows, "", nil)
+		input, err := s.projectWindow(replayInput{records: rows}, nil)
 		if err != nil || len(input.items) != 3 {
 			t.Fatalf("%s replay: %+v, %v", tc.model, input, err)
 		}

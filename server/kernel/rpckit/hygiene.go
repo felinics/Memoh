@@ -57,14 +57,14 @@ func classifyReceiveTransportError(ctx context.Context, spec connect.Spec, err e
 	if !ok {
 		return err
 	}
-	if shouldDeferReceiveErrorToPreInterceptor(ctx, spec, ce) {
+	if shouldDeferReceiveErrorToPreInterceptor(ctx, spec, ce.Code()) {
 		return &preInterceptorReceiveError{err: ce}
 	}
 	switch ce.Code() {
 	case connect.CodeInvalidArgument:
-		return buildProtoJSONDecodeError(ce, ce.Message())
+		return buildProtoJSONDecodeError(ce.Message())
 	case connect.CodeResourceExhausted:
-		return apperr.Wrap(ce, apperr.KindResourceExhausted, apperr.CodePayloadTooLarge, payloadTooLargeMessage)
+		return apperr.New(apperr.KindResourceExhausted, apperr.CodePayloadTooLarge, payloadTooLargeMessage)
 	case connect.CodeUnknown:
 		cause := ce.Unwrap()
 		if cause == nil {

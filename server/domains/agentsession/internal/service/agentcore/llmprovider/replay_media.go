@@ -216,7 +216,7 @@ func storedMedia(record domain.CommitRecord) ([]retainedMedia, error) {
 
 func partURL(part llm.ContentPart) string {
 	if part.Data != "" {
-		if strings.HasPrefix(part.Data, "data:") {
+		if len(part.Data) >= 5 && strings.EqualFold(part.Data[:5], "data:") {
 			return part.Data
 		}
 		mime := cmp.Or(strings.TrimSpace(part.MIMEType), "application/octet-stream")

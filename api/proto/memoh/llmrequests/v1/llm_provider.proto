@@ -180,7 +180,9 @@ service LlmProviderService {
     };
   }
 
-  // ListProviders returns keyset-paginated tenant-scoped LLM providers.
+  // ListProviders orders tenant providers by created_at DESC, id DESC.
+  // Pages do not form a snapshot: inserts, deletions and changes to filter
+  // membership may affect subsequent pages.
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (memoh.common.v1.method_auth) = {

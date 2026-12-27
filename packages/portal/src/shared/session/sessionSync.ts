@@ -17,23 +17,15 @@ export interface PortalSessionStartedEvent {
   readonly at: number;
 }
 
-interface SessionEndedWirePayload {
-  readonly type: typeof SESSION_ENDED_EVENT_TYPE;
+interface SessionEnvelope {
   readonly eventId?: string;
   readonly senderId?: string;
-  readonly reason?: PortalSessionEndedReason;
-  readonly at?: number;
+  readonly at: number;
 }
 
-interface SessionStartedWirePayload {
-  readonly type: typeof SESSION_STARTED_EVENT_TYPE;
-  readonly eventId?: string;
-  readonly senderId?: string;
-  readonly userId?: string;
-  readonly at?: number;
-}
-
-type SessionWirePayload = SessionEndedWirePayload | SessionStartedWirePayload;
+type SessionMessage =
+  | { type: typeof SESSION_ENDED_EVENT_TYPE; reason: PortalSessionEndedReason }
+  | { type: typeof SESSION_STARTED_EVENT_TYPE; userId?: string };
 
 function createId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -48,104 +40,60 @@ function isValidReason(value: unknown): value is PortalSessionEndedReason {
   return value === 'logout' || value === 'unauthenticated' || value === 'account_deleted';
 }
 
-function parseSessionEndedPayload(raw: unknown): SessionEndedWirePayload | null {
-  if (typeof raw === 'string') {
+function sessionEnvelope(raw: unknown, type: SessionMessage['type'], source: 'live' | 'stored' = 'live') {
+  while (typeof raw === 'string') {
     const trimmed = raw.trim();
-    if (!trimmed) {
-      return null;
-    }
+    if (!trimmed) return null;
     if (/^\d+$/.test(trimmed)) {
       const at = Number.parseInt(trimmed, 10);
-      return Number.isFinite(at) ? { type: SESSION_ENDED_EVENT_TYPE, at, reason: 'logout' } : null;
+      return Number.isFinite(at) ? { body: {}, meta: { at } } : null;
     }
     try {
-      return parseSessionEndedPayload(JSON.parse(trimmed) as unknown);
+      raw = JSON.parse(trimmed) as unknown;
+      if (source === 'stored' && typeof raw === 'string') return null;
     } catch {
       return null;
     }
   }
-
-  if (typeof raw !== 'object' || raw === null) {
-    return null;
-  }
-
-  const type = Reflect.get(raw, 'type');
-  if (type !== SESSION_ENDED_EVENT_TYPE) {
-    return null;
-  }
-
+  if (typeof raw !== 'object' || !raw || Reflect.get(raw, 'type') !== type) return null;
   const eventId = Reflect.get(raw, 'eventId');
   const senderId = Reflect.get(raw, 'senderId');
-  const reason = Reflect.get(raw, 'reason');
   const at = Reflect.get(raw, 'at');
-
-  return {
-    type: SESSION_ENDED_EVENT_TYPE,
+  const meta: SessionEnvelope = {
     eventId: typeof eventId === 'string' ? eventId : undefined,
     senderId: typeof senderId === 'string' ? senderId : undefined,
-    reason: isValidReason(reason) ? reason : 'logout',
     at: typeof at === 'number' && Number.isFinite(at) ? at : Date.now(),
   };
+  return { body: raw, meta };
 }
 
-function parseSessionStartedPayload(raw: unknown): SessionStartedWirePayload | null {
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      return null;
-    }
-    if (/^\d+$/.test(trimmed)) {
-      const at = Number.parseInt(trimmed, 10);
-      return Number.isFinite(at) ? { type: SESSION_STARTED_EVENT_TYPE, at } : null;
-    }
-    try {
-      return parseSessionStartedPayload(JSON.parse(trimmed) as unknown);
-    } catch {
-      return null;
-    }
-  }
-
-  if (typeof raw !== 'object' || raw === null) {
-    return null;
-  }
-
-  const type = Reflect.get(raw, 'type');
-  if (type !== SESSION_STARTED_EVENT_TYPE) {
-    return null;
-  }
-
-  const eventId = Reflect.get(raw, 'eventId');
-  const senderId = Reflect.get(raw, 'senderId');
-  const userId = Reflect.get(raw, 'userId');
-  const at = Reflect.get(raw, 'at');
-  const normalizedUserId = typeof userId === 'string' ? userId.trim() || undefined : undefined;
-
-  return {
-    type: SESSION_STARTED_EVENT_TYPE,
-    eventId: typeof eventId === 'string' ? eventId : undefined,
-    senderId: typeof senderId === 'string' ? senderId : undefined,
-    ...(normalizedUserId ? { userId: normalizedUserId } : {}),
-    at: typeof at === 'number' && Number.isFinite(at) ? at : Date.now(),
-  };
+export function parseSessionEndedPayload(raw: unknown, source: 'live' | 'stored' = 'live') {
+  const type = SESSION_ENDED_EVENT_TYPE;
+  const envelope = sessionEnvelope(raw, type, source);
+  if (!envelope) return null;
+  const reason = Reflect.get(envelope.body, 'reason');
+  return { type, ...envelope.meta, reason: isValidReason(reason) ? reason : 'logout' } as const;
 }
 
-function sendBroadcastMessage(channel: BroadcastChannel, payload: SessionWirePayload): void {
-  const post: unknown = Reflect.get(channel, 'postMessage');
-  if (typeof post === 'function') {
-    Reflect.apply(post, channel, [payload]);
-  }
+function parseSessionStartedPayload(raw: unknown) {
+  const envelope = sessionEnvelope(raw, SESSION_STARTED_EVENT_TYPE);
+  if (!envelope) return null;
+  const id = Reflect.get(envelope.body, 'userId');
+  return { ...envelope.meta, userId: typeof id === 'string' ? id.trim() : undefined };
 }
 
-function postCrossTabPayload(storageKey: string, payload: SessionWirePayload): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
+function postCrossTabPayload(message: SessionMessage): void {
+  if (typeof window === 'undefined') return;
+  const storageKey = message.type === SESSION_ENDED_EVENT_TYPE ? PORTAL_LOGOUT_STORAGE_KEY : PORTAL_LOGIN_STORAGE_KEY;
+  const payload = { ...message, eventId: createId(), senderId: TAB_ID, at: Date.now() };
   if (typeof BroadcastChannel !== 'undefined') {
     try {
       const channel = new BroadcastChannel(PORTAL_SESSION_CHANNEL);
-      sendBroadcastMessage(channel, payload);
-      channel.close();
+      try {
+        channel.postMessage(payload);
+      } finally {
+        channel.close();
+      }
     } catch {
       // Fall through to localStorage fallback.
     }
@@ -158,87 +106,66 @@ function postCrossTabPayload(storageKey: string, payload: SessionWirePayload): v
   }
 }
 
-function subscribeCrossTabPayload<TPayload extends SessionWirePayload>(
+function subscribeCrossTabPayload<TPayload extends SessionEnvelope>(
   storageKey: string,
   parse: (raw: unknown) => TPayload | null,
   onPayload: (payload: TPayload) => void,
 ): () => void {
-  if (typeof window === 'undefined') {
-    return () => {};
-  }
+  if (typeof window === 'undefined') return () => {};
 
-  const handledEventIds = new Set<string>();
-
+  // Keep only the last 32 event identities, regardless of delivery channel.
+  const recent: string[] = [];
   function deliver(raw: unknown): void {
     const payload = parse(raw);
-    if (!payload) {
-      return;
-    }
-    if (payload.senderId && payload.senderId === TAB_ID) {
-      return;
-    }
+    if (!payload || payload.senderId === TAB_ID) return;
     if (payload.eventId) {
-      if (handledEventIds.has(payload.eventId)) {
-        return;
-      }
-      handledEventIds.add(payload.eventId);
-      if (handledEventIds.size > 32) {
-        const oldest = handledEventIds.values().next().value;
-        if (oldest !== undefined) {
-          handledEventIds.delete(oldest);
-        }
-      }
+      if (recent.includes(payload.eventId)) return;
+      recent.push(payload.eventId);
+      if (recent.length > 32) recent.shift();
     }
     onPayload(payload);
   }
 
-  let channel: BroadcastChannel | null = null;
-  if (typeof BroadcastChannel !== 'undefined') {
-    try {
-      channel = new BroadcastChannel(PORTAL_SESSION_CHANNEL);
-      channel.addEventListener('message', (event: MessageEvent) => {
-        deliver(event.data);
-      });
-    } catch {
-      channel = null;
-    }
+  let channel: BroadcastChannel | undefined;
+  try {
+    channel = new BroadcastChannel(PORTAL_SESSION_CHANNEL);
+    channel.addEventListener('message', (event) => deliver(event.data));
+  } catch {
+    // The storage listener also works when BroadcastChannel is unavailable.
   }
-
   const onStorage = (event: StorageEvent): void => {
-    if (event.key !== storageKey || !event.newValue) {
-      return;
-    }
-    deliver(event.newValue);
+    if (event.key === storageKey && event.newValue) deliver(event.newValue);
   };
-
   window.addEventListener('storage', onStorage);
-
   return () => {
     window.removeEventListener('storage', onStorage);
-    if (channel) {
-      try {
-        channel.close();
-      } catch {
-        // Ignore channel close errors on teardown.
-      }
-      channel = null;
+    try {
+      channel?.close();
+    } catch {
+      // Ignore channel close errors on teardown.
     }
   };
 }
 
+export function clearChatSessionStorage(): void {
+  try {
+    const storage = window.sessionStorage;
+    const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
+    for (const key of keys) {
+      if (key?.startsWith('memoh:chat:')) storage.removeItem(key);
+    }
+  } catch {
+    // Restricted storage must not prevent session termination.
+  }
+}
+
 /**
- * Broadcasts session termination to sibling browser tabs via BroadcastChannel
+ * Clears tab-local chat state and broadcasts session termination to sibling browser tabs via BroadcastChannel
  * with a localStorage storage-event fallback for environments without BroadcastChannel.
  */
 export function broadcastPortalSessionEnded(reason: PortalSessionEndedReason = 'logout'): void {
-  const payload: SessionEndedWirePayload = {
-    type: SESSION_ENDED_EVENT_TYPE,
-    eventId: createId(),
-    senderId: TAB_ID,
-    reason,
-    at: Date.now(),
-  };
-  postCrossTabPayload(PORTAL_LOGOUT_STORAGE_KEY, payload);
+  clearChatSessionStorage();
+  postCrossTabPayload({ type: SESSION_ENDED_EVENT_TYPE, reason });
 }
 
 /**
@@ -247,10 +174,7 @@ export function broadcastPortalSessionEnded(reason: PortalSessionEndedReason = '
  */
 export function subscribePortalSessionEnded(listener: (event: PortalSessionEndedEvent) => void): () => void {
   return subscribeCrossTabPayload(PORTAL_LOGOUT_STORAGE_KEY, parseSessionEndedPayload, (payload) => {
-    listener({
-      reason: payload.reason ?? 'logout',
-      at: payload.at ?? Date.now(),
-    });
+    listener({ reason: payload.reason, at: payload.at });
   });
 }
 
@@ -259,15 +183,8 @@ export function subscribePortalSessionEnded(listener: (event: PortalSessionEnded
  * with a localStorage storage-event fallback for environments without BroadcastChannel.
  */
 export function broadcastPortalSessionStarted(userId?: string): void {
-  const normalizedUserId = userId?.trim() || undefined;
-  const payload: SessionStartedWirePayload = {
-    type: SESSION_STARTED_EVENT_TYPE,
-    eventId: createId(),
-    senderId: TAB_ID,
-    ...(normalizedUserId ? { userId: normalizedUserId } : {}),
-    at: Date.now(),
-  };
-  postCrossTabPayload(PORTAL_LOGIN_STORAGE_KEY, payload);
+  const id = userId?.trim();
+  postCrossTabPayload({ type: SESSION_STARTED_EVENT_TYPE, ...(id ? { userId: id } : {}) });
 }
 
 /**
@@ -278,7 +195,7 @@ export function subscribePortalSessionStarted(listener: (event: PortalSessionSta
   return subscribeCrossTabPayload(PORTAL_LOGIN_STORAGE_KEY, parseSessionStartedPayload, (payload) => {
     listener({
       ...(payload.userId ? { userId: payload.userId } : {}),
-      at: payload.at ?? Date.now(),
+      at: payload.at,
     });
   });
 }

@@ -125,7 +125,7 @@ func (s *providerPGSession) newModelStub(contextWindow int64, turns ...providerS
 func (s *providerPGSession) openProvider(
 	models llm.ModelResolver,
 	loadPrefix func(context.Context, *domain.WorkspaceCwd) (string, error),
-) domain.LlmTurn {
+) domain.AgentStateMachine {
 	s.t.Helper()
 
 	prov, err := statemachine.New(domain.ProviderTurn{
@@ -514,16 +514,17 @@ func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 	}
 
 	// 2. Persist one complete exchange that exceeds the compaction budget on its own.
-	if st1, _ := sess.readGroup(prov.RequestLLM(ctx, nil)); st1.Stage != domain.StateStageAssistantCommentary {
-		t.Fatalf("step 2 stage = %s, want %s", st1.Stage, domain.StateStageAssistantCommentary)
+	if st1, _ := sess.readGroup(prov.RequestLLM(ctx, nil)); st1.Stage != domain.StateStageCompletedSuccess {
+		t.Fatalf("step 2 stage = %s, want %s", st1.Stage, domain.StateStageCompletedSuccess)
 	}
+	sess.readGroup(prov.Resume(ctx, domain.ResumeReasonUserRequest))
 
 	// 3. Over budget with one completed exchange that does not fit compaction still issues one inference.
 	st2, g2 := sess.readGroup(prov.RequestLLM(ctx, nil))
 	if len(models.streamReqs) != 3 {
 		t.Fatalf("after step 3: streamReqs=%d, want 3", len(models.streamReqs))
 	}
-	if req := models.streamReqs[2]; req.ContinuationID != "" || req.Store != nil || len(req.Input) != 2 || g2[domain.CommitTypeContinuation] != nil {
+	if req := models.streamReqs[2]; req.ContinuationID != "" || req.Store != nil || len(req.Input) != 3 || g2[domain.CommitTypeContinuation] != nil {
 		t.Fatalf("expected local replay of the whole Responses exchange, got %+v", req)
 	}
 	if st2.Stage != domain.StateStageCompletedSuccess {
@@ -579,9 +580,10 @@ func TestAgentCoreProviderDisabledAutoAndSummaryModel(t *testing.T) {
 		return "sys", nil
 	})
 
-	if st1, _ := sess.readGroup(prov.RequestLLM(ctx, nil)); st1.Stage != domain.StateStageAssistantCommentary {
-		t.Fatalf("step 1 stage = %s, want %s", st1.Stage, domain.StateStageAssistantCommentary)
+	if st1, _ := sess.readGroup(prov.RequestLLM(ctx, nil)); st1.Stage != domain.StateStageCompletedSuccess {
+		t.Fatalf("step 1 stage = %s, want %s", st1.Stage, domain.StateStageCompletedSuccess)
 	}
+	sess.readGroup(prov.Resume(ctx, domain.ResumeReasonUserRequest))
 
 	idx, err := prov.RequestLLM(ctx, nil)
 	if idx <= sess.lastIdx || err == nil {

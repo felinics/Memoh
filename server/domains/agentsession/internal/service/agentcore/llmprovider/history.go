@@ -27,6 +27,12 @@ type windowHistory struct {
 	media   mediaKeys
 }
 
+type replayInput struct {
+	records        []domain.CommitRecord
+	manifest       []domain.PendingToolCall
+	continuationID string
+}
+
 func (s *step) matchesEndpoint(digest string) bool {
 	return digest != "" && digest == s.profile.EndpointDigest
 }
@@ -134,28 +140,28 @@ func (s *step) loadHistory(ctx context.Context, history *windowHistory) error {
 	if history.records != nil {
 		return nil
 	}
-	records, err := s.readHistory(ctx, false, &history.media)
+	input, err := s.readHistory(ctx, "", &history.media)
 	if err != nil {
 		return err
 	}
-	history.records = records
+	history.records = input.records
 	return nil
 }
 
-func (s *step) readHistory(ctx context.Context, incremental bool, media *mediaKeys) ([]domain.CommitRecord, error) {
+func (s *step) readHistory(ctx context.Context, id string, media *mediaKeys) (replayInput, error) {
 	boundary := s.Checkpoint.Pos()
-	if incremental {
+	if id != "" {
 		boundary = s.Continuation.Pos()
 	} else if cached, ok := s.Owner.CachedHistory(s.Session.HeadCommitIndex, boundary); ok {
 		if s.Settings.Protocol == llm.ProtocolResponses {
 			s.portableThrough = rejectedPrefix(cached)
 		}
 		if err := s.resolveMedia(ctx, cached, media); err != nil {
-			return nil, err
+			return replayInput{}, err
 		}
-		return cached, nil
+		return replayInput{records: cached}, nil
 	}
-	var records []domain.CommitRecord
+	var input replayInput
 	err := db.WithinTenantReadOpts(ctx, s.Owner.Tx, s.Session.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, reader db.Reader) error {
 		if err := s.Owner.Store.VerifyRevertClock(ctx, reader, s.Session.TenantID, s.Session.ID, s.Session.RevertClock); err != nil {
 			return err
@@ -167,65 +173,62 @@ func (s *step) readHistory(ctx context.Context, incremental bool, media *mediaKe
 		if s.Settings.Protocol == llm.ProtocolResponses {
 			s.portableThrough = rejectedPrefix(rows)
 		}
-		if !incremental {
-			records, err = s.fromCheckpoint(ctx, reader, rows)
+		if id == "" {
+			input.records, err = s.fromCheckpoint(ctx, reader, rows)
 			return err
 		}
 		if !s.matchesGroup(rows) {
 			return errFullReplay
 		}
-		records, err = continuationSuffix(rows, boundary)
+		input, err = continuationSuffix(rows, boundary, id)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return replayInput{}, err
 	}
-	if !incremental {
-		s.Owner.SeedFromHistoryRead(s.Snapshot, records)
+	if id == "" {
+		s.Owner.SeedFromHistoryRead(s.Snapshot, input.records)
 	}
-	if err := s.resolveMedia(ctx, records, media); err != nil {
-		return nil, err
+	if err := s.resolveMedia(ctx, input.records, media); err != nil {
+		return replayInput{}, err
 	}
-	return records, nil
+	return input, nil
 }
 
 // Keep only the first tool call manifest from before the continuation in its
 // commit group, ordered using the group's model output count, plus every record
 // strictly after the continuation position. Any later model output, unmatched
 // tool batch, or invalid manifest shape forces a full replay.
-func continuationSuffix(records []domain.CommitRecord, boundary public.CommitPos) ([]domain.CommitRecord, error) {
+func continuationSuffix(records []domain.CommitRecord, boundary public.CommitPos, id string) (replayInput, error) {
 	cut := slices.IndexFunc(records, func(r domain.CommitRecord) bool { return r.Pos() == boundary })
 	if cut < 0 {
-		return nil, errFullReplay
+		return replayInput{}, errFullReplay
 	}
-	var manifest domain.CommitRecord
+	var calls []domain.PendingToolCall
 	var outputs domain.BatchOutputs
 	for _, r := range records[:cut] {
 		if r.CommitIndex != boundary.CommitIndex {
 			continue
 		}
-		outputs.Add(r.Payload, manifest.Payload != nil)
-		if manifest.Payload == nil && hasPendingCalls(r.Payload) {
-			manifest = r
+		outputs.Add(r.Payload, len(calls) != 0)
+		if p, ok := r.Payload.(domain.PendingToolsSnapshotPayload); ok && len(calls) == 0 {
+			calls = p.Calls
 		}
 	}
-	out := records[cut+1:]
-	for _, r := range out {
-		if domain.IsModelOutput(r.Payload) || (manifest.Payload == nil && hasPendingCalls(r.Payload)) {
-			return nil, errFullReplay
+	input := replayInput{records: records[cut+1:], continuationID: id}
+	for _, r := range input.records {
+		if domain.IsModelOutput(r.Payload) || (len(calls) == 0 && hasPendingCalls(r.Payload)) {
+			return replayInput{}, errFullReplay
 		}
 	}
-	p, ok := manifest.Payload.(domain.PendingToolsSnapshotPayload)
-	if !ok {
-		return out, nil
+	if len(calls) != 0 {
+		ordered, err := orderedManifest(calls, outputs.Count)
+		if err != nil {
+			return replayInput{}, errFullReplay
+		}
+		input.manifest = ordered
 	}
-	ordered, err := orderedManifest(p.Calls, outputs.Count)
-	if err != nil {
-		return nil, errFullReplay
-	}
-	p.Calls = ordered
-	manifest.Payload = p
-	return append([]domain.CommitRecord{manifest}, out...), nil
+	return input, nil
 }
 
 func hasPendingCalls(payload domain.CommitPayload) bool {
@@ -381,6 +384,9 @@ func (m *mediaKeys) captureItem(pos public.CommitPos, srcItem, dstItem int, item
 	if len(partKeys) == 0 {
 		return nil
 	}
+	if item == nil {
+		return fmt.Errorf("dropped retained item %d had unresolved media reference", srcItem)
+	}
 	mappedKeys := partKeys
 	if partMap != nil {
 		mappedKeys = make(map[int]string, len(partKeys))
@@ -484,7 +490,7 @@ func (s *step) inferenceInput(ctx context.Context, id string, history *windowHis
 	if id != "" || s.profile.Compaction.Mode == llm.CompactionStrategyDisabled {
 		window, err = s.restoreWindow(ctx, id, nil)
 	} else if err = s.loadHistory(ctx, history); err == nil {
-		window, err = s.projectWindow(history.records, "", nil)
+		window, err = s.projectWindow(replayInput{records: history.records}, nil)
 	}
 	if err != nil {
 		return replayWindow{}, err
