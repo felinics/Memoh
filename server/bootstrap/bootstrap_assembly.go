@@ -256,21 +256,46 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 	return assembleAgentSession(cfgs.llmRequests, sessionDeps, nil, deps.DisableAgentWakeup)
 }
 
+// wakeupConfigForValidation fills omitted zero defaults while preserving negative
+// inputs (and explicit worker overrides) so WakeupConfig.Validate rejects them.
+func wakeupConfigForValidation(raw agentsession.WakeupConfig, worker *AgentWorkerSettings) agentsession.WakeupConfig {
+	wakeup := raw.Normalized()
+	if raw.WakeupWorkers < 0 {
+		wakeup.WakeupWorkers = raw.WakeupWorkers
+	}
+	if raw.MaxActiveTurns < 0 {
+		wakeup.MaxActiveTurns = raw.MaxActiveTurns
+	}
+	if raw.WakeupTimeout < 0 {
+		wakeup.WakeupTimeout = raw.WakeupTimeout
+	}
+	if raw.WakeupMaxAttempts < 0 {
+		wakeup.WakeupMaxAttempts = raw.WakeupMaxAttempts
+	}
+	if raw.TurnHandoffTimeout < 0 {
+		wakeup.TurnHandoffTimeout = raw.TurnHandoffTimeout
+	}
+	if worker != nil {
+		if worker.WakeupMaxAttempts != nil {
+			wakeup.WakeupMaxAttempts = *worker.WakeupMaxAttempts
+		}
+		wakeup.TurnHandoffTimeout = raw.TurnHandoffTimeout
+	}
+	return wakeup
+}
+
 func assembleAgentSession(cfg agentsession.Config, deps agentsession.Dependencies, worker *AgentWorkerSettings, disableWakeup bool) (*agentsession.Module, error) {
 	if worker != nil {
 		deps.Worker = true
 		deps.WakeupConfig = worker.WakeupConfig()
 	}
 	// Validate a copy so an omitted attempt count still inherits the producer budget in New.
-	wakeup := deps.WakeupConfig.Normalized()
-	if worker != nil {
-		if worker.WakeupMaxAttempts != nil {
-			wakeup.WakeupMaxAttempts = *worker.WakeupMaxAttempts
-		}
-		wakeup.TurnHandoffTimeout = deps.WakeupConfig.TurnHandoffTimeout
+	wakeup := wakeupConfigForValidation(deps.WakeupConfig, worker)
+	var conflictErr error
+	if !disableWakeup {
+		conflictErr = validateWakeupAttemptConflict(cfg.WakeupMaxAttempts, deps.WakeupConfig.WakeupMaxAttempts)
 	}
-	if err := errors.Join(wakeup.Validate(), cfg.ValidateWakeupMaxAttempts(),
-		validateWakeupAttemptConflict(cfg.WakeupMaxAttempts, deps.WakeupConfig.WakeupMaxAttempts)); err != nil {
+	if err := errors.Join(wakeup.Validate(), cfg.ValidateWakeupMaxAttempts(), conflictErr); err != nil {
 		return nil, fmt.Errorf("bootstrap: invalid agent wakeup config: %w", err)
 	}
 	if !disableWakeup && deps.Pool != nil && deps.Redis.Enabled() {

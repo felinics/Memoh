@@ -159,7 +159,7 @@
           ]
         },
         "wakeup_max_attempts": {
-          "description": "Total attempts per new wakeup job including the first (1..8; 0 leaves this unset). Defaults to 5 if neither setting is supplied. A positive value must match any explicit agent_worker.wakeup_max_attempts.",
+          "description": "Total attempts per new wakeup job including the first (1..8; 0 leaves this unset). Defaults to 5 if neither setting is supplied. A positive value must match any explicit agent_worker.wakeup_max_attempts when the worker is enabled or standalone.",
           "type": "integer",
           "default": 0,
           "minimum": 0,
@@ -221,7 +221,7 @@
           ]
         },
         "wakeup_max_attempts": {
-          "description": "Total attempts per new wakeup job including the first (1..8). Omit to inherit a positive llm_requests.wakeup_max_attempts or use 5. Conflicting positive values prevent startup.",
+          "description": "Total attempts per new wakeup job including the first (1..8). Omit to inherit a positive llm_requests.wakeup_max_attempts or use 5. Conflicting positive values prevent startup when the worker is enabled or standalone.",
           "type": "integer",
           "minimum": 1,
           "maximum": 8

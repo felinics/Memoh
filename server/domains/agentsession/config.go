@@ -52,7 +52,7 @@ type Config struct {
 	// Must remain false in strict_tls non-dev deployments.
 	AllowInsecureCustomBaseURL bool `json:"allow_insecure_custom_base_url,omitzero" doc:"Allow HTTP or loopback/private custom LLM base_url values for local development proxies (must be false in strict_tls non-dev environments)"`
 	// WakeupMaxAttempts sets the total attempt budget for new session wakeup jobs.
-	WakeupMaxAttempts int `json:"wakeup_max_attempts,omitzero" schema:"range=0..8" doc:"Total attempts per new wakeup job including the first (1..8; 0 leaves this unset). Defaults to 5 if neither setting is supplied. A positive value must match any explicit agent_worker.wakeup_max_attempts."`
+	WakeupMaxAttempts int `json:"wakeup_max_attempts,omitzero" schema:"range=0..8" doc:"Total attempts per new wakeup job including the first (1..8; 0 leaves this unset). Defaults to 5 if neither setting is supplied. A positive value must match any explicit agent_worker.wakeup_max_attempts when the worker is enabled or standalone."`
 }
 
 // DefaultConfig returns fail-closed defaults for provider management and model requests.

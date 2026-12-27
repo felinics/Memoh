@@ -36,7 +36,7 @@ type AgentWorkerSettings struct {
 	WakeupWorkers     int           `json:"wakeup_workers" doc:"Maximum concurrent River workers processing agentcore_wakeups (defaults to 16)"`
 	MaxActiveTurns    int           `json:"max_active_turns,omitzero" doc:"Maximum concurrent active AgentCore turns owned by this worker (defaults to 1024)"`
 	WakeupTimeout     time.Duration `json:"wakeup_timeout" doc:"Per-attempt timeout for AgentCore session wakeup jobs (defaults to 10s)"`
-	WakeupMaxAttempts *int          `json:"wakeup_max_attempts,omitzero" schema:"range=1..8" doc:"Total attempts per new wakeup job including the first (1..8). Omit to inherit a positive llm_requests.wakeup_max_attempts or use 5. Conflicting positive values prevent startup."`
+	WakeupMaxAttempts *int          `json:"wakeup_max_attempts,omitzero" schema:"range=1..8" doc:"Total attempts per new wakeup job including the first (1..8). Omit to inherit a positive llm_requests.wakeup_max_attempts or use 5. Conflicting positive values prevent startup when the worker is enabled or standalone."`
 	// FetchPollInterval sets how often PollOnly wakeup workers poll PostgreSQL for available wakeups.
 	FetchPollInterval time.Duration `json:"fetch_poll_interval,omitzero" doc:"PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 150ms)"`
 	// FetchCooldown sets the minimum delay between consecutive wakeup fetch cycles.

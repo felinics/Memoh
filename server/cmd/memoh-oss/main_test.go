@@ -543,3 +543,31 @@ func TestStartOSSBackgroundRunnersDrainsAndCancelsOnUnexpectedExit(t *testing.T)
 		}
 	})
 }
+
+func TestOSSDisabledAgentWorkerAllowsLegacyAttemptMismatch(t *testing.T) {
+	clearMemohEnv(t)
+	ossYAML := filepath.Join("..", "..", "..", "deploy", "configs", "oss.yaml")
+	legacyOverlay := filepath.Join(t.TempDir(), "legacy-attempts.yaml")
+	if err := os.WriteFile(legacyOverlay, []byte("agent_worker:\n  wakeup_max_attempts: 5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MEMOH_LLM_REQUESTS__WAKEUP_MAX_ATTEMPTS", "3")
+
+	cfg, err := config.Load(defaultOSSConfig(), []string{ossYAML, legacyOverlay}, "MEMOH_")
+	if err != nil {
+		t.Fatalf("memoh-oss disabled agent_worker must load legacy 5 + env 3: %v", err)
+	}
+	cfg.IAM.AvatarStorage.Local.Dir = t.TempDir()
+	asm, err := assembleOSSAPIAssembly(cfg, slog.New(slog.DiscardHandler), &ossRuntimeDeps{})
+	if err != nil {
+		t.Fatalf("assembleOSSAPIAssembly(disabled agent_worker) failed: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	// Enabling embedded agent_worker on the same config must reject the conflict.
+	t.Setenv("MEMOH_AGENT_WORKER__ENABLED", "true")
+	t.Setenv("MEMOH_REDIS__ADDRS", "127.0.0.1:6379")
+	if _, enabledErr := config.Load(defaultOSSConfig(), []string{ossYAML, legacyOverlay}, "MEMOH_"); enabledErr == nil || !strings.Contains(enabledErr.Error(), "must match llm_requests.wakeup_max_attempts") {
+		t.Fatalf("memoh-oss enabled agent_worker err = %v, want conflict", enabledErr)
+	}
+}

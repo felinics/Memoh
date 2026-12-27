@@ -215,7 +215,7 @@ Review YAML, environment variables and file overrides on every replica. Invalid 
 - Keep `worker.schema` and `worker.periodic_schema` out of `agentcore_jobs`, even with periodic scheduling disabled. Correcting these settings does not move existing jobs.
 - Set 1 to 8 total attempts per new wakeup job, including the first attempt. Existing jobs keep their original limits.
 - Omit `agent_worker.wakeup_max_attempts` to inherit a positive `llm_requests.wakeup_max_attempts`. A missing or zero `llm_requests.wakeup_max_attempts` leaves the limit unset. If neither key sets a limit, new jobs get 5 attempts.
-- If you set both keys to positive values, they must match. Remove an explicit worker value of `5` from older configurations to inherit a different limit.
+- When `agent_worker.enabled` is `true`, positive values on both keys must match. Remove an explicit worker value of `5` from older configs to inherit a different limit. When `agent_worker.enabled` is `false`, both keys may hold different valid positive values, while invalid values still fail validation.
 
 ## Emergency password recovery
 

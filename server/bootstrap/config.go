@@ -531,7 +531,11 @@ func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "worker_db", c.WorkerDB)...)
 	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "agent_worker_db", c.AgentWorkerDB)...)
 	if c.AgentWorker != (AllInOneAgentWorkerConfig{}) {
-		errs = append(errs, c.AgentWorker.validate(c.LLMRequests.WakeupMaxAttempts))
+		producerAttempts := 0
+		if c.AgentWorker.Enabled {
+			producerAttempts = c.LLMRequests.WakeupMaxAttempts
+		}
+		errs = append(errs, c.AgentWorker.validate(producerAttempts))
 	}
 
 	errs = append(errs, validateAllInOneWorkerPools(isDev, c, opts.ExtraWorkerQueues)...)

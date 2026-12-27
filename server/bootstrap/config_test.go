@@ -14,6 +14,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	sessionop "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
@@ -911,6 +912,258 @@ func TestWakeupAttemptProjection(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestDirectAgentWakeupConfigValidation(t *testing.T) {
+	t.Parallel()
+
+	def := agentsession.DefaultWakeupConfig()
+	custom := agentsession.WakeupConfig{
+		WakeupRiverSchema:  def.WakeupRiverSchema,
+		WakeupWorkers:      4,
+		MaxActiveTurns:     128,
+		WakeupTimeout:      15 * time.Second,
+		WakeupMaxAttempts:  4,
+		TurnHandoffTimeout: 2 * time.Second,
+	}
+	inherited := def
+	inherited.WakeupMaxAttempts = 3
+
+	for _, tc := range []struct {
+		name            string
+		producerAttempt int
+		wakeup          agentsession.WakeupConfig
+		want            agentsession.WakeupConfig
+		wantErr         string
+	}{
+		{
+			name:    "negative attempts does not default to 5",
+			wakeup:  agentsession.WakeupConfig{WakeupMaxAttempts: -1},
+			wantErr: "agent_worker.wakeup_max_attempts",
+		},
+		{
+			name:            "negative attempts does not inherit producer budget",
+			producerAttempt: 3,
+			wakeup:          agentsession.WakeupConfig{WakeupMaxAttempts: -1},
+			wantErr:         "agent_worker.wakeup_max_attempts",
+		},
+		{
+			name:    "negative wakeup workers rejected",
+			wakeup:  agentsession.WakeupConfig{WakeupWorkers: -1},
+			wantErr: "wakeup_workers must be >= 1",
+		},
+		{
+			name:    "negative max active turns rejected",
+			wakeup:  agentsession.WakeupConfig{MaxActiveTurns: -1},
+			wantErr: "max_active_turns must be >= 1",
+		},
+		{
+			name:    "negative wakeup timeout rejected",
+			wakeup:  agentsession.WakeupConfig{WakeupTimeout: -time.Second},
+			wantErr: "wakeup_timeout must be > 0",
+		},
+		{
+			name:    "negative turn handoff timeout rejected",
+			wakeup:  agentsession.WakeupConfig{TurnHandoffTimeout: -time.Second},
+			wantErr: "turn_handoff_timeout must be > 0",
+		},
+		{
+			name:    "attempts above upper bound rejected",
+			wakeup:  agentsession.WakeupConfig{WakeupMaxAttempts: 9},
+			wantErr: "agent_worker.wakeup_max_attempts",
+		},
+		{
+			name:            "conflicting positive attempts rejected",
+			producerAttempt: 3,
+			wakeup:          agentsession.WakeupConfig{WakeupMaxAttempts: 4},
+			wantErr:         "must match llm_requests.wakeup_max_attempts",
+		},
+		{
+			name:   "zero values fill defaults",
+			wakeup: agentsession.WakeupConfig{},
+			want:   def,
+		},
+		{
+			name:            "zero attempts inherits producer budget",
+			producerAttempt: 3,
+			wakeup:          agentsession.WakeupConfig{},
+			want:            inherited,
+		},
+		{
+			name:   "valid positive values preserved",
+			wakeup: custom,
+			want:   custom,
+		},
+		{
+			name:            "matching positive attempts preserved",
+			producerAttempt: 4,
+			wakeup:          custom,
+			want:            custom,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := DefaultAPIConfig()
+			cfg.LLMRequests.WakeupMaxAttempts = tc.producerAttempt
+			wakeup := tc.wakeup
+			asm, err := AssembleWithExtension(cfg, InfraDeps{AgentWakeup: &wakeup}, Extension{})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("AssembleWithExtension err = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("AssembleWithExtension unexpected error: %v", err)
+			}
+			t.Cleanup(func() { _ = asm.Close() })
+			if got := asm.AgentSession.WakeupConfig(); got != tc.want {
+				t.Fatalf("AgentSession.WakeupConfig() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+
+	// Explicit zero on dedicated worker settings remains rejected.
+	zero := 0
+	workerCfg := DefaultAgentWorkerConfig()
+	workerCfg.AgentWorker.WakeupMaxAttempts = &zero
+	if _, err := AssembleAgentWorker(workerCfg, AgentWorkerDeps{}); err == nil || !strings.Contains(err.Error(), "agent_worker.wakeup_max_attempts") {
+		t.Fatalf("AssembleAgentWorker(explicit 0 attempts) err = %v, want attempt error", err)
+	}
+}
+
+func TestAllInOneWakeupAttemptConflictWhenDisabled(t *testing.T) {
+	loadAllInOne := func(t *testing.T, yamlBody, llmEnv string) (AllInOneConfig, error) {
+		t.Helper()
+		const prefix = "TEST_MEMOH_DISABLED_CONFLICT_"
+		path := filepath.Join(t.TempDir(), "allinone.yaml")
+		if err := os.WriteFile(path, []byte(yamlBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if llmEnv != "" {
+			t.Setenv(prefix+"LLM_REQUESTS__WAKEUP_MAX_ATTEMPTS", llmEnv)
+		}
+		return config.Load(loadHardenedNonDevAllInOneConfig(t), []string{path}, prefix)
+	}
+
+	// Legacy YAML explicit 5 + env override 3 loads and assembles when embedded agent_worker is disabled.
+	for _, tc := range []struct {
+		name string
+		yaml string
+	}{
+		{name: "default_disabled", yaml: "agent_worker: {wakeup_max_attempts: 5}\n"},
+		{name: "explicit_disabled", yaml: "agent_worker: {enabled: false, wakeup_max_attempts: 5}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadAllInOne(t, tc.yaml, "3")
+			if err != nil {
+				t.Fatalf("disabled all-in-one must allow differing valid attempts, got %v", err)
+			}
+			if cfg.AgentWorker.Enabled {
+				t.Fatal("embedded agent_worker must remain disabled")
+			}
+			if cfg.AgentWorker.WakeupMaxAttempts == nil || *cfg.AgentWorker.WakeupMaxAttempts != 5 || cfg.LLMRequests.WakeupMaxAttempts != 3 {
+				t.Fatalf("config values mutated: worker=%v llm=%d", cfg.AgentWorker.WakeupMaxAttempts, cfg.LLMRequests.WakeupMaxAttempts)
+			}
+			wakeup := cfg.AgentWorker.WakeupConfig()
+			asm, err := AssembleWithExtension(cfg.ToAPIConfig(), InfraDeps{
+				AgentWakeup:        &wakeup,
+				DisableAgentWakeup: !cfg.AgentWorker.Enabled,
+			}, Extension{})
+			if err != nil {
+				t.Fatalf("AssembleWithExtension(disabled all-in-one) failed: %v", err)
+			}
+			t.Cleanup(func() { _ = asm.Close() })
+		})
+	}
+
+	// Same conflicting values must still fail in split API (DisableAgentWakeup=false) and standalone worker.
+	t.Run("split_api_and_standalone_worker_reject_conflict", func(t *testing.T) {
+		cfg, err := loadAllInOne(t, "agent_worker: {enabled: false, wakeup_max_attempts: 5}\n", "3")
+		if err != nil {
+			t.Fatalf("load disabled all-in-one: %v", err)
+		}
+		wakeup := cfg.AgentWorker.WakeupConfig()
+		if _, apiErr := AssembleWithExtension(cfg.ToAPIConfig(), InfraDeps{
+			AgentWakeup: &wakeup,
+		}, Extension{}); apiErr == nil || !strings.Contains(apiErr.Error(), "must match llm_requests.wakeup_max_attempts") {
+			t.Fatalf("split API must still reject conflicting attempts, got %v", apiErr)
+		}
+
+		workerCfg := cfg.ToAgentWorkerConfig()
+		workerCfg.Redis.Addrs = []string{"127.0.0.1:6379"}
+		if valErr := workerCfg.Validate(); valErr == nil || !strings.Contains(valErr.Error(), "must match llm_requests.wakeup_max_attempts") {
+			t.Fatalf("standalone AgentWorkerConfig.Validate must still reject conflict, got %v", valErr)
+		}
+		if _, wErr := AssembleAgentWorker(workerCfg, AgentWorkerDeps{}); wErr == nil || !strings.Contains(wErr.Error(), "must match llm_requests.wakeup_max_attempts") {
+			t.Fatalf("AssembleAgentWorker must still reject conflict, got %v", wErr)
+		}
+	})
+
+	// Same YAML with agent_worker.enabled=true must still reject conflict during config load/validation.
+	t.Run("enabled_rejects_conflict", func(t *testing.T) {
+		_, err := loadAllInOne(t, "redis: {addrs: ['redis.internal:6379'], tls_enabled: true}\ndb: {max_conns: 32}\nagent_worker: {enabled: true, wakeup_max_attempts: 5}\n", "3")
+		if err == nil || !strings.Contains(err.Error(), "must match llm_requests.wakeup_max_attempts") {
+			t.Fatalf("enabled all-in-one Validate err = %v, want conflict", err)
+		}
+	})
+
+	// Invalid field values remain rejected even when embedded agent_worker is disabled.
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		llmEnv  string
+		wantErr string
+	}{
+		{name: "disabled_explicit_zero_worker", yaml: "agent_worker: {enabled: false, wakeup_max_attempts: 0}\n", llmEnv: "3", wantErr: "agent_worker.wakeup_max_attempts"},
+		{name: "disabled_negative_worker", yaml: "agent_worker: {enabled: false, wakeup_max_attempts: -1}\n", llmEnv: "3", wantErr: "agent_worker.wakeup_max_attempts"},
+		{name: "disabled_over_max_worker", yaml: "agent_worker: {enabled: false, wakeup_max_attempts: 9}\n", llmEnv: "3", wantErr: "agent_worker.wakeup_max_attempts"},
+		{name: "disabled_negative_llm", yaml: "agent_worker: {enabled: false, wakeup_max_attempts: 5}\n", llmEnv: "-1", wantErr: "llm_requests.wakeup_max_attempts"},
+		{name: "disabled_over_max_llm", yaml: "agent_worker: {enabled: false, wakeup_max_attempts: 5}\n", llmEnv: "9", wantErr: "llm_requests.wakeup_max_attempts"},
+		{name: "disabled_negative_wakeup_workers", yaml: "agent_worker: {enabled: false, wakeup_workers: -1}\n", wantErr: "wakeup_workers must be >= 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := loadAllInOne(t, tc.yaml, tc.llmEnv); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("%s err = %v, want substring %q", tc.name, err, tc.wantErr)
+			}
+		})
+	}
+
+	// Matching positive values, omission inheritance, and negative direct WakeupConfig rejection remain unchanged.
+	t.Run("matching_omission_and_negative_preserved", func(t *testing.T) {
+		if _, err := loadAllInOne(t, "agent_worker: {enabled: false, wakeup_max_attempts: 3}\n", "3"); err != nil {
+			t.Fatalf("disabled matching attempts failed: %v", err)
+		}
+		if _, err := loadAllInOne(t, "redis: {addrs: ['redis.internal:6379'], tls_enabled: true}\ndb: {max_conns: 32}\nagent_worker: {enabled: true, wakeup_max_attempts: 3}\n", "3"); err != nil {
+			t.Fatalf("enabled matching attempts failed: %v", err)
+		}
+
+		cfg, err := loadAllInOne(t, "agent_worker: {enabled: false}\n", "3")
+		if err != nil {
+			t.Fatalf("omitted worker with llm=3 failed: %v", err)
+		}
+		wakeup := cfg.AgentWorker.WakeupConfig()
+		asm, err := AssembleWithExtension(cfg.ToAPIConfig(), InfraDeps{
+			AgentWakeup:        &wakeup,
+			DisableAgentWakeup: true,
+		}, Extension{})
+		if err != nil {
+			t.Fatalf("AssembleWithExtension(omitted worker) failed: %v", err)
+		}
+		t.Cleanup(func() { _ = asm.Close() })
+		if got := asm.AgentSession.WakeupConfig().WakeupMaxAttempts; got != 3 {
+			t.Fatalf("omitted worker budget = %d, want inherited 3", got)
+		}
+
+		// Negative direct AgentWakeup still fails even when DisableAgentWakeup=true.
+		badWakeup := agentsession.WakeupConfig{WakeupMaxAttempts: -1}
+		if _, badErr := AssembleWithExtension(cfg.ToAPIConfig(), InfraDeps{
+			AgentWakeup:        &badWakeup,
+			DisableAgentWakeup: true,
+		}, Extension{}); badErr == nil || !strings.Contains(badErr.Error(), "agent_worker.wakeup_max_attempts") {
+			t.Fatalf("DisableAgentWakeup must still reject negative WakeupMaxAttempts, got %v", badErr)
+		}
+	})
 }
 
 func TestAgentWorkerTurnHandoffTimeout(t *testing.T) {
