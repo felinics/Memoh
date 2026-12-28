@@ -58,7 +58,7 @@ type ScanOverdueAwaitSessionsParams struct {
 func (s *Store) AwaitClock(ctx context.Context, r db.Reader) (time.Time, error) {
 	now, err := s.q.GetAwaitClock(ctx, raw.UnwrapReader(r))
 	if err != nil {
-		return time.Time{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to read await clock")
+		return time.Time{}, wrapStoreErr(ctx, err, "failed to read await clock")
 	}
 	return now.UTC(), nil
 }
@@ -95,7 +95,7 @@ func (s *Store) HasPendingCompletionIntents(ctx context.Context, r db.GlobalRead
 	conn := raw.UnwrapActiveGlobalTx(r)
 	hasPending, err := s.q.HasPendingCompletionIntents(ctx, conn)
 	if err != nil {
-		return false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to check pending completion intents")
+		return false, wrapStoreErr(ctx, err, "failed to check pending completion intents")
 	}
 	return hasPending, nil
 }
@@ -126,7 +126,7 @@ func (s *Store) scanAwaitSessions(
 	switch {
 	case cutoff == nil && after == nil:
 		rows, queryErr := s.q.ListParkedAwaitSessionsFirst(ctx, conn, lim+1)
-		return awaitSessionPage(rows, lim, queryErr)
+		return awaitSessionPage(ctx, rows, lim, queryErr)
 	case cutoff == nil:
 		rows, queryErr := s.q.ListParkedAwaitSessionsAfter(ctx, conn, sqlcgen.ListParkedAwaitSessionsAfterParams{
 			AfterNextAwaitTimeoutAt: after.NextAwaitTimeoutAt.UTC(),
@@ -134,13 +134,13 @@ func (s *Store) scanAwaitSessions(
 			AfterID:                 after.SessionID.UUID(),
 			PageLimit:               lim + 1,
 		})
-		return awaitSessionPage(rows, lim, queryErr)
+		return awaitSessionPage(ctx, rows, lim, queryErr)
 	case after == nil:
 		rows, queryErr := s.q.ListOverdueAwaitSessionsFirst(ctx, conn, sqlcgen.ListOverdueAwaitSessionsFirstParams{
 			Cutoff:    *cutoff,
 			PageLimit: lim + 1,
 		})
-		return awaitSessionPage(rows, lim, queryErr)
+		return awaitSessionPage(ctx, rows, lim, queryErr)
 	default:
 		rows, queryErr := s.q.ListOverdueAwaitSessionsAfter(ctx, conn, sqlcgen.ListOverdueAwaitSessionsAfterParams{
 			Cutoff:                  *cutoff,
@@ -149,16 +149,16 @@ func (s *Store) scanAwaitSessions(
 			AfterID:                 after.SessionID.UUID(),
 			PageLimit:               lim + 1,
 		})
-		return awaitSessionPage(rows, lim, queryErr)
+		return awaitSessionPage(ctx, rows, lim, queryErr)
 	}
 }
 
 func awaitSessionPage[R sqlcgen.ListParkedAwaitSessionsFirstRow | sqlcgen.ListParkedAwaitSessionsAfterRow |
 	sqlcgen.ListOverdueAwaitSessionsFirstRow | sqlcgen.ListOverdueAwaitSessionsAfterRow](
-	rows []R, limit int32, err error,
+	ctx context.Context, rows []R, limit int32, err error,
 ) ([]OverdueAwaitSession, *AwaitTimeoutCursor, error) {
 	if err != nil {
-		return nil, nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to scan await sessions")
+		return nil, nil, wrapStoreErr(ctx, err, "failed to scan await sessions")
 	}
 	sessions := make([]OverdueAwaitSession, 0, len(rows))
 	for _, item := range rows {
@@ -189,39 +189,71 @@ func (s *Store) ScanOpenTurnSessions(
 	after *SessionRef,
 	limit int32,
 ) ([]SessionRef, *SessionRef, error) {
+	return scanSessionPage(
+		ctx, r, after, limit,
+		"open turn cursor requires tenant_id and session_id",
+		"failed to scan open turn sessions",
+		func(ctx context.Context, conn raw.DBTX, lim int32) ([]sqlcgen.ListOpenTurnSessionsFirstRow, error) {
+			return s.q.ListOpenTurnSessionsFirst(ctx, conn, lim)
+		},
+		func(ctx context.Context, conn raw.DBTX, after SessionRef, lim int32) ([]sqlcgen.ListOpenTurnSessionsAfterRow, error) {
+			return s.q.ListOpenTurnSessionsAfter(ctx, conn, sqlcgen.ListOpenTurnSessionsAfterParams{
+				AfterTenantID: after.TenantID,
+				AfterID:       after.SessionID.UUID(),
+				PageLimit:     lim,
+			})
+		},
+		func(row sqlcgen.ListOpenTurnSessionsFirstRow) (SessionRef, SessionRef) {
+			ref := SessionRef{TenantID: row.TenantID, SessionID: public.SessionIDFromUUID(row.ID)}
+			return ref, ref
+		},
+		func(row sqlcgen.ListOpenTurnSessionsAfterRow) (SessionRef, SessionRef) {
+			ref := SessionRef{TenantID: row.TenantID, SessionID: public.SessionIDFromUUID(row.ID)}
+			return ref, ref
+		},
+	)
+}
+
+func scanSessionPage[F, A, T any](
+	ctx context.Context,
+	r db.GlobalReader,
+	after *SessionRef,
+	limit int32,
+	cursorMsg, errMsg string,
+	first func(context.Context, raw.DBTX, int32) ([]F, error),
+	next func(context.Context, raw.DBTX, SessionRef, int32) ([]A, error),
+	convertFirst func(F) (T, SessionRef),
+	convertNext func(A) (T, SessionRef),
+) ([]T, *SessionRef, error) {
 	lim, err := normalizeAwaitScanLimit(limit)
 	if err != nil {
 		return nil, nil, err
 	}
 	conn := raw.UnwrapActiveGlobalTx(r)
 	if after == nil {
-		rows, queryErr := s.q.ListOpenTurnSessionsFirst(ctx, conn, lim+1)
-		return openTurnPage(rows, lim, queryErr)
+		rows, queryErr := first(ctx, conn, lim+1)
+		return finishSessionPage(ctx, rows, lim, queryErr, errMsg, convertFirst)
 	}
 	if after.TenantID == uuid.Nil() || after.SessionID.IsZero() {
-		return nil, nil, invalidField("after", apperr.ViolationInvalidFormat, "open turn cursor requires tenant_id and session_id")
+		return nil, nil, invalidField("after", apperr.ViolationInvalidFormat, cursorMsg)
 	}
-	rows, err := s.q.ListOpenTurnSessionsAfter(ctx, conn, sqlcgen.ListOpenTurnSessionsAfterParams{
-		AfterTenantID: after.TenantID,
-		AfterID:       after.SessionID.UUID(),
-		PageLimit:     lim + 1,
-	})
-	return openTurnPage(rows, lim, err)
+	rows, queryErr := next(ctx, conn, *after, lim+1)
+	return finishSessionPage(ctx, rows, lim, queryErr, errMsg, convertNext)
 }
 
-func openTurnPage[R sqlcgen.ListOpenTurnSessionsFirstRow | sqlcgen.ListOpenTurnSessionsAfterRow](
-	rows []R, limit int32, err error,
-) ([]SessionRef, *SessionRef, error) {
+func finishSessionPage[R, T any](
+	ctx context.Context, rows []R, limit int32, err error, errMsg string, convert func(R) (T, SessionRef),
+) ([]T, *SessionRef, error) {
 	if err != nil {
-		return nil, nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to scan open turn sessions")
+		return nil, nil, wrapStoreErr(ctx, err, errMsg)
 	}
-	out := make([]SessionRef, min(len(rows), int(limit)))
+	out := make([]T, min(len(rows), int(limit)))
+	var last SessionRef
 	for i := range out {
-		row := sqlcgen.ListOpenTurnSessionsFirstRow(rows[i])
-		out[i] = SessionRef{TenantID: row.TenantID, SessionID: public.SessionIDFromUUID(row.ID)}
+		out[i], last = convert(rows[i])
 	}
 	if len(rows) > len(out) {
-		return out, new(out[len(out)-1]), nil
+		return out, &last, nil
 	}
 	return out, nil, nil
 }

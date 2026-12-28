@@ -3,11 +3,18 @@ package runner
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
+	"math"
+	"net/http"
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 type recordingResumeMachine struct {
@@ -22,49 +29,32 @@ type mixedBatchMachine struct {
 	completedCnt int
 }
 
-func TestProgressAccumulatorSeparatesStreamSequenceFromBudgetAnchor(t *testing.T) {
+type failingBatchMachine struct {
+	domain.AgentStateMachine
+	batchErr error
+	reqErr   error
+}
+
+func TestProgressAccumulatorMonotonicStreamSequence(t *testing.T) {
 	t.Parallel()
 
 	records := []domain.CommitRecord{
-		// First request under M1 + executed tool call.
+		// First request under M1.
 		{CommitIndex: 2, CommitType: domain.CommitTypeLogProviderRequest},
-		{CommitIndex: 3, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{
-			SettlementKind: domain.SettlementExecuted,
-		}},
-		// Follow-up M2 resets budget counters, never streamRequests.
+		// Follow-up M2 never rewinds streamRequests.
 		{CommitIndex: 4, CommitType: domain.CommitTypeIndexEventSteer, Payload: domain.UserMessagePayload{
 			Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "follow up"}},
 		}},
 		// Request 2 under M2.
 		{CommitIndex: 5, CommitType: domain.CommitTypeLogProviderRequest},
-		// Cancelled tool without Resume in group (mixed batch) must NOT consume budget.
-		{CommitIndex: 6, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{
-			SettlementKind: domain.SettlementCancelled,
-		}},
-		// Interrupted await tool must NOT consume budget.
-		{CommitIndex: 6, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{
-			SettlementKind: domain.SettlementInterrupted,
-		}},
-		// Recovery resume must NOT reset budget.
-		{CommitIndex: 7, CommitType: domain.CommitTypeResume, Payload: domain.ResumePayload{
-			Reason: domain.ResumeReasonRecovery,
-		}},
-		// Handoff resume must NOT reset budget.
-		{CommitIndex: 8, CommitType: domain.CommitTypeResume, Payload: domain.ResumePayload{
-			Reason: domain.ResumeReasonHandoff,
-		}},
-		// Compaction request + summary must NOT count as generation and must NOT reset budget.
+		// Compaction request + summary must NOT count as a customer generation request.
 		{CommitIndex: 9, CommitType: domain.CommitTypeLogProviderRequest},
 		{CommitIndex: 9, CommitType: domain.CommitTypeCompactionPoint, Payload: domain.CompactionSummaryPayload{Summary: "summary"}},
 		{CommitIndex: 9, CommitType: domain.CommitTypeResume, Payload: domain.ResumePayload{
 			Reason: domain.ResumeReasonUserRequest,
 		}},
-		// Request 3 under M2 + executed error tool call (counts toward budget!).
+		// Request 3 under M2.
 		{CommitIndex: 10, CommitType: domain.CommitTypeLogProviderRequest},
-		{CommitIndex: 11, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{
-			Result:         domain.ToolResult{IsError: true, Output: jsontext.Value(`"boom"`)},
-			SettlementKind: domain.SettlementExecuted,
-		}},
 	}
 
 	var acc progressAccumulator
@@ -73,21 +63,15 @@ func TestProgressAccumulatorSeparatesStreamSequenceFromBudgetAnchor(t *testing.T
 	if acc.streamRequests != 3 {
 		t.Fatalf("streamRequests = %d, want 3", acc.streamRequests)
 	}
-	if acc.budgetRequests != 2 {
-		t.Fatalf("budgetRequests = %d, want 2 (reset at M2, not at Recovery/Handoff/Compaction)", acc.budgetRequests)
-	}
-	if acc.budgetCalls != 1 {
-		t.Fatalf("budgetCalls = %d, want 1 (only SettlementExecuted after M2)", acc.budgetCalls)
-	}
 
-	// Explicit user-requested Resume (non-compaction) DOES reset budget, keeping streamRequests intact.
+	// Explicit user-requested Resume keeps streamRequests intact.
 	acc.consumeRecords([]domain.CommitRecord{
 		{CommitIndex: 12, CommitType: domain.CommitTypeResume, Payload: domain.ResumePayload{
 			Reason: domain.ResumeReasonUserRequest,
 		}},
 	})
-	if acc.streamRequests != 3 || acc.budgetRequests != 0 || acc.budgetCalls != 0 {
-		t.Fatalf("after UserRequest Resume: got %+v, want stream=3 budgetReq=0 budgetCalls=0", acc)
+	if acc.streamRequests != 3 {
+		t.Fatalf("after UserRequest Resume: got %+v, want stream=3", acc)
 	}
 }
 
@@ -104,46 +88,135 @@ func TestToolRequestIndexNeverReturnsZero(t *testing.T) {
 	}
 }
 
-func TestGroupExecutedStepsStructuredAndLegacyCompatibility(t *testing.T) {
+func TestStreamProgressLowerBoundAndRestoreProgressSkip(t *testing.T) {
 	t.Parallel()
 
-	// Multiple executed tools in one commit group are counted individually even if a later
-	// cancelled tool sits in the same group.
-	mixed := []domain.CommitRecord{
-		{CommitIndex: 1, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{SettlementKind: domain.SettlementExecuted}},
-		{CommitIndex: 1, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{SettlementKind: domain.SettlementExecuted, Result: domain.ToolResult{IsError: true}}},
-		{CommitIndex: 1, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{SettlementKind: domain.SettlementCancelled}},
-		{CommitIndex: 1, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{SettlementKind: domain.SettlementInterrupted}},
-	}
-	if reqs, calls := groupExecutedSteps(mixed); reqs != 0 || calls != 2 {
-		t.Fatalf("mixed group = (%d, %d), want (0, 2)", reqs, calls)
+	for _, tc := range []struct {
+		name         string
+		streamAnchor int64
+		tail         streamTailInfo
+		wantAfter    int64
+		wantNeed     bool
+	}{
+		{name: "no_bounds_skips_query", wantAfter: 0, wantNeed: false},
+		{name: "tail_request_only_skips_query", tail: streamTailInfo{requestIndex: 4}, wantAfter: 0, wantNeed: false},
+		{name: "anchor_only", streamAnchor: 12, wantAfter: 12, wantNeed: true},
+		{name: "anchor_and_later_tail", streamAnchor: 12, tail: streamTailInfo{commitIndex: 18}, wantAfter: 12, wantNeed: true},
+		{name: "anchor_and_earlier_tail", streamAnchor: 12, tail: streamTailInfo{commitIndex: 9}, wantAfter: 9, wantNeed: true},
+		{name: "anchor_ignores_start_commit", streamAnchor: 12, tail: streamTailInfo{startCommitIndex: 5, hasStartCommit: true}, wantAfter: 12, wantNeed: true},
+		{name: "unanchored_start_commit_zero", tail: streamTailInfo{startCommitIndex: 0, hasStartCommit: true}, wantAfter: 0, wantNeed: true},
+		{name: "unanchored_start_and_tail", tail: streamTailInfo{startCommitIndex: 10, hasStartCommit: true, commitIndex: 15}, wantAfter: 10, wantNeed: true},
+		{name: "unanchored_tail_only", tail: streamTailInfo{commitIndex: 15}, wantAfter: 15, wantNeed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotAfter, gotNeed := streamProgressLowerBound(tc.streamAnchor, tc.tail)
+			if gotAfter != tc.wantAfter || gotNeed != tc.wantNeed {
+				t.Fatalf("streamProgressLowerBound(%d, %+v) = (%d, %t), want (%d, %t)",
+					tc.streamAnchor, tc.tail, gotAfter, gotNeed, tc.wantAfter, tc.wantNeed)
+			}
+		})
 	}
 
-	// Standalone cancelled tool group without Resume (e.g. mixed ordinary+await batch recovery)
-	// must NEVER consume tool budget.
-	cancelledOnly := []domain.CommitRecord{
-		{CommitIndex: 2, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{
-			SettlementKind: domain.SettlementCancelled,
-			Result:         domain.ToolResult{Output: jsontext.Value(`"custom localized text"`), IsError: true},
-		}},
+	// When no lower bound is active (or head <= lower bound), restoreProgress returns tail.requestIndex without querying PG.
+	w := &turn{scope: store.ScopeClient, session: domain.Session{HeadCommitIndex: 10}}
+	if err := w.restoreProgress(t.Context(), nil, 0, true, streamTailInfo{requestIndex: 5}); err != nil || w.requestIndex != 5 {
+		t.Fatalf("unbounded restoreProgress = (%d, %v), want (5, nil)", w.requestIndex, err)
 	}
-	if reqs, calls := groupExecutedSteps(cancelledOnly); reqs != 0 || calls != 0 {
-		t.Fatalf("cancelledOnly group = (%d, %d), want (0, 0)", reqs, calls)
+	if err := w.restoreProgress(t.Context(), nil, 10, true, streamTailInfo{requestIndex: 7, commitIndex: 10}); err != nil || w.requestIndex != 7 {
+		t.Fatalf("head-equal restoreProgress = (%d, %v), want (7, nil)", w.requestIndex, err)
+	}
+	// Non-stream or system scope resets requestIndex to 0 without touching PG.
+	w.scope = store.ScopeSystem
+	if err := w.restoreProgress(t.Context(), nil, 1, true, streamTailInfo{requestIndex: 9}); err != nil || w.requestIndex != 0 {
+		t.Fatalf("system restoreProgress = (%d, %v), want (0, nil)", w.requestIndex, err)
+	}
+}
+
+func (m failingBatchMachine) CompleteToolCalls(context.Context, []store.PendingToolSettlement) (int64, error) {
+	return 0, m.batchErr
+}
+
+func (m failingBatchMachine) RequestLLM(_ context.Context, onDelta domain.DeltaHandler) (int64, error) {
+	if m.reqErr != nil {
+		return 0, m.reqErr
+	}
+	if err := onDelta(1, llm.TextDeltaEvent{OutputIndex: 0, Text: "hi"}); err != nil {
+		return 0, &domain.ConsumerError{Err: err}
+	}
+	return 2, nil
+}
+
+func TestStepAndBatchErrorClassification(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	// 1. settleToolBatch must wrap store failures as handoff so transient PG/Redis faults do not commitStop.
+	calls := []domain.PendingToolCall{
+		{InstanceID: "i1", CallID: "c1", Name: "spawn_terminal", Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(`{}`)},
+		{InstanceID: "i2", CallID: "c2", Name: "spawn_terminal", Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(`{}`)},
+	}
+	storeErr := apperr.New(apperr.KindInternal, public.CodeStoreFailed, "pg down")
+	w := &turn{requestIndex: 1}
+	batchErr := w.settleToolBatch(ctx, failingBatchMachine{batchErr: storeErr}, calls)
+	if h, ok := errors.AsType[handoff](batchErr); !ok || !errors.Is(h.error, storeErr) {
+		t.Fatalf("settleToolBatch store err = %v, want handoff wrapping storeErr", batchErr)
 	}
 
-	// Legacy empty SettlementKind without Resume/CompletedFailure still counts as executed.
-	legacyExec := []domain.CommitRecord{
-		{CommitIndex: 3, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{}},
+	// 2. streamReplyBatch wraps stream emit failures (both mid-stream via ConsumerError and post-commit) as streamEmitError -> handoff.
+	emitErr := apperr.New(apperr.KindDependency, public.CodeStoreFailed, "redis down")
+	midErr := streamReplyBatch(ctx, failingBatchMachine{}, 1, func(context.Context, ...op.Event) error {
+		return emitErr
+	})
+	if !isStepHandoffError(midErr) {
+		t.Fatalf("mid-stream emit error %v must classify as handoff", midErr)
 	}
-	if _, calls := groupExecutedSteps(legacyExec); calls != 1 {
-		t.Fatalf("legacy executed calls = %d, want 1", calls)
+	postCommitErr := streamReplyBatch(ctx, previewMachine{}, 1, func(context.Context, ...op.Event) error {
+		return emitErr
+	})
+	if !isStepHandoffError(postCommitErr) {
+		t.Fatalf("post-commit emit error %v must classify as handoff", postCommitErr)
 	}
-	legacyCancelled := []domain.CommitRecord{
-		{CommitIndex: 4, CommitType: domain.CommitTypeWorkCompletedTool, Payload: domain.CompletedToolPayload{}},
-		{CommitIndex: 4, CommitType: domain.CommitTypeResume, Payload: domain.ResumePayload{Reason: domain.ResumeReasonRecovery}},
+
+	// 3. Matrix of RequestLLM errors -> handoff vs terminal.
+	handoffCases := []struct {
+		name string
+		err  error
+	}{
+		{"dispatch_check_failed", domain.ErrDispatchCheckFailed},
+		{"lease_lost", store.ErrTurnLeaseLost},
+		{"turn_conflict", store.ErrTurnConflict},
+		{"pg_store_failed", storeErr},
+		{"pg_clock_conflict", apperr.New(apperr.KindConflict, public.CodeClockConflict, "conflict")},
+		{"consumer_error", &domain.ConsumerError{Err: emitErr}},
+		{"stream_emit_error", streamEmitError{emitErr}},
 	}
-	if _, calls := groupExecutedSteps(legacyCancelled); calls != 0 {
-		t.Fatalf("legacy cancelled calls = %d, want 0", calls)
+	for _, tc := range handoffCases {
+		if !isStepHandoffError(tc.err) {
+			t.Errorf("%s: isStepHandoffError(%v) = false, want true", tc.name, tc.err)
+		}
+	}
+	terminalCases := []struct {
+		name string
+		err  error
+	}{
+		{"protocol_error", &llm.ProtocolError{StatusCode: http.StatusBadRequest, Message: "bad request"}},
+		{"protocol_joined_store_err", errors.Join(&llm.ProtocolError{StatusCode: http.StatusBadRequest}, storeErr)},
+		{"upstream_failed", apperr.New(apperr.KindDependency, llm.CodeUpstreamFailed, "upstream")},
+		{"provider_disabled", apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "disabled")},
+		{"context_canceled", context.Canceled},
+		{"deadline_exceeded", context.DeadlineExceeded},
+	}
+	for _, tc := range terminalCases {
+		if isStepHandoffError(tc.err) {
+			t.Errorf("%s: isStepHandoffError(%v) = true, want false", tc.name, tc.err)
+		}
+	}
+
+	// 4. Overflow guard at math.MaxInt32.
+	maxTurn := &turn{requestIndex: math.MaxInt32}
+	if err := maxTurn.step(ctx, failingBatchMachine{}, domain.AgentState{Stage: domain.StateStageUserMessage}); err == nil {
+		t.Fatal("expected overflow error at requestIndex == math.MaxInt32")
 	}
 }
 
@@ -344,7 +417,7 @@ func TestMixedOrdinaryAndAwaitBatchDefersSteerUntilOrdinaryCompletes(t *testing.
 		t.Fatalf("ToolPending([ordinary, await]) with Steer: nextEligibleControl = (%d, %t), want (0, false)", idx, ok)
 	}
 	// Runner settles ONLY the ordinary tool first (never executing the await tool).
-	w := &turn{requestIndex: 1, maxRequests: 8, maxCalls: 8}
+	w := &turn{requestIndex: 1}
 	if err := w.step(ctx, machine, machine.state); err != nil {
 		t.Fatalf("step(ToolPending): %v", err)
 	}

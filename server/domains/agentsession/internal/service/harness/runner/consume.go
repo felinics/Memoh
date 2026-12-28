@@ -22,7 +22,6 @@ var errCommandDone = errors.New("chat: standalone command settled")
 
 type controlOutcome struct {
 	join           bool
-	resetBudget    bool
 	clearsRecovery bool
 }
 
@@ -82,9 +81,6 @@ func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, 
 		if code == "" {
 			return handoff{err}
 		}
-	}
-	if outcome.resetBudget {
-		t.resetBudget()
 	}
 	if outcome.clearsRecovery {
 		t.recovering = false
@@ -226,19 +222,17 @@ func (t *turn) applyControl(ctx context.Context, c store.TurnControl, in turncon
 		if err := t.emitInterruptedAwaits(ctx, settledAwaits, commitIndex); err != nil {
 			return controlOutcome{}, handoff{err}
 		}
-		return controlOutcome{join: true, resetBudget: true, clearsRecovery: true}, nil
+		return controlOutcome{join: true, clearsRecovery: true}, nil
 	}
 	cmd := *in.Command
 	if cmd.Kind == turncontrol.CommandProgress {
 		return controlOutcome{}, t.appendProgress(ctx, id, cmd.Text)
 	}
-	resetsBudget, err := t.modelCommand(ctx, c, cmd)
-	if err != nil {
+	if err := t.modelCommand(ctx, c, cmd); err != nil {
 		return controlOutcome{}, err
 	}
 	return controlOutcome{
 		join:           joinsTurn(cmd),
-		resetBudget:    resetsBudget,
 		clearsRecovery: joinsTurn(cmd),
 	}, nil
 }
@@ -319,50 +313,21 @@ func (t *turn) readControl(ctx context.Context, id, kind string) (*domain.Commit
 	return decision, err
 }
 
-func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, cmd turncontrol.Command) (bool, error) {
+func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, cmd turncontrol.Command) error {
 	decision, err := t.readControl(ctx, c.MessageID, cmd.Kind)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if decision != nil {
 		if code := controlRejection(decision); code != "" {
-			return false, apperr.New(apperr.KindPrecondition, code, "chat control was rejected")
+			return apperr.New(apperr.KindPrecondition, code, "chat control was rejected")
 		}
-		return false, nil
-	}
-	headBefore, err := t.readHeadCommitIndex(ctx)
-	if err != nil {
-		return false, err
+		return nil
 	}
 	machine, err := t.machine(domain.ControlSourceID(c.MessageID), c.Raw)
 	if err != nil {
-		return false, err
+		return err
 	}
-	commitIndex, err := t.applyModelControl(ctx, machine, cmd)
-	if err != nil {
-		return false, err
-	}
-	if commitIndex <= headBefore || cmd.Kind == turncontrol.CommandCompact {
-		return false, nil
-	}
-	// Check the exact persisted group so live consumption and crash recovery
-	// share the exact same budget-reset rule (no-op Resume, Handoff, Recovery,
-	// or mixed-batch tool cancellation without Resume never reset budgets).
-	var resets bool
-	if err = t.pool.WithinTenantRead(ctx, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
-		group, readErr := t.store.GetCommitExact(ctx, r, store.GetCommitExactParams{
-			TenantID:            t.session.TenantID,
-			SessionID:           t.session.ID,
-			CommitIndex:         commitIndex,
-			ExpectedRevertClock: &t.session.RevertClock,
-		})
-		if readErr != nil {
-			return readErr
-		}
-		resets = groupResetsBudget(group)
-		return nil
-	}); err != nil {
-		return false, err
-	}
-	return resets, nil
+	_, err = t.applyModelControl(ctx, machine, cmd)
+	return err
 }

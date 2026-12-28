@@ -90,7 +90,7 @@ func TestAwaitRetryDeadline(t *testing.T) {
 	}
 }
 
-func TestRejectedAwaitBudgetAndListenerOwnership(t *testing.T) {
+func TestRejectedAwaitListenerOwnership(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		args, meta []byte
@@ -100,7 +100,7 @@ func TestRejectedAwaitBudgetAndListenerOwnership(t *testing.T) {
 		{[]byte(`{"events":["invalid"],"message":"wait","timeout":1}`), nil, domain.AwaitErrCodeInvalidEventID, false},
 		{nil, []byte(`{"event_ids":["terminal:job:exited"]}`), domain.AwaitErrCodeEventNotAuthorized, true},
 	} {
-		tr := turn{session: domain.Session{ID: public.NewSessionID()}, maxCalls: 1}
+		tr := turn{session: domain.Session{ID: public.NewSessionID()}}
 		call := domain.PendingToolCall{
 			Kind: domain.PendingCallKindAwaitEvent, InstanceID: "wait", TimeoutAt: new(time.Now()),
 			Arguments: tc.args, AwaitMeta: tc.meta,
@@ -115,9 +115,6 @@ func TestRejectedAwaitBudgetAndListenerOwnership(t *testing.T) {
 			t.Fatalf("%s: %s, %v", tc.code, result.Output, err)
 		}
 		tr.finishAwaits(t.Context(), got)
-		if tr.remainingCalls() != 0 || tr.checkToolBudget(1) == nil {
-			t.Fatal("rejected wait did not exhaust one unit of tool budget")
-		}
 	}
 }
 

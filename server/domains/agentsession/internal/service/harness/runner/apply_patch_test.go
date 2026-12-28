@@ -38,7 +38,7 @@ func TestPatchToolIsNotAnExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := pendingExecution(domain.PendingCallKindApplyPatch, string(args))
-	if _, ok := reserveExecution(call, time.Now()); ok || len(collectOrdinaryPendingTools([]domain.PendingToolCall{call}, defaultMaxCalls)) != 0 {
+	if _, ok := reserveExecution(call, time.Now()); ok || len(collectOrdinaryPendingTools([]domain.PendingToolCall{call})) != 0 {
 		t.Fatal("routed patch through execution or unsupported-tool batching")
 	}
 	call.WorkspaceID, call.DispatchID = testWorkspace, "dispatch"

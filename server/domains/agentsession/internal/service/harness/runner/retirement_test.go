@@ -10,11 +10,30 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
+
+type recordingParkTimeoutScheduler struct {
+	enqueued int
+}
+
+func (s *recordingParkTimeoutScheduler) EnqueueScheduledAt(context.Context, domain.AwaitTimeoutRequest, time.Time) (kerneljobs.InsertResult, error) {
+	s.enqueued++
+	return kerneljobs.InsertResult{}, nil
+}
+
+func (s *recordingParkTimeoutScheduler) EnqueueTx(context.Context, db.WriteTx, domain.AwaitTimeoutRequest) (kerneljobs.InsertResult, error) {
+	s.enqueued++
+	return kerneljobs.InsertResult{}, nil
+}
+
+func (s *recordingParkTimeoutScheduler) EnqueueScheduledAtTx(context.Context, db.WriteTx, domain.AwaitTimeoutRequest, time.Time) (kerneljobs.InsertResult, error) {
+	s.enqueued++
+	return kerneljobs.InsertResult{}, nil
+}
 
 func acquireHandoffTurn(t *testing.T, pool db.TenantTransactor, st *store.Store, turns *store.TurnStore, key store.TurnKey) *turn {
 	t.Helper()
@@ -289,7 +308,7 @@ func TestParkedOwnerCancelSurvivesLostFinish(t *testing.T) {
 	checkParkedStop(t, next, call, cancel.StopID)
 }
 
-func TestTimerTakeoverHonorsExecutedToolBudget(t *testing.T) {
+func TestTimerTakeoverParksAfterPriorExecutedTool(t *testing.T) {
 	ctx := t.Context()
 	ordinary := domain.PendingToolCall{
 		InstanceID: domain.NewToolInstanceID(), CallID: "ordinary", Name: "lookup",
@@ -325,34 +344,36 @@ func TestTimerTakeoverHonorsExecutedToolBudget(t *testing.T) {
 	}
 	expireTurnLease(ctx, t, client, key)
 	next := acquireHandoffTurn(t, pool, st, turns, key)
-	next.maxCalls = 1
+	sched := &recordingParkTimeoutScheduler{}
+	next.timeouts = sched
 	if err := next.execute(ctx, ctx); err != nil {
 		t.Fatal(err)
 	}
 	if page, err := turns.Read(ctx, key, "m1", ""); err != nil || page.Result == nil ||
-		page.Result.Code != public.CodeToolLimit || page.Result.Clock != open.TurnClock {
-		t.Fatalf("timer escaped the limit: result=%+v err=%v", page.Result, err)
+		page.Result.Code != "" || page.Result.Clock != open.TurnClock {
+		t.Fatalf("timer takeover did not park cleanly: result=%+v err=%v", page.Result, err)
 	}
-	checkTimerLimit(t, next, timer)
+	checkTimerParked(t, next, timer, sched.enqueued)
 }
 
-func checkTimerLimit(t *testing.T, w *turn, timer domain.PendingToolCall) {
+func checkTimerParked(t *testing.T, w *turn, timer domain.PendingToolCall, enqueued int) {
 	t.Helper()
+	if enqueued != 1 {
+		t.Fatalf("enqueued timeouts = %d, want 1", enqueued)
+	}
 	key := w.lease.TurnKey
 	if err := w.pool.WithinTenantRead(t.Context(), key.TenantID, func(ctx context.Context, r db.Reader) error {
+		sess, err := w.store.GetSession(ctx, r, key.TenantID, key.SessionID)
+		if err != nil {
+			return err
+		}
 		snap, err := w.store.GetTurnSnapshot(ctx, r, store.TurnSnapshotParams{TenantID: key.TenantID, SessionID: key.SessionID})
 		if err != nil {
 			return err
 		}
-		if snap.Session.TurnOpen || w.session.NextAwaitTimeoutAt != nil || len(snap.State.PendingCalls) != 0 ||
-			snap.State.Stage != domain.StateStageCompletedFailure || len(snap.StateGroup) != 3 {
-			t.Fatalf("timer was parked instead of stopped: %+v", snap)
-		}
-		tool, ok := snap.StateGroup[0].Payload.(domain.CompletedToolPayload)
-		failure, failed := snap.StateGroup[2].Payload.(domain.CompletedFailurePayload)
-		if !ok || tool.Call.InstanceID != timer.InstanceID || tool.SettlementKind != domain.SettlementCancelled ||
-			!failed || failure.AbortReason != domain.AbortReasonToolLimit {
-			t.Fatalf("unexpected budget settlement: %+v", snap.StateGroup)
+		if snap.Session.TurnOpen || sess.NextAwaitTimeoutAt == nil || w.session.NextAwaitTimeoutAt == nil || len(snap.State.PendingCalls) != 1 ||
+			!snap.State.PendingCalls[0].Equal(timer) || snap.State.Stage != domain.StateStageAwaitPending {
+			t.Fatalf("timer was not parked cleanly: sess=%+v snap=%+v", sess, snap)
 		}
 		return nil
 	}); err != nil {

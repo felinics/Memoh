@@ -1480,17 +1480,16 @@ func TestAwaitRunnerStopFenceAfterRedisExpiry(t *testing.T) {
 	}
 }
 
-func TestAwaitRunnerJoinedBudgetAndStream(t *testing.T) {
+func TestAwaitRunnerJoinedStream(t *testing.T) {
 	for _, takeover := range []bool{false, true} {
 		t.Run(fmt.Sprintf("takeover=%t", takeover), func(t *testing.T) {
 			ctx, conv := t.Context(), uuid.NewV7().String()
-			limits := runner.WithTurnLimits(2, 16)
 			first, started, resume := pausedOutput(t, stepToolCall("one", `{"cmd":"echo one"}`))
 			paused := make(chan struct{})
 			models := newScriptedModelResolver()
 			second := func(c context.Context, req llm.StreamRequest, emit func(llm.StreamEvent) error) (llm.StreamResult, error) {
-				// Stop before the next request can become in-flight. At this
-				// boundary one request is already charged to the new input.
+				// Stop before the next request can become in-flight to verify stream
+				// request index monotonicity across takeover.
 				if takeover {
 					models.onBind.Store(new(func(bind context.Context) error {
 						close(paused)
@@ -1501,7 +1500,7 @@ func TestAwaitRunnerJoinedBudgetAndStream(t *testing.T) {
 				return stepToolCall("two", `{"cmd":"echo two"}`)(c, req, emit)
 			}
 			models.steps = []scriptedModelStep{first, second, stepFinalText("done")}
-			h := newTestAwaitHarness(t, models, nil, limits)
+			h := newTestAwaitHarness(t, models, nil)
 			msg := h.submitUser(conv, 0, "first")
 			awaitBarrier(t, started)
 			defer resume()
@@ -1509,7 +1508,7 @@ func TestAwaitRunnerJoinedBudgetAndStream(t *testing.T) {
 			resume()
 			if takeover {
 				awaitBarrier(t, paused)
-				h.startRunnerWithTestClock(ctx, newScriptedModelResolver(stepToolCall("three", `{"cmd":"echo three"}`), stepFinalText("over budget")), limits)
+				h.startRunnerWithTestClock(ctx, newScriptedModelResolver(stepToolCall("three", `{"cmd":"echo three"}`), stepFinalText("done after takeover")))
 			}
 			var indices []int32
 			pending, completed := map[string]int32{}, map[string]int32{}
@@ -1542,19 +1541,21 @@ func TestAwaitRunnerJoinedBudgetAndStream(t *testing.T) {
 				return nil
 			})
 			wantTools := 2
+			wantIndices := []int32{1, 2, 3}
 			if takeover {
 				wantTools = 3
-				if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != public.CodeRequestLimit {
-					t.Fatalf("restored budget: %+v, %v", result, err)
+				wantIndices = []int32{1, 2, 3, 4}
+				if err != nil || result.CompletedTurnClock == nil || *result.CompletedTurnClock != 2 {
+					t.Fatalf("takeover stream: %+v, %v", result, err)
 				}
-				if s, _ := h.waitClosed(conv, "request limit", domain.StateStageCompletedFailure); s.TurnClock != 2 {
+				if s, _ := h.waitClosed(conv, "takeover complete", domain.StateStageCompletedSuccess); s.TurnClock != 2 {
 					t.Fatalf("takeover clock: %d", s.TurnClock)
 				}
 			} else if err != nil || result.CompletedTurnClock == nil || *result.CompletedTurnClock != 1 {
 				t.Fatalf("joined budget: %+v, %v", result, err)
 			}
 			tools := h.listCompletedTools(conv)
-			if !slices.Equal(indices, []int32{1, 2, 3}) || len(tools) != wantTools || len(pending) != wantTools || len(completed) != wantTools {
+			if !slices.Equal(indices, wantIndices) || len(tools) != wantTools || len(pending) != wantTools || len(completed) != wantTools {
 				t.Fatalf("requests=%v, pending=%v, completed=%v, tools=%+v", indices, pending, completed, tools)
 			}
 			for i, tool := range tools {
@@ -1691,7 +1692,7 @@ func TestAwaitRunnerTakeoverDeniedCleansRegisteredListener(t *testing.T) {
 func TestAwaitRunnerStructuredErrors(t *testing.T) {
 	conv := uuid.NewV7().String()
 	models := newScriptedModelResolver()
-	h := newTestAwaitHarness(t, models, nil, runner.WithTurnLimits(16, 32))
+	h := newTestAwaitHarness(t, models, nil)
 	own := mustAskEventID(t, h.sessionID(conv), 1).String()
 	foreign := mustAskEventID(t, public.NewSessionID(), 1).String()
 	cases := []struct{ raw, code, field string }{

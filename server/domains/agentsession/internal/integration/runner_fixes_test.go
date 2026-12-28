@@ -403,7 +403,8 @@ func threeStepCrashModels(
 				}})
 				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonToolCalls}, nil
 			default:
-				t.Errorf("unexpected 4th model call under %s budget=2", followUp.MessageID)
+				_ = onEvent(llm.TextDeltaEvent{OutputIndex: 0, Text: callPrefix + "4"})
+				_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: callPrefix + "4"}})
 				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
 			}
 		},
@@ -760,7 +761,7 @@ func TestRunnerUnsupportedOrdinaryToolBatchFramesAfterTakeover(t *testing.T) {
 	}
 }
 
-func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *testing.T) {
+func TestRunnerStreamSequenceAcrossFollowUpAndTakeover(t *testing.T) {
 	t.Parallel()
 	_, pools, st := openTestEnv(t)
 	client := redistest.Connect(t).NewClient(t)
@@ -771,10 +772,9 @@ func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *test
 		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test",
 	}
 
-	// Part 1: M1 (Req 1) -> M2 follow-up resets budget (Req 2) -> crash before Req 3 -> takeover ->
-	// Req 3 succeeds (stream indices strictly 1,2,3; tool frames carry generating request_index 1 & 2, never 0),
-	// AND a 3rd request under M2 (stream Req 4) hits CodeRequestLimit under WithBudgetLimits(2, 10)
-	// proving takeover preserved M2's 1 consumed request!
+	// Part 1: M1 (Req 1) -> M2 follow-up (Req 2) -> crash before Req 3 -> takeover ->
+	// Req 3 & Req 4 succeed with strictly monotonic stream indices [1 2 3 4] and tool
+	// frames bound to their generating request_index (1, 2, 3), never 0.
 	tenant, actor, conv := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
 	sid, err := turncontrol.SessionID(tenant, actor, conv.String())
 	if err != nil {
@@ -791,14 +791,14 @@ func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *test
 		MessageID: "m2", ExpectedTurnClock: 1, Payload: `{"text":"m2 follow-up","predecessor":"m1"}`,
 	}, "r", &crashedOnce)
 
-	runRunnerToCompletion(t, pools.Worker, st, models, turns, key, runner.WithBudgetLimits(2, 10))
+	runRunnerToCompletion(t, pools.Worker, st, models, turns, key)
 	if !crashedOnce {
 		t.Fatal("expected simulated crash before request 3 to trigger")
 	}
 
 	events, res := readAllStreamEvents(t, turns, key, "m1")
-	if res == nil || res.Code != public.CodeRequestLimit {
-		t.Fatalf("M2 3rd request under budget=2 result = %+v, want %s", res, public.CodeRequestLimit)
+	if res == nil || res.Code != "" {
+		t.Fatalf("follow-up takeover result = %+v, want empty Code", res)
 	}
 	var reqCommitted []int32
 	toolFrameReqIdx := make(map[string][]int32)
@@ -818,8 +818,8 @@ func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *test
 			}
 		}
 	}
-	if !slices.Equal(reqCommitted, []int32{1, 2, 3}) {
-		t.Fatalf("stream RequestCommitted indices = %v, want strictly monotonic [1 2 3]", reqCommitted)
+	if !slices.Equal(reqCommitted, []int32{1, 2, 3, 4}) {
+		t.Fatalf("stream RequestCommitted indices = %v, want strictly monotonic [1 2 3 4]", reqCommitted)
 	}
 	for cmdName, wantReq := range map[string]int32{"pwd": 1, "ls": 2, "id": 3} {
 		got := toolFrameReqIdx[cmdName]
@@ -833,7 +833,7 @@ func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *test
 		}
 	}
 
-	// Part 2: Standalone Compact(resume=true) MUST NOT implicitly reset budget to 0.
+	// Part 2: Standalone Compact(resume=true) summarizes and completes resumed inference cleanly.
 	kComp := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	seedEnabledProvider(t, pools.App, st, kComp.TenantID, settings.ProviderID, llm.ProtocolResponses, "gpt-test", `{"base_url":"https://example.invalid/v1","default_model":"gpt-test"}`)
 	seedSessionCommits(t, pools.Worker, st, kComp, false,
@@ -849,7 +849,6 @@ func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *test
 			{Payload: domain.ProviderRequestLogPayload{ProviderID: settings.ProviderID, Protocol: llm.ProtocolResponses, Model: "gpt-test"}},
 		},
 	)
-	// Under WithBudgetLimits(1, 10), cmp-u2 already consumed its 1 request; standalone Compact(resume=true) must NOT reset budget!
 	_, _ = turns.AdmitControl(ctx, kComp, "", store.TurnControl{
 		MessageID: "cmd-compact-resume", ExpectedTurnClock: 1, Payload: `{"command":{"kind":"compact","resume":true}}`,
 	})
@@ -863,20 +862,20 @@ func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *test
 				_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "summary text"}})
 				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
 			}
-			t.Errorf("post-compact inference ran despite budget=1 already exhausted")
+			_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "resumed answer"}})
 			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
 		},
 	}
-	runRunnerToCompletion(t, pools.Worker, st, compModels, turns, kComp, runner.WithBudgetLimits(1, 10))
+	runRunnerToCompletion(t, pools.Worker, st, compModels, turns, kComp)
 	_, compRes := readAllStreamEvents(t, turns, kComp, "cmd-compact-resume")
-	if compRes == nil || compRes.Code != public.CodeRequestLimit || compModels.streams != 1 {
-		t.Fatalf("standalone Compact(resume=true) reset budget: res=%+v streams=%d, want CodeRequestLimit & streams=1", compRes, compModels.streams)
+	if compRes == nil || compRes.Code != "" || compModels.streams != 2 {
+		t.Fatalf("standalone Compact(resume=true): res=%+v streams=%d, want empty Code & streams=2", compRes, compModels.streams)
 	}
 
 	// Part 3a (Runner low-level invariant): Given an already-admitted mid-stream follow-up under a
 	// no-op customer CommandResume stream (streamAnchor==0) on a session with 2 earlier requests in
 	// PG from a prior turn, takeover restores requestIndex strictly from the stream's own tail +
-	// opening commit anchor (never budgetRequests and never prior-turn requests).
+	// opening commit anchor (never prior-turn requests).
 	// Formal sessionoperator append rejection on a command owner is verified separately in Part 3d.
 	kNoop := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	seedPriorTurnWithResumingUserRequest(t, pools.App, pools.Worker, st, kNoop, "np-old-u1")
@@ -890,13 +889,13 @@ func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *test
 	noopModels := threeStepCrashModels(ctx, t, client, turns, kNoop, "noop-res", store.TurnControl{
 		MessageID: "noop-m2", ExpectedTurnClock: 2, Payload: `{"text":"reset budget mid-stream","predecessor":"noop-res"}`,
 	}, "nr", &crashedNoop)
-	runRunnerToCompletion(t, pools.Worker, st, noopModels, turns, kNoop, runner.WithBudgetLimits(2, 10))
+	runRunnerToCompletion(t, pools.Worker, st, noopModels, turns, kNoop)
 	if !crashedNoop {
 		t.Fatal("expected simulated crash on noop-res before request 3")
 	}
 	noopEvents, noopRes := readAllStreamEvents(t, turns, kNoop, "noop-res")
-	if noopRes == nil || noopRes.Code != public.CodeRequestLimit {
-		t.Fatalf("no-op Resume takeover budget result = %+v, want %s", noopRes, public.CodeRequestLimit)
+	if noopRes == nil || noopRes.Code != "" {
+		t.Fatalf("no-op Resume takeover result = %+v, want empty Code", noopRes)
 	}
 	var noopReqIndices []int32
 	noopToolIdx := make(map[string][]int32)
@@ -913,8 +912,8 @@ func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *test
 			}
 		}
 	}
-	if !slices.Equal(noopReqIndices, []int32{1, 2, 3}) {
-		t.Fatalf("no-op Resume stream RequestCommitted indices = %v, want strictly monotonic [1 2 3]", noopReqIndices)
+	if !slices.Equal(noopReqIndices, []int32{1, 2, 3, 4}) {
+		t.Fatalf("no-op Resume stream RequestCommitted indices = %v, want strictly monotonic [1 2 3 4]", noopReqIndices)
 	}
 	for cmdName, wantReq := range map[string]int32{"pwd": 1, "ls": 2, "id": 3} {
 		got := noopToolIdx[cmdName]
@@ -979,7 +978,7 @@ func TestRunnerStreamSequenceVsBudgetSeparationAcrossFollowUpAndTakeover(t *test
 			}
 		},
 	}
-	runRunnerToCompletion(t, pfTx, st, pfModels, turns, kPreFrame, runner.WithBudgetLimits(2, 10))
+	runRunnerToCompletion(t, pfTx, st, pfModels, turns, kPreFrame)
 	if !pfCrashedBeforeFrame.Load() {
 		t.Fatal("expected simulated crash right after Req 2 PG commit before RequestCommitted frame")
 	}
@@ -1114,7 +1113,7 @@ func runRunnerDispatch(
 			t.Errorf("duplicate wakeup: %+v", req)
 		}
 		return nil
-	}, nil, 1, runner.WithBudgetLimits(1, 4))
+	}, nil, 1)
 	if err := r.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1711,7 +1710,7 @@ func TestRunnerToolPendingSafePointSelectionAndRecoveryCombinations(t *testing.T
 	}
 }
 
-func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
+func TestRunnerStructuredToolSettlementKinds(t *testing.T) {
 	t.Parallel()
 	_, pools, st := openTestEnv(t)
 	client := redistest.Connect(t).NewClient(t)
@@ -1722,11 +1721,9 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test",
 	}
 
-	// 1. maxCalls=1 with mixed [ordinary + await] crash recovery: Recovery cancels the ordinary tool
-	// (SettlementCancelled WITHOUT Resume in that group because the await remains pending!).
-	// Then on the SAME session and SAME budget anchor (no user message / no UserRequest Resume reset),
-	// settling the await and continuing via internal Recovery MUST allow 1 real tool to succeed under maxCalls=1
-	// and hit CodeToolLimit on the 2nd real tool!
+	// 1. Mixed [ordinary + await] crash recovery cancels the ordinary tool with SettlementCancelled
+	// without emitting Resume, parks the remaining await cleanly, and after settling the await with
+	// SettlementInterrupted and resuming via internal Recovery executes subsequent tools with SettlementExecuted.
 	k1 := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	awaitT1 := time.Now().UTC().Add(time.Minute)
 	awaitCall := domain.PendingToolCall{
@@ -1748,7 +1745,7 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 	deleteSessionLease(ctx, t, client, turns, k1)
 
 	runRunnerToCompletion(t, pools.Worker, st, &wdScriptedModel{profile: defaultTestProfile()}, turns, k1,
-		runner.WithBudgetLimits(8, 1), runner.WithAwaitSupport(nil, new(recordingTimeoutScheduler), nil))
+		runner.WithAwaitSupport(nil, new(recordingTimeoutScheduler), nil))
 
 	var headAfterPark domain.Session
 	if err := pools.Worker.WithinTenantRead(ctx, k1.TenantID, func(rCtx context.Context, r db.Reader) error {
@@ -1781,9 +1778,8 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 		t.Fatal("parked await must be removed from recovery index")
 	}
 
-	// Settle the await with SettlementInterrupted (still ZERO executed tools, SAME budget anchor!),
-	// then run an internal RecoveryResume (which does NOT reset budget!).
-	// Under maxCalls=1, the 1st real tool MUST succeed (proving cancelled ord1 cost 0) and the 2nd hits CodeToolLimit!
+	// Settle the await with SettlementInterrupted and resume via internal RecoveryResume;
+	// both emitted real tools must settle with SettlementExecuted and complete the turn.
 	var afterSettle domain.Session
 	if err := pools.Worker.WithinTenantTx(ctx, k1.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		cur, bErr := st.BeginTurn(txCtx, tx, store.BeginTurnParams{TenantID: k1.TenantID, SessionID: k1.SessionID})
@@ -1826,19 +1822,11 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 	}
 
 	toolCallsExecuted := 0
-	sameAnchorModels := &hookedModelResolver{
-		profile: defaultTestProfile(),
-		onCall: func(_ context.Context, call int, _ llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
-			if call == 0 {
-				// Emit 2 real tools: 1st MUST execute under maxCalls=1 (proving prior cancelled tool cost 0), 2nd hits CodeToolLimit!
-				_ = onEvent(llm.OutputItemEvent{Item: llm.ToolCallItem{CallID: "real-1", Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}})
-				_ = onEvent(llm.OutputItemEvent{Item: llm.ToolCallItem{CallID: "real-2", Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"ls"}`)}})
-				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonToolCalls}, nil
-			}
-			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
-		},
-	}
-	runRunnerToCompletion(t, pools.Worker, st, sameAnchorModels, turns, k1, runner.WithBudgetLimits(8, 1))
+	sameAnchorModels := twoToolThenStopModel([2]llm.ToolCallItem{
+		{CallID: "real-1", Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"pwd"}`)},
+		{CallID: "real-2", Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"ls"}`)},
+	}, "all done")
+	runRunnerToCompletion(t, pools.Worker, st, sameAnchorModels, turns, k1)
 	if err := pools.Worker.WithinTenantRead(ctx, k1.TenantID, func(rCtx context.Context, r db.Reader) error {
 		sess, _ := st.GetSession(rCtx, r, k1.TenantID, k1.SessionID)
 		recs, _, _ := st.ListCommitPage(rCtx, r, store.ListCommitsRangeParams{
@@ -1846,7 +1834,6 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 			ExpectedRevertClock: &sess.RevertClock,
 			Range:               store.CommitRange{AfterCommitIndex: 0, UpToCommitIndex: &sess.HeadCommitIndex},
 		})
-		hitToolLimit := false
 		for _, rec := range recs {
 			if rec.CommitType == domain.CommitTypeWorkCompletedTool {
 				if p, okCast := rec.Payload.(domain.CompletedToolPayload); okCast && p.SettlementKind == domain.SettlementExecuted {
@@ -1854,42 +1841,34 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 				}
 			}
 			if rec.CommitType == domain.CommitTypeCompletedFailure {
-				if f, okCast := rec.Payload.(domain.CompletedFailurePayload); okCast && f.AbortReason == domain.AbortReasonToolLimit {
-					hitToolLimit = true
-				}
+				t.Fatalf("unexpected failure commit: %+v", rec.Payload)
 			}
 		}
-		if toolCallsExecuted != 1 || !hitToolLimit {
-			t.Fatalf("same-anchor budget check: executed=%d hitToolLimit=%t, want (1, true)", toolCallsExecuted, hitToolLimit)
+		if toolCallsExecuted != 2 {
+			t.Fatalf("same-anchor executed tools = %d, want 2", toolCallsExecuted)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// 2. Real executed tool returning IsError=true DOES count against maxCalls=1, so a 2nd tool hits CodeToolLimit.
+	// 2. Executed tools returning IsError=true record SettlementExecuted and let the turn complete cleanly.
 	tenant2, actor2, conv2 := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
 	sid2, _ := turncontrol.SessionID(tenant2, actor2, conv2.String())
 	k2 := store.TurnKey{TenantID: tenant2, SessionID: sid2}
 	in2, _ := json.Marshal(turncontrol.Input{Actor: actor2, Conversation: conv2, Text: "err tool", Settings: &settings})
 	_, _ = turns.AdmitControl(ctx, k2, "", store.TurnControl{MessageID: "b2-owner", Payload: string(in2)})
 
-	errToolModels := &hookedModelResolver{
-		profile: defaultTestProfile(),
-		onCall: func(_ context.Context, call int, _ llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
-			if call == 0 {
-				_ = onEvent(llm.OutputItemEvent{Item: llm.ToolCallItem{CallID: "err-1", Name: "spawn_terminal", Arguments: jsontext.Value(`{}`)}})
-				_ = onEvent(llm.OutputItemEvent{Item: llm.ToolCallItem{CallID: "ok-2", Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}})
-				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonToolCalls}, nil
-			}
-			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
-		},
-	}
-	runRunnerToCompletion(t, pools.Worker, st, errToolModels, turns, k2, runner.WithBudgetLimits(8, 1))
+	errToolModels := twoToolThenStopModel([2]llm.ToolCallItem{
+		{CallID: "err-1", Name: "spawn_terminal", Arguments: jsontext.Value(`{}`)},
+		{CallID: "ok-2", Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"pwd"}`)},
+	}, "handled")
+	runRunnerToCompletion(t, pools.Worker, st, errToolModels, turns, k2)
 	_, res2 := readAllStreamEvents(t, turns, k2, "b2-owner")
-	if res2 == nil || res2.Code != public.CodeToolLimit {
-		t.Fatalf("IsError executed tool must consume maxCalls=1 budget: got result=%+v, want %s", res2, public.CodeToolLimit)
+	if res2 == nil || res2.Code != "" {
+		t.Fatalf("IsError executed tool batch result = %+v, want empty Code", res2)
 	}
+	assertNoRunnerFailure(t, pools.Worker, st, k2, "error_tool_batch")
 }
 
 func assertNoRunnerFailure(t *testing.T, pool db.TenantTransactor, st *store.Store, key store.TurnKey, label string) {
@@ -2658,7 +2637,7 @@ func TestRunnerPreDispatchVerificationYieldErrorHandoffAndStopPrecedence(t *test
 			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
 		},
 	}
-	runRunnerToCompletion(t, pools.Worker, st, models429, turns, k429, runner.WithBudgetLimits(1, 4))
+	runRunnerToCompletion(t, pools.Worker, st, models429, turns, k429)
 	if models429.streams != 2 {
 		t.Fatalf("429 yield streams = %d, want 2", models429.streams)
 	}
@@ -2713,9 +2692,9 @@ func TestRunnerPreDispatchVerificationYieldErrorHandoffAndStopPrecedence(t *test
 			}
 		},
 	}
-	runRunnerToCompletion(t, pools.Worker, st, modelsCont, turns, kCont, runner.WithBudgetLimits(2, 4))
+	runRunnerToCompletion(t, pools.Worker, st, modelsCont, turns, kCont)
 	_, _ = turns.AdmitControl(ctx, kCont, "", store.TurnControl{MessageID: "cont-m2", ExpectedTurnClock: 1, Payload: `{"text":"second"}`})
-	runRunnerToCompletion(t, pools.Worker, st, modelsCont, turns, kCont, runner.WithBudgetLimits(1, 4))
+	runRunnerToCompletion(t, pools.Worker, st, modelsCont, turns, kCont)
 	if modelsCont.streams != 3 {
 		t.Fatalf("continuation replay yield streams = %d, want 3", modelsCont.streams)
 	}
@@ -2761,7 +2740,7 @@ func TestRunnerPreDispatchVerificationYieldErrorHandoffAndStopPrecedence(t *test
 			}
 		},
 	}
-	runRunnerToCompletion(t, pools.Worker, st, modelsCompact, turns, kCompact, runner.WithBudgetLimits(1, 4))
+	runRunnerToCompletion(t, pools.Worker, st, modelsCompact, turns, kCompact)
 	if modelsCompact.streams != 3 {
 		t.Fatalf("auto-compact yield streams = %d, want 3", modelsCompact.streams)
 	}
@@ -2795,4 +2774,185 @@ func TestRunnerPreDispatchVerificationYieldErrorHandoffAndStopPrecedence(t *test
 			}
 		})
 	}
+}
+
+func TestRunnerExceedsLegacyRequestAndToolLimits(t *testing.T) {
+	t.Parallel()
+	_, pools, st := openTestEnv(t)
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+
+	const (
+		toolSteps    = 9
+		toolsPerStep = 4
+		wantRequests = toolSteps + 1            // 10 > legacy defaultMaxRequests (8)
+		wantTools    = toolSteps * toolsPerStep // 36 > legacy defaultMaxCalls (32)
+	)
+	key := admitRunnerInput(t, turns, "long-turn")
+	models := &hookedModelResolver{
+		profile: defaultTestProfile(),
+		onCall: func(_ context.Context, call int, _ llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
+			if call < toolSteps {
+				for j := range toolsPerStep {
+					stepStr := strconv.Itoa(call + 1)
+					toolStr := strconv.Itoa(j + 1)
+					callID := "step-" + stepStr + "-tool-" + toolStr
+					args := `{"cmd":"step-` + stepStr + `-` + toolStr + `"}`
+					_ = onEvent(llm.OutputItemEvent{Item: llm.ToolCallItem{
+						CallID: callID, Name: "spawn_terminal", Arguments: jsontext.Value(args),
+					}})
+				}
+				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonToolCalls}, nil
+			}
+			_ = onEvent(llm.TextDeltaEvent{OutputIndex: 0, Text: "completed 10 requests and 36 tools"})
+			_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "completed 10 requests and 36 tools"}})
+			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
+		},
+	}
+
+	runRunnerToCompletion(t, pools.Worker, st, models, turns, key)
+	if models.streams != wantRequests {
+		t.Fatalf("models.streams = %d, want %d", models.streams, wantRequests)
+	}
+	events, res := readAllStreamEvents(t, turns, key, "long-turn")
+	if res == nil || res.Code != "" {
+		t.Fatalf("long turn result = %+v, want empty Code", res)
+	}
+	var reqIndices []int32
+	settledTools := 0
+	for _, ev := range events {
+		if ev.RequestIndex <= 0 {
+			t.Fatalf("non-positive RequestIndex in event %+v", ev)
+		}
+		if _, ok := ev.Content.(op.RequestCommitted); ok {
+			reqIndices = append(reqIndices, ev.RequestIndex)
+		}
+		if tc, ok := ev.Content.(op.Tool); ok && tc.ResultJSON != "" {
+			settledTools++
+		}
+	}
+	wantIndices := make([]int32, wantRequests)
+	for i := range wantIndices {
+		wantIndices[i] = int32(i + 1)
+	}
+	if !slices.Equal(reqIndices, wantIndices) {
+		t.Fatalf("RequestCommitted indices = %v, want %v", reqIndices, wantIndices)
+	}
+	if settledTools != wantTools {
+		t.Fatalf("settled tool frames = %d, want %d", settledTools, wantTools)
+	}
+	assertNoRunnerFailure(t, pools.Worker, st, key, "long_turn_no_limits")
+}
+
+func twoToolThenStopModel(calls [2]llm.ToolCallItem, finalText string) *hookedModelResolver {
+	return &hookedModelResolver{
+		profile: defaultTestProfile(),
+		onCall: func(_ context.Context, call int, _ llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
+			if call == 0 {
+				_ = onEvent(llm.OutputItemEvent{Item: calls[0]})
+				_ = onEvent(llm.OutputItemEvent{Item: calls[1]})
+				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonToolCalls}, nil
+			}
+			_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: finalText}})
+			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
+		},
+	}
+}
+
+func TestRunnerTransientInfraErrorsHandoffInsteadOfFailingTurn(t *testing.T) {
+	t.Parallel()
+	_, pools, st := openTestEnv(t)
+
+	t.Run("BatchToolSettlementPGFault", func(t *testing.T) {
+		t.Parallel()
+		turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+		key := admitRunnerInput(t, turns, "batch-pg-fault")
+		// Attempt 1: createFirstTurn; Attempt 2: commitOutput (2 tools); Attempt 3: CompleteToolCalls in settleToolBatch.
+		tx := &runnerTxProbe{TenantTransactor: pools.Worker}
+		tx.beforeTx = func() error {
+			if tx.attempts.Load() == 3 {
+				return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "transient pg error")
+			}
+			return nil
+		}
+		models := twoToolThenStopModel([2]llm.ToolCallItem{
+			{CallID: "t1", Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"a"}`)},
+			{CallID: "t2", Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"b"}`)},
+		}, "recovered after batch fault")
+		runRunnerToCompletion(t, tx, st, models, turns, key)
+		_, res := readAllStreamEvents(t, turns, key, "batch-pg-fault")
+		if res == nil || res.Code != "" {
+			t.Fatalf("BatchToolSettlementPGFault result = %+v, want empty Code", res)
+		}
+		assertNoRunnerFailure(t, pools.Worker, st, key, "batch_pg_fault")
+	})
+
+	t.Run("StreamAppendPostCommitRedisFault", func(t *testing.T) {
+		t.Parallel()
+		direct, proxied, proxy := runnerFaultStores(t)
+		key := admitRunnerInput(t, direct, "post-commit-emit-fault")
+		// Inject a single Redis fault on AppendBatch when writing the RequestCommitted frame for call 0.
+		proxy.mu.Lock()
+		proxy.onRejection = func(_, argv []string) bool {
+			return len(argv) >= 3 && argv[1] == "post-commit-emit-fault" && strings.Contains(argv[2], `"commit"`)
+		}
+		proxy.mu.Unlock()
+		models := &hookedModelResolver{
+			profile: defaultTestProfile(),
+			onCall: func(_ context.Context, call int, _ llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
+				if call == 0 {
+					_ = onEvent(llm.OutputItemEvent{Item: llm.ToolCallItem{CallID: "t1", Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"a"}`)}})
+					return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonToolCalls}, nil
+				}
+				_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "recovered after emit fault"}})
+				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
+			},
+		}
+		runRunnerDispatch(t, pools.Worker, st, models, proxied, direct, key, func() {
+			assertNoRunnerFailure(t, pools.Worker, st, key, "post_commit_emit_before_takeover")
+		})
+		events, res := readAllStreamEvents(t, direct, key, "post-commit-emit-fault")
+		if res == nil || res.Code != "" || models.streams != 2 {
+			t.Fatalf("StreamAppendPostCommitRedisFault: res=%+v streams=%d events=%+v", res, models.streams, events)
+		}
+		var committed []int32
+		for _, ev := range events {
+			if _, ok := ev.Content.(op.RequestCommitted); ok {
+				committed = append(committed, ev.RequestIndex)
+			}
+		}
+		if !slices.Equal(committed, []int32{2}) {
+			t.Fatalf("post-commit emit fault RequestCommitted = %v, want [2]", committed)
+		}
+		assertNoRunnerFailure(t, pools.Worker, st, key, "post_commit_emit_after_takeover")
+	})
+
+	t.Run("StreamAppendMidStreamRedisFault", func(t *testing.T) {
+		t.Parallel()
+		direct, proxied, proxy := runnerFaultStores(t)
+		key := admitRunnerInput(t, direct, "mid-stream-emit-fault")
+		// Inject a single Redis fault on AppendBatch when writing the first TextDelta frame.
+		proxy.mu.Lock()
+		proxy.onRejection = func(_, argv []string) bool {
+			return len(argv) >= 3 && argv[1] == "mid-stream-emit-fault" && strings.Contains(argv[2], `"text"`)
+		}
+		proxy.mu.Unlock()
+		models := &hookedModelResolver{
+			profile: defaultTestProfile(),
+			onCall: func(_ context.Context, _ int, _ llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
+				if err := onEvent(llm.TextDeltaEvent{OutputIndex: 0, Text: "hello"}); err != nil {
+					return llm.StreamResult{}, &domain.ConsumerError{Err: err}
+				}
+				_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "hello"}})
+				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
+			},
+		}
+		runRunnerDispatch(t, pools.Worker, st, models, proxied, direct, key, func() {
+			assertNoRunnerFailure(t, pools.Worker, st, key, "mid_stream_emit_before_takeover")
+		})
+		_, res := readAllStreamEvents(t, direct, key, "mid-stream-emit-fault")
+		if res == nil || res.Code != "" || models.streams != 2 {
+			t.Fatalf("StreamAppendMidStreamRedisFault: res=%+v streams=%d", res, models.streams)
+		}
+		assertNoRunnerFailure(t, pools.Worker, st, key, "mid_stream_emit_after_takeover")
+	})
 }

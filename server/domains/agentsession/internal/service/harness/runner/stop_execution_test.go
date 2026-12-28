@@ -60,7 +60,7 @@ func TestStopExecutionReservation(t *testing.T) {
 	ordinary := pendingExecution(domain.PendingCallKindTool, `{}`)
 	ordinary.CallID, second.CallID = "ordinary", "sibling"
 	state.PendingCalls = append(state.PendingCalls, ordinary, second)
-	batch := collectOrdinaryPendingTools(state.PendingCalls, defaultMaxCalls)
+	batch := collectOrdinaryPendingTools(state.PendingCalls)
 	if !needsRecovery(state, false) || len(batch) != 1 || !batch[0].Equal(ordinary) {
 		t.Fatal("mixed recovery must not dispatch unbound siblings or batch a stop as an ordinary call")
 	}

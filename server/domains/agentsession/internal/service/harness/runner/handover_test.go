@@ -1038,8 +1038,15 @@ func checkMixedSteer(t *testing.T, consumeDirectly bool) {
 		t.Fatal(err)
 	}
 	// Steer at the safe point where all three calls are still pending.
-	before, err := w.readHeadCommitIndex(ctx)
-	if err != nil {
+	var before int64
+	if err = pool.WithinTenantRead(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+		current, readErr := st.GetSession(rCtx, r, tenant, id)
+		if readErr != nil {
+			return readErr
+		}
+		before = current.HeadCommitIndex
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = turns.AdmitControl(ctx, key, "m1", store.TurnControl{MessageID: "m2", ExpectedTurnClock: 1, Payload: `{"text":"follow-up","predecessor":"m1"}`}); err != nil {

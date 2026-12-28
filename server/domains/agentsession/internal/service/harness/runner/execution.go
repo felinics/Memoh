@@ -45,8 +45,6 @@ type progressAccumulator struct {
 	streamRequests     int64
 	requestsAfterTail  int64
 	requestsAfterStart int64
-	budgetRequests     int64
-	budgetCalls        int64
 }
 
 type streamTailInfo struct {
@@ -122,11 +120,7 @@ func (t *turn) discardBeforeOpen(ctx context.Context, entry store.TurnControl) e
 
 func (t *turn) runOpenTurn(live, work context.Context) error {
 	for t.session.TurnOpen {
-		runErr := t.startErr
-		t.startErr = nil
-		if runErr == nil {
-			runErr = t.advance(work)
-		}
+		runErr := t.advance(work)
 		if t.parked {
 			// Park already released the lease. The original receipt and PG turn stay open.
 			t.outcome = metrics.TurnOutcomeHandoff
@@ -420,9 +414,7 @@ func (t *turn) startSystemControl(ctx context.Context, head store.TurnControl, c
 	if err := t.commitSystemControlTx(ctx, baseline, state.PendingCalls, decisions); err != nil {
 		return false, err
 	}
-	if t.startErr == nil {
-		t.finishAwaits(ctx, decisions)
-	}
+	t.finishAwaits(ctx, decisions)
 	return t.finalizeSystemControlStart(ctx, head)
 }
 
@@ -504,7 +496,6 @@ func (t *turn) commitSystemControlTx(
 ) error {
 	key := t.lease.TurnKey
 	return t.pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		t.startErr = nil
 		locked, lockErr := t.store.WithLease("").LockSessionStateMatchingBaseline(txCtx, tx, key.TenantID, key.SessionID, baseline)
 		if lockErr != nil {
 			return lockErr
@@ -532,24 +523,16 @@ func (t *turn) commitSystemControlTx(
 		if err != nil {
 			return err
 		}
-		if err := t.restoreProgress(txCtx, tx, 0, false, streamTailInfo{}); err != nil {
-			return err
-		}
 		if len(decisions) == 0 {
 			// The previous worker committed this group but crashed before AckInternal.
 			t.recovering = true
 			return nil
 		}
-		if budgetErr := t.checkToolBudget(len(decisions)); budgetErr != nil {
-			// Commit the new owner so the ordinary stop path can fail every pending call.
-			t.startErr = budgetErr
-		} else {
-			index, _, err := t.settleAwaitsTx(txCtx, tx, t.store, t.session, decisions)
-			if err != nil {
-				return err
-			}
-			t.session.HeadCommitIndex, t.session.MainTrackCommitIndex = index, index
+		index, _, err := t.settleAwaitsTx(txCtx, tx, t.store, t.session, decisions)
+		if err != nil {
+			return err
 		}
+		t.session.HeadCommitIndex, t.session.MainTrackCommitIndex = index, index
 		return nil
 	})
 }
@@ -939,17 +922,6 @@ func (t *turn) parkRecoveredTimers(ctx context.Context, tx db.Tx, current domain
 		return err
 	}
 	t.session = claimed
-	if err = t.restoreProgress(ctx, tx, 0, false, streamTailInfo{}); err != nil {
-		return err
-	}
-	// Match advanceAwaitPending: even a future timer needs one remaining
-	// tool slot before the owner may park.
-	if budgetErr := t.checkToolBudget(1); budgetErr != nil {
-		if err = t.commitStop(ctx, tx, claimed, state, stopRequest(claimed.TurnClock, budgetErr), ""); err != nil {
-			return err
-		}
-		return t.stopLockedTurn(ctx, tx)
-	}
 	return t.parkLocked(ctx, tx, claimed, state.PendingCalls)
 }
 
@@ -1149,29 +1121,40 @@ func (t *turn) checkQueuedMessage(ctx context.Context, r db.Reader, first turnco
 	return turncontrol.CheckTargetLocked(ctx, t.store, r, current)
 }
 
-// restoreProgress reconstructs budget counters from the latest persisted budget-reset
-// anchor in the current revert generation (independently of streamAnchor) and, on
-// takeover of a customer stream, reconstructs monotonic requestIndex from anchored PG
-// stream requests, the Redis stream tail (including committed requests after the tail
-// frame's commit index), and the recorded stream-start commit index (never budgetRequests).
+// streamProgressLowerBound returns the tightest AfterCommitIndex needed to compute
+// restoredStreamSequence(tail). When no lower bound is active, needQuery is false.
+func streamProgressLowerBound(streamAnchor int64, tail streamTailInfo) (int64, bool) {
+	var (
+		after int64
+		bound bool
+	)
+	include := func(idx int64) {
+		if idx < 0 {
+			idx = 0
+		}
+		if !bound || idx < after {
+			after, bound = idx, true
+		}
+	}
+	if streamAnchor > 0 {
+		include(streamAnchor)
+	} else if tail.hasStartCommit {
+		include(tail.startCommitIndex)
+	}
+	if tail.commitIndex > 0 {
+		include(tail.commitIndex)
+	}
+	return after, bound
+}
+
+// restoreProgress reconstructs strictly monotonic requestIndex on takeover of a
+// customer stream from anchored PG stream requests, the Redis stream tail (including
+// committed requests after the tail frame's commit index), and the recorded
+// stream-start commit index.
 func (t *turn) restoreProgress(ctx context.Context, r db.Reader, streamAnchor int64, restoreStream bool, tail streamTailInfo) error {
-	page := store.ListCommitsRangeParams{
-		TenantID:            t.session.TenantID,
-		SessionID:           t.session.ID,
-		GroupLimit:          32,
-		ExpectedRevertClock: &t.session.RevertClock,
-		Range: store.CommitRange{
-			AfterCommitIndex: 0,
-			UpToCommitIndex:  &t.session.HeadCommitIndex,
-			CommitTypes: []domain.CommitType{
-				domain.CommitTypeLogProviderRequest,
-				domain.CommitTypeCompactionPoint,
-				domain.CommitTypeWorkCompletedTool,
-				domain.CommitTypeResume,
-				domain.CommitTypeCompletedFailure,
-				domain.CommitTypeIndexEventSteer,
-			},
-		},
+	if !restoreStream || t.scope == store.ScopeSystem {
+		t.requestIndex = 0
+		return nil
 	}
 	acc := progressAccumulator{
 		streamAnchor:      streamAnchor,
@@ -1179,27 +1162,38 @@ func (t *turn) restoreProgress(ctx context.Context, r db.Reader, streamAnchor in
 		streamStartCommit: tail.startCommitIndex,
 		hasStreamStart:    tail.hasStartCommit,
 	}
-	for {
-		records, next, err := t.store.ListCommitPage(ctx, r, page)
-		if err != nil {
-			return err
+	if after, needQuery := streamProgressLowerBound(streamAnchor, tail); needQuery && after < t.session.HeadCommitIndex {
+		page := store.ListCommitsRangeParams{
+			TenantID:            t.session.TenantID,
+			SessionID:           t.session.ID,
+			GroupLimit:          32,
+			ExpectedRevertClock: &t.session.RevertClock,
+			Range: store.CommitRange{
+				AfterCommitIndex: after,
+				UpToCommitIndex:  &t.session.HeadCommitIndex,
+				CommitTypes: []domain.CommitType{
+					domain.CommitTypeLogProviderRequest,
+					domain.CommitTypeCompactionPoint,
+				},
+			},
 		}
-		acc.consumeRecords(records)
-		if next == nil {
-			break
+		for {
+			records, next, err := t.store.ListCommitPage(ctx, r, page)
+			if err != nil {
+				return err
+			}
+			acc.consumeRecords(records)
+			if next == nil {
+				break
+			}
+			page.Range = *next
 		}
-		page.Range = *next
 	}
-	var restoredSeq int64
-	if restoreStream && t.scope != store.ScopeSystem {
-		restoredSeq = acc.restoredStreamSequence(tail)
-	}
-	if restoredSeq < 0 || restoredSeq > math.MaxInt32 || acc.budgetRequests < 0 || acc.budgetRequests > math.MaxInt32 {
+	restoredSeq := acc.restoredStreamSequence(tail)
+	if restoredSeq < 0 || restoredSeq > math.MaxInt32 {
 		return errors.New("chat: restored request index out of range")
 	}
 	t.requestIndex = int32(restoredSeq)
-	t.requestsSinceBudgetAnchor = int32(acc.budgetRequests)
-	t.callsSinceBudgetAnchor = acc.budgetCalls
 	return nil
 }
 
@@ -1221,7 +1215,7 @@ func (a *progressAccumulator) consumeRecords(records []domain.CommitRecord) {
 		group := records[:end]
 		records = records[end:]
 
-		requests, calls := groupExecutedSteps(group)
+		requests := groupLoggedRequest(group)
 		if a.streamAnchor == 0 || index > a.streamAnchor {
 			a.streamRequests += requests
 		}
@@ -1231,25 +1225,15 @@ func (a *progressAccumulator) consumeRecords(records []domain.CommitRecord) {
 		if a.hasStreamStart && index > a.streamStartCommit {
 			a.requestsAfterStart += requests
 		}
-		a.budgetRequests += requests
-		a.budgetCalls += calls
-
-		if groupResetsBudget(group) {
-			a.budgetRequests = 0
-			a.budgetCalls = 0
-		}
 	}
 }
 
-// groupExecutedSteps counts non-compaction model requests and executed tool calls
-// within one single commit_index group.
-func groupExecutedSteps(group []domain.CommitRecord) (int64, int64) {
+// groupLoggedRequest reports whether one single commit_index group contains
+// a non-compaction model request.
+func groupLoggedRequest(group []domain.CommitRecord) int64 {
 	var (
-		logged          bool
-		compacted       bool
-		canceledGroup   bool
-		executedInGroup int64
-		legacyInGroup   int64
+		logged    bool
+		compacted bool
 	)
 	for _, rec := range group {
 		switch rec.CommitType {
@@ -1257,66 +1241,13 @@ func groupExecutedSteps(group []domain.CommitRecord) (int64, int64) {
 			logged = true
 		case domain.CommitTypeCompactionPoint:
 			compacted = true
-		case domain.CommitTypeWorkCompletedTool:
-			p, ok := rec.Payload.(domain.CompletedToolPayload)
-			if !ok {
-				legacyInGroup++
-				continue
-			}
-			switch p.SettlementKind {
-			case domain.SettlementExecuted:
-				executedInGroup++
-			case domain.SettlementCancelled, domain.SettlementInterrupted:
-				// Cancelled and interrupted tool settlements never consume tool execution budget.
-			default:
-				legacyInGroup++
-			}
-		case domain.CommitTypeResume, domain.CommitTypeCompletedFailure:
-			canceledGroup = true
 		default:
 		}
 	}
-	var requests int64
 	if logged && !compacted {
-		requests = 1
+		return 1
 	}
-	calls := executedInGroup
-	if !canceledGroup {
-		calls += legacyInGroup
-	}
-	return requests, calls
-}
-
-// groupResetsBudget reports whether a committed group establishes a new customer
-// turn-budget anchor: either a persisted user message or an explicit user-requested
-// Resume outside a text-summary compaction checkpoint. Recovery, Handoff, no-op
-// Resume, and CompactionSummary groups never reset budgets.
-func groupResetsBudget(group []domain.CommitRecord) bool {
-	var (
-		hasUserMessage       bool
-		hasUserRequestResume bool
-		hasCompactionSummary bool
-	)
-	for _, rec := range group {
-		switch p := rec.Payload.(type) {
-		case domain.UserMessagePayload:
-			hasUserMessage = true
-		case domain.ResumePayload:
-			if p.Reason == domain.ResumeReasonUserRequest {
-				hasUserRequestResume = true
-			}
-		case domain.CompactionSummaryPayload:
-			hasCompactionSummary = true
-		default:
-			if rec.CommitType == domain.CommitTypeCompactionPoint && !domain.IsTransparentSwitchCheckpoint(rec.Payload) {
-				hasCompactionSummary = true
-			}
-		}
-	}
-	if hasUserMessage {
-		return true
-	}
-	return hasUserRequestResume && !hasCompactionSummary
+	return 0
 }
 
 func (t *turn) machine(control, raw string) (domain.AgentStateMachine, error) {

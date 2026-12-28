@@ -74,7 +74,7 @@ func (s *Store) CountPendingCompletionIntents(ctx context.Context, r db.GlobalRe
 	conn := raw.UnwrapActiveGlobalTx(r)
 	count, err := s.q.CountPendingCompletionIntents(ctx, conn)
 	if err != nil {
-		return 0, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to count pending completion intents")
+		return 0, wrapStoreErr(ctx, err, "failed to count pending completion intents")
 	}
 	return count, nil
 }
@@ -94,7 +94,7 @@ func (s *Store) CheckAppliedCompletionWatermarks(ctx context.Context, r db.Globa
 		return nil
 	}
 	if err != nil {
-		return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to read primary completion watermarks")
+		return wrapStoreErr(ctx, err, "failed to read primary completion watermarks")
 	}
 	return fmt.Errorf("events database is ahead of primary completion watermark: tenant=%s session=%s applied_seq=%d primary_completion_seq=%d",
 		row.TenantID, public.SessionIDFromUUID(row.SessionID), row.AppliedSeq, row.PrimarySeq)
@@ -107,47 +107,37 @@ func (s *Store) ScanAckedCompletionWatermarks(
 	after *SessionRef,
 	limit int32,
 ) ([]AckedCompletionWatermark, *SessionRef, error) {
-	lim, err := normalizeAwaitScanLimit(limit)
-	if err != nil {
-		return nil, nil, err
-	}
-	conn := raw.UnwrapActiveGlobalTx(r)
-	if after == nil {
-		rows, queryErr := s.q.ListAckedCompletionWatermarksFirst(ctx, conn, lim+1)
-		return ackedWatermarkPage(rows, lim, queryErr)
-	}
-	if after.TenantID == uuid.Nil() || after.SessionID.IsZero() {
-		return nil, nil, invalidField("after", apperr.ViolationInvalidFormat, "watermark cursor requires tenant_id and session_id")
-	}
-	rows, err := s.q.ListAckedCompletionWatermarksAfter(ctx, conn, sqlcgen.ListAckedCompletionWatermarksAfterParams{
-		AfterTenantID: after.TenantID,
-		AfterID:       after.SessionID.UUID(),
-		PageLimit:     lim + 1,
-	})
-	return ackedWatermarkPage(rows, lim, err)
-}
-
-func ackedWatermarkPage[R sqlcgen.ListAckedCompletionWatermarksFirstRow | sqlcgen.ListAckedCompletionWatermarksAfterRow](
-	rows []R, limit int32, err error,
-) ([]AckedCompletionWatermark, *SessionRef, error) {
-	if err != nil {
-		return nil, nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to list acknowledged completion watermarks")
-	}
-	out := make([]AckedCompletionWatermark, min(len(rows), int(limit)))
-	for i := range out {
-		row := sqlcgen.ListAckedCompletionWatermarksFirstRow(rows[i])
-		out[i] = AckedCompletionWatermark{
-			TenantID:    row.TenantID,
-			SessionID:   public.SessionIDFromUUID(row.ID),
-			MinAckedSeq: row.MinAckedSeq,
-		}
-	}
-	var next *SessionRef
-	if len(rows) > len(out) {
-		last := out[len(out)-1]
-		next = &SessionRef{TenantID: last.TenantID, SessionID: last.SessionID}
-	}
-	return out, next, nil
+	return scanSessionPage(
+		ctx, r, after, limit,
+		"watermark cursor requires tenant_id and session_id",
+		"failed to list acknowledged completion watermarks",
+		func(ctx context.Context, conn raw.DBTX, lim int32) ([]sqlcgen.ListAckedCompletionWatermarksFirstRow, error) {
+			return s.q.ListAckedCompletionWatermarksFirst(ctx, conn, lim)
+		},
+		func(ctx context.Context, conn raw.DBTX, after SessionRef, lim int32) ([]sqlcgen.ListAckedCompletionWatermarksAfterRow, error) {
+			return s.q.ListAckedCompletionWatermarksAfter(ctx, conn, sqlcgen.ListAckedCompletionWatermarksAfterParams{
+				AfterTenantID: after.TenantID,
+				AfterID:       after.SessionID.UUID(),
+				PageLimit:     lim,
+			})
+		},
+		func(row sqlcgen.ListAckedCompletionWatermarksFirstRow) (AckedCompletionWatermark, SessionRef) {
+			wm := AckedCompletionWatermark{
+				TenantID:    row.TenantID,
+				SessionID:   public.SessionIDFromUUID(row.ID),
+				MinAckedSeq: row.MinAckedSeq,
+			}
+			return wm, SessionRef{TenantID: wm.TenantID, SessionID: wm.SessionID}
+		},
+		func(row sqlcgen.ListAckedCompletionWatermarksAfterRow) (AckedCompletionWatermark, SessionRef) {
+			wm := AckedCompletionWatermark{
+				TenantID:    row.TenantID,
+				SessionID:   public.SessionIDFromUUID(row.ID),
+				MinAckedSeq: row.MinAckedSeq,
+			}
+			return wm, SessionRef{TenantID: wm.TenantID, SessionID: wm.SessionID}
+		},
+	)
 }
 
 // ReconcilePendingCompletionReset atomically materializes reconciling completion intents for a
@@ -182,7 +172,7 @@ func (s *Store) ReconcilePendingCompletionReset(
 			TenantID: tenantID,
 			ID:       sessionID.UUID(),
 		}); clrErr != nil {
-			return 0, false, apperr.Wrap(clrErr, apperr.KindInternal, public.CodeStoreFailed, "failed to clear stale completion_reset_pending flag")
+			return 0, false, wrapStoreErr(ctx, clrErr, "failed to clear stale completion_reset_pending flag")
 		}
 		return 0, false, nil
 	}
@@ -211,7 +201,7 @@ func (s *Store) GetEarliestCompletionIntent(
 		return domain.CompletionIntent{}, false, nil
 	}
 	if err != nil {
-		return domain.CompletionIntent{}, false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to load earliest completion intent")
+		return domain.CompletionIntent{}, false, wrapStoreErr(ctx, err, "failed to load earliest completion intent")
 	}
 	return completionIntentFromModel(row), true, nil
 }
@@ -237,7 +227,7 @@ func (s *Store) AckCompletionIntent(
 		Seq:       seq,
 	})
 	if err != nil {
-		return false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to acknowledge completion intent")
+		return false, wrapStoreErr(ctx, err, "failed to acknowledge completion intent")
 	}
 	return deleted > 0, nil
 }
@@ -262,7 +252,7 @@ func (s *Store) ScanPendingCompletionIntents(
 			Cutoff:    cutoff,
 			PageLimit: limit + 1,
 		})
-		return pendingIntentPage(rows, limit, queryErr)
+		return pendingIntentPage(ctx, rows, limit, queryErr)
 	}
 	if after.CreatedAt.IsZero() || after.TenantID == uuid.Nil() || after.SessionID.IsZero() || after.Seq <= 0 {
 		return nil, nil, invalidField("after", apperr.ViolationInvalidFormat, "completion intent cursor requires created_at, tenant_id, session_id, and positive seq")
@@ -275,14 +265,14 @@ func (s *Store) ScanPendingCompletionIntents(
 		AfterSeq:       after.Seq,
 		PageLimit:      limit + 1,
 	})
-	return pendingIntentPage(rows, limit, err)
+	return pendingIntentPage(ctx, rows, limit, err)
 }
 
 func pendingIntentPage[R sqlcgen.ListPendingCompletionIntentsFirstRow | sqlcgen.ListPendingCompletionIntentsAfterRow](
-	rows []R, limit int32, err error,
+	ctx context.Context, rows []R, limit int32, err error,
 ) ([]PendingCompletionIntentRef, *CompletionIntentCursor, error) {
 	if err != nil {
-		return nil, nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to scan pending completion intents")
+		return nil, nil, wrapStoreErr(ctx, err, "failed to scan pending completion intents")
 	}
 	out := make([]PendingCompletionIntentRef, min(len(rows), int(limit)))
 	for i := range out {
@@ -336,12 +326,12 @@ func (s *Store) appendCompletionIntentLocked(
 		ID:       session.ID.UUID(),
 	})
 	if err != nil {
-		return domain.CompletionIntent{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to increment session completion_seq")
+		return domain.CompletionIntent{}, wrapStoreErr(ctx, err, "failed to increment session completion_seq")
 	}
 	args.Seq = seq
 	row, err := s.q.InsertCompletionIntent(ctx, conn, args)
 	if err != nil {
-		return domain.CompletionIntent{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to insert session completion intent")
+		return domain.CompletionIntent{}, wrapStoreErr(ctx, err, "failed to insert session completion intent")
 	}
 	session.CompletionSeq = seq
 	session.CompletionResetPending = false
@@ -368,7 +358,7 @@ func (s *Store) writeCompletionLocked(
 			TenantID: session.TenantID,
 			ID:       session.ID.UUID(),
 		}); err != nil {
-			return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to mark session completion_reset_pending")
+			return nil, wrapStoreErr(ctx, err, "failed to mark session completion_reset_pending")
 		}
 		session.CompletionResetPending = true
 		return nil, nil
@@ -477,7 +467,7 @@ func (s *Store) loadLockedProjection(
 		StateCommitTypes: stateHistoryCommitTypeStrings,
 	})
 	if err != nil {
-		return domain.AgentState{}, nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, readFailure)
+		return domain.AgentState{}, nil, wrapStoreErr(ctx, err, readFailure)
 	}
 	state, err := projectStateSnapshotRows(rows)
 	if err != nil {

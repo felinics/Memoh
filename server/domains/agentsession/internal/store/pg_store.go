@@ -1158,7 +1158,7 @@ func (s *Store) anchorAwaitDeadlines(ctx context.Context, conn raw.DBTX, params 
 		}
 		now, err := s.q.GetAwaitClock(ctx, conn)
 		if err != nil {
-			return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to read await clock")
+			return wrapStoreErr(ctx, err, "failed to read await clock")
 		}
 		params.Now = now.UTC()
 		snap.Calls = slices.Clone(snap.Calls)

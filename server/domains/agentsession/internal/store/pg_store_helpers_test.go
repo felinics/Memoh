@@ -1,13 +1,19 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 	"uuid"
 
+	"github.com/jackc/pgerrcode"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 func TestValidateCreateSessionParamsRejectsNilOwnerUUIDs(t *testing.T) {
@@ -67,5 +73,28 @@ func TestSettingsControlReceipt(t *testing.T) {
 		if err != nil || !slices.Equal(batch.sourceEventIDs, tc.want) {
 			t.Errorf("%s: source IDs = %q, %v; want %q", tc.name, batch.sourceEventIDs, err, tc.want)
 		}
+	}
+}
+
+func TestWrapStoreErrPreservesContextCancellation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+
+	if err := wrapStoreErr(ctx, context.Canceled, "op"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wrapStoreErr(Canceled) = %v, want context.Canceled", err)
+	}
+	if err := wrapStoreErr(ctx, context.DeadlineExceeded, "op"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("wrapStoreErr(DeadlineExceeded) = %v, want context.DeadlineExceeded", err)
+	}
+	pgCanceled := &pgconn.PgError{Code: pgerrcode.QueryCanceled}
+	if err := wrapStoreErr(canceled, pgCanceled, "op"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wrapStoreErr(canceled, QueryCanceled) = %v, want context.Canceled", err)
+	}
+	ordinary := errors.New("boom")
+	wrapped := wrapStoreErr(ctx, ordinary, "op failed")
+	if ae, ok := errors.AsType[*apperr.Error](wrapped); !ok || ae.Code != public.CodeStoreFailed || !errors.Is(wrapped, ordinary) {
+		t.Fatalf("wrapStoreErr(ordinary) = %v, want CodeStoreFailed wrapping ordinary", wrapped)
 	}
 }

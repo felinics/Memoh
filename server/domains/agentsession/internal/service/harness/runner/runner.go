@@ -28,8 +28,6 @@ import (
 const (
 	heartbeat              = 5 * time.Second
 	defaultEventsOpTimeout = 10 * time.Second
-	defaultMaxRequests     = int32(8)
-	defaultMaxCalls        = int64(32)
 	defaultHandoffTimeout  = 5 * time.Second
 	drainSnoozeDelay       = 50 * time.Millisecond
 	busySnoozeDelay        = 250 * time.Millisecond
@@ -47,7 +45,7 @@ type AwaitTimeoutScheduler interface {
 // original events[n] positions.
 type AwaitAuthorizer func(ctx context.Context, tenantID uuid.UUID, sessionID public.SessionID, events []eventbuspub.DynamicEventID) error
 
-// Option configures optional Runner capabilities such as await_event scheduling and turn budgets.
+// Option configures optional Runner capabilities such as await_event scheduling and workspace tools.
 type Option func(*Runner)
 
 type leaseReleaseContext struct{ context.Context }
@@ -65,8 +63,6 @@ type Runner struct {
 	authorizeAwait      AwaitAuthorizer
 	now                 func() time.Time
 	eventsOpTimeout     time.Duration
-	maxRequests         int32
-	maxCalls            int64
 	logger              *slog.Logger
 	metrics             *metrics.Recorder
 	handoffTimeout      time.Duration
@@ -112,38 +108,33 @@ type turn struct {
 	lease               store.TurnLease
 	expectedWait        *domain.PendingToolCall
 	// Opening and settlement share the lease but allow a pending user stop.
-	store                     *store.Store
-	session                   domain.Session
-	baseline                  openBaseline
-	messageID                 string
-	scope                     store.ControlDeduplicationScope
-	openingRaw                string
-	activeCompact             store.CancelCommand
-	streamStartCommitIndex    int64
-	streamMismatched          bool
-	result                    store.TurnResult
-	outcome                   metrics.TurnOutcome
-	closedInStep              bool
-	parked                    bool
-	releaseOnly               bool
-	staleWaitParked           bool
-	knownState                *domain.AgentState
-	initialCommits            []domain.CommitRecord
-	completedSuccessAt        int64
-	startErr                  error
-	settledWaits              []domain.PendingToolCall
-	armedWaits                []domain.PendingToolCall
-	requestIndex              int32
-	requestsSinceBudgetAnchor int32
-	callsSinceBudgetAnchor    int64
-	maxRequests               int32
-	maxCalls                  int64
-	recovering                bool
-	dispatchVersion           int64
-	refreshMu                 sync.Mutex
-	mu                        sync.Mutex
-	mirror                    store.TurnSnapshot
-	interrupt                 context.CancelFunc
+	store                  *store.Store
+	session                domain.Session
+	baseline               openBaseline
+	messageID              string
+	scope                  store.ControlDeduplicationScope
+	openingRaw             string
+	activeCompact          store.CancelCommand
+	streamStartCommitIndex int64
+	streamMismatched       bool
+	result                 store.TurnResult
+	outcome                metrics.TurnOutcome
+	closedInStep           bool
+	parked                 bool
+	releaseOnly            bool
+	staleWaitParked        bool
+	knownState             *domain.AgentState
+	initialCommits         []domain.CommitRecord
+	completedSuccessAt     int64
+	settledWaits           []domain.PendingToolCall
+	armedWaits             []domain.PendingToolCall
+	requestIndex           int32
+	recovering             bool
+	dispatchVersion        int64
+	refreshMu              sync.Mutex
+	mu                     sync.Mutex
+	mirror                 store.TurnSnapshot
+	interrupt              context.CancelFunc
 }
 
 // WithAwaitSupport injects the event bus, River timeout scheduler, and optional UTC clock.
@@ -172,24 +163,6 @@ func WithEventsOpTimeout(d time.Duration) Option {
 	return func(r *Runner) {
 		if d > 0 {
 			r.eventsOpTimeout = d
-		}
-	}
-}
-
-// WithTurnLimits overrides the per-turn model request and tool call budgets when positive.
-func WithTurnLimits(maxRequests int32, maxCalls int64) Option {
-	return WithBudgetLimits(maxRequests, maxCalls)
-}
-
-// WithBudgetLimits overrides the per-budget-anchor model request and executed tool limits.
-// Non-positive values keep the defaults.
-func WithBudgetLimits(maxRequests int32, maxCalls int64) Option {
-	return func(r *Runner) {
-		if maxRequests > 0 {
-			r.maxRequests = maxRequests
-		}
-		if maxCalls > 0 {
-			r.maxCalls = maxCalls
 		}
 	}
 }
@@ -237,8 +210,6 @@ func New(
 		enqueue:         enqueue,
 		handoffTimeout:  defaultHandoffTimeout,
 		eventsOpTimeout: defaultEventsOpTimeout,
-		maxRequests:     defaultMaxRequests,
-		maxCalls:        defaultMaxCalls,
 		logger:          logger,
 		slots:           make(chan struct{}, workers),
 	}
@@ -499,8 +470,6 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *d
 		logger:              r.logger,
 		lease:               lease,
 		expectedWait:        expected,
-		maxRequests:         r.maxRequests,
-		maxCalls:            r.maxCalls,
 	}
 	outcome := metrics.TurnOutcomeHandoff
 	var err error
@@ -669,27 +638,6 @@ func (r *Runner) run(ctx context.Context, t *turn) (metrics.TurnOutcome, error) 
 		return commandTurnOutcome(t.result.Code), nil
 	}
 	return t.outcome, nil
-}
-
-func (t *turn) requestLimit() int32 {
-	if t.maxRequests > 0 {
-		return t.maxRequests
-	}
-	return defaultMaxRequests
-}
-
-func (t *turn) callLimit() int64 {
-	if t.maxCalls > 0 {
-		return t.maxCalls
-	}
-	return defaultMaxCalls
-}
-
-// resetBudget resets only the per-budget-anchor counters; requestIndex remains
-// strictly monotonic across follow-ups and takeovers within one customer stream.
-func (t *turn) resetBudget() {
-	t.requestsSinceBudgetAnchor = 0
-	t.callsSinceBudgetAnchor = 0
 }
 
 // No new request may start while tools from the previous one are pending.

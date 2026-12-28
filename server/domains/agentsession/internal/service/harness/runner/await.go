@@ -402,23 +402,9 @@ func (t *turn) waitKey(instanceID string) domain.EventWaitKey {
 	return domain.EventWaitKey{TenantID: t.session.TenantID, SessionID: t.session.ID, InstanceID: instanceID}
 }
 
-func (t *turn) remainingCalls() int64 {
-	return t.callLimit() - t.callsSinceBudgetAnchor
-}
-
-func (t *turn) checkToolBudget(count int) error {
-	if int64(count) > t.remainingCalls() {
-		return apperr.New(apperr.KindResourceExhausted, public.CodeToolLimit, "tool call limit reached for this turn")
-	}
-	return nil
-}
-
 // The original calls, including untouched siblings, must still match under
 // the session lock. Never substitute a newer invocation with the same ID.
 func (t *turn) settleActiveAwaits(ctx context.Context, expected []domain.PendingToolCall, decisions []waitDecision) error {
-	if err := t.checkToolBudget(len(decisions)); err != nil {
-		return err
-	}
 	var index int64
 	var settlements []store.PendingToolSettlement
 	err := t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
@@ -463,7 +449,6 @@ func (t *turn) settleAwaitsTx(ctx context.Context, tx db.Tx, st *store.Store, cu
 }
 
 func (t *turn) finishAwaits(ctx context.Context, decisions []waitDecision) {
-	t.callsSinceBudgetAnchor += int64(len(decisions))
 	calls := make([]domain.PendingToolCall, 0, len(decisions))
 	for _, decision := range decisions {
 		if !decision.skipListenerCleanup {
