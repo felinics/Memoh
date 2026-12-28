@@ -20,9 +20,6 @@ type Provider struct {
 type step struct {
 	agentcore.Snapshot
 	fromCache bool
-	// This step holds the reservation until a result or rejection commits.
-	// A local retention retry still belongs to the same request.
-	reserved bool
 	// Only history already sent in a rejected request loses its native state.
 	portableThrough int64
 	profile         llm.ModelProfile
@@ -98,30 +95,17 @@ func (s *step) bind(ctx context.Context, id string) (llm.BoundModel, error) {
 	return model, nil
 }
 
-func (s *step) appendGroup(ctx context.Context, payloads []domain.CommitPayload) (int64, error) {
-	return s.appendGroupAt(ctx, payloads, nil)
+func (s *step) appendGroup(ctx context.Context, payloads []domain.CommitPayload, retentionReadThrough *int64) (int64, error) {
+	// Unlike model output, these writes return only an index. The next step
+	// must reload the committed checkpoint or decision, not the old window.
+	s.Owner.InvalidateCache()
+	return s.Append(ctx, commitInputs(payloads), retentionReadThrough)
 }
 
-func (s *step) appendGroupResult(ctx context.Context, payloads []domain.CommitPayload, closeTurn bool) (store.AppendCommitGroupResult, error) {
+func commitInputs(payloads []domain.CommitPayload) []store.CommitInput {
 	inputs := make([]store.CommitInput, len(payloads))
 	for i, payload := range payloads {
 		inputs[i].Payload = payload
 	}
-	res, err := s.AppendGroupWithClose(ctx, inputs, nil, s.reserved, closeTurn)
-	if err == nil {
-		s.reserved = false
-	}
-	return res, err
-}
-
-func (s *step) appendGroupAt(ctx context.Context, payloads []domain.CommitPayload, retentionReadThrough *int64) (int64, error) {
-	inputs := make([]store.CommitInput, len(payloads))
-	for i, payload := range payloads {
-		inputs[i].Payload = payload
-	}
-	index, err := s.Append(ctx, inputs, retentionReadThrough, s.reserved)
-	if err == nil {
-		s.reserved = false
-	}
-	return index, err
+	return inputs
 }

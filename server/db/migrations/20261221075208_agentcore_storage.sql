@@ -11,8 +11,6 @@ CREATE TABLE public.agent_sessions (
     turn_open BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    request_in_flight BOOLEAN NOT NULL DEFAULT false,
-    request_source TEXT NOT NULL DEFAULT '',
     lease_token_hash TEXT NOT NULL DEFAULT '',
     actor_id UUID,
     conversation_id UUID,
@@ -146,8 +144,6 @@ BEGIN
             turn_open,
             created_at,
             updated_at,
-            request_in_flight,
-            request_source,
             actor_id,
             conversation_id
         ) ON public.agent_sessions TO role_admin_ro;
@@ -177,8 +173,6 @@ BEGIN
             turn_open,
             created_at,
             updated_at,
-            request_in_flight,
-            request_source,
             actor_id,
             conversation_id
         ) ON public.agent_sessions TO role_system_ro;

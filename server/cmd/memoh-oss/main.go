@@ -380,20 +380,22 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.Stan
 	}
 	defer logOSSCloseErr(ctx, logger, "worker", workerAsm.Close)
 
-	var agentAsm *bootstrap.AgentWorkerAssembly
-	if cfg.AgentWorker.Enabled {
-		agentAsm, err = assembleOSSAgentWorker(cfg.AllInOneConfig, logger, deps)
-		if err != nil {
-			return err
-		}
+	agentAsm, watchdogAsm, err := assembleOSSAgentComponents(cfg.AllInOneConfig, logger, deps)
+	if err != nil {
+		return err
+	}
+	if agentAsm != nil {
 		defer logOSSCloseErr(ctx, logger, "agent_worker", agentAsm.Close)
+	}
+	if watchdogAsm != nil {
+		defer logOSSCloseErr(ctx, logger, "agent_watchdog", watchdogAsm.Close)
 	}
 
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
 
 	bg := startManagedOSSBackground(ctx, asm, logger, cancelServe)
-	drainers, err := startOSSWorkers(serveCtx, cfg.AllInOneConfig, logger, deps, workerAsm, agentAsm)
+	drainers, err := startOSSWorkers(serveCtx, cfg.AllInOneConfig, logger, deps, workerAsm, agentAsm, watchdogAsm)
 	if err != nil {
 		return errors.Join(err, bg.Stop())
 	}
@@ -413,18 +415,35 @@ func logOSSCloseErr(ctx context.Context, logger *slog.Logger, component string, 
 	}
 }
 
-func assembleOSSAgentWorker(
+func assembleOSSAgentComponents(
 	cfg bootstrap.AllInOneConfig,
 	logger *slog.Logger,
 	deps *ossRuntimeDeps,
-) (*bootstrap.AgentWorkerAssembly, error) {
-	return bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{
-		Pool:           deps.effectiveAgentWorkerPool(),
+) (*bootstrap.AgentWorkerAssembly, *bootstrap.AgentWatchdogAssembly, error) {
+	if !cfg.AgentWorker.Enabled {
+		return nil, nil, nil
+	}
+	pool := deps.effectiveAgentWorkerPool()
+	agentAsm, err := bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{
+		Pool:           pool,
 		Redis:          deps.redisClient,
 		Logger:         logger,
 		MeterProvider:  deps.mp,
 		TracerProvider: deps.tp,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	watchdogAsm, err := bootstrap.AssembleAgentWatchdog(cfg.ToAgentWatchdogConfig(), bootstrap.AgentWatchdogDeps{
+		Pool:          pool,
+		Redis:         deps.redisClient,
+		Logger:        logger,
+		MeterProvider: deps.mp,
+	})
+	if err != nil {
+		return nil, nil, errors.Join(err, agentAsm.Close())
+	}
+	return agentAsm, watchdogAsm, nil
 }
 
 func startOSSWorkers(
@@ -434,6 +453,7 @@ func startOSSWorkers(
 	deps *ossRuntimeDeps,
 	workerAsm *bootstrap.WorkerAssembly,
 	agentAsm *bootstrap.AgentWorkerAssembly,
+	watchdogAsm *bootstrap.AgentWatchdogAssembly,
 ) ([]*jobs.DrainStop, error) {
 	workerClient, err := jobs.NewWorkerClient(deps.effectiveWorkerPool(), workerAsm.Registry, cfg.Worker)
 	if err != nil {
@@ -446,12 +466,12 @@ func startOSSWorkers(
 	logger.InfoContext(ctx, "worker_client_started")
 
 	drainers := []*jobs.DrainStop{platformDrainer}
-	if agentAsm != nil {
-		agentDrainer, startErr := agentAsm.Start(ctx)
+	if agentAsm != nil || watchdogAsm != nil {
+		orderedAgentDrainer, startErr := agentAsm.StartWithWatchdog(ctx, watchdogAsm)
 		if startErr != nil {
 			return nil, errors.Join(startErr, platformDrainer.Wait(context.WithoutCancel(ctx)))
 		}
-		drainers = append(drainers, agentDrainer)
+		drainers = append(drainers, orderedAgentDrainer)
 	}
 	return drainers, nil
 }

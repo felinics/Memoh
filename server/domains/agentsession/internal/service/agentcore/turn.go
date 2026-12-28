@@ -16,7 +16,7 @@ import (
 )
 
 // Turn shares the owner's scoped store and prefix cache across steps.
-// Each dispatch needs its own model binding and request reservation.
+// Each dispatch needs its own single-use model binding.
 type Turn struct {
 	Spec      domain.ProviderTurn
 	Tx        db.TenantTransactor
@@ -187,21 +187,21 @@ func (s *Snapshot) LatestInSnapshot(ctx context.Context, reader db.Reader, kind 
 	return rec, err
 }
 
-// Append checks the observed main history. Only a dispatched result settles a reservation.
-func (s *Snapshot) Append(ctx context.Context, inputs []store.CommitInput, retentionReadThrough *int64, reserved bool) (int64, error) {
-	res, err := s.AppendGroup(ctx, inputs, retentionReadThrough, reserved)
+// Append fences the new group against the observed turn and main history.
+func (s *Snapshot) Append(ctx context.Context, inputs []store.CommitInput, retentionReadThrough *int64) (int64, error) {
+	res, err := s.AppendGroup(ctx, inputs, retentionReadThrough)
 	return res.CommitIndex, err
 }
 
 // AppendGroup checks the observed main history and returns the committed group records.
-func (s *Snapshot) AppendGroup(ctx context.Context, inputs []store.CommitInput, retentionReadThrough *int64, reserved bool) (store.AppendCommitGroupResult, error) {
-	return s.AppendGroupWithClose(ctx, inputs, retentionReadThrough, reserved, false)
+func (s *Snapshot) AppendGroup(ctx context.Context, inputs []store.CommitInput, retentionReadThrough *int64) (store.AppendCommitGroupResult, error) {
+	return s.AppendGroupWithClose(ctx, inputs, retentionReadThrough, false)
 }
 
 // AppendGroupWithClose appends inputs and, when closeTurn is true, atomically closes turn_open
 // in the same PostgreSQL transaction (using an unwrapped transactor because the caller already
 // sealed and verified the Redis lease via BeforeTerminalCommit).
-func (s *Snapshot) AppendGroupWithClose(ctx context.Context, inputs []store.CommitInput, retentionReadThrough *int64, reserved, closeTurn bool) (store.AppendCommitGroupResult, error) {
+func (s *Snapshot) AppendGroupWithClose(ctx context.Context, inputs []store.CommitInput, retentionReadThrough *int64, closeTurn bool) (store.AppendCommitGroupResult, error) {
 	txPool := s.Owner.Tx
 	if closeTurn {
 		if unwrapper, ok := txPool.(interface{ UnwrapTenantRead() db.TenantTransactor }); ok {
@@ -221,7 +221,6 @@ func (s *Snapshot) AppendGroupWithClose(ctx context.Context, inputs []store.Comm
 			ExpectedHeadIndex:      &expectedHead,
 			ExpectedCommitSeq:      &expectedCommitSeq,
 			RetentionReadThrough:   retentionReadThrough,
-			RequestResult:          reserved,
 			CloseTurn:              closeTurn,
 			Commits:                inputs,
 		})

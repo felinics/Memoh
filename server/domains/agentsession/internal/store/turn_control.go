@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/v2"
 	"strconv"
+	"strings"
 	"uuid"
 
 	"github.com/redis/rueidis"
@@ -15,105 +16,185 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
-const target = `
-local current = redis.call("HGET", state, "current")
-local target = current or redis.call("LINDEX", controls, 0)
-`
-
-const settleControl = `
-if redis.call("HEXISTS", receipt, "expected") == 0 then
-  local exp = (not current and redis.call("LINDEX", controls, 1)) or "0"
-  redis.call("HSET", receipt, "expected", exp)
+// The envelope is one binary-safe list element. Only the routing header is
+// delimited; payload bytes are opaque to Redis and may include NULs.
+const controlHeader = `
+local function parseHeader(entry)
+  return string.match(entry, "^([^%z]+)%z([^%z]+)%z([^%z]+)%z(%d+)%z")
 end
-redis.call("HSET", state, "version", ARGV[3])
 `
 
-const storeResult = `
-local ttl = ARGV[7]
-redis.call("HSET", receipt, "clock", ARGV[4], "code", ARGV[5], "notice", ARGV[6])
-redis.call("EXPIRE", receipt, ttl)
-`
-
-const removeAdditional = requireLease + `
-local current = redis.call("HGET", state, "current")
-if not current or redis.call("LINDEX", controls, 0) ~= ARGV[2] then return -1 end
-` + settleControl + `
-redis.call("LPOP", controls, 3)
+const target = controlHeader + `
+local current, scope = unpack(redis.call("HMGET", state, "current", "current_scope"))
+local target, delivery, expected = current, redis.call("HGET", state, "current_delivery"), "0"
+if not current then
+  local head = redis.call("LINDEX", controls, 0) or ""
+  scope, target, delivery, expected = parseHeader(head)
+end
 `
 
 const priorAdmission = sessionKeys + `
-local expected, digest, id = unpack(ARGV)
+local expected, digest, id, scope = unpack(ARGV)
 local previous, original, clock, alias = unpack(redis.call("HMGET", receipt, "expected", "digest", "clock", "alias"))
 local conflict = previous and (original ~= digest or previous ~= expected)
-local consumed = previous and (clock or alias or redis.call("HGET", state, "current") == id)
+local current, ownerScope = unpack(redis.call("HMGET", state, "current", "current_scope"))
+local consumed = previous and (clock or alias or (current == id and ownerScope == scope))
 `
 
-const inspectBody = `
-local current, cancel, phase, version = unpack(redis.call("HMGET", state, "current", "cancel", "phase", "version"))
+const clearActiveState = `
+redis.call("HDEL", state,
+  "current", "current_scope", "current_delivery", "current_stream_mismatched",
+  "cancel", "cancel_target", "cancel_id", "cancel_scope", "cancel_command",
+  "phase", "closing", "wd_attempts", "wd_claim",
+  "stream_start_commit_index"
+)
+`
+
+const advanceSettlementClock = `
+local prevRev = tonumber(redis.call("HGET", state, "revert_clock") or "0")
+local prevClock = tonumber(redis.call("HGET", state, "clock") or "0")
+if rev > prevRev then
+  redis.call("HSET", state, "revert_clock", tostring(rev), "clock", tostring(clock))
+elseif rev == prevRev and clock > prevClock then
+  redis.call("HSET", state, "clock", tostring(clock))
+end
+`
+
+// An expired receipt may be recreated. An existing receipt must still be
+// pending and identify the same delivery before any effect can be applied.
+const receiptDelivery = `
+local function checkDelivery(key, delivery)
+  local admitted, clock, alias = unpack(redis.call("HMGET", key, "delivery", "clock", "alias"))
+  if not admitted and redis.call("EXISTS", key) == 0 then return "missing" end
+  if admitted and admitted == delivery and not clock and not alias then return "matched" end
+  return "mismatch"
+end
+`
+
+// A replaced receipt may expire before the next write or lease takeover.
+// Only a fenced writer can record the mismatch, and only for the current owner.
+const ownerDelivery = streamDelivery + `
+local function ownerMismatch(key, streamKey, delivery)
+  if redis.call("HGET", state, "current_stream_mismatched") == "1" then return true end
+  if matchesDelivery(key, streamKey, delivery) then return false end
+  redis.call("HSET", state, "current_stream_mismatched", "1")
+  notify(state)
+  return true
+end
+`
+
+// The current receipt precedes its stream in KEYS. Skip both on mismatch,
+// without starving queued receipts that share the same lease or claim.
+const refreshDeliveryKeys = ownerDelivery + `
+local function refreshExtraKeys()
+  local id, scope, delivery = unpack(redis.call("HMGET", state, "current", "current_scope", "current_delivery"))
+  local ownerReceipt, ownerStream, foreignStream
+  if id then
+    ownerReceipt = state .. (scope == "system" and ":system-receipt:" or ":receipt:") .. id
+    if scope == "client" then ownerStream = state .. ":stream:" .. id end -- no system stream
+  end
+  for i = 5, #KEYS do
+    local key = KEYS[i]
+    local pairedStream = KEYS[i + 1] == ownerStream and KEYS[i + 1]
+    if key == ownerReceipt and ownerMismatch(key, pairedStream, delivery) then
+      foreignStream = ownerStream
+    elseif key ~= foreignStream then
+      refreshTTL(key)
+    end -- keep pending work alive
+  end -- per-session keys only
+end
+`
+
+// An exact entry can be removed without moving its neighbors, even when two
+// malformed records have identical bytes. Check every fence before writing.
+const exactControl = requireLease + receiptDelivery + `
+local member, version, index, raw, scope, id, delivery, expected, damaged = unpack(ARGV, 2)
+if (redis.call("HGET", state, "version") or "0") ~= version or
+   tonumber(index) < 0 or redis.call("LINDEX", controls, index) ~= raw then return -1 end
+local current, ownerScope = unpack(redis.call("HMGET", state, "current", "current_scope"))
+local ownership = "mismatch"
+if receipt and delivery ~= "" and not (current == id and ownerScope == scope) then
+  ownership = checkDelivery(receipt, delivery)
+end
+if damaged == "mismatch" and ownership ~= "mismatch" then return -1 end
+local function removeEntry()
+  redis.call("HINCRBY", state, "version", 1)
+  if index == "0" then
+    redis.call("LPOP", controls)
+  else
+    local marker = "ack:" .. index
+    while redis.call("LPOS", controls, marker) do marker = marker .. ":" end
+    redis.call("LSET", controls, index, marker)
+    redis.call("LREM", controls, 1, marker)
+  end -- indexed removal
+end
+`
+
+const afterRemoval = `
+redis.call("HDEL", state, "wd_attempts", "wd_claim")
+refreshTTL(state)
+refreshTTL(controls)
+syncRecovery(state, lease, controls, recovery, member, 0)
+notify(state, controls)
+`
+
+const readSnapshot = `
+local current, cancel, phase, version, cancelID, cancelTarget, scope, cancelScope, cancelCommand = unpack(
+  redis.call("HMGET", state, "current", "cancel", "phase", "version", "cancel_id", "cancel_target",
+    "current_scope", "cancel_scope", "cancel_command")
+)
 local pending = redis.call("LRANGE", controls, 0, -1)
-if #pending % 3 ~= 0 then return {} end
-if cancel == "" or (cancel and not current and #pending == 0) then return {} end
+if cancel == "" then return {} end
 local running = redis.call("PTTL", lease) > 0
-if not running and (current or #pending > 0) then phase = false end
-local view = {current or "", cancel or "", running and "1" or "", phase or "", version or ""}
+if not running and (current or #pending > 0 or cancel) then phase = false end
+local view = {
+  current or "",
+  cancel or "",
+  running and "1" or "",
+  phase or "",
+  version or "0",
+  cancelID or "",
+  cancelTarget or "",
+  scope or "client",
+  cancelScope or "client",
+  cancelCommand or "",
+}
 for _, value in ipairs(pending) do view[#view + 1] = value end
 return view
 `
 
-var inspect = rueidis.NewLuaScript(sessionKeys + inspectBody)
+var inspect = rueidis.NewLuaScript(sessionKeys + readSnapshot)
 
-var ackAndInspect = rueidis.NewLuaScript(sessionKeys + `
-if redis.call("GET", lease) ~= ARGV[1] or redis.call("PTTL", lease) <= 0 then
-  return {"-2"}
+// Receipt keys are learned from the snapshot and declared explicitly for
+// Cluster. Never attach a newer receipt's status to an older queue entry.
+var verifyDeliveries = rueidis.NewLuaScript(sessionKeys + receiptDelivery + `
+if (redis.call("HGET", state, "version") or "0") ~= ARGV[1] then return {} end
+local result = {}
+for i = 5, #KEYS do
+  local index, raw, delivery = unpack(ARGV, 2 + (i - 5) * 3, 4 + (i - 5) * 3)
+  if redis.call("LINDEX", controls, index) ~= raw then return {} end
+  result[#result + 1] = checkDelivery(KEYS[i], delivery)
 end
-` + target + `
-if target ~= ARGV[2] then return {"-1"} end
-if redis.call("HEXISTS", receipt, "expected") == 0 then
-  local exp = (not current and redis.call("LINDEX", controls, 1)) or "0"
-  redis.call("HSET", receipt, "expected", exp)
-end
-if current then
-  refreshTTL(state)
-  refreshTTL(controls)
-  refreshTTL(receipt)
-else
-  redis.call("HSET", state, "current", target, "version", ARGV[3])
-  redis.call("LPOP", controls, 3)
-  refreshTTL(state)
-  refreshTTL(controls)
-  refreshTTL(receipt)
-  notify(state, controls)
-end
-` + inspectBody)
-
-var sealAndInspect = rueidis.NewLuaScript(sessionKeys + `
-if redis.call("GET", lease) ~= ARGV[1] or redis.call("PTTL", lease) <= 0 then
-  return {"-2"}
-end
-if redis.call("HEXISTS", state, "cancel") == 0 then
-  redis.call("HSET", state, "closing", "1")
-  refreshTTL(state)
-end
-` + inspectBody)
-
-var readTarget = rueidis.NewLuaScript(sessionKeys + target + `
-local cancel = redis.call("HGET", state, "cancel")
-if cancel == "" then return {} end
-return {target or "", cancel or ""}
+return result
 `)
 
 var admission = rueidis.NewLuaScript(priorAdmission + `
 if conflict then return {} end
 if previous then return {consumed and "consumed" or "pending"} end
-return {"new", redis.call("HGET", state, "current") or ""}
+return {"new", current or ""}
 `)
 
 var enqueue = rueidis.NewLuaScript(priorAdmission + `
 if conflict then return -1 end
-if previous then return consumed and 0 or 1 end
-local payload, nextVersion, owner = unpack(ARGV, 4)
+local raw, delivery, owner, member, limit = unpack(ARGV, 5)
+if previous then
+  if not consumed then
+    redis.call("ZADD", recovery, "NX", nowMillis(), member)
+  end
+  return consumed and 0 or 1
+end
 -- Independent producers may append to the same acknowledged turn.
-if (redis.call("HGET", state, "current") or "") ~= owner then return -1 end
+if (current or "") ~= owner or (current == id and ownerScope == scope) then return -1 end
 if redis.call("HEXISTS", state, "cancel") == 1 or redis.call("HEXISTS", state, "closing") == 1 then return -1 end
 -- BeginTurn can advance the clock before Ack. Until then the head is exclusive.
 local pendingLen = redis.call("LLEN", controls)
@@ -123,92 +204,168 @@ if owner == "" then
   if (tonumber(expected) or 0) < lastClock then return -1 end
 elseif expected == "0" then
   return -1
-elseif pendingLen >= ` + maxPendingControlElements + ` then
+elseif pendingLen >= tonumber(limit) then
   return -4
 end
-redis.call("HSET", state, "version", nextVersion)
+redis.call("HINCRBY", state, "version", 1)
+redis.call("HDEL", state, "wd_attempts", "wd_claim")
 refreshTTL(state)
-redis.call("HSET", receipt, "expected", expected, "digest", digest)
+redis.call("HSET", receipt, "expected", expected, "digest", digest, "delivery", delivery)
 refreshTTL(receipt)
-redis.call("RPUSH", controls, id, expected, payload)
+redis.call("RPUSH", controls, raw)
 refreshTTL(controls)
+syncRecovery(state, lease, controls, recovery, member, 0)
 notify(state, controls)
 return 1
 `)
 
 // The head can only become current (Ack) or be settled (Finish). The reason
-// belongs to that same target, not to the worker holding its lease.
-var cancel = rueidis.NewLuaScript(sessionKeys + target + `
-if target ~= ARGV[1] and (not current or redis.call("HGET", receipt, "alias") ~= current) then
-  return ""
+// and bound stopID belong to that same target, not to the worker holding its lease.
+var cancel = rueidis.NewLuaScript(sessionKeys + target + ownerDelivery + `
+local reqID, rawReason, stopID, member = unpack(ARGV)
+if target ~= reqID and (not current or scope ~= "client" or redis.call("HGET", receipt, "alias") ~= current) then
+  return {"conflict"}
 end
-local previous = redis.call("HGET", state, "cancel")
-if previous then return previous end
-if redis.call("HEXISTS", state, "closing") == 1 then return "" end
-redis.call("HSET", state, "cancel", ARGV[2])
+local previous, prevID = unpack(redis.call("HMGET", state, "cancel", "cancel_id"))
+if previous then
+  redis.call("ZADD", recovery, "NX", nowMillis(), member)
+  return {"existing", previous, prevID or ""}
+end
+if redis.call("HEXISTS", state, "closing") == 1 then return {"conflict"} end
+redis.call("HSET", state,
+  "cancel", rawReason,
+  "cancel_id", stopID,
+  "cancel_target", target, "cancel_scope", scope
+)
+redis.call("HDEL", state, "wd_attempts", "wd_claim")
 refreshTTL(state)
 refreshTTL(controls)
-refreshTTL(receipt)
-notify(state, controls)
-return ARGV[2]
-`)
-
-var ack = rueidis.NewLuaScript(requireLease + target + `
-if target ~= ARGV[2] then return -1 end
-if redis.call("HEXISTS", receipt, "expected") == 0 then
-  local exp = (not current and redis.call("LINDEX", controls, 1)) or "0"
-  redis.call("HSET", receipt, "expected", exp)
-end
-if current then
-  refreshTTL(state)
-  refreshTTL(controls)
+if scope == "client" and (target ~= reqID or
+   (current and not ownerMismatch(receipt, stream, delivery)) or
+   (not current and checkDelivery(receipt, delivery) ~= "mismatch")) then
   refreshTTL(receipt)
-  return 1
 end
-redis.call("HSET", state, "current", target, "version", ARGV[3])
-redis.call("LPOP", controls, 3)
-refreshTTL(state)
-refreshTTL(controls)
+syncRecovery(state, lease, controls, recovery, member, 0)
+notify(state, controls)
+return {"accepted", rawReason, stopID}
+`)
+
+var ack = rueidis.NewLuaScript(exactControl + `
+if current then return -1 end
+if ownership == "mismatch" then return -5 end
+if redis.call("HEXISTS", state, "cancel") == 1 and
+   (redis.call("HGET", state, "cancel_target") ~= id or
+    redis.call("HGET", state, "cancel_scope") ~= scope) then return -3 end
+removeEntry()
+redis.call("HSET", state, "current", id, "current_scope", scope, "current_delivery", delivery)
+redis.call("SET", lease, leaseValue(ARGV[1]), "KEEPTTL")
+if ARGV[11] ~= "" then redis.call("HSETNX", state, "stream_start_commit_index", ARGV[11]) end
+if ownership == "missing" then redis.call("HSET", receipt, "expected", expected, "delivery", delivery) end
 refreshTTL(receipt)
-notify(state, controls)
-return 1
-`)
+` + afterRemoval + readSnapshot)
 
-var consume = rueidis.NewLuaScript(removeAdditional + storeResult + `
-refreshTTL(state)
-refreshTTL(controls)
-notify(state, controls)
-return 1
-`)
-
-var join = rueidis.NewLuaScript(removeAdditional + `
+var join = rueidis.NewLuaScript(exactControl + `
+if not current or ownerScope ~= "client" then return -1 end
+if ownership == "mismatch" then return -5 end
+removeEntry()
+redis.call("HSETNX", receipt, "expected", expected)
 redis.call("HSET", receipt, "alias", current)
 redis.call("EXPIRE", receipt, ` + aliasRetentionSeconds + `)
-refreshTTL(state)
-refreshTTL(controls)
-notify(state, controls)
-return 1
-`)
+` + afterRemoval + `return 1`)
 
-var finish = rueidis.NewLuaScript(requireLease + target + `
-if target ~= ARGV[2] then return -1 end
-` + settleControl + storeResult + `
+var consume = rueidis.NewLuaScript(exactControl + `
+local invalid = damaged == "envelope" or ARGV[12] == "` + public.CodeInvalidPayload + `"
+if not invalid and ownership == "mismatch" then return -5 end
+removeEntry()
+-- A damaged ID alone cannot authorize writing a receipt, including a new one.
+if ownership == "matched" or (ownership == "missing" and not invalid) then
+  redis.call("HSETNX", receipt, "expected", expected)
+  redis.call("HSET", receipt, "clock", ARGV[11], "code", ARGV[12], "notice", ARGV[13])
+  redis.call("EXPIRE", receipt, ` + retentionSeconds + `)
+end
+` + afterRemoval + `return 1`)
+
+var finish = rueidis.NewLuaScript(requireLease + target + ownerDelivery + `
+if target ~= ARGV[2] or scope ~= ARGV[3] then return -1 end
+if current then
+  if ARGV[11] ~= "" then return -1 end
+elseif (redis.call("HGET", state, "version") or "0") ~= ARGV[10] or
+       redis.call("LINDEX", controls, 0) ~= ARGV[11] then
+  return -1
+end
+if not current and checkDelivery(receipt, delivery) == "mismatch" then return -5 end
+if ARGV[12] == "true" then return -1 end
+local mismatch = current and ownerMismatch(receipt, stream, delivery)
+local ttl = ARGV[7]
+local member = ARGV[8]
+local isInternalTarget = scope == "system"
+redis.call("HINCRBY", state, "version", 1)
+-- A settled owner may release its grant even if its receipt was replaced.
+-- The replacement receipt and stream, including their expiry, are not ours.
+if not mismatch then
+  redis.call("HSETNX", receipt, "delivery", delivery)
+  redis.call("HSETNX", receipt, "expected", expected)
+  redis.call("HSET", receipt, "clock", ARGV[4], "code", ARGV[5], "notice", ARGV[6])
+  redis.call("EXPIRE", receipt, ttl)
+  if not isInternalTarget then redis.call("EXPIRE", stream, ttl) end -- client stream only
+end
+if not current then redis.call("LPOP", controls) end
+
+-- Finishing an unacknowledged internal recovery control must never erase an
+-- independently accepted concurrent cancellation; pop only the control and wake a successor.
+if not current and isInternalTarget and redis.call("HEXISTS", state, "cancel") == 1 then
+  redis.call("HDEL", state, "phase", "closing", "wd_attempts", "wd_claim")
+  redis.call("DEL", lease)
+  refreshTTL(state)
+  if redis.call("LLEN", controls) > 0 then refreshTTL(controls) end
+  redis.call("ZADD", recovery, nowMillis(), member)
+  notify(state, controls)
+  return 1
+end
+
 local clock = tonumber(ARGV[4]) or 0
-local prevClock = tonumber(redis.call("HGET", state, "clock") or "0")
-if clock > prevClock then redis.call("HSET", state, "clock", tostring(clock)) end
-if not current then redis.call("LPOP", controls, 3) end
-redis.call("EXPIRE", stream, ttl)
-redis.call("HDEL", state, "current", "cancel", "phase", "closing")
+local rev = tonumber(ARGV[9]) or 0
+` + advanceSettlementClock + `
+` + clearActiveState + `
 redis.call("DEL", lease)
 local more = redis.call("LLEN", controls) > 0
 if not more then
-  if not current and clock == 0 and ARGV[5] ~= "" then redis.call("HSET", state, "phase", "failed") end
+  if not current and not isInternalTarget and clock == 0 and ARGV[5] ~= "" then redis.call("HSET", state, "phase", "failed") end
   redis.call("EXPIRE", state, ttl)
+  redis.call("ZREM", recovery, member)
 else
   refreshTTL(state)
   refreshTTL(controls)
+  redis.call("ZADD", recovery, nowMillis(), member)
 end
-notify(state, not current and controls)
+notify(state, (not current or mismatch) and controls)
+return more and 1 or 0
+`)
+
+var finishCancel = rueidis.NewLuaScript(requireLease + `
+local stopID, clockStr, ttl, member, revStr = unpack(ARGV, 2)
+local current = redis.call("HGET", state, "current")
+if current and current ~= "" then return -1 end
+local cancel = redis.call("HGET", state, "cancel")
+if not cancel or cancel == "" then return -1 end
+if stopID ~= "" and (redis.call("HGET", state, "cancel_id") or "") ~= stopID then
+  return -1
+end
+redis.call("HINCRBY", state, "version", 1)
+local clock = tonumber(clockStr) or 0
+local rev = tonumber(revStr) or 0
+` + advanceSettlementClock + clearActiveState + `
+redis.call("DEL", lease)
+local more = redis.call("LLEN", controls) > 0
+if not more then
+  redis.call("EXPIRE", state, ttl)
+  redis.call("ZREM", recovery, member)
+else
+  refreshTTL(state)
+  refreshTTL(controls)
+  redis.call("ZADD", recovery, nowMillis(), member)
+end
+notify(state, controls)
 return more and 1 or 0
 `)
 
@@ -217,64 +374,98 @@ func (c TurnControl) identity() (string, string) {
 	return strconv.FormatInt(c.ExpectedTurnClock, 10), string(digest[:])
 }
 
-func (s *TurnStore) Inspect(ctx context.Context, key TurnKey) (TurnSnapshot, error) {
-	fields, err := s.run(ctx, key, inspect, "").AsStrSlice()
-	if err != nil {
-		return TurnSnapshot{}, mapTurnErr(err)
-	}
-	return decodeTurnSnapshot(fields)
+func (c TurnControl) validAdmission() bool {
+	scope := c.Scope.normalized()
+	return (scope == ScopeClient || scope == ScopeSystem) && c.MessageID != "" &&
+		!strings.ContainsRune(c.MessageID, 0) && c.ExpectedTurnClock >= 0
 }
 
-func decodeTurnSnapshot(fields []string) (TurnSnapshot, error) {
-	if len(fields) == 1 {
-		switch fields[0] {
-		case "-1":
-			return TurnSnapshot{}, ErrTurnConflict
-		case "-2":
-			return TurnSnapshot{}, ErrTurnLeaseLost
-		}
+func (c TurnControl) suffixes() []string {
+	if c.MessageID == "" {
+		return nil
 	}
-	const header, stride = 5, 3
-	if len(fields) < header || (len(fields)-header)%stride != 0 {
-		return TurnSnapshot{}, mapTurnErr(errReply)
+	if c.Scope == ScopeSystem {
+		return []string{":system-receipt:" + c.MessageID}
 	}
-	view := TurnSnapshot{
-		MessageID: fields[0],
-		Running:   fields[2] == "1",
-		Phase:     fields[3],
-		Version:   fields[4],
-	}
-	var err error
-	if fields[1] != "" {
-		view.Stop, err = decodeStop(fields[1])
+	return []string{":receipt:" + c.MessageID, ":stream:" + c.MessageID}
+}
+
+func (c TurnControl) envelope(expected string) (string, string) {
+	delivery := uuid.NewV4().String()
+	return strings.Join([]string{string(c.Scope.normalized()), c.MessageID, delivery, expected, c.Payload}, "\x00"), delivery
+}
+
+func (s *TurnStore) Inspect(ctx context.Context, key TurnKey) (TurnSnapshot, error) {
+	return s.snapshot(ctx, key, inspect, nil)
+}
+
+func (s *TurnStore) snapshot(ctx context.Context, key TurnKey, script *rueidis.Lua, suffixes []string, args ...string) (TurnSnapshot, error) {
+	for {
+		reply := s.runSuffixes(ctx, key, script, suffixes, args...)
+		fields, err := reply.AsStrSlice()
 		if err != nil {
+			if code, codeErr := reply.AsInt64(); codeErr == nil && code < 0 {
+				_, statusErr := status(reply)
+				return TurnSnapshot{}, statusErr
+			}
 			return TurnSnapshot{}, mapTurnErr(err)
 		}
-	}
-	for i := header; i < len(fields); i += stride {
-		clock, parseErr := strconv.ParseInt(fields[i+1], 10, 64)
-		if parseErr != nil {
-			return TurnSnapshot{}, mapTurnErr(parseErr)
+		view, err := decodeInspect(fields)
+		if err != nil || len(view.Pending) == 0 {
+			return view, err
 		}
-		view.Pending = append(view.Pending, TurnControl{MessageID: fields[i], ExpectedTurnClock: clock, Payload: fields[i+2]})
+		stable, err := s.checkDeliveries(ctx, key, view)
+		if err != nil {
+			return TurnSnapshot{}, err
+		}
+		if stable {
+			return view, nil
+		}
+		// Ack already removed the exact entry. Only retry the read if a
+		// producer appended between the snapshot and the receipt check.
+		if script == ack {
+			script, suffixes, args = inspect, nil, nil
+		}
 	}
-	return view, nil
 }
 
-// Target reads the current command or unacknowledged head and its stop intent.
-func (s *TurnStore) Target(ctx context.Context, key TurnKey) (string, *domain.CompletedFailurePayload, error) {
-	fields, err := s.run(ctx, key, readTarget, "").AsStrSlice()
+// Check all pending deliveries before the runner can open a turn or commit
+// a follow-up. A concurrent queue mutation requires a fresh snapshot.
+func (s *TurnStore) checkDeliveries(ctx context.Context, key TurnKey, view TurnSnapshot) (bool, error) {
+	suffixes := make([]string, 0, len(view.Pending))
+	args := []string{strconv.FormatInt(view.Version, 10)}
+	for i, c := range view.Pending {
+		if c.Corrupted {
+			continue
+		}
+		if c.MessageID == view.MessageID && c.Scope == view.Scope {
+			view.Pending[i].Corrupted = true
+			continue
+		}
+		_, delivery := decodeControl(c.Raw, i, view.Version)
+		suffixes = append(suffixes, c.suffixes()[0])
+		args = append(args, strconv.Itoa(i), c.Raw, delivery)
+	}
+	if len(suffixes) == 0 {
+		return true, nil
+	}
+	states, err := s.runSuffixes(ctx, key, verifyDeliveries, suffixes, args...).AsStrSlice()
 	if err != nil {
-		return "", nil, mapTurnErr(err)
+		return false, mapTurnErr(err)
 	}
-	if len(fields) != 2 {
-		return "", nil, mapTurnErr(errReply)
+	if len(states) == 0 {
+		return false, nil
 	}
-	if fields[1] == "" {
-		return fields[0], nil, nil
+	if len(states) != len(suffixes) {
+		return false, mapTurnErr(errReply)
 	}
-	stop, err := decodeStop(fields[1])
-	return fields[0], stop, mapTurnErr(err)
+	for i, c := range view.Pending {
+		if !c.Corrupted {
+			view.Pending[i].Corrupted = states[0] == "mismatch"
+			states = states[1:]
+		}
+	}
+	return true, nil
 }
 
 // ActiveSessions batches per-session activity checks across Redis Cluster slots via DoMulti.
@@ -290,46 +481,35 @@ func (s *TurnStore) ActiveSessions(ctx context.Context, tenant uuid.UUID, ids []
 	if err != nil {
 		return nil, mapTurnErr(err)
 	}
-	cmds := make(rueidis.Commands, 0, 2*len(ids))
+	cmds := make(rueidis.Commands, 0, 3*len(ids))
 	for _, id := range ids {
 		state, keyErr := s.stateKey(TurnKey{TenantID: tenant, SessionID: public.SessionIDFromUUID(id)})
 		if keyErr != nil {
 			return nil, mapTurnErr(keyErr)
 		}
-		// Query controls before current: Ack moves an active item atomically from
-		// controls to current, so LLEN-then-HEXISTS cannot observe a false negative
-		// when Ack interleaves between the two pipelined commands.
+		// Query controls before current and cancel so an interleaving Ack cannot
+		// produce a false negative between pipelined commands.
 		cmds = append(cmds,
 			rc.B().Llen().Key(state+controlsSuffix).Build(),
 			rc.B().Hexists().Key(state).Field("current").Build(),
+			rc.B().Hexists().Key(state).Field("cancel").Build(),
 		)
 	}
 	replies := rc.DoMulti(ctx, cmds...)
 	if len(replies) != len(cmds) {
 		return nil, mapTurnErr(errReply)
 	}
-	for i, id := range ids {
-		queueLen, queueErr := replies[2*i].AsInt64()
-		if queueErr != nil {
-			return nil, mapTurnErr(queueErr)
-		}
-		hasCurrent, currentErr := replies[2*i+1].AsInt64()
-		if currentErr != nil {
-			return nil, mapTurnErr(currentErr)
-		}
-		active[id] = queueLen > 0 || hasCurrent > 0
-	}
-	return active, nil
+	return decodeActiveSessions(ids, replies)
 }
 
 // CheckAdmission looks up the original intent before reading any mutable
 // execution state. A new submission needs no queued message bodies.
 func (s *TurnStore) CheckAdmission(ctx context.Context, key TurnKey, c TurnControl) (AdmissionState, error) {
-	if c.MessageID == "" || c.ExpectedTurnClock < 0 {
+	if !c.validAdmission() {
 		return AdmissionState{}, ErrTurnConflict
 	}
 	expected, digest := c.identity()
-	fields, err := s.run(ctx, key, admission, c.MessageID, expected, digest, c.MessageID).AsStrSlice()
+	fields, err := s.runSuffixes(ctx, key, admission, c.suffixes(), expected, digest, c.MessageID, string(c.Scope.normalized())).AsStrSlice()
 	if err != nil {
 		return AdmissionState{}, mapTurnErr(err)
 	}
@@ -348,14 +528,21 @@ func (s *TurnStore) CheckAdmission(ctx context.Context, key TurnKey, c TurnContr
 // AdmitControl reports whether the admitted command still needs a wakeup.
 // A concurrent retry may have been consumed since CheckAdmission.
 func (s *TurnStore) AdmitControl(ctx context.Context, key TurnKey, owner string, c TurnControl) (bool, error) {
-	if c.MessageID == "" || c.ExpectedTurnClock < 0 {
+	if !c.validAdmission() {
 		return false, ErrTurnConflict
 	}
+	member, err := EncodeRecoveryMember(key)
+	if err != nil {
+		return false, mapTurnErr(err)
+	}
 	expected, digest := c.identity()
-	return status(s.run(ctx, key, enqueue, c.MessageID, expected, digest, c.MessageID, c.Payload, uuid.NewV4().String(), owner))
+	raw, delivery := c.envelope(expected)
+	return status(s.runSuffixes(ctx, key, enqueue, c.suffixes(), expected, digest, c.MessageID,
+		string(c.Scope.normalized()), raw, delivery, owner, member, strconv.Itoa(maxPendingControls)))
 }
 
-// Cancel resolves joined IDs atomically and preserves the first accepted reason.
+// Cancel resolves joined IDs atomically, binds a stable stopID on first acceptance,
+// and preserves the first accepted reason and stopID across retries.
 func (s *TurnStore) Cancel(ctx context.Context, key TurnKey, messageID string, reason domain.CompletedFailurePayload) error {
 	if messageID == "" {
 		return ErrTurnConflict
@@ -363,89 +550,245 @@ func (s *TurnStore) Cancel(ctx context.Context, key TurnKey, messageID string, r
 	if err := reason.Validate(); err != nil {
 		return err
 	}
+	member, err := EncodeRecoveryMember(key)
+	if err != nil {
+		return mapTurnErr(err)
+	}
+	stopID := strings.TrimSpace(reason.StopCommandID)
+	if stopID == "" {
+		stopID = messageCancelTargetPrefix + uuid.NewV7().String()
+	}
 	raw, err := json.Marshal(reason)
 	if err != nil {
 		return mapTurnErr(err)
 	}
-	saved, err := s.run(ctx, key, cancel, messageID, messageID, string(raw)).ToString()
+	reply, err := s.run(ctx, key, cancel, messageID, messageID, string(raw), stopID, member).AsStrSlice()
 	if err != nil {
 		return mapTurnErr(err)
 	}
-	if saved == "" {
-		return ErrTurnConflict
-	}
-	if saved == string(raw) {
-		return nil
-	}
-	accepted, err := decodeStop(saved)
+	return verifyCancelReply(reply, reason)
+}
+
+// AckAndInspect promotes the exact opening delivery and returns the resulting
+// queue in the same script. System controls never own a customer stream.
+func (s *TurnStore) AckAndInspect(ctx context.Context, l TurnLease, c TurnControl, startCommitIndex int64) (TurnSnapshot, error) {
+	args, err := controlArgs(l, c, false)
 	if err != nil {
-		return mapTurnErr(err)
+		return TurnSnapshot{}, err
 	}
-	if *accepted != reason {
-		return ErrTurnConflict
+	streamStart := ""
+	if c.Scope == ScopeClient && startCommitIndex >= 0 {
+		streamStart = strconv.FormatInt(startCommitIndex, 10)
 	}
-	return nil
+	return s.snapshot(ctx, l.TurnKey, ack, c.suffixes(), append(args, streamStart)...)
 }
 
-// Ack removes the committed input but keeps its identity across lease loss.
-func (s *TurnStore) Ack(ctx context.Context, l TurnLease, messageID string) error {
-	if messageID == "" {
-		return ErrTurnConflict
-	}
-	_, err := status(s.run(ctx, l.TurnKey, ack, messageID, l.Token, messageID, uuid.NewV4().String()))
-	return err
+// Consume settles a separate command, including a damaged entry without an active owner.
+func (s *TurnStore) Consume(ctx context.Context, l TurnLease, c TurnControl, result TurnResult) error {
+	return s.removeControl(ctx, l, c, consume, strconv.FormatInt(result.Clock, 10), result.Code, result.Notice)
 }
 
-// AckAndInspect atomically acknowledges messageID and returns the resulting TurnSnapshot in one round-trip.
-func (s *TurnStore) AckAndInspect(ctx context.Context, l TurnLease, messageID string) (TurnSnapshot, error) {
-	if messageID == "" {
-		return TurnSnapshot{}, ErrTurnConflict
-	}
-	fields, err := s.run(ctx, l.TurnKey, ackAndInspect, messageID, l.Token, messageID, uuid.NewV4().String()).AsStrSlice()
-	if err != nil {
-		return TurnSnapshot{}, mapTurnErr(err)
-	}
-	return decodeTurnSnapshot(fields)
-}
-
-// SealAndInspect atomically seals the turn against late stops or follow-ups (unless a stop
-// intent was already recorded) and returns the resulting TurnSnapshot in one round-trip.
-func (s *TurnStore) SealAndInspect(ctx context.Context, l TurnLease) (TurnSnapshot, error) {
-	fields, err := s.run(ctx, l.TurnKey, sealAndInspect, "", l.Token).AsStrSlice()
-	if err != nil {
-		return TurnSnapshot{}, mapTurnErr(err)
-	}
-	return decodeTurnSnapshot(fields)
-}
-
-// Consume settles a separate command without closing the current execution.
-func (s *TurnStore) Consume(ctx context.Context, l TurnLease, id string, result TurnResult) error {
-	_, err := s.settle(ctx, l, id, result, consume)
-	return err
-}
-
-// Join binds a committed queue head to the existing stream rather than copying
+// Join binds a committed client control to the existing stream rather than copying
 // its frames. The alias has its own one-day retry window.
-func (s *TurnStore) Join(ctx context.Context, l TurnLease, id string) error {
-	if id == "" {
+func (s *TurnStore) Join(ctx context.Context, l TurnLease, c TurnControl) error {
+	if c.Scope.normalized() != ScopeClient {
 		return ErrTurnConflict
 	}
-	_, err := status(s.run(ctx, l.TurnKey, join, id, l.Token, id, uuid.NewV4().String()))
+	return s.removeControl(ctx, l, c, join)
+}
+
+func (s *TurnStore) removeControl(ctx context.Context, l TurnLease, c TurnControl, script *rueidis.Lua, extra ...string) error {
+	args, err := controlArgs(l, c, script == consume)
+	if err != nil {
+		return err
+	}
+	_, err = status(s.runSuffixes(ctx, l.TurnKey, script, c.suffixes(), append(args, extra...)...))
 	return err
 }
 
-// Finish can also settle an initialization failure before Ack. Only idle state
-// expires quickly; active state carries a finite backstop TTL.
-func (s *TurnStore) Finish(ctx context.Context, l TurnLease, messageID string, result TurnResult) (bool, error) {
-	return s.settle(ctx, l, messageID, result, finish)
+func controlArgs(l TurnLease, c TurnControl, allowDamaged bool) ([]string, error) {
+	entry, delivery := decodeControl(c.Raw, c.Index, c.Version)
+	damaged := ""
+	switch {
+	case entry.Corrupted:
+		if !allowDamaged {
+			return nil, ErrTurnConflict
+		}
+		damaged = "envelope"
+	case c.Corrupted:
+		// Inspect matched the envelope but not its receipt. Recheck in Lua
+		// after the queue fence, before discarding the entry without a result.
+		entry.Corrupted = true
+		damaged = "mismatch"
+	}
+	if c.Index < 0 || c.Version < 0 || entry != c {
+		return nil, ErrTurnConflict
+	}
+	member, err := EncodeRecoveryMember(l.TurnKey)
+	if err != nil {
+		return nil, mapTurnErr(err)
+	}
+	return []string{
+		l.Token, member, strconv.FormatInt(c.Version, 10), strconv.Itoa(c.Index), c.Raw,
+		string(c.Scope), c.MessageID, delivery, strconv.FormatInt(c.ExpectedTurnClock, 10), damaged,
+	}, nil
 }
 
-func (s *TurnStore) settle(ctx context.Context, l TurnLease, id string, result TurnResult, script *rueidis.Lua) (bool, error) {
-	if id == "" {
+// FinishCancel settles a parked-turn cancellation when no current execution owner exists.
+func (s *TurnStore) FinishCancel(ctx context.Context, l TurnLease, stopID string, result TurnResult) (bool, error) {
+	member, err := EncodeRecoveryMember(l.TurnKey)
+	if err != nil {
+		return false, mapTurnErr(err)
+	}
+	return status(s.run(
+		ctx,
+		l.TurnKey,
+		finishCancel,
+		"",
+		l.Token,
+		stopID,
+		strconv.FormatInt(result.Clock, 10),
+		retentionSeconds,
+		member,
+		strconv.FormatInt(result.RevertClock, 10),
+	))
+}
+
+// Finish settles either an acknowledged owner (scope and ID only) or the
+// exact unacknowledged queue head that opened a standalone command.
+func (s *TurnStore) Finish(ctx context.Context, l TurnLease, c TurnControl, result TurnResult) (bool, error) {
+	if c.MessageID == "" || c.Index != 0 {
 		return false, ErrTurnConflict
 	}
-	return status(s.run(ctx, l.TurnKey, script, id, l.Token, id, uuid.NewV4().String(),
-		strconv.FormatInt(result.Clock, 10), result.Code, result.Notice, retentionSeconds))
+	if c.Corrupted {
+		if decoded, _ := decodeControl(c.Raw, c.Index, c.Version); decoded.Corrupted {
+			return false, ErrTurnConflict
+		}
+	}
+	member, err := EncodeRecoveryMember(l.TurnKey)
+	if err != nil {
+		return false, mapTurnErr(err)
+	}
+	return status(s.runSuffixes(ctx, l.TurnKey, finish, c.suffixes(), l.Token, c.MessageID, string(c.Scope.normalized()),
+		strconv.FormatInt(result.Clock, 10), result.Code, result.Notice, retentionSeconds,
+		member, strconv.FormatInt(result.RevertClock, 10), strconv.FormatInt(c.Version, 10), c.Raw, strconv.FormatBool(c.Corrupted)))
+}
+
+func decodeInspect(fields []string) (TurnSnapshot, error) {
+	const header = 10
+	if len(fields) < header {
+		return TurnSnapshot{}, mapTurnErr(errReply)
+	}
+	version, err := strconv.ParseInt(fields[4], 10, 64)
+	if err != nil || version < 0 {
+		return TurnSnapshot{}, mapTurnErr(errReply)
+	}
+	view := TurnSnapshot{
+		MessageID: fields[0],
+		Scope:     ControlDeduplicationScope(fields[7]),
+		Running:   fields[2] == "1",
+		Phase:     fields[3],
+		Version:   version,
+		Pending:   decodePendingControls(fields[header:], version),
+	}
+	if fields[1] != "" {
+		view.Cancel, err = decodeTurnCancel(fields[1], fields[5], fields[6], fields[8], fields[9])
+		if err != nil {
+			return TurnSnapshot{}, mapTurnErr(err)
+		}
+	}
+	return view, nil
+}
+
+func decodePendingControls(raw []string, version int64) []TurnControl {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]TurnControl, len(raw))
+	for i, entry := range raw {
+		out[i], _ = decodeControl(entry, i, version)
+	}
+	return out
+}
+
+func decodeControl(raw string, index int, version int64) (TurnControl, string) {
+	c := TurnControl{Raw: raw, Index: index, Version: version, Corrupted: true}
+	parts := strings.SplitN(raw, "\x00", 5)
+	if len(parts) < 4 || (parts[0] != string(ScopeClient) && parts[0] != string(ScopeSystem)) || parts[1] == "" || parts[2] == "" {
+		return c, ""
+	}
+	c.Scope, c.MessageID = ControlDeduplicationScope(parts[0]), parts[1]
+	if len(parts) == 5 {
+		c.Payload = parts[4]
+		clock, err := strconv.ParseInt(parts[3], 10, 64)
+		if err == nil && clock >= 0 && strconv.FormatInt(clock, 10) == parts[3] {
+			c.ExpectedTurnClock, c.Corrupted = clock, false
+		}
+	}
+	return c, parts[2]
+}
+
+func decodeTurnCancel(raw, stopID, cancelTarget, scope, commandID string) (*TurnCancel, error) {
+	reason, err := decodeStop(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &TurnCancel{
+		StopID:          cmp.Or(stopID, reason.StopCommandID),
+		CommandID:       commandID,
+		TargetMessageID: cancelTarget,
+		TargetScope:     ControlDeduplicationScope(scope).normalized(),
+		Reason:          *reason,
+	}, nil
+}
+
+func decodeActiveSessions(ids []uuid.UUID, replies []rueidis.RedisResult) (map[uuid.UUID]bool, error) {
+	active := make(map[uuid.UUID]bool, len(ids))
+	for i, id := range ids {
+		queueLen, queueErr := replies[3*i].AsInt64()
+		if queueErr != nil {
+			return nil, mapTurnErr(queueErr)
+		}
+		hasCurrent, currentErr := replies[3*i+1].AsInt64()
+		if currentErr != nil {
+			return nil, mapTurnErr(currentErr)
+		}
+		hasCancel, cancelErr := replies[3*i+2].AsInt64()
+		if cancelErr != nil {
+			return nil, mapTurnErr(cancelErr)
+		}
+		active[id] = queueLen > 0 || hasCurrent > 0 || hasCancel > 0
+	}
+	return active, nil
+}
+
+func verifyCancelReply(reply []string, requested domain.CompletedFailurePayload) error {
+	if len(reply) == 0 {
+		return mapTurnErr(errReply)
+	}
+	switch reply[0] {
+	case replyConflict:
+		return ErrTurnConflict
+	case "accepted":
+		return nil
+	case "existing":
+		if len(reply) < 2 {
+			return mapTurnErr(errReply)
+		}
+		accepted, err := decodeStop(reply[1])
+		if err != nil {
+			return mapTurnErr(err)
+		}
+		if accepted.Kind != requested.Kind || accepted.AbortReason != requested.AbortReason || accepted.Message != requested.Message {
+			return ErrTurnConflict
+		}
+		if requested.StopCommandID != "" && len(reply) >= 3 && reply[2] != "" && reply[2] != requested.StopCommandID {
+			return ErrTurnConflict
+		}
+		return nil
+	default:
+		return mapTurnErr(errReply)
+	}
 }
 
 func decodeStop(raw string) (*domain.CompletedFailurePayload, error) {

@@ -5,19 +5,114 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"log/slog"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+	"uuid"
 
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/watchdog"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 )
+
+type (
+	noopTenantTx          struct{}
+	noopWakeupEnqueuer    struct{}
+	blockingRecoveryStore struct {
+		started        chan struct{}
+		unblock        chan struct{}
+		ctxCanceled    chan struct{}
+		respectCtxDone bool
+		cleanupDelay   time.Duration
+		probeExited    atomic.Bool
+	}
+)
+
+func (*blockingRecoveryStore) ScanBucketDueRecoveryAfter(context.Context, uint8, time.Time, *store.RecoveryCursor, int) ([]store.RecoveryDueEntry, error) {
+	return nil, nil
+}
+
+func (b *blockingRecoveryStore) ScanDueRecovery(ctx context.Context, _ time.Time, _ int) ([]store.RecoveryDueEntry, error) {
+	defer b.probeExited.Store(true)
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	if b.respectCtxDone {
+		<-ctx.Done()
+		if b.cleanupDelay > 0 {
+			time.Sleep(b.cleanupDelay)
+		}
+		return nil, ctx.Err()
+	}
+	select {
+	case <-b.unblock:
+		return nil, nil
+	case <-ctx.Done():
+		if b.ctxCanceled != nil {
+			select {
+			case b.ctxCanceled <- struct{}{}:
+			default:
+			}
+		}
+		<-b.unblock
+		return nil, ctx.Err()
+	}
+}
+
+func (*blockingRecoveryStore) ClaimDueRecovery(context.Context, store.TurnKey, store.RecoveryClaimOptions) (store.RecoveryClaimResult, error) {
+	return store.RecoveryClaimResult{}, nil
+}
+
+func (*blockingRecoveryStore) ApplyRecoveryClaim(context.Context, store.RecoveryClaim, store.RecoveryDecision) (store.RecoveryApplyResult, error) {
+	return store.RecoveryApplyResult{}, nil
+}
+
+func (*blockingRecoveryStore) RemoveRecoveryMember(context.Context, uint8, string) error {
+	return nil
+}
+
+func (noopTenantTx) WithinTenantTx(context.Context, uuid.UUID, *db.TxOptions, func(context.Context, db.Tx) error) error {
+	return nil
+}
+
+func (noopTenantTx) WithinTenantRead(context.Context, uuid.UUID, func(context.Context, db.Reader) error) error {
+	return nil
+}
+
+func (noopWakeupEnqueuer) Insert(context.Context, kerneljobs.JobArgs, *kerneljobs.InsertOpts) (kerneljobs.InsertResult, error) {
+	return kerneljobs.InsertResult{}, nil
+}
+
+func (noopWakeupEnqueuer) InsertTx(context.Context, db.WriteTx, kerneljobs.JobArgs, *kerneljobs.InsertOpts) (kerneljobs.InsertResult, error) {
+	return kerneljobs.InsertResult{}, nil
+}
+
+func (noopWakeupEnqueuer) InsertMany(context.Context, []kerneljobs.BatchItem) (kerneljobs.BatchResult, error) {
+	return kerneljobs.BatchResult{}, nil
+}
+
+func (noopWakeupEnqueuer) InsertManyTx(context.Context, db.WriteTx, []kerneljobs.BatchItem) (kerneljobs.BatchResult, error) {
+	return kerneljobs.BatchResult{}, nil
+}
 
 func TestDrainWakeupLifecycle(t *testing.T) {
 	t.Parallel()
@@ -262,6 +357,462 @@ func TestDrainWakeupLifecycle(t *testing.T) {
 			t.Fatalf("expected already-expired DeadlineExceeded contexts after budget exhaustion, got force=%v turns=%v", forceErr, turnsErr)
 		}
 	})
+
+	t.Run("watchdog_drain_respects_tight_caller_deadline", func(t *testing.T) {
+		t.Parallel()
+
+		tightCtx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
+		defer cancel()
+		callerDeadline, _ := tightCtx.Deadline()
+
+		var stopDL time.Time
+		var stopCalls int
+		drainer := NewOrderedAgentDrainStop(func(stopCtx context.Context) error {
+			stopCalls++
+			stopDL, _ = stopCtx.Deadline()
+			return nil
+		}, func(ctx context.Context) error { return ctx.Err() }, 15*time.Second, nil)
+		drainer.Start(tightCtx)
+		if err := drainer.Wait(t.Context()); err != nil {
+			t.Fatalf("ordered drain with tight deadline = %v, want nil", err)
+		}
+		if stopCalls != 1 || stopDL.IsZero() || stopDL.After(callerDeadline) {
+			t.Fatalf("expected 1 stop call bounded by caller deadline %v, got calls=%d dl=%v", callerDeadline, stopCalls, stopDL)
+		}
+	})
+
+	t.Run("watchdog_drain_expired_ctx_passes_expired_context", func(t *testing.T) {
+		t.Parallel()
+
+		expiredCtx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		var stopCalls int
+		var stopCtxErr error
+		drainer := NewOrderedAgentDrainStop(func(c context.Context) error {
+			stopCalls++
+			stopCtxErr = c.Err()
+			return c.Err()
+		}, func(ctx context.Context) error { return ctx.Err() }, 5*time.Second, nil)
+		drainer.Start(expiredCtx)
+		if err := drainer.Wait(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want DeadlineExceeded", err)
+		}
+		if stopCalls != 1 || !errors.Is(stopCtxErr, context.DeadlineExceeded) {
+			t.Fatalf("expected 1 stop call with expired context, got calls=%d err=%v", stopCalls, stopCtxErr)
+		}
+	})
+}
+
+func TestWatchdogConfigValidationAndModuleDecoupling(t *testing.T) {
+	t.Parallel()
+
+	def := DefaultWatchdogConfig()
+	if err := def.Validate(); err != nil {
+		t.Fatalf("DefaultWatchdogConfig().Validate() = %v, want nil", err)
+	}
+	if public.DefaultWakeupRiverSchema != "agentcore_jobs" {
+		t.Fatalf("unexpected wakeup schema %q", public.DefaultWakeupRiverSchema)
+	}
+	if def.BaseBackoff != 15*time.Second {
+		t.Fatalf("default BaseBackoff = %v, want 15s", def.BaseBackoff)
+	}
+
+	if _, ok := reflect.TypeFor[WatchdogConfig]().FieldByName("WakeupRiverSchema"); ok {
+		t.Fatal("WatchdogConfig must not permit a wakeup schema override")
+	}
+
+	badBackoff := def
+	badBackoff.BaseBackoff = 10 * time.Second
+	badBackoff.MaxBackoff = 5 * time.Second
+	if err := badBackoff.Validate(); err == nil {
+		t.Fatal("expected max_backoff < base_backoff to fail WatchdogConfig.Validate")
+	}
+
+	boundary := def
+	boundary.WakeupMaxAttempts = maxWakeupAttempts
+	boundary.MaxBackoff = store.SessionSafetyTTL/2 - boundary.Interval - boundary.ProbeTimeout
+	boundary.ClaimTTL = boundary.ProbeTimeout + time.Millisecond
+	if err := boundary.Validate(); err != nil {
+		t.Fatalf("exact safety window and one extra claim millisecond must be valid: %v", err)
+	}
+
+	for name, mutate := range map[string]func(*WatchdogConfig){
+		"zero_wakeup_attempts":           func(c *WatchdogConfig) { c.WakeupMaxAttempts = 0 },
+		"too_many_wakeup_attempts":       func(c *WatchdogConfig) { c.WakeupMaxAttempts = maxWakeupAttempts + 1 },
+		"max_backoff_exceeds_safety_ttl": func(c *WatchdogConfig) { c.MaxBackoff = 3 * time.Hour },
+		"interval_exceeds_safety_ttl":    func(c *WatchdogConfig) { c.Interval = 2 * time.Hour },
+		"base_backoff_exceeds_window":    func(c *WatchdogConfig) { c.BaseBackoff = 2 * time.Hour; c.MaxBackoff = 2 * time.Hour },
+		"probe_timeout_exceeds_window":   func(c *WatchdogConfig) { c.ProbeTimeout = 2 * time.Hour },
+		"claim_ttl_exceeds_window":       func(c *WatchdogConfig) { c.ClaimTTL = 3 * time.Hour },
+		"zero_claim_ttl":                 func(c *WatchdogConfig) { c.ClaimTTL = 0 },
+		"claim_expires_before_probe":     func(c *WatchdogConfig) { c.ClaimTTL = c.ProbeTimeout - time.Second },
+		"claim_expires_with_probe":       func(c *WatchdogConfig) { c.ClaimTTL = c.ProbeTimeout },
+		"claim_truncated_to_probe":       func(c *WatchdogConfig) { c.ClaimTTL = c.ProbeTimeout + time.Nanosecond },
+		"combined_window_exceeds_1h":     func(c *WatchdogConfig) { c.MaxBackoff = boundary.MaxBackoff + time.Nanosecond },
+		"duration_overflow":              func(c *WatchdogConfig) { c.MaxBackoff = time.Duration(1<<63 - 1) },
+	} {
+		t.Run("rejects_"+name, func(t *testing.T) {
+			t.Parallel()
+			cfg := def
+			mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("expected %s to fail WatchdogConfig.Validate", name)
+			}
+			if _, err := NewWatchdog(cfg, nil, WatchdogDependencies{}); err == nil {
+				t.Fatalf("NewWatchdog accepted %s", name)
+			}
+		})
+	}
+
+	// No caller may inject a public, mismatched or unverifiable queue.
+	for f := range reflect.TypeFor[WatchdogDependencies]().Fields() {
+		if f.Type.Implements(reflect.TypeFor[kerneljobs.Enqueuer]()) || f.Name == "WakeupEnqueuer" {
+			t.Fatalf("WatchdogDependencies must not accept an external enqueuer: %s", f.Name)
+		}
+	}
+
+	// Offline wiring succeeds without LLM keys, wire clients, or live pools,
+	// and Start fails closed when live dependencies are omitted.
+	offlineMod, err := NewWatchdog(DefaultWatchdogConfig(), nil, WatchdogDependencies{})
+	if err != nil {
+		t.Fatalf("NewWatchdog offline: %v", err)
+	}
+	if offlineMod.Configured() {
+		t.Fatal("expected offline WatchdogModule.Configured() = false")
+	}
+	if offlineMod.Ready() {
+		t.Fatal("offline watchdog must not be ready")
+	}
+	if _, startErr := offlineMod.Start(t.Context(), time.Second); startErr == nil {
+		t.Fatal("expected offline WatchdogModule.Start to fail when dependencies are absent")
+	}
+	if closeErr := offlineMod.Close(); closeErr != nil {
+		t.Fatalf("offline WatchdogModule.Close: %v", closeErr)
+	}
+
+	// Structural proof: agentsession.Module must have zero Watchdog fields.
+	modType := reflect.TypeFor[Module]()
+	for f := range modType.Fields() {
+		if strings.Contains(strings.ToLower(f.Name), "watchdog") || strings.Contains(strings.ToLower(f.Type.String()), "watchdog") {
+			t.Fatalf("agentsession.Module must not embed Watchdog, found field %s (%s)", f.Name, f.Type)
+		}
+	}
+
+	// Worker module only exposes runner/River worker plumbing, never Watchdog.
+	workerMod := New(DefaultConfig(), Dependencies{
+		Worker:         true,
+		TenantTx:       noopTenantTx{},
+		WakeupEnqueuer: noopWakeupEnqueuer{},
+	})
+	t.Cleanup(func() { _ = workerMod.Close() })
+	if workerMod.Operator() != nil {
+		t.Fatal("expected worker module to have nil Operator")
+	}
+	goroutinesBefore := runtime.NumGoroutine()
+	if err := workerMod.Close(); err != nil {
+		t.Fatalf("workerMod.Close: %v", err)
+	}
+	if runtime.NumGoroutine() > goroutinesBefore+2 {
+		t.Fatalf("unexpected goroutine growth after worker module close: before=%d after=%d", goroutinesBefore, runtime.NumGoroutine())
+	}
+}
+
+func newTestWatchdogModule(blk *blockingRecoveryStore) *WatchdogModule {
+	wd := watchdog.New(
+		blk,
+		func(context.Context, store.RecoveryClaim) (watchdog.RecoverySnapshot, error) {
+			return watchdog.RecoverySnapshot{}, nil
+		},
+		func(context.Context, domain.WakeupRequest) error { return nil },
+		watchdog.Config{Interval: time.Minute},
+	)
+	return &WatchdogModule{watchdog: wd}
+}
+
+func TestWatchdogModuleReadinessFollowsDiscovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		blk := &blockingRecoveryStore{started: make(chan struct{}, 1), unblock: make(chan struct{})}
+		mod := newTestWatchdogModule(blk)
+		if !mod.Configured() || mod.Ready() {
+			t.Fatal("configured watchdog must wait for the first successful sweep")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if err := mod.StartRunner(ctx); err != nil {
+			t.Fatal(err)
+		}
+		<-blk.started
+		if mod.Ready() {
+			t.Fatal("blocked first sweep reported ready")
+		}
+		close(blk.unblock)
+		synctest.Wait()
+		if !mod.Ready() {
+			t.Fatal("successful discovery did not make the loop ready")
+		}
+		if err := mod.StartRunner(ctx); err == nil {
+			t.Fatal("duplicate start succeeded")
+		}
+		cancel()
+		synctest.Wait()
+		if !mod.Ready() {
+			t.Fatal("signal cancellation bypassed the ordered drain")
+		}
+		if err := mod.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if mod.Ready() {
+			t.Fatal("stopped watchdog reported ready")
+		}
+	})
+}
+
+func TestWatchdogModuleCloseDoesNotExtendBudgetAfterStop(t *testing.T) {
+	blk := &blockingRecoveryStore{started: make(chan struct{}, 1), unblock: make(chan struct{})}
+	mod := newTestWatchdogModule(blk)
+	t.Cleanup(func() {
+		close(blk.unblock)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+		defer cancel()
+		if err := mod.Stop(ctx); err != nil {
+			t.Fatalf("Stop after release: %v", err)
+		}
+	})
+	drainer, err := mod.Start(t.Context(), 40*time.Millisecond)
+	if err != nil {
+		t.Fatalf("WatchdogModule.Start: %v", err)
+	}
+	select {
+	case <-blk.started:
+	case <-time.After(time.Second):
+		t.Fatal("blocked sweep did not start within 1s")
+	}
+
+	// Explicit drain hits the short 40ms drainTimeout cleanly.
+	stopStart := time.Now()
+	if stopErr := drainer.Wait(t.Context()); !errors.Is(stopErr, context.DeadlineExceeded) {
+		t.Fatalf("drainer.Wait = %v, want DeadlineExceeded", stopErr)
+	}
+	if elapsed := time.Since(stopStart); elapsed > 500*time.Millisecond {
+		t.Fatalf("short drain took %v, want ~40ms", elapsed)
+	}
+	// An earlier timeout must not make later Stop calls report a false success.
+	retryCtx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := mod.Stop(retryCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second Stop while sweep is blocked = %v, want DeadlineExceeded", err)
+	}
+
+	// Deferred Close after explicit Stop must return immediately without a fresh 5s wait.
+	closeStart := time.Now()
+	if closeErr := mod.Close(); closeErr != nil {
+		t.Fatalf("mod.Close after explicit Stop = %v, want nil", closeErr)
+	}
+	if closeElapsed := time.Since(closeStart); closeElapsed > 100*time.Millisecond {
+		t.Fatalf("mod.Close blocked for %v after explicit Stop; expected immediate no-op", closeElapsed)
+	}
+
+	// Close() before Start() must transition to stopped and reject any subsequent Start() without spawning goroutines.
+	modClosedFirst := newTestWatchdogModule(blk)
+	beforeG := runtime.NumGoroutine()
+	if err := modClosedFirst.Close(); err != nil {
+		t.Fatalf("modClosedFirst.Close: %v", err)
+	}
+	if _, err := modClosedFirst.Start(t.Context(), time.Second); !errors.Is(err, ErrWatchdogStopped) {
+		t.Fatalf("Start after Close = %v, want ErrWatchdogStopped", err)
+	}
+	if err := modClosedFirst.StartRunner(t.Context()); !errors.Is(err, ErrWatchdogStopped) {
+		t.Fatalf("StartRunner after Close = %v, want ErrWatchdogStopped", err)
+	}
+	runtime.Gosched()
+	if afterG := runtime.NumGoroutine(); afterG > beforeG+2 {
+		t.Fatalf("unexpected goroutine growth after Close -> Start rejection: before=%d after=%d", beforeG, afterG)
+	}
+}
+
+func TestWorkerSourceFilesNeverImportOrInvokeWatchdog(t *testing.T) {
+	t.Parallel()
+
+	fset := token.NewFileSet()
+	for _, filename := range []string{"config.go", "module.go", "wakeup_config.go", "wakeups.go"} {
+		file, err := parser.ParseFile(fset, filepath.Clean(filename), nil, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("parse %s: %v", filename, err)
+		}
+		for _, imp := range file.Imports {
+			pathVal, unqErr := strconv.Unquote(imp.Path.Value)
+			if unqErr != nil {
+				t.Fatalf("unquote import in %s: %v", filename, unqErr)
+			}
+			if strings.Contains(pathVal, "/watchdog") {
+				t.Fatalf("%s must not import watchdog package %q", filename, pathVal)
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && strings.Contains(strings.ToLower(id.Name), "watchdog") {
+				pos := fset.Position(id.Pos())
+				t.Fatalf("%s:%d must not reference watchdog identifier %q", filename, pos.Line, id.Name)
+			}
+			return true
+		})
+	}
+}
+
+func TestNewOrderedAgentDrainStopWithRealWatchdogLifecycle(t *testing.T) {
+	t.Run("responsive_probe_exits_completely_before_agent_stop", func(t *testing.T) {
+		blk := &blockingRecoveryStore{
+			started:        make(chan struct{}, 1),
+			unblock:        make(chan struct{}),
+			respectCtxDone: true,
+			cleanupDelay:   15 * time.Millisecond,
+		}
+		mod := newTestWatchdogModule(blk)
+
+		beforeG := runtime.NumGoroutine()
+		if err := mod.StartRunner(t.Context()); err != nil {
+			t.Fatalf("WatchdogModule.StartRunner: %v", err)
+		}
+		select {
+		case <-blk.started:
+		case <-time.After(time.Second):
+			t.Fatal("real Watchdog sweep did not start")
+		}
+
+		var agentStarted atomic.Bool
+		var probeExitedBeforeAgent atomic.Bool
+		var loopDoneBeforeAgent atomic.Bool
+		agentStop := func(stopCtx context.Context) error {
+			agentStarted.Store(true)
+			probeExitedBeforeAgent.Store(blk.probeExited.Load())
+			select {
+			case <-mod.Done():
+				loopDoneBeforeAgent.Store(true)
+			default:
+			}
+			return stopCtx.Err()
+		}
+
+		sigCtx, cancelSig := context.WithCancel(t.Context())
+		cancelSig()
+		ordered := NewOrderedAgentDrainStop(mod.Stop, agentStop, 250*time.Millisecond, nil)
+		if drainErr := ordered.Wait(sigCtx); drainErr != nil {
+			t.Fatalf("ordered.Wait(responsive probe) = %v, want nil", drainErr)
+		}
+		if !agentStarted.Load() || !probeExitedBeforeAgent.Load() || !loopDoneBeforeAgent.Load() {
+			t.Fatalf("expected Watchdog sweep goroutine to exit before agentStop: agentStarted=%t probeExited=%t loopDone=%t",
+				agentStarted.Load(), probeExitedBeforeAgent.Load(), loopDoneBeforeAgent.Load())
+		}
+		select {
+		case <-mod.Done():
+		default:
+			t.Fatal("WatchdogModule.Done() must be closed once responsive ordered drain returns")
+		}
+		assertNoWatchdogGoroutineLeak(t, beforeG)
+	})
+
+	t.Run("unresponsive_probe_exhausts_budget_cancels_watchdog_triggers_agent_stop_and_reports_timeout", func(t *testing.T) {
+		blk := &blockingRecoveryStore{
+			started:     make(chan struct{}, 1),
+			unblock:     make(chan struct{}),
+			ctxCanceled: make(chan struct{}, 1),
+		}
+		mod := newTestWatchdogModule(blk)
+
+		beforeG := runtime.NumGoroutine()
+		if err := mod.StartRunner(t.Context()); err != nil {
+			t.Fatalf("WatchdogModule.StartRunner: %v", err)
+		}
+		select {
+		case <-blk.started:
+		case <-time.After(time.Second):
+			t.Fatal("real Watchdog sweep did not start")
+		}
+
+		var agentTriggered atomic.Bool
+		var agentSawExpired atomic.Bool
+		agentStop := func(stopCtx context.Context) error {
+			agentTriggered.Store(true)
+			agentSawExpired.Store(errors.Is(stopCtx.Err(), context.DeadlineExceeded))
+			return nil
+		}
+
+		sigCtx, cancelSig := context.WithCancel(t.Context())
+		cancelSig()
+		ordered := NewOrderedAgentDrainStop(mod.Stop, agentStop, 40*time.Millisecond, nil)
+		drainErr := ordered.Wait(sigCtx)
+		if !errors.Is(drainErr, context.DeadlineExceeded) {
+			t.Fatalf("ordered.Wait(unresponsive probe) = %v, want DeadlineExceeded", drainErr)
+		}
+		select {
+		case <-blk.ctxCanceled:
+		case <-time.After(time.Second):
+			t.Fatal("expected Watchdog loop context to be canceled when budget expired")
+		}
+		if !agentTriggered.Load() || !agentSawExpired.Load() {
+			t.Fatalf("expected agentStop fallback after budget exhaustion: triggered=%t sawExpired=%t",
+				agentTriggered.Load(), agentSawExpired.Load())
+		}
+		select {
+		case <-mod.Done():
+			t.Fatal("WatchdogModule.Done() should remain open while probe is still blocked")
+		default:
+		}
+
+		// Release the stuck probe, explicitly synchronize on WatchdogModule.Done(), and verify
+		// zero residual Watchdog/drain goroutines with exact goroutine count parity.
+		close(blk.unblock)
+		select {
+		case <-mod.Done():
+		case <-time.After(time.Second):
+			t.Fatal("WatchdogModule.Done() did not close after unblocking stuck probe")
+		}
+		if !blk.probeExited.Load() {
+			t.Fatal("unblocked probe goroutine did not exit before Done() closed")
+		}
+		assertNoWatchdogGoroutineLeak(t, beforeG)
+	})
+}
+
+func assertNoWatchdogGoroutineLeak(t *testing.T, beforeG int) {
+	t.Helper()
+	markers := []string{
+		"service/harness/watchdog.(*Watchdog).",
+		".(*WatchdogModule).Stop(",
+		".NewOrderedAgentDrainStop.func",
+		"(*DrainStop).Start.func",
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		stacks := allGoroutineStacks()
+		leakedMarker := ""
+		for _, marker := range markers {
+			if strings.Contains(stacks, marker) {
+				leakedMarker = marker
+				break
+			}
+		}
+		curG := runtime.NumGoroutine()
+		if leakedMarker == "" && curG <= beforeG {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("goroutine leak detected: count=%d before=%d leakedMarker=%q\nstacks:\n%s",
+				curG, beforeG, leakedMarker, stacks)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func allGoroutineStacks() string {
+	buf := make([]byte, 64*1024)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return string(buf[:n])
+		}
+		buf = make([]byte, len(buf)*2)
+	}
 }
 
 func TestDrainWakeupLifecycleThreePhaseDeterministic(t *testing.T) {

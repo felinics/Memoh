@@ -2,10 +2,19 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+)
+
+var (
+	// ErrDispatchYielded returns control to the turn loop before sending a request.
+	ErrDispatchYielded = errors.New("agentcore: model dispatch yielded to pending controls")
+	// ErrDispatchCheckFailed marks a transient coordination failure during pre-dispatch
+	// verification so the runner hands off instead of recording a synthetic failure.
+	ErrDispatchCheckFailed = errors.New("agentcore: pre-dispatch coordination check failed")
 )
 
 // DeltaHandler pairs a provisional model event with the history head at dispatch.
@@ -41,6 +50,12 @@ type ProviderTurn struct {
 	LoadPrefix func(context.Context, *WorkspaceCwd) (string, error)
 	// ResolveMedia resolves storage keys in one tenant-scoped batch to data or public URLs.
 	ResolveMedia func(context.Context, uuid.UUID, []string) (map[string]string, error)
+	// BeforeModelDispatch checks ownership, cancellation and pending controls
+	// before each inference attempt, including retries and replay.
+	BeforeModelDispatch func(context.Context) error
+	// BeforeCompactionDispatch optionally verifies lease ownership and cancellation before
+	// sending a compaction summary request without yielding to queued controls.
+	BeforeCompactionDispatch func(context.Context) error
 	// BeforeTerminalCommit optionally seals Redis coordination before committing a terminal
 	// Completed.Success output. When it returns closeTurn=true, the commit transaction closes
 	// turn_open atomically in the same PostgreSQL write.

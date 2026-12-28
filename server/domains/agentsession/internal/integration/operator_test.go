@@ -31,8 +31,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
 
-// The worker commits the opening input before Redis Ack. Hold later writes
-// outside the transaction so observers can read that same head on both sides.
+// The worker commits the opening input before Redis Ack. Hold the model
+// response before the close seal so observers can still submit a follow-up.
 type openingGate struct {
 	db.TenantTransactor
 	started                 atomic.Bool
@@ -43,7 +43,6 @@ func openOperator(t *testing.T, ac authctx.AuthContext) (*agentsession.Module, *
 	t.Helper()
 	testDB, pools, _ := openTestEnv(t)
 	cache := redistest.Connect(t).NewClient(t)
-	upstream := newMockResponsesProbeServer(t)
 	cfg := agentsession.DefaultConfig()
 	cfg.AllowInsecureCustomBaseURL = true
 	wakeups := agentsession.DefaultWakeupConfig()
@@ -59,6 +58,7 @@ func openOperator(t *testing.T, ac authctx.AuthContext) (*agentsession.Module, *
 		ack:              make(chan struct{}),
 		advance:          make(chan struct{}),
 	}
+	upstream := newMockResponsesProbeServer(t, gate.advance)
 	module := func(pool *db.Pool, worker bool) *agentsession.Module {
 		t.Helper()
 		queue, err := jobs.NewEnqueuer(pool, jobs.WithSchema(wakeups.WakeupRiverSchema))
@@ -362,12 +362,7 @@ func TestOperatorStopBeforeAck(t *testing.T) {
 
 func (g *openingGate) WithinTenantTx(ctx context.Context, tenant uuid.UUID, opts *db.TxOptions, fn func(context.Context, db.Tx) error) error {
 	if g.started.Swap(true) {
-		select {
-		case <-g.advance:
-			return g.TenantTransactor.WithinTenantTx(ctx, tenant, opts, fn)
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		return g.TenantTransactor.WithinTenantTx(ctx, tenant, opts, fn)
 	}
 	if err := g.TenantTransactor.WithinTenantTx(ctx, tenant, opts, fn); err != nil {
 		return err

@@ -201,12 +201,19 @@ iam:
       dir: "/var/lib/memoh/avatars"
 ```
 
-`memoh-oss` runs 24 shared platform River worker slots by default. Embedded AgentCore session wakeup execution (`agent_worker.enabled`) defaults to `false`, so enabling Redis alone for shared rate limiting or OAuth state keeps existing 24-slot pool sizing valid (`db.max_conns: 28` needs no change).
+`memoh-oss` runs 24 shared River worker slots by default. Enabling Redis alone does not start the embedded agent worker or require changing `db.max_conns: 28`.
 
-When you opt in to embedded AgentCore wakeup execution (`agent_worker.enabled: true`, which requires `redis.addrs`), the isolated `agentcore_jobs` worker adds `agent_worker.wakeup_workers` slots (default `16`). Startup validates pool headroom for each configured pool:
+To enable the embedded worker and watchdog, set `agent_worker.enabled: true` and configure `redis.addrs`. They use the first configured DSN in this order: `agent_worker_db.dsn`, `worker_db.dsn`, `db.dsn`.
 
-- Single-DSN deployments outside dev share `db` between HTTP requests and River workers (`db.max_conns >= ceil(total_workers * 0.6) + 8`): `23` by default (even with Redis enabled), or `32` when `agent_worker.enabled: true` shares `db` at default concurrency.
-- Deployments with a separate `worker_db` pool require `worker_db.max_conns >= ceil(platform_workers * 0.6)` (`15` for the default 24 platform slots). When `agent_worker.enabled: true`, either configure a dedicated `agent_worker_db` pool (`agent_worker_db.max_conns >= ceil(wakeup_workers * 0.6)`, `10` for 16 slots) or size the shared `worker_db` for all 40 slots (`24`).
+Use `role_worker` for a dedicated worker pool. The watchdog checks each claimed session within its tenant in PostgreSQL.
+
+The watchdog finds interrupted turns only through the Redis recovery index. If you lose that index, the watchdog cannot rediscover those turns from PostgreSQL. Committed conversation history remains available.
+
+The isolated `agentcore_jobs` worker adds `agent_worker.wakeup_workers` slots (default `16`). Startup also checks pool capacity:
+
+- A shared `db` pool needs `db.max_conns >= ceil(total_workers * 0.6) + 8` outside development. At default concurrency, set at least `23` without the agent worker or `32` with it.
+- A separate `worker_db` needs `worker_db.max_conns >= ceil(platform_workers * 0.6)`. Set at least `15` for 24 platform slots or `24` if all 40 worker slots share this pool.
+- A dedicated `agent_worker_db` needs `agent_worker_db.max_conns >= ceil(wakeup_workers * 0.6)`. Set at least `10` for 16 wakeup slots.
 
 ### Check worker settings before upgrading
 
@@ -337,13 +344,13 @@ A tenant API key or personal access token needs `workspace:team` alongside the r
 
 ## Production hardening with separate PostgreSQL 18 roles
 
-For multi-tenant or high-assurance production deployments, split database access into dedicated PostgreSQL 18 roles as shown in [`deploy/dev/postgres/init-roles.sql`](../deploy/dev/postgres/init-roles.sql). Every runtime role is `NOSUPERUSER NOBYPASSRLS`, and tenant tables enforce `ENABLE` and `FORCE ROW LEVEL SECURITY`. `memoh-oss` uses three login pools and one scoped read-only role:
+For multi-tenant or high-assurance production deployments, split database access into dedicated PostgreSQL 18 roles as shown in [`deploy/dev/postgres/init-roles.sql`](../deploy/dev/postgres/init-roles.sql). Every runtime role is `NOSUPERUSER NOBYPASSRLS`, and tenant tables enforce `ENABLE` and `FORCE ROW LEVEL SECURITY`. `memoh-oss` uses three login roles and one scoped read-only role:
 
 | Role | Config block | Purpose |
 | --- | --- | --- |
 | `role_migrator` | `migrator.dsn` | Schema DDL owner that runs Goose and River migrations on startup or in a dedicated init job. |
 | `role_app_tenant` | `db.dsn` | Public API connection pool constrained by transaction-local `app.tenant_id` and `app.actor_id` RLS policies. |
-| `role_worker` | `worker_db.dsn` | Background River workers (`domain_events`, `default`, `scheduler`, `maintenance`). |
+| `role_worker` | `worker_db.dsn` and optional `agent_worker_db.dsn` | Background River workers and tenant-scoped session recovery. |
 | `role_system_ro` | Granted `INHERIT FALSE` to `role_worker` (`NOLOGIN`) | Scoped `SET LOCAL ROLE role_system_ro` inside `READ ONLY` transactions for cross-tenant background scans and event consumers. Excludes `password_hash`. |
 
 Assign a unique random password to each login role and enforce `sslmode=verify-full` (or your managed PostgreSQL CA policy).
@@ -459,14 +466,16 @@ Inject secrets with `MEMOH_*_FILE` environment variables pointing to mounted sec
 - Both `diagnostics.pprof_enabled` (bound to loopback `diagnostics.pprof_addr`, default `127.0.0.1:6060`) and per-listener `grpc_reflection_enabled` stay disabled by default. Public gRPC reflection is rejected outside dev.
 - Built with Go 1.27, TLS 1.3 connections prioritize `X25519MLKEM768` hybrid post-quantum key exchange with compatible peers. They also negotiate `X25519`, `CurveP256`, and `CurveP384` with standard reverse proxies (Envoy, Nginx, Caddy).
 - On `SIGTERM` or `SIGINT`, `/readyz` returns `503` immediately. Drain hooks release open-ended session observations. The platform River worker drains (`worker.drain_timeout`, default `15s`) in parallel with HTTP. HTTP listeners wait `drain_delay` (default `3s`) for load balancers to stop routing, then shut down within `shutdown_timeout` (default `20s`). Background collectors stop next, and Redis and PostgreSQL pools close last.
-- If `agent_worker.enabled` is `true`, the isolated AgentCore worker drains in parallel within `agent_worker.drain_timeout` (default `15s`). It stops intake and lets active turns finish, reserving `agent_worker.turn_handoff_timeout` for lease release and wakeup dispatch. The reserve defaults to the smaller of `5s` and the drain timeout. An explicit value must be positive and no larger than the drain timeout. It does not change normal recovery timeouts.
+- If `agent_worker.enabled` is `true`, the watchdog and isolated AgentCore worker share `agent_worker.drain_timeout` (default `15s`). The watchdog stops first. The worker then stops intake and lets active turns finish, reserving `agent_worker.turn_handoff_timeout` for lease release and wakeup dispatch. The reserve defaults to the smaller of `5s` and the drain timeout. An explicit value must be positive and no larger than the drain timeout. It does not change normal recovery timeouts.
 - Check `agent_worker_drained` for the final result. `handed_off` confirms wakeup dispatch, not completion of the next turn. On `failed` or `timeout`, check the lease, pending input and wakeup queue. Lease expiration alone does not guarantee another wakeup.
 
 ## Backup, point-in-time recovery, and failed migrations
 
 PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `agent_*`, `llm_*`, `sys_*`, `river_*`, `goose_db_version`, plus `agentcore_jobs.river_*`). When avatar storage is enabled, back up either the local `memoh_data` volume (`iam.avatar_storage.local.dir`) or each configured S3 bucket as well. Redis stores only ephemeral rate limits, control intents, and ceremony state.
 
-**Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Flush Redis instead so caches and pending ceremonies cannot diverge from restored database state.
+**Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Stale leases, caches, and pending ceremonies may conflict with the restored database.
+
+Restoring without the Redis recovery index leaves turns that were open at the restore point without an owner. Those conversations may reject new messages and stop requests. Read the committed history and continue in a new conversation.
 
 ### Recommended backup baseline
 
@@ -479,7 +488,7 @@ For production instances, enable continuous WAL archiving alongside encrypted da
 1. Restore your snapshot and WAL archive into a new PostgreSQL 18 instance.
 2. In multi-role deployments, verify that every runtime role is `NOSUPERUSER NOBYPASSRLS` and that `role_system_ro` is granted to `role_worker` with `INHERIT FALSE`. Confirm tenant tables retain `ENABLE` and `FORCE ROW LEVEL SECURITY` and exclude `password_hash` from read-only roles on `public.iam_user_passwords`.
 3. Before starting `memoh-oss`, inspect `public.river_job` for rows where `state IN ('available', 'running', 'retryable')` so you do not replay stale background jobs.
-4. If Redis is enabled, run `FLUSHALL` before routing traffic to `memoh-oss`.
+4. If you use Redis, point the restored instance at an empty, isolated Redis namespace before routing traffic.
 
 ### Handling failed migrations
 

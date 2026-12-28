@@ -3,7 +3,6 @@ package sessionoperator
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"log/slog"
 	"strings"
@@ -60,10 +59,10 @@ func (s *Operator) StopTurn(ctx context.Context, tenant, actor uuid.UUID, conver
 	if err != nil {
 		return controlError(err)
 	}
-	if !view.Active() {
+	if !view.Active() || activeTarget(view) == "" {
 		return turncontrol.Conflict()
 	}
-	if view.Stop == nil {
+	if view.Cancel == nil {
 		err = db.WithinTenantReadOpts(ctx, s.pool, tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
 			return s.checkStopTarget(ctx, r, key, view, id)
 		})
@@ -95,8 +94,8 @@ func (s *Operator) checkStopHead(ctx context.Context, r db.Reader, current domai
 			// A follow-up can outlive its predecessor. Only this head may
 			// cross the clock fence, even if Cancel sees a different head.
 			head := view.Pending[0]
-			var in turncontrol.Input
-			if id != head.MessageID || json.Unmarshal([]byte(head.Payload), &in) != nil || !in.IsFollowUp() {
+			in, system, err := turncontrol.DecodeTurnControl(head)
+			if id != head.MessageID || err != nil || system || !in.IsFollowUp() {
 				return turncontrol.Conflict()
 			}
 		}

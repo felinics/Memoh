@@ -11,8 +11,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	agentjobs "github.com/felinics/memoh/v2/server/domains/agentsession/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/runner"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
@@ -58,13 +56,20 @@ func (m *Module) StopTurns(ctx context.Context) error {
 	if m == nil {
 		return nil
 	}
-	if m.clientSvc != nil {
-		defer m.clientSvc.StopProviderCache()
+	var err error
+	if m.runner != nil {
+		err = m.runner.Stop(ctx)
 	}
-	if m.runner == nil {
-		return nil
+	return m.finishTurnDrain(err)
+}
+
+// Close must not start another wait after either shutdown path timed out.
+func (m *Module) finishTurnDrain(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		m.drainTimedOut.Store(true)
 	}
-	return m.runner.Stop(ctx)
+	m.clientSvc.StopProviderCache()
+	return err
 }
 
 // WakeupConfig returns the normalized settings for the isolated wakeup queue.
@@ -86,30 +91,11 @@ func (cfg WakeupConfig) RiverMigrateOptions(opts kerneljobs.MigrateOptions) kern
 }
 
 // WakeupWorkerConfig returns a River WorkerConfig targeting the isolated WakeupRiverSchema
-// with periodic scheduling disabled, FetchOnlyKnownKinds enabled, tight wakeup job/rescue
-// timeouts, full observability handles, and queue overrides scoped strictly to public.WakeupQueueName.
+// with leader election enabled for maintenance/rescue, periodic scheduling disabled,
+// FetchOnlyKnownKinds enabled, tight wakeup job/rescue timeouts, full observability handles,
+// and queue overrides scoped strictly to public.WakeupQueueName.
 func (m *Module) WakeupWorkerConfig(base kerneljobs.WorkerConfig) kerneljobs.WorkerConfig {
-	cfg := m.WakeupConfig()
-	out := fillWorkerConfigDefaults(base)
-	out.Schema = cfg.WakeupRiverSchema
-	out.PeriodicSchema = ""
-	out.PeriodicSchedulerDisabled = true
-	out.FetchOnlyKnownKinds = true
-	out.JobTimeout = cfg.WakeupTimeout
-	out.RescueStuckJobsAfter = max(cfg.WakeupTimeout*wakeupRescueTimeoutMultiple, minWakeupRescueStuckAfter)
-	if out.RescueStuckJobsAfter <= out.JobTimeout {
-		out.RescueStuckJobsAfter = out.JobTimeout + minWakeupRescueStuckAfter
-	}
-	out.QueueWorkers = map[string]int{
-		public.WakeupQueueName: cfg.WakeupWorkers,
-	}
-	if polling, ok := base.QueuePolling[public.WakeupQueueName]; ok {
-		out.QueuePolling = map[string]kerneljobs.QueuePollingConfig{
-			public.WakeupQueueName: polling,
-		}
-	} else {
-		out.QueuePolling = nil
-	}
+	out := applyIsolatedWakeupWorkerConfig(base, m.WakeupConfig())
 	if m != nil {
 		if out.Logger == nil {
 			out.Logger = m.logger
@@ -149,78 +135,84 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 	return reg
 }
 
-// StartWakeupWorker starts the isolated AgentCore River wakeup client and turn runner on the module's pool.
-// Shutdown drains the River client and active turns within a single shared DrainTimeout budget.
+// StartWakeupWorker starts the isolated AgentCore River wakeup client and turn runner
+// on the module's pool. Recovery sweeps run in the separate WatchdogModule. Shutdown
+// drains the River client and active turns within a single shared DrainTimeout budget.
 func (m *Module) StartWakeupWorker(ctx context.Context, baseCfg kerneljobs.WorkerConfig) (*kerneljobs.DrainStop, error) {
-	if m == nil || m.runner == nil {
-		return nil, errors.New("agentsession: wakeup worker requires a configured worker module with Redis and wakeup enqueuer")
-	}
-	if m.pool == nil {
-		return nil, errors.New("agentsession: wakeup worker requires a non-nil database pool")
-	}
-	if err := m.wakeupConfig.Validate(); err != nil {
+	stopFn, drainTimeout, logger, err := m.startWakeupWorkerLifecycle(ctx, baseCfg)
+	if err != nil {
 		return nil, err
 	}
+	return kerneljobs.NewDrainStopWithTimeout(stopFn, drainTimeout, logger), nil
+}
 
-	reg := m.BuildWakeupRegistry()
+// StartWakeupWorkerRunner starts the isolated AgentCore River wakeup client and turn runner
+// and returns a synchronous stop function suitable for sequential composite draining.
+func (m *Module) StartWakeupWorkerRunner(ctx context.Context, baseCfg kerneljobs.WorkerConfig) (func(context.Context) error, error) {
+	stopFn, _, _, err := m.startWakeupWorkerLifecycle(ctx, baseCfg)
+	if err != nil {
+		return nil, err
+	}
+	return stopFn, nil
+}
+
+func (m *Module) startWakeupWorkerLifecycle(
+	ctx context.Context,
+	baseCfg kerneljobs.WorkerConfig,
+) (func(context.Context) error, time.Duration, *slog.Logger, error) {
+	if m == nil || m.runner == nil {
+		return nil, 0, nil, errors.New("agentsession: wakeup worker requires a configured worker module with Redis and wakeup enqueuer")
+	}
+	if m.pool == nil {
+		return nil, 0, nil, errors.New("agentsession: wakeup worker requires a non-nil database pool")
+	}
+	if err := m.wakeupConfig.Validate(); err != nil {
+		return nil, 0, nil, err
+	}
+
 	workerCfg := m.WakeupWorkerConfig(baseCfg)
 	if err := workerCfg.Validate(); err != nil {
-		return nil, fmt.Errorf("agentsession: validate wakeup worker config: %w", err)
+		return nil, 0, nil, fmt.Errorf("agentsession: validate wakeup worker config: %w", err)
 	}
 	if m.wakeupConfig.TurnHandoffTimeout > workerCfg.DrainTimeout {
-		return nil, fmt.Errorf(
+		return nil, 0, nil, fmt.Errorf(
 			"agentsession: turn_handoff_timeout (%s) must be <= drain_timeout (%s)",
 			m.wakeupConfig.TurnHandoffTimeout,
 			workerCfg.DrainTimeout,
 		)
 	}
-	client, err := kerneljobs.NewWorkerClient(m.pool, reg, workerCfg)
+	client, err := kerneljobs.NewWorkerClient(m.pool, m.BuildWakeupRegistry(), workerCfg)
 	if err != nil {
-		return nil, fmt.Errorf("agentsession: create wakeup worker client: %w", err)
+		return nil, 0, nil, fmt.Errorf("agentsession: create wakeup worker client: %w", err)
 	}
 
 	live := context.WithoutCancel(ctx)
 	if err := m.StartTurns(live); err != nil {
-		return nil, fmt.Errorf("agentsession: start session turns: %w", err)
+		return nil, 0, nil, fmt.Errorf("agentsession: start session turns: %w", err)
 	}
 	if err := client.Start(live); err != nil {
 		rollbackCtx, cancel := context.WithTimeout(live, workerCfg.DrainTimeout)
 		defer cancel()
-		return nil, errors.Join(fmt.Errorf("agentsession: start wakeup worker client: %w", err), m.StopTurns(rollbackCtx))
+		return nil, 0, nil, errors.Join(fmt.Errorf("agentsession: start wakeup worker client: %w", err), m.StopTurns(rollbackCtx))
 	}
 
-	drainTimeout := workerCfg.DrainTimeout
-	handoffTimeout := m.wakeupConfig.TurnHandoffTimeout
-	return kerneljobs.NewDrainStopWithTimeout(func(stopCtx context.Context) error {
-		if m.clientSvc != nil {
-			defer m.clientSvc.StopProviderCache()
-		}
-		return drainWakeupWorker(stopCtx, drainTimeout, handoffTimeout, client, m.runner, workerCfg.Logger, m.metrics)
-	}, drainTimeout, workerCfg.Logger), nil
-}
-
-func drainWakeupWorker(
-	ctx context.Context,
-	drainTimeout time.Duration,
-	handoffTimeout time.Duration,
-	client *kerneljobs.Client,
-	r *runner.Runner,
-	logger *slog.Logger,
-	rec *metrics.Recorder,
-) error {
-	return drainWakeupLifecycle(ctx, wakeupDrainHooks{
-		drainTimeout:   drainTimeout,
-		handoffTimeout: handoffTimeout,
-		beginDrain:     r.BeginDrain,
-		activeTurns:    r.ActiveTurns,
-		handedOff:      r.HandedOff,
+	hooks := wakeupDrainHooks{
+		drainTimeout:   workerCfg.DrainTimeout,
+		handoffTimeout: m.wakeupConfig.TurnHandoffTimeout,
+		beginDrain:     m.runner.BeginDrain,
+		activeTurns:    m.runner.ActiveTurns,
+		handedOff:      m.runner.HandedOff,
 		stopClient:     client.Stop,
 		stopAndCancel:  client.StopAndCancel,
-		drainTurns:     r.Drain,
-		stopTurns:      r.Stop,
-		logger:         logger,
-		metrics:        rec,
-	})
+		drainTurns:     m.runner.Drain,
+		stopTurns:      m.runner.Stop,
+		logger:         workerCfg.Logger,
+		metrics:        m.metrics,
+	}
+	stopFn := func(stopCtx context.Context) error {
+		return m.finishTurnDrain(drainWakeupLifecycle(stopCtx, hooks))
+	}
+	return stopFn, workerCfg.DrainTimeout, workerCfg.Logger, nil
 }
 
 func drainWakeupLifecycle(ctx context.Context, h wakeupDrainHooks) error {

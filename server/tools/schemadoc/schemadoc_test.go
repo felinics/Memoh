@@ -51,6 +51,8 @@ CREATE TABLE iam_users (
     email TEXT NOT NULL UNIQUE,
     legacy_col TEXT
 );
+GRANT SELECT (email, legacy_col) ON iam_users TO role_reader;
+GRANT UPDATE (legacy_col) ON iam_users TO role_legacy;
 
 CREATE TABLE iam_tenants (
     id UUID PRIMARY KEY,
@@ -187,6 +189,9 @@ END $$;
 
 	if strings.Contains(iamDoc, "legacy_col") {
 		t.Errorf("dropped column legacy_col must not appear in generated IAM doc")
+	}
+	if strings.Contains(iamDoc, "role_legacy") || !strings.Contains(iamDoc, "- `role_reader`: `SELECT (email)`") {
+		t.Errorf("dropping a column must remove only its grants:\n%s", iamDoc)
 	}
 	if strings.Contains(iamDoc, "iam_tenants_old_pol") {
 		t.Errorf("dropped policy iam_tenants_old_pol must not appear in generated IAM doc")

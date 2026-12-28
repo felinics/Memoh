@@ -2,9 +2,11 @@ package agentsession
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
@@ -34,6 +36,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
+
+const defaultModuleCloseTimeout = 5 * time.Second
 
 var (
 	_ app.PublicMounter             = (*Module)(nil)
@@ -82,6 +86,7 @@ type Module struct {
 	providerSvc    llm.Service
 	operator       sessionoperator.Service
 	drainObservers context.CancelFunc
+	drainTimedOut  atomic.Bool
 	runner         *runner.Runner
 	metrics        *metrics.Recorder
 	wakeupConfig   WakeupConfig
@@ -235,12 +240,19 @@ func (m *Module) OnDrain() {
 	m.DrainObservers()
 }
 
-// Close unregisters worker OpenTelemetry gauge callbacks idempotently.
+// Close releases observers and metric callbacks even if turn shutdown timed out.
 func (m *Module) Close() error {
-	if m == nil || m.metrics == nil {
+	if m == nil {
 		return nil
 	}
-	return m.metrics.Close()
+	m.DrainObservers()
+	var stopErr error
+	if !m.drainTimedOut.Load() {
+		ctx, cancel := context.WithTimeout(context.Background(), defaultModuleCloseTimeout)
+		defer cancel()
+		stopErr = m.StopTurns(ctx)
+	}
+	return errors.Join(stopErr, m.metrics.Close())
 }
 
 // RegisterPublic mounts the same provider and session services available to Go callers.

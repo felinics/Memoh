@@ -74,7 +74,7 @@ func TestDrainDetachesDisplayWithoutStoppingTurn(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, id); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, id), -1); err != nil {
 		t.Fatal(err)
 	}
 	if err = turns.Append(ctx, lease, id, `{"request":1,"text":"started"}`); err != nil {
@@ -92,13 +92,13 @@ func TestDrainDetachesDisplayWithoutStoppingTurn(t *testing.T) {
 		t.Fatalf("display after drain: %v, request: %v", err, request.Err())
 	}
 	snapshot, err := turns.Inspect(ctx, key)
-	if err != nil || !snapshot.Running || snapshot.MessageID != id || snapshot.Stop != nil {
+	if err != nil || !snapshot.Running || snapshot.MessageID != id || snapshot.Cancel != nil {
 		t.Fatalf("worker disturbed by drain: %+v, %v", snapshot, err)
 	}
 	if err = turns.Renew(ctx, lease); err != nil {
 		t.Fatalf("worker lease after drain: %v", err)
 	}
-	if _, err = turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); err != nil {
+	if _, err = turns.Finish(ctx, lease, store.TurnControl{MessageID: id}, store.TurnResult{Clock: 1}); err != nil {
 		t.Fatal(err)
 	}
 	next := New(nil, nil, turns, nil, nil)
@@ -121,7 +121,7 @@ func TestWatchTurnSharedFanoutHub(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, id); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, id), -1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -155,7 +155,7 @@ func TestWatchTurnSharedFanoutHub(t *testing.T) {
 	if err = turns.Append(ctx, lease, id, `{"request":1,"text":"chunk-3"}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); err != nil {
+	if _, err = turns.Finish(ctx, lease, store.TurnControl{MessageID: id}, store.TurnResult{Clock: 1}); err != nil {
 		t.Fatal(err)
 	}
 	wg.Wait()
@@ -187,7 +187,7 @@ func TestWatchTurnSharedFanoutHubOverflowFallback(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, id); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, id), -1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -220,7 +220,7 @@ func TestWatchTurnSharedFanoutHubOverflowFallback(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); err != nil {
+	if _, err = turns.Finish(ctx, lease, store.TurnControl{MessageID: id}, store.TurnResult{Clock: 1}); err != nil {
 		t.Fatal(err)
 	}
 	wg.Wait()
@@ -261,7 +261,7 @@ func setupActiveTurnForWatch(t *testing.T) (*store.TurnStore, *Operator, store.T
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, id); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, id), -1); err != nil {
 		t.Fatal(err)
 	}
 	return turns, svc, key, id, lease
@@ -273,7 +273,7 @@ func publishHandoffFinish(t *testing.T, turns *store.TurnStore, lease store.Turn
 	if err := turns.Append(ctx, lease, id, `{"request":1,"text":"handoff"}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); err != nil {
+	if _, err := turns.Finish(ctx, lease, store.TurnControl{MessageID: id}, store.TurnResult{Clock: 1}); err != nil {
 		t.Fatal(err)
 	}
 }

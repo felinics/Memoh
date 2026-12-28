@@ -38,6 +38,11 @@ func (r *Provider) RequestLLM(ctx context.Context, onDelta domain.DeltaHandler) 
 	call := inference{onDelta: onDelta}
 	var index int64
 	for {
+		if index != 0 && r.Spec.BeforeModelDispatch != nil {
+			if err := r.Spec.BeforeModelDispatch(ctx); err != nil {
+				return 0, err
+			}
+		}
 		s, model, err := r.prepare(ctx, false)
 		if err != nil {
 			return index, err
@@ -69,6 +74,11 @@ func (s *step) infer(ctx context.Context, model llm.BoundModel, call *inference)
 		if !errors.Is(attemptErr, errFullReplay) {
 			return index, compacted, attemptErr
 		}
+		if s.Owner.Spec.BeforeModelDispatch != nil {
+			if checkErr := s.Owner.Spec.BeforeModelDispatch(ctx); checkErr != nil {
+				return 0, false, checkErr
+			}
+		}
 		// A rejection consumes the binding, even during pre-compaction.
 		input, err = s.inferenceInput(ctx, "", &history)
 		if err == nil {
@@ -88,8 +98,8 @@ func (s *step) inferOnce(ctx context.Context, model llm.BoundModel, call *infere
 		index, err = s.commitOutput(ctx, out, res)
 		return index, false, err
 	}
-	pe, rejected := out.rejection(ctx, err)
-	if !rejected || pe.Retryable {
+	pe := providerRejection(ctx, err)
+	if out.started || pe == nil || pe.Retryable {
 		return 0, false, err
 	}
 	if s.retryPortable(pe, input.items) {
@@ -104,9 +114,6 @@ func (s *step) inferOnce(ctx context.Context, model llm.BoundModel, call *infere
 		return 0, false, s.replayRejected(ctx)
 	}
 	if pe.ContextWindowExceeded && s.canAutoCompact(input) {
-		if releaseErr := s.setRequestInFlight(ctx, false); releaseErr != nil {
-			return 0, false, releaseErr
-		}
 		index, err = s.autoCompact(ctx, nil, history, err)
 		return index, err == nil, err
 	}
@@ -139,18 +146,8 @@ func encryptedItem(item llm.InputItem) bool {
 	}
 }
 
-func (s *step) setRequestInFlight(ctx context.Context, active bool) error {
-	err := s.Owner.Tx.WithinTenantTx(ctx, s.Session.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
-		return s.Owner.Store.SetRequestInFlight(ctx, tx, s.Session, active)
-	})
-	if err == nil {
-		s.reserved = active
-	}
-	return err
-}
-
 func (s *step) replayRejected(ctx context.Context) error {
-	// Settle the rejected dispatch before rebinding, even if replay later fails.
+	// Persist the invalidation even if the next binding or replay fails.
 	invalid := domain.ContinuationInvalidPayload{Reason: "provider rejected continuation"}
 	if s.Settings.Protocol == llm.ProtocolResponses {
 		invalid.Reason = "provider rejected encrypted history"
@@ -163,20 +160,22 @@ func (s *step) replayRejected(ctx context.Context) error {
 	return errFullReplay
 }
 
-// Commit the reservation before every dispatch, outside the retryable DB
-// closure. A successful stream still needs to commit its result.
-func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.StreamRequest, out *output) (llm.StreamResult, error) {
-	// A summary or retry has its own binding. Resolve before reserving the
-	// request, including when a host supplies the bound model.
+// Check coordination after all request preparation, including a fresh binding
+// for a retry or summary. No database transaction spans the outbound call.
+func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.StreamRequest, out *output, check func(context.Context) error) (llm.StreamResult, error) {
 	profile := model.Profile()
 	if err := client.EnforceStreamModelCapabilities(profile.Protocol, profile.Model, &req); err != nil {
 		return llm.StreamResult{}, err
 	}
-	if err := s.setRequestInFlight(ctx, true); err != nil {
-		if s.fromCache && isClockConflict(err) {
-			return llm.StreamResult{}, errStaleCache
+	if s.fromCache {
+		if err := s.checkCachedHead(ctx); err != nil {
+			return llm.StreamResult{}, err
 		}
-		return llm.StreamResult{}, err
+	}
+	if check != nil {
+		if err := check(ctx); err != nil {
+			return llm.StreamResult{}, err
+		}
 	}
 	out.baseIndex = s.Session.HeadCommitIndex
 	out.attempts++
@@ -185,15 +184,6 @@ func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.Strea
 		// Count every dispatch for this window, but bill only the successful binding.
 		out.log = s.requestLog(profile, res.Model, res.Usage, res.Elapsed, res.TTFT)
 		out.log.Retries = out.attempts - 1
-		return res, nil
-	}
-	// A direct caller can explicitly repeat a transient HTTP rejection.
-	// A worker must instead settle it, so a crash cannot turn an upstream
-	// error into an automatic retry. Neither path retries uncertain output.
-	if pe, rejected := out.rejection(ctx, err); rejected && pe.Retryable && pe.StatusCode >= http.StatusBadRequest && !s.Owner.Store.Coordinated() {
-		if releaseErr := s.setRequestInFlight(ctx, false); releaseErr != nil {
-			return res, releaseErr
-		}
 	}
 	return res, err
 }
@@ -202,26 +192,37 @@ func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.Strea
 // Keep the input fixed, but obtain a fresh single-use binding.
 func (call *inference) stream(ctx context.Context, s *step, model llm.BoundModel, input replayWindow, out *output) (llm.StreamResult, error) {
 	req := s.streamRequest(input.items, input.continuationID)
-	res, err := s.dispatch(ctx, model, req, out)
-	pe, rejected := out.rejection(ctx, err)
-	if !rejected || call.retried429 || !pe.Retryable || pe.StatusCode != http.StatusTooManyRequests {
+	check := s.Owner.Spec.BeforeModelDispatch
+	res, err := s.dispatch(ctx, model, req, out, check)
+	pe := providerRejection(ctx, err)
+	if out.started || pe == nil || call.retried429 || !pe.Retryable || pe.StatusCode != http.StatusTooManyRequests {
 		return res, err
 	}
 	if err = s.backoff(ctx); err != nil {
 		return res, err
+	}
+	if check != nil {
+		if checkErr := check(ctx); checkErr != nil {
+			return llm.StreamResult{}, checkErr
+		}
 	}
 	model, err = s.bind(ctx, s.Settings.Model)
 	if err != nil {
 		return res, err
 	}
 	call.retried429 = true
-	return s.dispatch(ctx, model, req, out)
+	return s.dispatch(ctx, model, req, out, check)
 }
 
-// A callback failure, partial response or uncertain outcome never permits replay.
-func (o *output) rejection(ctx context.Context, err error) (*llm.ProtocolError, bool) {
-	pe, ok := errors.AsType[*llm.ProtocolError](err)
-	return pe, ok && pe != nil && ctx.Err() == nil && !o.started && !pe.OutcomeUncertain
+// A failed coordination check is not a provider response, even when its
+// underlying error carries protocol details.
+func providerRejection(ctx context.Context, err error) *llm.ProtocolError {
+	pe, _ := errors.AsType[*llm.ProtocolError](err)
+	if pe != nil && !pe.OutcomeUncertain && ctx.Err() == nil &&
+		!errors.Is(err, domain.ErrDispatchCheckFailed) && !errors.Is(err, domain.ErrDispatchYielded) {
+		return pe
+	}
+	return nil
 }
 
 func (s *step) streamRequest(input []llm.InputItem, continuationID string) llm.StreamRequest {
@@ -246,8 +247,7 @@ func (s *step) streamRequest(input []llm.InputItem, continuationID string) llm.S
 
 // Only our own rejection record may advance the fixed head before redispatch.
 func (s *step) commitRejection(ctx context.Context, payload domain.CommitPayload) error {
-	s.Owner.InvalidateCache()
-	index, err := s.appendGroup(ctx, []domain.CommitPayload{payload})
+	index, err := s.appendGroup(ctx, []domain.CommitPayload{payload}, nil)
 	if err != nil {
 		return err
 	}
@@ -255,6 +255,7 @@ func (s *step) commitRejection(ctx context.Context, payload domain.CommitPayload
 		return apperr.New(apperr.KindConflict, public.CodeClockConflict, "session changed before model retry")
 	}
 	s.Session.HeadCommitIndex = index
+	s.Session.CommitSeq++
 	if !payload.CommitType().IsNonMainTrack() {
 		s.Session.MainTrackCommitIndex = index
 	}
@@ -279,14 +280,13 @@ func (s *step) backoff(ctx context.Context) error {
 }
 
 func (s *step) failRequest(ctx context.Context, err error) (int64, error) {
-	s.Owner.InvalidateCache()
 	index, writeErr := s.appendGroup(ctx, []domain.CommitPayload{
 		domain.CompletedFailurePayload{
 			Kind:        domain.FailureKindFailed,
 			AbortReason: domain.AbortReasonUpstreamFailed,
 			Message:     "The provider could not complete the request.",
 		},
-	})
+	}, nil)
 	if writeErr != nil {
 		return index, errors.Join(err, writeErr)
 	}
@@ -309,7 +309,21 @@ func (o *output) accept(event llm.StreamEvent) error {
 	return nil
 }
 
-func isClockConflict(err error) bool {
-	ae, ok := errors.AsType[*apperr.Error](err)
-	return ok && ae.Code == public.CodeClockConflict
+// A cached window may predate a concurrent append. Check the row version
+// without reserving a request or holding a transaction across the model call.
+func (s *step) checkCachedHead(ctx context.Context) error {
+	err := db.SingleTenantRead(ctx, s.Owner.Tx, s.Session.TenantID, func(ctx context.Context, r db.Reader) error {
+		base, readErr := s.Owner.Store.GetSessionBaseline(ctx, r, s.Session.TenantID, s.Session.ID)
+		if readErr != nil {
+			return readErr
+		}
+		if !base.TurnOpen || base.TurnClock != s.Session.TurnClock || base.RevertClock != s.Session.RevertClock || base.CommitSeq != s.Session.CommitSeq {
+			return errStaleCache
+		}
+		return nil
+	})
+	if err == nil || errors.Is(err, errStaleCache) || ctx.Err() != nil {
+		return err
+	}
+	return errors.Join(domain.ErrDispatchCheckFailed, err)
 }

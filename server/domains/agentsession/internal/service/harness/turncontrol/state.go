@@ -8,6 +8,16 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
+const (
+	PhaseParked WatchdogAgentPhase = iota
+	PhaseToolPending
+	PhaseNeedsResume
+	PhaseResuming
+)
+
+// WatchdogAgentPhase describes what a replacement owner must do at the durable head.
+type WatchdogAgentPhase uint8
+
 func StateAtHead(ctx context.Context, st *store.Store, r db.Reader, session domain.Session) (domain.AgentState, error) {
 	return st.GetStateAt(ctx, r, store.GetStateAtParams{
 		TenantID: session.TenantID, SessionID: session.ID,
@@ -26,4 +36,34 @@ func StateAtHeadLocked(ctx context.Context, st *store.Store, r db.Reader, sessio
 
 func Completed(state domain.AgentState) bool {
 	return state.Stage == domain.StateStageCompletedSuccess || state.Stage == domain.StateStageCompletedFailure
+}
+
+// ProjectPhase classifies the committed head independently of the turn fence.
+func ProjectPhase(state domain.AgentState) WatchdogAgentPhase {
+	state = state.AtSafePoint()
+	switch {
+	case state.Stage == domain.StateStageResuming:
+		return PhaseResuming
+	case state.Stage == domain.StateStageToolPending:
+		return PhaseToolPending
+	case state.CanRequestLLM(), state.Stage == domain.StateStageAwaitPending && state.HasImmediateOutcome():
+		return PhaseNeedsResume
+	default:
+		return PhaseParked
+	}
+}
+
+// HasRunnableInput excludes notes, invalid entries and recovery itself. Only an
+// admitted follow-up may outlive its predecessor's turn clock.
+func HasRunnableInput(pending []store.TurnControl, session domain.Session) bool {
+	for _, c := range pending {
+		in, system, err := DecodeTurnControl(c)
+		if err != nil || system || in.Command != nil && in.Command.Kind == CommandProgress {
+			continue
+		}
+		if in.Predecessor != "" || c.ExpectedTurnClock == session.TurnClock {
+			return true
+		}
+	}
+	return false
 }

@@ -2,7 +2,6 @@ package sessionoperator
 
 import (
 	"context"
-	"encoding/json/v2"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -244,7 +243,7 @@ func (o *observer) conversation(ctx context.Context, key store.TurnKey, req op.C
 	for range 2 {
 		page, readErr := o.readConversation(ctx, key.SessionID, req, withHistory, live)
 		if readErr == nil && o.svc.turns != nil && (live.Active() || page.State.TurnOpen || live.Phase == phaseFailed) {
-			current, confirmed, checkErr := o.svc.confirmActivity(ctx, key, live)
+			current, checkErr := o.svc.readQueue(ctx, key)
 			if checkErr != nil {
 				return op.Conversation{}, checkErr
 			}
@@ -253,7 +252,7 @@ func (o *observer) conversation(ctx context.Context, key store.TurnKey, req op.C
 				continue
 			}
 			live = current
-			page.State.CanAppend = page.State.CanAppend && confirmed
+			page.State.CanAppend = page.State.CanAppend && live.Cancel == nil
 		}
 		page.State.ConversationID = req.ConversationID
 		if mergeErr := mergeLive(&page.State, key, o.actor, live, readErr); mergeErr != nil {
@@ -281,15 +280,11 @@ func (o *observer) readConversation(ctx context.Context, id public.SessionID, re
 }
 
 func (o *observer) turnSnapshotParams(id public.SessionID, live store.TurnSnapshot) store.TurnSnapshotParams {
-	openingID := ""
-	if live.Stop == nil && observedMessageID(live.MessageID) != "" {
-		openingID = live.MessageID
-	}
 	return store.TurnSnapshotParams{
 		TenantID:         o.tenant,
 		SessionID:        id,
 		IncludeSettings:  true,
-		OpeningMessageID: openingID,
+		OpeningMessageID: appendOwner(live),
 	}
 }
 
@@ -346,63 +341,53 @@ func (o *observer) readConversationWithHistory(
 	return page, err
 }
 
-func (s *Operator) confirmActivity(ctx context.Context, key store.TurnKey, live store.TurnSnapshot) (store.TurnSnapshot, bool, error) {
-	if !live.Active() {
-		view, err := s.readQueue(ctx, key)
-		return view, false, err
-	}
-	target, stop, err := s.turns.Target(ctx, key)
-	if err != nil {
-		return store.TurnSnapshot{}, false, err
-	}
-	view, confirmed := confirmOwner(live, target, stop)
-	// Finish can leave a successor queued. A new stop can follow an enqueue.
-	// In both cases take the entire live view from one Redis read.
-	if !view.Active() || stop != nil && live.Stop == nil {
-		view, err = s.readQueue(ctx, key)
-	}
-	return view, confirmed, err
-}
-
-// A different target or removal from the FIFO can put an input in history
-// after the first read. Refresh the page and its receipts together, once.
+// Only a pure append preserves the entire sampled queue. An ACK can now
+// remove a non-head delivery while the history page is being read.
 func needsHistoryRefresh(before, after store.TurnSnapshot) bool {
 	// A whole turn may have started and finished between two idle samples.
 	if !before.Active() && before.Version != after.Version {
 		return true
 	}
-	return activeTarget(before) != activeTarget(after) || len(before.Pending) > 0 &&
-		(len(after.Pending) == 0 || before.Pending[0].MessageID != after.Pending[0].MessageID)
+	if before.MessageID != after.MessageID || (before.Scope == store.ScopeSystem) != (after.Scope == store.ScopeSystem) ||
+		len(before.Pending) > len(after.Pending) || after.Version < before.Version {
+		return true
+	}
+	for i, old := range before.Pending {
+		if old.Raw != after.Pending[i].Raw || old.MessageID != after.Pending[i].MessageID {
+			return true
+		}
+	}
+	return false
 }
 
 func activeTarget(live store.TurnSnapshot) string {
 	if live.MessageID == "" && len(live.Pending) != 0 {
+		if live.Pending[0].Scope == store.ScopeSystem || live.Pending[0].Corrupted {
+			return ""
+		}
 		return live.Pending[0].MessageID
+	}
+	if live.Scope == store.ScopeSystem {
+		return ""
 	}
 	return live.MessageID
 }
 
-// A command may have finished and a different turn opened before the PG read.
-func confirmOwner(live store.TurnSnapshot, target string, stop *domain.CompletedFailurePayload) (store.TurnSnapshot, bool) {
-	if target != activeTarget(live) {
-		return store.TurnSnapshot{}, false
-	}
-	live.Stop = stop
-	return live, live.MessageID != "" && live.Stop == nil
-}
-
 // Only Ack sets MessageID. Joined inputs keep the opening message as owner,
 // even after a completed response. A control can own a turn but is not input.
-func (s *Operator) canAppend(ctx context.Context, r db.Reader, session domain.Session, live store.TurnSnapshot) (bool, error) {
-	if !session.TurnOpen || live.Stop != nil || observedMessageID(live.MessageID) == "" {
-		return false, nil
+func appendOwner(live store.TurnSnapshot) string {
+	if live.Cancel != nil || live.Scope == store.ScopeSystem {
+		return ""
 	}
-	opening, found, err := s.store.FindInput(ctx, r, session.TenantID, session.ID, live.MessageID)
-	if err != nil || !found {
-		return false, err
+	return observedMessageID(live.MessageID)
+}
+
+func canAppend(snap store.TurnSnapshotResult, live store.TurnSnapshot) bool {
+	if !snap.Session.TurnOpen || snap.OpeningInput == nil || appendOwner(live) == "" {
+		return false
 	}
-	_, user := opening.Payload.(domain.UserMessagePayload)
-	return user, nil
+	_, user := snap.OpeningInput.Payload.(domain.UserMessagePayload)
+	return user
 }
 
 func persistedStateFromSnapshot(snap store.TurnSnapshotResult, live store.TurnSnapshot) (op.Observation, error) {
@@ -423,9 +408,7 @@ func persistedStateFromSnapshot(snap store.TurnSnapshotResult, live store.TurnSn
 	// Until the queue and the execution have settled, a terminal PG head may
 	// still belong to the preceding turn. Its outcome remains in history.
 	if view.TurnOpen || live.Active() {
-		if session.TurnOpen && live.Stop == nil && observedMessageID(live.MessageID) != "" && snap.OpeningInput != nil {
-			_, view.CanAppend = snap.OpeningInput.Payload.(domain.UserMessagePayload)
-		}
+		view.CanAppend = canAppend(snap, live)
 		return view, nil
 	}
 	switch state.AtSafePoint().Stage {
@@ -483,7 +466,11 @@ func mergeLive(view *op.Observation, key store.TurnKey, actor uuid.UUID, live st
 	view.Initialized = readErr == nil
 	view.ActiveMessageID = observedMessageID(activeTarget(live))
 	for _, pending := range live.Pending {
-		if err := mergePending(view, key, actor, pending); err != nil {
+		in, system, decodeErr := turncontrol.DecodeTurnControl(pending)
+		if decodeErr != nil || system {
+			continue
+		}
+		if err := mergePending(view, key, actor, pending, in); err != nil {
 			return err
 		}
 	}
@@ -495,14 +482,10 @@ func mergeLive(view *op.Observation, key store.TurnKey, actor uuid.UUID, live st
 	return nil
 }
 
-func mergePending(view *op.Observation, key store.TurnKey, actor uuid.UUID, pending store.TurnControl) error {
+func mergePending(view *op.Observation, key store.TurnKey, actor uuid.UUID, pending store.TurnControl, in turncontrol.Input) error {
 	messageID := observedMessageID(pending.MessageID)
 	if messageID == "" {
 		return nil
-	}
-	var in turncontrol.Input
-	if err := json.Unmarshal([]byte(pending.Payload), &in); err != nil {
-		return apperr.Wrap(err, apperr.KindInternal, public.CodeInvalidPayload, "invalid pending conversation input")
 	}
 	if in.Settings != nil {
 		id, err := turncontrol.SessionID(key.TenantID, actor, in.Conversation.String())
@@ -521,7 +504,7 @@ func mergePending(view *op.Observation, key store.TurnKey, actor uuid.UUID, pend
 
 func applyPhase(view *op.Observation, live store.TurnSnapshot) {
 	switch {
-	case live.Stop != nil:
+	case live.Cancel != nil:
 		view.Phase = "cancelling"
 	case live.Phase == phaseFailed:
 		view.Phase = phaseFailed

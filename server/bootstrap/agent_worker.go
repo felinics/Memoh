@@ -305,6 +305,30 @@ func (a *AgentWorkerAssembly) Start(ctx context.Context) (*jobs.DrainStop, error
 	return drainer, err
 }
 
+// StartWithWatchdog starts the embedded consumer before the producer. Both stop
+// in reverse order within the worker's single drain budget.
+func (a *AgentWorkerAssembly) StartWithWatchdog(ctx context.Context, wd *AgentWatchdogAssembly) (*jobs.DrainStop, error) {
+	if a == nil || a.AgentSession == nil || wd == nil || !wd.Watchdog.Configured() {
+		return nil, errors.New("bootstrap: embedded agent worker and watchdog must both be configured")
+	}
+	wakeups := a.AgentSession.WakeupConfig()
+	if wakeups.WakeupRiverSchema != sessionpub.DefaultWakeupRiverSchema {
+		return nil, errors.New("bootstrap: embedded agent worker and watchdog require the same wakeup schema")
+	}
+	stopWorker, err := a.AgentSession.StartWakeupWorkerRunner(ctx, a.workerCfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := wd.Watchdog.StartRunner(ctx); err != nil {
+		return nil, errors.Join(err, stopWorker(context.WithoutCancel(ctx)))
+	}
+	if logger := a.workerCfg.Logger; logger != nil {
+		logger.InfoContext(ctx, "agent_worker_started", slog.String("wakeup_river_schema", wakeups.WakeupRiverSchema), slog.Int("wakeup_workers", wakeups.WakeupWorkers))
+		logger.InfoContext(ctx, "agent_watchdog_started")
+	}
+	return agentsession.NewOrderedAgentDrainStop(wd.Watchdog.Stop, stopWorker, a.workerCfg.DrainTimeout, a.workerCfg.Logger), nil
+}
+
 // Close releases all agent worker assembly-owned resources in LIFO order.
 func (a *AgentWorkerAssembly) Close() error {
 	if a == nil || a.container == nil {

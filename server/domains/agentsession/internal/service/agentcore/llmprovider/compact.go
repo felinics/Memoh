@@ -39,11 +39,20 @@ func (r *Provider) Compact(ctx context.Context, resume bool) (int64, error) {
 		return 0, err
 	}
 	if resume {
-		if err := s.proposeCompactResume(); err != nil {
+		if err = s.proposeCompactResume(); err != nil {
 			return 0, err
 		}
 	}
-	return s.compact(ctx, model, new(windowHistory), compactOptions{resume: resume})
+	index, err := s.compact(ctx, model, new(windowHistory), compactOptions{resume: resume})
+	return index, manualCompactError(err)
+}
+
+// Only the command owner records a rejected manual compaction.
+func manualCompactError(err error) error {
+	if errors.Is(err, errIncompleteSummary) {
+		return apperr.Wrap(err, apperr.KindDependency, llm.CodeUpstreamFailed, "the model returned an incomplete summary")
+	}
+	return err
 }
 
 // Protect the failed turn before slicing, not just when committing the summary.
@@ -148,8 +157,8 @@ func (s *step) autoCompact(ctx context.Context, model llm.BoundModel, history *w
 		}
 		err = rejection
 	}
-	pe, rejected := errors.AsType[*llm.ProtocolError](err)
-	if errors.Is(err, errIncompleteSummary) || (rejected && pe != nil && !pe.Retryable && !pe.OutcomeUncertain) {
+	pe := providerRejection(ctx, err)
+	if errors.Is(err, errIncompleteSummary) || (pe != nil && !pe.Retryable) {
 		return s.failRequest(ctx, err)
 	}
 	return index, err
@@ -187,7 +196,7 @@ func (s *step) compactOnce(ctx context.Context, model llm.BoundModel, history *w
 	}
 	summary, err := s.summarize(ctx, bound, part.request, out)
 	if err != nil {
-		if pe, rejected := out.rejection(ctx, err); rejected && !pe.Retryable && s.retryPortable(pe, part.request.Input) {
+		if pe := providerRejection(ctx, err); !out.started && pe != nil && !pe.Retryable && s.retryPortable(pe, part.request.Input) {
 			return 0, s.replayRejected(ctx)
 		}
 		return 0, err
@@ -341,7 +350,7 @@ func (s *step) limitFinalSummary(window replayWindow, target llm.ModelProfile, r
 }
 
 func (s *step) summarize(ctx context.Context, model llm.BoundModel, req llm.StreamRequest, out *output) (string, error) {
-	res, err := s.dispatch(ctx, model, req, out)
+	res, err := s.dispatch(ctx, model, req, out, s.Owner.Spec.BeforeCompactionDispatch)
 	if err != nil {
 		// A host adapter may surface a protocol error after streaming began.
 		if out.started {

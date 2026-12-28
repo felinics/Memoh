@@ -59,6 +59,12 @@ func exportConfigSchemas(outPath string) error {
 			defaults: bootstrap.DefaultAgentWorkerConfig(),
 		},
 		{
+			filename: "agent-watchdog.schema.json",
+			id:       ossSchemaIDBase + "agent-watchdog.schema.json",
+			title:    "Memoh 2.0 AgentWatchdogConfig",
+			defaults: bootstrap.DefaultAgentWatchdogConfig(),
+		},
+		{
 			filename: "allinone.schema.json",
 			id:       ossSchemaIDBase + "allinone.schema.json",
 			title:    "Memoh 2.0 StandaloneConfig",

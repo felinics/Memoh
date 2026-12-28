@@ -37,7 +37,9 @@ func CancelTx(ctx context.Context, tx db.Tx, owned *store.Store, session domain.
 	settlements := make([]store.PendingToolSettlement, len(calls))
 	for i, call := range calls {
 		settlements[i] = store.PendingToolSettlement{
-			ExpectedCall: call, Result: domain.ToolResult{IsError: true, Output: []byte(`"Tool execution cancelled."`)},
+			ExpectedCall:   call,
+			Result:         domain.ToolResult{IsError: true, Output: []byte(`"Tool execution cancelled."`)},
+			SettlementKind: domain.SettlementCancelled,
 		}
 	}
 	result, err := owned.SettlePendingTools(ctx, tx, store.SettlePendingToolsParams{

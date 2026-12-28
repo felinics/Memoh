@@ -12,8 +12,9 @@ import (
 // can advance the main track without invalidating this completion.
 func (r *Provider) CompleteToolCall(ctx context.Context, expected domain.PendingToolCall, result domain.ToolResult) (int64, error) {
 	return r.CompleteToolCalls(ctx, []store.PendingToolSettlement{{
-		ExpectedCall: expected,
-		Result:       result,
+		ExpectedCall:   expected,
+		Result:         result,
+		SettlementKind: domain.SettlementExecuted,
 	}})
 }
 

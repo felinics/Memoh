@@ -22,6 +22,8 @@ import (
 )
 
 const (
+	defaultMaxRequests    = int32(8)
+	defaultMaxCalls       = int64(32)
 	heartbeat             = 5 * time.Second
 	defaultHandoffTimeout = 5 * time.Second
 	drainSnoozeDelay      = 50 * time.Millisecond
@@ -42,6 +44,8 @@ type Runner struct {
 	enqueue        domain.WakeupHandler
 	logger         *slog.Logger
 	metrics        *metrics.Recorder
+	maxRequests    int32
+	maxCalls       int64
 	handoffTimeout time.Duration
 	slots          chan struct{}
 	draining       atomic.Bool
@@ -61,6 +65,12 @@ type Runner struct {
 	nudgeWG        sync.WaitGroup
 }
 
+type openBaseline struct {
+	RevertClock          int64
+	TurnClock            int64
+	MainTrackCommitIndex int64
+}
+
 // A turn has two cancellation scopes. Losing the lease aborts all work,
 // while a user stop interrupts execution but leaves authority for StopTx.
 type turn struct {
@@ -70,25 +80,45 @@ type turn struct {
 	wakePending func(context.Context, store.TurnKey)
 	lease       store.TurnLease
 	// Opening and settlement share the lease but allow a pending user stop.
-	store              *store.Store
-	session            domain.Session
-	messageID          string
-	result             store.TurnResult
-	outcome            metrics.TurnOutcome
-	requests           int32
-	calls              int64
-	inFlight           bool
-	recovering         bool
-	completedAtOpen    bool
-	wasOpenAtBaseline  bool
-	closedInStep       bool
-	knownState         *domain.AgentState
-	initialCommits     []domain.CommitRecord
-	completedSuccessAt int64
-	refreshMu          sync.Mutex
-	mu                 sync.Mutex
-	mirror             store.TurnSnapshot
-	interrupt          context.CancelFunc
+	store                     *store.Store
+	session                   domain.Session
+	baseline                  openBaseline
+	messageID                 string
+	scope                     store.ControlDeduplicationScope
+	openingRaw                string
+	activeCompact             store.CancelCommand
+	streamStartCommitIndex    int64
+	streamMismatched          bool
+	result                    store.TurnResult
+	outcome                   metrics.TurnOutcome
+	closedInStep              bool
+	knownState                *domain.AgentState
+	initialCommits            []domain.CommitRecord
+	completedSuccessAt        int64
+	requestIndex              int32
+	requestsSinceBudgetAnchor int32
+	callsSinceBudgetAnchor    int64
+	maxRequests               int32
+	maxCalls                  int64
+	recovering                bool
+	dispatchVersion           int64
+	refreshMu                 sync.Mutex
+	mu                        sync.Mutex
+	mirror                    store.TurnSnapshot
+	interrupt                 context.CancelFunc
+}
+
+// WithBudgetLimits overrides the per-budget-anchor model request and executed tool limits.
+// Non-positive values keep the defaults.
+func WithBudgetLimits(maxRequests int32, maxCalls int64) Option {
+	return func(r *Runner) {
+		if maxRequests > 0 {
+			r.maxRequests = maxRequests
+		}
+		if maxCalls > 0 {
+			r.maxCalls = maxCalls
+		}
+	}
 }
 
 // WithMetrics attaches a worker metrics Recorder and registers live slot and drain gauges.
@@ -122,6 +152,8 @@ func New(
 		logger = slog.Default()
 	}
 	r := &Runner{
+		maxRequests:    defaultMaxRequests,
+		maxCalls:       defaultMaxCalls,
 		pool:           pool,
 		store:          st,
 		models:         models,
@@ -369,6 +401,15 @@ func (r *Runner) tryWake(ctx context.Context, key store.TurnKey) bool {
 func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease) {
 	started := time.Now()
 	session := slog.String("session_id", lease.SessionID.String())
+	t := &turn{
+		pool:        r.pool,
+		turns:       r.turns,
+		wakePending: r.wakePending,
+		models:      r.models,
+		lease:       lease,
+		maxRequests: r.maxRequests,
+		maxCalls:    r.maxCalls,
+	}
 	outcome := metrics.TurnOutcomeHandoff
 	var err error
 	defer func() {
@@ -376,17 +417,17 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease) {
 		if recovered := recover(); recovered != nil {
 			outcome = metrics.TurnOutcomePanicked
 			r.logger.ErrorContext(ctx, "turn panicked", session, slog.Any("panic", recovered), slog.String("stack", string(debug.Stack())))
-			r.handoff(ctx, lease)
+			r.handoff(ctx, lease, t.activeCompact)
 		} else if err != nil {
 			outcome = metrics.TurnOutcomeHandoff
-			r.handoff(ctx, lease)
+			r.handoff(ctx, lease, t.activeCompact)
 		}
 		r.metrics.RecordTurn(context.WithoutCancel(ctx), outcome, time.Since(started))
 	}()
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	outcome, err = r.run(ctx, lease)
+	outcome, err = r.run(ctx, t)
 	if err != nil && ctx.Err() == nil {
 		r.logger.WarnContext(ctx, "turn execution interrupted", session, slog.Any("error", err))
 	}
@@ -394,11 +435,11 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease) {
 
 // The River job has already handed off execution. Only the departing owner
 // can request another wakeup, and only after releasing its grant.
-func (r *Runner) handoff(ctx context.Context, lease store.TurnLease) {
+func (r *Runner) handoff(ctx context.Context, lease store.TurnLease, compact ...store.CancelCommand) {
 	shutdown := ctx.Err() != nil
 	cleanup, cancel := r.cleanupContext(ctx, shutdown)
 	defer cancel()
-	sent, err := r.transfer(cleanup, lease, shutdown)
+	sent, err := r.transfer(cleanup, lease, shutdown, compact...)
 	r.recordWakeup(cleanup, lease.TurnKey, domain.WakeupReasonHandoff, sent, err)
 }
 
@@ -455,12 +496,12 @@ func withoutSocketDeadline(ctx context.Context) context.Context {
 
 func (leaseReleaseContext) Deadline() (time.Time, bool) { return time.Time{}, false }
 
-func (r *Runner) transfer(ctx context.Context, lease store.TurnLease, shutdown bool) (bool, error) {
+func (r *Runner) transfer(ctx context.Context, lease store.TurnLease, shutdown bool, compact ...store.CancelCommand) (bool, error) {
 	deadline, _ := ctx.Deadline()
 	if ctx.Err() != nil || !time.Now().Before(deadline) {
 		return false, context.DeadlineExceeded
 	}
-	wake, err := r.turns.Relinquish(withoutSocketDeadline(ctx), lease, shutdown)
+	wake, err := r.turns.Relinquish(withoutSocketDeadline(ctx), lease, shutdown, compact...)
 	if err != nil || !wake {
 		return false, err
 	}
@@ -489,14 +530,12 @@ func (r *Runner) dispatch(ctx context.Context, key store.TurnKey, reason domain.
 	})
 }
 
-func (r *Runner) run(ctx context.Context, l store.TurnLease) (metrics.TurnOutcome, error) {
+func (r *Runner) run(ctx context.Context, t *turn) (metrics.TurnOutcome, error) {
+	l := t.lease
+	t.store = r.store.WithLease(l.Token)
 	live, revoke := context.WithCancel(ctx)
 	work, interrupt := context.WithCancel(live)
-	t := &turn{
-		pool: r.pool, turns: r.turns, wakePending: r.wakePending, models: r.models,
-		lease: l, interrupt: interrupt,
-		store: r.store.WithLease(l.Token),
-	}
+	t.interrupt = interrupt
 	var watchers sync.WaitGroup
 	defer func() {
 		interrupt()
@@ -509,6 +548,10 @@ func (r *Runner) run(ctx context.Context, l store.TurnLease) (metrics.TurnOutcom
 	}
 	defer turncontrol.CloseSubscription(live, r.logger, sub)
 	if err := t.refresh(live); err != nil {
+		return metrics.TurnOutcomeHandoff, err
+	}
+	// Long-queued receipts must not expire before the first heartbeat.
+	if err := t.turns.Renew(live, l, t.activeReceiptIDs()...); err != nil {
 		return metrics.TurnOutcomeHandoff, err
 	}
 	watchers.Go(func() {
@@ -530,19 +573,46 @@ func (r *Runner) run(ctx context.Context, l store.TurnLease) (metrics.TurnOutcom
 	if err := t.execute(live, work); err != nil {
 		return metrics.TurnOutcomeHandoff, err
 	}
+	if t.outcome == "" {
+		return commandTurnOutcome(t.result.Code), nil
+	}
 	return t.outcome, nil
+}
+
+func (t *turn) requestLimit() int32 {
+	if t.maxRequests > 0 {
+		return t.maxRequests
+	}
+	return defaultMaxRequests
+}
+
+func (t *turn) callLimit() int64 {
+	if t.maxCalls > 0 {
+		return t.maxCalls
+	}
+	return defaultMaxCalls
+}
+
+// resetBudget resets only the per-budget-anchor counters; requestIndex remains
+// strictly monotonic across follow-ups and takeovers within one customer stream.
+func (t *turn) resetBudget() {
+	t.requestsSinceBudgetAnchor = 0
+	t.callsSinceBudgetAnchor = 0
+}
+
+// No new request may start while tools from the previous one are pending.
+func (t *turn) toolRequestIndex() int32 {
+	return max(t.requestIndex, 1)
 }
 
 func (t *turn) activeReceiptIDs() []string {
 	view := t.controls()
 	ids := make([]string, 0, 1+len(view.Pending))
-	if view.MessageID != "" {
+	if view.MessageID != "" && view.Scope != store.ScopeSystem {
 		ids = append(ids, view.MessageID)
-	} else if len(view.Pending) > 0 && view.Pending[0].MessageID != "" {
-		ids = append(ids, view.Pending[0].MessageID)
 	}
 	for _, c := range view.Pending {
-		if c.MessageID != "" {
+		if c.MessageID != "" && c.Scope != store.ScopeSystem {
 			ids = append(ids, c.MessageID)
 		}
 	}
@@ -572,17 +642,21 @@ func (t *turn) refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	t.storeMirror(snapshot)
-	return nil
+	return t.storeMirror(snapshot)
 }
 
-func (t *turn) storeMirror(snapshot store.TurnSnapshot) {
+func (t *turn) storeMirror(snapshot store.TurnSnapshot) error {
 	t.mu.Lock()
+	if snapshot.Version < t.mirror.Version {
+		t.mu.Unlock()
+		return store.ErrTurnLeaseLost
+	}
 	t.mirror = snapshot
 	t.mu.Unlock()
-	if snapshot.Stop != nil {
+	if snapshot.Cancel != nil && t.interrupt != nil {
 		t.interrupt()
 	}
+	return nil
 }
 
 func (t *turn) controls() store.TurnSnapshot {

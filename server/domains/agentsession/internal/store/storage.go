@@ -53,10 +53,8 @@ type CreateSessionParams struct {
 
 // LockedSession carries row-locked session state observed under FOR UPDATE in an active transaction.
 type LockedSession struct {
-	Session         domain.Session
-	RequestInFlight bool
-	RequestSource   string
-	LeaseTokenHash  string
+	Session        domain.Session
+	LeaseTokenHash string
 }
 
 // TurnSnapshotParams configures a single-query MVCC snapshot of session header, state, and optional anchors.
@@ -90,12 +88,12 @@ type SessionCursor struct {
 
 // SessionBaseline captures persisted session fence state read prior to lease verification.
 type SessionBaseline struct {
-	Exists          bool
-	RevertClock     int64
-	TurnClock       int64
-	TurnOpen        bool
-	RequestInFlight bool
-	LeaseTokenHash  string
+	Exists         bool
+	RevertClock    int64
+	TurnClock      int64
+	TurnOpen       bool
+	LeaseTokenHash string
+	CommitSeq      int64
 }
 
 // BeginTurnParams specifies inputs for atomically advancing turn_clock and opening the turn.
@@ -149,11 +147,7 @@ type AppendCommitGroupParams struct {
 	// Nil or equal to the locked head performs no extra read; negative values or values above
 	// head are rejected as invalid input.
 	RetentionReadThrough *int64
-	// RequestResult settles a dispatched model request with this group.
-	// A failure or cancellation always settles it, including tool settlement.
-	RequestResult bool
-	// CloseTurn atomically closes the turn (turn_open=false, request_in_flight=false,
-	// lease_token_hash='') in the same transaction after inserting Commits.
+	// CloseTurn atomically closes the turn and clears the lease digest with this group.
 	// Requires AllowClosedTurn == false and an active open turn.
 	CloseTurn bool
 	// AllowClosedTurn permits appending while turn_open is false (for example session initialization
@@ -176,6 +170,7 @@ type AppendCommitGroupResult struct {
 type PendingToolSettlement struct {
 	ExpectedCall    domain.PendingToolCall
 	Result          domain.ToolResult
+	SettlementKind  domain.ToolSettlementKind
 	CompletedToolID domain.CommitID
 }
 
@@ -211,6 +206,7 @@ type CompleteToolCallParams struct {
 	Fence           domain.SessionFence
 	ExpectedCall    domain.PendingToolCall
 	Result          domain.ToolResult
+	SettlementKind  domain.ToolSettlementKind
 	CompletedToolID domain.CommitID
 	SnapshotID      domain.CommitID
 	TrailingCommits []CommitInput

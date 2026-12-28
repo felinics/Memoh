@@ -111,7 +111,7 @@ func (s AgentState) AtSafePoint() AgentState {
 	return s
 }
 
-// CanPark reports whether a turn may safely release its lease and remove itself from active_turns.
+// CanPark reports whether a turn can release its lease without leaving runnable work.
 // AwaitPending sessions with an already-observed immediate outcome must settle rather than park.
 func (s AgentState) CanPark(controlsEmpty bool) bool {
 	if !controlsEmpty {

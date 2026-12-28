@@ -11,19 +11,17 @@ import (
 )
 
 type AgentSession struct {
-	ID              uuid.UUID
-	TenantID        uuid.UUID
-	RevertClock     int64
-	TurnClock       int64
-	TurnOpen        bool
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	RequestInFlight bool
-	RequestSource   string
-	LeaseTokenHash  string
-	ActorID         *uuid.UUID
-	ConversationID  *uuid.UUID
-	CommitSeq       int64
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	RevertClock    int64
+	TurnClock      int64
+	TurnOpen       bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	LeaseTokenHash string
+	ActorID        *uuid.UUID
+	ConversationID *uuid.UUID
+	CommitSeq      int64
 }
 
 type AgentSessionCommit struct {

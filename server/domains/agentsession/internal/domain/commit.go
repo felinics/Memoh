@@ -126,6 +126,16 @@ const (
 	FailureKindCancelled FailureKind = "cancelled"
 )
 
+// ToolSettlementKind classifies how a pending tool call was settled for budget accounting.
+const (
+	// SettlementExecuted marks a tool call that was actually executed (including tool errors).
+	SettlementExecuted ToolSettlementKind = "executed"
+	// SettlementCancelled marks a tool call cleared by stop, recovery, or revert without execution.
+	SettlementCancelled ToolSettlementKind = "cancelled"
+	// SettlementInterrupted marks an await call interrupted by new user input.
+	SettlementInterrupted ToolSettlementKind = "interrupted"
+)
+
 // AbortReason classifies why an execution turn was aborted or failed.
 const (
 	// AbortReasonCancelled indicates an explicit user or operator cancellation.
@@ -252,6 +262,9 @@ type CommitType string
 
 // FailureKind classifies a Completed.Failure commit.
 type FailureKind string
+
+// ToolSettlementKind classifies how a completed tool call was settled.
+type ToolSettlementKind string
 
 // AbortReason classifies why a turn failed or aborted.
 type AbortReason string
@@ -593,6 +606,11 @@ func (r CommitRecord) Pos() public.CommitPos {
 		CommitIndex: r.CommitIndex,
 		PartIndex:   r.PartIndex,
 	}
+}
+
+// IsValid reports whether k is a recognized non-empty ToolSettlementKind.
+func (k ToolSettlementKind) IsValid() bool {
+	return k == SettlementExecuted || k == SettlementCancelled || k == SettlementInterrupted
 }
 
 // IsValid reports whether t is one of the 18 canonical CommitType categories.

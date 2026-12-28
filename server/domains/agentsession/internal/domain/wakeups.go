@@ -26,6 +26,8 @@ const (
 	WakeupReasonHandoff WakeupReason = "handoff"
 	// WakeupReasonToolCompleted indicates a tool completion event requires waking the session.
 	WakeupReasonToolCompleted WakeupReason = "tool_completed"
+	// WakeupReasonRecovery signals a watchdog-detected expired lease, dropped wakeup, or pending cancellation.
+	WakeupReasonRecovery WakeupReason = "recovery"
 )
 
 // WakeupReason identifies the trigger category of a session wakeup request.
@@ -53,7 +55,8 @@ func (r WakeupReason) IsValid() bool {
 		WakeupReasonCompact,
 		WakeupReasonSwitchLLM,
 		WakeupReasonHandoff,
-		WakeupReasonToolCompleted:
+		WakeupReasonToolCompleted,
+		WakeupReasonRecovery:
 		return true
 	default:
 		return false

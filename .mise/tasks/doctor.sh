@@ -72,12 +72,14 @@ check_port "port-postgres" "${DEV_PG_PORT:-15432}"
 check_port "port-mailpit" "${DEV_MAILPIT_HTTP_PORT:-18025}"
 check_port "port-oidc" "${DEV_MOCK_OIDC_PORT:-18095}"
 
-if [ -n "${MEMOH_TEST_POSTGRES_DSN:-}" ] || [ -n "${MEMOH_TEST_REDIS_ADDR:-}" ] || [ -n "${MEMOH_TEST_PGBOUNCER_ADDR:-}" ]; then
-  printf "  [info] %-15s MEMOH_TEST_* configured (PG=%s, PgBouncer=%s, Redis=%s)\n" \
+if [ -n "${MEMOH_TEST_POSTGRES_DSN:-}" ] || [ -n "${MEMOH_TEST_REDIS_ADDR:-}" ] || \
+   [ -n "${MEMOH_TEST_PGBOUNCER_ADDR:-}" ] || [ -n "${MEMOH_TEST_REDIS_CLUSTER_ADDRS:-}" ]; then
+  printf "  [info] %-15s MEMOH_TEST_* configured (PG=%s, PgBouncer=%s, Redis=%s, RedisCluster=%s)\n" \
     "test-infra" \
     "${MEMOH_TEST_POSTGRES_DSN:+set}" \
     "${MEMOH_TEST_PGBOUNCER_ADDR:+set}" \
-    "${MEMOH_TEST_REDIS_ADDR:+set}"
+    "${MEMOH_TEST_REDIS_ADDR:+set}" \
+    "${MEMOH_TEST_REDIS_CLUSTER_ADDRS:+set}"
 else
   printf "  [info] %-15s MEMOH_TEST_* unset (run 'mise run test:infra:up' or let 'mise run test' start an ephemeral stack)\n" "test-infra"
 fi

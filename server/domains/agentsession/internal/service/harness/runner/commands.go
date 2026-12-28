@@ -24,24 +24,25 @@ func (t *turn) appendProgress(ctx context.Context, id, text string) error {
 	})
 }
 
-func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateMachine, cmd turncontrol.Command) error {
+func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateMachine, cmd turncontrol.Command) (int64, error) {
 	phase := "running"
 	if cmd.Kind == turncontrol.CommandCompact {
 		phase = "compacting"
 	}
-	if err := t.turns.SetPhase(ctx, t.lease, phase); err != nil {
-		return err
+	if t.turns != nil {
+		if err := t.turns.SetPhase(ctx, t.lease, phase); err != nil {
+			return 0, err
+		}
 	}
-	var err error
 	switch cmd.Kind {
 	case turncontrol.CommandResume:
-		_, err = machine.Resume(ctx, domain.ResumeReasonUserRequest)
+		return machine.Resume(ctx, domain.ResumeReasonUserRequest)
 	case turncontrol.CommandCompact:
-		_, err = machine.Compact(ctx, *cmd.Resume)
+		return machine.Compact(ctx, *cmd.Resume)
 	case turncontrol.CommandConfig:
 		// Re-resolve at the worker's head, then release the reader before binding.
 		var changes domain.SettingsChanges
-		err = db.WithinTenantReadOpts(ctx, t.pool, t.lease.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+		err := db.WithinTenantReadOpts(ctx, t.pool, t.lease.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
 			current, readErr := t.store.GetSession(ctx, r, t.lease.TenantID, t.lease.SessionID)
 			if readErr != nil {
 				return readErr
@@ -50,11 +51,10 @@ func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateM
 			return readErr
 		})
 		if err != nil {
-			return err
+			return 0, err
 		}
-		_, err = machine.Configure(ctx, changes, *cmd.Resume)
+		return machine.Configure(ctx, changes, *cmd.Resume)
 	default:
-		return turncontrol.Invalid("action", apperr.ViolationInvalidEnum, "expected a model control")
+		return 0, turncontrol.Invalid("action", apperr.ViolationInvalidEnum, "expected a model control")
 	}
-	return err
 }

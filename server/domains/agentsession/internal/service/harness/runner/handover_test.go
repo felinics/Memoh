@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	kernelredis "github.com/felinics/memoh/v2/server/kernel/redis"
@@ -26,25 +28,6 @@ type beforeWriteTx struct {
 	db.TenantTransactor
 	once      bool
 	intercept func()
-}
-
-type stubBoundModel struct {
-	streamCalls int
-}
-
-type stubModelResolver struct {
-	bound *stubBoundModel
-}
-
-func (m *stubBoundModel) Profile() llm.ModelProfile { return llm.ModelProfile{} }
-
-func (m *stubBoundModel) Stream(context.Context, llm.StreamRequest, func(llm.StreamEvent) error) (llm.StreamResult, error) {
-	m.streamCalls++
-	return llm.StreamResult{}, nil
-}
-
-func (r stubModelResolver) BindModel(context.Context, uuid.UUID, llm.ProviderID, string) (llm.BoundModel, error) {
-	return r.bound, nil
 }
 
 func (b *beforeWriteTx) WithinTenantTx(
@@ -84,7 +67,7 @@ func TestAdmittedFollowUpSurvivesClockAdvance(t *testing.T) {
 	worker := turn{session: domain.Session{TurnClock: 5}}
 	view := store.TurnSnapshot{
 		Pending: []store.TurnControl{{MessageID: "follow-up", ExpectedTurnClock: 3}},
-		Stop:    &domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled},
+		Cancel:  &store.TurnCancel{Reason: domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}},
 	}
 	state := domain.AgentState{Stage: domain.StateStageCompletedSuccess}
 	message := turncontrol.Input{Text: "follow up", Predecessor: "first"}
@@ -94,6 +77,33 @@ func TestAdmittedFollowUpSurvivesClockAdvance(t *testing.T) {
 	message.Predecessor = ""
 	if err := worker.checkQueuedMessage(t.Context(), nil, message, view, state); rejectionCode(err) != public.CodeClockConflict {
 		t.Fatalf("stale submission: %v", err)
+	}
+}
+
+func TestOpenTurnCannotReconcileUnacknowledgedStopAsClosed(t *testing.T) {
+	t.Parallel()
+	w := turn{session: domain.Session{TurnOpen: true}}
+	view := store.TurnSnapshot{
+		Cancel:  &store.TurnCancel{StopID: "cancel-1", TargetMessageID: "cmd"},
+		Pending: []store.TurnControl{{MessageID: "cmd"}},
+	}
+	if isParkedCancelSnapshot(view) {
+		t.Fatal("an unacknowledged client head must receive its own cancellation")
+	}
+	state := domain.AgentState{Stage: domain.StateStageCompletedFailure}
+	first := turncontrol.Input{Command: &turncontrol.Command{Kind: turncontrol.CommandResume}}
+	// No receipt lookup is allowed until StopTurn closes this open fence.
+	done, err := w.reconcileClose(t.Context(), dbtest.FakeTx(), first, view, state, turncontrol.ProjectPhase(state))
+	if err != nil || done || !w.session.TurnOpen {
+		t.Fatalf("open stop incorrectly reconciled: done=%t open=%t err=%v", done, w.session.TurnOpen, err)
+	}
+	view.Pending[0].Scope = store.ScopeSystem
+	if !isParkedCancelSnapshot(view) {
+		t.Fatal("system head must not inherit a client cancellation")
+	}
+	view.MessageID = "owner"
+	if isParkedCancelSnapshot(view) {
+		t.Fatal("the acknowledged owner must settle its cancellation")
 	}
 }
 
@@ -145,11 +155,54 @@ func closeTestControl(ctx context.Context, tx db.Tx, worker *turn) error {
 		return err
 	}
 	state := domain.AgentState{Stage: domain.StateStageCompletedSuccess}
-	if err = worker.settleHead(ctx, tx, store.LockedSession{Session: current}, state, store.TurnSnapshot{}, errCommandDone); err != nil {
+	if err = worker.settleHead(ctx, tx, current, state, store.TurnSnapshot{}, errCommandDone); err != nil {
 		return err
 	}
 	_, err = worker.store.StopTurn(ctx, tx, worker.stopParams())
 	return err
+}
+
+func TestEmitStopsAppendingAfterDeliveryMismatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	client := redistest.Connect(t).NewClient(t)
+	queue := store.NewTurnStore(client)
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	owner := store.TurnControl{MessageID: "owner", Payload: `{"text":"start"}`}
+	if _, err := queue.AdmitControl(ctx, key, "", owner); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t, %v", ok, err)
+	}
+	if _, err = queue.AckAndInspect(ctx, lease, queuedClient(t, queue, lease, owner.MessageID), -1); err != nil {
+		t.Fatal(err)
+	}
+	worker := turn{turns: queue, lease: lease, messageID: owner.MessageID}
+	base, err := queue.StateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := client.Raw(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = raw.Do(ctx, raw.B().Hset().Key(base+":receipt:owner").FieldValue().FieldValue("delivery", uuid.NewV4().String()).Build()).Error(); err != nil {
+		t.Fatal(err)
+	}
+	event := op.Event{RequestIndex: 1, Content: op.TextDelta{Text: "delta"}}
+	if err = worker.emit(ctx, event); err != nil || !worker.streamMismatched {
+		t.Fatalf("first mismatch: stopped=%t err=%v", worker.streamMismatched, err)
+	}
+	// Any second Append would surface ErrTurnLeaseLost. Skipping the write
+	// must not change the identity used to settle the durable turn.
+	if _, err = queue.Relinquish(ctx, lease, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = worker.emit(ctx, event); err != nil || worker.messageID != owner.MessageID || worker.scope == store.ScopeSystem {
+		t.Fatalf("unexpected retry or owner change: %v", err)
+	}
 }
 
 func TestControlAdmissionAndReceipt(t *testing.T) {
@@ -172,20 +225,28 @@ func TestControlAdmissionAndReceipt(t *testing.T) {
 	if _, err = queue.AdmitControl(ctx, key, worker.controls().MessageID, next); !errors.Is(err, store.ErrTurnConflict) {
 		t.Fatalf("new clock before Ack: %v", err)
 	}
-	if err = worker.ack(ctx); err != nil {
+	if err = worker.ack(ctx, worker.controls().Pending[0]); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = queue.AdmitControl(ctx, key, worker.controls().MessageID, next); err != nil {
 		t.Fatal(err)
 	}
-	if err = worker.receipt(ctx, next.MessageID, "", false, domain.AgentState{}); err != nil {
+	entry := queuedClient(t, queue, lease, next.MessageID)
+	late := store.TurnControl{MessageID: "late", ExpectedTurnClock: 4, Payload: `{"text":"follow up"}`}
+	if _, err = queue.AdmitControl(ctx, key, worker.messageID, late); err != nil {
 		t.Fatal(err)
+	}
+	if err = worker.receipt(ctx, entry, "", false, domain.AgentState{}); err != nil {
+		t.Fatal(err)
+	}
+	if after := worker.controls(); after.Version != entry.Version+2 || len(after.Pending) != 1 || after.Pending[0].MessageID != late.MessageID {
+		t.Fatalf("receipt after concurrent append: %+v", after)
 	}
 	page, err := queue.Read(ctx, key, next.MessageID, "")
 	if err != nil || page.Result == nil || page.Result.Clock != 0 || page.Result.Code != "" || worker.controls().MessageID != first.MessageID {
 		t.Fatalf("independent receipt: %+v, %v", page.Result, err)
 	}
-	if _, err = queue.Finish(ctx, lease, first.MessageID, store.TurnResult{Clock: 4}); err != nil {
+	if _, err = queue.Finish(ctx, lease, first, store.TurnResult{Clock: 4}); err != nil {
 		t.Fatal(err)
 	}
 	if retry, retryErr := queue.CheckAdmission(ctx, key, first); retryErr != nil || !retry.Admitted || !retry.Consumed {
@@ -203,7 +264,11 @@ func expireTurnLease(ctx context.Context, t *testing.T, rc *kernelredis.Client, 
 	if err != nil {
 		t.Fatalf("redis raw: %v", err)
 	}
-	leaseKey := rc.Key("agentsession:{"+key.TenantID.String()+":"+key.SessionID.String()+"}") + ":lease"
+	stateKey, err := store.NewTurnStore(rc).StateKey(key)
+	if err != nil {
+		t.Fatalf("state key: %v", err)
+	}
+	leaseKey := stateKey + ":lease"
 	if _, err := raw.Do(ctx, raw.B().Del().Key(leaseKey).Build()).AsInt64(); err != nil {
 		t.Fatalf("expire lease %s: %v", leaseKey, err)
 	}
@@ -347,6 +412,15 @@ func seedSessionForTakeover(t *testing.T, pool *db.Pool, st *store.Store, key st
 	}
 }
 
+func queuedClient(t *testing.T, turns *store.TurnStore, lease store.TurnLease, id string) store.TurnControl {
+	t.Helper()
+	view, err := turns.Inspect(t.Context(), lease.TurnKey)
+	if err != nil || len(view.Pending) == 0 || view.Pending[0].MessageID != id || view.Pending[0].Scope != store.ScopeClient {
+		t.Fatalf("expected queued client %q: %+v, %v", id, view, err)
+	}
+	return view.Pending[0]
+}
+
 func admitTakeoverWork(t *testing.T, turns *store.TurnStore, key store.TurnKey, leaveOpen bool) (store.TurnSnapshot, turncontrol.Input, string) {
 	t.Helper()
 	ctx := t.Context()
@@ -358,7 +432,7 @@ func admitTakeoverWork(t *testing.T, turns *store.TurnStore, key store.TurnKey, 
 		if err != nil || !ok {
 			t.Fatalf("acquire seed lease: ok=%t err=%v", ok, err)
 		}
-		if err = turns.Ack(ctx, l0, "seed-msg"); err != nil {
+		if _, err = turns.AckAndInspect(ctx, l0, queuedClient(t, turns, l0, "seed-msg"), -1); err != nil {
 			t.Fatalf("ack seed-msg: %v", err)
 		}
 		if _, err = turns.Relinquish(ctx, l0, true); err != nil {
@@ -401,6 +475,103 @@ func TestStaleWorkerColdCreateFencedAfterTakeover(t *testing.T) {
 	}
 	view := store.TurnSnapshot{Pending: []store.TurnControl{{MessageID: msgID, ExpectedTurnClock: 0}}}
 	runStaleWorkerOpenTakeover(t, pool, rc, turns, st, key, first, view, msgID, 1)
+}
+
+func TestColdCreatorExpiresBeforeTakingCreationLock(t *testing.T) {
+	dbtest.RequirePostgres(t)
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
+		return db.MigrateUp(ctx, cfg, migrations.FS)
+	}})
+	pool := cluster.NewDatabase(t).OpenRolePool(t, dbtest.RoleAppTenant, 4)
+	rc := redistest.Connect(t).NewClient(t)
+	turns := store.NewTurnStore(rc)
+	st := store.New()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	tenant := uuid.NewV7()
+	settings := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "test"}
+	first := turncontrol.Input{Actor: uuid.NewV7(), Conversation: uuid.NewV7(), Settings: &settings, Text: "hello"}
+	sid, err := turncontrol.SessionID(tenant, first.Actor, first.Conversation.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := store.TurnKey{TenantID: tenant, SessionID: sid}
+	payload, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := store.TurnControl{MessageID: "first", Payload: string(payload)}
+	if _, err = turns.AdmitControl(ctx, key, "", msg); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := turns.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t %v", ok, err)
+	}
+	view, err := turns.Inspect(ctx, key)
+	if err != nil || len(view.Pending) != 1 {
+		t.Fatalf("opening: %+v %v", view, err)
+	}
+	base, err := turns.StateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := rc.Raw(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, expireErr := raw.Do(ctx, raw.B().Pexpire().Key(base+":lease").Milliseconds(500).Build()).AsInt64(); expireErr != nil || n != 1 {
+		t.Fatalf("shorten lease: %d %v", n, expireErr)
+	}
+	paused := &beforeWriteTx{TenantTransactor: pool, intercept: func() {
+		// The original worker has verified the lease but has not started its transaction.
+		if damageErr := raw.Do(ctx, raw.B().Lset().Key(base+":controls").Index(0).Element("damaged").Build()).Error(); damageErr != nil {
+			t.Fatal(damageErr)
+		}
+		retireDamagedOpening(ctx, t, pool, st, turns, key)
+	}}
+	old := turn{pool: paused, turns: turns, store: st.WithLease(lease.Token), lease: lease, mirror: view}
+	if _, err = old.startExecution(ctx, view); !paused.once || !errors.Is(err, store.ErrTurnLeaseLost) {
+		t.Fatalf("expired cold creator: paused=%t err=%v", paused.once, err)
+	}
+	if err = pool.WithinTenantRead(ctx, tenant, func(ctx context.Context, r db.Reader) error {
+		baseline, readErr := st.GetSessionBaseline(ctx, r, tenant, sid)
+		if baseline.Exists {
+			t.Error("expired owner created a session after cleanup")
+		}
+		return readErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func retireDamagedOpening(ctx context.Context, t *testing.T, pool *db.Pool, st *store.Store, turns *store.TurnStore, key store.TurnKey) {
+	t.Helper()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-tick.C:
+		}
+		lease, ok, err := turns.Acquire(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			continue
+		}
+		view, err := turns.Inspect(ctx, key)
+		if err != nil || len(view.Pending) != 1 || !view.Pending[0].Corrupted {
+			t.Fatalf("damaged opening: %+v %v", view, err)
+		}
+		next := turn{pool: pool, turns: turns, store: st.WithLease(lease.Token), lease: lease, mirror: view}
+		if ready, startErr := next.startExecution(ctx, view); startErr != nil || ready {
+			t.Fatalf("retire: ready=%t err=%v", ready, startErr)
+		}
+		return
+	}
 }
 
 func TestStaleWorkerOpenFencedAfterSuccessorPreTurnRejection(t *testing.T) {
@@ -472,7 +643,10 @@ func TestStaleWorkerOpenFencedAfterSuccessorPreTurnRejection(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire leaseA: ok=%t err=%v", ok, err)
 	}
-	view := store.TurnSnapshot{Pending: []store.TurnControl{{MessageID: msgID, ExpectedTurnClock: 1, Payload: `{"text":"hello"}`}}}
+	view, err := turns.Inspect(ctx, key)
+	if err != nil || len(view.Pending) != 1 || view.Pending[0].MessageID != msgID || view.Pending[0].ExpectedTurnClock != 1 || view.Pending[0].Raw == "" {
+		t.Fatalf("expected exact delivery before takeover: %+v, %v", view, err)
+	}
 
 	pausedPool := &beforeWriteTx{
 		TenantTransactor: pool,
@@ -533,7 +707,7 @@ func TestStaleWorkerOpenFencedAfterSuccessorPreTurnRejection(t *testing.T) {
 	}
 }
 
-func TestStaleWorkerRequestInFlightBaselineAndStreamFence(t *testing.T) {
+func TestStaleWorkerClosedTurnBaselineAndStreamFence(t *testing.T) {
 	dbtest.RequirePostgres(t)
 	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
 		return db.MigrateUp(ctx, cfg, migrations.FS)
@@ -547,7 +721,7 @@ func TestStaleWorkerRequestInFlightBaselineAndStreamFence(t *testing.T) {
 	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	seedSessionForTakeover(t, pool, st, key, true)
 
-	// 1. LockSessionMatchingBaseline detects RequestInFlight mutation occurring after baseline read.
+	// Closing the same turn changes the open flag without advancing its clock.
 	var base store.SessionBaseline
 	var cur domain.Session
 	if err := pool.WithinTenantRead(ctx, key.TenantID, func(rCtx context.Context, r db.Reader) error {
@@ -562,7 +736,11 @@ func TestStaleWorkerRequestInFlightBaselineAndStreamFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		return st.SetRequestInFlight(txCtx, tx, cur, true)
+		closed, err := st.StopTurn(txCtx, tx, store.StopTurnParams{TenantID: key.TenantID, SessionID: key.SessionID, Fence: cur.Fence()})
+		if err == nil && (!base.TurnOpen || closed.TurnOpen || closed.Fence() != cur.Fence()) {
+			t.Fatalf("expected the same turn to close: before=%+v after=%+v", base, closed)
+		}
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -570,10 +748,10 @@ func TestStaleWorkerRequestInFlightBaselineAndStreamFence(t *testing.T) {
 		_, lockErr := st.LockSessionMatchingBaseline(txCtx, tx, key.TenantID, key.SessionID, base)
 		return lockErr
 	}); !errors.Is(err, store.ErrTurnLeaseLost) {
-		t.Fatalf("LockSessionMatchingBaseline after RequestInFlight drift = %v, want ErrTurnLeaseLost", err)
+		t.Fatalf("LockSessionMatchingBaseline after close = %v, want ErrTurnLeaseLost", err)
 	}
 
-	// 2. fencedModelResolver blocks outbound Stream after StopTurn cancels the lease.
+	// Both inference and compaction must observe a cancellation before dispatch.
 	const msgID = "stream-fence-msg"
 	if _, err := turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: msgID, ExpectedTurnClock: 0, Payload: `{}`}); err != nil {
 		t.Fatal(err)
@@ -582,26 +760,28 @@ func TestStaleWorkerRequestInFlightBaselineAndStreamFence(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: ok=%t err=%v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, msgID); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, msgID), -1); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := turns.Inspect(ctx, key)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err = turns.Cancel(ctx, key, msgID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
 		t.Fatal(err)
 	}
-	stub := &stubBoundModel{}
-	fenced := fencedModelResolver{
-		ModelResolver: stubModelResolver{bound: stub},
-		verify:        func(vCtx context.Context) error { return turns.VerifyRunning(vCtx, lease) },
+	w := turn{turns: turns, lease: lease, dispatchVersion: snap.Version}
+	if err = w.checkDispatchControls(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("checkDispatchControls after StopTurn err = %v, want context.Canceled", err)
 	}
-	bound, err := fenced.BindModel(ctx, key.TenantID, llm.NewProviderID(), "gpt-5")
-	if err != nil {
+	if err = w.verifyRunningLease(ctx); !errors.Is(err, context.Canceled) || errors.Is(err, domain.ErrDispatchCheckFailed) {
+		t.Fatalf("running lease after StopTurn err = %v, want context.Canceled only", err)
+	}
+	if _, err = turns.Relinquish(ctx, lease, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, streamErr := bound.Stream(ctx, llm.StreamRequest{}, nil); !errors.Is(streamErr, context.Canceled) {
-		t.Fatalf("fenced Stream after StopTurn err = %v, want context.Canceled", streamErr)
-	}
-	if stub.streamCalls != 0 {
-		t.Fatalf("underlying model Stream called %d times after StopTurn, want 0", stub.streamCalls)
+	if err = w.verifyRunningLease(ctx); !errors.Is(err, store.ErrTurnLeaseLost) || errors.Is(err, domain.ErrDispatchCheckFailed) {
+		t.Fatalf("released lease err = %v, want lease loss only", err)
 	}
 }
 
@@ -649,11 +829,11 @@ func TestStopRaceAfterCompletedSuccessPreservesDurableOutcome(t *testing.T) {
 	worker := turn{pool: pool, store: st, session: openSession, messageID: "m1"}
 	stopView := store.TurnSnapshot{
 		MessageID: "m1",
-		Stop:      &domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled},
+		Cancel:    &store.TurnCancel{Reason: domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}},
 	}
 	if err := pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		state := domain.AgentState{Stage: domain.StateStageCompletedSuccess}
-		if err := worker.settleHead(txCtx, tx, store.LockedSession{Session: openSession}, state, stopView, nil); err != nil {
+		if err := worker.settleHead(txCtx, tx, openSession, state, stopView, nil); err != nil {
 			return err
 		}
 		_, err := worker.store.StopTurn(txCtx, tx, worker.stopParams())
@@ -683,7 +863,7 @@ func TestStopRaceAfterCompletedSuccessPreservesDurableOutcome(t *testing.T) {
 	}
 }
 
-func TestOpenClosedAwaitPendingPreservesAwaitStage(t *testing.T) {
+func TestOpenClosedAwaitPending(t *testing.T) {
 	dbtest.RequirePostgres(t)
 	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
 		return db.MigrateUp(ctx, cfg, migrations.FS)
@@ -744,30 +924,62 @@ func TestOpenClosedAwaitPendingPreservesAwaitStage(t *testing.T) {
 		TurnClock:   closedSession.TurnClock,
 		TurnOpen:    false,
 	}
-	view := store.TurnSnapshot{
-		Pending: []store.TurnControl{{MessageID: "m2", ExpectedTurnClock: closedSession.TurnClock}},
+	open := func(first turncontrol.Input) error {
+		return pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+			locked, err := st.WithLease("").LockSessionStateMatchingBaseline(txCtx, tx, key.TenantID, key.SessionID, baseline)
+			if err != nil {
+				return err
+			}
+			state, err := turncontrol.StateAtHeadLocked(txCtx, st, tx, locked.Session)
+			if err != nil {
+				return err
+			}
+			if err = worker.finalizeOpenLocked(txCtx, tx, locked, first, baseline, state.AtSafePoint(), 0); err != nil {
+				return err
+			}
+			if first.Text == "" {
+				return worker.stopLockedTurn(txCtx, tx)
+			}
+			return nil
+		})
 	}
+	if err := open(turncontrol.Input{}); err != nil {
+		t.Fatalf("open without new input: %v", err)
+	}
+	if worker.knownState == nil || worker.knownState.Stage != domain.StateStageAwaitPending ||
+		len(worker.knownState.PendingCalls) != 1 || worker.knownState.PendingCalls[0].InstanceID != awaitCall.InstanceID {
+		t.Fatalf("open without new input lost wait %s: %+v", awaitCall.InstanceID, worker.knownState)
+	}
+	baseline.TurnClock = worker.session.TurnClock
+	worker.knownState = nil
 	first := turncontrol.Input{Text: "follow-up while awaiting"}
-	if err := pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		locked, err := st.WithLease("").LockSessionStateMatchingBaseline(txCtx, tx, key.TenantID, key.SessionID, baseline)
+	if err := open(first); err != nil {
+		t.Fatalf("open with new input: %v", err)
+	}
+	if err := pool.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
+		snap, err := st.GetTurnSnapshot(ctx, r, store.TurnSnapshotParams{TenantID: key.TenantID, SessionID: key.SessionID})
 		if err != nil {
 			return err
 		}
-		state, err := turncontrol.StateAtHeadLocked(txCtx, st, tx, locked.Session)
+		if snap.Session.HeadCommitIndex != closedSession.HeadCommitIndex+1 || snap.State.Stage != domain.StateStageUserMessage || len(snap.State.PendingCalls) != 0 {
+			t.Fatalf("open with new input: head=%d, state=%+v", snap.Session.HeadCommitIndex, snap.State)
+		}
+		group, err := st.GetCommitExact(ctx, r, store.GetCommitExactParams{TenantID: key.TenantID, SessionID: key.SessionID, CommitIndex: snap.Session.HeadCommitIndex})
 		if err != nil {
 			return err
 		}
-		return worker.finalizeOpenLocked(txCtx, tx, locked, first, view, baseline, state.AtSafePoint(), 0)
+		if len(group) != 3 {
+			t.Fatalf("want one interruption, pending snapshot and input, got %+v", group)
+		}
+		tool, toolOK := group[0].Payload.(domain.CompletedToolPayload)
+		pending, pendingOK := group[1].Payload.(domain.PendingToolsSnapshotPayload)
+		message, messageOK := group[2].Payload.(domain.UserMessagePayload)
+		if !toolOK || tool.Call.InstanceID != awaitCall.InstanceID || tool.SettlementKind != domain.SettlementInterrupted ||
+			!pendingOK || len(pending.Calls) != 0 || !messageOK || len(message.Parts) != 1 || message.Parts[0].Text != first.Text {
+			t.Fatalf("unexpected wait interruption group: %+v", group)
+		}
+		return nil
 	}); err != nil {
-		t.Fatalf("finalizeOpenLocked on closed AwaitPending: %v", err)
-	}
-	if worker.knownState == nil {
-		t.Fatal("knownState = nil, want AwaitPending state")
-	}
-	if worker.knownState.Stage != domain.StateStageAwaitPending {
-		t.Fatalf("knownState.Stage = %s, want %s", worker.knownState.Stage, domain.StateStageAwaitPending)
-	}
-	if len(worker.knownState.PendingCalls) != 1 || worker.knownState.PendingCalls[0].InstanceID != awaitCall.InstanceID {
-		t.Fatalf("knownState.PendingCalls = %+v, want [%s]", worker.knownState.PendingCalls, awaitCall.InstanceID)
+		t.Fatal(err)
 	}
 }

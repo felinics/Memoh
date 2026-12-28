@@ -2,14 +2,16 @@ package runner
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore/statemachine"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -17,6 +19,12 @@ import (
 // A standalone command with no continuation closes its own fence. Its receipt
 // must not inherit the outcome of the preceding conversation turn.
 var errCommandDone = errors.New("chat: standalone command settled")
+
+type controlOutcome struct {
+	join           bool
+	resetBudget    bool
+	clearsRecovery bool
+}
 
 func controlRejection(decision *domain.CommitRecord) string {
 	rejection, _ := decision.Payload.(domain.DiagnosticLogPayload)
@@ -30,7 +38,7 @@ func joinsTurn(cmd turncontrol.Command) bool {
 // Follow-ups can outlive their predecessor. A command can only cross its
 // admission clock if it opened this turn itself or already has a decision.
 func (t *turn) staleCommand(c store.TurnControl, in turncontrol.Input) bool {
-	return in.Command != nil && c.MessageID != t.messageID && c.ExpectedTurnClock != t.session.TurnClock
+	return in.Command != nil && (t.scope == store.ScopeSystem || c.MessageID != t.messageID) && c.ExpectedTurnClock != t.session.TurnClock
 }
 
 func staleReceipt(cmd turncontrol.Command, decision *domain.CommitRecord) (string, bool) {
@@ -41,99 +49,219 @@ func staleReceipt(cmd turncontrol.Command, decision *domain.CommitRecord) (strin
 	return code, code == "" && joinsTurn(cmd)
 }
 
-func (t *turn) consume(ctx context.Context, c store.TurnControl, state domain.AgentState) error {
-	var in turncontrol.Input
-	if err := json.Unmarshal([]byte(c.Payload), &in); err != nil {
-		return t.receipt(ctx, c.MessageID, public.CodeInvalidPayload, false, state)
+func (t *turn) consume(ctx context.Context, machine domain.AgentStateMachine, c store.TurnControl, state domain.AgentState) error {
+	in, isSystem, decErr := turncontrol.DecodeTurnControl(c)
+	if decErr != nil {
+		return t.discardInvalid(ctx, c)
 	}
+	if isSystem {
+		if err := t.applyRecoveryResumeControl(ctx, machine, *in.System.RecoveryResume, state); err != nil {
+			return handoff{err}
+		}
+		return t.consumeReceipt(ctx, c, "")
+	}
+	return t.consumeCustomerControl(ctx, c, in, state)
+}
+
+func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, in turncontrol.Input, state domain.AgentState) error {
 	if t.staleCommand(c, in) {
 		decision, err := t.readControl(ctx, c.MessageID, in.Command.Kind)
 		if err != nil {
 			return handoff{err}
 		}
 		code, join := staleReceipt(*in.Command, decision)
-		return t.receipt(ctx, c.MessageID, code, join, state)
+		return t.receipt(ctx, c, code, join, state)
 	}
-	join, err := t.applyControl(ctx, c.MessageID, in)
-	if err != nil && in.Command != nil && in.Command.Kind == turncontrol.CommandCompact {
-		if failure := t.compactFailure(ctx, c.MessageID, err); failure != nil {
-			return failure
+	outcome, err := t.applyControl(ctx, c, in)
+	var code string
+	if err != nil {
+		code = controlErrorCode(ctx, in.Command, err)
+		if code == "" {
+			return handoff{err}
 		}
 	}
-	code := rejectionCode(err)
-	if err != nil && code == "" {
-		return handoff{err}
+	if outcome.resetBudget {
+		t.resetBudget()
 	}
-	return t.receipt(ctx, c.MessageID, code, join, state)
+	if outcome.clearsRecovery {
+		t.recovering = false
+	}
+	if err := t.receipt(ctx, c, code, outcome.join, state); err != nil {
+		return err
+	}
+	t.activeCompact = store.CancelCommand{}
+	return nil
 }
 
-func (t *turn) applyControl(ctx context.Context, id string, in turncontrol.Input) (bool, error) {
-	if in.Command == nil {
-		if in.Text == "" {
-			return false, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "empty turn control")
+func (t *turn) discardInvalid(ctx context.Context, c store.TurnControl) error {
+	return t.consumeReceipt(ctx, c, public.CodeInvalidPayload)
+}
+
+func (t *turn) consumeReceipt(ctx context.Context, c store.TurnControl, code string) error {
+	return t.removeEntry(ctx, c, func(entry store.TurnControl) error {
+		return t.turns.Consume(ctx, t.lease, entry, store.TurnResult{Code: code})
+	})
+}
+
+func (t *turn) removeEntry(ctx context.Context, c store.TurnControl, write func(store.TurnControl) error) error {
+	return t.confirmEntry(ctx, c, func(entry store.TurnControl) (store.TurnSnapshot, error) {
+		if err := write(entry); err != nil {
+			return store.TurnSnapshot{}, err
 		}
-		return true, t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
-			return statemachine.AppendUserTx(ctx, tx, t.store, current, id, in.Text, in.Settings)
+		return t.turns.Inspect(ctx, t.lease.TurnKey)
+	})
+}
+
+// Only the lease holder removes entries. Producers may append while a PG
+// commit is in progress. Retry only the receipt, never the committed effect,
+// and only if the original delivery is still at the same index.
+func (t *turn) confirmEntry(ctx context.Context, c store.TurnControl, write func(store.TurnControl) (store.TurnSnapshot, error)) error {
+	t.refreshMu.Lock()
+	defer t.refreshMu.Unlock()
+	for {
+		view, err := write(c)
+		conflict := errors.Is(err, store.ErrTurnConflict)
+		if conflict {
+			view, err = t.turns.Inspect(ctx, t.lease.TurnKey)
+		}
+		if err != nil {
+			return handoff{err}
+		}
+		if refreshErr := t.storeMirror(view); refreshErr != nil {
+			return handoff{refreshErr}
+		}
+		if !conflict {
+			return nil
+		}
+		if view.Version <= c.Version || c.Index < 0 || c.Index >= len(view.Pending) || view.Pending[c.Index].Raw != c.Raw {
+			return handoff{store.ErrTurnConflict}
+		}
+		c = view.Pending[c.Index]
+	}
+}
+
+func (t *turn) applyRecoveryResumeControl(
+	ctx context.Context,
+	machine domain.AgentStateMachine,
+	ctrl turncontrol.RecoveryResumeControl,
+	state domain.AgentState,
+) error {
+	if !t.recovering {
+		return nil
+	}
+	// Validate against both the pre-BeginTurn baseline and the live PostgreSQL
+	// MainTrackCommitIndex so an already-recovered or advanced turn never double-resumes.
+	if ctrl.RevertClock != t.baseline.RevertClock ||
+		ctrl.InterruptedTurnClock != t.baseline.TurnClock ||
+		ctrl.MainTrackCommitIndex != t.baseline.MainTrackCommitIndex {
+		return nil
+	}
+	if t.pool != nil {
+		var live domain.Session
+		if err := t.pool.WithinTenantRead(ctx, t.session.TenantID, func(rCtx context.Context, r db.Reader) error {
+			var readErr error
+			live, readErr = t.store.GetSession(rCtx, r, t.session.TenantID, t.session.ID)
+			return readErr
+		}); err != nil {
+			return err
+		}
+		if live.RevertClock != ctrl.RevertClock || live.MainTrackCommitIndex != ctrl.MainTrackCommitIndex {
+			return nil
+		}
+	}
+	if err := t.runRecoveryStep(ctx, machine, state); err != nil {
+		return err
+	}
+	t.recovering = false
+	return nil
+}
+
+func (t *turn) applyControl(ctx context.Context, c store.TurnControl, in turncontrol.Input) (controlOutcome, error) {
+	id := c.MessageID
+	if in.Command == nil {
+		var (
+			settledAwaits []domain.PendingToolCall
+			commitIndex   int64
+		)
+		err := t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+			var appendErr error
+			settledAwaits, commitIndex, appendErr = statemachine.AppendUserTx(ctx, tx, t.store, current, id, in.Text, in.Settings)
+			return appendErr
 		})
+		if err != nil {
+			return controlOutcome{}, err
+		}
+		if err := t.emitInterruptedAwaits(ctx, settledAwaits, commitIndex); err != nil {
+			return controlOutcome{}, err
+		}
+		return controlOutcome{join: true, resetBudget: true, clearsRecovery: true}, nil
 	}
 	cmd := *in.Command
-	if _, err := turncontrol.WakeupReason(cmd); err != nil {
-		return false, err
-	}
 	if cmd.Kind == turncontrol.CommandProgress {
-		return false, t.appendProgress(ctx, id, cmd.Text)
+		return controlOutcome{}, t.appendProgress(ctx, id, cmd.Text)
 	}
-	return joinsTurn(cmd), t.modelCommand(ctx, id, cmd)
-}
-
-// An unresolved dispatch needs durable termination even when a provider
-// returns what looks like a business rejection.
-func (t *turn) compactFailure(ctx context.Context, id string, cause error) error {
-	if ctx.Err() != nil {
-		return handoff{cause}
-	}
-	var source string
-	err := db.SingleTenantRead(ctx, t.pool, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
-		var readErr error
-		source, readErr = t.store.RequestSource(ctx, r, t.session.TenantID, t.session.ID)
-		return readErr
-	})
+	resetsBudget, err := t.modelCommand(ctx, c, cmd)
 	if err != nil {
-		return handoff{err}
+		return controlOutcome{}, err
 	}
-	if source == domain.ControlSourceID(id) {
-		return cause
-	}
-	return nil
+	return controlOutcome{
+		join:           joinsTurn(cmd),
+		resetBudget:    resetsBudget,
+		clearsRecovery: joinsTurn(cmd),
+	}, nil
 }
 
 func settlesIndependently(code string, join bool, state domain.AgentState) bool {
 	return code != "" || !join && turncontrol.Completed(state)
 }
 
-func (t *turn) receipt(ctx context.Context, id, code string, join bool, state domain.AgentState) error {
+func (t *turn) emitInterruptedAwaits(ctx context.Context, calls []domain.PendingToolCall, commitIndex int64) error {
+	if len(calls) == 0 {
+		return nil
+	}
+	reqIdx := t.toolRequestIndex()
+	for _, call := range calls {
+		visible := turnview.VisibleCall(call)
+		visible.ResultJSON = `"Await interrupted by new user message."`
+		visible.IsError = true
+		if err := t.emit(ctx, op.Event{RequestIndex: reqIdx, CommitIndex: commitIndex, Content: visible}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Only a command or provider rejection consumes the command. Coordination
+// failures and unconfirmed writes leave it for the next lease holder.
+func controlErrorCode(ctx context.Context, cmd *turncontrol.Command, cause error) string {
+	if ctx.Err() != nil || errors.Is(cause, context.Canceled) ||
+		errors.Is(cause, domain.ErrDispatchCheckFailed) || errors.Is(cause, domain.ErrDispatchYielded) || errors.Is(cause, store.ErrTurnLeaseLost) {
+		return ""
+	}
+	if cmd != nil && cmd.Kind == turncontrol.CommandCompact {
+		ae, _ := errors.AsType[*apperr.Error](cause)
+		if _, protocol := errors.AsType[*llm.ProtocolError](cause); protocol || ae != nil && ae.Code == llm.CodeUpstreamFailed {
+			return llm.CodeUpstreamFailed
+		}
+	}
+	return rejectionCode(cause)
+}
+
+func (t *turn) receipt(ctx context.Context, c store.TurnControl, code string, join bool, state domain.AgentState) error {
 	standalone := t.controls().MessageID == ""
 	if standalone && settlesIndependently(code, join, state) {
 		t.result = store.TurnResult{Code: code}
 		return errCommandDone
 	}
-	var err error
-	switch {
-	case standalone:
-		err = t.ack(ctx)
-	case code == "" && join:
-		err = t.turns.Join(ctx, t.lease, id)
-	default:
-		// Only Finish can certify that this turn has closed.
-		err = t.turns.Consume(ctx, t.lease, id, store.TurnResult{Code: code})
+	if standalone {
+		return t.ack(ctx, c)
 	}
-	if err == nil && !standalone {
-		err = t.refresh(ctx)
+	if code == "" && join && t.scope != store.ScopeSystem {
+		return t.removeEntry(ctx, c, func(entry store.TurnControl) error {
+			return t.turns.Join(ctx, t.lease, entry)
+		})
 	}
-	if err != nil {
-		return handoff{err}
-	}
-	return nil
+	return t.consumeReceipt(ctx, c, code)
 }
 
 func (t *turn) findControl(ctx context.Context, r db.Reader, id, kind string) (*domain.CommitRecord, bool, error) {
@@ -161,20 +289,57 @@ func (t *turn) readControl(ctx context.Context, id, kind string) (*domain.Commit
 	return decision, err
 }
 
-func (t *turn) modelCommand(ctx context.Context, id string, cmd turncontrol.Command) error {
-	decision, err := t.readControl(ctx, id, cmd.Kind)
+func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, cmd turncontrol.Command) (bool, error) {
+	decision, err := t.readControl(ctx, c.MessageID, cmd.Kind)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if decision != nil {
 		if code := controlRejection(decision); code != "" {
-			return apperr.New(apperr.KindPrecondition, code, "chat control was rejected")
+			return false, apperr.New(apperr.KindPrecondition, code, "chat control was rejected")
 		}
+		return false, nil
+	}
+	var headBefore int64
+	if err = t.pool.WithinTenantRead(ctx, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
+		current, readErr := t.store.GetSession(ctx, r, t.session.TenantID, t.session.ID)
+		if readErr != nil {
+			return readErr
+		}
+		headBefore = current.HeadCommitIndex
 		return nil
+	}); err != nil {
+		return false, err
 	}
-	machine, err := t.machine(t.store.WithControl(domain.ControlSourceID(id)))
+	machine, err := t.machine(domain.ControlSourceID(c.MessageID), c.Raw)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return t.applyModelControl(ctx, machine, cmd)
+	commitIndex, err := t.applyModelControl(ctx, machine, cmd)
+	if err != nil {
+		return false, err
+	}
+	if commitIndex <= headBefore || cmd.Kind == turncontrol.CommandCompact {
+		return false, nil
+	}
+	// Check the exact persisted group so live consumption and crash recovery
+	// share the exact same budget-reset rule (no-op Resume, Handoff, Recovery,
+	// or mixed-batch tool cancellation without Resume never reset budgets).
+	var resets bool
+	if err = t.pool.WithinTenantRead(ctx, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
+		group, readErr := t.store.GetCommitExact(ctx, r, store.GetCommitExactParams{
+			TenantID:            t.session.TenantID,
+			SessionID:           t.session.ID,
+			CommitIndex:         commitIndex,
+			ExpectedRevertClock: &t.session.RevertClock,
+		})
+		if readErr != nil {
+			return readErr
+		}
+		resets = groupResetsBudget(group)
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	return resets, nil
 }

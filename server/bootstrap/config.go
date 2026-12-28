@@ -458,16 +458,8 @@ func (c AllInOneConfig) ToWorkerProcessConfig() WorkerProcessConfig {
 	}
 }
 
-// ToAgentWorkerConfig projects the isolated AgentCore wakeup worker subset of AllInOneConfig,
-// using AgentWorkerDB when configured, then WorkerDB, and falling back to DB.
+// ToAgentWorkerConfig projects the isolated AgentCore wakeup worker settings.
 func (c AllInOneConfig) ToAgentWorkerConfig() AgentWorkerConfig {
-	agentDB := c.AgentWorkerDB
-	if agentDB.DSN.IsEmpty() {
-		agentDB = c.WorkerDB
-	}
-	if agentDB.DSN.IsEmpty() {
-		agentDB = c.DB
-	}
 	return AgentWorkerConfig{
 		Env:         c.Env,
 		CellID:      c.CellID,
@@ -475,10 +467,34 @@ func (c AllInOneConfig) ToAgentWorkerConfig() AgentWorkerConfig {
 		Telemetry:   c.Telemetry,
 		Diagnostics: c.Diagnostics,
 		ProbeHTTP:   httpkit.DefaultServerConfig(defaultAgentWorkerProbeAddr),
-		DB:          agentDB,
+		DB:          c.agentPoolConfig(),
 		Redis:       c.Redis,
 		AgentWorker: c.AgentWorker.AgentWorkerSettings,
 		LLMRequests: c.LLMRequests,
+	}
+}
+
+// ToAgentWatchdogConfig shares the embedded worker's pool, retry and drain budgets.
+func (c AllInOneConfig) ToAgentWatchdogConfig() AgentWatchdogConfig {
+	wd := DefaultAgentWatchdogSettings()
+	if attempts := c.AgentWorker.WakeupMaxAttempts; attempts != nil {
+		wd.WakeupMaxAttempts = *attempts
+	} else {
+		wd.WakeupMaxAttempts = cmp.Or(c.LLMRequests.WakeupMaxAttempts, wd.WakeupMaxAttempts)
+	}
+	if c.AgentWorker.DrainTimeout > 0 {
+		wd.DrainTimeout = c.AgentWorker.DrainTimeout
+	}
+	return AgentWatchdogConfig{
+		Env:           c.Env,
+		CellID:        c.CellID,
+		Security:      AgentWatchdogSecurity{TransportMode: c.Security.TransportMode},
+		Telemetry:     c.Telemetry,
+		Diagnostics:   c.Diagnostics,
+		ProbeHTTP:     httpkit.DefaultServerConfig(defaultAgentWatchdogProbeAddr),
+		DB:            c.agentPoolConfig(),
+		Redis:         c.Redis,
+		AgentWatchdog: wd,
 	}
 }
 
@@ -544,6 +560,16 @@ func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 		errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "migrator.dsn", c.Migrator.DSN)...)
 	}
 	return errors.Join(errs...)
+}
+
+func (c AllInOneConfig) agentPoolConfig() db.PoolConfig {
+	if !c.AgentWorkerDB.DSN.IsEmpty() {
+		return c.AgentWorkerDB
+	}
+	if !c.WorkerDB.DSN.IsEmpty() {
+		return c.WorkerDB
+	}
+	return c.DB
 }
 
 func validateSharedWorkerConfig(w jobs.WorkerConfig, embeddedWakeupSchema string) error {

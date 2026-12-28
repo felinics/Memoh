@@ -90,7 +90,7 @@ func TestLLMProvidersPGSecurityRLSConnectRPCAndKeyRotation(t *testing.T) {
 	dbtest.RequirePostgres(t)
 	testDB := sharedCluster.NewDatabase(t)
 	rolePools := testDB.OpenRolePools(t)
-	upstream := newMockResponsesProbeServer(t)
+	upstream := newMockResponsesProbeServer(t, nil)
 
 	cursorKR, err := crypto.NewKeyringFromSecret("v1", testSecretKeyV1, nil)
 	if err != nil {
@@ -1039,10 +1039,19 @@ func withTestTenantHeader(ctx context.Context, tenantID uuid.UUID) context.Conte
 	return nextCtx
 }
 
-func newMockResponsesProbeServer(t *testing.T) *httptest.Server {
+func newMockResponsesProbeServer(t *testing.T, advance <-chan struct{}) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/keyless/responses" {
+			if advance != nil {
+				select {
+				case <-advance:
+				case <-r.Context().Done():
+					return
+				case <-t.Context().Done():
+					return
+				}
+			}
 			if r.Header.Get("Authorization") != "" {
 				http.Error(w, `{"error":{"code":"unexpected_auth","message":"expected no auth header"}}`, http.StatusBadRequest)
 				return
@@ -1176,15 +1185,7 @@ func TestLLMProvidersListPaginationExplainPG18(t *testing.T) {
 	}
 
 	// Trace the exact production sqlc queries emitted by Store.ListProviders under role_app_tenant.
-	tracer := &explainTracer{}
-	poolCfg := pools.App.RawPool().Config()
-	poolCfg.ConnConfig.Tracer = tracer
-	rawPool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		t.Fatalf("open traced app pool: %v", err)
-	}
-	reads := db.NewPool(rawPool)
-	t.Cleanup(reads.Close)
+	reads, tracer := traceSessionQueries(t, pools.App)
 
 	explainAndCheck := func(
 		t *testing.T,

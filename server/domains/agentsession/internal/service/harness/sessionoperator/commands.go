@@ -108,30 +108,43 @@ func (s *Operator) admit(ctx context.Context, key store.TurnKey, actor, conversa
 		return !state.Consumed, lookupErr
 	}
 	creating := cmd.input != nil && cmd.control.ExpectedTurnClock == 0
+	if err := s.checkPredecessor(ctx, key, state, cmd); err != nil {
+		return false, err
+	}
 	var readErr error
 	if creating {
 		readErr = s.admitCreating(ctx, key, actor, conversation, &cmd)
 	} else {
 		readErr = s.admitExisting(ctx, key, state.Current, &cmd)
 	}
-	if readErr != nil {
-		// Another concurrent retry with the same message ID may have been admitted while we read PG.
-		prior, checkErr := s.turns.CheckAdmission(ctx, key, cmd.control)
-		if checkErr != nil || prior.Admitted {
-			return !prior.Consumed, checkErr
+	if readErr == nil {
+		wake, admitErr := s.turns.AdmitControl(ctx, key, state.Current, cmd.control)
+		if admitErr == nil {
+			return wake, nil
 		}
-		return false, readErr
+		readErr = admitErr
 	}
-	wake, admitErr := s.turns.AdmitControl(ctx, key, state.Current, cmd.control)
-	if admitErr != nil {
-		// Another submission can reach Ack or Finish between CheckAdmission and AdmitControl.
-		prior, checkErr := s.turns.CheckAdmission(ctx, key, cmd.control)
-		if checkErr != nil || prior.Admitted {
-			return !prior.Consumed, checkErr
-		}
-		return false, admitErr
+	// An exact retry may have been admitted or settled during either operation.
+	prior, checkErr := s.turns.CheckAdmission(ctx, key, cmd.control)
+	if checkErr != nil || prior.Admitted {
+		return !prior.Consumed, checkErr
 	}
-	return wake, nil
+	return false, readErr
+}
+
+// An internal owner can have the same ID as a historical user message.
+func (s *Operator) checkPredecessor(ctx context.Context, key store.TurnKey, state store.AdmissionState, cmd submission) error {
+	if cmd.input == nil || state.Current == "" {
+		return nil
+	}
+	live, err := s.turns.Inspect(ctx, key)
+	if err != nil {
+		return err
+	}
+	if live.Scope == store.ScopeSystem || live.MessageID != state.Current {
+		return turncontrol.Conflict()
+	}
+	return nil
 }
 
 func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, conversation uuid.UUID, cmd *submission) error {

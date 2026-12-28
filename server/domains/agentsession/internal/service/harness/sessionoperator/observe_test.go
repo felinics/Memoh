@@ -85,7 +85,7 @@ func TestConversationLiveProjection(t *testing.T) {
 		t.Fatalf("live projection: %+v", view)
 	}
 	live.MessageID, live.Running = "", false
-	live.Pending[0] = store.TurnControl{MessageID: "internal:event"}
+	live.Pending[0] = store.TurnControl{MessageID: next, Scope: store.ScopeSystem, Payload: `{"text":"hidden"}`}
 	view = op.Observation{TurnClock: 2}
 	if err := mergeLive(&view, key, actor, live, nil); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,14 @@ func TestConversationBeforeCreation(t *testing.T) {
 		t.Fatalf("lost read error: %v", err)
 	}
 	live.Pending[0].Payload = "{"
-	_ = apperrtest.RequireCode(t, mergeLive(&op.Observation{}, key, actor, live, nil), public.CodeInvalidPayload)
+	_, _, err = turncontrol.DecodeTurnControl(live.Pending[0])
+	_ = apperrtest.RequireCode(t, err, public.CodeInvalidPayload)
+	next := uuid.NewV7().String()
+	live.Pending = append(live.Pending, store.TurnControl{MessageID: next, Payload: `{"text":"valid"}`})
+	view = op.Observation{}
+	if err = mergeLive(&view, key, actor, live, nil); err != nil || !slices.Equal(view.Pending, []op.UserMessage{{MessageID: next, Text: "valid"}}) {
+		t.Fatalf("damaged control blocked valid input: %+v, %v", view, err)
+	}
 }
 
 func TestStopWithAcceptedFollowUp(t *testing.T) {

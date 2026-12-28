@@ -122,6 +122,8 @@ type CompletedFailurePayload struct {
 	Message string `json:"message,omitzero"`
 	// StopCommandID optionally records the stop command identifier for idempotency.
 	StopCommandID string `json:"stop_command_id,omitzero"`
+	// CancelID identifies the accepted Redis cancellation that this failure settles.
+	CancelID string `json:"cancel_id,omitzero"`
 }
 
 // ResumePayload holds a Resume lifecycle anchor payload.
@@ -136,6 +138,8 @@ type CompletedToolPayload struct {
 	Call ToolCall `json:"call"`
 	// Result holds the completed tool output details.
 	Result ToolResult `json:"result"`
+	// SettlementKind optionally records whether the tool executed or was cancelled or interrupted.
+	SettlementKind ToolSettlementKind `json:"settlement_kind,omitzero"`
 }
 
 // TerminalExitedPayload holds a Work.Event.TerminalExited process wakeup payload.
@@ -612,12 +616,18 @@ func (CompletedToolPayload) CommitType() CommitType { return CommitTypeWorkCompl
 // PayloadType returns "Work.CompletedTool".
 func (CompletedToolPayload) PayloadType() string { return string(CommitTypeWorkCompletedTool) }
 
-// Validate checks both Call and Result.
+// Validate checks Call, Result, and optional SettlementKind.
 func (p CompletedToolPayload) Validate() error {
 	if err := p.Call.Validate(); err != nil {
 		return err
 	}
-	return p.Result.Validate()
+	if err := p.Result.Validate(); err != nil {
+		return err
+	}
+	if p.SettlementKind != "" && !p.SettlementKind.IsValid() {
+		return fmt.Errorf("agentcore: invalid tool settlement_kind %q", p.SettlementKind)
+	}
+	return nil
 }
 func (CompletedToolPayload) sealedCommitPayload() {}
 

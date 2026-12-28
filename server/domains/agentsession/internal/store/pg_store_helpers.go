@@ -39,7 +39,6 @@ type optionalCommitResult struct {
 
 type fencedAppendPrep struct {
 	encoded              encodedCommitBatch
-	settleRequest        bool
 	requireNoOpenPending bool
 	toolInstanceIDs      []string
 }
@@ -102,10 +101,8 @@ func (s *Store) lockSessionForWrite(
 		return LockedSession{}, wrapStoreErr(ctx, err, "failed to read head commit indices")
 	}
 	return LockedSession{
-		Session:         session,
-		RequestInFlight: sess.RequestInFlight,
-		RequestSource:   sess.RequestSource,
-		LeaseTokenHash:  sess.LeaseTokenHash,
+		Session:        session,
+		LeaseTokenHash: sess.LeaseTokenHash,
 	}, nil
 }
 
@@ -223,7 +220,8 @@ func sameSourceOperation(inputs []CommitInput, records []domain.CommitRecord) bo
 		}
 		if stop, ok := want.(domain.CompletedFailurePayload); ok {
 			prev, matched := got.(domain.CompletedFailurePayload)
-			if !matched || prev.StopCommandID != stop.StopCommandID {
+			if !matched || prev.StopCommandID != stop.StopCommandID ||
+				(stop.CancelID != "" && prev.CancelID != "" && prev.CancelID != stop.CancelID) {
 				return false
 			}
 		}
@@ -266,7 +264,7 @@ func (s *Store) appendOrdinaryGroupLocked(
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	return s.insertEncodedGroupLocked(ctx, conn, tenantID, sessionID, headCommitIndex+1, encoded, params.Now, params.RequestResult, params.CloseTurn)
+	return s.insertEncodedGroupLocked(ctx, conn, tenantID, sessionID, headCommitIndex+1, encoded, params.Now, params.CloseTurn)
 }
 
 func (s *Store) insertTrustedGroupLocked(
@@ -289,7 +287,7 @@ func (s *Store) insertTrustedGroupLocked(
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	return s.insertEncodedGroupLocked(ctx, conn, tenantID, sessionID, commitIndex, encoded, rawNow, false, false)
+	return s.insertEncodedGroupLocked(ctx, conn, tenantID, sessionID, commitIndex, encoded, rawNow, false)
 }
 
 func canonicalizeCommitPayloads(inputs []CommitInput) ([]domain.CommitPayload, error) {
@@ -455,26 +453,6 @@ func hasMainTrackPayload(payloads []domain.CommitPayload) bool {
 	return false
 }
 
-func (s *Store) trySetRequestInFlightFenced(ctx context.Context, conn raw.DBTX, expected domain.Session, active bool) (bool, error) {
-	if s.leaseTokenHash == "" || s.controlSource != "" || expected.CommitSeq <= 0 {
-		return false, nil
-	}
-	rows, err := s.q.SetRequestInFlightFenced(ctx, conn, sqlcgen.SetRequestInFlightFencedParams{
-		RequestInFlight:   active,
-		RequestSource:     s.controlSource,
-		TenantID:          expected.TenantID,
-		ID:                expected.ID.UUID(),
-		RevertClock:       expected.RevertClock,
-		TurnClock:         expected.TurnClock,
-		LeaseTokenHash:    s.leaseTokenHash,
-		ExpectedCommitSeq: expected.CommitSeq,
-	})
-	if err != nil {
-		return false, wrapStoreErr(ctx, err, "failed to update model request status")
-	}
-	return rows == 1, nil
-}
-
 func (s *Store) tryAppendCommitGroupFenced(
 	ctx context.Context,
 	conn raw.DBTX,
@@ -493,14 +471,12 @@ func (s *Store) tryAppendCommitGroupFenced(
 		CommitIndex:          nextIndex,
 		Now:                  now,
 		CloseTurn:            params.CloseTurn,
-		SettleRequest:        prep.settleRequest,
 		TenantID:             params.TenantID,
 		AgentSessionID:       params.SessionID.UUID(),
 		RevertClock:          params.Fence.RevertClock,
 		TurnClock:            params.Fence.TurnClock,
 		LeaseTokenHash:       s.leaseTokenHash,
 		ExpectedCommitSeq:    *params.ExpectedCommitSeq,
-		RequestResult:        params.RequestResult,
 		RequireNoOpenPending: prep.requireNoOpenPending,
 		ToolInstanceIds:      prep.toolInstanceIDs,
 		Ids:                  prep.encoded.ids,
@@ -545,17 +521,12 @@ func prepareFencedAppend(params AppendCommitGroupParams) (fencedAppendPrep, bool
 	if err != nil {
 		return fencedAppendPrep{}, false, err
 	}
-	settleRequest := params.RequestResult || slices.Contains(encoded.commitTypes, string(domain.CommitTypeCompletedFailure))
-	if !params.CloseTurn && !settleRequest {
-		return fencedAppendPrep{}, false, nil
-	}
 	toolInstanceIDs := collectToolInstanceIDs(payloads)
 	if toolInstanceIDs == nil {
 		toolInstanceIDs = []string{}
 	}
 	return fencedAppendPrep{
 		encoded:              encoded,
-		settleRequest:        settleRequest,
 		requireNoOpenPending: requireNoOpenPending,
 		toolInstanceIDs:      toolInstanceIDs,
 	}, true, nil
@@ -709,7 +680,6 @@ func (s *Store) insertEncodedGroupLocked(
 	commitIndex int64,
 	encoded encodedCommitBatch,
 	rawNow time.Time,
-	requestResult bool,
 	closeTurn bool,
 ) (AppendCommitGroupResult, error) {
 	now := resolveTimestamp(rawNow)
@@ -730,10 +700,7 @@ func (s *Store) insertEncodedGroupLocked(
 		}
 		return AppendCommitGroupResult{}, wrapStoreErr(ctx, err, "failed to append commit group")
 	}
-	// Only a fresh result or failure settles the dispatch. A duplicate stop,
-	// unrelated log, or concurrent progress note must not release it.
-	settleRequest := requestResult || slices.Contains(encoded.commitTypes, string(domain.CommitTypeCompletedFailure))
-	if err = s.finalizeCommitGroupLocked(ctx, conn, tenantID, sessionID, now, settleRequest, closeTurn); err != nil {
+	if err = s.finalizeCommitGroupLocked(ctx, conn, tenantID, sessionID, now, closeTurn); err != nil {
 		return AppendCommitGroupResult{}, err
 	}
 	records, err := buildCommittedRecords(tenantID, sessionID, commitIndex, encoded, now)
@@ -781,7 +748,6 @@ func (s *Store) finalizeCommitGroupLocked(
 	tenantID uuid.UUID,
 	sessionID public.SessionID,
 	now time.Time,
-	settleRequest bool,
 	closeTurn bool,
 ) error {
 	switch {
@@ -795,15 +761,8 @@ func (s *Store) finalizeCommitGroupLocked(
 		}
 	case s.leaseTokenHash != "":
 		// Leased turns bump updated_at on turn open and turn close; intermediate commits
-		// only touch non-indexed columns (commit_seq / request_in_flight) so HOT updates apply.
-		if settleRequest {
-			if err := s.q.ClearRequestInFlight(ctx, conn, sqlcgen.ClearRequestInFlightParams{
-				TenantID: tenantID,
-				ID:       sessionID.UUID(),
-			}); err != nil {
-				return wrapStoreErr(ctx, err, "failed to clear model request status")
-			}
-		} else if err := s.q.BumpSessionCommitSeq(ctx, conn, sqlcgen.BumpSessionCommitSeqParams{
+		// only touch the non-indexed commit_seq so HOT updates apply.
+		if err := s.q.BumpSessionCommitSeq(ctx, conn, sqlcgen.BumpSessionCommitSeqParams{
 			TenantID: tenantID,
 			ID:       sessionID.UUID(),
 		}); err != nil {
@@ -811,10 +770,9 @@ func (s *Store) finalizeCommitGroupLocked(
 		}
 	default:
 		if err := s.q.RecordSessionCommit(ctx, conn, sqlcgen.RecordSessionCommitParams{
-			TenantID:      tenantID,
-			ID:            sessionID.UUID(),
-			Now:           now,
-			SettleRequest: settleRequest,
+			TenantID: tenantID,
+			ID:       sessionID.UUID(),
+			Now:      now,
 		}); err != nil {
 			return wrapStoreErr(ctx, err, "failed to record session commit")
 		}
@@ -1365,8 +1323,9 @@ func matchSettlementCommits(current []domain.PendingToolCall, params SettlePendi
 		commits = append(commits, CommitInput{
 			ID: st.CompletedToolID,
 			Payload: domain.CompletedToolPayload{
-				Call:   matched.ToolCall(),
-				Result: st.Result,
+				Call:           matched.ToolCall(),
+				Result:         st.Result,
+				SettlementKind: st.SettlementKind,
 			},
 		})
 	}

@@ -481,6 +481,11 @@ func TestCommitPayloadPointerSafetyAndReadValidation(t *testing.T) {
 			commitType: domain.CommitTypeResume,
 			raw:        `{"type":"Resume","reason":"bogus"}`,
 		},
+		{
+			name:       "unrecognized tool settlement kind",
+			commitType: domain.CommitTypeWorkCompletedTool,
+			raw:        `{"type":"Work.CompletedTool","instance_id":"i1","call_id":"c1","name":"fn","result":{"output":"ok"},"settlement_kind":"bogus"}`,
+		},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -488,6 +493,58 @@ func TestCommitPayloadPointerSafetyAndReadValidation(t *testing.T) {
 				t.Fatalf("expected read validation error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestStructuredToolSettlementKindAndFailureCancelIDRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []domain.ToolSettlementKind{
+		"",
+		domain.SettlementExecuted,
+		domain.SettlementCancelled,
+		domain.SettlementInterrupted,
+	} {
+		in := domain.CompletedToolPayload{
+			Call: domain.ToolCall{
+				InstanceID: "inst-1",
+				CallID:     "call-1",
+				Name:       "lookup",
+			},
+			Result:         domain.ToolResult{Output: jsontext.Value(`"ok"`), IsError: kind == domain.SettlementExecuted},
+			SettlementKind: kind,
+		}
+		ct, raw, err := domain.MarshalCommitPayload(in)
+		if err != nil {
+			t.Fatalf("marshal settlement_kind=%q: %v", kind, err)
+		}
+		out, err := domain.UnmarshalCommitPayload(ct, raw)
+		if err != nil {
+			t.Fatalf("unmarshal settlement_kind=%q: %v", kind, err)
+		}
+		got, ok := out.(domain.CompletedToolPayload)
+		if !ok || got.SettlementKind != kind || got.Result.IsError != in.Result.IsError {
+			t.Fatalf("round-trip settlement_kind=%q got %#v", kind, out)
+		}
+	}
+
+	failIn := domain.CompletedFailurePayload{
+		Kind:          domain.FailureKindCancelled,
+		StopCommandID: "control:cmd-1",
+		CancelID:      "stop-uuid-1",
+		Message:       "stopped by user",
+	}
+	ct, raw, err := domain.MarshalCommitPayload(failIn)
+	if err != nil {
+		t.Fatalf("marshal CompletedFailurePayload: %v", err)
+	}
+	decoded, err := domain.UnmarshalCommitPayload(ct, raw)
+	if err != nil {
+		t.Fatalf("unmarshal CompletedFailurePayload: %v", err)
+	}
+	failOut, ok := decoded.(domain.CompletedFailurePayload)
+	if !ok || failOut.StopCommandID != failIn.StopCommandID || failOut.CancelID != failIn.CancelID {
+		t.Fatalf("round-trip failure got %#v, want %#v", decoded, failIn)
 	}
 }
 

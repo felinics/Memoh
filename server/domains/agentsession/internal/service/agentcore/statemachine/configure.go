@@ -185,7 +185,7 @@ func (c *configuration) save(ctx context.Context) (int64, error) {
 		if err = ctx.Err(); err != nil {
 			return 0, err
 		}
-		index, err := c.current.Append(ctx, group, through, false)
+		index, err := c.current.Append(ctx, group, through)
 		if !errors.Is(err, store.ErrRetentionChanged) {
 			return index, err
 		}

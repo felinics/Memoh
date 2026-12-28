@@ -218,7 +218,7 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		t.Fatalf("exportConfigSchemas(dirB): %v", err)
 	}
 
-	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "allinone.schema.json"} {
+	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "agent-watchdog.schema.json", "allinone.schema.json"} {
 		rel := filepath.Join("schemas", filename)
 		bytesA, err := os.ReadFile(filepath.Join(dirA, rel))
 		if err != nil {
@@ -246,8 +246,8 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 		t.Fatalf("exportConfigSchemas: %v", err)
 	}
 
-	compiled := make(map[string]*jsonschema.Schema, 4)
-	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "allinone.schema.json"} {
+	compiled := make(map[string]*jsonschema.Schema, 5)
+	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "agent-watchdog.schema.json", "allinone.schema.json"} {
 		raw, err := os.ReadFile(filepath.Join(outDir, "schemas", filename))
 		if err != nil {
 			t.Fatalf("read exported %s: %v", filename, err)
@@ -364,6 +364,36 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 			name:       "cross_process_llm_requests_in_worker",
 			schemaFile: "worker.schema.json",
 			yamlBody:   "env: local\nllm_requests:\n  request_timeout: 1m\n",
+		},
+		{
+			name:       "cross_process_llm_requests_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nllm_requests:\n  request_timeout: 1m\n",
+		},
+		{
+			name:       "cross_process_agent_worker_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nagent_worker:\n  wakeup_workers: 8\n",
+		},
+		{
+			name:       "cross_process_worker_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nworker:\n  default_queue_workers: 8\n",
+		},
+		{
+			name:       "cross_process_public_http_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\npublic_http:\n  addr: \":18080\"\n",
+		},
+		{
+			name:       "excessive_watchdog_wakeup_attempts",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nagent_watchdog:\n  wakeup_max_attempts: 9\n",
+		},
+		{
+			name:       "fixed_wakeup_river_schema_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nagent_watchdog:\n  wakeup_river_schema: custom_jobs\n",
 		},
 	}
 

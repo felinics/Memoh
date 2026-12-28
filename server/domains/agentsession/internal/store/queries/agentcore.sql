@@ -26,7 +26,7 @@ VALUES (
     sqlc.arg(now),
     sqlc.arg(now)
 )
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
 
 -- name: CreateSessionWithInitialCommits :one
 WITH created AS (
@@ -56,7 +56,7 @@ WITH created AS (
         sqlc.arg(now),
         sqlc.arg(now)
     )
-    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
 ),
 batch AS (
     SELECT
@@ -91,11 +91,11 @@ inserted_commits AS (
     FROM created AS c
     CROSS JOIN batch AS b
 )
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
 FROM created;
 
 -- name: GetSessionBaseline :one
-SELECT revert_clock, turn_clock, turn_open, request_in_flight, lease_token_hash
+SELECT revert_clock, turn_clock, turn_open, lease_token_hash, commit_seq
 FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id);
@@ -136,33 +136,6 @@ SELECT revert_clock
 FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id);
-
--- name: GetRequestStatus :one
-SELECT request_in_flight, request_source
-FROM public.agent_sessions
-WHERE tenant_id = sqlc.arg(tenant_id)
-  AND id = sqlc.arg(id);
-
--- name: SetRequestInFlight :exec
-UPDATE public.agent_sessions
-SET request_in_flight = sqlc.arg(request_in_flight),
-    request_source = CASE WHEN sqlc.arg(request_in_flight)::boolean THEN sqlc.arg(request_source)::text ELSE '' END
-WHERE tenant_id = sqlc.arg(tenant_id)
-  AND id = sqlc.arg(id);
-
--- name: SetRequestInFlightFenced :execrows
-UPDATE public.agent_sessions AS s
-SET request_in_flight = sqlc.arg(request_in_flight)::boolean,
-    request_source = CASE WHEN sqlc.arg(request_in_flight)::boolean THEN sqlc.arg(request_source)::text ELSE '' END
-WHERE s.tenant_id = sqlc.arg(tenant_id)
-  AND s.id = sqlc.arg(id)
-  AND s.revert_clock = sqlc.arg(revert_clock)
-  AND s.turn_clock = sqlc.arg(turn_clock)
-  AND s.turn_open = true
-  AND s.lease_token_hash = sqlc.arg(lease_token_hash)
-  AND s.commit_seq = sqlc.arg(expected_commit_seq)
-  AND s.request_in_flight = NOT sqlc.arg(request_in_flight)::boolean
-  AND (sqlc.arg(request_in_flight)::boolean OR s.request_source = sqlc.arg(request_source)::text);
 
 -- name: GetSessionCreationAdmission :one
 SELECT
@@ -269,26 +242,24 @@ SET turn_clock = s.turn_clock + 1,
     updated_at = sqlc.arg(now)
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
 
 -- name: ClaimSessionLease :one
 UPDATE public.agent_sessions AS s
 SET lease_token_hash = sqlc.arg(lease_token_hash)
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
 
 -- name: StopTurn :one
 UPDATE public.agent_sessions AS s
 SET turn_open = false,
-    request_in_flight = false,
-    request_source = '',
     lease_token_hash = '',
     commit_seq = s.commit_seq + 1,
     updated_at = sqlc.arg(now)
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
 
 -- name: LockSessionForWrite :one
 SELECT
@@ -299,8 +270,6 @@ SELECT
     s.turn_open,
     s.created_at,
     s.updated_at,
-    s.request_in_flight,
-    s.request_source,
     s.lease_token_hash,
     s.actor_id,
     s.conversation_id,
@@ -333,17 +302,7 @@ SELECT
 -- name: RecordSessionCommit :exec
 UPDATE public.agent_sessions
 SET commit_seq = commit_seq + 1,
-    updated_at = sqlc.arg(now),
-    request_in_flight = request_in_flight AND NOT sqlc.arg(settle_request)::boolean,
-    request_source = CASE WHEN sqlc.arg(settle_request)::boolean THEN '' ELSE request_source END
-WHERE tenant_id = sqlc.arg(tenant_id)
-  AND id = sqlc.arg(id);
-
--- name: ClearRequestInFlight :exec
-UPDATE public.agent_sessions
-SET commit_seq = commit_seq + 1,
-    request_in_flight = false,
-    request_source = ''
+    updated_at = sqlc.arg(now)
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id);
 
@@ -418,14 +377,6 @@ WITH updated_session AS (
     UPDATE public.agent_sessions AS s
     SET commit_seq = s.commit_seq + 1,
         turn_open = CASE WHEN sqlc.arg(close_turn)::boolean THEN false ELSE s.turn_open END,
-        request_in_flight = CASE
-            WHEN sqlc.arg(close_turn)::boolean OR sqlc.arg(settle_request)::boolean THEN false
-            ELSE s.request_in_flight
-        END,
-        request_source = CASE
-            WHEN sqlc.arg(close_turn)::boolean OR sqlc.arg(settle_request)::boolean THEN ''
-            ELSE s.request_source
-        END,
         lease_token_hash = CASE
             WHEN sqlc.arg(close_turn)::boolean THEN ''
             ELSE s.lease_token_hash
@@ -441,10 +392,6 @@ WITH updated_session AS (
       AND s.turn_open = true
       AND s.lease_token_hash = sqlc.arg(lease_token_hash)
       AND s.commit_seq = sqlc.arg(expected_commit_seq)
-      AND (
-          NOT sqlc.arg(request_result)::boolean
-          OR (s.request_in_flight = true AND s.request_source = '')
-      )
       AND (
           NOT sqlc.arg(require_no_open_pending)::boolean
           OR COALESCE((
@@ -561,7 +508,7 @@ SET revert_clock = revert_clock + 1,
     updated_at = sqlc.arg(now)
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
 
 -- name: GetCommitExact :many
 SELECT id, tenant_id, agent_session_id, commit_index, part_index, commit_type, payload, source_event_id, created_at

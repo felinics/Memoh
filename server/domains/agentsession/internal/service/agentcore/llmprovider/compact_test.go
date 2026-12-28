@@ -1,6 +1,7 @@
 package llmprovider
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -8,8 +9,38 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
+
+func TestManualCompactError(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		cause error
+		kind  apperr.Kind
+		code  string
+	}{
+		{errNoCompactableHistory, apperr.KindPrecondition, public.CodeInvalidInput},
+		{errIncompleteSummary, apperr.KindDependency, llm.CodeUpstreamFailed},
+	} {
+		err := manualCompactError(tc.cause)
+		ae, ok := errors.AsType[*apperr.Error](err)
+		if !ok || ae.Kind != tc.kind || ae.Code != tc.code || !errors.Is(err, tc.cause) {
+			t.Fatalf("manual compaction error %v: got %v, want %s/%s with original cause", tc.cause, err, tc.kind, tc.code)
+		}
+	}
+	for _, cause := range []error{
+		nil, context.Canceled, context.DeadlineExceeded, domain.ErrDispatchCheckFailed, domain.ErrDispatchYielded,
+		store.ErrTurnLeaseLost, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "write failed"),
+		&llm.ProtocolError{Retryable: true}, errors.New("unknown failure"),
+	} {
+		if got := manualCompactError(cause); !errors.Is(got, cause) || !errors.Is(cause, got) {
+			t.Fatalf("manual compaction changed %v to %v", cause, got)
+		}
+	}
+}
 
 func geminiStep() *step {
 	s := switchStep()

@@ -69,7 +69,7 @@ func (s *step) commitCompaction(
 	for {
 		point.RetainedItems = tail.items
 		point.PendingSuffix = tail.PendingSuffix
-		index, err := s.appendGroupAt(ctx, []domain.CommitPayload{point, decision, log}, &readThrough)
+		index, err := s.appendGroup(ctx, []domain.CommitPayload{point, decision, log}, &readThrough)
 		if !errors.Is(err, store.ErrRetentionChanged) {
 			return index, err
 		}

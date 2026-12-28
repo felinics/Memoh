@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"net/http"
 	"reflect"
 	"strings"
@@ -50,6 +51,24 @@ type providerBoundModel struct {
 	stub  *providerModelStub
 	model string
 	used  bool
+}
+
+type providerTxProbe struct {
+	db.TenantTransactor
+	writes  int
+	readErr error
+}
+
+func (c *providerTxProbe) WithinTenantTx(ctx context.Context, tenant uuid.UUID, opts *db.TxOptions, fn func(context.Context, db.Tx) error) error {
+	c.writes++
+	return c.TenantTransactor.WithinTenantTx(ctx, tenant, opts, fn)
+}
+
+func (c *providerTxProbe) WithinTenantRead(ctx context.Context, tenant uuid.UUID, fn func(context.Context, db.Reader) error) error {
+	if c.readErr != nil {
+		return c.readErr
+	}
+	return c.TenantTransactor.WithinTenantRead(ctx, tenant, fn)
 }
 
 func seedProviderPGSession(t *testing.T, cfg llm.ProtocolConfig, model, prompt string) *providerPGSession {
@@ -226,6 +245,9 @@ func (b *providerBoundModel) Stream(
 	onEvent func(llm.StreamEvent) error,
 ) (llm.StreamResult, error) {
 	b.consume(req.TenantID, req.ProviderID, req.Model)
+	if len(b.stub.streamReqs) >= len(b.stub.turns) {
+		b.stub.t.Fatalf("unexpected model dispatch #%d", len(b.stub.streamReqs)+1)
+	}
 	b.stub.streamReqs = append(b.stub.streamReqs, req)
 	turn := b.stub.turns[len(b.stub.streamReqs)-1]
 	for _, ev := range turn.events {
@@ -268,6 +290,255 @@ func assistantStopTurn(id string, phase llm.MessagePhase, text string, usage llm
 				Text:  text,
 			}},
 		},
+	}
+}
+
+func (s *providerPGSession) cachedTurn(models llm.ModelResolver) (domain.AgentStateMachine, *providerTxProbe) {
+	s.t.Helper()
+	tx := &providerTxProbe{TenantTransactor: s.pool}
+	turn, err := statemachine.New(domain.ProviderTurn{
+		TenantID: s.tenantID, SessionID: s.sessionID, Fence: s.fence, EnableTurnCache: true,
+	}, tx, s.store, models)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return turn, tx
+}
+
+// A normal stop is terminal. Settle a tool to reach the next inference with
+// both the snapshot and history still cached from the previous dispatch.
+func (s *providerPGSession) cachedAfterTool() (domain.AgentStateMachine, *providerModelStub, *providerTxProbe) {
+	s.t.Helper()
+	ctx := s.t.Context()
+	models := s.newModelStub(8192,
+		providerStubTurn{
+			res: llm.StreamResult{FinishReason: llm.FinishReasonToolCalls},
+			events: []llm.StreamEvent{llm.OutputItemEvent{Item: llm.ToolCallItem{
+				ID: "fc_1", CallID: "call_1", Name: "lookup", Arguments: jsontext.Value(`{}`),
+			}}},
+		},
+		assistantStopTurn("second", llm.MessagePhaseFinal, "done", llm.Usage{}),
+	)
+	turn, tx := s.cachedTurn(models)
+	state, _ := s.readGroup(turn.RequestLLM(ctx, nil))
+	if state.Stage != domain.StateStageToolPending || len(state.PendingCalls) != 1 {
+		s.t.Fatalf("expected one pending tool, got %+v", state)
+	}
+	state, _ = s.readGroup(turn.CompleteToolCall(ctx, state.PendingCalls[0], domain.ToolResult{Output: jsontext.Value(`"ok"`)}))
+	if state.Stage != domain.StateStageToolCompleted || tx.writes != 2 {
+		s.t.Fatalf("after tool: state=%s writes=%d", state.Stage, tx.writes)
+	}
+	return turn, models, tx
+}
+
+func TestProviderCachedReadFailureDefersDispatch(t *testing.T) {
+	ctx := t.Context()
+	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "main", "initial")
+	turn, models, tx := sess.cachedAfterTool()
+	// Fail before the read callback, after the cached step has bound its model.
+	tx.readErr = errors.New("tenant read unavailable")
+	idx, err := turn.RequestLLM(ctx, nil)
+	if idx != 0 || !errors.Is(err, domain.ErrDispatchCheckFailed) || !errors.Is(err, tx.readErr) {
+		t.Fatalf("dispatch = (%d, %v), want a retryable coordination failure", idx, err)
+	}
+	if head, _ := sess.readHead(); head != sess.lastIdx || tx.writes != 2 || len(models.boundModels) != 2 || len(models.streamReqs) != 1 {
+		t.Fatalf("head=%d writes=%d bindings=%d streams=%d, want unchanged history and no second send", head, tx.writes, len(models.boundModels), len(models.streamReqs))
+	}
+	tx.readErr = nil
+	state, _ := sess.readGroup(turn.RequestLLM(ctx, nil))
+	if state.Stage != domain.StateStageCompletedSuccess || len(models.streamReqs) != 2 {
+		t.Fatalf("retry: state=%s streams=%d", state.Stage, len(models.streamReqs))
+	}
+}
+
+func TestProviderCachedTurnResumesAfterAutoCompaction(t *testing.T) {
+	ctx := t.Context()
+	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "main", "check status")
+	const summary = "Earlier status check completed."
+	models := sess.newModelStub(8192,
+		assistantStopTurn("first", llm.MessagePhaseFinal, "Done.", llm.Usage{}),
+		providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusBadRequest, ContextWindowExceeded: true}},
+		assistantStopTurn("summary", llm.MessagePhaseFinal, summary, llm.Usage{}),
+		assistantStopTurn("second", llm.MessagePhaseFinal, "Resumed.", llm.Usage{}),
+	)
+	turn, tx := sess.cachedTurn(models)
+	sess.readGroup(turn.RequestLLM(ctx, nil))
+	sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
+	before := sess.lastIdx
+	state, _ := sess.readGroup(turn.RequestLLM(ctx, nil))
+	if state.Stage != domain.StateStageCompletedSuccess || sess.lastIdx != before+2 || tx.writes != 4 || len(models.streamReqs) != 4 {
+		t.Fatalf("state=%s head=%d writes=%d streams=%d, want one summary and one final response", state.Stage, sess.lastIdx, tx.writes, len(models.streamReqs))
+	}
+	input := models.streamReqs[3].Input
+	if len(input) == 0 {
+		t.Fatal("missing replay after automatic compaction")
+	}
+	if msg, ok := input[0].(llm.MessageItem); !ok || !strings.Contains(msg.Text, summary) {
+		t.Fatalf("resumed request did not use the committed summary: %+v", input)
+	}
+}
+
+func TestProviderReloadsSupersededCacheBeforeDispatch(t *testing.T) {
+	ctx := t.Context()
+	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "main", "initial")
+	turn, models, tx := sess.cachedAfterTool()
+	if err := sess.pool.WithinTenantTx(ctx, sess.tenantID, nil, func(ctx context.Context, tx db.Tx) error {
+		_, appendErr := sess.store.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
+			TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence,
+			Commits: statemachine.UserMessageCommits("new-input", "follow-up", nil),
+		})
+		return appendErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sess.readGroup(turn.RequestLLM(ctx, nil))
+	if len(models.boundModels) != 3 || len(models.streamReqs) != 2 || tx.writes != 3 || sess.lastIdx != 5 {
+		t.Fatalf("bindings=%d streams=%d writes=%d head=%d; want 3, 2, 3, 5", len(models.boundModels), len(models.streamReqs), tx.writes, sess.lastIdx)
+	}
+	input := models.streamReqs[1].Input
+	if len(input) == 0 {
+		t.Fatal("missing replayed history")
+	}
+	last, ok := input[len(input)-1].(llm.MessageItem)
+	if !ok || last.Role != llm.RoleUser || (last.Text != "follow-up" && (len(last.Parts) != 1 || last.Parts[0].Text != "follow-up")) {
+		t.Fatalf("request missed the concurrent input: %+v", input)
+	}
+}
+
+func TestAgentCoreProviderReadOnlyDispatch(t *testing.T) {
+	limited := providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusTooManyRequests, Retryable: true}}
+	expired := providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusNotFound, ContinuationExpired: true}}
+	overflow := providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusBadRequest, ContextWindowExceeded: true}}
+	summary := assistantStopTurn("summary", llm.MessagePhaseFinal, "Earlier work.", llm.Usage{})
+	// A coordination error must never be treated as an upstream rejection.
+	handoff := errors.Join(domain.ErrDispatchCheckFailed, &llm.ProtocolError{StatusCode: http.StatusBadRequest})
+	for _, tc := range []struct {
+		name        string
+		sent        []providerStubTurn
+		stopSummary bool
+		stop        error
+		committed   domain.CommitPayload
+	}{
+		{name: "initial", stop: domain.ErrDispatchYielded},
+		{name: "handoff", stop: handoff},
+		{name: "rate_limit_retry", sent: []providerStubTurn{limited}, stop: domain.ErrDispatchYielded, committed: domain.RetryLogPayload{}},
+		{name: "continuation_replay", sent: []providerStubTurn{expired}, stop: handoff, committed: domain.ContinuationInvalidPayload{}},
+		{name: "manual_summary", stopSummary: true, stop: store.ErrTurnLeaseLost},
+		{name: "automatic_summary", sent: []providerStubTurn{overflow}, stopSummary: true, stop: handoff},
+		{name: "after_summary", sent: []providerStubTurn{overflow, summary}, stop: domain.ErrDispatchYielded, committed: domain.CompactionSummaryPayload{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			var cfg llm.ProtocolConfig = llm.ResponsesConfig{}
+			first := assistantStopTurn("first", llm.MessagePhaseFinal, "Done.", llm.Usage{})
+			if _, replay := tc.committed.(domain.ContinuationInvalidPayload); replay {
+				cfg = llm.GeminiInteractionsConfig{}
+				first.res.ContinuationID = "previous"
+			}
+			sess := seedProviderPGSession(t, cfg, "main", "check status")
+			models := sess.newModelStub(8192, append([]providerStubTurn{first}, tc.sent...)...)
+			tx := &providerTxProbe{TenantTransactor: sess.pool}
+			// Let early checks pass. Only the final check after binding can stop this attempt.
+			check := func(summary bool) func(context.Context) error {
+				return func(context.Context) error {
+					if len(models.boundModels) > len(models.turns) && summary == tc.stopSummary {
+						return tc.stop
+					}
+					return nil
+				}
+			}
+			turn, err := statemachine.New(domain.ProviderTurn{
+				TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence,
+				BeforeModelDispatch: check(false), BeforeCompactionDispatch: check(true),
+			}, tx, sess.store, models)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess.readGroup(turn.RequestLLM(ctx, nil))
+			sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
+			if tx.writes != 2 {
+				t.Fatalf("initial response and resume used %d write transactions, want 2", tx.writes)
+			}
+			tx.writes = 0
+			var index int64
+			if tc.stopSummary && len(tc.sent) == 0 {
+				index, err = turn.Compact(ctx, false)
+			} else {
+				index, err = turn.RequestLLM(ctx, nil)
+			}
+			if index != 0 || !errors.Is(err, tc.stop) || len(models.streamReqs) != len(models.turns) || len(models.boundModels) != len(models.turns)+1 {
+				t.Fatalf("dispatch = (%d, %v), bindings=%d, streams=%d", index, err, len(models.boundModels), len(models.streamReqs))
+			}
+			head, state := sess.readHead()
+			writes := 0
+			if tc.committed != nil {
+				writes = 1
+				_, group := sess.readGroup(sess.lastIdx+1, nil)
+				if got := group[tc.committed.CommitType()]; reflect.TypeOf(got) != reflect.TypeOf(tc.committed) {
+					t.Fatalf("got %T, want %T before dispatch stopped", got, tc.committed)
+				}
+			}
+			if tx.writes != writes || head != sess.lastIdx || state.Stage != domain.StateStageResuming {
+				t.Fatalf("writes=%d, head=%d, state=%s; want %d, %d, resuming", tx.writes, head, state.Stage, writes, sess.lastIdx)
+			}
+		})
+	}
+}
+
+func TestAgentCoreManualCompactionRejectionLeavesControlUnsettled(t *testing.T) {
+	ctx := t.Context()
+	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "main", "check status")
+	models := sess.newModelStub(8192,
+		assistantStopTurn("first", llm.MessagePhaseFinal, "Done.", llm.Usage{}),
+		providerStubTurn{}, // An empty response cannot be a summary.
+		providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusBadRequest, ContextWindowExceeded: true}},
+		providerStubTurn{},
+	)
+	const source = "control:manual-compact"
+	tx := &providerTxProbe{TenantTransactor: sess.pool}
+	spec := domain.ProviderTurn{TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence}
+	manual, err := statemachine.New(spec, tx, sess.store.WithControl(source), models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reject := func(kind apperr.Kind, code string) {
+		t.Helper()
+		index, compactErr := manual.Compact(t.Context(), false)
+		ae, ok := errors.AsType[*apperr.Error](compactErr)
+		if index != 0 || !ok || ae.Kind != kind || ae.Code != code || tx.writes != 0 {
+			t.Fatalf("manual compaction: index=%d err=%v writes=%d; want %s/%s without writes", index, compactErr, tx.writes, kind, code)
+		}
+		if head, _ := sess.readHead(); head != sess.lastIdx {
+			t.Fatalf("rejected compaction advanced history from %d to %d", sess.lastIdx, head)
+		}
+	}
+	reject(apperr.KindPrecondition, public.CodeInvalidInput)
+	turn, err := statemachine.New(spec, sess.pool, sess.store, models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.readGroup(turn.RequestLLM(ctx, nil))
+	reject(apperr.KindDependency, llm.CodeUpstreamFailed)
+	if err = sess.pool.WithinTenantRead(ctx, sess.tenantID, func(ctx context.Context, r db.Reader) error {
+		_, found, readErr := sess.store.FindInput(ctx, r, sess.tenantID, sess.sessionID, source)
+		if found {
+			return errors.New("manual compaction recorded a control receipt before command settlement")
+		}
+		return readErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same incomplete summary during automatic compaction still ends inference.
+	sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
+	index, err := turn.RequestLLM(ctx, nil)
+	if err == nil || index != sess.lastIdx+1 || len(models.streamReqs) != 4 {
+		t.Fatalf("automatic compaction: index=%d err=%v streams=%d", index, err, len(models.streamReqs))
+	}
+	state, group := sess.readGroup(index, nil)
+	failure, ok := group[domain.CommitTypeCompletedFailure].(domain.CompletedFailurePayload)
+	if !ok || failure.AbortReason != domain.AbortReasonUpstreamFailed || state.Stage != domain.StateStageCompletedFailure {
+		t.Fatalf("automatic compaction did not persist the upstream failure: %+v", group)
 	}
 }
 

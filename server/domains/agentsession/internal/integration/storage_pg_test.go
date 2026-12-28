@@ -51,11 +51,13 @@ type explainPlanNode struct {
 	NodeType     string            `json:"Node Type"`
 	RelationName string            `json:"Relation Name"`
 	IndexName    string            `json:"Index Name"`
+	IndexCond    string            `json:"Index Cond"`
 	Plans        []explainPlanNode `json:"Plans"`
 }
 
 type explainTracer struct {
 	query pgx.TraceQueryStartData
+	calls map[string]int
 }
 
 func TestMain(m *testing.M) {
@@ -423,9 +425,6 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 		// PG-native WithLease fencing: BeginTurn stores an irreversible SHA-256 digest and rejects stale leases under FOR UPDATE.
 		leaseA := st.WithLease("lease-token-a")
 		leaseB := st.WithLease("lease-token-b")
-		if !leaseA.Coordinated() || st.Coordinated() {
-			t.Fatalf("Coordinated() mismatch: leaseA=%t base=%t", leaseA.Coordinated(), st.Coordinated())
-		}
 		baseline0, baseErr := st.GetSessionBaseline(txCtx, tx, tenantID, sessionID)
 		if baseErr != nil || !baseline0.Exists || baseline0.TurnClock != 0 || baseline0.TurnOpen || baseline0.LeaseTokenHash != "" {
 			t.Fatalf("initial baseline = (%+v, %v)", baseline0, baseErr)
@@ -1045,16 +1044,7 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 		t.Fatalf("VACUUM ANALYZE failed: %v", err)
 	}
 
-	// Trace only this fixture's reads, using the same role and connection settings as the app.
-	tracer := &explainTracer{}
-	cfg := pools.App.RawPool().Config()
-	cfg.ConnConfig.Tracer = tracer
-	rawPool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("open traced app pool: %v", err)
-	}
-	reads := db.NewPool(rawPool)
-	t.Cleanup(reads.Close)
+	reads, tracer := traceSessionQueries(t, pools.App)
 
 	const typeCommitIdx = "idx_agent_session_commits_tenant_session_type_commit"
 
@@ -1305,17 +1295,9 @@ func TestAgentCoreFencedWritePlansAndPaths(t *testing.T) {
 		t.Fatalf("VACUUM ANALYZE failed: %v", err)
 	}
 
-	tracer := &explainTracer{}
-	cfg := pools.Worker.RawPool().Config()
-	cfg.ConnConfig.Tracer = tracer
-	rawPool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("open traced worker pool: %v", err)
-	}
-	tracedWorker := db.NewPool(rawPool)
-	t.Cleanup(tracedWorker.Close)
-
+	tracedWorker, tracer := traceSessionQueries(t, pools.Worker)
 	var sess domain.Session
+	var err error
 	if err = tracedWorker.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		var createErr error
 		sess, _, createErr = leased.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
@@ -1361,16 +1343,20 @@ func TestAgentCoreFencedWritePlansAndPaths(t *testing.T) {
 		}
 	}
 
-	// 1. SetRequestInFlightFenced uses PK/UK index scan on agent_sessions with zero commit subqueries.
+	// 1. Checking a cached head only reads the indexed session row.
 	tracer.query = pgx.TraceQueryStartData{}
-	if err = tracedWorker.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		return leased.SetRequestInFlight(txCtx, tx, sess, true)
+	if err = db.SingleTenantRead(ctx, tracedWorker, tenantID, func(rCtx context.Context, r db.Reader) error {
+		base, readErr := leased.GetSessionBaseline(rCtx, r, tenantID, targetSession)
+		if readErr == nil && (!base.TurnOpen || base.CommitSeq != sess.CommitSeq) {
+			t.Fatalf("cached head check: open=%t, seq=%d, want true, %d", base.TurnOpen, base.CommitSeq, sess.CommitSeq)
+		}
+		return readErr
 	}); err != nil {
-		t.Fatalf("SetRequestInFlight(true): %v", err)
+		t.Fatalf("GetSessionBaseline: %v", err)
 	}
-	explainCaptured("SetRequestInFlightFenced", "uq_agent_sessions_tenant_id", 0)
+	explainCaptured("GetSessionBaseline", "uq_agent_sessions_tenant_id", 0)
 
-	// 2. AppendCommitGroupFenced inserts pending tools and clears request_in_flight in 1 statement.
+	// 2. AppendCommitGroupFenced inserts pending tools in one statement.
 	call := domain.PendingToolCall{
 		InstanceID: domain.NewToolInstanceID(),
 		CallID:     "call-1",
@@ -1388,7 +1374,6 @@ func TestAgentCoreFencedWritePlansAndPaths(t *testing.T) {
 			ExpectedMainTrackIndex: &sess.MainTrackCommitIndex,
 			ExpectedHeadIndex:      &sess.HeadCommitIndex,
 			ExpectedCommitSeq:      &sess.CommitSeq,
-			RequestResult:          true,
 			Commits: []store.CommitInput{
 				{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call}}},
 				{Payload: domain.ProviderRequestLogPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-4o"}},
@@ -1480,11 +1465,9 @@ func TestReadCommittedConcurrentFencedCommitSeq(t *testing.T) {
 	}
 	sess := seedPendingSessionForEPQ(t, pools.Worker, leased, tenantID, sessionID, []domain.PendingToolCall{callA, callB})
 
-	// Part A: Tx2 calls SetRequestInFlightFenced with stale CommitSeq while Tx1 holds FOR UPDATE
-	// and commits a leased SettlePendingTools (which bumps commit_seq without modifying updated_at).
-	// Under READ COMMITTED EvalPlanQual, SetRequestInFlightFenced must update 0 rows and fall back
-	// to returning CodeClockConflict instead of succeeding against a stale statement snapshot.
-	runConcurrentSetRequestInFlightEPQ(t, pools.Worker, leased, sess, callA)
+	// Tx1 settles a call while Tx2 waits to append at the old head. EvalPlanQual
+	// must reject the stale commit_seq before Tx2 attempts a duplicate insert.
+	runConcurrentAppendEPQ(t, pools.Worker, leased, sess, callA)
 
 	// Part B: Tx2 calls SettlePendingToolsFenced for sibling callD with stale CommitSeq/head while
 	// Tx1 holds FOR UPDATE and settles callC. Under READ COMMITTED EvalPlanQual, SettlePendingToolsFenced
@@ -1521,9 +1504,6 @@ func seedPendingSessionForEPQ(
 		if err != nil {
 			return err
 		}
-		if err = leased.SetRequestInFlight(txCtx, tx, sess, true); err != nil {
-			return err
-		}
 		res, err := leased.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID:               tenantID,
 			SessionID:              sessionID,
@@ -1531,7 +1511,6 @@ func seedPendingSessionForEPQ(
 			ExpectedMainTrackIndex: &sess.MainTrackCommitIndex,
 			ExpectedHeadIndex:      &sess.HeadCommitIndex,
 			ExpectedCommitSeq:      &sess.CommitSeq,
-			RequestResult:          true,
 			Commits: []store.CommitInput{
 				{Payload: domain.PendingToolsSnapshotPayload{Calls: calls}},
 			},
@@ -1549,7 +1528,7 @@ func seedPendingSessionForEPQ(
 	return sess
 }
 
-func runConcurrentSetRequestInFlightEPQ(
+func runConcurrentAppendEPQ(
 	t *testing.T,
 	pool *db.Pool,
 	leased *store.Store,
@@ -1592,30 +1571,43 @@ func runConcurrentSetRequestInFlightEPQ(
 	<-tx1Locked
 	go func() {
 		tx2ErrCh <- pool.WithinTenantTx(ctx, staleSess.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-			return leased.SetRequestInFlight(txCtx, tx, staleSess, true)
+			_, err := leased.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+				TenantID:               staleSess.TenantID,
+				SessionID:              staleSess.ID,
+				Fence:                  staleSess.Fence(),
+				ExpectedMainTrackIndex: &staleSess.MainTrackCommitIndex,
+				ExpectedHeadIndex:      &staleSess.HeadCommitIndex,
+				ExpectedCommitSeq:      &staleSess.CommitSeq,
+				Commits:                []store.CommitInput{{Payload: domain.DiagnosticLogPayload{Code: public.CodeClockConflict, Message: "stale append"}}},
+			})
+			// A 23505 mapped to the same error code would leave the transaction aborted.
+			if _, readErr := leased.GetSessionBaseline(txCtx, tx, staleSess.TenantID, staleSess.ID); readErr != nil {
+				return readErr
+			}
+			return err
 		})
 	}()
 
-	waitForPGQueryRowLock(t, pool, "SetRequestInFlightFenced")
+	waitForPGQueryRowLock(t, pool, "AppendCommitGroupFenced")
 	release()
 
 	if err := <-tx1ErrCh; err != nil {
 		t.Fatalf("tx1 leased settle failed: %v", err)
 	}
 	if err := <-tx2ErrCh; !hasErrCode(err, public.CodeClockConflict) {
-		t.Fatalf("tx2 stale SetRequestInFlight err = %v, want %s", err, public.CodeClockConflict)
+		t.Fatalf("tx2 stale append err = %v, want %s", err, public.CodeClockConflict)
 	}
 	if err := pool.WithinTenantRead(ctx, staleSess.TenantID, func(rCtx context.Context, r db.Reader) error {
 		base, baseErr := leased.GetSessionBaseline(rCtx, r, staleSess.TenantID, staleSess.ID)
 		if baseErr != nil {
 			return baseErr
 		}
-		if base.RequestInFlight {
-			t.Fatal("stale SetRequestInFlight unexpectedly left request_in_flight=true")
+		if !base.TurnOpen || base.CommitSeq != staleSess.CommitSeq+1 {
+			t.Fatalf("after concurrent append: open=%t, seq=%d, want true, %d", base.TurnOpen, base.CommitSeq, staleSess.CommitSeq+1)
 		}
 		return nil
 	}); err != nil {
-		t.Fatalf("query request_in_flight: %v", err)
+		t.Fatalf("query session version: %v", err)
 	}
 }
 
@@ -1754,7 +1746,7 @@ func assertExplainPlanTree(t *testing.T, queryName string, planJSON []byte, want
 				t.Fatalf("%s scanned agent_session_commits with %q instead of an index scan:\n%s", queryName, node.NodeType, string(planJSON))
 			}
 		}
-		if node.IndexName == wantIndex &&
+		if matchesPlanIndex(node, wantIndex) &&
 			(node.NodeType == "Index Scan" || node.NodeType == "Index Only Scan" || node.NodeType == "Bitmap Index Scan") {
 			targetIndexScans++
 		}
@@ -1763,12 +1755,38 @@ func assertExplainPlanTree(t *testing.T, queryName string, planJSON []byte, want
 		}
 	}
 	walk(docs[0].Plan)
+	if wantMinCommitScans == 0 && commitScans != 0 {
+		t.Fatalf("%s unexpectedly scanned agent_session_commits %d times", queryName, commitScans)
+	}
 	if commitScans < wantMinCommitScans {
 		t.Fatalf("%s observed %d agent_session_commits index scans, want >= %d:\n%s", queryName, commitScans, wantMinCommitScans, string(planJSON))
 	}
 	if targetIndexScans < wantMinTargetScans && wantIndex != "" {
 		t.Fatalf("%s observed %d scans on %s, want >= %d:\n%s", queryName, targetIndexScans, wantIndex, wantMinTargetScans, string(planJSON))
 	}
+}
+
+func matchesPlanIndex(node explainPlanNode, want string) bool {
+	if want != "uq_agent_sessions_tenant_id" {
+		return node.IndexName == want
+	}
+	return node.IndexName == want &&
+		strings.Contains(node.IndexCond, "(tenant_id = ") && strings.Contains(node.IndexCond, "(id = ")
+}
+
+// Trace a single synchronous caller without counting fixture setup or assertions.
+func traceSessionQueries(t *testing.T, pool *db.Pool) (*db.Pool, *explainTracer) {
+	t.Helper()
+	tracer := &explainTracer{calls: make(map[string]int)}
+	cfg := pool.RawPool().Config()
+	cfg.ConnConfig.Tracer = tracer
+	rawPool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	traced := db.NewPool(rawPool)
+	t.Cleanup(traced.Close)
+	return traced, tracer
 }
 
 func formatExplainExecArgs(t *testing.T, queryName string, args []any) []string {
@@ -1828,7 +1846,9 @@ func (tr *explainTracer) TraceBatchQuery(_ context.Context, _ *pgx.Conn, data pg
 func (*explainTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
 func (tr *explainTracer) capture(sql string, args []any) {
-	if strings.HasPrefix(sql, "-- name: ") {
+	if header, ok := strings.CutPrefix(sql, "-- name: "); ok {
+		name, _, _ := strings.Cut(header, " ")
+		tr.calls[name]++
 		tr.query = pgx.TraceQueryStartData{SQL: sql, Args: args}
 	}
 }

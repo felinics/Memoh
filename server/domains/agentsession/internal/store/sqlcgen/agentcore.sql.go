@@ -21,7 +21,7 @@ SET turn_clock = s.turn_clock + 1,
     updated_at = $3
 WHERE s.tenant_id = $4
   AND s.id = $5
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type AdvanceTurnParams struct {
@@ -49,8 +49,6 @@ func (q *Queries) AdvanceTurn(ctx context.Context, db DBTX, arg AdvanceTurnParam
 		&i.TurnOpen,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RequestInFlight,
-		&i.RequestSource,
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
@@ -64,14 +62,6 @@ WITH updated_session AS (
     UPDATE public.agent_sessions AS s
     SET commit_seq = s.commit_seq + 1,
         turn_open = CASE WHEN $3::boolean THEN false ELSE s.turn_open END,
-        request_in_flight = CASE
-            WHEN $3::boolean OR $4::boolean THEN false
-            ELSE s.request_in_flight
-        END,
-        request_source = CASE
-            WHEN $3::boolean OR $4::boolean THEN ''
-            ELSE s.request_source
-        END,
         lease_token_hash = CASE
             WHEN $3::boolean THEN ''
             ELSE s.lease_token_hash
@@ -80,19 +70,15 @@ WITH updated_session AS (
             WHEN $3::boolean THEN $2
             ELSE s.updated_at
         END
-    WHERE s.tenant_id = $5
-      AND s.id = $6
-      AND s.revert_clock = $7
-      AND s.turn_clock = $8
+    WHERE s.tenant_id = $4
+      AND s.id = $5
+      AND s.revert_clock = $6
+      AND s.turn_clock = $7
       AND s.turn_open = true
-      AND s.lease_token_hash = $9
-      AND s.commit_seq = $10
+      AND s.lease_token_hash = $8
+      AND s.commit_seq = $9
       AND (
-          NOT $11::boolean
-          OR (s.request_in_flight = true AND s.request_source = '')
-      )
-      AND (
-          NOT $12::boolean
+          NOT $10::boolean
           OR COALESCE((
               SELECT jsonb_array_length(c.payload -> 'calls')
               FROM public.agent_session_commits AS c
@@ -106,24 +92,24 @@ WITH updated_session AS (
       AND NOT EXISTS (
           SELECT 1
           FROM public.agent_session_commits AS c
-          WHERE cardinality($13::text[]) > 0
-            AND c.tenant_id = $5
-            AND c.agent_session_id = $6
+          WHERE cardinality($11::text[]) > 0
+            AND c.tenant_id = $4
+            AND c.agent_session_id = $5
             AND c.commit_type IN ('Work.CompletedTool', 'Snapshot.PendingTools')
             AND jsonb_path_query_array(
                 CASE c.commit_type WHEN 'Work.CompletedTool' THEN c.payload -> 'call' ELSE c.payload -> 'calls' END,
                 '$[*].instance_id'
-            ) ?| $13::text[]
+            ) ?| $11::text[]
       )
     RETURNING s.tenant_id, s.id
 ),
 batch AS (
     SELECT
-        unnest($14::uuid[]) AS id,
-        unnest($15::int[]) AS part_index,
-        unnest($16::text[]) AS commit_type,
-        unnest($17::text[]) AS payload,
-        unnest($18::text[]) AS source_event_id
+        unnest($12::uuid[]) AS id,
+        unnest($13::int[]) AS part_index,
+        unnest($14::text[]) AS commit_type,
+        unnest($15::text[]) AS payload,
+        unnest($16::text[]) AS source_event_id
 )
 INSERT INTO public.agent_session_commits (
     id,
@@ -154,14 +140,12 @@ type AppendCommitGroupFencedParams struct {
 	CommitIndex          int64
 	Now                  time.Time
 	CloseTurn            bool
-	SettleRequest        bool
 	TenantID             uuid.UUID
 	AgentSessionID       uuid.UUID
 	RevertClock          int64
 	TurnClock            int64
 	LeaseTokenHash       string
 	ExpectedCommitSeq    int64
-	RequestResult        bool
 	RequireNoOpenPending bool
 	ToolInstanceIds      []string
 	Ids                  []uuid.UUID
@@ -176,14 +160,12 @@ func (q *Queries) AppendCommitGroupFenced(ctx context.Context, db DBTX, arg Appe
 		arg.CommitIndex,
 		arg.Now,
 		arg.CloseTurn,
-		arg.SettleRequest,
 		arg.TenantID,
 		arg.AgentSessionID,
 		arg.RevertClock,
 		arg.TurnClock,
 		arg.LeaseTokenHash,
 		arg.ExpectedCommitSeq,
-		arg.RequestResult,
 		arg.RequireNoOpenPending,
 		arg.ToolInstanceIds,
 		arg.Ids,
@@ -205,7 +187,7 @@ SET revert_clock = revert_clock + 1,
     updated_at = $1
 WHERE tenant_id = $2
   AND id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type BumpRevertClockParams struct {
@@ -225,8 +207,6 @@ func (q *Queries) BumpRevertClock(ctx context.Context, db DBTX, arg BumpRevertCl
 		&i.TurnOpen,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RequestInFlight,
-		&i.RequestSource,
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
@@ -257,7 +237,7 @@ UPDATE public.agent_sessions AS s
 SET lease_token_hash = $1
 WHERE s.tenant_id = $2
   AND s.id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type ClaimSessionLeaseParams struct {
@@ -277,33 +257,12 @@ func (q *Queries) ClaimSessionLease(ctx context.Context, db DBTX, arg ClaimSessi
 		&i.TurnOpen,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RequestInFlight,
-		&i.RequestSource,
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
 		&i.CommitSeq,
 	)
 	return i, err
-}
-
-const clearRequestInFlight = `-- name: ClearRequestInFlight :exec
-UPDATE public.agent_sessions
-SET commit_seq = commit_seq + 1,
-    request_in_flight = false,
-    request_source = ''
-WHERE tenant_id = $1
-  AND id = $2
-`
-
-type ClearRequestInFlightParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
-}
-
-func (q *Queries) ClearRequestInFlight(ctx context.Context, db DBTX, arg ClearRequestInFlightParams) error {
-	_, err := db.Exec(ctx, clearRequestInFlight, arg.TenantID, arg.ID)
-	return err
 }
 
 const countCommitsInRangeAll = `-- name: CountCommitsInRangeAll :one
@@ -390,7 +349,7 @@ VALUES (
     $8,
     $8
 )
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type CreateSessionParams struct {
@@ -424,8 +383,6 @@ func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionP
 		&i.TurnOpen,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RequestInFlight,
-		&i.RequestSource,
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
@@ -462,7 +419,7 @@ WITH created AS (
         $8,
         $8
     )
-    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
 ),
 batch AS (
     SELECT
@@ -497,7 +454,7 @@ inserted_commits AS (
     FROM created AS c
     CROSS JOIN batch AS b
 )
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
 FROM created
 `
 
@@ -518,19 +475,17 @@ type CreateSessionWithInitialCommitsParams struct {
 }
 
 type CreateSessionWithInitialCommitsRow struct {
-	ID              uuid.UUID
-	TenantID        uuid.UUID
-	RevertClock     int64
-	TurnClock       int64
-	TurnOpen        bool
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	RequestInFlight bool
-	RequestSource   string
-	LeaseTokenHash  string
-	ActorID         *uuid.UUID
-	ConversationID  *uuid.UUID
-	CommitSeq       int64
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	RevertClock    int64
+	TurnClock      int64
+	TurnOpen       bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	LeaseTokenHash string
+	ActorID        *uuid.UUID
+	ConversationID *uuid.UUID
+	CommitSeq      int64
 }
 
 func (q *Queries) CreateSessionWithInitialCommits(ctx context.Context, db DBTX, arg CreateSessionWithInitialCommitsParams) (CreateSessionWithInitialCommitsRow, error) {
@@ -558,8 +513,6 @@ func (q *Queries) CreateSessionWithInitialCommits(ctx context.Context, db DBTX, 
 		&i.TurnOpen,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RequestInFlight,
-		&i.RequestSource,
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
@@ -953,30 +906,6 @@ func (q *Queries) GetLatestContinuationOrCompaction(ctx context.Context, db DBTX
 	return i, err
 }
 
-const getRequestStatus = `-- name: GetRequestStatus :one
-SELECT request_in_flight, request_source
-FROM public.agent_sessions
-WHERE tenant_id = $1
-  AND id = $2
-`
-
-type GetRequestStatusParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
-}
-
-type GetRequestStatusRow struct {
-	RequestInFlight bool
-	RequestSource   string
-}
-
-func (q *Queries) GetRequestStatus(ctx context.Context, db DBTX, arg GetRequestStatusParams) (GetRequestStatusRow, error) {
-	row := db.QueryRow(ctx, getRequestStatus, arg.TenantID, arg.ID)
-	var i GetRequestStatusRow
-	err := row.Scan(&i.RequestInFlight, &i.RequestSource)
-	return i, err
-}
-
 const getSession = `-- name: GetSession :one
 SELECT
     s.id,
@@ -1047,7 +976,7 @@ func (q *Queries) GetSession(ctx context.Context, db DBTX, arg GetSessionParams)
 }
 
 const getSessionBaseline = `-- name: GetSessionBaseline :one
-SELECT revert_clock, turn_clock, turn_open, request_in_flight, lease_token_hash
+SELECT revert_clock, turn_clock, turn_open, lease_token_hash, commit_seq
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND id = $2
@@ -1059,11 +988,11 @@ type GetSessionBaselineParams struct {
 }
 
 type GetSessionBaselineRow struct {
-	RevertClock     int64
-	TurnClock       int64
-	TurnOpen        bool
-	RequestInFlight bool
-	LeaseTokenHash  string
+	RevertClock    int64
+	TurnClock      int64
+	TurnOpen       bool
+	LeaseTokenHash string
+	CommitSeq      int64
 }
 
 func (q *Queries) GetSessionBaseline(ctx context.Context, db DBTX, arg GetSessionBaselineParams) (GetSessionBaselineRow, error) {
@@ -1073,8 +1002,8 @@ func (q *Queries) GetSessionBaseline(ctx context.Context, db DBTX, arg GetSessio
 		&i.RevertClock,
 		&i.TurnClock,
 		&i.TurnOpen,
-		&i.RequestInFlight,
 		&i.LeaseTokenHash,
+		&i.CommitSeq,
 	)
 	return i, err
 }
@@ -3140,8 +3069,6 @@ SELECT
     s.turn_open,
     s.created_at,
     s.updated_at,
-    s.request_in_flight,
-    s.request_source,
     s.lease_token_hash,
     s.actor_id,
     s.conversation_id,
@@ -3168,8 +3095,6 @@ func (q *Queries) LockSessionForWrite(ctx context.Context, db DBTX, arg LockSess
 		&i.TurnOpen,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RequestInFlight,
-		&i.RequestSource,
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,
@@ -3181,96 +3106,20 @@ func (q *Queries) LockSessionForWrite(ctx context.Context, db DBTX, arg LockSess
 const recordSessionCommit = `-- name: RecordSessionCommit :exec
 UPDATE public.agent_sessions
 SET commit_seq = commit_seq + 1,
-    updated_at = $1,
-    request_in_flight = request_in_flight AND NOT $2::boolean,
-    request_source = CASE WHEN $2::boolean THEN '' ELSE request_source END
-WHERE tenant_id = $3
-  AND id = $4
+    updated_at = $1
+WHERE tenant_id = $2
+  AND id = $3
 `
 
 type RecordSessionCommitParams struct {
-	Now           time.Time
-	SettleRequest bool
-	TenantID      uuid.UUID
-	ID            uuid.UUID
+	Now      time.Time
+	TenantID uuid.UUID
+	ID       uuid.UUID
 }
 
 func (q *Queries) RecordSessionCommit(ctx context.Context, db DBTX, arg RecordSessionCommitParams) error {
-	_, err := db.Exec(ctx, recordSessionCommit,
-		arg.Now,
-		arg.SettleRequest,
-		arg.TenantID,
-		arg.ID,
-	)
+	_, err := db.Exec(ctx, recordSessionCommit, arg.Now, arg.TenantID, arg.ID)
 	return err
-}
-
-const setRequestInFlight = `-- name: SetRequestInFlight :exec
-UPDATE public.agent_sessions
-SET request_in_flight = $1,
-    request_source = CASE WHEN $1::boolean THEN $2::text ELSE '' END
-WHERE tenant_id = $3
-  AND id = $4
-`
-
-type SetRequestInFlightParams struct {
-	RequestInFlight bool
-	RequestSource   string
-	TenantID        uuid.UUID
-	ID              uuid.UUID
-}
-
-func (q *Queries) SetRequestInFlight(ctx context.Context, db DBTX, arg SetRequestInFlightParams) error {
-	_, err := db.Exec(ctx, setRequestInFlight,
-		arg.RequestInFlight,
-		arg.RequestSource,
-		arg.TenantID,
-		arg.ID,
-	)
-	return err
-}
-
-const setRequestInFlightFenced = `-- name: SetRequestInFlightFenced :execrows
-UPDATE public.agent_sessions AS s
-SET request_in_flight = $1::boolean,
-    request_source = CASE WHEN $1::boolean THEN $2::text ELSE '' END
-WHERE s.tenant_id = $3
-  AND s.id = $4
-  AND s.revert_clock = $5
-  AND s.turn_clock = $6
-  AND s.turn_open = true
-  AND s.lease_token_hash = $7
-  AND s.commit_seq = $8
-  AND s.request_in_flight = NOT $1::boolean
-  AND ($1::boolean OR s.request_source = $2::text)
-`
-
-type SetRequestInFlightFencedParams struct {
-	RequestInFlight   bool
-	RequestSource     string
-	TenantID          uuid.UUID
-	ID                uuid.UUID
-	RevertClock       int64
-	TurnClock         int64
-	LeaseTokenHash    string
-	ExpectedCommitSeq int64
-}
-
-func (q *Queries) SetRequestInFlightFenced(ctx context.Context, db DBTX, arg SetRequestInFlightFencedParams) (int64, error) {
-	result, err := db.Exec(ctx, setRequestInFlightFenced,
-		arg.RequestInFlight,
-		arg.RequestSource,
-		arg.TenantID,
-		arg.ID,
-		arg.RevertClock,
-		arg.TurnClock,
-		arg.LeaseTokenHash,
-		arg.ExpectedCommitSeq,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const settlePendingToolsFenced = `-- name: SettlePendingToolsFenced :execrows
@@ -3360,14 +3209,12 @@ func (q *Queries) SettlePendingToolsFenced(ctx context.Context, db DBTX, arg Set
 const stopTurn = `-- name: StopTurn :one
 UPDATE public.agent_sessions AS s
 SET turn_open = false,
-    request_in_flight = false,
-    request_source = '',
     lease_token_hash = '',
     commit_seq = s.commit_seq + 1,
     updated_at = $1
 WHERE s.tenant_id = $2
   AND s.id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id, commit_seq
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
 `
 
 type StopTurnParams struct {
@@ -3387,8 +3234,6 @@ func (q *Queries) StopTurn(ctx context.Context, db DBTX, arg StopTurnParams) (Ag
 		&i.TurnOpen,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RequestInFlight,
-		&i.RequestSource,
 		&i.LeaseTokenHash,
 		&i.ActorID,
 		&i.ConversationID,

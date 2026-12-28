@@ -20,6 +20,15 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
 
+func queuedClient(t *testing.T, turns *store.TurnStore, lease store.TurnLease, id string) store.TurnControl {
+	t.Helper()
+	view, err := turns.Inspect(t.Context(), lease.TurnKey)
+	if err != nil || len(view.Pending) == 0 || view.Pending[0].MessageID != id || view.Pending[0].Scope != store.ScopeClient {
+		t.Fatalf("expected queued client %q: %+v, %v", id, view, err)
+	}
+	return view.Pending[0]
+}
+
 func TestSettlementRequiresSuccessfulReceipt(t *testing.T) {
 	t.Parallel()
 	id := uuid.NewV7().String()
@@ -87,13 +96,13 @@ func TestRetryUsesOriginalInputBeforeResolvingTarget(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, id); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, id), -1); err != nil {
 		t.Fatal(err)
 	}
 	if got, retryErr := svc.SubmitControl(ctx, req); retryErr != nil || got != want || wakes != 1 {
 		t.Fatalf("retry after ack: %+v, %v, wakes=%d", got, retryErr, wakes)
 	}
-	if more, err := turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); err != nil || more {
+	if more, err := turns.Finish(ctx, lease, store.TurnControl{MessageID: id}, store.TurnResult{Clock: 1}); err != nil || more {
 		t.Fatalf("duplicate queued: more=%t, err=%v", more, err)
 	}
 	// A concurrent retry can reach the final CAS with a pre-admission version.
@@ -162,7 +171,7 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, owner); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, owner), -1); err != nil {
 		t.Fatal(err)
 	}
 	if err = turns.Append(ctx, lease, owner, `{"request":1,"text":"reply"}`); err != nil {
@@ -195,12 +204,12 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	note := push(&op.ProgressCommand{Text: input.Text})
 	for _, id := range []string{joined.MessageID, second.MessageID} {
 		checkPage(id, id, 0, false)
-		if err = turns.Join(ctx, lease, id); err != nil {
+		if err = turns.Join(ctx, lease, queuedClient(t, turns, lease, id)); err != nil {
 			t.Fatal(err)
 		}
 		checkPage(id, owner, 1, false)
 	}
-	if err = turns.Consume(ctx, lease, note.MessageID, store.TurnResult{}); err != nil {
+	if err = turns.Consume(ctx, lease, queuedClient(t, turns, lease, note.MessageID), store.TurnResult{}); err != nil {
 		t.Fatal(err)
 	}
 	checkPage(note.MessageID, note.MessageID, 0, true)
@@ -209,7 +218,7 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	if err != nil || independent.CompletedTurnClock != nil {
 		t.Fatalf("independent command: %+v, %v", independent, err)
 	}
-	if more, finishErr := turns.Finish(ctx, lease, owner, store.TurnResult{Clock: 1}); finishErr != nil || more {
+	if more, finishErr := turns.Finish(ctx, lease, store.TurnControl{MessageID: owner}, store.TurnResult{Clock: 1}); finishErr != nil || more {
 		t.Fatalf("finish: more=%t, err=%v", more, finishErr)
 	}
 	checkPage(joined.MessageID, owner, 1, true)
@@ -246,7 +255,10 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := client.Key("agentsession:{" + tenant.String() + ":" + key.SessionID.String() + "}")
+	base, err := turns.StateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err = raw.Do(ctx, raw.B().Del().Key(base+":receipt:"+owner, base+":stream:"+owner).Build()).Error(); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +287,7 @@ func TestWatchTurnDrainsJoinedFailure(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, owner); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, owner), -1); err != nil {
 		t.Fatal(err)
 	}
 	control := store.TurnControl{MessageID: joined, ExpectedTurnClock: 1, Payload: `{}`}
@@ -286,7 +298,7 @@ func TestWatchTurnDrainsJoinedFailure(t *testing.T) {
 	if _, err = turns.AdmitControl(ctx, key, state.Current, control); err != nil {
 		t.Fatal(err)
 	}
-	if err = turns.Join(ctx, lease, joined); err != nil {
+	if err = turns.Join(ctx, lease, queuedClient(t, turns, lease, joined)); err != nil {
 		t.Fatal(err)
 	}
 	// Finish before subscribing. The last frame cannot fit in the first page.
@@ -296,7 +308,7 @@ func TestWatchTurnDrainsJoinedFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = turns.Finish(ctx, lease, owner, store.TurnResult{Clock: 1, Code: apperr.CodeRPCCanceled}); err != nil {
+	if _, err = turns.Finish(ctx, lease, store.TurnControl{MessageID: owner}, store.TurnResult{Clock: 1, Code: apperr.CodeRPCCanceled}); err != nil {
 		t.Fatal(err)
 	}
 	reader := New(nil, nil, turns, nil, nil)
@@ -329,7 +341,7 @@ func TestWatchTurnExpiresDuringDelivery(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, id); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, id), -1); err != nil {
 		t.Fatal(err)
 	}
 	if err = turns.Append(ctx, lease, id, `{"request":1,"text":"last"}`); err != nil {
@@ -346,11 +358,14 @@ func TestWatchTurnExpiresDuringDelivery(t *testing.T) {
 			t.Fatalf("unexpected delivery: %+v", event)
 		}
 		delivered = true
-		if _, finishErr := turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); finishErr != nil {
+		if _, finishErr := turns.Finish(ctx, lease, store.TurnControl{MessageID: id}, store.TurnResult{Clock: 1}); finishErr != nil {
 			return finishErr
 		}
 		// Simulate the retention window elapsing while the consumer holds this frame.
-		base := client.Key("agentsession:{" + key.TenantID.String() + ":" + key.SessionID.String() + "}")
+		base, keyErr := turns.StateKey(key)
+		if keyErr != nil {
+			return keyErr
+		}
 		return raw.Do(ctx, raw.B().Del().Key(base+":receipt:"+id, base+":stream:"+id).Build()).Error()
 	})
 	if !delivered || ctx.Err() != nil {
@@ -375,7 +390,8 @@ func TestStopFencesAdmissionWithoutChangingVersion(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, first.MessageID); err != nil {
+	firstEntry := queuedClient(t, turns, lease, first.MessageID)
+	if _, err = turns.AckAndInspect(ctx, lease, firstEntry, -1); err != nil {
 		t.Fatal(err)
 	}
 	late := store.TurnControl{MessageID: uuid.NewV7().String(), ExpectedTurnClock: 1, Payload: `{"text":"late"}`}
@@ -393,10 +409,10 @@ func TestStopFencesAdmissionWithoutChangingVersion(t *testing.T) {
 		t.Fatalf("original receipt obscured by cancellation: wake=%t, %v", wake, retryErr)
 	}
 	view, err := turns.Inspect(ctx, key)
-	if err != nil || view.Stop == nil || len(view.Pending) != 0 || view.MessageID != first.MessageID {
+	if err != nil || view.Cancel == nil || len(view.Pending) != 0 || view.MessageID != first.MessageID || view.Version != firstEntry.Version+1 {
 		t.Fatalf("stop target changed: %+v, %v", view, err)
 	}
-	if _, err = turns.Finish(ctx, lease, first.MessageID, store.TurnResult{Code: apperr.CodeRPCCanceled}); err != nil {
+	if _, err = turns.Finish(ctx, lease, first, store.TurnResult{Code: apperr.CodeRPCCanceled}); err != nil {
 		t.Fatal(err)
 	}
 	state, err = turns.CheckAdmission(ctx, key, late)
@@ -406,11 +422,15 @@ func TestStopFencesAdmissionWithoutChangingVersion(t *testing.T) {
 	if _, err = turns.AdmitControl(ctx, key, state.Current, late); err != nil {
 		t.Fatal(err)
 	}
-	if err = turns.Cancel(ctx, key, first.MessageID, *view.Stop); !errors.Is(err, store.ErrTurnConflict) {
+	if err = turns.Cancel(ctx, key, first.MessageID, view.Cancel.Reason); !errors.Is(err, store.ErrTurnConflict) {
 		t.Fatalf("late stop matched the next input: %v", err)
 	}
 	view, err = turns.Inspect(ctx, key)
-	if err != nil || view.Stop != nil || len(view.Pending) != 1 || view.Pending[0] != late {
+	if err != nil || view.Cancel != nil || len(view.Pending) != 1 || view.Pending[0].Raw == "" {
+		t.Fatalf("next input snapshot: %+v, %v", view, err)
+	}
+	late.Scope, late.Raw, late.Version = store.ScopeClient, view.Pending[0].Raw, view.Version
+	if view.Pending[0] != late {
 		t.Fatalf("next input disturbed: %+v, %v", view, err)
 	}
 }

@@ -333,6 +333,14 @@ func applyAlterTableDropColumn(tbl *TableSchema, tokens []sqllex.Token) {
 		tbl.Constraints = slices.DeleteFunc(tbl.Constraints, func(cs *ConstraintSchema) bool {
 			return len(cs.Columns) == 1 && cs.Columns[0] == colName
 		})
+		for role, grant := range tbl.Grants {
+			for priv := range grant.ColPrivs {
+				grant.revokePrivilege(priv, []string{colName})
+			}
+			if grant.isEmpty() {
+				delete(tbl.Grants, role)
+			}
+		}
 	}
 }
 

@@ -36,7 +36,7 @@ func (s *step) commitOutput(ctx context.Context, out *output, result llm.StreamR
 	if err != nil {
 		return 0, err
 	}
-	res, err := s.appendGroupResult(ctx, append(parts, out.log), closeTurn)
+	res, err := s.AppendGroupWithClose(ctx, commitInputs(append(parts, out.log)), nil, closeTurn)
 	if err != nil {
 		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindInvalidInput &&
 			ae.Code == public.CodeInvalidPayload && errors.Is(err, domain.ErrNativeNUL) {

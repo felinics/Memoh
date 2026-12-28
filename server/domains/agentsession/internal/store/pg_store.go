@@ -95,12 +95,6 @@ func (s *Store) WithControl(source string) *Store {
 	return &clone
 }
 
-// Coordinated reports whether a worker can recover this operation without
-// another explicit call from the user of the native provider API.
-func (s *Store) Coordinated() bool {
-	return s.leaseTokenHash != "" || s.controlSource != ""
-}
-
 // LockSessionCreation serializes creation and reconciliation before a session
 // row is visible to FOR UPDATE. Read the row in a new statement after the lock.
 func (s *Store) LockSessionCreation(ctx context.Context, tx db.Tx, id public.SessionID) error {
@@ -108,6 +102,19 @@ func (s *Store) LockSessionCreation(ctx context.Context, tx db.Tx, id public.Ses
 		return wrapStoreErr(ctx, err, "failed to lock session creation")
 	}
 	return nil
+}
+
+// ConfirmSessionAbsent waits for an in-flight creator before retiring the last
+// recovery entry. A newly visible row invalidates the caller's missing baseline.
+func (s *Store) ConfirmSessionAbsent(ctx context.Context, tx db.Tx, tenantID uuid.UUID, id public.SessionID) error {
+	if err := s.LockSessionCreation(ctx, tx, id); err != nil {
+		return err
+	}
+	current, err := s.GetSessionBaseline(ctx, tx, tenantID, id)
+	if err == nil && current.Exists {
+		return ErrTurnLeaseLost
+	}
+	return err
 }
 
 // CreateSession inserts a new agent session row initialized with zero logical clocks and turn_open = false.
@@ -203,17 +210,17 @@ func (s *Store) GetSessionBaseline(ctx context.Context, r db.Reader, tenantID uu
 		return SessionBaseline{}, wrapStoreErr(ctx, err, "failed to load agent session baseline")
 	}
 	return SessionBaseline{
-		Exists:          true,
-		RevertClock:     row.RevertClock,
-		TurnClock:       row.TurnClock,
-		TurnOpen:        row.TurnOpen,
-		RequestInFlight: row.RequestInFlight,
-		LeaseTokenHash:  row.LeaseTokenHash,
+		Exists:         true,
+		RevertClock:    row.RevertClock,
+		TurnClock:      row.TurnClock,
+		TurnOpen:       row.TurnOpen,
+		LeaseTokenHash: row.LeaseTokenHash,
+		CommitSeq:      row.CommitSeq,
 	}, nil
 }
 
 // LockSessionMatchingBaseline locks the session FOR UPDATE and verifies that revert_clock,
-// turn_clock, turn_open, request_in_flight, and lease_token_hash still match the pre-verification
+// turn_clock, turn_open, and lease_token_hash still match the pre-verification
 // baseline snapshot. Any drift returns ErrTurnLeaseLost so a stale worker aborts without writing.
 func (s *Store) LockSessionMatchingBaseline(
 	ctx context.Context,
@@ -227,7 +234,7 @@ func (s *Store) LockSessionMatchingBaseline(
 }
 
 // LockSessionStateMatchingBaseline locks the session FOR UPDATE, verifies the pre-verification
-// baseline snapshot, and returns the full locked session state including request_in_flight and lease digest.
+// baseline snapshot, and returns the post-lock session head and lease digest.
 func (s *Store) LockSessionStateMatchingBaseline(
 	ctx context.Context,
 	tx db.Tx,
@@ -245,37 +252,30 @@ func (s *Store) LockSessionStateMatchingBaseline(
 	if locked.Session.RevertClock != baseline.RevertClock ||
 		locked.Session.TurnClock != baseline.TurnClock ||
 		locked.Session.TurnOpen != baseline.TurnOpen ||
-		locked.RequestInFlight != baseline.RequestInFlight ||
 		locked.LeaseTokenHash != baseline.LeaseTokenHash {
 		return LockedSession{}, ErrTurnLeaseLost
 	}
 	return locked, nil
 }
 
-// ClaimSessionLease records the current lease digest on an already-locked session without
-// advancing turn_clock or opening a turn, fencing stale workers before a pre-turn rejection
-// settles in Redis.
-func (s *Store) ClaimSessionLease(ctx context.Context, tx db.Tx, tenantID uuid.UUID, sessionID public.SessionID, _ time.Time) (domain.Session, error) {
-	if err := validateTenantAndSession(tenantID, sessionID); err != nil {
+// ClaimSessionLeaseLocked fences stale workers without opening a turn. The caller
+// must hold the row lock and pass the head read under that lock in this transaction.
+func (s *Store) ClaimSessionLeaseLocked(ctx context.Context, tx db.Tx, locked domain.Session) (domain.Session, error) {
+	if err := validateTenantAndSession(locked.TenantID, locked.ID); err != nil {
 		return domain.Session{}, err
 	}
 	if s.leaseTokenHash == "" {
 		return domain.Session{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session lease missing")
 	}
-	conn := raw.UnwrapTx(tx)
-	locked, err := s.lockSessionForWrite(ctx, conn, tenantID, sessionID)
-	if err != nil {
-		return domain.Session{}, err
-	}
-	row, err := s.q.ClaimSessionLease(ctx, conn, sqlcgen.ClaimSessionLeaseParams{
+	row, err := s.q.ClaimSessionLease(ctx, raw.UnwrapTx(tx), sqlcgen.ClaimSessionLeaseParams{
 		LeaseTokenHash: s.leaseTokenHash,
-		TenantID:       tenantID,
-		ID:             sessionID.UUID(),
+		TenantID:       locked.TenantID,
+		ID:             locked.ID.UUID(),
 	})
 	if err != nil {
 		return domain.Session{}, wrapStoreErr(ctx, err, "failed to claim agent session lease")
 	}
-	return sessionFromModel(row, locked.Session.HeadCommitIndex, locked.Session.MainTrackCommitIndex), nil
+	return sessionFromModel(row, locked.HeadCommitIndex, locked.MainTrackCommitIndex), nil
 }
 
 // GetSession loads an agent session header and its current head and main-track commit indices.
@@ -432,60 +432,6 @@ func (s *Store) RecordedSourceIDs(ctx context.Context, r db.Reader, tenant uuid.
 	return found, nil
 }
 
-// RequestInFlight reports an unresolved dispatch. Taking over a turn does not
-// reset this flag; the new owner must settle the interruption before resuming.
-func (s *Store) RequestInFlight(ctx context.Context, r db.Reader, tenant uuid.UUID, id public.SessionID) (bool, error) {
-	status, err := s.requestStatus(ctx, r, tenant, id)
-	return status.RequestInFlight, err
-}
-
-// RequestSource returns the control that dispatched the unresolved request,
-// or an empty string for ordinary inference or an idle session. Read it under
-// the takeover lock before settling the request, not from the queue head.
-func (s *Store) RequestSource(ctx context.Context, r db.Reader, tenant uuid.UUID, id public.SessionID) (string, error) {
-	status, err := s.requestStatus(ctx, r, tenant, id)
-	return status.RequestSource, err
-}
-
-// SetRequestInFlight reserves a dispatch or releases an explicit rejection.
-// Normal responses and stops settle the flag in the commit group transaction.
-func (s *Store) SetRequestInFlight(ctx context.Context, tx db.Tx, expected domain.Session, active bool) error {
-	if err := validateFencedMutation(expected.TenantID, expected.ID, expected.Fence()); err != nil {
-		return err
-	}
-	conn := raw.UnwrapTx(tx)
-	if applied, err := s.trySetRequestInFlightFenced(ctx, conn, expected, active); err != nil || applied {
-		return err
-	}
-	locked, err := s.lockAndCheckFence(ctx, conn, expected.TenantID, expected.ID, expected.Fence(), false)
-	if err != nil {
-		return err
-	}
-	if locked.Session.HeadCommitIndex != expected.HeadCommitIndex || locked.Session.MainTrackCommitIndex != expected.MainTrackCommitIndex {
-		return apperr.New(apperr.KindConflict, public.CodeClockConflict, "session changed before model request")
-	}
-	if locked.RequestInFlight == active || (!active && locked.RequestSource != s.controlSource) {
-		return apperr.New(apperr.KindConflict, public.CodeClockConflict, "model request status conflict")
-	}
-	// A manual summary can already be committed even if its queue entry
-	// survived. An append-time idempotency check alone would bill it twice.
-	if active && s.controlSource != "" {
-		_, found, err := s.FindInput(ctx, tx, expected.TenantID, expected.ID, s.controlSource)
-		if err != nil {
-			return err
-		}
-		if found {
-			return apperr.New(apperr.KindConflict, public.CodeClockConflict, "session control already committed")
-		}
-	}
-	if err := s.q.SetRequestInFlight(ctx, conn, sqlcgen.SetRequestInFlightParams{
-		TenantID: expected.TenantID, ID: expected.ID.UUID(), RequestInFlight: active, RequestSource: s.controlSource,
-	}); err != nil {
-		return wrapStoreErr(ctx, err, "failed to update model request status")
-	}
-	return nil
-}
-
 // BeginTurn locks the session FOR UPDATE, checks optional ExpectedTurnClock and VerifyOwnership
 // under the lock, increments turn_clock with turn_open = true, and reads post-lock commit indices.
 func (s *Store) BeginTurn(ctx context.Context, tx db.Tx, params BeginTurnParams) (domain.Session, error) {
@@ -545,7 +491,7 @@ func (s *Store) LockTurn(ctx context.Context, tx db.Tx, params StopTurnParams) (
 	return locked.Session, err
 }
 
-// LockTurnState returns the fenced head and request dispatch metadata under FOR UPDATE.
+// LockTurnState returns the fenced head and lease digest under FOR UPDATE.
 func (s *Store) LockTurnState(ctx context.Context, tx db.Tx, params StopTurnParams) (LockedSession, error) {
 	if err := validateFencedMutation(params.TenantID, params.SessionID, params.Fence); err != nil {
 		return LockedSession{}, err
@@ -553,7 +499,7 @@ func (s *Store) LockTurnState(ctx context.Context, tx db.Tx, params StopTurnPara
 	return s.lockAndCheckFence(ctx, raw.UnwrapTx(tx), params.TenantID, params.SessionID, params.Fence, true)
 }
 
-// StopTurn closes the turn and retires its dispatch under the same fence.
+// StopTurn closes the turn and releases the lease under the same fence.
 func (s *Store) StopTurn(ctx context.Context, tx db.Tx, params StopTurnParams) (domain.Session, error) {
 	locked, err := s.LockTurn(ctx, tx, params)
 	if err != nil {
@@ -603,9 +549,6 @@ func (s *Store) AppendCommitGroup(ctx context.Context, tx db.Tx, params AppendCo
 	if err := s.checkRetentionLocked(ctx, conn, params, locked.Session.HeadCommitIndex); err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	if params.RequestResult && (!locked.RequestInFlight || locked.RequestSource != s.controlSource) {
-		return AppendCommitGroupResult{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "model request reservation changed")
-	}
 	return s.appendOrdinaryGroupLocked(ctx, conn, params, locked.Session.HeadCommitIndex)
 }
 
@@ -653,6 +596,7 @@ func (s *Store) CompleteToolCall(ctx context.Context, tx db.Tx, params CompleteT
 		Settlements: []PendingToolSettlement{{
 			ExpectedCall:    params.ExpectedCall,
 			Result:          params.Result,
+			SettlementKind:  params.SettlementKind,
 			CompletedToolID: params.CompletedToolID,
 		}},
 		SnapshotID:      params.SnapshotID,
@@ -1014,22 +958,6 @@ func (s *Store) advanceTurnLocked(ctx context.Context, conn raw.DBTX, session do
 	return sessionFromModel(row, head, mainTrack), nil
 }
 
-func (s *Store) requestStatus(ctx context.Context, r db.Reader, tenant uuid.UUID, id public.SessionID) (sqlcgen.GetRequestStatusRow, error) {
-	if err := validateTenantAndSession(tenant, id); err != nil {
-		return sqlcgen.GetRequestStatusRow{}, err
-	}
-	status, err := s.q.GetRequestStatus(ctx, raw.UnwrapReader(r), sqlcgen.GetRequestStatusParams{
-		TenantID: tenant, ID: id.UUID(),
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return sqlcgen.GetRequestStatusRow{}, apperr.Wrap(err, apperr.KindNotFound, public.CodeSessionNotFound, "agent session not found")
-	}
-	if err != nil {
-		return sqlcgen.GetRequestStatusRow{}, wrapStoreErr(ctx, err, "failed to read model request status")
-	}
-	return status, nil
-}
-
 func (s *Store) validateRevertRetainedSettings(
 	ctx context.Context,
 	conn raw.DBTX,
@@ -1384,6 +1312,7 @@ func buildRevertPendingSettlement(
 					Output:  jsontext.Value(`"Interrupted: session history reverted"`),
 					IsError: true,
 				},
+				SettlementKind: domain.SettlementCancelled,
 			},
 		})
 	}

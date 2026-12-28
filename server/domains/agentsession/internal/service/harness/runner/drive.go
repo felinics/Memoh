@@ -31,6 +31,8 @@ const (
 	previewReasoning
 )
 
+var errParked = errors.New("chat: turn parked awaiting external event")
+
 type recordedStateSource interface {
 	ConsumeRecordedState() (int64, domain.AgentState, bool)
 }
@@ -63,37 +65,183 @@ type previewCoalescer struct {
 	since                 time.Time
 }
 
+// A damaged entry always wins. Otherwise keep FIFO, except that a resume
+// immediately after deferred user messages may interrupt ordinary tools.
+func nextEligibleControl(state domain.AgentState, controls []store.TurnControl) (int, bool, error) {
+	idx, eligible := 0, false
+	deferMessages := state.Stage == domain.StateStageToolPending
+	for i, c := range controls {
+		in, system, err := turncontrol.DecodeTurnControl(c)
+		if err != nil {
+			return i, true, err
+		}
+		if deferMessages && in.Text != "" {
+			continue
+		}
+		if i == 0 || deferMessages && (system || in.Command.Kind == turncontrol.CommandResume) {
+			idx, eligible = i, true
+		}
+		deferMessages = false
+	}
+	return idx, eligible, nil
+}
+
 func (t *turn) drive(ctx context.Context, machine domain.AgentStateMachine) error {
 	for ctx.Err() == nil {
+		view := t.controls()
+		if view.Cancel != nil {
+			t.cancelWork()
+			return context.Canceled
+		}
 		state, err := t.nextState(ctx, machine)
 		if err != nil {
 			return handoff{err}
 		}
-		if controls := t.controls(); len(controls.Pending) != 0 {
-			t.completedSuccessAt = 0
-			if inv, ok := machine.(cacheInvalidator); ok {
-				inv.InvalidateCache()
-			}
-			if err = t.consume(ctx, controls.Pending[0], state); err != nil {
-				return err
-			}
+		handled, err := t.driveControlOrRecovery(ctx, machine, view, state)
+		if err != nil {
+			return err
+		}
+		if handled {
 			continue
 		}
 		if turncontrol.Completed(state) {
 			return nil
 		}
+		if state.CanPark(true) {
+			return errParked
+		}
 		t.completedSuccessAt = 0
-		if err = t.step(ctx, machine, state); err != nil {
+		if err = t.driveStep(ctx, machine, view, state); err != nil {
 			return err
 		}
 		if t.closedInStep {
 			return nil
 		}
-		if err = t.turns.Notify(ctx, t.lease); err != nil {
-			return handoff{err}
-		}
 	}
 	return ctx.Err()
+}
+
+func (t *turn) driveControlOrRecovery(
+	ctx context.Context,
+	machine domain.AgentStateMachine,
+	view store.TurnSnapshot,
+	state domain.AgentState,
+) (bool, error) {
+	idx, eligible, invalid := nextEligibleControl(state, view.Pending)
+	if invalid != nil {
+		return true, t.discardInvalid(ctx, view.Pending[idx])
+	}
+	if !eligible && !t.recovering {
+		return false, nil
+	}
+	// A separate control machine or a recovery resume can change the head.
+	t.completedSuccessAt = 0
+	if inv, ok := machine.(cacheInvalidator); ok {
+		inv.InvalidateCache()
+	}
+	// Under takeover recovery in ToolPending, settle abandoned ordinary tools first
+	// before consuming any customer control so Config/Compact are never rejected by
+	// abandoned tools and queued Recovery controls cannot double-resume.
+	if eligible && (!t.recovering || state.Stage != domain.StateStageToolPending) {
+		return true, t.consume(ctx, machine, view.Pending[idx], state)
+	}
+	if err := t.runRecoveryStep(ctx, machine, state); err != nil {
+		return false, handoff{err}
+	}
+	t.recovering = false
+	return true, nil
+}
+
+func (t *turn) driveStep(
+	ctx context.Context,
+	machine domain.AgentStateMachine,
+	view store.TurnSnapshot,
+	state domain.AgentState,
+) error {
+	// Yield before budget checks, phase changes or request index allocation.
+	if state.CanRequestLLM() && t.turns != nil {
+		yielded, syncErr := t.syncBeforeModelStep(ctx, view.Version)
+		if syncErr != nil {
+			return syncErr
+		}
+		if yielded {
+			return nil
+		}
+	}
+	if stepErr := t.step(ctx, machine, state); stepErr != nil {
+		if errors.Is(stepErr, domain.ErrDispatchYielded) {
+			if refreshErr := t.refresh(ctx); refreshErr != nil {
+				return handoff{refreshErr}
+			}
+			return nil
+		}
+		if errors.Is(stepErr, domain.ErrDispatchCheckFailed) || errors.Is(stepErr, store.ErrTurnLeaseLost) {
+			return handoff{stepErr}
+		}
+		return stepErr
+	}
+	if !t.closedInStep && t.turns != nil {
+		if notifyErr := t.turns.Notify(ctx, t.lease); notifyErr != nil {
+			return handoff{notifyErr}
+		}
+	}
+	return nil
+}
+
+func (t *turn) syncBeforeModelStep(ctx context.Context, expectedVersion int64) (bool, error) {
+	st, err := t.turns.VerifyDispatch(ctx, t.lease, expectedVersion)
+	if err != nil {
+		return false, handoff{err}
+	}
+	switch st {
+	case store.DispatchReady:
+		t.dispatchVersion = expectedVersion
+		return false, nil
+	case store.DispatchControlsChanged:
+		if refreshErr := t.refresh(ctx); refreshErr != nil {
+			return false, handoff{refreshErr}
+		}
+		return true, nil
+	case store.DispatchCancelling:
+		t.cancelWork()
+		return false, context.Canceled
+	case store.DispatchLeaseLost:
+		return false, handoff{store.ErrTurnLeaseLost}
+	default:
+		return false, handoff{store.ErrTurnLeaseLost}
+	}
+}
+
+func (t *turn) checkDispatchControls(ctx context.Context) error {
+	if t.turns == nil {
+		return nil
+	}
+	st, err := t.turns.VerifyDispatch(ctx, t.lease, t.dispatchVersion)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
+		return errors.Join(domain.ErrDispatchCheckFailed, err)
+	}
+	switch st {
+	case store.DispatchReady:
+		return nil
+	case store.DispatchControlsChanged:
+		return domain.ErrDispatchYielded
+	case store.DispatchCancelling:
+		t.cancelWork()
+		return context.Canceled
+	case store.DispatchLeaseLost:
+		return store.ErrTurnLeaseLost
+	default:
+		return store.ErrTurnLeaseLost
+	}
+}
+
+func (t *turn) cancelWork() {
+	if t.interrupt != nil {
+		t.interrupt()
+	}
 }
 
 func (t *turn) nextState(ctx context.Context, machine domain.AgentStateMachine) (domain.AgentState, error) {
@@ -119,25 +267,39 @@ func (t *turn) nextState(ctx context.Context, machine domain.AgentStateMachine) 
 }
 
 func (t *turn) step(ctx context.Context, machine domain.AgentStateMachine, state domain.AgentState) error {
-	const maxRequests, maxCalls = 8, 32
 	switch {
 	case state.CanRequestLLM():
-		if t.requests >= maxRequests {
+		if t.requestsSinceBudgetAnchor >= t.requestLimit() {
 			return apperr.New(apperr.KindResourceExhausted, public.CodeRequestLimit, "model request limit reached for this turn")
 		}
-		if err := t.turns.SetPhase(ctx, t.lease, "streaming"); err != nil {
+		if t.turns != nil {
+			if err := t.turns.SetPhase(ctx, t.lease, "streaming"); err != nil {
+				if errors.Is(err, context.Canceled) {
+					return err
+				}
+				return handoff{err}
+			}
+		}
+		nextIndex := t.requestIndex + 1
+		if err := streamReplyBatch(ctx, machine, nextIndex, t.emit); err != nil {
 			return err
 		}
-		t.requests++
-		return streamReplyBatch(ctx, machine, t.requests, t.emitBatch)
+		t.requestIndex = nextIndex
+		t.requestsSinceBudgetAnchor++
+		return nil
 	case state.Stage == domain.StateStageToolPending || state.Stage == domain.StateStageAwaitPending:
-		if t.calls >= maxCalls {
+		if t.callsSinceBudgetAnchor >= t.callLimit() {
 			return apperr.New(apperr.KindResourceExhausted, public.CodeToolLimit, "tool call limit reached for this turn")
 		}
-		if err := t.turns.SetPhase(ctx, t.lease, "executing"); err != nil {
-			return err
+		if t.turns != nil {
+			if err := t.turns.SetPhase(ctx, t.lease, "executing"); err != nil {
+				if errors.Is(err, context.Canceled) {
+					return err
+				}
+				return handoff{err}
+			}
 		}
-		return t.settleTools(ctx, machine, state, maxCalls-t.calls)
+		return t.settleTools(ctx, machine, state, t.callLimit()-t.callsSinceBudgetAnchor)
 	default:
 		return fmt.Errorf("chat: cannot advance turn from %q", state.Stage)
 	}
@@ -298,8 +460,11 @@ func (t *turn) settleTools(ctx context.Context, machine domain.AgentStateMachine
 			return t.settleToolBatch(ctx, batcher, batch)
 		}
 	}
-	t.calls++
-	return t.settleNextTool(ctx, machine, state.PendingCalls)
+	if err := t.settleNextTool(ctx, machine, state); err != nil {
+		return err
+	}
+	t.callsSinceBudgetAnchor++
+	return nil
 }
 
 func collectOrdinaryPendingTools(pending []domain.PendingToolCall, budget int64) []domain.PendingToolCall {
@@ -317,32 +482,34 @@ func collectOrdinaryPendingTools(pending []domain.PendingToolCall, budget int64)
 }
 
 func (t *turn) settleToolBatch(ctx context.Context, batcher batchToolCompleter, calls []domain.PendingToolCall) error {
+	reqIdx := t.toolRequestIndex()
 	startEvents := make([]op.Event, len(calls))
 	for i, call := range calls {
-		startEvents[i] = op.Event{RequestIndex: t.requests, Content: turnview.VisibleCall(call)}
+		startEvents[i] = op.Event{RequestIndex: reqIdx, Content: turnview.VisibleCall(call)}
 	}
-	if err := t.emitBatch(ctx, startEvents...); err != nil {
+	if err := t.emit(ctx, startEvents...); err != nil {
 		return err
 	}
 	settlements := make([]store.PendingToolSettlement, len(calls))
 	for i, call := range calls {
 		settlements[i] = store.PendingToolSettlement{
-			ExpectedCall: call,
-			Result:       t.executePendingTool(call),
+			ExpectedCall:   call,
+			Result:         t.executePendingTool(call),
+			SettlementKind: domain.SettlementExecuted,
 		}
 	}
 	index, err := batcher.CompleteToolCalls(ctx, settlements)
 	if err != nil {
 		return err
 	}
-	t.calls += int64(len(calls))
+	t.callsSinceBudgetAnchor += int64(len(calls))
 	resultEvents := make([]op.Event, len(calls))
 	for i, st := range settlements {
 		visible := turnview.VisibleCall(st.ExpectedCall)
 		visible.ResultJSON, visible.IsError = string(st.Result.Output), st.Result.IsError
-		resultEvents[i] = op.Event{RequestIndex: t.requests, CommitIndex: index, Content: visible}
+		resultEvents[i] = op.Event{RequestIndex: reqIdx, CommitIndex: index, Content: visible}
 	}
-	return t.emitBatch(ctx, resultEvents...)
+	return t.emit(ctx, resultEvents...)
 }
 
 func (t *turn) executePendingTool(call domain.PendingToolCall) domain.ToolResult {
@@ -352,14 +519,14 @@ func (t *turn) executePendingTool(call domain.PendingToolCall) domain.ToolResult
 	return simulation.Execute(t.session.ID, call)
 }
 
-func (t *turn) settleNextTool(ctx context.Context, machine domain.AgentStateMachine, pending []domain.PendingToolCall) error {
-	if len(pending) == 0 {
-		return errors.New("chat: pending state without tool calls")
+func (t *turn) settleNextTool(ctx context.Context, machine domain.AgentStateMachine, state domain.AgentState) error {
+	call, ok := nextPendingToolToExecute(state)
+	if !ok {
+		return errors.New("chat: pending state without executable tool call")
 	}
-	// Each settlement replaces the pending snapshot. Read it again for siblings.
-	call := pending[0]
+	reqIdx := t.toolRequestIndex()
 	if !call.IsAwaitCall() {
-		if err := t.emitBatch(ctx, op.Event{RequestIndex: t.requests, Content: turnview.VisibleCall(call)}); err != nil {
+		if err := t.emit(ctx, op.Event{RequestIndex: reqIdx, Content: turnview.VisibleCall(call)}); err != nil {
 			return err
 		}
 	}
@@ -370,11 +537,31 @@ func (t *turn) settleNextTool(ctx context.Context, machine domain.AgentStateMach
 	}
 	visible := turnview.VisibleCall(call)
 	visible.ResultJSON, visible.IsError = string(result.Output), result.IsError
-	return t.emitBatch(ctx, op.Event{RequestIndex: t.requests, CommitIndex: index, Content: visible})
+	return t.emit(ctx, op.Event{RequestIndex: reqIdx, CommitIndex: index, Content: visible})
 }
 
-func (t *turn) emitBatch(ctx context.Context, events ...op.Event) error {
-	if len(events) == 0 {
+func nextPendingToolToExecute(state domain.AgentState) (domain.PendingToolCall, bool) {
+	if len(state.PendingCalls) == 0 {
+		return domain.PendingToolCall{}, false
+	}
+	if state.Stage == domain.StateStageToolPending {
+		for _, call := range state.PendingCalls {
+			if !call.IsAwaitCall() {
+				return call, true
+			}
+		}
+		return domain.PendingToolCall{}, false
+	}
+	for _, call := range state.PendingCalls {
+		if call.HasImmediateOutcome() {
+			return call, true
+		}
+	}
+	return state.PendingCalls[0], true
+}
+
+func (t *turn) emit(ctx context.Context, events ...op.Event) error {
+	if len(events) == 0 || t.scope == store.ScopeSystem || t.streamMismatched || t.turns == nil {
 		return nil
 	}
 	payloads := make([]string, len(events))
@@ -385,5 +572,11 @@ func (t *turn) emitBatch(ctx context.Context, events ...op.Event) error {
 		}
 		payloads[i] = string(payload)
 	}
-	return t.turns.AppendBatch(ctx, t.lease, t.messageID, payloads...)
+	err := t.turns.AppendBatch(ctx, t.lease, t.messageID, payloads...)
+	if errors.Is(err, store.ErrTurnDeliveryMismatch) {
+		// Losing the transient stream does not invalidate the durable turn.
+		t.streamMismatched = true
+		return nil
+	}
+	return err
 }

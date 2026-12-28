@@ -21,6 +21,9 @@ const (
 	PgBouncerAddrEnv = "MEMOH_TEST_PGBOUNCER_ADDR"
 	// RedisAddrEnv names the host:port (or redis:// URL) endpoint of an external Redis 8 test instance.
 	RedisAddrEnv = "MEMOH_TEST_REDIS_ADDR"
+	// RedisClusterAddrsEnv names comma-separated host:port (or redis:// URL) seed endpoints
+	// of an external Redis 8 Cluster test fixture.
+	RedisClusterAddrsEnv = "MEMOH_TEST_REDIS_CLUSTER_ADDRS"
 	// AllowRemotePostgresEnv explicitly permits non-loopback PostgreSQL/PgBouncer test hosts when set to "1".
 	AllowRemotePostgresEnv = "MEMOH_TEST_ALLOW_REMOTE_POSTGRES"
 	// AllowRemoteRedisEnv explicitly permits non-loopback Redis test hosts when set to "1".

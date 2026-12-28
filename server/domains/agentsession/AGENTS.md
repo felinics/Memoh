@@ -12,7 +12,13 @@
 
 ## Storage and ownership
 
-`public.agent_sessions`, `public.agent_session_commits` and `public.llm_providers` use forced tenant RLS. Register exact table ownership in migrationlint. Do not claim the entire `agent_` or `llm_` namespace. No global transaction bypass, cross-domain foreign keys or updates to existing commits.
+`public.agent_sessions`, `public.agent_session_commits` and `public.llm_providers` use forced tenant RLS. Register exact table ownership in migrationlint. Do not claim the entire `agent_` or `llm_` namespace. No cross-domain foreign keys or updates to existing commits.
+
+The watchdog discovers work only through the Redis recovery index. Claim a due entry before reading the session in its tenant scope. Verify the claim and lock the matching session before sealing a parked turn. Never enumerate open turns across tenants or write conversation history from the watchdog.
+
+Check Redis ownership and cancellation immediately before each model call. Check pending controls before inference, including retries and replay. Do not persist transient dispatch state. After a worker crash, resume from the committed head. An upstream call can repeat if its response was never committed.
+
+Redis coordinates leases, exact control acknowledgements and per-session recovery claims within a single hash slot. Preserve raw queue entries and acknowledge only a matching version, index and delivery. Separate client and system receipts by scope. Never move a control to the front to execute it.
 
 Lock the session before checking ownership and advancing the turn clock. Read the head after locking in a separate statement. Check turn, revert and main-history fences at write time. Append a complete group with ordered parts. Settle exact persisted tool instances, preserving untouched fields and concurrent sibling results. Revert retains the initial settings, fences old writers and normalizes surviving continuations, calls and questions. Keep state and first-page index reads on a single snapshot; bracket multi-statement reads with revert checks.
 

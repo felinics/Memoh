@@ -26,7 +26,8 @@ func TestAvatarMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	ctx := t.Context()
 	testDB := iamStoreCluster.NewDatabase(t)
 
-	// 1. Verify Up -> Down -> Up on 20261221120000_iam_avatars.sql as role_migrator.
+	// Target the avatar migration even when the template includes newer versions.
+	const avatarVersion int64 = 20261221120000
 	migConnCfg, err := pgx.ParseConfig(testDB.Migrator)
 	mustSucceed(t, err)
 	sqlDB := stdlib.OpenDB(*migConnCfg)
@@ -43,23 +44,21 @@ func TestAvatarMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 
 	assertAvatarColumnPresence(ctx, t, sqlDB, true)
 
-	// Later migrations exist, so the version under test is addressed directly.
-	const avatarVersion = 20261221120000
 	downRes, err := provider.ApplyVersion(ctx, avatarVersion, false)
 	mustSucceed(t, err)
-	if downRes == nil || downRes.Source == nil || downRes.Source.Version != avatarVersion {
-		t.Fatalf("expected Down to revert version %d, got %+v", int64(avatarVersion), downRes)
+	if downRes == nil || downRes.Source == nil || downRes.Source.Version != avatarVersion || downRes.Direction != "down" {
+		t.Fatalf("expected rollback of version %d, got %+v", avatarVersion, downRes)
 	}
 	assertAvatarColumnPresence(ctx, t, sqlDB, false)
 
-	upRes, err := provider.Up(ctx)
+	upRes, err := provider.ApplyVersion(ctx, avatarVersion, true)
 	mustSucceed(t, err)
-	if len(upRes) != 1 || upRes[0].Source == nil || upRes[0].Source.Version != avatarVersion {
-		t.Fatalf("expected Up to re-apply version %d, got %+v", int64(avatarVersion), upRes)
+	if upRes == nil || upRes.Source == nil || upRes.Source.Version != avatarVersion || upRes.Direction != "up" {
+		t.Fatalf("expected reapplication of version %d, got %+v", avatarVersion, upRes)
 	}
 	assertAvatarColumnPresence(ctx, t, sqlDB, true)
 
-	// 2. Verify least-privilege role GRANTs, RLS tenant isolation, and tombstone/purge clearing across real PG18 roles.
+	// Verify least-privilege grants, tenant isolation and clearing after erasure.
 	pools := testDB.OpenRolePools(t)
 	s := New()
 	at := time.Now().UTC().Truncate(time.Microsecond)

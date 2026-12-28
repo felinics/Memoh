@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
 const (
@@ -95,4 +96,29 @@ func (c WakeupConfig) Normalized() WakeupConfig {
 
 func normalizeWakeupConfig(cfg WakeupConfig) WakeupConfig {
 	return cfg.Normalized()
+}
+
+func applyIsolatedWakeupWorkerConfig(base kerneljobs.WorkerConfig, cfg WakeupConfig) kerneljobs.WorkerConfig {
+	out := fillWorkerConfigDefaults(base)
+	out.Schema = cfg.WakeupRiverSchema
+	out.PeriodicSchema = ""
+	out.LeaderElectionDisabled = false
+	out.PeriodicSchedulerDisabled = true
+	out.FetchOnlyKnownKinds = true
+	out.JobTimeout = cfg.WakeupTimeout
+	out.RescueStuckJobsAfter = max(cfg.WakeupTimeout*wakeupRescueTimeoutMultiple, minWakeupRescueStuckAfter)
+	if out.RescueStuckJobsAfter <= out.JobTimeout {
+		out.RescueStuckJobsAfter = out.JobTimeout + minWakeupRescueStuckAfter
+	}
+	out.QueueWorkers = map[string]int{
+		public.WakeupQueueName: cfg.WakeupWorkers,
+	}
+	if polling, ok := base.QueuePolling[public.WakeupQueueName]; ok {
+		out.QueuePolling = map[string]kerneljobs.QueuePollingConfig{
+			public.WakeupQueueName: polling,
+		}
+	} else {
+		out.QueuePolling = nil
+	}
+	return out
 }

@@ -25,6 +25,7 @@ const (
 type Input struct {
 	Text         string                             `json:"text,omitzero"`
 	Command      *Command                           `json:"command,omitzero"`
+	System       *SystemControl                     `json:"system,omitzero"`
 	Actor        uuid.UUID                          `json:"actor,omitzero"`
 	Conversation uuid.UUID                          `json:"conversation,omitzero"`
 	Settings     *domain.LlmSettingsSnapshotPayload `json:"settings,omitzero"`

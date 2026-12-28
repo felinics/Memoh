@@ -64,8 +64,10 @@ iam:
 #   tls_enabled: false
 
 # Optional embedded AgentCore session wakeup worker (disabled by default; requires redis.addrs):
-# On a single shared db pool, raise db.max_conns to at least 32 (40 combined slots + 8 HTTP headroom),
-# or configure a dedicated agent_worker_db pool (max_conns >= 10 for 16 wakeup_workers).
+# The watchdog uses the Redis recovery index to find interrupted turns.
+# Use role_worker for a dedicated agent_worker_db or worker_db.
+# At default concurrency, use at least 10 connections for a dedicated agent_worker_db,
+# 24 for a shared worker_db, or 32 for a shared db.
 # agent_worker:
 #   enabled: true
 #   wakeup_workers: 16

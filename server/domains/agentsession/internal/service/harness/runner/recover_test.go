@@ -71,6 +71,8 @@ func TestRejectedProgressDoesNotSuppressRecovery(t *testing.T) {
 	t.Parallel()
 	worker := turn{messageID: "user", session: domain.Session{TurnClock: 2, TurnOpen: true}}
 	progress := store.TurnControl{MessageID: "note", ExpectedTurnClock: 1, Payload: `{"command":{"kind":"progress","text":"working"}}`}
+	freshNote := progress
+	freshNote.ExpectedTurnClock = worker.session.TurnClock
 	followUp := store.TurnControl{MessageID: "next", ExpectedTurnClock: 1, Payload: `{"text":"follow up","predecessor":"user"}`}
 	var in turncontrol.Input
 	if err := json.Unmarshal([]byte(progress.Payload), &in); err != nil || !worker.staleCommand(progress, in) {
@@ -85,11 +87,16 @@ func TestRejectedProgressDoesNotSuppressRecovery(t *testing.T) {
 	}{
 		{nil, domain.ResumeReasonRecovery},
 		{[]store.TurnControl{progress}, domain.ResumeReasonRecovery},
+		{[]store.TurnControl{freshNote}, domain.ResumeReasonRecovery},
 		{[]store.TurnControl{progress, followUp}, ""},
 	} {
 		worker.mirror.Pending = tc.pending
 		m := &commentaryRecovery{}
-		err := worker.resumeAfterLoss(t.Context(), m)
+		state, stateErr := m.State(t.Context())
+		if stateErr != nil {
+			t.Fatal(stateErr)
+		}
+		err := worker.runRecoveryStep(t.Context(), m, state.AtSafePoint())
 		if m.reason != tc.want || (tc.want != "" && !errors.Is(err, context.Canceled)) || (tc.want == "" && err != nil) {
 			t.Errorf("pending=%d: Resume(%q), err=%v; want %q", len(tc.pending), m.reason, err, tc.want)
 		}
@@ -111,8 +118,10 @@ func TestRecoveryCountsExecutedSteps(t *testing.T) {
 		{CommitIndex: 7, CommitType: domain.CommitTypeWorkCompletedTool},
 		{CommitIndex: 7, CommitType: domain.CommitTypeCompletedFailure},
 	}
-	if requests, tools := completedSteps(records); requests != 2 || tools != 1 {
-		t.Fatalf("got %d generations, %d tools; want 2 generations and one executed tool", requests, tools)
+	var acc progressAccumulator
+	acc.consumeRecords(records)
+	if acc.streamRequests != 2 || acc.budgetCalls != 1 {
+		t.Fatalf("got %d generations, %d tools; want 2 generations and one executed tool", acc.streamRequests, acc.budgetCalls)
 	}
 }
 
@@ -572,7 +581,8 @@ func TestRunnerDrainReportsWakeFailureAfterFinish(t *testing.T) {
 		t.Fatalf("initial pending controls: %v, %v", view.Pending, err)
 	}
 	current := view.Pending[0].MessageID
-	if err = turns.Ack(ctx, lease, current); err != nil {
+	view, err = turns.AckAndInspect(ctx, lease, view.Pending[0], 0)
+	if err != nil {
 		t.Fatal(err)
 	}
 	next := store.TurnControl{MessageID: uuid.NewV7().String(), ExpectedTurnClock: 1, Payload: `{"text":"next"}`}
@@ -592,7 +602,7 @@ func TestRunnerDrainReportsWakeFailureAfterFinish(t *testing.T) {
 		return dispatchErr
 	}, nil, 1)
 	r.BeginDrain(total)
-	owner := turn{turns: turns, lease: lease, messageID: current, wakePending: r.wakePending}
+	owner := turn{turns: turns, lease: lease, messageID: current, scope: view.Scope, mirror: view, wakePending: r.wakePending}
 	if err = owner.release(ctx, store.TurnResult{}); err != nil {
 		t.Fatalf("Finish succeeded; the released lease must not enter handoff: %v", err)
 	}
@@ -783,7 +793,11 @@ func TestInterruptedTurnHandoff(t *testing.T) {
 			t.Fatalf("attempt %d: reads=%d writes=%d wakeups=%v", attempt, len(pool.ReadCalls), len(pool.WriteCalls), wakes)
 		}
 		view, err := turns.Inspect(ctx, key)
-		if err != nil || view.Running || len(view.Pending) != 1 || view.Pending[0] != control {
+		if err != nil || view.Running || len(view.Pending) != 1 || view.Pending[0].Raw == "" || view.Pending[0].Version != view.Version || view.Pending[0].Scope != store.ScopeClient {
+			t.Fatalf("interrupted turn snapshot: %+v, %v", view, err)
+		}
+		control.Scope, control.Raw, control.Version = store.ScopeClient, view.Pending[0].Raw, view.Version
+		if view.Pending[0] != control {
 			t.Fatalf("interrupted turn: %+v, %v", view, err)
 		}
 	}
