@@ -327,7 +327,7 @@ func TestControlAdmissionAndReceipt(t *testing.T) {
 	if _, err = queue.AdmitControl(ctx, key, worker.messageID, late); err != nil {
 		t.Fatal(err)
 	}
-	if err = worker.receipt(ctx, entry, "", false, domain.AgentState{}); err != nil {
+	if err = worker.receipt(ctx, entry, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if after := worker.controls(); after.Version != entry.Version+2 || len(after.Pending) != 1 || after.Pending[0].MessageID != late.MessageID {
@@ -500,6 +500,56 @@ func seedSessionForTakeover(t *testing.T, pool *db.Pool, st *store.Store, key st
 		return err
 	}); err != nil {
 		t.Fatalf("seed session: %v", err)
+	}
+}
+
+func TestCancelledIdleProgressReportsCancelledWithoutWriting(t *testing.T) {
+	dbtest.RequirePostgres(t)
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
+		return db.MigrateUp(ctx, cfg, migrations.FS)
+	}})
+	pool := cluster.NewDatabase(t).OpenRolePool(t, dbtest.RoleAppTenant, 2)
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	st := store.New()
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	seedSessionForTakeover(t, pool, st, key, false)
+	ctx := t.Context()
+	readSession := func() domain.Session {
+		t.Helper()
+		var session domain.Session
+		if err := pool.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
+			var err error
+			session, err = st.GetSession(ctx, r, key.TenantID, key.SessionID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	before := readSession()
+	note := store.TurnControl{
+		MessageID: uuid.NewV7().String(), ExpectedTurnClock: before.TurnClock,
+		Payload: `{"command":{"kind":"progress","text":"cancel before consumption"}}`,
+	}
+	if _, err := turns.AdmitControl(ctx, key, "", note); err != nil {
+		t.Fatal(err)
+	}
+	if err := turns.Cancel(ctx, key, note.MessageID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := turns.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t, %v", ok, err)
+	}
+	r := New(pool, st, nil, turns, nil, nil, 1)
+	worker := &turn{pool: pool, turns: turns, lease: lease, wakePending: r.wakePending}
+	if outcome, runErr := r.run(ctx, worker); runErr != nil || outcome != metrics.TurnOutcomeCancelled {
+		t.Fatalf("runner outcome=%q err=%v, want cancelled", outcome, runErr)
+	}
+	after := readSession()
+	if after.TurnOpen || after.TurnClock != before.TurnClock || after.HeadCommitIndex != before.HeadCommitIndex ||
+		after.CommitSeq != before.CommitSeq || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("cancelled progress changed session: before=%+v after=%+v", before, after)
 	}
 }
 
@@ -1470,7 +1520,14 @@ func checkClosedAwaitInput(t *testing.T, steer bool, ordinary []domain.PendingTo
 			if state.Stage != before || len(state.PendingCalls) != 1+len(ordinary) || state.PendingCalls[0].InstanceID != awaitCall.InstanceID {
 				t.Fatalf("lost parked input before opening: %+v", state)
 			}
-			if err = worker.finalizeOpenLocked(txCtx, tx, locked, first, baseline, state.AtSafePoint(), 0); err != nil {
+			var commits []store.CommitInput
+			if first.IsInput() {
+				commits, err = worker.inputCommits(txCtx, tx, locked.Session, worker.messageID, first)
+				if err != nil {
+					return err
+				}
+			}
+			if err = worker.finalizeOpenLocked(txCtx, tx, locked, commits, baseline, state.AtSafePoint()); err != nil {
 				return err
 			}
 			if first.Text == "" && first.Command == nil {

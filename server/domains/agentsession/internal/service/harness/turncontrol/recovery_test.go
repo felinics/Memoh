@@ -17,6 +17,47 @@ type fakeStopReader struct {
 	latest *domain.CommitRecord
 }
 
+func TestManagedRevertClockEnvelope(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		clock *int64
+		wire  string
+	}{
+		{nil, `{"text":"next"}`},
+		{new(int64), `{"text":"next","managed_revert_clock":0}`},
+		{new(int64(3)), `{"text":"next","managed_revert_clock":3}`},
+	} {
+		payload, err := json.Marshal(Input{Text: "next", ManagedRevertClock: tc.clock})
+		if err != nil || string(payload) != tc.wire {
+			t.Fatalf("encoded input = %s, %v; want %s", payload, err, tc.wire)
+		}
+		entry := store.TurnControl{ExpectedTurnClock: 4, Payload: tc.wire}
+		in, system, err := DecodeTurnControl(entry)
+		if err != nil || system || in.Text != "next" || (in.ManagedRevertClock == nil) != (tc.clock == nil) ||
+			tc.clock != nil && *in.ManagedRevertClock != *tc.clock {
+			t.Fatalf("decoded input = %+v, %v", in, err)
+		}
+		for _, rev := range []int64{0, 3} {
+			session := domain.Session{TurnClock: 4, RevertClock: rev}
+			if got := HasRunnableInput([]store.TurnControl{entry}, session); got != (tc.clock == nil || *tc.clock == rev) {
+				t.Fatalf("runnable %s at revision %d = %t", tc.wire, rev, got)
+			}
+		}
+	}
+	for _, entry := range []store.TurnControl{
+		{Payload: `{"text":"x","managed_revert_clock":-1}`},
+		{Payload: `{"text":"x","managed_revert_clock":null}`},
+		{Payload: `{"text":"x","managed_revert_clock":"0"}`},
+		{Scope: store.ScopeSystem, Payload: `{"system":{"kind":"recovery_resume","recovery_resume":{}},"managed_revert_clock":0}`},
+		{Payload: `{"command":{"kind":"create_ask","create_ask":{"form":{"questions":[{"id":"q","question":"Continue?"}]}}},"managed_revert_clock":0}`},
+		{ExpectedTurnClock: 4, Payload: `{"answer":{"ask_id":1,"expected_turn_clock":4,"response":{"answers":{"q":{"skipped":true}}}},"managed_revert_clock":0}`},
+	} {
+		if _, _, err := DecodeTurnControl(entry); err == nil {
+			t.Errorf("accepted invalid revision envelope: %s", entry.Payload)
+		}
+	}
+}
+
 func TestRecoveryResumeControlEncodeDecodeAndDeterminism(t *testing.T) {
 	t.Parallel()
 
@@ -101,6 +142,7 @@ func TestRecoveryResumeControlEncodeDecodeAndDeterminism(t *testing.T) {
 		t.Fatal("expected error for invalid frontier")
 	}
 	for _, bad := range []store.TurnControl{
+		{Scope: store.ScopeSystem, ExpectedTurnClock: 4, Payload: `{"answer":{"ask_id":1,"expected_turn_clock":4,"response":{"answers":{"q":{"skipped":true}}}},"system":{"kind":"recovery_resume","recovery_resume":{"revert_clock":0,"interrupted_turn_clock":1,"main_track_commit_index":1}}}`},
 		{Scope: store.ScopeClient, Payload: encoded.Payload},
 		{Scope: store.ScopeSystem, Payload: `{"text":"client"}`},
 		{Payload: `{"text":"client"}`, Corrupted: true},
@@ -108,6 +150,10 @@ func TestRecoveryResumeControlEncodeDecodeAndDeterminism(t *testing.T) {
 		{Payload: `{"command":{"kind":"unknown"}}`},
 		{Payload: `{"command":{"kind":"compact"}}`},
 		{Payload: `{"command":{"kind":"progress"}}`},
+		{Payload: `{"command":{"kind":"progress","text":" "},"predecessor":"owner"}`},
+		{Payload: `{"command":{"kind":"resume"},"predecessor":"owner"}`},
+		{Scope: store.ScopeSystem, Payload: `{"system":{"kind":"recovery_resume","recovery_resume":{}},"predecessor":"owner"}`},
+		{Scope: store.ScopeSystem, Payload: `{"system":{"kind":"recovery_resume","recovery_resume":{}},"command":{"kind":"progress","text":"working"},"predecessor":"owner"}`},
 		{Payload: `{}`},
 	} {
 		if _, system, decodeErr := DecodeTurnControl(bad); decodeErr == nil || system != (bad.Scope == store.ScopeSystem) {
@@ -146,6 +192,8 @@ func TestProjectPhaseAndRunnableInput(t *testing.T) {
 	}
 	ignored := []store.TurnControl{
 		{ExpectedTurnClock: 4, Payload: `{"command":{"kind":"progress","text":"working"}}`},
+		{ExpectedTurnClock: 4, Payload: `{"command":{"kind":"progress","text":"working"},"predecessor":"owner"}`},
+		{ExpectedTurnClock: 4, Payload: `{"command":{"kind":"create_ask","create_ask":{"form":{"questions":[{"id":"q","question":"Continue?"}]}}}}`},
 		{ExpectedTurnClock: 4, Payload: `{"command":{"kind":"invalid"}}`},
 		{ExpectedTurnClock: 4, Payload: `{"text":"damaged"}`, Corrupted: true},
 		{ExpectedTurnClock: 3, Payload: `{"text":"stale"}`},
@@ -155,6 +203,8 @@ func TestProjectPhaseAndRunnableInput(t *testing.T) {
 		t.Fatal("notes, damaged controls and stale standalone commands must not suppress recovery")
 	}
 	for _, valid := range []store.TurnControl{
+		{ExpectedTurnClock: 4, Payload: `{"answer":{"ask_id":1,"expected_turn_clock":4,"response":{"answers":{"q":{"skipped":true}}}}}`},
+		{ExpectedTurnClock: 3, Payload: `{"answer":{"ask_id":1,"expected_turn_clock":3,"response":{"answers":{"q":{"skipped":true}}}},"predecessor":"earlier"}`},
 		{ExpectedTurnClock: 4, Payload: `{"command":{"kind":"resume"}}`},
 		{ExpectedTurnClock: 4, Payload: `{"text":"fresh"}`},
 		{ExpectedTurnClock: 3, Payload: `{"text":"follow up","predecessor":"earlier"}`},

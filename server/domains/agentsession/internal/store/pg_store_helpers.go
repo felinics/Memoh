@@ -238,7 +238,7 @@ func (s *Store) appendOrdinaryGroupLocked(
 	params AppendCommitGroupParams,
 	locked domain.Session,
 ) (AppendCommitGroupResult, error) {
-	tenantID, sessionID, inputs := params.TenantID, params.SessionID, params.Commits
+	tenantID, sessionID, inputs := locked.TenantID, locked.ID, params.Commits
 	headCommitIndex := locked.HeadCommitIndex
 	payloads, err := canonicalizeCommitPayloads(inputs)
 	if err != nil {
@@ -273,7 +273,7 @@ func (s *Store) appendOrdinaryGroupLocked(
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	res, err := s.insertEncodedGroupLocked(ctx, conn, tenantID, sessionID, headCommitIndex+1, encoded, params.Now, params.CloseTurn, resolveNextAwaitTimeoutUpdate(payloads))
+	res, err := s.insertEncodedGroupLocked(ctx, conn, locked, headCommitIndex+1, encoded, params.Now, params.CloseTurn, resolveNextAwaitTimeoutUpdate(payloads))
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
@@ -350,7 +350,7 @@ func (s *Store) insertTrustedGroupLocked(
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	res, err := s.insertEncodedGroupLocked(ctx, conn, locked.TenantID, locked.ID, commitIndex, encoded, rawNow, false, resolveNextAwaitTimeoutUpdate(payloads))
+	res, err := s.insertEncodedGroupLocked(ctx, conn, locked, commitIndex, encoded, rawNow, false, resolveNextAwaitTimeoutUpdate(payloads))
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
@@ -863,14 +863,14 @@ func decodeOptionalProviderView(
 func (s *Store) insertEncodedGroupLocked(
 	ctx context.Context,
 	conn raw.DBTX,
-	tenantID uuid.UUID,
-	sessionID public.SessionID,
+	locked domain.Session,
 	commitIndex int64,
 	encoded encodedCommitBatch,
 	rawNow time.Time,
 	closeTurn bool,
 	projection awaitProjection,
 ) (AppendCommitGroupResult, error) {
+	tenantID, sessionID := locked.TenantID, locked.ID
 	now := resolveTimestamp(rawNow)
 	err := s.q.InsertCommitGroup(ctx, conn, sqlcgen.InsertCommitGroupParams{
 		TenantID:       tenantID,
@@ -889,7 +889,7 @@ func (s *Store) insertEncodedGroupLocked(
 		}
 		return AppendCommitGroupResult{}, wrapStoreErr(ctx, err, "failed to append commit group")
 	}
-	if err = s.finalizeCommitGroupLocked(ctx, conn, tenantID, sessionID, now, closeTurn, projection); err != nil {
+	if err = s.finalizeCommitGroupLocked(ctx, conn, locked, now, closeTurn, projection); err != nil {
 		return AppendCommitGroupResult{}, err
 	}
 	records, err := buildCommittedRecords(tenantID, sessionID, commitIndex, encoded, now)
@@ -934,12 +934,12 @@ func buildCommittedRecords(
 func (s *Store) finalizeCommitGroupLocked(
 	ctx context.Context,
 	conn raw.DBTX,
-	tenantID uuid.UUID,
-	sessionID public.SessionID,
+	locked domain.Session,
 	now time.Time,
 	closeTurn bool,
 	projection awaitProjection,
 ) error {
+	tenantID, sessionID := locked.TenantID, locked.ID
 	switch {
 	case closeTurn:
 		if _, err := s.q.StopTurn(ctx, conn, sqlcgen.StopTurnParams{
@@ -949,9 +949,9 @@ func (s *Store) finalizeCommitGroupLocked(
 		}); err != nil {
 			return wrapStoreErr(ctx, err, "failed to close agent session turn")
 		}
-	case s.leaseTokenHash != "" && !projection.update:
-		// Leased turns bump updated_at on turn open and turn close; intermediate commits
-		// only touch the non-indexed commit_seq so HOT updates apply.
+	case s.leaseTokenHash != "" && locked.TurnOpen && !projection.update:
+		// Only an open turn can defer updated_at to close. A standalone
+		// progress note or form must refresh the directory on its own.
 		if err := s.q.BumpSessionCommitSeq(ctx, conn, sqlcgen.BumpSessionCommitSeqParams{
 			TenantID: tenantID,
 			ID:       sessionID.UUID(),

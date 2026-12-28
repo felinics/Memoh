@@ -365,14 +365,19 @@ func TestMemohdRefusesAStateDirectoryInUse(t *testing.T) {
 func TestMemohdDoesNotPassItsCredentialToCommands(t *testing.T) {
 	f := newMemohdFixture(t)
 	daemon := f.start(t)
-	// Only the tool socket and non-authoritative execution identifier belong in the child environment.
-	terminal := f.runToEnd(t, daemon, `test -S "$MEMOHD_TOOL_SOCKET" && printf 'ID=%s\n' "$MEMOHD_EXECUTION_ID"; unset MEMOHD_TOOL_SOCKET MEMOHD_EXECUTION_ID; exec /usr/bin/env`)
+	// The socket and execution ID locate the terminal. Neither grants access to a personal profile.
+	terminal := f.runToEnd(t, daemon, `set -eu
+test -S "$MEMOHD_TOOL_SOCKET"
+test "$MEMOH_NO_PROFILE" = 1
+printf 'ID=%s\n' "$MEMOHD_EXECUTION_ID"
+unset MEMOHD_TOOL_SOCKET MEMOHD_EXECUTION_ID MEMOH_NO_PROFILE
+exec /usr/bin/env`)
 	requireProcessExit(t, terminal, 0)
 	out := drainOutput(f.asOwner(), t, f.processes, f.workspaceID, terminal.GetExecutionId(), 0)
 	env := normalizePTY(out.data)
 	if out.sawGap || !out.eof || terminal.GetOutcome().GetOutputMayBeIncomplete() ||
 		!strings.Contains(env, "ID="+terminal.GetExecutionId()+"\n") ||
-		!strings.Contains(env, "HOME=") || strings.Contains(env, f.credential.GetToken()) {
+		!strings.Contains(env, "HOME=") || strings.Contains(env, f.credential.GetToken()) || strings.Contains(env, "wt_") {
 		t.Fatal("the command's environment is incomplete, missed execution ID, or contains the credential")
 	}
 	for line := range strings.Lines(env) {

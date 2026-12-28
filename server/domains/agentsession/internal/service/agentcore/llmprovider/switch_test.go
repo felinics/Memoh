@@ -174,7 +174,7 @@ func TestSwitchResumesFailedQuestion(t *testing.T) {
 		t.Fatalf("expected completed tool, got %T", fixture[1].Payload)
 	}
 	result.Call = call.ToolCall()
-	log := s.requestLog(s.profile, "previous", llm.Usage{}, 0, 0)
+	log := s.requestLog(s.profile, llm.StreamResult{Model: "previous"}, s.digest)
 	log.ContextWindowTokens = new(int64(32768))
 	comment := domain.AssistantCommentaryPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "checking"}}}
 	rows := appendReplayGroup(t, nil, domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "question"}}})

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
@@ -51,7 +52,7 @@ type LaunchInput struct {
 	// Dir selects a directory relative to those bindings, or an absolute path.
 	Dir string
 	// Env adds to or overrides the inherited environment for this command only.
-	// MEMOHD_* names are reserved. An empty value sets an empty variable.
+	// Daemon and login settings are reserved. An empty value sets an empty variable.
 	Env map[string]string
 }
 
@@ -542,7 +543,7 @@ func validEnvironment(env map[string]string) bool {
 	seen := make(map[string]bool, len(env))
 	for name, value := range env {
 		key := strings.ToUpper(name)
-		if name == "" || strings.Contains(name, "=") || !validText(name) || !validText(value) || seen[key] || strings.HasPrefix(key, "MEMOHD_") {
+		if name == "" || strings.Contains(name, "=") || !validText(name) || !validText(value) || seen[key] || toolipc.ReservedEnv(key) {
 			return false
 		}
 		seen[key] = true

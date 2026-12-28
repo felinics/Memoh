@@ -440,7 +440,7 @@ func (s *Store) FindInput(ctx context.Context, r db.Reader, tenant uuid.UUID, id
 	return &record, true, nil
 }
 
-// RecordedSourceIDs checks a batch of receipts without reading the history payloads.
+// RecordedSourceIDs returns only persisted user messages, not answers or controls.
 func (s *Store) RecordedSourceIDs(ctx context.Context, r db.Reader, tenant uuid.UUID, id public.SessionID, ids []string) ([]string, error) {
 	if err := validateTenantAndSession(tenant, id); err != nil {
 		return nil, err
@@ -448,17 +448,11 @@ func (s *Store) RecordedSourceIDs(ctx context.Context, r db.Reader, tenant uuid.
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.q.GetCommitsBySourceEventIDs(ctx, raw.UnwrapReader(r), sqlcgen.GetCommitsBySourceEventIDsParams{
+	found, err := s.q.GetRecordedUserMessageIDs(ctx, raw.UnwrapReader(r), sqlcgen.GetRecordedUserMessageIDsParams{
 		TenantID: tenant, AgentSessionID: id.UUID(), SourceEventIds: ids,
 	})
 	if err != nil {
 		return nil, wrapStoreErr(ctx, err, "failed to check session receipts")
-	}
-	found := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if row.SourceEventID != nil {
-			found = append(found, *row.SourceEventID)
-		}
 	}
 	return found, nil
 }
@@ -1191,6 +1185,11 @@ func (s *Store) executeRevertLocked(ctx context.Context, tx db.Tx, conn raw.DBTX
 	prior, survivingPending, completedEvidence, err := s.loadPreRevertStateLocked(ctx, conn, params, locked)
 	if err != nil {
 		return domain.Session{}, err
+	}
+	if _, clockErr := s.q.AdvanceAskClock(ctx, conn, sqlcgen.AdvanceAskClockParams{
+		TenantID: params.TenantID, ID: params.SessionID.UUID(),
+	}); clockErr != nil {
+		return domain.Session{}, wrapStoreErr(ctx, clockErr, "failed to preserve form IDs")
 	}
 	if delErr := s.q.DeleteCommitsAfter(ctx, conn, sqlcgen.DeleteCommitsAfterParams{
 		TenantID:          params.TenantID,

@@ -143,10 +143,11 @@ func TestWorkspaceOperationAuthorityTurnFences(t *testing.T) {
 				t.Fatal(err)
 			}
 			binding := bindingFor(e.Invocation)
-			beforeTools := checkResolution(t, resolver.ResolveBinding, binding, owner.ActorID)
+			intent := public.BindingIntent{ActorID: owner.ActorID, Directory: "project"}
+			beforeTools := checkResolution(t, resolver.ResolveBinding, binding, intent)
 			wrong := binding
 			wrong.WorkspaceID = workspace.NewWorkspaceID()
-			checkResolution(t, resolver.ResolveBinding, wrong, uuid.Nil())
+			checkResolution(t, resolver.ResolveBinding, wrong, public.BindingIntent{})
 			checkStartResolution(t, resolver, e, public.StartIntent{})
 			initial := call
 			unproven := strings.HasPrefix(change, "unproven ")
@@ -208,7 +209,7 @@ func TestWorkspaceOperationAuthorityTurnFences(t *testing.T) {
 				changeDirectory(t, pool, worker, e.Invocation, fence, snapshot)
 				requireDenied(t, checkStart(ctx))
 				requireDenied(t, checkStartRead(ctx))
-				checkResolution(t, resolver.ResolveBinding, binding, owner.ActorID)
+				checkResolution(t, resolver.ResolveBinding, binding, public.BindingIntent{ActorID: owner.ActorID, Directory: "other"})
 				checkStartResolution(t, resolver, e, public.StartIntent{})
 				return
 			}
@@ -224,7 +225,7 @@ func TestWorkspaceOperationAuthorityTurnFences(t *testing.T) {
 			checkStartResolution(t, resolver, e, public.StartIntent{})
 			checkInspect := checkResolution(t, resolver.ResolveInspect, e, owner.ActorID)
 			checkRead := checkResolution(t, resolver.ResolveOutput, e, public.OutputIntent{ActorID: owner.ActorID})
-			checkBinding := checkResolution(t, resolver.ResolveBinding, binding, owner.ActorID)
+			checkBinding := checkResolution(t, resolver.ResolveBinding, binding, intent)
 
 			var wantFreshInspect uuid.UUID
 			switch change {
@@ -257,8 +258,8 @@ func TestWorkspaceOperationAuthorityTurnFences(t *testing.T) {
 				checkResolution(t, resolver.ResolveInspect, e, uuid.Nil())
 				checkResolution(t, resolver.ResolveInspect, successor, uuid.Nil())
 				requireDenied(t, checkBinding(ctx))
-				checkResolution(t, resolver.ResolveBinding, binding, uuid.Nil())
-				checkResolution(t, resolver.ResolveBinding, bindingFor(successor.Invocation), uuid.Nil())
+				checkResolution(t, resolver.ResolveBinding, binding, public.BindingIntent{})
+				checkResolution(t, resolver.ResolveBinding, bindingFor(successor.Invocation), public.BindingIntent{})
 				err = pool.WithinTenantTx(ctx, e.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
 					leased := st.WithLease(next.Token)
 					baseline, bErr := leased.GetSessionBaseline(ctx, tx, e.TenantID, e.SessionID)
@@ -276,7 +277,7 @@ func TestWorkspaceOperationAuthorityTurnFences(t *testing.T) {
 					t.Fatal(err)
 				}
 				checkResolution(t, resolver.ResolveInspect, successor, owner.ActorID)
-				checkResolution(t, resolver.ResolveBinding, bindingFor(successor.Invocation), owner.ActorID)
+				checkResolution(t, resolver.ResolveBinding, bindingFor(successor.Invocation), intent)
 			case "same pending at later revision":
 				wantFreshInspect = owner.ActorID
 				err = replace(wait, wait)
@@ -327,10 +328,10 @@ func TestWorkspaceOperationAuthorityTurnFences(t *testing.T) {
 			requireDenied(t, checkBinding(ctx))
 			switch change {
 			case "stop requested", "turn closed", "lease replaced":
-				checkResolution(t, resolver.ResolveBinding, binding, uuid.Nil())
+				checkResolution(t, resolver.ResolveBinding, binding, public.BindingIntent{})
 			default:
 				// A new revision can retain the binding without authorizing the old invocation.
-				checkResolution(t, resolver.ResolveBinding, binding, owner.ActorID)
+				checkResolution(t, resolver.ResolveBinding, binding, intent)
 			}
 			checkResolution(t, resolver.ResolveInspect, e, wantFreshInspect)
 			checkResolution(t, resolver.ResolveOutput, e, public.OutputIntent{ActorID: wantFreshInspect})

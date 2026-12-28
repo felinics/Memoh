@@ -16,6 +16,18 @@ import (
 	"github.com/felinics/memoh/v2/server/e2e/harness"
 )
 
+func TestWorkspaceOperationManagedAsk(t *testing.T) {
+	api, connector, start := workspaceOperationHosts(t)
+	admin := api.NewBrowser(t)
+	owner := registerPasswordUser(t, admin, "ask-owner@example.com", selfHostInitialPassword, "Owner", "")
+	tenant := owner.GetActiveTenantId()
+	member, _ := inviteWorkspaceMember(t, api, admin, tenant, "ask-member")
+	bin := buildWorkspaceBinary(t, "./daemon/memohd")
+	target, project := workspaceOperationMachine(t, connector, admin, tenant, bin, "target", false)
+	start(false, false)
+	harness.CheckManagedAsk(t, admin, member, connector.Public, tenant, target, project)
+}
+
 func TestWorkspaceOperationToolCLI(t *testing.T) {
 	// The daemon starts with only system directories on PATH. Exercise its
 	// bundled entry point and the standalone CLI in the same OS session.
@@ -26,8 +38,12 @@ printf x >> starts
 read -r go <&3
 trap ': > failed' EXIT
 test -S "$MEMOHD_TOOL_SOCKET"
-test -z "${MEMOHD_TOKEN+x}"
-if /usr/bin/env | /usr/bin/grep -q 'mc_wk_'; then exit 91; fi
+test -n "$MEMOHD_EXECUTION_ID"
+test "${PATH%%:*}" = "${MEMOHD_TOOL_SOCKET%/*}"
+test "$(command -v memoh)" = "${MEMOHD_TOOL_SOCKET%/*}/memoh"
+test "$MEMOH_NO_PROFILE" = 1
+test -z "${MEMOHD_TOKEN+x}${MEMOH_TOKEN+x}"
+if /usr/bin/env | /usr/bin/grep -Eq 'mc_wk_|wt_[A-Za-z0-9_-]{43}'; then exit 91; fi
 export MEMOH_TOKEN=environment-canary
 memoh tool list
 rc=0
@@ -42,12 +58,30 @@ printf 'invalid=%d\n' "$rc" >&2
 ./memoh tool list --json
 printf 'list\n' | memoh tool help --stdin >piped
 memoh tool help list >direct
+printf 'ask\n' | memoh tool help --stdin >piped-ask
+./memoh tool help ask >direct-ask
+memoh ask --help >root-ask
+./memoh ask -h >short-ask
+./memoh ask list >empty-asks
+rc=0
+memoh tool ask list 2>nested-ask || rc=$?
+test "$rc" -eq 64
+rc=0
+./memoh tool ask list 2>nested-cli-ask || rc=$?
+test "$rc" -eq 64
 trap - EXIT
 : > ready
 read -r revoked <&3
 test -S "$MEMOHD_TOOL_SOCKET"
+rc=0
+memoh ask list 2>denied-ask || rc=$?
+test "$rc" -eq 77
+rc=0
+memoh schedule list 2>denied-schedule || rc=$?
+test "$rc" -eq 77
 exec memoh tool list 2>denied`
-	const merged = "help\nlist\nusage=64\noverride=64\ninvalid=65\n[\"help\",\"list\"]\n"
+	const merged = "agent\nask\nhelp\nlist\nprovider\nschedule\nsession\nusage=64\noverride=64\ninvalid=65\n" +
+		`["agent","ask","help","list","provider","schedule","session"]` + "\n"
 	model := &workspaceOperationModel{
 		t: t, toolCLI: true, answer: "The original command lost tool access.",
 		startArgs: fmt.Sprintf(`{"script":%q,"name":"check","yield_time_ms":0}`, script),
@@ -62,6 +96,8 @@ exec memoh tool list 2>denied`
 	}
 	project, _ := runWorkspaceOperation(t, model, "", "")
 	requireToolDiagnostic(t, readToolFile(t, project, "denied"), *model.execution.Load())
+	requireToolDiagnostic(t, readToolFile(t, project, "denied-ask"), *model.execution.Load())
+	requireToolDiagnostic(t, readToolFile(t, project, "denied-schedule"), *model.execution.Load())
 }
 
 func readToolFile(t *testing.T, project, name string) []byte {
@@ -95,12 +131,28 @@ func prepareToolCLI(ctx context.Context, t *testing.T, workspaces workspacev1con
 		if !strings.Contains(direct, "memoh tool list") || piped != direct {
 			t.Fatal("piped command name did not return the same list help")
 		}
+		ask := string(readToolFile(t, project, "direct-ask"))
+		if ask != string(readToolFile(t, project, "piped-ask")) ||
+			ask != string(readToolFile(t, project, "root-ask")) || ask != string(readToolFile(t, project, "short-ask")) ||
+			!strings.Contains(ask, "Usage: memoh ask create --message-id <UUID> --json <AskForm>") ||
+			!strings.Contains(ask, "memoh ask get <id>") || !strings.Contains(ask, "memoh ask list [--after <id>]") ||
+			!strings.Contains(ask, `{"questions":[{"id":"q1","question":"Continue?"}]}`) {
+			t.Fatal("root and discovery help must show the same ask commands and form example")
+		}
+		if string(readToolFile(t, project, "empty-asks")) != "{\"items\":[],\"revert_clock\":0}\n" {
+			t.Fatal("the standalone CLI must return only the empty form page and revision")
+		}
 		usage := readToolFile(t, project, "usage")
 		execution := *model.execution.Load()
 		requireToolDiagnostic(t, usage, target, execution)
 		requireToolDiagnostic(t, readToolFile(t, project, "invalid"), target, execution)
-		if !strings.Contains(string(usage), "memoh tool") || string(usage) != string(readToolFile(t, project, "override")) {
-			t.Fatal("credential override did not return the fixed usage diagnostic")
+		if !strings.Contains(string(usage), "memoh tool") {
+			t.Fatal("missing managed tool usage")
+		}
+		for _, name := range []string{"override", "nested-ask", "nested-cli-ask"} {
+			if string(readToolFile(t, project, name)) != string(usage) {
+				t.Fatalf("%s did not return the fixed usage diagnostic", name)
+			}
 		}
 		// Reopen before the last call. The machine remains online, but the
 		// original execution must not inherit the new access revision.

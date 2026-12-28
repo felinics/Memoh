@@ -13,15 +13,99 @@ import (
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 type toolMembers struct {
 	spi.MemberReader
 	check func(tenant, member, principal uuid.UUID, kind, credentialID string) error
+}
+
+type chatMembers struct {
+	spi.MemberReader
+	db.TenantTransactor
+	tenant, member uuid.UUID
+	allowed        bool
+	read, write    bool
+	writeErr       error
+}
+
+func (m *chatMembers) WithinTenantRead(ctx context.Context, tenant uuid.UUID, fn func(context.Context, db.Reader) error) error {
+	if tenant != m.tenant {
+		return shared.Forbidden()
+	}
+	return fn(ctx, db.Tx{})
+}
+
+func (m *chatMembers) HasMemberPermissionTx(_ context.Context, _ db.Reader, actor iampub.TenantActor, required authctx.Permission) (bool, error) {
+	if actor.TenantID.UUID() != m.tenant || actor.ActorID.UUID() != m.member {
+		return false, nil
+	}
+	switch required {
+	case sessionpub.PermChatUse:
+		return m.allowed, nil
+	case sessionpub.PermProvidersRead:
+		return m.read, nil
+	case sessionpub.PermProvidersWrite:
+		return m.write, m.writeErr
+	default:
+		return false, nil
+	}
+}
+
+func TestAgentProviderPermissionsFollowOriginalMember(t *testing.T) {
+	t.Parallel()
+	m := &chatMembers{tenant: uuid.NewV7(), member: uuid.NewV7(), allowed: true}
+	s := New(Dependencies{Base: shared.New(shared.Deps{Members: m, TenantTx: m, Store: store.New()})})
+	ctx := authctxtest.WithMachine(t.Context(), uuid.NewV7(), m.tenant, authctx.CredentialMachine, public.PermTool)
+	for _, pair := range [][2]bool{{true, false}, {false, true}, {true, true}, {false, false}} {
+		m.read, m.write = pair[0], pair[1]
+		read, write, err := s.AgentProviderPermissions(ctx, m.tenant, m.member)
+		if err != nil || read != m.read || write != m.write {
+			t.Fatalf("provider permissions = %t, %t, %v; want %v", read, write, err, pair)
+		}
+	}
+	m.read, m.write = true, true
+	if read, write, _ := s.AgentProviderPermissions(ctx, m.tenant, uuid.NewV7()); read || write {
+		t.Fatal("permissions transferred to another member")
+	}
+	m.writeErr = context.DeadlineExceeded
+	if read, write, err := s.AgentProviderPermissions(ctx, m.tenant, m.member); err == nil || read || write {
+		t.Fatal("a failed lookup returned partial grants")
+	}
+}
+
+func TestManagedAskRequiresCurrentChatPermissionOfOriginalMember(t *testing.T) {
+	t.Parallel()
+	m := &chatMembers{tenant: uuid.NewV7(), member: uuid.NewV7(), allowed: true}
+	s := New(Dependencies{Base: shared.New(shared.Deps{Members: m, TenantTx: m, Store: store.New()})})
+	caller := toolcli.Caller{TenantID: m.tenant, MemberID: m.member, PrincipalID: m.member, Origin: agentOrigin}
+	if err := s.CheckToolChat(t.Context(), caller); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*toolcli.Caller){
+		func(c *toolcli.Caller) { c.TenantID = uuid.NewV7() },
+		func(c *toolcli.Caller) { c.PrincipalID = uuid.NewV7() },
+		func(c *toolcli.Caller) { c.MemberID = uuid.NewV7() },
+		func(c *toolcli.Caller) { c.Origin = "session" },
+		func(c *toolcli.Caller) { c.Origin = "pat" },
+		func(c *toolcli.Caller) { c.Origin = "tenant_api_key" },
+	} {
+		other := caller
+		change(&other)
+		if err := s.CheckToolChat(t.Context(), other); !hasCode(err, authctx.CodeForbidden) {
+			t.Fatal("a different caller received chat permission")
+		}
+	}
+	m.allowed = false
+	if err := s.CheckToolChat(t.Context(), caller); !hasCode(err, authctx.CodeForbidden) {
+		t.Fatal("a previous permission check authorized delivery")
+	}
 }
 
 func (m toolMembers) CheckToolCredential(_ context.Context, tenant, member, principal uuid.UUID, kind, credentialID string) error {

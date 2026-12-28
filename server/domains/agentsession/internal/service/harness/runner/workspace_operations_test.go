@@ -62,7 +62,7 @@ func (c executionConnector) ReadOutput(ctx context.Context, req public.Execution
 	return c.read(ctx, req)
 }
 
-func newWorkspaceSession(t *testing.T, directory string) *workspaceSession {
+func newWorkspaceSession(t *testing.T) *workspaceSession {
 	t.Helper()
 	dbtest.RequirePostgres(t)
 	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
@@ -75,7 +75,7 @@ func newWorkspaceSession(t *testing.T, directory string) *workspaceSession {
 	ctx := t.Context()
 	input := turncontrol.Input{Text: "run pwd", Actor: uuid.NewV7(), Conversation: uuid.NewV7(), Settings: &domain.LlmSettingsSnapshotPayload{
 		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-5",
-		Cwd: &domain.WorkspaceCwd{EnvironmentID: testWorkspace, Path: directory},
+		Cwd: &domain.WorkspaceCwd{EnvironmentID: testWorkspace, Path: "project"},
 	}}
 	tenant := uuid.NewV7()
 	session, err := turncontrol.SessionID(tenant, input.Actor, input.Conversation.String())
@@ -87,7 +87,7 @@ func newWorkspaceSession(t *testing.T, directory string) *workspaceSession {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: "run", Payload: string(payload)}); err != nil {
+	if _, err = turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: uuid.NewV7().String(), Payload: string(payload)}); err != nil {
 		t.Fatal(err)
 	}
 	return &workspaceSession{key: key, actor: input.Actor, pool: pool, rc: rc, turns: turns, st: st, resolver: resolver}
@@ -118,7 +118,7 @@ func (s *workspaceSession) open(t *testing.T, connector public.WorkspaceOperatio
 // ownership twice: first to park, then to settle from a fresh inspection.
 func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 	const directory = "project"
-	s := newWorkspaceSession(t, directory)
+	s := newWorkspaceSession(t)
 	ctx, key := t.Context(), s.key
 	tenant, session := key.TenantID, key.SessionID
 	pool, st := s.pool, s.st
@@ -305,7 +305,7 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 }
 
 func TestWriteStdinOneShotAndRecoveryNeverReplays(t *testing.T) {
-	s := newWorkspaceSession(t, "project")
+	s := newWorkspaceSession(t)
 	ctx := t.Context()
 	var startReq public.ExecutionRequest
 	writes := 0

@@ -10,8 +10,11 @@ import (
 	"connectrpc.com/connect/v2"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
+	"github.com/felinics/memoh/v2/cli/agentcli"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/cli/toolcli"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -26,6 +29,34 @@ const ToolCredentialIDPrefix = "tool:"
 // route, PostgreSQL, and IAM state.
 type ToolAuthorizer interface {
 	AuthorizeToolRun(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, id domain.ExecutionID) (toolcli.Caller, error)
+}
+
+type chatAuthorizer interface {
+	CheckToolChat(context.Context, toolcli.Caller) error
+}
+
+type commandAuthorizer interface {
+	chatAuthorizer
+	AgentProviderPermissions(context.Context, uuid.UUID, uuid.UUID) (bool, bool, error)
+}
+
+type toolAccess struct {
+	caller      toolcli.Caller
+	bound       op.ManagedAskCaller
+	bindingErr  error
+	canAsk      bool
+	commands    op.ManagedCommands
+	grants      agentcli.Access
+	providerErr error
+}
+
+// ManagedCommandsEnabled reflects only the ports installed on this ToolService.
+func (h *Handler) ManagedCommandsEnabled() bool {
+	if h == nil {
+		return false
+	}
+	commands, auth := h.commandPorts()
+	return commands != nil && auth != nil
 }
 
 func (h *Handler) Run(ctx context.Context, req *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
@@ -48,19 +79,182 @@ func (h *Handler) Run(ctx context.Context, req *workspacev1.RunRequest) (*worksp
 	if len(req.GetStdin()) > toolipc.MaxStream {
 		return toRunResponse(toolcli.InputTooLarge()), nil
 	}
-	caller, err := h.toolAuth.AuthorizeToolRun(ctx, tenantID, wsID, execID)
+	ctx, cancel := context.WithTimeout(ctx, toolipc.Timeout)
+	defer cancel()
+	access, err := h.toolAccess(ctx, tenantID, wsID, execID)
 	if err != nil {
 		return nil, mapToolAuthError(err)
 	}
-	res := toolcli.Run(ctx, caller, req.GetArgs(), req.GetStdin())
-	current, err := h.toolAuth.AuthorizeToolRun(ctx, tenantID, wsID, execID)
+	// Neither authorization transaction spans the operation. Delivery checks
+	// never repeat the command, even when the original result is uncertain.
+	res := h.runTool(ctx, access, req)
+	current, err := h.toolAccess(ctx, tenantID, wsID, execID)
 	if err != nil {
 		return nil, mapToolAuthError(err)
 	}
-	if current != caller {
+	if current.caller != access.caller {
 		return nil, toolDeniedError()
 	}
-	return toRunResponse(res), nil
+	return toRunResponse(access.delivery(current, res)), nil
+}
+
+// A recovered permission cannot upgrade an earlier result. A revoked grant
+// must not disclose a command, its help, or a result obtained before revocation.
+func (a toolAccess) delivery(current toolAccess, res toolcli.Result) toolcli.Result {
+	if a.bound != (op.ManagedAskCaller{}) && a.bound != current.bound ||
+		a.canAsk && !current.canAsk || a.grants.Session && !current.grants.Session {
+		return toolRefusal(current.bindingErr)
+	}
+	if a.grants.ProvidersRead && !current.grants.ProvidersRead || a.grants.ProvidersWrite && !current.grants.ProvidersWrite {
+		return toolRefusal(current.providerErr)
+	}
+	return res
+}
+
+func (h *Handler) commandPorts() (op.ManagedCommands, commandAuthorizer) {
+	commands, _ := h.asks.(op.ManagedCommands)
+	auth, _ := h.toolAuth.(commandAuthorizer)
+	return commands, auth
+}
+
+// Headers describe the client's command set, not the execution's authority.
+func supportsCLI(ctx context.Context, header string) bool {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	return ok && slices.Equal(info.RequestHeader().Values(header), []string{"1"})
+}
+
+func (h *Handler) toolAccess(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, id domain.ExecutionID) (toolAccess, error) {
+	var access toolAccess
+	if err := ctx.Err(); err != nil {
+		return access, err
+	}
+	caller, err := h.toolAuth.AuthorizeToolRun(ctx, tenant, ws, id)
+	if err != nil {
+		return access, err
+	}
+	if caller.TenantID != tenant || caller.WorkspaceID != ws.UUID() || caller.ExecutionID != id.UUID() {
+		return access, toolDeniedError()
+	}
+	access.caller = caller
+	if !h.checkManagedAccess(ctx, &access) {
+		return access, ctx.Err()
+	}
+	// A credential, member, route or terminal can change during any
+	// lookup. Even a failed lookup must not authorize a stale basic reply.
+	current, err := h.toolAuth.AuthorizeToolRun(ctx, tenant, ws, id)
+	if err != nil {
+		return access, err
+	}
+	if current != caller {
+		return access, toolDeniedError()
+	}
+	return access, ctx.Err()
+}
+
+// Report whether a lookup took place so the execution is rechecked even on failure.
+func (h *Handler) checkManagedAccess(ctx context.Context, access *toolAccess) bool {
+	auth, ok := h.toolAuth.(chatAuthorizer)
+	if !ok || h.asks == nil || access.caller.Origin != "agent" {
+		return false
+	}
+	ask := supportsCLI(ctx, toolipc.AskCapabilityHeader)
+	commands, grants := h.commandPorts()
+	agent := commands != nil && grants != nil && supportsCLI(ctx, toolipc.AgentCapabilityHeader)
+	if !ask && !agent {
+		return false
+	}
+	access.bound, access.bindingErr = h.checkBinding(ctx, auth, access.caller)
+	if access.bindingErr != nil {
+		return true
+	}
+	access.canAsk = ask
+	if agent {
+		access.commands = commands
+		access.grants.Session = true
+		read, write, err := grants.AgentProviderPermissions(ctx, access.bound.TenantID, access.bound.ActorID)
+		access.providerErr = err
+		if err == nil {
+			access.grants.ProvidersRead, access.grants.ProvidersWrite = read, write
+		}
+	}
+	return true
+}
+
+func (h *Handler) checkBinding(ctx context.Context, auth chatAuthorizer, caller toolcli.Caller) (op.ManagedAskCaller, error) {
+	var denied op.ManagedAskCaller
+	session, err := sessionpub.ParseSessionID(caller.AgentSessionID)
+	if err != nil || session.String() != caller.AgentSessionID || caller.MemberID == uuid.Nil() || caller.MemberID != caller.PrincipalID {
+		return denied, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "invalid agent caller")
+	}
+	if err = auth.CheckToolChat(ctx, caller); err != nil {
+		return denied, err
+	}
+	bound := op.ManagedAskCaller{
+		TenantID: caller.TenantID, ActorID: caller.MemberID, SessionID: session.String(),
+		WorkspaceID: public.WorkspaceIDFromUUID(caller.WorkspaceID).String(),
+		ExecutionID: public.ExecutionIDFromUUID(caller.ExecutionID).String(),
+	}
+	if err = h.asks.CheckManagedAsk(ctx, bound); err != nil {
+		return denied, err
+	}
+	return bound, nil
+}
+
+func (h *Handler) runTool(ctx context.Context, access toolAccess, req *workspacev1.RunRequest) toolcli.Result {
+	var ask toolcli.AskFunc
+	if access.canAsk {
+		ask = func(ctx context.Context, request op.ManagedAskRequest) (op.ManagedAskResult, error) {
+			return h.asks.ManagedAsk(ctx, access.bound, request)
+		}
+	}
+	var invoke func(context.Context, op.ManagedRequest) ([]byte, error)
+	if access.commands != nil {
+		invoke = access.invoke
+	}
+	result := toolcli.RunManaged(ctx, access.caller, req.GetArgs(), req.GetStdin(), ask, access.grants, invoke)
+	if result.ExitCode == toolcli.Denied().ExitCode {
+		if access.bindingErr != nil {
+			return toolRefusal(access.bindingErr)
+		}
+		if args := req.GetArgs(); len(args) != 0 && args[0] == "provider" && access.providerErr != nil {
+			return toolRefusal(access.providerErr)
+		}
+	}
+	return result
+}
+
+func (a toolAccess) invoke(ctx context.Context, req op.ManagedRequest) ([]byte, error) {
+	if !agentcli.Allowed(req.Path, a.grants) {
+		return nil, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "command access denied")
+	}
+	// Keep the authenticated execution as principal. Only the provider call
+	// receives a single member grant, never a login or the tool's full scope.
+	if strings.HasPrefix(req.Path, "provider ") {
+		ac, ok := authctx.FromContext(ctx)
+		if !validToolAuthContext(ac, ok) || ac.ActorID != a.caller.ExecutionID ||
+			ac.TenantID != a.caller.TenantID || ac.CredentialID != ToolCredentialIDPrefix+a.bound.ExecutionID {
+			return nil, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "invalid tool credential")
+		}
+		permission := sessionpub.PermProvidersRead
+		if req.Path == "provider test" {
+			permission = sessionpub.PermProvidersWrite
+		}
+		ac.Permissions = []authctx.Permission{permission}
+		ctx = authctx.WithContext(ctx, ac)
+	}
+	return a.commands.ManagedCommand(ctx, a.bound, req)
+}
+
+func toolRefusal(err error) toolcli.Result {
+	if err == nil {
+		return toolcli.Denied()
+	}
+	if ae, ok := errors.AsType[*apperr.Error](err); ok && !ae.Retryable {
+		if ae.Kind == apperr.KindPermissionDenied || ae.Kind == apperr.KindUnauthenticated || ae.Kind == apperr.KindNotFound {
+			return toolcli.Denied()
+		}
+	}
+	return toolcli.Unavailable()
 }
 
 func authorizeToolScope(ctx context.Context, req *workspacev1.RunRequest) (uuid.UUID, public.WorkspaceID, domain.ExecutionID, bool) {

@@ -26,7 +26,7 @@ VALUES (
     sqlc.arg(now),
     sqlc.arg(now)
 )
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock;
 
 -- name: CreateSessionWithInitialCommits :one
 WITH created AS (
@@ -56,7 +56,7 @@ WITH created AS (
         sqlc.arg(now),
         sqlc.arg(now)
     )
-    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
+    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock
 ),
 batch AS (
     SELECT
@@ -91,7 +91,7 @@ inserted_commits AS (
     FROM created AS c
     CROSS JOIN batch AS b
 )
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock
 FROM created;
 
 -- name: GetSessionBaseline :one
@@ -137,6 +137,12 @@ WHERE s.tenant_id = sqlc.arg(tenant_id)
 
 -- name: GetSessionRevertClock :one
 SELECT revert_clock
+FROM public.agent_sessions
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND id = sqlc.arg(id);
+
+-- name: GetManagedAskOwner :one
+SELECT actor_id, conversation_id
 FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id);
@@ -216,7 +222,7 @@ SELECT
               AND c.agent_session_id = sr.id
               AND c.source_event_id = sqlc.arg(opening_message_id)::text
               AND c.commit_type = 'IndexEvent.Steer'
-              AND c.payload ->> 'type' = 'IndexEvent.Steer.UserMessage'
+              AND c.payload ->> 'type' IN ('IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.AskUserAnswered')
         )
     END)::boolean AS opening_is_user_message,
     (SELECT ls.payload FROM latest_settings AS ls) AS settings_payload,
@@ -256,7 +262,7 @@ SET turn_clock = s.turn_clock + 1,
     updated_at = sqlc.arg(now)
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock;
 
 -- name: ClaimSessionLease :one
 UPDATE public.agent_sessions AS s
@@ -264,7 +270,7 @@ SET pending_dispatch_source = CASE WHEN s.lease_token_hash = sqlc.arg(lease_toke
     lease_token_hash = sqlc.arg(lease_token_hash)
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock;
 
 -- name: StopTurn :one
 UPDATE public.agent_sessions AS s
@@ -277,7 +283,7 @@ SET turn_open = false,
     updated_at = sqlc.arg(now)
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock;
 
 -- name: LockSessionForWrite :one
 SELECT
@@ -296,7 +302,8 @@ SELECT
     s.next_await_timeout_at,
     s.system_origin_turn_clock,
     s.completion_seq,
-    s.completion_reset_pending
+    s.completion_reset_pending,
+    s.ask_clock
 FROM public.agent_sessions AS s
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
@@ -321,6 +328,19 @@ SELECT
         ORDER BY c.commit_index DESC, c.part_index DESC
         LIMIT 1
     ), 0)::bigint AS main_track_commit_index;
+
+-- name: AdvanceAskClock :one
+-- Capture pre-counter history before the first allocation or truncation.
+UPDATE public.agent_sessions AS s
+SET ask_clock = (CASE WHEN s.ask_clock > 0 THEN s.ask_clock ELSE COALESCE((
+    SELECT max((entry ->> 'ask_id')::bigint)
+    FROM public.agent_session_commits AS c
+    CROSS JOIN LATERAL jsonb_array_elements(c.payload -> 'entries') AS entry
+    WHERE c.tenant_id = s.tenant_id AND c.agent_session_id = s.id
+      AND c.commit_type = 'Snapshot.AskUser'
+), 0) END) + CASE WHEN sqlc.arg(allocate)::boolean THEN 1 ELSE 0 END
+WHERE s.tenant_id = sqlc.arg(tenant_id) AND s.id = sqlc.arg(id)
+RETURNING s.ask_clock;
 
 -- name: RecordSessionCommit :exec
 UPDATE public.agent_sessions
@@ -355,6 +375,15 @@ FROM public.agent_session_commits
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND agent_session_id = sqlc.arg(agent_session_id)
   AND source_event_id = ANY(sqlc.arg(source_event_ids)::text[]);
+
+-- name: GetRecordedUserMessageIDs :many
+SELECT source_event_id::text AS message_id
+FROM public.agent_session_commits
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND agent_session_id = sqlc.arg(agent_session_id)
+  AND source_event_id = ANY(sqlc.arg(source_event_ids)::text[])
+  AND commit_type = 'IndexEvent.Steer'
+  AND payload ->> 'type' = 'IndexEvent.Steer.UserMessage';
 
 -- name: HasToolInstanceIDs :one
 SELECT EXISTS (
@@ -548,7 +577,7 @@ SET revert_clock = revert_clock + 1,
     updated_at = sqlc.arg(now)
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock;
 
 -- name: GetCommitExact :many
 SELECT id, tenant_id, agent_session_id, commit_index, part_index, commit_type, payload, source_event_id, created_at

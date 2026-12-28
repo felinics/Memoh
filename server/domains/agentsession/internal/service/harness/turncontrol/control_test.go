@@ -80,6 +80,48 @@ func TestCommandReceiptEncoding(t *testing.T) {
 	}
 }
 
+func TestRecoveredAskEnvelope(t *testing.T) {
+	t.Parallel()
+	answer := &op.AnswerCommand{AskID: 1, ExpectedTurnClock: 4, Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{"q": {Skipped: true}}}}
+	create := &op.CreateAskCommand{Form: op.AskForm{Questions: []op.AskQuestion{{ID: "q", Question: "Continue?"}}}}
+	cmd := &Command{Kind: CommandCreateAsk, CreateAsk: create}
+	decode := func(input Input) (Input, error) {
+		t.Helper()
+		data, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _, err := DecodeTurnControl(store.TurnControl{ExpectedTurnClock: 4, Payload: string(data)})
+		return out, err
+	}
+	if in, err := decode(Input{Answer: answer}); err != nil || !in.IsInput() || in.IsFollowUp() {
+		t.Fatalf("recovered opening answer: %v", err)
+	}
+	if in, err := decode(Input{Answer: answer, Predecessor: "owner"}); err != nil || !in.IsFollowUp() || !in.Answer.Response.Answers["q"].Skipped {
+		t.Fatalf("recovered follow-up: %v", err)
+	}
+	if in, err := decode(Input{Command: cmd}); err != nil || in.IsInput() || !reflect.DeepEqual(in.Command, cmd) {
+		t.Fatalf("recovered creation: %v", err)
+	}
+	for i, input := range []Input{
+		{Answer: &op.AnswerCommand{ExpectedTurnClock: 4}},
+		{Answer: &op.AnswerCommand{AskID: 1, ExpectedTurnClock: 3, Response: answer.Response}},
+		{Answer: answer, Text: "also text"},
+		{Answer: answer, Command: cmd},
+		{Answer: answer, Actor: uuid.NewV7()},
+		{Answer: answer, Conversation: uuid.NewV7()},
+		{Answer: answer, Settings: &domain.LlmSettingsSnapshotPayload{}},
+		{Command: cmd, Predecessor: "owner"},
+		{Command: cmd, Text: "also text"},
+		{Command: &Command{Kind: CommandCreateAsk}},
+		{Command: &Command{Kind: CommandResume, CreateAsk: create}},
+	} {
+		if _, err := decode(input); err == nil {
+			t.Errorf("accepted invalid queue envelope %d", i)
+		}
+	}
+}
+
 func TestWakePreservesTighterDeadline(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

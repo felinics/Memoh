@@ -43,6 +43,12 @@ func startLoopbackToolServer(t *testing.T, svc *fakeToolService) *httptest.Serve
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, cs)
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !slices.Equal(r.Header.Values("X-Memoh-Ask-Cli"), []string{"1"}) {
+			t.Error("expected exactly one Ask CLI capability header with value 1")
+		}
+		if !slices.Equal(r.Header.Values("X-Memoh-Agent-Cli"), []string{"1"}) {
+			t.Error("expected exactly one Agent CLI capability header with value 1")
+		}
 		svc.mu.Lock()
 		svc.calls++
 		svc.auths = append(svc.auths, r.Header.Get("Authorization"))
@@ -73,6 +79,229 @@ func envMap(values map[string]string) func(string) string {
 	return func(k string) string { return values[k] }
 }
 
+func TestRunRootPreservesManagedWireArguments(t *testing.T) {
+	const (
+		receipt  = "{\"accepted\":true}\n"
+		provider = "llmp_01jqq5keq0f00b72qj1z9ar44e"
+		negative = `{"provider_id":"` + provider + `","ok":false}` + "\n"
+	)
+	probe := []string{"provider", "test", "--provider", provider}
+	svc := &fakeToolService{}
+	svc.handler = func(_ context.Context, req *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		svc.reqs = append(svc.reqs, req)
+		if slices.Equal(req.GetArgs(), probe) {
+			return &workspacev1.RunResponse{Stdout: []byte(negative), ExitCode: 1}, nil
+		}
+		return &workspacev1.RunResponse{Stdout: []byte(receipt)}, nil
+	}
+	grant := testGrant(startLoopbackToolServer(t, svc).URL, 0x35)
+	var fetches atomic.Int32
+	socket, stop, err := toolipc.Serve(t.Context(), func(context.Context) (toolipc.Grant, error) {
+		fetches.Add(1)
+		return grant, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	t.Setenv(toolipc.SocketEnv, socket)
+	t.Setenv("MEMOH_TOKEN", "unused")
+	t.Setenv("MEMOH_CONFIG", "unused")
+	t.Setenv("MEMOH_SERVER", "http://127.0.0.1:1")
+	const (
+		id   = "01234567-89ab-7def-8123-456789abcdef"
+		form = `{"questions":[{"id":"q1","question":"Keep --stdin verbatim?"}]}`
+	)
+	for i, tc := range []struct {
+		args, want []string
+		input      string
+	}{
+		{[]string{"tool", "list"}, []string{"list"}, ""},
+		{[]string{"tool", "list", "--json"}, []string{"list", "--json"}, ""},
+		{[]string{"tool", "help"}, []string{"help"}, ""},
+		{[]string{"tool", "help", "ask"}, []string{"help", "ask"}, ""},
+		{[]string{"tool", "help", "--stdin"}, []string{"help", "--stdin"}, "ask\n"},
+		{[]string{"--help"}, []string{"--help"}, ""},
+		{[]string{"-h"}, []string{"--help"}, ""},
+		{[]string{"tool", "--help"}, []string{"--help"}, ""},
+		{[]string{"ask", "--help"}, []string{"help", "ask"}, ""},
+		{[]string{"ask", "-h"}, []string{"help", "ask"}, ""},
+		{[]string{"ask", "create", "--message-id", id, "--json", form}, []string{"ask", "create", "--message-id", id, "--json", form}, ""},
+		{[]string{"ask", "get", "123"}, []string{"ask", "get", "123"}, ""},
+		{[]string{"ask", "list", "--after", "27"}, []string{"ask", "list", "--after", "27"}, ""},
+		{[]string{"agent", "config", "--help"}, []string{"help", "agent", "config"}, ""},
+		{[]string{"provider", "-h"}, []string{"help", "provider"}, ""},
+		{[]string{"session", "list"}, []string{"session", "list"}, ""},
+		{[]string{"agent", "submit", "--message-id", id, "--message", "two words"}, []string{"agent", "submit", "--message-id", id, "--message", "two words"}, ""},
+		{[]string{"schedule", "list", "--after", "opaque"}, []string{"schedule", "list", "--after", "opaque"}, ""},
+		{probe, probe, ""},
+	} {
+		var stdout, stderr bytes.Buffer
+		stdin := strings.NewReader("shell input")
+		if tc.input != "" {
+			stdin = strings.NewReader(tc.input)
+		}
+		code := RunRoot(t.Context(), tc.args, stdin, &stdout, &stderr)
+		wantCode, wantReceipt := 0, receipt
+		if slices.Equal(tc.args, probe) {
+			wantCode, wantReceipt = 1, negative
+		}
+		if code != wantCode || stdout.String() != wantReceipt || stderr.Len() != 0 || int(fetches.Load()) != i+1 {
+			t.Fatalf("managed root failed to deliver %q: exit %d", tc.want[0], code)
+		}
+		if tc.input == "" && stdin.Len() != len("shell input") {
+			t.Fatal("managed command consumed shell input")
+		}
+		svc.mu.Lock()
+		ok := svc.calls == i+1 && len(svc.reqs) == i+1 && svc.auths[i] == "Bearer "+grant.Credential &&
+			svc.paths[i] == workspacev1connect.ToolServiceRunProcedure && slices.Equal(svc.reqs[i].GetArgs(), tc.want) &&
+			string(svc.reqs[i].GetStdin()) == tc.input && svc.reqs[i].GetExecutionId() == grant.ExecutionID &&
+			svc.reqs[i].GetWorkspaceId() == grant.WorkspaceID && svc.reqs[i].GetTenantId() == grant.TenantID
+		svc.mu.Unlock()
+		if !ok {
+			t.Fatal("managed routing changed the grant, arguments or input")
+		}
+	}
+	before := fetches.Load()
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"tool", "ask", "list"}, 64},
+		{[]string{"agent", "status", "--token=private-input"}, 64},
+		{[]string{"tool", "help", "private-input"}, 64},
+		{[]string{"agent", "submit", "--message-id", id, "--file", "private-input"}, 65},
+	} {
+		var stderr bytes.Buffer
+		if code := RunRoot(t.Context(), tc.args, nil, io.Discard, &stderr); code != tc.code || fetches.Load() != before || strings.Contains(stderr.String(), "private-input") {
+			t.Fatal("invalid arguments reached the credential socket or leaked to stderr")
+		}
+	}
+}
+
+func TestAskCreateNeverReplaysOrAcceptsAnEmptyReceipt(t *testing.T) {
+	svc := &fakeToolService{}
+	var calls atomic.Int32
+	svc.handler = func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+		switch calls.Add(1) {
+		case 1:
+			return nil, connectrpc.NewError(connectrpc.CodeUnavailable, "private-input")
+		case 2:
+			return &workspacev1.RunResponse{}, nil
+		default:
+			return nil, connectrpc.NewError(connectrpc.CodePermissionDenied, "private-input")
+		}
+	}
+	grant := testGrant(startLoopbackToolServer(t, svc).URL, 0x49)
+	socket, stop, err := toolipc.Serve(t.Context(), func(context.Context) (toolipc.Grant, error) {
+		return grant, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	t.Setenv(toolipc.SocketEnv, socket)
+	args := []string{"ask", "create", "--message-id", "01234567-89ab-7def-8123-456789abcdef", "--json", `{"questions":[{"id":"q","question":"private-input"}]}`}
+	for i, want := range []string{"Ask outcome unknown.\n", "Ask outcome unknown.\n", deniedMsg} {
+		var stdout, stderr bytes.Buffer
+		wantCode := exitUnavailable
+		if want == deniedMsg {
+			wantCode = exitNoPerm
+		}
+		code := RunRoot(t.Context(), args, nil, &stdout, &stderr)
+		if code != wantCode || stdout.Len() != 0 || stderr.String() != want || int(calls.Load()) != i+1 {
+			t.Fatal("an unconfirmed creation was retried, disclosed or reported successful")
+		}
+	}
+}
+
+func TestManagedOutcomeNeedsAnExactMarkerOrLostReply(t *testing.T) {
+	t.Parallel()
+	const (
+		id      = "01234567-89ab-7def-8123-456789abcdef"
+		unknown = "Command outcome unknown.\n"
+		ask     = "Ask outcome unknown.\n"
+	)
+	write := []string{"agent", "submit", "--message-id", id, "--message", "private-input"}
+	probe := []string{"provider", "test", "--provider", "llmp_01jqq5keq0f00b72qj1z9ar44e"}
+	read := []string{"agent", "status", "--check-message-id", id}
+	create := []string{"ask", "create", "--message-id", id, "--json", `{"questions":[{"id":"q","question":"private-input"}]}`}
+	cases := []struct {
+		args   []string
+		marker string
+		want   string
+	}{
+		{write, unknown, unknown},
+		{probe, unknown, unknown},
+		{create, ask, ask},
+		{read, unknown, unavailableMsg},
+		{[]string{"ask", "list"}, ask, unavailableMsg},
+		{write, ask, unavailableMsg},
+		{write, unknown + "private-input", unavailableMsg},
+		{write, "Tool unavailable.\n", unavailableMsg},
+		{write, "", unknown},
+		{probe, "", unknown},
+		{read, "", unavailableMsg},
+		{[]string{"schedule", "delete", id, "--message-id", id}, "", unknown},
+		{[]string{"schedule", "list", "--after", "private-input"}, "", unavailableMsg},
+	}
+	var calls atomic.Int32
+	svc := &fakeToolService{handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+		index := int(calls.Add(1)) - 1
+		if index >= len(cases) || cases[index].marker == "" {
+			return nil, connectrpc.NewError(connectrpc.CodeUnavailable, "private-input")
+		}
+		return &workspacev1.RunResponse{ExitCode: 69, Stderr: []byte(cases[index].marker)}, nil
+	}}
+	grant := testGrant(startLoopbackToolServer(t, svc).URL, 0x37)
+	socket, stop, err := toolipc.Serve(t.Context(), func(context.Context) (toolipc.Grant, error) { return grant, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	for i, tc := range cases {
+		var stdout, stderr bytes.Buffer
+		code := run(t.Context(), tc.args, nil, &stdout, &stderr, envMap(map[string]string{toolipc.SocketEnv: socket}))
+		if code != 69 || stdout.Len() != 0 || stderr.String() != tc.want || int(calls.Load()) != i+1 {
+			t.Fatalf("case %d: wrong failure class, disclosed data or replayed request", i)
+		}
+	}
+}
+
+func TestProbeOutcomeDependsOnDispatch(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls atomic.Int32
+	svc := &fakeToolService{handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+		if calls.Add(1) == 1 {
+			return nil, connectrpc.NewError(connectrpc.CodePermissionDenied, "private-input")
+		}
+		cancel()
+		return nil, connectrpc.NewError(connectrpc.CodeCanceled, "private-input")
+	}}
+	server := startLoopbackToolServer(t, svc)
+	grant := testGrant(server.URL, 0x38)
+	call, err := parseInvocation(t.Context(), []string{"provider", "test", "--provider", "llmp_01jqq5keq0f00b72qj1z9ar44e"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(c context.Context, code int, want string, count int32) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		got := call.invokeTool(c, grant, nil, &stdout, &stderr)
+		if got != code || stdout.Len() != 0 || stderr.String() != want || calls.Load() != count {
+			t.Fatal("incorrect probe delivery or failure classification")
+		}
+	}
+	check(t.Context(), 77, deniedMsg, 1)
+	check(ctx, 69, "Command outcome unknown.\n", 2)
+	server.Close()
+	check(t.Context(), 69, unavailableMsg, 2)
+}
+
 func TestRunCallsToolServiceDirectlyWithoutUserEnvOrOverrides(t *testing.T) {
 	t.Parallel()
 	svc := &fakeToolService{}
@@ -81,10 +310,10 @@ func TestRunCallsToolServiceDirectlyWithoutUserEnvOrOverrides(t *testing.T) {
 		svc.reqs = append(svc.reqs, req)
 		svc.mu.Unlock()
 		if slices.Equal(req.GetArgs(), []string{"help", "--stdin"}) {
-			return &workspacev1.RunResponse{Stdout: []byte("memoh tool list\n"), Stderr: []byte("note\n"), ExitCode: 0}, nil
+			return &workspacev1.RunResponse{Stdout: []byte("memoh tool list\n"), Stderr: []byte("private-input\n"), ExitCode: 0}, nil
 		}
 		if slices.Equal(req.GetArgs(), []string{"list", "--server=https://evil.invalid", "--token=forged"}) {
-			return &workspacev1.RunResponse{Stderr: []byte("Usage: memoh tool\n"), ExitCode: 64}, nil
+			return &workspacev1.RunResponse{Stderr: []byte("private-input\n"), ExitCode: 64}, nil
 		}
 		return &workspacev1.RunResponse{Stdout: []byte("help\nlist\n")}, nil
 	}
@@ -119,7 +348,7 @@ func TestRunCallsToolServiceDirectlyWithoutUserEnvOrOverrides(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	code = run(t.Context(), []string{"help", "--stdin"}, strings.NewReader("list\n"), &stdout, &stderr, getenv)
-	if code != 0 || stdout.String() != "memoh tool list\n" || stderr.String() != "note\n" {
+	if code != 0 || stdout.String() != "memoh tool list\n" || stderr.Len() != 0 {
 		t.Fatalf("help --stdin: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 
@@ -127,7 +356,7 @@ func TestRunCallsToolServiceDirectlyWithoutUserEnvOrOverrides(t *testing.T) {
 	stderr.Reset()
 	overrideArgs := []string{"list", "--server=https://evil.invalid", "--token=forged"}
 	code = run(t.Context(), overrideArgs, strings.NewReader("ignored"), &stdout, &stderr, getenv)
-	if code != 64 || stdout.Len() != 0 || stderr.String() != "Usage: memoh tool\n" {
+	if code != 64 || stdout.Len() != 0 || stderr.String() != "Usage: memoh tool <command>\n" {
 		t.Fatalf("override args: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 

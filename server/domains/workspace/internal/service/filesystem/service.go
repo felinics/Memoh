@@ -58,6 +58,7 @@ type Request struct {
 	// Only the requesting connector sets these. The holder receives them
 	// separately in the sealed handoff, never in the daemon file payload.
 	ClientPatch               *sessionpub.Invocation `json:"-"`
+	ContextRead               bool                   `json:"-"`
 	ClientAccess              shared.ForwardAccess   `json:"-"`
 	AccessRevision            int64                  `json:"-"`
 	Action                    Action
@@ -97,6 +98,7 @@ type Files struct {
 	dirs      []string
 	authorize func(context.Context) error
 	run       *domain.Run
+	scan      *contextScan
 }
 
 func New(base *shared.Base, link Link, tenant uuid.UUID, workspace public.WorkspaceID, dirs []string, run *domain.Run, authorize func(context.Context) error) *Files {
@@ -272,6 +274,10 @@ func (f *Files) do(ctx context.Context, r Request) (Result, error) {
 	if f.link == nil {
 		return Result{}, public.ErrUnsupported
 	}
+	r.Directories = f.dirs
+	if f.scan != nil {
+		return f.scan.read(ctx, f.link, r)
+	}
 	if err := f.authorize(ctx); err != nil {
 		return Result{}, r.accessError(err)
 	}
@@ -282,7 +288,6 @@ func (f *Files) do(ctx context.Context, r Request) (Result, error) {
 	if err = f.base.Enabled(ctx, f.tenant); err != nil {
 		return Result{}, err
 	}
-	r.Directories = f.dirs
 	if err = r.Validate(); err != nil {
 		return Result{}, err
 	}

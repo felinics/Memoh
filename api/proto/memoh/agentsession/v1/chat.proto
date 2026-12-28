@@ -52,7 +52,46 @@ message SubmitControlRequest {
     ChatCompact compact = 6;
     ChatProgress progress = 9;
     ChatInput input = 10;
+    SubmitAskResponse submit_ask_response = 11;
   }
+}
+
+message AskOption {
+  string label = 1;
+  string description = 2;
+}
+
+message AskQuestion {
+  string id = 1;
+  string header = 2;
+  string question = 3;
+  repeated AskOption options = 4;
+  bool is_multi_select = 5;
+  bool is_secret = 6;
+}
+
+message PendingAsk {
+  int64 ask_id = 1;
+  repeated AskQuestion questions = 2;
+}
+
+message QuestionAnswer {
+  repeated string answers = 1;
+  optional string user_note = 2;
+  bool skipped = 3;
+}
+
+message SubmitAskResponse {
+  int64 ask_id = 1;
+  optional int64 expected_revert_clock = 2;
+  map<string, QuestionAnswer> answers = 3;
+}
+
+// A non-skipped secret answer has neither choices nor a note in history.
+message AnsweredAsk {
+  PendingAsk form = 1;
+  map<string, QuestionAnswer> answers = 2;
+  string message_id = 3;
 }
 
 // Identifies the admitted command. Use these IDs to watch its result.
@@ -171,6 +210,8 @@ message GetConversationResponse {
   bool unchanged = 9;
   // Subset of check_message_ids already persisted, even on an unchanged read.
   repeated string recorded_message_ids = 18;
+  // Current pending forms, independent of the latest window and its unchanged flag.
+  repeated PendingAsk pending_asks = 20;
 }
 
 // Replace the whole observation, including empty fields. The revision and
@@ -313,6 +354,7 @@ message ChatItem {
     string failure_notice = 9;
     // Committed reasoning text returned by GetChatWork, without replay state.
     string reasoning_text = 10;
+    AnsweredAsk answered_ask = 12;
   }
 }
 

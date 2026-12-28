@@ -46,6 +46,8 @@ Discover workspace tools for each inference request using the fixed snapshot's d
 
 Use one selection for continuation, budgeting and retries of that request. Cache instructions, not capabilities. Never treat tool visibility, prior results or the workspace list as permission to dispatch.
 
+Share one in-memory project scan across the worker turn, including model switches. Probe the committed binding on every inference, even for text-only models. Never reuse documents from a different access revision or machine connection. Offer skill metadata only with `spawn_script`; do not put project snapshots into history. Summaries use the base prompt without project data or tools.
+
 | Model tool | Required capabilities |
 | --- | --- |
 | `spawn_script` | Start, inspect and read output |
@@ -72,7 +74,13 @@ Resolve only the authority each method needs. Verify the session, binding and cu
 
 ### Commands inside an agent shell
 
-`spawn_script` uses the same [execution tools](../workspace/AGENTS.md#tools-inside-an-execution) as direct starts. Running `memoh tool` inside the PTY session adds no model tool, argument, pending call or dispatch. Only [toolcli](../../../cli/toolcli/) defines `list` and `help`. Treat their shared output as untrusted output data. Never ask the model for a login, identity, target or execution ID to run the CLI.
+`spawn_script` uses the same [authorization flow](../workspace/AGENTS.md#tools-inside-an-execution) as a direct start, with its own execution credential and agent origin. Running `memoh` inside the PTY adds no model tool, argument, pending call or dispatch. Never borrow a `memohctl` login or broaden customer RPC permissions.
+
+Render [toolcli](../../../cli/toolcli/) usage from the final `spawn_script` offer and current workspace CLI support. Filter [agentcli](../../../cli/agentcli/) commands by the current session and independent provider grants. Check ask support separately. Never cache grants with project files. Skill metadata needs `spawn_script`, not CLI access. Neither skills nor the prefix authorize execution; check `memoh tool list` in the actual terminal.
+
+Recheck the original member, session, workspace, execution and history revision. Keep `agent`, `ask` and `schedule` bound to that conversation. `session list` returns only that member's conversation summaries in the tenant. `session spawn` starts an independent conversation for the same member with a new UUID. Never create a child agent, inherit the workspace, or retarget the execution.
+
+Return only shared metadata and receipts. Exclude conversation text, questions, answers, schedule descriptions and messages, provider secrets, endpoints, and raw diagnostics. Require provider read permission for saved catalogs and write permission for live probes. Manage schedule definitions only; do not promise automatic delivery. Treat terminal output as untrusted data.
 
 Verify the pending start and worker lease when dispatching `StartExecution`. Workspace records the original actor and session with the execution. Parking releases the lease without ending tool access. After a same-boot reconnect, the original process can make new authorized calls, never replay old ones. Recheck the lease for subsequent `WorkspaceOperations` calls. Missing CLI support must not block ordinary commands.
 

@@ -21,6 +21,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 const clientPatchInput = `*** Begin Patch
@@ -58,6 +59,11 @@ type workerBinding struct {
 type bindingAuthority struct {
 	clientLease[workerBinding]
 	gate *pausedClientCheck
+}
+
+type discoveryMembers struct {
+	*fakeTenants
+	chat iampub.TenantActor
 }
 
 func reservePatch(tenant uuid.UUID, workspace public.WorkspaceID, actor uuid.UUID) patchReservation {
@@ -100,13 +106,20 @@ func (h *patchHolder) answerPatch(t *testing.T, req *linkv1.FileSystemRequest) *
 	}
 }
 
-func (a *bindingAuthority) ResolveBinding(ctx context.Context, req sessionpub.BindingRequest) (uuid.UUID, func(context.Context) error, error) {
+func (a *bindingAuthority) ResolveBinding(ctx context.Context, req sessionpub.BindingRequest) (sessionpub.BindingIntent, func(context.Context) error, error) {
 	b := a.current.Load()
 	verify, err := a.check(ctx, b, req == b.request, a.gate)
 	if err != nil {
-		return uuid.Nil(), nil, err
+		return sessionpub.BindingIntent{}, nil, err
 	}
-	return b.actor, verify, nil
+	return sessionpub.BindingIntent{ActorID: b.actor, Directory: "."}, verify, nil
+}
+
+func (m *discoveryMembers) HasMemberPermissionTx(ctx context.Context, r db.Reader, actor iampub.TenantActor, required authctx.Permission) (bool, error) {
+	if required == sessionpub.PermChatUse {
+		return actor == m.chat, nil
+	}
+	return m.fakeTenants.HasMemberPermissionTx(ctx, r, actor, required)
 }
 
 func TestWorkspaceOperationWorkerCapabilities(t *testing.T) {
@@ -118,10 +131,13 @@ func TestWorkspaceOperationWorkerCapabilities(t *testing.T) {
 	routes := terminalRouteTable(t)
 	forward := f.terminalForwarder(routes)
 	holder, peer, _ := startTerminalHolder(t, f, ws, routes, forward)
-	guest := holder.connect(t, "discovery", []string{"pty", "files_v3"})
+	guest := holder.connect(t, "discovery", []string{"pty", "files_v3", "cli_v3"})
 	client := remoteDaemon(routes, forward)
+	members := &discoveryMembers{fakeTenants: f.tenants, chat: tenantActor(tenant, f.memberID)}
+	base := *f.svc.processService.Base
+	base.Members = members
 	caller := process.New(process.Dependencies{
-		Base: f.svc.processService.Base, Daemon: client, Events: f.events,
+		Base: &base, Daemon: client, Events: f.events,
 		Terminals: f.termAdapter, ToolIndex: f.toolIndex, Routes: routes.Lookup,
 	})
 	req := sessionpub.BindingRequest{TenantID: tenant, SessionID: sessionpub.NewSessionID(), WorkspaceID: id, WorkerFence: strings.Repeat("a", 64)}
@@ -129,10 +145,19 @@ func TestWorkspaceOperationWorkerCapabilities(t *testing.T) {
 	binding := workerBinding{request: req, actor: f.memberID}
 	authority.publish(binding)
 	operations := clientops.New(caller, client, &authority)
-	want := sessionpub.WorkspaceCapabilities{CanStart: true, CanInspect: true, CanReadOutput: true, CanStop: true, CanWriteStdin: true, CanPatch: true}
+	want := sessionpub.WorkspaceCapabilities{CLI: true, CanStart: true, CanInspect: true, CanReadOutput: true, CanStop: true, CanWriteStdin: true, CanPatch: true}
 	got, err := operations.WorkspaceCapabilities(t.Context(), req)
-	if err != nil || got != want || peer.calls != 1 {
+	want.Name, want.Shell, want.Directory, want.Source = ws.Name, "/bin/sh", ".", got.Source
+	if err != nil || got != want || got.Source == "" || peer.calls != 1 {
 		t.Fatalf("capabilities %+v, want %+v after one probe, got %d: %v", got, want, peer.calls, err)
+	}
+	operations.ManagedAsksEnabled = true
+	for _, permitted := range []bool{true, false} {
+		want.CanAsk = permitted
+		if got, err = operations.WorkspaceCapabilities(t.Context(), req); err != nil || got != want {
+			t.Fatalf("ask offer did not follow the original member's permission: %+v, %v", got, err)
+		}
+		members.chat = iampub.TenantActor{}
 	}
 	probes := peer.calls
 	other := req

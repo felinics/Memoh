@@ -1,22 +1,26 @@
-// Package toolclient executes memoh tool commands directly against ToolService
+// Package toolclient executes managed commands directly against ToolService
 // using a restricted credential fetched over the terminal's local IPC socket.
 package toolclient
 
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	connectrpc "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	"github.com/felinics/memoh/v2/cli/agentcli"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 )
 
@@ -29,23 +33,126 @@ const (
 	maxResponseBytes = 256 << 10
 	unavailableMsg   = "memoh tool is unavailable\n"
 	deniedMsg        = "Tool access denied.\n"
+	helpCommand      = "help"
+	listCommand      = "list"
+	askCommand       = "ask"
+	helpFlag         = "--help"
+	stdinFlag        = "--stdin"
+	fileUnavailable  = "--file is not implemented.\n"
+	usageMsg         = "Usage: memoh tool <command>\n"
 )
+
+// The client recognizes syntax, not permissions. Only the server can project
+// the available commands for this terminal.
+var knownCommands = agentcli.Access{Session: true, ProvidersRead: true, ProvidersWrite: true}
 
 type bearerTransport struct {
 	next       http.RoundTripper
 	credential string
 }
 
+type invocation struct {
+	args    []string
+	path    string
+	unknown string
+}
+
 func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+t.credential)
+	req.Header.Set(toolipc.AskCapabilityHeader, "1")
+	req.Header.Set(toolipc.AgentCapabilityHeader, "1")
 	return t.next.RoundTrip(req)
 }
 
-// Run fetches the calling terminal's restricted credential over local IPC and
-// invokes ToolService.Run directly without consulting the login CLI.
-func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return run(ctx, args, stdin, stdout, stderr, os.Getenv)
+// RunRoot dispatches a complete managed command line, without the executable
+// name. Only the credential and trusted target come from the terminal socket.
+func RunRoot(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	wire := managedArgs(args)
+	if wire == nil || slices.Contains(wire, stdinFlag) && !readsStdin(wire) {
+		return writeErr(stderr, usageMsg, exitUsage)
+	}
+	return run(ctx, wire, stdin, stdout, stderr, os.Getenv)
+}
+
+// Only discovery strips the top-level name.
+func managedArgs(args []string) []string {
+	if helpOnly(args) {
+		return []string{helpFlag}
+	}
+	if len(args) < 2 || !toolipc.ValidArgs(args) {
+		return nil
+	}
+	switch args[0] {
+	case "tool":
+		return discoveryArgs(args[1:])
+	case askCommand:
+		if helpOnly(args[1:]) {
+			return []string{helpCommand, askCommand}
+		}
+		switch args[1] {
+		case "create", "get", listCommand:
+			return args
+		}
+		return nil
+	case helpCommand, listCommand, helpFlag:
+		return nil
+	}
+	path := args[:len(args)-1]
+	if helpOnly(args[len(path):]) && agentcli.Help(path, knownCommands) != "" {
+		return append([]string{helpCommand}, path...)
+	}
+	return args
+}
+
+// Parse once before IPC. Bind loss handling to the selected operation, never
+// to a flag-like string found in user data.
+func parseInvocation(ctx context.Context, args []string) (invocation, error) {
+	call := invocation{args: args}
+	switch args[0] {
+	case helpCommand, listCommand, helpFlag:
+		return call, nil
+	case askCommand:
+		call.path = askCommand
+		if len(args) > 1 && args[1] == "create" {
+			call.unknown = toolipc.AskOutcomeUnknown
+		}
+		return call, nil
+	}
+	req, err := agentcli.Parse(ctx, args)
+	if err != nil {
+		return invocation{}, err
+	}
+	call.path = req.Path
+	if req.HasSideEffects() {
+		call.unknown = toolipc.CommandOutcomeUnknown
+	}
+	return call, nil
+}
+
+func discoveryArgs(args []string) []string {
+	if helpOnly(args) {
+		return []string{helpFlag}
+	}
+	if slices.Equal(args, []string{listCommand}) || slices.Equal(args, []string{listCommand, "--json"}) {
+		return args
+	}
+	if args[0] != helpCommand {
+		return nil
+	}
+	if len(args) == 1 || len(args) == 2 && slices.Contains([]string{helpCommand, listCommand, askCommand, stdinFlag}, args[1]) ||
+		agentcli.Help(args[1:], knownCommands) != "" {
+		return args
+	}
+	return nil
+}
+
+func helpOnly(args []string) bool {
+	return len(args) == 1 && (args[0] == helpFlag || args[0] == "-h")
+}
+
+func readsStdin(args []string) bool {
+	return slices.Equal(args, []string{helpCommand, stdinFlag})
 }
 
 func run(
@@ -55,8 +162,18 @@ func run(
 	stdout, stderr io.Writer,
 	getenv func(string) string,
 ) int {
-	if !toolipc.ValidArgs(args) {
+	if len(args) == 0 || !toolipc.ValidArgs(args) {
 		return writeErr(stderr, "Usage: memoh tool <command> [arguments]\n", exitUsage)
+	}
+	if ctx.Err() != nil {
+		return writeErr(stderr, unavailableMsg, exitUnavailable)
+	}
+	call, err := parseInvocation(ctx, args)
+	if errors.Is(err, agentcli.ErrFileUnavailable) {
+		return writeErr(stderr, fileUnavailable, exitData)
+	}
+	if err != nil {
+		return writeErr(stderr, usageMsg, exitUsage)
 	}
 	socket := getenv(toolipc.SocketEnv)
 	if !toolipc.ValidSocketPath(socket) || ctx.Err() != nil {
@@ -73,7 +190,7 @@ func run(
 	if code != 0 {
 		return code
 	}
-	return invokeTool(ctx, grant, args, input, stdout, stderr)
+	return call.invokeTool(ctx, grant, input, stdout, stderr)
 }
 
 func mapFetchError(stderr io.Writer, err error) int {
@@ -84,7 +201,7 @@ func mapFetchError(stderr io.Writer, err error) int {
 }
 
 func readStdinIfRequested(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) ([]byte, int) {
-	if !slices.Contains(args, "--stdin") {
+	if !readsStdin(args) {
 		return nil, 0
 	}
 	data, ok := toolipc.ReadInput(ctx, stdin)
@@ -97,25 +214,84 @@ func readStdinIfRequested(ctx context.Context, args []string, stdin io.Reader, s
 	return data, 0
 }
 
-func invokeTool(ctx context.Context, grant toolipc.Grant, args []string, input []byte, stdout, stderr io.Writer) int {
+func (call invocation) invokeTool(ctx context.Context, grant toolipc.Grant, input []byte, stdout, stderr io.Writer) int {
 	client := workspacev1connect.NewToolServiceClient(newConnectClient(grant))
+	// A dial or TLS failure cannot have run a command. Once a request starts
+	// going out, losing the response cannot establish whether it took effect.
+	var sent atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
 	resp, err := client.Run(ctx, &workspacev1.RunRequest{
 		ExecutionId: grant.ExecutionID,
-		Args:        args,
+		Args:        call.args,
 		Stdin:       input,
 		WorkspaceId: grant.WorkspaceID,
 		TenantId:    grant.TenantID,
 	})
-	if err != nil {
-		return mapRPCError(ctx, stderr, err)
+	if err != nil || !validResponse(resp) {
+		return call.rpcError(stderr, err, sent.Load())
 	}
-	if ctx.Err() != nil || !validResponse(resp) {
-		return writeErr(stderr, unavailableMsg, exitUnavailable)
+	return call.writeResponse(resp, stdout, stderr)
+}
+
+func (call invocation) writeResponse(resp *workspacev1.RunResponse, stdout, stderr io.Writer) int {
+	code := int(resp.GetExitCode())
+	// A completed negative provider probe is a receipt, not a transport error.
+	if code != 0 && (code != 1 || call.path != agentcli.ProviderTest) {
+		return call.writeFailure(resp, stderr)
 	}
-	if !toolipc.WriteStream(stdout, resp.GetStdout()) || !toolipc.WriteStream(stderr, resp.GetStderr()) {
+	if call.path != "" && (len(resp.GetStderr()) != 0 || !validReceipt(resp.GetStdout())) {
+		return call.unconfirmed(stderr)
+	}
+	if !toolipc.WriteStream(stdout, resp.GetStdout()) {
 		return exitUnavailable
 	}
-	return int(resp.GetExitCode())
+	return code
+}
+
+func (call invocation) writeFailure(resp *workspacev1.RunResponse, stderr io.Writer) int {
+	code := int(resp.GetExitCode())
+	switch code {
+	case exitNoPerm:
+		return writeErr(stderr, deniedMsg, exitNoPerm)
+	case exitUsage:
+		return writeErr(stderr, usageMsg, exitUsage)
+	case exitData:
+		return writeErr(stderr, "memoh tool: invalid input\n", exitData)
+	case exitUnavailable:
+		// Accept only the exact server marker for this kind of operation.
+		if call.unknown != "" && len(resp.GetStdout()) == 0 && string(resp.GetStderr()) == call.unknown {
+			return writeErr(stderr, call.unknown, exitUnavailable)
+		}
+	}
+	return writeErr(stderr, unavailableMsg, exitUnavailable)
+}
+
+func (call invocation) rpcError(stderr io.Writer, err error, sent bool) int {
+	if e, ok := errors.AsType[*connectrpc.Error](err); ok {
+		switch e.Code() {
+		case connectrpc.CodeUnauthenticated, connectrpc.CodePermissionDenied:
+			return writeErr(stderr, deniedMsg, exitNoPerm)
+		case connectrpc.CodeInvalidArgument:
+			return writeErr(stderr, usageMsg, exitUsage)
+		default:
+		}
+	}
+	if sent {
+		return call.unconfirmed(stderr)
+	}
+	return writeErr(stderr, unavailableMsg, exitUnavailable)
+}
+
+func (call invocation) unconfirmed(stderr io.Writer) int {
+	if call.unknown != "" {
+		return writeErr(stderr, call.unknown, exitUnavailable)
+	}
+	return writeErr(stderr, unavailableMsg, exitUnavailable)
+}
+
+func validReceipt(data []byte) bool {
+	return len(data) >= 3 && data[len(data)-1] == '\n' &&
+		(data[0] == '{' || data[0] == '[') && jsontext.Value(data).IsValid()
 }
 
 func newConnectClient(grant toolipc.Grant) *connectrpc.Client {
@@ -141,18 +317,6 @@ func selectTransport(baseURL string) http.RoundTripper {
 	// Loopback HTTP traffic must not go through a proxy with the credential.
 	tr.Proxy = nil
 	return tr
-}
-
-func mapRPCError(ctx context.Context, stderr io.Writer, err error) int {
-	if ctx.Err() == nil {
-		if connectErr, ok := errors.AsType[*connectrpc.Error](err); ok {
-			code := connectErr.Code()
-			if code == connectrpc.CodeUnauthenticated || code == connectrpc.CodePermissionDenied {
-				return writeErr(stderr, deniedMsg, exitNoPerm)
-			}
-		}
-	}
-	return writeErr(stderr, unavailableMsg, exitUnavailable)
 }
 
 func validResponse(resp *workspacev1.RunResponse) bool {

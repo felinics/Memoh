@@ -276,6 +276,8 @@ func TestTurnStoreNilAndUnconfiguredGuardsDoNotPanic(t *testing.T) {
 		assertDepErr(label+" VerifyDispatch", err)
 		_, err = ts.SealForClose(ctx, lease, CancelCommand{}, false)
 		assertDepErr(label+" SealForClose", err)
+		_, _, err = ts.SealStandaloneWrite(ctx, lease)
+		assertDepErr(label+" SealStandaloneWrite", err)
 		assertDepErr(label+" UnsealClose", ts.UnsealClose(ctx, lease))
 		entry, _ := decodeControl("broken", 0, 1)
 		assertDepErr(label+" Consume", ts.Consume(ctx, lease, entry, TurnResult{Code: public.CodeInvalidPayload}))
@@ -322,6 +324,89 @@ func TestTurnStoreNilAndUnconfiguredGuardsDoNotPanic(t *testing.T) {
 
 		_, err = ts.FinishCancel(ctx, lease, "stop-1", TurnResult{Clock: 1})
 		assertDepErr(label+" FinishCancel", err)
+	}
+}
+
+func TestStandaloneSealSurvivesLeaseHandoff(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	queue := NewTurnStore(redistest.Connect(t).NewClient(t))
+	key := TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	c := TurnControl{MessageID: "form", ExpectedTurnClock: 2, SessionScoped: true, Payload: `{"expected_revert_clock":1}`}
+	if _, err := queue.AdmitControl(ctx, key, "", c); err != nil {
+		t.Fatal(err)
+	}
+	lease, acquired, err := queue.Acquire(ctx, key)
+	if err != nil || !acquired {
+		t.Fatalf("acquire: %t, %v", acquired, err)
+	}
+	first, fresh, err := queue.SealStandaloneWrite(ctx, lease)
+	if err != nil || !fresh || first.Cancel != nil || len(first.Pending) != 1 || first.Pending[0].Corrupted {
+		t.Fatalf("initial seal: fresh=%t view=%+v err=%v", fresh, first, err)
+	}
+	if wake, releaseErr := queue.Relinquish(ctx, lease, true); releaseErr != nil || !wake {
+		t.Fatalf("handoff: %t, %v", wake, releaseErr)
+	}
+	next, acquired, err := queue.Acquire(ctx, key)
+	if err != nil || !acquired {
+		t.Fatalf("takeover: %t, %v", acquired, err)
+	}
+	if err = queue.UnsealClose(ctx, lease); !errors.Is(err, ErrTurnLeaseLost) {
+		t.Fatalf("former owner unsealed the write: %v", err)
+	}
+	view, fresh, err := queue.SealStandaloneWrite(ctx, next)
+	if err != nil || fresh || len(view.Pending) != 1 || view.Pending[0] != first.Pending[0] {
+		t.Fatalf("inherited seal: fresh=%t view=%+v err=%v", fresh, view, err)
+	}
+	if err = queue.Cancel(ctx, key, c.MessageID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); !errors.Is(err, ErrTurnConflict) {
+		t.Fatalf("late stop bypassed seal: %v", err)
+	}
+	if more, finishErr := queue.Finish(ctx, next, view.Pending[0], TurnResult{}); finishErr != nil || more {
+		t.Fatalf("finish: %t, %v", more, finishErr)
+	}
+	c.ExpectedTurnClock++
+	if prior, lookupErr := queue.CheckAdmission(ctx, key, c); lookupErr != nil || !prior.Admitted || !prior.Consumed {
+		t.Fatalf("cross-turn receipt: %+v, %v", prior, lookupErr)
+	}
+	c.SessionScoped = false
+	if _, err = queue.CheckAdmission(ctx, key, c); !errors.Is(err, ErrTurnConflict) {
+		t.Fatalf("ordinary receipt accepted another turn: %v", err)
+	}
+	c.SessionScoped, c.Payload = true, `{"expected_revert_clock":2}`
+	if _, err = queue.CheckAdmission(ctx, key, c); !errors.Is(err, ErrTurnConflict) {
+		t.Fatalf("session receipt accepted another revision: %v", err)
+	}
+}
+
+func TestPreAckFailureDistinguishesInputFromControl(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	queue := NewTurnStore(redistest.Connect(t).NewClient(t))
+	for _, rejected := range []bool{false, true} {
+		key := TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+		c := TurnControl{MessageID: "head", Payload: `{}`}
+		if _, err := queue.AdmitControl(ctx, key, "", c); err != nil {
+			t.Fatal(err)
+		}
+		lease, acquired, err := queue.Acquire(ctx, key)
+		if err != nil || !acquired {
+			t.Fatalf("acquire: %t, %v", acquired, err)
+		}
+		if err = queue.Cancel(ctx, key, c.MessageID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
+			t.Fatal(err)
+		}
+		view, fresh, err := queue.SealStandaloneWrite(ctx, lease)
+		if err != nil || fresh || view.Cancel == nil || len(view.Pending) != 1 {
+			t.Fatalf("stop before seal: fresh=%t view=%+v err=%v", fresh, view, err)
+		}
+		result := TurnResult{InputRejected: rejected, Code: apperr.CodeRPCCanceled}
+		if more, finishErr := queue.Finish(ctx, lease, view.Pending[0], result); finishErr != nil || more {
+			t.Fatalf("finish: %t, %v", more, finishErr)
+		}
+		view, err = queue.Inspect(ctx, key)
+		if err != nil || view.Phase != "failed" || view.InputRejected != rejected || view.Active() {
+			t.Fatalf("input rejected=%t: view=%+v err=%v", rejected, view, err)
+		}
 	}
 }
 

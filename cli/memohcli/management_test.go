@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/cli/memohcli"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
@@ -24,6 +23,11 @@ func TestCustomerHelpKeepsGlobalFlags(t *testing.T) {
 			t.Errorf("expected one help entry for %s", name)
 		}
 	}
+	for _, name := range []string{"agent", "session", "provider", "schedule", "tool", "ask"} {
+		if app.Root.Find(name) != nil || strings.Contains(out.String(), "  "+name+" ") {
+			t.Errorf("management CLI exposes managed command %s", name)
+		}
+	}
 }
 
 func TestDirectCommandsStillResolveLoginEnvironment(t *testing.T) {
@@ -31,12 +35,12 @@ func TestDirectCommandsStillResolveLoginEnvironment(t *testing.T) {
 	svc := &fakeCustomerServer{}
 	srv := newTestServer(t, svc)
 	env := map[string]string{
-		"XDG_CONFIG_HOME":  t.TempDir(),
-		runtime.EnvProfile: "local",
-		runtime.EnvServer:  srv.URL,
-		runtime.EnvToken:   "mc_pat_test",
-		runtime.EnvTeam:    "tnt_test",
-		toolipc.SocketEnv:  "unused",
+		"XDG_CONFIG_HOME":    t.TempDir(),
+		runtime.EnvProfile:   "local",
+		runtime.EnvServer:    srv.URL,
+		runtime.EnvToken:     "mc_pat_test",
+		runtime.EnvTeam:      "tnt_test",
+		"MEMOHD_TOOL_SOCKET": "unused",
 	}
 	app := memohcli.NewApp()
 	app.Getenv = func(key string) string { return env[key] }

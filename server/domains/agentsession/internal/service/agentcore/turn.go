@@ -19,7 +19,7 @@ import (
 // PendingToolsHandler runs in the model reply transaction with the persisted snapshot clock.
 type PendingToolsHandler func(context.Context, db.WriteTx, time.Time, []domain.PendingToolCall) error
 
-// Turn shares the owner's scoped store and prefix cache across steps.
+// Turn shares the owner's scoped store across steps.
 // Each dispatch needs its own single-use model binding.
 type Turn struct {
 	Spec      domain.ProviderTurn
@@ -27,9 +27,6 @@ type Turn struct {
 	Store     *store.Store
 	Models    llm.ModelResolver
 	OnPending PendingToolsHandler
-	prefixMu  sync.Mutex
-	prefix    *string
-	prefixCwd *domain.WorkspaceCwd
 	stateMu   sync.Mutex
 	lastIndex int64
 	lastState domain.AgentState
@@ -64,31 +61,6 @@ func NewTurn(turn domain.ProviderTurn, tx db.TenantTransactor, owned *store.Stor
 // SameCwd compares workspace bindings by value, not loader argument identity.
 func SameCwd(a, b *domain.WorkspaceCwd) bool {
 	return a == b || a != nil && b != nil && *a == *b
-}
-
-// ContextPrefix caches instructions only while the workspace directory still matches.
-func (r *Turn) ContextPrefix(ctx context.Context, cwd *domain.WorkspaceCwd) (string, error) {
-	if r.Spec.LoadPrefix == nil {
-		return "", nil
-	}
-	r.prefixMu.Lock()
-	defer r.prefixMu.Unlock()
-	if r.prefix != nil && SameCwd(r.prefixCwd, cwd) {
-		return *r.prefix, nil
-	}
-	// A concurrent step can still hold an older settings snapshot. Cache
-	// the directory by value, independently of the pointer given to the loader.
-	var key *domain.WorkspaceCwd
-	if cwd != nil {
-		key = new(*cwd)
-		cwd = new(*cwd)
-	}
-	value, err := r.Spec.LoadPrefix(ctx, cwd)
-	if err != nil {
-		return "", err
-	}
-	r.prefixCwd, r.prefix = key, &value
-	return value, nil
 }
 
 // RecordState saves the authoritative post-commit state returned by PostgreSQL so the runner

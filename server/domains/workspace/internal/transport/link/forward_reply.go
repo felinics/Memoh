@@ -61,6 +61,7 @@ func (call holderCall) successReply(reply holderReply) (*forwardingv1.Reply, err
 		if e.Availability != public.Online {
 			return nil, process.ErrCommandUnreadable
 		}
+		body.Cli = reply.CLI
 		body.Result = &forwardingv1.Reply_Environment{Environment: &workspacev1.Environment{
 			Availability: workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE,
 			Os:           e.OS, Arch: e.Arch, Files: e.Files, Process: e.Process, Pty: e.PTY,
@@ -121,7 +122,14 @@ func openReply(keys *crypto.Keyring, call holderCall, sealed *forwardingv1.Seale
 	if err := openPayload(keys, sealed, call.replyBinding(binding), &body); err != nil {
 		return holderReply{}, err
 	}
-	reply := holderReply{Status: "ok"}
+	return call.decodeReply(&body)
+}
+
+func (call holderCall) decodeReply(body *forwardingv1.Reply) (holderReply, error) {
+	if body.GetCli() && body.GetEnvironment() == nil {
+		return holderReply{}, process.ErrCommandUnreadable
+	}
+	reply := holderReply{Status: "ok", CLI: body.GetCli()}
 	switch result := body.GetResult().(type) {
 	case *forwardingv1.Reply_Failure:
 		if result.Failure != statusNotFound && holderErrors[result.Failure] == nil {

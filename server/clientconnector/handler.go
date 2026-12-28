@@ -14,13 +14,16 @@ func (h handler) WorkspaceCapabilities(ctx context.Context, req *operationsv1.Wo
 	if err := checkRequest(ctx, req, ok); err != nil {
 		return nil, err
 	}
+	binding.IncludeContext = req.GetIncludeContext()
 	caps, err := h.operations.WorkspaceCapabilities(ctx, binding)
 	if err != nil {
 		return nil, serviceFailure(err, unavailable)
 	}
-	return &operationsv1.WorkspaceCapabilitiesResponse{Binding: req.GetBinding(), Capabilities: &operationsv1.Capabilities{
-		CanStart: caps.CanStart, CanInspect: caps.CanInspect, CanReadOutput: caps.CanReadOutput, CanStop: caps.CanStop, CanWriteStdin: caps.CanWriteStdin, CanPatch: caps.CanPatch,
-	}}, nil
+	wire := encodeCapabilities(caps, binding.IncludeContext)
+	if wire == nil {
+		return nil, unavailable()
+	}
+	return &operationsv1.WorkspaceCapabilitiesResponse{Binding: req.GetBinding(), Capabilities: wire}, nil
 }
 
 func (h handler) StartExecution(ctx context.Context, req *operationsv1.StartExecutionRequest) (*operationsv1.StartExecutionResponse, error) {

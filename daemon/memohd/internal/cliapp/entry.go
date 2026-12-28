@@ -17,14 +17,14 @@ import (
 )
 
 // Run dispatches the client core without giving the temporary tool entry
-// access to service operations, daemon configuration or machine credentials.
+// access to user profiles, service operations, daemon configuration or machine credentials.
 func Run(args []string, stdout, stderr io.Writer) int {
 	command := ""
 	if len(args) != 0 {
 		command = args[0]
 	}
-	if _, restricted := os.LookupEnv(toolipc.SocketEnv); restricted || toolAlias() || command == "tool" {
-		return runTool(args, stdout, stderr)
+	if _, restricted := os.LookupEnv(toolipc.SocketEnv); restricted || toolAlias() || command == "tool" || command == "ask" {
+		return toolclient.RunRoot(context.Background(), args, os.Stdin, stdout, stderr)
 	}
 	// Held processes must reach the release gate before normal startup.
 	if command == proc.LaunchCommand {
@@ -33,7 +33,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	switch command {
 	case "daemon":
 		return daemonCommand(args[1:], stdout, stderr)
-	case "version":
+	case "version", "--version":
 		return version(args[1:], stdout, stderr)
 	default:
 		return runDaemon(args, os.Stdin, stderr, os.LookupEnv)
@@ -75,15 +75,7 @@ func toolAlias() bool {
 	return strings.EqualFold(name, "memoh") || strings.EqualFold(name, "memoh.exe")
 }
 
-// RunTool is the tool-only fallback for hosts without a memoh installation.
+// RunTool handles the temporary memoh entry independently of personal clients.
 func RunTool(args []string) int {
-	return runTool(args, os.Stdout, os.Stderr)
-}
-
-func runTool(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "tool" {
-		_, _ = fmt.Fprintln(stderr, "Usage: memoh tool <command>")
-		return clikit.ExitUsage
-	}
-	return toolclient.Run(context.Background(), args[1:], os.Stdin, stdout, stderr)
+	return toolclient.RunRoot(context.Background(), args, os.Stdin, os.Stdout, os.Stderr)
 }

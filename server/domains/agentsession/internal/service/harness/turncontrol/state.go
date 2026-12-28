@@ -61,15 +61,16 @@ func ProjectPhase(state domain.AgentState) WatchdogAgentPhase {
 	}
 }
 
-// HasRunnableInput excludes notes, invalid entries and recovery itself. Only an
+// HasRunnableInput excludes notes, form creation, invalid entries and recovery itself. Only an
 // admitted follow-up may outlive its predecessor's turn clock.
 func HasRunnableInput(pending []store.TurnControl, session domain.Session) bool {
 	for _, c := range pending {
 		in, system, err := DecodeTurnControl(c)
-		if err != nil || system || in.Command != nil && in.Command.Kind == CommandProgress {
+		if err != nil || system || !in.MatchesManagedRevision(session.RevertClock) ||
+			in.Command != nil && (in.Command.Kind == CommandProgress || in.Command.Kind == CommandCreateAsk) {
 			continue
 		}
-		if in.Predecessor != "" || c.ExpectedTurnClock == session.TurnClock {
+		if in.IsFollowUp() || c.ExpectedTurnClock == session.TurnClock {
 			return true
 		}
 	}

@@ -20,6 +20,9 @@ import (
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
@@ -134,6 +137,65 @@ func TestRejectInvalidOrLateWorkspaceBinding(t *testing.T) {
 	}
 }
 
+func TestPATCannotOpenConversationBeforeAdmission(t *testing.T) {
+	t.Parallel()
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	id := workspace.NewWorkspaceID().String()
+	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
+	svc := New(nil, nil, nil, nil, nil)
+	for _, input := range []*op.InputCommand{
+		{Text: "start", ProviderID: llm.NewProviderID()},
+		{Text: "start", ProviderID: llm.NewProviderID(), WorkspaceID: &id},
+		{Text: "start", ProviderID: llm.NewProviderID(), WorkingDirectory: new(".")},
+		{Text: "start", ProviderID: llm.NewProviderID(), WorkspaceID: &id, WorkingDirectory: new("project")},
+	} {
+		got, err := svc.SubmitControl(pat, op.Submission{
+			TenantID: tenant, ActorID: actor, ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String(), Action: input,
+		})
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		if got != (op.Admission{}) {
+			t.Fatalf("PAT input returned a receipt: %+v", got)
+		}
+	}
+}
+
+func TestPendingOpeningRejectsPATCancellation(t *testing.T) {
+	t.Parallel()
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	ctx := customerContext(t.Context(), tenant, actor)
+	pat := patContext(t.Context(), tenant, actor)
+	pool := dbtest.NewFakeTransactor()
+	svc := New(pool, store.New(), turns, func(context.Context, domain.WakeupRequest) error {
+		t.Fatal("PAT cancellation dispatched work")
+		return nil
+	}, nil)
+	for _, cwd := range []*domain.WorkspaceCwd{nil, {EnvironmentID: workspace.NewWorkspaceID().String(), Path: "."}} {
+		conversation, message := uuid.NewV7(), uuid.NewV7().String()
+		key, _, err := svc.target(ctx, tenant, actor, conversation.String(), message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := &domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "model", Cwd: cwd}
+		raw, err := json.Marshal(turncontrol.Input{Text: "start", Settings: settings, Actor: actor, Conversation: conversation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: message, Payload: string(raw)}); err != nil {
+			t.Fatal(err)
+		}
+		err = svc.StopTurn(pat, tenant, actor, conversation.String(), message, nil)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		view, err := turns.Inspect(ctx, key)
+		if err != nil || view.Cancel != nil || len(view.Pending) != 1 || view.Pending[0].MessageID != message || view.Pending[0].Payload != string(raw) {
+			t.Fatalf("PAT disturbed pending opening: %+v, %v", view, err)
+		}
+	}
+	if len(pool.ReadCalls)+len(pool.WriteCalls) != 0 {
+		t.Fatal("PAT cancellation reached storage")
+	}
+}
+
 func TestRetryUsesOriginalInputBeforeResolvingTarget(t *testing.T) {
 	t.Parallel()
 	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
@@ -214,6 +276,152 @@ func TestRetryUsesOriginalInputBeforeResolvingTarget(t *testing.T) {
 	}
 }
 
+func TestAnswerBindsSubmissionClockOnlyToQueuedCopy(t *testing.T) {
+	t.Parallel()
+	answer := &op.AnswerCommand{AskID: 1, ExpectedTurnClock: 99, Response: op.AskResponse{
+		Answers: map[string]op.QuestionAnswer{"q": {Skipped: true}},
+	}}
+	cmd, err := newSubmission("answer", 3, answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.encodeInput(turncontrol.Input{Answer: cmd.answer}); err != nil {
+		t.Fatal(err)
+	}
+	var queued turncontrol.Input
+	if err = json.Unmarshal([]byte(cmd.control.Payload), &queued); err != nil {
+		t.Fatal(err)
+	}
+	if answer.ExpectedTurnClock != 99 || queued.Answer == nil || queued.Answer.ExpectedTurnClock != 3 {
+		t.Fatal("admission changed the caller's answer or trusted its nested clock")
+	}
+	answer.ExpectedTurnClock = 0
+	retry, err := newSubmission("answer", 3, answer)
+	if err != nil || retry.control.Intent != cmd.control.Intent {
+		t.Fatal("nested clock changed receipt identity")
+	}
+}
+
+func TestAnswerRetryRequiresSameOwnerTurnAndResponse(t *testing.T) {
+	t.Parallel()
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	ctx := customerContext(t.Context(), tenant, actor)
+	pool := dbtest.NewFakeTransactor()
+	pool.InjectError = errors.New("revision unavailable")
+	wakes := 0
+	svc := New(pool, store.New(), turns, func(context.Context, domain.WakeupRequest) error {
+		wakes++
+		return nil
+	}, nil)
+	answer := &op.AnswerCommand{AskID: 1, Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{
+		"z": {Skipped: true}, "a": {UserNote: new("original")},
+	}}}
+	req := op.Submission{
+		TenantID: tenant, ActorID: actor, ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String(),
+		ExpectedTurnClock: 3, Action: answer,
+	}
+	key, id, err := svc.target(ctx, tenant, actor, req.ConversationID, req.MessageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := newSubmission(id, req.ExpectedTurnClock, answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = first.encodeInput(turncontrol.Input{Answer: first.answer}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = turns.AdmitControl(ctx, key, "", first.control); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.SubmitControl(patContext(t.Context(), tenant, actor), req)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeCustomerOnly)
+	answer.Response.Answers = map[string]op.QuestionAnswer{"a": {UserNote: new("original")}, "z": {Skipped: true}}
+	req.ExpectedTurnClock++
+	_, err = svc.SubmitControl(ctx, req)
+	_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+	req.ExpectedTurnClock--
+	answer.ExpectedRevertClock++
+	_, err = svc.SubmitControl(ctx, req)
+	_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+	answer.ExpectedRevertClock--
+	answer.Response.Answers["a"] = op.QuestionAnswer{UserNote: new("different")}
+	_, err = svc.SubmitControl(ctx, req)
+	_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+	if wakes != 0 || len(pool.ReadCalls)+len(pool.WriteCalls) != 0 {
+		t.Fatal("retry bypassed receipt identity or authorization")
+	}
+	answer.Response.Answers["a"] = op.QuestionAnswer{UserNote: new("original")}
+	if got, err := svc.SubmitControl(ctx, req); !errors.Is(err, pool.InjectError) || got != (op.Admission{}) ||
+		len(pool.ReadCalls) != 1 || pool.ReadCalls[0] != tenant || len(pool.WriteCalls) != 0 || wakes != 0 {
+		t.Fatal("an unverifiable receipt must not authorize a wakeup")
+	}
+
+	pg := conversationPool(t)
+	t.Run("receipt checks only the current revision", func(t *testing.T) {
+		// No form or provider exists here. Revalidating either, or matching
+		// the live turn instead of the admitted clock, would reject this retry.
+		checked := New(pg, svc.store, turns, svc.enqueue, nil)
+		var current domain.Session
+		if err := pg.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
+			var err error
+			current, _, err = svc.store.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{TenantID: tenant, ID: key.SessionID},
+				[]store.CommitInput{{Payload: domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "model"}}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := op.Admission{ConversationID: req.ConversationID, MessageID: id}
+		if got, err := checked.SubmitControl(ctx, req); err != nil || got != want || wakes != 1 {
+			t.Fatalf("exact retry: %+v, %v, wakes=%d", got, err, wakes)
+		}
+		if err := pg.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
+			_, err := svc.store.RevertTo(ctx, tx, store.RevertToParams{
+				TenantID: tenant, SessionID: key.SessionID, Fence: current.Fence(), TargetCommitIndex: 1,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := checked.SubmitControl(ctx, req)
+		_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+		wake, err := checked.finishAdmission(ctx, key, "", first, store.ErrTurnConflict)
+		_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+		if got != (op.Admission{}) || wake || wakes != 1 {
+			t.Fatal("a receipt from an earlier revision authorized a wakeup")
+		}
+	})
+}
+
+func TestStandaloneWritesDoNotAcquireAPredecessor(t *testing.T) {
+	t.Parallel()
+	svc := &Operator{}
+	create := &op.CreateAskCommand{Form: op.AskForm{Questions: []op.AskQuestion{{ID: "q", Question: "Continue?"}}}}
+	for _, tc := range []struct {
+		action op.Command
+		owner  string
+	}{
+		{&op.ProgressCommand{Text: "working"}, ""},
+		{create, ""},
+		{create, uuid.NewV7().String()},
+	} {
+		cmd, err := newSubmission(uuid.NewV7().String(), 1, tc.action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original := cmd.control
+		adm := store.ExistingSessionAdmission{Session: domain.Session{TurnClock: 1, TurnOpen: tc.owner != ""}}
+		if err = svc.prepareExistingFromAdmission(t.Context(), uuid.NewV7(), adm, tc.owner, &cmd); err != nil {
+			t.Fatal(err)
+		}
+		in, system, err := turncontrol.DecodeTurnControl(cmd.control)
+		if err != nil || system || in.Predecessor != "" || cmd.control != original {
+			t.Fatalf("%T acquired an owner or changed identity: %v", tc.action, err)
+		}
+	}
+}
+
 func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	t.Parallel()
 	client := redistest.Connect(t).NewClient(t)
@@ -272,6 +480,11 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 			if encodeErr := cmd.encodeInput(turncontrol.Input{Text: cmd.input.Text, Predecessor: state.Current}); encodeErr != nil {
 				t.Fatal(encodeErr)
 			}
+		} else {
+			adm := store.ExistingSessionAdmission{Session: domain.Session{TurnClock: 1, TurnOpen: true}}
+			if prepareErr := reader.prepareExistingFromAdmission(ctx, tenant, adm, state.Current, &cmd); prepareErr != nil {
+				t.Fatal(prepareErr)
+			}
 		}
 		if _, queueErr := turns.AdmitControl(ctx, key, state.Current, cmd.control); queueErr != nil {
 			t.Fatal(queueErr)
@@ -289,7 +502,12 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 		}
 		checkPage(id, owner, 1, false)
 	}
-	if err = turns.Consume(ctx, lease, queuedClient(t, turns, lease, note.MessageID), store.TurnResult{}); err != nil {
+	queuedNote := queuedClient(t, turns, lease, note.MessageID)
+	progress, system, decodeErr := turncontrol.DecodeTurnControl(queuedNote)
+	if decodeErr != nil || system || progress.Predecessor != owner || progress.IsFollowUp() || progress.IsInput() {
+		t.Fatalf("active progress lost its owner or became user input: %v", decodeErr)
+	}
+	if err = turns.Consume(ctx, lease, queuedNote, store.TurnResult{}); err != nil {
 		t.Fatal(err)
 	}
 	checkPage(note.MessageID, note.MessageID, 0, true)
@@ -322,6 +540,16 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	writer := New(dbtest.NewFakeTransactor(), store.New(), turns, func(context.Context, domain.WakeupRequest) error {
 		return errors.New("already consumed input must not wake another turn")
 	}, nil)
+	retryNote := op.Submission{
+		TenantID: tenant, ActorID: actor, ConversationID: conversation, MessageID: note.MessageID,
+		ExpectedTurnClock: 1, Action: &op.ProgressCommand{Text: input.Text},
+	}
+	if got, retryErr := writer.SubmitControl(ctx, retryNote); retryErr != nil || got.MessageID != note.MessageID {
+		t.Fatalf("progress retry after owner finished: %+v, %v", got, retryErr)
+	}
+	retryNote.Action = &op.ProgressCommand{Text: "changed"}
+	_, err = writer.SubmitControl(ctx, retryNote)
+	_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
 	req := op.Submission{TenantID: tenant, ActorID: actor, ConversationID: conversation, MessageID: joined.MessageID, ExpectedTurnClock: 1, Action: input}
 	if got, retryErr := writer.SubmitControl(ctx, req); retryErr != nil || got.MessageID != joined.MessageID {
 		t.Fatalf("lost predecessor after finish: %+v, %v", got, retryErr)

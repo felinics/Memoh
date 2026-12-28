@@ -45,6 +45,10 @@ type ClientConfig struct {
 	Timeout time.Duration
 	// Transport overrides the underlying round tripper (tests).
 	Transport http.RoundTripper
+	// HTTPClient supplies the HTTP policy instead of Timeout and Transport.
+	// Its timeout (including zero), redirect policy and cookie jar are retained.
+	// Configured headers override request defaults when using this client.
+	HTTPClient *http.Client
 	// ResponseRecorder optionally receives ResponseMeta after every HTTP round trip.
 	ResponseRecorder func(ResponseMeta)
 }
@@ -75,7 +79,9 @@ type metaRecorder struct {
 
 type headerTransport struct {
 	next       http.RoundTripper
+	origin     string
 	headers    map[string]string
+	override   bool
 	recorder   *metaRecorder
 	onResponse func(ResponseMeta)
 }
@@ -114,17 +120,24 @@ type ErrorReport struct {
 	ExitCode int `json:"exit_code"`
 }
 
-// NewRPC validates cfg and constructs an RPC client.
+// NewRPC validates cfg and binds the RPC and HTTP clients to the server origin.
 func NewRPC(cfg ClientConfig) (*RPC, error) {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-	u, err := url.Parse(base)
-	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
+	origin, ok := ServerOrigin(base)
+	if !ok {
 		return nil, ConfigWithHint(
-			fmt.Sprintf("invalid server URL %q", cfg.BaseURL),
-			"provide a full http:// or https:// URL",
+			"invalid server URL",
+			"provide a full http:// or https:// URL without embedded credentials, query, or fragment",
 		)
 	}
-	inner := cfg.Transport
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Transport: cfg.Transport, Timeout: cfg.Timeout}
+		if client.Timeout <= 0 {
+			client.Timeout = defaultRPCTimeout
+		}
+	}
+	inner := client.Transport
 	if inner == nil {
 		inner = http.DefaultTransport
 	}
@@ -139,15 +152,15 @@ func NewRPC(cfg ClientConfig) (*RPC, error) {
 	if cfg.UserAgent != "" {
 		headers[headerUserAgent] = cfg.UserAgent
 	}
-	timeout := cfg.Timeout
-	if timeout <= 0 {
-		timeout = defaultRPCTimeout
-	}
 	hc := &http.Client{
-		Timeout: timeout,
+		Timeout:       client.Timeout,
+		CheckRedirect: client.CheckRedirect,
+		Jar:           client.Jar,
 		Transport: &headerTransport{
 			next:       inner,
+			origin:     origin,
 			headers:    headers,
+			override:   cfg.HTTPClient != nil,
 			recorder:   rec,
 			onResponse: cfg.ResponseRecorder,
 		},
@@ -192,9 +205,17 @@ func (m *metaRecorder) get() ResponseMeta {
 }
 
 func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Check the actual destination on every hop, including redirects and direct
+	// HTTP calls. A request may already carry credentials before injection.
+	if !t.matchesOrigin(req) {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, Configf("refusing cross-origin RPC request")
+	}
 	clone := req.Clone(req.Context())
 	for k, v := range t.headers {
-		if v != "" && clone.Header.Get(k) == "" {
+		if v != "" && (t.override || clone.Header.Get(k) == "") {
 			clone.Header.Set(k, v)
 		}
 	}
@@ -214,6 +235,23 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+func (t *headerTransport) matchesOrigin(req *http.Request) bool {
+	u := req.URL
+	if u == nil || u.User != nil || u.Opaque != "" {
+		return false
+	}
+	target := url.URL{Scheme: u.Scheme, Host: u.Host}
+	if origin, ok := ServerOrigin(target.String()); !ok || origin != t.origin {
+		return false
+	}
+	if req.Host != "" && req.Host != u.Host {
+		target.Host = req.Host
+		origin, ok := ServerOrigin(target.String())
+		return ok && origin == t.origin
+	}
+	return true
+}
+
 // NewErrorReport builds an ErrorReport from err and the most recent response metadata.
 func NewErrorReport(err error, meta ResponseMeta) ErrorReport {
 	rep := ErrorReport{
@@ -230,6 +268,11 @@ func NewErrorReport(err error, meta ResponseMeta) ErrorReport {
 	if ce, ok := errors.AsType[*ConfigError](err); ok {
 		rep.Code = errCodeConfig
 		rep.Hint = ce.Hint
+		// net/http wraps transport errors with the destination URL, which may
+		// contain sensitive redirect parameters. Report only the local refusal.
+		if _, wrapped := errors.AsType[*url.Error](err); wrapped {
+			return ErrorReport{Code: errCodeConfig, Message: ce.Message, Hint: ce.Hint, ExitCode: ExitConfig}
+		}
 	}
 	ce, ok := errors.AsType[*connect.Error](err)
 	if !ok {

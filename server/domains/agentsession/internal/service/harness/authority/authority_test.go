@@ -37,6 +37,9 @@ func TestExecutionToolArguments(t *testing.T) {
 		`{"script":"pwd","yield_time_ms":1,"name":"dir"}`: {Script: "pwd", Name: "dir", YieldTimeMS: 1},
 		`{"script":"pwd","yield_time_ms":30000}`:          {Script: "pwd", YieldTimeMS: 30_000},
 		`{"script":"env","env":{"FOO":"bar","EMPTY":""}}`: {Script: "env", Env: map[string]string{"FOO": "bar", "EMPTY": ""}, YieldTimeMS: 10_000},
+		`{"script":"env","env":{"MEMOH_SERVER":"https://example.org","MEMOH_TENANT":"selected","MEMOH_TEAM":"team"}}`: {
+			Script: "env", Env: map[string]string{"MEMOH_SERVER": "https://example.org", "MEMOH_TENANT": "selected", "MEMOH_TEAM": "team"}, YieldTimeMS: 10_000,
+		},
 	} {
 		if args, err := ParseStart(jsontext.Value(raw)); err != nil || !reflect.DeepEqual(args, want) {
 			t.Errorf("start %s: %+v, %v", raw, args, err)
@@ -47,6 +50,9 @@ func TestExecutionToolArguments(t *testing.T) {
 		`{"script":"x","env":null}`, `{"script":"x","env":{"":"v"}}`, `{"script":"x","env":{"A=B":"v"}}`,
 		`{"script":"x","env":{"A":null}}`, `{"script":"x","env":{"A":"x\u0000"}}`, `{"script":"x","env":{"A\u0000":"v"}}`,
 		`{"script":"x","env":[]}`, `{"script":"x","env":{"A":"1","A":"2"}}`,
+		`{"script":"x","env":{"Path":"a","PATH":"b"}}`, `{"script":"x","env":{"memohd_tool_socket":"x"}}`,
+		`{"script":"x","env":{"MEMOH_TOKEN":"x"}}`, `{"script":"x","env":{"Memoh_Config":"x"}}`,
+		`{"script":"x","env":{"memoh_profile":"x"}}`, `{"script":"x","env":{"memoh_NO_PROFILE":"0"}}`,
 		`{"script":"x","timeout":null}`, `{"script":"x","timeout":-1}`, `{"script":"x","timeout":0.5}`,
 		`{"script":"x","timeout":1}`, `{"script":"x","wait_seconds":1}`, `{"script":"x","offset":0}`,
 		`{"script":"x","stdout_offset":0}`, `{"script":"x","stderr_offset":0}`,

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/felinics/memoh/v2/server/policy"
 )
 
 const binaryHygieneRequireIntegrationEnv = "MEMOH_REQUIRE_INTEGRATION"
@@ -83,7 +85,7 @@ func TestDiscoverOSSProductionBinaries(t *testing.T) {
 		for _, target := range targets {
 			gotPkgs = append(gotPkgs, target.pkg)
 		}
-		for _, want := range []string{"./cli/memoh", "./daemon/memohd", "./server/cmd/memoh-oss"} {
+		for _, want := range []string{"./cli/memoh", "./cli/memohctl", "./daemon/launcher", "./daemon/memohd", "./server/cmd/memoh-oss"} {
 			if !slices.Contains(gotPkgs, want) {
 				t.Errorf("expected discovered live OSS binaries %v to include %q", gotPkgs, want)
 			}
@@ -98,6 +100,7 @@ func TestDiscoverOSSProductionBinaries(t *testing.T) {
 
 		dir := t.TempDir()
 		writeFixtureFile(t, dir, "cli/memoh/main.go", "package main\nfunc main() {}\n")
+		writeFixtureFile(t, dir, "cli/memohctl/main.go", "package main\nfunc main() {}\n")
 		writeFixtureFile(t, dir, "cli/clikit/kit.go", "package clikit\n")
 		writeFixtureFile(t, dir, "cli/memohcli/app.go", "package memohcli\n")
 		writeFixtureFile(t, dir, "cli/helper/helper_test.go", "package main\n")
@@ -126,6 +129,7 @@ func TestDiscoverOSSProductionBinaries(t *testing.T) {
 		}
 		wantPkgs := []string{
 			"./cli/memoh",
+			"./cli/memohctl",
 			"./daemon/memohd",
 			"./server/cmd/memoh-oss",
 			"./server/cmd/worker",
@@ -258,6 +262,35 @@ func TestOSSBannedDevSymbolMatcher(t *testing.T) {
 	}
 }
 
+func TestCLIBinaryBoundaries(t *testing.T) {
+	t.Parallel()
+	const (
+		managed = "0000000100001000 T " + ossModulePath + "/cli/toolclient.RunRoot\n"
+		user    = "0000000100002000 T " + ossModulePath + "/cli/memohcli.NewApp\n"
+		store   = "0000000100003000 T " + ossModulePath + "/cli/clikit.(*Store).Load\n"
+		config  = "0000000100004000 T " + ossModulePath + "/cli/clikit.NewStore\n"
+	)
+	for _, tc := range []struct {
+		pkg, symbols string
+		reject       bool
+	}{
+		{"./cli/memoh", managed, false},
+		{"./cli/memoh", "0000000100001000 T main.main\n", true},
+		{"./cli/memoh", managed + user, true},
+		{"./cli/memoh", managed + store, true},
+		{"./cli/memoh", managed + config, true},
+		{"./cli/memohctl", user + store, false},
+		{"./cli/memohctl", user + managed, true},
+		{"./daemon/memohd", managed + store, false},
+		{"./daemon/memohd", managed + user, true},
+		{"./daemon/launcher", managed, true},
+	} {
+		if err := policy.CheckCLISymbols(tc.pkg, tc.symbols); (err != nil) != tc.reject {
+			t.Errorf("%s symbols %q: reject=%t, got %v", tc.pkg, tc.symbols, tc.reject, err)
+		}
+	}
+}
+
 func assertOSSBinaryHasNoDevSymbols(t *testing.T, name, pkg string) {
 	t.Helper()
 
@@ -287,6 +320,9 @@ func assertOSSBinaryHasNoDevSymbols(t *testing.T, name, pkg string) {
 		t.Fatalf("go tool nm returned 0 symbols for %s", pkg)
 	}
 
+	if err := policy.CheckCLISymbols(pkg, output); err != nil {
+		t.Fatal(err)
+	}
 	if hits := matchBannedDevSymbols(output, ossBannedDevSymbolPatterns); len(hits) > 0 {
 		t.Fatalf("production binary %s contains %d banned dev-only symbol(s):\n  %s", pkg, len(hits), strings.Join(hits, "\n  "))
 	}

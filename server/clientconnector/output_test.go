@@ -145,7 +145,7 @@ func TestWorkspaceOperationsRejectUnboundOutputReplies(t *testing.T) {
 	unknown := []byte{0x50, 1}
 	for name, change := range map[string]func(*operationsv1.ReadOutputResponse){
 		"oversized response": func(r *operationsv1.ReadOutputResponse) {
-			r.GetExecution().ProtoReflect().SetUnknown(bytes.Repeat([]byte{0x20, 0}, 16<<10))
+			r.GetExecution().ProtoReflect().SetUnknown(bytes.Repeat([]byte{0x20, 0}, 1<<20))
 		},
 		"missing stdout":  func(r *operationsv1.ReadOutputResponse) { r.Output.Stdout = nil },
 		"other execution": func(r *operationsv1.ReadOutputResponse) { r.Read.ExecutionId = testOperation().ExecutionID.String() },

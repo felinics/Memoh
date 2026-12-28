@@ -25,6 +25,19 @@ type controlOutcome struct {
 	clearsRecovery bool
 }
 
+// Only the form store can certify that this delivery exceeds a fixed limit.
+// The same code from a tool budget or a transient resource failure is not a receipt.
+type askLimitError struct{ error }
+
+func (e askLimitError) Unwrap() error { return e.error }
+
+func askWriteError(err error) error {
+	if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindResourceExhausted && ae.Code == public.CodeToolLimit {
+		return askLimitError{err}
+	}
+	return err
+}
+
 func controlRejection(decision *domain.CommitRecord) string {
 	rejection, _ := decision.Payload.(domain.DiagnosticLogPayload)
 	return rejection.Code
@@ -34,10 +47,31 @@ func joinsTurn(cmd turncontrol.Command) bool {
 	return cmd.Kind == turncontrol.CommandResume || cmd.Resume != nil && *cmd.Resume
 }
 
-// Follow-ups can outlive their predecessor. A command can only cross its
-// admission clock if it opened this turn itself or already has a decision.
+// Form creation is revision-bound. A managed note also follows its original
+// message across lease changes, but never into a different conversation turn.
 func (t *turn) staleCommand(c store.TurnControl, in turncontrol.Input) bool {
-	return in.Command != nil && (t.scope == store.ScopeSystem || c.MessageID != t.messageID) && c.ExpectedTurnClock != t.session.TurnClock
+	return in.Command != nil && in.Command.Kind != turncontrol.CommandCreateAsk &&
+		(t.scope == store.ScopeSystem || c.MessageID != t.messageID) && c.ExpectedTurnClock != t.session.TurnClock &&
+		!t.carriesManagedProgress(c, in)
+}
+
+func (t *turn) carriesManagedProgress(c store.TurnControl, in turncontrol.Input) bool {
+	if in.Command.Kind != turncontrol.CommandProgress || in.ManagedRevertClock == nil || *in.ManagedRevertClock != t.session.RevertClock ||
+		in.Predecessor == "" || in.Predecessor != t.messageID || c.Scope != store.ScopeClient || t.scope != store.ScopeClient {
+		return false
+	}
+	view := t.controls()
+	return view.Running && view.Scope == store.ScopeClient && view.MessageID == in.Predecessor &&
+		t.reacquiredClientClock(view.ActiveTarget, c.ExpectedTurnClock)
+}
+
+// The first Ack publishes the lower bound. A takeover keeps that bound
+// while publishing the new fence; the note must predate this acquisition.
+func (t *turn) reacquiredClientClock(active *store.InternalTurnTarget, expected int64) bool {
+	return t.baseline.TurnOpen && customerTurnOpen(t.session) && active != nil &&
+		t.baseline.RevertClock == t.session.RevertClock && active.RevertClock == t.session.RevertClock &&
+		active.TurnClock == t.session.TurnClock && active.OriginTurnClock > 0 &&
+		active.OriginTurnClock <= expected && expected <= t.baseline.TurnClock && t.baseline.TurnClock < active.TurnClock
 }
 
 func staleReceipt(cmd turncontrol.Command, decision *domain.CommitRecord) (string, bool) {
@@ -62,17 +96,20 @@ func (t *turn) consume(ctx context.Context, machine domain.AgentStateMachine, c 
 		}
 		return t.consumeReceipt(ctx, c, "")
 	}
-	return t.consumeCustomerControl(ctx, c, in, state)
+	return t.consumeCustomerControl(ctx, c, in)
 }
 
-func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, in turncontrol.Input, state domain.AgentState) error {
+func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, in turncontrol.Input) error {
 	if t.staleCommand(c, in) {
-		decision, err := t.readControl(ctx, c.MessageID, in.Command.Kind)
+		decision, err := t.readControl(ctx, c.MessageID, in)
 		if err != nil {
+			if in.ManagedRevertClock != nil && controlErrorCode(ctx, in.Command, err) == public.CodeClockConflict {
+				return t.receipt(ctx, c, public.CodeClockConflict, false)
+			}
 			return handoff{err}
 		}
 		code, join := staleReceipt(*in.Command, decision)
-		return t.receipt(ctx, c, code, join, state)
+		return t.receipt(ctx, c, code, join)
 	}
 	outcome, err := t.applyControl(ctx, c, in)
 	var code string
@@ -85,7 +122,7 @@ func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, 
 	if outcome.clearsRecovery {
 		t.recovering = false
 	}
-	if err := t.receipt(ctx, c, code, outcome.join, state); err != nil {
+	if err := t.receipt(ctx, c, code, outcome.join); err != nil {
 		return err
 	}
 	t.activeCompact = store.CancelCommand{}
@@ -203,32 +240,69 @@ func (t *turn) applyRecoveryResumeControl(
 	return nil
 }
 
+func (t *turn) inputCommits(ctx context.Context, tx db.Tx, current domain.Session, id string, in turncontrol.Input) ([]store.CommitInput, error) {
+	if in.Answer != nil {
+		commits, err := t.store.AnswerCommits(ctx, tx, current, id, in.Answer)
+		return commits, askWriteError(err)
+	}
+	return statemachine.UserMessageCommits(id, in.Text, in.Settings), nil
+}
+
+// Check the delivery in the same transaction as the input, progress note or
+// prior decision. LockTurn also pins this revision in the model writer's fence.
+func (t *turn) lockedInput(ctx context.Context, in turncontrol.Input, fn func(context.Context, db.Tx, domain.Session) error) error {
+	return t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+		if !in.MatchesManagedRevision(current.RevertClock) {
+			return turncontrol.Conflict()
+		}
+		return fn(ctx, tx, current)
+	})
+}
+
+func (t *turn) appendInput(ctx context.Context, id string, in turncontrol.Input) (controlOutcome, error) {
+	var (
+		settledAwaits []domain.PendingToolCall
+		commitIndex   int64
+	)
+	err := t.lockedInput(ctx, in, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+		// A lost Join can leave an already answered form at the queue head.
+		if in.Answer != nil {
+			if done, err := t.store.CheckAskSource(ctx, tx, current, id, in.Answer); err != nil || done {
+				return err
+			}
+		}
+		commits, appendErr := t.inputCommits(ctx, tx, current, id, in)
+		if appendErr != nil {
+			return appendErr
+		}
+		settledAwaits, commitIndex, appendErr = statemachine.AppendInputTx(ctx, tx, t.store, current, commits)
+		return appendErr
+	})
+	if err != nil {
+		return controlOutcome{}, err
+	}
+	t.deleteWaitListeners(ctx, settledAwaits...)
+	if err := t.emitInterruptedAwaits(ctx, settledAwaits, commitIndex); err != nil {
+		return controlOutcome{}, handoff{err}
+	}
+	return controlOutcome{join: true, clearsRecovery: true}, nil
+}
+
 func (t *turn) applyControl(ctx context.Context, c store.TurnControl, in turncontrol.Input) (controlOutcome, error) {
 	id := c.MessageID
 	if in.Command == nil {
-		var (
-			settledAwaits []domain.PendingToolCall
-			commitIndex   int64
-		)
-		err := t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
-			var appendErr error
-			settledAwaits, commitIndex, appendErr = statemachine.AppendUserTx(ctx, tx, t.store, current, id, in.Text, in.Settings)
-			return appendErr
-		})
-		if err != nil {
-			return controlOutcome{}, err
-		}
-		t.deleteWaitListeners(ctx, settledAwaits...)
-		if err := t.emitInterruptedAwaits(ctx, settledAwaits, commitIndex); err != nil {
-			return controlOutcome{}, handoff{err}
-		}
-		return controlOutcome{join: true, clearsRecovery: true}, nil
+		return t.appendInput(ctx, id, in)
 	}
 	cmd := *in.Command
-	if cmd.Kind == turncontrol.CommandProgress {
-		return controlOutcome{}, t.appendProgress(ctx, id, cmd.Text)
+	if cmd.Kind == turncontrol.CommandCreateAsk {
+		return controlOutcome{}, t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+			return askWriteError(t.store.CreateAskLocked(ctx, tx, current, id, cmd.CreateAsk))
+		})
 	}
-	if err := t.modelCommand(ctx, c, cmd); err != nil {
+	if cmd.Kind == turncontrol.CommandProgress {
+		return controlOutcome{}, t.appendProgress(ctx, id, in)
+	}
+	if err := t.modelCommand(ctx, c, in); err != nil {
 		return controlOutcome{}, err
 	}
 	return controlOutcome{
@@ -237,8 +311,9 @@ func (t *turn) applyControl(ctx context.Context, c store.TurnControl, in turncon
 	}, nil
 }
 
-func settlesIndependently(code string, join bool, state domain.AgentState) bool {
-	return code != "" || !join && (turncontrol.Completed(state) || isParkableAwaitState(state))
+// A non-joining command never authorizes inference, even at a resumable head.
+func settlesIndependently(code string, join bool) bool {
+	return code != "" || !join
 }
 
 // The client stream marks interruption as an error. Model replay uses the
@@ -271,9 +346,9 @@ func controlErrorCode(ctx context.Context, cmd *turncontrol.Command, cause error
 	return rejectionCode(cause)
 }
 
-func (t *turn) receipt(ctx context.Context, c store.TurnControl, code string, join bool, state domain.AgentState) error {
+func (t *turn) receipt(ctx context.Context, c store.TurnControl, code string, join bool) error {
 	standalone := t.controls().MessageID == ""
-	if standalone && settlesIndependently(code, join, state) {
+	if standalone && settlesIndependently(code, join) {
 		t.result = store.TurnResult{Code: code}
 		return errCommandDone
 	}
@@ -297,24 +372,30 @@ func (t *turn) findControl(ctx context.Context, r db.Reader, id, kind string) (*
 	return t.store.FindInput(ctx, r, current.TenantID, current.ID, domain.ProgressSourceID(id))
 }
 
-func (t *turn) readControl(ctx context.Context, id, kind string) (*domain.CommitRecord, error) {
+func (t *turn) readControl(ctx context.Context, id string, in turncontrol.Input) (*domain.CommitRecord, error) {
 	var decision *domain.CommitRecord
 	read := func(ctx context.Context, r db.Reader) error {
 		var err error
-		decision, _, err = t.findControl(ctx, r, id, kind)
+		decision, _, err = t.findControl(ctx, r, id, in.Command.Kind)
 		return err
 	}
 	var err error
-	if kind == turncontrol.CommandProgress {
+	switch {
+	case in.ManagedRevertClock != nil:
+		err = t.lockedInput(ctx, in, func(c context.Context, tx db.Tx, _ domain.Session) error {
+			return read(c, tx)
+		})
+	case in.Command.Kind == turncontrol.CommandProgress:
 		err = t.pool.WithinTenantRead(ctx, t.session.TenantID, read)
-	} else {
+	default:
 		err = db.SingleTenantRead(ctx, t.pool, t.session.TenantID, read)
 	}
 	return decision, err
 }
 
-func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, cmd turncontrol.Command) error {
-	decision, err := t.readControl(ctx, c.MessageID, cmd.Kind)
+func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, in turncontrol.Input) error {
+	cmd := *in.Command
+	decision, err := t.readControl(ctx, c.MessageID, in)
 	if err != nil {
 		return err
 	}

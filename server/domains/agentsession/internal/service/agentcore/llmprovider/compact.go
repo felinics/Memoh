@@ -256,8 +256,8 @@ func (s *step) prepareSummary(window replayWindow, target llm.ModelProfile, opts
 func (s *step) summaryRequest(input []llm.InputItem, profile llm.ModelProfile) llm.StreamRequest {
 	// Keep the instruction out of the transcript, including on user/assistant-only protocols.
 	prompt := summaryInstruction
-	if s.prompt != "" {
-		prompt = s.prompt + "\n\n" + prompt
+	if s.basePrompt != "" {
+		prompt = s.basePrompt + "\n\n" + prompt
 	}
 	req := llm.StreamRequest{Input: input, SystemPrompt: prompt}
 	if profile.Model.ID == s.Settings.Model {

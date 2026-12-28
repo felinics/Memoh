@@ -24,6 +24,7 @@ type step struct {
 	// Only history already sent in a rejected request loses its native state.
 	portableThrough int64
 	profile         llm.ModelProfile
+	basePrompt      string
 	prompt          string
 	tools           []llm.ToolDefinition
 	digest          string
@@ -70,20 +71,27 @@ func (r *Provider) prepareFromSnapshot(ctx context.Context, current *agentcore.S
 // Only instructions are cached across steps. Freeze one tool selection for
 // the continuation check, replay budget, retries and response validation.
 func (s *step) loadPrefix(ctx context.Context, bound *domain.WorkspaceCwd, withTools bool) error {
-	prompt, err := s.Owner.ContextPrefix(ctx, s.Settings.Cwd)
-	if err != nil {
-		return err
-	}
-	s.prompt = prompt
+	spec := &s.Owner.Spec
+	s.basePrompt = spec.SystemPrompt
+	s.prompt = s.basePrompt
 	s.tools = nil
 	if withTools {
-		s.tools = s.requestTools(ctx, bound)
+		var view domain.AgentContextPrefix
+		if spec.LoadPrefix != nil && bound != nil && bound.Validate() == nil && agentcore.SameCwd(bound, s.Settings.Cwd) {
+			var err error
+			view, err = spec.LoadPrefix(ctx, new(*bound))
+			if err != nil {
+				return err
+			}
+		}
+		s.tools = s.requestTools(view.Workspace)
+		s.prompt = s.renderPrefix(view)
 	}
-	s.digest = s.prefixDigest()
+	s.digest = prefixDigest(s.prompt, s.tools)
 	return nil
 }
 
-func (s *step) requestTools(ctx context.Context, bound *domain.WorkspaceCwd) []llm.ToolDefinition {
+func (s *step) requestTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 	if supported := s.profile.Model.SupportsTools; supported != nil && !*supported {
 		return nil
 	}
@@ -92,10 +100,9 @@ func (s *step) requestTools(ctx context.Context, bound *domain.WorkspaceCwd) []l
 	tools := slices.DeleteFunc(slices.Clone(spec.Tools), func(tool llm.ToolDefinition) bool {
 		return domain.ToolKind(tool.Name) != domain.PendingCallKindTool
 	})
-	// A proposed provider configuration is not a committed binding.
 	var wsTools []llm.ToolDefinition
-	if spec.WorkspaceTools != nil && bound != nil && bound.Validate() == nil && agentcore.SameCwd(bound, s.Settings.Cwd) {
-		wsTools = spec.WorkspaceTools(ctx, bound)
+	if spec.WorkspaceTools != nil && caps.Source != "" {
+		wsTools = spec.WorkspaceTools(caps)
 	}
 	if spec.AwaitTool != nil && !slices.ContainsFunc(wsTools, func(t llm.ToolDefinition) bool {
 		return t.Name == domain.AwaitEventToolName

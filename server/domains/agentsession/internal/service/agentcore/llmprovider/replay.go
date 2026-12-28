@@ -296,7 +296,7 @@ func (s *step) appendRecord(w *replayWindow, record domain.CommitRecord, opts re
 		}
 	}
 	switch record.Payload.(type) {
-	case domain.UserMessagePayload:
+	case domain.UserMessagePayload, domain.AskUserAnsweredPayload:
 		w.markInput(end)
 	case domain.AssistantFinalPayload:
 		w.questionBoundary = questionBoundary{}

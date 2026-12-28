@@ -16,17 +16,18 @@ func (c client) WorkspaceCapabilities(ctx context.Context, req sessionpub.Bindin
 		return sessionpub.WorkspaceCapabilities{}, invalidRequest()
 	}
 	binding := encodeBinding(req)
-	res, err := c.rpc.WorkspaceCapabilities(outbound(ctx), &operationsv1.WorkspaceCapabilitiesRequest{Binding: binding})
+	res, err := c.rpc.WorkspaceCapabilities(outbound(ctx), &operationsv1.WorkspaceCapabilitiesRequest{Binding: binding, IncludeContext: req.IncludeContext})
 	if err != nil {
 		return sessionpub.WorkspaceCapabilities{}, rpcFailure(ctx, err, unavailable)
 	}
-	caps := res.GetCapabilities()
-	if !clean(res) || !proto.Equal(binding, res.GetBinding()) || !clean(caps) {
+	if !clean(res) || !proto.Equal(binding, res.GetBinding()) {
 		return sessionpub.WorkspaceCapabilities{}, unavailable()
 	}
-	return sessionpub.WorkspaceCapabilities{
-		CanStart: caps.GetCanStart(), CanInspect: caps.GetCanInspect(), CanReadOutput: caps.GetCanReadOutput(), CanStop: caps.GetCanStop(), CanWriteStdin: caps.GetCanWriteStdin(), CanPatch: caps.GetCanPatch(),
-	}, nil
+	caps, ok := decodeCapabilities(res.GetCapabilities(), req.IncludeContext)
+	if !ok {
+		return sessionpub.WorkspaceCapabilities{}, unavailable()
+	}
+	return caps, nil
 }
 
 func (c client) StartExecution(ctx context.Context, req sessionpub.ExecutionRequest) (sessionpub.ExecutionResult, error) {

@@ -37,6 +37,34 @@ message Capabilities {
   bool can_stop = 4;
   bool can_patch = 5;
   bool can_write_stdin = 6;
+  string source = 7;
+  string directory = 8;
+  string name = 9;
+  string shell = 10;
+  bool cli = 11;
+  WorkspaceContext project = 12;
+  bool can_ask = 13;
+  bool can_agent = 14;
+  bool can_read_providers = 15;
+  bool can_write_providers = 16;
+}
+
+message WorkspaceContext {
+  string cwd = 1;
+  repeated ProjectInstruction instructions = 2;
+  repeated Skill skills = 3;
+  bool incomplete = 4;
+}
+
+message ProjectInstruction {
+  string path = 1;
+  string text = 2;
+}
+
+message Skill {
+  string name = 1;
+  string description = 2;
+  string path = 3;
 }
 
 // The echoed execution target identifies the only attempt this summary describes.
@@ -70,6 +98,7 @@ message ClientOutputRange {
 // and JSON replies from being reused across methods with identical summaries.
 message WorkspaceCapabilitiesRequest {
   Binding binding = 1;
+  bool include_context = 2;
 }
 
 message WorkspaceCapabilitiesResponse {

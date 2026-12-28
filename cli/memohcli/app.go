@@ -1,4 +1,4 @@
-// Package memohcli implements the customer-plane Memoh CLI command tree.
+// Package memohcli implements the memohctl customer management commands.
 package memohcli
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
-// Option customizes a customer CLI application constructed by NewApp or NewRootCmd.
+// Option customizes a customer CLI application constructed by NewApp.
 type Option func(*options)
 
 type options struct {
@@ -63,7 +63,7 @@ func NewApp(opts ...Option) *clikit.App {
 		Transport:    cfg.transport,
 		PollInterval: cfg.pollInterval,
 	})
-	app := clikit.NewApp(runtime.AppName, "Memoh command line interface")
+	app := clikit.NewApp(runtime.AppName, "Manage your Memoh account and teams")
 	app.Root.Long = "Teams map to API tenants (tnt_...)."
 	app.Version = rt.Version()
 	app.GlobalFlags = rt.GlobalFlags()

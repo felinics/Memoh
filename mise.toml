@@ -61,6 +61,24 @@ run = "WEB=1 mise run up"
 description = "Open interactive redis-cli against local Redis 8"
 run = "docker compose -f deploy/dev/compose.yaml exec redis redis-cli"
 
+[tasks."build:memohctl"]
+description = "Build the customer management CLI in bin/"
+run = "go build -o ./bin/ ./cli/memohctl"
+
+[tasks."build:memoh"]
+description = "Build the managed Agent CLI in bin/"
+run = "go build -o ./bin/ ./cli/memoh"
+
+[tasks.memohctl]
+description = "Run the customer management CLI"
+depends = ["build:memohctl"]
+run = "./bin/memohctl"
+
+[tasks.memoh]
+description = "Run the Agent CLI with the current execution's delegation"
+depends = ["build:memoh"]
+run = "./bin/memoh"
+
 [tasks."bench:smoke"]
 description = "Run self-contained embedded OSS open-loop smoke benchmark (S1/S4/S5 on real Docker PG18 fsync=on)"
 run = "go run ./server/tools/bench -embedded=true -scenario=all -tenants=100 -rate=40 -warmup=2s -duration=5s -cooldown=2s -enforce-p1=true"

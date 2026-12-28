@@ -1264,6 +1264,77 @@ func checkRegisteredAfterProgress(t *testing.T, h *testAwaitHarness, conv string
 	}
 }
 
+func TestAwaitRunnerStopStandaloneHeadPreservesParkedWait(t *testing.T) {
+	for _, kind := range []string{"event", "timer"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx, conv := t.Context(), uuid.NewV7().String()
+			models := newScriptedModelResolver()
+			h := newTestAwaitHarness(t, models, nil)
+			args := `{"message":"timer","timeout":3600}`
+			if kind == "event" {
+				args = h.askArgs(conv, 1, "wait", 3600)
+			}
+			models.steps = []scriptedModelStep{stepAwaitCall("wait", args)}
+			parked, state := h.park(conv, "wait", kind)
+			key := store.TurnKey{TenantID: h.tenantID, SessionID: parked.ID}
+			if len(state.PendingCalls) != 1 || state.PendingCalls[0].TimeoutAt == nil || parked.NextAwaitTimeoutAt == nil ||
+				!parked.NextAwaitTimeoutAt.Equal(*state.PendingCalls[0].TimeoutAt) || state.PendingCalls[0].IsDynamicAwait() != (kind == "event") {
+				t.Fatalf("expected one parked %s wait with a deadline: %+v", kind, state.PendingCalls)
+			}
+			wait := domain.EventWaitKey{TenantID: h.tenantID, SessionID: parked.ID, InstanceID: state.PendingCalls[0].InstanceID}
+			var eventID, version string
+			if kind == "event" {
+				eventID = mustAskEventID(t, parked.ID, 1).String()
+				version, _ = fetchListenerMeta(ctx, t, h.env.EventPool, wait, eventID)
+			}
+
+			// Hold only the submission wakeup. StopTurn wakes the real runner
+			// with the unconsumed standalone message still at the queue head.
+			queued := operator.New(h.env.PrimaryPools.App, h.env.Store, h.turns, ignoreWakeup, nil)
+			for _, action := range []op.Command{
+				&op.ProgressCommand{Text: "still waiting"},
+				&op.CreateAskCommand{ExpectedRevertClock: parked.RevertClock, Form: op.AskForm{Questions: []op.AskQuestion{{ID: "q", Question: "Continue?"}}}},
+			} {
+				id := uuid.NewV7().String()
+				admitted, err := queued.SubmitControl(h.customerCtx, op.Submission{
+					TenantID: h.tenantID, ActorID: h.actorID, ConversationID: conv, MessageID: id,
+					ExpectedTurnClock: parked.TurnClock, Action: action,
+				})
+				if err != nil || admitted.MessageID != id || admitted.ConversationID != conv {
+					t.Fatalf("admit %T: %+v, %v", action, admitted, err)
+				}
+				view, err := h.turns.Inspect(ctx, key)
+				if err != nil || view.Running || view.MessageID != "" || len(view.Pending) != 1 || view.Pending[0].MessageID != id {
+					t.Fatalf("expected %T alone at the queue head: %+v, %v", action, view, err)
+				}
+				input, system, err := turncontrol.DecodeTurnControl(view.Pending[0])
+				if err != nil || system || input.Predecessor != "" {
+					t.Fatalf("expected standalone %T without a predecessor: %+v, %v", action, input, err)
+				}
+				if err = h.operator.StopTurn(h.customerCtx, h.tenantID, h.actorID, conv, id, nil); err != nil {
+					t.Fatalf("stop %T: %v", action, err)
+				}
+				h.unchanged(conv, parked, state)
+				page, err := h.turns.Read(ctx, key, id, "")
+				if err != nil || page.StreamID != id || len(page.Frames) != 0 || page.Result == nil ||
+					page.Result.Code != apperr.CodeRPCCanceled || page.Result.Clock != 0 {
+					t.Fatalf("%T did not receive its own cancellation: %+v, %v", action, page, err)
+				}
+				if kind == "event" {
+					if got, occurred := fetchListenerMeta(ctx, t, h.env.EventPool, wait, eventID); got != version || occurred != nil {
+						t.Fatalf("stopping %T changed the parked listener", action)
+					}
+				}
+			}
+			h.stopParked(conv, parked)
+			h.settlement(conv, "cancelled")
+			if countWaitListeners(ctx, t, h.env.EventPool, wait) != 0 {
+				t.Fatal("turn-targeted stop left a listener behind")
+			}
+		})
+	}
+}
+
 func TestAwaitRunnerAcceptedCustomerStopSurvivesLeaseLoss(t *testing.T) {
 	t.Run("owner only", func(t *testing.T) { checkCustomerStopTakeover(t, false) })
 	t.Run("queued progress", func(t *testing.T) { checkCustomerStopTakeover(t, true) })
@@ -1341,6 +1412,10 @@ func checkCustomerStopReceipts(t *testing.T, h *testAwaitHarness, key store.Turn
 	if progressID != "" {
 		if len(view.Pending) != 1 || view.Pending[0].MessageID != progressID || view.Pending[0].ExpectedTurnClock != 1 {
 			t.Fatalf("missing queued command before takeover: %+v", view.Pending)
+		}
+		input, system, decodeErr := turncontrol.DecodeTurnControl(view.Pending[0])
+		if decodeErr != nil || system || input.Predecessor != msg {
+			t.Fatalf("queued progress lost its active predecessor: %+v, %v", input, decodeErr)
 		}
 		page, err = h.turns.Read(t.Context(), key, progressID, "")
 		if err != nil || page.Result == nil || page.Result.Code != "" {

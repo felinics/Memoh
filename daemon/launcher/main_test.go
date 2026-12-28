@@ -35,14 +35,57 @@ func TestLauncherCommandBoundary(t *testing.T) {
 			t.Errorf("tool shell accepted %q", args)
 		}
 	}
-	tool := []string{"tool", "list", "--", "update"}
-	cmd, ok := parse(tool, true)
-	if !ok || !cmd.localOnly || !slices.Equal(cmd.args, tool) {
-		t.Fatalf("tool arguments escaped local dispatch: %+v", cmd)
+	if cmd, ok := parse([]string{"--version"}, false); !ok || cmd.localOnly || !slices.Equal(cmd.args, []string{"version"}) {
+		t.Fatal("version flag did not select the signed core version")
 	}
-	for _, args := range [][]string{nil, {"managed"}, {"__launch"}, {"daemon"}, {"daemon", "update"}, {"update", "--source"}, {"--server", "example"}} {
-		if _, ok := parse(args, false); ok {
-			t.Errorf("accepted unsupported invocation %q", args)
+	for _, args := range [][]string{
+		{"tool", "list", "--", "update"},
+		{"tool", "help", "ask"},
+		{"ask", "create", "--json", "{}"},
+		{"ask", "--help"},
+		{"session", "list"},
+		{"session", "spawn", "--message", "a b"},
+		{"agent", "status", "--agent", "example"},
+		{"provider", "models", "list"},
+		{"schedule", "list"},
+		{"--help"},
+		{"-h"},
+	} {
+		cmd, ok := parse(args, true)
+		if !ok || !cmd.localOnly || !slices.Equal(cmd.args, args) {
+			t.Fatalf("unexpected managed dispatch for %q: %+v", args, cmd)
+		}
+		cmd, ok = parse(args, false)
+		if ok != (args[0] == "tool" || args[0] == "ask") || (ok && (!cmd.localOnly || !slices.Equal(cmd.args, args))) {
+			t.Fatalf("unexpected management dispatch for %q: %+v", args, cmd)
+		}
+	}
+	if _, ok := parse([]string{"--version"}, true); ok {
+		t.Fatal("managed entry exposed daemon version")
+	}
+	for _, args := range [][]string{
+		nil,
+		{"managed"},
+		{"__launch"},
+		{"daemon"},
+		{"daemon", "update"},
+		{"update", "--source"},
+		{"--server", "example"},
+		{"--help", "daemon"},
+		{"-h", "update"},
+		{"--server=https://example.invalid", "tool", "list"},
+		{"--server", "https://example.invalid", "--", "session", "spawn", "--message", "a b"},
+		{"--profile=default", "--tenant", "example", "tool", "list", "--json"},
+		{"--config", "my file", "--team=example", "provider", "test"},
+		{"--", "agent", "read"},
+		{"help", "session"},
+		{"auth", "login"},
+		{"profile", "list"},
+	} {
+		for _, restricted := range []bool{false, true} {
+			if _, ok := parse(args, restricted); ok {
+				t.Errorf("accepted unsupported invocation %q (restricted=%t)", args, restricted)
+			}
 		}
 	}
 }
@@ -62,7 +105,7 @@ func TestMinimumReleaseOnlyRestartsDaemon(t *testing.T) {
 			t.Errorf("accepted minimum %q", n)
 		}
 	}
-	for _, tail := range [][]string{nil, {"tool", "run"}, {"daemon", "register"}, {"daemon", "__service-run"}, {"update"}} {
+	for _, tail := range [][]string{nil, {"tool", "run"}, {"agent", "read"}, {"ask", "list"}, {"--version"}, {"daemon", "register"}, {"daemon", "__service-run"}, {"update"}} {
 		if _, ok := parse(append([]string{"--minimum-release", "1"}, tail...), false); ok {
 			t.Errorf("minimum redirected to %q", tail)
 		}

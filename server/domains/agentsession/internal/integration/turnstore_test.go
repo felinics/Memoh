@@ -1061,6 +1061,14 @@ func TestTurnStoreStreamCapQueueCapAndFiniteTTLs(t *testing.T) {
 	assertFiniteTTL(base, 1, 7200)
 	assertFiniteTTL(base+":receipt:owner", 1, 7200)
 
+	// A fresh standalone seal can be released if no transaction was started.
+	if _, fresh, sealErr := queue.SealStandaloneWrite(ctx, lease); sealErr != nil || !fresh {
+		t.Fatalf("first seal: fresh=%t err=%v", fresh, sealErr)
+	}
+	if err = queue.UnsealClose(ctx, lease); err != nil {
+		t.Fatalf("unseal before any write: %v", err)
+	}
+
 	// 3. SealForClose blocks late Cancel and AdmitControl; closing survives Relinquish and Acquire
 	// until the successor explicitly unseals after claiming PG ownership; Finish converges TTL to <= 600s.
 	if _, err = queue.SealForClose(ctx, lease, store.CancelCommand{}, false); err != nil {
@@ -1084,6 +1092,12 @@ func TestTurnStoreStreamCapQueueCapAndFiniteTTLs(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("re-acquire: ok=%t err=%v", ok, err)
 	}
+	if _, fresh, sealErr := queue.SealStandaloneWrite(ctx, lease2); sealErr != nil || fresh {
+		t.Fatalf("inherited seal: fresh=%t err=%v", fresh, sealErr)
+	}
+	if unsealErr := queue.UnsealClose(ctx, lease); !errors.Is(unsealErr, store.ErrTurnLeaseLost) {
+		t.Fatalf("stale lease unsealed a successor's turn: %v", unsealErr)
+	}
 	if err = queue.Cancel(ctx, key, "q-0", domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); !errors.Is(err, store.ErrTurnConflict) {
 		t.Fatalf("Cancel after Acquire before UnsealClose err = %v, want ErrTurnConflict", err)
 	}
@@ -1092,6 +1106,9 @@ func TestTurnStoreStreamCapQueueCapAndFiniteTTLs(t *testing.T) {
 	}
 	if err = queue.Cancel(ctx, key, "q-0", domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
 		t.Fatalf("Cancel via joined alias after UnsealClose: %v", err)
+	}
+	if _, fresh, sealErr := queue.SealStandaloneWrite(ctx, lease2); sealErr != nil || fresh {
+		t.Fatalf("seal after cancellation: fresh=%t err=%v", fresh, sealErr)
 	}
 	assertFiniteTTL(base+":receipt:q-0", 7201, 86400)
 

@@ -13,6 +13,8 @@ func (m *Module) WorkspaceOperations(authority sessionpub.ClientAuthority) sessi
 		return nil
 	}
 	h := clientops.New(m.processes, m.files, authority)
+	h.ManagedAsksEnabled = m.handler.ManagedAsksEnabled()
+	h.ManagedCommandsEnabled = m.handler.ManagedCommandsEnabled()
 	if !m.operations.CompareAndSwap(nil, h) {
 		h.Drain()
 		return nil

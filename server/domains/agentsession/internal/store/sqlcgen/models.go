@@ -27,6 +27,7 @@ type AgentSession struct {
 	SystemOriginTurnClock  *int64
 	CompletionSeq          int64
 	CompletionResetPending bool
+	AskClock               int64
 }
 
 type AgentSessionCommit struct {

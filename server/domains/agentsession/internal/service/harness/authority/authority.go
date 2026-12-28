@@ -40,12 +40,12 @@ func New(pool db.TenantTransactor, st *store.Store, turns *store.TurnStore) *Res
 
 // ResolveBinding verifies the worker and the user's choice before any tool is pending.
 // Workspace checks current membership and reports the available tools.
-func (r *Resolver) ResolveBinding(ctx context.Context, req public.BindingRequest) (uuid.UUID, func(context.Context) error, error) {
+func (r *Resolver) ResolveBinding(ctx context.Context, req public.BindingRequest) (public.BindingIntent, func(context.Context) error, error) {
 	verified, err := r.verifyBinding(ctx, req, nil)
 	if err != nil {
-		return uuid.Nil(), nil, err
+		return public.BindingIntent{}, nil, err
 	}
-	return verified.owner.ActorID, r.leaseCheck(verified.session, verified.owner, req.WorkerFence), nil
+	return public.BindingIntent{ActorID: verified.owner.ActorID, Directory: verified.directory}, r.leaseCheck(verified.session, verified.owner, req.WorkerFence), nil
 }
 
 func (r *Resolver) ResolveStart(ctx context.Context, req public.ExecutionRequest) (public.StartIntent, func(context.Context) error, error) {

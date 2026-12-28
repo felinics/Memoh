@@ -176,16 +176,17 @@ func (s *step) reasoningPayload(v llm.ReasoningItem) (domain.ReasoningPayload, b
 	}, true
 }
 
-func (s *step) requestLog(profile llm.ModelProfile, model string, usage llm.Usage, elapsed, ttft time.Duration) domain.ProviderRequestLogPayload {
-	model = cmp.Or(model, profile.Model.ID, s.Settings.Model)
+func (s *step) requestLog(profile llm.ModelProfile, response llm.StreamResult, digest string) domain.ProviderRequestLogPayload {
+	model := cmp.Or(response.Model, profile.Model.ID, s.Settings.Model)
+	usage := response.Usage
 	return domain.ProviderRequestLogPayload{
 		ProviderID: s.Settings.ProviderID, Protocol: s.Settings.Protocol, Model: model,
 		EndpointDigest: profile.EndpointDigest,
-		PrefixDigest:   s.digest,
+		PrefixDigest:   digest,
 		InputTokens:    tokenCount(usage.InputTokens), OutputTokens: tokenCount(usage.OutputTokens), CachedTokens: tokenCount(usage.CachedTokens),
 		CacheCreationTokens: tokenCount(usage.CacheCreationTokens), ReasoningTokens: tokenCount(usage.ReasoningTokens),
 		TotalTokens: tokenCount(usage.TotalTokens), ContextWindowTokens: profile.Model.ContextWindow,
-		DurationMS: elapsed.Milliseconds(), TTFTMS: ttft.Milliseconds(),
+		DurationMS: response.Elapsed.Milliseconds(), TTFTMS: response.TTFT.Milliseconds(),
 	}
 }
 

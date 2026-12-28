@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/connections"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/daemon"
@@ -207,6 +208,14 @@ func resolveFlagEvaluator(cfg Config, eval flags.Evaluator) flags.Evaluator {
 		return flags.NewStore(nil, releases)
 	}
 	return nil
+}
+
+// SetManagedAsks wires the execution's ask and optional command ports before serving ToolService.
+// Only hosts that authenticate terminal tools can expose it.
+func (m *Module) SetManagedAsks(asks op.ManagedAsks) {
+	if m.ToolCredentialAuthenticator() != nil {
+		m.handler.SetManagedAsks(asks)
+	}
 }
 
 // SetMinimumClientRelease updates the user machine policy for new links and

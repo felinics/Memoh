@@ -9,6 +9,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 )
 
@@ -60,7 +61,10 @@ func TestWorkspaceCallsRequireRequestOffer(t *testing.T) {
 	s.Settings.Cwd = &domain.WorkspaceCwd{EnvironmentID: "wks_01h455vb4pex5vsknk084sn02q", Path: "."}
 	s.Owner = &agentcore.Turn{Spec: domain.ProviderTurn{
 		Tools: []llm.ToolDefinition{{Name: "apply_patch"}},
-		WorkspaceTools: func(context.Context, *domain.WorkspaceCwd) []llm.ToolDefinition {
+		LoadPrefix: func(context.Context, *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
+			return domain.AgentContextPrefix{Workspace: public.WorkspaceCapabilities{Source: "test"}}, nil
+		},
+		WorkspaceTools: func(public.WorkspaceCapabilities) []llm.ToolDefinition {
 			return available
 		},
 	}}

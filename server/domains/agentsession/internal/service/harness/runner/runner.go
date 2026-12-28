@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/prefix"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -94,6 +95,7 @@ type openBaseline struct {
 // A turn has two cancellation scopes. Losing the lease aborts all work,
 // while a user stop interrupts execution but leaves authority for StopTx.
 type turn struct {
+	prefix              prefix.Cache
 	pool                db.TenantTransactor
 	models              llm.ModelResolver
 	workspaceOperations public.WorkspaceOperations

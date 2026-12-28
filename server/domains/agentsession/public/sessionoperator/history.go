@@ -39,6 +39,8 @@ type ConversationRequest struct {
 
 // Conversation pairs a chronological history window with the current observation.
 type Conversation struct {
+	// PendingAsks is the current collection on latest-window reads, even if unchanged.
+	PendingAsks []PendingAsk
 	// State includes live work even when the committed history is unchanged.
 	State Observation
 	// Items lists visible rows oldest first. An unchanged refresh omits these rows.

@@ -29,7 +29,7 @@ Follow these steps to start a 2-container instance:
 
 3. Open your frontend URL (or API port `:18080`). On the first visit, `SiteService/GetSiteMeta` reports `needs_initial_setup: true`. Complete the setup flow to create the first `OWNER` account and default tenant (named `Memoh` by default).
 
-4. Optionally, sign in from a terminal with the `memoh` CLI. See [CLI sign-in with memoh](authentication.md#cli-sign-in-with-memoh).
+4. Optionally, [sign in with memohctl](authentication.md#cli-sign-in-with-memohctl) from your own terminal.
 
 ### Required environment settings
 
@@ -109,7 +109,7 @@ You can start with single-tenant private-network defaults and opt into multi-ten
 
 Review how tenancy and signup admission settings interact:
 
-- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared default tenant, recorded in `public.iam_instance_state`, with display name `Memoh` (`iam.tenancy.single_tenant.default_tenant_name`) and slug `default` (`default_tenant_slug`). The customer UI and `memoh team` CLI present tenants as teams.
+- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared default tenant, recorded in `public.iam_instance_state`, with display name `Memoh` (`iam.tenancy.single_tenant.default_tenant_name`) and slug `default` (`default_tenant_slug`). The customer UI and `memohctl team` present tenants as teams.
 - Authenticated requests in single-tenant mode may omit `X-Memoh-Tenant-ID`. The server resolves requests to `default_tenant_id` under full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and membership checks, and rejects any foreign `tenant_id` with `PermissionDenied`.
 - Multi-tenant mutation RPCs (`CreateTenant`, `ScheduleTenantDeletion`, `RestoreTenant`, and `LeaveTenant`) return `iam.single_tenant_mode` while single-tenant mode is active.
 - After first-run owner setup, signups are invite-only by default (`iam.admission.open_signup: false`, `iam.admission.allow_tenant_invite_signup: true`). Owners issue copyable `MANUAL_LINK` invitations when no outbound mailer is wired. Set `open_signup: true` to add new signups to the default tenant as `MEMBER`.
@@ -458,7 +458,7 @@ The launcher pins the HTTPS release source and Ed25519 public key at build time.
 Use a new private directory outside the project, owned by the account running the client. On Unix, set its mode to `0700`.
 Unpack the matching bundle there, or install only the launcher as `bin/memoh-client` for an online first start.
 Keep the signed manifest beside the core in `versions/<release>/`. Windows executables use the `.exe` suffix.
-Do not replace your existing `memoh` CLI or use symlinks.
+Keep the launcher separate from [memohctl](authentication.md#cli-sign-in-with-memohctl). Do not use symlinks.
 
 Run the following examples from the installation directory, outside a workspace shell.
 
@@ -469,6 +469,8 @@ Run the following examples from the installation directory, outside a workspace 
 The launcher downloads the core on first use if none is installed. A complete bundle works without contacting the release server.
 The tool CLI and `memohd` share one executable, `memoh-client-core`. The printed number identifies that core, not the Link protocol.
 Subsequent starts verify the highest installed release locally. A failed check stops startup instead of selecting an older release.
+`memoh-client update` replaces the core, not the launcher. Get launcher updates from your trusted distributor.
+Use `memoh` inside a [managed terminal](#check-tools-inside-a-workspace-command), not as a personal login client.
 
 ### Register and run memohd
 
@@ -571,11 +573,12 @@ You can keep chatting without either capability. Check the tool result to confir
 
 ### Check tools inside a workspace command
 
-Use `memoh tool` in a command that `memohd` supervises on a user machine.
-You can start the command directly from the API or Go, or through an agent.
-You do not need a chat session.
+Use `memoh tool list` inside a process that `memohd` supervises on a user machine.
+Direct starts need no chat session and support only discovery and help. Agent starts can offer additional commands.
 
 On Linux and macOS, tools require `cli_v3` on Link v8.
+`memohd` puts a temporary `memoh` entry first on the process's `PATH`, even without a tool grant.
+It never falls back to an installed command, a personal login, a service operation, or an update.
 The terminal subprocess receives only the local IPC socket locator and `execution_id` in its environment; neither grants access.
 `memohd` verifies the calling OS process (`PeerPID`) and execution ownership over local IPC.
 It returns the trusted server base URL, public `workspace_id` and `tenant_id`, and a restricted bearer credential (`wt_<rawURLBase64>`).
@@ -587,7 +590,7 @@ If IPC is missing, the CLI reports `unavailable`. If authority checks fail, it r
 If tool support or a verified caller identity is missing, ordinary commands can still run without tools.
 
 **Never pass credentials or private data.** Other authorized viewers can read the output, including anything your shell or terminal echoes.
-The only tools are `list` and `help`. Their responses and errors use fixed text and never echo arguments, input or personal data.
+Keep personal profiles outside the daemon account. Run the daemon under a dedicated operating system account.
 
 Run these commands in the same authorized shell:
 
@@ -598,13 +601,34 @@ memoh tool --help
 printf 'list\n' | memoh tool help --stdin
 ```
 
-The first command prints `help` and `list` on separate lines. The second prints `["help","list"]`.
+For a direct start, the first command prints `help` and `list` on separate lines. The second prints `["help","list"]`.
 Only `--stdin` reads standard input. The last command reads a command name, not a script, and prints help for `memoh tool list`.
 
-An installed `memoh` takes precedence on `PATH`. Keep it current. Otherwise, `memohd` supplies a temporary entry point for `tool` only.
-`memoh tool` uses the local socket to fetch its restricted tool credential, not your CLI login profile. Other `memoh` commands keep their usual authentication.
-You can also use `memoh-client tool` if installed. When `MEMOHD_TOOL_SOCKET` is set, even if empty, `memoh-client` accepts only `tool`.
-The tool channel cannot manage services or update the client.
+`memoh tool list` shows groups, not every operation. Use `memoh tool help` to check the exact commands.
+With all features and permissions, `memoh tool list --json` returns `["agent","ask","help","list","provider","schedule","session"]`.
+The server checks the client feature set and current permissions before running a command and again before returning its result.
+Agent commands require `agentsession:chat:use` and a verified execution in the original conversation, workspace, and history revision.
+
+| Command | Scope | Shared result |
+| --- | --- | --- |
+| `memoh agent` | Inspect or control the original conversation, including progress, configuration, and compaction. | Metadata and receipts, not message bodies. |
+| `memoh session list` | The original user's conversations in this team. | IDs, turn clocks, and activity flags, without titles or messages. |
+| `memoh session spawn` | Start an independent conversation for the same user with a new `--agent` UUID and first message. | Admission receipt. No child agent, inherited workspace, or permission to control the new conversation. |
+| `memoh provider` | Listing providers, inspecting one, or checking saved models requires `llmrequests:providers:read`. | Provider IDs, protocol, enabled state, or model capability summaries. No credentials, endpoints, or model IDs. |
+| `memoh provider test` | A live probe requires `llmrequests:providers:write`, independently of read access. | Provider ID and success flag. |
+| `memoh ask` | Create a question or check its status in the original conversation. | IDs and status, not questions or answers. |
+| `memoh schedule` | Create, list, update, or delete schedules for the original conversation. | IDs and timing or deletion status, not descriptions or messages. Saving a schedule does not enable automatic delivery. |
+
+If an operation accepts `--agent`, omit it or specify the original conversation UUID, except when creating a conversation.
+`admitted` confirms acceptance, not persistence or completion. `cancel_requested` does not confirm that the turn stopped.
+Use `memoh agent status --check-message-id` to check submitted text in the original conversation, not control results.
+
+`memoh provider models list` shows capabilities and default flags for HTTP models. For ACP, it reports model option availability and choice count.
+An array position is not a model ID. Omit `--model` or use a known ID.
+
+If `ask` appears in the list, run `memoh ask --help` for the form format. Use a fresh message ID for each new question.
+`memoh ask create` confirms that the form was saved, not that the user answered. An interrupted request may have succeeded. Do not submit the same question under a new ID.
+`memoh ask get` and `memoh ask list` report status without exposing questions or answers. The agent receives the answer as user input in the original chat. It does not need to poll.
 
 Ordinary customer credentials and workspace machine credentials must never hold `workspace:tool`.
 For direct starts, the server revalidates the original login session, personal access token or tenant API key.
@@ -825,5 +849,5 @@ Standard transactional migrations roll back automatically without leaving a dirt
 
 ## Next steps
 
-- Configure local passwords, signup admission, generic customer OIDC, passkeys, TOTP MFA, tenant invitations, and the `memoh` CLI in [Authentication and access control](authentication.md).
+- Configure local passwords, signup admission, generic customer OIDC, passkeys, TOTP MFA, tenant invitations, and `memohctl` in [Authentication and access control](authentication.md).
 - Configure personal inbox preferences, plain-text templates, and locales in [Personal inbox, preferences, and localization](notifications-and-inbox.md).

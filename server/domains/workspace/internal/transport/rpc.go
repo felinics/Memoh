@@ -10,6 +10,7 @@ import (
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
@@ -57,6 +58,7 @@ type Handler struct {
 	svc       Service
 	processes spi.Processes
 	toolAuth  ToolAuthorizer
+	asks      op.ManagedAsks
 }
 
 func NewHandler(svc Service, processes spi.Processes) *Handler {
@@ -66,6 +68,16 @@ func NewHandler(svc Service, processes spi.Processes) *Handler {
 // SetToolAuthorizer configures the authorization check used by ToolService.Run.
 func (h *Handler) SetToolAuthorizer(auth ToolAuthorizer) {
 	h.toolAuth = auth
+}
+
+// SetManagedAsks installs the optional session capability during assembly.
+func (h *Handler) SetManagedAsks(asks op.ManagedAsks) {
+	h.asks = asks
+}
+
+// ManagedAsksEnabled reports whether this host serves the optional command.
+func (h *Handler) ManagedAsksEnabled() bool {
+	return h != nil && h.asks != nil
 }
 
 func (h *Handler) RegisterPublic(publicReg *rpckit.ServiceRegistrar, router *httpkit.Router) {

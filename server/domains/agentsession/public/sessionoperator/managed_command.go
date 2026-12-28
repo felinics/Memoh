@@ -1,0 +1,68 @@
+package sessionoperator
+
+import "context"
+
+// ManagedRequest describes one parsed execution tool command. The target
+// selects a conversation, never the identity or authority of the caller.
+type ManagedRequest struct {
+	// Path is the space-separated command path without the executable name.
+	Path string
+	// Target is the optional conversation UUID, required for a new session.
+	Target string
+	// MessageID identifies the original write or the message to stop.
+	MessageID string
+	// Provider identifies the selected model provider.
+	Provider string
+	// Model selects a model on the provider.
+	Model string
+	// Message holds input text, a progress note or scheduled content.
+	Message string
+	// Description labels a schedule.
+	Description string
+	// ScheduleID selects a schedule to modify.
+	ScheduleID string
+	// At specifies an absolute schedule time.
+	At string
+	// Cron specifies a recurring schedule.
+	Cron string
+	// PageToken continues a list.
+	PageToken string
+	// CheckMessageID is set for a single receipt check.
+	CheckMessageID string
+	// Clock pins the expected turn when supplied.
+	Clock *int64
+	// From and To select a history interval.
+	From, To *int64
+	// DelaySeconds schedules a relative delay.
+	DelaySeconds *int64
+	// Resume explicitly requests or forbids continuation.
+	Resume *bool
+	// Enabled selects a schedule's enabled state.
+	Enabled *bool
+	// Limit bounds a result page.
+	Limit int32
+	// First and Last select one end of a history interval.
+	First, Last int32
+	// Count requests a count rather than records.
+	Count bool
+	// Types filters history by commit kind.
+	Types []string
+	// ReasoningEffort and ServiceTier select model options.
+	ReasoningEffort, ServiceTier *string
+	// ThinkingBudget selects the model's thinking token budget.
+	ThinkingBudget *int32
+	// Protocol filters providers.
+	Protocol string
+	// Before is an exclusive commit and part position.
+	Before string
+	// RevertClock pins the history revision when supplied.
+	RevertClock *int64
+	// CheckMessageIDs lists all requested receipt checks.
+	CheckMessageIDs []string
+}
+
+// ManagedCommands is the in-process command capability for verified agent executions.
+type ManagedCommands interface {
+	// ManagedCommand returns only terminal-safe JSON without a trailing newline.
+	ManagedCommand(context.Context, ManagedAskCaller, ManagedRequest) ([]byte, error)
+}

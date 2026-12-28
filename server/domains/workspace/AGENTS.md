@@ -42,12 +42,18 @@ User machines use `memohd` and [Link v8](../../../api/proto/memoh/workspace/link
 
 ## Tools inside an execution
 
-- `memoh tool` belongs to an active terminal and supports only `list` and `help`. Negotiate `cli_v3` on Link v8. Missing tool support disables tools, not an otherwise valid start.
-- Generate a fresh 32-byte random tool credential per eligible start. Store only its SHA-256 digest in Redis. Deliver the raw token to `memohd` memory inside `SpawnSpec.tool_credential` (field 8) over Link v8 (and sealed `v3` forwarding when remote). Never place it in environment variables, logs, summaries, IPC responses, or process output.
+- Keep `memohctl` management profiles out of `memoh`. Negotiate `cli_v3` on Link v8. On supported systems, prepend the temporary managed entry to the execution's `PATH` even without a grant. Never fall back to an installed binary or a login. Missing tool support must not disable ordinary commands.
+- `memoh tool list` returns `list` and `help` for direct starts. For agent starts, verify the member's chat access, original session, workspace, execution, and history revision. Intersect the installed services and client features with those grants. Negotiate `ask` separately from `agent`, `session`, `schedule`, and `provider`. Check provider read and probe permissions independently. List a group only if at least one operation is available; filter help by operation.
+- Generate a fresh 32-byte random tool credential per eligible start. Store only its SHA-256 digest in Redis. Deliver the raw token to `memohd` memory inside `SpawnSpec.tool_credential` over Link v8 (and sealed `v3` forwarding when remote). Never place it in environment variables, logs, summaries, or process output.
 - Inject only the local IPC socket locator and `execution_id` into the terminal subprocess environment; neither grants authority. `memohd` verifies the OS kernel PeerPID and execution ownership on IPC, then returns the trusted server base URL, public `workspace_id` and `tenant_id` TypeIDs, and the opaque `wt_<rawURLBase64>` bearer credential. Report `unavailable` without IPC and `denied` when authority fails.
 - The CLI invokes `POST /memoh.workspace.v1.ToolService/Run` directly over HTTPS (HTTP only on dev loopback) with `Bearer wt_<rawURLBase64>`. Disable redirects and automatic retries. Business tool calls never proxy through `memohd`.
 - `ToolService` is mounted only on connector and combined hosts behind a restricted `workspace:tool` entry. Ordinary customer credentials and workspace machine credentials must never hold `workspace:tool`. Revalidate the original execution operator, IAM session/PAT/tenant key or Agent origin, access revision, credential, boot, and connection before running and delivering.
-- Invalidate the tool credential immediately on stop, exit, liveness timeout, access revision change, credential rotation, or boot change. Keep command definitions in [toolcli](../../../cli/toolcli/). All results and diagnostics must stay safe for every authorized viewer.
+- Invalidate the tool credential immediately on stop, exit, liveness timeout, access revision change, credential rotation, or boot change. Never replay an operation if delivery fails.
+- Use [toolcli](../../../cli/toolcli/) for discovery and asks, and [agentcli](../../../cli/agentcli/) for the shared command grammar and permissions. Pass the verified execution to [AgentSession](../agentsession/AGENTS.md#commands-inside-an-agent-shell), not a synthetic login. Return only projections safe for all terminal viewers, including in errors.
+
+## Project context
+
+Resolve context reads from the session binding, never a worker-supplied path. Keep the same member, access revision and connection throughout a scan. Restrict local and forwarded file calls to the scanner's read operations. Recheck the original lease and target before delivery. Never claim a dispatch or synthesize a customer login for discovery.
 
 ## Whole patches
 

@@ -60,12 +60,32 @@ func validate(req op.ConversationRequest) error {
 	}
 }
 
+func (s *Operator) pendingAsks(ctx context.Context, r db.Reader, session domain.Session) ([]op.PendingAsk, error) {
+	snapshot, err := s.store.AskSnapshot(ctx, r, session)
+	if err != nil {
+		return nil, err
+	}
+	var forms []op.PendingAsk
+	for i := range snapshot.Entries {
+		if form, formErr := snapshot.Entries[i].PendingForm(); formErr == nil {
+			forms = append(forms, form)
+		}
+	}
+	return forms, nil
+}
+
 func (s *Operator) readPage(ctx context.Context, r db.Reader, session domain.Session, req op.ConversationRequest, calls []domain.PendingToolCall) (op.Conversation, error) {
 	recorded, err := s.store.RecordedSourceIDs(ctx, r, session.TenantID, session.ID, req.CheckMessageIDs)
 	if err != nil {
 		return op.Conversation{}, err
 	}
 	page := op.Conversation{RecordedMessageIDs: recorded}
+	if req.Before == nil {
+		page.PendingAsks, err = s.pendingAsks(ctx, r, session)
+		if err != nil {
+			return op.Conversation{}, err
+		}
+	}
 	if req.KnownHeadCommitIndex != nil && *req.KnownHeadCommitIndex == session.HeadCommitIndex {
 		page.Unchanged = true
 		return page, nil

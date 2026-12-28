@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -14,6 +15,158 @@ import (
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 )
+
+func TestStrictGroupHelpWithoutDefaultGlobals(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	app := clikit.NewApp("sample", "")
+	app.Strict, app.DisableDefaultGlobalFlags, app.Stdout = true, true, &out
+	app.Root.Add((&clikit.Command{Name: "group"}).Add(&clikit.Command{
+		Name: "visible", Run: func(context.Context, *clikit.Invocation) error { return errors.New("unexpected execution") },
+	}))
+	for _, args := range []string{"group", "help group", "group --help"} {
+		out.Reset()
+		if err := app.Execute(t.Context(), strings.Fields(args)); err != nil || !strings.Contains(out.String(), "visible") || strings.Contains(out.String(), "--output") {
+			t.Fatalf("%s: err=%v help=%q", args, err, out.String())
+		}
+	}
+	if err := app.Execute(t.Context(), []string{"schema"}); clikit.ExitCode(err) != clikit.ExitUsage {
+		t.Fatalf("unexpected built-in schema command: %v", err)
+	}
+}
+
+func TestHelpWriteFailureCompatibility(t *testing.T) {
+	t.Parallel()
+	r, w := io.Pipe()
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = w.Close() }()
+	app := clikit.NewApp("sample", "")
+	app.Stdout, app.Stderr = w, io.Discard
+	args := []string{"--help"}
+	if code := app.Run(t.Context(), args); code != clikit.ExitOK {
+		t.Fatalf("static Run returned %d", code)
+	}
+	if err := app.Execute(t.Context(), args); err != nil {
+		t.Fatalf("static Execute returned %v", err)
+	}
+	app.Strict = true
+	if err := app.Execute(t.Context(), args); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("strict Execute returned %v", err)
+	}
+	if code := app.Run(t.Context(), args); code != clikit.ExitFailure {
+		t.Fatalf("strict Run returned %d", code)
+	}
+}
+
+func TestStrictRejectsNUL(t *testing.T) {
+	t.Parallel()
+	app := clikit.NewApp("sample", "")
+	app.Strict = true
+	app.Stdout = io.Discard
+	app.Root.Add(&clikit.Command{
+		Name: "show", Aliases: []string{"view"}, Flags: []clikit.FlagSpec{{Name: "name"}},
+		Run: func(context.Context, *clikit.Invocation) error { return errors.New("unexpected execution") },
+	})
+	for _, args := range [][]string{{"view", "--name=bad\x00value"}, {"view", "--help", "bad\x00value"}, {"bad\x00command"}} {
+		err := app.Execute(t.Context(), args)
+		if usage, ok := errors.AsType[*clikit.UsageError](err); !ok || !strings.Contains(usage.Message, "NUL") || usage.Hint == "" {
+			t.Fatalf("%q: expected NUL usage error with hint, got %v", args, err)
+		}
+	}
+}
+
+func TestStrictDefaultsMatchExecution(t *testing.T) {
+	t.Parallel()
+	for _, spec := range []clikit.FlagSpec{
+		{Name: "toggle", Type: clikit.FlagBool, Default: "yes"},
+		{Name: "limit", Type: clikit.FlagInt32, Default: " 7 "},
+		{Name: "labels", Type: clikit.FlagStringList, Default: "a,,b"},
+	} {
+		for _, global := range []bool{true, false} {
+			app := clikit.NewApp("sample", "")
+			cmd := &clikit.Command{Name: "show", Run: func(context.Context, *clikit.Invocation) error { return nil }}
+			app.Root.Add(cmd)
+			if global {
+				app.GlobalFlags = []clikit.FlagSpec{spec}
+			} else {
+				cmd.Flags = []clikit.FlagSpec{spec}
+			}
+			for _, strict := range []bool{true, false} {
+				app.Strict = strict
+				validation := clikit.Validate(app)
+				execution := app.Execute(t.Context(), []string{"show"})
+				if (validation != nil) != strict || (execution != nil) != strict {
+					t.Fatalf("%s strict=%t global=%t: validation=%v execution=%v", spec.Name, strict, global, validation, execution)
+				}
+			}
+		}
+	}
+}
+
+func TestStrictShortFlagsAndLabels(t *testing.T) {
+	t.Parallel()
+	app := clikit.NewApp("sample", "")
+	app.Strict = true
+	var out bytes.Buffer
+	app.Stdout = &out
+	app.Root.Add(&clikit.Command{
+		Name: "show",
+		Flags: []clikit.FlagSpec{
+			{Name: "toggle", Short: "t", Type: clikit.FlagBool, ValueName: "IGNORED"},
+			{Name: "limit", Short: "n", Type: clikit.FlagInt32, ValueName: "COUNT"},
+			{Name: "wide", Type: clikit.FlagInt64},
+		},
+		Args: []clikit.ArgSpec{{Name: "item", Required: true}},
+		Run: func(_ context.Context, inv *clikit.Invocation) error {
+			if !inv.Bool("toggle") || inv.Int32("limit") != -2147483648 || inv.Int32("wide") != 0 || inv.Args[0] != "item" {
+				t.Fatal("incorrect strict invocation")
+			}
+			return nil
+		},
+	})
+	if err := app.Execute(t.Context(), []string{"show", "-h"}); err != nil || strings.Contains(out.String(), "IGNORED") || !strings.Contains(out.String(), "--limit COUNT") {
+		t.Fatalf("help: %q err=%v", out.String(), err)
+	}
+	if err := app.Execute(t.Context(), []string{"show", "-t", "-n", "-2147483648", "--wide=2147483648", "item"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range []string{"-tt", "-n1", "-n=1", "-t=false", "-x"} {
+		err := app.Execute(t.Context(), []string{"show", arg, "item"})
+		if usage, ok := errors.AsType[*clikit.UsageError](err); !ok || usage.Hint != "" {
+			t.Fatalf("%s: expected usage error without a suggestion, got %+v", arg, usage)
+		}
+	}
+}
+
+func TestExplicitBoolRequiresLiteralValue(t *testing.T) {
+	t.Parallel()
+	app := clikit.NewApp("sample", "")
+	app.Root.Add(&clikit.Command{
+		Name: "set", Flags: []clikit.FlagSpec{{Name: "enabled", Type: clikit.FlagExplicitBool, Required: true}},
+		Run: func(_ context.Context, inv *clikit.Invocation) error {
+			_, err := fmt.Fprint(inv.Stdout, inv.Bool("enabled"))
+			return err
+		},
+	})
+	for args, want := range map[string]string{"set --enabled true": "true", "set --enabled=false": "false"} {
+		var out bytes.Buffer
+		app.Stdout = &out
+		if err := app.Execute(t.Context(), strings.Fields(args)); err != nil || out.String() != want {
+			t.Fatalf("%s: %v %q", args, err, out.String())
+		}
+	}
+	for _, arg := range []string{"--enabled", "--enabled=", "--enabled=1", "--enabled=yes", "--no-enabled"} {
+		if err := app.Execute(t.Context(), []string{"set", arg}); clikit.ExitCode(err) != clikit.ExitUsage {
+			t.Fatalf("%s: %v", arg, err)
+		}
+	}
+	doc, err := clikit.BuildCommandSchema(app, []string{"set"})
+	if err != nil || doc.Properties["enabled"] == nil || doc.Properties["enabled"].Type != "boolean" {
+		t.Fatalf("schema=%+v err=%v", doc, err)
+	}
+}
 
 func TestInterleavedFlagParsingTypesAndNegation(t *testing.T) {
 	t.Parallel()

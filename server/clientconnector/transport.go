@@ -20,8 +20,8 @@ import (
 
 const (
 	requestMaxBytes = 4096
-	// Allow both pipes, including base64 expansion in JSON, and the echoed target.
-	responseMaxBytes = 32 << 10
+	// Cover 128 KiB of JSON-escaped project context plus metadata, pipe output, and echoed target.
+	responseMaxBytes = 2 << 20
 	// Cover downstream spawn/file timeouts (10s/15s) and two sequential pipe reads.
 	defaultCallTimeout = 30 * time.Second
 )

@@ -22,6 +22,15 @@ const (
 	// ExecutionIDEnv names the execution associated with the terminal.
 	// It carries no authority.
 	ExecutionIDEnv = "MEMOHD_EXECUTION_ID"
+	// AskCapabilityHeader is set to "1" by clients that support top-level ask
+	// commands. It conveys neither identity nor permission.
+	AskCapabilityHeader = "X-Memoh-Ask-Cli"
+	// AgentCapabilityHeader advertises managed command discovery, not permission.
+	AgentCapabilityHeader = "X-Memoh-Agent-Cli"
+	// CommandOutcomeUnknown marks an unconfirmed command result on the wire.
+	CommandOutcomeUnknown = "Command outcome unknown.\n"
+	// AskOutcomeUnknown marks an unconfirmed question creation on the wire.
+	AskOutcomeUnknown = "Ask outcome unknown.\n"
 	// CredentialPrefix prefixes raw URL-safe base64 tool credentials.
 	CredentialPrefix = "wt_"
 	// CredentialSize is the raw byte length of a restricted tool credential.
@@ -79,6 +88,18 @@ func (g Grant) Valid() bool {
 		validID(g.ExecutionID) &&
 		validID(g.WorkspaceID) &&
 		validID(g.TenantID)
+}
+
+// ReservedEnv reports whether a script would override daemon settings or
+// personal login controls. An explicit server or tenant is not a credential.
+func ReservedEnv(name string) bool {
+	key := strings.ToUpper(name)
+	switch key {
+	case "MEMOH_TOKEN", "MEMOH_CONFIG", "MEMOH_PROFILE", "MEMOH_NO_PROFILE":
+		return true
+	default:
+		return strings.HasPrefix(key, "MEMOHD_")
+	}
 }
 
 // ValidSocketPath reports whether path matches the private tool socket layout.

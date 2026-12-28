@@ -22,6 +22,8 @@ const (
 // BindingRequest identifies the workspace bound to the session under the current worker lease.
 // Tool discovery does not require or create a pending invocation.
 type BindingRequest struct {
+	// IncludeContext asks for project instructions and skill metadata on first use.
+	IncludeContext bool
 	// TenantID scopes both the session and workspace lookups.
 	TenantID uuid.UUID
 	// SessionID identifies the session that owns this binding.
@@ -32,8 +34,66 @@ type BindingRequest struct {
 	WorkerFence string
 }
 
+// BindingIntent is resolved from committed settings, never a worker-supplied path.
+type BindingIntent struct {
+	// ActorID identifies the member who owns this session.
+	ActorID uuid.UUID
+	// Directory is the path chosen when the workspace was bound.
+	Directory string
+}
+
+// WorkspaceContext contains no tool grants or skill bodies. Paths are on the target.
+type WorkspaceContext struct {
+	// Cwd is the working directory resolved by the target.
+	Cwd string `json:"cwd"`
+	// Instructions follow project precedence, from the root to Cwd.
+	Instructions []ProjectInstruction `json:"instructions,omitempty"`
+	// Skills contains the effective entry for each discovered name.
+	Skills []Skill `json:"skills,omitempty"`
+	// Incomplete indicates that the scan omitted or truncated context.
+	Incomplete bool `json:"incomplete,omitempty"`
+}
+
+// ProjectInstruction preserves the source of each applicable instruction.
+type ProjectInstruction struct {
+	// Path locates the source relative to the working directory.
+	Path string `json:"path"`
+	// Text is the original content within the shared instruction budget.
+	Text string `json:"text"`
+}
+
+// Skill describes a document the model can read through an existing terminal.
+type Skill struct {
+	// Name identifies the skill in this project.
+	Name string `json:"name"`
+	// Description helps the model decide when to read the document.
+	Description string `json:"description"`
+	// Path locates the document relative to the working directory.
+	Path string `json:"path"`
+}
+
 // WorkspaceCapabilities describes available tools, not permission to dispatch them.
 type WorkspaceCapabilities struct {
+	// Source identifies the access revision and machine connection, not a grant.
+	Source string
+	// Directory is the original session binding, distinct from the resolved cwd.
+	Directory string
+	// Name is the display name of the bound registration.
+	Name string
+	// Shell is the daemon's script executor, if known.
+	Shell string
+	// CLI indicates terminal command discovery support. Without it, no managed commands are available.
+	CLI bool
+	// CanAsk permits conditional guidance, subject to discovery in the actual terminal.
+	CanAsk bool
+	// CanAgent indicates availability of managed session, agent and schedule commands.
+	CanAgent bool
+	// CanReadProviders indicates availability of provider and model catalog reads.
+	CanReadProviders bool
+	// CanWriteProviders indicates availability of write-authorized provider commands.
+	CanWriteProviders bool
+	// Project is returned only when requested and available.
+	Project *WorkspaceContext
 	// CanStart indicates whether a new command can be requested.
 	CanStart bool
 	// CanInspect indicates whether the worker can request execution summaries.
@@ -202,7 +262,7 @@ type ClientAuthority interface {
 	// ResolvePatch verifies the original dispatch and returns the patch without consuming it.
 	ResolvePatch(context.Context, Invocation) (PatchIntent, func(context.Context) error, error)
 	// ResolveBinding verifies the user binding and current lease without requiring a pending call.
-	ResolveBinding(context.Context, BindingRequest) (uuid.UUID, func(context.Context) error, error)
+	ResolveBinding(context.Context, BindingRequest) (BindingIntent, func(context.Context) error, error)
 	// ClaimDispatch consumes a claimable pending action once on the connection holder.
 	ClaimDispatch(context.Context, Invocation) error
 }

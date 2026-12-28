@@ -134,6 +134,9 @@ type TurnLease struct {
 type ControlDeduplicationScope string
 
 type TurnControl struct {
+	// SessionScoped lets a version-bound client intent find its original
+	// receipt even after the server observes a later turn.
+	SessionScoped     bool
 	Scope             ControlDeduplicationScope
 	MessageID         string
 	ExpectedTurnClock int64
@@ -198,6 +201,8 @@ type TurnSnapshot struct {
 	Running   bool
 	Phase     string
 	Version   int64
+	// InputRejected distinguishes a failed pre-Ack input from a standalone control receipt.
+	InputRejected bool
 	// ActiveTarget is the interval published with this execution, or nil before clock publication.
 	ActiveTarget *InternalTurnTarget
 }
@@ -216,6 +221,8 @@ type TurnResult struct {
 	Code        string
 	// Notice is the explicit failure notice committed to history, never an internal error.
 	Notice string
+	// InputRejected projects a rejected user input without a completed turn.
+	InputRejected bool
 }
 
 // TurnPage keeps the resolved stream ID for the next read. It starts as the

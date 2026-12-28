@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"slices"
 	"testing"
 	"time"
@@ -161,9 +162,52 @@ func orphanSnapshot(ctx context.Context, t *testing.T, pool *db.Pool, key store.
 	return snapshot
 }
 
+func TestExecutionWaitRecoversOriginalAfterRedisLoss(t *testing.T) {
+	t.Run("user message", func(t *testing.T) {
+		testExecutionWaitRecovery(t, nil)
+	})
+	t.Run("ask answer", func(t *testing.T) {
+		testExecutionWaitRecovery(t, &op.AnswerCommand{
+			AskID: 1, Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{"q": {UserNote: new("same text")}}},
+		})
+	})
+}
+
+// An answer can open a turn only after the first message established the
+// workspace binding. Close that turn with a pending form, then answer it.
+func openWaitAnswer(ctx context.Context, tx db.Tx, st *store.Store, current domain.Session, opening string, answer *op.AnswerCommand) (domain.Session, error) {
+	create := &op.CreateAskCommand{
+		ExpectedRevertClock: current.RevertClock,
+		Form:                op.AskForm{Questions: []op.AskQuestion{{ID: "q", Question: "What should I run?"}}},
+	}
+	if err := st.CreateAskLocked(ctx, tx, current, uuid.NewV7().String(), create); err != nil {
+		return domain.Session{}, err
+	}
+	if _, err := st.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
+		TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(), CloseTurn: true,
+		Commits: []store.CommitInput{{Payload: domain.CompletedSuccessPayload{}}},
+	}); err != nil {
+		return domain.Session{}, err
+	}
+	baseline, err := st.GetSessionBaseline(ctx, tx, current.TenantID, current.ID)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	locked, err := st.LockSessionStateMatchingBaseline(ctx, tx, current.TenantID, current.ID, baseline)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	commits, err := st.AnswerCommits(ctx, tx, locked.Session, opening, answer)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	return st.BeginTurnAndAppendLocked(ctx, tx, locked, baseline.TurnClock, baseline.LeaseTokenHash, store.TurnOpenModeUser, nil, commits, time.Time{})
+}
+
 // Let the runner convert a reserved start to a parked wait. A fresh Redis
 // namespace then models the loss of all controls, receipts and streams.
-func TestExecutionWaitRecoversOriginalAfterRedisLoss(t *testing.T) {
+func testExecutionWaitRecovery(t *testing.T, answer *op.AnswerCommand) {
+	t.Helper()
 	_, pools, st := openTestEnv(t)
 	server := redistest.Connect(t)
 	cache := server.NewClient(t)
@@ -177,7 +221,17 @@ func TestExecutionWaitRecoversOriginalAfterRedisLoss(t *testing.T) {
 	key := store.TurnKey{TenantID: tenant, SessionID: session}
 	opening, followup := uuid.NewV7().String(), uuid.NewV7().String()
 	turns := store.NewTurnStore(cache)
-	if _, err = turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: opening, Payload: `{}`}); err != nil {
+	firstMessage := opening
+	control := store.TurnControl{MessageID: opening, Payload: `{"text":"same text"}`}
+	if answer != nil {
+		firstMessage = uuid.NewV7().String()
+		payload, encodeErr := json.Marshal(turncontrol.Input{Answer: answer})
+		if encodeErr != nil {
+			t.Fatal(encodeErr)
+		}
+		control.ExpectedTurnClock, control.Payload = 1, string(payload)
+	}
+	if _, err = turns.AdmitControl(ctx, key, "", control); err != nil {
 		t.Fatal(err)
 	}
 	lease, ok, err := turns.Acquire(ctx, key)
@@ -196,9 +250,15 @@ func TestExecutionWaitRecoversOriginalAfterRedisLoss(t *testing.T) {
 	if err = pools.Worker.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
 		current, _, createErr := owned.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
 			TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conversation,
-		}, statemachine.UserMessageCommits(opening, "same text", &settings))
+		}, statemachine.UserMessageCommits(firstMessage, "same text", &settings))
 		if createErr != nil {
 			return createErr
+		}
+		if answer != nil {
+			current, createErr = openWaitAnswer(ctx, tx, owned, current, opening, answer)
+			if createErr != nil {
+				return createErr
+			}
 		}
 		if _, _, appendErr := statemachine.AppendUserTx(ctx, tx, owned, current, followup, "same text", nil); appendErr != nil {
 			return appendErr
@@ -249,7 +309,7 @@ func TestExecutionWaitRecoversOriginalAfterRedisLoss(t *testing.T) {
 	}
 	binding := public.BindingRequest{TenantID: tenant, SessionID: session, WorkspaceID: request.WorkspaceID, WorkerFence: successor.WorkerFence()}
 	boundActor, verify, bindErr := resolver.ResolveBinding(ctx, binding)
-	if bindErr != nil || boundActor != actor || verify == nil || verify(ctx) != nil || deliver(ctx) == nil {
+	if bindErr != nil || boundActor.ActorID != actor || verify == nil || verify(ctx) != nil || deliver(ctx) == nil {
 		t.Fatalf("expected only the new lease to own the binding: %v", bindErr)
 	}
 	assertStartDenied(ctx, t, resolver, request)
@@ -344,6 +404,9 @@ func TestExecutionWaitRecoversOriginalAfterRedisLoss(t *testing.T) {
 	if current.Session.TurnClock <= parked.Session.TurnClock || current.Session.CommitSeq != parked.Session.CommitSeq ||
 		len(current.State.PendingCalls) != 1 || !current.State.PendingCalls[0].Equal(call) {
 		t.Fatal("recovery appended history or changed the pending invocation before inspection")
+	}
+	if !current.Session.TurnOpen || connector.hasPendingCalls() {
+		t.Fatal("recovery closed the turn or dispatched duplicate work")
 	}
 	next.reply <- public.ExecutionResult{ExecutionID: next.request.ExecutionID, Phase: workspace.ExecutionPhaseRunning}
 }

@@ -69,7 +69,7 @@ func TestStopExecutionReservation(t *testing.T) {
 // Losing the worker after stop was sent must not replay the stop or send an
 // unreserved sibling, even when the provider reused the original start ID.
 func TestStopExecutionWorkerHandoff(t *testing.T) {
-	s := newWorkspaceSession(t, "project")
+	s := newWorkspaceSession(t)
 	ctx := t.Context()
 	var start, stop public.ExecutionRequest
 	first, machine := s.open(t, executionConnector{

@@ -10,14 +10,19 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 )
 
-func TestStartDispatchProofStaysOnOriginalSnapshot(t *testing.T) {
-	t.Parallel()
+func startReservationCalls() (domain.PendingToolCall, domain.PendingToolCall) {
 	start := domain.PendingToolCall{
 		InstanceID: domain.NewToolInstanceID(), CallID: "c1", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution,
 		Arguments: jsontext.Value(`{"script":"pwd"}`),
 	}
 	bound := start
 	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = "wks_01h2xcejqtf2nbrexx3vqjhp41", "exec_01h2xcejqtf2nbrexx3vqjhp42", domain.NewToolInstanceID()
+	return start, bound
+}
+
+func TestStartDispatchProofStaysOnOriginalSnapshot(t *testing.T) {
+	t.Parallel()
+	start, bound := startReservationCalls()
 	params := ReplacePendingToolParams{ExpectedCall: start, NewCall: bound}
 	calls := []domain.PendingToolCall{bound}
 	if _, err := New().replacementInput(params, calls); !errors.Is(err, ErrTurnConflict) {
@@ -48,6 +53,92 @@ func TestStartDispatchProofStaysOnOriginalSnapshot(t *testing.T) {
 	snapshot, ok := carried.Payload.(domain.PendingToolsSnapshotPayload)
 	if err != nil || !ok || carried.SourceEventID != "" || snapshot.DispatchProof != "" {
 		t.Fatal("copying a pending start must not renew its proof or origin")
+	}
+	if snapshot.StartRevertClock != nil || snapshot.StartInstanceID != "" {
+		t.Fatal("a later snapshot inherited the original start reservation")
+	}
+}
+
+func TestManagedAskOriginRequiresOriginalStartAndRevision(t *testing.T) {
+	t.Parallel()
+	start, bound := startReservationCalls()
+	sibling := bound
+	sibling.CallID, sibling.InstanceID = "c2", domain.NewToolInstanceID()
+	sibling.ExecutionID, sibling.DispatchID = "exec_01h2xcejqtf2nbrexx3vqjhp43", domain.NewToolInstanceID()
+	// The older process has already yielded the single mutating dispatch slot.
+	sibling.Kind = domain.PendingCallKindAwaitExecution
+	session := domain.Session{HeadCommitIndex: 4, RevertClock: 2}
+	input, err := New().WithLease(uuid.NewV4().String()).replacementInput(ReplacePendingToolParams{
+		Fence: session.Fence(), ExpectedCall: start, NewCall: bound,
+	}, []domain.PendingToolCall{sibling, bound})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = input.Payload.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	origin := &domain.CommitRecord{CommitIndex: session.HeadCommitIndex, Payload: input.Payload}
+	if !matchesManagedAskOrigin(origin, session, bound.WorkspaceID, bound.ExecutionID) {
+		t.Fatal("a new process may ask while its reservation is the head")
+	}
+	if matchesManagedAskOrigin(origin, session, sibling.WorkspaceID, sibling.ExecutionID) ||
+		matchesManagedAskOrigin(origin, session, "wks_01h2xcejqtf2nbrexx3vqjhp44", bound.ExecutionID) {
+		t.Fatal("a different execution or workspace borrowed the reservation")
+	}
+	misdirected, ok := input.Payload.(domain.PendingToolsSnapshotPayload)
+	if !ok {
+		t.Fatal("expected a pending snapshot")
+	}
+	misdirected.StartInstanceID = sibling.InstanceID
+	wrong := *origin
+	wrong.Payload = misdirected
+	if matchesManagedAskOrigin(&wrong, session, bound.WorkspaceID, bound.ExecutionID) {
+		t.Fatal("matched a start other than the reserved instance")
+	}
+	session.HeadCommitIndex--
+	if matchesManagedAskOrigin(origin, session, bound.WorkspaceID, bound.ExecutionID) {
+		t.Fatal("a reservation beyond the read head authorized an ask")
+	}
+	session.HeadCommitIndex += 2
+	session.TurnClock++
+	if !matchesManagedAskOrigin(origin, session, bound.WorkspaceID, bound.ExecutionID) {
+		t.Fatal("a later turn in the same revision lost the original reservation")
+	}
+	session.RevertClock++
+	if matchesManagedAskOrigin(origin, session, bound.WorkspaceID, bound.ExecutionID) {
+		t.Fatal("a retained reservation authorized an ask after a revert")
+	}
+}
+
+func TestManagedAskOriginDistinguishesLegacyStartsFromRevisionZero(t *testing.T) {
+	t.Parallel()
+	start, bound := startReservationCalls()
+	input, err := New().WithLease(uuid.NewV4().String()).replacementInput(
+		ReplacePendingToolParams{ExpectedCall: start, NewCall: bound}, []domain.PendingToolCall{bound})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, raw, err := domain.MarshalCommitPayload(input.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := domain.UnmarshalCommitPayload(kind, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := domain.Session{HeadCommitIndex: 2}
+	origin := &domain.CommitRecord{CommitIndex: 2, Payload: payload}
+	if !matchesManagedAskOrigin(origin, session, bound.WorkspaceID, bound.ExecutionID) {
+		t.Fatal("revision zero must survive a storage round trip")
+	}
+	legacy, ok := payload.(domain.PendingToolsSnapshotPayload)
+	if !ok {
+		t.Fatal("expected a pending snapshot")
+	}
+	legacy.StartRevertClock = nil
+	origin.Payload = legacy
+	if matchesManagedAskOrigin(origin, session, bound.WorkspaceID, bound.ExecutionID) {
+		t.Fatal("a start without a recorded revision authorized an ask")
 	}
 }
 

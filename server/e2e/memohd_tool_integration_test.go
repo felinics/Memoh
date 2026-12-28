@@ -31,12 +31,33 @@ func TestMemohdToolCLIOutsideAgent(t *testing.T) {
 	f := newMemohdFixture(t)
 	env := workspaceToolEnv(t, f.tenant)
 	daemon := f.start(t)
-	// Exercise both clients in one shell, even with an unrelated login profile.
-	const script = `test -S "$MEMOHD_TOOL_SOCKET"
+	// The bundled command must beat both an old management binary named
+	// memoh and a separately installed managed CLI on the supplied PATH.
+	const script = `set -eu
+test -S "$MEMOHD_TOOL_SOCKET"
+test -n "$MEMOHD_EXECUTION_ID"
+test "$MEMOH_NO_PROFILE" = 1
 bundled=${MEMOHD_TOOL_SOCKET%/*}/memoh
-test ! "$(command -v memoh)" -ef "$bundled"
+test "${PATH%%:*}" = "${MEMOHD_TOOL_SOCKET%/*}"
+test "$(command -v memoh)" = "$bundled"
+test "$LEGACY_MEMOH" -ef "$(command -v memohctl)"
+test ! "$MANAGED_CLI" -ef "$bundled"
 memoh tool list
-"$bundled" tool list --json
+"$MANAGED_CLI" tool list --json
+require_denied() {
+  rc=0
+  denial=$("$@" 2>&1) || rc=$?
+  test "$rc" -eq 77
+  test "$denial" = 'Tool access denied.'
+}
+for entry in memoh "$MANAGED_CLI"; do
+  require_denied "$entry" ask list
+  require_denied "$entry" schedule list
+done
+memohctl auth --help >/dev/null
+rc=0
+memohctl tool list >/dev/null 2>&1 || rc=$?
+test "$rc" -eq 64
 exec memoh tool list --token=argument-canary`
 	req := &pb.SpawnProcessRequest{
 		WorkspaceId: f.workspaceID, Env: env, TimeoutNanos: int64(10 * time.Second),
@@ -83,7 +104,14 @@ exec memoh tool list --token=argument-canary`
 	// Membership and a user ID suffice for ordinary Go commands, not for
 	// issuing a tool credential without a real session. A profile cannot fill it in.
 	ctx, handle := f.openExecutionWorkspace(t, memohdTimeout)
-	cmd := handle.Command(`test -z "${MEMOHD_TOOL_SOCKET+x}"; exec memoh tool list`)
+	cmd := handle.Command(`set -e
+test -z "${MEMOHD_TOOL_SOCKET+x}"
+test "$MEMOH_NO_PROFILE" = 1
+test ! "$(command -v memoh)" -ef "$LEGACY_MEMOH"
+rc=0
+MEMOHD_TOOL_SOCKET= memoh tool list || rc=$?
+test "$rc" -eq 69
+exec memoh ask list`)
 	cmd.Env = env
 	out, err := cmd.Output(ctx)
 	exit, ok := errors.AsType[*ws.ExitError](err)
@@ -97,7 +125,7 @@ exec memoh tool list --token=argument-canary`
 	if daemon.stop(t) != 0 {
 		t.Fatal("daemon failed to stop cleanly")
 	}
-	if log := daemon.stderr.String(); strings.Contains(log, f.credential.GetToken()) || strings.Contains(log, "mc_pat_") || strings.Contains(log, "-canary") {
+	if log := daemon.stderr.String(); strings.Contains(log, f.credential.GetToken()) || strings.Contains(log, "mc_pat_") || strings.Contains(log, "wt_") || strings.Contains(log, "-canary") {
 		t.Fatal("daemon exposed a credential or argument")
 	}
 }
@@ -306,7 +334,7 @@ func requireToolDiagnostic(t *testing.T, data []byte, private ...string) {
 	if len(bytes.TrimSpace(data)) == 0 || len(data) > 512 {
 		t.Fatal("expected a short nonempty CLI diagnostic")
 	}
-	for _, value := range append(private, "-canary", "mc_pat_", "mc_wk_", "MEMOHD_", "MEMOH_TOKEN", "/tmp/", "http://", "https://", "exec_", "ws_", "ses_", "usr_", "pat_", "tak_", "@example.com") {
+	for _, value := range append(private, "-canary", "mc_pat_", "mc_wk_", "wt_", "MEMOHD_", "MEMOH_TOKEN", "/tmp/", "http://", "https://", "exec_", "ws_", "ses_", "usr_", "pat_", "tak_", "@example.com") {
 		if bytes.Contains(data, []byte(value)) {
 			t.Fatal("CLI diagnostic exposed input or private context")
 		}
@@ -316,13 +344,20 @@ func requireToolDiagnostic(t *testing.T, data []byte, private ...string) {
 func workspaceToolEnv(t *testing.T, tenant string) map[string]string {
 	t.Helper()
 	bin := buildWorkspaceBinary(t, "./cli/memoh")
+	ctl := buildWorkspaceBinary(t, "./cli/memohctl")
+	legacy := filepath.Join(t.TempDir(), "memoh")
+	if err := os.Symlink(ctl, legacy); err != nil {
+		t.Fatal(err)
+	}
 	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("memoh tool attempted an HTTP fallback")
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	t.Cleanup(fallback.Close)
 	env := map[string]string{
-		"PATH":            filepath.Dir(bin) + ":/usr/bin:/bin",
+		"PATH":            filepath.Dir(legacy) + ":" + filepath.Dir(bin) + ":" + filepath.Dir(ctl) + ":/usr/bin:/bin",
+		"LEGACY_MEMOH":    legacy,
+		"MANAGED_CLI":     bin,
 		"XDG_CONFIG_HOME": t.TempDir(),
 		"MEMOH_SERVER":    fallback.URL,
 	}

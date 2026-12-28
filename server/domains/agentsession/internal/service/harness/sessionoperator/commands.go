@@ -1,6 +1,7 @@
 package sessionoperator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"strings"
@@ -20,11 +21,14 @@ import (
 )
 
 type submission struct {
-	control     store.TurnControl
-	reason      domain.WakeupReason
-	input       *op.InputCommand
-	workspaceID workspace.WorkspaceID
-	command     *turncontrol.Command
+	control              store.TurnControl
+	reason               domain.WakeupReason
+	input                *op.InputCommand
+	answer               *op.AnswerCommand
+	workspaceID          workspace.WorkspaceID
+	command              *turncontrol.Command
+	managedRevertClock   *int64
+	managedImplicitClock bool
 }
 
 // SubmitControl acknowledges the queued intent, not the worker's result.
@@ -56,6 +60,22 @@ func newSubmission(id string, expected int64, action op.Command) (submission, er
 		return submission{}, turncontrol.Invalid("expected_turn_clock", apperr.ViolationMinValue, "turn clock must be non-negative")
 	}
 	c := store.TurnControl{MessageID: id, ExpectedTurnClock: expected}
+	if answer, ok := action.(*op.AnswerCommand); ok {
+		if expected == 0 || !answer.ValidTarget() {
+			return submission{}, turncontrol.Invalid("answers", apperr.ViolationInvalidFormat, "invalid form response")
+		}
+		// Redis checks the clock separately. Bind only the queued copy to the
+		// submission's clock, never a value supplied inside the answer.
+		bound := *answer
+		bound.ExpectedTurnClock = 0
+		intent, err := json.Marshal(bound, json.Deterministic(true))
+		if err != nil {
+			return submission{}, turncontrol.Invalid("answers", apperr.ViolationInvalidFormat, "invalid form response")
+		}
+		c.Intent = string(intent)
+		bound.ExpectedTurnClock = expected
+		return submission{control: c, answer: &bound, reason: domain.WakeupReasonSteer}, nil
+	}
 	if input, ok := action.(*op.InputCommand); ok && input != nil {
 		cmd := submission{control: c, input: input, reason: domain.WakeupReasonSteer}
 		if err := cmd.validateInput(); err != nil {
@@ -70,6 +90,10 @@ func newSubmission(id string, expected int64, action op.Command) (submission, er
 		cmd.control.Intent = string(intent)
 		return cmd, nil
 	}
+	return controlSubmission(c, action)
+}
+
+func controlSubmission(c store.TurnControl, action op.Command) (submission, error) {
 	cmd, err := turncontrol.NewCommand(action)
 	if err != nil {
 		return submission{}, err
@@ -88,6 +112,7 @@ func newSubmission(id string, expected int64, action op.Command) (submission, er
 		return submission{}, err
 	}
 	c.Payload = string(payload)
+	c.SessionScoped = cmd.Kind == turncontrol.CommandCreateAsk
 	return submission{control: c, command: &cmd, reason: reason}, nil
 }
 
@@ -134,38 +159,88 @@ func (cmd *submission) validateWorkspace() error {
 // PostgreSQL reads and release its connection before committing admission via
 // Redis CAS. The worker reconciles any concurrent turn transition under its PG lock.
 func (s *Operator) admit(ctx context.Context, key store.TurnKey, actor, conversation uuid.UUID, cmd submission) (bool, error) {
-	state, lookupErr := s.turns.CheckAdmission(ctx, key, cmd.control)
-	if lookupErr != nil || state.Admitted {
-		return !state.Consumed, lookupErr
+	state, lookupErr := s.checkAdmission(ctx, key, cmd)
+	if lookupErr != nil {
+		return false, lookupErr
 	}
-	creating := cmd.input != nil && cmd.control.ExpectedTurnClock == 0
+	if state.Admitted {
+		return !state.Consumed, nil
+	}
+	if cmd.input == nil || cmd.control.ExpectedTurnClock != 0 {
+		return s.admitExisting(ctx, key, state, cmd)
+	}
 	if err := s.checkPredecessor(ctx, key, state, cmd); err != nil {
 		return false, err
 	}
-	var readErr error
-	if creating {
-		readErr = s.admitCreating(ctx, key, actor, conversation, &cmd)
-	} else {
-		readErr = s.admitExisting(ctx, key, state.Current, &cmd)
+	err := s.admitCreating(ctx, key, actor, conversation, &cmd)
+	return s.finishAdmission(ctx, key, state.Current, cmd, err)
+}
+
+func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, state store.AdmissionState, cmd submission) (bool, error) {
+	adm, committed, err := s.readExistingAdmission(ctx, key, state.Current, &cmd)
+	if err == nil && committed {
+		return false, nil
 	}
+	if err == nil {
+		err = s.checkPredecessor(ctx, key, state, cmd)
+	}
+	if err == nil {
+		err = s.prepareExistingFromAdmission(ctx, key.TenantID, adm, state.Current, &cmd)
+	}
+	return s.finishAdmission(ctx, key, state.Current, cmd, err)
+}
+
+// An exact receipt can outlive a revert. Check the revision, not whether
+// the form is still pending or the submitted turn is still current.
+func (s *Operator) checkAdmission(ctx context.Context, key store.TurnKey, cmd submission) (store.AdmissionState, error) {
+	lookup := cmd.control
+	// Only the receipt lookup may ignore a server-resolved clock. Keep the
+	// actual queue entry and its execution fences turn-scoped.
+	if cmd.managedImplicitClock && cmd.managedRevertClock != nil {
+		lookup.SessionScoped = true
+	}
+	state, err := s.turns.CheckAdmission(ctx, key, lookup)
+	if err != nil || !state.Admitted {
+		return state, err
+	}
+	var revision int64
+	switch {
+	case cmd.managedRevertClock != nil:
+		revision = *cmd.managedRevertClock
+	case cmd.answer != nil:
+		revision = cmd.answer.ExpectedRevertClock
+	case cmd.control.SessionScoped:
+		revision = cmd.command.CreateAsk.ExpectedRevertClock
+	default:
+		return state, nil
+	}
+	return state, db.SingleTenantRead(ctx, s.pool, key.TenantID, func(ctx context.Context, r db.Reader) error {
+		return s.store.VerifyRevertClock(ctx, r, key.TenantID, key.SessionID, revision)
+	})
+}
+
+func (s *Operator) finishAdmission(ctx context.Context, key store.TurnKey, owner string, cmd submission, readErr error) (bool, error) {
 	if readErr == nil {
-		wake, admitErr := s.turns.AdmitControl(ctx, key, state.Current, cmd.control)
+		wake, admitErr := s.turns.AdmitControl(ctx, key, owner, cmd.control)
 		if admitErr == nil {
 			return wake, nil
 		}
 		readErr = admitErr
 	}
 	// An exact retry may have been admitted or settled during either operation.
-	prior, checkErr := s.turns.CheckAdmission(ctx, key, cmd.control)
-	if checkErr != nil || prior.Admitted {
-		return !prior.Consumed, checkErr
+	prior, checkErr := s.checkAdmission(ctx, key, cmd)
+	if checkErr != nil {
+		return false, checkErr
+	}
+	if prior.Admitted {
+		return !prior.Consumed, nil
 	}
 	return false, readErr
 }
 
 // An internal owner can have the same ID as a historical user message.
 func (s *Operator) checkPredecessor(ctx context.Context, key store.TurnKey, state store.AdmissionState, cmd submission) error {
-	if cmd.input == nil || state.Current == "" {
+	if cmd.command != nil || state.Current == "" {
 		return nil
 	}
 	live, err := s.turns.Inspect(ctx, key)
@@ -230,7 +305,7 @@ func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversa
 	return cmd.encodeInput(turncontrol.Input{Text: input.Text, Actor: actor, Conversation: conversation, Settings: &settings})
 }
 
-func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, owner string, cmd *submission) error {
+func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey, owner string, cmd *submission) (store.ExistingSessionAdmission, bool, error) {
 	var overrideProvider llm.ProviderID
 	if cmd.command != nil && cmd.command.Kind == turncontrol.CommandConfig {
 		overrideProvider = cmd.command.ProviderID
@@ -240,7 +315,7 @@ func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, owner s
 		openingID = turnview.CustomerMessageID(owner)
 	}
 	var adm store.ExistingSessionAdmission
-	if err := db.SingleTenantRead(ctx, s.pool, key.TenantID, func(rCtx context.Context, r db.Reader) error {
+	read := func(rCtx context.Context, r db.Reader) error {
 		var readErr error
 		adm, readErr = s.store.GetExistingSessionAdmission(rCtx, r, store.ExistingSessionAdmissionParams{
 			TenantID:           key.TenantID,
@@ -250,10 +325,40 @@ func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, owner s
 			OverrideProviderID: overrideProvider,
 		})
 		return readErr
-	}); err != nil {
-		return err
 	}
-	return s.prepareExistingFromAdmission(ctx, key.TenantID, adm, owner, cmd)
+	if cmd.answer == nil && !cmd.control.SessionScoped {
+		err := db.SingleTenantRead(ctx, s.pool, key.TenantID, read)
+		return adm, false, err
+	}
+	var committed bool
+	err := db.WithinTenantReadOpts(ctx, s.pool, key.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+		if err := read(ctx, r); err != nil {
+			return err
+		}
+		var err error
+		committed, err = s.checkAsk(ctx, r, adm.Session, cmd)
+		return err
+	})
+	return adm, committed, err
+}
+
+// Resolve a durable retry before rejecting a used ID or checking whether
+// a previously answered form is still pending.
+func (s *Operator) checkAsk(ctx context.Context, r db.Reader, current domain.Session, cmd *submission) (bool, error) {
+	if cmd.answer == nil {
+		cmd.control.ExpectedTurnClock = current.TurnClock
+		return s.store.CheckAskSource(ctx, r, current, cmd.control.MessageID, cmd.command.CreateAsk)
+	}
+	if done, err := s.store.CheckAskSource(ctx, r, current, cmd.control.MessageID, cmd.answer); err != nil || done {
+		return done, err
+	}
+	// The admission query has the clocks but not the head needed by AskSnapshot.
+	head, err := s.store.GetSession(ctx, r, current.TenantID, current.ID)
+	if err != nil {
+		return false, err
+	}
+	_, err = s.store.AnswerCommits(ctx, r, head, cmd.control.MessageID, cmd.answer)
+	return false, err
 }
 
 func (s *Operator) prepareExistingFromAdmission(
@@ -266,10 +371,19 @@ func (s *Operator) prepareExistingFromAdmission(
 	if adm.Session.TurnClock != cmd.control.ExpectedTurnClock || adm.Session.TurnOpen != (owner != "") {
 		return turncontrol.Conflict()
 	}
+	if cmd.managedRevertClock != nil && adm.Session.RevertClock != *cmd.managedRevertClock {
+		return turncontrol.Conflict()
+	}
 	if adm.HasRecordedSourceID {
 		return turncontrol.Conflict()
 	}
 	if cmd.command != nil {
+		if cmd.command.Kind == turncontrol.CommandProgress && owner != "" {
+			// The owner distinguishes an active-turn note from a standalone
+			// write, but is not part of the caller's retry identity.
+			cmd.control.Intent = cmp.Or(cmd.control.Intent, cmd.control.Payload)
+			return cmd.encodeInput(turncontrol.Input{Command: cmd.command, Predecessor: owner})
+		}
 		return s.prepareExistingCommand(ctx, tenantID, adm, *cmd.command)
 	}
 	if adm.Session.TurnOpen && !adm.OpeningIsUserMessage {
@@ -281,6 +395,9 @@ func (s *Operator) prepareExistingFromAdmission(
 	}
 	if err = turncontrol.CheckTargetFromView(adm.Settings, view); err != nil {
 		return err
+	}
+	if cmd.answer != nil {
+		return cmd.encodeInput(turncontrol.Input{Answer: cmd.answer, Predecessor: owner})
 	}
 	return cmd.encodeInput(turncontrol.Input{Text: cmd.input.Text, Predecessor: owner})
 }
@@ -299,7 +416,7 @@ func (s *Operator) prepareExistingCommand(
 		}
 		_, err = turncontrol.ConfigChangesFromView(adm.Settings, view, cmd)
 		return err
-	case turncontrol.CommandProgress:
+	case turncontrol.CommandProgress, turncontrol.CommandCreateAsk:
 		return nil
 	default:
 		view, err := s.resolveAdmissionProvider(ctx, tenantID, adm, llm.ProviderID{})
@@ -335,6 +452,7 @@ func (s *Operator) resolveAdmissionProvider(
 }
 
 func (cmd *submission) encodeInput(in turncontrol.Input) error {
+	in.ManagedRevertClock = cmd.managedRevertClock
 	payload, err := json.Marshal(in)
 	if err != nil {
 		return err

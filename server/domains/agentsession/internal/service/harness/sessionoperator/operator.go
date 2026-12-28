@@ -31,6 +31,7 @@ type Operator struct {
 	enqueue      domain.WakeupHandler
 	logger       *slog.Logger
 	cursorSealer *pagination.Sealer
+	providers    managedProviderService
 	checkBinding func(context.Context, workspace.WorkspaceID) error
 	observers    context.Context
 	streams      streamHub
@@ -61,26 +62,7 @@ func (s *Operator) StopTurn(ctx context.Context, tenant, actor uuid.UUID, conver
 	if err != nil {
 		return err
 	}
-	view, err := s.turns.Inspect(ctx, key)
-	if err != nil {
-		return controlError(err)
-	}
-	if !view.Active() || activeTarget(view) == "" {
-		return turncontrol.Conflict()
-	}
-	if view.Cancel == nil {
-		err = db.WithinTenantReadOpts(ctx, s.pool, tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
-			return s.checkStopTarget(ctx, r, key, view, id)
-		})
-		if err != nil {
-			return controlError(err)
-		}
-	}
-	// Redis checks target/alias match, rejects closing turns, and preserves the first stop reason.
-	if err = s.turns.Cancel(ctx, key, id, reason); err != nil {
-		return controlError(err)
-	}
-	return turncontrol.Wake(ctx, s.enqueue, key, domain.WakeupReasonStop)
+	return s.stopMessage(ctx, key, id, reason, nil)
 }
 
 // StopTurnTarget cancels or explicitly fails one parked or active turn identified by revision and turn clock.
@@ -128,6 +110,34 @@ func (s *Operator) StopTurnTarget(ctx context.Context, tenant, actor uuid.UUID, 
 	return turncontrol.Wake(ctx, s.enqueue, key, domain.WakeupReasonStop)
 }
 
+// A managed stop is fenced to the already verified execution's session.
+func (s *Operator) stopMessage(ctx context.Context, key store.TurnKey, id string, reason domain.CompletedFailurePayload, expected *domain.SessionFence) error {
+	view, err := s.turns.Inspect(ctx, key)
+	if err != nil {
+		return controlError(err)
+	}
+	if !view.Active() || activeTarget(view) == "" {
+		return turncontrol.Conflict()
+	}
+	if expected != nil || view.Cancel == nil {
+		err = db.WithinTenantReadOpts(ctx, s.pool, key.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+			return s.checkStopTarget(ctx, r, key, view, id, expected)
+		})
+		if err != nil {
+			return controlError(err)
+		}
+	}
+	// Redis checks target/alias match, rejects closing turns, and preserves the first stop reason.
+	if err = s.turns.Cancel(ctx, key, id, reason); err != nil {
+		return controlError(err)
+	}
+	err = turncontrol.Wake(ctx, s.enqueue, key, domain.WakeupReasonStop)
+	if expected != nil && err != nil {
+		return managedAskUnknown()
+	}
+	return err
+}
+
 func parseStopReason(failure *string) (domain.CompletedFailurePayload, error) {
 	reason := domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}
 	if failure == nil {
@@ -140,13 +150,19 @@ func parseStopReason(failure *string) (domain.CompletedFailurePayload, error) {
 	return reason, nil
 }
 
-func (s *Operator) checkStopTarget(ctx context.Context, r db.Reader, key store.TurnKey, view store.TurnSnapshot, id string) error {
+func (s *Operator) checkStopTarget(ctx context.Context, r db.Reader, key store.TurnKey, view store.TurnSnapshot, id string, expected *domain.SessionFence) error {
 	current, err := s.store.GetSession(ctx, r, key.TenantID, key.SessionID)
-	if turncontrol.MissingSession(err) {
+	if expected == nil && turncontrol.MissingSession(err) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if expected != nil && current.Fence() != *expected {
+		return turncontrol.Conflict()
+	}
+	if view.Cancel != nil {
+		return nil
 	}
 	return s.checkStopHead(ctx, r, current, view, id)
 }
@@ -236,11 +252,7 @@ func (s *Operator) checkStopParkedTurnTarget(ctx context.Context, r db.Reader, c
 func (s *Operator) checkStopHead(ctx context.Context, r db.Reader, current domain.Session, view store.TurnSnapshot, id string) error {
 	if view.MessageID == "" {
 		if !current.TurnOpen && len(view.Pending) > 0 && view.Pending[0].ExpectedTurnClock < current.TurnClock {
-			// A follow-up can outlive its predecessor. Only this head may
-			// cross the clock fence, even if Cancel sees a different head.
-			head := view.Pending[0]
-			in, system, err := turncontrol.DecodeTurnControl(head)
-			if id != head.MessageID || err != nil || system || !in.IsFollowUp() {
+			if !canStopAcrossTurns(view.Pending[0], id, current.RevertClock) {
 				return turncontrol.Conflict()
 			}
 		}
@@ -262,6 +274,20 @@ func (s *Operator) checkStopHead(ctx context.Context, r db.Reader, current domai
 		return turncontrol.Conflict()
 	}
 	return nil
+}
+
+// Only the inspected customer head may cross the turn fence. A follow-up
+// can outlive its predecessor; form creation belongs to a history revision.
+func canStopAcrossTurns(head store.TurnControl, id string, revertClock int64) bool {
+	in, system, err := turncontrol.DecodeTurnControl(head)
+	if id != head.MessageID || err != nil || system {
+		return false
+	}
+	if in.IsFollowUp() {
+		return true
+	}
+	cmd := in.Command
+	return cmd != nil && cmd.Kind == turncontrol.CommandCreateAsk && cmd.CreateAsk.ExpectedRevertClock == revertClock
 }
 
 func coordinationUnavailable() error {

@@ -12,9 +12,12 @@ import (
 
 func (call holderCall) validFile(p holderFile) bool {
 	r := p.Request
-	if !call.Execution.IsZero() || call.ProcessBoot != 0 || r.ClientPatch != nil || r.ClientAccess != (shared.ForwardAccess{}) ||
+	if !call.Execution.IsZero() || call.ProcessBoot != 0 || r.ClientPatch != nil || r.ClientAccess != (shared.ForwardAccess{}) || r.ContextRead ||
 		r.AccessRevision != call.Access.Revision || r.Validate() != nil {
 		return false
+	}
+	if p.ContextRead {
+		return p.ClientPatch == nil && call.ActorType == "" && validContextRead(call.Access, r)
 	}
 	return p.ClientPatch == nil || call.ActorType == "" && validPatchDispatch(*p.ClientPatch, call.Access, r)
 }

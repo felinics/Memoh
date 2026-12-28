@@ -25,7 +25,7 @@ All 8 RPCs in `memoh.notifications.v1.NotificationService` run on the public `:1
 | `UpdatePreferences` | Applies up to 64 atomic `ChannelPreferencePatch` entries (`oneof action { bool enabled; bool reset_to_default; }`) to `OPT_OUT_POLICY_CONFIGURABLE` categories. |
 | `ResetPreferences` | Deletes persisted preference overrides at the requested scope, for all categories or one category. |
 
-The `memoh` CLI wraps these RPCs with `memoh inbox list`, `unread`, `read`, `read-all`, `delete`, and `prefs`. See [CLI sign-in with memoh](authentication.md#cli-sign-in-with-memoh).
+Use `memohctl inbox` for `list`, `unread`, `read`, `read-all`, `delete`, and `prefs`. See [CLI sign-in with memohctl](authentication.md#cli-sign-in-with-memohctl).
 
 ## Preference inheritance and security rules
 

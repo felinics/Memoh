@@ -100,6 +100,8 @@ message Call {
     memoh.workspace.link.v1.FileSystemRequest file = 7;
   }
   ClientPatch client_patch = 8;
+  // A connector-initiated project scan is read-only and never claims a dispatch.
+  bool context_read = 9;
 }
 
 // Failures carry only stable classifications, never diagnostic text.
@@ -110,6 +112,8 @@ message Reply {
     memoh.workspace.link.v1.FileSystemReply file = 3;
     string failure = 4;
   }
+  // Negotiated command discovery, only present on environment probes.
+  bool cli = 5;
 }
 
 message ForwardCallRequest {

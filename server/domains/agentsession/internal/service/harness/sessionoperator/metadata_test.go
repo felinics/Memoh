@@ -11,10 +11,14 @@ import (
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
@@ -45,6 +49,49 @@ func TestConversationAppendRequiresAcknowledgedOpenTurn(t *testing.T) {
 		snap := store.TurnSnapshotResult{Session: session, OpeningInput: &domain.CommitRecord{Payload: domain.UserMessagePayload{}}}
 		if canAppend(snap, tc.live) {
 			t.Errorf("%s: unexpected append permission", tc.name)
+		}
+	}
+}
+
+func TestConversationProjectionAfterInputOrAnswer(t *testing.T) {
+	t.Parallel()
+	cwd := &domain.WorkspaceCwd{EnvironmentID: workspace.NewWorkspaceID().String(), Path: "."}
+	live := store.TurnSnapshot{MessageID: uuid.NewV7().String(), Running: true}
+	call := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), Name: "run", Arguments: []byte(`{"script":"private"}`)}
+	snap := store.TurnSnapshotResult{
+		Session:     domain.Session{TurnOpen: true, TurnClock: 1},
+		State:       domain.AgentState{PendingCalls: []domain.PendingToolCall{call}},
+		HasSettings: true,
+	}
+	want := op.Tool{InstanceID: call.InstanceID, Name: call.Name, ArgumentsJSON: string(call.Arguments)}
+	if got := turnview.VisibleCall(snap.State.PendingCalls[0]); got != want {
+		t.Fatalf("interactive pending tool: %+v", got)
+	}
+	for _, binding := range []*domain.WorkspaceCwd{nil, cwd} {
+		snap.Settings.Payload = domain.LlmSettingsSnapshotPayload{Cwd: binding}
+		for _, opening := range []domain.CommitPayload{domain.UserMessagePayload{}, domain.AskUserAnsweredPayload{}} {
+			snap.OpeningInput = &domain.CommitRecord{Payload: opening}
+			state, err := persistedStateFromSnapshot(snap, live)
+			if err != nil || !state.TurnOpen || !state.CanAppend ||
+				!slices.Equal(state.Tools, []op.ObservedTool{{InstanceID: call.InstanceID, Name: call.Name}}) {
+				t.Fatalf("opening %T, bound=%t: %+v, %v", opening, binding != nil, state, err)
+			}
+		}
+	}
+}
+
+func TestObservedToolRecordsOnlyExposeSummaries(t *testing.T) {
+	t.Parallel()
+	call := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), Name: "run", Arguments: []byte(`{"script":"private"}`)}
+	for _, payload := range []domain.CommitPayload{
+		domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call}},
+		domain.CompletedToolPayload{Call: call.ToolCall(), Result: domain.ToolResult{Output: []byte(`"private result"`), IsError: true}},
+	} {
+		record := observeRecord(domain.CommitRecord{CommitType: payload.CommitType(), Payload: payload})
+		_, completed := payload.(domain.CompletedToolPayload)
+		want := op.ObservedTool{InstanceID: call.InstanceID, Name: call.Name, IsError: completed}
+		if record == nil || record.Message != nil || !slices.Equal(record.Tools, []op.ObservedTool{want}) {
+			t.Fatalf("%T: expected only a tool summary, got %+v", payload, record)
 		}
 	}
 }
@@ -153,9 +200,12 @@ func TestConversationAppendAfterJoinedInput(t *testing.T) {
 		for owner, want := range map[string]bool{opening: true, control: false} {
 			live := store.TurnSnapshot{MessageID: owner, Running: true, Phase: "streaming"}
 			snap, err := svc.store.GetTurnSnapshot(ctx, tx, o.turnSnapshotParams(id, live))
-			got := canAppend(snap, live)
-			if err != nil || got != want {
-				t.Errorf("append C with owner %s after A completed and B joined: got %t, %v; want %t", owner, got, err, want)
+			if err != nil {
+				return err
+			}
+			got, err := persistedStateFromSnapshot(snap, live)
+			if err != nil || got.CanAppend != want {
+				t.Errorf("append C with owner %s after A completed and B joined: got %t, %v; want %t", owner, got.CanAppend, err, want)
 			}
 		}
 		return nil
@@ -164,6 +214,11 @@ func TestConversationAppendAfterJoinedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := op.ConversationRequest{ConversationID: conversation.String(), CheckMessageIDs: []string{control}}
+	denied, err := svc.GetConversation(patContext(t.Context(), tenant, actor), tenant, actor, req)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+	if len(denied.Items) != 0 || len(denied.State.Tools) != 0 || denied.State.CanAppend {
+		t.Fatalf("PAT received conversation data: %+v", denied)
+	}
 	page, err := svc.GetConversation(ctx, tenant, actor, req)
 	if err != nil || len(page.RecordedMessageIDs) != 0 || !page.State.TurnOpen || page.State.CanAppend ||
 		page.State.Settings.ThinkingBudgetTokens != 4096 || len(page.State.Tools) != 1 || page.State.Tools[0].InstanceID != call.InstanceID {

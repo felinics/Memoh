@@ -2,9 +2,14 @@ package clientops
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"time"
+	"uuid"
 
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/filesystem"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -20,13 +25,14 @@ func (h *Handler) WorkspaceCapabilities(ctx context.Context, req sessionpub.Bind
 		return empty, err
 	}
 	defer cancel()
-	actor, check, err := h.authority.ResolveBinding(ctx, req)
-	verify, err := h.guard(actor, check, err)
+	intent, check, err := h.authority.ResolveBinding(ctx, req)
+	verify, err := h.guard(intent.ActorID, check, err)
 	if err != nil {
 		return empty, err
 	}
-	access := shared.ForwardAccess{Tenant: req.TenantID, Principal: actor}
-	if err = h.authorize(ctx, req.WorkspaceID, &access); err != nil {
+	access := shared.ForwardAccess{Tenant: req.TenantID, Principal: intent.ActorID}
+	record, err := h.authorize(ctx, req.WorkspaceID, &access)
+	if err != nil {
 		return empty, err
 	}
 	if err = verify(ctx); err != nil {
@@ -39,32 +45,80 @@ func (h *Handler) WorkspaceCapabilities(ctx context.Context, req sessionpub.Bind
 	if target.Workspace != req.WorkspaceID || target.Tenant != req.TenantID || target.Environment.Availability != public.Online {
 		return empty, public.ErrWorkspaceOffline
 	}
+	caps, err := h.observeContext(ctx, req.IncludeContext, intent, record, access, target, verify)
+	if err != nil {
+		return empty, err
+	}
+	h.commandCapabilities(ctx, &caps, target.CLI, req.TenantID, intent.ActorID)
 	if err = h.checkTarget(ctx, target, access); err != nil {
 		return empty, err
 	}
 	if err = verify(ctx); err != nil {
 		return empty, err
 	}
-	return capabilities(target.Environment), nil
+	return caps, nil
+}
+
+// These hints are scoped to this inference. ToolService also verifies the
+// actual terminal, client version and original execution on each invocation.
+func (h *Handler) commandCapabilities(ctx context.Context, caps *sessionpub.WorkspaceCapabilities, cli bool, tenant, actor uuid.UUID) {
+	caps.CLI = cli && h.processes.ToolsEnabled() && caps.CanStart && caps.CanInspect && caps.CanReadOutput
+	if !caps.CLI || !h.ManagedAsksEnabled && !h.ManagedCommandsEnabled {
+		return
+	}
+	if h.processes.CheckAgentChat(ctx, tenant, actor) != nil {
+		return
+	}
+	caps.CanAsk = h.ManagedAsksEnabled
+	if !h.ManagedCommandsEnabled {
+		return
+	}
+	caps.CanAgent = true
+	read, write, err := h.processes.AgentProviderPermissions(ctx, tenant, actor)
+	if err == nil {
+		caps.CanReadProviders, caps.CanWriteProviders = read, write
+	}
+}
+
+func (h *Handler) observeContext(ctx context.Context, include bool, intent sessionpub.BindingIntent, record domain.Registration, access shared.ForwardAccess, target shared.Machine, verify func(context.Context) error) (sessionpub.WorkspaceCapabilities, error) {
+	caps := capabilities(target.Environment)
+	caps.Directory, caps.Name = intent.Directory, record.Name
+	caps.Source = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%d:%s:%d:%d", record.AccessRevision, target.Credential, target.Start, target.Epoch)))
+	if !include || !target.Environment.Files {
+		return caps, nil
+	}
+	if err := verify(ctx); err != nil {
+		return sessionpub.WorkspaceCapabilities{}, err
+	}
+	files := filesystem.ContextFiles(h.files, target, access, intent.Directory)
+	scan, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	// A failed scan must not disable an otherwise available terminal.
+	if project, err := scanContext(scan, files); err == nil {
+		caps.Project = project
+	}
+	return caps, nil
 }
 
 // Check membership and registration before probing any connection.
-func (h *Handler) authorize(ctx context.Context, workspace public.WorkspaceID, access *shared.ForwardAccess) error {
+func (h *Handler) authorize(ctx context.Context, workspace public.WorkspaceID, access *shared.ForwardAccess) (domain.Registration, error) {
+	var record domain.Registration
 	if h.files == nil || h.base == nil {
-		return public.ErrUnsupported
+		return record, public.ErrUnsupported
 	}
 	base := h.base
 	if err := base.Enabled(ctx, access.Tenant); err != nil {
-		return err
+		return record, err
 	}
 	err := base.AccessTx(ctx, access.Tenant, func(c context.Context, tx db.Tx) error {
-		_, err := base.ClientWorkspaceAccess(c, tx, workspace, access)
+		var err error
+		record, err = base.ClientWorkspaceAccess(c, tx, workspace, access)
 		return err
 	})
 	if err != nil {
-		return err
+		return record, err
 	}
-	return base.Enabled(ctx, access.Tenant)
+	return record, base.Enabled(ctx, access.Tenant)
 }
 
 // The probe may have waited on another holder. Verify the original member,
@@ -89,7 +143,17 @@ func (h *Handler) checkTarget(ctx context.Context, target shared.Machine, access
 
 func capabilities(env public.EnvironmentInfo) sessionpub.WorkspaceCapabilities {
 	canExec := process.SupportsAgentShell(env)
+	var shell string
+	if canExec {
+		switch env.OS {
+		case "linux", "darwin":
+			shell = "/bin/sh"
+		case "windows":
+			shell = "cmd.exe"
+		}
+	}
 	return sessionpub.WorkspaceCapabilities{
+		Shell:         shell,
 		CanStart:      canExec,
 		CanInspect:    env.Process && env.ProcessInspection,
 		CanReadOutput: env.Process && env.OutputHistory,

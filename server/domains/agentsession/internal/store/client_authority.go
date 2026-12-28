@@ -52,6 +52,9 @@ func (s *Store) replacementInput(params ReplacePendingToolParams, updated []doma
 			return CommitInput{}, ErrTurnConflict
 		}
 		snapshot.DispatchProof, source = source, origin
+		// ReplacePendingTool checked this fence under the session row lock.
+		snapshot.StartInstanceID = params.NewCall.InstanceID
+		snapshot.StartRevertClock = new(params.Fence.RevertClock)
 	}
 	return CommitInput{ID: params.SnapshotID, SourceEventID: source, Payload: snapshot}, nil
 }
@@ -123,6 +126,52 @@ func (s *Store) HasExecutionOrigin(ctx context.Context, r db.Reader, session dom
 		}
 	}
 	return false, nil
+}
+
+// ManagedAskOwner reads the conversation identity at the caller's snapshot.
+// A process can outlive the worker lease that started it.
+func (s *Store) ManagedAskOwner(ctx context.Context, r db.Reader, session domain.Session) (uuid.UUID, uuid.UUID, error) {
+	if err := validateTenantAndSession(session.TenantID, session.ID); err != nil {
+		return uuid.Nil(), uuid.Nil(), err
+	}
+	row, err := s.q.GetManagedAskOwner(ctx, raw.UnwrapReader(r), sqlcgen.GetManagedAskOwnerParams{
+		TenantID: session.TenantID, ID: session.ID.UUID(),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil(), uuid.Nil(), ErrTurnConflict
+	}
+	if err != nil {
+		return uuid.Nil(), uuid.Nil(), wrapStoreErr(ctx, err, "failed to load conversation owner")
+	}
+	if row.ActorID == nil || row.ConversationID == nil || *row.ActorID == uuid.Nil() || *row.ConversationID == uuid.Nil() {
+		return uuid.Nil(), uuid.Nil(), ErrTurnConflict
+	}
+	return *row.ActorID, *row.ConversationID, nil
+}
+
+// CheckManagedAskOrigin reads the original reservation at the caller's locked
+// or repeatable-read head. The process can ask before the next commit arrives.
+func (s *Store) CheckManagedAskOrigin(ctx context.Context, r db.Reader, session domain.Session, workspaceID, executionID string) (bool, error) {
+	origin, found, err := s.FindInput(ctx, r, session.TenantID, session.ID, executionSource(executionID))
+	if err != nil || !found {
+		return false, err
+	}
+	return matchesManagedAskOrigin(origin, session, workspaceID, executionID), nil
+}
+
+func matchesManagedAskOrigin(origin *domain.CommitRecord, session domain.Session, workspaceID, executionID string) bool {
+	snapshot, ok := origin.Payload.(domain.PendingToolsSnapshotPayload)
+	if !ok || origin.CommitIndex > session.HeadCommitIndex || snapshot.DispatchProof == "" ||
+		snapshot.StartRevertClock == nil || *snapshot.StartRevertClock != session.RevertClock {
+		return false
+	}
+	for _, start := range snapshot.Calls {
+		if start.InstanceID == snapshot.StartInstanceID {
+			return start.Kind == domain.PendingCallKindStartExecution && start.DispatchID != "" &&
+				start.ExecutionID == executionID && start.WorkspaceID == workspaceID && start.Validate() == nil
+		}
+	}
+	return false
 }
 
 // HasOriginalDispatch checks the exact call and the lease that first bound it.

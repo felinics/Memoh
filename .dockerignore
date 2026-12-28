@@ -13,6 +13,11 @@ server/.air.toml
 .vscode
 .zed
 .idea
+cli/**
+!cli/agentcli/*.go
+!cli/clikit/*.go
+!cli/clikit/toolipc/*.go
+!cli/toolcli/*.go
 **/.DS_Store
 **/.env
 **/.env.*
@@ -32,11 +37,6 @@ pnpm-workspace.yaml
 pnpm-lock.yaml
 .oxlintrc.json
 .oxfmtrc.json
-cli/*
-!cli/clikit/
-cli/clikit/*
-!cli/clikit/toolipc/
-!cli/toolcli/
 daemon/
 docs/
 deploy/

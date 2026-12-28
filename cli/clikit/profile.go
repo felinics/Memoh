@@ -2,9 +2,13 @@ package clikit
 
 import (
 	"net"
+	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -13,6 +17,9 @@ const (
 	localProfileName    = "local"
 	fallbackProfileName = "server"
 )
+
+// Local service names may contain underscores, but never in an IDNA label.
+var serviceLabel = regexp.MustCompile(`^[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$`)
 
 // ProfileEnv binds global flag names, environment variable names, and fallback values to
 // resolve active profile settings without storing mutable state on the application.
@@ -60,11 +67,15 @@ func ResolveLoginProfileName(cfg *Config, explicitName, targetServer string) str
 	if explicit := strings.TrimSpace(explicitName); explicit != "" {
 		return explicit
 	}
-	target := normalizeServerOrigin(targetServer)
-	if cfg == nil || target == "" {
+	if cfg == nil {
 		return DefaultProfile
 	}
-	if def := cfg.Profiles[DefaultProfile]; def == nil || normalizeServerOrigin(def.Server) == "" || normalizeServerOrigin(def.Server) == target {
+	target := normalizeServerOrigin(targetServer)
+	if target == "" {
+		// An invalid address must never select an existing credential.
+		return deriveUnusedProfileName(cfg, targetServer)
+	}
+	if def := cfg.Profiles[DefaultProfile]; def == nil || strings.TrimSpace(def.Server) == "" || normalizeServerOrigin(def.Server) == target {
 		return DefaultProfile
 	}
 	for _, name := range cfg.ProfileNames() {
@@ -127,41 +138,110 @@ func (e ProfileEnv) Extra(inv *Invocation, cfg *Config, flagName, envKey, extraK
 	return ResolveSetting(flagExplicit(inv, flagName), envValue(inv, envKey), profileVal, fallback)
 }
 
+// ServerOrigin returns a canonical HTTP(S) origin for credential comparison.
+// Paths do not affect the origin; embedded credentials, queries and fragments
+// are not valid in a customer server URL.
+func ServerOrigin(raw string) (string, bool) {
+	origin, _ := serverAddress(raw)
+	return origin, origin != ""
+}
+
+// Login profile names distinguish separate API base paths on the same origin.
 func normalizeServerOrigin(raw string) string {
+	origin, path := serverAddress(raw)
+	return origin + path
+}
+
+func serverAddress(raw string) (string, string) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
 	u, err := url.Parse(trimmed)
-	if err != nil || u.Scheme == "" || u.Hostname() == "" {
-		return strings.ToLower(strings.TrimRight(trimmed, "/"))
+	if err != nil || u.User != nil || u.Hostname() == "" || strings.ContainsAny(trimmed, "?#") || strings.HasSuffix(u.Host, ":") {
+		return "", ""
 	}
-	scheme := strings.ToLower(u.Scheme)
-	host := strings.ToLower(u.Hostname())
+	if u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS {
+		return "", ""
+	}
+	if strings.HasPrefix(u.Host, "[") && !strings.Contains(u.Hostname(), ":") {
+		return "", ""
+	}
+	host, ok := canonicalHost(u.Hostname())
+	if !ok {
+		return "", ""
+	}
 	port := u.Port()
+	if port != "" {
+		n, parseErr := strconv.ParseUint(port, 10, 16)
+		if parseErr != nil || n == 0 {
+			return "", ""
+		}
+		port = strconv.FormatUint(n, 10)
+	}
+	return serverOrigin(u.Scheme, host, port), strings.TrimRight(u.Path, "/")
+}
+
+func canonicalHost(host string) (string, bool) {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.String(), true
+	}
+	// Match net/http's lookup mapping before folding DNS case. Unicode
+	// lowercasing first can merge names that have different ASCII labels.
+	ascii := host
+	if strings.Contains(host, "_") {
+		if !validServiceHost(host) {
+			return "", false
+		}
+	} else {
+		var err error
+		ascii, err = idna.Lookup.ToASCII(host)
+		if err != nil {
+			return "", false
+		}
+	}
+	name := strings.TrimSuffix(ascii, ".")
+	if name == "" || len(name) > 253 {
+		return "", false
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || len(label) > 63 {
+			return "", false
+		}
+	}
+	return strings.ToLower(ascii), true
+}
+
+func validServiceHost(host string) bool {
+	for label := range strings.SplitSeq(strings.TrimSuffix(host, "."), ".") {
+		if !serviceLabel.MatchString(label) {
+			return false
+		}
+		if strings.Contains(label, "_") {
+			if len(label) >= 4 && label[2:4] == "--" {
+				return false
+			}
+		} else if _, err := idna.Lookup.ToASCII(label); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func serverOrigin(scheme, host, port string) string {
 	if (scheme == schemeHTTP && port == "80") || (scheme == schemeHTTPS && port == "443") {
 		port = ""
 	}
-	hostPort := formatNormalizedHostPort(host, port)
-	path := strings.TrimRight(u.Path, "/")
-	return scheme + "://" + hostPort + path
-}
-
-func formatNormalizedHostPort(host, port string) string {
 	if port != "" {
-		return net.JoinHostPort(host, port)
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
 	}
-	if strings.Contains(host, ":") {
-		return "[" + host + "]"
-	}
-	return host
+	return scheme + "://" + host
 }
 
 func deriveUnusedProfileName(cfg *Config, normalizedTarget string) string {
 	u, err := url.Parse(normalizedTarget)
 	var host, port string
 	if err == nil {
-		host = strings.ToLower(u.Hostname())
+		host = u.Hostname()
 		port = u.Port()
 	}
 	if isLoopbackHost(host) {
@@ -188,7 +268,10 @@ func isLoopbackHost(host string) bool {
 func sanitizeProfileSlug(raw string) string {
 	var b strings.Builder
 	prevDash := false
-	for _, r := range strings.ToLower(raw) {
+	for _, r := range raw {
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
 		isAlnum := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
 		if isAlnum {
 			b.WriteRune(r)

@@ -161,7 +161,7 @@ func TestHolderPreservesCommandsAndResults(t *testing.T) {
 		call  holderCall
 		reply holderReply
 	}{
-		{holderCall{Payload: holderProbe{}}, holderReply{Environment: public.EnvironmentInfo{Availability: public.Online, OS: "linux", Arch: "arm64", Files: true, Process: true, PTY: true, ProcessInspection: true, OutputHistory: true}}},
+		{holderCall{Payload: holderProbe{}}, holderReply{CLI: true, Environment: public.EnvironmentInfo{Availability: public.Online, OS: "linux", Arch: "arm64", Files: true, Process: true, PTY: true, ProcessInspection: true, OutputHistory: true}}},
 		{holderCall{ActorType: "customer", Payload: holderInput{WriteID: uuid.NewV7(), Data: data}}, holderReply{Outcome: domain.WriteFailed}},
 		{holderCall{Payload: holderKill{}}, holderReply{}},
 		{holderCall{Payload: holderOutput{Offset: 45, Limit: 6}}, holderReply{Output: domain.OutputChunk{Data: data, Offset: 45, NextOffset: 48, EOF: true}}},

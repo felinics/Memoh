@@ -133,6 +133,29 @@ func TestPreviewRequestBoundary(t *testing.T) {
 	}
 }
 
+func TestPreviewLegacyToolFrame(t *testing.T) {
+	t.Parallel()
+	// Use a stored payload rather than the current encoder to test replay across upgrades.
+	const payload = `{"request":2,"commit":9,"tool":{"InstanceID":"call-7","Name":"lookup","ArgumentsJSON":"[7]","ResultJSON":"false","IsError":true}}`
+	frame := store.TurnFrame{Offset: "123-4", Payload: payload}
+	var got op.Event
+	if err := turnview.EmitFrame(frame, func(event op.Event) error {
+		got = event
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := op.Tool{InstanceID: "call-7", Name: "lookup", ArgumentsJSON: "[7]", ResultJSON: "false", IsError: true}
+	if got.RequestIndex != 2 || got.CommitIndex != 9 || got.Offset != frame.Offset || got.Content != want {
+		t.Fatalf("legacy tool replay: %+v", got)
+	}
+	const wantFrame = `{"request":2,"commit":9,"tool":{"InstanceID":"call-7","Name":"lookup","ArgumentsJSON":"[7]","ResultJSON":"false","IsError":true,"TimeoutAt":null}}`
+	encoded, err := turnview.EncodeFrame(got)
+	if err != nil || string(encoded) != wantFrame {
+		t.Fatalf("tool frame: got %s, err=%v, want %s", encoded, err, wantFrame)
+	}
+}
+
 func TestPreviewReplay(t *testing.T) {
 	t.Parallel()
 	for _, event := range []op.Event{

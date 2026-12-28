@@ -346,6 +346,76 @@ func TestFinalEventDroppedWhileDisconnectedWithoutQueue(t *testing.T) {
 	}
 }
 
+func TestCommandUsesOnlyExplicitCustomerDestination(t *testing.T) {
+	t.Setenv("MEMOH_SERVER", "https://owner.invalid")
+	t.Setenv("MEMOH_TENANT", "owner")
+	t.Setenv("MEMOH_TEAM", "owner")
+	t.Setenv("MEMOH_TOKEN", "private")
+	t.Setenv("MEMOH_CONFIG", "private")
+	srv := upstreamtest.NewServer(firstSeq)
+	startDaemon(t, srv, t.TempDir(), daemonOptions{})
+	conn := srv.WaitConn(t, 0, settleTimeout)
+	for _, tc := range []struct {
+		id, server, tenant, team string
+		env                      []string
+	}{
+		{id: "exec_no_destination"},
+		{id: "exec_server", server: "http://127.0.0.1:18080", env: []string{"MEMOH_SERVER=http://127.0.0.1:18080"}},
+		{id: "exec_tenant", tenant: "selected", env: []string{"MEMOH_TENANT=selected"}},
+		{id: "exec_team", team: "chosen", env: []string{"MEMOH_TEAM=chosen"}},
+	} {
+		cmd := spawnCmd(tc.id, `
+			test "$MEMOH_SERVER" = "$WANT_SERVER" && test "$MEMOH_TENANT" = "$WANT_TENANT" &&
+			test "$MEMOH_TEAM" = "$WANT_TEAM" && test -z "${MEMOH_TOKEN+x}${MEMOH_CONFIG+x}" &&
+			test "$MEMOH_NO_PROFILE" = 1`)
+		cmd.Spawn.Env = slices.Concat(tc.env, []string{"WANT_SERVER=" + tc.server, "WANT_TENANT=" + tc.tenant, "WANT_TEAM=" + tc.team})
+		requireStatus(t, conn.Call(t, cmd, settleTimeout), upstream.ReplyOK)
+		requireResult(t, srv.WaitEvent(t, cmd.ExecutionID, settleTimeout).Result, upstream.Result{Kind: upstream.ResultExit, Output: &upstream.OutputEnd{}})
+	}
+}
+
+func TestCommandOptionsRejectReservedOrMalformedWireEnvironment(t *testing.T) {
+	t.Parallel()
+	srv := upstreamtest.NewServer(firstSeq)
+	dir := t.TempDir()
+	startDaemon(t, srv, dir, daemonOptions{})
+	conn := srv.WaitConn(t, 0, settleTimeout)
+	marker := filepath.Join(dir, "ran")
+	cmd := spawnCmd("exec_env", `printf 'run\n' >> "$MARKER"`)
+	for _, entries := range [][]string{
+		{"MEMOHD_TOKEN=hidden"},
+		{"memohd_LAUNCH=hidden"},
+		{"memohd_TOOL_SOCKET=hidden"},
+		{"MEMOHD_EXECUTION_ID=hidden"},
+		{"hidden"},
+		{"=hidden"},
+		{"FOO=hidden\x00"},
+		{"A=a", "a=hidden"},
+		{"MEMOH_TOKEN=hidden"},
+		{"memoh_config=hidden"},
+		{"MEMOH_PROFILE=hidden"},
+		{"MEMOH_SERVER=http://127.0.0.1:18080", "MEMOH_TOKEN=hidden"},
+		{"MEMOH_TENANT=selected", "MEMOH_CONFIG=hidden"},
+		{"MEMOH_TEAM=chosen", "MEMOH_NO_PROFILE=0"},
+		{"MEMOH_NO_PROFILE=0"},
+		{"memoh_no_profile="},
+	} {
+		cmd.Spawn.Env = slices.Concat(entries, []string{"MARKER=" + marker})
+		reply := conn.Call(t, cmd, settleTimeout)
+		requireStatus(t, reply, upstream.ReplyError)
+		if strings.Contains(reply.Message, "hidden") {
+			t.Fatal("rejection disclosed an environment value")
+		}
+	}
+	if proctest.Exists(marker) {
+		t.Fatal("an invalid command ran")
+	}
+	cmd.Spawn.Env = []string{"MARKER=" + marker}
+	requireStatus(t, conn.Call(t, cmd, settleTimeout), upstream.ReplyOK)
+	requireResult(t, srv.WaitEvent(t, cmd.ExecutionID, settleTimeout).Result, upstream.Result{Kind: upstream.ResultExit, Output: &upstream.OutputEnd{}})
+	requireRanOnce(t, marker)
+}
+
 func TestIdentityMismatchAndRevocationAndEnvironmentFiltering(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

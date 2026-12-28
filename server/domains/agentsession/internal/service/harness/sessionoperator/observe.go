@@ -37,82 +37,10 @@ func (s *Operator) Observer(ctx context.Context, tenant, actor uuid.UUID) (op.Ob
 
 // ListConversations binds even the opaque cursor to both the tenant and actor.
 func (o *observer) ListConversations(ctx context.Context, pageSize int32, token string) (op.ConversationPage, error) {
-	var result op.ConversationPage
 	if err := authorize(ctx, o.tenant, o.actor); err != nil {
-		return result, err
-	}
-	size, err := pagination.ValidatePageSize(pageSize, pagination.DefaultPageSize, pagination.MaxPageSize)
-	if err != nil {
-		return result, err
-	}
-	if err = o.svc.requireStorage(); err != nil {
-		return result, err
-	}
-	sealer := o.svc.cursorSealer
-	plan, err := pagination.PrepareList(sealer, pagination.ListRequest{
-		Procedure:      "/memoh.agentsession.v1.AgentObservationService/ListConversations",
-		PrincipalScope: pagination.PrincipalTenant(o.tenant),
-		SortField:      "updated_at",
-		SortDirection:  pagination.SortDesc,
-		CursorKind:     pagination.CursorTime,
-		FilterDigest:   pagination.NewFilterHasher().UUID("actor_id", &o.actor).Hex(),
-		PageSize:       size,
-		PageToken:      token,
-	})
-	if err != nil {
-		return result, err
-	}
-	var pageItems []store.OwnedConversation
-	err = o.svc.pool.WithinTenantRead(ctx, o.tenant, func(ctx context.Context, r db.Reader) error {
-		page, readErr := pagination.FetchPage(ctx, sealer, plan,
-			func(ctx context.Context, cur *pagination.Cursor) ([]store.OwnedConversation, error) {
-				var before *store.SessionCursor
-				if cur != nil {
-					before = &store.SessionCursor{UpdatedAt: *cur.Time, ID: public.SessionIDFromUUID(*cur.UUID)}
-				}
-				return o.svc.store.ListOwnedConversations(ctx, r, o.tenant, o.actor, before, cur.IsBackward(), plan.Limit)
-			},
-			func(row store.OwnedConversation) pagination.Cursor {
-				return pagination.TimeUUIDCursor(row.UpdatedAt, row.ID.UUID())
-			})
-		if readErr != nil {
-			return readErr
-		}
-		pageItems = page.Items
-		result.Items, readErr = o.summaries(ctx, r, page.Items)
-		result.NextPageToken, result.PrevPageToken = page.NextPageToken, page.PrevPageToken
-		return readErr
-	})
-	if err != nil {
 		return op.ConversationPage{}, err
 	}
-	if err = o.markActiveConversations(ctx, result.Items, pageItems); err != nil {
-		return op.ConversationPage{}, err
-	}
-	return result, nil
-}
-
-// BindObservationDrain cancels live subscriptions, not accepted turns.
-func (s *Operator) BindObservationDrain() context.CancelFunc {
-	lifetime, cancel := context.WithCancel(context.Background())
-	s.observers = lifetime
-	return cancel
-}
-
-func (s *Operator) observationContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(ctx)
-	if s.observers == nil {
-		return ctx, cancel
-	}
-	if s.observers.Err() != nil {
-		cancel()
-		return ctx, cancel
-	}
-	stop := context.AfterFunc(s.observers, cancel)
-	return ctx, func() {
-		stop()
-		cancel()
-	}
+	return o.listConversations(ctx, pageSize, token, true)
 }
 
 // Observe subscribes before the initial read. Signals, including reconnection,
@@ -152,6 +80,82 @@ func (o *observer) State(ctx context.Context, conversation string) (op.Observati
 	return o.snapshot(ctx, store.TurnKey{TenantID: o.tenant, SessionID: id}, conversation)
 }
 
+func (o *observer) listConversations(ctx context.Context, pageSize int32, token string, previews bool) (op.ConversationPage, error) {
+	var result op.ConversationPage
+	size, err := pagination.ValidatePageSize(pageSize, pagination.DefaultPageSize, pagination.MaxPageSize)
+	if err != nil {
+		return result, err
+	}
+	if err = o.svc.requireStorage(); err != nil {
+		return result, err
+	}
+	sealer := o.svc.cursorSealer
+	plan, err := pagination.PrepareList(sealer, pagination.ListRequest{
+		Procedure:      "/memoh.agentsession.v1.AgentObservationService/ListConversations",
+		PrincipalScope: pagination.PrincipalTenant(o.tenant),
+		SortField:      "updated_at",
+		SortDirection:  pagination.SortDesc,
+		CursorKind:     pagination.CursorTime,
+		FilterDigest:   pagination.NewFilterHasher().UUID("actor_id", &o.actor).Hex(),
+		PageSize:       size,
+		PageToken:      token,
+	})
+	if err != nil {
+		return result, err
+	}
+	var pageItems []store.OwnedConversation
+	err = o.svc.pool.WithinTenantRead(ctx, o.tenant, func(ctx context.Context, r db.Reader) error {
+		page, readErr := pagination.FetchPage(ctx, sealer, plan,
+			func(ctx context.Context, cur *pagination.Cursor) ([]store.OwnedConversation, error) {
+				var before *store.SessionCursor
+				if cur != nil {
+					before = &store.SessionCursor{UpdatedAt: *cur.Time, ID: public.SessionIDFromUUID(*cur.UUID)}
+				}
+				return o.svc.store.ListOwnedConversations(ctx, r, o.tenant, o.actor, before, cur.IsBackward(), plan.Limit)
+			},
+			func(row store.OwnedConversation) pagination.Cursor {
+				return pagination.TimeUUIDCursor(row.UpdatedAt, row.ID.UUID())
+			})
+		if readErr != nil {
+			return readErr
+		}
+		pageItems = page.Items
+		result.Items, readErr = o.summaries(ctx, r, page.Items, previews)
+		result.NextPageToken, result.PrevPageToken = page.NextPageToken, page.PrevPageToken
+		return readErr
+	})
+	if err != nil {
+		return op.ConversationPage{}, err
+	}
+	if err = o.markActiveConversations(ctx, result.Items, pageItems); err != nil {
+		return op.ConversationPage{}, err
+	}
+	return result, nil
+}
+
+// BindObservationDrain cancels live subscriptions, not accepted turns.
+func (s *Operator) BindObservationDrain() context.CancelFunc {
+	lifetime, cancel := context.WithCancel(context.Background())
+	s.observers = lifetime
+	return cancel
+}
+
+func (s *Operator) observationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if s.observers == nil {
+		return ctx, cancel
+	}
+	if s.observers.Err() != nil {
+		cancel()
+		return ctx, cancel
+	}
+	stop := context.AfterFunc(s.observers, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
 func (o *observer) markActiveConversations(ctx context.Context, items []op.ConversationSummary, rows []store.OwnedConversation) error {
 	if o.svc.turns == nil || len(rows) == 0 {
 		return nil
@@ -171,7 +175,7 @@ func (o *observer) markActiveConversations(ctx context.Context, items []op.Conve
 	return nil
 }
 
-func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.OwnedConversation) ([]op.ConversationSummary, error) {
+func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.OwnedConversation, includePreviews bool) ([]op.ConversationSummary, error) {
 	// A directory entry never grants access to an arbitrary session, even
 	// if the stored mapping is corrupt. Verify before fetching any text.
 	ids := make([]uuid.UUID, len(rows))
@@ -186,6 +190,9 @@ func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.Owne
 			ConversationID: row.ConversationID.String(), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			TurnClock: row.TurnClock, TurnOpen: row.TurnOpen, Waiting: row.Waiting,
 		}
+	}
+	if !includePreviews {
+		return items, nil
 	}
 	previews, err := o.svc.store.ConversationPreviews(ctx, r, o.tenant, o.actor, ids)
 	if err != nil {
@@ -274,10 +281,10 @@ func (o *observer) readConversation(ctx context.Context, id public.SessionID, re
 		return op.Conversation{}, err
 	}
 	snapParams := o.turnSnapshotParams(id, live)
-	if !withHistory {
+	if !withHistory && len(req.CheckMessageIDs) == 0 {
 		return o.readConversationStateOnly(ctx, snapParams, req.ExpectedRevertClock, live)
 	}
-	return o.readConversationWithHistory(ctx, snapParams, req, live)
+	return o.readConversationPage(ctx, snapParams, req, live, withHistory)
 }
 
 func (o *observer) turnSnapshotParams(id public.SessionID, live store.TurnSnapshot) store.TurnSnapshotParams {
@@ -314,11 +321,12 @@ func (o *observer) readConversationStateOnly(
 	return op.Conversation{State: state}, nil
 }
 
-func (o *observer) readConversationWithHistory(
+func (o *observer) readConversationPage(
 	ctx context.Context,
 	snapParams store.TurnSnapshotParams,
 	req op.ConversationRequest,
 	live store.TurnSnapshot,
+	withHistory bool,
 ) (op.Conversation, error) {
 	var page op.Conversation
 	err := db.WithinTenantReadOpts(ctx, o.svc.pool, o.tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
@@ -332,7 +340,12 @@ func (o *observer) readConversationWithHistory(
 		if req.Before != nil && req.Before.CommitIndex > snap.Session.HeadCommitIndex {
 			return turncontrol.Invalid("before", apperr.ViolationOutOfRange, "position outside conversation")
 		}
-		page, readErr = o.svc.readPage(ctx, r, snap.Session, req, snap.State.PendingCalls)
+		if withHistory {
+			page, readErr = o.svc.readPage(ctx, r, snap.Session, req, snap.State.PendingCalls)
+		} else {
+			// Receipt checks share the state snapshot without fetching conversation text.
+			page.RecordedMessageIDs, readErr = o.svc.store.RecordedSourceIDs(ctx, r, o.tenant, snap.Session.ID, req.CheckMessageIDs)
+		}
 		if readErr != nil {
 			return readErr
 		}
@@ -387,8 +400,12 @@ func canAppend(snap store.TurnSnapshotResult, live store.TurnSnapshot) bool {
 	if !snap.Session.TurnOpen || snap.OpeningInput == nil || appendOwner(live) == "" {
 		return false
 	}
-	_, user := snap.OpeningInput.Payload.(domain.UserMessagePayload)
-	return user
+	switch snap.OpeningInput.Payload.(type) {
+	case domain.UserMessagePayload, domain.AskUserAnsweredPayload:
+		return true
+	default:
+		return false
+	}
 }
 
 func persistedStateFromSnapshot(snap store.TurnSnapshotResult, live store.TurnSnapshot) (op.Observation, error) {
@@ -499,11 +516,15 @@ func applyPhase(view *op.Observation, live store.TurnSnapshot) {
 	case live.Cancel != nil:
 		view.Phase = "cancelling"
 	case live.Phase == phaseFailed:
-		view.Phase = phaseFailed
 		if !view.Initialized {
+			view.Phase = phaseFailed
 			view.ErrorCode = "initialization_failed"
-		} else if view.ErrorCode == "" {
+		} else if live.InputRejected {
+			// The committed outcome belongs to the previous turn, not this input.
+			view.Phase = phaseFailed
 			view.ErrorCode = "operation_failed"
+			view.Outcome = 0
+			view.FailureNotice = ""
 		}
 	case live.Running:
 		switch live.Phase {

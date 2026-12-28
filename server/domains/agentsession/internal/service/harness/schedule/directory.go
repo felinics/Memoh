@@ -82,9 +82,25 @@ func (s *Service) ListSchedules(ctx context.Context, conversation uuid.UUID, aft
 	if err != nil {
 		return nil, err
 	}
+	return s.list(ctx, target, after, size)
+}
+
+// ListManaged reads only the execution's original conversation and revision.
+func (s *Service) ListManaged(ctx context.Context, target store.ScheduleTarget, after *domain.ScheduleCursor, size int32) ([]domain.Schedule, error) {
+	if err := s.validateManagedTarget(target); err != nil {
+		return nil, err
+	}
+	items, err := s.list(ctx, target, after, size)
+	if err != nil {
+		return nil, scheduleError(err)
+	}
+	return items, nil
+}
+
+func (s *Service) list(ctx context.Context, target store.ScheduleTarget, after *domain.ScheduleCursor, size int32) ([]domain.Schedule, error) {
 	var items []domain.Schedule
 	// A page can span the active and paused partitions. Read both at one snapshot.
-	err = db.WithinTenantReadOpts(ctx, s.pool, target.Tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+	err := db.WithinTenantReadOpts(ctx, s.pool, target.Tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
 		var readErr error
 		items, readErr = s.store.ListSchedules(ctx, r, target, after, size)
 		return readErr

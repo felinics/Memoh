@@ -22,7 +22,7 @@ func (h *Handler) ApplyPatch(ctx context.Context, call sessionpub.Invocation) (*
 		return nil, err
 	}
 	access := shared.ForwardAccess{Tenant: call.TenantID, Principal: intent.ActorID}
-	if err = h.authorize(ctx, call.WorkspaceID, &access); err != nil {
+	if _, err = h.authorize(ctx, call.WorkspaceID, &access); err != nil {
 		return nil, err
 	}
 	return filesystem.ApplyClientPatch(ctx, h.base, h.files, call, access, intent, verify)

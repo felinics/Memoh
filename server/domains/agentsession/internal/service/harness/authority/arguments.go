@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 )
@@ -85,10 +86,13 @@ func ParseStart(raw jsontext.Value) (StartArgs, error) {
 
 func parseStartEnv(raw map[string]*string) (map[string]string, error) {
 	env := make(map[string]string, len(raw))
+	seen := make(map[string]bool, len(raw))
 	for k, v := range raw {
-		if k == "" || strings.ContainsAny(k, "=\x00") || v == nil || strings.ContainsRune(*v, 0) {
+		key := strings.ToUpper(k)
+		if k == "" || strings.ContainsAny(k, "=\x00") || v == nil || strings.ContainsRune(*v, 0) || seen[key] || toolipc.ReservedEnv(key) {
 			return nil, errors.New("invalid spawn_script arguments")
 		}
+		seen[key] = true
 		env[k] = *v
 	}
 	return env, nil

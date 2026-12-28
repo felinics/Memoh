@@ -18,11 +18,18 @@ var errToolUnavailable = errors.New("execution: workspace tool unavailable")
 
 type serveTool func(context.Context, toolipc.Handler) (string, func(), error)
 
+// The managed entry shadows older clients for the entire process group,
+// independently of the grant. Wait alone only accounts for the leader.
+type managedProcess struct {
+	Process
+	remove func()
+}
+
 // toolProcess serves the terminal's restricted tool credential over a private
 // local IPC socket bound to the terminal's OS session. The credential stays
 // strictly in memory and is zeroed when revoked.
 type toolProcess struct {
-	Process
+	managedProcess
 	ctx         context.Context
 	cancel      context.CancelFunc
 	closeSocket func()
@@ -36,11 +43,49 @@ type toolProcess struct {
 	revoked bool
 }
 
+func (p *managedProcess) Kill() error {
+	return p.afterStop(p.Process.Kill())
+}
+
+func (p *managedProcess) KillGroup() error {
+	return p.afterStop(stopWriters(p.Process))
+}
+
+func (p *managedProcess) afterStop(err error) error {
+	// If termination is uncertain, descendants may still resolve memoh.
+	if err == nil {
+		p.remove()
+	}
+	return err
+}
+
 func (m *Manager) startHeld(ctx context.Context, req Request, spec proc.Spec) (Process, error) {
 	if len(req.ToolCredential) == 0 {
-		return m.start(ctx, spec)
+		return m.startWithoutGrant(ctx, spec)
 	}
 	return m.startWithTool(ctx, req, spec, toolipc.Serve)
+}
+
+func (m *Manager) startWithoutGrant(ctx context.Context, spec proc.Spec) (Process, error) {
+	if !upstream.SupportsCLI {
+		return m.start(ctx, spec)
+	}
+	dir, err := os.MkdirTemp("/tmp", "memoh-bin-")
+	if err != nil {
+		return nil, errToolUnavailable
+	}
+	remove, err := installTool(dir)
+	if err != nil {
+		_ = os.Remove(dir)
+		return nil, errToolUnavailable
+	}
+	spec.Overrides = toolPath(spec, dir)
+	child, err := m.start(ctx, spec)
+	if err != nil {
+		remove()
+		return nil, err
+	}
+	return &managedProcess{Process: child, remove: remove}, nil
 }
 
 func (m *Manager) startWithTool(ctx context.Context, req Request, spec proc.Spec, serve serveTool) (Process, error) {
@@ -63,34 +108,36 @@ func (m *Manager) startWithTool(ctx context.Context, req Request, spec proc.Spec
 		cred:        [upstream.ToolCredentialSize]byte(req.ToolCredential),
 	}
 	socket, stop, err := serve(toolCtx, p.invoke)
+	if stop != nil {
+		p.closeSocket = sync.OnceFunc(stop)
+	}
 	if err == nil {
-		p.closeSocket, err = installTool(filepath.Dir(socket), stop)
+		p.remove, err = installTool(filepath.Dir(socket))
 	}
 	if err != nil {
-		p.clearCredential()
-		cancel()
-		if stop != nil {
-			stop()
-		}
+		p.revoke()
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, errToolUnavailable
 		}
-		return m.start(ctx, spec)
+		return m.startWithoutGrant(ctx, spec)
 	}
 	if ctx.Err() != nil {
 		p.revoke()
+		p.remove()
 		return nil, errToolUnavailable
 	}
-	spec.Overrides = toolOverrides(spec, socket, req.ExecutionID)
+	spec.Overrides = append(toolPath(spec, filepath.Dir(socket)),
+		toolipc.SocketEnv+"="+socket, toolipc.ExecutionIDEnv+"="+req.ExecutionID)
 	p.Process, err = m.start(ctx, spec)
 	if err != nil {
 		p.revoke()
+		p.remove()
 		return nil, err
 	}
 	return p, nil
 }
 
-func installTool(dir string, stop func()) (func(), error) {
+func installTool(dir string) (func(), error) {
 	self, err := release.Executable()
 	if err != nil {
 		return nil, err
@@ -106,12 +153,11 @@ func installTool(dir string, stop func()) (func(), error) {
 	return sync.OnceFunc(func() {
 		_ = root.Remove("memoh")
 		_ = root.Close()
-		stop()
 		_ = os.Remove(dir)
 	}), nil
 }
 
-func toolOverrides(spec proc.Spec, socket, executionID string) []string {
+func toolPath(spec proc.Spec, dir string) []string {
 	overrides := make([]string, 0, len(spec.Overrides)+3)
 	path := ""
 	for _, entry := range spec.Env {
@@ -127,13 +173,9 @@ func toolOverrides(spec proc.Spec, socket, executionID string) []string {
 		}
 	}
 	if path != "" {
-		path += string(os.PathListSeparator)
+		dir += string(os.PathListSeparator) + path
 	}
-	return append(overrides,
-		"PATH="+path+filepath.Dir(socket),
-		toolipc.SocketEnv+"="+socket,
-		toolipc.ExecutionIDEnv+"="+executionID,
-	)
+	return append(overrides, "PATH="+dir)
 }
 
 func (p *toolProcess) Release() error {
@@ -150,26 +192,19 @@ func (p *toolProcess) Release() error {
 
 func (p *toolProcess) Kill() error {
 	p.revoke()
-	return p.Process.Kill()
+	return p.managedProcess.Kill()
 }
 
 func (p *toolProcess) KillGroup() error {
 	p.revoke()
-	if group, ok := p.Process.(interface{ KillGroup() error }); ok {
-		return group.KillGroup()
-	}
-	return p.Process.Kill()
+	return p.managedProcess.KillGroup()
 }
 
-func (p *toolProcess) clearCredential() {
+func (p *toolProcess) revoke() {
 	p.mu.Lock()
 	p.revoked = true
 	clear(p.cred[:])
 	p.mu.Unlock()
-}
-
-func (p *toolProcess) revoke() {
-	p.clearCredential()
 	p.cancel()
 	if p.closeSocket != nil {
 		p.closeSocket()

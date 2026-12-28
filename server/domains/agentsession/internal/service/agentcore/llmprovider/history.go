@@ -427,19 +427,15 @@ func (m *mediaKeys) captureItem(pos public.CommitPos, srcItem, dstItem int, item
 	return nil
 }
 
-func (s *step) prefixDigest() string {
+func prefixDigest(prompt string, tools []llm.ToolDefinition) string {
 	// Lengths separate arbitrary instructions and tool schemas from adjacent fields.
 	h := sha256.New()
 	write := func(text string) {
 		h.Write(fmt.Appendf(nil, "%d:", len(text)))
 		h.Write([]byte(text))
 	}
-	write(s.prompt)
-	if cwd := s.Settings.Cwd; cwd != nil {
-		write(cwd.EnvironmentID)
-		write(cwd.Path)
-	}
-	for _, tool := range s.tools {
+	write(prompt)
+	for _, tool := range tools {
 		write(tool.Name)
 		write(tool.Description)
 		write(string(tool.Parameters))

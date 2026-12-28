@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/toolcli"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/authority"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -78,9 +79,13 @@ func executionTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 					"offset":{"type":"integer","minimum":0,"maximum":9223372036854775807,"default":0}`
 	var tools []llm.ToolDefinition
 	if caps.CanStart && caps.CanInspect && caps.CanReadOutput {
+		description := "Run a script once in a single PTY in the selected workspace and directory. Wait up to yield_time_ms milliseconds (default " + defaultStart + ", maximum " + maxStart + ", 0 returns immediately), then return status and available output. The wait does not stop the process. Never repeat a script to recover its result."
+		if caps.CLI {
+			description += " " + toolcli.ManagedHint(caps.CanAsk)
+		}
 		tools = append(tools, llm.ToolDefinition{
 			Name:        string(domain.PendingCallKindStartExecution),
-			Description: "Run a script once in a single PTY in the selected workspace and directory. Wait up to yield_time_ms milliseconds (default " + defaultStart + ", maximum " + maxStart + ", 0 returns immediately), then return status and available output. The wait does not stop the process. Never repeat a script to recover its result. When available, use memoh tool list to see supported commands and memoh tool help for usage. Do not supply credentials or try to log in if access is denied.",
+			Description: description,
 			Parameters: jsontext.Value(`{
 				"type":"object",
 				"properties":{

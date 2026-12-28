@@ -271,7 +271,7 @@ func checkAnonymousOperations(t *testing.T, internal *httptest.Server) {
 	denied(client.ApplyPatch(ctx, &operationsv1.ApplyPatchRequest{}))
 }
 
-func runWorkspaceOperation(t *testing.T, model *workspaceOperationModel, stdout, stderr string) (string, string) {
+func workspaceOperationHosts(t *testing.T) (*harness.OSSApp, *harness.OSSApp, func(bool, bool)) {
 	t.Helper()
 	stack := harness.Start(t)
 	stack.API.IAM.LocalPassword.Enabled = true
@@ -288,7 +288,22 @@ func runWorkspaceOperation(t *testing.T, model *workspaceOperationModel, stdout,
 	internal.Config.Handler = connector.Servers.InternalRPC.Handler
 	internal.Start()
 	checkAnonymousOperations(t, internal)
+	start := func(losePatchReply, loseWriteStdinReply bool) {
+		t.Helper()
+		endpoint := internal.URL
+		if losePatchReply {
+			endpoint = loseWorkspacePatchReply(t, internal.Config.Handler)
+		} else if loseWriteStdinReply {
+			endpoint = loseWorkspaceWriteStdinReply(t, internal.Config.Handler)
+		}
+		startWorkspaceOperationWorkers(t, stack, bootstrap.WorkspaceOperationsConfig{BaseURL: endpoint, SharedSecret: workload})
+	}
+	return api, connector, start
+}
 
+func runWorkspaceOperation(t *testing.T, model *workspaceOperationModel, stdout, stderr string) (string, string) {
+	t.Helper()
+	api, connector, start := workspaceOperationHosts(t)
 	admin := api.NewBrowser(t)
 	owner := registerPasswordUser(t, admin, "operator@example.com", selfHostInitialPassword, "Operator", "")
 	tenant := owner.GetActiveTenantId()
@@ -325,13 +340,7 @@ func runWorkspaceOperation(t *testing.T, model *workspaceOperationModel, stdout,
 	browser, member := inviteWorkspaceMember(t, api, admin, tenant, "operator-member")
 	ctx := harness.BrowserTenantContext(t.Context(), browser, tenant)
 	rpc := rpckit.NewClient(browser.Client, api.Public.URL)
-	endpoint := internal.URL
-	if model.losePatchReply {
-		endpoint = loseWorkspacePatchReply(t, internal.Config.Handler)
-	} else if model.loseWriteStdinReply {
-		endpoint = loseWorkspaceWriteStdinReply(t, internal.Config.Handler)
-	}
-	startWorkspaceOperationWorkers(t, stack, bootstrap.WorkspaceOperationsConfig{BaseURL: endpoint, SharedSecret: workload})
+	start(model.losePatchReply, model.loseWriteStdinReply)
 	chat := agentsessionv1connect.NewAgentChatServiceClient(rpc)
 	request := &agent.SubmitControlRequest{
 		ConversationId: uuid.NewV7().String(), MessageId: uuid.NewV7().String(),

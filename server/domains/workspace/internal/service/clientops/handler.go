@@ -14,12 +14,16 @@ import (
 
 // Handler shares one session authority and lifetime between requests and holder checks.
 type Handler struct {
-	base      *shared.Base
-	processes *process.Service
-	files     filesystem.ClientLink
-	authority sessionpub.ClientAuthority
-	lifetime  context.Context
-	stop      context.CancelFunc
+	// ManagedAsksEnabled reflects the optional ToolService port at assembly.
+	ManagedAsksEnabled bool
+	// ManagedCommandsEnabled reports registration, not permission to run a command.
+	ManagedCommandsEnabled bool
+	base                   *shared.Base
+	processes              *process.Service
+	files                  filesystem.ClientLink
+	authority              sessionpub.ClientAuthority
+	lifetime               context.Context
+	stop                   context.CancelFunc
 }
 
 // New binds the connector's process and file ports before accepting requests.

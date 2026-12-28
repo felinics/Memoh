@@ -128,6 +128,11 @@ func TestClientConnectorSurfaces(t *testing.T) {
 	combined := assembleTestHost(t, cfg, Extension{})
 	api := assembleTestHost(t, cfg, Extension{Role: app.RoleBusinessAPI})
 	connector := assembleTestHost(t, cfg, ext)
+	for _, host := range []*Assembly{combined, api, connector} {
+		if host.AgentSession.ManagedAsks() != nil {
+			t.Fatal("offline assembly advertised managed asks")
+		}
+	}
 	if combined.WorkspaceOperations == nil || connector.WorkspaceOperations != nil || api.WorkspaceOperations != nil {
 		t.Fatal("only the combined process may supply the embedded worker port")
 	}

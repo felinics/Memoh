@@ -11,15 +11,15 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-func (t *turn) appendProgress(ctx context.Context, id, text string) error {
+func (t *turn) appendProgress(ctx context.Context, id string, in turncontrol.Input) error {
 	if strings.TrimSpace(id) == "" {
 		return turncontrol.Invalid("message_id", apperr.ViolationRequired, "missing progress command ID")
 	}
-	note, err := turncontrol.ProgressNote(text)
+	note, err := turncontrol.ProgressNote(in.Command.Text)
 	if err != nil {
 		return err
 	}
-	return t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+	return t.lockedInput(ctx, in, func(ctx context.Context, tx db.Tx, current domain.Session) error {
 		return statemachine.AppendProgressTx(ctx, tx, t.store, current, id, note)
 	})
 }

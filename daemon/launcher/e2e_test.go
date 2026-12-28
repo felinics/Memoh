@@ -97,7 +97,65 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 	}
 	client := buildLocalClient(t, "")
 	client.checkVersion(t, 42)
+	checkExit(t, client.command(t, "--version"), 0, "memoh-client-core 42\n", "")
+	checkExit(t, client.command(t, "--profile=example", "--team", "example", "--version"), 2, "", "Usage:")
+	checkExit(t, client.command(t, "ask", "list"), 69, "", "unavailable")
+	checkExit(t, client.command(t, "tool", "list", "--json"), 69, "", "unavailable")
+	for _, args := range [][]string{
+		{"--tenant=example", "--", "session", "list"},
+		{"--server", "https://example.invalid", "agent", "read"},
+		{"session", "list"},
+		{"agent", "read"},
+		{"provider", "list"},
+		{"schedule", "list"},
+		{"auth", "login"},
+	} {
+		cmd := client.command(t, args...)
+		cmd.Env = append(cmd.Env, "MEMOH_TOKEN=test-only", "MEMOH_CONFIG=not-a-profile")
+		checkExit(t, cmd, 2, "", "Usage: memoh-client")
+	}
+	help := client.command(t, "--help")
+	help.Env = append(help.Env, "MEMOH_NO_PROFILE=1")
+	if out, err := help.Output(); err != nil || string(out) != "Usage: memoh-client version | update | daemon run|register|unregister|status\n" {
+		t.Fatalf("signed client help: %v %q", err, out)
+	}
+	for _, args := range [][]string{
+		{"agent", "session", "list"},
+		{"agent", "provider", "list"},
+		{"agent", "tool", "list"},
+		{"session", "submit"},
+	} {
+		checkExit(t, client.command(t, args...), 2, "", "Usage:")
+	}
+	checkExit(t, client.command(t, "tool", "ask", "list"), 64, "", "Usage: memoh tool <command>")
+	tool := client
+	tool.launcher = filepath.Join(filepath.Dir(client.launcher), filepath.Base(client.original))
+	writeExecutable(t, tool.launcher, readFixture(t, client.launcher))
 	t.Run("tool shell", func(t *testing.T) {
+		for _, socket := range []string{"", "test-socket"} {
+			cmd := client.command(t, "--version")
+			cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET="+socket)
+			checkExit(t, cmd, 2, "", "Usage:")
+		}
+		for _, args := range [][]string{
+			{"session", "list"},
+			{"agent", "status", "--agent", "00000000-0000-4000-8000-000000000001"},
+			{"provider", "list"},
+			{"schedule", "list"},
+		} {
+			checkExit(t, tool.command(t, args...), 69, "", "unavailable")
+			cmd := client.command(t, args...)
+			cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=", "MEMOH_TOKEN=test-only", "MEMOH_SERVER=https://example.invalid")
+			checkExit(t, cmd, 69, "", "unavailable")
+		}
+		checkExit(t, tool.command(t, "--profile", "default", "tool", "list"), 2, "", "Usage:")
+		checkExit(t, tool.command(t, "--server=https://example.invalid", "session", "list"), 2, "", "Usage:")
+		checkExit(t, tool.command(t, "auth", "login"), 2, "", "Usage:")
+		checkExit(t, tool.command(t, "update"), 2, "", "Usage:")
+		checkExit(t, tool.command(t, "ask", "--help"), 69, "", "unavailable")
+		checkExit(t, tool.command(t, "--help"), 69, "", "unavailable")
+		checkExit(t, tool.command(t, "tool", "ask", "list"), 64, "", "Usage: memoh tool <command>")
+		checkExit(t, tool.command(t, "tool", "help"), 69, "", "unavailable")
 		cmd := client.command(t, "tool", "list")
 		cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=")
 		checkExit(t, cmd, 69, "", "unavailable")
@@ -120,9 +178,26 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 	binary := readFixture(t, client.core)
 	writeManifest(t, client.core, 42, untrusted, binary)
 	checkExit(t, client.command(t, "version"), 1, "", "update")
+	checkExit(t, client.command(t, "--version"), 1, "", "update")
+	checkExit(t, client.command(t, "provider", "models", "list"), 2, "", "Usage:")
+	checkExit(t, tool.command(t, "provider", "models", "list"), 1, "", "update")
+	checkExit(t, tool.command(t, "tool", "help"), 1, "", "update")
+	checkExit(t, tool.command(t, "ask", "list"), 1, "", "update")
+	checkExit(t, tool.command(t, "--version"), 2, "", "Usage:")
+	// The socket admits only tools, before the common signature check.
+	cmd := client.command(t, "--server", "https://example.invalid", "agent", "status")
+	cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=")
+	checkExit(t, cmd, 2, "", "Usage:")
+	cmd = client.command(t, "agent", "status")
+	cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=")
+	checkExit(t, cmd, 1, "", "update")
+	cmd = client.command(t, "tool", "list")
+	cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=")
+	checkExit(t, cmd, 1, "", "update")
 	binary[0] ^= 1
 	writeManifest(t, client.core, 42, client.key, binary)
 	checkExit(t, client.command(t, "version"), 1, "", "update")
+	checkExit(t, client.command(t, "--version"), 1, "", "update")
 	if data, err := os.ReadFile(client.original); err != nil || string(data) != "original CLI" {
 		t.Fatal("the original CLI on PATH was removed or replaced")
 	}
@@ -138,7 +213,7 @@ func buildClient(t *testing.T, output, target, flags, overlay string) {
 		cmd.Args = append(cmd.Args, "-overlay", overlay)
 	}
 	cmd.Args = append(cmd.Args, target)
-	cmd.Env = append(cmd.Environ(), "GOWORK=off", "GOPROXY=off", "GOENV=off", "GOFLAGS=")
+	cmd.Env = append(cmd.Environ(), "GOWORK=off", "GOPROXY=off", "GOENV=off", "GOFLAGS=-p=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", target, err, out)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -1039,13 +1040,20 @@ func withTestTenantHeader(ctx context.Context, tenantID uuid.UUID) context.Conte
 	return nextCtx
 }
 
-func newMockResponsesProbeServer(t *testing.T, advance <-chan struct{}) *httptest.Server {
+func newMockResponsesProbeServer(t *testing.T, gate *openingGate) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/keyless/responses" {
-			if advance != nil {
+			if gate != nil {
+				gate.modelCalls.Add(1)
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					http.Error(w, "invalid body", http.StatusBadRequest)
+					return
+				}
+				gate.lastRequest.Store(&body)
 				select {
-				case <-advance:
+				case <-gate.advance:
 				case <-r.Context().Done():
 					return
 				case <-t.Context().Done():
@@ -1076,8 +1084,6 @@ func newMockResponsesProbeServer(t *testing.T, advance <-chan struct{}) *httptes
 			http.NotFound(w, r)
 		}
 	}))
-	t.Cleanup(srv.Close)
-	return srv
 }
 
 func isPGInsufficientPrivilege(err error) bool {

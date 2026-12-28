@@ -14,15 +14,17 @@ import (
 )
 
 const (
-	CommandCompact  = "compact"
-	CommandConfig   = "config"
-	CommandResume   = "resume"
-	CommandProgress = "progress"
+	CommandCompact   = "compact"
+	CommandConfig    = "config"
+	CommandResume    = "resume"
+	CommandProgress  = "progress"
+	CommandCreateAsk = "create_ask"
 )
 
 // Input is the queued intent. After acknowledgment, the message ID alone
 // identifies the committed group for recovery.
 type Input struct {
+	Answer       *op.AnswerCommand                  `json:"answer,omitzero"`
 	Text         string                             `json:"text,omitzero"`
 	Command      *Command                           `json:"command,omitzero"`
 	System       *SystemControl                     `json:"system,omitzero"`
@@ -30,29 +32,45 @@ type Input struct {
 	Conversation uuid.UUID                          `json:"conversation,omitzero"`
 	Settings     *domain.LlmSettingsSnapshotPayload `json:"settings,omitzero"`
 	Predecessor  string                             `json:"predecessor,omitzero"`
+	// ManagedRevertClock binds an execution's authority to an existing
+	// session revision. Zero is the initial revision, not an absent fence.
+	ManagedRevertClock *int64 `json:"managed_revert_clock,omitzero"`
 }
 
 // Command is the Redis receipt format. Retries compare the encoded bytes,
 // including field order and the presence of an explicit false resume flag.
 type Command struct {
-	Kind                 string              `json:"kind"`
-	ProviderID           llm.ProviderID      `json:"provider_id,omitzero"`
-	Model                string              `json:"model,omitzero"`
-	ReasoningEffort      llm.ReasoningEffort `json:"reasoning_effort,omitzero"`
-	ThinkingBudgetTokens *int                `json:"thinking_budget_tokens,omitzero"`
-	ServiceTier          *llm.ServiceTier    `json:"service_tier,omitzero"`
-	Resume               *bool               `json:"resume,omitzero"`
-	Text                 string              `json:"text,omitzero"`
+	CreateAsk            *op.CreateAskCommand `json:"create_ask,omitzero"`
+	Kind                 string               `json:"kind"`
+	ProviderID           llm.ProviderID       `json:"provider_id,omitzero"`
+	Model                string               `json:"model,omitzero"`
+	ReasoningEffort      llm.ReasoningEffort  `json:"reasoning_effort,omitzero"`
+	ThinkingBudgetTokens *int                 `json:"thinking_budget_tokens,omitzero"`
+	ServiceTier          *llm.ServiceTier     `json:"service_tier,omitzero"`
+	Resume               *bool                `json:"resume,omitzero"`
+	Text                 string               `json:"text,omitzero"`
 }
 
-// IsFollowUp identifies user text admitted behind an acknowledged input.
+// IsInput includes both kinds of user input, never a non-steering command.
+func (in Input) IsInput() bool { return in.Text != "" || in.Answer != nil }
+
+// MatchesManagedRevision leaves customer and separately versioned Ask inputs unchanged.
+func (in Input) MatchesManagedRevision(clock int64) bool {
+	return in.ManagedRevertClock == nil || *in.ManagedRevertClock == clock
+}
+
+// IsFollowUp identifies user input admitted behind an acknowledged input.
 func (in Input) IsFollowUp() bool {
-	return in.Command == nil && in.Text != "" && in.Predecessor != ""
+	return in.System == nil && in.Command == nil && in.IsInput() && in.Predecessor != ""
 }
 
-// NewCommand converts a customer action once, before admission and encoding.
+// NewCommand converts a non-input action once, before admission and encoding.
 func NewCommand(action op.Command) (Command, error) {
 	switch c := action.(type) {
+	case *op.CreateAskCommand:
+		if c != nil {
+			return Command{Kind: CommandCreateAsk, CreateAsk: c}, nil
+		}
 	case *op.ConfigCommand:
 		if c != nil {
 			return Command{
@@ -82,18 +100,33 @@ func hasSettings(cmd Command) bool {
 		cmd.ThinkingBudgetTokens != nil || cmd.ServiceTier != nil
 }
 
-func WakeupReason(cmd Command) (domain.WakeupReason, error) {
+func validateFields(cmd Command) error {
+	if (cmd.CreateAsk != nil) != (cmd.Kind == CommandCreateAsk) {
+		return Invalid("action", apperr.ViolationConflict, "ask fields do not match the action")
+	}
 	if cmd.Kind == CommandConfig || cmd.Kind == CommandCompact {
 		if cmd.Resume == nil {
-			return "", Invalid(CommandResume, apperr.ViolationRequired, "specify whether to resume after the operation")
+			return Invalid(CommandResume, apperr.ViolationRequired, "specify whether to resume after the operation")
 		}
 	} else if cmd.Resume != nil {
-		return "", Invalid(CommandResume, apperr.ViolationNotAllowed, "only config and compact accept a resume flag")
+		return Invalid(CommandResume, apperr.ViolationNotAllowed, "only config and compact accept a resume flag")
 	}
 	if hasSettings(cmd) && cmd.Kind != CommandConfig || cmd.Text != "" && cmd.Kind != CommandProgress {
-		return "", Invalid("action", apperr.ViolationConflict, "control fields do not match the action")
+		return Invalid("action", apperr.ViolationConflict, "control fields do not match the action")
+	}
+	return nil
+}
+
+func WakeupReason(cmd Command) (domain.WakeupReason, error) {
+	if err := validateFields(cmd); err != nil {
+		return "", err
 	}
 	switch cmd.Kind {
+	case CommandCreateAsk:
+		if cmd.CreateAsk.ExpectedRevertClock < 0 || domain.ValidateAsk(cmd.CreateAsk.Form) != nil {
+			return "", Invalid("questions", apperr.ViolationInvalidFormat, "invalid ask form or revision")
+		}
+		return domain.WakeupReasonSteer, nil
 	case CommandResume:
 		return domain.WakeupReasonResume, nil
 	case CommandConfig:

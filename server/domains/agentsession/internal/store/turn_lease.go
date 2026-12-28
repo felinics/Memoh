@@ -109,12 +109,16 @@ return 1
 	notify       = rueidis.NewLuaScript(requireLease + `notify(state) return 1`)
 	sealForClose = rueidis.NewLuaScript(requireLease + bindCancelCommand + `
 local cancelled = bindCancelCommand(ARGV[2], ARGV[3])
+local fresh = 0
 if not cancelled and ARGV[4] ~= "true" then
-  redis.call("HSET", state, "closing", "1")
+  fresh = redis.call("HSETNX", state, "closing", "1")
   redis.call("HDEL", state, "wd_claim")
   refreshTTL(state)
 end
-` + readSnapshot)
+` + snapshotFields + `
+view[#view + 1] = tostring(fresh)
+return view
+`)
 	unsealClose = rueidis.NewLuaScript(requireLease + `
 redis.call("HDEL", state, "closing", "wd_claim")
 refreshTTL(state)
@@ -313,11 +317,18 @@ func (s *TurnStore) VerifyDispatch(ctx context.Context, l TurnLease, expectedVer
 // SealForClose binds an interrupted summary to an accepted stop in the same
 // operation that reads the closing snapshot. A handoff without a stop stays open.
 func (s *TurnStore) SealForClose(ctx context.Context, l TurnLease, compact CancelCommand, handoff bool) (TurnSnapshot, error) {
-	return s.snapshot(ctx, l.TurnKey, sealForClose, nil, l.Token, compact.CommandID, compact.Raw, strconv.FormatBool(handoff))
+	view, _, err := s.snapshot(ctx, l.TurnKey, sealForClose, nil, l.Token, compact.CommandID, compact.Raw, strconv.FormatBool(handoff))
+	return view, err
 }
 
-// UnsealClose reopens stop and follow-up admission only after a successor has
-// claimed PostgreSQL ownership on an open turn, fencing any previous owner.
+// SealStandaloneWrite reports whether this call installed the seal. A stop
+// or an inherited seal returns false; a predecessor may already have committed.
+func (s *TurnStore) SealStandaloneWrite(ctx context.Context, l TurnLease) (TurnSnapshot, bool, error) {
+	return s.snapshot(ctx, l.TurnKey, sealForClose, nil, l.Token, "", "", "false")
+}
+
+// UnsealClose reopens admission after claiming an open turn in PostgreSQL
+// or after a freshly sealed standalone write is known not to have committed.
 func (s *TurnStore) UnsealClose(ctx context.Context, l TurnLease) error {
 	_, err := status(s.run(ctx, l.TurnKey, unsealClose, "", l.Token))
 	return err

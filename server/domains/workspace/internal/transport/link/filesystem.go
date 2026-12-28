@@ -51,6 +51,8 @@ func (c *serverConn) fileCall(ctx context.Context, r files.Request, op *operatio
 	if r.Action == files.ApplyPatch {
 		// Verify exactly the bytes and directories queued for this connection.
 		r.Data, r.Directories = []byte(req.GetApplyPatch().GetPatch()), req.GetDirectories()
+	} else if op.contextRead {
+		r.Directories = req.GetDirectories()
 	}
 	op.file = &r
 	reply, err := exchange(ctx, c, msg, req.GetId(), c.filePending, op)

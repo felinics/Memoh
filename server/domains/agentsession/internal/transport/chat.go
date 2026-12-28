@@ -141,10 +141,6 @@ func chatProviderID(raw string) (llm.ProviderID, error) {
 
 func chatCommand(req *agentsessionv1.SubmitControlRequest) (sessionoperator.Command, error) {
 	switch action := req.GetAction().(type) {
-	case *agentsessionv1.SubmitControlRequest_Input:
-		if action != nil && action.Input != nil {
-			return chatInputCommand(action.Input)
-		}
 	case *agentsessionv1.SubmitControlRequest_Resume:
 		if action != nil {
 			return &sessionoperator.ResumeCommand{}, nil
@@ -161,6 +157,20 @@ func chatCommand(req *agentsessionv1.SubmitControlRequest) (sessionoperator.Comm
 	case *agentsessionv1.SubmitControlRequest_Progress:
 		if action != nil {
 			return &sessionoperator.ProgressCommand{Text: action.Progress.GetText()}, nil
+		}
+	}
+	return chatUserInput(req)
+}
+
+func chatUserInput(req *agentsessionv1.SubmitControlRequest) (sessionoperator.Command, error) {
+	switch action := req.GetAction().(type) {
+	case *agentsessionv1.SubmitControlRequest_SubmitAskResponse:
+		if action != nil {
+			return answerCommand(action.SubmitAskResponse)
+		}
+	case *agentsessionv1.SubmitControlRequest_Input:
+		if action != nil && action.Input != nil {
+			return chatInputCommand(action.Input)
 		}
 	}
 	return nil, apperr.FieldError(public.CodeInvalidInput, "action is required", "action", apperr.ViolationRequired, "select an action")
@@ -231,6 +241,7 @@ func (h *ChatHandler) GetConversation(
 		return nil, err
 	}
 	return &agentsessionv1.GetConversationResponse{
+		PendingAsks:        toPendingAsks(page.PendingAsks),
 		State:              toConversationState(page.State),
 		Items:              items,
 		NextBefore:         toChatPosition(page.NextBefore),
@@ -334,6 +345,8 @@ func toChatItems(items []sessionoperator.Item) ([]*agentsessionv1.ChatItem, erro
 func toChatItem(item sessionoperator.Item) (*agentsessionv1.ChatItem, error) {
 	out := &agentsessionv1.ChatItem{Pos: toChatPosition(item.Pos)}
 	switch content := item.Content.(type) {
+	case sessionoperator.AnsweredAsk:
+		out.Content = &agentsessionv1.ChatItem_AnsweredAsk{AnsweredAsk: toAnsweredAsk(content)}
 	case sessionoperator.UserMessage:
 		out.Content = &agentsessionv1.ChatItem_User{User: toChatUserMessage(content)}
 	case sessionoperator.Commentary:

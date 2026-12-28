@@ -95,6 +95,53 @@ func TestConversationLiveProjection(t *testing.T) {
 	}
 }
 
+func TestFailedReceiptOnlyProjectsInitializationFailureBeforeCreation(t *testing.T) {
+	t.Parallel()
+	live := store.TurnSnapshot{Phase: phaseFailed}
+	missing := apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "not created")
+	for _, failure := range []store.TurnSnapshot{live, {Phase: phaseFailed, InputRejected: true}} {
+		var pending op.Observation
+		if err := mergeLive(&pending, store.TurnKey{}, uuid.Nil(), failure, missing); err != nil {
+			t.Fatal(err)
+		}
+		if pending.Initialized || pending.Phase != phaseFailed || pending.ErrorCode != "initialization_failed" {
+			t.Fatalf("failed creation: %+v", pending)
+		}
+	}
+	for _, prior := range []op.Observation{
+		{},
+		{Outcome: op.OutcomeSuccess},
+		{Phase: "settled", ErrorCode: apperr.CodeRPCCanceled, Outcome: op.OutcomeCancelled, FailureNotice: "stopped"},
+	} {
+		view := prior
+		if err := mergeLive(&view, store.TurnKey{}, uuid.Nil(), live, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !view.Initialized || view.Phase != prior.Phase || view.ErrorCode != prior.ErrorCode ||
+			view.Outcome != prior.Outcome || view.FailureNotice != prior.FailureNotice {
+			t.Fatalf("receipt changed persisted state: before=%+v after=%+v", prior, view)
+		}
+	}
+}
+
+func TestRejectedInputDoesNotInheritPreviousTurn(t *testing.T) {
+	t.Parallel()
+	live := store.TurnSnapshot{Phase: phaseFailed, InputRejected: true}
+	for _, prior := range []op.Observation{
+		{TurnClock: 1, Outcome: op.OutcomeSuccess},
+		{TurnClock: 1, Outcome: op.OutcomeCancelled, ErrorCode: apperr.CodeRPCCanceled, FailureNotice: "stopped"},
+	} {
+		view := prior
+		if err := mergeLive(&view, store.TurnKey{}, uuid.Nil(), live, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !view.Initialized || view.TurnOpen || view.TurnClock != prior.TurnClock || view.Phase != phaseFailed ||
+			view.ErrorCode != "operation_failed" || view.Outcome != 0 || view.FailureNotice != "" {
+			t.Fatalf("rejected input inherited a settled turn: before=%+v after=%+v", prior, view)
+		}
+	}
+}
+
 func TestConversationBeforeCreation(t *testing.T) {
 	t.Parallel()
 	tenant, actor, conversation := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
@@ -153,10 +200,45 @@ func TestStopWithAcceptedFollowUp(t *testing.T) {
 	_ = apperrtest.RequireCode(t, svc.checkStopHead(t.Context(), r, current, live, id), public.CodeClockConflict)
 }
 
+func TestStopQueuedHeadAcrossTurns(t *testing.T) {
+	t.Parallel()
+	const create = `{"command":{"kind":"create_ask","create_ask":{"expected_revert_clock":2,"form":{"questions":[{"id":"q","question":"Continue?"}]}}}}`
+	id, next := uuid.NewV7().String(), uuid.NewV7().String()
+	svc := Operator{store: store.New()}
+	for _, tc := range []struct {
+		name, target, payload string
+		revertClock           int64
+		allowed               bool
+	}{
+		{"same revision", id, create, 2, true},
+		{"follow-up", id, `{"text":"next","predecessor":"owner"}`, 2, true},
+		{"past revision", id, create, 3, false},
+		{"future revision", id, create, 1, false},
+		{"not the head", next, create, 2, false},
+		{"other command", id, `{"command":{"kind":"progress","text":"working"}}`, 2, false},
+		{"invalid form", id, `{"command":{"kind":"create_ask","create_ask":{"expected_revert_clock":2}}}`, 2, false},
+		{"invalid JSON", id, `{`, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := domain.Session{TurnClock: 4, RevertClock: tc.revertClock}
+			live := store.TurnSnapshot{Pending: []store.TurnControl{
+				{MessageID: id, ExpectedTurnClock: 3, Payload: tc.payload},
+				{MessageID: next, ExpectedTurnClock: 3, Payload: create},
+			}}
+			err := svc.checkStopHead(t.Context(), dbtest.FakeReader(), current, live, tc.target)
+			if !tc.allowed {
+				_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+			} else if err != nil {
+				t.Fatalf("stop rejected: %v", err)
+			}
+		})
+	}
+}
+
 func TestDirectoryWithoutCoordination(t *testing.T) {
 	t.Parallel()
 	o := observer{svc: &Operator{store: store.New()}, tenant: uuid.NewV7(), actor: uuid.NewV7()}
-	items, err := o.summaries(t.Context(), dbtest.FakeReader(), nil)
+	items, err := o.summaries(t.Context(), dbtest.FakeReader(), nil, true)
 	if err != nil || len(items) != 0 {
 		t.Fatalf("empty directory: %+v, %v", items, err)
 	}

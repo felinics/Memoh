@@ -313,11 +313,17 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 	if deps.AgentWakeup != nil {
 		sessionDeps.WakeupConfig = *deps.AgentWakeup
 	}
-	disableWakeup := cfgs.role == app.RoleClientConnector || deps.DisableAgentWakeup
-	if !disableWakeup && deps.Pool != nil && deps.Redis.Enabled() {
+	if cfgs.role != app.RoleClientConnector && !deps.DisableAgentWakeup && deps.Pool != nil && deps.Redis.Enabled() {
 		sessionDeps.CheckWorkspaceBinding = workspaceMod.CheckWorkspaceBinding
 	}
-	return assembleAgentSession(cfgs.llmRequests, sessionDeps, nil, disableWakeup)
+	mod, err := assembleAgentSession(cfgs.llmRequests, sessionDeps, nil, deps.DisableAgentWakeup)
+	if err != nil {
+		return nil, err
+	}
+	if asks := mod.ManagedAsks(); asks != nil {
+		workspaceMod.SetManagedAsks(asks)
+	}
+	return mod, nil
 }
 
 // wakeupConfigForValidation fills omitted zero defaults while preserving negative

@@ -20,7 +20,7 @@ var errStaleCache = errors.New("agentcore: cached turn snapshot superseded befor
 // A new checkpoint changes the replay window, not the retry budget or the
 // upstream's rejection of server-side storage for this inference.
 type inference struct {
-	onDelta    domain.DeltaHandler
+	out        output
 	retried429 bool
 	stateless  bool
 }
@@ -35,7 +35,7 @@ type output struct {
 }
 
 func (r *Provider) RequestLLM(ctx context.Context, onDelta domain.DeltaHandler) (int64, error) {
-	call := inference{onDelta: onDelta}
+	call := inference{out: output{onDelta: onDelta}}
 	var index int64
 	for {
 		if index != 0 && r.Spec.BeforeModelDispatch != nil {
@@ -62,15 +62,16 @@ func (r *Provider) RequestLLM(ctx context.Context, onDelta domain.DeltaHandler) 
 			return next, err
 		}
 		index = next
+		// A new window has its own dispatch count, but shares the retry budget.
+		call.out = output{onDelta: onDelta}
 	}
 }
 
 func (s *step) infer(ctx context.Context, model llm.BoundModel, call *inference) (int64, bool, error) {
 	var history windowHistory
-	out := output{onDelta: call.onDelta}
 	input, err := s.requestInput(ctx, &history)
 	for err == nil {
-		index, compacted, attemptErr := s.inferOnce(ctx, model, call, input, &history, &out)
+		index, compacted, attemptErr := s.inferOnce(ctx, model, call, input, &history, &call.out)
 		if !errors.Is(attemptErr, errFullReplay) {
 			return index, compacted, attemptErr
 		}
@@ -80,6 +81,9 @@ func (s *step) infer(ctx context.Context, model llm.BoundModel, call *inference)
 			}
 		}
 		// A rejection consumes the binding, even during pre-compaction.
+		if err = s.loadPrefix(ctx, s.Settings.Cwd, true); err != nil {
+			return 0, false, err
+		}
 		input, err = s.inferenceInput(ctx, "", &history)
 		if err == nil {
 			model, err = s.bind(ctx, s.Settings.Model)
@@ -182,7 +186,7 @@ func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.Strea
 	res, err := model.Stream(ctx, req, out.accept)
 	if err == nil {
 		// Count every dispatch for this window, but bill only the successful binding.
-		out.log = s.requestLog(profile, res.Model, res.Usage, res.Elapsed, res.TTFT)
+		out.log = s.requestLog(profile, res, prefixDigest(req.SystemPrompt, req.Tools))
 		out.log.Retries = out.attempts - 1
 	}
 	return res, err
@@ -206,11 +210,21 @@ func (call *inference) stream(ctx context.Context, s *step, model llm.BoundModel
 			return llm.StreamResult{}, checkErr
 		}
 	}
+	call.retried429 = true
+	if s.Settings.Cwd != nil {
+		digest := s.digest
+		if err = s.loadPrefix(ctx, s.Settings.Cwd, true); err != nil {
+			return llm.StreamResult{}, err
+		}
+		if digest != s.digest {
+			// Rebuild the replay window without resetting this inference's retry budget.
+			return llm.StreamResult{}, errStaleCache
+		}
+	}
 	model, err = s.bind(ctx, s.Settings.Model)
 	if err != nil {
 		return res, err
 	}
-	call.retried429 = true
 	return s.dispatch(ctx, model, req, out, check)
 }
 

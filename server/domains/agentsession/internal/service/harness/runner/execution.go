@@ -19,7 +19,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
-	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -171,7 +170,7 @@ func (t *turn) startExecution(ctx context.Context, view store.TurnSnapshot) (boo
 	if err = t.open(ctx, first, view); err != nil {
 		if code := rejectionCode(err); code != "" && view.MessageID == "" && first.System == nil {
 			t.outcome = metrics.TurnOutcomeFailed
-			return false, t.rejectOpening(ctx, view.Pending[0], code)
+			return false, t.rejectOpening(ctx, view.Pending[0], code, first.IsInput())
 		}
 		return false, err
 	}
@@ -182,9 +181,9 @@ func (t *turn) startExecution(ctx context.Context, view store.TurnSnapshot) (boo
 }
 
 // A pre-turn rejection has no committed decision that can settle a stop.
-func (t *turn) rejectOpening(ctx context.Context, head store.TurnControl, code string) error {
+func (t *turn) rejectOpening(ctx context.Context, head store.TurnControl, code string, input bool) error {
 	if !t.session.TurnOpen {
-		return t.release(ctx, store.TurnResult{Code: code})
+		return t.release(ctx, store.TurnResult{Code: code, InputRejected: input})
 	}
 	if err := t.consumeReceipt(ctx, head, code); err != nil {
 		return err
@@ -229,7 +228,7 @@ func (t *turn) ackOpening(ctx context.Context, view store.TurnSnapshot, first tu
 			return err
 		}
 	}
-	if first.Text != "" {
+	if first.IsInput() {
 		return t.ack(ctx, view.Pending[0])
 	}
 	if err := t.syncTurnClock(ctx); err != nil {
@@ -603,6 +602,9 @@ func (t *turn) open(ctx context.Context, first turncontrol.Input, view store.Tur
 	if !baseline.Exists {
 		return t.openMissingSession(ctx, first, view, leaseUntil)
 	}
+	if isClosedStandaloneWrite(baseline.TurnOpen, first, view) {
+		return t.openStandaloneWrite(ctx, first, baseline)
+	}
 	var tail streamTailInfo
 	if t.scope != store.ScopeSystem && view.MessageID != "" {
 		var tailErr error
@@ -618,20 +620,11 @@ func (t *turn) open(ctx context.Context, first turncontrol.Input, view store.Tur
 	}
 	err = t.pool.WithinTenantTx(ctx, t.lease.TenantID, nil, open)
 	if errors.Is(err, errParked) {
-		// Never seal while holding a PG lock. A stop may have arrived since
-		// the first snapshot; recheck it and the locked head before parking.
-		fresh, _, sealErr := t.prepareClose(ctx, nil)
-		if sealErr != nil {
-			return sealErr
+		view, err = t.sealOpeningWait(ctx, view)
+		if err != nil {
+			return err
 		}
-		if fresh.MessageID != view.MessageID || fresh.Scope != view.Scope {
-			return store.ErrTurnLeaseLost
-		}
-		if fresh.MessageID == "" && fresh.Cancel != nil {
-			// An independent stop must run before the unacknowledged recovery.
-			return store.ErrTurnConflict
-		}
-		view, sealed = fresh, true
+		sealed = true
 		err = t.pool.WithinTenantTx(ctx, t.lease.TenantID, nil, open)
 	}
 	if err != nil {
@@ -639,6 +632,106 @@ func (t *turn) open(ctx context.Context, first turncontrol.Input, view store.Tur
 	}
 	t.deleteWaitListeners(ctx, t.settledWaits...)
 	return rejectedErr
+}
+
+// Seal outside the PG lock. A stop may have arrived since the first
+// snapshot; recheck the owner and cancellation before retrying the lock.
+func (t *turn) sealOpeningWait(ctx context.Context, view store.TurnSnapshot) (store.TurnSnapshot, error) {
+	fresh, _, err := t.prepareClose(ctx, nil)
+	if err != nil {
+		return store.TurnSnapshot{}, err
+	}
+	if fresh.MessageID != view.MessageID || fresh.Scope != view.Scope {
+		return store.TurnSnapshot{}, store.ErrTurnLeaseLost
+	}
+	if fresh.MessageID == "" && fresh.Cancel != nil {
+		// An independent stop must run before the unacknowledged recovery.
+		return store.TurnSnapshot{}, store.ErrTurnConflict
+	}
+	return fresh, nil
+}
+
+func isClosedStandaloneWrite(turnOpen bool, first turncontrol.Input, view store.TurnSnapshot) bool {
+	// A note queued behind an acknowledged owner is not an idle submission,
+	// even if that owner stopped before the worker could consume the note.
+	return !turnOpen && view.MessageID == "" && first.Predecessor == "" && first.Command != nil &&
+		(first.Command.Kind == turncontrol.CommandProgress || first.Command.Kind == turncontrol.CommandCreateAsk)
+}
+
+// A stop for the queued write cancels only that delivery. A stop for the
+// parked turn still requires wait settlement and listener cleanup.
+func canSettleStandaloneWrite(current domain.Session, first turncontrol.Input, view store.TurnSnapshot) bool {
+	return isClosedStandaloneWrite(current.TurnOpen, first, view) && !isParkedCancelSnapshot(view)
+}
+
+// Serialize with mirror refreshes and seal the exact delivery before taking
+// the session lock. A stop for a parked turn must run ahead of this write.
+func (t *turn) sealStandaloneWrite(ctx context.Context) (store.TurnSnapshot, bool, error) {
+	t.refreshMu.Lock()
+	defer t.refreshMu.Unlock()
+	view, fresh, err := t.turns.SealStandaloneWrite(ctx, t.lease)
+	if err != nil {
+		return view, false, err
+	}
+	if view.MessageID != "" || len(view.Pending) == 0 || view.Pending[0].Raw != t.openingRaw || isParkedCancelSnapshot(view) {
+		return view, false, store.ErrTurnConflict
+	}
+	return view, fresh, t.storeMirror(view)
+}
+
+func (t *turn) openStandaloneWrite(ctx context.Context, first turncontrol.Input, baseline store.SessionBaseline) error {
+	view, fresh, err := t.sealStandaloneWrite(ctx)
+	if err != nil {
+		return err
+	}
+	var rejected error
+	var commitPending bool
+	err = t.pool.WithinTenantTx(ctx, t.lease.TenantID, nil, func(c context.Context, tx db.Tx) error {
+		writeErr := t.openLocked(c, tx, first, view, baseline, streamTailInfo{}, &rejected, true)
+		commitPending = writeErr == nil
+		return writeErr
+	})
+	if err != nil {
+		// A predecessor or a transaction with an uncertain commit may have
+		// saved the note or form without finishing the receipt.
+		if fresh && !commitPending && ctx.Err() == nil && !errors.Is(err, store.ErrTurnLeaseLost) && rejectionCode(err) == "" {
+			_ = t.turns.UnsealClose(ctx, t.lease)
+		}
+		return err
+	}
+	return rejected
+}
+
+// Claim the existing fence without opening a turn or disturbing parked waits.
+func (t *turn) appendSealedWrite(ctx context.Context, tx db.Tx, cmd turncontrol.Command, cancel *store.TurnCancel, rejected *error) error {
+	current, err := t.store.ClaimSessionLeaseLocked(ctx, tx, t.session)
+	if err != nil {
+		return err
+	}
+	t.session = current
+	if cancel != nil {
+		t.setFailure(cancel.Reason, cancel.Reason.Message)
+		return nil
+	}
+	if cmd.Kind == turncontrol.CommandCreateAsk {
+		err = askWriteError(t.store.CreateAskLocked(ctx, tx, current, t.messageID, cmd.CreateAsk))
+		// Capacity is checked before allocating an ID. Commit only the lease
+		// claim in that case; a failed append must roll back the allocation.
+		if _, limited := errors.AsType[askLimitError](err); limited {
+			*rejected = err
+			return nil
+		}
+		return err
+	}
+	note, err := turncontrol.ProgressNote(cmd.Text)
+	if err == nil {
+		err = statemachine.AppendProgressTx(ctx, tx, t.store, current, t.messageID, note)
+	}
+	if rejectionCode(err) != "" {
+		*rejected = err
+		return nil
+	}
+	return err
 }
 
 func (t *turn) readStreamTailInfo(ctx context.Context) (streamTailInfo, error) {
@@ -686,12 +779,17 @@ func (t *turn) openLocked(ctx context.Context, tx db.Tx, first turncontrol.Input
 	if err != nil {
 		return err
 	}
-	park := canFinishWait(locked.Session, first, view, state)
-	if park && !sealed {
-		return errParked
+	// A revert may retain the source and the turn clock. Check the locked
+	// revision before recovering a receipt or opening a new turn.
+	if !first.MatchesManagedRevision(locked.Session.RevertClock) {
+		return t.handleOpenRejection(ctx, tx, locked.Session, view, baseline, turncontrol.Conflict(), rejected)
 	}
-	if park && locked.Session.TurnOpen {
-		return t.parkRecoveredTimers(ctx, tx, locked.Session, state)
+	standalone := canSettleStandaloneWrite(locked.Session, first, view)
+	if standalone && view.Cancel != nil {
+		return t.appendSealedWrite(ctx, tx, *first.Command, view.Cancel, rejected)
+	}
+	if handled, parkErr := t.tryParkOpening(ctx, tx, locked.Session, first, view, state, sealed); handled {
+		return parkErr
 	}
 	// Recovery reads cannot reject a command that may already have committed.
 	if done, recErr := t.reconcileLocked(ctx, tx, locked, first, view, state); recErr != nil {
@@ -699,19 +797,33 @@ func (t *turn) openLocked(ctx context.Context, tx db.Tx, first turncontrol.Input
 	} else if done {
 		return nil
 	}
-	start, err := t.inputPosition(ctx, tx, first, view, state)
+	start, commits, err := t.openingInput(ctx, tx, first, view, state)
 	if err != nil {
 		return t.handleOpenRejection(ctx, tx, locked.Session, view, baseline, err, rejected)
 	}
-	if err = t.finalizeOpenLocked(ctx, tx, locked, first, baseline, state, start); err != nil {
+	if standalone {
+		return t.appendSealedWrite(ctx, tx, *first.Command, nil, rejected)
+	}
+	if err = t.finalizeOpenLocked(ctx, tx, locked, commits, baseline, state); err != nil {
 		return err
 	}
-	if first.Text != "" && start == 0 {
+	if len(commits) != 0 {
 		return nil
 	}
 	phase := turncontrol.ProjectPhase(state)
 	t.recovering = phase == turncontrol.PhaseToolPending || phase == turncontrol.PhaseNeedsResume
 	return t.restoreProgress(ctx, tx, start, view.MessageID != "" || start > 0, tail)
+}
+
+// Resolve a lost Ack before rebuilding an answer: the original group has
+// already consumed the pending form and is the anchor for recovery.
+func (t *turn) openingInput(ctx context.Context, tx db.Tx, first turncontrol.Input, view store.TurnSnapshot, state domain.AgentState) (int64, []store.CommitInput, error) {
+	start, err := t.inputPosition(ctx, tx, first, view, state)
+	if err != nil || start != 0 || !first.IsInput() {
+		return start, nil, err
+	}
+	commits, err := t.inputCommits(ctx, tx, t.session, t.messageID, first)
+	return 0, commits, err
 }
 
 func (t *turn) lockOpenState(ctx context.Context, tx db.Tx, view store.TurnSnapshot, baseline store.SessionBaseline) (domain.AgentState, store.LockedSession, error) {
@@ -744,10 +856,9 @@ func (t *turn) finalizeOpenLocked(
 	ctx context.Context,
 	tx db.Tx,
 	locked store.LockedSession,
-	first turncontrol.Input,
+	commits []store.CommitInput,
 	baseline store.SessionBaseline,
 	state domain.AgentState,
-	start int64,
 ) error {
 	mode := store.TurnOpenModeUser
 	if locked.Session.TurnOpen && locked.Session.SystemOriginTurnClock != nil {
@@ -755,20 +866,20 @@ func (t *turn) finalizeOpenLocked(
 	} else if t.scope == store.ScopeSystem {
 		mode = store.TurnOpenModeSystemStart
 	}
-	hasInput := start == 0 && first.Text != ""
+	hasInput := len(commits) != 0
 	separateInput := hasInput && needsInputSettlement(locked.Session, state)
-	var commits []store.CommitInput
-	if hasInput && !separateInput {
-		commits = statemachine.UserMessageCommits(t.messageID, first.Text, first.Settings)
+	opening := commits
+	if separateInput {
+		opening = nil
 	}
 	var err error
-	t.session, err = t.store.BeginTurnAndAppendLocked(ctx, tx, locked, baseline.TurnClock, baseline.LeaseTokenHash, mode, state.PendingCalls, commits, time.Time{})
+	t.session, err = t.store.BeginTurnAndAppendLocked(ctx, tx, locked, baseline.TurnClock, baseline.LeaseTokenHash, mode, state.PendingCalls, opening, time.Time{})
 	if err != nil {
 		return err
 	}
 	if separateInput {
 		var index int64
-		t.settledWaits, index, err = statemachine.AppendUserTx(ctx, tx, t.store, t.session, t.messageID, first.Text, first.Settings)
+		t.settledWaits, index, err = statemachine.AppendInputTx(ctx, tx, t.store, t.session, commits)
 		if err != nil {
 			return err
 		}
@@ -893,6 +1004,21 @@ func (t *turn) reconcileLocked(ctx context.Context, tx db.Tx, locked store.Locke
 		_, err = t.store.ClaimSessionLeaseLocked(ctx, tx, locked.Session)
 	}
 	return done, err
+}
+
+// The first pass requests a seal. On the second pass only an open wait
+// needs timer registration; a closed wait proceeds to receipt recovery.
+func (t *turn) tryParkOpening(ctx context.Context, tx db.Tx, current domain.Session, first turncontrol.Input, view store.TurnSnapshot, state domain.AgentState, sealed bool) (bool, error) {
+	if !canFinishWait(current, first, view, state) {
+		return false, nil
+	}
+	if !sealed {
+		return true, errParked
+	}
+	if !current.TurnOpen {
+		return false, nil
+	}
+	return true, t.parkRecoveredTimers(ctx, tx, current, state)
 }
 
 func canFinishWait(current domain.Session, first turncontrol.Input, view store.TurnSnapshot, state domain.AgentState) bool {
@@ -1027,7 +1153,7 @@ func (t *turn) reconcileReceipt(ctx context.Context, r db.Reader, first turncont
 			return t.recoverStandalone(ctx, r, current, view, state)
 		}
 	}
-	if first.Text != "" && (turncontrol.Completed(state) || isParkableAwaitState(state)) {
+	if first.IsInput() && (turncontrol.Completed(state) || isParkableAwaitState(state)) {
 		if _, found, err := t.store.FindInput(ctx, r, current.TenantID, current.ID, t.messageID); err != nil {
 			return false, err
 		} else if found {
@@ -1056,12 +1182,12 @@ func (t *turn) recoverControl(ctx context.Context, r db.Reader, current domain.S
 		return false, err
 	}
 	code, join := staleReceipt(cmd, decision)
-	if current.TurnOpen && !settlesIndependently(code, join, state) {
-		return false, nil
-	}
-	if !join {
+	if settlesIndependently(code, join) {
 		t.result = store.TurnResult{Code: code}
 		return true, nil
+	}
+	if current.TurnOpen {
+		return false, nil
 	}
 	if current.TurnClock <= 0 || !turncontrol.Completed(state) && !isParkableAwaitState(state) {
 		return true, errors.New("chat: missing terminal turn for committed continuation")
@@ -1079,6 +1205,12 @@ func (t *turn) inputPosition(ctx context.Context, r db.Reader, first turncontrol
 		return 0, nil
 	}
 	if first.Command != nil {
+		if first.Command.Kind == turncontrol.CommandCreateAsk {
+			if create := first.Command.CreateAsk; create == nil || current.RevertClock != create.ExpectedRevertClock {
+				return 0, turncontrol.Conflict()
+			}
+			return 0, nil
+		}
 		// An open fence can belong to this unacknowledged command. A closed
 		// fence without its decision must still match the admission clock.
 		if !current.TurnOpen && current.TurnClock != view.Pending[0].ExpectedTurnClock {
@@ -1096,7 +1228,7 @@ func (t *turn) inputPosition(ctx context.Context, r db.Reader, first turncontrol
 	if found {
 		return original.CommitIndex, nil
 	}
-	if first.Text == "" {
+	if !first.IsInput() {
 		return 0, nil
 	}
 	return 0, t.checkQueuedMessage(ctx, r, first, view, state)
@@ -1259,23 +1391,15 @@ func (t *turn) machine(control, raw string) (domain.AgentStateMachine, error) {
 	spec := domain.ProviderTurn{
 		TenantID: t.session.TenantID, SessionID: t.session.ID, Fence: t.session.Fence(),
 		AwaitTool:             new(eventAwaitTool()),
-		LoadPrefix:            prefix.Load,
+		SystemPrompt:          prefix.SystemPrompt,
 		AcceptNewDynamicWaits: t.events.AcceptsNewDynamicWaits,
 		EnableTurnCache:       control == "",
 	}
 	if lease := t.lease; t.workspaceOperations != nil && lease.TenantID == spec.TenantID && lease.SessionID == spec.SessionID {
-		fence := lease.WorkerFence()
-		spec.WorkspaceTools = func(ctx context.Context, cwd *domain.WorkspaceCwd) []llm.ToolDefinition {
-			id, err := workspace.ParseWorkspaceID(cwd.EnvironmentID)
-			req := public.BindingRequest{TenantID: lease.TenantID, SessionID: lease.SessionID, WorkspaceID: id, WorkerFence: fence}
-			if err != nil || !req.Valid() {
-				return nil
-			}
-			caps, err := t.workspaceOperations.WorkspaceCapabilities(ctx, req)
-			if err != nil {
-				return nil
-			}
-			return workspaceTools(caps)
+		req := public.BindingRequest{TenantID: lease.TenantID, SessionID: lease.SessionID, WorkerFence: lease.WorkerFence()}
+		spec.WorkspaceTools = workspaceTools
+		spec.LoadPrefix = func(ctx context.Context, cwd *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
+			return t.prefix.Load(ctx, cwd, req, t.workspaceOperations.WorkspaceCapabilities)
 		}
 	}
 	if spec.EnableTurnCache && len(t.initialCommits) > 0 && t.session.HeadCommitIndex == 1 && !t.recovering {
@@ -1573,6 +1697,9 @@ func (t *turn) recoverStandalone(ctx context.Context, r db.Reader, current domai
 	if err != nil || system || in.Command == nil {
 		return false, err
 	}
+	if !in.MatchesManagedRevision(current.RevertClock) {
+		return false, nil
+	}
 	if bound := view.Cancel.CommandID; bound != "" && (bound != domain.ControlSourceID(head.MessageID) ||
 		in.Command.Kind != turncontrol.CommandCompact || joinsTurn(*in.Command)) {
 		return false, nil
@@ -1723,6 +1850,9 @@ func failureTurnOutcome(failure domain.CompletedFailurePayload) metrics.TurnOutc
 }
 
 func rejectionCode(err error) string {
+	if _, limited := errors.AsType[askLimitError](err); limited {
+		return public.CodeToolLimit
+	}
 	if ae, ok := errors.AsType[*apperr.Error](err); ok {
 		switch ae.Kind {
 		case apperr.KindInvalidInput, apperr.KindPrecondition, apperr.KindNotFound, apperr.KindConflict:

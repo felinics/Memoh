@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -26,6 +27,15 @@ type clockChild struct {
 	done     chan struct{}
 	released bool
 }
+
+type stoppingGroup struct {
+	*clockChild
+	stop func() error
+}
+
+func (p *stoppingGroup) KillGroup() error { return p.stop() }
+
+func (*stoppingGroup) ExitStatus() proc.ExitStatus { return proc.ExitStatus{} }
 
 func (p *clockChild) Release() error {
 	p.released = true
@@ -67,7 +77,9 @@ func TestWorkspaceToolInstallFailureRunsOnlyOriginalCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	spec := proctest.Shell(`test -z "${MEMOHD_TOOL_SOCKET+x}" && test -z "${MEMOHD_EXECUTION_ID+x}" && test "$PATH" = "$1"`, bin)
+	spec := proctest.Shell(`
+		test -z "${MEMOHD_TOOL_SOCKET+x}" && test -z "${MEMOHD_EXECUTION_ID+x}" &&
+		test "${PATH#*:}" = "$1" && test "$(command -v memoh)" = "${PATH%%:*}/memoh"`, bin)
 	spec.Overrides = []string{"PATH=" + bin}
 	req := toolReq("exec_install")
 	for _, mode := range []string{"connected", "disconnected during cleanup"} {
@@ -75,11 +87,13 @@ func TestWorkspaceToolInstallFailureRunsOnlyOriginalCommand(t *testing.T) {
 			ctx, disconnect := context.WithCancel(t.Context())
 			defer disconnect()
 			var stopped, started bool
+			var entry string
 			m := NewManager(func(ctx context.Context, spec proc.Spec) (Process, error) {
 				if !stopped || started || ctx.Err() != nil {
 					t.Fatal("command must start once, after cleanup, on the live link")
 				}
 				started = true
+				entry = managedEntryDir(t, spec)
 				return StartProcess(ctx, spec)
 			})
 			p, err := m.startWithTool(ctx, req, spec, func(grant context.Context, _ toolipc.Handler) (string, func(), error) {
@@ -105,7 +119,178 @@ func TestWorkspaceToolInstallFailureRunsOnlyOriginalCommand(t *testing.T) {
 			if err := p.Wait(); err != nil {
 				t.Fatal(err)
 			}
+			// The original script has exited, but Wait cannot rule out descendants.
+			requireManagedEntry(t, entry)
+			if err := stopWriters(p); err != nil {
+				t.Fatal(err)
+			}
+			if _, statErr := os.Stat(entry); entry == "" || !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatal("the temporary managed entry was not removed")
+			}
 		})
+	}
+}
+
+func managedEntryDir(t *testing.T, spec proc.Spec) string {
+	t.Helper()
+	for _, item := range spec.Overrides {
+		if path, ok := strings.CutPrefix(item, "PATH="); ok {
+			dir, _, _ := strings.Cut(path, ":")
+			return dir
+		}
+	}
+	t.Fatal("missing managed PATH")
+	return ""
+}
+
+func requireManagedEntry(t *testing.T, dir string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(filepath.Join(dir, "memoh"))
+	if err != nil || !os.SameFile(got, want) {
+		t.Fatalf("managed entry lost before group termination: %v", err)
+	}
+}
+
+func TestToolRevocationPrecedesGroupStopButEntryRemovalFollowsIt(t *testing.T) {
+	t.Parallel()
+	for _, reason := range []string{"leader exited", "stop requested"} {
+		t.Run(reason, func(t *testing.T) {
+			stopping, resume := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(resume) })
+			child := &stoppingGroup{
+				clockChild: &clockChild{done: make(chan struct{})},
+				stop: func() error {
+					close(stopping)
+					<-resume
+					return nil
+				},
+			}
+			var socket string
+			m := NewManager(func(_ context.Context, spec proc.Spec) (Process, error) {
+				for _, entry := range spec.Overrides {
+					if value, ok := strings.CutPrefix(entry, toolipc.SocketEnv+"="); ok {
+						socket = value
+					}
+				}
+				return child, nil
+			})
+			ctx := t.Context()
+			var stop sync.WaitGroup
+			defer stop.Wait()
+			defer m.Close(ctx)
+			defer unblock()
+			defer func() { _ = child.Kill() }()
+			req := toolReq("exec_stop")
+			if res, err := m.Spawn(ctx, req); err != nil || res.Status != SpawnStarted || socket == "" {
+				t.Fatalf("spawn: %+v, %v", res, err)
+			}
+			m.mu.Lock()
+			running := m.running[req.ExecutionID]
+			m.mu.Unlock()
+			p, ok := running.p.(*toolProcess)
+			if !ok {
+				t.Fatalf("expected a granted terminal, got %T", running.p)
+			}
+			if _, err := os.Lstat(socket); err != nil {
+				t.Fatal(err)
+			}
+			if reason == "leader exited" {
+				close(child.done)
+			} else {
+				stop.Go(func() {
+					if err := m.Kill(ctx, req.ExecutionID, true); err != nil {
+						t.Errorf("stop: %v", err)
+					}
+				})
+			}
+			select {
+			case <-stopping:
+			case <-time.After(5 * time.Second):
+				t.Fatal("group stop was not attempted")
+			}
+			if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) || p.ctx.Err() == nil {
+				t.Fatal("IPC remained active during group stop")
+			}
+			p.mu.Lock()
+			revoked := p.revoked && p.cred == [upstream.ToolCredentialSize]byte{}
+			p.mu.Unlock()
+			if !revoked {
+				t.Fatal("credential remained live during group stop")
+			}
+			var wg sync.WaitGroup
+			for range 4 {
+				wg.Go(running.revokeTool)
+			}
+			wg.Wait()
+			dir := filepath.Dir(socket)
+			requireManagedEntry(t, dir)
+			_ = child.Kill()
+			unblock()
+			<-running.ended
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("managed entry survived confirmed group termination")
+			}
+		})
+	}
+}
+
+func TestManagedEntryCleanupOnStartAndStopFailure(t *testing.T) {
+	t.Parallel()
+	for _, grant := range []bool{true, false} {
+		req := toolReq("exec_failure")
+		if !grant {
+			req.ToolCredential = nil
+		}
+		var dir string
+		startErr := errors.New("start refused")
+		stopErr := errors.New("group still running")
+		child := &stoppingGroup{clockChild: &clockChild{done: make(chan struct{})}}
+		child.stop = func() error { return stopErr }
+		m := NewManager(func(_ context.Context, spec proc.Spec) (Process, error) {
+			dir = managedEntryDir(t, spec)
+			requireManagedEntry(t, dir)
+			if startErr != nil {
+				return nil, startErr
+			}
+			return child, nil
+		})
+		if _, err := m.startHeld(t.Context(), req, proc.Spec{}); !errors.Is(err, startErr) {
+			t.Fatalf("unexpected start error: %v", err)
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("failed start leaked the managed entry")
+		}
+		startErr = nil
+		p, err := m.startHeld(t.Context(), req, proc.Spec{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = p.Release(); err != nil {
+			t.Fatal(err)
+		}
+		close(child.done)
+		if err = stopWriters(p); !errors.Is(err, stopErr) {
+			t.Fatalf("unexpected group stop error: %v", err)
+		}
+		if err = p.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		requireManagedEntry(t, dir)
+		stopErr = nil
+		if err = stopWriters(p); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("confirmed termination leaked the managed entry")
+		}
 	}
 }
 
@@ -120,7 +305,7 @@ func TestWorkspaceToolInjectsOnlySocketAndExecutionIDAndZerosOnRevoke(t *testing
 		req := toolReq("exec_env")
 		credStr, _ := toolipc.EncodeCredential(req.ToolCredential)
 		m := NewManager(func(_ context.Context, spec proc.Spec) (Process, error) {
-			if !slices.Contains(spec.Overrides, "PATH=/bin:"+dir) ||
+			if !slices.Contains(spec.Overrides, "PATH="+dir+":/bin") ||
 				!slices.Contains(spec.Overrides, toolipc.SocketEnv+"="+socket) ||
 				!slices.Contains(spec.Overrides, toolipc.ExecutionIDEnv+"="+req.ExecutionID) {
 				t.Fatalf("unexpected tool overrides: %v", spec.Overrides)

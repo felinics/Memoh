@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 	"uuid"
@@ -68,7 +69,11 @@ func (s *chatOperator) WatchTurn(ctx context.Context, tenant, actor uuid.UUID, c
 	return s.settlement, s.watchErr
 }
 
-func (s *chatOperator) StopTurn(_ context.Context, _, _ uuid.UUID, _, message string, failure *string) error {
+func (s *chatOperator) StopTurn(ctx context.Context, tenant, actor uuid.UUID, conversation, message string, failure *string) error {
+	ac, _ := authctx.FromContext(ctx)
+	if tenant != ac.TenantID || actor != ac.ActorID || conversation != s.admission.ConversationID {
+		return errors.New("incorrect stop scope or conversation")
+	}
 	s.stoppedMsg = message
 	s.stoppedFail = failure
 	return s.stopErr
@@ -376,6 +381,256 @@ func TestConversationStateAcrossReads(t *testing.T) {
 	}
 	if empty := toConversationState(op.Observation{}); empty.GetSettings() != nil || empty.GetLatestUsage() != nil {
 		t.Fatalf("missing state fabricated settings or usage: %v", empty)
+	}
+}
+
+func TestSubmitControlPreservesUserActions(t *testing.T) {
+	t.Parallel()
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	user := authctxtest.WithCustomer(t.Context(), actor, tenant, public.PermChatUse)
+	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermChatUse)
+	provider := llm.NewProviderID()
+	input := &agentsessionv1.ChatInput{
+		Text: "  hello\n", ProviderId: provider.String(), Model: "initial", ReasoningEffort: new("high"), ServiceTier: new("priority"),
+	}
+	cfg := &agentsessionv1.ChatConfig{
+		Model: "next", ThinkingBudgetTokens: new(int32(1024)), Resume: new(false), ServiceTier: new("default"),
+	}
+	for _, tc := range []struct {
+		req  *agentsessionv1.SubmitControlRequest
+		want op.Command
+	}{
+		{
+			req: &agentsessionv1.SubmitControlRequest{Action: &agentsessionv1.SubmitControlRequest_Input{Input: input}},
+			want: &op.InputCommand{
+				Text: "  hello\n", ProviderID: provider, Model: "initial",
+				ReasoningEffort: new(llm.ReasoningEffortHigh), ServiceTier: new(llm.ServiceTierPriority),
+			},
+		},
+		{
+			req:  &agentsessionv1.SubmitControlRequest{Action: &agentsessionv1.SubmitControlRequest_Progress{Progress: &agentsessionv1.ChatProgress{Text: "  note\n"}}},
+			want: &op.ProgressCommand{Text: "  note\n"},
+		},
+		{
+			req:  &agentsessionv1.SubmitControlRequest{Action: &agentsessionv1.SubmitControlRequest_Resume{Resume: &agentsessionv1.ChatResume{}}},
+			want: &op.ResumeCommand{},
+		},
+		{
+			req:  &agentsessionv1.SubmitControlRequest{Action: &agentsessionv1.SubmitControlRequest_Compact{Compact: &agentsessionv1.ChatCompact{Resume: new(true)}}},
+			want: &op.CompactCommand{Resume: true},
+		},
+		{
+			req:  &agentsessionv1.SubmitControlRequest{Action: &agentsessionv1.SubmitControlRequest_Config{Config: cfg}},
+			want: &op.ConfigCommand{Model: "next", ThinkingBudgetTokens: new(1024), ServiceTier: new(llm.ServiceTierDefault), Resume: false},
+		},
+	} {
+		req := tc.req
+		req.ConversationId, req.MessageId = uuid.NewV7().String(), uuid.NewV7().String()
+		if req.GetInput() == nil {
+			req.ExpectedTurnClock = 7
+		}
+		want := op.Submission{
+			TenantID: tenant, ActorID: actor, ConversationID: req.GetConversationId(), MessageID: req.GetMessageId(),
+			ExpectedTurnClock: req.GetExpectedTurnClock(), Action: tc.want,
+		}
+		svc := &chatOperator{admission: op.Admission{ConversationID: want.ConversationID, MessageID: want.MessageID}}
+		h := NewChatHandler(svc)
+		_, err := h.SubmitControl(pat, req)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		if svc.submitted.Action != nil {
+			t.Fatalf("PAT %T reached the operator", tc.want)
+		}
+		got, err := h.SubmitControl(user, req)
+		if err != nil || got.GetConversationId() != want.ConversationID || got.GetMessageId() != want.MessageID || !reflect.DeepEqual(svc.submitted, want) {
+			t.Fatalf("%T: got %+v (%+v), receipt %v, error %v", tc.want, svc.submitted, svc.submitted.Action, got, err)
+		}
+	}
+}
+
+func TestStopTurnRequiresInteractiveSession(t *testing.T) {
+	t.Parallel()
+	actor, tenant := uuid.NewV7(), uuid.NewV7()
+	admission := op.Admission{ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String()}
+	pat := authctxtest.Machine(actor, tenant, authctx.CredentialPAT, public.PermChatUse)
+	user := authctxtest.Customer(actor, tenant, public.PermChatUse)
+	for _, tc := range []struct {
+		ac      authctx.AuthContext
+		failure *string
+		denied  bool
+	}{
+		{pat, nil, true},
+		{pat, new(""), true},
+		{pat, new("failed"), true},
+		{user, nil, false},
+		{user, new("failed"), false},
+	} {
+		svc := &chatOperator{admission: admission}
+		srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterBusiness, rpckittest.WithStaticAuth(tc.ac))
+		client := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
+		_, err := client.StopTurn(t.Context(), &agentsessionv1.StopTurnRequest{
+			ConversationId: admission.ConversationID, MessageId: admission.MessageID, FailureMessage: tc.failure,
+		})
+		if tc.denied {
+			rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+			if svc.stoppedMsg != "" {
+				t.Fatal("unauthorized stop reached the operator")
+			}
+		} else if err != nil || svc.stoppedMsg != admission.MessageID || !reflect.DeepEqual(svc.stoppedFail, tc.failure) {
+			t.Fatalf("%s stop: incorrect target or reason, error %v", tc.ac.CredentialKind, err)
+		}
+	}
+}
+
+func TestChatRPCRejectsPATWithOrWithoutWorkspace(t *testing.T) {
+	t.Parallel()
+	pat := authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
+	svc := &chatOperator{}
+	srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterBusiness, rpckittest.WithStaticAuth(pat))
+	client := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
+	for _, input := range []*agentsessionv1.ChatInput{
+		{},
+		{WorkspaceId: new(workspace.NewWorkspaceID().String())},
+		{WorkingDirectory: new(".")},
+		{WorkspaceId: new(""), WorkingDirectory: new("")},
+	} {
+		input.Text, input.ProviderId = "start", llm.NewProviderID().String()
+		_, err := client.SubmitControl(t.Context(), &agentsessionv1.SubmitControlRequest{
+			ConversationId: uuid.NewV7().String(), MessageId: uuid.NewV7().String(),
+			Action: &agentsessionv1.SubmitControlRequest_Input{Input: input},
+		})
+		rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	}
+	if svc.submitted.Action != nil {
+		t.Fatal("PAT input reached the operator")
+	}
+}
+
+func TestConversationAndScheduleHandlersRejectPAT(t *testing.T) {
+	t.Parallel()
+	ctx := authctxtest.WithMachine(t.Context(), uuid.NewV7(), uuid.NewV7(), authctx.CredentialPAT, public.PermChatUse)
+	id := uuid.NewV7().String()
+	svc := &chatOperator{admission: op.Admission{ConversationID: id}}
+	h := NewChatHandler(svc)
+	requireDenied := func(err error) {
+		t.Helper()
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+	}
+	_, err := h.GetConversation(ctx, &agentsessionv1.GetConversationRequest{ConversationId: id})
+	requireDenied(err)
+	_, err = h.GetChatWork(ctx, &agentsessionv1.GetChatWorkRequest{ConversationId: id})
+	requireDenied(err)
+	_, err = h.ListConversations(ctx, &agentsessionv1.ListConversationsRequest{})
+	requireDenied(err)
+	_, err = h.GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{ConversationId: id})
+	requireDenied(err)
+	_, err = h.GetConversationIndex(ctx, &agentsessionv1.GetConversationIndexRequest{ConversationId: id})
+	requireDenied(err)
+	span := &agentsessionv1.ConversationRange{ConversationId: id}
+	_, err = h.GetConversationHistory(ctx, &agentsessionv1.GetConversationHistoryRequest{Range: span})
+	requireDenied(err)
+	_, err = h.CountConversationHistory(ctx, &agentsessionv1.CountConversationHistoryRequest{Range: span})
+	requireDenied(err)
+	_, err = h.GetConversationUsage(ctx, &agentsessionv1.GetConversationUsageRequest{ConversationId: id})
+	requireDenied(err)
+	requireDenied(h.WatchTurn(ctx, &agentsessionv1.WatchTurnRequest{ConversationId: id}, agentsessionv1connect.AgentStreamServiceWatchTurnServerStream{}))
+	requireDenied(h.Observe(ctx, &agentsessionv1.ObserveRequest{ConversationId: id}, agentsessionv1connect.AgentStreamServiceObserveServerStream{}))
+
+	schedules := NewScheduleHandler(nil)
+	_, err = schedules.ListSchedules(ctx, &agentsessionv1.ListSchedulesRequest{})
+	requireDenied(err)
+	_, err = schedules.ChangeSchedule(ctx, &agentsessionv1.ChangeScheduleRequest{ConversationId: id})
+	requireDenied(err)
+
+	for _, failure := range []*string{nil, new("failed")} {
+		_, err = h.StopTurn(ctx, &agentsessionv1.StopTurnRequest{
+			ConversationId: id, MessageId: uuid.NewV7().String(), FailureMessage: failure,
+		})
+		requireDenied(err)
+		_, err = h.StopTurn(ctx, &agentsessionv1.StopTurnRequest{
+			ConversationId: id, TargetTurn: &agentsessionv1.SessionTurnTarget{TurnClock: 1}, FailureMessage: failure,
+		})
+		requireDenied(err)
+	}
+	if svc.stoppedMsg != "" || svc.stoppedTgt != nil {
+		t.Fatal("PAT stop reached the operator")
+	}
+}
+
+func TestSubmitAskResponseRequiresInteractiveOwnerAndRevision(t *testing.T) {
+	t.Parallel()
+	actor, tenant := uuid.NewV7(), uuid.NewV7()
+	svc := &chatOperator{}
+	h := NewChatHandler(svc)
+	response := &agentsessionv1.SubmitAskResponse{AskId: 3, Answers: map[string]*agentsessionv1.QuestionAnswer{
+		"choice": {Answers: []string{"A", "B"}, UserNote: new(" note ")},
+		"other":  {Skipped: true},
+	}}
+	req := &agentsessionv1.SubmitControlRequest{
+		ConversationId: uuid.NewV7().String(), MessageId: uuid.NewV7().String(), ExpectedTurnClock: 2,
+		Action: &agentsessionv1.SubmitControlRequest_SubmitAskResponse{SubmitAskResponse: response},
+	}
+	for _, kind := range []authctx.CredentialKind{authctx.CredentialPAT, authctx.CredentialTenantAPIKey} {
+		_, err := h.SubmitControl(authctxtest.WithMachine(t.Context(), actor, tenant, kind, public.PermChatUse), req)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+	}
+	ctx := authctxtest.WithCustomer(t.Context(), actor, tenant, public.PermChatUse)
+	_, err := h.SubmitControl(ctx, req)
+	_ = apperrtest.RequireViolation(t, err, "expected_revert_clock", apperr.ViolationRequired)
+	if svc.submitted.Action != nil {
+		t.Fatal("unauthorized or unversioned response reached the operator")
+	}
+	response.ExpectedRevertClock = new(int64)
+	want := op.Submission{
+		ActorID: actor, TenantID: tenant, ConversationID: req.GetConversationId(), MessageID: req.GetMessageId(), ExpectedTurnClock: 2,
+		Action: &op.AnswerCommand{AskID: 3, Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{
+			"choice": {Answers: []string{"A", "B"}, UserNote: new(" note ")},
+			"other":  {Skipped: true},
+		}}},
+	}
+	if _, err = h.SubmitControl(ctx, req); err != nil || !reflect.DeepEqual(svc.submitted, want) {
+		t.Fatalf("answer or caller identity changed: %v", err)
+	}
+}
+
+func TestChatRequiresTenantUserAndEffectivePermission(t *testing.T) {
+	t.Parallel()
+	actor, tenant := uuid.NewV7(), uuid.NewV7()
+	pat := authctxtest.Machine(actor, tenant, authctx.CredentialPAT, public.PermChatUse)
+	noActor := authctxtest.Customer(actor, tenant, public.PermChatUse)
+	noActorPAT := pat
+	noActor.ActorID, noActorPAT.ActorID = uuid.Nil(), uuid.Nil()
+	bare, suspendedPAT := pat, pat
+	bare.CredentialKind = ""
+	suspendedPAT.TenantSuspended, suspendedPAT.Permissions = true, nil
+	suspended := authctxtest.Customer(actor, tenant)
+	suspended.TenantSuspended = true
+	for _, tc := range []struct {
+		name string
+		ac   authctx.AuthContext
+		code string
+	}{
+		{"no actor", noActor, authctx.CodeCustomerOnly},
+		{"no tenant", authctxtest.Customer(actor, uuid.Nil(), public.PermChatUse), authctx.CodeTenantRequired},
+		{"no permission", authctxtest.Customer(actor, tenant, public.PermProvidersRead), authctx.CodeForbidden},
+		{"suspended", suspended, authctx.CodeTenantSuspended},
+		{"PAT", pat, authctx.CodeCustomerOnly},
+		{"PAT no actor", noActorPAT, authctx.CodeCustomerOnly},
+		{"PAT no tenant", authctxtest.Machine(actor, uuid.Nil(), authctx.CredentialPAT, public.PermChatUse), authctx.CodeTenantRequired},
+		{"PAT no permission", authctxtest.Machine(actor, tenant, authctx.CredentialPAT, public.PermProvidersRead), authctx.CodeCustomerOnly},
+		{"PAT suspended", suspendedPAT, authctx.CodeCustomerOnly},
+		{"unknown machine", bare, authctx.CodeCustomerOnly},
+		{"machine", authctxtest.Machine(actor, tenant, authctx.CredentialMachine, public.PermChatUse), authctx.CodeCustomerOnly},
+		{"tenant key", authctxtest.Machine(actor, tenant, authctx.CredentialTenantAPIKey, public.PermChatUse), authctx.CodeCustomerOnly},
+		{"staff", authctxtest.Staff(actor, "", public.PermChatUse), authctx.CodeWrongPlane},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := authctx.WithContext(t.Context(), tc.ac)
+			h := NewChatHandler(&chatOperator{})
+			_, err := h.SubmitControl(ctx, &agentsessionv1.SubmitControlRequest{})
+			_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, tc.code)
+			_, err = h.GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{})
+			_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, tc.code)
+		})
 	}
 }
 

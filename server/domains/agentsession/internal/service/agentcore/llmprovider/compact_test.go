@@ -64,7 +64,7 @@ func TestCompactRetainedGeminiFinal(t *testing.T) {
 	if _, final := answer.(domain.AssistantFinalPayload); err != nil || !final {
 		t.Fatalf("native stop: %T, %v", answer, err)
 	}
-	log := s.requestLog(s.profile, s.Settings.Model, llm.Usage{}, 0, 0)
+	log := s.requestLog(s.profile, llm.StreamResult{Model: s.Settings.Model}, s.digest)
 	rows := appendReplayGroup(t, nil, domain.UserMessagePayload{Parts: text(strings.Repeat("old ", 128))})
 	rows = appendReplayGroup(t, rows, domain.AssistantFinalPayload{Parts: text("done")}, domain.CompletedSuccessPayload{}, log)
 	rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: text("question")})
@@ -117,7 +117,7 @@ func checkRetainedGeminiFinal(t *testing.T, s *step, rows []domain.CommitRecord,
 	if opts.resume {
 		decision = domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}
 	}
-	checkpoint := appendReplayGroup(t, rows, point, decision, s.requestLog(small, small.Model.ID, llm.Usage{}, 0, 0))[len(rows):]
+	checkpoint := appendReplayGroup(t, rows, point, decision, s.requestLog(small, llm.StreamResult{Model: small.Model.ID}, s.digest))[len(rows):]
 	restored, _, err := s.compactWindow(&windowHistory{records: checkpoint})
 	if err != nil || !reflect.DeepEqual(restored.items[1:], w.items[2:]) {
 		t.Fatalf("native answer unavailable after first slice: %v", err)
@@ -178,7 +178,7 @@ func TestCompactUnansweredTurn(t *testing.T) {
 		batch[i].CommitIndex += 3
 	}
 	batch[0].PartIndex = 1
-	s.Usage = domain.CommitRecord{CommitIndex: 6, PartIndex: 2, Payload: s.requestLog(s.profile, "main", llm.Usage{TotalTokens: new(int64(73))}, 0, 0)}
+	s.Usage = domain.CommitRecord{CommitIndex: 6, PartIndex: 2, Payload: s.requestLog(s.profile, llm.StreamResult{Model: "main", Usage: llm.Usage{TotalTokens: new(int64(73))}}, s.digest)}
 	rows := make([]domain.CommitRecord, 0, 7+len(batch))
 	rows = append(rows,
 		domain.CommitRecord{CommitIndex: 1, Payload: domain.UserMessagePayload{Parts: text("old")}},

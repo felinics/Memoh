@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 const agentOrigin = "agent"
@@ -151,10 +152,65 @@ func MatchesSpawnActor(t domain.Execution, cmd shared.SpawnCommand, start *sessi
 	return matchesAgentStart(t, start) && start.SessionID.String() == o.AgentSessionID
 }
 
+// CheckToolChat checks the original member's current chat permission, never
+// the terminal's authority. AuthorizeToolRun independently requires workspace use.
+func (s *Service) CheckToolChat(ctx context.Context, caller toolcli.Caller) error {
+	if caller.Origin != agentOrigin || caller.MemberID != caller.PrincipalID {
+		return shared.Forbidden()
+	}
+	return s.CheckAgentChat(ctx, caller.TenantID, caller.MemberID)
+}
+
+// CheckAgentChat checks just the verified session member, not execution origin.
+func (s *Service) CheckAgentChat(ctx context.Context, tenant, member uuid.UUID) error {
+	if s == nil || s.Base == nil || s.Members == nil || tenant == uuid.Nil() || member == uuid.Nil() {
+		return shared.Forbidden()
+	}
+	actor := iampub.TenantActor{TenantID: iampub.TenantIDFromUUID(tenant), ActorID: iampub.UserIDFromUUID(member)}
+	return s.ReadTx(ctx, tenant, func(c context.Context, r db.Reader) error {
+		allowed, err := s.Members.HasMemberPermissionTx(c, r, actor, sessionpub.PermChatUse)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return shared.Forbidden()
+		}
+		return nil
+	})
+}
+
+// AgentProviderPermissions reads independent grants for the verified session
+// member. Neither the terminal's permission nor the machine's grants apply.
+func (s *Service) AgentProviderPermissions(ctx context.Context, tenant, member uuid.UUID) (bool, bool, error) {
+	if s == nil || s.Base == nil || s.Members == nil || tenant == uuid.Nil() || member == uuid.Nil() {
+		return false, false, shared.Forbidden()
+	}
+	actor := iampub.TenantActor{TenantID: iampub.TenantIDFromUUID(tenant), ActorID: iampub.UserIDFromUUID(member)}
+	var read, write bool
+	err := s.ReadTx(ctx, tenant, func(c context.Context, r db.Reader) error {
+		var checkErr error
+		read, checkErr = s.Members.HasMemberPermissionTx(c, r, actor, sessionpub.PermProvidersRead)
+		if checkErr != nil {
+			return checkErr
+		}
+		write, checkErr = s.Members.HasMemberPermissionTx(c, r, actor, sessionpub.PermProvidersWrite)
+		return checkErr
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return read, write, nil
+}
+
+// ToolsEnabled reports whether terminal credentials can be resolved on this host.
+func (s *Service) ToolsEnabled() bool {
+	return s.TerminalsEnabled() && s.toolIndex != nil
+}
+
 // ResolveToolCredential resolves an opaque 32-byte terminal tool credential
 // via Redis ToolIndex and validates the active execution, connection, origin, member, and IAM source.
 func (s *Service) ResolveToolCredential(ctx context.Context, rawCred []byte) (toolcli.Caller, error) {
-	if len(rawCred) != sha256.Size || s.toolIndex == nil || !s.TerminalsEnabled() {
+	if len(rawCred) != sha256.Size || !s.ToolsEnabled() {
 		return toolcli.Caller{}, shared.Forbidden()
 	}
 	digest := sha256.Sum256(rawCred)

@@ -90,10 +90,15 @@ func (s *Store) ExecutionWaitMessage(ctx context.Context, tx db.Tx, session doma
 	if err != nil || !found {
 		return "", err
 	}
-	if _, ok := input.Payload.(domain.UserMessagePayload); !ok || input.CommitIndex >= session.HeadCommitIndex {
+	if input.CommitIndex >= session.HeadCommitIndex {
 		return "", nil
 	}
-	return messageID, nil
+	switch input.Payload.(type) {
+	case domain.UserMessagePayload, domain.AskUserAnsweredPayload:
+		return messageID, nil
+	default:
+		return "", nil
+	}
 }
 
 // ReserveExecutionWait never creates an input, a receipt or an execution right.

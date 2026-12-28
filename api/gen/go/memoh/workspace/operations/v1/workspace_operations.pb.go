@@ -209,15 +209,25 @@ func (x *ExecutionTarget) GetExecutionId() string {
 
 // Discovery is advisory. Each operation rechecks access before delivery.
 type Capabilities struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	CanStart      bool                   `protobuf:"varint,1,opt,name=can_start,json=canStart,proto3" json:"can_start,omitempty"`
-	CanInspect    bool                   `protobuf:"varint,2,opt,name=can_inspect,json=canInspect,proto3" json:"can_inspect,omitempty"`
-	CanReadOutput bool                   `protobuf:"varint,3,opt,name=can_read_output,json=canReadOutput,proto3" json:"can_read_output,omitempty"`
-	CanStop       bool                   `protobuf:"varint,4,opt,name=can_stop,json=canStop,proto3" json:"can_stop,omitempty"`
-	CanPatch      bool                   `protobuf:"varint,5,opt,name=can_patch,json=canPatch,proto3" json:"can_patch,omitempty"`
-	CanWriteStdin bool                   `protobuf:"varint,6,opt,name=can_write_stdin,json=canWriteStdin,proto3" json:"can_write_stdin,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	CanStart          bool                   `protobuf:"varint,1,opt,name=can_start,json=canStart,proto3" json:"can_start,omitempty"`
+	CanInspect        bool                   `protobuf:"varint,2,opt,name=can_inspect,json=canInspect,proto3" json:"can_inspect,omitempty"`
+	CanReadOutput     bool                   `protobuf:"varint,3,opt,name=can_read_output,json=canReadOutput,proto3" json:"can_read_output,omitempty"`
+	CanStop           bool                   `protobuf:"varint,4,opt,name=can_stop,json=canStop,proto3" json:"can_stop,omitempty"`
+	CanPatch          bool                   `protobuf:"varint,5,opt,name=can_patch,json=canPatch,proto3" json:"can_patch,omitempty"`
+	CanWriteStdin     bool                   `protobuf:"varint,6,opt,name=can_write_stdin,json=canWriteStdin,proto3" json:"can_write_stdin,omitempty"`
+	Source            string                 `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
+	Directory         string                 `protobuf:"bytes,8,opt,name=directory,proto3" json:"directory,omitempty"`
+	Name              string                 `protobuf:"bytes,9,opt,name=name,proto3" json:"name,omitempty"`
+	Shell             string                 `protobuf:"bytes,10,opt,name=shell,proto3" json:"shell,omitempty"`
+	Cli               bool                   `protobuf:"varint,11,opt,name=cli,proto3" json:"cli,omitempty"`
+	Project           *WorkspaceContext      `protobuf:"bytes,12,opt,name=project,proto3" json:"project,omitempty"`
+	CanAsk            bool                   `protobuf:"varint,13,opt,name=can_ask,json=canAsk,proto3" json:"can_ask,omitempty"`
+	CanAgent          bool                   `protobuf:"varint,14,opt,name=can_agent,json=canAgent,proto3" json:"can_agent,omitempty"`
+	CanReadProviders  bool                   `protobuf:"varint,15,opt,name=can_read_providers,json=canReadProviders,proto3" json:"can_read_providers,omitempty"`
+	CanWriteProviders bool                   `protobuf:"varint,16,opt,name=can_write_providers,json=canWriteProviders,proto3" json:"can_write_providers,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Capabilities) Reset() {
@@ -292,6 +302,256 @@ func (x *Capabilities) GetCanWriteStdin() bool {
 	return false
 }
 
+func (x *Capabilities) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *Capabilities) GetDirectory() string {
+	if x != nil {
+		return x.Directory
+	}
+	return ""
+}
+
+func (x *Capabilities) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Capabilities) GetShell() string {
+	if x != nil {
+		return x.Shell
+	}
+	return ""
+}
+
+func (x *Capabilities) GetCli() bool {
+	if x != nil {
+		return x.Cli
+	}
+	return false
+}
+
+func (x *Capabilities) GetProject() *WorkspaceContext {
+	if x != nil {
+		return x.Project
+	}
+	return nil
+}
+
+func (x *Capabilities) GetCanAsk() bool {
+	if x != nil {
+		return x.CanAsk
+	}
+	return false
+}
+
+func (x *Capabilities) GetCanAgent() bool {
+	if x != nil {
+		return x.CanAgent
+	}
+	return false
+}
+
+func (x *Capabilities) GetCanReadProviders() bool {
+	if x != nil {
+		return x.CanReadProviders
+	}
+	return false
+}
+
+func (x *Capabilities) GetCanWriteProviders() bool {
+	if x != nil {
+		return x.CanWriteProviders
+	}
+	return false
+}
+
+type WorkspaceContext struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cwd           string                 `protobuf:"bytes,1,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Instructions  []*ProjectInstruction  `protobuf:"bytes,2,rep,name=instructions,proto3" json:"instructions,omitempty"`
+	Skills        []*Skill               `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
+	Incomplete    bool                   `protobuf:"varint,4,opt,name=incomplete,proto3" json:"incomplete,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkspaceContext) Reset() {
+	*x = WorkspaceContext{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkspaceContext) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkspaceContext) ProtoMessage() {}
+
+func (x *WorkspaceContext) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkspaceContext.ProtoReflect.Descriptor instead.
+func (*WorkspaceContext) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *WorkspaceContext) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *WorkspaceContext) GetInstructions() []*ProjectInstruction {
+	if x != nil {
+		return x.Instructions
+	}
+	return nil
+}
+
+func (x *WorkspaceContext) GetSkills() []*Skill {
+	if x != nil {
+		return x.Skills
+	}
+	return nil
+}
+
+func (x *WorkspaceContext) GetIncomplete() bool {
+	if x != nil {
+		return x.Incomplete
+	}
+	return false
+}
+
+type ProjectInstruction struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectInstruction) Reset() {
+	*x = ProjectInstruction{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectInstruction) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectInstruction) ProtoMessage() {}
+
+func (x *ProjectInstruction) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectInstruction.ProtoReflect.Descriptor instead.
+func (*ProjectInstruction) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ProjectInstruction) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *ProjectInstruction) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type Skill struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Skill) Reset() {
+	*x = Skill{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Skill) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Skill) ProtoMessage() {}
+
+func (x *Skill) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Skill.ProtoReflect.Descriptor instead.
+func (*Skill) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Skill) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Skill) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *Skill) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 // The echoed execution target identifies the only attempt this summary describes.
 type ExecutionSummary struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -304,7 +564,7 @@ type ExecutionSummary struct {
 
 func (x *ExecutionSummary) Reset() {
 	*x = ExecutionSummary{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[4]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -316,7 +576,7 @@ func (x *ExecutionSummary) String() string {
 func (*ExecutionSummary) ProtoMessage() {}
 
 func (x *ExecutionSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[4]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -329,7 +589,7 @@ func (x *ExecutionSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecutionSummary.ProtoReflect.Descriptor instead.
 func (*ExecutionSummary) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{4}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ExecutionSummary) GetPhase() v1.ExecutionPhase {
@@ -363,7 +623,7 @@ type ClientOutput struct {
 
 func (x *ClientOutput) Reset() {
 	*x = ClientOutput{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[5]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -375,7 +635,7 @@ func (x *ClientOutput) String() string {
 func (*ClientOutput) ProtoMessage() {}
 
 func (x *ClientOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[5]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -388,7 +648,7 @@ func (x *ClientOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientOutput.ProtoReflect.Descriptor instead.
 func (*ClientOutput) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{5}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ClientOutput) GetStdout() *ClientOutputRange {
@@ -414,7 +674,7 @@ type ClientOutputRange struct {
 
 func (x *ClientOutputRange) Reset() {
 	*x = ClientOutputRange{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[6]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -426,7 +686,7 @@ func (x *ClientOutputRange) String() string {
 func (*ClientOutputRange) ProtoMessage() {}
 
 func (x *ClientOutputRange) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[6]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -439,7 +699,7 @@ func (x *ClientOutputRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientOutputRange.ProtoReflect.Descriptor instead.
 func (*ClientOutputRange) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{6}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ClientOutputRange) GetData() []byte {
@@ -494,15 +754,16 @@ func (x *ClientOutputRange) GetUnavailable() bool {
 // Echo the complete target. Distinct field numbers and names prevent binary
 // and JSON replies from being reused across methods with identical summaries.
 type WorkspaceCapabilitiesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Binding       *Binding               `protobuf:"bytes,1,opt,name=binding,proto3" json:"binding,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Binding        *Binding               `protobuf:"bytes,1,opt,name=binding,proto3" json:"binding,omitempty"`
+	IncludeContext bool                   `protobuf:"varint,2,opt,name=include_context,json=includeContext,proto3" json:"include_context,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *WorkspaceCapabilitiesRequest) Reset() {
 	*x = WorkspaceCapabilitiesRequest{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[7]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -514,7 +775,7 @@ func (x *WorkspaceCapabilitiesRequest) String() string {
 func (*WorkspaceCapabilitiesRequest) ProtoMessage() {}
 
 func (x *WorkspaceCapabilitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[7]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -527,7 +788,7 @@ func (x *WorkspaceCapabilitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkspaceCapabilitiesRequest.ProtoReflect.Descriptor instead.
 func (*WorkspaceCapabilitiesRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{7}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *WorkspaceCapabilitiesRequest) GetBinding() *Binding {
@@ -535,6 +796,13 @@ func (x *WorkspaceCapabilitiesRequest) GetBinding() *Binding {
 		return x.Binding
 	}
 	return nil
+}
+
+func (x *WorkspaceCapabilitiesRequest) GetIncludeContext() bool {
+	if x != nil {
+		return x.IncludeContext
+	}
+	return false
 }
 
 type WorkspaceCapabilitiesResponse struct {
@@ -547,7 +815,7 @@ type WorkspaceCapabilitiesResponse struct {
 
 func (x *WorkspaceCapabilitiesResponse) Reset() {
 	*x = WorkspaceCapabilitiesResponse{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[8]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +827,7 @@ func (x *WorkspaceCapabilitiesResponse) String() string {
 func (*WorkspaceCapabilitiesResponse) ProtoMessage() {}
 
 func (x *WorkspaceCapabilitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[8]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +840,7 @@ func (x *WorkspaceCapabilitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkspaceCapabilitiesResponse.ProtoReflect.Descriptor instead.
 func (*WorkspaceCapabilitiesResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{8}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *WorkspaceCapabilitiesResponse) GetBinding() *Binding {
@@ -598,7 +866,7 @@ type StartExecutionRequest struct {
 
 func (x *StartExecutionRequest) Reset() {
 	*x = StartExecutionRequest{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[9]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -610,7 +878,7 @@ func (x *StartExecutionRequest) String() string {
 func (*StartExecutionRequest) ProtoMessage() {}
 
 func (x *StartExecutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[9]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -623,7 +891,7 @@ func (x *StartExecutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartExecutionRequest.ProtoReflect.Descriptor instead.
 func (*StartExecutionRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{9}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StartExecutionRequest) GetStart() *ExecutionTarget {
@@ -643,7 +911,7 @@ type StartExecutionResponse struct {
 
 func (x *StartExecutionResponse) Reset() {
 	*x = StartExecutionResponse{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[10]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -655,7 +923,7 @@ func (x *StartExecutionResponse) String() string {
 func (*StartExecutionResponse) ProtoMessage() {}
 
 func (x *StartExecutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[10]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -668,7 +936,7 @@ func (x *StartExecutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartExecutionResponse.ProtoReflect.Descriptor instead.
 func (*StartExecutionResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{10}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *StartExecutionResponse) GetStart() *ExecutionTarget {
@@ -694,7 +962,7 @@ type InspectExecutionRequest struct {
 
 func (x *InspectExecutionRequest) Reset() {
 	*x = InspectExecutionRequest{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[11]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -706,7 +974,7 @@ func (x *InspectExecutionRequest) String() string {
 func (*InspectExecutionRequest) ProtoMessage() {}
 
 func (x *InspectExecutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[11]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -719,7 +987,7 @@ func (x *InspectExecutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectExecutionRequest.ProtoReflect.Descriptor instead.
 func (*InspectExecutionRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{11}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *InspectExecutionRequest) GetInspect() *ExecutionTarget {
@@ -739,7 +1007,7 @@ type InspectExecutionResponse struct {
 
 func (x *InspectExecutionResponse) Reset() {
 	*x = InspectExecutionResponse{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[12]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -751,7 +1019,7 @@ func (x *InspectExecutionResponse) String() string {
 func (*InspectExecutionResponse) ProtoMessage() {}
 
 func (x *InspectExecutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[12]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -764,7 +1032,7 @@ func (x *InspectExecutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectExecutionResponse.ProtoReflect.Descriptor instead.
 func (*InspectExecutionResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{12}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *InspectExecutionResponse) GetInspect() *ExecutionTarget {
@@ -790,7 +1058,7 @@ type StopExecutionRequest struct {
 
 func (x *StopExecutionRequest) Reset() {
 	*x = StopExecutionRequest{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[13]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -802,7 +1070,7 @@ func (x *StopExecutionRequest) String() string {
 func (*StopExecutionRequest) ProtoMessage() {}
 
 func (x *StopExecutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[13]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -815,7 +1083,7 @@ func (x *StopExecutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopExecutionRequest.ProtoReflect.Descriptor instead.
 func (*StopExecutionRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{13}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *StopExecutionRequest) GetStop() *ExecutionTarget {
@@ -835,7 +1103,7 @@ type StopExecutionResponse struct {
 
 func (x *StopExecutionResponse) Reset() {
 	*x = StopExecutionResponse{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[14]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -847,7 +1115,7 @@ func (x *StopExecutionResponse) String() string {
 func (*StopExecutionResponse) ProtoMessage() {}
 
 func (x *StopExecutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[14]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -860,7 +1128,7 @@ func (x *StopExecutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopExecutionResponse.ProtoReflect.Descriptor instead.
 func (*StopExecutionResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{14}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *StopExecutionResponse) GetStop() *ExecutionTarget {
@@ -886,7 +1154,7 @@ type ReadOutputRequest struct {
 
 func (x *ReadOutputRequest) Reset() {
 	*x = ReadOutputRequest{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[15]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -898,7 +1166,7 @@ func (x *ReadOutputRequest) String() string {
 func (*ReadOutputRequest) ProtoMessage() {}
 
 func (x *ReadOutputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[15]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -911,7 +1179,7 @@ func (x *ReadOutputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadOutputRequest.ProtoReflect.Descriptor instead.
 func (*ReadOutputRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{15}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ReadOutputRequest) GetRead() *ExecutionTarget {
@@ -932,7 +1200,7 @@ type ReadOutputResponse struct {
 
 func (x *ReadOutputResponse) Reset() {
 	*x = ReadOutputResponse{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[16]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -944,7 +1212,7 @@ func (x *ReadOutputResponse) String() string {
 func (*ReadOutputResponse) ProtoMessage() {}
 
 func (x *ReadOutputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[16]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -957,7 +1225,7 @@ func (x *ReadOutputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadOutputResponse.ProtoReflect.Descriptor instead.
 func (*ReadOutputResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{16}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ReadOutputResponse) GetRead() *ExecutionTarget {
@@ -990,7 +1258,7 @@ type ApplyPatchRequest struct {
 
 func (x *ApplyPatchRequest) Reset() {
 	*x = ApplyPatchRequest{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[17]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1002,7 +1270,7 @@ func (x *ApplyPatchRequest) String() string {
 func (*ApplyPatchRequest) ProtoMessage() {}
 
 func (x *ApplyPatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[17]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1015,7 +1283,7 @@ func (x *ApplyPatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyPatchRequest.ProtoReflect.Descriptor instead.
 func (*ApplyPatchRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{17}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ApplyPatchRequest) GetApply() *Invocation {
@@ -1035,7 +1303,7 @@ type ApplyPatchResponse struct {
 
 func (x *ApplyPatchResponse) Reset() {
 	*x = ApplyPatchResponse{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[18]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1047,7 +1315,7 @@ func (x *ApplyPatchResponse) String() string {
 func (*ApplyPatchResponse) ProtoMessage() {}
 
 func (x *ApplyPatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[18]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1060,7 +1328,7 @@ func (x *ApplyPatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyPatchResponse.ProtoReflect.Descriptor instead.
 func (*ApplyPatchResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{18}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ApplyPatchResponse) GetApply() *Invocation {
@@ -1086,7 +1354,7 @@ type WriteStdinRequest struct {
 
 func (x *WriteStdinRequest) Reset() {
 	*x = WriteStdinRequest{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[19]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1098,7 +1366,7 @@ func (x *WriteStdinRequest) String() string {
 func (*WriteStdinRequest) ProtoMessage() {}
 
 func (x *WriteStdinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[19]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1111,7 +1379,7 @@ func (x *WriteStdinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteStdinRequest.ProtoReflect.Descriptor instead.
 func (*WriteStdinRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{19}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *WriteStdinRequest) GetWrite() *ExecutionTarget {
@@ -1132,7 +1400,7 @@ type WriteStdinResponse struct {
 
 func (x *WriteStdinResponse) Reset() {
 	*x = WriteStdinResponse{}
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[20]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1144,7 +1412,7 @@ func (x *WriteStdinResponse) String() string {
 func (*WriteStdinResponse) ProtoMessage() {}
 
 func (x *WriteStdinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[20]
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1157,7 +1425,7 @@ func (x *WriteStdinResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteStdinResponse.ProtoReflect.Descriptor instead.
 func (*WriteStdinResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{20}
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *WriteStdinResponse) GetWrite() *ExecutionTarget {
@@ -1196,7 +1464,7 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"\n" +
 	"invocation\x18\x01 \x01(\v2).memoh.workspace.operations.v1.InvocationR\n" +
 	"invocation\x12!\n" +
-	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\"\xd4\x01\n" +
+	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\"\xa5\x04\n" +
 	"\fCapabilities\x12\x1b\n" +
 	"\tcan_start\x18\x01 \x01(\bR\bcanStart\x12\x1f\n" +
 	"\vcan_inspect\x18\x02 \x01(\bR\n" +
@@ -1204,7 +1472,32 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"\x0fcan_read_output\x18\x03 \x01(\bR\rcanReadOutput\x12\x19\n" +
 	"\bcan_stop\x18\x04 \x01(\bR\acanStop\x12\x1b\n" +
 	"\tcan_patch\x18\x05 \x01(\bR\bcanPatch\x12&\n" +
-	"\x0fcan_write_stdin\x18\x06 \x01(\bR\rcanWriteStdin\"\xaa\x01\n" +
+	"\x0fcan_write_stdin\x18\x06 \x01(\bR\rcanWriteStdin\x12\x16\n" +
+	"\x06source\x18\a \x01(\tR\x06source\x12\x1c\n" +
+	"\tdirectory\x18\b \x01(\tR\tdirectory\x12\x12\n" +
+	"\x04name\x18\t \x01(\tR\x04name\x12\x14\n" +
+	"\x05shell\x18\n" +
+	" \x01(\tR\x05shell\x12\x10\n" +
+	"\x03cli\x18\v \x01(\bR\x03cli\x12I\n" +
+	"\aproject\x18\f \x01(\v2/.memoh.workspace.operations.v1.WorkspaceContextR\aproject\x12\x17\n" +
+	"\acan_ask\x18\r \x01(\bR\x06canAsk\x12\x1b\n" +
+	"\tcan_agent\x18\x0e \x01(\bR\bcanAgent\x12,\n" +
+	"\x12can_read_providers\x18\x0f \x01(\bR\x10canReadProviders\x12.\n" +
+	"\x13can_write_providers\x18\x10 \x01(\bR\x11canWriteProviders\"\xd9\x01\n" +
+	"\x10WorkspaceContext\x12\x10\n" +
+	"\x03cwd\x18\x01 \x01(\tR\x03cwd\x12U\n" +
+	"\finstructions\x18\x02 \x03(\v21.memoh.workspace.operations.v1.ProjectInstructionR\finstructions\x12<\n" +
+	"\x06skills\x18\x03 \x03(\v2$.memoh.workspace.operations.v1.SkillR\x06skills\x12\x1e\n" +
+	"\n" +
+	"incomplete\x18\x04 \x01(\bR\n" +
+	"incomplete\"<\n" +
+	"\x12ProjectInstruction\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"Q\n" +
+	"\x05Skill\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\"\xaa\x01\n" +
 	"\x10ExecutionSummary\x128\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\".memoh.workspace.v1.ExecutionPhaseR\x05phase\x12 \n" +
 	"\texit_code\x18\x02 \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12\x16\n" +
@@ -1221,9 +1514,10 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"\x03eof\x18\x04 \x01(\bR\x03eof\x12\x1c\n" +
 	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12\x12\n" +
 	"\x04lost\x18\x06 \x01(\bR\x04lost\x12 \n" +
-	"\vunavailable\x18\a \x01(\bR\vunavailable\"`\n" +
+	"\vunavailable\x18\a \x01(\bR\vunavailable\"\x89\x01\n" +
 	"\x1cWorkspaceCapabilitiesRequest\x12@\n" +
-	"\abinding\x18\x01 \x01(\v2&.memoh.workspace.operations.v1.BindingR\abinding\"\xb2\x01\n" +
+	"\abinding\x18\x01 \x01(\v2&.memoh.workspace.operations.v1.BindingR\abinding\x12'\n" +
+	"\x0finclude_context\x18\x02 \x01(\bR\x0eincludeContext\"\xb2\x01\n" +
 	"\x1dWorkspaceCapabilitiesResponse\x12@\n" +
 	"\abinding\x18\x01 \x01(\v2&.memoh.workspace.operations.v1.BindingR\abinding\x12O\n" +
 	"\fcapabilities\x18\a \x01(\v2+.memoh.workspace.operations.v1.CapabilitiesR\fcapabilities\"]\n" +
@@ -1284,77 +1578,83 @@ func file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP()
 	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescData
 }
 
-var file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_memoh_workspace_operations_v1_workspace_operations_proto_goTypes = []any{
 	(*Binding)(nil),                       // 0: memoh.workspace.operations.v1.Binding
 	(*Invocation)(nil),                    // 1: memoh.workspace.operations.v1.Invocation
 	(*ExecutionTarget)(nil),               // 2: memoh.workspace.operations.v1.ExecutionTarget
 	(*Capabilities)(nil),                  // 3: memoh.workspace.operations.v1.Capabilities
-	(*ExecutionSummary)(nil),              // 4: memoh.workspace.operations.v1.ExecutionSummary
-	(*ClientOutput)(nil),                  // 5: memoh.workspace.operations.v1.ClientOutput
-	(*ClientOutputRange)(nil),             // 6: memoh.workspace.operations.v1.ClientOutputRange
-	(*WorkspaceCapabilitiesRequest)(nil),  // 7: memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
-	(*WorkspaceCapabilitiesResponse)(nil), // 8: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
-	(*StartExecutionRequest)(nil),         // 9: memoh.workspace.operations.v1.StartExecutionRequest
-	(*StartExecutionResponse)(nil),        // 10: memoh.workspace.operations.v1.StartExecutionResponse
-	(*InspectExecutionRequest)(nil),       // 11: memoh.workspace.operations.v1.InspectExecutionRequest
-	(*InspectExecutionResponse)(nil),      // 12: memoh.workspace.operations.v1.InspectExecutionResponse
-	(*StopExecutionRequest)(nil),          // 13: memoh.workspace.operations.v1.StopExecutionRequest
-	(*StopExecutionResponse)(nil),         // 14: memoh.workspace.operations.v1.StopExecutionResponse
-	(*ReadOutputRequest)(nil),             // 15: memoh.workspace.operations.v1.ReadOutputRequest
-	(*ReadOutputResponse)(nil),            // 16: memoh.workspace.operations.v1.ReadOutputResponse
-	(*ApplyPatchRequest)(nil),             // 17: memoh.workspace.operations.v1.ApplyPatchRequest
-	(*ApplyPatchResponse)(nil),            // 18: memoh.workspace.operations.v1.ApplyPatchResponse
-	(*WriteStdinRequest)(nil),             // 19: memoh.workspace.operations.v1.WriteStdinRequest
-	(*WriteStdinResponse)(nil),            // 20: memoh.workspace.operations.v1.WriteStdinResponse
-	(v1.ExecutionPhase)(0),                // 21: memoh.workspace.v1.ExecutionPhase
-	(*v11.FilePatchResult)(nil),           // 22: memoh.workspace.link.v1.FilePatchResult
+	(*WorkspaceContext)(nil),              // 4: memoh.workspace.operations.v1.WorkspaceContext
+	(*ProjectInstruction)(nil),            // 5: memoh.workspace.operations.v1.ProjectInstruction
+	(*Skill)(nil),                         // 6: memoh.workspace.operations.v1.Skill
+	(*ExecutionSummary)(nil),              // 7: memoh.workspace.operations.v1.ExecutionSummary
+	(*ClientOutput)(nil),                  // 8: memoh.workspace.operations.v1.ClientOutput
+	(*ClientOutputRange)(nil),             // 9: memoh.workspace.operations.v1.ClientOutputRange
+	(*WorkspaceCapabilitiesRequest)(nil),  // 10: memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
+	(*WorkspaceCapabilitiesResponse)(nil), // 11: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
+	(*StartExecutionRequest)(nil),         // 12: memoh.workspace.operations.v1.StartExecutionRequest
+	(*StartExecutionResponse)(nil),        // 13: memoh.workspace.operations.v1.StartExecutionResponse
+	(*InspectExecutionRequest)(nil),       // 14: memoh.workspace.operations.v1.InspectExecutionRequest
+	(*InspectExecutionResponse)(nil),      // 15: memoh.workspace.operations.v1.InspectExecutionResponse
+	(*StopExecutionRequest)(nil),          // 16: memoh.workspace.operations.v1.StopExecutionRequest
+	(*StopExecutionResponse)(nil),         // 17: memoh.workspace.operations.v1.StopExecutionResponse
+	(*ReadOutputRequest)(nil),             // 18: memoh.workspace.operations.v1.ReadOutputRequest
+	(*ReadOutputResponse)(nil),            // 19: memoh.workspace.operations.v1.ReadOutputResponse
+	(*ApplyPatchRequest)(nil),             // 20: memoh.workspace.operations.v1.ApplyPatchRequest
+	(*ApplyPatchResponse)(nil),            // 21: memoh.workspace.operations.v1.ApplyPatchResponse
+	(*WriteStdinRequest)(nil),             // 22: memoh.workspace.operations.v1.WriteStdinRequest
+	(*WriteStdinResponse)(nil),            // 23: memoh.workspace.operations.v1.WriteStdinResponse
+	(v1.ExecutionPhase)(0),                // 24: memoh.workspace.v1.ExecutionPhase
+	(*v11.FilePatchResult)(nil),           // 25: memoh.workspace.link.v1.FilePatchResult
 }
 var file_memoh_workspace_operations_v1_workspace_operations_proto_depIdxs = []int32{
 	0,  // 0: memoh.workspace.operations.v1.Invocation.binding:type_name -> memoh.workspace.operations.v1.Binding
 	1,  // 1: memoh.workspace.operations.v1.ExecutionTarget.invocation:type_name -> memoh.workspace.operations.v1.Invocation
-	21, // 2: memoh.workspace.operations.v1.ExecutionSummary.phase:type_name -> memoh.workspace.v1.ExecutionPhase
-	6,  // 3: memoh.workspace.operations.v1.ClientOutput.stdout:type_name -> memoh.workspace.operations.v1.ClientOutputRange
-	0,  // 4: memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest.binding:type_name -> memoh.workspace.operations.v1.Binding
-	0,  // 5: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.binding:type_name -> memoh.workspace.operations.v1.Binding
-	3,  // 6: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.capabilities:type_name -> memoh.workspace.operations.v1.Capabilities
-	2,  // 7: memoh.workspace.operations.v1.StartExecutionRequest.start:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 8: memoh.workspace.operations.v1.StartExecutionResponse.start:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	4,  // 9: memoh.workspace.operations.v1.StartExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
-	2,  // 10: memoh.workspace.operations.v1.InspectExecutionRequest.inspect:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 11: memoh.workspace.operations.v1.InspectExecutionResponse.inspect:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	4,  // 12: memoh.workspace.operations.v1.InspectExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
-	2,  // 13: memoh.workspace.operations.v1.StopExecutionRequest.stop:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 14: memoh.workspace.operations.v1.StopExecutionResponse.stop:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	4,  // 15: memoh.workspace.operations.v1.StopExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
-	2,  // 16: memoh.workspace.operations.v1.ReadOutputRequest.read:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 17: memoh.workspace.operations.v1.ReadOutputResponse.read:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	4,  // 18: memoh.workspace.operations.v1.ReadOutputResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
-	5,  // 19: memoh.workspace.operations.v1.ReadOutputResponse.output:type_name -> memoh.workspace.operations.v1.ClientOutput
-	1,  // 20: memoh.workspace.operations.v1.ApplyPatchRequest.apply:type_name -> memoh.workspace.operations.v1.Invocation
-	1,  // 21: memoh.workspace.operations.v1.ApplyPatchResponse.apply:type_name -> memoh.workspace.operations.v1.Invocation
-	22, // 22: memoh.workspace.operations.v1.ApplyPatchResponse.patch:type_name -> memoh.workspace.link.v1.FilePatchResult
-	2,  // 23: memoh.workspace.operations.v1.WriteStdinRequest.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 24: memoh.workspace.operations.v1.WriteStdinResponse.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	7,  // 25: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:input_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
-	9,  // 26: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:input_type -> memoh.workspace.operations.v1.StartExecutionRequest
-	11, // 27: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:input_type -> memoh.workspace.operations.v1.InspectExecutionRequest
-	13, // 28: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:input_type -> memoh.workspace.operations.v1.StopExecutionRequest
-	15, // 29: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:input_type -> memoh.workspace.operations.v1.ReadOutputRequest
-	17, // 30: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:input_type -> memoh.workspace.operations.v1.ApplyPatchRequest
-	19, // 31: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:input_type -> memoh.workspace.operations.v1.WriteStdinRequest
-	8,  // 32: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:output_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
-	10, // 33: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:output_type -> memoh.workspace.operations.v1.StartExecutionResponse
-	12, // 34: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:output_type -> memoh.workspace.operations.v1.InspectExecutionResponse
-	14, // 35: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:output_type -> memoh.workspace.operations.v1.StopExecutionResponse
-	16, // 36: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:output_type -> memoh.workspace.operations.v1.ReadOutputResponse
-	18, // 37: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:output_type -> memoh.workspace.operations.v1.ApplyPatchResponse
-	20, // 38: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:output_type -> memoh.workspace.operations.v1.WriteStdinResponse
-	32, // [32:39] is the sub-list for method output_type
-	25, // [25:32] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	4,  // 2: memoh.workspace.operations.v1.Capabilities.project:type_name -> memoh.workspace.operations.v1.WorkspaceContext
+	5,  // 3: memoh.workspace.operations.v1.WorkspaceContext.instructions:type_name -> memoh.workspace.operations.v1.ProjectInstruction
+	6,  // 4: memoh.workspace.operations.v1.WorkspaceContext.skills:type_name -> memoh.workspace.operations.v1.Skill
+	24, // 5: memoh.workspace.operations.v1.ExecutionSummary.phase:type_name -> memoh.workspace.v1.ExecutionPhase
+	9,  // 6: memoh.workspace.operations.v1.ClientOutput.stdout:type_name -> memoh.workspace.operations.v1.ClientOutputRange
+	0,  // 7: memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest.binding:type_name -> memoh.workspace.operations.v1.Binding
+	0,  // 8: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.binding:type_name -> memoh.workspace.operations.v1.Binding
+	3,  // 9: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.capabilities:type_name -> memoh.workspace.operations.v1.Capabilities
+	2,  // 10: memoh.workspace.operations.v1.StartExecutionRequest.start:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 11: memoh.workspace.operations.v1.StartExecutionResponse.start:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	7,  // 12: memoh.workspace.operations.v1.StartExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
+	2,  // 13: memoh.workspace.operations.v1.InspectExecutionRequest.inspect:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 14: memoh.workspace.operations.v1.InspectExecutionResponse.inspect:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	7,  // 15: memoh.workspace.operations.v1.InspectExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
+	2,  // 16: memoh.workspace.operations.v1.StopExecutionRequest.stop:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 17: memoh.workspace.operations.v1.StopExecutionResponse.stop:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	7,  // 18: memoh.workspace.operations.v1.StopExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
+	2,  // 19: memoh.workspace.operations.v1.ReadOutputRequest.read:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 20: memoh.workspace.operations.v1.ReadOutputResponse.read:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	7,  // 21: memoh.workspace.operations.v1.ReadOutputResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
+	8,  // 22: memoh.workspace.operations.v1.ReadOutputResponse.output:type_name -> memoh.workspace.operations.v1.ClientOutput
+	1,  // 23: memoh.workspace.operations.v1.ApplyPatchRequest.apply:type_name -> memoh.workspace.operations.v1.Invocation
+	1,  // 24: memoh.workspace.operations.v1.ApplyPatchResponse.apply:type_name -> memoh.workspace.operations.v1.Invocation
+	25, // 25: memoh.workspace.operations.v1.ApplyPatchResponse.patch:type_name -> memoh.workspace.link.v1.FilePatchResult
+	2,  // 26: memoh.workspace.operations.v1.WriteStdinRequest.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 27: memoh.workspace.operations.v1.WriteStdinResponse.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	10, // 28: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:input_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
+	12, // 29: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:input_type -> memoh.workspace.operations.v1.StartExecutionRequest
+	14, // 30: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:input_type -> memoh.workspace.operations.v1.InspectExecutionRequest
+	16, // 31: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:input_type -> memoh.workspace.operations.v1.StopExecutionRequest
+	18, // 32: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:input_type -> memoh.workspace.operations.v1.ReadOutputRequest
+	20, // 33: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:input_type -> memoh.workspace.operations.v1.ApplyPatchRequest
+	22, // 34: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:input_type -> memoh.workspace.operations.v1.WriteStdinRequest
+	11, // 35: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:output_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
+	13, // 36: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:output_type -> memoh.workspace.operations.v1.StartExecutionResponse
+	15, // 37: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:output_type -> memoh.workspace.operations.v1.InspectExecutionResponse
+	17, // 38: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:output_type -> memoh.workspace.operations.v1.StopExecutionResponse
+	19, // 39: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:output_type -> memoh.workspace.operations.v1.ReadOutputResponse
+	21, // 40: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:output_type -> memoh.workspace.operations.v1.ApplyPatchResponse
+	23, // 41: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:output_type -> memoh.workspace.operations.v1.WriteStdinResponse
+	35, // [35:42] is the sub-list for method output_type
+	28, // [28:35] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_operations_v1_workspace_operations_proto_init() }
@@ -1362,14 +1662,14 @@ func file_memoh_workspace_operations_v1_workspace_operations_proto_init() {
 	if File_memoh_workspace_operations_v1_workspace_operations_proto != nil {
 		return
 	}
-	file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[4].OneofWrappers = []any{}
+	file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc), len(file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -34,8 +34,21 @@ func (s *Service) ChangeSchedule(ctx context.Context, conversation, request uuid
 	if err != nil {
 		return domain.Schedule{}, err
 	}
+	return s.change(ctx, target, request, change)
+}
+
+// ChangeManaged uses the execution's verified conversation, never a customer
+// credential. The store checks its revision under the lock before replay.
+func (s *Service) ChangeManaged(ctx context.Context, target store.ScheduleTarget, request uuid.UUID, change domain.ScheduleChange) (domain.Schedule, error) {
+	if err := s.validateManagedTarget(target); err != nil {
+		return domain.Schedule{}, err
+	}
+	return s.change(ctx, target, request, change)
+}
+
+func (s *Service) change(ctx context.Context, target store.ScheduleTarget, request uuid.UUID, change domain.ScheduleChange) (domain.Schedule, error) {
 	var result domain.Schedule
-	err = s.pool.WithinTenantTx(ctx, target.Tenant, nil, func(ctx context.Context, tx db.Tx) error {
+	err := s.pool.WithinTenantTx(ctx, target.Tenant, nil, func(ctx context.Context, tx db.Tx) error {
 		var writeErr error
 		result, writeErr = s.store.ChangeSchedule(ctx, tx, target, request, change)
 		return writeErr
@@ -54,10 +67,25 @@ func (s *Service) customer(ctx context.Context) (authctx.AuthContext, error) {
 	if !ac.IsCustomerActor() || ac.Plane != authctx.PlaneCustomer {
 		return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "customer session required")
 	}
-	if s == nil || s.pool == nil || s.store == nil {
-		return authctx.AuthContext{}, apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "conversation storage is not configured")
+	if err := s.requireStorage(); err != nil {
+		return authctx.AuthContext{}, err
 	}
 	return ac, nil
+}
+
+func (s *Service) requireStorage() error {
+	if s == nil || s.pool == nil || s.store == nil {
+		return apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "conversation storage is not configured")
+	}
+	return nil
+}
+
+func (s *Service) validateManagedTarget(target store.ScheduleTarget) error {
+	id, err := turncontrol.SessionID(target.Tenant, target.Owner, target.Conversation.String())
+	if err != nil || id != target.Session || target.ExecutionID == "" || target.ExpectedRevertClock == nil || *target.ExpectedRevertClock < 0 {
+		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "invalid schedule target")
+	}
+	return s.requireStorage()
 }
 
 func (s *Service) scheduleTarget(ctx context.Context, conversation uuid.UUID) (store.ScheduleTarget, error) {
@@ -76,6 +104,8 @@ func (s *Service) scheduleTarget(ctx context.Context, conversation uuid.UUID) (s
 
 func scheduleError(err error) error {
 	switch {
+	case errors.Is(err, store.ErrTurnConflict):
+		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "schedule target changed")
 	case errors.Is(err, store.ErrScheduleNotFound):
 		return apperr.Wrap(err, apperr.KindNotFound, public.CodeSessionNotFound, "schedule or conversation not found")
 	case errors.Is(err, store.ErrScheduleConflict):

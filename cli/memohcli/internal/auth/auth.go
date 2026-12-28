@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	defaultClientName       = "memoh-cli"
 	defaultPollSec          = 5
 	defaultDeviceExpiresSec = 60
 	slowDownBump            = 5 * time.Second
@@ -99,7 +98,7 @@ func loginCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagPrompt, Type: clikit.FlagBool, Description: "Sign in interactively in the terminal and mint a personal access token"},
 			{Name: flagOTP, Type: clikit.FlagBool, Description: "Use email one-time code instead of password with --prompt"},
 			{Name: flagEmail, Type: clikit.FlagString, Description: "Account email address for --prompt sign-in"},
-			{Name: flagName, Type: clikit.FlagString, Default: defaultClientName, Description: "Display name for the minted personal access token"},
+			{Name: flagName, Type: clikit.FlagString, Default: runtime.AppName, Description: "Display name for the minted personal access token"},
 			{Name: flagScopes, Type: clikit.FlagString, Description: "Comma-separated scopes to request"},
 			{Name: flagScopedTenantID, Type: clikit.FlagString, Description: "Optional tenant ID (tnt_...) to scope the minted token"},
 		},
@@ -133,11 +132,7 @@ func setTokenCommand(rt *runtime.Runtime) *clikit.Command {
 		},
 		Annotations: clikit.Annotations{Idempotent: true, Interactive: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			tok, err := clikit.ReadSecretInput(ctx, inv, inv.Bool(flagStdin), 0, "Token: ", maxStdinTokenBytes)
-			if err != nil {
-				return err
-			}
-			return bindStaticToken(ctx, rt, inv, tok)
+			return bindStaticToken(ctx, rt, inv, "")
 		},
 	}
 }
@@ -281,12 +276,18 @@ func revokeStoredToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Inv
 }
 
 func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, token string) error {
-	if token == "" {
-		return clikit.Usagef("token must not be empty")
-	}
 	store, err := rt.Store(inv)
 	if err != nil {
 		return err
+	}
+	if token == "" {
+		token, err = clikit.ReadSecretInput(ctx, inv, inv.Bool(flagStdin), 0, "Token: ", maxStdinTokenBytes)
+		if err != nil {
+			return err
+		}
+		if token == "" {
+			return clikit.Usagef("token must not be empty")
+		}
 	}
 	cfg, err := store.Load()
 	if err != nil {

@@ -31,6 +31,7 @@ func sealCall(keys *crypto.Keyring, call holderCall, workspace public.WorkspaceI
 		}
 		file.Id = call.ID.String()
 		body.Operation = &forwardingv1.Call_File{File: file}
+		body.ContextRead = p.ContextRead
 		if e := p.ClientPatch; e != nil {
 			if e.WorkspaceID != workspace {
 				return nil, process.ErrCommandUnreadable
@@ -78,7 +79,7 @@ func openCall(keys *crypto.Keyring, sealed *forwardingv1.Sealed, workspace publi
 		return holderCall{}, err
 	}
 	call := holderCall{Expires: body.GetExpiresUnixMillis(), Access: access, ActorType: body.GetAccess().GetActorType()}
-	if body.GetClientPatch() != nil && body.GetFile() == nil {
+	if (body.GetClientPatch() != nil || body.GetContextRead()) && body.GetFile() == nil {
 		return holderCall{}, process.ErrCommandUnreadable
 	}
 	var id string
@@ -123,10 +124,13 @@ func decodeHolderFile(body *forwardingv1.Call, access shared.ForwardAccess, work
 	if req == nil {
 		return nil
 	}
-	file := holderFile{Request: *req}
+	file := holderFile{Request: *req, ContextRead: body.GetContextRead()}
 	d := body.GetClientPatch()
 	if d == nil {
 		return file
+	}
+	if file.ContextRead {
+		return nil
 	}
 	session, err := agentsessionpublic.ParseSessionID(d.GetSessionId())
 	if err != nil {

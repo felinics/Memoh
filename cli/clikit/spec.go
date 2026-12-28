@@ -12,8 +12,12 @@ const (
 	FlagString FlagType = "string"
 	// FlagBool represents a boolean value flag.
 	FlagBool FlagType = "bool"
+	// FlagExplicitBool requires a true or false value rather than a bare switch.
+	FlagExplicitBool FlagType = "explicit_bool"
 	// FlagInt represents a base-10 signed integer flag.
 	FlagInt FlagType = "int"
+	// FlagInt32 represents a signed 32-bit decimal integer, available through Invocation.Int32.
+	FlagInt32 FlagType = "int32"
 	// FlagInt64 represents a base-10 64-bit signed integer flag.
 	FlagInt64 FlagType = "int64"
 	// FlagFloat represents a 64-bit floating point flag.
@@ -61,6 +65,8 @@ type FlagSpec struct {
 	Type FlagType `json:"type,omitempty"`
 	// Default is the fallback string representation applied when neither CLI nor EnvVar supplies a value.
 	Default string `json:"default,omitempty"`
+	// ValueName overrides the value placeholder in help, for example UUID.
+	ValueName string `json:"value_name,omitempty"`
 	// Description explains the flag in help output and schemas.
 	Description string `json:"description,omitempty"`
 	// Required marks the flag as mandatory unless satisfied by EnvVar or Default.
@@ -104,7 +110,7 @@ func (t FlagType) EffectiveType() FlagType {
 // IsValid reports whether t is empty (defaulting to FlagString) or a known FlagType.
 func (t FlagType) IsValid() bool {
 	switch t {
-	case "", FlagString, FlagBool, FlagInt, FlagInt64, FlagFloat, FlagDuration, FlagTimestamp,
+	case "", FlagString, FlagBool, FlagExplicitBool, FlagInt, FlagInt32, FlagInt64, FlagFloat, FlagDuration, FlagTimestamp,
 		FlagStringList, FlagStringMap:
 		return true
 	default:

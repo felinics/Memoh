@@ -15,7 +15,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY api/gen ./api/gen
-COPY cli/clikit/toolipc ./cli/clikit/toolipc
+COPY cli/agentcli ./cli/agentcli
+COPY cli/clikit ./cli/clikit
 COPY cli/toolcli ./cli/toolcli
 COPY server ./server
 

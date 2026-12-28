@@ -1,7 +1,9 @@
 package turncontrol
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strconv"
 	"strings"
 	"uuid"
 
@@ -45,17 +47,41 @@ func (r RecoveryResumeControl) validate() error {
 // envelope. A payload cannot grant itself system scope.
 func DecodeTurnControl(c store.TurnControl) (Input, bool, error) {
 	system := c.Scope == store.ScopeSystem
-	var in Input
 	if c.Corrupted || c.ExpectedTurnClock < 0 {
 		return Input{}, system, invalidControl()
 	}
-	if err := json.Unmarshal([]byte(c.Payload), &in, json.RejectUnknownMembers(true)); err != nil {
+	// Decode the optional revision separately: explicit null must not
+	// silently turn a versioned delivery into an unversioned one.
+	var wire struct {
+		Input
+		Revision jsontext.Value `json:"managed_revert_clock"`
+	}
+	if err := json.Unmarshal([]byte(c.Payload), &wire, json.RejectUnknownMembers(true)); err != nil {
+		return Input{}, system, invalidControl()
+	}
+	in := wire.Input
+	if err := decodeManagedRevision(&in, wire.Revision, system); err != nil {
+		return Input{}, system, err
+	}
+	if in.Answer != nil && (c.ExpectedTurnClock == 0 || in.Answer.ExpectedTurnClock != c.ExpectedTurnClock) {
 		return Input{}, system, invalidControl()
 	}
 	if err := in.validate(system); err != nil {
 		return Input{}, system, err
 	}
 	return in, system, nil
+}
+
+func decodeManagedRevision(in *Input, raw jsontext.Value, system bool) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	clock, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil || clock < 0 || system || in.Settings != nil || in.Answer != nil || in.Command != nil && in.Command.Kind == CommandCreateAsk {
+		return invalidControl()
+	}
+	in.ManagedRevertClock = &clock
+	return nil
 }
 
 func invalidControl() error {
@@ -70,19 +96,28 @@ func (in Input) validate(system bool) error {
 	if !system && in.Command == nil {
 		return in.validateMessage(hasOwner)
 	}
-	if in.Text != "" || in.Settings != nil || in.Predecessor != "" || hasOwner {
+	if in.IsInput() || in.Settings != nil || hasOwner {
 		return invalidControl()
 	}
 	if system {
-		if in.Command != nil {
+		if in.Command != nil || in.Predecessor != "" {
 			return invalidControl()
 		}
 		return in.System.Validate()
+	}
+	if in.Predecessor != "" && in.Command.Kind != CommandProgress {
+		return invalidControl()
 	}
 	return in.Command.validateQueued()
 }
 
 func (in Input) validateMessage(hasOwner bool) error {
+	if a := in.Answer; a != nil {
+		if hasOwner || in.Settings != nil || in.Text != "" || !a.ValidTarget() {
+			return invalidControl()
+		}
+		return nil
+	}
 	if strings.TrimSpace(in.Text) == "" {
 		return invalidControl()
 	}

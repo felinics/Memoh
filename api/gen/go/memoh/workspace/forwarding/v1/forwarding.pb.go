@@ -437,8 +437,10 @@ type Call struct {
 	//	*Call_ProbeId
 	//	*Call_Command
 	//	*Call_File
-	Operation     isCall_Operation  `protobuf_oneof:"operation"`
-	ClientPatch   *Call_ClientPatch `protobuf:"bytes,8,opt,name=client_patch,json=clientPatch,proto3" json:"client_patch,omitempty"`
+	Operation   isCall_Operation  `protobuf_oneof:"operation"`
+	ClientPatch *Call_ClientPatch `protobuf:"bytes,8,opt,name=client_patch,json=clientPatch,proto3" json:"client_patch,omitempty"`
+	// A connector-initiated project scan is read-only and never claims a dispatch.
+	ContextRead   bool `protobuf:"varint,9,opt,name=context_read,json=contextRead,proto3" json:"context_read,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -535,6 +537,13 @@ func (x *Call) GetClientPatch() *Call_ClientPatch {
 	return nil
 }
 
+func (x *Call) GetContextRead() bool {
+	if x != nil {
+		return x.ContextRead
+	}
+	return false
+}
+
 type isCall_Operation interface {
 	isCall_Operation()
 }
@@ -566,7 +575,9 @@ type Reply struct {
 	//	*Reply_Command
 	//	*Reply_File
 	//	*Reply_Failure
-	Result        isReply_Result `protobuf_oneof:"result"`
+	Result isReply_Result `protobuf_oneof:"result"`
+	// Negotiated command discovery, only present on environment probes.
+	Cli           bool `protobuf:"varint,5,opt,name=cli,proto3" json:"cli,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -642,6 +653,13 @@ func (x *Reply) GetFailure() string {
 		}
 	}
 	return ""
+}
+
+func (x *Reply) GetCli() bool {
+	if x != nil {
+		return x.Cli
+	}
+	return false
 }
 
 type isReply_Result interface {
@@ -951,7 +969,7 @@ const file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc = "" +
 	"\x13expires_unix_millis\x18\x04 \x01(\x03R\x11expiresUnixMillis\x12L\n" +
 	"\x0esealed_command\x18\x06 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\rsealedCommandJ\x04\b\x05\x10\x06R\bpty_size\"`\n" +
 	"\x14ForwardSpawnResponse\x12H\n" +
-	"\fsealed_reply\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\vsealedReply\"\xaa\x04\n" +
+	"\fsealed_reply\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\vsealedReply\"\xcd\x04\n" +
 	"\x04Call\x12.\n" +
 	"\x13expires_unix_millis\x18\x01 \x01(\x03R\x11expiresUnixMillis\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12=\n" +
@@ -959,7 +977,8 @@ const file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc = "" +
 	"\bprobe_id\x18\x05 \x01(\tH\x00R\aprobeId\x12<\n" +
 	"\acommand\x18\x06 \x01(\v2 .memoh.workspace.link.v1.CommandH\x00R\acommand\x12@\n" +
 	"\x04file\x18\a \x01(\v2*.memoh.workspace.link.v1.FileSystemRequestH\x00R\x04file\x12R\n" +
-	"\fclient_patch\x18\b \x01(\v2/.memoh.workspace.forwarding.v1.Call.ClientPatchR\vclientPatch\x1a\x91\x01\n" +
+	"\fclient_patch\x18\b \x01(\v2/.memoh.workspace.forwarding.v1.Call.ClientPatchR\vclientPatch\x12!\n" +
+	"\fcontext_read\x18\t \x01(\bR\vcontextRead\x1a\x91\x01\n" +
 	"\vClientPatch\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1f\n" +
@@ -968,12 +987,13 @@ const file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc = "" +
 	"\vdispatch_id\x18\x03 \x01(\tR\n" +
 	"dispatchId\x12!\n" +
 	"\fworker_fence\x18\x04 \x01(\tR\vworkerFenceB\v\n" +
-	"\toperationJ\x04\b\x04\x10\x05\"\xf5\x01\n" +
+	"\toperationJ\x04\b\x04\x10\x05\"\x87\x02\n" +
 	"\x05Reply\x12C\n" +
 	"\venvironment\x18\x01 \x01(\v2\x1f.memoh.workspace.v1.EnvironmentH\x00R\venvironment\x12A\n" +
 	"\acommand\x18\x02 \x01(\v2%.memoh.workspace.link.v1.CommandReplyH\x00R\acommand\x12>\n" +
 	"\x04file\x18\x03 \x01(\v2(.memoh.workspace.link.v1.FileSystemReplyH\x00R\x04file\x12\x1a\n" +
-	"\afailure\x18\x04 \x01(\tH\x00R\afailureB\b\n" +
+	"\afailure\x18\x04 \x01(\tH\x00R\afailure\x12\x10\n" +
+	"\x03cli\x18\x05 \x01(\bR\x03cliB\b\n" +
 	"\x06result\"\x9b\x01\n" +
 	"\x12ForwardCallRequest\x12=\n" +
 	"\x06target\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.TargetR\x06target\x12F\n" +

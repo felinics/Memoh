@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/felinics/memoh/v2/cli/toolcli"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -142,14 +143,22 @@ func TestWorkspaceToolsFollowCapabilities(t *testing.T) {
 		{public.WorkspaceCapabilities{CanInspect: true, CanStart: true, CanStop: true}, []string{"stop_execution"}},
 		{public.WorkspaceCapabilities{CanInspect: true, CanReadOutput: true}, []string{"await_event", "read_output"}},
 		{public.WorkspaceCapabilities{CanInspect: true, CanReadOutput: true, CanStart: true, CanStop: true, CanPatch: true}, []string{"spawn_script", "await_event", "read_output", "stop_execution", "apply_patch"}},
+		{public.WorkspaceCapabilities{CLI: true, CanInspect: true, CanReadOutput: true, CanStart: true}, []string{"spawn_script", "await_event", "read_output"}},
+		{public.WorkspaceCapabilities{CLI: true, CanAsk: true, CanInspect: true, CanReadOutput: true, CanStart: true}, []string{"spawn_script", "await_event", "read_output"}},
+		{public.WorkspaceCapabilities{CanAsk: true, CanAgent: true, CanInspect: true, CanReadOutput: true, CanStart: true}, []string{"spawn_script", "await_event", "read_output"}},
+		{public.WorkspaceCapabilities{CLI: true, CanAgent: true, CanInspect: true, CanReadOutput: true, CanStart: true}, []string{"spawn_script", "await_event", "read_output"}},
 		{public.WorkspaceCapabilities{CanInspect: true, CanReadOutput: true, CanStart: true, CanWriteStdin: true, CanStop: true, CanPatch: true}, []string{"spawn_script", "await_event", "read_output", "write_stdin", "stop_execution", "apply_patch"}},
 	} {
 		tools := workspaceTools(tc.caps)
 		names := make([]string, len(tools))
 		for i, tool := range tools {
 			names[i] = tool.Name
-			start := tool.Name == "spawn_script"
-			if strings.Contains(tool.Description, "memoh tool list") != start || strings.Contains(tool.Description, "memoh tool help") != start {
+			cli := tc.caps.CLI && tool.Name == "spawn_script"
+			if strings.HasSuffix(tool.Description, toolcli.ManagedHint(tc.caps.CanAsk)) != cli || strings.Contains(tool.Description, "memoh agent") {
+				t.Fatalf("expected only the discovery hint on an eligible spawn_script, got %q", tool.Description)
+			}
+			if strings.Contains(tool.Description, "memoh tool list") != cli || strings.Contains(tool.Description, "memoh tool help") != cli ||
+				strings.Contains(tool.Description, "memoh ask create") != (cli && tc.caps.CanAsk) {
 				t.Fatalf("unexpected CLI instructions in %s", tool.Name)
 			}
 		}

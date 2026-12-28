@@ -1,0 +1,249 @@
+package sessionoperator
+
+import (
+	"cmp"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"strconv"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+)
+
+const (
+	managedSpawn          = "session spawn"
+	managedStop           = "agent stop"
+	managedCompact        = "agent compact"
+	managedScheduleDelete = "schedule delete"
+)
+
+var _ op.ManagedCommands = (*Operator)(nil)
+
+// ManagedCommand accepts only the credential for the originating execution.
+// ToolService checks the member's live permissions before use and delivery.
+func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, managedAskTimeout)
+	defer cancel()
+	if !managedToolCredential(ctx, caller, req.Path) {
+		return nil, managedAskDenied()
+	}
+	view, err := s.readManagedAsk(ctx, caller, nil, req.RevertClock)
+	if err != nil {
+		return nil, err
+	}
+	if req.Path != managedSpawn && req.Target != "" && req.Target != view.conversation.String() {
+		return nil, managedAskDenied()
+	}
+	switch req.Path {
+	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe:
+		return s.managedProvider(ctx, caller, req)
+	case "schedule create", "schedule list", "schedule update", managedScheduleDelete:
+		return s.managedSchedule(ctx, caller, view, req)
+	case managedList, "agent read", "agent status", managedIndex, managedUsage, managedConfigGet:
+		o := observer{svc: s, tenant: caller.TenantID, actor: caller.ActorID}
+		return o.managedRead(ctx, view, req)
+	case managedSpawn, "agent submit", "agent commit", "agent resume", managedCompact, "agent config set", managedStop:
+		return s.managedWrite(ctx, caller, view, req)
+	default:
+		return nil, managedAskDenied()
+	}
+}
+
+func managedToolCredential(ctx context.Context, caller op.ManagedAskCaller, path string) bool {
+	ac, ok := authctx.FromContext(ctx)
+	if !ok || ac.Plane != authctx.PlaneMachine || ac.CredentialKind != authctx.CredentialMachine ||
+		ac.TenantSuspended || ac.TenantID != caller.TenantID || len(ac.Permissions) != 1 {
+		return false
+	}
+	permission := workspace.PermTool
+	switch path {
+	case managedProviderList, managedProviderGet, managedProviderModels:
+		permission = public.PermProvidersRead
+	case managedProbe:
+		permission = public.PermProvidersWrite
+	}
+	return ac.Permissions[0] == permission && ac.CredentialID == "tool:"+caller.ExecutionID &&
+		workspace.ExecutionIDFromUUID(ac.ActorID).String() == caller.ExecutionID
+}
+
+func (s *Operator) managedWrite(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	if req.MessageID == "" || turnview.CustomerMessageID(req.MessageID) != req.MessageID {
+		return nil, turncontrol.Invalid("message_id", apperr.ViolationInvalidFormat, "expected a canonical message UUID")
+	}
+	// A caller may have lost the admission response before the worker advanced
+	// the turn. A stale explicit clock can recover a receipt, never enqueue.
+	if req.Path != managedSpawn && req.Path != managedStop && req.Clock != nil && *req.Clock != view.session.TurnClock {
+		return s.recoverManagedAdmission(ctx, caller, view, req)
+	}
+	key, conversation, clock, err := managedTarget(caller, view, req)
+	if err != nil {
+		return nil, err
+	}
+	if req.Path == managedStop {
+		fence := view.session.Fence()
+		err = s.stopMessage(ctx, key, req.MessageID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}, &fence)
+		if err != nil {
+			return nil, managedWriteError(err)
+		}
+		return managedReceipt("cancel_requested", req)
+	}
+	cmd, err := managedSubmission(caller, req, clock, view.session.RevertClock)
+	if err != nil {
+		return nil, err
+	}
+	wake, err := s.admit(ctx, key, caller.ActorID, conversation, cmd)
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	return s.managedAdmission(ctx, key, cmd.reason, wake, req)
+}
+
+func (s *Operator) recoverManagedAdmission(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	key := store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}
+	cmd, err := managedSubmission(caller, req, *req.Clock, view.session.RevertClock)
+	if err != nil {
+		return nil, err
+	}
+	prior, err := s.checkAdmission(ctx, key, cmd)
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	if !prior.Admitted {
+		return nil, turncontrol.Conflict()
+	}
+	return s.managedAdmission(ctx, key, cmd.reason, !prior.Consumed, req)
+}
+
+func (s *Operator) managedAdmission(ctx context.Context, key store.TurnKey, reason domain.WakeupReason, wake bool, req op.ManagedRequest) ([]byte, error) {
+	if wake {
+		if err := turncontrol.Wake(ctx, s.enqueue, key, reason); err != nil {
+			return nil, managedAskUnknown()
+		}
+	}
+	return managedReceipt("admitted", req)
+}
+
+func managedTarget(caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) (store.TurnKey, uuid.UUID, int64, error) {
+	key := store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}
+	conversation, clock := view.conversation, view.session.TurnClock
+	if req.Path == managedSpawn {
+		target, err := uuid.Parse(req.Target)
+		if err != nil || target == uuid.Nil() || target.String() != req.Target || target == conversation {
+			return store.TurnKey{}, uuid.Nil(), 0, managedAskDenied()
+		}
+		key.SessionID, err = turncontrol.SessionID(caller.TenantID, caller.ActorID, req.Target)
+		if err != nil {
+			return store.TurnKey{}, uuid.Nil(), 0, err
+		}
+		conversation, clock = target, 0
+	}
+	if req.Clock != nil && *req.Clock != clock {
+		return store.TurnKey{}, uuid.Nil(), 0, turncontrol.Conflict()
+	}
+	return key, conversation, clock, nil
+}
+
+// The execution and revision participate in receipt identity, not the live owner.
+// A spawn opens an ordinary new conversation with no inherited workspace or clocks.
+func managedSubmission(caller op.ManagedAskCaller, req op.ManagedRequest, clock, revision int64) (submission, error) {
+	action, err := managedAction(req)
+	if err != nil {
+		return submission{}, err
+	}
+	cmd, err := newSubmission(req.MessageID, clock, action)
+	if err != nil {
+		return submission{}, err
+	}
+	cmd.control.Intent = "tool:" + caller.ExecutionID + ":" + strconv.FormatInt(revision, 10) + ":" +
+		cmp.Or(cmd.control.Intent, cmd.control.Payload)
+	if req.Path != managedSpawn {
+		cmd.managedRevertClock = &revision
+		if req.Clock == nil {
+			cmd.managedImplicitClock = true
+			cmd.control.Intent = "implicit:" + cmd.control.Intent
+		}
+		if cmd.command != nil {
+			err = cmd.encodeInput(turncontrol.Input{Command: cmd.command})
+		}
+	}
+	return cmd, err
+}
+
+func managedAction(req op.ManagedRequest) (op.Command, error) {
+	switch req.Path {
+	case "agent submit":
+		return &op.InputCommand{Text: req.Message}, nil
+	case "agent commit":
+		return &op.ProgressCommand{Text: req.Message}, nil
+	case "agent resume":
+		return &op.ResumeCommand{}, nil
+	case managedCompact, "agent config set":
+		if req.Resume == nil {
+			return nil, turncontrol.Invalid("resume", apperr.ViolationRequired, "specify whether to resume")
+		}
+		if req.Path == managedCompact {
+			return &op.CompactCommand{Resume: *req.Resume}, nil
+		}
+	case managedSpawn:
+		// The first input must specify a provider, never a workspace.
+	default:
+		return nil, managedAskDenied()
+	}
+	var provider llm.ProviderID
+	if req.Provider != "" || req.Path == managedSpawn {
+		id, err := llm.ParseProviderID(req.Provider)
+		if err != nil {
+			return nil, turncontrol.Invalid("provider_id", apperr.ViolationInvalidFormat, "invalid provider identifier")
+		}
+		provider = id
+	}
+	tier := (*llm.ServiceTier)(req.ServiceTier)
+	if req.Path == managedSpawn {
+		return &op.InputCommand{
+			Text: req.Message, ProviderID: provider, Model: req.Model,
+			ReasoningEffort: (*llm.ReasoningEffort)(req.ReasoningEffort), ServiceTier: tier,
+		}, nil
+	}
+	config := &op.ConfigCommand{ProviderID: provider, Model: req.Model, ServiceTier: tier, Resume: *req.Resume}
+	if req.ReasoningEffort != nil {
+		config.ReasoningEffort = llm.ReasoningEffort(*req.ReasoningEffort)
+	}
+	if req.ThinkingBudget != nil {
+		config.ThinkingBudgetTokens = new(int(*req.ThinkingBudget))
+	}
+	return config, nil
+}
+
+func managedWriteError(err error) error {
+	if failure, ok := errors.AsType[*apperr.Error](controlError(err)); ok {
+		switch failure.Kind {
+		case apperr.KindConflict, apperr.KindInvalidInput, apperr.KindPermissionDenied, apperr.KindResourceExhausted, apperr.KindNotFound:
+			return apperr.New(failure.Kind, failure.Code, "managed command rejected")
+		default:
+			// Coordination failures may follow a committed write.
+		}
+	}
+	return managedAskUnknown()
+}
+
+func managedReceipt(status string, req op.ManagedRequest) ([]byte, error) {
+	var conversation string
+	if req.Path == managedSpawn {
+		conversation = req.Target
+	}
+	return json.Marshal(struct {
+		Status         string `json:"status"`
+		MessageID      string `json:"message_id"`
+		ConversationID string `json:"conversation_id,omitzero"`
+	}{status, req.MessageID, conversation})
+}

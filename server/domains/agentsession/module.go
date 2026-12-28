@@ -112,6 +112,7 @@ type Module struct {
 	clientSvc              *client.Service
 	providerSvc            llm.Service
 	operator               sessionoperator.Service
+	managedAsks            sessionoperator.ManagedAsks
 	schedules              *schedule.Service
 	authority              *authority.Resolver
 	role                   app.Role
@@ -134,6 +135,15 @@ type Module struct {
 	meterProvider          metric.MeterProvider
 	tracerProvider         trace.TracerProvider
 }
+
+// Neither caller can recover the other capability by asserting the operator's type.
+type (
+	customerPort   struct{ sessionoperator.Service }
+	managedAskPort struct {
+		sessionoperator.ManagedAsks
+		sessionoperator.ManagedCommands
+	}
+)
 
 func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*client.Service, llm.Service) {
 	keyring := deps.Keyring
@@ -187,23 +197,53 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 	})
 }
 
+func wakeupProducer(queue kerneljobs.Enqueuer, attempts int, turns *store.TurnStore) *agentjobs.WakeupEnqueuer {
+	return agentjobs.NewWakeupEnqueuer(queue, attempts).WithNudger(func(ctx context.Context, req domain.WakeupRequest) {
+		_ = turns.PushWakeupNudge(ctx, store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID})
+	})
+}
+
 func configureTurns(m *Module, deps Dependencies) (*store.TurnStore, domain.WakeupHandler) {
 	if !deps.Redis.Enabled() || (deps.Role != app.RoleClientConnector && deps.WakeupEnqueuer == nil) {
 		return nil, nil
 	}
 	turns := store.NewTurnStore(deps.Redis)
-	// The connector observes turns and verifies leases without scheduling work.
+	// The connector's customer operator can observe turns but never submit them.
 	if turns == nil || deps.Role == app.RoleClientConnector {
 		return turns, nil
 	}
 	configureExecutionWaits(m, turns, deps)
-	wakeups := agentjobs.NewWakeupEnqueuer(deps.WakeupEnqueuer, m.wakeupConfig.WakeupMaxAttempts).WithNudger(func(ctx context.Context, req domain.WakeupRequest) {
-		_ = turns.PushWakeupNudge(ctx, store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID})
-	})
+	wakeups := wakeupProducer(deps.WakeupEnqueuer, m.wakeupConfig.WakeupMaxAttempts, turns)
 	if deps.Worker {
 		wakeups.WithoutBatching()
 	}
 	return turns, wakeups.Dispatch
+}
+
+func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *store.TurnStore, enqueue domain.WakeupHandler) {
+	op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).
+		WithCursorSealer(deps.CursorSealer).
+		WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding)
+	m.drainObservers = op.BindObservationDrain()
+	m.operator = customerPort{op}
+	if deps.Role == app.RoleBusinessAPI {
+		return
+	}
+	m.authority = authority.New(deps.TenantTx, st, turns)
+	if deps.TenantTx == nil || turns == nil || deps.WakeupEnqueuer == nil {
+		return
+	}
+	// Managed calls must retain their own deadline, not a shared batch's.
+	wake := wakeupProducer(deps.WakeupEnqueuer, m.wakeupConfig.WakeupMaxAttempts, turns).WithoutBatching()
+	managed := operator.New(deps.TenantTx, st, turns, wake.Dispatch, deps.Logger).
+		WithCursorSealer(deps.CursorSealer).
+		WithManagedProviders(m.providerSvc)
+	m.managedAsks = managedAskPort{ManagedAsks: managed, ManagedCommands: managed}
+	drainCustomer, drainManaged := m.drainObservers, managed.BindObservationDrain()
+	m.drainObservers = func() {
+		drainCustomer()
+		drainManaged()
+	}
 }
 
 // New constructs the session module. Validate custom wakeup settings before use.
@@ -239,9 +279,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		systemDelivery     turncontrol.SystemDelivery
 	)
 	if turns != nil && deps.Role != app.RoleClientConnector && deps.WakeupEnqueuer != nil {
-		wakeups = agentjobs.NewWakeupEnqueuer(deps.WakeupEnqueuer, wakeupConfig.WakeupMaxAttempts).WithNudger(func(ctx context.Context, req domain.WakeupRequest) {
-			_ = turns.PushWakeupNudge(ctx, store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID})
-		})
+		wakeups = wakeupProducer(deps.WakeupEnqueuer, wakeupConfig.WakeupMaxAttempts, turns)
 		if deps.Worker {
 			wakeups.WithoutBatching()
 		}
@@ -252,15 +290,8 @@ func New(cfg Config, deps Dependencies) *Module {
 	if deps.Worker {
 		m.initWorker(deps, st, clientSvc, turns, wakeups, timeoutEnq, completionRelayEnq, systemDelivery, wakeupConfig)
 	} else {
-		op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).
-			WithCursorSealer(deps.CursorSealer).
-			WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding)
-		m.drainObservers = op.BindObservationDrain()
-		m.operator = op
+		configureOperators(m, deps, st, turns, enqueue)
 		m.schedules = schedule.New(deps.TenantTx, st, deps.CursorSealer)
-		if deps.Role != app.RoleBusinessAPI {
-			m.authority = authority.New(deps.TenantTx, st, turns)
-		}
 	}
 	return m
 }
@@ -288,6 +319,15 @@ func (m *Module) Operator() sessionoperator.Service {
 		return nil
 	}
 	return m.operator
+}
+
+// ManagedAsks exposes only the in-process ask operations on execution hosts.
+// It returns nil without tenant storage, turn coordination or a wakeup producer.
+func (m *Module) ManagedAsks() sessionoperator.ManagedAsks {
+	if m == nil {
+		return nil
+	}
+	return m.managedAsks
 }
 
 // EventPublisher exposes the narrow external dynamic event publisher on worker assemblies

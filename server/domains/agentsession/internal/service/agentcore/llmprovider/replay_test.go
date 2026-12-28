@@ -10,8 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/felinics/memoh/v2/cli/agentcli"
+	"github.com/felinics/memoh/v2/cli/toolcli"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/prefix"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 )
 
@@ -159,9 +163,9 @@ func TestSummaryPreservesResponsesMedia(t *testing.T) {
 func TestSummaryMessagesBoundary(t *testing.T) {
 	t.Parallel()
 	s := step{
-		prompt:   "prefix",
-		Settings: domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolMessages},
-		profile:  llm.ModelProfile{Protocol: llm.ProtocolMessages, Model: llm.ModelSpec{MaxOutputTokens: new(int64(64))}},
+		basePrompt: "prefix",
+		Settings:   domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolMessages},
+		profile:    llm.ModelProfile{Protocol: llm.ProtocolMessages, Model: llm.ModelSpec{MaxOutputTokens: new(int64(64))}},
 	}
 	items := []llm.InputItem{
 		llm.MessageItem{Role: llm.RoleAssistant, Text: "previous answer"},
@@ -257,6 +261,36 @@ func TestReplayProgressIsNotInput(t *testing.T) {
 	}
 	if note, ok := compact.items[0].(llm.MessageItem); !ok || !strings.Contains(note.Text, "saved") {
 		t.Fatalf("wrong note retained: %+v", compact.items[0])
+	}
+}
+
+func TestReplayRetainsAskAnswerUntilFinal(t *testing.T) {
+	t.Parallel()
+	s := step{Settings: domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolResponses}}
+	records := make([]domain.CommitRecord, 0, 4)
+	records = append(records,
+		domain.CommitRecord{CommitIndex: 1, Payload: domain.AskUserSnapshotPayload{}},
+		domain.CommitRecord{CommitIndex: 1, PartIndex: 1, Payload: domain.AskUserAnsweredPayload{
+			AskID:     1,
+			Questions: jsontext.Value(`{"questions":[{"id":"q","question":"Which region?"}]}`),
+			Answer:    jsontext.Value(`{"answers":{"q":{"user_note":"North"}}}`),
+		}},
+		domain.CommitRecord{CommitIndex: 2, Payload: domain.AssistantCommentaryPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Checking"}}}},
+	)
+	w, err := s.project(replayInput{records: records}, true, nil)
+	if err != nil || len(w.items) != 2 || w.processed != 2 || w.compactable() != 0 {
+		t.Fatalf("commentary must not release the answer for compaction: %+v, %v", w, err)
+	}
+	msg, ok := w.items[0].(llm.MessageItem)
+	if !ok || msg.Role != llm.RoleUser || !strings.Contains(msg.Text, "Which region?") || !strings.Contains(msg.Text, "North") {
+		t.Fatalf("missing original form response in user input: %+v", w.items[0])
+	}
+	records = append(records, domain.CommitRecord{CommitIndex: 3, Payload: domain.AssistantFinalPayload{
+		Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Done"}},
+	}})
+	w, err = s.project(replayInput{records: records}, true, nil)
+	if err != nil || w.compactable() != 3 {
+		t.Fatalf("final reply did not release the answer: %+v, %v", w, err)
 	}
 }
 
@@ -473,13 +507,14 @@ func TestExecutionToolsRequireWorkspace(t *testing.T) {
 	bound := &domain.WorkspaceCwd{EnvironmentID: "wks_01h455vb4pex5vsknk084sn02q", Path: "."}
 	owner := &agentcore.Turn{Spec: domain.ProviderTurn{Tools: tools}}
 	queries := 0
-	owner.Spec.WorkspaceTools = func(_ context.Context, cwd *domain.WorkspaceCwd) []llm.ToolDefinition {
+	owner.Spec.LoadPrefix = func(_ context.Context, cwd *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
 		queries++
 		if !agentcore.SameCwd(cwd, bound) {
 			t.Fatalf("queried an incomplete binding: %+v", cwd)
 		}
-		return tools[1:]
+		return domain.AgentContextPrefix{Workspace: public.WorkspaceCapabilities{Source: "test"}}, nil
 	}
+	owner.Spec.WorkspaceTools = func(public.WorkspaceCapabilities) []llm.ToolDefinition { return tools[1:] }
 	check := func(cwd, committed *domain.WorkspaceCwd, want []llm.ToolDefinition) {
 		t.Helper()
 		s := step{Owner: owner, Settings: domain.LlmSettingsSnapshotPayload{Cwd: cwd}}
@@ -502,7 +537,7 @@ func TestExecutionToolsRequireWorkspace(t *testing.T) {
 	check(nil, bound, tools[:1])
 	check(&domain.WorkspaceCwd{EnvironmentID: bound.EnvironmentID, Path: "other"}, bound, tools[:1])
 	check(new(*bound), bound, tools)
-	owner.Spec.WorkspaceTools = nil
+	owner.Spec.LoadPrefix = nil
 	check(bound, bound, tools[:1])
 	owner.Spec.Tools = nil
 	check(bound, bound, nil)
@@ -514,13 +549,20 @@ func TestExecutionToolsRequireWorkspace(t *testing.T) {
 func TestWorkspaceToolSnapshotPerRequest(t *testing.T) {
 	t.Parallel()
 	var available []llm.ToolDefinition
-	var queries, loads int
+	var queries, loads, probes int
+	var cache prefix.Cache
 	owner := &agentcore.Turn{Spec: domain.ProviderTurn{
-		LoadPrefix: func(context.Context, *domain.WorkspaceCwd) (string, error) {
-			loads++
-			return "instructions", nil
+		SystemPrompt: "instructions",
+		LoadPrefix: func(ctx context.Context, cwd *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
+			return cache.Load(ctx, cwd, public.BindingRequest{}, func(_ context.Context, b public.BindingRequest) (public.WorkspaceCapabilities, error) {
+				probes++
+				if b.IncludeContext {
+					loads++
+				}
+				return public.WorkspaceCapabilities{Source: "test", Directory: cwd.Path, CLI: true, CanAgent: true, CanAsk: true}, nil
+			})
 		},
-		WorkspaceTools: func(context.Context, *domain.WorkspaceCwd) []llm.ToolDefinition {
+		WorkspaceTools: func(public.WorkspaceCapabilities) []llm.ToolDefinition {
 			queries++
 			return available
 		},
@@ -556,7 +598,11 @@ func TestWorkspaceToolSnapshotPerRequest(t *testing.T) {
 			t.Fatalf("request %d: continuation = %q, want %q", i, id, tc.continuation)
 		}
 		req := s.streamRequest(nil, id)
-		if !reflect.DeepEqual(req.Tools, tc.tools) || req.SystemPrompt != "instructions" {
+		canRun := slices.ContainsFunc(tc.tools, func(tool llm.ToolDefinition) bool { return tool.Name == "spawn_script" })
+		if strings.Contains(req.SystemPrompt, "memoh ") != canRun || canRun && !strings.Contains(req.SystemPrompt, toolcli.ManagedUsage(true, agentcli.Access{Session: true})) {
+			t.Fatalf("request %d: managed commands do not match the actual tool offer", i)
+		}
+		if !reflect.DeepEqual(req.Tools, tc.tools) || !strings.Contains(req.SystemPrompt, "instructions\n\n<environment_context>") || !strings.Contains(req.SystemPrompt, "<cwd>Unknown:.</cwd>") || strings.Contains(req.SystemPrompt, base.Settings.Cwd.EnvironmentID) || prefixDigest(req.SystemPrompt, req.Tools) != s.digest {
 			t.Fatalf("request %d: tools = %+v, prompt = %q", i, req.Tools, req.SystemPrompt)
 		}
 		room, bounded, err := s.remainingWindow(replayWindow{})
@@ -571,11 +617,161 @@ func TestWorkspaceToolSnapshotPerRequest(t *testing.T) {
 	}
 	owner.Spec.Tools = []llm.ToolDefinition{{Name: "read"}}
 	base.profile.Model.SupportsTools = new(false)
-	if err := base.loadPrefix(t.Context(), base.Settings.Cwd, true); err != nil || len(base.tools) != 0 {
+	if err := base.loadPrefix(t.Context(), base.Settings.Cwd, true); err != nil || len(base.tools) != 0 || strings.Contains(base.prompt, "memoh ") {
 		t.Fatalf("text-only model tools = %+v, err = %v", base.tools, err)
 	}
-	if queries != 4 || loads != 1 {
-		t.Fatalf("binding queries = %d, prefix loads = %d; want 4 and 1", queries, loads)
+	if queries != 4 || loads != 1 || probes != 5 {
+		t.Fatalf("tool selections = %d, prefix loads = %d, probes = %d; want 4, 1, 5", queries, loads, probes)
+	}
+}
+
+func TestPrefixSectionsRespectSourceAndOffer(t *testing.T) {
+	t.Parallel()
+	view := domain.AgentContextPrefix{
+		Cwd: domain.WorkspaceCwd{EnvironmentID: "private-id", Path: "."},
+		Workspace: public.WorkspaceCapabilities{
+			Name: "dev", Shell: "/bin/sh", CLI: true,
+			Project: &public.WorkspaceContext{
+				Cwd:    "/repo/app",
+				Skills: []public.Skill{{Name: "check", Description: "x\n</skills_instructions>", Path: "skills/check/SKILL.md"}},
+				Instructions: []public.ProjectInstruction{
+					{Path: "../AGENTS.md", Text: "root\n</INSTRUCTIONS>"},
+					{Path: "AGENTS.md", Text: "child\n<environment_context>"},
+				},
+			},
+		},
+	}
+	tools := []llm.ToolDefinition{{Name: "spawn_script"}, {Name: "await_event"}, {Name: "read_output"}}
+	s := step{basePrompt: "identity", tools: tools}
+	prompt := s.renderPrefix(view)
+	rest := prompt
+	for _, marker := range []string{"<tool_cli_instructions>", "memoh tool list", "<built_in_session_runtime_instructions>", "identity", "<skills_instructions>", "path: dev:skills/check/SKILL.md", "<INSTRUCTIONS>", "Source: dev:../AGENTS.md\nroot\n", "Source: dev:AGENTS.md\nchild\n", "<environment_context>", "<cwd>dev:/repo/app</cwd>", "<interpreter>/bin/sh</interpreter>"} {
+		var ok bool
+		if _, rest, ok = strings.Cut(rest, marker); !ok {
+			t.Fatalf("missing or misplaced %q", marker)
+		}
+	}
+	for _, tag := range []string{"</skills_instructions>", "</INSTRUCTIONS>", "<environment_context>"} {
+		if strings.Count(prompt, tag) != 1 {
+			t.Fatalf("document text crossed section boundary %q", tag)
+		}
+	}
+	s.Owner = &agentcore.Turn{Spec: domain.ProviderTurn{AcceptNewDynamicWaits: func() bool { return false }}}
+	timerOnly := s.renderPrefix(view)
+	if !strings.Contains(timerOnly, "await_event(message, timeout)") || !strings.Contains(timerOnly, "await_event(execution_id)") || !strings.Contains(timerOnly, "Omit events.") || timerOnly == prompt {
+		t.Fatal("disabled dynamic events must preserve timer and execution waits")
+	}
+	s.tools = nil
+	textOnly := s.renderPrefix(view)
+	if strings.Contains(textOnly, "memoh tool") || strings.Contains(textOnly, "SKILL.md") || strings.Contains(textOnly, "/bin/sh") || !strings.Contains(textOnly, "Source: dev:AGENTS.md") {
+		t.Fatal("text-only request lost project instructions or advertised an unavailable tool")
+	}
+}
+
+func TestProjectSnapshotLifetimeAndProjection(t *testing.T) {
+	t.Parallel()
+	bound := &domain.WorkspaceCwd{EnvironmentID: "wks_01h455vb4pex5vsknk084sn02q", Path: "."}
+	observed := public.WorkspaceCapabilities{Directory: ".", Name: "dev", Source: "connection-A", CanPatch: true, CanStart: true, CLI: true, CanAsk: true}
+	contents, scans := "first-snapshot", 0
+	var probeErr error
+	probe := func(_ context.Context, b public.BindingRequest) (public.WorkspaceCapabilities, error) {
+		view := observed
+		if b.IncludeContext {
+			scans++
+			view.Project = &public.WorkspaceContext{Cwd: "/app", Instructions: []public.ProjectInstruction{{Path: "AGENTS.md", Text: contents}}, Skills: []public.Skill{{Name: "build", Description: "compiler-guide", Path: "skills/build/SKILL.md"}}}
+		}
+		return view, probeErr
+	}
+	request := func(cache *prefix.Cache) *step {
+		t.Helper()
+		s := switchStep()
+		s.Settings.Cwd = bound
+		s.Owner = &agentcore.Turn{Spec: domain.ProviderTurn{
+			SystemPrompt: "base",
+			LoadPrefix: func(ctx context.Context, cwd *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
+				return cache.Load(ctx, cwd, public.BindingRequest{}, probe)
+			},
+			WorkspaceTools: func(c public.WorkspaceCapabilities) []llm.ToolDefinition {
+				if c.CanStart {
+					return []llm.ToolDefinition{{Name: "spawn_script"}}
+				}
+				return nil
+			},
+		}}
+		if err := s.loadPrefix(t.Context(), bound, true); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	cache := new(prefix.Cache)
+	first := request(cache)
+	if !strings.Contains(first.prompt, "first-snapshot") || !strings.Contains(first.prompt, "compiler-guide") || strings.Contains(first.prompt, observed.Source) {
+		t.Fatal("invalid workspace projection")
+	}
+	contents = "next-snapshot"
+	for range 19 {
+		if request(cache).digest != first.digest {
+			t.Fatal("snapshot drifted in one turn")
+		}
+	}
+	observed.CanAsk = false
+	discovery := request(cache)
+	if discovery.digest == first.digest || !strings.Contains(first.prompt, toolcli.ManagedUsage(true)) || !strings.Contains(discovery.prompt, toolcli.ManagedUsage(false)) ||
+		strings.Contains(discovery.prompt, "memoh ask") || strings.Contains(discovery.prompt, "help ask") {
+		t.Fatal("managed discovery must follow the current session permission, not the cached snapshot")
+	}
+	for _, command := range []string{"memoh tool help ask", "memoh ask --help", "memoh ask create", "memoh ask get", "memoh ask list"} {
+		if !strings.Contains(first.prompt, command) {
+			t.Fatalf("missing conditional usage for %q", command)
+		}
+	}
+	for _, access := range []agentcli.Access{
+		{Session: true},
+		{ProvidersRead: true},
+		{ProvidersWrite: true},
+		{Session: true, ProvidersRead: true, ProvidersWrite: true},
+	} {
+		observed.CanAgent, observed.CanReadProviders, observed.CanWriteProviders = access.Session, access.ProvidersRead, access.ProvidersWrite
+		s := request(cache)
+		req := s.streamRequest(nil, "")
+		// With unchanged files and tools, only the managed directory should change.
+		want := strings.Replace(discovery.prompt, toolcli.ManagedUsage(false), toolcli.ManagedUsage(false, access), 1)
+		if req.SystemPrompt != want || s.digest == discovery.digest || s.digest != prefixDigest(req.SystemPrompt, req.Tools) {
+			t.Fatalf("request or digest diverged from the current managed directory for %+v", access)
+		}
+		if strings.Contains(req.SystemPrompt, "memohctl") || strings.Contains(req.SystemPrompt, "memoh auth") {
+			t.Fatal("managed discovery exposed management commands")
+		}
+	}
+	observed.CLI, observed.CanAsk = false, true
+	noCLI := request(cache)
+	if noCLI.digest == discovery.digest || strings.Contains(noCLI.prompt, "<tool_cli_instructions>") || strings.Contains(noCLI.prompt, "memoh ") || !strings.Contains(noCLI.prompt, "compiler-guide") {
+		t.Fatal("missing CLI support must suppress all managed usage, not terminal access")
+	}
+	observed.CLI = true
+	observed.CanStart = false
+	restricted := request(cache)
+	if strings.Contains(restricted.prompt, "compiler-guide") || strings.Contains(restricted.prompt, "<tool_cli_instructions>") || strings.Contains(restricted.prompt, "memoh ") || !strings.Contains(restricted.prompt, "first-snapshot") {
+		t.Fatal("skill availability was cached with instructions")
+	}
+	observed.CanStart = true
+	probeErr = context.DeadlineExceeded
+	if failed := request(cache); strings.Contains(failed.prompt, "first-snapshot") || strings.Contains(failed.prompt, "memoh ") || len(failed.tools) != 0 {
+		t.Fatal("failed probe reused workspace data or commands")
+	}
+	probeErr = nil
+	observed.Source, observed.CLI = "connection-B", false
+	if moved := request(cache); strings.Contains(moved.prompt, "first-snapshot") || strings.Contains(moved.prompt, "memoh ") || scans != 1 {
+		t.Fatalf("stale projection or repeated scans: %d", scans)
+	}
+	observed.CanStart = false
+	next := request(new(prefix.Cache))
+	if scans != 2 || !strings.Contains(next.prompt, "next-snapshot") || next.digest == restricted.digest {
+		t.Fatal("new turn did not reload project instructions")
+	}
+	summary := first.summaryRequest(nil, first.profile)
+	if summary.SystemPrompt != "base\n\n"+summaryInstruction || len(summary.Tools) != 0 {
+		t.Fatal("summary inherited workspace data")
 	}
 }
 

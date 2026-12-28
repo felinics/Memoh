@@ -599,6 +599,49 @@ import _ "github.com/felinics/memoh/v2/cli/memohcli"
 			wantRule: "rule_kernel_no_domain_imports",
 		},
 		{
+			name: "rule_kernel_no_domain_imports_rejects_tool_ipc_importing_agent_cli",
+			files: map[string]string{
+				"cli/clikit/toolipc/bad.go": `package toolipc
+import _ "github.com/felinics/memoh/v2/cli/agentcli"
+`,
+			},
+			wantRule: ruleKernelNoDomainImports,
+		},
+		{
+			name: "rule_no_dev_tool_imports_rejects_agent_cli_tooling",
+			files: map[string]string{
+				"cli/agentcli/internal/client/bad.go": `package client
+import _ "github.com/felinics/memoh/v2/server/tools/devsim/simlib"
+`,
+			},
+			wantRule: ruleNoDevToolImports,
+		},
+		{
+			name: "rule_agentcli_imports_allows_customer_clients_and_neutral_packages",
+			files: map[string]string{
+				"cli/agentcli/client.go": `package agentcli
+import (
+	_ "net/http"
+	_ "connectrpc.com/connect/v2"
+	_ "connectrpc.com/connect/v2/connecthttp"
+	_ "connectrpc.com/connect/v2/connectproto"
+	_ "google.golang.org/protobuf/proto"
+	_ "google.golang.org/protobuf/types/known/timestamppb"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
+	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1/llmrequestsv1connect"
+	_ "github.com/felinics/memoh/v2/cli/clikit"
+	_ "github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	_ "github.com/felinics/memoh/v2/server/kernel/httpclient"
+	_ "github.com/felinics/memoh/v2/server/kernel/httpkit"
+	_ "github.com/felinics/memoh/v2/server/kernel/typeid"
+)
+`,
+			},
+		},
+		{
 			name: "rule_kernel_no_domain_imports_allows_clikit_importing_clikit_subpackage",
 			files: map[string]string{
 				"cli/clikit/ok_self.go": `package clikit
@@ -745,6 +788,44 @@ func TestOK(t *testing.T) {
 				t.Fatalf("expected violation matching %q, got %v", tc.wantRule, got)
 			}
 		})
+	}
+}
+
+func TestAgentCLIRejectsNonCustomerImports(t *testing.T) {
+	t.Parallel()
+	for _, pkg := range []string{
+		ossModulePath + "/server/domains/agentsession/public",
+		ossModulePath + "/server/kernel/db",
+		ossModulePath + "/server/bootstrap",
+		ossModulePath + "/api/gen/go/memoh/iam/authz/v1",
+		ossModulePath + "/cli/toolcli",
+		"example.com/api/gen/go/admin/v1/adminv1connect",
+		"database/sql",
+		"github.com/jackc/pgx/v5/pgxpool",
+		"github.com/redis/go-redis/v9",
+		"github.com/redis/rueidis",
+		"github.com/redis/rueidis/rueidisotel",
+		"github.com/riverqueue/river",
+		"github.com/riverqueue/river/riverdriver/riverpgxv5",
+		"example.com/other/client",
+	} {
+		files := map[string]string{
+			"cli/agentcli/internal/client/unsafe_test.go": "package client\nimport _ \"" + pkg + "\"",
+		}
+		got, err := evaluateBoundaries(files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, violation := range got {
+			if violation.Rule == ruleAgentCLIImports {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected %s for %q, got %v", ruleAgentCLIImports, pkg, got)
+		}
 	}
 }
 

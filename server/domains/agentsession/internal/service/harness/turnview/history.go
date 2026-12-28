@@ -17,6 +17,10 @@ import (
 
 func AnchorContent(record domain.CommitRecord) op.ItemContent {
 	switch p := record.Payload.(type) {
+	case domain.AskUserAnsweredPayload:
+		if item, ok := p.HistoryAnswer(CustomerMessageID(record.SourceEventID)); ok {
+			return item
+		}
 	case domain.SchedulePayload:
 		// The firing source is internal, not a client command receipt.
 		return op.UserMessage{Text: p.Message}

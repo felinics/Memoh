@@ -145,7 +145,7 @@ syncRecovery(state, lease, controls, recovery, member, 0)
 notify(state, controls)
 `
 
-const readSnapshot = `
+const snapshotFields = `
 local current, cancel, phase, version, cancelID, cancelTarget, scope, cancelScope, cancelCommand,
   activeRevert, originTurn, activeTurn = unpack(
   redis.call("HMGET", state, "current", "cancel", "phase", "version", "cancel_id", "cancel_target",
@@ -171,8 +171,11 @@ local view = {
   activeTurn or "",
 }
 for _, value in ipairs(pending) do view[#view + 1] = value end
-return view
 `
+
+const readSnapshot = snapshotFields + `return view`
+
+const rejectedInputPhase = "input_failed"
 
 const consumeEntry = `
 local invalid = damaged == "envelope" or ARGV[12] == "` + public.CodeInvalidPayload + `"
@@ -219,7 +222,7 @@ return result
 `)
 
 var admission = rueidis.NewLuaScript(priorAdmission + `
-if conflict then return {} end
+if conflict and not (scope == "client" and ARGV[5] == "true" and original == digest) then return {} end
 if previous then return {consumed and "consumed" or "pending"} end
 return {"new", current or ""}
 `)
@@ -590,7 +593,7 @@ local rev = tonumber(ARGV[9]) or 0
 redis.call("DEL", lease)
 local more = redis.call("LLEN", controls) > 0
 if not more then
-  if not current and not isInternalTarget and clock == 0 and ARGV[5] ~= "" then redis.call("HSET", state, "phase", "failed") end
+  if not current and not isInternalTarget and clock == 0 and ARGV[5] ~= "" then redis.call("HSET", state, "phase", ARGV[13]) end
   redis.call("EXPIRE", state, ttl)
   redis.call("ZREM", recovery, member)
 else
@@ -677,30 +680,37 @@ func (c TurnControl) envelope(expected string) (string, string) {
 }
 
 func (s *TurnStore) Inspect(ctx context.Context, key TurnKey) (TurnSnapshot, error) {
-	return s.snapshot(ctx, key, inspect, nil)
+	view, _, err := s.snapshot(ctx, key, inspect, nil)
+	return view, err
 }
 
-func (s *TurnStore) snapshot(ctx context.Context, key TurnKey, script *rueidis.Lua, suffixes []string, args ...string) (TurnSnapshot, error) {
+func (s *TurnStore) snapshot(ctx context.Context, key TurnKey, script *rueidis.Lua, suffixes []string, args ...string) (TurnSnapshot, bool, error) {
+	var fresh bool
 	for {
 		reply := s.runSuffixes(ctx, key, script, suffixes, args...)
 		fields, err := reply.AsStrSlice()
 		if err != nil {
 			if code, codeErr := reply.AsInt64(); codeErr == nil && code < 0 {
 				_, statusErr := status(reply)
-				return TurnSnapshot{}, statusErr
+				return TurnSnapshot{}, false, statusErr
 			}
-			return TurnSnapshot{}, mapTurnErr(err)
+			return TurnSnapshot{}, false, mapTurnErr(err)
+		}
+		if script == sealForClose && len(fields) > 0 {
+			// A delivery recheck can repeat the script under the same lease.
+			fresh = fresh || fields[len(fields)-1] == "1"
+			fields = fields[:len(fields)-1]
 		}
 		view, err := decodeInspect(fields)
 		if err != nil || len(view.Pending) == 0 {
-			return view, err
+			return view, fresh && err == nil, err
 		}
 		stable, err := s.checkDeliveries(ctx, key, view)
 		if err != nil {
-			return TurnSnapshot{}, err
+			return TurnSnapshot{}, false, err
 		}
 		if stable {
-			return view, nil
+			return view, fresh, nil
 		}
 		// Ack already removed the exact entry. Only retry the read if a
 		// producer appended between the snapshot and the receipt check.
@@ -790,7 +800,8 @@ func (s *TurnStore) CheckAdmission(ctx context.Context, key TurnKey, c TurnContr
 		return AdmissionState{}, ErrTurnConflict
 	}
 	expected, digest := c.identity()
-	fields, err := s.runSuffixes(ctx, key, admission, c.suffixes(), expected, digest, c.MessageID, string(c.Scope.normalized())).AsStrSlice()
+	fields, err := s.runSuffixes(ctx, key, admission, c.suffixes(), expected, digest, c.MessageID,
+		string(c.Scope.normalized()), strconv.FormatBool(c.SessionScoped)).AsStrSlice()
 	if err != nil {
 		return AdmissionState{}, mapTurnErr(err)
 	}
@@ -885,7 +896,8 @@ func (s *TurnStore) AckAndInspect(ctx context.Context, l TurnLease, c TurnContro
 		streamStart = strconv.FormatInt(startCommitIndex, 10)
 	}
 	args = append(args, streamStart, strconv.FormatInt(target.RevertClock, 10), strconv.FormatInt(target.TurnClock, 10))
-	return s.snapshot(ctx, l.TurnKey, ack, c.suffixes(), args...)
+	view, _, err := s.snapshot(ctx, l.TurnKey, ack, c.suffixes(), args...)
+	return view, err
 }
 
 // CancelTurn records a target-fenced cancellation for a parked or active turn using the
@@ -1167,9 +1179,13 @@ func (s *TurnStore) Finish(ctx context.Context, l TurnLease, c TurnControl, resu
 	if err != nil {
 		return false, mapTurnErr(err)
 	}
+	phase := "failed"
+	if result.InputRejected {
+		phase = rejectedInputPhase
+	}
 	return status(s.runSuffixes(ctx, l.TurnKey, finish, c.suffixes(), l.Token, c.MessageID, string(c.Scope.normalized()),
 		strconv.FormatInt(result.Clock, 10), result.Code, result.Notice, retentionSeconds,
-		member, strconv.FormatInt(result.RevertClock, 10), strconv.FormatInt(c.Version, 10), c.Raw, strconv.FormatBool(c.Corrupted)))
+		member, strconv.FormatInt(result.RevertClock, 10), strconv.FormatInt(c.Version, 10), c.Raw, strconv.FormatBool(c.Corrupted), phase))
 }
 
 func decodeInspect(fields []string) (TurnSnapshot, error) {
@@ -1188,6 +1204,10 @@ func decodeInspect(fields []string) (TurnSnapshot, error) {
 		Phase:     fields[3],
 		Version:   version,
 		Pending:   decodePendingControls(fields[header:], version),
+	}
+	if view.Phase == rejectedInputPhase {
+		view.Phase = "failed"
+		view.InputRejected = true
 	}
 	if fields[10] != "" || fields[11] != "" || fields[12] != "" {
 		view.ActiveTarget, err = decodeActiveTarget(fields[10], fields[11], fields[12])

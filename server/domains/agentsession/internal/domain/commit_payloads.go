@@ -232,6 +232,10 @@ type PendingToolsSnapshotPayload struct {
 	// DispatchProof binds this snapshot's new dispatch to its issuing lease
 	// when the source key is reserved for execution lookup.
 	DispatchProof string `json:"dispatch_proof,omitzero"`
+	// StartInstanceID distinguishes the newly reserved start from bound siblings.
+	StartInstanceID string `json:"start_instance_id,omitzero"`
+	// StartRevertClock is absent on legacy reservations, distinct from revision zero.
+	StartRevertClock *int64 `json:"start_revert_clock,omitzero"`
 }
 
 // AskUserAnswer records a resolved answer or explicit dismissal on an AskUserEntry.
@@ -242,6 +246,8 @@ type AskUserAnswer struct {
 	AnsweredAt time.Time `json:"answered_at,omitzero"`
 	// ResolvedEpoch records the session revert_clock when the answer was recorded.
 	ResolvedEpoch int64 `json:"resolved_epoch,omitzero"`
+	// ExpectedTurnClock identifies the submitted turn, not the worker's turn.
+	ExpectedTurnClock int64 `json:"expected_turn_clock,omitzero"`
 }
 
 // AskUserEntry models one pending or answered ask-user form inside Snapshot.AskUser.
@@ -260,6 +266,8 @@ type AskUserEntry struct {
 	Answer *AskUserAnswer `json:"answer,omitzero"`
 	// CreatedAt optionally records when the form was created.
 	CreatedAt time.Time `json:"created_at,omitzero"`
+	// CreatedEpoch pins the creation command to its original history revision.
+	CreatedEpoch int64 `json:"created_epoch,omitzero"`
 	// Extra preserves unknown forward-compatible JSON fields across updates.
 	Extra jsontext.Value `json:",embed"`
 }
@@ -883,6 +891,9 @@ func (e AskUserEntry) Validate() error {
 	if e.AskID <= 0 {
 		return errors.New("agentcore: ask_user ask_id must be positive")
 	}
+	if e.CreatedEpoch < 0 {
+		return errors.New("agentcore: ask_user created_epoch must be non-negative")
+	}
 	if err := validateRequiredJSON("ask_user.questions", e.Questions); err != nil {
 		return err
 	}
@@ -899,16 +910,23 @@ func (e AskUserEntry) Validate() error {
 		}
 		return nil
 	case AskUserStatusAnswered:
-		if e.Answer == nil {
-			return errors.New("agentcore: answered ask_user entry requires answer")
-		}
-		if e.Answer.ResolvedEpoch < 0 {
-			return errors.New("agentcore: ask_user resolved_epoch must be non-negative")
-		}
-		return validateRequiredJSON("ask_user.answer.response", e.Answer.Response)
+		return validateAskAnswer(e.Answer)
 	default:
 		return fmt.Errorf("agentcore: invalid ask_user status %q", e.Status)
 	}
+}
+
+func validateAskAnswer(answer *AskUserAnswer) error {
+	if answer == nil {
+		return errors.New("agentcore: answered ask_user entry requires answer")
+	}
+	if answer.ResolvedEpoch < 0 {
+		return errors.New("agentcore: ask_user resolved_epoch must be non-negative")
+	}
+	if answer.ExpectedTurnClock < 0 {
+		return errors.New("agentcore: ask_user expected_turn_clock must be non-negative")
+	}
+	return validateRequiredJSON("ask_user.answer.response", answer.Response)
 }
 
 // CommitType returns CommitTypeSnapshotAskUser.

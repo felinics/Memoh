@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
@@ -31,6 +32,11 @@ var (
 type ScheduleTarget struct {
 	Tenant, Owner, Conversation uuid.UUID
 	Session                     public.SessionID
+	// Managed requests bind the execution and the revision that authorized it.
+	// Customer schedules themselves survive subsequent history reverts.
+	ExecutionID         string
+	ExpectedRevertClock *int64
+	ExpectedTurnClock   *int64
 }
 
 type ScheduleCandidate struct {
@@ -63,7 +69,13 @@ func (s *Store) lockScheduleTarget(ctx context.Context, tx db.Tx, target Schedul
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrScheduleNotFound
 	}
-	return clock, err
+	if err != nil {
+		return 0, err
+	}
+	if target.ExpectedRevertClock != nil && clock != *target.ExpectedRevertClock {
+		return 0, ErrTurnConflict
+	}
+	return clock, nil
 }
 
 func scheduleRecord(timer jobs.Timer, target ScheduleTarget, description, message string) domain.Schedule {
@@ -73,6 +85,20 @@ func scheduleRecord(timer jobs.Timer, target ScheduleTarget, description, messag
 	}
 }
 
+// Keep customer receipt bytes unchanged. A managed intent includes the original
+// optional turn precondition, not the turn observed on a later retry.
+func (target ScheduleTarget) changeIntent(change domain.ScheduleChange) ([]byte, error) {
+	if target.ExecutionID == "" {
+		return json.Marshal(change)
+	}
+	return json.Marshal(struct {
+		ExecutionID       string
+		RevertClock       *int64
+		ExpectedTurnClock *int64
+		Change            domain.ScheduleChange
+	}{target.ExecutionID, target.ExpectedRevertClock, target.ExpectedTurnClock, change})
+}
+
 // ChangeSchedule serializes receipts and occurrences on the target row. Consult the
 // receipt before the mutable definition, including on a replay after deletion.
 func (s *Store) ChangeSchedule(ctx context.Context, tx db.Tx, target ScheduleTarget, request uuid.UUID, change domain.ScheduleChange) (domain.Schedule, error) {
@@ -80,7 +106,7 @@ func (s *Store) ChangeSchedule(ctx context.Context, tx db.Tx, target ScheduleTar
 	if request == uuid.Nil() || change.Validate() != nil {
 		return result, domain.ErrScheduleChange
 	}
-	intent, err := json.Marshal(change)
+	intent, err := target.changeIntent(change)
 	if err != nil {
 		return result, domain.ErrScheduleChange
 	}
@@ -120,6 +146,12 @@ func (s *Store) ChangeSchedule(ctx context.Context, tx db.Tx, target ScheduleTar
 }
 
 func (s *Store) applySchedule(ctx context.Context, tx db.Tx, target ScheduleTarget, change domain.ScheduleChange) (domain.Schedule, error) {
+	// The target remains locked. Only a new mutation depends on the live turn.
+	if target.ExpectedTurnClock != nil {
+		if err := s.checkScheduleClocks(ctx, tx, target); err != nil {
+			return domain.Schedule{}, err
+		}
+	}
 	conn := raw.UnwrapTx(tx)
 	scope := target.scope()
 	switch change.Action {
@@ -158,6 +190,20 @@ func (s *Store) applySchedule(ctx context.Context, tx db.Tx, target ScheduleTarg
 	}
 }
 
+func (s *Store) checkScheduleClocks(ctx context.Context, r db.Reader, target ScheduleTarget) error {
+	current, err := s.GetSessionBaseline(ctx, r, target.Tenant, target.Session)
+	if err != nil {
+		return err
+	}
+	if !current.Exists || target.ExpectedRevertClock != nil && current.RevertClock != *target.ExpectedRevertClock {
+		return ErrTurnConflict
+	}
+	if target.ExpectedTurnClock != nil && current.TurnClock != *target.ExpectedTurnClock {
+		return apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session turn clock conflict")
+	}
+	return nil
+}
+
 func (s *Store) ListSchedules(ctx context.Context, r db.Reader, target ScheduleTarget, after *domain.ScheduleCursor, size int32) ([]domain.Schedule, error) {
 	limit, err := s.normalizePageLimit(size)
 	if err != nil {
@@ -165,6 +211,11 @@ func (s *Store) ListSchedules(ctx context.Context, r db.Reader, target ScheduleT
 	}
 	if size == s.maxPageSize+1 {
 		limit = size
+	}
+	if target.ExpectedRevertClock != nil || target.ExpectedTurnClock != nil {
+		if err = s.checkScheduleClocks(ctx, r, target); err != nil {
+			return nil, err
+		}
 	}
 	page, err := sessionTimers.List(ctx, r, target.scope(), (*jobs.TimerCursor)(after), limit)
 	if err != nil || len(page) == 0 {

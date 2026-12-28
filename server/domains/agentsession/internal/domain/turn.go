@@ -34,6 +34,13 @@ type LlmTurn interface {
 	ClearPending(ctx context.Context) (int64, error)
 }
 
+// AgentContextPrefix is a request view, not a history payload. The workspace
+// catalog consists of the single binding selected by this session.
+type AgentContextPrefix struct {
+	Cwd       WorkspaceCwd
+	Workspace public.WorkspaceCapabilities
+}
+
 // ProviderTurn supplies the turn owner's identity and transient context. The
 // provider, model, protocol and resume policy come from committed history.
 type ProviderTurn struct {
@@ -48,11 +55,12 @@ type ProviderTurn struct {
 	// AwaitTool supplies the default event/timer await_event definition when workspace
 	// execution wait support is not offered on the request.
 	AwaitTool *llm.ToolDefinition
-	// WorkspaceTools selects static definitions for one request, never for the turn.
-	WorkspaceTools func(context.Context, *WorkspaceCwd) []llm.ToolDefinition
-	// LoadPrefix assembles the complete instructions, AGENTS.md, skill and
-	// workspace catalogs and cwd once on first use. Nothing is persisted.
-	LoadPrefix func(context.Context, *WorkspaceCwd) (string, error)
+	// SystemPrompt is also used for summaries, which never need a workspace scan.
+	SystemPrompt string
+	// LoadPrefix projects the turn's cached documents onto a fresh binding probe.
+	LoadPrefix func(context.Context, *WorkspaceCwd) (AgentContextPrefix, error)
+	// WorkspaceTools selects definitions from the same observation as the prefix.
+	WorkspaceTools func(public.WorkspaceCapabilities) []llm.ToolDefinition
 	// ResolveMedia resolves storage keys in one tenant-scoped batch to data or public URLs.
 	ResolveMedia func(context.Context, uuid.UUID, []string) (map[string]string, error)
 	// AcceptNewDynamicWaits optionally reports whether newly issued dynamic await_event calls

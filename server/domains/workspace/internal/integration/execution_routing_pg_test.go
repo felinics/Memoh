@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"uuid"
 
@@ -93,12 +94,28 @@ func TestWorkspaceRoutingAuthorizesBothEntrypoints(t *testing.T) {
 	_, err = workspacev1connect.NewProcessControlServiceClient(terminalTestClient(edge, "removed")).SpawnProcess(ctx, request)
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 
+	for _, env := range []map[string]string{
+		{"Memohd_Tool_Socket": "x"},
+		{"memoh_token": "x"},
+		{"MEMOH_CONFIG": "x"},
+		{"MEMOH_PROFILE": "x"},
+		{"memoh_NO_PROFILE": "0"},
+		{"Path": "a", "PATH": "b"},
+	} {
+		request.Env = env
+		_, err = c.SpawnProcess(ctx, request)
+		rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+	}
 	peer.barrier(t)
+	request.Env = map[string]string{"MEMOH_SERVER": "https://example.org", "MEMOH_TENANT": "selected", "MEMOH_TEAM": "team"}
 	res, command := linkCommand(t, peer, func() (*pb.SpawnProcessResponse, error) { return c.SpawnProcess(ctx, request) })
 	wireID := command.GetExecutionId()
 	executionID, err := domain.ParseExecutionID(wireID)
 	if err != nil || wireID != executionID.String() || command.GetSpawn().GetSpec().GetScript() != request.GetScript() {
 		t.Fatal("unexpected command on the link", err)
+	}
+	if !slices.Equal(command.GetSpawn().GetSpec().GetEnv(), []string{"MEMOH_SERVER=https://example.org", "MEMOH_TEAM=team", "MEMOH_TENANT=selected"}) {
+		t.Fatal("explicit customer destination changed on the link")
 	}
 	stored := f.storedExecution(t, tenant, id, executionID)
 	run := cliStart(command)

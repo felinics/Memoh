@@ -31,6 +31,7 @@ type operation struct {
 	clientStart *agentsessionpublic.ExecutionRequest
 	file        *files.Request
 	clientPatch *agentsessionpublic.Invocation
+	contextRead bool
 	write       *process.WriteRequest
 	err         error
 }
@@ -54,6 +55,7 @@ func (call holderCall) operation(route shared.Route, revision int64) *operation 
 	op := &operation{access: call.Access, actorType: call.ActorType, route: route}
 	if file, ok := call.Payload.(holderFile); ok {
 		op.clientPatch = file.ClientPatch
+		op.contextRead = file.ContextRead
 	}
 	return op
 }
@@ -78,6 +80,9 @@ func (c *serverConn) operation(ctx context.Context, revision int64) *operation {
 func (c *serverConn) checkOperation(ctx context.Context, op *operation, sending bool) error {
 	if op.err != nil {
 		return op.err
+	}
+	if op.contextRead && (op.file == nil || !validContextRead(op.access, *op.file)) {
+		return shared.Forbidden()
 	}
 	if !sending || op.clientStart == nil && op.clientPatch == nil {
 		_, err := c.checkOperationTarget(ctx, op, sending)

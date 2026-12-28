@@ -74,6 +74,14 @@ func TestRejectedProgressDoesNotSuppressRecovery(t *testing.T) {
 	freshNote := progress
 	freshNote.ExpectedTurnClock = worker.session.TurnClock
 	followUp := store.TurnControl{MessageID: "next", ExpectedTurnClock: 1, Payload: `{"text":"follow up","predecessor":"user"}`}
+	create := store.TurnControl{MessageID: "ask", ExpectedTurnClock: 1, Payload: `{"command":{"kind":"create_ask","create_ask":{"expected_revert_clock":0,"form":{"questions":[{"id":"q","question":"Which region?"}]}}}}`}
+	answer := store.TurnControl{MessageID: "answer", ExpectedTurnClock: 1, Payload: `{"answer":{"ask_id":1,"expected_revert_clock":0,"expected_turn_clock":1,"response":{"answers":{"q":{"user_note":"North"}}}},"predecessor":"user"}`}
+	if askInput, system, err := turncontrol.DecodeTurnControl(create); err != nil || system || askInput.Command == nil || askInput.Command.Kind != turncontrol.CommandCreateAsk || askInput.Command.CreateAsk == nil {
+		t.Fatalf("expected a valid form creation: %v", err)
+	}
+	if answerInput, system, err := turncontrol.DecodeTurnControl(answer); err != nil || system || answerInput.Answer == nil || !answerInput.IsFollowUp() {
+		t.Fatalf("expected a valid follow-up answer: %v", err)
+	}
 	var in turncontrol.Input
 	if err := json.Unmarshal([]byte(progress.Payload), &in); err != nil || !worker.staleCommand(progress, in) {
 		t.Fatalf("expected stale progress: %v", err)
@@ -89,6 +97,8 @@ func TestRejectedProgressDoesNotSuppressRecovery(t *testing.T) {
 		{[]store.TurnControl{progress}, domain.ResumeReasonRecovery},
 		{[]store.TurnControl{freshNote}, domain.ResumeReasonRecovery},
 		{[]store.TurnControl{progress, followUp}, ""},
+		{[]store.TurnControl{create}, domain.ResumeReasonRecovery},
+		{[]store.TurnControl{create, answer}, ""},
 	} {
 		worker.mirror.Pending = tc.pending
 		m := &commentaryRecovery{}

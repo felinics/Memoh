@@ -22,6 +22,25 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 )
 
+func TestNewStoreUsesOnlyDirectorySettings(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	store, err := clikit.NewStore("sample-cli", func(key string) string {
+		switch key {
+		case "XDG_CONFIG_HOME":
+			return ""
+		case "HOME":
+			return home
+		default:
+			t.Fatalf("unexpected setting lookup: %s", key)
+			return ""
+		}
+	})
+	if err != nil || store.Path != filepath.Join(home, ".config", "sample-cli", "config.json") {
+		t.Fatalf("store=%v err=%v", store, err)
+	}
+}
+
 func TestStoreSaveLoadProfileHelpersAndAtomicity(t *testing.T) {
 	t.Parallel()
 

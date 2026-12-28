@@ -33,7 +33,11 @@ func AppendUserTx(
 	id, text string,
 	settings *domain.LlmSettingsSnapshotPayload,
 ) ([]domain.PendingToolCall, int64, error) {
-	commits := UserMessageCommits(id, text, settings)
+	return AppendInputTx(ctx, tx, st, current, UserMessageCommits(id, text, settings))
+}
+
+// AppendInputTx keeps the input, its snapshots and interrupted waits in one group.
+func AppendInputTx(ctx context.Context, tx db.Tx, st *store.Store, current domain.Session, commits []store.CommitInput) ([]domain.PendingToolCall, int64, error) {
 	if current.HeadCommitIndex > 0 {
 		settled, idx, handled, err := settleAwaitOnUserTx(ctx, tx, st, current, commits)
 		if err != nil || handled {
@@ -112,7 +116,8 @@ func AppendProgressTx(ctx context.Context, tx db.Tx, st *store.Store, current do
 	note.Message = domain.SanitizeTextForPostgres(note.Message)
 	group, err := st.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
 		TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(),
-		Commits: []store.CommitInput{{Payload: note, SourceEventID: domain.ProgressSourceID(id)}},
+		AllowClosedTurn: !current.TurnOpen,
+		Commits:         []store.CommitInput{{Payload: note, SourceEventID: domain.ProgressSourceID(id)}},
 	})
 	if err == nil && group.AlreadyCommitted && (len(group.Records) != 1 || group.Records[0].Payload != note) {
 		return apperr.FieldError(public.CodeInvalidInput, "invalid chat request", "message_id", apperr.ViolationConflict, "progress command already used for another note")

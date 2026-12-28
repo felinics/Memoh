@@ -46,6 +46,114 @@ func decodeBinding(b *operationsv1.Binding) (sessionpub.BindingRequest, bool) {
 	return req, tenantErr == nil && sessionErr == nil && workspaceErr == nil && req.Valid()
 }
 
+func encodeCapabilities(caps sessionpub.WorkspaceCapabilities, includeContext bool) *operationsv1.Capabilities {
+	if !includeContext && caps.Project != nil {
+		return nil
+	}
+	project, ok := encodeProject(caps.Project)
+	if !ok {
+		return nil
+	}
+	return &operationsv1.Capabilities{
+		CanStart:          caps.CanStart,
+		CanInspect:        caps.CanInspect,
+		CanReadOutput:     caps.CanReadOutput,
+		CanStop:           caps.CanStop,
+		CanWriteStdin:     caps.CanWriteStdin,
+		CanPatch:          caps.CanPatch,
+		Source:            caps.Source,
+		Directory:         caps.Directory,
+		Name:              caps.Name,
+		Shell:             caps.Shell,
+		Cli:               caps.CLI,
+		CanAsk:            caps.CLI && caps.CanAsk,
+		CanAgent:          caps.CLI && caps.CanAgent,
+		CanReadProviders:  caps.CLI && caps.CanReadProviders,
+		CanWriteProviders: caps.CLI && caps.CanWriteProviders,
+		Project:           project,
+	}
+}
+
+func decodeCapabilities(caps *operationsv1.Capabilities, includeContext bool) (sessionpub.WorkspaceCapabilities, bool) {
+	if !clean(caps) || (!includeContext && caps.GetProject() != nil) {
+		return sessionpub.WorkspaceCapabilities{}, false
+	}
+	project, ok := decodeProject(caps.GetProject())
+	if !ok {
+		return sessionpub.WorkspaceCapabilities{}, false
+	}
+	return sessionpub.WorkspaceCapabilities{
+		Source:            caps.GetSource(),
+		Directory:         caps.GetDirectory(),
+		Name:              caps.GetName(),
+		Shell:             caps.GetShell(),
+		CLI:               caps.GetCli(),
+		CanAsk:            caps.GetCli() && caps.GetCanAsk(),
+		CanAgent:          caps.GetCli() && caps.GetCanAgent(),
+		CanReadProviders:  caps.GetCli() && caps.GetCanReadProviders(),
+		CanWriteProviders: caps.GetCli() && caps.GetCanWriteProviders(),
+		Project:           project,
+		CanStart:          caps.GetCanStart(),
+		CanInspect:        caps.GetCanInspect(),
+		CanReadOutput:     caps.GetCanReadOutput(),
+		CanStop:           caps.GetCanStop(),
+		CanWriteStdin:     caps.GetCanWriteStdin(),
+		CanPatch:          caps.GetCanPatch(),
+	}, true
+}
+
+func encodeProject(p *sessionpub.WorkspaceContext) (*operationsv1.WorkspaceContext, bool) {
+	if p == nil {
+		return nil, true
+	}
+	if p.Cwd == "" {
+		return nil, false
+	}
+	wire := &operationsv1.WorkspaceContext{Cwd: p.Cwd, Incomplete: p.Incomplete}
+	if len(p.Instructions) > 0 {
+		wire.Instructions = make([]*operationsv1.ProjectInstruction, len(p.Instructions))
+		for i, item := range p.Instructions {
+			if item.Path == "" || item.Text == "" {
+				return nil, false
+			}
+			wire.Instructions[i] = &operationsv1.ProjectInstruction{Path: item.Path, Text: item.Text}
+		}
+	}
+	if len(p.Skills) > 0 {
+		wire.Skills = make([]*operationsv1.Skill, len(p.Skills))
+		for i, skill := range p.Skills {
+			if skill.Name == "" || skill.Description == "" || skill.Path == "" {
+				return nil, false
+			}
+			wire.Skills[i] = &operationsv1.Skill{Name: skill.Name, Description: skill.Description, Path: skill.Path}
+		}
+	}
+	return wire, true
+}
+
+func decodeProject(p *operationsv1.WorkspaceContext) (*sessionpub.WorkspaceContext, bool) {
+	if p == nil {
+		return nil, true
+	}
+	if !clean(p) || p.GetCwd() == "" {
+		return nil, false
+	}
+	out := &sessionpub.WorkspaceContext{Cwd: p.GetCwd(), Incomplete: p.GetIncomplete()}
+	for _, item := range p.GetInstructions() {
+		if !clean(item) || item.GetPath() == "" || item.GetText() == "" {
+			return nil, false
+		}
+		out.Instructions = append(out.Instructions, sessionpub.ProjectInstruction{Path: item.GetPath(), Text: item.GetText()})
+	}
+	for _, skill := range p.GetSkills() {
+		if !clean(skill) || skill.GetName() == "" || skill.GetDescription() == "" || skill.GetPath() == "" {
+			return nil, false
+		}
+		out.Skills = append(out.Skills, sessionpub.Skill{Name: skill.GetName(), Description: skill.GetDescription(), Path: skill.GetPath()})
+	}
+	return out, true
+}
+
 func encodeInvocation(i sessionpub.Invocation) *operationsv1.Invocation {
 	return &operationsv1.Invocation{
 		Binding:    encodeBinding(sessionpub.BindingRequest{TenantID: i.TenantID, SessionID: i.SessionID, WorkspaceID: i.WorkspaceID, WorkerFence: i.WorkerFence}),

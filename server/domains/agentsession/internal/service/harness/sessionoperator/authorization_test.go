@@ -13,12 +13,21 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
 func customerContext(ctx context.Context, tenant, actor uuid.UUID) context.Context {
 	return authctx.WithContext(ctx, authctx.AuthContext{
 		Plane: authctx.PlaneCustomer, CredentialKind: authctx.CredentialSession,
+		TenantID: tenant, ActorID: actor, Permissions: []authctx.Permission{public.PermChatUse},
+	})
+}
+
+func patContext(ctx context.Context, tenant, actor uuid.UUID) context.Context {
+	return authctx.WithContext(ctx, authctx.AuthContext{
+		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialPAT,
 		TenantID: tenant, ActorID: actor, Permissions: []authctx.Permission{public.PermChatUse},
 	})
 }
@@ -35,11 +44,19 @@ func TestDirectCallsRequireCurrentCustomer(t *testing.T) {
 		t.Fatal(err)
 	}
 	customer, _ := authctx.FromContext(ctx)
-	machine, staff, key, denied := customer, customer, customer, customer
-	machine.Plane, machine.CredentialKind = authctx.PlaneMachine, authctx.CredentialPAT
+	staff, staffPAT, machineKey, customerKey, machineUnknown, denied, suspended := customer, customer, customer, customer, customer, customer, customer
 	staff.Plane, staff.CredentialKind = authctx.PlaneStaff, authctx.CredentialStaffSession
-	key.CredentialKind = authctx.CredentialTenantAPIKey
+	staffPAT.Plane, staffPAT.CredentialKind = authctx.PlaneStaff, authctx.CredentialStaffPAT
+	machineKey.Plane, machineKey.CredentialKind = authctx.PlaneMachine, authctx.CredentialTenantAPIKey
+	customerKey.CredentialKind = authctx.CredentialTenantAPIKey
+	machineUnknown.Plane, machineUnknown.CredentialKind = authctx.PlaneMachine, ""
 	denied.Permissions = []authctx.Permission{public.PermProvidersRead}
+	suspended.TenantSuspended = true
+	suspended.Permissions = []authctx.Permission{public.PermProvidersRead}
+	patDenied := authctx.AuthContext{
+		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialPAT,
+		TenantID: tenant, ActorID: actor, Permissions: []authctx.Permission{public.PermProvidersRead},
+	}
 	for _, tc := range []struct {
 		name string
 		ctx  context.Context
@@ -47,20 +64,44 @@ func TestDirectCallsRequireCurrentCustomer(t *testing.T) {
 	}{
 		{"anonymous", t.Context(), authctx.CodeUnauthenticated},
 		{"staff", authctx.WithContext(t.Context(), staff), authctx.CodeWrongPlane},
-		{"machine", authctx.WithContext(t.Context(), machine), authctx.CodeCustomerOnly},
-		{"not a customer session", authctx.WithContext(t.Context(), key), authctx.CodeForbidden},
+		{"staff pat", authctx.WithContext(t.Context(), staffPAT), authctx.CodeWrongPlane},
+		{"pat with chat permission", patContext(t.Context(), tenant, actor), authctx.CodeCustomerOnly},
+		{"tenant api key on machine plane", authctx.WithContext(t.Context(), machineKey), authctx.CodeCustomerOnly},
+		{"not a customer session", authctx.WithContext(t.Context(), customerKey), authctx.CodeForbidden},
+		{"machine without credential kind", authctx.WithContext(t.Context(), machineUnknown), authctx.CodeCustomerOnly},
 		{"no chat permission", authctx.WithContext(t.Context(), denied), authctx.CodeForbidden},
+		{"pat without chat permission", authctx.WithContext(t.Context(), patDenied), authctx.CodeCustomerOnly},
+		{"suspended tenant without chat permission", authctx.WithContext(t.Context(), suspended), authctx.CodeTenantSuspended},
 		{"missing actor", customerContext(t.Context(), tenant, uuid.Nil()), authctx.CodeForbidden},
+		{"pat missing actor", patContext(t.Context(), tenant, uuid.Nil()), authctx.CodeCustomerOnly},
 		{"missing tenant", customerContext(t.Context(), uuid.Nil(), actor), authctx.CodeTenantRequired},
+		{"pat missing tenant", patContext(t.Context(), uuid.Nil(), actor), authctx.CodeCustomerOnly},
 		{"other tenant", customerContext(t.Context(), uuid.NewV7(), actor), authctx.CodeForbidden},
+		{"pat other tenant", patContext(t.Context(), uuid.NewV7(), actor), authctx.CodeCustomerOnly},
 		{"other actor", customerContext(t.Context(), tenant, uuid.NewV7()), authctx.CodeForbidden},
+		{"pat other actor", patContext(t.Context(), tenant, uuid.NewV7()), authctx.CodeCustomerOnly},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			kind := apperr.KindPermissionDenied
+			if tc.code == authctx.CodeUnauthenticated {
+				kind = apperr.KindUnauthenticated
+			}
 			check := func(err error) {
 				t.Helper()
-				_ = apperrtest.RequireCode(t, err, tc.code)
+				_ = apperrtest.RequireError(t, err, kind, tc.code)
 			}
-			for _, action := range []op.Command{&op.InputCommand{Text: "hello"}, &op.ResumeCommand{}, (*op.ConfigCommand)(nil)} {
+			for _, action := range []op.Command{
+				&op.InputCommand{Text: "hello"},
+				&op.AnswerCommand{},
+				&op.CreateAskCommand{},
+				&op.ProgressCommand{Text: "note"},
+				&op.ResumeCommand{},
+				&op.CompactCommand{Resume: true},
+				&op.CompactCommand{Resume: false},
+				&op.ConfigCommand{Model: "m", Resume: true},
+				&op.ConfigCommand{Model: "m", Resume: false},
+				(*op.ConfigCommand)(nil),
+			} {
 				admission, err := svc.SubmitControl(tc.ctx, op.Submission{
 					TenantID: tenant, ActorID: actor, ConversationID: conversation, MessageID: message, ExpectedTurnClock: 1, Action: action,
 				})
@@ -71,16 +112,24 @@ func TestDirectCallsRequireCurrentCustomer(t *testing.T) {
 			}
 			_, err := svc.WatchTurn(tc.ctx, tenant, actor, conversation, message, "", nil)
 			check(err)
+			_, err = svc.WatchTurn(tc.ctx, tenant, actor, conversation, message, "", func(op.Event) error { return nil })
+			check(err)
 			check(svc.StopTurn(tc.ctx, tenant, actor, conversation, message, nil))
+			check(svc.StopTurn(tc.ctx, tenant, actor, conversation, message, new("explicit failure")))
+			check(svc.StopTurnTarget(tc.ctx, tenant, actor, conversation, op.TurnTarget{TurnClock: 1}, nil))
 			_, err = svc.GetConversation(tc.ctx, tenant, actor, op.ConversationRequest{ConversationID: conversation})
 			check(err)
 			_, err = svc.GetChatWork(tc.ctx, tenant, actor, op.WorkRequest{ConversationID: conversation})
+			check(err)
+			pos := &public.CommitPos{CommitIndex: 1}
+			_, err = svc.GetChatWork(tc.ctx, tenant, actor, op.WorkRequest{ConversationID: conversation, First: pos, Last: pos})
 			check(err)
 			_, err = svc.Observer(tc.ctx, tenant, actor)
 			check(err)
 			_, err = o.ListConversations(tc.ctx, 1, "")
 			check(err)
 			check(o.Observe(tc.ctx, conversation, nil))
+			check(o.Observe(tc.ctx, conversation, func(op.Observation) error { return nil }))
 			_, err = o.State(tc.ctx, conversation)
 			check(err)
 			_, err = o.Index(tc.ctx, conversation, nil, nil, 1)
@@ -94,6 +143,79 @@ func TestDirectCallsRequireCurrentCustomer(t *testing.T) {
 			check(err)
 		})
 	}
+}
+
+func TestCustomerSessionReachesStorageAndCoordination(t *testing.T) {
+	t.Parallel()
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	conversation, message := uuid.NewV7().String(), uuid.NewV7().String()
+	pool := dbtest.NewFakeTransactor()
+	pool.InjectError = errors.New("reached storage past auth")
+	kr, err := crypto.NewKeyring("v1", []byte("test-cursor-sealer-key-32-bytes!"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealer, err := pagination.NewSealer(kr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var svc op.Service = New(pool, store.New(), nil, nil, nil).WithCursorSealer(sealer)
+	pos := &public.CommitPos{CommitIndex: 1}
+
+	ctx := customerContext(t.Context(), tenant, actor)
+	o, err := svc.Observer(ctx, tenant, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = o.ListConversations(ctx, 1, ""); !errors.Is(err, pool.InjectError) {
+		t.Fatalf("ListConversations: %v", err)
+	}
+	if _, err = o.State(ctx, conversation); !errors.Is(err, pool.InjectError) {
+		t.Fatalf("State: %v", err)
+	}
+	if _, err = o.Index(ctx, conversation, nil, nil, 1); !errors.Is(err, pool.InjectError) {
+		t.Fatalf("Index: %v", err)
+	}
+	q := op.HistoryRange{ConversationID: conversation}
+	if _, err = o.History(ctx, q, false, 1); !errors.Is(err, pool.InjectError) {
+		t.Fatalf("History: %v", err)
+	}
+	if _, _, err = o.Count(ctx, q); !errors.Is(err, pool.InjectError) {
+		t.Fatalf("Count: %v", err)
+	}
+	if _, _, err = o.Usage(ctx, q); !errors.Is(err, pool.InjectError) {
+		t.Fatalf("Usage: %v", err)
+	}
+	if _, err = svc.GetConversation(ctx, tenant, actor, op.ConversationRequest{ConversationID: conversation}); !errors.Is(err, pool.InjectError) {
+		t.Fatalf("GetConversation: %v", err)
+	}
+	if _, err = svc.GetChatWork(ctx, tenant, actor, op.WorkRequest{ConversationID: conversation, First: pos, Last: pos}); !errors.Is(err, pool.InjectError) {
+		t.Fatalf("GetChatWork: %v", err)
+	}
+
+	for _, action := range []op.Command{
+		&op.InputCommand{Text: "hello"},
+		&op.ProgressCommand{Text: "progress"},
+		&op.ResumeCommand{},
+		&op.CompactCommand{Resume: true},
+		&op.CompactCommand{Resume: false},
+		&op.ConfigCommand{Model: "m", Resume: true},
+		&op.ConfigCommand{Model: "m", Resume: false},
+		&op.AnswerCommand{},
+		&op.CreateAskCommand{},
+	} {
+		_, err = svc.SubmitControl(ctx, op.Submission{
+			TenantID: tenant, ActorID: actor, ConversationID: conversation, MessageID: message, ExpectedTurnClock: 1, Action: action,
+		})
+		_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+	}
+	err = o.Observe(ctx, conversation, func(op.Observation) error { return nil })
+	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+	_, err = svc.WatchTurn(ctx, tenant, actor, conversation, message, "", func(op.Event) error { return nil })
+	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+	_ = apperrtest.RequireCode(t, svc.StopTurn(ctx, tenant, actor, conversation, message, nil), public.CodeStoreFailed)
+	_ = apperrtest.RequireCode(t, svc.StopTurn(ctx, tenant, actor, conversation, message, new("explicit failure")), public.CodeStoreFailed)
+	_ = apperrtest.RequireCode(t, svc.StopTurnTarget(ctx, tenant, actor, conversation, op.TurnTarget{TurnClock: 1}, nil), public.CodeStoreFailed)
 }
 
 func TestDirectCallsRequireEmitterOrCommandBeforeIO(t *testing.T) {
@@ -131,6 +253,11 @@ func TestDirectCallsRequireEmitterOrCommandBeforeIO(t *testing.T) {
 		{1, (*op.CompactCommand)(nil), "action", apperr.ViolationRequired},
 		{1, (*op.ResumeCommand)(nil), "action", apperr.ViolationRequired},
 		{1, (*op.ProgressCommand)(nil), "action", apperr.ViolationRequired},
+		{1, (*op.CreateAskCommand)(nil), "action", apperr.ViolationRequired},
+		{1, &op.CreateAskCommand{}, "questions", apperr.ViolationInvalidFormat},
+		{1, (*op.AnswerCommand)(nil), "answers", apperr.ViolationInvalidFormat},
+		{1, &op.AnswerCommand{AskID: 1}, "answers", apperr.ViolationInvalidFormat},
+		{0, &op.AnswerCommand{AskID: 1, Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{"q": {Skipped: true}}}}, "answers", apperr.ViolationInvalidFormat},
 		{-1, &op.InputCommand{Text: "hello"}, "expected_turn_clock", apperr.ViolationMinValue},
 		{-1, &op.ResumeCommand{}, "expected_turn_clock", apperr.ViolationMinValue},
 		{0, &op.InputCommand{Text: "hello"}, "provider_id", apperr.ViolationInvalidFormat},
@@ -229,6 +356,12 @@ func TestConversationOwnerScopesDirectoryAndQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rows := []store.OwnedConversation{{ID: id, ConversationID: conversation, TurnClock: 1, TurnOpen: true}}
+	owner := observer{tenant: tenant, actor: actor}
+	items, err := owner.summaries(ctx, dbtest.FakeReader(), rows, false)
+	if err != nil || len(items) != 1 || items[0].ConversationID != conversation.String() || items[0].TurnClock != 1 || !items[0].TurnOpen || items[0].Preview != "" {
+		t.Fatalf("directory without previews: %+v, %v", items, err)
+	}
 	for _, o := range []observer{
 		{tenant: tenant, actor: uuid.NewV7()},
 		{tenant: uuid.NewV7(), actor: actor},
@@ -238,7 +371,9 @@ func TestConversationOwnerScopesDirectoryAndQueue(t *testing.T) {
 		if err != nil || otherID == id {
 			t.Fatalf("same conversation UUID under a different principal: %v, %v", otherID, err)
 		}
-		_, err = o.summaries(other, dbtest.FakeReader(), []store.OwnedConversation{{ID: id, ConversationID: conversation}})
+		_, err = o.summaries(other, dbtest.FakeReader(), rows, true)
+		_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+		_, err = o.summaries(other, dbtest.FakeReader(), rows, false)
 		_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
 	}
 }

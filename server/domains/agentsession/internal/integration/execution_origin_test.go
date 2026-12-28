@@ -30,7 +30,7 @@ type capabilityConnector struct {
 }
 
 func (capabilityConnector) WorkspaceCapabilities(context.Context, public.BindingRequest) (public.WorkspaceCapabilities, error) {
-	return public.WorkspaceCapabilities{CanStart: true, CanInspect: true, CanReadOutput: true, CanWriteStdin: true, CanStop: true, CanPatch: true}, nil
+	return public.WorkspaceCapabilities{Source: "test", Directory: "project", CanStart: true, CanInspect: true, CanReadOutput: true, CanWriteStdin: true, CanStop: true, CanPatch: true}, nil
 }
 
 // A zero-yield start settles without ever entering the execution wait index.
@@ -98,7 +98,7 @@ func TestSharedWorkspaceKeepsExecutionOriginInItsSession(t *testing.T) {
 		req := executionRequestFor(t, lease, call)
 		binding := public.BindingRequest{TenantID: tenant, SessionID: req.SessionID, WorkspaceID: req.WorkspaceID, WorkerFence: req.WorkerFence}
 		got, check, err := resolver.ResolveBinding(ctx, binding)
-		if err != nil || got != actor || check == nil {
+		if err != nil || got.ActorID != actor || check == nil {
 			t.Fatalf("resolve %s binding: got actor %v, want %v: %v", task, got, actor, err)
 		}
 		if err := check(ctx); err != nil {

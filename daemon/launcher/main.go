@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	usage      = "Usage: memoh-client version | update | tool <command> | daemon run|register|unregister|status"
+	usage      = "Usage: memoh-client version | update | daemon run|register|unregister|status"
+	toolUsage  = "Usage: memoh tool|ask|agent|session|provider|schedule <command>"
 	toolName   = "memoh" + suffix
 	clientName = "memoh-client" + suffix
 	serviceRun = "__service-run"
@@ -38,9 +39,18 @@ func run() int {
 		return failure("use the launcher in the private installation's bin directory")
 	}
 	_, toolShell := os.LookupEnv("MEMOHD_TOOL_SOCKET")
-	cmd, ok := parse(os.Args[1:], toolShell || filepath.Base(launcher) == toolName)
+	toolOnly := toolShell || filepath.Base(launcher) == toolName
+	if !toolOnly && len(os.Args) == 2 && (os.Args[1] == "--help" || os.Args[1] == "-h") {
+		_, _ = fmt.Fprintln(os.Stdout, usage)
+		return 0
+	}
+	cmd, ok := parse(os.Args[1:], toolOnly)
 	if !ok {
-		_, _ = fmt.Fprintln(os.Stderr, usage)
+		message := usage
+		if toolOnly {
+			message = toolUsage
+		}
+		_, _ = fmt.Fprintln(os.Stderr, message)
 		return 2
 	}
 	return cmd.launch(context.Background(), root, launcher)
@@ -83,13 +93,19 @@ func failure(message string) int {
 }
 
 func parse(args []string, toolOnly bool) (invocation, bool) {
-	if len(args) == 0 || (toolOnly && args[0] != "tool") {
+	if len(args) == 0 {
 		return invocation{}, false
 	}
 	cmd := invocation{args: args, localOnly: toolOnly}
+	if toolOnly {
+		return cmd, managedCommand(args)
+	}
 	switch args[0] {
-	case "tool":
+	case "tool", "ask":
+		cmd.localOnly = true
 		return cmd, true
+	case "--version":
+		return invocation{args: []string{"version"}}, len(args) == 1
 	case "version", "update":
 		return cmd, len(args) == 1
 	case "daemon":
@@ -101,10 +117,21 @@ func parse(args []string, toolOnly bool) (invocation, bool) {
 			cmd.localOnly = args[1] == serviceRun
 			return cmd, true
 		}
+		return invocation{}, false
 	case "--minimum-release":
 		return restart(args)
 	}
 	return invocation{}, false
+}
+
+func managedCommand(args []string) bool {
+	switch args[0] {
+	case "tool", "ask", "agent", "session", "provider", "schedule":
+		return true
+	case "--help", "-h":
+		return len(args) == 1
+	}
+	return false
 }
 
 func restart(args []string) (invocation, bool) {

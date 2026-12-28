@@ -421,6 +421,88 @@ func TestAgentCoreMigrationChecksAndForceRLSRoleMatrix(t *testing.T) {
 	}
 }
 
+func TestLeasedProgressCommitTimestamps(t *testing.T) {
+	t.Parallel()
+	_, pools, st := openTestEnv(t)
+	ctx := t.Context()
+	tenant, id := uuid.NewV7(), public.NewSessionID()
+	owner := st.WithLease("progress-owner")
+	start := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	closedAt := start.Add(2 * time.Minute)
+	noteAt := start.Add(3 * time.Minute)
+	if err := pools.App.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
+		if _, err := st.CreateSession(ctx, tx, store.CreateSessionParams{ID: id, TenantID: tenant, Now: start.Add(-time.Minute)}); err != nil {
+			return err
+		}
+		open, err := owner.BeginTurn(ctx, tx, store.BeginTurnParams{TenantID: tenant, SessionID: id, Now: start})
+		if err != nil {
+			return err
+		}
+		// AllowClosedTurn is permission, not evidence that the locked turn is closed.
+		params := store.AppendCommitGroupParams{
+			TenantID: tenant, SessionID: id, Fence: open.Fence(), AllowClosedTurn: true,
+			Commits: []store.CommitInput{{SourceEventID: "progress:active", Payload: domain.ProgressNotePayload{Message: "active"}}},
+			Now:     start.Add(time.Minute),
+		}
+		if _, err = owner.AppendCommitGroup(ctx, tx, params); err != nil {
+			return err
+		}
+		active, err := owner.GetSession(ctx, tx, tenant, id)
+		if err != nil {
+			return err
+		}
+		if !active.TurnOpen || !active.UpdatedAt.Equal(start) || active.CommitSeq != open.CommitSeq+1 || active.HeadCommitIndex != 1 {
+			t.Fatalf("intermediate commit: %+v", active)
+		}
+		if _, err = owner.StopTurn(ctx, tx, store.StopTurnParams{TenantID: tenant, SessionID: id, Fence: open.Fence(), Now: closedAt}); err != nil {
+			return err
+		}
+		baseline, err := owner.GetSessionBaseline(ctx, tx, tenant, id)
+		if err != nil {
+			return err
+		}
+		locked, err := owner.LockSessionMatchingBaseline(ctx, tx, tenant, id, baseline)
+		if err != nil {
+			return err
+		}
+		closed, err := owner.ClaimSessionLeaseLocked(ctx, tx, locked)
+		if err != nil {
+			return err
+		}
+		if closed.TurnOpen || !closed.UpdatedAt.Equal(closedAt) || closed.TurnClock != open.TurnClock {
+			t.Fatalf("lease claim after close: %+v", closed)
+		}
+		params.Commits = []store.CommitInput{{SourceEventID: "progress:idle", Payload: domain.ProgressNotePayload{Message: "idle"}}}
+		// The clocks are unchanged on a closed turn. The lease must still fence
+		// an earlier owner before either a fresh write or an idempotent replay.
+		stale := st.WithLease("displaced-owner")
+		for _, replay := range []bool{false, true} {
+			params.Now = noteAt
+			if replay {
+				params.Now = noteAt.Add(time.Minute)
+			}
+			if _, staleErr := stale.AppendCommitGroup(ctx, tx, params); !hasErrCode(staleErr, public.CodeClockConflict) {
+				t.Fatalf("stale idle progress replay=%t: %v", replay, staleErr)
+			}
+			group, appendErr := owner.AppendCommitGroup(ctx, tx, params)
+			if appendErr != nil {
+				return appendErr
+			}
+			current, readErr := owner.GetSession(ctx, tx, tenant, id)
+			if readErr != nil {
+				return readErr
+			}
+			if group.AlreadyCommitted != replay || group.CommitIndex != 2 || current.HeadCommitIndex != 2 ||
+				current.TurnOpen || current.TurnClock != closed.TurnClock || current.CommitSeq != closed.CommitSeq+1 || !current.UpdatedAt.Equal(noteAt) {
+				t.Fatalf("idle progress replay=%t: group=%+v session=%+v", replay, group, current)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 	ctx := t.Context()
 	_, pools, st := openTestEnv(t)

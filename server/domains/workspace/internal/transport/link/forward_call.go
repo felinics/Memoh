@@ -47,6 +47,7 @@ type (
 type holderFile struct {
 	Request     files.Request
 	ClientPatch *agentsessionpublic.Invocation
+	ContextRead bool
 }
 
 type holderReply struct {

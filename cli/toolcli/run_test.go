@@ -6,7 +6,11 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/agentcli"
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/cli/toolcli"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 func testCaller(origin, agentSessionID string) toolcli.Caller {
@@ -59,6 +63,151 @@ func TestToolListAndHelp(t *testing.T) {
 			if got := run(name+ending, "help", "--stdin"); got != want {
 				t.Fatalf("stdin changed help for %s", name)
 			}
+		}
+	}
+}
+
+func TestManagedDiscoveryMatchesInvocationCapabilities(t *testing.T) {
+	t.Parallel()
+	caller := agentCaller()
+	ask := func(context.Context, op.ManagedAskRequest) (op.ManagedAskResult, error) {
+		t.Fatal("discovery dispatched a question")
+		return op.ManagedAskResult{}, nil
+	}
+	invoke := func(context.Context, op.ManagedRequest) ([]byte, error) {
+		t.Fatal("discovery or a denied command reached the operator")
+		return nil, nil
+	}
+	all := agentcli.Access{Session: true, ProvidersRead: true, ProvidersWrite: true}
+	for _, tc := range []struct {
+		caller toolcli.Caller
+		access agentcli.Access
+		want   string
+	}{
+		{caller, all, `["agent","ask","help","list","provider","schedule","session"]`},
+		{caller, agentcli.Access{ProvidersRead: true}, `["ask","help","list","provider"]`},
+		{caller, agentcli.Access{}, `["ask","help","list"]`},
+		{testCaller("pat", ""), all, `["help","list"]`},
+		{testCaller("agent", caller.AgentSessionID), all, `["help","list"]`},
+	} {
+		run := func(args ...string) toolcli.Result {
+			return toolcli.RunManaged(t.Context(), tc.caller, args, nil, ask, tc.access, invoke)
+		}
+		if got := run("list", "--json"); got.ExitCode != 0 || string(got.Stdout) != tc.want+"\n" {
+			t.Fatal("directory did not match the current agent capabilities")
+		}
+		usage := string(run("--help").Stdout)
+		if tc.caller == caller && usage != toolcli.ManagedUsage(true, tc.access) {
+			t.Fatal("model projection and runtime help differ")
+		}
+		if tc.caller != caller && usage != toolcli.ManagedUsage(false) {
+			t.Fatal("unbound caller received managed help")
+		}
+		if !strings.Contains(tc.want, `"agent"`) && run("agent", "status").ExitCode != 77 {
+			t.Fatal("a hidden command was not denied")
+		}
+		if !strings.Contains(usage, "memoh provider test") && len(run("help", "provider", "test").Stdout) != 0 {
+			t.Fatal("help exposed an unavailable command")
+		}
+	}
+	if got := toolcli.RunManaged(t.Context(), caller, []string{"help"}, nil, ask, all, nil); string(got.Stdout) != toolcli.ManagedUsage(true) {
+		t.Fatal("missing command port changed the legacy ask surface")
+	}
+}
+
+func TestManagedDispatchRequiresOneCompleteReceipt(t *testing.T) {
+	t.Parallel()
+	caller := agentCaller()
+	access := agentcli.Access{Session: true}
+	id := uuid.NewV7().String()
+	args := []string{"agent", "submit", "--message-id", id, "--message", "private-input"}
+	unknown := apperr.New(apperr.KindDependency, op.CodeManagedAskOutcomeUnknown, "private-input")
+	denied := apperr.New(apperr.KindPermissionDenied, "forbidden", "private-input")
+	for _, tc := range []struct {
+		data string
+		err  error
+		code int
+	}{
+		{`{"accepted":true}`, nil, 0},
+		{`{"body":"private-input"}`, unknown, 69},
+		{`{"body":"private-input"}`, denied, 77},
+		{"", nil, 69},
+		{"{}\n{}", nil, 69},
+		{`{"data":"` + strings.Repeat("x", toolipc.MaxStream) + `"}`, nil, 69},
+	} {
+		calls := 0
+		got := toolcli.RunManaged(t.Context(), caller, args, nil, nil, access, func(_ context.Context, r op.ManagedRequest) ([]byte, error) {
+			calls++
+			if r.Path != "agent submit" || r.Target != "" || r.MessageID != id || r.Message != "private-input" || r.Clock != nil {
+				t.Fatal("wire arguments changed during parsing")
+			}
+			return []byte(tc.data), tc.err
+		})
+		if calls != 1 || got.ExitCode != tc.code || strings.Contains(string(got.Stderr), "private-input") {
+			t.Fatal("command was replayed or the failure was not sanitized")
+		}
+		if tc.code == 69 && string(got.Stderr) != "Command outcome unknown.\n" {
+			t.Fatal("an unconfirmed write was classified as unavailable")
+		}
+		if tc.code == 0 && string(got.Stdout) != tc.data+"\n" || tc.code != 0 && len(got.Stdout) != 0 {
+			t.Fatal("invalid command receipt")
+		}
+	}
+}
+
+func TestProbeReceiptDistinguishesNegativeFromUnknown(t *testing.T) {
+	t.Parallel()
+	const id = "llmp_01jqq5keq0f00b72qj1z9ar44e"
+	args := []string{"provider", "test", "--provider", id}
+	for _, tc := range []struct {
+		write bool
+		body  string
+		code  int
+	}{
+		{false, "", 77},
+		{true, `{"provider_id":"` + id + `","ok":true}`, 0},
+		{true, `{"provider_id":"` + id + `","ok":false}`, 1},
+		{true, `{"provider_id":"` + id + `"}`, 69},
+		{true, `{"provider_id":"` + id + `","ok":false,"detail":"private-input"}`, 69},
+	} {
+		calls := 0
+		access := agentcli.Access{ProvidersRead: true, ProvidersWrite: tc.write}
+		got := toolcli.RunManaged(t.Context(), agentCaller(), args, nil, nil, access, func(context.Context, op.ManagedRequest) ([]byte, error) {
+			calls++
+			return []byte(tc.body), nil
+		})
+		if got.ExitCode != tc.code || tc.write && calls != 1 || !tc.write && calls != 0 {
+			t.Fatal("provider probe was unauthorized, repeated or misclassified")
+		}
+		if tc.code == 69 && string(got.Stderr) != "Command outcome unknown.\n" {
+			t.Fatal("a missing probe receipt must not imply a negative probe")
+		}
+		if tc.code <= 1 && string(got.Stdout) != tc.body+"\n" || tc.code > 1 && len(got.Stdout) != 0 {
+			t.Fatal("probe output was not an exact verified receipt")
+		}
+	}
+}
+
+func TestManagedTimeoutRequiresAnEffectForUnknownOutcome(t *testing.T) {
+	t.Parallel()
+	id := uuid.NewV7().String()
+	access := agentcli.Access{Session: true, ProvidersRead: true, ProvidersWrite: true}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"agent", "status", "--check-message-id", id}, "Tool unavailable.\n"},
+		{[]string{"schedule", "list"}, "Tool unavailable.\n"},
+		{[]string{"provider", "list"}, "Tool unavailable.\n"},
+		{[]string{"agent", "stop", "--message-id", id}, "Command outcome unknown.\n"},
+		{[]string{"schedule", "delete", id, "--message-id", id}, "Command outcome unknown.\n"},
+		{[]string{"provider", "test", "--provider", "llmp_01jqq5keq0f00b72qj1z9ar44e"}, "Command outcome unknown.\n"},
+	} {
+		got := toolcli.RunManaged(t.Context(), agentCaller(), tc.args, nil, nil, access, func(context.Context, op.ManagedRequest) ([]byte, error) {
+			return nil, context.DeadlineExceeded
+		})
+		if got.ExitCode != 69 || len(got.Stdout) != 0 || string(got.Stderr) != tc.want {
+			t.Fatal("timeout did not preserve the command's effect classification")
 		}
 	}
 }

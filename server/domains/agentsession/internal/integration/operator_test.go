@@ -5,27 +5,35 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
 
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+
 	pb "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore/statemachine"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/sessionoperator"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
+	"github.com/felinics/memoh/v2/server/kernel/pagination/paginationtest"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
@@ -37,6 +45,8 @@ type openingGate struct {
 	db.TenantTransactor
 	started                 atomic.Bool
 	committed, ack, advance chan struct{}
+	modelCalls              atomic.Int32
+	lastRequest             atomic.Pointer[[]byte]
 }
 
 func openOperator(t *testing.T, ac authctx.AuthContext) (*agentsession.Module, *openingGate, func(), *op.InputCommand) {
@@ -58,7 +68,7 @@ func openOperator(t *testing.T, ac authctx.AuthContext) (*agentsession.Module, *
 		ack:              make(chan struct{}),
 		advance:          make(chan struct{}),
 	}
-	upstream := newMockResponsesProbeServer(t, gate.advance)
+	upstream := newMockResponsesProbeServer(t, gate)
 	module := func(pool *db.Pool, worker bool) *agentsession.Module {
 		t.Helper()
 		queue, err := jobs.NewEnqueuer(pool, jobs.WithSchema(wakeups.WakeupRiverSchema))
@@ -68,6 +78,7 @@ func openOperator(t *testing.T, ac authctx.AuthContext) (*agentsession.Module, *
 		deps := agentsession.Dependencies{
 			Pool: pool, Redis: cache, Worker: worker, HTTPClient: upstream.Client(),
 			WakeupConfig: wakeups, WakeupEnqueuer: queue,
+			CursorSealer: paginationtest.NewSealer(),
 		}
 		if worker {
 			deps.TenantTx = gate
@@ -209,6 +220,10 @@ func TestOperatorMemberRPC(t *testing.T) {
 	client := srv.ConnectClient()
 	chat := agentsessionv1connect.NewAgentChatServiceClient(client)
 	observer := agentsessionv1connect.NewAgentObservationServiceClient(client)
+	pat := authctxtest.Machine(ac.ActorID, ac.TenantID, authctx.CredentialPAT, public.PermChatUse, public.PermProvidersRead)
+	tokenServer := rpckittest.NewEdgeServer(t, api.RegisterBusiness, rpckittest.WithStaticAuth(pat))
+	patChat := agentsessionv1connect.NewAgentChatServiceClient(tokenServer.ConnectClient())
+	patObserver := agentsessionv1connect.NewAgentObservationServiceClient(tokenServer.ConnectClient())
 	streams := agentsessionv1connect.NewAgentStreamServiceClient(connector.ConnectClient())
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -216,6 +231,8 @@ func TestOperatorMemberRPC(t *testing.T) {
 	submit := func(req *pb.SubmitControlRequest) string {
 		t.Helper()
 		req.ConversationId, req.MessageId = conversation, uuid.NewV7().String()
+		_, denied := patChat.SubmitControl(ctx, req)
+		rpckittest.RequireCode(t, denied, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
 		got, err := chat.SubmitControl(ctx, req)
 		if err != nil || got.GetConversationId() != conversation || got.GetMessageId() != req.GetMessageId() {
 			t.Fatalf("admit %T: %v, %v", req.GetAction(), got, err)
@@ -244,6 +261,8 @@ func TestOperatorMemberRPC(t *testing.T) {
 	if state.GetActiveMessageId() != first || clock <= 0 {
 		t.Fatalf("unexpected opening: %v", state)
 	}
+	_, err = patChat.StopTurn(ctx, &pb.StopTurnRequest{ConversationId: conversation, MessageId: first})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
 	follow := submit(&pb.SubmitControlRequest{
 		ExpectedTurnClock: clock,
 		Action:            &pb.SubmitControlRequest_Input{Input: &pb.ChatInput{Text: "second"}},
@@ -282,12 +301,15 @@ func TestOperatorMemberRPC(t *testing.T) {
 	if owner, extra := watch(first, offset); owner.GetCompletedTurnClock() != clock || extra != "" {
 		t.Fatalf("resume owner: %v, offset %q", owner, extra)
 	}
-	before, err := chat.GetConversation(ctx, &pb.GetConversationRequest{ConversationId: conversation, CheckMessageIds: []string{first, follow}})
+	query := &pb.GetConversationRequest{ConversationId: conversation, CheckMessageIds: []string{first, follow}}
+	before, err := chat.GetConversation(ctx, query)
 	recorded := before.GetRecordedMessageIds()
 	if err != nil || before.GetState().GetTurnClock() != clock || before.GetState().GetTurnOpen() ||
 		len(recorded) != 2 || !slices.Contains(recorded, first) || !slices.Contains(recorded, follow) {
 		t.Fatalf("committed inputs: %v, %v", before, err)
 	}
+	checkConversationReads(ctx, t, api, ac, query, before)
+	checkPATConversationDenied(ctx, t, patChat, patObserver, query, before.GetState())
 	config := submit(&pb.SubmitControlRequest{
 		ExpectedTurnClock: clock,
 		Action:            &pb.SubmitControlRequest_Config{Config: &pb.ChatConfig{ServiceTier: new("default"), Resume: new(false)}},
@@ -304,6 +326,209 @@ func TestOperatorMemberRPC(t *testing.T) {
 	})
 	if err != nil || usage == nil || usage.GetRequestCount() != 0 {
 		t.Fatalf("configuration ran inference: %v, %v", usage, err)
+	}
+}
+
+func checkPATConversationDenied(
+	ctx context.Context, t *testing.T, chat agentsessionv1connect.AgentChatServiceClient, observer agentsessionv1connect.AgentObservationServiceClient,
+	query *pb.GetConversationRequest, state *pb.ConversationState,
+) {
+	t.Helper()
+	id := query.GetConversationId()
+	span := &pb.ConversationRange{ConversationId: id, ExpectedRevertClock: new(state.GetRevertClock()), UpToCommitIndex: new(state.GetHeadCommitIndex())}
+	_, err := chat.GetConversation(ctx, query)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = observer.ListConversations(ctx, &pb.ListConversationsRequest{})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = observer.GetConversationState(ctx, &pb.GetConversationStateRequest{ConversationId: id})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = observer.GetConversationIndex(ctx, &pb.GetConversationIndexRequest{ConversationId: id})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = observer.GetConversationHistory(ctx, &pb.GetConversationHistoryRequest{Range: span})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = observer.CountConversationHistory(ctx, &pb.CountConversationHistoryRequest{Range: span})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = observer.GetConversationUsage(ctx, &pb.GetConversationUsageRequest{ConversationId: id})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+}
+
+func checkConversationReads(ctx context.Context, t *testing.T, api *agentsession.Module, owner authctx.AuthContext, query *pb.GetConversationRequest, want *pb.GetConversationResponse) {
+	t.Helper()
+	srv := rpckittest.NewEdgeServer(t, api.RegisterBusiness, rpckittest.WithStaticAuth(owner))
+	chat := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
+	observer := agentsessionv1connect.NewAgentObservationServiceClient(srv.ConnectClient())
+	id := query.GetConversationId()
+	page, err := chat.GetConversation(ctx, query)
+	// Receipts are a set; history items retain their committed order.
+	slices.Sort(page.GetRecordedMessageIds())
+	slices.Sort(want.GetRecordedMessageIds())
+	if err != nil || !proto.Equal(page, want) {
+		t.Fatalf("conversation changed across interactive reads: %v, %v", page, err)
+	}
+	list, err := observer.ListConversations(ctx, &pb.ListConversationsRequest{})
+	if err != nil || len(list.GetItems()) != 1 || list.GetItems()[0].GetConversationId() != id {
+		t.Fatalf("conversation directory: %v, %v", list, err)
+	}
+	state, err := observer.GetConversationState(ctx, &pb.GetConversationStateRequest{ConversationId: id})
+	if err != nil || !proto.Equal(state.GetState(), want.GetState()) {
+		t.Fatalf("conversation state: %v, %v", state, err)
+	}
+	head := want.GetState().GetHeadCommitIndex()
+	index, err := observer.GetConversationIndex(ctx, &pb.GetConversationIndexRequest{ConversationId: id})
+	if err != nil || index.GetHeadCommitIndex() != head || len(index.GetItems()) == 0 {
+		t.Fatalf("conversation index: %v, %v", index, err)
+	}
+	span := &pb.ConversationRange{ConversationId: id, ExpectedRevertClock: new(index.GetRevertClock()), UpToCommitIndex: &head}
+	history, err := observer.GetConversationHistory(ctx, &pb.GetConversationHistoryRequest{Range: span})
+	if err != nil || history.GetHeadCommitIndex() != head || len(history.GetItems()) == 0 {
+		t.Fatalf("conversation history: %v, %v", history, err)
+	}
+	count, err := observer.CountConversationHistory(ctx, &pb.CountConversationHistoryRequest{Range: span})
+	if err != nil || count.GetHeadCommitIndex() != head || count.GetCount() < int64(len(history.GetItems())) {
+		t.Fatalf("conversation count: %v, %v", count, err)
+	}
+	usage, err := observer.GetConversationUsage(ctx, &pb.GetConversationUsageRequest{ConversationId: id})
+	if err != nil || usage.GetHeadCommitIndex() != head || usage.GetRequestCount() == 0 {
+		t.Fatalf("conversation usage: %v, %v", usage, err)
+	}
+	for _, other := range []authctx.AuthContext{
+		authctxtest.Customer(uuid.NewV7(), owner.TenantID, public.PermChatUse),
+		authctxtest.Customer(owner.ActorID, uuid.NewV7(), public.PermChatUse),
+	} {
+		otherSrv := rpckittest.NewEdgeServer(t, api.RegisterBusiness, rpckittest.WithStaticAuth(other))
+		otherClient := agentsessionv1connect.NewAgentObservationServiceClient(otherSrv.ConnectClient())
+		directory, err := otherClient.ListConversations(ctx, &pb.ListConversationsRequest{})
+		if err != nil || len(directory.GetItems()) != 0 {
+			t.Fatalf("unrelated customer directory: %v, %v", directory, err)
+		}
+		_, err = otherClient.GetConversationHistory(ctx, &pb.GetConversationHistoryRequest{Range: span})
+		rpckittest.RequireCode(t, err, connect.CodeNotFound, public.CodeSessionNotFound)
+	}
+}
+
+func TestWorkspaceConversationReaderScope(t *testing.T) {
+	t.Parallel()
+	_, pools, st := openTestEnv(t)
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	browser := authctxtest.WithCustomer(t.Context(), actor, tenant, public.PermChatUse, workspace.PermUse)
+	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
+	lease, opening := openWorkspaceSession(browser, t, pools.Worker, turns, tenant, actor, "start", false)
+	ackOpeningControl(browser, t, turns, lease, opening)
+	call := originRead(waitExecution)
+	previousHead := appendOriginCall(browser, t, pools.Worker, lease, call)
+	svc := sessionoperator.New(pools.App, st, turns, nil, nil).WithCursorSealer(paginationtest.NewSealer())
+	requireDenied := func(err error) {
+		t.Helper()
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+	}
+	_, err := svc.Observer(pat, tenant, actor)
+	requireDenied(err)
+	// Reuse the same observer to verify that each read uses its caller's credentials.
+	observer, err := svc.Observer(browser, tenant, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = observer.ListConversations(pat, 1, "")
+	requireDenied(err)
+	list, err := observer.ListConversations(browser, 1, "")
+	if err != nil || len(list.Items) != 1 {
+		t.Fatalf("workspace conversation directory: %+v, %v", list, err)
+	}
+	id := list.Items[0].ConversationID
+	query := op.ConversationRequest{ConversationID: id, CheckMessageIDs: []string{opening}}
+	wantTools := []op.ObservedTool{{InstanceID: call.InstanceID, Name: call.Name}}
+	_, err = svc.GetConversation(pat, tenant, actor, query)
+	requireDenied(err)
+	page, err := svc.GetConversation(browser, tenant, actor, query)
+	if err != nil || !slices.Equal(page.RecordedMessageIDs, query.CheckMessageIDs) || len(page.Items) == 0 ||
+		page.Items[0].Content != (op.UserMessage{MessageID: opening, Text: "start"}) {
+		t.Fatalf("visible input and receipt: %+v, %v", page, err)
+	}
+	_, err = observer.State(pat, id)
+	requireDenied(err)
+	state, err := observer.State(browser, id)
+	if err != nil || state.HistoryHead != page.State.HistoryHead {
+		t.Fatalf("state and history differ: %+v, %+v, %v", state, page.State, err)
+	}
+	for _, view := range []op.Observation{state, page.State} {
+		if !view.TurnOpen || view.ActiveMessageID != opening || !view.CanAppend || !slices.Equal(view.Tools, wantTools) {
+			t.Fatalf("interactive observation: %+v", view)
+		}
+	}
+	tool, ok := page.Items[len(page.Items)-1].Content.(op.Tool)
+	if !ok || tool.InstanceID != call.InstanceID || !strings.Contains(tool.ArgumentsJSON, waitExecution) {
+		t.Fatalf("interactive pending tool: %+v", page.Items)
+	}
+	span := op.HistoryRange{ConversationID: id, After: previousHead}
+	_, err = observer.History(pat, span, false, 1)
+	requireDenied(err)
+	history, err := observer.History(browser, span, false, 1)
+	if err != nil || len(history.Items) != 1 || history.Items[0].Message != nil || !slices.Equal(history.Items[0].Tools, wantTools) {
+		t.Fatalf("interactive pending record: %+v, %v", history, err)
+	}
+	_, err = observer.Index(pat, id, nil, nil, 10)
+	requireDenied(err)
+	index, err := observer.Index(browser, id, nil, nil, 10)
+	if err != nil || index.OpenPendingCount != 1 || index.HistoryHead != history.HistoryHead {
+		t.Fatalf("interactive index: %+v, %v", index, err)
+	}
+}
+
+func TestPATCannotControlWorkspaceBoundConversation(t *testing.T) {
+	t.Parallel()
+	_, pools, st := openTestEnv(t)
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	tenant, actor, conversation := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
+	session, err := turncontrol.SessionID(tenant, actor, conversation.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := authctxtest.WithCustomer(t.Context(), actor, tenant, public.PermChatUse, workspace.PermUse)
+	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
+	if err = pools.App.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
+		commits := statemachine.UserMessageCommits(uuid.NewV7().String(), "start", &domain.LlmSettingsSnapshotPayload{
+			ProviderID: llm.NewProviderID(), Model: "local", Protocol: llm.ProtocolResponses,
+			Cwd: &domain.WorkspaceCwd{EnvironmentID: workspace.NewWorkspaceID().String(), Path: "."},
+		})
+		current, _, createErr := st.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
+			ID: session, TenantID: tenant, ActorID: &actor, ConversationID: &conversation,
+		}, commits)
+		if createErr != nil {
+			return createErr
+		}
+		_, stopErr := st.StopTurn(ctx, tx, store.StopTurnParams{TenantID: tenant, SessionID: session, Fence: current.Fence()})
+		return stopErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wakes := 0
+	svc := sessionoperator.New(pools.App, st, turns, func(context.Context, domain.WakeupRequest) error {
+		wakes++
+		return nil
+	}, nil)
+	req := op.Submission{TenantID: tenant, ActorID: actor, ConversationID: conversation.String(), ExpectedTurnClock: 1}
+	for _, action := range []op.Command{
+		&op.InputCommand{Text: "next"}, &op.ResumeCommand{}, &op.CompactCommand{Resume: true},
+		&op.ConfigCommand{Model: "next", Resume: false}, &op.ProgressCommand{Text: "note"},
+	} {
+		req.Action, req.MessageID = action, uuid.NewV7().String()
+		if got, submitErr := svc.SubmitControl(pat, req); !hasErrCode(submitErr, authctx.CodeCustomerOnly) || got != (op.Admission{}) {
+			t.Fatalf("bound PAT %T: %+v, %v", action, got, submitErr)
+		}
+	}
+	// The owner can queue a note. Its receipt cannot authorize a PAT wakeup or cancellation.
+	if _, err = svc.SubmitControl(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if got, retryErr := svc.SubmitControl(pat, req); !hasErrCode(retryErr, authctx.CodeCustomerOnly) || got != (op.Admission{}) {
+		t.Fatalf("bound PAT retry: %+v, %v", got, retryErr)
+	}
+	if err = svc.StopTurn(pat, tenant, actor, req.ConversationID, req.MessageID, nil); !hasErrCode(err, authctx.CodeCustomerOnly) {
+		t.Fatalf("bound PAT cancellation: %v", err)
+	}
+	if wakes != 1 {
+		t.Fatalf("expected only the interactive admission to wake the worker, got %d wakeups", wakes)
 	}
 }
 

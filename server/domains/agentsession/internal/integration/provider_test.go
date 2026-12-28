@@ -12,6 +12,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore/statemachine"
+	turnprefix "github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/prefix"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -86,7 +87,7 @@ func seedProviderPGSession(t *testing.T, cfg llm.ProtocolConfig, model, prompt s
 			ProviderID: llm.NewProviderID(),
 			Protocol:   cfg.Protocol(),
 			Model:      model,
-			Cwd:        &domain.WorkspaceCwd{EnvironmentID: "env_local", Path: "/workspace"},
+			Cwd:        &domain.WorkspaceCwd{EnvironmentID: waitWorkspace, Path: "/workspace"},
 		},
 		lastIdx: 1,
 	}
@@ -143,17 +144,20 @@ func (s *providerPGSession) newModelStub(contextWindow int64, turns ...providerS
 
 func (s *providerPGSession) openProvider(
 	models llm.ModelResolver,
-	loadPrefix func(context.Context, *domain.WorkspaceCwd) (string, error),
+	configure func(*domain.ProviderTurn),
 ) domain.AgentStateMachine {
 	s.t.Helper()
 
-	prov, err := statemachine.New(domain.ProviderTurn{
-		TenantID:   s.tenantID,
-		SessionID:  s.sessionID,
-		Fence:      s.fence,
-		Tools:      []llm.ToolDefinition{{Name: "lookup", Parameters: jsontext.Value(`{"type":"object"}`)}},
-		LoadPrefix: loadPrefix,
-	}, s.pool, s.store, models, nil)
+	spec := domain.ProviderTurn{
+		TenantID:  s.tenantID,
+		SessionID: s.sessionID,
+		Fence:     s.fence,
+		Tools:     []llm.ToolDefinition{{Name: "lookup", Parameters: jsontext.Value(`{"type":"object"}`)}},
+	}
+	if configure != nil {
+		configure(&spec)
+	}
+	prov, err := statemachine.New(spec, s.pool, s.store, models, nil)
 	if err != nil {
 		s.t.Fatalf("bind test turn: %v", err)
 	}
@@ -365,7 +369,10 @@ func TestProviderCachedTurnResumesAfterAutoCompaction(t *testing.T) {
 	sess.readGroup(turn.RequestLLM(ctx, nil))
 	sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
 	before := sess.lastIdx
-	state, _ := sess.readGroup(turn.RequestLLM(ctx, nil))
+	state, group := sess.readGroup(turn.RequestLLM(ctx, nil))
+	if log, ok := group[domain.CommitTypeLogProviderRequest].(domain.ProviderRequestLogPayload); !ok || log.Retries != 0 {
+		t.Fatal("first dispatch in a new window inherited the old window's attempts")
+	}
 	if state.Stage != domain.StateStageCompletedSuccess || sess.lastIdx != before+2 || tx.writes != 4 || len(models.streamReqs) != 4 {
 		t.Fatalf("state=%s head=%d writes=%d streams=%d, want one summary and one final response", state.Stage, sess.lastIdx, tx.writes, len(models.streamReqs))
 	}
@@ -609,10 +616,18 @@ func TestAgentCoreProviderGeminiInteractionsTurn(t *testing.T) {
 		deltas      []llm.StreamEvent
 		baseIndex   int64
 	)
-	prov := sess.openProvider(models, func(_ context.Context, c *domain.WorkspaceCwd) (string, error) {
-		prefixLoads++
-		gotCwd = c
-		return prefix, nil
+	var cache turnprefix.Cache
+	prov := sess.openProvider(models, func(spec *domain.ProviderTurn) {
+		spec.SystemPrompt = prefix
+		spec.LoadPrefix = func(ctx context.Context, c *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
+			gotCwd = c
+			return cache.Load(ctx, c, public.BindingRequest{}, func(_ context.Context, b public.BindingRequest) (public.WorkspaceCapabilities, error) {
+				if b.IncludeContext {
+					prefixLoads++
+				}
+				return public.WorkspaceCapabilities{Directory: c.Path, Source: "test"}, nil
+			})
+		}
 	})
 	onDelta := func(head int64, ev llm.StreamEvent) error {
 		switch ev.(type) {
@@ -675,7 +690,7 @@ func TestAgentCoreProviderGeminiInteractionsTurn(t *testing.T) {
 	}
 
 	full := models.streamReqs[2]
-	if full.ContinuationID != "" || full.SystemPrompt != prefix || len(full.Input) != 3 {
+	if full.ContinuationID != "" || !strings.HasPrefix(full.SystemPrompt, prefix+"\n") || full.SystemPrompt != models.streamReqs[0].SystemPrompt || !strings.Contains(full.SystemPrompt, gotCwd.Path) || len(full.Input) != 3 {
 		t.Fatalf("full replay request = (cont=%q, prompt=%q, len=%d)", full.ContinuationID, full.SystemPrompt, len(full.Input))
 	}
 	wantUser := llm.MessageItem{Role: llm.RoleUser, Text: "check status"}
@@ -735,6 +750,31 @@ func TestAgentCoreProviderGeminiInteractionsTurn(t *testing.T) {
 	}
 }
 
+func TestAgentCoreProviderRetryRechecksPrefix(t *testing.T) {
+	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "gpt-test", "hello")
+	models := sess.newModelStub(8192,
+		providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusTooManyRequests, Retryable: true, Protocol: llm.ProtocolResponses}},
+		assistantStopTurn("final", llm.MessagePhaseFinal, "done", llm.Usage{}),
+	)
+	prov := sess.openProvider(models, func(spec *domain.ProviderTurn) {
+		spec.LoadPrefix = func(_ context.Context, cwd *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
+			view := domain.AgentContextPrefix{Cwd: *cwd}
+			if len(models.streamReqs) == 0 {
+				view.Workspace.Project = &public.WorkspaceContext{Cwd: "/first-target"}
+			}
+			return view, nil
+		}
+	})
+	_, group := sess.readGroup(prov.RequestLLM(t.Context(), nil))
+	log, ok := group[domain.CommitTypeLogProviderRequest].(domain.ProviderRequestLogPayload)
+	if !ok || log.Retries != 1 || len(models.streamReqs) != 2 || len(models.boundModels) != 2 {
+		t.Fatalf("retry accounting: %+v, %d dispatches, %d bindings", log, len(models.streamReqs), len(models.boundModels))
+	}
+	if !strings.Contains(models.streamReqs[0].SystemPrompt, "/first-target") || strings.Contains(models.streamReqs[1].SystemPrompt, "/first-target") {
+		t.Fatal("retry used stale context")
+	}
+}
+
 func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 	ctx := t.Context()
 	// ContextWindow=25 is smaller than prefix+tools+prompt (11+7+11=29) and
@@ -768,8 +808,8 @@ func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 			llm.Usage{InputTokens: new(int64(40)), OutputTokens: new(int64(6)), TotalTokens: new(int64(46))},
 		),
 	)
-	prov := sess.openProvider(models, func(context.Context, *domain.WorkspaceCwd) (string, error) {
-		return "System instructions and workspace catalog.", nil
+	prov := sess.openProvider(models, func(spec *domain.ProviderTurn) {
+		spec.SystemPrompt = "System instructions and workspace catalog."
 	})
 
 	// 1. Over budget with no consumable original history still issues one inference;
@@ -847,8 +887,8 @@ func TestAgentCoreProviderDisabledAutoAndSummaryModel(t *testing.T) {
 		Mode:         llm.CompactionStrategyDisabled,
 		SummaryModel: summaryModel,
 	}
-	prov := sess.openProvider(models, func(context.Context, *domain.WorkspaceCwd) (string, error) {
-		return "sys", nil
+	prov := sess.openProvider(models, func(spec *domain.ProviderTurn) {
+		spec.SystemPrompt = "sys"
 	})
 
 	if st1, _ := sess.readGroup(prov.RequestLLM(ctx, nil)); st1.Stage != domain.StateStageCompletedSuccess {

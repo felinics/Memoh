@@ -15,8 +15,10 @@ import (
 const (
 	// DefaultServerURL is the default customer-plane endpoint.
 	DefaultServerURL = "http://127.0.0.1:18080"
-	// AppName is the CLI binary and XDG configuration directory name.
-	AppName = "memoh"
+	// AppName is the customer management binary name.
+	AppName = "memohctl"
+	// Existing logins stay in the original XDG directory.
+	configDir = "memoh"
 
 	// FlagServer is the global flag name selecting the server base URL.
 	FlagServer = "server"
@@ -35,6 +37,8 @@ const (
 	EnvTeam = "MEMOH_TEAM"
 	// EnvProfile is the environment variable selecting a named configuration profile.
 	EnvProfile = "MEMOH_PROFILE"
+	// EnvNoProfile disables access to personal profiles in managed processes.
+	EnvNoProfile = "MEMOH_NO_PROFILE"
 	// EnvOutput is the environment variable selecting the default output format.
 	EnvOutput = "MEMOH_OUTPUT"
 	// EnvNoInput is the environment variable disabling interactive terminal prompts.
@@ -138,7 +142,10 @@ func (rt *Runtime) PollInterval() time.Duration { return rt.pollInterval }
 
 // Store opens the XDG multi-profile credential store for the customer CLI.
 func (rt *Runtime) Store(inv *clikit.Invocation) (*clikit.Store, error) {
-	return clikit.NewStore(AppName, inv.Getenv)
+	if inv.Getenv(EnvNoProfile) == "1" {
+		return nil, clikit.Configf("personal profiles are disabled by %s=1", EnvNoProfile)
+	}
+	return clikit.NewStore(configDir, inv.Getenv)
 }
 
 // ProfileName returns the explicitly selected profile name from flags or environment, or "".
@@ -164,16 +171,15 @@ func (rt *Runtime) TenantID(inv *clikit.Invocation, cfg *clikit.Config) string {
 // RPC constructs a configured ConnectRPC client for the current invocation.
 // When requireAuth is true and no token is configured, it returns a configuration error (exit 78).
 func (rt *Runtime) RPC(_ context.Context, inv *clikit.Invocation, requireAuth bool) (*clikit.RPC, error) {
-	store, err := rt.Store(inv)
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := store.Load()
+	cfg, err := rt.rpcConfig(inv)
 	if err != nil {
 		return nil, err
 	}
 	token := rt.Token(inv, cfg)
 	if requireAuth && token == "" {
+		if inv.Getenv(EnvNoProfile) == "1" {
+			return nil, clikit.ConfigWithHint("not signed in", "set "+EnvToken+" or pass --token")
+		}
 		return nil, clikit.ConfigWithHint(
 			"not signed in",
 			fmt.Sprintf("run '%s auth login' or set %s", AppName, EnvToken),
@@ -184,11 +190,7 @@ func (rt *Runtime) RPC(_ context.Context, inv *clikit.Invocation, requireAuth bo
 
 // PublicRPC constructs an unauthenticated ConnectRPC client targeting the resolved server.
 func (rt *Runtime) PublicRPC(_ context.Context, inv *clikit.Invocation) (*clikit.RPC, error) {
-	store, err := rt.Store(inv)
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := store.Load()
+	cfg, err := rt.rpcConfig(inv)
 	if err != nil {
 		return nil, err
 	}
@@ -202,10 +204,22 @@ func (rt *Runtime) NewRPCWith(inv *clikit.Invocation, baseURL, token, tenantID s
 		headers[httpkit.DefaultTenantHeader] = tenantID
 	}
 	return inv.NewRPC(clikit.ClientConfig{
-		BaseURL:   baseURL,
-		Token:     token,
-		Headers:   headers,
-		UserAgent: AppName + "/" + rt.version,
-		Transport: rt.transport,
+		BaseURL:    baseURL,
+		Token:      token,
+		Headers:    headers,
+		UserAgent:  AppName + "/" + rt.version,
+		HTTPClient: &http.Client{Transport: rt.transport, Timeout: time.Minute},
 	})
+}
+
+// Managed requests can use explicit connection settings but cannot select a profile.
+func (rt *Runtime) rpcConfig(inv *clikit.Invocation) (*clikit.Config, error) {
+	if inv.Getenv(EnvNoProfile) == "1" && rt.ProfileName(inv) == "" {
+		return &clikit.Config{}, nil
+	}
+	store, err := rt.Store(inv)
+	if err != nil {
+		return nil, err
+	}
+	return store.Load()
 }

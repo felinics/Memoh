@@ -6,6 +6,7 @@ import (
 	agentsessionpublic "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	files "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/filesystem"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
 
 func validPatchDispatch(e agentsessionpublic.Invocation, access shared.ForwardAccess, r files.Request) bool {
@@ -13,12 +14,25 @@ func validPatchDispatch(e agentsessionpublic.Invocation, access shared.ForwardAc
 		access.ValidClientScope() && access.Revision == r.AccessRevision && access.Tenant == e.TenantID
 }
 
+func validContextRead(access shared.ForwardAccess, r files.Request) bool {
+	return access.ValidClientScope() && access.Revision == r.AccessRevision && r.ValidContextRead()
+}
+
 // An incomplete connector request must not fall back to customer authority.
 func (c *serverConn) fileOperation(ctx context.Context, r files.Request) *operation {
-	if r.ClientPatch == nil && r.ClientAccess == (shared.ForwardAccess{}) {
+	if !r.ContextRead && r.ClientPatch == nil && r.ClientAccess == (shared.ForwardAccess{}) {
 		return c.operation(ctx, r.AccessRevision)
 	}
-	if c.entry == nil || r.ClientPatch == nil {
+	if c.entry == nil {
+		return &operation{err: shared.Forbidden()}
+	}
+	if r.ContextRead {
+		if _, login := authctx.FromContext(ctx); login || r.ClientAccess.Tenant != c.entry.TenantID || !validContextRead(r.ClientAccess, r) {
+			return &operation{err: shared.Forbidden()}
+		}
+		return &operation{access: r.ClientAccess, route: c.entry.Route(), contextRead: true}
+	}
+	if r.ClientPatch == nil {
 		return &operation{err: shared.Forbidden()}
 	}
 	invocation := *r.ClientPatch
