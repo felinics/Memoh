@@ -58,30 +58,32 @@ type AllInOneAgentWorkerConfig struct {
 
 // AgentWorkerConfig is the least-privilege startup configuration for dedicated AgentCore wakeup worker processes.
 type AgentWorkerConfig struct {
-	Env         string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
-	CellID      string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
-	Security    SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
-	Telemetry   telemetry.Config          `json:"telemetry" doc:"Structured logging and OpenTelemetry tracing configuration"`
-	Diagnostics httpkit.DiagnosticsConfig `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
-	ProbeHTTP   httpkit.ServerConfig      `json:"probe_http" doc:"Kubernetes /healthz and /readyz HTTP probe listener (:18091)"`
-	DB          db.PoolConfig             `json:"db" doc:"Dedicated PostgreSQL connection pool (role_worker) for AgentCore session wakeups and turn execution"`
-	Redis       redis.Config              `json:"redis" doc:"Required Redis/Valkey multiplexed client configuration for AgentCore turn control and lease state"`
-	AgentWorker AgentWorkerSettings       `json:"agent_worker" doc:"Isolated AgentCore River wakeup concurrency, timeout, polling, and drain configuration (fixed agentcore_jobs schema)"`
-	AgentEvents AgentEventsConfig         `json:"agent_events,omitzero" doc:"Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false)"`
-	LLMRequests agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
+	WorkspaceOperations WorkspaceOperationsConfig `json:"workspace_operations,omitzero" doc:"Dedicated connector for workspace operations; omit to disable remote execution"`
+	Env                 string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
+	CellID              string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
+	Security            SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
+	Telemetry           telemetry.Config          `json:"telemetry" doc:"Structured logging and OpenTelemetry tracing configuration"`
+	Diagnostics         httpkit.DiagnosticsConfig `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
+	ProbeHTTP           httpkit.ServerConfig      `json:"probe_http" doc:"Kubernetes /healthz and /readyz HTTP probe listener (:18091)"`
+	DB                  db.PoolConfig             `json:"db" doc:"Dedicated PostgreSQL connection pool (role_worker) for AgentCore session wakeups and turn execution"`
+	Redis               redis.Config              `json:"redis" doc:"Required Redis/Valkey multiplexed client configuration for AgentCore turn control and lease state"`
+	AgentWorker         AgentWorkerSettings       `json:"agent_worker" doc:"Isolated AgentCore River wakeup concurrency, timeout, polling, and drain configuration (fixed agentcore_jobs schema)"`
+	AgentEvents         AgentEventsConfig         `json:"agent_events,omitzero" doc:"Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false)"`
+	LLMRequests         agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
 }
 
 // AgentWorkerDeps carries live runtime handles injected by dedicated agent-worker or all-in-one entrypoints.
 type AgentWorkerDeps struct {
-	Pool              *db.Pool
-	AgentEventsPool   *db.Pool
-	ScanTimersAsOwner bool
-	Redis             *redis.Client
-	Logger            *slog.Logger
-	MeterProvider     metric.MeterProvider
-	TracerProvider    trace.TracerProvider
-	Now               func() time.Time
-	Extension         sessionspi.Extension
+	WorkspaceOperations sessionpub.WorkspaceOperations
+	Pool                *db.Pool
+	AgentEventsPool     *db.Pool
+	ScanTimersAsOwner   bool
+	Redis               *redis.Client
+	Logger              *slog.Logger
+	MeterProvider       metric.MeterProvider
+	TracerProvider      trace.TracerProvider
+	Now                 func() time.Time
+	Extension           sessionspi.Extension
 }
 
 // AgentWorkerAssembly holds the isolated AgentCore worker module, River base settings, and closable container.
@@ -238,6 +240,7 @@ func (c AgentWorkerConfig) Validate() error {
 		c.DB.Validate(),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
 		c.AgentWorker.validate(c.LLMRequests.WakeupMaxAttempts),
+		c.WorkspaceOperations.Validate(c.Env),
 		c.AgentEvents.ValidateEnv(c.Env, isDev, strictTLS),
 		ValidateDistinctPostgresDSNs("db.dsn", c.DB.DSN, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
 		validateSlotPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.AgentWorker.WakeupConfig().WorkerSlots(c.AgentEvents.Enabled)),
@@ -284,11 +287,21 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 		}
 	}
 
+	if deps.WorkspaceOperations == nil {
+		resolvedCfg.WorkspaceOperations.Env = resolvedCfg.Env
+		deps.WorkspaceOperations, err = NewWorkspaceOperations(resolvedCfg.WorkspaceOperations)
+		if err != nil {
+			return nil, fmt.Errorf("bootstrap: configure client connector: %w", err)
+		}
+	} else if resolvedCfg.WorkspaceOperations != (WorkspaceOperationsConfig{}) {
+		return nil, errors.New("bootstrap: cannot combine local and remote workspace operations")
+	}
 	var agentEventsPool *db.Pool
 	if resolvedCfg.AgentEvents.Enabled {
 		agentEventsPool = deps.AgentEventsPool
 	}
 	sessionMod, err := assembleAgentSession(resolvedCfg.LLMRequests, agentsession.Dependencies{
+		WorkspaceOperations:   deps.WorkspaceOperations,
 		Pool:                  deps.Pool,
 		AgentEventsPool:       agentEventsPool,
 		ScanTimersAsOwner:     deps.ScanTimersAsOwner,

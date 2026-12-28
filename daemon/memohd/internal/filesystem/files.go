@@ -14,9 +14,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/felinics/memoh/v2/server/domains/workspace/public/patch"
 )
 
 const (
@@ -35,13 +36,14 @@ const (
 	Chmod        Action = "chmod"
 	Readlink     Action = "readlink"
 	Canonicalize Action = "canonicalize"
+	ApplyPatch   Action = "apply_patch"
 	MaxBytes            = 1 << 20
 	maxEntries          = 4096
 )
 
 var (
 	ErrLimit    = errors.New("filesystem: request limit exceeded")
-	ErrConflict = errors.New("filesystem: revision changed")
+	ErrConflict = errors.New("filesystem: file or directory changed")
 	ErrUnknown  = errors.New("filesystem: outcome unknown")
 )
 
@@ -49,13 +51,13 @@ var (
 type Action string
 
 type Request struct {
-	Action                              Action
-	Directories                         []string
-	Path, Destination, Expected, Cursor string
-	Mode                                fs.FileMode
-	Data                                []byte
-	Offset                              int64
-	Limit                               int32
+	Action                    Action
+	Directories               []string
+	Path, Destination, Cursor string
+	Mode                      fs.FileMode
+	Data                      []byte
+	Offset                    int64
+	Limit                     int32
 }
 
 type Entry struct {
@@ -70,10 +72,11 @@ type Result struct {
 	Info                       Entry
 	Entries                    []Entry
 	Revision, NextCursor, Path string
+	Patch                      *patch.Result
 }
 
-// Files pins the authorized directory. Operations are serialized so revision
-// checks order daemon writes. External writers can still race a replacement.
+// Files pins the authorized directory and serializes daemon operations.
+// External writers can still race a replacement.
 type Files struct {
 	root    *os.Root
 	base    string
@@ -107,7 +110,7 @@ func Open(base, state, workdir, profile string) (*Files, error) {
 	}
 	f := &Files{root: root, base: path, gate: make(chan struct{}, 1)}
 	// Support absolute paths through an alias only while it names the same root.
-	if abs, err := filepath.Abs(base); err == nil && abs != path && f.sameRoot(abs) {
+	if abs, err := filepath.Abs(base); err == nil && abs != path && f.checkRoot(abs) == nil {
 		f.alias = abs
 	}
 	f.cwd = path
@@ -144,6 +147,22 @@ func physicalDirectory(name string) (string, fs.FileInfo, error) {
 	path, err := filepath.Abs(resolved)
 	if err != nil {
 		return "", nil, err
+	}
+	// EvalSymlinks can leave a Windows junction in the path. Walking its
+	// textual parents would then miss the target's state directory.
+	if isWindows {
+		for dir := path; ; dir = filepath.Dir(dir) {
+			info, statErr := os.Lstat(dir)
+			if statErr != nil {
+				return "", nil, statErr
+			}
+			if info.Mode().Type() != fs.ModeDir {
+				return "", nil, fs.ErrPermission
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
 	}
 	current, err := os.Stat(path)
 	if err != nil || !os.SameFile(initial, current) {
@@ -223,14 +242,8 @@ func outside(path string, excluded fs.FileInfo) error {
 
 // Base refuses a replaced project before resolving a command or file path.
 func (f *Files) Base() (string, error) {
-	if !f.sameRoot(f.base) {
+	if err := f.checkBase(); err != nil {
 		return "", fs.ErrPermission
-	}
-	if f.cwdInfo != nil {
-		now, info, err := physicalDirectory(f.cwd)
-		if err != nil || now != f.cwd || !os.SameFile(info, f.cwdInfo) {
-			return "", fs.ErrPermission
-		}
 	}
 	return f.cwd, nil
 }
@@ -239,12 +252,6 @@ func (f *Files) Close() error { return f.root.Close() }
 
 // Do executes one bounded request. A canceled waiter cannot later start a write.
 func (f *Files) Do(ctx context.Context, r Request) (Result, error) {
-	select {
-	case f.gate <- struct{}{}:
-		defer func() { <-f.gate }()
-	case <-ctx.Done():
-		return Result{}, ctx.Err()
-	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -254,6 +261,13 @@ func (f *Files) Do(ctx context.Context, r Request) (Result, error) {
 	if r.Offset < 0 || r.Limit < 0 || r.Mode != r.Mode.Perm() {
 		return Result{}, fs.ErrInvalid
 	}
+	if r.Action == ApplyPatch {
+		return f.applyPatch(ctx, r)
+	}
+	if err := f.acquire(ctx); err != nil {
+		return Result{}, err
+	}
+	defer func() { <-f.gate }()
 	if _, err := f.Base(); err != nil {
 		return Result{}, err
 	}
@@ -264,13 +278,53 @@ func (f *Files) Do(ctx context.Context, r Request) (Result, error) {
 	return f.execute(ctx, name, r)
 }
 
-func (f *Files) sameRoot(name string) bool {
+// Keep identity changes distinct from access failures when rechecking a queued patch.
+func (f *Files) checkBase() error {
+	if err := f.checkRoot(f.base); err != nil {
+		return err
+	}
+	if f.cwdInfo == nil {
+		return nil
+	}
+	now, info, err := physicalDirectory(f.cwd)
+	if errors.Is(err, fs.ErrInvalid) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if now != f.cwd || !os.SameFile(info, f.cwdInfo) {
+		return ErrConflict
+	}
+	return nil
+}
+
+func (f *Files) acquire(ctx context.Context) error {
+	select {
+	case f.gate <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-f.gate
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (f *Files) checkRoot(name string) error {
 	pinned, err := f.root.Stat(".")
 	if err != nil {
-		return false
+		return err
 	}
 	actual, err := os.Stat(name)
-	return err == nil && os.SameFile(pinned, actual)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(pinned, actual) {
+		return ErrConflict
+	}
+	return nil
 }
 
 func under(path, base string) bool {
@@ -304,7 +358,7 @@ func (f *Files) local(dirs []string, path string) (string, error) {
 	if filepath.IsAbs(name) {
 		base := f.base
 		if !under(name, base) {
-			if !under(name, f.alias) || !f.sameRoot(f.alias) {
+			if !under(name, f.alias) || f.checkRoot(f.alias) != nil {
 				return "", fs.ErrPermission
 			}
 			base = f.alias
@@ -318,7 +372,24 @@ func (f *Files) local(dirs []string, path string) (string, error) {
 	if !filepath.IsLocal(name) {
 		return "", fs.ErrPermission
 	}
+	if !canonicalComponents(name) {
+		return "", fs.ErrInvalid
+	}
 	return name, nil
+}
+
+// Win32 normalizes trailing dots and spaces, while handle-relative NT operations
+// can address them literally. Use one spelling for preflight, write and rename.
+func canonicalComponents(name string) bool {
+	if !isWindows {
+		return true
+	}
+	for part := range strings.SplitSeq(name, string(filepath.Separator)) {
+		if part != "." && part != ".." && strings.TrimRight(part, ". ") != part {
+			return false
+		}
+	}
+	return true
 }
 
 func entry(i fs.FileInfo) Entry {
@@ -345,11 +416,11 @@ func (f *Files) execute(ctx context.Context, name string, r Request) (Result, er
 	case Mkdir:
 		return Result{}, mkdirAll(f.root, name, r.Mode)
 	case Write, Create:
-		return f.write(ctx, name, r)
+		return Result{}, f.write(ctx, name, r)
 	case Rename, Move, Copy:
-		return f.transfer(ctx, name, r)
+		return Result{}, f.transfer(ctx, name, r)
 	case Remove, RemoveAll:
-		return f.remove(name, r)
+		return Result{}, f.remove(name, r.Action == RemoveAll)
 	case Chmod:
 		return Result{}, chmod(f.root, name, r.Mode)
 	default:
@@ -369,42 +440,39 @@ func (f *Files) stat(name string, follow bool) (Result, error) {
 	return Result{Info: entry(info)}, nil
 }
 
-func (f *Files) transfer(ctx context.Context, name string, r Request) (Result, error) {
+func (f *Files) transfer(ctx context.Context, name string, r Request) error {
 	dest, err := f.local(r.Directories, r.Destination)
 	if err != nil {
-		return Result{}, err
+		return err
 	}
 	if r.Action == Copy {
 		parent, leaf, err := parentOf(f.root, name, false)
 		if err != nil {
-			return Result{}, err
+			return err
 		}
 		defer func() { _ = parent.Close() }()
 		src, err := read(parent, leaf, 0, 0)
 		if err != nil {
-			return Result{}, err
+			return err
 		}
 		return f.write(ctx, dest, Request{Action: Create, Data: src.Data, Mode: src.Info.Mode.Perm()})
 	}
-	return Result{}, f.rename(name, dest, r)
+	return f.rename(name, dest, r.Action == Move)
 }
 
-func (f *Files) remove(name string, r Request) (Result, error) {
+func (f *Files) remove(name string, recursive bool) error {
 	parent, leaf, err := parentOf(f.root, name, false)
 	if err != nil {
-		return Result{}, sourceError(err, r.Expected)
+		return err
 	}
 	defer func() { _ = parent.Close() }()
-	if r.Action == RemoveAll {
-		if err = parent.RemoveAll(leaf); err != nil {
-			return Result{}, errors.Join(ErrUnknown, err)
-		}
-		return Result{}, nil
+	if !recursive {
+		return parent.Remove(leaf)
 	}
-	if current, err := checkRevision(parent, leaf, r.Expected); err != nil {
-		return current, err
+	if err = parent.RemoveAll(leaf); err != nil {
+		return errors.Join(ErrUnknown, err)
 	}
-	return Result{}, parent.Remove(leaf)
+	return nil
 }
 
 func chmod(root *os.Root, name string, mode fs.FileMode) error {
@@ -422,13 +490,6 @@ func chmod(root *os.Root, name string, mode fs.FileMode) error {
 		return errors.ErrUnsupported
 	}
 	return file.Chmod(mode)
-}
-
-func sourceError(err error, expected string) error {
-	if expected != "" && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)) {
-		return ErrConflict
-	}
-	return err
 }
 
 func parentOf(root *os.Root, path string, create bool) (*os.Root, string, error) {
@@ -464,17 +525,12 @@ func openRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	return file, current, nil
 }
 
-// Bind edits to the actual file, even when another project contains identical
-// bytes. A rename on the same volume preserves the identity and revision.
-func revision(file *os.File, info fs.FileInfo, data []byte) (string, error) {
-	id, ok := fileIdentity(file, info)
-	if !ok {
-		return "", ErrConflict
-	}
+// Every range identifies the entire file, not just the returned bytes.
+func rangeRevision(id string, info fs.FileInfo, data []byte) string {
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s:%o:", id, info.Mode().Perm())
 	_, _ = h.Write(data)
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func read(root *os.Root, name string, offset int64, limit int32) (Result, error) {
@@ -500,124 +556,98 @@ func read(root *os.Root, name string, offset int64, limit int32) (Result, error)
 	if offset > int64(len(data)) {
 		return Result{}, fs.ErrInvalid
 	}
-	rev, err := revision(file, after, data)
-	if err != nil {
-		return Result{}, err
-	}
-	data = data[offset:]
-	if limit > 0 {
-		data = data[:min(len(data), int(limit))]
-	}
-	return Result{Info: entry(i), Data: data, Revision: rev}, nil
-}
-
-func checkRevision(root *os.Root, name, expected string) (Result, error) {
-	if expected == "" {
-		return Result{}, nil
-	}
-	r, err := read(root, name, 0, 0)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errors.ErrUnsupported) {
+	id, ok := fileIdentity(file, after)
+	if !ok {
 		return Result{}, ErrConflict
 	}
-	if err != nil {
-		return Result{}, err
+	result := Result{Info: entry(i), Data: data[offset:]}
+	if limit > 0 {
+		result.Revision = rangeRevision(id, after, data)
+		result.Data = result.Data[:min(len(result.Data), int(limit))]
 	}
-	if r.Revision != expected {
-		return Result{Revision: r.Revision}, ErrConflict
-	}
-	return Result{}, nil
+	return result, nil
 }
 
-// Replacement data remains private until the revision and permissions have
+// Replacement data remains private until the identity and permissions have
 // been rechecked. For a new file the OS applies its umask to the requested mode.
 func (r Request) writeMode(old fs.FileInfo, statErr error) (fs.FileMode, error) {
 	switch {
 	case errors.Is(statErr, fs.ErrNotExist):
-		if r.Expected != "" {
-			return 0, ErrConflict
-		}
 		return r.Mode.Perm(), nil
 	case statErr != nil:
 		return 0, statErr
 	case r.Action == Create:
 		return 0, fs.ErrExist
 	case !old.Mode().IsRegular():
-		if r.Expected != "" {
-			return 0, ErrConflict
-		}
 		return 0, errors.ErrUnsupported
 	default:
 		return 0o600, nil
 	}
 }
 
-func (f *Files) write(ctx context.Context, path string, r Request) (Result, error) {
-	parent, name, err := parentOf(f.root, path, r.Expected == "")
+func (f *Files) write(ctx context.Context, path string, r Request) error {
+	parent, name, err := parentOf(f.root, path, true)
 	if err != nil {
-		return Result{}, sourceError(err, r.Expected)
+		return err
 	}
 	defer func() { _ = parent.Close() }()
 	old, statErr := parent.Lstat(name)
 	mode, err := r.writeMode(old, statErr)
 	if err != nil {
-		return Result{}, err
+		return err
 	}
 	tmp := ".memoh-" + rand.Text()
 	file, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return Result{}, err
+		return err
 	}
 	defer func() { _ = parent.Remove(tmp) }()
-	current, err := r.stage(ctx, file, parent, name, old)
+	err = r.stage(ctx, file, parent, name, old)
 	closeErr := file.Close()
 	if err != nil {
-		return current, err
+		return err
 	}
 	if closeErr != nil {
-		return Result{}, closeErr
+		return closeErr
 	}
 	if r.Action == Create {
-		err = parent.Link(tmp, name)
-	} else {
-		err = parent.Rename(tmp, name)
+		return parent.Link(tmp, name)
 	}
-	if err != nil {
-		return Result{}, err
-	}
-	return current, nil
+	return parent.Rename(tmp, name)
 }
 
-func (r Request) stage(ctx context.Context, file *os.File, parent *os.Root, name string, old fs.FileInfo) (Result, error) {
+func (r Request) stage(ctx context.Context, file *os.File, parent *os.Root, name string, old fs.FileInfo) error {
 	if _, err := file.Write(r.Data); err != nil {
-		return Result{}, err
-	}
-	if current, err := checkRevision(parent, name, r.Expected); err != nil {
-		return current, err
+		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return err
 	}
-	if old != nil && !isWindows {
+	if old != nil {
 		now, err := parent.Lstat(name)
 		if err != nil || !os.SameFile(old, now) || now.Mode() != old.Mode() {
-			return Result{}, ErrConflict
+			return ErrConflict
 		}
-		if err = file.Chmod(old.Mode().Perm()); err != nil {
-			return Result{}, err
+		if !isWindows {
+			if err = file.Chmod(old.Mode().Perm()); err != nil {
+				return err
+			}
 		}
 	}
 	info, err := file.Stat()
 	if err != nil {
-		return Result{}, err
+		return err
 	}
-	rev, err := revision(file, info, r.Data)
-	return Result{Revision: rev}, err
+	if _, ok := fileIdentity(file, info); !ok {
+		return ErrConflict
+	}
+	return nil
 }
 
-func (f *Files) rename(src, dst string, r Request) error {
+func (f *Files) rename(src, dst string, exclusive bool) error {
 	from, name, err := parentOf(f.root, src, false)
 	if err != nil {
-		return sourceError(err, r.Expected)
+		return err
 	}
 	defer func() { _ = from.Close() }()
 	to, target, err := parentOf(f.root, dst, false)
@@ -625,9 +655,6 @@ func (f *Files) rename(src, dst string, r Request) error {
 		return err
 	}
 	defer func() { _ = to.Close() }()
-	if _, err = checkRevision(from, name, r.Expected); err != nil {
-		return err
-	}
 	a, err := from.Open(".")
 	if err != nil {
 		return err
@@ -638,7 +665,7 @@ func (f *Files) rename(src, dst string, r Request) error {
 		return err
 	}
 	defer func() { _ = b.Close() }()
-	return renamePinned(a, name, b, target, r.Action == Move)
+	return renamePinned(a, name, b, target, exclusive)
 }
 
 func (f *Files) list(name string, limit int, cursor string) (Result, error) {

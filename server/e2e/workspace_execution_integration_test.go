@@ -14,64 +14,60 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
-	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 )
+
+func (f *memohdFixture) openExecutionWorkspace(t *testing.T, timeout time.Duration) (context.Context, workspace.Workspace) {
+	t.Helper()
+	tenant, id := f.workspaceIDs(t)
+	caller := authctxtest.WithCustomer(t.Context(), f.actorID, tenant.UUID(), workspace.PermUse)
+	ctx, cancel := context.WithTimeout(caller, timeout)
+	t.Cleanup(cancel)
+	ws, err := f.app.Assembly.Workspace.API().Open(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx, ws
+}
 
 func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 	f := newMemohdFixture(t)
 	daemon := f.start(t)
 	// Wait for a connected daemon before exercising one-shot commands.
 	f.runToEnd(t, daemon, "true")
-	tenant, err := iampub.ParseTenantID(f.tenant)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := workspace.ParseWorkspaceID(f.workspaceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	actor := authctxtest.Customer(f.actorID, tenant.UUID(), workspace.PermRead, workspace.PermWrite, workspace.PermExecute, workspace.PermTeam)
-	ctx, cancel := context.WithTimeout(authctx.WithContext(t.Context(), actor), 30*time.Second)
-	defer cancel()
-	ws, err := f.app.Assembly.Workspace.API().Open(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx, ws := f.openExecutionWorkspace(t, 30*time.Second)
 	t.Run("bounded capture preserves exit and history", func(t *testing.T) {
-		for _, combined := range []bool{false, true} {
-			cmd := ws.Command("sh", "-c", "printf prefix; head -c 180000 /dev/zero; printf end; exit 9")
-			cmd.MaxCaptureBytes = 6
-			run := cmd.Output
-			if combined {
-				run = cmd.CombinedOutput
-			}
-			data, runErr := run(ctx)
-			exit, ok := errors.AsType[*workspace.ExitError](runErr)
-			if string(data) != "prefix" || !errors.Is(runErr, workspace.ErrOutputTruncated) || errors.Is(runErr, workspace.ErrOutputLost) || !ok || exit.ExitCode != 9 || cmd.State.OutputIncomplete {
-				t.Fatalf("capture: %d bytes, state %+v, error %v", len(data), cmd.State, runErr)
-			}
-			out, err := requireProcessCapability[workspace.OutputReader](t, cmd.Process).ReadOutput(ctx, workspace.StreamStdout, 180006, 3)
-			if err != nil || string(out.Data) != "end" || !out.EOF {
-				t.Fatalf("tail after truncation: %+v %v", out, err)
-			}
+		cmd := ws.Command("stty raw -echo; printf prefix; head -c 180000 /dev/zero; printf end; exit 9")
+		cmd.MaxCaptureBytes = 6
+		data, runErr := cmd.Output(ctx)
+		exit, ok := errors.AsType[*workspace.ExitError](runErr)
+		if string(data) != "prefix" || !errors.Is(runErr, workspace.ErrOutputTruncated) || errors.Is(runErr, workspace.ErrOutputLost) || !ok || exit.ExitCode != 9 || cmd.State.OutputIncomplete {
+			t.Fatalf("capture: %d bytes, state %+v, error %v", len(data), cmd.State, runErr)
+		}
+		out, err := requireProcessCapability[workspace.OutputReader](t, cmd.Process).ReadOutput(ctx, 180006, 3)
+		if err != nil || out.Offset != 180006 || string(out.Data) != "end" || !out.EOF {
+			t.Fatalf("tail after truncation: %+v %v", out, err)
 		}
 	})
 	t.Run("target execution timeout", func(t *testing.T) {
-		cmd := ws.Command("sh", "-c", "printf ready; exec sleep 15")
+		cmd := ws.Command("stty -opost; printf ready; exec sleep 15")
 		cmd.Timeout = 500 * time.Millisecond
-		data, runErr := cmd.CombinedOutput(ctx)
+		data, runErr := cmd.Output(ctx)
 		exit, ok := errors.AsType[*workspace.ExitError](runErr)
 		if !ok || exit.TerminationReason != "timeout" || string(data) != "ready" || cmd.State.Success() {
 			t.Fatalf("timeout output %q, state %+v, error %v", data, cmd.State, runErr)
 		}
-		quick := ws.Command("sh", "-c", "exit 0")
+		quick := ws.Command("exit 0")
 		quick.Timeout = time.Second
 		if runErr = quick.Run(ctx); runErr != nil || !quick.State.Success() {
 			t.Fatalf("normal exit: %+v %v", quick.State, runErr)
@@ -111,7 +107,7 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 			ws   workspace.Workspace
 			want string
 		}{{alpha, "alpha"}, {beta, "beta"}, {alpha, "alpha"}} {
-			cmd := project.ws.Command("sh", "-c", `test -z "${MEMOHD_TOKEN+x}" && printf '%s:' "$MARKER" && cat ../AGENTS.md`)
+			cmd := project.ws.Command(`test -z "${MEMOHD_TOKEN+x}" && printf '%s:' "$MARKER" && cat ../AGENTS.md`)
 			cmd.Dir = "sub"
 			cmd.Env = map[string]string{"MARKER": "bound"}
 			out, runErr := cmd.Output(ctx)
@@ -123,43 +119,44 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 		if pwdErr != nil || string(before) != string(after) {
 			t.Fatalf("original directory changed: %q -> %q: %v", before, after, pwdErr)
 		}
-		cmd := alpha.Command("cat", "AGENTS.md")
+		cmd := alpha.Command("cat AGENTS.md")
 		cmd.Dir = filepath.Join(root, "beta")
 		out, runErr := cmd.Output(ctx)
 		if runErr != nil || string(out) != "beta" {
 			t.Fatalf("absolute override: %q %v", out, runErr)
 		}
 	})
-	t.Run("pipe input modes and history", func(t *testing.T) {
-		empty, runErr := ws.Command("cat").Output(ctx)
-		if runErr != nil || len(empty) != 0 {
-			t.Fatalf("default EOF: %q %v", empty, runErr)
-		}
-		cmd := ws.Command("cat")
-		cmd.Stdin = strings.NewReader("from reader\x00")
+	t.Run("pty input modes and history", func(t *testing.T) {
+		cmd := ws.Command(`stty -echo; IFS= read -r line; printf '%s' "$line"`)
+		cmd.Stdin = strings.NewReader("from reader\n")
 		copied, runErr := cmd.Output(ctx)
-		if runErr != nil || string(copied) != "from reader\x00" {
+		if runErr != nil || string(copied) != "from reader" {
 			t.Fatalf("copied input %q: %v", copied, runErr)
 		}
-		p, startErr := ws.Command("sh", "-c", `cat; printf done >&2; exit 5`).Spawn(ctx)
+		p, startErr := ws.Command(`stty -echo -opost; printf 'R'; IFS= read -r a; IFS= read -r b; printf '%s-%s' "$a" "$b"; printf done >&2; exit 5`).Spawn(ctx)
 		if startErr != nil {
 			t.Fatal(startErr)
 		}
-		ref := p.Ref()
-		if sendErr := p.SendInput(ctx, []byte("before-")); sendErr != nil {
+		id := p.ExecutionID()
+		for out, readErr := range p.Output(ctx) {
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if len(out.Data) > 0 {
+				break
+			}
+		}
+		if sendErr := p.SendInput(ctx, []byte("before\n")); sendErr != nil {
 			t.Fatal(sendErr)
 		}
 		p.Detach()
-		next, attachErr := ws.Attach(ctx, ref, nil)
+		next, attachErr := ws.Attach(ctx, id, 1)
 		if attachErr != nil {
 			t.Fatal(attachErr)
 		}
 		defer next.Detach()
-		if sendErr := next.SendInput(ctx, []byte("after")); sendErr != nil {
+		if sendErr := next.SendInput(ctx, []byte("after\n")); sendErr != nil {
 			t.Fatal(sendErr)
-		}
-		if closeErr := next.CloseStdin(ctx); closeErr != nil {
-			t.Fatal(closeErr)
 		}
 		state, waitErr := next.Wait(ctx)
 		if waitErr != nil || state.ExitCode != 5 {
@@ -170,25 +167,24 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 			t.Fatal("missing history")
 		}
 		for _, tc := range []struct {
-			stream workspace.Stream
 			offset int64
 			want   string
-		}{{workspace.StreamStdout, 7, "after"}, {workspace.StreamStderr, 0, "done"}, {workspace.StreamStdout, 0, "before-after"}} {
-			chunk, readErr := history.ReadOutput(ctx, tc.stream, tc.offset, 64)
-			if readErr != nil || string(chunk.Data) != tc.want || !chunk.EOF || next.Offsets()[tc.stream] != 0 {
+		}{{8, "afterdone"}, {1, "before-afterdone"}} {
+			chunk, readErr := history.ReadOutput(ctx, tc.offset, 64)
+			if readErr != nil || chunk.Offset != tc.offset || string(chunk.Data) != tc.want || !chunk.EOF || next.Offset() != 1 {
 				t.Fatalf("history: %+v %v", chunk, readErr)
 			}
 		}
 	})
-	t.Run("nonzero exit and both pipes", func(t *testing.T) {
-		out, runErr := ws.Command("sh", "-c", "printf abc; printf xyz >&2; exit 17").CombinedOutput(ctx)
+	t.Run("nonzero exit and merged output", func(t *testing.T) {
+		out, runErr := ws.Command("stty -opost; printf abc; printf xyz >&2; exit 17").Output(ctx)
 		exit, ok := errors.AsType[*workspace.ExitError](runErr)
 		if !ok || exit.ExitCode != 17 || len(out) != 6 || !strings.Contains(string(out), "abc") || !strings.Contains(string(out), "xyz") {
-			t.Fatalf("combined output %q, exit %v", out, runErr)
+			t.Fatalf("merged output %q, exit %v", out, runErr)
 		}
 	})
 	t.Run("resume after canceled wait", func(t *testing.T) {
-		p, startErr := ws.Command("sh", "-c", "printf first; sleep 0.3; printf second; exit 9").Spawn(ctx)
+		p, startErr := ws.Command("stty -opost; printf first; sleep 0.3; printf second; exit 9").Spawn(ctx)
 		if startErr != nil {
 			t.Fatal(startErr)
 		}
@@ -205,9 +201,9 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 			got.Write(out.Data)
 			break
 		}
-		ref, from := p.Ref(), p.Offsets()
+		id, from := p.ExecutionID(), p.Offset()
 		p.Detach()
-		next, attachErr := ws.Attach(ctx, ref, from)
+		next, attachErr := ws.Attach(ctx, id, from)
 		if attachErr != nil {
 			t.Fatal(attachErr)
 		}
@@ -223,9 +219,8 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 			t.Fatalf("resumed output=%q state=%+v err=%v", got.String(), state, waitErr)
 		}
 	})
-	t.Run("interactive input and resize", func(t *testing.T) {
-		cmd := ws.Command("sh", "-c", `stty -echo; printf 'ready'; read -r reply; printf '%s ' "$reply"; stty size`)
-		cmd.Terminal = workspace.TerminalSize{Rows: 24, Columns: 80}
+	t.Run("fixed 24x80 interactive input", func(t *testing.T) {
+		cmd := ws.Command(`stty -echo -opost; printf 'ready'; IFS= read -r reply; printf '%s ' "$reply"; stty size`)
 		p, startErr := cmd.Spawn(ctx)
 		if startErr != nil {
 			t.Fatal(startErr)
@@ -241,9 +236,6 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 				break
 			}
 		}
-		if resizeErr := p.Resize(ctx, workspace.TerminalSize{Rows: 35, Columns: 100}); resizeErr != nil {
-			t.Fatal(resizeErr)
-		}
 		if sendErr := p.SendInput(ctx, []byte("hello\n")); sendErr != nil {
 			t.Fatal(sendErr)
 		}
@@ -254,7 +246,7 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 			got.Write(out.Data)
 		}
 		state, waitErr := p.Wait(ctx)
-		if waitErr != nil || !state.Success() || strings.TrimSpace(got.String()) != "readyhello 35 100" {
+		if waitErr != nil || !state.Success() || strings.TrimSpace(got.String()) != "readyhello 24 80" {
 			t.Fatalf("interactive output=%q state=%+v err=%v", got.String(), state, waitErr)
 		}
 	})
@@ -262,28 +254,22 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 
 func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	f := newMemohdFixture(t)
-	tenant, err := iampub.ParseTenantID(f.tenant)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := workspace.ParseWorkspaceID(f.workspaceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := authctx.WithContext(t.Context(), authctxtest.Customer(f.actorID, tenant.UUID(), workspace.DefaultOwnerPermissions()...))
+	tenant, id := f.workspaceIDs(t)
+	ctx := authctxtest.WithCustomer(t.Context(), f.actorID, tenant.UUID(), workspace.PermUse)
 	ws, err := f.app.Assembly.Workspace.API().Open(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	observe := func() *workspacev1.Environment {
 		t.Helper()
-		info, getErr := f.owner.GetWorkspace(f.asOwner(), &workspacev1.GetWorkspaceRequest{WorkspaceId: f.workspaceID})
-		if getErr != nil || info.GetWorkspace().GetKind() != workspacev1.WorkspaceKind_WORKSPACE_KIND_USER_MACHINE || info.GetWorkspace().GetOwnership() != workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT || info.GetWorkspace().GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED {
+		info, getErr := f.workspaces.GetWorkspace(f.asOwner(), &workspacev1.GetWorkspaceRequest{WorkspaceId: f.workspaceID})
+		if getErr != nil || info.GetWorkspace().GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED {
 			t.Fatal(info, getErr)
 		}
 		return info.GetWorkspace().GetEnvironment()
 	}
-	if env := observe(); env.GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE || env.GetFiles() || env.GetProcess() {
+	offlineEnv := &workspacev1.Environment{Availability: workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE}
+	if env := observe(); !proto.Equal(env, offlineEnv) {
 		t.Fatal(env)
 	}
 	initial := t.TempDir()
@@ -291,15 +277,19 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	waitFor(t, "machine availability without a probe", func() bool {
 		return observe().GetAvailability() == workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE
 	})
-	listed, listErr := f.owner.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
+	listed, listErr := f.workspaces.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
 	items := harness.Must(t, listed, listErr).GetItems()
-	if len(items) != 1 || items[0].GetId() != f.workspaceID || items[0].GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE || !items[0].GetEnvironment().GetProcess() || items[0].GetEnvironment().GetFiles() {
+	onlineEnv := &workspacev1.Environment{
+		Availability: workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE, Os: runtime.GOOS, Arch: runtime.GOARCH, Process: true, Pty: true,
+		ProcessInspection: true, OutputHistory: true,
+	}
+	if len(items) != 1 || items[0].GetId() != f.workspaceID || !proto.Equal(items[0].GetEnvironment(), onlineEnv) {
 		t.Fatal("the list did not reflect the connected machine's capabilities")
 	}
-	if env := observe(); env.GetOs() != runtime.GOOS || env.GetArch() != runtime.GOARCH || env.GetFiles() || !env.GetProcess() || !env.GetPty() || f.processCount(t) != 0 {
+	if env := observe(); !proto.Equal(env, onlineEnv) || f.processCount(t) != 0 {
 		t.Fatal(env)
 	}
-	if err = ws.Command("touch", "working").Run(ctx); err != nil {
+	if err = ws.Command("touch working").Run(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(filepath.Join(initial, "working")); err != nil {
@@ -314,12 +304,12 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	waitFor(t, "disconnected machine without stale capabilities", func() bool {
 		return observe().GetAvailability() == workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE
 	})
-	offline, listErr := f.owner.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
+	offline, listErr := f.workspaces.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
 	remaining := harness.Must(t, offline, listErr).GetItems()
-	if len(remaining) != 1 || remaining[0].GetId() != f.workspaceID || remaining[0].GetKind() != workspacev1.WorkspaceKind_WORKSPACE_KIND_USER_MACHINE || remaining[0].GetOwnership() != workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT || remaining[0].GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED {
-		t.Fatal("disconnect changed the team registration")
+	if len(remaining) != 1 || remaining[0].GetId() != f.workspaceID || remaining[0].GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED {
+		t.Fatal("disconnect changed the registration")
 	}
-	if env := remaining[0].GetEnvironment(); env.GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE || env.GetProcess() || env.GetPty() || env.GetFiles() || env.GetOs() != "" || env.GetArch() != "" {
+	if env := remaining[0].GetEnvironment(); !proto.Equal(env, offlineEnv) {
 		t.Fatal("list retained capabilities of the disconnected machine", env)
 	}
 	project := t.TempDir()
@@ -336,14 +326,14 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env, envErr := requireProcessCapability[workspace.EnvironmentReader](t, ws).Environment(ctx); envErr != nil || !env.Files || !env.Process || !env.PTY || env.OS != runtime.GOOS {
+	if env, envErr := requireProcessCapability[workspace.EnvironmentReader](t, ws).Environment(ctx); envErr != nil || !env.Files || !env.Process || !env.PTY || env.OS != runtime.GOOS || !env.ProcessInspection || !env.OutputHistory {
 		t.Fatal(env, envErr)
 	}
 	files := ws.Files()
 	if err = files.WriteFile(ctx, "marker", []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, runErr := ws.Command("cat", "marker").Output(ctx); runErr != nil || string(output) != "one" {
+	if output, runErr := ws.Command("cat marker").Output(ctx); runErr != nil || string(output) != "one" {
 		t.Fatal(string(output), runErr)
 	}
 	if _, err = os.Stat(filepath.Join(sub, "marker")); err != nil {
@@ -365,15 +355,20 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	if err = files.WriteFile(ctx, "drift", nil, 0o600); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("replaced file directory: %v", err)
 	}
-	if err = ws.Command("touch", "drift").Run(ctx); !errors.Is(err, workspace.ErrStartFailed) {
+	if err = ws.Command("touch drift").Run(ctx); !errors.Is(err, workspace.ErrStartFailed) {
 		t.Fatalf("expected explicit rejection of replaced workdir: %v", err)
 	}
 	waitFor(t, "directory rejection to reach the original record", func() bool {
-		var n int
-		if queryErr := f.pg.QueryRow(ctx, `SELECT count(*) FROM ws_terminals WHERE result='start_failed'`).Scan(&n); queryErr != nil {
-			t.Fatal(queryErr)
+		page, listErr := f.executions.ListExecutions(f.asOwner(), &workspacev1.ListExecutionsRequest{WorkspaceId: f.workspaceID})
+		if listErr != nil {
+			t.Fatal(listErr)
 		}
-		return n == 1
+		for _, item := range page.GetItems() {
+			if item.GetTerminationReason() == workspacev1.ExecutionTerminationReason_EXECUTION_TERMINATION_REASON_START_FAILED {
+				return true
+			}
+		}
+		return false
 	})
 	if _, err = os.Stat(filepath.Join(outside, "drift")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("started in another directory", err)
@@ -382,7 +377,7 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared := child.Command("touch", "unverified")
+	prepared := child.Command("touch unverified")
 	idle, err := f.app.Assembly.Workspace.API().Open(ctx, id)
 	if err != nil {
 		t.Fatal(err)
@@ -404,7 +399,7 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 		if _, err = requireProcessCapability[workspace.EnvironmentReader](t, old).Environment(ctx); !errors.Is(err, workspace.ErrWorkspaceRestarted) {
 			t.Fatal(err)
 		}
-		if _, err = old.Command("touch", "unverified").Spawn(ctx); !errors.Is(err, workspace.ErrWorkspaceRestarted) {
+		if _, err = old.Command("touch unverified").Spawn(ctx); !errors.Is(err, workspace.ErrWorkspaceRestarted) {
 			t.Fatalf("cross-run spawn: %v", err)
 		}
 	}
@@ -421,21 +416,21 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, startErr := fresh.Command("cat").Spawn(ctx)
+	live, startErr := fresh.Command("IFS= read -r _; exit 0").Spawn(ctx)
 	if startErr != nil {
 		t.Fatal(startErr)
 	}
 	defer live.Detach()
-	if _, err = ws.Attach(ctx, live.Ref(), nil); !errors.Is(err, workspace.ErrWorkspaceRestarted) {
+	if _, err = ws.Attach(ctx, live.ExecutionID(), 0); !errors.Is(err, workspace.ErrWorkspaceRestarted) {
 		t.Fatalf("old handle attached to replacement: %v", err)
 	}
-	if err = live.CloseStdin(ctx); err != nil {
+	if err = live.SendInput(ctx, []byte("done\n")); err != nil {
 		t.Fatal(err)
 	}
 	if st, e := live.Wait(ctx); e != nil || !st.Success() {
 		t.Fatal(st, e)
 	}
-	if st, e := requireProcessCapability[workspace.ProcessResultReader](t, ws).ProcessResult(ctx, live.Ref()); e != nil || !st.Success() {
+	if st, e := requireProcessCapability[workspace.ProcessResultReader](t, ws).ProcessResult(ctx, live.ExecutionID()); e != nil || !st.Success() {
 		t.Fatal(st, e)
 	}
 	if _, err = fresh.Files().ReadFile(ctx, "marker"); !errors.Is(err, fs.ErrNotExist) {
@@ -443,64 +438,111 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	}
 }
 
-func TestMemohdProcessReferenceAcrossRPCAndWorkspaceAPI(t *testing.T) {
+// These fixtures have one attempt by this actor in the requested phase.
+// Do not use a saved ID or assume the newest record belongs to the caller.
+func recoverExecution(ctx context.Context, t *testing.T, client workspacev1connect.ExecutionServiceClient, workspaceID, actor string, phase workspacev1.ExecutionPhase) *workspacev1.Execution {
+	t.Helper()
+	page, err := client.ListExecutions(ctx, &workspacev1.ListExecutionsRequest{WorkspaceId: workspaceID})
+	if err != nil || page.GetNextPageToken() != "" {
+		t.Fatalf("expected one page of execution history: %v", err)
+	}
+	var found *workspacev1.Execution
+	for _, item := range page.GetItems() {
+		requireExecutionID(t, item.GetExecutionId())
+		if item.GetWorkspaceId() != workspaceID {
+			t.Fatal("execution history crossed workspace boundaries")
+		}
+		if item.GetInitiatorId() == actor && item.GetPhase() == phase {
+			if found != nil {
+				t.Fatal("ambiguous execution history")
+			}
+			found = item
+		}
+	}
+	if found == nil {
+		t.Fatalf("missing %v execution for the original actor", phase)
+	}
+	detail, err := client.GetExecution(ctx, &workspacev1.GetExecutionRequest{WorkspaceId: workspaceID, ExecutionId: found.GetExecutionId()})
+	if err != nil || !proto.Equal(detail.GetExecution(), found) {
+		t.Fatalf("execution detail differs from history: %v", err)
+	}
+	return found
+}
+
+func TestMemohdExecutionIDAcrossRPCAndWorkspaceAPI(t *testing.T) {
 	f := newMemohdFixture(t)
 	dir := t.TempDir()
 	d := f.startAt(t, f.app.Public.URL, "--workdir", dir)
-	started := f.createWhenOnline(t, d, &workspacev1.SpawnProcessRequest{WorkspaceId: f.workspaceID, Argv: []string{"sh", "-c", `printf %s "$PREFIX"; cat; exit 13`}, Env: map[string]string{"PREFIX": "out:"}, Mode: &workspacev1.SpawnProcessRequest_Pipe{Pipe: &workspacev1.PipeMode{Stdin: true}}})
-	ref := workspace.ProcessRef(started.GetRef())
-	tenant, err := iampub.ParseTenantID(f.tenant)
-	if err != nil {
-		t.Fatal(err)
+	started := f.createWhenOnline(t, d, &workspacev1.SpawnProcessRequest{
+		WorkspaceId: f.workspaceID,
+		Script:      `stty -echo -opost; printf x >> starts; printf '%s' "$PREFIX"; IFS= read -r line; printf '%s' "$line"; exit 13`,
+		Env:         map[string]string{"PREFIX": "out:"},
+	})
+	actor := iampub.FormatUserID(f.actorID)
+	running := recoverExecution(f.asOwner(), t, f.executions, f.workspaceID, actor, workspacev1.ExecutionPhase_EXECUTION_PHASE_RUNNING)
+	id := requireExecutionID(t, running.GetExecutionId())
+	want := &workspacev1.Execution{
+		WorkspaceId: f.workspaceID, ExecutionId: started.GetExecutionId(), InitiatorId: &actor,
+		CreatedAt: started.GetCreatedAt(), Phase: workspacev1.ExecutionPhase_EXECUTION_PHASE_RUNNING,
 	}
-	id, err := workspace.ParseWorkspaceID(f.workspaceID)
-	if err != nil {
-		t.Fatal(err)
+	if want.GetCreatedAt() == nil || !proto.Equal(running, want) {
+		t.Fatal("unexpected fields or identity in running execution summary")
 	}
-	ctx, cancel := context.WithTimeout(authctx.WithContext(t.Context(), authctxtest.Customer(f.actorID, tenant.UUID(), workspace.PermRead, workspace.PermWrite, workspace.PermExecute, workspace.PermTeam)), 10*time.Second)
-	defer cancel()
-	ws, err := f.app.Assembly.Workspace.API().Open(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, err := f.processes.GetProcess(f.asOwner(), &workspacev1.GetProcessRequest{WorkspaceId: f.workspaceID, ExecutionId: id.UUID().String()})
+	harness.AssertCode(t, err, connect.CodeInvalidArgument, workspace.CodeInvalidInput)
+	ctx, ws := f.openExecutionWorkspace(t, 10*time.Second)
 	results := requireProcessCapability[workspace.ProcessResultReader](t, ws)
-	if state, lookupErr := results.ProcessResult(ctx, ref); lookupErr != nil || state != nil {
+	if state, lookupErr := results.ProcessResult(ctx, id); lookupErr != nil || state != nil {
 		t.Fatalf("pending result: %+v %v", state, lookupErr)
 	}
-	p, err := ws.Attach(ctx, ref, nil)
+	p, err := ws.Attach(ctx, id, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Detach()
-	input, err := f.processes.SendInput(f.asOwner(), &workspacev1.SendInputRequest{WorkspaceId: f.workspaceID, ProcessRef: string(ref), Data: []byte("input")})
-	if err != nil || input.GetOutcome() != workspacev1.InputOutcome_INPUT_OUTCOME_OK {
+	executionID := p.ExecutionID().String()
+	if p.ExecutionID() != id || !proto.Equal(f.ownerProcess(t, executionID), started) {
+		t.Fatal("recovered execution did not identify the original terminal")
+	}
+	ready := awaitOutputContains(f.asOwner(), t, f.processes, f.workspaceID, executionID, 0, "out:")
+	if ready.eof || ready.sawGap {
+		t.Fatalf("unexpected ready state before input: %+v", ready)
+	}
+	input, err := f.processes.SendInput(f.asOwner(), &workspacev1.SendInputRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID, Data: []byte("input\n")})
+	if err != nil || input.GetOutcome() != workspacev1.OperationOutcome_OPERATION_OUTCOME_OK {
 		t.Fatal(input, err)
 	}
-	closed, err := f.processes.CloseStdin(f.asOwner(), &workspacev1.CloseStdinRequest{WorkspaceId: f.workspaceID, ProcessRef: string(ref)})
-	if err != nil || closed.GetOutcome() != workspacev1.InputOutcome_INPUT_OUTCOME_OK {
-		t.Fatal(closed, err)
-	}
-	got := f.waitForProcess(t, string(ref))
-	if got.GetExitCode() != 13 || got.GetRef() != string(ref) || got.GetPtySize() != nil {
+	got := f.waitForProcess(t, executionID)
+	requireProcessExit(t, got, 13)
+	if got.GetExecutionId() != executionID || got.GetCanInput() {
 		t.Fatal(got)
 	}
-	out, err := f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{WorkspaceId: f.workspaceID, ProcessRef: string(ref), Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, MaxBytes: 128})
-	if err != nil || string(out.GetData()) != "out:input" || !out.GetEof() {
-		t.Fatalf("actual output: %v %v", out, err)
+	out := drainOutput(f.asOwner(), t, f.processes, f.workspaceID, executionID, 0)
+	if out.sawGap || !out.eof || string(out.data) != "out:input" || out.nextOffset != 9 {
+		t.Fatalf("actual output: %+v", out)
 	}
 	if code := d.stop(t); code != 0 {
 		t.Fatal(code)
 	}
 	for range 2 {
-		state, lookupErr := results.ProcessResult(ctx, ref)
-		if lookupErr != nil || state.ExitCode != 13 || p.Offsets()[workspace.StreamStdout] != 0 {
+		if offline := f.ownerProcess(t, executionID); !proto.Equal(offline, got) {
+			t.Fatalf("offline inspection changed the recorded process: %v", offline)
+		}
+		state, lookupErr := results.ProcessResult(ctx, id)
+		if lookupErr != nil || state == nil || state.ExitCode != 13 || p.Offset() != 0 {
 			t.Fatal(state, lookupErr)
 		}
 	}
-	if n := f.processCount(t); n != 1 {
-		t.Fatalf("found %d processes", n)
+	finished := recoverExecution(f.asOwner(), t, f.executions, f.workspaceID, actor, workspacev1.ExecutionPhase_EXECUTION_PHASE_FINISHED)
+	want.Phase, want.FinishedAt = workspacev1.ExecutionPhase_EXECUTION_PHASE_FINISHED, finished.GetFinishedAt()
+	want.ExitKind, want.ExitCode = workspacev1.ExecutionExitKind_EXECUTION_EXIT_KIND_EXIT, new(int32(13))
+	if want.GetFinishedAt() == nil || !proto.Equal(finished, want) {
+		t.Fatal("offline summary changed identity, exposed extra data or lost the result")
 	}
-	if output, readErr := requireProcessCapability[workspace.OutputReader](t, p).ReadOutput(ctx, workspace.StreamStdout, 0, 128); readErr == nil {
+	if starts, readErr := os.ReadFile(filepath.Join(dir, "starts")); readErr != nil || string(starts) != "x" || f.processCount(t) != 1 {
+		t.Fatalf("expected a single start, markers: %q, %v", starts, readErr)
+	}
+	if output, readErr := requireProcessCapability[workspace.OutputReader](t, p).ReadOutput(ctx, 0, 128); readErr == nil {
 		if string(output.Data) != "out:input" || !output.EOF {
 			t.Fatalf("wrong cached output: %+v", output)
 		}
@@ -526,7 +568,7 @@ func captureProcessResult(hints chan<- workspace.ProcessResultAvailableV1) harne
 			EventTypes: []string{workspace.EventProcessResultAvailableV1},
 			Handler: events.TxHandler(func(_ context.Context, _ db.Tx, event events.StoredEvent) error {
 				var hint workspace.ProcessResultAvailableV1
-				if err := json.Unmarshal(event.Payload, &hint); err != nil {
+				if err := json.Unmarshal(event.Payload, &hint, json.RejectUnknownMembers(true)); err != nil {
 					return err
 				}
 				select {
@@ -543,57 +585,53 @@ func checkProcessResume(t *testing.T, f *memohdFixture, hints <-chan workspace.P
 	t.Helper()
 	dir := t.TempDir()
 	d := f.startAt(t, f.app.Public.URL, "--workdir", dir)
-	// EOF releases both tails only after the first reader has detached.
 	started := f.createWhenOnline(t, d, &workspacev1.SpawnProcessRequest{
 		WorkspaceId: f.workspaceID,
-		Argv:        []string{"sh", "-c", `printf x >> starts; printf first; printf err >&2; cat >/dev/null; printf second; printf tail >&2; exit 17`},
-		Mode:        &workspacev1.SpawnProcessRequest_Pipe{Pipe: &workspacev1.PipeMode{Stdin: true}},
+		Script:      `stty -echo -opost; printf x >> starts; printf first; IFS= read -r _; printf second; printf tail >&2; exit 17`,
 	})
-	ref := workspace.ProcessRef(started.GetRef())
-	tenant, err := iampub.ParseTenantID(f.tenant)
+	executionID := requireExecutionID(t, started.GetExecutionId())
+	ctx, ws := f.openExecutionWorkspace(t, memohdTimeout)
+	p, err := ws.Attach(ctx, executionID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := workspace.ParseWorkspaceID(f.workspaceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	actor := authctxtest.Customer(f.actorID, tenant.UUID(), workspace.PermRead, workspace.PermWrite, workspace.PermExecute, workspace.PermTeam)
-	ctx, cancel := context.WithTimeout(authctx.WithContext(t.Context(), actor), memohdTimeout)
-	defer cancel()
-	api := f.app.Assembly.Workspace.API()
-	ws, err := api.Open(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := ws.Attach(ctx, ref, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefix := make(map[workspace.Stream]string)
+	var prefix strings.Builder
 	for chunk, readErr := range p.Output(ctx) {
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		prefix[chunk.Stream] += string(chunk.Data)
-		if prefix[workspace.StreamStdout] == "first" && prefix[workspace.StreamStderr] == "err" {
+		prefix.Write(chunk.Data)
+		if prefix.String() == "first" {
+			// The live iterator still owns its cursor while input holds the process open.
+			for range 2 {
+				record := f.ownerProcess(t, executionID.String())
+				if !proto.Equal(record, started) || record.GetOutcome() != nil {
+					t.Fatalf("pending process changed during inspection: %v", record)
+				}
+				part := readOutputSlice(f.asOwner(), t, f.processes, f.workspaceID, executionID.String(), 1, 2)
+				if part.GetByteOffset() != 1 || string(part.GetData()) != "ir" || part.GetNextByteOffset() != 3 || part.GetEof() {
+					t.Fatalf("repeated history read: %v", part)
+				}
+			}
 			break
 		}
 	}
-	from := p.Offsets()
-	if from[workspace.StreamStdout] != 5 || from[workspace.StreamStderr] != 3 {
-		t.Fatalf("read positions before detaching: %v", from)
+	from := p.Offset()
+	if from != 5 {
+		t.Fatalf("read position before detaching: %d", from)
 	}
 	short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
 	_, err = p.Wait(short)
 	stop()
 	p.Detach()
 	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("wait with open stdin: %v", err)
+		t.Fatalf("wait while awaiting input: %v", err)
 	}
-	closed, err := f.processes.CloseStdin(f.asOwner(), &workspacev1.CloseStdinRequest{WorkspaceId: f.workspaceID, ProcessRef: string(ref)})
-	if err != nil || closed.GetOutcome() != workspacev1.InputOutcome_INPUT_OUTCOME_OK {
-		t.Fatal(closed, err)
+	sent, err := f.processes.SendInput(f.asOwner(), &workspacev1.SendInputRequest{
+		WorkspaceId: f.workspaceID, ExecutionId: executionID.String(), Data: []byte("go\n"),
+	})
+	if err != nil || sent.GetOutcome() != workspacev1.OperationOutcome_OPERATION_OUTCOME_OK {
+		t.Fatal(sent, err)
 	}
 	var hint workspace.ProcessResultAvailableV1
 	if hints != nil {
@@ -603,16 +641,17 @@ func checkProcessResume(t *testing.T, f *memohdFixture, hints <-chan workspace.P
 			t.Fatal("missing result notification")
 		}
 	}
-	// Deliver the same early hint twice to independent readers. Neither reader
-	// may need a subscription, a previously opened handle, or a live iterator.
+	tenant, id := f.workspaceIDs(t)
+	api := f.app.Assembly.Workspace.API()
 	var reopened workspace.Workspace
 	for range 2 {
-		target, saved := id, ref
+		target, saved := id, executionID
 		if hints != nil {
-			if hint.Ref != ref || hint.WorkspaceID != id.UUID() || hint.TenantID != tenant.UUID() {
+			target = workspace.WorkspaceIDFromUUID(hint.WorkspaceID)
+			saved = requireExecutionID(t, hint.ExecutionID)
+			if saved != executionID || target != id || hint.TenantID != tenant.UUID() {
 				t.Fatal("result notification did not identify the original process")
 			}
-			target, saved = workspace.WorkspaceIDFromUUID(hint.WorkspaceID), hint.Ref
 		}
 		reopened, err = api.Open(ctx, target)
 		if err != nil {
@@ -633,21 +672,21 @@ func checkProcessResume(t *testing.T, f *memohdFixture, hints <-chan workspace.P
 			t.Fatalf("saved result: %+v, %v", state, lookupErr)
 		}
 	}
-	next, err := reopened.Attach(ctx, ref, from)
+	next, err := reopened.Attach(ctx, executionID, from)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer next.Detach()
-	tail := make(map[workspace.Stream]string)
+	var tail strings.Builder
 	for chunk, readErr := range next.Output(ctx) {
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		tail[chunk.Stream] += string(chunk.Data)
+		tail.Write(chunk.Data)
 	}
 	state, err := next.Wait(ctx)
-	if err != nil || state == nil || state.ExitCode != 17 || tail[workspace.StreamStdout] != "second" || tail[workspace.StreamStderr] != "tail" {
-		t.Fatalf("resumed output: %q, result: %+v, %v", tail, state, err)
+	if err != nil || state == nil || state.ExitCode != 17 || tail.String() != "secondtail" {
+		t.Fatalf("resumed output: %q, result: %+v, %v", tail.String(), state, err)
 	}
 	if starts, readErr := os.ReadFile(filepath.Join(dir, "starts")); readErr != nil || string(starts) != "x" || f.processCount(t) != 1 {
 		t.Fatalf("expected one execution, markers: %q, %v", starts, readErr)

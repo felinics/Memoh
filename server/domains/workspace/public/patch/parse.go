@@ -4,30 +4,36 @@ import (
 	"errors"
 	"io/fs"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/public/fileops"
 )
 
 const (
+	// MaxInputBytes limits the UTF-8 patch before newline normalization.
+	MaxInputBytes = 1 << 20
+
+	// Source and resulting files have a separate per-file limit.
 	maxBytes = 1 << 20
 	maxFiles = 64
 	maxHunks = 256
 	maxLines = 64 << 10
 	maxTotal = 8 << 20
 
-	opAdd    = "add"
-	opUpdate = "update"
-	opMove   = "move"
-	opDelete = "delete"
+	opAdd          = "add"
+	opUpdate       = "update"
+	opMove         = "move"
+	opDelete       = "delete"
+	endPatchMarker = "*** End Patch"
 )
 
 // ErrInvalid indicates malformed patch text or an unsafe project path.
 var ErrInvalid = errors.New("patch: invalid patch or project path")
 
-// ErrConflict means the requested edit did not have a unique target.
+// ErrConflict means the requested edit could not be matched or collided with another change.
 var ErrConflict = errors.New("patch: missing, ambiguous or changed target")
 
 type parser struct {
@@ -40,16 +46,30 @@ type edit struct {
 	path, to       string
 	op             string
 	hunks          []hunk
-	data           []byte
-	before         string
+	data, before   []byte
 	mode           fs.FileMode
 	added, removed int
+}
+
+type contextPair struct {
+	oldIdx, newIdx int
 }
 
 type hunk struct {
 	anchor    string
 	old, next []string
+	context   []contextPair
 	atEnd     bool
+}
+
+func isFileHeader(line string) bool {
+	return strings.HasPrefix(line, "*** Add File: ") ||
+		strings.HasPrefix(line, "*** Delete File: ") ||
+		strings.HasPrefix(line, "*** Update File: ")
+}
+
+func trimRightSpace(line string) string {
+	return strings.TrimRightFunc(line, unicode.IsSpace)
 }
 
 func text(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
@@ -61,7 +81,7 @@ func (p *parser) reserve(name string) error {
 		return ErrInvalid
 	}
 	if len(name) > 4096 || strings.Count(name, "/") > 32 {
-		return public.ErrFileLimit
+		return fileops.ErrFileLimit
 	}
 	key := strings.ToLower(norm.NFC.String(name))
 	for existing := range p.paths {
@@ -73,9 +93,15 @@ func (p *parser) reserve(name string) error {
 	return nil
 }
 
+// Validate checks patch syntax, paths and static limits without accessing files.
+func Validate(input string) error {
+	_, err := parse(input)
+	return err
+}
+
 func parse(input string) ([]edit, error) {
-	if len(input) > maxBytes || strings.Count(input, "\n") > maxLines {
-		return nil, public.ErrFileLimit
+	if len(input) > MaxInputBytes || strings.Count(input, "\n") > maxLines {
+		return nil, fileops.ErrFileLimit
 	}
 	if !text(input) {
 		return nil, ErrInvalid
@@ -84,15 +110,21 @@ func parse(input string) ([]edit, error) {
 	if strings.ContainsRune(input, '\r') {
 		return nil, ErrInvalid
 	}
-	lines := strings.Split(strings.TrimSuffix(input, "\n"), "\n")
-	if len(lines) < 3 || lines[0] != "*** Begin Patch" || lines[len(lines)-1] != "*** End Patch" {
+	lines := strings.Split(input, "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "*** Begin Patch" || strings.TrimSpace(lines[len(lines)-1]) != endPatchMarker {
 		return nil, ErrInvalid
 	}
 	p := parser{lines: lines[1 : len(lines)-1], paths: make(map[string]bool)}
 	var edits []edit
 	for len(p.lines) > 0 {
 		if len(edits) >= maxFiles {
-			return nil, public.ErrFileLimit
+			return nil, fileops.ErrFileLimit
 		}
 		e, err := p.file()
 		if err != nil {
@@ -104,7 +136,7 @@ func parse(input string) ([]edit, error) {
 }
 
 func (p *parser) file() (edit, error) {
-	header, name, ok := strings.Cut(p.lines[0], ": ")
+	header, name, ok := strings.Cut(strings.TrimSpace(p.lines[0]), ": ")
 	if !ok {
 		return edit{}, ErrInvalid
 	}
@@ -134,65 +166,126 @@ func (p *parser) file() (edit, error) {
 	return e, nil
 }
 
-func (p *parser) update(e *edit) error {
-	e.op = opUpdate
-	if len(p.lines) > 0 && strings.HasPrefix(p.lines[0], "*** Move to: ") {
+func (p *parser) updateHeader(e *edit) error {
+	if len(p.lines) == 0 {
+		return nil
+	}
+	if line := trimRightSpace(p.lines[0]); strings.HasPrefix(line, "*** Move to: ") {
 		e.op = opMove
-		e.to = strings.TrimPrefix(p.lines[0], "*** Move to: ")
+		e.to = strings.TrimPrefix(line, "*** Move to: ")
 		if err := p.reserve(e.to); err != nil {
 			return err
 		}
 		p.lines = p.lines[1:]
 	}
-	for len(p.lines) > 0 && (p.lines[0] == "@@" || strings.HasPrefix(p.lines[0], "@@ ")) {
+	return nil
+}
+
+func (p *parser) nextChunkAnchor(e *edit, afterEOF bool) (string, bool, error) {
+	for len(p.lines) > 0 {
+		raw := p.lines[0]
+		line := trimRightSpace(raw)
+		if isFileHeader(line) || line == endPatchMarker {
+			return "", false, nil
+		}
+		if afterEOF {
+			if line == "" {
+				p.lines = p.lines[1:]
+				continue
+			}
+			if line != "@@" && !strings.HasPrefix(line, "@@ ") {
+				return "", false, ErrInvalid
+			}
+		}
+		if line == "@@" || strings.HasPrefix(line, "@@ ") {
+			p.lines = p.lines[1:]
+			return strings.TrimPrefix(line[2:], " "), true, nil
+		}
+		if len(e.hunks) == 0 && (raw == "" || raw[0] == ' ' || raw[0] == '+' || raw[0] == '-') {
+			// The first chunk in an update directive may omit the @@ marker.
+			return "", true, nil
+		}
+		return "", false, ErrInvalid
+	}
+	return "", false, nil
+}
+
+func (p *parser) update(e *edit) error {
+	e.op = opUpdate
+	if err := p.updateHeader(e); err != nil {
+		return err
+	}
+	afterEOF := false
+	for len(p.lines) > 0 {
+		anchor, ok, err := p.nextChunkAnchor(e, afterEOF)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
 		p.hunks++
 		if p.hunks > maxHunks {
-			return public.ErrFileLimit
+			return fileops.ErrFileLimit
 		}
-		h, err := p.hunk(e)
+		h, err := p.hunk(e, anchor)
 		if err != nil {
 			return err
 		}
 		e.hunks = append(e.hunks, h)
-		if h.atEnd {
-			// The next line must be a file header or the end of the patch.
-			break
-		}
+		afterEOF = h.atEnd
 	}
-	if e.to == "" && len(e.hunks) == 0 {
+	if e.to == "" && (len(e.hunks) == 0 || e.added+e.removed == 0) {
 		return ErrInvalid
 	}
 	return nil
 }
 
-func (p *parser) hunk(e *edit) (hunk, error) {
-	h := hunk{anchor: strings.TrimPrefix(p.lines[0][2:], " ")}
-	p.lines = p.lines[1:]
-	changes := e.added + e.removed
-body:
-	for len(p.lines) > 0 && p.lines[0] != "" {
-		line := p.lines[0]
-		switch line[0] {
-		case ' ':
-			h.old = append(h.old, line[1:])
-			h.next = append(h.next, line[1:])
-		case '+':
-			h.next = append(h.next, line[1:])
-			e.added++
-		case '-':
-			h.old = append(h.old, line[1:])
-			e.removed++
-		default:
-			break body
+func (p *parser) addChunkLine(e *edit, h *hunk, raw string) error {
+	switch {
+	case raw == "":
+		h.context = append(h.context, contextPair{len(h.old), len(h.next)})
+		h.old = append(h.old, "")
+		h.next = append(h.next, "")
+	case raw[0] == ' ':
+		h.context = append(h.context, contextPair{len(h.old), len(h.next)})
+		h.old = append(h.old, raw[1:])
+		h.next = append(h.next, raw[1:])
+	case raw[0] == '+':
+		h.next = append(h.next, raw[1:])
+		e.added++
+	case raw[0] == '-':
+		h.old = append(h.old, raw[1:])
+		e.removed++
+	default:
+		return ErrInvalid
+	}
+	return nil
+}
+
+func (p *parser) hunk(e *edit, anchor string) (hunk, error) {
+	h := hunk{anchor: anchor}
+	for len(p.lines) > 0 {
+		raw := p.lines[0]
+		line := trimRightSpace(raw)
+		if isFileHeader(line) || line == endPatchMarker || line == "@@" || strings.HasPrefix(line, "@@ ") {
+			break
+		}
+		if line == "*** End of File" {
+			if len(h.old) == 0 && len(h.next) == 0 {
+				return hunk{}, ErrInvalid
+			}
+			h.atEnd = true
+			p.lines = p.lines[1:]
+			break
+		}
+		if err := p.addChunkLine(e, &h, raw); err != nil {
+			return hunk{}, err
 		}
 		p.lines = p.lines[1:]
 	}
-	if changes == e.added+e.removed {
+	if len(h.old) == 0 && len(h.next) == 0 {
 		return hunk{}, ErrInvalid
-	}
-	if len(p.lines) > 0 && p.lines[0] == "*** End of File" {
-		h.atEnd = true
-		p.lines = p.lines[1:]
 	}
 	return h, nil
 }

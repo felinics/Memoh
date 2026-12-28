@@ -27,8 +27,6 @@ const (
 	// AgentChatServiceSubmitControlProcedure is the procedure name of the AgentChatService's
 	// SubmitControl RPC.
 	AgentChatServiceSubmitControlProcedure = "/memoh.agentsession.v1.AgentChatService/SubmitControl"
-	// AgentChatServiceWatchTurnProcedure is the procedure name of the AgentChatService's WatchTurn RPC.
-	AgentChatServiceWatchTurnProcedure = "/memoh.agentsession.v1.AgentChatService/WatchTurn"
 	// AgentChatServiceStopTurnProcedure is the procedure name of the AgentChatService's StopTurn RPC.
 	AgentChatServiceStopTurnProcedure = "/memoh.agentsession.v1.AgentChatService/StopTurn"
 	// AgentChatServiceGetConversationProcedure is the procedure name of the AgentChatService's
@@ -45,14 +43,6 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("SubmitControl"),
 			Procedure:  AgentChatServiceSubmitControlProcedure,
-		}
-	})
-	agentChatServiceWatchTurnSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType:       connect.StreamTypeServer,
-			Schema:           v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("WatchTurn"),
-			Procedure:        AgentChatServiceWatchTurnProcedure,
-			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	agentChatServiceStopTurnSpec = sync.OnceValue(func() connect.Spec {
@@ -86,10 +76,6 @@ type AgentChatServiceClient interface {
 	// On dispatch failure, error metadata admitted_conversation_id and admitted_message_id
 	// confirm admission only when both match. Do not automatically resubmit.
 	SubmitControl(context.Context, *v1.SubmitControlRequest) (*v1.SubmitControlResponse, error)
-	// Reconnect with the last applied offset. Disconnecting never stops the turn.
-	// A failed command names the requested ID in error metadata settled_message_id.
-	// Without that receipt an observation error does not settle the command.
-	WatchTurn(context.Context, *v1.WatchTurnRequest) (AgentChatServiceWatchTurnClientStream, error)
 	// StopTurn requests cancellation or explicit failure without closing subscriptions.
 	StopTurn(context.Context, *v1.StopTurnRequest) (*v1.StopTurnResponse, error)
 	// Read visible history, input receipts and state in one request.
@@ -104,27 +90,6 @@ func NewAgentChatServiceClient(client *connect.Client) AgentChatServiceClient {
 	return &agentChatServiceClient{client: client}
 }
 
-// AgentChatServiceWatchTurnClientStream is the client stream for the AgentChatService's WatchTurn
-// RPC.
-type AgentChatServiceWatchTurnClientStream struct {
-	stream connect.ClientStream
-}
-
-// Receive returns the next response message from the server.
-func (s AgentChatServiceWatchTurnClientStream) Receive() (*v1.WatchTurnResponse, error) {
-	var res v1.WatchTurnResponse
-	if err := s.stream.Receive(&res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
-// stream abandoned before io.EOF.
-func (s AgentChatServiceWatchTurnClientStream) Close() error {
-	return s.stream.Close()
-}
-
 // AgentChatServiceHandler is an implementation of the memoh.agentsession.v1.AgentChatService
 // service.
 type AgentChatServiceHandler interface {
@@ -132,10 +97,6 @@ type AgentChatServiceHandler interface {
 	// On dispatch failure, error metadata admitted_conversation_id and admitted_message_id
 	// confirm admission only when both match. Do not automatically resubmit.
 	SubmitControl(context.Context, *v1.SubmitControlRequest) (*v1.SubmitControlResponse, error)
-	// Reconnect with the last applied offset. Disconnecting never stops the turn.
-	// A failed command names the requested ID in error metadata settled_message_id.
-	// Without that receipt an observation error does not settle the command.
-	WatchTurn(context.Context, *v1.WatchTurnRequest, AgentChatServiceWatchTurnServerStream) error
 	// StopTurn requests cancellation or explicit failure without closing subscriptions.
 	StopTurn(context.Context, *v1.StopTurnRequest) (*v1.StopTurnResponse, error)
 	// Read visible history, input receipts and state in one request.
@@ -150,27 +111,10 @@ func RegisterAgentChatServiceHandler(server *connect.Server, svc AgentChatServic
 	adapter := agentChatServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: agentChatServiceSubmitControlSpec(), Handler: adapter.submitControl},
-		connect.Method{Spec: agentChatServiceWatchTurnSpec(), Handler: adapter.watchTurn},
 		connect.Method{Spec: agentChatServiceStopTurnSpec(), Handler: adapter.stopTurn},
 		connect.Method{Spec: agentChatServiceGetConversationSpec(), Handler: adapter.getConversation},
 		connect.Method{Spec: agentChatServiceGetChatWorkSpec(), Handler: adapter.getChatWork},
 	)
-}
-
-// AgentChatServiceWatchTurnServerStream is the server stream for the AgentChatService's WatchTurn
-// RPC.
-type AgentChatServiceWatchTurnServerStream struct {
-	stream connect.ServerStream
-}
-
-// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
-func (s AgentChatServiceWatchTurnServerStream) SendHeaders() error {
-	return s.stream.SendHeaders()
-}
-
-// Send sends a response message to the client.
-func (s AgentChatServiceWatchTurnServerStream) Send(res *v1.WatchTurnResponse) error {
-	return s.stream.Send(res)
 }
 
 // UnimplementedAgentChatServiceHandler returns CodeUnimplemented from all methods.
@@ -178,10 +122,6 @@ type UnimplementedAgentChatServiceHandler struct{}
 
 func (UnimplementedAgentChatServiceHandler) SubmitControl(context.Context, *v1.SubmitControlRequest) (*v1.SubmitControlResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.SubmitControl is not implemented")
-}
-
-func (UnimplementedAgentChatServiceHandler) WatchTurn(context.Context, *v1.WatchTurnRequest, AgentChatServiceWatchTurnServerStream) error {
-	return connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.WatchTurn is not implemented")
 }
 
 func (UnimplementedAgentChatServiceHandler) StopTurn(context.Context, *v1.StopTurnRequest) (*v1.StopTurnResponse, error) {
@@ -206,14 +146,6 @@ func (c *agentChatServiceClient) SubmitControl(ctx context.Context, req *v1.Subm
 		return nil, err
 	}
 	return &res, nil
-}
-
-func (c *agentChatServiceClient) WatchTurn(ctx context.Context, req *v1.WatchTurnRequest) (AgentChatServiceWatchTurnClientStream, error) {
-	stream, err := c.client.CallServerStream(ctx, agentChatServiceWatchTurnSpec(), req)
-	if err != nil {
-		return AgentChatServiceWatchTurnClientStream{}, err
-	}
-	return AgentChatServiceWatchTurnClientStream{stream: stream}, nil
 }
 
 func (c *agentChatServiceClient) StopTurn(ctx context.Context, req *v1.StopTurnRequest) (*v1.StopTurnResponse, error) {
@@ -252,14 +184,6 @@ func (h agentChatServiceHandler) submitControl(ctx context.Context, _ connect.Sp
 		return err
 	}
 	return stream.Send(res)
-}
-
-func (h agentChatServiceHandler) watchTurn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.WatchTurnRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	return h.svc.WatchTurn(ctx, &req, AgentChatServiceWatchTurnServerStream{stream: stream})
 }
 
 func (h agentChatServiceHandler) stopTurn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

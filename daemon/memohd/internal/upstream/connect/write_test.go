@@ -14,7 +14,6 @@ import (
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/upstream"
 )
 
-// dropReply cuts the actual WebSocket immediately before a successful reply.
 type dropReply struct {
 	upstream.Dialer
 	server *testLinkServer
@@ -35,10 +34,9 @@ func (d *dropReply) Dial(ctx context.Context, instanceID string) (upstream.Conn,
 	return droppingConn{Conn: c, drop: d}, nil
 }
 
-// Count wire deliveries before the daemon can deduplicate them.
 func (c droppingConn) Recv(ctx context.Context) (upstream.Command, error) {
 	cmd, err := c.Conn.Recv(ctx)
-	if err == nil && (cmd.Kind == upstream.CommandSpawn || cmd.Kind == upstream.CommandSpawnPTY) {
+	if err == nil && cmd.Kind == upstream.CommandSpawn {
 		c.drop.spawns.Add(1)
 	}
 	return cmd, err
@@ -61,25 +59,21 @@ func TestAppliedWriteSurvivesALostReplyAndReconnect(t *testing.T) {
 	srv.AwaitRoute(t, srv.WorkspaceID)
 
 	marker := filepath.Join(t.TempDir(), "received")
-	id := srv.Spawn(t, &linkv1.Command{
-		Kind:    linkv1.CommandKind_COMMAND_KIND_SPAWN_PTY,
-		Argv:    []string{"/bin/sh", "-c", `while read -r line; do [ "$line" = done ] && exit 0; echo "$line" >> "$0"; done`, marker},
-		PtySize: &linkv1.PtySize{Rows: 24, Cols: 80},
-	})
+	id := srv.Spawn(t, spawnCommand("", `while read -r line; do [ "$line" = done ] && exit 0; echo "$line" >> '`+marker+`'; done`, nil))
 	beforeBoot, _, ok := srv.CurrentBoot(srv.WorkspaceID)
 	if !ok {
 		t.Fatal("missing active boot")
 	}
 
+	write := func(key string, data []byte) (*linkv1.CommandReply, error) {
+		return srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
+			ExecutionId: id, StartSequence: beforeBoot,
+			Operation: &linkv1.Command_WriteStdin{WriteStdin: &linkv1.WriteStdinCommand{WriteId: key, Data: data}},
+		})
+	}
 	key, data := uuid.NewV7().String(), []byte("payload\n")
 	dialer.armed.Store(true)
-	if _, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
-		Kind:          linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN,
-		TerminalId:    id,
-		StartSequence: beforeBoot,
-		WriteId:       key,
-		Data:          data,
-	}); err == nil || dialer.armed.Load() {
+	if _, err := write(key, data); err == nil || dialer.armed.Load() {
 		t.Fatalf("write with lost reply = %v, want connection error after dropping reply", err)
 	}
 
@@ -96,25 +90,11 @@ func TestAppliedWriteSurvivesALostReplyAndReconnect(t *testing.T) {
 		t.Fatalf("boot changed from %d to %d (ok=%t)", beforeBoot, afterBoot, ok)
 	}
 
-	// Resending the same WriteId after reconnect is deduplicated by memohd.
-	reply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
-		Kind:          linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN,
-		TerminalId:    id,
-		StartSequence: beforeBoot,
-		WriteId:       key,
-		Data:          data,
-	})
+	reply, err := write(key, data)
 	if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
 		t.Fatalf("retry write = (%v, %v), want OK", reply, err)
 	}
-
-	reply, err = srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
-		Kind:          linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN,
-		TerminalId:    id,
-		StartSequence: beforeBoot,
-		WriteId:       uuid.NewV7().String(),
-		Data:          []byte("done\n"),
-	})
+	reply, err = write(uuid.NewV7().String(), []byte("done\n"))
 	if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
 		t.Fatalf("final write = (%v, %v), want OK", reply, err)
 	}

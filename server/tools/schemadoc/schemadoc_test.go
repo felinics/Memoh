@@ -445,20 +445,7 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 		t.Errorf("partition children must be collapsed into parent notes in live Notifications doc")
 	}
 
-	wsText := byPath["domains/workspace/schema.gen.md"]
-	for _, wantTable := range []string{
-		"### `public.ws_workspaces`",
-		"### `public.ws_workspace_runtime`",
-		"### `public.ws_daemon_instances`",
-		"### `public.ws_workspace_credentials`",
-		"### `public.ws_workspace_grants`",
-		"### `public.ws_terminals`",
-		"### `public.ws_installation`",
-	} {
-		if !strings.Contains(wsText, wantTable) {
-			t.Errorf("expected %s in live Workspace schema doc", wantTable)
-		}
-	}
+	assertWorkspaceDictionary(t, byPath["domains/workspace/schema.gen.md"])
 
 	// Write to temp dir and verify -check succeeds against live output.
 	if err := Run(cfg); err != nil {
@@ -467,6 +454,67 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 	cfg.Check = true
 	if err := Run(cfg); err != nil {
 		t.Fatalf("Run -check on temp dir failed: %v", err)
+	}
+}
+
+func assertWorkspaceDictionary(t *testing.T, doc string) {
+	t.Helper()
+
+	const tenant = "(`tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)`)"
+	const isolation = "USING " + tenant + " WITH CHECK " + tenant
+	want := map[string][]string{
+		"ws_workspaces": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"| `access_revision` | `BIGINT` | NO |",
+			"`uq_ws_workspaces_tenant_id`: UNIQUE (`tenant_id`, `id`)",
+			"`idx_ws_workspaces_page`: INDEX (`tenant_id`, `id`) INCLUDE (`registered_at`, `lifecycle`, `access_revision`, `name`) WHERE `lifecycle <> 'deleted'`",
+			"`ws_workspaces_tenant_isolation` (FOR ALL TO `PUBLIC`): " + isolation,
+		},
+		"ws_workspace_runtime": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`pk_ws_workspace_runtime`: PRIMARY KEY (`tenant_id`, `workspace_id`)",
+			"`fk_ws_workspace_runtime_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
+			"`ws_workspace_runtime_tenant_isolation` (FOR ALL TO `PUBLIC`): " + isolation,
+		},
+		"ws_daemon_instances": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`pk_ws_daemon_instances`: PRIMARY KEY (`tenant_id`, `workspace_id`, `instance_id`)",
+			"`uq_ws_daemon_instances_boot`: UNIQUE (`tenant_id`, `workspace_id`, `boot_sequence`)",
+			"`fk_ws_daemon_instances_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
+			"`ws_daemon_instances_tenant_isolation` (FOR ALL TO `PUBLIC`): " + isolation,
+		},
+		"ws_workspace_credentials": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`ws_workspace_credentials_pkey`: PRIMARY KEY (`id`)",
+			"`uq_ws_workspace_credentials_token`: UNIQUE (`token_sha256`)",
+			"`uq_ws_workspace_credentials_active`: UNIQUE INDEX (`tenant_id`, `workspace_id`) WHERE `revoked_at IS NULL`",
+			"`fk_ws_workspace_credentials_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
+			"`ws_active_machine_credential` (AS RESTRICTIVE FOR INSERT TO `role_app_tenant`)",
+		},
+		"ws_installation": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`ws_installation_pkey`: PRIMARY KEY (`singleton`)",
+			"`ws_installation_read` (FOR SELECT TO `PUBLIC`): USING (`true`)",
+		},
+	}
+	if strings.Contains(doc, "ws_executions") {
+		t.Errorf("retired public.ws_executions must not appear in live Workspace schema doc")
+	}
+	if got := strings.Count(doc, "\n### `public.ws_"); got != len(want) {
+		t.Errorf("expected %d Workspace tables, got %d", len(want), got)
+	}
+	for name, entries := range want {
+		_, rest, found := strings.Cut(doc, "\n### `public."+name+"`\n")
+		if !found {
+			t.Errorf("missing public.%s in live Workspace schema doc", name)
+			continue
+		}
+		section, _, _ := strings.Cut(rest, "\n### ")
+		for _, entry := range entries {
+			if !strings.Contains(section, entry) {
+				t.Errorf("public.%s: missing %q in live Workspace schema doc", name, entry)
+			}
+		}
 	}
 }
 

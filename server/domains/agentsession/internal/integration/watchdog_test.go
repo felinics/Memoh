@@ -125,7 +125,19 @@ func seedSessionCommits(
 	groups ...[]store.CommitInput,
 ) {
 	t.Helper()
-	ctx := t.Context()
+	seedSessionCommitsContext(t.Context(), t, pool, st, key, leaveOpen, groups...)
+}
+
+func seedSessionCommitsContext(
+	ctx context.Context,
+	t *testing.T,
+	pool db.TenantTransactor,
+	st *store.Store,
+	key store.TurnKey,
+	leaveOpen bool,
+	groups ...[]store.CommitInput,
+) {
+	t.Helper()
 	if err := pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		if _, err := st.CreateSession(txCtx, tx, store.CreateSessionParams{ID: key.SessionID, TenantID: key.TenantID}); err != nil {
 			return err

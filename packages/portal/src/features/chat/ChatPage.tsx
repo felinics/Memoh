@@ -13,6 +13,7 @@ import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { ControlReceipts } from './ChatControls';
 import type { ChatSessions } from './ChatSessions';
 import { ChatTranscript } from './ChatTranscript';
+import { useChatWorkspace } from './ChatWorkspace';
 import { ModelStatus, TargetPicker, queryError } from './ModelPicker';
 import { initializationFailed } from './chatHistory';
 import { useChatTurn, type SubmissionResult } from './chatTurn';
@@ -55,7 +56,9 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
       {m.chat_turn_manage()}
     </Button>
   );
-  const canSend = (!session.resume || !!saved?.turnClock) && target.valid && !turn.busy && !!draft.trim();
+  const workspace = useChatWorkspace(session, !fixed && !session.resume);
+  const canSend =
+    (!session.resume || !!saved?.turnClock) && target.valid && workspace.ready && !turn.busy && !!draft.trim();
   const pickerDisabled = turn.busy || !!live || !!saved?.turnOpen || turn.waitingTurn;
   // Discard an open submenu or manual entry if its original target has changed.
   const pickerKey = saved
@@ -102,12 +105,15 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
   }
 
   function submit() {
-    if (!canSend || !target.canSubmit()) return;
-    void turn.send({
-      providerId: target.providerId,
-      model: fixed ? target.model : target.model.trim(),
-      ...(fixed ? {} : { reasoningEffort: selection?.reasoningEffort, serviceTier: selection?.serviceTier }),
-    });
+    if (!canSend || !target.canSubmit() || !workspace.canSubmit()) return;
+    void turn.send(
+      {
+        providerId: target.providerId,
+        model: fixed ? target.model : target.model.trim(),
+        ...(fixed ? {} : { reasoningEffort: selection?.reasoningEffort, serviceTier: selection?.serviceTier }),
+      },
+      workspace.binding,
+    );
   }
 
   let status: string | undefined;
@@ -277,6 +283,7 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
               placeholder={m.chat_turn_message()}
               className="max-h-[25dvh] min-h-9 w-full px-2.5 pt-1.5 text-[16px] leading-6 sm:text-[14.5px]"
             />
+            {workspace.control}
             <div className="flex min-w-0 items-center justify-between gap-2">
               <TargetPicker
                 key={pickerKey}

@@ -1,6 +1,7 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   AgentChatService,
+  AgentStreamService,
   ChatOutcome,
   ConversationStateSchema,
   MemohApiError,
@@ -12,7 +13,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { setActiveTenantId } from '#shared/session/tenantStore';
 import { useChatSessions } from './ChatSessions';
-import { chatClient } from './chatHistory';
+import { chatClient, chatStreamClient } from './chatHistory';
 import { rememberSession, useChatTurn, type ChatDraft } from './chatTurn';
 
 vi.mock('./ConversationBrowser', () => ({
@@ -29,7 +30,7 @@ vi.mock('#shared/api/transport', () => ({
 const session = { userId: 'user', tenantId: 'team', conversationId: 'saved', resume: true };
 const target = { providerId: 'provider', model: 'model' };
 const head = AgentChatService.method.getConversation.output;
-const frame = AgentChatService.method.watchTurn.output;
+const frame = AgentStreamService.method.watchTurn.output;
 const admission = AgentChatService.method.submitControl.output;
 const open = { turnClock: 5n, turnOpen: true, activeMessageId: 'owner', canAppend: true };
 const config = { case: 'config', value: { model: 'other', resume: false } } as const;
@@ -122,7 +123,7 @@ it('uses fresh v4 UUIDs for conversations and messages without crypto.randomUUID
     Promise.resolve(page({ state: { conversationId, turnClock: 1n } })),
   );
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
-  const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
     yield create(frame, { event: { case: 'completedTurnClock', value: 1n } });
   });
   const result = composer(false);
@@ -157,7 +158,7 @@ it('keeps a queued follow-up through rejection without overwriting newer text or
     return admit(request);
   });
   let rejected: MemohApiError | undefined;
-  vi.spyOn(chatClient, 'watchTurn').mockImplementation(({ messageId }) => {
+  vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(({ messageId }) => {
     rejected = failure('conflict', 'agentcore.clock_conflict', 409, settlementFor(messageId));
     return failedWatch(rejected, finish.pending);
   });
@@ -191,7 +192,7 @@ it('reports a rejected submission without watching it or changing the draft ente
     await finish.pending;
     throw conflict;
   });
-  const watch = vi.spyOn(chatClient, 'watchTurn');
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn');
   const result = composer();
   await waitFor(() => expect(result.current.turn.history.isSuccess).toBe(true));
   act(() => result.current.turn.setDraft('first'));
@@ -221,7 +222,7 @@ it.each(['lost', 'other conversation', 'other message'])(
         messageId: receipt === 'other message' ? 'other' : messageId,
       });
     });
-    const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(() => failedWatch(notFound));
+    const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(() => failedWatch(notFound));
     const result = composer();
     await waitFor(() => expect(result.current.turn.history.isSuccess).toBe(true));
     act(() => result.current.turn.setDraft('  question  '));
@@ -258,7 +259,7 @@ it.each(['both', 'other conversation', 'other message'])(
       });
     });
     const finish = gate();
-    const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+    const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
       await finish.pending;
       yield create(frame, { event: { case: 'controlApplied', value: {} } });
     });
@@ -281,7 +282,7 @@ it('waits for the configuration receipt even when the requested settings are alr
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
   const finish = gate();
-  const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
     await finish.pending;
     yield create(frame, { event: { case: 'controlApplied', value: {} } });
   });
@@ -315,7 +316,7 @@ it('resumes a drained configuration watch until the original command settles', a
   vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(() => failedWatch(failure('canceled', 'rpc.canceled', 499)))
     .mockImplementationOnce(() =>
       failedWatch(failure('timeout', 'rpc.deadline_exceeded', 504, { settled_message_id: 'other' })),
@@ -342,7 +343,7 @@ it('retains a configuration ID when the failure notice arrives without its termi
   vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
   let attempts = 0;
-  const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* ({ messageId }) {
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* ({ messageId }) {
     yield create(frame, { event: { case: 'failureNotice', value: 'Stopped' } });
     if (++attempts < 3) throw new TypeError('Connection lost before the trailer');
     throw failure('failed_precondition', 'agentcore.turn_failed', 409, settlementFor(messageId));
@@ -375,7 +376,7 @@ it('settles cancellation only when the failed watch identifies this command', as
   vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementation(({ messageId }) =>
       failedWatch(failure('canceled', 'rpc.canceled', 499, settlementFor(messageId))),
     );
@@ -391,7 +392,7 @@ it('rechecks a lost configuration receipt on remount by its original ID, not by 
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockRejectedValue(new TypeError('Connection lost'));
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(() => failedWatch(notFound))
     .mockImplementation(async function* () {
       yield create(frame, { event: { case: 'controlApplied', value: {} } });
@@ -421,7 +422,7 @@ it('refreshes an unconfirmed control by ID even if it is still at the head of th
     return admit(request);
   });
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(() => failedWatch(failure('invalid_input', 'agentcore.invalid_input', 400)))
     .mockImplementation(async function* () {
       yield create(frame, { event: { case: 'controlApplied', value: {} } });
@@ -451,7 +452,7 @@ it.each(['admission', 'watch'])(
       if (stage === 'admission') await finish.pending;
       return admit(request);
     });
-    const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+    const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
       await finish.pending;
       yield create(frame, { event: { case: 'completedTurnClock', value: 6n } });
     });
@@ -486,7 +487,7 @@ it.each(['admission', 'watch'])(
 
 it('allows an acknowledged owner outside the page and retains a queued append until it is recorded', async () => {
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: open }));
-  const watch = vi.spyOn(chatClient, 'watchTurn');
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn');
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation((request) => {
     const { messageId } = request;
     read.mockResolvedValue(page({ state: { ...open, pending: [{ messageId, text: 'append' }] } }));
@@ -522,7 +523,7 @@ it('allows an acknowledged owner outside the page and retains a queued append un
 it('checks appends together and never uses a shared failure notice as either input receipt', async () => {
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: open }));
   const finish = gate();
-  const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
     await finish.pending;
     yield create(frame, { event: { case: 'failureNotice', value: 'Generation failed' } });
     throw conflict;
@@ -567,7 +568,7 @@ it('keeps a live owner and cursor through repeated connection failures', async (
   const send = vi.spyOn(chatClient, 'submitControl');
   const finish = gate();
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(async function* () {
       yield create(frame, { requestIndex: 1, offset: '3-0', event: { case: 'textDelta', value: 'one' } });
       throw new TypeError('Network interruption');
@@ -709,7 +710,7 @@ it('resumes only the interrupted watch at its last offset and stops the same own
   const first = create(frame, { requestIndex: 1, offset: '3-0', event: { case: 'textDelta', value: 'one' } });
   const finish = gate();
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(async function* () {
       yield first;
       throw new TypeError('Connection lost');
@@ -801,7 +802,7 @@ it('does not offer a committed failure for resend when the question is outside t
     });
   });
   const finish = gate();
-  vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+  vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
     yield create(frame, { event: { case: 'failureNotice', value: 'Generation failed' } });
     await finish.pending;
     throw new TypeError('Connection lost before the trailer');
@@ -847,7 +848,9 @@ it.each(['missing', 'failed'])('keeps manual recovery across a model choice afte
     read.mockRejectedValue(notFound);
     send.mockRejectedValue(new TypeError('Lost receipt'));
   }
-  vi.spyOn(chatClient, 'watchTurn').mockImplementation(() => failedWatch(state === 'failed' ? conflict : notFound));
+  vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(() =>
+    failedWatch(state === 'failed' ? conflict : notFound),
+  );
   const result = composer(false);
   const original = result.current.chats.session.conversationId;
   act(() => result.current.turn.setDraft('original'));
@@ -875,7 +878,7 @@ it('wait projection: a completed watch releases the message but retains the park
   const tool = { instanceId: 'wait-1', name: 'await_event', argumentsJson: '{"timeout":60}' };
   const submit = vi.spyOn(chatClient, 'submitControl');
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: { ...open, revertClock: 1n } }));
-  vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+  vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
     read.mockResolvedValue(page({ state: parked, items: [{ content: { case: 'tool', value: tool } }] }));
     yield create(frame, { event: { case: 'completedTurnClock', value: parked.turnClock } });
   });
@@ -898,7 +901,7 @@ it.each(waitProjections)(
   'wait projection: $kind has one classification and no message owner',
   async ({ state, kind, busy, stoppable }) => {
     vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state }));
-    const watch = vi.spyOn(chatClient, 'watchTurn');
+    const watch = vi.spyOn(chatStreamClient, 'watchTurn');
     const result = composer();
     await waitFor(() => expect(result.current.turn.history.isSuccess).toBe(true));
     expect(result.current.turn).toMatchObject({

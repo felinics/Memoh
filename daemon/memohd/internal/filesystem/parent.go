@@ -64,7 +64,7 @@ func editChild(parent *os.Root, name string, create bool, mode fs.FileMode) (*os
 	if err != nil {
 		return nil, err
 	}
-	if !before.IsDir() {
+	if before.Mode().Type() != fs.ModeDir {
 		return nil, ErrConflict
 	}
 	next, err := parent.OpenRoot(name)
@@ -97,7 +97,7 @@ func mkdirAll(root *os.Root, name string, mode fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() {
+	if info.Mode().Type() != fs.ModeDir {
 		return ErrConflict
 	}
 	return nil

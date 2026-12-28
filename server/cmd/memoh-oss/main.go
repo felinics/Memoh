@@ -429,7 +429,7 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.Stan
 	}
 	defer logOSSCloseErr(ctx, logger, "worker", workerAsm.Close)
 
-	agentAsm, watchdogAsm, err := assembleOSSAgentComponents(ctx, cfg.AllInOneConfig, logger, deps)
+	agentAsm, watchdogAsm, err := assembleOSSAgentComponents(ctx, cfg.AllInOneConfig, logger, deps, asm)
 	if err != nil {
 		return err
 	}
@@ -475,19 +475,21 @@ func assembleOSSAgentComponents(
 	cfg bootstrap.AllInOneConfig,
 	logger *slog.Logger,
 	deps *ossRuntimeDeps,
+	asm *bootstrap.Assembly,
 ) (*bootstrap.AgentWorkerAssembly, *bootstrap.AgentWatchdogAssembly, error) {
 	if !cfg.AgentWorker.Enabled {
 		return nil, nil, nil
 	}
 	pool := deps.effectiveAgentWorkerPool()
 	agentAsm, err := bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{
-		Pool:              pool,
-		ScanTimersAsOwner: deps.ownerTimers,
-		AgentEventsPool:   deps.agentEventsPool,
-		Redis:             deps.redisClient,
-		Logger:            logger,
-		MeterProvider:     deps.mp,
-		TracerProvider:    deps.tp,
+		WorkspaceOperations: asm.WorkspaceOperations,
+		Pool:                pool,
+		ScanTimersAsOwner:   deps.ownerTimers,
+		AgentEventsPool:     deps.agentEventsPool,
+		Redis:               deps.redisClient,
+		Logger:              logger,
+		MeterProvider:       deps.mp,
+		TracerProvider:      deps.tp,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -626,6 +628,8 @@ func assembleOSSWorkerAssembly(
 		return nil, err
 	}
 	workerDeps := buildOSSWorkerInfraDeps(cfg.ToWorkerProcessConfig(), logger, deps, workerEnqueuer)
+	wakeup := cfg.AgentWorker.WakeupConfig()
+	workerDeps.AgentWakeup = &wakeup
 	workerDeps.BreakerRegistry = asm.BreakerRegistry
 	return bootstrap.AssembleWorkers(workerDeps)
 }

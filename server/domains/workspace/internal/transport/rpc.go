@@ -5,96 +5,118 @@ import (
 	"context"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
-	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
+const maxToolRequestBytes = 256 << 10
+
 var (
-	_ workspacev1connect.WorkspaceServiceHandler = (*Handler)(nil)
-	_ workspacev1connect.ProcessServiceHandler   = (*Handler)(nil)
+	_ workspacev1connect.WorkspaceServiceHandler         = (*Handler)(nil)
+	_ workspacev1connect.MachineCredentialServiceHandler = (*Handler)(nil)
+	_ workspacev1connect.ExecutionServiceHandler         = (*Handler)(nil)
+	_ workspacev1connect.ProcessControlServiceHandler    = (*Handler)(nil)
+	_ workspacev1connect.ToolServiceHandler              = (*Handler)(nil)
 )
 
 type (
 	Service interface {
 		registryService
-		processService
-		viewerService
+		executionService
+		credentialService
 	}
 	registryService interface {
-		SetWorkspaceAccess(context.Context, registry.AccessInput) error
 		ChangeWorkspace(context.Context, public.WorkspaceID, domain.Change, string) (domain.WorkspaceInfo, error)
-		CreateWorkspace(context.Context, registry.CreateWorkspaceInput) (domain.WorkspaceInfo, error)
+		RegisterMachine(context.Context, registry.RegisterMachineInput) (domain.WorkspaceInfo, error)
 		GetWorkspace(context.Context, registry.GetWorkspaceInput) (domain.WorkspaceInfo, error)
 		ListWorkspaces(context.Context, int32, string) (pagination.PageResult[domain.WorkspaceInfo], error)
+	}
+	executionService interface {
+		ListExecutions(context.Context, public.WorkspaceID, int32, string) (pagination.PageResult[domain.ExecutionSummary], error)
+		GetExecution(context.Context, public.WorkspaceID, string) (domain.ExecutionSummary, error)
+	}
+	credentialService interface {
 		IssueCredential(context.Context, credential.IssueCredentialInput) (domain.IssuedWorkspaceCredential, error)
 		GetCredential(context.Context, credential.GetCredentialInput) (domain.WorkspaceCredential, error)
 		RevokeCredential(context.Context, credential.RevokeCredentialInput) (domain.WorkspaceCredential, error)
 	}
-	processService interface {
-		SpawnProcess(context.Context, public.WorkspaceID, public.CommandSpec) (domain.Terminal, error)
-		LookupProcess(context.Context, public.WorkspaceID, public.ProcessRef) (domain.Terminal, error)
-		KillProcess(context.Context, domain.Terminal) (domain.Terminal, error)
-		ReadProcessOutput(context.Context, domain.Terminal, public.Stream, int64, int64) (public.Output, error)
-		ProcessInput(context.Context, domain.Terminal, []byte, bool) (domain.WriteOutcome, error)
-	}
-	viewerService interface {
-		UpdateProcessViewer(context.Context, domain.Terminal, process.UpdateViewerInput) error
-		ReadProcessViewer(context.Context, domain.Terminal, uint64) (domain.ViewerFrame, error)
-	}
-	Handler struct{ svc Service }
 )
 
-func NewHandler(svc Service) *Handler { return &Handler{svc: svc} }
+type Handler struct {
+	svc       Service
+	processes spi.Processes
+	toolAuth  ToolAuthorizer
+}
+
+func NewHandler(svc Service, processes spi.Processes) *Handler {
+	return &Handler{svc: svc, processes: processes}
+}
+
+// SetToolAuthorizer configures the authorization check used by ToolService.Run.
+func (h *Handler) SetToolAuthorizer(auth ToolAuthorizer) {
+	h.toolAuth = auth
+}
 
 func (h *Handler) RegisterPublic(publicReg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	h.RegisterBusiness(publicReg, router)
+	h.RegisterStreams(publicReg, router)
+}
+
+// RegisterBusiness mounts registrations, credentials and execution summaries.
+func (h *Handler) RegisterBusiness(publicReg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	if publicReg == nil {
 		return
 	}
-	ws := workspacev1.File_memoh_workspace_v1_workspace_proto.Services().ByName("WorkspaceService")
-	publicReg.MountRouter(router, ws, func(srv *connect.Server) { workspacev1connect.RegisterWorkspaceServiceHandler(srv, h) })
-	ps := workspacev1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessService")
-	publicReg.MountRouter(router, ps, func(srv *connect.Server) { workspacev1connect.RegisterProcessServiceHandler(srv, h) })
+	workspaces := workspacev1.File_memoh_workspace_v1_workspace_proto.Services()
+	publicReg.MountRouter(router, workspaces.ByName("WorkspaceService"), func(srv *connect.Server) {
+		workspacev1connect.RegisterWorkspaceServiceHandler(srv, h)
+	})
+	publicReg.MountRouter(router, workspaces.ByName("MachineCredentialService"), func(srv *connect.Server) {
+		workspacev1connect.RegisterMachineCredentialServiceHandler(srv, h)
+	})
+	executions := workspacev1.File_memoh_workspace_v1_execution_proto.Services()
+	publicReg.MountRouter(router, executions.ByName("ExecutionService"), func(srv *connect.Server) {
+		workspacev1connect.RegisterExecutionServiceHandler(srv, h)
+	})
+}
+
+// RegisterStreams mounts process control and ToolService on connection hosts.
+func (h *Handler) RegisterStreams(publicReg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	if publicReg == nil {
+		return
+	}
+	processes := workspacev1.File_memoh_workspace_v1_process_proto.Services()
+	publicReg.MountRouter(router, processes.ByName("ProcessControlService"), func(srv *connect.Server) {
+		workspacev1connect.RegisterProcessControlServiceHandler(srv, h)
+	})
+	tools := workspacev1.File_memoh_workspace_v1_tool_proto.Services()
+	publicReg.MountRouter(router, tools.ByName("ToolService"), func(srv *connect.Server) {
+		workspacev1connect.RegisterToolServiceHandler(srv, h)
+	}, connecthttp.WithReadMaxBytes(maxToolRequestBytes))
 }
 
 func toProtoWorkspace(workspace domain.WorkspaceInfo) *workspacev1.Workspace {
 	env := workspace.Environment
 	return &workspacev1.Workspace{
 		Id: workspace.ID.String(), Name: workspace.Name, CreatedAt: timestamppb.New(workspace.CreatedAt),
-		Kind: toProtoKind(workspace.Provider), Ownership: toProtoOwnership(workspace.Ownership()), Lifecycle: toProtoLifecycle(workspace.Lifecycle),
+		Lifecycle: toProtoLifecycle(workspace.Lifecycle),
 		Environment: &workspacev1.Environment{
 			Availability: toProtoAvailability(env.Availability), Os: env.OS, Arch: env.Arch,
 			Files: env.Files, Process: env.Process, Pty: env.PTY,
+			ProcessInspection: env.ProcessInspection, OutputHistory: env.OutputHistory,
 		},
 	}
-}
-
-func toProtoProcess(terminal domain.Terminal) *workspacev1.Process {
-	out := &workspacev1.Process{Ref: string(terminal.Ref), WorkspaceId: terminal.WorkspaceID.String(), KillRequested: terminal.KillRequested, CreatedAt: timestamppb.New(terminal.CreatedAt), PtySize: toSize(terminal.PTY)}
-	if terminal.AccessRevokedAt != nil {
-		out.AccessRevokedAt = timestamppb.New(*terminal.AccessRevokedAt)
-	}
-	if terminal.Result != nil {
-		result := toProtoProcessResult(terminal.Result.Result)
-		out.Result = &result
-		out.ExitCode = terminal.Result.ExitCode
-		out.Signal = terminal.Result.Signal
-		out.FailureReason = terminal.Result.FailureReason
-		out.StdoutOffset = terminal.Result.StdoutOffset
-		out.StderrOffset = terminal.Result.StderrOffset
-		out.OutputMayBeIncomplete = terminal.Result.OutputMayBeIncomplete
-	}
-	return out
 }
 
 func toProtoCredential(cred domain.WorkspaceCredential) *workspacev1.WorkspaceCredential {
@@ -108,49 +130,48 @@ func toProtoCredential(cred domain.WorkspaceCredential) *workspacev1.WorkspaceCr
 	return out
 }
 
-func fromSize(size *workspacev1.TerminalSize) domain.PTYSize {
-	return domain.PTYSize{Rows: size.GetRows(), Cols: size.GetCols()}
-}
-
-func toSize(size domain.PTYSize) *workspacev1.TerminalSize {
-	if !size.Valid() {
-		return nil
+func toProtoProcess(info spi.ProcessInfo) *workspacev1.Process {
+	out := &workspacev1.Process{
+		ExecutionId: info.ExecutionID.String(), WorkspaceId: info.WorkspaceID.String(),
+		CanInput: info.CanInput,
 	}
-	return &workspacev1.TerminalSize{Rows: size.Rows, Cols: size.Cols}
-}
-
-func toProtoKind(provider domain.Provider) workspacev1.WorkspaceKind {
-	switch provider {
-	case domain.UserMachine:
-		return workspacev1.WorkspaceKind_WORKSPACE_KIND_USER_MACHINE
-	case domain.Managed:
-		return workspacev1.WorkspaceKind_WORKSPACE_KIND_MANAGED
-	default:
-		return workspacev1.WorkspaceKind_WORKSPACE_KIND_UNSPECIFIED
+	if !info.CreatedAt.IsZero() {
+		out.CreatedAt = timestamppb.New(info.CreatedAt)
 	}
-}
-
-func toProtoOwnership(ownership string) workspacev1.WorkspaceOwnership {
-	switch ownership {
-	case domain.Personal:
-		return workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_PERSONAL
-	case domain.Team:
-		return workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT
-	default:
-		return workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_UNSPECIFIED
+	if info.AccessRevokedAt != nil {
+		out.AccessRevokedAt = timestamppb.New(*info.AccessRevokedAt)
 	}
+	if result := info.Outcome; result != nil {
+		out.Outcome = &workspacev1.ProcessOutcome{
+			Kind: outcomeKind(result.Kind), ExitCode: result.ExitCode,
+			Signal: result.Signal, FailureReason: result.FailureReason,
+			StdoutOffset:          result.StdoutOffset,
+			OutputMayBeIncomplete: result.OutputMayBeIncomplete,
+		}
+	}
+	return out
 }
 
-func fromProtoOwnership(ownership workspacev1.WorkspaceOwnership) (string, error) {
-	switch ownership {
-	case workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_UNSPECIFIED:
-		return "", nil
-	case workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_PERSONAL:
-		return domain.Personal, nil
-	case workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT:
-		return domain.Team, nil
+func outcomeKind(kind spi.OutcomeKind) workspacev1.ProcessOutcomeKind {
+	switch kind {
+	case spi.Exited:
+		return workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_EXITED
+	case spi.StartFailed:
+		return workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_START_FAILED
+	case spi.Killed:
+		return workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_KILLED
+	case spi.Timeout:
+		return workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_TIMEOUT
+	case spi.Died:
+		return workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_DIED
+	case spi.Lost:
+		return workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_LOST
+	case spi.Canceled:
+		return workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_CANCELED
+	case spi.Signaled:
+		return workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_SIGNALED
 	default:
-		return "", apperr.FieldError(public.CodeInvalidInput, "invalid ownership", "ownership", apperr.ViolationInvalidEnum, "expected personal or tenant")
+		return workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_UNSPECIFIED
 	}
 }
 
@@ -177,69 +198,5 @@ func toProtoAvailability(avail public.Availability) workspacev1.EnvironmentAvail
 		return workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_UNKNOWN
 	default:
 		return workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_UNSPECIFIED
-	}
-}
-
-func fromProtoAccessLevel(level workspacev1.WorkspaceAccessLevel) (string, error) {
-	switch level {
-	case workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ:
-		return domain.ReadAccess, nil
-	case workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE:
-		return domain.WriteAccess, nil
-	case workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_EXECUTE:
-		return domain.ExecuteAccess, nil
-	case workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE_EXECUTE:
-		return domain.WriteExecuteAccess, nil
-	case workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE:
-		return domain.NoAccess, nil
-	case workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_INHERIT:
-		return domain.InheritAccess, nil
-	default:
-		return "", apperr.FieldError(public.CodeInvalidInput, "invalid access", "access", apperr.ViolationInvalidEnum, "expected none, inherit, read, write, execute or write_execute")
-	}
-}
-
-func toProtoProcessResult(result domain.Result) workspacev1.ProcessResult {
-	switch result {
-	case domain.ResultExit:
-		return workspacev1.ProcessResult_PROCESS_RESULT_EXIT
-	case domain.ResultStartFailed:
-		return workspacev1.ProcessResult_PROCESS_RESULT_START_FAILED
-	case domain.ResultKill:
-		return workspacev1.ProcessResult_PROCESS_RESULT_KILL
-	case domain.ResultTimeout:
-		return workspacev1.ProcessResult_PROCESS_RESULT_TIMEOUT
-	case domain.ResultDied:
-		return workspacev1.ProcessResult_PROCESS_RESULT_DIED
-	case domain.ResultLost:
-		return workspacev1.ProcessResult_PROCESS_RESULT_LOST
-	case domain.ResultCanceled:
-		return workspacev1.ProcessResult_PROCESS_RESULT_CANCELED
-	default:
-		return workspacev1.ProcessResult_PROCESS_RESULT_UNSPECIFIED
-	}
-}
-
-func toProtoInputOutcome(outcome domain.WriteOutcome) workspacev1.InputOutcome {
-	switch outcome {
-	case domain.WriteOK:
-		return workspacev1.InputOutcome_INPUT_OUTCOME_OK
-	case domain.WriteFailed:
-		return workspacev1.InputOutcome_INPUT_OUTCOME_FAILED
-	case domain.WriteUnknown:
-		return workspacev1.InputOutcome_INPUT_OUTCOME_UNKNOWN
-	default:
-		return workspacev1.InputOutcome_INPUT_OUTCOME_UNSPECIFIED
-	}
-}
-
-func fromProtoOutputChannel(channel workspacev1.OutputChannel) (public.Stream, error) {
-	switch channel {
-	case workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT:
-		return public.StreamStdout, nil
-	case workspacev1.OutputChannel_OUTPUT_CHANNEL_STDERR:
-		return public.StreamStderr, nil
-	default:
-		return "", apperr.FieldError(public.CodeInvalidInput, "invalid output stream", "channel", apperr.ViolationInvalidEnum, "expected stdout or stderr")
 	}
 }

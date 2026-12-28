@@ -404,7 +404,7 @@ func TestRunnerTurnOutcomeClassificationAndPanicMetrics(t *testing.T) {
 	cancel()
 	r.slots <- struct{}{}
 	handoffKey := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
-	r.runTurn(canceledCtx, store.TurnLease{TurnKey: handoffKey})
+	r.runTurn(canceledCtx, store.TurnLease{TurnKey: handoffKey}, nil)
 	if r.ActiveTurns() != 0 {
 		t.Fatalf("ActiveTurns after handoff runTurn = %d, want 0", r.ActiveTurns())
 	}
@@ -412,7 +412,7 @@ func TestRunnerTurnOutcomeClassificationAndPanicMetrics(t *testing.T) {
 	// 2. Panic inside run() (nil TurnStore dereference) is recovered, releases slot, and records panicked outcome.
 	r.slots <- struct{}{}
 	panicKey := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
-	r.runTurn(t.Context(), store.TurnLease{TurnKey: panicKey})
+	r.runTurn(t.Context(), store.TurnLease{TurnKey: panicKey}, nil)
 	if r.ActiveTurns() != 0 {
 		t.Fatalf("ActiveTurns after panicked runTurn = %d, want 0", r.ActiveTurns())
 	}
@@ -562,10 +562,10 @@ func TestRunnerStopReportsFailedHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The River job returned, but the lease owner has not started executing yet.
-	r.launch = func(lease store.TurnLease) {
+	r.launch = func(lease store.TurnLease, expected *domain.PendingToolCall) {
 		r.wg.Go(func() {
 			<-r.turnCtx.Done()
-			r.runTurn(r.turnCtx, lease)
+			r.runTurn(r.turnCtx, lease, expected)
 		})
 	}
 	if err := r.Wake(ctx, domain.WakeupRequest{TenantID: key.TenantID, SessionID: key.SessionID, Reason: domain.WakeupReasonSteer}); err != nil {

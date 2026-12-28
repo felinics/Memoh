@@ -239,7 +239,7 @@ func writeTablePoliciesSection(sb *strings.Builder, tbl *TableSchema) {
 	for _, pol := range sortedPol {
 		permPart := ""
 		if pol.Permissive == "RESTRICTIVE" {
-			permPart = " AS RESTRICTIVE"
+			permPart = "AS RESTRICTIVE "
 		}
 		fmt.Fprintf(sb, "- `%s` (%sFOR %s TO `%s`):",
 			pol.Name,

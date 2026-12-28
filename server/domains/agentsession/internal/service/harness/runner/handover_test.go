@@ -77,7 +77,7 @@ func (m *mixedSteerModel) Stream(_ context.Context, req llm.StreamRequest, emit 
 	for _, call := range []llm.ToolCallItem{
 		{ID: "fc_a", CallID: "a", Name: "spawn_terminal", Arguments: []byte(`{"cmd":"echo a"}`)},
 		{ID: "fc_wait", CallID: "wait", Name: domain.AwaitEventToolName, Arguments: []byte(`{"message":"waiting","timeout":300}`)},
-		{ID: "fc_b", CallID: "b", Name: "apply_patch", Arguments: []byte(`{"patch":"example"}`)},
+		{ID: "fc_b", CallID: "b", Name: "lookup", Arguments: []byte(`{"query":"example"}`)},
 	} {
 		if err := emit(llm.OutputItemEvent{Item: call}); err != nil {
 			return res, err
@@ -1131,17 +1131,24 @@ func checkMixedSteerReplay(t *testing.T, input []llm.InputItem) {
 	for i, id := range []string{"a", "wait", "b"} {
 		call, okCall := input[1+i].(llm.ToolCallItem)
 		result, okResult := input[4+i].(llm.ToolResultItem)
-		if !okCall || !okResult || call.CallID != id || result.CallID != id || result.IsError {
+		if !okCall || !okResult || call.CallID != id || result.CallID != id || call.Name != result.Name || result.IsError != (id != "wait") {
 			t.Fatalf("wrong replay slot %d: %#v", i, input)
 		}
-		if id == "wait" {
-			var outcome struct {
-				Status string `json:"status"`
-				Reason string `json:"reason"`
+		if id != "wait" {
+			var failure struct {
+				Error string `json:"error"`
 			}
-			if err := json.Unmarshal([]byte(result.Output), &outcome); err != nil || outcome.Status != "interrupted" || outcome.Reason != "user_input" {
-				t.Fatalf("wait result: %s, %v", result.Output, err)
+			if err := json.Unmarshal([]byte(result.Output), &failure); err != nil || failure.Error != "Unsupported tool. Nothing was executed." {
+				t.Fatalf("unsupported tool %s replayed as %s: %v", id, result.Output, err)
 			}
+			continue
+		}
+		var outcome struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal([]byte(result.Output), &outcome); err != nil || outcome.Status != "interrupted" || outcome.Reason != "user_input" {
+			t.Fatalf("wait result: %s, %v", result.Output, err)
 		}
 	}
 	if msg, ok := input[7].(llm.MessageItem); !ok || msg.Role != llm.RoleUser || msg.Text != "follow-up" {
@@ -1165,7 +1172,7 @@ func TestParkedWorkerControlOutcomes(t *testing.T) {
 			t.Fatalf("acquire: %t, %v", acquired, err)
 		}
 		r.slots <- struct{}{}
-		r.runTurn(t.Context(), lease)
+		r.runTurn(t.Context(), lease, nil)
 		if err := pool.WithinTenantRead(t.Context(), key.TenantID, func(c context.Context, rd db.Reader) error {
 			state, err := st.GetStateAt(c, rd, store.GetStateAtParams{TenantID: key.TenantID, SessionID: key.SessionID})
 			if err != nil {
@@ -1208,8 +1215,8 @@ func seedClosedAwait(t *testing.T, siblings []domain.PendingToolCall) (*db.Pool,
 	awaitCall := domain.PendingToolCall{
 		InstanceID: domain.NewToolInstanceID(),
 		CallID:     "call_await_1",
-		Name:       "await_event",
-		Arguments:  []byte(`{"message":"waiting","timeout":30}`),
+		Name:       domain.AwaitEventToolName,
+		Arguments:  []byte(`{"message":"waiting","timeout":60}`),
 		Kind:       domain.PendingCallKindAwaitEvent,
 		TimeoutAt:  &awaitTimeout,
 	}

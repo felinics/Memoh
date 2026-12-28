@@ -1,14 +1,13 @@
 import { create } from '@bufbuild/protobuf';
-import { AgentChatService, AgentObservationService, ChatOutcome, ProviderTransport } from '@memoh/api-sdk';
+import { AgentChatService, AgentStreamService, ChatOutcome, ProviderTransport } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { observationClient } from '#shared/api/clients';
 import { getMessages, setActiveLocale } from '#shared/i18n';
 import { setActiveTenantId } from '#shared/session/tenantStore';
 import { ChatPage } from './ChatPage';
 import { useChatSessions } from './ChatSessions';
-import { chatClient } from './chatHistory';
+import { chatClient, chatStreamClient } from './chatHistory';
 import { rememberSession } from './chatTurn';
 import { modelCatalogKey, providerKey } from './providerApi';
 
@@ -49,8 +48,8 @@ it.each([
     },
   });
   vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page);
-  vi.spyOn(observationClient, 'observe').mockImplementation(async function* (_, options) {
-    yield create(AgentObservationService.method.observe.output, { state: page.state });
+  vi.spyOn(chatStreamClient, 'observe').mockImplementation(async function* (_, options) {
+    yield create(AgentStreamService.method.observe.output, { state: page.state });
     const signal = options?.signal;
     if (signal && !signal.aborted) {
       await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));

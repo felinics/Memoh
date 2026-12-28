@@ -5,13 +5,11 @@ import { getMessages, setActiveLocale, type Locale } from '#shared/i18n';
 import { extractScopeDomain } from '#shared/lib/credentialScopes';
 import {
   OSS_GRANTABLE_SCOPES,
-  OSS_SCOPE_CONSTRAINTS,
   OSS_SCOPE_DOMAINS,
   formatScopeDomainLabel,
   formatScopeLabel,
   lookupScopeDomainLabel,
   lookupScopeLabel,
-  validateCredentialScopes,
 } from './scopes';
 
 const HAN_RE = /[\u4e00-\u9fff]/;
@@ -208,26 +206,13 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     expect([...declaredPermByDomain.keys()].toSorted()).toEqual(['agentsession', 'iam', 'notifications', 'workspace']);
 
     const grantableScopes = new Set<string>();
-    function collectRolePermissions(domain: string, signature: string) {
-      const source = stripGoComments(readFileSync(join(domainsRoot, domain, 'public/permissions.go'), 'utf8'));
-      const body = extractBracedBody(source, signature);
-      for (const [ident] of body.matchAll(/\bPerm[A-Z][A-Za-z0-9]*\b/g)) {
-        const value = declaredPermByDomain.get(domain)?.get(ident);
-        expect(value, `Missing ${domain} permission constant for ${ident}`).toBeTruthy();
-        if (value) grantableScopes.add(value);
-      }
+    const iamPermissions = stripGoComments(readFileSync(join(domainsRoot, 'iam/public/permissions.go'), 'utf8'));
+    const rolePermissions = extractBracedBody(iamPermissions, 'func PermissionsForRole(role Role)');
+    for (const [ident] of rolePermissions.matchAll(/\bPerm[A-Z][A-Za-z0-9]*\b/g)) {
+      const value = declaredPermByDomain.get('iam')?.get(ident);
+      expect(value, `Missing iam permission constant for ${ident}`).toBeTruthy();
+      if (value) grantableScopes.add(value);
     }
-    collectRolePermissions('iam', 'func PermissionsForRole(role Role)');
-
-    // Workspace contributes tenant role grants. Only a daemon credential can connect.
-    const workspaceModule = stripGoComments(readFileSync(join(domainsRoot, 'workspace/module.go'), 'utf8'));
-    const workspaceRoles = extractBracedBody(workspaceModule, 'func (m *Module) RolePermissions()');
-    const roles = [...workspaceRoles.matchAll(/"(\w+)"\s*:\s*public\.DefaultOwnerPermissions\(\)/g)];
-    expect(roles.map((match) => match[1]).toSorted()).toEqual(['ADMIN', 'OWNER']);
-    expect(workspaceRoles).not.toMatch(/PermConnect|workspace:connect/);
-    collectRolePermissions('workspace', 'func DefaultOwnerPermissions()');
-    expect(declaredPermByDomain.get('workspace')?.get('PermConnect')).toBe('workspace:connect');
-    expect(grantableScopes.has('workspace:connect')).toBe(false);
 
     // Policy.NewPolicy seeds AccountPermissions with authctx.SelfRead.
     const iamPolicySource = stripGoComments(
@@ -239,9 +224,9 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     }
 
     for (const [domain, permissions] of declaredPermByDomain) {
-      if (domain === 'iam' || domain === 'workspace') continue;
+      if (domain === 'iam') continue;
       const source = stripGoComments(readFileSync(join(domainsRoot, domain, 'module.go'), 'utf8'));
-      const body = extractBracedBody(source, 'func (*Module) RolePermissions()');
+      const body = extractBracedBody(source, '*Module) RolePermissions()');
       const set = extractBracedBody(body, 'return app.RolePermissionSet');
       for (const [field] of set.matchAll(/\b(?:AccountPerms|TenantRoles):[^,{}]*\{/g)) {
         const grants = extractBracedBody(set, field);
@@ -253,12 +238,23 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
       }
     }
 
+    const workspaceModule = stripGoComments(readFileSync(join(domainsRoot, 'workspace/module.go'), 'utf8'));
+    const workspaceRoles = extractBracedBody(workspaceModule, '*Module) RolePermissions()');
+    const roles = [...workspaceRoles.matchAll(/"(\w+)"\s*:\s*\{\s*public\.PermUse,?\s*\}/g)];
+    expect(roles.map((match) => match[1]).toSorted()).toEqual(['ADMIN', 'MEMBER', 'OWNER']);
+    expect(workspaceRoles).not.toMatch(/PermConnect|workspace:connect|PermTool|workspace:tool/);
+    expect(declaredPermByDomain.get('workspace')?.get('PermUse')).toBe('workspace:use');
+    expect(declaredPermByDomain.get('workspace')?.get('PermConnect')).toBe('workspace:connect');
+    expect(declaredPermByDomain.get('workspace')?.get('PermTool')).toBe('workspace:tool');
+    expect(grantableScopes.has('workspace:connect')).toBe(false);
+    expect(grantableScopes.has('workspace:tool')).toBe(false);
+
     const sortedGrantableFromGo = [...grantableScopes].toSorted();
     const sortedDeclaredFromGo = [...allDeclaredScopes].toSorted();
     const sortedTsScopes = [...OSS_GRANTABLE_SCOPES].toSorted();
 
     // 0 missing scopes and 0 stale/ghost scopes.
-    expect([...sortedTsScopes, 'workspace:connect'].toSorted()).toEqual(sortedDeclaredFromGo);
+    expect([...sortedTsScopes, 'workspace:connect', 'workspace:tool'].toSorted()).toEqual(sortedDeclaredFromGo);
     expect(sortedTsScopes).toEqual(sortedGrantableFromGo);
 
     // 0 missing domains and 0 stale/ghost domains.
@@ -378,63 +374,14 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     );
   });
 
-  it('keeps declarative OSS scope constraints aligned with OSS_GRANTABLE_SCOPES and validates across all locales', () => {
-    const grantableSet = new Set<string>(OSS_GRANTABLE_SCOPES);
-    const domainSet = new Set<string>(OSS_SCOPE_DOMAINS);
-
-    for (const constraint of OSS_SCOPE_CONSTRAINTS) {
-      expect(domainSet.has(constraint.domain)).toBe(true);
-      expect(constraint.requiredScopes.length).toBeGreaterThan(0);
-      expect(constraint.actionScopes.length).toBeGreaterThan(0);
-
-      const requiredSet = new Set<string>(constraint.requiredScopes);
-      for (const scope of [...constraint.requiredScopes, ...constraint.actionScopes]) {
-        expect(grantableSet.has(scope)).toBe(true);
-        expect(extractScopeDomain(scope)).toBe(constraint.domain);
-      }
-      for (const scope of constraint.actionScopes) {
-        expect(requiredSet.has(scope)).toBe(false);
-      }
+  it('offers a single shared workspace scope in every locale and excludes daemon access', () => {
+    expect(OSS_GRANTABLE_SCOPES.filter((scope) => extractScopeDomain(scope) === 'workspace')).toEqual([
+      'workspace:use',
+    ]);
+    for (const locale of ['en-US', 'zh-CN', 'ja-JP'] as const) {
+      expect(formatScopeLabel('workspace:use', { locale })).toBe(getMessages(locale).credential_scope_workspace_use());
+      expect(lookupScopeLabel('workspace:connect', { locale })).toBeUndefined();
+      expect(lookupScopeLabel('workspace:tool', { locale })).toBeUndefined();
     }
-
-    const workspaceConstraint = OSS_SCOPE_CONSTRAINTS.find((c) => c.domain === 'workspace');
-    expect(workspaceConstraint).toBeDefined();
-    const allWorkspaceGrantable = OSS_GRANTABLE_SCOPES.filter((s) => extractScopeDomain(s) === 'workspace').toSorted();
-    expect(
-      [...(workspaceConstraint?.requiredScopes ?? []), ...(workspaceConstraint?.actionScopes ?? [])].toSorted(),
-    ).toEqual(allWorkspaceGrantable);
-
-    // Unrelated, empty, or properly paired workspace scopes pass validation.
-    expect(validateCredentialScopes([])).toBeUndefined();
-    expect(validateCredentialScopes(['iam:self:read', 'iam:tenant:read'])).toBeUndefined();
-    for (const action of workspaceConstraint?.actionScopes ?? []) {
-      expect(validateCredentialScopes(['workspace:team', action])).toBeUndefined();
-    }
-
-    // Incomplete pairing returns localized messages across en-US, zh-CN, and ja-JP.
-    for (const incomplete of [
-      ['workspace:team'],
-      ['workspace:read'],
-      ['workspace:write'],
-      ['workspace:execute'],
-      ['workspace:manage'],
-    ]) {
-      const enMsg = validateCredentialScopes(incomplete, { locale: 'en-US' });
-      const zhMsg = validateCredentialScopes(incomplete, { locale: 'zh-CN' });
-      const jaMsg = validateCredentialScopes(incomplete, { locale: 'ja-JP' });
-
-      expect(enMsg).toBe(getMessages('en-US').credential_workspaceScopesIncomplete());
-      expect(zhMsg).toBe(getMessages('zh-CN').credential_workspaceScopesIncomplete());
-      expect(zhMsg).toMatch(HAN_RE);
-      expect(zhMsg).not.toBe(enMsg);
-      expect(jaMsg).toBe(getMessages('ja-JP').credential_workspaceScopesIncomplete());
-      expect(jaMsg).toMatch(JAPANESE_SCRIPT_RE);
-      expect(jaMsg).not.toBe(enMsg);
-    }
-
-    setActiveLocale('ja-JP');
-    expect(validateCredentialScopes(['workspace:team'])).toBe(
-      getMessages('ja-JP').credential_workspaceScopesIncomplete(),
-    );
   });
 });

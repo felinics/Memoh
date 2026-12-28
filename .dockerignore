@@ -32,7 +32,11 @@ pnpm-workspace.yaml
 pnpm-lock.yaml
 .oxlintrc.json
 .oxfmtrc.json
-cli/
+cli/*
+!cli/clikit/
+cli/clikit/*
+!cli/clikit/toolipc/
+!cli/toolcli/
 daemon/
 docs/
 deploy/

@@ -56,6 +56,7 @@ type AwaitStack struct {
 	conversation uuid.UUID
 	chat         agentsessionv1connect.AgentChatServiceClient
 	observe      agentsessionv1connect.AgentObservationServiceClient
+	streams      agentsessionv1connect.AgentStreamServiceClient
 	release      chan struct{}
 }
 
@@ -129,7 +130,7 @@ func (s *AwaitStack) CheckPublisher(browser Browser, actor, tenant string) {
 	s.ctx = ctx
 	provider := s.connect(browser, actor, tenant)
 	clock := s.submit(provider)
-	stream, err := s.observe.Observe(s.rpc(), &agentsessionv1.ObserveRequest{ConversationId: s.conversation.String()})
+	stream, err := s.streams.Observe(s.rpc(), &agentsessionv1.ObserveRequest{ConversationId: s.conversation.String()})
 	if err != nil {
 		s.t.Fatalf("Observe: %v", err)
 	}
@@ -178,6 +179,7 @@ func (s *AwaitStack) connect(browser Browser, actor, tenant string) string {
 	client := rpckit.NewClient(&streamHTTP, browser.Origin.String())
 	s.chat = agentsessionv1connect.NewAgentChatServiceClient(client)
 	s.observe = agentsessionv1connect.NewAgentObservationServiceClient(client)
+	s.streams = agentsessionv1connect.NewAgentStreamServiceClient(client)
 	srv := httptest.NewServer(http.HandlerFunc(s.respond))
 	s.t.Cleanup(srv.Close)
 	providers := llmrequestsv1connect.NewLlmProviderServiceClient(client)
@@ -211,7 +213,7 @@ func (s *AwaitStack) submit(provider string) int64 {
 		}},
 	})
 	assertAwaitRedacted(s.t, "SubmitControl", Must(s.t, receipt, err))
-	stream, err := s.chat.WatchTurn(s.rpc(), &agentsessionv1.WatchTurnRequest{
+	stream, err := s.streams.WatchTurn(s.rpc(), &agentsessionv1.WatchTurnRequest{
 		ConversationId: s.conversation.String(), MessageId: message,
 	})
 	if err != nil {
@@ -236,7 +238,7 @@ func (s *AwaitStack) submit(provider string) int64 {
 }
 
 // Observation may coalesce updates. Check the directory against stable states only.
-func (s *AwaitStack) snapshot(stream agentsessionv1connect.AgentObservationServiceObserveClientStream, ready func(*agentsessionv1.ConversationState) bool) *agentsessionv1.ConversationState {
+func (s *AwaitStack) snapshot(stream agentsessionv1connect.AgentStreamServiceObserveClientStream, ready func(*agentsessionv1.ConversationState) bool) *agentsessionv1.ConversationState {
 	s.t.Helper()
 	for {
 		frame, err := stream.Receive()

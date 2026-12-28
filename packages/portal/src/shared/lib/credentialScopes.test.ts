@@ -6,13 +6,11 @@ import {
   computeExpiryTimestamp,
   expiryDaysForOption,
   extractScopeDomain,
-  findViolatedScopeConstraint,
   formatFallbackDomainTitle,
   groupScopesByDomain,
   haveSameScopeSet,
   pruneSelectedScopes,
   summarizeVisibleScopes,
-  type ScopePairingConstraint,
 } from './credentialScopes';
 
 describe('credentialScopes helpers', () => {
@@ -91,37 +89,12 @@ describe('credentialScopes helpers', () => {
     });
   });
 
-  it('evaluates declarative bidirectional scope pairing constraints', () => {
-    const constraints: readonly ScopePairingConstraint<'alpha' | 'beta'>[] = [
-      {
-        id: 'alpha',
-        domain: 'alpha',
-        requiredScopes: ['alpha:scope'],
-        actionScopes: ['alpha:read', 'alpha:write'],
-      },
-      {
-        id: 'beta',
-        domain: 'beta',
-        requiredScopes: ['beta:org', 'beta:team'],
-        actionScopes: ['beta:run'],
-      },
-    ];
-
-    expect(findViolatedScopeConstraint([], constraints)).toBeNull();
-    expect(findViolatedScopeConstraint(['iam:tenant:read'], constraints)).toBeNull();
-    expect(findViolatedScopeConstraint(['alpha:read'], [])).toBeNull();
-
-    // Selecting only one side of a pairing constraint triggers a violation.
-    expect(findViolatedScopeConstraint(['iam:tenant:read', 'alpha:read'], constraints)).toBe(constraints[0]);
-    expect(findViolatedScopeConstraint(['alpha:scope'], constraints)).toBe(constraints[0]);
-    expect(findViolatedScopeConstraint(['beta:team'], constraints)).toBe(constraints[1]);
-
-    // Selecting both sides (including trimmed whitespace or multiple actions) satisfies the constraint.
-    expect(findViolatedScopeConstraint([' alpha:scope ', 'alpha:read', 'alpha:write'], constraints)).toBeNull();
-    expect(findViolatedScopeConstraint(['beta:org', 'beta:run'], constraints)).toBeNull();
-
-    // Returns the first violated constraint when multiple groups are incomplete.
-    expect(findViolatedScopeConstraint(['alpha:write', 'beta:run'], constraints)).toBe(constraints[0]);
-    expect(findViolatedScopeConstraint(['alpha:scope', 'alpha:write', 'beta:run'], constraints)).toBe(constraints[1]);
+  it('keeps workspace use independent of other scopes and prunes it on revocation', () => {
+    const selected = ['workspace:use'];
+    expect(pruneSelectedScopes(selected, ['iam:tenant:read', ...selected])).toEqual(selected);
+    expect(pruneSelectedScopes(selected, ['iam:tenant:read'])).toEqual([]);
+    expect(pruneSelectedScopes([...selected, 'iam:tenant:read'], selected)).toEqual(selected);
+    expect(computeDefaultScopes(selected, PAT_DEFAULT_SCOPES)).toEqual([]);
+    expect(computeDefaultScopes(selected, TENANT_API_KEY_DEFAULT_SCOPES)).toEqual([]);
   });
 });

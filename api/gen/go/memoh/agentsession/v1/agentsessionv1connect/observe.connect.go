@@ -42,9 +42,6 @@ const (
 	// AgentObservationServiceGetConversationUsageProcedure is the procedure name of the
 	// AgentObservationService's GetConversationUsage RPC.
 	AgentObservationServiceGetConversationUsageProcedure = "/memoh.agentsession.v1.AgentObservationService/GetConversationUsage"
-	// AgentObservationServiceObserveProcedure is the procedure name of the AgentObservationService's
-	// Observe RPC.
-	AgentObservationServiceObserveProcedure = "/memoh.agentsession.v1.AgentObservationService/Observe"
 )
 
 var (
@@ -96,14 +93,6 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
-	agentObservationServiceObserveSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType:       connect.StreamTypeServer,
-			Schema:           v1.File_memoh_agentsession_v1_observe_proto.Services().ByName("AgentObservationService").Methods().ByName("Observe"),
-			Procedure:        AgentObservationServiceObserveProcedure,
-			IdempotencyLevel: connect.IdempotencyNoSideEffects,
-		}
-	})
 )
 
 // AgentObservationServiceClient is a client for the memoh.agentsession.v1.AgentObservationService
@@ -115,9 +104,6 @@ type AgentObservationServiceClient interface {
 	GetConversationHistory(context.Context, *v1.GetConversationHistoryRequest) (*v1.GetConversationHistoryResponse, error)
 	CountConversationHistory(context.Context, *v1.CountConversationHistoryRequest) (*v1.CountConversationHistoryResponse, error)
 	GetConversationUsage(context.Context, *v1.GetConversationUsageRequest) (*v1.GetConversationUsageResponse, error)
-	// Each subscription starts with a full state. Use WatchTurn with the
-	// active_message_id for temporary output, not for the history window.
-	Observe(context.Context, *v1.ObserveRequest) (AgentObservationServiceObserveClientStream, error)
 }
 
 // NewAgentObservationServiceClient constructs a client for the
@@ -125,27 +111,6 @@ type AgentObservationServiceClient interface {
 // single connect.Client.
 func NewAgentObservationServiceClient(client *connect.Client) AgentObservationServiceClient {
 	return &agentObservationServiceClient{client: client}
-}
-
-// AgentObservationServiceObserveClientStream is the client stream for the AgentObservationService's
-// Observe RPC.
-type AgentObservationServiceObserveClientStream struct {
-	stream connect.ClientStream
-}
-
-// Receive returns the next response message from the server.
-func (s AgentObservationServiceObserveClientStream) Receive() (*v1.ObserveResponse, error) {
-	var res v1.ObserveResponse
-	if err := s.stream.Receive(&res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
-// stream abandoned before io.EOF.
-func (s AgentObservationServiceObserveClientStream) Close() error {
-	return s.stream.Close()
 }
 
 // AgentObservationServiceHandler is an implementation of the
@@ -157,9 +122,6 @@ type AgentObservationServiceHandler interface {
 	GetConversationHistory(context.Context, *v1.GetConversationHistoryRequest) (*v1.GetConversationHistoryResponse, error)
 	CountConversationHistory(context.Context, *v1.CountConversationHistoryRequest) (*v1.CountConversationHistoryResponse, error)
 	GetConversationUsage(context.Context, *v1.GetConversationUsageRequest) (*v1.GetConversationUsageResponse, error)
-	// Each subscription starts with a full state. Use WatchTurn with the
-	// active_message_id for temporary output, not for the history window.
-	Observe(context.Context, *v1.ObserveRequest, AgentObservationServiceObserveServerStream) error
 }
 
 // RegisterAgentObservationServiceHandler registers svc as the
@@ -173,24 +135,7 @@ func RegisterAgentObservationServiceHandler(server *connect.Server, svc AgentObs
 		connect.Method{Spec: agentObservationServiceGetConversationHistorySpec(), Handler: adapter.getConversationHistory},
 		connect.Method{Spec: agentObservationServiceCountConversationHistorySpec(), Handler: adapter.countConversationHistory},
 		connect.Method{Spec: agentObservationServiceGetConversationUsageSpec(), Handler: adapter.getConversationUsage},
-		connect.Method{Spec: agentObservationServiceObserveSpec(), Handler: adapter.observe},
 	)
-}
-
-// AgentObservationServiceObserveServerStream is the server stream for the AgentObservationService's
-// Observe RPC.
-type AgentObservationServiceObserveServerStream struct {
-	stream connect.ServerStream
-}
-
-// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
-func (s AgentObservationServiceObserveServerStream) SendHeaders() error {
-	return s.stream.SendHeaders()
-}
-
-// Send sends a response message to the client.
-func (s AgentObservationServiceObserveServerStream) Send(res *v1.ObserveResponse) error {
-	return s.stream.Send(res)
 }
 
 // UnimplementedAgentObservationServiceHandler returns CodeUnimplemented from all methods.
@@ -218,10 +163,6 @@ func (UnimplementedAgentObservationServiceHandler) CountConversationHistory(cont
 
 func (UnimplementedAgentObservationServiceHandler) GetConversationUsage(context.Context, *v1.GetConversationUsageRequest) (*v1.GetConversationUsageResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentObservationService.GetConversationUsage is not implemented")
-}
-
-func (UnimplementedAgentObservationServiceHandler) Observe(context.Context, *v1.ObserveRequest, AgentObservationServiceObserveServerStream) error {
-	return connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentObservationService.Observe is not implemented")
 }
 
 type agentObservationServiceClient struct {
@@ -274,14 +215,6 @@ func (c *agentObservationServiceClient) GetConversationUsage(ctx context.Context
 		return nil, err
 	}
 	return &res, nil
-}
-
-func (c *agentObservationServiceClient) Observe(ctx context.Context, req *v1.ObserveRequest) (AgentObservationServiceObserveClientStream, error) {
-	stream, err := c.client.CallServerStream(ctx, agentObservationServiceObserveSpec(), req)
-	if err != nil {
-		return AgentObservationServiceObserveClientStream{}, err
-	}
-	return AgentObservationServiceObserveClientStream{stream: stream}, nil
 }
 
 type agentObservationServiceHandler struct {
@@ -358,12 +291,4 @@ func (h agentObservationServiceHandler) getConversationUsage(ctx context.Context
 		return err
 	}
 	return stream.Send(res)
-}
-
-func (h agentObservationServiceHandler) observe(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.ObserveRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	return h.svc.Observe(ctx, &req, AgentObservationServiceObserveServerStream{stream: stream})
 }

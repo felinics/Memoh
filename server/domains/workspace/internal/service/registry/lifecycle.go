@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
@@ -12,7 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-// ChangeWorkspace serializes registration changes with role updates, grants
+// ChangeWorkspace serializes registration changes with membership changes
 // and credential issuance. A revoked credential stays revoked after enabling.
 func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, change domain.Change, name string) (domain.WorkspaceInfo, error) {
 	var empty domain.WorkspaceInfo
@@ -20,8 +21,9 @@ func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, ch
 	if err != nil {
 		return empty, err
 	}
-	if ac.Plane != authctx.PlaneCustomer || ac.CredentialKind != authctx.CredentialSession {
-		return empty, shared.Forbidden()
+	caller, err := shared.SessionCaller(ctx, ac.TenantID)
+	if err != nil {
+		return empty, err
 	}
 	if err = s.Enabled(ctx, ac.TenantID); err != nil {
 		return empty, err
@@ -31,7 +33,7 @@ func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, ch
 	err = s.WriteTx(ctx, ac.TenantID, func(c context.Context, tx db.Tx) error {
 		// Discard the notification from any rolled-back attempt.
 		revoked = domain.WorkspaceCredential{}
-		record, e := s.LockForManagement(c, tx, ac.TenantID, id)
+		record, e := s.LockForChange(c, tx, ac.TenantID, id, caller)
 		if e != nil {
 			return e
 		}
@@ -39,11 +41,9 @@ func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, ch
 		if e = record.Apply(change, name); e != nil {
 			return e
 		}
-		if record == previous {
-			saved = record
-			return nil
-		}
 		if change == domain.Delete {
+			// Revoke unfinished processes even when there is no machine
+			// credential. A stop request does not destroy the environment.
 			if s.credentials == nil {
 				return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace revocation unavailable")
 			}
@@ -52,8 +52,14 @@ func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, ch
 				return e
 			}
 		}
-		saved, e = s.Store.UpdateRegistration(c, tx, record)
-		return e
+		if record != previous {
+			record, e = s.Store.UpdateRegistration(c, tx, record)
+			if e != nil {
+				return e
+			}
+		}
+		saved = record
+		return nil
 	})
 	if err != nil {
 		return empty, err
@@ -65,5 +71,35 @@ func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, ch
 			s.Logger.WarnContext(ctx, "workspace_revocation_notification_failed", slog.String("workspace_id", id.String()))
 		}
 	}
-	return s.describe(ctx, saved), nil
+	return s.describeChange(ctx, saved)
+}
+
+// A committed change needs a registration, not a round trip to the holder.
+// Use the same verified snapshots as the list, even for a single workspace.
+func (s *Service) describeChange(ctx context.Context, saved domain.Registration) (domain.WorkspaceInfo, error) {
+	if !s.canObserve(saved) {
+		return workspaceInfo(saved), nil
+	}
+	targets := s.machines.Machines(ctx, saved.TenantID, []public.WorkspaceID{saved.ID})
+	items, err := s.describePage(ctx, saved.TenantID, []domain.Registration{saved}, targets)
+	if err == nil {
+		if len(items) == 0 {
+			return domain.WorkspaceInfo{}, public.ErrNotFound()
+		}
+		return items[0], nil
+	}
+	// Only a failed source query is optional, never a joined rollback error.
+	// Discard the aborted snapshot and authorize delivery in a fresh transaction.
+	_, joined := errors.AsType[interface {
+		error
+		Unwrap() []error
+	}](err)
+	if _, failed := errors.AsType[*routeLookupError](err); !failed || joined {
+		return domain.WorkspaceInfo{}, err
+	}
+	current, err := s.readWorkspace(ctx, GetWorkspaceInput{TenantID: saved.TenantID, WorkspaceID: saved.ID})
+	if err != nil {
+		return domain.WorkspaceInfo{}, err
+	}
+	return workspaceInfo(current), nil
 }

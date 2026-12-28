@@ -1,10 +1,10 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
-import { AgentChatService, ChatOutcome, ConversationStateSchema } from '@memoh/api-sdk';
+import { AgentChatService, AgentStreamService, ChatOutcome, ConversationStateSchema } from '@memoh/api-sdk';
 import { describe, expect, it } from 'vitest';
 import type { ConversationView } from './chatHistory';
 import { applyUpdate, preview, savedRows, subscription, transcript } from './chatTurn';
 
-const frame = AgentChatService.method.watchTurn.output;
+const frame = AgentStreamService.method.watchTurn.output;
 const conversation = AgentChatService.method.getConversation.output;
 const messageId = 'owner';
 

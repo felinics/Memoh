@@ -13,7 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/upstream"
 )
 
-func TestRevokedDaemonTerminatesItsTerminalsAndStops(t *testing.T) {
+func TestRevokedDaemonTerminatesItsProcessesAndStops(t *testing.T) {
 	t.Parallel()
 	srv := newTestLinkServer(t)
 	stateDir := t.TempDir()

@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"time"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -56,18 +59,25 @@ func (r *liveIAMPort) ListOwnedActiveTenants(ctx context.Context, ownerUserID ia
 	return r.mod.ListOwnedActiveTenants(ctx, ownerUserID)
 }
 
-func (r *liveIAMPort) MemberAccessTx(ctx context.Context, reader db.Reader, actor iampub.TenantActor) (iampub.MemberAccess, error) {
-	if r.mod == nil {
-		return iampub.MemberAccess{}, errors.New("bootstrap: IAM port called before bootstrap completed")
-	}
-	return r.mod.MembershipGuard().MemberAccessTx(ctx, reader, actor)
-}
-
-func (r *liveIAMPort) LockMembersTx(ctx context.Context, tx db.Tx, tenant iampub.TenantID, users ...iampub.UserID) (bool, error) {
+func (r *liveIAMPort) HasMemberPermissionTx(ctx context.Context, reader db.Reader, actor iampub.TenantActor, required authctx.Permission) (bool, error) {
 	if r.mod == nil {
 		return false, errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.MembershipGuard().LockMembersTx(ctx, tx, tenant, users...)
+	return r.mod.MembershipGuard().HasMemberPermissionTx(ctx, reader, actor, required)
+}
+
+func (r *liveIAMPort) CheckToolCredential(ctx context.Context, tenant, member, principal uuid.UUID, kind, credentialID string) error {
+	if r == nil || r.mod == nil {
+		return errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.CheckMemberCredential(ctx, tenant, member, principal, authctx.CredentialKind(kind), credentialID, workspacepub.PermUse)
+}
+
+func (r *liveIAMPort) LockMemberForPermissionTx(ctx context.Context, tx db.Tx, actor iampub.TenantActor, required authctx.Permission) (bool, error) {
+	if r.mod == nil {
+		return false, errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.MembershipGuard().LockMemberForPermissionTx(ctx, tx, actor, required)
 }
 
 func (r *liveIAMPort) IsTenantMember(ctx context.Context, tenantID iampub.TenantID, userID iampub.UserID) (bool, error) {

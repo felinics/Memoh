@@ -45,6 +45,8 @@ type WakeupRequest struct {
 	SessionID public.SessionID
 	// Reason records why the wakeup was emitted for observability.
 	Reason WakeupReason
+	// ExpectedWait is local to the worker, never part of a queued signal.
+	ExpectedWait *PendingToolCall `json:"-"`
 }
 
 // WakeupHandler executes a single dequeued session wakeup signal (for example acquiring a Redis turn lease).

@@ -48,6 +48,10 @@
     "telemetry": {
       "description": "Structured logging and OpenTelemetry tracing configuration",
       "$ref": "#/$defs/TelemetryConfig"
+    },
+    "workspace_operations": {
+      "description": "Dedicated connector for workspace operations; omit to disable remote execution",
+      "$ref": "#/$defs/WorkspaceOperationsConfig"
     }
   },
   "$defs": {
@@ -604,8 +608,8 @@
             "private_network"
           ]
         },
-        "workspace_process_ref": {
-          "description": "Dedicated AEAD keyring for workspace process references (derived from security.secret_key when omitted)",
+        "workspace_forwarding": {
+          "description": "Dedicated AEAD keyring for workspace forwarding (derived from security.secret_key when omitted)",
           "$ref": "#/$defs/WorkspaceKeyConfig"
         }
       }
@@ -707,22 +711,49 @@
       "additionalProperties": false,
       "properties": {
         "encryption_key": {
-          "description": "32+ char secret key used to derive AES-256-GCM subkeys for workspace process references (derived from security.secret_key when omitted)",
+          "description": "32+ character secret for AES-256-GCM encryption of forwarded workspace messages (derived from security.secret_key when omitted)",
           "type": "string",
           "writeOnly": true
         },
         "key_id": {
-          "description": "Active key identifier (kid) for workspace process reference AEAD encryption (defaults to v1)",
+          "description": "Active workspace forwarding key identifier (defaults to v1)",
           "type": "string",
           "default": "v1"
         },
         "previous_keys": {
-          "description": "Optional prior workspace process reference encryption secrets keyed by key_id for zero-downtime key rotation",
+          "description": "Previous workspace forwarding secrets indexed by key_id for key rotation",
           "type": "object",
           "additionalProperties": {
             "type": "string",
             "writeOnly": true
           }
+        }
+      }
+    },
+    "WorkspaceOperationsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "description": "Connector origin with a literal private IP and port; plain HTTP requires development loopback",
+          "type": "string"
+        },
+        "ca_file": {
+          "description": "PEM trust anchors for the connector server certificate",
+          "type": "string"
+        },
+        "cert_file": {
+          "description": "PEM worker client certificate chain",
+          "type": "string"
+        },
+        "key_file": {
+          "description": "Worker client private key file",
+          "type": "string"
+        },
+        "shared_secret": {
+          "description": "Dedicated worker-to-connector workload token",
+          "type": "string",
+          "writeOnly": true
         }
       }
     }

@@ -12,20 +12,6 @@ import (
 	"uuid"
 )
 
-const deleteReceivedGrants = `-- name: DeleteReceivedGrants :exec
-DELETE FROM public.ws_workspace_grants WHERE tenant_id = $1 AND user_id = $2
-`
-
-type DeleteReceivedGrantsParams struct {
-	TenantID uuid.UUID
-	UserID   uuid.UUID
-}
-
-func (q *Queries) DeleteReceivedGrants(ctx context.Context, db DBTX, arg DeleteReceivedGrantsParams) error {
-	_, err := db.Exec(ctx, deleteReceivedGrants, arg.TenantID, arg.UserID)
-	return err
-}
-
 const getActiveCredential = `-- name: GetActiveCredential :one
 SELECT id, tenant_id, workspace_id, token_prefix, environment, created_by_actor_id, created_at, revoked_at
 FROM public.ws_workspace_credentials
@@ -190,32 +176,56 @@ func (q *Queries) InsertCredential(ctx context.Context, db DBTX, arg InsertCrede
 	return i, err
 }
 
-const listActiveRoutes = `-- name: ListActiveRoutes :many
-SELECT workspace_id, id FROM public.ws_workspace_credentials
-WHERE tenant_id = $1 AND workspace_id = ANY($2::uuid[]) AND revoked_at IS NULL
+const listActiveSources = `-- name: ListActiveSources :many
+SELECT w.id AS workspace_id,
+       c.id AS credential_id,
+       di.boot_sequence,
+       rt.connection_generation
+FROM public.ws_workspaces AS w
+JOIN public.ws_workspace_credentials AS c
+    ON c.tenant_id = w.tenant_id AND c.workspace_id = w.id
+   AND c.revoked_at IS NULL AND c.id <> '00000000-0000-0000-0000-000000000000'::uuid
+JOIN public.ws_workspace_runtime AS rt
+    ON rt.tenant_id = w.tenant_id AND rt.workspace_id = w.id
+   AND rt.current_instance_id IS NOT NULL AND rt.connection_generation > 0
+JOIN public.ws_daemon_instances AS di
+    ON di.tenant_id = rt.tenant_id AND di.workspace_id = rt.workspace_id
+   AND di.instance_id = rt.current_instance_id
+WHERE w.tenant_id = $1
+  AND w.id = ANY($2::uuid[])
+  AND w.lifecycle = 'registered'
 LIMIT cardinality($2::uuid[])
 `
 
-type ListActiveRoutesParams struct {
+type ListActiveSourcesParams struct {
 	TenantID     uuid.UUID
 	WorkspaceIds []uuid.UUID
 }
 
-type ListActiveRoutesRow struct {
-	WorkspaceID uuid.UUID
-	ID          uuid.UUID
+type ListActiveSourcesRow struct {
+	WorkspaceID          uuid.UUID
+	CredentialID         uuid.UUID
+	BootSequence         int64
+	ConnectionGeneration int64
 }
 
-func (q *Queries) ListActiveRoutes(ctx context.Context, db DBTX, arg ListActiveRoutesParams) ([]ListActiveRoutesRow, error) {
-	rows, err := db.Query(ctx, listActiveRoutes, arg.TenantID, arg.WorkspaceIds)
+// Return active credentials paired with the current daemon instance and last
+// accepted Hello generation. Never compare epoch_counter here.
+func (q *Queries) ListActiveSources(ctx context.Context, db DBTX, arg ListActiveSourcesParams) ([]ListActiveSourcesRow, error) {
+	rows, err := db.Query(ctx, listActiveSources, arg.TenantID, arg.WorkspaceIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListActiveRoutesRow{}
+	items := []ListActiveSourcesRow{}
 	for rows.Next() {
-		var i ListActiveRoutesRow
-		if err := rows.Scan(&i.WorkspaceID, &i.ID); err != nil {
+		var i ListActiveSourcesRow
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.CredentialID,
+			&i.BootSequence,
+			&i.ConnectionGeneration,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -264,62 +274,6 @@ func (q *Queries) RevokeCredential(ctx context.Context, db DBTX, arg RevokeCrede
 		&i.RevokedAt,
 	)
 	return i, err
-}
-
-const revokePersonalCredentials = `-- name: RevokePersonalCredentials :many
-UPDATE public.ws_workspace_credentials AS c
-SET revoked_at = $1
-FROM public.ws_workspaces AS w
-WHERE c.tenant_id = $2 AND c.revoked_at IS NULL
-  AND w.tenant_id = c.tenant_id AND w.id = c.workspace_id
-  AND w.owner_user_id = $3::uuid
-RETURNING c.workspace_id
-`
-
-type RevokePersonalCredentialsParams struct {
-	RevokedAt *time.Time
-	TenantID  uuid.UUID
-	OwnerID   uuid.UUID
-}
-
-func (q *Queries) RevokePersonalCredentials(ctx context.Context, db DBTX, arg RevokePersonalCredentialsParams) ([]uuid.UUID, error) {
-	rows, err := db.Query(ctx, revokePersonalCredentials, arg.RevokedAt, arg.TenantID, arg.OwnerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var workspace_id uuid.UUID
-		if err := rows.Scan(&workspace_id); err != nil {
-			return nil, err
-		}
-		items = append(items, workspace_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const revokeProcessAccess = `-- name: RevokeProcessAccess :execrows
-UPDATE public.ws_terminals
-SET access_revoked_at = $3, kill_requested = true
-WHERE tenant_id = $1 AND workspace_id = $2 AND result IS NULL AND access_revoked_at IS NULL
-`
-
-type RevokeProcessAccessParams struct {
-	TenantID        uuid.UUID
-	WorkspaceID     uuid.UUID
-	AccessRevokedAt *time.Time
-}
-
-func (q *Queries) RevokeProcessAccess(ctx context.Context, db DBTX, arg RevokeProcessAccessParams) (int64, error) {
-	result, err := db.Exec(ctx, revokeProcessAccess, arg.TenantID, arg.WorkspaceID, arg.AccessRevokedAt)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const shareLockCredential = `-- name: ShareLockCredential :one

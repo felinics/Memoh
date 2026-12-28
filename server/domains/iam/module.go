@@ -30,6 +30,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -470,6 +471,11 @@ func sortedPreviousTOTPKeys(prev map[string]config.Secret) []config.Secret {
 // CredentialResolver returns the public listener's inbound credential authenticator.
 func (m *Module) CredentialResolver() public.CredentialResolver {
 	return m.credSvc
+}
+
+// CheckMemberCredential rechecks a trusted principal and permission by public record ID, not by bearer token.
+func (m *Module) CheckMemberCredential(ctx context.Context, tenant, member, principal uuid.UUID, kind authctx.CredentialKind, credentialID string, required authctx.Permission) error {
+	return m.credSvc.CheckMemberCredential(ctx, tenant, member, principal, kind, credentialID, required)
 }
 
 // HostAdminAdapter returns the same-transaction SPI adapter allowing an authorized host governance plane

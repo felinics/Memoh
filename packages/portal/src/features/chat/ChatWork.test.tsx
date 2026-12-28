@@ -71,6 +71,78 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const executionId = 'exec_01h455vb4pex5vsknk084sn02q';
+
+it.each([
+  ['registered', 'Registered'],
+  ['start_unconfirmed', 'Start unconfirmed'],
+  ['running', 'Start confirmed, no result yet'],
+  ['outcome_unknown', 'Result unknown'],
+  ['lost', 'Result unknown'],
+])('shows %s without inferring exit or exposing command data', (phase, expected) => {
+  const tool = create(ChatToolSchema, {
+    name: 'start_execution',
+    argumentsJson: JSON.stringify({ cmd: 'private command', name: 'private name' }),
+    resultJson: JSON.stringify({
+      execution_id: executionId,
+      phase,
+      exit_code: 0,
+      signal: 'SIGTERM',
+      output: 'private output',
+    }),
+    isError: phase === 'outcome_unknown',
+  });
+  const { container } = render(<ToolRow tool={tool} />);
+  expect(screen.getByText('Run command')).toBeTruthy();
+  expect(screen.getByText(executionId)).toBeTruthy();
+  expect(screen.getByText(expected)).toBeTruthy();
+  expect(container.innerHTML).not.toMatch(/private|SIGTERM|exited|success|finished/i);
+});
+
+it('keeps the execution ID while waiting and distinguishes timeout and stop requests from a confirmed result', () => {
+  const tool = create(ChatToolSchema, {
+    name: 'await_event',
+    argumentsJson: JSON.stringify({ execution_id: executionId, yield_time_ms: 3000 }),
+  });
+  const { container, rerender } = render(<ToolRow tool={tool} />);
+  expect(screen.getByText('Wait for execution result')).toBeTruthy();
+  expect(screen.getByText(executionId)).toBeTruthy();
+  const report = { execution_id: executionId, phase: 'running', timed_out: true, kill_requested: true };
+  rerender(<ToolRow tool={{ ...tool, resultJson: JSON.stringify(report) }} />);
+  expect(screen.getByText('Wait timed out')).toBeTruthy();
+  expect(screen.getByText('Stop requested')).toBeTruthy();
+  expect(screen.getByText('Start confirmed, no result yet')).toBeTruthy();
+  expect(container.textContent).not.toMatch(/exited|finished|stopped/i);
+  const finished = {
+    execution_id: executionId,
+    phase: 'finished',
+    exit_code: 143,
+    signal: 'SIGTERM',
+    error: 'private diagnostic',
+  };
+  rerender(<ToolRow tool={{ ...tool, isError: true, resultJson: JSON.stringify(finished) }} />);
+  expect(screen.getByText(/Process exited with code 143/)).toBeTruthy();
+  expect(screen.getByText(/Terminated by SIGTERM/)).toBeTruthy();
+  expect(container.innerHTML).not.toMatch(/private|timed out|Stop requested/);
+});
+
+it.each([
+  [{ phase: 'finished', exit_code: 0 }, false, 'Process exited with code 0.'],
+  [{ phase: 'finished' }, true, 'Finished'],
+  [{ error: 'private diagnostic' }, true, 'Tool error'],
+  ['Tool execution cancelled.', true, 'Cancelled'],
+])('uses only reported execution facts for %j', (result, isError, status) => {
+  const tool = create(ChatToolSchema, {
+    name: 'start_execution',
+    argumentsJson: 'private input',
+    resultJson: JSON.stringify(result),
+    isError,
+  });
+  const { container } = render(<ToolRow tool={tool} />);
+  expect(screen.getByText(status)).toBeTruthy();
+  expect(container.innerHTML).not.toMatch(/private|success/i);
+});
+
 it('keeps read pages and follows consecutive extensions from each completed range', async () => {
   const { pending, finish } = deferredPage();
   const read = mockWork()

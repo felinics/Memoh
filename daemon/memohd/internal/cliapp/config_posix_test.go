@@ -4,7 +4,6 @@ package cliapp
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,16 +16,11 @@ import (
 func TestFileRootExcludesProfilesStoredApartFromState(t *testing.T) {
 	t.Parallel()
 	home, state, project := t.TempDir(), t.TempDir(), t.TempDir()
-	writeProfile(t, home, 0o600)
-	getenv := func(k string) string {
-		if k == "XDG_CONFIG_HOME" {
-			return home
-		}
-		return ""
-	}
+	writeProfile(t, home, 0o600, "")
+	env := configEnv{"XDG_CONFIG_HOME": home, serverEnv: "https://example.com"}
 	check := func(root string, want error) {
 		t.Helper()
-		cfg, err := loadConfig([]string{"--file-root", root, "--state-dir", state}, io.Discard, getenv)
+		cfg, err := env.load(t, machineCredential(t), "--file-root", root, "--state-dir", state)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,14 +48,10 @@ func TestFileRootExcludesProfilesStoredApartFromState(t *testing.T) {
 
 func TestReadableCredentialFileIsRefused(t *testing.T) {
 	home := t.TempDir()
-	writeProfile(t, home, 0o644)
-	_, err := loadConfig(nil, io.Discard, func(k string) string {
-		if k == "XDG_CONFIG_HOME" {
-			return home
-		}
-		return ""
-	})
-	if clikit.ExitCode(err) != clikit.ExitConfig || !strings.Contains(err.Error(), "accessible to other users") {
-		t.Fatalf("loadConfig = %v, want the file refused", err)
+	writeProfile(t, home, 0o644, privateDetail)
+	env := configEnv{"XDG_CONFIG_HOME": home}
+	_, err := env.load(t, machineCredential(t))
+	if clikit.ExitCode(err) != clikit.ExitConfig || !strings.Contains(err.Error(), "stored credentials") || strings.Contains(err.Error(), privateDetail) {
+		t.Fatal("expected the readable credential file to be refused without disclosing it")
 	}
 }

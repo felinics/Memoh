@@ -8,13 +8,13 @@ import "memoh/workspace/v1/types.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
 
+// All active members of the tenant share this workspace.
 message Workspace {
   string id = 1;
   string name = 2;
   google.protobuf.Timestamp created_at = 3;
-  // Registration and connectivity have independent lifetimes.
-  WorkspaceKind kind = 4;
-  WorkspaceOwnership ownership = 5;
+  reserved 4, 5, 8, 9;
+  reserved "kind";
   // A visible registration is registered or disabled, independently of connectivity.
   WorkspaceLifecycle lifecycle = 6;
   Environment environment = 7;
@@ -26,14 +26,17 @@ message Environment {
   bool files = 4;
   bool process = 5;
   bool pty = 6;
+  // Independent capabilities; neither execution nor PTY support implies these.
+  bool process_inspection = 7;
+  bool output_history = 8;
+  bool pty_viewers = 9;
 }
 
-message CreateWorkspaceRequest {
+message RegisterMachineRequest {
   string name = 1;
-  // Omission (UNSPECIFIED) selects personal owner-only access. Specify TENANT to register a team workspace.
-  WorkspaceOwnership ownership = 2;
+  reserved 2;
 }
-message CreateWorkspaceResponse {
+message RegisterMachineResponse {
   Workspace workspace = 1;
 }
 message GetWorkspaceRequest {
@@ -105,15 +108,6 @@ message DeleteWorkspaceRequest {
 }
 message DeleteWorkspaceResponse {}
 
-message SetWorkspaceAccessRequest {
-  string workspace_id = 1;
-  string user_id = 2;
-  // Positive grants include read, never management. Only the tenant owner can limit
-  // team administrators. NONE denies use; INHERIT restores the role default.
-  WorkspaceAccessLevel access = 3;
-}
-message SetWorkspaceAccessResponse {}
-
 service WorkspaceService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
 
@@ -122,7 +116,7 @@ service WorkspaceService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      permission: "workspace:manage"
+      permission: "workspace:use"
     };
   }
   // Pause user access. Keep credentials, daemon connections and running processes.
@@ -130,7 +124,7 @@ service WorkspaceService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      permission: "workspace:manage"
+      permission: "workspace:use"
     };
   }
   // Require new handles. Existing valid credentials need not be reissued.
@@ -138,7 +132,7 @@ service WorkspaceService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      permission: "workspace:manage"
+      permission: "workspace:use"
     };
   }
   // Remove the registration from discovery and access. Never erase target files.
@@ -146,23 +140,15 @@ service WorkspaceService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      permission: "workspace:manage"
+      permission: "workspace:use"
     };
   }
-  // Only team workspaces accept member grants. Personal workspaces cannot be shared.
-  rpc SetWorkspaceAccess(SetWorkspaceAccessRequest) returns (SetWorkspaceAccessResponse) {
-    option (memoh.common.v1.method_auth) = {
-      auth: AUTH_REQUIREMENT_REQUIRED
-      scope: AUTH_SCOPE_TENANT
-      permission: "workspace:manage"
-    };
-  }
-  rpc CreateWorkspace(CreateWorkspaceRequest) returns (CreateWorkspaceResponse) {
+  rpc RegisterMachine(RegisterMachineRequest) returns (RegisterMachineResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
       allow_machine: true
-      permission: "workspace:manage"
+      permission: "workspace:use"
     };
   }
   rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse) {
@@ -171,7 +157,7 @@ service WorkspaceService {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
       allow_machine: true
-      permission: "workspace:read"
+      permission: "workspace:use"
     };
   }
   // ListWorkspaces lists registrations by descending ID, including offline machines.
@@ -181,15 +167,20 @@ service WorkspaceService {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
       allow_machine: true
-      permission: "workspace:read"
+      permission: "workspace:use"
     };
   }
+}
+
+service MachineCredentialService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
   // IssueWorkspaceCredential creates the credential of a Workspace that has no active one.
   rpc IssueWorkspaceCredential(IssueWorkspaceCredentialRequest) returns (IssueWorkspaceCredentialResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      permission: "workspace:manage"
+      permission: "workspace:use"
     };
   }
   // GetWorkspaceCredential returns the active credential of a Workspace.
@@ -198,7 +189,7 @@ service WorkspaceService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      permission: "workspace:manage"
+      permission: "workspace:use"
     };
   }
   // RevokeWorkspaceCredential disables the credential and requests termination.
@@ -207,7 +198,7 @@ service WorkspaceService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      permission: "workspace:manage"
+      permission: "workspace:use"
     };
   }
 }

@@ -5,24 +5,65 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/terminals"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 )
 
-// The caller can correlate a committed event with a query even if it missed the original response.
-func TestTerminalOutcomeMatchesOneDurableNotification(t *testing.T) {
+func TestRecordExitRejectsReportedLossBeforeStorage(t *testing.T) {
+	t.Parallel()
+	p := newWorkspaceCase(t)
+	record := p.launchExecution(t, p.tenantID, p.ID, domain.NewExecutionID())
+	for _, ev := range []string{"", "lost-event"} {
+		got, err := p.svc.RecordExit(t.Context(), process.RecordExitInput{
+			TenantID: p.tenantID, WorkspaceID: p.ID, CredentialID: p.credentialID,
+			ExecutionID: record.ID, BootSequence: record.BootSequence, EventID: ev,
+			Result: domain.ExecutionResult{Result: domain.ResultLost},
+		})
+		_ = apperrtest.RequireCode(t, err, public.CodeInvalidInput)
+		if got != (domain.Execution{}) {
+			t.Fatal("a reported loss returned an execution")
+		}
+	}
+}
+
+func (p *workspaceCase) requireResultHint(t *testing.T, raw []byte, id domain.ExecutionID) (events.OutboxEventJobArgs, public.ProcessResultAvailableV1) {
+	t.Helper()
+	var job events.OutboxEventJobArgs
+	if err := json.Unmarshal(raw, &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.EventID == uuid.Nil() || job.EventType != public.EventProcessResultAvailableV1 || job.Source != public.EventSource ||
+		job.Subject != p.ID.String() || job.Scope != events.ScopeTenant || job.TenantID != p.tenantID {
+		t.Fatalf("wrong notification identity or scope for execution %s: event=%s type=%s source=%s subject=%s scope=%v tenant=%s",
+			id, job.EventID, job.EventType, job.Source, job.Subject, job.Scope, job.TenantID)
+	}
+	var hint public.ProcessResultAvailableV1
+	if err := json.Unmarshal(job.Payload, &hint, json.RejectUnknownMembers(true)); err != nil {
+		t.Fatal(err)
+	}
+	want := public.ProcessResultAvailableV1{TenantID: p.tenantID, WorkspaceID: p.ID.UUID(), ExecutionID: id.String()}
+	if hint != want || len(job.Payload) > events.MaxPayloadBytes ||
+		!strings.Contains(string(job.Payload), `"execution_id"`) || strings.Contains(string(job.Payload), "failure_reason") {
+		t.Fatalf("incorrect result hint for execution %s: %s", id, job.Payload)
+	}
+	return job, hint
+}
+
+func TestExecutionOutcomeMatchesOneDurableNotification(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string
 		result       domain.Result
 	}{
-		{"replacement", "", domain.ResultLost},
+		{"loss", "", domain.ResultLost},
 		{"short explanation", "shell not found", domain.ResultStartFailed},
 		{"long explanation", strings.Repeat("\u65e0\u6cd5\u542f\u52a8", 500), domain.ResultStartFailed},
 		{"escaped explanation", strings.Repeat("\"", 2200), domain.ResultStartFailed},
@@ -31,90 +72,130 @@ func TestTerminalOutcomeMatchesOneDurableNotification(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := newWorkspaceCase(t)
-			ctx := authctx.WithContext(t.Context(), authctxtest.Customer(uuid.NewV7(), p.tenantID, public.PermRead, public.PermExecute, public.PermTeam))
+			ctx := authctx.WithContext(t.Context(), authctxtest.Customer(uuid.NewV7(), p.tenantID, public.PermUse))
 			publisher := events.NewTxPublisher(p.jobs)
-			p.connections = connection.New(p.connections.Base, publisher)
-			p.daemon.bootSequence = p.connectRun(t, "initial").StartSequence
-			svc := process.New(process.Dependencies{Base: p.connections.Base, Daemon: p.daemon, Events: publisher, Keyring: p.keyring})
+			svc := process.New(process.Dependencies{
+				Base: p.svc.processService.Base, Daemon: p.daemon, Events: publisher,
+				Terminals: p.termAdapter, ToolIndex: p.toolIndex, Routes: p.daemon.routeLookup,
+			})
 			ws, err := svc.Open(ctx, p.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			proc, err := ws.Command("echo", "hi").Spawn(ctx)
+			proc, err := ws.Command("echo hi").Spawn(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ref := proc.Ref()
+			id := proc.ExecutionID()
 			proc.Detach()
-			id := p.daemon.spawns[0].TerminalID
+			spawn := p.daemon.spawns[0]
+			if id.IsZero() || id != spawn.ExecutionID {
+				t.Fatal("handle and dispatch identified different executions")
+			}
 			p.requireNoJobs(t)
-			report := process.RecordExitInput{TenantID: p.tenantID, CredentialID: p.credentialID, TerminalID: id, EventID: "final", Result: domain.TerminalResult{Result: domain.ResultStartFailed, FailureReason: tc.reason}}
+
+			report := process.RecordExitInput{
+				TenantID: p.tenantID, WorkspaceID: p.ID, CredentialID: p.credentialID, ExecutionID: id, BootSequence: spawn.BootSequence,
+				EventID: "final", Result: domain.ExecutionResult{Result: domain.ResultStartFailed, FailureReason: tc.reason},
+			}
 			if tc.result == domain.ResultExit {
-				report.Result = domain.TerminalResult{Result: domain.ResultExit, Signal: strings.Repeat("S", events.MaxPayloadBytes), ExitCode: new(int32(143)), StdoutOffset: new(int64(125)), StderrOffset: new(int64(0)), OutputMayBeIncomplete: true}
+				report.Result = domain.ExecutionResult{
+					Result: domain.ResultExit, Signal: strings.Repeat("S", events.MaxPayloadBytes),
+					ExitCode: new(int32(143)), StdoutOffset: new(int64(125)), OutputMayBeIncomplete: true,
+				}
 			}
 			if tc.result == domain.ResultLost {
-				snapshot := p.connectRun(t, "replacement")
+				forceTerminalDue(t, p.redis, p.tenantID, p.ID, id)
+				res, sweepErr := p.terminals.Sweep(ctx, terminals.Bucket(p.tenantID, p.ID), 16)
+				if sweepErr != nil || len(res.Lost) != 1 {
+					t.Fatalf("Sweep lost = (%+v, %v)", res.Lost, sweepErr)
+				}
+				if err = svc.PublishAndAck(ctx, toTestProcessNotif(res.Lost[0])); err != nil {
+					t.Fatal(err)
+				}
+				report.Result = domain.ExecutionResult{Result: domain.ResultExit, ExitCode: new(int32(0))}
+				// Late event corrects loss without emitting a second outbox job.
+				corrected, recordErr := svc.RecordExit(ctx, report)
+				if recordErr != nil || corrected.Result == nil || corrected.Result.Result != domain.ResultExit {
+					t.Fatalf("late correction = (%+v, %v)", corrected.Result, recordErr)
+				}
+			} else {
 				for range 2 {
-					if _, err = p.connections.Reconcile(ctx, snapshot); err != nil {
-						t.Fatal(err)
+					if _, recordErr := svc.RecordExit(ctx, report); recordErr != nil {
+						t.Fatal(recordErr)
 					}
 				}
-				report.Result = domain.TerminalResult{Result: domain.ResultExit, ExitCode: new(int32)}
-			}
-			for range 2 {
-				stored, recordErr := svc.RecordExit(ctx, report)
-				if recordErr != nil {
-					t.Fatal(recordErr)
-				}
-				if domain.StoresEvent(stored, report.EventID, report.Result) != (tc.result != domain.ResultLost) {
-					t.Fatal("incorrect acknowledgement of the original event")
-				}
-			}
-			got, err := svc.GetTerminal(ctx, process.GetTerminalInput{TenantID: p.tenantID, TerminalID: id})
-			if err != nil || got.Result == nil || got.Result.Result != tc.result || got.Result.FailureReason != tc.reason || got.Ref != ref {
-				t.Fatalf("stored outcome lost details: %v", err)
 			}
 			var raw []byte
 			var n int
 			if err = p.db.OpenSuperuser(t).QueryRow(ctx, `SELECT (SELECT count(*) FROM public.river_job), args FROM public.river_job WHERE kind=$1`, events.OutboxEventJobKind).Scan(&n, &raw); err != nil || n != 1 {
 				t.Fatalf("outbox count = %d, %v", n, err)
 			}
-			var job events.OutboxEventJobArgs
-			if err = json.Unmarshal(raw, &job); err != nil {
-				t.Fatal(err)
+			_, payload := p.requireResultHint(t, raw, id)
+			notified, err := public.ParseExecutionID(payload.ExecutionID)
+			if err != nil || notified != id {
+				t.Fatal("result event identified another execution", err)
 			}
-			if job.EventType != public.EventProcessResultAvailableV1 || job.Source != public.EventSource || job.Subject != p.ID.String() || job.TenantID != p.tenantID || job.Scope != events.ScopeTenant {
-				t.Fatal("wrong event subject or tenant")
-			}
-			var payload public.ProcessResultAvailableV1
-			if err = json.Unmarshal(job.Payload, &payload); err != nil {
-				t.Fatal(err)
-			}
-			if payload.Ref != ref || payload.WorkspaceID != p.ID.UUID() || payload.TenantID != p.tenantID || len(job.Payload) > events.MaxPayloadBytes || strings.Contains(string(job.Payload), "terminal_id") || strings.Contains(string(job.Payload), "failure_reason") {
-				t.Fatalf("incorrect result reference: %s", job.Payload)
-			}
-			for range 2 {
-				state, readErr := resultReader(t, ws).ProcessResult(ctx, payload.Ref)
-				switch tc.result {
-				case domain.ResultStartFailed:
-					if !errors.Is(readErr, public.ErrStartFailed) || state != nil {
-						t.Fatal(state, readErr)
-					}
-				case domain.ResultLost:
-					if !errors.Is(readErr, public.ErrOutcomeUnknown) || state != nil {
-						t.Fatal(state, readErr)
-					}
-				case domain.ResultKill, domain.ResultTimeout, domain.ResultDied, domain.ResultCanceled:
-					t.Fatalf("unexpected scenario %s", tc.result)
-				case domain.ResultExit:
-					if readErr != nil || state.ExitCode != 143 || state.Signal != report.Result.Signal || !state.OutputIncomplete || *got.Result.StdoutOffset != 125 || *got.Result.StderrOffset != 0 {
-						t.Fatal(state, readErr)
-					}
+			state, readErr := resultReader(t, ws).ProcessResult(ctx, notified)
+			switch tc.result {
+			case domain.ResultStartFailed:
+				if !errors.Is(readErr, public.ErrStartFailed) || state != nil {
+					t.Fatal(state, readErr)
 				}
+			case domain.ResultLost:
+				if readErr != nil || state == nil || state.ExitCode != 0 {
+					t.Fatalf("corrected outcome = (%+v, %v), want exit 0", state, readErr)
+				}
+			case domain.ResultExit:
+				if readErr != nil || state == nil || state.ExitCode != 143 || state.Signal != report.Result.Signal || !state.OutputIncomplete {
+					t.Fatal(state, readErr)
+				}
+			default:
+				t.Fatalf("unexpected result %s", tc.result)
 			}
 			if len(p.daemon.spawns) != 1 {
 				t.Fatal("result read replayed startup")
 			}
 		})
+	}
+}
+
+func TestLossCorrectionPreservesNotificationAndRetention(t *testing.T) {
+	t.Parallel()
+	p := newWorkspaceCase(t)
+	ctx := t.Context()
+	record := p.launchExecution(t, p.tenantID, p.ID, domain.NewExecutionID())
+	publisher := events.NewTxPublisher(p.jobs)
+	svc := process.New(process.Dependencies{
+		Base: p.svc.processService.Base, Daemon: p.daemon, Events: publisher,
+		Terminals: p.termAdapter, ToolIndex: p.toolIndex, Routes: p.daemon.routeLookup,
+	})
+	forceTerminalDue(t, p.redis, p.tenantID, p.ID, record.ID)
+	res, err := p.terminals.Sweep(ctx, terminals.Bucket(p.tenantID, p.ID), 16)
+	if err != nil || len(res.Lost) != 1 {
+		t.Fatalf("Sweep lost = (%+v, %v)", res.Lost, err)
+	}
+	if err = svc.PublishAndAck(ctx, toTestProcessNotif(res.Lost[0])); err != nil {
+		t.Fatal(err)
+	}
+	lostRec := p.terminalRecord(t, record.ID)
+	if lostRec.State != terminals.StateLost || !lostRec.NotifyAcked {
+		t.Fatalf("expected acked loss: %+v", lostRec)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if _, err = svc.RecordExit(ctx, process.RecordExitInput{
+		TenantID: p.tenantID, WorkspaceID: p.ID, CredentialID: p.credentialID,
+		ExecutionID: record.ID, BootSequence: record.BootSequence, EventID: "late",
+		Result: domain.ExecutionResult{Result: domain.ResultExit, ExitCode: new(int32(23))},
+	}); err != nil {
+		t.Fatalf("late RecordExit: %v", err)
+	}
+	after := p.terminalRecord(t, record.ID)
+	if after.State != terminals.StateFinished || !after.RetainUntil.Equal(lostRec.RetainUntil) || after.NotifyEventID != lostRec.NotifyEventID {
+		t.Fatalf("late correction mutated retention or notification: before=%+v after=%+v", lostRec, after)
+	}
+	var count int
+	if err = p.db.OpenSuperuser(t).QueryRow(ctx, `SELECT count(*) FROM public.river_job WHERE kind=$1`, events.OutboxEventJobKind).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("outbox count = %d, want 1: %v", count, err)
 	}
 }

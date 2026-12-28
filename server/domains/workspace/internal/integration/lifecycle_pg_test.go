@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgerrcode"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
@@ -29,17 +30,21 @@ type lingeringMachine struct {
 	route routes.Machine
 }
 
-func (m *lingeringMachine) Machine(uuid.UUID, public.WorkspaceID) (routes.Machine, error) {
+func (m *lingeringMachine) Machine(context.Context, uuid.UUID, public.WorkspaceID) (routes.Machine, error) {
 	return m.route, nil
+}
+
+func (m *lingeringMachine) Machines(context.Context, uuid.UUID, []public.WorkspaceID) map[public.WorkspaceID]routes.Machine {
+	return map[public.WorkspaceID]routes.Machine{m.route.Workspace: m.route}
 }
 
 func TestWorkspaceLifecycleDoesNotReuseClosingRoute(t *testing.T) {
 	t.Parallel()
 	p := newWorkspaceCase(t)
-	ctx := teamManager(t.Context(), p.tenantID)
+	ctx := tenantMember(t.Context(), p.tenantID)
 	m := &lingeringMachine{fakeDaemon: p.daemon, route: routes.Machine{Tenant: p.tenantID, Workspace: p.ID, Credential: p.credentialID, Start: 1, Epoch: 1, Environment: public.EnvironmentInfo{Availability: public.Online, Files: true, Process: true}}}
 	p.svc.registryService = registry.New(registry.Dependencies{Base: p.svc.registryService.Base, Credentials: p.svc.credentialService, Machines: m})
-	svc := process.New(process.Dependencies{Base: p.svc.terminalService.Base, Daemon: m, Keyring: p.keyring})
+	svc := process.New(process.Dependencies{Base: p.svc.processService.Base, Daemon: m})
 	get := registry.GetWorkspaceInput{TenantID: p.tenantID, WorkspaceID: p.ID}
 	if initial, err := p.svc.GetWorkspace(ctx, get); err != nil || !initial.Environment.Process {
 		t.Fatal("machine was not initially online", err)
@@ -80,18 +85,34 @@ func TestWorkspaceLifecycleDoesNotReuseClosingRoute(t *testing.T) {
 	if env, e := reader.Environment(ctx); e != nil || env.Availability != public.Online || !env.Process {
 		t.Fatal("fresh machine did not bind", env, e)
 	}
-	// A fresh daemon run cannot replace the one bound to this handle.
+	// A forged boot sequence that was never accepted in PostgreSQL is offline.
 	m.route.Start++
+	if env, e := reader.Environment(ctx); e != nil || env.Availability != public.Offline || env.Files || env.Process {
+		t.Fatal("unaccepted boot sequence was treated as online", env, e)
+	}
+	// A fresh daemon run accepted in PostgreSQL cannot replace the one bound to this handle.
+	next, err := p.connections.Allocate(ctx, connection.AllocateInput{
+		TenantID: p.tenantID, CredentialID: replacement.Credential.ID, WorkspaceID: p.ID, InstanceID: "second",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, actErr := p.connections.Activate(ctx, connection.ActivateInput{
+		TenantID: p.tenantID, CredentialID: replacement.Credential.ID, Epoch: next.Epoch,
+	}); actErr != nil || !ok {
+		t.Fatal("failed to activate second run", actErr)
+	}
+	m.route.Start, m.route.Epoch = next.StartSequence, next.Epoch
 	if _, e := reader.Environment(ctx); !errors.Is(e, public.ErrWorkspaceRestarted) {
 		t.Fatal("newer route reported as an offline machine", e)
 	}
 }
 
-func TestWorkspaceLifecycleRejectsLegacyCredentialInserts(t *testing.T) {
+func TestInactiveRegistrationRejectsCredentialInserts(t *testing.T) {
 	t.Parallel()
 	f, tenant := newFixture(t), uuid.NewV7()
-	ctx := teamManager(t.Context(), tenant)
-	item, err := f.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: tenant, Name: "machine", Ownership: domain.Team})
+	ctx := tenantMember(t.Context(), tenant)
+	item, err := f.svc.RegisterMachine(ctx, registry.RegisterMachineInput{TenantID: tenant, Name: "machine"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,13 +136,10 @@ func TestWorkspaceLifecycleRollsBackWithRevocation(t *testing.T) {
 			running := p.start(t)
 			finished := p.start(t)
 			p.finish(t, finished)
-			ctx := teamManager(t.Context(), p.tenantID)
+			ctx := tenantMember(t.Context(), p.tenantID)
 			get := registry.GetWorkspaceInput{TenantID: p.tenantID, WorkspaceID: p.ID}
 			viewer := uuid.NewV7()
-			shared := authctxtest.WithCustomer(ctx, viewer, p.tenantID, public.PermRead)
-			if err := p.svc.SetWorkspaceAccess(ctx, registry.AccessInput{WorkspaceID: p.ID, User: viewer, Access: domain.ReadAccess}); err != nil {
-				t.Fatal(err)
-			}
+			shared := authctxtest.WithCustomer(ctx, viewer, p.tenantID, public.PermUse)
 			p.events.Reset()
 			p.events.Err = errors.New("outbox unavailable")
 			var revision int64
@@ -145,7 +163,7 @@ func TestWorkspaceLifecycleRollsBackWithRevocation(t *testing.T) {
 			if _, err = p.svc.AuthenticateCredential(ctx, p.token); err != nil {
 				t.Fatal("credential lost on rollback", err)
 			}
-			if got := p.storedTerminal(t, p.tenantID, running); got.AccessRevokedAt != nil || got.KillRequested || got.Result != nil {
+			if got := p.storedExecution(t, p.tenantID, running); got.Result != nil {
 				t.Fatal("execution changed on rollback")
 			}
 			p.events.Err = nil
@@ -153,10 +171,10 @@ func TestWorkspaceLifecycleRollsBackWithRevocation(t *testing.T) {
 			if _, err = p.svc.ChangeWorkspace(ctx, p.ID, domain.Delete, ""); err != nil {
 				t.Fatal(err)
 			}
-			if got := p.storedTerminal(t, p.tenantID, running); got.AccessRevokedAt == nil || !got.KillRequested || got.Result != nil {
-				t.Fatal("missing stop intent or fabricated exit")
+			if got := p.storedExecution(t, p.tenantID, running); got.Result != nil {
+				t.Fatal("deletion fabricated an exit")
 			}
-			if got := p.storedTerminal(t, p.tenantID, finished); got.AccessRevokedAt != nil || got.Result == nil || got.KillRequested {
+			if got := p.storedExecution(t, p.tenantID, finished); got.Result == nil {
 				t.Fatal("confirmed result changed")
 			}
 			if len(p.closed.ids) != 1 || p.closed.ids[0] != p.credentialID || p.events.Len() != 1 {
@@ -173,111 +191,85 @@ func TestWorkspaceLifecycleRollsBackWithRevocation(t *testing.T) {
 	}
 }
 
-func TestWorkspaceLifecycleGrantsAndManagement(t *testing.T) {
+func TestWorkspaceLifecycleSharedBetweenMembers(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	tenant, owner, recipient := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
-	admin := teamManager(t.Context(), tenant)
-	personal := authctxtest.WithCustomer(t.Context(), owner, tenant, public.PermRead, public.PermManage, public.PermExecute)
-	shared := authctxtest.WithCustomer(t.Context(), recipient, tenant, public.PermRead, public.PermExecute, public.PermManage)
-	for _, scope := range []string{domain.Personal, domain.Team} {
-		manager := admin
-		if scope == domain.Personal {
-			manager = personal
-		}
-		item, err := f.svc.CreateWorkspace(manager, registry.CreateWorkspaceInput{TenantID: tenant, Name: "original", Ownership: scope})
-		if err != nil {
-			t.Fatal(err)
-		}
-		get := registry.GetWorkspaceInput{TenantID: tenant, WorkspaceID: item.ID}
-		grant := func(user uuid.UUID, level string) error {
-			return f.svc.SetWorkspaceAccess(manager, registry.AccessInput{User: user, WorkspaceID: item.ID, Access: level})
-		}
-		reader := shared
-		extra := uuid.NewV7()
-		if scope == domain.Personal {
-			_ = apperrtest.RequireCode(t, grant(recipient, domain.ExecuteAccess), authctx.CodeForbidden)
-			_, err = f.svc.Open(shared, item.ID)
-			_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
-			reader = personal
-		} else {
-			if err = grant(recipient, domain.ExecuteAccess); err != nil {
-				t.Fatal(err)
+	tenant, user, readerID := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
+	reader := authctxtest.WithCustomer(t.Context(), readerID, tenant, public.PermUse)
+	manager := authctxtest.WithCustomer(t.Context(), user, tenant, public.PermUse)
+	item, err := f.svc.RegisterMachine(reader, registry.RegisterMachineInput{TenantID: tenant, Name: "original"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := registry.GetWorkspaceInput{TenantID: tenant, WorkspaceID: item.ID}
+	denied := []context.Context{tenantMember(t.Context(), uuid.NewV7()), authctxtest.WithCustomer(t.Context(), user, tenant), authctxtest.WithMachine(t.Context(), user, tenant, authctx.CredentialTenantAPIKey, public.PermUse), authctxtest.WithMachine(t.Context(), user, tenant, authctx.CredentialPAT, public.PermUse)}
+	for _, bad := range denied {
+		for _, op := range []domain.Change{domain.Rename, domain.Disable, domain.Enable, domain.Delete} {
+			if _, e := f.svc.ChangeWorkspace(bad, item.ID, op, "unexpected"); e == nil {
+				t.Fatalf("unauthorized %s", op)
 			}
-			if err = grant(extra, domain.ReadAccess); err != nil {
-				t.Fatal(err)
-			}
-		}
-		denied := []context.Context{shared, teamManager(t.Context(), uuid.NewV7()), authctxtest.WithMachine(t.Context(), owner, tenant, authctx.CredentialTenantAPIKey, public.DefaultOwnerPermissions()...), authctxtest.WithMachine(t.Context(), owner, tenant, authctx.CredentialPAT, public.DefaultOwnerPermissions()...)}
-		if scope == domain.Personal {
-			denied = append(denied, admin)
-		}
-		for _, bad := range denied {
-			for _, op := range []domain.Change{domain.Rename, domain.Disable, domain.Enable, domain.Delete} {
-				if _, e := f.svc.ChangeWorkspace(bad, item.ID, op, "unexpected"); e == nil {
-					t.Fatalf("unauthorized %s", op)
-				}
-			}
-		}
-		offline, e := f.svc.Open(reader, item.ID)
-		if e != nil {
-			t.Fatal(e)
-		}
-		prepared := offline.Command("true")
-		disabled, e := f.svc.ChangeWorkspace(manager, item.ID, domain.Disable, "")
-		if e != nil || disabled.Lifecycle != domain.Disabled {
-			t.Fatal(disabled, e)
-		}
-		if info, readErr := f.svc.GetWorkspace(reader, get); readErr != nil || info.Lifecycle != domain.Disabled {
-			t.Fatal(info, readErr)
-		}
-		if scope == domain.Team {
-			_ = apperrtest.RequireCode(t, grant(recipient, domain.ReadAccess), public.CodeWorkspaceDisabled)
-			if err = grant(extra, domain.NoAccess); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			_ = apperrtest.RequireCode(t, grant(extra, domain.NoAccess), authctx.CodeForbidden)
-		}
-		if _, e = f.svc.ChangeWorkspace(manager, item.ID, domain.Enable, ""); e != nil {
-			t.Fatal(e)
-		}
-		if _, e = prepared.Spawn(reader); !errors.Is(e, public.ErrWorkspaceRestarted) {
-			t.Fatal("old offline handle survived", e)
-		}
-		if _, e = f.svc.Open(reader, item.ID); e != nil {
-			t.Fatal("lost access", e)
-		}
-		if _, e = f.svc.ChangeWorkspace(manager, item.ID, domain.Delete, ""); e != nil {
-			t.Fatal(e)
-		}
-		_, err = f.svc.GetWorkspace(manager, get)
-		_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
-		_, err = f.svc.ChangeWorkspace(manager, item.ID, domain.Enable, "")
-		_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
-		if err = f.pools.App.WithinTenantRead(manager, tenant, func(c context.Context, r db.Reader) error {
-			for _, user := range []uuid.UUID{recipient, extra} {
-				_, grantErr := f.store.WorkspaceGrant(c, r, tenant, item.ID, user)
-				_ = apperrtest.RequireCode(t, grantErr, public.CodeNotFound)
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
 		}
 	}
+	offline, e := f.svc.Open(reader, item.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if err = f.svc.CheckWorkspaceBinding(reader, item.ID); err != nil {
+		t.Fatal("offline registration should be selectable", err)
+	}
+	prepared := offline.Command("true")
+	disabled, e := f.svc.ChangeWorkspace(manager, item.ID, domain.Disable, "")
+	if e != nil || disabled.Lifecycle != domain.Disabled {
+		t.Fatal(disabled, e)
+	}
+	if info, readErr := f.svc.GetWorkspace(reader, get); readErr != nil || info.Lifecycle != domain.Disabled {
+		t.Fatal(info, readErr)
+	}
+	_, err = f.svc.Open(reader, item.ID)
+	_ = apperrtest.RequireCode(t, err, public.CodeWorkspaceDisabled)
+	_, err = f.svc.IssueCredential(manager, credential.IssueCredentialInput{TenantID: tenant, WorkspaceID: item.ID})
+	_ = apperrtest.RequireCode(t, err, public.CodeWorkspaceDisabled)
+	_ = apperrtest.RequireCode(t, f.svc.CheckWorkspaceBinding(reader, item.ID), public.CodeWorkspaceDisabled)
+
+	// A former member must not learn that this registration is disabled.
+	f.tenants.removeMember(tenant, readerID)
+	_, err = f.svc.GetWorkspace(reader, get)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	_ = apperrtest.RequireCode(t, f.svc.CheckWorkspaceBinding(reader, item.ID), authctx.CodeForbidden)
+	_, err = f.svc.Open(reader, item.ID)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	f.tenants.restoreMember(tenant, readerID)
+	if _, e = f.svc.ChangeWorkspace(manager, item.ID, domain.Enable, ""); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = prepared.Spawn(reader); !errors.Is(e, public.ErrWorkspaceRestarted) {
+		t.Fatal("old offline handle survived", e)
+	}
+	if _, e = f.svc.Open(reader, item.ID); e != nil {
+		t.Fatal("lost access", e)
+	}
+	if _, e = f.svc.ChangeWorkspace(manager, item.ID, domain.Delete, ""); e != nil {
+		t.Fatal(e)
+	}
+	_, err = f.svc.GetWorkspace(manager, get)
+	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
+	_, err = f.svc.ChangeWorkspace(manager, item.ID, domain.Enable, "")
+	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
+	_, err = f.svc.GetWorkspace(reader, get)
+	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 }
 
 func TestWorkspaceLifecycleNeverResurrectsADeletedCursor(t *testing.T) {
 	f := newFixture(t)
 	tenant := uuid.NewV7()
-	ctx := teamManager(t.Context(), tenant)
+	ctx := tenantMember(t.Context(), tenant)
 	sealer, err := pagination.NewSealer(f.keyring)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.svc.registryService = registry.New(registry.Dependencies{Base: f.svc.registryService.Base, Credentials: f.svc.credentialService, CursorSealer: sealer})
 	for _, name := range []string{"first", "second", "third"} {
-		if _, err = f.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: tenant, Name: name, Ownership: domain.Team}); err != nil {
+		if _, err = f.svc.RegisterMachine(ctx, registry.RegisterMachineInput{TenantID: tenant, Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -304,10 +296,10 @@ func TestWorkspaceLifecycleSerializesWithIssuance(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	tenant := uuid.NewV7()
-	ctx := teamManager(t.Context(), tenant)
+	ctx := tenantMember(t.Context(), tenant)
 	for _, op := range []domain.Change{domain.Disable, domain.Delete} {
 		for range 4 {
-			item, err := f.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: tenant, Name: "race", Ownership: domain.Team})
+			item, err := f.svc.RegisterMachine(ctx, registry.RegisterMachineInput{TenantID: tenant, Name: "race"})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/simulation"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -108,11 +107,14 @@ func (t *turn) drive(ctx context.Context, machine domain.AgentStateMachine) erro
 		if turncontrol.Completed(state) {
 			return nil
 		}
+		if state.CanPark(true) && !turncontrol.HasExecutionWait(state) && !isParkableAwaitState(state) {
+			return errParked
+		}
 		t.completedSuccessAt = 0
 		if err = t.driveStep(ctx, machine, view, state); err != nil {
 			return err
 		}
-		if t.closedInStep {
+		if t.closedInStep || t.parked {
 			return nil
 		}
 	}
@@ -120,7 +122,8 @@ func (t *turn) drive(ctx context.Context, machine domain.AgentStateMachine) erro
 }
 
 func isParkableAwaitState(state domain.AgentState) bool {
-	return state.Stage == domain.StateStageAwaitPending && len(state.PendingCalls) > 0 && !state.HasImmediateOutcome()
+	return state.Stage == domain.StateStageAwaitPending && len(state.PendingCalls) > 0 &&
+		!state.HasImmediateOutcome() && !turncontrol.HasExecutionWait(state)
 }
 
 func (t *turn) advanceAwaitPending(ctx context.Context, calls []domain.PendingToolCall) error {
@@ -466,24 +469,41 @@ func (t *turn) settleTools(ctx context.Context, machine domain.AgentStateMachine
 	if len(state.PendingCalls) == 0 {
 		return errors.New("chat: pending state without tool calls")
 	}
-	batcher, canBatch := machine.(batchToolCompleter)
-	if state.Stage == domain.StateStageToolPending && canBatch {
+	if state.Stage == domain.StateStageAwaitPending {
+		return t.inspectWaits(ctx, machine, state)
+	}
+	if batcher, ok := machine.(batchToolCompleter); ok {
 		batch := collectOrdinaryPendingTools(state.PendingCalls, budget)
 		if len(batch) > 1 {
 			return t.settleToolBatch(ctx, batcher, batch)
 		}
 	}
-	if err := t.settleNextTool(ctx, machine, state); err != nil {
-		return err
+	reqIdx := t.toolRequestIndex()
+	// A waiting sibling must not prevent the remaining starts from running.
+	for _, call := range state.PendingCalls {
+		if call.IsAwaitCall() {
+			continue
+		}
+		if call.DispatchID == "" {
+			if err := t.emit(ctx, op.Event{RequestIndex: reqIdx, Content: turnview.VisibleCall(call)}); err != nil {
+				return handoff{err}
+			}
+		}
+		if call.Kind == domain.PendingCallKindApplyPatch {
+			return t.applyPatch(ctx, machine, call)
+		}
+		if call.Kind == "" || call.Kind == domain.PendingCallKindTool {
+			return t.completeTool(ctx, machine, call, ordinaryToolResult(call))
+		}
+		return t.prepareExecution(ctx, machine, call)
 	}
-	t.callsSinceBudgetAnchor++
-	return nil
+	return errors.New("chat: no executable pending tool")
 }
 
 func collectOrdinaryPendingTools(pending []domain.PendingToolCall, budget int64) []domain.PendingToolCall {
 	batch := make([]domain.PendingToolCall, 0, len(pending))
 	for _, call := range pending {
-		if call.IsAwaitCall() {
+		if call.Kind != domain.PendingCallKindTool && call.Kind != "" {
 			continue
 		}
 		if int64(len(batch)) >= budget {
@@ -507,7 +527,7 @@ func (t *turn) settleToolBatch(ctx context.Context, batcher batchToolCompleter, 
 	for i, call := range calls {
 		settlements[i] = store.PendingToolSettlement{
 			ExpectedCall:   call,
-			Result:         t.executePendingTool(call),
+			Result:         ordinaryToolResult(call),
 			SettlementKind: domain.SettlementExecuted,
 		}
 	}
@@ -524,54 +544,24 @@ func (t *turn) settleToolBatch(ctx context.Context, batcher batchToolCompleter, 
 	return t.emit(ctx, resultEvents...)
 }
 
-func (t *turn) executePendingTool(call domain.PendingToolCall) domain.ToolResult {
-	if call.HasImmediateOutcome() {
-		return domain.ToolResult{Output: call.ImmediateOutcome}
-	}
-	return simulation.Execute(t.session.ID, call)
+func unsupportedTool() domain.ToolResult {
+	return executionReport{Error: "Unsupported tool. Nothing was executed."}.toolResult()
 }
 
-func (t *turn) settleNextTool(ctx context.Context, machine domain.AgentStateMachine, state domain.AgentState) error {
-	call, ok := nextPendingToolToExecute(state)
-	if !ok {
-		return errors.New("chat: pending state without executable tool call")
-	}
-	reqIdx := t.toolRequestIndex()
-	if !call.IsAwaitCall() {
-		if err := t.emit(ctx, op.Event{RequestIndex: reqIdx, Content: turnview.VisibleCall(call)}); err != nil {
-			return err
-		}
-	}
-	result := t.executePendingTool(call)
+func (t *turn) completeTool(ctx context.Context, machine domain.AgentStateMachine, call domain.PendingToolCall, result domain.ToolResult) error {
 	index, err := machine.CompleteToolCall(ctx, call, result)
 	if err != nil {
-		return err
+		return handoff{err}
 	}
-	if call.IsAwaitCall() {
+	t.callsSinceBudgetAnchor++
+	if call.IsEventAwait() {
 		t.deleteWaitListeners(ctx, call)
 	}
 	visible := turnview.VisibleSettledCall(call, result)
-	return t.emit(ctx, op.Event{RequestIndex: reqIdx, CommitIndex: index, Content: visible})
-}
-
-func nextPendingToolToExecute(state domain.AgentState) (domain.PendingToolCall, bool) {
-	if len(state.PendingCalls) == 0 {
-		return domain.PendingToolCall{}, false
+	if err = t.emit(ctx, op.Event{RequestIndex: t.toolRequestIndex(), CommitIndex: index, Content: visible}); err != nil {
+		return handoff{err}
 	}
-	if state.Stage == domain.StateStageToolPending {
-		for _, call := range state.PendingCalls {
-			if !call.IsAwaitCall() {
-				return call, true
-			}
-		}
-		return domain.PendingToolCall{}, false
-	}
-	for _, call := range state.PendingCalls {
-		if call.HasImmediateOutcome() {
-			return call, true
-		}
-	}
-	return domain.PendingToolCall{}, false
+	return nil
 }
 
 func (t *turn) emit(ctx context.Context, events ...op.Event) error {

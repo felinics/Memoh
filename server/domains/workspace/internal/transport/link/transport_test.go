@@ -20,7 +20,7 @@ import (
 func TestTheLinkIsRefusedOverHTTP2(t *testing.T) {
 	t.Parallel()
 	principal := authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialMachine, public.PermConnect)
-	edge := rpckittest.NewEdgeServer(t, linktransport.NewService(nil, nil, nil, nil, linktransport.Timing{}).RegisterPublic, rpckittest.WithStaticAuth(principal))
+	edge := rpckittest.NewEdgeServer(t, linktransport.NewService(nil, nil, nil, linktransport.Timing{}).RegisterPublic, rpckittest.WithStaticAuth(principal))
 	var protocols http.Protocols
 	protocols.SetUnencryptedHTTP2(true)
 	server := httptest.NewUnstartedServer(edge.Server.Config.Handler)

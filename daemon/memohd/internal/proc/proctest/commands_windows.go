@@ -3,6 +3,7 @@
 package proctest
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +23,9 @@ import (
 // Main runs the test binary as a native child, without depending on the
 // installed shell, or runs the test suite when no child was requested.
 func Main(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "__console" {
+		os.Exit(runConsole())
+	}
 	if len(os.Args) == 2 && os.Args[1] == "__success" {
 		os.Exit(0)
 	}
@@ -48,6 +52,30 @@ func Main(m *testing.M) {
 		}
 	}
 	os.Exit(m.Run())
+}
+
+// Console reports the dimensions seen by the actual child, not the host's
+// requested size. The final response is written immediately before exit.
+func Console(size proc.Size) proc.Spec {
+	return proc.Spec{Args: []string{os.Args[0], "__console"}, TTY: &size}
+}
+
+func runConsole() int {
+	_, _ = fmt.Fprintln(os.Stdout, "ready")
+	in := bufio.NewScanner(os.Stdin)
+	for in.Scan() {
+		var info windows.ConsoleScreenBufferInfo
+		if err := windows.GetConsoleScreenBufferInfo(windows.Handle(os.Stdout.Fd()), &info); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		r := info.Window
+		_, _ = fmt.Fprintf(os.Stdout, "reply-%s-%dx%d\n", in.Text(), r.Right-r.Left+1, r.Bottom-r.Top+1)
+		if in.Text() == "finish" {
+			return 7
+		}
+	}
+	return 0
 }
 
 // Sleeper prints its PID to pidFile if requested, then waits to be killed.

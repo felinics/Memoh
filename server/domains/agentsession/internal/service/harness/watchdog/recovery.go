@@ -101,7 +101,8 @@ func (w *Watchdog) apply(ctx context.Context, claim store.RecoveryClaim, decisio
 // Neither a pending snapshot nor a Redis close seal proves parking committed.
 // The runner registers listeners and schedules every deadline before closing.
 func needsWaitHandoff(session domain.Session, state domain.AgentState) bool {
-	return session.TurnOpen && state.Stage == domain.StateStageAwaitPending && len(state.PendingCalls) != 0
+	return session.TurnOpen && state.Stage == domain.StateStageAwaitPending &&
+		len(state.PendingCalls) != 0 && !turncontrol.HasExecutionWait(state)
 }
 
 func decideRecovery(claim store.RecoveryClaim, snap RecoverySnapshot) (store.RecoveryDecision, error) {
@@ -140,7 +141,7 @@ func decideSettlement(claim store.RecoveryClaim, snap RecoverySnapshot) store.Re
 	if clientOwner || len(claim.Pending) > 0 {
 		return wake
 	}
-	if snap.Exists && session.TurnOpen {
+	if snap.Exists && session.TurnOpen && !turncontrol.HasExecutionWait(snap.State) {
 		return store.RecoveryDecision{Action: store.RecoveryActionBackoff}
 	}
 	return settle

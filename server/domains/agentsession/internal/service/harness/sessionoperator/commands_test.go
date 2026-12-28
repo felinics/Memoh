@@ -2,18 +2,22 @@ package sessionoperator
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
@@ -52,6 +56,81 @@ func TestSettlementRequiresSuccessfulReceipt(t *testing.T) {
 		if settled.CompletedTurnClock != nil || string(notice) != tc.result.Notice {
 			t.Fatalf("unexpected completion or notice for %+v: %+v %q", tc.result, settled, notice)
 		}
+	}
+}
+
+func TestFirstInputBindsOnlyTheSelectedWorkspace(t *testing.T) {
+	t.Parallel()
+	actor, conversation := uuid.NewV7(), uuid.NewV7()
+	view := store.ProviderView{ID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Enabled: true}
+	id := workspace.NewWorkspaceID().String()
+	limit := strings.Repeat("a", 4096)
+	for _, tc := range []struct {
+		name    string
+		id, dir *string
+		want    *domain.WorkspaceCwd
+	}{
+		{"unbound", nil, nil, nil},
+		{"default directory", &id, nil, &domain.WorkspaceCwd{EnvironmentID: id, Path: "."}},
+		{"exact path", &id, new("./project dir "), &domain.WorkspaceCwd{EnvironmentID: id, Path: "./project dir "}},
+		{"byte limit", &id, &limit, &domain.WorkspaceCwd{EnvironmentID: id, Path: limit}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &op.InputCommand{Text: "start", ProviderID: view.ID, Model: "selected", WorkspaceID: tc.id, WorkingDirectory: tc.dir}
+			cmd, err := newSubmission(uuid.NewV7().String(), 0, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := new(Operator).prepareFirstFromView(view, actor, conversation, &cmd); err != nil {
+				t.Fatal(err)
+			}
+			var queued turncontrol.Input
+			if err := json.Unmarshal([]byte(cmd.control.Payload), &queued); err != nil {
+				t.Fatal(err)
+			}
+			if queued.Actor != actor || queued.Conversation != conversation || queued.Settings == nil || queued.Settings.ProviderID != view.ID {
+				t.Fatalf("unexpected queued input: %+v", queued)
+			}
+			if err := queued.Settings.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if !agentcore.SameCwd(queued.Settings.Cwd, tc.want) {
+				t.Fatalf("queued workspace: got %+v, want %+v", queued.Settings.Cwd, tc.want)
+			}
+		})
+	}
+}
+
+func TestRejectInvalidOrLateWorkspaceBinding(t *testing.T) {
+	t.Parallel()
+	id := workspace.NewWorkspaceID().String()
+	for _, tc := range []struct {
+		name             string
+		clock            int64
+		id, dir          *string
+		field, violation string
+	}{
+		{"directory only", 0, nil, new("."), "workspace_id", apperr.ViolationRequired},
+		{"empty id", 0, new(""), nil, "workspace_id", apperr.ViolationInvalidFormat},
+		{"wrong type", 0, new(llm.NewProviderID().String()), nil, "workspace_id", apperr.ViolationInvalidFormat},
+		{"zero id", 0, new("wks_00000000000000000000000000"), nil, "workspace_id", apperr.ViolationInvalidFormat},
+		{"blank directory", 0, &id, new("  "), "working_directory", apperr.ViolationInvalidFormat},
+		{"nul", 0, &id, new("project\x00other"), "working_directory", apperr.ViolationInvalidFormat},
+		{"invalid UTF-8", 0, &id, new("\xff"), "working_directory", apperr.ViolationInvalidFormat},
+		{"byte overflow", 0, &id, new(strings.Repeat("a", 4095) + "\u00e9"), "working_directory", apperr.ViolationMaxLength},
+		{"late workspace", 1, &id, nil, "expected_turn_clock", apperr.ViolationConflict},
+		{"late directory", 1, nil, new("subdir"), "expected_turn_clock", apperr.ViolationConflict},
+		{"late reset", 1, new(""), new(""), "expected_turn_clock", apperr.ViolationConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &op.InputCommand{Text: "start", WorkspaceID: tc.id, WorkingDirectory: tc.dir}
+			if tc.clock == 0 {
+				input.ProviderID = llm.NewProviderID()
+			}
+			_, err := newSubmission(uuid.NewV7().String(), tc.clock, input)
+			_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+			_ = apperrtest.RequireViolation(t, err, tc.field, tc.violation)
+		})
 	}
 }
 
@@ -116,6 +195,7 @@ func TestRetryUsesOriginalInputBeforeResolvingTarget(t *testing.T) {
 		&op.InputCommand{Text: "different", ProviderID: input.ProviderID},
 		&op.InputCommand{Text: input.Text, ProviderID: input.ProviderID, Model: settings.Model},
 		&op.InputCommand{Text: input.Text, ProviderID: input.ProviderID, ServiceTier: new(llm.ServiceTierDefault)},
+		&op.InputCommand{Text: input.Text, ProviderID: input.ProviderID, WorkspaceID: new(workspace.NewWorkspaceID().String())},
 		&op.ProgressCommand{Text: input.Text},
 	} {
 		req.Action = action

@@ -5,31 +5,43 @@ package workspace
 import (
 	"cmp"
 	"context"
+	"errors"
 	"log/slog"
+	"net"
+	"net/http"
+	"sync/atomic"
 	"time"
 
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/connections"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/daemon"
 	wsjobs "github.com/felinics/memoh/v2/server/domains/workspace/internal/jobs"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/linkhub"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/revocation"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/routing"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/clientops"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/filesystem"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/terminals"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/transport"
 	linktransport "github.com/felinics/memoh/v2/server/domains/workspace/internal/transport/link"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/wiring"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	wsspi "github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
-	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
@@ -38,52 +50,66 @@ var (
 	_ app.FeatureProvider           = (*Module)(nil)
 	_ app.RolePermissionContributor = (*Module)(nil)
 	_ app.FlagRegistrar             = (*Module)(nil)
-	_ app.WorkerRegistrar           = (*Module)(nil)
+	_ app.BackgroundRunner          = (*Module)(nil)
+	_ app.DrainHook                 = (*Module)(nil)
+	_ app.Closer                    = (*Module)(nil)
 	_ transport.Service             = api{}
 )
 
-// CredentialAuthenticator matches and authenticates daemon bearer credentials.
+// CredentialAuthenticator matches and authenticates daemon or restricted tool bearer credentials.
 type CredentialAuthenticator interface {
-	// Matches reports whether token has the structured workspace daemon credential shape.
+	// Matches reports whether token has the structured bearer credential shape owned by this authenticator.
 	Matches(token string) bool
-	// Authenticate resolves a daemon credential token into a PlaneMachine AuthContext.
+	// Authenticate resolves a credential token into a PlaneMachine AuthContext.
 	Authenticate(ctx context.Context, token string) (authctx.AuthContext, error)
 }
 
-// Dependencies contains the shared infrastructure required by user machines.
+// Dependencies supplies the shared registration store, Redis terminal store, and daemon connections.
 type Dependencies struct {
-	Pool     *db.Pool
-	TenantTx db.TenantTransactor
-	// SystemReader finds old process results for bounded retention cleanup.
-	SystemReader db.SystemReadRunner
+	// By default the same process serves unary operations and connections.
+	Role app.Role
+	// Forwarding pins the trusted holders and, on connection hosts, callers.
+	Forwarding *wsspi.Forwarding
+	Redis      *redis.Client
+	Workload   config.Secret
+	Pool       *db.Pool
+	TenantTx   db.TenantTransactor
 	// Tenants reports membership guards and authoritative tenant lifecycle state.
 	Tenants wsspi.TenantReader
 	// CredentialEnvironment is stamped into issued Workspace credentials; credentials of other environments are rejected.
 	CredentialEnvironment string
 	Events                events.Publisher
-	// Keyring protects opaque process references.
+	// Keyring seals requests and replies only when forwarding between nodes.
 	Keyring *crypto.Keyring
-	// CursorSealer scopes registration list cursors to the requesting tenant.
+	// CursorSealer scopes registration and execution list cursors to the requesting tenant.
 	CursorSealer *pagination.Sealer
 	Flags        flags.Evaluator
 	Logger       *slog.Logger
 	Now          func() time.Time
 }
 
-// Module wires workspace registration, process access, and daemon connections.
+// Module wires workspace registration, Redis-backed terminals, and daemon connections.
 type Module struct {
-	memberRemoval wsspi.MemberRemovalHook
-	execution     public.API
-	credentials   CredentialAuthenticator
-	handler       *transport.Handler
-	link          *linktransport.Service
-	processes     *process.Service
-	retention     bool
+	business         bool
+	terminalsEnabled bool
+	hasEvents        bool
+	logger           *slog.Logger
+	nodes            *linktransport.Nodes
+	holder           *linktransport.HolderRPC
+	registry         *registry.Service
+	execution        public.API
+	credentials      CredentialAuthenticator
+	toolAuth         CredentialAuthenticator
+	handler          *transport.Handler
+	link             *linktransport.Service
+	processes        *process.Service
+	watchdogStore    *wiring.TerminalStoreAdapter
+	files            filesystem.ClientLink
+	operations       atomic.Pointer[clientops.Handler]
 }
 
 type (
 	registryService   = registry.Service
-	processService    = process.Service
 	credentialService = credential.Service
 )
 
@@ -97,10 +123,9 @@ type executionAPI struct {
 	open func(context.Context, public.WorkspaceID) (public.Workspace, error)
 }
 
-// api serves the resource protocol of user-owned machines.
+// api exposes resource and credential management, not process dispatch.
 type api struct {
 	*registryService
-	*processService
 	*credentialService
 }
 
@@ -119,10 +144,24 @@ func (a executionAPI) Open(ctx context.Context, id public.WorkspaceID) (public.W
 // IsCredentialToken selects the daemon authentication path before verification.
 func IsCredentialToken(token string) bool { _, ok := credential.TokenEnvironment(token); return ok }
 
-// New constructs a module with one shared in-memory connection registry.
-func New(cfg Config, deps Dependencies) *Module {
+func (d Dependencies) forwardingNodes() (*linktransport.Nodes, error) {
+	if d.Pool == nil || d.Keyring == nil || !d.Redis.Enabled() || d.Tenants == nil || d.Flags == nil || d.Events == nil {
+		return nil, errors.New("workspace: incomplete forwarding dependencies")
+	}
+	if d.Role == app.RoleBusinessAPI {
+		return linktransport.NewClientNodes(*d.Forwarding, d.Workload)
+	}
+	return linktransport.NewNodes(*d.Forwarding, d.Workload)
+}
+
+// New constructs the selected endpoints and their local or remote dispatch path.
+func New(cfg Config, deps Dependencies) (*Module, error) {
+	if !deps.Role.Valid() {
+		return nil, errors.New("workspace: invalid host role")
+	}
 	tenantTx, globalRead := resolveDatabasePorts(deps)
 	base := shared.New(shared.Deps{
+		Events:   deps.Events,
 		Members:  deps.Tenants,
 		TenantTx: tenantTx,
 		Store:    store.New(),
@@ -130,48 +169,22 @@ func New(cfg Config, deps Dependencies) *Module {
 		Logger:   deps.Logger,
 		Now:      deps.Now,
 	})
-	routes := linkhub.NewRegistry()
-	output := linkhub.NewMemoryOutput()
-	daemon := linkhub.NewDaemon(routes, output)
-	processes := process.New(process.Dependencies{
-		Base:    base,
-		Daemon:  daemon,
-		Viewers: daemon,
-		Events:  deps.Events,
-		System:  deps.SystemReader,
-		Keyring: deps.Keyring,
-	})
-	credentials := credential.New(credential.Dependencies{
-		Base:        base,
-		GlobalRead:  globalRead,
-		Tenants:     deps.Tenants,
-		Connections: routes,
-		Events:      deps.Events,
-		Environment: cmp.Or(deps.CredentialEnvironment, iampub.EnvLive),
-	})
-	resources := registry.New(registry.Dependencies{
-		Base:         base,
-		Credentials:  credentials,
-		Machines:     daemon,
-		CursorSealer: deps.CursorSealer,
-	})
-	composed := api{registryService: resources, processService: processes, credentialService: credentials}
-	connections := connection.New(base, deps.Events)
-
-	var memberRemoval wsspi.MemberRemovalHook
-	if deps.Tenants != nil && deps.Events != nil {
-		memberRemoval = credentials.RemoveMemberTx
+	m := &Module{
+		business:         deps.Role != app.RoleClientConnector,
+		terminalsEnabled: deps.Redis != nil && deps.Redis.Enabled(),
+		hasEvents:        deps.Events != nil,
+		logger:           deps.Logger,
 	}
-
-	return &Module{
-		memberRemoval: memberRemoval,
-		execution:     executionAPI{open: processes.Open},
-		credentials:   machineAuthenticator{svc: credentials},
-		handler:       transport.NewHandler(composed),
-		link:          linktransport.NewService(connections, composed, routes, output, linktransport.Timing{}),
-		processes:     processes,
-		retention:     deps.SystemReader != nil,
+	if deps.Forwarding != nil {
+		nodes, err := deps.forwardingNodes()
+		if err != nil {
+			return nil, errors.Join(err, m.Close())
+		}
+		m.nodes = nodes
 	}
+	m.assemble(deps, base, globalRead)
+	m.SetMinimumClientRelease(cfg.MinimumClientRelease)
+	return m, nil
 }
 
 func resolveDatabasePorts(deps Dependencies) (db.TenantTransactor, db.GlobalReadRunner) {
@@ -196,27 +209,98 @@ func resolveFlagEvaluator(cfg Config, eval flags.Evaluator) flags.Evaluator {
 	return nil
 }
 
-// API returns the provider-neutral execution interface.
+// SetMinimumClientRelease updates the user machine policy for new links and
+// the next heartbeat of existing links. Zero disables upgrade requests.
+func (m *Module) SetMinimumClientRelease(minimum uint64) {
+	if m.link != nil {
+		m.link.SetMinimumClientRelease(minimum)
+	}
+}
+
+// Close stops the internal listener and releases idle peer connections. It does
+// not stop remote environments or their processes.
+func (m *Module) Close() error {
+	m.OnDrain()
+	var err error
+	if m.holder != nil {
+		err = m.holder.Nodes.Listener.Close()
+		if errors.Is(err, net.ErrClosed) {
+			err = nil
+		}
+	}
+	if m.nodes != nil {
+		m.nodes.CloseIdleConnections()
+	}
+	return err
+}
+
+// API opens workspaces for command and file operations.
 func (m *Module) API() public.API { return m.execution }
 
-// MemberRemovalHook returns the same-transaction cleanup hook for IAM member removal,
-// or nil when the module lacks the collaborators needed to revoke access and publish events.
-func (m *Module) MemberRemovalHook() wsspi.MemberRemovalHook { return m.memberRemoval }
+// CheckWorkspaceBinding validates the caller's selection without opening a workspace.
+func (m *Module) CheckWorkspaceBinding(ctx context.Context, id public.WorkspaceID) error {
+	return m.registry.CheckWorkspaceBinding(ctx, id)
+}
 
-// CredentialAuthenticator matches and resolves the bearer tokens daemons connect with.
+// CredentialAuthenticator resolves daemon tokens on connection hosts only.
 func (m *Module) CredentialAuthenticator() CredentialAuthenticator { return m.credentials }
 
-// RegisterPublic mounts the management, process, and daemon endpoints.
+// ToolCredentialAuthenticator resolves restricted terminal tool tokens only on
+// connector and combined hosts when Redis terminal storage is enabled.
+func (m *Module) ToolCredentialAuthenticator() CredentialAuthenticator {
+	if m == nil || m.link == nil || !m.terminalsEnabled {
+		return nil
+	}
+	return m.toolAuth
+}
+
+// RegisterPublic mounts only the endpoints owned by this host.
 func (m *Module) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
-	m.handler.RegisterPublic(reg, router)
+	m.RegisterBusiness(reg, router)
+	m.RegisterStreams(reg, router)
+}
+
+// RegisterBusiness mounts registrations, credentials and execution summaries.
+func (m *Module) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	if m.business {
+		m.handler.RegisterBusiness(reg, router)
+	}
+}
+
+// RegisterStreams mounts process control, ToolService, and daemon endpoints.
+func (m *Module) RegisterStreams(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	if m.link == nil {
+		return
+	}
+	m.handler.RegisterStreams(reg, router)
 	m.link.RegisterPublic(reg, router)
 }
 
-// RegisterWorkers registers only result retention.
-func (m *Module) RegisterWorkers(reg *jobs.Registry) {
-	if m.retention {
-		wsjobs.RegisterRetention(reg, m.processes)
+// InternalListener returns the host's mutually authenticated internal listener.
+func (m *Module) InternalListener() net.Listener {
+	if m == nil || m.holder == nil {
+		return nil
 	}
+	return m.holder.Nodes.Listener
+}
+
+// ForwardingHandler mounts only the authenticated holder service. The shared
+// application container must not expose this router on any other plane.
+func (m *Module) ForwardingHandler(reg *rpckit.ServiceRegistrar) http.Handler {
+	if m.holder == nil {
+		return http.NotFoundHandler()
+	}
+	router := httpkit.NewRouter()
+	m.holder.RegisterInternal(reg, router)
+	return m.holder.Nodes.Authenticated(router)
+}
+
+// RunBackground runs the Redis terminal watchdog on connector and combined hosts.
+func (m *Module) RunBackground(ctx context.Context) error {
+	if m == nil || m.link == nil || !m.terminalsEnabled || !m.hasEvents || m.watchdogStore == nil || m.processes == nil {
+		return nil
+	}
+	return wsjobs.RunWatchdog(ctx, m.watchdogStore, m.processes, m.logger, wsjobs.DefaultWatchdogInterval)
 }
 
 // SiteFeatures reports the available workspace feature.
@@ -232,13 +316,99 @@ func (m *Module) RegisterFlags(reg *flags.Registry) error {
 	})
 }
 
-// RolePermissions grants action scopes to members, never team access by membership alone.
+// RolePermissions gives every tenant member the same scope. Daemons and tools authenticate separately.
 func (m *Module) RolePermissions() app.RolePermissionSet {
 	return app.RolePermissionSet{
 		TenantRoles: map[string][]authctx.Permission{
-			"OWNER":  public.DefaultOwnerPermissions(),
-			"ADMIN":  public.DefaultOwnerPermissions(),
-			"MEMBER": {public.PermRead, public.PermWrite, public.PermExecute, public.PermManage},
+			"OWNER":  {public.PermUse},
+			"ADMIN":  {public.PermUse},
+			"MEMBER": {public.PermUse},
 		},
 	}
+}
+
+func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.GlobalReadRunner) {
+	var sockets *connections.Registry
+	var credentialConnections credential.Connections
+	if deps.Role != app.RoleBusinessAPI {
+		sockets = connections.NewRegistry()
+		credentialConnections = sockets
+	}
+	local := daemon.NewClient(sockets)
+	client := local
+	var notifications credential.RevocationPublisher
+	if m.nodes != nil {
+		table := routing.Table{Client: deps.Redis}
+		client = local.WithForwarder(table, &linktransport.Forwarder{
+			Base: base, Keyring: deps.Keyring, RouteCurrent: table.Current, Peers: m.nodes.Clients,
+		})
+		notifications = revocation.Notifier{Routes: table}
+	}
+	termAdapter := wiring.NewTerminalStoreAdapter(terminals.New(deps.Redis), m.terminalsEnabled)
+	var toolIndex process.ToolIndex
+	if m.terminalsEnabled {
+		toolIndex = wiring.NewRedisToolIndex(deps.Redis)
+	}
+	m.watchdogStore = termAdapter
+	m.processes = process.New(process.Dependencies{
+		Base:      base,
+		Daemon:    client,
+		Events:    deps.Events,
+		Terminals: termAdapter,
+		ToolIndex: toolIndex,
+		Routes:    client.LookupRoute,
+	})
+	credentials := credential.New(credential.Dependencies{
+		Base:        base,
+		Revocations: notifications,
+		GlobalRead:  globalRead,
+		Tenants:     deps.Tenants,
+		Connections: credentialConnections,
+		Events:      deps.Events,
+		Environment: cmp.Or(deps.CredentialEnvironment, iampub.EnvLive),
+	})
+	m.registry = registry.New(registry.Dependencies{
+		Base:         base,
+		Credentials:  credentials,
+		Machines:     client,
+		CursorSealer: deps.CursorSealer,
+		Executions:   termAdapter,
+	})
+	m.execution = executionAPI{open: m.processes.Open}
+	m.handler = transport.NewHandler(api{registryService: m.registry, credentialService: credentials}, m.processes)
+	m.handler.SetToolAuthorizer(m.processes)
+	if sockets != nil {
+		m.files = client
+		m.credentials = machineAuthenticator{svc: credentials}
+		m.assembleConnector(deps, base, sockets, local)
+		if m.terminalsEnabled {
+			m.toolAuth = toolAuthenticator{processes: m.processes, tenants: deps.Tenants}
+		}
+	}
+}
+
+func (m *Module) assembleConnector(
+	deps Dependencies, base *shared.Base,
+	sockets *connections.Registry, local *daemon.Client,
+) {
+	connService := connection.New(base, deps.Events)
+	m.link = linktransport.NewService(connService, m.processes, sockets, linktransport.Timing{})
+	m.link.TerminalsEnabled = m.terminalsEnabled
+	if m.nodes == nil {
+		return
+	}
+	table := routing.Table{Client: deps.Redis, MachineCurrent: connService.MachineRouteCurrent}
+	m.holder = &linktransport.HolderRPC{
+		Nodes:  m.nodes,
+		Routes: table,
+		Receiver: linktransport.HolderReceiver{
+			Keyring:    deps.Keyring,
+			Holder:     deps.Forwarding.Node,
+			Daemon:     local,
+			Executions: m.processes,
+		},
+	}
+	m.link.Holder, m.link.Routes = deps.Forwarding.Node, table
+	m.link.Revocations = revocation.Notifier{Routes: table}
+	m.link.RevokeRoute = table.Revoke
 }

@@ -96,12 +96,9 @@ func (s *Service) IssueCredential(ctx context.Context, in IssueCredentialInput) 
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.IssuedWorkspaceCredential{}, err
 	}
-	ac, err := authctx.RequireTenant(ctx)
+	caller, err := shared.SessionCaller(ctx, in.TenantID)
 	if err != nil {
 		return domain.IssuedWorkspaceCredential{}, err
-	}
-	if ac.ActorID == uuid.Nil() {
-		return domain.IssuedWorkspaceCredential{}, apperr.FieldError(public.CodeInvalidInput, "actor is required", "actor_id", apperr.ViolationRequired, "actor_id is required")
 	}
 	token, prefix, digest, err := crypto.GenerateStructuredToken(tokenPrefix(s.environment), 0)
 	if err != nil {
@@ -109,20 +106,17 @@ func (s *Service) IssueCredential(ctx context.Context, in IssueCredentialInput) 
 	}
 	var stored domain.WorkspaceCredential
 	err = s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		w, getErr := s.LockForManagement(txCtx, tx, in.TenantID, in.WorkspaceID)
+		w, getErr := s.LockForChange(txCtx, tx, in.TenantID, in.WorkspaceID, caller)
 		if getErr != nil {
 			return getErr
 		}
 		if e := w.RequireActive(); e != nil {
 			return e
 		}
-		if w.Provider != domain.UserMachine {
-			return apperr.New(apperr.KindPrecondition, public.CodeProtocolUnsupported, "this workspace does not use a machine credential")
-		}
 		var insertErr error
 		stored, insertErr = s.Store.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
 			ID: domain.NewCredentialID(), TenantID: in.TenantID, WorkspaceID: in.WorkspaceID, TokenPrefix: prefix,
-			Environment: s.environment, CreatedBy: ac.ActorID, CreatedAt: s.Now(),
+			Environment: s.environment, CreatedBy: caller.MemberID, CreatedAt: s.Now(),
 		}, digest[:])
 		return insertErr
 	})
@@ -137,10 +131,14 @@ func (s *Service) GetCredential(ctx context.Context, in GetCredentialInput) (dom
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.WorkspaceCredential{}, err
 	}
+	caller, err := shared.SessionCaller(ctx, in.TenantID)
+	if err != nil {
+		return domain.WorkspaceCredential{}, err
+	}
 	var credential domain.WorkspaceCredential
-	err := s.AccessTx(ctx, in.TenantID, func(readCtx context.Context, r db.Tx) error {
-		if _, err := s.Accessible(readCtx, r, in.TenantID, in.WorkspaceID, public.PermManage); err != nil {
-			return err
+	err = s.AccessTx(ctx, in.TenantID, func(readCtx context.Context, r db.Tx) error {
+		if _, accessErr := s.VisibleRegistrationTx(readCtx, r, in.TenantID, in.WorkspaceID, caller); accessErr != nil {
+			return accessErr
 		}
 		var getErr error
 		credential, getErr = s.Store.GetActiveCredential(readCtx, r, in.TenantID, in.WorkspaceID)
@@ -152,15 +150,18 @@ func (s *Service) GetCredential(ctx context.Context, in GetCredentialInput) (dom
 // RevokeCredential closes access in the credential transaction. A disconnected
 // process can keep running. Only the machine can confirm termination.
 func (s *Service) RevokeCredential(ctx context.Context, in RevokeCredentialInput) (domain.WorkspaceCredential, error) {
+	caller, err := shared.SessionCaller(ctx, in.TenantID)
+	if err != nil {
+		return domain.WorkspaceCredential{}, err
+	}
 	var revoked domain.WorkspaceCredential
-	var interrupted int64
 	var revokedNow bool
-	err := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
+	writeErr := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
 		id, err := s.Store.CredentialWorkspace(txCtx, tx, in.TenantID, in.CredentialID)
 		if err != nil {
 			return err
 		}
-		if _, err = s.LockForManagement(txCtx, tx, in.TenantID, id); err != nil {
+		if _, err = s.LockForChange(txCtx, tx, in.TenantID, id, caller); err != nil {
 			return err
 		}
 		now := s.Now()
@@ -172,17 +173,15 @@ func (s *Service) RevokeCredential(ctx context.Context, in RevokeCredentialInput
 		if !changed {
 			return nil
 		}
-		interrupted, err = s.interrupt(txCtx, tx, in.TenantID, credential.WorkspaceID, now)
-		return err
+		return s.publishAccessRevoked(txCtx, tx, in.TenantID, credential.WorkspaceID, now)
 	})
-	if err != nil {
-		return domain.WorkspaceCredential{}, err
+	if writeErr != nil {
+		return domain.WorkspaceCredential{}, writeErr
 	}
 
 	if revokedNow {
 		s.Logger.InfoContext(ctx, "workspace_credential_revoked",
-			slog.String("credential_id", revoked.ID.String()), slog.String("workspace_id", revoked.WorkspaceID.String()),
-			slog.Int64("process_access_revoked", interrupted))
+			slog.String("credential_id", revoked.ID.String()), slog.String("workspace_id", revoked.WorkspaceID.String()))
 	}
 	return revoked, s.NotifyRevocation(ctx, revoked)
 }
@@ -204,8 +203,8 @@ func (s *Service) NotifyRevocation(ctx context.Context, revoked domain.Workspace
 	return nil
 }
 
-// RevokeForDeletionTx invalidates the current credential and requests termination. The
-// caller holds the tenant lock and must not close a connection before commit.
+// RevokeForDeletionTx invalidates the current credential and emits the revocation
+// event in the caller's transaction. The caller must not close a connection before commit.
 func (s *Service) RevokeForDeletionTx(ctx context.Context, tx db.Tx, w domain.Registration) (domain.WorkspaceCredential, error) {
 	var revoked domain.WorkspaceCredential
 	current, err := s.Store.GetActiveCredential(ctx, tx, w.TenantID, w.ID)
@@ -218,8 +217,7 @@ func (s *Service) RevokeForDeletionTx(ctx context.Context, tx db.Tx, w domain.Re
 	} else if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != public.CodeNotFound {
 		return revoked, err
 	}
-	_, err = s.interrupt(ctx, tx, w.TenantID, w.ID, now)
-	return revoked, err
+	return revoked, s.publishAccessRevoked(ctx, tx, w.TenantID, w.ID, now)
 }
 
 // AuthenticateCredential resolves the connecting daemon. Only the
@@ -270,31 +268,11 @@ func invalidCredential() error {
 	return apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid or expired credential")
 }
 
-// RemoveMemberTx runs under the tenant lock. Holders observe committed
-// revocations through their periodic credential checks, never before commit.
-func (s *Service) RemoveMemberTx(ctx context.Context, tx db.Tx, tenant iampub.TenantID, user iampub.UserID) error {
-	now := s.Now()
-	ids, err := s.Store.RemoveMemberAccess(ctx, tx, tenant.UUID(), user.UUID(), now)
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if _, e := s.interrupt(ctx, tx, tenant.UUID(), public.WorkspaceIDFromUUID(id), now); e != nil {
-			return e
-		}
-	}
-	return nil
-}
-
-func (s *Service) interrupt(ctx context.Context, tx db.Tx, tenant uuid.UUID, id public.WorkspaceID, now time.Time) (int64, error) {
-	n, err := s.Store.RevokeProcessAccess(ctx, tx, tenant, id, now)
-	if err != nil || n == 0 {
-		return n, err
-	}
+func (s *Service) publishAccessRevoked(ctx context.Context, tx db.Tx, tenant uuid.UUID, id public.WorkspaceID, now time.Time) error {
 	if s.events == nil {
-		return 0, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "transactional event publisher is not configured")
+		return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "transactional event publisher is not configured")
 	}
-	return n, s.events.PublishTx(ctx, tx, events.Envelope{
+	return s.events.PublishTx(ctx, tx, events.Envelope{
 		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventAccessRevokedV1, Subject: id.String(), Scope: events.ScopeTenant, TenantID: tenant, Time: now,
 		Data: public.AccessRevokedV1{TenantID: tenant, WorkspaceID: id.UUID(), RevokedAt: now},
 	})

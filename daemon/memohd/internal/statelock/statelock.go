@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // FileName names the lock used by both the daemon and offline maintenance.
@@ -17,7 +18,10 @@ const FileName = "memohd.lock"
 var ErrHeld = errors.New("statelock: the state directory is in use by another memohd")
 
 // Lock is a held lock.
-type Lock struct{ file *os.File }
+type Lock struct {
+	file    *os.File
+	release func() error
+}
 
 // Acquire locks dir without waiting. The lock file stays behind after
 // Release; its existence means nothing.
@@ -37,11 +41,14 @@ func acquire(file *os.File, err error) (*Lock, error) {
 	if err := lockFile(file); err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
-	return &Lock{file: file}, nil
+	return &Lock{file: file, release: sync.OnceValue(func() error {
+		// A child between fork and exec can keep the open file description alive.
+		return errors.Join(unlockFile(file), file.Close())
+	})}, nil
 }
 
-// Release gives the lock up.
-func (l *Lock) Release() error { return l.file.Close() }
+// Release unlocks and closes the file once. All callers get the same result.
+func (l *Lock) Release() error { return l.release() }
 
 // Matches reports whether the directory entry still names the locked file.
 func (l *Lock) Matches(info os.FileInfo) bool {

@@ -1,0 +1,94 @@
+package runner
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/domains/workspace/public/patch"
+)
+
+type patchReport struct {
+	Changes []patch.Change `json:"changes"`
+	Status  patch.Status   `json:"status,omitzero"`
+	Error   string         `json:"error,omitzero"`
+}
+
+func patchTool() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        string(domain.PendingCallKindApplyPatch),
+		Description: fmt.Sprintf(`Apply one patch relative to the selected workspace directory. The decoded patch must contain at most %d UTF-8 bytes and no NUL. Start with *** Begin Patch and end with *** End Patch, each on its own line. Use *** Add File: path with + lines, *** Delete File: path, or *** Update File: path with optional *** Move to: path and change chunks (the first chunk may omit @@; later chunks start with @@ or @@ context, and may end with *** End of File). Prefix context with a space (or leave a blank line), removals with - and additions with +. Chunks match sequentially with whitespace and Unicode punctuation fallback while preserving untouched context lines and line endings. Check each change in order; never retry an uncertain or partial edit.`, patch.MaxInputBytes),
+		Parameters: jsontext.Value(`{
+			"type":"object","properties":{"patch":{"type":"string","minLength":1}},
+			"required":["patch"],"additionalProperties":false
+		}`),
+	}
+}
+
+// A committed dispatch may already have changed files. There is no execution
+// to inspect, and a new owner must not try the patch again.
+func (t *turn) applyPatch(ctx context.Context, machine domain.AgentStateMachine, call domain.PendingToolCall) error {
+	if call.DispatchID != "" {
+		return t.completeTool(ctx, machine, call, agentcore.UnknownPatchResult())
+	}
+	input, err := domain.ParsePatchArguments(call.Arguments)
+	if err != nil || call.Kind != domain.PendingCallKindApplyPatch || call.Validate() != nil || patch.Validate(input) != nil {
+		return t.completeTool(ctx, machine, call, rejectedPatch("Invalid apply_patch arguments."))
+	}
+	if t.workspaceOperations == nil {
+		return t.completeTool(ctx, machine, call, rejectedPatch("Workspace file editing is unavailable."))
+	}
+	next := call
+	next.DispatchID = uuid.NewV7().String()
+	bound, err := t.replaceDispatch(ctx, machine, call, next)
+	if errors.Is(err, errNoWorkspace) {
+		return t.completeTool(ctx, machine, call, rejectedPatch("No workspace is bound to this session."))
+	}
+	if err != nil {
+		return handoff{err}
+	}
+	invocation, err := t.invocation(ctx, bound)
+	if errors.Is(err, errNoEvidence) {
+		return t.completeTool(ctx, machine, bound, agentcore.UnknownPatchResult())
+	}
+	if err != nil {
+		return handoff{err}
+	}
+	result, err := t.workspaceOperations.ApplyPatch(ctx, invocation)
+	if ctx.Err() != nil {
+		return handoff{ctx.Err()}
+	}
+	return t.completeTool(ctx, machine, bound, patchOutcome(input, result, err))
+}
+
+func (r patchReport) toolResult() domain.ToolResult {
+	output, err := json.Marshal(r)
+	if err != nil {
+		return agentcore.UnknownPatchResult()
+	}
+	return domain.ToolResult{Output: output, IsError: r.Error != ""}
+}
+
+func rejectedPatch(message string) domain.ToolResult {
+	return patchReport{Status: patch.Rejected, Error: message}.toolResult()
+}
+
+func patchOutcome(input string, result *patch.Result, err error) domain.ToolResult {
+	if err != nil || result == nil || !result.Matches(input) {
+		return agentcore.UnknownPatchResult()
+	}
+	report := patchReport{Changes: result.Changes}
+	for _, change := range report.Changes {
+		if change.Status != patch.Applied {
+			report.Error = "Patch incomplete. Check each change and inspect the files before proceeding. Do not replay the patch."
+			return report.toolResult()
+		}
+	}
+	return report.toolResult()
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,7 +89,11 @@ func (s *step) collectOutput(items []llm.InputItem, finish llm.FinishReason) ([]
 	for _, it := range items {
 		switch v := it.(type) {
 		case llm.ToolCallItem:
-			calls = append(calls, pendingCall(v, len(parts)+len(calls), acceptDynamic))
+			call := pendingCall(v, len(parts)+len(calls), acceptDynamic)
+			if err := s.validateToolCall(call); err != nil {
+				return nil, nil, fmt.Errorf("agentcore: %w", err)
+			}
+			calls = append(calls, call)
 		case llm.MessageItem:
 			var err error
 			parts, err = appendAssistantMessage(parts, v, finish)
@@ -293,10 +298,34 @@ func (s *step) acceptsNewDynamicWaits() bool {
 	return true
 }
 
+func (s *step) validateToolCall(call domain.PendingToolCall) error {
+	// Unknown ordinary tools still settle as unsupported. Workspace calls
+	// must match this request's offer, even if access has since returned.
+	if call.Kind == domain.PendingCallKindTool {
+		return call.Kind.ValidateStoredArguments(call.Arguments)
+	}
+	isAwait := call.Kind == domain.PendingCallKindAwaitEvent
+	eventWait := isAwait && call.IsEventAwait()
+	if !slices.ContainsFunc(s.tools, func(tool llm.ToolDefinition) bool {
+		return tool.Name == call.Name && (!isAwait || eventWait || strings.Contains(string(tool.Parameters), `"execution_id"`))
+	}) {
+		if eventWait {
+			return errors.New("await_event tool was not offered in this request")
+		}
+		return errors.New("workspace tool was not offered in this request")
+	}
+	if isAwait {
+		return nil
+	}
+	return call.Kind.ValidateStoredArguments(call.Arguments)
+}
+
 func pendingCall(tool llm.ToolCallItem, outputIndex int, acceptNewDynamicWaits bool) domain.PendingToolCall {
+	// Only the worker can bind a dispatch or register a wait. Arguments stay
+	// on the provider descriptor, even when they contain runtime field names.
 	call := domain.PendingToolCall{
 		InstanceID:  domain.NewToolInstanceID(),
-		Kind:        domain.PendingCallKindTool,
+		Kind:        domain.ToolKind(tool.Name),
 		ItemID:      tool.ID,
 		CallID:      tool.CallID,
 		Name:        tool.Name,
@@ -307,16 +336,21 @@ func pendingCall(tool llm.ToolCallItem, outputIndex int, acceptNewDynamicWaits b
 	if tool.Name != domain.AwaitEventToolName {
 		return call
 	}
+	if domain.HasExecutionIDArg(tool.Arguments) {
+		return call
+	}
 	parsed, err := domain.ParseAwaitEventArgs(tool.Arguments)
 	if err != nil {
 		// Keep syntax-invalid await_event as an ordinary tool call so the commit group
 		// succeeds and settles deterministically with field-level structured error JSON.
+		call.Kind = domain.PendingCallKindTool
 		return call
 	}
 	// Pin admission of newly issued dynamic waits at primary snapshot commit time:
 	// when dynamic events are disabled or draining, keep the call on the ordinary
 	// tool path so recovery preserves the rejection instead of entering AwaitPending.
 	if len(parsed.Events) > 0 && !acceptNewDynamicWaits {
+		call.Kind = domain.PendingCallKindTool
 		return call
 	}
 	meta, err := domain.EncodeAwaitMeta(domain.AwaitMeta{

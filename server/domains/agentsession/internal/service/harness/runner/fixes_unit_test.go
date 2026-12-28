@@ -329,6 +329,7 @@ func TestMixedOrdinaryAndAwaitBatchDefersSteerUntilOrdinaryCompletes(t *testing.
 	awaitCall := domain.PendingToolCall{
 		InstanceID: "i-aw", CallID: "c-aw", Name: "await_event",
 		Kind: domain.PendingCallKindAwaitEvent, Arguments: jsontext.Value(`{"message":"wait","timeout":10}`),
+		WorkspaceID: testWorkspace, ExecutionID: "exec_01jzj5f4esed2rrhxjb06pnpfm", DispatchID: "d-aw",
 	}
 	machine := &mixedBatchMachine{
 		state: domain.AgentState{

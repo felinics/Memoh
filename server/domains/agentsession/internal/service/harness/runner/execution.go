@@ -13,16 +13,18 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore/statemachine"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/prefix"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/simulation"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
+
+var errStaleExecutionWake = errors.New("chat: execution wait no longer pending")
 
 // Unconfirmed writes leave the work intact.
 // The next owner decides from PG, never from a missing receipt.
@@ -60,10 +62,22 @@ func isParkedCancelSnapshot(view store.TurnSnapshot) bool {
 
 func (t *turn) execute(live, work context.Context) error {
 	ready, err := t.startExecution(live, t.controls())
+	if errors.Is(err, errStaleExecutionWake) {
+		released, releaseErr := t.turns.ReleaseStaleWake(live, t.lease, t.staleWaitParked)
+		if released || releaseErr != nil {
+			t.outcome = metrics.TurnOutcomeHandoff
+			return releaseErr
+		}
+		// A control raced the check and its own wake may have seen our lease.
+		if err = t.refresh(live); err != nil {
+			return err
+		}
+		ready, err = t.startExecution(live, t.controls())
+	}
 	if err != nil || !ready {
 		return err
 	}
-	if err := t.runOpenTurn(live, work); err != nil {
+	if err := t.runOpenTurn(live, work); err != nil || t.parked {
 		return err
 	}
 	return t.release(live, t.result)
@@ -113,6 +127,11 @@ func (t *turn) runOpenTurn(live, work context.Context) error {
 		if runErr == nil {
 			runErr = t.advance(work)
 		}
+		if t.parked {
+			// Park already released the lease. The original receipt and PG turn stay open.
+			t.outcome = metrics.TurnOutcomeHandoff
+			return nil
+		}
 		if live.Err() != nil {
 			return live.Err()
 		}
@@ -161,6 +180,9 @@ func (t *turn) startExecution(ctx context.Context, view store.TurnSnapshot) (boo
 			return false, t.rejectOpening(ctx, view.Pending[0], code)
 		}
 		return false, err
+	}
+	if t.releaseOnly {
+		return false, t.release(ctx, t.result)
 	}
 	return true, t.ackOpening(ctx, view, first)
 }
@@ -677,17 +699,10 @@ func (t *turn) resetOpenAttempt() {
 func (t *turn) openLocked(ctx context.Context, tx db.Tx, first turncontrol.Input, view store.TurnSnapshot, baseline store.SessionBaseline, tail streamTailInfo, rejected *error, sealed bool) error {
 	t.resetOpenAttempt()
 	*rejected = nil
-	locked, err := t.store.WithLease("").LockSessionStateMatchingBaseline(ctx, tx, t.lease.TenantID, t.lease.SessionID, baseline)
+	state, locked, err := t.lockOpenState(ctx, tx, view, baseline)
 	if err != nil {
 		return err
 	}
-	t.recordBaseline(locked.Session)
-	t.streamStartCommitIndex = locked.Session.HeadCommitIndex
-	state, err := turncontrol.StateAtHeadLocked(ctx, t.store, tx, locked.Session)
-	if err != nil {
-		return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to read turn state")
-	}
-	state = state.AtSafePoint()
 	park := canFinishWait(locked.Session, first, view, state)
 	if park && !sealed {
 		return errParked
@@ -714,6 +729,32 @@ func (t *turn) openLocked(ctx context.Context, tx db.Tx, first turncontrol.Input
 	phase := turncontrol.ProjectPhase(state)
 	t.recovering = phase == turncontrol.PhaseToolPending || phase == turncontrol.PhaseNeedsResume
 	return t.restoreProgress(ctx, tx, start, view.MessageID != "" || start > 0, tail)
+}
+
+func (t *turn) lockOpenState(ctx context.Context, tx db.Tx, view store.TurnSnapshot, baseline store.SessionBaseline) (domain.AgentState, store.LockedSession, error) {
+	checkWait := t.expectedWait != nil && len(view.Pending) == 0 && view.Cancel == nil
+	if checkWait && !baseline.TurnOpen {
+		t.staleWaitParked = false
+		return domain.AgentState{}, store.LockedSession{}, errStaleExecutionWake
+	}
+	locked, err := t.store.WithLease("").LockSessionStateMatchingBaseline(ctx, tx, t.lease.TenantID, t.lease.SessionID, baseline)
+	if err != nil {
+		return domain.AgentState{}, store.LockedSession{}, err
+	}
+	t.recordBaseline(locked.Session)
+	t.streamStartCommitIndex = locked.Session.HeadCommitIndex
+	state, err := turncontrol.StateAtHeadLocked(ctx, t.store, tx, locked.Session)
+	if err != nil {
+		return domain.AgentState{}, store.LockedSession{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to read turn state")
+	}
+	state = state.AtSafePoint()
+	// The previous owner may have settled this invocation and parked a
+	// sibling since the signal was read. Check before advancing the clock.
+	if checkWait && !slices.ContainsFunc(state.PendingCalls, t.expectedWait.Equal) {
+		t.staleWaitParked = turncontrol.HasExecutionWait(state) && !state.HasImmediateOutcome()
+		return domain.AgentState{}, store.LockedSession{}, errStaleExecutionWake
+	}
+	return state, locked, nil
 }
 
 func (t *turn) finalizeOpenLocked(
@@ -947,20 +988,11 @@ func matchesParkedTarget(view store.TurnSnapshot, active store.InternalTurnTarge
 // decision, not a previous turn's terminal state, identifies a lost Finish.
 func (t *turn) reconcileClose(ctx context.Context, tx db.Tx, first turncontrol.Input, view store.TurnSnapshot, state domain.AgentState, phase turncontrol.WatchdogAgentPhase) (bool, error) {
 	if view.Cancel != nil && (view.Cancel.CommandID != "" || t.session.TurnOpen && view.MessageID != "") {
-		if !t.session.TurnOpen {
-			return t.reconcileReceipt(ctx, tx, first, view, state)
-		}
-		// Finish the interrupted turn under the locked baseline. Beginning a
-		// new turn would invalidate the clocks of untouched queued commands.
-		current, err := t.store.ClaimSessionLeaseLocked(ctx, tx, t.session)
-		if err != nil {
-			return false, err
-		}
-		t.session = current
-		if err = t.settleStop(ctx, tx, current, state, view); err != nil {
-			return false, err
-		}
-		return true, t.closeAfterSettlement(ctx, tx, state)
+		return t.reconcileCancelledClose(ctx, tx, first, view, state)
+	}
+	if t.scope == store.ScopeSystem && turncontrol.HasExecutionWait(state) && !state.HasImmediateOutcome() && view.Cancel == nil {
+		t.releaseOnly = true
+		return true, nil
 	}
 	if t.canReconcileParked(first, view, state, phase) {
 		if err := t.closeIfTurnOpen(ctx, tx); err != nil {
@@ -979,8 +1011,25 @@ func (t *turn) reconcileClose(ctx context.Context, tx db.Tx, first turncontrol.I
 	return t.reconcileReceipt(ctx, tx, first, view, state)
 }
 
+func (t *turn) reconcileCancelledClose(ctx context.Context, tx db.Tx, first turncontrol.Input, view store.TurnSnapshot, state domain.AgentState) (bool, error) {
+	if !t.session.TurnOpen {
+		return t.reconcileReceipt(ctx, tx, first, view, state)
+	}
+	// Finish the interrupted turn under the locked baseline. Beginning a
+	// new turn would invalidate the clocks of untouched queued commands.
+	current, err := t.store.ClaimSessionLeaseLocked(ctx, tx, t.session)
+	if err != nil {
+		return false, err
+	}
+	t.session = current
+	if err = t.settleStop(ctx, tx, current, state, view); err != nil {
+		return false, err
+	}
+	return true, t.closeAfterSettlement(ctx, tx, state)
+}
+
 func (t *turn) canReconcileParked(first turncontrol.Input, view store.TurnSnapshot, state domain.AgentState, phase turncontrol.WatchdogAgentPhase) bool {
-	if phase != turncontrol.PhaseParked {
+	if phase != turncontrol.PhaseParked || turncontrol.HasExecutionWait(state) {
 		return false
 	}
 	// An open wait may have lost its owner before listener registration and
@@ -1091,7 +1140,7 @@ func (t *turn) checkQueuedMessage(ctx context.Context, r db.Reader, first turnco
 	}
 	// A closed turn can retain an old wait even without a live queue owner.
 	// The pending snapshot takes precedence and is settled before inference.
-	if !turncontrol.Completed(state) && (current.TurnOpen || !slices.ContainsFunc(state.PendingCalls, domain.PendingToolCall.IsAwaitCall)) {
+	if !turncontrol.Completed(state) && ((current.TurnOpen && !turncontrol.HasExecutionWait(state)) || !slices.ContainsFunc(state.PendingCalls, domain.PendingToolCall.IsAwaitCall)) {
 		return turncontrol.Conflict()
 	}
 	if view.Cancel != nil {
@@ -1278,9 +1327,25 @@ func (t *turn) machine(control, raw string) (domain.AgentStateMachine, error) {
 	tx := t.pool
 	spec := domain.ProviderTurn{
 		TenantID: t.session.TenantID, SessionID: t.session.ID, Fence: t.session.Fence(),
-		Tools: simulation.Tools(), LoadPrefix: prefix.Load,
+		AwaitTool:             new(eventAwaitTool()),
+		LoadPrefix:            prefix.Load,
 		AcceptNewDynamicWaits: t.events.AcceptsNewDynamicWaits,
 		EnableTurnCache:       control == "",
+	}
+	if lease := t.lease; t.workspaceOperations != nil && lease.TenantID == spec.TenantID && lease.SessionID == spec.SessionID {
+		fence := lease.WorkerFence()
+		spec.WorkspaceTools = func(ctx context.Context, cwd *domain.WorkspaceCwd) []llm.ToolDefinition {
+			id, err := workspace.ParseWorkspaceID(cwd.EnvironmentID)
+			req := public.BindingRequest{TenantID: lease.TenantID, SessionID: lease.SessionID, WorkspaceID: id, WorkerFence: fence}
+			if err != nil || !req.Valid() {
+				return nil
+			}
+			caps, err := t.workspaceOperations.WorkspaceCapabilities(ctx, req)
+			if err != nil {
+				return nil
+			}
+			return workspaceTools(caps)
+		}
 	}
 	if spec.EnableTurnCache && len(t.initialCommits) > 0 && t.session.HeadCommitIndex == 1 && !t.recovering {
 		sessCopy := t.session
@@ -1368,10 +1433,13 @@ func (t *turn) runRecoveryStep(ctx context.Context, machine domain.AgentStateMac
 }
 
 func needsRecovery(state domain.AgentState, queued bool) bool {
-	// A queued control cannot authorize dispatch of a previous owner's tools.
-	// Otherwise honor queued input and any committed resume, even an empty reason.
+	// Inspect bound starts and stops. Bound patches have no safe inspection
+	// or retry; the worker settles them as unknown. Only reads may repeat.
+	// Recovery may still interrupt unbound siblings.
 	if state.Stage == domain.StateStageToolPending {
-		return true
+		return len(state.PendingCalls) == 0 || slices.ContainsFunc(state.PendingCalls, func(call domain.PendingToolCall) bool {
+			return call.DispatchID == "" && !call.IsAwaitCall()
+		})
 	}
 	return !queued && state.Stage != domain.StateStageResuming && state.CanResume(domain.ResumeReasonRecovery)
 }

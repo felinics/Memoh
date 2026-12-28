@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"strings"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -13,15 +14,17 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 type submission struct {
-	control store.TurnControl
-	reason  domain.WakeupReason
-	input   *op.InputCommand
-	command *turncontrol.Command
+	control     store.TurnControl
+	reason      domain.WakeupReason
+	input       *op.InputCommand
+	workspaceID workspace.WorkspaceID
+	command     *turncontrol.Command
 }
 
 // SubmitControl acknowledges the queued intent, not the worker's result.
@@ -54,7 +57,8 @@ func newSubmission(id string, expected int64, action op.Command) (submission, er
 	}
 	c := store.TurnControl{MessageID: id, ExpectedTurnClock: expected}
 	if input, ok := action.(*op.InputCommand); ok && input != nil {
-		if err := validateInput(input, expected); err != nil {
+		cmd := submission{control: c, input: input, reason: domain.WakeupReasonSteer}
+		if err := cmd.validateInput(); err != nil {
 			return submission{}, err
 		}
 		// Only the caller's selection is stable across retries. The worker
@@ -63,8 +67,8 @@ func newSubmission(id string, expected int64, action op.Command) (submission, er
 		if err != nil {
 			return submission{}, err
 		}
-		c.Intent = string(intent)
-		return submission{control: c, input: input, reason: domain.WakeupReasonSteer}, nil
+		cmd.control.Intent = string(intent)
+		return cmd, nil
 	}
 	cmd, err := turncontrol.NewCommand(action)
 	if err != nil {
@@ -87,21 +91,47 @@ func newSubmission(id string, expected int64, action op.Command) (submission, er
 	return submission{control: c, command: &cmd, reason: reason}, nil
 }
 
-func validateInput(input *op.InputCommand, expected int64) error {
+func (cmd *submission) validateInput() error {
+	input, expected := cmd.input, cmd.control.ExpectedTurnClock
 	if strings.TrimSpace(input.Text) == "" {
 		return turncontrol.Invalid("text", apperr.ViolationRequired, "message text is required")
 	}
 	if expected == 0 && input.ProviderID.IsZero() {
 		return turncontrol.Invalid("provider_id", apperr.ViolationInvalidFormat, "invalid provider identifier")
 	}
-	if expected != 0 && (!input.ProviderID.IsZero() || input.Model != "" || input.ReasoningEffort != nil || input.ServiceTier != nil) {
-		return turncontrol.Invalid("expected_turn_clock", apperr.ViolationConflict, "provider, model, reasoning effort and service tier are only accepted on the first turn")
+	if expected != 0 && (!input.ProviderID.IsZero() || input.Model != "" || input.ReasoningEffort != nil ||
+		input.ServiceTier != nil || input.WorkspaceID != nil || input.WorkingDirectory != nil) {
+		return turncontrol.Invalid("expected_turn_clock", apperr.ViolationConflict, "initial settings are only accepted on the first input")
 	}
+	return cmd.validateWorkspace()
+}
+
+func (cmd *submission) validateWorkspace() error {
+	input := cmd.input
+	if input.WorkspaceID == nil {
+		if input.WorkingDirectory != nil {
+			return turncontrol.Invalid("workspace_id", apperr.ViolationRequired, "working_directory requires a workspace")
+		}
+		return nil
+	}
+	id, err := workspace.ParseWorkspaceID(*input.WorkspaceID)
+	if err != nil {
+		return turncontrol.Invalid("workspace_id", apperr.ViolationInvalidFormat, "invalid workspace identifier")
+	}
+	if dir := input.WorkingDirectory; dir != nil {
+		if len(*dir) > 4096 {
+			return turncontrol.Invalid("working_directory", apperr.ViolationMaxLength, "working directory exceeds 4096 bytes")
+		}
+		if !utf8.ValidString(*dir) || strings.TrimSpace(*dir) == "" || strings.ContainsRune(*dir, 0) {
+			return turncontrol.Invalid("working_directory", apperr.ViolationInvalidFormat, "expected a nonblank UTF-8 path without NUL")
+		}
+	}
+	cmd.workspaceID = id
 	return nil
 }
 
-// The receipt precedes any branch on mutable state. Validate against a read-only
-// PostgreSQL snapshot first, release the DB connection, then commit admission via
+// The receipt precedes any branch on mutable state. Finish each domain's
+// PostgreSQL reads and release its connection before committing admission via
 // Redis CAS. The worker reconciles any concurrent turn transition under its PG lock.
 func (s *Operator) admit(ctx context.Context, key store.TurnKey, actor, conversation uuid.UUID, cmd submission) (bool, error) {
 	state, lookupErr := s.turns.CheckAdmission(ctx, key, cmd.control)
@@ -163,7 +193,16 @@ func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, 
 	if !adm.HasProvider {
 		return apperr.New(apperr.KindNotFound, llm.CodeProviderNotFound, "LLM provider not found")
 	}
-	return s.prepareFirstFromView(adm.Provider, actor, conversation, cmd)
+	if err := s.prepareFirstFromView(adm.Provider, actor, conversation, cmd); err != nil {
+		return err
+	}
+	if cmd.workspaceID.IsZero() {
+		return nil
+	}
+	if s.checkBinding == nil {
+		return apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "workspace binding is not configured")
+	}
+	return s.checkBinding(ctx, cmd.workspaceID)
 }
 
 func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversation uuid.UUID, cmd *submission) error {
@@ -177,6 +216,13 @@ func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversa
 	}
 	if input.ServiceTier != nil {
 		settings.ServiceTier = *input.ServiceTier
+	}
+	if !cmd.workspaceID.IsZero() {
+		dir := "."
+		if input.WorkingDirectory != nil {
+			dir = *input.WorkingDirectory
+		}
+		settings.Cwd = &domain.WorkspaceCwd{EnvironmentID: cmd.workspaceID.String(), Path: dir}
 	}
 	if err = turncontrol.ValidateModelSettings(settings, spec); err != nil {
 		return err

@@ -51,7 +51,7 @@ var (
 type LinkServiceClient interface {
 	// GetIdentity names the installation, tenant, and Workspace the credential
 	// belongs to. A daemon compares them with its state directory before it
-	// touches the processes and records found there.
+	// touches any state found there.
 	GetIdentity(context.Context, *v1.GetIdentityRequest) (*v1.GetIdentityResponse, error)
 	Connect(context.Context) (LinkServiceConnectClientStream, error)
 }
@@ -102,7 +102,7 @@ func (s LinkServiceConnectClientStream) Close() error {
 type LinkServiceHandler interface {
 	// GetIdentity names the installation, tenant, and Workspace the credential
 	// belongs to. A daemon compares them with its state directory before it
-	// touches the processes and records found there.
+	// touches any state found there.
 	GetIdentity(context.Context, *v1.GetIdentityRequest) (*v1.GetIdentityResponse, error)
 	Connect(context.Context, LinkServiceConnectServerStream) error
 }

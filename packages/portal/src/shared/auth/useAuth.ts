@@ -1,4 +1,4 @@
-import type { GetMeResponse, GetSiteMetaResponse } from '@memoh/api-sdk';
+import { parseApiError, type GetMeResponse, type GetSiteMetaResponse } from '@memoh/api-sdk';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { toast } from 'sonner';
@@ -6,7 +6,7 @@ import { accountClient, authClient, notificationClient, siteClient, tenantClient
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { describePortalError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { isMultiTenantDeployment } from '#shared/auth/capabilities';
+import { FEATURE_WORKSPACE, hasSiteFeature, isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { resetLoginLocaleState } from '#shared/auth/loginLocale';
 import { resetPortalTenantQueries } from '#shared/auth/tenantLifecycle';
@@ -21,6 +21,7 @@ import {
   setActiveTenantId,
   stripExplicitTenantIdFromLocation,
   useActiveTenantId,
+  useActiveTenantUserId,
 } from '#shared/session/tenantStore';
 
 export { portalQueryKeys as authQueryKeys };
@@ -92,6 +93,38 @@ export function usePortalAccess() {
     currentRole,
     isPending: siteMetaQuery.isPending || tenantsQuery.isPending,
   };
+}
+
+export function useWorkspaceSession(access: ReturnType<typeof usePortalAccess>) {
+  const { activeTenantId, activeMembership, capabilities } = access;
+  const userId = useActiveTenantUserId();
+  const member = activeMembership?.member;
+  const eligible = Boolean(
+    activeTenantId &&
+    userId &&
+    activeMembership?.tenant?.id === activeTenantId &&
+    member &&
+    (!member.userStatus || member.userStatus === 'ACTIVE') &&
+    (!member.userId || member.userId === userId) &&
+    (!member.tenantId || member.tenantId === activeTenantId) &&
+    !activeMembership.tenant.suspended &&
+    activeMembership.tenant.status !== 'PENDING_DELETION' &&
+    hasSiteFeature(capabilities, FEATURE_WORKSPACE),
+  );
+  const current = useCurrentTenantQuery({ enabled: eligible });
+  const hasSession =
+    eligible &&
+    !current.isPlaceholderData &&
+    current.data?.tenant?.id === activeTenantId &&
+    !current.data.tenant.suspended &&
+    current.data.tenant.status !== 'PENDING_DELETION' &&
+    current.data.permissions.includes('workspace:use');
+  // A background retry can still report success with the previous response.
+  const error = current.failureReason ?? current.error;
+  const failure = error && parseApiError(error);
+  const allowed = hasSession && current.isSuccess && !error;
+  const canPause = hasSession && failure?.kind === 'network' && failure.status === 0 && failure.retryable;
+  return { eligible, allowed, current, userId, error, canPause };
 }
 
 export function useSwitchTenant() {

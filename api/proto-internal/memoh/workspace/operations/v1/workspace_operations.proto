@@ -1,0 +1,168 @@
+syntax = "proto3";
+
+package memoh.workspace.operations.v1;
+
+import "memoh/common/v1/options.proto";
+import "memoh/workspace/link/v1/filesystem.proto";
+import "memoh/workspace/v1/execution.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/operations/v1;operationsv1";
+
+// Discovery needs a live session binding but no pending tool call.
+message Binding {
+  string tenant_id = 1;
+  string session_id = 2;
+  string workspace_id = 3;
+  // Send the lease digest, never the lease token.
+  string worker_fence = 4;
+}
+
+// The connector resolves the actor and arguments from this persisted dispatch.
+message Invocation {
+  Binding binding = 1;
+  string instance_id = 2;
+  string dispatch_id = 3;
+}
+
+message ExecutionTarget {
+  Invocation invocation = 1;
+  string execution_id = 2;
+}
+
+// Discovery is advisory. Each operation rechecks access before delivery.
+message Capabilities {
+  bool can_start = 1;
+  bool can_inspect = 2;
+  bool can_read_output = 3;
+  bool can_stop = 4;
+  bool can_patch = 5;
+  bool can_write_stdin = 6;
+}
+
+// The echoed execution target identifies the only attempt this summary describes.
+message ExecutionSummary {
+  reserved 4;
+  reserved "kill_requested";
+  memoh.workspace.v1.ExecutionPhase phase = 1;
+  optional int32 exit_code = 2;
+  string signal = 3;
+}
+
+// Merged terminal output range, even when empty or unavailable.
+message ClientOutput {
+  reserved 2;
+  reserved "stderr";
+  ClientOutputRange stdout = 1;
+}
+
+// At most one status is set. Only returned bytes advance the cursor.
+message ClientOutputRange {
+  bytes data = 1;
+  int64 offset = 2;
+  int64 next_offset = 3;
+  bool eof = 4;
+  bool truncated = 5;
+  bool lost = 6;
+  bool unavailable = 7;
+}
+
+// Echo the complete target. Distinct field numbers and names prevent binary
+// and JSON replies from being reused across methods with identical summaries.
+message WorkspaceCapabilitiesRequest {
+  Binding binding = 1;
+}
+
+message WorkspaceCapabilitiesResponse {
+  Binding binding = 1;
+  Capabilities capabilities = 7;
+}
+
+message StartExecutionRequest {
+  ExecutionTarget start = 2;
+}
+
+message StartExecutionResponse {
+  ExecutionTarget start = 2;
+  ExecutionSummary execution = 7;
+}
+
+message InspectExecutionRequest {
+  ExecutionTarget inspect = 3;
+}
+
+message InspectExecutionResponse {
+  ExecutionTarget inspect = 3;
+  ExecutionSummary execution = 7;
+}
+
+message StopExecutionRequest {
+  ExecutionTarget stop = 4;
+}
+
+message StopExecutionResponse {
+  ExecutionTarget stop = 4;
+  ExecutionSummary execution = 7;
+}
+
+message ReadOutputRequest {
+  ExecutionTarget read = 5;
+}
+
+message ReadOutputResponse {
+  ExecutionTarget read = 5;
+  ExecutionSummary execution = 7;
+  ClientOutput output = 8;
+}
+
+message ApplyPatchRequest {
+  Invocation apply = 6;
+}
+
+message ApplyPatchResponse {
+  Invocation apply = 6;
+  memoh.workspace.link.v1.FilePatchResult patch = 9;
+}
+
+message WriteStdinRequest {
+  ExecutionTarget write = 10;
+}
+
+message WriteStdinResponse {
+  ExecutionTarget write = 10;
+  // Outcome is one of "ok", "failed", or "unknown".
+  string outcome = 11;
+}
+
+// WorkspaceOperationsService is available only on the connector's internal listener.
+// Never retry an uncertain mutation. Only process operations allow inspection.
+service WorkspaceOperationsService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_INTERNAL};
+
+  rpc WorkspaceCapabilities(WorkspaceCapabilitiesRequest) returns (WorkspaceCapabilitiesResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  rpc StartExecution(StartExecutionRequest) returns (StartExecutionResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  rpc InspectExecution(InspectExecutionRequest) returns (InspectExecutionResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  rpc StopExecution(StopExecutionRequest) returns (StopExecutionResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  rpc ReadOutput(ReadOutputRequest) returns (ReadOutputResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  rpc ApplyPatch(ApplyPatchRequest) returns (ApplyPatchResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  rpc WriteStdin(WriteStdinRequest) returns (WriteStdinResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+}

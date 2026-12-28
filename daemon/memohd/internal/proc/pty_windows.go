@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"sync"
 
 	"golang.org/x/sys/windows"
 )
@@ -15,6 +16,7 @@ import (
 // (ConPTY). ClosePseudoConsole may wait until pending output has been read,
 // so keep reading output until Close returns.
 type PTY struct {
+	mu      sync.Mutex
 	console windows.Handle
 	in      *os.File
 	out     *os.File
@@ -36,16 +38,32 @@ func (t *PTY) Resize(size Size) error {
 	if err != nil {
 		return err
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.console == 0 {
+		return os.ErrClosed
+	}
 	if err := windows.ResizePseudoConsole(t.console, coord); err != nil {
 		return fmt.Errorf("proc: resize pseudo console: %w", err)
 	}
 	return nil
 }
 
-// Close closes the pseudo console and the daemon's pipe ends.
+// Close also works when no reader was started: disconnect output before
+// waiting for the console host, which might be blocked on a full pipe.
 func (t *PTY) Close() error {
-	windows.ClosePseudoConsole(t.console)
-	return errors.Join(t.in.Close(), t.out.Close())
+	err := t.out.Close()
+	t.closeConsole()
+	return errors.Join(err, t.in.Close())
+}
+
+func (t *PTY) closeConsole() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.console != 0 {
+		windows.ClosePseudoConsole(t.console)
+		t.console = 0
+	}
 }
 
 // openPTY creates a pseudo console of the given size.
@@ -78,7 +96,7 @@ func openPTY(size Size) (*PTY, error) {
 }
 
 func consoleCoord(size Size) (windows.Coord, error) {
-	if size.Cols > math.MaxInt16 || size.Rows > math.MaxInt16 {
+	if size.Cols == 0 || size.Rows == 0 || size.Cols > math.MaxInt16 || size.Rows > math.MaxInt16 {
 		return windows.Coord{}, fmt.Errorf("proc: console size %dx%d out of range", size.Cols, size.Rows)
 	}
 	return windows.Coord{X: int16(size.Cols), Y: int16(size.Rows)}, nil

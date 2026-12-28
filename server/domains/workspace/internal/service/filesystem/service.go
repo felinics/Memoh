@@ -1,7 +1,8 @@
-// Package filesystem binds authorized operations to one user machine.
+// Package filesystem binds authorized operations to one workspace run.
 package filesystem
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
 	"slices"
@@ -10,14 +11,17 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
-	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/domains/workspace/public/patch"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 const (
+	fileTimeout = 15 * time.Second
+
 	MaxBytes         = 1 << 20
 	MaxPathBytes     = 4096
 	MaxRevisionBytes = 128
@@ -39,34 +43,50 @@ const (
 	Chmod        Action = "chmod"
 	Readlink     Action = "readlink"
 	Canonicalize Action = "canonicalize"
+	ApplyPatch   Action = "apply_patch"
 )
 
 var (
-	_ public.VersionedFiles = (*Files)(nil)
-	_ public.FileOperations = (*Files)(nil)
+	_ public.FileSystem           = (*Files)(nil)
+	_ public.FileOperations       = (*Files)(nil)
+	_ public.FileCapabilityReader = (*Files)(nil)
 )
 
 type Action string
 
 type Request struct {
-	Action                              Action
-	Directories                         []string
-	Path, Destination, Expected, Cursor string
-	Mode                                fs.FileMode
-	Data                                []byte
-	Offset                              int64
-	Limit                               int32
+	// Only the requesting connector sets these. The holder receives them
+	// separately in the sealed handoff, never in the daemon file payload.
+	ClientPatch               *sessionpub.Invocation `json:"-"`
+	ClientAccess              shared.ForwardAccess   `json:"-"`
+	AccessRevision            int64                  `json:"-"`
+	Action                    Action
+	Directories               []string
+	Path, Destination, Cursor string
+	Mode                      fs.FileMode
+	Data                      []byte
+	Offset                    int64
+	Limit                     int32
 }
 
 type Result struct {
-	public.FileVersion
+	public.FileRange
 	public.DirectoryPage
-	Path string
+	Path  string
+	Patch *patch.Result
+	// PatchError preserves the file cause alongside confirmed changes.
+	PatchError error
 }
 
 type Link interface {
 	shared.MachineReader
 	FileCall(context.Context, shared.Machine, Request) (Result, error)
+}
+
+// ClientLink probes the selected machine using the resolved member's scope.
+type ClientLink interface {
+	Link
+	shared.ClientMachineReader
 }
 
 type Files struct {
@@ -75,11 +95,11 @@ type Files struct {
 	tenant    uuid.UUID
 	workspace public.WorkspaceID
 	dirs      []string
-	authorize func(context.Context, authctx.Permission) error
+	authorize func(context.Context) error
 	run       *domain.Run
 }
 
-func New(base *shared.Base, link Link, tenant uuid.UUID, workspace public.WorkspaceID, dirs []string, run *domain.Run, authorize func(context.Context, authctx.Permission) error) *Files {
+func New(base *shared.Base, link Link, tenant uuid.UUID, workspace public.WorkspaceID, dirs []string, run *domain.Run, authorize func(context.Context) error) *Files {
 	return &Files{run: run, base: base, link: link, tenant: tenant, workspace: workspace, dirs: slices.Clone(dirs), authorize: authorize}
 }
 
@@ -96,39 +116,75 @@ func validPath(path string) bool {
 	return path != "" && len(path) <= MaxPathBytes && utf8.ValidString(path) && !strings.ContainsRune(path, 0)
 }
 
-func (r Request) validate() error {
-	needsDestination := r.Action == Copy || r.Action == Rename || r.Action == Move
-	if !validPath(r.Path) || needsDestination && !validPath(r.Destination) {
-		return fs.ErrInvalid
+// Validate bounds both the original request and a decoded holder call.
+func (r Request) Validate() error {
+	if len(r.Data) > MaxBytes {
+		return public.ErrFileLimit
+	}
+	if err := r.validatePaths(); err != nil {
+		return err
 	}
 	if r.Offset < 0 || r.Limit < 0 || r.Mode != r.Mode.Perm() {
 		return fs.ErrInvalid
 	}
-	if len(r.Expected) > MaxRevisionBytes || !utf8.ValidString(r.Expected) || !utf8.ValidString(r.Cursor) {
+	if !utf8.ValidString(r.Cursor) {
 		return fs.ErrInvalid
 	}
-	if len(r.Data) > MaxBytes || r.Limit > MaxBytes || len(r.Cursor) > MaxCursorBytes {
+	if r.Limit > MaxBytes || len(r.Cursor) > MaxCursorBytes {
 		return public.ErrFileLimit
 	}
 	return nil
 }
 
+func (r Request) validatePaths() error {
+	if len(r.Directories) > 32 {
+		return fs.ErrInvalid
+	}
+	for _, dir := range r.Directories {
+		if !validPath(dir) {
+			return fs.ErrInvalid
+		}
+	}
+	if r.Action == ApplyPatch {
+		return r.validatePatch()
+	}
+	needsDestination := r.Action == Copy || r.Action == Rename || r.Action == Move
+	if !validPath(r.Path) || needsDestination && !validPath(r.Destination) {
+		return fs.ErrInvalid
+	}
+	return nil
+}
+
+func (r Request) validatePatch() error {
+	if r.Path != "" || r.Destination != "" || r.Cursor != "" || r.Mode != 0 || r.Offset != 0 || r.Limit != 0 ||
+		len(r.Data) == 0 || !utf8.Valid(r.Data) || bytes.IndexByte(r.Data, 0) >= 0 {
+		return fs.ErrInvalid
+	}
+	return nil
+}
+
+// FileCapabilities describes the machine file protocol, not whether the
+// current connection offers a file root or the caller can write to it.
+func (*Files) FileCapabilities() public.FileCapabilities {
+	return public.FileCapabilities{
+		CreateExclusive:       true,
+		ReplacePreservingMode: true,
+		RenameExclusive:       true,
+		RemoveNonRecursive:    true,
+	}
+}
+
 func (f *Files) ReadFile(ctx context.Context, path string) ([]byte, error) {
-	v, e := f.ReadVersion(ctx, path)
+	v, e := f.do(ctx, Request{Action: Read, Path: path})
 	return v.Data, e
 }
 
-func (f *Files) ReadVersion(ctx context.Context, path string) (public.FileVersion, error) {
-	v, e := f.do(ctx, Request{Action: Read, Path: path})
-	return v.FileVersion, e
-}
-
-func (f *Files) ReadRange(ctx context.Context, path string, offset int64, limit int32) (public.FileVersion, error) {
+func (f *Files) ReadRange(ctx context.Context, path string, offset int64, limit int32) (public.FileRange, error) {
 	if limit <= 0 {
-		return public.FileVersion{}, fs.ErrInvalid
+		return public.FileRange{}, fs.ErrInvalid
 	}
 	v, e := f.do(ctx, Request{Action: Read, Path: path, Offset: offset, Limit: limit})
-	return v.FileVersion, e
+	return v.FileRange, e
 }
 
 func (f *Files) Stat(ctx context.Context, path string) (public.FileInfo, error) {
@@ -169,17 +225,9 @@ func (f *Files) WriteFile(ctx context.Context, path string, data []byte, mode fs
 	return e
 }
 
-func (f *Files) CreateFile(ctx context.Context, path string, data []byte, mode fs.FileMode) (string, error) {
-	v, e := f.do(ctx, Request{Action: Create, Path: path, Data: data, Mode: mode})
-	return v.Revision, e
-}
-
-func (f *Files) WriteIf(ctx context.Context, path string, data []byte, mode fs.FileMode, expected string) (string, error) {
-	if expected == "" {
-		return "", fs.ErrInvalid
-	}
-	v, e := f.do(ctx, Request{Action: Write, Path: path, Data: data, Mode: mode, Expected: expected})
-	return v.Revision, e
+func (f *Files) CreateExclusive(ctx context.Context, path string, data []byte, mode fs.FileMode) error {
+	_, e := f.do(ctx, Request{Action: Create, Path: path, Data: data, Mode: mode})
+	return e
 }
 
 func (f *Files) MkdirAll(ctx context.Context, path string, mode fs.FileMode) error {
@@ -202,24 +250,13 @@ func (f *Files) RemoveAll(ctx context.Context, path string) error {
 	return e
 }
 
-func (f *Files) RemoveIf(ctx context.Context, path, expected string) error {
-	if expected == "" {
-		return fs.ErrInvalid
-	}
-	_, e := f.do(ctx, Request{Action: Remove, Path: path, Expected: expected})
-	return e
-}
-
 func (f *Files) Rename(ctx context.Context, from, to string) error {
 	_, e := f.do(ctx, Request{Action: Rename, Path: from, Destination: to})
 	return e
 }
 
-func (f *Files) MoveFile(ctx context.Context, from, to, expected string) error {
-	if expected == "" {
-		return fs.ErrInvalid
-	}
-	_, e := f.do(ctx, Request{Action: Move, Path: from, Destination: to, Expected: expected})
+func (f *Files) RenameExclusive(ctx context.Context, from, to string) error {
+	_, e := f.do(ctx, Request{Action: Move, Path: from, Destination: to})
 	return e
 }
 
@@ -235,76 +272,69 @@ func (f *Files) do(ctx context.Context, r Request) (Result, error) {
 	if f.link == nil {
 		return Result{}, public.ErrUnsupported
 	}
-	if err := f.authorize(ctx, public.PermRead); err != nil {
-		return Result{}, err
+	if err := f.authorize(ctx); err != nil {
+		return Result{}, r.accessError(err)
 	}
-	if r.Mutates() {
-		if err := f.authorize(ctx, public.PermWrite); err != nil {
-			return Result{}, err
-		}
-	}
-	if err := f.base.Enabled(ctx, f.tenant); err != nil {
-		return Result{}, err
-	}
-	if err := r.validate(); err != nil {
-		return Result{}, err
-	}
-	target, err := f.machine()
+	scope, actor, err := shared.ExecutionActor(ctx, f.tenant)
 	if err != nil {
-		return Result{}, err
+		return Result{}, r.accessError(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	if err = f.checkActive(ctx, target); err != nil {
+	if err = f.base.Enabled(ctx, f.tenant); err != nil {
 		return Result{}, err
 	}
 	r.Directories = f.dirs
+	if err = r.Validate(); err != nil {
+		return Result{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, fileTimeout)
+	defer cancel()
+	target, err := f.link.Machine(ctx, f.tenant, f.workspace)
+	if err != nil {
+		return Result{}, err
+	}
+	return f.dispatch(ctx, target, r, scope, actor.ActorID, nil)
+}
+
+func (f *Files) dispatch(ctx context.Context, target shared.Machine, r Request, scope domain.Caller, principal uuid.UUID, verify func(context.Context) error) (Result, error) {
+	if err := f.checkActive(ctx, target, &r, scope, principal); err != nil {
+		return Result{}, r.accessError(err)
+	}
+	if r.Action == ApplyPatch {
+		return f.sendPatch(ctx, target, r, scope, principal, verify)
+	}
 	result, err := f.link.FileCall(ctx, target, r)
 	if err != nil {
 		return Result{}, err
 	}
 	if !r.Mutates() {
-		if err = f.authorize(ctx, public.PermRead); err != nil {
+		if err = f.authorize(ctx); err != nil {
 			return Result{}, err
 		}
 	}
 	return result, nil
 }
 
-func (f *Files) machine() (shared.Machine, error) {
-	target, err := f.link.Machine(f.tenant, f.workspace)
-	if err != nil {
-		return shared.Machine{}, err
-	}
-	if target.Workspace != f.workspace || target.Tenant != f.tenant || target.Epoch == 0 {
-		return shared.Machine{}, public.ErrWorkspaceOffline
-	}
-	if !target.Environment.Files {
-		return shared.Machine{}, public.ErrUnsupported
-	}
-	return target, nil
-}
-
 // Never carry locks across the network, and never send from a retried transaction.
-func (f *Files) checkActive(ctx context.Context, target shared.Machine) error {
-	return f.base.WriteTx(ctx, f.tenant, func(txCtx context.Context, tx db.Tx) error {
-		bound, err := f.base.Store.LockCredential(txCtx, tx, f.tenant, target.Credential)
-		if err != nil {
+func (f *Files) checkActive(ctx context.Context, target shared.Machine, req *Request, scope domain.Caller, principal uuid.UUID) error {
+	return f.base.WithLockedActiveWorkspace(ctx, f.tenant, f.workspace, scope, func(txCtx context.Context, tx db.Tx, record domain.Registration) error {
+		if target.Environment.Availability != public.Online {
+			return public.ErrWorkspaceOffline
+		}
+		if !target.Environment.Files {
+			return public.ErrUnsupported
+		}
+		if err := f.run.BindRegistration(record.AccessRevision); err != nil {
 			return err
 		}
-		if bound != f.workspace {
-			return fs.ErrPermission
-		}
-		if err = f.base.CheckRegistration(txCtx, tx, f.tenant, f.workspace, f.run); err != nil {
-			return err
-		}
-		active, err := f.base.Store.LockSpawnTarget(txCtx, tx, f.tenant, f.workspace, target.Start, target.Epoch)
+		access := shared.ForwardAccess{Tenant: f.tenant, Principal: principal, Scope: scope, Revision: record.AccessRevision}
+		active, err := f.base.LockMachineTarget(txCtx, tx, record, target, access)
 		if err != nil {
 			return err
 		}
 		if !active {
 			return public.ErrWorkspaceRestarted
 		}
+		req.AccessRevision = record.AccessRevision
 		return f.run.Bind(target.Start, target.Credential)
 	})
 }

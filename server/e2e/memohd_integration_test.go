@@ -5,10 +5,8 @@ package e2e_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,14 +20,14 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5"
-	// Registers the driver that reads the daemon's local records.
-	_ "modernc.org/sqlite"
 
+	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
@@ -39,7 +37,7 @@ const (
 	memohdTimeout = 30 * time.Second
 	// memohdExitNoPerm is the exit status for a refused credential.
 	memohdExitNoPerm = 77
-	// memohdExitConfig is the exit status for a state directory in use.
+	// memohdExitConfig is the exit status for a state directory in use or legacy state.
 	memohdExitConfig = 78
 )
 
@@ -48,8 +46,10 @@ type memohdFixture struct {
 	browser     harness.Browser
 	app         *harness.OSSApp
 	pg          *pgx.Conn
-	owner       workspacev1connect.WorkspaceServiceClient
-	processes   workspacev1connect.ProcessServiceClient
+	workspaces  workspacev1connect.WorkspaceServiceClient
+	credentials workspacev1connect.MachineCredentialServiceClient
+	processes   workspacev1connect.ProcessControlServiceClient
+	executions  workspacev1connect.ExecutionServiceClient
 	asOwner     func() context.Context
 	tenant      string
 	actorID     uuid.UUID
@@ -71,30 +71,39 @@ type lockedBuffer struct {
 	buf bytes.Buffer
 }
 
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func normalizePTY(data []byte) string {
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
+}
+
 func TestMemohdRunsACommandForTheServer(t *testing.T) {
 	f := newMemohdFixture(t)
 	daemon := f.start(t)
 
-	terminal := f.runToEnd(t, daemon, "echo", "hi")
-	if terminal.GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_EXIT || terminal.ExitCode == nil || terminal.GetExitCode() != 0 {
-		t.Fatalf("terminal = %+v, want exit code 0", terminal)
+	terminal := f.runToEnd(t, daemon, "echo hi")
+	requireProcessExit(t, terminal, 0)
+	if terminal.GetCanInput() {
+		t.Fatal("finished terminal reported can_input=true")
 	}
-	if terminal.StdoutOffset == nil || terminal.GetStdoutOffset() != 3 || terminal.StderrOffset == nil || terminal.GetStderrOffset() != 0 {
-		t.Fatalf("final offsets = %v/%v, want 3/0", terminal.StdoutOffset, terminal.StderrOffset)
+	outcome := terminal.GetOutcome()
+	if outcome.StdoutOffset == nil || outcome.GetOutputMayBeIncomplete() {
+		t.Fatalf("outcome = %v, want complete output with final length", outcome)
 	}
-	output, err := f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{
-		WorkspaceId: f.workspaceID, ProcessRef: terminal.GetRef(), Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, MaxBytes: 1024,
-	})
-	if got := harness.Must(t, output, err); string(got.GetData()) != "hi\n" || got.GetNextByteOffset() != 3 {
-		t.Fatalf("output = %q up to %d, want %q up to 3", got.GetData(), got.GetNextByteOffset(), "hi\n")
+	out := drainOutput(f.asOwner(), t, f.processes, f.workspaceID, terminal.GetExecutionId(), 0)
+	if out.sawGap || !out.eof || out.nextOffset != outcome.GetStdoutOffset() || normalizePTY(out.data) != "hi\n" {
+		t.Fatalf("output = %q (next=%d gap=%t eof=%t), want %q up to %d", out.data, out.nextOffset, out.sawGap, out.eof, "hi\n", outcome.GetStdoutOffset())
 	}
-
-	var results int
-	if err := f.pg.QueryRow(t.Context(), `SELECT count(*) FROM ws_terminals WHERE result IS NOT NULL`).Scan(&results); err != nil || results != 1 {
-		t.Fatalf("stored results = (%d, %v), want 1", results, err)
+	// Reading again at offset 0 returns the same retained slice while within retention TTL.
+	replay := readOutputSlice(f.asOwner(), t, f.processes, f.workspaceID, terminal.GetExecutionId(), 0, 1024)
+	if replay.GetByteOffset() != 0 || !bytes.Equal(replay.GetData(), out.data) || !replay.GetEof() {
+		t.Fatalf("repeated read changed retained slice: %v", replay)
 	}
-	waitFor(t, "the acknowledged event to be deleted", func() bool { return f.pendingEvents(t) == 0 })
-
+	if f.processCount(t) != 1 {
+		t.Fatalf("recent executions = %d, want 1", f.processCount(t))
+	}
 	f.requireNoSpawnTask(t)
 
 	if code := daemon.stop(t); code != 0 {
@@ -105,165 +114,278 @@ func TestMemohdRunsACommandForTheServer(t *testing.T) {
 	}
 }
 
-func TestMemohdReadOutputReturnsRetainedBytesBeforeReportingLoss(t *testing.T) {
+func TestMemohdReadOutputReportsGapAfterRingWrap(t *testing.T) {
 	f := newMemohdFixture(t)
-	daemon := f.startAt(t, f.app.Public.URL, "--max-output-bytes=4")
-	process := f.runToEnd(t, daemon, "sh", "-c", "printf abcdef; exit 17")
-	if !process.GetOutputMayBeIncomplete() || process.GetStdoutOffset() != 4 || process.GetExitCode() != 17 {
-		t.Fatalf("unexpected limited output: %v", process)
+	daemon := f.start(t)
+	// Exceed the daemon's 1 MiB active circular buffer before reading.
+	process := f.runToEnd(t, daemon, `stty raw -echo; printf prefix; dd if=/dev/zero bs=65536 count=20 2>/dev/null; printf tail; exit 17`)
+	requireProcessExit(t, process, 17)
+	outcome := process.GetOutcome()
+	if outcome.StdoutOffset == nil || outcome.GetStdoutOffset() <= 1<<20 {
+		t.Fatalf("expected > 1 MiB output length, got %v", outcome)
 	}
-	req := &workspacev1.ReadOutputRequest{WorkspaceId: f.workspaceID, ProcessRef: process.GetRef(), Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, ByteOffset: 2, MaxBytes: 8}
-	out, err := f.processes.ReadOutput(f.asOwner(), req)
-	if err != nil || string(out.GetData()) != "cd" || out.GetNextByteOffset() != 4 || out.GetEof() {
-		t.Fatalf("retained tail: %v, %v", out, err)
+	first := readOutputSlice(f.asOwner(), t, f.processes, f.workspaceID, process.GetExecutionId(), 0, 64)
+	if first.GetByteOffset() <= 0 || len(first.GetData()) == 0 || first.GetEof() {
+		t.Fatalf("expected explicit gap past offset 0, got byte_offset=%d len=%d eof=%t", first.GetByteOffset(), len(first.GetData()), first.GetEof())
 	}
-	req.ByteOffset = out.GetNextByteOffset()
-	_, err = f.processes.ReadOutput(f.asOwner(), req)
-	rpckittest.RequireCode(t, err, connect.CodeFailedPrecondition, workspacepub.CodeOutputLost)
+	// Repeating the evicted read must report the same gap instead of pretending output is contiguous.
+	again := readOutputSlice(f.asOwner(), t, f.processes, f.workspaceID, process.GetExecutionId(), 0, 64)
+	if again.GetByteOffset() != first.GetByteOffset() || !bytes.Equal(again.GetData(), first.GetData()) {
+		t.Fatalf("repeated evicted read diverged: first=%d again=%d", first.GetByteOffset(), again.GetByteOffset())
+	}
+	tail := drainOutput(f.asOwner(), t, f.processes, f.workspaceID, process.GetExecutionId(), first.GetByteOffset())
+	if tail.sawGap || !tail.eof || tail.nextOffset != outcome.GetStdoutOffset() || !bytes.HasSuffix(tail.data, []byte("tail")) {
+		t.Fatalf("tail drain mismatch: next=%d want=%d gap=%t eof=%t", tail.nextOffset, outcome.GetStdoutOffset(), tail.sawGap, tail.eof)
+	}
+	atEOF := readOutputSlice(f.asOwner(), t, f.processes, f.workspaceID, process.GetExecutionId(), tail.nextOffset, 64)
+	if atEOF.GetByteOffset() != tail.nextOffset || len(atEOF.GetData()) != 0 || !atEOF.GetEof() {
+		t.Fatalf("EOF read mismatch: %v", atEOF)
+	}
 }
 
-func TestMemohdRestartsWithTheSameState(t *testing.T) {
+func TestMemohdRestartsWithTheSameStateAndRefusesLegacyLedger(t *testing.T) {
 	f := newMemohdFixture(t)
+	// Legacy SQLite ledger and non-empty output directories must fail closed without altering files.
+	for name, setup := range map[string]func(string) string{
+		"memohd.db": func(dir string) string {
+			p := filepath.Join(dir, "memohd.db")
+			if err := os.WriteFile(p, []byte("legacy-ledger-sentinel"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		},
+		"output": func(dir string) string {
+			outDir := filepath.Join(dir, "output")
+			if err := os.MkdirAll(outDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(outDir, "chunk")
+			if err := os.WriteFile(p, []byte("legacy-output-sentinel"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		},
+	} {
+		t.Run("refuses_"+name, func(t *testing.T) {
+			legacyDir := t.TempDir()
+			sentinel := setup(legacyDir)
+			before, err := os.ReadFile(sentinel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			legacy := *f
+			legacy.stateDir = legacyDir
+			proc := legacy.start(t)
+			if code := proc.wait(t); code != memohdExitConfig || !strings.Contains(proc.stderr.String(), "back up") {
+				t.Fatalf("legacy state dir exit = %d, want %d with backup hint\n%s", code, memohdExitConfig, proc.stderr)
+			}
+			after, err := os.ReadFile(sentinel)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("legacy sentinel modified or deleted: %v", err)
+			}
+		})
+	}
+
 	first := f.start(t)
-	f.runToEnd(t, first, "echo", "hi")
+	f.runToEnd(t, first, "echo hi")
+	pid, activeID := f.startLoop(t, first)
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = proc.Kill()
+		_ = proc.Release()
+	}()
 	if code := first.stop(t); code != 0 {
 		t.Fatalf("exit status = %d, want 0\n%s", code, first.stderr)
 	}
 	second := f.start(t)
-	terminal := f.runToEnd(t, second, "/bin/sh", "-c", "exit 3")
-	if terminal.GetExitCode() != 3 {
-		t.Fatalf("terminal = %+v, want exit code 3", terminal)
+	terminal := f.runToEnd(t, second, "exit 3")
+	requireProcessExit(t, terminal, 3)
+	// A restarted daemon never recovers or accepts writes for an earlier boot's execution.
+	sent, err := f.processes.SendInput(f.asOwner(), &workspacev1.SendInputRequest{
+		WorkspaceId: f.workspaceID, ExecutionId: activeID, Data: []byte("stale\n"),
+	})
+	if err == nil && sent.GetOutcome() == workspacev1.OperationOutcome_OPERATION_OUTCOME_OK {
+		t.Fatal("stale execution accepted input after daemon restart")
 	}
 }
 
 func TestMemohdKillsACommandOnRequest(t *testing.T) {
 	f := newMemohdFixture(t)
+	key, err := f.browser.CreateTenantAPIKey(f.asOwner(), &iamv1.CreateTenantAPIKeyRequest{
+		Name: "process control", Scopes: []string{string(workspacepub.PermUse)},
+	})
+	execute := harness.MachineContext(t.Context(), harness.Must(t, key, err).GetRawKey(), f.tenant)
 	daemon := f.start(t)
-	pid, ref := f.startLoop(t, daemon)
+	pid, _ := f.startLoop(t, daemon)
 
-	killed, err := f.processes.KillProcess(f.asOwner(), &workspacev1.KillProcessRequest{WorkspaceId: f.workspaceID, ProcessRef: ref})
-	if !harness.Must(t, killed, err).GetProcess().GetKillRequested() {
-		t.Fatalf("terminal = %+v, want a stored kill request", killed.GetProcess())
+	// The starter lost the response ID. The scoped key must recover the same attempt.
+	running := recoverExecution(f.asOwner(), t, f.executions, f.workspaceID, iampub.FormatUserID(f.actorID), workspacev1.ExecutionPhase_EXECUTION_PHASE_RUNNING)
+	executionID := running.GetExecutionId()
+	rpc := rpckit.NewClient(f.app.Public.Client(), f.app.Public.URL)
+	summaries := workspacev1connect.NewExecutionServiceClient(rpc)
+	summary := recoverExecution(execute, t, summaries, f.workspaceID, iampub.FormatUserID(f.actorID), workspacev1.ExecutionPhase_EXECUTION_PHASE_RUNNING)
+	if summary.GetExecutionId() != executionID {
+		t.Fatal("key observed a different execution")
+	}
+	narrow, err := f.browser.CreateTenantAPIKey(f.asOwner(), &iamv1.CreateTenantAPIKeyRequest{
+		Name: "tenant only", Scopes: []string{string(iampub.PermTenantRead)},
+	})
+	restricted := harness.MachineContext(t.Context(), harness.Must(t, narrow, err).GetRawKey(), f.tenant)
+	_, err = summaries.ListExecutions(restricted, &workspacev1.ListExecutionsRequest{WorkspaceId: f.workspaceID})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	_, err = summaries.GetExecution(restricted, &workspacev1.GetExecutionRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+
+	control := workspacev1connect.NewProcessControlServiceClient(rpc)
+	_, err = control.KillProcess(restricted, &workspacev1.KillProcessRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	ownerBefore := f.ownerProcess(t, executionID)
+	if !ownerBefore.GetCanInput() || ownerBefore.GetOutcome() != nil {
+		t.Fatalf("expected active writable owner process, got %+v", ownerBefore)
+	}
+	before, err := control.GetProcess(execute, &workspacev1.GetProcessRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID})
+	if got := harness.Must(t, before, err).GetProcess(); got.GetExecutionId() != executionID || got.GetCanInput() || got.GetOutcome() != nil {
+		t.Fatal("unexpected process view for non-initiator key before kill")
+	}
+	killed, err := control.KillProcess(execute, &workspacev1.KillProcessRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID})
+	if got := harness.Must(t, killed, err).GetProcess(); got.GetExecutionId() != executionID {
+		t.Fatalf("terminal = %+v, want matching execution ID", killed.GetProcess())
 	}
 	waitFor(t, "the command to end", func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
-	terminal := f.waitForProcess(t, ref)
-	if terminal.GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_KILL || terminal.StdoutOffset == nil {
-		t.Fatalf("terminal = %+v, want the result kill with final offsets", terminal)
+	terminal := f.waitForProcess(t, executionID)
+	if outcome := terminal.GetOutcome(); terminal.GetCanInput() || outcome.GetKind() != workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_KILLED || outcome.StdoutOffset == nil {
+		t.Fatalf("terminal = %+v, want killed result with final offset and can_input=false", terminal)
+	}
+	// Repeating KillProcess after exit must not create a second execution.
+	_, _ = control.KillProcess(execute, &workspacev1.KillProcessRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID})
+	if f.processCount(t) != 1 {
+		t.Fatal("recovering or stopping an execution ID started another process")
 	}
 }
 
 func TestMemohdStopsWhenItsCredentialIsRevoked(t *testing.T) {
 	f := newMemohdFixture(t)
 	daemon := f.start(t)
-	pid, _ := f.startLoop(t, daemon)
+	pid, executionID := f.startLoop(t, daemon)
 
-	revoked, err := f.owner.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
+	revoked, err := f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
 	harness.Must(t, revoked, err)
 	if code := daemon.wait(t); code != memohdExitNoPerm || !strings.Contains(daemon.stderr.String(), "revoked") {
 		t.Fatalf("exit status after revocation = %d, want %d and the reason\n%s", code, memohdExitNoPerm, daemon.stderr)
 	}
 	waitFor(t, "the command to end", func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
+	// Local termination is not a confirmed exit on the server.
+	record := f.ownerProcess(t, executionID)
+	if record.GetExecutionId() != executionID || record.GetAccessRevokedAt() == nil || record.GetCanInput() || record.GetOutcome() != nil {
+		t.Fatal("expected revoked access without input permission or exit report", record)
+	}
+	_, err = f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID, MaxBytes: 1})
+	rpckittest.RequireCode(t, err, connect.CodeFailedPrecondition, workspacepub.CodeAccessRevoked)
 }
 
-func TestMemohdOnlyRecoversForItsOwnRevokedCredential(t *testing.T) {
+func TestMemohdStopsItsProcessAndRefusesOtherCredentialsWithoutRebinding(t *testing.T) {
 	f := newMemohdFixture(t)
-	created, err := f.owner.CreateWorkspace(f.asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "other"})
+	created, err := f.workspaces.RegisterMachine(f.asOwner(), &workspacev1.RegisterMachineRequest{Name: "other"})
 	otherID := harness.Must(t, created, err).GetWorkspace().GetId()
-	issued, err := f.owner.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: otherID})
+	issued, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: otherID})
 	other := *f
 	other.credential = harness.Must(t, issued, err)
-	revoked, err := f.owner.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: other.credential.GetCredential().GetId()})
+	revoked, err := f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: other.credential.GetCredential().GetId()})
 	harness.Must(t, revoked, err)
 
-	// After rotation even the same Workspace's old token must not let a
-	// revocation terminate a command started with the new token.
 	previous := *f
 	before := previous.start(t)
-	previous.runToEnd(t, before, "echo", "hi")
-	waitFor(t, "the first result to be acknowledged", func() bool { return previous.pendingEvents(t) == 0 })
+	previous.runToEnd(t, before, "echo hi")
 	if code := before.stop(t); code != 0 {
 		t.Fatalf("stop before rotation: status %d", code)
 	}
-	revoked, err = f.owner.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: previous.credential.GetCredential().GetId()})
+	revoked, err = f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: previous.credential.GetCredential().GetId()})
 	harness.Must(t, revoked, err)
-	issued, err = f.owner.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
+	issued, err = f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
 	f.credential = harness.Must(t, issued, err)
 
 	first := f.start(t)
 	pid, _ := f.startLoop(t, first)
-	// The command outlives the daemon. Stop it even if a later assertion fails.
 	process, err := os.FindProcess(pid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ended := false
-	defer func() {
-		if !ended {
-			_ = process.Kill()
-		}
-		_ = process.Release()
-	}()
+	defer func() { _ = process.Release() }()
 	if code := first.stop(t); code != 0 {
 		t.Fatalf("stop memohd: status %d", code)
 	}
+	waitFor(t, "daemon shutdown to terminate the original PTY", func() bool {
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	})
 
-	// Only the token changes. The Workspace setting and directory still match.
+	identityPath := filepath.Join(f.stateDir, "identity.json")
+	identityBefore, err := os.ReadFile(identityPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, stale := range map[string]*memohdFixture{"other Workspace": &other, "before rotation": &previous} {
 		if code := stale.start(t).wait(t); code != memohdExitNoPerm {
 			t.Fatalf("%s: revoked credential status %d", name, code)
 		}
-		if probeErr := syscall.Kill(pid, 0); probeErr != nil || f.pendingEvents(t) != 0 {
-			t.Fatalf("%s: revocation affected the previous command: %v", name, probeErr)
+		if data, readErr := os.ReadFile(identityPath); readErr != nil || !bytes.Equal(identityBefore, data) {
+			t.Fatalf("%s: rejected credential changed the directory binding: %v", name, readErr)
 		}
 	}
 
-	revoked, err = f.owner.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
+	revoked, err = f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
 	harness.Must(t, revoked, err)
-	// The same server on another port reports the very same revocation.
-	// Only the origin verified before the command started may trigger recovery.
 	otherOrigin := httptest.NewServer(f.app.Public.Config.Handler)
 	t.Cleanup(otherOrigin.Close)
-	refused := f.startAt(t, otherOrigin.URL)
-	if code := refused.wait(t); code != memohdExitNoPerm || !strings.Contains(refused.stderr.String(), "revoked") {
-		t.Fatalf("another origin: status %d, want a revocation\n%s", code, refused.stderr)
+	for name, origin := range map[string]string{"another origin": otherOrigin.URL, "original origin": f.app.Public.URL} {
+		refused := f.startAt(t, origin)
+		if code := refused.wait(t); code != memohdExitNoPerm || !strings.Contains(refused.stderr.String(), "revoked") {
+			t.Fatalf("%s: status %d, want revocation\n%s", name, code, refused.stderr)
+		}
 	}
-	if probeErr := syscall.Kill(pid, 0); probeErr != nil || f.pendingEvents(t) != 0 {
-		t.Fatalf("another origin's revocation affected the previous command: %v", probeErr)
+	identityAfter, err := os.ReadFile(identityPath)
+	if err != nil || !bytes.Equal(identityBefore, identityAfter) {
+		t.Fatalf("revoked start modified or removed identity.json: %v", err)
 	}
-	if code := f.start(t).wait(t); code != memohdExitNoPerm {
-		t.Fatalf("the original revoked credential: status %d", code)
-	}
-	waitFor(t, "the previous command to end", func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
-	ended = true
 }
 
 func TestMemohdRefusesAStateDirectoryInUse(t *testing.T) {
 	f := newMemohdFixture(t)
 	first := f.start(t)
-	f.runToEnd(t, first, "echo", "hi")
+	f.runToEnd(t, first, "echo hi")
 	second := f.start(t)
 	if code := second.wait(t); code != memohdExitConfig || !strings.Contains(second.stderr.String(), "in use") {
 		t.Fatalf("second daemon: exit status %d, want %d and the reason\n%s", code, memohdExitConfig, second.stderr)
 	}
-	f.runToEnd(t, first, "echo", "hi")
+	f.runToEnd(t, first, "echo hi")
 }
 
 func TestMemohdDoesNotPassItsCredentialToCommands(t *testing.T) {
 	f := newMemohdFixture(t)
 	daemon := f.start(t)
-	terminal := f.runToEnd(t, daemon, "/usr/bin/env")
-	output, err := f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{
-		WorkspaceId: f.workspaceID, ProcessRef: terminal.GetRef(), Channel: workspacev1.OutputChannel_OUTPUT_CHANNEL_STDOUT, MaxBytes: 64 << 10,
-	})
-	if got := string(harness.Must(t, output, err).GetData()); !strings.Contains(got, "HOME=") || strings.Contains(got, f.credential.GetToken()) {
-		t.Fatal("the command's environment is empty or contains the credential")
+	// Only the tool socket and non-authoritative execution identifier belong in the child environment.
+	terminal := f.runToEnd(t, daemon, `test -S "$MEMOHD_TOOL_SOCKET" && printf 'ID=%s\n' "$MEMOHD_EXECUTION_ID"; unset MEMOHD_TOOL_SOCKET MEMOHD_EXECUTION_ID; exec /usr/bin/env`)
+	requireProcessExit(t, terminal, 0)
+	out := drainOutput(f.asOwner(), t, f.processes, f.workspaceID, terminal.GetExecutionId(), 0)
+	env := normalizePTY(out.data)
+	if out.sawGap || !out.eof || terminal.GetOutcome().GetOutputMayBeIncomplete() ||
+		!strings.Contains(env, "ID="+terminal.GetExecutionId()+"\n") ||
+		!strings.Contains(env, "HOME=") || strings.Contains(env, f.credential.GetToken()) {
+		t.Fatal("the command's environment is incomplete, missed execution ID, or contains the credential")
+	}
+	for line := range strings.Lines(env) {
+		if strings.HasPrefix(line, "MEMOHD_") || strings.HasPrefix(line, "MEMOH_") {
+			t.Fatal("the command inherited a daemon setting")
+		}
 	}
 }
 
 func newMemohdFixture(t *testing.T, options ...harness.OSSAppOption) *memohdFixture {
 	t.Helper()
-	defaults := make([]harness.OSSAppOption, 0, 3+len(options))
-	defaults = append(defaults, harness.WithNoviceOSSDefaults(), harness.WithPlainHTTP(), harness.WithWorker())
+	defaults := make([]harness.OSSAppOption, 0, 4+len(options))
+	defaults = append(defaults, harness.WithNoviceOSSDefaults(), harness.WithRedis(), harness.WithPlainHTTP(), harness.WithWorker())
 	app := harness.StartOSSApp(t, append(defaults, options...)...)
 	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{
 		Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
@@ -275,20 +397,23 @@ func newMemohdFixture(t *testing.T, options ...harness.OSSAppOption) *memohdFixt
 	if err != nil {
 		t.Fatal(err)
 	}
+	rpc := rpckit.NewClient(browser.Client, app.Public.URL)
 	f := &memohdFixture{
-		app:       app,
-		pg:        app.Stack.DB.OpenSuperuser(t),
-		tenant:    tenant,
-		browser:   browser,
-		actorID:   user.UUID(),
-		processes: workspacev1connect.NewProcessServiceClient(rpckit.NewClient(browser.Client, app.Public.URL)),
-		owner:     workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(browser.Client, app.Public.URL)),
-		asOwner:   func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) },
-		bin:       buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(),
+		app:         app,
+		pg:          app.Stack.DB.OpenSuperuser(t),
+		tenant:      tenant,
+		browser:     browser,
+		actorID:     user.UUID(),
+		workspaces:  workspacev1connect.NewWorkspaceServiceClient(rpc),
+		credentials: workspacev1connect.NewMachineCredentialServiceClient(rpc),
+		processes:   workspacev1connect.NewProcessControlServiceClient(rpc),
+		executions:  workspacev1connect.NewExecutionServiceClient(rpc),
+		asOwner:     func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) },
+		bin:         buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(),
 	}
-	created, err := f.owner.CreateWorkspace(f.asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "laptop"})
+	created, err := f.workspaces.RegisterMachine(f.asOwner(), &workspacev1.RegisterMachineRequest{Name: "laptop"})
 	f.workspaceID = harness.Must(t, created, err).GetWorkspace().GetId()
-	issued, err := f.owner.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
+	issued, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
 	f.credential = harness.Must(t, issued, err)
 	return f
 }
@@ -296,7 +421,7 @@ func newMemohdFixture(t *testing.T, options ...harness.OSSAppOption) *memohdFixt
 func (f *memohdFixture) requireNoSpawnTask(t *testing.T) {
 	t.Helper()
 	var queued int
-	if err := f.pg.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind='workspace.terminal.spawn'`).Scan(&queued); err != nil || queued != 0 {
+	if err := f.pg.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind='workspace.execution.spawn'`).Scan(&queued); err != nil || queued != 0 {
 		t.Fatalf("unexpected queued commands: %d %v", queued, err)
 	}
 }
@@ -322,8 +447,9 @@ func (f *memohdFixture) startAt(t *testing.T, server string, options ...string) 
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), f.bin) //nolint:gosec // G204: the test runs the binary it built.
 	cmd.Args = append(cmd.Args, options...)
+	cmd.Stdin = strings.NewReader(f.credential.GetToken())
 	cmd.Env = []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "MEMOHD_TOKEN=" + f.credential.GetToken(),
+		"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(),
 		"MEMOHD_SERVER=" + server, "MEMOHD_WORKSPACE=" + f.workspaceID, "MEMOHD_STATE_DIR=" + f.stateDir,
 	}
 	return startWorkspaceBinary(t, cmd)
@@ -347,11 +473,12 @@ func startWorkspaceBinary(t *testing.T, cmd *exec.Cmd) *workspaceTestProcess {
 	return p
 }
 
-// startLoop runs a command that does not end by itself and returns its PID.
+// startLoop runs a script that does not end by itself and returns its PID and execution ID.
 func (f *memohdFixture) startLoop(t *testing.T, daemon *workspaceTestProcess) (int, string) {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	started := f.create(t, daemon, "/bin/sh", "-c", `echo $$ > "$0.tmp"; /bin/mv "$0.tmp" "$0"; while :; do /bin/sleep 0.1; done`, pidFile)
+	script := `echo $$ > ` + shellQuote(pidFile+".tmp") + `; /bin/mv ` + shellQuote(pidFile+".tmp") + ` ` + shellQuote(pidFile) + `; while :; do /bin/sleep 0.1; done`
+	started := f.create(t, daemon, script)
 	var pid int
 	waitFor(t, "the command to start", func() bool {
 		raw, err := os.ReadFile(pidFile)
@@ -361,13 +488,13 @@ func (f *memohdFixture) startLoop(t *testing.T, daemon *workspaceTestProcess) (i
 		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
 		return err == nil
 	})
-	return pid, started.GetRef()
+	return pid, started.GetExecutionId()
 }
 
-// create creates a terminal, waiting for the daemon to connect.
-func (f *memohdFixture) create(t *testing.T, daemon *workspaceTestProcess, argv ...string) *workspacev1.Process {
+// create starts a script once the daemon connects.
+func (f *memohdFixture) create(t *testing.T, daemon *workspaceTestProcess, script string) *workspacev1.Process {
 	t.Helper()
-	return f.createWhenOnline(t, daemon, &workspacev1.SpawnProcessRequest{WorkspaceId: f.workspaceID, Argv: argv})
+	return f.createWhenOnline(t, daemon, &workspacev1.SpawnProcessRequest{WorkspaceId: f.workspaceID, Script: script})
 }
 
 // The test starts the daemon concurrently. Only a definite pre-creation
@@ -385,9 +512,10 @@ func (f *memohdFixture) createWhenOnline(t *testing.T, daemon *workspaceTestProc
 		resp, err := f.processes.SpawnProcess(f.asOwner(), req)
 		if err == nil {
 			created = resp.GetProcess()
-			if resp.GetOutcomeUnknown() || created.GetRef() == "" {
+			if resp.GetOutcome() != workspacev1.OperationOutcome_OPERATION_OUTCOME_OK || created.GetWorkspaceId() != req.GetWorkspaceId() {
 				t.Fatalf("unexpected process start: %v", resp)
 			}
+			requireExecutionID(t, created.GetExecutionId())
 			return true
 		}
 		rpckittest.RequireCode(t, err, connect.CodeFailedPrecondition, workspacepub.CodeWorkspaceOffline)
@@ -403,49 +531,94 @@ func (f *memohdFixture) createWhenOnline(t *testing.T, daemon *workspaceTestProc
 	return created
 }
 
-// runToEnd creates a terminal, then polls the stored record for its result.
-func (f *memohdFixture) runToEnd(t *testing.T, daemon *workspaceTestProcess, argv ...string) *workspacev1.Process {
+// runToEnd starts a script and polls its stored result.
+func (f *memohdFixture) runToEnd(t *testing.T, daemon *workspaceTestProcess, script string) *workspacev1.Process {
 	t.Helper()
-	created := f.create(t, daemon, argv...)
-	return f.waitForProcess(t, created.GetRef())
+	created := f.create(t, daemon, script)
+	return f.waitForProcess(t, created.GetExecutionId())
+}
+
+func requireExecutionID(t *testing.T, raw string) workspacepub.ExecutionID {
+	t.Helper()
+	id, err := workspacepub.ParseExecutionID(raw)
+	if err != nil || id.String() != raw {
+		t.Fatal("expected a nonzero execution TypeID")
+	}
+	return id
+}
+
+func (f *memohdFixture) workspaceIDs(t *testing.T) (iampub.TenantID, workspacepub.WorkspaceID) {
+	t.Helper()
+	tenant, err := iampub.ParseTenantID(f.tenant)
+	if err != nil {
+		t.Fatalf("fixture tenant: %v", err)
+	}
+	id, err := workspacepub.ParseWorkspaceID(f.workspaceID)
+	if err != nil {
+		t.Fatalf("fixture workspace: %v", err)
+	}
+	return tenant, id
+}
+
+func executionCount(ctx context.Context, t *testing.T, client workspacev1connect.ExecutionServiceClient, workspaceID string) int {
+	t.Helper()
+	total := 0
+	token := ""
+	for {
+		resp, err := client.ListExecutions(ctx, &workspacev1.ListExecutionsRequest{
+			WorkspaceId: workspaceID,
+			PageSize:    50,
+			PageToken:   token,
+		})
+		page := harness.Must(t, resp, err)
+		total += len(page.GetItems())
+		token = page.GetNextPageToken()
+		if token == "" {
+			return total
+		}
+	}
 }
 
 func (f *memohdFixture) processCount(t *testing.T) int {
 	t.Helper()
-	var n int
-	if err := f.pg.QueryRow(t.Context(), `SELECT count(*) FROM ws_terminals`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
+	return executionCount(f.asOwner(), t, f.executions, f.workspaceID)
 }
 
-func (f *memohdFixture) waitForProcess(t *testing.T, ref string) *workspacev1.Process {
+func (f *memohdFixture) ownerProcess(t *testing.T, executionID string) *workspacev1.Process {
+	t.Helper()
+	response, err := f.processes.GetProcess(f.asOwner(), &workspacev1.GetProcessRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID})
+	process := harness.Must(t, response, err).GetProcess()
+	if process.GetExecutionId() != executionID || process.GetWorkspaceId() != f.workspaceID {
+		t.Fatalf("lookup returned a different process: %v", process)
+	}
+	return process
+}
+
+func (f *memohdFixture) waitForProcess(t *testing.T, executionID string) *workspacev1.Process {
 	t.Helper()
 	var terminal *workspacev1.Process
-	waitFor(t, "the terminal to end", func() bool {
-		response, err := f.processes.GetProcess(f.asOwner(), &workspacev1.GetProcessRequest{WorkspaceId: f.workspaceID, ProcessRef: ref})
-		terminal = harness.Must(t, response, err).GetProcess()
-		return terminal.Result != nil
+	waitFor(t, "the process to end", func() bool {
+		terminal = f.ownerProcess(t, executionID)
+		if terminal.GetOutcome() == nil {
+			if terminal.GetAccessRevokedAt() != nil {
+				t.Fatal("access revoked before outcome was confirmed", terminal)
+			}
+			return false
+		}
+		if terminal.GetOutcome().GetKind() == workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_UNSPECIFIED {
+			t.Fatal("process reported an outcome without a kind", terminal)
+		}
+		return true
 	})
 	return terminal
 }
 
-func (f *memohdFixture) pendingEvents(t *testing.T) int {
+func requireProcessExit(t *testing.T, process *workspacev1.Process, code int32) {
 	t.Helper()
-	path := url.URL{Scheme: "file", Path: filepath.Join(f.stateDir, "memohd.db"), RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
-	db, err := sql.Open("sqlite", path.String())
-	if err != nil {
-		t.Fatalf("open the daemon's records: %v", err)
+	outcome := process.GetOutcome()
+	if outcome.GetKind() != workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_EXITED || outcome.ExitCode == nil || outcome.GetExitCode() != code {
+		t.Fatalf("process = %v, want exit code %d", process, code)
 	}
-	defer func() { _ = db.Close() }()
-	var terminals, events int
-	if err := db.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM terminals), (SELECT count(*) FROM events)`).Scan(&terminals, &events); err != nil {
-		t.Fatalf("read the daemon's records: %v", err)
-	}
-	if terminals == 0 {
-		t.Fatal("the daemon has no record of the terminal")
-	}
-	return events
 }
 
 // stop asks the binary to exit and returns its exit status.
@@ -494,7 +667,7 @@ func waitFor(t *testing.T, what string, done func() bool) {
 func TestMemohdCustomerExecutionTimeout(t *testing.T) {
 	f := newMemohdFixture(t)
 	d := f.start(t)
-	req := &workspacev1.SpawnProcessRequest{WorkspaceId: f.workspaceID, Argv: []string{"sh", "-c", "printf xyz; exec sleep 15"}, TimeoutNanos: -1}
+	req := &workspacev1.SpawnProcessRequest{WorkspaceId: f.workspaceID, Script: "printf xyz; exec sleep 15", TimeoutNanos: -1}
 	_, err := f.processes.SpawnProcess(f.asOwner(), req)
 	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, workspacepub.CodeInvalidInput)
 	if n := f.processCount(t); n != 0 {
@@ -502,15 +675,14 @@ func TestMemohdCustomerExecutionTimeout(t *testing.T) {
 	}
 	req.TimeoutNanos = int64(500 * time.Millisecond)
 	started := f.createWhenOnline(t, d, req)
-	var got *workspacev1.Process
-	waitFor(t, "timeout event", func() bool {
-		resp, readErr := f.processes.GetProcess(f.asOwner(), &workspacev1.GetProcessRequest{WorkspaceId: f.workspaceID, ProcessRef: started.GetRef()})
-		got = harness.Must(t, resp, readErr).GetProcess()
-		return got.Result != nil
-	})
-	if got.GetResult() != workspacev1.ProcessResult_PROCESS_RESULT_TIMEOUT || got.ExitCode != nil || got.GetStdoutOffset() != 3 || got.GetKillRequested() {
+	got := f.waitForProcess(t, started.GetExecutionId())
+	outcome := got.GetOutcome()
+	if got.GetCanInput() || outcome.GetKind() != workspacev1.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_TIMEOUT || outcome.ExitCode != nil || outcome.GetStdoutOffset() != 3 {
 		t.Fatalf("timed out: %v", got)
 	}
-	waitFor(t, "timeout acknowledgement", func() bool { return f.pendingEvents(t) == 0 })
+	out := drainOutput(f.asOwner(), t, f.processes, f.workspaceID, started.GetExecutionId(), 0)
+	if out.sawGap || !out.eof || string(out.data) != "xyz" {
+		t.Fatalf("timeout output = %q (gap=%t eof=%t), want %q", out.data, out.sawGap, out.eof, "xyz")
+	}
 	f.requireNoSpawnTask(t)
 }

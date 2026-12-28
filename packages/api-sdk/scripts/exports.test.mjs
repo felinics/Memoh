@@ -4,12 +4,23 @@ import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
+import { MethodOptions_IdempotencyLevel } from "@bufbuild/protobuf/wkt";
 import * as customerSdk from "../node_modules/.cache/api-sdk-test/index.js";
 import * as internalSdk from "../node_modules/.cache/api-sdk-test/internal.js";
 import * as errorTrackingSdk from "../node_modules/.cache/api-sdk-test/error-tracking.js";
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const genMemohDir = join(pkgRoot, "src", "gen", "memoh");
+
+// ReadOutput shares its short name with a customer RPC and is checked separately.
+const workspaceOperationSchemas = [
+  "WorkspaceCapabilities",
+  "StartExecution",
+  "InspectExecution",
+  "StopExecution",
+  "ApplyPatch",
+].flatMap((method) => [`${method}RequestSchema`, `${method}ResponseSchema`]);
 
 function walkGeneratedPbFiles(dir) {
   const out = [];
@@ -42,15 +53,37 @@ function parseGeneratedExports(filePath) {
   return { runtime, types };
 }
 
+function roundTrip(schema, value) {
+  return fromBinary(schema, toBinary(schema, create(schema, value)));
+}
+
+test("only the customer stream service carries turn output and conversation subscriptions", () => {
+  for (const service of [customerSdk.AgentChatService, customerSdk.AgentObservationService]) {
+    for (const method of Object.values(service.method)) {
+      assert.equal(method.methodKind, "unary", method.name);
+    }
+  }
+  const { method } = customerSdk.AgentStreamService;
+  assert.deepEqual(Object.keys(method).sort(), ["observe", "watchTurn"]);
+  for (const stream of Object.values(method)) {
+    assert.equal(stream.idempotency, MethodOptions_IdempotencyLevel.NO_SIDE_EFFECTS);
+  }
+  assert.equal(method.watchTurn.input, customerSdk.WatchTurnRequestSchema);
+  assert.equal(method.watchTurn.output, customerSdk.WatchTurnResponseSchema);
+  assert.equal(method.observe.input, customerSdk.ObserveRequestSchema);
+  assert.equal(method.observe.output, customerSdk.ObserveResponseSchema);
+});
+
 test("chat admits inputs once and watches command results separately", () => {
-  const { submitControl, watchTurn } = customerSdk.AgentChatService.method;
+  const { submitControl } = customerSdk.AgentChatService.method;
+  const { watchTurn } = customerSdk.AgentStreamService.method;
   assert.equal(submitControl.methodKind, "unary");
   assert.equal(watchTurn.methodKind, "server_streaming");
+  assert.equal("watchTurn" in customerSdk.AgentChatService.method, false);
   assert.equal("runTurn" in customerSdk.AgentChatService.method, false);
   const ids = { conversationId: "conversation", messageId: "message" };
   const input = create(customerSdk.ChatInputSchema, { text: "next" });
-  const command = create(submitControl.input, { ...ids, action: { case: "input", value: input } });
-  const decoded = fromBinary(submitControl.input, toBinary(submitControl.input, command));
+  const decoded = roundTrip(submitControl.input, { ...ids, action: { case: "input", value: input } });
   assert.deepEqual(decoded.action, { case: "input", value: input });
   const receipt = create(submitControl.output, ids);
   assert.equal(receipt.conversationId, ids.conversationId);
@@ -59,8 +92,7 @@ test("chat admits inputs once and watches command results separately", () => {
     { case: "controlApplied", value: create(customerSdk.ControlAppliedSchema) },
     { case: "completedTurnClock", value: 9007199254740993n },
   ]) {
-    const wire = toBinary(watchTurn.output, create(watchTurn.output, { event }));
-    assert.deepEqual(fromBinary(watchTurn.output, wire).event, event);
+    assert.deepEqual(roundTrip(watchTurn.output, { event }).event, event);
   }
 });
 
@@ -73,11 +105,13 @@ test("history, one-shot reads and subscriptions share the full conversation stat
     settings: { model: "chosen" },
     latestUsage: { inputTokens: 0n },
   });
-  const { getConversationState, observe } = customerSdk.AgentObservationService.method;
+  const { getConversationState } = customerSdk.AgentObservationService.method;
+  const { observe } = customerSdk.AgentStreamService.method;
+  assert.equal(observe.methodKind, "server_streaming");
+  assert.equal("observe" in customerSdk.AgentObservationService.method, false);
   const { getConversation } = customerSdk.AgentChatService.method;
   for (const { output } of [getConversation, getConversationState, observe]) {
-    const wire = toBinary(output, create(output, { state }));
-    assert.deepEqual(fromBinary(output, wire).state, state);
+    assert.deepEqual(roundTrip(output, { state }).state, state, output.typeName);
   }
 });
 
@@ -429,6 +463,8 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "StaffService",
     "AuthzService",
     "EventIngressService",
+    "WorkspaceOperationsService",
+    ...workspaceOperationSchemas,
     "AdminIAMService",
     "AdminAccountService",
     "AdminAuthService",
@@ -437,6 +473,29 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "AdminNotificationService",
     "AdminNotificationsService",
     "LinkService",
+    "CliRequestSchema",
+    "CliResponseSchema",
+    "ProcessService",
+    "OutputChannel",
+    "OutputChannelSchema",
+    "PipeModeSchema",
+    "TerminalSizeSchema",
+    "CloseStdinRequestSchema",
+    "CloseStdinResponseSchema",
+    "TerminalOpenSchema",
+    "TerminalReadySchema",
+    "ConnectTerminalRequestSchema",
+    "ConnectTerminalResponseSchema",
+    "CreateWorkspaceRequestSchema",
+    "CreateWorkspaceResponseSchema",
+    "ProcessResult",
+    "ProcessResultSchema",
+    "InputOutcome",
+    "InputOutcomeSchema",
+    "ReadPtyViewerRequestSchema",
+    "ReadPtyViewerResponseSchema",
+    "UpdatePtyViewerRequestSchema",
+    "UpdatePtyViewerResponseSchema",
     "InternalIAMService",
     "InternalCredentialService",
     "TemplateService",
@@ -474,13 +533,17 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "AccountService",
     "AgentChatService",
     "AgentObservationService",
+    "AgentStreamService",
     "AuthService",
     "CredentialService",
+    "ExecutionService",
     "LlmProviderService",
+    "MachineCredentialService",
     "NotificationService",
-    "ProcessService",
+    "ProcessControlService",
     "SiteService",
     "TenantService",
+    "ToolService",
     "WorkspaceService",
   ]);
   assert.deepEqual(
@@ -489,23 +552,30 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
       "memoh.iam.v1.AccountService",
       "memoh.agentsession.v1.AgentChatService",
       "memoh.agentsession.v1.AgentObservationService",
+      "memoh.agentsession.v1.AgentStreamService",
       "memoh.iam.v1.AuthService",
       "memoh.iam.v1.CredentialService",
+      "memoh.workspace.v1.ExecutionService",
       "memoh.llmrequests.v1.LlmProviderService",
+      "memoh.workspace.v1.MachineCredentialService",
       "memoh.notifications.v1.NotificationService",
-      "memoh.workspace.v1.ProcessService",
+      "memoh.workspace.v1.ProcessControlService",
       "memoh.site.v1.SiteService",
       "memoh.iam.v1.TenantService",
+      "memoh.workspace.v1.ToolService",
       "memoh.workspace.v1.WorkspaceService",
     ],
   );
 
-  // Strict message/schema plane isolation: zero .admin., .authz., or .ingress. descriptors in customer barrel.
+  assert.equal(customerSdk.ReadOutputRequestSchema.typeName, "memoh.workspace.v1.ReadOutputRequest");
+  assert.equal(customerSdk.ReadOutputResponseSchema.typeName, "memoh.workspace.v1.ReadOutputResponse");
+  // Customer descriptors must not expose staff or server-to-server contracts.
   const leakedSchemas = exportedKeys
     .filter((k) => /Schema$/.test(k))
-    .filter((k) => /\.(admin|authz|ingress)\./.test(customerSdk[k]?.typeName ?? ""));
+    .filter((k) => /\.(admin|authz|ingress|operations)\./.test(customerSdk[k]?.typeName ?? ""));
   assert.deepEqual(leakedSchemas, []);
 
+  assert.equal(existsSync(join(genMemohDir, "workspace", "operations")), false);
   assert.equal(existsSync(join(genMemohDir, "workspace", "link")), false);
   assert.equal(existsSync(join(genMemohDir, "workspace", "forwarding")), false);
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "memoh", "template")), false);
@@ -514,30 +584,268 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   assert.equal(existsSync(join(pkgRoot, "src", "gen", "memoh", "notifications", "admin")), false);
 });
 
+const executionKey = {
+  workspaceId: "wks_01h455vb4pex5vsknk084sn02p",
+  executionId: "exec_01h455vb4pex5vsknk084sn02q",
+};
+
+test("execution discovery exposes only read-only recent projections and preserves absent evidence", () => {
+  const { ExecutionService, ExecutionSchema, ExecutionPhase, ExecutionExitKind, ExecutionTerminationReason } = customerSdk;
+  assert.deepEqual(Object.keys(ExecutionService.method).sort(), ["getExecution", "listExecutions"]);
+  const { getExecution, listExecutions } = ExecutionService.method;
+  for (const method of [getExecution, listExecutions]) {
+    assert.equal(method.methodKind, "unary");
+    assert.equal(method.idempotency, MethodOptions_IdempotencyLevel.NO_SIDE_EFFECTS);
+  }
+  assert.equal(getExecution.input, customerSdk.GetExecutionRequestSchema);
+  assert.equal(getExecution.output, customerSdk.GetExecutionResponseSchema);
+  assert.equal(listExecutions.input, customerSdk.ListExecutionsRequestSchema);
+  assert.equal(listExecutions.output, customerSdk.ListExecutionsResponseSchema);
+  assert.equal(getExecution.output.field.execution.message, ExecutionSchema);
+  assert.equal(listExecutions.output.field.items.message, ExecutionSchema);
+  assert.deepEqual(Object.keys(ExecutionSchema.field).sort(), [
+    "accessRevoked", "createdAt", "displayName", "executionId", "exitCode", "exitKind", "finishedAt", "initiatorId",
+    "phase", "signal", "terminationReason", "workspaceId",
+  ]);
+  assert.equal(ExecutionSchema.field.displayName.number, 14);
+  assert.equal(ExecutionSchema.fields.some((field) => field.number === 7 || field.number === 15), false);
+  const [pending, exited] = roundTrip(listExecutions.output, {
+    items: [
+      { ...executionKey, phase: ExecutionPhase.START_UNCONFIRMED },
+      { phase: ExecutionPhase.FINISHED, exitKind: ExecutionExitKind.EXIT, exitCode: 0, displayName: "Build" },
+    ],
+  }).items;
+  assert.partialDeepStrictEqual(pending, executionKey);
+  assert.equal(pending.displayName, undefined);
+  assert.equal(pending.initiatorId, undefined);
+  assert.equal(pending.exitCode, undefined);
+  assert.equal(pending.signal, undefined);
+  assert.equal(pending.finishedAt, undefined);
+  assert.equal(pending.terminationReason, ExecutionTerminationReason.UNSPECIFIED);
+  assert.equal(exited.exitCode, 0);
+  assert.equal(exited.exitKind, ExecutionExitKind.EXIT);
+  assert.equal(exited.displayName, "Build");
+});
+
+test("spawn, catalog, and process operations share one execution ID and single script", () => {
+  const { listExecutions, getExecution } = customerSdk.ExecutionService.method;
+  const { spawnProcess, getProcess, killProcess, readOutput, sendInput } =
+    customerSdk.ProcessControlService.method;
+
+  assert.equal(spawnProcess.input.field.executionId, undefined);
+  assert.deepEqual(Object.keys(spawnProcess.input.field).sort(), [
+    "dir", "displayName", "env", "script", "timeoutNanos", "workspaceId",
+  ]);
+  assert.equal(spawnProcess.input.fields.some((field) => [2, 6, 7, 8].includes(field.number)), false);
+  assert.equal(spawnProcess.input.field.displayName.number, 9);
+  assert.equal(spawnProcess.input.field.script.number, 10);
+  const spawnReq = roundTrip(spawnProcess.input, { script: "echo hi", displayName: "Build" });
+  assert.equal(spawnReq.displayName, "Build");
+  assert.equal(spawnReq.script, "echo hi");
+  assert.equal(roundTrip(spawnProcess.input, {}).displayName, undefined);
+  const spawn = roundTrip(spawnProcess.output, { process: executionKey, outcome: customerSdk.OperationOutcome.UNKNOWN });
+  assert.equal(spawn.outcome, customerSdk.OperationOutcome.UNKNOWN);
+  assert.partialDeepStrictEqual(spawn.process, executionKey);
+  const list = roundTrip(listExecutions.input, { workspaceId: spawn.process.workspaceId, pageToken: "next" });
+  assert.equal(list.workspaceId, executionKey.workspaceId);
+  assert.equal(list.pageToken, "next");
+  const [item] = roundTrip(listExecutions.output, { items: [executionKey] }).items;
+  const key = { workspaceId: list.workspaceId, executionId: item.executionId };
+  assert.deepEqual(key, executionKey);
+  const detail = roundTrip(getExecution.output, { execution: item });
+  assert.deepEqual(detail.execution, item);
+
+  for (const { input } of [getExecution, getProcess, killProcess, readOutput, sendInput]) {
+    assert.equal(input.field.executionId.name, "execution_id");
+    assert.partialDeepStrictEqual(roundTrip(input, key), executionKey);
+  }
+  assert.deepEqual(Object.keys(customerSdk.ProcessSchema.field).sort(), [
+    "accessRevokedAt", "canInput", "createdAt", "executionId", "outcome", "workspaceId",
+  ]);
+  assert.equal(customerSdk.ProcessSchema.field.canInput.number, 16);
+  assert.equal(customerSdk.ProcessSchema.fields.some((field) => field.number === 4 || field.number === 12), false);
+  for (const { output } of [spawnProcess, getProcess, killProcess]) {
+    assert.equal(output.field.process.message, customerSdk.ProcessSchema);
+    assert.partialDeepStrictEqual(roundTrip(output, { process: { ...key, canInput: true } }).process, {
+      ...executionKey,
+      canInput: true,
+    });
+  }
+});
+
+test("process control never interprets retired wire fields as execution IDs, channels, sizes or outcomes", () => {
+  const { spawnProcess, getProcess, killProcess, readOutput, sendInput } =
+    customerSdk.ProcessControlService.method;
+  const oldString = (number, value) => new BinaryWriter().tag(number, WireType.LengthDelimited).string(value).finish();
+  for (const [schema, oldNumber, newNumber] of [
+    [customerSdk.ProcessSchema, 1, 15],
+    [getProcess.input, 2, 3],
+    [killProcess.input, 2, 3],
+    [sendInput.input, 2, 4],
+    [readOutput.input, 2, 6],
+  ]) {
+    assert.equal(schema.field.executionId.number, newNumber, schema.typeName);
+    assert.equal(schema.fields.some((field) => field.number === oldNumber), false, schema.typeName);
+    const decoded = fromBinary(schema, oldString(oldNumber, executionKey.executionId));
+    assert.equal(decoded.executionId, "", schema.typeName);
+  }
+  assert.equal(readOutput.input.field.channel, undefined);
+  assert.equal(readOutput.input.fields.some((field) => field.number === 3 || field.number === 7), false);
+  assert.equal(readOutput.output.field.byteOffset.number, 4);
+  assert.equal(customerSdk.ProcessOutcomeSchema.field.stderrOffset, undefined);
+  assert.equal(customerSdk.ProcessOutcomeSchema.fields.some((field) => field.number === 6), false);
+  const oldUnknown = new BinaryWriter().tag(2, WireType.Varint).bool(true).finish();
+  assert.equal(spawnProcess.output.field.outcome.number, 3);
+  assert.equal(spawnProcess.output.fields.some((field) => field.number === 2), false);
+  assert.equal(fromBinary(spawnProcess.output, oldUnknown).outcome, customerSdk.OperationOutcome.UNSPECIFIED);
+  assert.equal(sendInput.output.field.outcome.number, 2);
+  assert.equal(sendInput.output.fields.some((field) => field.number === 1), false);
+  assert.equal(fromBinary(sendInput.output, oldString(1, "ok")).outcome, customerSdk.OperationOutcome.UNSPECIFIED);
+});
+
+test("process and execution results expose only supported outcomes and termination reasons", () => {
+  const values = (schema) => Object.fromEntries(schema.values.map(({ localName, number }) => [localName, number]));
+  assert.deepEqual(values(customerSdk.ProcessOutcomeKindSchema), {
+    UNSPECIFIED: 0, EXITED: 1, START_FAILED: 2, KILLED: 3, TIMEOUT: 4, DIED: 5, LOST: 6, CANCELED: 7, SIGNALED: 8,
+  });
+  assert.deepEqual(values(customerSdk.ExecutionTerminationReasonSchema), {
+    UNSPECIFIED: 0, KILL: 1, TIMEOUT: 2, CANCELED: 3, START_FAILED: 4,
+  });
+});
+
 test("GetProcess preserves the distinction between missing and zero result fields", () => {
-  const method = customerSdk.ProcessService.method.getProcess;
+  const method = customerSdk.ProcessControlService.method.getProcess;
   assert.equal(method.input, customerSdk.GetProcessRequestSchema);
   assert.equal(method.output, customerSdk.GetProcessResponseSchema);
+  const { ProcessOutcomeKind, ProcessOutcomeSchema } = customerSdk;
   const pending = create(method.output, { process: {} }).process;
-  assert.equal(pending.result, undefined);
-  assert.equal(pending.exitCode, undefined);
-  assert.equal(pending.stdoutOffset, undefined);
-  const exited = create(method.output, {
-    process: { result: customerSdk.ProcessResult.EXIT, exitCode: 0, stdoutOffset: 0n },
+  assert.equal(pending.outcome, undefined);
+  const lost = create(ProcessOutcomeSchema, { kind: ProcessOutcomeKind.LOST });
+  assert.equal(lost.exitCode, undefined);
+  assert.equal(lost.stdoutOffset, undefined);
+  const { outcome } = roundTrip(method.output, {
+    process: { outcome: { kind: ProcessOutcomeKind.EXITED, exitCode: 0, stdoutOffset: 0n } },
   }).process;
-  assert.equal(exited.result, customerSdk.ProcessResult.EXIT);
-  assert.equal(exited.exitCode, 0);
-  assert.equal(exited.stdoutOffset, 0n);
+  assert.equal(outcome.kind, ProcessOutcomeKind.EXITED);
+  assert.equal(outcome.exitCode, 0);
+  assert.equal(outcome.stdoutOffset, 0n);
+  assert.equal(outcome.stderrOffset, undefined);
+});
 
-  // Verify strong workspace enums are exported on the customer barrel.
-  assert.equal(customerSdk.WorkspaceKind.USER_MACHINE, 1);
-  assert.equal(customerSdk.WorkspaceOwnership.PERSONAL, 1);
-  assert.equal(customerSdk.WorkspaceOwnership.TENANT, 2);
+test("workspace registration is shared and independent of live capabilities", () => {
   assert.equal(customerSdk.WorkspaceLifecycle.REGISTERED, 1);
   assert.equal(customerSdk.EnvironmentAvailability.ONLINE, 1);
-  assert.equal(customerSdk.WorkspaceAccessLevel.WRITE_EXECUTE, 4);
-  assert.equal(customerSdk.InputOutcome.OK, 1);
-  assert.equal(customerSdk.OutputChannel.STDOUT, 1);
+  const { field } = customerSdk.WorkspaceSchema;
+  assert.deepEqual(Object.keys(field).sort(), ["createdAt", "environment", "id", "lifecycle", "name"]);
+  assert.equal(field.lifecycle.number, 6);
+  assert.equal(field.environment.number, 7);
+  assert.equal(field.lifecycle.enum, customerSdk.WorkspaceLifecycleSchema);
+  assert.equal(field.environment.message, customerSdk.EnvironmentSchema);
+  assert.equal(customerSdk.EnvironmentSchema.field.availability.enum, customerSdk.EnvironmentAvailabilitySchema);
+  const { getWorkspace, listWorkspaces, registerMachine } = customerSdk.WorkspaceService.method;
+  assert.deepEqual(Object.keys(customerSdk.WorkspaceService.method).sort(), [
+    "deleteWorkspace", "disableWorkspace", "enableWorkspace", "getWorkspace", "listWorkspaces", "registerMachine", "renameWorkspace",
+  ]);
+  assert.deepEqual(Object.keys(registerMachine.input.field), ["name"]);
+  assert.equal(getWorkspace.output.field.workspace.message, customerSdk.WorkspaceSchema);
+  assert.equal(listWorkspaces.output.field.items.message, customerSdk.WorkspaceSchema);
+  const { items } = roundTrip(listWorkspaces.output, {
+    items: [
+      { lifecycle: customerSdk.WorkspaceLifecycle.REGISTERED },
+      { lifecycle: customerSdk.WorkspaceLifecycle.REGISTERED, environment: { files: true, pty: true, ptyViewers: true } },
+    ],
+  });
+  assert.equal(items[0].environment, undefined);
+  assert.partialDeepStrictEqual(items[1].environment, { files: true, pty: true, ptyViewers: true });
+});
+
+test("process control exposes five unary RPCs, separate from enrollment, credentials and tools", () => {
+  assert.equal(customerSdk.WorkspaceService.method.registerMachine.input, customerSdk.RegisterMachineRequestSchema);
+  assert.equal(customerSdk.WorkspaceService.method.issueWorkspaceCredential, undefined);
+  assert.equal(
+    customerSdk.MachineCredentialService.method.issueWorkspaceCredential.output,
+    customerSdk.IssueWorkspaceCredentialResponseSchema,
+  );
+  const processMethods = customerSdk.ProcessControlService.method;
+  assert.deepEqual(Object.keys(processMethods).sort(), [
+    "getProcess", "killProcess", "readOutput", "sendInput", "spawnProcess",
+  ]);
+  for (const method of Object.values(processMethods)) {
+    assert.equal(method.methodKind, "unary");
+    const readOnly = method === processMethods.getProcess || method === processMethods.readOutput;
+    assert.equal(
+      method.idempotency,
+      readOnly ? MethodOptions_IdempotencyLevel.NO_SIDE_EFFECTS : MethodOptions_IdempotencyLevel.IDEMPOTENCY_UNKNOWN,
+      method.name,
+    );
+  }
+});
+
+test("process operations distinguish outcomes and expose explicit output slice offsets", () => {
+  const { OperationOutcome, OperationOutcomeSchema } = customerSdk;
+  const { spawnProcess, sendInput, readOutput } = customerSdk.ProcessControlService.method;
+  assert.deepEqual(
+    [OperationOutcome.UNSPECIFIED, OperationOutcome.OK, OperationOutcome.FAILED, OperationOutcome.UNKNOWN],
+    [0, 1, 2, 3],
+  );
+  assert.equal(spawnProcess.output.field.startUncertain, undefined);
+  assert.equal(spawnProcess.output.field.outcomeUnknown, undefined);
+  for (const { output } of [spawnProcess, sendInput]) {
+    assert.equal(output.field.outcome.enum, OperationOutcomeSchema);
+    for (const outcome of [OperationOutcome.OK, OperationOutcome.FAILED, OperationOutcome.UNKNOWN]) {
+      assert.equal(roundTrip(output, { outcome }).outcome, outcome, output.typeName);
+    }
+  }
+  const bytes = Uint8Array.of(0, 27, 255);
+  const slice = roundTrip(readOutput.output, {
+    data: bytes,
+    byteOffset: 100n,
+    nextByteOffset: 103n,
+    eof: true,
+  });
+  assert.deepEqual(slice.data, bytes);
+  assert.equal(slice.byteOffset, 100n);
+  assert.equal(slice.nextByteOffset, 103n);
+  assert.equal(slice.eof, true);
+});
+
+test("ToolService exposes a single unary Run RPC with expected wire fields", () => {
+  assert.deepEqual(Object.keys(customerSdk.ToolService.method), ["run"]);
+  const { run } = customerSdk.ToolService.method;
+  assert.equal(run.methodKind, "unary");
+  assert.equal(run.idempotency, MethodOptions_IdempotencyLevel.IDEMPOTENCY_UNKNOWN);
+  assert.equal(run.input, customerSdk.RunRequestSchema);
+  assert.equal(run.output, customerSdk.RunResponseSchema);
+  assert.equal(run.input.field.executionId.number, 1);
+  assert.equal(run.input.field.args.number, 2);
+  assert.equal(run.input.field.stdin.number, 3);
+  assert.equal(run.input.field.workspaceId.number, 4);
+  assert.equal(run.input.field.tenantId.number, 5);
+  assert.equal(run.output.field.stdout.number, 1);
+  assert.equal(run.output.field.stderr.number, 2);
+  assert.equal(run.output.field.exitCode.number, 3);
+
+  const req = roundTrip(run.input, {
+    ...executionKey,
+    tenantId: "tnt_01h455vb4pex5vsknk084sn02r",
+    args: ["help", "list"],
+    stdin: Uint8Array.of(10),
+  });
+  assert.partialDeepStrictEqual(req, {
+    ...executionKey,
+    tenantId: "tnt_01h455vb4pex5vsknk084sn02r",
+    args: ["help", "list"],
+  });
+  assert.deepEqual(req.stdin, Uint8Array.of(10));
+
+  const resp = roundTrip(run.output, {
+    stdout: Uint8Array.of(104, 105),
+    stderr: Uint8Array.of(),
+    exitCode: 0,
+  });
+  assert.deepEqual(resp.stdout, Uint8Array.of(104, 105));
+  assert.deepEqual(resp.stderr, Uint8Array.of());
+  assert.equal(resp.exitCode, 0);
 });
 
 test("./internal subpath exposes AuthzService and EventIngressService without customer/admin services", () => {
@@ -563,7 +871,29 @@ test("./internal subpath exposes AuthzService and EventIngressService without cu
   assert.equal(internalSdk.EventScope.GLOBAL, 2);
 
   for (const forbidden of [
+    "AgentStreamService",
+    "WorkspaceOperationsService",
+    ...workspaceOperationSchemas,
+    "ReadOutputRequestSchema",
+    "ReadOutputResponseSchema",
+    "ExecutionService",
+    "ExecutionSchema",
+    "MachineCredentialService",
+    "WorkspaceService",
+    "ProcessControlService",
     "ProcessService",
+    "ToolService",
+    "OutputChannel",
+    "OutputChannelSchema",
+    "PipeModeSchema",
+    "TerminalSizeSchema",
+    "CloseStdinRequestSchema",
+    "CloseStdinResponseSchema",
+    "PtyViewerService",
+    "TerminalOpenSchema",
+    "TerminalReadySchema",
+    "ConnectTerminalRequestSchema",
+    "ConnectTerminalResponseSchema",
     "SiteService",
     "AuthService",
     "AccountService",
@@ -578,6 +908,8 @@ test("./internal subpath exposes AuthzService and EventIngressService without cu
     "AdminTenantService",
     "AdminNotificationService",
     "LinkService",
+    "CliRequestSchema",
+    "CliResponseSchema",
     "InternalIAMService",
     "InternalCredentialService",
   ]) {

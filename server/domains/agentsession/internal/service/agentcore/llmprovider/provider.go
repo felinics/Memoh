@@ -3,6 +3,7 @@ package llmprovider
 
 import (
 	"context"
+	"slices"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
@@ -24,6 +25,7 @@ type step struct {
 	portableThrough int64
 	profile         llm.ModelProfile
 	prompt          string
+	tools           []llm.ToolDefinition
 	digest          string
 }
 
@@ -59,19 +61,48 @@ func (r *Provider) prepareFromSnapshot(ctx context.Context, current *agentcore.S
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := s.loadPrefix(ctx); err != nil {
+	if err := s.loadPrefix(ctx, current.Settings.Cwd, !compact); err != nil {
 		return nil, nil, err
 	}
 	return s, model, nil
 }
 
-func (s *step) loadPrefix(ctx context.Context) error {
-	var err error
-	s.prompt, err = s.Owner.ContextPrefix(ctx, s.Settings.Cwd)
-	if err == nil {
-		s.digest = s.prefixDigest()
+// Only instructions are cached across steps. Freeze one tool selection for
+// the continuation check, replay budget, retries and response validation.
+func (s *step) loadPrefix(ctx context.Context, bound *domain.WorkspaceCwd, withTools bool) error {
+	prompt, err := s.Owner.ContextPrefix(ctx, s.Settings.Cwd)
+	if err != nil {
+		return err
 	}
-	return err
+	s.prompt = prompt
+	s.tools = nil
+	if withTools {
+		s.tools = s.requestTools(ctx, bound)
+	}
+	s.digest = s.prefixDigest()
+	return nil
+}
+
+func (s *step) requestTools(ctx context.Context, bound *domain.WorkspaceCwd) []llm.ToolDefinition {
+	if supported := s.profile.Model.SupportsTools; supported != nil && !*supported {
+		return nil
+	}
+	spec := &s.Owner.Spec
+	// Reserved names must never bypass the binding check via ordinary tools.
+	tools := slices.DeleteFunc(slices.Clone(spec.Tools), func(tool llm.ToolDefinition) bool {
+		return domain.ToolKind(tool.Name) != domain.PendingCallKindTool
+	})
+	// A proposed provider configuration is not a committed binding.
+	var wsTools []llm.ToolDefinition
+	if spec.WorkspaceTools != nil && bound != nil && bound.Validate() == nil && agentcore.SameCwd(bound, s.Settings.Cwd) {
+		wsTools = spec.WorkspaceTools(ctx, bound)
+	}
+	if spec.AwaitTool != nil && !slices.ContainsFunc(wsTools, func(t llm.ToolDefinition) bool {
+		return t.Name == domain.AwaitEventToolName
+	}) {
+		tools = append(tools, *spec.AwaitTool)
+	}
+	return append(tools, wsTools...)
 }
 
 func (s *step) bind(ctx context.Context, id string) (llm.BoundModel, error) {

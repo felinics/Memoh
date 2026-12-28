@@ -9,21 +9,24 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// stillActive is the exit code GetExitCodeProcess reports for a running
-// process (STILL_ACTIVE).
-const stillActive = 259
+// PROC_THREAD_ATTRIBUTE_JOB_LIST is not exported by x/sys/windows. Assign
+// the job at creation: a crash before a separate assignment would orphan
+// a suspended process whose identity has not yet been recorded.
+const procThreadAttributeJobList = 0x0002000d
 
 // Process is a user-command process created by Start.
 //
 // The job keeps JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE for the whole life of the
-// process: when the daemon exits, its job handles close and every process of
-// the terminal is terminated, whether or not it was released.
+// process: when the daemon exits, its job handles close and Windows stops
+// every process in the job, whether or not it was released.
 type Process struct {
 	job     windows.Handle
 	process windows.Handle
@@ -68,7 +71,10 @@ func Start(_ context.Context, spec Spec) (*Process, error) {
 	if err := checkWorkDir(spec.Dir); err != nil {
 		return nil, err
 	}
-	path, err := exec.LookPath(spec.Args[0])
+	cmd := exec.Cmd{Env: spec.Env}
+	cmd.Env = append(cmd.Environ(), spec.Overrides...)
+	spec.Env = cmd.Environ()
+	path, err := commandPath(spec)
 	if err != nil {
 		return nil, &StartError{Reason: startReasonOf(err), Err: err}
 	}
@@ -99,6 +105,39 @@ func Start(_ context.Context, spec Spec) (*Process, error) {
 	return p, nil
 }
 
+// CreateProcess resolves the application before switching directories. Use
+// the command's directory and PATH, never an implicit daemon working directory.
+func commandPath(spec Spec) (string, error) {
+	name := spec.Args[0]
+	if filepath.IsAbs(name) {
+		return exec.LookPath(name)
+	}
+	if name == "" || filepath.VolumeName(name) != "" || os.IsPathSeparator(name[0]) {
+		return "", os.ErrInvalid
+	}
+	if strings.ContainsAny(name, `\/`) {
+		path, err := filepath.Abs(filepath.Join(spec.Dir, name))
+		if err != nil {
+			return "", err
+		}
+		return exec.LookPath(path)
+	}
+	for _, entry := range spec.Env {
+		key, value, _ := strings.Cut(entry, "=")
+		if !strings.EqualFold(key, "PATH") {
+			continue
+		}
+		for _, dir := range filepath.SplitList(value) {
+			if filepath.IsAbs(dir) {
+				if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+					return path, nil
+				}
+			}
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
 // Identity returns the PID and creation time of the process.
 func (p *Process) Identity() Identity {
 	return p.id
@@ -111,11 +150,14 @@ func (p *Process) Release() error {
 	if p.thread == 0 {
 		return errReleased
 	}
-	_, err := windows.ResumeThread(p.thread)
+	count, err := windows.ResumeThread(p.thread)
 	_ = windows.CloseHandle(p.thread)
 	p.thread = 0
 	if err != nil {
-		return fmt.Errorf("proc: resume process %d: %w", p.id.PID, err)
+		return &StartError{Reason: startReasonOf(err), Err: fmt.Errorf("proc: resume process %d: %w", p.id.PID, err)}
+	}
+	if count != 1 {
+		return fmt.Errorf("proc: unexpected suspend count %d for process %d", count, p.id.PID)
 	}
 	return nil
 }
@@ -129,21 +171,21 @@ func (p *Process) PTY() *PTY {
 // processes the user command started, and waits for the user command to
 // exit. It closes the pseudo console.
 func (p *Process) Kill() error {
-	p.mu.Lock()
-	if p.thread != 0 {
-		_ = windows.CloseHandle(p.thread)
-		p.thread = 0
-	}
-	p.mu.Unlock()
-	err := windows.TerminateJobObject(p.job, 1)
-	<-p.done
+	err := p.terminate()
 	if p.pty != nil {
 		_ = p.pty.Close()
 	}
-	if err != nil {
-		return fmt.Errorf("proc: terminate job of %d: %w", p.id.PID, err)
+	return err
+}
+
+// KillGroup closes the console writer while the feed drains its last bytes.
+// The feed closes the read end after observing EOF.
+func (p *Process) KillGroup() error {
+	err := p.terminate()
+	if p.pty != nil {
+		p.pty.closeConsole()
 	}
-	return nil
+	return err
 }
 
 // Wait waits for the process to exit. A non-zero exit code is reported as an
@@ -165,18 +207,34 @@ func (p *Process) ExitStatus() ExitStatus {
 	}
 }
 
+func (p *Process) terminate() error {
+	p.mu.Lock()
+	if p.thread != 0 {
+		_ = windows.CloseHandle(p.thread)
+		p.thread = 0
+	}
+	var err error
+	if p.job != 0 {
+		err = windows.TerminateJobObject(p.job, 1)
+		if err != nil {
+			_ = windows.CloseHandle(p.job)
+			p.job = 0
+		}
+	}
+	p.mu.Unlock()
+	<-p.done
+	if err != nil {
+		return fmt.Errorf("proc: terminate job of %d: %w", p.id.PID, err)
+	}
+	return nil
+}
+
 // Lookup returns the identity of the live process with pid. The start time is
 // the creation time from GetProcessTimes, in nanoseconds since the Unix epoch.
 func Lookup(pid int) (Identity, error) {
-	if pid <= 0 || pid > math.MaxUint32 {
-		return Identity{}, ErrNotFound
-	}
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-		return Identity{}, ErrNotFound
-	}
+	h, err := openProcess(pid, windows.SYNCHRONIZE)
 	if err != nil {
-		return Identity{}, fmt.Errorf("proc: open process %d: %w", pid, err)
+		return Identity{}, err
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
 	start, err := liveStartTime(h)
@@ -186,29 +244,88 @@ func Lookup(pid int) (Identity, error) {
 	return Identity{PID: pid, StartTime: start}, nil
 }
 
+func openProcess(pid int, access uint32) (windows.Handle, error) {
+	if pid <= 0 || pid > math.MaxUint32 {
+		return 0, ErrNotFound
+	}
+	h, err := windows.OpenProcess(access|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("proc: open process %d: %w", pid, err)
+	}
+	return h, nil
+}
+
 // Terminate terminates the process named by id when a live process still has
-// both its PID and its creation time, and reports whether a process matched.
+// both its PID and its creation time. A process that exits before termination
+// is not reported as killed.
 // The Job Object of the previous daemon run is gone, so processes that the
 // command started are not reached; the job's kill-on-close limit normally
 // ended them when that daemon exited.
 func Terminate(id Identity) (bool, error) {
-	live, err := Lookup(id.PID)
+	// A different process may allow queries but deny both wait and termination.
+	probe, err := openProcess(id.PID, 0)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if live != id {
+	defer func() { _ = windows.CloseHandle(probe) }()
+	if start, queryErr := processStartTime(probe); queryErr != nil || start != id.StartTime {
+		return false, queryErr
+	}
+
+	h, err := openProcess(id.PID, windows.SYNCHRONIZE|windows.PROCESS_TERMINATE)
+	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
-	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(id.PID)) //nolint:gosec // G115: Lookup accepted the PID, so it fits in uint32.
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		// The process may have exited while we were acquiring terminate rights.
+		live, lookupErr := Lookup(id.PID)
+		if errors.Is(lookupErr, ErrNotFound) || lookupErr == nil && live != id {
+			return false, nil
+		}
+	}
 	if err != nil {
-		return true, fmt.Errorf("proc: open process %d: %w", id.PID, err)
+		return false, err
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
+	return terminateIfMatching(h, id)
+}
+
+// Recheck creation time on the very handle used to terminate and wait.
+func terminateIfMatching(h windows.Handle, id Identity) (bool, error) {
+	start, err := liveStartTime(h)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || start != id.StartTime {
+		return false, err
+	}
+	return terminateAndWait(h, id.PID)
+}
+
+func terminateAndWait(h windows.Handle, pid int) (bool, error) {
 	if err := windows.TerminateProcess(h, 1); err != nil {
-		return true, fmt.Errorf("proc: terminate process %d: %w", id.PID, err)
+		// TerminateProcess also returns access denied for an already exited process.
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			state, waitErr := windows.WaitForSingleObject(h, 0)
+			if waitErr == nil && state == windows.WAIT_OBJECT_0 {
+				return false, nil
+			}
+			err = errors.Join(err, waitErr)
+		}
+		return true, fmt.Errorf("proc: terminate process %d: %w", pid, err)
+	}
+	state, err := windows.WaitForSingleObject(h, windows.INFINITE)
+	if err != nil {
+		return true, fmt.Errorf("proc: wait for process %d: %w", pid, err)
+	}
+	if state != windows.WAIT_OBJECT_0 {
+		return true, fmt.Errorf("proc: unexpected wait state %d for process %d", state, pid)
 	}
 	return true, nil
 }
@@ -227,7 +344,7 @@ func createSuspended(path string, spec Spec, pty *PTY, child, stdin *os.File) (*
 	if err != nil {
 		return nil, err
 	}
-	attrs, err := windows.NewProcThreadAttributeList(1)
+	attrs, err := windows.NewProcThreadAttributeList(2)
 	if err != nil {
 		return nil, fmt.Errorf("proc: allocate attribute list: %w", err)
 	}
@@ -249,6 +366,10 @@ func createSuspended(path string, spec Spec, pty *PTY, child, stdin *os.File) (*
 	if err != nil {
 		return nil, err
 	}
+	if err = attachHandles(attrs, procThreadAttributeJobList, []windows.Handle{job}); err != nil {
+		_ = windows.CloseHandle(job)
+		return nil, fmt.Errorf("proc: attach job to process creation: %w", err)
+	}
 	var pi windows.ProcessInformation
 	err = windows.CreateProcess(args.app, args.cmdLine, nil, nil, inherit, flags, args.env, args.dir, &si.StartupInfo, &pi)
 	if err != nil {
@@ -265,9 +386,8 @@ func createSuspended(path string, spec Spec, pty *PTY, child, stdin *os.File) (*
 // the process exists.
 func setupStdio(spec Spec, pty *PTY, child *os.File, attrs *windows.ProcThreadAttributeListContainer, si *windows.StartupInfoEx) (bool, func(), error) {
 	if pty != nil {
-		// Standard handles stay unset so the process uses the pseudo console
-		// even when the daemon's own standard handles are redirected.
-		si.Flags = windows.STARTF_USESTDHANDLES
+		// Let the console initialize all three streams. STARTF_USESTDHANDLES
+		// would explicitly supply three null handles instead.
 		// The attribute value is the console handle itself, not its address.
 		value := *(*unsafe.Pointer)(unsafe.Pointer(&pty.console)) //nolint:gosec // G103: UpdateProcThreadAttribute takes the handle value as its pointer argument.
 		if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, value, unsafe.Sizeof(pty.console)); err != nil {
@@ -289,15 +409,9 @@ func setupStdio(spec Spec, pty *PTY, child *os.File, attrs *windows.ProcThreadAt
 	return true, std.close, nil
 }
 
-// track puts a just-created suspended process into its job, records its
-// identity, and waits for it in the background.
+// track records the suspended job member and waits for it in the background.
 func track(job windows.Handle, pi windows.ProcessInformation, pty *PTY, stdin *os.File) (*Process, error) {
 	p := &Process{job: job, process: pi.Process, thread: pi.Thread, pty: pty, stdin: stdin, done: make(chan struct{})}
-	if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
-		_ = windows.TerminateProcess(pi.Process, 1)
-		p.closeHandles()
-		return nil, fmt.Errorf("proc: assign process to job: %w", err)
-	}
 	start, err := liveStartTime(pi.Process)
 	if err != nil {
 		// Closing the last job handle terminates the suspended process.
@@ -334,6 +448,11 @@ func (p *Process) reap() {
 		}
 	}
 	p.waitErr = err
+	// The leader may exit before its descendants. Close the last job handle
+	// before waiting on any pipe that a descendant might still be holding.
+	p.mu.Lock()
+	p.closeHandles()
+	p.mu.Unlock()
 	p.closeStdin()
 	close(p.done)
 }
@@ -341,9 +460,13 @@ func (p *Process) reap() {
 func (p *Process) closeHandles() {
 	if p.thread != 0 {
 		_ = windows.CloseHandle(p.thread)
+		p.thread = 0
 	}
 	_ = windows.CloseHandle(p.process)
-	_ = windows.CloseHandle(p.job)
+	if p.job != 0 {
+		_ = windows.CloseHandle(p.job)
+		p.job = 0
+	}
 }
 
 func newKillOnCloseJob() (windows.Handle, error) {
@@ -364,13 +487,23 @@ func newKillOnCloseJob() (windows.Handle, error) {
 
 // liveStartTime returns the creation time of a running process.
 func liveStartTime(h windows.Handle) (int64, error) {
-	var code uint32
-	if err := windows.GetExitCodeProcess(h, &code); err != nil {
-		return 0, fmt.Errorf("proc: get exit code: %w", err)
+	// STILL_ACTIVE (259) is also a valid user exit code. Only a signaled
+	// process handle proves that a process has exited.
+	state, err := windows.WaitForSingleObject(h, 0)
+	if err != nil {
+		return 0, fmt.Errorf("proc: check process state: %w", err)
 	}
-	if code != stillActive {
+	switch state {
+	case windows.WAIT_OBJECT_0:
 		return 0, ErrNotFound
+	case uint32(windows.WAIT_TIMEOUT):
+		return processStartTime(h)
+	default:
+		return 0, fmt.Errorf("proc: unexpected process state %d", state)
 	}
+}
+
+func processStartTime(h windows.Handle) (int64, error) {
 	var creation, exit, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(h, &creation, &exit, &kernel, &user); err != nil {
 		return 0, fmt.Errorf("proc: get process times: %w", err)
@@ -384,7 +517,11 @@ func encodeCreateArgs(path string, spec Spec) (createArgs, error) {
 	if a.app, err = windows.UTF16PtrFromString(path); err != nil {
 		return a, fmt.Errorf("proc: encode path: %w", err)
 	}
-	if a.cmdLine, err = windows.UTF16PtrFromString(windows.ComposeCommandLine(spec.Args)); err != nil {
+	cmdLine := spec.RawCmdLine
+	if cmdLine == "" {
+		cmdLine = windows.ComposeCommandLine(spec.Args)
+	}
+	if a.cmdLine, err = windows.UTF16PtrFromString(cmdLine); err != nil {
 		return a, fmt.Errorf("proc: encode command line: %w", err)
 	}
 	if spec.Dir != "" {
@@ -392,17 +529,8 @@ func encodeCreateArgs(path string, spec Spec) (createArgs, error) {
 			return a, fmt.Errorf("proc: encode directory: %w", err)
 		}
 	}
-	if len(spec.Overrides) != 0 {
-		cmd := exec.Cmd{Env: spec.Env}
-		cmd.Env = append(cmd.Environ(), spec.Overrides...)
-		spec.Env = cmd.Environ()
-	}
-	if spec.Env != nil {
-		if a.env, err = envBlock(spec.Env); err != nil {
-			return a, err
-		}
-	}
-	return a, nil
+	a.env, err = envBlock(spec.Env)
+	return a, err
 }
 
 // envBlock encodes env as a UTF-16 environment block: NUL-terminated entries
@@ -453,13 +581,17 @@ func newStdHandles(spec Spec, child *os.File) (*stdHandles, error) {
 	return h, nil
 }
 
+// The attribute list retains the array until CreateProcess returns.
+func attachHandles(attrs *windows.ProcThreadAttributeListContainer, attribute uintptr, handles []windows.Handle) error {
+	return attrs.Update(attribute,
+		unsafe.Pointer(&handles[0]), uintptr(len(handles))*unsafe.Sizeof(handles[0])) //nolint:gosec // G103: UpdateProcThreadAttribute reads the handle array in place.
+}
+
 // attach makes the handles the standard handles of the process created with
 // attrs and si. Only these handles are inherited, so the command gets its
 // output files and nothing else the daemon holds.
 func (h *stdHandles) attach(attrs *windows.ProcThreadAttributeListContainer, si *windows.StartupInfoEx) error {
-	err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-		unsafe.Pointer(&h.list[0]), uintptr(len(h.list))*unsafe.Sizeof(h.list[0])) //nolint:gosec // G103: UpdateProcThreadAttribute reads the handle array in place.
-	if err != nil {
+	if err := attachHandles(attrs, windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, h.list); err != nil {
 		return fmt.Errorf("proc: set inherited handles: %w", err)
 	}
 	si.Flags = windows.STARTF_USESTDHANDLES

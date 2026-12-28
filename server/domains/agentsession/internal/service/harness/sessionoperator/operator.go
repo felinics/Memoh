@@ -14,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -30,6 +31,7 @@ type Operator struct {
 	enqueue      domain.WakeupHandler
 	logger       *slog.Logger
 	cursorSealer *pagination.Sealer
+	checkBinding func(context.Context, workspace.WorkspaceID) error
 	observers    context.Context
 	streams      streamHub
 	observe      observeHub
@@ -41,6 +43,12 @@ func New(pool db.TenantTransactor, st *store.Store, turns *store.TurnStore, enqu
 		logger = slog.Default()
 	}
 	return &Operator{pool: pool, store: st, turns: turns, enqueue: enqueue, logger: logger}
+}
+
+// WithWorkspaceBindingCheck connects first-input admission to the workspace registry.
+func (s *Operator) WithWorkspaceBindingCheck(check func(context.Context, workspace.WorkspaceID) error) *Operator {
+	s.checkBinding = check
+	return s
 }
 
 // StopTurn targets a specific message. Losing the RPC stream never calls it.

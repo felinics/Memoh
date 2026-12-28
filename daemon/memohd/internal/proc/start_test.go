@@ -65,26 +65,6 @@ func TestReleaseReportsProgramWithoutExecutePermission(t *testing.T) {
 	assertCommandNeverRuns(t, p, marker)
 }
 
-func TestStartReportsMissingWorkingDirectory(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	marker := filepath.Join(dir, "ran")
-	spec := proctest.Shell(`touch "$1"`, marker)
-	spec.Dir = filepath.Join(dir, "missing")
-
-	p, err := proc.Start(t.Context(), spec)
-	if p != nil {
-		_ = p.Kill()
-		_ = p.Wait()
-		t.Fatalf("Start created a process for a missing working directory (error %v)", err)
-	}
-	proctest.RequireStartError(t, err, proc.ReasonWorkDirNotFound)
-	if proctest.Exists(marker) {
-		t.Fatal("command ran although its working directory is missing")
-	}
-}
-
 // A held process that cannot replace itself with the command, here because
 // it is stopped, must not make Release report success: Release succeeds only
 // once the command has started.

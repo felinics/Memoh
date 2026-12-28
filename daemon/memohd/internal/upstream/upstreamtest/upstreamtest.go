@@ -1,11 +1,5 @@
 // Package upstreamtest provides an in-memory server for testing the daemon
 // against the upstream interfaces.
-//
-// The server assigns start sequences per daemon instance, keeps stored final
-// events by event ID, and holds an output cache that appends a chunk only
-// when its offset equals the cached length. Tests send commands on a
-// connection, read the replies, and inject faults such as dropped
-// connections and lost acknowledgements.
 package upstreamtest
 
 import (
@@ -20,29 +14,8 @@ import (
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/upstream"
 )
 
-// Push faults.
-const (
-	// FaultNone stores the event and acknowledges it.
-	FaultNone PushFault = iota
-	// FaultDropBeforeStore closes the connection without storing the event,
-	// as if the server stopped before writing it.
-	FaultDropBeforeStore
-	// FaultDropAfterStore stores the event and closes the connection without
-	// acknowledging it, as if the acknowledgement was lost.
-	FaultDropAfterStore
-	// FaultReject rejects the event for good and keeps the connection.
-	FaultReject
-	// FaultRetry asks for the event again later and keeps the connection.
-	FaultRetry
-	// FaultNoAnswer never answers the event and keeps the connection.
-	FaultNoAnswer
-)
-
 // DefaultIdentity is what a new server returns from Identify.
 var DefaultIdentity = upstream.Identity{InstallationID: "installation", TenantID: "tenant", WorkspaceID: "wks_test"}
-
-// PushFault selects what the server does with a pushed event.
-type PushFault int
 
 // Server is an in-memory server. Its methods are safe for concurrent use.
 type Server struct {
@@ -53,18 +26,12 @@ type Server struct {
 	seqs    map[string]int64
 	conns   []*Conn
 
-	events         map[string]upstream.Event
-	pushes         map[string]int
-	faults         []PushFault
-	terminalFaults map[string]PushFault
-	outputErrs     map[string]error
-	identity       upstream.Identity
-	onPush         func(upstream.Event)
-	onHello        func(upstream.Hello)
-	output         map[outputKey][]byte
-	outputPushes   map[outputKey]int
-	outputLimit    int
-	dialError      error
+	events    []upstream.Event
+	eventErr  error
+	identity  upstream.Identity
+	onEvent   func(upstream.Event)
+	onHello   func(upstream.Hello)
+	dialError error
 }
 
 // Conn is the server side of one connection.
@@ -74,39 +41,30 @@ type Conn struct {
 	identity upstream.Identity
 	index    int
 
-	mu      sync.Mutex
-	closed  bool
-	hello   *upstream.Hello
-	queue   []upstream.Command
-	replies map[string]upstream.Reply
-	nextID  int
-	wake    chan struct{}
+	mu         sync.Mutex
+	closed     bool
+	cancel     context.CancelFunc
+	hello      *upstream.Hello
+	liveSource func() []string
+	queue      []upstream.Command
+	replies    map[string]upstream.Reply
+	nextID     int
+	wake       chan struct{}
 }
 
-// daemonConn is the daemon side of a Conn.
 type daemonConn struct {
-	c *Conn
-}
-
-type outputKey struct {
-	terminalID string
-	channel    upstream.Channel
+	c   *Conn
+	ctx context.Context
 }
 
 // NewServer returns a server whose first daemon instance gets start
 // sequence firstSeq.
 func NewServer(firstSeq int64) *Server {
 	return &Server{
-		changed:        make(chan struct{}),
-		nextSeq:        firstSeq,
-		identity:       DefaultIdentity,
-		terminalFaults: make(map[string]PushFault),
-		outputErrs:     make(map[string]error),
-		seqs:           make(map[string]int64),
-		events:         make(map[string]upstream.Event),
-		pushes:         make(map[string]int),
-		output:         make(map[outputKey][]byte),
-		outputPushes:   make(map[outputKey]int),
+		changed:  make(chan struct{}),
+		nextSeq:  firstSeq,
+		identity: DefaultIdentity,
+		seqs:     make(map[string]int64),
 	}
 }
 
@@ -126,8 +84,10 @@ func (s *Server) Dial(ctx context.Context, instanceID string) (upstream.Conn, er
 		s.nextSeq++
 		s.seqs[instanceID] = seq
 	}
+	linkCtx, cancel := context.WithCancel(ctx)
 	c := &Conn{
 		srv:      s,
+		cancel:   cancel,
 		startSeq: seq,
 		identity: s.identity,
 		index:    len(s.conns),
@@ -136,7 +96,7 @@ func (s *Server) Dial(ctx context.Context, instanceID string) (upstream.Conn, er
 	}
 	s.conns = append(s.conns, c)
 	s.notifyLocked()
-	return &daemonConn{c: c}, nil
+	return &daemonConn{c: c, ctx: linkCtx}, nil
 }
 
 // Identify implements upstream.Dialer.
@@ -159,21 +119,6 @@ func (s *Server) SetIdentity(id upstream.Identity) {
 	s.identity = id
 }
 
-// SetTerminalFault makes every event of a terminal meet fault; FaultNone
-// ends it.
-func (s *Server) SetTerminalFault(terminalID string, fault PushFault) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.terminalFaults[terminalID] = fault
-}
-
-// FailOutput makes every chunk of a terminal fail with err; nil ends it.
-func (s *Server) FailOutput(terminalID string, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.outputErrs[terminalID] = err
-}
-
 // RefuseDials makes every later Identify and Dial fail with err; nil accepts
 // again.
 func (s *Server) RefuseDials(err error) {
@@ -182,20 +127,18 @@ func (s *Server) RefuseDials(err error) {
 	s.dialError = err
 }
 
-// InjectPushFaults makes the next pushed events meet the given faults in
-// order; later events are stored and acknowledged.
-func (s *Server) InjectPushFaults(faults ...PushFault) {
+// SetEventError makes SendEvent fail with err until cleared with nil.
+func (s *Server) SetEventError(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.faults = append(s.faults, faults...)
+	s.eventErr = err
 }
 
-// OnPushEvent registers f to run when an event push arrives, before the
-// server handles it.
-func (s *Server) OnPushEvent(f func(upstream.Event)) {
+// OnEvent registers f to run when a FinalEvent arrives.
+func (s *Server) OnEvent(f func(upstream.Event)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.onPush = f
+	s.onEvent = f
 }
 
 // OnHello registers f to run when a Hello arrives, before the server accepts
@@ -236,108 +179,62 @@ func (s *Server) ConnCount() int {
 	return len(s.conns)
 }
 
-// Event returns the stored event of a terminal.
-func (s *Server) Event(terminalID string) (upstream.Event, bool) {
+// Event returns the first recorded event for this execution.
+func (s *Server) Event(executionID string) (upstream.Event, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.eventLocked(terminalID)
+	for _, e := range s.events {
+		if e.ExecutionID == executionID {
+			return e, true
+		}
+	}
+	return upstream.Event{}, false
 }
 
-// Events returns the stored events ordered by event ID.
+// EventCount returns how many events were received for this execution.
+func (s *Server) EventCount(executionID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n int
+	for _, e := range s.events {
+		if e.ExecutionID == executionID {
+			n++
+		}
+	}
+	return n
+}
+
+// Events returns all received events in arrival order.
 func (s *Server) Events() []upstream.Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]upstream.Event, 0, len(s.events))
-	for _, e := range s.events {
-		out = append(out, e)
-	}
-	slices.SortFunc(out, func(a, b upstream.Event) int {
-		switch {
-		case a.ID < b.ID:
-			return -1
-		case a.ID > b.ID:
-			return 1
-		default:
-			return 0
-		}
-	})
-	return out
+	return slices.Clone(s.events)
 }
 
-// WaitEvent waits until an event of terminalID is stored and returns it.
-func (s *Server) WaitEvent(tb testing.TB, terminalID string, timeout time.Duration) upstream.Event {
+// WaitEvent waits until an event of executionID arrives and returns it.
+func (s *Server) WaitEvent(tb testing.TB, executionID string, timeout time.Duration) upstream.Event {
 	tb.Helper()
 	var ev upstream.Event
 	ok := s.waitFor(timeout, func() bool {
-		var found bool
-		ev, found = s.eventLocked(terminalID)
-		return found
+		for _, e := range s.events {
+			if e.ExecutionID == executionID {
+				ev = e
+				return true
+			}
+		}
+		return false
 	})
 	if !ok {
-		tb.Fatalf("server: no final event for %s within %s", terminalID, timeout)
+		tb.Fatalf("server: no final event for %s within %s", executionID, timeout)
 	}
 	return ev
 }
 
-// PushCount returns how many times an event ID was pushed, including pushes
-// that met a fault.
-func (s *Server) PushCount(eventID string) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.pushes[eventID]
-}
-
-// Output returns the cached output of a terminal channel.
-func (s *Server) Output(terminalID string, ch upstream.Channel) []byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.output[outputKey{terminalID, ch}])
-}
-
-// WaitOutput waits until the cached output of a terminal channel equals want.
-func (s *Server) WaitOutput(tb testing.TB, terminalID string, ch upstream.Channel, want string, timeout time.Duration) {
-	tb.Helper()
-	ok := s.waitFor(timeout, func() bool {
-		return string(s.output[outputKey{terminalID, ch}]) == want
-	})
-	if !ok {
-		tb.Fatalf("server: cached %s of %s = %q, want %q within %s",
-			ch, terminalID, s.Output(terminalID, ch), want, timeout)
-	}
-}
-
-// SetOutputLimit rejects chunks that would exceed limit bytes in one channel.
-// Zero leaves output unbounded.
-func (s *Server) SetOutputLimit(limit int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.outputLimit = limit
-}
-
-// OutputPushCount returns how many chunks were offered for a terminal channel.
-func (s *Server) OutputPushCount(terminalID string, ch upstream.Channel) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.outputPushes[outputKey{terminalID, ch}]
-}
-
-// EvictOutput drops the cached output of a terminal channel.
-func (s *Server) EvictOutput(terminalID string, ch upstream.Channel) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.output, outputKey{terminalID, ch})
-	s.notifyLocked()
-}
-
 // StartSeq returns the start sequence assigned to the connection.
-func (c *Conn) StartSeq() int64 {
-	return c.startSeq
-}
+func (c *Conn) StartSeq() int64 { return c.startSeq }
 
 // Identity returns the identity given to the daemon on the connection.
-func (c *Conn) Identity() upstream.Identity {
-	return c.identity
-}
+func (c *Conn) Identity() upstream.Identity { return c.identity }
 
 // Hello returns the Hello delivered on the connection.
 func (c *Conn) Hello() upstream.Hello {
@@ -349,8 +246,18 @@ func (c *Conn) Hello() upstream.Hello {
 	return *c.hello
 }
 
-// Send queues a command for the daemon and returns its ID. An empty
-// cmd.ID is replaced by a fresh ID.
+// LiveSample invokes the daemon's heartbeat live source registered on c.
+func (c *Conn) LiveSample() []string {
+	c.mu.Lock()
+	fn := c.liveSource
+	c.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+// Send queues a command for the daemon and returns its ID.
 func (c *Conn) Send(cmd upstream.Command) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -406,22 +313,9 @@ func (c *Conn) Closed() bool {
 	return c.closed
 }
 
-func (s *Server) eventLocked(terminalID string) (upstream.Event, bool) {
-	for _, e := range s.events {
-		if e.TerminalID == terminalID {
-			return e, true
-		}
-	}
-	return upstream.Event{}, false
-}
-
-// waitFor evaluates cond with s.mu held each time the server state changes,
-// until cond returns true or timeout elapses.
 func (s *Server) waitFor(timeout time.Duration, cond func() bool) bool {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	// Connection-level state changes also notify the server, but a short
-	// poll keeps waits robust against missed wake-ups.
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -454,15 +348,6 @@ func (s *Server) notify() {
 	s.notifyLocked()
 }
 
-func (s *Server) takeFault() PushFault {
-	if len(s.faults) == 0 {
-		return FaultNone
-	}
-	f := s.faults[0]
-	s.faults = s.faults[1:]
-	return f
-}
-
 func (c *Conn) wakeLocked() {
 	close(c.wake)
 	c.wake = make(chan struct{})
@@ -473,16 +358,21 @@ func (c *Conn) closeLocked() {
 		return
 	}
 	c.closed = true
+	c.cancel()
 	c.wakeLocked()
 	go c.srv.notify()
 }
 
-func (d *daemonConn) StartSeq() int64 {
-	return d.c.startSeq
-}
+func (d *daemonConn) Context() context.Context { return d.ctx }
 
-func (d *daemonConn) Identity() upstream.Identity {
-	return d.c.identity
+func (d *daemonConn) StartSeq() int64 { return d.c.startSeq }
+
+func (d *daemonConn) Identity() upstream.Identity { return d.c.identity }
+
+func (d *daemonConn) SetLiveSource(fn func() []string) {
+	d.c.mu.Lock()
+	defer d.c.mu.Unlock()
+	d.c.liveSource = fn
 }
 
 func (d *daemonConn) SendHello(_ context.Context, h upstream.Hello) error {
@@ -502,8 +392,6 @@ func (d *daemonConn) SendHello(_ context.Context, h upstream.Hello) error {
 		return fmt.Errorf("upstreamtest: second Hello on connection %d", d.c.index)
 	}
 	h.Live = slices.Clone(h.Live)
-	h.Pending = slices.Clone(h.Pending)
-	h.Quarantined = slices.Clone(h.Quarantined)
 	d.c.hello = &h
 	d.c.mu.Unlock()
 	d.c.srv.notify()
@@ -549,86 +437,32 @@ func (d *daemonConn) Reply(_ context.Context, r upstream.Reply) error {
 	return nil
 }
 
-func (d *daemonConn) PushEvent(ctx context.Context, e upstream.Event) error {
-	if err := d.requireOpen(); err != nil {
-		return err
+func (d *daemonConn) SendEvent(_ context.Context, e upstream.Event) error {
+	d.c.mu.Lock()
+	closed := d.c.closed
+	d.c.mu.Unlock()
+	if closed {
+		return upstream.ErrClosed
 	}
 	s := d.c.srv
 	s.mu.Lock()
-	onPush := s.onPush
+	onEvent := s.onEvent
+	eventErr := s.eventErr
 	s.mu.Unlock()
-	if onPush != nil {
-		onPush(e)
+	if eventErr != nil {
+		return eventErr
+	}
+	if onEvent != nil {
+		onEvent(e)
 	}
 	s.mu.Lock()
-	s.pushes[e.ID]++
-	fault := s.terminalFaults[e.TerminalID]
-	if fault == FaultNone {
-		fault = s.takeFault()
-	}
-	if fault == FaultNone || fault == FaultDropAfterStore {
-		if _, dup := s.events[e.ID]; !dup {
-			s.events[e.ID] = e
-		}
-	}
+	s.events = append(s.events, e)
 	s.notifyLocked()
 	s.mu.Unlock()
-	return d.answerFault(ctx, fault)
-}
-
-func (d *daemonConn) PushOutput(_ context.Context, c upstream.Chunk) (upstream.OutputAck, error) {
-	if err := d.requireOpen(); err != nil {
-		return upstream.OutputAck{}, err
-	}
-	s := d.c.srv
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := outputKey{c.TerminalID, c.Channel}
-	cached := s.output[key]
-	s.outputPushes[key]++
-	if err := s.outputErrs[c.TerminalID]; err != nil {
-		s.notifyLocked()
-		return upstream.OutputAck{}, err
-	}
-	if c.Offset != int64(len(cached)) || (s.outputLimit > 0 && len(cached)+len(c.Data) > s.outputLimit) {
-		s.notifyLocked()
-		return upstream.OutputAck{Accepted: false, Length: int64(len(cached))}, nil
-	}
-	s.output[key] = append(cached, c.Data...)
-	s.notifyLocked()
-	return upstream.OutputAck{Accepted: true, Length: int64(len(s.output[key]))}, nil
+	return nil
 }
 
 func (d *daemonConn) Close() error {
 	d.c.Drop()
-	return nil
-}
-
-// answerFault answers a pushed event. Without a fault the event is stored
-// and acknowledged, even if the connection closes while the acknowledgement
-// is returned.
-func (d *daemonConn) answerFault(ctx context.Context, fault PushFault) error {
-	switch fault {
-	case FaultReject:
-		return &upstream.RejectedError{Reason: upstream.RejectUnavailable}
-	case FaultRetry:
-		return upstream.ErrRetry
-	case FaultNoAnswer:
-		<-ctx.Done()
-		return ctx.Err()
-	case FaultDropBeforeStore, FaultDropAfterStore:
-		d.c.Drop()
-		return upstream.ErrClosed
-	case FaultNone:
-	}
-	return nil
-}
-
-func (d *daemonConn) requireOpen() error {
-	d.c.mu.Lock()
-	defer d.c.mu.Unlock()
-	if d.c.closed {
-		return upstream.ErrClosed
-	}
 	return nil
 }

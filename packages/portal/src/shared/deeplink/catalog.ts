@@ -10,6 +10,7 @@ export const PORTAL_ROUTE_PATHS = {
   tenantInvite: '/teams/invites/:token',
   settingsEmailChange: '/settings/email-change',
   chat: '/chat',
+  workspace: '/workspace',
   notifications: '/notifications',
   settingsAccount: '/settings/account',
   settingsTenant: '/settings/team',
@@ -433,6 +434,13 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
   {
     id: 'home',
     path: '/',
+    allowedParams: ['team_id'],
+    anchors: [],
+    modals: [],
+  },
+  {
+    id: 'workspace',
+    path: PORTAL_ROUTE_PATHS.workspace,
     allowedParams: ['team_id'],
     anchors: [],
     modals: [],

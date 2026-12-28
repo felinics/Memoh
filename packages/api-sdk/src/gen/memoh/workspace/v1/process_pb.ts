@@ -2,33 +2,25 @@
 // @generated from file memoh/workspace/v1/process.proto (package memoh.workspace.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import { file_memoh_common_v1_options } from "../../common/v1/options_pb.js";
-import type { InputOutcome, OutputChannel, ProcessResult } from "./types_pb.js";
-import { file_memoh_workspace_v1_types } from "./types_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file memoh/workspace/v1/process.proto.
  */
 export const file_memoh_workspace_v1_process: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcHJvY2Vzcy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIu4DCgdQcm9jZXNzEgsKA3JlZhgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSLgoKY3JlYXRlZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOa2lsbF9yZXF1ZXN0ZWQYBCABKAgSNgoGcmVzdWx0GAUgASgOMiEubWVtb2gud29ya3NwYWNlLnYxLlByb2Nlc3NSZXN1bHRIAIgBARIWCglleGl0X2NvZGUYBiABKAVIAYgBARIOCgZzaWduYWwYByABKAkSFgoOZmFpbHVyZV9yZWFzb24YCCABKAkSGgoNc3Rkb3V0X29mZnNldBgJIAEoA0gCiAEBEhoKDXN0ZGVycl9vZmZzZXQYCiABKANIA4gBARIgChhvdXRwdXRfbWF5X2JlX2luY29tcGxldGUYCyABKAgSMgoIcHR5X3NpemUYDCABKAsyIC5tZW1vaC53b3Jrc3BhY2UudjEuVGVybWluYWxTaXplEjUKEWFjY2Vzc19yZXZva2VkX2F0GA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIJCgdfcmVzdWx0QgwKCl9leGl0X2NvZGVCEAoOX3N0ZG91dF9vZmZzZXRCEAoOX3N0ZGVycl9vZmZzZXQitAIKE1NwYXduUHJvY2Vzc1JlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBGFyZ3YYAiADKAkSCwoDZGlyGAMgASgJEj0KA2VudhgEIAMoCzIwLm1lbW9oLndvcmtzcGFjZS52MS5TcGF3blByb2Nlc3NSZXF1ZXN0LkVudkVudHJ5EhUKDXRpbWVvdXRfbmFub3MYBSABKAMSLAoEcGlwZRgGIAEoCzIcLm1lbW9oLndvcmtzcGFjZS52MS5QaXBlTW9kZUgAEjQKCHB0eV9zaXplGAcgASgLMiAubWVtb2gud29ya3NwYWNlLnYxLlRlcm1pbmFsU2l6ZUgAGioKCEVudkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAFCBgoEbW9kZSIZCghQaXBlTW9kZRINCgVzdGRpbhgBIAEoCCJdChRTcGF3blByb2Nlc3NSZXNwb25zZRIsCgdwcm9jZXNzGAEgASgLMhsubWVtb2gud29ya3NwYWNlLnYxLlByb2Nlc3MSFwoPb3V0Y29tZV91bmtub3duGAIgASgIIj4KEUdldFByb2Nlc3NSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRITCgtwcm9jZXNzX3JlZhgCIAEoCSJCChJHZXRQcm9jZXNzUmVzcG9uc2USLAoHcHJvY2VzcxgBIAEoCzIbLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzIj8KEktpbGxQcm9jZXNzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSEwoLcHJvY2Vzc19yZWYYAiABKAkiQwoTS2lsbFByb2Nlc3NSZXNwb25zZRIsCgdwcm9jZXNzGAEgASgLMhsubWVtb2gud29ya3NwYWNlLnYxLlByb2Nlc3MiSwoQU2VuZElucHV0UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSEwoLcHJvY2Vzc19yZWYYAiABKAkSDAoEZGF0YRgDIAEoDCJGChFTZW5kSW5wdXRSZXNwb25zZRIxCgdvdXRjb21lGAEgASgOMiAubWVtb2gud29ya3NwYWNlLnYxLklucHV0T3V0Y29tZSI+ChFDbG9zZVN0ZGluUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSEwoLcHJvY2Vzc19yZWYYAiABKAkiRwoSQ2xvc2VTdGRpblJlc3BvbnNlEjEKB291dGNvbWUYASABKA4yIC5tZW1vaC53b3Jrc3BhY2UudjEuSW5wdXRPdXRjb21lIpoBChFSZWFkT3V0cHV0UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSEwoLcHJvY2Vzc19yZWYYAiABKAkSMgoHY2hhbm5lbBgDIAEoDjIhLm1lbW9oLndvcmtzcGFjZS52MS5PdXRwdXRDaGFubmVsEhMKC2J5dGVfb2Zmc2V0GAQgASgDEhEKCW1heF9ieXRlcxgFIAEoBSJJChJSZWFkT3V0cHV0UmVzcG9uc2USDAoEZGF0YRgBIAEoDBIYChBuZXh0X2J5dGVfb2Zmc2V0GAIgASgDEgsKA2VvZhgDIAEoCCIqCgxUZXJtaW5hbFNpemUSDAoEcm93cxgBIAEoBRIMCgRjb2xzGAIgASgFIrQBChZVcGRhdGVQdHlWaWV3ZXJSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRITCgtwcm9jZXNzX3JlZhgCIAEoCRIRCgl2aWV3ZXJfaWQYAyABKAkSDwoHc2Vzc2lvbhgEIAEoAxILCgNzZXEYBSABKAMSDgoGZGV0YWNoGAYgASgIEi4KBHNpemUYByABKAsyIC5tZW1vaC53b3Jrc3BhY2UudjEuVGVybWluYWxTaXplIhkKF1VwZGF0ZVB0eVZpZXdlclJlc3BvbnNlIlQKFFJlYWRQdHlWaWV3ZXJSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRITCgtwcm9jZXNzX3JlZhgCIAEoCRIRCglhZnRlcl9zZXEYAyABKAQijAEKFVJlYWRQdHlWaWV3ZXJSZXNwb25zZRILCgNzZXEYASABKAQSDgoGb3V0cHV0GAIgASgMEi4KBHNpemUYAyABKAsyIC5tZW1vaC53b3Jrc3BhY2UudjEuVGVybWluYWxTaXplEgsKA2VvZhgEIAEoCBIZChFzbmFwc2hvdF9yZXF1aXJlZBgFIAEoCDKiCAoOUHJvY2Vzc1NlcnZpY2USgAEKDFNwYXduUHJvY2VzcxInLm1lbW9oLndvcmtzcGFjZS52MS5TcGF3blByb2Nlc3NSZXF1ZXN0GigubWVtb2gud29ya3NwYWNlLnYxLlNwYXduUHJvY2Vzc1Jlc3BvbnNlIh2KtRgZCAIQAhgBIhF3b3Jrc3BhY2U6ZXhlY3V0ZRJ9CgpHZXRQcm9jZXNzEiUubWVtb2gud29ya3NwYWNlLnYxLkdldFByb2Nlc3NSZXF1ZXN0GiYubWVtb2gud29ya3NwYWNlLnYxLkdldFByb2Nlc3NSZXNwb25zZSIgkAIBirUYGQgCEAIYASIRd29ya3NwYWNlOmV4ZWN1dGUSfQoLS2lsbFByb2Nlc3MSJi5tZW1vaC53b3Jrc3BhY2UudjEuS2lsbFByb2Nlc3NSZXF1ZXN0GicubWVtb2gud29ya3NwYWNlLnYxLktpbGxQcm9jZXNzUmVzcG9uc2UiHYq1GBkIAhACGAEiEXdvcmtzcGFjZTpleGVjdXRlEn0KClJlYWRPdXRwdXQSJS5tZW1vaC53b3Jrc3BhY2UudjEuUmVhZE91dHB1dFJlcXVlc3QaJi5tZW1vaC53b3Jrc3BhY2UudjEuUmVhZE91dHB1dFJlc3BvbnNlIiCQAgGKtRgZCAIQAhgBIhF3b3Jrc3BhY2U6ZXhlY3V0ZRJ3CglTZW5kSW5wdXQSJC5tZW1vaC53b3Jrc3BhY2UudjEuU2VuZElucHV0UmVxdWVzdBolLm1lbW9oLndvcmtzcGFjZS52MS5TZW5kSW5wdXRSZXNwb25zZSIdirUYGQgCEAIYASIRd29ya3NwYWNlOmV4ZWN1dGUSegoKQ2xvc2VTdGRpbhIlLm1lbW9oLndvcmtzcGFjZS52MS5DbG9zZVN0ZGluUmVxdWVzdBomLm1lbW9oLndvcmtzcGFjZS52MS5DbG9zZVN0ZGluUmVzcG9uc2UiHYq1GBkIAhACGAEiEXdvcmtzcGFjZTpleGVjdXRlEokBCg9VcGRhdGVQdHlWaWV3ZXISKi5tZW1vaC53b3Jrc3BhY2UudjEuVXBkYXRlUHR5Vmlld2VyUmVxdWVzdBorLm1lbW9oLndvcmtzcGFjZS52MS5VcGRhdGVQdHlWaWV3ZXJSZXNwb25zZSIdirUYGQgCEAIYASIRd29ya3NwYWNlOmV4ZWN1dGUShgEKDVJlYWRQdHlWaWV3ZXISKC5tZW1vaC53b3Jrc3BhY2UudjEuUmVhZFB0eVZpZXdlclJlcXVlc3QaKS5tZW1vaC53b3Jrc3BhY2UudjEuUmVhZFB0eVZpZXdlclJlc3BvbnNlIiCQAgGKtRgZCAIQAhgBIhF3b3Jrc3BhY2U6ZXhlY3V0ZRoGirUYAggBQkhaRmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC93b3Jrc3BhY2UvdjE7d29ya3NwYWNldjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
+  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcHJvY2Vzcy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIvgCCgdQcm9jZXNzEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIuCgpjcmVhdGVkX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI1ChFhY2Nlc3NfcmV2b2tlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoHb3V0Y29tZRgOIAEoCzIiLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzT3V0Y29tZRIUCgxleGVjdXRpb25faWQYDyABKAkSEQoJY2FuX2lucHV0GBAgASgISgQIARACSgQIBBAFSgQIBRANUgNyZWZSDmtpbGxfcmVxdWVzdGVkUgZyZXN1bHRSCWV4aXRfY29kZVIGc2lnbmFsUg5mYWlsdXJlX3JlYXNvblINc3Rkb3V0X29mZnNldFINc3RkZXJyX29mZnNldFIYb3V0cHV0X21heV9iZV9pbmNvbXBsZXRlUghwdHlfc2l6ZSL5AQoOUHJvY2Vzc091dGNvbWUSNAoEa2luZBgBIAEoDjImLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzT3V0Y29tZUtpbmQSFgoJZXhpdF9jb2RlGAIgASgFSACIAQESDgoGc2lnbmFsGAMgASgJEhYKDmZhaWx1cmVfcmVhc29uGAQgASgJEhoKDXN0ZG91dF9vZmZzZXQYBSABKANIAYgBARIgChhvdXRwdXRfbWF5X2JlX2luY29tcGxldGUYByABKAhCDAoKX2V4aXRfY29kZUIQCg5fc3Rkb3V0X29mZnNldEoECAYQB1INc3RkZXJyX29mZnNldCKkAgoTU3Bhd25Qcm9jZXNzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSCwoDZGlyGAMgASgJEj0KA2VudhgEIAMoCzIwLm1lbW9oLndvcmtzcGFjZS52MS5TcGF3blByb2Nlc3NSZXF1ZXN0LkVudkVudHJ5EhUKDXRpbWVvdXRfbmFub3MYBSABKAMSGQoMZGlzcGxheV9uYW1lGAkgASgJSACIAQESDgoGc2NyaXB0GAogASgJGioKCEVudkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAFCDwoNX2Rpc3BsYXlfbmFtZUoECAIQA0oECAYQB0oECAcQCEoECAgQCVIEYXJndlIEcGlwZVIIcHR5X3NpemUiowEKFFNwYXduUHJvY2Vzc1Jlc3BvbnNlEiwKB3Byb2Nlc3MYASABKAsyGy5tZW1vaC53b3Jrc3BhY2UudjEuUHJvY2VzcxI1CgdvdXRjb21lGAMgASgOMiQubWVtb2gud29ya3NwYWNlLnYxLk9wZXJhdGlvbk91dGNvbWVKBAgCEANSD291dGNvbWVfdW5rbm93blIPc3RhcnRfdW5jZXJ0YWluIlIKEUdldFByb2Nlc3NSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIUCgxleGVjdXRpb25faWQYAyABKAlKBAgCEANSC3Byb2Nlc3NfcmVmIkIKEkdldFByb2Nlc3NSZXNwb25zZRIsCgdwcm9jZXNzGAEgASgLMhsubWVtb2gud29ya3NwYWNlLnYxLlByb2Nlc3MiUwoSS2lsbFByb2Nlc3NSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIUCgxleGVjdXRpb25faWQYAyABKAlKBAgCEANSC3Byb2Nlc3NfcmVmIkMKE0tpbGxQcm9jZXNzUmVzcG9uc2USLAoHcHJvY2VzcxgBIAEoCzIbLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzIl8KEFNlbmRJbnB1dFJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBGRhdGEYAyABKAwSFAoMZXhlY3V0aW9uX2lkGAQgASgJSgQIAhADUgtwcm9jZXNzX3JlZiJQChFTZW5kSW5wdXRSZXNwb25zZRI1CgdvdXRjb21lGAIgASgOMiQubWVtb2gud29ya3NwYWNlLnYxLk9wZXJhdGlvbk91dGNvbWVKBAgBEAIijwEKEVJlYWRPdXRwdXRSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRITCgtieXRlX29mZnNldBgEIAEoAxIRCgltYXhfYnl0ZXMYBSABKAUSFAoMZXhlY3V0aW9uX2lkGAYgASgJSgQIAhADSgQIAxAESgQIBxAIUgtwcm9jZXNzX3JlZlIHY2hhbm5lbCJeChJSZWFkT3V0cHV0UmVzcG9uc2USDAoEZGF0YRgBIAEoDBIYChBuZXh0X2J5dGVfb2Zmc2V0GAIgASgDEgsKA2VvZhgDIAEoCBITCgtieXRlX29mZnNldBgEIAEoAyqgAwoSUHJvY2Vzc091dGNvbWVLaW5kEiQKIFBST0NFU1NfT1VUQ09NRV9LSU5EX1VOU1BFQ0lGSUVEEAASHwobUFJPQ0VTU19PVVRDT01FX0tJTkRfRVhJVEVEEAESJQohUFJPQ0VTU19PVVRDT01FX0tJTkRfU1RBUlRfRkFJTEVEEAISHwobUFJPQ0VTU19PVVRDT01FX0tJTkRfS0lMTEVEEAMSIAocUFJPQ0VTU19PVVRDT01FX0tJTkRfVElNRU9VVBAEEh0KGVBST0NFU1NfT1VUQ09NRV9LSU5EX0RJRUQQBRIdChlQUk9DRVNTX09VVENPTUVfS0lORF9MT1NUEAYSIQodUFJPQ0VTU19PVVRDT01FX0tJTkRfQ0FOQ0VMRUQQBxIhCh1QUk9DRVNTX09VVENPTUVfS0lORF9TSUdOQUxFRBAIIgQICRAJIgQIChAKKiJQUk9DRVNTX09VVENPTUVfS0lORF9PVVRfT0ZfTUVNT1JZKiVQUk9DRVNTX09VVENPTUVfS0lORF9NRU1PUllfU0FUVVJBVEVEKowBChBPcGVyYXRpb25PdXRjb21lEiEKHU9QRVJBVElPTl9PVVRDT01FX1VOU1BFQ0lGSUVEEAASGAoUT1BFUkFUSU9OX09VVENPTUVfT0sQARIcChhPUEVSQVRJT05fT1VUQ09NRV9GQUlMRUQQAhIdChlPUEVSQVRJT05fT1VUQ09NRV9VTktOT1dOEAMygwUKFVByb2Nlc3NDb250cm9sU2VydmljZRJ8CgxTcGF3blByb2Nlc3MSJy5tZW1vaC53b3Jrc3BhY2UudjEuU3Bhd25Qcm9jZXNzUmVxdWVzdBooLm1lbW9oLndvcmtzcGFjZS52MS5TcGF3blByb2Nlc3NSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ5CgpHZXRQcm9jZXNzEiUubWVtb2gud29ya3NwYWNlLnYxLkdldFByb2Nlc3NSZXF1ZXN0GiYubWVtb2gud29ya3NwYWNlLnYxLkdldFByb2Nlc3NSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ5CgtLaWxsUHJvY2VzcxImLm1lbW9oLndvcmtzcGFjZS52MS5LaWxsUHJvY2Vzc1JlcXVlc3QaJy5tZW1vaC53b3Jrc3BhY2UudjEuS2lsbFByb2Nlc3NSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ5CgpSZWFkT3V0cHV0EiUubWVtb2gud29ya3NwYWNlLnYxLlJlYWRPdXRwdXRSZXF1ZXN0GiYubWVtb2gud29ya3NwYWNlLnYxLlJlYWRPdXRwdXRSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJzCglTZW5kSW5wdXQSJC5tZW1vaC53b3Jrc3BhY2UudjEuU2VuZElucHV0UmVxdWVzdBolLm1lbW9oLndvcmtzcGFjZS52MS5TZW5kSW5wdXRSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRoGirUYAggBQkhaRmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC93b3Jrc3BhY2UvdjE7d29ya3NwYWNldjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
 
 /**
- * A process runs with pipes or an attached PTY. A reference identifies this
- * execution in its workspace. It grants no access and is never a retry key.
+ * A terminal process runs a single script inside a PTY.
  *
  * @generated from message memoh.workspace.v1.Process
  */
 export type Process = Message<"memoh.workspace.v1.Process"> & {
-  /**
-   * @generated from field: string ref = 1;
-   */
-  ref: string;
-
   /**
    * @generated from field: string workspace_id = 2;
    */
@@ -40,60 +32,32 @@ export type Process = Message<"memoh.workspace.v1.Process"> & {
   createdAt?: Timestamp | undefined;
 
   /**
-   * @generated from field: bool kill_requested = 4;
-   */
-  killRequested: boolean;
-
-  /**
-   * Absent until a final outcome is recorded. A lost outcome cannot justify a retry.
-   *
-   * @generated from field: optional memoh.workspace.v1.ProcessResult result = 5;
-   */
-  result?: ProcessResult | undefined;
-
-  /**
-   * @generated from field: optional int32 exit_code = 6;
-   */
-  exitCode?: number | undefined;
-
-  /**
-   * @generated from field: string signal = 7;
-   */
-  signal: string;
-
-  /**
-   * @generated from field: string failure_reason = 8;
-   */
-  failureReason: string;
-
-  /**
-   * @generated from field: optional int64 stdout_offset = 9;
-   */
-  stdoutOffset?: bigint | undefined;
-
-  /**
-   * @generated from field: optional int64 stderr_offset = 10;
-   */
-  stderrOffset?: bigint | undefined;
-
-  /**
-   * @generated from field: bool output_may_be_incomplete = 11;
-   */
-  outputMayBeIncomplete: boolean;
-
-  /**
-   * Present only for PTY processes. Size changes appear in the viewer stream.
-   *
-   * @generated from field: memoh.workspace.v1.TerminalSize pty_size = 12;
-   */
-  ptySize?: TerminalSize | undefined;
-
-  /**
-   * Access ended with no confirmed outcome. Do not wait for result or retry startup.
+   * Loss of access does not imply termination or invalidate a known outcome.
    *
    * @generated from field: google.protobuf.Timestamp access_revoked_at = 13;
    */
   accessRevokedAt?: Timestamp | undefined;
+
+  /**
+   * Absence means no outcome is available, not that the process is running.
+   *
+   * @generated from field: memoh.workspace.v1.ProcessOutcome outcome = 14;
+   */
+  outcome?: ProcessOutcome | undefined;
+
+  /**
+   * Execution TypeID (exec_<base32>). It grants no access and is never a retry key.
+   *
+   * @generated from field: string execution_id = 15;
+   */
+  executionId: string;
+
+  /**
+   * True only when the terminal is active and writable by the original initiator.
+   *
+   * @generated from field: bool can_input = 16;
+   */
+  canInput: boolean;
 };
 
 /**
@@ -104,6 +68,50 @@ export const ProcessSchema: GenMessage<Process> = /*@__PURE__*/
   messageDesc(file_memoh_workspace_v1_process, 0);
 
 /**
+ * @generated from message memoh.workspace.v1.ProcessOutcome
+ */
+export type ProcessOutcome = Message<"memoh.workspace.v1.ProcessOutcome"> & {
+  /**
+   * @generated from field: memoh.workspace.v1.ProcessOutcomeKind kind = 1;
+   */
+  kind: ProcessOutcomeKind;
+
+  /**
+   * @generated from field: optional int32 exit_code = 2;
+   */
+  exitCode?: number | undefined;
+
+  /**
+   * @generated from field: string signal = 3;
+   */
+  signal: string;
+
+  /**
+   * @generated from field: string failure_reason = 4;
+   */
+  failureReason: string;
+
+  /**
+   * Optional final byte length of the merged terminal output stream.
+   *
+   * @generated from field: optional int64 stdout_offset = 5;
+   */
+  stdoutOffset?: bigint | undefined;
+
+  /**
+   * @generated from field: bool output_may_be_incomplete = 7;
+   */
+  outputMayBeIncomplete: boolean;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.ProcessOutcome.
+ * Use `create(ProcessOutcomeSchema)` to create a new message.
+ */
+export const ProcessOutcomeSchema: GenMessage<ProcessOutcome> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_process, 1);
+
+/**
  * @generated from message memoh.workspace.v1.SpawnProcessRequest
  */
 export type SpawnProcessRequest = Message<"memoh.workspace.v1.SpawnProcessRequest"> & {
@@ -111,11 +119,6 @@ export type SpawnProcessRequest = Message<"memoh.workspace.v1.SpawnProcessReques
    * @generated from field: string workspace_id = 1;
    */
   workspaceId: string;
-
-  /**
-   * @generated from field: repeated string argv = 2;
-   */
-  argv: string[];
 
   /**
    * @generated from field: string dir = 3;
@@ -133,23 +136,20 @@ export type SpawnProcessRequest = Message<"memoh.workspace.v1.SpawnProcessReques
   timeoutNanos: bigint;
 
   /**
-   * One I/O mode for the entire lifetime. Omission selects pipes with closed input.
+   * Visible to all tenant members in recent execution projections. Do not include secrets.
+   * At most 120 Unicode code points, without control characters or line separators.
+   * Surrounding whitespace is trimmed. An empty label is omitted.
    *
-   * @generated from oneof memoh.workspace.v1.SpawnProcessRequest.mode
+   * @generated from field: optional string display_name = 9;
    */
-  mode: {
-    /**
-     * @generated from field: memoh.workspace.v1.PipeMode pipe = 6;
-     */
-    value: PipeMode;
-    case: "pipe";
-  } | {
-    /**
-     * @generated from field: memoh.workspace.v1.TerminalSize pty_size = 7;
-     */
-    value: TerminalSize;
-    case: "ptySize";
-  } | { case: undefined; value?: undefined };
+  displayName?: string | undefined;
+
+  /**
+   * Shell script executed inside a PTY at the fixed initial 24x80 size.
+   *
+   * @generated from field: string script = 10;
+   */
+  script: string;
 };
 
 /**
@@ -157,25 +157,6 @@ export type SpawnProcessRequest = Message<"memoh.workspace.v1.SpawnProcessReques
  * Use `create(SpawnProcessRequestSchema)` to create a new message.
  */
 export const SpawnProcessRequestSchema: GenMessage<SpawnProcessRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 1);
-
-/**
- * @generated from message memoh.workspace.v1.PipeMode
- */
-export type PipeMode = Message<"memoh.workspace.v1.PipeMode"> & {
-  /**
-   * If true, use SendInput and finish with CloseStdin.
-   *
-   * @generated from field: bool stdin = 1;
-   */
-  stdin: boolean;
-};
-
-/**
- * Describes the message memoh.workspace.v1.PipeMode.
- * Use `create(PipeModeSchema)` to create a new message.
- */
-export const PipeModeSchema: GenMessage<PipeMode> = /*@__PURE__*/
   messageDesc(file_memoh_workspace_v1_process, 2);
 
 /**
@@ -188,11 +169,11 @@ export type SpawnProcessResponse = Message<"memoh.workspace.v1.SpawnProcessRespo
   process?: Process | undefined;
 
   /**
-   * Startup may have happened. Query this reference without repeating SpawnProcess.
+   * If startup is unknown, keep any returned execution_id and never repeat SpawnProcess.
    *
-   * @generated from field: bool outcome_unknown = 2;
+   * @generated from field: memoh.workspace.v1.OperationOutcome outcome = 3;
    */
-  outcomeUnknown: boolean;
+  outcome: OperationOutcome;
 };
 
 /**
@@ -212,9 +193,9 @@ export type GetProcessRequest = Message<"memoh.workspace.v1.GetProcessRequest"> 
   workspaceId: string;
 
   /**
-   * @generated from field: string process_ref = 2;
+   * @generated from field: string execution_id = 3;
    */
-  processRef: string;
+  executionId: string;
 };
 
 /**
@@ -251,9 +232,9 @@ export type KillProcessRequest = Message<"memoh.workspace.v1.KillProcessRequest"
   workspaceId: string;
 
   /**
-   * @generated from field: string process_ref = 2;
+   * @generated from field: string execution_id = 3;
    */
-  processRef: string;
+  executionId: string;
 };
 
 /**
@@ -290,14 +271,14 @@ export type SendInputRequest = Message<"memoh.workspace.v1.SendInputRequest"> & 
   workspaceId: string;
 
   /**
-   * @generated from field: string process_ref = 2;
-   */
-  processRef: string;
-
-  /**
    * @generated from field: bytes data = 3;
    */
   data: Uint8Array;
+
+  /**
+   * @generated from field: string execution_id = 4;
+   */
+  executionId: string;
 };
 
 /**
@@ -312,11 +293,9 @@ export const SendInputRequestSchema: GenMessage<SendInputRequest> = /*@__PURE__*
  */
 export type SendInputResponse = Message<"memoh.workspace.v1.SendInputResponse"> & {
   /**
-   * OK means input accepted, FAILED means not applied, UNKNOWN must not be retried blindly.
-   *
-   * @generated from field: memoh.workspace.v1.InputOutcome outcome = 1;
+   * @generated from field: memoh.workspace.v1.OperationOutcome outcome = 2;
    */
-  outcome: InputOutcome;
+  outcome: OperationOutcome;
 };
 
 /**
@@ -325,45 +304,6 @@ export type SendInputResponse = Message<"memoh.workspace.v1.SendInputResponse"> 
  */
 export const SendInputResponseSchema: GenMessage<SendInputResponse> = /*@__PURE__*/
   messageDesc(file_memoh_workspace_v1_process, 9);
-
-/**
- * @generated from message memoh.workspace.v1.CloseStdinRequest
- */
-export type CloseStdinRequest = Message<"memoh.workspace.v1.CloseStdinRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-
-  /**
-   * @generated from field: string process_ref = 2;
-   */
-  processRef: string;
-};
-
-/**
- * Describes the message memoh.workspace.v1.CloseStdinRequest.
- * Use `create(CloseStdinRequestSchema)` to create a new message.
- */
-export const CloseStdinRequestSchema: GenMessage<CloseStdinRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 10);
-
-/**
- * @generated from message memoh.workspace.v1.CloseStdinResponse
- */
-export type CloseStdinResponse = Message<"memoh.workspace.v1.CloseStdinResponse"> & {
-  /**
-   * @generated from field: memoh.workspace.v1.InputOutcome outcome = 1;
-   */
-  outcome: InputOutcome;
-};
-
-/**
- * Describes the message memoh.workspace.v1.CloseStdinResponse.
- * Use `create(CloseStdinResponseSchema)` to create a new message.
- */
-export const CloseStdinResponseSchema: GenMessage<CloseStdinResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 11);
 
 /**
  * @generated from message memoh.workspace.v1.ReadOutputRequest
@@ -375,16 +315,6 @@ export type ReadOutputRequest = Message<"memoh.workspace.v1.ReadOutputRequest"> 
   workspaceId: string;
 
   /**
-   * @generated from field: string process_ref = 2;
-   */
-  processRef: string;
-
-  /**
-   * @generated from field: memoh.workspace.v1.OutputChannel channel = 3;
-   */
-  channel: OutputChannel;
-
-  /**
    * @generated from field: int64 byte_offset = 4;
    */
   byteOffset: bigint;
@@ -393,6 +323,11 @@ export type ReadOutputRequest = Message<"memoh.workspace.v1.ReadOutputRequest"> 
    * @generated from field: int32 max_bytes = 5;
    */
   maxBytes: number;
+
+  /**
+   * @generated from field: string execution_id = 6;
+   */
+  executionId: string;
 };
 
 /**
@@ -400,7 +335,7 @@ export type ReadOutputRequest = Message<"memoh.workspace.v1.ReadOutputRequest"> 
  * Use `create(ReadOutputRequestSchema)` to create a new message.
  */
 export const ReadOutputRequestSchema: GenMessage<ReadOutputRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 12);
+  messageDesc(file_memoh_workspace_v1_process, 10);
 
 /**
  * @generated from message memoh.workspace.v1.ReadOutputResponse
@@ -420,6 +355,14 @@ export type ReadOutputResponse = Message<"memoh.workspace.v1.ReadOutputResponse"
    * @generated from field: bool eof = 3;
    */
   eof: boolean;
+
+  /**
+   * Actual starting byte offset of data. A value greater than the requested
+   * byte_offset reports a gap that must not be treated as contiguous output.
+   *
+   * @generated from field: int64 byte_offset = 4;
+   */
+  byteOffset: bigint;
 };
 
 /**
@@ -427,181 +370,111 @@ export type ReadOutputResponse = Message<"memoh.workspace.v1.ReadOutputResponse"
  * Use `create(ReadOutputResponseSchema)` to create a new message.
  */
 export const ReadOutputResponseSchema: GenMessage<ReadOutputResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 13);
+  messageDesc(file_memoh_workspace_v1_process, 11);
 
 /**
- * Rows and columns are measured in cells, each in 1..32767.
+ * @generated from enum memoh.workspace.v1.ProcessOutcomeKind
+ */
+export enum ProcessOutcomeKind {
+  /**
+   * @generated from enum value: PROCESS_OUTCOME_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PROCESS_OUTCOME_KIND_EXITED = 1;
+   */
+  EXITED = 1,
+
+  /**
+   * @generated from enum value: PROCESS_OUTCOME_KIND_START_FAILED = 2;
+   */
+  START_FAILED = 2,
+
+  /**
+   * @generated from enum value: PROCESS_OUTCOME_KIND_KILLED = 3;
+   */
+  KILLED = 3,
+
+  /**
+   * @generated from enum value: PROCESS_OUTCOME_KIND_TIMEOUT = 4;
+   */
+  TIMEOUT = 4,
+
+  /**
+   * @generated from enum value: PROCESS_OUTCOME_KIND_DIED = 5;
+   */
+  DIED = 5,
+
+  /**
+   * The program may still be running. A verified late result from the original run can correct this outcome.
+   *
+   * @generated from enum value: PROCESS_OUTCOME_KIND_LOST = 6;
+   */
+  LOST = 6,
+
+  /**
+   * @generated from enum value: PROCESS_OUTCOME_KIND_CANCELED = 7;
+   */
+  CANCELED = 7,
+
+  /**
+   * @generated from enum value: PROCESS_OUTCOME_KIND_SIGNALED = 8;
+   */
+  SIGNALED = 8,
+}
+
+/**
+ * Describes the enum memoh.workspace.v1.ProcessOutcomeKind.
+ */
+export const ProcessOutcomeKindSchema: GenEnum<ProcessOutcomeKind> = /*@__PURE__*/
+  enumDesc(file_memoh_workspace_v1_process, 0);
+
+/**
+ * Whether a single operation took effect, independent of the process result.
  *
- * @generated from message memoh.workspace.v1.TerminalSize
+ * @generated from enum memoh.workspace.v1.OperationOutcome
  */
-export type TerminalSize = Message<"memoh.workspace.v1.TerminalSize"> & {
+export enum OperationOutcome {
   /**
-   * @generated from field: int32 rows = 1;
+   * @generated from enum value: OPERATION_OUTCOME_UNSPECIFIED = 0;
    */
-  rows: number;
+  UNSPECIFIED = 0,
 
   /**
-   * @generated from field: int32 cols = 2;
+   * @generated from enum value: OPERATION_OUTCOME_OK = 1;
    */
-  cols: number;
-};
-
-/**
- * Describes the message memoh.workspace.v1.TerminalSize.
- * Use `create(TerminalSizeSchema)` to create a new message.
- */
-export const TerminalSizeSchema: GenMessage<TerminalSize> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 14);
-
-/**
- * @generated from message memoh.workspace.v1.UpdatePtyViewerRequest
- */
-export type UpdatePtyViewerRequest = Message<"memoh.workspace.v1.UpdatePtyViewerRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
+  OK = 1,
 
   /**
-   * @generated from field: string process_ref = 2;
-   */
-  processRef: string;
-
-  /**
-   * Caller-generated UUID scoped to this principal and process.
+   * The operation was not applied.
    *
-   * @generated from field: string viewer_id = 3;
+   * @generated from enum value: OPERATION_OUTCOME_FAILED = 2;
    */
-  viewerId: string;
+  FAILED = 2,
 
   /**
-   * Use positive numbers. Advance session on attachment and seq on change.
-   * Repeat the latest update to renew. Old updates cannot replace a newer one.
+   * The operation may have taken effect. Do not retry automatically.
    *
-   * @generated from field: int64 session = 4;
+   * @generated from enum value: OPERATION_OUTCOME_UNKNOWN = 3;
    */
-  session: bigint;
-
-  /**
-   * @generated from field: int64 seq = 5;
-   */
-  seq: bigint;
-
-  /**
-   * @generated from field: bool detach = 6;
-   */
-  detach: boolean;
-
-  /**
-   * Required for an attachment, resize or renewal. Omit on detach.
-   *
-   * @generated from field: memoh.workspace.v1.TerminalSize size = 7;
-   */
-  size?: TerminalSize | undefined;
-};
+  UNKNOWN = 3,
+}
 
 /**
- * Describes the message memoh.workspace.v1.UpdatePtyViewerRequest.
- * Use `create(UpdatePtyViewerRequestSchema)` to create a new message.
+ * Describes the enum memoh.workspace.v1.OperationOutcome.
  */
-export const UpdatePtyViewerRequestSchema: GenMessage<UpdatePtyViewerRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 15);
+export const OperationOutcomeSchema: GenEnum<OperationOutcome> = /*@__PURE__*/
+  enumDesc(file_memoh_workspace_v1_process, 1);
 
 /**
- * @generated from message memoh.workspace.v1.UpdatePtyViewerResponse
+ * @generated from service memoh.workspace.v1.ProcessControlService
  */
-export type UpdatePtyViewerResponse = Message<"memoh.workspace.v1.UpdatePtyViewerResponse"> & {
-};
-
-/**
- * Describes the message memoh.workspace.v1.UpdatePtyViewerResponse.
- * Use `create(UpdatePtyViewerResponseSchema)` to create a new message.
- */
-export const UpdatePtyViewerResponseSchema: GenMessage<UpdatePtyViewerResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 16);
-
-/**
- * @generated from message memoh.workspace.v1.ReadPtyViewerRequest
- */
-export type ReadPtyViewerRequest = Message<"memoh.workspace.v1.ReadPtyViewerRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-
-  /**
-   * @generated from field: string process_ref = 2;
-   */
-  processRef: string;
-
-  /**
-   * Last applied record. Start at zero to read the initial dimensions.
-   *
-   * @generated from field: uint64 after_seq = 3;
-   */
-  afterSeq: bigint;
-};
-
-/**
- * Describes the message memoh.workspace.v1.ReadPtyViewerRequest.
- * Use `create(ReadPtyViewerRequestSchema)` to create a new message.
- */
-export const ReadPtyViewerRequestSchema: GenMessage<ReadPtyViewerRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 17);
-
-/**
- * @generated from message memoh.workspace.v1.ReadPtyViewerResponse
- */
-export type ReadPtyViewerResponse = Message<"memoh.workspace.v1.ReadPtyViewerResponse"> & {
-  /**
-   * Positive only for a new record, containing either output or size.
-   * No record and no flag means caught up on a live feed.
-   *
-   * @generated from field: uint64 seq = 1;
-   */
-  seq: bigint;
-
-  /**
-   * @generated from field: bytes output = 2;
-   */
-  output: Uint8Array;
-
-  /**
-   * @generated from field: memoh.workspace.v1.TerminalSize size = 3;
-   */
-  size?: TerminalSize | undefined;
-
-  /**
-   * The feed ended. Read GetProcess for the authoritative result.
-   *
-   * @generated from field: bool eof = 4;
-   */
-  eof: boolean;
-
-  /**
-   * The next record is no longer retained. Never skip a gap or treat raw
-   * bytes as a screen snapshot.
-   *
-   * @generated from field: bool snapshot_required = 5;
-   */
-  snapshotRequired: boolean;
-};
-
-/**
- * Describes the message memoh.workspace.v1.ReadPtyViewerResponse.
- * Use `create(ReadPtyViewerResponseSchema)` to create a new message.
- */
-export const ReadPtyViewerResponseSchema: GenMessage<ReadPtyViewerResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 18);
-
-/**
- * @generated from service memoh.workspace.v1.ProcessService
- */
-export const ProcessService: GenService<{
+export const ProcessControlService: GenService<{
   /**
    * Never repeat startup on timeout, disconnection or an unconfirmed outcome.
    *
-   * @generated from rpc memoh.workspace.v1.ProcessService.SpawnProcess
+   * @generated from rpc memoh.workspace.v1.ProcessControlService.SpawnProcess
    */
   spawnProcess: {
     methodKind: "unary";
@@ -609,7 +482,7 @@ export const ProcessService: GenService<{
     output: typeof SpawnProcessResponseSchema;
   },
   /**
-   * @generated from rpc memoh.workspace.v1.ProcessService.GetProcess
+   * @generated from rpc memoh.workspace.v1.ProcessControlService.GetProcess
    */
   getProcess: {
     methodKind: "unary";
@@ -617,7 +490,7 @@ export const ProcessService: GenService<{
     output: typeof GetProcessResponseSchema;
   },
   /**
-   * @generated from rpc memoh.workspace.v1.ProcessService.KillProcess
+   * @generated from rpc memoh.workspace.v1.ProcessControlService.KillProcess
    */
   killProcess: {
     methodKind: "unary";
@@ -625,7 +498,7 @@ export const ProcessService: GenService<{
     output: typeof KillProcessResponseSchema;
   },
   /**
-   * @generated from rpc memoh.workspace.v1.ProcessService.ReadOutput
+   * @generated from rpc memoh.workspace.v1.ProcessControlService.ReadOutput
    */
   readOutput: {
     methodKind: "unary";
@@ -633,36 +506,12 @@ export const ProcessService: GenService<{
     output: typeof ReadOutputResponseSchema;
   },
   /**
-   * @generated from rpc memoh.workspace.v1.ProcessService.SendInput
+   * @generated from rpc memoh.workspace.v1.ProcessControlService.SendInput
    */
   sendInput: {
     methodKind: "unary";
     input: typeof SendInputRequestSchema;
     output: typeof SendInputResponseSchema;
-  },
-  /**
-   * @generated from rpc memoh.workspace.v1.ProcessService.CloseStdin
-   */
-  closeStdin: {
-    methodKind: "unary";
-    input: typeof CloseStdinRequestSchema;
-    output: typeof CloseStdinResponseSchema;
-  },
-  /**
-   * @generated from rpc memoh.workspace.v1.ProcessService.UpdatePtyViewer
-   */
-  updatePtyViewer: {
-    methodKind: "unary";
-    input: typeof UpdatePtyViewerRequestSchema;
-    output: typeof UpdatePtyViewerResponseSchema;
-  },
-  /**
-   * @generated from rpc memoh.workspace.v1.ProcessService.ReadPtyViewer
-   */
-  readPtyViewer: {
-    methodKind: "unary";
-    input: typeof ReadPtyViewerRequestSchema;
-    output: typeof ReadPtyViewerResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_memoh_workspace_v1_process, 0);

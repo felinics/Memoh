@@ -170,7 +170,8 @@ func stepAwaitCall(callID, argsJSON string, siblings ...string) scriptedModelSte
 	return stepOutput(llm.FinishReasonToolCalls, events...)
 }
 
-func stepToolCall(callID, name, argsJSON string) scriptedModelStep {
+func stepToolCall(callID, argsJSON string) scriptedModelStep {
+	const name = "spawn_terminal"
 	text := "calling " + name
 	return stepOutput(llm.FinishReasonToolCalls, llm.TextDeltaEvent{Text: text},
 		llm.OutputItemEvent{Item: llm.MessageItem{ID: "msg_" + callID, Role: llm.RoleAssistant, Phase: llm.MessagePhaseCommentary, Text: text}},
@@ -1484,7 +1485,7 @@ func TestAwaitRunnerJoinedBudgetAndStream(t *testing.T) {
 		t.Run(fmt.Sprintf("takeover=%t", takeover), func(t *testing.T) {
 			ctx, conv := t.Context(), uuid.NewV7().String()
 			limits := runner.WithTurnLimits(2, 16)
-			first, started, resume := pausedOutput(t, stepToolCall("one", "spawn_terminal", `{"cmd":"echo one"}`))
+			first, started, resume := pausedOutput(t, stepToolCall("one", `{"cmd":"echo one"}`))
 			paused := make(chan struct{})
 			models := newScriptedModelResolver()
 			second := func(c context.Context, req llm.StreamRequest, emit func(llm.StreamEvent) error) (llm.StreamResult, error) {
@@ -1497,7 +1498,7 @@ func TestAwaitRunnerJoinedBudgetAndStream(t *testing.T) {
 						return bind.Err()
 					}))
 				}
-				return stepToolCall("two", "spawn_terminal", `{"cmd":"echo two"}`)(c, req, emit)
+				return stepToolCall("two", `{"cmd":"echo two"}`)(c, req, emit)
 			}
 			models.steps = []scriptedModelStep{first, second, stepFinalText("done")}
 			h := newTestAwaitHarness(t, models, nil, limits)
@@ -1508,7 +1509,7 @@ func TestAwaitRunnerJoinedBudgetAndStream(t *testing.T) {
 			resume()
 			if takeover {
 				awaitBarrier(t, paused)
-				h.startRunnerWithTestClock(ctx, newScriptedModelResolver(stepToolCall("three", "spawn_terminal", `{"cmd":"echo three"}`), stepFinalText("over budget")), limits)
+				h.startRunnerWithTestClock(ctx, newScriptedModelResolver(stepToolCall("three", `{"cmd":"echo three"}`), stepFinalText("over budget")), limits)
 			}
 			var indices []int32
 			pending, completed := map[string]int32{}, map[string]int32{}

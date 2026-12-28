@@ -194,12 +194,12 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 	totpKey := resolved.IAM.TOTPEncryptionKey.ExposeSecret()
 	otpPepper := resolved.IAM.OTPPepper.ExposeSecret()
 	cursorKey := resolved.Security.PaginationCursor.EncryptionKey.ExposeSecret()
-	wsRefKey := resolved.Security.WorkspaceProcessRef.EncryptionKey.ExposeSecret()
-	if len(totpKey) < 32 || len(otpPepper) < 32 || len(cursorKey) < 32 || len(wsRefKey) < 32 {
-		t.Fatalf("expected >=32 char derived sub-keys, got totp=%d otp=%d cursor=%d ws=%d", len(totpKey), len(otpPepper), len(cursorKey), len(wsRefKey))
+	forwardingKey := resolved.Security.WorkspaceForwarding.EncryptionKey.ExposeSecret()
+	if len(totpKey) < 32 || len(otpPepper) < 32 || len(cursorKey) < 32 || len(forwardingKey) < 32 {
+		t.Fatalf("expected >=32 char derived sub-keys, got totp=%d otp=%d cursor=%d ws=%d", len(totpKey), len(otpPepper), len(cursorKey), len(forwardingKey))
 	}
-	if totpKey == otpPepper || totpKey == cursorKey || otpPepper == cursorKey || wsRefKey == cursorKey || wsRefKey == totpKey || wsRefKey == otpPepper ||
-		totpKey == master || otpPepper == master || cursorKey == master || wsRefKey == master {
+	if totpKey == otpPepper || totpKey == cursorKey || otpPepper == cursorKey || forwardingKey == cursorKey || forwardingKey == totpKey || forwardingKey == otpPepper ||
+		totpKey == master || otpPepper == master || cursorKey == master || forwardingKey == master {
 		t.Fatal("derived sub-keys must be domain-separated and distinct from master secret")
 	}
 
@@ -213,7 +213,7 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 	if resolvedPadded.IAM.TOTPEncryptionKey.ExposeSecret() != totpKey ||
 		resolvedPadded.IAM.OTPPepper.ExposeSecret() != otpPepper ||
 		resolvedPadded.Security.PaginationCursor.EncryptionKey.ExposeSecret() != cursorKey ||
-		resolvedPadded.Security.WorkspaceProcessRef.EncryptionKey.ExposeSecret() != wsRefKey {
+		resolvedPadded.Security.WorkspaceForwarding.EncryptionKey.ExposeSecret() != forwardingKey {
 		t.Fatal("expected trimmed security.secret_key to derive identical HKDF sub-keys")
 	}
 
@@ -222,7 +222,7 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 	explicit.IAM.TOTPEncryptionKey = config.NewSecret("explicit-totp-rotation-key-minimum-32-chars")
 	explicit.IAM.OTPPepper = config.NewSecret("explicit-otp-pepper-minimum-16-chars")
 	explicit.Security.PaginationCursor.EncryptionKey = config.NewSecret("explicit-cursor-rotation-key-32-chars")
-	explicit.Security.WorkspaceProcessRef.EncryptionKey = config.NewSecret("explicit-workspace-ref-key-minimum-32b")
+	explicit.Security.WorkspaceForwarding.EncryptionKey = config.NewSecret("explicit-workspace-forwarding-key-minimum-32b")
 	resolvedExplicit, err := explicit.ResolveSecurityDefaults()
 	if err != nil {
 		t.Fatalf("ResolveSecurityDefaults(explicit): %v", err)
@@ -236,8 +236,8 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 	if resolvedExplicit.Security.PaginationCursor.EncryptionKey.ExposeSecret() != "explicit-cursor-rotation-key-32-chars" {
 		t.Fatal("explicit pagination_cursor.encryption_key was overwritten by derived key")
 	}
-	if resolvedExplicit.Security.WorkspaceProcessRef.EncryptionKey.ExposeSecret() != "explicit-workspace-ref-key-minimum-32b" {
-		t.Fatal("explicit workspace_process_ref.encryption_key was overwritten by derived key")
+	if resolvedExplicit.Security.WorkspaceForwarding.EncryptionKey.ExposeSecret() != "explicit-workspace-forwarding-key-minimum-32b" {
+		t.Fatal("explicit workspace_forwarding.encryption_key was overwritten by derived key")
 	}
 
 	// Verify API & Worker assembly emit structured HKDF derivation key names without leaking any secret material.
@@ -270,14 +270,14 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 		"iam.totp_encryption_key",
 		"iam.otp_pepper",
 		"security.pagination_cursor.encryption_key",
-		"security.workspace_process_ref.encryption_key",
+		"security.workspace_forwarding.encryption_key",
 		"bootstrap_rate_limiter_fallback",
 	} {
 		if !strings.Contains(logged, want) {
 			t.Fatalf("expected startup log to contain %q, got: %s", want, logged)
 		}
 	}
-	for _, forbidden := range []string{master, totpKey, otpPepper, cursorKey, wsRefKey} {
+	for _, forbidden := range []string{master, totpKey, otpPepper, cursorKey, forwardingKey} {
 		if strings.Contains(logged, forbidden) {
 			t.Fatalf("startup log leaked secret material: %s", logged)
 		}
@@ -319,6 +319,67 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 	strictCfg.Security.TransportMode = TransportModeStrictTLS
 	if err := strictCfg.Validate(); err == nil || !strings.Contains(err.Error(), "must require TLS") {
 		t.Fatalf("expected strict_tls to reject sslmode=disable and plain HTTP URLs, got %v", err)
+	}
+}
+
+func TestStandaloneWorkspaceWithoutForwardingKey(t *testing.T) {
+	t.Parallel()
+	cfg := StandaloneConfig{AllInOneConfig: loadHardenedNonDevAllInOneConfig(t)}
+	cfg.Workspace.EnabledTenantIDs = []string{iampub.NewTenantID().String()}
+	if !cfg.Security.SecretKey.IsEmpty() || cfg.Security.WorkspaceForwarding.IsConfigured() {
+		t.Fatal("expected neither a master secret nor a forwarding key")
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	asm, err := AssembleStandalone(cfg, InfraDeps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+	if asm.Workspace == nil {
+		t.Fatal("standalone assembly omitted the workspace module")
+	}
+}
+
+func TestWorkspaceForwardingKeyRotation(t *testing.T) {
+	t.Parallel()
+	cfg := loadHardenedNonDevAllInOneConfig(t)
+	keys := &cfg.Security.WorkspaceForwarding
+	keys.EncryptionKey = config.NewSecret(uuid.NewV7().String())
+	original, err := keys.BuildKeyring()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const purpose = "workspace.forward:test"
+	sealed, err := original.Encrypt(purpose, []byte("request"), "connection")
+	if err != nil || sealed.Kid != "v1" {
+		t.Fatalf("seal before rotation: kid=%q, err=%v", sealed.Kid, err)
+	}
+	keys.PreviousKeys = map[string]config.Secret{"v1": keys.EncryptionKey}
+	keys.KeyID = "v2"
+	keys.EncryptionKey = config.NewSecret(uuid.NewV7().String())
+	if validateErr := cfg.Validate(); validateErr != nil {
+		t.Fatal(validateErr)
+	}
+	rotated, err := keys.BuildKeyring()
+	if err != nil || rotated.CurrentID() != "v2" {
+		t.Fatalf("activate new forwarding key: %v", err)
+	}
+	if got, err := rotated.Decrypt(purpose, sealed, "connection"); err != nil || string(got) != "request" {
+		t.Fatalf("open in-flight request after rotation: %v", err)
+	}
+	if _, err := rotated.Decrypt(purpose, sealed, "other connection"); err == nil {
+		t.Fatal("rotation allowed delivery to another connection")
+	}
+	keys.PreviousKeys["v1"] = config.NewSecret("dev-only-previous-forwarding-key-32-chars")
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "security.workspace_forwarding: previous_keys") {
+		t.Fatalf("production accepted a weak previous key: %v", err)
+	}
+	keys.PreviousKeys = nil
+	keys.EncryptionKey = config.NewSecret("short")
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "security.workspace_forwarding: encryption_key") {
+		t.Fatalf("production accepted a short active key: %v", err)
 	}
 }
 

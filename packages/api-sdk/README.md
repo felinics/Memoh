@@ -56,9 +56,48 @@ const tenantClient = createClient(TenantService, transport);
 
 Consumers using `@connectrpc/connect-query` can pass the same `transport` to `TransportProvider`, `createQueryOptions`, `useQuery`, and `useMutation`. If you prefer eager initialization without dynamic imports, import `createErrorTracker` or `initErrorTracker` directly from `@memoh/api-sdk/error-tracking`.
 
+### Session streams
+
+Use `AgentChatService` for commands and `AgentObservationService` for unary conversation queries. Create a separate `createClient(AgentStreamService, transport)` on the same customer origin. Use `watchTurn` for turn output and `observe` for conversation state. Do not retry either stream on a unary service.
+
+Only the first chat input can specify `workspaceId` and an optional `workingDirectory`. Use the user's selection, never a model-supplied target. A binding does not grant execution rights. You can open a terminal without starting a chat.
+
+### Workspace terminals
+
+Use `WorkspaceService` for registrations and `MachineCredentialService` for user machine credentials.
+All active team members share the team's workspaces. Workspace requests require `workspace:use`. A token or API key must also include this scope for methods that accept it.
+
+Check `workspace.lifecycle` and `workspace.environment?.availability` separately. You can select any registered workspace for chat, even when it is offline.
+
+Use `createClient(ProcessControlService, transport)` for unary terminal operations (`SpawnProcess`, `GetProcess`, `KillProcess`, `SendInput`, `ReadOutput`). In split deployments, route this entire service to the connector. Match the SDK to the server release. Never retry on another route.
+
+Keep `workspaceId` and `executionId` (`execution_id` on the wire) for one command attempt. Treat the `exec_` TypeID as opaque. Never substitute a Link reference or system PID. IDs grant no access and are not retry keys.
+
+Use `ExecutionService.ListExecutions` and `GetExecution` to inspect recent projections and known results. Summaries omit the command text, environment, working directory, input, output, and historical logs.
+
+Set `displayName` only for a short, public label. Everyone on the team can see it. Omit sensitive data. The server never derives a name from the script.
+
+The server records an initiator for every execution. Summaries include `initiatorId` for commands started from a user session, but omit it for personal access tokens and tenant API keys. Never substitute the token owner or key issuer.
+
+Each `SpawnProcessRequest` runs a single `script` inside a PTY at the fixed initial 24x80 size. Disable retries and keep `OperationOutcome` separate from `ProcessOutcomeKind` and `ExecutionPhase`.
+
+| Start response or error | Client action |
+| --- | --- |
+| `OperationOutcome.OK` | Check `process.workspaceId` and retain `process.executionId`. A confirmed start does not mean the program is still running. |
+| `workspace.start_failed` RPC error | Report a launch failure. Do not expect `OperationOutcome.FAILED` in a successful start response. Report other explicit rejections, such as denied access, separately. |
+| `OperationOutcome.UNKNOWN`, `workspace.outcome_unknown` or a lost reply | Never retry the start. Keep any valid `process.executionId` for the original workspace and check `GetProcess`. Without an ID, verify the command's effects. |
+
+`ProcessOutcomeKind.LOST` means the result is unknown, not that the process exited. A verified late result from the original run can correct it.
+
+`Process.canInput` is true only while the terminal is active and writable by the original initiator. Reading output or requesting a stop does not grant input access. `ProcessOutcome.stdoutOffset` is the optional final byte length of the merged output stream.
+
+Read merged terminal output with `ReadOutput` using `byteOffset` and `maxBytes`. `ReadOutputResponse.byteOffset` reports the actual starting offset of `data`; a value greater than the requested `byteOffset` indicates a gap and must not be treated as contiguous output.
+
+`ToolService.Run` (`POST /memoh.workspace.v1.ToolService/Run`) is a restricted connector and combined-host endpoint invoked directly by running terminals with `Bearer wt_<rawURLBase64>`. Disable redirects and automatic retries. Ordinary customer credentials and workspace machine credentials must never hold `workspace:tool`.
+
 ## Subpath Entrypoints by Plane
 
-- `@memoh/api-sdk` (default `"."`): Customer/public services (`SiteService`, `AuthService`, `AccountService`, `TenantService`, `CredentialService`, `NotificationService`, `WorkspaceService`, `ProcessService` under `memoh.*.v1`), error normalization, stale-chunk reload recovery, and error-tracking helpers (`SAFE_UI_QUERY_KEYS`, `createLazyErrorTracker`, `createErrorTrackingInterceptor`, `createReactRootErrorHandlers`, `resolveSafeSentryTunnel`, `scrubErrorEvent`, `scrubBreadcrumb`, `scrubReplayEvent`, `scrubReplayRecordingEvent`). Never re-exports internal H2C services, the daemon link protocol (`memoh.workspace.link.v1`), browser Sentry runtime, or Session Replay into default bundles.
+- `@memoh/api-sdk` (default `"."`): Customer services, including [session streams](#session-streams) and [workspace terminals](#workspace-terminals), error normalization, stale-chunk reload recovery, and error-tracking helpers (`SAFE_UI_QUERY_KEYS`, `createLazyErrorTracker`, `createErrorTrackingInterceptor`, `createReactRootErrorHandlers`, `resolveSafeSentryTunnel`, `scrubErrorEvent`, `scrubBreadcrumb`, `scrubReplayEvent`, `scrubReplayRecordingEvent`). Never re-exports internal services such as Workspace Operations, the daemon link protocol (`memoh.workspace.link.v1`), inter-server forwarding, browser Sentry runtime, or Session Replay into default bundles.
 - `@memoh/api-sdk/errors`: Zero-runtime-SDK error normalization (`MemohApiError`, `parseApiError`, `parseHttpResponseError`, `partitionFieldViolations`, retry helpers).
 - `@memoh/api-sdk/internal`: Internal H2C service descriptors (`AuthzService` under `memoh.iam.authz.v1`) for trusted server/BFF TypeScript consumers (`:19090`).
 - `@memoh/api-sdk/build-options`: Zero-dependency Vite build helpers (`MEMOH_VITE_SOURCEMAP_BUILD_OPTIONS`, `MEMOH_SENTRY_BUNDLE_DEFINES`, `createMemohSentryBundleDefines`) safe to import directly inside `vite.config.ts`.

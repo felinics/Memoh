@@ -10,7 +10,8 @@ import (
 
 // Config defines workspace domain configuration.
 type Config struct {
-	EnabledTenantIDs []string `json:"enabled_tenant_ids,omitzero" doc:"Tenant IDs allowed to use workspaces on a standalone server; empty disables access"`
+	EnabledTenantIDs     []string `json:"enabled_tenant_ids,omitzero" doc:"Tenant IDs allowed to use workspaces on a standalone server; empty disables access"`
+	MinimumClientRelease uint64   `json:"minimum_client_release,omitzero" doc:"Minimum release for user machine clients; zero disables upgrade requests"`
 }
 
 // DefaultConfig returns workspace defaults.

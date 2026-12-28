@@ -204,10 +204,12 @@ func TestOperatorMemberRPC(t *testing.T) {
 	t.Parallel()
 	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse, public.PermProvidersRead)
 	api, gate, start, prompt := openOperator(t, ac)
-	srv := rpckittest.NewEdgeServer(t, api.RegisterPublic, rpckittest.WithStaticAuth(ac))
+	srv := rpckittest.NewEdgeServer(t, api.RegisterBusiness, rpckittest.WithStaticAuth(ac))
+	connector := rpckittest.NewEdgeServer(t, api.RegisterStreams, rpckittest.WithStaticAuth(ac))
 	client := srv.ConnectClient()
 	chat := agentsessionv1connect.NewAgentChatServiceClient(client)
 	observer := agentsessionv1connect.NewAgentObservationServiceClient(client)
+	streams := agentsessionv1connect.NewAgentStreamServiceClient(connector.ConnectClient())
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	conversation := uuid.NewV7().String()
@@ -225,7 +227,7 @@ func TestOperatorMemberRPC(t *testing.T) {
 	}}})
 	start()
 	close(gate.ack)
-	states, err := observer.Observe(ctx, &pb.ObserveRequest{ConversationId: conversation})
+	states, err := streams.Observe(ctx, &pb.ObserveRequest{ConversationId: conversation})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +254,7 @@ func TestOperatorMemberRPC(t *testing.T) {
 	// reading through different command IDs and resuming at the final offset.
 	watch := func(id, after string) (*pb.WatchTurnResponse, string) {
 		t.Helper()
-		stream, openErr := chat.WatchTurn(ctx, &pb.WatchTurnRequest{ConversationId: conversation, MessageId: id, AfterOffset: after})
+		stream, openErr := streams.WatchTurn(ctx, &pb.WatchTurnRequest{ConversationId: conversation, MessageId: id, AfterOffset: after})
 		if openErr != nil {
 			t.Fatal(openErr)
 		}
@@ -344,7 +346,8 @@ func TestOperatorStopBeforeAck(t *testing.T) {
 	if !hasErrCode(err, apperr.CodeRPCCanceled) || result.CompletedTurnClock != nil {
 		t.Fatalf("stop settlement: %+v, %v", result, err)
 	}
-	stream, err := client.WatchTurn(ctx, &pb.WatchTurnRequest{ConversationId: conversation, MessageId: id})
+	streams := agentsessionv1connect.NewAgentStreamServiceClient(srv.ConnectClient())
+	stream, err := streams.WatchTurn(ctx, &pb.WatchTurnRequest{ConversationId: conversation, MessageId: id})
 	if err != nil {
 		t.Fatal(err)
 	}

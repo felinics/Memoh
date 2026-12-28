@@ -18,6 +18,7 @@ type AgentSession struct {
 	TurnOpen               bool
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	PendingDispatchSource  *string
 	LeaseTokenHash         string
 	ActorID                *uuid.UUID
 	ConversationID         *uuid.UUID

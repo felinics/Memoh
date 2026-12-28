@@ -13,6 +13,6 @@ import (
 
 func TestWorkspaceFeatureIsDisabledByDefault(t *testing.T) {
 	svc := registry.New(registry.Dependencies{Base: shared.New(shared.Deps{Flags: flags.NewStore(nil, nil)})})
-	_, err := svc.CreateWorkspace(t.Context(), registry.CreateWorkspaceInput{TenantID: uuid.NewV7(), Name: "disabled"})
+	_, err := svc.RegisterMachine(t.Context(), registry.RegisterMachineInput{TenantID: uuid.NewV7(), Name: "disabled"})
 	_ = apperrtest.RequireCode(t, err, public.CodeFeatureBlocked)
 }

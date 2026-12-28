@@ -544,8 +544,12 @@ type ChatInput struct {
 	Model           string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	ReasoningEffort *string                `protobuf:"bytes,4,opt,name=reasoning_effort,json=reasoningEffort,proto3,oneof" json:"reasoning_effort,omitempty"`
 	ServiceTier     *string                `protobuf:"bytes,5,opt,name=service_tier,json=serviceTier,proto3,oneof" json:"service_tier,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Only the first input can bind a workspace. Each operation still requires authorization.
+	WorkspaceId *string `protobuf:"bytes,6,opt,name=workspace_id,json=workspaceId,proto3,oneof" json:"workspace_id,omitempty"`
+	// Only valid with workspace_id on the first input. Defaults to ".".
+	WorkingDirectory *string `protobuf:"bytes,7,opt,name=working_directory,json=workingDirectory,proto3,oneof" json:"working_directory,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ChatInput) Reset() {
@@ -609,6 +613,20 @@ func (x *ChatInput) GetReasoningEffort() string {
 func (x *ChatInput) GetServiceTier() string {
 	if x != nil && x.ServiceTier != nil {
 		return *x.ServiceTier
+	}
+	return ""
+}
+
+func (x *ChatInput) GetWorkspaceId() string {
+	if x != nil && x.WorkspaceId != nil {
+		return *x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ChatInput) GetWorkingDirectory() string {
+	if x != nil && x.WorkingDirectory != nil {
+		return *x.WorkingDirectory
 	}
 	return ""
 }
@@ -2352,16 +2370,20 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x15SubmitControlResponse\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x02 \x01(\tR\tmessageId\"\xd4\x01\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\"\xd5\x02\n" +
 	"\tChatInput\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x1f\n" +
 	"\vprovider_id\x18\x02 \x01(\tR\n" +
 	"providerId\x12\x14\n" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12.\n" +
 	"\x10reasoning_effort\x18\x04 \x01(\tH\x00R\x0freasoningEffort\x88\x01\x01\x12&\n" +
-	"\fservice_tier\x18\x05 \x01(\tH\x01R\vserviceTier\x88\x01\x01B\x13\n" +
+	"\fservice_tier\x18\x05 \x01(\tH\x01R\vserviceTier\x88\x01\x01\x12&\n" +
+	"\fworkspace_id\x18\x06 \x01(\tH\x02R\vworkspaceId\x88\x01\x01\x120\n" +
+	"\x11working_directory\x18\a \x01(\tH\x03R\x10workingDirectory\x88\x01\x01B\x13\n" +
 	"\x11_reasoning_effortB\x0f\n" +
-	"\r_service_tier\"\f\n" +
+	"\r_service_tierB\x0f\n" +
+	"\r_workspace_idB\x14\n" +
+	"\x12_working_directory\"\f\n" +
 	"\n" +
 	"ChatResume\"\xbf\x02\n" +
 	"\n" +
@@ -2539,10 +2561,9 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x1cCHAT_OUTCOME_UPSTREAM_FAILED\x10\t\x12\x1e\n" +
 	"\x1aCHAT_OUTCOME_REQUEST_LIMIT\x10\n" +
 	"\x12\x1b\n" +
-	"\x17CHAT_OUTCOME_TOOL_LIMIT\x10\v2\xcf\x05\n" +
+	"\x17CHAT_OUTCOME_TOOL_LIMIT\x10\v2\xc8\x04\n" +
 	"\x10AgentChatService\x12\x8b\x01\n" +
-	"\rSubmitControl\x12+.memoh.agentsession.v1.SubmitControlRequest\x1a,.memoh.agentsession.v1.SubmitControlResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x12\x84\x01\n" +
-	"\tWatchTurn\x12'.memoh.agentsession.v1.WatchTurnRequest\x1a(.memoh.agentsession.v1.WatchTurnResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x010\x01\x12|\n" +
+	"\rSubmitControl\x12+.memoh.agentsession.v1.SubmitControlRequest\x1a,.memoh.agentsession.v1.SubmitControlResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x12|\n" +
 	"\bStopTurn\x12&.memoh.agentsession.v1.StopTurnRequest\x1a'.memoh.agentsession.v1.StopTurnResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x12\x94\x01\n" +
 	"\x0fGetConversation\x12-.memoh.agentsession.v1.GetConversationRequest\x1a..memoh.agentsession.v1.GetConversationResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\x88\x01\n" +
 	"\vGetChatWork\x12).memoh.agentsession.v1.GetChatWorkRequest\x1a*.memoh.agentsession.v1.GetChatWorkResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
@@ -2622,17 +2643,15 @@ var file_memoh_agentsession_v1_chat_proto_depIdxs = []int32{
 	24, // 27: memoh.agentsession.v1.ChatItem.work:type_name -> memoh.agentsession.v1.ChatWorkGroup
 	27, // 28: memoh.agentsession.v1.ChatTool.timeout_at:type_name -> google.protobuf.Timestamp
 	5,  // 29: memoh.agentsession.v1.AgentChatService.SubmitControl:input_type -> memoh.agentsession.v1.SubmitControlRequest
-	1,  // 30: memoh.agentsession.v1.AgentChatService.WatchTurn:input_type -> memoh.agentsession.v1.WatchTurnRequest
-	3,  // 31: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
-	15, // 32: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
-	21, // 33: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
-	6,  // 34: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
-	13, // 35: memoh.agentsession.v1.AgentChatService.WatchTurn:output_type -> memoh.agentsession.v1.WatchTurnResponse
-	4,  // 36: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
-	16, // 37: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
-	22, // 38: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
-	34, // [34:39] is the sub-list for method output_type
-	29, // [29:34] is the sub-list for method input_type
+	3,  // 30: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
+	15, // 31: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
+	21, // 32: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
+	6,  // 33: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
+	4,  // 34: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
+	16, // 35: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
+	22, // 36: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
+	33, // [33:37] is the sub-list for method output_type
+	29, // [29:33] is the sub-list for method input_type
 	29, // [29:29] is the sub-list for extension type_name
 	29, // [29:29] is the sub-list for extension extendee
 	0,  // [0:29] is the sub-list for field type_name

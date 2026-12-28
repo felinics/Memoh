@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
@@ -27,6 +28,9 @@ func EncodeFrame(event op.Event) ([]byte, error) {
 	case op.ReasoningDelta:
 		item.BaseIndex, item.OutputIndex, item.Reasoning = content.RequestBaseCommitIndex, content.OutputIndex, content.Text
 	case op.Tool:
+		if domain.ToolKind(content.Name).HistoryOnlyArguments() {
+			content.ArgumentsJSON = ""
+		}
 		item.Tool = &content
 	case op.RequestCommitted:
 	default:

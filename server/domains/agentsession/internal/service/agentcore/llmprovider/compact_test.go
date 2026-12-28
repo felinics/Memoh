@@ -281,7 +281,7 @@ func TestFinalSummaryReplayBudget(t *testing.T) {
 		},
 		Owner: &agentcore.Turn{},
 	}
-	s.Owner.Spec.Tools = []llm.ToolDefinition{{Name: "read", Description: "read a file"}}
+	s.tools = []llm.ToolDefinition{{Name: "read", Description: "read a file"}}
 	w := replayWindow{processed: 2, items: []llm.InputItem{
 		llm.MessageItem{Role: llm.RoleUser, Text: strings.Repeat("past", 128)},
 		llm.MessageItem{Role: llm.RoleAssistant, Text: "done"},
@@ -292,7 +292,7 @@ func TestFinalSummaryReplayBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixed := estimateText(s.prompt) + estimateTools(s.Owner.Spec.Tools) + 64 + estimateItem(w.items[2]) + wrapper + 1
+	fixed := estimateText(s.prompt) + estimateTools(s.tools) + 64 + estimateItem(w.items[2]) + wrapper + 1
 	s.profile.Model.ContextWindow = new(fixed + 15)
 	auto := compactOptions{resume: true, automatic: true}
 	if _, shortErr := s.prepareSummary(w, target, auto); !errors.Is(shortErr, errNoCompactableHistory) {

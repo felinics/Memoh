@@ -20,3 +20,10 @@ func lockFile(file *os.File) error {
 	}
 	return nil
 }
+
+func unlockFile(file *os.File) error {
+	if err := windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, &windows.Overlapped{}); err != nil {
+		return fmt.Errorf("statelock: unlock: %w", err)
+	}
+	return nil
+}

@@ -439,7 +439,7 @@ func (s *step) prefixDigest() string {
 		write(cwd.EnvironmentID)
 		write(cwd.Path)
 	}
-	for _, tool := range s.Owner.Spec.Tools {
+	for _, tool := range s.tools {
 		write(tool.Name)
 		write(tool.Description)
 		write(string(tool.Parameters))

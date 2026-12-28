@@ -31,11 +31,11 @@ func BindReplay(ctx context.Context, s *agentcore.Snapshot, settings domain.LlmS
 	if _, err := t.bind(ctx, settings.Model); err != nil {
 		return nil, err
 	}
-	req := t.streamRequest(nil, "")
-	if err := client.EnforceStreamModelCapabilities(t.profile.Protocol, t.profile.Model, &req); err != nil {
+	if err := t.loadPrefix(ctx, s.Settings.Cwd, true); err != nil {
 		return nil, err
 	}
-	if err := t.loadPrefix(ctx); err != nil {
+	req := t.streamRequest(nil, "")
+	if err := client.EnforceStreamModelCapabilities(t.profile.Protocol, t.profile.Model, &req); err != nil {
 		return nil, err
 	}
 	return r, nil

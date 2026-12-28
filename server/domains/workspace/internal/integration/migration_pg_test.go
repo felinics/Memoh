@@ -1,9 +1,6 @@
 package integration_test
 
 import (
-	"context"
-	"database/sql"
-	"strings"
 	"testing"
 	"uuid"
 
@@ -13,19 +10,14 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/felinics/memoh/v2/server/db/migrations"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
-	"github.com/felinics/memoh/v2/server/domains/workspace/public"
-	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
-	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
-	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 )
 
-func TestTerminalMigrationDownAndUpOnPostgres(t *testing.T) {
-	dbtest.RequirePostgres(t)
-	database := workspaceCluster.NewDatabase(t)
+// Exercise the full migration order on a fresh database, before any tenant writes.
+func TestWorkspaceMigrationRoundTripOnPostgres(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := workspaceCluster.NewEmptyDatabase(t)
 	connConfig, err := pgx.ParseConfig(database.Migrator)
 	if err != nil {
 		t.Fatalf("ParseConfig: %v", err)
@@ -36,58 +28,81 @@ func TestTerminalMigrationDownAndUpOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
-	if _, err := provider.DownTo(t.Context(), 0); err != nil {
+	if _, err = provider.Up(ctx); err != nil {
+		t.Fatalf("initial Up: %v", err)
+	}
+	if _, err = provider.DownTo(ctx, 0); err != nil {
 		t.Fatalf("DownTo(0): %v", err)
 	}
-	if _, err := provider.Up(t.Context()); err != nil {
-		t.Fatalf("Up after down: %v", err)
+	var absent bool
+	if err = sqlDB.QueryRowContext(ctx, `SELECT to_regclass('public.ws_workspaces') IS NULL`).Scan(&absent); err != nil || !absent {
+		t.Fatalf("workspace registration table absent after Down=%t: %v", absent, err)
 	}
-
-	var coreVersion int64
-	for _, src := range provider.ListSources() {
-		if strings.HasSuffix(src.Path, "_workspace_core.sql") {
-			coreVersion = src.Version
-			break
-		}
-	}
-	if coreVersion == 0 {
-		t.Fatal("workspace core migration not found")
-	}
-	if _, err := provider.ApplyVersion(t.Context(), coreVersion, false); err != nil {
-		t.Fatalf("Down workspace core migration: %v", err)
-	}
-	var regclass sql.NullString
-	if err := sqlDB.QueryRowContext(t.Context(), `SELECT to_regclass('public.ws_workspaces')::text`).Scan(&regclass); err != nil || regclass.Valid {
-		t.Fatalf("expected public.ws_workspaces to be dropped after Down, got valid=%t err=%v", regclass.Valid, err)
-	}
-	if _, err := provider.Up(t.Context()); err != nil {
-		t.Fatalf("Up workspace core migration: %v", err)
+	if _, err = provider.Up(ctx); err != nil {
+		t.Fatalf("Up after Down: %v", err)
 	}
 	var singleton int
-	if err := sqlDB.QueryRowContext(t.Context(), `SELECT count(*) FROM public.ws_installation`).Scan(&singleton); err != nil || singleton != 1 {
+	if err = sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM public.ws_installation`).Scan(&singleton); err != nil || singleton != 1 {
 		t.Fatalf("ws_installation count after re-apply = %d, err=%v", singleton, err)
+	}
+	var legacyExists bool
+	if err = sqlDB.QueryRowContext(ctx, `SELECT to_regclass('public.ws_executions') IS NOT NULL`).Scan(&legacyExists); err != nil || legacyExists {
+		t.Fatalf("legacy ws_executions table exists=%t err=%v", legacyExists, err)
+	}
+	requireWorkspaceRoleGrants(t, database)
+}
+
+func requireWorkspaceRoleGrants(t *testing.T, database *dbtest.TestDatabase) {
+	t.Helper()
+	ctx := t.Context()
+	for _, role := range []string{dbtest.RoleAdminRO, dbtest.RoleSystemRO} {
+		if role == dbtest.RoleSystemRO {
+			var canSelect bool
+			if err := database.OpenSuperuser(t).QueryRow(ctx, `SELECT has_column_privilege($1, 'public.ws_workspace_credentials', 'token_sha256', 'SELECT')`, role).Scan(&canSelect); err != nil || canSelect {
+				t.Fatalf("%s token_sha256 SELECT privilege = %t, err=%v", role, canSelect, err)
+			}
+			continue
+		}
+		reader := database.OpenConn(t, role)
+		var secret []byte
+		dbtest.AssertSQLState(t, reader.QueryRow(ctx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&secret), pgerrcode.InsufficientPrivilege)
+	}
+	appConn := database.OpenConn(t, dbtest.RoleAppTenant)
+	for _, tbl := range []string{
+		"ws_workspaces",
+		"ws_workspace_runtime",
+		"ws_daemon_instances",
+		"ws_workspace_credentials",
+	} {
+		var count int
+		if err := appConn.QueryRow(ctx, `SELECT count(*) FROM public.`+tbl).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("bare role_app_tenant on public.%s = (%d, %v), want (0, nil)", tbl, count, err)
+		}
 	}
 }
 
-func TestWorkspaceDatabaseRejectsPersonalGrants(t *testing.T) {
+func TestWorkspaceInstallationCannotBeReboundByRuntimeRoles(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	tenant, owner, viewer := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
-	ctx := authctxtest.WithCustomer(t.Context(), owner, tenant, public.DefaultOwnerPermissions()...)
-	item, err := f.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: tenant, Name: "personal"})
-	if err != nil {
-		t.Fatal(err)
+	p := newWorkspaceCase(t)
+	ctx := t.Context()
+	app := p.db.OpenConn(t, dbtest.RoleAppTenant)
+	var installation uuid.UUID
+	if err := app.QueryRow(ctx, `SELECT installation_id FROM public.ws_installation`).Scan(&installation); err != nil || installation == uuid.Nil() {
+		t.Fatal("missing installation identity", err)
 	}
-	for _, access := range []string{domain.ReadAccess, domain.ExecuteAccess, domain.WriteExecuteAccess, domain.NoAccess} {
-		err = f.pools.App.WithinTenantTx(ctx, tenant, nil, func(c context.Context, tx db.Tx) error {
-			return f.store.SetWorkspaceAccess(c, tx, tenant, store.SetWorkspaceAccessInput{WorkspaceID: item.ID, User: viewer, Access: access})
-		})
-		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
+	for _, role := range []string{dbtest.RoleAppTenant, dbtest.RoleWorker, dbtest.RoleAdminRO, dbtest.RoleAdminRW} {
+		conn := p.db.OpenConn(t, role)
+		for _, stmt := range []string{
+			`UPDATE public.ws_installation SET installation_id = uuidv7()`,
+			`DELETE FROM public.ws_installation`,
+			`INSERT INTO public.ws_installation DEFAULT VALUES`,
+		} {
+			_, err := conn.Exec(ctx, stmt)
+			dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
+		}
 	}
-	_, err = f.svc.Open(authctxtest.WithCustomer(ctx, viewer, tenant, public.PermRead), item.ID)
-	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
-	info, err := f.svc.GetWorkspace(ctx, registry.GetWorkspaceInput{TenantID: tenant, WorkspaceID: item.ID})
-	if err != nil || info.Owner == nil || *info.Owner != owner {
-		t.Fatal("grant attempt changed ownership", info, err)
+	identity, err := p.connections.Identify(ctx, p.tenantID, p.credentialID)
+	if err != nil || identity.InstallationID != installation || identity.TenantID != p.tenantID || identity.WorkspaceID != p.ID {
+		t.Fatal("machine lost its original binding", err)
 	}
 }

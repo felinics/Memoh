@@ -4,43 +4,43 @@ import (
 	"sync"
 )
 
-// terminalQueues runs the commands for each terminal one at a time, in the
-// order they arrive, while commands for different terminals run
-// concurrently. A command that waits for a terminal's spawn to finish
-// therefore does not hold up other terminals.
-type terminalQueues struct {
+// executionQueues runs the commands for each execution one at a time, in the
+// order they arrive, while commands for different executions run
+// concurrently. A command that waits for an execution's spawn to finish
+// therefore does not hold up other executions.
+type executionQueues struct {
 	mu     sync.Mutex
 	queues map[string][]func()
 }
 
-func newTerminalQueues() *terminalQueues {
-	return &terminalQueues{queues: make(map[string][]func())}
+func newExecutionQueues() *executionQueues {
+	return &executionQueues{queues: make(map[string][]func())}
 }
 
-// run queues f behind the earlier commands for terminalID and counts it in
+// run queues f behind the earlier commands for executionID and counts it in
 // wg until it returns.
-func (q *terminalQueues) run(terminalID string, wg *sync.WaitGroup, f func()) {
+func (q *executionQueues) run(executionID string, wg *sync.WaitGroup, f func()) {
 	q.mu.Lock()
-	pending, busy := q.queues[terminalID]
-	q.queues[terminalID] = append(pending, f)
+	pending, busy := q.queues[executionID]
+	q.queues[executionID] = append(pending, f)
 	q.mu.Unlock()
 	if busy {
 		return
 	}
-	wg.Go(func() { q.drain(terminalID) })
+	wg.Go(func() { q.drain(executionID) })
 }
 
-func (q *terminalQueues) drain(terminalID string) {
+func (q *executionQueues) drain(executionID string) {
 	for {
 		q.mu.Lock()
-		pending := q.queues[terminalID]
+		pending := q.queues[executionID]
 		if len(pending) == 0 {
-			delete(q.queues, terminalID)
+			delete(q.queues, executionID)
 			q.mu.Unlock()
 			return
 		}
 		f := pending[0]
-		q.queues[terminalID] = pending[1:]
+		q.queues[executionID] = pending[1:]
 		q.mu.Unlock()
 		f()
 	}

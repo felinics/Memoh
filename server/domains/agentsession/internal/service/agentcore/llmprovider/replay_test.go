@@ -1,6 +1,7 @@
 package llmprovider
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"math"
@@ -394,7 +395,7 @@ func TestStreamRequestAndContinuationIsolation(t *testing.T) {
 	}
 	for _, tc := range reqCases {
 		s := step{
-			Owner: &agentcore.Turn{Spec: domain.ProviderTurn{Tools: tools}},
+			tools: tools,
 			Settings: domain.LlmSettingsSnapshotPayload{
 				ProviderID:      provA,
 				Protocol:        tc.cfg.Protocol(),
@@ -463,5 +464,139 @@ func TestStreamRequestAndContinuationIsolation(t *testing.T) {
 		if got := s.continuationID(); got != tc.want {
 			t.Fatalf("%s: continuationID() = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestExecutionToolsRequireWorkspace(t *testing.T) {
+	t.Parallel()
+	tools := []llm.ToolDefinition{{Name: "read"}, {Name: "start_execution"}, {Name: "await_event"}, {Name: "read_output"}, {Name: "stop_execution"}, {Name: "apply_patch"}}
+	bound := &domain.WorkspaceCwd{EnvironmentID: "wks_01h455vb4pex5vsknk084sn02q", Path: "."}
+	owner := &agentcore.Turn{Spec: domain.ProviderTurn{Tools: tools}}
+	queries := 0
+	owner.Spec.WorkspaceTools = func(_ context.Context, cwd *domain.WorkspaceCwd) []llm.ToolDefinition {
+		queries++
+		if !agentcore.SameCwd(cwd, bound) {
+			t.Fatalf("queried an incomplete binding: %+v", cwd)
+		}
+		return tools[1:]
+	}
+	check := func(cwd, committed *domain.WorkspaceCwd, want []llm.ToolDefinition) {
+		t.Helper()
+		s := step{Owner: owner, Settings: domain.LlmSettingsSnapshotPayload{Cwd: cwd}}
+		if err := s.loadPrefix(t.Context(), committed, true); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.streamRequest(nil, "").Tools; !reflect.DeepEqual(got, want) {
+			t.Fatalf("tools for %+v = %+v, want %+v", cwd, got, want)
+		}
+	}
+	incomplete := &domain.WorkspaceCwd{Path: "."}
+	check(nil, nil, tools[:1])
+	unbound := step{Owner: owner}
+	unbound.profile.Model.SupportsTools = new(false)
+	if err := unbound.loadPrefix(t.Context(), nil, true); err != nil || len(unbound.streamRequest(nil, "").Tools) != 0 {
+		t.Fatalf("unbound text-only model tools = %+v, err = %v", unbound.tools, err)
+	}
+	check(incomplete, incomplete, tools[:1])
+	check(bound, nil, tools[:1])
+	check(nil, bound, tools[:1])
+	check(&domain.WorkspaceCwd{EnvironmentID: bound.EnvironmentID, Path: "other"}, bound, tools[:1])
+	check(new(*bound), bound, tools)
+	owner.Spec.WorkspaceTools = nil
+	check(bound, bound, tools[:1])
+	owner.Spec.Tools = nil
+	check(bound, bound, nil)
+	if queries != 1 {
+		t.Fatalf("binding queries = %d, want 1", queries)
+	}
+}
+
+func TestWorkspaceToolSnapshotPerRequest(t *testing.T) {
+	t.Parallel()
+	var available []llm.ToolDefinition
+	var queries, loads int
+	owner := &agentcore.Turn{Spec: domain.ProviderTurn{
+		LoadPrefix: func(context.Context, *domain.WorkspaceCwd) (string, error) {
+			loads++
+			return "instructions", nil
+		},
+		WorkspaceTools: func(context.Context, *domain.WorkspaceCwd) []llm.ToolDefinition {
+			queries++
+			return available
+		},
+	}}
+	const window = int64(4096)
+	base := step{
+		Owner: owner,
+		Settings: domain.LlmSettingsSnapshotPayload{
+			Protocol: llm.ProtocolGeminiInteractions, ProviderID: llm.NewProviderID(), Model: "m",
+			Cwd: &domain.WorkspaceCwd{EnvironmentID: "wks_01h455vb4pex5vsknk084sn02q", Path: "."},
+		},
+		profile: llm.ModelProfile{
+			Protocol: llm.ProtocolGeminiInteractions, Stateful: true, EndpointDigest: strings.Repeat("a", 64),
+			Model: llm.ModelSpec{ID: "m", ContextWindow: new(window)}, Capabilities: llm.CapabilitiesFor(llm.GeminiInteractionsConfig{}),
+		},
+	}
+	patch := []llm.ToolDefinition{{Name: "apply_patch"}}
+	process := []llm.ToolDefinition{{Name: "start_execution"}, {Name: "await_event"}, {Name: "read_output"}, {Name: "stop_execution"}}
+	for i, tc := range []struct {
+		tools        []llm.ToolDefinition
+		continuation string
+	}{
+		{patch, ""}, {patch, "prior"}, {process, ""}, {nil, ""},
+	} {
+		available = tc.tools
+		s := base
+		if err := s.loadPrefix(t.Context(), base.Settings.Cwd, true); err != nil {
+			t.Fatal(err)
+		}
+		available = nil
+		id := s.continuationID()
+		if id != tc.continuation {
+			t.Fatalf("request %d: continuation = %q, want %q", i, id, tc.continuation)
+		}
+		req := s.streamRequest(nil, id)
+		if !reflect.DeepEqual(req.Tools, tc.tools) || req.SystemPrompt != "instructions" {
+			t.Fatalf("request %d: tools = %+v, prompt = %q", i, req.Tools, req.SystemPrompt)
+		}
+		room, bounded, err := s.remainingWindow(replayWindow{})
+		if err != nil || !bounded || room != window-estimateText(req.SystemPrompt)-estimateTools(tc.tools) {
+			t.Fatalf("request %d: remaining window = %d, bounded = %t, err = %v", i, room, bounded, err)
+		}
+		base.Continuation = domain.CommitRecord{CommitIndex: 1, Payload: s.nextContinuation("prior")}
+	}
+	available = process
+	if err := base.loadPrefix(t.Context(), base.Settings.Cwd, false); err != nil || len(base.tools) != 0 {
+		t.Fatalf("summary tools = %+v, err = %v", base.tools, err)
+	}
+	owner.Spec.Tools = []llm.ToolDefinition{{Name: "read"}}
+	base.profile.Model.SupportsTools = new(false)
+	if err := base.loadPrefix(t.Context(), base.Settings.Cwd, true); err != nil || len(base.tools) != 0 {
+		t.Fatalf("text-only model tools = %+v, err = %v", base.tools, err)
+	}
+	if queries != 4 || loads != 1 {
+		t.Fatalf("binding queries = %d, prefix loads = %d; want 4 and 1", queries, loads)
+	}
+}
+
+func TestExecutionReservationsReplayOneExchange(t *testing.T) {
+	t.Parallel()
+	s := step{profile: llm.ModelProfile{Protocol: llm.ProtocolResponses, Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{})}}
+	s.Settings.Protocol = s.profile.Protocol
+	call := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "a", Name: "start_execution", Kind: domain.PendingCallKindStartExecution, Arguments: jsontext.Value(`{"cmd":"pwd"}`), OutputIndex: new(0)}
+	reserved := call
+	reserved.WorkspaceID, reserved.ExecutionID, reserved.DispatchID = "wks_01h455vb4pex5vsknk084sn02q", "exec_01h455vb4pex5vsknk084sn02q", domain.NewToolInstanceID()
+	waiting := reserved
+	waiting.Kind = domain.PendingCallKindAwaitExecution
+	records := []domain.CommitRecord{
+		{CommitIndex: 1, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call}}},
+		{CommitIndex: 2, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{reserved}}},
+		{CommitIndex: 3, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{waiting}}},
+		{CommitIndex: 4, Payload: domain.CompletedToolPayload{Call: waiting.ToolCall(), Result: domain.ToolResult{Output: jsontext.Value(`{"phase":"running"}`)}}},
+		{CommitIndex: 4, PartIndex: 1, Payload: domain.PendingToolsSnapshotPayload{}},
+	}
+	w, err := s.project(replayInput{records: records}, true, nil)
+	if err != nil || len(w.items) != 2 {
+		t.Fatalf("reservation and wait must replay as one exchange: %+v, %v", w.items, err)
 	}
 }

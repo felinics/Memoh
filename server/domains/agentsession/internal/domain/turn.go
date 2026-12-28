@@ -43,8 +43,13 @@ type ProviderTurn struct {
 	SessionID public.SessionID
 	// Fence is the ownership proof returned by BeginTurn.
 	Fence SessionFence
-	// Tools are the functions available during this turn.
+	// Tools are the functions independent of the workspace binding.
 	Tools []llm.ToolDefinition
+	// AwaitTool supplies the default event/timer await_event definition when workspace
+	// execution wait support is not offered on the request.
+	AwaitTool *llm.ToolDefinition
+	// WorkspaceTools selects static definitions for one request, never for the turn.
+	WorkspaceTools func(context.Context, *WorkspaceCwd) []llm.ToolDefinition
 	// LoadPrefix assembles the complete instructions, AGENTS.md, skill and
 	// workspace catalogs and cwd once on first use. Nothing is persisted.
 	LoadPrefix func(context.Context, *WorkspaceCwd) (string, error)

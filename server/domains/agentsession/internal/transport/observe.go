@@ -50,17 +50,6 @@ func (h *ChatHandler) ListConversations(ctx context.Context, req *v1.ListConvers
 	return resp, nil
 }
 
-// Observe sends replacement snapshots, independent of the temporary output stream.
-func (h *ChatHandler) Observe(ctx context.Context, req *v1.ObserveRequest, stream agentsessionv1connect.AgentObservationServiceObserveServerStream) error {
-	o, err := h.observer(ctx)
-	if err != nil {
-		return err
-	}
-	return o.Observe(ctx, req.GetConversationId(), func(view sessionoperator.Observation) error {
-		return stream.Send(&v1.ObserveResponse{State: toConversationState(view)})
-	})
-}
-
 // GetConversationState reads the same view as the initial Observe frame.
 func (h *ChatHandler) GetConversationState(ctx context.Context, req *v1.GetConversationStateRequest) (*v1.GetConversationStateResponse, error) {
 	o, err := h.observer(ctx)

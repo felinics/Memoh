@@ -54,7 +54,7 @@ func (c fileConn) Reply(ctx context.Context, r upstream.Reply) error {
 func serveProject(t *testing.T, srv *testLinkServer, dir string) *fileWire {
 	t.Helper()
 	state := t.TempDir()
-	st, err := store.Open(t.Context(), filepath.Join(state, daemon.StateFile))
+	st, err := store.Open(state)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func serveProject(t *testing.T, srv *testLinkServer, dir string) *fileWire {
 	w := &fileWire{Dialer: d, srv: srv}
 	run := daemon.New(daemon.Config{
 		WorkspaceID: srv.WorkspaceID, Store: st, FileRoot: dir,
-		OutputDir: filepath.Join(state, daemon.OutputDir), Dialer: w, RedialDelay: 20 * time.Millisecond,
+		StateDir: state, Dialer: w, RedialDelay: 20 * time.Millisecond,
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -88,15 +88,19 @@ func mustFileCall(t *testing.T, srv *testLinkServer, req *linkv1.FileSystemReque
 	t.Helper()
 	reply, err := srv.CallFile(t.Context(), srv.WorkspaceID, req)
 	if err != nil {
-		t.Fatalf("CallFile %s: %v", req.GetAction(), err)
+		t.Fatalf("CallFile %T: %v", req.GetOperation(), err)
 	}
 	if reply.GetStatus() != want {
-		t.Fatalf("CallFile %s (%q) status = %s, want %s", req.GetAction(), req.GetPath(), reply.GetStatus(), want)
+		t.Fatalf("CallFile %T status = %s, want %s", req.GetOperation(), reply.GetStatus(), want)
+	}
+	wantRevision := want == linkv1.FileStatus_FILE_STATUS_OK && req.GetRead().GetLimit() > 0
+	if (reply.GetRevision() != "") != wantRevision {
+		t.Fatalf("CallFile %T revision = %q, want present: %t", req.GetOperation(), reply.GetRevision(), wantRevision)
 	}
 	return reply
 }
 
-func TestProjectFilesShareCommandDirectoryAndRejectStaleChanges(t *testing.T) {
+func TestProjectFilesShareCommandDirectoryAndDetectRangeChanges(t *testing.T) {
 	t.Parallel()
 	srv := newTestLinkServer(t)
 	dir := t.TempDir()
@@ -105,108 +109,183 @@ func TestProjectFilesShareCommandDirectoryAndRejectStaleChanges(t *testing.T) {
 	dirs := []string{"one"}
 	data := []byte{0, 1, 2, 255}
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_WRITE, Directories: dirs, Path: "src/data", Data: data, Mode: 0o600,
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Write{Write: &linkv1.FileWrite{Path: "src/data", Data: data, Mode: 0o600}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 
-	id := srv.Spawn(t, &linkv1.Command{
+	id := srv.Spawn(t, spawnCommand("", "cat src/data > result; pwd", &linkv1.SpawnSpec{
 		Directories: dirs,
-		Argv:        []string{"sh", "-c", "cat src/data > result; pwd"},
-	})
+	}))
 	ev := srv.WaitResult(t, id)
 	if ev.GetResult() != linkv1.ResultKind_RESULT_KIND_EXIT || ev.GetExitCode() != 0 {
 		t.Fatalf("command failed: %+v", ev)
 	}
-	outReply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
-		Kind: linkv1.CommandKind_COMMAND_KIND_READ_OUTPUT, TerminalId: id, Channel: linkv1.Channel_CHANNEL_STDOUT, Limit: 1024,
-	})
-	if err != nil || !bytes.Contains(outReply.GetOutput(), []byte("/one")) {
-		t.Fatalf("cwd %q %v", outReply.GetOutput(), err)
+	outReply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, readOutputCommand(id, 1024))
+	if err != nil || !hasRange(outReply) || !bytes.Contains(outReply.GetRange().GetData(), []byte("/one")) {
+		t.Fatalf("cwd %q %v", outReply.GetRange().GetData(), err)
 	}
 
 	readResult := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_READ, Directories: dirs, Path: "result",
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Read{Read: &linkv1.FileRead{Path: "result"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 	if !bytes.Equal(readResult.GetData(), data) {
 		t.Fatalf("bytes = %x, want %x", readResult.GetData(), data)
 	}
 
-	ver := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_READ, Directories: dirs, Path: "src/data",
-	}, linkv1.FileStatus_FILE_STATUS_OK)
-	if ver.GetRevision() == "" {
-		t.Fatalf("missing revision: %+v", ver)
+	readRange := func(offset int64) *linkv1.FileSystemReply {
+		t.Helper()
+		return mustFileCall(t, srv, &linkv1.FileSystemRequest{
+			Directories: dirs,
+			Operation:   &linkv1.FileSystemRequest_Read{Read: &linkv1.FileRead{Path: "src/data", Offset: offset, Limit: 2}},
+		}, linkv1.FileStatus_FILE_STATUS_OK)
+	}
+	first, part := readRange(0), readRange(1)
+	if !bytes.Equal(first.GetData(), data[:2]) || !bytes.Equal(part.GetData(), data[1:3]) || part.GetRevision() != first.GetRevision() {
+		t.Fatalf("ranges %+v %+v", first, part)
 	}
 
-	part := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_READ, Directories: dirs, Path: "src/data", Offset: 1, Limit: 2,
+	mustFileCall(t, srv, &linkv1.FileSystemRequest{
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Chmod{Chmod: &linkv1.FileChmod{Path: "src/data", Mode: 0o755}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
-	if !bytes.Equal(part.GetData(), data[1:3]) || part.GetRevision() != ver.GetRevision() {
-		t.Fatalf("range %+v", part)
+	changed := readRange(0)
+	if !bytes.Equal(changed.GetData(), first.GetData()) || changed.GetRevision() == first.GetRevision() {
+		t.Fatalf("permission change not reflected in range: %+v", changed)
 	}
-
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_CHMOD, Directories: dirs, Path: "src/data", Mode: 0o755,
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Write{Write: &linkv1.FileWrite{Path: "src/data", Data: []byte("edited"), Mode: 0o600}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
+	if edited := readRange(0); string(edited.GetData()) != "ed" || edited.GetRevision() == changed.GetRevision() {
+		t.Fatalf("replacement not reflected in range: %+v", edited)
+	}
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_WRITE, Directories: dirs, Path: "src/data", Data: []byte("edited"), Mode: 0o600,
-	}, linkv1.FileStatus_FILE_STATUS_OK)
-
-	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_WRITE, Directories: dirs, Path: "src/data", Data: data, Mode: 0o644, ExpectedRevision: ver.GetRevision(),
-	}, linkv1.FileStatus_FILE_STATUS_CONFLICT)
-	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_REMOVE, Directories: dirs, Path: "src/data", ExpectedRevision: ver.GetRevision(),
-	}, linkv1.FileStatus_FILE_STATUS_CONFLICT)
-	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_CREATE, Directories: dirs, Path: "src/data", Data: data, Mode: 0o600,
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Create{Create: &linkv1.FileCreate{Path: "src/data", Data: data, Mode: 0o600}},
 	}, linkv1.FileStatus_FILE_STATUS_EXISTS)
 
 	current := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_READ, Directories: dirs, Path: "src/data",
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Read{Read: &linkv1.FileRead{Path: "src/data"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 	if fs.FileMode(current.GetInfo().GetMode()).Perm() != 0o755 || string(current.GetData()) != "edited" {
 		t.Fatalf("current = %+v", current)
 	}
 
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_COPY, Directories: dirs, Path: "src/data", Destination: "copy",
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Copy{Copy: &linkv1.FileCopy{Path: "src/data", Destination: "copy"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_MOVE, Directories: dirs, Path: "src/data", Destination: "copy", ExpectedRevision: current.GetRevision(),
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Move{Move: &linkv1.FileMove{Path: "src/data", Destination: "copy"}},
 	}, linkv1.FileStatus_FILE_STATUS_EXISTS)
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_MOVE, Directories: dirs, Path: "src/data", Destination: "moved", ExpectedRevision: current.GetRevision(),
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Move{Move: &linkv1.FileMove{Path: "src/data", Destination: "moved"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_RENAME, Directories: dirs, Path: "moved", Destination: "copy",
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Rename{Rename: &linkv1.FileRename{Path: "moved", Destination: "copy"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 
 	page := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_LIST, Directories: dirs, Path: ".", Limit: 1,
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_List{List: &linkv1.FileList{Path: ".", Limit: 1}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 	if len(page.GetEntries()) != 1 || page.GetNextCursor() == "" {
 		t.Fatalf("page = %+v", page)
 	}
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_MKDIR, Directories: dirs, Path: "nested/child", Mode: 0o755,
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Mkdir{Mkdir: &linkv1.FileMkdir{Path: "nested/child", Mode: 0o755}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_LIST, Directories: dirs, Path: ".", Cursor: page.GetNextCursor(), Limit: 1,
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_List{List: &linkv1.FileList{Path: ".", Cursor: page.GetNextCursor(), Limit: 1}},
 	}, linkv1.FileStatus_FILE_STATUS_CONFLICT)
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_REMOVE, Directories: dirs, Path: "nested",
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Remove{Remove: &linkv1.FileRemove{Path: "nested"}},
 	}, linkv1.FileStatus_FILE_STATUS_EXISTS)
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_REMOVE_ALL, Directories: dirs, Path: "nested",
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_RemoveAll{RemoveAll: &linkv1.FileRemoveAll{Path: "nested"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 
 	// Root directory does not see files written under the "one" binding.
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_READ, Path: "result",
+		Operation: &linkv1.FileSystemRequest_Read{Read: &linkv1.FileRead{Path: "result"}},
 	}, linkv1.FileStatus_FILE_STATUS_NOT_FOUND)
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_WRITE, Directories: dirs, Path: "huge", Data: make([]byte, 1<<20+1), Mode: 0o600,
+		Directories: dirs,
+		Operation:   &linkv1.FileSystemRequest_Write{Write: &linkv1.FileWrite{Path: "huge", Data: make([]byte, 1<<20+1), Mode: 0o600}},
 	}, linkv1.FileStatus_FILE_STATUS_LIMIT)
+}
+
+func TestProjectFilesExclusiveCreateAndRename(t *testing.T) {
+	t.Parallel()
+	srv := newTestLinkServer(t)
+	dir := t.TempDir()
+	wire := serveProject(t, srv, dir)
+	create := func(name, data string, want linkv1.FileStatus) {
+		t.Helper()
+		mustFileCall(t, srv, &linkv1.FileSystemRequest{
+			Operation: &linkv1.FileSystemRequest_Create{Create: &linkv1.FileCreate{Path: name, Data: []byte(data), Mode: 0o700}},
+		}, want)
+	}
+	const src, taken, dst = "nested/source", "taken", "moved"
+	create(src, "source", linkv1.FileStatus_FILE_STATUS_OK)
+	move := func(to string, want linkv1.FileStatus) {
+		t.Helper()
+		mustFileCall(t, srv, &linkv1.FileSystemRequest{
+			Operation: &linkv1.FileSystemRequest_Move{Move: &linkv1.FileMove{Path: src, Destination: to}},
+		}, want)
+	}
+	original, err := os.Lstat(filepath.Join(dir, src))
+	if err != nil || !original.Mode().IsRegular() || original.Mode().Perm() != 0o700 {
+		t.Fatalf("created file: %v, %v", original, err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, taken), []byte("editor"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	create(taken, "new", linkv1.FileStatus_FILE_STATUS_EXISTS)
+	if err = os.Symlink("nested", filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	rejected := []struct {
+		path string
+		want linkv1.FileStatus
+	}{
+		{taken, linkv1.FileStatus_FILE_STATUS_EXISTS},
+		{"missing/file", linkv1.FileStatus_FILE_STATUS_NOT_FOUND},
+		{"alias/file", linkv1.FileStatus_FILE_STATUS_CONFLICT},
+		{"taken/file", linkv1.FileStatus_FILE_STATUS_CONFLICT},
+		{filepath.Join(t.TempDir(), "outside"), linkv1.FileStatus_FILE_STATUS_DENIED},
+	}
+	for _, tc := range rejected {
+		move(tc.path, tc.want)
+	}
+	if _, err = os.Lstat(filepath.Join(dir, "missing")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("unexpected destination directory: %v", err)
+	}
+	for name, want := range map[string]string{src: "source", taken: "editor"} {
+		if data, readErr := os.ReadFile(filepath.Join(dir, name)); readErr != nil || string(data) != want {
+			t.Fatalf("%s after rejected changes: %q, %v", name, data, readErr)
+		}
+	}
+	move(dst, linkv1.FileStatus_FILE_STATUS_OK)
+	moved, err := os.Lstat(filepath.Join(dir, dst))
+	if err != nil || !os.SameFile(original, moved) || moved.Mode() != original.Mode() {
+		t.Fatalf("moved file: %v, %v", moved, err)
+	}
+	if _, err = os.Lstat(filepath.Join(dir, src)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("old name after move: %v", err)
+	}
+	if got, want := int(wire.received.Load()), 2+len(rejected)+1; got != want {
+		t.Fatalf("got %d file replies for %d operations", got, want)
+	}
 }
 
 func TestProjectFileLinksAndSpecialFiles(t *testing.T) {
@@ -217,10 +296,10 @@ func TestProjectFileLinksAndSpecialFiles(t *testing.T) {
 
 	for name, want := range map[string]string{"AGENTS.md": "local", ".agents/skills/build/SKILL.md": "build", "project.toml": "mode = 'test'"} {
 		mustFileCall(t, srv, &linkv1.FileSystemRequest{
-			Action: linkv1.FileAction_FILE_ACTION_WRITE, Path: name, Data: []byte(want), Mode: 0o600,
+			Operation: &linkv1.FileSystemRequest_Write{Write: &linkv1.FileWrite{Path: name, Data: []byte(want), Mode: 0o600}},
 		}, linkv1.FileStatus_FILE_STATUS_OK)
 		got := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-			Action: linkv1.FileAction_FILE_ACTION_READ, Path: name,
+			Operation: &linkv1.FileSystemRequest_Read{Read: &linkv1.FileRead{Path: name}},
 		}, linkv1.FileStatus_FILE_STATUS_OK)
 		if string(got.GetData()) != want {
 			t.Fatalf("read %s = %q, want %q", name, got.GetData(), want)
@@ -231,17 +310,17 @@ func TestProjectFileLinksAndSpecialFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reply := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_READLINK, Path: "link",
+		Operation: &linkv1.FileSystemRequest_Readlink{Readlink: &linkv1.FileReadlink{Path: "link"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK); reply.GetPath() != "AGENTS.md" {
 		t.Fatalf("readlink = %q", reply.GetPath())
 	}
 	if reply := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_STAT, Path: "link",
+		Operation: &linkv1.FileSystemRequest_Stat{Stat: &linkv1.FileStat{Path: "link"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK); fs.FileMode(reply.GetInfo().GetMode())&fs.ModeSymlink == 0 {
 		t.Fatalf("stat link = %+v", reply)
 	}
 	if reply := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_STAT_TARGET, Path: "link",
+		Operation: &linkv1.FileSystemRequest_StatTarget{StatTarget: &linkv1.FileStatTarget{Path: "link"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK); !fs.FileMode(reply.GetInfo().GetMode()).IsRegular() {
 		t.Fatalf("stat target = %+v", reply)
 	}
@@ -250,7 +329,7 @@ func TestProjectFileLinksAndSpecialFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reply := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_CANONICALIZE, Path: "link",
+		Operation: &linkv1.FileSystemRequest_Canonicalize{Canonicalize: &linkv1.FileCanonicalize{Path: "link"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK); reply.GetPath() != expected {
 		t.Fatalf("canonicalize = %q, want %q", reply.GetPath(), expected)
 	}
@@ -260,14 +339,14 @@ func TestProjectFileLinksAndSpecialFiles(t *testing.T) {
 	}
 	for _, path := range []string{filepath.Join(other, "written"), "../written", "external/written", "link"} {
 		reply, callErr := srv.CallFile(t.Context(), srv.WorkspaceID, &linkv1.FileSystemRequest{
-			Action: linkv1.FileAction_FILE_ACTION_WRITE, Path: path, Data: []byte("x"), Mode: 0o600,
+			Operation: &linkv1.FileSystemRequest_Write{Write: &linkv1.FileWrite{Path: path, Data: []byte("x"), Mode: 0o600}},
 		})
 		if callErr != nil || reply.GetStatus() == linkv1.FileStatus_FILE_STATUS_OK {
 			t.Fatalf("unsafe write to %q succeeded: %+v %v", path, reply, callErr)
 		}
 	}
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_REMOVE_ALL, Path: "external",
+		Operation: &linkv1.FileSystemRequest_RemoveAll{RemoveAll: &linkv1.FileRemoveAll{Path: "external"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 	if entries, err := os.ReadDir(other); err != nil || len(entries) != 0 {
 		t.Fatalf("external tree changed: %v %v", entries, err)
@@ -276,7 +355,7 @@ func TestProjectFileLinksAndSpecialFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_READ, Path: "pipe",
+		Operation: &linkv1.FileSystemRequest_Read{Read: &linkv1.FileRead{Path: "pipe"}},
 	}, linkv1.FileStatus_FILE_STATUS_UNSUPPORTED)
 }
 
@@ -288,7 +367,7 @@ func TestFileMutationWithLostReplyIsNeverRepeated(t *testing.T) {
 
 	wire.interrupt.Store(true)
 	if _, err := srv.CallFile(t.Context(), srv.WorkspaceID, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_WRITE, Path: "once", Data: []byte("first"), Mode: 0o600,
+		Operation: &linkv1.FileSystemRequest_Write{Write: &linkv1.FileWrite{Path: "once", Data: []byte("first"), Mode: 0o600}},
 	}); err == nil {
 		t.Fatal("expected error on dropped reply")
 	}
@@ -301,17 +380,15 @@ func TestFileMutationWithLostReplyIsNeverRepeated(t *testing.T) {
 	srv.SetOffline(false)
 	srv.AwaitRoute(t, srv.WorkspaceID)
 	read := mustFileCall(t, srv, &linkv1.FileSystemRequest{
-		Action: linkv1.FileAction_FILE_ACTION_READ, Path: "once",
+		Operation: &linkv1.FileSystemRequest_Read{Read: &linkv1.FileRead{Path: "once"}},
 	}, linkv1.FileStatus_FILE_STATUS_OK)
 	if string(read.GetData()) != "editor" || wire.received.Load() != 2 {
 		t.Fatalf("after reconnect: %q %d attempts", read.GetData(), wire.received.Load())
 	}
-	id := srv.Spawn(t, &linkv1.Command{Argv: []string{"cat", "once"}})
+	id := srv.Spawn(t, spawnCommand("", "cat once", nil))
 	srv.WaitResult(t, id)
-	outReply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
-		Kind: linkv1.CommandKind_COMMAND_KIND_READ_OUTPUT, TerminalId: id, Channel: linkv1.Channel_CHANNEL_STDOUT, Limit: 64,
-	})
-	if err != nil || string(outReply.GetOutput()) != "editor" {
-		t.Fatalf("same instance reconnect: %q %v", outReply.GetOutput(), err)
+	outReply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, readOutputCommand(id, 64))
+	if err != nil || !hasRange(outReply) || string(outReply.GetRange().GetData()) != "editor" {
+		t.Fatalf("same instance reconnect: %q %v", outReply.GetRange().GetData(), err)
 	}
 }

@@ -66,6 +66,8 @@ type CreateSessionParams struct {
 type LockedSession struct {
 	Session        domain.Session
 	LeaseTokenHash string
+	ActorID        *uuid.UUID
+	ConversationID *uuid.UUID
 }
 
 // TurnSnapshotParams configures a single-query MVCC snapshot of session header, state, and optional anchors.

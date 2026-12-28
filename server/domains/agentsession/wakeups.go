@@ -152,6 +152,7 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 		Handler: wake,
 		Logger:  m.logger,
 	})
+	registerExecutionWaitWorker(m, reg, wake)
 	agentjobs.RegisterAwaitTimeoutWorkers(reg, agentjobs.AwaitTimeoutWorkerOptions{
 		Workers: m.wakeupConfig.WakeupWorkers,
 		Timeout: m.wakeupConfig.WakeupTimeout,

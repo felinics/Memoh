@@ -15,6 +15,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY api/gen ./api/gen
+COPY cli/clikit/toolipc ./cli/clikit/toolipc
+COPY cli/toolcli ./cli/toolcli
 COPY server ./server
 
 RUN --mount=type=cache,id=oss-gobuild,target=/root/.cache/go-build \

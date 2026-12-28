@@ -8,6 +8,8 @@ By default, `memoh-oss` runs in single-tenant mode and exposes only port `:18080
 
 The 2-container Compose stack in [`deploy/compose.yaml`](../deploy/compose.yaml) runs only `memoh-oss` and `postgres:18-alpine`. On first database initialization, [`deploy/postgres/init-roles.sh`](../deploy/postgres/init-roles.sh) creates the least-privilege `NOSUPERUSER NOBYPASSRLS` roles (`role_migrator`, `role_app_tenant`, `role_worker`, `role_admin_ro`, `role_admin_rw`, and `role_system_ro`) so `memoh-oss` never connects as the PostgreSQL superuser and `FORCE ROW LEVEL SECURITY` stays active out of the box. It boots from environment variables, needs no YAML config file, and mounts a persistent `memoh_data` volume at `/var/lib/memoh` so local avatar uploads work out of the box without S3.
 
+Before deployment, [check the workspace database](#check-the-workspace-database) and [review tenant access](#access-model-and-lifecycle).
+
 Follow these steps to start a 2-container instance:
 
 1. Generate random credentials for PostgreSQL (`POSTGRES_PASSWORD`) and the master secret (`MEMOH_SECRET_KEY`):
@@ -125,9 +127,11 @@ Review how tenancy and signup admission settings interact:
 
 ### Optional Redis fallback
 
-Redis is optional for single-node self-hosted deployments. Leave `redis.addrs` empty to run without Redis. `memoh-oss` wires `MemoryRateLimiter` and an in-memory OAuth link store automatically, and logs `redis_mode=in_memory_fallback` at startup.
+Redis is optional for single-node self-hosted deployments only when neither the agent worker nor workspace terminals are enabled. Leave `redis.addrs` empty in that mode. `memoh-oss` wires `MemoryRateLimiter` and an in-memory OAuth link store automatically, and logs `redis_mode=in_memory_fallback` at startup.
 
-Configure Redis 8 (`redis.addrs`) when you run multiple replicas or want shared rate-limit counters and negative credential caches. Select the deployment topology explicitly with `redis.mode`:
+Workspace terminals require Redis with no in-memory fallback or hot switch. Do not assume terminal features work without Redis.
+
+Configure Redis 8 (`redis.addrs`) when you run multiple replicas, enable the agent worker or workspace terminals, or want shared rate-limit counters and negative credential caches. Select the deployment topology explicitly with `redis.mode`:
 
 - `standalone` (default): connects to a single Redis/Valkey node or transparent proxy without issuing `CLUSTER SLOTS` (requires a single address).
 - `cluster`: enables native cluster slot discovery and `MOVED`/`ASK` redirects, supporting both single discovery/configuration endpoints (such as AWS ElastiCache Cluster/Serverless, GCP Memorystore Cluster, and Azure Managed Redis OSS Cluster) and multi-seed address lists (requires `redis.db: 0`).
@@ -389,72 +393,274 @@ When working across parallel Git worktrees, run `mise run worktree:env` to gener
 
 ## Connect a user machine
 
-Workspace access lets a user machine connect outbound to your `memoh-oss` instance over WebSocket using `memohd`.
+**Every active member of your tenant can use and manage every workspace.** Members can edit exposed files, run commands, read output and manage machine credentials. Commands run with the operating system privileges of the account running `memohd`.
+
+Connect only machines and accounts you can share with the entire tenant. The file root does not restrict commands.
+Processes running under the same operating system account are not isolated from each other. Use separate accounts or machines for workloads that require isolation.
+
+### Check the workspace database
+
+Initialize workspace storage in a fresh database. This release does not migrate existing development databases.
+Goose skips an applied migration version even if the [schema](../server/db/migrations/) has changed.
+
+If you find an older development database, stop deployment and keep it isolated.
+Keep old registrations, credentials and private volumes out of the shared deployment.
+Do not erase data, rebuild your installation or run `goose down`.
+
+Start `memohd` with an empty state directory for a new machine. Reuse the same directory on restart.
+The state directory binds the daemon to one server installation, tenant, and workspace.
+`memohd` keeps active and recent terminal output only in memory and does not persist executions, events, or output across restarts.
+If `memohd` detects an older state directory with pending executions or unsent events, it stops and preserves the directory. Never reset it automatically to retry a command.
+
+If you forward requests between nodes, configure matching `security.workspace_forwarding` keyrings on those nodes.
+The keyring protects forwarded requests and replies. If you omit it, the server derives it from `security.secret_key`.
+When rotating explicit keys, use a new `key_id`. Keep the old key in `previous_keys` until all nodes switch and pending requests finish.
+
+Use matching versions of the server, workers, `memohd`, portal, SDKs and other clients.
+Route the entire `ProcessControlService` and `ToolService/Run` to the same listener. Do not rewrite their paths.
+The server and daemon require [Link v8](../api/proto/memoh/workspace/link/v1/) (`PROTOCOL_VERSION_TERMINAL`) for identity lookup and the WebSocket handshake.
+Incompatible peers disconnect before `Hello`. Upgrade both ends together.
 
 ### Enable workspace access
 
-Workspace access is off by default. On a single `memoh-oss` instance, register the owner first.
+Workspace access is off by default. Sign in to the tenant you intend to enable.
+Add the active tenant ID from sign-in to `workspace.enabled_tenant_ids` in the server YAML, configure `redis.addrs`, and restart the server.
+Use the full `tnt_` ID, not the name or slug. Unlisted tenants stay disabled.
 
-Set `workspace.enabled_tenant_ids` in the server YAML to a list containing the active tenant ID returned at sign-in, then restart the server. Use the full `tnt_` ID, not the name or slug. Unlisted tenants stay disabled.
+Do not assume an existing deployment with older workspace tables or daemon state directories can switch in place. Stop and isolate older deployments before running this release.
 
-To disconnect a machine, revoke its credential while the tenant is still enabled. Removing a tenant from `workspace.enabled_tenant_ids` does not revoke credentials or stop running commands.
+To disconnect a machine, revoke its credential while the tenant is still enabled.
+Removing the tenant from the list does not revoke credentials or stop running commands.
+
+Use machine credentials only for user machines connecting through `memohd`.
+
+### Configure your reverse proxy
+
+Route `memohd` and client connections to the public listener on `memoh-oss`. Use HTTPS except for a loopback test.
+Forward WebSocket upgrades over HTTP/1.1 with `Upgrade: websocket` and `Connection: upgrade`.
+Disable buffering and set the idle timeout above the heartbeat interval.
+
+| Connection | Proxy requirements |
+| --- | --- |
+| Machine identity | Forward `POST /memoh.workspace.link.v1.LinkService/GetIdentity` as HTTP. Preserve `Authorization` and do not redirect the request. |
+| Machine connection | Allow upgrades on `GET /memoh.workspace.link.v1.LinkService/Connect`. Preserve `Authorization` and do not redirect the request. |
+| Process requests | Forward unary `ProcessControlService` calls as HTTP. Disable retries for starts and input. |
+| Terminal tools | Forward `POST /memoh.workspace.v1.ToolService/Run` as HTTP. Preserve `Authorization`, forbid redirects, and disable retries. |
+
+If you terminate TLS at the proxy, set `X-Forwarded-Proto` to the external scheme.
+Disable client and proxy retries for `ProcessControlService.SpawnProcess`, `SendInput`, and `ToolService.Run`. A browser may still repeat an HTTP request if the connection fails before the response headers arrive.
+
+### Install the workspace client
+
+Get the launcher for your operating system and architecture from a trusted distributor. Verify its origin before running it.
+The launcher pins the HTTPS release source and Ed25519 public key at build time. A development build has no default trust key.
+
+Use a new private directory outside the project, owned by the account running the client. On Unix, set its mode to `0700`.
+Unpack the matching bundle there, or install only the launcher as `bin/memoh-client` for an online first start.
+Keep the signed manifest beside the core in `versions/<release>/`. Windows executables use the `.exe` suffix.
+Do not replace your existing `memoh` CLI or use symlinks.
+
+Run the following examples from the installation directory, outside a workspace shell.
+
+```sh
+./bin/memoh-client version
+```
+
+The launcher downloads the core on first use if none is installed. A complete bundle works without contacting the release server.
+The tool CLI and `memohd` share one executable, `memoh-client-core`. The printed number identifies that core, not the Link protocol.
+Subsequent starts verify the highest installed release locally. A failed check stops startup instead of selecting an older release.
 
 ### Register and run memohd
 
-The daemon connects to the public listener over WebSocket. Use HTTPS except for a loopback test.
+1. Register a machine with `WorkspaceService.RegisterMachine` or select an existing ID with `ListWorkspaces`.
+   The list includes offline and disabled registrations. Choose an active registration in the intended tenant.
+2. Sign in and call `MachineCredentialService.IssueWorkspaceCredential` for the selected machine. Store the one-time value in a secret manager.
+   A machine credential cannot list workspaces.
+3. Set `server_origin` to the trusted HTTPS origin and `workspace_id` to the registration ID.
+   Supply `--server` or set `MEMOHD_SERVER` on every start. Workspace commands can edit the daemon profile, so `memohd` ignores its server URL.
+   Without a trusted origin, startup stops before reading the credential.
+4. Set `project_dir` and `state_dir` to absolute paths. Use a private state directory outside the project and installation.
+   Keep it across restarts and never share it between machines.
+5. Replace `/path/to/credential_provider` below with the absolute path of a trusted executable outside the project.
+   It must take no arguments, write only one credential to standard output and close the pipe. A final LF or CRLF is optional.
 
-1. Use the customer `WorkspaceService` to create a workspace or select an existing ID with `ListWorkspaces`.
-   The list returns only registrations you can access, including offline machines. `workspace:read` permits discovery, not command execution.
-2. With `workspace:manage`, call `IssueWorkspaceCredential` for the selected workspace ID. Store the one-time token in a secret manager.
-   Pass the token to the daemon through `MEMOHD_TOKEN`, never as a command argument. A machine credential cannot list workspaces.
-3. Build `memohd` from the matching source release. Set `MEMOHD_SERVER`, `MEMOHD_WORKSPACE`, and `MEMOHD_STATE_DIR` for the service account.
-   Use a private state directory outside the project. Keep it across restarts and never share it between machines.
+Never put the credential in arguments, environment variables, files, service definitions or logs.
+Keep access to the secret manager out of reach of workspace commands.
+Unset `MEMOHD_TOKEN` and remove tokens from all daemon profiles. Even an empty `MEMOHD_TOKEN` prevents startup.
+`memohd` rejects terminal input and regular file redirection. Only the daemon reads the pipe, not the downloader.
+The pipe does not isolate processes running as the same user. Use separate operating system accounts for different trust levels.
 
 ```sh
-go build -o ./memohd ./daemon/memohd
-./memohd --workdir "$PROJECT_DIR"
+/path/to/credential_provider | ./bin/memoh-client daemon run \
+  --server "$server_origin" --workspace "$workspace_id" \
+  --state-dir "$state_dir" --workdir "$project_dir"
 ```
 
-Set `PROJECT_DIR` to an absolute directory on the machine. `--workdir` alone does not enable file access.
+`--workdir` alone does not enable file access.
+To allow project file operations, add `--file-root "$project_dir"`. Keep the daemon profile and state outside this tree.
+**The file root is not a sandbox.** Commands run with the service account's operating system permissions.
 
-To allow project file operations, add `--file-root "$PROJECT_DIR"`. Keep the daemon profile and state directory outside this tree. **The file root is not a sandbox.** Commands run with the service account's operating system permissions.
+### Run as a Linux user service
 
-Check `GetWorkspace` for connectivity and capabilities. With `workspace:execute`, run a short command and inspect its result using the returned process reference. Set output limits and retention to match available disk space. Run `./memohd --help` to list all supported flags.
+Registration enables and starts a systemd user service. Stop the foreground daemon first. Run the service as the same unprivileged user.
+Use absolute paths without spaces or symlinks. The service runs the provider without a shell and pipes its output to the daemon.
 
-Process references use the `security.workspace_process_ref` keyring (derived automatically from `security.secret_key` when omitted). When rotating explicit keys, assign a new `key_id` and keep the old key in `previous_keys` while existing process references remain needed. Removing a key makes those references unreadable even if the server still stores the results, without stopping running processes.
+```sh
+./bin/memoh-client daemon register --credential-provider /path/to/credential_provider \
+  --server "$server_origin" --workspace "$workspace_id" \
+  --state-dir "$state_dir" --workdir "$project_dir"
+./bin/memoh-client daemon status
+```
+
+Unregistering stops and removes only the local service. It does not revoke the credential or delete the workspace registration.
+Wait for work to finish before removing the service or changing its settings:
+
+```sh
+./bin/memoh-client daemon unregister
+```
+
+### Update the workspace client
+
+To check the pinned release source explicitly, run:
+
+```sh
+./bin/memoh-client update
+```
+
+The launcher verifies the signed manifest, operating system, architecture, file size and SHA-256 digest before switching releases.
+It rejects downgrades. An update changes the core for subsequent starts, not a running process.
+
+Set `workspace.minimum_client_release` only after every supported platform has a signed release that meets the requirement. Zero disables the requirement.
+An upgrade request contains only a minimum release number, never a download URL or command.
+
+Test automatic restart on Linux and macOS separately before relying on it. On Windows, update manually and start the daemon again.
+If the running release is too old, the daemon stops accepting work and waits for requests and processes, including interactive PTYs, to finish without force-killing them.
+Automatic restart requires the original, verified launcher. If the daemon cannot verify the file, it stops without passing the credential.
+The launcher downloads only if no installed release qualifies.
+If the update fails, the previous installation stays intact. The machine stays offline until it meets the minimum.
+Fix the release source or installation, run the explicit update and start the daemon again. Do not reset its state.
+
+### Check the connection and run a command
+
+The list shows a snapshot. Check `GetWorkspace` for the current connection and `environment.files` before using file tools.
+File access requires `files_v3` on Link v8, with no fallback.
+
+Every terminal runs a single `script` inside a PTY at the fixed initial 24x80 size.
+Each active terminal keeps a 1 MiB circular output tail buffer in `memohd` memory.
+After output draining ends, `memohd` keeps finished output in memory for 10 minutes, up to 10,000,000 bytes and 1,024 entries total.
+Oldest finished entries are evicted first, and daemon restarts discard all terminal output.
+
+Call `ProcessControlService.SpawnProcess` once. Keep the returned `execution_id` with its `workspace_id`.
+Use these IDs for follow-up requests, never a system PID or command name. The server checks access on every operation.
+Use `ExecutionService.GetExecution` and `ListExecutions` for recent Redis projections and known results without historical logs.
+Use `ProcessControlService.GetProcess` for live inspection. A missing result does not prove the process is running.
+
+Only the original initiator can send input (`can_input` is true only while the terminal is active and writable by that initiator).
+Reading output or requesting a stop does not transfer input rights.
+Call `ProcessControlService.ReadOutput` with `byte_offset` and `max_bytes`.
+If the returned `byte_offset` is greater than requested, treat the difference as a gap.
+
+### Select a workspace for chat
+
+Select a workspace and directory in your first message, or leave them unset to chat without a workspace.
+You can select any active registration in your tenant, even if the machine is offline or its capabilities are unknown.
+You cannot select a disabled or deleted registration. Sharing a workspace does not share your chat.
+
+Chat checks the target's file and process capabilities separately. A machine can support patches without supporting agent commands.
+You can keep chatting without either capability. Check the tool result to confirm whether a file changed or a command ran.
+
+### Check tools inside a workspace command
+
+Use `memoh tool` in a command that `memohd` supervises on a user machine.
+You can start the command directly from the API or Go, or through an agent.
+You do not need a chat session.
+
+On Linux and macOS, tools require `cli_v3` on Link v8.
+The terminal subprocess receives only the local IPC socket locator and `execution_id` in its environment; neither grants access.
+`memohd` verifies the calling OS process (`PeerPID`) and execution ownership over local IPC.
+It returns the trusted server base URL, public `workspace_id` and `tenant_id`, and a restricted bearer credential (`wt_<rawURLBase64>`).
+The server keeps only the SHA-256 digest of that credential in Redis.
+
+The CLI calls `POST /memoh.workspace.v1.ToolService/Run` directly over HTTPS (HTTP only for loopback development) with `Bearer wt_<rawURLBase64>`.
+Disable redirects and automatic retries. Business tool calls never proxy through `memohd`.
+If IPC is missing, the CLI reports `unavailable`. If authority checks fail, it reports `denied`.
+If tool support or a verified caller identity is missing, ordinary commands can still run without tools.
+
+**Never pass credentials or private data.** Other authorized viewers can read the output, including anything your shell or terminal echoes.
+The only tools are `list` and `help`. Their responses and errors use fixed text and never echo arguments, input or personal data.
+
+Run these commands in the same authorized shell:
+
+```sh
+memoh tool list
+memoh tool list --json
+memoh tool --help
+printf 'list\n' | memoh tool help --stdin
+```
+
+The first command prints `help` and `list` on separate lines. The second prints `["help","list"]`.
+Only `--stdin` reads standard input. The last command reads a command name, not a script, and prints help for `memoh tool list`.
+
+An installed `memoh` takes precedence on `PATH`. Keep it current. Otherwise, `memohd` supplies a temporary entry point for `tool` only.
+`memoh tool` uses the local socket to fetch its restricted tool credential, not your CLI login profile. Other `memoh` commands keep their usual authentication.
+You can also use `memoh-client tool` if installed. When `MEMOHD_TOOL_SOCKET` is set, even if empty, `memoh-client` accepts only `tool`.
+The tool channel cannot manage services or update the client.
+
+Ordinary customer credentials and workspace machine credentials must never hold `workspace:tool`.
+For direct starts, the server revalidates the original login session, personal access token or tenant API key.
+For agent starts, the server uses the original member and chat session. The worker can pause while the command runs.
+
+Never replay a call after a missing reply.
+Calls fail while disconnected. A stop request, process exit, liveness timeout, access revision change, credential rotation, or daemon boot change invalidates the tool credential immediately.
 
 ### Access model and lifecycle
 
-**Personal workspaces cannot be shared.** Every new registration defaults to personal ownership. Only the signed-in owner with active membership in that tenant can see, use, or manage it. Neither tenant owners nor administrators can access another member's personal workspace.
+All active members have `workspace:use` in their tenant. They can also inspect processes, read output and request stops.
+Sign in to rename, disable, enable or delete a registration, or to manage a machine credential.
 
-Leaving a team, being removed, or deleting an account revokes the member's personal machine credentials and removes the member's team grants. Rejoining does not restore them. The service requests termination for unfinished processes, though an offline machine may keep running. Team credentials and recorded results are unaffected.
+Use a personal access token or tenant API key only on methods that allow it.
+The credential needs `workspace:use` in its scope. The server also checks the current permissions of the token holder or key issuer.
+A daemon credential has only `workspace:connect` for its machine. It cannot act as a member.
 
-Select tenant ownership explicitly when creating a team machine. The tenant owner and administrators keep team-wide access by default. A signed-in user with both `workspace:team` and `workspace:manage` can grant individual members access to a single team machine with `SetWorkspaceAccess`. For example, grant a member `write_execute` on one machine and `read` on another. Other team machines stay hidden unless the member already has team-wide access. Individual grants never allow changing credentials or sharing access. Use `none` to deny access and `inherit` to restore the role default.
+Leaving the tenant cuts off that member's access, including delivery of pending responses.
+It does not revoke shared machine credentials or stop processes. To disconnect a machine, revoke its credential separately.
+Revocation blocks reconnection and takes effect in PostgreSQL independently of Redis. Verify running processes on the machine.
 
-Pass a user ID from the same tenant. Choose `read` for project files. Grant file modifications with `write`, process access with `execute`, or both with `write_execute`. All three levels include reading files. Execution includes process control and saved output. Commands can still modify files without file-service write access, and removing a grant does not stop a running process.
-
-**Only the tenant owner can restrict a team administrator.** An explicit grant replaces the administrator's default access on that machine, including management. Explicit grants never restrict the tenant owner.
-
-A tenant API key or personal access token needs `workspace:team` alongside the required action scope. The portal requires both when selecting workspace permissions. Neither inherits individual grants or manages machine credentials. Personal tokens respect the holder's current team limits. Tenant keys respect the limits of the user who issued or rotated the key, so removing or demoting the issuer can interrupt workspace automation.
-
-**Manage the registration separately from the connection.** Only a signed-in personal owner or a team manager can change a registration. A file or process grant is not enough. An offline machine is not a disabled registration.
+An offline machine is not a disabled registration.
 
 | Operation | Effect |
 | --- | --- |
 | Rename | Changes the display name without interrupting work. |
-| Disable | Keeps the registration visible to authorized users but blocks use, credential issuance, and new grants. Existing grants can still be revoked. Valid credentials and connections remain usable by the daemon, and running commands can still change files and report results. Revoke the credential separately to request termination. |
-| Enable | Restores use under the remaining grants. Open a new handle and reuse valid credentials; revoked credentials stay revoked. Previously confirmed results remain available until retention expires. |
-| Delete | Hides the registration, revokes access, and removes grants. The ID cannot be enabled again. Deletion does not erase files on the machine or purge historical records. |
+| Disable | Blocks opening, file and process operations, and credential issuance. Members can still check recent summaries and known results. The daemon can stay connected. Running commands can still change files and report results. |
+| Enable | Open a new handle. Valid machine credentials still work. Revoked credentials remain invalid. |
+| Delete | Hides the registration and revokes its active machine credential. You cannot reuse the ID. Deletion does not erase project files or destroy external environments or volumes. |
 
 ### Troubleshooting
 
 | Observation | Action |
 | --- | --- |
-| Registered but offline | Check the server URL, workspace ID, and WebSocket support. Offline commands are not queued. |
-| Startup reply missing | Check the original process reference or the command's side effects. Do not automatically start the command again. |
-| Output missing | Query the process result separately. A missing output file does not change the exit status. |
-| Result still pending | Check connectivity and delivery diagnostics. Stop the daemon before running `memohd quarantine list --state-dir "$MEMOHD_STATE_DIR"`. |
-| Access revoked | Verify the machine locally. Revocation does not prove the process stopped. Issue a new credential before reconnecting. |
+| Registered but offline | Check the server URL, workspace ID, matching server and daemon versions, Link v8 support, and WebSocket support. Offline commands are not queued. |
+| Chat offers file edits but no command start | Check the target OS and capabilities (`pty`, `cli_v3`). Agent starts require Linux or macOS and process support. |
+| Chat offers commands but no file edits | Check the file root, `environment.files` and `files_v3` support on both peers. |
+| `workspace.start_failed` RPC error | The program did not start. Check the script and working directory. |
+| `UNKNOWN`, `workspace.outcome_unknown` or no startup reply | Do not retry the start. Check the original execution if you have its ID. Otherwise, verify the command's effects on the machine. |
+| Partial or unknown `apply_patch` result | Inspect the files in the selected directory. A move can succeed before an edit fails. Do not send the patch again. Revoking access cannot undo a request already sent. |
+| Output missing or gap reported | Check `ExecutionService.GetExecution` separately. If `ReadOutputResponse.byte_offset` exceeds your requested offset, earlier bytes were evicted or truncated. |
+| Old state directory rejected on startup | Preserve the directory and inspect pending legacy executions or events manually. Do not clear the directory automatically. |
+| Redis data lost | Active terminal metadata and recent projections are unavailable. Do not reconstruct or replay missing executions. |
+| `LOST` after liveness timeout | Check the command's effects. The server marked the attempt `LOST` after 60 seconds without renewal. The program may still be running. A verified late result from the original run can correct a retained `LOST` record without sending another notification. |
+| Machine credential revoked | Verify the machine locally. Revocation does not prove the process stopped. Issue a new credential before reconnecting. |
+
+### Use terminals from a client
+
+Clients operate terminals with unary `ProcessControlService` calls (`SpawnProcess`, `GetProcess`, `KillProcess`, `SendInput`, `ReadOutput`).
+There is no WebSocket terminal stream or polling viewer API.
+
+1. Sign in with an active tenant member session or an allowed machine credential with `workspace:use`.
+2. Check connectivity and `pty` support for the selected workspace.
+3. Call `SpawnProcess` once with a single `script`. Treat `workspace.start_failed` as a launch failure and a missing reply as unknown. Never repeat the start.
+4. Check `can_input` before calling `SendInput`, and read output with `ReadOutput` using `byte_offset` and `max_bytes`.
+5. Stop checking once you read a confirmed outcome or decide to detach. Detaching does not stop the process.
 
 ## Production hardening with separate PostgreSQL 18 roles
 
@@ -469,8 +675,9 @@ For multi-tenant or high-assurance production deployments, split database access
 
 Assign a unique random password to each login role and enforce `sslmode=verify-full` (or your managed PostgreSQL CA policy).
 
-Configure `worker_db.dsn` with `role_worker` to remove records of workspace processes that finished more than 30 days ago.
-With only `db.dsn`, the server skips this cross-tenant cleanup and keeps completed records.
+Configure `worker_db.dsn` with `role_worker` to remove execution records more than 30 days after result confirmation or recorded loss.
+A confirmed result that corrects a loss restarts retention. Disconnecting a machine or revoking access does not start retention.
+With only `db.dsn`, the server skips this cross-tenant cleanup.
 
 ### Multi-tenant production YAML reference
 
@@ -585,9 +792,11 @@ Inject secrets with `MEMOH_*_FILE` environment variables pointing to mounted sec
 
 ## Backup, point-in-time recovery, and failed migrations
 
-PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `agent_*`, `llm_*`, `sys_*`, `river_*`, `goose_db_version`, plus `agentcore_jobs.river_*`). When avatar storage is enabled, back up either the local `memoh_data` volume (`iam.avatar_storage.local.dir`) or each configured S3 bucket as well. Redis stores only ephemeral rate limits, control intents, and ceremony state.
+PostgreSQL 18 holds authoritative server state (`public.*` tables `iam_*`, `notif_*`, `agent_*`, `llm_*`, `ws_*`, `sys_*`, `river_*`, `goose_db_version`, plus `agentcore_jobs.river_*`). When avatar storage is enabled, back up either the local `memoh_data` volume (`iam.avatar_storage.local.dir`) or each configured S3 bucket as well. Redis stores only ephemeral rate limits, control intents, and ceremony state.
 
-**Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Stale leases, caches, and pending ceremonies may conflict with the restored database.
+The database backup does not include the `memohd` state directory. Terminal output and short-lived terminal metadata are not backed up; active output stays in `memohd` memory and recent metadata lives in Redis.
+
+**Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Stale leases, terminal records, caches, and pending ceremonies may conflict with the restored database.
 
 Restoring without the Redis recovery index leaves turns that were open at the restore point without an owner. Those conversations may reject new messages and stop requests. Read the committed history and continue in a new conversation.
 

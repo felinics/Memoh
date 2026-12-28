@@ -28,8 +28,8 @@ func NewChatHandler(svc sessionoperator.Service) *ChatHandler {
 	return &ChatHandler{svc: svc}
 }
 
-// RegisterPublic mounts AgentChatService with the customer authorization and error interceptors.
-func (h *ChatHandler) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+// RegisterBusiness mounts the unary chat and conversation services.
+func (h *ChatHandler) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	if reg == nil {
 		return
 	}
@@ -52,66 +52,6 @@ func chatActor(ctx context.Context) (authctx.AuthContext, error) {
 		return authctx.AuthContext{}, err
 	}
 	return ac, nil
-}
-
-// WatchTurn observes the original submission without resubmitting it.
-func (h *ChatHandler) WatchTurn(
-	ctx context.Context,
-	req *agentsessionv1.WatchTurnRequest,
-	stream agentsessionv1connect.AgentChatServiceWatchTurnServerStream,
-) error {
-	ac, err := chatActor(ctx)
-	if err != nil {
-		return err
-	}
-	setNoStore(ctx)
-	emit := func(event sessionoperator.Event) error {
-		resp, convErr := toWatchTurnEvent(event)
-		if convErr != nil {
-			return convErr
-		}
-		return stream.Send(resp)
-	}
-	result, err := h.svc.WatchTurn(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetMessageId(), req.GetAfterOffset(), emit)
-	if err != nil {
-		return err
-	}
-	clock := result.CompletedTurnClock
-	if clock == nil {
-		return stream.Send(&agentsessionv1.WatchTurnResponse{
-			Event: &agentsessionv1.WatchTurnResponse_ControlApplied{ControlApplied: &agentsessionv1.ControlApplied{}},
-		})
-	}
-	if *clock <= 0 {
-		return apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "invalid completed turn clock")
-	}
-	return stream.Send(&agentsessionv1.WatchTurnResponse{
-		Event: &agentsessionv1.WatchTurnResponse_CompletedTurnClock{CompletedTurnClock: *clock},
-	})
-}
-
-func toWatchTurnEvent(event sessionoperator.Event) (*agentsessionv1.WatchTurnResponse, error) {
-	resp := &agentsessionv1.WatchTurnResponse{RequestIndex: event.RequestIndex, Offset: event.Offset}
-	switch content := event.Content.(type) {
-	case sessionoperator.FailureNotice:
-		resp.Event = &agentsessionv1.WatchTurnResponse_FailureNotice{FailureNotice: string(content)}
-	case sessionoperator.TextDelta:
-		resp.RequestBaseCommitIndex = content.RequestBaseCommitIndex
-		resp.OutputIndex = int64(content.OutputIndex)
-		resp.Event = &agentsessionv1.WatchTurnResponse_TextDelta{TextDelta: content.Text}
-	case sessionoperator.ReasoningDelta:
-		resp.RequestBaseCommitIndex = content.RequestBaseCommitIndex
-		resp.OutputIndex = int64(content.OutputIndex)
-		resp.Event = &agentsessionv1.WatchTurnResponse_ReasoningDelta{ReasoningDelta: content.Text}
-	case sessionoperator.RequestCommitted:
-		resp.Event = &agentsessionv1.WatchTurnResponse_RequestCommitIndex{RequestCommitIndex: event.CommitIndex}
-	case sessionoperator.Tool:
-		resp.ToolCommitIndex = event.CommitIndex
-		resp.Event = &agentsessionv1.WatchTurnResponse_Tool{Tool: toChatTool(content)}
-	default:
-		return nil, apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat stream content")
-	}
-	return resp, nil
 }
 
 // StopTurn accepts a stop reason, not a completion acknowledgement.
@@ -231,7 +171,10 @@ func chatInputCommand(input *agentsessionv1.ChatInput) (sessionoperator.Command,
 	if err != nil {
 		return nil, err
 	}
-	cmd := &sessionoperator.InputCommand{Text: input.GetText(), ProviderID: id, Model: input.GetModel()}
+	cmd := &sessionoperator.InputCommand{
+		Text: input.GetText(), ProviderID: id, Model: input.GetModel(),
+		WorkspaceID: input.WorkspaceId, WorkingDirectory: input.WorkingDirectory,
+	}
 	if input.ReasoningEffort != nil {
 		cmd.ReasoningEffort = new(llm.ReasoningEffort(input.GetReasoningEffort()))
 	}

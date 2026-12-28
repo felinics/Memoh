@@ -16,6 +16,7 @@ import {
   chatClient,
   chatConversationsKey,
   chatOptions,
+  chatStreamClient,
   currentTenant,
   firstSendWindow,
   initializationFailed,
@@ -35,6 +36,7 @@ export type ChatRow = {
   content: ChatItem['content'] | { case: 'preview'; value: string };
 };
 export type ChatTarget = Pick<ChatInput, 'providerId' | 'model' | 'reasoningEffort' | 'serviceTier'>;
+export type ChatWorkspace = { workspaceId: string; workingDirectory: string };
 type ChatAction = Extract<
   NonNullable<Parameters<typeof chatClient.submitControl>[0]['action']>,
   { case: 'input' | 'config' }
@@ -541,7 +543,7 @@ export function useChatTurn(
       const { signal } = turn.controller;
       if (!current(turn) || signal.aborted) return;
       try {
-        const stream = chatClient.watchTurn(
+        const stream = chatStreamClient.watchTurn(
           { conversationId, messageId: turn.messageId, afterOffset: turn.afterOffset },
           chatOptions(session, signal),
         );
@@ -870,10 +872,11 @@ export function useChatTurn(
     return { status: admitted ? 'admitted' : 'unknown' };
   }
 
-  async function send(target: ChatTarget) {
+  async function send(target: ChatTarget, workspace?: ChatWorkspace) {
     if (session.resume && !saved?.turnClock) return;
     if (!draft.trim() || !target.providerId || !(saved ? target.model : target.model.trim())) return;
-    await submit({ case: 'input', value: { text: draft.trim(), ...(saved ? {} : target) } }, target);
+    const initial = saved ? {} : { ...target, ...workspace };
+    await submit({ case: 'input', value: { text: draft.trim(), ...initial } }, target);
   }
 
   async function submitControl(action: Extract<ChatAction, { case: 'config' }>) {

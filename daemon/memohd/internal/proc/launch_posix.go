@@ -83,7 +83,7 @@ func (p *Process) awaitStart(status *os.File, deadline time.Time) error {
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		// The launcher may already have executed the command while the
 		// daemon was descheduled. Only an explicit report proves failure.
-		return errors.Join(ErrStartTimeout, terminateSession(p.id))
+		return errors.Join(ErrStartTimeout, p.stopSession())
 	}
 	if err != nil {
 		return fmt.Errorf("proc: wait for command start: %w", err)
@@ -96,7 +96,7 @@ func (p *Process) awaitStart(status *os.File, deadline time.Time) error {
 
 func (p *Process) startTimedOut() error {
 	timeout := &StartError{Reason: ReasonOther, Err: ErrStartTimeout}
-	if killErr := terminateSession(p.id); killErr != nil {
+	if killErr := p.stopSession(); killErr != nil {
 		return errors.Join(timeout, killErr)
 	}
 	return timeout

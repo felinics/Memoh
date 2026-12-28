@@ -142,6 +142,43 @@ func TestConfigValidationAndKeyringRotation(t *testing.T) {
 	}
 }
 
+func TestModuleCustomerRPCSurfaces(t *testing.T) {
+	t.Parallel()
+
+	business := []string{
+		agentsessionv1connect.AgentChatServiceName,
+		agentsessionv1connect.AgentObservationServiceName,
+		llmrequestsv1connect.LlmProviderServiceName,
+	}
+	streams := []string{agentsessionv1connect.AgentStreamServiceName}
+	combined := slices.Concat(business, streams)
+	slices.Sort(combined)
+	for _, tc := range []struct {
+		name string
+		deps agentsession.Dependencies
+		want []string
+	}{
+		{"single process", agentsession.Dependencies{}, combined},
+		{"business API", agentsession.Dependencies{Role: app.RoleBusinessAPI}, business},
+		{"client connector", agentsession.Dependencies{Role: app.RoleClientConnector}, streams},
+		{"conflicting roles", agentsession.Dependencies{Role: app.RoleBusinessAPI | app.RoleClientConnector}, nil},
+		{"connector as worker", agentsession.Dependencies{Role: app.RoleClientConnector, Worker: true}, nil},
+		{"business API as worker", agentsession.Dependencies{Role: app.RoleBusinessAPI, Worker: true}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mod := agentsession.New(agentsession.DefaultConfig(), tc.deps)
+			if (mod == nil) != (tc.want == nil) {
+				t.Fatalf("host accepted = %t, want %t", mod != nil, tc.want != nil)
+			}
+			reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+			mod.RegisterPublic(reg, httpkit.NewRouter())
+			if got := reg.RegisteredServices(); !slices.Equal(got, tc.want) {
+				t.Fatalf("customer services = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 	t.Parallel()
 
@@ -162,17 +199,18 @@ func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 		llmrequestsv1connect.LlmProviderServiceDeleteProviderProcedure,
 		llmrequestsv1connect.LlmProviderServiceProbeProviderProcedure,
 		agentsessionv1connect.AgentChatServiceSubmitControlProcedure,
-		agentsessionv1connect.AgentChatServiceWatchTurnProcedure,
+		agentsessionv1connect.AgentStreamServiceWatchTurnProcedure,
 		agentsessionv1connect.AgentChatServiceStopTurnProcedure,
 		agentsessionv1connect.AgentChatServiceGetConversationProcedure,
 		agentsessionv1connect.AgentChatServiceGetChatWorkProcedure,
-		agentsessionv1connect.AgentObservationServiceObserveProcedure,
+		agentsessionv1connect.AgentStreamServiceObserveProcedure,
 		agentsessionv1connect.AgentObservationServiceGetConversationStateProcedure,
 	}
 	gotProcs := make([]string, 0, len(procs))
 	for _, p := range procs {
 		gotProcs = append(gotProcs, p.Procedure)
 		if strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentChatServiceName+"/") ||
+			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentStreamServiceName+"/") ||
 			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentObservationServiceName+"/") {
 			if p.Plane != commonv1.Plane_PLANE_CUSTOMER || p.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||
 				p.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || p.AllowMachine || p.Permission != public.PermChatUse {

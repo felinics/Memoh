@@ -1048,7 +1048,7 @@ func testMixedRecovery(t *testing.T, keepJob bool) {
 	h := newTestAwaitHarness(t, models, nil)
 	args := h.askArgs(conv, 1, "dynamic", 3600)
 	models.steps = []scriptedModelStep{func(c context.Context, req llm.StreamRequest, emit func(llm.StreamEvent) error) (llm.StreamResult, error) {
-		if _, err := stepToolCall("ordinary", "apply_patch", `{"patch":"test"}`)(c, req, emit); err != nil {
+		if _, err := stepToolCall("ordinary", `{"cmd":"test"}`)(c, req, emit); err != nil {
 			return llm.StreamResult{}, err
 		}
 		return stepAwaitCall("dynamic", args)(c, req, emit)

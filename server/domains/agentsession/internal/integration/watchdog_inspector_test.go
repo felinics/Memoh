@@ -495,6 +495,7 @@ func TestRunnerRetryOfDiscardedStopPreservesParkedWait(t *testing.T) {
 	deadline := time.Now().UTC().Add(time.Minute)
 	wait := domain.PendingToolCall{
 		InstanceID: domain.NewToolInstanceID(), CallID: "await", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent,
+		WorkspaceID: waitWorkspace, ExecutionID: waitExecution, DispatchID: uuid.NewV7().String(),
 		TimeoutAt: &deadline, Arguments: []byte(`{"message":"waiting","timeout":60}`),
 	}
 	seedSessionCommits(t, pools.Worker, st, key, false,

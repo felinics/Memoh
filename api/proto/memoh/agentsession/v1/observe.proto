@@ -226,16 +226,4 @@ service AgentObservationService {
       permission: "agentsession:chat:use"
     };
   }
-
-  // Each subscription starts with a full state. Use WatchTurn with the
-  // active_message_id for temporary output, not for the history window.
-  rpc Observe(ObserveRequest) returns (stream ObserveResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-    option (memoh.common.v1.method_auth) = {
-      auth: AUTH_REQUIREMENT_REQUIRED
-      scope: AUTH_SCOPE_TENANT
-      allow_machine: false
-      permission: "agentsession:chat:use"
-    };
-  }
 }

@@ -1410,15 +1410,14 @@ const file_memoh_agentsession_v1_observe_proto_rawDesc = "" +
 	"\rcached_tokens\x18\x06 \x01(\x03R\fcachedTokens\x122\n" +
 	"\x15cache_creation_tokens\x18\a \x01(\x03R\x13cacheCreationTokens\x12)\n" +
 	"\x10reasoning_tokens\x18\b \x01(\x03R\x0freasoningTokens\x12!\n" +
-	"\ftotal_tokens\x18\t \x01(\x03R\vtotalTokens2\x8e\t\n" +
+	"\ftotal_tokens\x18\t \x01(\x03R\vtotalTokens2\x8e\b\n" +
 	"\x17AgentObservationService\x12\x9a\x01\n" +
 	"\x11ListConversations\x12/.memoh.agentsession.v1.ListConversationsRequest\x1a0.memoh.agentsession.v1.ListConversationsResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xa3\x01\n" +
 	"\x14GetConversationState\x122.memoh.agentsession.v1.GetConversationStateRequest\x1a3.memoh.agentsession.v1.GetConversationStateResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xa3\x01\n" +
 	"\x14GetConversationIndex\x122.memoh.agentsession.v1.GetConversationIndexRequest\x1a3.memoh.agentsession.v1.GetConversationIndexResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xa9\x01\n" +
 	"\x16GetConversationHistory\x124.memoh.agentsession.v1.GetConversationHistoryRequest\x1a5.memoh.agentsession.v1.GetConversationHistoryResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xaf\x01\n" +
 	"\x18CountConversationHistory\x126.memoh.agentsession.v1.CountConversationHistoryRequest\x1a7.memoh.agentsession.v1.CountConversationHistoryResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xa3\x01\n" +
-	"\x14GetConversationUsage\x122.memoh.agentsession.v1.GetConversationUsageRequest\x1a3.memoh.agentsession.v1.GetConversationUsageResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12~\n" +
-	"\aObserve\x12%.memoh.agentsession.v1.ObserveRequest\x1a&.memoh.agentsession.v1.ObserveResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x010\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
+	"\x14GetConversationUsage\x122.memoh.agentsession.v1.GetConversationUsageRequest\x1a3.memoh.agentsession.v1.GetConversationUsageResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
 
 var (
 	file_memoh_agentsession_v1_observe_proto_rawDescOnce sync.Once
@@ -1490,16 +1489,14 @@ var file_memoh_agentsession_v1_observe_proto_depIdxs = []int32{
 	13, // 25: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:input_type -> memoh.agentsession.v1.GetConversationHistoryRequest
 	15, // 26: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:input_type -> memoh.agentsession.v1.CountConversationHistoryRequest
 	17, // 27: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:input_type -> memoh.agentsession.v1.GetConversationUsageRequest
-	3,  // 28: memoh.agentsession.v1.AgentObservationService.Observe:input_type -> memoh.agentsession.v1.ObserveRequest
-	2,  // 29: memoh.agentsession.v1.AgentObservationService.ListConversations:output_type -> memoh.agentsession.v1.ListConversationsResponse
-	6,  // 30: memoh.agentsession.v1.AgentObservationService.GetConversationState:output_type -> memoh.agentsession.v1.GetConversationStateResponse
-	11, // 31: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:output_type -> memoh.agentsession.v1.GetConversationIndexResponse
-	14, // 32: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:output_type -> memoh.agentsession.v1.GetConversationHistoryResponse
-	16, // 33: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:output_type -> memoh.agentsession.v1.CountConversationHistoryResponse
-	18, // 34: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:output_type -> memoh.agentsession.v1.GetConversationUsageResponse
-	4,  // 35: memoh.agentsession.v1.AgentObservationService.Observe:output_type -> memoh.agentsession.v1.ObserveResponse
-	29, // [29:36] is the sub-list for method output_type
-	22, // [22:29] is the sub-list for method input_type
+	2,  // 28: memoh.agentsession.v1.AgentObservationService.ListConversations:output_type -> memoh.agentsession.v1.ListConversationsResponse
+	6,  // 29: memoh.agentsession.v1.AgentObservationService.GetConversationState:output_type -> memoh.agentsession.v1.GetConversationStateResponse
+	11, // 30: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:output_type -> memoh.agentsession.v1.GetConversationIndexResponse
+	14, // 31: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:output_type -> memoh.agentsession.v1.GetConversationHistoryResponse
+	16, // 32: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:output_type -> memoh.agentsession.v1.CountConversationHistoryResponse
+	18, // 33: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:output_type -> memoh.agentsession.v1.GetConversationUsageResponse
+	28, // [28:34] is the sub-list for method output_type
+	22, // [22:28] is the sub-list for method input_type
 	22, // [22:22] is the sub-list for extension type_name
 	22, // [22:22] is the sub-list for extension extendee
 	0,  // [0:22] is the sub-list for field type_name

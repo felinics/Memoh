@@ -54,37 +54,38 @@ type leaseReleaseContext struct{ context.Context }
 
 // Runner owns executions independently of River job contexts and RPC streams.
 type Runner struct {
-	pool            db.TenantTransactor
-	store           *store.Store
-	models          llm.ModelResolver
-	turns           *store.TurnStore
-	enqueue         domain.WakeupHandler
-	events          *eventbus.AgentEventBus
-	timeouts        AwaitTimeoutScheduler
-	authorizeAwait  AwaitAuthorizer
-	now             func() time.Time
-	eventsOpTimeout time.Duration
-	maxRequests     int32
-	maxCalls        int64
-	logger          *slog.Logger
-	metrics         *metrics.Recorder
-	handoffTimeout  time.Duration
-	slots           chan struct{}
-	draining        atomic.Bool
-	mu              sync.Mutex
-	acceptCtx       context.Context
-	acceptCancel    context.CancelFunc
-	turnCtx         context.Context
-	turnCancel      context.CancelFunc
-	stopDeadline    time.Time
-	cleanupCtx      context.Context
-	expireCleanup   context.CancelFunc
-	cleanupTimer    *time.Timer
-	drainErrs       []error
-	handedOff       bool
-	launch          func(store.TurnLease)
-	wg              sync.WaitGroup
-	nudgeWG         sync.WaitGroup
+	pool                db.TenantTransactor
+	store               *store.Store
+	models              llm.ModelResolver
+	workspaceOperations public.WorkspaceOperations
+	turns               *store.TurnStore
+	enqueue             domain.WakeupHandler
+	events              *eventbus.AgentEventBus
+	timeouts            AwaitTimeoutScheduler
+	authorizeAwait      AwaitAuthorizer
+	now                 func() time.Time
+	eventsOpTimeout     time.Duration
+	maxRequests         int32
+	maxCalls            int64
+	logger              *slog.Logger
+	metrics             *metrics.Recorder
+	handoffTimeout      time.Duration
+	slots               chan struct{}
+	draining            atomic.Bool
+	mu                  sync.Mutex
+	acceptCtx           context.Context
+	acceptCancel        context.CancelFunc
+	turnCtx             context.Context
+	turnCancel          context.CancelFunc
+	stopDeadline        time.Time
+	cleanupCtx          context.Context
+	expireCleanup       context.CancelFunc
+	cleanupTimer        *time.Timer
+	drainErrs           []error
+	handedOff           bool
+	launch              func(store.TurnLease, *domain.PendingToolCall)
+	wg                  sync.WaitGroup
+	nudgeWG             sync.WaitGroup
 }
 
 type openBaseline struct {
@@ -97,17 +98,19 @@ type openBaseline struct {
 // A turn has two cancellation scopes. Losing the lease aborts all work,
 // while a user stop interrupts execution but leaves authority for StopTx.
 type turn struct {
-	pool            db.TenantTransactor
-	models          llm.ModelResolver
-	turns           *store.TurnStore
-	wakePending     func(context.Context, store.TurnKey)
-	events          *eventbus.AgentEventBus
-	timeouts        AwaitTimeoutScheduler
-	authorizeAwait  AwaitAuthorizer
-	now             func() time.Time
-	eventsOpTimeout time.Duration
-	logger          *slog.Logger
-	lease           store.TurnLease
+	pool                db.TenantTransactor
+	models              llm.ModelResolver
+	workspaceOperations public.WorkspaceOperations
+	turns               *store.TurnStore
+	wakePending         func(context.Context, store.TurnKey)
+	events              *eventbus.AgentEventBus
+	timeouts            AwaitTimeoutScheduler
+	authorizeAwait      AwaitAuthorizer
+	now                 func() time.Time
+	eventsOpTimeout     time.Duration
+	logger              *slog.Logger
+	lease               store.TurnLease
+	expectedWait        *domain.PendingToolCall
 	// Opening and settlement share the lease but allow a pending user stop.
 	store                     *store.Store
 	session                   domain.Session
@@ -121,6 +124,9 @@ type turn struct {
 	result                    store.TurnResult
 	outcome                   metrics.TurnOutcome
 	closedInStep              bool
+	parked                    bool
+	releaseOnly               bool
+	staleWaitParked           bool
 	knownState                *domain.AgentState
 	initialCommits            []domain.CommitRecord
 	completedSuccessAt        int64
@@ -186,6 +192,11 @@ func WithBudgetLimits(maxRequests int32, maxCalls int64) Option {
 			r.maxCalls = maxCalls
 		}
 	}
+}
+
+// WithWorkspaceOperations enables workspace tools on workers with a connector.
+func WithWorkspaceOperations(operations public.WorkspaceOperations) Option {
+	return func(r *Runner) { r.workspaceOperations = operations }
 }
 
 // WithMetrics attaches a worker metrics Recorder and registers live slot and drain gauges.
@@ -262,8 +273,8 @@ func (r *Runner) Start(ctx context.Context) error {
 	r.draining.Store(false)
 	// Only the worker lifetime owns a turn. A River job hands over a lease,
 	// not its cancellation scope or request-scoped values.
-	r.launch = func(lease store.TurnLease) {
-		r.wg.Go(func() { r.runTurn(turnCtx, lease) })
+	r.launch = func(lease store.TurnLease, expected *domain.PendingToolCall) {
+		r.wg.Go(func() { r.runTurn(turnCtx, lease, expected) })
 	}
 	r.nudgeWG.Go(func() { r.watchNudges(acceptCtx) })
 	return nil
@@ -357,9 +368,14 @@ func (r *Runner) Wake(ctx context.Context, req domain.WakeupRequest) error {
 	lease, acquired, err := r.turns.Acquire(ctx, key)
 	if err != nil || !acquired {
 		<-r.slots
+		// Another signal can win after Inspect and then turn out to be
+		// stale. It will release the lease without inspecting our wait.
+		if err == nil && req.ExpectedWait != nil {
+			return kerneljobs.Snooze(busySnoozeDelay)
+		}
 		return err
 	}
-	r.launch(lease)
+	r.launch(lease, req.ExpectedWait)
 	return nil
 }
 
@@ -462,27 +478,29 @@ func (r *Runner) tryWake(ctx context.Context, key store.TurnKey) bool {
 		<-r.slots
 		return true
 	}
-	r.launch(lease)
+	r.launch(lease, nil)
 	return true
 }
 
-func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease) {
+func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *domain.PendingToolCall) {
 	started := time.Now()
 	session := slog.String("session_id", lease.SessionID.String())
 	t := &turn{
-		pool:            r.pool,
-		turns:           r.turns,
-		wakePending:     r.wakePending,
-		models:          r.models,
-		events:          r.events,
-		timeouts:        r.timeouts,
-		authorizeAwait:  r.authorizeAwait,
-		now:             r.now,
-		eventsOpTimeout: r.eventsOpTimeout,
-		logger:          r.logger,
-		lease:           lease,
-		maxRequests:     r.maxRequests,
-		maxCalls:        r.maxCalls,
+		pool:                r.pool,
+		turns:               r.turns,
+		wakePending:         r.wakePending,
+		models:              r.models,
+		workspaceOperations: r.workspaceOperations,
+		events:              r.events,
+		timeouts:            r.timeouts,
+		authorizeAwait:      r.authorizeAwait,
+		now:                 r.now,
+		eventsOpTimeout:     r.eventsOpTimeout,
+		logger:              r.logger,
+		lease:               lease,
+		expectedWait:        expected,
+		maxRequests:         r.maxRequests,
+		maxCalls:            r.maxCalls,
 	}
 	outcome := metrics.TurnOutcomeHandoff
 	var err error

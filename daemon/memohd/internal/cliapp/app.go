@@ -4,7 +4,6 @@ package cliapp
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -22,8 +20,9 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/daemon/internal/release"
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/daemon"
-	"github.com/felinics/memoh/v2/daemon/memohd/internal/quarantine"
+	"github.com/felinics/memoh/v2/daemon/memohd/internal/service"
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/store"
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/upstream"
@@ -48,29 +47,66 @@ func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return t.next.RoundTrip(req)
 }
 
-// Run parses arguments, handles signals, and returns the memohd exit code.
-func Run(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "quarantine" {
-		return quarantine.Run(args[1:], stdout, stderr)
+func daemonContext() (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// A second signal ends the process even if the shutdown stalls.
+	context.AfterFunc(ctx, stop)
+	return ctx, stop
+}
+
+func runDaemon(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
+	launcher := installedLauncher()
+	if launcher == "" && !directEntry() {
+		return refuseLauncher(stderr)
 	}
-	cfg, err := loadConfig(args, stderr, os.Getenv)
+	// Pin before waiting for stdin, not just before the first Link probe.
+	pinned := service.PinLauncher(launcher)
+	if pinned != nil {
+		defer pinned.Close()
+	}
+	cfg, err := loadConfig(args, stdin, stderr, lookupEnv)
 	if errors.Is(err, flag.ErrHelp) {
 		return clikit.ExitOK
 	}
-	// Commands inherit the environment and must not receive the credential.
-	if unsetErr := os.Unsetenv(tokenEnv); err == nil && unsetErr != nil {
-		err = fmt.Errorf("remove the credential from the environment: %w", unsetErr)
+	if err != nil {
+		return daemonFailure(stderr, err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if pinned != nil && !service.OutsideProject(launcher, cfg.workdir, cfg.fileRoot) {
+		pinned = nil
+	}
+	// readCredential closed descriptor 0. Reserve it before signal.Notify
+	// or another runtime pipe can claim it. Never overwrite an unrelated fd.
+	if pinned != nil {
+		reserved, openErr := os.Open(os.DevNull)
+		if openErr != nil {
+			return refuseLauncher(stderr)
+		}
+		defer func() { _ = reserved.Close() }()
+		if reserved.Fd() != 0 {
+			return refuseLauncher(stderr)
+		}
+	}
+	return serveWithRestart(launcher, pinned, args, cfg, stderr)
+}
+
+func serveWithRestart(launcher string, pinned *service.Executable, args []string, cfg config, stderr io.Writer) int {
+	ctx, stop := daemonContext()
 	defer stop()
-	// A second signal ends the process even if the shutdown stalls.
-	context.AfterFunc(ctx, stop)
-	if err == nil {
-		err = serve(ctx, cfg, slog.New(slog.NewTextHandler(stderr, nil)))
-	}
+	err := serve(ctx, cfg, slog.New(slog.NewTextHandler(stderr, nil)))
 	if err == nil {
 		return clikit.ExitOK
 	}
+	if required, ok := errors.AsType[*release.Required](err); ok && required != nil {
+		if ctx.Err() != nil {
+			return clikit.ExitOK
+		}
+		stop()
+		return restart(launcher, pinned, required.Minimum, args, cfg, stderr)
+	}
+	return daemonFailure(stderr, err)
+}
+
+func daemonFailure(stderr io.Writer, err error) int {
 	_, _ = fmt.Fprintf(stderr, "memohd: %v\n", err)
 	if hint := hintOf(err); hint != "" {
 		_, _ = fmt.Fprintf(stderr, "hint: %s\n", hint)
@@ -79,7 +115,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 // serve runs the daemon until ctx ends or it cannot continue.
-func serve(ctx context.Context, cfg config, logger *slog.Logger) error {
+func serve(ctx context.Context, cfg config, logger *slog.Logger) (result error) {
 	if err := os.MkdirAll(cfg.stateDir, 0o700); err != nil {
 		return fmt.Errorf("create state directory: %w", err)
 	}
@@ -87,28 +123,47 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Release() }()
-	st, err := store.Open(ctx, filepath.Join(cfg.stateDir, daemon.StateFile))
+	defer func() {
+		result = afterClose(result, lock.Release())
+	}()
+	st, err := store.Open(cfg.stateDir)
 	if err != nil {
+		if errors.Is(err, store.ErrLegacyState) {
+			return clikit.ConfigWithHint(err.Error(), "back up and move "+cfg.stateDir+" aside, then start memohd with a fresh state directory")
+		}
 		return err
 	}
-	defer func() { _ = st.Close() }()
+	defer func() {
+		result = afterClose(result, st.Close())
+	}()
 	dialer := upstreamconnect.NewDialer(newClient(cfg), cfg.workspaceID)
 	dialer.SupportsFiles = cfg.fileRoot != ""
 	err = daemon.New(daemon.Config{
-		WorkDir: cfg.workdir, FileRoot: cfg.fileRoot, ProfilePath: cfg.profilePath,
-		Store:          st,
-		MaxOutputBytes: cfg.maxOutputBytes, MaxStoredOutputBytes: cfg.maxStoredOutputBytes, OutputRetention: cfg.outputRetention,
-		Dialer:                dialer,
-		WorkspaceID:           cfg.workspaceID,
-		CredentialFingerprint: sha256.Sum256([]byte(cfg.server + "\x00" + cfg.token)),
-		OutputDir:             filepath.Join(cfg.stateDir, daemon.OutputDir),
-		Logger:                logger,
+		WorkDir:     cfg.workdir,
+		FileRoot:    cfg.fileRoot,
+		ProfilePath: cfg.profilePath,
+		StateDir:    cfg.stateDir,
+		ServerURL:   cfg.server,
+		Store:       st,
+		Dialer:      dialer,
+		WorkspaceID: cfg.workspaceID,
+		Logger:      logger,
 	}).Run(ctx)
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return nil
 	}
 	return err
+}
+
+// Failed cleanup must block a restart without masking revocation or takeover.
+func afterClose(result, closeErr error) error {
+	if closeErr == nil {
+		return result
+	}
+	if _, required := errors.AsType[*release.Required](result); required {
+		return fmt.Errorf("close daemon state before restart: %w", closeErr)
+	}
+	return errors.Join(result, closeErr)
 }
 
 func newClient(cfg config) *connectrpc.Client {
@@ -153,7 +208,7 @@ func exitCode(err error) int {
 		return clikit.ExitDataErr
 	case errors.Is(err, upstream.ErrIncompatible):
 		return clikit.ExitUnavailable
-	case errors.Is(err, statelock.ErrHeld), errors.Is(err, store.ErrIdentityMismatch), errors.Is(err, store.ErrUnboundHistory):
+	case errors.Is(err, statelock.ErrHeld), errors.Is(err, store.ErrIdentityMismatch), errors.Is(err, store.ErrLegacyState):
 		return clikit.ExitConfig
 	default:
 		return clikit.ExitCode(err)

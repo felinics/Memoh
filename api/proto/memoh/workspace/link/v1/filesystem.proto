@@ -4,38 +4,127 @@ package memoh.workspace.link.v1;
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1;linkv1";
 
-// File operations belong to the authenticated connection, never a terminal.
-enum FileAction {
-  FILE_ACTION_UNSPECIFIED = 0;
-  FILE_ACTION_STAT = 1;
-  FILE_ACTION_READ = 2;
-  FILE_ACTION_LIST = 3;
-  FILE_ACTION_WRITE = 4;
-  FILE_ACTION_CREATE = 5;
-  FILE_ACTION_MKDIR = 6;
-  FILE_ACTION_RENAME = 7;
-  FILE_ACTION_MOVE = 8;
-  FILE_ACTION_REMOVE = 9;
-  FILE_ACTION_REMOVE_ALL = 10;
-  FILE_ACTION_COPY = 11;
-  FILE_ACTION_CHMOD = 12;
-  FILE_ACTION_READLINK = 13;
-  FILE_ACTION_CANONICALIZE = 14;
-  FILE_ACTION_STAT_TARGET = 15;
+// File operations belong to the authenticated connection, not an execution.
+message FileSystemRequest {
+  reserved 2, 4 to 11;
+  reserved "action", "path", "destination", "mode", "data";
+  reserved "expected_revision", "offset", "limit", "cursor";
+  string id = 1;
+  repeated string directories = 3;
+
+  // Exactly one operation is required. Never substitute a different operation.
+  oneof operation {
+    FileStat stat = 12;
+    FileRead read = 13;
+    FileList list = 14;
+    FileWrite write = 15;
+    FileCreate create = 16;
+    FileMkdir mkdir = 17;
+    FileRename rename = 18;
+    FileMove move = 19;
+    FileRemove remove = 20;
+    FileRemoveAll remove_all = 21;
+    FileCopy copy = 22;
+    FileChmod chmod = 23;
+    FileReadlink readlink = 24;
+    FileCanonicalize canonicalize = 25;
+    FileStatTarget stat_target = 26;
+    FileApplyPatch apply_patch = 27;
+  }
 }
 
-message FileSystemRequest {
-  string id = 1;
-  FileAction action = 2;
-  repeated string directories = 3;
-  string path = 4;
-  string destination = 5;
-  uint32 mode = 6;
-  bytes data = 7;
-  string expected_revision = 8;
-  int64 offset = 9;
-  int32 limit = 10;
-  string cursor = 11;
+// Apply the entire patch locally under the supplied directories.
+message FileApplyPatch {
+  string patch = 1;
+}
+
+// Describes the final link itself.
+message FileStat {
+  string path = 1;
+}
+
+message FileRead {
+  string path = 1;
+  int64 offset = 2;
+  // Zero requests the entire file and requires a zero offset.
+  int32 limit = 3;
+}
+
+message FileList {
+  string path = 1;
+  string cursor = 2;
+  // Zero requests the entire directory and requires an empty cursor.
+  int32 limit = 3;
+}
+
+// Replacing an existing file preserves its permission bits.
+message FileWrite {
+  reserved 4;
+  reserved "expected_revision";
+  string path = 1;
+  bytes data = 2;
+  uint32 mode = 3;
+}
+
+// Creates missing parents but never replaces an existing entry.
+message FileCreate {
+  string path = 1;
+  bytes data = 2;
+  uint32 mode = 3;
+}
+
+message FileMkdir {
+  string path = 1;
+  uint32 mode = 2;
+}
+
+// May replace the destination.
+message FileRename {
+  string path = 1;
+  string destination = 2;
+}
+
+// Never replaces the destination.
+message FileMove {
+  reserved 3;
+  reserved "expected_revision";
+  string path = 1;
+  string destination = 2;
+}
+
+// Removes a file or an empty directory, never a directory tree.
+message FileRemove {
+  reserved 2;
+  reserved "expected_revision";
+  string path = 1;
+}
+
+message FileRemoveAll {
+  string path = 1;
+}
+
+// Never replaces an existing destination.
+message FileCopy {
+  string path = 1;
+  string destination = 2;
+}
+
+message FileChmod {
+  string path = 1;
+  uint32 mode = 2;
+}
+
+message FileReadlink {
+  string path = 1;
+}
+
+message FileCanonicalize {
+  string path = 1;
+}
+
+// Follows the final link.
+message FileStatTarget {
+  string path = 1;
 }
 
 message FileEntry {
@@ -65,7 +154,25 @@ message FileSystemReply {
   bytes data = 3;
   FileEntry info = 4;
   repeated FileEntry entries = 5;
+  // Required for successful reads with a positive limit. Empty otherwise.
   string revision = 6;
   string next_cursor = 7;
   string path = 8;
+  // Only for apply_patch with OK status, including partial outcomes.
+  FilePatchResult patch = 9;
+}
+
+message FilePatchResult {
+  repeated FilePatchChange changes = 1;
+  // Link only. The underlying file failure, if any. A patch context
+  // mismatch without a filesystem error needs only the change status.
+  FileStatus failure = 2;
+}
+
+message FilePatchChange {
+  string operation = 1;
+  string status = 2;
+  bool moved = 3;
+  int32 added = 4;
+  int32 removed = 5;
 }

@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -47,6 +48,7 @@ type PublicAuthenticator struct {
 	defaultTenantID   func(context.Context) (uuid.UUID, bool, error)
 	resolver          iampub.CredentialResolver
 	machineAuths      []MachineAuthenticator
+	toolAuth          MachineAuthenticator
 }
 
 type explicitBearerKey struct{}
@@ -67,6 +69,11 @@ func WithMachineAuthenticator(auth MachineAuthenticator) PublicAuthOption {
 			a.machineAuths = append(a.machineAuths, auth)
 		}
 	}
+}
+
+// WithToolAuthenticator confines terminal credentials to the tool RPC.
+func WithToolAuthenticator(auth MachineAuthenticator) PublicAuthOption {
+	return func(a *PublicAuthenticator) { a.toolAuth = auth }
 }
 
 // NewPublicAuthenticator constructs an Authenticator restricted to Customer and Machine principals.
@@ -100,54 +107,10 @@ func (a *PublicAuthenticator) Authenticate(r *http.Request) (httpkit.AuthResult,
 	if !bearer && token == "" {
 		return httpkit.AuthResult{Context: authctx.AuthContext{Plane: authctx.PlaneAnonymous}}, nil
 	}
-	kind, matched := a.resolveCredentialRoute(token, bearer)
+	kind, matched := a.resolveCredentialRoute(r, token, bearer)
 	if kind == "" || (matched == nil && a.resolver == nil) {
 		return httpkit.AuthResult{}, apperr.New(apperr.KindUnauthenticated, errCodeUnauthenticatedCred, "invalid or expired credential")
 	}
-	if a.singleTenant && a.defaultTenantID != nil {
-		return a.authenticateSingleTenant(r, token, kind, matched, tenantID, supplied)
-	}
-	return a.resolveAndFinalize(r, token, kind, matched, tenantID, supplied)
-}
-
-func (a *PublicAuthenticator) authenticateSingleTenant(
-	r *http.Request,
-	token string,
-	kind authctx.CredentialKind,
-	matched MachineAuthenticator,
-	tenantID uuid.UUID,
-	supplied bool,
-) (httpkit.AuthResult, error) {
-	defTenantID, initialized, err := a.defaultTenantID(r.Context())
-	if err != nil {
-		return httpkit.AuthResult{}, err
-	}
-	if supplied {
-		if !initialized || defTenantID == uuid.Nil() || tenantID != defTenantID {
-			// Authenticate the credential first so invalid/stale tokens never leak default tenant existence
-			// and stale browser cookies still fall back cleanly on PUBLIC routes. Discard any activity callback
-			// because the mismatched tenant scope is denied.
-			if _, authErr := a.resolveAndFinalize(r, token, kind, matched, uuid.Nil(), false); authErr != nil {
-				return httpkit.AuthResult{}, authErr
-			}
-			return httpkit.AuthResult{}, apperr.New(apperr.KindPermissionDenied, iampub.CodeTenantForbidden, "tenant scope does not match single-tenant default tenant")
-		}
-		return a.resolveAndFinalize(r, token, kind, matched, defTenantID, true)
-	}
-	if initialized && defTenantID != uuid.Nil() {
-		return a.resolveAndFinalize(r, token, kind, matched, defTenantID, true)
-	}
-	return a.resolveAndFinalize(r, token, kind, matched, uuid.Nil(), false)
-}
-
-func (a *PublicAuthenticator) resolveAndFinalize(
-	r *http.Request,
-	token string,
-	kind authctx.CredentialKind,
-	matched MachineAuthenticator,
-	tenantID uuid.UUID,
-	supplied bool,
-) (httpkit.AuthResult, error) {
 	req := iampub.CredentialRequest{
 		Token:                      token,
 		Kind:                       kind,
@@ -155,21 +118,54 @@ func (a *PublicAuthenticator) resolveAndFinalize(
 		TenantSupplied:             supplied,
 		AllowPendingDeletionTenant: r.Method == http.MethodPost && r.URL.Path == iamv1connect.TenantServiceRestoreTenantProcedure,
 	}
-	ac, activity, err := a.resolveCredential(r.Context(), req, matched)
+	ac, activity, err := a.resolvePublicCredential(r.Context(), req, matched)
 	if err != nil {
 		return httpkit.AuthResult{}, err
 	}
-	ac, err = finalizeResolvedPublicAuth(ac, kind, tenantID, supplied)
+	result := httpkit.AuthResult{Context: ac}
+	if kind == authctx.CredentialSession && activity != nil {
+		local := httpkit.RequestMetaFromContext(r.Context()).LocalPlainHTTP
+		result.Activity = a.sessionActivity(activity, local, token)
+	}
+	return result, nil
+}
+
+func (a *PublicAuthenticator) resolvePublicCredential(ctx context.Context, req iampub.CredentialRequest, matched MachineAuthenticator) (authctx.AuthContext, iampub.SessionActivityRecorder, error) {
+	if !a.singleTenant || a.defaultTenantID == nil {
+		return a.resolveAndFinalize(ctx, req, matched)
+	}
+	defTenantID, initialized, err := a.defaultTenantID(ctx)
 	if err != nil {
-		return httpkit.AuthResult{}, err
+		return authctx.AuthContext{}, nil, err
 	}
-	if activity == nil || kind != authctx.CredentialSession {
-		return httpkit.AuthResult{Context: ac}, nil
+	if req.TenantSupplied && (!initialized || defTenantID == uuid.Nil() || req.TenantID != defTenantID) {
+		// Authenticate first so invalid credentials never reveal the default tenant
+		// and stale cookies can still fall back to anonymous on public routes.
+		req.TenantID, req.TenantSupplied = uuid.Nil(), false
+		if _, _, authErr := a.resolveAndFinalize(ctx, req, matched); authErr != nil {
+			return authctx.AuthContext{}, nil, authErr
+		}
+		return authctx.AuthContext{}, nil, apperr.New(apperr.KindPermissionDenied, iampub.CodeTenantForbidden, "tenant scope does not match single-tenant default tenant")
 	}
-	local := httpkit.RequestMetaFromContext(r.Context()).LocalPlainHTTP
+	if initialized && defTenantID != uuid.Nil() {
+		req.TenantID, req.TenantSupplied = defTenantID, true
+	}
+	return a.resolveAndFinalize(ctx, req, matched)
+}
+
+func (a *PublicAuthenticator) resolveAndFinalize(ctx context.Context, req iampub.CredentialRequest, matched MachineAuthenticator) (authctx.AuthContext, iampub.SessionActivityRecorder, error) {
+	ac, activity, err := a.resolveCredential(ctx, req, matched)
+	if err != nil {
+		return authctx.AuthContext{}, nil, err
+	}
+	ac, err = finalizeResolvedPublicAuth(ac, req.Kind, req.TenantID, req.TenantSupplied)
+	return ac, activity, err
+}
+
+func (a *PublicAuthenticator) sessionActivity(activity iampub.SessionActivityRecorder, local bool, token string) httpkit.SessionActivityFunc {
 	secureName := iampub.SessionCookieName(a.sessionCookieName, false)
 	localName := iampub.SessionCookieName(a.sessionCookieName, true)
-	actFn := httpkit.SessionActivityFunc(func(ctx context.Context) (httpkit.SessionActivityOutcome, error) {
+	return func(ctx context.Context) (httpkit.SessionActivityOutcome, error) {
 		res, recErr := activity(ctx)
 		if recErr != nil || !res.Renewed {
 			return httpkit.SessionActivityOutcome{}, recErr
@@ -178,8 +174,7 @@ func (a *PublicAuthenticator) resolveAndFinalize(
 			Cookies: refreshedSessionCookies(secureName, localName, local, token, res.ExpiresAt),
 			Renewed: true,
 		}, nil
-	})
-	return httpkit.AuthResult{Context: ac, Activity: actFn}, nil
+	}
 }
 
 // resolveCredential dispatches either to a matched domain machine authenticator or to IAM.
@@ -195,7 +190,15 @@ func (a *PublicAuthenticator) resolveCredential(
 	return a.resolver.ResolveCredential(ctx, req)
 }
 
-func (a *PublicAuthenticator) resolveCredentialRoute(token string, bearer bool) (authctx.CredentialKind, MachineAuthenticator) {
+func (a *PublicAuthenticator) resolveCredentialRoute(r *http.Request, token string, bearer bool) (authctx.CredentialKind, MachineAuthenticator) {
+	toolRoute := r.URL.Path == workspacev1connect.ToolServiceRunProcedure
+	toolCredential := bearer && a.toolAuth != nil && a.toolAuth.Matches(token)
+	if toolRoute || toolCredential {
+		if toolRoute && toolCredential && r.Method == http.MethodPost && r.URL.EscapedPath() == r.URL.Path {
+			return authctx.CredentialMachine, a.toolAuth
+		}
+		return "", nil
+	}
 	if bearer {
 		for _, ma := range a.machineAuths {
 			if ma.Matches(token) {

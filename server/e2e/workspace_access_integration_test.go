@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,399 +28,258 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
-func TestWorkspaceTeamAccessFollowsRoleDowngrade(t *testing.T) {
-	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithPlainHTTP())
-	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints}}, nil)
-	a, b := app.NewBrowser(t), app.NewBrowser(t)
-	admin := registerPasswordUser(t, a, "admin@example.com", selfHostInitialPassword, "Admin", "")
-	tenant := admin.GetActiveTenantId()
-	asAdmin := func() context.Context { return harness.BrowserTenantContext(t.Context(), a, tenant) }
-	invite, err := a.CreateTenantInvitation(asAdmin(), &iamv1.CreateTenantInvitationRequest{Email: "device@example.com", Role: string(iam.RoleMember)})
-	member := registerPasswordUser(t, b, "device@example.com", selfHostMemberPassword, "Member", extractInviteToken(t, harness.Must(t, invite, err).GetManualInvitePath()))
-	other := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(a.Client, app.Public.URL))
-	team, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "team", Ownership: pb.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT})
-	harness.Must(t, team, err)
-	personal, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "private"})
-	privateID, err := ws.ParseWorkspaceID(harness.Must(t, personal, err).GetWorkspace().GetId())
-	if err != nil {
-		t.Fatal(err)
-	}
-	api := app.Assembly.Workspace.API()
-	wid, e := ws.ParseWorkspaceID(team.GetWorkspace().GetId())
-	if e != nil {
-		t.Fatal(e)
-	}
-	tid, e := iam.ParseTenantID(tenant)
-	if e != nil {
-		t.Fatal(e)
-	}
-	uid, e := iam.ParseUserID(member.GetUser().GetId())
-	if e != nil {
-		t.Fatal(e)
-	}
+func TestWorkspaceMembershipAndCredentialScopes(t *testing.T) {
+	f := newMemohdFixture(t)
+	tenant, id := f.workspaceIDs(t)
+	browser, uid := inviteWorkspaceMember(t, f.app, f.browser, f.tenant, "operator")
+	asMember := harness.BrowserTenantContext(t.Context(), browser, f.tenant)
 	setRole := func(role iam.Role) {
 		t.Helper()
-		updated, updateErr := a.UpdateTenantMemberRole(asAdmin(), &iamv1.UpdateTenantMemberRoleRequest{UserId: uid.String(), Role: string(role)})
-		harness.Must(t, updated, updateErr)
+		updated, err := f.browser.UpdateTenantMemberRole(f.asOwner(), &iamv1.UpdateTenantMemberRoleRequest{UserId: uid.String(), Role: string(role)})
+		if harness.Must(t, updated, err).GetMember().GetRole() != string(role) {
+			t.Fatal("tenant role did not change")
+		}
 	}
-	for _, tc := range []struct {
-		name string
-		ctx  context.Context
-	}{
-		{"session", authctxtest.WithCustomer(t.Context(), uid.UUID(), tid.UUID(), ws.DefaultOwnerPermissions()...)},
-		{"PAT", authctxtest.WithMachine(t.Context(), uid.UUID(), tid.UUID(), authctx.CredentialPAT, ws.PermTeam, ws.PermRead, ws.PermExecute)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			setRole(iam.RoleAdmin)
-			ctx := tc.ctx
-			_, e := api.Open(ctx, privateID)
-			_ = apperrtest.RequireCode(t, e, ws.CodeNotFound)
-			opened, e := api.Open(ctx, wid)
-			if e != nil {
-				t.Fatal(e)
-			}
-			env := requireProcessCapability[ws.EnvironmentReader](t, opened)
-			if _, e = env.Environment(ctx); e != nil {
-				t.Fatal(e)
-			}
-			prepared := opened.Command("echo", "unexpected")
-			setRole(iam.RoleMember)
-			_, e = env.Environment(ctx)
-			_ = apperrtest.RequireCode(t, e, authctx.CodeForbidden)
-			_, e = prepared.Spawn(ctx)
-			_ = apperrtest.RequireCode(t, e, authctx.CodeForbidden)
-			_, e = api.Open(ctx, wid)
-			_ = apperrtest.RequireCode(t, e, authctx.CodeForbidden)
-			for _, hidden := range []ws.WorkspaceID{privateID, ws.NewWorkspaceID()} {
-				_, e = api.Open(ctx, hidden)
-				_ = apperrtest.RequireCode(t, e, ws.CodeNotFound)
-			}
-		})
+	setRole(iam.RoleAdmin)
+	key, err := browser.CreateTenantAPIKey(asMember, &iamv1.CreateTenantAPIKeyRequest{Name: "automation", Scopes: []string{string(ws.PermUse)}})
+	harness.Must(t, key, err)
+	pat, err := browser.CreatePersonalAccessToken(harness.BrowserContext(t.Context(), browser), &iamv1.CreatePersonalAccessTokenRequest{
+		Name: "automation", ScopedTenantId: f.tenant, Scopes: []string{string(ws.PermUse)},
+	})
+	harness.Must(t, pat, err)
+	keyCtx := harness.MachineContext(t.Context(), key.GetRawKey(), f.tenant)
+	patCtx := harness.MachineContext(t.Context(), pat.GetRawToken(), f.tenant)
+	narrowKey, err := browser.CreateTenantAPIKey(asMember, &iamv1.CreateTenantAPIKeyRequest{Name: "tenant only", Scopes: []string{string(iam.PermTenantRead)}})
+	noWorkspaceKey := harness.MachineContext(t.Context(), harness.Must(t, narrowKey, err).GetRawKey(), f.tenant)
+	login := authctxtest.WithCustomer(t.Context(), uid.UUID(), tenant.UUID(), ws.PermUse)
+	api := f.app.Assembly.Workspace.API()
+	opened, err := api.Open(login, id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Run("session retains only the explicit grant", func(t *testing.T) {
-		setAccess := func(access pb.WorkspaceAccessLevel) {
-			t.Helper()
-			resp, grantErr := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: uid.String(), Access: access})
-			harness.Must(t, resp, grantErr)
-		}
-		setAccess(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ)
-		setRole(iam.RoleAdmin)
-		// A prior member grant is not an owner-imposed administrator ceiling.
-		promoted := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(b.Client, app.Public.URL))
-		renamed, e := promoted.RenameWorkspace(harness.BrowserTenantContext(t.Context(), b, tenant), &pb.RenameWorkspaceRequest{WorkspaceId: wid.String(), Name: "promoted"})
-		harness.Must(t, renamed, e)
-		ctx := authctxtest.WithCustomer(t.Context(), uid.UUID(), tid.UUID(), ws.DefaultOwnerPermissions()...)
-		handle, openErr := api.Open(ctx, wid)
-		if openErr != nil {
-			t.Fatal(openErr)
-		}
-		env := requireProcessCapability[ws.EnvironmentReader](t, handle)
-		cmd := handle.Command("echo", "unexpected")
-		setRole(iam.RoleMember)
-		if _, readErr := env.Environment(ctx); readErr != nil {
-			t.Fatal("explicit read grant was lost on demotion", readErr)
-		}
-		_, err := cmd.Spawn(ctx)
-		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-		setAccess(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE)
-		_, err = env.Environment(ctx)
-		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	reader := requireProcessCapability[ws.EnvironmentReader](t, opened)
+	prepared := opened.Command("true")
+	setRole(iam.RoleMember)
+	registry := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(browser.Client, f.app.Public.URL))
+	renamed, err := registry.RenameWorkspace(asMember, &pb.RenameWorkspaceRequest{WorkspaceId: f.workspaceID, Name: "renamed"})
+	if harness.Must(t, renamed, err).GetWorkspace().GetName() != "renamed" {
+		t.Fatal("ordinary member could not rename an existing registration")
+	}
+	if _, err = reader.Environment(login); err != nil {
+		t.Fatal("role change invalidated a member handle", err)
+	}
+	_, err = prepared.Spawn(login)
+	if !errors.Is(err, ws.ErrWorkspaceOffline) {
+		t.Fatalf("member's prepared command on an offline machine: %v", err)
+	}
+	_, err = api.Open(login, ws.NewWorkspaceID())
+	_ = apperrtest.RequireCode(t, err, ws.CodeNotFound)
+	machine := rpckit.NewClient(f.app.Public.Client(), f.app.Public.URL)
+	catalog := workspacev1connect.NewWorkspaceServiceClient(machine)
+	control := workspacev1connect.NewProcessControlServiceClient(machine)
+	history := workspacev1connect.NewExecutionServiceClient(machine)
+	lookup := &pb.GetWorkspaceRequest{WorkspaceId: f.workspaceID}
+	narrow, err := browser.CreatePersonalAccessToken(harness.BrowserContext(t.Context(), browser), &iamv1.CreatePersonalAccessTokenRequest{
+		Name: "tenant only", ScopedTenantId: f.tenant, Scopes: []string{string(iam.PermTenantRead)},
 	})
-	t.Run("owner limits a team administrator across sessions and keys", func(t *testing.T) {
-		setRole(iam.RoleAdmin)
-		asManager := harness.BrowserTenantContext(t.Context(), b, tenant)
-		rpc := rpckit.NewClient(b.Client, app.Public.URL)
-		manager := workspacev1connect.NewWorkspaceServiceClient(rpc)
-		adjust := func(access pb.WorkspaceAccessLevel) {
-			t.Helper()
-			changed, e := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: uid.String(), Access: access})
-			harness.Must(t, changed, e)
+	unscoped := harness.MachineContext(t.Context(), harness.Must(t, narrow, err).GetRawToken(), f.tenant)
+	// Keep the process alive until the start is confirmed. A short command
+	// could otherwise report its result before the start reply arrives.
+	req := &pb.SpawnProcessRequest{
+		WorkspaceId:  f.workspaceID,
+		Script:       `stty -echo; memoh tool list --json; IFS= read -r line; printf '%s\n' "$line"`,
+		TimeoutNanos: int64(30 * time.Second),
+	}
+	for _, denied := range []context.Context{unscoped, noWorkspaceKey} {
+		_, err = catalog.GetWorkspace(denied, lookup)
+		harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+		_, err = control.SpawnProcess(denied, req)
+		harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	}
+	if f.processCount(t) != 0 {
+		t.Fatal("offline or denied command created an execution")
+	}
+	daemon := f.start(t)
+	requireProcessExit(t, f.runToEnd(t, daemon, "true"), 0)
+	operator := workspacev1connect.NewProcessControlServiceClient(rpckit.NewClient(browser.Client, f.app.Public.URL))
+	for _, actor := range []struct {
+		ctx   context.Context
+		other context.Context
+	}{{patCtx, keyCtx}, {keyCtx, patCtx}} {
+		detail, e := catalog.GetWorkspace(actor.ctx, lookup)
+		if harness.Must(t, detail, e).GetWorkspace().GetName() != "renamed" {
+			t.Fatal("scoped credential lost access after a tenant role change")
 		}
-		adjust(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_INHERIT)
-		extra, e := manager.CreateWorkspace(asManager, &pb.CreateWorkspaceRequest{Name: "unrestricted", Ownership: pb.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT})
-		unrestricted := harness.Must(t, extra, e).GetWorkspace().GetId()
-		_, e = manager.SetWorkspaceAccess(asManager, &pb.SetWorkspaceAccessRequest{WorkspaceId: unrestricted, UserId: admin.GetUser().GetId(), Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE})
+		started, e := control.SpawnProcess(actor.ctx, req)
+		execution := harness.Must(t, started, e).GetProcess().GetExecutionId()
+		if started.GetOutcome() != pb.OperationOutcome_OPERATION_OUTCOME_OK || !started.GetProcess().GetCanInput() {
+			t.Fatal("machine start was not confirmed or not writable")
+		}
+		ready := awaitOutputContains(actor.ctx, t, control, f.workspaceID, execution, 0, "[\"help\",\"list\"]\n")
+		if ready.eof || ready.sawGap {
+			t.Fatalf("unexpected ready state before machine input: %+v", ready)
+		}
+		// Neither the issuing member nor their other credential is the initiator.
+		input := &pb.SendInputRequest{WorkspaceId: f.workspaceID, ExecutionId: execution, Data: []byte("input\n")}
+		_, e = operator.SendInput(asMember, input)
 		harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
-		rename := func(id string) error {
-			_, renameErr := manager.RenameWorkspace(asManager, &pb.RenameWorkspaceRequest{WorkspaceId: id, Name: "managed"})
-			return renameErr
-		}
-		if e = rename(wid.String()); e != nil {
-			t.Fatal(e)
-		}
-		retained, e := api.Open(authctxtest.WithCustomer(t.Context(), uid.UUID(), tid.UUID(), ws.DefaultOwnerPermissions()...), wid)
-		if e != nil {
-			t.Fatal(e)
-		}
-		session := authctxtest.WithCustomer(t.Context(), uid.UUID(), tid.UUID(), ws.DefaultOwnerPermissions()...)
-		pat := authctxtest.WithMachine(t.Context(), uid.UUID(), tid.UUID(), authctx.CredentialPAT, ws.PermRead, ws.PermExecute, ws.PermTeam)
-		adjust(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ)
-		harness.AssertCode(t, rename(wid.String()), connect.CodePermissionDenied, authctx.CodeForbidden)
-		if e = rename(unrestricted); e != nil {
-			t.Fatal(e)
-		}
-		_, e = manager.DisableWorkspace(asManager, &pb.DisableWorkspaceRequest{WorkspaceId: wid.String()})
+		_, e = control.SendInput(actor.other, input)
 		harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
-		_, e = manager.IssueWorkspaceCredential(asManager, &pb.IssueWorkspaceCredentialRequest{WorkspaceId: wid.String()})
-		harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
-		for _, target := range []string{uid.String(), iam.NewUserID().String()} {
-			_, e = manager.SetWorkspaceAccess(asManager, &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: target, Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_INHERIT})
-			harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
+		memberView, e := operator.GetProcess(asMember, &pb.GetProcessRequest{WorkspaceId: f.workspaceID, ExecutionId: execution})
+		if harness.Must(t, memberView, e).GetProcess().GetCanInput() {
+			t.Fatal("issuing member saw can_input=true for machine execution")
 		}
-		for _, ctx := range []context.Context{session, pat} {
-			if _, e = api.Open(ctx, wid); e != nil {
-				t.Fatal(e)
-			}
-			_, e = retained.Command("true").Spawn(ctx)
-			_ = apperrtest.RequireCode(t, e, authctx.CodeForbidden)
+		sent, e := control.SendInput(actor.ctx, input)
+		if harness.Must(t, sent, e).GetOutcome() != pb.OperationOutcome_OPERATION_OUTCOME_OK {
+			t.Fatal("machine could not write its terminal")
 		}
-		key, e := b.CreateTenantAPIKey(asManager, &iamv1.CreateTenantAPIKeyRequest{Name: "limited key", Scopes: []string{string(ws.PermRead), string(ws.PermTeam), string(ws.PermExecute)}})
-		keyCtx := harness.MachineContext(t.Context(), harness.Must(t, key, e).GetRawKey(), tenant)
-		machineRPC := rpckit.NewClient(app.Public.Client(), app.Public.URL)
-		machine := workspacev1connect.NewWorkspaceServiceClient(machineRPC)
-		lookup := &pb.GetWorkspaceRequest{WorkspaceId: wid.String()}
-		item, e := machine.GetWorkspace(keyCtx, lookup)
-		harness.Must(t, item, e)
-		_, e = workspacev1connect.NewProcessServiceClient(machineRPC).SpawnProcess(keyCtx, &pb.SpawnProcessRequest{WorkspaceId: wid.String(), Argv: []string{"true"}})
-		harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
-		adjust(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE)
-		for _, ctx := range []context.Context{session, pat} {
-			_, e = api.Open(ctx, wid)
-			_ = apperrtest.RequireCode(t, e, ws.CodeNotFound)
+		f.requireToolOutput(t, execution, 0, "[\"help\",\"list\"]\ninput\n")
+		summary, e := history.GetExecution(actor.ctx, &pb.GetExecutionRequest{WorkspaceId: f.workspaceID, ExecutionId: execution})
+		if item := harness.Must(t, summary, e).GetExecution(); item.GetExecutionId() != execution || item.InitiatorId != nil {
+			t.Fatal("machine execution exposed a user initiator")
 		}
-		for _, caller := range []struct {
-			client workspacev1connect.WorkspaceServiceClient
-			ctx    context.Context
-		}{{manager, asManager}, {machine, keyCtx}} {
-			_, e = caller.client.GetWorkspace(caller.ctx, lookup)
-			harness.AssertCode(t, e, connect.CodeNotFound, ws.CodeNotFound)
-			page, err := caller.client.ListWorkspaces(caller.ctx, &pb.ListWorkspacesRequest{PageSize: 1})
-			listed := harness.Must(t, page, err)
-			if len(listed.GetItems()) != 1 || listed.GetItems()[0].GetId() != unrestricted || listed.GetNextPageToken() != "" {
-				t.Fatal("denied workspace leaked into pages")
-			}
-		}
-		adjust(pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_INHERIT)
-		if e = rename(wid.String()); e != nil {
-			t.Fatal("default management not restored", e)
-		}
-		setRole(iam.RoleMember)
-		_, e = machine.GetWorkspace(keyCtx, lookup)
-		harness.AssertCode(t, e, connect.CodePermissionDenied, authctx.CodeForbidden)
-	})
-	t.Run("revocation while the administrator is suspended survives reinstatement", func(t *testing.T) {
-		setRole(iam.RoleAdmin)
-		host := app.Assembly.IAM.HostAdminAdapter()
-		adminRW := app.Stack.DB.OpenRolePools(t).AdminRW
-		change := func(suspend bool) {
-			t.Helper()
-			if err := adminRW.WithinGlobalTx(t.Context(), nil, func(ctx context.Context, tx db.GlobalTx) error {
-				if suspend {
-					_, _, e := host.SuspendUserTx(ctx, tx, uid, time.Now().UTC())
-					return e
-				}
-				_, e := host.UnsuspendUserTx(ctx, tx, uid, time.Now().UTC())
-				return e
-			}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		ownerClient := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(b.Client, app.Public.URL))
-		asOwner := harness.BrowserTenantContext(t.Context(), b, tenant)
-		res, e := ownerClient.CreateWorkspace(asOwner, &pb.CreateWorkspaceRequest{Name: "private admin machine"})
-		id := harness.Must(t, res, e).GetWorkspace().GetId()
-		personalID, e := ws.ParseWorkspaceID(id)
-		if e != nil {
-			t.Fatal(e)
-		}
-		session := authctxtest.WithCustomer(t.Context(), uid.UUID(), tid.UUID(), ws.DefaultOwnerPermissions()...)
-		handle, e := api.Open(session, personalID)
-		if e != nil {
-			t.Fatal(e)
-		}
-		reader := requireProcessCapability[ws.EnvironmentReader](t, handle)
-		hidden := func() {
-			t.Helper()
-			_, getErr := other.GetWorkspace(asAdmin(), &pb.GetWorkspaceRequest{WorkspaceId: id})
-			harness.AssertCode(t, getErr, connect.CodeNotFound, ws.CodeNotFound)
-			page, listErr := other.ListWorkspaces(asAdmin(), &pb.ListWorkspacesRequest{PageSize: 1})
-			visible := harness.Must(t, page, listErr)
-			if len(visible.GetItems()) != 1 || visible.GetItems()[0].GetId() == id || visible.GetNextPageToken() == "" {
-				t.Fatal("a private registration occupied the first page")
-			}
-		}
-		hidden()
-		change(true)
-		hidden()
-		_, e = reader.Environment(session)
-		_ = apperrtest.RequireCode(t, e, authctx.CodeForbidden)
-		revoke, e := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: wid.String(), UserId: uid.String(), Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE})
-		harness.Must(t, revoke, e)
-		change(false)
-		hidden()
-		if _, e = reader.Environment(session); e != nil {
-			t.Fatal("reinstated owner lost access to their own workspace", e)
-		}
-		_, e = api.Open(session, wid)
-		_ = apperrtest.RequireCode(t, e, ws.CodeNotFound)
-	})
+	}
+	if f.processCount(t) != 3 {
+		t.Fatal("expected one probe and one execution per credential")
+	}
+	removed, err := f.browser.RemoveTenantMember(f.asOwner(), &iamv1.RemoveTenantMemberRequest{UserId: uid.String()})
+	harness.Must(t, removed, err)
+	_, err = catalog.GetWorkspace(keyCtx, lookup)
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	_, err = catalog.GetWorkspace(patCtx, lookup)
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeTenantRequired)
+	_, err = reader.Environment(login)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 }
 
-func TestWorkspacePersonalAccessRequiresActiveOwner(t *testing.T) {
-	for _, action := range []string{"remove", "erase"} {
-		t.Run(action, func(t *testing.T) { personalLifecycle(t, action) })
-	}
-}
-
-func personalLifecycle(t *testing.T, action string) {
-	t.Helper()
+func TestWorkspaceRechecksSuspendedMember(t *testing.T) {
 	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithPlainHTTP())
 	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints}}, nil)
-	a, b := app.NewBrowser(t), app.NewBrowser(t)
-	admin := registerPasswordUser(t, a, "admin@example.com", selfHostInitialPassword, "Admin", "")
-	tenant := admin.GetActiveTenantId()
-	asAdmin := func() context.Context { return harness.BrowserTenantContext(t.Context(), a, tenant) }
-	invite, err := a.CreateTenantInvitation(asAdmin(), &iamv1.CreateTenantInvitationRequest{Email: "device@example.com", Role: string(iam.RoleMember)})
-	member := registerPasswordUser(t, b, "device@example.com", selfHostMemberPassword, "Member", extractInviteToken(t, harness.Must(t, invite, err).GetManualInvitePath()))
-	asMember := func() context.Context { return harness.BrowserTenantContext(t.Context(), b, tenant) }
-	ar, br := rpckit.NewClient(a.Client, app.Public.URL), rpckit.NewClient(b.Client, app.Public.URL)
-	other, owner := workspacev1connect.NewWorkspaceServiceClient(ar), workspacev1connect.NewWorkspaceServiceClient(br)
-	created, err := owner.CreateWorkspace(asMember(), &pb.CreateWorkspaceRequest{Name: "personal"})
-	item := harness.Must(t, created, err).GetWorkspace()
-	if item.GetOwnership() != pb.WorkspaceOwnership_WORKSPACE_OWNERSHIP_PERSONAL {
-		t.Fatal("default is not private")
-	}
-	id := item.GetId()
-	get := &pb.GetWorkspaceRequest{WorkspaceId: id}
-	_, err = other.GetWorkspace(asAdmin(), get)
-	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	page, err := other.ListWorkspaces(asAdmin(), &pb.ListWorkspacesRequest{})
-	if len(harness.Must(t, page, err).GetItems()) != 0 {
-		t.Fatal("tenant owner discovered private device")
-	}
-	issue := &pb.IssueWorkspaceCredentialRequest{WorkspaceId: id}
-	_, err = other.IssueWorkspaceCredential(asAdmin(), issue)
-	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	issued, err := owner.IssueWorkspaceCredential(asMember(), issue)
-	harness.Must(t, issued, err)
-	revoke := &pb.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()}
-	_, err = other.RevokeWorkspaceCredential(asAdmin(), revoke)
-	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	grant := func(user string, level pb.WorkspaceAccessLevel) error {
-		_, e := owner.SetWorkspaceAccess(asMember(), &pb.SetWorkspaceAccessRequest{WorkspaceId: id, UserId: user, Access: level})
-		return e
-	}
-	harness.AssertCode(t, grant(iam.NewUserID().String(), pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE), connect.CodePermissionDenied, authctx.CodeForbidden)
-	for _, level := range []pb.WorkspaceAccessLevel{
-		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ,
-		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE,
-		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_EXECUTE,
-		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE_EXECUTE,
-		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_NONE,
-		pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_INHERIT,
-	} {
-		harness.AssertCode(t, grant(admin.GetUser().GetId(), level), connect.CodePermissionDenied, authctx.CodeForbidden)
-	}
-	pg := app.Stack.DB.OpenSuperuser(t)
-	aid, err := iam.ParseUserID(admin.GetUser().GetId())
+	admin := app.NewBrowser(t)
+	tenant := registerPasswordUser(t, admin, "admin@example.com", selfHostInitialPassword, "Admin", "").GetActiveTenantId()
+	browser, uid := inviteWorkspaceMember(t, app, admin, tenant, "operator")
+	registry := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(browser.Client, app.Public.URL))
+	created, err := registry.RegisterMachine(harness.BrowserTenantContext(t.Context(), browser, tenant), &pb.RegisterMachineRequest{Name: "device"})
+	id, err := ws.ParseWorkspaceID(harness.Must(t, created, err).GetWorkspace().GetId())
 	if err != nil {
 		t.Fatal(err)
 	}
-	wid, err := ws.ParseWorkspaceID(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	harness.AssertCount(t, pg.QueryRow(t.Context(), `SELECT count(*) FROM public.ws_workspace_grants WHERE workspace_id=$1`, wid.UUID()), 0)
-	detail, err := owner.GetWorkspace(asMember(), get)
-	if got := harness.Must(t, detail, err).GetWorkspace(); !proto.Equal(item, got) {
-		t.Fatal("rejected access changes modified the personal registration")
-	}
-	mine, err := owner.ListWorkspaces(asMember(), &pb.ListWorkspacesRequest{})
-	if items := harness.Must(t, mine, err).GetItems(); len(items) != 1 || !proto.Equal(item, items[0]) {
-		t.Fatal("owner list and detail disagree")
-	}
-	_, err = other.GetWorkspace(asAdmin(), get)
-	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	_, err = other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: id, UserId: member.GetUser().GetId(), Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE})
-	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	team, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "team", Ownership: pb.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT})
-	harness.Must(t, team, err)
-	extra, err := other.CreateWorkspace(asAdmin(), &pb.CreateWorkspaceRequest{Name: "private"})
-	extraID := harness.Must(t, extra, err).GetWorkspace().GetId()
-	page, err = other.ListWorkspaces(asAdmin(), &pb.ListWorkspacesRequest{PageSize: 1})
-	if items := harness.Must(t, page, err).GetItems(); len(items) != 1 || items[0].GetId() != extraID || page.GetNextPageToken() == "" {
-		t.Fatal("missing own registration or team machine")
-	}
-	next := &pb.ListWorkspacesRequest{PageSize: 1, PageToken: page.GetNextPageToken()}
-	_, err = owner.ListWorkspaces(asMember(), next)
-	harness.AssertCode(t, err, connect.CodeInvalidArgument, pagination.CodeInvalidPageToken)
-	key, err := a.CreateTenantAPIKey(asAdmin(), &iamv1.CreateTenantAPIKeyRequest{Name: "team inventory", Scopes: []string{string(ws.PermRead), string(ws.PermTeam)}})
-	machine := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(app.Public.Client(), app.Public.URL))
-	inventory, err := machine.ListWorkspaces(harness.MachineContext(t.Context(), harness.Must(t, key, err).GetRawKey(), tenant), &pb.ListWorkspacesRequest{})
-	if items := harness.Must(t, inventory, err).GetItems(); len(items) != 1 || items[0].GetId() != team.GetWorkspace().GetId() {
-		t.Fatal("key inherited personal access")
-	}
-	root := t.TempDir()
-	if err = os.WriteFile(filepath.Join(root, "marker"), []byte("ok"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f := &memohdFixture{app: app, owner: owner, processes: workspacev1connect.NewProcessServiceClient(br), asOwner: asMember, workspaceID: id, credential: issued, bin: buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(), pg: pg}
-	daemon := f.startAt(t, app.Public.URL, "--file-root", root, "--workdir", root)
-	terminal := f.runToEnd(t, daemon, "echo", "original")
 	tid, err := iam.ParseTenantID(tenant)
 	if err != nil {
 		t.Fatal(err)
 	}
-	uid, err := iam.ParseUserID(member.GetUser().GetId())
+	host := app.Assembly.IAM.HostAdminAdapter()
+	adminRW := app.Stack.DB.OpenRolePools(t).AdminRW
+	change := func(suspend bool) {
+		t.Helper()
+		if e := adminRW.WithinGlobalTx(t.Context(), nil, func(ctx context.Context, tx db.GlobalTx) error {
+			if suspend {
+				_, _, e := host.SuspendUserTx(ctx, tx, uid, time.Now().UTC())
+				return e
+			}
+			_, e := host.UnsuspendUserTx(ctx, tx, uid, time.Now().UTC())
+			return e
+		}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	ctx := authctxtest.WithCustomer(t.Context(), uid.UUID(), tid.UUID(), ws.PermUse)
+	opened, err := app.Assembly.Workspace.API().Open(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := requireProcessCapability[ws.EnvironmentReader](t, opened)
+	change(true)
+	_, err = reader.Environment(ctx)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	other := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(admin.Client, app.Public.URL))
+	detail, err := other.GetWorkspace(harness.BrowserTenantContext(t.Context(), admin, tenant), &pb.GetWorkspaceRequest{WorkspaceId: id.String()})
+	if !proto.Equal(harness.Must(t, detail, err).GetWorkspace(), created.GetWorkspace()) {
+		t.Fatal("suspension changed another member's view of the registration")
+	}
+	change(false)
+	if _, err = reader.Environment(ctx); err != nil {
+		t.Fatal("reinstated member lost access", err)
+	}
+}
+
+func TestWorkspaceSurvivesMemberDeparture(t *testing.T) {
+	for _, action := range []string{"remove", "erase"} {
+		t.Run(action, func(t *testing.T) { sharedMachineLifecycle(t, action) })
+	}
+}
+
+func sharedMachineLifecycle(t *testing.T, action string) {
+	t.Helper()
+	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithRedis(), harness.WithPlainHTTP())
+	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints}}, nil)
+	a := app.NewBrowser(t)
+	admin := registerPasswordUser(t, a, "admin@example.com", selfHostInitialPassword, "Admin", "")
+	tenant := admin.GetActiveTenantId()
+	b, uid := inviteWorkspaceMember(t, app, a, tenant, "device")
+	asAdmin := func() context.Context { return harness.BrowserTenantContext(t.Context(), a, tenant) }
+	asMember := func() context.Context { return harness.BrowserTenantContext(t.Context(), b, tenant) }
+	ar, br := rpckit.NewClient(a.Client, app.Public.URL), rpckit.NewClient(b.Client, app.Public.URL)
+	other, member := workspacev1connect.NewWorkspaceServiceClient(ar), workspacev1connect.NewWorkspaceServiceClient(br)
+	adminCredentials := workspacev1connect.NewMachineCredentialServiceClient(ar)
+	credentials := workspacev1connect.NewMachineCredentialServiceClient(br)
+	created, err := member.RegisterMachine(asMember(), &pb.RegisterMachineRequest{Name: "device"})
+	item := harness.Must(t, created, err).GetWorkspace()
+	id := item.GetId()
+	get := &pb.GetWorkspaceRequest{WorkspaceId: id}
+	detail, err := other.GetWorkspace(asAdmin(), get)
+	if !proto.Equal(harness.Must(t, detail, err).GetWorkspace(), item) {
+		t.Fatal("members saw different registrations")
+	}
+	issue := &pb.IssueWorkspaceCredentialRequest{WorkspaceId: id}
+	issued, err := credentials.IssueWorkspaceCredential(asMember(), issue)
+	harness.Must(t, issued, err)
+	second, err := other.RegisterMachine(asAdmin(), &pb.RegisterMachineRequest{Name: "other"})
+	secondID := harness.Must(t, second, err).GetWorkspace().GetId()
+	kept, err := adminCredentials.IssueWorkspaceCredential(asAdmin(), &pb.IssueWorkspaceCredentialRequest{WorkspaceId: secondID})
+	harness.Must(t, kept, err)
+	page, err := other.ListWorkspaces(asAdmin(), &pb.ListWorkspacesRequest{PageSize: 1})
+	if items := harness.Must(t, page, err).GetItems(); len(items) != 1 || items[0].GetId() != secondID || page.GetNextPageToken() == "" {
+		t.Fatal("missing registration on the first page")
+	}
+	next := &pb.ListWorkspacesRequest{PageSize: 1, PageToken: page.GetNextPageToken()}
+	_, err = member.ListWorkspaces(asMember(), next)
+	harness.AssertCode(t, err, connect.CodeInvalidArgument, pagination.CodeInvalidPageToken)
+	root := t.TempDir()
+	if err = os.WriteFile(filepath.Join(root, "marker"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &memohdFixture{
+		app: app, pg: app.Stack.DB.OpenSuperuser(t), workspaces: member, credentials: credentials,
+		processes: workspacev1connect.NewProcessControlServiceClient(br), executions: workspacev1connect.NewExecutionServiceClient(br),
+		asOwner: asMember, tenant: tenant,
+		workspaceID: id, credential: issued, bin: buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(),
+	}
+	daemon := f.startAt(t, app.Public.URL, "--file-root", root, "--workdir", root)
+	terminal := f.runToEnd(t, daemon, "echo original")
+	requireProcessExit(t, terminal, 0)
+	tid, wid := f.workspaceIDs(t)
+	aid, err := iam.ParseUserID(admin.GetUser().GetId())
 	if err != nil {
 		t.Fatal(err)
 	}
 	api := app.Assembly.Workspace.API()
-	otherSession := authctxtest.WithCustomer(t.Context(), aid.UUID(), tid.UUID(), ws.DefaultOwnerPermissions()...)
-	_, err = api.Open(otherSession, wid)
-	_ = apperrtest.RequireCode(t, err, ws.CodeNotFound)
-	_, err = other.GetWorkspaceCredential(asAdmin(), &pb.GetWorkspaceCredentialRequest{WorkspaceId: id})
-	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	intruder := workspacev1connect.NewProcessServiceClient(ar)
-	_, err = intruder.GetProcess(asAdmin(), &pb.GetProcessRequest{WorkspaceId: id, ProcessRef: terminal.GetRef()})
-	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	_, err = intruder.SpawnProcess(asAdmin(), &pb.SpawnProcessRequest{WorkspaceId: id, Argv: []string{"touch", "unexpected"}})
-	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	ctx, cancel := context.WithTimeout(authctxtest.WithCustomer(t.Context(), uid.UUID(), tid.UUID(), ws.PermRead, ws.PermWrite, ws.PermExecute), 20*time.Second)
-	defer cancel()
+	otherSession := authctxtest.WithCustomer(t.Context(), aid.UUID(), tid.UUID(), ws.PermUse)
+	ctx := authctxtest.WithCustomer(t.Context(), uid.UUID(), tid.UUID(), ws.PermUse)
 	opened, err := api.Open(ctx, wid)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if data, e := opened.Files().ReadFile(ctx, "marker"); e != nil || string(data) != "ok" {
-		t.Fatal("owner's read failed", e)
+		t.Fatal("member's read failed", e)
 	}
-	if _, err = opened.Files().ReadFile(otherSession, "marker"); err == nil {
-		t.Fatal("owner's handle leaked file access")
-	}
-	if _, err = opened.Attach(otherSession, ws.ProcessRef(terminal.GetRef()), nil); err == nil {
-		t.Fatal("owner's handle leaked process access")
-	}
-	after, err := other.ListWorkspaces(asAdmin(), next)
-	if items := harness.Must(t, after, err).GetItems(); len(items) != 1 || items[0].GetId() != team.GetWorkspace().GetId() || after.GetNextPageToken() != "" {
-		t.Fatal("private registration leaked into the next page")
-	}
-	if f.processCount(t) != 1 {
-		t.Fatal("unauthorized process registered")
-	}
-	prepared := opened.Command("touch", "unexpected")
-	res, err := owner.RevokeWorkspaceCredential(asMember(), revoke)
-	harness.Must(t, res, err)
+	_, err = opened.Files().ReadFile(otherSession, "marker")
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	executionID := requireExecutionID(t, terminal.GetExecutionId())
+	_, err = opened.Attach(otherSession, executionID, 0)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	observer := requireProcessCapability[ws.EnvironmentReader](t, opened)
-	if _, err = observer.Environment(ctx); err != nil {
-		t.Fatal(err)
-	}
-	replacement, err := owner.IssueWorkspaceCredential(asMember(), issue)
-	harness.Must(t, replacement, err)
-	kept, err := other.IssueWorkspaceCredential(asAdmin(), &pb.IssueWorkspaceCredentialRequest{WorkspaceId: team.GetWorkspace().GetId()})
-	harness.Must(t, kept, err)
-	shared, err := other.SetWorkspaceAccess(asAdmin(), &pb.SetWorkspaceAccessRequest{WorkspaceId: team.GetWorkspace().GetId(), UserId: member.GetUser().GetId(), Access: pb.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ})
-	harness.Must(t, shared, err)
+	prepared := opened.Command("touch unexpected")
 	if action == "erase" {
 		browserCtx := harness.BrowserContext(t.Context(), b)
 		verified, e := b.VerifyStepUp(browserCtx, &iamv1.VerifyStepUpRequest{Password: selfHostMemberPassword})
@@ -427,26 +287,55 @@ func personalLifecycle(t *testing.T, action string) {
 		deleted, e := b.DeleteMyAccount(browserCtx, &iamv1.DeleteMyAccountRequest{})
 		harness.Must(t, deleted, e)
 	} else {
-		removed, e := a.RemoveTenantMember(asAdmin(), &iamv1.RemoveTenantMemberRequest{UserId: member.GetUser().GetId()})
+		removed, e := a.RemoveTenantMember(asAdmin(), &iamv1.RemoveTenantMemberRequest{UserId: uid.String()})
 		harness.Must(t, removed, e)
 	}
-	if _, err = observer.Environment(ctx); err == nil {
-		t.Fatal("owner handle survived membership removal")
+	_, err = observer.Environment(ctx)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	_, err = prepared.Spawn(ctx)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	_, err = api.Open(ctx, wid)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	after, err := other.ListWorkspaces(asAdmin(), next)
+	if items := harness.Must(t, after, err).GetItems(); len(items) != 1 || items[0].GetId() != id || after.GetNextPageToken() != "" {
+		t.Fatal("departure changed workspace pagination")
 	}
-	if _, err = prepared.Spawn(ctx); err == nil {
-		t.Fatal("prepared command survived membership removal")
+	current, err := adminCredentials.GetWorkspaceCredential(asAdmin(), &pb.GetWorkspaceCredentialRequest{WorkspaceId: id})
+	if got := harness.Must(t, current, err).GetCredential(); got.GetId() != issued.GetCredential().GetId() || got.GetRevokedAt() != nil {
+		t.Fatal("departure revoked the machine credential")
 	}
-	_, err = other.GetWorkspace(asAdmin(), get)
-	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
-	visible, err := other.ListWorkspaces(asAdmin(), &pb.ListWorkspacesRequest{PageSize: 2})
-	if items := harness.Must(t, visible, err).GetItems(); len(items) != 2 || items[0].GetId() != extraID || items[1].GetId() != team.GetWorkspace().GetId() || visible.GetNextPageToken() != "" {
-		t.Fatal("departed owner's registration affected pagination")
+	control := workspacev1connect.NewProcessControlServiceClient(ar)
+	previous, err := control.GetProcess(asAdmin(), &pb.GetProcessRequest{WorkspaceId: id, ExecutionId: terminal.GetExecutionId()})
+	if !proto.Equal(harness.Must(t, previous, err).GetProcess(), terminal) {
+		t.Fatal("departure changed the original result")
 	}
-	_, _, err = openWorkspaceLink(t, app, replacement.GetToken(), id)
+	shared, err := api.Open(otherSession, wid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := shared.Command("cat marker")
+	out, err := cmd.Output(otherSession)
+	adminExecutions := workspacev1connect.NewExecutionServiceClient(ar)
+	if err != nil || string(out) != "ok" || executionCount(asAdmin(), t, adminExecutions, id) != 2 {
+		t.Fatal("remaining member could not use the original machine", err)
+	}
+	defer cmd.Process.Detach()
+	revoked, err := adminCredentials.RevokeWorkspaceCredential(asAdmin(), &pb.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()})
+	if harness.Must(t, revoked, err).GetCredential().GetRevokedAt() == nil || daemon.wait(t) != memohdExitNoPerm {
+		t.Fatal("explicit revocation did not disconnect the machine")
+	}
+	replacement, err := adminCredentials.IssueWorkspaceCredential(asAdmin(), issue)
+	if harness.Must(t, replacement, err).GetCredential().GetId() == issued.GetCredential().GetId() {
+		t.Fatal("reissued credential kept the revoked identity")
+	}
+	_, _, err = openWorkspaceLink(t, app, issued.GetToken(), id)
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, ws.CodeCredentialRevoked)
-	remaining, err := other.GetWorkspaceCredential(asAdmin(), &pb.GetWorkspaceCredentialRequest{WorkspaceId: team.GetWorkspace().GetId()})
+	_, welcome, err := openWorkspaceLink(t, app, replacement.GetToken(), id)
+	if err != nil || welcome.GetWelcome().GetStartSequence() == 0 {
+		t.Fatal("new credential failed to reconnect", err)
+	}
+	remaining, err := adminCredentials.GetWorkspaceCredential(asAdmin(), &pb.GetWorkspaceCredentialRequest{WorkspaceId: secondID})
 	if harness.Must(t, remaining, err).GetCredential().GetId() != kept.GetCredential().GetId() {
 		t.Fatal("unrelated credential changed")
 	}
-	harness.AssertCount(t, f.pg.QueryRow(t.Context(), `SELECT count(*) FROM public.ws_workspace_grants`), 0)
 }

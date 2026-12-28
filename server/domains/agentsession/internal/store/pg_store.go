@@ -641,6 +641,9 @@ func (s *Store) SettlePendingTools(ctx context.Context, tx db.Tx, params SettleP
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
+	if err := s.clearClaimedSettlementsLocked(ctx, conn, locked, params.Settlements); err != nil {
+		return AppendCommitGroupResult{}, err
+	}
 	if len(res.CompletionIntents) > 0 {
 		if trigErr := s.triggerCompletionRelayTx(ctx, tx, params.TenantID, params.SessionID); trigErr != nil {
 			return AppendCommitGroupResult{}, trigErr
@@ -687,11 +690,22 @@ func (s *Store) ReplacePendingTool(ctx context.Context, tx db.Tx, params Replace
 	if !ok {
 		return AppendCommitGroupResult{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "pending tool replacement record mismatch")
 	}
-	inputs := []CommitInput{{
-		ID:      params.SnapshotID,
-		Payload: domain.PendingToolsSnapshotPayload{Calls: updated},
-	}}
-	return s.insertTrustedGroupLocked(ctx, conn, locked.Session, locked.Session.HeadCommitIndex+1, inputs, params.Now, false)
+	input, err := s.replacementInput(params, updated)
+	if err != nil {
+		return AppendCommitGroupResult{}, err
+	}
+	bindDispatch, clearSlot, dispatchSrc := s.replaceDispatchAction(params.ExpectedCall, params.NewCall)
+	if bindDispatch && dispatchSrc == "" {
+		return AppendCommitGroupResult{}, ErrTurnConflict
+	}
+	result, err := s.insertTrustedGroupLocked(ctx, conn, locked.Session, locked.Session.HeadCommitIndex+1, []CommitInput{input}, params.Now, false)
+	if err != nil {
+		return result, err
+	}
+	if err := s.applyReplaceDispatchLocked(ctx, conn, locked, params.ExpectedCall, bindDispatch, clearSlot, dispatchSrc); err != nil {
+		return AppendCommitGroupResult{}, err
+	}
+	return result, nil
 }
 
 // RevertTo validates TrailingCommits, locks and fences the session, ensures a valid

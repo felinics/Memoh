@@ -11,16 +11,28 @@ import (
 )
 
 func lockFile(file *os.File) error {
+	err := flock(file, unix.LOCK_EX|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return ErrHeld
+	}
+	if err != nil {
+		return fmt.Errorf("statelock: lock: %w", err)
+	}
+	return nil
+}
+
+func unlockFile(file *os.File) error {
+	if err := flock(file, unix.LOCK_UN); err != nil {
+		return fmt.Errorf("statelock: unlock: %w", err)
+	}
+	return nil
+}
+
+func flock(file *os.File, op int) error {
 	for {
-		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		switch {
-		case err == nil:
-			return nil
-		case errors.Is(err, unix.EINTR):
-		case errors.Is(err, unix.EWOULDBLOCK):
-			return ErrHeld
-		default:
-			return fmt.Errorf("statelock: lock: %w", err)
+		err := unix.Flock(int(file.Fd()), op)
+		if !errors.Is(err, unix.EINTR) {
+			return err
 		}
 	}
 }

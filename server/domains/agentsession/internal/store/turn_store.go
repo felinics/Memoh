@@ -258,8 +258,9 @@ type InternalTurnTarget struct {
 
 // TurnStore coordinates session writers, recovery indices, and transient chat output in Redis.
 type TurnStore struct {
-	client *redis.Client
-	prefix string
+	client        *redis.Client
+	prefix        string
+	scheduleWaits func(context.Context, TurnKey, []domain.PendingToolCall) error
 }
 
 func (s ControlDeduplicationScope) normalized() ControlDeduplicationScope {

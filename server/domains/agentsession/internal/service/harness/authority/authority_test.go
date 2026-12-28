@@ -1,0 +1,606 @@
+package authority
+
+import (
+	"encoding/json/jsontext"
+	"errors"
+	"maps"
+	"math"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+)
+
+const (
+	workspaceID = "wks_01h2xcejqtf2nbrexx3vqjhp41"
+	executionID = "exec_01h2xcejqtf2nbrexx3vqjhp42"
+)
+
+func startIntentEqual(a, b public.StartIntent) bool {
+	return a.ActorID == b.ActorID && a.Script == b.Script && a.Directory == b.Directory &&
+		a.DisplayName == b.DisplayName && maps.Equal(a.Env, b.Env)
+}
+
+func TestExecutionToolArguments(t *testing.T) {
+	for raw, want := range map[string]StartArgs{
+		`{"script":"  pwd  "}`:                            {Script: "  pwd  ", YieldTimeMS: 10_000},
+		`{"script":"pwd","yield_time_ms":0}`:              {Script: "pwd"},
+		`{"script":"pwd","yield_time_ms":1,"name":"dir"}`: {Script: "pwd", Name: "dir", YieldTimeMS: 1},
+		`{"script":"pwd","yield_time_ms":30000}`:          {Script: "pwd", YieldTimeMS: 30_000},
+		`{"script":"env","env":{"FOO":"bar","EMPTY":""}}`: {Script: "env", Env: map[string]string{"FOO": "bar", "EMPTY": ""}, YieldTimeMS: 10_000},
+	} {
+		if args, err := ParseStart(jsontext.Value(raw)); err != nil || !reflect.DeepEqual(args, want) {
+			t.Errorf("start %s: %+v, %v", raw, args, err)
+		}
+	}
+	for _, raw := range []string{
+		`{}`, `{"cmd":"pwd"}`, `{"script":"  "}`, `{"script":null}`, `{"script":"x\u0000"}`, `{"script":"x","script":"y"}`,
+		`{"script":"x","env":null}`, `{"script":"x","env":{"":"v"}}`, `{"script":"x","env":{"A=B":"v"}}`,
+		`{"script":"x","env":{"A":null}}`, `{"script":"x","env":{"A":"x\u0000"}}`, `{"script":"x","env":{"A\u0000":"v"}}`,
+		`{"script":"x","env":[]}`, `{"script":"x","env":{"A":"1","A":"2"}}`,
+		`{"script":"x","timeout":null}`, `{"script":"x","timeout":-1}`, `{"script":"x","timeout":0.5}`,
+		`{"script":"x","timeout":1}`, `{"script":"x","wait_seconds":1}`, `{"script":"x","offset":0}`,
+		`{"script":"x","stdout_offset":0}`, `{"script":"x","stderr_offset":0}`,
+		`{"script":"x","yield_time_ms":null}`, `{"script":"x","yield_time_ms":-1}`, `{"script":"x","yield_time_ms":0.5}`,
+		`{"script":"x","yield_time_ms":30001}`, `{"script":"x","yield_time_ms":"1"}`, `{"script":"x","yield_time_ms":9223372036854775808}`,
+		`{"script":"x","name":null}`, `{"script":"x","name":2}`, `{"script":"x","actor_id":"other"}`,
+		`{"script":"x","workspace_id":"other"}`, `{"script":"x","cwd":"/"}`, `{"script":"x","dispatch_id":"chosen"}`,
+		`{"script":"x","worker_fence":"chosen"}`,
+	} {
+		if _, err := ParseStart(jsontext.Value(raw)); err == nil {
+			t.Errorf("accepted start %s", raw)
+		}
+	}
+	const wait = `{"execution_id":"` + executionID + `"`
+	if args, err := ParseAwait(jsontext.Value(wait + `}`)); err != nil || args != (AwaitArgs{ExecutionID: executionID, YieldTimeMS: 30_000}) {
+		t.Fatalf("default wait: %+v, %v", args, err)
+	}
+	if args, err := ParseAwait(jsontext.Value(wait + `,"yield_time_ms":1}`)); err != nil || args != (AwaitArgs{ExecutionID: executionID, YieldTimeMS: 1}) {
+		t.Fatalf("minimum wait: %+v, %v", args, err)
+	}
+	for _, raw := range []string{
+		wait + `,"yield_time_ms":300001}`, wait + `,"timeout":1}`, wait + `,"wait_seconds":1}`,
+		wait + `,"yield_time_ms":null}`, wait + `,"yield_time_ms":0}`, wait + `,"yield_time_ms":-1}`,
+		wait + `,"yield_time_ms":1.5}`, wait + `,"yield_time_ms":"1"}`, wait + `,"yield_time_ms":9223372036854775808}`,
+		wait + `,"yield_time_ms":1,"event_ids":[]}`, `{"execution_id":"` + workspaceID + `","yield_time_ms":1}`,
+		wait + `,"yield_time_ms":1,"worker_fence":"chosen"}`,
+		`{"execution_id":"exec_00000000000000000000000000","yield_time_ms":1}`,
+	} {
+		if _, err := ParseAwait(jsontext.Value(raw)); err == nil {
+			t.Errorf("accepted wait %s", raw)
+		}
+	}
+}
+
+func TestExecutionOutputArguments(t *testing.T) {
+	const request = `{"execution_id":"` + executionID + `"`
+	for fields, offset := range map[string]int64{
+		``:                              0,
+		`,"offset":17`:                  17,
+		`,"offset":9223372036854775807`: math.MaxInt64,
+		`,"offset":9007199254740993`:    9007199254740993,
+	} {
+		read, err := ParseReadOutput(jsontext.Value(request + fields + `}`))
+		if err != nil || read != (ReadOutputArgs{ExecutionID: executionID, Offset: offset}) {
+			t.Errorf("read %s: %+v, %v", fields, read, err)
+		}
+		wait, err := ParseAwait(jsontext.Value(request + fields + `,"yield_time_ms":300000}`))
+		want := AwaitArgs{ExecutionID: executionID, YieldTimeMS: 300_000, Offset: offset}
+		if err != nil || wait != want {
+			t.Errorf("wait %s: %+v, %v", fields, wait, err)
+		}
+	}
+	for _, raw := range []string{
+		`{}`, `{"execution_id":null}`, `{"execution_id":"` + workspaceID + `"}`,
+		`{"execution_id":"exec_00000000000000000000000000"}`, request + `,"yield_time_ms":0}`,
+	} {
+		if _, err := ParseReadOutput(jsontext.Value(raw)); err == nil {
+			t.Errorf("accepted read %s", raw)
+		}
+	}
+	for _, fields := range []string{
+		`"offset":null`, `"offset":-1`, `"offset":1.5`, `"offset":"1"`, `"offset":0,"offset":1`,
+		`"offset":9223372036854775808`, `"stdout_offset":0`, `"stderr_offset":0`,
+		`"script":"x"`, `"cmd":"x"`, `"actor_id":"other"`, `"workspace_id":"other"`, `"timeout":1`, `"wait_seconds":1`,
+	} {
+		if _, err := ParseReadOutput(jsontext.Value(request + `,` + fields + `}`)); err == nil {
+			t.Errorf("read accepted %s", fields)
+		}
+		if _, err := ParseAwait(jsontext.Value(request + `,"yield_time_ms":1,` + fields + `}`)); err == nil {
+			t.Errorf("wait accepted %s", fields)
+		}
+	}
+}
+
+func TestWriteStdinArguments(t *testing.T) {
+	t.Parallel()
+	const request = `{"execution_id":"` + executionID + `"`
+	for raw, want := range map[string]string{
+		request + `,"data":"yes\n"}`: "yes\n",
+		request + `,"data":"  "}`:    "  ",
+		request + `,"data":"é"}`:     "é",
+	} {
+		got, err := ParseWriteStdin(jsontext.Value(raw))
+		if err != nil || got != (domain.WriteStdinArgs{ExecutionID: executionID, Data: want}) {
+			t.Errorf("write_stdin %s: %+v, %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{
+		`{}`, `null`, request + `}`, request + `,"data":""}`, request + `,"data":null}`,
+		request + `,"data":1}`, request + `,"data":"a\u0000b"}`, request + `,"data":"\ud800"}`,
+		request + `,"data":"x","data":"y"}`, request + `,"data":"x","extra":1}`,
+		request + `,"data":"x","actor_id":"other"}`, request + `,"data":"x","yield_time_ms":1}`,
+		`{"execution_id":"` + workspaceID + `","data":"x"}`,
+		`{"execution_id":"exec_00000000000000000000000000","data":"x"}`,
+	} {
+		if _, err := ParseWriteStdin(jsontext.Value(raw)); err == nil {
+			t.Errorf("accepted write_stdin %s", raw)
+		}
+	}
+}
+
+func TestStopExecutionArguments(t *testing.T) {
+	t.Parallel()
+	const request = `{"execution_id":"` + executionID + `"`
+	if got, err := ParseStop(jsontext.Value(request + `}`)); err != nil || got != (StopArgs{ExecutionID: executionID}) {
+		t.Fatalf("stop: %+v, %v", got, err)
+	}
+	for _, raw := range []string{
+		`null`, `{}`, `[]`, `{"execution_id":null}`, `{"execution_id":1}`, `{"execution_id":""}`,
+		`{"execution_id":"` + workspaceID + `"}`, `{"execution_id":"exec_00000000000000000000000000"}`,
+		`{"execution_id":"` + executionID + ` "}`, `{"ExecutionID":"` + executionID + `"}`,
+		request + `,"execution_id":"` + executionID + `"}`, request + `} {}`,
+	} {
+		if got, err := ParseStop(jsontext.Value(raw)); err == nil || got != (StopArgs{}) {
+			t.Errorf("invalid stop %s returned %+v, %v", raw, got, err)
+		}
+	}
+	for _, field := range []string{
+		`"pid":42`, `"actor_id":"other"`, `"workspace_id":"other"`, `"cwd":"/"`, `"directory":"/"`,
+		`"cmd":"pwd"`, `"script":"pwd"`, `"name":"other"`, `"dispatch_id":"other"`, `"instance_id":"other"`, `"worker_fence":"other"`,
+		`"offset":0`, `"stdout_offset":0`, `"stderr_offset":0`, `"yield_time_ms":0`, `"signal":"TERM"`, `"timeout":null`,
+	} {
+		if got, err := ParseStop(jsontext.Value(request + `,` + field + `}`)); err == nil || got != (StopArgs{}) {
+			t.Errorf("stop with %s returned %+v, %v", field, got, err)
+		}
+	}
+}
+
+func TestApplyPatchArguments(t *testing.T) {
+	t.Parallel()
+	limit := strings.Repeat("\u00e9", 1<<19)
+	for raw, want := range map[string]string{
+		`{"patch":"  a\r\n+b\n"}`:   "  a\r\n+b\n",
+		`{"patch":"\\u0000"}`:       `\u0000`,
+		`{"patch":"` + limit + `"}`: limit,
+	} {
+		args, err := domain.ParsePatchArguments(jsontext.Value(raw))
+		if err != nil || args != want {
+			t.Fatalf("did not preserve %d decoded bytes: %v", len(want), err)
+		}
+	}
+	for i, raw := range []string{
+		``, `null`, `[]`, `{}`, `{"Patch":"x"}`, `{"patch":null}`, `{"patch":false}`, `{"patch":""}`,
+		`{"patch":"x","patch":"y"}`, `{"patch":"x","\u0070atch":"x"}`, `{"patch":"x"} {}`,
+		`{"patch":"x","directory":"other"}`, `{"patch":"x","workspace_id":null}`, `{"patch":"x","actor_id":"a"}`,
+		`{"patch":"x","execution_id":"e"}`, `{"patch":"x","yield_time_ms":1}`, `{"patch":"x\u0000y"}`,
+		`{"patch":"\ud800"}`, `{"patch":"` + "\xff" + `"}`, `{"patch":"` + limit + `a"}`,
+	} {
+		args, err := domain.ParsePatchArguments(jsontext.Value(raw))
+		if err == nil || err.Error() != "invalid apply_patch arguments" || args != "" {
+			t.Fatalf("invalid patch case %d must return only a generic error", i)
+		}
+	}
+}
+
+func startRequest(t *testing.T) (public.ExecutionRequest, store.TurnOwner, store.TurnSnapshotResult) {
+	t.Helper()
+	owner := store.TurnOwner{ActorID: uuid.NewV7(), ConversationID: uuid.NewV7()}
+	tenant := uuid.NewV7()
+	id, err := turncontrol.SessionID(tenant, owner.ActorID, owner.ConversationID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	space, err := workspace.ParseWorkspaceID(workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution, err := workspace.ParseExecutionID(executionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := public.ExecutionRequest{
+		TenantID: tenant, SessionID: id, WorkspaceID: space, InstanceID: domain.NewToolInstanceID(),
+		DispatchID: uuid.NewV7().String(), WorkerFence: store.TurnLease{Token: uuid.NewV4().String()}.WorkerFence(),
+		ExecutionID: execution,
+	}
+	call := domain.PendingToolCall{
+		CallID: "short", InstanceID: req.InstanceID, Kind: domain.PendingCallKindStartExecution, Name: "start_execution",
+		WorkspaceID: workspaceID, ExecutionID: executionID, DispatchID: req.DispatchID,
+		Arguments: jsontext.Value(`{"script":"pwd","env":{"FOO":"bar"},"name":"location","yield_time_ms":0}`),
+	}
+	settings := domain.LlmSettingsSnapshotPayload{
+		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "model",
+		Cwd: &domain.WorkspaceCwd{EnvironmentID: workspaceID, Path: "project"},
+	}
+	return req, owner, store.TurnSnapshotResult{
+		Session:  domain.Session{ID: id, TenantID: tenant, TurnOpen: true},
+		State:    domain.AgentState{Stage: domain.StateStageToolPending, PendingCalls: []domain.PendingToolCall{call}},
+		Settings: domain.CommitRecord{Payload: settings}, HasSettings: true,
+	}
+}
+
+func requireDenied(t *testing.T, err error) {
+	t.Helper()
+	appErr, ok := errors.AsType[*apperr.Error](err)
+	if !ok || appErr.Kind != apperr.KindPermissionDenied {
+		t.Fatalf("expected permission denied, got %v", err)
+	}
+}
+
+func requireNoIntent[T comparable](t *testing.T, got T, err error) {
+	t.Helper()
+	requireDenied(t, err)
+	var zero T
+	if got != zero {
+		t.Fatal("denial exposed client intent")
+	}
+}
+
+func TestWorkspaceOperationRequiresWorkerFence(t *testing.T) {
+	req, _, _ := startRequest(t)
+	if !req.Valid() || !req.Invocation.Valid() || !bindingFor(req.Invocation).Valid() {
+		t.Fatal("rejected a lease digest")
+	}
+	for _, invalid := range []string{"", uuid.NewV4().String(), req.WorkerFence[:63], req.WorkerFence + "0", "z" + req.WorkerFence[1:]} {
+		other := req
+		other.WorkerFence = invalid
+		if other.Valid() || other.Invocation.Valid() || bindingFor(other.Invocation).Valid() {
+			t.Fatal("accepted an invalid worker fence")
+		}
+	}
+}
+
+func TestClientBindingRequiresAuthenticatedWorkspace(t *testing.T) {
+	req, owner, snapshot := startRequest(t)
+	snapshot.State = domain.AgentState{}
+	binding := bindingFor(req.Invocation)
+	got, err := resolveBinding(binding, owner, snapshot)
+	if err != nil || got.owner != owner || got.directory != "project" || got.session != snapshot.Session {
+		t.Fatalf("binding without pending tools: %v", err)
+	}
+	type fixture struct {
+		req      public.BindingRequest
+		owner    store.TurnOwner
+		snapshot store.TurnSnapshotResult
+	}
+	for name, change := range map[string]func(*fixture){
+		"tenant":       func(f *fixture) { f.req.TenantID = uuid.NewV7() },
+		"session":      func(f *fixture) { f.req.SessionID = public.NewSessionID() },
+		"workspace":    func(f *fixture) { f.req.WorkspaceID = workspace.NewWorkspaceID() },
+		"actor":        func(f *fixture) { f.owner.ActorID = uuid.NewV7() },
+		"conversation": func(f *fixture) { f.owner.ConversationID = uuid.NewV7() },
+		"closed turn":  func(f *fixture) { f.snapshot.Session.TurnOpen = false },
+		"no settings":  func(f *fixture) { f.snapshot.HasSettings = false },
+		"unbound":      func(f *fixture) { f.snapshot.Settings.Payload = domain.LlmSettingsSnapshotPayload{} },
+		"invalid cwd": func(f *fixture) {
+			f.snapshot.Settings.Payload = domain.LlmSettingsSnapshotPayload{Cwd: &domain.WorkspaceCwd{EnvironmentID: workspaceID, Path: "project\x00other"}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := fixture{req: binding, owner: owner, snapshot: snapshot}
+			change(&f)
+			deniedBinding, bindErr := resolveBinding(f.req, f.owner, f.snapshot)
+			requireNoIntent(t, deniedBinding, bindErr)
+		})
+	}
+}
+
+func TestWorkspaceOperationPatchUsesOnlyBoundInput(t *testing.T) {
+	req, owner, snapshot := startRequest(t)
+	inv := req.Invocation
+	call := &snapshot.State.PendingCalls[0]
+	call.Kind, call.Name, call.ExecutionID = domain.PendingCallKindApplyPatch, "apply_patch", ""
+	call.Arguments = jsontext.Value(`{"patch":"original\n"}`)
+	binding, err := resolveBinding(bindingFor(inv), owner, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := func() (public.PatchIntent, error) {
+		pending, lookupErr := pendingCall(inv, snapshot.State.PendingCalls)
+		if lookupErr != nil {
+			return public.PatchIntent{}, lookupErr
+		}
+		return verifiedInvocation{verifiedBinding: binding, call: pending}.patch()
+	}
+	want := public.PatchIntent{ActorID: owner.ActorID, Directory: "project", Patch: "original\n"}
+	if got, patchErr := patch(); !inv.Valid() || patchErr != nil || got != want {
+		t.Fatalf("patch did not resolve the bound actor, directory and text: %v", patchErr)
+	}
+	if (public.ExecutionRequest{Invocation: inv}).Valid() {
+		t.Fatal("accepted an empty execution ID")
+	}
+	v := verifiedInvocation{verifiedBinding: binding, call: *call}
+	start, err := v.start()
+	requireDenied(t, err)
+	if !startIntentEqual(start, public.StartIntent{}) {
+		t.Fatal("denial exposed start intent")
+	}
+	output, err := v.output()
+	requireNoIntent(t, output, err)
+	actor, err := v.stop()
+	requireNoIntent(t, actor, err)
+	actor, err = v.inspect()
+	requireNoIntent(t, actor, err)
+	for _, change := range []func(*public.Invocation){
+		func(x *public.Invocation) { x.WorkerFence = "" },
+		func(x *public.Invocation) { x.InstanceID = x.DispatchID[:8] },
+		func(x *public.Invocation) { x.DispatchID = "" },
+		func(x *public.Invocation) { x.WorkspaceID = workspace.WorkspaceID{} },
+	} {
+		other := inv
+		change(&other)
+		if other.Valid() {
+			t.Fatal("accepted a malformed patch invocation")
+		}
+	}
+	original := *call
+	for _, change := range []func(*domain.PendingToolCall){
+		func(c *domain.PendingToolCall) { c.WorkspaceID = "wks_01h2xcejqtf2nbrexx3vqjhp43" },
+		func(c *domain.PendingToolCall) { c.ExecutionID = executionID },
+		func(c *domain.PendingToolCall) { c.DispatchID = domain.NewToolInstanceID() },
+		func(c *domain.PendingToolCall) { c.InstanceID = domain.NewToolInstanceID() },
+		func(c *domain.PendingToolCall) { c.Kind = domain.PendingCallKindTool },
+		func(c *domain.PendingToolCall) { c.Arguments = jsontext.Value(`{"patch":"x","directory":"other"}`) },
+	} {
+		*call = original
+		change(call)
+		got, patchErr := patch()
+		requireNoIntent(t, got, patchErr)
+	}
+}
+
+func TestWorkspaceOperationOnlyResolvesCurrentInvocation(t *testing.T) {
+	req, owner, snapshot := startRequest(t)
+	binding, err := resolveBinding(bindingFor(req.Invocation), owner, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, err := pendingCall(req.Invocation, snapshot.State.PendingCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := verifiedInvocation{verifiedBinding: binding, call: call}
+	want := public.StartIntent{ActorID: owner.ActorID, Script: "pwd", Env: map[string]string{"FOO": "bar"}, Directory: "project", DisplayName: "location"}
+	if got, startErr := v.start(); !req.Valid() || startErr != nil || !startIntentEqual(got, want) {
+		t.Fatalf("start: %+v, %v", got, startErr)
+	}
+	actor, err := v.inspect()
+	requireNoIntent(t, actor, err)
+	patch, err := v.patch()
+	requireNoIntent(t, patch, err)
+	for name, change := range map[string]func(*public.Invocation){
+		"provider ID instead of instance": func(x *public.Invocation) { x.InstanceID = "short" },
+		"reused provider ID":              func(x *public.Invocation) { x.InstanceID = domain.NewToolInstanceID() },
+		"dispatch":                        func(x *public.Invocation) { x.DispatchID = uuid.NewV7().String() },
+		"workspace":                       func(x *public.Invocation) { x.WorkspaceID = workspace.NewWorkspaceID() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := req.Invocation
+			change(&other)
+			_, lookupErr := pendingCall(other, snapshot.State.PendingCalls)
+			requireDenied(t, lookupErr)
+		})
+	}
+	for _, kind := range []domain.PendingCallKind{"", "unknown", domain.PendingCallKindTool} {
+		snapshot.State.PendingCalls[0].Kind = kind
+		_, lookupErr := pendingCall(req.Invocation, snapshot.State.PendingCalls)
+		requireDenied(t, lookupErr)
+	}
+}
+
+func TestWorkspaceOperationWaitNeverRestarts(t *testing.T) {
+	_, owner, snapshot := startRequest(t)
+	v := verifiedInvocation{owner: owner, call: snapshot.State.PendingCalls[0]}
+	v.call.Kind = domain.PendingCallKindAwaitExecution
+	start, err := v.start()
+	requireDenied(t, err)
+	if !startIntentEqual(start, public.StartIntent{}) {
+		t.Fatal("denial exposed start intent")
+	}
+	if actor, inspectErr := v.inspect(); inspectErr != nil || actor != owner.ActorID {
+		t.Fatalf("inspect after start: %+v, %v", actor, inspectErr)
+	}
+	v.call.Kind, v.call.Name = domain.PendingCallKindAwaitEvent, "await_event"
+	v.call.TimeoutAt = new(time.Now().Add(time.Second))
+	v.call.Arguments = jsontext.Value(`{"execution_id":"` + executionID + `","yield_time_ms":1000,"offset":9}`)
+	if actor, inspectErr := v.inspect(); inspectErr != nil || actor != owner.ActorID {
+		t.Fatalf("inspect explicit wait: %+v, %v", actor, inspectErr)
+	}
+	want := public.OutputIntent{ActorID: owner.ActorID, Offset: 9}
+	if got, readErr := v.output(); readErr != nil || got != want {
+		t.Fatalf("read explicit wait: %+v, %v", got, readErr)
+	}
+	v.call.ExecutionID = "exec_01h2xcejqtf2nbrexx3vqjhp43"
+	actor, err := v.inspect()
+	requireNoIntent(t, actor, err)
+	output, err := v.output()
+	requireNoIntent(t, output, err)
+}
+
+func TestWorkspaceOperationStopRequiresDedicatedDispatch(t *testing.T) {
+	t.Parallel()
+	req, owner, snapshot := startRequest(t)
+	start := snapshot.State.PendingCalls[0]
+	stop := domain.PendingToolCall{
+		Kind: domain.PendingCallKindStopExecution, Name: "stop_execution", CallID: start.CallID,
+		InstanceID: domain.NewToolInstanceID(), DispatchID: uuid.NewV7().String(),
+		WorkspaceID: workspaceID, ExecutionID: executionID, Arguments: jsontext.Value(`{"execution_id":"` + executionID + `"}`),
+	}
+	binding := verifiedBinding{owner: owner}
+	for _, kind := range []domain.PendingCallKind{domain.PendingCallKindStartExecution, domain.PendingCallKindAwaitExecution, domain.PendingCallKindAwaitEvent, domain.PendingCallKindReadOutput} {
+		sibling := start
+		sibling.Kind = kind
+		if kind == domain.PendingCallKindAwaitEvent || kind == domain.PendingCallKindReadOutput {
+			sibling.Name, sibling.Arguments = string(kind), stop.Arguments
+		}
+		if kind == domain.PendingCallKindAwaitEvent {
+			sibling.TimeoutAt = new(time.Now().Add(time.Second))
+		}
+		snapshot.State.PendingCalls = []domain.PendingToolCall{sibling, stop}
+		call, err := pendingCall(req.Invocation, snapshot.State.PendingCalls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		actor, err := (verifiedInvocation{verifiedBinding: binding, call: call}).stop()
+		requireNoIntent(t, actor, err)
+	}
+	req.InstanceID, req.DispatchID = stop.InstanceID, stop.DispatchID
+	v := verifiedInvocation{verifiedBinding: binding, call: stop}
+	deniedStart, err := v.start()
+	requireDenied(t, err)
+	if !startIntentEqual(deniedStart, public.StartIntent{}) {
+		t.Fatal("denial exposed start intent")
+	}
+	output, err := v.output()
+	requireNoIntent(t, output, err)
+	patch, err := v.patch()
+	requireNoIntent(t, patch, err)
+	for name, resolve := range map[string]func(verifiedInvocation) (uuid.UUID, error){
+		"stop": verifiedInvocation.stop, "inspect": verifiedInvocation.inspect,
+	} {
+		if got, resolveErr := resolve(v); !req.Valid() || resolveErr != nil || got != owner.ActorID {
+			t.Fatalf("%s must only resolve the actor: %+v, %v", name, got, resolveErr)
+		}
+		for _, change := range []func(*domain.PendingToolCall){
+			func(c *domain.PendingToolCall) { c.Name = "read_output" },
+			func(c *domain.PendingToolCall) { c.InstanceID = start.InstanceID },
+			func(c *domain.PendingToolCall) { c.DispatchID = start.DispatchID },
+			func(c *domain.PendingToolCall) { c.ExecutionID = "exec_01h2xcejqtf2nbrexx3vqjhp43" },
+			func(c *domain.PendingToolCall) { c.WorkspaceID = "wks_01h2xcejqtf2nbrexx3vqjhp43" },
+			func(c *domain.PendingToolCall) {
+				c.Arguments = jsontext.Value(`{"execution_id":"exec_01h2xcejqtf2nbrexx3vqjhp43"}`)
+			},
+			func(c *domain.PendingToolCall) {
+				c.Arguments = jsontext.Value(`{"execution_id":"` + executionID + `","cmd":"pwd"}`)
+			},
+		} {
+			snapshot.State.PendingCalls[1] = stop
+			change(&snapshot.State.PendingCalls[1])
+			call, lookupErr := pendingCall(req.Invocation, snapshot.State.PendingCalls)
+			if lookupErr != nil {
+				requireDenied(t, lookupErr)
+				continue
+			}
+			got, resolveErr := resolve(verifiedInvocation{verifiedBinding: binding, call: call})
+			requireNoIntent(t, got, resolveErr)
+		}
+	}
+}
+
+func TestWorkspaceOperationReadOutputUsesExactDispatch(t *testing.T) {
+	req, owner, snapshot := startRequest(t)
+	v := verifiedInvocation{owner: owner, call: snapshot.State.PendingCalls[0]}
+	for _, kind := range []domain.PendingCallKind{domain.PendingCallKindStartExecution, domain.PendingCallKindAwaitExecution} {
+		v.call.Kind = kind
+		if got, err := v.output(); err != nil || got != (public.OutputIntent{ActorID: owner.ActorID}) {
+			t.Fatalf("read %s exposed start intent: %+v, %v", kind, got, err)
+		}
+	}
+	read := domain.PendingToolCall{
+		Kind: domain.PendingCallKindReadOutput, Name: "read_output", CallID: "read",
+		InstanceID: domain.NewToolInstanceID(), DispatchID: uuid.NewV7().String(),
+		WorkspaceID: workspaceID, ExecutionID: executionID,
+		Arguments: jsontext.Value(`{"execution_id":"` + executionID + `","offset":41}`),
+	}
+	snapshot.State.PendingCalls = append(snapshot.State.PendingCalls, read)
+	req.InstanceID = read.InstanceID
+	_, err := pendingCall(req.Invocation, snapshot.State.PendingCalls) // The sibling's dispatch cannot authorize this read.
+	requireDenied(t, err)
+	req.DispatchID = read.DispatchID
+	v.call, err = pendingCall(req.Invocation, snapshot.State.PendingCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := public.OutputIntent{ActorID: owner.ActorID, Offset: 41}
+	if got, outputErr := v.output(); outputErr != nil || got != want {
+		t.Fatalf("read: %+v, %v", got, outputErr)
+	}
+	start, err := v.start()
+	requireDenied(t, err)
+	if !startIntentEqual(start, public.StartIntent{}) {
+		t.Fatal("denial exposed start intent")
+	}
+	actor, err := v.inspect()
+	requireNoIntent(t, actor, err)
+	actor, err = v.stop()
+	requireNoIntent(t, actor, err)
+	snapshot.State.PendingCalls[1].Name = "await_event"
+	_, err = pendingCall(req.Invocation, snapshot.State.PendingCalls)
+	requireDenied(t, err)
+	for _, raw := range []string{
+		`{"execution_id":"exec_01h2xcejqtf2nbrexx3vqjhp43"}`,
+		`{"execution_id":"` + executionID + `","offset":null}`,
+		`{"execution_id":"` + executionID + `","script":"pwd"}`,
+	} {
+		v.call.Arguments = jsontext.Value(raw)
+		got, readErr := v.output()
+		requireNoIntent(t, got, readErr)
+	}
+}
+
+func TestWorkspaceOperationWriteStdinUsesExactDispatch(t *testing.T) {
+	t.Parallel()
+	req, owner, snapshot := startRequest(t)
+	write := domain.PendingToolCall{
+		Kind: domain.PendingCallKindWriteStdin, Name: "write_stdin", CallID: "write",
+		InstanceID: domain.NewToolInstanceID(), DispatchID: uuid.NewV7().String(),
+		WorkspaceID: workspaceID, ExecutionID: executionID,
+		Arguments: jsontext.Value(`{"execution_id":"` + executionID + `","data":"hello"}`),
+	}
+	snapshot.State.PendingCalls = append(snapshot.State.PendingCalls, write)
+	req.InstanceID, req.DispatchID = write.InstanceID, write.DispatchID
+	call, err := pendingCall(req.Invocation, snapshot.State.PendingCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := verifiedInvocation{owner: owner, call: call}
+	got, err := v.input()
+	if err != nil || got.ActorID != owner.ActorID || string(got.Data) != "hello" {
+		t.Fatalf("write_stdin intent: %+v, %v", got, err)
+	}
+	start, err := v.start()
+	requireDenied(t, err)
+	if !startIntentEqual(start, public.StartIntent{}) {
+		t.Fatal("write_stdin exposed start intent")
+	}
+	output, err := v.output()
+	requireNoIntent(t, output, err)
+	actor, err := v.inspect()
+	requireNoIntent(t, actor, err)
+	actor, err = v.stop()
+	requireNoIntent(t, actor, err)
+	patch, err := v.patch()
+	requireNoIntent(t, patch, err)
+	for _, raw := range []string{
+		`{"execution_id":"exec_01h2xcejqtf2nbrexx3vqjhp43","data":"hello"}`,
+		`{"execution_id":"` + executionID + `","data":""}`,
+		`{"execution_id":"` + executionID + `","data":"hello","extra":1}`,
+	} {
+		v.call.Arguments = jsontext.Value(raw)
+		bad, badErr := v.input()
+		requireDenied(t, badErr)
+		if bad.ActorID != uuid.Nil() || len(bad.Data) != 0 {
+			t.Fatal("denied write_stdin exposed intent")
+		}
+	}
+}

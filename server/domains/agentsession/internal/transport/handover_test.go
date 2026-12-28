@@ -18,6 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -113,8 +114,10 @@ func TestSubmitControlAdmitsChatInput(t *testing.T) {
 	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse)
 	svc := &chatOperator{admission: op.Admission{ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String()}}
 	id := llm.NewProviderID()
+	workspaceID := workspace.NewWorkspaceID().String()
 	input := &agentsessionv1.ChatInput{
 		Text: "first", ProviderId: id.String(), Model: "selected", ReasoningEffort: new("high"), ServiceTier: new("priority"),
+		WorkspaceId: &workspaceID, WorkingDirectory: new("./project"),
 	}
 	req := &agentsessionv1.SubmitControlRequest{
 		ConversationId: uuid.NewV7().String(), MessageId: uuid.NewV7().String(),
@@ -135,6 +138,9 @@ func TestSubmitControlAdmitsChatInput(t *testing.T) {
 		cmd.ReasoningEffort == nil || *cmd.ReasoningEffort != llm.ReasoningEffortHigh ||
 		cmd.ServiceTier == nil || *cmd.ServiceTier != llm.ServiceTierPriority {
 		t.Fatalf("initial input: %+v", got.Action)
+	}
+	if cmd.WorkspaceID == nil || *cmd.WorkspaceID != workspaceID || cmd.WorkingDirectory == nil || *cmd.WorkingDirectory != "./project" {
+		t.Fatalf("workspace selection lost: %+v", cmd)
 	}
 	req.ExpectedTurnClock = 4
 	req.MessageId = uuid.NewV7().String()
@@ -167,7 +173,7 @@ func TestSubmitControlFailureKeepsOnlyConfirmedAdmission(t *testing.T) {
 		{admitted, insert, connect.CodeInternal, http.StatusInternalServerError},
 	} {
 		svc := &chatOperator{admission: tc.admission, submitErr: tc.failure}
-		srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterPublic, rpckittest.WithStaticAuth(ac))
+		srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterBusiness, rpckittest.WithStaticAuth(ac))
 		client := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
 		_, err := client.SubmitControl(t.Context(), req)
 		detail, ok := rpckit.ExtractErrorDetail(err)
@@ -274,9 +280,10 @@ func TestWatchTurnSettlement(t *testing.T) {
 				admission: op.Admission{ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String()},
 				events:    tc.events, settlement: op.Settlement{CompletedTurnClock: tc.clock}, watchErr: tc.err,
 			}
-			srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterPublic, rpckittest.WithStaticAuth(ac))
-			client := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
-			stream, err := client.WatchTurn(t.Context(), &agentsessionv1.WatchTurnRequest{
+			srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterStreams, rpckittest.WithStaticAuth(ac))
+			client := agentsessionv1connect.NewAgentStreamServiceClient(srv.ConnectClient())
+			ctx, info := connect.NewClientContext(t.Context())
+			stream, err := client.WatchTurn(ctx, &agentsessionv1.WatchTurnRequest{
 				ConversationId: svc.admission.ConversationID, MessageId: svc.admission.MessageID, AfterOffset: "10-2",
 			})
 			if err != nil {
@@ -289,6 +296,9 @@ func TestWatchTurnSettlement(t *testing.T) {
 				}
 			}
 			extra, err := stream.Receive()
+			if got := info.ResponseHeader().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("WatchTurn Cache-Control = %q, want no-store", got)
+			}
 			if tc.code != 0 {
 				rpckittest.RequireCode(t, err, tc.code, "")
 			} else if !errors.Is(err, io.EOF) {
@@ -315,10 +325,13 @@ func TestConversationStateAcrossReads(t *testing.T) {
 		LatestUsage: &op.ObservedUsage{InputTokens: new(int64)},
 	}
 	svc := &chatOperator{page: op.Conversation{State: view, Unchanged: true, RecordedMessageIDs: []string{active}}}
-	srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterPublic, rpckittest.WithStaticAuth(ac))
+	h := NewChatHandler(svc)
+	srv := rpckittest.NewEdgeServer(t, h.RegisterBusiness, rpckittest.WithStaticAuth(ac))
+	connector := rpckittest.NewEdgeServer(t, h.RegisterStreams, rpckittest.WithStaticAuth(ac))
 	client := srv.ConnectClient()
 	chat := agentsessionv1connect.NewAgentChatServiceClient(client)
 	observer := agentsessionv1connect.NewAgentObservationServiceClient(client)
+	streams := agentsessionv1connect.NewAgentStreamServiceClient(connector.ConnectClient())
 	page, err := chat.GetConversation(t.Context(), &agentsessionv1.GetConversationRequest{
 		ConversationId: conversation, KnownHeadCommitIndex: new(int64(8)), ExpectedRevertClock: new(int64(2)), CheckMessageIds: []string{active, pending},
 	})
@@ -343,7 +356,8 @@ func TestConversationStateAcrossReads(t *testing.T) {
 	if err != nil || !proto.Equal(state.GetState(), want) {
 		t.Fatalf("state: %v, %v", state, err)
 	}
-	stream, err := observer.Observe(t.Context(), &agentsessionv1.ObserveRequest{ConversationId: conversation})
+	ctx, info := connect.NewClientContext(t.Context())
+	stream, err := streams.Observe(ctx, &agentsessionv1.ObserveRequest{ConversationId: conversation})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,6 +365,9 @@ func TestConversationStateAcrossReads(t *testing.T) {
 	frame, err := stream.Receive()
 	if err != nil || !proto.Equal(frame.GetState(), want) {
 		t.Fatalf("observation: %v, %v", frame, err)
+	}
+	if got := info.ResponseHeader().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Observe Cache-Control = %q, want no-store", got)
 	}
 	want.CanAppend, want.Pending = false, nil
 	frame, err = stream.Receive()
@@ -454,7 +471,7 @@ func TestChatWorkAndReasoningMapping(t *testing.T) {
 			}},
 		},
 	}
-	srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterPublic, rpckittest.WithStaticAuth(ac))
+	srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterBusiness, rpckittest.WithStaticAuth(ac))
 	client := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
 
 	conv, err := client.GetConversation(t.Context(), &agentsessionv1.GetConversationRequest{ConversationId: uuid.NewV7().String()})

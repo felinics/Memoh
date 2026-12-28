@@ -42,6 +42,7 @@ export {
   SettingsRouteBackdrop,
   createChatRoute,
   createSettingsRoutes,
+  createWorkspaceRoute,
   preloadCoreSettingsSections,
   type CreateSettingsRoutesOptions,
   type LazyRouteProps,

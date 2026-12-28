@@ -22,26 +22,28 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ProtocolVersion is raised when a peer that does not know the change could
-// lose a result or wait forever. Peers refuse a version they do not support
-// during the handshake.
+// Identity lookup and handshake must both select version 8. Reject missing
+// or inverted bounds and ranges that exclude it before Hello or event delivery.
+// Replies select only optional capabilities supported by both peers ("pty",
+// "files_v3", "cli_v3"). An empty list enables no optional capabilities.
 type ProtocolVersion int32
 
 const (
 	ProtocolVersion_PROTOCOL_VERSION_UNSPECIFIED ProtocolVersion = 0
-	// Both peers must enforce execution timeouts and recognize their results.
-	ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT ProtocolVersion = 1
+	// Single-script PTY terminals with bounded in-memory output slices, single-shot
+	// final events, and daemon-held restricted tool credentials.
+	ProtocolVersion_PROTOCOL_VERSION_TERMINAL ProtocolVersion = 8
 )
 
 // Enum value maps for ProtocolVersion.
 var (
 	ProtocolVersion_name = map[int32]string{
 		0: "PROTOCOL_VERSION_UNSPECIFIED",
-		1: "PROTOCOL_VERSION_EXECUTION_TIMEOUT",
+		8: "PROTOCOL_VERSION_TERMINAL",
 	}
 	ProtocolVersion_value = map[string]int32{
-		"PROTOCOL_VERSION_UNSPECIFIED":       0,
-		"PROTOCOL_VERSION_EXECUTION_TIMEOUT": 1,
+		"PROTOCOL_VERSION_UNSPECIFIED": 0,
+		"PROTOCOL_VERSION_TERMINAL":    8,
 	}
 )
 
@@ -72,125 +74,6 @@ func (ProtocolVersion) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{0}
 }
 
-type CommandKind int32
-
-const (
-	CommandKind_COMMAND_KIND_UNSPECIFIED CommandKind = 0
-	CommandKind_COMMAND_KIND_SPAWN       CommandKind = 1
-	CommandKind_COMMAND_KIND_KILL        CommandKind = 2
-	CommandKind_COMMAND_KIND_READ_OUTPUT CommandKind = 3
-	CommandKind_COMMAND_KIND_WRITE_STDIN CommandKind = 4
-	// A distinct kind prevents a daemon without PTY support from running argv
-	// as a non-interactive command. All three commands require start_sequence.
-	CommandKind_COMMAND_KIND_SPAWN_PTY     CommandKind = 5
-	CommandKind_COMMAND_KIND_UPDATE_VIEWER CommandKind = 6
-	CommandKind_COMMAND_KIND_READ_VIEWER   CommandKind = 7
-	// Close the write end of an explicitly requested pipe in this daemon run.
-	CommandKind_COMMAND_KIND_CLOSE_STDIN CommandKind = 8
-)
-
-// Enum value maps for CommandKind.
-var (
-	CommandKind_name = map[int32]string{
-		0: "COMMAND_KIND_UNSPECIFIED",
-		1: "COMMAND_KIND_SPAWN",
-		2: "COMMAND_KIND_KILL",
-		3: "COMMAND_KIND_READ_OUTPUT",
-		4: "COMMAND_KIND_WRITE_STDIN",
-		5: "COMMAND_KIND_SPAWN_PTY",
-		6: "COMMAND_KIND_UPDATE_VIEWER",
-		7: "COMMAND_KIND_READ_VIEWER",
-		8: "COMMAND_KIND_CLOSE_STDIN",
-	}
-	CommandKind_value = map[string]int32{
-		"COMMAND_KIND_UNSPECIFIED":   0,
-		"COMMAND_KIND_SPAWN":         1,
-		"COMMAND_KIND_KILL":          2,
-		"COMMAND_KIND_READ_OUTPUT":   3,
-		"COMMAND_KIND_WRITE_STDIN":   4,
-		"COMMAND_KIND_SPAWN_PTY":     5,
-		"COMMAND_KIND_UPDATE_VIEWER": 6,
-		"COMMAND_KIND_READ_VIEWER":   7,
-		"COMMAND_KIND_CLOSE_STDIN":   8,
-	}
-)
-
-func (x CommandKind) Enum() *CommandKind {
-	p := new(CommandKind)
-	*p = x
-	return p
-}
-
-func (x CommandKind) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (CommandKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_workspace_link_v1_link_proto_enumTypes[1].Descriptor()
-}
-
-func (CommandKind) Type() protoreflect.EnumType {
-	return &file_memoh_workspace_link_v1_link_proto_enumTypes[1]
-}
-
-func (x CommandKind) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use CommandKind.Descriptor instead.
-func (CommandKind) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{1}
-}
-
-type Channel int32
-
-const (
-	Channel_CHANNEL_UNSPECIFIED Channel = 0
-	Channel_CHANNEL_STDOUT      Channel = 1
-	Channel_CHANNEL_STDERR      Channel = 2
-)
-
-// Enum value maps for Channel.
-var (
-	Channel_name = map[int32]string{
-		0: "CHANNEL_UNSPECIFIED",
-		1: "CHANNEL_STDOUT",
-		2: "CHANNEL_STDERR",
-	}
-	Channel_value = map[string]int32{
-		"CHANNEL_UNSPECIFIED": 0,
-		"CHANNEL_STDOUT":      1,
-		"CHANNEL_STDERR":      2,
-	}
-)
-
-func (x Channel) Enum() *Channel {
-	p := new(Channel)
-	*p = x
-	return p
-}
-
-func (x Channel) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (Channel) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_workspace_link_v1_link_proto_enumTypes[2].Descriptor()
-}
-
-func (Channel) Type() protoreflect.EnumType {
-	return &file_memoh_workspace_link_v1_link_proto_enumTypes[2]
-}
-
-func (x Channel) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use Channel.Descriptor instead.
-func (Channel) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{2}
-}
-
 type ReplyStatus int32
 
 const (
@@ -207,8 +90,10 @@ const (
 	ReplyStatus_REPLY_STATUS_UNKNOWN_OUTCOME ReplyStatus = 8
 	// The next record was evicted. Do not skip it or treat output as a snapshot.
 	ReplyStatus_REPLY_STATUS_SNAPSHOT_REQUIRED ReplyStatus = 9
-	// The requested cursor is ahead of this terminal.
+	// The requested cursor is ahead of the latest PTY viewer record.
 	ReplyStatus_REPLY_STATUS_INVALID_CURSOR ReplyStatus = 10
+	// A viewer was registered without control, or a PTY write was refused.
+	ReplyStatus_REPLY_STATUS_VIEW_ONLY ReplyStatus = 11
 )
 
 // Enum value maps for ReplyStatus.
@@ -225,6 +110,7 @@ var (
 		8:  "REPLY_STATUS_UNKNOWN_OUTCOME",
 		9:  "REPLY_STATUS_SNAPSHOT_REQUIRED",
 		10: "REPLY_STATUS_INVALID_CURSOR",
+		11: "REPLY_STATUS_VIEW_ONLY",
 	}
 	ReplyStatus_value = map[string]int32{
 		"REPLY_STATUS_UNSPECIFIED":       0,
@@ -238,6 +124,7 @@ var (
 		"REPLY_STATUS_UNKNOWN_OUTCOME":   8,
 		"REPLY_STATUS_SNAPSHOT_REQUIRED": 9,
 		"REPLY_STATUS_INVALID_CURSOR":    10,
+		"REPLY_STATUS_VIEW_ONLY":         11,
 	}
 )
 
@@ -252,11 +139,11 @@ func (x ReplyStatus) String() string {
 }
 
 func (ReplyStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_workspace_link_v1_link_proto_enumTypes[3].Descriptor()
+	return file_memoh_workspace_link_v1_link_proto_enumTypes[1].Descriptor()
 }
 
 func (ReplyStatus) Type() protoreflect.EnumType {
-	return &file_memoh_workspace_link_v1_link_proto_enumTypes[3]
+	return &file_memoh_workspace_link_v1_link_proto_enumTypes[1]
 }
 
 func (x ReplyStatus) Number() protoreflect.EnumNumber {
@@ -265,7 +152,7 @@ func (x ReplyStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ReplyStatus.Descriptor instead.
 func (ReplyStatus) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{3}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{1}
 }
 
 type ResultKind int32
@@ -313,11 +200,11 @@ func (x ResultKind) String() string {
 }
 
 func (ResultKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_workspace_link_v1_link_proto_enumTypes[4].Descriptor()
+	return file_memoh_workspace_link_v1_link_proto_enumTypes[2].Descriptor()
 }
 
 func (ResultKind) Type() protoreflect.EnumType {
-	return &file_memoh_workspace_link_v1_link_proto_enumTypes[4]
+	return &file_memoh_workspace_link_v1_link_proto_enumTypes[2]
 }
 
 func (x ResultKind) Number() protoreflect.EnumNumber {
@@ -326,117 +213,7 @@ func (x ResultKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ResultKind.Descriptor instead.
 func (ResultKind) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{4}
-}
-
-type EventRejectReason int32
-
-const (
-	EventRejectReason_EVENT_REJECT_REASON_UNSPECIFIED EventRejectReason = 0
-	// The terminal does not exist or belongs to another Workspace.
-	EventRejectReason_EVENT_REJECT_REASON_TERMINAL_UNAVAILABLE EventRejectReason = 1
-	// The event can never be stored as sent.
-	EventRejectReason_EVENT_REJECT_REASON_INVALID_EVENT EventRejectReason = 2
-	// The terminal already has a result from another source.
-	EventRejectReason_EVENT_REJECT_REASON_RESULT_CONFLICT EventRejectReason = 3
-)
-
-// Enum value maps for EventRejectReason.
-var (
-	EventRejectReason_name = map[int32]string{
-		0: "EVENT_REJECT_REASON_UNSPECIFIED",
-		1: "EVENT_REJECT_REASON_TERMINAL_UNAVAILABLE",
-		2: "EVENT_REJECT_REASON_INVALID_EVENT",
-		3: "EVENT_REJECT_REASON_RESULT_CONFLICT",
-	}
-	EventRejectReason_value = map[string]int32{
-		"EVENT_REJECT_REASON_UNSPECIFIED":          0,
-		"EVENT_REJECT_REASON_TERMINAL_UNAVAILABLE": 1,
-		"EVENT_REJECT_REASON_INVALID_EVENT":        2,
-		"EVENT_REJECT_REASON_RESULT_CONFLICT":      3,
-	}
-)
-
-func (x EventRejectReason) Enum() *EventRejectReason {
-	p := new(EventRejectReason)
-	*p = x
-	return p
-}
-
-func (x EventRejectReason) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (EventRejectReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_workspace_link_v1_link_proto_enumTypes[5].Descriptor()
-}
-
-func (EventRejectReason) Type() protoreflect.EnumType {
-	return &file_memoh_workspace_link_v1_link_proto_enumTypes[5]
-}
-
-func (x EventRejectReason) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use EventRejectReason.Descriptor instead.
-func (EventRejectReason) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{5}
-}
-
-type OutputRejectReason int32
-
-const (
-	OutputRejectReason_OUTPUT_REJECT_REASON_UNSPECIFIED OutputRejectReason = 0
-	// The terminal does not exist or belongs to another Workspace.
-	OutputRejectReason_OUTPUT_REJECT_REASON_TERMINAL_UNAVAILABLE OutputRejectReason = 1
-	// The chunk can never be cached as sent.
-	OutputRejectReason_OUTPUT_REJECT_REASON_INVALID_CHUNK OutputRejectReason = 2
-	// The chunk may be sent again later.
-	OutputRejectReason_OUTPUT_REJECT_REASON_TEMPORARY OutputRejectReason = 3
-)
-
-// Enum value maps for OutputRejectReason.
-var (
-	OutputRejectReason_name = map[int32]string{
-		0: "OUTPUT_REJECT_REASON_UNSPECIFIED",
-		1: "OUTPUT_REJECT_REASON_TERMINAL_UNAVAILABLE",
-		2: "OUTPUT_REJECT_REASON_INVALID_CHUNK",
-		3: "OUTPUT_REJECT_REASON_TEMPORARY",
-	}
-	OutputRejectReason_value = map[string]int32{
-		"OUTPUT_REJECT_REASON_UNSPECIFIED":          0,
-		"OUTPUT_REJECT_REASON_TERMINAL_UNAVAILABLE": 1,
-		"OUTPUT_REJECT_REASON_INVALID_CHUNK":        2,
-		"OUTPUT_REJECT_REASON_TEMPORARY":            3,
-	}
-)
-
-func (x OutputRejectReason) Enum() *OutputRejectReason {
-	p := new(OutputRejectReason)
-	*p = x
-	return p
-}
-
-func (x OutputRejectReason) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (OutputRejectReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_workspace_link_v1_link_proto_enumTypes[6].Descriptor()
-}
-
-func (OutputRejectReason) Type() protoreflect.EnumType {
-	return &file_memoh_workspace_link_v1_link_proto_enumTypes[6]
-}
-
-func (x OutputRejectReason) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use OutputRejectReason.Descriptor instead.
-func (OutputRejectReason) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{6}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{2}
 }
 
 type CloseReason int32
@@ -475,11 +252,11 @@ func (x CloseReason) String() string {
 }
 
 func (CloseReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_workspace_link_v1_link_proto_enumTypes[7].Descriptor()
+	return file_memoh_workspace_link_v1_link_proto_enumTypes[3].Descriptor()
 }
 
 func (CloseReason) Type() protoreflect.EnumType {
-	return &file_memoh_workspace_link_v1_link_proto_enumTypes[7]
+	return &file_memoh_workspace_link_v1_link_proto_enumTypes[3]
 }
 
 func (x CloseReason) Number() protoreflect.EnumNumber {
@@ -488,14 +265,19 @@ func (x CloseReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CloseReason.Descriptor instead.
 func (CloseReason) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{7}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{3}
 }
 
 type GetIdentityRequest struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	ProtocolVersion ProtocolVersion        `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3,enum=memoh.workspace.link.v1.ProtocolVersion" json:"protocol_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Highest supported version, inclusive.
+	ProtocolVersion    ProtocolVersion `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3,enum=memoh.workspace.link.v1.ProtocolVersion" json:"protocol_version,omitempty"`
+	MinProtocolVersion uint32          `protobuf:"varint,2,opt,name=min_protocol_version,json=minProtocolVersion,proto3" json:"min_protocol_version,omitempty"`
+	Capabilities       []string        `protobuf:"bytes,3,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// Installed build number, independent of the Link protocol version.
+	ClientRelease uint64 `protobuf:"varint,4,opt,name=client_release,json=clientRelease,proto3" json:"client_release,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetIdentityRequest) Reset() {
@@ -535,12 +317,37 @@ func (x *GetIdentityRequest) GetProtocolVersion() ProtocolVersion {
 	return ProtocolVersion_PROTOCOL_VERSION_UNSPECIFIED
 }
 
+func (x *GetIdentityRequest) GetMinProtocolVersion() uint32 {
+	if x != nil {
+		return x.MinProtocolVersion
+	}
+	return 0
+}
+
+func (x *GetIdentityRequest) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *GetIdentityRequest) GetClientRelease() uint64 {
+	if x != nil {
+		return x.ClientRelease
+	}
+	return 0
+}
+
 type GetIdentityResponse struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	ProtocolVersion ProtocolVersion        `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3,enum=memoh.workspace.link.v1.ProtocolVersion" json:"protocol_version,omitempty"`
-	Identity        *Identity              `protobuf:"bytes,2,opt,name=identity,proto3" json:"identity,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Selected version.
+	ProtocolVersion ProtocolVersion `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3,enum=memoh.workspace.link.v1.ProtocolVersion" json:"protocol_version,omitempty"`
+	Identity        *Identity       `protobuf:"bytes,2,opt,name=identity,proto3" json:"identity,omitempty"`
+	Capabilities    []string        `protobuf:"bytes,3,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// Nonzero only when the authenticated user machine needs a newer build.
+	MinimumRelease uint64 `protobuf:"varint,4,opt,name=minimum_release,json=minimumRelease,proto3" json:"minimum_release,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GetIdentityResponse) Reset() {
@@ -585,6 +392,20 @@ func (x *GetIdentityResponse) GetIdentity() *Identity {
 		return x.Identity
 	}
 	return nil
+}
+
+func (x *GetIdentityResponse) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *GetIdentityResponse) GetMinimumRelease() uint64 {
+	if x != nil {
+		return x.MinimumRelease
+	}
+	return 0
 }
 
 // Identity is what a daemon state directory is bound to. It does not change
@@ -658,9 +479,7 @@ type ConnectRequest struct {
 	//	*ConnectRequest_Hello
 	//	*ConnectRequest_Reply
 	//	*ConnectRequest_Event
-	//	*ConnectRequest_Output
 	//	*ConnectRequest_Heartbeat
-	//	*ConnectRequest_Unresolved
 	//	*ConnectRequest_FileReply
 	Body          isConnectRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
@@ -740,28 +559,10 @@ func (x *ConnectRequest) GetEvent() *FinalEvent {
 	return nil
 }
 
-func (x *ConnectRequest) GetOutput() *OutputChunk {
-	if x != nil {
-		if x, ok := x.Body.(*ConnectRequest_Output); ok {
-			return x.Output
-		}
-	}
-	return nil
-}
-
 func (x *ConnectRequest) GetHeartbeat() *Heartbeat {
 	if x != nil {
 		if x, ok := x.Body.(*ConnectRequest_Heartbeat); ok {
 			return x.Heartbeat
-		}
-	}
-	return nil
-}
-
-func (x *ConnectRequest) GetUnresolved() *UnresolvedReport {
-	if x != nil {
-		if x, ok := x.Body.(*ConnectRequest_Unresolved); ok {
-			return x.Unresolved
 		}
 	}
 	return nil
@@ -796,17 +597,8 @@ type ConnectRequest_Event struct {
 	Event *FinalEvent `protobuf:"bytes,4,opt,name=event,proto3,oneof"`
 }
 
-type ConnectRequest_Output struct {
-	Output *OutputChunk `protobuf:"bytes,5,opt,name=output,proto3,oneof"`
-}
-
 type ConnectRequest_Heartbeat struct {
 	Heartbeat *Heartbeat `protobuf:"bytes,6,opt,name=heartbeat,proto3,oneof"`
-}
-
-type ConnectRequest_Unresolved struct {
-	// Additional evidence after an incomplete Hello. Never a final event.
-	Unresolved *UnresolvedReport `protobuf:"bytes,7,opt,name=unresolved,proto3,oneof"`
 }
 
 type ConnectRequest_FileReply struct {
@@ -821,11 +613,7 @@ func (*ConnectRequest_Reply) isConnectRequest_Body() {}
 
 func (*ConnectRequest_Event) isConnectRequest_Body() {}
 
-func (*ConnectRequest_Output) isConnectRequest_Body() {}
-
 func (*ConnectRequest_Heartbeat) isConnectRequest_Body() {}
-
-func (*ConnectRequest_Unresolved) isConnectRequest_Body() {}
 
 func (*ConnectRequest_FileReply) isConnectRequest_Body() {}
 
@@ -835,14 +623,10 @@ type ConnectResponse struct {
 	//
 	//	*ConnectResponse_Welcome
 	//	*ConnectResponse_Command
-	//	*ConnectResponse_EventAck
-	//	*ConnectResponse_OutputAck
 	//	*ConnectResponse_Close
-	//	*ConnectResponse_EventReject
-	//	*ConnectResponse_EventRetry
-	//	*ConnectResponse_OutputReject
 	//	*ConnectResponse_Heartbeat
 	//	*ConnectResponse_FileRequest
+	//	*ConnectResponse_UpgradeRequired
 	Body          isConnectResponse_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -903,55 +687,10 @@ func (x *ConnectResponse) GetCommand() *Command {
 	return nil
 }
 
-func (x *ConnectResponse) GetEventAck() *EventAck {
-	if x != nil {
-		if x, ok := x.Body.(*ConnectResponse_EventAck); ok {
-			return x.EventAck
-		}
-	}
-	return nil
-}
-
-func (x *ConnectResponse) GetOutputAck() *OutputAck {
-	if x != nil {
-		if x, ok := x.Body.(*ConnectResponse_OutputAck); ok {
-			return x.OutputAck
-		}
-	}
-	return nil
-}
-
 func (x *ConnectResponse) GetClose() *Close {
 	if x != nil {
 		if x, ok := x.Body.(*ConnectResponse_Close); ok {
 			return x.Close
-		}
-	}
-	return nil
-}
-
-func (x *ConnectResponse) GetEventReject() *EventReject {
-	if x != nil {
-		if x, ok := x.Body.(*ConnectResponse_EventReject); ok {
-			return x.EventReject
-		}
-	}
-	return nil
-}
-
-func (x *ConnectResponse) GetEventRetry() *EventRetry {
-	if x != nil {
-		if x, ok := x.Body.(*ConnectResponse_EventRetry); ok {
-			return x.EventRetry
-		}
-	}
-	return nil
-}
-
-func (x *ConnectResponse) GetOutputReject() *OutputReject {
-	if x != nil {
-		if x, ok := x.Body.(*ConnectResponse_OutputReject); ok {
-			return x.OutputReject
 		}
 	}
 	return nil
@@ -975,6 +714,15 @@ func (x *ConnectResponse) GetFileRequest() *FileSystemRequest {
 	return nil
 }
 
+func (x *ConnectResponse) GetUpgradeRequired() *UpgradeRequired {
+	if x != nil {
+		if x, ok := x.Body.(*ConnectResponse_UpgradeRequired); ok {
+			return x.UpgradeRequired
+		}
+	}
+	return nil
+}
+
 type isConnectResponse_Body interface {
 	isConnectResponse_Body()
 }
@@ -987,28 +735,8 @@ type ConnectResponse_Command struct {
 	Command *Command `protobuf:"bytes,2,opt,name=command,proto3,oneof"`
 }
 
-type ConnectResponse_EventAck struct {
-	EventAck *EventAck `protobuf:"bytes,3,opt,name=event_ack,json=eventAck,proto3,oneof"`
-}
-
-type ConnectResponse_OutputAck struct {
-	OutputAck *OutputAck `protobuf:"bytes,4,opt,name=output_ack,json=outputAck,proto3,oneof"`
-}
-
 type ConnectResponse_Close struct {
 	Close *Close `protobuf:"bytes,5,opt,name=close,proto3,oneof"`
-}
-
-type ConnectResponse_EventReject struct {
-	EventReject *EventReject `protobuf:"bytes,6,opt,name=event_reject,json=eventReject,proto3,oneof"`
-}
-
-type ConnectResponse_EventRetry struct {
-	EventRetry *EventRetry `protobuf:"bytes,7,opt,name=event_retry,json=eventRetry,proto3,oneof"`
-}
-
-type ConnectResponse_OutputReject struct {
-	OutputReject *OutputReject `protobuf:"bytes,8,opt,name=output_reject,json=outputReject,proto3,oneof"`
 }
 
 type ConnectResponse_Heartbeat struct {
@@ -1019,38 +747,87 @@ type ConnectResponse_FileRequest struct {
 	FileRequest *FileSystemRequest `protobuf:"bytes,10,opt,name=file_request,json=fileRequest,proto3,oneof"`
 }
 
+type ConnectResponse_UpgradeRequired struct {
+	UpgradeRequired *UpgradeRequired `protobuf:"bytes,12,opt,name=upgrade_required,json=upgradeRequired,proto3,oneof"`
+}
+
 func (*ConnectResponse_Welcome) isConnectResponse_Body() {}
 
 func (*ConnectResponse_Command) isConnectResponse_Body() {}
 
-func (*ConnectResponse_EventAck) isConnectResponse_Body() {}
-
-func (*ConnectResponse_OutputAck) isConnectResponse_Body() {}
-
 func (*ConnectResponse_Close) isConnectResponse_Body() {}
-
-func (*ConnectResponse_EventReject) isConnectResponse_Body() {}
-
-func (*ConnectResponse_EventRetry) isConnectResponse_Body() {}
-
-func (*ConnectResponse_OutputReject) isConnectResponse_Body() {}
 
 func (*ConnectResponse_Heartbeat) isConnectResponse_Body() {}
 
 func (*ConnectResponse_FileRequest) isConnectResponse_Body() {}
 
+func (*ConnectResponse_UpgradeRequired) isConnectResponse_Body() {}
+
+// Replaces Welcome or a heartbeat reply on an outdated user machine Link.
+// The client chooses its own trusted source and only upgrades to a newer build.
+type UpgradeRequired struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	MinimumRelease uint64                 `protobuf:"varint,1,opt,name=minimum_release,json=minimumRelease,proto3" json:"minimum_release,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *UpgradeRequired) Reset() {
+	*x = UpgradeRequired{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpgradeRequired) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpgradeRequired) ProtoMessage() {}
+
+func (x *UpgradeRequired) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpgradeRequired.ProtoReflect.Descriptor instead.
+func (*UpgradeRequired) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *UpgradeRequired) GetMinimumRelease() uint64 {
+	if x != nil {
+		return x.MinimumRelease
+	}
+	return 0
+}
+
 // Heartbeat shows that the connection still carries messages. The daemon sends
-// one every 10 seconds after its Hello, and the server answers each with one.
+// one every 10 seconds after its Hello, and the server answers each with one
+// unless it ends the Link with UpgradeRequired.
 // Each side ends a connection on which it has received nothing for 30 seconds.
 type Heartbeat struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Daemon only. The installed build cannot change within a connection.
+	ClientRelease uint64 `protobuf:"varint,1,opt,name=client_release,json=clientRelease,proto3" json:"client_release,omitempty"`
+	// Daemon only. Executions confirmed live on this boot. Each message carries
+	// at most 512 IDs and must cover every live execution before rotating every
+	// 10 seconds (concurrency is capped at 512 per daemon without truncation).
+	LiveExecutionIds []string `protobuf:"bytes,2,rep,name=live_execution_ids,json=liveExecutionIds,proto3" json:"live_execution_ids,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[5]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1062,7 +839,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[5]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1075,27 +852,41 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{5}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Heartbeat) GetClientRelease() uint64 {
+	if x != nil {
+		return x.ClientRelease
+	}
+	return 0
+}
+
+func (x *Heartbeat) GetLiveExecutionIds() []string {
+	if x != nil {
+		return x.LiveExecutionIds
+	}
+	return nil
 }
 
 type Handshake struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	WorkspaceId     string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	InstanceId      string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
-	ProtocolVersion ProtocolVersion        `protobuf:"varint,3,opt,name=protocol_version,json=protocolVersion,proto3,enum=memoh.workspace.link.v1.ProtocolVersion" json:"protocol_version,omitempty"`
-	// Send PTY commands only on connections advertising this capability.
-	// Never fall back to a non-interactive spawn.
-	SupportsPty   bool   `protobuf:"varint,4,opt,name=supports_pty,json=supportsPty,proto3" json:"supports_pty,omitempty"`
-	SupportsFiles bool   `protobuf:"varint,5,opt,name=supports_files,json=supportsFiles,proto3" json:"supports_files,omitempty"`
-	Os            string `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
-	Arch          string `protobuf:"bytes,7,opt,name=arch,proto3" json:"arch,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	InstanceId  string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	// Highest supported version, inclusive.
+	ProtocolVersion    ProtocolVersion `protobuf:"varint,3,opt,name=protocol_version,json=protocolVersion,proto3,enum=memoh.workspace.link.v1.ProtocolVersion" json:"protocol_version,omitempty"`
+	Os                 string          `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
+	Arch               string          `protobuf:"bytes,7,opt,name=arch,proto3" json:"arch,omitempty"`
+	MinProtocolVersion uint32          `protobuf:"varint,8,opt,name=min_protocol_version,json=minProtocolVersion,proto3" json:"min_protocol_version,omitempty"`
+	Capabilities       []string        `protobuf:"bytes,9,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	ClientRelease      uint64          `protobuf:"varint,10,opt,name=client_release,json=clientRelease,proto3" json:"client_release,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Handshake) Reset() {
 	*x = Handshake{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[6]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1107,7 +898,7 @@ func (x *Handshake) String() string {
 func (*Handshake) ProtoMessage() {}
 
 func (x *Handshake) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[6]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1120,7 +911,7 @@ func (x *Handshake) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Handshake.ProtoReflect.Descriptor instead.
 func (*Handshake) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{6}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Handshake) GetWorkspaceId() string {
@@ -1144,20 +935,6 @@ func (x *Handshake) GetProtocolVersion() ProtocolVersion {
 	return ProtocolVersion_PROTOCOL_VERSION_UNSPECIFIED
 }
 
-func (x *Handshake) GetSupportsPty() bool {
-	if x != nil {
-		return x.SupportsPty
-	}
-	return false
-}
-
-func (x *Handshake) GetSupportsFiles() bool {
-	if x != nil {
-		return x.SupportsFiles
-	}
-	return false
-}
-
 func (x *Handshake) GetOs() string {
 	if x != nil {
 		return x.Os
@@ -1172,19 +949,42 @@ func (x *Handshake) GetArch() string {
 	return ""
 }
 
+func (x *Handshake) GetMinProtocolVersion() uint32 {
+	if x != nil {
+		return x.MinProtocolVersion
+	}
+	return 0
+}
+
+func (x *Handshake) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *Handshake) GetClientRelease() uint64 {
+	if x != nil {
+		return x.ClientRelease
+	}
+	return 0
+}
+
 type Welcome struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	StartSequence   uint64                 `protobuf:"varint,1,opt,name=start_sequence,json=startSequence,proto3" json:"start_sequence,omitempty"`
-	Epoch           uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	ProtocolVersion ProtocolVersion        `protobuf:"varint,3,opt,name=protocol_version,json=protocolVersion,proto3,enum=memoh.workspace.link.v1.ProtocolVersion" json:"protocol_version,omitempty"`
-	Identity        *Identity              `protobuf:"bytes,4,opt,name=identity,proto3" json:"identity,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StartSequence uint64                 `protobuf:"varint,1,opt,name=start_sequence,json=startSequence,proto3" json:"start_sequence,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Selected version.
+	ProtocolVersion ProtocolVersion `protobuf:"varint,3,opt,name=protocol_version,json=protocolVersion,proto3,enum=memoh.workspace.link.v1.ProtocolVersion" json:"protocol_version,omitempty"`
+	Identity        *Identity       `protobuf:"bytes,4,opt,name=identity,proto3" json:"identity,omitempty"`
+	Capabilities    []string        `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Welcome) Reset() {
 	*x = Welcome{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[7]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1196,7 +996,7 @@ func (x *Welcome) String() string {
 func (*Welcome) ProtoMessage() {}
 
 func (x *Welcome) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[7]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1209,7 +1009,7 @@ func (x *Welcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Welcome.ProtoReflect.Descriptor instead.
 func (*Welcome) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{7}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Welcome) GetStartSequence() uint64 {
@@ -1240,26 +1040,25 @@ func (x *Welcome) GetIdentity() *Identity {
 	return nil
 }
 
+func (x *Welcome) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
 type Hello struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	StartSequence   uint64                 `protobuf:"varint,1,opt,name=start_sequence,json=startSequence,proto3" json:"start_sequence,omitempty"`
-	LiveTerminalIds []string               `protobuf:"bytes,2,rep,name=live_terminal_ids,json=liveTerminalIds,proto3" json:"live_terminal_ids,omitempty"`
-	PendingEvents   []*PendingEvent        `protobuf:"bytes,3,rep,name=pending_events,json=pendingEvents,proto3" json:"pending_events,omitempty"`
-	// Events the server rejected or the daemon cannot read. The daemon keeps
-	// them but does not send them again; their terminals still have a result
-	// that was not delivered.
-	QuarantinedEvents []*PendingEvent `protobuf:"bytes,4,rep,name=quarantined_events,json=quarantinedEvents,proto3" json:"quarantined_events,omitempty"`
-	// Set only if the three lists contain every such terminal and event. The
-	// server declares a terminal of an earlier run lost only if it is missing
-	// from a complete Hello.
-	Complete      bool `protobuf:"varint,5,opt,name=complete,proto3" json:"complete,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StartSequence uint64                 `protobuf:"varint,1,opt,name=start_sequence,json=startSequence,proto3" json:"start_sequence,omitempty"`
+	// Include only executions confirmed live on this boot (at most 512).
+	LiveExecutionIds []string `protobuf:"bytes,2,rep,name=live_execution_ids,json=liveExecutionIds,proto3" json:"live_execution_ids,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[8]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1271,7 +1070,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[8]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1284,7 +1083,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{8}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Hello) GetStartSequence() uint64 {
@@ -1294,365 +1093,35 @@ func (x *Hello) GetStartSequence() uint64 {
 	return 0
 }
 
-func (x *Hello) GetLiveTerminalIds() []string {
+func (x *Hello) GetLiveExecutionIds() []string {
 	if x != nil {
-		return x.LiveTerminalIds
+		return x.LiveExecutionIds
 	}
 	return nil
 }
 
-func (x *Hello) GetPendingEvents() []*PendingEvent {
-	if x != nil {
-		return x.PendingEvents
-	}
-	return nil
-}
-
-func (x *Hello) GetQuarantinedEvents() []*PendingEvent {
-	if x != nil {
-		return x.QuarantinedEvents
-	}
-	return nil
-}
-
-func (x *Hello) GetComplete() bool {
-	if x != nil {
-		return x.Complete
-	}
-	return false
-}
-
-// Each page identifies terminals with undelivered evidence. Pages cannot
-// complete a snapshot or authorize removal of a local event.
-type UnresolvedReport struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TerminalIds   []string               `protobuf:"bytes,1,rep,name=terminal_ids,json=terminalIds,proto3" json:"terminal_ids,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *UnresolvedReport) Reset() {
-	*x = UnresolvedReport{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[9]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *UnresolvedReport) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*UnresolvedReport) ProtoMessage() {}
-
-func (x *UnresolvedReport) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[9]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use UnresolvedReport.ProtoReflect.Descriptor instead.
-func (*UnresolvedReport) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{9}
-}
-
-func (x *UnresolvedReport) GetTerminalIds() []string {
-	if x != nil {
-		return x.TerminalIds
-	}
-	return nil
-}
-
-type PendingEvent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	TerminalId    string                 `protobuf:"bytes,2,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PendingEvent) Reset() {
-	*x = PendingEvent{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PendingEvent) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PendingEvent) ProtoMessage() {}
-
-func (x *PendingEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PendingEvent.ProtoReflect.Descriptor instead.
-func (*PendingEvent) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{10}
-}
-
-func (x *PendingEvent) GetEventId() string {
-	if x != nil {
-		return x.EventId
-	}
-	return ""
-}
-
-func (x *PendingEvent) GetTerminalId() string {
-	if x != nil {
-		return x.TerminalId
-	}
-	return ""
-}
-
-// PtySize gives the terminal dimensions in cells. Both must be in 1..32767.
-type PtySize struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Rows          uint32                 `protobuf:"varint,1,opt,name=rows,proto3" json:"rows,omitempty"`
-	Cols          uint32                 `protobuf:"varint,2,opt,name=cols,proto3" json:"cols,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PtySize) Reset() {
-	*x = PtySize{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PtySize) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PtySize) ProtoMessage() {}
-
-func (x *PtySize) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PtySize.ProtoReflect.Descriptor instead.
-func (*PtySize) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *PtySize) GetRows() uint32 {
-	if x != nil {
-		return x.Rows
-	}
-	return 0
-}
-
-func (x *PtySize) GetCols() uint32 {
-	if x != nil {
-		return x.Cols
-	}
-	return 0
-}
-
-// A new attachment advances session. Within a session, advance seq for
-// changes and repeat the latest update to renew the lease.
-type ViewerUpdate struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	ViewerId string                 `protobuf:"bytes,1,opt,name=viewer_id,json=viewerId,proto3" json:"viewer_id,omitempty"`
-	Session  int64                  `protobuf:"varint,2,opt,name=session,proto3" json:"session,omitempty"`
-	Seq      int64                  `protobuf:"varint,3,opt,name=seq,proto3" json:"seq,omitempty"`
-	Detach   bool                   `protobuf:"varint,4,opt,name=detach,proto3" json:"detach,omitempty"`
-	// Required when attaching or resizing. Ignored when detaching.
-	Size          *PtySize `protobuf:"bytes,5,opt,name=size,proto3" json:"size,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ViewerUpdate) Reset() {
-	*x = ViewerUpdate{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ViewerUpdate) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ViewerUpdate) ProtoMessage() {}
-
-func (x *ViewerUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ViewerUpdate.ProtoReflect.Descriptor instead.
-func (*ViewerUpdate) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *ViewerUpdate) GetViewerId() string {
-	if x != nil {
-		return x.ViewerId
-	}
-	return ""
-}
-
-func (x *ViewerUpdate) GetSession() int64 {
-	if x != nil {
-		return x.Session
-	}
-	return 0
-}
-
-func (x *ViewerUpdate) GetSeq() int64 {
-	if x != nil {
-		return x.Seq
-	}
-	return 0
-}
-
-func (x *ViewerUpdate) GetDetach() bool {
-	if x != nil {
-		return x.Detach
-	}
-	return false
-}
-
-func (x *ViewerUpdate) GetSize() *PtySize {
-	if x != nil {
-		return x.Size
-	}
-	return nil
-}
-
-// Sequence 1 gives the initial size. Each later record contains either
-// a size change or at most 4096 raw output bytes.
-type ViewerDelta struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
-	Output        []byte                 `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
-	Size          *PtySize               `protobuf:"bytes,3,opt,name=size,proto3" json:"size,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ViewerDelta) Reset() {
-	*x = ViewerDelta{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ViewerDelta) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ViewerDelta) ProtoMessage() {}
-
-func (x *ViewerDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ViewerDelta.ProtoReflect.Descriptor instead.
-func (*ViewerDelta) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *ViewerDelta) GetSeq() uint64 {
-	if x != nil {
-		return x.Seq
-	}
-	return 0
-}
-
-func (x *ViewerDelta) GetOutput() []byte {
-	if x != nil {
-		return x.Output
-	}
-	return nil
-}
-
-func (x *ViewerDelta) GetSize() *PtySize {
-	if x != nil {
-		return x.Size
-	}
-	return nil
-}
-
+// Require exactly one operation. Never dispatch an empty or unknown operation.
 type Command struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Kind       CommandKind            `protobuf:"varint,2,opt,name=kind,proto3,enum=memoh.workspace.link.v1.CommandKind" json:"kind,omitempty"`
-	TerminalId string                 `protobuf:"bytes,3,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
-	// The start sequence the terminal is bound to (spawn, kill, write). A daemon run
-	// starts only terminals bound to it, and reports a killed terminal it does
-	// not know as canceled only if the terminal is bound to it: an earlier run
-	// may have started the terminal.
-	StartSequence uint64   `protobuf:"varint,4,opt,name=start_sequence,json=startSequence,proto3" json:"start_sequence,omitempty"`
-	Argv          []string `protobuf:"bytes,5,rep,name=argv,proto3" json:"argv,omitempty"`
-	Env           []string `protobuf:"bytes,6,rep,name=env,proto3" json:"env,omitempty"`
-	Dir           string   `protobuf:"bytes,7,opt,name=dir,proto3" json:"dir,omitempty"`
-	Channel       Channel  `protobuf:"varint,8,opt,name=channel,proto3,enum=memoh.workspace.link.v1.Channel" json:"channel,omitempty"`
-	Offset        int64    `protobuf:"varint,9,opt,name=offset,proto3" json:"offset,omitempty"`
-	Limit         int32    `protobuf:"varint,10,opt,name=limit,proto3" json:"limit,omitempty"`
-	// A UUID that identifies the write when it is sent again. A daemon run
-	// applies it at most once.
-	WriteId string `protobuf:"bytes,11,opt,name=write_id,json=writeId,proto3" json:"write_id,omitempty"`
-	Data    []byte `protobuf:"bytes,12,opt,name=data,proto3" json:"data,omitempty"`
-	// Only SPAWN_PTY accepts and requires this field.
-	PtySize *PtySize `protobuf:"bytes,13,opt,name=pty_size,json=ptySize,proto3" json:"pty_size,omitempty"`
-	// UPDATE_VIEWER applies one attachment, resize, renewal or detach.
-	Viewer *ViewerUpdate `protobuf:"bytes,14,opt,name=viewer,proto3" json:"viewer,omitempty"`
-	// READ_VIEWER returns the next record after this cursor. Start at zero.
-	AfterSeq uint64 `protobuf:"varint,15,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
-	// Only SPAWN can request an input pipe. Omission means immediate EOF.
-	Stdin bool `protobuf:"varint,16,opt,name=stdin,proto3" json:"stdin,omitempty"`
-	// Ordered directory bindings. Resolve each path on the target before dir.
-	Directories []string `protobuf:"bytes,17,rep,name=directories,proto3" json:"directories,omitempty"`
-	// Relative to process release, independent of the link lifetime. Zero disables.
-	TimeoutNanos  int64 `protobuf:"varint,18,opt,name=timeout_nanos,json=timeoutNanos,proto3" json:"timeout_nanos,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ExecutionId string                 `protobuf:"bytes,3,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
+	// The execution's original run, except for retained output reads on the
+	// current run. A kill for an earlier run cannot prove cancellation.
+	StartSequence uint64 `protobuf:"varint,4,opt,name=start_sequence,json=startSequence,proto3" json:"start_sequence,omitempty"`
+	// Types that are valid to be assigned to Operation:
+	//
+	//	*Command_Spawn
+	//	*Command_Kill
+	//	*Command_ReadOutput
+	//	*Command_WriteStdin
+	Operation     isCommand_Operation `protobuf_oneof:"operation"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Command) Reset() {
 	*x = Command{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[14]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1664,7 +1133,7 @@ func (x *Command) String() string {
 func (*Command) ProtoMessage() {}
 
 func (x *Command) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[14]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1677,7 +1146,7 @@ func (x *Command) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Command.ProtoReflect.Descriptor instead.
 func (*Command) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{14}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Command) GetId() string {
@@ -1687,16 +1156,9 @@ func (x *Command) GetId() string {
 	return ""
 }
 
-func (x *Command) GetKind() CommandKind {
+func (x *Command) GetExecutionId() string {
 	if x != nil {
-		return x.Kind
-	}
-	return CommandKind_COMMAND_KIND_UNSPECIFIED
-}
-
-func (x *Command) GetTerminalId() string {
-	if x != nil {
-		return x.TerminalId
+		return x.ExecutionId
 	}
 	return ""
 }
@@ -1708,120 +1170,430 @@ func (x *Command) GetStartSequence() uint64 {
 	return 0
 }
 
-func (x *Command) GetArgv() []string {
+func (x *Command) GetOperation() isCommand_Operation {
 	if x != nil {
-		return x.Argv
+		return x.Operation
 	}
 	return nil
 }
 
-func (x *Command) GetEnv() []string {
+func (x *Command) GetSpawn() *SpawnCommand {
+	if x != nil {
+		if x, ok := x.Operation.(*Command_Spawn); ok {
+			return x.Spawn
+		}
+	}
+	return nil
+}
+
+func (x *Command) GetKill() *KillCommand {
+	if x != nil {
+		if x, ok := x.Operation.(*Command_Kill); ok {
+			return x.Kill
+		}
+	}
+	return nil
+}
+
+func (x *Command) GetReadOutput() *ReadOutputCommand {
+	if x != nil {
+		if x, ok := x.Operation.(*Command_ReadOutput); ok {
+			return x.ReadOutput
+		}
+	}
+	return nil
+}
+
+func (x *Command) GetWriteStdin() *WriteStdinCommand {
+	if x != nil {
+		if x, ok := x.Operation.(*Command_WriteStdin); ok {
+			return x.WriteStdin
+		}
+	}
+	return nil
+}
+
+type isCommand_Operation interface {
+	isCommand_Operation()
+}
+
+type Command_Spawn struct {
+	Spawn *SpawnCommand `protobuf:"bytes,21,opt,name=spawn,proto3,oneof"`
+}
+
+type Command_Kill struct {
+	Kill *KillCommand `protobuf:"bytes,22,opt,name=kill,proto3,oneof"`
+}
+
+type Command_ReadOutput struct {
+	ReadOutput *ReadOutputCommand `protobuf:"bytes,23,opt,name=read_output,json=readOutput,proto3,oneof"`
+}
+
+type Command_WriteStdin struct {
+	WriteStdin *WriteStdinCommand `protobuf:"bytes,24,opt,name=write_stdin,json=writeStdin,proto3,oneof"`
+}
+
+func (*Command_Spawn) isCommand_Operation() {}
+
+func (*Command_Kill) isCommand_Operation() {}
+
+func (*Command_ReadOutput) isCommand_Operation() {}
+
+func (*Command_WriteStdin) isCommand_Operation() {}
+
+type SpawnSpec struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Env   []string               `protobuf:"bytes,2,rep,name=env,proto3" json:"env,omitempty"`
+	Dir   string                 `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
+	// Resolve these ordered directory bindings on the target before dir.
+	Directories []string `protobuf:"bytes,4,rep,name=directories,proto3" json:"directories,omitempty"`
+	// Relative to process release, independent of the link lifetime. Zero disables.
+	TimeoutNanos int64 `protobuf:"varint,5,opt,name=timeout_nanos,json=timeoutNanos,proto3" json:"timeout_nanos,omitempty"`
+	// Shell script executed inside a PTY at the fixed initial 24x80 size.
+	Script string `protobuf:"bytes,7,opt,name=script,proto3" json:"script,omitempty"`
+	// Optional server-generated restricted tool credential for this terminal.
+	// Keep in daemon memory only; supported only with the negotiated "cli_v3" capability.
+	ToolCredential []byte `protobuf:"bytes,8,opt,name=tool_credential,json=toolCredential,proto3" json:"tool_credential,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *SpawnSpec) Reset() {
+	*x = SpawnSpec{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpawnSpec) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpawnSpec) ProtoMessage() {}
+
+func (x *SpawnSpec) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpawnSpec.ProtoReflect.Descriptor instead.
+func (*SpawnSpec) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SpawnSpec) GetEnv() []string {
 	if x != nil {
 		return x.Env
 	}
 	return nil
 }
 
-func (x *Command) GetDir() string {
+func (x *SpawnSpec) GetDir() string {
 	if x != nil {
 		return x.Dir
 	}
 	return ""
 }
 
-func (x *Command) GetChannel() Channel {
-	if x != nil {
-		return x.Channel
-	}
-	return Channel_CHANNEL_UNSPECIFIED
-}
-
-func (x *Command) GetOffset() int64 {
-	if x != nil {
-		return x.Offset
-	}
-	return 0
-}
-
-func (x *Command) GetLimit() int32 {
-	if x != nil {
-		return x.Limit
-	}
-	return 0
-}
-
-func (x *Command) GetWriteId() string {
-	if x != nil {
-		return x.WriteId
-	}
-	return ""
-}
-
-func (x *Command) GetData() []byte {
-	if x != nil {
-		return x.Data
-	}
-	return nil
-}
-
-func (x *Command) GetPtySize() *PtySize {
-	if x != nil {
-		return x.PtySize
-	}
-	return nil
-}
-
-func (x *Command) GetViewer() *ViewerUpdate {
-	if x != nil {
-		return x.Viewer
-	}
-	return nil
-}
-
-func (x *Command) GetAfterSeq() uint64 {
-	if x != nil {
-		return x.AfterSeq
-	}
-	return 0
-}
-
-func (x *Command) GetStdin() bool {
-	if x != nil {
-		return x.Stdin
-	}
-	return false
-}
-
-func (x *Command) GetDirectories() []string {
+func (x *SpawnSpec) GetDirectories() []string {
 	if x != nil {
 		return x.Directories
 	}
 	return nil
 }
 
-func (x *Command) GetTimeoutNanos() int64 {
+func (x *SpawnSpec) GetTimeoutNanos() int64 {
 	if x != nil {
 		return x.TimeoutNanos
 	}
 	return 0
 }
 
+func (x *SpawnSpec) GetScript() string {
+	if x != nil {
+		return x.Script
+	}
+	return ""
+}
+
+func (x *SpawnSpec) GetToolCredential() []byte {
+	if x != nil {
+		return x.ToolCredential
+	}
+	return nil
+}
+
+type SpawnCommand struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Spec          *SpawnSpec             `protobuf:"bytes,1,opt,name=spec,proto3" json:"spec,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpawnCommand) Reset() {
+	*x = SpawnCommand{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpawnCommand) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpawnCommand) ProtoMessage() {}
+
+func (x *SpawnCommand) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpawnCommand.ProtoReflect.Descriptor instead.
+func (*SpawnCommand) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SpawnCommand) GetSpec() *SpawnSpec {
+	if x != nil {
+		return x.Spec
+	}
+	return nil
+}
+
+type KillCommand struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KillCommand) Reset() {
+	*x = KillCommand{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KillCommand) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KillCommand) ProtoMessage() {}
+
+func (x *KillCommand) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KillCommand.ProtoReflect.Descriptor instead.
+func (*KillCommand) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{13}
+}
+
+type ReadOutputCommand struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Offset        int64                  `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadOutputCommand) Reset() {
+	*x = ReadOutputCommand{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadOutputCommand) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadOutputCommand) ProtoMessage() {}
+
+func (x *ReadOutputCommand) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadOutputCommand.ProtoReflect.Descriptor instead.
+func (*ReadOutputCommand) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ReadOutputCommand) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *ReadOutputCommand) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type WriteStdinCommand struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A daemon run applies a write UUID at most once.
+	WriteId       string `protobuf:"bytes,1,opt,name=write_id,json=writeId,proto3" json:"write_id,omitempty"`
+	Data          []byte `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteStdinCommand) Reset() {
+	*x = WriteStdinCommand{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteStdinCommand) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteStdinCommand) ProtoMessage() {}
+
+func (x *WriteStdinCommand) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteStdinCommand.ProtoReflect.Descriptor instead.
+func (*WriteStdinCommand) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *WriteStdinCommand) GetWriteId() string {
+	if x != nil {
+		return x.WriteId
+	}
+	return ""
+}
+
+func (x *WriteStdinCommand) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+// OutputRange carries one slice of merged terminal output. An offset greater
+// than the requested offset explicitly reports a gap.
+type OutputRange struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	Offset        int64                  `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
+	Eof           bool                   `protobuf:"varint,3,opt,name=eof,proto3" json:"eof,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutputRange) Reset() {
+	*x = OutputRange{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutputRange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutputRange) ProtoMessage() {}
+
+func (x *OutputRange) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutputRange.ProtoReflect.Descriptor instead.
+func (*OutputRange) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *OutputRange) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *OutputRange) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *OutputRange) GetEof() bool {
+	if x != nil {
+		return x.Eof
+	}
+	return false
+}
+
+// Require one result matching the command. Reject missing results and
+// unspecified or unknown statuses. Failure details and offsets belong to FinalEvent.
 type CommandReply struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	CommandId string                 `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
-	Status    ReplyStatus            `protobuf:"varint,2,opt,name=status,proto3,enum=memoh.workspace.link.v1.ReplyStatus" json:"status,omitempty"`
-	// Failure details and final offsets belong to FinalEvent.
-	Output []byte `protobuf:"bytes,3,opt,name=output,proto3" json:"output,omitempty"`
-	// READ_VIEWER replies immediately. OK without a record means caught up,
-	// FINAL means drained, and NOT_FOUND means no feed is available.
-	ViewerDelta   *ViewerDelta `protobuf:"bytes,4,opt,name=viewer_delta,json=viewerDelta,proto3" json:"viewer_delta,omitempty"`
+	// Types that are valid to be assigned to Result:
+	//
+	//	*CommandReply_Status
+	//	*CommandReply_Range
+	Result        isCommandReply_Result `protobuf_oneof:"result"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CommandReply) Reset() {
 	*x = CommandReply{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[15]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1833,7 +1605,7 @@ func (x *CommandReply) String() string {
 func (*CommandReply) ProtoMessage() {}
 
 func (x *CommandReply) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[15]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1846,7 +1618,7 @@ func (x *CommandReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandReply.ProtoReflect.Descriptor instead.
 func (*CommandReply) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{15}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CommandReply) GetCommandId() string {
@@ -1856,37 +1628,58 @@ func (x *CommandReply) GetCommandId() string {
 	return ""
 }
 
+func (x *CommandReply) GetResult() isCommandReply_Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
 func (x *CommandReply) GetStatus() ReplyStatus {
 	if x != nil {
-		return x.Status
+		if x, ok := x.Result.(*CommandReply_Status); ok {
+			return x.Status
+		}
 	}
 	return ReplyStatus_REPLY_STATUS_UNSPECIFIED
 }
 
-func (x *CommandReply) GetOutput() []byte {
+func (x *CommandReply) GetRange() *OutputRange {
 	if x != nil {
-		return x.Output
+		if x, ok := x.Result.(*CommandReply_Range); ok {
+			return x.Range
+		}
 	}
 	return nil
 }
 
-func (x *CommandReply) GetViewerDelta() *ViewerDelta {
-	if x != nil {
-		return x.ViewerDelta
-	}
-	return nil
+type isCommandReply_Result interface {
+	isCommandReply_Result()
 }
+
+type CommandReply_Status struct {
+	// No payload.
+	Status ReplyStatus `protobuf:"varint,8,opt,name=status,proto3,enum=memoh.workspace.link.v1.ReplyStatus,oneof"`
+}
+
+type CommandReply_Range struct {
+	// Successful read_output slice, including an explicitly empty payload.
+	Range *OutputRange `protobuf:"bytes,11,opt,name=range,proto3,oneof"`
+}
+
+func (*CommandReply_Status) isCommandReply_Result() {}
+
+func (*CommandReply_Range) isCommandReply_Result() {}
 
 type FinalEvent struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	EventId               string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	TerminalId            string                 `protobuf:"bytes,2,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	ExecutionId           string                 `protobuf:"bytes,2,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
 	Result                ResultKind             `protobuf:"varint,3,opt,name=result,proto3,enum=memoh.workspace.link.v1.ResultKind" json:"result,omitempty"`
 	ExitCode              *int32                 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
 	Signal                string                 `protobuf:"bytes,5,opt,name=signal,proto3" json:"signal,omitempty"`
 	FailureReason         string                 `protobuf:"bytes,6,opt,name=failure_reason,json=failureReason,proto3" json:"failure_reason,omitempty"`
 	StdoutOffset          *int64                 `protobuf:"varint,7,opt,name=stdout_offset,json=stdoutOffset,proto3,oneof" json:"stdout_offset,omitempty"`
-	StderrOffset          *int64                 `protobuf:"varint,8,opt,name=stderr_offset,json=stderrOffset,proto3,oneof" json:"stderr_offset,omitempty"`
 	OutputMayBeIncomplete bool                   `protobuf:"varint,9,opt,name=output_may_be_incomplete,json=outputMayBeIncomplete,proto3" json:"output_may_be_incomplete,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
@@ -1894,7 +1687,7 @@ type FinalEvent struct {
 
 func (x *FinalEvent) Reset() {
 	*x = FinalEvent{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[16]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1906,7 +1699,7 @@ func (x *FinalEvent) String() string {
 func (*FinalEvent) ProtoMessage() {}
 
 func (x *FinalEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[16]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1919,7 +1712,7 @@ func (x *FinalEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinalEvent.ProtoReflect.Descriptor instead.
 func (*FinalEvent) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{16}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *FinalEvent) GetEventId() string {
@@ -1929,9 +1722,9 @@ func (x *FinalEvent) GetEventId() string {
 	return ""
 }
 
-func (x *FinalEvent) GetTerminalId() string {
+func (x *FinalEvent) GetExecutionId() string {
 	if x != nil {
-		return x.TerminalId
+		return x.ExecutionId
 	}
 	return ""
 }
@@ -1971,379 +1764,11 @@ func (x *FinalEvent) GetStdoutOffset() int64 {
 	return 0
 }
 
-func (x *FinalEvent) GetStderrOffset() int64 {
-	if x != nil && x.StderrOffset != nil {
-		return *x.StderrOffset
-	}
-	return 0
-}
-
 func (x *FinalEvent) GetOutputMayBeIncomplete() bool {
 	if x != nil {
 		return x.OutputMayBeIncomplete
 	}
 	return false
-}
-
-// EventAck reports that this event, with this content, is stored as the
-// terminal's result. The daemon may delete it.
-type EventAck struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	TerminalId    string                 `protobuf:"bytes,2,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *EventAck) Reset() {
-	*x = EventAck{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[17]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *EventAck) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*EventAck) ProtoMessage() {}
-
-func (x *EventAck) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[17]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use EventAck.ProtoReflect.Descriptor instead.
-func (*EventAck) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{17}
-}
-
-func (x *EventAck) GetEventId() string {
-	if x != nil {
-		return x.EventId
-	}
-	return ""
-}
-
-func (x *EventAck) GetTerminalId() string {
-	if x != nil {
-		return x.TerminalId
-	}
-	return ""
-}
-
-// EventReject reports that sending the event again cannot succeed. The event
-// is not stored, so the daemon must keep it and stop sending it.
-type EventReject struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	Reason        EventRejectReason      `protobuf:"varint,2,opt,name=reason,proto3,enum=memoh.workspace.link.v1.EventRejectReason" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *EventReject) Reset() {
-	*x = EventReject{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[18]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *EventReject) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*EventReject) ProtoMessage() {}
-
-func (x *EventReject) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[18]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use EventReject.ProtoReflect.Descriptor instead.
-func (*EventReject) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{18}
-}
-
-func (x *EventReject) GetEventId() string {
-	if x != nil {
-		return x.EventId
-	}
-	return ""
-}
-
-func (x *EventReject) GetReason() EventRejectReason {
-	if x != nil {
-		return x.Reason
-	}
-	return EventRejectReason_EVENT_REJECT_REASON_UNSPECIFIED
-}
-
-// EventRetry reports that the event was not stored for a reason that may
-// pass. The daemon sends it again later under the same ID.
-type EventRetry struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *EventRetry) Reset() {
-	*x = EventRetry{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[19]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *EventRetry) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*EventRetry) ProtoMessage() {}
-
-func (x *EventRetry) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[19]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use EventRetry.ProtoReflect.Descriptor instead.
-func (*EventRetry) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{19}
-}
-
-func (x *EventRetry) GetEventId() string {
-	if x != nil {
-		return x.EventId
-	}
-	return ""
-}
-
-type OutputChunk struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
-	Channel    Channel                `protobuf:"varint,2,opt,name=channel,proto3,enum=memoh.workspace.link.v1.Channel" json:"channel,omitempty"`
-	Offset     int64                  `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
-	Data       []byte                 `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
-	// Correlates the chunk with its answer within the connection.
-	RequestId     uint64 `protobuf:"varint,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OutputChunk) Reset() {
-	*x = OutputChunk{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[20]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OutputChunk) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OutputChunk) ProtoMessage() {}
-
-func (x *OutputChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[20]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OutputChunk.ProtoReflect.Descriptor instead.
-func (*OutputChunk) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{20}
-}
-
-func (x *OutputChunk) GetTerminalId() string {
-	if x != nil {
-		return x.TerminalId
-	}
-	return ""
-}
-
-func (x *OutputChunk) GetChannel() Channel {
-	if x != nil {
-		return x.Channel
-	}
-	return Channel_CHANNEL_UNSPECIFIED
-}
-
-func (x *OutputChunk) GetOffset() int64 {
-	if x != nil {
-		return x.Offset
-	}
-	return 0
-}
-
-func (x *OutputChunk) GetData() []byte {
-	if x != nil {
-		return x.Data
-	}
-	return nil
-}
-
-func (x *OutputChunk) GetRequestId() uint64 {
-	if x != nil {
-		return x.RequestId
-	}
-	return 0
-}
-
-type OutputAck struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TerminalId    string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
-	Channel       Channel                `protobuf:"varint,2,opt,name=channel,proto3,enum=memoh.workspace.link.v1.Channel" json:"channel,omitempty"`
-	Accepted      bool                   `protobuf:"varint,3,opt,name=accepted,proto3" json:"accepted,omitempty"`
-	Length        int64                  `protobuf:"varint,4,opt,name=length,proto3" json:"length,omitempty"`
-	RequestId     uint64                 `protobuf:"varint,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OutputAck) Reset() {
-	*x = OutputAck{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[21]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OutputAck) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OutputAck) ProtoMessage() {}
-
-func (x *OutputAck) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[21]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OutputAck.ProtoReflect.Descriptor instead.
-func (*OutputAck) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{21}
-}
-
-func (x *OutputAck) GetTerminalId() string {
-	if x != nil {
-		return x.TerminalId
-	}
-	return ""
-}
-
-func (x *OutputAck) GetChannel() Channel {
-	if x != nil {
-		return x.Channel
-	}
-	return Channel_CHANNEL_UNSPECIFIED
-}
-
-func (x *OutputAck) GetAccepted() bool {
-	if x != nil {
-		return x.Accepted
-	}
-	return false
-}
-
-func (x *OutputAck) GetLength() int64 {
-	if x != nil {
-		return x.Length
-	}
-	return 0
-}
-
-func (x *OutputAck) GetRequestId() uint64 {
-	if x != nil {
-		return x.RequestId
-	}
-	return 0
-}
-
-// OutputReject reports that a chunk was not considered for the cache. It does
-// not tell the cached length.
-type OutputReject struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RequestId     uint64                 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Reason        OutputRejectReason     `protobuf:"varint,2,opt,name=reason,proto3,enum=memoh.workspace.link.v1.OutputRejectReason" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OutputReject) Reset() {
-	*x = OutputReject{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[22]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OutputReject) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OutputReject) ProtoMessage() {}
-
-func (x *OutputReject) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[22]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OutputReject.ProtoReflect.Descriptor instead.
-func (*OutputReject) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{22}
-}
-
-func (x *OutputReject) GetRequestId() uint64 {
-	if x != nil {
-		return x.RequestId
-	}
-	return 0
-}
-
-func (x *OutputReject) GetReason() OutputRejectReason {
-	if x != nil {
-		return x.Reason
-	}
-	return OutputRejectReason_OUTPUT_REJECT_REASON_UNSPECIFIED
 }
 
 type Close struct {
@@ -2355,7 +1780,7 @@ type Close struct {
 
 func (x *Close) Reset() {
 	*x = Close{}
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[23]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2367,7 +1792,7 @@ func (x *Close) String() string {
 func (*Close) ProtoMessage() {}
 
 func (x *Close) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[23]
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2380,7 +1805,7 @@ func (x *Close) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Close.ProtoReflect.Descriptor instead.
 func (*Close) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{23}
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Close) GetReason() CloseReason {
@@ -2394,176 +1819,126 @@ var File_memoh_workspace_link_v1_link_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\n" +
-	"\"memoh/workspace/link/v1/link.proto\x12\x17memoh.workspace.link.v1\x1a\x1dmemoh/common/v1/options.proto\x1a(memoh/workspace/link/v1/filesystem.proto\"i\n" +
+	"\"memoh/workspace/link/v1/link.proto\x12\x17memoh.workspace.link.v1\x1a\x1dmemoh/common/v1/options.proto\x1a(memoh/workspace/link/v1/filesystem.proto\"\xe6\x01\n" +
 	"\x12GetIdentityRequest\x12S\n" +
-	"\x10protocol_version\x18\x01 \x01(\x0e2(.memoh.workspace.link.v1.ProtocolVersionR\x0fprotocolVersion\"\xa9\x01\n" +
+	"\x10protocol_version\x18\x01 \x01(\x0e2(.memoh.workspace.link.v1.ProtocolVersionR\x0fprotocolVersion\x120\n" +
+	"\x14min_protocol_version\x18\x02 \x01(\rR\x12minProtocolVersion\x12\"\n" +
+	"\fcapabilities\x18\x03 \x03(\tR\fcapabilities\x12%\n" +
+	"\x0eclient_release\x18\x04 \x01(\x04R\rclientRelease\"\xf6\x01\n" +
 	"\x13GetIdentityResponse\x12S\n" +
 	"\x10protocol_version\x18\x01 \x01(\x0e2(.memoh.workspace.link.v1.ProtocolVersionR\x0fprotocolVersion\x12=\n" +
-	"\bidentity\x18\x02 \x01(\v2!.memoh.workspace.link.v1.IdentityR\bidentity\"s\n" +
+	"\bidentity\x18\x02 \x01(\v2!.memoh.workspace.link.v1.IdentityR\bidentity\x12\"\n" +
+	"\fcapabilities\x18\x03 \x03(\tR\fcapabilities\x12'\n" +
+	"\x0fminimum_release\x18\x04 \x01(\x04R\x0eminimumRelease\"s\n" +
 	"\bIdentity\x12'\n" +
 	"\x0finstallation_id\x18\x01 \x01(\tR\x0einstallationId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12!\n" +
-	"\fworkspace_id\x18\x03 \x01(\tR\vworkspaceId\"\xac\x04\n" +
+	"\fworkspace_id\x18\x03 \x01(\tR\vworkspaceId\"\xd2\x03\n" +
 	"\x0eConnectRequest\x12B\n" +
 	"\thandshake\x18\x01 \x01(\v2\".memoh.workspace.link.v1.HandshakeH\x00R\thandshake\x126\n" +
 	"\x05hello\x18\x02 \x01(\v2\x1e.memoh.workspace.link.v1.HelloH\x00R\x05hello\x12=\n" +
 	"\x05reply\x18\x03 \x01(\v2%.memoh.workspace.link.v1.CommandReplyH\x00R\x05reply\x12;\n" +
-	"\x05event\x18\x04 \x01(\v2#.memoh.workspace.link.v1.FinalEventH\x00R\x05event\x12>\n" +
-	"\x06output\x18\x05 \x01(\v2$.memoh.workspace.link.v1.OutputChunkH\x00R\x06output\x12B\n" +
-	"\theartbeat\x18\x06 \x01(\v2\".memoh.workspace.link.v1.HeartbeatH\x00R\theartbeat\x12K\n" +
-	"\n" +
-	"unresolved\x18\a \x01(\v2).memoh.workspace.link.v1.UnresolvedReportH\x00R\n" +
-	"unresolved\x12I\n" +
+	"\x05event\x18\x04 \x01(\v2#.memoh.workspace.link.v1.FinalEventH\x00R\x05event\x12B\n" +
+	"\theartbeat\x18\x06 \x01(\v2\".memoh.workspace.link.v1.HeartbeatH\x00R\theartbeat\x12I\n" +
 	"\n" +
 	"file_reply\x18\b \x01(\v2(.memoh.workspace.link.v1.FileSystemReplyH\x00R\tfileReplyB\x06\n" +
-	"\x04body\"\xca\x05\n" +
+	"\x04bodyJ\x04\b\x05\x10\x06J\x04\b\a\x10\bJ\x04\b\t\x10\n" +
+	"R\x06outputR\n" +
+	"unresolvedR\vcli_request\"\xac\x04\n" +
 	"\x0fConnectResponse\x12<\n" +
 	"\awelcome\x18\x01 \x01(\v2 .memoh.workspace.link.v1.WelcomeH\x00R\awelcome\x12<\n" +
-	"\acommand\x18\x02 \x01(\v2 .memoh.workspace.link.v1.CommandH\x00R\acommand\x12@\n" +
-	"\tevent_ack\x18\x03 \x01(\v2!.memoh.workspace.link.v1.EventAckH\x00R\beventAck\x12C\n" +
-	"\n" +
-	"output_ack\x18\x04 \x01(\v2\".memoh.workspace.link.v1.OutputAckH\x00R\toutputAck\x126\n" +
-	"\x05close\x18\x05 \x01(\v2\x1e.memoh.workspace.link.v1.CloseH\x00R\x05close\x12I\n" +
-	"\fevent_reject\x18\x06 \x01(\v2$.memoh.workspace.link.v1.EventRejectH\x00R\veventReject\x12F\n" +
-	"\vevent_retry\x18\a \x01(\v2#.memoh.workspace.link.v1.EventRetryH\x00R\n" +
-	"eventRetry\x12L\n" +
-	"\routput_reject\x18\b \x01(\v2%.memoh.workspace.link.v1.OutputRejectH\x00R\foutputReject\x12B\n" +
+	"\acommand\x18\x02 \x01(\v2 .memoh.workspace.link.v1.CommandH\x00R\acommand\x126\n" +
+	"\x05close\x18\x05 \x01(\v2\x1e.memoh.workspace.link.v1.CloseH\x00R\x05close\x12B\n" +
 	"\theartbeat\x18\t \x01(\v2\".memoh.workspace.link.v1.HeartbeatH\x00R\theartbeat\x12O\n" +
 	"\ffile_request\x18\n" +
-	" \x01(\v2*.memoh.workspace.link.v1.FileSystemRequestH\x00R\vfileRequestB\x06\n" +
-	"\x04body\"\v\n" +
-	"\tHeartbeat\"\x92\x02\n" +
+	" \x01(\v2*.memoh.workspace.link.v1.FileSystemRequestH\x00R\vfileRequest\x12U\n" +
+	"\x10upgrade_required\x18\f \x01(\v2(.memoh.workspace.link.v1.UpgradeRequiredH\x00R\x0fupgradeRequiredB\x06\n" +
+	"\x04bodyJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\v\x10\fR\tevent_ackR\n" +
+	"output_ackR\fevent_rejectR\vevent_retryR\routput_rejectR\fcli_response\":\n" +
+	"\x0fUpgradeRequired\x12'\n" +
+	"\x0fminimum_release\x18\x01 \x01(\x04R\x0eminimumRelease\"`\n" +
+	"\tHeartbeat\x12%\n" +
+	"\x0eclient_release\x18\x01 \x01(\x04R\rclientRelease\x12,\n" +
+	"\x12live_execution_ids\x18\x02 \x03(\tR\x10liveExecutionIds\"\xef\x02\n" +
 	"\tHandshake\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12S\n" +
-	"\x10protocol_version\x18\x03 \x01(\x0e2(.memoh.workspace.link.v1.ProtocolVersionR\x0fprotocolVersion\x12!\n" +
-	"\fsupports_pty\x18\x04 \x01(\bR\vsupportsPty\x12%\n" +
-	"\x0esupports_files\x18\x05 \x01(\bR\rsupportsFiles\x12\x0e\n" +
+	"\x10protocol_version\x18\x03 \x01(\x0e2(.memoh.workspace.link.v1.ProtocolVersionR\x0fprotocolVersion\x12\x0e\n" +
 	"\x02os\x18\x06 \x01(\tR\x02os\x12\x12\n" +
-	"\x04arch\x18\a \x01(\tR\x04arch\"\xda\x01\n" +
+	"\x04arch\x18\a \x01(\tR\x04arch\x120\n" +
+	"\x14min_protocol_version\x18\b \x01(\rR\x12minProtocolVersion\x12\"\n" +
+	"\fcapabilities\x18\t \x03(\tR\fcapabilities\x12%\n" +
+	"\x0eclient_release\x18\n" +
+	" \x01(\x04R\rclientReleaseJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\fsupports_ptyR\x0esupports_files\"\xfe\x01\n" +
 	"\aWelcome\x12%\n" +
 	"\x0estart_sequence\x18\x01 \x01(\x04R\rstartSequence\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12S\n" +
 	"\x10protocol_version\x18\x03 \x01(\x0e2(.memoh.workspace.link.v1.ProtocolVersionR\x0fprotocolVersion\x12=\n" +
-	"\bidentity\x18\x04 \x01(\v2!.memoh.workspace.link.v1.IdentityR\bidentity\"\x9a\x02\n" +
+	"\bidentity\x18\x04 \x01(\v2!.memoh.workspace.link.v1.IdentityR\bidentity\x12\"\n" +
+	"\fcapabilities\x18\x05 \x03(\tR\fcapabilities\"\x9c\x01\n" +
 	"\x05Hello\x12%\n" +
-	"\x0estart_sequence\x18\x01 \x01(\x04R\rstartSequence\x12*\n" +
-	"\x11live_terminal_ids\x18\x02 \x03(\tR\x0fliveTerminalIds\x12L\n" +
-	"\x0epending_events\x18\x03 \x03(\v2%.memoh.workspace.link.v1.PendingEventR\rpendingEvents\x12T\n" +
-	"\x12quarantined_events\x18\x04 \x03(\v2%.memoh.workspace.link.v1.PendingEventR\x11quarantinedEvents\x12\x1a\n" +
-	"\bcomplete\x18\x05 \x01(\bR\bcomplete\"5\n" +
-	"\x10UnresolvedReport\x12!\n" +
-	"\fterminal_ids\x18\x01 \x03(\tR\vterminalIds\"J\n" +
-	"\fPendingEvent\x12\x19\n" +
-	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1f\n" +
-	"\vterminal_id\x18\x02 \x01(\tR\n" +
-	"terminalId\"1\n" +
-	"\aPtySize\x12\x12\n" +
-	"\x04rows\x18\x01 \x01(\rR\x04rows\x12\x12\n" +
-	"\x04cols\x18\x02 \x01(\rR\x04cols\"\xa5\x01\n" +
-	"\fViewerUpdate\x12\x1b\n" +
-	"\tviewer_id\x18\x01 \x01(\tR\bviewerId\x12\x18\n" +
-	"\asession\x18\x02 \x01(\x03R\asession\x12\x10\n" +
-	"\x03seq\x18\x03 \x01(\x03R\x03seq\x12\x16\n" +
-	"\x06detach\x18\x04 \x01(\bR\x06detach\x124\n" +
-	"\x04size\x18\x05 \x01(\v2 .memoh.workspace.link.v1.PtySizeR\x04size\"m\n" +
-	"\vViewerDelta\x12\x10\n" +
-	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x16\n" +
-	"\x06output\x18\x02 \x01(\fR\x06output\x124\n" +
-	"\x04size\x18\x03 \x01(\v2 .memoh.workspace.link.v1.PtySizeR\x04size\"\xe2\x04\n" +
+	"\x0estart_sequence\x18\x01 \x01(\x04R\rstartSequence\x12,\n" +
+	"\x12live_execution_ids\x18\x02 \x03(\tR\x10liveExecutionIdsJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x0epending_eventsR\x12quarantined_eventsR\bcomplete\"\xed\x04\n" +
 	"\aCommand\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x128\n" +
-	"\x04kind\x18\x02 \x01(\x0e2$.memoh.workspace.link.v1.CommandKindR\x04kind\x12\x1f\n" +
-	"\vterminal_id\x18\x03 \x01(\tR\n" +
-	"terminalId\x12%\n" +
-	"\x0estart_sequence\x18\x04 \x01(\x04R\rstartSequence\x12\x12\n" +
-	"\x04argv\x18\x05 \x03(\tR\x04argv\x12\x10\n" +
-	"\x03env\x18\x06 \x03(\tR\x03env\x12\x10\n" +
-	"\x03dir\x18\a \x01(\tR\x03dir\x12:\n" +
-	"\achannel\x18\b \x01(\x0e2 .memoh.workspace.link.v1.ChannelR\achannel\x12\x16\n" +
-	"\x06offset\x18\t \x01(\x03R\x06offset\x12\x14\n" +
-	"\x05limit\x18\n" +
-	" \x01(\x05R\x05limit\x12\x19\n" +
-	"\bwrite_id\x18\v \x01(\tR\awriteId\x12\x12\n" +
-	"\x04data\x18\f \x01(\fR\x04data\x12;\n" +
-	"\bpty_size\x18\r \x01(\v2 .memoh.workspace.link.v1.PtySizeR\aptySize\x12=\n" +
-	"\x06viewer\x18\x0e \x01(\v2%.memoh.workspace.link.v1.ViewerUpdateR\x06viewer\x12\x1b\n" +
-	"\tafter_seq\x18\x0f \x01(\x04R\bafterSeq\x12\x14\n" +
-	"\x05stdin\x18\x10 \x01(\bR\x05stdin\x12 \n" +
-	"\vdirectories\x18\x11 \x03(\tR\vdirectories\x12#\n" +
-	"\rtimeout_nanos\x18\x12 \x01(\x03R\ftimeoutNanos\"\xcc\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
+	"\fexecution_id\x18\x03 \x01(\tR\vexecutionId\x12%\n" +
+	"\x0estart_sequence\x18\x04 \x01(\x04R\rstartSequence\x12=\n" +
+	"\x05spawn\x18\x15 \x01(\v2%.memoh.workspace.link.v1.SpawnCommandH\x00R\x05spawn\x12:\n" +
+	"\x04kill\x18\x16 \x01(\v2$.memoh.workspace.link.v1.KillCommandH\x00R\x04kill\x12M\n" +
+	"\vread_output\x18\x17 \x01(\v2*.memoh.workspace.link.v1.ReadOutputCommandH\x00R\n" +
+	"readOutput\x12M\n" +
+	"\vwrite_stdin\x18\x18 \x01(\v2*.memoh.workspace.link.v1.WriteStdinCommandH\x00R\n" +
+	"writeStdinB\v\n" +
+	"\toperationJ\x04\b\x02\x10\x03J\x04\b\x05\x10\x15J\x04\b\x19\x10\x1dR\x04kindR\x04argvR\x03envR\x03dirR\achannelR\x06offsetR\x05limitR\bwrite_idR\x04dataR\bpty_sizeR\x06viewerR\tafter_seqR\x05stdinR\vdirectoriesR\rtimeout_nanosR\x0fwait_for_viewerR\rcontroller_idR\tspawn_ptyR\rupdate_viewerR\vread_viewerR\vclose_stdin\"\xd5\x01\n" +
+	"\tSpawnSpec\x12\x10\n" +
+	"\x03env\x18\x02 \x03(\tR\x03env\x12\x10\n" +
+	"\x03dir\x18\x03 \x01(\tR\x03dir\x12 \n" +
+	"\vdirectories\x18\x04 \x03(\tR\vdirectories\x12#\n" +
+	"\rtimeout_nanos\x18\x05 \x01(\x03R\ftimeoutNanos\x12\x16\n" +
+	"\x06script\x18\a \x01(\tR\x06script\x12'\n" +
+	"\x0ftool_credential\x18\b \x01(\fR\x0etoolCredentialJ\x04\b\x01\x10\x02J\x04\b\x06\x10\aR\x04argvR\n" +
+	"tool_proof\"k\n" +
+	"\fSpawnCommand\x126\n" +
+	"\x04spec\x18\x01 \x01(\v2\".memoh.workspace.link.v1.SpawnSpecR\x04specJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x05stdinR\n" +
+	"enable_cli\"\r\n" +
+	"\vKillCommand\"P\n" +
+	"\x11ReadOutputCommand\x12\x16\n" +
+	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limitJ\x04\b\x01\x10\x02R\achannel\"W\n" +
+	"\x11WriteStdinCommand\x12\x19\n" +
+	"\bwrite_id\x18\x01 \x01(\tR\awriteId\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04dataJ\x04\b\x03\x10\x04R\rcontroller_id\"K\n" +
+	"\vOutputRange\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12\x16\n" +
+	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x10\n" +
+	"\x03eof\x18\x03 \x01(\bR\x03eof\"\xdd\x01\n" +
 	"\fCommandReply\x12\x1d\n" +
 	"\n" +
-	"command_id\x18\x01 \x01(\tR\tcommandId\x12<\n" +
-	"\x06status\x18\x02 \x01(\x0e2$.memoh.workspace.link.v1.ReplyStatusR\x06status\x12\x16\n" +
-	"\x06output\x18\x03 \x01(\fR\x06output\x12G\n" +
-	"\fviewer_delta\x18\x04 \x01(\v2$.memoh.workspace.link.v1.ViewerDeltaR\vviewerDelta\"\xa5\x03\n" +
+	"command_id\x18\x01 \x01(\tR\tcommandId\x12>\n" +
+	"\x06status\x18\b \x01(\x0e2$.memoh.workspace.link.v1.ReplyStatusH\x00R\x06status\x12<\n" +
+	"\x05range\x18\v \x01(\v2$.memoh.workspace.link.v1.OutputRangeH\x00R\x05rangeB\b\n" +
+	"\x06resultJ\x04\b\x02\x10\bJ\x04\b\t\x10\n" +
+	"J\x04\b\n" +
+	"\x10\vR\x06outputR\fviewer_delta\"\x80\x03\n" +
 	"\n" +
 	"FinalEvent\x12\x19\n" +
-	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1f\n" +
-	"\vterminal_id\x18\x02 \x01(\tR\n" +
-	"terminalId\x12;\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12!\n" +
+	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12;\n" +
 	"\x06result\x18\x03 \x01(\x0e2#.memoh.workspace.link.v1.ResultKindR\x06result\x12 \n" +
 	"\texit_code\x18\x04 \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12\x16\n" +
 	"\x06signal\x18\x05 \x01(\tR\x06signal\x12%\n" +
 	"\x0efailure_reason\x18\x06 \x01(\tR\rfailureReason\x12(\n" +
-	"\rstdout_offset\x18\a \x01(\x03H\x01R\fstdoutOffset\x88\x01\x01\x12(\n" +
-	"\rstderr_offset\x18\b \x01(\x03H\x02R\fstderrOffset\x88\x01\x01\x127\n" +
+	"\rstdout_offset\x18\a \x01(\x03H\x01R\fstdoutOffset\x88\x01\x01\x127\n" +
 	"\x18output_may_be_incomplete\x18\t \x01(\bR\x15outputMayBeIncompleteB\f\n" +
 	"\n" +
 	"_exit_codeB\x10\n" +
-	"\x0e_stdout_offsetB\x10\n" +
-	"\x0e_stderr_offset\"F\n" +
-	"\bEventAck\x12\x19\n" +
-	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1f\n" +
-	"\vterminal_id\x18\x02 \x01(\tR\n" +
-	"terminalId\"l\n" +
-	"\vEventReject\x12\x19\n" +
-	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12B\n" +
-	"\x06reason\x18\x02 \x01(\x0e2*.memoh.workspace.link.v1.EventRejectReasonR\x06reason\"'\n" +
-	"\n" +
-	"EventRetry\x12\x19\n" +
-	"\bevent_id\x18\x01 \x01(\tR\aeventId\"\xb5\x01\n" +
-	"\vOutputChunk\x12\x1f\n" +
-	"\vterminal_id\x18\x01 \x01(\tR\n" +
-	"terminalId\x12:\n" +
-	"\achannel\x18\x02 \x01(\x0e2 .memoh.workspace.link.v1.ChannelR\achannel\x12\x16\n" +
-	"\x06offset\x18\x03 \x01(\x03R\x06offset\x12\x12\n" +
-	"\x04data\x18\x04 \x01(\fR\x04data\x12\x1d\n" +
-	"\n" +
-	"request_id\x18\x05 \x01(\x04R\trequestId\"\xbb\x01\n" +
-	"\tOutputAck\x12\x1f\n" +
-	"\vterminal_id\x18\x01 \x01(\tR\n" +
-	"terminalId\x12:\n" +
-	"\achannel\x18\x02 \x01(\x0e2 .memoh.workspace.link.v1.ChannelR\achannel\x12\x1a\n" +
-	"\baccepted\x18\x03 \x01(\bR\baccepted\x12\x16\n" +
-	"\x06length\x18\x04 \x01(\x03R\x06length\x12\x1d\n" +
-	"\n" +
-	"request_id\x18\x05 \x01(\x04R\trequestId\"r\n" +
-	"\fOutputReject\x12\x1d\n" +
-	"\n" +
-	"request_id\x18\x01 \x01(\x04R\trequestId\x12C\n" +
-	"\x06reason\x18\x02 \x01(\x0e2+.memoh.workspace.link.v1.OutputRejectReasonR\x06reason\"E\n" +
+	"\x0e_stdout_offsetJ\x04\b\b\x10\tR\rstderr_offset\"E\n" +
 	"\x05Close\x12<\n" +
-	"\x06reason\x18\x01 \x01(\x0e2$.memoh.workspace.link.v1.CloseReasonR\x06reason*[\n" +
+	"\x06reason\x18\x01 \x01(\x0e2$.memoh.workspace.link.v1.CloseReasonR\x06reason*\xbd\x01\n" +
 	"\x0fProtocolVersion\x12 \n" +
-	"\x1cPROTOCOL_VERSION_UNSPECIFIED\x10\x00\x12&\n" +
-	"\"PROTOCOL_VERSION_EXECUTION_TIMEOUT\x10\x01*\x8e\x02\n" +
-	"\vCommandKind\x12\x1c\n" +
-	"\x18COMMAND_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
-	"\x12COMMAND_KIND_SPAWN\x10\x01\x12\x15\n" +
-	"\x11COMMAND_KIND_KILL\x10\x02\x12\x1c\n" +
-	"\x18COMMAND_KIND_READ_OUTPUT\x10\x03\x12\x1c\n" +
-	"\x18COMMAND_KIND_WRITE_STDIN\x10\x04\x12\x1a\n" +
-	"\x16COMMAND_KIND_SPAWN_PTY\x10\x05\x12\x1e\n" +
-	"\x1aCOMMAND_KIND_UPDATE_VIEWER\x10\x06\x12\x1c\n" +
-	"\x18COMMAND_KIND_READ_VIEWER\x10\a\x12\x1c\n" +
-	"\x18COMMAND_KIND_CLOSE_STDIN\x10\b*J\n" +
-	"\aChannel\x12\x17\n" +
-	"\x13CHANNEL_UNSPECIFIED\x10\x00\x12\x12\n" +
-	"\x0eCHANNEL_STDOUT\x10\x01\x12\x12\n" +
-	"\x0eCHANNEL_STDERR\x10\x02*\xcd\x02\n" +
+	"\x1cPROTOCOL_VERSION_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19PROTOCOL_VERSION_TERMINAL\x10\b\"\x04\b\x01\x10\a* PROTOCOL_VERSION_WAIT_FOR_VIEWER*\"PROTOCOL_VERSION_SINGLE_CONTROLLER*\x1dPROTOCOL_VERSION_EXECUTION_ID*\xe9\x02\n" +
 	"\vReplyStatus\x12\x1c\n" +
 	"\x18REPLY_STATUS_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fREPLY_STATUS_OK\x10\x01\x12\x1b\n" +
@@ -2576,7 +1951,8 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\x1cREPLY_STATUS_UNKNOWN_OUTCOME\x10\b\x12\"\n" +
 	"\x1eREPLY_STATUS_SNAPSHOT_REQUIRED\x10\t\x12\x1f\n" +
 	"\x1bREPLY_STATUS_INVALID_CURSOR\x10\n" +
-	"*\xbc\x01\n" +
+	"\x12\x1a\n" +
+	"\x16REPLY_STATUS_VIEW_ONLY\x10\v*\xbc\x01\n" +
 	"\n" +
 	"ResultKind\x12\x1b\n" +
 	"\x17RESULT_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
@@ -2585,17 +1961,7 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\x10RESULT_KIND_KILL\x10\x03\x12\x14\n" +
 	"\x10RESULT_KIND_DIED\x10\x04\x12\x18\n" +
 	"\x14RESULT_KIND_CANCELED\x10\x05\x12\x17\n" +
-	"\x13RESULT_KIND_TIMEOUT\x10\x06*\xb6\x01\n" +
-	"\x11EventRejectReason\x12#\n" +
-	"\x1fEVENT_REJECT_REASON_UNSPECIFIED\x10\x00\x12,\n" +
-	"(EVENT_REJECT_REASON_TERMINAL_UNAVAILABLE\x10\x01\x12%\n" +
-	"!EVENT_REJECT_REASON_INVALID_EVENT\x10\x02\x12'\n" +
-	"#EVENT_REJECT_REASON_RESULT_CONFLICT\x10\x03*\xb5\x01\n" +
-	"\x12OutputRejectReason\x12$\n" +
-	" OUTPUT_REJECT_REASON_UNSPECIFIED\x10\x00\x12-\n" +
-	")OUTPUT_REJECT_REASON_TERMINAL_UNAVAILABLE\x10\x01\x12&\n" +
-	"\"OUTPUT_REJECT_REASON_INVALID_CHUNK\x10\x02\x12\"\n" +
-	"\x1eOUTPUT_REJECT_REASON_TEMPORARY\x10\x03*\x84\x01\n" +
+	"\x13RESULT_KIND_TIMEOUT\x10\x06*\x84\x01\n" +
 	"\vCloseReason\x12\x1c\n" +
 	"\x18CLOSE_REASON_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17CLOSE_REASON_SUPERSEDED\x10\x01\x12\x18\n" +
@@ -2617,94 +1983,73 @@ func file_memoh_workspace_link_v1_link_proto_rawDescGZIP() []byte {
 	return file_memoh_workspace_link_v1_link_proto_rawDescData
 }
 
-var file_memoh_workspace_link_v1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_memoh_workspace_link_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_memoh_workspace_link_v1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_memoh_workspace_link_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_memoh_workspace_link_v1_link_proto_goTypes = []any{
 	(ProtocolVersion)(0),        // 0: memoh.workspace.link.v1.ProtocolVersion
-	(CommandKind)(0),            // 1: memoh.workspace.link.v1.CommandKind
-	(Channel)(0),                // 2: memoh.workspace.link.v1.Channel
-	(ReplyStatus)(0),            // 3: memoh.workspace.link.v1.ReplyStatus
-	(ResultKind)(0),             // 4: memoh.workspace.link.v1.ResultKind
-	(EventRejectReason)(0),      // 5: memoh.workspace.link.v1.EventRejectReason
-	(OutputRejectReason)(0),     // 6: memoh.workspace.link.v1.OutputRejectReason
-	(CloseReason)(0),            // 7: memoh.workspace.link.v1.CloseReason
-	(*GetIdentityRequest)(nil),  // 8: memoh.workspace.link.v1.GetIdentityRequest
-	(*GetIdentityResponse)(nil), // 9: memoh.workspace.link.v1.GetIdentityResponse
-	(*Identity)(nil),            // 10: memoh.workspace.link.v1.Identity
-	(*ConnectRequest)(nil),      // 11: memoh.workspace.link.v1.ConnectRequest
-	(*ConnectResponse)(nil),     // 12: memoh.workspace.link.v1.ConnectResponse
-	(*Heartbeat)(nil),           // 13: memoh.workspace.link.v1.Heartbeat
-	(*Handshake)(nil),           // 14: memoh.workspace.link.v1.Handshake
-	(*Welcome)(nil),             // 15: memoh.workspace.link.v1.Welcome
-	(*Hello)(nil),               // 16: memoh.workspace.link.v1.Hello
-	(*UnresolvedReport)(nil),    // 17: memoh.workspace.link.v1.UnresolvedReport
-	(*PendingEvent)(nil),        // 18: memoh.workspace.link.v1.PendingEvent
-	(*PtySize)(nil),             // 19: memoh.workspace.link.v1.PtySize
-	(*ViewerUpdate)(nil),        // 20: memoh.workspace.link.v1.ViewerUpdate
-	(*ViewerDelta)(nil),         // 21: memoh.workspace.link.v1.ViewerDelta
-	(*Command)(nil),             // 22: memoh.workspace.link.v1.Command
-	(*CommandReply)(nil),        // 23: memoh.workspace.link.v1.CommandReply
-	(*FinalEvent)(nil),          // 24: memoh.workspace.link.v1.FinalEvent
-	(*EventAck)(nil),            // 25: memoh.workspace.link.v1.EventAck
-	(*EventReject)(nil),         // 26: memoh.workspace.link.v1.EventReject
-	(*EventRetry)(nil),          // 27: memoh.workspace.link.v1.EventRetry
-	(*OutputChunk)(nil),         // 28: memoh.workspace.link.v1.OutputChunk
-	(*OutputAck)(nil),           // 29: memoh.workspace.link.v1.OutputAck
-	(*OutputReject)(nil),        // 30: memoh.workspace.link.v1.OutputReject
-	(*Close)(nil),               // 31: memoh.workspace.link.v1.Close
-	(*FileSystemReply)(nil),     // 32: memoh.workspace.link.v1.FileSystemReply
-	(*FileSystemRequest)(nil),   // 33: memoh.workspace.link.v1.FileSystemRequest
+	(ReplyStatus)(0),            // 1: memoh.workspace.link.v1.ReplyStatus
+	(ResultKind)(0),             // 2: memoh.workspace.link.v1.ResultKind
+	(CloseReason)(0),            // 3: memoh.workspace.link.v1.CloseReason
+	(*GetIdentityRequest)(nil),  // 4: memoh.workspace.link.v1.GetIdentityRequest
+	(*GetIdentityResponse)(nil), // 5: memoh.workspace.link.v1.GetIdentityResponse
+	(*Identity)(nil),            // 6: memoh.workspace.link.v1.Identity
+	(*ConnectRequest)(nil),      // 7: memoh.workspace.link.v1.ConnectRequest
+	(*ConnectResponse)(nil),     // 8: memoh.workspace.link.v1.ConnectResponse
+	(*UpgradeRequired)(nil),     // 9: memoh.workspace.link.v1.UpgradeRequired
+	(*Heartbeat)(nil),           // 10: memoh.workspace.link.v1.Heartbeat
+	(*Handshake)(nil),           // 11: memoh.workspace.link.v1.Handshake
+	(*Welcome)(nil),             // 12: memoh.workspace.link.v1.Welcome
+	(*Hello)(nil),               // 13: memoh.workspace.link.v1.Hello
+	(*Command)(nil),             // 14: memoh.workspace.link.v1.Command
+	(*SpawnSpec)(nil),           // 15: memoh.workspace.link.v1.SpawnSpec
+	(*SpawnCommand)(nil),        // 16: memoh.workspace.link.v1.SpawnCommand
+	(*KillCommand)(nil),         // 17: memoh.workspace.link.v1.KillCommand
+	(*ReadOutputCommand)(nil),   // 18: memoh.workspace.link.v1.ReadOutputCommand
+	(*WriteStdinCommand)(nil),   // 19: memoh.workspace.link.v1.WriteStdinCommand
+	(*OutputRange)(nil),         // 20: memoh.workspace.link.v1.OutputRange
+	(*CommandReply)(nil),        // 21: memoh.workspace.link.v1.CommandReply
+	(*FinalEvent)(nil),          // 22: memoh.workspace.link.v1.FinalEvent
+	(*Close)(nil),               // 23: memoh.workspace.link.v1.Close
+	(*FileSystemReply)(nil),     // 24: memoh.workspace.link.v1.FileSystemReply
+	(*FileSystemRequest)(nil),   // 25: memoh.workspace.link.v1.FileSystemRequest
 }
 var file_memoh_workspace_link_v1_link_proto_depIdxs = []int32{
 	0,  // 0: memoh.workspace.link.v1.GetIdentityRequest.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
 	0,  // 1: memoh.workspace.link.v1.GetIdentityResponse.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
-	10, // 2: memoh.workspace.link.v1.GetIdentityResponse.identity:type_name -> memoh.workspace.link.v1.Identity
-	14, // 3: memoh.workspace.link.v1.ConnectRequest.handshake:type_name -> memoh.workspace.link.v1.Handshake
-	16, // 4: memoh.workspace.link.v1.ConnectRequest.hello:type_name -> memoh.workspace.link.v1.Hello
-	23, // 5: memoh.workspace.link.v1.ConnectRequest.reply:type_name -> memoh.workspace.link.v1.CommandReply
-	24, // 6: memoh.workspace.link.v1.ConnectRequest.event:type_name -> memoh.workspace.link.v1.FinalEvent
-	28, // 7: memoh.workspace.link.v1.ConnectRequest.output:type_name -> memoh.workspace.link.v1.OutputChunk
-	13, // 8: memoh.workspace.link.v1.ConnectRequest.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
-	17, // 9: memoh.workspace.link.v1.ConnectRequest.unresolved:type_name -> memoh.workspace.link.v1.UnresolvedReport
-	32, // 10: memoh.workspace.link.v1.ConnectRequest.file_reply:type_name -> memoh.workspace.link.v1.FileSystemReply
-	15, // 11: memoh.workspace.link.v1.ConnectResponse.welcome:type_name -> memoh.workspace.link.v1.Welcome
-	22, // 12: memoh.workspace.link.v1.ConnectResponse.command:type_name -> memoh.workspace.link.v1.Command
-	25, // 13: memoh.workspace.link.v1.ConnectResponse.event_ack:type_name -> memoh.workspace.link.v1.EventAck
-	29, // 14: memoh.workspace.link.v1.ConnectResponse.output_ack:type_name -> memoh.workspace.link.v1.OutputAck
-	31, // 15: memoh.workspace.link.v1.ConnectResponse.close:type_name -> memoh.workspace.link.v1.Close
-	26, // 16: memoh.workspace.link.v1.ConnectResponse.event_reject:type_name -> memoh.workspace.link.v1.EventReject
-	27, // 17: memoh.workspace.link.v1.ConnectResponse.event_retry:type_name -> memoh.workspace.link.v1.EventRetry
-	30, // 18: memoh.workspace.link.v1.ConnectResponse.output_reject:type_name -> memoh.workspace.link.v1.OutputReject
-	13, // 19: memoh.workspace.link.v1.ConnectResponse.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
-	33, // 20: memoh.workspace.link.v1.ConnectResponse.file_request:type_name -> memoh.workspace.link.v1.FileSystemRequest
-	0,  // 21: memoh.workspace.link.v1.Handshake.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
-	0,  // 22: memoh.workspace.link.v1.Welcome.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
-	10, // 23: memoh.workspace.link.v1.Welcome.identity:type_name -> memoh.workspace.link.v1.Identity
-	18, // 24: memoh.workspace.link.v1.Hello.pending_events:type_name -> memoh.workspace.link.v1.PendingEvent
-	18, // 25: memoh.workspace.link.v1.Hello.quarantined_events:type_name -> memoh.workspace.link.v1.PendingEvent
-	19, // 26: memoh.workspace.link.v1.ViewerUpdate.size:type_name -> memoh.workspace.link.v1.PtySize
-	19, // 27: memoh.workspace.link.v1.ViewerDelta.size:type_name -> memoh.workspace.link.v1.PtySize
-	1,  // 28: memoh.workspace.link.v1.Command.kind:type_name -> memoh.workspace.link.v1.CommandKind
-	2,  // 29: memoh.workspace.link.v1.Command.channel:type_name -> memoh.workspace.link.v1.Channel
-	19, // 30: memoh.workspace.link.v1.Command.pty_size:type_name -> memoh.workspace.link.v1.PtySize
-	20, // 31: memoh.workspace.link.v1.Command.viewer:type_name -> memoh.workspace.link.v1.ViewerUpdate
-	3,  // 32: memoh.workspace.link.v1.CommandReply.status:type_name -> memoh.workspace.link.v1.ReplyStatus
-	21, // 33: memoh.workspace.link.v1.CommandReply.viewer_delta:type_name -> memoh.workspace.link.v1.ViewerDelta
-	4,  // 34: memoh.workspace.link.v1.FinalEvent.result:type_name -> memoh.workspace.link.v1.ResultKind
-	5,  // 35: memoh.workspace.link.v1.EventReject.reason:type_name -> memoh.workspace.link.v1.EventRejectReason
-	2,  // 36: memoh.workspace.link.v1.OutputChunk.channel:type_name -> memoh.workspace.link.v1.Channel
-	2,  // 37: memoh.workspace.link.v1.OutputAck.channel:type_name -> memoh.workspace.link.v1.Channel
-	6,  // 38: memoh.workspace.link.v1.OutputReject.reason:type_name -> memoh.workspace.link.v1.OutputRejectReason
-	7,  // 39: memoh.workspace.link.v1.Close.reason:type_name -> memoh.workspace.link.v1.CloseReason
-	8,  // 40: memoh.workspace.link.v1.LinkService.GetIdentity:input_type -> memoh.workspace.link.v1.GetIdentityRequest
-	11, // 41: memoh.workspace.link.v1.LinkService.Connect:input_type -> memoh.workspace.link.v1.ConnectRequest
-	9,  // 42: memoh.workspace.link.v1.LinkService.GetIdentity:output_type -> memoh.workspace.link.v1.GetIdentityResponse
-	12, // 43: memoh.workspace.link.v1.LinkService.Connect:output_type -> memoh.workspace.link.v1.ConnectResponse
-	42, // [42:44] is the sub-list for method output_type
-	40, // [40:42] is the sub-list for method input_type
-	40, // [40:40] is the sub-list for extension type_name
-	40, // [40:40] is the sub-list for extension extendee
-	0,  // [0:40] is the sub-list for field type_name
+	6,  // 2: memoh.workspace.link.v1.GetIdentityResponse.identity:type_name -> memoh.workspace.link.v1.Identity
+	11, // 3: memoh.workspace.link.v1.ConnectRequest.handshake:type_name -> memoh.workspace.link.v1.Handshake
+	13, // 4: memoh.workspace.link.v1.ConnectRequest.hello:type_name -> memoh.workspace.link.v1.Hello
+	21, // 5: memoh.workspace.link.v1.ConnectRequest.reply:type_name -> memoh.workspace.link.v1.CommandReply
+	22, // 6: memoh.workspace.link.v1.ConnectRequest.event:type_name -> memoh.workspace.link.v1.FinalEvent
+	10, // 7: memoh.workspace.link.v1.ConnectRequest.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
+	24, // 8: memoh.workspace.link.v1.ConnectRequest.file_reply:type_name -> memoh.workspace.link.v1.FileSystemReply
+	12, // 9: memoh.workspace.link.v1.ConnectResponse.welcome:type_name -> memoh.workspace.link.v1.Welcome
+	14, // 10: memoh.workspace.link.v1.ConnectResponse.command:type_name -> memoh.workspace.link.v1.Command
+	23, // 11: memoh.workspace.link.v1.ConnectResponse.close:type_name -> memoh.workspace.link.v1.Close
+	10, // 12: memoh.workspace.link.v1.ConnectResponse.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
+	25, // 13: memoh.workspace.link.v1.ConnectResponse.file_request:type_name -> memoh.workspace.link.v1.FileSystemRequest
+	9,  // 14: memoh.workspace.link.v1.ConnectResponse.upgrade_required:type_name -> memoh.workspace.link.v1.UpgradeRequired
+	0,  // 15: memoh.workspace.link.v1.Handshake.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
+	0,  // 16: memoh.workspace.link.v1.Welcome.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
+	6,  // 17: memoh.workspace.link.v1.Welcome.identity:type_name -> memoh.workspace.link.v1.Identity
+	16, // 18: memoh.workspace.link.v1.Command.spawn:type_name -> memoh.workspace.link.v1.SpawnCommand
+	17, // 19: memoh.workspace.link.v1.Command.kill:type_name -> memoh.workspace.link.v1.KillCommand
+	18, // 20: memoh.workspace.link.v1.Command.read_output:type_name -> memoh.workspace.link.v1.ReadOutputCommand
+	19, // 21: memoh.workspace.link.v1.Command.write_stdin:type_name -> memoh.workspace.link.v1.WriteStdinCommand
+	15, // 22: memoh.workspace.link.v1.SpawnCommand.spec:type_name -> memoh.workspace.link.v1.SpawnSpec
+	1,  // 23: memoh.workspace.link.v1.CommandReply.status:type_name -> memoh.workspace.link.v1.ReplyStatus
+	20, // 24: memoh.workspace.link.v1.CommandReply.range:type_name -> memoh.workspace.link.v1.OutputRange
+	2,  // 25: memoh.workspace.link.v1.FinalEvent.result:type_name -> memoh.workspace.link.v1.ResultKind
+	3,  // 26: memoh.workspace.link.v1.Close.reason:type_name -> memoh.workspace.link.v1.CloseReason
+	4,  // 27: memoh.workspace.link.v1.LinkService.GetIdentity:input_type -> memoh.workspace.link.v1.GetIdentityRequest
+	7,  // 28: memoh.workspace.link.v1.LinkService.Connect:input_type -> memoh.workspace.link.v1.ConnectRequest
+	5,  // 29: memoh.workspace.link.v1.LinkService.GetIdentity:output_type -> memoh.workspace.link.v1.GetIdentityResponse
+	8,  // 30: memoh.workspace.link.v1.LinkService.Connect:output_type -> memoh.workspace.link.v1.ConnectResponse
+	29, // [29:31] is the sub-list for method output_type
+	27, // [27:29] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_link_v1_link_proto_init() }
@@ -2718,31 +2063,35 @@ func file_memoh_workspace_link_v1_link_proto_init() {
 		(*ConnectRequest_Hello)(nil),
 		(*ConnectRequest_Reply)(nil),
 		(*ConnectRequest_Event)(nil),
-		(*ConnectRequest_Output)(nil),
 		(*ConnectRequest_Heartbeat)(nil),
-		(*ConnectRequest_Unresolved)(nil),
 		(*ConnectRequest_FileReply)(nil),
 	}
 	file_memoh_workspace_link_v1_link_proto_msgTypes[4].OneofWrappers = []any{
 		(*ConnectResponse_Welcome)(nil),
 		(*ConnectResponse_Command)(nil),
-		(*ConnectResponse_EventAck)(nil),
-		(*ConnectResponse_OutputAck)(nil),
 		(*ConnectResponse_Close)(nil),
-		(*ConnectResponse_EventReject)(nil),
-		(*ConnectResponse_EventRetry)(nil),
-		(*ConnectResponse_OutputReject)(nil),
 		(*ConnectResponse_Heartbeat)(nil),
 		(*ConnectResponse_FileRequest)(nil),
+		(*ConnectResponse_UpgradeRequired)(nil),
 	}
-	file_memoh_workspace_link_v1_link_proto_msgTypes[16].OneofWrappers = []any{}
+	file_memoh_workspace_link_v1_link_proto_msgTypes[10].OneofWrappers = []any{
+		(*Command_Spawn)(nil),
+		(*Command_Kill)(nil),
+		(*Command_ReadOutput)(nil),
+		(*Command_WriteStdin)(nil),
+	}
+	file_memoh_workspace_link_v1_link_proto_msgTypes[17].OneofWrappers = []any{
+		(*CommandReply_Status)(nil),
+		(*CommandReply_Range)(nil),
+	}
+	file_memoh_workspace_link_v1_link_proto_msgTypes[18].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_link_v1_link_proto_rawDesc), len(file_memoh_workspace_link_v1_link_proto_rawDesc)),
-			NumEnums:      8,
-			NumMessages:   24,
+			NumEnums:      4,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

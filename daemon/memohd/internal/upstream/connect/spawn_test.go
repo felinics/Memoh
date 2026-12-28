@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-	"uuid"
 
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 )
@@ -33,14 +32,10 @@ func TestUnconfirmedSpawnIsNeverRepeated(t *testing.T) {
 			srv.AwaitRoute(t, srv.WorkspaceID)
 
 			marker := filepath.Join(t.TempDir(), "runs")
-			id := "trm_" + uuid.NewV7().String()
+			id := newExecutionID()
 			defer func() { _ = os.WriteFile(marker+".end", nil, 0o600) }()
 
-			cmd := &linkv1.Command{
-				Kind:       linkv1.CommandKind_COMMAND_KIND_SPAWN,
-				TerminalId: id,
-				Argv:       []string{"/bin/sh", "-c", `echo ran >> "$0"; n=0; while [ ! -e "$0.end" ] && [ "$n" -lt 1200 ]; do /bin/sleep 0.05; n=$((n+1)); done; exit 17`, marker},
-			}
+			cmd := spawnCommand(id, `echo ran >> '`+marker+`'; n=0; while [ ! -e '`+marker+`.end' ] && [ "$n" -lt 1200 ]; do /bin/sleep 0.05; n=$((n+1)); done; exit 17`, nil)
 			if tc.cutReply {
 				wire.armed.Store(true)
 				if _, err := srv.CallCommand(t.Context(), srv.WorkspaceID, cmd); err == nil || wire.armed.Load() {
@@ -63,15 +58,13 @@ func TestUnconfirmedSpawnIsNeverRepeated(t *testing.T) {
 				srv.AwaitRoute(t, srv.WorkspaceID)
 			}
 
-			// Re-sending the same terminal ID on the same run must be idempotent and never start a second process.
 			dupReply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, cmd)
 			if err != nil || dupReply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
 				t.Fatalf("duplicate spawn = (%v, %v), want OK", dupReply, err)
 			}
 
-			// A fresh command runs normally on the same route.
 			freshMarker := filepath.Join(t.TempDir(), "fresh")
-			freshID := srv.Spawn(t, &linkv1.Command{Argv: []string{"/bin/sh", "-c", `echo fresh >> "$0"`, freshMarker}})
+			freshID := srv.Spawn(t, spawnCommand("", `echo fresh >> '`+freshMarker+`'`, nil))
 			srv.WaitResult(t, freshID)
 			if got, readErr := os.ReadFile(freshMarker); readErr != nil || string(got) != "fresh\n" {
 				t.Fatalf("fresh marker = %q, %v", got, readErr)
@@ -103,12 +96,9 @@ func TestStaleBootSpawnIsRefusedWithoutRunning(t *testing.T) {
 		t.Fatal("missing boot")
 	}
 	marker := filepath.Join(t.TempDir(), "stale")
-	reply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
-		Kind:          linkv1.CommandKind_COMMAND_KIND_SPAWN,
-		TerminalId:    "trm_" + uuid.NewV7().String(),
-		StartSequence: boot + 1,
-		Argv:          []string{"touch", marker},
-	})
+	cmd := spawnCommand(newExecutionID(), "touch '"+marker+"'", nil)
+	cmd.StartSequence = boot + 1
+	reply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, cmd)
 	if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_STALE_BOOT {
 		t.Fatalf("stale spawn = (%v, %v), want STALE_BOOT", reply, err)
 	}

@@ -16,7 +16,7 @@ const (
 // revoked. It contains no claim about the outcome of any execution.
 const EventAccessRevokedV1 = "workspace.access_revoked.v1"
 
-// ProcessResultAvailableV1 wakes observers of the original reference. It
+// ProcessResultAvailableV1 wakes observers of the original execution. It
 // confers no authority, proves no external effects and contains no output.
 // Recheck the result in the authorized workspace after registering a wait.
 type ProcessResultAvailableV1 struct {
@@ -24,11 +24,11 @@ type ProcessResultAvailableV1 struct {
 	TenantID uuid.UUID `json:"tenant_id"`
 	// WorkspaceID identifies the environment to reopen.
 	WorkspaceID uuid.UUID `json:"workspace_id"`
-	// Ref is the same reference returned at startup, including an uncertain startup.
-	Ref ProcessRef `json:"process_ref"`
+	// ExecutionID identifies the attempt to inspect with current permissions.
+	ExecutionID string `json:"execution_id"`
 }
 
-// AccessRevokedV1 is a hint to recheck original references with current grants.
+// AccessRevokedV1 is a hint to recheck access to existing executions.
 type AccessRevokedV1 struct {
 	// TenantID scopes the notification to the owning tenant.
 	TenantID uuid.UUID `json:"tenant_id"`

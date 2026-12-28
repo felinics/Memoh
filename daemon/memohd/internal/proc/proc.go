@@ -62,6 +62,9 @@ var ErrNotFound = errors.New("proc: process not found")
 // After release, a timeout does not prove that the command never ran.
 var ErrStartTimeout = errors.New("proc: command start not confirmed in time")
 
+// DefaultPTYSize is the fixed initial terminal size for script executions.
+var DefaultPTYSize = Size{Rows: 24, Cols: 80}
+
 var (
 	errEmptyCommand = errors.New("proc: empty command")
 	errReleased     = errors.New("proc: process already released")
@@ -108,10 +111,12 @@ type Size struct {
 
 // Spec describes the user command to run.
 type Spec struct {
-	// Args is the command line. Args[0] is resolved through PATH: on Linux
-	// and macOS the held process resolves it with the PATH in Env; on Windows
-	// the daemon resolves it with its own PATH before creating the process.
+	// Args is the command line. A bare program name uses the command's PATH,
+	// including any override. Explicit relative paths start in Dir.
 	Args []string
+	// RawCmdLine overrides Windows CreateProcess command-line formatting for
+	// native cmd.exe script invocation without C-runtime argument quoting.
+	RawCmdLine string
 	// Env is the command environment; nil inherits the daemon environment.
 	Env []string
 	// Overrides apply to the user command only, never to the held launcher.
@@ -192,8 +197,8 @@ func startReasonOf(err error) StartReason {
 	}
 }
 
-// Stdin returns the daemon's end of the command input pipe, or nil for a
-// terminal with a PTY or no input. Closing the pipe delivers EOF.
+// Stdin returns the daemon's end of the input pipe, or nil if the process
+// uses a PTY or has no input. Closing the pipe delivers EOF.
 func (p *Process) Stdin() *os.File { return p.stdin }
 
 // The parent keeps only the writer, so neither input nor an inherited

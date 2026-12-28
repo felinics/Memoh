@@ -2,6 +2,7 @@ package turncontrol
 
 import (
 	"context"
+	"slices"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -36,6 +37,13 @@ func StateAtHeadLocked(ctx context.Context, st *store.Store, r db.Reader, sessio
 
 func Completed(state domain.AgentState) bool {
 	return state.Stage == domain.StateStageCompletedSuccess || state.Stage == domain.StateStageCompletedFailure
+}
+
+// HasExecutionWait reports whether state holds at least one bound workspace
+// execution wait whose open turn must be preserved until settlement or cancellation.
+func HasExecutionWait(state domain.AgentState) bool {
+	return state.Stage == domain.StateStageAwaitPending &&
+		slices.ContainsFunc(state.PendingCalls, domain.PendingToolCall.IsExecutionAwait)
 }
 
 // ProjectPhase classifies the committed head independently of the turn fence.

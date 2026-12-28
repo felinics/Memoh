@@ -14,7 +14,7 @@ import (
 
 // Another machine with a copy of the credential cannot terminate the
 // commands of this one, so this daemon must do it before it stops.
-func TestSupersededDaemonTerminatesItsTerminalsAndStops(t *testing.T) {
+func TestSupersededDaemonTerminatesItsProcessesAndStops(t *testing.T) {
 	t.Parallel()
 	srv := newTestLinkServer(t)
 	older := runDaemon(t, srv, t.TempDir())

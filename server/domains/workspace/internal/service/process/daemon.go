@@ -5,6 +5,7 @@ import (
 	"errors"
 	"uuid"
 
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -19,79 +20,174 @@ var (
 	ErrBootChanged = errors.New("workspace: daemon run changed before dispatch")
 )
 
-// Forwarder is used only when no local route exists at the start of a call.
-type Forwarder interface {
-	Resolve(context.Context, uuid.UUID, public.WorkspaceID) (shared.Route, error)
-	// The bool is true once the selected holder may have claimed the attempt.
-	ForwardSpawn(context.Context, shared.Route, public.WorkspaceID, shared.ForwardedSpawn) (bool, error)
-}
+// ForwardSpawn is bound to the selected connection. The result reports
+// whether its holder may have claimed the attempt.
+type ForwardSpawn func(context.Context, public.WorkspaceID, shared.ForwardedSpawn) (bool, error)
 
 // SpawnRequest is the daemon spawn command bound to one daemon boot.
 type SpawnRequest struct {
+	// The local holder checks the invocation before sending. Never encode it
+	// in the daemon command. Remote holders get it from the sealed handoff.
+	ClientStart  *sessionpub.ExecutionRequest `json:"-"`
 	Epoch        uint64
 	CredentialID domain.CredentialID
 	TenantID     uuid.UUID
 	WorkspaceID  public.WorkspaceID
-	TerminalID   domain.TerminalID
+	ExecutionID  domain.ExecutionID
 	BootSequence uint64
 	shared.SpawnCommand
-	PTY domain.PTYSize
 }
 
-// KillRequest asks the daemon to terminate a terminal and never to start it. BootSequence is the boot the terminal is
-// bound to, which may be an earlier one than that of the connected daemon.
+// KillRequest asks the daemon to stop an execution, never to start it.
+// BootSequence identifies the original run.
 type KillRequest struct {
+	client       *clientGrant[KillRequest]
+	CredentialID domain.CredentialID
 	TenantID     uuid.UUID
 	WorkspaceID  public.WorkspaceID
-	TerminalID   domain.TerminalID
+	ExecutionID  domain.ExecutionID
 	BootSequence uint64
 }
 
-// WriteRequest is one attempt to write to a terminal's input.
+// WriteRequest is one attempt to write UTF-8 or raw bytes to terminal input.
 type WriteRequest struct {
-	CredentialID domain.CredentialID
-	// Close requests EOF instead of sending bytes. It needs a confirmed reply.
-	Close        bool
-	TenantID     uuid.UUID
-	WorkspaceID  public.WorkspaceID
-	TerminalID   domain.TerminalID
-	BootSequence uint64
-	WriteID      uuid.UUID
-	Data         []byte
+	client         *clientGrant[writeBinding]
+	AccessRevision int64
+	CredentialID   domain.CredentialID
+	TenantID       uuid.UUID
+	WorkspaceID    public.WorkspaceID
+	ExecutionID    domain.ExecutionID
+	BootSequence   uint64
+	WriteID        uuid.UUID
+	Data           []byte
 }
 
-// ReadOutputRequest addresses bytes in one channel by zero-based offset.
+// The grant snapshots the bytes as well as the destination and dispatch ID.
+type writeBinding struct {
+	credential domain.CredentialID
+	workspace  public.WorkspaceID
+	execution  domain.ExecutionID
+	boot       uint64
+	writeID    uuid.UUID
+	data       string
+}
+
+// ReadOutputRequest addresses bytes in the merged terminal output stream.
 type ReadOutputRequest struct {
+	client       *clientGrant[ReadOutputRequest]
+	BootSequence uint64
 	TenantID     uuid.UUID
 	WorkspaceID  public.WorkspaceID
-	TerminalID   domain.TerminalID
+	ExecutionID  domain.ExecutionID
 	CredentialID domain.CredentialID
-	Channel      domain.Channel
 	Offset       int64
 	Limit        int32
 }
 
-// Boot identifies the daemon run behind the current route and the credential
-// its connection was authenticated with.
+// Keep the original request for exact comparison, including the boot, source
+// and range bounds. A modified or expired grant must never fall back to login.
+type clientGrant[T comparable] struct {
+	request T
+	access  shared.ForwardAccess
+	done    <-chan struct{}
+}
+
+// Boot identifies the daemon run behind the current route.
 type Boot struct {
 	Holder       uuid.UUID
 	Epoch        uint64
 	SupportsPTY  bool
+	SupportsCLI  bool
 	Sequence     uint64
 	CredentialID domain.CredentialID
 }
 
 // Daemon resolves the current daemon boot, dispatches commands, and reads
-// daemon-held output over the daemon link. Spawn returns nil on success and ErrStartFailed on explicit
-// startup failure. The result arrives separately as a final event. Its errors never
-// contain the command's arguments.
-//
-// WriteStdin returns an error only if this attempt did not apply the input: it was not sent, or the terminal is bound
-// to another boot (ErrBootChanged). An attempt that was sent without a conclusive reply is domain.WriteUnknown.
+// daemon-held terminal output slices over the daemon link.
 type Daemon interface {
+	Forwarding() bool
 	CurrentBoot(context.Context, uuid.UUID, public.WorkspaceID) (Boot, error)
+	// DispatchSpawn invokes only the claim path selected by CurrentBoot.
+	DispatchSpawn(boot Boot, local func() error, forward func(ForwardSpawn) error) error
 	Spawn(context.Context, SpawnRequest) error
 	Kill(context.Context, KillRequest) error
 	WriteStdin(context.Context, WriteRequest) (domain.WriteOutcome, error)
 	ReadOutput(context.Context, ReadOutputRequest) (domain.OutputChunk, error)
+}
+
+// Route identifies the connection selected before execution registration.
+func (b Boot) Route() shared.Route {
+	return shared.Route{Holder: b.Holder, Credential: b.CredentialID, Start: b.Sequence, Epoch: b.Epoch}
+}
+
+func (g *clientGrant[T]) check(req T, tenant uuid.UUID) (shared.ForwardAccess, bool) {
+	if g == nil || req != g.request || g.access.Tenant != tenant || !g.access.ValidClientScope() {
+		return shared.ForwardAccess{}, false
+	}
+	select {
+	case <-g.done:
+		return shared.ForwardAccess{}, false
+	default:
+		return g.access, true
+	}
+}
+
+// WithClientAccess binds an already claimed input to its exact request.
+func (r WriteRequest) WithClientAccess(ctx context.Context, access shared.ForwardAccess) WriteRequest {
+	if r.client == nil {
+		r.client = &clientGrant[writeBinding]{request: r.binding(), access: access, done: ctx.Done()}
+	}
+	return r
+}
+
+// HasClientAccess distinguishes an agent input even after the grant expires.
+func (r WriteRequest) HasClientAccess() bool { return r.client != nil }
+
+// ClientAccess never falls back to login for a changed or expired input.
+func (r WriteRequest) ClientAccess() (shared.ForwardAccess, bool) {
+	access, ok := r.client.check(r.binding(), r.TenantID)
+	if !ok || access.Revision != r.AccessRevision {
+		return shared.ForwardAccess{}, false
+	}
+	return access, true
+}
+
+func (r WriteRequest) binding() writeBinding {
+	return writeBinding{r.CredentialID, r.WorkspaceID, r.ExecutionID, r.BootSequence, r.WriteID, string(r.Data)}
+}
+
+// WithClientAccess binds a committed stop to the lifetime of its notice.
+func (r KillRequest) WithClientAccess(ctx context.Context, access shared.ForwardAccess) KillRequest {
+	if r.client == nil {
+		r.client = &clientGrant[KillRequest]{request: r, access: access, done: ctx.Done()}
+	}
+	return r
+}
+
+// HasClientAccess distinguishes a client notice, even if its grant expired.
+func (r KillRequest) HasClientAccess() bool { return r.client != nil }
+
+// ClientAccess returns the grant only for the original stop on its original run.
+func (r KillRequest) ClientAccess() (shared.ForwardAccess, bool) {
+	grant := r.client
+	r.client = nil
+	return grant.check(r, r.TenantID)
+}
+
+// WithClientAccess binds the final bounded range to this read only.
+func (r ReadOutputRequest) WithClientAccess(ctx context.Context, access shared.ForwardAccess) ReadOutputRequest {
+	if r.client == nil {
+		r.client = &clientGrant[ReadOutputRequest]{request: r, access: access, done: ctx.Done()}
+	}
+	return r
+}
+
+// HasClientAccess distinguishes a client read, even if its grant expired.
+func (r ReadOutputRequest) HasClientAccess() bool { return r.client != nil }
+
+// ClientAccess returns the grant only for the exact range.
+func (r ReadOutputRequest) ClientAccess() (shared.ForwardAccess, bool) {
+	grant := r.client
+	r.client = nil
+	return grant.check(r, r.TenantID)
 }

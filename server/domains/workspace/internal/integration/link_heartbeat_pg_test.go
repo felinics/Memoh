@@ -15,7 +15,7 @@ func TestSilentConnectionIsEnded(t *testing.T) {
 	srv.SetSilenceLimit(t, linkSilenceLimit)
 	p := connectLinkDaemon(t, srv, srv.linkWorkspace)
 	_ = p.requireEndedWithout(t, func(*linkv1.ConnectResponse) bool { return false })
-	waitForNoLinkRoute(t, srv)
+	waitForNoConnectionRoute(t, srv)
 }
 
 func TestConnectionWithoutHelloIsEnded(t *testing.T) {
@@ -43,7 +43,7 @@ func TestHeartbeatsKeepAConnectionOpenAndAreAnswered(t *testing.T) {
 	}
 }
 
-func waitForNoLinkRoute(t *testing.T, srv *linkServer) {
+func waitForNoConnectionRoute(t *testing.T, srv *linkServer) {
 	t.Helper()
 	for deadline := time.Now().Add(linkWaitTimeout); ; time.Sleep(5 * time.Millisecond) {
 		if _, err := srv.Daemon.CurrentBoot(t.Context(), srv.TenantID, srv.WorkspaceID); err != nil {

@@ -17,6 +17,7 @@ import (
 	agentjobs "github.com/felinics/memoh/v2/server/domains/agentsession/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/client"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/authority"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/runner"
 	operator "github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/sessionoperator"
@@ -30,6 +31,7 @@ import (
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -69,6 +71,12 @@ type Dependencies struct {
 	Redis *redis.Client
 	// Worker enables turn handoff only in a worker assembly.
 	Worker bool
+	// WorkspaceOperations connects the worker to the selected workspace.
+	WorkspaceOperations public.WorkspaceOperations
+	// CheckWorkspaceBinding checks tenant membership and registration on first input.
+	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
+	// Role selects the customer RPCs to mount on a non-worker host.
+	Role app.Role
 	// TenantTx optionally overrides Pool for tenant-scoped FORCE RLS transactions in unit tests.
 	TenantTx db.TenantTransactor
 	// Keyring optionally overrides the AEAD Keyring built from Config.
@@ -100,9 +108,12 @@ type Module struct {
 	clientSvc              *client.Service
 	providerSvc            llm.Service
 	operator               sessionoperator.Service
+	authority              *authority.Resolver
+	role                   app.Role
 	drainObservers         context.CancelFunc
 	drainTimedOut          atomic.Bool
 	runner                 *runner.Runner
+	executionTurns         *store.TurnStore
 	wakeupDrain            *kerneljobs.DrainStop
 	stopWakeupRunner       func(context.Context) error
 	metrics                *metrics.Recorder
@@ -170,8 +181,31 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 	})
 }
 
+func configureTurns(m *Module, deps Dependencies) (*store.TurnStore, domain.WakeupHandler) {
+	if !deps.Redis.Enabled() || (deps.Role != app.RoleClientConnector && deps.WakeupEnqueuer == nil) {
+		return nil, nil
+	}
+	turns := store.NewTurnStore(deps.Redis)
+	// The connector observes turns and verifies leases without scheduling work.
+	if turns == nil || deps.Role == app.RoleClientConnector {
+		return turns, nil
+	}
+	configureExecutionWaits(m, turns, deps)
+	wakeups := agentjobs.NewWakeupEnqueuer(deps.WakeupEnqueuer, m.wakeupConfig.WakeupMaxAttempts).WithNudger(func(ctx context.Context, req domain.WakeupRequest) {
+		_ = turns.PushWakeupNudge(ctx, store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID})
+	})
+	if deps.Worker {
+		wakeups.WithoutBatching()
+	}
+	return turns, wakeups.Dispatch
+}
+
 // New constructs the session module. Validate custom wakeup settings before use.
+// Invalid host roles and dedicated hosts configured as workers return nil.
 func New(cfg Config, deps Dependencies) *Module {
+	if !deps.Role.Valid() || (deps.Worker && deps.Role != app.RoleCombined) {
+		return nil
+	}
 	if deps.TenantTx == nil && deps.Pool != nil {
 		deps.TenantTx = deps.Pool
 	}
@@ -185,38 +219,41 @@ func New(cfg Config, deps Dependencies) *Module {
 		pool:           deps.Pool,
 		clientSvc:      clientSvc,
 		providerSvc:    providerSvc,
+		role:           deps.Role,
 		wakeupConfig:   wakeupConfig,
 		logger:         deps.Logger,
 		meterProvider:  deps.MeterProvider,
 		tracerProvider: deps.TracerProvider,
 	}
+	turns, enqueue := configureTurns(m, deps)
 	var (
-		turns              *store.TurnStore
 		wakeups            *agentjobs.WakeupEnqueuer
-		enqueue            domain.WakeupHandler
 		timeoutEnq         *agentjobs.AwaitTimeoutEnqueuer
 		completionRelayEnq *agentjobs.CompletionRelayEnqueuer
 		systemDelivery     turncontrol.SystemDelivery
 	)
-	if deps.Redis.Enabled() && deps.WakeupEnqueuer != nil {
-		turns = store.NewTurnStore(deps.Redis)
+	if turns != nil && deps.Role != app.RoleClientConnector && deps.WakeupEnqueuer != nil {
 		wakeups = agentjobs.NewWakeupEnqueuer(deps.WakeupEnqueuer, wakeupConfig.WakeupMaxAttempts).WithNudger(func(ctx context.Context, req domain.WakeupRequest) {
 			_ = turns.PushWakeupNudge(ctx, store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID})
 		})
 		if deps.Worker {
 			wakeups.WithoutBatching()
 		}
-		enqueue = wakeups.Dispatch
 		timeoutEnq = agentjobs.NewAwaitTimeoutEnqueuer(deps.WakeupEnqueuer)
 		completionRelayEnq = agentjobs.NewCompletionRelayEnqueuer(deps.WakeupEnqueuer)
-		systemDelivery = turncontrol.NewSystemDeliverer(turns, enqueue)
+		systemDelivery = turncontrol.NewSystemDeliverer(turns, wakeups.Dispatch)
 	}
 	if deps.Worker {
 		m.initWorker(deps, st, clientSvc, turns, wakeups, timeoutEnq, completionRelayEnq, systemDelivery, wakeupConfig)
 	} else {
-		op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).WithCursorSealer(deps.CursorSealer)
+		op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).
+			WithCursorSealer(deps.CursorSealer).
+			WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding)
 		m.drainObservers = op.BindObservationDrain()
 		m.operator = op
+		if deps.Role != app.RoleBusinessAPI {
+			m.authority = authority.New(deps.TenantTx, st, turns)
+		}
 	}
 	return m
 }
@@ -273,19 +310,28 @@ func (m *Module) Close() error {
 	if m == nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultModuleCloseTimeout)
+	defer cancel()
+	return m.CloseContext(ctx)
+}
+
+// CloseContext releases observers and metric callbacks, stopping active turns under ctx
+// unless an earlier shutdown drain already timed out.
+func (m *Module) CloseContext(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
 	m.DrainObservers()
 	// Join the module-owned drain even if an earlier waiter timed out.
 	if m.wakeupDrain != nil {
-		return errors.Join(m.wakeupDrain.Wait(context.Background()), m.metrics.Close())
+		return errors.Join(m.wakeupDrain.Wait(context.WithoutCancel(ctx)), m.metrics.Close())
 	}
 	if m.drainTimedOut.Load() {
 		return m.metrics.Close()
 	}
 	if m.stopWakeupRunner != nil {
-		return errors.Join(m.stopWakeupRunner(context.Background()), m.metrics.Close())
+		return errors.Join(m.stopWakeupRunner(context.WithoutCancel(ctx)), m.metrics.Close())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), defaultModuleCloseTimeout)
-	defer cancel()
 	return errors.Join(
 		m.StopTurns(ctx),
 		m.stopBackgroundLoops(ctx),
@@ -294,15 +340,29 @@ func (m *Module) Close() error {
 	)
 }
 
-// RegisterPublic mounts the same provider and session services available to Go callers.
+// RegisterPublic mounts both customer surfaces unless the process has a dedicated role.
 func (m *Module) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
-	if m == nil || m.providerSvc == nil {
+	m.RegisterBusiness(reg, router)
+	m.RegisterStreams(reg, router)
+}
+
+// RegisterBusiness mounts unary provider, chat and conversation RPCs.
+func (m *Module) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	if m == nil || m.role == app.RoleClientConnector || m.providerSvc == nil {
 		return
 	}
 	transport.NewHandler(m.providerSvc).RegisterPublic(reg, router)
 	if m.operator != nil {
-		transport.NewChatHandler(m.operator).RegisterPublic(reg, router)
+		transport.NewChatHandler(m.operator).RegisterBusiness(reg, router)
 	}
+}
+
+// RegisterStreams mounts only turn output and conversation subscriptions.
+func (m *Module) RegisterStreams(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	if m == nil || m.role == app.RoleBusinessAPI || m.operator == nil {
+		return
+	}
+	transport.NewChatHandler(m.operator).RegisterStreams(reg, router)
 }
 
 // RolePermissions contributes tenant-scoped provider and chat permissions to IAM.
@@ -358,7 +418,9 @@ func (m *Module) initWorker(
 	m.metrics = metrics.New(deps.MeterProvider, deps.Logger)
 	m.runner = runner.New(
 		deps.TenantTx, workerStore, client.WorkerModels(clientSvc), turns, enqueue, deps.Logger, wakeupConfig.MaxActiveTurns,
-		runner.WithMetrics(m.metrics), runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
+		runner.WithMetrics(m.metrics),
+		runner.WithWorkspaceOperations(deps.WorkspaceOperations),
+		runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
 		runner.WithAwaitSupport(m.eventBus, timeoutEnq, deps.Now),
 	)
 	m.timeoutHandler = runner.NewAwaitTimeoutHandler(deps.TenantTx, workerStore, m.eventBus, systemDelivery, enqueue, deps.Now)

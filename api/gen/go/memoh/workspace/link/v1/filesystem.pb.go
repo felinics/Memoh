@@ -21,95 +21,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// File operations belong to the authenticated connection, never a terminal.
-type FileAction int32
-
-const (
-	FileAction_FILE_ACTION_UNSPECIFIED  FileAction = 0
-	FileAction_FILE_ACTION_STAT         FileAction = 1
-	FileAction_FILE_ACTION_READ         FileAction = 2
-	FileAction_FILE_ACTION_LIST         FileAction = 3
-	FileAction_FILE_ACTION_WRITE        FileAction = 4
-	FileAction_FILE_ACTION_CREATE       FileAction = 5
-	FileAction_FILE_ACTION_MKDIR        FileAction = 6
-	FileAction_FILE_ACTION_RENAME       FileAction = 7
-	FileAction_FILE_ACTION_MOVE         FileAction = 8
-	FileAction_FILE_ACTION_REMOVE       FileAction = 9
-	FileAction_FILE_ACTION_REMOVE_ALL   FileAction = 10
-	FileAction_FILE_ACTION_COPY         FileAction = 11
-	FileAction_FILE_ACTION_CHMOD        FileAction = 12
-	FileAction_FILE_ACTION_READLINK     FileAction = 13
-	FileAction_FILE_ACTION_CANONICALIZE FileAction = 14
-	FileAction_FILE_ACTION_STAT_TARGET  FileAction = 15
-)
-
-// Enum value maps for FileAction.
-var (
-	FileAction_name = map[int32]string{
-		0:  "FILE_ACTION_UNSPECIFIED",
-		1:  "FILE_ACTION_STAT",
-		2:  "FILE_ACTION_READ",
-		3:  "FILE_ACTION_LIST",
-		4:  "FILE_ACTION_WRITE",
-		5:  "FILE_ACTION_CREATE",
-		6:  "FILE_ACTION_MKDIR",
-		7:  "FILE_ACTION_RENAME",
-		8:  "FILE_ACTION_MOVE",
-		9:  "FILE_ACTION_REMOVE",
-		10: "FILE_ACTION_REMOVE_ALL",
-		11: "FILE_ACTION_COPY",
-		12: "FILE_ACTION_CHMOD",
-		13: "FILE_ACTION_READLINK",
-		14: "FILE_ACTION_CANONICALIZE",
-		15: "FILE_ACTION_STAT_TARGET",
-	}
-	FileAction_value = map[string]int32{
-		"FILE_ACTION_UNSPECIFIED":  0,
-		"FILE_ACTION_STAT":         1,
-		"FILE_ACTION_READ":         2,
-		"FILE_ACTION_LIST":         3,
-		"FILE_ACTION_WRITE":        4,
-		"FILE_ACTION_CREATE":       5,
-		"FILE_ACTION_MKDIR":        6,
-		"FILE_ACTION_RENAME":       7,
-		"FILE_ACTION_MOVE":         8,
-		"FILE_ACTION_REMOVE":       9,
-		"FILE_ACTION_REMOVE_ALL":   10,
-		"FILE_ACTION_COPY":         11,
-		"FILE_ACTION_CHMOD":        12,
-		"FILE_ACTION_READLINK":     13,
-		"FILE_ACTION_CANONICALIZE": 14,
-		"FILE_ACTION_STAT_TARGET":  15,
-	}
-)
-
-func (x FileAction) Enum() *FileAction {
-	p := new(FileAction)
-	*p = x
-	return p
-}
-
-func (x FileAction) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (FileAction) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_workspace_link_v1_filesystem_proto_enumTypes[0].Descriptor()
-}
-
-func (FileAction) Type() protoreflect.EnumType {
-	return &file_memoh_workspace_link_v1_filesystem_proto_enumTypes[0]
-}
-
-func (x FileAction) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use FileAction.Descriptor instead.
-func (FileAction) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{0}
-}
-
 type FileStatus int32
 
 const (
@@ -167,11 +78,11 @@ func (x FileStatus) String() string {
 }
 
 func (FileStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_workspace_link_v1_filesystem_proto_enumTypes[1].Descriptor()
+	return file_memoh_workspace_link_v1_filesystem_proto_enumTypes[0].Descriptor()
 }
 
 func (FileStatus) Type() protoreflect.EnumType {
-	return &file_memoh_workspace_link_v1_filesystem_proto_enumTypes[1]
+	return &file_memoh_workspace_link_v1_filesystem_proto_enumTypes[0]
 }
 
 func (x FileStatus) Number() protoreflect.EnumNumber {
@@ -180,24 +91,37 @@ func (x FileStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FileStatus.Descriptor instead.
 func (FileStatus) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{1}
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{0}
 }
 
+// File operations belong to the authenticated connection, not an execution.
 type FileSystemRequest struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Id               string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Action           FileAction             `protobuf:"varint,2,opt,name=action,proto3,enum=memoh.workspace.link.v1.FileAction" json:"action,omitempty"`
-	Directories      []string               `protobuf:"bytes,3,rep,name=directories,proto3" json:"directories,omitempty"`
-	Path             string                 `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
-	Destination      string                 `protobuf:"bytes,5,opt,name=destination,proto3" json:"destination,omitempty"`
-	Mode             uint32                 `protobuf:"varint,6,opt,name=mode,proto3" json:"mode,omitempty"`
-	Data             []byte                 `protobuf:"bytes,7,opt,name=data,proto3" json:"data,omitempty"`
-	ExpectedRevision string                 `protobuf:"bytes,8,opt,name=expected_revision,json=expectedRevision,proto3" json:"expected_revision,omitempty"`
-	Offset           int64                  `protobuf:"varint,9,opt,name=offset,proto3" json:"offset,omitempty"`
-	Limit            int32                  `protobuf:"varint,10,opt,name=limit,proto3" json:"limit,omitempty"`
-	Cursor           string                 `protobuf:"bytes,11,opt,name=cursor,proto3" json:"cursor,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Directories []string               `protobuf:"bytes,3,rep,name=directories,proto3" json:"directories,omitempty"`
+	// Exactly one operation is required. Never substitute a different operation.
+	//
+	// Types that are valid to be assigned to Operation:
+	//
+	//	*FileSystemRequest_Stat
+	//	*FileSystemRequest_Read
+	//	*FileSystemRequest_List
+	//	*FileSystemRequest_Write
+	//	*FileSystemRequest_Create
+	//	*FileSystemRequest_Mkdir
+	//	*FileSystemRequest_Rename
+	//	*FileSystemRequest_Move
+	//	*FileSystemRequest_Remove
+	//	*FileSystemRequest_RemoveAll
+	//	*FileSystemRequest_Copy
+	//	*FileSystemRequest_Chmod
+	//	*FileSystemRequest_Readlink
+	//	*FileSystemRequest_Canonicalize
+	//	*FileSystemRequest_StatTarget
+	//	*FileSystemRequest_ApplyPatch
+	Operation     isFileSystemRequest_Operation `protobuf_oneof:"operation"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FileSystemRequest) Reset() {
@@ -237,13 +161,6 @@ func (x *FileSystemRequest) GetId() string {
 	return ""
 }
 
-func (x *FileSystemRequest) GetAction() FileAction {
-	if x != nil {
-		return x.Action
-	}
-	return FileAction_FILE_ACTION_UNSPECIFIED
-}
-
 func (x *FileSystemRequest) GetDirectories() []string {
 	if x != nil {
 		return x.Directories
@@ -251,58 +168,1072 @@ func (x *FileSystemRequest) GetDirectories() []string {
 	return nil
 }
 
-func (x *FileSystemRequest) GetPath() string {
+func (x *FileSystemRequest) GetOperation() isFileSystemRequest_Operation {
+	if x != nil {
+		return x.Operation
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetStat() *FileStat {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Stat); ok {
+			return x.Stat
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetRead() *FileRead {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Read); ok {
+			return x.Read
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetList() *FileList {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_List); ok {
+			return x.List
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetWrite() *FileWrite {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Write); ok {
+			return x.Write
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetCreate() *FileCreate {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Create); ok {
+			return x.Create
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetMkdir() *FileMkdir {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Mkdir); ok {
+			return x.Mkdir
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetRename() *FileRename {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Rename); ok {
+			return x.Rename
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetMove() *FileMove {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Move); ok {
+			return x.Move
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetRemove() *FileRemove {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Remove); ok {
+			return x.Remove
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetRemoveAll() *FileRemoveAll {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_RemoveAll); ok {
+			return x.RemoveAll
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetCopy() *FileCopy {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Copy); ok {
+			return x.Copy
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetChmod() *FileChmod {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Chmod); ok {
+			return x.Chmod
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetReadlink() *FileReadlink {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Readlink); ok {
+			return x.Readlink
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetCanonicalize() *FileCanonicalize {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_Canonicalize); ok {
+			return x.Canonicalize
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetStatTarget() *FileStatTarget {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_StatTarget); ok {
+			return x.StatTarget
+		}
+	}
+	return nil
+}
+
+func (x *FileSystemRequest) GetApplyPatch() *FileApplyPatch {
+	if x != nil {
+		if x, ok := x.Operation.(*FileSystemRequest_ApplyPatch); ok {
+			return x.ApplyPatch
+		}
+	}
+	return nil
+}
+
+type isFileSystemRequest_Operation interface {
+	isFileSystemRequest_Operation()
+}
+
+type FileSystemRequest_Stat struct {
+	Stat *FileStat `protobuf:"bytes,12,opt,name=stat,proto3,oneof"`
+}
+
+type FileSystemRequest_Read struct {
+	Read *FileRead `protobuf:"bytes,13,opt,name=read,proto3,oneof"`
+}
+
+type FileSystemRequest_List struct {
+	List *FileList `protobuf:"bytes,14,opt,name=list,proto3,oneof"`
+}
+
+type FileSystemRequest_Write struct {
+	Write *FileWrite `protobuf:"bytes,15,opt,name=write,proto3,oneof"`
+}
+
+type FileSystemRequest_Create struct {
+	Create *FileCreate `protobuf:"bytes,16,opt,name=create,proto3,oneof"`
+}
+
+type FileSystemRequest_Mkdir struct {
+	Mkdir *FileMkdir `protobuf:"bytes,17,opt,name=mkdir,proto3,oneof"`
+}
+
+type FileSystemRequest_Rename struct {
+	Rename *FileRename `protobuf:"bytes,18,opt,name=rename,proto3,oneof"`
+}
+
+type FileSystemRequest_Move struct {
+	Move *FileMove `protobuf:"bytes,19,opt,name=move,proto3,oneof"`
+}
+
+type FileSystemRequest_Remove struct {
+	Remove *FileRemove `protobuf:"bytes,20,opt,name=remove,proto3,oneof"`
+}
+
+type FileSystemRequest_RemoveAll struct {
+	RemoveAll *FileRemoveAll `protobuf:"bytes,21,opt,name=remove_all,json=removeAll,proto3,oneof"`
+}
+
+type FileSystemRequest_Copy struct {
+	Copy *FileCopy `protobuf:"bytes,22,opt,name=copy,proto3,oneof"`
+}
+
+type FileSystemRequest_Chmod struct {
+	Chmod *FileChmod `protobuf:"bytes,23,opt,name=chmod,proto3,oneof"`
+}
+
+type FileSystemRequest_Readlink struct {
+	Readlink *FileReadlink `protobuf:"bytes,24,opt,name=readlink,proto3,oneof"`
+}
+
+type FileSystemRequest_Canonicalize struct {
+	Canonicalize *FileCanonicalize `protobuf:"bytes,25,opt,name=canonicalize,proto3,oneof"`
+}
+
+type FileSystemRequest_StatTarget struct {
+	StatTarget *FileStatTarget `protobuf:"bytes,26,opt,name=stat_target,json=statTarget,proto3,oneof"`
+}
+
+type FileSystemRequest_ApplyPatch struct {
+	ApplyPatch *FileApplyPatch `protobuf:"bytes,27,opt,name=apply_patch,json=applyPatch,proto3,oneof"`
+}
+
+func (*FileSystemRequest_Stat) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Read) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_List) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Write) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Create) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Mkdir) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Rename) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Move) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Remove) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_RemoveAll) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Copy) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Chmod) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Readlink) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_Canonicalize) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_StatTarget) isFileSystemRequest_Operation() {}
+
+func (*FileSystemRequest_ApplyPatch) isFileSystemRequest_Operation() {}
+
+// Apply the entire patch locally under the supplied directories.
+type FileApplyPatch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Patch         string                 `protobuf:"bytes,1,opt,name=patch,proto3" json:"patch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileApplyPatch) Reset() {
+	*x = FileApplyPatch{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileApplyPatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileApplyPatch) ProtoMessage() {}
+
+func (x *FileApplyPatch) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileApplyPatch.ProtoReflect.Descriptor instead.
+func (*FileApplyPatch) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *FileApplyPatch) GetPatch() string {
+	if x != nil {
+		return x.Patch
+	}
+	return ""
+}
+
+// Describes the final link itself.
+type FileStat struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileStat) Reset() {
+	*x = FileStat{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileStat) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileStat) ProtoMessage() {}
+
+func (x *FileStat) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileStat.ProtoReflect.Descriptor instead.
+func (*FileStat) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *FileStat) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-func (x *FileSystemRequest) GetDestination() string {
+type FileRead struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Path   string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Offset int64                  `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
+	// Zero requests the entire file and requires a zero offset.
+	Limit         int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileRead) Reset() {
+	*x = FileRead{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileRead) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileRead) ProtoMessage() {}
+
+func (x *FileRead) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[3]
 	if x != nil {
-		return x.Destination
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileRead.ProtoReflect.Descriptor instead.
+func (*FileRead) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *FileRead) GetPath() string {
+	if x != nil {
+		return x.Path
 	}
 	return ""
 }
 
-func (x *FileSystemRequest) GetMode() uint32 {
-	if x != nil {
-		return x.Mode
-	}
-	return 0
-}
-
-func (x *FileSystemRequest) GetData() []byte {
-	if x != nil {
-		return x.Data
-	}
-	return nil
-}
-
-func (x *FileSystemRequest) GetExpectedRevision() string {
-	if x != nil {
-		return x.ExpectedRevision
-	}
-	return ""
-}
-
-func (x *FileSystemRequest) GetOffset() int64 {
+func (x *FileRead) GetOffset() int64 {
 	if x != nil {
 		return x.Offset
 	}
 	return 0
 }
 
-func (x *FileSystemRequest) GetLimit() int32 {
+func (x *FileRead) GetLimit() int32 {
 	if x != nil {
 		return x.Limit
 	}
 	return 0
 }
 
-func (x *FileSystemRequest) GetCursor() string {
+type FileList struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Path   string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Cursor string                 `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// Zero requests the entire directory and requires an empty cursor.
+	Limit         int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileList) Reset() {
+	*x = FileList{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileList) ProtoMessage() {}
+
+func (x *FileList) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileList.ProtoReflect.Descriptor instead.
+func (*FileList) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *FileList) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileList) GetCursor() string {
 	if x != nil {
 		return x.Cursor
+	}
+	return ""
+}
+
+func (x *FileList) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+// Replacing an existing file preserves its permission bits.
+type FileWrite struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	Mode          uint32                 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileWrite) Reset() {
+	*x = FileWrite{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileWrite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileWrite) ProtoMessage() {}
+
+func (x *FileWrite) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileWrite.ProtoReflect.Descriptor instead.
+func (*FileWrite) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *FileWrite) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileWrite) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *FileWrite) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
+}
+
+// Creates missing parents but never replaces an existing entry.
+type FileCreate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	Mode          uint32                 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileCreate) Reset() {
+	*x = FileCreate{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileCreate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileCreate) ProtoMessage() {}
+
+func (x *FileCreate) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileCreate.ProtoReflect.Descriptor instead.
+func (*FileCreate) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *FileCreate) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileCreate) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *FileCreate) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
+}
+
+type FileMkdir struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Mode          uint32                 `protobuf:"varint,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileMkdir) Reset() {
+	*x = FileMkdir{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileMkdir) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileMkdir) ProtoMessage() {}
+
+func (x *FileMkdir) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileMkdir.ProtoReflect.Descriptor instead.
+func (*FileMkdir) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *FileMkdir) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileMkdir) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
+}
+
+// May replace the destination.
+type FileRename struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Destination   string                 `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileRename) Reset() {
+	*x = FileRename{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileRename) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileRename) ProtoMessage() {}
+
+func (x *FileRename) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileRename.ProtoReflect.Descriptor instead.
+func (*FileRename) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *FileRename) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileRename) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+// Never replaces the destination.
+type FileMove struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Destination   string                 `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileMove) Reset() {
+	*x = FileMove{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileMove) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileMove) ProtoMessage() {}
+
+func (x *FileMove) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileMove.ProtoReflect.Descriptor instead.
+func (*FileMove) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *FileMove) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileMove) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+// Removes a file or an empty directory, never a directory tree.
+type FileRemove struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileRemove) Reset() {
+	*x = FileRemove{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileRemove) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileRemove) ProtoMessage() {}
+
+func (x *FileRemove) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileRemove.ProtoReflect.Descriptor instead.
+func (*FileRemove) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *FileRemove) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+type FileRemoveAll struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileRemoveAll) Reset() {
+	*x = FileRemoveAll{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileRemoveAll) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileRemoveAll) ProtoMessage() {}
+
+func (x *FileRemoveAll) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileRemoveAll.ProtoReflect.Descriptor instead.
+func (*FileRemoveAll) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *FileRemoveAll) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+// Never replaces an existing destination.
+type FileCopy struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Destination   string                 `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileCopy) Reset() {
+	*x = FileCopy{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileCopy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileCopy) ProtoMessage() {}
+
+func (x *FileCopy) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileCopy.ProtoReflect.Descriptor instead.
+func (*FileCopy) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *FileCopy) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileCopy) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+type FileChmod struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Mode          uint32                 `protobuf:"varint,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileChmod) Reset() {
+	*x = FileChmod{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileChmod) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileChmod) ProtoMessage() {}
+
+func (x *FileChmod) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileChmod.ProtoReflect.Descriptor instead.
+func (*FileChmod) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *FileChmod) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileChmod) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
+}
+
+type FileReadlink struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileReadlink) Reset() {
+	*x = FileReadlink{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileReadlink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileReadlink) ProtoMessage() {}
+
+func (x *FileReadlink) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileReadlink.ProtoReflect.Descriptor instead.
+func (*FileReadlink) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *FileReadlink) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+type FileCanonicalize struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileCanonicalize) Reset() {
+	*x = FileCanonicalize{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileCanonicalize) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileCanonicalize) ProtoMessage() {}
+
+func (x *FileCanonicalize) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileCanonicalize.ProtoReflect.Descriptor instead.
+func (*FileCanonicalize) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *FileCanonicalize) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+// Follows the final link.
+type FileStatTarget struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileStatTarget) Reset() {
+	*x = FileStatTarget{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileStatTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileStatTarget) ProtoMessage() {}
+
+func (x *FileStatTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileStatTarget.ProtoReflect.Descriptor instead.
+func (*FileStatTarget) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *FileStatTarget) GetPath() string {
+	if x != nil {
+		return x.Path
 	}
 	return ""
 }
@@ -319,7 +1250,7 @@ type FileEntry struct {
 
 func (x *FileEntry) Reset() {
 	*x = FileEntry{}
-	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[1]
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -331,7 +1262,7 @@ func (x *FileEntry) String() string {
 func (*FileEntry) ProtoMessage() {}
 
 func (x *FileEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[1]
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -344,7 +1275,7 @@ func (x *FileEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileEntry.ProtoReflect.Descriptor instead.
 func (*FileEntry) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{1}
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *FileEntry) GetName() string {
@@ -376,22 +1307,25 @@ func (x *FileEntry) GetModTimeUnixNanos() int64 {
 }
 
 type FileSystemReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Status        FileStatus             `protobuf:"varint,2,opt,name=status,proto3,enum=memoh.workspace.link.v1.FileStatus" json:"status,omitempty"`
-	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
-	Info          *FileEntry             `protobuf:"bytes,4,opt,name=info,proto3" json:"info,omitempty"`
-	Entries       []*FileEntry           `protobuf:"bytes,5,rep,name=entries,proto3" json:"entries,omitempty"`
-	Revision      string                 `protobuf:"bytes,6,opt,name=revision,proto3" json:"revision,omitempty"`
-	NextCursor    string                 `protobuf:"bytes,7,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
-	Path          string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Status  FileStatus             `protobuf:"varint,2,opt,name=status,proto3,enum=memoh.workspace.link.v1.FileStatus" json:"status,omitempty"`
+	Data    []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	Info    *FileEntry             `protobuf:"bytes,4,opt,name=info,proto3" json:"info,omitempty"`
+	Entries []*FileEntry           `protobuf:"bytes,5,rep,name=entries,proto3" json:"entries,omitempty"`
+	// Required for successful reads with a positive limit. Empty otherwise.
+	Revision   string `protobuf:"bytes,6,opt,name=revision,proto3" json:"revision,omitempty"`
+	NextCursor string `protobuf:"bytes,7,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	Path       string `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`
+	// Only for apply_patch with OK status, including partial outcomes.
+	Patch         *FilePatchResult `protobuf:"bytes,9,opt,name=patch,proto3" json:"patch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FileSystemReply) Reset() {
 	*x = FileSystemReply{}
-	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[2]
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -403,7 +1337,7 @@ func (x *FileSystemReply) String() string {
 func (*FileSystemReply) ProtoMessage() {}
 
 func (x *FileSystemReply) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[2]
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -416,7 +1350,7 @@ func (x *FileSystemReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileSystemReply.ProtoReflect.Descriptor instead.
 func (*FileSystemReply) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{2}
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *FileSystemReply) GetId() string {
@@ -475,29 +1409,224 @@ func (x *FileSystemReply) GetPath() string {
 	return ""
 }
 
+func (x *FileSystemReply) GetPatch() *FilePatchResult {
+	if x != nil {
+		return x.Patch
+	}
+	return nil
+}
+
+type FilePatchResult struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Changes []*FilePatchChange     `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
+	// Link only. The underlying file failure, if any. A patch context
+	// mismatch without a filesystem error needs only the change status.
+	Failure       FileStatus `protobuf:"varint,2,opt,name=failure,proto3,enum=memoh.workspace.link.v1.FileStatus" json:"failure,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FilePatchResult) Reset() {
+	*x = FilePatchResult{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FilePatchResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FilePatchResult) ProtoMessage() {}
+
+func (x *FilePatchResult) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FilePatchResult.ProtoReflect.Descriptor instead.
+func (*FilePatchResult) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *FilePatchResult) GetChanges() []*FilePatchChange {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+func (x *FilePatchResult) GetFailure() FileStatus {
+	if x != nil {
+		return x.Failure
+	}
+	return FileStatus_FILE_STATUS_UNSPECIFIED
+}
+
+type FilePatchChange struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Operation     string                 `protobuf:"bytes,1,opt,name=operation,proto3" json:"operation,omitempty"`
+	Status        string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Moved         bool                   `protobuf:"varint,3,opt,name=moved,proto3" json:"moved,omitempty"`
+	Added         int32                  `protobuf:"varint,4,opt,name=added,proto3" json:"added,omitempty"`
+	Removed       int32                  `protobuf:"varint,5,opt,name=removed,proto3" json:"removed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FilePatchChange) Reset() {
+	*x = FilePatchChange{}
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FilePatchChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FilePatchChange) ProtoMessage() {}
+
+func (x *FilePatchChange) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_filesystem_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FilePatchChange.ProtoReflect.Descriptor instead.
+func (*FilePatchChange) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *FilePatchChange) GetOperation() string {
+	if x != nil {
+		return x.Operation
+	}
+	return ""
+}
+
+func (x *FilePatchChange) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *FilePatchChange) GetMoved() bool {
+	if x != nil {
+		return x.Moved
+	}
+	return false
+}
+
+func (x *FilePatchChange) GetAdded() int32 {
+	if x != nil {
+		return x.Added
+	}
+	return 0
+}
+
+func (x *FilePatchChange) GetRemoved() int32 {
+	if x != nil {
+		return x.Removed
+	}
+	return 0
+}
+
 var File_memoh_workspace_link_v1_filesystem_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_link_v1_filesystem_proto_rawDesc = "" +
 	"\n" +
-	"(memoh/workspace/link/v1/filesystem.proto\x12\x17memoh.workspace.link.v1\"\xd3\x02\n" +
+	"(memoh/workspace/link/v1/filesystem.proto\x12\x17memoh.workspace.link.v1\"\xb4\t\n" +
 	"\x11FileSystemRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12;\n" +
-	"\x06action\x18\x02 \x01(\x0e2#.memoh.workspace.link.v1.FileActionR\x06action\x12 \n" +
-	"\vdirectories\x18\x03 \x03(\tR\vdirectories\x12\x12\n" +
-	"\x04path\x18\x04 \x01(\tR\x04path\x12 \n" +
-	"\vdestination\x18\x05 \x01(\tR\vdestination\x12\x12\n" +
-	"\x04mode\x18\x06 \x01(\rR\x04mode\x12\x12\n" +
-	"\x04data\x18\a \x01(\fR\x04data\x12+\n" +
-	"\x11expected_revision\x18\b \x01(\tR\x10expectedRevision\x12\x16\n" +
-	"\x06offset\x18\t \x01(\x03R\x06offset\x12\x14\n" +
-	"\x05limit\x18\n" +
-	" \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06cursor\x18\v \x01(\tR\x06cursor\"v\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
+	"\vdirectories\x18\x03 \x03(\tR\vdirectories\x127\n" +
+	"\x04stat\x18\f \x01(\v2!.memoh.workspace.link.v1.FileStatH\x00R\x04stat\x127\n" +
+	"\x04read\x18\r \x01(\v2!.memoh.workspace.link.v1.FileReadH\x00R\x04read\x127\n" +
+	"\x04list\x18\x0e \x01(\v2!.memoh.workspace.link.v1.FileListH\x00R\x04list\x12:\n" +
+	"\x05write\x18\x0f \x01(\v2\".memoh.workspace.link.v1.FileWriteH\x00R\x05write\x12=\n" +
+	"\x06create\x18\x10 \x01(\v2#.memoh.workspace.link.v1.FileCreateH\x00R\x06create\x12:\n" +
+	"\x05mkdir\x18\x11 \x01(\v2\".memoh.workspace.link.v1.FileMkdirH\x00R\x05mkdir\x12=\n" +
+	"\x06rename\x18\x12 \x01(\v2#.memoh.workspace.link.v1.FileRenameH\x00R\x06rename\x127\n" +
+	"\x04move\x18\x13 \x01(\v2!.memoh.workspace.link.v1.FileMoveH\x00R\x04move\x12=\n" +
+	"\x06remove\x18\x14 \x01(\v2#.memoh.workspace.link.v1.FileRemoveH\x00R\x06remove\x12G\n" +
+	"\n" +
+	"remove_all\x18\x15 \x01(\v2&.memoh.workspace.link.v1.FileRemoveAllH\x00R\tremoveAll\x127\n" +
+	"\x04copy\x18\x16 \x01(\v2!.memoh.workspace.link.v1.FileCopyH\x00R\x04copy\x12:\n" +
+	"\x05chmod\x18\x17 \x01(\v2\".memoh.workspace.link.v1.FileChmodH\x00R\x05chmod\x12C\n" +
+	"\breadlink\x18\x18 \x01(\v2%.memoh.workspace.link.v1.FileReadlinkH\x00R\breadlink\x12O\n" +
+	"\fcanonicalize\x18\x19 \x01(\v2).memoh.workspace.link.v1.FileCanonicalizeH\x00R\fcanonicalize\x12J\n" +
+	"\vstat_target\x18\x1a \x01(\v2'.memoh.workspace.link.v1.FileStatTargetH\x00R\n" +
+	"statTarget\x12J\n" +
+	"\vapply_patch\x18\x1b \x01(\v2'.memoh.workspace.link.v1.FileApplyPatchH\x00R\n" +
+	"applyPatchB\v\n" +
+	"\toperationJ\x04\b\x02\x10\x03J\x04\b\x04\x10\fR\x06actionR\x04pathR\vdestinationR\x04modeR\x04dataR\x11expected_revisionR\x06offsetR\x05limitR\x06cursor\"&\n" +
+	"\x0eFileApplyPatch\x12\x14\n" +
+	"\x05patch\x18\x01 \x01(\tR\x05patch\"\x1e\n" +
+	"\bFileStat\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"L\n" +
+	"\bFileRead\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
+	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"L\n" +
+	"\bFileList\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"`\n" +
+	"\tFileWrite\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12\x12\n" +
+	"\x04mode\x18\x03 \x01(\rR\x04modeJ\x04\b\x04\x10\x05R\x11expected_revision\"H\n" +
+	"\n" +
+	"FileCreate\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12\x12\n" +
+	"\x04mode\x18\x03 \x01(\rR\x04mode\"3\n" +
+	"\tFileMkdir\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\rR\x04mode\"B\n" +
+	"\n" +
+	"FileRename\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12 \n" +
+	"\vdestination\x18\x02 \x01(\tR\vdestination\"Y\n" +
+	"\bFileMove\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12 \n" +
+	"\vdestination\x18\x02 \x01(\tR\vdestinationJ\x04\b\x03\x10\x04R\x11expected_revision\"9\n" +
+	"\n" +
+	"FileRemove\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04pathJ\x04\b\x02\x10\x03R\x11expected_revision\"#\n" +
+	"\rFileRemoveAll\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"@\n" +
+	"\bFileCopy\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12 \n" +
+	"\vdestination\x18\x02 \x01(\tR\vdestination\"3\n" +
+	"\tFileChmod\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\rR\x04mode\"\"\n" +
+	"\fFileReadlink\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"&\n" +
+	"\x10FileCanonicalize\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"$\n" +
+	"\x0eFileStatTarget\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"v\n" +
 	"\tFileEntry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\rR\x04mode\x12\x12\n" +
 	"\x04size\x18\x03 \x01(\x03R\x04size\x12-\n" +
-	"\x13mod_time_unix_nanos\x18\x04 \x01(\x03R\x10modTimeUnixNanos\"\xb9\x02\n" +
+	"\x13mod_time_unix_nanos\x18\x04 \x01(\x03R\x10modTimeUnixNanos\"\xf9\x02\n" +
 	"\x0fFileSystemReply\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12;\n" +
 	"\x06status\x18\x02 \x01(\x0e2#.memoh.workspace.link.v1.FileStatusR\x06status\x12\x12\n" +
@@ -507,26 +1636,17 @@ const file_memoh_workspace_link_v1_filesystem_proto_rawDesc = "" +
 	"\brevision\x18\x06 \x01(\tR\brevision\x12\x1f\n" +
 	"\vnext_cursor\x18\a \x01(\tR\n" +
 	"nextCursor\x12\x12\n" +
-	"\x04path\x18\b \x01(\tR\x04path*\x95\x03\n" +
-	"\n" +
-	"FileAction\x12\x1b\n" +
-	"\x17FILE_ACTION_UNSPECIFIED\x10\x00\x12\x14\n" +
-	"\x10FILE_ACTION_STAT\x10\x01\x12\x14\n" +
-	"\x10FILE_ACTION_READ\x10\x02\x12\x14\n" +
-	"\x10FILE_ACTION_LIST\x10\x03\x12\x15\n" +
-	"\x11FILE_ACTION_WRITE\x10\x04\x12\x16\n" +
-	"\x12FILE_ACTION_CREATE\x10\x05\x12\x15\n" +
-	"\x11FILE_ACTION_MKDIR\x10\x06\x12\x16\n" +
-	"\x12FILE_ACTION_RENAME\x10\a\x12\x14\n" +
-	"\x10FILE_ACTION_MOVE\x10\b\x12\x16\n" +
-	"\x12FILE_ACTION_REMOVE\x10\t\x12\x1a\n" +
-	"\x16FILE_ACTION_REMOVE_ALL\x10\n" +
-	"\x12\x14\n" +
-	"\x10FILE_ACTION_COPY\x10\v\x12\x15\n" +
-	"\x11FILE_ACTION_CHMOD\x10\f\x12\x18\n" +
-	"\x14FILE_ACTION_READLINK\x10\r\x12\x1c\n" +
-	"\x18FILE_ACTION_CANONICALIZE\x10\x0e\x12\x1b\n" +
-	"\x17FILE_ACTION_STAT_TARGET\x10\x0f*\xaa\x02\n" +
+	"\x04path\x18\b \x01(\tR\x04path\x12>\n" +
+	"\x05patch\x18\t \x01(\v2(.memoh.workspace.link.v1.FilePatchResultR\x05patch\"\x94\x01\n" +
+	"\x0fFilePatchResult\x12B\n" +
+	"\achanges\x18\x01 \x03(\v2(.memoh.workspace.link.v1.FilePatchChangeR\achanges\x12=\n" +
+	"\afailure\x18\x02 \x01(\x0e2#.memoh.workspace.link.v1.FileStatusR\afailure\"\x8d\x01\n" +
+	"\x0fFilePatchChange\x12\x1c\n" +
+	"\toperation\x18\x01 \x01(\tR\toperation\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x14\n" +
+	"\x05moved\x18\x03 \x01(\bR\x05moved\x12\x14\n" +
+	"\x05added\x18\x04 \x01(\x05R\x05added\x12\x18\n" +
+	"\aremoved\x18\x05 \x01(\x05R\aremoved*\xaa\x02\n" +
 	"\n" +
 	"FileStatus\x12\x1b\n" +
 	"\x17FILE_STATUS_UNSPECIFIED\x10\x00\x12\x12\n" +
@@ -554,25 +1674,60 @@ func file_memoh_workspace_link_v1_filesystem_proto_rawDescGZIP() []byte {
 	return file_memoh_workspace_link_v1_filesystem_proto_rawDescData
 }
 
-var file_memoh_workspace_link_v1_filesystem_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_memoh_workspace_link_v1_filesystem_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_memoh_workspace_link_v1_filesystem_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_memoh_workspace_link_v1_filesystem_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_memoh_workspace_link_v1_filesystem_proto_goTypes = []any{
-	(FileAction)(0),           // 0: memoh.workspace.link.v1.FileAction
-	(FileStatus)(0),           // 1: memoh.workspace.link.v1.FileStatus
-	(*FileSystemRequest)(nil), // 2: memoh.workspace.link.v1.FileSystemRequest
-	(*FileEntry)(nil),         // 3: memoh.workspace.link.v1.FileEntry
-	(*FileSystemReply)(nil),   // 4: memoh.workspace.link.v1.FileSystemReply
+	(FileStatus)(0),           // 0: memoh.workspace.link.v1.FileStatus
+	(*FileSystemRequest)(nil), // 1: memoh.workspace.link.v1.FileSystemRequest
+	(*FileApplyPatch)(nil),    // 2: memoh.workspace.link.v1.FileApplyPatch
+	(*FileStat)(nil),          // 3: memoh.workspace.link.v1.FileStat
+	(*FileRead)(nil),          // 4: memoh.workspace.link.v1.FileRead
+	(*FileList)(nil),          // 5: memoh.workspace.link.v1.FileList
+	(*FileWrite)(nil),         // 6: memoh.workspace.link.v1.FileWrite
+	(*FileCreate)(nil),        // 7: memoh.workspace.link.v1.FileCreate
+	(*FileMkdir)(nil),         // 8: memoh.workspace.link.v1.FileMkdir
+	(*FileRename)(nil),        // 9: memoh.workspace.link.v1.FileRename
+	(*FileMove)(nil),          // 10: memoh.workspace.link.v1.FileMove
+	(*FileRemove)(nil),        // 11: memoh.workspace.link.v1.FileRemove
+	(*FileRemoveAll)(nil),     // 12: memoh.workspace.link.v1.FileRemoveAll
+	(*FileCopy)(nil),          // 13: memoh.workspace.link.v1.FileCopy
+	(*FileChmod)(nil),         // 14: memoh.workspace.link.v1.FileChmod
+	(*FileReadlink)(nil),      // 15: memoh.workspace.link.v1.FileReadlink
+	(*FileCanonicalize)(nil),  // 16: memoh.workspace.link.v1.FileCanonicalize
+	(*FileStatTarget)(nil),    // 17: memoh.workspace.link.v1.FileStatTarget
+	(*FileEntry)(nil),         // 18: memoh.workspace.link.v1.FileEntry
+	(*FileSystemReply)(nil),   // 19: memoh.workspace.link.v1.FileSystemReply
+	(*FilePatchResult)(nil),   // 20: memoh.workspace.link.v1.FilePatchResult
+	(*FilePatchChange)(nil),   // 21: memoh.workspace.link.v1.FilePatchChange
 }
 var file_memoh_workspace_link_v1_filesystem_proto_depIdxs = []int32{
-	0, // 0: memoh.workspace.link.v1.FileSystemRequest.action:type_name -> memoh.workspace.link.v1.FileAction
-	1, // 1: memoh.workspace.link.v1.FileSystemReply.status:type_name -> memoh.workspace.link.v1.FileStatus
-	3, // 2: memoh.workspace.link.v1.FileSystemReply.info:type_name -> memoh.workspace.link.v1.FileEntry
-	3, // 3: memoh.workspace.link.v1.FileSystemReply.entries:type_name -> memoh.workspace.link.v1.FileEntry
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	3,  // 0: memoh.workspace.link.v1.FileSystemRequest.stat:type_name -> memoh.workspace.link.v1.FileStat
+	4,  // 1: memoh.workspace.link.v1.FileSystemRequest.read:type_name -> memoh.workspace.link.v1.FileRead
+	5,  // 2: memoh.workspace.link.v1.FileSystemRequest.list:type_name -> memoh.workspace.link.v1.FileList
+	6,  // 3: memoh.workspace.link.v1.FileSystemRequest.write:type_name -> memoh.workspace.link.v1.FileWrite
+	7,  // 4: memoh.workspace.link.v1.FileSystemRequest.create:type_name -> memoh.workspace.link.v1.FileCreate
+	8,  // 5: memoh.workspace.link.v1.FileSystemRequest.mkdir:type_name -> memoh.workspace.link.v1.FileMkdir
+	9,  // 6: memoh.workspace.link.v1.FileSystemRequest.rename:type_name -> memoh.workspace.link.v1.FileRename
+	10, // 7: memoh.workspace.link.v1.FileSystemRequest.move:type_name -> memoh.workspace.link.v1.FileMove
+	11, // 8: memoh.workspace.link.v1.FileSystemRequest.remove:type_name -> memoh.workspace.link.v1.FileRemove
+	12, // 9: memoh.workspace.link.v1.FileSystemRequest.remove_all:type_name -> memoh.workspace.link.v1.FileRemoveAll
+	13, // 10: memoh.workspace.link.v1.FileSystemRequest.copy:type_name -> memoh.workspace.link.v1.FileCopy
+	14, // 11: memoh.workspace.link.v1.FileSystemRequest.chmod:type_name -> memoh.workspace.link.v1.FileChmod
+	15, // 12: memoh.workspace.link.v1.FileSystemRequest.readlink:type_name -> memoh.workspace.link.v1.FileReadlink
+	16, // 13: memoh.workspace.link.v1.FileSystemRequest.canonicalize:type_name -> memoh.workspace.link.v1.FileCanonicalize
+	17, // 14: memoh.workspace.link.v1.FileSystemRequest.stat_target:type_name -> memoh.workspace.link.v1.FileStatTarget
+	2,  // 15: memoh.workspace.link.v1.FileSystemRequest.apply_patch:type_name -> memoh.workspace.link.v1.FileApplyPatch
+	0,  // 16: memoh.workspace.link.v1.FileSystemReply.status:type_name -> memoh.workspace.link.v1.FileStatus
+	18, // 17: memoh.workspace.link.v1.FileSystemReply.info:type_name -> memoh.workspace.link.v1.FileEntry
+	18, // 18: memoh.workspace.link.v1.FileSystemReply.entries:type_name -> memoh.workspace.link.v1.FileEntry
+	20, // 19: memoh.workspace.link.v1.FileSystemReply.patch:type_name -> memoh.workspace.link.v1.FilePatchResult
+	21, // 20: memoh.workspace.link.v1.FilePatchResult.changes:type_name -> memoh.workspace.link.v1.FilePatchChange
+	0,  // 21: memoh.workspace.link.v1.FilePatchResult.failure:type_name -> memoh.workspace.link.v1.FileStatus
+	22, // [22:22] is the sub-list for method output_type
+	22, // [22:22] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_link_v1_filesystem_proto_init() }
@@ -580,13 +1735,31 @@ func file_memoh_workspace_link_v1_filesystem_proto_init() {
 	if File_memoh_workspace_link_v1_filesystem_proto != nil {
 		return
 	}
+	file_memoh_workspace_link_v1_filesystem_proto_msgTypes[0].OneofWrappers = []any{
+		(*FileSystemRequest_Stat)(nil),
+		(*FileSystemRequest_Read)(nil),
+		(*FileSystemRequest_List)(nil),
+		(*FileSystemRequest_Write)(nil),
+		(*FileSystemRequest_Create)(nil),
+		(*FileSystemRequest_Mkdir)(nil),
+		(*FileSystemRequest_Rename)(nil),
+		(*FileSystemRequest_Move)(nil),
+		(*FileSystemRequest_Remove)(nil),
+		(*FileSystemRequest_RemoveAll)(nil),
+		(*FileSystemRequest_Copy)(nil),
+		(*FileSystemRequest_Chmod)(nil),
+		(*FileSystemRequest_Readlink)(nil),
+		(*FileSystemRequest_Canonicalize)(nil),
+		(*FileSystemRequest_StatTarget)(nil),
+		(*FileSystemRequest_ApplyPatch)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_link_v1_filesystem_proto_rawDesc), len(file_memoh_workspace_link_v1_filesystem_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   3,
+			NumEnums:      1,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

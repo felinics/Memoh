@@ -29,6 +29,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
@@ -83,6 +84,25 @@ type compactStopCase struct {
 	afterConsume  bool
 	afterJoin     bool
 	reject        bool
+}
+
+type succeedingExecConnector struct {
+	capabilityConnector
+}
+
+func (*succeedingExecConnector) StartExecution(_ context.Context, req public.ExecutionRequest) (public.ExecutionResult, error) {
+	exit := int32(0)
+	return public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: workspace.ExecutionPhaseFinished, ExitCode: &exit}, nil
+}
+
+func (*succeedingExecConnector) ReadOutput(_ context.Context, req public.ExecutionRequest) (public.OutputResult, error) {
+	exit := int32(0)
+	return public.OutputResult{
+		Execution: public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: workspace.ExecutionPhaseFinished, ExitCode: &exit},
+		Output: public.ClientOutput{
+			Stdout: public.ClientOutputRange{EOF: true},
+		},
+	}, nil
 }
 
 func startSingleShotEvalFaultProxy(t *testing.T, upstreamAddr string) *singleShotEvalFaultProxy {
@@ -589,18 +609,39 @@ func seedPriorTurnWithResumingUserRequest(
 	)
 }
 
-func TestRunnerToolFramesAfterTakeoverAndAwaitInterruption(t *testing.T) {
-	t.Parallel()
-	_, pools, st := openTestEnv(t)
-	ctx := t.Context()
-	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+func pairTakeoverModel(model, toolName string, args jsontext.Value) *hookedModelResolver {
+	return &hookedModelResolver{profile: defaultTestProfile(), onCall: func(_ context.Context, call int, _ llm.StreamRequest, emit func(llm.StreamEvent) error) (llm.StreamResult, error) {
+		if call == 0 {
+			for _, id := range []string{"left", "right"} {
+				if err := emit(llm.OutputItemEvent{Item: llm.ToolCallItem{CallID: id, Name: toolName, Arguments: args}}); err != nil {
+					return llm.StreamResult{}, err
+				}
+			}
+			return llm.StreamResult{Model: model, FinishReason: llm.FinishReasonToolCalls}, nil
+		}
+		err := emit(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "done"}})
+		return llm.StreamResult{Model: model, FinishReason: llm.FinishReasonStop}, err
+	}}
+}
+
+func setupMixedTakeoverSession(
+	ctx context.Context,
+	t *testing.T,
+	pool db.TenantTransactor,
+	st *store.Store,
+	turns *store.TurnStore,
+	cwd *domain.WorkspaceCwd,
+) (store.TurnKey, string) {
+	t.Helper()
 	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
-	settings := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test"}
+	settings := domain.LlmSettingsSnapshotPayload{
+		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test", Cwd: cwd,
+	}
 	request := domain.ProviderRequestLogPayload{ProviderID: settings.ProviderID, Protocol: settings.Protocol, Model: settings.Model}
 	deadline := time.Now().UTC().Add(time.Minute)
 	// The previous owner committed two requests but lost its lease before
 	// publishing frames for the second request's mixed batch.
-	seedSessionCommits(t, pools.Worker, st, key, true,
+	seedSessionCommitsContext(ctx, t, pool, st, key, true,
 		[]store.CommitInput{{Payload: settings}, {SourceEventID: "owner", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "go"}}}}},
 		[]store.CommitInput{{Payload: domain.AssistantCommentaryPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "checking"}}}}, {Payload: request}},
 		[]store.CommitInput{{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{
@@ -608,26 +649,25 @@ func TestRunnerToolFramesAfterTakeoverAndAwaitInterruption(t *testing.T) {
 			{InstanceID: "wait", CallID: "await", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &deadline, Arguments: jsontext.Value(`{"message":"waiting","timeout":60}`)},
 		}}}, {Payload: request}},
 	)
-	lease := wdAcquireAndAck(t, turns, key, store.TurnControl{MessageID: "owner", Payload: `{"text":"go"}`})
+	lease := wdAcquireAndAckContext(ctx, t, turns, key, store.TurnControl{MessageID: "owner", Payload: `{"text":"go"}`})
 	if _, err := turns.AdmitControl(ctx, key, "owner", store.TurnControl{MessageID: "next", ExpectedTurnClock: 1, Payload: `{"text":"continue","predecessor":"owner"}`}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := turns.Relinquish(ctx, lease, true); err != nil {
 		t.Fatal(err)
 	}
-	models := &hookedModelResolver{profile: defaultTestProfile(), onCall: func(_ context.Context, call int, _ llm.StreamRequest, emit func(llm.StreamEvent) error) (llm.StreamResult, error) {
-		if call == 0 {
-			for _, id := range []string{"left", "right"} {
-				if err := emit(llm.OutputItemEvent{Item: llm.ToolCallItem{CallID: id, Name: "spawn_terminal", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}}); err != nil {
-					return llm.StreamResult{}, err
-				}
-			}
-			return llm.StreamResult{Model: settings.Model, FinishReason: llm.FinishReasonToolCalls}, nil
-		}
-		err := emit(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "done"}})
-		return llm.StreamResult{Model: settings.Model, FinishReason: llm.FinishReasonStop}, err
-	}}
-	runRunnerToCompletion(t, pools.Worker, st, models, turns, key)
+	return key, settings.Model
+}
+
+func TestRunnerToolFramesAfterTakeoverAndAwaitInterruption(t *testing.T) {
+	t.Parallel()
+	_, pools, st := openTestEnv(t)
+	ctx := t.Context()
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	key, model := setupMixedTakeoverSession(ctx, t, pools.Worker, st, turns, &domain.WorkspaceCwd{EnvironmentID: waitWorkspace, Path: "project"})
+	models := pairTakeoverModel(model, "start_execution", jsontext.Value(`{"script":"pwd","yield_time_ms":0}`))
+	connector := &succeedingExecConnector{capabilityConnector{newDeniedConnector(t)}}
+	runRunnerToCompletion(t, pools.Worker, st, models, turns, key, runner.WithWorkspaceOperations(connector))
 	events, result := readAllStreamEvents(t, turns, key, "owner")
 	if result == nil || result.Code != "" || result.Clock != 2 || len(events) != 7 || models.streams != 2 {
 		t.Fatalf("takeover: result=%+v streams=%d events=%+v", result, models.streams, events)
@@ -641,8 +681,56 @@ func TestRunnerToolFramesAfterTakeoverAndAwaitInterruption(t *testing.T) {
 			t.Fatalf("frame %d: %+v, want request %d committed", i, events[i], want)
 		}
 	}
-	// Both starts precede the single settlement transaction. Match the
-	// resulting frames to the exact committed tool instances in batch order.
+	// Workspace executions dispatch and settle sequentially with unique bindings.
+	leftIndex, rightIndex := events[3].CommitIndex, events[5].CommitIndex
+	if leftIndex <= events[1].CommitIndex || rightIndex <= leftIndex || events[6].CommitIndex <= rightIndex {
+		t.Fatalf("workspace executions did not commit sequentially between requests: %+v", events)
+	}
+	var previous string
+	for i, tc := range []struct {
+		id     string
+		start  int
+		end    int
+		commit int64
+	}{
+		{"left", 2, 3, leftIndex},
+		{"right", 4, 5, rightIndex},
+	} {
+		var group []domain.CommitRecord
+		if err := pools.Worker.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
+			var err error
+			group, err = st.GetCommitExact(ctx, r, store.GetCommitExactParams{TenantID: key.TenantID, SessionID: key.SessionID, CommitIndex: tc.commit})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(group) != 2 || group[1].CommitType != domain.CommitTypeSnapshotPendingTools {
+			t.Fatalf("call %d: want one executed tool and its pending snapshot, got %+v", i, group)
+		}
+		start, started := events[tc.start].Content.(op.Tool)
+		end, settled := events[tc.end].Content.(op.Tool)
+		tool, committed := group[0].Payload.(domain.CompletedToolPayload)
+		if !started || !settled || start.InstanceID == "" || start.InstanceID == previous || start.InstanceID != end.InstanceID ||
+			start.ResultJSON != "" || end.ResultJSON == "" || end.IsError || events[tc.start].RequestIndex != 3 || events[tc.end].RequestIndex != 3 ||
+			events[tc.start].CommitIndex != 0 || !committed || tool.Call.InstanceID != start.InstanceID || tool.Call.CallID != tc.id || tool.SettlementKind != domain.SettlementExecuted {
+			t.Fatalf("expected paired tool frames for %s on request 3: %+v, %+v; commit=%+v", tc.id, events[tc.start], events[tc.end], group[0])
+		}
+		previous = start.InstanceID
+	}
+}
+
+func TestRunnerUnsupportedOrdinaryToolBatchFramesAfterTakeover(t *testing.T) {
+	t.Parallel()
+	_, pools, st := openTestEnv(t)
+	ctx := t.Context()
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	key, model := setupMixedTakeoverSession(ctx, t, pools.Worker, st, turns, nil)
+	models := pairTakeoverModel(model, "spawn_terminal", jsontext.Value(`{"cmd":"pwd"}`))
+	runRunnerToCompletion(t, pools.Worker, st, models, turns, key)
+	events, result := readAllStreamEvents(t, turns, key, "owner")
+	if result == nil || result.Code != "" || result.Clock != 2 || len(events) != 7 || models.streams != 2 {
+		t.Fatalf("takeover: result=%+v streams=%d events=%+v", result, models.streams, events)
+	}
 	batchIndex := events[4].CommitIndex
 	if batchIndex <= events[1].CommitIndex || events[5].CommitIndex != batchIndex || events[6].CommitIndex <= batchIndex {
 		t.Fatalf("tool batch did not share a commit between requests: %+v", events)
@@ -656,7 +744,7 @@ func TestRunnerToolFramesAfterTakeoverAndAwaitInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(group) != 3 || group[2].CommitType != domain.CommitTypeSnapshotPendingTools {
-		t.Fatalf("want two executed tools and their pending snapshot, got %+v", group)
+		t.Fatalf("want two settled tools and their pending snapshot, got %+v", group)
 	}
 	var previous string
 	for i, id := range []string{"left", "right"} {
@@ -664,9 +752,9 @@ func TestRunnerToolFramesAfterTakeoverAndAwaitInterruption(t *testing.T) {
 		end, settled := events[i+4].Content.(op.Tool)
 		tool, committed := group[i].Payload.(domain.CompletedToolPayload)
 		if !started || !settled || start.InstanceID == "" || start.InstanceID == previous || start.InstanceID != end.InstanceID ||
-			start.ResultJSON != "" || end.ResultJSON == "" || end.IsError || events[i+2].RequestIndex != 3 || events[i+4].RequestIndex != 3 ||
+			start.ResultJSON != "" || !end.IsError || end.ResultJSON == "" || events[i+2].RequestIndex != 3 || events[i+4].RequestIndex != 3 ||
 			events[i+2].CommitIndex != 0 || !committed || tool.Call.InstanceID != start.InstanceID || tool.Call.CallID != id || tool.SettlementKind != domain.SettlementExecuted {
-			t.Fatalf("expected paired tool frames for %s on request 3: %+v, %+v; commit=%+v", id, events[i+2], events[i+4], group[i])
+			t.Fatalf("expected paired unsupported batch frames for %s on request 3: %+v, %+v; commit=%+v", id, events[i+2], events[i+4], group[i])
 		}
 		previous = start.InstanceID
 	}
@@ -1642,7 +1730,7 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 	k1 := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	awaitT1 := time.Now().UTC().Add(time.Minute)
 	awaitCall := domain.PendingToolCall{
-		InstanceID: "aw1", CallID: "c-aw", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent,
+		InstanceID: domain.NewToolInstanceID(), CallID: "c-aw", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent,
 		TimeoutAt: &awaitT1, Arguments: jsontext.Value(`{"message":"wait","timeout":10}`),
 	}
 	seedSessionCommits(t, pools.Worker, st, k1, true,
@@ -1682,12 +1770,15 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 				t.Fatalf("mixed ordinary+await recovery should park on AwaitPending without Resume")
 			}
 		}
-		if !foundCancelled || sess.TurnOpen {
-			t.Fatalf("expected cancelled ordinary tool and parked closed turn: foundCancelled=%t open=%t", foundCancelled, sess.TurnOpen)
+		if !foundCancelled || sess.TurnOpen || sess.NextAwaitTimeoutAt == nil {
+			t.Fatalf("expected cancelled ordinary tool and parked closed await: foundCancelled=%t open=%t nextAwait=%v", foundCancelled, sess.TurnOpen, sess.NextAwaitTimeoutAt)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if isInRecoveryIndex(ctx, t, client, turns, k1) {
+		t.Fatal("parked await must be removed from recovery index")
 	}
 
 	// Settle the await with SettlementInterrupted (still ZERO executed tools, SAME budget anchor!),
@@ -1714,6 +1805,11 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 		return sErr
 	}); err != nil {
 		t.Fatal(err)
+	}
+	// Settling the stored wait alone must not wake the parked turn. Only the
+	// recovery control below may resume it, with its original budget.
+	if _, acquired, acquireErr := turns.Acquire(ctx, k1); acquireErr != nil || acquired {
+		t.Fatalf("parked turn before recovery: acquired=%t, err=%v", acquired, acquireErr)
 	}
 	_ = headAfterPark
 	recAfterAwait, err := turncontrol.NewRecoveryResumeControl(afterSettle.RevertClock, afterSettle.TurnClock, afterSettle.MainTrackCommitIndex)

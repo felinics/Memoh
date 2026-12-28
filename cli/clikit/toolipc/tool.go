@@ -1,0 +1,213 @@
+// Package toolipc delivers a terminal's restricted tool credential and trusted
+// server target over a private local socket bound to the calling process.
+package toolipc
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	// SocketEnv names the socket inherited by the command and its children.
+	SocketEnv = "MEMOHD_TOOL_SOCKET"
+	// ExecutionIDEnv names the execution associated with the terminal.
+	// It carries no authority.
+	ExecutionIDEnv = "MEMOHD_EXECUTION_ID"
+	// CredentialPrefix prefixes raw URL-safe base64 tool credentials.
+	CredentialPrefix = "wt_"
+	// CredentialSize is the raw byte length of a restricted tool credential.
+	CredentialSize = 32
+	// Timeout bounds one local IPC exchange and tool RPC call.
+	Timeout = 5 * time.Second
+	// MaxArgs limits the argument count passed after tool.
+	MaxArgs = 64
+	// MaxArgBytes limits the combined length of arguments passed after tool.
+	MaxArgBytes = 16 << 10
+	// MaxStream limits tool stdin, stdout, and stderr payloads.
+	MaxStream = 64 << 10
+)
+
+const (
+	// Keep the socket address short even when TMPDIR is a long per-user path.
+	dirPrefix  = "/tmp/memoh-tool-"
+	socketName = "cli"
+)
+
+// ErrUnavailable reports a missing, busy, or timed-out IPC endpoint, not a
+// revoked delegation.
+var ErrUnavailable = errors.New("memoh tool: call unavailable")
+
+// ErrDenied reports that the caller is not authorized to use this terminal's
+// tool credential.
+var ErrDenied = errors.New("memoh tool: access denied")
+
+// Grant carries the trusted server origin, restricted bearer credential, and
+// public scope identifiers for one active terminal.
+type Grant struct {
+	// BaseURL is the trusted server origin (https://, or http:// on loopback).
+	BaseURL string `json:"base_url,omitzero"`
+	// Credential is the opaque bearer token formatted as wt_<rawURLBase64>.
+	Credential string `json:"credential,omitzero"`
+	// ExecutionID is the public execution TypeID bound to the terminal.
+	ExecutionID string `json:"execution_id,omitzero"`
+	// WorkspaceID is the public workspace TypeID bound to the terminal.
+	WorkspaceID string `json:"workspace_id,omitzero"`
+	// TenantID is the public tenant TypeID bound to the terminal.
+	TenantID string `json:"tenant_id,omitzero"`
+}
+
+// Handler resolves the tool grant for the process identified by PeerPID.
+// Return ErrDenied when the peer or terminal is no longer authorized.
+type Handler func(context.Context) (Grant, error)
+
+type peerKey struct{}
+
+// Valid reports whether g carries a safe server origin, a well-formed tool
+// credential, and non-empty scope identifiers without control characters.
+func (g Grant) Valid() bool {
+	return ValidBaseURL(g.BaseURL) &&
+		ValidEncodedCredential(g.Credential) &&
+		validID(g.ExecutionID) &&
+		validID(g.WorkspaceID) &&
+		validID(g.TenantID)
+}
+
+// ValidSocketPath reports whether path matches the private tool socket layout.
+func ValidSocketPath(path string) bool {
+	ok, err := filepath.Match(dirPrefix+"*/"+socketName, path)
+	return err == nil && ok
+}
+
+// ValidBaseURL reports whether raw is an HTTPS origin or a loopback HTTP origin
+// with no credentials, path, query, or fragment.
+func ValidBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return false
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || strings.ContainsAny(raw, "?#'\"\\ \t\r\n") {
+		return false
+	}
+	return u.Scheme == "https" || isLoopback(u.Hostname())
+}
+
+// ValidCredential reports whether raw is a non-zero 32-byte tool credential.
+func ValidCredential(raw []byte) bool {
+	var zero [CredentialSize]byte
+	return len(raw) == CredentialSize && subtle.ConstantTimeCompare(raw, zero[:]) != 1
+}
+
+// EncodeCredential formats raw as wt_<rawURLBase64>.
+func EncodeCredential(raw []byte) (string, bool) {
+	if !ValidCredential(raw) {
+		return "", false
+	}
+	return CredentialPrefix + base64.RawURLEncoding.EncodeToString(raw), true
+}
+
+// ValidEncodedCredential reports whether s is a canonical wt_<rawURLBase64>
+// encoding of a non-zero 32-byte tool credential.
+func ValidEncodedCredential(s string) bool {
+	encoded, ok := strings.CutPrefix(s, CredentialPrefix)
+	if !ok || len(encoded) != base64.RawURLEncoding.EncodedLen(CredentialSize) {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	return err == nil && ValidCredential(raw) && base64.RawURLEncoding.EncodeToString(raw) == encoded
+}
+
+// ValidArgs checks the argument count, total byte length, UTF-8 validity, and
+// absence of NUL bytes.
+func ValidArgs(args []string) bool {
+	if len(args) > MaxArgs {
+		return false
+	}
+	remaining := MaxArgBytes
+	for _, arg := range args {
+		if len(arg) > remaining || !utf8.ValidString(arg) || strings.IndexByte(arg, 0) >= 0 {
+			return false
+		}
+		remaining -= len(arg)
+	}
+	return true
+}
+
+// PeerPID returns the kernel-reported process ID of the connecting client
+// during a call, or zero when no trusted peer is available.
+func PeerPID(ctx context.Context) int {
+	if ctx.Err() != nil {
+		return 0
+	}
+	pid, _ := ctx.Value(peerKey{}).(int)
+	return pid
+}
+
+// Fetch requests the tool grant for the calling process from socket.
+func Fetch(ctx context.Context, socket string) (Grant, error) {
+	if !ValidSocketPath(socket) || ctx.Err() != nil {
+		return Grant{}, ErrUnavailable
+	}
+	return exchange(ctx, socket)
+}
+
+// ReadInput reads at most MaxStream bytes from stdin while respecting ctx.
+// A pipe writer may keep stdin open indefinitely; the caller does not take
+// ownership of stdin.
+func ReadInput(ctx context.Context, stdin io.Reader) ([]byte, bool) {
+	if stdin == nil {
+		return nil, false
+	}
+	input := make(chan []byte, 1)
+	go func() {
+		defer close(input)
+		data, err := io.ReadAll(io.LimitReader(stdin, MaxStream+1))
+		if err == nil && len(data) <= MaxStream {
+			input <- data
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, false
+	case data, ok := <-input:
+		return data, ok
+	}
+}
+
+// WriteStream writes all of data to w when non-empty.
+func WriteStream(w io.Writer, data []byte) bool {
+	if len(data) == 0 {
+		return true
+	}
+	n, err := w.Write(data)
+	return err == nil && n == len(data)
+}
+
+func validID(id string) bool {
+	if id == "" || len(id) > 128 || !utf8.ValidString(id) {
+		return false
+	}
+	for i := range len(id) {
+		c := id[i]
+		if c <= 0x20 || c >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Unmap().IsLoopback()
+}

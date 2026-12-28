@@ -1,5 +1,6 @@
 import {
   AgentChatService,
+  AgentStreamService,
   ChatOutcome,
   apiRetryDelay,
   createClient,
@@ -40,6 +41,7 @@ export type DirectoryItem = ListConversationsResponse['items'][number];
 type Principal = Pick<ChatSession, 'tenantId' | 'userId'>;
 
 export const chatClient = createClient(AgentChatService, portalTransport);
+export const chatStreamClient = createClient(AgentStreamService, portalTransport);
 export const directoryRefreshInterval = 15_000;
 export const firstSendWindow = 3 * directoryRefreshInterval;
 
@@ -620,7 +622,7 @@ export function useChatHistory(
         return await readForTenant(session, signal, async (options) => {
           const streamSignal = AbortSignal.any([signal, connection.signal]);
           const current = () => !streamSignal.aborted && slot === binding() && currentTenant(session);
-          const stream = observationClient.observe({ conversationId }, { ...options, signal: streamSignal });
+          const stream = chatStreamClient.observe({ conversationId }, { ...options, signal: streamSignal });
           const accept = (state: ConversationState) => {
             const query = client.getQueryState<Conversation>(queryKey);
             const base = query?.data;

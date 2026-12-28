@@ -104,6 +104,8 @@ func (s *Store) lockSessionForWrite(
 	return LockedSession{
 		Session:        session,
 		LeaseTokenHash: sess.LeaseTokenHash,
+		ActorID:        sess.ActorID,
+		ConversationID: sess.ConversationID,
 	}, nil
 }
 
@@ -708,16 +710,94 @@ func (s *Store) trySettlePendingToolsFenced(
 }
 
 func (s *Store) canSettlePendingToolsFenced(params SettlePendingToolsParams) bool {
-	return s.leaseTokenHash != "" &&
-		s.controlSource == "" &&
-		!params.AllowClosedTurn &&
-		len(params.TrailingCommits) == 0 &&
-		params.ExpectedMainTrackIndex == nil &&
-		params.ExpectedHeadIndex != nil &&
-		params.ExpectedCommitSeq != nil &&
-		*params.ExpectedCommitSeq > 0 &&
-		len(params.ExpectedPendingCalls) > 0 &&
-		!slices.ContainsFunc(params.ExpectedPendingCalls, domain.PendingToolCall.IsAwaitCall)
+	if s.leaseTokenHash == "" ||
+		s.controlSource != "" ||
+		params.AllowClosedTurn ||
+		len(params.TrailingCommits) != 0 ||
+		params.ExpectedMainTrackIndex != nil ||
+		params.ExpectedHeadIndex == nil ||
+		params.ExpectedCommitSeq == nil ||
+		*params.ExpectedCommitSeq <= 0 ||
+		len(params.ExpectedPendingCalls) == 0 ||
+		slices.ContainsFunc(params.ExpectedPendingCalls, domain.PendingToolCall.IsAwaitCall) {
+		return false
+	}
+	for _, settlement := range params.Settlements {
+		if settlement.ExpectedCall.RequiresDispatchClaim() && settlement.ExpectedCall.DispatchID != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) replaceDispatchAction(before, after domain.PendingToolCall) (bool, bool, string) {
+	source := s.dispatchSource(before, after)
+	bind := after.RequiresDispatchClaim() && before.DispatchID == "" && after.DispatchID != ""
+	clearSlot := before.RequiresDispatchClaim() && before.DispatchID != "" &&
+		(!after.RequiresDispatchClaim() || after.DispatchID != before.DispatchID)
+	return bind, clearSlot, source
+}
+
+func (s *Store) applyReplaceDispatchLocked(
+	ctx context.Context,
+	conn raw.DBTX,
+	locked LockedSession,
+	expected domain.PendingToolCall,
+	bind, clearSlot bool,
+	source string,
+) error {
+	if bind {
+		rows, bindErr := s.q.BindDispatch(ctx, conn, sqlcgen.BindDispatchParams{
+			TenantID: locked.Session.TenantID, ID: locked.Session.ID.UUID(), LeaseTokenHash: s.leaseTokenHash, DispatchSource: source,
+		})
+		if bindErr != nil {
+			return wrapStoreErr(ctx, bindErr, "failed to bind dispatch")
+		}
+		if rows != 1 {
+			return ErrTurnConflict
+		}
+		return nil
+	}
+	if clearSlot && s.leaseTokenHash != "" {
+		return s.clearDispatchLocked(ctx, conn, locked, expected)
+	}
+	return nil
+}
+
+func (s *Store) clearClaimedSettlementsLocked(ctx context.Context, conn raw.DBTX, locked LockedSession, settlements []PendingToolSettlement) error {
+	for _, settlement := range settlements {
+		if err := s.clearDispatchLocked(ctx, conn, locked, settlement.ExpectedCall); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) clearDispatchLocked(ctx context.Context, conn raw.DBTX, locked LockedSession, call domain.PendingToolCall) error {
+	if s.leaseTokenHash == "" || !call.RequiresDispatchClaim() || call.DispatchID == "" {
+		return nil
+	}
+	// finalizeCommitGroupLocked has already incremented commit_seq for this group.
+	if locked.ActorID != nil && locked.ConversationID != nil {
+		if _, err := s.q.ClaimDispatch(ctx, conn, sqlcgen.ClaimDispatchParams{
+			TenantID: locked.Session.TenantID, ID: locked.Session.ID.UUID(),
+			TurnClock: locked.Session.TurnClock, RevertClock: locked.Session.RevertClock,
+			CommitSeq: locked.Session.CommitSeq + 1,
+			OwnerID:   *locked.ActorID, ConversationID: *locked.ConversationID,
+			LeaseTokenHash: s.leaseTokenHash,
+			DispatchSource: dispatchProof(call, s.leaseTokenHash),
+		}); err != nil {
+			return wrapStoreErr(ctx, err, "failed to clear dispatch")
+		}
+		return nil
+	}
+	if _, err := s.q.BindDispatch(ctx, conn, sqlcgen.BindDispatchParams{
+		TenantID: locked.Session.TenantID, ID: locked.Session.ID.UUID(),
+		LeaseTokenHash: s.leaseTokenHash, DispatchSource: "",
+	}); err != nil {
+		return wrapStoreErr(ctx, err, "failed to clear dispatch")
+	}
+	return nil
 }
 
 func decodeExistingSessionAdmissionRow(row sqlcgen.GetExistingSessionAdmissionRow) (ExistingSessionAdmission, error) {
@@ -1297,7 +1377,9 @@ func validateReplacePendingParams(params ReplacePendingToolParams) error {
 	if err := params.NewCall.Validate(); err != nil {
 		return apperr.WrapFieldError(err, public.CodeInvalidPayload, "invalid replacement pending tool", "new_call", apperr.ViolationInvalidFormat, "replacement pending tool failed schema validation")
 	}
-	if !params.ExpectedCall.SameInvocation(params.NewCall) {
+	anchored := params.ExpectedCall.IsExecutionAwait() && (len(params.ExpectedCall.AwaitMeta) != 0 || len(params.NewCall.AwaitMeta) != 0)
+	if !params.ExpectedCall.SameInvocation(params.NewCall) ||
+		(anchored && !domain.JSONValuesEqualLossless(params.ExpectedCall.AwaitMeta, params.NewCall.AwaitMeta)) {
 		return apperr.FieldError(
 			public.CodeInvalidPayload,
 			"replacement pending tool must preserve invocation identity and payload",

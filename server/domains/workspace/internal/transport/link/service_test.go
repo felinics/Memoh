@@ -19,13 +19,13 @@ import (
 func TestOnlyAWorkspaceCredentialMayConnect(t *testing.T) {
 	t.Parallel()
 	for name, principal := range map[string]authctx.AuthContext{
-		"tenant API key with every role permission":  authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialTenantAPIKey, public.DefaultOwnerPermissions()...),
+		"tenant API key with workspace use":          authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialTenantAPIKey, public.PermUse),
 		"tenant API key holding the link permission": authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialTenantAPIKey, public.PermConnect),
-		"customer session with every permission":     authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), append(public.DefaultOwnerPermissions(), public.PermConnect)...),
+		"customer session with every permission":     authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermUse, public.PermConnect),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			edge := rpckittest.NewEdgeServer(t, linktransport.NewService(nil, nil, nil, nil, linktransport.Timing{}).RegisterPublic, rpckittest.WithStaticAuth(principal))
+			edge := rpckittest.NewEdgeServer(t, linktransport.NewService(nil, nil, nil, linktransport.Timing{}).RegisterPublic, rpckittest.WithStaticAuth(principal))
 			client := linkv1connect.NewLinkServiceClient(rpckit.NewClient(edge.Client(), edge.URL(), connecthttp.WithWebSocket()))
 			stream, err := client.Connect(t.Context())
 			if err != nil {

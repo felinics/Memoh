@@ -229,7 +229,7 @@ func (s *step) streamRequest(input []llm.InputItem, continuationID string) llm.S
 	supportsReasoning := s.profile.Model.SupportsReasoning == nil || *s.profile.Model.SupportsReasoning
 	req := llm.StreamRequest{
 		Input:                input,
-		Tools:                s.Owner.Spec.Tools,
+		Tools:                slices.Clone(s.tools),
 		SystemPrompt:         s.prompt,
 		ReasoningEffort:      s.Settings.ReasoningEffort,
 		ThinkingBudgetTokens: s.Settings.ThinkingBudgetTokens,

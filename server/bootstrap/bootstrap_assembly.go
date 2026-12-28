@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net"
 	"slices"
 	"strings"
 	"uuid"
@@ -43,6 +44,9 @@ import (
 )
 
 type coreConfigs struct {
+	role                app.Role
+	workspaceForwarding *wsspi.Forwarding
+	internalRPC         rpckit.ServerConfig
 	security            SecurityConfig
 	notifications       notifications.Config
 	llmRequests         agentsession.Config
@@ -92,7 +96,15 @@ func (fn closerFunc) Close() error {
 	return fn()
 }
 
-func newAssemblyPlanes(cfg APIConfig, deps InfraDeps) (assemblyPlanes, error) {
+func newAssemblyPlanes(cfg APIConfig, deps InfraDeps, ext Extension) (assemblyPlanes, error) {
+	if err := ext.validateRole(cfg); err != nil {
+		return assemblyPlanes{}, err
+	}
+	if ext.Role == app.RoleClientConnector {
+		// Only the connector's registrar uses the worker credential. Holder
+		// forwarding keeps the original internal RPC credential.
+		cfg.InternalRPC.SharedSecret = ext.WorkspaceOperationsServer.SharedSecret
+	}
 	pubRouter, intRouter := newAssemblyRouters(
 		cfg.InternalRPC.Enabled,
 		deps.ReadyChecks,
@@ -113,7 +125,7 @@ func newAssemblyPlanes(cfg APIConfig, deps InfraDeps) (assemblyPlanes, error) {
 	}, nil
 }
 
-func buildAssembly(core coreAssembly, planes assemblyPlanes, siteMod *site.Module, deps InfraDeps) *Assembly {
+func buildAssembly(core coreAssembly, planes assemblyPlanes, deps InfraDeps) *Assembly {
 	return &Assembly{
 		Container:         core.container,
 		PublicRouter:      planes.publicRouter,
@@ -126,7 +138,6 @@ func buildAssembly(core coreAssembly, planes assemblyPlanes, siteMod *site.Modul
 		BreakerRegistry:   core.breakerRegistry,
 		LocaleMatcher:     core.localeMatcher,
 		CursorSealer:      core.cursorSealer,
-		Site:              siteMod,
 		IAM:               core.iam,
 		Notifications:     core.notifications,
 		AgentSession:      core.agentSession,
@@ -167,16 +178,64 @@ func newAssemblyRegistrars(
 
 	var internalReg *rpckit.ServiceRegistrar
 	if cfg.InternalRPC.Enabled {
-		internalOTel, intErr := rpckit.NewOTelInterceptor(true, internalOTelOptions(mp, tp)...)
-		if intErr != nil {
-			return nil, nil, fmt.Errorf("bootstrap: create internal OTel interceptor: %w", intErr)
-		}
-		internalReg = rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
-		internalReg.SetOTelInterceptor(internalOTel)
-		internalReg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(cfg.InternalRPC.SharedSecret))
-		applyRegistrarMaxBodyBytes(internalReg, cfg.InternalRPC.HTTP.MaxBodyBytes)
+		internalReg, err = newInternalRegistrar(cfg.InternalRPC, mp, tp)
 	}
-	return publicReg, internalReg, nil
+	return publicReg, internalReg, err
+}
+
+func configurePublicAuth(iamMod *iam.Module, reg *rpckit.ServiceRegistrar, captcha *CaptchaExtension) error {
+	if err := iamMod.ValidatePrimaryAuth(); err != nil {
+		return err
+	}
+	if captcha == nil {
+		return nil
+	}
+	if captcha.Verifier == nil || captcha.Providers == nil {
+		return errors.New("bootstrap: Overlay.Captcha requires both Verifier and Providers")
+	}
+	reg.SetCaptchaVerifier(captcha.Verifier)
+	return nil
+}
+
+func newInternalRegistrar(cfg rpckit.ServerConfig, mp metric.MeterProvider, tp trace.TracerProvider) (*rpckit.ServiceRegistrar, error) {
+	otel, err := rpckit.NewOTelInterceptor(true, internalOTelOptions(mp, tp)...)
+	if err != nil {
+		return nil, fmt.Errorf("bootstrap: create internal OTel interceptor: %w", err)
+	}
+	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
+	reg.SetOTelInterceptor(otel)
+	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(cfg.SharedSecret))
+	applyRegistrarMaxBodyBytes(reg, cfg.HTTP.MaxBodyBytes)
+	return reg, nil
+}
+
+func (a *Assembly) startWorkspace(cfg rpckit.ServerConfig, deps InfraDeps) error {
+	if listener := a.Workspace.InternalListener(); listener != nil {
+		server, err := newWorkspaceServer(cfg, deps, a.Workspace, listener)
+		if err != nil {
+			return err
+		}
+		a.workspaceServer = server
+	}
+	return nil
+}
+
+// The host's pre-bound listener serves only holder RPCs. Event ingress and
+// reflection retain their original address, transport and trust set.
+func newWorkspaceServer(cfg rpckit.ServerConfig, deps InfraDeps, mod *workspace.Module, listener net.Listener) (*httpkit.ManagedServer, error) {
+	reg, err := newInternalRegistrar(cfg, deps.MeterProvider, deps.TracerProvider)
+	if err != nil {
+		return nil, err
+	}
+	router := mod.ForwardingHandler(reg)
+	if err = reg.ValidateAllAnnotated(); err != nil {
+		return nil, err
+	}
+	httpCfg := cfg.HTTP
+	httpCfg.Addr = listener.Addr().String()
+	httpCfg.GRPCReflectionEnabled = false
+	handler := httpkit.InternalEdgeMiddleware(router, deps.Logger)
+	return &httpkit.ManagedServer{Name: "workspace_forwarding", Config: httpCfg, Listener: listener, Server: httpkit.NewHTTPServer(httpCfg, handler, false)}, nil
 }
 
 func applyRegistrarMaxBodyBytes(reg *rpckit.ServiceRegistrar, maxBodyBytes int64) {
@@ -239,8 +298,9 @@ func resolveOptionalCursorSealer(cfgs coreConfigs, deps InfraDeps) (*pagination.
 	return resolveCursorSealer(cfgs.security, deps)
 }
 
-func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *pagination.Sealer, ext sessionspi.Extension) (*agentsession.Module, error) {
+func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *pagination.Sealer, ext sessionspi.Extension, workspaceMod *workspace.Module) (*agentsession.Module, error) {
 	sessionDeps := agentsession.Dependencies{
+		Role:           cfgs.role,
 		Pool:           deps.Pool,
 		CursorSealer:   cursorSealer,
 		MeterProvider:  deps.MeterProvider,
@@ -253,7 +313,11 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 	if deps.AgentWakeup != nil {
 		sessionDeps.WakeupConfig = *deps.AgentWakeup
 	}
-	return assembleAgentSession(cfgs.llmRequests, sessionDeps, nil, deps.DisableAgentWakeup)
+	disableWakeup := cfgs.role == app.RoleClientConnector || deps.DisableAgentWakeup
+	if !disableWakeup && deps.Pool != nil && deps.Redis.Enabled() {
+		sessionDeps.CheckWorkspaceBinding = workspaceMod.CheckWorkspaceBinding
+	}
+	return assembleAgentSession(cfgs.llmRequests, sessionDeps, nil, disableWakeup)
 }
 
 // wakeupConfigForValidation fills omitted zero defaults while preserving negative
@@ -319,13 +383,6 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	if err != nil {
 		return coreAssembly{}, Overlay{}, err
 	}
-	var sessionMod *agentsession.Module
-	if !cfgs.includeWorkers {
-		sessionMod, err = buildAgentSession(cfgs, deps, cursorSealer, ext.AgentSession)
-		if err != nil {
-			return coreAssembly{}, Overlay{}, err
-		}
-	}
 	infra := resolveCoreInfra(deps)
 	txPublisher, publisher := initCoreEventPublisher(deps)
 	flagReg, ownsFlagReg, flagStore, flagEval, err := initCoreFlags(cfgs, deps)
@@ -334,8 +391,8 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	}
 	breakerReg, ownsBreakerReg := initCoreBreakers(deps, flagEval)
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
-	notifMod, workspaceMod, iamMod, overlay, closeIAMAvatarStorage, err := buildCoreDomainModules(
-		cfgs, deps, ext, infra, publisher, flagReg, flagStore, flagEval, breakerReg, localeMatcher, cursorSealer, sessionMod,
+	notifMod, workspaceMod, sessionMod, iamMod, overlay, closeIAMAvatarStorage, err := buildCoreDomainModules(
+		cfgs, deps, ext, infra, publisher, flagReg, flagStore, flagEval, breakerReg, localeMatcher, cursorSealer,
 	)
 	if err != nil {
 		return coreAssembly{}, Overlay{}, err
@@ -369,24 +426,33 @@ func buildCoreDomainModules(
 	breakerReg *circuitbreaker.Registry,
 	localeMatcher *i18n.Matcher,
 	cursorSealer *pagination.Sealer,
-	sessionMod *agentsession.Module,
-) (*notifications.Module, *workspace.Module, *iam.Module, Overlay, func() error, error) {
+) (*notifications.Module, *workspace.Module, *agentsession.Module, *iam.Module, Overlay, func() error, error) {
 	liveIAM := &liveIAMPort{}
 	iamAvatarStorage, closeIAMAvatarStorage, err := resolveIAMAvatarStorage(cfgs.iam, deps)
 	if err != nil {
-		return nil, nil, nil, Overlay{}, nil, err
+		return nil, nil, nil, nil, Overlay{}, nil, err
 	}
 	notifMod := notifications.New(cfgs.notifications, notifications.Dependencies{
 		Pool: deps.Pool, WorkerPool: deps.WorkerPool, LocaleMatcher: localeMatcher, CursorSealer: cursorSealer,
 		MeterProvider: deps.MeterProvider, Logger: deps.Logger, Now: deps.Now,
 		Users: liveIAM, Tenants: liveIAM, Extension: ext.Notifications,
 	})
-	workspaceMod, err := resolveWorkspaceModule(cfgs, deps, infra.systemReader, liveIAM, publisher, flagEval, cursorSealer)
+	var workspaceMod *workspace.Module
+	var sessionMod *agentsession.Module
+	if !cfgs.includeWorkers {
+		workspaceMod, err = resolveWorkspaceModule(cfgs, deps, liveIAM, publisher, flagEval, cursorSealer)
+	}
+	if err == nil && workspaceMod != nil {
+		sessionMod, err = buildAgentSession(cfgs, deps, cursorSealer, ext.AgentSession, workspaceMod)
+		if err != nil {
+			err = errors.Join(err, workspaceMod.Close())
+		}
+	}
 	if err != nil {
 		if closeIAMAvatarStorage != nil {
 			_ = closeIAMAvatarStorage()
 		}
-		return nil, nil, nil, Overlay{}, nil, err
+		return nil, nil, nil, nil, Overlay{}, nil, err
 	}
 	overlay := resolveCoreExtension(ext, CoreRuntime{
 		Pool: deps.Pool, SystemReader: infra.systemReader, GlobalReader: infra.globalReader,
@@ -398,14 +464,23 @@ func buildCoreDomainModules(
 		MeterProvider: deps.MeterProvider, TracerProvider: deps.TracerProvider, Logger: deps.Logger,
 		Now: deps.Now, IsDev: IsDevEnv(cfgs.env),
 	})
-	iamMod := buildIAMModule(cfgs.iam, cfgs.includeWorkers, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, sessionMod, workspaceMod, overlay)
+	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, sessionMod, workspaceMod, overlay)
 	liveIAM.mod = iamMod
-	return notifMod, workspaceMod, iamMod, overlay, closeIAMAvatarStorage, nil
+	return notifMod, workspaceMod, sessionMod, iamMod, overlay, closeIAMAvatarStorage, nil
 }
 
 // Both roles need publisher topology, but only a worker registers consumers.
 func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher *events.TxPublisher) error {
 	if cfgs.includeWorkers {
+		// Relay execution notifications without running turns on the shared worker.
+		var wakeupCfg agentsession.WakeupConfig
+		if deps.AgentWakeup != nil {
+			wakeupCfg = *deps.AgentWakeup
+		}
+		core.container.Add(agentsession.NewExecutionWaitSubscriber(agentsession.Dependencies{
+			Pool:         deps.Pool,
+			WakeupConfig: wakeupCfg,
+		}))
 		var err error
 		core.subscribers, core.workers, err = wireSubscribersAndWorkers(deps, core.container)
 		if err != nil {
@@ -417,24 +492,19 @@ func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher
 }
 
 // Retention needs a worker pool for both the system read and the tenant delete.
-// The API owns the daemon connections and never lends its pool to cleanup.
-func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, systemReader db.SystemReadRunner, tenants wsspi.TenantReader, publisher events.Publisher, flagEval flags.Evaluator, cursorSealer *pagination.Sealer) (*workspace.Module, error) {
-	if cfgs.includeWorkers {
-		maintenance := workspace.Dependencies{Logger: deps.Logger, Now: deps.Now}
-		if deps.WorkerPool != nil {
-			maintenance.TenantTx = deps.WorkerPool
-			maintenance.SystemReader = systemReader
-		}
-		return workspace.New(cfgs.workspace, maintenance), nil
-	}
-	keyring, err := cfgs.security.WorkspaceProcessRef.BuildKeyring()
+// Only the API can settle unclaimed registrations and publish their results.
+func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.TenantReader, publisher events.Publisher, flagEval flags.Evaluator, cursorSealer *pagination.Sealer) (*workspace.Module, error) {
+	keyring, err := cfgs.security.WorkspaceForwarding.BuildKeyring()
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: build workspace keyring: %w", err)
+		return nil, fmt.Errorf("bootstrap: build workspace forwarding keyring: %w", err)
 	}
 	return workspace.New(cfgs.workspace, workspace.Dependencies{
-		Pool: deps.Pool, Tenants: tenants, CredentialEnvironment: cfgs.iam.CredentialEnvironment, Events: publisher,
+		Role:       cfgs.role,
+		Forwarding: cfgs.workspaceForwarding, Redis: deps.Redis, Workload: cfgs.internalRPC.SharedSecret,
+		Pool: deps.Pool, Tenants: tenants,
+		CredentialEnvironment: cfgs.iam.CredentialEnvironment, Events: publisher,
 		Keyring: keyring, CursorSealer: cursorSealer, Flags: flagEval, Logger: deps.Logger, Now: deps.Now,
-	}), nil
+	})
 }
 
 func bindPublisherTopology(
@@ -653,7 +723,6 @@ func resolveIAMAvatarStorage(cfg iam.Config, deps InfraDeps) (storage.Store, fun
 
 func buildIAMModule(
 	cfg iam.Config,
-	includeWorkers bool,
 	deps InfraDeps,
 	infra coreInfra,
 	avatarStorage storage.Store,
@@ -673,16 +742,9 @@ func buildIAMModule(
 	if sessionMod != nil {
 		roleContainer.Add(sessionMod)
 	}
-	memberRemovalHooks := make([]iamspi.MemberRemovalHook, 0, len(overlay.IAM.MemberRemovalHooks)+1)
 	if workspaceMod != nil {
 		roleContainer.Add(workspaceMod)
-		if !includeWorkers {
-			if hook := workspaceMod.MemberRemovalHook(); hook != nil {
-				memberRemovalHooks = append(memberRemovalHooks, iamspi.MemberRemovalHook(hook))
-			}
-		}
 	}
-	memberRemovalHooks = append(memberRemovalHooks, overlay.IAM.MemberRemovalHooks...)
 	roleContainer.Add(overlay.Modules...)
 
 	contributors := make([]iamspi.PermissionContributor, 0, len(overlay.IAM.PermissionContributors)+1)
@@ -691,7 +753,6 @@ func buildIAMModule(
 
 	iamExt := overlay.IAM
 	iamExt.PermissionContributors = contributors
-	iamExt.MemberRemovalHooks = memberRemovalHooks
 
 	return iam.New(cfg, iam.Dependencies{
 		Pool:           deps.Pool,

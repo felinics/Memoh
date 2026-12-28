@@ -8,10 +8,10 @@ import {
   useNavigate,
   type AnyRoute,
 } from '@tanstack/react-router';
-import { Suspense, useContext, useEffect, useRef, type ReactNode } from 'react';
+import { Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChatSessions } from '#features/chat/ChatSessions';
 import { hasFeatureRoleAccess, type FeatureRoleGate } from '#shared/auth/capabilities';
-import { usePortalAccess, useSiteMetaQuery } from '#shared/auth/useAuth';
+import { usePortalAccess, useSiteMetaQuery, useWorkspaceSession } from '#shared/auth/useAuth';
 import {
   DEFAULT_SETTINGS_SECTION,
   PORTAL_ROUTE_PATHS,
@@ -22,7 +22,9 @@ import {
 } from '#shared/deeplink/catalog';
 import { useOptionalPortalLocation } from '#shared/deeplink/routerLocation';
 import { useMessages } from '#shared/i18n';
-import { useActiveTenantUserId } from '#shared/session/tenantStore';
+import { useActiveTenantUserId, type ScopedTenantRecord } from '#shared/session/tenantStore';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
+import { SectionErrorBoundary } from '#shared/ui/SectionErrorBoundary';
 import { lazyPanel } from '#shared/ui/lazyPanel';
 import { PortalEmbeddedRouteError } from './PortalRouteError';
 
@@ -52,6 +54,9 @@ export const LazyHomePage = lazyPanel(() =>
   import('#features/home/HomePage').then((mod) => ({ default: mod.HomePage })),
 );
 const LazyChatPage = lazyPanel(() => import('#features/chat/ChatPage').then((mod) => ({ default: mod.ChatPage })));
+const LazyWorkspacePage = lazyPanel(() =>
+  import('#features/workspace/WorkspacePage').then((mod) => ({ default: mod.WorkspacePage })),
+);
 export const LazyNotificationsPage = lazyPanel(() =>
   import('#features/notifications/NotificationsPage').then((mod) => ({ default: mod.NotificationsPage })),
 );
@@ -173,6 +178,36 @@ export function createChatRoute<TParentRoute extends AnyRoute>(getParentRoute: (
     component: ChatRouteContent,
     errorComponent: PortalEmbeddedRouteError,
   });
+}
+
+function WorkspaceRouteContent() {
+  const access = usePortalAccess();
+  const { activeTenantId: tenantId } = access;
+  const { eligible, allowed, current, userId, error, canPause } = useWorkspaceSession(access);
+  const [screen, setScreen] = useState<ScopedTenantRecord | null>(null);
+  if (access.isPending || (eligible && current.isPending)) return <RouteFallback />;
+  const failure = error && { error, onRetry: () => void current.refetch(), retrying: current.isFetching };
+  // Only an already mounted screen can survive a failed access check, never a new visit.
+  const paused = canPause && screen?.tenantId === tenantId && screen.userId === userId;
+  if (eligible && failure && !paused) return <QueryErrorState {...failure} />;
+  if ((!allowed && !paused) || !tenantId || !userId) return <Navigate to="/" replace />;
+  return (
+    <SectionErrorBoundary featureName="workspace" resetKey={tenantId}>
+      <LazyRoute>
+        <LazyWorkspacePage
+          key={`${userId}:${tenantId}`}
+          tenantId={tenantId}
+          userId={userId}
+          onScreenChange={setScreen}
+          accessError={failure}
+        />
+      </LazyRoute>
+    </SectionErrorBoundary>
+  );
+}
+
+export function createWorkspaceRoute<TParentRoute extends AnyRoute>(getParentRoute: () => TParentRoute) {
+  return createRoute({ getParentRoute, path: PORTAL_ROUTE_PATHS.workspace, component: WorkspaceRouteContent });
 }
 
 export function PortalNotFound() {

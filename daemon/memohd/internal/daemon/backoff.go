@@ -12,9 +12,6 @@ const (
 	// stableAfter is how many redial delays a connection must last to count
 	// as accepted by the server.
 	stableAfter = 10
-	// maxReportedEvents bounds the pending and, separately, the quarantined
-	// events in one Hello, because the server refuses an oversized one.
-	maxReportedEvents = 10_000
 )
 
 // backoff doubles the wait after every attempt up to maxRetryDelay, and

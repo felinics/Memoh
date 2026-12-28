@@ -2,6 +2,7 @@ import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   AgentChatService,
   AgentObservationService,
+  AgentStreamService,
   ChatOutcome,
   ConversationStateSchema,
   ConversationSummarySchema,
@@ -13,7 +14,14 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { observationClient } from '#shared/api/clients';
 import { setActiveTenantId } from '#shared/session/tenantStore';
-import { chatClient, chatConversationsKey, useChatHistory, type ChatSession, type DirectoryItem } from './chatHistory';
+import {
+  chatClient,
+  chatConversationsKey,
+  chatStreamClient,
+  useChatHistory,
+  type ChatSession,
+  type DirectoryItem,
+} from './chatHistory';
 
 const session: ChatSession = {
   tenantId: 'tenant',
@@ -62,10 +70,10 @@ function confirm(state: State) {
 }
 
 function observe(...frames: (State | Promise<State>)[]) {
-  return vi.spyOn(observationClient, 'observe').mockImplementation(async function* ({ conversationId }, options) {
+  return vi.spyOn(chatStreamClient, 'observe').mockImplementation(async function* ({ conversationId }, options) {
     for (const frame of frames) {
       yield Promise.resolve(frame).then((value) =>
-        create(AgentObservationService.method.observe.output, { state: { conversationId, turnClock: 1n, ...value } }),
+        create(AgentStreamService.method.observe.output, { state: { conversationId, turnClock: 1n, ...value } }),
       );
     }
     const signal = options?.signal;

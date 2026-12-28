@@ -7,7 +7,6 @@ package sqlcgen
 
 import (
 	"context"
-	"time"
 
 	"uuid"
 )
@@ -101,8 +100,8 @@ func (q *Queries) GetInstallationID(ctx context.Context, db DBTX) (uuid.UUID, er
 }
 
 const insertDaemonInstance = `-- name: InsertDaemonInstance :exec
-INSERT INTO public.ws_daemon_instances (tenant_id, workspace_id, instance_id, boot_sequence, created_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO public.ws_daemon_instances (tenant_id, workspace_id, instance_id, boot_sequence)
+VALUES ($1, $2, $3, $4)
 `
 
 type InsertDaemonInstanceParams struct {
@@ -110,7 +109,6 @@ type InsertDaemonInstanceParams struct {
 	WorkspaceID  uuid.UUID
 	InstanceID   string
 	BootSequence int64
-	CreatedAt    time.Time
 }
 
 func (q *Queries) InsertDaemonInstance(ctx context.Context, db DBTX, arg InsertDaemonInstanceParams) error {
@@ -119,13 +117,12 @@ func (q *Queries) InsertDaemonInstance(ctx context.Context, db DBTX, arg InsertD
 		arg.WorkspaceID,
 		arg.InstanceID,
 		arg.BootSequence,
-		arg.CreatedAt,
 	)
 	return err
 }
 
 const lockWorkspaceRuntime = `-- name: LockWorkspaceRuntime :one
-SELECT tenant_id, workspace_id, current_instance_id, epoch_counter, connection_generation
+SELECT current_instance_id, connection_generation
 FROM public.ws_workspace_runtime
 WHERE tenant_id = $1 AND workspace_id = $2
 FOR UPDATE
@@ -136,16 +133,15 @@ type LockWorkspaceRuntimeParams struct {
 	WorkspaceID uuid.UUID
 }
 
-func (q *Queries) LockWorkspaceRuntime(ctx context.Context, db DBTX, arg LockWorkspaceRuntimeParams) (WsWorkspaceRuntime, error) {
+type LockWorkspaceRuntimeRow struct {
+	CurrentInstanceID    *string
+	ConnectionGeneration int64
+}
+
+func (q *Queries) LockWorkspaceRuntime(ctx context.Context, db DBTX, arg LockWorkspaceRuntimeParams) (LockWorkspaceRuntimeRow, error) {
 	row := db.QueryRow(ctx, lockWorkspaceRuntime, arg.TenantID, arg.WorkspaceID)
-	var i WsWorkspaceRuntime
-	err := row.Scan(
-		&i.TenantID,
-		&i.WorkspaceID,
-		&i.CurrentInstanceID,
-		&i.EpochCounter,
-		&i.ConnectionGeneration,
-	)
+	var i LockWorkspaceRuntimeRow
+	err := row.Scan(&i.CurrentInstanceID, &i.ConnectionGeneration)
 	return i, err
 }
 

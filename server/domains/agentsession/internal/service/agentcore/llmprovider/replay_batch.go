@@ -187,6 +187,12 @@ func checkSnapshot(open map[string]toolSlot, r domain.CommitRecord, p domain.Pen
 		}
 		return replayErr(r, errors.New("commit group contains multiple tool batches"))
 	}
+	// Later snapshots must preserve the dispatch, not just the unbound model call.
+	for _, call := range p.Calls {
+		slot := open[call.InstanceID]
+		slot.call = call
+		open[call.InstanceID] = slot
+	}
 	return nil
 }
 

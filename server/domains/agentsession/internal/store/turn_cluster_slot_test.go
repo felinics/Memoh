@@ -159,6 +159,7 @@ func TestAllLuaScriptsPassRueidisClusterSlotCheck(t *testing.T) {
 		{name: "renew", script: renew, suffixes: renewSuffixes([]string{"m1", "m2"})},
 		{name: "renewSnapshot", script: renew, suffixes: []string{":receipt:m1", ":stream:m1", ":system-receipt:m2"}},
 		{name: "verify", script: verify},
+		{name: "turnLease", script: turnLease},
 		{name: "verifyRunning", script: verifyRunning},
 		{name: "verifyDispatch", script: verifyDispatch},
 		{name: "readStreamTail", script: readStreamTail, suffixes: []string{":receipt:m1", ":stream:m1"}},
@@ -173,6 +174,10 @@ func TestAllLuaScriptsPassRueidisClusterSlotCheck(t *testing.T) {
 		{name: "readFrames", script: readFrames, suffixes: []string{":receipt:m1", ":stream:m1"}},
 		{name: "claimDueRecovery", script: claimDueRecovery},
 		{name: "verifyRecoveryClaim", script: verifyRecoveryClaim},
+		{name: "releaseStaleWake", script: releaseStaleWake},
+		{name: "parkExecution", script: parkExecution, suffixes: []string{":receipt:m1", ":stream:m1"}},
+		{name: "reserveExecutionWait", script: reserveExecutionWait},
+		{name: "releaseExecutionWait", script: releaseExecutionWait, suffixes: []string{":receipt:m1", ":stream:m1"}},
 		{name: "applyRecoveryClaim", script: applyRecoveryClaim, suffixes: recoveryApplySuffixes(
 			RecoveryClaim{Current: "m1", Pending: []TurnControl{{MessageID: "m2"}}},
 			&TurnControl{Scope: ScopeSystem, MessageID: "m1"},

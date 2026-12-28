@@ -2,7 +2,7 @@ import type { SiteCapabilities } from '@memoh/api-sdk';
 import { IconButton, Tooltip, cn, useIsMobileViewport, type ModalShellMobileView } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Menu as MenuIcon, MessageCircle, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { Menu as MenuIcon, MessageCircle, PanelLeftClose, PanelLeftOpen, SquareTerminal, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { toast } from 'sonner';
 import memohLogoUrl from '#assets/memoh-logo.svg';
@@ -19,6 +19,7 @@ import {
   usePortalAccess,
   useSwitchTenant,
   useUnreadCountQuery,
+  useWorkspaceSession,
 } from '#shared/auth/useAuth';
 import {
   DEFAULT_SETTINGS_SECTION,
@@ -154,6 +155,7 @@ export function AppShellFrame({
 
   const access = usePortalAccess();
   const { capabilities, tenants, activeTenantId, currentRole } = access;
+  const workspace = useWorkspaceSession(access);
   const meQuery = useMeQuery();
   const unreadQuery = useUnreadCountQuery();
   const switchTenant = useSwitchTenant();
@@ -394,6 +396,22 @@ export function AppShellFrame({
             >
               <MessageCircle size={17} aria-hidden="true" />
               {!isNarrow && <span data-sentry-unmask="">{m.chat_nav_label()}</span>}
+            </Link>
+          )}
+          {workspace.allowed && (
+            <Link
+              to={PORTAL_ROUTE_PATHS.workspace}
+              onClick={() => setMobileNavPath(null)}
+              aria-label={m.workspace_terminal()}
+              title={isNarrow ? m.workspace_terminal() : undefined}
+              className={cn(
+                'flex h-9 items-center gap-2.5 rounded-item px-2.5 text-[14px] hover:bg-rail-hover focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
+                isNarrow && 'justify-center',
+              )}
+              activeProps={{ className: 'bg-rail-selected text-ink' }}
+            >
+              <SquareTerminal size={17} aria-hidden="true" />
+              {!isNarrow && <span data-sentry-unmask="">{m.workspace_terminal()}</span>}
             </Link>
           )}
           {chats && !isNarrow && mobile === isMobileDrawer && (

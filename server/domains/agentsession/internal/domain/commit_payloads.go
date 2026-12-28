@@ -142,17 +142,19 @@ type CompletedToolPayload struct {
 	SettlementKind ToolSettlementKind `json:"settlement_kind,omitzero"`
 }
 
-// TerminalExitedPayload holds a Work.Event.TerminalExited process wakeup payload.
-type TerminalExitedPayload struct {
-	// TerminalID identifies the exited background terminal session.
-	TerminalID string `json:"terminal_id"`
-	// Status optionally classifies termination status (e.g. "exited", "killed", "failed").
+// ExecutionUpdatedPayload records an update to an execution, not necessarily an exit.
+type ExecutionUpdatedPayload struct {
+	// WorkspaceID scopes the update to the original workspace.
+	WorkspaceID string `json:"workspace_id"`
+	// ExecutionID identifies the attempt to recheck.
+	ExecutionID string `json:"execution_id"`
+	// Status optionally records the observed execution phase.
 	Status string `json:"status,omitzero"`
-	// ExitCode optionally records the process exit code when available.
+	// ExitCode is present only for a confirmed exit with a known code.
 	ExitCode *int32 `json:"exit_code,omitzero"`
-	// Output optionally carries bounded tail output from the exited terminal.
+	// Output optionally carries bounded process output.
 	Output string `json:"output,omitzero"`
-	// Metadata optionally preserves auxiliary terminal exit metadata.
+	// Metadata optionally preserves additional result information.
 	Metadata jsontext.Value `json:"metadata,omitzero"`
 }
 
@@ -227,6 +229,9 @@ type LlmSettingsSnapshotPayload struct {
 type PendingToolsSnapshotPayload struct {
 	// Calls lists all active pending tool and await calls in deterministic order.
 	Calls []PendingToolCall `json:"calls"`
+	// DispatchProof binds this snapshot's new dispatch to its issuing lease
+	// when the source key is reserved for execution lookup.
+	DispatchProof string `json:"dispatch_proof,omitzero"`
 }
 
 // AskUserAnswer records a resolved answer or explicit dismissal on an AskUserEntry.
@@ -632,19 +637,22 @@ func (p CompletedToolPayload) Validate() error {
 func (CompletedToolPayload) sealedCommitPayload() {}
 
 // CommitType returns CommitTypeWorkEvent.
-func (TerminalExitedPayload) CommitType() CommitType { return CommitTypeWorkEvent }
+func (ExecutionUpdatedPayload) CommitType() CommitType { return CommitTypeWorkEvent }
 
-// PayloadType returns PayloadTypeTerminalExited.
-func (TerminalExitedPayload) PayloadType() string { return PayloadTypeTerminalExited }
+// PayloadType returns PayloadTypeExecutionUpdated.
+func (ExecutionUpdatedPayload) PayloadType() string { return PayloadTypeExecutionUpdated }
 
-// Validate ensures TerminalID is non-empty and Metadata is valid JSON.
-func (p TerminalExitedPayload) Validate() error {
-	if strings.TrimSpace(p.TerminalID) == "" {
-		return errors.New("agentcore: terminal_exited terminal_id must not be empty")
+// Validate checks the execution reference and any reported exit code.
+func (p ExecutionUpdatedPayload) Validate() error {
+	if strings.TrimSpace(p.WorkspaceID) == "" || strings.TrimSpace(p.ExecutionID) == "" {
+		return errors.New("agentcore: execution update requires workspace_id and execution_id")
 	}
-	return validateOptionalJSON("terminal_exited.metadata", p.Metadata)
+	if p.ExitCode != nil && p.Status != "finished" {
+		return errors.New("agentcore: only a finished execution may have an exit_code")
+	}
+	return validateOptionalJSON("execution_updated.metadata", p.Metadata)
 }
-func (TerminalExitedPayload) sealedCommitPayload() {}
+func (ExecutionUpdatedPayload) sealedCommitPayload() {}
 
 // CommitType returns CommitTypeWorkEvent.
 func (DynamicEventObservedPayload) CommitType() CommitType { return CommitTypeWorkEvent }
@@ -823,15 +831,33 @@ func (PendingToolsSnapshotPayload) PayloadType() string {
 	return string(CommitTypeSnapshotPendingTools)
 }
 
-// Validate checks every pending tool entry and rejects duplicate CallIDs,
-// duplicate InstanceIDs, and duplicate non-nil OutputIndex values.
+// RequiresDispatchClaim identifies mutating tools whose one-shot send eligibility
+// must be consumed atomically from the session's pending dispatch slot.
+func (c PendingToolCall) RequiresDispatchClaim() bool {
+	switch c.Kind {
+	case PendingCallKindApplyPatch, PendingCallKindStartExecution, PendingCallKindWriteStdin, PendingCallKindStopExecution:
+		return true
+	default:
+		return false
+	}
+}
+
+// Validate checks call identities and allows only one bound call to occupy
+// the session's send slot. Unbound siblings do not compete for it.
 func (p PendingToolsSnapshotPayload) Validate() error {
 	seenCallIDs := make(map[string]struct{}, len(p.Calls))
 	seenInstanceIDs := make(map[string]struct{}, len(p.Calls))
 	seenOutputIndexes := make(map[int]struct{}, len(p.Calls))
+	var hasBoundDispatch bool
 	for _, call := range p.Calls {
 		if err := call.Validate(); err != nil {
 			return err
+		}
+		if call.RequiresDispatchClaim() && call.DispatchID != "" {
+			if hasBoundDispatch {
+				return errors.New("agentcore: only one pending dispatch can require a send claim at a time")
+			}
+			hasBoundDispatch = true
 		}
 		if _, dup := seenCallIDs[call.CallID]; dup {
 			return fmt.Errorf("agentcore: duplicate pending tool call_id %q", call.CallID)
@@ -1075,7 +1101,7 @@ func registerLifecycleAndBoundaryPayloads(reg *payloadCodecRegistry) {
 
 func registerWorkSnapshotAndLogPayloads(reg *payloadCodecRegistry) {
 	registerPayload[CompletedToolPayload](reg)
-	registerPayload[TerminalExitedPayload](reg)
+	registerPayload[ExecutionUpdatedPayload](reg)
 	registerPayload[DynamicEventObservedPayload](reg)
 	registerPayload[AwaitTimedOutPayload](reg)
 	registerPayload[ReasoningPayload](reg)

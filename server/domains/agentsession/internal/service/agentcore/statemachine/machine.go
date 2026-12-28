@@ -49,15 +49,21 @@ func (m *machine) Resume(ctx context.Context, reason domain.ResumeReason) (int64
 	}
 	state := s.State
 	merged := domain.MergeResumeReason(state.ResumeReason, reason)
-	if state.Stage == domain.StateStageAwaitPending || (state.Stage == domain.StateStageResuming && merged == state.ResumeReason) {
+	if state.Stage == domain.StateStageResuming && merged == state.ResumeReason {
 		return s.Session.HeadCommitIndex, nil
 	}
 	if !state.CanResume(merged) {
 		return 0, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot resume from this execution position")
 	}
-	calls := slices.DeleteFunc(slices.Clone(state.PendingCalls), domain.PendingToolCall.IsAwaitCall)
+	calls := slices.DeleteFunc(slices.Clone(state.PendingCalls), func(call domain.PendingToolCall) bool {
+		return call.DispatchID != "" || call.IsAwaitCall()
+	})
 	if len(calls) != len(state.PendingCalls) {
-		// Resume cannot share a group with an outstanding wait.
+		// A reserved start can already have run. Only recovery may discard
+		// unbound siblings, without appending a Resume over the reservation.
+		if reason != domain.ResumeReasonRecovery {
+			return 0, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot resume with pending executions")
+		}
 		return s.Cancel(ctx, calls, nil)
 	}
 	return s.Cancel(ctx, calls, []store.CommitInput{{Payload: domain.ResumePayload{Reason: merged}}})

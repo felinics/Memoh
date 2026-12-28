@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"uuid"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/db/migrations"
@@ -376,16 +375,15 @@ func TestEmbeddedAwaitReaderRequiresCompleteVisibility(t *testing.T) {
 	}
 }
 
-func TestWorkspaceRetentionUsesDedicatedWorkerPool(t *testing.T) {
+func TestWorkersNeverRunTerminalJobs(t *testing.T) {
 	t.Parallel()
 	dbtest.RequirePostgres(t)
-	ctx := t.Context()
 	database := ossRuntimeCluster.NewDatabase(t)
 	deps := &ossRuntimeDeps{pool: database.OpenRolePool(t, dbtest.RoleAppTenant, 2)}
 	cfg := defaultOSSConfig()
 	cfg.Security.SecretKey = config.NewSecret("self-hosted-test-master-secret-32-chars")
 	cfg.DB = database.PoolConfig(dbtest.RoleAppTenant, 2)
-	const retention = "workspace.terminal.retention"
+	const retention = "workspace.execution.retention"
 	assemble := func() *bootstrap.WorkerAssembly {
 		t.Helper()
 		api, err := assembleOSSAPIAssembly(cfg, nil, deps)
@@ -398,7 +396,7 @@ func TestWorkspaceRetentionUsesDedicatedWorkerPool(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = workers.Close() })
-		if slices.Contains(workers.Registry.Kinds(), "workspace.terminal.spawn") {
+		if slices.Contains(workers.Registry.Kinds(), "workspace.execution.spawn") {
 			t.Fatal("a background worker could start a command")
 		}
 		return workers
@@ -409,42 +407,8 @@ func TestWorkspaceRetentionUsesDedicatedWorkerPool(t *testing.T) {
 
 	cfg.WorkerDB = database.PoolConfig(dbtest.RoleWorker, 2)
 	deps.workerPool = database.OpenRolePool(t, dbtest.RoleWorker, 2)
-	workers := assemble()
-	// The API pool must not be needed for the scan or the tenant delete.
-	deps.pool.Close()
-	conn := database.OpenConn(t, dbtest.RoleAppTenant)
-	tenant := uuid.NewV7()
-	beginTenant := func() {
-		t.Helper()
-		if _, err := conn.Exec(ctx, `BEGIN`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenant.String()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	beginTenant()
-	id := uuid.NewV7()
-	if _, err := conn.Exec(ctx, `INSERT INTO public.ws_workspaces (id, tenant_id, name) VALUES ($1, $2, 'builder')`, id, tenant); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `INSERT INTO public.ws_terminals (id, tenant_id, workspace_id, credential_id, process_ref, boot_sequence, result, finished_at)
-		VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), 'old', 1, 'exit', now() - interval '31 days'),
-		       (gen_random_uuid(), $1, $2, gen_random_uuid(), 'recent', 1, 'exit', now()),
-		       (gen_random_uuid(), $1, $2, gen_random_uuid(), 'running', 1, NULL, NULL)`, tenant, id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `COMMIT`); err != nil {
-		t.Fatal(err)
-	}
-	if err := workers.Registry.RunPeriodic(ctx, retention); err != nil {
-		t.Fatal(err)
-	}
-	beginTenant()
-	defer func() { _, _ = conn.Exec(ctx, `ROLLBACK`) }()
-	var remaining []string
-	if err := conn.QueryRow(ctx, `SELECT array_agg(process_ref ORDER BY process_ref) FROM public.ws_terminals`).Scan(&remaining); err != nil || !slices.Equal(remaining, []string{"recent", "running"}) {
-		t.Fatalf("remaining processes = %v, err = %v", remaining, err)
+	if slices.Contains(assemble().Registry.PeriodicIDs(), retention) {
+		t.Fatal("dedicated worker pool scheduled a retired execution scan")
 	}
 }
 

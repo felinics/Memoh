@@ -3,9 +3,10 @@ package store
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -19,28 +20,16 @@ import (
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
-	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
-	"github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
-var wsStoreCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
-	TemplateKey: dbtest.MigrationFingerprint("oss_full", jobs.MigrateOptionsFingerprint(app.RiverMigrateOptions()), migrations.FS),
-	Migrate:     migrateWorkspaceStoreSchema,
-})
+var wsStoreCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{})
 
 func TestMain(m *testing.M) {
 	os.Exit(wsStoreCluster.RunMain(m))
-}
-
-func migrateWorkspaceStoreSchema(ctx context.Context, cfg db.MigrateConfig) error {
-	if err := db.MigrateUp(ctx, cfg, migrations.FS); err != nil {
-		return err
-	}
-	return jobs.MigrateWithConfig(ctx, cfg, app.RiverMigrateOptions())
 }
 
 func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
@@ -48,50 +37,49 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	dbtest.RequirePostgres(t)
 
 	ctx := t.Context()
-	testDB := wsStoreCluster.NewDatabase(t)
+	testDB := wsStoreCluster.NewEmptyDatabase(t)
 
-	// 1. Verify Up -> Down -> Up on 20261225204635_workspace_core.sql as role_migrator.
+	// Run the core alone. No other migration or application data precedes it.
 	migConnCfg, err := pgx.ParseConfig(testDB.Migrator)
 	mustSucceed(t, err)
 	sqlDB := stdlib.OpenDB(*migConnCfg)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
-	provider, err := goose.NewProvider(
-		goose.DialectPostgres,
-		sqlDB,
-		migrations.FS,
-		goose.WithAllowOutofOrder(true),
-	)
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
 	mustSucceed(t, err)
-
-	wsTables := []string{
-		"ws_workspaces",
-		"ws_workspace_runtime",
-		"ws_daemon_instances",
-		"ws_workspace_credentials",
-		"ws_workspace_grants",
-		"ws_terminals",
-		"ws_installation",
-	}
-	assertWorkspaceTablesState(ctx, t, sqlDB, wsTables, true)
 
 	const wsCoreVersion = 20261225204635
-	downRes, err := provider.ApplyVersion(ctx, wsCoreVersion, false)
-	mustSucceed(t, err)
-	if downRes == nil || downRes.Source == nil || downRes.Source.Version != wsCoreVersion {
-		t.Fatalf("expected Down to revert version %d, got %+v", int64(wsCoreVersion), downRes)
+	var sources []string
+	for _, src := range provider.ListSources() {
+		if strings.Contains(src.Path, "_workspace_") {
+			sources = append(sources, src.Path)
+		}
 	}
-	assertWorkspaceTablesState(ctx, t, sqlDB, wsTables, false)
-
-	upRes, err := provider.Up(ctx)
-	mustSucceed(t, err)
-	if len(upRes) != 1 || upRes[0].Source == nil || upRes[0].Source.Version != wsCoreVersion {
-		t.Fatalf("expected Up to re-apply version %d, got %+v", int64(wsCoreVersion), upRes)
+	if len(sources) != 1 || !strings.HasSuffix(sources[0], "_workspace_core.sql") {
+		t.Fatalf("expected a single workspace core migration, got %v", sources)
 	}
-	assertWorkspaceTablesState(ctx, t, sqlDB, wsTables, true)
 
-	// 2. Verify real PG18 role grants, RLS tenant isolation, secret exclusion, and retention guardrails.
+	tenantTables := []string{
+		"ws_daemon_instances", "ws_workspace_credentials",
+		"ws_workspace_runtime", "ws_workspaces",
+	}
+	catalog := testDB.OpenMigrator(t)
+	assertWorkspaceAbsent(t, catalog)
+	for _, up := range []bool{true, false, true} {
+		result, applyErr := provider.ApplyVersion(ctx, wsCoreVersion, up)
+		mustSucceed(t, applyErr)
+		if result == nil || result.Empty || result.Source == nil || result.Source.Version != wsCoreVersion || result.Source.Path != sources[0] {
+			t.Fatalf("expected %s (up=%t), got %+v", sources[0], up, result)
+		}
+		if up {
+			assertWorkspaceSchema(t, catalog, tenantTables)
+		} else {
+			assertWorkspaceAbsent(t, catalog)
+		}
+	}
+
+	// Seed only after the last Up, using the runtime roles.
 	pools := testDB.OpenRolePools(t)
 	var isTenantRole bool
 	mustSucceed(t, raw.UnwrapGlobalReader(pools.App).QueryRow(ctx,
@@ -104,12 +92,11 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	s := New()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	tenantA, tenantB := uuid.NewV7(), uuid.NewV7()
-	ownerA, memberA, memberB := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
+	memberA, memberB := uuid.NewV7(), uuid.NewV7()
 
 	wsA := public.NewWorkspaceID()
-	wsAPersonal := public.NewWorkspaceID()
+	wsADeleted := public.NewWorkspaceID()
 	wsADisabled := public.NewWorkspaceID()
-	wsAManaged := public.NewWorkspaceID()
 	wsB := public.NewWorkspaceID()
 
 	credA := domain.NewCredentialID()
@@ -117,118 +104,230 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	digestA := sha256.Sum256([]byte("ws-token-tenant-a"))
 	digestB := sha256.Sum256([]byte("ws-token-tenant-b"))
 
-	termUnfinished := domain.NewTerminalID()
-	termRecent := domain.NewTerminalID()
-	termExpired := domain.NewTerminalID()
-	termB := domain.NewTerminalID()
+	var installID uuid.UUID
+	var assignA DaemonAssignment
 
-	// Seed Tenant A rows across all 6 tenant-scoped tables.
+	// Seed Tenant A across all tenant-scoped tables and exercise retained queries.
 	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+		var readErr error
+		installID, readErr = s.GetInstallationID(txCtx, tx)
+		if readErr != nil {
+			return readErr
+		}
+		if installID == uuid.Nil() {
+			t.Fatal("expected non-zero installation ID")
+		}
+
 		for _, reg := range []domain.Registration{
-			{ID: wsA, TenantID: tenantA, Name: "Team A", CreatedAt: now, Provider: domain.UserMachine},
-			{ID: wsAPersonal, TenantID: tenantA, Name: "Personal A", CreatedAt: now, Owner: &ownerA, Provider: domain.UserMachine},
-			{ID: wsADisabled, TenantID: tenantA, Name: "Disabled A", CreatedAt: now, Provider: domain.UserMachine},
-			{ID: wsAManaged, TenantID: tenantA, Name: "Managed A", CreatedAt: now, Provider: domain.Managed},
+			{ID: wsA, TenantID: tenantA, Name: strings.Repeat("\U00010000", 120), CreatedAt: now},
+			{ID: wsADeleted, TenantID: tenantA, Name: "Deleted A", CreatedAt: now},
+			{ID: wsADisabled, TenantID: tenantA, Name: "Disabled A", CreatedAt: now},
 		} {
 			if _, insertErr := s.InsertWorkspace(txCtx, tx, reg); insertErr != nil {
 				return insertErr
 			}
 		}
-		lockedDisabled, lockErr := s.LockRegistration(txCtx, tx, tenantA, wsADisabled)
-		if lockErr != nil {
-			return lockErr
-		}
-		lockedDisabled.Lifecycle = domain.Disabled
-		if _, updErr := s.UpdateRegistration(txCtx, tx, lockedDisabled); updErr != nil {
-			return updErr
+		for _, transition := range []struct {
+			id     public.WorkspaceID
+			change domain.Change
+		}{
+			{wsADisabled, domain.Disable},
+			{wsADeleted, domain.Delete},
+		} {
+			reg, lockErr := s.LockRegistration(txCtx, tx, tenantA, transition.id)
+			if lockErr != nil {
+				return lockErr
+			}
+			if changeErr := reg.Apply(transition.change, ""); changeErr != nil {
+				return changeErr
+			}
+			if _, updErr := s.UpdateRegistration(txCtx, tx, reg); updErr != nil {
+				return updErr
+			}
 		}
 
-		assignment, allocErr := s.AllocateDaemon(txCtx, tx, AllocateDaemonInput{
-			TenantID: tenantA, WorkspaceID: wsA, InstanceID: "inst-a-1", Now: now,
+		var allocErr error
+		assignA, allocErr = s.AllocateDaemon(txCtx, tx, AllocateDaemonInput{
+			TenantID: tenantA, WorkspaceID: wsA, InstanceID: "inst-a-1",
 		})
 		if allocErr != nil {
 			return allocErr
 		}
+		if assignA.StartSequence != 1 || assignA.Epoch != 1 {
+			t.Fatalf("unexpected initial assignment: %+v", assignA)
+		}
+		reconnected, reallocErr := s.AllocateDaemon(txCtx, tx, AllocateDaemonInput{
+			TenantID: tenantA, WorkspaceID: wsA, InstanceID: "inst-a-1",
+		})
+		if reallocErr != nil {
+			return reallocErr
+		}
+		if reconnected.StartSequence != assignA.StartSequence || reconnected.Epoch <= assignA.Epoch {
+			t.Fatalf("reconnect changed boot or did not advance epoch: first=%+v second=%+v", assignA, reconnected)
+		}
+		assignA = reconnected
+
+		if chkErr := s.CheckDaemonInstance(txCtx, tx, AllocateDaemonInput{
+			TenantID: tenantA, WorkspaceID: wsA, InstanceID: "inst-a-1",
+		}); chkErr != nil {
+			return chkErr
+		}
+		if chkErr := s.CheckDaemonInstance(txCtx, tx, AllocateDaemonInput{
+			TenantID: tenantA, WorkspaceID: wsA, InstanceID: "inst-a-new",
+		}); chkErr != nil {
+			return chkErr
+		}
+		if chkErr := s.CheckCurrentBoot(txCtx, tx, tenantA, wsA, assignA.StartSequence); chkErr != nil {
+			return chkErr
+		}
+		advanced, advErr := s.AdvanceGeneration(txCtx, tx, tenantA, wsA, assignA.Epoch)
+		if advErr != nil || !advanced {
+			t.Fatalf("AdvanceGeneration(%d) = (%t, %v), want (true, nil)", assignA.Epoch, advanced, advErr)
+		}
+		staleAdv, staleErr := s.AdvanceGeneration(txCtx, tx, tenantA, wsA, assignA.Epoch-1)
+		if staleErr != nil || staleAdv {
+			t.Fatalf("stale AdvanceGeneration returned (%t, %v), want (false, nil)", staleAdv, staleErr)
+		}
+		locked, lockGenErr := s.LockGeneration(txCtx, tx, tenantA, wsA, assignA.Epoch)
+		if lockGenErr != nil || !locked {
+			t.Fatalf("LockGeneration(%d) = (%t, %v), want (true, nil)", assignA.Epoch, locked, lockGenErr)
+		}
+		targetOK, targetErr := s.LockSpawnTarget(txCtx, tx, tenantA, wsA, assignA.StartSequence, assignA.Epoch)
+		if targetErr != nil || !targetOK {
+			t.Fatalf("LockSpawnTarget = (%t, %v), want (true, nil)", targetOK, targetErr)
+		}
+		staleTarget, staleTargetErr := s.LockSpawnTarget(txCtx, tx, tenantA, wsA, assignA.StartSequence, assignA.Epoch-1)
+		if staleTargetErr != nil || staleTarget {
+			t.Fatalf("stale LockSpawnTarget = (%t, %v), want (false, nil)", staleTarget, staleTargetErr)
+		}
+
 		if _, credErr := s.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
 			ID: credA, TenantID: tenantA, WorkspaceID: wsA,
-			TokenPrefix: "mws_live_aaaa", Environment: "live", CreatedBy: ownerA, CreatedAt: now,
+			TokenPrefix: "mws_live_aaaa", Environment: "live", CreatedBy: memberA, CreatedAt: now,
 		}, digestA[:]); credErr != nil {
 			return credErr
 		}
-		if grantErr := s.SetWorkspaceAccess(txCtx, tx, tenantA, SetWorkspaceAccessInput{
-			WorkspaceID: wsA, User: memberA, Access: domain.WriteExecuteAccess,
-		}); grantErr != nil {
-			return grantErr
+		activeCred, getCredErr := s.GetActiveCredential(txCtx, tx, tenantA, wsA)
+		if getCredErr != nil || activeCred.ID != credA {
+			t.Fatalf("GetActiveCredential = (%+v, %v), want credA", activeCred, getCredErr)
 		}
-		for _, term := range []struct {
-			id  domain.TerminalID
-			ref public.ProcessRef
-		}{
-			{termUnfinished, "proc-unfinished"},
-			{termRecent, "proc-recent"},
-			{termExpired, "proc-expired"},
-		} {
-			if _, insErr := s.InsertTerminal(txCtx, tx, domain.Terminal{
-				ID: term.id, TenantID: tenantA, WorkspaceID: wsA, CredentialID: credA,
-				Ref: term.ref, BootSequence: assignment.StartSequence, CreatedAt: now.Add(-900 * time.Hour),
-			}); insErr != nil {
-				return insErr
-			}
+		boundWS, boundErr := s.CredentialWorkspace(txCtx, tx, tenantA, credA)
+		if boundErr != nil || boundWS != wsA {
+			t.Fatalf("CredentialWorkspace = (%v, %v), want wsA", boundWS, boundErr)
 		}
-		exitZero := int32(0)
-		if _, _, finErr := s.FinalizeTerminal(txCtx, tx, tenantA, wsA, termRecent, "evt-recent", domain.TerminalResult{
-			Result: domain.ResultExit, ExitCode: &exitZero, FinishedAt: now.Add(-1 * time.Hour),
-		}); finErr != nil {
-			return finErr
+		revoked, revErr := s.CredentialRevoked(txCtx, tx, tenantA, wsA, credA)
+		if revErr != nil || revoked {
+			t.Fatalf("CredentialRevoked = (%t, %v), want (false, nil)", revoked, revErr)
 		}
-		if _, _, finErr := s.FinalizeTerminal(txCtx, tx, tenantA, wsA, termExpired, "evt-expired", domain.TerminalResult{
-			Result: domain.ResultExit, ExitCode: &exitZero, FinishedAt: now.Add(-800 * time.Hour),
-		}); finErr != nil {
-			return finErr
+		if srcErr := s.LockSource(txCtx, tx, tenantA, wsA, credA); srcErr != nil {
+			return srcErr
+		}
+		src, activeSrcErr := s.ActiveSource(txCtx, tx, tenantA, wsA)
+		if activeSrcErr != nil || !src.Matches(credA, assignA.StartSequence, assignA.Epoch) {
+			t.Fatalf("ActiveSource = (%+v, %v), want match for (%v, %d, %d)", src, activeSrcErr, credA, assignA.StartSequence, assignA.Epoch)
 		}
 		return nil
 	}))
 
-	// Seed Tenant B rows across all 6 tenant-scoped tables.
-	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantB, nil, func(txCtx context.Context, tx db.Tx) error {
-		if _, insertErr := s.InsertWorkspace(txCtx, tx, domain.Registration{
-			ID: wsB, TenantID: tenantB, Name: "Team B", CreatedAt: now, Provider: domain.UserMachine,
-		}); insertErr != nil {
-			return insertErr
+	// Verify CHECK and FOREIGN KEY constraints under role_app_tenant.
+	for _, tc := range []struct {
+		name  string
+		query string
+		args  []any
+		code  string
+	}{
+		{
+			name:  "long workspace name",
+			query: `UPDATE public.ws_workspaces SET name = name || 'x' WHERE id = $1`,
+			args:  []any{wsA.UUID()},
+			code:  pgerrcode.CheckViolation,
+		},
+		{
+			name:  "zero credential id",
+			query: `INSERT INTO public.ws_workspace_credentials (id, tenant_id, workspace_id, token_prefix, token_sha256, environment, created_by_actor_id) VALUES ('00000000-0000-0000-0000-000000000000'::uuid, $1, $2, 'mws_live_zero', sha256('zero'::bytea), 'live', $3)`,
+			args:  []any{tenantA, wsA.UUID(), memberA},
+			code:  pgerrcode.CheckViolation,
+		},
+		{
+			name:  "invalid credential digest length",
+			query: `INSERT INTO public.ws_workspace_credentials (id, tenant_id, workspace_id, token_prefix, token_sha256, environment, created_by_actor_id) VALUES (uuidv7(), $1, $2, 'mws_live_short', '\x0102'::bytea, 'live', $3)`,
+			args:  []any{tenantA, wsA.UUID(), memberA},
+			code:  pgerrcode.CheckViolation,
+		},
+		{
+			name:  "non-positive daemon boot sequence",
+			query: `INSERT INTO public.ws_daemon_instances (tenant_id, workspace_id, instance_id, boot_sequence) VALUES ($1, $2, 'inst-bad', 0)`,
+			args:  []any{tenantA, wsA.UUID()},
+			code:  pgerrcode.CheckViolation,
+		},
+		{
+			name:  "runtime missing parent workspace foreign key",
+			query: `INSERT INTO public.ws_workspace_runtime (tenant_id, workspace_id) VALUES ($1, $2)`,
+			args:  []any{tenantA, uuid.NewV7()},
+			code:  pgerrcode.ForeignKeyViolation,
+		},
+		{
+			name:  "daemon instance missing parent workspace foreign key",
+			query: `INSERT INTO public.ws_daemon_instances (tenant_id, workspace_id, instance_id, boot_sequence) VALUES ($1, $2, 'inst-orphan', 1)`,
+			args:  []any{tenantA, uuid.NewV7()},
+			code:  pgerrcode.ForeignKeyViolation,
+		},
+	} {
+		writeErr := pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+			_, execErr := raw.UnwrapTx(tx).Exec(txCtx, tc.query, tc.args...)
+			return execErr
+		})
+		if pgErr, ok := errors.AsType[*pgconn.PgError](writeErr); !ok || pgErr.Code != tc.code {
+			t.Fatalf("%s: expected PostgreSQL error %s, got %v", tc.name, tc.code, writeErr)
 		}
-		assignment, allocErr := s.AllocateDaemon(txCtx, tx, AllocateDaemonInput{
-			TenantID: tenantB, WorkspaceID: wsB, InstanceID: "inst-b-1", Now: now,
+	}
+
+	// Verify takeover advances boot and supersedes the replaced instance.
+	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+		nextAssign, allocErr := s.AllocateDaemon(txCtx, tx, AllocateDaemonInput{
+			TenantID: tenantA, WorkspaceID: wsA, InstanceID: "inst-a-2",
 		})
 		if allocErr != nil {
 			return allocErr
 		}
-		if _, credErr := s.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
-			ID: credB, TenantID: tenantB, WorkspaceID: wsB,
-			TokenPrefix: "mws_live_bbbb", Environment: "live", CreatedBy: memberB, CreatedAt: now,
-		}, digestB[:]); credErr != nil {
-			return credErr
+		if nextAssign.StartSequence <= assignA.StartSequence || nextAssign.Epoch <= assignA.Epoch {
+			t.Fatalf("takeover did not advance boot and epoch: prev=%+v next=%+v", assignA, nextAssign)
 		}
-		if grantErr := s.SetWorkspaceAccess(txCtx, tx, tenantB, SetWorkspaceAccessInput{
-			WorkspaceID: wsB, User: memberB, Access: domain.ReadAccess,
-		}); grantErr != nil {
-			return grantErr
-		}
-		_, insErr := s.InsertTerminal(txCtx, tx, domain.Terminal{
-			ID: termB, TenantID: tenantB, WorkspaceID: wsB, CredentialID: credB,
-			Ref: "proc-b", BootSequence: assignment.StartSequence, CreatedAt: now,
+		_ = apperrtest.RequireCode(t, s.CheckDaemonInstance(txCtx, tx, AllocateDaemonInput{
+			TenantID: tenantA, WorkspaceID: wsA, InstanceID: "inst-a-1",
+		}), public.CodeSuperseded)
+		_ = apperrtest.RequireCode(t, s.CheckCurrentBoot(txCtx, tx, tenantA, wsA, assignA.StartSequence), public.CodeSuperseded)
+		_, reAddErr := s.AllocateDaemon(txCtx, tx, AllocateDaemonInput{
+			TenantID: tenantA, WorkspaceID: wsA, InstanceID: "inst-a-1",
 		})
-		return insErr
+		_ = apperrtest.RequireCode(t, reAddErr, public.CodeSuperseded)
+		if _, advErr := s.AdvanceGeneration(txCtx, tx, tenantA, wsA, nextAssign.Epoch); advErr != nil {
+			return advErr
+		}
+		assignA = nextAssign
+		return nil
 	}))
 
-	// 2a. Bare role_app_tenant without app.tenant_id or digest GUC sees 0 rows in all 6 tenant tables and 1 in ws_installation.
-	tenantTables := []string{
-		"ws_workspaces",
-		"ws_workspace_runtime",
-		"ws_daemon_instances",
-		"ws_workspace_credentials",
-		"ws_workspace_grants",
-		"ws_terminals",
-	}
+	// Seed a second tenant with its own workspace, runtime, instance, and active credential.
+	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantB, nil, func(txCtx context.Context, tx db.Tx) error {
+		if _, insertErr := s.InsertWorkspace(txCtx, tx, domain.Registration{
+			ID: wsB, TenantID: tenantB, Name: "Machine B", CreatedAt: now,
+		}); insertErr != nil {
+			return insertErr
+		}
+		if _, allocErr := s.AllocateDaemon(txCtx, tx, AllocateDaemonInput{
+			TenantID: tenantB, WorkspaceID: wsB, InstanceID: "inst-b-1",
+		}); allocErr != nil {
+			return allocErr
+		}
+		_, credErr := s.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
+			ID: credB, TenantID: tenantB, WorkspaceID: wsB,
+			TokenPrefix: "mws_live_bbbb", Environment: "live", CreatedBy: memberB, CreatedAt: now,
+		}, digestB[:])
+		return credErr
+	}))
+
+	// Without a tenant or credential digest the application sees only the installation.
 	for _, tbl := range tenantTables {
 		var count int
 		mustSucceed(t, raw.UnwrapGlobalReader(pools.App).QueryRow(ctx, `SELECT count(*) FROM public.`+tbl).Scan(&count))
@@ -242,7 +341,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		t.Fatalf("bare role_app_tenant ws_installation count = %d, want 1", instCount)
 	}
 
-	// 2b. GUC digest lookup finds only the matching credential without tenant scope.
+	// A global digest lookup finds only the matching credential.
 	mustSucceed(t, pools.App.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
 		found, findErr := s.FindCredential(txCtx, tx, digestA[:])
 		if findErr != nil {
@@ -257,7 +356,51 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		return nil
 	}))
 
-	// 2c. Cross-tenant RLS isolation: Tenant B cannot see any Tenant A rows across all 6 tables.
+	// Disabled registrations remain visible. Rechecking never substitutes a
+	// different registration for a deleted or out-of-tenant ID.
+	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+		rows, listErr := s.ListWorkspaces(txCtx, tx, tenantA, nil, false, 10)
+		if listErr != nil {
+			return listErr
+		}
+		want := map[public.WorkspaceID]domain.Lifecycle{
+			wsA: domain.Registered, wsADisabled: domain.Disabled,
+		}
+		for _, row := range rows {
+			if row.TenantID != tenantA || want[row.ID] != row.Lifecycle || !row.CreatedAt.Equal(now) {
+				t.Fatalf("unexpected registration in tenant A: %+v", row)
+			}
+			delete(want, row.ID)
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing registrations in tenant A: %v", want)
+		}
+		if len(rows) == 2 {
+			firstCursor := rows[0].ID.UUID()
+			descNext, descErr := s.ListWorkspaces(txCtx, tx, tenantA, &firstCursor, false, 10)
+			if descErr != nil || len(descNext) != 1 || descNext[0].ID != rows[1].ID {
+				t.Fatalf("desc seek got (%+v, %v), want [%v]", descNext, descErr, rows[1].ID)
+			}
+			secondCursor := rows[1].ID.UUID()
+			ascPrev, ascErr := s.ListWorkspaces(txCtx, tx, tenantA, &secondCursor, true, 10)
+			if ascErr != nil || len(ascPrev) != 1 || ascPrev[0].ID != rows[0].ID {
+				t.Fatalf("asc seek got (%+v, %v), want [%v]", ascPrev, ascErr, rows[0].ID)
+			}
+		}
+		page, checkErr := s.RecheckWorkspacePage(txCtx, tx, tenantA, []uuid.UUID{
+			wsADisabled.UUID(), wsADeleted.UUID(), wsB.UUID(),
+		})
+		if checkErr != nil {
+			return checkErr
+		}
+		if len(page) != 1 || page[wsADisabled].Lifecycle != domain.Disabled || page[wsADisabled].AccessRevision != 1 ||
+			!page[wsADisabled].CreatedAt.Equal(now) {
+			t.Fatalf("unexpected rechecked registrations: %+v", page)
+		}
+		return nil
+	}))
+
+	// Tenant B cannot see tenant A's rows in any tenant table.
 	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantB, nil, func(txCtx context.Context, tx db.Tx) error {
 		_, getErr := s.GetWorkspace(txCtx, tx, tenantA, wsA)
 		_ = apperrtest.RequireCode(t, getErr, public.CodeNotFound)
@@ -273,7 +416,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		return nil
 	}))
 
-	// 2d. Policy invariants: personal workspaces reject grants; disabled/managed workspaces reject credentials; AdvanceGeneration rejects uint64 > MaxBootSequence.
+	// The store rejects an out-of-range generation before sending it to PostgreSQL.
 	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
 		_, advErr := s.AdvanceGeneration(txCtx, tx, tenantA, wsA, domain.MaxBootSequence+1)
 		_ = apperrtest.RequireCode(t, advErr, public.CodeInvalidInput)
@@ -284,11 +427,12 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		fn   func(txCtx context.Context, tx db.Tx) error
 	}{
 		{
-			name: "grant on personal workspace denied by RLS",
+			name: "cross-tenant registration denied by RLS",
 			fn: func(txCtx context.Context, tx db.Tx) error {
-				return s.SetWorkspaceAccess(txCtx, tx, tenantA, SetWorkspaceAccessInput{
-					WorkspaceID: wsAPersonal, User: memberA, Access: domain.ReadAccess,
+				_, insErr := s.InsertWorkspace(txCtx, tx, domain.Registration{
+					ID: public.NewWorkspaceID(), TenantID: tenantB, Name: "Foreign", CreatedAt: now,
 				})
+				return insErr
 			},
 		},
 		{
@@ -297,40 +441,93 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 				d := sha256.Sum256([]byte("disabled-cred"))
 				_, insErr := s.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
 					ID: domain.NewCredentialID(), TenantID: tenantA, WorkspaceID: wsADisabled,
-					TokenPrefix: "mws_live_disa", Environment: "live", CreatedBy: ownerA, CreatedAt: now,
+					TokenPrefix: "mws_live_disa", Environment: "live", CreatedBy: memberA, CreatedAt: now,
 				}, d[:])
 				return insErr
 			},
 		},
 		{
-			name: "credential on managed workspace denied by restrictive RLS",
+			name: "role_app_tenant cannot delete ws_workspaces",
 			fn: func(txCtx context.Context, tx db.Tx) error {
-				d := sha256.Sum256([]byte("managed-cred"))
-				_, insErr := s.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
-					ID: domain.NewCredentialID(), TenantID: tenantA, WorkspaceID: wsAManaged,
-					TokenPrefix: "mws_live_mngd", Environment: "live", CreatedBy: ownerA, CreatedAt: now,
-				}, d[:])
-				return insErr
+				_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `DELETE FROM public.ws_workspaces WHERE id = $1`, wsA.UUID())
+				return execErr
+			},
+		},
+		{
+			name: "role_app_tenant cannot mutate credential digest",
+			fn: func(txCtx context.Context, tx db.Tx) error {
+				_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_workspace_credentials SET token_sha256 = sha256('tamper'::bytea) WHERE id = $1`, credA.UUID())
+				return execErr
+			},
+		},
+		{
+			name: "role_app_tenant cannot update ws_installation",
+			fn: func(txCtx context.Context, tx db.Tx) error {
+				_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_installation SET installation_id = uuidv7()`)
+				return execErr
 			},
 		},
 	} {
-		err := pools.App.WithinTenantTx(ctx, tenantA, nil, tc.fn)
-		requirePGInsufficientPrivilege(t, err, tc.name)
+		writeErr := pools.App.WithinTenantTx(ctx, tenantA, nil, tc.fn)
+		requirePGInsufficientPrivilege(t, writeErr, tc.name)
 	}
 
-	// 2e. role_admin_ro and role_system_ro can read non-secret columns across both tenants, and both are denied token_sha256.
+	// Revoking a credential is idempotent and immediately removes it from active routes.
+	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+		revokedCred, changed, revErr := s.RevokeCredential(txCtx, tx, tenantA, credA, now)
+		if revErr != nil || !changed || revokedCred.RevokedAt == nil {
+			t.Fatalf("RevokeCredential = (%+v, %t, %v), want changed with revoked_at", revokedCred, changed, revErr)
+		}
+		_, again, againErr := s.RevokeCredential(txCtx, tx, tenantA, credA, now.Add(time.Minute))
+		if againErr != nil || again {
+			t.Fatalf("repeat RevokeCredential = (%t, %v), want (false, nil)", again, againErr)
+		}
+		revoked, chkErr := s.CredentialRevoked(txCtx, tx, tenantA, wsA, credA)
+		if chkErr != nil || !revoked {
+			t.Fatalf("CredentialRevoked after revoke = (%t, %v), want (true, nil)", revoked, chkErr)
+		}
+		at, timeErr := s.CredentialRevokedAt(txCtx, tx, tenantA, wsA, credA)
+		if timeErr != nil || !at.Equal(*revokedCred.RevokedAt) {
+			t.Fatalf("original revocation time changed on retry: %v, %v", at, timeErr)
+		}
+		_, lockErr := s.LockCredential(txCtx, tx, tenantA, credA)
+		if lockErr == nil {
+			t.Fatal("LockCredential succeeded after revocation")
+		}
+		routes, routesErr := s.ActiveRoutes(txCtx, tx, tenantA, []uuid.UUID{wsA.UUID()})
+		if routesErr != nil || len(routes) != 0 {
+			t.Fatalf("ActiveRoutes after revoke = (%v, %v), want empty", routes, routesErr)
+		}
+		return nil
+	}))
+
+	// Neither role_worker nor role_admin_rw has any privilege on remaining workspace tables.
+	allTables := slices.Concat(tenantTables, []string{"ws_installation"})
+	for _, role := range []string{dbtest.RoleAdminRW, dbtest.RoleWorker} {
+		for _, tbl := range allTables {
+			var allowed bool
+			mustSucceed(t, sqlDB.QueryRowContext(ctx, `SELECT
+				has_any_column_privilege($1::name, $2, 'SELECT') OR
+				has_any_column_privilege($1::name, $2, 'INSERT') OR
+				has_any_column_privilege($1::name, $2, 'UPDATE') OR
+				has_table_privilege($1::name, $2, 'DELETE')`, role, "public."+tbl).Scan(&allowed))
+			if allowed {
+				t.Fatalf("%s unexpectedly holds privileges on public.%s", role, tbl)
+			}
+		}
+	}
+
+	// Both read-only roles can see non-secret columns across tenants but not token_sha256.
 	verifyReadOnlyTables := func(qCtx context.Context, label string, reader db.GlobalReader) {
 		t.Helper()
 		for _, q := range []struct {
 			sql      string
 			minCount int
 		}{
-			{`SELECT count(*) FROM public.ws_workspaces`, 5},
+			{`SELECT count(*) FROM public.ws_workspaces`, 4},
 			{`SELECT count(*) FROM public.ws_workspace_runtime`, 2},
-			{`SELECT count(*) FROM public.ws_daemon_instances`, 2},
+			{`SELECT count(*) FROM public.ws_daemon_instances`, 3},
 			{`SELECT count(id) FROM public.ws_workspace_credentials`, 2},
-			{`SELECT count(*) FROM public.ws_workspace_grants`, 2},
-			{`SELECT count(*) FROM public.ws_terminals`, 4},
 			{`SELECT count(*) FROM public.ws_installation`, 1},
 		} {
 			var count int
@@ -348,16 +545,22 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		raw.UnwrapGlobalReader(pools.AdminRO).QueryRow(ctx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&adminSecret),
 		"role_admin_ro reading token_sha256",
 	)
+	for _, tbl := range allTables {
+		var writable bool
+		mustSucceed(t, sqlDB.QueryRowContext(ctx, `SELECT
+			has_any_column_privilege('role_admin_ro', $1, 'INSERT') OR
+			has_any_column_privilege('role_admin_ro', $1, 'UPDATE') OR
+			has_table_privilege('role_admin_ro', $1, 'DELETE') OR
+			has_any_column_privilege('role_system_ro', $1, 'INSERT') OR
+			has_any_column_privilege('role_system_ro', $1, 'UPDATE') OR
+			has_table_privilege('role_system_ro', $1, 'DELETE')`, "public."+tbl).Scan(&writable))
+		if writable {
+			t.Fatalf("read-only role unexpectedly holds write privileges on public.%s", tbl)
+		}
+	}
 
 	mustSucceed(t, pools.Worker.WithinSystemRead(ctx, func(sysCtx context.Context, r db.GlobalReader) error {
 		verifyReadOnlyTables(sysCtx, "role_system_ro", r)
-		expiredByTenant, listErr := s.ListTerminalsFinishedBefore(sysCtx, r, now.Add(-720*time.Hour), 10)
-		if listErr != nil {
-			return listErr
-		}
-		if ids := expiredByTenant[tenantA]; len(ids) != 1 || ids[0] != termExpired {
-			t.Fatalf("ListTerminalsFinishedBefore(tenantA) = %v, want [%v]", ids, termExpired)
-		}
 		return nil
 	}))
 	systemSecretErr := pools.Worker.WithinSystemRead(ctx, func(sysCtx context.Context, r db.GlobalReader) error {
@@ -365,66 +568,160 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		return raw.UnwrapGlobalReader(r).QueryRow(sysCtx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&secret)
 	})
 	requirePGInsufficientPrivilege(t, systemSecretErr, "role_system_ro reading token_sha256")
-
-	// 2f. role_worker DELETE policy enforces the 720-hour retention floor and rejects INSERT/UPDATE.
-	mustSucceed(t, pools.Worker.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
-		deleted, delErr := s.DeleteTerminalsFinishedBefore(txCtx, tx, tenantA, []domain.TerminalID{termUnfinished, termRecent, termExpired}, now)
-		if delErr != nil {
-			return delErr
-		}
-		if deleted != 1 {
-			t.Fatalf("role_worker DeleteTerminalsFinishedBefore deleted %d rows, want 1 (only >720h finished row)", deleted)
-		}
-		return nil
-	}))
-	workerUpdateErr := pools.Worker.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
-		_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_terminals SET kill_requested = true WHERE id = $1`, termUnfinished.UUID())
-		return execErr
-	})
-	requirePGInsufficientPrivilege(t, workerUpdateErr, "role_worker UPDATE ws_terminals")
-
-	// Confirm termUnfinished and termRecent survived while termExpired was purged.
-	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
-		if _, err := s.GetTerminal(txCtx, tx, tenantA, termUnfinished); err != nil {
-			return err
-		}
-		if _, err := s.GetTerminal(txCtx, tx, tenantA, termRecent); err != nil {
-			return err
-		}
-		_, err := s.GetTerminal(txCtx, tx, tenantA, termExpired)
-		_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
-		return nil
-	}))
 }
 
-func assertWorkspaceTablesState(ctx context.Context, t *testing.T, sqlDB *sql.DB, tables []string, wantPresent bool) {
+func assertWorkspaceAbsent(t *testing.T, conn *pgx.Conn) {
 	t.Helper()
-	for _, tbl := range tables {
-		var regclass sql.NullString
-		mustSucceed(t, sqlDB.QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public."+tbl).Scan(&regclass))
-		if regclass.Valid != wantPresent {
-			t.Fatalf("table public.%s present=%v, want %v", tbl, regclass.Valid, wantPresent)
-		}
-		if !wantPresent {
-			continue
-		}
-		var rlsEnabled, rlsForced bool
-		mustSucceed(t, sqlDB.QueryRowContext(ctx,
-			`SELECT c.relrowsecurity, c.relforcerowsecurity
-			 FROM pg_class c
-			 JOIN pg_namespace n ON n.oid = c.relnamespace
-			 WHERE n.nspname = 'public' AND c.relname = $1`, tbl,
-		).Scan(&rlsEnabled, &rlsForced))
-		if !rlsEnabled || !rlsForced {
-			t.Fatalf("table public.%s RLS enabled=%v forced=%v, want both true", tbl, rlsEnabled, rlsForced)
-		}
+	var relations, functions []string
+	mustSucceed(t, conn.QueryRow(t.Context(), `SELECT
+		ARRAY(SELECT relname::text FROM pg_class WHERE relnamespace = 'public'::regnamespace AND starts_with(relname, 'ws_')),
+		ARRAY(SELECT proname::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND starts_with(proname, 'ws_'))`,
+	).Scan(&relations, &functions))
+	if len(relations)+len(functions) != 0 {
+		t.Fatalf("expected an empty workspace schema, found relations %v and functions %v", relations, functions)
 	}
-	if wantPresent {
-		var singletonRows int
-		mustSucceed(t, sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM public.ws_installation`).Scan(&singletonRows))
-		if singletonRows != 1 {
-			t.Fatalf("ws_installation row count = %d, want 1", singletonRows)
-		}
+}
+
+func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) {
+	t.Helper()
+	ctx := t.Context()
+	want := slices.Concat(tenantTables, []string{"ws_installation"})
+	slices.Sort(want)
+	var tables []string
+	var forced bool
+	mustSucceed(t, conn.QueryRow(ctx, `SELECT array_agg(relname::text ORDER BY relname COLLATE "C"),
+		bool_and(relkind = 'r' AND relrowsecurity AND relforcerowsecurity)
+		FROM pg_class WHERE relnamespace = 'public'::regnamespace AND starts_with(relname, 'ws_')
+		AND relkind IN ('r', 'p', 'v', 'm')`).Scan(&tables, &forced))
+	if !forced || !slices.Equal(tables, want) {
+		t.Fatalf("workspace tables %v, forced RLS=%t, want %v with forced RLS", tables, forced, want)
+	}
+	var singletonRows int
+	mustSucceed(t, conn.QueryRow(ctx, `SELECT count(*) FROM public.ws_installation`).Scan(&singletonRows))
+	if singletonRows != 1 {
+		t.Fatalf("ws_installation row count = %d, want 1", singletonRows)
+	}
+
+	var functions, triggers []string
+	mustSucceed(t, conn.QueryRow(ctx, `SELECT
+		ARRAY(SELECT proname::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND starts_with(proname, 'ws_') ORDER BY 1),
+		ARRAY(SELECT tg.tgname::text FROM pg_trigger tg JOIN pg_class c ON c.oid = tg.tgrelid
+			WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($1::text[]) AND NOT tg.tgisinternal ORDER BY 1)`,
+		tables,
+	).Scan(&functions, &triggers))
+	if len(functions)+len(triggers) != 0 {
+		t.Fatalf("unexpected workspace functions %v or triggers %v", functions, triggers)
+	}
+
+	var indexes []string
+	var allValid bool
+	mustSucceed(t, conn.QueryRow(ctx, `SELECT array_agg(i.relname::text ORDER BY i.relname COLLATE "C"),
+		bool_and(x.indisvalid AND x.indisready)
+		FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+		JOIN pg_class t ON t.oid = x.indrelid
+		WHERE t.relnamespace = 'public'::regnamespace AND t.relname = ANY($1::text[])`, tables).Scan(&indexes, &allValid))
+	wantIndexes := []string{
+		"idx_ws_workspaces_page",
+		"pk_ws_daemon_instances",
+		"pk_ws_workspace_runtime",
+		"uq_ws_daemon_instances_boot",
+		"uq_ws_workspace_credentials_active",
+		"uq_ws_workspace_credentials_token",
+		"uq_ws_workspaces_tenant_id",
+		"ws_installation_pkey",
+		"ws_workspace_credentials_pkey",
+		"ws_workspaces_pkey",
+	}
+	if !allValid || !slices.Equal(indexes, wantIndexes) {
+		t.Fatalf("workspace indexes %v (valid=%t), want %v", indexes, allValid, wantIndexes)
+	}
+
+	var redundant []string
+	mustSucceed(t, conn.QueryRow(ctx, `WITH btree AS (
+		SELECT x.indrelid, x.indexrelid, i.relname::text AS name, x.indisunique, x.indisprimary,
+		       x.indnkeyatts, x.indnatts, x.indkey::int2[] AS keys, x.indclass::oid[] AS opclasses,
+		       x.indcollation::oid[] AS collations, x.indoption::int2[] AS options,
+		       pg_get_expr(x.indpred, x.indrelid) AS pred
+		FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+		JOIN pg_class t ON t.oid = x.indrelid
+		JOIN pg_am am ON am.oid = i.relam
+		WHERE t.relnamespace = 'public'::regnamespace AND t.relname = ANY($1::text[])
+		  AND am.amname = 'btree' AND x.indisvalid AND x.indisready
+	)
+	SELECT ARRAY(
+		SELECT a.name || ' covered by ' || b.name
+		FROM btree a JOIN btree b
+		  ON a.indrelid = b.indrelid AND a.indexrelid <> b.indexrelid
+		 AND a.pred IS NOT DISTINCT FROM b.pred
+		 AND a.indnkeyatts <= b.indnkeyatts
+		 AND a.indnatts = a.indnkeyatts
+		 AND a.keys[1:a.indnkeyatts] = b.keys[1:a.indnkeyatts]
+		 AND a.opclasses[1:a.indnkeyatts] = b.opclasses[1:a.indnkeyatts]
+		 AND a.collations[1:a.indnkeyatts] = b.collations[1:a.indnkeyatts]
+		 AND a.options[1:a.indnkeyatts] = b.options[1:a.indnkeyatts]
+		 AND NOT a.indisunique AND NOT a.indisprimary
+		ORDER BY 1
+	)`, tables).Scan(&redundant))
+	if len(redundant) != 0 {
+		t.Fatalf("redundant workspace B-Tree indexes found: %v", redundant)
+	}
+
+	var registrationColumns []string
+	mustSucceed(t, conn.QueryRow(ctx, `SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute
+		WHERE attrelid = 'public.ws_workspaces'::regclass AND attnum > 0 AND NOT attisdropped`).Scan(&registrationColumns))
+	if !slices.Equal(registrationColumns, []string{"id", "tenant_id", "name", "registered_at", "lifecycle", "access_revision"}) {
+		t.Fatalf("unexpected registration columns: %v", registrationColumns)
+	}
+
+	var constraints []string
+	var enforced bool
+	mustSucceed(t, conn.QueryRow(ctx, `SELECT array_agg(c.conname::text ORDER BY c.conname COLLATE "C"), bool_and(c.convalidated AND c.conenforced)
+		FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+		WHERE t.relnamespace = 'public'::regnamespace AND t.relname = ANY($1::text[])
+		AND c.contype IN ('c', 'f')`, tables).Scan(&constraints, &enforced))
+	wantConstraints := []string{
+		"chk_ws_workspace_credentials_id",
+		"chk_ws_workspaces_lifecycle",
+		"fk_ws_daemon_instances_workspace",
+		"fk_ws_workspace_credentials_workspace",
+		"fk_ws_workspace_runtime_workspace",
+		"ws_daemon_instances_boot_sequence_check",
+		"ws_daemon_instances_instance_id_check",
+		"ws_installation_singleton_check",
+		"ws_workspace_credentials_environment_check",
+		"ws_workspace_credentials_token_prefix_check",
+		"ws_workspace_credentials_token_sha256_check",
+		"ws_workspace_runtime_connection_generation_check",
+		"ws_workspace_runtime_epoch_counter_check",
+		"ws_workspaces_name_check",
+	}
+	if !enforced || !slices.Equal(constraints, wantConstraints) {
+		t.Fatalf("workspace constraints %v (enforced=%t), want %v", constraints, enforced, wantConstraints)
+	}
+
+	var policies []string
+	mustSucceed(t, conn.QueryRow(ctx, `SELECT array_agg(p.policyname::text ORDER BY p.policyname COLLATE "C")
+		FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = ANY($1::text[])`, tables).Scan(&policies))
+	wantPolicies := []string{
+		"ws_active_machine_credential",
+		"ws_daemon_instances_admin_read",
+		"ws_daemon_instances_system_read",
+		"ws_daemon_instances_tenant_isolation",
+		"ws_installation_read",
+		"ws_workspace_credentials_admin_read",
+		"ws_workspace_credentials_insert",
+		"ws_workspace_credentials_read",
+		"ws_workspace_credentials_system_read",
+		"ws_workspace_credentials_update",
+		"ws_workspace_runtime_admin_read",
+		"ws_workspace_runtime_system_read",
+		"ws_workspace_runtime_tenant_isolation",
+		"ws_workspaces_admin_read",
+		"ws_workspaces_system_read",
+		"ws_workspaces_tenant_isolation",
+	}
+	if !slices.Equal(policies, wantPolicies) {
+		t.Fatalf("workspace policies %v, want %v", policies, wantPolicies)
 	}
 }
 

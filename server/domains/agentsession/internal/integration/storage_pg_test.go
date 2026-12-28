@@ -431,6 +431,7 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 
 	// 1. BeginTurn with ExpectedTurnClock + VerifyOwnership fencing, plus StopTurn turn_open fencing.
 	var turn1, turn2 domain.Session
+	leaseB := st.WithLease("lease-token-b")
 	errLeaseLost := errors.New("lease lost before begin")
 	if err := pools.App.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		if _, err := st.CreateSession(txCtx, tx, store.CreateSessionParams{ID: sessionID, TenantID: tenantID, Now: now}); err != nil {
@@ -463,7 +464,6 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 		zero := int64(0)
 		// PG-native WithLease fencing: BeginTurn stores an irreversible SHA-256 digest and rejects stale leases under FOR UPDATE.
 		leaseA := st.WithLease("lease-token-a")
-		leaseB := st.WithLease("lease-token-b")
 		baseline0, baseErr := st.GetSessionBaseline(txCtx, tx, tenantID, sessionID)
 		if baseErr != nil || !baseline0.Exists || baseline0.TurnClock != 0 || baseline0.TurnOpen || baseline0.LeaseTokenHash != "" {
 			t.Fatalf("initial baseline = (%+v, %v)", baseline0, baseErr)
@@ -533,16 +533,18 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 		}); !hasErrCode(closedErr, public.CodeClockConflict) {
 			t.Fatalf("write after StopTurn err = %v, want %s", closedErr, public.CodeClockConflict)
 		}
-		turn2, err = st.BeginTurn(txCtx, tx, store.BeginTurnParams{
+		turn2, err = leaseB.BeginTurn(txCtx, tx, store.BeginTurnParams{
 			TenantID: tenantID, SessionID: sessionID, Now: now.Add(time.Second),
 		})
 		if err != nil {
 			return err
 		}
-		// WithLease must leave the original store unbound.
+		// turn2 is opened by leaseB and records its own SHA-256 digest while st stays unbound.
 		baseline2, err := st.GetSessionBaseline(txCtx, tx, tenantID, sessionID)
-		if err == nil && (!baseline2.Exists || !baseline2.TurnOpen || baseline2.LeaseTokenHash != "") {
-			t.Fatalf("unleased turn inherited a lease: %+v", baseline2)
+		if err == nil && (!baseline2.Exists || !baseline2.TurnOpen ||
+			len(baseline2.LeaseTokenHash) != 64 || baseline2.LeaseTokenHash == "lease-token-b" ||
+			baseline2.LeaseTokenHash == baseline1.LeaseTokenHash) {
+			t.Fatalf("leaseB baseline = %+v, want distinct 64-char sha256 digest", baseline2)
 		}
 		return err
 	}); err != nil {
@@ -555,7 +557,7 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 	// 2. Concurrent non-main-track ProgressNote/Log commits do NOT advance MainTrackCommitIndex,
 	// so ExpectedMainTrackIndex=0 still succeeds alongside SourceEventID idempotency.
 	if err := pools.Worker.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		if _, err := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+		if _, err := leaseB.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID:  tenantID,
 			SessionID: sessionID,
 			Fence:     turn2.Fence(),
@@ -568,7 +570,7 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 			return err
 		}
 		zero := int64(0)
-		first, err := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+		first, err := leaseB.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID:               tenantID,
 			SessionID:              sessionID,
 			Fence:                  turn2.Fence(),
@@ -583,7 +585,7 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 			t.Fatalf("first main-track commit = (%+v, %v), want ci=2 AlreadyCommitted=false", first, err)
 		}
 		// Exact retry with the same SourceEventID and original ExpectedMainTrackIndex=0 returns idempotently.
-		retry, err := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+		retry, err := leaseB.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID:               tenantID,
 			SessionID:              sessionID,
 			Fence:                  turn2.Fence(),
@@ -613,7 +615,7 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 	for idx := range racers {
 		wg.Go(func() {
 			runErr := pools.Worker.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-				_, appErr := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+				_, appErr := leaseB.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 					TenantID:               tenantID,
 					SessionID:              sessionID,
 					Fence:                  turn2.Fence(),
@@ -642,16 +644,22 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 	}
 
 	// 4. Exact-record CAS on ReplacePendingTool + CompleteToolCall + unknown Extra field preservation + SettlePendingTools.
-	callA := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "call_a", Name: "tool_a", Arguments: jsontext.Value(`{"k":1}`)}
+	callA := domain.PendingToolCall{
+		InstanceID: domain.NewToolInstanceID(), CallID: "call_a", Name: "start_execution", Kind: domain.PendingCallKindStartExecution,
+		ItemID: "item_a", Signature: "sig_a", Arguments: jsontext.Value(`{"script":"pwd","yield_time_ms":30000}`), Raw: jsontext.Value(`{"sequence":9007199254740993}`),
+	}
 	callB := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "call_b", Name: "tool_b", Arguments: jsontext.Value(`{"k":2}`), Extra: jsontext.Value(`{"future_meta":"preserve_me"}`)}
 	callC := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "call_c", Name: "tool_c", Arguments: jsontext.Value(`{"k":3}`)}
-	callAUpgraded := callA
-	callAUpgraded.Kind = domain.PendingCallKindSpawnTerminalAwait
-	callAUpgraded.TerminalID = "term_prebound"
-	callAUpgraded.DispatchTicket = "tkt_1"
+	bound := callA
+	bound.WorkspaceID = waitWorkspace
+	bound.ExecutionID = waitExecution
+	bound.DispatchID = uuid.NewV7().String()
+	bound.TimeoutAt = new(now.Add(30 * time.Second))
+	callAUpgraded := bound
+	callAUpgraded.Kind = domain.PendingCallKindAwaitExecution
 
 	if err := pools.Worker.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		if _, err := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+		if _, err := leaseB.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID:  tenantID,
 			SessionID: sessionID,
 			Fence:     turn2.Fence(),
@@ -660,18 +668,32 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		if _, err := st.ReplacePendingTool(txCtx, tx, store.ReplacePendingToolParams{
+		bind := store.ReplacePendingToolParams{
 			TenantID:     tenantID,
 			SessionID:    sessionID,
 			Fence:        turn2.Fence(),
 			ExpectedCall: callA,
+			NewCall:      bound,
+			Now:          now,
+		}
+		if _, err := st.ReplacePendingTool(txCtx, tx, bind); !errors.Is(err, store.ErrTurnConflict) {
+			t.Fatalf("first binding without a lease = %v, want ErrTurnConflict", err)
+		}
+		if _, err := leaseB.ReplacePendingTool(txCtx, tx, bind); err != nil {
+			return err
+		}
+		if _, err := leaseB.ReplacePendingTool(txCtx, tx, store.ReplacePendingToolParams{
+			TenantID:     tenantID,
+			SessionID:    sessionID,
+			Fence:        turn2.Fence(),
+			ExpectedCall: bound,
 			NewCall:      callAUpgraded,
 			Now:          now,
 		}); err != nil {
 			return err
 		}
 		// Stale worker holding pre-upgrade callA must fail exact-record CAS on CompleteToolCall!
-		if _, err := st.CompleteToolCall(txCtx, tx, store.CompleteToolCallParams{
+		if _, err := leaseB.CompleteToolCall(txCtx, tx, store.CompleteToolCallParams{
 			TenantID:     tenantID,
 			SessionID:    sessionID,
 			Fence:        turn2.Fence(),
@@ -682,7 +704,7 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 			t.Fatalf("stale-record CompleteToolCall err = %v, want %s", err, public.CodeClockConflict)
 		}
 		// Exact upgraded callA succeeds and preserves callB's Extra unknown field!
-		resA, err := st.CompleteToolCall(txCtx, tx, store.CompleteToolCallParams{
+		resA, err := leaseB.CompleteToolCall(txCtx, tx, store.CompleteToolCallParams{
 			TenantID:     tenantID,
 			SessionID:    sessionID,
 			Fence:        turn2.Fence(),
@@ -693,6 +715,10 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 		if err != nil || len(resA.Records) != 2 {
 			t.Fatalf("CompleteToolCall(callAUpgraded) = (%+v, %v)", resA, err)
 		}
+		completed, ok := resA.Records[0].Payload.(domain.CompletedToolPayload)
+		if !ok || !domain.ToolCallMatchesPending(completed.Call, callA) {
+			t.Fatalf("execution settlement changed the original invocation: %+v", resA.Records[0].Payload)
+		}
 		snapAfterA, ok := resA.Records[1].Payload.(domain.PendingToolsSnapshotPayload)
 		if !ok {
 			t.Fatalf("unexpected payload type %T", resA.Records[1].Payload)
@@ -701,7 +727,7 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 			t.Fatalf("callB Extra field lost across sibling CompleteToolCall: %#v", snapAfterA.Calls)
 		}
 		// Atomically settle BOTH remaining calls (callB + callC) plus trailing [TurnAborted, Completed.Failure] in one commit_index!
-		resBatch, err := st.SettlePendingTools(txCtx, tx, store.SettlePendingToolsParams{
+		resBatch, err := leaseB.SettlePendingTools(txCtx, tx, store.SettlePendingToolsParams{
 			TenantID:  tenantID,
 			SessionID: sessionID,
 			Fence:     turn2.Fence(),
@@ -780,7 +806,10 @@ func TestAgentCoreRevertToNormalizationAndCompletionAutoReset(t *testing.T) {
 					{AskID: 2, Status: domain.AskUserStatusPending, DeliveryMode: domain.AskUserDeliverySynchronousCLI, Questions: jsontext.Value(`[{"q":"drop"}]`)},
 				}}},
 				{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{
-					{InstanceID: domain.NewToolInstanceID(), CallID: "run_1", Name: "spawn_terminal", TerminalID: "term_1"},
+					{
+						InstanceID: domain.NewToolInstanceID(), CallID: "run_1", Name: "start_execution", Kind: domain.PendingCallKindStartExecution,
+						WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: uuid.NewV7().String(),
+					},
 				}}},
 			},
 			Now: now,
@@ -920,7 +949,11 @@ func TestAgentCoreStateProjectionThreeLayerFoldingAndPosSpan(t *testing.T) {
 		{
 			domain.WorkUnknownPayload{Protocol: llm.ProtocolResponses, Raw: jsontext.Value(`{"type":"future"}`)},
 			domain.ProgressNotePayload{Message: "still working"},
-			domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{{InstanceID: domain.NewToolInstanceID(), CallID: "aw_1", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &awaitTimeout}}},
+			domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{{
+				InstanceID: domain.NewToolInstanceID(), CallID: "aw_1", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent,
+				WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: uuid.NewV7().String(), TimeoutAt: &awaitTimeout,
+				Arguments: jsontext.Value(`{"execution_id":"exec_1","yield_time_ms":60000}`),
+			}}},
 		},
 	}
 
@@ -1560,7 +1593,7 @@ func TestReadCommittedConcurrentFencedCommitSeq(t *testing.T) {
 	callB := domain.PendingToolCall{
 		InstanceID: domain.NewToolInstanceID(), CallID: "call-b", Name: "tool_b", Arguments: jsontext.Value(`{"b":2}`),
 	}
-	sess := seedPendingSessionForEPQ(t, pools.Worker, leased, tenantID, sessionID, []domain.PendingToolCall{callA, callB})
+	sess := seedPendingSessionForEPQ(t.Context(), t, pools.Worker, leased, tenantID, sessionID, []domain.PendingToolCall{callA, callB})
 
 	// Tx1 settles a call while Tx2 waits to append at the old head. EvalPlanQual
 	// must reject the stale commit_seq before Tx2 attempts a duplicate insert.
@@ -1576,11 +1609,12 @@ func TestReadCommittedConcurrentFencedCommitSeq(t *testing.T) {
 		InstanceID: domain.NewToolInstanceID(), CallID: "call-d", Name: "tool_d", Arguments: jsontext.Value(`{"d":4}`),
 	}
 	sessionID2 := public.NewSessionID()
-	sess2 := seedPendingSessionForEPQ(t, pools.Worker, leased, tenantID, sessionID2, []domain.PendingToolCall{callC, callD})
+	sess2 := seedPendingSessionForEPQ(t.Context(), t, pools.Worker, leased, tenantID, sessionID2, []domain.PendingToolCall{callC, callD})
 	runConcurrentSettlePendingToolsEPQ(t, pools.Worker, leased, sess2, callC, callD)
 }
 
 func seedPendingSessionForEPQ(
+	ctx context.Context,
 	t *testing.T,
 	pool *db.Pool,
 	leased *store.Store,
@@ -1590,7 +1624,7 @@ func seedPendingSessionForEPQ(
 ) domain.Session {
 	t.Helper()
 	var sess domain.Session
-	if err := pool.WithinTenantTx(t.Context(), tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+	if err := pool.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		var err error
 		sess, _, err = leased.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 			TenantID: tenantID, ID: sessionID,

@@ -8,8 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,9 +27,10 @@ import (
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/store"
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/upstream"
 	upstreamconnect "github.com/felinics/memoh/v2/daemon/memohd/internal/upstream/connect"
+	"github.com/felinics/memoh/v2/server/domains/workspace/public/executionid"
 )
 
-const testLinkProtocolVersion = linkv1.ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT
+const peerVersion = linkv1.ProtocolVersion_PROTOCOL_VERSION_TERMINAL
 
 type testWorkspace struct {
 	WorkspaceID string
@@ -58,8 +57,6 @@ type peerConn struct {
 	instanceID  string
 	startSeq    uint64
 	epoch       uint64
-	supportsPTY bool
-	supportsFS  bool
 
 	sendMu      sync.Mutex
 	done        chan struct{}
@@ -69,11 +66,6 @@ type peerConn struct {
 	pendingMu   sync.Mutex
 	cmdPending  map[string]chan *linkv1.CommandReply
 	filePending map[string]chan *linkv1.FileSystemReply
-}
-
-type outputKey struct {
-	terminalID string
-	channel    linkv1.Channel
 }
 
 type authTokenKey struct{}
@@ -88,27 +80,27 @@ type testLinkServer struct {
 	httpServer *httptest.Server
 	transport  *http.Transport
 
-	mu             sync.Mutex
-	offline        bool
-	silenceLimit   time.Duration
-	conns          []*testStallableConn
-	tokens         map[string]string // token -> workspaceID
-	revoked        map[string]bool   // token -> revoked
-	instances      map[string]map[string]uint64
-	nextStart      map[string]uint64
-	nextEpoch      map[string]uint64
-	active         map[string]*peerConn
-	open           map[*peerConn]struct{}
-	hellos         map[string][]*linkv1.Hello
-	unresolved     []string
-	events         map[string]*linkv1.FinalEvent
-	eventCount     map[string]int
-	output         map[outputKey][]byte
-	onHello        func(wsID string, conn *peerConn, hello *linkv1.Hello)
-	onEvent        func(ev *linkv1.FinalEvent) *linkv1.ConnectResponse
-	onOutput       func(ch *linkv1.OutputChunk) *linkv1.ConnectResponse
-	knownTerminals map[string]string // terminalID -> workspaceID
+	mu              sync.Mutex
+	offline         bool
+	silenceLimit    time.Duration
+	conns           []*testStallableConn
+	tokens          map[string]string // token -> workspaceID
+	revoked         map[string]bool   // token -> revoked
+	instances       map[string]map[string]uint64
+	nextStart       map[string]uint64
+	nextEpoch       map[string]uint64
+	active          map[string]*peerConn
+	open            map[*peerConn]struct{}
+	hellos          map[string][]*linkv1.Hello
+	heartbeats      map[string][]*linkv1.Heartbeat
+	events          map[string]*linkv1.FinalEvent
+	eventCount      map[string]int
+	onHello         func(wsID string, conn *peerConn, hello *linkv1.Hello)
+	onEvent         func(ev *linkv1.FinalEvent)
+	knownExecutions map[string]string // executionID -> workspaceID
 }
+
+func newExecutionID() string { return executionid.New().String() }
 
 func TestMain(m *testing.M) {
 	proctest.MainWith(m.Run)
@@ -161,20 +153,20 @@ func (c *peerConn) send(msg *linkv1.ConnectResponse) error {
 func newTestLinkServer(t *testing.T) *testLinkServer {
 	t.Helper()
 	s := &testLinkServer{
-		InstallationID: "inst_" + uuid.NewV7().String(),
-		TenantID:       "tnt_" + uuid.NewV7().String(),
-		tokens:         make(map[string]string),
-		revoked:        make(map[string]bool),
-		instances:      make(map[string]map[string]uint64),
-		nextStart:      make(map[string]uint64),
-		nextEpoch:      make(map[string]uint64),
-		active:         make(map[string]*peerConn),
-		open:           make(map[*peerConn]struct{}),
-		hellos:         make(map[string][]*linkv1.Hello),
-		events:         make(map[string]*linkv1.FinalEvent),
-		eventCount:     make(map[string]int),
-		output:         make(map[outputKey][]byte),
-		knownTerminals: make(map[string]string),
+		InstallationID:  "inst_" + uuid.NewV7().String(),
+		TenantID:        "tnt_" + uuid.NewV7().String(),
+		tokens:          make(map[string]string),
+		revoked:         make(map[string]bool),
+		instances:       make(map[string]map[string]uint64),
+		nextStart:       make(map[string]uint64),
+		nextEpoch:       make(map[string]uint64),
+		active:          make(map[string]*peerConn),
+		open:            make(map[*peerConn]struct{}),
+		hellos:          make(map[string][]*linkv1.Hello),
+		heartbeats:      make(map[string][]*linkv1.Heartbeat),
+		events:          make(map[string]*linkv1.FinalEvent),
+		eventCount:      make(map[string]int),
+		knownExecutions: make(map[string]string),
 	}
 	rpc := connectrpc.NewServer()
 	linkv1connect.RegisterLinkServiceHandler(rpc, s)
@@ -284,11 +276,12 @@ func (s *testLinkServer) GetIdentity(ctx context.Context, req *linkv1.GetIdentit
 	if err != nil {
 		return nil, err
 	}
-	if req.GetProtocolVersion() != testLinkProtocolVersion {
+	if req.GetProtocolVersion() != peerVersion || req.GetMinProtocolVersion() != uint32(peerVersion) {
 		return nil, newErrorWithCode(connectrpc.CodeFailedPrecondition, "workspace.protocol_unsupported", "unsupported version")
 	}
 	return &linkv1.GetIdentityResponse{
-		ProtocolVersion: testLinkProtocolVersion,
+		ProtocolVersion: peerVersion,
+		Capabilities:    req.GetCapabilities(),
 		Identity:        &linkv1.Identity{InstallationId: s.InstallationID, TenantId: s.TenantID, WorkspaceId: wsID},
 	}, nil
 }
@@ -386,9 +379,9 @@ func (c *peerConn) callCommand(ctx context.Context, cmd *linkv1.Command) (*linkv
 	if req.GetStartSequence() == 0 {
 		req.StartSequence = c.startSeq
 	}
-	if req.GetTerminalId() != "" {
+	if req.GetExecutionId() != "" {
 		c.server.mu.Lock()
-		c.server.knownTerminals[req.GetTerminalId()] = c.workspaceID
+		c.server.knownExecutions[req.GetExecutionId()] = c.workspaceID
 		c.server.mu.Unlock()
 	}
 	replyCh := make(chan *linkv1.CommandReply, 1)
@@ -444,26 +437,30 @@ func (s *testLinkServer) CallFile(ctx context.Context, wsID string, req *linkv1.
 	}
 }
 
-func (s *testLinkServer) FinalEvent(terminalID string) (*linkv1.FinalEvent, bool) {
+func (s *testLinkServer) FinalEvent(executionID string) (*linkv1.FinalEvent, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ev, ok := s.events[terminalID]
+	ev, ok := s.events[executionID]
 	if !ok {
 		return nil, false
 	}
 	return proto.CloneOf(ev), true
 }
 
-func (s *testLinkServer) EventCount(terminalID string) int {
+func (s *testLinkServer) EventCount(executionID string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.eventCount[terminalID]
+	return s.eventCount[executionID]
 }
 
-func (s *testLinkServer) Output(terminalID string, ch linkv1.Channel) []byte {
+func (s *testLinkServer) LastHeartbeat(wsID string) (*linkv1.Heartbeat, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.output[outputKey{terminalID: terminalID, channel: ch}])
+	list := s.heartbeats[wsID]
+	if len(list) == 0 {
+		return nil, false
+	}
+	return proto.CloneOf(list[len(list)-1]), true
 }
 
 func (s *testLinkServer) LastHello(wsID string) (*linkv1.Hello, bool) {
@@ -476,35 +473,53 @@ func (s *testLinkServer) LastHello(wsID string) (*linkv1.Hello, bool) {
 	return proto.CloneOf(list[len(list)-1]), true
 }
 
-func (s *testLinkServer) Unresolved() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.unresolved)
+func spawnCommand(id, script string, spec *linkv1.SpawnSpec) *linkv1.Command {
+	if spec == nil {
+		spec = &linkv1.SpawnSpec{}
+	} else {
+		spec = proto.CloneOf(spec)
+	}
+	if script != "" {
+		spec.Script = script
+	}
+	return &linkv1.Command{
+		ExecutionId: id,
+		Operation:   &linkv1.Command_Spawn{Spawn: &linkv1.SpawnCommand{Spec: spec}},
+	}
+}
+
+func readOutputCommand(id string, limit int32) *linkv1.Command {
+	return &linkv1.Command{
+		ExecutionId: id,
+		Operation:   &linkv1.Command_ReadOutput{ReadOutput: &linkv1.ReadOutputCommand{Offset: 0, Limit: limit}},
+	}
+}
+
+func hasRange(reply *linkv1.CommandReply) bool {
+	_, ok := reply.GetResult().(*linkv1.CommandReply_Range)
+	return ok
 }
 
 func (s *testLinkServer) Spawn(t *testing.T, cmd *linkv1.Command) string {
 	t.Helper()
-	if cmd.GetTerminalId() == "" {
+	if cmd.GetExecutionId() == "" {
 		cmd = proto.CloneOf(cmd)
-		cmd.TerminalId = "trm_" + uuid.NewV7().String()
-	}
-	if cmd.GetKind() == linkv1.CommandKind_COMMAND_KIND_UNSPECIFIED {
-		cmd.Kind = linkv1.CommandKind_COMMAND_KIND_SPAWN
+		cmd.ExecutionId = newExecutionID()
 	}
 	s.AwaitRoute(t, s.WorkspaceID)
 	reply, err := s.CallCommand(t.Context(), s.WorkspaceID, cmd)
 	if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
-		t.Fatalf("spawn %s = (%v, %v), want OK", cmd.GetTerminalId(), reply, err)
+		t.Fatalf("spawn %s = (%v, %v), want OK", cmd.GetExecutionId(), reply, err)
 	}
-	return cmd.GetTerminalId()
+	return cmd.GetExecutionId()
 }
 
-func (s *testLinkServer) WaitResult(t *testing.T, terminalID string) *linkv1.FinalEvent {
+func (s *testLinkServer) WaitResult(t *testing.T, executionID string) *linkv1.FinalEvent {
 	t.Helper()
 	var ev *linkv1.FinalEvent
-	eventually(t, "final event for "+terminalID, func() bool {
+	eventually(t, "final event for "+executionID, func() bool {
 		var ok bool
-		ev, ok = s.FinalEvent(terminalID)
+		ev, ok = s.FinalEvent(executionID)
 		return ok
 	})
 	return ev
@@ -558,7 +573,7 @@ func (s *testLinkServer) runPeerConn(_ context.Context, c *peerConn, silence *ti
 	if hs == nil || hs.GetWorkspaceId() != c.workspaceID {
 		return connectrpc.NewError(connectrpc.CodePermissionDenied, "workspace mismatch")
 	}
-	if hs.GetProtocolVersion() != testLinkProtocolVersion {
+	if hs.GetProtocolVersion() != peerVersion || hs.GetMinProtocolVersion() != uint32(peerVersion) {
 		return newErrorWithCode(connectrpc.CodeFailedPrecondition, "workspace.protocol_unsupported", "unsupported version")
 	}
 
@@ -580,8 +595,6 @@ func (s *testLinkServer) runPeerConn(_ context.Context, c *peerConn, silence *ti
 	c.instanceID = hs.GetInstanceId()
 	c.startSeq = seq
 	c.epoch = epoch
-	c.supportsPTY = hs.GetSupportsPty()
-	c.supportsFS = hs.GetSupportsFiles()
 
 	var superseded []*peerConn
 	for other := range s.open {
@@ -597,7 +610,8 @@ func (s *testLinkServer) runPeerConn(_ context.Context, c *peerConn, silence *ti
 	welcome := &linkv1.Welcome{
 		StartSequence:   seq,
 		Epoch:           epoch,
-		ProtocolVersion: testLinkProtocolVersion,
+		Capabilities:    hs.GetCapabilities(),
+		ProtocolVersion: peerVersion,
 		Identity:        &linkv1.Identity{InstallationId: s.InstallationID, TenantId: s.TenantID, WorkspaceId: c.workspaceID},
 	}
 	if err = c.send(&linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_Welcome{Welcome: welcome}}); err != nil {
@@ -653,6 +667,9 @@ func (s *testLinkServer) runPeerConn(_ context.Context, c *peerConn, silence *ti
 		}
 		switch body := msg.GetBody().(type) {
 		case *linkv1.ConnectRequest_Heartbeat:
+			s.mu.Lock()
+			s.heartbeats[c.workspaceID] = append(s.heartbeats[c.workspaceID], proto.CloneOf(body.Heartbeat))
+			s.mu.Unlock()
 			if err = c.send(&linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_Heartbeat{Heartbeat: &linkv1.Heartbeat{}}}); err != nil {
 				return err
 			}
@@ -676,87 +693,28 @@ func (s *testLinkServer) runPeerConn(_ context.Context, c *peerConn, silence *ti
 				default:
 				}
 			}
-		case *linkv1.ConnectRequest_Unresolved:
-			s.mu.Lock()
-			s.unresolved = append(s.unresolved, body.Unresolved.GetTerminalIds()...)
-			s.mu.Unlock()
 		case *linkv1.ConnectRequest_Event:
-			resp := s.handleEvent(c.workspaceID, body.Event)
-			if err = c.send(resp); err != nil {
-				return err
-			}
-		case *linkv1.ConnectRequest_Output:
-			resp := s.handleOutput(c.workspaceID, body.Output)
-			if err = c.send(resp); err != nil {
-				return err
-			}
+			s.handleEvent(c.workspaceID, body.Event)
 		}
 	}
 }
 
-func (s *testLinkServer) handleEvent(wsID string, ev *linkv1.FinalEvent) *linkv1.ConnectResponse {
+func (s *testLinkServer) handleEvent(wsID string, ev *linkv1.FinalEvent) {
 	s.mu.Lock()
 	onEvent := s.onEvent
 	s.mu.Unlock()
 	if onEvent != nil {
-		if custom := onEvent(ev); custom != nil {
-			return custom
-		}
+		onEvent(ev)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.eventCount[ev.GetTerminalId()]++
-	if owner, known := s.knownTerminals[ev.GetTerminalId()]; known && owner != wsID {
-		return &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_EventReject{
-			EventReject: &linkv1.EventReject{EventId: ev.GetEventId(), Reason: linkv1.EventRejectReason_EVENT_REJECT_REASON_TERMINAL_UNAVAILABLE},
-		}}
+	s.eventCount[ev.GetExecutionId()]++
+	if owner, known := s.knownExecutions[ev.GetExecutionId()]; known && owner != wsID {
+		return
 	}
-	if prev, ok := s.events[ev.GetTerminalId()]; ok {
-		if prev.GetEventId() != ev.GetEventId() {
-			return &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_EventReject{
-				EventReject: &linkv1.EventReject{EventId: ev.GetEventId(), Reason: linkv1.EventRejectReason_EVENT_REJECT_REASON_RESULT_CONFLICT},
-			}}
-		}
-		return &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_EventAck{
-			EventAck: &linkv1.EventAck{EventId: ev.GetEventId(), TerminalId: ev.GetTerminalId()},
-		}}
+	if _, ok := s.events[ev.GetExecutionId()]; !ok {
+		s.events[ev.GetExecutionId()] = proto.CloneOf(ev)
 	}
-	s.events[ev.GetTerminalId()] = proto.CloneOf(ev)
-	return &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_EventAck{
-		EventAck: &linkv1.EventAck{EventId: ev.GetEventId(), TerminalId: ev.GetTerminalId()},
-	}}
-}
-
-func (s *testLinkServer) handleOutput(wsID string, ch *linkv1.OutputChunk) *linkv1.ConnectResponse {
-	s.mu.Lock()
-	onOutput := s.onOutput
-	s.mu.Unlock()
-	if onOutput != nil {
-		if custom := onOutput(ch); custom != nil {
-			return custom
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if owner, known := s.knownTerminals[ch.GetTerminalId()]; known && owner != wsID {
-		return &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_OutputReject{
-			OutputReject: &linkv1.OutputReject{RequestId: ch.GetRequestId(), Reason: linkv1.OutputRejectReason_OUTPUT_REJECT_REASON_TERMINAL_UNAVAILABLE},
-		}}
-	}
-	key := outputKey{terminalID: ch.GetTerminalId(), channel: ch.GetChannel()}
-	cur := s.output[key]
-	accepted := false
-	if ch.GetOffset() == int64(len(cur)) && len(ch.GetData()) > 0 && len(cur)+len(ch.GetData()) <= 1<<20 {
-		cur = append(cur, ch.GetData()...)
-		s.output[key] = cur
-		accepted = true
-	}
-	return &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_OutputAck{
-		OutputAck: &linkv1.OutputAck{
-			TerminalId: ch.GetTerminalId(), Channel: ch.GetChannel(),
-			Accepted: accepted, Length: int64(len(cur)), RequestId: ch.GetRequestId(),
-		},
-	}}
 }
 
 func eventually(t *testing.T, what string, done func() bool) {
@@ -770,7 +728,7 @@ func eventually(t *testing.T, what string, done func() bool) {
 
 func runDaemonContext(ctx context.Context, t *testing.T, w testWorkspace, stateDir string, dialer upstream.Dialer, fileRoot string) <-chan error {
 	t.Helper()
-	st, err := store.Open(ctx, filepath.Join(stateDir, daemon.StateFile))
+	st, err := store.Open(stateDir)
 	if err != nil {
 		t.Fatalf("open daemon store: %v", err)
 	}
@@ -782,8 +740,8 @@ func runDaemonContext(ctx context.Context, t *testing.T, w testWorkspace, stateD
 	}
 	d := daemon.New(daemon.Config{
 		Store: st, Dialer: dialer, FileRoot: fileRoot,
-		OutputDir: filepath.Join(stateDir, daemon.OutputDir), WorkspaceID: w.WorkspaceID,
-		RedialDelay: 20 * time.Millisecond, OutputPollInterval: 20 * time.Millisecond,
+		StateDir: stateDir, WorkspaceID: w.WorkspaceID,
+		RedialDelay: 20 * time.Millisecond,
 	})
 	done := make(chan error, 1)
 	go func() {
@@ -823,16 +781,14 @@ func runWithDialer(t *testing.T, w testWorkspace, stateDir string, dialer upstre
 
 func startLoopCommand(t *testing.T, srv *testLinkServer, pidFile string) string {
 	t.Helper()
-	return srv.Spawn(t, &linkv1.Command{
-		Kind: linkv1.CommandKind_COMMAND_KIND_SPAWN,
-		Argv: []string{"/bin/sh", "-c", `echo $$ > "$0.tmp"; /bin/mv "$0.tmp" "$0"; while [ -e "$0" ]; do /bin/sleep 0.1; done`, pidFile},
-	})
+	return srv.Spawn(t, spawnCommand("", `echo $$ > '`+pidFile+`.tmp'; /bin/mv '`+pidFile+`.tmp' '`+pidFile+`'; while [ -e '`+pidFile+`' ]; do /bin/sleep 0.1; done`, nil))
 }
 
 func stopLoopCommand(t *testing.T, srv *testLinkServer, id string, pid int) {
 	t.Helper()
 	reply, err := srv.CallCommand(t.Context(), srv.WorkspaceID, &linkv1.Command{
-		Kind: linkv1.CommandKind_COMMAND_KIND_KILL, TerminalId: id,
+		ExecutionId: id,
+		Operation:   &linkv1.Command_Kill{Kill: &linkv1.KillCommand{}},
 	})
 	if err != nil || reply.GetStatus() != linkv1.ReplyStatus_REPLY_STATUS_OK {
 		t.Fatalf("kill %s = (%v, %v)", id, reply, err)

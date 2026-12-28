@@ -135,7 +135,7 @@ func (s *step) remainingWindow(input replayWindow) (int64, bool, error) {
 		if input.continuationID != "" {
 			return 0, false, nil
 		}
-		budget -= estimateText(s.prompt) + estimateTools(s.Owner.Spec.Tools)
+		budget -= estimateText(s.prompt) + estimateTools(s.tools)
 	}
 	return max(0, budget) - estimateItems(input.items), true, nil
 }
@@ -456,7 +456,10 @@ func (w *replayWindow) exchangeBoundary(i int) bool {
 }
 
 func toolCallMessage(v llm.ToolCallItem) llm.MessageItem {
-	text := fmt.Sprintf("[tool_call %s (%s)] %s", v.Name, v.CallID, v.Arguments)
+	text := fmt.Sprintf("[tool_call %s (%s)]", v.Name, v.CallID)
+	if !domain.ToolKind(v.Name).HistoryOnlyArguments() {
+		text += " " + string(v.Arguments)
+	}
 	return llm.MessageItem{Role: llm.RoleAssistant, Text: text}
 }
 

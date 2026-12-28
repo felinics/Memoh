@@ -101,8 +101,8 @@ const (
 	// PayloadTypeContinuationInvalid identifies an explicit remote continuation invalidation marker.
 	PayloadTypeContinuationInvalid = "Continuation.Invalid"
 
-	// PayloadTypeTerminalExited identifies a terminal exit process wakeup event.
-	PayloadTypeTerminalExited = "Work.Event.TerminalExited"
+	// PayloadTypeExecutionUpdated identifies a change to the original execution's result.
+	PayloadTypeExecutionUpdated = "Work.Event.ExecutionUpdated"
 	// PayloadTypeDynamicEventObserved identifies an observed dynamic wait event delivered as work.
 	PayloadTypeDynamicEventObserved = "Work.Event.DynamicEventObserved"
 	// PayloadTypeAwaitTimedOut identifies an await timeout signal delivered as work.
@@ -182,12 +182,20 @@ const (
 const (
 	// PendingCallKindTool identifies an ordinary synchronous or parallel tool invocation.
 	PendingCallKindTool PendingCallKind = "tool"
-	// PendingCallKindSpawnTerminal identifies a two-phase terminal spawn invocation.
-	PendingCallKindSpawnTerminal PendingCallKind = "spawn_terminal"
-	// PendingCallKindSpawnTerminalAwait identifies an upgraded await on a running spawned terminal.
-	PendingCallKindSpawnTerminalAwait PendingCallKind = "spawn_terminal_await"
-	// PendingCallKindAwaitEvent identifies a generic asynchronous event await invocation.
+	// PendingCallKindStartExecution identifies a request to start a workspace execution.
+	PendingCallKindStartExecution PendingCallKind = "start_execution"
+	// PendingCallKindAwaitExecution follows the original start without dispatching it again.
+	PendingCallKindAwaitExecution PendingCallKind = "await_execution"
+	// PendingCallKindAwaitEvent requests an update on an existing execution.
 	PendingCallKindAwaitEvent PendingCallKind = "await_event"
+	// PendingCallKindReadOutput reads an existing execution without registering a wait.
+	PendingCallKindReadOutput PendingCallKind = "read_output"
+	// PendingCallKindWriteStdin writes verbatim UTF-8 input to an active execution.
+	PendingCallKindWriteStdin PendingCallKind = "write_stdin"
+	// PendingCallKindStopExecution requests a stop without waiting for exit.
+	PendingCallKindStopExecution PendingCallKind = "stop_execution"
+	// PendingCallKindApplyPatch changes project files without creating an execution.
+	PendingCallKindApplyPatch PendingCallKind = "apply_patch"
 )
 
 // AskUserStatus represents the two-state lifecycle of an AskUserEntry record.
@@ -435,13 +443,15 @@ type PendingToolCall struct {
 	OutputIndex *int `json:"output_index,omitzero"`
 	// Arguments holds the raw JSON arguments for the pending tool call.
 	Arguments jsontext.Value `json:"arguments,omitzero"`
-	// TerminalID optionally pre-binds a terminal session ID during two-phase spawn_terminal persistence.
-	TerminalID string `json:"terminal_id,omitzero"`
-	// DispatchTicket optionally binds the unique dispatch attempt token paired with TerminalID.
-	DispatchTicket string `json:"dispatch_ticket,omitzero"`
+	// WorkspaceID binds the invocation to the workspace selected by the user.
+	WorkspaceID string `json:"workspace_id,omitzero"`
+	// ExecutionID identifies the original attempt, even if its outcome is unknown.
+	ExecutionID string `json:"execution_id,omitzero"`
+	// DispatchID identifies the worker's persisted dispatch for this invocation.
+	DispatchID string `json:"dispatch_id,omitzero"`
 	// TimeoutDuration is an uncommitted intent. Only the anchored deadline is durable.
 	TimeoutDuration time.Duration `json:"-"`
-	// TimeoutAt optionally records the absolute deadline for an await call.
+	// TimeoutAt records the absolute deadline for an await call, not the lifetime of a process.
 	TimeoutAt *time.Time `json:"timeout_at,omitzero"`
 	// ImmediateOutcome optionally records an already-observed event payload requiring immediate settlement.
 	ImmediateOutcome jsontext.Value `json:"immediate_outcome,omitzero"`
@@ -903,9 +913,49 @@ func (r ToolResult) Validate() error {
 	return validateNativeJSON("tool_result.raw", r.Raw)
 }
 
-// IsAwaitCall reports whether c represents an asynchronous await invocation.
+// HasExecutionIDArg reports whether raw JSON arguments represent a workspace
+// execution call by containing an execution_id member.
+func HasExecutionIDArg(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	var obj map[string]jsontext.Value
+	if json.Unmarshal(trimmed, &obj) != nil || obj == nil {
+		return false
+	}
+	_, ok := obj["execution_id"]
+	return ok
+}
+
+// RequiresExecutionOrigin reports whether this call needs a separate start
+// reservation in the same session and workspace.
+func (c PendingToolCall) RequiresExecutionOrigin() bool {
+	return (c.Kind == PendingCallKindAwaitEvent && !c.IsEventAwait()) ||
+		c.Kind == PendingCallKindReadOutput ||
+		c.Kind == PendingCallKindWriteStdin || c.Kind == PendingCallKindStopExecution
+}
+
+// IsExecutionAwait reports whether the worker has bound a workspace execution wait.
+func (c PendingToolCall) IsExecutionAwait() bool {
+	return (c.Kind == PendingCallKindAwaitExecution || c.Kind == PendingCallKindAwaitEvent) && c.hasExecutionBinding()
+}
+
+// IsEventAwait reports whether c is a durable event-bus or timer await_event call.
+func (c PendingToolCall) IsEventAwait() bool {
+	return c.Kind == PendingCallKindAwaitEvent && !c.hasExecutionBinding() && !HasExecutionIDArg(c.Arguments) &&
+		(c.TimeoutDuration != 0 || c.TimeoutAt != nil || hasNonNullJSON(c.AwaitMeta) || c.HasImmediateOutcome())
+}
+
+// IsAwaitCall reports whether c is a registered execution wait or an event/timer wait.
+// An unbound workspace await_event(execution_id) still needs validation before parking.
 func (c PendingToolCall) IsAwaitCall() bool {
-	return c.Kind == PendingCallKindAwaitEvent || c.Kind == PendingCallKindSpawnTerminalAwait
+	return c.IsExecutionAwait() || c.IsEventAwait()
+}
+
+// MatchesExecution identifies a wait to recheck, not proof that the process exited.
+func (c PendingToolCall) MatchesExecution(workspaceID, executionID string) bool {
+	return c.IsAwaitCall() && c.WorkspaceID == workspaceID && c.ExecutionID == executionID
 }
 
 // HasImmediateOutcome reports whether c carries an already-observed non-null immediate outcome.
@@ -918,7 +968,10 @@ func (c PendingToolCall) Validate() error {
 	if err := c.validateCoreIdentity(); err != nil {
 		return err
 	}
-	if c.TimeoutDuration != 0 && (c.Kind != PendingCallKindAwaitEvent || c.TimeoutDuration < time.Second || c.TimeoutDuration%time.Second != 0 || c.TimeoutAt != nil) {
+	if err := c.validateToolKind(); err != nil {
+		return err
+	}
+	if c.TimeoutDuration != 0 && (c.Kind != PendingCallKindAwaitEvent || c.hasExecutionBinding() || c.TimeoutDuration < time.Second || c.TimeoutDuration%time.Second != 0 || c.TimeoutAt != nil) {
 		return errors.New("agentcore: invalid relative await timeout")
 	}
 	if err := c.validateAwaitAndDispatch(); err != nil {
@@ -940,19 +993,29 @@ func (c PendingToolCall) ToolCall() ToolCall {
 	}
 }
 
-// SameInvocation reports whether c and other describe the same persisted tool invocation,
-// permitting only runtime execution fields (Kind, TerminalID, DispatchTicket, TimeoutAt,
-// ImmediateOutcome, and AwaitMeta) to differ.
+// SameInvocation reports whether a later snapshot preserves the original
+// descriptor and any dispatch already committed for this instance.
 func (c PendingToolCall) SameInvocation(other PendingToolCall) bool {
-	c = clearExecutionFields(c)
-	other = clearExecutionFields(other)
-	return c.Equal(other)
+	if c.DispatchID != "" && (c.WorkspaceID != other.WorkspaceID || c.ExecutionID != other.ExecutionID || c.DispatchID != other.DispatchID) {
+		return false
+	}
+	// Only a start can change kind, and only to wait for its own result.
+	if c.Kind == PendingCallKindStartExecution && other.Kind == PendingCallKindAwaitExecution {
+		other.Kind = c.Kind
+	}
+	if c.TimeoutAt != nil && (other.TimeoutAt == nil || !c.TimeoutAt.Equal(*other.TimeoutAt)) {
+		return false
+	}
+	return clearExecutionFields(c).Equal(clearExecutionFields(other))
 }
 
 func clearExecutionFields(c PendingToolCall) PendingToolCall {
-	c.Kind = ""
-	c.TerminalID = ""
-	c.DispatchTicket = ""
+	if c.Kind == "" {
+		c.Kind = PendingCallKindTool
+	}
+	c.WorkspaceID = ""
+	c.ExecutionID = ""
+	c.DispatchID = ""
 	c.TimeoutAt = nil
 	c.ImmediateOutcome = nil
 	c.AwaitMeta = nil
@@ -970,6 +1033,10 @@ func (c PendingToolCall) Equal(other PendingToolCall) bool {
 	return JSONValuesEqualLossless(jsontext.Value(a), jsontext.Value(b))
 }
 
+func (c PendingToolCall) hasExecutionBinding() bool {
+	return strings.TrimSpace(c.WorkspaceID) != "" && strings.TrimSpace(c.ExecutionID) != "" && strings.TrimSpace(c.DispatchID) != ""
+}
+
 func (c PendingToolCall) validateCoreIdentity() error {
 	if strings.TrimSpace(c.InstanceID) == "" {
 		return errors.New("agentcore: pending tool instance_id must not be empty")
@@ -983,31 +1050,23 @@ func (c PendingToolCall) validateCoreIdentity() error {
 	if c.OutputIndex != nil && *c.OutputIndex < 0 {
 		return errors.New("agentcore: pending tool output_index must be non-negative")
 	}
-	switch c.Kind {
-	case "", PendingCallKindTool, PendingCallKindSpawnTerminal, PendingCallKindSpawnTerminalAwait, PendingCallKindAwaitEvent:
-		return ValidateNativeStrings(c.InstanceID, c.CallID, c.Name, c.ItemID, c.Signature)
-	default:
-		return fmt.Errorf("agentcore: invalid pending tool kind %q", c.Kind)
-	}
+	return ValidateNativeStrings(c.InstanceID, c.CallID, c.Name, c.ItemID, c.Signature, c.WorkspaceID, c.ExecutionID, c.DispatchID)
 }
 
-func (c PendingToolCall) validateAwaitAndDispatch() error {
-	if strings.TrimSpace(c.DispatchTicket) != "" && strings.TrimSpace(c.TerminalID) == "" {
-		return errors.New("agentcore: pending tool dispatch_ticket requires terminal_id")
-	}
-	if c.IsAwaitCall() && c.TimeoutAt != nil && c.TimeoutAt.IsZero() {
-		return errors.New("agentcore: pending tool timeout_at must be non-zero")
-	}
+func (c PendingToolCall) validateToolKind() error {
 	switch c.Kind {
-	case "", PendingCallKindTool, PendingCallKindSpawnTerminal:
-		return c.validateNoAwaitFields()
-	case PendingCallKindSpawnTerminalAwait:
-		if strings.TrimSpace(c.TerminalID) == "" {
-			return errors.New("agentcore: spawn_terminal_await requires terminal_id")
+	case "", PendingCallKindTool:
+		if c.Name == string(PendingCallKindReadOutput) || c.Name == string(PendingCallKindWriteStdin) || c.Name == string(PendingCallKindStopExecution) || c.Name == string(PendingCallKindApplyPatch) {
+			return fmt.Errorf("agentcore: %s requires a dedicated pending call", c.Name)
 		}
-	case PendingCallKindAwaitEvent:
-		if c.TimeoutDuration == 0 && c.TimeoutAt == nil && !hasNonNullJSON(c.AwaitMeta) && !c.HasImmediateOutcome() {
-			return errors.New("agentcore: await_event requires timeout_at, await_meta, or immediate_outcome")
+		return nil
+	case PendingCallKindStartExecution, PendingCallKindAwaitExecution:
+		if c.Name != string(PendingCallKindStartExecution) {
+			return errors.New("agentcore: execution start and its wait require start_execution")
+		}
+	case PendingCallKindAwaitEvent, PendingCallKindReadOutput, PendingCallKindWriteStdin, PendingCallKindStopExecution, PendingCallKindApplyPatch:
+		if c.Name != string(c.Kind) {
+			return fmt.Errorf("agentcore: pending call kind %s requires a matching tool name", c.Kind)
 		}
 	default:
 		return fmt.Errorf("agentcore: invalid pending tool kind %q", c.Kind)
@@ -1015,8 +1074,66 @@ func (c PendingToolCall) validateAwaitAndDispatch() error {
 	return nil
 }
 
+func (c PendingToolCall) validateUnboundCall() error {
+	switch c.Kind {
+	case PendingCallKindAwaitExecution:
+		return errors.New("agentcore: execution wait requires a dispatch")
+	case PendingCallKindAwaitEvent:
+		if c.TimeoutAt != nil && HasExecutionIDArg(c.Arguments) {
+			return errors.New("agentcore: execution wait deadline requires a dispatch")
+		}
+		return nil
+	default:
+		if c.TimeoutAt != nil {
+			return errors.New("agentcore: execution deadline requires a dispatch")
+		}
+		return c.validateNoAwaitFields()
+	}
+}
+
+func (c PendingToolCall) validateAwaitAndDispatch() error {
+	if c.TimeoutAt != nil && c.TimeoutAt.IsZero() {
+		return errors.New("agentcore: pending tool timeout_at must be non-zero")
+	}
+	if c.WorkspaceID == "" && c.ExecutionID == "" && c.DispatchID == "" {
+		return c.validateUnboundCall()
+	}
+	if c.Kind == PendingCallKindApplyPatch {
+		if strings.TrimSpace(c.WorkspaceID) == "" || strings.TrimSpace(c.DispatchID) == "" || c.ExecutionID != "" || c.TimeoutAt != nil {
+			return errors.New("agentcore: apply_patch requires only workspace_id and dispatch_id when bound")
+		}
+		return c.validateNoAwaitFields()
+	}
+	if !c.hasExecutionBinding() {
+		return errors.New("agentcore: execution binding requires workspace_id, execution_id and dispatch_id together")
+	}
+	return c.validateBoundCall()
+}
+
+func (c PendingToolCall) validateBoundCall() error {
+	switch c.Kind {
+	case PendingCallKindStartExecution:
+		// The worker records the deadline before sending the start.
+		return c.validateNoAwaitFields()
+	case PendingCallKindReadOutput, PendingCallKindWriteStdin, PendingCallKindStopExecution:
+		if c.TimeoutAt != nil {
+			return fmt.Errorf("agentcore: %s cannot have a deadline", c.Kind)
+		}
+		return c.validateNoAwaitFields()
+	case PendingCallKindAwaitExecution:
+		return nil
+	case PendingCallKindAwaitEvent:
+		if c.TimeoutAt == nil && !hasNonNullJSON(c.AwaitMeta) && !c.HasImmediateOutcome() {
+			return errors.New("agentcore: await_event requires timeout_at, await_meta, or immediate_outcome")
+		}
+		return nil
+	default:
+		return errors.New("agentcore: ordinary tool cannot carry an execution binding")
+	}
+}
+
 func (c PendingToolCall) validateNoAwaitFields() error {
-	if len(bytes.TrimSpace(c.AwaitMeta)) > 0 || c.TimeoutAt != nil || len(bytes.TrimSpace(c.ImmediateOutcome)) > 0 {
+	if len(bytes.TrimSpace(c.AwaitMeta)) > 0 || len(bytes.TrimSpace(c.ImmediateOutcome)) > 0 {
 		return errors.New("agentcore: await fields require an await pending tool call")
 	}
 	return nil

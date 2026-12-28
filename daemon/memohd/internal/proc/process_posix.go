@@ -165,7 +165,7 @@ func (p *Process) KillGroup() error {
 	}
 	p.mu.Unlock()
 
-	err := terminateSession(p.id)
+	err := p.stopSession()
 	<-p.done
 	return err
 }
@@ -186,6 +186,19 @@ func (p *Process) ExitStatus() ExitStatus {
 	default:
 		return ExitStatus{Code: -1}
 	}
+}
+
+// A failed session scan must not leave a stopped launcher waiting forever
+// for a release it will never receive. The owned child can still be signaled
+// directly, but its exit does not prove that all descendants were stopped.
+func (p *Process) stopSession() error {
+	err := terminateSession(p.id)
+	if err != nil {
+		if killErr := p.cmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+			return errors.Join(err, killErr)
+		}
+	}
+	return err
 }
 
 // Terminate terminates the process named by id and its session when a live
@@ -344,7 +357,7 @@ func exitStatusOf(ps *os.ProcessState) ExitStatus {
 // terminateSession sends SIGKILL to every live process in the session led
 // by leader until none is left. The leader may already have exited: a PID is
 // not reused while a session with that ID still has members, so every
-// process found belongs to the terminal. Once the session is empty its ID
+// process found belongs to the original session. Once the session is empty its ID
 // may be reused, which shows as a live process with the leader's PID but
 // another start time; the sweep stops there and leaves that session alone.
 func terminateSession(leader Identity) error {
@@ -368,7 +381,7 @@ func terminateSession(leader Identity) error {
 			return fmt.Errorf("proc: session %d still has %d processes after %s", sid, len(members), sessionKillTimeout)
 		}
 		// The leader goes first, so that a shell does not report the death
-		// of its children on the terminal's output.
+		// of its children in the command output.
 		_ = syscall.Kill(sid, syscall.SIGKILL)
 		for _, pid := range members {
 			_ = syscall.Kill(pid, syscall.SIGKILL)

@@ -61,6 +61,10 @@ type InputCommand struct {
 	ReasoningEffort *llm.ReasoningEffort
 	// ServiceTier optionally selects an initial service tier.
 	ServiceTier *llm.ServiceTier
+	// WorkspaceID binds a workspace on creation only. It grants no access.
+	WorkspaceID *string
+	// WorkingDirectory requires WorkspaceID and defaults to "." when omitted.
+	WorkingDirectory *string
 }
 
 // ConfigCommand changes at least one setting for the conversation.
