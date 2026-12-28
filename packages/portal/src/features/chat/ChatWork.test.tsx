@@ -196,8 +196,10 @@ it('loads the summarized interval only on note expansion and mounts details only
   expect(read).toHaveBeenCalledTimes(1);
   expect(read.mock.calls[0][0]).toMatchObject({ segmented: true, expectedRevertClock: 3n });
   expect(screen.queryByRole('button', { name: /Nothing else/ })).toBeNull();
-  expect(screen.queryByText('Visible summary')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
+  const reasoningButton = screen.getByRole('button', { name: /^Reasoning/ });
+  expect(reasoningButton.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(reasoningButton);
+  expect(reasoningButton.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByText('Visible summary')).toBeTruthy();
   fireEvent.click(note);
   const tool = await screen.findByRole('button', { name: /inspect/ });
@@ -229,9 +231,10 @@ it.each([true, false])('keeps a group independent of its first reasoning item (o
   );
   const group = screen.getByRole('button', { name: /Tools and progress/ });
   if (!open) fireEvent.click(group);
-  const item = await screen.findByRole('button', { name: 'Reasoning' });
-  expect(screen.queryByText('First thought')).toBeNull();
+  const item = await screen.findByRole('button', { name: /^Reasoning/ });
+  expect(item.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(item);
+  expect(item.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByText('First thought')).toBeTruthy();
   fireEvent.click(item);
   expect(group.getAttribute('aria-expanded')).toBe('true');
@@ -259,13 +262,15 @@ it('seeds an open reasoning-only group without fetching and reads older segments
     }),
   );
   expect(read).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
+  const recentButton = screen.getByRole('button', { name: /^Reasoning/ });
+  fireEvent.click(recentButton);
+  expect(recentButton.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByText('Recent')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Load more steps' }));
-  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(2));
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /^Reasoning/ })).toHaveLength(2));
   expect(read.mock.calls[0][0]).toMatchObject({ segmented: true, first: pos(0), last: pos(999), before: pos(968) });
   expect(screen.getByText('Recent')).toBeTruthy();
-  expect(screen.queryByText('Earlier')).toBeNull();
+  expect(screen.getAllByRole('button', { name: /^Reasoning/ })[0].getAttribute('aria-expanded')).toBe('false');
 });
 
 const executionId = 'exec_01h455vb4pex5vsknk084sn02q';
@@ -276,24 +281,30 @@ it.each([
   ['running', 'Start confirmed, no result yet'],
   ['outcome_unknown', 'Result unknown'],
   ['lost', 'Result unknown'],
-])('shows %s without inferring exit or exposing command data', (phase, expected) => {
+])('shows %s with public label collapsed and reveals script/output only when expanded', (phase, expected) => {
   const tool = create(ChatToolSchema, {
     name: 'spawn_script',
-    argumentsJson: JSON.stringify({ cmd: 'private command', name: 'private name' }),
+    argumentsJson: JSON.stringify({ script: 'echo secret-body', name: 'Build project' }),
     resultJson: JSON.stringify({
       execution_id: executionId,
       phase,
       exit_code: 0,
       signal: 'SIGTERM',
-      output: 'private output',
+      stdout: { data: 'captured stdout', offset: 0, next_offset: 15, eof: false },
     }),
     isError: phase === 'outcome_unknown',
   });
   const { container } = render(<ToolRow tool={tool} />);
-  expect(screen.getByText('Run command')).toBeTruthy();
+  const heading = screen.getByRole('button', { name: /Build project/ });
+  expect(heading.getAttribute('aria-expanded')).toBe('false');
   expect(screen.getByText(executionId)).toBeTruthy();
   expect(screen.getByText(expected)).toBeTruthy();
-  expect(container.innerHTML).not.toMatch(/private|SIGTERM|exited|success|finished/i);
+  expect(container.innerHTML).not.toMatch(/secret-body|captured stdout|SIGTERM|exited|success|finished/i);
+  fireEvent.click(heading);
+  expect(heading.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByText('echo secret-body')).toBeTruthy();
+  expect(screen.getByText('captured stdout')).toBeTruthy();
+  expect(container.innerHTML).not.toMatch(/SIGTERM|exit_code/);
 });
 
 it('keeps the execution ID while waiting and distinguishes timeout and stop requests from a confirmed result', () => {
@@ -391,16 +402,16 @@ it('keeps an older segment and its expanded item when a new open page overlaps',
   }
   const { rerender } = render(view(2));
   fireEvent.click(screen.getByRole('button', { name: 'Load more steps' }));
-  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(3));
-  fireEvent.click(screen.getAllByRole('button', { name: 'Reasoning' })[0]);
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /^Reasoning/ })).toHaveLength(3));
+  fireEvent.click(screen.getAllByRole('button', { name: /^Reasoning/ })[0]);
   rerender(view(3));
-  expect(screen.getByText('note-0')).toBeTruthy();
-  expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(4);
+  expect(screen.getAllByRole('button', { name: /^Reasoning/ })[0].getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getAllByRole('button', { name: /^Reasoning/ })).toHaveLength(4);
   expect(read).toHaveBeenCalledTimes(1);
   const final = deferredPage();
   read.mockReturnValueOnce(final.pending);
   rerender(view(4, true));
-  expect(screen.getByText('note-0')).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: /^Reasoning/ })[0].getAttribute('aria-expanded')).toBe('true');
   await act(async () =>
     final.finish(
       create(schema, {
@@ -410,8 +421,8 @@ it('keeps an older segment and its expanded item when a new open page overlaps',
       }),
     ),
   );
-  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(5));
-  expect(screen.getByText('note-0')).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /^Reasoning/ })).toHaveLength(5));
+  expect(screen.getAllByRole('button', { name: /^Reasoning/ })[0].getAttribute('aria-expanded')).toBe('true');
   expect(read).toHaveBeenCalledTimes(2);
 });
 
@@ -447,7 +458,7 @@ it('skips absorbed pages and preserves a paged branch when it seals', async () =
     view(131, create(schema, { segmented: true, nextBefore: pos(100), items: [item(100), item(131)] })),
   );
   fireEvent.click(screen.getByRole('button', { name: 'Load more steps' }));
-  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(4));
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /^Reasoning/ })).toHaveLength(4));
   rerender(
     view(
       132,
@@ -586,4 +597,131 @@ it.each([
     expect(JSON.parse(screen.getByText(/"timestamp"/).textContent ?? '')).toEqual(receipt);
     unmount();
   }
+});
+
+it('expands spawn_script without a custom name to show script, env, stdout range flags, and exit status', () => {
+  const tool = create(ChatToolSchema, {
+    name: 'spawn_script',
+    argumentsJson: JSON.stringify({
+      script: 'pnpm test\necho done',
+      env: { CI: '1' },
+      yield_time_ms: 5000,
+    }),
+    resultJson: JSON.stringify({
+      execution_id: executionId,
+      phase: 'finished',
+      exit_code: 0,
+      stdout: { data: 'all tests passed\n', offset: 0, next_offset: 17, eof: true },
+    }),
+  });
+  render(<ToolRow tool={tool} />);
+  const button = screen.getByRole('button', { name: /Run command/ });
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByText(/pnpm test/)).toBeNull();
+  fireEvent.click(button);
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByText(/pnpm test/)).toBeTruthy();
+  expect(screen.getByText('CI=1')).toBeTruthy();
+  expect(screen.getByText(/all tests passed/)).toBeTruthy();
+  expect(screen.getByText(/Offset 0 → 17 · EOF/)).toBeTruthy();
+});
+
+it('renders apply_patch summary with file name, diff stats, expandable patch lines, and respects streaming HistoryOnlyArguments', () => {
+  const streamingPatch = create(ChatToolSchema, {
+    name: 'apply_patch',
+    argumentsJson: '',
+    resultJson: '',
+  });
+  const { rerender } = render(<ToolRow tool={streamingPatch} />);
+  const streamBtn = screen.getByRole('button', { name: /Edit files/ });
+  fireEvent.click(streamBtn);
+  expect(screen.getByText(/Patch text is hidden during streaming/)).toBeTruthy();
+
+  const patchText = [
+    '*** Begin Patch',
+    '*** Update File: src/app.ts',
+    '@@',
+    '-const a = 1;',
+    '+const a = 2;',
+    '+const b = 3;',
+    '*** End Patch',
+  ].join('\n');
+  const settledPatch = create(ChatToolSchema, {
+    name: 'apply_patch',
+    argumentsJson: JSON.stringify({ patch: patchText }),
+    resultJson: JSON.stringify({
+      changes: [{ operation: 'update', status: 'applied', moved: false, added: 2, removed: 1 }],
+    }),
+  });
+  rerender(<ToolRow tool={settledPatch} />);
+  expect(screen.getByText('Edit app.ts')).toBeTruthy();
+  expect(screen.getAllByText('+2').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('-1').length).toBeGreaterThan(0);
+  expect(screen.getByText('M src/app.ts')).toBeTruthy();
+  expect(screen.getByText('+ const a = 2;')).toBeTruthy();
+  expect(screen.getByText('- const a = 1;')).toBeTruthy();
+});
+
+it('renders read_output, write_stdin, stop_execution, workspace_connect, and fallback tools with expandable details', () => {
+  const readTool = create(ChatToolSchema, {
+    name: 'read_output',
+    argumentsJson: JSON.stringify({ execution_id: executionId, offset: 12 }),
+    resultJson: JSON.stringify({
+      execution_id: executionId,
+      phase: 'running',
+      stdout: { data: 'chunk-2', offset: 12, next_offset: 19, truncated: true },
+    }),
+  });
+  const { unmount } = render(<ToolRow tool={readTool} />);
+  fireEvent.click(screen.getByRole('button', { name: /Read output/ }));
+  expect(screen.getByText('chunk-2')).toBeTruthy();
+  expect(screen.getByText(/Offset 12 → 19 · Truncated/)).toBeTruthy();
+  unmount();
+
+  const writeTool = create(ChatToolSchema, {
+    name: 'write_stdin',
+    argumentsJson: JSON.stringify({ execution_id: executionId, data: 'yes\n' }),
+    resultJson: JSON.stringify({ execution_id: executionId, outcome: 'ok' }),
+  });
+  const { unmount: unmountWrite } = render(<ToolRow tool={writeTool} />);
+  const writeBtn = screen.getByRole('button', { name: /Send terminal input/ });
+  expect(screen.getByText('Sent')).toBeTruthy();
+  fireEvent.click(writeBtn);
+  expect(screen.getByText('yes')).toBeTruthy();
+  unmountWrite();
+
+  const stopTool = create(ChatToolSchema, {
+    name: 'stop_execution',
+    argumentsJson: JSON.stringify({ execution_id: executionId }),
+    resultJson: JSON.stringify({ execution_id: executionId, phase: 'finished', exit_code: 143, signal: 'SIGTERM' }),
+  });
+  const { unmount: unmountStop } = render(<ToolRow tool={stopTool} />);
+  fireEvent.click(screen.getByRole('button', { name: /Stop execution/ }));
+  expect(screen.getByText(/stop_execution; execution_id=/)).toBeTruthy();
+  unmountStop();
+
+  const connectTool = create(ChatToolSchema, {
+    name: 'workspace_connect',
+    argumentsJson: '{}',
+    resultJson: JSON.stringify({
+      tenant_id: 'tnt_abc',
+      command: 'memoh-client daemon connect --server <https-origin> --team tnt_abc',
+      next_step: 'Approve in /settings/workspaces.',
+    }),
+  });
+  const { unmount: unmountConnect } = render(<ToolRow tool={connectTool} />);
+  fireEvent.click(screen.getByRole('button', { name: /Workspace connect instructions/ }));
+  expect(screen.getByText(/memoh-client daemon connect/)).toBeTruthy();
+  expect(screen.getByText('Approve in /settings/workspaces.')).toBeTruthy();
+  unmountConnect();
+
+  const customTool = create(ChatToolSchema, {
+    name: 'custom_lookup',
+    argumentsJson: JSON.stringify({ title: 'Lookup docs', query: 'folding' }),
+    resultJson: JSON.stringify({ hits: 3 }),
+  });
+  render(<ToolRow tool={customTool} />);
+  fireEvent.click(screen.getByRole('button', { name: /Lookup docs/ }));
+  expect(screen.getByText('Tool: custom_lookup')).toBeTruthy();
+  expect(screen.getByText(/"hits": 3/)).toBeTruthy();
 });

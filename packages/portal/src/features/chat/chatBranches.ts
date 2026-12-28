@@ -215,18 +215,36 @@ export function useWorkRows(rows: ChatRow[], scope: Scope) {
 
   const display = useMemo(() => {
     const out: DisplayRow[] = [];
+    let openGroupKey: string | undefined;
+    let openGroupExpanded = false;
     function emitPage(parentKey: string, depth: number, page?: DisplayRow['page']) {
       if (page && (page.load || page.loading || page.error))
         out.push({ key: `page:${parentKey}`, anchorable: false, content: { case: undefined }, parentKey, depth, page });
     }
     for (const row of rows) {
       if (row.content.case !== 'work') {
+        if (row.content.case === 'tool' && !row.pos && openGroupKey) {
+          if (openGroupExpanded) {
+            out.push({ ...row, parentKey: openGroupKey, depth: 1 });
+          }
+          continue;
+        }
+        openGroupKey = undefined;
+        openGroupExpanded = false;
         if (!row.hasNotice && !(row.content.case === 'outcome' && !row.content.value)) out.push(row);
         continue;
       }
       const { key } = row;
       const branch = outer.get(key);
-      out.push({ ...row, disclosure: scope.active ? disclosure(key) : undefined });
+      const groupControl = scope.active ? disclosure(key) : undefined;
+      out.push({ ...row, disclosure: groupControl });
+      if (row.content.value.openPage) {
+        openGroupKey = key;
+        openGroupExpanded = !!groupControl?.expanded;
+      } else {
+        openGroupKey = undefined;
+        openGroupExpanded = false;
+      }
       if (!branch) continue;
       const { items, backward, page } = branch;
       if (backward) emitPage(key, 1, page);
@@ -264,5 +282,6 @@ export function useWorkRows(rows: ChatRow[], scope: Scope) {
     }
     return out;
   }, [rows, outer, inner, choices, disclosure, scope.active]);
-  return { display, disclosure };
+  const openWorkExpanded = !!(open && choices.get(open));
+  return { display, disclosure, openWorkKey: open, openWorkExpanded };
 }

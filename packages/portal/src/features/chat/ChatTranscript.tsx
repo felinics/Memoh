@@ -7,10 +7,30 @@ import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenant
 import { useWorkRows, type DisplayRow } from './chatBranches';
 import type { ChatSession } from './chatHistory';
 import type { ChatRow } from './chatTurn';
+import { AnsweredAskView } from './ChatAskForm';
 import { WorkRow } from './ChatWork';
 import { VirtualTranscript } from './VirtualTranscript';
 
-const MessageRow = memo(function MessageRow({ content }: Pick<ChatRow, 'content'>) {
+function NestingFrame({ depth, children }: { depth?: number; children: ReactNode }) {
+  if (!depth) return children;
+  if (depth === 1) {
+    return (
+      <div data-nesting-depth="1" className="ml-2 border-l border-line pl-3.5">
+        {children}
+      </div>
+    );
+  }
+  return (
+    <div data-nesting-depth="2" className="ml-2 border-l border-line pl-3.5">
+      <div className="ml-2 border-l border-line pl-3.5">{children}</div>
+    </div>
+  );
+}
+
+const MessageRow = memo(function MessageRow({
+  content,
+  suppressHeading = false,
+}: Pick<ChatRow, 'content'> & { suppressHeading?: boolean }) {
   const m = useMessages();
   switch (content.case) {
     case 'user':
@@ -22,22 +42,29 @@ const MessageRow = memo(function MessageRow({ content }: Pick<ChatRow, 'content'
           </p>
         </div>
       );
+    case 'answeredAsk':
+      return <AnsweredAskView answered={content.value} />;
     case 'preview':
     case 'commentary':
     case 'finalText':
       return content.value ? (
         <div className="min-w-0">
-          <p className="mb-1 text-[12px] font-medium text-ink-3">
-            {content.case === 'commentary' ? m.chat_turn_commentary() : m.chat_turn_assistant()}
-          </p>
+          {!suppressHeading && (
+            <p className="mb-1 text-[12px] font-medium text-ink-3">
+              {content.case === 'commentary' ? m.chat_turn_commentary() : m.chat_turn_assistant()}
+            </p>
+          )}
           <Markdown content={content.value} isStreaming={content.case === 'preview'} dense />
         </div>
       ) : null;
     case 'failureNotice':
       return (
-        <p role="alert" className="text-[13px] whitespace-pre-wrap text-danger [overflow-wrap:anywhere]">
+        <div
+          role="alert"
+          className="rounded-panel border border-danger/25 bg-danger/5 px-3.5 py-2.5 text-[13px] whitespace-pre-wrap text-danger [overflow-wrap:anywhere]"
+        >
           {content.value}
-        </p>
+        </div>
       );
     case 'outcome': {
       const messages: Partial<Record<ChatOutcome, string>> = {
@@ -137,7 +164,7 @@ function TranscriptWindow({
   )
     setReading({ stableItems, headCommitIndex, sentVersion });
   const visible = detached ? reading.stableItems : stableItems;
-  const { display, disclosure } = useWorkRows(visible, {
+  const { display, disclosure, openWorkKey, openWorkExpanded } = useWorkRows(visible, {
     session,
     revertClock,
     active: !readOnly,
@@ -148,10 +175,38 @@ function TranscriptWindow({
   const hasIntro = !!children && display.length === 0;
   const tail = detached ? [] : tailItems;
   const showStatus = !!status && !detached;
+  const trailingOpenGroup =
+    !!openWorkKey &&
+    visible.length > 0 &&
+    (visible.at(-1)?.key === openWorkKey || (visible.at(-1)?.content.case === 'tool' && !visible.at(-1)?.pos));
+  const projectedTail = useMemo(() => {
+    if (!trailingOpenGroup) return tail.map((row, index) => ({ key: row.key, index, depth: 0 }));
+    const out: { key: string; index: number; depth: number; parentKey?: string }[] = [];
+    let attachedToOpen = true;
+    for (let index = 0; index < tail.length; index += 1) {
+      const row = tail[index];
+      const isWork = row.content.case === 'tool' || row.content.case === 'reasoningText';
+      if (attachedToOpen && isWork) {
+        if (openWorkExpanded) out.push({ key: row.key, index, depth: 1, parentKey: openWorkKey });
+      } else {
+        attachedToOpen = false;
+        out.push({ key: row.key, index, depth: 0 });
+      }
+    }
+    return out;
+  }, [tail, trailingOpenGroup, openWorkExpanded, openWorkKey]);
   // The layout depends on the tail's identities, not on each text delta.
-  const [slots, setSlots] = useState(() => tail.map(({ key }, index) => ({ key, index })));
-  if (slots.length !== tail.length || slots.some(({ key, index }) => tail[index].key !== key)) {
-    setSlots(tail.map(({ key }, index) => ({ key, index })));
+  const [slots, setSlots] = useState(() => projectedTail);
+  if (
+    slots.length !== projectedTail.length ||
+    slots.some(
+      (slot, i) =>
+        projectedTail[i].key !== slot.key ||
+        projectedTail[i].index !== slot.index ||
+        projectedTail[i].depth !== slot.depth,
+    )
+  ) {
+    setSlots(projectedTail);
   }
   const rows = useMemo(
     () => [
@@ -187,19 +242,33 @@ function TranscriptWindow({
           {status}
         </output>
       );
-    const row: DisplayRow | undefined = 'index' in slot ? tail[slot.index] : 'content' in slot ? slot : undefined;
-    if (!row) return null;
+    const tailEntry = 'index' in slot ? slot : undefined;
+    const baseRow: DisplayRow | undefined = tailEntry ? tail[tailEntry.index] : 'content' in slot ? slot : undefined;
+    if (!baseRow) return null;
+    const row: DisplayRow = tailEntry && tailEntry.depth ? { ...baseRow, depth: tailEntry.depth } : baseRow;
     const kind = row.content.case;
-    if (!row.page && kind !== 'tool' && kind !== 'work' && kind !== 'progress' && kind !== 'reasoningText')
-      return <MessageRow content={row.content} />;
+    if (!row.page && kind !== 'tool' && kind !== 'work' && kind !== 'progress' && kind !== 'reasoningText') {
+      const prevSlot = index > 0 ? rows[index - 1] : undefined;
+      const prevRow: DisplayRow | undefined = prevSlot
+        ? 'index' in prevSlot
+          ? tail[prevSlot.index]
+          : 'content' in prevSlot
+            ? prevSlot
+            : undefined
+        : undefined;
+      const prevKind = prevRow?.content.case;
+      const suppressHeading =
+        (kind === 'finalText' || kind === 'preview') && (prevKind === 'finalText' || prevKind === 'preview');
+      return <MessageRow content={row.content} suppressHeading={suppressHeading} />;
+    }
     const control =
       !readOnly && (kind === 'tool' || kind === 'reasoningText')
-        ? disclosure(row.previewKey ?? row.key)
+        ? disclosure(row.previewKey ?? row.key, row.key.startsWith('reasoning:'))
         : row.disclosure;
     return (
-      <div className={cn(row.depth && 'border-l border-line pl-3', row.depth === 2 && 'ml-4')}>
+      <NestingFrame depth={row.depth}>
         <WorkRow row={row} control={control} />
-      </div>
+      </NestingFrame>
     );
   }
   return (

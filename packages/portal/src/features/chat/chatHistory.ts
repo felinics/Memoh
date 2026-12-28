@@ -108,7 +108,8 @@ export function earlier(a: ChatPosition, b: ChatPosition) {
   return a.commitIndex < b.commitIndex || (a.commitIndex === b.commitIndex && a.partIndex < b.partIndex);
 }
 
-type WindowData = Pick<GetConversationResponse, 'items' | 'nextBefore' | 'recordedMessageIds'>;
+type WindowData = Pick<GetConversationResponse, 'items' | 'nextBefore' | 'recordedMessageIds'> &
+  Partial<Pick<GetConversationResponse, 'pendingAsks'>>;
 type Clocks = Pick<ConversationState, 'revertClock' | 'headCommitIndex' | 'turnClock'>;
 export type ConversationView = WindowData &
   Clocks &
@@ -120,12 +121,16 @@ export type ConversationView = WindowData &
   Partial<Pick<ObservedSettings, 'reasoningEffort' | 'serviceTier' | 'thinkingBudgetTokens'>>;
 type Conversation = ConversationView | null;
 
-function project(state: ConversationState, { items, nextBefore, recordedMessageIds }: WindowData): ConversationView {
+function project(
+  state: ConversationState,
+  { items, nextBefore, recordedMessageIds, pendingAsks }: WindowData,
+): ConversationView {
   const { settings, outcome, errorCode } = state;
   return {
     items,
     nextBefore,
     recordedMessageIds,
+    pendingAsks: pendingAsks ?? [],
     revertClock: state.revertClock,
     headCommitIndex: state.headCommitIndex,
     turnClock: state.turnClock,
@@ -344,7 +349,7 @@ async function latest(
   if (afterRead > initialFloor && head.state.revertClock < afterRead) {
     head = await page({ ...read, passive: true }, { checkMessageIds, includeOpenWork: true });
   }
-  const { state, recordedMessageIds } = head;
+  const { state, recordedMessageIds, pendingAsks } = head;
   const floor = minRevision?.();
   if (
     (saved && behind(state, saved)) ||
@@ -355,7 +360,7 @@ async function latest(
   }
   if (!head.unchanged) return project(state, head);
   if (!saved || !sameHead(saved, state)) throw new Error('Invalid chat head');
-  return project(state, { items: saved.items, nextBefore: saved.nextBefore, recordedMessageIds });
+  return project(state, { items: saved.items, nextBefore: saved.nextBefore, recordedMessageIds, pendingAsks });
 }
 
 function isView(value: unknown): value is ConversationView {
@@ -394,7 +399,13 @@ function publish(base: unknown, incoming: unknown, observed?: ConversationState,
     head.turnClock < base.turnClock || (observed && !sameHead(observed, head) && head.turnClock === base.turnClock);
   const { items, nextBefore } =
     head.nextBefore && (!base.nextBefore || earlier(base.nextBefore, head.nextBefore)) ? base : head;
-  return { ...(keepState ? keepStop(base, head) : head), items, nextBefore, recordedMessageIds };
+  return {
+    ...(keepState ? keepStop(base, head) : head),
+    items,
+    nextBefore,
+    recordedMessageIds,
+    pendingAsks: head.pendingAsks,
+  };
 }
 
 type StateCheck = {

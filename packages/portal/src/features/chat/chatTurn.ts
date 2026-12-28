@@ -7,6 +7,8 @@ import {
   type ChatItem,
   type ChatPosition,
   type ChatUserMessage,
+  type PendingAsk,
+  type QuestionAnswer,
   type WatchTurnResponse,
 } from '@memoh/api-sdk';
 import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -524,8 +526,19 @@ type StopTarget =
 function recordedInput(head: ConversationView | null | undefined, messageId: string) {
   return (
     head?.recordedMessageIds.includes(messageId) ||
-    head?.items.some(({ content }) => content.case === 'user' && content.value.messageId === messageId)
+    head?.items.some(
+      ({ content }) =>
+        (content.case === 'user' || content.case === 'answeredAsk') && content.value.messageId === messageId,
+    )
   );
+}
+
+const emptyPendingAsks: PendingAsk[] = [];
+
+export interface AskAnswerSubmission {
+  askId: bigint;
+  expectedRevertClock: bigint;
+  answers: Record<string, QuestionAnswer>;
 }
 
 // Only the stream for this submission can confirm it. A different action can
@@ -1034,6 +1047,85 @@ export function useChatTurn(
     return submit(action, { providerId: saved.providerId, model: saved.model });
   }
 
+  async function submitAskResponse(input: AskAnswerSubmission): Promise<void> {
+    const binding = boundSignal();
+    if (!onlineManager.isOnline()) throw new Error('Offline');
+    if (busy || submitting.current || !binding || !matchesHistory('submit') || !saved?.turnClock) {
+      throw new Error('Cannot submit form in the current session state');
+    }
+    const append = !!saved.turnOpen;
+    if (append) {
+      if (!appendId || active.current?.configuring || (active.current?.messageId ?? watchId) !== appendId) {
+        throw new Error('Cannot submit form while another operation is active');
+      }
+    } else if (active.current) {
+      throw new Error('Cannot submit form while another turn is active');
+    }
+
+    const controller = new AbortController();
+    submitting.current = controller;
+    const signal = AbortSignal.any([binding, controller.signal]);
+    const messageId = newChatId();
+    const target = { providerId: saved.providerId, model: saved.model };
+    const turn = append ? null : subscription(messageId, target);
+    if (turn) {
+      turn.accepted = false;
+      active.current = turn;
+      setLive(preview(turn, 'submitting'));
+    }
+    setSentVersion((version) => version + 1);
+    if (!append) rememberSession(session);
+
+    try {
+      let admitted = false;
+      try {
+        const admission = await readForTenant(session, signal, (options) =>
+          chatClient.submitControl(
+            {
+              conversationId,
+              messageId,
+              expectedTurnClock: saved.turnClock,
+              action: {
+                case: 'submitAskResponse',
+                value: {
+                  askId: input.askId,
+                  expectedRevertClock: input.expectedRevertClock,
+                  answers: input.answers,
+                },
+              },
+            },
+            options,
+          ),
+        );
+        admitted = admission.conversationId === conversationId && admission.messageId === messageId;
+      } catch (error) {
+        const { metadata } = parseApiError(error);
+        if (metadata.admitted_conversation_id === conversationId && metadata.admitted_message_id === messageId) {
+          admitted = true;
+        } else {
+          throw error;
+        }
+      }
+
+      if (submitting.current !== controller) return;
+      submitting.current = null;
+      if (binding.aborted || !currentTenant(session) || (turn && !current(turn))) return;
+      void reload();
+      if (turn) {
+        turn.accepted = admitted;
+        setLive(preview(turn, admitted ? 'queued' : 'reconnecting'));
+        void listen(turn);
+      }
+    } catch (error) {
+      if (submitting.current === controller) submitting.current = null;
+      if (turn && active.current === turn) release(turn);
+      if (!isUnauthenticatedError(error) && !binding.aborted && currentTenant(session)) {
+        void reload();
+      }
+      throw error;
+    }
+  }
+
   const local = !session.resume && !saved;
   const pendingInputs = drafts.get(conversationId)?.unconfirmed;
   const previous = !submission.isPending
@@ -1065,6 +1157,9 @@ export function useChatTurn(
     confirmSettings,
     dismissReceipt: (id: string) => setReceipts((list) => list.filter((entry) => entry.messageId !== id)),
     submitControl,
+    submitAskResponse,
+    pendingAsks: saved?.pendingAsks ?? emptyPendingAsks,
+    canAnswerAsk: !busy && !!saved?.turnClock && (!saved.turnOpen || !!appendId),
     appending:
       submission.isPending &&
       submission.variables.action.case === 'input' &&

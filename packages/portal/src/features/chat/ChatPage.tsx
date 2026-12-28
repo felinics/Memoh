@@ -19,6 +19,7 @@ import { ossPortalHref } from '#shared/deeplink/catalog';
 import { useMessages } from '#shared/i18n';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
+import { ChatAskForm } from './ChatAskForm';
 import { ControlReceipts } from './ChatControls';
 import type { ChatSessions } from './ChatSessions';
 import { ChatTranscript } from './ChatTranscript';
@@ -378,6 +379,14 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
           <ModelStatus target={target} bound={!!fixed} />
         )}
         {!targetInvalid && fixed && needsProvider && manageProviders}
+        {!targetInvalid && !activeReturn && !replacing && !!saved && turn.pendingAsks.length > 0 && (
+          <ChatAskForm
+            pendingAsks={turn.pendingAsks}
+            revertClock={saved.revertClock}
+            canSubmitSession={turn.canAnswerAsk}
+            onSubmit={turn.submitAskResponse}
+          />
+        )}
         {showComposer && (
           <form
             className={cn(composerSurfaceClass(), 'flex flex-col gap-2 p-2 focus-within:border-control-border-focus')}
