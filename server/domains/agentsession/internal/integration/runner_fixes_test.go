@@ -665,7 +665,7 @@ func TestRunnerToolFramesAfterTakeoverAndAwaitInterruption(t *testing.T) {
 	ctx := t.Context()
 	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
 	key, model := setupMixedTakeoverSession(ctx, t, pools.Worker, st, turns, &domain.WorkspaceCwd{EnvironmentID: waitWorkspace, Path: "project"})
-	models := pairTakeoverModel(model, "start_execution", jsontext.Value(`{"script":"pwd","yield_time_ms":0}`))
+	models := pairTakeoverModel(model, "spawn_script", jsontext.Value(`{"script":"pwd","yield_time_ms":0}`))
 	connector := &succeedingExecConnector{capabilityConnector{newDeniedConnector(t)}}
 	runRunnerToCompletion(t, pools.Worker, st, models, turns, key, runner.WithWorkspaceOperations(connector))
 	events, result := readAllStreamEvents(t, turns, key, "owner")

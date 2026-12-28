@@ -516,7 +516,7 @@ func TestDispatchSlotClaimAndClear(t *testing.T) {
 		})
 		return appendErr
 	})
-	// Bind and immediately settle start_execution without claiming; settlement must clear the slot.
+	// Bind and immediately settle spawn_script without claiming; settlement must clear the slot.
 	write(func(ctx context.Context, tx db.Tx) error {
 		if _, replaceErr := worker.ReplacePendingTool(ctx, tx, store.ReplacePendingToolParams{
 			TenantID: e.TenantID, SessionID: e.SessionID, Fence: fence, ExpectedCall: startUnbound, NewCall: startCall,

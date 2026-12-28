@@ -67,10 +67,10 @@ func ParseStart(raw jsontext.Value) (StartArgs, error) {
 		strings.TrimSpace(args.Script) == "" || strings.ContainsRune(args.Script, 0) ||
 		args.Env == nil || args.Name == nil || strings.ContainsRune(*args.Name, 0) ||
 		args.YieldTimeMS == nil || *args.YieldTimeMS < 0 {
-		return StartArgs{}, errors.New("invalid start_execution arguments")
+		return StartArgs{}, errors.New("invalid spawn_script arguments")
 	}
 	if *args.YieldTimeMS > MaxStartYieldMS {
-		return StartArgs{}, fmt.Errorf("start_execution yield_time_ms cannot exceed %d", MaxStartYieldMS)
+		return StartArgs{}, fmt.Errorf("spawn_script yield_time_ms cannot exceed %d", MaxStartYieldMS)
 	}
 	var env map[string]string
 	if len(*args.Env) > 0 {
@@ -87,7 +87,7 @@ func parseStartEnv(raw map[string]*string) (map[string]string, error) {
 	env := make(map[string]string, len(raw))
 	for k, v := range raw {
 		if k == "" || strings.ContainsAny(k, "=\x00") || v == nil || strings.ContainsRune(*v, 0) {
-			return nil, errors.New("invalid start_execution arguments")
+			return nil, errors.New("invalid spawn_script arguments")
 		}
 		env[k] = *v
 	}

@@ -61,7 +61,7 @@ func TestWorkspaceOperationAppliesPatch(t *testing.T) {
 					{"operation":"add","status":"applied","moved":false,"added":5,"removed":0}]}`,
 			},
 			{
-				name: "start_execution", exitCode: new(int32(0)),
+				name: "spawn_script", exitCode: new(int32(0)),
 				stdout: workspaceOperationRange{Data: base64.StdEncoding.EncodeToString([]byte(merged)), Encoding: "base64", NextOffset: int64(len(merged)), EOF: true},
 			},
 		},

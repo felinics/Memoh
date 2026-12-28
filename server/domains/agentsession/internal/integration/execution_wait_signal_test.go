@@ -101,7 +101,7 @@ func TestExecutionWaitNoticeDuringParkRechecksAccessAfterRestart(t *testing.T) {
 	}
 	deadline := time.Now().UTC().Add(time.Minute)
 	call := domain.PendingToolCall{
-		Name: "start_execution", CallID: "reused", InstanceID: domain.NewToolInstanceID(), DispatchID: uuid.NewV7().String(),
+		Name: "spawn_script", CallID: "reused", InstanceID: domain.NewToolInstanceID(), DispatchID: uuid.NewV7().String(),
 		Kind: domain.PendingCallKindAwaitExecution, ExecutionID: "exec_01jzj5f4esed2rrhxjb06pnpfm",
 		WorkspaceID: workspace.NewWorkspaceID().String(), TimeoutAt: &deadline, Arguments: []byte(`{"script":"true","yield_time_ms":30000}`),
 	}

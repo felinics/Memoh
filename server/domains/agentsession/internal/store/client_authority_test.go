@@ -13,7 +13,7 @@ import (
 func TestStartDispatchProofStaysOnOriginalSnapshot(t *testing.T) {
 	t.Parallel()
 	start := domain.PendingToolCall{
-		InstanceID: domain.NewToolInstanceID(), CallID: "c1", Name: "start_execution", Kind: domain.PendingCallKindStartExecution,
+		InstanceID: domain.NewToolInstanceID(), CallID: "c1", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution,
 		Arguments: jsontext.Value(`{"script":"pwd"}`),
 	}
 	bound := start

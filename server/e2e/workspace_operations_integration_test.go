@@ -106,7 +106,7 @@ func TestWorkspaceOperationResumesAgentTurn(t *testing.T) {
 			t: t, answer: "Check exited with 0.",
 			startArgs: checkArgs,
 			steps: []workspaceOperationStep{{
-				name: "start_execution", exitCode: new(int32(0)),
+				name: "spawn_script", exitCode: new(int32(0)),
 				stdout: workspaceOperationRange{Data: base64.StdEncoding.EncodeToString([]byte(merged)), Encoding: "base64", NextOffset: int64(len(merged)), EOF: true},
 			}},
 		}
@@ -123,7 +123,7 @@ func TestWorkspaceOperationResumesAgentTurn(t *testing.T) {
 			startArgs: checkArgs,
 			steps: []workspaceOperationStep{
 				{
-					name: "start_execution", exitCode: new(int32(0)),
+					name: "spawn_script", exitCode: new(int32(0)),
 					stdout: workspaceOperationRange{Data: base64.StdEncoding.EncodeToString([]byte(merged[:limit])), Encoding: "base64", NextOffset: limit, Truncated: true},
 				},
 				{
@@ -143,7 +143,7 @@ func TestWorkspaceOperationResumesAgentTurn(t *testing.T) {
 			t: t, answer: "Check exited with 23.",
 			startArgs: `{"script":"stty -opost; printf x >> starts; n=0; until test -f release; do n=$((n+1)); test $n -lt 1200 || exit 99; sleep 0.05; done; cat result; cat diagnostic >&2; exit 23","name":"check","yield_time_ms":0}`,
 			steps: []workspaceOperationStep{
-				{name: "start_execution"},
+				{name: "spawn_script"},
 				{name: "await_event", yieldMS: 1, timedOut: true},
 				{
 					name: "await_event", yieldMS: 300_000, exitCode: new(int32(23)), isError: true,
@@ -172,7 +172,7 @@ func TestWorkspaceOperationWritesStdin(t *testing.T) {
 		t: t, answer: "Input delivered.", writeReady: make(chan struct{}),
 		startArgs: `{"script":"stty -echo -opost; printf x >> starts; : > ready; IFS= read -r line; printf 'got:%s' \"$line\"","name":"check","yield_time_ms":0}`,
 		steps: []workspaceOperationStep{
-			{name: "start_execution"},
+			{name: "spawn_script"},
 			{name: "write_stdin", data: "Ada", inputOutcome: agentsession.InputOutcomeOK},
 			{name: "write_stdin", data: "\n", inputOutcome: agentsession.InputOutcomeOK},
 			{
@@ -189,7 +189,7 @@ func TestWorkspaceOperationLosesWriteStdinReply(t *testing.T) {
 		t: t, answer: "Input outcome unknown.", writeReady: make(chan struct{}), loseWriteStdinReply: true,
 		startArgs: `{"script":"stty -echo -opost; printf x >> starts; : > ready; IFS= read -r line; printf 'got:%s' \"$line\"","name":"check","yield_time_ms":0}`,
 		steps: []workspaceOperationStep{
-			{name: "start_execution"},
+			{name: "spawn_script"},
 			{name: "write_stdin", data: "Ada\n", inputOutcome: agentsession.InputOutcomeUnknown, isError: true},
 			{
 				name: "await_event", yieldMS: 300_000, exitCode: new(int32(0)),
@@ -234,7 +234,7 @@ func TestWorkspaceOperationStopsExecution(t *testing.T) {
 		t: t, answer: "Check stopped.", stopReady: make(chan struct{}),
 		startArgs: `{"script":"stty -opost; exec 3<gate || exit 96; printf x >> starts; read -r go <&3 || exit 98; cat result && cat diagnostic >&2 || exit 97; echo $$ > ready; read -r done <&3; exit 99","name":"check","yield_time_ms":0}`,
 		steps: []workspaceOperationStep{
-			{name: "start_execution"},
+			{name: "spawn_script"},
 			{name: "stop_execution"},
 			{
 				name: "await_event", isError: true,
@@ -383,7 +383,7 @@ func runWorkspaceOperation(t *testing.T, model *workspaceOperationModel, stdout,
 	}
 	starts := 0
 	for _, step := range model.steps {
-		if step.name == "start_execution" {
+		if step.name == "spawn_script" {
 			starts++
 		}
 	}
@@ -458,7 +458,7 @@ func observeWorkspaceOperation(t *testing.T, connector *harness.OSSApp, browser 
 	// Observe only after the first wait has settled, so a queued frame from
 	// the short wait cannot release the command. The second deadline is longer
 	// than the observation window: only a wakeup can finish the turn in time.
-	wantPark := model.steps[0].name == "start_execution" && model.steps[0].exitCode == nil && model.stopReady == nil && model.steps[1].name == "await_event"
+	wantPark := model.steps[0].name == "spawn_script" && model.steps[0].exitCode == nil && model.stopReady == nil && model.steps[1].name == "await_event"
 	if wantPark {
 		waitFor(t, "model to receive the expired wait", func() bool { return model.requests.Load() >= 3 || t.Failed() })
 	}
@@ -658,7 +658,7 @@ func (r workspaceOperationReport) check(id string, want workspaceOperationStep) 
 		if r.Phase != "running" || r.ExitCode != nil {
 			return "expected a confirmed running execution"
 		}
-	case want.exitCode == nil && want.name == "start_execution":
+	case want.exitCode == nil && want.name == "spawn_script":
 		if r.Phase != "running" || r.ExitCode != nil {
 			return "expected a confirmed running execution"
 		}
@@ -783,7 +783,7 @@ func (m *workspaceOperationModel) checkReport(raw string, want workspaceOperatio
 		return report, "invalid execution result JSON"
 	}
 	if execution == "" {
-		if want.name == "start_execution" {
+		if want.name == "spawn_script" {
 			m.execution.CompareAndSwap(nil, &report.ExecutionID)
 		}
 		if id := m.execution.Load(); id != nil {
@@ -822,7 +822,7 @@ func (m *workspaceOperationModel) arguments(reports []workspaceOperationReport) 
 	switch next.name {
 	case "apply_patch":
 		return fmt.Sprintf(`{"patch":%q}`, next.patch)
-	case "start_execution":
+	case "spawn_script":
 		return m.startArgs
 	}
 	last := reports[len(reports)-1]

@@ -141,14 +141,14 @@ func TestWorkspaceToolsFollowCapabilities(t *testing.T) {
 		{public.WorkspaceCapabilities{CanReadOutput: true, CanStart: true, CanStop: true}, []string{"read_output"}},
 		{public.WorkspaceCapabilities{CanInspect: true, CanStart: true, CanStop: true}, []string{"stop_execution"}},
 		{public.WorkspaceCapabilities{CanInspect: true, CanReadOutput: true}, []string{"await_event", "read_output"}},
-		{public.WorkspaceCapabilities{CanInspect: true, CanReadOutput: true, CanStart: true, CanStop: true, CanPatch: true}, []string{"start_execution", "await_event", "read_output", "stop_execution", "apply_patch"}},
-		{public.WorkspaceCapabilities{CanInspect: true, CanReadOutput: true, CanStart: true, CanWriteStdin: true, CanStop: true, CanPatch: true}, []string{"start_execution", "await_event", "read_output", "write_stdin", "stop_execution", "apply_patch"}},
+		{public.WorkspaceCapabilities{CanInspect: true, CanReadOutput: true, CanStart: true, CanStop: true, CanPatch: true}, []string{"spawn_script", "await_event", "read_output", "stop_execution", "apply_patch"}},
+		{public.WorkspaceCapabilities{CanInspect: true, CanReadOutput: true, CanStart: true, CanWriteStdin: true, CanStop: true, CanPatch: true}, []string{"spawn_script", "await_event", "read_output", "write_stdin", "stop_execution", "apply_patch"}},
 	} {
 		tools := workspaceTools(tc.caps)
 		names := make([]string, len(tools))
 		for i, tool := range tools {
 			names[i] = tool.Name
-			start := tool.Name == "start_execution"
+			start := tool.Name == "spawn_script"
 			if strings.Contains(tool.Description, "memoh tool list") != start || strings.Contains(tool.Description, "memoh tool help") != start {
 				t.Fatalf("unexpected CLI instructions in %s", tool.Name)
 			}

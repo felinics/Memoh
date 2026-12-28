@@ -645,7 +645,7 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 
 	// 4. Exact-record CAS on ReplacePendingTool + CompleteToolCall + unknown Extra field preservation + SettlePendingTools.
 	callA := domain.PendingToolCall{
-		InstanceID: domain.NewToolInstanceID(), CallID: "call_a", Name: "start_execution", Kind: domain.PendingCallKindStartExecution,
+		InstanceID: domain.NewToolInstanceID(), CallID: "call_a", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution,
 		ItemID: "item_a", Signature: "sig_a", Arguments: jsontext.Value(`{"script":"pwd","yield_time_ms":30000}`), Raw: jsontext.Value(`{"sequence":9007199254740993}`),
 	}
 	callB := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "call_b", Name: "tool_b", Arguments: jsontext.Value(`{"k":2}`), Extra: jsontext.Value(`{"future_meta":"preserve_me"}`)}
@@ -807,7 +807,7 @@ func TestAgentCoreRevertToNormalizationAndCompletionAutoReset(t *testing.T) {
 				}}},
 				{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{
 					{
-						InstanceID: domain.NewToolInstanceID(), CallID: "run_1", Name: "start_execution", Kind: domain.PendingCallKindStartExecution,
+						InstanceID: domain.NewToolInstanceID(), CallID: "run_1", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution,
 						WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: uuid.NewV7().String(),
 					},
 				}}},

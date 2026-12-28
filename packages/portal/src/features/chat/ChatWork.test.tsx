@@ -81,7 +81,7 @@ it.each([
   ['lost', 'Result unknown'],
 ])('shows %s without inferring exit or exposing command data', (phase, expected) => {
   const tool = create(ChatToolSchema, {
-    name: 'start_execution',
+    name: 'spawn_script',
     argumentsJson: JSON.stringify({ cmd: 'private command', name: 'private name' }),
     resultJson: JSON.stringify({
       execution_id: executionId,
@@ -133,7 +133,7 @@ it.each([
   ['Tool execution cancelled.', true, 'Cancelled'],
 ])('uses only reported execution facts for %j', (result, isError, status) => {
   const tool = create(ChatToolSchema, {
-    name: 'start_execution',
+    name: 'spawn_script',
     argumentsJson: 'private input',
     resultJson: JSON.stringify(result),
     isError,

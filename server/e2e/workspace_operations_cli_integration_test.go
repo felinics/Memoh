@@ -52,7 +52,7 @@ exec memoh tool list 2>denied`
 		t: t, toolCLI: true, answer: "The original command lost tool access.",
 		startArgs: fmt.Sprintf(`{"script":%q,"name":"check","yield_time_ms":0}`, script),
 		steps: []workspaceOperationStep{
-			{name: "start_execution"},
+			{name: "spawn_script"},
 			{name: "await_event", yieldMS: 1, timedOut: true},
 			{
 				name: "await_event", yieldMS: 300_000, exitCode: new(int32(clikit.ExitNoPerm)), isError: true,

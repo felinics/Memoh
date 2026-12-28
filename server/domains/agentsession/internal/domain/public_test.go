@@ -93,7 +93,7 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 			{
 				InstanceID:       "inst_2",
 				CallID:           "call_2",
-				Name:             "start_execution",
+				Name:             "spawn_script",
 				Kind:             domain.PendingCallKindAwaitExecution,
 				ItemID:           "fc_2",
 				WorkspaceID:      "ws_1",
@@ -281,7 +281,7 @@ func TestCommitPayloadValidationRejectsNullAndInvalidShapes(t *testing.T) {
 		{name: "gemini continuation missing provider_id", payload: domain.ContinuationGeminiPayload{InteractionID: "int_1"}},
 		{name: "non-acp log missing model", payload: domain.ProviderRequestLogPayload{Protocol: llm.ProtocolMessages}},
 		{name: "log invalid protocol", payload: domain.ProviderRequestLogPayload{Protocol: llm.Protocol("unknown"), Model: "deepseek-chat"}},
-		{name: "dispatch without execution", payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{{InstanceID: "inst_1", CallID: "c1", Name: "start_execution", Kind: domain.PendingCallKindStartExecution, WorkspaceID: "ws_1", DispatchID: "d1"}}}},
+		{name: "dispatch without execution", payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{{InstanceID: "inst_1", CallID: "c1", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution, WorkspaceID: "ws_1", DispatchID: "d1"}}}},
 		{name: "update without workspace", payload: domain.ExecutionUpdatedPayload{ExecutionID: "exec_1"}},
 		{name: "update without execution", payload: domain.ExecutionUpdatedPayload{WorkspaceID: "ws_1"}},
 		{name: "unknown outcome with exit code", payload: domain.ExecutionUpdatedPayload{WorkspaceID: "ws_1", ExecutionID: "exec_1", Status: "outcome_unknown", ExitCode: new(int32)}},

@@ -36,7 +36,7 @@ func (capabilityConnector) WorkspaceCapabilities(context.Context, public.Binding
 // A zero-yield start settles without ever entering the execution wait index.
 func reserveOrigin(ctx context.Context, tx db.Tx, st *store.Store, session domain.Session) error {
 	call := domain.PendingToolCall{
-		Kind: domain.PendingCallKindStartExecution, Name: "start_execution", Arguments: []byte(`{"script":"pwd","yield_time_ms":0}`),
+		Kind: domain.PendingCallKindStartExecution, Name: "spawn_script", Arguments: []byte(`{"script":"pwd","yield_time_ms":0}`),
 		CallID: "reused", InstanceID: domain.NewToolInstanceID(),
 	}
 	if _, err := st.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{

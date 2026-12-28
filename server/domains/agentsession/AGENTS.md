@@ -24,7 +24,7 @@ Create execution wait fields and indexes in the initial AgentSession schema. `pu
 
 The watchdog discovers work only through the Redis recovery index. Claim a due entry before reading the session in its tenant scope. Verify the claim and lock the matching session before sealing a parked turn. Leave open execution waits unclosed so their result notices and deadlines can resume them. Never enumerate open turns across tenants or write conversation history from the watchdog.
 
-Check Redis ownership and cancellation immediately before each model call. Check pending controls before inference, including retries and replay. Do not persist transient model-request dispatch state (`request_in_flight` or `request_source`); keep `pending_dispatch_source` solely for the single unconsumed mutating dispatch receipt (`start_execution`, `write_stdin`, `stop_execution`, or `apply_patch`). After a worker crash, resume from the committed head. An upstream call can repeat if its response was never committed.
+Check Redis ownership and cancellation immediately before each model call. Check pending controls before inference, including retries and replay. Do not persist transient model-request dispatch state (`request_in_flight` or `request_source`); keep `pending_dispatch_source` solely for the single unconsumed mutating dispatch receipt (`spawn_script`, `write_stdin`, `stop_execution`, or `apply_patch`). After a worker crash, resume from the committed head. An upstream call can repeat if its response was never committed.
 
 Redis coordinates leases, exact control acknowledgements, parked execution waits and per-session recovery claims within a single hash slot. Preserve raw queue entries and acknowledge only a matching version, index and delivery. Separate client and system receipts by scope. Never move a control to the front to execute it.
 
@@ -48,14 +48,14 @@ Use one selection for continuation, budgeting and retries of that request. Cache
 
 | Model tool | Required capabilities |
 | --- | --- |
-| `start_execution` | Start, inspect and read output |
+| `spawn_script` | Start, inspect and read output |
 | `await_event` | Inspect and read output (for `execution_id` waits); always available for EventBus/timer waits |
 | `read_output` | Read output |
 | `write_stdin` | Write stdin |
 | `stop_execution` | Stop and inspect |
 | `apply_patch` | Apply a patch independently of process support |
 
-- `start_execution` starts one script in a single PTY. Accept `script`, optional `env` (`map[string]string` with non-blank keys and no `=` or NUL), an optional public `name` and optional `yield_time_ms` from 0 to 30000. Default to 10000 ms. Explicit zero skips the wait for exit. Read the single PTY stream from byte zero.
+- `spawn_script` starts one script in a single PTY. Accept `script`, optional `env` (`map[string]string` with non-blank keys and no `=` or NUL), an optional public `name` and optional `yield_time_ms` from 0 to 30000. Default to 10000 ms. Explicit zero skips the wait for exit. Read the single PTY stream from byte zero.
 - `await_event` is the single waiting entry point with two mutually exclusive forms: EventBus/timer waits (`message`, `timeout` in whole seconds, optional `events`) park with `turn_open = false` and persist deadlines/listeners; workspace execution waits (`execution_id`, optional `offset` and `yield_time_ms` from 1 to 300000 defaulting to 30000 ms) require inspect and read output on the bound workspace and keep `turn_open = true` until settlement or cancellation.
 - `read_output` requires this session's `execution_id`. Read immediately. Persist a distinct read-only dispatch, never a start or a wait. Keep it out of the wait index and dispatch claim slot.
 - `write_stdin` requires this session's `execution_id` and non-empty valid UTF-8 `data` without NUL. Send verbatim with no appended newline. Give it a separate pending call without a deadline. Never park it, index it as a wait or replay an unknown outcome.
@@ -72,13 +72,13 @@ Resolve only the authority each method needs. Verify the session, binding and cu
 
 ### Commands inside an agent shell
 
-`start_execution` uses the same [execution tools](../workspace/AGENTS.md#tools-inside-an-execution) as direct starts. Running `memoh tool` inside the PTY session adds no model tool, argument, pending call or dispatch. Only [toolcli](../../../cli/toolcli/) defines `list` and `help`. Treat their shared output as untrusted output data. Never ask the model for a login, identity, target or execution ID to run the CLI.
+`spawn_script` uses the same [execution tools](../workspace/AGENTS.md#tools-inside-an-execution) as direct starts. Running `memoh tool` inside the PTY session adds no model tool, argument, pending call or dispatch. Only [toolcli](../../../cli/toolcli/) defines `list` and `help`. Treat their shared output as untrusted output data. Never ask the model for a login, identity, target or execution ID to run the CLI.
 
 Verify the pending start and worker lease when dispatching `StartExecution`. Workspace records the original actor and session with the execution. Parking releases the lease without ending tool access. After a same-boot reconnect, the original process can make new authorized calls, never replay old ones. Recheck the lease for subsequent `WorkspaceOperations` calls. Missing CLI support must not block ordinary commands.
 
 ### Patch dispatch
 
-Use the exact tool name to select the stored kind. The kind determines input validation, argument visibility and whether the holder must claim a dispatch. Never infer these policies from argument shape. All four mutating kinds (`start_execution`, `write_stdin`, `stop_execution`, and `apply_patch`) share the single `pending_dispatch_source` slot and require a claim through AgentSession; read-only calls (`read_output`, `await_event`, `await_execution`) never claim.
+Use the exact tool name to select the stored kind. The kind determines input validation, argument visibility and whether the holder must claim a dispatch. Never infer these policies from argument shape. All four mutating kinds (`spawn_script`, `write_stdin`, `stop_execution`, and `apply_patch`) share the single `pending_dispatch_source` slot and require a claim through AgentSession; read-only calls (`read_output`, `await_event`, `await_execution`) never claim.
 
 1. Validate before sanitizing JSON for storage. Use the same parser at dispatch and when resolving authority. Reject extra or duplicate fields, nulls and blank strings. Require valid UTF-8 without NUL, at most 1 MiB.
 2. Bind the pending `InstanceID` to its workspace and a new `DispatchID`. Record that single unconsumed dispatch on the session row in the same transaction. Leave `ExecutionID` empty. Never set a wait deadline, park the call or index it as an execution wait.
@@ -94,7 +94,7 @@ Use the exact tool name to select the stored kind. The kind determines input val
 3. Only `StartExecution` retrieves the original `script` and optional `env`, using the bound directory. Only `WriteStdin` retrieves verbatim UTF-8 input bytes. Resolve read offsets from the persisted call. [Workspace](../workspace/AGENTS.md#host-roles-and-workspace-operations) rechecks membership, access revision and execution evidence on every process operation.
 4. When parking, retain the turn, message and deadline but release the lease and worker slot. On wakeup, reacquire ownership, reread pending state and inspect under current permissions. Never bypass an execution wait with `Resume`.
 5. Fetch output only when settling a start, wait or independent read. Starting, inspecting, writing stdin and stopping return summaries or write outcomes only. Wakeup events carry no output. Use `ReadOutput` with the current dispatch and fence to retrieve the same execution's summary and single PTY range. Never attach or read while parking.
-6. Reject stale authority, mismatched identities or invalid ranges before delivery. Settle only the matching instance, preserving sibling results and clearing any unconsumed claim slot when settling or converting a bound mutating call (for example `start_execution` to `await_execution`).
+6. Reject stale authority, mismatched identities or invalid ranges before delivery. Settle only the matching instance, preserving sibling results and clearing any unconsumed claim slot when settling or converting a bound mutating call (for example `spawn_script` to `await_execution`).
 
 Holder-side checks (`ResolveStart`, `ResolveInput`, `ResolveStop`, `ResolvePatch` and their recheck closures) validate the immutable commit binding and live lease without consuming or requiring `pending_dispatch_source`, so a request already claimed by the connector can still pass pre-send rechecks without claiming a second time.
 

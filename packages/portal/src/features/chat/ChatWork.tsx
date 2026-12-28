@@ -127,7 +127,7 @@ export function ToolRow({ tool }: { tool: ChatTool }) {
   const { locale } = useLocale();
   const m = useMessages();
   const wait = tool.name === 'await_event';
-  const start = tool.name === 'start_execution';
+  const start = tool.name === 'spawn_script';
   const hasResult = !!tool.resultJson;
   const parsed = parseJson(tool.argumentsJson);
   const args = isRecord(parsed) ? parsed : null;

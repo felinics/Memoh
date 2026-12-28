@@ -469,7 +469,7 @@ func TestStreamRequestAndContinuationIsolation(t *testing.T) {
 
 func TestExecutionToolsRequireWorkspace(t *testing.T) {
 	t.Parallel()
-	tools := []llm.ToolDefinition{{Name: "read"}, {Name: "start_execution"}, {Name: "await_event"}, {Name: "read_output"}, {Name: "stop_execution"}, {Name: "apply_patch"}}
+	tools := []llm.ToolDefinition{{Name: "read"}, {Name: "spawn_script"}, {Name: "await_event"}, {Name: "read_output"}, {Name: "stop_execution"}, {Name: "apply_patch"}}
 	bound := &domain.WorkspaceCwd{EnvironmentID: "wks_01h455vb4pex5vsknk084sn02q", Path: "."}
 	owner := &agentcore.Turn{Spec: domain.ProviderTurn{Tools: tools}}
 	queries := 0
@@ -538,7 +538,7 @@ func TestWorkspaceToolSnapshotPerRequest(t *testing.T) {
 		},
 	}
 	patch := []llm.ToolDefinition{{Name: "apply_patch"}}
-	process := []llm.ToolDefinition{{Name: "start_execution"}, {Name: "await_event"}, {Name: "read_output"}, {Name: "stop_execution"}}
+	process := []llm.ToolDefinition{{Name: "spawn_script"}, {Name: "await_event"}, {Name: "read_output"}, {Name: "stop_execution"}}
 	for i, tc := range []struct {
 		tools        []llm.ToolDefinition
 		continuation string
@@ -583,7 +583,7 @@ func TestExecutionReservationsReplayOneExchange(t *testing.T) {
 	t.Parallel()
 	s := step{profile: llm.ModelProfile{Protocol: llm.ProtocolResponses, Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{})}}
 	s.Settings.Protocol = s.profile.Protocol
-	call := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "a", Name: "start_execution", Kind: domain.PendingCallKindStartExecution, Arguments: jsontext.Value(`{"cmd":"pwd"}`), OutputIndex: new(0)}
+	call := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "a", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution, Arguments: jsontext.Value(`{"cmd":"pwd"}`), OutputIndex: new(0)}
 	reserved := call
 	reserved.WorkspaceID, reserved.ExecutionID, reserved.DispatchID = "wks_01h455vb4pex5vsknk084sn02q", "exec_01h455vb4pex5vsknk084sn02q", domain.NewToolInstanceID()
 	waiting := reserved

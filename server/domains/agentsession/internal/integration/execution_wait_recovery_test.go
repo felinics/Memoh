@@ -141,7 +141,7 @@ func orphanWorker(ctx context.Context, t *testing.T, pool *db.Pool, cache *redis
 
 func orphanCall(deadline time.Time) domain.PendingToolCall {
 	return domain.PendingToolCall{
-		Kind: domain.PendingCallKindAwaitExecution, Name: "start_execution", CallID: uuid.NewV7().String(),
+		Kind: domain.PendingCallKindAwaitExecution, Name: "spawn_script", CallID: uuid.NewV7().String(),
 		InstanceID: domain.NewToolInstanceID(), DispatchID: uuid.NewV7().String(), TimeoutAt: &deadline,
 		WorkspaceID: workspace.NewWorkspaceID().String(), ExecutionID: "exec_01jzj5f4esed2rrhxjb06pnpfm",
 		Arguments: []byte(`{"script":"pwd","yield_time_ms":30000}`),

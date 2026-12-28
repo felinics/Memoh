@@ -224,7 +224,7 @@ func startRequest(t *testing.T) (public.ExecutionRequest, store.TurnOwner, store
 		ExecutionID: execution,
 	}
 	call := domain.PendingToolCall{
-		CallID: "short", InstanceID: req.InstanceID, Kind: domain.PendingCallKindStartExecution, Name: "start_execution",
+		CallID: "short", InstanceID: req.InstanceID, Kind: domain.PendingCallKindStartExecution, Name: "spawn_script",
 		WorkspaceID: workspaceID, ExecutionID: executionID, DispatchID: req.DispatchID,
 		Arguments: jsontext.Value(`{"script":"pwd","env":{"FOO":"bar"},"name":"location","yield_time_ms":0}`),
 	}

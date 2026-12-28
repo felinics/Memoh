@@ -299,7 +299,7 @@ func seedExecutionWaits(t *testing.T, pool *db.Pool, tenant uuid.UUID, withHisto
 	call := func(kind domain.PendingCallKind, id, execution string) domain.PendingToolCall {
 		name := string(kind)
 		if kind == domain.PendingCallKindAwaitExecution {
-			name = "start_execution"
+			name = "spawn_script"
 		}
 		return domain.PendingToolCall{
 			Kind: kind, Name: name, CallID: id, InstanceID: domain.NewToolInstanceID(), TimeoutAt: &deadline,

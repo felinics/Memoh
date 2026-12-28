@@ -183,7 +183,7 @@ const (
 	// PendingCallKindTool identifies an ordinary synchronous or parallel tool invocation.
 	PendingCallKindTool PendingCallKind = "tool"
 	// PendingCallKindStartExecution identifies a request to start a workspace execution.
-	PendingCallKindStartExecution PendingCallKind = "start_execution"
+	PendingCallKindStartExecution PendingCallKind = "spawn_script"
 	// PendingCallKindAwaitExecution follows the original start without dispatching it again.
 	PendingCallKindAwaitExecution PendingCallKind = "await_execution"
 	// PendingCallKindAwaitEvent requests an update on an existing execution.
@@ -1062,7 +1062,7 @@ func (c PendingToolCall) validateToolKind() error {
 		return nil
 	case PendingCallKindStartExecution, PendingCallKindAwaitExecution:
 		if c.Name != string(PendingCallKindStartExecution) {
-			return errors.New("agentcore: execution start and its wait require start_execution")
+			return errors.New("agentcore: execution start and its wait require spawn_script")
 		}
 	case PendingCallKindAwaitEvent, PendingCallKindReadOutput, PendingCallKindWriteStdin, PendingCallKindStopExecution, PendingCallKindApplyPatch:
 		if c.Name != string(c.Kind) {

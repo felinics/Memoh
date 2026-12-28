@@ -19,7 +19,7 @@ func TestOutputClassifiesToolsWithoutBindingExecution(t *testing.T) {
 		name string
 		kind domain.PendingCallKind
 	}{
-		{"start_execution", domain.PendingCallKindStartExecution},
+		{"spawn_script", domain.PendingCallKindStartExecution},
 		{"await_event", domain.PendingCallKindAwaitEvent},
 		{"read_output", domain.PendingCallKindReadOutput},
 		{"stop_execution", domain.PendingCallKindStopExecution},
@@ -27,7 +27,7 @@ func TestOutputClassifiesToolsWithoutBindingExecution(t *testing.T) {
 		{"kill_execution", domain.PendingCallKindTool},
 		{"read_output ", domain.PendingCallKindTool},
 		{"await_execution", domain.PendingCallKindTool},
-		{"start_execution ", domain.PendingCallKindTool},
+		{"spawn_script ", domain.PendingCallKindTool},
 		{"apply_patch", domain.PendingCallKindApplyPatch},
 		{"apply_patch ", domain.PendingCallKindTool},
 	} {
@@ -78,7 +78,7 @@ func TestWorkspaceCallsRequireRequestOffer(t *testing.T) {
 	if err := s.loadPrefix(t.Context(), s.Settings.Cwd, true); err != nil {
 		t.Fatal(err)
 	}
-	start := llm.ToolCallItem{CallID: "s", Name: "start_execution", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}
+	start := llm.ToolCallItem{CallID: "s", Name: "spawn_script", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}
 	req := s.streamRequest(nil, "")
 	if len(req.Tools) != 1 || req.Tools[0].Name != patch.Name {
 		t.Fatal("the next request must offer only the discovered file tool")
@@ -173,7 +173,7 @@ func TestExecutionSnapshotsReplayOneToolExchange(t *testing.T) {
 		Protocol: llm.ProtocolResponses, EndpointDigest: strings.Repeat("a", 64), Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
 	}}
 	s.Settings = domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: s.profile.Protocol, Model: "m1"}
-	tool := llm.ToolCallItem{ID: "item", CallID: "c1", Name: "start_execution", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}
+	tool := llm.ToolCallItem{ID: "item", CallID: "c1", Name: "spawn_script", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}
 	start := pendingCall(tool, 0, true)
 	bound := start
 	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = "ws_1", "exec_1", "d1"

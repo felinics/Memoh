@@ -147,7 +147,7 @@ func TestProjectStateFromGroup(t *testing.T) {
 func TestExecutionWaitKeepsOriginalInvocation(t *testing.T) {
 	deadline := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
 	start := domain.PendingToolCall{
-		InstanceID: "i1", CallID: "c1", ItemID: "item", Name: "start_execution", Kind: domain.PendingCallKindStartExecution,
+		InstanceID: "i1", CallID: "c1", ItemID: "item", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution,
 		Signature: "sig", OutputIndex: new(0), Arguments: jsontext.Value(`{"script":"pwd"}`),
 		Raw: jsontext.Value(`{"n":9007199254740993}`), Extra: jsontext.Value(`{"future":true}`),
 	}
@@ -215,7 +215,7 @@ func TestWriteStdinDispatchNeverParksAndSharesSingleClaimSlot(t *testing.T) {
 	boundWrite := write
 	boundWrite.WorkspaceID, boundWrite.ExecutionID, boundWrite.DispatchID = "ws_1", "exec_1", "d1"
 	boundStart := domain.PendingToolCall{
-		InstanceID: "i2", CallID: "c2", Name: "start_execution", Kind: domain.PendingCallKindStartExecution,
+		InstanceID: "i2", CallID: "c2", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution,
 		WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d2",
 		Arguments: jsontext.Value(`{"script":"pwd"}`),
 	}
@@ -294,7 +294,7 @@ func TestPatchRecoveryKeepsOneFileDispatch(t *testing.T) {
 		}
 		for _, change := range []func(*domain.PendingToolCall){
 			func(c *domain.PendingToolCall) { c.Kind = domain.PendingCallKindTool },
-			func(c *domain.PendingToolCall) { c.Name = "start_execution" },
+			func(c *domain.PendingToolCall) { c.Name = "spawn_script" },
 			func(c *domain.PendingToolCall) { c.ExecutionID = "exec_1" },
 			func(c *domain.PendingToolCall) { c.TimeoutAt = new(time.Unix(100, 0)) },
 			func(c *domain.PendingToolCall) { c.AwaitMeta = jsontext.Value(`{}`) },
@@ -347,7 +347,7 @@ func checkNonWaitingDispatch(t *testing.T, request domain.PendingToolCall) {
 			t.Fatalf("%s must require a start and stay runnable beside a wait for the same execution", call.Name)
 		}
 		for _, change := range []func(*domain.PendingToolCall){
-			func(c *domain.PendingToolCall) { c.Name = "start_execution" },
+			func(c *domain.PendingToolCall) { c.Name = "spawn_script" },
 			func(c *domain.PendingToolCall) { c.TimeoutAt = wait.TimeoutAt },
 			func(c *domain.PendingToolCall) { c.AwaitMeta = jsontext.Value(`{}`) },
 			func(c *domain.PendingToolCall) { c.ImmediateOutcome = jsontext.Value(`{}`) },
@@ -385,9 +385,9 @@ func TestExecutionWaitRejectsIncompleteBindings(t *testing.T) {
 		name string
 		call domain.PendingToolCall
 	}{
-		{"unregistered start wait", domain.PendingToolCall{Name: "start_execution", Kind: domain.PendingCallKindAwaitExecution}},
+		{"unregistered start wait", domain.PendingToolCall{Name: "spawn_script", Kind: domain.PendingCallKindAwaitExecution}},
 		{"unregistered execution deadline", domain.PendingToolCall{Name: "await_event", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &deadline, Arguments: jsontext.Value(`{"execution_id":"exec_1"}`)}},
-		{"missing workspace", domain.PendingToolCall{Name: "start_execution", Kind: domain.PendingCallKindAwaitExecution, ExecutionID: "exec_1", DispatchID: "d1"}},
+		{"missing workspace", domain.PendingToolCall{Name: "spawn_script", Kind: domain.PendingCallKindAwaitExecution, ExecutionID: "exec_1", DispatchID: "d1"}},
 		{"missing dispatch", domain.PendingToolCall{Name: "await_event", Kind: domain.PendingCallKindAwaitEvent, WorkspaceID: "ws_1", ExecutionID: "exec_1", TimeoutAt: &deadline}},
 		{"read without workspace", domain.PendingToolCall{Name: "read_output", Kind: domain.PendingCallKindReadOutput, ExecutionID: "exec_1", DispatchID: "d1"}},
 		{"read without execution", domain.PendingToolCall{Name: "read_output", Kind: domain.PendingCallKindReadOutput, WorkspaceID: "ws_1", DispatchID: "d1"}},
