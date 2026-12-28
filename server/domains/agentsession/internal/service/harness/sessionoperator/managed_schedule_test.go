@@ -101,8 +101,9 @@ func TestManagedScheduleFencesBeforeReplayingReceipt(t *testing.T) {
 	created, err := s.managedSchedule(ctx, caller, view, create)
 	var item managedScheduleItem
 	if err != nil || json.Unmarshal(created, &item, json.RejectUnknownMembers(true)) != nil ||
-		!item.Enabled || item.NextTriggerAt.IsZero() || item.ScheduleID == "" {
-		t.Fatalf("invalid schedule status: %v", err)
+		!item.Enabled || item.NextTriggerAt.IsZero() || item.ScheduleID == "" ||
+		item.Description != "private description" || item.Message != "private message" || item.At.IsZero() {
+		t.Fatalf("invalid schedule status: %s, %v", created, err)
 	}
 	list := op.ManagedRequest{Path: "schedule list"}
 	page, err := s.managedSchedule(ctx, caller, view, list)

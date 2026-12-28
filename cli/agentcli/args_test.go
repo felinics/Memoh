@@ -79,6 +79,11 @@ func TestManagedRequest(t *testing.T) {
 			Request{Path: "schedule update", ScheduleID: schedule, MessageID: message, Cron: "CRON_TZ=UTC 0 12 * * *"},
 		},
 		{[]string{schedule, "--message-id", message, "-a", target, "--expected-turn-clock=7"}, Request{Path: "schedule delete", ScheduleID: schedule, MessageID: message, Target: target, Clock: new(int64(7))}},
+		{[]string{"--agent", target, "--provider", provider, "--message-id", message, "--file", "prompt.txt"}, Request{Path: "session spawn", Target: target, Provider: provider, MessageID: message, File: "prompt.txt"}},
+		{[]string{"--message-id", message, "--file", "msg.txt"}, Request{Path: "agent submit", MessageID: message, File: "msg.txt"}},
+		{[]string{"--message-id", message, "--file", "note.txt"}, Request{Path: "agent commit", MessageID: message, File: "note.txt"}},
+		{[]string{"--message-id", message, "--description=task", "--file", "run.txt", "--delay-seconds=90"}, Request{Path: "schedule create", MessageID: message, Description: "task", File: "run.txt", DelaySeconds: new(int64(90))}},
+		{[]string{schedule, "--message-id", message, "--file", "updated.txt"}, Request{Path: "schedule update", ScheduleID: schedule, MessageID: message, File: "updated.txt"}},
 	} {
 		t.Run(tc.want.Path, func(t *testing.T) {
 			t.Parallel()
@@ -87,6 +92,30 @@ func TestManagedRequest(t *testing.T) {
 				t.Fatalf("got %+v, %v; want %+v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestOptionalMessageIDGeneratesUUIDv7(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{
+		"session spawn --agent " + target + " --provider " + provider + " --message hi",
+		"agent submit --message hi",
+		"agent commit --message note",
+		"agent resume",
+		"agent compact --resume=false",
+		"agent config set --resume=true --model=m",
+		"schedule create --description=task --message=run --delay-seconds=60",
+		"schedule update " + schedule + " --enabled=false",
+		"schedule delete " + schedule,
+	} {
+		got, err := Parse(t.Context(), strings.Fields(line))
+		if err != nil || !validUUID(got.MessageID) || !got.HasSideEffects() {
+			t.Fatalf("optional --message-id failed for %q: got=%+v err=%v", line, got, err)
+		}
+	}
+	stopReq, err := Parse(t.Context(), []string{"agent", "stop"})
+	if err != nil || stopReq.MessageID != "" || !stopReq.HasSideEffects() {
+		t.Fatalf("agent stop without --message-id: got=%+v err=%v", stopReq, err)
 	}
 }
 
@@ -106,9 +135,9 @@ func TestRejectInvalidOrPrivateInput(t *testing.T) {
 		"agent index --before=4:2", "agent index --before=4:-1 --revert-clock=0", "agent index --revert-clock=-1",
 		"agent status --check-message-id=" + message + ",", "agent status --check-message-id=00000000-0000-0000-0000-000000000000",
 		"agent status -a " + target + " --agent " + target, "agent status --agent=asess_private", "agent status --agent=",
-		"agent resume --message-id=private", "agent stop", "agent commit --file=private --message-id " + message,
+		"agent resume --message-id=private", "agent stop --message-id=private", "agent commit --message-id " + message,
 		"agent config set --message-id " + message + " --resume=false --thinking-budget-tokens=2147483648",
-		"agent compact --message-id " + message, "agent submit --message=private", send, send + " --message=",
+		"agent compact --message-id " + message, send, send + " --message=",
 		send + " --message=private --stdin", send + " --message=private --wait", send + " --message=private --file=private",
 		send + " --expected-turn-clock=0 --message=private", send + " --message=private --model=m", send + " --file=",
 		start + " --expected-turn-clock=1 --message=private", start + " --message=private --workspace-id=private",
@@ -124,12 +153,6 @@ func TestRejectInvalidOrPrivateInput(t *testing.T) {
 		got, err := Parse(t.Context(), strings.Fields(line))
 		if !errors.Is(err, errInvalid) || strings.Contains(err.Error(), "private") || !reflect.DeepEqual(got, Request{}) {
 			t.Fatalf("invalid command %q: %+v, %v", line, got, err)
-		}
-	}
-	for _, line := range []string{send, start} {
-		got, err := Parse(t.Context(), append(strings.Fields(line), "--file", "env:private path"))
-		if !errors.Is(err, ErrFileUnavailable) || strings.Contains(err.Error(), "private") || !reflect.DeepEqual(got, Request{}) {
-			t.Fatalf("unsafe file handling: %+v, %v", got, err)
 		}
 	}
 	prefix := append(strings.Fields(send), "--message")

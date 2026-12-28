@@ -2,6 +2,7 @@ package sessionoperator
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 	"testing"
@@ -54,6 +55,48 @@ func TestManagedAskStatusWindow(t *testing.T) {
 		if got, readErr := managedAskPage(entries, 7, id, 0); readErr == nil || len(got.Items) != 0 {
 			t.Fatalf("exposed unavailable form %d", id)
 		}
+	}
+}
+
+func TestManagedAskProjectsFormAndRedactsSecretAnswers(t *testing.T) {
+	t.Parallel()
+	form := op.AskForm{Questions: []op.AskQuestion{
+		{ID: "pub", Question: "Public?"},
+		{ID: "sec", Question: "Secret?", IsSecret: true},
+		{ID: "skip", Question: "Skip secret?", IsSecret: true},
+	}}
+	qRaw, err := json.Marshal(form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ans := op.AskResponse{Answers: map[string]op.QuestionAnswer{
+		"pub":  {UserNote: new("visible-answer")},
+		"sec":  {UserNote: new("top-secret-value")},
+		"skip": {Skipped: true},
+	}}
+	aRaw, err := json.Marshal(ans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []domain.AskUserEntry{{
+		AskID: 1, Status: domain.AskUserStatusAnswered,
+		Source: domain.AskUserSourceBuiltin, DeliveryMode: domain.AskUserDeliverySteerTurn,
+		Questions: qRaw,
+		Answer:    &domain.AskUserAnswer{Response: aRaw, AnsweredAt: time.Now().UTC()},
+	}}
+	got, err := managedAskPage(entries, 2, 1, 0)
+	if err != nil || len(got.Items) != 1 || got.Items[0].Form == nil || got.Items[0].Response == nil {
+		t.Fatalf("expected projected form and response: %+v, %v", got, err)
+	}
+	resp := got.Items[0].Response.Answers
+	if resp["pub"].UserNote == nil || *resp["pub"].UserNote != "visible-answer" {
+		t.Fatalf("public answer lost: %+v", resp["pub"])
+	}
+	if resp["sec"].UserNote != nil || len(resp["sec"].Answers) != 0 || resp["sec"].Skipped {
+		t.Fatalf("secret answer was not redacted: %+v", resp["sec"])
+	}
+	if !resp["skip"].Skipped {
+		t.Fatalf("skipped secret flag lost: %+v", resp["skip"])
 	}
 }
 
@@ -157,7 +200,8 @@ func TestManagedAskNeedsTheOriginalDurableCreation(t *testing.T) {
 	}
 	// No Redis receipt exists. A later identical form must not supply the ID.
 	got, err := svc.ManagedAsk(t.Context(), caller, req)
-	if err != nil || !slices.Equal(got.Items, []op.ManagedAskItem{{AskID: 1, Status: "pending"}}) || wakes != 0 {
+	if err != nil || len(got.Items) != 1 || got.Items[0].AskID != 1 || got.Items[0].Status != "pending" ||
+		got.Items[0].Form == nil || len(got.Items[0].Form.Questions) != 1 || wakes != 0 {
 		t.Fatalf("durable retry: %+v, %v, wakes=%d", got, err, wakes)
 	}
 	t.Run("lost wakeup reply after commit", func(t *testing.T) {
@@ -224,7 +268,7 @@ func TestManagedAskNeedsTheOriginalDurableCreation(t *testing.T) {
 		for attempt := range 2 {
 			result, submitErr := operator.ManagedAsk(toolCtx, caller, fresh)
 			if submitErr != nil || deliveries != 1 || result.RevertClock != before.RevertClock ||
-				!slices.Equal(result.Items, []op.ManagedAskItem{{AskID: 3, Status: "pending"}}) {
+				len(result.Items) != 1 || result.Items[0].AskID != 3 || result.Items[0].Status != "pending" || result.Items[0].Form == nil {
 				t.Fatalf("attempt %d: %+v, %v, wakes=%d", attempt, result, submitErr, deliveries)
 			}
 		}
@@ -258,6 +302,103 @@ func TestManagedAskNeedsTheOriginalDurableCreation(t *testing.T) {
 	failure := apperrtest.RequireError(t, err, apperr.KindDependency, op.CodeManagedAskOutcomeUnknown)
 	if len(got.Items) != 0 || wakes != 1 || failure.Retryable || len(failure.Fields) != 0 {
 		t.Fatal("unconfirmed admission returned evidence or was replayed")
+	}
+}
+
+func TestManagedAskWaitUnblocksWhenAnswered(t *testing.T) {
+	t.Parallel()
+	pool := conversationPool(t)
+	rc := redistest.Connect(t).NewClient(t)
+	turns := store.NewTurnStore(rc)
+	svc := New(pool, store.New(), turns, func(context.Context, domain.WakeupRequest) error { return nil }, nil)
+	execution := workspace.NewExecutionID()
+	caller := op.ManagedAskCaller{
+		TenantID: uuid.NewV7(), ActorID: uuid.NewV7(),
+		WorkspaceID: workspace.NewWorkspaceID().String(), ExecutionID: execution.String(),
+	}
+	conversation := uuid.NewV7()
+	id, err := turncontrol.SessionID(caller.TenantID, caller.ActorID, conversation.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller.SessionID = id.String()
+	form := op.AskForm{Questions: []op.AskQuestion{
+		{ID: "pub", Question: "Name?"},
+		{ID: "sec", Question: "Token?", IsSecret: true},
+	}}
+	seedReq := op.ManagedAskRequest{Action: "create", MessageID: uuid.NewV7().String(), Form: form}
+	err = pool.WithinTenantTx(t.Context(), caller.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
+		return seedManagedAsks(ctx, tx, caller, id, conversation, seedReq)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct {
+		res op.ManagedAskResult
+		err error
+	}, 1)
+	go func() {
+		res, waitErr := svc.ManagedAsk(t.Context(), caller, op.ManagedAskRequest{Action: "wait", AskID: 1})
+		done <- struct {
+			res op.ManagedAskResult
+			err error
+		}{res, waitErr}
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	answerCmd := &op.AnswerCommand{
+		AskID: 1, ExpectedRevertClock: 0, ExpectedTurnClock: 1,
+		Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{
+			"pub": {UserNote: new("alice")},
+			"sec": {UserNote: new("secret-tok")},
+		}},
+	}
+	err = pool.WithinTenantTx(t.Context(), caller.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
+		st := store.New().WithLease(uuid.NewV7().String())
+		baseline, readErr := st.GetSessionBaseline(ctx, tx, caller.TenantID, id)
+		if readErr != nil {
+			return readErr
+		}
+		locked, lockErr := st.LockSessionMatchingBaseline(ctx, tx, caller.TenantID, id, baseline)
+		if lockErr != nil {
+			return lockErr
+		}
+		current, claimErr := st.ClaimSessionLeaseLocked(ctx, tx, locked)
+		if claimErr != nil {
+			return claimErr
+		}
+		commits, buildErr := st.AnswerCommits(ctx, tx, current, uuid.NewV7().String(), answerCmd)
+		if buildErr != nil {
+			return buildErr
+		}
+		_, appendErr := st.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
+			TenantID: caller.TenantID, SessionID: id, Fence: current.Fence(), AllowClosedTurn: true, Commits: commits,
+		})
+		return appendErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateKey, err := turns.StateKey(store.TurnKey{TenantID: caller.TenantID, SessionID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pubErr := rc.Publish(t.Context(), stateKey+":state", "1"); pubErr != nil {
+		t.Fatal(pubErr)
+	}
+
+	select {
+	case out := <-done:
+		if out.err != nil || len(out.res.Items) != 1 || out.res.Items[0].Status != "answered" || out.res.Items[0].Response == nil {
+			t.Fatalf("wait failed: %+v, %v", out.res, out.err)
+		}
+		ans := out.res.Items[0].Response.Answers
+		if ans["pub"].UserNote == nil || *ans["pub"].UserNote != "alice" || ans["sec"].UserNote != nil {
+			t.Fatalf("unexpected wait answers: %+v", ans)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waitManagedAsk timed out waiting for answer")
 	}
 }
 

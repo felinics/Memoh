@@ -14,17 +14,14 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/typeid"
 )
 
-var (
-	// ErrFileUnavailable identifies reserved VFS input, never a local file read.
-	ErrFileUnavailable = errors.New("file input is not implemented; use --message")
-	errInvalid         = errors.New("invalid command arguments")
-)
+var errInvalid = errors.New("invalid command arguments")
 
 // Request contains only the requested operation. The execution supplies all
 // authority, including the bound conversation when Target is omitted.
 type Request struct {
 	Path                                                     string
 	Target, MessageID, Provider, Model, Message, Description string
+	File                                                     string
 	ScheduleID, At, Cron, PageToken, CheckMessageID          string
 	Clock, From, To, DelaySeconds                            *int64
 	Resume, Enabled                                          *bool
@@ -39,9 +36,9 @@ type Request struct {
 }
 
 // HasSideEffects reports whether losing the receipt leaves an operation in
-// doubt. Every write requires a message ID. A live provider probe has none.
+// doubt. Every write command and live provider probe can take effect remotely.
 func (r *Request) HasSideEffects() bool {
-	return r.MessageID != "" || r.Path == ProviderTest
+	return isWritePath(r.Path) || r.Path == ProviderTest
 }
 
 // Parse accepts a single managed command without the executable name.
@@ -53,12 +50,15 @@ func Parse(ctx context.Context, args []string) (Request, error) {
 	var req Request
 	app := parser(func(_ context.Context, inv *clikit.Invocation) error {
 		req = bind(inv)
-		return req.validate(inv)
+		if err := req.validate(inv); err != nil {
+			return err
+		}
+		if autoMessageID(req.Path) && req.MessageID == "" {
+			req.MessageID = uuid.NewV7().String()
+		}
+		return nil
 	})
 	err := app.Execute(ctx, args)
-	if errors.Is(err, ErrFileUnavailable) {
-		return Request{}, ErrFileUnavailable
-	}
 	if err != nil || req.Path == "" {
 		return Request{}, errInvalid
 	}
@@ -100,7 +100,8 @@ func bind(inv *clikit.Invocation) Request {
 		Path: strings.Join(inv.Path, " "), Target: inv.String(agentFlag), MessageID: inv.String("message-id"),
 		Provider: strings.TrimSpace(inv.String(providerFlag)), Model: inv.String(modelFlag),
 		Message: inv.String(messageFlag), Description: inv.String(descriptionFlag),
-		At: inv.String("at"), Cron: inv.String(cronFlag), PageToken: inv.String("page-token"),
+		File: inv.String(fileFlag),
+		At:   inv.String("at"), Cron: inv.String(cronFlag), PageToken: inv.String("page-token"),
 		Clock: optional(inv, "expected-turn-clock", inv.Int64), RevertClock: optional(inv, revertFlag, inv.Int64),
 		From: optional(inv, "from", inv.Int64), To: optional(inv, "to", inv.Int64),
 		DelaySeconds: optional(inv, delayFlag, inv.Int64),
@@ -134,20 +135,35 @@ func (r *Request) validate(inv *clikit.Invocation) error {
 	if !r.validIDs() || !r.validSettings() || !r.validRange() || !r.validPage(inv) || !r.validSchedule() {
 		return errInvalid
 	}
-	if r.Path != spawn && r.Path != submit {
-		return nil
-	}
-	return validateInput(inv)
+	return r.validateInput(inv)
 }
 
-func validateInput(inv *clikit.Invocation) error {
-	if inv.FlagSet(fileFlag) == inv.FlagSet(messageFlag) {
-		return errInvalid
-	}
-	if inv.FlagSet(fileFlag) {
-		return ErrFileUnavailable
+func (r *Request) validateInput(inv *clikit.Invocation) error {
+	switch {
+	case requiresTextInput(r.Path):
+		if inv.FlagSet(fileFlag) == inv.FlagSet(messageFlag) {
+			return errInvalid
+		}
+	case r.Path == scheduleUpdate:
+		if inv.FlagSet(fileFlag) && inv.FlagSet(messageFlag) {
+			return errInvalid
+		}
 	}
 	return nil
+}
+
+func isWritePath(path string) bool {
+	return autoMessageID(path) || path == stop
+}
+
+func autoMessageID(path string) bool {
+	switch path {
+	case spawn, "agent config set", submit, commit, "agent resume", "agent compact",
+		scheduleCreate, scheduleUpdate, scheduleDelete:
+		return true
+	default:
+		return false
+	}
 }
 
 func validUUID(raw string) bool {
@@ -235,7 +251,7 @@ func (r *Request) validSchedule() bool {
 		fields := strings.Fields(r.Cron)
 		return len(fields) == 6 && strings.HasPrefix(fields[0], "CRON_TZ=") && fields[0] != "CRON_TZ="
 	case r.Path == scheduleUpdate:
-		return r.Description != "" || r.Message != "" || r.Enabled != nil
+		return r.Description != "" || r.Message != "" || r.File != "" || r.Enabled != nil
 	default:
 		return r.Path != scheduleCreate
 	}

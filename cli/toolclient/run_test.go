@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -291,7 +292,7 @@ func TestProbeOutcomeDependsOnDispatch(t *testing.T) {
 	check := func(c context.Context, code int, want string, count int32) {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
-		got := call.invokeTool(c, grant, nil, &stdout, &stderr)
+		got := call.invokeTool(c, grant, toolipc.Timeout, nil, &stdout, &stderr)
 		if got != code || stdout.Len() != 0 || stderr.String() != want || calls.Load() != count {
 			t.Fatal("incorrect probe delivery or failure classification")
 		}
@@ -523,5 +524,68 @@ func TestRunHTTPSUsesNoProxyForLoopbackAndRejectsNonLoopbackHTTP(t *testing.T) {
 	}
 	if _, err := toolipc.Fetch(t.Context(), ""); !errors.Is(err, toolipc.ErrUnavailable) {
 		t.Fatalf("expected ErrUnavailable for empty socket, got %v", err)
+	}
+}
+
+func TestRunRootReadsLocalFileAndSupportsAskWait(t *testing.T) {
+	const (
+		receipt = "{\"status\":\"admitted\"}\n"
+		form    = `{"questions":[{"id":"q1","question":"Continue?"}]}`
+	)
+	dir := t.TempDir()
+	msgFile := dir + "/msg.txt"
+	if err := os.WriteFile(msgFile, []byte("from local file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	formFile := dir + "/form.json"
+	if err := os.WriteFile(formFile, []byte(form), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := &fakeToolService{}
+	svc.handler = func(_ context.Context, req *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		svc.reqs = append(svc.reqs, req)
+		return &workspacev1.RunResponse{Stdout: []byte(receipt)}, nil
+	}
+	grant := testGrant(startLoopbackToolServer(t, svc).URL, 0x39)
+	socket, stop, err := toolipc.Serve(t.Context(), func(context.Context) (toolipc.Grant, error) { return grant, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	t.Setenv(toolipc.SocketEnv, socket)
+
+	var stdout, stderr bytes.Buffer
+	code := RunRoot(t.Context(), []string{"agent", "commit", "--file", msgFile}, nil, &stdout, &stderr)
+	if code != 0 || stdout.String() != receipt || stderr.Len() != 0 {
+		t.Fatalf("agent commit --file failed: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	if got := svc.reqs[0]; !slices.Equal(got.GetArgs(), []string{"agent", "commit", "--file", "-"}) || string(got.GetStdin()) != "from local file" {
+		t.Fatalf("agent commit --file wire mismatch: args=%v stdin=%q", got.GetArgs(), got.GetStdin())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = RunRoot(t.Context(), []string{"ask", "create", "--file", formFile, "--wait"}, nil, &stdout, &stderr)
+	if code != 0 || stdout.String() != receipt || stderr.Len() != 0 {
+		t.Fatalf("ask create --file --wait failed: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	if got := svc.reqs[1]; !slices.Equal(got.GetArgs(), []string{"ask", "create", "--file", "-", "--wait"}) || string(got.GetStdin()) != form {
+		t.Fatalf("ask create --file wire mismatch: args=%v stdin=%q", got.GetArgs(), got.GetStdin())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = RunRoot(t.Context(), []string{"ask", "wait", "42"}, nil, &stdout, &stderr)
+	if code != 0 || stdout.String() != receipt || stderr.Len() != 0 {
+		t.Fatalf("ask wait failed: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = RunRoot(t.Context(), []string{"agent", "commit", "--file", dir + "/missing.txt"}, nil, &stdout, &stderr)
+	if code != exitData || stdout.Len() != 0 || stderr.String() != "memoh tool: invalid input\n" {
+		t.Fatalf("missing file should fail with exitData: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
 	}
 }

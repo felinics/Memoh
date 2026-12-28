@@ -2,27 +2,37 @@ package sessionoperator
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
 const (
 	managedList      = "session list"
+	managedRead      = "agent read"
+	managedStatus    = "agent status"
 	managedConfigGet = "agent config get"
 	managedIndex     = "agent index"
 	managedUsage     = "agent usage"
+
+	managedMaxFieldBytes = 8 << 10
+	managedMaxReplyBytes = 56 << 10
 )
 
-// Only these projections cross the shared terminal boundary. Never serialize
-// an observation, a message, a provider configuration or a raw history record.
 type managedHead struct {
 	RevertClock     int64 `json:"revert_clock"`
 	HeadCommitIndex int64 `json:"head_commit_index"`
@@ -34,11 +44,78 @@ type managedPosition struct {
 }
 
 type managedRecord struct {
-	Pos        *managedPosition `json:"pos,omitzero"`
-	CommitType op.HistoryKind   `json:"commit_type,omitzero"`
-	MessageID  string           `json:"message_id,omitzero"`
-	AskID      string           `json:"ask_id,omitzero"`
-	Work       *managedWork     `json:"work,omitzero"`
+	Pos          *managedPosition    `json:"pos,omitzero"`
+	CommitType   op.HistoryKind      `json:"commit_type,omitzero"`
+	CreatedAt    time.Time           `json:"created_at,omitzero"`
+	MessageID    string              `json:"message_id,omitzero"`
+	AskID        string              `json:"ask_id,omitzero"`
+	Role         string              `json:"role,omitzero"`
+	Text         string              `json:"text,omitzero"`
+	Reasoning    string              `json:"reasoning,omitzero"`
+	Outcome      string              `json:"outcome,omitzero"`
+	ResumeReason string              `json:"resume_reason,omitzero"`
+	AskForm      *op.AskForm         `json:"ask_form,omitzero"`
+	AskResponse  *op.AskResponse     `json:"ask_response,omitzero"`
+	Tool         *managedTool        `json:"tool,omitzero"`
+	Tools        []managedTool       `json:"tools,omitzero"`
+	Settings     *managedSettings    `json:"settings,omitzero"`
+	Usage        *managedUsageRecord `json:"usage,omitzero"`
+	Event        *managedEvent       `json:"event,omitzero"`
+	Work         *managedWork        `json:"work,omitzero"`
+}
+
+type managedTool struct {
+	InstanceID string `json:"instance_id"`
+	Name       string `json:"name"`
+	Arguments  string `json:"arguments,omitzero"`
+	Result     string `json:"result,omitzero"`
+	IsError    bool   `json:"is_error,omitzero"`
+	Settlement string `json:"settlement,omitzero"`
+}
+
+type managedSettings struct {
+	ProviderID      string `json:"provider_id"`
+	Protocol        string `json:"protocol"`
+	Model           string `json:"model,omitzero"`
+	ReasoningEffort string `json:"reasoning_effort,omitzero"`
+	ServiceTier     string `json:"service_tier,omitzero"`
+	ThinkingBudget  int    `json:"thinking_budget_tokens,omitzero"`
+}
+
+type managedUsageRecord struct {
+	ProviderID          string `json:"provider_id,omitzero"`
+	Protocol            string `json:"protocol,omitzero"`
+	Model               string `json:"model,omitzero"`
+	InputTokens         *int64 `json:"input_tokens,omitzero"`
+	OutputTokens        *int64 `json:"output_tokens,omitzero"`
+	CachedTokens        *int64 `json:"cached_tokens,omitzero"`
+	CacheCreationTokens *int64 `json:"cache_creation_tokens,omitzero"`
+	ReasoningTokens     *int64 `json:"reasoning_tokens,omitzero"`
+	TotalTokens         *int64 `json:"total_tokens,omitzero"`
+	ContextWindowTokens *int64 `json:"context_window_tokens,omitzero"`
+	DurationMS          int64  `json:"duration_ms,omitzero"`
+	TTFTMS              int64  `json:"ttft_ms,omitzero"`
+	Retries             int32  `json:"retries,omitzero"`
+}
+
+type managedEvent struct {
+	Kind       string         `json:"kind"`
+	ScheduleID string         `json:"schedule_id,omitzero"`
+	EventID    string         `json:"event_id,omitzero"`
+	EventIDs   []string       `json:"event_ids,omitzero"`
+	Source     string         `json:"source,omitzero"`
+	Status     string         `json:"status,omitzero"`
+	ExitCode   *int32         `json:"exit_code,omitzero"`
+	Reason     string         `json:"reason,omitzero"`
+	Message    string         `json:"message,omitzero"`
+	Payload    jsontext.Value `json:"payload,omitzero"`
+}
+
+type managedContextWindow struct {
+	ContextWindowTokens *int64 `json:"context_window_tokens,omitzero"`
+	UsedTokens          *int64 `json:"used_tokens,omitzero"`
+	RemainingTokens     *int64 `json:"remaining_tokens,omitzero"`
+	RemainingPercent    *int   `json:"remaining_percent,omitzero"`
 }
 
 type managedWork struct {
@@ -52,11 +129,11 @@ func (o *observer) managedRead(ctx context.Context, view managedAskView, req op.
 	switch req.Path {
 	case managedList:
 		return o.managedDirectory(ctx, req)
-	case "agent status", managedConfigGet:
+	case managedStatus, managedConfigGet:
 		return o.managedStatus(ctx, view, req)
 	case managedIndex:
 		return o.managedIndexPage(ctx, view, req)
-	case "agent read", managedUsage:
+	case managedRead, managedUsage:
 		return o.managedRange(ctx, view, req)
 	default:
 		return nil, managedAskDenied()
@@ -104,25 +181,132 @@ func (o *observer) managedStatus(ctx context.Context, view managedAskView, req o
 	if req.Path == managedConfigGet {
 		return managedConfigJSON(page.State)
 	}
-	return managedStatusJSON(page.State, page.RecordedMessageIDs)
+	fallbackWindow := o.lookupModelContextWindow(ctx, page.State)
+	return managedStatusJSON(page.State, page.RecordedMessageIDs, fallbackWindow)
 }
 
-func managedStatusJSON(state op.Observation, recorded []string) ([]byte, error) {
+func (o *observer) lookupModelContextWindow(ctx context.Context, state op.Observation) *int64 {
+	if state.LatestUsage != nil && state.LatestUsage.ContextWindowTokens != nil && *state.LatestUsage.ContextWindowTokens > 0 {
+		return nil
+	}
+	if o.svc == nil || o.svc.pool == nil || o.svc.store == nil || state.Settings.ProviderID.IsZero() || state.Settings.Model == "" {
+		return nil
+	}
+	var window *int64
+	_ = o.svc.pool.WithinTenantRead(ctx, o.tenant, func(ctx context.Context, r db.Reader) error {
+		prov, err := o.svc.store.GetProvider(ctx, r, o.tenant, state.Settings.ProviderID)
+		if err != nil {
+			return err
+		}
+		window = modelContextWindowFromJSON(prov.ModelsJSON, state.Settings.Model)
+		return nil
+	})
+	return window
+}
+
+func modelContextWindowFromJSON(raw []byte, modelID string) *int64 {
+	if len(raw) == 0 {
+		return nil
+	}
+	var models []llm.ModelSpec
+	if json.Unmarshal(raw, &models) != nil {
+		return nil
+	}
+	for _, m := range models {
+		if m.ID == modelID && m.ContextWindow != nil && *m.ContextWindow > 0 {
+			return new(*m.ContextWindow)
+		}
+	}
+	return nil
+}
+
+func managedStatusJSON(state op.Observation, recorded []string, fallbackWindow *int64) ([]byte, error) {
 	return json.Marshal(struct {
 		managedHead
-		TurnClock          int64    `json:"turn_clock"`
-		TurnOpen           bool     `json:"turn_open"`
-		Stage              op.Stage `json:"stage"`
-		Phase              string   `json:"phase,omitzero"`
-		ActiveMessageID    string   `json:"active_message_id,omitzero"`
-		PendingCount       int      `json:"pending_count"`
-		PendingToolCount   int      `json:"pending_tool_count"`
-		RecordedMessageIDs []string `json:"recorded_message_ids"`
+		Now                time.Time             `json:"now"`
+		ConversationID     string                `json:"conversation_id,omitzero"`
+		TurnClock          int64                 `json:"turn_clock"`
+		TurnOpen           bool                  `json:"turn_open"`
+		Stage              op.Stage              `json:"stage"`
+		Phase              string                `json:"phase,omitzero"`
+		ActiveMessageID    string                `json:"active_message_id,omitzero"`
+		PendingCount       int                   `json:"pending_count"`
+		PendingToolCount   int                   `json:"pending_tool_count"`
+		RecordedMessageIDs []string              `json:"recorded_message_ids"`
+		Config             *managedSettings      `json:"config,omitzero"`
+		ContextWindow      *managedContextWindow `json:"context_window,omitzero"`
 	}{
-		managedHead: managedHead(state.HistoryHead), TurnClock: state.TurnClock, TurnOpen: state.TurnOpen,
-		Stage: state.Stage, Phase: state.Phase, ActiveMessageID: turnview.CustomerMessageID(state.ActiveMessageID),
-		PendingCount: len(state.Pending), PendingToolCount: len(state.Tools), RecordedMessageIDs: recorded,
+		managedHead:        managedHead(state.HistoryHead),
+		Now:                time.Now().UTC(),
+		ConversationID:     state.ConversationID,
+		TurnClock:          state.TurnClock,
+		TurnOpen:           state.TurnOpen,
+		Stage:              state.Stage,
+		Phase:              state.Phase,
+		ActiveMessageID:    turnview.CustomerMessageID(state.ActiveMessageID),
+		PendingCount:       len(state.Pending),
+		PendingToolCount:   len(state.Tools),
+		RecordedMessageIDs: recorded,
+		Config:             managedSettingsView(state.Settings),
+		ContextWindow:      managedContextWindowView(state.LatestUsage, fallbackWindow),
 	})
+}
+
+func managedSettingsView(cfg op.ObservedSettings) *managedSettings {
+	if cfg.ProviderID.IsZero() && cfg.Protocol == "" {
+		return nil
+	}
+	return &managedSettings{
+		ProviderID:      cfg.ProviderID.String(),
+		Protocol:        string(cfg.Protocol),
+		Model:           cfg.Model,
+		ReasoningEffort: string(cfg.ReasoningEffort),
+		ServiceTier:     string(cfg.ServiceTier),
+		ThinkingBudget:  cfg.ThinkingBudgetTokens,
+	}
+}
+
+func managedContextWindowView(usage *op.ObservedUsage, fallbackWindow *int64) *managedContextWindow {
+	window := resolveContextWindowTokens(usage, fallbackWindow)
+	used := resolveUsedTokens(usage)
+	if window == nil && used == nil {
+		return nil
+	}
+	cw := &managedContextWindow{ContextWindowTokens: window, UsedTokens: used}
+	if window != nil && used != nil {
+		remaining := max(int64(0), *window-*used)
+		pct := int(min(int64(100), max(int64(0), remaining*100 / *window)))
+		cw.RemainingTokens = new(remaining)
+		cw.RemainingPercent = new(pct)
+	}
+	return cw
+}
+
+func resolveContextWindowTokens(usage *op.ObservedUsage, fallback *int64) *int64 {
+	if usage != nil && usage.ContextWindowTokens != nil && *usage.ContextWindowTokens > 0 {
+		return new(*usage.ContextWindowTokens)
+	}
+	if fallback != nil && *fallback > 0 {
+		return new(*fallback)
+	}
+	return nil
+}
+
+func resolveUsedTokens(usage *op.ObservedUsage) *int64 {
+	if usage == nil {
+		return nil
+	}
+	if usage.TotalTokens != nil && *usage.TotalTokens >= 0 {
+		return new(*usage.TotalTokens)
+	}
+	if usage.InputTokens == nil || *usage.InputTokens < 0 {
+		return nil
+	}
+	total := *usage.InputTokens
+	if usage.OutputTokens != nil && *usage.OutputTokens > 0 {
+		total += *usage.OutputTokens
+	}
+	return new(total)
 }
 
 func managedConfigJSON(state op.Observation) ([]byte, error) {
@@ -135,28 +319,213 @@ func managedConfigJSON(state op.Observation) ([]byte, error) {
 		TurnClock       int64  `json:"turn_clock"`
 		ProviderID      string `json:"provider_id"`
 		Protocol        string `json:"protocol"`
+		Model           string `json:"model,omitzero"`
 		ModelConfigured bool   `json:"model_configured"`
 		ReasoningEffort string `json:"reasoning_effort,omitzero"`
 		ServiceTier     string `json:"service_tier,omitzero"`
 		ThinkingBudget  int    `json:"thinking_budget_tokens,omitzero"`
 	}{
 		managedHead(state.HistoryHead), state.TurnClock, cfg.ProviderID.String(), string(cfg.Protocol),
-		cfg.Model != "", string(cfg.ReasoningEffort), string(cfg.ServiceTier), cfg.ThinkingBudgetTokens,
+		cfg.Model, cfg.Model != "", string(cfg.ReasoningEffort), string(cfg.ServiceTier), cfg.ThinkingBudgetTokens,
 	})
 }
 
 func managedRecordView(record *op.ObservedRecord) managedRecord {
-	item := managedRecord{Pos: (*managedPosition)(&record.Pos), CommitType: record.CommitType}
+	item := managedRecord{
+		Pos:          (*managedPosition)(&record.Pos),
+		CommitType:   record.CommitType,
+		CreatedAt:    record.CreatedAt.UTC(),
+		ResumeReason: string(record.ResumeReason),
+	}
 	if record.Message != nil {
-		switch content := record.Message.Content.(type) {
-		case op.UserMessage:
-			item.MessageID = turnview.CustomerMessageID(content.MessageID)
-		case op.AnsweredAsk:
-			item.MessageID = turnview.CustomerMessageID(content.MessageID)
-			item.AskID = strconv.FormatInt(content.AskID, 10)
+		applyItemContent(&item, record.Message.Content)
+	}
+	if record.Settings != nil {
+		item.Settings = managedSettingsView(*record.Settings)
+	}
+	if record.Usage != nil {
+		item.Usage = managedUsageView(record.Usage)
+	}
+	if len(record.Tools) != 0 {
+		item.Tools = make([]managedTool, len(record.Tools))
+		for i, tool := range record.Tools {
+			item.Tools[i] = managedTool{InstanceID: tool.InstanceID, Name: tool.Name, IsError: tool.IsError}
 		}
 	}
 	return item
+}
+
+func applyItemContent(item *managedRecord, content op.ItemContent) {
+	switch c := content.(type) {
+	case op.UserMessage:
+		item.Role = "user"
+		item.MessageID = turnview.CustomerMessageID(c.MessageID)
+		item.Text = truncateUTF8(c.Text)
+	case op.AnsweredAsk:
+		item.Role = "user"
+		item.MessageID = turnview.CustomerMessageID(c.MessageID)
+		item.AskID = strconv.FormatInt(c.AskID, 10)
+		item.AskForm = &c.Form
+		item.AskResponse = &c.Response
+	case op.Commentary:
+		item.Role = "assistant"
+		item.Text = truncateUTF8(string(c))
+	case op.FinalText:
+		item.Role = "assistant"
+		item.Text = truncateUTF8(string(c))
+	case op.Progress:
+		item.Role = "progress"
+		item.Text = truncateUTF8(string(c))
+	case op.ReasoningText:
+		item.Reasoning = truncateUTF8(string(c))
+	case op.FailureNotice:
+		item.Role = "notice"
+		item.Text = truncateUTF8(string(c))
+	case op.Outcome:
+		item.Outcome = managedOutcomeName(c)
+	}
+}
+
+func managedUsageView(u *op.ObservedUsage) *managedUsageRecord {
+	return &managedUsageRecord{
+		ProviderID:          u.ProviderID.String(),
+		Protocol:            string(u.Protocol),
+		Model:               u.Model,
+		InputTokens:         u.InputTokens,
+		OutputTokens:        u.OutputTokens,
+		CachedTokens:        u.CachedTokens,
+		CacheCreationTokens: u.CacheCreationTokens,
+		ReasoningTokens:     u.ReasoningTokens,
+		TotalTokens:         u.TotalTokens,
+		ContextWindowTokens: u.ContextWindowTokens,
+		DurationMS:          u.DurationMS,
+		TTFTMS:              u.TTFTMS,
+		Retries:             u.Retries,
+	}
+}
+
+func managedOutcomeName(outcome op.Outcome) string {
+	switch outcome {
+	case op.OutcomeSuccess:
+		return "success"
+	case op.OutcomeFailed:
+		return "failed"
+	case op.OutcomeCancelled:
+		return "cancelled"
+	case op.OutcomeInterrupted:
+		return "interrupted"
+	case op.OutcomeMaxTokens:
+		return "max_tokens"
+	case op.OutcomeContentFilter:
+		return "content_filter"
+	case op.OutcomeIncomplete:
+		return "incomplete"
+	case op.OutcomeDeadlineExceeded:
+		return "deadline_exceeded"
+	case op.OutcomeUpstreamFailed:
+		return "upstream_failed"
+	case op.OutcomeRequestLimit:
+		return "request_limit"
+	case op.OutcomeToolLimit:
+		return "tool_limit"
+	default:
+		return ""
+	}
+}
+
+func managedCommitRecord(record domain.CommitRecord) *managedRecord {
+	obs := observeRecord(record)
+	if obs == nil {
+		return nil
+	}
+	item := managedRecordView(obs)
+	enrichManagedRecord(&item, record)
+	return &item
+}
+
+func enrichManagedRecord(item *managedRecord, record domain.CommitRecord) {
+	switch p := record.Payload.(type) {
+	case domain.ReasoningPayload:
+		item.Reasoning = truncateUTF8(p.VisibleText)
+	case domain.CompletedToolPayload:
+		item.Tools = nil
+		item.Tool = &managedTool{
+			InstanceID: p.Call.InstanceID,
+			Name:       p.Call.Name,
+			Result:     truncateUTF8(managedToolResultText(p.Result)),
+			IsError:    p.Result.IsError,
+			Settlement: string(p.SettlementKind),
+		}
+		if !domain.ToolKind(p.Call.Name).HistoryOnlyArguments() {
+			item.Tool.Arguments = truncateUTF8(string(p.Call.Arguments))
+		}
+	case domain.PendingToolsSnapshotPayload:
+		enrichPendingTools(item, p.Calls)
+	case domain.SchedulePayload:
+		item.Event = &managedEvent{Kind: "schedule", ScheduleID: p.ScheduleID, Message: truncateUTF8(p.Message)}
+	case domain.ImEventPayload:
+		item.Event = &managedEvent{Kind: "im_event", Source: p.Source, EventID: p.EventID}
+	case domain.TurnAbortedPayload:
+		item.Event = &managedEvent{Kind: "turn_aborted", Reason: string(p.AbortReason), Message: truncateUTF8(p.Message)}
+	case domain.CompactionRejectedPayload:
+		item.Event = &managedEvent{Kind: "compaction_rejected", Reason: p.Reason}
+	case domain.ExecutionUpdatedPayload:
+		item.Event = &managedEvent{Kind: "execution_updated", EventID: p.ExecutionID, Status: p.Status, ExitCode: p.ExitCode, Message: truncateUTF8(p.Output)}
+	case domain.DynamicEventObservedPayload:
+		item.Event = &managedEvent{Kind: "dynamic_event_observed", EventID: p.EventID, Payload: boundedJSON(p.Payload, managedMaxFieldBytes)}
+	case domain.AwaitTimedOutPayload:
+		item.Event = &managedEvent{Kind: "await_timed_out", EventID: p.CallID, EventIDs: p.EventIDs, Message: truncateUTF8(p.Message)}
+	case domain.CompactionSummaryPayload:
+		item.Text = truncateUTF8(p.Summary)
+	case domain.CompactionHandoffPayload:
+		item.Text = truncateUTF8(p.Summary)
+	}
+}
+
+func enrichPendingTools(item *managedRecord, calls []domain.PendingToolCall) {
+	if len(calls) == 0 {
+		return
+	}
+	item.Tools = make([]managedTool, len(calls))
+	for i, call := range calls {
+		tool := managedTool{InstanceID: call.InstanceID, Name: call.Name}
+		if !domain.ToolKind(call.Name).HistoryOnlyArguments() {
+			tool.Arguments = truncateUTF8(string(call.Arguments))
+		}
+		item.Tools[i] = tool
+	}
+}
+
+func managedToolResultText(res domain.ToolResult) string {
+	if len(res.Output) != 0 {
+		return string(res.Output)
+	}
+	var b strings.Builder
+	for _, part := range res.Parts {
+		if part.Type == domain.MessagePartTypeText {
+			b.WriteString(part.Text)
+		}
+	}
+	return b.String()
+}
+
+func truncateUTF8(s string) string {
+	if len(s) <= managedMaxFieldBytes {
+		return s
+	}
+	const suffix = "...[truncated]"
+	limit := max(0, managedMaxFieldBytes-len(suffix))
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit] + suffix
+}
+
+func boundedJSON(raw jsontext.Value, maxBytes int) jsontext.Value {
+	if len(raw) == 0 || len(raw) > maxBytes {
+		return nil
+	}
+	return raw
 }
 
 func (o *observer) managedRange(ctx context.Context, view managedAskView, req op.ManagedRequest) ([]byte, error) {
@@ -188,11 +557,45 @@ func (o *observer) managedRange(ctx context.Context, view managedAskView, req op
 			Count int64 `json:"count"`
 		}{managedHead(head), count})
 	}
-	page, err := o.history(ctx, id, q, req.Last > 0, max(req.First, req.Last))
+	return o.managedHistory(ctx, id, q, req.Last > 0, max(req.First, req.Last))
+}
+
+func (o *observer) managedHistory(ctx context.Context, id public.SessionID, q op.HistoryRange, fromEnd bool, pageSize int32) ([]byte, error) {
+	size, err := pagination.ValidatePageSize(pageSize, pagination.DefaultPageSize, pagination.MaxPageSize)
 	if err != nil {
 		return nil, err
 	}
-	return managedHistoryJSON(page)
+	var (
+		head  op.HistoryHead
+		items []managedRecord
+		next  *op.HistoryRange
+	)
+	err = o.readRange(ctx, id, q, func(ctx context.Context, r db.Reader, session domain.Session, span store.CommitRange) error {
+		records, more, readErr := o.svc.store.ListCommitPage(ctx, r, store.ListCommitsRangeParams{
+			TenantID: o.tenant, SessionID: session.ID, Range: span, GroupLimit: size, FromEnd: fromEnd,
+		})
+		if readErr != nil {
+			return readErr
+		}
+		head = historyHead(session)
+		if more != nil {
+			next = &op.HistoryRange{
+				ConversationID: q.ConversationID, RevertClock: &session.RevertClock,
+				After: more.AfterCommitIndex, UpTo: more.UpToCommitIndex,
+			}
+		}
+		items = make([]managedRecord, 0, len(records))
+		for _, record := range records {
+			if item := managedCommitRecord(record); item != nil {
+				items = append(items, *item)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return managedHistoryRecordsJSON(head, items, next, fromEnd)
 }
 
 func managedHistoryJSON(page op.HistoryPage) ([]byte, error) {
@@ -200,19 +603,49 @@ func managedHistoryJSON(page op.HistoryPage) ([]byte, error) {
 	for i := range page.Items {
 		items[i] = managedRecordView(&page.Items[i])
 	}
+	return managedHistoryRecordsJSON(page.HistoryHead, items, page.Next, false)
+}
+
+func managedHistoryRecordsJSON(head op.HistoryHead, items []managedRecord, pageNext *op.HistoryRange, fromEnd bool) ([]byte, error) {
 	type nextRange struct {
 		From int64  `json:"from"`
 		To   *int64 `json:"to"`
 	}
 	var next *nextRange
-	if page.Next != nil {
-		next = &nextRange{page.Next.After + 1, page.Next.UpTo}
+	if pageNext != nil {
+		next = &nextRange{pageNext.After + 1, pageNext.UpTo}
 	}
-	return json.Marshal(struct {
-		managedHead
-		Items []managedRecord `json:"items"`
-		Next  *nextRange      `json:"next,omitzero"`
-	}{managedHead(page.HistoryHead), items, next})
+	marshalPage := func(slice []managedRecord, cursor *nextRange) ([]byte, error) {
+		return json.Marshal(struct {
+			managedHead
+			Items []managedRecord `json:"items"`
+			Next  *nextRange      `json:"next,omitzero"`
+		}{managedHead(head), slice, cursor})
+	}
+	data, err := marshalPage(items, next)
+	if err != nil || len(data) <= managedMaxReplyBytes || len(items) <= 1 {
+		return data, err
+	}
+	for len(items) > 1 && len(data) > managedMaxReplyBytes {
+		if fromEnd {
+			dropped := items[0]
+			items = items[1:]
+			if dropped.Pos != nil {
+				next = &nextRange{From: 1, To: new(dropped.Pos.CommitIndex)}
+			}
+		} else {
+			dropped := items[len(items)-1]
+			items = items[:len(items)-1]
+			if dropped.Pos != nil {
+				next = &nextRange{From: dropped.Pos.CommitIndex, To: nil}
+			}
+		}
+		data, err = marshalPage(items, next)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
 }
 
 func managedUsageJSON(head op.HistoryHead, usage op.ConversationUsage) ([]byte, error) {

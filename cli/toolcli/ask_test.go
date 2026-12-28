@@ -68,7 +68,8 @@ func TestManagedAskDirectoryAndMinimalOutput(t *testing.T) {
 	help := run("", "help", "ask")
 	overview := run("", "--help")
 	for _, line := range []string{
-		"memoh ask create --message-id <UUID> --json <AskForm>",
+		"memoh ask create [--message-id <UUID>] (--json <AskForm> | --file <PATH>) [--wait]",
+		"memoh ask wait <id>",
 		"memoh ask get <id>",
 		"memoh ask list [--after <id>]",
 	} {
@@ -95,6 +96,71 @@ func TestManagedAskDirectoryAndMinimalOutput(t *testing.T) {
 			t.Fatalf("unexpected %s receipt or dispatch count", tc.args[0])
 		}
 	}
+
+	t.Run("optional message-id, file input, and wait", func(t *testing.T) {
+		t.Parallel()
+		var gotReq op.ManagedAskRequest
+		ans := op.AskResponse{Answers: map[string]op.QuestionAnswer{"q1": {UserNote: new("yes")}}}
+		form := op.AskForm{Questions: []op.AskQuestion{{ID: "q1", Question: "Proceed?"}}}
+		got := toolcli.RunWithAsk(t.Context(), caller, []string{"ask", "create", "--file", "-", "--wait"}, []byte(`{"questions":[{"id":"q1","question":"Proceed?"}]}`),
+			func(_ context.Context, req op.ManagedAskRequest) (op.ManagedAskResult, error) {
+				gotReq = req
+				return op.ManagedAskResult{
+					RevertClock: 3,
+					Items:       []op.ManagedAskItem{{AskID: 7, Status: "answered", Form: &form, Response: &ans}},
+				}, nil
+			})
+		if got.ExitCode != 0 || !gotReq.Wait || gotReq.MessageID == "" || len(gotReq.Form.Questions) != 1 {
+			t.Fatalf("ask create --file --wait failed: got=%+v req=%+v", got, gotReq)
+		}
+		if !strings.Contains(string(got.Stdout), `"status":"answered"`) || !strings.Contains(string(got.Stdout), `"user_note":"yes"`) {
+			t.Fatalf("unexpected wait stdout: %s", got.Stdout)
+		}
+
+		waitOut := toolcli.RunWithAsk(t.Context(), caller, []string{"ask", "wait", "7"}, nil,
+			func(_ context.Context, req op.ManagedAskRequest) (op.ManagedAskResult, error) {
+				if req.Action != "wait" || req.AskID != 7 {
+					t.Fatalf("unexpected wait req: %+v", req)
+				}
+				return op.ManagedAskResult{
+					RevertClock: 3,
+					Items:       []op.ManagedAskItem{{AskID: 7, Status: "answered", Form: &form, Response: &ans}},
+				}, nil
+			})
+		if waitOut.ExitCode != 0 || !strings.Contains(string(waitOut.Stdout), `"ask_id":"7"`) {
+			t.Fatalf("ask wait failed: %+v", waitOut)
+		}
+		if !toolcli.IsAskWait([]string{"ask", "wait", "7"}) || !toolcli.IsAskWait([]string{"ask", "create", "--json", testForm, "--wait"}) ||
+			toolcli.IsAskWait([]string{"ask", "create", "--json", `{"questions":[{"id":"q1","question":"--wait"}]}`}) {
+			t.Fatal("IsAskWait misclassified args")
+		}
+	})
+
+	t.Run("snake_case aliases and help fields", func(t *testing.T) {
+		t.Parallel()
+		if !strings.Contains(help, "isMultiSelect") || !strings.Contains(help, "is_multi_select") || !strings.Contains(help, "is_secret") {
+			t.Fatalf("ask help missing schema fields: %q", help)
+		}
+		var gotReq op.ManagedAskRequest
+		snakeForm := `{"questions":[{"id":"q1","header":"Env","question":"Pick","options":[{"label":"A","description":"Option A"}],"is_multi_select":true,"is_secret":true}]}`
+		got := toolcli.RunWithAsk(t.Context(), caller, []string{"ask", "create", "--json", snakeForm}, nil,
+			func(_ context.Context, req op.ManagedAskRequest) (op.ManagedAskResult, error) {
+				gotReq = req
+				return op.ManagedAskResult{RevertClock: 1, Items: []op.ManagedAskItem{{AskID: 1, Status: "pending"}}}, nil
+			})
+		if got.ExitCode != 0 || len(gotReq.Form.Questions) != 1 || !gotReq.Form.Questions[0].IsMultiSelect || !gotReq.Form.Questions[0].IsSecret {
+			t.Fatalf("snake_case ask create failed: got=%+v req=%+v", got, gotReq)
+		}
+		conflict := `{"questions":[{"id":"q1","question":"Pick","isSecret":true,"is_secret":false}]}`
+		bad := toolcli.RunWithAsk(t.Context(), caller, []string{"ask", "create", "--json", conflict}, nil,
+			func(context.Context, op.ManagedAskRequest) (op.ManagedAskResult, error) {
+				t.Fatal("conflicting aliases reached operator")
+				return op.ManagedAskResult{}, nil
+			})
+		if bad.ExitCode != 64 {
+			t.Fatalf("expected exit 64 for conflicting aliases, got %+v", bad)
+		}
+	})
 }
 
 func TestManagedAskRejectsUntrustedArguments(t *testing.T) {

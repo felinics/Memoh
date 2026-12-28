@@ -18,12 +18,20 @@ import (
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 const (
 	managedSpawn          = "session spawn"
+	managedSubmit         = "agent submit"
+	managedCommit         = "agent commit"
+	managedResume         = "agent resume"
+	managedConfigSet      = "agent config set"
 	managedStop           = "agent stop"
 	managedCompact        = "agent compact"
+	managedScheduleCreate = "schedule create"
+	managedScheduleList   = "schedule list"
+	managedScheduleUpdate = "schedule update"
 	managedScheduleDelete = "schedule delete"
 )
 
@@ -37,26 +45,106 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 	if !managedToolCredential(ctx, caller, req.Path) {
 		return nil, managedAskDenied()
 	}
-	view, err := s.readManagedAsk(ctx, caller, nil, req.RevertClock)
+	originRevision := req.RevertClock
+	if req.Target != "" && req.Path != managedSpawn {
+		originRevision = nil
+	}
+	view, err := s.readManagedAsk(ctx, caller, nil, originRevision)
 	if err != nil {
 		return nil, err
 	}
-	if req.Path != managedSpawn && req.Target != "" && req.Target != view.conversation.String() {
-		return nil, managedAskDenied()
+	view, err = s.resolveManagedView(ctx, caller, view, req)
+	if err != nil {
+		return nil, err
 	}
 	switch req.Path {
 	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe:
 		return s.managedProvider(ctx, caller, req)
-	case "schedule create", "schedule list", "schedule update", managedScheduleDelete:
+	case managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
 		return s.managedSchedule(ctx, caller, view, req)
-	case managedList, "agent read", "agent status", managedIndex, managedUsage, managedConfigGet:
+	case managedList, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
 		o := observer{svc: s, tenant: caller.TenantID, actor: caller.ActorID}
 		return o.managedRead(ctx, view, req)
-	case managedSpawn, "agent submit", "agent commit", "agent resume", managedCompact, "agent config set", managedStop:
+	case managedSpawn, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop:
 		return s.managedWrite(ctx, caller, view, req)
 	default:
 		return nil, managedAskDenied()
 	}
+}
+
+func (s *Operator) resolveManagedView(ctx context.Context, caller op.ManagedAskCaller, origin managedAskView, req op.ManagedRequest) (managedAskView, error) {
+	if req.Path == managedSpawn || req.Target == "" || req.Target == origin.conversation.String() {
+		if req.Path != managedSpawn && req.RevertClock != nil && *req.RevertClock != origin.session.RevertClock {
+			return managedAskView{}, turncontrol.Conflict()
+		}
+		return origin, nil
+	}
+	switch req.Path {
+	case managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet,
+		managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop,
+		managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
+		return s.readOwnedManagedSession(ctx, caller, req.Target, req.RevertClock)
+	default:
+		return managedAskView{}, managedAskDenied()
+	}
+}
+
+// readOwnedManagedSession resolves another conversation owned by the same tenant
+// and actor (never across tenants or members) for read-only managed queries.
+func (s *Operator) readOwnedManagedSession(ctx context.Context, caller op.ManagedAskCaller, target string, revision *int64) (managedAskView, error) {
+	conv, id, err := parseOwnedTarget(caller, target)
+	if err != nil {
+		return managedAskView{}, managedAskDenied()
+	}
+	var view managedAskView
+	err = db.WithinTenantReadOpts(ctx, s.pool, caller.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+		var readErr error
+		view, readErr = s.loadOwnedSession(ctx, r, caller, id, conv, revision)
+		return readErr
+	})
+	if turncontrol.MissingSession(err) || errors.Is(err, store.ErrTurnConflict) {
+		return managedAskView{}, managedAskDenied()
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return managedAskView{}, err
+	}
+	return view, nil
+}
+
+func parseOwnedTarget(caller op.ManagedAskCaller, target string) (uuid.UUID, public.SessionID, error) {
+	conv, err := uuid.Parse(target)
+	if err != nil || conv == uuid.Nil() || conv.String() != target {
+		return uuid.Nil(), public.SessionID{}, managedAskDenied()
+	}
+	id, err := turncontrol.SessionID(caller.TenantID, caller.ActorID, target)
+	if err != nil {
+		return uuid.Nil(), public.SessionID{}, managedAskDenied()
+	}
+	return conv, id, nil
+}
+
+func (s *Operator) loadOwnedSession(
+	ctx context.Context, r db.Reader, caller op.ManagedAskCaller,
+	id public.SessionID, conv uuid.UUID, revision *int64,
+) (managedAskView, error) {
+	session, err := s.store.GetSession(ctx, r, caller.TenantID, id)
+	if err != nil {
+		return managedAskView{}, err
+	}
+	actor, conversation, err := s.store.ManagedAskOwner(ctx, r, session)
+	if err != nil {
+		return managedAskView{}, err
+	}
+	if session.TenantID != caller.TenantID || actor != caller.ActorID || conversation != conv {
+		return managedAskView{}, managedAskDenied()
+	}
+	if revision != nil && *revision != session.RevertClock {
+		return managedAskView{}, turncontrol.Conflict()
+	}
+	return managedAskView{session: session, conversation: conversation}, nil
 }
 
 func managedToolCredential(ctx context.Context, caller op.ManagedAskCaller, path string) bool {
@@ -77,6 +165,9 @@ func managedToolCredential(ctx context.Context, caller op.ManagedAskCaller, path
 }
 
 func (s *Operator) managedWrite(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	if req.Path == managedStop && req.MessageID == "" {
+		return s.managedStopActive(ctx, caller, view, req)
+	}
 	if req.MessageID == "" || turnview.CustomerMessageID(req.MessageID) != req.MessageID {
 		return nil, turncontrol.Invalid("message_id", apperr.ViolationInvalidFormat, "expected a canonical message UUID")
 	}
@@ -97,6 +188,10 @@ func (s *Operator) managedWrite(ctx context.Context, caller op.ManagedAskCaller,
 		}
 		return managedReceipt("cancel_requested", req)
 	}
+	return s.managedSubmitWrite(ctx, caller, view, key, conversation, clock, req)
+}
+
+func (s *Operator) managedSubmitWrite(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, key store.TurnKey, conversation uuid.UUID, clock int64, req op.ManagedRequest) ([]byte, error) {
 	cmd, err := managedSubmission(caller, req, clock, view.session.RevertClock)
 	if err != nil {
 		return nil, err
@@ -106,6 +201,55 @@ func (s *Operator) managedWrite(ctx context.Context, caller op.ManagedAskCaller,
 		return nil, managedWriteError(err)
 	}
 	return s.managedAdmission(ctx, key, cmd.reason, wake, req)
+}
+
+func (s *Operator) managedStopActive(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	key := store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}
+	live, err := s.turns.Inspect(ctx, key)
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	targetID := turnview.CustomerMessageID(activeTarget(live))
+	if targetID != "" {
+		req.MessageID = targetID
+		fence := view.session.Fence()
+		if err = s.stopMessage(ctx, key, targetID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}, &fence); err != nil {
+			return nil, managedWriteError(err)
+		}
+		return managedReceipt("cancel_requested", req)
+	}
+	return s.managedStopTurnTarget(ctx, key, view, live)
+}
+
+func (s *Operator) managedStopTurnTarget(ctx context.Context, key store.TurnKey, view managedAskView, live store.TurnSnapshot) ([]byte, error) {
+	target := op.TurnTarget{RevertClock: view.session.RevertClock, TurnClock: view.session.TurnClock}
+	if target.TurnClock < 1 {
+		return nil, managedWriteError(turncontrol.Conflict())
+	}
+	var auth store.TurnCancelAuth
+	err := db.WithinTenantReadOpts(ctx, s.pool, key.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+		var checkErr error
+		auth, checkErr = s.checkStopTurnTarget(ctx, r, key, target, live)
+		return checkErr
+	})
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	stopID := "target:" + strconv.FormatInt(target.RevertClock, 10) + ":" + strconv.FormatInt(target.TurnClock, 10)
+	reason := domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}
+	if err = s.turns.CancelTurn(ctx, key, store.TurnTarget{
+		RevertClock: target.RevertClock, TurnClock: target.TurnClock,
+	}, auth, stopID, reason); err != nil {
+		return nil, managedWriteError(err)
+	}
+	if err = turncontrol.Wake(ctx, s.enqueue, key, domain.WakeupReasonStop); err != nil {
+		return nil, managedAskUnknown()
+	}
+	return json.Marshal(struct {
+		Status      string `json:"status"`
+		RevertClock int64  `json:"revert_clock"`
+		TurnClock   int64  `json:"turn_clock"`
+	}{"cancel_requested", target.RevertClock, target.TurnClock})
 }
 
 func (s *Operator) recoverManagedAdmission(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
@@ -181,13 +325,13 @@ func managedSubmission(caller op.ManagedAskCaller, req op.ManagedRequest, clock,
 
 func managedAction(req op.ManagedRequest) (op.Command, error) {
 	switch req.Path {
-	case "agent submit":
+	case managedSubmit:
 		return &op.InputCommand{Text: req.Message}, nil
-	case "agent commit":
+	case managedCommit:
 		return &op.ProgressCommand{Text: req.Message}, nil
-	case "agent resume":
+	case managedResume:
 		return &op.ResumeCommand{}, nil
-	case managedCompact, "agent config set":
+	case managedCompact, managedConfigSet:
 		if req.Resume == nil {
 			return nil, turncontrol.Invalid("resume", apperr.ViolationRequired, "specify whether to resume")
 		}

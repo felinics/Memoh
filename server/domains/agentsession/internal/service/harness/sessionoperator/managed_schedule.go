@@ -18,11 +18,15 @@ import (
 
 const managedSchedulePageSize = 32
 
-// Only status is safe to share with other viewers of the terminal.
 type managedScheduleItem struct {
 	ScheduleID    string    `json:"schedule_id"`
+	Description   string    `json:"description,omitzero"`
+	Message       string    `json:"message,omitzero"`
+	At            time.Time `json:"at,omitzero"`
+	Cron          string    `json:"cron,omitzero"`
 	Enabled       bool      `json:"enabled"`
 	NextTriggerAt time.Time `json:"next_trigger_at,omitzero"`
+	CreatedAt     time.Time `json:"created_at,omitzero"`
 }
 
 type managedSchedulePage struct {
@@ -36,7 +40,7 @@ func (s *Operator) managedSchedule(ctx context.Context, caller op.ManagedAskCall
 		ExecutionID: caller.ExecutionID, ExpectedRevertClock: &view.session.RevertClock, ExpectedTurnClock: req.Clock,
 	}
 	svc := schedule.New(s.pool, s.store, s.cursorSealer)
-	if req.Path == "schedule list" {
+	if req.Path == managedScheduleList {
 		return s.listManagedSchedules(ctx, svc, target, req.PageToken)
 	}
 	request, err := scheduleCommandID("message_id", req.MessageID)
@@ -71,12 +75,12 @@ func scheduleCommandID(field, raw string) (uuid.UUID, error) {
 func managedScheduleChange(req op.ManagedRequest) (domain.ScheduleChange, error) {
 	change := domain.ScheduleChange{Enabled: req.Enabled}
 	switch req.Path {
-	case "schedule create":
+	case managedScheduleCreate:
 		change.Action = domain.ScheduleCreate
 		if req.ScheduleID != "" {
 			return domain.ScheduleChange{}, turncontrol.Invalid("schedule_id", apperr.ViolationNotAllowed, "schedule ID is assigned on creation")
 		}
-	case "schedule update", managedScheduleDelete:
+	case managedScheduleUpdate, managedScheduleDelete:
 		id, err := scheduleCommandID("schedule_id", req.ScheduleID)
 		if err != nil {
 			return domain.ScheduleChange{}, err
@@ -101,7 +105,16 @@ func managedScheduleChange(req op.ManagedRequest) (domain.ScheduleChange, error)
 }
 
 func scheduleStatus(item domain.Schedule) managedScheduleItem {
-	return managedScheduleItem{ScheduleID: item.ID.String(), Enabled: !item.Paused(), NextTriggerAt: item.Time.TriggerAt.UTC()}
+	return managedScheduleItem{
+		ScheduleID:    item.ID.String(),
+		Description:   item.Description,
+		Message:       item.Message,
+		At:            item.Time.At.UTC(),
+		Cron:          item.Time.Cron,
+		Enabled:       !item.Paused(),
+		NextTriggerAt: item.Time.TriggerAt.UTC(),
+		CreatedAt:     item.CreatedAt.UTC(),
+	}
 }
 
 func managedSchedulePlan(sealer *pagination.Sealer, target store.ScheduleTarget, token string) (pagination.PreparedList, error) {

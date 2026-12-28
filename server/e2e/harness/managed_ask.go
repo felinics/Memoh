@@ -32,12 +32,6 @@ import (
 
 const (
 	managedAskModelID = "local-model"
-	managedAskPending = `{"ask_id":"1","status":"pending","revert_clock":0}` + "\n"
-	managedAskOutput  = `["agent","ask","help","list","provider","schedule","session"]` + "\n" + managedAskPending + managedAskPending +
-		`{"items":[{"ask_id":"1","status":"pending"}],"revert_clock":0}` + "\n" +
-		`{"ask_id":"1","status":"answered","revert_clock":0}` + "\n" +
-		`{"items":[{"ask_id":"1","status":"answered"}],"revert_clock":0}` + "\n" +
-		`{"items":[],"revert_clock":0}` + "\n"
 )
 
 type managedAskModel struct {
@@ -89,8 +83,8 @@ func CheckManagedAsk(t *testing.T, admin, member Browser, connector *httptest.Se
 	answerID := model.answerWhileParked(ctx, chat, states, query, opening, root)
 	model.checkCompletion(ctx, chat, states, query, answerID)
 	schedules := agentsessionv1connect.NewAgentScheduleServiceClient(rpc)
-	output := model.checkSchedules(ctx, schedules, chat, query, root)
-	model.checkTerminal(run, admin, connector, tenant, target, managedAskOutput+output)
+	schedID, desc, msg := model.checkSchedules(ctx, schedules, chat, query, root)
+	model.checkTerminalStructured(run, admin, connector, tenant, target, schedID, desc, msg)
 }
 
 func (model *managedAskModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -217,8 +211,13 @@ func (model *managedAskModel) answerWhileParked(
 	}
 	model.waitReady(ctx, chat, query)
 	raw, err := root.ReadFile("receipt")
-	if err != nil || string(raw) != managedAskPending {
-		t.Fatal("expected a status-only creation receipt before answering")
+	var created struct {
+		AskID       string `json:"ask_id"`
+		Status      string `json:"status"`
+		RevertClock int64  `json:"revert_clock"`
+	}
+	if err != nil || json.Unmarshal(raw, &created) != nil || created.AskID != "1" || created.Status != "pending" || created.RevertClock != 0 {
+		t.Fatalf("expected pending creation receipt before answering: %s, %v", raw, err)
 	}
 	page, err := chat.GetConversation(ctx, query)
 	pending := Must(t, page, err).GetPendingAsks()
@@ -316,7 +315,7 @@ func (model *managedAskModel) checkCompletion(
 func (model *managedAskModel) checkSchedules(
 	ctx context.Context, schedules agentsessionv1connect.AgentScheduleServiceClient, chat agentsessionv1connect.AgentChatServiceClient,
 	query *agent.GetConversationRequest, root *os.Root,
-) string {
+) (string, string, string) {
 	t := model.t
 	description, message := uuid.NewV7().String(), uuid.NewV7().String()
 	if err := root.WriteFile("schedule-description", []byte(description), 0o600); err != nil {
@@ -351,7 +350,7 @@ func (model *managedAskModel) checkSchedules(
 		t.Fatal("pause did not retain the original schedule and rule")
 	}
 	advance("delete", 0)
-	return managedScheduleOutput(id, created.GetNextTriggerAt().AsTime())
+	return id, description, message
 }
 
 func checkedScheduleID(t *testing.T, item *agent.ConversationSchedule) string {
@@ -367,22 +366,9 @@ func checkedScheduleID(t *testing.T, item *agent.ConversationSchedule) string {
 	return id.String()
 }
 
-func managedScheduleOutput(id string, due time.Time) string {
-	active := fmt.Sprintf(`{"schedule_id":%q,"enabled":true,"next_trigger_at":%q}`, id, due.UTC().Format(time.RFC3339Nano))
-	inactive := fmt.Sprintf(`{"schedule_id":%q,"enabled":false}`, id)
-	return strings.Join([]string{
-		active,
-		`{"items":[` + active + `]}`,
-		inactive,
-		`{"items":[` + inactive + `]}`,
-		fmt.Sprintf(`{"schedule_id":%q,"deleted":true}`, id),
-		`{"items":[]}`,
-	}, "\n") + "\n"
-}
-
 // A different tenant member can read the shared terminal, which continues
 // independently after the answer interrupted the model's wait.
-func (model *managedAskModel) checkTerminal(ctx context.Context, admin Browser, connector *httptest.Server, tenant, target, want string) {
+func (model *managedAskModel) checkTerminalStructured(ctx context.Context, admin Browser, connector *httptest.Server, tenant, target, schedID, desc, msg string) {
 	t := model.t
 	history := workspacev1connect.NewExecutionServiceClient(rpckit.NewClient(admin.Client, admin.Origin.String()))
 	executionID := func(phase ws.ExecutionPhase) string {
@@ -401,10 +387,48 @@ func (model *managedAskModel) checkTerminal(ctx context.Context, admin Browser, 
 	viewer := NewBrowser(t, connector)
 	viewer.Client.Jar = admin.Cookies
 	processes := workspacev1connect.NewProcessControlServiceClient(rpckit.NewClient(viewer.Client, connector.URL))
-	checkManagedAskOutput(BrowserTenantContext(ctx, viewer, tenant), t, processes, target, id, want)
+	raw := readManagedAskOutput(BrowserTenantContext(ctx, viewer, tenant), t, processes, target, id)
+	model.verifyManagedAskLines(raw, schedID, desc, msg)
 	if executionID(ws.ExecutionPhase_EXECUTION_PHASE_FINISHED) != id || model.calls.Load() != 2 {
 		t.Fatal("terminal completion changed execution identity or triggered another inference")
 	}
+}
+
+func (model *managedAskModel) verifyManagedAskLines(raw, schedID, desc, msg string) {
+	t := model.t
+	t.Helper()
+	if strings.Contains(raw, model.note) {
+		t.Fatal("secret ask answer escaped into managed CLI terminal output")
+	}
+	lines := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
+	if len(lines) != 13 || lines[0] != `["agent","ask","help","list","provider","schedule","session"]` {
+		t.Fatalf("unexpected managed ask/schedule line count (%d) or catalog: %q", len(lines), raw)
+	}
+	if !strings.Contains(lines[4], `"status":"answered"`) || !strings.Contains(lines[4], model.question) {
+		t.Fatalf("answered ask get missing question/status: %s", lines[4])
+	}
+	if !strings.Contains(lines[7], schedID) || !strings.Contains(lines[7], desc) || !strings.Contains(lines[7], msg) {
+		t.Fatalf("schedule create/list missing definition fields: %s", lines[7])
+	}
+	if !strings.Contains(lines[11], `"deleted":true`) || lines[12] != `{"items":[]}` {
+		t.Fatalf("schedule delete/list mismatch: %s / %s", lines[11], lines[12])
+	}
+}
+
+func readManagedAskOutput(ctx context.Context, t *testing.T, processes workspacev1connect.ProcessControlServiceClient, target, executionID string) string {
+	t.Helper()
+	outcome := waitManagedAskExit(ctx, t, processes, target, executionID)
+	if outcome.GetKind() != ws.ProcessOutcomeKind_PROCESS_OUTCOME_KIND_EXITED || outcome.ExitCode == nil || outcome.GetExitCode() != 0 ||
+		outcome.GetOutputMayBeIncomplete() {
+		t.Fatal("expected a successful terminal with complete output")
+	}
+	out, err := processes.ReadOutput(ctx, &ws.ReadOutputRequest{
+		WorkspaceId: target, ExecutionId: executionID, MaxBytes: 8192,
+	})
+	if !Must(t, out, err).GetEof() || out.GetByteOffset() != 0 || out.GetNextByteOffset() != outcome.GetStdoutOffset() {
+		t.Fatal("unexpected shared terminal output offset")
+	}
+	return string(out.GetData())
 }
 
 func checkManagedAskOutput(ctx context.Context, t *testing.T, processes workspacev1connect.ProcessControlServiceClient, target, executionID, want string) {

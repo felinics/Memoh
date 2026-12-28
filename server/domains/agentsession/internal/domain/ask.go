@@ -60,7 +60,7 @@ func validAnswer(q op.AskQuestion, a op.QuestionAnswer) bool {
 	if len(a.Answers) == 0 {
 		return a.UserNote != nil
 	}
-	if !q.IsMultiSelect && (len(a.Answers) != 1 || a.UserNote != nil) {
+	if !q.IsMultiSelect && len(a.Answers) != 1 {
 		return false
 	}
 	next := 0

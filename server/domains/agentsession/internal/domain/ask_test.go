@@ -32,12 +32,14 @@ func TestAskFormIdentityAndAnswerShape(t *testing.T) {
 		{Answers: []string{"C"}},
 		{Answers: []string{"B", "A"}},
 		{Answers: []string{"A", "B"}},
-		{Answers: []string{"A"}, UserNote: &note},
 		{UserNote: new(" ")},
 	} {
 		if validAnswer(q, bad) {
 			t.Fatalf("invalid single selection accepted: %+v", bad)
 		}
+	}
+	if !validAnswer(q, op.QuestionAnswer{Answers: []string{"A"}, UserNote: &note}) {
+		t.Fatal("single selection with user_note should be accepted")
 	}
 	q.IsMultiSelect = true
 	if !validAnswer(q, op.QuestionAnswer{Answers: []string{"A", "B"}, UserNote: &note}) ||

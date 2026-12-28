@@ -2,6 +2,7 @@ package sessionoperator
 
 import (
 	"context"
+	"time"
 	"uuid"
 )
 
@@ -25,24 +26,34 @@ type ManagedAskCaller struct {
 
 // ManagedAskRequest selects one operation in the caller's session.
 type ManagedAskRequest struct {
-	// Action is create, get or list.
+	// Action is create, wait, get or list.
 	Action string
 	// MessageID identifies the original create command across retries.
 	MessageID string
 	// Form contains the questions for create.
 	Form AskForm
-	// AskID selects one form for get.
+	// AskID selects one form for get or wait.
 	AskID int64
 	// After is the exclusive lower bound for list.
 	After int64
+	// Wait blocks create until the form is answered or the revision changes.
+	Wait bool
 }
 
-// ManagedAskItem exposes no question or response content to a shared terminal.
+// ManagedAskItem projects a validated form and its redacted response.
 type ManagedAskItem struct {
 	// AskID identifies the form within this session.
 	AskID int64
 	// Status is pending or answered.
 	Status string
+	// Form contains the validated questions when present.
+	Form *AskForm
+	// Response contains the validated answer with non-skipped secret answers redacted.
+	Response *AskResponse
+	// CreatedAt records when the form was created.
+	CreatedAt time.Time
+	// AnsweredAt records when the form was answered.
+	AnsweredAt time.Time
 }
 
 // ManagedAskResult reports durable state at one history revision.

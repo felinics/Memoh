@@ -72,11 +72,11 @@ const cliMemberScript = `run member 0 ./memoh --help
 run denied 77 memoh provider test --provider "$healthy"
 run still-readable 0 ./memoh provider get --provider "$provider"
 run sessions 0 memoh session list
-run other-user 77 memoh agent status --agent "$foreign"
-run other-write 77 ./memoh agent commit --agent "$foreign" --message-id "$note" --message private-input
-run other-target 77 memoh agent read --agent "$spawned"
-run other-target-write 77 memoh agent commit --agent "$spawned" --message-id "$note" --message private-input
-run commit 0 ./memoh agent commit --message-id "$note" --message "$text"
+	run other-user 77 memoh agent status --agent "$foreign"
+	run other-write 77 ./memoh agent commit --agent "$foreign" --message-id "$note" --message private-input
+	run other-target 0 memoh agent read --agent "$spawned"
+	run other-target-write 0 memoh agent commit --agent "$spawned" --message sibling-note
+	run commit 0 ./memoh agent commit --message-id "$note" --message "$text"
 barrier m
 run lost 69 memoh agent commit --agent "$current" --message-id "$lost" --message "$second"
 barrier u
@@ -182,7 +182,7 @@ func (link *AgentCLILink) CheckManagedAgentCLI(t *testing.T, admin, member Brows
 	}
 	setRole(string(iampub.RoleAdmin))
 	sh.prepareProviders(ctx, admin, tenant)
-	sh.private = append(sh.private, user, tenant, target, sh.script)
+	sh.private = append(sh.private, user, tenant, target)
 	sh.writeScript()
 	other := sh.open(ctx, admin, tenant, sh.foreign, uuid.NewV7().String(), sh.healthy, "")
 	sh.waitForConversation(ctx, admin, tenant, sh.foreign, other)
@@ -192,7 +192,7 @@ func (link *AgentCLILink) CheckManagedAgentCLI(t *testing.T, admin, member Brows
 	link.runTerminal(ctx, sh, browser, member, tenant, setRole)
 	sh.checkProgress(ctx, member, tenant)
 	sh.checkUnchanged(ctx, admin, tenant, sh.foreign, other)
-	sh.checkUnchanged(ctx, member, tenant, sh.spawned, sh.first)
+	sh.checkSpawnedProgress(ctx, member, tenant)
 	sh.checkTerminalOutput(ctx, admin, connector, tenant, target)
 }
 
@@ -314,8 +314,7 @@ func (sh *agentCLIShell) prepareProviders(ctx context.Context, admin Browser, te
 	sh.healthy = responses("Healthy probe", stub.OKBaseURL())
 	sh.failing = responses("Failing probe", stub.FailBaseURL())
 	sh.private = []string{
-		sh.question, sh.note, sh.foreign, cliPrivateModel, "private-alternate", "private-provider-label",
-		cliPrivateInput, "private-file", "environment-canary", "mc_wk_", "wt_", "invalid api key", upstream.URL, stub.url,
+		sh.foreign, "environment-canary", "mc_wk_", "wt_", "invalid api key", upstream.URL, stub.url,
 	}
 }
 
@@ -342,6 +341,15 @@ func (sh *agentCLIShell) waitForConversation(ctx context.Context, b Browser, ten
 		return err == nil && page.GetState().GetOutcome() == agent.ChatOutcome_CHAT_OUTCOME_SUCCESS &&
 			page.GetState().GetTurnClock() == 1 && len(page.GetItems()) == 3 && page.GetItems()[0].GetUser().GetMessageId() == msg
 	})
+}
+
+func (sh *agentCLIShell) checkSpawnedProgress(ctx context.Context, member Browser, tenant string) {
+	t := sh.t
+	page, err := cliChat(member).GetConversation(BrowserTenantContext(ctx, member, tenant), &agent.GetConversationRequest{ConversationId: sh.spawned})
+	items := Must(t, page, err).GetItems()
+	if len(items) < 3 || items[0].GetUser().GetMessageId() != sh.first || items[0].GetUser().GetText() != cliPrivateInput {
+		t.Fatal("spawned conversation lost opening message")
+	}
 }
 
 func (sh *agentCLIShell) checkUnchanged(ctx context.Context, b Browser, tenant, conv, msg string) {

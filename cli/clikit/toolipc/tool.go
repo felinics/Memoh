@@ -31,12 +31,16 @@ const (
 	CommandOutcomeUnknown = "Command outcome unknown.\n"
 	// AskOutcomeUnknown marks an unconfirmed question creation on the wire.
 	AskOutcomeUnknown = "Ask outcome unknown.\n"
+	// ProviderModelRequired marks a probe missing a default or explicit model.
+	ProviderModelRequired = "Provider has no default model; pass --model <MODEL>.\n"
 	// CredentialPrefix prefixes raw URL-safe base64 tool credentials.
 	CredentialPrefix = "wt_"
 	// CredentialSize is the raw byte length of a restricted tool credential.
 	CredentialSize = 32
 	// Timeout bounds one local IPC exchange and tool RPC call.
 	Timeout = 5 * time.Second
+	// AskWaitTimeout bounds a blocking ask wait RPC call.
+	AskWaitTimeout = 30 * time.Minute
 	// MaxArgs limits the argument count passed after tool.
 	MaxArgs = 64
 	// MaxArgBytes limits the combined length of arguments passed after tool.

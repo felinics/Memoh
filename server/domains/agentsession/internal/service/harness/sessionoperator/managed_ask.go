@@ -3,6 +3,7 @@ package sessionoperator
 import (
 	"cmp"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 	"strings"
@@ -22,9 +23,11 @@ import (
 )
 
 const (
-	managedAskTimeout  = 5 * time.Second
-	managedAskPageSize = 32
-	managedCreate      = "create"
+	managedAskTimeout     = 5 * time.Second
+	managedAskWaitTimeout = 30 * time.Minute
+	managedAskPageSize    = 32
+	managedCreate         = "create"
+	managedWait           = "wait"
 )
 
 var _ op.ManagedAsks = (*Operator)(nil)
@@ -48,12 +51,21 @@ func (s *Operator) ManagedAsk(ctx context.Context, caller op.ManagedAskCaller, r
 	if !validManagedRequest(req) {
 		return op.ManagedAskResult{}, turncontrol.Invalid("action", apperr.ViolationInvalidFormat, "invalid managed form request")
 	}
-	waitUntil, confirmUntil := managedAskDeadlines(ctx)
-	work, stop := context.WithDeadline(ctx, waitUntil)
+	if req.Action == managedWait {
+		return s.waitManagedAsk(ctx, caller, req.AskID, nil)
+	}
+	createCtx := ctx
+	if req.Wait {
+		var cancel context.CancelFunc
+		createCtx, cancel = context.WithTimeout(ctx, managedAskTimeout)
+		defer cancel()
+	}
+	waitUntil, confirmUntil := managedAskDeadlines(createCtx)
+	work, stop := context.WithDeadline(createCtx, waitUntil)
 	defer stop()
 	before, err := s.readManagedAsk(work, caller, &req, nil)
 	if err != nil || req.Action != managedCreate || len(before.result.Items) != 0 {
-		return before.result, err
+		return s.finishManagedAskResult(ctx, caller, req, before.result, before.session.RevertClock, err)
 	}
 	create := &op.CreateAskCommand{ExpectedRevertClock: before.session.RevertClock, Form: req.Form}
 	cmd, err := newSubmission(req.MessageID, before.session.TurnClock, create)
@@ -66,16 +78,68 @@ func (s *Operator) ManagedAsk(ctx context.Context, caller op.ManagedAskCaller, r
 	stop()
 	// A receipt can expire or its delivery can fail after the worker commits.
 	// Only the original command's snapshot proves which ID was allocated.
-	confirm, cancel := context.WithDeadline(ctx, confirmUntil)
+	confirm, cancel := context.WithDeadline(createCtx, confirmUntil)
 	defer cancel()
 	after, err := s.readManagedAsk(confirm, caller, &req, &create.ExpectedRevertClock)
 	if err == nil && len(after.result.Items) != 0 {
-		return after.result, nil
+		return s.finishManagedAskResult(ctx, caller, req, after.result, create.ExpectedRevertClock, nil)
 	}
 	if waitErr != nil {
 		return op.ManagedAskResult{}, waitErr
 	}
 	return op.ManagedAskResult{}, managedAskUnknown()
+}
+
+func (s *Operator) finishManagedAskResult(
+	ctx context.Context, caller op.ManagedAskCaller, req op.ManagedAskRequest,
+	res op.ManagedAskResult, revision int64, err error,
+) (op.ManagedAskResult, error) {
+	if err != nil || req.Action != managedCreate || !req.Wait || len(res.Items) != 1 {
+		return res, err
+	}
+	if res.Items[0].Status == string(domain.AskUserStatusAnswered) {
+		return res, nil
+	}
+	return s.waitManagedAsk(ctx, caller, res.Items[0].AskID, &revision)
+}
+
+func (s *Operator) waitManagedAsk(ctx context.Context, caller op.ManagedAskCaller, askID int64, pinnedRevision *int64) (op.ManagedAskResult, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, managedAskWaitTimeout)
+	defer cancel()
+	getReq := op.ManagedAskRequest{Action: "get", AskID: askID}
+	initial, err := s.readManagedAsk(waitCtx, caller, &getReq, pinnedRevision)
+	if err != nil {
+		return op.ManagedAskResult{}, err
+	}
+	if len(initial.result.Items) == 1 && initial.result.Items[0].Status == string(domain.AskUserStatusAnswered) {
+		return initial.result, nil
+	}
+	revision := initial.session.RevertClock
+	key := store.TurnKey{TenantID: caller.TenantID, SessionID: initial.session.ID}
+	sub, err := s.turns.SubscribeState(waitCtx, key)
+	if err != nil {
+		return op.ManagedAskResult{}, controlError(err)
+	}
+	defer turncontrol.CloseSubscription(waitCtx, s.logger, sub)
+	for {
+		current, readErr := s.readManagedAsk(waitCtx, caller, &getReq, &revision)
+		if readErr != nil {
+			return op.ManagedAskResult{}, readErr
+		}
+		if len(current.result.Items) == 1 && current.result.Items[0].Status == string(domain.AskUserStatusAnswered) {
+			return current.result, nil
+		}
+		pollCtx, pollCancel := context.WithTimeout(waitCtx, 2*time.Second)
+		_, nextErr := sub.Next(pollCtx)
+		pollCancel()
+		if nextErr != nil && waitCtx.Err() != nil {
+			return op.ManagedAskResult{}, waitCtx.Err()
+		}
+		if nextErr != nil && !errors.Is(nextErr, context.DeadlineExceeded) {
+			return op.ManagedAskResult{}, controlError(nextErr)
+		}
+		_ = sub.Drain()
+	}
 }
 
 // Reserve up to 200 ms for the final database read and 100 ms for delivery.
@@ -91,14 +155,18 @@ func managedAskDeadlines(ctx context.Context) (time.Time, time.Time) {
 }
 
 func validManagedRequest(req op.ManagedAskRequest) bool {
-	switch req.Action {
-	case managedCreate:
+	if req.Action == managedCreate {
 		return req.MessageID != "" && turnview.CustomerMessageID(req.MessageID) == req.MessageID &&
 			req.AskID == 0 && req.After == 0 && domain.ValidateAsk(req.Form) == nil
-	case "get":
-		return req.MessageID == "" && len(req.Form.Questions) == 0 && req.AskID > 0 && req.After == 0
+	}
+	if req.MessageID != "" || len(req.Form.Questions) != 0 || req.Wait {
+		return false
+	}
+	switch req.Action {
+	case "get", managedWait:
+		return req.AskID > 0 && req.After == 0
 	case "list":
-		return req.MessageID == "" && len(req.Form.Questions) == 0 && req.AskID == 0 && req.After >= 0
+		return req.AskID == 0 && req.After >= 0
 	default:
 		return false
 	}
@@ -248,7 +316,7 @@ func managedAskPage(entries []domain.AskUserEntry, revision, id, after int64) (o
 			entry.Status != domain.AskUserStatusPending && entry.Status != domain.AskUserStatusAnswered {
 			continue
 		}
-		item := op.ManagedAskItem{AskID: entry.AskID, Status: string(entry.Status)}
+		item := projectManagedAskItem(entry)
 		if id != 0 {
 			out.Items = []op.ManagedAskItem{item}
 			return out, nil
@@ -267,4 +335,29 @@ func managedAskPage(entries []domain.AskUserEntry, revision, id, after int64) (o
 		return op.ManagedAskResult{}, managedAskDenied()
 	}
 	return out, nil
+}
+
+func projectManagedAskItem(entry *domain.AskUserEntry) op.ManagedAskItem {
+	item := op.ManagedAskItem{
+		AskID:     entry.AskID,
+		Status:    string(entry.Status),
+		CreatedAt: entry.CreatedAt.UTC(),
+	}
+	var form op.AskForm
+	if len(entry.Questions) != 0 && json.Unmarshal(entry.Questions, &form) == nil && domain.ValidateAsk(form) == nil {
+		item.Form = &form
+	}
+	if entry.Status == domain.AskUserStatusAnswered && entry.Answer != nil {
+		item.AnsweredAt = entry.Answer.AnsweredAt.UTC()
+		answered := domain.AskUserAnsweredPayload{
+			AskID:     entry.AskID,
+			Questions: entry.Questions,
+			Answer:    entry.Answer.Response,
+		}
+		if redacted, ok := answered.HistoryAnswer(""); ok {
+			item.Form = &redacted.Form
+			item.Response = &redacted.Response
+		}
+	}
+	return item
 }

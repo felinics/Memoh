@@ -79,7 +79,11 @@ func (h *Handler) Run(ctx context.Context, req *workspacev1.RunRequest) (*worksp
 	if len(req.GetStdin()) > toolipc.MaxStream {
 		return toRunResponse(toolcli.InputTooLarge()), nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, toolipc.Timeout)
+	timeout := toolipc.Timeout
+	if toolcli.IsAskWait(req.GetArgs()) {
+		timeout = toolipc.AskWaitTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	access, err := h.toolAccess(ctx, tenantID, wsID, execID)
 	if err != nil {

@@ -25,16 +25,57 @@ func checkManagedCommandScope(ctx context.Context, t *testing.T, svc *Operator, 
 	t.Helper()
 	check := op.ManagedRequest{Path: "agent status", CheckMessageIDs: []string{uuid.NewV7().String()}}
 	implicit, err := svc.ManagedCommand(ctx, caller, check)
-	if err != nil || !bytes.Contains(implicit, []byte(`"turn_clock":1`)) {
+	if err != nil || !bytes.Contains(implicit, []byte(`"turn_clock":1`)) || !bytes.Contains(implicit, []byte(`"now":`)) {
 		t.Fatalf("bound status: %v", err)
 	}
 	check.Target = conversation.String()
 	explicit, err := svc.ManagedCommand(ctx, caller, check)
-	if err != nil || !bytes.Equal(explicit, implicit) {
+	if err != nil || !bytes.Contains(explicit, []byte(`"turn_clock":1`)) || !bytes.Contains(explicit, []byte(`"conversation_id":"`+conversation.String()+`"`)) {
 		t.Fatalf("explicit current target changed the scope: %v", err)
 	}
 	check.Target = uuid.NewV7().String()
 	_, err = svc.ManagedCommand(ctx, caller, check)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	// Same member's another owned conversation supports both reads and writes,
+	// while another member's conversation remains strictly denied.
+	siblingConv := uuid.NewV7()
+	siblingID, err := turncontrol.SessionID(caller.TenantID, caller.ActorID, siblingConv.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherActor := uuid.NewV7()
+	foreignConv := uuid.NewV7()
+	foreignID, err := turncontrol.SessionID(caller.TenantID, otherActor, foreignConv.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = svc.pool.WithinTenantTx(ctx, caller.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
+		st := store.New().WithLease(uuid.NewV7().String())
+		settings := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "sibling-model"}
+		if _, _, createErr := st.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
+			ID: siblingID, TenantID: caller.TenantID, ActorID: &caller.ActorID, ConversationID: &siblingConv,
+		}, []store.CommitInput{{Payload: settings}, {Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "sibling hello"}}}}}); createErr != nil {
+			return createErr
+		}
+		_, _, createErr := st.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
+			ID: foreignID, TenantID: caller.TenantID, ActorID: &otherActor, ConversationID: &foreignConv,
+		}, []store.CommitInput{{Payload: settings}})
+		return createErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	siblingRead, err := svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: "agent read", Target: siblingConv.String()})
+	if err != nil || !bytes.Contains(siblingRead, []byte(`"text":"sibling hello"`)) {
+		t.Fatalf("same-member sibling read failed: %s, %v", siblingRead, err)
+	}
+	siblingStatus, err := svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: "agent status", Target: siblingConv.String()})
+	if err != nil || !bytes.Contains(siblingStatus, []byte(`"model":"sibling-model"`)) {
+		t.Fatalf("same-member sibling status failed: %s, %v", siblingStatus, err)
+	}
+	_, err = svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: "agent read", Target: foreignConv.String()})
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	_, err = svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: "agent commit", Target: foreignConv.String(), MessageID: uuid.NewV7().String(), Message: "nope"})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	check.Target, check.RevertClock = "", new(int64(1))
 	_, err = svc.ManagedCommand(ctx, caller, check)
@@ -260,41 +301,65 @@ func TestManagedAdmissionRetryAfterTurnAdvance(t *testing.T) {
 	}
 }
 
-func TestManagedProjectionOmitsPrivateContent(t *testing.T) {
+func TestManagedProjectionIncludesUsefulFieldsAndRedactsSecrets(t *testing.T) {
 	t.Parallel()
-	const private = "private-content"
 	id := uuid.NewV7().String()
 	head := op.HistoryHead{RevertClock: 2, HeadCommitIndex: 5}
 	state := op.Observation{
-		HistoryHead: head, Stage: op.StageUserMessage,
-		FailureNotice: private, ErrorCode: private, Pending: []op.UserMessage{{MessageID: id, Text: private}},
-		Settings: op.ObservedSettings{Protocol: llm.ProtocolResponses, ProviderID: llm.NewProviderID(), Model: private},
-		Tools:    []op.ObservedTool{{InstanceID: private, Name: private}},
+		HistoryHead: head, ConversationID: uuid.NewV7().String(), Stage: op.StageUserMessage,
+		Pending:  []op.UserMessage{{MessageID: id, Text: "hello world"}},
+		Settings: op.ObservedSettings{Protocol: llm.ProtocolResponses, ProviderID: llm.NewProviderID(), Model: "gpt-5", ReasoningEffort: llm.ReasoningEffortHigh, ServiceTier: llm.ServiceTierPriority},
+		Tools:    []op.ObservedTool{{InstanceID: "inst-1", Name: "spawn_script"}},
+		LatestUsage: &op.ObservedUsage{
+			TotalTokens:         new(int64(50000)),
+			ContextWindowTokens: new(int64(256000)),
+		},
 	}
-	status, err := managedStatusJSON(state, []string{id})
-	if err != nil || !bytes.Contains(status, []byte(id)) {
-		t.Fatalf("missing recorded receipt: %v", err)
+	status, err := managedStatusJSON(state, []string{id}, nil)
+	if err != nil || !bytes.Contains(status, []byte(id)) || !bytes.Contains(status, []byte(`"now":`)) ||
+		!bytes.Contains(status, []byte(`"model":"gpt-5"`)) || !bytes.Contains(status, []byte(`"context_window_tokens":256000`)) ||
+		!bytes.Contains(status, []byte(`"remaining_tokens":206000`)) {
+		t.Fatalf("status missing expected fields: %s, %v", status, err)
 	}
 	config, err := managedConfigJSON(state)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !bytes.Contains(config, []byte(`"model":"gpt-5"`)) || !bytes.Contains(config, []byte(`"reasoning_effort":"high"`)) ||
+		!bytes.Contains(config, []byte(`"service_tier":"priority"`)) {
+		t.Fatalf("config missing expected fields: %s, %v", config, err)
 	}
 	history, err := managedHistoryJSON(op.HistoryPage{
 		HistoryHead: state.HistoryHead,
 		Items: []op.ObservedRecord{
 			{Message: &op.Item{Content: state.Pending[0]}, Tools: state.Tools, Settings: &state.Settings},
-			{Message: &op.Item{Content: op.AnsweredAsk{AskID: 9, MessageID: id, Form: op.AskForm{Questions: []op.AskQuestion{{Question: private}}}}}},
+			{Message: &op.Item{Content: op.AnsweredAsk{AskID: 9, MessageID: id, Form: op.AskForm{Questions: []op.AskQuestion{{ID: "q1", Question: "Which?"}}}}}},
 		},
 	})
-	if err != nil || !bytes.Contains(history, []byte(`"ask_id":"9"`)) {
-		t.Fatalf("missing answer identifier: %v", err)
+	if err != nil || !bytes.Contains(history, []byte(`"ask_id":"9"`)) || !bytes.Contains(history, []byte(`"text":"hello world"`)) {
+		t.Fatalf("history missing expected content: %s, %v", history, err)
 	}
 	for _, data := range [][]byte{status, config, history} {
 		var header struct {
 			Revision int64 `json:"revert_clock"`
 		}
-		if json.Unmarshal(data, &header) != nil || header.Revision != 2 || bytes.Contains(data, []byte(private)) || bytes.ContainsRune(data, '\n') {
-			t.Fatal("terminal result leaked private data, lost its revision or was not compact JSON")
+		if json.Unmarshal(data, &header) != nil || header.Revision != 2 || bytes.ContainsRune(data, '\n') {
+			t.Fatal("terminal result lost its revision or was not compact JSON")
 		}
+	}
+
+	patchRec := managedCommitRecord(domain.CommitRecord{
+		CommitIndex: 1, PartIndex: 0, CommitType: domain.CommitTypeWorkCompletedTool,
+		Payload: domain.CompletedToolPayload{
+			Call:   domain.ToolCall{InstanceID: "i1", Name: "apply_patch", Arguments: []byte(`{"patch":"secret-patch-body"}`)},
+			Result: domain.ToolResult{Output: []byte(`{"changes":[]}`)},
+		},
+	})
+	if patchRec == nil || patchRec.Tool == nil || patchRec.Tool.Arguments != "" || patchRec.Tool.Result != `{"changes":[]}` {
+		t.Fatalf("apply_patch arguments leaked: %+v", patchRec)
+	}
+	reasonRec := managedCommitRecord(domain.CommitRecord{
+		CommitIndex: 2, PartIndex: 0, CommitType: domain.CommitTypeWorkReasoning,
+		Payload: domain.ReasoningPayload{VisibleText: "thought summary", EncryptedContent: "opaque-encrypted"},
+	})
+	if reasonRec == nil || reasonRec.Reasoning != "thought summary" {
+		t.Fatalf("reasoning projection failed: %+v", reasonRec)
 	}
 }

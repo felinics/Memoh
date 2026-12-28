@@ -3,6 +3,7 @@
 package toolclient
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json/jsontext"
@@ -14,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
+	"unicode/utf8"
 
 	connectrpc "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -38,7 +41,7 @@ const (
 	askCommand       = "ask"
 	helpFlag         = "--help"
 	stdinFlag        = "--stdin"
-	fileUnavailable  = "--file is not implemented.\n"
+	fileFlag         = "--file"
 	usageMsg         = "Usage: memoh tool <command>\n"
 )
 
@@ -52,9 +55,11 @@ type bearerTransport struct {
 }
 
 type invocation struct {
-	args    []string
-	path    string
-	unknown string
+	args     []string
+	path     string
+	unknown  string
+	filePath string
+	wait     bool
 }
 
 func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -93,6 +98,10 @@ func managedArgs(args []string) []string {
 		switch args[1] {
 		case "create", "get", listCommand:
 			return args
+		case "wait":
+			if len(args) == 3 {
+				return args
+			}
 		}
 		return nil
 	case helpCommand, listCommand, helpFlag:
@@ -108,14 +117,20 @@ func managedArgs(args []string) []string {
 // Parse once before IPC. Bind loss handling to the selected operation, never
 // to a flag-like string found in user data.
 func parseInvocation(ctx context.Context, args []string) (invocation, error) {
-	call := invocation{args: args}
+	call := invocation{args: slices.Clone(args)}
 	switch args[0] {
 	case helpCommand, listCommand, helpFlag:
 		return call, nil
 	case askCommand:
 		call.path = askCommand
-		if len(args) > 1 && args[1] == "create" {
-			call.unknown = toolipc.AskOutcomeUnknown
+		if len(args) > 1 {
+			switch args[1] {
+			case "create":
+				call.unknown = toolipc.AskOutcomeUnknown
+				call.filePath, call.wait = scanAskCreate(call.args[2:])
+			case "wait":
+				call.wait = true
+			}
 		}
 		return call, nil
 	}
@@ -124,10 +139,62 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 		return invocation{}, err
 	}
 	call.path = req.Path
+	if req.File != "" {
+		call.filePath = req.File
+		rewriteFileArg(call.args)
+	}
 	if req.HasSideEffects() {
 		call.unknown = toolipc.CommandOutcomeUnknown
 	}
 	return call, nil
+}
+
+func scanAskCreate(flags []string) (string, bool) {
+	var filePath string
+	var wait bool
+	for i := 0; i < len(flags); i++ {
+		name, value, hasEq := strings.Cut(flags[i], "=")
+		switch name {
+		case "--wait":
+			if !hasEq {
+				wait = true
+			}
+		case "--message-id", "--json":
+			if !hasEq && i+1 < len(flags) {
+				i++
+			}
+		case fileFlag:
+			if hasEq {
+				if filePath == "" {
+					filePath = value
+				}
+				flags[i] = fileFlag + "=-"
+			} else if i+1 < len(flags) {
+				if filePath == "" {
+					filePath = flags[i+1]
+				}
+				flags[i+1] = "-"
+				i++
+			}
+		}
+	}
+	return filePath, wait
+}
+
+func rewriteFileArg(args []string) {
+	for i := range args {
+		if args[i] == "--" {
+			return
+		}
+		if args[i] == fileFlag && i+1 < len(args) {
+			args[i+1] = "-"
+			return
+		}
+		if strings.HasPrefix(args[i], fileFlag+"=") {
+			args[i] = fileFlag + "=-"
+			return
+		}
+	}
 }
 
 func discoveryArgs(args []string) []string {
@@ -169,28 +236,82 @@ func run(
 		return writeErr(stderr, unavailableMsg, exitUnavailable)
 	}
 	call, err := parseInvocation(ctx, args)
-	if errors.Is(err, agentcli.ErrFileUnavailable) {
-		return writeErr(stderr, fileUnavailable, exitData)
-	}
 	if err != nil {
 		return writeErr(stderr, usageMsg, exitUsage)
+	}
+	fileInput, code := readFileInputIfRequested(call.filePath, stderr)
+	if code != 0 {
+		return code
 	}
 	socket := getenv(toolipc.SocketEnv)
 	if !toolipc.ValidSocketPath(socket) || ctx.Err() != nil {
 		return writeErr(stderr, unavailableMsg, exitUnavailable)
 	}
-	ctx, cancel := context.WithTimeout(ctx, toolipc.Timeout)
-	defer cancel()
-
-	grant, err := toolipc.Fetch(ctx, socket)
+	fetchCtx, fetchCancel := context.WithTimeout(ctx, toolipc.Timeout)
+	grant, err := toolipc.Fetch(fetchCtx, socket)
+	fetchCancel()
 	if err != nil {
 		return mapFetchError(stderr, err)
 	}
-	input, code := readStdinIfRequested(ctx, args, stdin, stderr)
-	if code != 0 {
-		return code
+	input := fileInput
+	if call.filePath == "" {
+		input, code = readBoundedStdin(ctx, args, stdin, stderr)
+		if code != 0 {
+			return code
+		}
 	}
-	return call.invokeTool(ctx, grant, input, stdout, stderr)
+	rpcTimeout := toolipc.Timeout
+	if call.wait {
+		rpcTimeout = toolipc.AskWaitTimeout
+	}
+	rpcCtx, rpcCancel := context.WithTimeout(ctx, rpcTimeout)
+	defer rpcCancel()
+	return call.invokeTool(rpcCtx, grant, rpcTimeout, input, stdout, stderr)
+}
+
+func readFileInputIfRequested(path string, stderr io.Writer) ([]byte, int) {
+	if path == "" {
+		return nil, 0
+	}
+	data, ok := readLocalFile(path)
+	if !ok {
+		return nil, writeErr(stderr, "memoh tool: invalid input\n", exitData)
+	}
+	return data, 0
+}
+
+func readBoundedStdin(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) ([]byte, int) {
+	stdinCtx, cancel := context.WithTimeout(ctx, toolipc.Timeout)
+	defer cancel()
+	return readStdinIfRequested(stdinCtx, args, stdin, stderr)
+}
+
+func isRegularBoundedFile(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= toolipc.MaxStream
+}
+
+func readLocalFile(path string) ([]byte, bool) {
+	if path == "" || strings.ContainsRune(path, 0) {
+		return nil, false
+	}
+	fi, err := os.Stat(path)
+	if err != nil || !isRegularBoundedFile(fi) {
+		return nil, false
+	}
+	f, err := openLocalRegular(path)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !isRegularBoundedFile(info) {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, toolipc.MaxStream+1))
+	if err != nil || len(data) == 0 || len(data) > toolipc.MaxStream {
+		return nil, false
+	}
+	return data, utf8.Valid(data) && !bytes.ContainsRune(data, 0) && strings.TrimSpace(string(data)) != ""
 }
 
 func mapFetchError(stderr io.Writer, err error) int {
@@ -214,8 +335,8 @@ func readStdinIfRequested(ctx context.Context, args []string, stdin io.Reader, s
 	return data, 0
 }
 
-func (call invocation) invokeTool(ctx context.Context, grant toolipc.Grant, input []byte, stdout, stderr io.Writer) int {
-	client := workspacev1connect.NewToolServiceClient(newConnectClient(grant))
+func (call invocation) invokeTool(ctx context.Context, grant toolipc.Grant, timeout time.Duration, input []byte, stdout, stderr io.Writer) int {
+	client := workspacev1connect.NewToolServiceClient(newConnectClient(grant, timeout))
 	// A dial or TLS failure cannot have run a command. Once a request starts
 	// going out, losing the response cannot establish whether it took effect.
 	var sent atomic.Bool
@@ -256,6 +377,9 @@ func (call invocation) writeFailure(resp *workspacev1.RunResponse, stderr io.Wri
 	case exitUsage:
 		return writeErr(stderr, usageMsg, exitUsage)
 	case exitData:
+		if call.path == agentcli.ProviderTest && len(resp.GetStdout()) == 0 && string(resp.GetStderr()) == toolipc.ProviderModelRequired {
+			return writeErr(stderr, toolipc.ProviderModelRequired, exitData)
+		}
 		return writeErr(stderr, "memoh tool: invalid input\n", exitData)
 	case exitUnavailable:
 		// Accept only the exact server marker for this kind of operation.
@@ -294,9 +418,9 @@ func validReceipt(data []byte) bool {
 		(data[0] == '{' || data[0] == '[') && jsontext.Value(data).IsValid()
 }
 
-func newConnectClient(grant toolipc.Grant) *connectrpc.Client {
+func newConnectClient(grant toolipc.Grant, timeout time.Duration) *connectrpc.Client {
 	hc := &http.Client{
-		Timeout:   toolipc.Timeout,
+		Timeout:   timeout,
 		Transport: bearerTransport{next: selectTransport(grant.BaseURL), credential: grant.Credential},
 		// Never follow redirects with the terminal credential.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

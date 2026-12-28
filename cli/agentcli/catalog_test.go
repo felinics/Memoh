@@ -39,8 +39,14 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 			t.Fatalf("access %+v: domains %q, want %q", tc.access, got, tc.domains)
 		}
 		usage := Usage(tc.access)
-		if strings.Count(usage, "\n") != len(tc.paths) || strings.Contains(usage, "--file") || strings.Contains(usage, "--session") {
+		if strings.Count(usage, "\n") != len(tc.paths) || strings.Contains(usage, "--session") {
 			t.Fatalf("unexpected usage: %q", usage)
+		}
+		if tc.access.Session && !strings.Contains(usage, "--file PATH") {
+			t.Fatalf("expected --file PATH in session usage: %q", usage)
+		}
+		if tc.access.Session && !strings.Contains(usage, "[--message-id UUID]") {
+			t.Fatalf("expected optional [--message-id UUID] in session usage: %q", usage)
 		}
 		for _, path := range all {
 			parts := strings.Fields(path)
@@ -71,10 +77,10 @@ func TestHelpOnlyUsesDeclaredTokens(t *testing.T) {
 	if help := Help([]string{"agent", "config"}, all); strings.Count(help, "\n") != 2 || !strings.Contains(help, "--resume true|false") {
 		t.Fatalf("config help: %q", help)
 	}
-	if help := Help([]string{"provider", "models", "list"}, all); !strings.Contains(help, "Positions are not IDs") || !strings.Contains(help, "pass a known ID or omit the flag") {
+	if help := Help([]string{"provider", "models", "list"}, all); help != "memoh provider models list --provider ID\n" {
 		t.Fatalf("model selection guidance: %q", help)
 	}
-	if help := Help([]string{"schedule", "create"}, all); !strings.Contains(help, "--description TEXT --message TEXT (--delay-seconds SECONDS | --at INSTANT | --cron EXPR)") {
+	if help := Help([]string{"schedule", "create"}, all); !strings.Contains(help, "--description TEXT (--message TEXT | --file PATH) (--delay-seconds SECONDS | --at INSTANT | --cron EXPR)") {
 		t.Fatalf("schedule help: %q", help)
 	}
 }

@@ -134,7 +134,8 @@ func prepareToolCLI(ctx context.Context, t *testing.T, workspaces workspacev1con
 		ask := string(readToolFile(t, project, "direct-ask"))
 		if ask != string(readToolFile(t, project, "piped-ask")) ||
 			ask != string(readToolFile(t, project, "root-ask")) || ask != string(readToolFile(t, project, "short-ask")) ||
-			!strings.Contains(ask, "Usage: memoh ask create --message-id <UUID> --json <AskForm>") ||
+			!strings.Contains(ask, "Usage: memoh ask create [--message-id <UUID>] (--json <AskForm> | --file <PATH>) [--wait]") ||
+			!strings.Contains(ask, "memoh ask wait <id>") ||
 			!strings.Contains(ask, "memoh ask get <id>") || !strings.Contains(ask, "memoh ask list [--after <id>]") ||
 			!strings.Contains(ask, `{"questions":[{"id":"q1","question":"Continue?"}]}`) {
 			t.Fatal("root and discovery help must show the same ask commands and form example")

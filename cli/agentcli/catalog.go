@@ -15,6 +15,8 @@ const (
 
 	spawn          = "session spawn"
 	submit         = "agent submit"
+	commit         = "agent commit"
+	stop           = "agent stop"
 	modelsList     = "provider models list"
 	scheduleCreate = "schedule create"
 	scheduleUpdate = "schedule update"
@@ -53,12 +55,20 @@ func (c command) takesID() bool {
 	return c.path == scheduleUpdate || c.path == scheduleDelete
 }
 
+func (c command) requiresTextInput() bool {
+	return requiresTextInput(c.path)
+}
+
+func requiresTextInput(path string) bool {
+	return path == spawn || path == submit || path == commit || path == scheduleCreate
+}
+
 func catalog() []command {
 	session := func(a Access) bool { return a.Session }
 	read := func(a Access) bool { return a.ProvidersRead }
 	write := func(a Access) bool { return a.ProvidersWrite }
 	agent := clikit.FlagSpec{Name: agentFlag, Short: "a", ValueName: "UUID"}
-	id := clikit.FlagSpec{Name: "message-id", ValueName: "UUID", Required: true}
+	id := clikit.FlagSpec{Name: "message-id", ValueName: "UUID"}
 	clock := clikit.FlagSpec{Name: "expected-turn-clock", Type: clikit.FlagInt64, ValueName: "N"}
 	provider := clikit.FlagSpec{Name: providerFlag, ValueName: "ID"}
 	model := clikit.FlagSpec{Name: modelFlag, ValueName: "MODEL"}
@@ -67,7 +77,7 @@ func catalog() []command {
 	budget := clikit.FlagSpec{Name: "thinking-budget-tokens", Type: clikit.FlagInt32, ValueName: "N"}
 	resume := clikit.FlagSpec{Name: "resume", Type: clikit.FlagExplicitBool, ValueName: "true|false", Required: true}
 	message := clikit.FlagSpec{Name: messageFlag, ValueName: "TEXT"}
-	file := clikit.FlagSpec{Name: fileFlag, Hidden: true}
+	file := clikit.FlagSpec{Name: fileFlag, ValueName: "PATH"}
 	limit := clikit.FlagSpec{Name: "limit", Type: clikit.FlagInt32, ValueName: "N"}
 	page := clikit.FlagSpec{Name: "page-token", ValueName: "TOKEN"}
 	revision := clikit.FlagSpec{Name: revertFlag, Type: clikit.FlagInt64, ValueName: "N"}
@@ -94,17 +104,17 @@ func catalog() []command {
 		{"agent config get", session, []clikit.FlagSpec{agent}},
 		{"agent config set", session, []clikit.FlagSpec{agent, id, clock, resume, provider, model, effort, budget, tier}},
 		{submit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
-		{"agent commit", session, []clikit.FlagSpec{agent, id, clock, required(message)}},
+		{commit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
 		{"agent resume", session, []clikit.FlagSpec{agent, id, clock}},
-		{"agent stop", session, []clikit.FlagSpec{agent, id}},
+		{stop, session, []clikit.FlagSpec{agent, id}},
 		{"agent compact", session, []clikit.FlagSpec{agent, id, clock, resume}},
 		{"provider list", read, []clikit.FlagSpec{{Name: "protocol", ValueName: "PROTOCOL"}, enabled, limit, page}},
 		{"provider get", read, []clikit.FlagSpec{required(provider)}},
 		{modelsList, read, []clikit.FlagSpec{required(provider)}},
 		{ProviderTest, write, []clikit.FlagSpec{required(provider), model}},
-		{scheduleCreate, session, []clikit.FlagSpec{agent, id, clock, required(description), required(message), delay, at, cron}},
+		{scheduleCreate, session, []clikit.FlagSpec{agent, id, clock, required(description), message, file, delay, at, cron}},
 		{"schedule list", session, []clikit.FlagSpec{agent, {Name: afterFlag, ValueName: "TOKEN"}}},
-		{scheduleUpdate, session, []clikit.FlagSpec{agent, id, clock, description, message, enabled, delay, at, cron}},
+		{scheduleUpdate, session, []clikit.FlagSpec{agent, id, clock, description, message, file, enabled, delay, at, cron}},
 		{scheduleDelete, session, []clikit.FlagSpec{agent, id, clock}},
 	}
 }
@@ -150,9 +160,6 @@ func Help(args []string, access Access) string {
 				out.WriteString(" ID")
 			}
 			c.writeFlags(&out)
-			if c.path == modelsList {
-				out.WriteString("  # HTTP: ordered capabilities, default flags and counts. ACP: model option availability and count only. Positions are not IDs. For commands accepting --model, pass a known ID or omit the flag.")
-			}
 			out.WriteByte('\n')
 		}
 	}
@@ -165,22 +172,36 @@ func (c command) writeFlags(out *strings.Builder) {
 		if flag.Hidden {
 			continue
 		}
-		label := "--" + flag.Name
-		if flag.ValueName != "" {
-			label += " " + flag.ValueName
+		if flag.Name == delayFlag || flag.Name == "at" || flag.Name == cronFlag {
+			triggers = append(triggers, formatFlagLabel(flag))
+			continue
 		}
-		switch {
-		case flag.Name == delayFlag || flag.Name == "at" || flag.Name == cronFlag:
-			triggers = append(triggers, label)
-		case flag.Required || flag.Name == messageFlag && (c.path == spawn || c.path == submit):
-			out.WriteString(" " + label)
-		default:
-			out.WriteString(" [" + label + "]")
-		}
+		c.writeFlag(out, flag)
 	}
 	if c.path == scheduleCreate {
 		out.WriteString(" (" + strings.Join(triggers, " | ") + ")")
 	} else if len(triggers) != 0 {
 		out.WriteString(" [" + strings.Join(triggers, " | ") + "]")
 	}
+}
+
+func (c command) writeFlag(out *strings.Builder, flag clikit.FlagSpec) {
+	switch {
+	case flag.Name == messageFlag && c.requiresTextInput():
+		out.WriteString(" (--message TEXT | --file PATH)")
+	case flag.Name == messageFlag && c.path == scheduleUpdate:
+		out.WriteString(" [--message TEXT | --file PATH]")
+	case flag.Name == fileFlag:
+	case flag.Required:
+		out.WriteString(" " + formatFlagLabel(flag))
+	default:
+		out.WriteString(" [" + formatFlagLabel(flag) + "]")
+	}
+}
+
+func formatFlagLabel(flag clikit.FlagSpec) string {
+	if flag.ValueName != "" {
+		return "--" + flag.Name + " " + flag.ValueName
+	}
+	return "--" + flag.Name
 }

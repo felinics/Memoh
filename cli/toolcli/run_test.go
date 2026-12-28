@@ -186,6 +186,13 @@ func TestProbeReceiptDistinguishesNegativeFromUnknown(t *testing.T) {
 			t.Fatal("probe output was not an exact verified receipt")
 		}
 	}
+	missingModel := toolcli.RunManaged(t.Context(), agentCaller(), args, nil, nil, agentcli.Access{ProvidersRead: true, ProvidersWrite: true},
+		func(context.Context, op.ManagedRequest) ([]byte, error) {
+			return nil, apperr.New(apperr.KindInvalidInput, "llmrequests.invalid_input", "model is required")
+		})
+	if missingModel.ExitCode != 65 || len(missingModel.Stdout) != 0 || string(missingModel.Stderr) != toolipc.ProviderModelRequired {
+		t.Fatalf("provider test missing model diagnostic mismatch: %+v", missingModel)
+	}
 }
 
 func TestManagedTimeoutRequiresAnEffectForUnknownOutcome(t *testing.T) {

@@ -86,9 +86,14 @@ func TestManagedProviderReadProjection(t *testing.T) {
 	s := new(Operator).WithManagedProviders(reads)
 	req := op.ManagedRequest{Path: "provider list", Protocol: "messages", Enabled: new(false), Limit: 7, PageToken: "cursor"}
 	data, err := s.managedProvider(ctx, caller, req)
-	want := `{"id":"` + id.String() + `","protocol":"messages","enabled":false}`
+	want := `{"id":"` + id.String() + `","display_name":"private","protocol":"messages","default_model":"private-model","enabled":false}`
 	if err != nil || string(data) != `{"items":[`+want+`],"next_page_token":"next","prev_page_token":"prev"}` {
 		t.Fatalf("list: %s, %v", data, err)
+	}
+	for _, secret := range []string{"private-hint", "private.example", "private-version", "private-header"} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("provider list leaked secret/endpoint detail %q: %s", secret, data)
+		}
 	}
 	if in := reads.list; in.TenantID != caller.TenantID || in.Protocol != llm.ProtocolMessages ||
 		in.Enabled == nil || *in.Enabled || in.PageSize != 7 || in.PageToken != "cursor" {
@@ -113,7 +118,7 @@ func TestManagedProviderReadProjection(t *testing.T) {
 	}
 }
 
-func TestManagedModelCatalogIsAnonymous(t *testing.T) {
+func TestManagedModelCatalogExposesModelIDsWithoutSecrets(t *testing.T) {
 	t.Parallel()
 	caller, ac := providerExecution(public.PermProvidersRead)
 	id := llm.NewProviderID()
@@ -121,7 +126,6 @@ func TestManagedModelCatalogIsAnonymous(t *testing.T) {
 	s := new(Operator).WithManagedProviders(reads)
 	req := op.ManagedRequest{Path: "provider models list", Provider: id.String()}
 	http := `{"kind":"http","provider_id":"` + id.String() + `",`
-	acp := `{"kind":"acp","provider_id":"` + id.String() + `","model_option":`
 	check := func(want string) {
 		t.Helper()
 		before := reads.lists
@@ -130,28 +134,28 @@ func TestManagedModelCatalogIsAnonymous(t *testing.T) {
 			t.Fatalf("catalog: %s, %v", data, err)
 		}
 	}
-	reads.saved.Config = llm.ResponsesConfig{DefaultModel: "private-default"}
-	check(http + `"custom_models_allowed":true,"model_count":0,"models":null}`)
+	reads.saved.Config = llm.ResponsesConfig{DefaultModel: "gpt-5"}
+	check(http + `"default_model":"gpt-5","custom_models_allowed":true,"model_count":0,"models":null}`)
 	reads.saved.Models = []llm.ModelSpec{}
-	check(http + `"custom_models_allowed":false,"model_count":0,"models":[]}`)
+	check(http + `"default_model":"gpt-5","custom_models_allowed":false,"model_count":0,"models":[]}`)
 	reads.saved.Models = []llm.ModelSpec{
 		{
-			ID: "https://private.example/key", DisplayName: "private", SupportsTools: new(false),
-			Effort: &llm.ModelEffort{SupportedLevels: []llm.ReasoningEffort{"private"}}, ServiceTiers: []llm.ServiceTier{"private"},
+			ID: "gpt-5-mini", DisplayName: "GPT-5 Mini", ContextWindow: new(int64(256000)), SupportsTools: new(false),
+			Effort: &llm.ModelEffort{SupportedLevels: []llm.ReasoningEffort{llm.ReasoningEffortLow}}, ServiceTiers: []llm.ServiceTier{llm.ServiceTierFlex},
 		},
-		{ID: "private-default", SupportsReasoning: new(true), SupportsVision: new(false)},
+		{ID: "gpt-5", SupportsReasoning: new(true), SupportsVision: new(false)},
 	}
-	check(http + `"custom_models_allowed":false,"model_count":2,"models":[{"is_default":false,"supports_tools":false},{"is_default":true,"supports_reasoning":true,"supports_vision":false}]}`)
+	check(http + `"default_model":"gpt-5","custom_models_allowed":false,"model_count":2,"models":[{"id":"gpt-5-mini","display_name":"GPT-5 Mini","is_default":false,"context_window":256000,"supports_tools":false,"effort":{"supported_levels":["low"]},"service_tiers":["flex"]},{"id":"gpt-5","is_default":true,"supports_reasoning":true,"supports_vision":false}]}`)
 	reads.saved.Models = nil
 	config := llm.ACPConfig{Command: "private-command", Args: []string{"private"}, DefaultConfigOverrides: map[string]string{"model": "private"}}
 	reads.saved.Config = config
-	check(acp + `null}`)
+	check(`{"kind":"acp","provider_id":"` + id.String() + `","default_model":"private","model_option":null}`)
 	config.CachedConfigOptions = []llm.ACPConfigOption{{
-		ID: "model", CurrentValue: "private-value", Name: "private", Category: "private",
-		Choices: []llm.ACPConfigChoice{{Value: "private-key", Name: "private", Description: "private"}},
+		ID: "model", CurrentValue: "sonnet", Name: "Model", Category: "model",
+		Choices: []llm.ACPConfigChoice{{Value: "sonnet", Name: "Sonnet", Description: "Fast"}},
 	}}
 	reads.saved.Config = config
-	check(acp + `{"choice_count":1}}`)
+	check(`{"kind":"acp","provider_id":"` + id.String() + `","default_model":"private","model_option":{"id":"model","name":"Model","current_value":"sonnet","choice_count":1,"choices":[{"value":"sonnet","name":"Sonnet","description":"Fast"}]}}`)
 }
 
 func TestManagedModelCatalogBoundsTerminalReply(t *testing.T) {

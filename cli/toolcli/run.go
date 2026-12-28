@@ -123,10 +123,7 @@ func RunManaged(ctx context.Context, caller Caller, args []string, stdin []byte,
 		if !d.canAsk {
 			return Denied()
 		}
-		if len(stdin) != 0 {
-			return unexpectedInput()
-		}
-		return runAsk(ctx, args[1:], askFn)
+		return runAsk(ctx, args[1:], stdin, askFn)
 	}
 	if len(args) > 0 && !slices.Contains([]string{list, help, "--help"}, args[0]) {
 		return runCommand(ctx, args, stdin, access, invoke)
@@ -136,23 +133,44 @@ func RunManaged(ctx context.Context, caller Caller, args []string, stdin []byte,
 
 func runCommand(ctx context.Context, args []string, stdin []byte, access agentcli.Access, invoke func(context.Context, op.ManagedRequest) ([]byte, error)) Result {
 	req, err := agentcli.Parse(ctx, args)
-	if errors.Is(err, agentcli.ErrFileUnavailable) {
-		return Result{Stderr: []byte("--file is not implemented.\n"), ExitCode: exitData}
-	}
 	if err != nil {
 		return invalidCommand()
 	}
 	if invoke == nil || !agentcli.Allowed(req.Path, access) {
 		return Denied()
 	}
-	if len(stdin) != 0 {
+	if req.File != "" {
+		if !validFilePayload(stdin) {
+			return unexpectedInput()
+		}
+		req.Message = string(stdin)
+	} else if len(stdin) != 0 {
 		return unexpectedInput()
 	}
-	data, err := invoke(ctx, op.ManagedRequest(req))
+	data, err := invoke(ctx, toManagedRequest(req))
 	if ctx.Err() != nil || err != nil {
+		if req.Path == agentcli.ProviderTest {
+			if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindInvalidInput {
+				return Result{Stderr: []byte(toolipc.ProviderModelRequired), ExitCode: exitData}
+			}
+		}
 		return commandFailure(ctx, err, unconfirmed(&req))
 	}
 	return commandReceipt(&req, data)
+}
+
+func toManagedRequest(req agentcli.Request) op.ManagedRequest {
+	return op.ManagedRequest{
+		Path: req.Path, Target: req.Target, MessageID: req.MessageID, Provider: req.Provider,
+		Model: req.Model, Message: req.Message, Description: req.Description,
+		ScheduleID: req.ScheduleID, At: req.At, Cron: req.Cron, PageToken: req.PageToken,
+		CheckMessageID: req.CheckMessageID, Clock: req.Clock, From: req.From, To: req.To,
+		DelaySeconds: req.DelaySeconds, Resume: req.Resume, Enabled: req.Enabled,
+		Limit: req.Limit, First: req.First, Last: req.Last, Count: req.Count, Types: req.Types,
+		ReasoningEffort: req.ReasoningEffort, ServiceTier: req.ServiceTier,
+		ThinkingBudget: req.ThinkingBudget, Protocol: req.Protocol, Before: req.Before,
+		RevertClock: req.RevertClock, CheckMessageIDs: req.CheckMessageIDs,
+	}
 }
 
 func unconfirmed(req *agentcli.Request) Result {

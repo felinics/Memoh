@@ -10,10 +10,30 @@ import (
 	agent "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 )
 
+type cliStatusSnapshot struct {
+	Now      string   `json:"now"`
+	Clock    int64    `json:"turn_clock"`
+	Open     bool     `json:"turn_open"`
+	Stage    string   `json:"stage"`
+	Phase    string   `json:"phase"`
+	Active   string   `json:"active_message_id"`
+	Tools    int      `json:"pending_tool_count"`
+	Recorded []string `json:"recorded_message_ids"`
+	Head     int64    `json:"head_commit_index"`
+	Revision int64    `json:"revert_clock"`
+	Config   *struct {
+		ProviderID string `json:"provider_id"`
+		Model      string `json:"model"`
+	} `json:"config"`
+	ContextWindow *struct {
+		Window int64 `json:"context_window_tokens"`
+	} `json:"context_window"`
+}
+
 func (sh *agentCLIShell) checkValidation() {
 	t := sh.t
 	for _, file := range []string{"file-spawn", "file-submit"} {
-		if sh.output(file+".err") != "--file is not implemented.\n" {
+		if sh.output(file+".err") != "memoh tool: invalid input\n" {
 			t.Fatalf("unexpected %s diagnostic", file)
 		}
 	}
@@ -37,7 +57,7 @@ func (sh *agentCLIShell) checkQueries(parked *agent.ConversationState) {
 	sh.checkHelp("help", true)
 	direct := sh.output("direct")
 	if direct != sh.output("discovery") || !strings.Contains(direct, "memoh agent commit") ||
-		!strings.Contains(direct, "--message-id UUID") || !strings.Contains(direct, "--message TEXT") {
+		!strings.Contains(direct, "[--message-id UUID]") || !strings.Contains(direct, "(--message TEXT | --file PATH)") {
 		t.Fatal("commit help differs from discovery or omits required inputs")
 	}
 	sh.checkStatus(parked)
@@ -50,24 +70,25 @@ func (sh *agentCLIShell) checkQueries(parked *agent.ConversationState) {
 
 func (sh *agentCLIShell) checkStatus(parked *agent.ConversationState) {
 	t := sh.t
-	status := RequireCompactJSON[struct {
-		Clock    int64    `json:"turn_clock"`
-		Open     bool     `json:"turn_open"`
-		Stage    string   `json:"stage"`
-		Phase    string   `json:"phase"`
-		Active   string   `json:"active_message_id"`
-		Tools    int      `json:"pending_tool_count"`
-		Recorded []string `json:"recorded_message_ids"`
-		Head     int64    `json:"head_commit_index"`
-		Revision int64    `json:"revert_clock"`
-	}](t, sh.output("status"))
-	if status.Clock != parked.GetTurnClock() || !status.Open || status.Stage != parked.GetStage() ||
-		status.Phase != parked.GetPhase() || status.Active != sh.opening || status.Tools != 1 ||
-		status.Head != parked.GetHeadCommitIndex() || status.Revision != parked.GetRevertClock() ||
-		!slices.Equal(status.Recorded, []string{sh.opening}) {
+	status := RequireCompactJSON[cliStatusSnapshot](t, sh.output("status"))
+	if status.Now == "" || status.Clock != parked.GetTurnClock() || !status.Open || status.Stage != parked.GetStage() {
 		t.Fatal("managed status did not identify the parked turn and its user input")
 	}
+	sh.checkStatusDetails(parked, &status)
 	sh.checkUsageAndConfig(parked)
+}
+
+func (sh *agentCLIShell) checkStatusDetails(parked *agent.ConversationState, status *cliStatusSnapshot) {
+	sh.t.Helper()
+	if status.Phase != parked.GetPhase() || status.Active != sh.opening || status.Tools != 1 ||
+		status.Head != parked.GetHeadCommitIndex() || status.Revision != parked.GetRevertClock() ||
+		!slices.Equal(status.Recorded, []string{sh.opening}) {
+		sh.t.Fatal("managed status did not identify the parked turn and its user input")
+	}
+	if status.Config == nil || status.Config.ProviderID != sh.provider || status.Config.Model != cliPrivateModel ||
+		status.ContextWindow == nil || status.ContextWindow.Window != 256000 {
+		sh.t.Fatal("managed status missing model configuration or context window budget")
+	}
 }
 
 func (sh *agentCLIShell) checkUsageAndConfig(parked *agent.ConversationState) {
@@ -82,9 +103,10 @@ func (sh *agentCLIShell) checkUsageAndConfig(parked *agent.ConversationState) {
 	config := RequireCompactJSON[struct {
 		Provider   string `json:"provider_id"`
 		Protocol   string `json:"protocol"`
+		Model      string `json:"model"`
 		Configured bool   `json:"model_configured"`
 	}](t, sh.output("config"))
-	if config.Provider != sh.provider || config.Protocol != "chat_completions" || !config.Configured {
+	if config.Provider != sh.provider || config.Protocol != "chat_completions" || config.Model != cliPrivateModel || !config.Configured {
 		t.Fatal("managed configuration does not describe the selected model")
 	}
 }
@@ -92,7 +114,7 @@ func (sh *agentCLIShell) checkUsageAndConfig(parked *agent.ConversationState) {
 func (sh *agentCLIShell) checkHelp(name string, write bool) {
 	t := sh.t
 	help := sh.output(name)
-	for _, forbidden := range []string{cliManagement, "memoh auth", "memoh team", "--token", "--server", "--file", "agent spawn"} {
+	for _, forbidden := range []string{cliManagement, "memoh auth", "memoh team", "--token", "--server", "agent spawn"} {
 		if strings.Contains(help, forbidden) {
 			t.Fatalf("managed help exposed %s", forbidden)
 		}
@@ -136,6 +158,7 @@ func (sh *agentCLIShell) checkHistory(head int64) {
 			Items []struct {
 				Message  string `json:"message_id"`
 				Kind     string `json:"commit_type"`
+				Text     string `json:"text"`
 				Position *struct {
 					Commit int64 `json:"commit_index"`
 				} `json:"pos"`
@@ -143,7 +166,7 @@ func (sh *agentCLIShell) checkHistory(head int64) {
 		}](t, sh.output(name))
 		found := 0
 		for _, item := range page.Items {
-			if item.Message == sh.opening && item.Kind != "" && item.Position != nil && item.Position.Commit > 0 {
+			if item.Message == sh.opening && item.Text == cliPrivateInput && item.Kind != "" && item.Position != nil && item.Position.Commit > 0 {
 				found++
 			}
 		}
@@ -155,14 +178,15 @@ func (sh *agentCLIShell) checkHistory(head int64) {
 
 func (sh *agentCLIShell) checkProviderCatalog() {
 	t := sh.t
-	summary := fmt.Sprintf(`{"id":%q,"protocol":"chat_completions","enabled":true}`, sh.provider)
+	summary := fmt.Sprintf(`{"id":%q,"display_name":"private-provider-label","protocol":"chat_completions","default_model":%q,"enabled":true}`, sh.provider, cliPrivateModel)
 	if sh.output("providers") != `{"items":[`+summary+"]}\n" || sh.output("get") != summary+"\n" {
-		t.Fatal("provider selection must expose only the ID, protocol and enabled flag")
+		t.Fatalf("unexpected provider summary: providers=%s get=%s", sh.output("providers"), sh.output("get"))
 	}
-	want := fmt.Sprintf(`{"kind":"http","provider_id":%q,"custom_models_allowed":false,"model_count":2,`+
-		`"models":[{"is_default":true,"supports_tools":true},{"is_default":false,"supports_tools":false}]}`+"\n", sh.provider)
+	want := fmt.Sprintf(`{"kind":"http","provider_id":%q,"default_model":%q,"custom_models_allowed":false,"model_count":2,`+
+		`"models":[{"id":%q,"is_default":true,"context_window":256000,"supports_tools":true},{"id":"private-alternate","is_default":false,"supports_tools":false}]}`+"\n",
+		sh.provider, cliPrivateModel, cliPrivateModel)
 	if sh.output("models") != want {
-		t.Fatal("expected ordered anonymous model capabilities and one default")
+		t.Fatalf("unexpected provider models catalog: got=%s want=%s", sh.output("models"), want)
 	}
 	if sh.output("success") != fmt.Sprintf(`{"provider_id":%q,"ok":true}`+"\n", sh.healthy) ||
 		sh.output("failed") != fmt.Sprintf(`{"provider_id":%q,"ok":false}`+"\n", sh.failing) {
@@ -176,10 +200,32 @@ func (sh *agentCLIShell) checkAccess() {
 	if sh.output("still-readable") != sh.output("get") {
 		t.Fatal("role downgrade removed read access")
 	}
-	for _, name := range []string{"denied", "other-user", "other-write", "other-target", "other-target-write"} {
+	for _, name := range []string{"denied", "other-user", "other-write"} {
 		if sh.output(name+".err") != "Tool access denied.\n" {
 			t.Fatalf("unexpected diagnostic for %s", name)
 		}
+	}
+	siblingCommit := RequireCompactJSON[struct {
+		Status    string `json:"status"`
+		MessageID string `json:"message_id"`
+	}](t, sh.output("other-target-write"))
+	if siblingCommit.Status != "admitted" || siblingCommit.MessageID == "" {
+		t.Fatalf("same-member cross-session commit failed: %+v", siblingCommit)
+	}
+	spawnedRead := RequireCompactJSON[struct {
+		Items []struct {
+			Message string `json:"message_id"`
+			Text    string `json:"text"`
+		} `json:"items"`
+	}](t, sh.output("other-target"))
+	foundSpawned := false
+	for _, item := range spawnedRead.Items {
+		if item.Message == sh.first && item.Text == cliPrivateInput {
+			foundSpawned = true
+		}
+	}
+	if !foundSpawned {
+		t.Fatal("same-member cross-session agent read did not return spawned conversation text")
 	}
 	sh.checkSessions()
 	if sh.output("commit") != fmt.Sprintf(`{"status":"admitted","message_id":%q}`+"\n", sh.noteID) {
