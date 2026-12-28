@@ -8,11 +8,18 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveTenantId } from '#shared/session/tenantStore';
 import { PortalRouteError } from './PortalRouteError';
-import { PortalNotFound, RequireFeatureRole, RouteFallback } from './RoutePrimitives';
+import {
+  PortalNotFound,
+  RequireFeatureRole,
+  RouteFallback,
+  createSettingsRoutes,
+  createWorkspaceRoute,
+  isLegacyWorkspacePathname,
+} from './RoutePrimitives';
 
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
@@ -142,5 +149,32 @@ describe('RoutePrimitives', () => {
     expect(heading.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(retryButton.closest('[data-sentry-unmask]')).toBeTruthy();
     expect(refIdCode.closest('[data-sentry-unmask]')).toBeNull();
+  });
+
+  it.each([
+    { input: '/workspace', expected: '/settings/workspaces' },
+    { input: '/workspace?team_id=tnt_01abc&foo=bar', expected: '/settings/workspaces?team_id=tnt_01abc' },
+    { input: '/workspace?team_id=bad%20id&other=1', expected: '/settings/workspaces' },
+  ])('redirects legacy $input to $expected before load using replace', async ({ input, expected }) => {
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const legacyRoute = createWorkspaceRoute(() => rootRoute);
+    const settingsRoutes = createSettingsRoutes(() => rootRoute, {
+      backdropComponent: () => <div data-testid="settings-backdrop">Settings</div>,
+    });
+    const history = createMemoryHistory({ initialEntries: [input] });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([legacyRoute, ...settingsRoutes]),
+      history,
+    });
+
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByTestId('settings-backdrop')).toBeTruthy();
+    await waitFor(() => {
+      expect(router.state.location.href).toBe(expected);
+    });
+    expect(history.length).toBe(1);
+    expect(isLegacyWorkspacePathname('/workspace')).toBe(true);
+    expect(isLegacyWorkspacePathname('/workspace/')).toBe(true);
+    expect(isLegacyWorkspacePathname('/settings/workspaces')).toBe(false);
   });
 });

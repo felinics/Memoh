@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	usage      = "Usage: memoh-client version | update | daemon run|register|unregister|status"
+	usage      = "Usage: memoh-client version | update | daemon run|connect|register|unregister|status"
 	toolUsage  = "Usage: memoh tool|ask|agent|session|provider|schedule <command>"
 	toolName   = "memoh" + suffix
 	clientName = "memoh-client" + suffix
@@ -113,7 +113,7 @@ func parse(args []string, toolOnly bool) (invocation, bool) {
 			return invocation{}, false
 		}
 		switch args[1] {
-		case "run", "register", "unregister", "status", serviceRun:
+		case "run", "connect", "register", "unregister", "status", serviceRun:
 			cmd.localOnly = args[1] == serviceRun
 			return cmd, true
 		}

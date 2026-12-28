@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -41,7 +42,7 @@ func TestAwaitEventFallbackErrors(t *testing.T) {
 		{name: domain.AwaitEventToolName, args: `{"message":"wait","timeout":5,"event_ids":[]}`, wantCode: domain.AwaitErrCodeUnknownField, wantField: "event_ids"},
 		{name: domain.AwaitEventToolName, args: `{"message":"wait","timeout":5,"events":[],"extra":0}`, wantCode: domain.AwaitErrCodeUnknownField, wantField: "extra"},
 	} {
-		result := ordinaryToolResult(domain.PendingToolCall{Name: tc.name, Arguments: jsontext.Value(tc.args)})
+		result := ordinaryToolResult(uuid.Nil(), domain.PendingToolCall{Name: tc.name, Arguments: jsontext.Value(tc.args)})
 		if err := result.Validate(); err != nil || !result.IsError {
 			t.Errorf("%s(%s): %+v, %v", tc.name, tc.args, result, err)
 			continue

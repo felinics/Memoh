@@ -11,6 +11,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/inbox"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/site"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/team"
+	"github.com/felinics/memoh/v2/cli/memohcli/internal/workspace"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
@@ -79,6 +80,7 @@ func NewApp(opts ...Option) *clikit.App {
 		credential.NewTokenCommand(rt),
 		credential.NewTeamKeyCommand(rt),
 		inbox.NewCommand(rt),
+		workspace.NewCommand(),
 		site.NewSiteCommand(rt),
 		site.NewVersionCommand(rt),
 	)

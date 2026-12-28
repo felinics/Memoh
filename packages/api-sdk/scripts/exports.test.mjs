@@ -549,6 +549,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "SiteService",
     "TenantService",
     "ToolService",
+    "WorkspacePairingService",
     "WorkspaceService",
   ]);
   assert.deepEqual(
@@ -569,6 +570,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
       "memoh.site.v1.SiteService",
       "memoh.iam.v1.TenantService",
       "memoh.workspace.v1.ToolService",
+      "memoh.workspace.v1.WorkspacePairingService",
       "memoh.workspace.v1.WorkspaceService",
     ],
   );

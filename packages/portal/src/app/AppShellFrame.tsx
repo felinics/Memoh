@@ -2,7 +2,7 @@ import type { SiteCapabilities } from '@memoh/api-sdk';
 import { IconButton, Tooltip, cn, useIsMobileViewport, type ModalShellMobileView } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Menu as MenuIcon, MessageCircle, PanelLeftClose, PanelLeftOpen, SquareTerminal, X } from 'lucide-react';
+import { Menu as MenuIcon, MessageCircle, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { toast } from 'sonner';
 import memohLogoUrl from '#assets/memoh-logo.svg';
@@ -19,7 +19,6 @@ import {
   usePortalAccess,
   useSwitchTenant,
   useUnreadCountQuery,
-  useWorkspaceSession,
 } from '#shared/auth/useAuth';
 import {
   DEFAULT_SETTINGS_SECTION,
@@ -40,8 +39,9 @@ import {
   hasPendingConditionalPasskeyUpgrade,
 } from '#shared/session/conditionalPasskeyUpgrade';
 import { subscribePortalSessionEnded } from '#shared/session/sessionSync';
+import { useActiveTenantUserId } from '#shared/session/tenantStore';
 import { OfflineBanner } from './OfflineBanner';
-import { preloadCoreSettingsSections, useChatAccess } from './RoutePrimitives';
+import { isLegacyWorkspacePathname, preloadCoreSettingsSections, useChatAccess } from './RoutePrimitives';
 import { SettingsOverlay, canToggleSettings, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
 import { useCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
 import { UserAccountMenu } from './UserAccountMenu';
@@ -147,15 +147,22 @@ export function AppShellFrame({
     select: (state) => state.location.pathname,
   });
   const nonSettingsHref = useRouterState({
-    select: (state) =>
-      parseSettingsPathname(state.location.pathname).isSettingsRoute ? null : state.location.href || '/',
+    select: (state) => {
+      if (
+        parseSettingsPathname(state.location.pathname).isSettingsRoute ||
+        isLegacyWorkspacePathname(state.location.pathname)
+      ) {
+        return null;
+      }
+      return state.location.href || '/';
+    },
   });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const access = usePortalAccess();
   const { capabilities, tenants, activeTenantId, currentRole } = access;
-  const workspace = useWorkspaceSession(access);
+  const activeTenantUserId = useActiveTenantUserId();
   const meQuery = useMeQuery();
   const unreadQuery = useUnreadCountQuery();
   const switchTenant = useSwitchTenant();
@@ -164,6 +171,7 @@ export function AppShellFrame({
   const coreSearchEntries = useCoreSettingsSearchEntries({ capabilities, currentRole, activeTenantId });
 
   const authenticatedUserId = meQuery.data?.user?.id?.trim() ?? '';
+  const sectionResetKey = `${authenticatedUserId}:${activeTenantUserId ?? ''}:${activeTenantId ?? ''}`;
   const capabilitiesLoaded = capabilities !== undefined;
   const passkeyFeatureEnabled = hasSiteFeature(capabilities, FEATURE_IAM_PASSKEY);
   const [conditionalUpgradeRecoveryCodes, setConditionalUpgradeRecoveryCodes] = useState<string[] | null>(null);
@@ -174,12 +182,6 @@ export function AppShellFrame({
   const notifyPasskeyUpgradeSaved = useEffectEvent(() => {
     toast.success(m.common_saved());
   });
-
-  useEffect(() => {
-    return subscribePortalSessionEnded(() => {
-      clearPendingConditionalPasskeyUpgrade();
-    });
-  }, []);
 
   useEffect(() => {
     if (!authenticatedUserId || !capabilitiesLoaded) {
@@ -267,9 +269,33 @@ export function AppShellFrame({
   const settingsOpen = settingsRoute.isSettingsRoute;
   const activeSettingsSection = settingsRoute.section ?? DEFAULT_SETTINGS_SECTION;
 
-  const [lastNonSettingsHref, setLastNonSettingsHref] = useState(() => nonSettingsHref ?? '/');
-  if (nonSettingsHref !== null && nonSettingsHref !== lastNonSettingsHref) {
-    setLastNonSettingsHref(nonSettingsHref);
+  const [lastNonSettingsState, setLastNonSettingsState] = useState<{
+    readonly resetKey: string;
+    readonly href: string;
+  }>(() => ({
+    resetKey: sectionResetKey,
+    href: nonSettingsHref ?? '/',
+  }));
+  useEffect(() => {
+    return subscribePortalSessionEnded(() => {
+      clearPendingConditionalPasskeyUpgrade();
+      setLastNonSettingsState({
+        resetKey: '',
+        href: '/',
+      });
+    });
+  }, []);
+  const lastNonSettingsHref = lastNonSettingsState.resetKey === sectionResetKey ? lastNonSettingsState.href : '/';
+  if (lastNonSettingsState.resetKey !== sectionResetKey) {
+    setLastNonSettingsState({
+      resetKey: sectionResetKey,
+      href: nonSettingsHref ?? '/',
+    });
+  } else if (nonSettingsHref !== null && nonSettingsHref !== lastNonSettingsState.href) {
+    setLastNonSettingsState({
+      resetKey: sectionResetKey,
+      href: nonSettingsHref,
+    });
   }
 
   function handlePreloadSettings() {
@@ -401,22 +427,6 @@ export function AppShellFrame({
               {!isNarrow && <span data-sentry-unmask="">{m.chat_nav_label()}</span>}
             </Link>
           )}
-          {workspace.allowed && (
-            <Link
-              to={PORTAL_ROUTE_PATHS.workspace}
-              onClick={() => setMobileNavPath(null)}
-              aria-label={m.workspace_terminal()}
-              title={isNarrow ? m.workspace_terminal() : undefined}
-              className={cn(
-                'flex h-9 items-center gap-2.5 rounded-item px-2.5 text-[14px] hover:bg-rail-hover focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
-                isNarrow && 'justify-center',
-              )}
-              activeProps={{ className: 'bg-rail-selected text-ink' }}
-            >
-              <SquareTerminal size={17} aria-hidden="true" />
-              {!isNarrow && <span data-sentry-unmask="">{m.workspace_terminal()}</span>}
-            </Link>
-          )}
           {chats && !isNarrow && mobile === isMobileDrawer && (
             <ConversationBrowser
               conversationID={pathname === PORTAL_ROUTE_PATHS.chat ? chats.session.conversationId : ''}
@@ -526,7 +536,7 @@ export function AppShellFrame({
           capabilities={capabilities}
           currentRole={currentRole}
           initialMobileView={activeSettingsSection === DEFAULT_SETTINGS_SECTION ? settingsMobileInitialView : 'detail'}
-          sectionResetKey={activeTenantId ?? ''}
+          sectionResetKey={sectionResetKey}
           onClose={closeSettings}
           onSelectSection={(next, query) => openSettings(next, query)}
           searchEntries={resolvedSettingsSearchEntries}

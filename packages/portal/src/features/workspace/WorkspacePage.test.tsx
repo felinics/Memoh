@@ -10,31 +10,35 @@ import {
   GetExecutionResponseSchema,
   GetProcessResponseSchema,
   GetSiteMetaResponseSchema,
+  GetWorkspaceCredentialResponseSchema,
+  InspectPairingResponseSchema,
   KillProcessResponseSchema,
   ListExecutionsResponseSchema,
   ListMyTenantsResponseSchema,
   ListWorkspacesResponseSchema,
   MemohApiError,
   OperationOutcome,
+  PairingStatus,
   ProcessOutcomeKind,
   ReadOutputResponseSchema,
+  RenameWorkspaceResponseSchema,
+  RevokeWorkspaceCredentialResponseSchema,
   SendInputResponseSchema,
   SpawnProcessResponseSchema,
   WorkspaceLifecycle,
+  ApprovePairingResponseSchema,
+  DeleteWorkspaceResponseSchema,
+  DenyPairingResponseSchema,
+  DisableWorkspaceResponseSchema,
+  EnableWorkspaceResponseSchema,
   type GetCurrentTenantResponse,
 } from '@memoh/api-sdk';
 import type { QueryClient } from '@tanstack/react-query';
-import {
-  RouterProvider,
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from '@tanstack/react-router';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createWorkspaceRoute } from '#app/RoutePrimitives';
+import { WorkspacesSection } from '#app/RoutePrimitives';
 import { createPortalQueryClient } from '#app/queryClient';
 import { siteClient, tenantClient } from '#shared/api/clients';
 import { portalQueryKeys } from '#shared/api/queryKeys';
@@ -44,10 +48,21 @@ import { getMessages, setActiveLocale } from '#shared/i18n';
 import { getActiveTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 import { WorkspacePage } from './WorkspacePage';
 import {
+  buildConnectCommand,
+  formatPairingCode,
+  isTenantTypeId,
+  isValidPairingCode,
+  normalizePairingCode,
+  trustedHttpsOrigin,
+  validateWorkspaceName,
+} from './helpers';
+import {
   EMPTY_BACKOFF_MS,
   ERROR_BACKOFF_MS,
   READ_CHUNK_BYTES,
   executionClient,
+  machineCredentialClient,
+  pairingClient,
   parseEnvText,
   processClient,
   workspaceClient,
@@ -116,6 +131,7 @@ async function expectDeniedThenOffline(client: QueryClient, denial: string, chec
 const statusByKind = {
   permission_denied: 403,
   not_found: 404,
+  conflict: 409,
   failed_precondition: 409,
   unauthenticated: 401,
   resource_exhausted: 429,
@@ -165,13 +181,7 @@ function mockWorkspaceSession(current: GetCurrentTenantResponse) {
 }
 
 function workspaceRoute() {
-  const root = createRootRoute();
-  const home = createRoute({ getParentRoute: () => root, path: '/', component: () => <h1>Home</h1> });
-  const router = createRouter({
-    routeTree: root.addChildren([home, createWorkspaceRoute(() => root)]),
-    history: createMemoryHistory({ initialEntries: ['/workspace'] }),
-  });
-  return <RouterProvider router={router} />;
+  return <WorkspacesSection />;
 }
 
 async function selectMachine(ui = <WorkspacePage {...identity} />, queryClient?: QueryClient) {
@@ -179,6 +189,17 @@ async function selectMachine(ui = <WorkspacePage {...identity} />, queryClient?:
   fireEvent.click(await screen.findByRole('button', { name: m.workspace_select() }));
   await screen.findByRole('button', { name: m.workspace_start() });
   return page;
+}
+
+function stubHttpsOrigin(origin = 'https://memoh.example.com') {
+  const original = window.location;
+  vi.stubGlobal('location', {
+    origin,
+    search: original.search,
+    href: `${origin}${original.pathname}${original.search}`,
+    pathname: original.pathname,
+    hash: original.hash,
+  });
 }
 
 describe('Workspace terminal', () => {
@@ -495,18 +516,21 @@ describe('Workspace terminal', () => {
         if (reason === 'feature disabled') {
           vi.mocked(siteClient.getSiteMeta).mockResolvedValue(create(GetSiteMetaResponseSchema));
           await act(() => queryClient.refetchQueries({ queryKey: portalQueryKeys.siteMeta }));
+          await screen.findByText(m.workspace_feature_disabled());
         } else if (reason === 'membership removed' || reason === 'user suspended') {
           const member = { ...identity, role: 'MEMBER', userStatus: 'SUSPENDED' };
           vi.mocked(tenantClient.listMyTenants).mockResolvedValue(
             create(ListMyTenantsResponseSchema, { items: reason === 'membership removed' ? [] : [{ tenant, member }] }),
           );
           await act(() => queryClient.refetchQueries({ queryKey: portalQueryKeys.myTenants }));
+          await screen.findByText(m.settings_accessDeniedTitle());
         } else if (reason === 'user changed' || reason === 'tenant changed') {
           act(() =>
             setActiveTenantId(reason === 'tenant changed' ? 'team-b' : identity.tenantId, {
               userId: reason === 'user changed' ? 'user-b' : identity.userId,
             }),
           );
+          await screen.findByText(m.settings_accessDeniedTitle());
         } else {
           vi.mocked(tenantClient.getCurrentTenant).mockResolvedValue(
             create(GetCurrentTenantResponseSchema, {
@@ -515,8 +539,8 @@ describe('Workspace terminal', () => {
             }),
           );
           click(m.common_retry());
+          await screen.findByText(m.settings_accessDeniedTitle());
         }
-        await screen.findByText('Home');
       }
       expect(screen.queryByText(proc.executionId)).toBeNull();
       expect(screen.queryByRole('log')).toBeNull();
@@ -1280,5 +1304,489 @@ describe('Workspace terminal', () => {
     const headers = new Headers(init?.headers);
     expect(headers.get('Authorization')).toBeNull();
     expect(headers.get(TENANT_ID_HEADER)).toBe(identity.tenantId);
+  });
+
+  it('renders only one workspace name heading when opening the terminal', async () => {
+    await selectMachine();
+    expect(screen.getAllByRole('heading', { name: machine.name })).toHaveLength(1);
+  });
+
+  it('omits duplicate list heading and repeated disabled/offline labels while keeping reasons accessible', async () => {
+    renderWithPortalProviders(<WorkspacePage {...identity} />);
+    await screen.findByText(machine.id);
+    expect(screen.queryByRole('heading', { name: m.workspace_page_title() })).toBeNull();
+    expect(screen.queryByText(m.workspace_page_description())).toBeNull();
+    expect(screen.queryByText(m.workspace_choose())).toBeNull();
+    expect(screen.getAllByText(m.workspace_disabled())).toHaveLength(1);
+    expect(screen.getByText(m.workspace_status_offline())).toBeTruthy();
+    expect(screen.getByText(m.workspace_offline()).className).toContain('sr-only');
+    expect(screen.getByText(m.workspace_unsupported()).className).not.toContain('sr-only');
+  });
+});
+
+describe('Workspace helpers', () => {
+  const validTenantId = 'tnt_01h455vb4pex5vsknk084sn02q';
+
+  it('validates workspace display names strictly', () => {
+    expect(validateWorkspaceName('  Build node  ')).toEqual({ value: 'Build node', invalid: false });
+    expect(validateWorkspaceName('   ').invalid).toBe(true);
+    expect(validateWorkspaceName('a'.repeat(121)).invalid).toBe(true);
+    expect(validateWorkspaceName('bad\nname').invalid).toBe(true);
+  });
+
+  it('normalizes and formats 12-character base32 pairing codes', () => {
+    expect(normalizePairingCode(' abcd-2345 efgh ')).toBe('ABCD2345EFGH');
+    expect(isValidPairingCode('abcd 2345-efgh')).toBe(true);
+    expect(formatPairingCode('abcd2345efgh')).toBe('ABCD-2345-EFGH');
+    for (const bad of ['ABCD1234', 'ABCD-2345-0189', 'ABCD-2345-EFGH-J']) {
+      expect(isValidPairingCode(bad)).toBe(false);
+    }
+  });
+
+  it('builds connect commands only for trusted HTTPS origins and tnt_ TypeIDs', () => {
+    expect(trustedHttpsOrigin('https://memoh.example.com')).toBe('https://memoh.example.com');
+    expect(trustedHttpsOrigin('https://MEMOH.EXAMPLE.COM:443/')).toBe('https://memoh.example.com');
+    expect(trustedHttpsOrigin('https://127.0.0.1:8443')).toBe('https://127.0.0.1:8443');
+    expect(trustedHttpsOrigin('https://[::1]:8443')).toBe('https://[::1]:8443');
+    expect(trustedHttpsOrigin('https://[2001:db8::1]:443')).toBe('https://[2001:db8::1]');
+    expect(trustedHttpsOrigin('http://memoh.example.com')).toBeNull();
+    expect(trustedHttpsOrigin('https://user:pass@memoh.example.com')).toBeNull();
+    expect(trustedHttpsOrigin('https://memoh.example.com/path')).toBeNull();
+    for (const bad of [
+      'https://memoh.example.com;id',
+      'https://$(whoami).example.com',
+      'https://`id`.example.com',
+      "https://a'b.example.com",
+      'https://a b.example.com',
+      'https://memoh.example.com?x=1',
+      'https://memoh.example.com#frag',
+      'https://memoh.example.com.',
+      'https://memoh.example.com:0',
+      'https://memoh.example.com:0443',
+      'https://memoh.example.com:70000',
+      'https://0.0.0.0',
+      'https://0177.0.0.1',
+      'https://[::]',
+      'https://[0:0:0:0:0:0:0:0]',
+      'https://[::ffff:0.0.0.0]',
+      'https://[::ffff:0:0]',
+      'https://[0:0:0:0:0:ffff:0.0.0.0]',
+      'https://[fe80::1%25eth0]',
+      'https://café.example.com',
+    ]) {
+      expect(trustedHttpsOrigin(bad)).toBeNull();
+    }
+    expect(isTenantTypeId(validTenantId)).toBe(true);
+    expect(isTenantTypeId('team-a')).toBe(false);
+    expect(buildConnectCommand('https://memoh.example.com', validTenantId)).toBe(
+      `memoh-client daemon connect --server https://memoh.example.com --team ${validTenantId}`,
+    );
+    expect(buildConnectCommand('https://[::1]:8443', validTenantId)).toBe(
+      `memoh-client daemon connect --server 'https://[::1]:8443' --team ${validTenantId}`,
+    );
+    expect(buildConnectCommand('http://memoh.example.com', validTenantId)).toBeNull();
+    expect(buildConnectCommand('https://memoh.example.com', 'team-a')).toBeNull();
+  });
+});
+
+describe('Workspace management and pairing', () => {
+  const validTenantId = 'tnt_01h455vb4pex5vsknk084sn02q';
+  const managedIdentity = { tenantId: validTenantId, userId: 'user-a' };
+  const pairingId = 'wpr_01h455vb4pex5vsknk084sn02q';
+  const credentialId = 'wcr_01h455vb4pex5vsknk084sn02q';
+  const pairingCode = 'abcd-2345-efgh';
+  const normalizedCode = 'ABCD2345EFGH';
+  const expectedCall = expect.objectContaining({ headers: { [TENANT_ID_HEADER]: validTenantId } });
+  const managedMachine = {
+    ...machine,
+    environment: {
+      ...environment,
+      os: 'darwin',
+      arch: 'arm64',
+      files: false,
+      outputHistory: true,
+    },
+  };
+  const activeCredential = {
+    id: credentialId,
+    workspaceId: managedMachine.id,
+    tokenPrefix: 'ABCDEF',
+    createdAt: { seconds: 1_700_000_000n },
+  };
+
+  beforeEach(() => {
+    setActiveLocale('en-US');
+    setActiveTenantId(managedIdentity.tenantId, { userId: managedIdentity.userId });
+    vi.spyOn(workspaceClient, 'listWorkspaces').mockResolvedValue(
+      create(ListWorkspacesResponseSchema, { items: [managedMachine] }),
+    );
+    vi.spyOn(workspaceClient, 'renameWorkspace').mockResolvedValue(
+      create(RenameWorkspaceResponseSchema, { workspace: { ...managedMachine, name: 'Renamed node' } }),
+    );
+    vi.spyOn(workspaceClient, 'disableWorkspace').mockResolvedValue(
+      create(DisableWorkspaceResponseSchema, {
+        workspace: { ...managedMachine, lifecycle: WorkspaceLifecycle.DISABLED },
+      }),
+    );
+    vi.spyOn(workspaceClient, 'enableWorkspace').mockResolvedValue(
+      create(EnableWorkspaceResponseSchema, {
+        workspace: { ...managedMachine, lifecycle: WorkspaceLifecycle.REGISTERED },
+      }),
+    );
+    vi.spyOn(workspaceClient, 'deleteWorkspace').mockResolvedValue(create(DeleteWorkspaceResponseSchema, {}));
+    vi.spyOn(machineCredentialClient, 'getWorkspaceCredential').mockResolvedValue(
+      create(GetWorkspaceCredentialResponseSchema, { credential: activeCredential }),
+    );
+    vi.spyOn(machineCredentialClient, 'revokeWorkspaceCredential').mockResolvedValue(
+      create(RevokeWorkspaceCredentialResponseSchema, {
+        credential: { ...activeCredential, revokedAt: { seconds: 1_700_000_100n } },
+      }),
+    );
+    vi.spyOn(pairingClient, 'inspectPairing').mockResolvedValue(
+      create(InspectPairingResponseSchema, {
+        pairing: {
+          pairingId,
+          status: PairingStatus.PENDING,
+          expiresAt: { seconds: 1_700_000_600n },
+        },
+      }),
+    );
+    vi.spyOn(pairingClient, 'approvePairing').mockResolvedValue(
+      create(ApprovePairingResponseSchema, {
+        pairing: {
+          pairingId,
+          status: PairingStatus.APPROVED,
+          workspaceId: managedMachine.id,
+          expiresAt: { seconds: 1_700_000_600n },
+        },
+      }),
+    );
+    vi.spyOn(pairingClient, 'denyPairing').mockResolvedValue(
+      create(DenyPairingResponseSchema, {
+        pairing: {
+          pairingId,
+          status: PairingStatus.DENIED,
+          expiresAt: { seconds: 1_700_000_600n },
+        },
+      }),
+    );
+  });
+
+  afterEach(async () => {
+    await act(async () => cleanup());
+    setActiveTenantId(null);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function openManage() {
+    const rendered = renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
+    fireEvent.click(await screen.findByRole('button', { name: m.workspace_manage() }));
+    await screen.findByText(m.workspace_env_details());
+    return rendered;
+  }
+
+  it('shows lifecycle and connectivity badges and manages rename, disable, enable, and delete with risk confirmations', async () => {
+    await openManage();
+    expect(screen.getByText('darwin / arm64')).toBeTruthy();
+    expect(screen.getByText(m.workspace_registered())).toBeTruthy();
+    expect(screen.getByText(m.workspace_status_online())).toBeTruthy();
+    expect(screen.getAllByText(m.workspace_disable())).toHaveLength(1);
+    const capRow = screen.getByText(m.workspace_capabilities()).closest('[class*="group/row"]');
+    expect(capRow?.className).toContain('flex-col');
+    expect(capRow?.className).not.toContain('sm:flex-row');
+    expect(machineCredentialClient.getWorkspaceCredential).not.toHaveBeenCalled();
+
+    const nameInput = screen.getByRole('textbox', { name: m.workspace_rename_label() });
+    fireEvent.change(nameInput, { target: { value: 'Renamed node' } });
+    click(m.workspace_rename());
+    await screen.findByRole('heading', { name: 'Renamed node' });
+    expect(workspaceClient.renameWorkspace).toHaveBeenCalledWith(
+      { workspaceId: managedMachine.id, name: 'Renamed node' },
+      expectedCall,
+    );
+
+    click(m.workspace_disable());
+    const disableDialog = await screen.findByRole('alertdialog');
+    expect(disableDialog.textContent).toContain(m.workspace_disable_description());
+    click(m.workspace_disable_confirm());
+    await screen.findByText(m.workspace_disabled());
+    expect(workspaceClient.disableWorkspace).toHaveBeenCalledWith({ workspaceId: managedMachine.id }, expectedCall);
+
+    click(m.workspace_enable());
+    await screen.findByRole('alertdialog');
+    click(m.workspace_enable_confirm());
+    await screen.findByText(m.workspace_registered());
+    expect(workspaceClient.enableWorkspace).toHaveBeenCalledWith({ workspaceId: managedMachine.id }, expectedCall);
+
+    click(m.workspace_delete());
+    const deleteDialog = await screen.findByRole('alertdialog');
+    expect(deleteDialog.textContent).toContain(m.workspace_delete_description());
+    click(m.workspace_delete_confirm());
+    await waitFor(() =>
+      expect(workspaceClient.deleteWorkspace).toHaveBeenCalledWith({ workspaceId: managedMachine.id }, expectedCall),
+    );
+    await screen.findByRole('button', { name: m.workspace_connect_button() });
+  });
+
+  it('fetches credentials on demand and keeps the original credential ID for explicit revoke retry on lost reply', async () => {
+    await openManage();
+    expect(machineCredentialClient.getWorkspaceCredential).not.toHaveBeenCalled();
+    click(m.workspace_cred_check());
+    await screen.findByText(credentialId);
+    expect(screen.getByText('ABCDEF')).toBeTruthy();
+
+    vi.mocked(machineCredentialClient.revokeWorkspaceCredential).mockRejectedValueOnce(new TypeError('lost reply'));
+    click(m.workspace_cred_revoke());
+    const revokeDialog = await screen.findByRole('alertdialog');
+    expect(revokeDialog.textContent).toContain(m.workspace_cred_revoke_description());
+    click(m.workspace_cred_revoke_confirm());
+
+    await screen.findByText(m.workspace_cred_revoke_uncertain());
+    expect(screen.getByText(m.workspace_cred_revoke_retry_hint({ id: credentialId }))).toBeTruthy();
+    expect(machineCredentialClient.revokeWorkspaceCredential).toHaveBeenCalledTimes(1);
+
+    click(m.workspace_cred_revoke_retry());
+    await waitFor(() => expect(machineCredentialClient.revokeWorkspaceCredential).toHaveBeenCalledTimes(2));
+    expect(machineCredentialClient.revokeWorkspaceCredential).toHaveBeenLastCalledWith({ credentialId }, expectedCall);
+    await waitFor(() => expect(screen.queryByText(m.workspace_cred_revoke_uncertain())).toBeNull());
+  });
+
+  it('keeps the newly fetched credential when retrying notification for an older revoked credential', async () => {
+    const newerCredentialId = 'wcr_01h455vb4pex5vsknk084sn02r';
+    await openManage();
+    click(m.workspace_cred_check());
+    await screen.findByText(credentialId);
+
+    vi.mocked(machineCredentialClient.revokeWorkspaceCredential).mockRejectedValueOnce(new TypeError('lost reply'));
+    click(m.workspace_cred_revoke());
+    await screen.findByRole('alertdialog');
+    click(m.workspace_cred_revoke_confirm());
+    await screen.findByText(m.workspace_cred_revoke_uncertain());
+
+    vi.mocked(machineCredentialClient.getWorkspaceCredential).mockResolvedValueOnce(
+      create(GetWorkspaceCredentialResponseSchema, {
+        credential: { ...activeCredential, id: newerCredentialId, tokenPrefix: 'ZZZZZZ' },
+      }),
+    );
+    click(m.workspace_cred_check());
+    await screen.findByText(newerCredentialId);
+    expect(screen.getByText('ZZZZZZ')).toBeTruthy();
+
+    click(m.workspace_cred_revoke_retry());
+    await waitFor(() =>
+      expect(machineCredentialClient.revokeWorkspaceCredential).toHaveBeenLastCalledWith(
+        { credentialId },
+        expectedCall,
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText(m.workspace_cred_revoke_uncertain())).toBeNull());
+    expect(screen.getByText(newerCredentialId)).toBeTruthy();
+    expect(screen.getByText('ZZZZZZ')).toBeTruthy();
+    expect(screen.queryByText(m.workspace_cred_revoked_at())).toBeNull();
+  });
+
+  it('renders unknown connection state instead of offline or unsupported capabilities in list and detail', async () => {
+    const unknownMachine = {
+      ...managedMachine,
+      id: 'ws-unknown',
+      name: 'Unknown machine',
+      environment: {
+        availability: EnvironmentAvailability.UNSPECIFIED,
+        process: false,
+        processInspection: false,
+        pty: false,
+      },
+    };
+    vi.mocked(workspaceClient.listWorkspaces).mockResolvedValueOnce(
+      create(ListWorkspacesResponseSchema, { items: [unknownMachine] }),
+    );
+    renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
+    await screen.findByText(unknownMachine.id);
+    expect(screen.getByText(m.workspace_status_unknown())).toBeTruthy();
+    expect(screen.queryByText(m.workspace_status_offline())).toBeNull();
+    expect(screen.queryByText(m.workspace_offline())).toBeNull();
+    expect(screen.queryByText(m.workspace_unsupported())).toBeNull();
+
+    click(m.workspace_manage());
+    await screen.findByText(m.workspace_env_details());
+    expect(screen.getByText(m.workspace_status_unknown())).toBeTruthy();
+    expect(screen.queryByText(m.workspace_status_offline())).toBeNull();
+    expect(screen.queryByText(m.workspace_cap_unavailable(), { exact: false })).toBeNull();
+  });
+
+  it('switches to check-result and reset actions on approve or deny conflict/expiry without auto-retrying', async () => {
+    stubHttpsOrigin();
+    renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
+    await screen.findByRole('button', { name: m.workspace_manage() });
+
+    click(m.workspace_connect_button());
+    fireEvent.change(await screen.findByRole('textbox', { name: m.workspace_pair_code_label() }), {
+      target: { value: pairingCode },
+    });
+    click(m.workspace_pair_inspect());
+    await screen.findByText(pairingId);
+
+    fireEvent.change(screen.getByRole('textbox', { name: m.workspace_pair_name_label() }), {
+      target: { value: 'Lab Mac' },
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('checkbox'));
+    vi.mocked(pairingClient.approvePairing).mockRejectedValueOnce(apiError('workspace.conflict', 'conflict'));
+    click(m.workspace_pair_approve());
+
+    await screen.findByRole('button', { name: m.workspace_pair_check_result() });
+    expect(screen.getByRole('button', { name: m.workspace_pair_reset() })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: m.workspace_pair_approve() })).toBeNull();
+    expect(pairingClient.approvePairing).toHaveBeenCalledTimes(1);
+
+    vi.mocked(pairingClient.inspectPairing).mockResolvedValueOnce(
+      create(InspectPairingResponseSchema, {
+        pairing: { pairingId, status: PairingStatus.EXPIRED, expiresAt: { seconds: 1_700_000_600n } },
+      }),
+    );
+    click(m.workspace_pair_check_result());
+    await screen.findByText(m.workspace_pair_status_expired());
+    expect(screen.queryByRole('button', { name: m.workspace_pair_approve() })).toBeNull();
+    expect(screen.getByRole('button', { name: m.workspace_pair_reset() })).toBeTruthy();
+  });
+
+  it('blocks pairing code entry and dispatches no pairing RPC on HTTP origin or invalid team ID', async () => {
+    renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
+    await screen.findByRole('button', { name: m.workspace_manage() });
+
+    click(m.workspace_connect_button());
+    await screen.findByRole('dialog');
+    expect(screen.getByText(m.workspace_connect_insecure_origin())).toBeTruthy();
+    expect(screen.getByText(m.workspace_pair_no_cache_hint())).toBeTruthy();
+    const httpInput = screen.getByRole('textbox', { name: m.workspace_pair_code_label() });
+    const httpInspect = screen.getByRole('button', { name: m.workspace_pair_inspect() });
+    expect(httpInput.hasAttribute('disabled')).toBe(true);
+    expect(httpInspect.hasAttribute('disabled')).toBe(true);
+    fireEvent.change(httpInput, { target: { value: pairingCode } });
+    const httpForm = httpInput.closest('form');
+    if (!httpForm) throw new Error('Expected pairing form');
+    fireEvent.submit(httpForm);
+    expect(pairingClient.inspectPairing).not.toHaveBeenCalled();
+    expect(pairingClient.approvePairing).not.toHaveBeenCalled();
+    expect(pairingClient.denyPairing).not.toHaveBeenCalled();
+
+    await act(async () => cleanup());
+    stubHttpsOrigin();
+    const invalidIdentity = { tenantId: 'team-a', userId: 'user-a' };
+    setActiveTenantId(invalidIdentity.tenantId, { userId: invalidIdentity.userId });
+    renderWithPortalProviders(<WorkspacePage {...invalidIdentity} />);
+    await screen.findByRole('button', { name: m.workspace_manage() });
+
+    click(m.workspace_connect_button());
+    await screen.findByRole('dialog');
+    expect(screen.getByText(m.workspace_connect_invalid_team())).toBeTruthy();
+    const teamInput = screen.getByRole('textbox', { name: m.workspace_pair_code_label() });
+    const teamInspect = screen.getByRole('button', { name: m.workspace_pair_inspect() });
+    expect(teamInput.hasAttribute('disabled')).toBe(true);
+    expect(teamInspect.hasAttribute('disabled')).toBe(true);
+    fireEvent.change(teamInput, { target: { value: pairingCode } });
+    const teamForm = teamInput.closest('form');
+    if (!teamForm) throw new Error('Expected pairing form');
+    fireEvent.submit(teamForm);
+    expect(pairingClient.inspectPairing).not.toHaveBeenCalled();
+    expect(pairingClient.approvePairing).not.toHaveBeenCalled();
+    expect(pairingClient.denyPairing).not.toHaveBeenCalled();
+  });
+
+  it('runs the owner pairing flow without putting the code in URL or query cache and handles uncertain approval', async () => {
+    stubHttpsOrigin();
+    const { queryClient } = renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
+    await screen.findByRole('button', { name: m.workspace_manage() });
+
+    click(m.workspace_connect_button());
+    await screen.findByRole('dialog');
+    expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(
+      `memoh-client daemon connect --server https://memoh.example.com --team ${validTenantId}`,
+    );
+    expect(screen.getByLabelText(m.workspace_connect_command_label()).className).toContain('break-all');
+    expect(screen.getByLabelText(m.workspace_connect_command_label()).className).toContain('whitespace-pre-wrap');
+    expect(screen.getByText(m.workspace_connect_step1_hint())).toBeTruthy();
+    expect(screen.getByText(m.workspace_pair_no_cache_hint())).toBeTruthy();
+
+    const codeInput = screen.getByRole('textbox', { name: m.workspace_pair_code_label() });
+    fireEvent.change(codeInput, { target: { value: pairingCode } });
+    click(m.workspace_pair_inspect());
+
+    await screen.findByText(pairingId);
+    expect(pairingClient.inspectPairing).toHaveBeenCalledWith({ userCode: normalizedCode }, expectedCall);
+    expect(window.location.search).toBe('');
+    expect(
+      JSON.stringify(
+        queryClient
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.queryKey),
+      ),
+    ).not.toContain(normalizedCode);
+
+    const approveButton = screen.getByRole('button', { name: m.workspace_pair_approve() });
+    expect(approveButton.hasAttribute('disabled')).toBe(true);
+
+    fireEvent.change(screen.getByRole('textbox', { name: m.workspace_pair_name_label() }), {
+      target: { value: 'Lab Mac' },
+    });
+    expect(approveButton.hasAttribute('disabled')).toBe(true);
+
+    const user = userEvent.setup();
+    const riskCheckbox = screen.getByRole('checkbox');
+    await user.click(riskCheckbox);
+    await waitFor(() => expect(riskCheckbox.getAttribute('aria-checked')).toBe('true'));
+    await waitFor(() => expect(approveButton.hasAttribute('disabled')).toBe(false));
+
+    vi.mocked(pairingClient.approvePairing).mockRejectedValueOnce(new TypeError('lost reply'));
+    click(m.workspace_pair_approve());
+    await screen.findByText(m.workspace_pair_reply_uncertain());
+    expect(pairingClient.approvePairing).toHaveBeenCalledTimes(1);
+    expect(pairingClient.approvePairing).toHaveBeenCalledWith(
+      { userCode: normalizedCode, pairingId, name: 'Lab Mac' },
+      expectedCall,
+    );
+    expect(screen.queryByRole('button', { name: m.workspace_pair_approve() })).toBeNull();
+
+    vi.mocked(pairingClient.inspectPairing).mockResolvedValueOnce(
+      create(InspectPairingResponseSchema, {
+        pairing: {
+          pairingId,
+          status: PairingStatus.APPROVED,
+          workspaceId: managedMachine.id,
+          expiresAt: { seconds: 1_700_000_600n },
+        },
+      }),
+    );
+    click(m.workspace_pair_check_result());
+    await screen.findByText(m.workspace_pair_status_approved());
+    expect(within(screen.getByRole('dialog')).getByText(managedMachine.id)).toBeTruthy();
+  });
+
+  it('denies a pending pairing request after explicit confirmation and clears code on close', async () => {
+    stubHttpsOrigin();
+    renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
+    await screen.findByRole('button', { name: m.workspace_manage() });
+
+    click(m.workspace_connect_button());
+    fireEvent.change(await screen.findByRole('textbox', { name: m.workspace_pair_code_label() }), {
+      target: { value: pairingCode },
+    });
+    click(m.workspace_pair_inspect());
+    await screen.findByText(pairingId);
+
+    click(m.workspace_pair_deny());
+    await screen.findByRole('alertdialog');
+    click(m.workspace_pair_deny_confirm());
+    await screen.findByText(m.workspace_pair_status_denied());
+    expect(pairingClient.denyPairing).toHaveBeenCalledWith({ userCode: normalizedCode, pairingId }, expectedCall);
+
+    fireEvent.click(screen.getAllByRole('button', { name: m.common_close() }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    click(m.workspace_connect_button());
+    const reopenedInput = await screen.findByRole('textbox', { name: m.workspace_pair_code_label() });
+    if (!(reopenedInput instanceof HTMLInputElement)) throw new Error('Expected input');
+    expect(reopenedInput.value).toBe('');
   });
 });

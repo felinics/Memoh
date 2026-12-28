@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/filesystem"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/pairing"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
@@ -102,6 +103,7 @@ type Module struct {
 	credentials      CredentialAuthenticator
 	toolAuth         CredentialAuthenticator
 	handler          *transport.Handler
+	pairing          *transport.PairingHandler
 	link             *linktransport.Service
 	processes        *process.Service
 	watchdogStore    *wiring.TerminalStoreAdapter
@@ -269,10 +271,11 @@ func (m *Module) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Ro
 	m.RegisterStreams(reg, router)
 }
 
-// RegisterBusiness mounts registrations, credentials and execution summaries.
+// RegisterBusiness mounts registrations, credentials, pairing, and execution summaries.
 func (m *Module) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	if m.business {
 		m.handler.RegisterBusiness(reg, router)
+		m.pairing.RegisterBusiness(reg, router)
 	}
 }
 
@@ -354,19 +357,9 @@ func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.Gl
 		notifications = revocation.Notifier{Routes: table}
 	}
 	termAdapter := wiring.NewTerminalStoreAdapter(terminals.New(deps.Redis), m.terminalsEnabled)
-	var toolIndex process.ToolIndex
-	if m.terminalsEnabled {
-		toolIndex = wiring.NewRedisToolIndex(deps.Redis)
-	}
 	m.watchdogStore = termAdapter
-	m.processes = process.New(process.Dependencies{
-		Base:      base,
-		Daemon:    client,
-		Events:    deps.Events,
-		Terminals: termAdapter,
-		ToolIndex: toolIndex,
-		Routes:    client.LookupRoute,
-	})
+	m.processes = m.newProcessService(deps, base, client, termAdapter)
+	env := cmp.Or(deps.CredentialEnvironment, iampub.EnvLive)
 	credentials := credential.New(credential.Dependencies{
 		Base:        base,
 		Revocations: notifications,
@@ -374,7 +367,7 @@ func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.Gl
 		Tenants:     deps.Tenants,
 		Connections: credentialConnections,
 		Events:      deps.Events,
-		Environment: cmp.Or(deps.CredentialEnvironment, iampub.EnvLive),
+		Environment: env,
 	})
 	m.registry = registry.New(registry.Dependencies{
 		Base:         base,
@@ -386,6 +379,10 @@ func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.Gl
 	m.execution = executionAPI{open: m.processes.Open}
 	m.handler = transport.NewHandler(api{registryService: m.registry, credentialService: credentials}, m.processes)
 	m.handler.SetToolAuthorizer(m.processes)
+	if m.business {
+		pairings := pairing.New(base, deps.Tenants, env, redis.NewRateLimiter(deps.Redis))
+		m.pairing = transport.NewPairingHandler(pairings)
+	}
 	if sockets != nil {
 		m.files = client
 		m.credentials = machineAuthenticator{svc: credentials}
@@ -394,6 +391,24 @@ func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.Gl
 			m.toolAuth = toolAuthenticator{processes: m.processes, tenants: deps.Tenants}
 		}
 	}
+}
+
+func (m *Module) newProcessService(
+	deps Dependencies, base *shared.Base,
+	client *daemon.Client, termAdapter *wiring.TerminalStoreAdapter,
+) *process.Service {
+	var toolIndex process.ToolIndex
+	if m.terminalsEnabled {
+		toolIndex = wiring.NewRedisToolIndex(deps.Redis)
+	}
+	return process.New(process.Dependencies{
+		Base:      base,
+		Daemon:    client,
+		Events:    deps.Events,
+		Terminals: termAdapter,
+		ToolIndex: toolIndex,
+		Routes:    client.LookupRoute,
+	})
 }
 
 func (m *Module) assembleConnector(

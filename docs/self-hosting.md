@@ -446,6 +446,7 @@ Disable buffering and set the idle timeout above the heartbeat interval.
 | Machine connection | Allow upgrades on `GET /memoh.workspace.link.v1.LinkService/Connect`. Preserve `Authorization` and do not redirect the request. |
 | Process requests | Forward unary `ProcessControlService` calls as HTTP. Disable retries for starts and input. |
 | Terminal tools | Forward `POST /memoh.workspace.v1.ToolService/Run` as HTTP. Preserve `Authorization`, forbid redirects, and disable retries. |
+| Pairing calls | Forward `WorkspacePairingService` calls to the business API over HTTPS. Disable retries for start, poll, cancel, and approve. |
 
 If you terminate TLS at the proxy, set `X-Forwarded-Proto` to the external scheme.
 Disable client and proxy retries for `ProcessControlService.SpawnProcess`, `SendInput`, and `ToolService.Run`. A browser may still repeat an HTTP request if the connection fails before the response headers arrive.
@@ -473,6 +474,38 @@ Subsequent starts verify the highest installed release locally. A failed check s
 Use `memoh` inside a [managed terminal](#check-tools-inside-a-workspace-command), not as a personal login client.
 
 ### Register and run memohd
+
+For a human-attended machine, start interactive pairing from a private terminal outside any workspace shell.
+Use an explicit HTTPS origin and the full `tnt_` tenant ID.
+The command rejects managed workspace environments, tool aliases, `MEMOHD_TOKEN`, and automatic confirmation flags.
+
+```sh
+./bin/memoh-client daemon connect --server "$server_origin" --team "$tenant_id"
+```
+
+1. Confirm the operating system account, the non-sandbox sharing warning, and an absolute working directory.
+   The prompt defaults to the current directory. File access stays off by default, and no system service is installed.
+2. Wait for the 12-character pairing code.
+   The launcher pins its binary and creates a private state subdirectory before calling `StartPairing`.
+   It shows the code only after `PollPairing` binds the locally generated credential digest.
+3. Sign in to `/settings/workspaces` in a trusted browser and enter the code manually.
+   The page never puts the code in URLs, caches, or telemetry, and never shows it to an agent.
+4. Match the server origin, tenant ID, and `wpr_` request ID on both screens.
+   Confirm the workspace name and tenant-sharing risk before approving.
+5. Check the outcome if a reply is lost.
+   Requests expire after 10 minutes by the database clock, and receipts remain readable for 24 hours.
+   Inspect the original code or proof instead of retrying or assuming the machine is online.
+6. After approval, the daemon runs with canonical `daemon run` flags and keeps the credential in memory only.
+   If the in-memory credential is lost, verify revocation before pairing again in a new state directory.
+
+Manage workspaces in `/settings/workspaces`. Older `/workspace` links redirect before load and preserve a valid `team_id`.
+Leaving a workspace detail view disconnects and clears the screen without stopping the process.
+Reopen it later from execution history by `execution_id`.
+The settings page can also display the secret-free command above.
+`memohctl workspace connect` and `workspace_connect` only generate that command and cannot approve pairings.
+The owner must sign in to `/settings/workspaces` in a trusted browser to approve a pairing.
+
+To run `memohd` manually with an external credential provider instead:
 
 1. Register a machine with `WorkspaceService.RegisterMachine` or select an existing ID with `ListWorkspaces`.
    The list includes offline and disabled registrations. Choose an active registration in the intended tenant.
@@ -575,6 +608,7 @@ You can keep chatting without either capability. Check the tool result to confir
 
 Use `memoh tool list` inside a process that `memohd` supervises on a user machine.
 Direct starts need no chat session and support only discovery and help. Agent starts can offer additional commands.
+The `memoh` binary runs only managed commands via `toolclient.RunRoot`; account, team, and `workspace connect` commands live in `memohctl`.
 
 On Linux and macOS, tools require `cli_v3` on Link v8.
 `memohd` puts a temporary `memoh` entry first on the process's `PATH`, even without a tool grant.

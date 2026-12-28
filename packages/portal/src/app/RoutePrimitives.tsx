@@ -3,6 +3,7 @@ import {
   CatchBoundary,
   Navigate,
   createRoute,
+  redirect,
   useLocation,
   useMatch,
   useNavigate,
@@ -10,10 +11,16 @@ import {
 } from '@tanstack/react-router';
 import { Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChatSessions } from '#features/chat/ChatSessions';
-import { hasFeatureRoleAccess, type FeatureRoleGate } from '#shared/auth/capabilities';
+import {
+  FEATURE_WORKSPACE,
+  hasFeatureRoleAccess,
+  hasSiteFeature,
+  type FeatureRoleGate,
+} from '#shared/auth/capabilities';
 import { usePortalAccess, useSiteMetaQuery, useWorkspaceSession } from '#shared/auth/useAuth';
 import {
   DEFAULT_SETTINGS_SECTION,
+  LEGACY_WORKSPACE_ROUTE_PATH,
   PORTAL_ROUTE_PATHS,
   ossPortalHref,
   parseSettingsRouteSearch,
@@ -21,6 +28,7 @@ import {
   type PortalSettingsSearch,
 } from '#shared/deeplink/catalog';
 import { useOptionalPortalLocation } from '#shared/deeplink/routerLocation';
+import { resolveLegacyWorkspaceRedirect } from '#shared/deeplink/safeReturnTo';
 import { useMessages } from '#shared/i18n';
 import { useActiveTenantUserId, type ScopedTenantRecord } from '#shared/session/tenantStore';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
@@ -54,7 +62,7 @@ export const LazyHomePage = lazyPanel(() =>
   import('#features/home/HomePage').then((mod) => ({ default: mod.HomePage })),
 );
 const LazyChatPage = lazyPanel(() => import('#features/chat/ChatPage').then((mod) => ({ default: mod.ChatPage })));
-const LazyWorkspacePage = lazyPanel(() =>
+export const LazyWorkspacePage = lazyPanel(() =>
   import('#features/workspace/WorkspacePage').then((mod) => ({ default: mod.WorkspacePage })),
 );
 export const LazyNotificationsPage = lazyPanel(() =>
@@ -190,19 +198,39 @@ export function createChatRoute<TParentRoute extends AnyRoute>(getParentRoute: (
   });
 }
 
-function WorkspaceRouteContent() {
+export function isLegacyWorkspacePathname(pathname: string): boolean {
+  return resolveLegacyWorkspaceRedirect(pathname) !== null;
+}
+
+export function WorkspacesSection() {
   const access = usePortalAccess();
-  const { activeTenantId: tenantId } = access;
+  const { activeTenantId: tenantId, capabilities, isPending } = access;
   const { eligible, allowed, current, userId, error, canPause } = useWorkspaceSession(access);
+  const m = useMessages();
   const [screen, setScreen] = useState<ScopedTenantRecord | null>(null);
-  if (access.isPending || (eligible && current.isPending)) return <RouteFallback />;
+  if (screen && (screen.tenantId !== tenantId || screen.userId !== userId)) {
+    setScreen(null);
+  }
+  if (isPending || (eligible && current.isPending)) return <RouteFallback />;
+  if (!hasSiteFeature(capabilities, FEATURE_WORKSPACE)) {
+    return <EmptyState title={<span data-sentry-unmask="">{m.workspace_feature_disabled()}</span>} />;
+  }
   const failure = error && { error, onRetry: () => void current.refetch(), retrying: current.isFetching };
   // Only an already mounted screen can survive a failed access check, never a new visit.
   const paused = canPause && screen?.tenantId === tenantId && screen.userId === userId;
-  if (eligible && failure && !paused) return <QueryErrorState {...failure} />;
-  if ((!allowed && !paused) || !tenantId || !userId) return <Navigate to="/" replace />;
+  if (eligible && failure && !paused) return <QueryErrorState compact {...failure} />;
+  if ((!allowed && !paused) || !tenantId || !userId) {
+    return (
+      <EmptyState
+        title={<span data-sentry-unmask="">{m.settings_accessDeniedTitle()}</span>}
+        description={
+          <span data-sentry-unmask="">{tenantId ? m.settings_accessDeniedDesc() : m.tenant_noTenantTitle()}</span>
+        }
+      />
+    );
+  }
   return (
-    <SectionErrorBoundary featureName="workspace" resetKey={tenantId}>
+    <SectionErrorBoundary featureName="workspace" resetKey={`${userId}:${tenantId}`}>
       <LazyRoute>
         <LazyWorkspacePage
           key={`${userId}:${tenantId}`}
@@ -216,8 +244,24 @@ function WorkspaceRouteContent() {
   );
 }
 
+/**
+ * Compatibility redirect from legacy /workspace to /settings/workspaces before route load.
+ * Preserves a well-formed team_id for AuthGuard reconciliation and drops all other query params.
+ */
 export function createWorkspaceRoute<TParentRoute extends AnyRoute>(getParentRoute: () => TParentRoute) {
-  return createRoute({ getParentRoute, path: PORTAL_ROUTE_PATHS.workspace, component: WorkspaceRouteContent });
+  return createRoute({
+    getParentRoute,
+    path: LEGACY_WORKSPACE_ROUTE_PATH,
+    beforeLoad: ({ location }) => {
+      throw redirect({
+        href:
+          resolveLegacyWorkspaceRedirect(location.pathname, location.searchStr) ??
+          PORTAL_ROUTE_PATHS.settingsWorkspaces,
+        replace: true,
+      });
+    },
+    component: () => null,
+  });
 }
 
 export function PortalNotFound() {

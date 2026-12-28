@@ -18,3 +18,17 @@ type WsWorkspace struct {
 	Lifecycle      string
 	AccessRevision int64
 }
+
+type WsWorkspacePairing struct {
+	ID          uuid.UUID
+	TenantID    uuid.UUID
+	ProofSha256 []byte
+	CodeSha256  []byte
+	Environment string
+	TokenSha256 []byte
+	TokenPrefix *string
+	ExpiresAt   time.Time
+	ResolvedAt  *time.Time
+	Status      string
+	WorkspaceID *uuid.UUID
+}

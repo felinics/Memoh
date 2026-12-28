@@ -50,32 +50,60 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	mustSucceed(t, err)
 
 	const wsCoreVersion = 20261225204635
+	const wsPairingVersion = 20261228153800
 	var sources []string
+	var corePath, pairingPath string
 	for _, src := range provider.ListSources() {
 		if strings.Contains(src.Path, "_workspace_") {
 			sources = append(sources, src.Path)
+			if src.Version == wsCoreVersion {
+				corePath = src.Path
+			}
+			if src.Version == wsPairingVersion {
+				pairingPath = src.Path
+			}
 		}
 	}
-	if len(sources) != 1 || !strings.HasSuffix(sources[0], "_workspace_core.sql") {
-		t.Fatalf("expected a single workspace core migration, got %v", sources)
+	if len(sources) != 2 || !strings.HasSuffix(corePath, "_workspace_core.sql") || !strings.HasSuffix(pairingPath, "_workspace_pairings.sql") {
+		t.Fatalf("expected workspace core and pairing migrations, got %v", sources)
 	}
 
 	tenantTables := []string{
 		"ws_daemon_instances", "ws_workspace_credentials",
-		"ws_workspace_runtime", "ws_workspaces",
+		"ws_workspace_pairings", "ws_workspace_runtime", "ws_workspaces",
 	}
 	catalog := testDB.OpenMigrator(t)
 	assertWorkspaceAbsent(t, catalog)
-	for _, up := range []bool{true, false, true} {
-		result, applyErr := provider.ApplyVersion(ctx, wsCoreVersion, up)
+	for _, step := range []struct {
+		version int64
+		path    string
+		up      bool
+	}{
+		{wsCoreVersion, corePath, true},
+		{wsCoreVersion, corePath, false},
+		{wsCoreVersion, corePath, true},
+		{wsPairingVersion, pairingPath, true},
+		{wsPairingVersion, pairingPath, false},
+		{wsCoreVersion, corePath, false},
+		{wsCoreVersion, corePath, true},
+		{wsPairingVersion, pairingPath, true},
+	} {
+		result, applyErr := provider.ApplyVersion(ctx, step.version, step.up)
 		mustSucceed(t, applyErr)
-		if result == nil || result.Empty || result.Source == nil || result.Source.Version != wsCoreVersion || result.Source.Path != sources[0] {
-			t.Fatalf("expected %s (up=%t), got %+v", sources[0], up, result)
+		if result == nil || result.Empty || result.Source == nil || result.Source.Version != step.version || result.Source.Path != step.path {
+			t.Fatalf("expected %s (up=%t), got %+v", step.path, step.up, result)
 		}
-		if up {
-			assertWorkspaceSchema(t, catalog, tenantTables)
-		} else {
+		switch {
+		case step.version == wsCoreVersion && !step.up:
 			assertWorkspaceAbsent(t, catalog)
+		case step.version == wsPairingVersion && !step.up:
+			var pairingAbsent bool
+			mustSucceed(t, catalog.QueryRow(ctx, `SELECT to_regclass('public.ws_workspace_pairings') IS NULL`).Scan(&pairingAbsent))
+			if !pairingAbsent {
+				t.Fatal("ws_workspace_pairings still exists after pairing Down")
+			}
+		case step.version == wsPairingVersion && step.up:
+			assertWorkspaceSchema(t, catalog, tenantTables)
 		}
 	}
 
@@ -103,6 +131,12 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	credB := domain.NewCredentialID()
 	digestA := sha256.Sum256([]byte("ws-token-tenant-a"))
 	digestB := sha256.Sum256([]byte("ws-token-tenant-b"))
+	pairingA := uuid.NewV7()
+	pairingB := uuid.NewV7()
+	proofA := sha256.Sum256([]byte("ws-pairing-proof-a"))
+	codeA := sha256.Sum256([]byte("ws-pairing-code-a"))
+	proofB := sha256.Sum256([]byte("ws-pairing-proof-b"))
+	codeB := sha256.Sum256([]byte("ws-pairing-code-b"))
 
 	var installID uuid.UUID
 	var assignA DaemonAssignment
@@ -226,6 +260,11 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		if activeSrcErr != nil || !src.Matches(credA, assignA.StartSequence, assignA.Epoch) {
 			t.Fatalf("ActiveSource = (%+v, %v), want match for (%v, %d, %d)", src, activeSrcErr, credA, assignA.StartSequence, assignA.Epoch)
 		}
+		if _, pairErr := s.CreatePairing(txCtx, tx, Pairing{
+			ID: pairingA, TenantID: tenantA, ProofSHA256: proofA[:], CodeSHA256: codeA[:], Environment: "live",
+		}); pairErr != nil {
+			return pairErr
+		}
 		return nil
 	}))
 
@@ -269,6 +308,36 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		{
 			name:  "daemon instance missing parent workspace foreign key",
 			query: `INSERT INTO public.ws_daemon_instances (tenant_id, workspace_id, instance_id, boot_sequence) VALUES ($1, $2, 'inst-orphan', 1)`,
+			args:  []any{tenantA, uuid.NewV7()},
+			code:  pgerrcode.ForeignKeyViolation,
+		},
+		{
+			name:  "zero pairing id",
+			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, expires_at) VALUES ('00000000-0000-0000-0000-000000000000'::uuid, $1, sha256('p0'::bytea), sha256('c0'::bytea), 'live', now() + interval '10 minutes')`,
+			args:  []any{tenantA},
+			code:  pgerrcode.CheckViolation,
+		},
+		{
+			name:  "invalid pairing proof digest length",
+			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, expires_at) VALUES (uuidv7(), $1, '\x0102'::bytea, sha256('c1'::bytea), 'live', now() + interval '10 minutes')`,
+			args:  []any{tenantA},
+			code:  pgerrcode.CheckViolation,
+		},
+		{
+			name:  "invalid pairing token prefix format",
+			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, token_sha256, token_prefix, expires_at) VALUES (uuidv7(), $1, sha256('p2'::bytea), sha256('c2'::bytea), 'live', sha256('t2'::bytea), 'mc_wk_live_bad018', now() + interval '10 minutes')`,
+			args:  []any{tenantA},
+			code:  pgerrcode.CheckViolation,
+		},
+		{
+			name:  "unpaired pairing token columns",
+			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, token_sha256, expires_at) VALUES (uuidv7(), $1, sha256('p3'::bytea), sha256('c3'::bytea), 'live', sha256('t3'::bytea), now() + interval '10 minutes')`,
+			args:  []any{tenantA},
+			code:  pgerrcode.CheckViolation,
+		},
+		{
+			name:  "approved pairing missing workspace foreign key",
+			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id) VALUES (uuidv7(), $1, sha256('p4'::bytea), sha256('c4'::bytea), 'live', sha256('t4'::bytea), 'mc_wk_live_ABCDEF', now() + interval '10 minutes', now(), 'approved', $2)`,
 			args:  []any{tenantA, uuid.NewV7()},
 			code:  pgerrcode.ForeignKeyViolation,
 		},
@@ -324,7 +393,13 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			ID: credB, TenantID: tenantB, WorkspaceID: wsB,
 			TokenPrefix: "mws_live_bbbb", Environment: "live", CreatedBy: memberB, CreatedAt: now,
 		}, digestB[:])
-		return credErr
+		if credErr != nil {
+			return credErr
+		}
+		_, pairErr := s.CreatePairing(txCtx, tx, Pairing{
+			ID: pairingB, TenantID: tenantB, ProofSHA256: proofB[:], CodeSHA256: codeB[:], Environment: "live",
+		})
+		return pairErr
 	}))
 
 	// Without a tenant or credential digest the application sees only the installation.
@@ -467,6 +542,38 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 				return execErr
 			},
 		},
+		{
+			name: "cross-tenant pairing denied by RLS",
+			fn: func(txCtx context.Context, tx db.Tx) error {
+				fp := sha256.Sum256([]byte("foreign-proof"))
+				fc := sha256.Sum256([]byte("foreign-code"))
+				_, insErr := s.CreatePairing(txCtx, tx, Pairing{
+					ID: uuid.NewV7(), TenantID: tenantB, ProofSHA256: fp[:], CodeSHA256: fc[:], Environment: "live",
+				})
+				return insErr
+			},
+		},
+		{
+			name: "role_app_tenant cannot mutate pairing proof_sha256",
+			fn: func(txCtx context.Context, tx db.Tx) error {
+				_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_workspace_pairings SET proof_sha256 = sha256('tamper'::bytea) WHERE id = $1`, pairingA)
+				return execErr
+			},
+		},
+		{
+			name: "role_app_tenant cannot mutate pairing code_sha256",
+			fn: func(txCtx context.Context, tx db.Tx) error {
+				_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_workspace_pairings SET code_sha256 = sha256('tamper'::bytea) WHERE id = $1`, pairingA)
+				return execErr
+			},
+		},
+		{
+			name: "role_app_tenant cannot mutate pairing expires_at",
+			fn: func(txCtx context.Context, tx db.Tx) error {
+				_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_workspace_pairings SET expires_at = now() + interval '1 day' WHERE id = $1`, pairingA)
+				return execErr
+			},
+		},
 	} {
 		writeErr := pools.App.WithinTenantTx(ctx, tenantA, nil, tc.fn)
 		requirePGInsufficientPrivilege(t, writeErr, tc.name)
@@ -528,6 +635,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			{`SELECT count(*) FROM public.ws_workspace_runtime`, 2},
 			{`SELECT count(*) FROM public.ws_daemon_instances`, 3},
 			{`SELECT count(id) FROM public.ws_workspace_credentials`, 2},
+			{`SELECT count(id) FROM public.ws_workspace_pairings`, 2},
 			{`SELECT count(*) FROM public.ws_installation`, 1},
 		} {
 			var count int
@@ -535,6 +643,13 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			if count < q.minCount {
 				t.Fatalf("%s query %q returned %d, want >= %d", label, q.sql, count, q.minCount)
 			}
+		}
+		var readID uuid.UUID
+		mustSucceed(t, raw.UnwrapGlobalReader(reader).QueryRow(qCtx,
+			`SELECT id FROM public.ws_workspace_pairings WHERE environment IS NOT NULL AND token_prefix IS NULL AND status = 'pending' AND expires_at IS NOT NULL AND resolved_at IS NULL AND workspace_id IS NULL LIMIT 1`,
+		).Scan(&readID))
+		if readID == uuid.Nil() {
+			t.Fatalf("%s returned zero pairing ID", label)
 		}
 	}
 
@@ -545,6 +660,14 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		raw.UnwrapGlobalReader(pools.AdminRO).QueryRow(ctx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&adminSecret),
 		"role_admin_ro reading token_sha256",
 	)
+	for _, col := range []string{"proof_sha256", "code_sha256", "token_sha256"} {
+		var secret []byte
+		requirePGInsufficientPrivilege(
+			t,
+			raw.UnwrapGlobalReader(pools.AdminRO).QueryRow(ctx, `SELECT `+col+` FROM public.ws_workspace_pairings LIMIT 1`).Scan(&secret),
+			"role_admin_ro reading ws_workspace_pairings."+col,
+		)
+	}
 	for _, tbl := range allTables {
 		var writable bool
 		mustSucceed(t, sqlDB.QueryRowContext(ctx, `SELECT
@@ -568,6 +691,13 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		return raw.UnwrapGlobalReader(r).QueryRow(sysCtx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&secret)
 	})
 	requirePGInsufficientPrivilege(t, systemSecretErr, "role_system_ro reading token_sha256")
+	for _, col := range []string{"proof_sha256", "code_sha256", "token_sha256"} {
+		pairingSecretErr := pools.Worker.WithinSystemRead(ctx, func(sysCtx context.Context, r db.GlobalReader) error {
+			var secret []byte
+			return raw.UnwrapGlobalReader(r).QueryRow(sysCtx, `SELECT `+col+` FROM public.ws_workspace_pairings LIMIT 1`).Scan(&secret)
+		})
+		requirePGInsufficientPrivilege(t, pairingSecretErr, "role_system_ro reading ws_workspace_pairings."+col)
+	}
 }
 
 func assertWorkspaceAbsent(t *testing.T, conn *pgx.Conn) {
@@ -621,15 +751,21 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		JOIN pg_class t ON t.oid = x.indrelid
 		WHERE t.relnamespace = 'public'::regnamespace AND t.relname = ANY($1::text[])`, tables).Scan(&indexes, &allValid))
 	wantIndexes := []string{
+		"idx_ws_workspace_pairings_pending",
+		"idx_ws_workspace_pairings_resolved",
 		"idx_ws_workspaces_page",
 		"pk_ws_daemon_instances",
 		"pk_ws_workspace_runtime",
 		"uq_ws_daemon_instances_boot",
 		"uq_ws_workspace_credentials_active",
 		"uq_ws_workspace_credentials_token",
+		"uq_ws_workspace_pairings_code",
+		"uq_ws_workspace_pairings_proof",
+		"uq_ws_workspace_pairings_token",
 		"uq_ws_workspaces_tenant_id",
 		"ws_installation_pkey",
 		"ws_workspace_credentials_pkey",
+		"ws_workspace_pairings_pkey",
 		"ws_workspaces_pkey",
 	}
 	if !allValid || !slices.Equal(indexes, wantIndexes) {
@@ -681,9 +817,16 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		AND c.contype IN ('c', 'f')`, tables).Scan(&constraints, &enforced))
 	wantConstraints := []string{
 		"chk_ws_workspace_credentials_id",
+		"chk_ws_workspace_pairings_id",
+		"chk_ws_workspace_pairings_resolution",
+		"chk_ws_workspace_pairings_status",
+		"chk_ws_workspace_pairings_token_pair",
+		"chk_ws_workspace_pairings_token_prefix",
+		"chk_ws_workspace_pairings_workspace_id",
 		"chk_ws_workspaces_lifecycle",
 		"fk_ws_daemon_instances_workspace",
 		"fk_ws_workspace_credentials_workspace",
+		"fk_ws_workspace_pairings_workspace",
 		"fk_ws_workspace_runtime_workspace",
 		"ws_daemon_instances_boot_sequence_check",
 		"ws_daemon_instances_instance_id_check",
@@ -691,6 +834,10 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_workspace_credentials_environment_check",
 		"ws_workspace_credentials_token_prefix_check",
 		"ws_workspace_credentials_token_sha256_check",
+		"ws_workspace_pairings_code_sha256_check",
+		"ws_workspace_pairings_environment_check",
+		"ws_workspace_pairings_proof_sha256_check",
+		"ws_workspace_pairings_token_sha256_check",
 		"ws_workspace_runtime_connection_generation_check",
 		"ws_workspace_runtime_epoch_counter_check",
 		"ws_workspaces_name_check",
@@ -713,6 +860,9 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_workspace_credentials_read",
 		"ws_workspace_credentials_system_read",
 		"ws_workspace_credentials_update",
+		"ws_workspace_pairings_admin_read",
+		"ws_workspace_pairings_system_read",
+		"ws_workspace_pairings_tenant_isolation",
 		"ws_workspace_runtime_admin_read",
 		"ws_workspace_runtime_system_read",
 		"ws_workspace_runtime_tenant_isolation",

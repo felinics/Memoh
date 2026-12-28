@@ -22,7 +22,7 @@ func TestWorkspaceHostSurfaces(t *testing.T) {
 	t.Parallel()
 	business := []string{
 		workspacev1connect.ExecutionServiceName, workspacev1connect.MachineCredentialServiceName,
-		workspacev1connect.WorkspaceServiceName,
+		workspacev1connect.WorkspacePairingServiceName, workspacev1connect.WorkspaceServiceName,
 	}
 	streams := []string{linkv1connect.LinkServiceName, workspacev1connect.ProcessControlServiceName, workspacev1connect.ToolServiceName}
 	tenant := iampub.NewTenantID()
@@ -77,6 +77,16 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 			t.Fatalf("duplicate procedure %s", method.Procedure)
 		}
 		seen[method.Procedure] = true
+		if method.Procedure == workspacev1connect.WorkspacePairingServiceStartPairingProcedure ||
+			method.Procedure == workspacev1connect.WorkspacePairingServicePollPairingProcedure ||
+			method.Procedure == workspacev1connect.WorkspacePairingServiceCancelPairingProcedure {
+			if method.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||
+				method.Scope != commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED ||
+				method.Permission != "" || method.AllowMachine || method.SkipSessionRenewal {
+				t.Errorf("unexpected public guard: %+v", method)
+			}
+			continue
+		}
 		permission, machine := public.PermUse, true
 		switch method.Procedure {
 		case linkv1connect.LinkServiceGetIdentityProcedure, linkv1connect.LinkServiceConnectProcedure:
@@ -89,7 +99,10 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 			workspacev1connect.WorkspaceServiceDeleteWorkspaceProcedure,
 			workspacev1connect.MachineCredentialServiceIssueWorkspaceCredentialProcedure,
 			workspacev1connect.MachineCredentialServiceGetWorkspaceCredentialProcedure,
-			workspacev1connect.MachineCredentialServiceRevokeWorkspaceCredentialProcedure:
+			workspacev1connect.MachineCredentialServiceRevokeWorkspaceCredentialProcedure,
+			workspacev1connect.WorkspacePairingServiceInspectPairingProcedure,
+			workspacev1connect.WorkspacePairingServiceApprovePairingProcedure,
+			workspacev1connect.WorkspacePairingServiceDenyPairingProcedure:
 			machine = false
 		}
 		if method.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED || method.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT ||

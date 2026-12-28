@@ -164,7 +164,6 @@ export function TerminalPanel({
 
   return (
     <section data-sentry-block="" className="flex min-h-0 flex-1 flex-col gap-3">
-      {view?.status !== 'invalid' && <h2 className="truncate font-medium">{workspace.name}</h2>}
       {!view && attachment ? (
         <p>{m.workspace_opening()}</p>
       ) : !view ? (

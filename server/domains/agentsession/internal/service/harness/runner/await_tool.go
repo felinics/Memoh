@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json/jsontext"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -28,11 +29,15 @@ func eventAwaitTool() llm.ToolDefinition {
 	}
 }
 
-func ordinaryToolResult(call domain.PendingToolCall) domain.ToolResult {
-	if call.Name == domain.AwaitEventToolName {
+func ordinaryToolResult(tenantID uuid.UUID, call domain.PendingToolCall) domain.ToolResult {
+	switch call.Name {
+	case domain.AwaitEventToolName:
 		return awaitToolFallbackResult(call)
+	case workspaceConnectToolName:
+		return workspaceConnectToolResult(tenantID, call)
+	default:
+		return unsupportedTool()
 	}
-	return unsupportedTool()
 }
 
 func awaitToolFallbackResult(call domain.PendingToolCall) domain.ToolResult {

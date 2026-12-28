@@ -299,6 +299,9 @@ func checkWorkspaceCustomerRPCPermissions(t *testing.T, registrar *rpckit.Servic
 		workspacev1connect.MachineCredentialServiceIssueWorkspaceCredentialProcedure:  false,
 		workspacev1connect.MachineCredentialServiceGetWorkspaceCredentialProcedure:    false,
 		workspacev1connect.MachineCredentialServiceRevokeWorkspaceCredentialProcedure: false,
+		workspacev1connect.WorkspacePairingServiceInspectPairingProcedure:             false,
+		workspacev1connect.WorkspacePairingServiceApprovePairingProcedure:             false,
+		workspacev1connect.WorkspacePairingServiceDenyPairingProcedure:                false,
 		workspacev1connect.ExecutionServiceListExecutionsProcedure:                    true,
 		workspacev1connect.ExecutionServiceGetExecutionProcedure:                      true,
 		workspacev1connect.ProcessControlServiceSpawnProcessProcedure:                 true,
@@ -311,6 +314,18 @@ func checkWorkspaceCustomerRPCPermissions(t *testing.T, registrar *rpckit.Servic
 		if !ok || rule.Plane != commonv1.Plane_PLANE_CUSTOMER || rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||
 			rule.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || rule.Permission != workspacepub.PermUse || rule.AllowMachine != allowMachine {
 			t.Errorf("%s: got public rule %+v (mounted=%t), want tenant permission %s, allow_machine=%t", procedure, rule, ok, workspacepub.PermUse, allowMachine)
+		}
+	}
+	for _, procedure := range []string{
+		workspacev1connect.WorkspacePairingServiceStartPairingProcedure,
+		workspacev1connect.WorkspacePairingServicePollPairingProcedure,
+		workspacev1connect.WorkspacePairingServiceCancelPairingProcedure,
+	} {
+		rule, ok := registrar.RuleForProcedure(procedure)
+		if !ok || rule.Plane != commonv1.Plane_PLANE_CUSTOMER || rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||
+			rule.Scope != commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED || rule.Permission != "" ||
+			rule.AllowMachine || rule.SkipSessionRenewal {
+			t.Errorf("%s: got public rule %+v (mounted=%t), want customer-plane AUTH_REQUIREMENT_PUBLIC with no scope, permission, allow_machine, or skip_session_renewal", procedure, rule, ok)
 		}
 	}
 }

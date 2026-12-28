@@ -1,0 +1,152 @@
+syntax = "proto3";
+
+package memoh.workspace.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
+
+// PairingStatus represents the lifecycle state of a one-time workspace pairing request.
+enum PairingStatus {
+  PAIRING_STATUS_UNSPECIFIED = 0;
+  PAIRING_STATUS_PENDING = 1;
+  PAIRING_STATUS_APPROVED = 2;
+  PAIRING_STATUS_DENIED = 3;
+  PAIRING_STATUS_CANCELLED = 4;
+  PAIRING_STATUS_EXPIRED = 5;
+}
+
+// WorkspacePairing summarizes a pairing request without exposing proofs, user codes, or tokens.
+message WorkspacePairing {
+  // Pairing request TypeID (wpr_<base32>).
+  string pairing_id = 1;
+  PairingStatus status = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  // Populated only when status is PAIRING_STATUS_APPROVED.
+  string workspace_id = 4;
+}
+
+message StartPairingRequest {
+  // Target tenant TypeID (tnt_<base32>).
+  string tenant_id = 1;
+  // Raw SHA-256 digest of the device-generated 32-byte proof.
+  bytes proof_sha256 = 2;
+}
+
+message StartPairingResponse {
+  // Pairing request TypeID (wpr_<base32>).
+  string pairing_id = 1;
+  // Normalized 12-character uppercase [A-Z2-7] code for out-of-band confirmation.
+  // Display it to the machine owner only after the first PollPairing succeeds.
+  string user_code = 2;
+  // Server environment segment used when generating the machine credential token.
+  string environment = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message PollPairingRequest {
+  string tenant_id = 1;
+  string pairing_id = 2;
+  // Raw 32-byte device-generated proof matching StartPairingRequest.proof_sha256.
+  bytes proof = 3;
+  // Raw SHA-256 digest of the locally generated mc_wk_<environment>_ credential token.
+  bytes token_sha256 = 4;
+  // Display prefix returned by token generation: mc_wk_<environment>_<six uppercase base32 characters>.
+  string token_prefix = 5;
+}
+
+message PollPairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+message CancelPairingRequest {
+  string tenant_id = 1;
+  string pairing_id = 2;
+  // Raw 32-byte device-generated proof matching StartPairingRequest.proof_sha256.
+  bytes proof = 3;
+}
+
+message CancelPairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+message InspectPairingRequest {
+  // User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
+  string user_code = 1;
+}
+
+message InspectPairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+message ApprovePairingRequest {
+  // User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
+  string user_code = 1;
+  string pairing_id = 2;
+  string name = 3;
+}
+
+message ApprovePairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+message DenyPairingRequest {
+  // User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
+  string user_code = 1;
+  string pairing_id = 2;
+}
+
+message DenyPairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+// WorkspacePairingService coordinates one-time, device-initiated workspace enrollment.
+// Start, Poll, and Cancel are public endpoints mounted on the business API that reject
+// already-authenticated non-anonymous callers. Inspect, Approve, and Deny require a
+// login session with tenant-scoped workspace:use permission.
+service WorkspacePairingService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // Create a pending pairing request bound to a device proof digest.
+  rpc StartPairing(StartPairingRequest) returns (StartPairingResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // Register the device credential digest on first poll and query the pairing state.
+  rpc PollPairing(PollPairingRequest) returns (PollPairingResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // Cancel a pending pairing request using the matching device proof.
+  rpc CancelPairing(CancelPairingRequest) returns (CancelPairingResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // Look up a pairing request by user code without placing the code in a GET query string.
+  rpc InspectPairing(InspectPairingRequest) returns (InspectPairingResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:use"
+    };
+  }
+
+  // Approve and consume a pending pairing request, registering the workspace and credential.
+  rpc ApprovePairing(ApprovePairingRequest) returns (ApprovePairingResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:use"
+    };
+  }
+
+  // Deny a pending pairing request without creating a workspace or credential.
+  rpc DenyPairing(DenyPairingRequest) returns (DenyPairingResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:use"
+    };
+  }
+}

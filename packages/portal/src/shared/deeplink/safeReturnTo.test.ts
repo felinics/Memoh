@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeActionPath, sanitizeReturnTo } from './safeReturnTo';
+import { resolveLegacyWorkspaceRedirect, sanitizeActionPath, sanitizeReturnTo } from './safeReturnTo';
 
 describe('sanitizeReturnTo and sanitizeActionPath', () => {
   it('accepts clean same-origin paths preserving pathname, query, and hash', () => {
@@ -13,6 +13,14 @@ describe('sanitizeReturnTo and sanitizeActionPath', () => {
       '/settings/team?team_id=tnt_1&focus=team.members',
     );
     expect(sanitizeActionPath('/')).toBe('/');
+    expect(sanitizeReturnTo('/workspace')).toBe('/settings/workspaces');
+    expect(sanitizeReturnTo('/workspace/')).toBe('/settings/workspaces');
+    expect(sanitizeReturnTo('/workspace?team_id=tnt_01abc&foo=bar#hash')).toBe(
+      '/settings/workspaces?team_id=tnt_01abc',
+    );
+    expect(sanitizeReturnTo('/workspace?team_id=bad%20id&foo=bar')).toBe('/settings/workspaces');
+    expect(sanitizeReturnTo('/%77orkspace?team_id=tenant_2')).toBe('/settings/workspaces?team_id=tenant_2');
+    expect(sanitizeActionPath('/workspace?team_id=tnt_01abc')).toBe('/settings/workspaces?team_id=tnt_01abc');
   });
 
   it('rejects empty, foreign URLs, protocol-relative paths, backslashes, userinfo authority, control chars, and invalid escapes', () => {
@@ -66,5 +74,22 @@ describe('sanitizeReturnTo and sanitizeActionPath', () => {
       expect(sanitizeReturnTo(path)).toBe('/');
       expect(sanitizeActionPath(path)).toBeNull();
     }
+  });
+
+  it('maps legacy /workspace paths via resolveLegacyWorkspaceRedirect and preserves only valid team_id', () => {
+    expect(resolveLegacyWorkspaceRedirect('/workspace')).toBe('/settings/workspaces');
+    expect(resolveLegacyWorkspaceRedirect('/workspace/')).toBe('/settings/workspaces');
+    expect(resolveLegacyWorkspaceRedirect('/workspace', '?team_id=tnt_01abc&foo=bar')).toBe(
+      '/settings/workspaces?team_id=tnt_01abc',
+    );
+    expect(resolveLegacyWorkspaceRedirect('/workspace', 'team_id=tenant_2')).toBe(
+      '/settings/workspaces?team_id=tenant_2',
+    );
+    expect(resolveLegacyWorkspaceRedirect('/workspace', '?team_id=bad%20id&other=1')).toBe('/settings/workspaces');
+    expect(resolveLegacyWorkspaceRedirect('/workspace', '?team_id=%20tnt_trim%20')).toBe(
+      '/settings/workspaces?team_id=tnt_trim',
+    );
+    expect(resolveLegacyWorkspaceRedirect('/settings/workspaces', '?team_id=tnt_1')).toBeNull();
+    expect(resolveLegacyWorkspaceRedirect('/workspace/sub', '?team_id=tnt_1')).toBeNull();
   });
 });

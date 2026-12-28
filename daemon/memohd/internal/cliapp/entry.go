@@ -16,6 +16,11 @@ import (
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/service"
 )
 
+const (
+	daemonCmd    = "daemon"
+	daemonRunCmd = "run"
+)
+
 // Run dispatches the client core without giving the temporary tool entry
 // access to user profiles, service operations, daemon configuration or machine credentials.
 func Run(args []string, stdout, stderr io.Writer) int {
@@ -31,7 +36,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return proc.RunLaunch(args[1:])
 	}
 	switch command {
-	case "daemon":
+	case daemonCmd:
 		return daemonCommand(args[1:], stdout, stderr)
 	case "version", "--version":
 		return version(args[1:], stdout, stderr)
@@ -54,8 +59,10 @@ func version(args []string, stdout, stderr io.Writer) int {
 func daemonCommand(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
 		switch args[0] {
-		case "run":
+		case daemonRunCmd:
 			return runDaemon(args[1:], os.Stdin, stderr, os.LookupEnv)
+		case "connect":
+			return runConnect(args[1:], os.Stdin, stdout, stderr, os.LookupEnv)
 		case "register", "unregister", "status", "__service-run":
 			launcher := installedLauncher()
 			if launcher == "" {
@@ -66,7 +73,7 @@ func daemonCommand(args []string, stdout, stderr io.Writer) int {
 			return service.Run(ctx, launcher, args[0], args[1:], stdout, stderr)
 		}
 	}
-	_, _ = fmt.Fprintln(stderr, "Usage: memoh-client daemon run|register|unregister|status")
+	_, _ = fmt.Fprintln(stderr, "Usage: memoh-client daemon run|connect|register|unregister|status")
 	return clikit.ExitUsage
 }
 

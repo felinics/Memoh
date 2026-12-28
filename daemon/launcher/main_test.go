@@ -22,6 +22,7 @@ func TestLauncherCommandBoundary(t *testing.T) {
 		{"version"},
 		{"update"},
 		{"daemon", "run"},
+		{"daemon", "connect"},
 		{"daemon", "register"},
 		{"daemon", "unregister"},
 		{"daemon", "status"},
@@ -105,7 +106,7 @@ func TestMinimumReleaseOnlyRestartsDaemon(t *testing.T) {
 			t.Errorf("accepted minimum %q", n)
 		}
 	}
-	for _, tail := range [][]string{nil, {"tool", "run"}, {"agent", "read"}, {"ask", "list"}, {"--version"}, {"daemon", "register"}, {"daemon", "__service-run"}, {"update"}} {
+	for _, tail := range [][]string{nil, {"tool", "run"}, {"agent", "read"}, {"ask", "list"}, {"--version"}, {"daemon", "connect"}, {"daemon", "register"}, {"daemon", "__service-run"}, {"update"}} {
 		if _, ok := parse(append([]string{"--minimum-release", "1"}, tail...), false); ok {
 			t.Errorf("minimum redirected to %q", tail)
 		}

@@ -30,6 +30,7 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
       'team',
       'providers',
       'schedules',
+      'workspaces',
       'notifications',
       'appearance',
       'about',
@@ -48,6 +49,7 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     ]);
     expect(PORTAL_ROUTE_PATHS.loginHelp).toBe('/login/help');
     expect(PORTAL_ROUTE_PATHS.loginMagic).toBe('/login/magic');
+    expect(PORTAL_ROUTE_PATHS.settingsWorkspaces).toBe('/settings/workspaces');
     expect(OSS_DEEP_LINK_ANCHORS).toHaveLength(18);
 
     const catalogIds = OSS_DEEP_LINK_CATALOG.map((entry) => entry.id);
@@ -56,6 +58,7 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
     expect(new Set(catalogPaths).size).toBe(catalogPaths.length);
 
     const catalogPathSet = new Set(catalogPaths);
+    expect(catalogPathSet.has('/workspace')).toBe(false);
     for (const routePath of Object.values(PORTAL_ROUTE_PATHS)) {
       expect(catalogPathSet.has(routePath)).toBe(true);
     }

@@ -116,7 +116,7 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 	}
 	help := client.command(t, "--help")
 	help.Env = append(help.Env, "MEMOH_NO_PROFILE=1")
-	if out, err := help.Output(); err != nil || string(out) != "Usage: memoh-client version | update | daemon run|register|unregister|status\n" {
+	if out, err := help.Output(); err != nil || string(out) != "Usage: memoh-client version | update | daemon run|connect|register|unregister|status\n" {
 		t.Fatalf("signed client help: %v %q", err, out)
 	}
 	for _, args := range [][]string{

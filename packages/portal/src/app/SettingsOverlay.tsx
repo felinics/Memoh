@@ -24,11 +24,17 @@ import {
   Plug,
   Plus,
   ShieldAlert,
+  SquareTerminal,
   Users,
   type LucideIcon,
 } from 'lucide-react';
 import { Fragment, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
-import { hasFeatureRoleAccess, isMultiTenantDeployment, type FeatureRoleGate } from '#shared/auth/capabilities';
+import {
+  FEATURE_WORKSPACE,
+  hasFeatureRoleAccess,
+  isMultiTenantDeployment,
+  type FeatureRoleGate,
+} from '#shared/auth/capabilities';
 import { DEFAULT_SETTINGS_SECTION, type OssSettingsSection, type SettingsHrefQuery } from '#shared/deeplink/catalog';
 import { useOptionalPortalLocation } from '#shared/deeplink/routerLocation';
 import { useMessages, type PortalMessages } from '#shared/i18n';
@@ -41,8 +47,10 @@ import {
   LazyProvidersSection,
   LazySchedulesSection,
   LazyTenantSection,
+  LazyWorkspacePage,
   ProvidersSection,
   SchedulesSection,
+  WorkspacesSection,
 } from './RoutePrimitives';
 import { buildCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
 import { SettingsSearchCombobox } from './SettingsSearchList';
@@ -51,6 +59,7 @@ export const CORE_SETTINGS_SECTION_IDS = [
   'team',
   'providers',
   'schedules',
+  'workspaces',
   'notifications',
   'account',
   'appearance',
@@ -201,6 +210,15 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           icon: CalendarClock,
           render: () => <SchedulesSection />,
           preload: () => void LazySchedulesSection.preload(),
+        },
+        {
+          kind: 'section',
+          id: 'workspaces',
+          label: m.settings_workspaces(),
+          icon: SquareTerminal,
+          gate: { requiredFeatures: [FEATURE_WORKSPACE] },
+          render: () => <WorkspacesSection />,
+          preload: () => void LazyWorkspacePage.preload(),
         },
       ],
     },
@@ -715,7 +733,9 @@ export function SettingsOverlay({
               resetKey={`${activeItem.id}:${sectionResetKey ?? ''}`}
             >
               <BorderlessFields value={true}>
-                <Suspense fallback={<SectionSkeleton />}>{activeItem.render()}</Suspense>
+                <Suspense fallback={<SectionSkeleton />}>
+                  {isMobile && mobileView !== 'detail' && activeItem.id === 'workspaces' ? null : activeItem.render()}
+                </Suspense>
               </BorderlessFields>
             </SectionErrorBoundary>
           ) : null

@@ -530,7 +530,7 @@ func (t *turn) settleTools(ctx context.Context, machine domain.AgentStateMachine
 			return t.applyPatch(ctx, machine, call)
 		}
 		if call.Kind == "" || call.Kind == domain.PendingCallKindTool {
-			return t.completeTool(ctx, machine, call, ordinaryToolResult(call))
+			return t.completeTool(ctx, machine, call, ordinaryToolResult(t.sessionTenantID(), call))
 		}
 		return t.prepareExecution(ctx, machine, call)
 	}
@@ -558,10 +558,11 @@ func (t *turn) settleToolBatch(ctx context.Context, batcher batchToolCompleter, 
 		return handoff{err}
 	}
 	settlements := make([]store.PendingToolSettlement, len(calls))
+	tenantID := t.sessionTenantID()
 	for i, call := range calls {
 		settlements[i] = store.PendingToolSettlement{
 			ExpectedCall:   call,
-			Result:         ordinaryToolResult(call),
+			Result:         ordinaryToolResult(tenantID, call),
 			SettlementKind: domain.SettlementExecuted,
 		}
 	}

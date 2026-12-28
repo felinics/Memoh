@@ -20,7 +20,7 @@ func restart(launcher string, pinned *service.Executable, minimum uint64, args [
 	if err != nil {
 		return refuseLauncher(stderr)
 	}
-	argv := []string{launcher, "--minimum-release", strconv.FormatUint(minimum, 10), "daemon", "run"}
+	argv := []string{launcher, "--minimum-release", strconv.FormatUint(minimum, 10), daemonCmd, daemonRunCmd}
 	stdin, err := restartPipe(cfg.token)
 	if err == nil {
 		defer func() { _ = stdin.Close() }()

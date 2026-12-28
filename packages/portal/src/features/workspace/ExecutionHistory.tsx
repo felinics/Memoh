@@ -35,10 +35,11 @@ type HistoryProps = {
   summaryOnly: boolean;
   terminalUnavailable: string | null;
   onAttach: (attachment: Attachment) => void;
+  onBlockedChange?: (blocked: boolean) => void;
 };
 
 export function ExecutionHistory(props: HistoryProps) {
-  const { workspace, identity } = props;
+  const { workspace, identity, onBlockedChange } = props;
   const m = useMessages();
   const [pageToken, setPage] = useState('');
   const [executionId, setExecutionId] = useState(props.initialExecutionId ?? '');
@@ -77,6 +78,9 @@ export function ExecutionHistory(props: HistoryProps) {
   });
   const error = query.error && parseApiError(query.error);
   const blocked = !query.data || (error && (accessLost(error) || isInvalidPageTokenError(error)));
+  useLayoutEffect(() => {
+    onBlockedChange?.(Boolean(blocked));
+  }, [blocked, onBlockedChange]);
   const onDenied = (reason: unknown) => {
     // Discard any in-flight summary. Only a fresh read can restore execution details.
     void client.cancelQueries({ queryKey, exact: true });

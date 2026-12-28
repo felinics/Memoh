@@ -1390,6 +1390,7 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 	tx := t.pool
 	spec := domain.ProviderTurn{
 		TenantID: t.session.TenantID, SessionID: t.session.ID, Fence: t.session.Fence(),
+		Tools:                 []llm.ToolDefinition{workspaceConnectTool()},
 		AwaitTool:             new(eventAwaitTool()),
 		SystemPrompt:          prefix.SystemPrompt,
 		Restore429:            t.turns != nil && control == "",

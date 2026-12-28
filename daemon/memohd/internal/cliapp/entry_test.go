@@ -27,7 +27,7 @@ func TestClientCoreCommands(t *testing.T) {
 			t.Fatal("both daemon entries must use the same startup options")
 		}
 	}
-	for _, action := range []string{"register", "unregister", "status", "__service-run"} {
+	for _, action := range []string{"connect", "register", "unregister", "status", "__service-run"} {
 		if code := Run([]string{"daemon", action}, io.Discard, io.Discard); code != clikit.ExitConfig {
 			t.Fatalf("standalone core did not refuse service action %s", action)
 		}
@@ -74,6 +74,7 @@ func TestToolEntryCannotManageDaemon(t *testing.T) {
 			{"--profile", "default", "tool", "list"},
 			{"--", "session", "list"},
 			{"tool", "ask", "create"},
+			{"daemon", "connect"},
 			{"daemon", "register"},
 			{"daemon", "unregister"},
 			{"daemon", "status"},

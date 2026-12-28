@@ -2,10 +2,12 @@ import {
   createClient,
   ExecutionService,
   isInvalidPageTokenError,
+  MachineCredentialService,
   OperationOutcome,
   parseApiError,
   ProcessControlService,
   ProcessOutcomeKind,
+  WorkspacePairingService,
   WorkspaceService,
   type Execution,
   type MemohApiError,
@@ -19,6 +21,8 @@ import { useTenantStore } from '#shared/session/tenantStore';
 export const workspaceClient = createClient(WorkspaceService, portalTransport);
 export const executionClient = createClient(ExecutionService, portalTransport);
 export const processClient = createClient(ProcessControlService, portalTransport);
+export const machineCredentialClient = createClient(MachineCredentialService, portalTransport);
+export const pairingClient = createClient(WorkspacePairingService, portalTransport);
 
 export const READ_CHUNK_BYTES = 65536;
 export const EMPTY_BACKOFF_MS = [250, 500, 1000, 2000] as const;
