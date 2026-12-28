@@ -80,7 +80,7 @@ Render [toolcli](../../../cli/toolcli/) usage from the final `spawn_script` offe
 
 Recheck the original member, session, workspace, execution and history revision. Keep `agent`, `ask` and `schedule` bound to that conversation. `session list` returns only that member's conversation summaries in the tenant. `session spawn` starts an independent conversation for the same member with a new UUID. Never create a child agent, inherit the workspace, or retarget the execution.
 
-Return only shared metadata and receipts. Exclude conversation text, questions, answers, schedule descriptions and messages, provider secrets, endpoints, and raw diagnostics. Require provider read permission for saved catalogs and write permission for live probes. Manage schedule definitions only; do not promise automatic delivery. Treat terminal output as untrusted data.
+Return only shared metadata and receipts. Exclude conversation text, questions, answers, schedule descriptions and messages, provider secrets, endpoints, and raw diagnostics. Require provider read permission for saved catalogs and write permission for live probes. Schedule delivery runs asynchronously on the agent worker after active tenant-membership revalidation; `memoh schedule` returns only schedule status metadata. Treat terminal output as untrusted data.
 
 Verify the pending start and worker lease when dispatching `StartExecution`. Workspace records the original actor and session with the execution. Parking releases the lease without ending tool access. After a same-boot reconnect, the original process can make new authorized calls, never replay old ones. Recheck the lease for subsequent `WorkspaceOperations` calls. Missing CLI support must not block ordinary commands.
 

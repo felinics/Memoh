@@ -70,3 +70,26 @@ WHERE tenant_id = $1
   AND (agent_session_id, schedule_id, fire_seq) >
       (sqlc.arg(agent_session_id)::uuid, sqlc.arg(schedule_id)::uuid, sqlc.arg(fire_seq)::bigint)
 ORDER BY agent_session_id, schedule_id, fire_seq LIMIT sqlc.arg(page_limit);
+
+-- name: GetScheduleDelivery :one
+SELECT tenant_id, agent_session_id, schedule_id, fire_seq, target_revert_clock, due_at, description, message
+FROM public.agent_session_schedule_deliveries
+WHERE tenant_id = $1 AND agent_session_id = $2 AND schedule_id = $3 AND fire_seq = $4;
+
+-- name: DeleteScheduleDelivery :exec
+DELETE FROM public.agent_session_schedule_deliveries
+WHERE tenant_id = $1 AND agent_session_id = $2 AND schedule_id = $3 AND fire_seq = $4;
+
+-- name: ScanPendingScheduleDeliveriesFirst :many
+SELECT tenant_id, agent_session_id, schedule_id, fire_seq, due_at
+FROM public.agent_session_schedule_deliveries
+ORDER BY tenant_id, agent_session_id, schedule_id, fire_seq
+LIMIT sqlc.arg(page_limit);
+
+-- name: ScanPendingScheduleDeliveriesSeek :many
+SELECT tenant_id, agent_session_id, schedule_id, fire_seq, due_at
+FROM public.agent_session_schedule_deliveries
+WHERE (tenant_id, agent_session_id, schedule_id, fire_seq) >
+      (sqlc.arg(tenant_id)::uuid, sqlc.arg(agent_session_id)::uuid, sqlc.arg(schedule_id)::uuid, sqlc.arg(fire_seq)::bigint)
+ORDER BY tenant_id, agent_session_id, schedule_id, fire_seq
+LIMIT sqlc.arg(page_limit);

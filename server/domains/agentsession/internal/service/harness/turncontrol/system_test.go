@@ -2,6 +2,7 @@ package turncontrol_test
 
 import (
 	"testing"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
@@ -104,5 +105,46 @@ func TestSystemControlEncodeDecodeAndCompletionSourceDigest(t *testing.T) {
 				t.Fatalf("invalid payload with scope %v: isSys=%t, err=%v", entry.Scope, isSys, err)
 			}
 		}
+	}
+}
+
+func TestScheduleDeliverySystemControlEncodeDecode(t *testing.T) {
+	t.Parallel()
+
+	id := uuid.NewV7()
+	ctrl1, err := turncontrol.NewScheduleDeliveryControl(id, 1)
+	if err != nil {
+		t.Fatalf("NewScheduleDeliveryControl(1): %v", err)
+	}
+	ctrl2, err := turncontrol.NewScheduleDeliveryControl(id, 2)
+	if err != nil {
+		t.Fatalf("NewScheduleDeliveryControl(2): %v", err)
+	}
+	tc1, reason, err := turncontrol.EncodeSystemControl(ctrl1)
+	if err != nil {
+		t.Fatalf("EncodeSystemControl(1): %v", err)
+	}
+	if reason != domain.WakeupReasonSteer {
+		t.Fatalf("WakeupReason = %q, want %q", reason, domain.WakeupReasonSteer)
+	}
+	if !store.IsInternalID(tc1.MessageID) {
+		t.Fatalf("MessageID %q must be an internal system ID", tc1.MessageID)
+	}
+	tc2, _, err := turncontrol.EncodeSystemControl(ctrl2)
+	if err != nil {
+		t.Fatalf("EncodeSystemControl(2): %v", err)
+	}
+	if tc1.MessageID == tc2.MessageID {
+		t.Fatalf("distinct fire sequences must produce distinct ControlIDs, both got %q", tc1.MessageID)
+	}
+	decoded, isSys, err := turncontrol.DecodeSystemControl(tc1)
+	if err != nil || !isSys || decoded.ScheduleDelivery == nil || decoded.ScheduleDelivery.ScheduleID != id || decoded.ScheduleDelivery.FireSeq != 1 {
+		t.Fatalf("DecodeSystemControl = (%+v, %t, %v)", decoded, isSys, err)
+	}
+	if _, err := turncontrol.NewScheduleDeliveryControl(uuid.Nil(), 1); err == nil {
+		t.Fatal("expected nil schedule ID to be rejected")
+	}
+	if _, err := turncontrol.NewScheduleDeliveryControl(id, 0); err == nil {
+		t.Fatal("expected non-positive fire_seq to be rejected")
 	}
 }

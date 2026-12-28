@@ -485,9 +485,11 @@ func (m *Module) initBackgroundWorkers(
 	timeoutEnq *agentjobs.AwaitTimeoutEnqueuer,
 	wakeups *agentjobs.WakeupEnqueuer,
 ) {
-	if deps.AuthorizeSchedule != nil && deps.Pool != nil {
+	timerReader := resolveTimerReader(deps)
+	if deps.AuthorizeSchedule != nil && timerReader != nil {
 		m.scheduleWorker = &schedule.Worker{
-			Reader: deps.Pool, Pool: deps.TenantTx, Store: workerStore, Authorize: deps.AuthorizeSchedule,
+			Reader: timerReader, Pool: deps.TenantTx, Store: workerStore,
+			Delivery: systemDelivery, Authorize: deps.AuthorizeSchedule, Logger: deps.Logger,
 		}
 	}
 	if deps.AgentEventsPool != nil {
@@ -528,14 +530,20 @@ func (m *Module) initBackgroundWorkers(
 		}
 		return nil
 	}
-	if deps.Pool != nil && timeoutEnq != nil {
-		var reader db.SystemReadRunner = deps.Pool
-		if deps.ScanTimersAsOwner && deps.AgentEventsPool == nil {
-			reader = ownerAwaitReader{pool: deps.Pool}
-		}
+	if timerReader != nil && timeoutEnq != nil {
 		m.timeoutScanner = runner.NewAwaitTimeoutScanner(
-			reader, deps.TenantTx, workerStore, timeoutEnq, wakeups.EnqueueTx,
+			timerReader, deps.TenantTx, workerStore, timeoutEnq, wakeups.EnqueueTx,
 			runner.AwaitTimeoutScannerConfig{Logger: deps.Logger, Now: deps.Now},
 		)
 	}
+}
+
+func resolveTimerReader(deps Dependencies) db.SystemReadRunner {
+	if deps.Pool == nil {
+		return nil
+	}
+	if deps.ScanTimersAsOwner && deps.AgentEventsPool == nil {
+		return ownerAwaitReader{pool: deps.Pool}
+	}
+	return deps.Pool
 }

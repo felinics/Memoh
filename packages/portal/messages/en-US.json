@@ -208,7 +208,7 @@
   "schedule_title": "Schedules",
   "schedule_add": "New schedule",
   "schedule_empty": "No schedules yet.",
-  "schedule_storage": "Schedules are saved only. Overdue enabled schedules may run once when automatic sending becomes available.",
+  "schedule_storage": "Enabled schedules automatically send their message to the target conversation at the scheduled time. Overdue schedules run once when service resumes.",
   "schedule_target": "Conversation",
   "schedule_choose": "Choose an existing conversation",
   "schedule_noTargets": "Send a message in a conversation before creating a schedule.",

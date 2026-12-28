@@ -70,6 +70,62 @@ func (q *Queries) DeleteSchedule(ctx context.Context, db DBTX, arg DeleteSchedul
 	return i, err
 }
 
+const deleteScheduleDelivery = `-- name: DeleteScheduleDelivery :exec
+DELETE FROM public.agent_session_schedule_deliveries
+WHERE tenant_id = $1 AND agent_session_id = $2 AND schedule_id = $3 AND fire_seq = $4
+`
+
+type DeleteScheduleDeliveryParams struct {
+	TenantID       uuid.UUID
+	AgentSessionID uuid.UUID
+	ScheduleID     uuid.UUID
+	FireSeq        int64
+}
+
+func (q *Queries) DeleteScheduleDelivery(ctx context.Context, db DBTX, arg DeleteScheduleDeliveryParams) error {
+	_, err := db.Exec(ctx, deleteScheduleDelivery,
+		arg.TenantID,
+		arg.AgentSessionID,
+		arg.ScheduleID,
+		arg.FireSeq,
+	)
+	return err
+}
+
+const getScheduleDelivery = `-- name: GetScheduleDelivery :one
+SELECT tenant_id, agent_session_id, schedule_id, fire_seq, target_revert_clock, due_at, description, message
+FROM public.agent_session_schedule_deliveries
+WHERE tenant_id = $1 AND agent_session_id = $2 AND schedule_id = $3 AND fire_seq = $4
+`
+
+type GetScheduleDeliveryParams struct {
+	TenantID       uuid.UUID
+	AgentSessionID uuid.UUID
+	ScheduleID     uuid.UUID
+	FireSeq        int64
+}
+
+func (q *Queries) GetScheduleDelivery(ctx context.Context, db DBTX, arg GetScheduleDeliveryParams) (AgentSessionScheduleDelivery, error) {
+	row := db.QueryRow(ctx, getScheduleDelivery,
+		arg.TenantID,
+		arg.AgentSessionID,
+		arg.ScheduleID,
+		arg.FireSeq,
+	)
+	var i AgentSessionScheduleDelivery
+	err := row.Scan(
+		&i.TenantID,
+		&i.AgentSessionID,
+		&i.ScheduleID,
+		&i.FireSeq,
+		&i.TargetRevertClock,
+		&i.DueAt,
+		&i.Description,
+		&i.Message,
+	)
+	return i, err
+}
+
 const getScheduleReceipt = `-- name: GetScheduleReceipt :one
 SELECT intent_digest, result FROM public.agent_session_schedule_receipts
 WHERE tenant_id = $1 AND agent_session_id = $2 AND request_id = $3
@@ -387,6 +443,104 @@ func (q *Queries) RecordScheduleReceipt(ctx context.Context, db DBTX, arg Record
 		arg.Result,
 	)
 	return err
+}
+
+const scanPendingScheduleDeliveriesFirst = `-- name: ScanPendingScheduleDeliveriesFirst :many
+SELECT tenant_id, agent_session_id, schedule_id, fire_seq, due_at
+FROM public.agent_session_schedule_deliveries
+ORDER BY tenant_id, agent_session_id, schedule_id, fire_seq
+LIMIT $1
+`
+
+type ScanPendingScheduleDeliveriesFirstRow struct {
+	TenantID       uuid.UUID
+	AgentSessionID uuid.UUID
+	ScheduleID     uuid.UUID
+	FireSeq        int64
+	DueAt          time.Time
+}
+
+func (q *Queries) ScanPendingScheduleDeliveriesFirst(ctx context.Context, db DBTX, pageLimit int32) ([]ScanPendingScheduleDeliveriesFirstRow, error) {
+	rows, err := db.Query(ctx, scanPendingScheduleDeliveriesFirst, pageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ScanPendingScheduleDeliveriesFirstRow{}
+	for rows.Next() {
+		var i ScanPendingScheduleDeliveriesFirstRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.AgentSessionID,
+			&i.ScheduleID,
+			&i.FireSeq,
+			&i.DueAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const scanPendingScheduleDeliveriesSeek = `-- name: ScanPendingScheduleDeliveriesSeek :many
+SELECT tenant_id, agent_session_id, schedule_id, fire_seq, due_at
+FROM public.agent_session_schedule_deliveries
+WHERE (tenant_id, agent_session_id, schedule_id, fire_seq) >
+      ($1::uuid, $2::uuid, $3::uuid, $4::bigint)
+ORDER BY tenant_id, agent_session_id, schedule_id, fire_seq
+LIMIT $5
+`
+
+type ScanPendingScheduleDeliveriesSeekParams struct {
+	TenantID       uuid.UUID
+	AgentSessionID uuid.UUID
+	ScheduleID     uuid.UUID
+	FireSeq        int64
+	PageLimit      int32
+}
+
+type ScanPendingScheduleDeliveriesSeekRow struct {
+	TenantID       uuid.UUID
+	AgentSessionID uuid.UUID
+	ScheduleID     uuid.UUID
+	FireSeq        int64
+	DueAt          time.Time
+}
+
+func (q *Queries) ScanPendingScheduleDeliveriesSeek(ctx context.Context, db DBTX, arg ScanPendingScheduleDeliveriesSeekParams) ([]ScanPendingScheduleDeliveriesSeekRow, error) {
+	rows, err := db.Query(ctx, scanPendingScheduleDeliveriesSeek,
+		arg.TenantID,
+		arg.AgentSessionID,
+		arg.ScheduleID,
+		arg.FireSeq,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ScanPendingScheduleDeliveriesSeekRow{}
+	for rows.Next() {
+		var i ScanPendingScheduleDeliveriesSeekRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.AgentSessionID,
+			&i.ScheduleID,
+			&i.FireSeq,
+			&i.DueAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const scheduleContent = `-- name: ScheduleContent :one

@@ -376,6 +376,9 @@ func customerTurnOpen(s domain.Session) bool {
 }
 
 func (t *turn) startSystemControl(ctx context.Context, head store.TurnControl, ctrl turncontrol.SystemControl) (bool, error) {
+	if ctrl.ScheduleDelivery != nil {
+		return t.startScheduleDelivery(ctx, head, *ctrl.ScheduleDelivery)
+	}
 	baseline, sess, state, err := t.loadSystemControlBaseline(ctx)
 	if err != nil {
 		return false, err

@@ -82,6 +82,9 @@ func nextEligibleControl(state domain.AgentState, controls []store.TurnControl) 
 		if deferMessages && in.IsInput() {
 			continue
 		}
+		if deferMessages && in.System != nil && in.System.ScheduleDelivery != nil {
+			continue
+		}
 		resume := in.System != nil && in.System.RecoveryResume != nil || in.Command != nil && in.Command.Kind == turncontrol.CommandResume
 		if i == 0 || deferMessages && resume {
 			idx, eligible = i, true

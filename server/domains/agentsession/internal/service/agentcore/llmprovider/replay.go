@@ -403,7 +403,7 @@ func (s *step) appendRecord(w *replayWindow, record domain.CommitRecord, opts re
 
 func (w *replayWindow) markRecord(payload domain.CommitPayload, before, end int) {
 	switch payload.(type) {
-	case domain.UserMessagePayload, domain.AskUserAnsweredPayload:
+	case domain.UserMessagePayload, domain.AskUserAnsweredPayload, domain.SchedulePayload:
 		w.markInput(end)
 	case domain.AssistantFinalPayload:
 		w.questions = nil
@@ -424,6 +424,8 @@ func (s *step) appendHistory(items []llm.InputItem, payload domain.CommitPayload
 	switch p := payload.(type) {
 	case domain.UserMessagePayload:
 		return appendMessage(items, llm.MessageItem{Role: llm.RoleUser}, p.Parts)
+	case domain.SchedulePayload:
+		return append(items, llm.MessageItem{Role: llm.RoleUser, Text: p.Message}), nil
 	case domain.ImEventPayload:
 		header := fmt.Sprintf("%s source=%q event_id=%q", p.PayloadType(), p.Source, p.EventID)
 		if len(p.Metadata) != 0 {

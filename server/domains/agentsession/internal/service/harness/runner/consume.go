@@ -126,6 +126,9 @@ func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, 
 }
 
 func (t *turn) consumeSystemControl(ctx context.Context, c store.TurnControl, ctrl turncontrol.SystemControl, state domain.AgentState) error {
+	if ctrl.ScheduleDelivery != nil {
+		return t.consumeScheduleDelivery(ctx, c, *ctrl.ScheduleDelivery)
+	}
 	decisions, err := t.resolveSystemAwaits(ctx, state, ctrl)
 	if err != nil {
 		if !retryableWaitControl(err) || t.turns == nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"uuid"
 
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
@@ -13,7 +14,11 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
+	"github.com/felinics/memoh/v2/server/domains/iam"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
@@ -78,12 +83,15 @@ type AgentWorkerDeps struct {
 	Pool                *db.Pool
 	AgentEventsPool     *db.Pool
 	ScanTimersAsOwner   bool
-	Redis               *redis.Client
-	Logger              *slog.Logger
-	MeterProvider       metric.MeterProvider
-	TracerProvider      trace.TracerProvider
-	Now                 func() time.Time
-	Extension           sessionspi.Extension
+	// AuthorizeSchedule optionally overrides background membership verification for due schedules.
+	// When nil and Pool is configured, AssembleAgentWorker verifies active tenant membership via IAM.
+	AuthorizeSchedule func(ctx context.Context, tenant, owner, conversation uuid.UUID) error
+	Redis             *redis.Client
+	Logger            *slog.Logger
+	MeterProvider     metric.MeterProvider
+	TracerProvider    trace.TracerProvider
+	Now               func() time.Time
+	Extension         sessionspi.Extension
 }
 
 // AgentWorkerAssembly holds the isolated AgentCore worker module, River base settings, and closable container.
@@ -300,11 +308,16 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 	if resolvedCfg.AgentEvents.Enabled {
 		agentEventsPool = deps.AgentEventsPool
 	}
+	authorizeSchedule := deps.AuthorizeSchedule
+	if authorizeSchedule == nil && deps.Pool != nil {
+		authorizeSchedule = defaultScheduleAuthorizer(deps.Pool, deps.Logger, deps.Now)
+	}
 	sessionMod, err := assembleAgentSession(resolvedCfg.LLMRequests, agentsession.Dependencies{
 		WorkspaceOperations:   deps.WorkspaceOperations,
 		Pool:                  deps.Pool,
 		AgentEventsPool:       agentEventsPool,
 		ScanTimersAsOwner:     deps.ScanTimersAsOwner,
+		AuthorizeSchedule:     authorizeSchedule,
 		AcceptNewDynamicWaits: resolvedCfg.AgentEvents.AcceptNewDynamicWaits,
 		Redis:                 deps.Redis,
 		MeterProvider:         deps.MeterProvider,
@@ -325,6 +338,24 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 		workerCfg:    resolvedCfg.AgentWorker.ToBaseWorkerConfig(deps.Logger, deps.MeterProvider, deps.TracerProvider),
 		container:    container,
 	}, nil
+}
+
+func defaultScheduleAuthorizer(pool *db.Pool, logger *slog.Logger, now func() time.Time) func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
+	iamMod := iam.New(iam.Config{}, iam.Dependencies{
+		Pool:   pool,
+		Logger: logger,
+		Now:    now,
+	})
+	return func(ctx context.Context, tenant, owner, _ uuid.UUID) error {
+		ok, err := iamMod.IsTenantMember(ctx, iampub.TenantIDFromUUID(tenant), iampub.UserIDFromUUID(owner))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "schedule owner is not an active tenant member")
+		}
+		return nil
+	}
 }
 
 // Start launches the isolated AgentCore River wakeup client and turn runner.

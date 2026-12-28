@@ -208,7 +208,7 @@
   "schedule_title": "スケジュール",
   "schedule_add": "スケジュールを作成",
   "schedule_empty": "スケジュールはまだありません。",
-  "schedule_storage": "現在は保存のみです。自動送信の開始時に、実行時刻を過ぎた有効なスケジュールが一度実行されることがあります。",
+  "schedule_storage": "有効なスケジュールは予定時刻に対象の会話へ自動でメッセージを送信します。停止中に過ぎた実行は再開時に一度だけ実行されます。",
   "schedule_target": "送信先の会話",
   "schedule_choose": "既存の会話を選択",
   "schedule_noTargets": "先に会話でメッセージを送信してください。",

@@ -651,6 +651,10 @@ type deferrableSystemPayload struct {
 		InstanceID string `json:"instance_id"`
 		Dynamic    bool   `json:"dynamic"`
 	} `json:"await_timeout"`
+	ScheduleDelivery *struct {
+		ScheduleID string `json:"schedule_id"`
+		FireSeq    int64  `json:"fire_seq"`
+	} `json:"schedule_delivery"`
 }
 
 func (c TurnControl) identity() (string, string) {
@@ -1128,6 +1132,8 @@ func isDeferrableSystemControl(c TurnControl, retryTimer bool) bool {
 		return isDeferrableEventReady(c.MessageID, env.System)
 	case "await_timeout":
 		return isDeferrableAwaitTimeout(c.MessageID, env.System, retryTimer)
+	case "schedule_delivery":
+		return isDeferrableScheduleDelivery(c.MessageID, env.System)
 	default:
 		return false
 	}
@@ -1137,7 +1143,7 @@ func isDeferrableEventReady(id string, sys *deferrableSystemPayload) bool {
 	if !strings.HasPrefix(id, internalEventIDPrefix) || len(id) <= len(internalEventIDPrefix) {
 		return false
 	}
-	if sys.EventReady == nil || sys.AwaitTimeout != nil {
+	if sys.EventReady == nil || sys.AwaitTimeout != nil || sys.ScheduleDelivery != nil {
 		return false
 	}
 	return isNonBlankControlToken(sys.EventReady.InstanceID) && isNonBlankControlToken(sys.EventReady.EventID)
@@ -1147,10 +1153,21 @@ func isDeferrableAwaitTimeout(id string, sys *deferrableSystemPayload, retryTime
 	if !strings.HasPrefix(id, internalTimeoutIDPrefix) || len(id) <= len(internalTimeoutIDPrefix) {
 		return false
 	}
-	if sys.AwaitTimeout == nil || sys.EventReady != nil {
+	if sys.AwaitTimeout == nil || sys.EventReady != nil || sys.ScheduleDelivery != nil {
 		return false
 	}
 	return (retryTimer || sys.AwaitTimeout.Dynamic) && isNonBlankControlToken(sys.AwaitTimeout.InstanceID)
+}
+
+func isDeferrableScheduleDelivery(id string, sys *deferrableSystemPayload) bool {
+	if !strings.HasPrefix(id, internalScheduleIDPrefix) || len(id) <= len(internalScheduleIDPrefix) {
+		return false
+	}
+	if sys.ScheduleDelivery == nil || sys.EventReady != nil || sys.AwaitTimeout != nil {
+		return false
+	}
+	parsed, err := uuid.Parse(sys.ScheduleDelivery.ScheduleID)
+	return err == nil && parsed != uuid.Nil() && sys.ScheduleDelivery.FireSeq > 0
 }
 
 func isNonBlankControlToken(value string) bool {

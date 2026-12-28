@@ -37,6 +37,7 @@ const (
 	internalIDPrefix          = "sys:"
 	internalEventIDPrefix     = "sys:event:"
 	internalTimeoutIDPrefix   = "sys:timeout:"
+	internalScheduleIDPrefix  = "sys:schedule:"
 	turnCancelTargetPrefix    = "turn:"
 	messageCancelTargetPrefix = "msg:"
 	replyConflict             = "conflict"

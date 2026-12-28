@@ -54,6 +54,14 @@ type ScheduleDelivery struct {
 	Description, Message string
 }
 
+type PendingScheduleDeliveryKey struct {
+	TenantID   uuid.UUID
+	Session    public.SessionID
+	ScheduleID uuid.UUID
+	FireSeq    int64
+	DueAt      time.Time
+}
+
 func (d ScheduleDelivery) SourceID() string {
 	return fmt.Sprintf("schedule:%s:fire:%d", d.ID, d.Sequence)
 }
@@ -295,19 +303,27 @@ func (s *Store) ScheduleCandidates(ctx context.Context, r db.Reader, tenant uuid
 // FireSchedule must run in an authorized worker transaction. Keep the same
 // resource-before-timer lock order as management writes.
 func (s *Store) FireSchedule(ctx context.Context, tx db.Tx, key ScheduleCandidate) (bool, error) {
+	_, fired, err := s.FireScheduleDelivery(ctx, tx, key)
+	return fired, err
+}
+
+// FireScheduleDelivery fires a due schedule and returns the durably recorded
+// occurrence so the worker can deliver it immediately after commit.
+func (s *Store) FireScheduleDelivery(ctx context.Context, tx db.Tx, key ScheduleCandidate) (*ScheduleDelivery, bool, error) {
 	clock, err := s.lockScheduleTarget(ctx, tx, key.Target)
 	if errors.Is(err, ErrScheduleNotFound) {
 		if absentErr := s.ConfirmSessionAbsent(ctx, tx, key.Target.Tenant, key.Target.Session); absentErr != nil {
-			return false, absentErr
+			return nil, false, absentErr
 		}
-		return false, sessionTimers.CancelScopeTx(ctx, tx, key.Target.scope())
+		return nil, false, sessionTimers.CancelScopeTx(ctx, tx, key.Target.scope())
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	cursor := jobs.TimerCursor{ID: key.ID, TriggerAt: key.TriggerAt}
 	due := jobs.DueTimer{ScheduleScope: key.Target.scope(), TimerCursor: cursor}
-	return sessionTimers.FireTx(ctx, tx, due, func(ctx context.Context, tx db.Tx, event jobs.Occurrence) error {
+	var recorded *ScheduleDelivery
+	fired, err := sessionTimers.FireTx(ctx, tx, due, func(ctx context.Context, tx db.Tx, event jobs.Occurrence) error {
 		conn := raw.UnwrapTx(tx)
 		params := sqlcgen.ScheduleContentParams{TenantID: event.TenantID, AgentSessionID: event.ResourceID, ID: event.ID}
 		var content sqlcgen.ScheduleContentRow
@@ -330,12 +346,106 @@ func (s *Store) FireSchedule(ctx context.Context, tx db.Tx, key ScheduleCandidat
 		if readErr != nil {
 			return readErr
 		}
-		return s.q.RecordScheduleDelivery(ctx, conn, sqlcgen.RecordScheduleDeliveryParams{
+		if recordErr := s.q.RecordScheduleDelivery(ctx, conn, sqlcgen.RecordScheduleDeliveryParams{
 			TenantID: event.TenantID, AgentSessionID: event.ResourceID, ScheduleID: event.ID,
 			FireSeq: event.Sequence, TargetRevertClock: clock, DueAt: event.TriggerAt,
 			Description: content.Description, Message: content.Message,
-		})
+		}); recordErr != nil {
+			return recordErr
+		}
+		recorded = &ScheduleDelivery{
+			Session:           public.SessionIDFromUUID(event.ResourceID),
+			ID:                event.ID,
+			Sequence:          event.Sequence,
+			TargetRevertClock: clock,
+			DueAt:             event.TriggerAt.UTC(),
+			Description:       content.Description,
+			Message:           content.Message,
+		}
+		return nil
 	})
+	if err != nil || !fired {
+		return nil, fired, err
+	}
+	return recorded, true, nil
+}
+
+func (s *Store) GetScheduleDelivery(ctx context.Context, r db.Reader, tenant uuid.UUID, session public.SessionID, scheduleID uuid.UUID, fireSeq int64) (ScheduleDelivery, bool, error) {
+	row, err := s.q.GetScheduleDelivery(ctx, raw.UnwrapReader(r), sqlcgen.GetScheduleDeliveryParams{
+		TenantID: tenant, AgentSessionID: session.UUID(), ScheduleID: scheduleID, FireSeq: fireSeq,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ScheduleDelivery{}, false, nil
+	}
+	if err != nil {
+		return ScheduleDelivery{}, false, err
+	}
+	return ScheduleDelivery{
+		Session:           public.SessionIDFromUUID(row.AgentSessionID),
+		ID:                row.ScheduleID,
+		Sequence:          row.FireSeq,
+		TargetRevertClock: row.TargetRevertClock,
+		DueAt:             row.DueAt.UTC(),
+		Description:       row.Description,
+		Message:           row.Message,
+	}, true, nil
+}
+
+func (s *Store) DeleteScheduleDelivery(ctx context.Context, tx db.Tx, tenant uuid.UUID, session public.SessionID, scheduleID uuid.UUID, fireSeq int64) error {
+	return s.q.DeleteScheduleDelivery(ctx, raw.UnwrapTx(tx), sqlcgen.DeleteScheduleDeliveryParams{
+		TenantID: tenant, AgentSessionID: session.UUID(), ScheduleID: scheduleID, FireSeq: fireSeq,
+	})
+}
+
+// ScanPendingScheduleDeliveries reads only routing metadata across tenants under
+// role_system_ro, never schedule descriptions or messages.
+func (s *Store) ScanPendingScheduleDeliveries(ctx context.Context, reader db.SystemReadRunner, after *PendingScheduleDeliveryKey, limit int32) ([]PendingScheduleDeliveryKey, error) {
+	if limit < 1 {
+		limit = s.defaultPageSize
+	}
+	var items []PendingScheduleDeliveryKey
+	err := reader.WithinSystemRead(ctx, func(ctx context.Context, r db.GlobalReader) error {
+		conn := raw.UnwrapGlobalReader(r)
+		if after == nil || after.TenantID == uuid.Nil() {
+			rows, readErr := s.q.ScanPendingScheduleDeliveriesFirst(ctx, conn, limit)
+			if readErr != nil {
+				return readErr
+			}
+			items = make([]PendingScheduleDeliveryKey, len(rows))
+			for i, row := range rows {
+				items[i] = PendingScheduleDeliveryKey{
+					TenantID:   row.TenantID,
+					Session:    public.SessionIDFromUUID(row.AgentSessionID),
+					ScheduleID: row.ScheduleID,
+					FireSeq:    row.FireSeq,
+					DueAt:      row.DueAt.UTC(),
+				}
+			}
+			return nil
+		}
+		rows, readErr := s.q.ScanPendingScheduleDeliveriesSeek(ctx, conn, sqlcgen.ScanPendingScheduleDeliveriesSeekParams{
+			TenantID:       after.TenantID,
+			AgentSessionID: after.Session.UUID(),
+			ScheduleID:     after.ScheduleID,
+			FireSeq:        after.FireSeq,
+			PageLimit:      limit,
+		})
+		if readErr != nil {
+			return readErr
+		}
+		items = make([]PendingScheduleDeliveryKey, len(rows))
+		for i, row := range rows {
+			items[i] = PendingScheduleDeliveryKey{
+				TenantID:   row.TenantID,
+				Session:    public.SessionIDFromUUID(row.AgentSessionID),
+				ScheduleID: row.ScheduleID,
+				FireSeq:    row.FireSeq,
+				DueAt:      row.DueAt.UTC(),
+			}
+		}
+		return nil
+	})
+	return items, err
 }
 
 func (s *Store) PendingScheduleDeliveries(ctx context.Context, r db.Reader, tenant uuid.UUID, after *ScheduleDelivery) ([]ScheduleDelivery, error) {

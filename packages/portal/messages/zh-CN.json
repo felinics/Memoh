@@ -208,7 +208,7 @@
   "schedule_title": "日程",
   "schedule_add": "新建日程",
   "schedule_empty": "还没有日程。",
-  "schedule_storage": "目前只保存日程。自动发送开放后，已启用的过期日程可能补发一次。",
+  "schedule_storage": "已启用的日程会在预定时间自动向目标会话发送消息并触发回复；停机期间错过的日程在恢复后补发一次。",
   "schedule_target": "目标会话",
   "schedule_choose": "选择已有会话",
   "schedule_noTargets": "请先在会话中发送一条消息，再来新建日程。",

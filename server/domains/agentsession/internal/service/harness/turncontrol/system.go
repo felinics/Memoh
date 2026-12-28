@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"strconv"
 	"strings"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -17,10 +19,13 @@ const (
 	SystemKindEventReady SystemControlKind = "event_ready"
 	// SystemKindAwaitTimeout signals that an await call reached its deadline.
 	SystemKindAwaitTimeout SystemControlKind = "await_timeout"
+	// SystemKindScheduleDelivery signals that a fired schedule occurrence is ready in PG.
+	SystemKindScheduleDelivery SystemControlKind = "schedule_delivery"
 
-	systemEventIDPrefix   = "sys:event:"
-	systemTimeoutIDPrefix = "sys:timeout:"
-	systemIDDigestBytes   = 16
+	systemEventIDPrefix    = "sys:event:"
+	systemTimeoutIDPrefix  = "sys:timeout:"
+	systemScheduleIDPrefix = "sys:schedule:"
+	systemIDDigestBytes    = 16
 )
 
 // SystemControlKind classifies internal system controls queued in Redis.
@@ -29,10 +34,11 @@ type SystemControlKind string
 // SystemControl is the minimal orthogonal union for internal system wakeups.
 // Exactly one kind-matching payload field must be populated.
 type SystemControl struct {
-	Kind           SystemControlKind      `json:"kind"`
-	EventReady     *EventReadyControl     `json:"event_ready,omitzero"`
-	AwaitTimeout   *AwaitTimeoutControl   `json:"await_timeout,omitzero"`
-	RecoveryResume *RecoveryResumeControl `json:"recovery_resume,omitzero"`
+	Kind             SystemControlKind        `json:"kind"`
+	EventReady       *EventReadyControl       `json:"event_ready,omitzero"`
+	AwaitTimeout     *AwaitTimeoutControl     `json:"await_timeout,omitzero"`
+	RecoveryResume   *RecoveryResumeControl   `json:"recovery_resume,omitzero"`
+	ScheduleDelivery *ScheduleDeliveryControl `json:"schedule_delivery,omitzero"`
 }
 
 // EventReadyControl notifies the runner that a dynamic awaited event occurred for wait instanceID.
@@ -49,6 +55,13 @@ type EventReadyControl struct {
 type AwaitTimeoutControl struct {
 	InstanceID string `json:"instance_id"`
 	Dynamic    bool   `json:"dynamic,omitzero"`
+}
+
+// ScheduleDeliveryControl references a committed schedule occurrence in PostgreSQL
+// without copying prompt text into Redis.
+type ScheduleDeliveryControl struct {
+	ScheduleID uuid.UUID `json:"schedule_id"`
+	FireSeq    int64     `json:"fire_seq"`
 }
 
 // NewEventReadyControl validates and constructs a dynamic EventReady SystemControl.
@@ -91,6 +104,21 @@ func newAwaitTimeoutControl(instanceID string, dynamic bool) (SystemControl, err
 	return ctrl, nil
 }
 
+// NewScheduleDeliveryControl validates and constructs a ScheduleDelivery SystemControl.
+func NewScheduleDeliveryControl(scheduleID uuid.UUID, fireSeq int64) (SystemControl, error) {
+	ctrl := SystemControl{
+		Kind: SystemKindScheduleDelivery,
+		ScheduleDelivery: &ScheduleDeliveryControl{
+			ScheduleID: scheduleID,
+			FireSeq:    fireSeq,
+		},
+	}
+	if err := ctrl.Validate(); err != nil {
+		return SystemControl{}, err
+	}
+	return ctrl, nil
+}
+
 // EncodeSystemControl validates ctrl and encodes it into a deduplicated Redis TurnControl.
 func EncodeSystemControl(ctrl SystemControl) (store.TurnControl, domain.WakeupReason, error) {
 	reason, err := ctrl.WakeupReason()
@@ -121,22 +149,30 @@ func DecodeSystemControl(c store.TurnControl) (SystemControl, bool, error) {
 
 // Validate enforces strict kind-to-payload orthogonality and field hygiene.
 func (c SystemControl) Validate() error {
+	if c.payloadCount() != 1 {
+		return Invalid("system", apperr.ViolationConflict, "system control requires exactly one matching payload")
+	}
 	switch c.Kind {
 	case SystemKindEventReady:
-		if c.EventReady == nil || c.AwaitTimeout != nil || c.RecoveryResume != nil {
+		if c.EventReady == nil {
 			return Invalid("system", apperr.ViolationConflict, "event_ready control requires only event_ready payload")
 		}
 		return c.EventReady.validate()
 	case SystemKindAwaitTimeout:
-		if c.AwaitTimeout == nil || c.EventReady != nil || c.RecoveryResume != nil {
+		if c.AwaitTimeout == nil {
 			return Invalid("system", apperr.ViolationConflict, "await_timeout control requires only await_timeout payload")
 		}
 		return validateControlToken("instance_id", c.AwaitTimeout.InstanceID)
 	case SystemKindRecoveryResume:
-		if c.RecoveryResume == nil || c.EventReady != nil || c.AwaitTimeout != nil {
+		if c.RecoveryResume == nil {
 			return Invalid("system", apperr.ViolationConflict, "recovery_resume control requires only recovery_resume payload")
 		}
 		return c.RecoveryResume.validate()
+	case SystemKindScheduleDelivery:
+		if c.ScheduleDelivery == nil {
+			return Invalid("system", apperr.ViolationConflict, "schedule_delivery control requires only schedule_delivery payload")
+		}
+		return c.ScheduleDelivery.validate()
 	default:
 		return Invalid("system.kind", apperr.ViolationInvalidEnum, "unknown system control kind")
 	}
@@ -155,6 +191,16 @@ func (c EventReadyControl) validate() error {
 	return nil
 }
 
+func (c ScheduleDeliveryControl) validate() error {
+	if c.ScheduleID == uuid.Nil() {
+		return Invalid("schedule_id", apperr.ViolationRequired, "schedule_id must be a nonzero UUID")
+	}
+	if c.FireSeq <= 0 {
+		return Invalid("fire_seq", apperr.ViolationMinValue, "fire_seq must be positive")
+	}
+	return nil
+}
+
 // WakeupReason returns the River wakeup reason corresponding to c.
 func (c SystemControl) WakeupReason() (domain.WakeupReason, error) {
 	if err := c.Validate(); err != nil {
@@ -167,6 +213,8 @@ func (c SystemControl) WakeupReason() (domain.WakeupReason, error) {
 		return domain.WakeupReasonAwaitTimeout, nil
 	case SystemKindRecoveryResume:
 		return domain.WakeupReasonRecovery, nil
+	case SystemKindScheduleDelivery:
+		return domain.WakeupReasonSteer, nil
 	default:
 		return "", Invalid("system.kind", apperr.ViolationInvalidEnum, "unknown system control kind")
 	}
@@ -179,6 +227,23 @@ func (c SystemControl) WakeupReason() (domain.WakeupReason, error) {
 func (c SystemControl) ControlID() (string, error) {
 	control, _, err := EncodeSystemControl(c)
 	return control.MessageID, err
+}
+
+func (c SystemControl) payloadCount() int {
+	n := 0
+	if c.EventReady != nil {
+		n++
+	}
+	if c.AwaitTimeout != nil {
+		n++
+	}
+	if c.RecoveryResume != nil {
+		n++
+	}
+	if c.ScheduleDelivery != nil {
+		n++
+	}
+	return n
 }
 
 func (c SystemControl) controlID(raw []byte) string {
@@ -196,6 +261,12 @@ func (c SystemControl) controlID(raw []byte) string {
 	case SystemKindAwaitTimeout:
 		sum := sha256.Sum256([]byte(c.AwaitTimeout.InstanceID))
 		return systemTimeoutIDPrefix + hex.EncodeToString(sum[:systemIDDigestBytes])
+	case SystemKindScheduleDelivery:
+		h := sha256.New()
+		_, _ = h.Write(c.ScheduleDelivery.ScheduleID[:])
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(strconv.FormatInt(c.ScheduleDelivery.FireSeq, 10)))
+		return systemScheduleIDPrefix + hex.EncodeToString(h.Sum(nil)[:systemIDDigestBytes])
 	default:
 		// Recovery coalesces only identical durable frontiers.
 		digest := sha256.Sum256(raw)
