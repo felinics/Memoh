@@ -17,6 +17,9 @@ import (
 
 func AnchorContent(record domain.CommitRecord) op.ItemContent {
 	switch p := record.Payload.(type) {
+	case domain.SchedulePayload:
+		// The firing source is internal, not a client command receipt.
+		return op.UserMessage{Text: p.Message}
 	case domain.UserMessagePayload:
 		if text := messageText(p.Parts); text != "" {
 			return op.UserMessage{MessageID: CustomerMessageID(record.SourceEventID), Text: text}

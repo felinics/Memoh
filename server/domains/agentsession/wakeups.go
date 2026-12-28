@@ -167,6 +167,9 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 	if m.deliveryWorker != nil {
 		m.deliveryWorker.RegisterPeriodic(reg)
 	}
+	if m.scheduleWorker != nil {
+		m.scheduleWorker.Register(reg)
+	}
 	return reg
 }
 

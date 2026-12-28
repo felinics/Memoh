@@ -69,6 +69,9 @@ export const LazyTenantSection = lazyPanel(() =>
 export const LazyProvidersSection = lazyPanel(() =>
   import('#features/chat/ProviderManager').then((mod) => ({ default: mod.ProviderManager })),
 );
+export const LazySchedulesSection = lazyPanel(() =>
+  import('#features/chat/ScheduleManager').then((mod) => ({ default: mod.ScheduleManager })),
+);
 export const LazyAccountSection = lazyPanel(() =>
   import('#features/account/AccountSection').then((mod) => ({ default: mod.AccountSection })),
 );
@@ -120,11 +123,11 @@ export function useChatAccess(access: ReturnType<typeof usePortalAccess>) {
   return status === 'PENDING_DELETION' ? 'deleting' : 'unknown';
 }
 
-function useChatFallback(page: 'chat' | 'providers') {
+function useChatFallback(page: 'chat' | 'providers' | 'schedules') {
   const access = useChatAccess(usePortalAccess());
   const { navigateHref } = useOptionalPortalLocation();
   const m = useMessages();
-  const settings = page === 'providers';
+  const settings = page !== 'chat';
   if (access === 'active') return null;
   if (access === 'waiting') return <RouteFallback />;
   if (access === 'empty') return settings ? <p>{m.tenant_noTenantTitle()}</p> : <Navigate to="/" replace />;
@@ -150,6 +153,13 @@ function useChatFallback(page: 'chat' | 'providers') {
 
 export function ProvidersSection() {
   return useChatFallback('providers') ?? <LazyProvidersSection />;
+}
+
+export function SchedulesSection() {
+  const fallback = useChatFallback('schedules');
+  const chats = useContext(ChatSessions);
+  if (fallback || !chats) return fallback ?? <RouteFallback />;
+  return <LazySchedulesSection key={`${chats.session.userId}:${chats.session.tenantId}`} chats={chats} />;
 }
 
 function ChatRouteContent() {

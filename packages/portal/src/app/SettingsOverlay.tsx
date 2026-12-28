@@ -14,6 +14,7 @@ import {
 } from '@memoh/ui';
 import {
   Bell,
+  CalendarClock,
   Check,
   ChevronRight,
   CircleUserRound,
@@ -38,8 +39,10 @@ import {
   LazyAppearanceSection,
   LazyNotificationsPanel,
   LazyProvidersSection,
+  LazySchedulesSection,
   LazyTenantSection,
   ProvidersSection,
+  SchedulesSection,
 } from './RoutePrimitives';
 import { buildCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
 import { SettingsSearchCombobox } from './SettingsSearchList';
@@ -47,6 +50,7 @@ import { SettingsSearchCombobox } from './SettingsSearchList';
 export const CORE_SETTINGS_SECTION_IDS = [
   'team',
   'providers',
+  'schedules',
   'notifications',
   'account',
   'appearance',
@@ -189,6 +193,14 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           icon: Plug,
           render: () => <ProvidersSection />,
           preload: () => void LazyProvidersSection.preload(),
+        },
+        {
+          kind: 'section',
+          id: 'schedules',
+          label: m.schedule_title(),
+          icon: CalendarClock,
+          render: () => <SchedulesSection />,
+          preload: () => void LazySchedulesSection.preload(),
         },
       ],
     },

@@ -522,6 +522,19 @@ export {
 } from "./gen/memoh/iam/v1/credential_pb.js";
 
 export {
+  AgentScheduleService,
+  ChangeScheduleRequestSchema,
+  ChangeScheduleResponseSchema,
+  ConversationScheduleSchema,
+  ListSchedulesRequestSchema,
+  ListSchedulesResponseSchema,
+  ScheduleTriggerSchema,
+  type ConversationSchedule,
+  type ChangeScheduleRequest,
+  type ListSchedulesResponse,
+} from "./gen/memoh/agentsession/v1/schedule_pb.js";
+
+export {
   AgentChatService,
   ChatCompactSchema,
   ChatConfigSchema,

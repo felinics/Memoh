@@ -15,6 +15,7 @@ import {
   LazyAppearanceSection,
   LazyNotificationsPanel,
   LazyProvidersSection,
+  LazySchedulesSection,
   LazyTenantSection,
 } from './RoutePrimitives';
 import coreSearchKeywords from './settingsSearchKeywords.json';
@@ -563,6 +564,16 @@ export function buildCoreSettingsSearchEntries(
       destination: { kind: 'settings', section: 'providers' },
       accessDenied: !hasActiveTenant,
       preload: () => void LazyProvidersSection.preload(),
+    },
+    {
+      id: 'schedules.overview',
+      sectionId: 'schedules',
+      label: m.schedule_title(),
+      sectionLabel: teamLabel,
+      keywords: coreSearchKeywords['schedules.overview'],
+      destination: { kind: 'settings', section: 'schedules' },
+      accessDenied: !hasActiveTenant,
+      preload: () => void LazySchedulesSection.preload(),
     },
     {
       id: 'account.profile',

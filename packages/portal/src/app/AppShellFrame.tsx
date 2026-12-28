@@ -254,7 +254,10 @@ export function AppShellFrame({
   const [settingsMobileInitialView, setSettingsMobileInitialView] = useState<ModalShellMobileView>('detail');
   const mobileOpen = mobile && mobileNavPath === pathname;
   const chatAccess = useChatAccess(access);
-  const chats = useChatSessions(chatAccess === 'active', mobile ? mobileOpen : !collapsed);
+  const chats = useChatSessions(
+    chatAccess === 'active',
+    pathname === PORTAL_ROUTE_PATHS.settingsSchedules || (mobile ? mobileOpen : !collapsed),
+  );
   const mobileDrawerRef = useRef<HTMLDialogElement>(null);
   useModalDrawer(mobileOpen, mobileDrawerRef, () => setMobileNavPath(null));
 
@@ -515,26 +518,28 @@ export function AppShellFrame({
         </main>
       </div>
 
-      <SettingsOverlay
-        open={settingsOpen}
-        section={activeSettingsSection}
-        groups={resolvedSettingsGroups}
-        capabilities={capabilities}
-        currentRole={currentRole}
-        initialMobileView={activeSettingsSection === DEFAULT_SETTINGS_SECTION ? settingsMobileInitialView : 'detail'}
-        sectionResetKey={activeTenantId ?? ''}
-        onClose={closeSettings}
-        onSelectSection={(next, query) => openSettings(next, query)}
-        searchEntries={resolvedSettingsSearchEntries}
-        onSelectSearchEntry={handleSelectSearchEntry}
-        onPreloadSettings={onPreloadSettings}
-        tenants={tenants}
-        activeTenantId={activeTenantId}
-        onSwitchTenant={switchTenant}
-        onCreateTenant={() => openSettings('team', { modal: 'create-team' })}
-        onLogout={() => logoutMutation.mutateAsync()}
-        loggingOut={logoutMutation.isPending}
-      />
+      <ChatSessions value={chats}>
+        <SettingsOverlay
+          open={settingsOpen}
+          section={activeSettingsSection}
+          groups={resolvedSettingsGroups}
+          capabilities={capabilities}
+          currentRole={currentRole}
+          initialMobileView={activeSettingsSection === DEFAULT_SETTINGS_SECTION ? settingsMobileInitialView : 'detail'}
+          sectionResetKey={activeTenantId ?? ''}
+          onClose={closeSettings}
+          onSelectSection={(next, query) => openSettings(next, query)}
+          searchEntries={resolvedSettingsSearchEntries}
+          onSelectSearchEntry={handleSelectSearchEntry}
+          onPreloadSettings={onPreloadSettings}
+          tenants={tenants}
+          activeTenantId={activeTenantId}
+          onSwitchTenant={switchTenant}
+          onCreateTenant={() => openSettings('team', { modal: 'create-team' })}
+          onLogout={() => logoutMutation.mutateAsync()}
+          loggingOut={logoutMutation.isPending}
+        />
+      </ChatSessions>
 
       {renderedExtraOverlays}
     </div>

@@ -61,8 +61,12 @@ func defaultDomainsConfig() Config {
 	return Config{
 		ForbiddenMigrationTables: []string{"pending_events"},
 		Domains: map[string]domainPolicy{
-			"_template":     {Prefix: "template_"},
-			"agentsession":  {Tables: []string{"agent_sessions", "agent_session_commits", "agent_session_completion_intents", "agent_session_execution_waits", "llm_providers", "pending_events"}},
+			"_template": {Prefix: "template_"},
+			"agentsession": {Tables: []string{
+				"agent_sessions", "agent_session_commits", "agent_session_completion_intents", "agent_session_execution_waits",
+				"agent_session_schedules", "agent_session_schedule_receipts", "agent_session_schedule_deliveries",
+				"llm_providers", "pending_events",
+			}},
 			"iam":           {Prefix: "iam_"},
 			"notifications": {Prefix: "notif_"},
 			"webhook":       {Prefix: "wh_"},

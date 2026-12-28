@@ -38,11 +38,14 @@ LIMIT sqlc.arg(row_limit)::int;
 
 -- name: GetConversationPreviews :many
 SELECT s.id, COALESCE((
-    SELECT left(jsonb_path_query_first(c.payload, '$.parts[*] ? (@.type == "text").text') #>> '{}', 160)
+    SELECT left(CASE WHEN c.payload ->> 'type' = 'IndexEvent.Steer.Schedule'
+        THEN c.payload ->> 'message'
+        ELSE jsonb_path_query_first(c.payload, '$.parts[*] ? (@.type == "text").text') #>> '{}'
+    END, 160)
     FROM public.agent_session_commits AS c
     WHERE c.tenant_id = s.tenant_id AND c.agent_session_id = s.id
       AND c.commit_type = 'IndexEvent.Steer'
-      AND c.payload ->> 'type' = 'IndexEvent.Steer.UserMessage'
+      AND c.payload ->> 'type' IN ('IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.Schedule')
     ORDER BY c.commit_index, c.part_index
     LIMIT 1
 ), '')::text AS preview

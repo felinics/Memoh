@@ -20,6 +20,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/authority"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/runner"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/schedule"
 	operator "github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/sessionoperator"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/provider"
@@ -64,6 +65,9 @@ type Dependencies struct {
 	AgentEventsPool *db.Pool
 	// ScanTimersAsOwner selects the verified single-DSN path for timer-only scans.
 	ScanTimersAsOwner bool
+	// AuthorizeSchedule checks tenant, owner and conversation access outside the
+	// firing transaction. Nil disables discovery of user schedules.
+	AuthorizeSchedule func(ctx context.Context, tenant, owner, conversation uuid.UUID) error
 	// AcceptNewDynamicWaits optionally overrides admission of new dynamic waits when AgentEventsPool is set.
 	// Nil inherits AgentEventsPool != nil; explicit false enters drain mode while keeping delivery, GC, and relay active.
 	AcceptNewDynamicWaits *bool
@@ -108,6 +112,7 @@ type Module struct {
 	clientSvc              *client.Service
 	providerSvc            llm.Service
 	operator               sessionoperator.Service
+	schedules              *schedule.Service
 	authority              *authority.Resolver
 	role                   app.Role
 	drainObservers         context.CancelFunc
@@ -121,6 +126,7 @@ type Module struct {
 	completionRelayHandler domain.CompletionRelayHandler
 	eventBus               *eventbus.AgentEventBus
 	deliveryWorker         *eventbus.DeliveryWorker
+	scheduleWorker         *schedule.Worker
 	completionRelay        *eventbus.CompletionRelay
 	timeoutScanner         *runner.AwaitTimeoutScanner
 	wakeupConfig           WakeupConfig
@@ -251,6 +257,7 @@ func New(cfg Config, deps Dependencies) *Module {
 			WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding)
 		m.drainObservers = op.BindObservationDrain()
 		m.operator = op
+		m.schedules = schedule.New(deps.TenantTx, st, deps.CursorSealer)
 		if deps.Role != app.RoleBusinessAPI {
 			m.authority = authority.New(deps.TenantTx, st, turns)
 		}
@@ -355,6 +362,9 @@ func (m *Module) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.
 	if m.operator != nil {
 		transport.NewChatHandler(m.operator).RegisterBusiness(reg, router)
 	}
+	if m.schedules != nil {
+		transport.NewScheduleHandler(m.schedules).RegisterPublic(reg, router)
+	}
 }
 
 // RegisterStreams mounts only turn output and conversation subscriptions.
@@ -435,6 +445,11 @@ func (m *Module) initBackgroundWorkers(
 	timeoutEnq *agentjobs.AwaitTimeoutEnqueuer,
 	wakeups *agentjobs.WakeupEnqueuer,
 ) {
+	if deps.AuthorizeSchedule != nil && deps.Pool != nil {
+		m.scheduleWorker = &schedule.Worker{
+			Reader: deps.Pool, Pool: deps.TenantTx, Store: workerStore, Authorize: deps.AuthorizeSchedule,
+		}
+	}
 	if deps.AgentEventsPool != nil {
 		m.deliveryWorker = eventbus.NewDeliveryWorker(
 			deps.AgentEventsPool,

@@ -309,7 +309,7 @@ interface ProviderMutationHandlers<Input, Output> {
   onError: (error: unknown, input: Input) => void;
 }
 
-function useProviderRequest<Input, Output>(
+function useChatRequest<Input, Output>(
   tenantId: string,
   request: (input: Input, options: ProviderOptions) => Promise<Output>,
   handlers: ProviderMutationHandlers<Input, Output>,
@@ -350,9 +350,17 @@ export function useProviderMutation<Input, Output>(
   request: (input: Input, options: ProviderOptions) => Promise<Output>,
   handlers: ProviderMutationHandlers<Input, Output>,
 ) {
+  return useChatMutation(tenantId, [...providerKey(tenantId, useActiveTenantUserId()), 'write'], request, handlers);
+}
+
+export function useChatMutation<Input, Output>(
+  tenantId: string,
+  mutationKey: readonly unknown[],
+  request: (input: Input, options: ProviderOptions) => Promise<Output>,
+  handlers: ProviderMutationHandlers<Input, Output>,
+) {
   const client = useQueryClient();
-  const mutationKey = [...providerKey(tenantId, useActiveTenantUserId()), 'write'];
-  const mutationFn = useProviderRequest(tenantId, request, handlers);
+  const mutationFn = useChatRequest(tenantId, request, handlers);
   const mutation = useMutation({ mutationKey, gcTime: 0, mutationFn });
   const pending = useIsMutating({ mutationKey });
   return {
@@ -374,7 +382,7 @@ export function useCatalogRefresh(
   const client = useQueryClient();
   const mutationKey = refreshKey(tenantId, userId);
   const refreshing = useRefreshingProviders(tenantId, userId);
-  const mutationFn = useProviderRequest<RefreshInput, RefreshModelCatalogResponse>(
+  const mutationFn = useChatRequest<RefreshInput, RefreshModelCatalogResponse>(
     tenantId,
     ({ providerId, modelsDevSource }, options) =>
       providerClient.refreshModelCatalog(modelsDevSource ? { providerId, modelsDevSource } : { providerId }, options),

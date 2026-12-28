@@ -51,6 +51,17 @@ type AgentSessionCompletionIntent struct {
 	CreatedAt       time.Time
 }
 
+type AgentSessionScheduleDelivery struct {
+	TenantID          uuid.UUID
+	AgentSessionID    uuid.UUID
+	ScheduleID        uuid.UUID
+	FireSeq           int64
+	TargetRevertClock int64
+	DueAt             time.Time
+	Description       string
+	Message           string
+}
+
 type LlmProvider struct {
 	ID               uuid.UUID
 	TenantID         uuid.UUID

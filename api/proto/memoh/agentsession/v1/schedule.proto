@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package memoh.agentsession.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1";
+
+// ScheduleTrigger accepts exactly one instant, positive delay or explicitly zoned cron.
+message ScheduleTrigger {
+  oneof rule {
+    string at = 1;
+    int64 delay_seconds = 2;
+    string cron = 3;
+  }
+}
+
+// ConversationSchedule keeps the original rule even when paused.
+message ConversationSchedule {
+  string schedule_id = 1;
+  string conversation_id = 2;
+  string description = 3;
+  string message = 4;
+  ScheduleTrigger trigger = 5;
+  google.protobuf.Timestamp created_at = 6;
+  // Absent when paused.
+  google.protobuf.Timestamp next_trigger_at = 7;
+  string conversation_preview = 8;
+}
+
+message ListSchedulesRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListSchedulesResponse {
+  repeated ConversationSchedule items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+message ChangeScheduleRequest {
+  // A stable UUID for retries of this exact change on this conversation.
+  string request_id = 1;
+  string conversation_id = 2;
+  oneof action {
+    ScheduleCreate create = 3;
+    ScheduleUpdate update = 4;
+    string delete_schedule_id = 5;
+  }
+}
+
+message ScheduleCreate {
+  string description = 1;
+  string message = 2;
+  ScheduleTrigger trigger = 3;
+}
+
+message ScheduleUpdate {
+  string schedule_id = 1;
+  optional string description = 2;
+  optional string message = 3;
+  ScheduleTrigger trigger = 4;
+  optional bool enabled = 5;
+}
+
+message ChangeScheduleResponse {
+  // The prior definition on deletion; the saved definition otherwise.
+  ConversationSchedule schedule = 1;
+}
+
+// AgentScheduleService manages the authenticated customer's own schedules.
+service AgentScheduleService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  rpc ChangeSchedule(ChangeScheduleRequest) returns (ChangeScheduleResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "agentsession:chat:use"
+    };
+  }
+}
