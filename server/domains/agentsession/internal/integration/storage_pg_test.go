@@ -1284,6 +1284,24 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 			wantMinCommitScans: 2,
 		},
 		{
+			name:    "ListChatWorkSegments_GenericPlan",
+			sqlName: "ListChatWorkSegments",
+			read: func(ctx context.Context, r db.Reader) error {
+				_, err := st.ListChatWorkSegments(ctx, r, store.ListCommitsInPosSpanParams{
+					TenantID:  tenantID,
+					SessionID: largeSession,
+					FromPos:   &public.CommitPos{CommitIndex: 1},
+					ToPos:     &public.CommitPos{CommitIndex: 150, PartIndex: 5},
+					Limit:     33,
+				}, &public.CommitPos{CommitIndex: 120})
+				return err
+			},
+			wantIndex:          "uq_agent_session_commits_tenant_session_commit",
+			wantMinIndexScans:  1,
+			wantMinCommitScans: 1,
+			forceGenericPlan:   true,
+		},
+		{
 			name:    "ListChatWorkInPosSpan_GenericPlan",
 			sqlName: "ListChatWorkInPosSpan",
 			read: func(ctx context.Context, r db.Reader) error {

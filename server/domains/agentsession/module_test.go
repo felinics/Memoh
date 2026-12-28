@@ -148,6 +148,7 @@ func TestModuleCustomerRPCSurfaces(t *testing.T) {
 	business := []string{
 		agentsessionv1connect.AgentChatServiceName,
 		agentsessionv1connect.AgentObservationServiceName,
+		agentsessionv1connect.AgentScheduleServiceName,
 		llmrequestsv1connect.LlmProviderServiceName,
 	}
 	streams := []string{agentsessionv1connect.AgentStreamServiceName}
@@ -205,11 +206,14 @@ func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 		agentsessionv1connect.AgentChatServiceGetChatWorkProcedure,
 		agentsessionv1connect.AgentStreamServiceObserveProcedure,
 		agentsessionv1connect.AgentObservationServiceGetConversationStateProcedure,
+		agentsessionv1connect.AgentScheduleServiceListSchedulesProcedure,
+		agentsessionv1connect.AgentScheduleServiceChangeScheduleProcedure,
 	}
 	gotProcs := make([]string, 0, len(procs))
 	for _, p := range procs {
 		gotProcs = append(gotProcs, p.Procedure)
 		if strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentChatServiceName+"/") ||
+			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentScheduleServiceName+"/") ||
 			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentStreamServiceName+"/") ||
 			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentObservationServiceName+"/") {
 			if p.Plane != commonv1.Plane_PLANE_CUSTOMER || p.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||

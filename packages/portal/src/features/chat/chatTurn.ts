@@ -5,6 +5,7 @@ import {
   type ApiErrorKind,
   type ChatInput,
   type ChatItem,
+  type ChatPosition,
   type ChatUserMessage,
   type WatchTurnResponse,
 } from '@memoh/api-sdk';
@@ -31,6 +32,7 @@ import {
 
 export type ChatRow = {
   key: string;
+  pos?: ChatPosition;
   previewKey?: string;
   hasNotice?: boolean;
   content: ChatItem['content'] | { case: 'preview'; value: string };
@@ -109,6 +111,7 @@ const systemFailures = new Set([
 ]);
 
 export function savedRows(items: ChatItem[] = []): ChatRow[] {
+  if (!items.length) return emptyRows;
   // A legacy notice and its localized outcome may arrive on separate pages.
   const notices = new Map<bigint, boolean>();
   for (const { pos, content } of items) {
@@ -135,16 +138,51 @@ export function savedRows(items: ChatItem[] = []): ChatRow[] {
     const notice = notices.get(pos.commitIndex);
     if (content.case === 'failureNotice' && notice === false) continue;
     const hasNotice = content.case === 'outcome' && !!notice;
-    rows.push({ key: `${pos.commitIndex}:${pos.partIndex}`, previewKey, content, hasNotice });
+    const posKey = `${pos.commitIndex}:${pos.partIndex}`;
+    rows.push({ key: content.case === 'work' ? `group:${posKey}` : posKey, pos, previewKey, content, hasNotice });
   }
   return rows;
 }
 
+type SavedRows = {
+  rows: ChatRow[];
+  tools: Map<string, number>;
+  users: Map<string, number>;
+  notices: Map<string, number>;
+};
+
+const emptyRows: ChatRow[] = [];
+const emptyIndex = new Map<string, number>();
+const emptySaved: SavedRows = {
+  rows: emptyRows,
+  tools: emptyIndex,
+  users: emptyIndex,
+  notices: emptyIndex,
+};
+
+function indexSavedRows(rows: ChatRow[]): SavedRows {
+  if (!rows.length) return emptySaved;
+  const tools = new Map<string, number>();
+  const users = new Map<string, number>();
+  const notices = new Map<string, number>();
+  for (let i = 0; i < rows.length; i++) {
+    const { content } = rows[i];
+    if (content.case === 'tool') tools.set(content.value.instanceId, i);
+    else if (content.case === 'user') users.set(content.value.messageId, i);
+    else if (content.case === 'failureNotice') notices.set(content.value, i);
+  }
+  return { rows, tools, users, notices };
+}
+
 type PreviewRow = ChatRow & { commitIndex?: bigint };
+type LiveItem = PreviewRow & { through: bigint };
+
+const emptyLiveItems: LiveItem[] = [];
 
 interface RequestOutput {
   base: bigint;
   commitIndex?: bigint;
+  reasoning: Map<bigint, string>;
   text: Map<bigint, string>;
   tools: Map<string, PreviewRow>;
 }
@@ -154,12 +192,14 @@ interface Subscription {
   target: ChatTarget;
   configuring?: boolean;
   draft?: string;
+  user?: ChatUserMessage;
   accepted: boolean;
   completedClock?: bigint;
   controlApplied?: boolean;
   failureNotice?: string;
   afterOffset: string;
   outputs: Map<number, RequestOutput>;
+  lastTools: LiveItem[];
   controller: AbortController;
   retryTimer?: number;
   retries: number;
@@ -171,9 +211,11 @@ export function subscription(messageId: string, target: ChatTarget, draft?: stri
     messageId,
     target,
     draft,
+    user: draft ? { $typeName: 'memoh.agentsession.v1.ChatUserMessage', messageId, text: draft.trim() } : undefined,
     accepted: draft === undefined,
     afterOffset: '',
     outputs: new Map(),
+    lastTools: emptyLiveItems,
     controller: new AbortController(),
     retries: 0,
   };
@@ -181,36 +223,75 @@ export function subscription(messageId: string, target: ChatTarget, draft?: stri
 
 interface LiveTurn extends Pick<Subscription, 'messageId' | 'target' | 'accepted' | 'failureNotice' | 'configuring'> {
   user?: ChatUserMessage;
-  items: (PreviewRow & { through: bigint })[];
+  items: LiveItem[];
+  tools: LiveItem[];
   phase: string;
 }
 
 export function preview(turn: Subscription, phase: string): LiveTurn {
-  const { messageId, target, draft, accepted, outputs } = turn;
-  const items: LiveTurn['items'] = [];
+  const { messageId, target, user, accepted, outputs } = turn;
+  const items: LiveItem[] = [];
+  const toolItems: LiveItem[] = [];
+  let toolsChanged = false;
   let through = 0n;
-  // Requests run sequentially. Only text within one request shares native
-  // indices; tools follow the response in settlement order.
-  for (const [request, { text, tools, commitIndex, base }] of outputs) {
+  // Requests run sequentially. Reasoning and text within one request share
+  // native indices; tools follow the response in settlement order.
+  for (const [request, { reasoning, text, tools, commitIndex, base }] of outputs) {
     if (base > through) through = base;
-    for (const [index, value] of [...text].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      if (value.trim()) {
-        items.push({
-          key: `reply:${messageId}:${request}:${index}`,
-          through,
-          commitIndex,
-          content: { case: 'preview', value },
-        });
-      }
+    const drafts: { index: bigint; kind: 'reasoning' | 'text'; value: string }[] = [];
+    for (const [index, value] of reasoning) {
+      if (value.trim()) drafts.push({ index, kind: 'reasoning', value });
+    }
+    for (const [index, value] of text) {
+      if (value.trim()) drafts.push({ index, kind: 'text', value });
+    }
+    drafts.sort((a, b) =>
+      a.index < b.index ? -1 : a.index > b.index ? 1 : a.kind === b.kind ? 0 : a.kind === 'reasoning' ? -1 : 1,
+    );
+    for (const { index, kind, value } of drafts) {
+      items.push(
+        kind === 'reasoning'
+          ? {
+              key: `reasoning:${messageId}:${request}:${index}`,
+              through,
+              commitIndex,
+              content: { case: 'reasoningText', value },
+            }
+          : {
+              key: `reply:${messageId}:${request}:${index}`,
+              through,
+              commitIndex,
+              content: { case: 'preview', value },
+            },
+      );
     }
     // A receipt advances later requests, never a sibling or a missing earlier marker.
     let next = commitIndex && commitIndex > through ? commitIndex : through;
     for (const tool of tools.values()) {
-      items.push({ ...tool, through, commitIndex: tool.commitIndex || commitIndex });
+      const commit = tool.commitIndex || commitIndex;
+      let row = turn.lastTools[toolItems.length];
+      if (
+        !row ||
+        row.key !== tool.key ||
+        row.content !== tool.content ||
+        row.commitIndex !== commit ||
+        row.through !== through
+      ) {
+        toolsChanged = true;
+        row = { ...tool, through, commitIndex: commit };
+      }
+      items.push(row);
+      toolItems.push(row);
       if (tool.commitIndex && tool.commitIndex > next) next = tool.commitIndex;
     }
     through = next;
   }
+  const stableTools = !toolItems.length
+    ? emptyLiveItems
+    : !toolsChanged && toolItems.length === turn.lastTools.length
+      ? turn.lastTools
+      : toolItems;
+  turn.lastTools = stableTools;
   return {
     messageId,
     target,
@@ -218,8 +299,9 @@ export function preview(turn: Subscription, phase: string): LiveTurn {
     configuring: turn.configuring,
     failureNotice: turn.failureNotice,
     phase,
-    user: draft ? { $typeName: 'memoh.agentsession.v1.ChatUserMessage', messageId, text: draft.trim() } : undefined,
+    user,
     items,
+    tools: stableTools,
   };
 }
 
@@ -241,10 +323,11 @@ export function applyUpdate(turn: Subscription, update: WatchTurnResponse) {
       break;
     case 'requestCommitIndex':
     case 'tool':
-    case 'textDelta': {
+    case 'textDelta':
+    case 'reasoningDelta': {
       let output = turn.outputs.get(requestIndex);
       if (!output) {
-        output = { base: 0n, text: new Map(), tools: new Map() };
+        output = { base: 0n, reasoning: new Map(), text: new Map(), tools: new Map() };
         turn.outputs.set(requestIndex, output);
       }
       if (event.case === 'requestCommitIndex') {
@@ -258,7 +341,8 @@ export function applyUpdate(turn: Subscription, update: WatchTurnResponse) {
         // Resume, progress, compaction and retries may advance history without
         // a preview marker. The dispatch head already includes those commits.
         if (update.requestBaseCommitIndex > output.base) output.base = update.requestBaseCommitIndex;
-        output.text.set(outputIndex, (output.text.get(outputIndex) ?? '') + event.value);
+        const target = event.case === 'reasoningDelta' ? output.reasoning : output.text;
+        target.set(outputIndex, (target.get(outputIndex) ?? '') + event.value);
         phase = 'streaming';
       }
       break;
@@ -299,60 +383,116 @@ function replayHead(head: ConversationView, messageId: string) {
   return through;
 }
 
-export function transcript(rows: ChatRow[], head: ConversationView | null | undefined, live: LiveTurn | null) {
-  if (!live && !head?.pending.length) return rows;
-  const pending = new Map(head?.pending.map((user) => [user.messageId, user]));
-  const queued = live && pending.has(live.messageId);
+type PreviewGate = { through: bigint; replay: bigint; hideUncommitted: boolean };
+
+type LiveEvidence = {
+  pending: Map<string, ChatUserMessage>;
+  livePending: boolean;
+  gate?: PreviewGate;
+  showNotice: boolean;
+};
+
+const emptyPending = new Map<string, ChatUserMessage>();
+const emptyEvidence: LiveEvidence = { pending: emptyPending, livePending: false, showNotice: false };
+
+function visiblePreviewRow(row: LiveItem, gate: PreviewGate) {
+  if (row.commitIndex !== undefined) return row.commitIndex > gate.through;
+  return !gate.hideUncommitted && gate.replay <= row.through;
+}
+
+function deriveLiveEvidence(
+  saved: SavedRows,
+  head: ConversationView | null | undefined,
+  liveMessageId: string | undefined,
+  liveUser: ChatUserMessage | undefined,
+  liveFailure: string | undefined,
+): LiveEvidence {
+  if (!liveMessageId && !head?.pending.length) return emptyEvidence;
+  const pending = head?.pending.length
+    ? new Map(head.pending.map((user) => [user.messageId, user]))
+    : new Map<string, ChatUserMessage>();
+  const queued = !!liveMessageId && pending.has(liveMessageId);
   // A paged head can omit the original user row while the subscription is
   // still running. A receipt also retires an echo before the queue catches up.
-  if (live?.user && !pending.has(live.messageId) && !(head?.nextBefore && head.activeMessageId === live.messageId)) {
-    pending.set(live.messageId, live.user);
+  if (liveMessageId && liveUser && !queued && !(head?.nextBefore && head.activeMessageId === liveMessageId)) {
+    pending.set(liveMessageId, liveUser);
   }
-  for (const id of head?.recordedMessageIds ?? []) pending.delete(id);
-  const tools = new Map<string, number>();
-  let anchor = -1;
-  rows.forEach(({ content }, index) => {
-    if (content.case === 'tool') tools.set(content.value.instanceId, index);
-    if (content.case !== 'user') return;
-    pending.delete(content.value.messageId);
-    if (content.value.messageId === live?.messageId) anchor = index;
-  });
-  const items = [...rows];
+  if (pending.size) {
+    const recorded = head?.recordedMessageIds.length ? new Set(head.recordedMessageIds) : undefined;
+    for (const id of pending.keys()) {
+      if (recorded?.has(id) || saved.users.has(id)) pending.delete(id);
+    }
+  }
+  const livePending = !!liveMessageId && pending.has(liveMessageId);
   // The fixed head covers entire commit groups, including invisible items,
   // folded work and earlier pages. An outcome does not close the subscription.
-  function appendPreview(turn: LiveTurn) {
-    const through = head?.headCommitIndex ?? 0n;
-    const replay = head && !(queued && pending.has(turn.messageId)) ? replayHead(head, turn.messageId) : 0n;
+  const gate =
+    liveMessageId && (livePending || activeMessage(head) === liveMessageId)
+      ? {
+          through: head?.headCommitIndex ?? 0n,
+          replay: head && !(queued && livePending) ? replayHead(head, liveMessageId) : 0n,
+          hideUncommitted: liveFailure !== undefined,
+        }
+      : undefined;
+  const anchor = liveMessageId ? (saved.users.get(liveMessageId) ?? -1) : -1;
+  const showNotice = !!liveFailure && (saved.notices.get(liveFailure) ?? -1) <= anchor;
+  if (!pending.size && !gate && !showNotice) return emptyEvidence;
+  return { pending: pending.size ? pending : emptyPending, livePending, gate, showNotice };
+}
+
+function stableRows(saved: SavedRows, evidence: LiveEvidence, liveTools: LiveItem[]): ChatRow[] {
+  const { gate } = evidence;
+  if (!gate || !liveTools.length) return saved.rows;
+  let next: ChatRow[] | undefined;
+  for (const row of liveTools) {
+    if (row.content.case !== 'tool' || !row.content.value.resultJson || !visiblePreviewRow(row, gate)) continue;
+    const index = saved.tools.get(row.content.value.instanceId);
+    if (index === undefined || saved.rows[index].key !== row.key) continue;
+    if (!next) next = saved.rows.slice();
+    next[index] = row;
+  }
+  return next ?? saved.rows;
+}
+
+function tailRows(saved: SavedRows, evidence: LiveEvidence, live: LiveTurn | null): ChatRow[] {
+  const { pending, livePending, gate, showNotice } = evidence;
+  if (!pending.size && !(live && gate) && !showNotice) return emptyRows;
+  const items: ChatRow[] = [];
+  let tailTools: Map<string, number> | undefined;
+  function appendPreview(turn: LiveTurn, previewGate: PreviewGate) {
     for (const row of turn.items) {
-      if (row.commitIndex !== undefined) {
-        if (row.commitIndex <= through) continue;
-      } else if (turn.failureNotice !== undefined || replay > row.through) continue;
+      if (!visiblePreviewRow(row, previewGate)) continue;
       if (row.content.case === 'tool') {
-        const index = tools.get(row.content.value.instanceId);
-        if (index !== undefined) {
-          if (row.content.value.resultJson && items[index].key === row.key) items[index] = row;
+        const id = row.content.value.instanceId;
+        if (saved.tools.has(id)) continue;
+        const tailIndex = tailTools?.get(id);
+        if (tailIndex !== undefined) {
+          if (row.content.value.resultJson && items[tailIndex].key === row.key) items[tailIndex] = row;
           continue;
         }
-        tools.set(row.content.value.instanceId, items.length);
+        (tailTools ??= new Map()).set(id, items.length);
       }
       items.push(row);
     }
   }
-  if (live && !pending.has(live.messageId) && activeMessage(head) === live.messageId) appendPreview(live);
+  if (live && gate && !livePending) appendPreview(live, gate);
   for (const [messageId, user] of pending) {
     items.push({ key: `user:${messageId}`, content: { case: 'user', value: user } });
-    if (live?.messageId === messageId) appendPreview(live);
+    if (live && gate && live.messageId === messageId) appendPreview(live, gate);
   }
-  if (
-    live?.failureNotice &&
-    !rows.some(
-      ({ content }, index) =>
-        index > anchor && content.case === 'failureNotice' && content.value === live.failureNotice,
-    )
-  ) {
+  if (live?.failureNotice && showNotice) {
     items.push({ key: `notice:${live.messageId}`, content: { case: 'failureNotice', value: live.failureNotice } });
   }
-  return items;
+  return items.length ? items : emptyRows;
+}
+
+export function transcript(rows: ChatRow[], head: ConversationView | null | undefined, live: LiveTurn | null) {
+  if (!live && !head?.pending.length) return rows;
+  const saved = indexSavedRows(rows);
+  const evidence = deriveLiveEvidence(saved, head, live?.messageId, live?.user, live?.failureNotice);
+  const stable = stableRows(saved, evidence, live?.tools ?? emptyLiveItems);
+  const tail = tailRows(saved, evidence, live);
+  return tail.length ? [...stable, ...tail] : stable;
 }
 
 export type SubmissionResult =
@@ -432,11 +572,14 @@ export function useChatTurn(
   const historyOnly = useRef('');
   const [live, setLive] = useState<LiveTurn | null>(null);
   const [draft, setText] = useState(() => drafts.get(conversationId)?.draft ?? '');
+  const [sentVersion, setSentVersion] = useState(0);
   const { queryKey, reload, missing, ...chatHistory } = useChatHistory(session, active, directoryItem, () =>
     drafts.get(conversationId)?.unconfirmed.map(({ messageId }) => messageId),
   );
   const { history } = chatHistory;
-  const saved = history.data;
+  const revoked =
+    chatHistory.accessLost || (!!history.data && history.data.revertClock < (chatHistory.revisionFloor ?? 0n));
+  const saved = revoked ? undefined : history.data;
   const watchId = activeMessage(saved);
   const pendingControl = receipts.find((entry) => !entry.result || entry.result.status === 'unconfirmed');
   const unconfirmed = pendingControl?.result?.status === 'unconfirmed';
@@ -449,8 +592,21 @@ export function useChatTurn(
   const ownerlessTurn = !!saved?.turnOpen && !watchId && !pendingControl && !live?.configuring;
   const systemTurn = ownerlessTurn && !!saved.phase && saved.phase !== 'failed' && saved.turnClock > 0n;
   const unknownTurn = ownerlessTurn && !systemTurn;
-  const rows = useMemo(() => savedRows(saved?.items), [saved?.items]);
-  const items = useMemo(() => transcript(rows, saved, live), [live, rows, saved]);
+  const indexed = useMemo(() => indexSavedRows(savedRows(saved?.items)), [saved?.items]);
+  const liveMessageId = live?.messageId;
+  const liveUser = live?.user;
+  const liveFailure = live?.failureNotice;
+  const liveTools = live?.tools ?? emptyLiveItems;
+  const evidence = useMemo(
+    () => deriveLiveEvidence(indexed, saved, liveMessageId, liveUser, liveFailure),
+    [indexed, liveFailure, liveMessageId, liveUser, saved],
+  );
+  const stableItems = useMemo(() => stableRows(indexed, evidence, liveTools), [evidence, indexed, liveTools]);
+  const tailItems = useMemo(() => tailRows(indexed, evidence, live), [evidence, indexed, live]);
+  const readItems = useMemo(() => {
+    let merged: ChatRow[] | undefined;
+    return () => (tailItems.length ? (merged ??= [...stableItems, ...tailItems]) : stableItems);
+  }, [stableItems, tailItems]);
   // Write through before starting either request. Switching can unmount the composer
   // before React renders the cleared input or the transport returns a receipt.
   const storeInput = useCallback(
@@ -617,10 +773,10 @@ export function useChatTurn(
   });
   const phase = live?.phase;
   useEffect(() => {
-    if (!history.isSuccess || history.fetchStatus !== 'idle') return;
+    if (revoked || !history.isSuccess || history.fetchStatus !== 'idle') return;
     if (phase === 'retained') resumeReadback();
     else if ((controlId || watchId) && !phase) attach();
-  }, [history.isSuccess, history.fetchStatus, watchId, controlId, phase]);
+  }, [revoked, history.isSuccess, history.fetchStatus, watchId, controlId, phase]);
 
   // The query can advance between rendering a choice and acting on it.
   function matchesHistory(intent: 'submit' | 'recover') {
@@ -732,7 +888,7 @@ export function useChatTurn(
     },
   });
 
-  const stopId = watchId || (live?.accepted && live.phase !== 'syncing' ? live.messageId : '');
+  const stopId = revoked ? '' : watchId || (live?.accepted && live.phase !== 'syncing' ? live.messageId : '');
   const stopTarget: StopTarget | null = stopId
     ? { kind: 'message', key: `msg:${stopId}`, messageId: stopId }
     : !live && !submission.isPending && (waitingTurn || systemTurn) && saved && saved.turnClock > 0n
@@ -797,6 +953,7 @@ export function useChatTurn(
     stop.mutate(stopTarget);
   }
   const busy =
+    revoked ||
     stopping ||
     submission.isPending ||
     !!pendingControl ||
@@ -837,6 +994,7 @@ export function useChatTurn(
     if (configuring) storeId(controlKey, messageId);
     else {
       if (!saved) rejectFirst = onFirstSend(draft.trim());
+      setSentVersion((version) => version + 1);
       const pending = drafts.get(conversationId)?.unconfirmed ?? [];
       saveInput({ draft: '', unconfirmed: [...pending, { messageId, draft }] });
       if (saved && !append) rememberSession(session);
@@ -919,7 +1077,12 @@ export function useChatTurn(
       submission.isPending &&
       submission.variables.action.case === 'input' &&
       submission.variables.messageId !== live?.messageId,
-    items,
+    stableItems,
+    tailItems,
+    sentVersion,
+    get items(): ChatRow[] {
+      return readItems();
+    },
     live,
     busy,
     missing: (missing && !live) || failedStart,

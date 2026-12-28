@@ -58,7 +58,11 @@ function roundTrip(schema, value) {
 }
 
 test("only the customer stream service carries turn output and conversation subscriptions", () => {
-  for (const service of [customerSdk.AgentChatService, customerSdk.AgentObservationService]) {
+  for (const service of [
+    customerSdk.AgentChatService,
+    customerSdk.AgentObservationService,
+    customerSdk.AgentScheduleService,
+  ]) {
     for (const method of Object.values(service.method)) {
       assert.equal(method.methodKind, "unary", method.name);
     }
@@ -533,6 +537,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "AccountService",
     "AgentChatService",
     "AgentObservationService",
+    "AgentScheduleService",
     "AgentStreamService",
     "AuthService",
     "CredentialService",
@@ -552,6 +557,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
       "memoh.iam.v1.AccountService",
       "memoh.agentsession.v1.AgentChatService",
       "memoh.agentsession.v1.AgentObservationService",
+      "memoh.agentsession.v1.AgentScheduleService",
       "memoh.agentsession.v1.AgentStreamService",
       "memoh.iam.v1.AuthService",
       "memoh.iam.v1.CredentialService",

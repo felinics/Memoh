@@ -122,7 +122,8 @@ describe('chat preview boundaries', () => {
         { content: { case: 'tool', value: call } },
       ],
     });
-    expect(pending.map((row) => row.key)).toEqual(['6:0', 'tool:call', 'reply:owner:2:0']);
+    expect(pending.map((row) => row.key)).toEqual(['group:6:0', 'tool:call', 'reply:owner:2:0']);
+    expect(pending[0].pos).toMatchObject({ commitIndex: 6n, partIndex: 0 });
     expect(pending[1].content.value).toMatchObject({ instanceId: 'call', resultJson: '{}' });
     expect(read(10n).map((row) => row.content.value)).toEqual(['after tool']);
   });

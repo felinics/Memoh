@@ -25,6 +25,7 @@ import {
 } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { observationClient } from '#shared/api/clients';
+import { isTenantAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { portalTransport, TENANT_ID_HEADER } from '#shared/api/transport';
 import { getActiveTenantId, getActiveTenantUserId } from '#shared/session/tenantStore';
@@ -249,12 +250,20 @@ export async function readForTenant<T>(
 }
 
 type Page = GetConversationResponse & { state: ConversationState };
-type WindowRead = { session: ChatSession; signal: AbortSignal; passive?: boolean };
+type WindowRead = {
+  session: ChatSession;
+  signal: AbortSignal;
+  passive?: boolean;
+  onClockConflict?: (revertClock: bigint) => void;
+};
 
 async function page(
   read: WindowRead,
   selection: Partial<
-    Pick<GetConversationRequest, 'before' | 'expectedRevertClock' | 'knownHeadCommitIndex' | 'checkMessageIds'>
+    Pick<
+      GetConversationRequest,
+      'before' | 'expectedRevertClock' | 'knownHeadCommitIndex' | 'checkMessageIds' | 'includeOpenWork'
+    >
   >,
 ): Promise<Page> {
   const { session, signal, passive } = read;
@@ -264,7 +273,16 @@ async function page(
       { ...selection, conversationId: session.conversationId },
       passive ? withPassiveSessionActivity(options) : options,
     ),
-  );
+  ).catch((error: unknown) => {
+    if (
+      !signal.aborted &&
+      selection.expectedRevertClock !== undefined &&
+      parseApiError(error).code === 'agentcore.clock_conflict'
+    ) {
+      read.onClockConflict?.(selection.expectedRevertClock);
+    }
+    throw error;
+  });
   const { state } = result;
   if (state?.conversationId !== session.conversationId) throw new Error('Invalid conversation state');
   if (before && (result.unchanged || (result.nextBefore && !earlier(result.nextBefore, before)))) {
@@ -299,13 +317,16 @@ async function latest(
   saved: Conversation | undefined,
   completedClock?: bigint,
   checkMessageIds?: string[],
+  minRevision?: () => bigint | undefined,
 ): Promise<Conversation> {
   let head: Page;
+  const initialFloor = minRevision?.() ?? 0n;
   try {
     head = await page(read, {
       expectedRevertClock: saved?.revertClock,
       knownHeadCommitIndex: saved?.headCommitIndex,
       checkMessageIds,
+      includeOpenWork: true,
     });
   } catch (error) {
     const code = parseApiError(error).code;
@@ -314,11 +335,22 @@ async function latest(
       return null;
     if (!saved || code !== 'agentcore.clock_conflict') throw error;
     // A revert invalidates both the cursor and the conditional head.
-    head = await page(read, { checkMessageIds });
+    head = await page(read, { checkMessageIds, includeOpenWork: true });
   }
 
+  // A subscription can establish a newer revision while Open is in flight.
+  // Share one replacement with the waiting observer, not an unbounded retry.
+  const afterRead = minRevision?.() ?? 0n;
+  if (afterRead > initialFloor && head.state.revertClock < afterRead) {
+    head = await page({ ...read, passive: true }, { checkMessageIds, includeOpenWork: true });
+  }
   const { state, recordedMessageIds } = head;
-  if ((saved && behind(state, saved)) || state.turnClock < (completedClock ?? 0n)) {
+  const floor = minRevision?.();
+  if (
+    (saved && behind(state, saved)) ||
+    (floor !== undefined && state.revertClock < floor) ||
+    state.turnClock < (completedClock ?? 0n)
+  ) {
     throw new Error('Conversation not yet available');
   }
   if (!head.unchanged) return project(state, head);
@@ -333,9 +365,14 @@ function isView(value: unknown): value is ConversationView {
 // The stream owns any replacement received while a page was in flight. Merge
 // at cache publication, not when the request resolves: an older page or an
 // observation can still arrive between those two events.
-function publish(base: unknown, incoming: unknown, observed?: ConversationState) {
+function publish(base: unknown, incoming: unknown, observed?: ConversationState, revisionFloor?: bigint) {
   if (!isView(incoming)) return incoming;
-  if (observed && observed.revertClock > incoming.revertClock) return base ?? null;
+  if (
+    (observed && observed.revertClock > incoming.revertClock) ||
+    (revisionFloor !== undefined && incoming.revertClock < revisionFloor)
+  ) {
+    return base ?? null;
+  }
   const current =
     observed && sameHead(observed, incoming) && observed.turnClock >= incoming.turnClock
       ? project(observed, incoming)
@@ -372,6 +409,7 @@ type Refresh = 'manual' | 'background' | 'observe';
 
 type RefreshSlot = {
   queryKey: QueryKey;
+  revisionFloor?: bigint;
   observed?: ConversationState;
   window?: ConversationView;
   checking?: StateCheck;
@@ -386,6 +424,19 @@ type RefreshSlot = {
 };
 
 class ObservationEnded extends Error {}
+
+export function isAccessLostError(error: unknown) {
+  const { status, kind } = parseApiError(error);
+  return (
+    isUnauthenticatedError(error) || isTenantAccessRevokedError(error) || status === 403 || kind === 'permission_denied'
+  );
+}
+
+export function isReturnWithdrawalError(error: unknown) {
+  const { status, kind, code } = parseApiError(error);
+  if (status === 401 || isAccessLostError(error)) return true;
+  return (status === 404 || kind === 'not_found') && status !== 501 && code !== 'rpc.unimplemented';
+}
 
 function terminalRead({ kind, status }: ReturnType<typeof parseApiError>) {
   return kind !== 'rate_limited' && status >= 400 && status < 500 && status !== 408;
@@ -436,6 +487,52 @@ export function useChatHistory(
   const cached = () => client.getQueryData<Conversation>(queryKey);
   const listed = !!session.listed;
   const [reconnecting, setReconnecting] = useState<QueryKey>();
+  const [floor, setFloor] = useState<{ queryKey: QueryKey; value: bigint }>();
+  const revisionFloor = floor?.queryKey === queryKey ? floor.value : undefined;
+  const [denied, setDenied] = useState<QueryKey>();
+  function onAccessLost() {
+    if (binding() && currentTenant(session)) setDenied(queryKey);
+  }
+
+  function staleRevision(slot: RefreshSlot, revertClock: bigint) {
+    return (
+      (slot.observed !== undefined && slot.observed.revertClock > revertClock) ||
+      (slot.revisionFloor !== undefined && revertClock < slot.revisionFloor)
+    );
+  }
+
+  function raiseFloor(slot: RefreshSlot, next: bigint) {
+    if (slot !== binding() || !currentTenant(session)) return false;
+    if (slot.revisionFloor !== undefined && next <= slot.revisionFloor) return false;
+    slot.revisionFloor = next;
+    setFloor((current) =>
+      current?.queryKey === slot.queryKey && current.value >= next ? current : { queryKey: slot.queryKey, value: next },
+    );
+    return true;
+  }
+
+  function raiseIfHigher(
+    slot: RefreshSlot,
+    revertClock: bigint,
+    ...known: (Pick<Clocks, 'revertClock'> | undefined)[]
+  ) {
+    const max = known.reduce<bigint | undefined>(
+      (current, entry) =>
+        entry && (current === undefined || entry.revertClock > current) ? entry.revertClock : current,
+      slot.revisionFloor,
+    );
+    if (max !== undefined ? revertClock > max : revertClock > 0n) raiseFloor(slot, revertClock);
+  }
+
+  function hasLostAccess() {
+    const historyState = client.getQueryState(queryKey);
+    const observeState = client.getQueryState([...queryKey, 'observe']);
+    return (
+      denied === queryKey ||
+      (historyState?.status === 'error' && isReturnWithdrawalError(historyState.error)) ||
+      (observeState?.status === 'error' && isReturnWithdrawalError(observeState.error))
+    );
+  }
 
   // A check covers only conflicts known at its start. The other reader can
   // publish meanwhile, or require one fresh sample behind the active request.
@@ -504,12 +601,21 @@ export function useChatHistory(
       const reading = { atStart, signal, publishing: false };
       slot.reading = reading;
       const base = cached();
-      const changed = base && atStart && atStart.revertClock > base.revertClock;
+      const changed =
+        base &&
+        ((atStart && atStart.revertClock > base.revertClock) ||
+          (slot.revisionFloor !== undefined && base.revertClock < slot.revisionFloor));
       const view = await latest(
-        { session, signal, passive: activity.passive(signal) },
+        {
+          session,
+          signal,
+          passive: activity.passive(signal),
+          onClockConflict: (rev) => raiseFloor(slot, rev + 1n),
+        },
         changed ? undefined : base,
         pending.current?.completedClock,
         unconfirmedIds?.(),
+        () => slot.revisionFloor,
       );
       signal.throwIfAborted();
       if (!view || slot !== binding() || !currentTenant(session)) return view;
@@ -517,7 +623,12 @@ export function useChatHistory(
       const during = slot.observed;
       if (during && during !== atStart && needsStateCheck(during, view)) {
         await checkState(slot, signal, 'window', (state) => {
-          if (!behind(state, view) && (!slot.observed || !behind(state, slot.observed))) {
+          if (
+            !staleRevision(slot, state.revertClock) &&
+            !behind(state, view) &&
+            (!slot.observed || !behind(state, slot.observed))
+          ) {
+            raiseIfHigher(slot, state.revertClock, slot.observed, view);
             slot.observed = keepStop(state, slot.observed);
             if (!sameHead(state, view)) void reload('observe');
           }
@@ -528,7 +639,12 @@ export function useChatHistory(
     },
     structuralSharing: (previous, incoming) => {
       const slot = binding();
-      return publish(previous, incoming, slot?.observed !== slot?.reading?.atStart ? slot?.observed : undefined);
+      return publish(
+        previous,
+        incoming,
+        slot?.observed !== slot?.reading?.atStart ? slot?.observed : undefined,
+        slot?.revisionFloor,
+      );
     },
     enabled: (query) => (resume && draft !== queryKey) || listed || !!query.state.data,
     retry: retryHistory,
@@ -598,9 +714,22 @@ export function useChatHistory(
       if (reading !== slot.reading) return result.fetchStatus === 'idle' ? result : read();
       if (result.isError) return result;
       if (reading.demand) return start(reading.demand);
-      return !result.data || (slot.observed && behind(result.data, slot.observed)) ? start('observe') : result;
+      return !result.data ||
+        staleRevision(slot, result.data.revertClock) ||
+        (slot.observed && behind(result.data, slot.observed))
+        ? start('observe')
+        : result;
     });
     return reading.trailing;
+  }
+
+  function onWorkConflict(rev: bigint) {
+    const slot = binding();
+    if (!slot || !currentTenant(session)) return;
+    if (!raiseFloor(slot, rev + 1n) || hasLostAccess()) return;
+    if (!cached() && !slot.observed && !listed && (!resume || draft === queryKey)) return;
+    void client.cancelQueries({ queryKey: [...queryKey, 'older'] });
+    void history.refetch({ cancelRefetch: true });
   }
 
   const observation = useQuery({
@@ -627,15 +756,20 @@ export function useChatHistory(
             const query = client.getQueryState<Conversation>(queryKey);
             const base = query?.data;
             const previous = slot.observed;
-            if ((base && behind(state, base)) || (previous && behind(state, previous))) {
-              if (previous) slot.observed = keepStop(previous, state);
-              if (base && query?.status === 'success') {
+            if (
+              staleRevision(slot, state.revertClock) ||
+              (base && behind(state, base)) ||
+              (previous && behind(state, previous))
+            ) {
+              if (previous && state.revertClock === previous.revertClock) slot.observed = keepStop(previous, state);
+              if (base && query?.status === 'success' && state.revertClock === base.revertClock) {
                 const stopped = keepStop(base, state);
                 if (stopped !== base) client.setQueryData(queryKey, stopped);
               }
               return;
             }
             state = keepStop(state, base, previous);
+            raiseIfHigher(slot, state.revertClock, base ?? undefined, previous, slot.window);
             slot.observed = state;
             // A manual retry keeps the prior error until its data arrives.
             if (!query || (query.status === 'error' && query.fetchStatus === 'idle')) return;
@@ -698,9 +832,14 @@ export function useChatHistory(
     retry: retryHistory,
     retryDelay: apiRetryDelay,
     queryFn: async ({ signal }) => {
-      if (!before || revision === undefined) return null;
+      const slot = binding();
+      if (!slot || !before || revision === undefined) return null;
       try {
-        const { state, items, nextBefore } = await page({ session, signal }, { expectedRevertClock: revision, before });
+        const { state, items, nextBefore } = await page(
+          { session, signal, onClockConflict: (rev) => raiseFloor(slot, rev + 1n) },
+          { expectedRevertClock: revision, before },
+        );
+        if (state.revertClock > revision) raiseFloor(slot, state.revertClock);
         return state.revertClock === revision ? { items, nextBefore, headCommitIndex: state.headCommitIndex } : null;
       } catch (error) {
         if (parseApiError(error).code === 'agentcore.clock_conflict') return null;
@@ -712,23 +851,25 @@ export function useChatHistory(
   async function loadOlder() {
     const slot = binding();
     if (!before || !slot || revision === undefined || older.fetchStatus !== 'idle' || !currentTenant(session)) return;
-    if (slot.observed && slot.observed.revertClock > revision) return;
+    if (staleRevision(slot, revision)) return;
+    const reading = slot.reading;
     const result = await older.refetch({ cancelRefetch: false });
-    if (
-      slot !== active.current ||
-      (slot.observed && slot.observed.revertClock > revision) ||
-      !result.isSuccess ||
-      !currentTenant(session) ||
-      client.getQueryState(queryKey)?.status !== 'success'
-    )
-      return;
+    if (slot !== active.current || !result.isSuccess || !currentTenant(session) || hasLostAccess()) return;
     const previous = result.data;
     if (!previous) {
-      if (cached()?.revertClock === revision) await reload();
+      if (slot.observed && slot.observed.revertClock > revision) return;
+      if (
+        cached()?.revertClock === revision &&
+        (slot.reading === reading || client.getQueryState(queryKey)?.fetchStatus === 'idle')
+      ) {
+        await history.refetch({ cancelRefetch: true });
+      }
       return;
     }
+    if (staleRevision(slot, revision) || client.getQueryState(queryKey)?.status !== 'success') return;
     client.setQueryData<Conversation>(queryKey, (current) => {
       if (!current || current.revertClock !== revision) return undefined;
+      if (slot.revisionFloor !== undefined && current.revertClock < slot.revisionFloor) return undefined;
       // A poll can replace the protobuf object without moving the page boundary.
       const boundary = current.nextBefore;
       if (boundary?.commitIndex !== before.commitIndex || boundary.partIndex !== before.partIndex) return undefined;
@@ -736,11 +877,21 @@ export function useChatHistory(
     });
   }
 
+  const accessLost =
+    denied === queryKey ||
+    (older.isError && isReturnWithdrawalError(older.error)) ||
+    (history.isError && isReturnWithdrawalError(history.error)) ||
+    (observation.isError && isReturnWithdrawalError(observation.error));
+
   return {
     history,
     missing: resume && !listed && absent && history.isFetchedAfterMount,
+    accessLost,
+    onAccessLost,
+    revisionFloor,
     older,
     onOlder: before && !history.isError ? loadOlder : undefined,
+    onWorkConflict,
     queryKey,
     observation,
     reconnecting:

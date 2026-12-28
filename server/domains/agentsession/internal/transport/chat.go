@@ -221,6 +221,7 @@ func (h *ChatHandler) GetConversation(
 		Before:               fromChatPosition(req.GetBefore()),
 		ExpectedRevertClock:  req.ExpectedRevertClock,
 		KnownHeadCommitIndex: req.KnownHeadCommitIndex,
+		IncludeOpenWork:      req.GetIncludeOpenWork(),
 	})
 	if err != nil {
 		return nil, err
@@ -253,18 +254,13 @@ func (h *ChatHandler) GetChatWork(
 		ExpectedRevertClock: req.GetExpectedRevertClock(),
 		First:               fromChatPosition(req.GetFirst()),
 		Last:                fromChatPosition(req.GetLast()),
+		Segmented:           req.GetSegmented(),
+		Before:              fromChatPosition(req.GetBefore()),
 	})
 	if err != nil {
 		return nil, err
 	}
-	items, err := toChatItems(page.Items)
-	if err != nil {
-		return nil, err
-	}
-	return &agentsessionv1.GetChatWorkResponse{
-		Items:     items,
-		NextFirst: toChatPosition(page.NextFirst),
-	}, nil
+	return toChatWorkPage(page)
 }
 
 func fromChatPosition(pos *agentsessionv1.ChatPosition) *public.CommitPos {
@@ -285,39 +281,85 @@ func toChatUserMessage(message sessionoperator.UserMessage) *agentsessionv1.Chat
 	return &agentsessionv1.ChatUserMessage{MessageId: message.MessageID, Text: message.Text}
 }
 
+func toChatWorkPage(page sessionoperator.WorkPage) (*agentsessionv1.GetChatWorkResponse, error) {
+	items, err := toChatItems(page.Items)
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.GetChatWorkResponse{
+		Items:      items,
+		NextFirst:  toChatPosition(page.NextFirst),
+		Segmented:  page.Segmented,
+		NextBefore: toChatPosition(page.NextBefore),
+	}, nil
+}
+
+func toChatWorkGroup(group sessionoperator.WorkGroup) (*agentsessionv1.ChatWorkGroup, error) {
+	var openPage *agentsessionv1.GetChatWorkResponse
+	if group.OpenPage != nil {
+		page, err := toChatWorkPage(*group.OpenPage)
+		if err != nil {
+			return nil, err
+		}
+		openPage = page
+	}
+	return &agentsessionv1.ChatWorkGroup{
+		First:          toChatPosition(group.First),
+		Last:           toChatPosition(group.Last),
+		ToolCount:      group.ToolCount,
+		ProgressCount:  group.ProgressCount,
+		ReasoningCount: group.ReasoningCount,
+		OpenPage:       openPage,
+	}, nil
+}
+
 func toChatItems(items []sessionoperator.Item) ([]*agentsessionv1.ChatItem, error) {
 	rows := make([]*agentsessionv1.ChatItem, 0, len(items))
 	for _, item := range items {
-		out := &agentsessionv1.ChatItem{Pos: toChatPosition(item.Pos)}
-		switch content := item.Content.(type) {
-		case sessionoperator.UserMessage:
-			out.Content = &agentsessionv1.ChatItem_User{User: toChatUserMessage(content)}
-		case sessionoperator.Commentary:
-			out.Content = &agentsessionv1.ChatItem_Commentary{Commentary: string(content)}
-		case sessionoperator.FinalText:
-			out.Content = &agentsessionv1.ChatItem_FinalText{FinalText: string(content)}
-		case sessionoperator.Tool:
-			out.Content = &agentsessionv1.ChatItem_Tool{Tool: toChatTool(content)}
-		case sessionoperator.Progress:
-			out.Content = &agentsessionv1.ChatItem_Progress{Progress: string(content)}
-		case sessionoperator.ReasoningText:
-			out.Content = &agentsessionv1.ChatItem_ReasoningText{ReasoningText: string(content)}
-		case sessionoperator.FailureNotice:
-			out.Content = &agentsessionv1.ChatItem_FailureNotice{FailureNotice: string(content)}
-		case sessionoperator.Outcome:
-			out.Content = &agentsessionv1.ChatItem_Outcome{Outcome: toChatOutcome(content)}
-		case sessionoperator.WorkGroup:
-			out.Content = &agentsessionv1.ChatItem_Work{Work: &agentsessionv1.ChatWorkGroup{
-				First: toChatPosition(content.First), Last: toChatPosition(content.Last),
-				ToolCount: content.ToolCount, ProgressCount: content.ProgressCount,
-				ReasoningCount: content.ReasoningCount,
-			}}
-		default:
-			return nil, apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat history content")
+		out, err := toChatItem(item)
+		if err != nil {
+			return nil, err
+		}
+		if item.ProgressWork != nil {
+			out.ProgressWork, err = toChatWorkGroup(*item.ProgressWork)
+			if err != nil {
+				return nil, err
+			}
 		}
 		rows = append(rows, out)
 	}
 	return rows, nil
+}
+
+func toChatItem(item sessionoperator.Item) (*agentsessionv1.ChatItem, error) {
+	out := &agentsessionv1.ChatItem{Pos: toChatPosition(item.Pos)}
+	switch content := item.Content.(type) {
+	case sessionoperator.UserMessage:
+		out.Content = &agentsessionv1.ChatItem_User{User: toChatUserMessage(content)}
+	case sessionoperator.Commentary:
+		out.Content = &agentsessionv1.ChatItem_Commentary{Commentary: string(content)}
+	case sessionoperator.FinalText:
+		out.Content = &agentsessionv1.ChatItem_FinalText{FinalText: string(content)}
+	case sessionoperator.Tool:
+		out.Content = &agentsessionv1.ChatItem_Tool{Tool: toChatTool(content)}
+	case sessionoperator.Progress:
+		out.Content = &agentsessionv1.ChatItem_Progress{Progress: string(content)}
+	case sessionoperator.ReasoningText:
+		out.Content = &agentsessionv1.ChatItem_ReasoningText{ReasoningText: string(content)}
+	case sessionoperator.FailureNotice:
+		out.Content = &agentsessionv1.ChatItem_FailureNotice{FailureNotice: string(content)}
+	case sessionoperator.Outcome:
+		out.Content = &agentsessionv1.ChatItem_Outcome{Outcome: toChatOutcome(content)}
+	case sessionoperator.WorkGroup:
+		work, err := toChatWorkGroup(content)
+		if err != nil {
+			return nil, err
+		}
+		out.Content = &agentsessionv1.ChatItem_Work{Work: work}
+	default:
+		return nil, apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat history content")
+	}
+	return out, nil
 }
 
 func toChatOutcome(outcome sessionoperator.Outcome) agentsessionv1.ChatOutcome {

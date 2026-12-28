@@ -850,3 +850,380 @@ it.each([true, false])('wait projection: same-clock directory freshness (waiting
   await waitFor(() => expect(client.getQueryState(key)?.isInvalidated).toBe(true));
   expect(client.getQueryState(other)?.isInvalidated).toBe(false);
 });
+
+function clockConflict() {
+  return parseApiError({ status: 409, code: 'agentcore.clock_conflict', kind: 'conflict' });
+}
+
+it('requests open work only on latest window reads and excludes older and recursive pages', async () => {
+  const read = vi
+    .spyOn(chatClient, 'getConversation')
+    .mockResolvedValueOnce(snapshot(5n, {}, { items: [], nextBefore: { commitIndex: 5n } }))
+    .mockResolvedValueOnce(snapshot(5n, {}, { items: rows(4n), nextBefore: { commitIndex: 4n } }))
+    .mockRejectedValueOnce(clockConflict())
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 1n }, { items: rows(5n), nextBefore: { commitIndex: 4n } }))
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 1n }, { items: [], nextBefore: { commitIndex: 3n } }))
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 1n }, { items: rows(2n) }));
+  observe();
+  const { result } = mount();
+  await waitFor(() => expect(result.current.onOlder).toBeDefined());
+  expect(read.mock.calls[0][0].includeOpenWork).toBe(true);
+  expect(read.mock.calls[1][0]).toMatchObject({ before: { commitIndex: 5n }, expectedRevertClock: 0n });
+  expect(read.mock.calls[1][0].includeOpenWork).toBeUndefined();
+  await act(async () => {
+    await result.current.reload();
+  });
+  expect(read.mock.calls[2][0]).toMatchObject({ expectedRevertClock: 0n, includeOpenWork: true });
+  expect(read.mock.calls[3][0].expectedRevertClock).toBeUndefined();
+  expect(read.mock.calls[3][0].includeOpenWork).toBe(true);
+  expect(result.current.revisionFloor).toBe(1n);
+  await act(async () => {
+    await result.current.onOlder?.();
+  });
+  expect(read.mock.calls[4][0]).toMatchObject({ before: { commitIndex: 4n }, expectedRevertClock: 1n });
+  expect(read.mock.calls[4][0].includeOpenWork).toBeUndefined();
+  expect(read.mock.calls[5][0]).toMatchObject({ before: { commitIndex: 3n }, expectedRevertClock: 1n });
+  expect(read.mock.calls[5][0].includeOpenWork).toBeUndefined();
+});
+
+it('replaces an invalidated window even if a newer refresh completed before the old page failed', async () => {
+  const older = deferred<GetConversationResponse>();
+  const initial = snapshot(5n, { revertClock: 0n }, { items: rows(5n), nextBefore: { commitIndex: 4n } });
+  const read = vi
+    .spyOn(chatClient, 'getConversation')
+    .mockResolvedValueOnce(initial)
+    .mockReturnValueOnce(older.promise)
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce(snapshot(3n, { revertClock: 1n }, { items: rows(3n) }));
+  observe();
+  const { result } = mount();
+  await waitFor(() => expect(result.current.onOlder).toBeDefined());
+  const paging = result.current.onOlder?.();
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    await result.current.reload();
+  });
+  await act(async () => {
+    older.reject(clockConflict());
+    await paging;
+  });
+  await waitFor(() => expect(result.current.history.data?.revertClock).toBe(1n));
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(read.mock.calls[3][0].expectedRevertClock).toBeUndefined();
+});
+
+it('publishes a higher revision floor immediately when observation arrives before initial history', async () => {
+  const initial = deferred<GetConversationResponse>();
+  const replacement = deferred<GetConversationResponse>();
+  const read = vi
+    .spyOn(chatClient, 'getConversation')
+    .mockReturnValueOnce(initial.promise)
+    .mockReturnValue(replacement.promise);
+  const first = deferred<State>();
+  observe(first.promise);
+  const { result } = mount();
+  await act(async () => first.resolve({ revertClock: 2n, headCommitIndex: 1n }));
+  await waitFor(() => expect(result.current.revisionFloor).toBe(2n));
+  await act(async () => initial.resolve(snapshot(1n, { revertClock: 0n })));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(result.current.history.isError).toBe(false);
+  expect(result.current.revisionFloor).toBe(2n);
+  expect(result.current.history.data).toBeUndefined();
+  expect(result.current.accessLost).toBe(false);
+  expect(read.mock.calls[1][0].expectedRevertClock).toBeUndefined();
+  expect(read.mock.calls[1][0].includeOpenWork).toBe(true);
+  await act(async () => {
+    replacement.resolve(snapshot(1n, { revertClock: 2n }));
+  });
+  await waitFor(() => expect(result.current.history.data?.revertClock).toBe(2n));
+});
+
+it('publishes a higher revision floor immediately on an observed state check before reload completes', async () => {
+  const nextPage = deferred<GetConversationResponse>();
+  const read = vi
+    .spyOn(chatClient, 'getConversation')
+    .mockResolvedValueOnce(snapshot(2n, { revertClock: 2n }, { items: rows(2n) }))
+    .mockReturnValue(nextPage.promise);
+  const frame = deferred<State>();
+  observe(frame.promise);
+  const check = confirm({ revertClock: 4n, headCommitIndex: 2n });
+  const { result } = mount();
+  await waitFor(() => expect(result.current.history.data?.revertClock).toBe(2n));
+  expect(result.current.revisionFloor).toBeUndefined();
+  await act(async () => frame.resolve({ revertClock: 2n, headCommitIndex: 2n, ...acknowledged }));
+  await waitFor(() => expect(result.current.revisionFloor).toBe(4n));
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[1][0].expectedRevertClock).toBeUndefined();
+  expect(read.mock.calls[1][0].includeOpenWork).toBe(true);
+  await act(async () => nextPage.resolve(snapshot(2n, { revertClock: 4n })));
+  await waitFor(() => expect(result.current.history.data?.revertClock).toBe(4n));
+  expect(result.current.revisionFloor).toBe(4n);
+});
+
+it('raises the revision floor immediately on a window check returning a higher revertClock', async () => {
+  const page = deferred<GetConversationResponse>();
+  const next = deferred<GetConversationResponse>();
+  const read = vi.spyOn(chatClient, 'getConversation').mockReturnValueOnce(page.promise).mockReturnValue(next.promise);
+  const frame = deferred<State>();
+  const stream = observe(frame.promise);
+  const check = confirm({ revertClock: 3n, headCommitIndex: 2n });
+  const { result } = mount();
+  await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
+  await act(async () => frame.resolve({ revertClock: 1n, headCommitIndex: 2n, ...acknowledged }));
+  await act(async () => page.resolve(snapshot(2n, { revertClock: 1n, ...owner })));
+  await waitFor(() => expect(result.current.revisionFloor).toBe(3n));
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls[1][0].expectedRevertClock).toBeUndefined();
+  expect(read.mock.calls[1][0].includeOpenWork).toBe(true);
+  await act(async () => next.resolve(snapshot(2n, { revertClock: 3n })));
+  await waitFor(() => expect(result.current.history.data?.revertClock).toBe(3n));
+  expect(result.current.revisionFloor).toBe(3n);
+});
+
+it('raises revision floor on history, older, and recursive clock conflicts without downgrading from a newer revision', async () => {
+  const older = deferred<GetConversationResponse>();
+  const emptyPage = deferred<GetConversationResponse>();
+  const fallback = deferred<GetConversationResponse>();
+  const read = vi
+    .spyOn(chatClient, 'getConversation')
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 1n }, { items: rows(5n), nextBefore: { commitIndex: 4n } }))
+    .mockReturnValueOnce(older.promise)
+    .mockReturnValueOnce(emptyPage.promise)
+    .mockRejectedValueOnce(clockConflict())
+    .mockReturnValueOnce(fallback.promise);
+  const revised = deferred<State>();
+  observe(revised.promise);
+  const { result } = mount();
+  await waitFor(() => expect(result.current.onOlder).toBeDefined());
+
+  // Newer revision arrives first; a late conflict from rev 1 must not lower floor 4 or trigger another read.
+  const loadingOlder = result.current.onOlder?.();
+  await act(async () => revised.resolve({ revertClock: 4n, headCommitIndex: 2n }));
+  await waitFor(() => expect(result.current.revisionFloor).toBe(4n));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  expect(read.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  await act(async () => {
+    older.reject(clockConflict());
+    await loadingOlder;
+  });
+  expect(result.current.revisionFloor).toBe(4n);
+  act(() => result.current.onWorkConflict(1n));
+  expect(result.current.revisionFloor).toBe(4n);
+  expect(read).toHaveBeenCalledTimes(3);
+
+  // Recursive empty-page conflict at rev 1 on the changed-revision read keeps floor at 4 and fails cleanly.
+  await act(async () =>
+    emptyPage.resolve(snapshot(5n, { revertClock: 1n }, { items: [], nextBefore: { commitIndex: 3n } })),
+  );
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+  expect(read.mock.calls[3][0]).toMatchObject({ expectedRevertClock: 1n, before: { commitIndex: 3n } });
+  await waitFor(() => expect(result.current.history.isError).toBe(true));
+  expect(result.current.revisionFloor).toBe(4n);
+
+  // Manual retry omits expectedRevertClock and recovers cleanly at rev 4.
+  await act(async () => {
+    const retrying = result.current.reload();
+    fallback.resolve(snapshot(2n, { revertClock: 4n }, { items: rows(2n) }));
+    await retrying;
+  });
+  await waitFor(() => expect(result.current.history.data?.revertClock).toBe(4n));
+  expect(read.mock.calls[4][0].expectedRevertClock).toBeUndefined();
+  expect(read.mock.calls[4][0].includeOpenWork).toBe(true);
+  expect(result.current.revisionFloor).toBe(4n);
+});
+
+it('raises floor to conflict revision plus one when a conditional history recursive page hits clock_conflict', async () => {
+  const fallback = deferred<GetConversationResponse>();
+  const read = vi
+    .spyOn(chatClient, 'getConversation')
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 1n }, { items: rows(5n) }))
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 1n }, { items: [], nextBefore: { commitIndex: 3n } }))
+    .mockRejectedValueOnce(clockConflict())
+    .mockReturnValueOnce(fallback.promise);
+  observe();
+  const { result } = mount();
+  await waitFor(() => expect(result.current.history.data?.revertClock).toBe(1n));
+
+  const refreshing = result.current.reload();
+  await waitFor(() => expect(result.current.revisionFloor).toBe(2n));
+  expect(read.mock.calls[2][0]).toMatchObject({ expectedRevertClock: 1n, before: { commitIndex: 3n } });
+  expect(read.mock.calls[2][0].includeOpenWork).toBeUndefined();
+  expect(read.mock.calls[3][0].expectedRevertClock).toBeUndefined();
+  expect(read.mock.calls[3][0].includeOpenWork).toBe(true);
+
+  await act(async () => {
+    fallback.resolve(snapshot(2n, { revertClock: 2n }, { items: rows(2n) }));
+    await refreshing;
+  });
+  await waitFor(() => expect(result.current.history.data?.revertClock).toBe(2n));
+  expect(result.current.revisionFloor).toBe(2n);
+});
+
+it('raises floor on recursive older clock conflict, rejects lagging history responses, and keeps floor on fallback failure', async () => {
+  const read = vi
+    .spyOn(chatClient, 'getConversation')
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 1n }, { items: rows(5n), nextBefore: { commitIndex: 4n } }))
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 1n }, { items: [], nextBefore: { commitIndex: 3n } }))
+    .mockRejectedValueOnce(clockConflict())
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 1n }, { items: rows(5n) }))
+    .mockResolvedValueOnce(snapshot(2n, { revertClock: 2n }, { items: rows(2n) }));
+  observe();
+  const { result } = mount();
+  await waitFor(() => expect(result.current.onOlder).toBeDefined());
+
+  await act(async () => {
+    await result.current.onOlder?.();
+  });
+  await waitFor(() => expect(result.current.history.isError).toBe(true));
+  expect(result.current.revisionFloor).toBe(2n);
+  expect(result.current.history.data?.revertClock).toBe(1n);
+  expect(read.mock.calls[3][0].expectedRevertClock).toBeUndefined();
+  expect(read.mock.calls[3][0].includeOpenWork).toBe(true);
+
+  await act(async () => {
+    await result.current.reload();
+  });
+  await waitFor(() => expect(result.current.history.data?.revertClock).toBe(2n));
+  expect(result.current.revisionFloor).toBe(2n);
+  expect(read).toHaveBeenCalledTimes(5);
+});
+
+it('coalesces onWorkConflict with reload, ignores stale observations, and keeps floor without looping on failure', async () => {
+  const older = deferred<GetConversationResponse>();
+  const staleHead = deferred<GetConversationResponse>();
+  const reread = deferred<GetConversationResponse>();
+  const read = vi
+    .spyOn(chatClient, 'getConversation')
+    .mockResolvedValueOnce(snapshot(5n, { revertClock: 0n }, { items: rows(5n), nextBefore: { commitIndex: 4n } }))
+    .mockReturnValueOnce(older.promise)
+    .mockReturnValueOnce(staleHead.promise)
+    .mockReturnValueOnce(reread.promise)
+    .mockRejectedValueOnce(parseApiError({ status: 400 }));
+  const staleFrame = deferred<State>();
+  observe(staleFrame.promise);
+  const { result } = mount();
+  await waitFor(() => expect(result.current.onOlder).toBeDefined());
+
+  const loadingOlder = result.current.onOlder?.();
+  const activeReload = result.current.reload();
+  act(() => result.current.onWorkConflict(0n));
+  expect(result.current.revisionFloor).toBe(1n);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+  expect(read.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  expect(read.mock.calls[2][1]?.signal?.aborted).toBe(true);
+  expect(read.mock.calls[3][0].expectedRevertClock).toBeUndefined();
+  expect(read.mock.calls[3][0].knownHeadCommitIndex).toBeUndefined();
+  expect(read.mock.calls[3][0].includeOpenWork).toBe(true);
+
+  // Overlapping reload and duplicate conflict coalesce into the active full-window read.
+  const joinedReload = result.current.reload();
+  act(() => result.current.onWorkConflict(0n));
+  expect(read).toHaveBeenCalledTimes(4);
+
+  // A stale observation from revision 0 (even at a higher head) is ignored.
+  await act(async () => staleFrame.resolve({ revertClock: 0n, headCommitIndex: 99n }));
+  expect(result.current.history.data?.headCommitIndex).toBe(5n);
+  expect(read).toHaveBeenCalledTimes(4);
+
+  // Reread failure keeps revisionFloor at 1n and repeated conflicts do not loop.
+  await act(async () => {
+    older.resolve(snapshot(5n, { revertClock: 0n }, { items: rows(3n) }));
+    staleHead.resolve(snapshot(6n, { revertClock: 0n }, { items: rows(6n) }));
+    reread.reject(parseApiError({ status: 400 }));
+    await Promise.all([loadingOlder, activeReload, joinedReload]);
+  });
+  await waitFor(() => expect(result.current.history.isError).toBe(true));
+  expect(result.current.revisionFloor).toBe(1n);
+  act(() => result.current.onWorkConflict(0n));
+  expect(read).toHaveBeenCalledTimes(4);
+
+  // Manual retry after failure still omits expectedRevertClock and keeps floor 1n.
+  await act(async () => {
+    await result.current.reload();
+  });
+  expect(read).toHaveBeenCalledTimes(5);
+  expect(read.mock.calls[4][0].expectedRevertClock).toBeUndefined();
+  expect(read.mock.calls[4][0].includeOpenWork).toBe(true);
+  expect(result.current.revisionFloor).toBe(1n);
+});
+
+it.each([
+  { status: 401, expected: true },
+  { status: 403, expected: true },
+  { status: 404, expected: true },
+  { status: 400, expected: false },
+  { status: 426, expected: false },
+  { status: 501, expected: false },
+])('maps history status $status to accessLost=$expected', async ({ status, expected }) => {
+  vi.spyOn(chatClient, 'getConversation').mockRejectedValue(parseApiError({ status }));
+  observe();
+  const { result } = mount();
+  await waitFor(() => expect(result.current.history.isError).toBe(true));
+  expect(result.current.accessLost).toBe(expected);
+});
+
+it('keeps accessLost false for a provisional missing head and flips true once listed confirms 404', async () => {
+  const notFound = parseApiError({ status: 404, code: 'agentcore.session_not_found', kind: 'not_found' });
+  vi.spyOn(chatClient, 'getConversation').mockRejectedValue(notFound);
+  observe();
+  const { result, rerender } = renderHook((current: ChatSession) => useChatHistory(current, { current: null }), {
+    initialProps: { ...session, listed: false },
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await waitFor(() => expect(result.current.missing).toBe(true));
+  expect(result.current.history.data).toBeNull();
+  expect(result.current.accessLost).toBe(false);
+
+  rerender({ ...session, listed: true });
+  await waitFor(() => expect(result.current.history.isError).toBe(true));
+  expect(result.current.accessLost).toBe(true);
+});
+
+it.each([401, 403, 404])(
+  'reports accessLost when observation fails with %i and blocks conflict refetch',
+  async (status) => {
+    const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(snapshot(2n, { revertClock: 0n }));
+    observe().mockImplementation(() => {
+      throw parseApiError({ status });
+    });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.accessLost).toBe(true));
+    act(() => result.current.onWorkConflict(0n));
+    expect(result.current.revisionFloor).toBe(1n);
+    expect(read).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('isolates revisionFloor, accessLost, and late conflict callbacks across conversation switches', async () => {
+  const lateA = deferred<GetConversationResponse>();
+  const read = vi
+    .spyOn(chatClient, 'getConversation')
+    .mockResolvedValueOnce(snapshot(3n, { revertClock: 0n }, { items: rows(3n) }))
+    .mockReturnValueOnce(lateA.promise)
+    .mockResolvedValue(snapshot(1n, { conversationId: 'selected', revertClock: 0n }, { items: rows(1n) }));
+  const frameA = deferred<State>();
+  observe(frameA.promise);
+  const { result, rerender } = mount();
+  await waitFor(() => expect(result.current.history.data?.headCommitIndex).toBe(3n));
+  const staleWorkConflict = result.current.onWorkConflict;
+
+  // Raise floor on A and enter a 403 state while keeping A's old callback reference.
+  await act(async () => frameA.resolve({ revertClock: 2n, headCommitIndex: 1n }));
+  await waitFor(() => expect(result.current.revisionFloor).toBe(2n));
+  await act(async () => {
+    lateA.reject(parseApiError({ status: 403 }));
+  });
+  await waitFor(() => expect(result.current.accessLost).toBe(true));
+
+  observe();
+  rerender({ ...session, conversationId: 'selected' });
+  expect(result.current.revisionFloor).toBeUndefined();
+  expect(result.current.accessLost).toBe(false);
+  await waitFor(() => expect(result.current.history.data?.headCommitIndex).toBe(1n));
+
+  act(() => staleWorkConflict(5n));
+  expect(result.current.revisionFloor).toBeUndefined();
+  expect(result.current.accessLost).toBe(false);
+  expect(read).toHaveBeenCalledTimes(3);
+});

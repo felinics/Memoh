@@ -728,6 +728,182 @@ WHERE tenant_id = sqlc.arg(tenant_id)
 ORDER BY commit_index ASC, part_index ASC
 LIMIT sqlc.arg(row_limit)::int;
 
+-- name: ListChatWorkSegments :many
+WITH has_later_progress AS MATERIALIZED (
+    SELECT (
+        sqlc.arg(before_commit_index)::bigint <> 0
+        AND EXISTS (
+            SELECT 1
+            FROM public.agent_session_commits AS c
+            WHERE c.tenant_id = sqlc.arg(tenant_id)
+              AND c.agent_session_id = sqlc.arg(agent_session_id)
+              AND c.commit_type = 'IndexEvent.NoSteer'
+              AND c.commit_index >= GREATEST(sqlc.arg(from_commit_index)::bigint, sqlc.arg(before_commit_index)::bigint)
+              AND (c.commit_index, c.part_index) >= (sqlc.arg(from_commit_index)::bigint, sqlc.arg(from_part_index)::int)
+              AND (c.commit_index, c.part_index) >= (sqlc.arg(before_commit_index)::bigint, sqlc.arg(before_part_index)::int)
+              AND (c.commit_index, c.part_index) <= (sqlc.arg(to_commit_index)::bigint, sqlc.arg(to_part_index)::int)
+              AND c.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
+              AND COALESCE(c.payload ->> 'system_notice', 'false') <> 'true'
+        )
+    )::boolean AS blocked
+),
+progress_notes AS MATERIALIZED (
+    SELECT
+        c.commit_index,
+        c.part_index
+    FROM public.agent_session_commits AS c
+    WHERE c.tenant_id = sqlc.arg(tenant_id)
+      AND c.agent_session_id = sqlc.arg(agent_session_id)
+      AND c.commit_type = 'IndexEvent.NoSteer'
+      AND (c.commit_index, c.part_index) >= (sqlc.arg(from_commit_index)::bigint, sqlc.arg(from_part_index)::int)
+      AND (c.commit_index, c.part_index) <= (sqlc.arg(to_commit_index)::bigint, sqlc.arg(to_part_index)::int)
+      AND c.commit_index <= CASE
+          WHEN sqlc.arg(before_commit_index)::bigint = 0 THEN sqlc.arg(to_commit_index)::bigint
+          ELSE LEAST(sqlc.arg(to_commit_index)::bigint, sqlc.arg(before_commit_index)::bigint)
+      END
+      AND CASE
+          WHEN sqlc.arg(before_commit_index)::bigint = 0 THEN true
+          ELSE (c.commit_index, c.part_index) < (sqlc.arg(before_commit_index)::bigint, sqlc.arg(before_part_index)::int)
+      END
+      AND c.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
+      AND COALESCE(c.payload ->> 'system_notice', 'false') <> 'true'
+    ORDER BY c.commit_index DESC, c.part_index DESC
+    LIMIT (sqlc.arg(row_limit)::int + 1::bigint)
+),
+selected_progress AS MATERIALIZED (
+    SELECT
+        p.commit_index,
+        p.part_index,
+        ROW_NUMBER() OVER (ORDER BY p.commit_index DESC, p.part_index DESC) AS desc_rn,
+        COALESCE(
+            LEAD(p.commit_index) OVER (ORDER BY p.commit_index DESC, p.part_index DESC),
+            0::bigint
+        ) AS prev_commit_index,
+        COALESCE(
+            LEAD(p.part_index) OVER (ORDER BY p.commit_index DESC, p.part_index DESC),
+            -1::int
+        ) AS prev_part_index
+    FROM progress_notes AS p
+),
+last_progress AS MATERIALIZED (
+    SELECT
+        COALESCE((SELECT sp.commit_index FROM selected_progress AS sp WHERE sp.desc_rn = 1), 0::bigint) AS commit_index,
+        COALESCE((SELECT sp.part_index FROM selected_progress AS sp WHERE sp.desc_rn = 1), -1::int) AS part_index
+),
+tail_items AS MATERIALIZED (
+    SELECT
+        c.commit_index,
+        c.part_index
+    FROM public.agent_session_commits AS c
+    CROSS JOIN has_later_progress AS hlp
+    CROSS JOIN last_progress AS lp
+    WHERE NOT hlp.blocked
+      AND c.tenant_id = sqlc.arg(tenant_id)
+      AND c.agent_session_id = sqlc.arg(agent_session_id)
+      AND (c.commit_index, c.part_index) >= (sqlc.arg(from_commit_index)::bigint, sqlc.arg(from_part_index)::int)
+      AND (c.commit_index, c.part_index) <= (sqlc.arg(to_commit_index)::bigint, sqlc.arg(to_part_index)::int)
+      AND c.commit_index <= CASE
+          WHEN sqlc.arg(before_commit_index)::bigint = 0 THEN sqlc.arg(to_commit_index)::bigint
+          ELSE LEAST(sqlc.arg(to_commit_index)::bigint, sqlc.arg(before_commit_index)::bigint)
+      END
+      AND (c.commit_index, c.part_index) > (lp.commit_index, lp.part_index)
+      AND CASE
+          WHEN sqlc.arg(before_commit_index)::bigint = 0 THEN true
+          ELSE (c.commit_index, c.part_index) < (sqlc.arg(before_commit_index)::bigint, sqlc.arg(before_part_index)::int)
+      END
+      AND c.commit_type IN ('Work.CompletedTool', 'Work.Reasoning')
+      AND CASE c.commit_type
+          WHEN 'Work.CompletedTool' THEN true
+          WHEN 'Work.Reasoning' THEN
+              c.payload ->> 'type' = 'Work.Reasoning'
+              AND jsonb_typeof(c.payload -> 'visible_text') = 'string'
+              AND btrim(c.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+          ELSE false
+      END
+    ORDER BY c.commit_index DESC, c.part_index DESC
+    LIMIT sqlc.arg(row_limit)::int
+),
+candidates AS MATERIALIZED (
+    SELECT
+        ROW_NUMBER() OVER (ORDER BY cand.commit_index DESC, cand.part_index DESC) AS page_row,
+        cand.commit_index,
+        cand.part_index,
+        cand.is_progress,
+        cand.prev_commit_index,
+        cand.prev_part_index
+    FROM (
+        SELECT
+            t.commit_index,
+            t.part_index,
+            false AS is_progress,
+            0::bigint AS prev_commit_index,
+            -1::int AS prev_part_index
+        FROM tail_items AS t
+        UNION ALL
+        SELECT
+            sp.commit_index,
+            sp.part_index,
+            true AS is_progress,
+            sp.prev_commit_index,
+            sp.prev_part_index
+        FROM selected_progress AS sp
+        WHERE sp.desc_rn <= sqlc.arg(row_limit)::int
+    ) AS cand
+    ORDER BY cand.commit_index DESC, cand.part_index DESC
+    LIMIT sqlc.arg(row_limit)::int
+)
+SELECT
+    sqlc.embed(c),
+    COALESCE(st.work_first_commit, 0::bigint)::bigint AS work_first_commit,
+    COALESCE(st.work_first_part, 0::int)::int AS work_first_part,
+    COALESCE(st.work_last_commit, 0::bigint)::bigint AS work_last_commit,
+    COALESCE(st.work_last_part, 0::int)::int AS work_last_part,
+    COALESCE(st.tool_count, 0::bigint)::bigint AS tool_count,
+    COALESCE(st.reasoning_count, 0::bigint)::bigint AS reasoning_count
+FROM candidates AS cand
+JOIN public.agent_session_commits AS c
+  ON c.tenant_id = sqlc.arg(tenant_id)
+ AND c.agent_session_id = sqlc.arg(agent_session_id)
+ AND c.commit_index = cand.commit_index
+ AND c.part_index = cand.part_index
+LEFT JOIN LATERAL (
+    SELECT
+        MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS work_first_commit,
+        MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS work_first_part,
+        MAX(s.commit_index) FILTER (WHERE s.rn = s.total_rows)::bigint AS work_last_commit,
+        MAX(s.part_index) FILTER (WHERE s.rn = s.total_rows)::int AS work_last_part,
+        COUNT(*) FILTER (WHERE s.commit_type = 'Work.CompletedTool')::bigint AS tool_count,
+        COUNT(*) FILTER (WHERE s.commit_type = 'Work.Reasoning')::bigint AS reasoning_count
+    FROM (
+        SELECT
+            w.commit_index,
+            w.part_index,
+            w.commit_type,
+            ROW_NUMBER() OVER (ORDER BY w.commit_index ASC, w.part_index ASC) AS rn,
+            COUNT(*) OVER () AS total_rows
+        FROM public.agent_session_commits AS w
+        WHERE cand.is_progress
+          -- The final probe establishes continuation only. Its children may span thousands of rows.
+          AND cand.page_row < sqlc.arg(row_limit)::int
+          AND w.tenant_id = sqlc.arg(tenant_id)
+          AND w.agent_session_id = sqlc.arg(agent_session_id)
+          AND (w.commit_index, w.part_index) >= (sqlc.arg(from_commit_index)::bigint, sqlc.arg(from_part_index)::int)
+          AND (w.commit_index, w.part_index) > (cand.prev_commit_index, cand.prev_part_index)
+          AND (w.commit_index, w.part_index) < (cand.commit_index, cand.part_index)
+          AND w.commit_type IN ('Work.CompletedTool', 'Work.Reasoning')
+          AND CASE w.commit_type
+              WHEN 'Work.CompletedTool' THEN true
+              WHEN 'Work.Reasoning' THEN
+                  w.payload ->> 'type' = 'Work.Reasoning'
+                  AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
+                  AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+              ELSE false
+          END
+    ) AS s
+) AS st ON true
+ORDER BY c.commit_index DESC, c.part_index DESC
+LIMIT sqlc.arg(row_limit)::int;
+
 -- name: CountCommitsInRangeAll :one
 SELECT COUNT(*)::bigint
 FROM public.agent_session_commits

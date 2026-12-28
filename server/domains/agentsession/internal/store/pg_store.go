@@ -866,20 +866,8 @@ func (s *Store) ListCommitsInPosSpan(ctx context.Context, r db.Reader, params Li
 // ListChatWorkInPosSpan returns settled tools, non-system progress notes, and explicitly
 // customer-visible reasoning within the inclusive 2D span [FromPos, ToPos] in canonical order.
 func (s *Store) ListChatWorkInPosSpan(ctx context.Context, r db.Reader, params ListCommitsInPosSpanParams) ([]domain.CommitRecord, error) {
-	if err := validatePosSpanParams(params); err != nil {
+	if err := validateChatSpan(params); err != nil {
 		return nil, err
-	}
-	if params.FromPos == nil {
-		return nil, invalidField("from_pos", apperr.ViolationRequired, "from_pos is required")
-	}
-	if params.ToPos == nil {
-		return nil, invalidField("to_pos", apperr.ViolationRequired, "to_pos is required")
-	}
-	if params.Limit <= 0 {
-		return nil, invalidField("limit", apperr.ViolationMinValue, "limit must be positive")
-	}
-	if len(params.CommitTypes) > 0 {
-		return nil, invalidField("commit_types", apperr.ViolationNotAllowed, "commit_types is fixed for chat work reads")
 	}
 	fromCI, fromPI, toCI, toPI, _ := posSpanBounds(params)
 	conn := raw.UnwrapReader(r)
@@ -902,6 +890,74 @@ func (s *Store) ListChatWorkInPosSpan(ctx context.Context, r db.Reader, params L
 		return nil, err
 	}
 	return decodeCommitRows(rows)
+}
+
+func validateChatSpan(params ListCommitsInPosSpanParams) error {
+	if err := validatePosSpanParams(params); err != nil {
+		return err
+	}
+	if params.FromPos == nil {
+		return invalidField("from_pos", apperr.ViolationRequired, "from_pos is required")
+	}
+	if params.ToPos == nil {
+		return invalidField("to_pos", apperr.ViolationRequired, "to_pos is required")
+	}
+	if params.Limit <= 0 {
+		return invalidField("limit", apperr.ViolationMinValue, "limit must be positive")
+	}
+	if len(params.CommitTypes) > 0 {
+		return invalidField("commit_types", apperr.ViolationNotAllowed, "commit_types is fixed for chat work reads")
+	}
+	return nil
+}
+
+// ListChatWorkSegments returns the newest direct work and progress headers first.
+// The cursor bounds the headers, never the work summarized by a header.
+func (s *Store) ListChatWorkSegments(ctx context.Context, r db.Reader, params ListCommitsInPosSpanParams, before *public.CommitPos) ([]TopLevelIndexEntry, error) {
+	if err := validateChatSpan(params); err != nil {
+		return nil, err
+	}
+	arg := sqlcgen.ListChatWorkSegmentsParams{
+		TenantID: params.TenantID, AgentSessionID: params.SessionID.UUID(), RowLimit: params.Limit,
+		FromCommitIndex: params.FromPos.CommitIndex, FromPartIndex: params.FromPos.PartIndex,
+		ToCommitIndex: params.ToPos.CommitIndex, ToPartIndex: params.ToPos.PartIndex,
+	}
+	if before != nil {
+		if err := validateCommitPos("before", *before); err != nil {
+			return nil, err
+		}
+		if before.After(*params.ToPos) || params.FromPos.After(*before) {
+			return nil, invalidField("before", apperr.ViolationOutOfRange, "position outside work group")
+		}
+		arg.BeforeCommitIndex, arg.BeforePartIndex = before.CommitIndex, before.PartIndex
+	}
+	conn := raw.UnwrapReader(r)
+	rows, err := withRevertClockFence(ctx, s, conn, params.TenantID, params.SessionID, params.ExpectedRevertClock, func() ([]sqlcgen.ListChatWorkSegmentsRow, error) {
+		got, qErr := s.q.ListChatWorkSegments(ctx, conn, arg)
+		if qErr != nil {
+			return nil, wrapStoreErr(ctx, qErr, "failed to read chat work segments")
+		}
+		return got, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]TopLevelIndexEntry, len(rows))
+	for i, row := range rows {
+		record, decodeErr := decodeCommitRow(row.AgentSessionCommit)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		entries[i].Record = record
+		if row.WorkFirstCommit > 0 {
+			entries[i].PrecedingWork = WorkIntervalSummary{
+				FirstPos:  &public.CommitPos{CommitIndex: row.WorkFirstCommit, PartIndex: row.WorkFirstPart},
+				LastPos:   &public.CommitPos{CommitIndex: row.WorkLastCommit, PartIndex: row.WorkLastPart},
+				WorkCount: row.ToolCount, ReasoningCount: row.ReasoningCount,
+			}
+		}
+	}
+	return entries, nil
 }
 
 // CountCommitsInRange returns the number of commit rows matching Range.

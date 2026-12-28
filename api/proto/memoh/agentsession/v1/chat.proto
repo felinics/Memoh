@@ -154,6 +154,8 @@ message GetConversationRequest {
   optional int64 known_head_commit_index = 4;
   // Check these user message IDs against the same snapshot, independently of paging.
   repeated string check_message_ids = 5;
+  // Include the latest visible segments of the open work group on a fresh head.
+  bool include_open_work = 6;
 }
 
 // The history window and checked message IDs refer to the head in state.
@@ -244,12 +246,21 @@ message GetChatWorkRequest {
   int64 expected_revert_clock = 2;
   ChatPosition first = 3;
   ChatPosition last = 4;
+  // Return progress summaries and only the direct work after the last note.
+  // Omit to read individual items in an expanded note, oldest first.
+  bool segmented = 5;
+  // Exclusive upper bound for older segments. Keep first and last fixed.
+  ChatPosition before = 6;
 }
 
 message GetChatWorkResponse {
   repeated ChatItem items = 1;
   // First unread position within the original interval, if any.
   ChatPosition next_first = 2;
+  // True only when the server applied the requested segmentation.
+  bool segmented = 3;
+  // Older segments exist. Use this as before, never as next_first.
+  ChatPosition next_before = 4;
 }
 
 message ChatUserMessage {
@@ -265,6 +276,8 @@ message ChatWorkGroup {
   int64 progress_count = 4;
   // Number of reasoning items with nonblank text in this interval.
   int64 reasoning_count = 5;
+  // Present only for the trailing group on the latest conversation window.
+  GetChatWorkResponse open_page = 6;
 }
 
 // ChatOutcome is safe to display without exposing upstream error details.
@@ -286,6 +299,9 @@ enum ChatOutcome {
 // ChatItem represents a visible history row. Pending tools use their instance ID.
 message ChatItem {
   ChatPosition pos = 1;
+  // On a segmented progress row, the preceding work summarized by this note.
+  // Absent on a leaf note or on an unsegmented page.
+  ChatWorkGroup progress_work = 11;
   oneof content {
     ChatUserMessage user = 2;
     string commentary = 3;

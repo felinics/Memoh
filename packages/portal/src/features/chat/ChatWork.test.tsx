@@ -1,22 +1,62 @@
 import { create } from '@bufbuild/protobuf';
 import {
   AgentChatService,
+  ChatItemSchema,
   ChatPositionSchema,
   ChatToolSchema,
   ChatWorkGroupSchema,
+  type ChatTool,
   type ChatPosition,
+  type ChatWorkGroup,
   type GetChatWorkResponse,
 } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getMessages, setActiveLocale } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
 import { setActiveTenantId } from '#shared/session/tenantStore';
-import { ToolRow, WorkGroupView } from './ChatWork';
+import { WorkRow } from './ChatWork';
+import { useWorkRows } from './chatBranches';
 import { chatClient } from './chatHistory';
+import { savedRows } from './chatTurn';
 
 const session = { tenantId: 'tenant', userId: 'user', conversationId: 'conversation', resume: true };
+
+function ToolRow({ tool }: { tool: ChatTool }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <WorkRow
+      row={{ key: tool.instanceId, content: { case: 'tool', value: tool } }}
+      control={{ expanded, toggle: () => setExpanded(!expanded) }}
+    />
+  );
+}
+
+function WorkGroupView(props: { session: typeof session; group: ChatWorkGroup; revertClock: bigint; active: boolean }) {
+  const rows = savedRows([
+    create(ChatItemSchema, {
+      pos: props.group.first,
+      content: { case: 'work', value: props.group },
+    }),
+  ]);
+  const { display, disclosure } = useWorkRows(rows, {
+    ...props,
+    onWorkConflict: () => {},
+  });
+  return display.map((row) => (
+    <WorkRow
+      key={row.key}
+      row={row}
+      control={
+        row.content.case === 'tool' || row.content.case === 'reasoningText'
+          ? disclosure(row.previewKey ?? row.key)
+          : row.disclosure
+      }
+    />
+  ));
+}
 
 function pos(partIndex: number, commitIndex = 7n): ChatPosition {
   return create(ChatPositionSchema, { commitIndex, partIndex });
@@ -41,6 +81,15 @@ function mockWork() {
   return vi.spyOn(chatClient, 'getChatWork').mockRejectedValue(new Error('Unexpected work request'));
 }
 
+function mountGroup(group: ChatWorkGroup) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <WorkGroupView session={session} group={group} revertClock={3n} active />
+    </QueryClientProvider>,
+  );
+}
+
 function openGroup(last: ChatPosition) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   function view(end: ChatPosition, revertClock = 1n, first = pos(0), conversationId = session.conversationId) {
@@ -55,9 +104,17 @@ function openGroup(last: ChatPosition) {
       </QueryClientProvider>
     );
   }
+  let currentFirst = pos(0);
   const { rerender } = render(view(last));
   fireEvent.click(screen.getByRole('button', { name: /Tools and progress/ }));
-  return (...args: Parameters<typeof view>) => rerender(view(...args));
+  return (...args: Parameters<typeof view>) => {
+    const nextFirst = args[2] ?? pos(0);
+    rerender(view(...args));
+    if (nextFirst.commitIndex !== currentFirst.commitIndex || nextFirst.partIndex !== currentFirst.partIndex) {
+      currentFirst = nextFirst;
+      fireEvent.click(screen.getByRole('button', { name: /Tools and progress/, expanded: false }));
+    }
+  };
 }
 
 beforeEach(() => {
@@ -69,6 +126,146 @@ afterEach(() => {
   cleanup();
   setActiveTenantId(null);
   vi.restoreAllMocks();
+});
+
+it('loads the summarized interval only on note expansion and mounts details only on tool expansion', async () => {
+  const schema = AgentChatService.method.getChatWork.output;
+  const read = mockWork()
+    .mockResolvedValueOnce(
+      create(schema, {
+        segmented: true,
+        items: [
+          {
+            pos: pos(40),
+            content: { case: 'progress', value: 'Inspected the files' },
+            progressWork: { first: pos(0), last: pos(39), toolCount: 40n },
+          },
+          { pos: pos(41), content: { case: 'progress', value: 'Nothing else to do' } },
+          { pos: pos(42), content: { case: 'reasoningText', value: 'Visible summary' } },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(
+      create(schema, {
+        items: [
+          {
+            pos: pos(0),
+            content: {
+              case: 'tool',
+              value: {
+                instanceId: 'first',
+                name: 'await_event',
+                argumentsJson: '{"message":"inspect","note":"keep-hidden"}',
+                resultJson: '"result"',
+              },
+            },
+          },
+        ],
+        nextFirst: pos(32),
+      }),
+    )
+    .mockResolvedValueOnce(
+      create(schema, {
+        items: [
+          {
+            pos: pos(39),
+            content: {
+              case: 'tool',
+              value: {
+                instanceId: 'last',
+                name: 'await_event',
+                argumentsJson: '{"message":"last-action"}',
+              },
+            },
+          },
+        ],
+      }),
+    );
+  mountGroup(
+    create(ChatWorkGroupSchema, {
+      first: pos(0),
+      last: pos(42),
+      progressCount: 2n,
+      toolCount: 40n,
+      reasoningCount: 1n,
+    }),
+  );
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /Tools and progress/ }));
+  const note = await screen.findByRole('button', { name: /Inspected the files/ });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[0][0]).toMatchObject({ segmented: true, expectedRevertClock: 3n });
+  expect(screen.queryByRole('button', { name: /Nothing else/ })).toBeNull();
+  expect(screen.queryByText('Visible summary')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
+  expect(screen.getByText('Visible summary')).toBeTruthy();
+  fireEvent.click(note);
+  const tool = await screen.findByRole('button', { name: /inspect/ });
+  expect(read.mock.calls[1][0]).toMatchObject({ first: pos(0), last: pos(39), segmented: false });
+  expect(screen.queryByText(/keep-hidden/)).toBeNull();
+  fireEvent.click(tool);
+  expect(screen.getByText(/keep-hidden/)).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Load more steps' }));
+  await screen.findByText('last-action');
+  expect(read.mock.calls[2][0]).toMatchObject({ first: pos(32), last: pos(39) });
+  fireEvent.click(note);
+  expect(screen.queryByText(/keep-hidden/)).toBeNull();
+});
+
+it.each([true, false])('keeps a group independent of its first reasoning item (open page: %s)', async (open) => {
+  const page = create(AgentChatService.method.getChatWork.output, {
+    segmented: true,
+    items: [{ pos: pos(1), content: { case: 'reasoningText', value: 'First thought' } }],
+  });
+  const read = mockWork().mockResolvedValue(page);
+  mountGroup(
+    create(ChatWorkGroupSchema, {
+      first: pos(1),
+      last: pos(1),
+      reasoningCount: 1n,
+      openPage: open ? page : undefined,
+    }),
+  );
+  const group = screen.getByRole('button', { name: /Tools and progress/ });
+  if (!open) fireEvent.click(group);
+  const item = await screen.findByRole('button', { name: 'Reasoning' });
+  expect(screen.queryByText('First thought')).toBeNull();
+  fireEvent.click(item);
+  expect(screen.getByText('First thought')).toBeTruthy();
+  fireEvent.click(item);
+  expect(group.getAttribute('aria-expanded')).toBe('true');
+  expect(item.getAttribute('aria-expanded')).toBe('false');
+  expect(read).toHaveBeenCalledTimes(open ? 0 : 1);
+});
+
+it('seeds an open reasoning-only group without fetching and reads older segments backwards', async () => {
+  const read = mockWork().mockResolvedValueOnce(
+    create(AgentChatService.method.getChatWork.output, {
+      segmented: true,
+      items: [{ pos: pos(0), content: { case: 'reasoningText', value: 'Earlier' } }],
+    }),
+  );
+  mountGroup(
+    create(ChatWorkGroupSchema, {
+      first: pos(0),
+      last: pos(999),
+      reasoningCount: 1000n,
+      openPage: {
+        segmented: true,
+        nextBefore: pos(968),
+        items: [{ pos: pos(999), content: { case: 'reasoningText', value: 'Recent' } }],
+      },
+    }),
+  );
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
+  expect(screen.getByText('Recent')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Load more steps' }));
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(2));
+  expect(read.mock.calls[0][0]).toMatchObject({ segmented: true, first: pos(0), last: pos(999), before: pos(968) });
+  expect(screen.getByText('Recent')).toBeTruthy();
+  expect(screen.queryByText('Earlier')).toBeNull();
 });
 
 const executionId = 'exec_01h455vb4pex5vsknk084sn02q';
@@ -174,6 +371,101 @@ it('keeps read pages and follows consecutive extensions from each completed rang
   ]);
 });
 
+it('keeps an older segment and its expanded item when a new open page overlaps', async () => {
+  const schema = AgentChatService.method.getChatWork.output;
+  const item = (i: number) => ({ pos: pos(i), content: { case: 'reasoningText' as const, value: `note-${i}` } });
+  const read = mockWork().mockResolvedValueOnce(create(schema, { segmented: true, items: [item(0)] }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  function view(end: number, sealed = false) {
+    const group = create(ChatWorkGroupSchema, {
+      first: pos(0),
+      last: pos(end),
+      reasoningCount: BigInt(end + 1),
+      openPage: sealed ? undefined : { segmented: true, nextBefore: pos(end - 1), items: [item(end - 1), item(end)] },
+    });
+    return (
+      <QueryClientProvider client={client}>
+        <WorkGroupView session={session} group={group} revertClock={1n} active />
+      </QueryClientProvider>
+    );
+  }
+  const { rerender } = render(view(2));
+  fireEvent.click(screen.getByRole('button', { name: 'Load more steps' }));
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(3));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Reasoning' })[0]);
+  rerender(view(3));
+  expect(screen.getByText('note-0')).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(4);
+  expect(read).toHaveBeenCalledTimes(1);
+  const final = deferredPage();
+  read.mockReturnValueOnce(final.pending);
+  rerender(view(4, true));
+  expect(screen.getByText('note-0')).toBeTruthy();
+  await act(async () =>
+    final.finish(
+      create(schema, {
+        segmented: true,
+        nextBefore: pos(3),
+        items: [item(3), item(4)],
+      }),
+    ),
+  );
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(5));
+  expect(screen.getByText('note-0')).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('skips absorbed pages and preserves a paged branch when it seals', async () => {
+  const schema = AgentChatService.method.getChatWork.output;
+  const note = (index: number) => ({
+    pos: pos(index),
+    content: { case: 'progress' as const, value: `progress-${index}` },
+  });
+  const item = (index: number) => ({
+    pos: pos(index),
+    content: { case: 'reasoningText' as const, value: `work-${index}` },
+  });
+  const read = mockWork()
+    .mockResolvedValueOnce(create(schema, { segmented: true, nextBefore: pos(40), items: [item(40), item(41)] }))
+    .mockResolvedValueOnce(create(schema, { segmented: true, items: [note(0)] }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function view(last: number, openPage?: GetChatWorkResponse) {
+    const group = create(ChatWorkGroupSchema, {
+      first: pos(0),
+      last: pos(last),
+      reasoningCount: 100n,
+      progressCount: 32n,
+      openPage,
+    });
+    return (
+      <QueryClientProvider client={client}>
+        <WorkGroupView session={session} group={group} revertClock={1n} active />
+      </QueryClientProvider>
+    );
+  }
+  const { rerender } = render(
+    view(131, create(schema, { segmented: true, nextBefore: pos(100), items: [item(100), item(131)] })),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Load more steps' }));
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reasoning' })).toHaveLength(4));
+  rerender(
+    view(
+      132,
+      create(schema, {
+        segmented: true,
+        nextBefore: pos(1),
+        items: [note(1), { ...note(132), progressWork: { first: pos(32), last: pos(131), reasoningCount: 100n } }],
+      }),
+    ),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Load more steps' }));
+  await screen.findByText('progress-0');
+  expect(read.mock.calls[1][0]).toMatchObject({ before: pos(1), last: pos(132) });
+  rerender(view(132));
+  expect(screen.getByText('progress-0')).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
 it('uses the first unread position before following an extended tail', async () => {
   const read = mockWork()
     .mockResolvedValueOnce(page('first', pos(0), pos(1)))
@@ -245,9 +537,10 @@ it.each([
     timeoutAt,
   });
   const { container } = render(<ToolRow tool={tool} />);
-  expect(container.querySelector('summary')?.textContent).toBe(
-    `${m.chat_turn_wait()}${detail}${m.chat_turn_waiting()}`,
-  );
+  const heading = screen.getByRole('button', { expanded: false });
+  expect(heading.textContent).toBe(`${m.chat_turn_wait()}${detail}${m.chat_turn_waiting()}`);
+  expect(container.querySelector('time')).toBeNull();
+  fireEvent.click(heading);
   expect(!!screen.queryByText(m.chat_turn_waitDeadline())).toBe(!!timeoutAt);
   const deadlines = Array.from(container.querySelectorAll('time'), (time) => [time.dateTime, time.textContent]);
   expect(deadlines).toEqual(timeoutAt ? [['2023-11-14T22:13:20.000Z', formatDateTime(tool.timeoutAt, 'en-US')]] : []);
@@ -284,8 +577,10 @@ it.each([
       timeoutAt: pastDeadline,
     });
     const { container, unmount } = render(<ToolRow tool={tool} />);
-    expect(container.querySelector('summary')?.textContent).toBe(`${m.chat_turn_wait()}approval${label}`);
-    expect(container.querySelector('details')?.open).toBe(false);
+    const heading = screen.getByRole('button', { expanded: false });
+    expect(heading.textContent).toBe(`${m.chat_turn_wait()}approval${label}`);
+    expect(screen.queryByText(/"timestamp"/)).toBeNull();
+    fireEvent.click(heading);
     expect(container.querySelector('time')).toBeNull();
     expect(screen.queryByText(m.chat_turn_waitDeadline())).toBeNull();
     expect(JSON.parse(screen.getByText(/"timestamp"/).textContent ?? '')).toEqual(receipt);

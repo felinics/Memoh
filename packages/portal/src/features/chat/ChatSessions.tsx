@@ -1,8 +1,15 @@
-import { createContext, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenantStore';
 import { useConversationDirectory } from './ConversationBrowser';
-import { currentTenant, firstSendWindow } from './chatHistory';
+import { currentTenant, firstSendWindow, type ChatSession } from './chatHistory';
+import {
+  isReturnSnapshotFresh,
+  matchesReturnTarget,
+  RETURN_SNAPSHOT_TTL_MS,
+  type ChatReturnSnapshot,
+  type ChatReturnTarget,
+} from './chatReturn';
 import { currentSession, newChatId, rememberSession, type ChatDraft } from './chatTurn';
 import type { ModelSelection } from './providerApi';
 
@@ -34,13 +41,49 @@ function initialState(userId: string | null, tenantId: string | null) {
   };
 }
 
-// The shell outlives the chat route. Keep drafts in this tab, never in the shared query cache.
+// Read once when the keyed editor mounts. Only departing editors publish,
+// so A can read its snapshot before B replaces the slot on unmount.
+function createReturnStore(userId: string | null, tenantId: string | null) {
+  let slot: ChatReturnSnapshot | null = null;
+  let expiryTimer: number | undefined;
+  let withdraw: ((target: ChatReturnTarget, revision?: bigint) => void) | undefined;
+  function discard() {
+    window.clearTimeout(expiryTimer);
+    slot = null;
+  }
+  return {
+    discard,
+    read(target: ChatSession) {
+      return currentTenant(target) && isReturnSnapshotFresh(slot, target, Date.now()) ? slot : null;
+    },
+    attach(capture: () => ChatReturnSnapshot | null, invalidate: NonNullable<typeof withdraw>) {
+      withdraw = invalidate;
+      return () => {
+        if (withdraw !== invalidate) return;
+        withdraw = undefined;
+        const next = capture();
+        if (!next || next.userId !== userId || next.tenantId !== tenantId || !currentTenant(next)) return;
+        discard();
+        slot = next;
+        expiryTimer = window.setTimeout(discard, Math.max(0, next.savedAt + RETURN_SNAPSHOT_TTL_MS - Date.now()));
+      };
+    },
+    clear(target: ChatReturnTarget, minRevision?: bigint) {
+      if (matchesReturnTarget(slot, target, minRevision)) discard();
+      withdraw?.(target, minRevision);
+    },
+  };
+}
+
+// The shell outlives the chat route. Keep drafts and the single return snapshot in this tab, never in the query cache.
 export function useChatSessions(enabled: boolean, visible: boolean) {
   const userId = useActiveTenantUserId();
   const tenantId = useActiveTenantId();
   const [state, setState] = useState(() => initialState(userId, tenantId));
   const committed = useRef<typeof state>(null);
   const active = state?.session.userId === userId && state.session.tenantId === tenantId ? state.session : undefined;
+  const returnStore = useMemo(() => createReturnStore(enabled ? userId : null, tenantId), [enabled, userId, tenantId]);
+  useLayoutEffect(() => returnStore.discard, [returnStore]);
   const provisional = new Map<string, ProvisionalChat>();
   let until = 0;
   if (state && active) {
@@ -76,7 +119,9 @@ export function useChatSessions(enabled: boolean, visible: boolean) {
     setState(initialState(userId, tenantId));
     return null;
   }
-  if (!enabled || !state || !active) return null;
+  if (!enabled || !state || !active) {
+    return null;
+  }
   const { drafts, local, unsentId } = state;
   const { conversationId } = active;
   const session = active;
@@ -160,6 +205,7 @@ export function useChatSessions(enabled: boolean, visible: boolean) {
       if (keepPending) drafts.set(conversationId, { ...input, draft: '' });
       else drafts.delete(conversationId);
     }
+    returnStore.clear(session);
     setState((prev) => {
       if (prev?.drafts !== drafts) return prev;
       const selected = prev.session.conversationId === conversationId;
@@ -193,6 +239,7 @@ export function useChatSessions(enabled: boolean, visible: boolean) {
       drafts.set(separate, { draft: '', unconfirmed: input.unconfirmed });
       drafts.set(conversationId, { draft: input.draft, unconfirmed: [] });
     }
+    returnStore.clear(session);
     flushSync(() => {
       setState((prev) => {
         if (prev?.drafts !== drafts) return prev;
@@ -230,6 +277,7 @@ export function useChatSessions(enabled: boolean, visible: boolean) {
     editDraft,
     onFirstSend,
     directory,
+    returnStore,
   };
 }
 

@@ -33,6 +33,8 @@ type ConversationRequest struct {
 	ExpectedRevertClock *int64
 	// KnownHeadCommitIndex skips unchanged rows on refresh. Nil requests a full window and is required when paging.
 	KnownHeadCommitIndex *int64
+	// IncludeOpenWork includes the latest visible segments of the open work group on a fresh head.
+	IncludeOpenWork bool
 }
 
 // Conversation pairs a chronological history window with the current observation.
@@ -58,6 +60,11 @@ type WorkRequest struct {
 	ExpectedRevertClock int64
 	// First and Last are required inclusive positions, each identifying a commit group and part.
 	First, Last *public.CommitPos
+	// Segmented returns progress summaries and only the direct work after the last note.
+	// False reads individual items in an expanded note, oldest first.
+	Segmented bool
+	// Before is the exclusive upper bound for older segments. Keep First and Last fixed.
+	Before *public.CommitPos
 }
 
 // WorkPage contains settled tools, progress notes, and visible reasoning in ascending position order.
@@ -66,12 +73,19 @@ type WorkPage struct {
 	Items []Item
 	// NextFirst is the inclusive start for the next page with the same Last, or nil at the end.
 	NextFirst *public.CommitPos
+	// Segmented is true only when the server applied the requested segmentation.
+	Segmented bool
+	// NextBefore is the exclusive upper bound for older segments; use it as Before, never as NextFirst.
+	NextBefore *public.CommitPos
 }
 
 // Item has a committed position unless it represents a pending tool instance.
 type Item struct {
 	// Pos identifies the committed part, or the first part of a group. It is nil for pending tools.
 	Pos *public.CommitPos
+	// ProgressWork summarizes the preceding work on a segmented progress row.
+	// It is nil on a leaf note or an unsegmented page.
+	ProgressWork *WorkGroup
 	// Content holds the visible message, reasoning, tool, work group, notice, or turn outcome.
 	Content ItemContent
 }
@@ -125,6 +139,8 @@ type WorkGroup struct {
 	// ToolCount, ProgressCount, and ReasoningCount count settled tool calls,
 	// non-system progress notes, and customer-visible reasoning items, respectively.
 	ToolCount, ProgressCount, ReasoningCount int64
+	// OpenPage is present only for the trailing group on the latest conversation window.
+	OpenPage *WorkPage
 }
 
 // Outcome is the customer-visible result of one completed turn.

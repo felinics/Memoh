@@ -1163,6 +1163,8 @@ type GetConversationRequest struct {
 	KnownHeadCommitIndex *int64 `protobuf:"varint,4,opt,name=known_head_commit_index,json=knownHeadCommitIndex,proto3,oneof" json:"known_head_commit_index,omitempty"`
 	// Check these user message IDs against the same snapshot, independently of paging.
 	CheckMessageIds []string `protobuf:"bytes,5,rep,name=check_message_ids,json=checkMessageIds,proto3" json:"check_message_ids,omitempty"`
+	// Include the latest visible segments of the open work group on a fresh head.
+	IncludeOpenWork bool `protobuf:"varint,6,opt,name=include_open_work,json=includeOpenWork,proto3" json:"include_open_work,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1230,6 +1232,13 @@ func (x *GetConversationRequest) GetCheckMessageIds() []string {
 		return x.CheckMessageIds
 	}
 	return nil
+}
+
+func (x *GetConversationRequest) GetIncludeOpenWork() bool {
+	if x != nil {
+		return x.IncludeOpenWork
+	}
+	return false
 }
 
 // The history window and checked message IDs refer to the head in state.
@@ -1795,8 +1804,13 @@ type GetChatWorkRequest struct {
 	ExpectedRevertClock int64                  `protobuf:"varint,2,opt,name=expected_revert_clock,json=expectedRevertClock,proto3" json:"expected_revert_clock,omitempty"`
 	First               *ChatPosition          `protobuf:"bytes,3,opt,name=first,proto3" json:"first,omitempty"`
 	Last                *ChatPosition          `protobuf:"bytes,4,opt,name=last,proto3" json:"last,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Return progress summaries and only the direct work after the last note.
+	// Omit to read individual items in an expanded note, oldest first.
+	Segmented bool `protobuf:"varint,5,opt,name=segmented,proto3" json:"segmented,omitempty"`
+	// Exclusive upper bound for older segments. Keep first and last fixed.
+	Before        *ChatPosition `protobuf:"bytes,6,opt,name=before,proto3" json:"before,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetChatWorkRequest) Reset() {
@@ -1857,11 +1871,29 @@ func (x *GetChatWorkRequest) GetLast() *ChatPosition {
 	return nil
 }
 
+func (x *GetChatWorkRequest) GetSegmented() bool {
+	if x != nil {
+		return x.Segmented
+	}
+	return false
+}
+
+func (x *GetChatWorkRequest) GetBefore() *ChatPosition {
+	if x != nil {
+		return x.Before
+	}
+	return nil
+}
+
 type GetChatWorkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Items []*ChatItem            `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
 	// First unread position within the original interval, if any.
-	NextFirst     *ChatPosition `protobuf:"bytes,2,opt,name=next_first,json=nextFirst,proto3" json:"next_first,omitempty"`
+	NextFirst *ChatPosition `protobuf:"bytes,2,opt,name=next_first,json=nextFirst,proto3" json:"next_first,omitempty"`
+	// True only when the server applied the requested segmentation.
+	Segmented bool `protobuf:"varint,3,opt,name=segmented,proto3" json:"segmented,omitempty"`
+	// Older segments exist. Use this as before, never as next_first.
+	NextBefore    *ChatPosition `protobuf:"bytes,4,opt,name=next_before,json=nextBefore,proto3" json:"next_before,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1906,6 +1938,20 @@ func (x *GetChatWorkResponse) GetItems() []*ChatItem {
 func (x *GetChatWorkResponse) GetNextFirst() *ChatPosition {
 	if x != nil {
 		return x.NextFirst
+	}
+	return nil
+}
+
+func (x *GetChatWorkResponse) GetSegmented() bool {
+	if x != nil {
+		return x.Segmented
+	}
+	return false
+}
+
+func (x *GetChatWorkResponse) GetNextBefore() *ChatPosition {
+	if x != nil {
+		return x.NextBefore
 	}
 	return nil
 }
@@ -1971,8 +2017,10 @@ type ChatWorkGroup struct {
 	ProgressCount int64                  `protobuf:"varint,4,opt,name=progress_count,json=progressCount,proto3" json:"progress_count,omitempty"`
 	// Number of reasoning items with nonblank text in this interval.
 	ReasoningCount int64 `protobuf:"varint,5,opt,name=reasoning_count,json=reasoningCount,proto3" json:"reasoning_count,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Present only for the trailing group on the latest conversation window.
+	OpenPage      *GetChatWorkResponse `protobuf:"bytes,6,opt,name=open_page,json=openPage,proto3" json:"open_page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatWorkGroup) Reset() {
@@ -2040,10 +2088,20 @@ func (x *ChatWorkGroup) GetReasoningCount() int64 {
 	return 0
 }
 
+func (x *ChatWorkGroup) GetOpenPage() *GetChatWorkResponse {
+	if x != nil {
+		return x.OpenPage
+	}
+	return nil
+}
+
 // ChatItem represents a visible history row. Pending tools use their instance ID.
 type ChatItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Pos   *ChatPosition          `protobuf:"bytes,1,opt,name=pos,proto3" json:"pos,omitempty"`
+	// On a segmented progress row, the preceding work summarized by this note.
+	// Absent on a leaf note or on an unsegmented page.
+	ProgressWork *ChatWorkGroup `protobuf:"bytes,11,opt,name=progress_work,json=progressWork,proto3" json:"progress_work,omitempty"`
 	// Types that are valid to be assigned to Content:
 	//
 	//	*ChatItem_User
@@ -2093,6 +2151,13 @@ func (*ChatItem) Descriptor() ([]byte, []int) {
 func (x *ChatItem) GetPos() *ChatPosition {
 	if x != nil {
 		return x.Pos
+	}
+	return nil
+}
+
+func (x *ChatItem) GetProgressWork() *ChatWorkGroup {
+	if x != nil {
+		return x.ProgressWork
 	}
 	return nil
 }
@@ -2424,13 +2489,14 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\fChatPosition\x12!\n" +
 	"\fcommit_index\x18\x01 \x01(\x03R\vcommitIndex\x12\x1d\n" +
 	"\n" +
-	"part_index\x18\x02 \x01(\x05R\tpartIndex\"\xd5\x02\n" +
+	"part_index\x18\x02 \x01(\x05R\tpartIndex\"\x81\x03\n" +
 	"\x16GetConversationRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12;\n" +
 	"\x06before\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x06before\x127\n" +
 	"\x15expected_revert_clock\x18\x03 \x01(\x03H\x00R\x13expectedRevertClock\x88\x01\x01\x12:\n" +
 	"\x17known_head_commit_index\x18\x04 \x01(\x03H\x01R\x14knownHeadCommitIndex\x88\x01\x01\x12*\n" +
-	"\x11check_message_ids\x18\x05 \x03(\tR\x0fcheckMessageIdsB\x18\n" +
+	"\x11check_message_ids\x18\x05 \x03(\tR\x0fcheckMessageIds\x12*\n" +
+	"\x11include_open_work\x18\x06 \x01(\bR\x0fincludeOpenWorkB\x18\n" +
 	"\x16_expected_revert_clockB\x1a\n" +
 	"\x18_known_head_commit_index\"\xc9\x02\n" +
 	"\x17GetConversationResponse\x12>\n" +
@@ -2501,29 +2567,36 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x16_cache_creation_tokensB\x13\n" +
 	"\x11_reasoning_tokensB\x0f\n" +
 	"\r_total_tokensB\x18\n" +
-	"\x16_context_window_tokens\"\xe5\x01\n" +
+	"\x16_context_window_tokens\"\xc0\x02\n" +
 	"\x12GetChatWorkRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x122\n" +
 	"\x15expected_revert_clock\x18\x02 \x01(\x03R\x13expectedRevertClock\x129\n" +
 	"\x05first\x18\x03 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x05first\x127\n" +
-	"\x04last\x18\x04 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x04last\"\x90\x01\n" +
+	"\x04last\x18\x04 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x04last\x12\x1c\n" +
+	"\tsegmented\x18\x05 \x01(\bR\tsegmented\x12;\n" +
+	"\x06before\x18\x06 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x06before\"\xf4\x01\n" +
 	"\x13GetChatWorkResponse\x125\n" +
 	"\x05items\x18\x01 \x03(\v2\x1f.memoh.agentsession.v1.ChatItemR\x05items\x12B\n" +
 	"\n" +
-	"next_first\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\tnextFirst\"D\n" +
+	"next_first\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\tnextFirst\x12\x1c\n" +
+	"\tsegmented\x18\x03 \x01(\bR\tsegmented\x12D\n" +
+	"\vnext_before\x18\x04 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\n" +
+	"nextBefore\"D\n" +
 	"\x0fChatUserMessage\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x01 \x01(\tR\tmessageId\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"\xf2\x01\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"\xbb\x02\n" +
 	"\rChatWorkGroup\x129\n" +
 	"\x05first\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x05first\x127\n" +
 	"\x04last\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x04last\x12\x1d\n" +
 	"\n" +
 	"tool_count\x18\x03 \x01(\x03R\ttoolCount\x12%\n" +
 	"\x0eprogress_count\x18\x04 \x01(\x03R\rprogressCount\x12'\n" +
-	"\x0freasoning_count\x18\x05 \x01(\x03R\x0ereasoningCount\"\xf0\x03\n" +
+	"\x0freasoning_count\x18\x05 \x01(\x03R\x0ereasoningCount\x12G\n" +
+	"\topen_page\x18\x06 \x01(\v2*.memoh.agentsession.v1.GetChatWorkResponseR\bopenPage\"\xbb\x04\n" +
 	"\bChatItem\x125\n" +
-	"\x03pos\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x03pos\x12<\n" +
+	"\x03pos\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x03pos\x12I\n" +
+	"\rprogress_work\x18\v \x01(\v2$.memoh.agentsession.v1.ChatWorkGroupR\fprogressWork\x12<\n" +
 	"\x04user\x18\x02 \x01(\v2&.memoh.agentsession.v1.ChatUserMessageH\x00R\x04user\x12 \n" +
 	"\n" +
 	"commentary\x18\x03 \x01(\tH\x00R\n" +
@@ -2632,29 +2705,33 @@ var file_memoh_agentsession_v1_chat_proto_depIdxs = []int32{
 	20, // 16: memoh.agentsession.v1.ConversationState.latest_usage:type_name -> memoh.agentsession.v1.ObservedUsage
 	14, // 17: memoh.agentsession.v1.GetChatWorkRequest.first:type_name -> memoh.agentsession.v1.ChatPosition
 	14, // 18: memoh.agentsession.v1.GetChatWorkRequest.last:type_name -> memoh.agentsession.v1.ChatPosition
-	25, // 19: memoh.agentsession.v1.GetChatWorkResponse.items:type_name -> memoh.agentsession.v1.ChatItem
-	14, // 20: memoh.agentsession.v1.GetChatWorkResponse.next_first:type_name -> memoh.agentsession.v1.ChatPosition
-	14, // 21: memoh.agentsession.v1.ChatWorkGroup.first:type_name -> memoh.agentsession.v1.ChatPosition
-	14, // 22: memoh.agentsession.v1.ChatWorkGroup.last:type_name -> memoh.agentsession.v1.ChatPosition
-	14, // 23: memoh.agentsession.v1.ChatItem.pos:type_name -> memoh.agentsession.v1.ChatPosition
-	23, // 24: memoh.agentsession.v1.ChatItem.user:type_name -> memoh.agentsession.v1.ChatUserMessage
-	26, // 25: memoh.agentsession.v1.ChatItem.tool:type_name -> memoh.agentsession.v1.ChatTool
-	0,  // 26: memoh.agentsession.v1.ChatItem.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
-	24, // 27: memoh.agentsession.v1.ChatItem.work:type_name -> memoh.agentsession.v1.ChatWorkGroup
-	27, // 28: memoh.agentsession.v1.ChatTool.timeout_at:type_name -> google.protobuf.Timestamp
-	5,  // 29: memoh.agentsession.v1.AgentChatService.SubmitControl:input_type -> memoh.agentsession.v1.SubmitControlRequest
-	3,  // 30: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
-	15, // 31: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
-	21, // 32: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
-	6,  // 33: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
-	4,  // 34: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
-	16, // 35: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
-	22, // 36: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
-	33, // [33:37] is the sub-list for method output_type
-	29, // [29:33] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	14, // 19: memoh.agentsession.v1.GetChatWorkRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	25, // 20: memoh.agentsession.v1.GetChatWorkResponse.items:type_name -> memoh.agentsession.v1.ChatItem
+	14, // 21: memoh.agentsession.v1.GetChatWorkResponse.next_first:type_name -> memoh.agentsession.v1.ChatPosition
+	14, // 22: memoh.agentsession.v1.GetChatWorkResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	14, // 23: memoh.agentsession.v1.ChatWorkGroup.first:type_name -> memoh.agentsession.v1.ChatPosition
+	14, // 24: memoh.agentsession.v1.ChatWorkGroup.last:type_name -> memoh.agentsession.v1.ChatPosition
+	22, // 25: memoh.agentsession.v1.ChatWorkGroup.open_page:type_name -> memoh.agentsession.v1.GetChatWorkResponse
+	14, // 26: memoh.agentsession.v1.ChatItem.pos:type_name -> memoh.agentsession.v1.ChatPosition
+	24, // 27: memoh.agentsession.v1.ChatItem.progress_work:type_name -> memoh.agentsession.v1.ChatWorkGroup
+	23, // 28: memoh.agentsession.v1.ChatItem.user:type_name -> memoh.agentsession.v1.ChatUserMessage
+	26, // 29: memoh.agentsession.v1.ChatItem.tool:type_name -> memoh.agentsession.v1.ChatTool
+	0,  // 30: memoh.agentsession.v1.ChatItem.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
+	24, // 31: memoh.agentsession.v1.ChatItem.work:type_name -> memoh.agentsession.v1.ChatWorkGroup
+	27, // 32: memoh.agentsession.v1.ChatTool.timeout_at:type_name -> google.protobuf.Timestamp
+	5,  // 33: memoh.agentsession.v1.AgentChatService.SubmitControl:input_type -> memoh.agentsession.v1.SubmitControlRequest
+	3,  // 34: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
+	15, // 35: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
+	21, // 36: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
+	6,  // 37: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
+	4,  // 38: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
+	16, // 39: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
+	22, // 40: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
+	37, // [37:41] is the sub-list for method output_type
+	33, // [33:37] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_memoh_agentsession_v1_chat_proto_init() }

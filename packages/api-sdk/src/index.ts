@@ -528,10 +528,17 @@ export {
   ConversationScheduleSchema,
   ListSchedulesRequestSchema,
   ListSchedulesResponseSchema,
+  ScheduleCreateSchema,
   ScheduleTriggerSchema,
-  type ConversationSchedule,
+  ScheduleUpdateSchema,
   type ChangeScheduleRequest,
+  type ChangeScheduleResponse,
+  type ConversationSchedule,
+  type ListSchedulesRequest,
   type ListSchedulesResponse,
+  type ScheduleCreate,
+  type ScheduleTrigger,
+  type ScheduleUpdate,
 } from "./gen/memoh/agentsession/v1/schedule_pb.js";
 
 export {
