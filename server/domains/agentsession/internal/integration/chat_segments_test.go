@@ -172,7 +172,7 @@ func TestOperatorGetChatWorkSegmentedPG(t *testing.T) {
 			domain.ProgressNotePayload{Message: "note-after-40"},
 		)
 		commit4 := []domain.CommitPayload{
-			domain.ProgressNotePayload{Message: "system-hidden", SystemNotice: true},
+			domain.ProgressNotePayload{Message: "system-hidden", SystemNotice: domain.NoticeSystem},
 			domain.ReasoningPayload{Protocol: llm.ProtocolResponses, EncryptedContent: "enc-gap"},
 			domain.ProgressNotePayload{Message: "note-empty-1"},
 			domain.ProgressNotePayload{Message: "note-empty-2"},
@@ -259,7 +259,7 @@ func TestOperatorGetChatWorkSegmentedPG(t *testing.T) {
 		if err := pools.App.WithinTenantTx(t.Context(), ws.tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 			rev, err := st.RevertTo(txCtx, tx, store.RevertToParams{
 				TenantID: ws.tenant, SessionID: ws.sessionID, Fence: ws.fence, TargetCommitIndex: 1,
-				TrailingCommits: []store.CommitInput{{Payload: domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: true}}},
+				TrailingCommits: []store.CommitInput{{Payload: domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: domain.NoticeSystem}}},
 				Now:             time.Now().UTC().Truncate(time.Microsecond),
 			})
 			if err == nil && rev.RevertClock != 1 {

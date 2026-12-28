@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,16 +14,16 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 var errFullReplay = errors.New("continuation no longer covers the model output")
 
-// The full history belongs to one fixed head. Only compaction projects
-// non-steering progress and maps source media keys to retained positions.
+// The frozen records never contain URLs issued for this request.
 type windowHistory struct {
-	records []domain.CommitRecord
-	media   mediaKeys
+	records       []domain.CommitRecord
+	startProtocol llm.Protocol
 }
 
 type replayInput struct {
@@ -125,43 +124,34 @@ func (s *step) restoreSummaryOrigin(ctx context.Context, reader db.Reader, rows 
 }
 
 func needsCheckpointOrigin(raw jsontext.Value) bool {
-	var ref retainedMedia
-	if err := json.Unmarshal(raw, &ref); err != nil || ref.Origin != "" {
-		return false
-	}
-	if len(ref.Item) != 0 {
-		raw = ref.Item
-	}
-	item, err := domain.DecodeRetainedItem(raw)
-	return err == nil && nativeItem(item)
+	ref, err := domain.DecodeRetained(raw)
+	return err == nil && ref.Origin == "" && nativeItem(ref.Item)
 }
 
 func (s *step) loadHistory(ctx context.Context, history *windowHistory) error {
 	if history.records != nil {
 		return nil
 	}
-	input, err := s.readHistory(ctx, "", &history.media)
+	input, previous, err := s.readWindow(ctx, "")
 	if err != nil {
 		return err
 	}
 	history.records = input.records
+	history.startProtocol = previous
 	return nil
 }
 
-func (s *step) readHistory(ctx context.Context, id string, media *mediaKeys) (replayInput, error) {
+func (s *step) readWindow(ctx context.Context, id string) (replayInput, llm.Protocol, error) {
 	boundary := s.Checkpoint.Pos()
 	if id != "" {
 		boundary = s.Continuation.Pos()
 	} else if cached, ok := s.Owner.CachedHistory(s.Session.HeadCommitIndex, boundary); ok {
-		if s.Settings.Protocol == llm.ProtocolResponses {
-			s.portableThrough = rejectedPrefix(cached)
-		}
-		if err := s.resolveMedia(ctx, cached, media); err != nil {
-			return replayInput{}, err
-		}
-		return replayInput{records: cached}, nil
+		s.portableThrough = max(s.portableThrough, rejectedPrefix(cached))
+		s.markACP(cached, "", false)
+		return replayInput{records: cached}, "", nil
 	}
 	var input replayInput
+	var previous llm.Protocol
 	err := db.WithinTenantReadOpts(ctx, s.Owner.Tx, s.Session.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, reader db.Reader) error {
 		if err := s.Owner.Store.VerifyRevertClock(ctx, reader, s.Session.TenantID, s.Session.ID, s.Session.RevertClock); err != nil {
 			return err
@@ -170,36 +160,96 @@ func (s *step) readHistory(ctx context.Context, id string, media *mediaKeys) (re
 		if err != nil {
 			return err
 		}
-		if s.Settings.Protocol == llm.ProtocolResponses {
-			s.portableThrough = rejectedPrefix(rows)
-		}
+		s.portableThrough = max(s.portableThrough, rejectedPrefix(rows))
 		if id == "" {
+			previous, err = s.previousProtocol(ctx, reader, rows)
+			if err != nil {
+				return err
+			}
 			input.records, err = s.fromCheckpoint(ctx, reader, rows)
 			return err
 		}
 		if !s.matchesGroup(rows) {
 			return errFullReplay
 		}
-		input, err = continuationSuffix(rows, boundary, id)
+		s.recordUnmeteredOutput(rows)
+		input, err = continuationInput(rows, boundary, id)
 		return err
 	})
 	if err != nil {
-		return replayInput{}, err
+		return replayInput{}, "", err
 	}
 	if id == "" {
+		s.markACP(input.records, previous, false)
 		s.Owner.SeedFromHistoryRead(s.Snapshot, input.records)
 	}
-	if err := s.resolveMedia(ctx, input.records, media); err != nil {
-		return replayInput{}, err
+	return input, previous, nil
+}
+
+// Settings before the checkpoint are not part of the replay slice. Keep their
+// protocol even when the next transition is only proposed, not yet committed.
+func (s *step) previousProtocol(ctx context.Context, reader db.Reader, rows []domain.CommitRecord) (llm.Protocol, error) {
+	if s.Checkpoint.CommitIndex == 0 {
+		return "", nil
 	}
-	return input, nil
+	var previous llm.Protocol
+	for _, r := range rows {
+		if r.Pos().After(s.Checkpoint.Pos()) {
+			break
+		}
+		if cfg, ok := r.Payload.(domain.LlmSettingsSnapshotPayload); ok {
+			previous = cfg.Protocol
+		}
+	}
+	if previous != "" || s.Checkpoint.CommitIndex == 1 {
+		return previous, nil
+	}
+	prior, err := s.LatestInSnapshot(ctx, reader, domain.CommitTypeSnapshotLlmSettings, s.Checkpoint.CommitIndex-1)
+	if err != nil {
+		return "", err
+	}
+	settings, _ := prior.Payload.(domain.LlmSettingsSnapshotPayload)
+	return settings.Protocol, nil
+}
+
+// Only a transition to HTTP exposes progress from the preceding device segment.
+func (s *step) markACP(rows []domain.CommitRecord, previous llm.Protocol, proposed bool) {
+	s.acpProgress = nil
+	start := 0
+	for i, row := range rows {
+		cfg, ok := row.Payload.(domain.LlmSettingsSnapshotPayload)
+		if !ok {
+			continue
+		}
+		if previous == llm.ProtocolACP && cfg.Protocol != llm.ProtocolACP {
+			s.markProgressRange(rows[start:i])
+		}
+		if cfg.Protocol != llm.ProtocolACP || previous != llm.ProtocolACP {
+			start = i + 1
+		}
+		previous = cfg.Protocol
+	}
+	if proposed && previous == llm.ProtocolACP {
+		s.markProgressRange(rows[start:])
+	}
+}
+
+func (s *step) markProgressRange(rows []domain.CommitRecord) {
+	for _, row := range rows {
+		if domain.IsRetainedNoSteerEvent(row.Payload) {
+			if s.acpProgress == nil {
+				s.acpProgress = make(map[public.CommitPos]bool)
+			}
+			s.acpProgress[row.Pos()] = true
+		}
+	}
 }
 
 // Keep only the first tool call manifest from before the continuation in its
 // commit group, ordered using the group's model output count, plus every record
 // strictly after the continuation position. Any later model output, unmatched
 // tool batch, or invalid manifest shape forces a full replay.
-func continuationSuffix(records []domain.CommitRecord, boundary public.CommitPos, id string) (replayInput, error) {
+func continuationInput(records []domain.CommitRecord, boundary public.CommitPos, id string) (replayInput, error) {
 	cut := slices.IndexFunc(records, func(r domain.CommitRecord) bool { return r.Pos() == boundary })
 	if cut < 0 {
 		return replayInput{}, errFullReplay
@@ -236,103 +286,108 @@ func hasPendingCalls(payload domain.CommitPayload) bool {
 	return ok && len(p.Calls) != 0
 }
 
-func messageParts(payload domain.CommitPayload) []domain.MessagePart {
-	switch p := payload.(type) {
-	case domain.UserMessagePayload:
-		return p.Parts
-	case domain.ImEventPayload:
-		return p.Parts
-	case domain.CompletedToolPayload:
-		return p.Result.Parts
-	case domain.AssistantCommentaryPayload:
-		return p.Parts
-	case domain.AssistantFinalPayload:
-		return p.Parts
-	default:
-		return nil
+func (s *step) assembleWindow(input replayInput) (replayWindow, mediaKeys, error) {
+	if input.continuationID == "" {
+		s.recordUnmeteredOutput(input.records)
 	}
+	var media mediaKeys
+	w, err := s.assemble(input, false, &media)
+	if err != nil {
+		return replayWindow{}, mediaKeys{}, err
+	}
+	return w, media, nil
 }
 
-// Only the freshly decoded window receives transient URLs, never stored history.
-func (s *step) resolveMedia(ctx context.Context, records []domain.CommitRecord, media *mediaKeys) error {
-	if len(records) == 0 {
+func (s *step) finishWindow(ctx context.Context, w replayWindow, media *mediaKeys) (replayWindow, error) {
+	if err := checkReplay(w.items, s.Settings, s.profile.Capabilities); err != nil {
+		return replayWindow{}, err
+	}
+	// Keep the original projection for the same cost comparison on rejection.
+	// mapMedia copies individual parts; only the item slice is shared here.
+	if len(media.byIndex) != 0 {
+		w.items = slices.Clone(w.items)
+	}
+	if err := s.resolveMedia(ctx, &w, media); err != nil {
+		return replayWindow{}, err
+	}
+	return w, nil
+}
+
+func (s *step) projectResolved(ctx context.Context, input replayInput) (replayWindow, error) {
+	w, media, err := s.assembleWindow(input)
+	if err != nil {
+		return replayWindow{}, err
+	}
+	return s.finishWindow(ctx, w, &media)
+}
+
+// Resolve only the final projection. mapMedia copies parts before replacing URLs.
+func (s *step) resolveMedia(ctx context.Context, w *replayWindow, media *mediaKeys) error {
+	if len(media.byIndex) == 0 {
 		return nil
 	}
-	var retained []retainedMedia
-	for _, record := range records {
-		refs, err := storedMedia(record)
-		if err != nil {
-			return err
+	unique := make(map[string]struct{})
+	for i, refs := range media.byIndex {
+		if i < 0 || i >= len(w.items) {
+			return errors.New("invalid projected media position")
 		}
-		retained = append(retained, refs...)
+		for _, key := range refs {
+			unique[key] = struct{}{}
+		}
 	}
-	keys, refs := mediaReferences(records, retained, media)
-	if len(keys) == 0 {
-		return nil
-	}
-	urls, err := s.mediaURLs(ctx, keys, media)
+	urls, err := s.mediaURLs(ctx, slices.Sorted(maps.Keys(unique)))
 	if err != nil {
 		return err
 	}
-	for key, parts := range refs {
-		for _, part := range parts {
-			part.URL = urls[key]
-		}
-	}
-	for _, item := range retained {
-		if err := item.restore(urls); err != nil {
+	for i, refs := range media.byIndex {
+		seen := 0
+		w.items[i], err = mapMedia(w.items[i], func(part int, url string) (string, error) {
+			if key, ok := refs[part]; ok {
+				seen++
+				return urls[key], nil
+			}
+			return url, nil
+		})
+		if err != nil {
 			return err
+		}
+		if seen != len(refs) {
+			return errors.New("unmatched projected media reference")
+		}
+		if i < w.prefixEnd {
+			w.items[i] = s.downgradeHistoryItem(w.items[i])
+			continue
+		}
+		if err = checkReplayItem(w.items[i], s.Settings.Protocol, s.profile.Capabilities); err != nil {
+			return apperr.Wrap(fmt.Errorf("replay item %d: %w", i, err), apperr.KindPrecondition, public.CodeInvalidInput, "target model cannot replay the resolved media item")
 		}
 	}
 	return nil
 }
 
-func mediaReferences(records []domain.CommitRecord, retained []retainedMedia, media *mediaKeys) ([]string, map[string][]*domain.MessagePart) {
-	var keys []string
-	refs := make(map[string][]*domain.MessagePart)
-	add := func(key string) {
-		if _, seen := refs[key]; !seen {
-			keys = append(keys, key)
-			refs[key] = nil
-		}
+func (s *step) downgradeHistoryItem(item llm.InputItem) llm.InputItem {
+	msg, ok := item.(llm.MessageItem)
+	if !ok || len(msg.Parts) == 0 {
+		return item
 	}
-	for _, item := range retained {
-		for partIdx, key := range item.Keys {
-			add(key)
-			if media != nil {
-				media.recordSource(item.pos, item.item, partIdx, key)
-			}
+	var out []llm.ContentPart
+	for i, part := range msg.Parts {
+		kind := omittedHistoryMediaKind(part, s.Settings.Protocol, s.profile.Model.SupportsVision, false)
+		if kind == "" {
+			continue
 		}
+		if out == nil {
+			out = slices.Clone(msg.Parts)
+		}
+		out[i] = omittedMediaPart(kind)
 	}
-	for _, record := range records {
-		parts := messageParts(record.Payload)
-		partIdx := 0
-		if _, isIM := record.Payload.(domain.ImEventPayload); isIM {
-			// IM events prepend a synthesized header text part at index 0.
-			partIdx = 1
-		}
-		for i := range parts {
-			part := &parts[i]
-			if part.Text != "" {
-				partIdx++
-			}
-			if part.Type == domain.MessagePartTypeText {
-				continue
-			}
-			if part.StorageKey != "" && strings.TrimSpace(part.URL) == "" {
-				add(part.StorageKey)
-				refs[part.StorageKey] = append(refs[part.StorageKey], part)
-				if media != nil {
-					media.recordSource(record.Pos(), 0, partIdx, part.StorageKey)
-				}
-			}
-			partIdx++
-		}
+	if out != nil {
+		msg.Parts = out
 	}
-	return keys, refs
+	return msg
 }
 
-func (s *step) mediaURLs(ctx context.Context, keys []string, media *mediaKeys) (map[string]string, error) {
+func (s *step) mediaURLs(ctx context.Context, keys []string) (map[string]string, error) {
 	if s.Owner.Spec.ResolveMedia == nil {
 		return nil, errors.New("history contains stored media but no media resolver is configured")
 	}
@@ -345,86 +400,8 @@ func (s *step) mediaURLs(ctx context.Context, keys []string, media *mediaKeys) (
 		if strings.TrimSpace(url) == "" {
 			return nil, errors.New("media resolver did not return a URL for every storage key")
 		}
-		if media != nil {
-			if media.urls == nil {
-				media.urls = make(map[string]string, len(keys))
-			}
-			media.urls[key] = url
-		}
 	}
 	return urls, nil
-}
-
-// Re-key media provenance from source commit coordinates to absolute window
-// indices once replay projects the record into added.
-func (m *mediaKeys) capture(r domain.CommitRecord, start int, added []llm.InputItem) error {
-	if m == nil || len(m.bySource) == 0 {
-		return nil
-	}
-	src := m.bySource[r.Pos()]
-	if len(src) == 0 {
-		return nil
-	}
-	for offset := range src {
-		if offset < 0 || offset >= len(added) {
-			return fmt.Errorf("media reference item %d out of range for commit %d:%d", offset, r.CommitIndex, r.PartIndex)
-		}
-		if err := m.captureItem(r.Pos(), offset, start+offset, added[offset], nil); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (m *mediaKeys) captureItem(pos public.CommitPos, srcItem, dstItem int, item llm.InputItem, partMap map[int]int) error {
-	if m == nil || len(m.bySource) == 0 {
-		return nil
-	}
-	partKeys := m.bySource[pos][srcItem]
-	if len(partKeys) == 0 {
-		return nil
-	}
-	if item == nil {
-		return fmt.Errorf("dropped retained item %d had unresolved media reference", srcItem)
-	}
-	mappedKeys := partKeys
-	if partMap != nil {
-		mappedKeys = make(map[int]string, len(partKeys))
-		for oldIdx, key := range partKeys {
-			newIdx, ok := partMap[oldIdx]
-			if !ok {
-				return fmt.Errorf("dropped media reference at commit %d:%d item %d part %d", pos.CommitIndex, pos.PartIndex, srcItem, oldIdx)
-			}
-			mappedKeys[newIdx] = key
-		}
-	}
-	visited := 0
-	if _, err := mapMedia(item, func(partIdx int, url string) (string, error) {
-		key, ok := mappedKeys[partIdx]
-		if !ok {
-			return url, nil
-		}
-		visited++
-		if m.urls[key] != "" && url != m.urls[key] {
-			return "", fmt.Errorf("media reference mismatch at commit %d:%d item %d part %d", pos.CommitIndex, pos.PartIndex, srcItem, partIdx)
-		}
-		return url, nil
-	}); err != nil {
-		return err
-	}
-	if visited != len(mappedKeys) {
-		return fmt.Errorf("unmatched media reference at commit %d:%d item %d", pos.CommitIndex, pos.PartIndex, srcItem)
-	}
-	if m.byIndex == nil {
-		m.byIndex = make(map[int]map[int]string)
-	}
-	dst := m.byIndex[dstItem]
-	if dst == nil {
-		dst = make(map[int]string, len(mappedKeys))
-		m.byIndex[dstItem] = dst
-	}
-	maps.Copy(dst, mappedKeys)
-	return nil
 }
 
 func prefixDigest(prompt string, tools []llm.ToolDefinition) string {
@@ -471,42 +448,40 @@ func (s *step) nextContinuation(id string) domain.CommitPayload {
 	return nil
 }
 
-func (s *step) requestInput(ctx context.Context, history *windowHistory) (replayWindow, error) {
-	id := s.continuationID()
-	window, err := s.inferenceInput(ctx, id, history)
-	if id != "" && errors.Is(err, errFullReplay) {
-		return s.inferenceInput(ctx, "", history)
-	}
-	return window, err
-}
-
-func (s *step) inferenceInput(ctx context.Context, id string, history *windowHistory) (replayWindow, error) {
-	var window replayWindow
+func (s *step) prepareInput(ctx context.Context, id string, history *windowHistory) (replayWindow, mediaKeys, error) {
+	var input replayInput
 	var err error
 	if id != "" || s.profile.Compaction.Mode == llm.CompactionStrategyDisabled {
-		window, err = s.restoreWindow(ctx, id, nil)
+		input, _, err = s.readWindow(ctx, id)
 	} else if err = s.loadHistory(ctx, history); err == nil {
-		window, err = s.projectWindow(replayInput{records: history.records}, nil)
+		input = replayInput{records: history.records}
 	}
 	if err != nil {
-		return replayWindow{}, err
+		return replayWindow{}, mediaKeys{}, err
 	}
-	return s.withResumePrompt(window), nil
+	w, media, err := s.assembleWindow(input)
+	if err != nil {
+		return replayWindow{}, mediaKeys{}, err
+	}
+	return s.withResumePrompt(w), media, nil
 }
 
 func (s *step) withResumePrompt(window replayWindow) replayWindow {
 	// A continuation can already cover all assistant output, leaving no
 	// incremental input even without an explicit Resume commit.
-	_, handoff := s.Checkpoint.Payload.(domain.CompactionHandoffPayload)
-	if len(window.items) != 0 && (s.State.Stage != domain.StateStageResuming || window.pending() > 0 || (handoff && window.responseIndex == 0)) {
-		return window
+	if n := len(window.items); n != 0 {
+		last, _ := window.items[n-1].(llm.MessageItem)
+		needsInput := n == window.compacted || last.Role == llm.RoleDeveloper || (s.Settings.Protocol == llm.ProtocolMessages && startsWithAssistant(window.items[n-1]))
+		if !needsInput && (s.State.Stage != domain.StateStageResuming || window.pending() > 0) {
+			return window
+		}
 	}
 	text := "Continue the current task from where you left off."
 	switch s.State.ResumeReason {
 	case domain.ResumeReasonRecovery:
 		text = "Resume the interrupted task from the last recorded progress. Do not repeat completed actions."
 	case domain.ResumeReasonHandoff:
-		text = "Use the memoh CLI to read earlier session history as needed, then continue the task."
+		text = "Continue the current task without repeating completed actions."
 	case domain.ResumeReasonUserRequest:
 		text = "Please continue the previous task."
 	}

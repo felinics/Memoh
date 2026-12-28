@@ -56,7 +56,10 @@ it.each([
     }
   });
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity } } });
-  const models = [{ id: 'model-a' }, { id: 'model-b' }];
+  const models = [
+    { id: 'model-a', contextWindow: 256000n },
+    { id: 'model-b', contextWindow: 256000n },
+  ];
   client.setQueryData(providerKey(session.tenantId, session.userId), [
     {
       id: 'provider',

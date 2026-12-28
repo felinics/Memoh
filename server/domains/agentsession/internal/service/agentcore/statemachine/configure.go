@@ -139,9 +139,12 @@ func (c *configuration) selectReplay(ctx context.Context, models llm.ModelResolv
 	if err != nil {
 		return err
 	}
-	c.reuse, err = target.CanContinue(ctx)
-	if err != nil {
-		return err
+	// A prior HTTP cursor cannot cover progress from a device session.
+	if c.current.Settings.Protocol != llm.ProtocolACP {
+		c.reuse, err = target.CanContinue(ctx)
+		if err != nil {
+			return err
+		}
 	}
 	if !c.reuse {
 		c.replay = target
@@ -176,7 +179,7 @@ func (c *configuration) save(ctx context.Context) (int64, error) {
 		var point store.CommitInput
 		var err error
 		if c.replay != nil {
-			point, err = c.replay.Checkpoint(ctx, c.current.Settings.Protocol == llm.ProtocolACP, delta)
+			point, err = c.replay.Checkpoint(ctx, c.current.Settings.Protocol == llm.ProtocolACP, delta, head)
 			if err != nil {
 				return 0, err
 			}
@@ -211,8 +214,12 @@ func (c *configuration) group(head int64, point store.CommitInput) ([]store.Comm
 		}
 		group = append(group, store.CommitInput{Payload: invalid})
 	}
-	if point.Payload != nil {
+	// Progress from a device is part of the first HTTP replay even when
+	// there is no earlier business history to checkpoint.
+	if point.Payload != nil || (c.current.Settings.Protocol == llm.ProtocolACP && c.next.Protocol != llm.ProtocolACP) {
 		through = &head
+	}
+	if point.Payload != nil {
 		group = append(group, point)
 	}
 	if decision != nil {

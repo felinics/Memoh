@@ -846,6 +846,41 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 	}
 }
 
+func TestAgentCoreCheckpointStorageCompatibility(t *testing.T) {
+	s := seedProviderPGSession(t, llm.ResponsesConfig{}, "local", "pending")
+	item, err := domain.EncodeInputItem(llm.MessageItem{Role: llm.RoleUser, Text: "pending"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []jsontext.Value{item}
+	checkpoints := []domain.CommitPayload{
+		domain.CompactionSummaryPayload{Summary: "legacy summary", RetainedItems: items, PendingItems: 1},
+		domain.CompactionSwitchRepairPayload{Items: items, PendingItems: 1},
+		domain.CompactionSwitchPrunePayload{Items: items, PendingItems: 1},
+		domain.CompactionHandoffPayload{ThroughCommitIndex: 1, RetainedItems: items, PendingItems: 1},
+		domain.CompactionHandoffPayload{ThroughCommitIndex: 1, Prefix: &domain.TrimCompactionPrefix{Items: []domain.TrimHistoryItem{}}, RetainedItems: items, PendingItems: 1, ReplayBoundary: &domain.ReplayBoundary{Questions: []int{0}}},
+	}
+	for i, point := range checkpoints {
+		var index int64
+		if i == 0 {
+			index = s.appendParts(point, domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}, domain.ProviderRequestLogPayload{ProviderID: s.settings.ProviderID, Protocol: s.settings.Protocol, Model: "legacy-summarizer"})
+		} else {
+			index = s.appendParts(point)
+		}
+		snap := s.snapshot()
+		if snap.Compaction.CommitIndex != index || snap.Compaction.PartIndex != 0 || snap.Compaction.Payload.PayloadType() != point.PayloadType() || snap.State.Stage != domain.StateStageResuming || snap.State.ResumeReason != domain.ResumeReasonUserRequest {
+			t.Fatalf("%s changed the lifecycle or checkpoint position: %+v", point.PayloadType(), snap)
+		}
+		want, got := jsontext.Value(encoded(t, point)), jsontext.Value(encoded(t, snap.Compaction.Payload))
+		if want.Canonicalize() != nil || got.Canonicalize() != nil || string(want) != string(got) {
+			t.Fatalf("%s changed on JSONB round trip: %+v", point.PayloadType(), snap.Compaction.Payload)
+		}
+		if log, ok := snap.Usage.Payload.(domain.ProviderRequestLogPayload); !ok || log.Model != "legacy-summarizer" || snap.Usage.CommitIndex != 2 {
+			t.Fatalf("lost original request usage identity: %+v", snap.Usage)
+		}
+	}
+}
+
 func TestAgentCoreRevertToNormalizationAndCompletionAutoReset(t *testing.T) {
 	ctx := t.Context()
 	_, pools, st := openTestEnv(t)
@@ -937,7 +972,7 @@ func TestAgentCoreRevertToNormalizationAndCompletionAutoReset(t *testing.T) {
 			SessionID:         sessionID,
 			Fence:             turn.Fence(),
 			TargetCommitIndex: 2,
-			TrailingCommits:   []store.CommitInput{{Payload: domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: true}}},
+			TrailingCommits:   []store.CommitInput{{Payload: domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: domain.NoticeSystem}}},
 			Now:               now,
 		})
 		if err != nil {
@@ -981,7 +1016,7 @@ func TestAgentCoreRevertToNormalizationAndCompletionAutoReset(t *testing.T) {
 					sawEmptyPending = true
 				}
 			case domain.ProgressNotePayload:
-				if p.SystemNotice && p.Message == "History reverted." {
+				if p.SystemNotice == domain.NoticeSystem && p.Message == "History reverted." {
 					sawNotice = true
 				}
 			}
@@ -1018,7 +1053,7 @@ func TestAgentCoreStateProjectionThreeLayerFoldingAndPosSpan(t *testing.T) {
 		// 3: folded work reasoning + non-system ProgressNote (folds into work interval!)
 		{
 			domain.ReasoningPayload{VisibleText: "thinking"},
-			domain.ProgressNotePayload{Message: "step 1 done", SystemNotice: false},
+			domain.ProgressNotePayload{Message: "step 1 done", SystemNotice: domain.NoticeNormal},
 		},
 		// 4: folded work completed tool + outer anchor AssistantFinal sharing commit_index=4
 		{
@@ -1026,7 +1061,7 @@ func TestAgentCoreStateProjectionThreeLayerFoldingAndPosSpan(t *testing.T) {
 			domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "all done"}}},
 		},
 		// 5: outer anchor SystemNotice ProgressNote (seals outer work group!)
-		{domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: true}},
+		{domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: domain.NoticeSystem}},
 		// 6: trailing work item + trailing non-system ProgressNote + open await pending call
 		{
 			domain.WorkUnknownPayload{Protocol: llm.ProtocolResponses, Raw: jsontext.Value(`{"type":"future"}`)},

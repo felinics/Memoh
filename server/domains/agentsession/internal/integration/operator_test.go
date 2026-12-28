@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -102,7 +103,7 @@ func openOperator(t *testing.T, ac authctx.AuthContext) (*agentsession.Module, *
 	input := llm.CreateProviderInput{
 		TenantID: tenant, DisplayName: "Local gateway", AuthMode: llm.AuthModeNone,
 		Config: llm.ResponsesConfig{BaseURL: upstream.URL + "/keyless", DefaultModel: "local"},
-		Models: []llm.ModelSpec{{ID: "local"}},
+		Models: []llm.ModelSpec{{ID: "local", ContextWindow: new(int64(256000))}},
 	}
 	if _, err = api.Providers().CreateProvider(member, input); !hasErrCode(err, authctx.CodeForbidden) {
 		t.Fatalf("member provider write: %v", err)
@@ -208,6 +209,66 @@ func TestOperatorRunsTurnWithoutProviderWrite(t *testing.T) {
 	history, err := observer.History(run, op.HistoryRange{ConversationID: control.ConversationID, After: page.State.HeadCommitIndex}, false, 10)
 	if err != nil || history.Next != nil || len(history.Items) != 1 || history.Items[0].Message == nil || history.Items[0].Message.Content != op.Progress(prompt.Text) {
 		t.Fatalf("standalone progress: %+v, %v", history, err)
+	}
+
+	// A lost acknowledgement must not turn a repeat submission into another
+	// checkpoint. A distinct command with no new work gets its own rejection.
+	compact := op.Submission{TenantID: tenant, ActorID: actor, ConversationID: req.ConversationID, MessageID: uuid.NewV7().String(), ExpectedTurnClock: updated.State.TurnClock, Action: &op.CompactCommand{Resume: false}}
+	for range 2 {
+		receipt, submitErr := chat.SubmitControl(run, compact)
+		if submitErr != nil || receipt.MessageID != compact.MessageID {
+			t.Fatalf("compact admission: %+v, %v", receipt, submitErr)
+		}
+		if _, watchErr := chat.WatchTurn(run, tenant, actor, req.ConversationID, compact.MessageID, "", noOutput); watchErr != nil {
+			t.Fatalf("compact receipt: %v", watchErr)
+		}
+	}
+	closed, err := chat.GetConversation(run, tenant, actor, query)
+	if err != nil || closed.State.TurnOpen || closed.State.HeadCommitIndex != updated.State.HeadCommitIndex+1 || !slices.Equal(closed.RecordedMessageIDs, []string{admitted.MessageID}) {
+		t.Fatalf("expected exactly one compact group: %+v, %v", closed.State, err)
+	}
+	compact.MessageID = uuid.NewV7().String()
+	compact.ExpectedTurnClock = closed.State.TurnClock
+	compact.Action = &op.CompactCommand{Resume: true}
+	if _, err = chat.SubmitControl(run, compact); err != nil {
+		t.Fatal(err)
+	}
+	_, err = chat.WatchTurn(run, tenant, actor, req.ConversationID, compact.MessageID, "", noOutput)
+	requirePrecondition(t, err, public.CodeInvalidInput)
+	after, err := chat.GetConversation(run, tenant, actor, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireCompactRejection(run, t, gate.TenantTransactor, compact, closed, after)
+}
+
+// Standalone rejection closes with one durable diagnostic for lost-receipt
+// recovery. It must not write another checkpoint, resume or model outcome.
+func requireCompactRejection(ctx context.Context, t *testing.T, pool db.TenantTransactor, cmd op.Submission, before, after op.Conversation) {
+	t.Helper()
+	if after.State.TurnOpen || after.State.HeadCommitIndex != before.State.HeadCommitIndex+1 ||
+		after.State.RevertClock != before.State.RevertClock || after.State.Stage != before.State.Stage ||
+		after.State.Outcome != before.State.Outcome || !reflect.DeepEqual(after.State.LatestUsage, before.State.LatestUsage) ||
+		!reflect.DeepEqual(after.Items, before.Items) || !slices.Equal(after.RecordedMessageIDs, before.RecordedMessageIDs) {
+		t.Fatalf("rejected command changed business history: before=%+v after=%+v", before, after)
+	}
+	id, err := turncontrol.SessionID(cmd.TenantID, cmd.ActorID, cmd.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []domain.CommitRecord
+	err = db.WithinTenantReadOpts(ctx, pool, cmd.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, reader db.Reader) error {
+		var readErr error
+		rows, readErr = store.New().GetCommitExact(ctx, reader, store.GetCommitExactParams{
+			TenantID: cmd.TenantID, SessionID: id, CommitIndex: after.State.HeadCommitIndex, ExpectedRevertClock: &before.State.RevertClock,
+		})
+		return readErr
+	})
+	if err != nil || len(rows) != 1 || rows[0].PartIndex != 0 || rows[0].SourceEventID != "control:"+cmd.MessageID {
+		t.Fatalf("expected exactly one rejection receipt for this command: %+v, %v", rows, err)
+	}
+	if log, ok := rows[0].Payload.(domain.DiagnosticLogPayload); !ok || log.Code != public.CodeInvalidInput || log.Message != "Chat control rejected" {
+		t.Fatalf("unexpected rejection diagnostic: %+v", rows[0].Payload)
 	}
 }
 

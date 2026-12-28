@@ -181,7 +181,7 @@ func (s *chatStreamState) handleEvent(ev sse.Event, progress streamProgress, onE
 	}
 	if chunk.Error != nil {
 		return streamProtocolError(llm.ProtocolChatCompletions, chunk.Error, errorClassificationCtx{
-			responseStarted: s.responseStarted,
+			responseStarted: s.responseStarted || len(chunk.Choices) > 0,
 		})
 	}
 	s.responseStarted = true

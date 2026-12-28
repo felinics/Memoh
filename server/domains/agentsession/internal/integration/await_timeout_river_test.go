@@ -1617,7 +1617,7 @@ func TestGracefulWorkerShutdownDrainsFinalTurnIntentAndStandaloneDrainPostgres18
 		DisplayName: "shutdown-mock",
 		AuthMode:    llm.AuthModeNone,
 		Config:      llm.ResponsesConfig{BaseURL: upstream.URL + "/v1", DefaultModel: "mock-model"},
-		Models:      []llm.ModelSpec{{ID: "mock-model", SupportsTools: new(true)}},
+		Models:      []llm.ModelSpec{{ID: "mock-model", ContextWindow: new(int64(256000)), SupportsTools: new(true)}},
 	})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)

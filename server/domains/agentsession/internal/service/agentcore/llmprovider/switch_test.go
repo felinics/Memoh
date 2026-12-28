@@ -2,6 +2,7 @@ package llmprovider
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,19 +11,19 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 func switchStep() *step {
-	return &step{
-		Owner:    &agentcore.Turn{},
-		Settings: domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolResponses, Model: "main"},
-		profile: llm.ModelProfile{
-			Protocol: llm.ProtocolResponses, Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
-			EndpointDigest: strings.Repeat("a", 64), Model: llm.ModelSpec{ID: "main", ContextWindow: new(int64(1024))},
-		},
+	s := &step{Owner: &agentcore.Turn{}}
+	s.Settings = domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "main"}
+	s.profile = llm.ModelProfile{
+		Protocol: llm.ProtocolResponses, Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
+		EndpointDigest: strings.Repeat("a", 64), Model: llm.ModelSpec{ID: "main", ContextWindow: new(int64(256000))},
 	}
+	return s
 }
 
 func appendReplayGroup(t *testing.T, rows []domain.CommitRecord, group ...domain.CommitPayload) []domain.CommitRecord {
@@ -48,219 +49,215 @@ func appendReplayGroup(t *testing.T, rows []domain.CommitRecord, group ...domain
 	return rows
 }
 
-func switchHistory() []domain.CommitRecord {
-	a := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "a", Name: "read", OutputIndex: new(0)}
-	b := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "b", Name: "list", OutputIndex: new(1)}
-	old := domain.CompletedToolPayload{
-		Call:   domain.ToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "a", Name: "read"},
-		Result: domain.ToolResult{Output: []byte(`"` + strings.Repeat("consumed", 2048) + `"`)},
+func replayText(text string) []domain.MessagePart {
+	return []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: text}}
+}
+
+func switchHistory(t *testing.T, s *step, first domain.CommitPayload, consumedCount, openCalls int, result string) ([]domain.CommitRecord, public.CommitPos) {
+	t.Helper()
+	rows := appendReplayGroup(t, nil, first)
+	log := s.requestLog(s.profile, llm.StreamResult{Model: s.Settings.Model}, s.digest)
+	for range consumedCount {
+		old := pendingCall(llm.ToolCallItem{CallID: "a", Name: "spawn_terminal", Arguments: []byte(`{"cmd":"private-argument"}`)}, 0, true)
+		rows = appendReplayGroup(t, rows, domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{old}}, log)
+		rows = appendReplayGroup(t, rows, domain.CompletedToolPayload{Call: old.ToolCall(), Result: domain.ToolResult{Output: []byte(`"consumed` + strings.Repeat("c", 1000) + `"`)}}, domain.PendingToolsSnapshotPayload{})
 	}
-	return []domain.CommitRecord{
-		{CommitIndex: 1, Payload: domain.CompactionSummaryPayload{Summary: "earlier work"}},
-		{CommitIndex: 2, Payload: old},
-		{CommitIndex: 3, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{a, b}}},
-		{CommitIndex: 4, Payload: domain.CompletedToolPayload{Call: b.ToolCall(), Result: domain.ToolResult{Output: []byte(`"second"`)}}},
-		{CommitIndex: 5, Payload: domain.CompletedToolPayload{Call: a.ToolCall(), Result: domain.ToolResult{Output: []byte(`"first"`), IsError: true}}},
-		{CommitIndex: 6, Payload: domain.ProgressNotePayload{Message: "progress"}},
-		{CommitIndex: 7, Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "next"}}}},
+	through := rows[len(rows)-1].Pos()
+	calls := make([]domain.PendingToolCall, openCalls)
+	for i := range openCalls {
+		id := "a"
+		if i > 0 {
+			id = fmt.Sprintf("b%d", i)
+		}
+		calls[i] = pendingCall(llm.ToolCallItem{CallID: id, Name: "read", Arguments: []byte(`{}`)}, i, true)
 	}
+	rows = appendReplayGroup(t, rows, domain.PendingToolsSnapshotPayload{Calls: calls}, log)
+	for i := openCalls - 1; i >= 0; i-- {
+		out := "ok"
+		if i == 0 {
+			out = result
+		}
+		rows = appendReplayGroup(t, rows, domain.CompletedToolPayload{Call: calls[i].ToolCall(), Result: domain.ToolResult{Output: []byte(`"` + out + `"`), IsError: i == 0}}, domain.PendingToolsSnapshotPayload{Calls: calls[:i]})
+	}
+	return appendReplayGroup(t, appendReplayGroup(t, rows, domain.ProgressNotePayload{Message: "progress"}), domain.UserMessagePayload{Parts: replayText("next")}), through
+}
+
+func replayTarget(s *step, rows []domain.CommitRecord) *Replay {
+	r := &Replay{target: *s, history: windowHistory{records: rows}}
+	if len(rows) > 0 {
+		r.target.Session.HeadCommitIndex = rows[len(rows)-1].CommitIndex
+		if rows[0].Payload.CommitType() == domain.CommitTypeCompactionPoint {
+			r.target.Checkpoint = rows[0]
+		}
+	}
+	return r
+}
+
+func forceHandoffWindow(t *testing.T, s *step, rows []domain.CommitRecord) {
+	t.Helper()
+	w, _, err := s.assembleWindow(replayInput{records: rows})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.profile.Model.ContextWindow = new(estimateItems(s.withResumePrompt(w).items))
+}
+
+func switchHandoff(t *testing.T, r *Replay, delta []domain.CommitRecord, head int64) domain.CompactionHandoffPayload {
+	t.Helper()
+	input, err := r.Checkpoint(t.Context(), false, delta, head)
+	p, ok := input.Payload.(domain.CompactionHandoffPayload)
+	if err != nil || !ok || p.Prefix == nil || p.Summary != "" || p.ReplayBoundary == nil || !domain.IsTransparentSwitchCheckpoint(p) {
+		t.Fatalf("expected a self-contained handoff, got %T, %v", input.Payload, err)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestReplayEmptyHistoryNeedsNoCheckpoint(t *testing.T) {
 	t.Parallel()
-	target := Replay{target: *switchStep(), history: windowHistory{records: []domain.CommitRecord{}}}
-	point, err := target.Checkpoint(t.Context(), false, nil)
-	if err != nil || point != (store.CommitInput{}) {
+	if point, err := replayTarget(switchStep(), []domain.CommitRecord{}).Checkpoint(t.Context(), false, nil, 0); err != nil || point != (store.CommitInput{}) {
 		t.Fatalf("empty history produced a checkpoint: %+v, %v", point, err)
 	}
 }
 
-func TestSwitchPreservesSummaryAndUnansweredBatch(t *testing.T) {
+func TestSwitchWorkConservation(t *testing.T) {
 	t.Parallel()
+	// Variable consumed exchanges and out-of-order open tool batches conserve active work and prune consumed data.
+	for _, tc := range []struct{ consumed, open int }{{0, 1}, {1, 2}, {3, 3}} {
+		s := switchStep()
+		rows, through := switchHistory(t, s, domain.CompactionSummaryPayload{Summary: "earlier work"}, tc.consumed, tc.open, "first")
+		head := rows[len(rows)-1].CommitIndex
+		if tc.consumed == 0 {
+			if input, err := replayTarget(s, rows).Checkpoint(t.Context(), false, nil, head); err != nil || input != (store.CommitInput{}) {
+				t.Fatalf("tc=%+v fitting history produced redundant checkpoint: %+v, %v", tc, input, err)
+			}
+			continue
+		}
+		forceHandoffWindow(t, s, rows)
+		r := replayTarget(s, rows)
+		p := switchHandoff(t, r, nil, head)
+		wantRetained, wantPending := 2*tc.open+2, 2*tc.open+1
+		if p.ThroughCommitIndex != through.CommitIndex || p.ThroughPartIndex != through.PartIndex || len(p.RetainedItems) != wantRetained ||
+			p.PendingItems != wantPending || !slices.Equal(p.ProgressOffsets, []int{2 * tc.open}) || !slices.Equal(p.ReplayBoundary.Questions, []int{2*tc.open + 1}) || p.ReplayBoundary.Failed {
+			t.Fatalf("tc=%+v unexpected boundary: %+v (want %+v)", tc, p, through)
+		}
+		if _, raw, err := domain.MarshalCommitPayload(p); err != nil || !strings.Contains(string(raw), "earlier work") || strings.Contains(string(raw), "consumed") || strings.Contains(string(raw), "private-argument") {
+			t.Fatalf("tc=%+v lost summary or leaked consumed data: %v", tc, err)
+		}
+		saved := appendReplayGroup(t, rows, p)[len(rows):]
+		s.Checkpoint = saved[0]
+		w, err := s.projectResolved(t.Context(), replayInput{records: saved})
+		want, wErr := r.target.projectResolved(t.Context(), replayInput{records: rows})
+		if err != nil || wErr != nil || w.pending() != wantPending || !reflect.DeepEqual(w.items[len(w.items)-wantRetained:len(w.items)-2], want.items[len(want.items)-(wantRetained-1):len(want.items)-1]) ||
+			!slices.Equal(w.progress, []int{len(w.items) - 2}) || !reflect.DeepEqual(w.items[len(w.items)-1], llm.MessageItem{Role: llm.RoleUser, Text: "next"}) {
+			t.Fatalf("tc=%+v active work changed across switch: %+v (%v/%v)", tc, w, err, wErr)
+		}
+	}
+	// Answering closes open tools; a subsequent commentary failure never reopens consumed questions.
 	s := switchStep()
-	records := switchHistory()
-	s.Checkpoint = records[0]
-	checkpoint, err := s.projectCheckpoint(records, new(mediaKeys), false)
-	if err != nil || !domain.IsTransparentSwitchCheckpoint(checkpoint.Payload) {
-		t.Fatalf("switch checkpoint = %+v, %v", checkpoint, err)
+	rows, _ := switchHistory(t, s, domain.UserMessagePayload{Parts: replayText("original")}, 1, 2, "first")
+	forceHandoffWindow(t, s, rows)
+	finalRows := appendReplayGroup(t, slices.Clone(rows), domain.AssistantFinalPayload{Parts: replayText("done")}, domain.CompletedSuccessPayload{}, s.requestLog(s.profile, llm.StreamResult{Model: "main"}, s.digest))
+	last := finalRows[len(finalRows)-1].Pos()
+	if closed := switchHandoff(t, replayTarget(s, finalRows), nil, last.CommitIndex); len(closed.RetainedItems) != 0 || closed.ThroughCommitIndex != last.CommitIndex || closed.ThroughPartIndex != last.PartIndex || len(closed.ReplayBoundary.Questions) != 0 {
+		t.Fatalf("answer did not close last exchange: %+v", closed)
 	}
-	kind, raw, err := domain.MarshalCommitPayload(checkpoint.Payload)
-	if err != nil {
-		t.Fatal(err)
+	consumedAt := rows[len(rows)-1].CommitIndex
+	rows = appendReplayGroup(t, rows, domain.AssistantCommentaryPayload{Parts: replayText("checking")}, s.requestLog(s.profile, llm.StreamResult{Model: "main"}, s.digest))
+	rows = appendReplayGroup(t, rows, domain.FailureNoticePayload{Message: "failed"}, domain.CompletedFailurePayload{Kind: domain.FailureKindFailed, AbortReason: domain.AbortReasonUpstreamFailed, Message: "failed"})
+	s.State = domain.ProjectStateFromGroup(domain.PendingToolsSnapshotPayload{}, 0, rows[len(rows)-2:])
+	if !s.State.CanResume(domain.ResumeReasonUserRequest) {
+		t.Fatal("expected a resumable failure")
 	}
-	point, err := domain.UnmarshalCommitPayload(kind, raw)
-	if err != nil {
-		t.Fatal(err)
+	resumed := appendReplayGroup(t, slices.Clone(rows), domain.ResumePayload{Reason: domain.ResumeReasonUserRequest})
+	for _, st := range []struct {
+		state domain.AgentState
+		hist  []domain.CommitRecord
+	}{
+		{s.State, rows},
+		{domain.AgentState{Stage: domain.StateStageResuming, ResumeReason: domain.ResumeReasonUserRequest}, rows},
+		{domain.AgentState{Stage: domain.StateStageResuming, ResumeReason: domain.ResumeReasonUserRequest}, resumed},
+		{domain.AgentState{Stage: domain.StateStageCompletedFailure, FailureCancelled: true}, resumed},
+	} {
+		s.State = st.state
+		p := switchHandoff(t, replayTarget(s, st.hist), nil, st.hist[len(st.hist)-1].CommitIndex)
+		if p.ReplayBoundary.Failed || len(p.ReplayBoundary.Questions) != 0 || len(p.RetainedItems) != 1 || !strings.Contains(string(p.RetainedItems[0]), "checking") || p.ThroughCommitIndex != consumedAt {
+			t.Fatalf("state=%+v reopened consumed inputs: %+v", st.state, p)
+		}
+		for _, text := range []string{"original", "next"} {
+			if !slices.ContainsFunc(p.Prefix.Items, func(h domain.TrimHistoryItem) bool { return h.Kind == domain.PayloadTypeUserMessage && h.Text == text }) {
+				t.Fatalf("missing consumed question %q: %+v", text, p.Prefix)
+			}
+		}
 	}
-	w, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 8, Payload: point}}}, false, nil)
-	if err != nil || w.compacted != 1 || w.processed != 1 || w.pending() != 5 || !slices.Equal(w.progress, []int{5}) || s.canAutoCompact(w) {
-		t.Fatalf("changed summary or pending boundary: %+v, %v", w, err)
-	}
-	want, err := s.project(replayInput{records: slices.Delete(records, 1, 2)}, true, nil)
-	if err != nil || !reflect.DeepEqual(w.items, want.items) || !reflect.DeepEqual(w.portableTools, want.portableTools) {
-		t.Fatalf("pending tool batch, note or input changed: %+v, want %+v, %v", w, want, err)
+	rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: replayText("follow-up")})
+	s.State = domain.ProjectStateFromGroup(domain.PendingToolsSnapshotPayload{}, 0, rows[len(rows)-1:])
+	if p := switchHandoff(t, replayTarget(s, rows), nil, rows[len(rows)-1].CommitIndex); !slices.Equal(p.ReplayBoundary.Questions, []int{len(p.RetainedItems) - 1}) || p.ReplayBoundary.Failed || !strings.Contains(string(p.RetainedItems[len(p.RetainedItems)-1]), "follow-up") {
+		t.Fatalf("new question inherited parked failure: %+v", p)
 	}
 }
 
 func TestReplayRetentionRetry(t *testing.T) {
 	t.Parallel()
-	records := switchHistory()
 	s := switchStep()
-	s.Checkpoint = records[0]
-	// No reader or resolver is available for a second pass over the prefix.
-	target := Replay{target: *s, history: windowHistory{records: records}}
-	first, err := target.Checkpoint(t.Context(), false, nil)
-	before, ok := first.Payload.(domain.CompactionSwitchRepairPayload)
-	if err != nil || !ok || !before.HasSummary {
-		t.Fatalf("initial projection: %+v, %v", first, err)
-	}
-	delta := []domain.CommitRecord{{CommitIndex: 8, Payload: domain.ProgressNotePayload{Message: "late progress"}}}
-	second, err := target.Checkpoint(t.Context(), false, delta)
-	after, ok := second.Payload.(domain.CompactionSwitchRepairPayload)
-	n := len(before.Items)
-	if err != nil || !ok || !after.HasSummary || len(after.Items) != n+1 || !reflect.DeepEqual(after.Items[:n], before.Items) ||
-		!strings.Contains(string(after.Items[n]), "late progress") || after.PendingItems != before.PendingItems ||
-		!slices.Equal(after.ProgressOffsets, []int{4, before.Span()}) {
-		t.Fatalf("retention retry changed the replay prefix or unanswered input: %+v, %v", second, err)
-	}
-}
-
-func TestSwitchRejectsOversizedUnansweredBatch(t *testing.T) {
-	t.Parallel()
-	s := switchStep()
-	records := switchHistory()
-	s.Checkpoint = records[0]
-	// The summary, progress and user message fit only if the batch is lost.
-	withoutBatch, err := s.project(replayInput{records: []domain.CommitRecord{records[0], records[5], records[6]}}, true, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.profile.Model.ContextWindow = new(estimateItems(withoutBatch.items) + 1)
-	if err = s.checkSwitchWindow(withoutBatch); err != nil {
-		t.Fatal(err)
-	}
-	point, err := s.projectCheckpoint(records, new(mediaKeys), false)
-	ae, ok := errors.AsType[*apperr.Error](err)
-	if point != (store.CommitInput{}) || !ok || ae.Kind != apperr.KindPrecondition || ae.Code != llm.CodeContextWindowExceeded {
-		t.Fatalf("unreplayable batch must reject the entire change, got %+v, %v", point, err)
-	}
-}
-
-func TestSwitchProtectsConsumedToolsUntilFinal(t *testing.T) {
-	t.Parallel()
-	s := switchStep()
-	rows := switchHistory()
-	rows[0].Payload = domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "question"}}}
-	// The second batch consumed the large first result, but neither answered the question.
-	point, err := s.projectCheckpoint(rows, new(mediaKeys), false)
-	if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != llm.CodeContextWindowExceeded || point != (store.CommitInput{}) {
-		t.Fatalf("pruned an exchange from an unanswered turn: %T, %v", point.Payload, err)
-	}
-	rows = append(rows, domain.CommitRecord{CommitIndex: 8, Payload: domain.AssistantFinalPayload{
-		Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "done"}},
-	}})
-	if point, err := s.projectCheckpoint(rows, new(mediaKeys), false); err != nil || point.Payload == nil {
-		t.Fatalf("could not prune answered tools: %T, %v", point.Payload, err)
-	}
-}
-
-func TestSwitchResumesFailedQuestion(t *testing.T) {
-	t.Parallel()
-	s := switchStep()
-	call := pendingCall(llm.ToolCallItem{CallID: "a", Name: "read", Arguments: []byte(`{}`)}, 0, true)
-	fixture := switchHistory()
-	result, ok := fixture[1].Payload.(domain.CompletedToolPayload)
-	if !ok {
-		t.Fatalf("expected completed tool, got %T", fixture[1].Payload)
-	}
-	result.Call = call.ToolCall()
-	log := s.requestLog(s.profile, llm.StreamResult{Model: "previous"}, s.digest)
-	log.ContextWindowTokens = new(int64(32768))
-	comment := domain.AssistantCommentaryPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "checking"}}}
-	rows := appendReplayGroup(t, nil, domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "question"}}})
-	rows = appendReplayGroup(t, rows, domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call}}, log)
-	rows = appendReplayGroup(t, rows, result, domain.PendingToolsSnapshotPayload{})
-	rows = appendReplayGroup(t, rows, comment, log)
-	rows = appendReplayGroup(t, rows, domain.FailureNoticePayload{Message: "failed"},
-		domain.CompletedFailurePayload{Kind: domain.FailureKindFailed, AbortReason: domain.AbortReasonUpstreamFailed, Message: "failed"})
-	s.State = domain.ProjectStateFromGroup(domain.PendingToolsSnapshotPayload{}, 3, rows[len(rows)-2:])
-	if !s.State.CanResume(domain.ResumeReasonUserRequest) {
-		t.Fatal("not a resumable failure")
-	}
-	if _, _, err := s.compactWindow(&windowHistory{records: rows}); err != nil {
-		t.Fatalf("a parked failure must still allow manual compaction: %v", err)
-	}
-	// A switch can propose resuming before the decision is persisted.
-	check := func(history []domain.CommitRecord) {
-		t.Helper()
-		point, err := s.projectCheckpoint(history, new(mediaKeys), false)
-		if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != llm.CodeContextWindowExceeded || point.Payload != nil {
-			t.Errorf("head %d: pruned a resumed exchange: %T, %v", history[len(history)-1].CommitIndex, point.Payload, err)
+	rows, _ := switchHistory(t, s, domain.CompactionSummaryPayload{Summary: "earlier work"}, 1, 2, "first")
+	forceHandoffWindow(t, s, rows)
+	r := replayTarget(s, rows)
+	baseHead := rows[len(rows)-1].CommitIndex
+	before := switchHandoff(t, r, nil, baseHead)
+	for i := range 3 {
+		head, text := baseHead+int64(i+1), fmt.Sprintf("late-%d", i)
+		after := switchHandoff(t, r, []domain.CommitRecord{{CommitIndex: head, Payload: domain.ProgressNotePayload{Message: text}}}, head)
+		n := len(before.RetainedItems)
+		if !reflect.DeepEqual(after.Prefix, before.Prefix) || len(after.RetainedItems) != n+1 || !reflect.DeepEqual(after.RetainedItems[:n], before.RetainedItems) ||
+			!strings.Contains(string(after.RetainedItems[n]), text) || after.PendingItems != before.PendingItems ||
+			!slices.Equal(after.ProgressOffsets, append(slices.Clone(before.ProgressOffsets), n)) || !slices.Equal(after.ReplayBoundary.Questions, before.ReplayBoundary.Questions) ||
+			after.ThroughCommitIndex != before.ThroughCommitIndex || after.ThroughPartIndex != before.ThroughPartIndex {
+			t.Fatalf("retry at %d changed frozen history or work: %+v", head, after)
 		}
+		before = after
 	}
-	s.State = domain.AgentState{Stage: domain.StateStageResuming, ResumeReason: domain.ResumeReasonUserRequest}
-	check(rows)
-	resumed := appendReplayGroup(t, slices.Clone(rows), domain.ResumePayload{Reason: domain.ResumeReasonUserRequest})
-	check(resumed)
-	resumed = appendReplayGroup(t, resumed, comment, log)
-	s.State = domain.ProjectStateFromGroup(domain.PendingToolsSnapshotPayload{}, 3, resumed[len(resumed)-2:])
-	if _, _, err := s.compactWindow(&windowHistory{records: resumed}); !errors.Is(err, errNoCompactableHistory) {
-		t.Errorf("summary consumed a resumed exchange: %v", err)
-	}
-	// A subsequent switch without resume proposes cancellation, not a reply.
-	s.State = domain.AgentState{Stage: domain.StateStageCompletedFailure, FailureCancelled: true}
-	check(resumed)
-	// A new question rather than a retry starts its own protected suffix.
-	rows = appendReplayGroup(t, rows, fixture[6].Payload)
-	if point, err := s.projectCheckpoint(rows, new(mediaKeys), false); err != nil || point.Payload == nil {
-		t.Fatalf("old failure blocked a new question: %T, %v", point.Payload, err)
+}
+
+func TestSwitchRejectsOversizedUnconsumedBatch(t *testing.T) {
+	t.Parallel()
+	s := switchStep()
+	rows, _ := switchHistory(t, s, domain.CompactionSummaryPayload{Summary: "earlier work"}, 1, 2, strings.Repeat("x", 854000))
+	if point, err := replayTarget(s, rows).Checkpoint(t.Context(), false, nil, rows[len(rows)-1].CommitIndex); point != (store.CommitInput{}) {
+		t.Fatalf("oversized batch emitted checkpoint: %+v", point)
+	} else if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Kind != apperr.KindPrecondition || ae.Code != llm.CodeContextWindowExceeded {
+		t.Fatalf("unexpected oversized batch error: %v", err)
 	}
 }
 
 func TestSwitchRejectsLostCheckpoint(t *testing.T) {
 	t.Parallel()
-	s := switchStep()
 	for _, payload := range []domain.CommitPayload{
 		domain.RawPayload{Type: domain.CommitTypeCompactionPoint, PayloadTypeName: "CompactionPoint.Future"},
 		domain.CompactionHandoffPayload{ThroughCommitIndex: 1},
 	} {
-		s.Checkpoint = domain.CommitRecord{CommitIndex: 2, Payload: payload}
-		point, err := s.projectCheckpoint([]domain.CommitRecord{s.Checkpoint}, new(mediaKeys), false)
-		if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Kind != apperr.KindPrecondition || point != (store.CommitInput{}) {
-			t.Fatalf("lost checkpoint %T yielded %+v, %v", payload, point, err)
+		if point, err := replayTarget(switchStep(), []domain.CommitRecord{{CommitIndex: 2, Payload: payload}}).Checkpoint(t.Context(), false, nil, 2); point != (store.CommitInput{}) {
+			t.Fatalf("lost checkpoint %T emitted %+v", payload, point)
+		} else if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Kind != apperr.KindPrecondition || ae.Code != public.CodeInvalidPayload {
+			t.Fatalf("lost checkpoint %T unexpected error: %v", payload, err)
 		}
 	}
 }
 
-func TestSwitchRetainsMeasuredUsageUntilPruned(t *testing.T) {
+func TestSwitchRetainsMeasuredUsageUntilHandoff(t *testing.T) {
 	t.Parallel()
+	const measured = int64(256000)
 	s := switchStep()
-	s.Usage = domain.CommitRecord{CommitIndex: 2, PartIndex: 1, Payload: domain.ProviderRequestLogPayload{
-		Protocol: s.Settings.Protocol, Model: s.Settings.Model, EndpointDigest: s.profile.EndpointDigest,
-		InputTokens: new(int64(1200)), OutputTokens: new(int64(3)),
-	}}
-	records := []domain.CommitRecord{
-		{CommitIndex: 2, Payload: domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "short"}}}},
-		s.Usage,
+	log := s.requestLog(s.profile, llm.StreamResult{Model: "main", Usage: llm.Usage{InputTokens: new(measured - 3), OutputTokens: new(int64(3))}}, s.digest)
+	rows := appendReplayGroup(t, nil, domain.AssistantFinalPayload{Parts: replayText("short")}, domain.CompletedSuccessPayload{}, log)
+	s.Usage, s.profile.Model.ContextWindow = rows[len(rows)-1], new(measured+1)
+	if input, err := replayTarget(s, rows).Checkpoint(t.Context(), false, nil, rows[len(rows)-1].CommitIndex); err != nil || input != (store.CommitInput{}) {
+		t.Fatalf("redundant checkpoint hid measured usage: %+v, %v", input, err)
 	}
-	checkpoint, err := s.projectCheckpoint(records, new(mediaKeys), false)
-	if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != llm.CodeContextWindowExceeded || checkpoint != (store.CommitInput{}) {
-		t.Fatalf("replacing measured usage with an estimate admitted %+v, %v", checkpoint, err)
-	}
-	old := switchHistory()[1]
-	old.CommitIndex = 1
-	records = append([]domain.CommitRecord{old}, records...)
-	s.profile.Model.ContextWindow = new(int64(2048))
-	checkpoint, err = s.projectCheckpoint(records, new(mediaKeys), false)
-	if err != nil || checkpoint != (store.CommitInput{}) {
-		t.Fatalf("redundant checkpoint would hide a valid usage log: %+v, %v", checkpoint, err)
-	}
-	s.profile.Model.ContextWindow = new(int64(1024))
-	checkpoint, err = s.projectCheckpoint(records, new(mediaKeys), false)
-	if err != nil || checkpoint.Payload == nil {
-		t.Fatalf("actual pruning should fit: %+v, %v", checkpoint, err)
-	}
-	if point, ok := checkpoint.Payload.(domain.CompactionSwitchPrunePayload); !ok || len(point.Items) != 1 || !strings.Contains(string(point.Items[0]), "short") {
-		t.Fatalf("expected only the answer after pruning, got %+v", checkpoint)
+	s.profile.Model.ContextWindow = new(measured)
+	if p := switchHandoff(t, replayTarget(s, rows), nil, rows[len(rows)-1].CommitIndex); len(p.Prefix.Items) != 1 || p.Prefix.Items[0].Text != "short" || len(p.RetainedItems) != 0 {
+		t.Fatalf("measured overflow did not replace window: %+v", p)
 	}
 }

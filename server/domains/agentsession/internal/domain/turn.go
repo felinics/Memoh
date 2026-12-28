@@ -44,6 +44,9 @@ type AgentContextPrefix struct {
 // ProviderTurn supplies the turn owner's identity and transient context. The
 // provider, model, protocol and resume policy come from committed history.
 type ProviderTurn struct {
+	// Restore429 authorizes checking prior backoff on the first retryable 429
+	// before logging another backoff.
+	Restore429 bool
 	// TenantID scopes both session history and provider resolution.
 	TenantID uuid.UUID
 	// SessionID identifies the active session.
@@ -69,9 +72,6 @@ type ProviderTurn struct {
 	// BeforeModelDispatch checks ownership, cancellation and pending controls
 	// before each inference attempt, including retries and replay.
 	BeforeModelDispatch func(context.Context) error
-	// BeforeCompactionDispatch optionally verifies lease ownership and cancellation before
-	// sending a compaction summary request without yielding to queued controls.
-	BeforeCompactionDispatch func(context.Context) error
 	// BeforeTerminalCommit optionally seals Redis coordination before committing a terminal
 	// Completed.Success output. When it returns closeTurn=true, the commit transaction closes
 	// turn_open atomically in the same PostgreSQL write.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"strings"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
@@ -15,23 +15,21 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
-// Replay checks one proposed target against a fixed history. It cannot
-// dispatch a request, commit settings or choose another provider.
+// Replay evaluates a proposed target without dispatching or saving settings.
 type Replay struct {
 	target  step
 	history windowHistory
 }
 
-// BindReplay validates the proposed request with the same binding and prefix
-// rules as inference. The proposal owns no historical summary tail.
+// BindReplay freezes the proposed lifecycle decision and actual model profile.
 func BindReplay(ctx context.Context, s *agentcore.Snapshot, settings domain.LlmSettingsSnapshotPayload, state domain.AgentState) (*Replay, error) {
 	r := &Replay{target: step{Snapshot: *s}}
 	t := &r.target
 	t.Settings, t.SettingsAt, t.State = settings, 0, state
-	if _, err := t.bind(ctx, settings.Model); err != nil {
+	if _, err := t.bind(ctx); err != nil {
 		return nil, err
 	}
-	if err := t.loadPrefix(ctx, s.Settings.Cwd, true); err != nil {
+	if err := t.loadPrefix(ctx, s.Settings.Cwd); err != nil {
 		return nil, err
 	}
 	req := t.streamRequest(nil, "")
@@ -41,41 +39,86 @@ func BindReplay(ctx context.Context, s *agentcore.Snapshot, settings domain.LlmS
 	return r, nil
 }
 
-// CanContinue uses the same origin and exact suffix checks as inference.
+// CanContinue requires both a valid delta and a complete local fallback.
 func (r *Replay) CanContinue(ctx context.Context) (bool, error) {
 	s := &r.target
 	id := s.continuationID()
 	if id == "" {
 		return false, nil
 	}
-	w, err := s.restoreWindow(ctx, id, nil)
+	w, err := s.restoreWindow(ctx, id)
 	if errors.Is(err, errFullReplay) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return s.checkSwitchWindow(w) == nil, nil
+	usable := s.checkSwitchWindow(w) == nil
+	if !usable {
+		return false, nil
+	}
+	point, err := r.Checkpoint(ctx, false, nil, s.Session.HeadCommitIndex)
+	return err == nil && point.Payload == nil, err
 }
 
-// Checkpoint returns a zero CommitInput when no history boundary is needed.
-// A retention retry reuses the resolved history and adds only new progress.
-func (r *Replay) Checkpoint(ctx context.Context, retainProgress bool, delta []domain.CommitRecord) (store.CommitInput, error) {
+// Checkpoint returns no point only when ordinary replay preserves all work.
+func (r *Replay) Checkpoint(ctx context.Context, retainProgress bool, delta []domain.CommitRecord, head int64) (store.CommitInput, error) {
 	s := &r.target
+	if _, unknown := s.Checkpoint.Payload.(domain.RawPayload); unknown {
+		return store.CommitInput{}, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "cannot switch from an unknown history checkpoint")
+	}
+	if isLostLegacyCheckpoint(s.Checkpoint.Payload) {
+		return store.CommitInput{}, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "cannot replay the history checkpoint on the target model")
+	}
 	if err := s.loadHistory(ctx, &r.history); err != nil {
 		return store.CommitInput{}, err
 	}
+	s.Session.HeadCommitIndex = head
 	r.history.records = append(r.history.records, delta...)
-	if len(r.history.records) == 0 {
+	rows := r.history.records
+	if len(rows) == 0 {
 		return store.CommitInput{}, nil
 	}
-	media := r.history.media
-	media.origin = s.replayOrigin()
-	return s.projectCheckpoint(r.history.records, &media, retainProgress)
+	s.markACP(rows, r.history.startProtocol, retainProgress)
+	var replayErr error
+	if !retainProgress {
+		replayErr = s.checkReplayRecords(ctx, rows)
+		if replayErr == nil {
+			return store.CommitInput{}, nil
+		}
+		if ae, ok := errors.AsType[*apperr.Error](replayErr); !ok || ae.Kind != apperr.KindPrecondition {
+			return store.CommitInput{}, replayErr
+		}
+	}
+	plan, err := s.planTrim(ctx, rows)
+	if err != nil {
+		return store.CommitInput{}, err
+	}
+	return s.switchPoint(ctx, rows, plan, retainProgress, replayErr)
 }
 
-// A switch checkpoint has no provider request log. Only native items need
-// provenance; ordinary text stays usable even if the endpoint changes again.
+func (s *step) switchPoint(ctx context.Context, rows []domain.CommitRecord, plan trimPlan, retainProgress bool, replayErr error) (store.CommitInput, error) {
+	if !plan.hasBusiness {
+		if retainProgress {
+			return store.CommitInput{}, s.checkReplayRecords(ctx, rows)
+		}
+		return store.CommitInput{}, replayErr
+	}
+	if plan.point.ThroughCommitIndex <= 0 {
+		return store.CommitInput{}, errNoCompactableHistory
+	}
+	point, err := s.fitReplacement(ctx, &plan, replaceRule{})
+	if err != nil {
+		return store.CommitInput{}, err
+	}
+	return store.CommitInput{Payload: point}, nil
+}
+
+func isLostLegacyCheckpoint(payload domain.CommitPayload) bool {
+	p, ok := payload.(domain.CompactionHandoffPayload)
+	return ok && p.Prefix == nil && strings.TrimSpace(p.Summary) == "" && len(p.RetainedItems) == 0
+}
+
 func (s *step) replayOrigin() string {
 	if s.profile.EndpointDigest == "" {
 		return ""
@@ -90,94 +133,55 @@ func nativeItem(item llm.InputItem) bool {
 	return true
 }
 
-func (s *step) projectCheckpoint(records []domain.CommitRecord, media *mediaKeys, retainProgress bool) (store.CommitInput, error) {
-	if _, unknown := s.Checkpoint.Payload.(domain.RawPayload); unknown {
-		return store.CommitInput{}, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "cannot switch from an unknown history checkpoint")
-	}
-	input := replayInput{records: records}
-	w, err := s.assemble(input, false, media)
+func (s *step) projectSwitch(rows []domain.CommitRecord) (replayWindow, mediaKeys, error) {
+	w, media, err := s.assembleWindow(replayInput{records: rows})
 	if err != nil {
-		return store.CommitInput{}, err
+		if ae, ok := errors.AsType[*apperr.Error](err); ok {
+			return replayWindow{}, mediaKeys{}, ae
+		}
+		return replayWindow{}, mediaKeys{}, apperr.Wrap(err, apperr.KindPrecondition, public.CodeInvalidInput, "target model cannot replay the active input")
 	}
 	if w.lostCheckpoint {
-		return store.CommitInput{}, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "cannot replay the history checkpoint on the target model")
+		return replayWindow{}, mediaKeys{}, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "cannot replay the history checkpoint on the target model")
 	}
-	notes := slices.ContainsFunc(records, func(r domain.CommitRecord) bool {
-		return domain.IsRetainedNoSteerEvent(r.Payload)
-	})
-	// A portable projection of older records can already be part of the
-	// measured request. Do not hide its log behind a redundant checkpoint.
-	_, measured := s.validUsageBase(w)
-	if (!w.repaired || measured) && (!retainProgress || !notes) && s.checkSwitchWindow(w) == nil {
-		return store.CommitInput{}, nil
+	w = s.withResumePrompt(w)
+	if err = s.checkSwitchInput(w.items); err != nil {
+		return replayWindow{}, mediaKeys{}, err
 	}
-	// Preserve non-steering progress in its original position when replacing
-	// the window, without ever treating it as unanswered input.
-	if notes {
-		media.byIndex = nil
-		w, err = s.assemble(input, true, media)
-		if err != nil {
-			return store.CommitInput{}, err
-		}
-	}
-	payload, err := s.rewriteWindow(&w, media)
-	return store.CommitInput{Payload: payload}, err
+	return w, media, nil
 }
 
-func (s *step) rewriteWindow(w *replayWindow, media *mediaKeys) (domain.CommitPayload, error) {
-	if err := w.rewriteItems(media, false, s.repairItem); err != nil {
-		return nil, err
+func (s *step) finalizeSwitch(ctx context.Context, w *replayWindow, media *mediaKeys) error {
+	if len(media.byIndex) == 0 {
+		return nil
 	}
-	before := len(w.items)
-	if rejection := s.checkSwitchWindow(*w); rejection != nil {
-		if err := w.rewriteItems(media, true, w.pruneProcessedTool); err != nil {
-			return nil, err
-		}
-		// Only removing consumed exchanges invalidates the measured prefix.
-		if len(w.items) == before {
-			return nil, rejection
-		}
-		w.responseIndex = 0
-		if err := s.checkSwitchWindow(*w); err != nil {
-			return nil, err
-		}
+	if err := s.resolveMedia(ctx, w, media); err != nil {
+		return err
 	}
-	if len(w.items) == 0 {
-		return nil, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "no replayable history remains for the target model")
-	}
-	tail, err := encodeTail(*w, 0, media)
+	return s.checkSwitchInput(w.items)
+}
+
+func (s *step) checkReplayRecords(ctx context.Context, rows []domain.CommitRecord) error {
+	w, media, err := s.projectSwitch(rows)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	// The legacy prune format has no marker for an existing summary.
-	if len(w.items) < before && w.compacted == 0 {
-		return domain.CompactionSwitchPrunePayload{Protocol: s.Settings.Protocol, Items: tail.items, PendingSuffix: tail.PendingSuffix}, nil
+	// Do not issue URLs for a window we already know must be replaced.
+	if err = s.checkWindowBudget(w); err != nil {
+		return err
 	}
-	return domain.CompactionSwitchRepairPayload{
-		Protocol: s.Settings.Protocol, Items: tail.items, PendingSuffix: tail.PendingSuffix, HasSummary: w.compacted != 0,
-	}, nil
+	return s.finalizeSwitch(ctx, &w, &media)
 }
 
-func (w *replayWindow) pruneProcessedTool(i int, item llm.InputItem) llm.InputItem {
-	if i >= w.compactable() {
-		return item
-	}
-	if _, portable := w.portableTools[i]; portable {
-		return nil
-	}
-	switch item.(type) {
-	case llm.ToolCallItem, llm.ToolResultItem:
-		return nil
-	default:
-		return item
-	}
-}
-
-func (s *step) checkSwitchWindow(w replayWindow) error {
-	if checkReplay(w.items, s.Settings, s.profile.Capabilities) != nil || !s.acceptsInput(w.items) {
+func (s *step) checkSwitchInput(items []llm.InputItem) error {
+	if checkReplay(items, s.Settings, s.profile.Capabilities) != nil || !s.acceptsInput(items) {
 		return apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "target model cannot replay the retained input")
 	}
-	fits, err := s.fitsWindow(s.withResumePrompt(w))
+	return nil
+}
+
+func (s *step) checkWindowBudget(w replayWindow) error {
+	fits, err := s.fitsWindow(w)
 	if err != nil {
 		return err
 	}
@@ -185,6 +189,14 @@ func (s *step) checkSwitchWindow(w replayWindow) error {
 		return apperr.New(apperr.KindPrecondition, llm.CodeContextWindowExceeded, "retained input exceeds the target model context window")
 	}
 	return nil
+}
+
+func (s *step) checkSwitchWindow(w replayWindow) error {
+	w = s.withResumePrompt(w)
+	if err := s.checkSwitchInput(w.items); err != nil {
+		return err
+	}
+	return s.checkWindowBudget(w)
 }
 
 func (s *step) acceptsInput(items []llm.InputItem) bool {
@@ -206,41 +218,4 @@ func (s *step) acceptsInput(items []llm.InputItem) bool {
 		}
 	}
 	return true
-}
-
-func (s *step) repairItem(_ int, item llm.InputItem) llm.InputItem {
-	caps := s.profile.Capabilities
-	if s.Settings.Protocol.IsResponses() {
-		item = portableResponsesItem(item, caps)
-	}
-	switch v := item.(type) {
-	case llm.ReasoningItem:
-		if supported := s.profile.Model.SupportsReasoning; supported != nil && !*supported {
-			return nil
-		}
-		if checkReasoning(v, s.Settings.Protocol, caps) != nil {
-			if v.Text == "" {
-				return nil
-			}
-			return llm.ReasoningItem{Text: v.Text}
-		}
-	case llm.MessageItem:
-		if checkPartSignature(v.Signature, s.Settings.Protocol) != nil {
-			if v.Text == "" && len(v.Parts) == 0 {
-				return nil
-			}
-			v.Signature = ""
-			return v
-		}
-	case llm.ToolCallItem:
-		if checkPartSignature(v.Signature, s.Settings.Protocol) != nil {
-			v.Signature = ""
-			return v
-		}
-	case llm.UnknownItem:
-		if v.Protocol != s.Settings.Protocol {
-			return nil
-		}
-	}
-	return item
 }

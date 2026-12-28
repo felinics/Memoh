@@ -17,27 +17,37 @@ import (
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
 
-func TestAdmittedCommandRetainsReceiptIdentity(t *testing.T) {
+func TestExecutionRequiresEligibleEffectiveTarget(t *testing.T) {
 	t.Parallel()
-	// Retries are compared to the exact payload of the admitted control.
-	const admitted = `{"command":{"kind":"config","model":"next","resume":false}}`
-	var in Input
-	if err := json.Unmarshal([]byte(admitted), &in); err != nil {
-		t.Fatal(err)
+	view := store.ProviderView{
+		ID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Enabled: true,
+		ConfigJSON: []byte(`{"default_model":"small"}`),
+		ModelsJSON: []byte(`[{"id":"small","context_window":255999},{"id":"unknown"},{"id":"next","context_window":256000}]`),
 	}
-	if in.Command == nil || in.Command.Kind != CommandConfig || in.Command.Model != "next" || in.Command.Resume == nil || *in.Command.Resume {
-		t.Fatalf("lost command or explicit resume flag: %+v", in.Command)
+	// Initial admission, follow-up and a patch must agree for the same effective target.
+	for _, current := range []string{"small", "unknown", "next"} {
+		saved := domain.LlmSettingsSnapshotPayload{ProviderID: view.ID, Protocol: view.Protocol, Model: current}
+		for _, requested := range []string{"", "small", "unknown", "next"} {
+			effective := requested
+			if effective == "" {
+				effective = current
+			}
+			target := saved
+			target.Model = effective
+			_, _, initial := ResolveSettingsFromView(view, effective)
+			follow := CheckTargetFromView(target, view)
+			patch, err := ConfigChangesFromView(saved, view, Command{Kind: CommandConfig, Model: requested})
+			allowed := effective == "next"
+			if (initial == nil) != allowed || (follow == nil) != allowed || (err == nil) != allowed {
+				t.Fatalf("%q + %q: initial=%v follow=%v patch=%v", current, requested, initial, follow, err)
+			}
+			if allowed && requested != "" && (patch.Model == nil || *patch.Model != requested) {
+				t.Fatalf("lost explicit target %q", requested)
+			}
+		}
 	}
-	if reason, err := WakeupReason(*in.Command); err != nil || reason != domain.WakeupReasonSwitchLLM {
-		t.Fatalf("unexpected dispatch: %q, %v", reason, err)
-	}
-	cmd, err := NewCommand(&op.ConfigCommand{Model: "next", Resume: false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	retry, err := json.Marshal(Input{Command: &cmd})
-	if err != nil || string(retry) != admitted {
-		t.Fatalf("retry payload: %s, %v", retry, err)
+	if _, _, err := ResolveSettingsFromView(view, ""); err == nil {
+		t.Fatal("implicit catalog default bypassed admission")
 	}
 }
 
@@ -57,6 +67,7 @@ func TestCommandReceiptEncoding(t *testing.T) {
 			`{"command":{"kind":"config","provider_id":"` + id.String() + `","model":"next","reasoning_effort":"high","thinking_budget_tokens":2048,"service_tier":"default","resume":true}}`,
 			domain.WakeupReasonSwitchLLM,
 		},
+		{&op.ConfigCommand{Model: "next"}, `{"command":{"kind":"config","model":"next","resume":false}}`, domain.WakeupReasonSwitchLLM},
 		{&op.ConfigCommand{ServiceTier: new(llm.ServiceTierPriority)}, `{"command":{"kind":"config","service_tier":"priority","resume":false}}`, domain.WakeupReasonSwitchLLM},
 		{&op.CompactCommand{Resume: false}, `{"command":{"kind":"compact","resume":false}}`, domain.WakeupReasonCompact},
 		{&op.ResumeCommand{}, `{"command":{"kind":"resume"}}`, domain.WakeupReasonResume},
@@ -76,6 +87,16 @@ func TestCommandReceiptEncoding(t *testing.T) {
 		}
 		if reason, err := WakeupReason(*in.Command); err != nil || reason != tc.reason {
 			t.Fatalf("%T dispatch: %q, %v", tc.action, reason, err)
+		}
+	}
+}
+
+func TestAuthoredProgressNeverBecomesASystemNotice(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"step", "History reverted.", "History reverted. ", "History reverted"} {
+		note, err := ProgressNote(text)
+		if err != nil || note.Message != text || note.ExcludedFromTrim() || (note.SystemNotice == domain.NoticeNormal) != (text == "History reverted.") {
+			t.Fatalf("authored %q became %+v: %v", text, note, err)
 		}
 	}
 }

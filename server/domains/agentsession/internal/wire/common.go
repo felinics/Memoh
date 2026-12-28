@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptrace"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,7 +85,22 @@ const (
 	codeInvalidEncryptedContent  = "invalid_encrypted_content"
 )
 
-var errStreamDone = errors.New("wire: stream terminated cleanly")
+var (
+	errStreamDone = errors.New("wire: stream terminated cleanly")
+
+	contextPromptTooLongRe = regexp.MustCompile(
+		`^(?:(?:the|your) )?prompt is too long(?:[.!]?$|: ([0-9]+) tokens > ([0-9]+) maximum[.!]?$)`,
+	)
+	contextGeminiLimitRe = regexp.MustCompile(
+		`^(?:the )?input token count(?: \(([0-9]+)\))? exceeds (?:the maximum input token limit|the maximum number of tokens allowed)(?: \(([0-9]+)\))?[.!]?$`,
+	)
+	contextLimitRequestedRe = regexp.MustCompile(
+		`^(?:(?:this|the) model's |the )?maximum context length is ([0-9]+) tokens[.,;: ]+(?:however[, ]+)?you requested ([0-9]+) tokens \(([0-9]+) in the messages, ([0-9]+) (?:in|for) the completion\)[.,;: ]+(?:please )?reduce the length of the messages(?: or completion)?[.!]?$`,
+	)
+	contextLimitMessagesRe = regexp.MustCompile(
+		`^(?:(?:this|the) model's |the )?maximum context length is ([0-9]+) tokens[.,;: ]+(?:however[, ]+)?your messages resulted in ([0-9]+) tokens[.,;: ]+(?:please )?reduce the length of the messages[.!]?$`,
+	)
+)
 
 // Options configures outbound HTTP timeouts, SSRF enforcement, telemetry, and optional test clients.
 type Options struct {
@@ -132,12 +148,14 @@ type upstreamErrorMeta struct {
 	errType                  string
 	param                    string
 	message                  string
+	contextTextExcluded      bool
 	encryptedContentRejected bool
 }
 
 type errorClassificationCtx struct {
 	hasContinuation bool
 	responseStarted bool
+	bodyIncomplete  bool
 }
 
 type streamProgress func()
@@ -447,6 +465,11 @@ func normalizeContentParts(parts []llm.ContentPart, field string) ([]llm.Content
 }
 
 func normalizeContentPart(p llm.ContentPart, field string) (llm.ContentPart, bool, error) {
+	if p.MediaType != "" {
+		if _, ok := p.FileMediaType(); !ok {
+			return llm.ContentPart{}, false, apperr.FieldError(llm.CodeProviderInvalidInput, "invalid media type", field, apperr.ViolationInvalidFormat, "audio and video require a compatible file part")
+		}
+	}
 	switch p.Type {
 	case llm.ContentPartTypeText:
 		// Text part may be empty only when validated by individual adapters.
@@ -740,11 +763,11 @@ func (e *Executor) readProtocolError(ctx context.Context, protocol llm.Protocol,
 	}
 	reader := newIdleTimeoutReader(resp.Body, min(e.streamIdleTimeout, e.requestTimeout))
 	defer func() { _ = reader.Close() }()
-	// Only a 429 permits replay. Probe one extra byte to distinguish EOF at
-	// the limit from a prefix that could be hiding output.
+	// 429 and context-window statuses can trigger replay. Probe one extra byte
+	// to distinguish EOF at the limit from a prefix that could be hiding output.
 	rateLimited := resp.StatusCode == http.StatusTooManyRequests
 	limit := int64(maxErrorBodyBytes)
-	if rateLimited {
+	if rateLimited || isContextWindowStatus(resp.StatusCode) {
 		limit++
 	}
 	// Bound the whole read, not the silence between individual chunks. Read
@@ -779,7 +802,7 @@ func (e *Executor) readProtocolError(ctx context.Context, protocol llm.Protocol,
 	}
 	return parseProtocolError(protocol, resp.StatusCode, body, errorClassificationCtx{
 		hasContinuation: hasContinuation,
-		responseStarted: rateLimited && incomplete,
+		bodyIncomplete:  incomplete,
 	})
 }
 
@@ -787,7 +810,7 @@ func interruptedBodyHasOutput(protocol llm.Protocol, body []byte) bool {
 	if !protocol.IsResponses() {
 		return false
 	}
-	if meta, _ := extractUpstreamError(body); meta.code != "" {
+	if meta, _ := extractUpstreamError(body); sanitizeErrorCode(meta.code) != "" {
 		return responsesErrorMayHaveOutput(body)
 	}
 	// Without a rejection code, require positive evidence in a decodable
@@ -1084,10 +1107,11 @@ func errorMetaFromBody(eb *errorBody) upstreamErrorMeta {
 		return upstreamErrorMeta{}
 	}
 	return upstreamErrorMeta{
-		code:                     formatErrorCode(eb),
+		code:                     selectErrorCode(eb),
 		errType:                  sanitizeErrorCode(eb.Type),
 		param:                    extractErrorParam(eb),
 		message:                  eb.Message,
+		contextTextExcluded:      excludesContextTextFallback(eb),
 		encryptedContentRejected: isExactEncryptedContentRejection(eb),
 	}
 }
@@ -1110,24 +1134,24 @@ func isExactEncryptedContentRejection(eb *errorBody) bool {
 
 func streamProtocolError(protocol llm.Protocol, eb *errorBody, errCtx errorClassificationCtx) *llm.ProtocolError {
 	meta := errorMetaFromBody(eb)
-	meta.message = sanitizeErrorMessage(meta.message)
-	if meta.message == "" {
-		meta.message = "upstream stream reported an error"
-	}
-	return classifyRejection(protocol, 0, meta, errCtx)
+	contextWindowExceeded := isContextWindowExceededError(0, meta)
+	meta.code = sanitizeErrorCode(meta.code)
+	meta.message = cmp.Or(sanitizeErrorMessage(meta.message), "upstream stream reported an error")
+	return classifyRejection(protocol, 0, meta, errCtx, contextWindowExceeded)
 }
 
 func parseProtocolError(protocol llm.Protocol, statusCode int, body []byte, errCtx errorClassificationCtx) *llm.ProtocolError {
 	meta, hasPayload := extractUpstreamError(body)
-	if meta.message == "" {
-		meta.message = http.StatusText(statusCode)
-	}
-	meta.message = sanitizeErrorMessage(meta.message)
+	contextWindowExceeded := isContextWindowExceededError(statusCode, meta)
+	meta.code = sanitizeErrorCode(meta.code)
+	meta.message = cmp.Or(sanitizeErrorMessage(meta.message), http.StatusText(statusCode))
+	errCtx.responseStarted = errCtx.responseStarted ||
+		(errCtx.bodyIncomplete && (statusCode == http.StatusTooManyRequests || contextWindowExceeded))
 	if protocol.IsResponses() && !errCtx.responseStarted &&
-		(meta.code != "" || statusCode == http.StatusTooManyRequests && hasPayload) {
+		(meta.code != "" || (hasPayload && (statusCode == http.StatusTooManyRequests || contextWindowExceeded))) {
 		errCtx.responseStarted = responsesErrorMayHaveOutput(body)
 	}
-	return classifyRejection(protocol, statusCode, meta, errCtx)
+	return classifyRejection(protocol, statusCode, meta, errCtx, contextWindowExceeded)
 }
 
 func isPresentJSONValue(raw jsontext.Value) bool {
@@ -1135,7 +1159,7 @@ func isPresentJSONValue(raw jsontext.Value) bool {
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
-func classifyRejection(protocol llm.Protocol, statusCode int, meta upstreamErrorMeta, errCtx errorClassificationCtx) *llm.ProtocolError {
+func classifyRejection(protocol llm.Protocol, statusCode int, meta upstreamErrorMeta, errCtx errorClassificationCtx, contextWindowExceeded bool) *llm.ProtocolError {
 	continued := protocol == llm.ProtocolGeminiInteractions && errCtx.hasContinuation && !errCtx.responseStarted
 	continuationExpired := continued && isInteractionExpired(statusCode, meta.code, meta.param, meta.message)
 	explicitRejection := !errCtx.responseStarted && (statusCode == 0 || statusCode == http.StatusBadRequest)
@@ -1154,7 +1178,7 @@ func classifyRejection(protocol llm.Protocol, statusCode int, meta upstreamError
 		ContinuationExpired:      continuationExpired,
 		ContinuationUnsupported:  continuationUnsupported,
 		EncryptedContentRejected: encryptedContentRejected,
-		ContextWindowExceeded:    isContextWindowExceededError(statusCode, meta.code, meta.message),
+		ContextWindowExceeded:    contextWindowExceeded,
 		OutcomeUncertain:         errCtx.responseStarted,
 	}
 }
@@ -1190,7 +1214,8 @@ func extractUpstreamError(body []byte) (upstreamErrorMeta, bool) {
 		// A scalar or plain-text gateway message carries no structured output.
 		return upstreamErrorMeta{message: string(trimmed)}, false
 	}
-	return upstreamErrorMeta{message: string(trimmed)}, hasPayload
+	// Do not infer context-window exhaustion from malformed or unrecognized JSON containers.
+	return upstreamErrorMeta{message: string(trimmed), contextTextExcluded: true}, hasPayload
 }
 
 func extractErrorParam(eb *errorBody) string {
@@ -1216,25 +1241,29 @@ func extractErrorParam(eb *errorBody) string {
 	return found
 }
 
-func formatErrorCode(eb *errorBody) string {
+func selectErrorCode(eb *errorBody) string {
 	if eb == nil {
 		return ""
 	}
 	switch v := eb.Code.(type) {
 	case string:
-		if cleaned := sanitizeErrorCode(v); cleaned != "" {
-			return cleaned
+		if sanitizeErrorCode(v) != "" {
+			return v
 		}
 	case float64:
-		if cleaned := sanitizeErrorCode(eb.Status); cleaned != "" {
-			return cleaned
+		if sanitizeErrorCode(eb.Status) != "" {
+			return eb.Status
 		}
 		return strconv.FormatInt(int64(v), 10)
 	}
-	if cleaned := sanitizeErrorCode(eb.Status); cleaned != "" {
-		return cleaned
+	if sanitizeErrorCode(eb.Status) != "" {
+		return eb.Status
 	}
-	return sanitizeErrorCode(eb.Type)
+	return eb.Type
+}
+
+func formatErrorCode(eb *errorBody) string {
+	return sanitizeErrorCode(selectErrorCode(eb))
 }
 
 func sanitizeErrorCode(raw string) string {
@@ -1433,38 +1462,125 @@ func hasContinuationRefAndExpiryPhrase(field, lowerMsg string) bool {
 	return false
 }
 
-func isContextWindowExceededError(status int, code, msg string) bool {
-	if status != 0 && status != http.StatusBadRequest && status != http.StatusRequestEntityTooLarge && status != http.StatusUnprocessableEntity {
+func excludesContextTextFallback(eb *errorBody) bool {
+	if eb == nil {
 		return false
 	}
-	lowerCode := strings.ToLower(code)
-	lowerMsg := strings.ToLower(msg)
-	for _, marker := range []string{
-		"context_length_exceeded",
-		"context_window_exceeded",
-		"input_token_limit_exceeded",
-		"prompt_too_long",
-	} {
-		if strings.Contains(lowerCode, marker) {
-			return true
+	if p := strings.TrimSpace(eb.Param); p != "" {
+		return !isAllowedContextField(p)
+	}
+	for _, d := range eb.Details {
+		for _, v := range d.FieldViolations {
+			if field := strings.TrimSpace(v.Field); field != "" && !isAllowedContextField(field) {
+				return true
+			}
 		}
 	}
-	for _, phrase := range []string{
-		"context length",
-		"context window",
-		"maximum context",
-		"prompt is too long",
-		"too many tokens",
-		"exceeds the maximum number of tokens",
-		"exceeds the maximum input token limit",
-		"input token count",
-		"reduce the length of the messages",
-	} {
-		if strings.Contains(lowerMsg, phrase) {
+	return false
+}
+
+func isAllowedContextField(field string) bool {
+	lower := strings.ToLower(strings.TrimSpace(field))
+	switch lower {
+	case "max_tokens", "max_output_tokens", "generation_config.max_output_tokens":
+		return true
+	}
+	for _, root := range []string{"input", "messages", "prompt"} {
+		if lower == root || strings.HasPrefix(lower, root+".") || strings.HasPrefix(lower, root+"[") {
 			return true
 		}
 	}
 	return false
+}
+
+func isContextWindowStatus(status int) bool {
+	return status == 0 ||
+		status == http.StatusBadRequest ||
+		status == http.StatusRequestEntityTooLarge ||
+		status == http.StatusUnprocessableEntity
+}
+
+func isContextWindowExceededError(status int, meta upstreamErrorMeta) bool {
+	if !isContextWindowStatus(status) {
+		return false
+	}
+	if isExactContextWindowCode(meta.code) {
+		return true
+	}
+	if meta.contextTextExcluded {
+		return false
+	}
+	return hasStrongContextWindowMessage(meta.message)
+}
+
+func isExactContextWindowCode(rawCode string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(rawCode))
+	if idx := strings.LastIndexByte(trimmed, '/'); idx >= 0 {
+		trimmed = trimmed[idx+1:]
+	}
+	switch trimmed {
+	case "context_length_exceeded", "context_window_exceeded", "input_token_limit_exceeded", "prompt_too_long":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasStrongContextWindowMessage(rawMessage string) bool {
+	msg := strings.ToLower(strings.Join(strings.Fields(rawMessage), " "))
+	if prefix, ok := strings.CutPrefix(msg, "error: "); ok {
+		msg = prefix
+	} else if prefix, ok := strings.CutPrefix(msg, "invalid request: "); ok {
+		msg = prefix
+	}
+	switch strings.TrimRight(msg, ".!") {
+	case "context window exceeded",
+		"context length exceeded",
+		"input length and max_tokens exceed context limit",
+		"input length and max_output_tokens exceed context limit",
+		"input and output tokens exceed the context window":
+		return true
+	}
+	return matchesOptionalLimitPair(contextPromptTooLongRe, msg) ||
+		matchesOptionalLimitPair(contextGeminiLimitRe, msg) ||
+		matchesContextLimitRequested(msg) ||
+		matchesContextLimitMessages(msg)
+}
+
+func matchesOptionalLimitPair(re *regexp.Regexp, msg string) bool {
+	m := re.FindStringSubmatch(msg)
+	if m == nil {
+		return false
+	}
+	if m[1] == "" && m[2] == "" {
+		return true
+	}
+	return m[1] != "" && m[2] != "" && exceedsTokenLimit(m[1], m[2])
+}
+
+func exceedsTokenLimit(actualRaw, limitRaw string) bool {
+	actual, err1 := strconv.ParseUint(actualRaw, 10, 64)
+	limit, err2 := strconv.ParseUint(limitRaw, 10, 64)
+	return err1 == nil && err2 == nil && limit > 0 && actual > limit
+}
+
+func matchesContextLimitRequested(msg string) bool {
+	m := contextLimitRequestedRe.FindStringSubmatch(msg)
+	if m == nil {
+		return false
+	}
+	limit, ok1 := strconv.ParseUint(m[1], 10, 64)
+	requested, ok2 := strconv.ParseUint(m[2], 10, 64)
+	input, ok3 := strconv.ParseUint(m[3], 10, 64)
+	output, ok4 := strconv.ParseUint(m[4], 10, 64)
+	return ok1 == nil && ok2 == nil && ok3 == nil && ok4 == nil &&
+		limit > 0 && input > 0 && input <= math.MaxUint64-output &&
+		requested == input+output && requested > limit
+}
+
+func matchesContextLimitMessages(msg string) bool {
+	m := contextLimitMessagesRe.FindStringSubmatch(msg)
+	return m != nil && exceedsTokenLimit(m[2], m[1])
 }
 
 func sanitizeErrorMessage(raw string) string {

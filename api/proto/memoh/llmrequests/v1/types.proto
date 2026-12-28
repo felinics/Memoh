@@ -35,7 +35,7 @@ enum ProviderTransport {
   PROVIDER_TRANSPORT_DEVICE_ACP = 2;
 }
 
-// CompactionStrategyMode controls automatic summarization. Manual requests remain available.
+// CompactionStrategyMode controls automatic local compaction. Manual compaction remains available.
 enum CompactionStrategyMode {
   reserved 2, 3;
   reserved "COMPACTION_STRATEGY_MODE_NATIVE", "COMPACTION_STRATEGY_MODE_SUMMARY";
@@ -48,6 +48,7 @@ enum CompactionStrategyMode {
 // CompactionStrategy configures provider-level default compaction behavior.
 message CompactionStrategy {
   CompactionStrategyMode mode = 1;
+  // Preserved for compatibility. Local compaction ignores this value.
   string summary_model = 2;
 }
 
@@ -130,6 +131,7 @@ message ModelEffort {
 message ModelSpec {
   string id = 1;
   string display_name = 2;
+  // Execution requires at least 256000 tokens. Catalogs and probes allow smaller or unknown windows.
   optional int64 context_window = 3;
   optional int64 max_output_tokens = 4;
   optional bool supports_tools = 5;

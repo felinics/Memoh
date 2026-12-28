@@ -324,8 +324,11 @@ func TestWorkItemContentAndAddWorkReasoning(t *testing.T) {
 	if got := workItemContent(domain.ProgressNotePayload{Message: "note"}); got != op.Progress("note") {
 		t.Fatalf("progress content = %#v", got)
 	}
-	if got := workItemContent(domain.ProgressNotePayload{Message: "sys", SystemNotice: true}); got != nil {
+	if got := workItemContent(domain.ProgressNotePayload{Message: "sys", SystemNotice: domain.NoticeSystem}); got != nil {
 		t.Fatalf("system notice leaked: %#v", got)
+	}
+	if got := workItemContent(domain.ProgressNotePayload{Message: domain.LegacyRevertNoticeText, SystemNotice: domain.NoticeNormal}); got != op.Progress(domain.LegacyRevertNoticeText) {
+		t.Fatalf("normal progress hidden: %#v", got)
 	}
 	if got := workItemContent(domain.ReasoningPayload{VisibleText: "public"}); got != op.ReasoningText("public") {
 		t.Fatalf("visible reasoning content = %#v", got)

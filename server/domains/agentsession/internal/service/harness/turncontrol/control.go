@@ -145,6 +145,9 @@ func WakeupReason(cmd Command) (domain.WakeupReason, error) {
 
 func ProgressNote(text string) (domain.ProgressNotePayload, error) {
 	note := domain.ProgressNotePayload{Message: text}
+	if note.Message == domain.LegacyRevertNoticeText {
+		note.SystemNotice = domain.NoticeNormal
+	}
 	if note.Validate() != nil {
 		return note, Invalid("text", apperr.ViolationRequired, "progress text is required")
 	}

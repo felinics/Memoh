@@ -298,7 +298,7 @@ func (sh *agentCLIShell) prepareProviders(ctx context.Context, admin Browser, te
 	}
 	sh.provider = create(&llm.CreateProviderRequest{
 		DisplayName: "private-provider-label",
-		Models:      []*llm.ModelSpec{{Id: cliPrivateModel, SupportsTools: new(true)}, {Id: "private-alternate", SupportsTools: new(false)}},
+		Models:      []*llm.ModelSpec{{Id: cliPrivateModel, ContextWindow: new(int64(256000)), SupportsTools: new(true)}, {Id: "private-alternate", SupportsTools: new(false)}},
 		ProtocolConfig: &llm.CreateProviderRequest_ChatCompletions{ChatCompletions: &llm.ChatCompletionsProviderConfig{
 			BaseUrl: upstream.URL + "/v1", DefaultModel: cliPrivateModel,
 		}},
@@ -307,7 +307,7 @@ func (sh *agentCLIShell) prepareProviders(ctx context.Context, admin Browser, te
 	sh.stub = stub
 	responses := func(label, url string) string {
 		return create(&llm.CreateProviderRequest{
-			DisplayName: label, Models: []*llm.ModelSpec{{Id: cliDefaultModel}},
+			DisplayName: label, Models: []*llm.ModelSpec{{Id: cliDefaultModel, ContextWindow: new(int64(256000))}},
 			ProtocolConfig: &llm.CreateProviderRequest_Responses{Responses: &llm.ResponsesProviderConfig{BaseUrl: url, DefaultModel: cliDefaultModel}},
 		})
 	}

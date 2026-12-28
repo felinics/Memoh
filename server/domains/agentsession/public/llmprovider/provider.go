@@ -58,7 +58,7 @@ const (
 
 // CompactionStrategyMode identifies the default history compaction strategy for an HTTP provider.
 const (
-	// CompactionStrategyAuto enables automatic summary compaction (optionally via SummaryModel).
+	// CompactionStrategyAuto enables automatic local history compaction.
 	CompactionStrategyAuto CompactionStrategyMode = "auto"
 	// CompactionStrategyDisabled disables automatic history compaction while keeping manual compaction available.
 	CompactionStrategyDisabled CompactionStrategyMode = "disabled"
@@ -95,10 +95,9 @@ type CompactionStrategyMode string
 
 // CompactionStrategy configures provider-level default history compaction behavior.
 type CompactionStrategy struct {
-	// Mode controls automatic summarization. Manual requests remain available in both modes.
+	// Mode controls automatic compaction. Manual requests remain available in both modes.
 	Mode CompactionStrategyMode `json:"mode"`
-	// SummaryModel optionally identifies a dedicated model used for summary compaction,
-	// including manual compaction when Mode is disabled.
+	// SummaryModel preserves legacy configuration. Local compaction ignores it.
 	SummaryModel string `json:"summary_model,omitzero"`
 }
 
@@ -127,7 +126,7 @@ type DeepSeekResponsesConfig struct {
 	BaseURL string `json:"base_url,omitzero"`
 	// DefaultModel is used when a request omits Model.
 	DefaultModel string `json:"default_model,omitzero"`
-	// CompactionStrategy selects how to summarize history locally.
+	// CompactionStrategy controls automatic local history compaction.
 	CompactionStrategy *CompactionStrategy `json:"compaction_strategy,omitzero"`
 }
 
@@ -141,7 +140,7 @@ type ChatCompletionsConfig struct {
 	Organization string `json:"organization,omitzero"`
 	// SystemForDeveloper translates developer messages for endpoints without a developer role.
 	SystemForDeveloper bool `json:"system_for_developer,omitzero"`
-	// CompactionStrategy selects how to summarize history.
+	// CompactionStrategy controls automatic local history compaction.
 	CompactionStrategy *CompactionStrategy `json:"compaction_strategy,omitzero"`
 }
 

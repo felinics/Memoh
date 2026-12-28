@@ -65,7 +65,10 @@ func TestSettlementRequiresSuccessfulReceipt(t *testing.T) {
 func TestFirstInputBindsOnlyTheSelectedWorkspace(t *testing.T) {
 	t.Parallel()
 	actor, conversation := uuid.NewV7(), uuid.NewV7()
-	view := store.ProviderView{ID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Enabled: true}
+	view := store.ProviderView{
+		ID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Enabled: true,
+		ModelsJSON: []byte(`[{"id":"selected","context_window":256000}]`),
+	}
 	id := workspace.NewWorkspaceID().String()
 	limit := strings.Repeat("a", 4096)
 	for _, tc := range []struct {

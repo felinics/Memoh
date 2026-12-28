@@ -13,6 +13,50 @@ import (
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 )
 
+func TestUsageOutputCoverage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		output, total, reasoning *int64
+		base                     int64
+		covered                  bool
+	}{
+		{nil, nil, nil, 100, false},
+		{nil, new(int64(100)), nil, 100, false},
+		{nil, new(int64(102)), new(int64(3)), 100, false},
+		{nil, new(int64(103)), new(int64(3)), 103, true},
+		{new(int64(0)), nil, nil, 100, true},
+		{new(int64(3)), new(int64(102)), nil, 103, true},
+	} {
+		log := domain.ProviderRequestLogPayload{InputTokens: new(int64(100)), OutputTokens: tc.output, TotalTokens: tc.total, ReasoningTokens: tc.reasoning}
+		base, ok := usageBase(log)
+		if !ok || base != tc.base || usageCoversOutput(log) != tc.covered {
+			t.Errorf("usage base %d, valid %t, output covered %t; want %d, true, %t", base, ok, usageCoversOutput(log), tc.base, tc.covered)
+		}
+	}
+}
+
+func TestAssistantFilePreservesExplicitMediaKind(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"audio", "video"} {
+		file := llm.ContentPart{Type: llm.ContentPartTypeFile, MediaType: kind, URL: "https://example.org/file"}
+		parts, err := assistantParts(llm.MessageItem{Text: "AB", Parts: []llm.ContentPart{
+			{Type: llm.ContentPartTypeText, Text: "A"}, file, {Type: llm.ContentPartTypeText, Text: "B"},
+		}})
+		if err != nil || len(parts) != 3 || parts[0].Text != "A" || parts[2].Text != "B" ||
+			parts[1].Type != domain.MessagePartTypeFile || parts[1].URL != file.URL || string(parts[1].Metadata) != `{"media_type":"`+kind+`"}` {
+			t.Fatalf("%s parts = %+v, err = %v", kind, parts, err)
+		}
+		file.MIMEType = "application/pdf"
+		if _, _, err := assistantPart(file); err == nil {
+			t.Fatal("accepted contradictory media kind")
+		}
+	}
+	part, ok, err := assistantPart(llm.ContentPart{Type: llm.ContentPartTypeFile, Filename: "movie.mp4"})
+	if !ok || err != nil || len(part.Metadata) != 0 {
+		t.Fatal("a filename is not evidence of a media kind")
+	}
+}
+
 func TestOutputClassifiesToolsWithoutBindingExecution(t *testing.T) {
 	t.Parallel()
 	args := jsontext.Value(`{"workspace_id":"other","execution_id":"exec_1","dispatch_id":"d","instance_id":"fake","kind":"await_execution","yield_time_ms":30000,"timeout_at":"2026-01-01T00:00:00Z","immediate_outcome":{"exit_code":0},"await_meta":{"n":9007199254740993}}`)
@@ -68,7 +112,7 @@ func TestWorkspaceCallsRequireRequestOffer(t *testing.T) {
 			return available
 		},
 	}}
-	if err := s.loadPrefix(t.Context(), s.Settings.Cwd, true); err != nil || len(s.streamRequest(nil, "").Tools) != 0 {
+	if err := s.loadPrefix(t.Context(), s.Settings.Cwd); err != nil || len(s.streamRequest(nil, "").Tools) != 0 {
 		t.Fatalf("expected no tools after failed discovery: %v", err)
 	}
 	patch := llm.ToolCallItem{
@@ -79,7 +123,7 @@ func TestWorkspaceCallsRequireRequestOffer(t *testing.T) {
 	if _, calls, err := s.collectOutput([]llm.InputItem{patch}, llm.FinishReasonToolCalls); err == nil || len(calls) != 0 || strings.Contains(err.Error(), "private") {
 		t.Fatal("restored access must not authorize a call from an earlier request")
 	}
-	if err := s.loadPrefix(t.Context(), s.Settings.Cwd, true); err != nil {
+	if err := s.loadPrefix(t.Context(), s.Settings.Cwd); err != nil {
 		t.Fatal(err)
 	}
 	start := llm.ToolCallItem{CallID: "s", Name: "spawn_script", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}
@@ -163,11 +207,20 @@ func TestPatchReplayKeepsOneNativeExchange(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(w.items, want) {
 		t.Fatalf("expected one native exchange with the original error: %v", err)
 	}
-	summary, ok := s.summaryItem(tool, true)
-	message, isMessage := summary.(llm.MessageItem)
-	if !ok || !isMessage || !reflect.DeepEqual(summary, toolCallItem(bound.ToolCall(), false)) ||
+	portable := *s
+	portable.Settings.Model = "other"
+	pw, err := portable.project(replayInput{records: records}, false, nil)
+	if err != nil || len(pw.items) != 2 {
+		t.Fatalf("expected one portable exchange: %+v, %v", pw.items, err)
+	}
+	message, isMessage := pw.items[0].(llm.MessageItem)
+	if !isMessage || !reflect.DeepEqual(message, toolCallItem(bound.ToolCall(), false)) ||
 		strings.Contains(message.Text, "private text") || message.Text != "[tool_call apply_patch (p)]" {
-		t.Fatal("patch body leaked into a summary or portable message")
+		t.Fatal("patch body leaked into a portable message")
+	}
+	wantResult := toolResultMessage(llm.ToolResultItem{CallID: tool.CallID, Name: tool.Name, IsError: true, Output: result})
+	if !reflect.DeepEqual(pw.items[1], wantResult) {
+		t.Fatalf("portable patch result = %#v, want %#v", pw.items[1], wantResult)
 	}
 }
 

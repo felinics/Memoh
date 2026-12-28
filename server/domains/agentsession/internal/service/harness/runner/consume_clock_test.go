@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -10,7 +11,35 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
+
+func TestManualCompactionFailureHandoff(t *testing.T) {
+	t.Parallel()
+	compact := &turncontrol.Command{Kind: turncontrol.CommandCompact, Resume: new(true)}
+	cause := errors.New("private dependency detail")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		ctx  context.Context
+		err  error
+		want string
+	}{
+		{canceled, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "rejected"), ""},
+		{t.Context(), cause, ""},
+		{t.Context(), context.Canceled, ""},
+		{t.Context(), domain.ErrDispatchCheckFailed, ""},
+		{t.Context(), domain.ErrDispatchYielded, ""},
+		{t.Context(), store.ErrTurnLeaseLost, ""},
+		{t.Context(), apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "rejected"), public.CodeInvalidInput},
+		{t.Context(), apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "rejected"), public.CodeInvalidPayload},
+		{t.Context(), apperr.New(apperr.KindPrecondition, llm.CodeContextWindowExceeded, "rejected"), llm.CodeContextWindowExceeded},
+	} {
+		if got := controlErrorCode(tc.ctx, compact, tc.err); got != tc.want {
+			t.Errorf("controlErrorCode(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
 
 func TestCreateAskFollowsRevisionNotTurn(t *testing.T) {
 	t.Parallel()

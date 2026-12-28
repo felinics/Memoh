@@ -114,7 +114,7 @@ func TestHostTargetResolverOwnershipAndIsolation(t *testing.T) {
 					TenantID:   tid,
 					ProviderID: pid,
 					Config:     llm.ResponsesConfig{BaseURL: "https://gateway.example.com/v1", DefaultModel: "gpt-5"},
-					Models:     []llm.ModelSpec{{ID: "gpt-5"}},
+					Models:     []llm.ModelSpec{{ID: "gpt-5", ContextWindow: new(int64(256000))}},
 					Credential: cred,
 				}, true, nil
 			case acpProvID:
@@ -235,11 +235,30 @@ func TestPreflightErrorsDoNotEmitUsageEvents(t *testing.T) {
 				TenantID:   tid,
 				ProviderID: pid,
 				Config:     llm.ResponsesConfig{BaseURL: "https://gateway.example.com/v1", DefaultModel: "gpt-5"},
-				Models:     []llm.ModelSpec{{ID: "gpt-5"}},
+				Models: []llm.ModelSpec{
+					{ID: "gpt-5", ContextWindow: new(int64(256000))},
+					{ID: "small", ContextWindow: new(int64(255999))},
+					{ID: "unknown"},
+				},
 				Credential: cred,
 			}, true, nil
 		}),
 	})
+
+	for _, model := range []string{"small", "unknown"} {
+		if _, err := svc.BindModel(ctx, tenantID, provID, model); !isClientErrCode(err, llm.CodeProviderInvalidInput) {
+			t.Fatalf("BindModel(%q): %v", model, err)
+		}
+		if _, err := clientservice.WorkerModels(svc).BindModel(t.Context(), tenantID, provID, model); !isClientErrCode(err, llm.CodeProviderInvalidInput) {
+			t.Fatalf("worker BindModel(%q): %v", model, err)
+		}
+		if _, err := svc.Stream(ctx, llm.StreamRequest{TenantID: tenantID, ProviderID: provID, Model: model}, nil); !isClientErrCode(err, llm.CodeProviderInvalidInput) {
+			t.Fatalf("Stream(%q): %v", model, err)
+		}
+	}
+	if wire.calls != 0 || hook.count() != 0 {
+		t.Fatalf("window rejection reached wire or metering: %d calls, %d events", wire.calls, hook.count())
+	}
 
 	// 1. Unlisted model rejected before wire execution must emit 0 UsageEvents.
 	if _, listErr := svc.Stream(ctx, llm.StreamRequest{TenantID: tenantID, ProviderID: provID, Model: "gpt-99"}, nil); !isClientErrCode(listErr, llm.CodeProviderInvalidInput) {
@@ -269,6 +288,13 @@ func TestPreflightErrorsDoNotEmitUsageEvents(t *testing.T) {
 	}
 	if hook.count() != 2 || hook.events[0].Protocol != llm.ProtocolResponses || hook.events[0].ErrorCode != llm.CodeConsumerAborted || hook.events[0].Model != "gpt-5" || hook.events[1].Protocol != llm.ProtocolResponses || hook.events[1].StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("unexpected emitted UsageEvents: %+v", hook.events)
+	}
+	wire.streamErr = nil
+	for _, model := range []string{"small", "unknown"} {
+		probe, err := svc.Probe(ctx, llm.ProbeProviderInput{TenantID: tenantID, ProviderID: provID, Model: model})
+		if err != nil || !probe.OK || probe.Model != model || wire.lastStreamReq.MaxOutputTokens != 16 {
+			t.Fatalf("Probe(%q): %+v, %v", model, probe, err)
+		}
 	}
 }
 
@@ -300,6 +326,7 @@ func TestCatalogCapabilityEnforcementDefaultStoreAndContextWindowMapping(t *test
 				Models: []llm.ModelSpec{
 					{
 						ID:                "restricted-m",
+						ContextWindow:     new(int64(256000)),
 						MaxOutputTokens:   new(int64(1024)),
 						SupportsTools:     new(false),
 						SupportsReasoning: new(false),
@@ -385,7 +412,7 @@ func TestCatalogCapabilityEnforcementDefaultStoreAndContextWindowMapping(t *test
 				TenantID:   tid,
 				ProviderID: pid,
 				Config:     llm.MessagesConfig{BaseURL: "https://gateway.example.com", DefaultModel: "claude-small"},
-				Models:     []llm.ModelSpec{{ID: "claude-small", MaxOutputTokens: new(int64(2048))}},
+				Models:     []llm.ModelSpec{{ID: "claude-small", ContextWindow: new(int64(256000)), MaxOutputTokens: new(int64(2048))}},
 				Credential: cred,
 			}, true, nil
 		}),
@@ -438,8 +465,8 @@ func TestBindModelProfileAndSingleUse(t *testing.T) {
 	pResponses, pGemini, pDeepSeek := llm.NewProviderID(), llm.NewProviderID(), llm.NewProviderID()
 	hostTargets := map[llm.ProviderID]spi.ResolvedTarget{
 		pResponses: {TenantID: tenantID, ProviderID: pResponses, Config: llm.ResponsesConfig{BaseURL: "https://gw.example/v1", DefaultModel: "gpt-5"}, Models: []llm.ModelSpec{{ID: "gpt-5", ContextWindow: new(int64(256000))}}, Credential: cred},
-		pGemini:    {TenantID: tenantID, ProviderID: pGemini, Config: llm.GeminiInteractionsConfig{BaseURL: "https://gw.example", DefaultModel: "gemini-2.5-flash", Store: new(false), CompactionStrategy: &llm.CompactionStrategy{Mode: llm.CompactionStrategyDisabled, SummaryModel: "gemini-lite"}}, Credential: cred},
-		pDeepSeek:  {TenantID: tenantID, ProviderID: pDeepSeek, Config: llm.DeepSeekResponses("deepseek-flash"), Credential: cred},
+		pGemini:    {TenantID: tenantID, ProviderID: pGemini, Config: llm.GeminiInteractionsConfig{BaseURL: "https://gw.example", DefaultModel: "gemini-2.5-flash", Store: new(false), CompactionStrategy: &llm.CompactionStrategy{Mode: llm.CompactionStrategyDisabled, SummaryModel: "gemini-lite"}}, Models: []llm.ModelSpec{{ID: "gemini-2.5-flash", ContextWindow: new(int64(256000))}}, Credential: cred},
+		pDeepSeek:  {TenantID: tenantID, ProviderID: pDeepSeek, Config: llm.DeepSeekResponses("deepseek-flash"), Models: []llm.ModelSpec{{ID: "deepseek-flash", ContextWindow: new(int64(256000))}}, Credential: cred},
 	}
 	var resolves atomic.Int32
 	wire, hook := &stubWire{}, &recordingHook{}
@@ -460,7 +487,7 @@ func TestBindModelProfileAndSingleUse(t *testing.T) {
 		defer func() { hostTargets[id] = original }()
 		target := original
 		target.Config = llm.ResponsesConfig{BaseURL: route, DefaultModel: "gpt-5"}
-		target.Models = nil
+		target.Models = []llm.ModelSpec{{ID: "gpt-5", ContextWindow: new(int64(256000))}}
 		hostTargets[id] = target
 		bound, bindErr := svc.BindModel(ctx, tenantID, id, "")
 		if bindErr != nil {

@@ -173,7 +173,7 @@ function savedView(overrides: Partial<ConversationView> = {}): ConversationView 
 }
 
 function seedProviders(client: QueryClient, session = baseSession, empty = false) {
-  const models = [{ id: target.model }];
+  const models = [{ id: target.model, contextWindow: 256000n }];
   client.setQueryData(
     providerKey(session.tenantId, session.userId),
     empty

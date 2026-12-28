@@ -18,6 +18,15 @@ import (
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
 
+const (
+	// NoticeUnset omits system_notice on the wire and only excludes exact LegacyRevertNoticeText from trim history.
+	NoticeUnset NoticeState = iota
+	// NoticeNormal encodes explicit "system_notice": false so ordinary notes stay distinct from legacy revert notices.
+	NoticeNormal
+	// NoticeSystem encodes explicit "system_notice": true for system notices excluded from customer display and trim history.
+	NoticeSystem
+)
+
 // CommitType constants store the 18 coarse-grained index categories persisted in
 // public.agent_session_commits.commit_type.
 const (
@@ -78,6 +87,8 @@ const (
 
 	// PayloadTypeProgressNote identifies a non-steering progress note or system notice.
 	PayloadTypeProgressNote = "IndexEvent.NoSteer.ProgressNote"
+	// LegacyRevertNoticeText is the text emitted by older revert notices that lacked an explicit system_notice flag.
+	LegacyRevertNoticeText = "History reverted."
 	// PayloadTypeSubagentCreated identifies a non-steering child session creation record.
 	PayloadTypeSubagentCreated = "IndexEvent.NoSteer.SubagentCreated"
 	// PayloadTypeCompactionRejected identifies a non-steering manual compaction rejection notice.
@@ -537,13 +548,15 @@ type TurnAbortedPayload struct {
 	RawStopReason string `json:"raw_stop_reason,omitzero"`
 }
 
+// NoticeState encodes ProgressNotePayload.system_notice as omitted, false, or true.
+type NoticeState uint8
+
 // ProgressNotePayload holds an IndexEvent.NoSteer.ProgressNote payload.
 type ProgressNotePayload struct {
 	// Message carries the human-readable progress note or system notice.
 	Message string `json:"message"`
-	// SystemNotice marks notices such as "History reverted." that seal outer Level-0 work groups
-	// instead of folding inside a work group.
-	SystemNotice bool `json:"system_notice,omitzero"`
+	// SystemNotice distinguishes omitted legacy notes, explicit normal notes, and system notices.
+	SystemNotice NoticeState `json:"system_notice,omitzero"`
 }
 
 // SubagentCreatedPayload holds an IndexEvent.NoSteer.SubagentCreated payload.
@@ -1296,10 +1309,46 @@ func (ProgressNotePayload) CommitType() CommitType { return CommitTypeIndexEvent
 // PayloadType returns PayloadTypeProgressNote.
 func (ProgressNotePayload) PayloadType() string { return PayloadTypeProgressNote }
 
-// Validate ensures Message is non-empty.
+// MarshalJSON encodes NoticeNormal as false and NoticeSystem as true while rejecting unset or invalid values.
+func (s NoticeState) MarshalJSON() ([]byte, error) {
+	switch s {
+	case NoticeNormal:
+		return []byte("false"), nil
+	case NoticeSystem:
+		return []byte("true"), nil
+	case NoticeUnset:
+		return nil, errors.New("agentcore: unset notice state must be omitted")
+	default:
+		return nil, fmt.Errorf("agentcore: invalid notice state %d", s)
+	}
+}
+
+// UnmarshalJSON strictly decodes true or false while rejecting null and non-boolean values.
+func (s *NoticeState) UnmarshalJSON(raw []byte) error {
+	switch string(bytes.TrimSpace(raw)) {
+	case "false":
+		*s = NoticeNormal
+		return nil
+	case "true":
+		*s = NoticeSystem
+		return nil
+	default:
+		return errors.New("agentcore: progress_note system_notice must be a boolean")
+	}
+}
+
+// ExcludedFromTrim reports whether the progress note must be omitted from local trim history.
+func (p ProgressNotePayload) ExcludedFromTrim() bool {
+	return p.SystemNotice == NoticeSystem || (p.SystemNotice == NoticeUnset && p.Message == LegacyRevertNoticeText)
+}
+
+// Validate ensures Message is non-empty and SystemNotice is a recognized NoticeState.
 func (p ProgressNotePayload) Validate() error {
 	if strings.TrimSpace(p.Message) == "" {
 		return errors.New("agentcore: progress_note message must not be empty")
+	}
+	if p.SystemNotice > NoticeSystem {
+		return fmt.Errorf("agentcore: invalid notice state %d", p.SystemNotice)
 	}
 	return nil
 }

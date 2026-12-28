@@ -77,6 +77,9 @@ func ResolveSettingsFromView(view store.ProviderView, requested string) (domain.
 	if err != nil {
 		return settings, spec, err
 	}
+	if err := domain.ValidateContextWindowEligible(spec); err != nil {
+		return settings, spec, err
+	}
 	if spec.SupportsTools != nil && !*spec.SupportsTools {
 		return settings, spec, Invalid("model", apperr.ViolationInvalidReference, "select a provider model that supports tools")
 	}

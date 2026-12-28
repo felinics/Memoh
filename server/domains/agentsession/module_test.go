@@ -372,6 +372,7 @@ func TestRealWireEncodeErrorsClassifyAsLocalInvalidInputWithoutUsage(t *testing.
 						TenantID:   tid,
 						ProviderID: pid,
 						Config:     llm.GeminiInteractionsConfig{BaseURL: srv.URL, DefaultModel: "gemini-2.5-flash"},
+						Models:     []llm.ModelSpec{{ID: "gemini-2.5-flash", ContextWindow: new(int64(256000))}},
 						Credential: spi.NoCredential(),
 					}, true, nil
 				}
@@ -379,6 +380,10 @@ func TestRealWireEncodeErrorsClassifyAsLocalInvalidInputWithoutUsage(t *testing.
 					TenantID:   tid,
 					ProviderID: pid,
 					Config:     llm.ResponsesConfig{BaseURL: srv.URL + "/v1", DefaultModel: "gpt-5"},
+					Models: []llm.ModelSpec{
+						{ID: "gpt-5", ContextWindow: new(int64(256000))},
+						{ID: "small", ContextWindow: new(int64(255999))},
+					},
 					Credential: spi.NoCredential(),
 				}, true, nil
 			}),
@@ -392,6 +397,15 @@ func TestRealWireEncodeErrorsClassifyAsLocalInvalidInputWithoutUsage(t *testing.
 		if !ok || ae.Kind != apperr.KindInvalidInput || ae.Code != llm.CodeProviderInvalidInput || ae.Retryable {
 			t.Fatalf("%s = %#v, want non-retryable KindInvalidInput %s", name, err, llm.CodeProviderInvalidInput)
 		}
+	}
+
+	_, windowErr := mod.Client().Stream(ctx, llm.StreamRequest{
+		TenantID: tenantID, ProviderID: respProvID, Model: "small",
+		Input: []llm.InputItem{llm.MessageItem{Role: llm.RoleUser, Text: "ok"}},
+	}, nil)
+	checkLocalInvalid("small context window", windowErr)
+	if !strings.Contains(windowErr.Error(), "256000") {
+		t.Fatalf("missing execution threshold: %v", windowErr)
 	}
 
 	// 1. Invalid UTF-8 in SystemPrompt (doJSONPost marshalRequestJSON) fails locally without HTTP or metering.

@@ -160,6 +160,7 @@ func TestLLMProvidersPGSecurityRLSConnectRPCAndKeyRotation(t *testing.T) {
 		!pA.GetHasSecret() || pA.GetSecretHint() != "...9876" || strings.Contains(pA.String(), initialRawKey) ||
 		pA.GetAuthMode() != llmrequestsv1.AuthMode_AUTH_MODE_API_KEY ||
 		len(pA.GetModels()) != 1 || pA.GetModels()[0].GetId() != "gpt-5.2" ||
+		pA.GetModels()[0].GetContextWindow() != 200000 ||
 		pA.GetCapabilities().GetSupportsContinuation() ||
 		pA.GetCapabilities().GetSupportsStore() || !pA.GetCapabilities().GetSupportsEncryptedReasoning() ||
 		!pA.GetCapabilities().GetSupportsDeveloperRole() {
@@ -230,6 +231,17 @@ func TestLLMProvidersPGSecurityRLSConnectRPCAndKeyRotation(t *testing.T) {
 		t.Fatalf("ParseProviderID: %v", err)
 	}
 	before = len(metering.snapshot())
+	_, bindErr := modV1.Client().BindModel(admin, tenantA, providerID, "")
+	if ae, ok := errors.AsType[*apperr.Error](bindErr); !ok || ae.Code != llm.CodeProviderInvalidInput || len(metering.snapshot()) != before {
+		t.Fatalf("small default model should only support probes: %v", bindErr)
+	}
+	model := pA.GetModels()[0]
+	model.ContextWindow = new(int64(256000))
+	if _, err = cli.UpdateProvider(ctxA, &llmrequestsv1.UpdateProviderRequest{
+		ProviderId: pA.GetId(), ModelCatalog: &llmrequestsv1.ModelCatalog{Models: []*llmrequestsv1.ModelSpec{model}},
+	}); err != nil {
+		t.Fatalf("update execution window: %v", err)
+	}
 	consumerStopErr := errors.New("caller aborted stream")
 	_, abortErr := modV1.Client().Stream(admin, llm.StreamRequest{
 		TenantID:   tenantA,
@@ -710,6 +722,7 @@ func verifyPolymorphicACPAndKeylessProviders(
 	if err != nil || keylessResp.GetProvider().GetHasSecret() ||
 		keylessResp.GetProvider().GetDeepSeekResponses().GetBaseUrl() != upstreamURL+"/keyless" ||
 		keylessResp.GetProvider().GetDeepSeekResponses().GetDefaultModel() != "local-llm" ||
+		len(keylessResp.GetProvider().GetModels()) != 1 || keylessResp.GetProvider().GetModels()[0].GetContextWindow() != 32768 ||
 		keylessResp.GetProvider().GetCapabilities().GetSupportsContinuation() ||
 		keylessResp.GetProvider().GetCapabilities().GetSupportsStore() ||
 		keylessResp.GetProvider().GetCapabilities().GetSupportsEncryptedReasoning() ||
@@ -896,6 +909,15 @@ func verifyStoredProviderOperations(t *testing.T, appPool *db.Pool, superConn *p
 	svc := clientservice.New(clientservice.Dependencies{
 		TenantTx: pool, Store: store.New(), Wire: wire, TargetResolver: unownedTarget{},
 	})
+	_, err = svc.BindModel(ctx, tenantID, p.ID, "")
+	if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != llm.CodeProviderInvalidInput || !strings.Contains(err.Error(), "256000") || counts.resolutions != 1 {
+		t.Fatalf("missing catalog should block execution: %v, reads=%d", err, counts.resolutions)
+	}
+	models := []llm.ModelSpec{{ID: "gpt-5", ContextWindow: new(int64(256000))}}
+	if _, _, err = providers.UpdateProvider(ctx, llm.UpdateProviderInput{TenantID: tenantID, ProviderID: p.ID, Models: &models}); err != nil || counts.updates != 1 {
+		t.Fatalf("supply eligible catalog: %v, writes=%d", err, counts.updates)
+	}
+	counts.resolutions, counts.updates = 0, 0
 	bound, err := svc.BindModel(ctx, tenantID, p.ID, "")
 	if err != nil || bound.Profile().Protocol != llm.ProtocolResponses || bound.Profile().EndpointDigest != crypto.SHA256Hex(route) {
 		t.Fatalf("BindModel(db) = (%+v, %v)", bound, err)

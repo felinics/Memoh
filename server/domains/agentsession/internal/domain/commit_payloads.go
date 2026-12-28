@@ -20,16 +20,18 @@ const maxModelNameLen = 128 // Matches the provider model identifier limit.
 // PendingSuffix tracks unconsumed input separately from the unanswered turn.
 // Progress can occur between pending inputs but never starts the suffix.
 type PendingSuffix struct {
+	// ReplayBoundary records absolute positions in the active window, excluding history.
+	ReplayBoundary *ReplayBoundary `json:"replay_boundary,omitzero"`
 	// PendingItems counts unconsumed items, including whole tool exchanges.
 	PendingItems int `json:"pending_items,omitzero"`
 	// ProgressOffsets locates non-steering notes relative to the first pending item.
 	ProgressOffsets []int `json:"progress_offsets,omitzero"`
-	// UnansweredAt is one-based in the retained array. Zero means answered;
-	// absence identifies legacy checkpoints that require inference.
+	// UnansweredAt is a legacy 1-based retained index; nil means omitted (infer),
+	// explicit 0 means answered, and positive values convert to 0-based questions.
 	UnansweredAt *int `json:"unanswered_at,omitzero"`
-	// AfterFailure parks the unanswered turn across a transparent switch.
+	// AfterFailure is a legacy flag parking the unanswered turn across a transparent switch.
 	AfterFailure bool `json:"after_failure,omitzero"`
-	// PendingUserAt records the first unread question if the first was read.
+	// PendingUserAt is a legacy 1-based index for the first unread question when UnansweredAt was processed.
 	PendingUserAt int `json:"pending_user_at,omitzero"`
 }
 
@@ -65,6 +67,8 @@ type CompactionSwitchPrunePayload struct {
 // CompactionHandoffPayload holds a transparent CompactionPoint.Handoff hard window-reset checkpoint.
 type CompactionHandoffPayload struct {
 	PendingSuffix
+	// Prefix distinguishes local history from legacy handoff guidance.
+	Prefix *TrimCompactionPrefix `json:"prefix,omitzero"`
 	// ThroughCommitIndex identifies the inclusive 1-based commit index covered by the handoff boundary.
 	ThroughCommitIndex int64 `json:"through_commit_index"`
 	// ThroughPartIndex identifies the inclusive 0-based part index covered by the handoff boundary.
@@ -373,40 +377,79 @@ func (p PendingSuffix) Span() int {
 	return p.PendingItems + len(p.ProgressOffsets)
 }
 
-func (p PendingSuffix) validateReplayItems(field string, items []jsontext.Value) error {
+// EffectiveReplayBoundary returns the active boundary or translates legacy
+// 1-based fields to 0-based indices. Only an all-omitted legacy suffix returns
+// nil so callers may still infer; an explicit zero returns a non-nil empty boundary.
+func (p PendingSuffix) EffectiveReplayBoundary() *ReplayBoundary {
+	if p.ReplayBoundary != nil {
+		return p.ReplayBoundary
+	}
+	if !p.hasLegacyBoundary() {
+		return nil
+	}
+	b := &ReplayBoundary{Failed: p.AfterFailure}
+	if p.UnansweredAt != nil && *p.UnansweredAt > 0 {
+		b.Questions = append(b.Questions, *p.UnansweredAt-1)
+	}
+	if p.PendingUserAt > 0 {
+		b.Questions = append(b.Questions, p.PendingUserAt-1)
+	}
+	return b
+}
+
+func (p PendingSuffix) hasLegacyBoundary() bool {
+	return p.UnansweredAt != nil || p.AfterFailure || p.PendingUserAt != 0
+}
+
+func (p PendingSuffix) validateWindow(field string, items []jsontext.Value, prefix *TrimCompactionPrefix) error {
 	if p.PendingItems < 0 || p.PendingItems > len(items)-len(p.ProgressOffsets) {
 		return fmt.Errorf("agentcore: pending item count outside %s", field)
 	}
-	prev := 0
-	for _, offset := range p.ProgressOffsets {
-		if offset <= prev || offset >= p.Span() || p.PendingItems == 0 {
-			return fmt.Errorf("agentcore: invalid progress offset in %s", field)
-		}
-		prev = offset
+	if !orderedWithin(p.ProgressOffsets, 1, p.Span()) {
+		return fmt.Errorf("agentcore: invalid progress offset in %s", field)
 	}
-	processed := len(items) - p.Span()
-	at := 0
-	if p.UnansweredAt != nil {
-		at = *p.UnansweredAt
-	}
-	if err := p.validateQuestionPositions(field, at, processed, len(items)); err != nil {
+	first := len(items) - p.Span()
+	if err := p.validateQuestionPositions(field, first, len(items), prefix != nil); err != nil {
 		return err
+	}
+	boundary := p.EffectiveReplayBoundary()
+	var sources replaySources
+	if prefix != nil {
+		if err := prefix.validate(&sources); err != nil {
+			return err
+		}
 	}
 	progress := p.ProgressOffsets
 	for i, raw := range items {
-		note := len(progress) > 0 && i == processed+progress[0]
+		note := len(progress) > 0 && i == first+progress[0]
 		if note {
 			progress = progress[1:]
 		}
-		anchor := i+1 == at || i+1 == p.PendingUserAt
-		if err := validateRetainedItem(raw, note, anchor); err != nil {
+		item, err := DecodeRetained(raw)
+		if err != nil {
+			return fmt.Errorf("agentcore: %s[%d]: %w", field, i, err)
+		}
+		if err := sources.add(item.SourcePos); err != nil {
+			return err
+		}
+		if err := boundary.validateItem(i, item, note, prefix != nil); err != nil {
 			return fmt.Errorf("agentcore: %s[%d]: %w", field, i, err)
 		}
 	}
 	return nil
 }
 
-func (p PendingSuffix) validateQuestionPositions(field string, at, processed, count int) error {
+func (p PendingSuffix) validateQuestionPositions(field string, processed, count int, trim bool) error {
+	if p.ReplayBoundary != nil {
+		if p.hasLegacyBoundary() {
+			return fmt.Errorf("agentcore: %s mixes replay_boundary with legacy question fields", field)
+		}
+		return p.ReplayBoundary.validate(processed, count, trim)
+	}
+	at := 0
+	if p.UnansweredAt != nil {
+		at = *p.UnansweredAt
+	}
 	if at < 0 || at > count || (p.AfterFailure && at == 0) {
 		return fmt.Errorf("agentcore: invalid unanswered position in %s", field)
 	}
@@ -430,7 +473,7 @@ func (p CompactionSummaryPayload) Validate() error {
 	if p.AfterFailure {
 		return errors.New("agentcore: summary cannot park a failed turn")
 	}
-	return p.validateReplayItems("compaction_summary.retained_items", p.RetainedItems)
+	return p.validateWindow("compaction_summary.retained_items", p.RetainedItems, nil)
 }
 func (CompactionSummaryPayload) sealedCommitPayload() {}
 
@@ -448,14 +491,14 @@ func (p CompactionSwitchRepairPayload) Validate() error {
 	if len(p.Items) == 0 {
 		return errors.New("agentcore: compaction switch_repair items must not be empty")
 	}
-	if err := p.validateReplayItems("compaction_switch_repair.items", p.Items); err != nil || !p.HasSummary {
+	if err := p.validateWindow("compaction_switch_repair.items", p.Items, nil); err != nil || !p.HasSummary {
 		return err
 	}
 	if p.Span() == len(p.Items) {
 		return errors.New("agentcore: switch summary cannot be pending")
 	}
-	if p.UnansweredAt != nil && *p.UnansweredAt == 1 {
-		return errors.New("agentcore: switch summary cannot be an unanswered question")
+	if p.EffectiveReplayBoundary().isQuestion(0) {
+		return errors.New("agentcore: switch summary cannot be a question")
 	}
 	item, err := DecodeRetainedItem(p.Items[0])
 	if err != nil {
@@ -483,7 +526,7 @@ func (p CompactionSwitchPrunePayload) Validate() error {
 	if len(p.Items) == 0 {
 		return errors.New("agentcore: compaction switch_prune items must not be empty")
 	}
-	return p.validateReplayItems("compaction_switch_prune.items", p.Items)
+	return p.validateWindow("compaction_switch_prune.items", p.Items, nil)
 }
 func (CompactionSwitchPrunePayload) sealedCommitPayload() {}
 
@@ -501,10 +544,13 @@ func (p CompactionHandoffPayload) Validate() error {
 	if p.ThroughPartIndex < 0 {
 		return errors.New("agentcore: compaction handoff through_part_index must be non-negative")
 	}
+	if p.Prefix != nil && (p.Summary != "" || p.ReplayBoundary == nil) {
+		return errors.New("agentcore: history prefix requires a replay boundary and no summary")
+	}
 	if p.AfterFailure {
 		return errors.New("agentcore: handoff cannot park a failed turn")
 	}
-	return p.validateReplayItems("compaction_handoff.retained_items", p.RetainedItems)
+	return p.validateWindow("compaction_handoff.retained_items", p.RetainedItems, p.Prefix)
 }
 func (CompactionHandoffPayload) sealedCommitPayload() {}
 
@@ -1148,6 +1194,11 @@ func registerPayload[T CommitPayload](reg *payloadCodecRegistry) {
 			return json.Marshal(typedEnvelope[T]{Type: pt, Body: v})
 		},
 		unmarshal: func(raw []byte) (CommitPayload, error) {
+			if ct == CommitTypeCompactionPoint {
+				if err := checkCheckpointFields(raw, pt); err != nil {
+					return nil, err
+				}
+			}
 			var env typedEnvelope[T]
 			if err := json.Unmarshal(raw, &env); err != nil {
 				return nil, err

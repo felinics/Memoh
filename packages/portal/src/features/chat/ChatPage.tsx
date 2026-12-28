@@ -31,7 +31,7 @@ import {
   RETURN_SNAPSHOT_TTL_MS,
   type ChatReturnSnapshot,
 } from './chatReturn';
-import { savedRows, useChatTurn, type ChatRow, type SubmissionResult } from './chatTurn';
+import { savedRows, useChatTurn, type ChatRow } from './chatTurn';
 import { modelChange, useChatProviders, useHttpModel, type ModelSelection } from './providerApi';
 
 const emptyRows: ChatRow[] = [];
@@ -103,22 +103,15 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
     !!draft.trim();
   const pickerDisabled =
     targetInvalid || !!activeReturn || restoring || turn.busy || !!live || !!saved?.turnOpen || turn.waitingTurn;
-  // Discard an open submenu or manual entry if its original target has changed.
+  // Discard an open submenu if its original target has changed.
   const pickerKey = saved
     ? [saved.turnClock, saved.providerId, saved.model, saved.reasoningEffort, saved.serviceTier].join(':')
     : fixed
       ? 'live'
       : 'draft';
 
-  const [manualRejection, setManualRejection] = useState<string>();
   const refresh = () => void turn.refresh();
   const historyBusy = history.fetchStatus !== 'idle';
-  const historyError = (retry: () => void) =>
-    history.isError &&
-    !hiddenTarget &&
-    (fixed || activeReturn) && (
-      <InlineRefreshErrorBanner error={history.error} onRetry={retry} retrying={historyBusy} />
-    );
 
   const captureRef = useRef<() => ChatReturnSnapshot | null>(() => null);
   useLayoutEffect(() => {
@@ -173,17 +166,16 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
     return isApiErrorCode(turn.turnError, TURN_QUEUE_FULL_CODE) ? message : `${m.chat_turn_interrupted()} ${message}`;
   }
 
-  async function chooseModel(next: ModelSelection): Promise<SubmissionResult | { status: 'local' }> {
-    if (pickerDisabled) return { status: 'notSent', reason: 'unavailable' };
+  function chooseModel(next: ModelSelection) {
+    if (pickerDisabled) return;
     if (!fixed) {
-      if (session.listed) return { status: 'notSent', reason: 'unavailable' };
+      if (session.listed) return;
       editDraft(next);
-      return { status: 'local' };
+      return;
     }
     const change = modelChange(target, next);
-    if (change) return turn.submitControl({ case: 'config', value: { ...change, resume: false } });
-    if (turn.controlErrorId) turn.dismissControlError();
-    return { status: 'local' };
+    if (change) void turn.submitControl({ case: 'config', value: { ...change, resume: false } });
+    else if (turn.controlErrorId) turn.dismissControlError();
   }
 
   // Text can precede the missing head (typing during submission) or follow it
@@ -325,26 +317,23 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
             )}
           </div>
         )}
-        {!targetInvalid &&
-          !activeReturn &&
-          turn.controlError &&
-          (!manualRejection || manualRejection !== turn.controlErrorId) && (
-            <div role="alert" className="flex items-center justify-between gap-2 px-2 text-[13px] text-danger">
-              {awaitingDispatch ? (
-                <>
-                  <span className="flex-1">{m.chat_control_received()}</span>
-                  <Button size="xs" disabled={historyBusy} onClick={refresh}>
-                    {m.common_refresh()}
-                  </Button>
-                </>
-              ) : (
-                <span>{formatError(turn.controlError)}</span>
-              )}
-              <IconButton size="xs" label={m.common_close()} onClick={turn.dismissControlError}>
-                <X size={14} aria-hidden="true" />
-              </IconButton>
-            </div>
-          )}
+        {!targetInvalid && !activeReturn && turn.controlError && (
+          <div role="alert" className="flex items-center justify-between gap-2 px-2 text-[13px] text-danger">
+            {awaitingDispatch ? (
+              <>
+                <span className="flex-1">{m.chat_control_received()}</span>
+                <Button size="xs" disabled={historyBusy} onClick={refresh}>
+                  {m.common_refresh()}
+                </Button>
+              </>
+            ) : (
+              <span>{formatError(turn.controlError)}</span>
+            )}
+            <IconButton size="xs" label={m.common_close()} onClick={turn.dismissControlError}>
+              <X size={14} aria-hidden="true" />
+            </IconButton>
+          </div>
+        )}
         {startFailed && (
           <p role="alert" className="px-2 text-[13px] text-danger">
             {m.chat_turn_startFailed()}
@@ -355,7 +344,9 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
             {formatError(turn.stopError)}
           </p>
         )}
-        {historyError(refresh)}
+        {history.isError && !hiddenTarget && (fixed || activeReturn) && (
+          <InlineRefreshErrorBanner error={history.error} onRetry={refresh} retrying={historyBusy} />
+        )}
         {!targetInvalid && !activeReturn && !history.isError && live?.phase === 'retained' && (
           <div role="alert" className="flex items-center gap-2 px-2 text-[13px] text-danger">
             {m.chat_turn_interrupted()}
@@ -416,17 +407,7 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
             />
             {workspace.control}
             <div className="flex min-w-0 items-center justify-between gap-2">
-              <TargetPicker
-                key={pickerKey}
-                target={target}
-                disabled={pickerDisabled}
-                onChange={chooseModel}
-                onRejection={setManualRejection}
-                onDismiss={(id) => {
-                  if (id === turn.controlErrorId) turn.dismissControlError();
-                }}
-                historyError={historyError(() => void turn.reload())}
-              />
+              <TargetPicker key={pickerKey} target={target} disabled={pickerDisabled} onChange={chooseModel} />
               <div className="flex shrink-0 items-center gap-1">
                 {turn.stop && !targetInvalid && !activeReturn && (
                   <Button

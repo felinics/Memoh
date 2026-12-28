@@ -193,7 +193,7 @@ func (s *AwaitStack) connect(browser Browser, actor, tenant string) string {
 			},
 		},
 		Models: []*llmrequestsv1.ModelSpec{
-			{Id: awaitModel, DisplayName: "Mock Model", SupportsTools: new(true)},
+			{Id: awaitModel, DisplayName: "Mock Model", ContextWindow: new(int64(256000)), SupportsTools: new(true)},
 		},
 	})
 	return Must(s.t, resp, err).GetProvider().GetId()

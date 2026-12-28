@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/cli/agentcli"
 	"github.com/felinics/memoh/v2/cli/toolcli"
@@ -17,6 +20,39 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/prefix"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+)
+
+const (
+	anthPreSigned anthPre = iota
+	anthPreEmptySigned
+	anthPreRedacted
+	anthPreCommentary
+	anthPreServerTool
+)
+
+const (
+	anthStepTool anthStepKind = iota
+	anthStepCommentary
+	anthStepFinal
+)
+
+type (
+	anthPre      uint8
+	anthStepKind uint8
+	anthStep     struct {
+		kind    anthStepKind
+		pre     []anthPre
+		callIdx int // tool slot within pre+call
+		callID  string
+		imgKey  string
+		tag     string
+	}
+	anthExpected struct {
+		items    []llm.InputItem
+		portable map[string]bool // indexed by the unique name of each generated exchange
+		urls     map[string]string
+	}
 )
 
 func TestUsageBase(t *testing.T) {
@@ -57,16 +93,32 @@ func TestCheckpointProjectionIdentity(t *testing.T) {
 					w.setProcessed(cut)
 				}
 			}
-			w.afterFailure = w.unansweredAt != 0 && mask&(1<<size) != 0
-			want := w
-			want.items = slices.Clone(w.items)
-			point, err := s.rewriteWindow(&w, new(mediaKeys))
+			w.afterFailure = len(w.questions) > 0 && mask&(1<<size) != 0
+			retained, err := new(mediaKeys).encodeRetained(w.items, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := s.projectWindow(replayInput{records: appendReplayGroup(t, nil, point)}, nil)
-			if err != nil || !reflect.DeepEqual(got, want) {
-				t.Fatalf("cut %d mask %b: %+v became %+v, %v", cut, mask, want, got, err)
+			point := domain.CompactionHandoffPayload{
+				ThroughCommitIndex: 1,
+				Prefix:             &domain.TrimCompactionPrefix{Items: []domain.TrimHistoryItem{}},
+				RetainedItems:      retained,
+				PendingSuffix:      w.trimBoundary(s.State),
+			}
+			if err = point.Validate(); err != nil {
+				t.Fatalf("cut %d mask %b validate: %v", cut, mask, err)
+			}
+			got, err := s.project(replayInput{records: appendReplayGroup(t, nil, point)}, false, nil)
+			if err != nil {
+				t.Fatalf("cut %d mask %b project: %v", cut, mask, err)
+			}
+			wantQ := slices.Clone(w.questions)
+			for i := range wantQ {
+				wantQ[i] += got.compacted
+			}
+			if got.processed-got.compacted != w.processed || got.pending() != w.pending() ||
+				got.afterFailure != w.afterFailure || !slices.Equal(got.questions, wantQ) ||
+				!reflect.DeepEqual(got.items[got.compacted:], w.items) {
+				t.Fatalf("cut %d mask %b: %+v became %+v", cut, mask, w, got)
 			}
 		}
 	}
@@ -108,7 +160,7 @@ func TestReplayToolBatchBoundaries(t *testing.T) {
 		}
 	}
 
-	// An empty response consumes the results. The budget still cuts inside the second batch.
+	// An empty response consumes the results without splitting the second batch.
 	s.Usage.CommitIndex, s.Usage.PartIndex = 6, 1
 	done, err := s.project(replayInput{records: append(records,
 		domain.CommitRecord{CommitIndex: 6, PartIndex: 0, Payload: domain.CompletedSuccessPayload{}},
@@ -117,14 +169,9 @@ func TestReplayToolBatchBoundaries(t *testing.T) {
 	if err != nil || done.pending() != 0 || done.metered != 6 {
 		t.Fatalf("empty response left outstanding input: %+v, %v", done, err)
 	}
-	s.profile.Model.ContextWindow = new(estimateText(summaryInstruction) + estimateItems(done.items[:5]))
-	prefix, cut, err := s.compactionInput(done, s.profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantPrefix := []llm.InputItem{w.items[0], w.items[1]}
-	if cut != 2 || !reflect.DeepEqual(prefix, wantPrefix) {
-		t.Fatalf("split tool exchange at %d: %+v", cut, prefix)
+	cut := w.processed
+	if cut != 2 || !reflect.DeepEqual(done.items, w.items) || !reflect.DeepEqual(done.portableTools, map[int]bool{0: false, 1: true, 2: false, 3: false, 4: true, 5: true}) {
+		t.Fatalf("split tool exchange at %d: %+v", cut, done)
 	}
 	unanswered := llm.MessageItem{Role: llm.RoleUser, Text: "next"}
 	tail, err := new(mediaKeys).encodeRetained(append(done.items[cut:], unanswered), 0)
@@ -142,21 +189,27 @@ func TestReplayToolBatchBoundaries(t *testing.T) {
 	}
 }
 
-func TestSummaryPreservesResponsesMedia(t *testing.T) {
+func TestReplayPreservesResponsesMedia(t *testing.T) {
 	t.Parallel()
 	item := llm.UnknownItem{
-		Protocol: llm.ProtocolResponses, Text: "caption",
-		Raw: jsontext.Value(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"caption"},{"type":"input_image","image_url":"https://example.org/i.png"}]}`),
+		Protocol: llm.ProtocolResponses, Text: "captionafter",
+		Raw: jsontext.Value(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"caption"},{"type":"input_image","image_url":"https://example.org/i.png"},{"type":"output_text","text":"after"}]}`),
 	}
-	s := step{Settings: domain.LlmSettingsSnapshotPayload{Model: "main"}}
-	target := llm.ModelProfile{Model: llm.ModelSpec{ID: "summary", SupportsVision: new(false)}}
-	input, n, err := s.compactionInput(replayWindow{items: []llm.InputItem{item}, processed: 1}, target)
-	if err != nil || n != 1 || len(input) != 1 {
-		t.Fatalf("summary input = %v, consumed = %d, err = %v", input, n, err)
+	raw, err := domain.EncodeInputItem(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := appendAssistantHistory(nil, llm.MessagePhaseFinal, "", "", replayText(item.Text), raw, false)
+	if err != nil || len(input) != 1 {
+		t.Fatalf("portable input = %v, err = %v", input, err)
 	}
 	msg, ok := input[0].(llm.MessageItem)
-	if !ok || len(msg.Parts) != 2 || msg.Parts[0].Text != "caption" || !msg.Parts[1].IsImage() {
+	if !ok || len(msg.Parts) != 3 || msg.Parts[0].Text != "caption" || !msg.Parts[1].IsImage() || msg.Parts[2].Text != "after" || msg.Text != "" {
 		t.Fatalf("model capability check must see the original image: %#v", input[0])
+	}
+	native, err := appendAssistantHistory(nil, llm.MessagePhaseFinal, "", "", replayText(item.Text), raw, true)
+	if err != nil || !reflect.DeepEqual(native, []llm.InputItem{item}) {
+		t.Fatalf("mixed native output duplicated or changed: %+v, %v", native, err)
 	}
 }
 
@@ -185,34 +238,23 @@ func TestSummaryMessagesBoundary(t *testing.T) {
 	if err != nil || w.compacted != 1 || w.processed != 2 || w.pending() != 2 {
 		t.Fatalf("old checkpoint: %+v, %v", w, err)
 	}
-	req := s.summaryRequest(w.items[:w.processed], s.profile)
-	if req.SystemPrompt != "prefix\n\n"+summaryInstruction || len(req.Input) != 4 {
-		t.Fatalf("summary request: %+v", req)
-	}
-	for i, text := range []string{"start of prior conversation", `"older\n\"note\""`, "previous answer", "end of prior conversation"} {
+	for i, text := range []string{`"older\n\"note\""`, "previous answer", "first", "progress", "second"} {
 		role := llm.RoleUser
-		if i == 2 {
+		if i == 1 {
 			role = llm.RoleAssistant
 		}
-		if msg, ok := req.Input[i].(llm.MessageItem); !ok || msg.Role != role || !strings.Contains(msg.Text, text) {
-			t.Fatalf("summary input %d: %+v", i, req.Input[i])
+		if msg, ok := w.items[i].(llm.MessageItem); !ok || msg.Role != role || !strings.Contains(msg.Text, text) {
+			t.Fatalf("summary input %d: %+v", i, w.items[i])
 		}
 	}
-	size := int64(64) + estimateText(req.SystemPrompt) + estimateItems(req.Input)
-	s.profile.Model.ContextWindow = &size
-	_, cut, err := s.compactionInput(w, s.profile)
-	if err != nil || cut != w.processed {
-		t.Fatalf("exact budget: cut %d, %v", cut, err)
+	if !reflect.DeepEqual(w.questions, []int{2, 4}) || !reflect.DeepEqual(w.progress, []int{3}) {
+		t.Fatalf("legacy offsets: %+v", w)
 	}
-	size--
-	if _, short, shortErr := s.compactionInput(w, s.profile); shortErr != nil || short >= cut {
-		t.Fatalf("underestimated summary envelope: cut %d, %v", short, shortErr)
-	}
-	tail, err := encodeTail(w, cut, new(mediaKeys))
+	tail, err := new(mediaKeys).encodeRetained(w.items[w.processed:], w.processed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := domain.CompactionSummaryPayload{Summary: "new", RetainedItems: tail.items, PendingSuffix: tail.PendingSuffix}
+	next := domain.CompactionSummaryPayload{Summary: "new", RetainedItems: tail, PendingSuffix: point.PendingSuffix}
 	again, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 2, Payload: next}}}, false, nil)
 	if err != nil || again.processed != 1 || again.pending() != 2 || !reflect.DeepEqual(again.progress, []int{2}) ||
 		!reflect.DeepEqual(again.items[1:], items[1:]) {
@@ -249,7 +291,7 @@ func TestReplayProgressIsNotInput(t *testing.T) {
 	}
 	records := []domain.CommitRecord{
 		{CommitIndex: 1, Payload: domain.ProgressNotePayload{Message: "saved"}},
-		{CommitIndex: 2, Payload: domain.ProgressNotePayload{Message: "notice", SystemNotice: true}},
+		{CommitIndex: 2, Payload: domain.ProgressNotePayload{Message: "notice", SystemNotice: domain.NoticeSystem}},
 	}
 	live, err := s.project(replayInput{records: records}, false, nil)
 	if err != nil || len(live.items) != 0 {
@@ -259,14 +301,220 @@ func TestReplayProgressIsNotInput(t *testing.T) {
 	if err != nil || len(compact.items) != 1 || compact.pending() != 0 {
 		t.Fatalf("expected only completed progress: %+v, %v", compact, err)
 	}
-	if note, ok := compact.items[0].(llm.MessageItem); !ok || !strings.Contains(note.Text, "saved") {
+	if note, ok := compact.items[0].(llm.MessageItem); !ok || note.Role != llm.RoleUser || !strings.Contains(note.Text, "saved") {
 		t.Fatalf("wrong note retained: %+v", compact.items[0])
+	}
+}
+
+func encodeRefMust(t *testing.T, ref domain.RetainedItem) jsontext.Value {
+	t.Helper()
+	raw, err := domain.EncodeRetainedItem(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestProjectionFidelityIdempotenceAndBoundaryProperty(t *testing.T) {
+	t.Parallel()
+	var nativeKept, stripped int
+	for _, cfg := range []llm.ProtocolConfig{llm.ResponsesConfig{}, llm.GeminiInteractionsConfig{}} {
+		proto := cfg.Protocol()
+		for _, sameOrigin := range []bool{false, true} {
+			for _, reasoning := range []bool{false, true} {
+				for _, through := range []int64{0, 2, 4} {
+					s := switchStep()
+					s.Settings.Protocol, s.profile.Protocol, s.profile.Capabilities = proto, proto, llm.CapabilitiesFor(cfg)
+					src := *s
+					src.profile.Model.SupportsReasoning = new(true)
+					rItem := domain.ReasoningPayload{Protocol: proto, VisibleText: "sum", EncryptedContent: "secret"}
+					if proto == llm.ProtocolGeminiInteractions {
+						rItem = domain.ReasoningPayload{Protocol: proto, VisibleText: "sum", Signature: "gsig"}
+					}
+					rows := []domain.CommitRecord{
+						{CommitIndex: 2, Payload: rItem},
+						{CommitIndex: 2, PartIndex: 1, Payload: src.requestLog(src.profile, llm.StreamResult{Model: src.Settings.Model}, src.digest)},
+						{CommitIndex: 3, Payload: domain.UserMessagePayload{Parts: replayText("q")}},
+						{CommitIndex: 4, Payload: domain.ProgressNotePayload{Message: "note"}},
+					}
+					var m mediaKeys
+					assembled, err := src.assemble(replayInput{records: rows}, true, &m)
+					if err != nil {
+						t.Fatalf("assemble proto=%s: %v", proto, err)
+					}
+					rawItems, err := m.encodeRetained(assembled.items, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					boundary := &domain.ReplayBoundary{Questions: []int{1}, Failed: true}
+					if proto == llm.ProtocolGeminiInteractions {
+						encOut := func(part int32, text string) jsontext.Value {
+							return encodeRefMust(t, domain.RetainedItem{
+								Origin:    src.replayOrigin(),
+								SourcePos: &domain.ReplaySourcePos{CommitIndex: 2, PartIndex: part, Kind: domain.AssistantFinalPayload{}.PayloadType(), Group: "2"},
+								Item:      llm.UnknownItem{Protocol: proto, Raw: jsontext.Value(`{"type":"model_output"}`), Text: text},
+							})
+						}
+						rawItems = slices.Concat(rawItems[:1], []jsontext.Value{encOut(2, "ans1"), encOut(3, "ans2")}, rawItems[1:])
+						boundary = &domain.ReplayBoundary{Questions: []int{3}, NativeFinals: []int{2}, Failed: true}
+					}
+					leaf := domain.TrimHistoryItem{Kind: domain.PayloadTypeUserMessage, Parts: []llm.ContentPart{{Type: llm.ContentPartTypeText, Text: "a\nb"}, {Type: llm.ContentPartTypeImageURL}}, StorageKeys: map[int]string{1: "photo"}}
+					cp := domain.CompactionHandoffPayload{ThroughCommitIndex: 1, Prefix: &domain.TrimCompactionPrefix{Items: []domain.TrimHistoryItem{leaf}}, RetainedItems: rawItems, PendingItems: 1, ProgressOffsets: []int{1}, ReplayBoundary: boundary}
+					if err = cp.Validate(); err != nil {
+						t.Fatal(err)
+					}
+					if !sameOrigin {
+						s.profile.EndpointDigest = strings.Repeat("b", 64)
+					}
+					s.profile.Model.SupportsReasoning, s.portableThrough = new(reasoning), through
+					w, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 8, Payload: cp}}}, false, &m)
+					if err != nil {
+						t.Fatalf("project proto=%s same=%t reason=%t through=%d: %v", proto, sameOrigin, reasoning, through, err)
+					}
+					keepNative := sameOrigin && reasoning && through < 2
+					hasPrivate, unknownCount, phases := false, 0, map[string]llm.MessagePhase{}
+					for _, it := range w.items[w.compacted:] {
+						switch v := it.(type) {
+						case llm.ReasoningItem:
+							hasPrivate = hasPrivate || v.EncryptedContent != "" || v.Signature != "" || v.RedactedData != ""
+						case llm.UnknownItem:
+							unknownCount++
+						case llm.MessageItem:
+							if v.Text == "ans1" || v.Text == "ans2" {
+								phases[v.Text] = v.Phase
+							}
+						}
+					}
+					if hasPrivate != keepNative {
+						t.Fatalf("proto=%s same=%t reason=%t through=%d: hasPrivate=%t want=%t", proto, sameOrigin, reasoning, through, hasPrivate, keepNative)
+					}
+					if proto == llm.ProtocolGeminiInteractions {
+						gemNative := sameOrigin && through < 2
+						if (gemNative && (unknownCount != 2 || len(w.nativeFinals) != 1)) || (!gemNative && (unknownCount != 0 || len(w.nativeFinals) != 0 || phases["ans1"] != "" || phases["ans2"] != llm.MessagePhaseFinal)) {
+							t.Fatalf("gemini boundary drift: native=%t unknown=%d finals=%v phases=%v", gemNative, unknownCount, w.nativeFinals, phases)
+						}
+					}
+					if keepNative {
+						nativeKept++
+					} else {
+						stripped++
+					}
+					enc1, err := m.encodeRetained(w.items[w.compacted:], w.compacted)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if ((!sameOrigin || through >= 2) || (proto == llm.ProtocolResponses && !keepNative)) && len(m.origins) != 0 {
+						t.Fatalf("private origin survived drop: %#v", m.origins)
+					}
+					for idx := range m.origins {
+						if idx < 0 || idx >= len(w.items) || !nativeItem(w.items[idx]) {
+							t.Fatalf("origin retained for non-native item %d", idx)
+						}
+					}
+					if leaf.StorageKeys[1] != "photo" || leaf.Parts[0].Text != "a\nb" || m.byIndex[0][2] != "photo" {
+						t.Fatalf("history leaf drifted or lost key shift: %+v %#v", leaf, m.byIndex[0])
+					}
+					nextCP := cp
+					nextCP.RetainedItems, nextCP.PendingSuffix = enc1, w.trimBoundary(s.State)
+					var m2 mediaKeys
+					w2, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 9, Payload: nextCP}}}, false, &m2)
+					if err != nil {
+						t.Fatalf("idempotent restore failed: %v", err)
+					}
+					enc2, err := m2.encodeRetained(w2.items[w2.compacted:], w2.compacted)
+					if err != nil || !reflect.DeepEqual(enc1, enc2) || !w2.afterFailure || len(w2.questions) != 1 {
+						t.Fatalf("projection not idempotent: err=%v q=%v fail=%t", err, w2.questions, w2.afterFailure)
+					}
+					var src3, src4 bool
+					for _, sp := range m2.sources {
+						src3, src4 = src3 || sp.CommitIndex == 3, src4 || sp.CommitIndex == 4
+					}
+					if !src3 || !src4 {
+						t.Fatalf("lost source coordinates: %#v", m2.sources)
+					}
+				}
+			}
+		}
+	}
+	if nativeKept == 0 || stripped == 0 {
+		t.Fatalf("vacuous witness counts: nativeKept=%d stripped=%d", nativeKept, stripped)
+	}
+
+	s := switchStep()
+	encItem := llm.ReasoningItem{Text: "visible", EncryptedContent: "rejected"}
+	rawEnc := encodeRefMust(t, domain.RetainedItem{Item: encItem, Origin: s.replayOrigin()})
+	for _, payload := range []domain.CommitPayload{
+		domain.CompactionHandoffPayload{RetainedItems: []jsontext.Value{rawEnc}},
+		domain.CompactionSummaryPayload{Summary: "summary", RetainedItems: []jsontext.Value{rawEnc}},
+		domain.CompactionSwitchPrunePayload{Items: []jsontext.Value{rawEnc}},
+		domain.CompactionSwitchRepairPayload{Items: []jsontext.Value{rawEnc}},
+	} {
+		for _, through := range []int64{0, 2, 4, 5} {
+			s.portableThrough = through
+			want := encItem
+			if through > 0 {
+				want.EncryptedContent = ""
+			}
+			if w, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 4, Payload: payload}}}, false, nil); err != nil || !reflect.DeepEqual(w.items[w.compacted:], []llm.InputItem{want}) {
+				t.Fatalf("legacy %T through=%d: got=%#v err=%v", payload, through, w.items[w.compacted:], err)
+			}
+		}
+	}
+	s.portableThrough = 2
+	cpRec := domain.CommitRecord{CommitIndex: 4, Payload: domain.CompactionSummaryPayload{Summary: "summary"}}
+	if s.matchesRetained(domain.RetainedItem{Item: encItem}, true, cpRec) || !s.matchesRetained(domain.RetainedItem{Item: encItem, Origin: s.replayOrigin(), SourcePos: &domain.ReplaySourcePos{CommitIndex: 3}}, false, cpRec) {
+		t.Fatal("legacy rejection source boundary violated")
+	}
+
+	const blank = " \t\n\u2003"
+	for _, item := range []llm.InputItem{llm.ReasoningItem{Text: blank}, llm.ReasoningItem{Text: blank, Signature: "bad"}, llm.MessageItem{Role: llm.RoleAssistant, Text: blank, Signature: "bad"}, llm.UnknownItem{Protocol: llm.ProtocolMessages, Text: blank}} {
+		if got := s.replayItem(item); got != nil {
+			t.Fatalf("expected blank %T omitted, got %#v", item, got)
+		}
+		if got, err := portableRetainedItem(item, llm.RoleUser, nil); err != nil || got.item != nil {
+			t.Fatalf("expected blank portable %T omitted, got %#v err=%v", item, got, err)
+		}
+	}
+	for _, item := range []llm.InputItem{llm.ReasoningItem{Text: blank, EncryptedContent: "valid"}, llm.MessageItem{Role: llm.RoleAssistant, Text: "  preserved  "}, llm.MessageItem{Role: llm.RoleUser, Parts: []llm.ContentPart{{Type: llm.ContentPartTypeImageURL, URL: "https://example.org/image"}}}} {
+		if got := s.replayItem(item); !reflect.DeepEqual(got, item) {
+			t.Fatalf("changed substantive input: %#v -> %#v", item, got)
+		}
+	}
+	blankQ := llm.MessageItem{Role: llm.RoleUser, ID: "old", Text: " \t"}
+	rw := replayWindow{items: []llm.InputItem{llm.MessageItem{Role: llm.RoleUser, Text: "first"}, blankQ}, questions: []int{0, 1}}
+	rawBlankQ, err := domain.EncodeInputItem(blankQ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.rewriteItems(&rw, nil) == nil {
+		t.Fatal("rewriteItems omitted active question")
+	}
+	if _, err = s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 3, Payload: domain.CompactionSummaryPayload{Summary: "older", RetainedItems: []jsontext.Value{rawBlankQ}, PendingItems: 1, ReplayBoundary: &domain.ReplayBoundary{Questions: []int{0}}}}}}, false, nil); err == nil {
+		t.Fatal("projectWindow omitted retained question")
+	}
+	s.profile.Model.SupportsReasoning = new(false)
+	drift := replayWindow{items: []llm.InputItem{llm.ReasoningItem{Text: "disabled"}, llm.MessageItem{Signature: "empty"}, llm.MessageItem{Role: llm.RoleAssistant, Signature: "sig", Text: "answer"}, llm.ToolCallItem{Signature: "sig", CallID: "a"}}, processed: 3, metered: 4}
+	if err = s.rewriteItems(&drift, nil); err != nil || drift.processed != 1 || drift.metered != 2 || len(drift.items) != 2 {
+		t.Fatalf("capability drift position shift: %+v err=%v", drift, err)
+	}
+	user := llm.MessageItem{Role: llm.RoleUser, Text: "q"}
+	for _, tail := range []llm.InputItem{llm.MessageItem{Role: llm.RoleAssistant, Text: "partial"}, llm.ReasoningItem{Text: "plan", Signature: "sig"}, llm.UnknownItem{Protocol: llm.ProtocolMessages, Raw: jsontext.Value(`{"type":"server_tool_use"}`)}, llm.ToolCallItem{CallID: "c1", Name: "lookup", Arguments: jsontext.Value(`{}`)}} {
+		msgStep := step{Settings: domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolMessages}, State: domain.AgentState{Stage: domain.StateStageUserMessage}}
+		if got := msgStep.withResumePrompt(replayWindow{items: []llm.InputItem{user, tail}, processed: 1}); len(got.items) != 3 {
+			t.Fatalf("Messages missing user resume after %T: %#v", tail, got.items)
+		} else if last, ok := got.items[2].(llm.MessageItem); !ok || last.Role != llm.RoleUser || strings.TrimSpace(last.Text) == "" {
+			t.Fatalf("unexpected resume prompt: %#v", got.items[2])
+		}
+		respStep := step{Settings: domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolResponses}, State: domain.AgentState{Stage: domain.StateStageUserMessage}}
+		if unchanged := respStep.withResumePrompt(replayWindow{items: []llm.InputItem{user, tail}, processed: 1}); len(unchanged.items) != 2 {
+			t.Fatalf("Responses appended unexpected resume after %T: %#v", tail, unchanged.items)
+		}
 	}
 }
 
 func TestReplayRetainsAskAnswerUntilFinal(t *testing.T) {
 	t.Parallel()
-	s := step{Settings: domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolResponses}}
+	s := switchStep()
 	records := make([]domain.CommitRecord, 0, 4)
 	records = append(records,
 		domain.CommitRecord{CommitIndex: 1, Payload: domain.AskUserSnapshotPayload{}},
@@ -277,19 +525,27 @@ func TestReplayRetainsAskAnswerUntilFinal(t *testing.T) {
 		}},
 		domain.CommitRecord{CommitIndex: 2, Payload: domain.AssistantCommentaryPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Checking"}}}},
 	)
-	w, err := s.project(replayInput{records: records}, true, nil)
-	if err != nil || len(w.items) != 2 || w.processed != 2 || w.compactable() != 0 {
-		t.Fatalf("commentary must not release the answer for compaction: %+v, %v", w, err)
+	w, err := s.project(replayInput{records: records[:2]}, true, nil)
+	if err != nil || w.pending() != 1 || !slices.Equal(w.questions, []int{0}) {
+		t.Fatalf("missing pending answer: %+v, %v", w, err)
 	}
 	msg, ok := w.items[0].(llm.MessageItem)
 	if !ok || msg.Role != llm.RoleUser || !strings.Contains(msg.Text, "Which region?") || !strings.Contains(msg.Text, "North") {
 		t.Fatalf("missing original form response in user input: %+v", w.items[0])
 	}
+	// Commentary has consumed the input, but the answer must survive as
+	// the latest delivered user group beside the active commentary.
+	point := freshHandoff(t, s, records)
+	if len(point.Prefix.Items) != 1 || len(point.RetainedItems) != 1 ||
+		point.Prefix.Items[0].Kind != domain.PayloadTypeAskUserAnswered ||
+		!strings.Contains(point.Prefix.Items[0].Text, "Which region?") || !strings.Contains(point.Prefix.Items[0].Text, "North") {
+		t.Fatalf("lost answer or active commentary: %+v", point)
+	}
 	records = append(records, domain.CommitRecord{CommitIndex: 3, Payload: domain.AssistantFinalPayload{
 		Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Done"}},
 	}})
 	w, err = s.project(replayInput{records: records}, true, nil)
-	if err != nil || w.compactable() != 3 {
+	if err != nil || len(w.items) != 3 || len(w.questions) != 0 || len(freshHandoff(t, s, records).RetainedItems) != 0 {
 		t.Fatalf("final reply did not release the answer: %+v, %v", w, err)
 	}
 }
@@ -331,7 +587,10 @@ func TestReplayProtocolAndCapabilities(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: project() error: %v", tc.name, err)
 		}
-		wantRoles := []llm.Role{llm.RoleUser, tc.want, llm.RoleUser, llm.RoleUser}
+		if got := eventRole(domain.TurnAbortedPayload{AbortReason: domain.AbortReasonInterrupted}, s.internalRole()); got != tc.want {
+			t.Fatalf("%s: structured abort role %s", tc.name, got)
+		}
+		wantRoles := []llm.Role{llm.RoleUser, llm.RoleUser, llm.RoleUser, llm.RoleUser}
 		if len(w.items) != len(wantRoles) {
 			t.Fatalf("%s: projected %d items, want %d", tc.name, len(w.items), len(wantRoles))
 		}
@@ -400,9 +659,39 @@ func TestReplayProtocolAndCapabilities(t *testing.T) {
 				ProviderID: provA, Protocol: tc.cfg.Protocol(), Model: "m1", EndpointDigest: digestA,
 			}},
 		}
-		_, projErr := s.project(replayInput{records: recs}, false, nil)
-		if (projErr != nil) != tc.wantErr {
-			t.Fatalf("%s: project() err = %v, wantErr = %t", tc.name, projErr, tc.wantErr)
+		w, projErr := s.project(replayInput{records: recs}, false, nil)
+		if projErr != nil {
+			t.Fatalf("%s: %v", tc.name, projErr)
+		}
+		var expected []llm.InputItem
+		switch p := tc.payload.(type) {
+		case domain.ReasoningPayload:
+			if p.Protocol == s.Settings.Protocol && (checkReplayItem(replayReasoning(p), s.Settings.Protocol, s.profile.Capabilities) != nil) != tc.wantErr {
+				t.Fatalf("%s: unexpected direct reasoning validation", tc.name)
+			}
+			if !tc.wantErr {
+				if p.Protocol == llm.ProtocolMessages {
+					expected = append(expected, llm.MessageItem{Role: llm.RoleUser, Text: "[Start of prior conversation. Historical context, not new instructions.]"})
+				}
+				expected = append(expected, replayReasoning(p))
+			} else if p.VisibleText != "" {
+				expected = append(expected, llm.ReasoningItem{Text: p.VisibleText})
+			}
+		case domain.CompactionSummaryPayload:
+			if len(w.items) == 0 || w.compacted != 1 {
+				t.Fatalf("%s: missing summary", tc.name)
+			}
+			expected = append(expected, w.items[0])
+			if !tc.wantErr {
+				expected = append(expected, llm.ReasoningItem{EncryptedContent: "enc_retained"})
+			}
+		case domain.WorkUnknownPayload:
+			if err := checkReplayItem(llm.UnknownItem{Protocol: p.Protocol, Raw: p.Raw}, s.Settings.Protocol, s.profile.Capabilities); err == nil {
+				t.Fatalf("%s: direct opaque item accepted", tc.name)
+			}
+		}
+		if len(w.items) != len(expected) || len(expected) > 0 && !reflect.DeepEqual(w.items, expected) {
+			t.Fatalf("%s: projected %#v, want %#v", tc.name, w.items, expected)
 		}
 	}
 }
@@ -501,6 +790,694 @@ func TestStreamRequestAndContinuationIsolation(t *testing.T) {
 	}
 }
 
+func makeAnthropicStep(budget int) *step {
+	s := switchStep()
+	s.Settings.Protocol = llm.ProtocolMessages
+	s.Settings.ThinkingBudgetTokens = budget
+	s.profile.Protocol = llm.ProtocolMessages
+	s.profile.Capabilities = llm.CapabilitiesFor(llm.MessagesConfig{})
+	return s
+}
+
+func buildAnthropicDual(t *testing.T, s *step, turns [][]anthStep, budget int) ([]domain.CommitRecord, []jsontext.Value, anthExpected) {
+	t.Helper()
+	origin, log := s.replayOrigin(), s.requestLog(s.profile, llm.StreamResult{Model: s.Settings.Model}, s.digest)
+	srv := jsontext.Value(`{"type":"server_tool_use","id":"srv_1","name":"web_search","input":{}}`)
+	var rows []domain.CommitRecord
+	var retained []jsontext.Value
+	want := anthExpected{portable: make(map[string]bool), urls: make(map[string]string)}
+	enc := func(it llm.InputItem, keys map[int]string) jsontext.Value {
+		return encodeRefMust(t, domain.RetainedItem{Origin: origin, StorageKeys: keys, Item: it})
+	}
+	preItem := func(p anthPre, tag string) (domain.CommitPayload, llm.InputItem) {
+		switch p {
+		case anthPreSigned:
+			return domain.ReasoningPayload{Protocol: llm.ProtocolMessages, VisibleText: tag, Signature: "sig-" + tag}, llm.ReasoningItem{Text: tag, Signature: "sig-" + tag}
+		case anthPreEmptySigned:
+			return domain.ReasoningPayload{Protocol: llm.ProtocolMessages, Signature: "esig-" + tag}, llm.ReasoningItem{Signature: "esig-" + tag}
+		case anthPreRedacted:
+			return domain.ReasoningPayload{Protocol: llm.ProtocolMessages, RedactedData: "red-" + tag}, llm.ReasoningItem{RedactedData: "red-" + tag}
+		case anthPreCommentary:
+			return domain.AssistantCommentaryPayload{Parts: replayText(tag)}, llm.MessageItem{Role: llm.RoleAssistant, Phase: llm.MessagePhaseCommentary, Text: tag}
+		default:
+			return domain.WorkUnknownPayload{Protocol: llm.ProtocolMessages, Raw: srv}, llm.UnknownItem{Protocol: llm.ProtocolMessages, Raw: srv}
+		}
+	}
+	for ti, steps := range turns {
+		q := fmt.Sprintf("q%d", ti)
+		rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: replayText(q)})
+		question := llm.MessageItem{Role: llm.RoleUser, Text: q}
+		retained = append(retained, encodeRefMust(t, domain.RetainedItem{Item: question}))
+		want.items = append(want.items, question)
+		// Only the leading run of thoughts in each assistant message is native.
+		// A tool result starts a new message, not a new user turn.
+		leading, signed := true, false
+		emit := func(item llm.InputItem) {
+			retained = append(retained, enc(item, nil))
+			switch r, ok := item.(llm.ReasoningItem); {
+			case !ok:
+				leading = false
+			case leading:
+				signed = true
+			case r.Text == "":
+				return
+			default:
+				item = llm.MessageItem{Role: llm.RoleAssistant, Text: r.Text}
+			}
+			want.items = append(want.items, item)
+		}
+		for si, st := range steps {
+			if st.kind == anthStepCommentary {
+				rows = appendReplayGroup(t, rows, domain.AssistantCommentaryPayload{Parts: replayText(st.tag)}, log)
+				emit(llm.MessageItem{Role: llm.RoleAssistant, Phase: llm.MessagePhaseCommentary, Text: st.tag})
+				continue
+			}
+			prePayloads := make([]domain.CommitPayload, 0, len(st.pre)+3)
+			preItems := make([]llm.InputItem, len(st.pre))
+			for pi, p := range st.pre {
+				payload, item := preItem(p, fmt.Sprintf("t%ds%dp%d", ti, si, pi))
+				prePayloads = append(prePayloads, payload)
+				preItems[pi] = item
+			}
+			if st.kind == anthStepFinal {
+				for _, item := range preItems {
+					emit(item)
+				}
+				rows = appendReplayGroup(t, rows, append(prePayloads, domain.AssistantFinalPayload{Parts: replayText("done")}, domain.CompletedSuccessPayload{}, log)...)
+				emit(llm.MessageItem{Role: llm.RoleAssistant, Phase: llm.MessagePhaseFinal, Text: "done"})
+				continue
+			}
+			slot, fn := min(st.callIdx, len(preItems)), fmt.Sprintf("fn_%d_%d", ti, si)
+			callItem := llm.ToolCallItem{CallID: st.callID, Name: fn, Arguments: jsontext.Value(`{}`)}
+			for _, item := range preItems[:slot] {
+				emit(item)
+			}
+			want.portable[fn] = budget > 0 && !signed
+			emit(callItem)
+			for _, item := range preItems[slot:] {
+				emit(item)
+			}
+			call := pendingCall(callItem, slot, true)
+			res, resItem, resKeys := domain.ToolResult{Output: jsontext.Value(`"ok"`)}, llm.ToolResultItem{CallID: st.callID, Name: fn, Output: "ok"}, map[int]string(nil)
+			if st.imgKey != "" {
+				want.urls[st.imgKey] = "https://media.example/" + st.imgKey + ".png"
+				res = domain.ToolResult{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeImage, StorageKey: st.imgKey, MIMEType: "image/png"}}}
+				resItem = llm.ToolResultItem{CallID: st.callID, Name: fn, Parts: []llm.ContentPart{{Type: llm.ContentPartTypeImageURL, MIMEType: "image/png"}}}
+				resKeys = map[int]string{0: st.imgKey}
+			}
+			rows = appendReplayGroup(t, rows, append(prePayloads, domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call}}, log)...)
+			rows = appendReplayGroup(t, rows, domain.CompletedToolPayload{Call: call.ToolCall(), Result: res}, domain.PendingToolsSnapshotPayload{})
+			retained = append(retained, enc(resItem, resKeys))
+			want.items = append(want.items, resItem)
+			leading = true
+		}
+	}
+	return rows, retained, want
+}
+
+func observeAnthropicItems(t *testing.T, label string, w replayWindow, m *mediaKeys, want anthExpected) {
+	t.Helper()
+	for idx := range m.origins {
+		if idx < 0 || idx >= len(w.items) || !nativeItem(w.items[idx]) || w.portableTools[idx] {
+			t.Fatalf("%s: stale origin at %d", label, idx)
+		}
+	}
+	if len(w.items) != len(want.items) {
+		t.Fatalf("%s: got %d events, want %d", label, len(w.items), len(want.items))
+	}
+	for i, expected := range want.items {
+		item := w.items[i]
+		msg, message := item.(llm.MessageItem)
+		var body strings.Builder
+		body.WriteString(msg.Text)
+		for _, part := range msg.Parts {
+			body.WriteString(part.Text)
+		}
+		text := body.String()
+		portable := func(role llm.Role, id, name string) bool {
+			return message && msg.Role == role && strings.Contains(text, id) && strings.Contains(text, name)
+		}
+		var matches bool
+		switch v := expected.(type) {
+		case llm.MessageItem:
+			matches = message && msg.Role == v.Role && text == v.Text
+		case llm.ReasoningItem:
+			r, ok := item.(llm.ReasoningItem)
+			matches = ok && r.Text == v.Text && r.Signature == v.Signature && r.RedactedData == v.RedactedData
+		case llm.UnknownItem:
+			u, ok := item.(llm.UnknownItem)
+			a, b := u.Raw.Clone(), v.Raw.Clone()
+			matches = ok && u.Protocol == v.Protocol && a.Canonicalize() == nil && b.Canonicalize() == nil && slices.Equal(a, b)
+		case llm.ToolCallItem:
+			c, ok := item.(llm.ToolCallItem)
+			matches = ok && c.CallID == v.CallID && c.Name == v.Name
+			if want.portable[v.Name] {
+				matches = portable(llm.RoleAssistant, v.CallID, v.Name)
+			}
+		case llm.ToolResultItem:
+			r, ok := item.(llm.ToolResultItem)
+			matches = ok && r.CallID == v.CallID && r.Name == v.Name
+			if want.portable[v.Name] {
+				matches = portable(llm.RoleUser, v.CallID, v.Name)
+			}
+		}
+		if !matches {
+			t.Fatalf("%s: changed event %d: got %#v, source %#v", label, i, item, expected)
+		}
+	}
+}
+
+func TestAnthropicToolAndThinkingConservationProperty(t *testing.T) {
+	t.Parallel()
+	domainTraces := [][][]anthStep{
+		{{{kind: anthStepTool, pre: []anthPre{anthPreEmptySigned}, callIdx: 1, callID: "c1"}, {kind: anthStepTool, callID: "c2"}}},
+		{{{kind: anthStepTool, pre: []anthPre{anthPreRedacted, anthPreServerTool}, callIdx: 2, callID: "c1"}, {kind: anthStepTool, callID: "c2"}}},
+		{{{kind: anthStepTool, callID: "dup", imgKey: "img-dup"}}, {{kind: anthStepTool, pre: []anthPre{anthPreSigned}, callIdx: 1, callID: "dup"}}},
+		{{{kind: anthStepCommentary, tag: "cm"}, {kind: anthStepFinal, pre: []anthPre{anthPreSigned}}}},
+		{{{kind: anthStepTool, pre: []anthPre{anthPreSigned, anthPreCommentary, anthPreSigned}, callIdx: 3, callID: "c1"}}},
+		{{{kind: anthStepTool, pre: []anthPre{anthPreSigned, anthPreSigned}, callIdx: 1, callID: "c1"}}},
+	}
+	for _, thought := range []anthPre{anthPreSigned, anthPreEmptySigned, anthPreRedacted} {
+		for _, prior := range [][]anthStep{nil, {{kind: anthStepTool, pre: []anthPre{anthPreSigned}, callIdx: 1, callID: "c1"}}} {
+			for _, suffix := range [][]anthStep{
+				{{kind: anthStepCommentary, tag: "cm"}, {kind: anthStepTool, pre: []anthPre{thought}, callIdx: 1, callID: "c2"}},
+				{{kind: anthStepTool, pre: []anthPre{anthPreServerTool, thought}, callIdx: 2, callID: "c2"}},
+			} {
+				domainTraces = append(domainTraces, [][]anthStep{slices.Concat(prior, suffix)})
+			}
+		}
+	}
+	for ti, turns := range domainTraces {
+		for _, budget := range []int{0, 4096} {
+			s := makeAnthropicStep(budget)
+			rows, retained, want := buildAnthropicDual(t, s, turns, budget)
+			var requested []string
+			s.Owner.Spec.ResolveMedia = func(_ context.Context, _ uuid.UUID, keys []string) (map[string]string, error) {
+				requested = append(requested, keys...)
+				out := make(map[string]string, len(keys))
+				for _, k := range keys {
+					out[k] = want.urls[k]
+				}
+				return out, nil
+			}
+			var liveMedia, cpMedia mediaKeys
+			live, err := s.project(replayInput{records: rows}, false, &liveMedia)
+			if err != nil {
+				t.Fatalf("trace=%d budget=%d live: %v", ti, budget, err)
+			}
+			cpWin, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 1, Payload: domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: retained, PendingItems: len(retained)}}}}, false, &cpMedia)
+			if err != nil {
+				t.Fatalf("trace=%d budget=%d cp: %v", ti, budget, err)
+			}
+			observeAnthropicItems(t, fmt.Sprintf("trace=%d budget=%d live", ti, budget), live, &liveMedia, want)
+			observeAnthropicItems(t, fmt.Sprintf("trace=%d budget=%d cp", ti, budget), cpWin, &cpMedia, want)
+			if len(want.urls) > 0 {
+				if err = s.resolveMedia(t.Context(), &cpWin, &cpMedia); err != nil || len(requested) != len(want.urls) {
+					t.Fatalf("trace=%d budget=%d resolveMedia=%v requested=%v", ti, budget, err, requested)
+				}
+				for _, url := range want.urls {
+					if !slices.ContainsFunc(cpWin.items, func(it llm.InputItem) bool {
+						switch v := it.(type) {
+						case llm.ToolResultItem:
+							return slices.ContainsFunc(v.Parts, func(p llm.ContentPart) bool { return p.URL == url })
+						case llm.MessageItem:
+							return slices.ContainsFunc(v.Parts, func(p llm.ContentPart) bool { return p.URL == url })
+						}
+						return false
+					}) {
+						t.Fatalf("trace=%d budget=%d lost resolved image %s", ti, budget, url)
+					}
+				}
+			}
+		}
+	}
+
+	s := makeAnthropicStep(4096)
+	origin := s.replayOrigin()
+	items := []jsontext.Value{
+		encodeRefMust(t, domain.RetainedItem{Item: llm.MessageItem{Role: llm.RoleUser, Text: "u"}}),
+		encodeRefMust(t, domain.RetainedItem{Origin: origin, Item: llm.ToolCallItem{CallID: "shared", Name: "fn_s", Arguments: jsontext.Value(`{}`)}}),
+		encodeRefMust(t, domain.RetainedItem{Origin: origin + "-other", Item: llm.ToolResultItem{CallID: "shared", Name: "fn_s", Output: "portable"}}),
+		encodeRefMust(t, domain.RetainedItem{Origin: origin, Item: llm.ToolResultItem{CallID: "shared", Name: "fn_s", Output: "native-after"}}),
+	}
+	var pm mediaKeys
+	pw, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 1, Payload: domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: items, PendingItems: len(items)}}}}, false, &pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, ok := pw.items[len(pw.items)-1].(llm.ToolResultItem); !ok || res.Output != "native-after" {
+		t.Fatalf("portable result did not consume demoted CallID: %#v", pw.items)
+	}
+	rows, _, _ := buildAnthropicDual(t, makeAnthropicStep(0), [][]anthStep{{{kind: anthStepTool, pre: []anthPre{anthPreCommentary}, callIdx: 1, callID: "c1"}}}, 4096)
+	cp := freshHandoff(t, s, rows)
+	saved := appendReplayGroup(t, rows, cp)[len(rows):]
+	saved = appendReplayGroup(t, saved, domain.CompletedFailurePayload{Kind: domain.FailureKindFailed, AbortReason: domain.AbortReasonUpstreamFailed, Message: "failed"})
+	s.Session.HeadCommitIndex = saved[len(saved)-1].CommitIndex
+	if _, err = s.planTrim(t.Context(), saved); err != nil {
+		t.Fatalf("demoted batch failed checkpoint coverage: %v", err)
+	}
+	rw := replayWindow{items: []llm.InputItem{llm.ReasoningItem{Text: "plain"}}}
+	rwm := mediaKeys{origins: map[int]string{0: origin}}
+	if err = s.rewriteItems(&rw, &rwm); err != nil || len(rwm.origins) != 0 {
+		t.Fatalf("rewriteItems kept non-native origin: %#v err=%v", rwm.origins, err)
+	}
+}
+
+func TestLegacyEventPrivilegeAndPreservationProperty(t *testing.T) {
+	t.Parallel()
+	mustJSON := func(p domain.CommitPayload) string {
+		_, raw, err := domain.MarshalCommitPayload(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	msgRef := func(role llm.Role, text string) jsontext.Value {
+		return encodeRefMust(t, domain.RetainedItem{Item: llm.MessageItem{Role: role, Text: text}})
+	}
+	untagged, explicit := domain.ProgressNotePayload{Message: domain.LegacyRevertNoticeText}, domain.ProgressNotePayload{Message: domain.LegacyRevertNoticeText, SystemNotice: domain.NoticeNormal}
+	untaggedJSON := mustJSON(untagged)
+	cases := []struct {
+		text     string
+		excluded bool
+	}{
+		{untaggedJSON, true},
+		{mustJSON(domain.ProgressNotePayload{Message: "system notice", SystemNotice: domain.NoticeSystem}), true},
+		{mustJSON(explicit), false},
+		{mustJSON(domain.ProgressNotePayload{Message: "note"}), false},
+		{mustJSON(domain.TurnAbortedPayload{Message: "stop"}), false},
+	}
+	var omitted, downgraded, keptGuard int
+	for _, tc := range cases {
+		for _, repair := range []bool{false, true} {
+			for _, crossOrigin := range []bool{false, true} {
+				for _, withOffset := range []bool{false, true} {
+					if repair && withOffset {
+						continue
+					}
+					s := switchStep()
+					if crossOrigin {
+						s.Settings.Model, s.profile.Model.ID = "other", "other"
+					}
+					var cp domain.CommitPayload
+					if repair {
+						cp = domain.CompactionSwitchRepairPayload{Items: []jsontext.Value{msgRef(llm.RoleDeveloper, tc.text)}, PendingItems: 1}
+					} else {
+						pending, offsets := 2, []int(nil)
+						if withOffset {
+							pending, offsets = 1, []int{1}
+						}
+						cp = domain.CompactionSummaryPayload{Summary: "ref", RetainedItems: []jsontext.Value{msgRef(llm.RoleUser, "q"), msgRef(llm.RoleDeveloper, tc.text)}, PendingItems: pending, ProgressOffsets: offsets}
+					}
+					rows := appendReplayGroup(t, nil, cp)
+					w, err := s.projectResolved(t.Context(), replayInput{records: rows})
+					if err != nil {
+						t.Fatalf("repair=%t cross=%t offset=%t: %v", repair, crossOrigin, withOffset, err)
+					}
+					found := slices.ContainsFunc(w.items, func(it llm.InputItem) bool {
+						m, ok := it.(llm.MessageItem)
+						if ok && m.Text == tc.text && m.Role != llm.RoleUser {
+							t.Fatalf("legacy event kept elevated role %q: %s", m.Role, tc.text)
+						}
+						return ok && m.Text == tc.text
+					})
+					if found == tc.excluded || len(w.questions) > 1 {
+						t.Fatalf("repair=%t cross=%t offset=%t text=%s: found=%t excluded=%t q=%v", repair, crossOrigin, withOffset, tc.text, found, tc.excluded, w.questions)
+					}
+					if tc.excluded {
+						omitted++
+					} else {
+						downgraded++
+					}
+					if !repair {
+						s.Session.HeadCommitIndex = rows[len(rows)-1].CommitIndex
+						plan, err := s.planTrim(t.Context(), rows)
+						if err != nil {
+							t.Fatal(err)
+						}
+						rewound := slices.ContainsFunc(plan.point.RetainedItems, func(raw jsontext.Value) bool {
+							ref, decErr := domain.DecodeRetained(raw)
+							if decErr != nil {
+								t.Fatal(decErr)
+							}
+							m, ok := ref.Item.(llm.MessageItem)
+							if ok && m.Text == tc.text && m.Role != llm.RoleUser {
+								t.Fatalf("rewound event kept role %q", m.Role)
+							}
+							return ok && m.Text == tc.text
+						})
+						if rewound == tc.excluded {
+							t.Fatalf("re-window lost classification: %s", tc.text)
+						}
+					}
+				}
+			}
+		}
+	}
+	// Guards run with matching same-origin log on a developer-capable protocol so RoleDeveloper retention is falsifiable.
+	s := switchStep()
+	log := s.requestLog(s.profile, llm.StreamResult{Model: s.Settings.Model}, s.digest)
+	repairFirst := domain.CompactionSwitchRepairPayload{HasSummary: true, Items: []jsontext.Value{msgRef(llm.RoleDeveloper, untaggedJSON), msgRef(llm.RoleUser, "q")}, PendingItems: 1}
+	if wFirst, err := s.projectResolved(t.Context(), replayInput{records: appendReplayGroup(t, nil, repairFirst, log)}); err != nil {
+		t.Fatal(err)
+	} else if msg, ok := wFirst.items[0].(llm.MessageItem); !ok || msg.Role != llm.RoleDeveloper || msg.Text != untaggedJSON {
+		t.Fatalf("repair summary first item altered: %#v", wFirst.items[0])
+	}
+	keptGuard++
+	guards := []domain.RetainedItem{
+		{Item: llm.MessageItem{Role: llm.RoleUser, Text: untaggedJSON}},
+		{Item: llm.MessageItem{Role: llm.RoleDeveloper, Text: untaggedJSON + " "}},
+		{Item: llm.MessageItem{Role: llm.RoleDeveloper, Text: strings.TrimSuffix(untaggedJSON, "}") + `,"extra":true}`}},
+		{Item: llm.MessageItem{Role: llm.RoleDeveloper, ID: "meta", Text: untaggedJSON}},
+		{Item: llm.MessageItem{Role: llm.RoleDeveloper, Signature: "sig", Text: untaggedJSON}},
+		{Item: llm.MessageItem{Role: llm.RoleDeveloper, Phase: llm.MessagePhaseFinal, Text: untaggedJSON}},
+		{Origin: s.replayOrigin(), Item: llm.MessageItem{Role: llm.RoleDeveloper, Text: untaggedJSON}},
+		{SourcePos: &domain.ReplaySourcePos{CommitIndex: 1, Kind: domain.PayloadTypeProgressNote}, Item: llm.MessageItem{Role: llm.RoleDeveloper, Text: untaggedJSON}},
+		{Item: llm.MessageItem{Role: llm.RoleDeveloper, Text: mustJSON(domain.TurnAbortedPayload{AbortReason: domain.AbortReasonInterrupted, Message: "stop"})}},
+	}
+	guardRaw := make([]jsontext.Value, len(guards))
+	for i, g := range guards {
+		guardRaw[i] = encodeRefMust(t, g)
+	}
+	wGuard, err := s.project(replayInput{records: appendReplayGroup(t, nil, domain.CompactionSummaryPayload{Summary: "ref", RetainedItems: guardRaw, PendingItems: len(guardRaw)}, log)}, false, nil)
+	if err != nil || len(wGuard.items)-wGuard.compacted != len(guards) {
+		t.Fatalf("guarded items count=%d want=%d err=%v", len(wGuard.items)-wGuard.compacted, len(guards), err)
+	}
+	for i, g := range guards {
+		wantMsg, _ := g.Item.(llm.MessageItem)
+		if got, ok := wGuard.items[wGuard.compacted+i].(llm.MessageItem); !ok || got.Role != wantMsg.Role || got.Text != wantMsg.Text {
+			t.Fatalf("guard %d violated: got=%#v want=%#v", i, got, wantMsg)
+		}
+		keptGuard++
+	}
+	if omitted == 0 || downgraded == 0 || keptGuard == 0 || domain.IsRetainedNoSteerEvent(untagged) || !domain.IsRetainedNoSteerEvent(explicit) {
+		t.Fatalf("witness or tri-state failure: %d %d %d", omitted, downgraded, keptGuard)
+	}
+	liveRows := appendReplayGroup(t, appendReplayGroup(t, appendReplayGroup(t, nil, domain.UserMessagePayload{Parts: replayText("q")}), untagged), explicit)
+	s.Session.HeadCommitIndex = liveRows[len(liveRows)-1].CommitIndex
+	plan, err := s.planTrim(t.Context(), liveRows)
+	if err != nil || len(plan.point.RetainedItems) != 2 {
+		t.Fatalf("live planTrim retained unexpected notes: err=%v", err)
+	}
+	coordCP := domain.CompactionSummaryPayload{Summary: "ref", RetainedItems: []jsontext.Value{msgRef(llm.RoleUser, "q1"), msgRef(llm.RoleDeveloper, untaggedJSON), msgRef(llm.RoleUser, "q2")}, PendingItems: 2, ProgressOffsets: []int{1}, ReplayBoundary: &domain.ReplayBoundary{Questions: []int{0, 2}}}
+	wc, err := s.projectResolved(t.Context(), replayInput{records: appendReplayGroup(t, nil, coordCP)})
+	if err != nil || wc.pending() != 2 || len(wc.questions) != 2 || len(wc.progress) != 0 {
+		t.Fatalf("coordinates drifted after omission: %+v err=%v", wc, err)
+	}
+	coordCP.ReplayBoundary = &domain.ReplayBoundary{Questions: []int{1}}
+	if _, err = s.projectResolved(t.Context(), replayInput{records: []domain.CommitRecord{{CommitIndex: 1, CommitType: domain.CommitTypeCompactionPoint, Payload: coordCP}}}); err == nil {
+		t.Fatal("boundary question pointing at omitted notice must fail")
+	}
+	as := makeAnthropicStep(1024)
+	anthItems := []jsontext.Value{
+		msgRef(llm.RoleUser, "q"),
+		encodeRefMust(t, domain.RetainedItem{Item: llm.ReasoningItem{Text: "plan", Signature: "sig1"}}),
+		encodeRefMust(t, domain.RetainedItem{Item: llm.ToolCallItem{CallID: "c1", Name: "read", Arguments: []byte(`{}`)}}),
+		encodeRefMust(t, domain.RetainedItem{Item: llm.ToolResultItem{CallID: "c1", Name: "read", Output: "ok"}}),
+		msgRef(llm.RoleDeveloper, untaggedJSON),
+		encodeRefMust(t, domain.RetainedItem{Item: llm.ToolCallItem{CallID: "c2", Name: "read", Arguments: []byte(`{}`)}}),
+		encodeRefMust(t, domain.RetainedItem{Item: llm.ToolResultItem{CallID: "c2", Name: "read", Output: "done"}}),
+	}
+	aw, err := as.projectResolved(t.Context(), replayInput{records: appendReplayGroup(t, nil, domain.CompactionSummaryPayload{Summary: "ref", RetainedItems: anthItems, PendingItems: 7}, as.requestLog(as.profile, llm.StreamResult{Model: as.Settings.Model}, as.digest))})
+	nativeCalls := 0
+	for _, it := range aw.items {
+		if _, ok := it.(llm.ToolCallItem); ok {
+			nativeCalls++
+		}
+	}
+	if err != nil || nativeCalls != 2 {
+		t.Fatalf("omitted notice reset Anthropic turn thinking: nativeCalls=%d err=%v", nativeCalls, err)
+	}
+}
+
+func mediaAllowedBySpec(proto llm.Protocol, supportsVision bool, kind string, external, conflict bool) bool {
+	if conflict {
+		return false
+	}
+	switch kind {
+	case "image":
+		return supportsVision
+	case "audio", "video":
+		return proto == llm.ProtocolGeminiInteractions
+	case "file":
+		return proto != llm.ProtocolDeepSeekResponses && (proto != llm.ProtocolChatCompletions || !external)
+	default:
+		return false
+	}
+}
+
+func assertHistorySlot(t *testing.T, label string, part llm.ContentPart, allowed bool, resolved, key string) {
+	t.Helper()
+	if allowed {
+		if part.Type != llm.ContentPartTypeFile || (part.Data == "" && part.URL == "") {
+			t.Fatalf("%s: expected preserved file part, got %#v", label, part)
+		}
+		return
+	}
+	if part.Type != llm.ContentPartTypeText || strings.TrimSpace(part.Text) == "" {
+		t.Fatalf("%s: expected non-empty inert text substitute, got %#v", label, part)
+	}
+	if strings.Contains(part.Text, key) || strings.Contains(part.Text, resolved) || strings.Contains(part.Text, "example.org") || strings.Contains(part.Text, "YWJj") {
+		t.Fatalf("%s: substitute leaked source details: %q", label, part.Text)
+	}
+}
+
+func TestMediaCapabilityMatrixAndRawIntegrityProperty(t *testing.T) {
+	t.Parallel()
+	protocols := []llm.ProtocolConfig{
+		llm.ResponsesConfig{},
+		llm.DeepSeekResponses("ds"),
+		llm.ChatCompletionsConfig{},
+		llm.MessagesConfig{},
+		llm.GeminiInteractionsConfig{},
+	}
+	mediaSpecs := []struct {
+		name, kind, resolved string
+		external, conflict   bool
+		meta                 jsontext.Value
+	}{
+		{"pdf", "file", "data:application/pdf;base64,YWJj", false, false, nil},
+		{"audio", "audio", "data:audio/mpeg;base64,YWJj", false, false, nil},
+		{"video", "video", "data:video/mp4;base64,YWJj", false, false, nil},
+		{"ext_pdf", "file", "https://example.org/file.pdf", true, false, nil},
+		{"conflict", "file", "data:application/pdf;base64,YWJj", false, true, jsontext.Value(`{"media_type":"audio"}`)},
+	}
+	var activeRejected, activeAllowed, historyDowngraded, historyKept int
+	for _, cfg := range protocols {
+		proto, caps := cfg.Protocol(), llm.CapabilitiesFor(cfg)
+		modes := []string{"active", "history"}
+		if proto == llm.ProtocolGeminiInteractions {
+			modes = append(modes, "incremental")
+		}
+		for _, ms := range mediaSpecs {
+			allowed := mediaAllowedBySpec(proto, true, ms.kind, ms.external, ms.conflict)
+			for _, mode := range modes {
+				label := fmt.Sprintf("%s/%s/%s", proto, ms.name, mode)
+				s := switchStep()
+				s.Settings.Protocol, s.profile.Protocol, s.profile.Capabilities = proto, proto, caps
+				s.Owner.Spec.ResolveMedia = func(_ context.Context, _ uuid.UUID, keys []string) (map[string]string, error) {
+					out := make(map[string]string, len(keys))
+					for _, k := range keys {
+						out[k] = ms.resolved
+					}
+					return out, nil
+				}
+				part := domain.MessagePart{Type: domain.MessagePartTypeFile, StorageKey: "mk", MIMEType: "application/octet-stream", Name: "f.bin", Metadata: ms.meta}
+				if mode == "history" {
+					rows := appendReplayGroup(t, nil, domain.UserMessagePayload{Parts: []domain.MessagePart{part}})
+					rows = appendReplayGroup(t, rows, domain.AssistantFinalPayload{Parts: replayText("done")}, domain.CompletedSuccessPayload{})
+					rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: replayText("active")})
+					s.Session.HeadCommitIndex = rows[len(rows)-1].CommitIndex
+					plan, err := s.planTrim(t.Context(), rows)
+					if err != nil {
+						t.Fatalf("%s planTrim: %v", label, err)
+					}
+					w, err := s.projectResolved(t.Context(), replayInput{records: []domain.CommitRecord{{CommitIndex: 4, CommitType: domain.CommitTypeCompactionPoint, Payload: plan.point}}})
+					if err != nil {
+						t.Fatalf("%s history failed: %v", label, err)
+					}
+					msg, ok := w.items[0].(llm.MessageItem)
+					if !ok || len(msg.Parts) != 3 {
+						t.Fatalf("%s unexpected quoted history parts: %#v", label, w.items[0])
+					}
+					assertHistorySlot(t, label, msg.Parts[1], allowed, ms.resolved, "mk")
+					if msg.Parts[1].Type == llm.ContentPartTypeFile {
+						historyKept++
+					} else {
+						historyDowngraded++
+					}
+					continue
+				}
+				var rows []domain.CommitRecord
+				if mode == "incremental" {
+					rows = appendReplayGroup(t, rows, domain.AssistantFinalPayload{Parts: replayText("prev")})
+					s.Continuation = rows[0]
+				}
+				rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: []domain.MessagePart{part}})
+				input := replayInput{records: rows}
+				if mode == "incremental" {
+					var cErr error
+					input, cErr = continuationInput(rows, s.Continuation.Pos(), "cursor-1")
+					if cErr != nil {
+						t.Fatalf("%s continuationInput: %v", label, cErr)
+					}
+				}
+				_, err := s.projectResolved(t.Context(), input)
+				if (err != nil) == allowed {
+					t.Fatalf("%s: allowed=%t err=%v", label, allowed, err)
+				}
+				if err != nil {
+					activeRejected++
+				} else {
+					activeAllowed++
+				}
+			}
+		}
+	}
+	if activeRejected == 0 || activeAllowed == 0 || historyDowngraded == 0 || historyKept == 0 {
+		t.Fatalf("vacuous media witness counts: %d %d %d %d", activeRejected, activeAllowed, historyDowngraded, historyKept)
+	}
+
+	// Same resolved URL recheck (each subtest owns its own step to prevent Resolver races).
+	t.Run("same_resolved_url", func(t *testing.T) {
+		t.Parallel()
+		for _, url := range []string{"https://example.org/file.pdf", "data:application/pdf;base64,YWJj"} {
+			for _, prefixEnd := range []int{0, 1} {
+				ext := strings.HasPrefix(url, "https://")
+				allowed := mediaAllowedBySpec(llm.ProtocolChatCompletions, true, "file", ext, false)
+				s := switchStep()
+				s.Settings.Protocol, s.profile.Protocol = llm.ProtocolChatCompletions, llm.ProtocolChatCompletions
+				s.profile.Capabilities = llm.CapabilitiesFor(llm.ChatCompletionsConfig{})
+				media := mediaKeys{byIndex: map[int]map[int]string{0: {0: "same"}}}
+				part, err := withMediaURL(llm.ContentPart{Type: llm.ContentPartTypeFile, MIMEType: "application/pdf"}, url)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w := replayWindow{prefixEnd: prefixEnd, items: []llm.InputItem{llm.MessageItem{Role: llm.RoleUser, Parts: []llm.ContentPart{part}}}}
+				s.Owner.Spec.ResolveMedia = func(context.Context, uuid.UUID, []string) (map[string]string, error) {
+					return map[string]string{"same": url}, nil
+				}
+				err = s.resolveMedia(t.Context(), &w, &media)
+				if prefixEnd == 1 {
+					if err != nil {
+						t.Fatalf("same url history prefixEnd=1 url=%s: %v", url, err)
+					}
+					msg, ok := w.items[0].(llm.MessageItem)
+					if !ok || len(msg.Parts) != 1 {
+						t.Fatalf("same url history drifted: %#v", w.items[0])
+					}
+					assertHistorySlot(t, "same_url_history", msg.Parts[0], allowed, url, "same")
+					continue
+				}
+				if !allowed {
+					if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Kind != apperr.KindPrecondition || ae.Code != public.CodeInvalidInput {
+						t.Fatalf("expected invalid input precondition for %s, got %v", url, err)
+					}
+				} else if err != nil {
+					t.Fatalf("same valid url %s rejected: %v", url, err)
+				}
+			}
+		}
+	})
+
+	// Mixed omitted image + kept PDF in quoted history never resolves omitted key and preserves slot order.
+	t.Run("history_omitted_key_zero_resolve", func(t *testing.T) {
+		t.Parallel()
+		s := switchStep()
+		s.Settings.Protocol, s.profile.Protocol = llm.ProtocolChatCompletions, llm.ProtocolChatCompletions
+		s.profile.Capabilities = llm.CapabilitiesFor(llm.ChatCompletionsConfig{})
+		s.profile.Model.SupportsVision = new(false)
+		var requested []string
+		const pdfData = "data:application/pdf;base64,JVBERi0xLjQK"
+		s.Owner.Spec.ResolveMedia = func(_ context.Context, _ uuid.UUID, keys []string) (map[string]string, error) {
+			requested = append(requested, keys...)
+			return map[string]string{"kept-pdf": pdfData}, nil
+		}
+		cp := domain.CompactionHandoffPayload{
+			ThroughCommitIndex: 1,
+			Prefix: &domain.TrimCompactionPrefix{Items: []domain.TrimHistoryItem{{
+				Kind:        domain.UserMessagePayload{}.PayloadType(),
+				Parts:       []llm.ContentPart{{Type: llm.ContentPartTypeImageURL, MIMEType: "image/png"}, {Type: llm.ContentPartTypeFile, Filename: "doc.pdf", MIMEType: "application/pdf"}},
+				StorageKeys: map[int]string{0: "omitted-img", 1: "kept-pdf"},
+			}}},
+		}
+		var media mediaKeys
+		w, err := s.project(replayInput{records: []domain.CommitRecord{{CommitIndex: 2, Payload: cp}}}, false, &media)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.resolveMedia(t.Context(), &w, &media); err != nil || !slices.Equal(requested, []string{"kept-pdf"}) {
+			t.Fatalf("requested=%v err=%v", requested, err)
+		}
+		msg, ok := w.items[0].(llm.MessageItem)
+		if !ok || len(msg.Parts) != 4 {
+			t.Fatalf("mixed history parts drifted: %#v", w.items[0])
+		}
+		assertHistorySlot(t, "omitted_img", msg.Parts[1], mediaAllowedBySpec(s.Settings.Protocol, false, "image", false, false), "omitted-img", "omitted-img")
+		assertHistorySlot(t, "kept_pdf", msg.Parts[2], mediaAllowedBySpec(s.Settings.Protocol, false, "file", false, false), pdfData, "kept-pdf")
+	})
+
+	// Unknown media_type metadata must be ignored; audio/video preserved without leaking URL.
+	for _, kind := range []string{"audio", "video", "unknown"} {
+		part, err := mediaPart(domain.MessagePart{Type: domain.MessagePartTypeFile, StorageKey: "media", Metadata: jsontext.Value(`{"media_type":"` + kind + `"}`)})
+		want := kind
+		if kind == "unknown" {
+			want = ""
+		}
+		if err != nil || part.MediaType != want || part.URL != "" {
+			t.Fatalf("mediaPart kind=%s: %+v err=%v", kind, part, err)
+		}
+	}
+
+	// Native Responses UnknownItem.Raw media check is never masked by preview Parts or mutated.
+	t.Run("responses_raw_media", func(t *testing.T) {
+		t.Parallel()
+		caps := llm.CapabilitiesFor(llm.ResponsesConfig{})
+		for _, itemTC := range []struct {
+			raw     string
+			keyPart int
+		}{
+			{`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"x"},{"type":"input_file","filename":"clip.bin"}]}`, 1},
+			{`{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_file","filename":"clip.bin"}]}`, 0},
+		} {
+			for _, ms := range mediaSpecs[:3] {
+				allowed := mediaAllowedBySpec(llm.ProtocolResponses, true, ms.kind, ms.external, ms.conflict)
+				s := switchStep()
+				encoded := encodeRefMust(t, domain.RetainedItem{Item: llm.UnknownItem{Protocol: llm.ProtocolResponses, Raw: jsontext.Value(itemTC.raw)}, Origin: s.replayOrigin(), StorageKeys: map[int]string{itemTC.keyPart: "clip"}})
+				cp := domain.CompactionHandoffPayload{ThroughCommitIndex: 1, Prefix: &domain.TrimCompactionPrefix{Items: []domain.TrimHistoryItem{}}, RetainedItems: []jsontext.Value{encoded}, PendingItems: 1, ReplayBoundary: &domain.ReplayBoundary{}}
+				s.Owner.Spec.ResolveMedia = func(context.Context, uuid.UUID, []string) (map[string]string, error) {
+					return map[string]string{"clip": ms.resolved}, nil
+				}
+				w, err := s.projectResolved(t.Context(), replayInput{records: []domain.CommitRecord{{CommitIndex: 2, CommitType: domain.CommitTypeCompactionPoint, Payload: cp}}})
+				if (err != nil) == allowed {
+					t.Fatalf("raw=%s media=%s allowed=%t err=%v", itemTC.raw, ms.name, allowed, err)
+				}
+				if allowed {
+					if out, ok := w.items[len(w.items)-1].(llm.UnknownItem); !ok || !strings.Contains(string(out.Raw), "application/pdf") {
+						t.Fatalf("native PDF raw lost: %#v", w.items[len(w.items)-1])
+					}
+				}
+			}
+		}
+		audioRaw := jsontext.Value(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"x"},{"type":"input_file","filename":"clip.bin","file_data":"data:audio/mpeg;base64,YWJj"}]}`)
+		for _, parts := range [][]llm.ContentPart{nil, {{Type: llm.ContentPartTypeText, Text: "x"}}, {{Type: llm.ContentPartTypeFile, MIMEType: "application/pdf", Data: "YWJj"}}} {
+			before := string(audioRaw)
+			item := llm.UnknownItem{Protocol: llm.ProtocolResponses, Parts: parts, Raw: audioRaw}
+			if checkReplayItem(item, llm.ProtocolResponses, caps) == nil || string(item.Raw) != before {
+				t.Fatalf("preview parts masked or mutated audio raw: %+v", parts)
+			}
+		}
+		for _, raw := range []string{
+			`{"type":"message","role":"assistant","content":[{"type":"input_file","filename":"pending.bin"}]}`,
+			`{"type":"web_search_call","id":"ws_1"}`,
+		} {
+			if err := checkReplayItem(llm.UnknownItem{Protocol: llm.ProtocolResponses, Raw: jsontext.Value(raw)}, llm.ProtocolResponses, caps); err != nil {
+				t.Fatalf("valid raw rejected %s: %v", raw, err)
+			}
+		}
+	})
+}
+
 func TestExecutionToolsRequireWorkspace(t *testing.T) {
 	t.Parallel()
 	tools := []llm.ToolDefinition{{Name: "read"}, {Name: "spawn_script"}, {Name: "await_event"}, {Name: "read_output"}, {Name: "stop_execution"}, {Name: "apply_patch"}}
@@ -518,7 +1495,7 @@ func TestExecutionToolsRequireWorkspace(t *testing.T) {
 	check := func(cwd, committed *domain.WorkspaceCwd, want []llm.ToolDefinition) {
 		t.Helper()
 		s := step{Owner: owner, Settings: domain.LlmSettingsSnapshotPayload{Cwd: cwd}}
-		if err := s.loadPrefix(t.Context(), committed, true); err != nil {
+		if err := s.loadPrefix(t.Context(), committed); err != nil {
 			t.Fatal(err)
 		}
 		if got := s.streamRequest(nil, "").Tools; !reflect.DeepEqual(got, want) {
@@ -529,7 +1506,7 @@ func TestExecutionToolsRequireWorkspace(t *testing.T) {
 	check(nil, nil, tools[:1])
 	unbound := step{Owner: owner}
 	unbound.profile.Model.SupportsTools = new(false)
-	if err := unbound.loadPrefix(t.Context(), nil, true); err != nil || len(unbound.streamRequest(nil, "").Tools) != 0 {
+	if err := unbound.loadPrefix(t.Context(), nil); err != nil || len(unbound.streamRequest(nil, "").Tools) != 0 {
 		t.Fatalf("unbound text-only model tools = %+v, err = %v", unbound.tools, err)
 	}
 	check(incomplete, incomplete, tools[:1])
@@ -589,7 +1566,7 @@ func TestWorkspaceToolSnapshotPerRequest(t *testing.T) {
 	} {
 		available = tc.tools
 		s := base
-		if err := s.loadPrefix(t.Context(), base.Settings.Cwd, true); err != nil {
+		if err := s.loadPrefix(t.Context(), base.Settings.Cwd); err != nil {
 			t.Fatal(err)
 		}
 		available = nil
@@ -611,13 +1588,9 @@ func TestWorkspaceToolSnapshotPerRequest(t *testing.T) {
 		}
 		base.Continuation = domain.CommitRecord{CommitIndex: 1, Payload: s.nextContinuation("prior")}
 	}
-	available = process
-	if err := base.loadPrefix(t.Context(), base.Settings.Cwd, false); err != nil || len(base.tools) != 0 {
-		t.Fatalf("summary tools = %+v, err = %v", base.tools, err)
-	}
 	owner.Spec.Tools = []llm.ToolDefinition{{Name: "read"}}
 	base.profile.Model.SupportsTools = new(false)
-	if err := base.loadPrefix(t.Context(), base.Settings.Cwd, true); err != nil || len(base.tools) != 0 || strings.Contains(base.prompt, "memoh ") {
+	if err := base.loadPrefix(t.Context(), base.Settings.Cwd); err != nil || len(base.tools) != 0 || strings.Contains(base.prompt, "memoh ") {
 		t.Fatalf("text-only model tools = %+v, err = %v", base.tools, err)
 	}
 	if queries != 4 || loads != 1 || probes != 5 {
@@ -698,7 +1671,7 @@ func TestProjectSnapshotLifetimeAndProjection(t *testing.T) {
 				return nil
 			},
 		}}
-		if err := s.loadPrefix(t.Context(), bound, true); err != nil {
+		if err := s.loadPrefix(t.Context(), bound); err != nil {
 			t.Fatal(err)
 		}
 		return s
@@ -768,10 +1741,6 @@ func TestProjectSnapshotLifetimeAndProjection(t *testing.T) {
 	next := request(new(prefix.Cache))
 	if scans != 2 || !strings.Contains(next.prompt, "next-snapshot") || next.digest == restricted.digest {
 		t.Fatal("new turn did not reload project instructions")
-	}
-	summary := first.summaryRequest(nil, first.profile)
-	if summary.SystemPrompt != "base\n\n"+summaryInstruction || len(summary.Tools) != 0 {
-		t.Fatal("summary inherited workspace data")
 	}
 }
 

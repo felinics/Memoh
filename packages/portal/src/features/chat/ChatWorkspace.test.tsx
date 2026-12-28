@@ -60,6 +60,7 @@ function composer() {
   client.setQueryData(portalQueryKeys.siteMeta, { capabilities: { features: ['workspace'] } });
   client.setQueryData(portalQueryKeys.myTenants, { items: [{ tenant, member: { ...identity, role: 'MEMBER' } }] });
   client.setQueryData(accessKey, access);
+  const models = [{ id: target.model, contextWindow: 256000n }];
   client.setQueryData(providerKey(tenant.id, identity.userId), [
     {
       id: target.providerId,
@@ -67,9 +68,14 @@ function composer() {
       enabled: true,
       capabilities: { transport: ProviderTransport.HTTP },
       protocolConfig: { case: 'responses', value: {} },
+      hasModelCatalog: true,
+      models,
     },
   ]);
-  client.setQueryData(modelCatalogKey(tenant.id, identity.userId, target.providerId), { case: 'http', value: {} });
+  client.setQueryData(modelCatalogKey(tenant.id, identity.userId, target.providerId), {
+    case: 'http',
+    value: { catalog: { models } },
+  });
   const router = createRouter({ routeTree: createRootRoute({ component: ChatRoute }), history: createMemoryHistory() });
   function Page({ conversationId }: { conversationId?: string }) {
     const chats = useChatSessions(true, false);

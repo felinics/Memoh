@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -13,6 +14,7 @@ import (
 type toolSlot struct {
 	index int
 	call  domain.PendingToolCall
+	group int64
 }
 
 type toolBatch struct {
@@ -24,7 +26,7 @@ type batchManifest struct {
 	calls []domain.PendingToolCall
 }
 
-type replayGroup struct {
+type fullGroup struct {
 	batch         batchManifest
 	pre           []domain.CommitRecord
 	modelRecs     []domain.CommitRecord
@@ -43,45 +45,61 @@ type recordOpts struct {
 	compacting    bool
 }
 
-func (s *step) applyGroup(w *replayWindow, batch *toolBatch, group []domain.CommitRecord, compacting bool, media *mediaKeys) error {
+func (s *step) applyGroup(w *replayWindow, batch *toolBatch, group []domain.CommitRecord, compacting bool, media *mediaKeys) (bool, error) {
 	opts := recordOpts{incremental: w.continuationID != "", compacting: compacting}
-	var fg replayGroup
-	for _, r := range group {
-		kind := r.Payload.CommitType()
-		if opts.incremental && (kind == domain.CommitTypeCompactionPoint || kind == domain.CommitTypeContinuation) {
-			return errFullReplay
+	if opts.incremental {
+		var fg fullGroup
+		for _, r := range group {
+			kind := r.Payload.CommitType()
+			if kind == domain.CommitTypeCompactionPoint || kind == domain.CommitTypeContinuation {
+				return false, errFullReplay
+			}
+			switch r.Payload.(type) {
+			case domain.CompletedSuccessPayload, domain.CompletedFailurePayload:
+				fg.hasFormalDone = true
+			case domain.ProviderRequestLogPayload:
+				fg.hasLog = true
+			}
 		}
-		if kind == domain.CommitTypeCompactionPoint {
+		if fg.isEmptyResponse() {
+			return false, errFullReplay
+		}
+		return false, s.applyRecords(w, batch, group, opts, media)
+	}
+	fg := splitFullGroup(group, batch.open)
+	opts.matched = s.matchesGroup(group)
+	if len(fg.batch.calls) != 0 {
+		return opts.matched, s.applyBatchGroup(w, batch, group[0].CommitIndex, &fg, opts, media)
+	}
+	opts.hasCompaction = fg.hasCompaction
+	opts.emptyResponse = fg.isEmptyResponse()
+	return opts.matched, s.applyRecords(w, batch, group, opts, media)
+}
+
+func splitFullGroup(group []domain.CommitRecord, open map[string]toolSlot) fullGroup {
+	var fg fullGroup
+	for _, r := range group {
+		if r.Payload.CommitType() == domain.CommitTypeCompactionPoint {
 			fg.hasCompaction = true
 		}
-		switch r.Payload.(type) {
-		case domain.CompletedSuccessPayload, domain.CompletedFailurePayload:
+		switch p := r.Payload.(type) {
+		case domain.PendingToolsSnapshotPayload:
+			if len(p.Calls) != 0 && len(fg.batch.calls) == 0 && !isRemainingSnapshot(p.Calls, open) {
+				fg.batch = batchManifest{rec: r, calls: p.Calls}
+				continue
+			}
+		case domain.CompletedSuccessPayload:
 			fg.hasFormalDone = true
 		case domain.ProviderRequestLogPayload:
 			fg.hasLog = true
 		}
-		if !opts.incremental {
-			fg.addRecord(r, batch.open)
-		}
+		fg.addRecord(r)
 	}
-	opts.matched = !opts.incremental && s.matchesGroup(group)
-	if len(fg.batch.calls) != 0 {
-		return s.applyBatchGroup(w, batch, group[0].CommitIndex, &fg, opts, media)
-	}
-	opts.hasCompaction = fg.hasCompaction
-	opts.emptyResponse = fg.isEmptyResponse()
-	if opts.incremental && opts.emptyResponse {
-		return errFullReplay
-	}
-	return s.applyRecords(w, batch, group, opts, media)
+	return fg
 }
 
-func (g *replayGroup) addRecord(r domain.CommitRecord, open map[string]toolSlot) {
+func (g *fullGroup) addRecord(r domain.CommitRecord) {
 	afterSnapshot := len(g.batch.calls) != 0
-	if p, ok := r.Payload.(domain.PendingToolsSnapshotPayload); ok && !afterSnapshot && len(p.Calls) != 0 && !isRemainingSnapshot(p.Calls, open) {
-		g.batch = batchManifest{rec: r, calls: p.Calls}
-		return
-	}
 	switch {
 	case g.outputs.Add(r.Payload, afterSnapshot):
 		g.modelRecs = append(g.modelRecs, r)
@@ -92,11 +110,11 @@ func (g *replayGroup) addRecord(r domain.CommitRecord, open map[string]toolSlot)
 	}
 }
 
-func (g *replayGroup) isEmptyResponse() bool {
+func (g *fullGroup) isEmptyResponse() bool {
 	return !g.hasCompaction && g.hasFormalDone && g.hasLog && g.outputs.Count == 0
 }
 
-func (s *step) applyBatchGroup(w *replayWindow, batch *toolBatch, commitIndex int64, fg *replayGroup, opts recordOpts, media *mediaKeys) error {
+func (s *step) applyBatchGroup(w *replayWindow, batch *toolBatch, commitIndex int64, fg *fullGroup, opts recordOpts, media *mediaKeys) error {
 	if err := s.applyRecords(w, batch, fg.pre, opts, media); err != nil {
 		return err
 	}
@@ -104,7 +122,7 @@ func (s *step) applyBatchGroup(w *replayWindow, batch *toolBatch, commitIndex in
 		return replayErr(fg.batch.rec, fmt.Errorf("replay has %d unresolved tool calls before new batch", len(batch.open)))
 	}
 	batchStart := len(w.items)
-	if err := s.openFullBatch(w, batch, fg.modelRecs, fg.batch.calls, opts, media); err != nil {
+	if err := s.openFullBatch(w, batch, fg.modelRecs, fg.batch, opts, media); err != nil {
 		return replayErr(fg.batch.rec, err)
 	}
 	w.setProcessed(batchStart)
@@ -148,9 +166,12 @@ func (s *step) applyRecords(w *replayWindow, batch *toolBatch, records []domain.
 func (w *replayWindow) completeTurn(r domain.CommitRecord, hasCompaction, emptyPending bool) {
 	// A failed turn can still be resumed. Completing a compaction does not
 	// answer the retained conversation either.
+	if hasCompaction {
+		return
+	}
 	_, w.afterFailure = r.Payload.(domain.CompletedFailurePayload)
-	if !w.afterFailure && !hasCompaction {
-		w.questionBoundary = questionBoundary{}
+	if !w.afterFailure {
+		w.questions = nil
 	}
 	if emptyPending {
 		advanceWindow(w, r.CommitIndex)
@@ -165,7 +186,7 @@ func (s *step) applyOtherRecord(w *replayWindow, r domain.CommitRecord, opts rec
 	if domain.IsBatchMetadata(r.Payload) {
 		return nil
 	}
-	if err := s.appendRecord(w, r, opts, media); err != nil {
+	if err := s.appendSourcedRecord(w, r, opts, media); err != nil {
 		return err
 	}
 	if !opts.incremental && domain.IsModelOutput(r.Payload) {
@@ -218,14 +239,43 @@ func applyToolRecord(w *replayWindow, batch *toolBatch, r domain.CommitRecord, p
 		}
 		item := toolCallItem(call, opts.matched)
 		if !opts.matched {
-			w.repaired = true
 			w.markPortableTool(len(w.items), false)
 			w.markPortableTool(len(w.items)+1, true)
 		}
 		w.items = append(w.items, item, result)
 		slot.index = len(w.items) - 1
+		slot.group = r.CommitIndex
+		media.trackSource(slot.index-1, r, 0, slot.group, call)
 	}
-	return media.captureItem(r.Pos(), 0, slot.index, result, nil)
+	media.trackSource(slot.index, r, 1, slot.group, call)
+	return media.bindItem(r.Pos(), 0, slot.index, result, messageMediaKeys(p), nil)
+}
+
+func (s *step) appendSourcedRecord(w *replayWindow, r domain.CommitRecord, opts recordOpts, media *mediaKeys) error {
+	start := len(w.items)
+	if err := s.appendRecord(w, r, opts, media); err != nil {
+		return err
+	}
+	if r.Payload.CommitType() != domain.CommitTypeCompactionPoint {
+		for i := start; i < len(w.items); i++ {
+			media.trackSource(i, r, i-start, r.CommitIndex, domain.ToolCall{})
+		}
+	}
+	return nil
+}
+
+func (m *mediaKeys) trackSource(index int, r domain.CommitRecord, slot int, group int64, call domain.ToolCall) {
+	if m == nil || m.sources == nil {
+		return
+	}
+	src := &domain.ReplaySourcePos{
+		CommitIndex: r.CommitIndex, PartIndex: r.PartIndex, Slot: slot,
+		Kind: r.Payload.PayloadType(), Group: strconv.FormatInt(group, 10), InstanceID: call.InstanceID,
+	}
+	if domain.IsPublicTrimTool(call.Name) {
+		src.ToolName = call.Name
+	}
+	m.sources[index] = src
 }
 
 func advanceWindow(w *replayWindow, commitIndex int64) {
@@ -235,7 +285,8 @@ func advanceWindow(w *replayWindow, commitIndex int64) {
 	w.responseIndex = commitIndex
 }
 
-func (s *step) openFullBatch(w *replayWindow, batch *toolBatch, modelRecs []domain.CommitRecord, calls []domain.PendingToolCall, opts recordOpts, media *mediaKeys) error {
+func (s *step) openFullBatch(w *replayWindow, batch *toolBatch, modelRecs []domain.CommitRecord, manifest batchManifest, opts recordOpts, media *mediaKeys) error {
+	calls := manifest.calls
 	slots, err := placeCallSlots(calls, len(modelRecs))
 	if err != nil {
 		return err
@@ -243,13 +294,14 @@ func (s *step) openFullBatch(w *replayWindow, batch *toolBatch, modelRecs []doma
 	for _, slot := range slots {
 		if slot != 0 {
 			if !opts.matched {
-				w.repaired = true
 				w.markPortableTool(len(w.items), false)
 			}
-			w.items = append(w.items, toolCallItem(calls[slot-1].ToolCall(), opts.matched))
+			call := calls[slot-1].ToolCall()
+			media.trackSource(len(w.items), manifest.rec, slot-1, manifest.rec.CommitIndex, call)
+			w.items = append(w.items, toolCallItem(call, opts.matched))
 			continue
 		}
-		if err := s.appendRecord(w, modelRecs[0], opts, media); err != nil {
+		if err := s.appendSourcedRecord(w, modelRecs[0], opts, media); err != nil {
 			return err
 		}
 		modelRecs = modelRecs[1:]
@@ -259,7 +311,7 @@ func (s *step) openFullBatch(w *replayWindow, batch *toolBatch, modelRecs []doma
 			if !opts.matched {
 				w.markPortableTool(len(w.items), true)
 			}
-			batch.addResultSlot(w, calls[slot-1])
+			batch.addResultSlot(w, calls[slot-1], manifest.rec.CommitIndex)
 		}
 	}
 	return nil
@@ -320,8 +372,8 @@ func placeCallSlots(calls []domain.PendingToolCall, modelCount int) ([]int, erro
 	return slots, nil
 }
 
-func (b *toolBatch) addResultSlot(w *replayWindow, call domain.PendingToolCall) {
-	b.open[call.InstanceID] = toolSlot{index: len(w.items), call: call}
+func (b *toolBatch) addResultSlot(w *replayWindow, call domain.PendingToolCall, group int64) {
+	b.open[call.InstanceID] = toolSlot{index: len(w.items), call: call, group: group}
 	w.items = append(w.items, llm.ToolResultItem{
 		CallID: call.CallID, Name: call.Name, IsError: true, Output: "Tool execution cancelled.",
 	})
@@ -374,7 +426,11 @@ func (w *replayWindow) renderToolResults(media *mediaKeys) error {
 			return fmt.Errorf("expected a tool result at replay position %d, got %T", i, w.items[i])
 		}
 		w.items[i] = toolResultMessage(result)
-		if media == nil || len(media.byIndex[i]) == 0 {
+		if media == nil {
+			continue
+		}
+		delete(media.origins, i)
+		if len(media.byIndex[i]) == 0 {
 			continue
 		}
 		keys := media.byIndex[i]

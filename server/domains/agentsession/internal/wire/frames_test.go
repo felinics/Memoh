@@ -144,24 +144,32 @@ func TestResponsesPartialCallsRespectTerminalReason(t *testing.T) {
 func TestDeepSeekReissuedIDs(t *testing.T) {
 	t.Parallel()
 	const (
-		rDone   = `{"type":"reasoning","id":"r1","content":[{"type":"reasoning_text","text":"plan"}],"status":"in_progress"}`
-		rPrime  = `{"type":"reasoning","id":"r2","content":[{"text":"plan","type":"reasoning_text"}]}`
-		rDiff   = `{"type":"reasoning","id":"r2","content":[{"type":"reasoning_text","text":"other"}]}`
-		rBlank  = `{"type":"reasoning","id":"   ","content":[{"type":"reasoning_text","text":"plan"}]}`
-		rNoID   = `{"type":"reasoning","content":[{"type":"reasoning_text","text":"plan"}]}`
-		mDone   = `{"type":"message","id":"m1","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"ok"}]}`
-		mDiffP  = `{"type":"message","id":"m1","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"ok"}]}`
-		mUser   = `{"type":"message","id":"m1","role":"user","phase":"final_answer","content":[{"type":"output_text","text":"ok"}]}`
-		mSwap   = `{"type":"message","id":"r1","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"ok"}]}`
-		fDone   = `{"type":"function_call","id":"f1","call_id":"c1","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
-		fPrime  = `{"type":"function_call","id":"f2","call_id":"c1","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
-		fEscEq  = `{"type":"function_call","id":"f2","call_id":"c1","name":"ls","arguments":"{\u0022a\u0022:1,\u0022b\u0022:2}"}`
-		fNS     = `{"type":"function_call","id":"f2","call_id":"c1","name":"ls","namespace":"ns","arguments":"{\"a\":1,\"b\":2}"}`
-		fKeyOrd = `{"type":"function_call","id":"f2","call_id":"c1","name":"ls","arguments":"{\"b\":2,\"a\":1}"}`
-		fDiffC  = `{"type":"function_call","id":"f2","call_id":"c2","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
-		fDiffN  = `{"type":"function_call","id":"f2","call_id":"c1","name":"cat","arguments":"{\"a\":1,\"b\":2}"}`
-		fArgs   = `{"type":"response.function_call_arguments.done","item_id":"f1","call_id":"c1","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
-		fBadA   = `{"type":"response.function_call_arguments.done","item_id":"f1","call_id":"c1","name":"ls","arguments":"{\"a\":2,\"b\":2}"}`
+		rDone    = `{"type":"reasoning","id":"r1","content":[{"type":"reasoning_text","text":"plan"}],"status":"in_progress"}`
+		rPrime   = `{"type":"reasoning","id":"r2","content":[{"text":"plan","type":"reasoning_text"}]}`
+		rDiff    = `{"type":"reasoning","id":"r2","content":[{"type":"reasoning_text","text":"other"}]}`
+		rBlank   = `{"type":"reasoning","id":"   ","content":[{"type":"reasoning_text","text":"plan"}]}`
+		rNoID    = `{"type":"reasoning","content":[{"type":"reasoning_text","text":"plan"}]}`
+		rDupF2   = `{"type":"reasoning","id":"f2","content":[{"type":"reasoning_text","text":"plan"}]}`
+		rSwapF1  = `{"type":"reasoning","id":"f1","content":[{"type":"reasoning_text","text":"plan"}]}`
+		mDone    = `{"type":"message","id":"m1","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"ok"}]}`
+		mPrime   = `{"type":"message","id":"m2","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"ok"}]}`
+		mDiffT   = `{"type":"message","id":"m1","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"changed"}]}`
+		mDiffP   = `{"type":"message","id":"m1","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"ok"}]}`
+		mUser    = `{"type":"message","id":"m1","role":"user","phase":"final_answer","content":[{"type":"output_text","text":"ok"}]}`
+		mSwap    = `{"type":"message","id":"r1","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"ok"}]}`
+		fDone    = `{"type":"function_call","id":"f1","call_id":"c1","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
+		fPrime   = `{"type":"function_call","id":"f2","call_id":"c1","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
+		fNoID    = `{"type":"function_call","call_id":"c1","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
+		fSwapR1  = `{"type":"function_call","id":"r1","call_id":"c1","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
+		fEscEq   = `{"type":"function_call","id":"f2","call_id":"c1","name":"ls","arguments":"{\u0022a\u0022:1,\u0022b\u0022:2}"}`
+		fNS      = `{"type":"function_call","id":"f2","call_id":"c1","name":"ls","namespace":"ns","arguments":"{\"a\":1,\"b\":2}"}`
+		fKeyOrd  = `{"type":"function_call","id":"f2","call_id":"c1","name":"ls","arguments":"{\"b\":2,\"a\":1}"}`
+		fDiffC   = `{"type":"function_call","id":"f2","call_id":"c2","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
+		fDiffN   = `{"type":"function_call","id":"f2","call_id":"c1","name":"cat","arguments":"{\"a\":1,\"b\":2}"}`
+		fBigDone = `{"type":"function_call","id":"f1","call_id":"c1","name":"ls","arguments":"{\"id\":9007199254740993}"}`
+		fBigDiff = `{"type":"function_call","id":"f2","call_id":"c1","name":"ls","arguments":"{\"id\":9007199254740992}"}`
+		fArgs    = `{"type":"response.function_call_arguments.done","item_id":"f1","call_id":"c1","name":"ls","arguments":"{\"a\":1,\"b\":2}"}`
+		fBadA    = `{"type":"response.function_call_arguments.done","item_id":"f1","call_id":"c1","name":"ls","arguments":"{\"a\":2,\"b\":2}"}`
 	)
 	doneFrame := func(idx int, item string) string {
 		return `{"type":"response.output_item.done","output_index":` + string(rune('0'+idx)) + `,"item":` + item + `}`
@@ -173,24 +181,29 @@ func TestDeepSeekReissuedIDs(t *testing.T) {
 		return `{"type":"response.completed","response":{"status":"completed","output":[` + strings.Join(items, ",") + `]}}`
 	}
 
-	// Accepted: [r,m] -> [r',m] preserves original done reasoning ID and ignores unmodeled status.
-	_, evs, err := streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, doneFrame(0, rDone), doneFrame(1, mDone), completed(rPrime, mDone))
-	if err != nil || len(evs.items) != 2 || mustItem[llm.ReasoningItem](t, evs.items[0]).ID != "r1" || mustItem[llm.MessageItem](t, evs.items[1]).ID != "m1" {
-		t.Fatalf("[r,m]->[r',m]: events=%+v err=%v", evs, err)
-	}
-
-	// Accepted: [r,f] -> [r',f'] keeps original done IDs without double tool registration and passes validateArguments.
-	res, evs, err := streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, doneFrame(0, rDone), doneFrame(1, fDone), fArgs, completed(rPrime, fPrime))
-	if err != nil || res.FinishReason != llm.FinishReasonToolCalls || len(evs.items) != 2 ||
-		mustItem[llm.ReasoningItem](t, evs.items[0]).ID != "r1" || mustItem[llm.ToolCallItem](t, evs.items[1]).ID != "f1" {
-		t.Fatalf("[r,f]->[r',f']: result=%+v events=%+v err=%v", res, evs, err)
-	}
-
-	// Accepted: equivalent outer JSON escaping in arguments string decodes to the exact same Go string.
-	res, evs, err = streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, doneFrame(0, rDone), doneFrame(1, fDone), fArgs, completed(rPrime, fEscEq))
-	if err != nil || res.FinishReason != llm.FinishReasonToolCalls || len(evs.items) != 2 ||
-		mustItem[llm.ReasoningItem](t, evs.items[0]).ID != "r1" || mustItem[llm.ToolCallItem](t, evs.items[1]).ID != "f1" {
-		t.Fatalf("equivalent escaped arguments: result=%+v events=%+v err=%v", res, evs, err)
+	// Accepted: bijective terminal reissuing on [r,m] and [r,f] preserves original done IDs and ignores unmodeled status.
+	for name, tc := range map[string]struct {
+		frames []string
+		isTool bool
+		wantID string
+		wantFR llm.FinishReason
+	}{
+		"[r,m]->[r',m]":   {[]string{doneFrame(0, rDone), doneFrame(1, mDone), completed(rPrime, mDone)}, false, "m1", llm.FinishReasonStop},
+		"[r,m]->[r,m']":   {[]string{doneFrame(0, rDone), doneFrame(1, mDone), completed(rDone, mPrime)}, false, "m1", llm.FinishReasonStop},
+		"[r,m]->[r',m']":  {[]string{doneFrame(0, rDone), doneFrame(1, mDone), completed(rPrime, mPrime)}, false, "m1", llm.FinishReasonStop},
+		"[r,m]->[r,m]":    {[]string{doneFrame(0, rDone), doneFrame(1, mDone), completed(rDone, mDone)}, false, "m1", llm.FinishReasonStop},
+		"[r,f]->[r',f']":  {[]string{doneFrame(0, rDone), doneFrame(1, fDone), fArgs, completed(rPrime, fPrime)}, true, "f1", llm.FinishReasonToolCalls},
+		"[r,f]->[r,f']":   {[]string{doneFrame(0, rDone), doneFrame(1, fDone), fArgs, completed(rDone, fPrime)}, true, "f1", llm.FinishReasonToolCalls},
+		"[r,f]->[r',esc]": {[]string{doneFrame(0, rDone), doneFrame(1, fDone), fArgs, completed(rPrime, fEscEq)}, true, "f1", llm.FinishReasonToolCalls},
+	} {
+		res, evs, err := streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, tc.frames...)
+		if err != nil || res.FinishReason != tc.wantFR || len(evs.items) != 2 || mustItem[llm.ReasoningItem](t, evs.items[0]).ID != "r1" {
+			t.Fatalf("%s: result=%+v events=%+v err=%v", name, res, evs, err)
+		}
+		if (tc.isTool && mustItem[llm.ToolCallItem](t, evs.items[1]).ID != tc.wantID) ||
+			(!tc.isTool && mustItem[llm.MessageItem](t, evs.items[1]).ID != tc.wantID) {
+			t.Fatalf("%s: lost slot 1 ID in %+v", name, evs.items[1])
+		}
 	}
 
 	// Accepted: absent summary equals [] and absent content equals null; absent encrypted_content/namespace equals null.
@@ -220,35 +233,33 @@ func TestDeepSeekReissuedIDs(t *testing.T) {
 		}
 	}
 
-	// Same IDs take the normal positional path.
-	_, evs, err = streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, doneFrame(0, rDone), doneFrame(1, mDone), completed(rDone, mDone))
-	if err != nil || len(evs.items) != 2 || mustItem[llm.ReasoningItem](t, evs.items[0]).ID != "r1" {
-		t.Fatalf("same IDs: events=%+v err=%v", evs, err)
-	}
-
 	// Conflicting streaming arguments.done is still rejected by validateArguments.
-	if _, _, err = streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, doneFrame(0, rDone), doneFrame(1, fDone), fBadA, completed(rPrime, fPrime)); !isProtocolCode(err, "protocol_violation", false) {
-		t.Fatalf("expected arguments conflict error, got %v", err)
+	if _, evs, err := streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, doneFrame(0, rDone), doneFrame(1, fDone), fBadA, completed(rPrime, fPrime)); !isProtocolCode(err, "protocol_violation", false) || len(evs.items) != 0 {
+		t.Fatalf("expected arguments conflict error without items, got events=%+v err=%v", evs, err)
 	}
 
-	// Terminal omitting reasoning still uses the existing omission reconciliation.
-	_, evs, err = streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, doneFrame(0, rDone), doneFrame(1, mDone), completed(mDone))
-	if err != nil || len(evs.items) != 2 || mustItem[llm.ReasoningItem](t, evs.items[0]).ID != "r1" {
-		t.Fatalf("omitted reasoning: events=%+v err=%v", evs, err)
+	// Terminal omitting reasoning still uses the existing omission reconciliation for both message and tool call.
+	for name, frames := range map[string][]string{
+		"message": {doneFrame(0, rDone), doneFrame(1, mDone), completed(mDone)},
+		"tool":    {doneFrame(0, rDone), doneFrame(1, fDone), fArgs, completed(fDone)},
+	} {
+		if _, evs, err := streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, frames...); err != nil || len(evs.items) != 2 || mustItem[llm.ReasoningItem](t, evs.items[0]).ID != "r1" {
+			t.Fatalf("omitted reasoning (%s): events=%+v err=%v", name, evs, err)
+		}
 	}
 
 	// Incomplete terminal does not enter reissued-ID reconciliation.
-	_, evs, err = streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, doneFrame(0, rDone), `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[`+rPrime+`]}}`)
-	if err != nil || len(evs.items) != 1 || mustItem[llm.ReasoningItem](t, evs.items[0]).ID != "r2" {
+	if _, evs, err := streamResponseFrames(t, llm.DeepSeekResponsesConfig{}, doneFrame(0, rDone), `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[`+rPrime+`]}}`); err != nil || len(evs.items) != 1 || mustItem[llm.ReasoningItem](t, evs.items[0]).ID != "r2" {
 		t.Fatalf("incomplete should keep partial terminal output: events=%+v err=%v", evs, err)
 	}
 
-	// Rejected cases: changed content/phase/call_id/name/key-order, absent-vs-empty/null distinctions, invalid message content, missing/blank/dup/swapped IDs, sparse/unindexed/length mismatch, OpenAI.
+	// Rejected cases: changed content/phase/call_id/name/args/key-order, absent-vs-empty/null distinctions, invalid message content, missing/blank/dup/swapped IDs, sparse/unindexed/length mismatch, OpenAI.
 	for name, tc := range map[string]struct {
 		cfg    llm.ProtocolConfig
 		frames []string
 	}{
 		"changed reasoning text":         {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, mDone), completed(rDiff, mDone)}},
+		"changed message text":           {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, mDone), completed(rPrime, mDiffT)}},
 		"summary absent vs null":         {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), completed(rSumNull)}},
 		"content absent vs empty array":  {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rNoCont), completed(rContArr)}},
 		"encrypted absent vs empty":      {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), completed(rEncEmpty)}},
@@ -260,18 +271,22 @@ func TestDeepSeekReissuedIDs(t *testing.T) {
 		"non-empty tool namespace":       {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, fDone), completed(rPrime, fNS)}},
 		"changed tool call_id":           {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, fDone), completed(rPrime, fDiffC)}},
 		"changed tool name":              {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, fDone), completed(rPrime, fDiffN)}},
+		"changed tool args large int":    {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, fBigDone), completed(rPrime, fBigDiff)}},
 		"reordered argument json keys":   {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, fDone), completed(rPrime, fKeyOrd)}},
-		"missing id":                     {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rNoID), doneFrame(1, fDone), completed(rPrime, fPrime)}},
+		"missing done id":                {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rNoID), doneFrame(1, fDone), completed(rPrime, fPrime)}},
+		"missing terminal id":            {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, fDone), completed(rPrime, fNoID)}},
 		"blank id":                       {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rBlank), doneFrame(1, mDone), completed(rPrime, mDone)}},
+		"duplicate terminal id":          {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, fDone), completed(rDupF2, fPrime)}},
 		"duplicate or swapped id":        {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, mDone), completed(rPrime, mSwap)}},
+		"cross-slot swap":                {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, fDone), completed(rSwapF1, fSwapR1)}},
 		"sparse done indices":            {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(2, mDone), completed(rPrime, mDone)}},
 		"unindexed done list":            {llm.DeepSeekResponsesConfig{}, []string{doneNoIdx(rDone), doneNoIdx(mDone), completed(rPrime, mDone)}},
 		"length mismatch":                {llm.DeepSeekResponsesConfig{}, []string{doneFrame(0, rDone), completed(rPrime, mDone)}},
 		"openai responses rejected":      {llm.ResponsesConfig{}, []string{doneFrame(0, rDone), doneFrame(1, mDone), completed(rPrime, mDone)}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, rejectErr := streamResponseFrames(t, tc.cfg, tc.frames...); rejectErr == nil {
-				t.Fatalf("%s: expected rejection", name)
+			if _, evs, rejectErr := streamResponseFrames(t, tc.cfg, tc.frames...); rejectErr == nil || len(evs.items) != 0 {
+				t.Fatalf("%s: expected rejection without items, got events=%+v err=%v", name, evs, rejectErr)
 			}
 		})
 	}

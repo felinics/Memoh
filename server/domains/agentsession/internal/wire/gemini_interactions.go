@@ -555,7 +555,7 @@ func (s *geminiInteractionsState) applyModelOutputMediaDelta(
 ) error {
 	fields, err := unmarshalRawObjectFields(rawDelta)
 	if err != nil || !validateGeminiMediaPartFields(deltaType, fields) {
-		return protocolViolationError(llm.ProtocolGeminiInteractions, "gemini media delta missing required data, image mime_type, or uri", s.responseStarted)
+		return protocolViolationError(llm.ProtocolGeminiInteractions, "invalid gemini media delta source or MIME type", s.responseStarted)
 	}
 	anns, annErr := extractOptionalAnnotationsFromFields(fields)
 	if annErr != nil {
@@ -762,6 +762,9 @@ func (step *geminiInteractStepState) portableParts() []llm.ContentPart {
 func toPortableGeminiMediaPart(p *geminiContentPart) (llm.ContentPart, bool) {
 	data, uri, mimeType := extractGeminiMediaFields(p.fields)
 	part := llm.ContentPart{MIMEType: mimeType}
+	if p.partType == "audio" || p.partType == "video" {
+		part.MediaType = p.partType
+	}
 	if p.partType == wireKeyImage {
 		if data != "" && mimeType != "" {
 			part.Type = llm.ContentPartTypeImageBase64
@@ -945,14 +948,12 @@ func extractGeminiMediaFields(fields map[string]jsontext.Value) (string, string,
 }
 
 func validateGeminiMediaPartFields(partType string, fields map[string]jsontext.Value) bool {
-	data, uri, mimeType := extractGeminiMediaFields(fields)
-	if uri != "" {
-		return true
-	}
-	if data == "" {
+	part, ok := toPortableGeminiMediaPart(&geminiContentPart{partType: partType, fields: fields})
+	if !ok {
 		return false
 	}
-	return partType != wireKeyImage || mimeType != ""
+	_, valid := part.FileMediaType()
+	return valid
 }
 
 func extractGeminiStepContentParts(raw jsontext.Value) ([]*geminiContentPart, error) {
@@ -1049,7 +1050,7 @@ func buildInitialGeminiMediaPart(
 	anns []jsontext.Value,
 ) (*geminiContentPart, error) {
 	if !validateGeminiMediaPartFields(partType, fields) {
-		return nil, errors.New("gemini model_output " + partType + " content missing required data, image mime_type, or uri")
+		return nil, errors.New("invalid gemini model_output " + partType + " source or MIME type")
 	}
 	delete(fields, wireKeyType)
 	return &geminiContentPart{partType: partType, fields: fields, annotations: anns}, nil
@@ -1387,7 +1388,11 @@ func encodeGeminiInteractionContentParts(parts []llm.ContentPart) []map[string]a
 		case llm.ContentPartTypeImageBase64:
 			out = append(out, map[string]any{wireKeyType: wireKeyImage, wireKeyData: p.Data, "mime_type": p.MIMEType})
 		case llm.ContentPartTypeFile:
-			m := map[string]any{wireKeyType: wireTypeDocument}
+			kind, _ := p.FileMediaType()
+			if kind == "" {
+				kind = wireTypeDocument
+			}
+			m := map[string]any{wireKeyType: kind}
 			if p.Data != "" {
 				m[wireKeyData] = p.Data
 			} else if p.URL != "" {

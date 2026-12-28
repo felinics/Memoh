@@ -1378,6 +1378,7 @@ func TestAgentSessionDependencies(t *testing.T) {
 		TenantID:   req.TenantID,
 		ProviderID: req.ProviderID,
 		Config:     llm.ResponsesConfig{BaseURL: "https://model.invalid/v1", DefaultModel: "host-model"},
+		Models:     []llm.ModelSpec{{ID: "host-model", ContextWindow: new(int64(256000))}},
 		Credential: sessionspi.NoCredential(),
 	}}
 	var usage sessionUsageRecorder

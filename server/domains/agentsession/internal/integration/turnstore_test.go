@@ -96,6 +96,12 @@ func TestTurnAdmissionBeforeAck(t *testing.T) {
 	if more, err := queue.Finish(ctx, lease, store.TurnControl{MessageID: "first"}, store.TurnResult{Clock: 4}); err != nil || more {
 		t.Fatalf("finish: more=%v, err=%v", more, err)
 	}
+	for _, id := range []string{"first", "other", "third"} {
+		page, readErr := queue.Read(ctx, key, id, "")
+		if readErr != nil || page.StreamID != "first" || page.Result == nil || *page.Result != (store.TurnResult{Clock: 4}) {
+			t.Fatalf("joined receipt %q: %+v, %v", id, page, readErr)
+		}
+	}
 	if err := push("late", 4, view.MessageID); !errors.Is(err, store.ErrTurnConflict) {
 		t.Fatalf("append after owner finished: %v", err)
 	}

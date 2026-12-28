@@ -132,7 +132,7 @@ func (s *step) unknownPayload(v llm.UnknownItem, finish llm.FinishReason) (domai
 	}
 	// The outer message owns the readable projection; keep the native
 	// representation for same-origin replay without another copy of Parts.
-	providerItem, err := encodeItem(llm.UnknownItem{Protocol: protocol, Raw: v.Raw})
+	providerItem, err := domain.EncodeInputItem(llm.UnknownItem{Protocol: protocol, Raw: v.Raw})
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +140,27 @@ func (s *step) unknownPayload(v llm.UnknownItem, finish llm.FinishReason) (domai
 		return domain.AssistantFinalPayload{Parts: parts, ProviderItem: providerItem}, nil
 	}
 	return domain.AssistantCommentaryPayload{Parts: parts, ProviderItem: providerItem}, nil
+}
+
+func estimateAssistantOutput(parts []domain.MessagePart, providerItem []byte) int64 {
+	items := make([]llm.ContentPart, len(parts))
+	for i, p := range parts {
+		part := llm.ContentPart{Text: p.Text, Filename: p.Name}
+		switch p.Type {
+		case domain.MessagePartTypeText:
+			part.Type = llm.ContentPartTypeText
+		case domain.MessagePartTypeImage:
+			part.Type = llm.ContentPartTypeImageURL
+		default:
+			part.Type = llm.ContentPartTypeFile
+		}
+		items[i] = part
+	}
+	preview := estimateItem(llm.MessageItem{Parts: items})
+	if item, ok := decodeProviderUnknown(providerItem); ok {
+		return max(preview, estimateResponses(item))
+	}
+	return preview
 }
 
 func appendAssistantMessage(parts []domain.CommitPayload, v llm.MessageItem, finish llm.FinishReason) ([]domain.CommitPayload, error) {
@@ -213,7 +234,22 @@ func usageBase(log domain.ProviderRequestLogPayload) (int64, bool) {
 	if input == 0 && total <= output {
 		return 0, false
 	}
+	if !usageCoversOutput(log) {
+		return input, true
+	}
 	return max(input+output, total), true
+}
+
+// Some adapters synthesize total from the input alone. In that case the
+// response and its tool manifest still need a local estimate.
+func usageCoversOutput(log domain.ProviderRequestLogPayload) bool {
+	if log.InputTokens == nil || *log.InputTokens == 0 || log.OutputTokens != nil {
+		return true
+	}
+	if log.TotalTokens == nil || *log.TotalTokens <= *log.InputTokens {
+		return false
+	}
+	return log.ReasoningTokens == nil || *log.TotalTokens-*log.InputTokens >= *log.ReasoningTokens
 }
 
 func assistantParts(v llm.MessageItem) ([]domain.MessagePart, error) {
@@ -237,6 +273,9 @@ func assistantParts(v llm.MessageItem) ([]domain.MessagePart, error) {
 }
 
 func assistantPart(p llm.ContentPart) (domain.MessagePart, bool, error) {
+	if _, ok := p.FileMediaType(); !ok {
+		return domain.MessagePart{}, false, errors.New("agentcore: inconsistent assistant media type")
+	}
 	part := domain.MessagePart{Text: p.Text, URL: partURL(p), Name: p.Filename, MIMEType: p.MIMEType}
 	switch p.Type {
 	case llm.ContentPartTypeText:
@@ -248,6 +287,12 @@ func assistantPart(p llm.ContentPart) (domain.MessagePart, bool, error) {
 		part.Type = domain.MessagePartTypeImage
 	case llm.ContentPartTypeFile:
 		part.Type = domain.MessagePartTypeFile
+		switch p.MediaType {
+		case mediaKindAudio:
+			part.Metadata = []byte(`{"media_type":"audio"}`)
+		case mediaKindVideo:
+			part.Metadata = []byte(`{"media_type":"video"}`)
+		}
 	default:
 		return domain.MessagePart{}, false, errors.New("agentcore: unsupported assistant content")
 	}

@@ -148,7 +148,7 @@ func ToolCallMatchesPending(call ToolCall, pending PendingToolCall) bool {
 func IsRetainedNoSteerEvent(payload CommitPayload) bool {
 	switch p := payload.(type) {
 	case ProgressNotePayload:
-		return !p.SystemNotice
+		return !p.ExcludedFromTrim()
 	case SubagentCreatedPayload:
 		return true
 	default:

@@ -57,7 +57,7 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		domain.SubagentAskPayload{SubagentID: subID, AskID: 2, ExpectedEpoch: 3, Questions: jsontext.Value(`[{"id":"q1"}]`)},
 		domain.TurnAbortedPayload{AbortReason: domain.AbortReasonCancelled, Message: "aborted by operator", RawStopReason: "stop_requested"},
 		domain.ProgressNotePayload{Message: "verifying schema"},
-		domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: true},
+		domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: domain.NoticeSystem},
 		domain.SubagentCreatedPayload{SubagentID: subID, Role: "reviewer", ChildName: "audit-worker", Prompt: "review diff"},
 		domain.CompactionRejectedPayload{Reason: "unsupported by acp client"},
 		domain.FailureNoticePayload{Message: "cancelled by user", Cancelled: true},

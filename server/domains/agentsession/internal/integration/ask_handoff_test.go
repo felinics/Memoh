@@ -86,7 +86,7 @@ func testAskAnswerHandoff(t *testing.T, join bool) {
 	provider, err := api.Providers().CreateProvider(modelAdmin(ctx, tenant), llm.CreateProviderInput{
 		TenantID: tenant, DisplayName: "Local gateway", AuthMode: llm.AuthModeNone,
 		Config: llm.ResponsesConfig{BaseURL: upstream.URL + "/keyless", DefaultModel: "local"},
-		Models: []llm.ModelSpec{{ID: "local"}},
+		Models: []llm.ModelSpec{{ID: "local", ContextWindow: new(int64(256000))}},
 	})
 	if err != nil {
 		t.Fatal(err)

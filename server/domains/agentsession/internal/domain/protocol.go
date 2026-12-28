@@ -610,3 +610,9 @@ func ensureVersionSuffix(base, path, prefix string) string {
 	}
 	return base + prefix
 }
+
+// CanReplayAnthropicThinking reports whether a native thinking block has
+// redacted data or a signature. A signed block may have empty text.
+func CanReplayAnthropicThinking(item llm.ReasoningItem) bool {
+	return item.RedactedData != "" || strings.TrimSpace(item.Signature) != ""
+}

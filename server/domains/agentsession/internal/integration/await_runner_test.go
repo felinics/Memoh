@@ -124,7 +124,7 @@ func (m *scriptedModelResolver) BindModel(ctx context.Context, _ uuid.UUID, _ ll
 func (*scriptedModelResolver) Profile() llm.ModelProfile {
 	return llm.ModelProfile{
 		Protocol: llm.ProtocolResponses, EndpointDigest: strings.Repeat("a", 64),
-		Model:        llm.ModelSpec{ID: "mock-model", ContextWindow: new(int64(128000)), MaxOutputTokens: new(int64(4096)), SupportsTools: new(true)},
+		Model:        llm.ModelSpec{ID: "mock-model", ContextWindow: new(int64(256000)), MaxOutputTokens: new(int64(4096)), SupportsTools: new(true)},
 		Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
 		Compaction:   llm.CompactionStrategy{Mode: llm.CompactionStrategyAuto},
 	}
@@ -299,7 +299,7 @@ func newAwaitHarness(t *testing.T, models llm.ModelResolver, acceptNew *bool, up
 	prov, err := providers.CreateProvider(modelAdmin(ctx, h.tenantID), llm.CreateProviderInput{
 		TenantID: h.tenantID, DisplayName: "Mock Responses", AuthMode: llm.AuthModeNone,
 		Config: llm.ResponsesConfig{BaseURL: base, DefaultModel: "mock-model"},
-		Models: []llm.ModelSpec{{ID: "mock-model", SupportsTools: new(true)}},
+		Models: []llm.ModelSpec{{ID: "mock-model", ContextWindow: new(int64(256000)), SupportsTools: new(true)}},
 	})
 	if err != nil {
 		t.Fatal(err)

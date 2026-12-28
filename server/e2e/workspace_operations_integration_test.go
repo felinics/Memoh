@@ -329,7 +329,7 @@ func runWorkspaceOperation(t *testing.T, model *workspaceOperationModel, stdout,
 	providers := llmrequestsv1connect.NewLlmProviderServiceClient(adminRPC)
 	created, err := providers.CreateProvider(asAdmin, &llm.CreateProviderRequest{
 		DisplayName: "Local model", Enabled: new(true), AuthMode: llm.AuthMode_AUTH_MODE_NONE,
-		Models: []*llm.ModelSpec{{Id: "local-model", SupportsTools: new(true)}},
+		Models: []*llm.ModelSpec{{Id: "local-model", ContextWindow: new(int64(256000)), SupportsTools: new(true)}},
 		ProtocolConfig: &llm.CreateProviderRequest_ChatCompletions{ChatCompletions: &llm.ChatCompletionsProviderConfig{
 			BaseUrl: upstream.URL + "/v1", DefaultModel: "local-model",
 		}},

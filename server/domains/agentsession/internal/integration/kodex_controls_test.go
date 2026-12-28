@@ -185,7 +185,7 @@ func openKodexStack(t *testing.T, ac authctx.AuthContext, useGate bool) kodexTes
 		DisplayName: "Local Kodex Gateway",
 		AuthMode:    llm.AuthModeNone,
 		Config:      llm.ResponsesConfig{BaseURL: upstream.URL + "/keyless", DefaultModel: "local"},
-		Models:      []llm.ModelSpec{{ID: "local"}, {ID: "local-v2"}},
+		Models:      []llm.ModelSpec{{ID: "local", ContextWindow: new(int64(256000))}, {ID: "local-v2", ContextWindow: new(int64(256000))}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -122,11 +122,7 @@ func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, 
 	if outcome.clearsRecovery {
 		t.recovering = false
 	}
-	if err := t.receipt(ctx, c, code, outcome.join); err != nil {
-		return err
-	}
-	t.activeCompact = store.CancelCommand{}
-	return nil
+	return t.receipt(ctx, c, code, outcome.join)
 }
 
 func (t *turn) consumeSystemControl(ctx context.Context, c store.TurnControl, ctrl turncontrol.SystemControl, state domain.AgentState) error {
@@ -405,7 +401,7 @@ func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, in turncon
 		}
 		return nil
 	}
-	machine, err := t.machine(domain.ControlSourceID(c.MessageID), c.Raw)
+	machine, err := t.machine(domain.ControlSourceID(c.MessageID))
 	if err != nil {
 		return err
 	}

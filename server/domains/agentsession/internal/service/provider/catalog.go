@@ -123,7 +123,7 @@ func resolveHTTPConfig(cur store.ProviderRecord, old llm.ProtocolConfig, in *llm
 	}
 	in.Models = new([]llm.ModelSpec)
 	if in.Config == nil {
-		if before.DefaultModel == "" && before.CompactionStrategy.SummaryModel == "" {
+		if before.DefaultModel == "" {
 			return old, nil
 		}
 		in.Config = domain.ReconcileModelChoices(old, nil)

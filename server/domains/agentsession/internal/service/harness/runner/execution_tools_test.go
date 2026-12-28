@@ -133,6 +133,14 @@ func TestExecutionWaitBounds(t *testing.T) {
 
 func TestWorkspaceToolsFollowCapabilities(t *testing.T) {
 	t.Parallel()
+	for _, name := range []string{"", "unknown", "apply_patch ", "spawn_script --help", string(domain.PendingCallKindAwaitExecution)} {
+		if domain.IsPublicTrimTool(name) {
+			t.Fatalf("unregistered tool %q entered public history", name)
+		}
+	}
+	if !domain.IsPublicTrimTool("spawn_terminal") || domain.ToolKind("spawn_terminal") != domain.PendingCallKindTool {
+		t.Fatal("legacy launch names must remain readable without granting execution")
+	}
 	for _, tc := range []struct {
 		caps public.WorkspaceCapabilities
 		want []string
@@ -153,6 +161,9 @@ func TestWorkspaceToolsFollowCapabilities(t *testing.T) {
 		names := make([]string, len(tools))
 		for i, tool := range tools {
 			names[i] = tool.Name
+			if !domain.IsPublicTrimTool(tool.Name) {
+				t.Fatalf("registered tool %q is missing from public history", tool.Name)
+			}
 			cli := tc.caps.CLI && tool.Name == "spawn_script"
 			if strings.HasSuffix(tool.Description, toolcli.ManagedHint(tc.caps.CanAsk)) != cli || strings.Contains(tool.Description, "memoh agent") {
 				t.Fatalf("expected only the discovery hint on an eligible spawn_script, got %q", tool.Description)

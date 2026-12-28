@@ -116,7 +116,6 @@ type turn struct {
 	messageID              string
 	scope                  store.ControlDeduplicationScope
 	openingRaw             string
-	activeCompact          store.CancelCommand
 	streamStartCommitIndex int64
 	streamMismatched       bool
 	result                 store.TurnResult
@@ -480,10 +479,10 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *d
 		if recovered := recover(); recovered != nil {
 			outcome = metrics.TurnOutcomePanicked
 			r.logger.ErrorContext(ctx, "turn panicked", session, slog.Any("panic", recovered), slog.String("stack", string(debug.Stack())))
-			r.handoff(ctx, lease, t.activeCompact)
+			r.handoff(ctx, lease)
 		} else if err != nil {
 			outcome = metrics.TurnOutcomeHandoff
-			r.handoff(ctx, lease, t.activeCompact)
+			r.handoff(ctx, lease)
 		}
 		r.metrics.RecordTurn(context.WithoutCancel(ctx), outcome, time.Since(started))
 	}()
@@ -498,11 +497,11 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *d
 
 // The River job has already handed off execution. Only the departing owner
 // can request another wakeup, and only after releasing its grant.
-func (r *Runner) handoff(ctx context.Context, lease store.TurnLease, compact ...store.CancelCommand) {
+func (r *Runner) handoff(ctx context.Context, lease store.TurnLease) {
 	shutdown := ctx.Err() != nil
 	cleanup, cancel := r.cleanupContext(ctx, shutdown)
 	defer cancel()
-	sent, err := r.transfer(cleanup, lease, shutdown, compact...)
+	sent, err := r.transfer(cleanup, lease, shutdown)
 	r.recordWakeup(cleanup, lease.TurnKey, domain.WakeupReasonHandoff, sent, err)
 }
 
@@ -559,12 +558,12 @@ func withoutSocketDeadline(ctx context.Context) context.Context {
 
 func (leaseReleaseContext) Deadline() (time.Time, bool) { return time.Time{}, false }
 
-func (r *Runner) transfer(ctx context.Context, lease store.TurnLease, shutdown bool, compact ...store.CancelCommand) (bool, error) {
+func (r *Runner) transfer(ctx context.Context, lease store.TurnLease, shutdown bool) (bool, error) {
 	deadline, _ := ctx.Deadline()
 	if ctx.Err() != nil || !time.Now().Before(deadline) {
 		return false, context.DeadlineExceeded
 	}
-	wake, err := r.turns.Relinquish(withoutSocketDeadline(ctx), lease, shutdown, compact...)
+	wake, err := r.turns.Relinquish(withoutSocketDeadline(ctx), lease, shutdown)
 	if err != nil || !wake {
 		return false, err
 	}

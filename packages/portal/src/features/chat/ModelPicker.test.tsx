@@ -1,10 +1,12 @@
 import { ProviderTransport } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, expect, it } from 'vitest';
 import { getMessages } from '#shared/i18n';
-import { TargetPicker } from './ModelPicker';
-import { modelCatalogKey, providerKey, useChatProviders, useHttpModel } from './providerApi';
+import { setActiveTenantId } from '#shared/session/tenantStore';
+import { ModelStatus, TargetPicker } from './ModelPicker';
+import { modelCatalogKey, providerKey, useChatProviders, useHttpModel, type ModelSelection } from './providerApi';
 
 const m = getMessages();
 
@@ -23,7 +25,9 @@ it.each([
   const serviceTier = protocol === 'responses' ? 'priority' : undefined;
   const selection = { providerId, model: 'model', reasoningEffort, serviceTier };
   const effort = defaultLevel ? { supportedLevels: [defaultLevel], defaultLevel } : undefined;
-  const models = [{ id: selection.model, effort, serviceTiers: serviceTier ? [serviceTier] : [] }];
+  const models = [
+    { id: selection.model, contextWindow: 256000n, effort, serviceTiers: serviceTier ? [serviceTier] : [] },
+  ];
   client.setQueryData(providerKey(null, null), [
     {
       id: providerId,
@@ -39,7 +43,7 @@ it.each([
 
   function Picker() {
     const target = useHttpModel(useChatProviders(), selection, 'bound');
-    return <TargetPicker target={target} onChange={async () => ({ status: 'local' })} />;
+    return <TargetPicker target={target} onChange={() => undefined} />;
   }
 
   const { getByRole } = render(
@@ -54,3 +58,122 @@ it.each([
   expect(button.title).toBe(title);
   expect(button.getAttribute('aria-label')).toBe(`${m.chat_model_choose()} ${title}`);
 });
+
+afterEach(() => {
+  cleanup();
+  setActiveTenantId(null);
+});
+
+const catalog = [undefined, 0n, 255999n, 256000n, 256001n, 1000000n].flatMap((contextWindow) =>
+  [undefined, false, true].map((supportsTools) => ({
+    id: `${contextWindow}-${supportsTools}`,
+    contextWindow,
+    supportsTools,
+  })),
+);
+
+it.each([undefined, [], catalog, catalog.toReversed()].map((entries) => ({ entries })))(
+  'the current catalog alone determines execution and probe eligibility (%#)',
+  ({ entries }) => {
+    setActiveTenantId('team', { userId: 'user' });
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const selection = { providerId: 'provider', model: entries?.[0]?.id ?? 'custom' };
+    const eligible = entries?.filter(
+      (entry) => (entry.contextWindow ?? 0n) >= 256000n && entry.supportsTools !== false,
+    );
+    client.setQueryData(providerKey('team', 'user'), [
+      {
+        id: selection.providerId,
+        enabled: true,
+        capabilities: { transport: ProviderTransport.HTTP },
+        protocolConfig: { case: 'responses', value: {} },
+        hasModelCatalog: true,
+        models: [{ id: selection.model, contextWindow: 512000n, supportsTools: true }],
+      },
+    ]);
+    client.setQueryData(modelCatalogKey('team', 'user', selection.providerId), {
+      case: 'http',
+      value: { defaultModel: selection.model, catalog: entries && { models: entries } },
+    });
+    const { result } = renderHook(
+      () => {
+        const providers = useChatProviders();
+        const chat = useHttpModel(providers, selection, 'chat');
+        const bound = useHttpModel(providers, selection, 'bound');
+        const probe = useHttpModel(providers, selection, 'probe');
+        return { chat, bound, probe };
+      },
+      { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> },
+    );
+    const { chat, bound, probe } = result.current;
+    expect([chat.custom, bound.custom]).toEqual([false, false]);
+    for (const target of [chat, bound, probe]) {
+      const domain = target === probe ? entries : eligible;
+      const allowed = domain?.some((entry) => entry.id === selection.model) ?? target === probe;
+      expect(target.model).toBe(selection.model);
+      expect(target.defaultModel).toBe(allowed ? selection.model : '');
+      expect(target.models && [...target.models.keys()]).toEqual(domain?.map((entry) => entry.id));
+      expect(target.valid).toBe(allowed);
+      expect(target.unavailable).toBe(!allowed);
+      expect(target.canSubmit()).toBe(allowed);
+    }
+  },
+);
+
+it.each(['missing', 'empty', 'unknown', 'small'])(
+  'binding identity survives loss of eligibility (%s)',
+  async (state) => {
+    setActiveTenantId('team', { userId: 'user' });
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const providers = ['legacy', 'replacement'].map((id) => {
+      const legacy = id === 'legacy';
+      const hasModelCatalog = !legacy || state !== 'missing';
+      const contextWindow = !legacy ? 256000n : state === 'unknown' ? undefined : 255999n;
+      const models = !hasModelCatalog || (legacy && state === 'empty') ? [] : [{ id, contextWindow }];
+      client.setQueryData(modelCatalogKey('team', 'user', id), {
+        case: 'http',
+        value: { defaultModel: id, catalog: hasModelCatalog ? { models } : undefined },
+      });
+      return {
+        id,
+        displayName: `${id} connection`,
+        enabled: true,
+        capabilities: { transport: ProviderTransport.HTTP },
+        protocolConfig: { case: 'responses', value: {} },
+        hasModelCatalog,
+        models,
+      };
+    });
+    client.setQueryData(providerKey('team', 'user'), providers);
+    const initial = { providerId: 'legacy', model: 'legacy' };
+    function Picker() {
+      const [selection, setSelection] = useState<ModelSelection>(initial);
+      const providersQuery = useChatProviders();
+      const target = useHttpModel(providersQuery, selection, 'bound');
+      return (
+        <>
+          <ModelStatus target={target} bound />
+          <TargetPicker target={target} onChange={setSelection} />
+          <button disabled={!target.canSubmit()}>Send</button>
+        </>
+      );
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <Picker />
+      </QueryClientProvider>,
+    );
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send.hasAttribute('disabled')).toBe(true);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent?.includes(m.chat_model_noCatalog())).toBe(state === 'missing');
+    expect(alert.textContent?.includes(m.chat_model_window())).toBe(state === 'unknown' || state === 'small');
+    expect(screen.getByRole('button', { name: /legacy/ }).textContent).toContain(initial.model);
+    fireEvent.click(screen.getByRole('button', { name: /legacy/ }));
+    fireEvent.keyDown(await screen.findByText('replacement connection'), { key: 'ArrowRight' });
+    fireEvent.click(await screen.findByText('replacement'));
+    await waitFor(() => expect(send.hasAttribute('disabled')).toBe(false));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: /replacement/ }).textContent).toBe('replacement');
+  },
+);

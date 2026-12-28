@@ -149,56 +149,39 @@ func normalizeOneModelSpec(spec llm.ModelSpec, seen map[string]struct{}) (llm.Mo
 	return CloneModelSpec(spec), nil
 }
 
-// ReconcileModelChoices clears retired choices without selecting a replacement
-// or touching the model recorded in an existing conversation.
+// ReconcileModelChoices clears a retired default without choosing a replacement.
 func ReconcileModelChoices(cfg llm.ProtocolConfig, models []llm.ModelSpec) llm.ProtocolConfig {
-	return mapModelChoices(cfg, func(model, summary string) (string, string) {
-		if !summaryModelAvailable(cfg.Protocol(), models, summary) {
-			summary = ""
-		}
-		return retainedModelID(models, model), summary
+	return mapDefaultModel(cfg, func(model string) string {
+		return retainedModelID(models, model)
 	})
 }
 
-// ClearInheritedModelChoices drops unchanged selections when a connection changes.
-// A newly selected default may still match the previous summary model, or vice versa.
+// ClearInheritedModelChoices drops an unchanged default when a connection changes.
 func ClearInheritedModelChoices(cfg llm.ProtocolConfig, before ResolvedEndpoint) llm.ProtocolConfig {
-	return mapModelChoices(cfg, func(model, summary string) (string, string) {
+	return mapDefaultModel(cfg, func(model string) string {
 		if model == before.DefaultModel {
-			model = ""
+			return ""
 		}
-		if summary == before.CompactionStrategy.SummaryModel {
-			summary = ""
-		}
-		return model, summary
+		return model
 	})
 }
 
-func mapModelChoices(cfg llm.ProtocolConfig, update func(string, string) (string, string)) llm.ProtocolConfig {
-	reconcile := func(id *string, strategy **llm.CompactionStrategy) {
-		if *strategy == nil {
-			*id, _ = update(*id, "")
-			return
-		}
-		next := **strategy
-		*id, next.SummaryModel = update(*id, next.SummaryModel)
-		*strategy = &next
-	}
+func mapDefaultModel(cfg llm.ProtocolConfig, update func(string) string) llm.ProtocolConfig {
 	switch c := cfg.(type) {
 	case llm.ResponsesConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	case llm.DeepSeekResponsesConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	case llm.ChatCompletionsConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	case llm.MessagesConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	case llm.GeminiInteractionsConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	default:
 		return cfg
@@ -210,23 +193,6 @@ func retainedModelID(models []llm.ModelSpec, id string) string {
 		return id
 	}
 	return ""
-}
-
-// An implicit summary uses the active model's reasoning selection. A dedicated
-// DeepSeek model must be able to run without borrowing that selection.
-func summaryModelAvailable(protocol llm.Protocol, models []llm.ModelSpec, id string) bool {
-	if id == "" {
-		return true
-	}
-	i := slices.IndexFunc(models, func(m llm.ModelSpec) bool { return m.ID == id })
-	if i < 0 {
-		return false
-	}
-	if protocol != llm.ProtocolDeepSeekResponses {
-		return true
-	}
-	_, err := models[i].ResolveDeepSeekEffort("")
-	return err == nil
 }
 
 // CloneModelSpec isolates catalog constraints from both resolvers and profile readers.
@@ -388,19 +354,16 @@ func (ep ResolvedEndpoint) validateModelChoices(models []llm.ModelSpec) error {
 		return apperr.FieldError(llm.CodeProviderInvalidInput, "default_model must exist in provider model catalog",
 			"default_model", apperr.ViolationNotAllowed, "default_model must match one of the configured models")
 	}
-	if models == nil && ep.Protocol != llm.ProtocolDeepSeekResponses {
-		return nil
+	return nil
+}
+
+// ValidateContextWindowEligible checks execution only. Probes and catalog reads need no window.
+func ValidateContextWindowEligible(spec llm.ModelSpec) error {
+	if spec.ContextWindow == nil || *spec.ContextWindow < 256000 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "model requires a known context window of at least 256000 tokens",
+			"model", apperr.ViolationNotAllowed, "select a model with a context window of at least 256000 tokens")
 	}
-	if summaryModelAvailable(ep.Protocol, models, ep.CompactionStrategy.SummaryModel) {
-		return nil
-	}
-	const field = "compaction_strategy.summary_model"
-	if ep.Protocol == llm.ProtocolDeepSeekResponses {
-		return apperr.FieldError(llm.CodeProviderInvalidInput, "DeepSeek summary model requires a valid default reasoning level",
-			field, apperr.ViolationNotAllowed, "choose a catalog model with a supported default level or omit summary_model")
-	}
-	return apperr.FieldError(llm.CodeProviderInvalidInput, field+" must exist in provider model catalog",
-		field, apperr.ViolationNotAllowed, field+" must match one of the configured models")
+	return nil
 }
 
 // ListModels projects one saved connection, including disabled providers for management.

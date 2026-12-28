@@ -18,10 +18,12 @@ import { useMessages } from '#shared/i18n';
 import { CatalogStatus, modelOption } from './ModelPicker';
 import {
   deepSeekBaseUrl,
+  eligibleWindow,
   protocolFields,
   protocolLabels,
   providerDefaults,
   saveProvider,
+  supportsChat,
   useModelCatalog,
   useProviderMutation,
   type LlmProvider,
@@ -47,7 +49,9 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
   const keyInput = useRef<HTMLInputElement>(null);
   const advanced = useRef<HTMLDetailsElement>(null);
   const labels = protocolLabels(m);
-  const protocols = Object.keys(labels) as ProviderFields['protocol'][];
+  const protocols = Object.keys(labels).filter((key): key is ProviderFields['protocol'] =>
+    Object.hasOwn(protocolFields, key),
+  );
   const {
     clearErrors,
     control,
@@ -70,7 +74,7 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
   const canClear = provider?.hasSecret && (auth === 'none' || !enabled);
   const { query } = useModelCatalog(provider?.id, 'http');
   const http = query.data?.case === 'http' ? query.data.value : undefined;
-  const choices = http?.catalog?.models.map(modelOption) ?? [];
+  const choices = http?.catalog?.models.filter(supportsChat).map(modelOption) ?? [];
   const modelsReady = query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
   // Read the password only at dispatch, never from mutation variables or form state.
   const save = useProviderMutation(
@@ -139,6 +143,14 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
   }
 
   async function submit(values: ProviderFields) {
+    if (
+      values.defaultModel &&
+      values.defaultModel !== providerDefaults(provider).defaultModel &&
+      (!modelsReady || !choices.some(({ value }) => value === values.defaultModel))
+    ) {
+      setError('defaultModel', { message: m.chat_provider_notListed() });
+      return;
+    }
     if (values.auth === 'none' && provider?.hasSecret && !values.clearSecret) {
       setError('root.clearSecret', { message: m.chat_provider_confirmClear() });
       return;
@@ -154,8 +166,6 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
 
   function defaultModelField() {
     const fieldId = `${id}-defaultModel`;
-    // Only a saved HTTP connection with an absent catalog permits a custom ID.
-    const custom = !!http && !http.catalog;
     return (
       <Controller
         control={control}
@@ -166,34 +176,22 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
             htmlFor={fieldId}
             error={fieldState.error?.message}
             hint={
-              modelsReady && !custom && field.value && !choices.some((choice) => choice.value === field.value)
+              modelsReady && http.catalog && field.value && !choices.some((choice) => choice.value === field.value)
                 ? m.chat_provider_notListed()
                 : undefined
             }
           >
-            {custom ? (
-              <Input
-                {...field}
-                id={fieldId}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={m.chat_model_custom()}
-                invalid={fieldState.invalid}
-                disabled={isSubmitting || !modelsReady}
-              />
-            ) : (
-              <Select
-                id={fieldId}
-                ref={field.ref}
-                variant="field"
-                value={field.value}
-                placeholder={field.value}
-                aria-invalid={fieldState.invalid}
-                disabled={isSubmitting || !modelsReady || (!choices.length && !field.value)}
-                options={[{ value: '', label: m.chat_provider_noDefault() }, ...choices]}
-                onValueChange={field.onChange}
-              />
-            )}
+            <Select
+              id={fieldId}
+              ref={field.ref}
+              variant="field"
+              value={field.value}
+              placeholder={field.value}
+              aria-invalid={fieldState.invalid}
+              disabled={isSubmitting || !modelsReady || (!choices.length && !field.value)}
+              options={[{ value: '', label: m.chat_provider_noDefault() }, ...choices]}
+              onValueChange={field.onChange}
+            />
           </FieldStack>
         )}
       />
@@ -323,8 +321,14 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
             {provider ? (
               <div className="grid min-w-0 gap-3 sm:col-span-2">
                 <CatalogStatus query={query} />
-                {modelsReady && http.catalog && !choices.length && (
-                  <p className="text-[13px] text-ink-2">{m.chat_model_empty()}</p>
+                {modelsReady && !choices.length && (
+                  <p className="text-[13px] text-ink-2">
+                    {!http.catalog
+                      ? m.chat_model_noCatalog()
+                      : http.catalog.models.some((spec) => !eligibleWindow(spec))
+                        ? m.chat_model_window()
+                        : m.chat_model_empty()}
+                  </p>
                 )}
                 {defaultModelField()}
               </div>

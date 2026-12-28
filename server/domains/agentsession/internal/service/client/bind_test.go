@@ -38,6 +38,7 @@ func TestClientAuthorizesBeforeResolutionAndBoundDispatch(t *testing.T) {
 			return spi.ResolvedTarget{
 				TenantID: tid, ProviderID: pid, Credential: spi.NoCredential(),
 				Config: llm.ResponsesConfig{BaseURL: "https://gw.example/v1", DefaultModel: "chosen"},
+				Models: []llm.ModelSpec{{ID: "chosen", ContextWindow: new(int64(256000))}},
 			}, true, nil
 		}),
 	})
@@ -78,9 +79,40 @@ func TestClientAuthorizesBeforeResolutionAndBoundDispatch(t *testing.T) {
 	}
 }
 
+func TestUncataloguedDefaultIsProbeOnly(t *testing.T) {
+	t.Parallel()
+	tenant, id := uuid.NewV7(), llm.NewProviderID()
+	ctx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermProvidersWrite)
+	wire, hook := &stubWire{}, &recordingHook{}
+	var catalog []llm.ModelSpec
+	svc := client.New(client.Dependencies{
+		Wire: wire, Metering: hook,
+		TargetResolver: funcResolver(func(_ context.Context, tid uuid.UUID, pid llm.ProviderID) (spi.ResolvedTarget, bool, error) {
+			return spi.ResolvedTarget{
+				TenantID: tid, ProviderID: pid, Models: catalog, Credential: spi.NoCredential(),
+				Config: llm.ResponsesConfig{BaseURL: "https://gw.example/v1", DefaultModel: "custom"},
+			}, true, nil
+		}),
+	})
+	if _, err := svc.Stream(ctx, llm.StreamRequest{TenantID: tenant, ProviderID: id}, nil); !isClientErrCode(err, llm.CodeProviderInvalidInput) || wire.calls != 0 || hook.count() != 0 {
+		t.Fatalf("uncatalogued stream: %v, calls=%d, usage=%d", err, wire.calls, hook.count())
+	}
+	probe := llm.ProbeProviderInput{TenantID: tenant, ProviderID: id}
+	if res, err := svc.Probe(ctx, probe); err != nil || !res.OK || res.Model != "custom" || wire.calls != 1 || hook.count() != 1 {
+		t.Fatalf("uncatalogued probe: %+v, %v", res, err)
+	}
+	catalog = []llm.ModelSpec{}
+	if _, err := svc.Probe(ctx, probe); !isClientErrCode(err, llm.CodeProviderInvalidInput) || wire.calls != 1 || hook.count() != 1 {
+		t.Fatalf("empty catalog probe: %v, calls=%d, usage=%d", err, wire.calls, hook.count())
+	}
+}
+
 func TestBindingChecksCurrentInputAgainstSelectedRow(t *testing.T) {
 	t.Parallel()
-	models := []llm.ModelSpec{{ID: "default", SupportsVision: new(true)}, {ID: "chosen", SupportsVision: new(false)}}
+	models := []llm.ModelSpec{
+		{ID: "default", ContextWindow: new(int64(255999)), SupportsVision: new(true)},
+		{ID: "chosen", ContextWindow: new(int64(256000)), SupportsVision: new(false)},
+	}
 	wire := &bindingWire{}
 	svc := client.New(client.Dependencies{
 		Wire: wire,

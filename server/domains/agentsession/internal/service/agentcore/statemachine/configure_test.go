@@ -66,7 +66,7 @@ func TestUnchangedConfigurationPreservesWork(t *testing.T) {
 		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolGeminiInteractions, Model: "main",
 		Cwd: &domain.WorkspaceCwd{EnvironmentID: "dev", Path: "/work"},
 	}
-	model := switchModel{Protocol: saved.Protocol, Model: llm.ModelSpec{ID: saved.Model}}
+	model := switchModel{Protocol: saved.Protocol, Model: llm.ModelSpec{ID: saved.Model, ContextWindow: new(int64(256000))}}
 	current := &agentcore.Snapshot{Owner: &agentcore.Turn{Models: model}, Settings: saved}
 	same := domain.SettingsChanges{Model: &saved.Model, Cwd: new(*saved.Cwd)}
 	other := domain.ProviderSelection{ID: llm.NewProviderID(), Protocol: saved.Protocol}
@@ -111,6 +111,28 @@ func TestUnchangedConfigurationPreservesWork(t *testing.T) {
 	}
 }
 
+func TestSwitchChecksOnlyTargetWindow(t *testing.T) {
+	t.Parallel()
+	saved := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "old"}
+	next := MergeSettings(saved, domain.SettingsChanges{Model: new("next")})
+	for _, window := range []*int64{nil, new(int64(255999)), new(int64(256000))} {
+		model := switchModel{Protocol: next.Protocol, Model: llm.ModelSpec{ID: next.Model, ContextWindow: window}}
+		current := &agentcore.Snapshot{Owner: &agentcore.Turn{Models: model}, Settings: saved}
+		c := configuration{current: current, next: next}
+		err := c.selectReplay(t.Context(), model, current.State)
+		if window == nil || *window < 256000 {
+			if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != llm.CodeProviderInvalidInput || c.replay != nil {
+				t.Fatalf("ineligible target selected: %+v, %v", c.replay, err)
+			}
+		} else if err != nil || c.replay == nil {
+			t.Fatalf("eligible replacement rejected: %v", err)
+		}
+		if !reflect.DeepEqual(current.Settings, saved) {
+			t.Fatal("target validation mutated the saved settings")
+		}
+	}
+}
+
 func TestSwitchGroup(t *testing.T) {
 	t.Parallel()
 	c := configuration{current: &agentcore.Snapshot{}, next: domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolResponses, Model: "main"}}
@@ -118,7 +140,11 @@ func TestSwitchGroup(t *testing.T) {
 	if len(group) != 1 || !reflect.DeepEqual(group[0].Payload, c.next) || through != nil {
 		t.Fatalf("settings-only change: %+v, %v", group, through)
 	}
-	point := store.CommitInput{ID: domain.NewCommitID(), Payload: domain.CompactionSwitchPrunePayload{Protocol: c.next.Protocol}}
+	point := store.CommitInput{ID: domain.NewCommitID(), Payload: domain.CompactionHandoffPayload{
+		ThroughCommitIndex: 8,
+		Prefix:             &domain.TrimCompactionPrefix{Items: []domain.TrimHistoryItem{}},
+		PendingSuffix:      domain.PendingSuffix{ReplayBoundary: &domain.ReplayBoundary{}},
+	}}
 	group, through = c.group(8, point)
 	if len(group) != 2 || !reflect.DeepEqual(group[0].Payload, c.next) || !reflect.DeepEqual(group[1], point) || through == nil || *through != 8 {
 		t.Fatalf("checkpoint group: %+v, %v", group, through)
@@ -129,6 +155,28 @@ func TestSwitchGroup(t *testing.T) {
 	if len(group) != 4 || !reflect.DeepEqual(group[0].Payload, c.next) || group[1].Payload != (domain.ContinuationInvalidPayload{Reason: "configuration changed"}) ||
 		!reflect.DeepEqual(group[2], point) || group[3].Payload != c.decision || through == nil || *through != 9 {
 		t.Fatalf("invalidation, checkpoint and resume must stay ordered: %+v, %v", group, through)
+	}
+}
+
+func TestDeviceToHTTPWithoutCheckpoint(t *testing.T) {
+	t.Parallel()
+	c := configuration{
+		current:  &agentcore.Snapshot{Settings: domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolACP}},
+		next:     domain.LlmSettingsSnapshotPayload{Protocol: llm.ProtocolResponses, Model: "main"},
+		decision: domain.ResumePayload{Reason: domain.ResumeReasonUserRequest},
+	}
+	want := []store.CommitInput{{Payload: c.next}, {Payload: c.decision}}
+	for _, head := range []int64{1, 2, 4} {
+		group, through := c.group(head, store.CommitInput{})
+		if through == nil || *through != head || !reflect.DeepEqual(group, want) {
+			t.Fatalf("unfenced or unexpected device replay at %d: %+v, %v", head, group, through)
+		}
+	}
+	c.current.Continuation = domain.CommitRecord{CommitIndex: 3, Payload: domain.ContinuationACPPayload{}}
+	group, through := c.group(5, store.CommitInput{})
+	if through == nil || *through != 5 || len(group) != 3 || !reflect.DeepEqual(group[0].Payload, c.next) ||
+		group[1].Payload != (domain.ContinuationInvalidPayload{Reason: "configuration changed"}) || group[2].Payload != c.decision {
+		t.Fatalf("device continuation must be invalidated before resume: %+v, %v", group, through)
 	}
 }
 

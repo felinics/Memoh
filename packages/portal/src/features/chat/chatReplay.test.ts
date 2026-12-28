@@ -33,6 +33,8 @@ it('distinguishes an applied control from a positive turn close and rejects a ze
   applyUpdate(control, create(frame, { event: { case: 'controlApplied', value: {} } }));
   expect(control.controlApplied).toBe(true);
   expect(control.completedClock).toBeUndefined();
+  expect(control.outputs.size).toBe(0);
+  expect(transcript([], null, preview(control, 'streaming'))).toEqual([]);
 
   const turn = subscription(messageId, target);
   expect(() => applyUpdate(turn, create(frame, { event: { case: 'completedTurnClock', value: 0n } }))).toThrow(

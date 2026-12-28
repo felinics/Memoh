@@ -521,7 +521,7 @@ func buildAnthropicRequest(req llm.StreamRequest) (anthropicRequest, error) {
 			"Anthropic extended thinking only accepts temperature=1.0",
 		)
 	}
-	msgs, err := encodeAnthropicMessages(req.Input)
+	msgs, omittedThinking, err := encodeAnthropicMessages(req.Input)
 	if err != nil {
 		return anthropicRequest{}, err
 	}
@@ -553,17 +553,27 @@ func buildAnthropicRequest(req llm.StreamRequest) (anthropicRequest, error) {
 			InputSchema: schema,
 		})
 	}
+	if omittedThinking && len(msgs) == 0 {
+		return anthropicRequest{}, apperr.FieldError(llm.CodeProviderInvalidInput, "no replayable messages", "input", apperr.ViolationRequired, "unsigned thinking cannot be replayed")
+	}
+	if len(msgs) > 0 && msgs[0].Role != wireRoleUser {
+		return anthropicRequest{}, apperr.FieldError(llm.CodeProviderInvalidInput, "invalid first message", "input", apperr.ViolationNotAllowed, "Messages history must start with a user block")
+	}
 	return out, nil
 }
 
-func encodeAnthropicMessages(items []llm.InputItem) ([]anthropicMessage, error) {
+func encodeAnthropicMessages(items []llm.InputItem) ([]anthropicMessage, bool, error) {
 	var msgs []anthropicMessage
+	var omittedThinking bool
 	for _, item := range items {
 		role, blocks, err := encodeAnthropicBlocks(item)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(blocks) == 0 {
+			if v, ok := item.(llm.ReasoningItem); ok && (v.Text != "" || v.Signature != "") {
+				omittedThinking = true
+			}
 			continue
 		}
 		if len(msgs) > 0 && msgs[len(msgs)-1].Role == role {
@@ -572,7 +582,7 @@ func encodeAnthropicMessages(items []llm.InputItem) ([]anthropicMessage, error) 
 		}
 		msgs = append(msgs, anthropicMessage{Role: role, Content: blocks})
 	}
-	return msgs, nil
+	return msgs, omittedThinking, nil
 }
 
 func encodeAnthropicBlocks(rawItem llm.InputItem) (string, []any, error) {
@@ -656,16 +666,13 @@ func encodeAnthropicContentParts(parts []llm.ContentPart) []any {
 }
 
 func encodeAnthropicReasoningBlock(item llm.ReasoningItem) (string, []any, error) {
+	if !domain.CanReplayAnthropicThinking(item) {
+		return "", nil, nil
+	}
 	if item.RedactedData != "" {
 		return wireRoleAssistant, []any{map[string]any{wireKeyType: "redacted_thinking", "data": item.RedactedData}}, nil
 	}
-	if item.Text == "" && item.Signature == "" {
-		return "", nil, nil
-	}
-	blk := map[string]any{wireKeyType: wireTypeThinking, wireTypeThinking: item.Text}
-	if item.Signature != "" {
-		blk["signature"] = item.Signature
-	}
+	blk := map[string]any{wireKeyType: wireTypeThinking, wireTypeThinking: item.Text, "signature": item.Signature}
 	return wireRoleAssistant, []any{blk}, nil
 }
 

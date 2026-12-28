@@ -13,6 +13,41 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
+func TestContextWindowEligibility(t *testing.T) {
+	t.Parallel()
+	for _, window := range []*int64{nil, new(int64(-1)), new(int64(0)), new(int64(255999)), new(int64(256000)), new(int64(1000000))} {
+		err := domain.ValidateContextWindowEligible(llm.ModelSpec{ContextWindow: window})
+		eligible := window != nil && *window >= 256000
+		if (err == nil) != eligible || err != nil && !isErrCode(err, llm.CodeProviderInvalidInput) {
+			t.Fatalf("window=%v: eligible=%t, err=%v", window, eligible, err)
+		}
+	}
+}
+
+func TestLegacySummaryModelSurvivesCatalogAndConnectionChanges(t *testing.T) {
+	t.Parallel()
+	cfg := llm.DeepSeekResponses("old")
+	cfg.CompactionStrategy = &llm.CompactionStrategy{Mode: llm.CompactionStrategyAuto, SummaryModel: "legacy"}
+	for _, models := range [][]llm.ModelSpec{nil, {{ID: "old"}, {ID: "legacy"}}} {
+		if err := domain.ValidateProviderAggregate(cfg, models, llm.AuthModeAPIKey, true, true); err != nil {
+			t.Fatalf("legacy selection should not require a default effort: %v", err)
+		}
+	}
+	before, err := domain.ResolveEndpoint(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, next := range []llm.ProtocolConfig{
+		domain.ReconcileModelChoices(cfg, []llm.ModelSpec{{ID: "other"}}),
+		domain.ClearInheritedModelChoices(cfg, before),
+	} {
+		ep, err := domain.ResolveEndpoint(next)
+		if err != nil || ep.DefaultModel != "" || ep.CompactionStrategy.SummaryModel != "legacy" {
+			t.Fatalf("unexpected model choices: %+v, %v", ep, err)
+		}
+	}
+}
+
 func TestProtocolConfigPointerSafetyDefaultsAndACP(t *testing.T) {
 	t.Parallel()
 
@@ -206,7 +241,7 @@ func TestProviderAggregateAuthAndCatalogInvariants(t *testing.T) {
 		t.Fatalf("OAuth reserved = %v, want %s", err, llm.CodeAuthUnsupported)
 	}
 
-	// Default model and summary_model membership when catalog is non-empty.
+	// Only the default model must belong to the catalog.
 	otherModels := []llm.ModelSpec{{ID: "gpt-4.1"}}
 	if err := domain.ValidateProviderAggregate(officialHTTP, otherModels, llm.AuthModeAPIKey, true, true); !isErrCode(err, llm.CodeProviderInvalidInput) {
 		t.Fatalf("default_model missing from non-empty catalog = %v, want %s", err, llm.CodeProviderInvalidInput)
@@ -219,8 +254,8 @@ func TestProviderAggregateAuthAndCatalogInvariants(t *testing.T) {
 			DefaultModel:       "gpt-5",
 			CompactionStrategy: &llm.CompactionStrategy{Mode: mode, SummaryModel: "missing-summary"},
 		}
-		if err := domain.ValidateProviderAggregate(cfg, validModels, llm.AuthModeAPIKey, true, true); !isErrCode(err, llm.CodeProviderInvalidInput) {
-			t.Fatalf("summary_model missing from catalog for mode %q = %v, want %s", mode, err, llm.CodeProviderInvalidInput)
+		if err := domain.ValidateProviderAggregate(cfg, validModels, llm.AuthModeAPIKey, true, true); err != nil {
+			t.Fatalf("legacy summary_model rejected for mode %q: %v", mode, err)
 		}
 	}
 

@@ -305,6 +305,7 @@ it('waits for the configuration receipt even when the requested settings are alr
   );
   expect(result.current.turn.history.data?.turnClock).toBe(4n);
   expect(result.current.turn.draft).toBe('next');
+  expect(result.current.turn.items).toEqual([]);
   expect(result.current.turn.busy).toBe(false);
   expect(sessionStorage.getItem(controlKey)).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
@@ -350,6 +351,7 @@ it('retains a configuration ID when the failure notice arrives without its termi
   });
   const result = composer();
   await act(() => vi.advanceTimersByTimeAsync(10));
+  act(() => result.current.turn.setDraft('keep this draft'));
   await act(() => result.current.turn.submitControl(config));
   const { messageId } = send.mock.calls[0][0];
   await act(() => vi.advanceTimersByTimeAsync(10));
@@ -368,6 +370,8 @@ it('retains a configuration ID when the failure notice arrives without its termi
     code: 'agentcore.turn_failed',
     notice: 'Stopped',
   });
+  expect(result.current.turn.draft).toBe('keep this draft');
+  expect(result.current.turn.items.filter(({ content }) => content.case !== 'failureNotice')).toEqual([]);
   expect(sessionStorage.getItem(controlKey)).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
 });

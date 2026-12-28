@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -77,7 +78,6 @@ type runnerTxProbe struct {
 
 type compactStopCase struct {
 	name          string
-	dispatched    bool
 	completedHead bool
 	failClose     bool
 	failSeal      bool
@@ -188,19 +188,19 @@ func (p *singleShotEvalFaultProxy) shouldInject(args []string) bool {
 
 // Let the handoff seal pass without a stop, then use the direct connection
 // to stop the owner before forwarding the lease release to Redis.
-func (p *singleShotEvalFaultProxy) stopAfterSealLocked(t *testing.T, commandID string, stop func() error) {
+func (p *singleShotEvalFaultProxy) stopAfterSealLocked(t *testing.T, stop func() error) {
 	t.Helper()
-	var sealedRaw string
+	var sealed bool
 	p.onHandoff = func(args []string) {
-		if len(args) == 4 && args[1] == commandID && args[3] == "true" {
-			sealedRaw = args[2]
+		if len(args) == 4 && args[1] == "" && args[2] == "" && args[3] == "true" {
+			sealed = true
 		}
 		if len(args) != 5 || args[1] != "false" {
 			return
 		}
 		p.onHandoff = nil
-		if sealedRaw == "" || args[3] != commandID || args[4] != sealedRaw {
-			t.Error("expected the same compact delivery at seal and relinquish")
+		if !sealed || args[3] != "" || args[4] != "" {
+			t.Error("expected no compact command delivery at seal and relinquish")
 		}
 		if err := stop(); err != nil {
 			t.Errorf("stop before relinquish: %v", err)
@@ -562,7 +562,7 @@ func seedEnabledProvider(
 ) {
 	t.Helper()
 	now := time.Now().UTC()
-	modelsJSON := `[{"id":"` + modelID + `"}]`
+	modelsJSON := `[{"id":"` + modelID + `","context_window":256000}]`
 	if err := pool.WithinTenantTx(t.Context(), tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		_, err := st.CreateProvider(txCtx, tx, store.ProviderRecord{
 			ID:          providerID,
@@ -833,7 +833,7 @@ func TestRunnerStreamSequenceAcrossFollowUpAndTakeover(t *testing.T) {
 		}
 	}
 
-	// Part 2: Standalone Compact(resume=true) summarizes and completes resumed inference cleanly.
+	// Part 2: Only the resumed inference dispatches a model request.
 	kComp := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	seedEnabledProvider(t, pools.App, st, kComp.TenantID, settings.ProviderID, llm.ProtocolResponses, "gpt-test", `{"base_url":"https://example.invalid/v1","default_model":"gpt-test"}`)
 	seedSessionCommits(t, pools.Worker, st, kComp, false,
@@ -856,20 +856,47 @@ func TestRunnerStreamSequenceAcrossFollowUpAndTakeover(t *testing.T) {
 	compProfile.Compaction = llm.CompactionStrategy{Mode: llm.CompactionStrategyAuto}
 	compModels := &hookedModelResolver{
 		profile: compProfile,
-		onCall: func(_ context.Context, call int, _ llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
-			if call == 0 {
-				// Summary call for manual Compact.
-				_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "summary text"}})
-				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
-			}
-			_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "resumed answer"}})
-			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
+		onCall: func(_ context.Context, _ int, _ llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
+			emitErr := onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "resumed answer"}})
+			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, emitErr
 		},
 	}
 	runRunnerToCompletion(t, pools.Worker, st, compModels, turns, kComp)
 	_, compRes := readAllStreamEvents(t, turns, kComp, "cmd-compact-resume")
-	if compRes == nil || compRes.Code != "" || compModels.streams != 2 {
-		t.Fatalf("standalone Compact(resume=true): res=%+v streams=%d, want empty Code & streams=2", compRes, compModels.streams)
+	if compRes == nil || compRes.Code != "" || compRes.Clock != 2 || compModels.streams != 1 {
+		t.Fatalf("standalone Compact(resume=true): res=%+v streams=%d, want one resumed request", compRes, compModels.streams)
+	}
+	if err = pools.Worker.WithinTenantRead(ctx, kComp.TenantID, func(rCtx context.Context, r db.Reader) error {
+		cp, found, cpErr := st.GetLatestCommitByType(rCtx, r, store.GetLatestCommitByTypeParams{
+			TenantID: kComp.TenantID, SessionID: kComp.SessionID, CommitType: domain.CommitTypeCompactionPoint,
+		})
+		if cpErr != nil || !found {
+			return errors.New("missing local compaction checkpoint")
+		}
+		if hp, ok := cp.Payload.(domain.CompactionHandoffPayload); !ok || hp.Prefix == nil || hp.Summary != "" {
+			t.Errorf("unexpected compaction payload: %+v", cp.Payload)
+		}
+		group, gErr := st.GetCommitExact(rCtx, r, store.GetCommitExactParams{
+			TenantID: kComp.TenantID, SessionID: kComp.SessionID, CommitIndex: cp.CommitIndex,
+		})
+		if gErr != nil {
+			return gErr
+		}
+		var sawResume bool
+		for _, rec := range group {
+			if rec.CommitType == domain.CommitTypeLogProviderRequest {
+				t.Errorf("local Compact wrote unexpected provider request log: %+v", rec)
+			}
+			if rp, ok := rec.Payload.(domain.ResumePayload); ok && rp.Reason == domain.ResumeReasonUserRequest {
+				sawResume = true
+			}
+		}
+		if !sawResume {
+			t.Errorf("missing user-request Resume in local Compact group: %+v", group)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	// Part 3a (Runner low-level invariant): Given an already-admitted mid-stream follow-up under a
@@ -1940,14 +1967,12 @@ func admitRunnerInputWith(t *testing.T, turns *store.TurnStore, id, text string,
 func TestRunnerStopDuringQueuedCompact(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []compactStopCase{
-		{name: "Streaming", dispatched: true},
-		{name: "StreamingAfterCompletedHead", dispatched: true, completedHead: true},
-		{name: "HandoffAfterFailedClose", dispatched: true, completedHead: true, failClose: true},
-		{name: "HandoffAfterFailedSealForClose", dispatched: true, completedHead: true, failSeal: true},
-		{name: "StopAfterConsumeBeforeRefresh", dispatched: true, afterConsume: true},
-		{name: "StopAfterJoinBeforeRefresh", dispatched: true, afterJoin: true},
-		{name: "StopBeforeRejectionReceipt", dispatched: true, reject: true},
 		{name: "Binding"},
+		{name: "HandoffAfterFailedClose", completedHead: true, failClose: true},
+		{name: "HandoffAfterFailedSealForClose", completedHead: true, failSeal: true},
+		{name: "StopAfterConsumeBeforeRefresh", afterConsume: true},
+		{name: "StopAfterJoinBeforeRefresh", afterJoin: true},
+		{name: "StopBeforeRejectionReceipt", reject: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) { testStopDuringQueuedCompact(t, tc) })
 	}
@@ -1979,27 +2004,72 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 		})
 		return err
 	}
-	// Complete one exchange so the manual summary has real history to compact.
+	// Complete one exchange so local compaction has closed history to replace.
 	provider := llm.NewProviderID()
 	seedEnabledProvider(t, pools.App, st, tenant, provider, llm.ProtocolResponses, "gpt-test", `{"base_url":"https://example.invalid/v1","default_model":"gpt-test"}`)
 	if err := submit(uuid.NewV7().String(), 0, &op.InputCommand{Text: "prior question", ProviderID: provider}); err != nil {
 		t.Fatal(err)
 	}
 	runRunnerToCompletion(t, pools.Worker, st, &hookedModelResolver{profile: defaultTestProfile()}, turns, key)
+	ownerClock, stopHead := int64(2), int64(4)
+	if tc.reject {
+		// Pre-compact the prior exchange so the queued Compact has no fresh closed history.
+		if err := submit(uuid.NewV7().String(), 1, &op.CompactCommand{Resume: false}); err != nil {
+			t.Fatal(err)
+		}
+		runRunnerToCompletion(t, pools.Worker, st, &hookedModelResolver{profile: defaultTestProfile()}, turns, key)
+		ownerClock, stopHead = 3, 5
+	}
 	owner, compact, next := uuid.NewV7().String(), uuid.NewV7().String(), uuid.NewV7().String()
-	if err := submit(owner, 1, &op.InputCommand{Text: "new question"}); err != nil {
+	if err := submit(owner, ownerClock-1, &op.InputCommand{Text: "new question"}); err != nil {
 		t.Fatal(err)
 	}
-	stopHead, wantBinds := int64(4), 2
+	stopBind := 1
 	if tc.completedHead {
-		stopHead++
-		wantBinds++
+		// Config already completed the owner. Stop must not append a second
+		// terminal group for a local Compact that has not committed.
+		stopBind++
 	}
 	if tc.afterJoin {
-		stopHead++ // The summary and resume were committed before the stop.
+		stopHead++ // The handoff checkpoint and resume were committed before the stop.
 	}
+	configID := uuid.NewV7().String()
+	var configGroup []domain.CommitRecord
 	stops := make(chan store.TurnSnapshot, 1)
 	stop := func() error {
+		if tc.completedHead {
+			if err := pools.Worker.WithinTenantRead(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+				session, err := st.GetSession(rCtx, r, tenant, sid)
+				if err != nil {
+					return err
+				}
+				if session.HeadCommitIndex != stopHead {
+					return errors.New("unexpected head before late stop")
+				}
+				group, err := st.GetCommitExact(rCtx, r, store.GetCommitExactParams{
+					TenantID: tenant, SessionID: sid, CommitIndex: session.HeadCommitIndex, ExpectedRevertClock: &session.RevertClock,
+				})
+				if err != nil {
+					return err
+				}
+				source := domain.ControlSourceID(configID)
+				if len(group) < 2 || group[0].SourceEventID != source {
+					return errors.New("missing config group before stop")
+				}
+				settings, configured := group[0].Payload.(domain.LlmSettingsSnapshotPayload)
+				last := group[len(group)-1]
+				terminal, cancelled := last.Payload.(domain.CompletedFailurePayload)
+				if !configured || settings.ServiceTier != llm.ServiceTierDefault || !cancelled ||
+					!strings.HasPrefix(last.SourceEventID, source+":") || terminal.Kind != domain.FailureKindCancelled ||
+					terminal.AbortReason != domain.AbortReasonCancelled || terminal.StopCommandID != "" || terminal.CancelID != "" {
+					return errors.New("expected a cancellation owned by the config command")
+				}
+				configGroup = group
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
 		if err := chat.StopTurn(ctx, tenant, actor, conversation, owner, nil); err != nil {
 			return err
 		}
@@ -2018,7 +2088,7 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 			// Consume puts the code in ARGV[12], after the exact delivery
 			// and result clock. The notice and system digest follow it.
 			if len(argv) < 13 || keys[0] != stateKey || keys[4] != stateKey+":receipt:"+compact ||
-				argv[5] != string(store.ScopeClient) || argv[6] != compact || argv[11] != llm.CodeUpstreamFailed {
+				argv[5] != string(store.ScopeClient) || argv[6] != compact || argv[11] != public.CodeInvalidInput {
 				return false
 			}
 			rejectedRaw = argv[4]
@@ -2036,64 +2106,54 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 			// The input is acknowledged. Its first binding yields to queued commands.
 			if tc.completedHead {
 				// Switching without resuming completes the current work before Compact runs.
-				if err := submit(uuid.NewV7().String(), 2, &op.ConfigCommand{ServiceTier: new(llm.ServiceTierDefault)}); err != nil {
+				if err := submit(configID, ownerClock, &op.ConfigCommand{ServiceTier: new(llm.ServiceTierDefault)}); err != nil {
 					return err
 				}
 			}
-			if err := submit(compact, 2, &op.CompactCommand{Resume: !tc.afterConsume}); err != nil {
+			if err := submit(compact, ownerClock, &op.CompactCommand{Resume: tc.afterJoin}); err != nil {
 				return err
 			}
-			return submit(next, 2, &op.ProgressCommand{Text: "still pending"})
-		case 1:
-			if !tc.dispatched {
-				return stop()
+			return submit(next, ownerClock, &op.ProgressCommand{Text: "still pending"})
+		case stopBind:
+			if tc.afterConsume || tc.afterJoin {
+				proxy.mu.Lock()
+				proxy.onRefresh = func() {
+					page, err := turns.Read(ctx, key, compact, "")
+					if tc.afterJoin {
+						if err != nil || page.StreamID != owner || page.Result != nil {
+							t.Errorf("expected a joined, unsettled stream before refresh: %+v, %v", page, err)
+						}
+						proxy.stopAfterSealLocked(t, stop)
+						return
+					}
+					if err != nil || page.Result == nil || *page.Result != (store.TurnResult{}) {
+						t.Errorf("expected successful receipt before StopTurn: %+v, %v", page.Result, err)
+					}
+					if err := stop(); err != nil {
+						t.Errorf("stop after consumption: %v", err)
+					}
+				}
+				proxy.mu.Unlock()
+				return nil
 			}
+			if tc.reject {
+				return nil
+			}
+			if tc.failSeal {
+				stateKey, err := turns.StateKey(key)
+				if err != nil {
+					return err
+				}
+				// SealForClose takes four keys, the token, command ID, raw delivery and handoff flag.
+				proxy.ArmTargetEval(stateKey, 11, "")
+			}
+			return stop()
 		}
 		return nil
 	}
-	models.onCall = func(streamCtx context.Context, call int, req llm.StreamRequest, emit func(llm.StreamEvent) error) (llm.StreamResult, error) {
-		if !tc.dispatched || call != 0 || len(req.Tools) != 0 {
-			t.Errorf("unexpected model dispatch: call=%d tools=%d", call, len(req.Tools))
-			return llm.StreamResult{}, &llm.ProtocolError{StatusCode: http.StatusBadRequest}
-		}
-		if tc.reject {
-			return llm.StreamResult{}, &llm.ProtocolError{StatusCode: http.StatusBadRequest}
-		}
-		if tc.afterConsume || tc.afterJoin {
-			proxy.mu.Lock()
-			proxy.onRefresh = func() {
-				page, err := turns.Read(ctx, key, compact, "")
-				if tc.afterJoin {
-					if err != nil || page.StreamID != owner || page.Result != nil {
-						t.Errorf("expected a joined, unsettled stream before refresh: %+v, %v", page, err)
-					}
-					proxy.stopAfterSealLocked(t, "control:"+compact, stop)
-					return
-				}
-				if err != nil || page.Result == nil || *page.Result != (store.TurnResult{}) {
-					t.Errorf("expected successful receipt before StopTurn: %+v, %v", page.Result, err)
-				}
-				if err := stop(); err != nil {
-					t.Errorf("stop after consumption: %v", err)
-				}
-			}
-			proxy.mu.Unlock()
-			err := emit(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "summary text"}})
-			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, err
-		}
-		if tc.failSeal {
-			stateKey, err := turns.StateKey(key)
-			if err != nil {
-				return llm.StreamResult{}, err
-			}
-			// SealForClose takes four keys, the token, command, delivery and handoff flag.
-			proxy.ArmTargetEval(stateKey, 11, "control:"+compact)
-		}
-		if err := stop(); err != nil {
-			return llm.StreamResult{}, err
-		}
-		<-streamCtx.Done()
-		return llm.StreamResult{}, streamCtx.Err()
+	models.onCall = func(_ context.Context, call int, req llm.StreamRequest, _ func(llm.StreamEvent) error) (llm.StreamResult, error) {
+		t.Errorf("unexpected model stream during local Compact: call=%d tools=%d", call, len(req.Tools))
+		return llm.StreamResult{}, &llm.ProtocolError{StatusCode: http.StatusBadRequest}
 	}
 	runOne := func() {
 		t.Helper()
@@ -2104,10 +2164,10 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 		runUntilCompactWake(t, pools.Worker, st, models, workerTurns, key, domain.WakeupReasonHandoff)
 		view, err := turns.Inspect(ctx, key)
 		if err != nil || view.Running || view.MessageID != owner || view.Cancel == nil || view.Cancel.CommandID != "" ||
-			len(view.Pending) != 1 || view.Pending[0].MessageID != next || view.Pending[0].ExpectedTurnClock != 2 {
+			len(view.Pending) != 1 || view.Pending[0].MessageID != next || view.Pending[0].ExpectedTurnClock != ownerClock {
 			t.Fatalf("unexpected cancellation after join and handoff: %+v, %v", view, err)
 		}
-		checkRecoveryHead(t, pools.Worker, st, key, 2, stopHead-1, true)
+		checkRecoveryHead(t, pools.Worker, st, key, ownerClock, stopHead-1, true)
 	}
 	if tc.failClose || tc.failSeal {
 		tx := &runnerTxProbe{TenantTransactor: pools.Worker, beforeTx: func() error {
@@ -2118,12 +2178,12 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 		}}
 		runUntilCompactWake(t, tx, st, models, workerTurns, key, domain.WakeupReasonHandoff)
 		claim, err := turns.ClaimDueRecovery(ctx, key, store.RecoveryClaimOptions{})
-		if err != nil || claim.Claim == nil || claim.Claim.Cancel == nil || claim.Claim.Cancel.CommandID != "control:"+compact {
-			t.Fatalf("missing interrupted command in recovery claim: %+v, %v", claim.Claim, err)
+		if err != nil || claim.Claim == nil || claim.Claim.Cancel == nil || claim.Claim.Cancel.CommandID != "" || claim.Claim.Cancel.TargetMessageID != owner {
+			t.Fatalf("unexpected cancel binding in recovery claim: %+v, %v", claim.Claim, err)
 		}
 		snap, err := watchdog.NewSessionInspector(pools.Worker, turns)(ctx, *claim.Claim)
-		if err != nil || snap.StopPersisted || !snap.Session.TurnOpen || snap.Session.TurnClock != 2 || snap.Session.HeadCommitIndex != stopHead-1 {
-			t.Fatalf("watchdog closed an unsettled command: %+v, %v", snap, err)
+		if err != nil || snap.StopPersisted || !snap.Session.TurnOpen || snap.Session.TurnClock != ownerClock || snap.Session.HeadCommitIndex != stopHead {
+			t.Fatalf("watchdog closed an unsettled turn: %+v, %v", snap, err)
 		}
 		if applied, err := turns.ApplyRecoveryClaim(ctx, *claim.Claim, store.RecoveryDecision{Action: store.RecoveryActionWake}); err != nil || !applied.Wake {
 			t.Fatalf("wake after failed close: %+v, %v", applied, err)
@@ -2135,7 +2195,7 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 			if len(stops) != 0 {
 				view, err := turns.Inspect(ctx, key)
 				if err != nil || view.Cancel == nil || view.Cancel.CommandID != "" {
-					t.Errorf("consumed summary bound at seal: %+v, %v", view.Cancel, err)
+					t.Errorf("consumed compact bound at seal: %+v, %v", view.Cancel, err)
 				}
 				checked = true
 			}
@@ -2158,8 +2218,8 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 		t.Fatal("StopTurn was not accepted")
 	}
 	if accepted.MessageID != owner || accepted.Scope != store.ScopeClient || accepted.Phase != "compacting" ||
-		accepted.Cancel == nil || accepted.Cancel.StopID == "" || accepted.Cancel.TargetMessageID != owner {
-		t.Fatalf("stop was not accepted for the active owner during Compact: %+v", accepted)
+		accepted.Cancel == nil || accepted.Cancel.StopID == "" || accepted.Cancel.TargetMessageID != owner || accepted.Cancel.CommandID != "" {
+		t.Fatalf("stop was not accepted cleanly for the active owner during Compact: %+v", accepted)
 	}
 	if tc.afterConsume || tc.afterJoin {
 		if len(accepted.Pending) != 1 || accepted.Pending[0].MessageID != next {
@@ -2189,21 +2249,21 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 	assertPending(accepted.Pending)
 	events, result := readAllStreamEvents(t, turns, key, owner)
 	if tc.afterConsume {
-		if len(events) != 0 || result == nil || result.Clock != 2 || result.Code != "" {
+		if len(events) != 0 || result == nil || result.Clock != ownerClock || result.Code != "" {
 			t.Fatalf("completed owner: events=%v result=%+v", events, result)
 		}
-		checkRecoveryHead(t, pools.Worker, st, key, 2, stopHead, false)
+		checkRecoveryHead(t, pools.Worker, st, key, ownerClock, stopHead, false)
 		assertNoRunnerFailure(t, pools.Worker, st, key, "consumed compact")
 		if err := pools.Worker.WithinTenantRead(ctx, tenant, func(ctx context.Context, r db.Reader) error {
 			group, err := st.GetCommitExact(ctx, r, store.GetCommitExactParams{TenantID: tenant, SessionID: sid, CommitIndex: stopHead})
 			if err != nil {
 				return err
 			}
-			if len(group) != 3 || group[0].SourceEventID != "control:"+compact || group[1].CommitType != domain.CommitTypeCompletedSuccess {
-				return errors.New("missing successful compact decision")
+			if len(group) != 2 || group[0].SourceEventID != domain.ControlSourceID(compact) || group[1].CommitType != domain.CommitTypeCompletedSuccess {
+				return errors.New("missing successful local compact decision")
 			}
-			if point, ok := group[0].Payload.(domain.CompactionSummaryPayload); !ok || point.Summary != "summary text" {
-				return errors.New("missing committed summary")
+			if point, ok := group[0].Payload.(domain.CompactionHandoffPayload); !ok || point.Prefix == nil || point.Summary != "" {
+				return errors.New("missing committed local handoff")
 			}
 			return nil
 		}); err != nil {
@@ -2211,36 +2271,24 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 		}
 		runOne()
 		assertPending(nil)
-		checkRecoveryHead(t, pools.Worker, st, key, 3, stopHead+1, false)
+		checkRecoveryHead(t, pools.Worker, st, key, ownerClock+1, stopHead+1, false)
 		if _, progress := readAllStreamEvents(t, turns, key, next); progress == nil || progress.Code != "" {
 			t.Fatalf("pending progress failed: %+v", progress)
 		}
 		events, result = readAllStreamEvents(t, turns, key, compact)
-		if len(events) != 0 || result == nil || *result != (store.TurnResult{}) || models.streams != 1 {
-			t.Fatalf("lost successful compact: events=%v receipt=%+v calls=%d", events, result, models.streams)
+		if len(events) != 0 || result == nil || *result != (store.TurnResult{}) || models.streams != 0 || models.binds != stopBind+1 {
+			t.Fatalf("lost successful compact: events=%v receipt=%+v calls=%d binds=%d", events, result, models.streams, models.binds)
 		}
 		return
 	}
-	if len(events) != 0 || result == nil || result.Clock != 2 || result.Code != apperr.CodeRPCCanceled {
+	if len(events) != 0 || result == nil || result.Clock != ownerClock || result.Code != apperr.CodeRPCCanceled {
 		t.Fatalf("owner: events=%v result=%+v", events, result)
 	}
-	checkRecoveryHead(t, pools.Worker, st, key, 2, stopHead, false)
+	checkRecoveryHead(t, pools.Worker, st, key, ownerClock, stopHead, false)
 	if err := db.WithinTenantReadOpts(ctx, pools.Worker, tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
 		session, err := st.GetSession(ctx, r, tenant, sid)
 		if err != nil {
 			return err
-		}
-		prior, err := st.GetStateAt(ctx, r, store.GetStateAtParams{
-			TenantID: tenant, SessionID: sid, UpToCommitIndex: new(stopHead - 1), ExpectedRevertClock: &session.RevertClock,
-		})
-		if err != nil {
-			return err
-		}
-		if turncontrol.Completed(prior.AtSafePoint()) != tc.completedHead {
-			t.Errorf("state before cancellation: %s, want completed=%t", prior.Stage, tc.completedHead)
-		}
-		if tc.afterJoin && prior.AtSafePoint().Stage != domain.StateStageResuming {
-			t.Errorf("joined summary was not resuming: %s", prior.Stage)
 		}
 		state, err := turncontrol.StateAtHead(ctx, st, r, session)
 		if err != nil {
@@ -2250,10 +2298,31 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 		if err != nil {
 			return err
 		}
-		wantID := accepted.Cancel.StopID
-		if tc.dispatched && !tc.afterJoin {
-			wantID = "control:" + compact
+		if tc.completedHead {
+			if found || state.Stage != domain.StateStageCompletedFailure || !state.FailureCancelled || session.HeadCommitIndex != stopHead {
+				t.Fatalf("late stop altered config terminal state: stage=%s cancelled=%t head=%d wantHead=%d stop=%+v", state.Stage, state.FailureCancelled, session.HeadCommitIndex, stopHead, record)
+			}
+			after, readErr := st.GetCommitExact(ctx, r, store.GetCommitExactParams{
+				TenantID: tenant, SessionID: sid, CommitIndex: stopHead, ExpectedRevertClock: &session.RevertClock,
+			})
+			if readErr != nil {
+				return readErr
+			}
+			if len(configGroup) == 0 || !reflect.DeepEqual(after, configGroup) {
+				t.Fatalf("late stop changed config terminal group: after=%+v before=%+v", after, configGroup)
+			}
+			return nil
 		}
+		prior, err := st.GetStateAt(ctx, r, store.GetStateAtParams{
+			TenantID: tenant, SessionID: sid, UpToCommitIndex: new(stopHead - 1), ExpectedRevertClock: &session.RevertClock,
+		})
+		if err != nil {
+			return err
+		}
+		if turncontrol.Completed(prior.AtSafePoint()) || tc.afterJoin && prior.AtSafePoint().Stage != domain.StateStageResuming {
+			t.Errorf("unexpected state before cancellation: %s, joined=%t", prior.Stage, tc.afterJoin)
+		}
+		wantID := accepted.Cancel.StopID
 		if !found || record.CommitIndex != stopHead || record.SourceEventID != "stop:Completed.Failure:"+wantID {
 			t.Fatalf("expected stop %q at %d, got %+v", wantID, stopHead, record)
 		}
@@ -2265,38 +2334,79 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !tc.dispatched {
-		if models.streams != 0 {
-			t.Fatalf("cancelled binding dispatched %d requests", models.streams)
+	if tc.afterJoin {
+		events, result = readAllStreamEvents(t, turns, key, compact)
+		if len(events) != 0 || result == nil || result.Code != apperr.CodeRPCCanceled || result.Clock != ownerClock || models.streams != 0 || models.binds != stopBind+1 {
+			t.Fatalf("joined Compact replay: events=%v result=%+v streams=%d binds=%d", events, result, models.streams, models.binds)
+		}
+		checkRecoveryHead(t, pools.Worker, st, key, ownerClock, stopHead, false)
+		runOne()
+		assertPending(nil)
+		events, result = readAllStreamEvents(t, turns, key, next)
+		if len(events) != 0 || result == nil || result.Code != "" || models.streams != 0 {
+			t.Fatalf("next control: events=%v result=%+v streams=%d", events, result, models.streams)
+		}
+		checkRecoveryHead(t, pools.Worker, st, key, ownerClock+1, stopHead+1, false)
+		if err := pools.Worker.WithinTenantRead(ctx, tenant, func(ctx context.Context, r db.Reader) error {
+			note, found, err := st.FindInput(ctx, r, tenant, sid, "progress:"+next)
+			if err == nil && (!found || note.CommitIndex != stopHead+1 || note.Payload != (domain.ProgressNotePayload{Message: "still pending"})) {
+				t.Errorf("missing independent progress commit: %+v", note)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
 		return
 	}
 
-	// A joined command already observes the owner. Only a pending command
-	// needs a separate lease to restore its cancelled receipt.
-	var compactClock int64
-	if tc.afterJoin {
-		compactClock = 2
-	} else {
-		runOne()
-		assertPending(accepted.Pending[1:])
-	}
+	// Uncommitted or rejected Compact is never attributed to the owner's stop.
+	// It runs independently on the next lease and advances the turn clock.
+	runOne()
+	assertPending(accepted.Pending[1:])
 	events, result = readAllStreamEvents(t, turns, key, compact)
-	if len(events) != 0 || result == nil || result.Code != apperr.CodeRPCCanceled || result.Clock != compactClock || models.streams != 1 || models.binds != wantBinds {
-		t.Fatalf("Compact replay: events=%v result=%+v streams=%d binds=%d", events, result, models.streams, models.binds)
+	wantCompactCode := ""
+	if tc.reject {
+		wantCompactCode = public.CodeInvalidInput
 	}
-	checkRecoveryHead(t, pools.Worker, st, key, 2, stopHead, false)
+	if len(events) != 0 || result == nil || result.Code != wantCompactCode || result.Clock != 0 || models.streams != 0 || models.binds != stopBind+2 {
+		t.Fatalf("Compact replay: events=%v result=%+v wantCode=%q streams=%d binds=%d", events, result, wantCompactCode, models.streams, models.binds)
+	}
+	checkRecoveryHead(t, pools.Worker, st, key, ownerClock+1, stopHead+1, false)
+	if err := pools.Worker.WithinTenantRead(ctx, tenant, func(ctx context.Context, r db.Reader) error {
+		group, err := st.GetCommitExact(ctx, r, store.GetCommitExactParams{TenantID: tenant, SessionID: sid, CommitIndex: stopHead + 1})
+		if err != nil {
+			return err
+		}
+		if tc.reject {
+			if len(group) != 1 || group[0].SourceEventID != domain.ControlSourceID(compact) {
+				return errors.New("missing standalone compact rejection commit")
+			}
+			if diag, ok := group[0].Payload.(domain.DiagnosticLogPayload); !ok || diag.Code != public.CodeInvalidInput {
+				t.Errorf("unexpected compact rejection payload: %+v", group[0].Payload)
+			}
+			return nil
+		}
+		if len(group) != 2 || group[0].SourceEventID != domain.ControlSourceID(compact) || group[1].CommitType != domain.CommitTypeCompletedSuccess {
+			return errors.New("missing standalone local compact commit")
+		}
+		if point, ok := group[0].Payload.(domain.CompactionHandoffPayload); !ok || point.Prefix == nil || point.Summary != "" {
+			t.Errorf("unexpected standalone local compact payload: %+v", group[0].Payload)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	runOne()
 	assertPending(nil)
 	events, result = readAllStreamEvents(t, turns, key, next)
-	if len(events) != 0 || result == nil || result.Code != "" || models.streams != 1 {
-		t.Fatalf("next control: events=%v result=%+v streams=%d", events, result, models.streams)
+	if len(events) != 0 || result == nil || result.Code != public.CodeClockConflict || models.streams != 0 {
+		t.Fatalf("stale progress control: events=%v result=%+v streams=%d, want %s", events, result, models.streams, public.CodeClockConflict)
 	}
-	checkRecoveryHead(t, pools.Worker, st, key, 3, stopHead+1, false)
+	checkRecoveryHead(t, pools.Worker, st, key, ownerClock+1, stopHead+1, false)
 	if err := pools.Worker.WithinTenantRead(ctx, tenant, func(ctx context.Context, r db.Reader) error {
 		note, found, err := st.FindInput(ctx, r, tenant, sid, "progress:"+next)
-		if err == nil && (!found || note.CommitIndex != stopHead+1 || note.Payload != (domain.ProgressNotePayload{Message: "still pending"})) {
-			t.Errorf("missing independent progress commit: %+v", note)
+		if err == nil && found {
+			t.Errorf("stale progress unexpectedly committed: %+v", note)
 		}
 		return err
 	}); err != nil {
@@ -2345,26 +2455,48 @@ func TestRunnerRecoversCommittedCompactAfterLateStop(t *testing.T) {
 	tx := &runnerTxProbe{TenantTransactor: pools.Worker}
 	tx.onAfterTx = func() {
 		switch tx.attempts.Load() {
-		case 2: // Summary committed, but the command still owns the queue head.
+		case 2: // Local handoff committed, but the command still owns the queue head.
 			if err := turns.Cancel(ctx, key, cmd.MessageID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
 				t.Errorf("late stop: %v", err)
 			}
 		case 3: // Lose the lease after the close transaction, before Finish.
 			view, err := turns.Inspect(ctx, key)
-			if err != nil || view.Cancel == nil || view.Cancel.CommandID != domain.ControlSourceID(cmd.MessageID) {
-				t.Errorf("stop not bound to the compact command: %+v, %v", view.Cancel, err)
+			if err != nil || view.Cancel == nil || view.Cancel.CommandID != "" ||
+				view.Cancel.TargetScope != store.ScopeClient || view.Cancel.TargetMessageID != cmd.MessageID {
+				t.Errorf("unexpected cancel binding on late stop: %+v, %v", view.Cancel, err)
 			}
 			deleteSessionLease(ctx, t, client, turns, key)
 		}
 	}
-	model := &hookedModelResolver{profile: defaultTestProfile()}
+	model := &hookedModelResolver{
+		profile: defaultTestProfile(),
+		onCall: func(_ context.Context, call int, _ llm.StreamRequest, _ func(llm.StreamEvent) error) (llm.StreamResult, error) {
+			t.Errorf("unexpected model stream during local Compact: call=%d", call)
+			return llm.StreamResult{}, &llm.ProtocolError{StatusCode: http.StatusBadRequest}
+		},
+	}
 	runRunnerToCompletion(t, tx, st, model, turns, key)
 	events, receipt := readAllStreamEvents(t, turns, key, cmd.MessageID)
-	if model.streams != 1 || tx.attempts.Load() != 4 || len(events) != 0 || receipt == nil || *receipt != (store.TurnResult{}) {
+	if model.streams != 0 || tx.attempts.Load() != 4 || len(events) != 0 || receipt == nil || *receipt != (store.TurnResult{}) {
 		t.Fatalf("recovered compact: streams=%d transactions=%d events=%v receipt=%+v", model.streams, tx.attempts.Load(), events, receipt)
 	}
 	checkRecoveryHead(t, pools.Worker, st, key, 2, 3, false)
 	assertNoRunnerFailure(t, pools.Worker, st, key, "committed compact")
+	if err := pools.Worker.WithinTenantRead(ctx, key.TenantID, func(rCtx context.Context, r db.Reader) error {
+		group, err := st.GetCommitExact(rCtx, r, store.GetCommitExactParams{TenantID: key.TenantID, SessionID: key.SessionID, CommitIndex: 3})
+		if err != nil {
+			return err
+		}
+		if len(group) != 2 || group[0].SourceEventID != domain.ControlSourceID(cmd.MessageID) || group[1].CommitType != domain.CommitTypeCompletedSuccess {
+			return errors.New("missing committed local compact group")
+		}
+		if point, ok := group[0].Payload.(domain.CompactionHandoffPayload); !ok || point.Prefix == nil || point.Summary != "" {
+			t.Errorf("unexpected committed local handoff: %+v", group[0].Payload)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRunnerReplaysStandaloneCompactRejection(t *testing.T) {
@@ -2375,13 +2507,23 @@ func TestRunnerReplaysStandaloneCompactRejection(t *testing.T) {
 	turns := store.NewTurnStore(client)
 	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	seedPriorTurnWithResumingUserRequest(t, pools.App, pools.Worker, st, key, "prior")
-	cmd := store.TurnControl{MessageID: "compact", ExpectedTurnClock: 1, Payload: `{"command":{"kind":"compact","resume":false}}`}
+	model := &hookedModelResolver{
+		profile: defaultTestProfile(),
+		onCall: func(_ context.Context, call int, _ llm.StreamRequest, _ func(llm.StreamEvent) error) (llm.StreamResult, error) {
+			t.Errorf("unexpected model stream during local Compact: call=%d", call)
+			return llm.StreamResult{}, &llm.ProtocolError{StatusCode: http.StatusBadRequest}
+		},
+	}
+	// Run one real local Compact so the second Compact genuinely rejects with no new history.
+	if queued, err := turns.AdmitControl(ctx, key, "", store.TurnControl{
+		MessageID: "compact-seed", ExpectedTurnClock: 1, Payload: `{"command":{"kind":"compact","resume":false}}`,
+	}); err != nil || !queued {
+		t.Fatalf("admit seed compact: queued=%t err=%v", queued, err)
+	}
+	runRunnerToCompletion(t, pools.Worker, st, model, turns, key)
+	cmd := store.TurnControl{MessageID: "compact", ExpectedTurnClock: 2, Payload: `{"command":{"kind":"compact","resume":false}}`}
 	if queued, err := turns.AdmitControl(ctx, key, "", cmd); err != nil || !queued {
 		t.Fatalf("admit compact: queued=%t err=%v", queued, err)
-	}
-	model := &hookedModelResolver{profile: defaultTestProfile()}
-	model.onCall = func(context.Context, int, llm.StreamRequest, func(llm.StreamEvent) error) (llm.StreamResult, error) {
-		return llm.StreamResult{}, &llm.ProtocolError{StatusCode: http.StatusBadRequest}
 	}
 	// Lose the lease after the rejection and close commit, before Redis Finish.
 	tx := &runnerTxProbe{TenantTransactor: pools.Worker}
@@ -2392,21 +2534,27 @@ func TestRunnerReplaysStandaloneCompactRejection(t *testing.T) {
 	}
 	runRunnerToCompletion(t, tx, st, model, turns, key)
 	events, receipt := readAllStreamEvents(t, turns, key, cmd.MessageID)
-	if model.streams != 1 || tx.attempts.Load() != 3 || len(events) != 0 || receipt == nil || receipt.Code != llm.CodeUpstreamFailed {
+	if model.streams != 0 || tx.attempts.Load() != 3 || len(events) != 0 || receipt == nil || receipt.Code != public.CodeInvalidInput {
 		t.Fatalf("replayed rejection: streams=%d transactions=%d events=%v receipt=%+v", model.streams, tx.attempts.Load(), events, receipt)
 	}
-	checkRecoveryHead(t, pools.Worker, st, key, 2, 5, false)
+	checkRecoveryHead(t, pools.Worker, st, key, 3, 6, false)
 	assertNoRunnerFailure(t, pools.Worker, st, key, "standalone compact")
 	if err := pools.Worker.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
-		record, found, err := st.FindInput(ctx, r, key.TenantID, key.SessionID, "control:"+cmd.MessageID)
+		record, found, err := st.FindInput(ctx, r, key.TenantID, key.SessionID, domain.ControlSourceID(cmd.MessageID))
 		if err != nil {
 			return err
 		}
-		if !found || record == nil {
+		if !found || record == nil || record.CommitIndex != 6 {
 			return errors.New("missing compact decision")
 		}
 		if diag, ok := record.Payload.(domain.DiagnosticLogPayload); !ok || diag.Code != receipt.Code {
 			t.Errorf("unexpected compact decision: %+v", record)
+		}
+		cp, foundCP, err := st.GetLatestCommitByType(ctx, r, store.GetLatestCommitByTypeParams{
+			TenantID: key.TenantID, SessionID: key.SessionID, CommitType: domain.CommitTypeCompactionPoint,
+		})
+		if err != nil || !foundCP || cp.CommitIndex != 5 {
+			t.Errorf("unexpected compaction checkpoint after rejection: found=%t cp=%+v err=%v", foundCP, cp, err)
 		}
 		return nil
 	}); err != nil {
@@ -2452,23 +2600,37 @@ func testDispatchCheckHandoff(t *testing.T, compact bool) {
 		t.Fatal(err)
 	}
 	tx := &runnerTxProbe{TenantTransactor: pools.Worker}
-	models := &hookedModelResolver{profile: profile, onBind: func(call int) error {
-		if call != 0 {
+	models := &hookedModelResolver{
+		profile: profile,
+		onBind: func(call int) error {
+			if call != 0 {
+				return nil
+			}
+			// Binding follows the step-level check. VerifyRunning guards the local
+			// checkpoint transaction; VerifyDispatch also checks the live queue version.
+			if compact {
+				proxy.ArmTargetEval(stateKey, 8, "")
+				return nil
+			}
+			snap, inspectErr := direct.Inspect(ctx, key)
+			if inspectErr != nil {
+				return inspectErr
+			}
+			proxy.ArmTargetEval(stateKey, 9, strconv.FormatInt(snap.Version, 10))
 			return nil
-		}
-		// Binding follows the step-level check. Only the final check precedes Stream.
-		// VerifyRunning takes a lease; VerifyDispatch also takes the live queue version.
-		if compact {
-			proxy.ArmTargetEval(stateKey, 8, "")
-			return nil
-		}
-		snap, inspectErr := direct.Inspect(ctx, key)
-		if inspectErr != nil {
-			return inspectErr
-		}
-		proxy.ArmTargetEval(stateKey, 9, strconv.FormatInt(snap.Version, 10))
-		return nil
-	}}
+		},
+		onCall: func(_ context.Context, call int, _ llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
+			if compact {
+				t.Errorf("unexpected model stream during local Compact: call=%d", call)
+				return llm.StreamResult{}, &llm.ProtocolError{StatusCode: http.StatusBadRequest}
+			}
+			if onEvent != nil {
+				_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "ok"}})
+			}
+			return llm.StreamResult{Model: profile.Model.ID, FinishReason: llm.FinishReasonStop}, nil
+		},
+	}
+	const pendingClock, pendingHead = 2, 2
 	runRunnerDispatch(t, tx, st, models, proxied, direct, key, func() {
 		// The opening transaction is the only write allowed before takeover.
 		if proxy.injected.Load() != 1 || models.streams != 0 || tx.attempts.Load() != 1 {
@@ -2482,7 +2644,7 @@ func testDispatchCheckHandoff(t *testing.T, compact bool) {
 			if view.MessageID != "" || len(view.Pending) != 1 || view.Pending[0].MessageID != "first" {
 				t.Fatalf("lost pending Compact: %+v", view)
 			}
-			checkRecoveryHead(t, pools.Worker, st, key, 2, 2, true)
+			checkRecoveryHead(t, pools.Worker, st, key, pendingClock, pendingHead, true)
 		} else {
 			if view.MessageID != "first" || len(view.Pending) != 0 {
 				t.Fatalf("lost acknowledged input: %+v", view)
@@ -2495,8 +2657,12 @@ func testDispatchCheckHandoff(t *testing.T, compact bool) {
 		assertNoRunnerFailure(t, pools.Worker, st, key, "before retry")
 	})
 	events, result := readAllStreamEvents(t, direct, key, "first")
-	if models.streams != 1 || result == nil || result.Code != "" {
-		t.Fatalf("after retry: streams=%d result=%+v events=%+v", models.streams, result, events)
+	wantStreams := 1
+	if compact {
+		wantStreams = 0
+	}
+	if models.streams != wantStreams || result == nil || result.Code != "" {
+		t.Fatalf("after retry: streams=%d want=%d result=%+v events=%+v", models.streams, wantStreams, result, events)
 	}
 	assertNoRunnerFailure(t, pools.Worker, st, key, "after retry")
 	if !compact {
@@ -2508,14 +2674,22 @@ func testDispatchCheckHandoff(t *testing.T, compact bool) {
 		}
 		return
 	}
+	// A new owner opens a new fence and commits exactly one local checkpoint.
+	checkRecoveryHead(t, pools.Worker, st, key, pendingClock+1, pendingHead+1, false)
 	if err := pools.Worker.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
-		_, found, err := st.GetLatestCommitByType(ctx, r, store.GetLatestCommitByTypeParams{
+		cp, found, err := st.GetLatestCommitByType(ctx, r, store.GetLatestCommitByTypeParams{
 			TenantID: key.TenantID, SessionID: key.SessionID, CommitType: domain.CommitTypeCompactionPoint,
 		})
-		if err == nil && !found {
-			t.Error("missing CompactionPoint after handoff")
+		if err != nil {
+			return err
 		}
-		return err
+		if !found || cp.CommitIndex != pendingHead+1 {
+			return errors.New("missing or duplicated CompactionPoint after handoff")
+		}
+		if hp, ok := cp.Payload.(domain.CompactionHandoffPayload); !ok || hp.Prefix == nil || hp.Summary != "" {
+			t.Errorf("unexpected local compaction payload: %+v", cp.Payload)
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -2656,7 +2830,7 @@ func TestRunnerPreDispatchVerificationYieldErrorHandoffAndStopPrecedence(t *test
 		Protocol:       llm.ProtocolGeminiInteractions,
 		Stateful:       true,
 		EndpointDigest: "2222222222222222222222222222222222222222222222222222222222222222",
-		Model:          llm.ModelSpec{ID: "gemini-test", ContextWindow: new(int64(128000))},
+		Model:          llm.ModelSpec{ID: "gemini-test", ContextWindow: new(int64(256000))},
 		Capabilities:   llm.CapabilitiesFor(gemCfg),
 		Compaction:     llm.CompactionStrategy{Mode: llm.CompactionStrategyDisabled},
 	}
@@ -2700,13 +2874,16 @@ func TestRunnerPreDispatchVerificationYieldErrorHandoffAndStopPrecedence(t *test
 	}
 	assertNoRunnerFailure(t, pools.Worker, st, kCont, "continuation_replay_yield")
 
-	// Inference after automatic compaction must include controls received during summarization.
+	// Inference after automatic compaction must include controls received when the overflow rejected.
 	kCompact := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	seedEnabledProvider(t, pools.App, st, kCompact.TenantID, settings.ProviderID, llm.ProtocolResponses, "gpt-test", `{"base_url":"https://example.invalid/v1","default_model":"gpt-test"}`)
+	// Make the closed exchange strictly larger than the replacement guidance while staying inside the window.
+	olderUser := strings.Repeat("older history turn one ", 200)
+	olderAnswer := strings.Repeat("older answer ", 200)
 	seedSessionCommits(t, pools.Worker, st, kCompact, false,
-		[]store.CommitInput{{Payload: settings}, {SourceEventID: "cmp-m1", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "older history turn one"}}}}},
+		[]store.CommitInput{{Payload: settings}, {SourceEventID: "cmp-m1", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: olderUser}}}}},
 		[]store.CommitInput{
-			{Payload: domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "older answer"}}}},
+			{Payload: domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: olderAnswer}}}},
 			{Payload: domain.CompletedSuccessPayload{}},
 		},
 	)
@@ -2716,35 +2893,49 @@ func TestRunnerPreDispatchVerificationYieldErrorHandoffAndStopPrecedence(t *test
 	modelsCompact := &hookedModelResolver{
 		profile: compactProfile,
 		onCall: func(_ context.Context, call int, req llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
-			switch call {
-			case 0:
-				return llm.StreamResult{}, &llm.ProtocolError{StatusCode: http.StatusBadRequest, ContextWindowExceeded: true, Message: "too long"}
-			case 1:
-				_, _ = turns.AdmitControl(ctx, kCompact, "cmp-m2", store.TurnControl{
+			if call == 0 {
+				if _, admErr := turns.AdmitControl(ctx, kCompact, "cmp-m2", store.TurnControl{
 					MessageID: "cmp-steer", ExpectedTurnClock: 2, Payload: `{"text":"steer during compact","predecessor":"cmp-m2"}`,
-				})
-				_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "compact summary"}})
-				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
-			default:
-				sawSteer := false
-				for _, it := range req.Input {
-					if msg, ok := it.(llm.MessageItem); ok && msg.Text == "steer during compact" {
-						sawSteer = true
-					}
+				}); admErr != nil {
+					t.Errorf("admit steer during overflow: %v", admErr)
 				}
-				if !sawSteer {
-					t.Errorf("post-auto-compact inference dispatched without yielded steer: %+v", req.Input)
-				}
-				_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "after compact"}})
-				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
+				return llm.StreamResult{}, &llm.ProtocolError{StatusCode: http.StatusBadRequest, ContextWindowExceeded: true, Message: "too long"}
 			}
+			sawSteer := false
+			for _, it := range req.Input {
+				if msg, ok := it.(llm.MessageItem); ok && msg.Text == "steer during compact" {
+					sawSteer = true
+				}
+			}
+			if !sawSteer {
+				t.Errorf("post-auto-compact inference dispatched without yielded steer: %+v", req.Input)
+			}
+			_ = onEvent(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "after compact"}})
+			return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
 		},
 	}
 	runRunnerToCompletion(t, pools.Worker, st, modelsCompact, turns, kCompact)
-	if modelsCompact.streams != 3 {
-		t.Fatalf("auto-compact yield streams = %d, want 3", modelsCompact.streams)
+	if modelsCompact.streams != 2 {
+		t.Fatalf("auto-compact yield streams = %d, want 2", modelsCompact.streams)
 	}
 	assertNoRunnerFailure(t, pools.Worker, st, kCompact, "auto_compact_yield")
+	if err := pools.Worker.WithinTenantRead(ctx, kCompact.TenantID, func(rCtx context.Context, r db.Reader) error {
+		cp, found, err := st.GetLatestCommitByType(rCtx, r, store.GetLatestCommitByTypeParams{
+			TenantID: kCompact.TenantID, SessionID: kCompact.SessionID, CommitType: domain.CommitTypeCompactionPoint,
+		})
+		if err != nil {
+			return err
+		}
+		if !found {
+			return errors.New("missing auto-compact CompactionPoint")
+		}
+		if hp, ok := cp.Payload.(domain.CompactionHandoffPayload); !ok || hp.Prefix == nil || hp.Summary != "" {
+			t.Errorf("unexpected auto-compact payload: %+v", cp.Payload)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Stop wins both alone and when the control version changed during binding.
 	for _, tc := range []struct {
@@ -2774,6 +2965,138 @@ func TestRunnerPreDispatchVerificationYieldErrorHandoffAndStopPrecedence(t *test
 			}
 		})
 	}
+}
+
+func countMatchingCommits(
+	t *testing.T,
+	pool db.TenantTransactor,
+	st *store.Store,
+	key store.TurnKey,
+	commitType domain.CommitType,
+	match func(domain.CommitRecord) bool,
+) int {
+	t.Helper()
+	var n int
+	if err := pool.WithinTenantRead(t.Context(), key.TenantID, func(rCtx context.Context, r db.Reader) error {
+		page := store.ListCommitsRangeParams{
+			TenantID: key.TenantID, SessionID: key.SessionID, GroupLimit: 32,
+			Range: store.CommitRange{CommitTypes: []domain.CommitType{commitType}},
+		}
+		for {
+			recs, next, err := st.ListCommitPage(rCtx, r, page)
+			if err != nil {
+				return err
+			}
+			for _, rec := range recs {
+				if match(rec) {
+					n++
+				}
+			}
+			if next == nil {
+				return nil
+			}
+			page.Range = *next
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestRunnerNoDouble429BackoffOnTakeoverAndProgressYield(t *testing.T) {
+	t.Parallel()
+	_, pools, st := openTestEnv(t)
+	client := redistest.Connect(t).NewClient(t)
+	turns := store.NewTurnStore(client)
+	rateLimit := func() *llm.ProtocolError {
+		return &llm.ProtocolError{StatusCode: http.StatusTooManyRequests, Retryable: true, Message: "rate limited"}
+	}
+	assertSingleBackoff := func(t *testing.T, key store.TurnKey, msgID string, models *hookedModelResolver) {
+		t.Helper()
+		_, res := readAllStreamEvents(t, turns, key, msgID)
+		retryLogs := countMatchingCommits(t, pools.Worker, st, key, domain.CommitTypeLogOther, func(rec domain.CommitRecord) bool {
+			p, ok := rec.Payload.(domain.RetryLogPayload)
+			return ok && p.RecoveryScope == ""
+		})
+		if models.streams != 2 || retryLogs != 1 || res == nil || res.Code == "" {
+			t.Fatalf("repeated 429 backoff: streams=%d retryLogs=%d res=%+v", models.streams, retryLogs, res)
+		}
+	}
+	retryModel := func(onBind func(int) error, onFirst func(context.Context)) *hookedModelResolver {
+		return &hookedModelResolver{
+			profile: defaultTestProfile(),
+			onBind:  onBind,
+			onCall: func(ctx context.Context, call int, _ llm.StreamRequest, emit func(llm.StreamEvent) error) (llm.StreamResult, error) {
+				if call == 0 && onFirst != nil {
+					onFirst(ctx)
+				}
+				if call <= 1 {
+					return llm.StreamResult{}, rateLimit()
+				}
+				_ = emit(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "unexpected retry"}})
+				return llm.StreamResult{Model: "gpt-test", FinishReason: llm.FinishReasonStop}, nil
+			},
+		}
+	}
+
+	t.Run("takeover_resuming", func(t *testing.T) {
+		settings := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test"}
+		reqLog := domain.ProviderRequestLogPayload{ProviderID: settings.ProviderID, Protocol: settings.Protocol, Model: settings.Model}
+		key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+		seedEnabledProvider(t, pools.App, st, key.TenantID, settings.ProviderID, llm.ProtocolResponses, "gpt-test", `{"base_url":"https://example.invalid/v1","default_model":"gpt-test"}`)
+		seedSessionCommits(t, pools.Worker, st, key, true,
+			[]store.CommitInput{{Payload: settings}, {SourceEventID: "owner", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "go"}}}}},
+			[]store.CommitInput{
+				{Payload: domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "prior"}}}},
+				{Payload: domain.CompletedSuccessPayload{}},
+				{Payload: reqLog},
+			},
+			[]store.CommitInput{{Payload: domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}}},
+		)
+		lease := wdAcquireAndAck(t, turns, key, store.TurnControl{MessageID: "owner", Payload: `{"text":"go"}`})
+		if _, err := turns.Relinquish(t.Context(), lease, true); err != nil {
+			t.Fatal(err)
+		}
+		crashed := false
+		models := retryModel(func(bindIdx int) error {
+			if bindIdx == 1 && !crashed {
+				crashed = true
+				deleteSessionLease(t.Context(), t, client, turns, key)
+				return store.ErrTurnLeaseLost
+			}
+			return nil
+		}, nil)
+		runRunnerToCompletion(t, pools.Worker, st, models, turns, key)
+		if !crashed {
+			t.Fatal("expected simulated crash on retry bind")
+		}
+		assertSingleBackoff(t, key, "owner", models)
+	})
+
+	t.Run("progress_yield", func(t *testing.T) {
+		settings := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test"}
+		key := admitRunnerInputWith(t, turns, "p429-1", "first", settings)
+		models := retryModel(nil, func(ctx context.Context) {
+			if _, admErr := turns.AdmitControl(ctx, key, "p429-1", store.TurnControl{
+				MessageID: "p429-note", ExpectedTurnClock: 1, Payload: `{"command":{"kind":"progress","text":"still working"}}`,
+			}); admErr != nil {
+				t.Errorf("admit progress note: %v", admErr)
+			}
+		})
+		runRunnerToCompletion(t, pools.Worker, st, models, turns, key)
+		var sawNote bool
+		if err := pools.Worker.WithinTenantRead(t.Context(), key.TenantID, func(rCtx context.Context, r db.Reader) error {
+			var readErr error
+			_, sawNote, readErr = st.FindInput(rCtx, r, key.TenantID, key.SessionID, domain.ProgressSourceID("p429-note"))
+			return readErr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !sawNote {
+			t.Fatal("expected queued progress note commit before retry")
+		}
+		assertSingleBackoff(t, key, "p429-1", models)
+	})
 }
 
 func TestRunnerExceedsLegacyRequestAndToolLimits(t *testing.T) {

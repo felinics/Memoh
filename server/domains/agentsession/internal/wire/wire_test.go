@@ -464,6 +464,10 @@ func TestAnthropicMessagesWireThinkingSignatureCacheAndGuards(t *testing.T) {
 		Credential:   mustAPIKeyCred(t, "sk-ant-test"),
 	}
 
+	unsigned := &llm.ReasoningItem{Text: "unsigned", Signature: " \t"}
+	if _, err := exec.Stream(t.Context(), target, llm.StreamRequest{Input: []llm.InputItem{unsigned}}, nil); !isAppErrCode(err, llm.CodeProviderInvalidInput) || capturedBody != nil {
+		t.Fatalf("unsigned-only input must fail before HTTP: %v, %+v", err, capturedBody)
+	}
 	var items []llm.InputItem
 	var textDeltas, reasoningDeltas []string
 	var toolDeltaCallIDs []string
@@ -472,7 +476,9 @@ func TestAnthropicMessagesWireThinkingSignatureCacheAndGuards(t *testing.T) {
 		ThinkingBudgetTokens: 2048,
 		Input: []llm.InputItem{
 			llm.MessageItem{Role: llm.RoleUser, Text: "go"},
+			unsigned,
 			llm.ReasoningItem{Text: "old", Signature: "sig_0"},
+			llm.ReasoningItem{Text: "unsigned", EncryptedContent: "not-a-signature"},
 			llm.ReasoningItem{RedactedData: "red_0"},
 			llm.UnknownItem{Protocol: llm.ProtocolMessages, Raw: jsontext.Value(`{"type":"server_tool_use","id":"srv_prev","name":"web_search","input":{"q":"prev"}}`)},
 			llm.ToolCallItem{CallID: "toolu_0", Name: "calc", Arguments: jsontext.Value(`{"n":1}`)},
@@ -508,6 +514,11 @@ func TestAnthropicMessagesWireThinkingSignatureCacheAndGuards(t *testing.T) {
 		blocks, _ := assistantMsg["content"].([]any)
 		if len(blocks) != 4 {
 			t.Fatalf("expected 4 coalesced assistant blocks including opaque server_tool_use, got %+v", blocks)
+		}
+		signed, _ := blocks[0].(map[string]any)
+		redacted, _ := blocks[1].(map[string]any)
+		if signed["signature"] != "sig_0" || signed["thinking"] != "old" || redacted["type"] != "redacted_thinking" || redacted["data"] != "red_0" {
+			t.Fatalf("unexpected native thinking blocks: %+v", blocks)
 		}
 		opaqueBlk, ok := blocks[2].(map[string]any)
 		if !ok || opaqueBlk["type"] != "server_tool_use" || opaqueBlk["id"] != "srv_prev" {

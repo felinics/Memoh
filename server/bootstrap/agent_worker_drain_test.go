@@ -68,7 +68,7 @@ func TestAgentWorkerAssemblyCloseAfterTurnDrainTimeout(t *testing.T) {
 	provider, err := api.Providers().CreateProvider(member, llm.CreateProviderInput{
 		TenantID: tenant, DisplayName: "Drain test", AuthMode: llm.AuthModeNone,
 		Config: llm.ResponsesConfig{BaseURL: "https://provider.invalid", DefaultModel: "local"},
-		Models: []llm.ModelSpec{{ID: "local"}},
+		Models: []llm.ModelSpec{{ID: "local", ContextWindow: new(int64(256000))}},
 	})
 	if err != nil {
 		t.Fatal(err)

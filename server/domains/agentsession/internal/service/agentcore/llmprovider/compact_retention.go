@@ -2,96 +2,112 @@ package llmprovider
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"errors"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
-// Retain the local suffix in history order, not grouped by event kind.
-type retainedTail struct {
-	items []jsontext.Value
-	domain.PendingSuffix
-}
-
-func encodeTail(window replayWindow, consumed int, media *mediaKeys) (retainedTail, error) {
-	// A switch consumes nothing and preserves a parked failure. A successful
-	// summary releases the failed turn, but must still protect unread input.
-	if consumed > 0 && window.afterFailure {
-		window.unansweredAt = window.pendingUserAt
-		window.afterFailure = false
-	}
-	if err := window.remove(0, consumed); err != nil {
-		return retainedTail{}, err
-	}
-	media.portableTools = window.portableTools
-	encoded, err := media.encodeRetained(window.items[consumed:], consumed)
-	if err != nil {
-		return retainedTail{}, err
-	}
-	tail := retainedTail{
-		items:        encoded,
-		PendingItems: window.pending(),
-		UnansweredAt: new(window.unansweredAt),
-		AfterFailure: window.afterFailure && window.unansweredAt != 0,
-	}
-	if window.pendingUserAt != window.unansweredAt {
-		tail.PendingUserAt = window.pendingUserAt
-	}
-	for _, i := range window.progress {
-		tail.ProgressOffsets = append(tail.ProgressOffsets, i-window.processed)
-	}
-	return tail, nil
-}
-
-func (t *retainedTail) appendProgress(items []jsontext.Value) {
-	if t.PendingItems > 0 {
-		for range items {
-			t.ProgressOffsets = append(t.ProgressOffsets, t.Span())
-		}
-	}
-	t.items = append(t.items, items...)
-}
-
-// commitCompaction commits a completed summary without re-sending the remote call.
-// On store.ErrRetentionChanged it reads only newly appended non-system ProgressNote and
-// SubagentCreated records under the same turn fence and main-track index, appends
-// them in commit order, advances RetentionReadThrough, and retries the append.
-func (s *step) commitCompaction(
-	ctx context.Context,
-	point domain.CompactionSummaryPayload,
-	tail retainedTail,
-	decision domain.CommitPayload,
-	log domain.ProviderRequestLogPayload,
-) (int64, error) {
-	readThrough := s.Session.HeadCommitIndex
+// Recompute from the last committed generation. A failed append never ages a
+// candidate, and a later progress group can change the physical predecessor.
+func (s *step) commitCompaction(ctx context.Context, history *windowHistory, decision domain.CommitPayload, rule replaceRule) (int64, error) {
 	for {
-		point.RetainedItems = tail.items
-		point.PendingSuffix = tail.PendingSuffix
-		index, err := s.appendGroup(ctx, []domain.CommitPayload{point, decision, log}, &readThrough)
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		plan, err := s.planTrim(ctx, history.records)
+		if err != nil {
+			return 0, err
+		}
+		detach := rule.policy == shrinkDetach || rule.policy == shrinkBestEffort
+		canShrink := rule.policy == shrinkStrict && len(plan.point.Prefix.Items) > 0
+		if (!plan.fresh && !detach && !canShrink) || plan.point.ThroughCommitIndex <= 0 {
+			return 0, errNoCompactableHistory
+		}
+		point, err := s.fitReplacement(ctx, &plan, rule)
+		if err != nil {
+			return 0, err
+		}
+		head := s.Session.HeadCommitIndex
+		index, err := s.appendGroup(ctx, []domain.CommitPayload{point, decision}, &head)
 		if !errors.Is(err, store.ErrRetentionChanged) {
 			return index, err
 		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, ctxErr
-		}
-		records, nextHead, err := s.ReadRetentionDelta(ctx, readThrough)
+		delta, next, err := s.ReadRetentionDelta(ctx, head)
 		if err != nil {
 			return 0, err
 		}
-		readThrough = nextHead
-		if len(records) == 0 {
-			continue
-		}
-		projected, err := s.project(replayInput{records: records}, true, nil)
-		if err != nil {
-			return 0, err
-		}
-		encoded, err := new(mediaKeys).encodeRetained(projected.items, 0)
-		if err != nil {
-			return 0, err
-		}
-		tail.appendProgress(encoded)
+		history.records = append(history.records, delta...)
+		s.Session.HeadCommitIndex = next
 	}
+}
+
+// Progressively drop optional history (and finally the delivered user anchor)
+// when the target hard window or an upstream rejection requires a smaller prefix.
+func (s *step) fitReplacement(ctx context.Context, plan *trimPlan, rule replaceRule) (domain.CompactionHandoffPayload, error) {
+	limit, bounded, err := s.localInputLimit()
+	if err != nil {
+		return domain.CompactionHandoffPayload{}, err
+	}
+	point := plan.point
+	// Use a private snapshot so the old usage and continuation cannot cover
+	// any part of the candidate, even when both models match.
+	candidate := *s
+	candidate.Checkpoint = domain.CommitRecord{CommitIndex: s.Session.HeadCommitIndex + 1, CommitType: domain.CommitTypeCompactionPoint}
+	evict := plan.selection.evictOrder
+	for {
+		candidate.Checkpoint.Payload = point
+		w, media, err := candidate.projectSwitch([]domain.CommitRecord{candidate.Checkpoint})
+		if err != nil {
+			return domain.CompactionHandoffPayload{}, err
+		}
+		deficit, err := rule.deficit(estimateItems(w.items), limit, bounded, len(evict) == 0)
+		if err != nil {
+			return domain.CompactionHandoffPayload{}, err
+		}
+		if deficit == 0 {
+			if err = candidate.finalizeSwitch(ctx, &w, &media); err != nil {
+				return domain.CompactionHandoffPayload{}, err
+			}
+			return point, nil
+		}
+		evict = evictPrefixBatch(&plan.selection, evict, deficit)
+		point.Prefix = &domain.TrimCompactionPrefix{Items: plan.selection.buildPrefix()}
+	}
+}
+
+// The hard window always wins. Preflight may reject a candidate for lack
+// of savings, but only an upstream rejection can force further eviction.
+func (rule replaceRule) deficit(cost, limit int64, bounded, exhausted bool) (int64, error) {
+	if bounded && cost >= limit {
+		if exhausted {
+			return 0, apperr.New(apperr.KindPrecondition, llm.CodeContextWindowExceeded, "retained input exceeds the target model context window")
+		}
+		return satSum(cost-limit, 1), nil
+	}
+	if rule.policy == shrinkNone || rule.policy == shrinkDetach || cost < rule.baseline || (rule.policy == shrinkBestEffort && exhausted) {
+		return 0, nil
+	}
+	if rule.policy == shrinkRequireSaving || exhausted {
+		return 0, errNoCompactableHistory
+	}
+	return satSum(cost-rule.baseline, 1), nil
+}
+
+func evictPrefixBatch(sel *trimSelectionPlan, evict []int, deficit int64) []int {
+	var dropped int64
+	cut := 0
+	for cut < len(evict) && (cut == 0 || dropped < deficit) {
+		// Evict the delivered anchor K alone after re-checking the projection.
+		idx := evict[cut]
+		if cut > 0 && sel.units[idx].required {
+			break
+		}
+		sel.keep[idx] = false
+		dropped = satSum(dropped, sel.units[idx].cost)
+		cut++
+	}
+	return evict[cut:]
 }

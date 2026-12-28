@@ -28,6 +28,7 @@ import {
   providerClient,
   providerKey,
   reconcileSavedCatalog,
+  supportsChat,
   useCatalogRefresh,
   useChatProviders,
   useHttpModel,
@@ -252,6 +253,15 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                     {config && provider.hasModelCatalog && !provider.models.length && (
                       <span>{m.chat_model_empty()}</span>
                     )}
+                    {config && !provider.hasModelCatalog && (
+                      <span className="[overflow-wrap:anywhere]">{m.chat_model_noCatalog()}</span>
+                    )}
+                    {config &&
+                      provider.hasModelCatalog &&
+                      provider.models.length > 0 &&
+                      !provider.models.some((spec) => (!model || spec.id === model) && supportsChat(spec)) && (
+                        <span>{m.chat_model_window()}</span>
+                      )}
                     {(!config || (tenant.isSuccess && !manager)) && <span>{m.chat_provider_readOnly()}</span>}
                   </div>
                 </div>

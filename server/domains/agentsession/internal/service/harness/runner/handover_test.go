@@ -62,7 +62,7 @@ func (*mixedSteerModel) Profile() llm.ModelProfile {
 	return llm.ModelProfile{
 		Protocol: llm.ProtocolResponses, Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
 		EndpointDigest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Model:          llm.ModelSpec{ID: "mock-model", ContextWindow: new(int64(128000)), SupportsTools: new(true)},
+		Model:          llm.ModelSpec{ID: "mock-model", ContextWindow: new(int64(256000)), SupportsTools: new(true)},
 		Compaction:     llm.CompactionStrategy{Mode: llm.CompactionStrategyAuto},
 	}
 }
@@ -932,7 +932,7 @@ func TestStaleWorkerClosedTurnBaselineAndStreamFence(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	machine, err := w.machine("", "")
+	machine, err := w.machine("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1076,7 +1076,7 @@ func checkMixedSteer(t *testing.T, consumeDirectly bool) {
 	if err = w.ack(ctx, queuedClient(t, turns, lease, "m1")); err != nil {
 		t.Fatal(err)
 	}
-	machine, err := w.machine("", "")
+	machine, err := w.machine("")
 	if err != nil {
 		t.Fatal(err)
 	}

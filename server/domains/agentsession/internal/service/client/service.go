@@ -207,6 +207,9 @@ func (s *Service) bindModel(ctx context.Context, tenantID uuid.UUID, providerID 
 	if err != nil {
 		return nil, err
 	}
+	if err := domain.ValidateContextWindowEligible(resolvedModel); err != nil {
+		return nil, err
+	}
 	return &boundModel{
 		svc:      s,
 		tenantID: tenantID,

@@ -107,7 +107,7 @@ func (s *workspaceSession) open(t *testing.T, connector public.WorkspaceOperatio
 	if ready, startErr := worker.startExecution(ctx, worker.controls()); startErr != nil || !ready {
 		t.Fatalf("open: %t, %v", ready, startErr)
 	}
-	machine, err := worker.machine("", "")
+	machine, err := worker.machine("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 		}, nil
 	}
 	third.workspaceOperations = connector
-	reader, err := third.machine("", "")
+	reader, err := third.machine("")
 	if err != nil {
 		t.Fatal(err)
 	}

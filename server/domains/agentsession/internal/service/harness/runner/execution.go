@@ -1382,7 +1382,7 @@ func groupLoggedRequest(group []domain.CommitRecord) int64 {
 	return 0
 }
 
-func (t *turn) machine(control, raw string) (domain.AgentStateMachine, error) {
+func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 	owned := t.store
 	if control != "" {
 		owned = owned.WithControl(control)
@@ -1392,6 +1392,7 @@ func (t *turn) machine(control, raw string) (domain.AgentStateMachine, error) {
 		TenantID: t.session.TenantID, SessionID: t.session.ID, Fence: t.session.Fence(),
 		AwaitTool:             new(eventAwaitTool()),
 		SystemPrompt:          prefix.SystemPrompt,
+		Restore429:            t.turns != nil && control == "",
 		AcceptNewDynamicWaits: t.events.AcceptsNewDynamicWaits,
 		EnableTurnCache:       control == "",
 	}
@@ -1412,19 +1413,10 @@ func (t *turn) machine(control, raw string) (domain.AgentStateMachine, error) {
 		tx = fencedTransactor{TenantTransactor: t.pool, verify: t.verifyRunningLease}
 		if control == "" {
 			spec.BeforeModelDispatch = t.checkDispatchControls
-			spec.BeforeCompactionDispatch = t.verifyRunningLease
 			spec.BeforeTerminalCommit = t.sealBeforeTerminalCommit
 			spec.OnTurnClosed = func() { t.closedInStep = true }
 		} else {
 			spec.BeforeModelDispatch = t.verifyRunningLease
-			spec.BeforeCompactionDispatch = func(ctx context.Context) error {
-				if err := t.verifyRunningLease(ctx); err != nil {
-					return err
-				}
-				// Binding and validation alone do not start a manual summary.
-				t.activeCompact = store.CancelCommand{CommandID: control, Raw: raw}
-				return nil
-			}
 		}
 	}
 	return statemachine.New(spec, tx, owned, t.models, t.enqueueRegistrationRetriesTx)
@@ -1465,7 +1457,7 @@ func (t *turn) advance(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	machine, err := t.machine("", "")
+	machine, err := t.machine("")
 	if err != nil {
 		return err
 	}
@@ -1619,12 +1611,9 @@ func (t *turn) prepareClose(ctx context.Context, runErr error) (store.TurnSnapsh
 	t.refreshMu.Lock()
 	defer t.refreshMu.Unlock()
 	if t.turns != nil {
-		view, err := t.turns.SealForClose(ctx, t.lease, t.activeCompact, deferred)
+		view, err := t.turns.SealForClose(ctx, t.lease, store.CancelCommand{}, deferred)
 		if err != nil {
 			return store.TurnSnapshot{}, false, err
-		}
-		if view.Cancel != nil && view.Cancel.CommandID == "" {
-			t.activeCompact = store.CancelCommand{}
 		}
 		if err := t.storeMirror(view); err != nil {
 			return store.TurnSnapshot{}, false, err

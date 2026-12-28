@@ -21,15 +21,17 @@ import (
 )
 
 type providerPGSession struct {
-	t         *testing.T
-	pool      db.TenantTransactor
-	store     *store.Store
-	tenantID  uuid.UUID
-	sessionID public.SessionID
-	settings  domain.LlmSettingsSnapshotPayload
-	caps      llm.ProviderCapabilities
-	fence     domain.SessionFence
-	lastIdx   int64
+	t          *testing.T
+	pool       db.TenantTransactor
+	store      *store.Store
+	tenantID   uuid.UUID
+	sessionID  public.SessionID
+	settings   domain.LlmSettingsSnapshotPayload
+	caps       llm.ProviderCapabilities
+	fence      domain.SessionFence
+	lastIdx    int64
+	cache      bool
+	restore429 bool
 }
 
 type providerStubTurn struct {
@@ -46,12 +48,14 @@ type providerModelStub struct {
 	turns       []providerStubTurn
 	streamReqs  []llm.StreamRequest
 	boundModels []string
+	onBind      func(int) error
+	stream      func(context.Context, llm.StreamRequest, func(llm.StreamEvent) error) (llm.StreamResult, error)
 }
 
 type providerBoundModel struct {
-	stub  *providerModelStub
-	model string
-	used  bool
+	stub    *providerModelStub
+	profile llm.ModelProfile
+	used    bool
 }
 
 type providerTxProbe struct {
@@ -74,6 +78,11 @@ func (c *providerTxProbe) WithinTenantRead(ctx context.Context, tenant uuid.UUID
 
 func seedProviderPGSession(t *testing.T, cfg llm.ProtocolConfig, model, prompt string) *providerPGSession {
 	t.Helper()
+	return seedProviderHistory(t, cfg, model, userInput(prompt))
+}
+
+func seedProviderHistory(t *testing.T, cfg llm.ProtocolConfig, model string, opening domain.CommitPayload) *providerPGSession {
+	t.Helper()
 
 	_, pools, st := openTestEnv(t)
 	sess := &providerPGSession{
@@ -92,37 +101,31 @@ func seedProviderPGSession(t *testing.T, cfg llm.ProtocolConfig, model, prompt s
 		lastIdx: 1,
 	}
 
-	if txErr := sess.pool.WithinTenantTx(t.Context(), sess.tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		if _, cErr := sess.store.CreateSession(txCtx, tx, store.CreateSessionParams{
-			ID:       sess.sessionID,
-			TenantID: sess.tenantID,
-		}); cErr != nil {
+	sess.seed(opening)
+	return sess
+}
+
+func (s *providerPGSession) seed(opening ...domain.CommitPayload) {
+	s.t.Helper()
+	commits := make([]store.CommitInput, 0, 1+len(opening))
+	commits = append(commits, store.CommitInput{Payload: s.settings})
+	for _, p := range opening {
+		commits = append(commits, store.CommitInput{Payload: p})
+	}
+	if txErr := s.pool.WithinTenantTx(s.t.Context(), s.tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		if _, cErr := s.store.CreateSession(txCtx, tx, store.CreateSessionParams{ID: s.sessionID, TenantID: s.tenantID}); cErr != nil {
 			return cErr
 		}
-		turn, bErr := sess.store.BeginTurn(txCtx, tx, store.BeginTurnParams{
-			TenantID:  sess.tenantID,
-			SessionID: sess.sessionID,
-		})
+		turn, bErr := s.store.BeginTurn(txCtx, tx, store.BeginTurnParams{TenantID: s.tenantID, SessionID: s.sessionID})
 		if bErr != nil {
 			return bErr
 		}
-		sess.fence = turn.Fence()
-		_, aErr := sess.store.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
-			TenantID:  sess.tenantID,
-			SessionID: sess.sessionID,
-			Fence:     sess.fence,
-			Commits: []store.CommitInput{
-				{Payload: sess.settings},
-				{Payload: domain.UserMessagePayload{
-					Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: prompt}},
-				}},
-			},
-		})
+		s.fence = turn.Fence()
+		_, aErr := s.store.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{TenantID: s.tenantID, SessionID: s.sessionID, Fence: s.fence, Commits: commits})
 		return aErr
 	}); txErr != nil {
-		t.Fatalf("seedProviderPGSession: %v", txErr)
+		s.t.Fatalf("seed session: %v", txErr)
 	}
-	return sess
 }
 
 func (s *providerPGSession) newModelStub(contextWindow int64, turns ...providerStubTurn) *providerModelStub {
@@ -149,10 +152,12 @@ func (s *providerPGSession) openProvider(
 	s.t.Helper()
 
 	spec := domain.ProviderTurn{
-		TenantID:  s.tenantID,
-		SessionID: s.sessionID,
-		Fence:     s.fence,
-		Tools:     []llm.ToolDefinition{{Name: "lookup", Parameters: jsontext.Value(`{"type":"object"}`)}},
+		TenantID:        s.tenantID,
+		SessionID:       s.sessionID,
+		Fence:           s.fence,
+		Tools:           []llm.ToolDefinition{{Name: "lookup", Parameters: jsontext.Value(`{"type":"object"}`)}},
+		EnableTurnCache: s.cache,
+		Restore429:      s.restore429,
 	}
 	if configure != nil {
 		configure(&spec)
@@ -229,30 +234,35 @@ func (m *providerModelStub) BindModel(
 	providerID llm.ProviderID,
 	model string,
 ) (llm.BoundModel, error) {
-	wantSummary := m.profile.Compaction.SummaryModel
-	if tenantID != m.tenantID || providerID != m.providerID || (model != m.profile.Model.ID && (wantSummary == "" || model != wantSummary)) {
+	if tenantID != m.tenantID || providerID != m.providerID || model != m.profile.Model.ID {
 		m.t.Fatalf("BindModel(%s, %s, %q) mismatch", tenantID, providerID, model)
 	}
 	m.boundModels = append(m.boundModels, model)
-	return &providerBoundModel{stub: m, model: model}, nil
+	if m.onBind != nil {
+		if err := m.onBind(len(m.boundModels)); err != nil {
+			return nil, err
+		}
+	}
+	return &providerBoundModel{stub: m, profile: m.profile}, nil
 }
 
 func (b *providerBoundModel) Profile() llm.ModelProfile {
-	p := b.stub.profile
-	p.Model.ID = b.model
-	return p
+	return b.profile
 }
 
 func (b *providerBoundModel) Stream(
-	_ context.Context,
+	ctx context.Context,
 	req llm.StreamRequest,
 	onEvent func(llm.StreamEvent) error,
 ) (llm.StreamResult, error) {
 	b.consume(req.TenantID, req.ProviderID, req.Model)
-	if len(b.stub.streamReqs) >= len(b.stub.turns) {
-		b.stub.t.Fatalf("unexpected model dispatch #%d", len(b.stub.streamReqs)+1)
-	}
 	b.stub.streamReqs = append(b.stub.streamReqs, req)
+	if b.stub.stream != nil {
+		return b.stub.stream(ctx, req, onEvent)
+	}
+	if len(b.stub.streamReqs) > len(b.stub.turns) {
+		b.stub.t.Fatalf("unexpected dispatch %d", len(b.stub.streamReqs))
+	}
 	turn := b.stub.turns[len(b.stub.streamReqs)-1]
 	for _, ev := range turn.events {
 		if err := onEvent(ev); err != nil {
@@ -262,7 +272,7 @@ func (b *providerBoundModel) Stream(
 	res := turn.res
 	if turn.err == nil {
 		if res.Model == "" {
-			res.Model = b.model
+			res.Model = b.profile.Model.ID
 		}
 		if res.FinishReason == "" {
 			res.FinishReason = llm.FinishReasonStop
@@ -277,7 +287,7 @@ func (b *providerBoundModel) consume(tenantID uuid.UUID, providerID llm.Provider
 	}
 	if (tenantID != uuid.Nil() && tenantID != b.stub.tenantID) ||
 		(!providerID.IsZero() && providerID != b.stub.providerID) ||
-		(model != "" && model != b.model) {
+		(model != "" && model != b.profile.Model.ID) {
 		b.stub.t.Fatalf("BoundModel request identity mismatch: tenant=%s provider=%s model=%q", tenantID, providerID, model)
 	}
 	b.used = true
@@ -314,7 +324,7 @@ func (s *providerPGSession) cachedTurn(models llm.ModelResolver) (domain.AgentSt
 func (s *providerPGSession) cachedAfterTool() (domain.AgentStateMachine, *providerModelStub, *providerTxProbe) {
 	s.t.Helper()
 	ctx := s.t.Context()
-	models := s.newModelStub(8192,
+	models := s.newModelStub(256000,
 		providerStubTurn{
 			res: llm.StreamResult{FinishReason: llm.FinishReasonToolCalls},
 			events: []llm.StreamEvent{llm.OutputItemEvent{Item: llm.ToolCallItem{
@@ -358,30 +368,43 @@ func TestProviderCachedReadFailureDefersDispatch(t *testing.T) {
 func TestProviderCachedTurnResumesAfterAutoCompaction(t *testing.T) {
 	ctx := t.Context()
 	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "main", "check status")
-	const summary = "Earlier status check completed."
-	models := sess.newModelStub(8192,
-		assistantStopTurn("first", llm.MessagePhaseFinal, "Done.", llm.Usage{}),
+	firstReply := strings.Repeat("Earlier status detail. ", 200)
+	models := sess.newModelStub(256000,
+		assistantStopTurn("first", llm.MessagePhaseFinal, firstReply, llm.Usage{}),
 		providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusBadRequest, ContextWindowExceeded: true}},
-		assistantStopTurn("summary", llm.MessagePhaseFinal, summary, llm.Usage{}),
 		assistantStopTurn("second", llm.MessagePhaseFinal, "Resumed.", llm.Usage{}),
 	)
-	turn, tx := sess.cachedTurn(models)
+	checked := make(map[int]bool)
+	tx := &providerTxProbe{TenantTransactor: sess.pool}
+	turn, err := statemachine.New(domain.ProviderTurn{
+		TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence, EnableTurnCache: true,
+		BeforeModelDispatch: func(context.Context) error {
+			checked[len(models.streamReqs)] = true
+			return nil
+		},
+	}, tx, sess.store, models, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sess.readGroup(turn.RequestLLM(ctx, nil))
 	sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
 	before := sess.lastIdx
 	state, group := sess.readGroup(turn.RequestLLM(ctx, nil))
-	if log, ok := group[domain.CommitTypeLogProviderRequest].(domain.ProviderRequestLogPayload); !ok || log.Retries != 0 {
-		t.Fatal("first dispatch in a new window inherited the old window's attempts")
+	if log, ok := group[domain.CommitTypeLogProviderRequest].(domain.ProviderRequestLogPayload); !ok || log.Retries != 1 {
+		t.Fatalf("post-compaction request log = %+v (ok=%t), want Retries=1 across window change", group[domain.CommitTypeLogProviderRequest], ok)
 	}
-	if state.Stage != domain.StateStageCompletedSuccess || sess.lastIdx != before+2 || tx.writes != 4 || len(models.streamReqs) != 4 {
-		t.Fatalf("state=%s head=%d writes=%d streams=%d, want one summary and one final response", state.Stage, sess.lastIdx, tx.writes, len(models.streamReqs))
+	if state.Stage != domain.StateStageCompletedSuccess || sess.lastIdx != before+2 || tx.writes != 4 || len(models.streamReqs) != 3 || len(models.boundModels) != 3 {
+		t.Fatalf("state=%s head=%d writes=%d bindings=%d streams=%d, want local compaction and one resumed response", state.Stage, sess.lastIdx, tx.writes, len(models.boundModels), len(models.streamReqs))
 	}
-	input := models.streamReqs[3].Input
-	if len(input) == 0 {
-		t.Fatal("missing replay after automatic compaction")
+	if !checked[0] || !checked[1] || !checked[2] {
+		t.Fatalf("coordination check missed inference attempts: %v", checked)
 	}
-	if msg, ok := input[0].(llm.MessageItem); !ok || !strings.Contains(msg.Text, summary) {
-		t.Fatalf("resumed request did not use the committed summary: %+v", input)
+	point := sess.localPoint(before+1, true, "")
+	requireHistory(t, point, "check status")
+	input := models.streamReqs[2].Input
+	assertProjectionMarks(t, inputMarks(input), sess.snapshot(), true, itemMark{string(llm.RoleUser), "check status"})
+	if strings.Contains(encoded(t, input), "Earlier status detail.") {
+		t.Fatal("resumed request retained evicted history")
 	}
 }
 
@@ -416,47 +439,45 @@ func TestAgentCoreProviderReadOnlyDispatch(t *testing.T) {
 	limited := providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusTooManyRequests, Retryable: true}}
 	expired := providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusNotFound, ContinuationExpired: true}}
 	overflow := providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusBadRequest, ContextWindowExceeded: true}}
-	summary := assistantStopTurn("summary", llm.MessagePhaseFinal, "Earlier work.", llm.Usage{})
 	// A coordination error must never be treated as an upstream rejection.
 	handoff := errors.Join(domain.ErrDispatchCheckFailed, &llm.ProtocolError{StatusCode: http.StatusBadRequest})
 	for _, tc := range []struct {
-		name        string
-		sent        []providerStubTurn
-		stopSummary bool
-		stop        error
-		committed   domain.CommitPayload
+		name      string
+		sent      []providerStubTurn
+		stop      error
+		committed domain.CommitPayload
 	}{
 		{name: "initial", stop: domain.ErrDispatchYielded},
 		{name: "handoff", stop: handoff},
-		{name: "rate_limit_retry", sent: []providerStubTurn{limited}, stop: domain.ErrDispatchYielded, committed: domain.RetryLogPayload{}},
+		{name: "rate_limit_retry", sent: []providerStubTurn{limited}, stop: context.Canceled, committed: domain.RetryLogPayload{}},
 		{name: "continuation_replay", sent: []providerStubTurn{expired}, stop: handoff, committed: domain.ContinuationInvalidPayload{}},
-		{name: "manual_summary", stopSummary: true, stop: store.ErrTurnLeaseLost},
-		{name: "automatic_summary", sent: []providerStubTurn{overflow}, stopSummary: true, stop: handoff},
-		{name: "after_summary", sent: []providerStubTurn{overflow, summary}, stop: domain.ErrDispatchYielded, committed: domain.CompactionSummaryPayload{}},
+		{name: "after_compaction", sent: []providerStubTurn{overflow}, stop: store.ErrTurnLeaseLost, committed: domain.CompactionHandoffPayload{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			var cfg llm.ProtocolConfig = llm.ResponsesConfig{}
-			first := assistantStopTurn("first", llm.MessagePhaseFinal, "Done.", llm.Usage{})
+			firstText := "Done."
+			if _, compact := tc.committed.(domain.CompactionHandoffPayload); compact {
+				firstText = strings.Repeat("Earlier status detail. ", 200)
+			}
+			first := assistantStopTurn("first", llm.MessagePhaseFinal, firstText, llm.Usage{})
 			if _, replay := tc.committed.(domain.ContinuationInvalidPayload); replay {
 				cfg = llm.GeminiInteractionsConfig{}
 				first.res.ContinuationID = "previous"
 			}
 			sess := seedProviderPGSession(t, cfg, "main", "check status")
-			models := sess.newModelStub(8192, append([]providerStubTurn{first}, tc.sent...)...)
+			models := sess.newModelStub(256000, append([]providerStubTurn{first}, tc.sent...)...)
 			tx := &providerTxProbe{TenantTransactor: sess.pool}
-			// Let early checks pass. Only the final check after binding can stop this attempt.
-			check := func(summary bool) func(context.Context) error {
-				return func(context.Context) error {
-					if len(models.boundModels) > len(models.turns) && summary == tc.stopSummary {
-						return tc.stop
-					}
-					return nil
+			// Let early attempts pass; stop only the pending inference attempt.
+			check := func(context.Context) error {
+				if len(models.streamReqs) == len(models.turns) {
+					return tc.stop
 				}
+				return nil
 			}
 			turn, err := statemachine.New(domain.ProviderTurn{
 				TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence,
-				BeforeModelDispatch: check(false), BeforeCompactionDispatch: check(true),
+				BeforeModelDispatch: check,
 			}, tx, sess.store, models, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -467,14 +488,13 @@ func TestAgentCoreProviderReadOnlyDispatch(t *testing.T) {
 				t.Fatalf("initial response and resume used %d write transactions, want 2", tx.writes)
 			}
 			tx.writes = 0
-			var index int64
-			if tc.stopSummary && len(tc.sent) == 0 {
-				index, err = turn.Compact(ctx, false)
-			} else {
-				index, err = turn.RequestLLM(ctx, nil)
+			index, err := turn.RequestLLM(ctx, nil)
+			wantBinds := len(models.turns)
+			if len(tc.sent) == 0 {
+				wantBinds++
 			}
-			if index != 0 || !errors.Is(err, tc.stop) || len(models.streamReqs) != len(models.turns) || len(models.boundModels) != len(models.turns)+1 {
-				t.Fatalf("dispatch = (%d, %v), bindings=%d, streams=%d", index, err, len(models.boundModels), len(models.streamReqs))
+			if index != 0 || !errors.Is(err, tc.stop) || len(models.streamReqs) != len(models.turns) || len(models.boundModels) != wantBinds {
+				t.Fatalf("dispatch = (%d, %v), bindings=%d (want %d), streams=%d", index, err, len(models.boundModels), wantBinds, len(models.streamReqs))
 			}
 			head, state := sess.readHead()
 			writes := 0
@@ -483,6 +503,9 @@ func TestAgentCoreProviderReadOnlyDispatch(t *testing.T) {
 				_, group := sess.readGroup(sess.lastIdx+1, nil)
 				if got := group[tc.committed.CommitType()]; reflect.TypeOf(got) != reflect.TypeOf(tc.committed) {
 					t.Fatalf("got %T, want %T before dispatch stopped", got, tc.committed)
+				}
+				if _, compact := tc.committed.(domain.CompactionHandoffPayload); compact {
+					sess.localPoint(sess.lastIdx, true, "")
 				}
 			}
 			if tx.writes != writes || head != sess.lastIdx || state.Stage != domain.StateStageResuming {
@@ -495,51 +518,68 @@ func TestAgentCoreProviderReadOnlyDispatch(t *testing.T) {
 func TestAgentCoreManualCompactionRejectionLeavesControlUnsettled(t *testing.T) {
 	ctx := t.Context()
 	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "main", "check status")
-	models := sess.newModelStub(8192,
+	models := sess.newModelStub(256000,
 		assistantStopTurn("first", llm.MessagePhaseFinal, "Done.", llm.Usage{}),
-		providerStubTurn{}, // An empty response cannot be a summary.
 		providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusBadRequest, ContextWindowExceeded: true}},
-		providerStubTurn{},
 	)
 	const source = "control:manual-compact"
 	tx := &providerTxProbe{TenantTransactor: sess.pool}
-	spec := domain.ProviderTurn{TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence}
-	manual, err := statemachine.New(spec, tx, sess.store.WithControl(source), models, nil)
-	if err != nil {
-		t.Fatal(err)
+	specFor := func(prefix string, check func(context.Context) error) domain.ProviderTurn {
+		return domain.ProviderTurn{
+			TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence,
+			SystemPrompt:        prefix,
+			BeforeModelDispatch: check,
+		}
 	}
-	reject := func(kind apperr.Kind, code string) {
+	noDispatch := func(context.Context) error {
+		t.Fatal("local compaction checked model dispatch")
+		return nil
+	}
+	assertNoReceipt := func() {
 		t.Helper()
+		if err := sess.pool.WithinTenantRead(ctx, sess.tenantID, func(ctx context.Context, r db.Reader) error {
+			_, found, readErr := sess.store.FindInput(ctx, r, sess.tenantID, sess.sessionID, source)
+			if found {
+				return errors.New("manual compaction recorded a control receipt before command settlement")
+			}
+			return readErr
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject := func(prefix string, kind apperr.Kind, code string, wantStreams int) {
+		t.Helper()
+		manual, err := statemachine.New(specFor(prefix, noDispatch), tx, sess.store.WithControl(source), models, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		index, compactErr := manual.Compact(t.Context(), false)
 		ae, ok := errors.AsType[*apperr.Error](compactErr)
-		if index != 0 || !ok || ae.Kind != kind || ae.Code != code || tx.writes != 0 {
-			t.Fatalf("manual compaction: index=%d err=%v writes=%d; want %s/%s without writes", index, compactErr, tx.writes, kind, code)
+		if index != 0 || !ok || ae.Kind != kind || ae.Code != code || tx.writes != 0 || len(models.streamReqs) != wantStreams {
+			t.Fatalf("manual compaction: index=%d err=%v writes=%d streams=%d; want %s/%s without writes or dispatch", index, compactErr, tx.writes, len(models.streamReqs), kind, code)
 		}
 		if head, _ := sess.readHead(); head != sess.lastIdx {
 			t.Fatalf("rejected compaction advanced history from %d to %d", sess.lastIdx, head)
 		}
+		assertNoReceipt()
 	}
-	reject(apperr.KindPrecondition, public.CodeInvalidInput)
-	turn, err := statemachine.New(spec, sess.pool, sess.store, models, nil)
+	reject("sys", apperr.KindPrecondition, public.CodeInvalidInput, 0)
+	turn, err := statemachine.New(specFor("sys", nil), sess.pool, sess.store, models, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sess.readGroup(turn.RequestLLM(ctx, nil))
-	reject(apperr.KindDependency, llm.CodeUpstreamFailed)
-	if err = sess.pool.WithinTenantRead(ctx, sess.tenantID, func(ctx context.Context, r db.Reader) error {
-		_, found, readErr := sess.store.FindInput(ctx, r, sess.tenantID, sess.sessionID, source)
-		if found {
-			return errors.New("manual compaction recorded a control receipt before command settlement")
-		}
-		return readErr
-	}); err != nil {
+	oversized := strings.Repeat("fixed prefix ", 100000)
+	reject(oversized, apperr.KindPrecondition, llm.CodeContextWindowExceeded, 1)
+
+	// An unshrinkable overflow during automatic compaction still ends inference.
+	sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
+	failTurn, err := statemachine.New(specFor(oversized, nil), sess.pool, sess.store, models, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	// The same incomplete summary during automatic compaction still ends inference.
-	sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
-	index, err := turn.RequestLLM(ctx, nil)
-	if err == nil || index != sess.lastIdx+1 || len(models.streamReqs) != 4 {
+	index, err := failTurn.RequestLLM(ctx, nil)
+	if err == nil || index != sess.lastIdx+1 || len(models.streamReqs) != 2 {
 		t.Fatalf("automatic compaction: index=%d err=%v streams=%d", index, err, len(models.streamReqs))
 	}
 	state, group := sess.readGroup(index, nil)
@@ -570,7 +610,7 @@ func TestAgentCoreProviderGeminiInteractionsTurn(t *testing.T) {
 		"upstream LLM continuation expired or not found",
 	)
 	models := sess.newModelStub(
-		128000,
+		256000,
 		providerStubTurn{
 			res: llm.StreamResult{ContinuationID: "interaction_1", FinishReason: llm.FinishReasonToolCalls, Usage: turn1Usage},
 			events: []llm.StreamEvent{
@@ -602,12 +642,6 @@ func TestAgentCoreProviderGeminiInteractionsTurn(t *testing.T) {
 				llm.CompletedEvent{FinishReason: llm.FinishReasonStop},
 			},
 		},
-		assistantStopTurn(
-			"msg_summary",
-			llm.MessagePhaseFinal,
-			"Summary of status check.",
-			turn2Usage,
-		),
 	)
 
 	var (
@@ -726,25 +760,16 @@ func TestAgentCoreProviderGeminiInteractionsTurn(t *testing.T) {
 		t.Fatalf("prefixLoads = %d, want 1", prefixLoads)
 	}
 
-	// 3. Manual Compact(resume=false) from Completed.Success commits summary compaction and stays Completed.Success.
+	// Local compaction closes the continuation without another billed request.
 	st3, g3 := sess.readGroup(prov.Compact(ctx, false))
 	if st3.Stage != domain.StateStageCompletedSuccess {
 		t.Fatalf("post-compact stage = %s, want %s", st3.Stage, domain.StateStageCompletedSuccess)
 	}
-	cmp, okCmp := g3[domain.CommitTypeCompactionPoint].(domain.CompactionSummaryPayload)
-	if !okCmp || cmp.Summary != "Summary of status check." {
-		t.Fatalf("compaction payload = %+v (ok=%v)", cmp, okCmp)
+	point := sess.localPoint(sess.lastIdx, false, "")
+	if len(models.streamReqs) != 3 || g3[domain.CommitTypeLogProviderRequest] != nil || len(point.RetainedItems) != 0 {
+		t.Fatalf("local compaction: requests=%d group=%+v", len(models.streamReqs), g3)
 	}
-	if len(models.streamReqs) != 4 {
-		t.Fatalf("stream request count after compact = %d, want 4", len(models.streamReqs))
-	}
-	sumReq := models.streamReqs[3]
-	if !strings.HasPrefix(sumReq.SystemPrompt, prefix+"\n\nSummarize") || sumReq.ContinuationID != "" || len(sumReq.Tools) != 0 || sumReq.Store == nil || *sumReq.Store {
-		t.Fatalf("summary request = (prompt=%q, cont=%q, tools=%d, store=%v)", sumReq.SystemPrompt, sumReq.ContinuationID, len(sumReq.Tools), sumReq.Store)
-	}
-	if len(sumReq.Input) != 4 || !reflect.DeepEqual(sumReq.Input[0], wantUser) {
-		t.Fatalf("summary input = %#v, want 4 history items starting with %#v", sumReq.Input, wantUser)
-	}
+	requireHistory(t, point, "check status", "All healthy.")
 	if prefixLoads != 1 {
 		t.Fatalf("prefixLoads after compact = %d, want 1", prefixLoads)
 	}
@@ -752,7 +777,7 @@ func TestAgentCoreProviderGeminiInteractionsTurn(t *testing.T) {
 
 func TestAgentCoreProviderRetryRechecksPrefix(t *testing.T) {
 	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "gpt-test", "hello")
-	models := sess.newModelStub(8192,
+	models := sess.newModelStub(256000,
 		providerStubTurn{err: &llm.ProtocolError{StatusCode: http.StatusTooManyRequests, Retryable: true, Protocol: llm.ProtocolResponses}},
 		assistantStopTurn("final", llm.MessagePhaseFinal, "done", llm.Usage{}),
 	)
@@ -777,8 +802,7 @@ func TestAgentCoreProviderRetryRechecksPrefix(t *testing.T) {
 
 func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 	ctx := t.Context()
-	// ContextWindow=25 is smaller than prefix+tools+prompt (11+7+11=29) and
-	// smaller than prefix + the single complete exchange [UserMessage, AssistantCommentary] (11+11+16=38).
+	// The immutable prefix alone exhausts even an eligible context window.
 	sess := seedProviderPGSession(t, llm.ResponsesConfig{}, "gpt-5.4", "check full repository status thoroughly now")
 	transient503 := apperr.Wrap(
 		&llm.ProtocolError{
@@ -793,13 +817,13 @@ func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 		"upstream LLM request failed",
 	).WithRetryable(true)
 	models := sess.newModelStub(
-		25,
+		256000,
 		providerStubTurn{err: transient503},
 		assistantStopTurn(
 			"msg_commentary",
 			llm.MessagePhaseCommentary,
 			"Investigating the service status across every configured host.",
-			llm.Usage{InputTokens: new(int64(24)), OutputTokens: new(int64(16)), TotalTokens: new(int64(40))},
+			llm.Usage{InputTokens: new(int64(256000)), OutputTokens: new(int64(16)), TotalTokens: new(int64(256016))},
 		),
 		assistantStopTurn(
 			"msg_final",
@@ -809,7 +833,7 @@ func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 		),
 	)
 	prov := sess.openProvider(models, func(spec *domain.ProviderTurn) {
-		spec.SystemPrompt = "System instructions and workspace catalog."
+		spec.SystemPrompt = strings.Repeat("immutable prefix ", 80000)
 	})
 
 	// 1. Over budget with no consumable original history still issues one inference;
@@ -830,8 +854,12 @@ func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 	}
 	sess.readGroup(prov.Resume(ctx, domain.ResumeReasonUserRequest))
 
-	// 3. Over budget with one completed exchange that does not fit compaction still issues one inference.
+	// With no possible savings, a resumed inference commits only its own result.
+	before := sess.snapshot()
 	st2, g2 := sess.readGroup(prov.RequestLLM(ctx, nil))
+	if sess.lastIdx != before.Session.HeadCommitIndex+1 || sess.snapshot().Compaction.CommitIndex != before.Compaction.CommitIndex {
+		t.Fatalf("non-reducing inference changed the window: head %d -> %d", before.Session.HeadCommitIndex, sess.lastIdx)
+	}
 	if len(models.streamReqs) != 3 {
 		t.Fatalf("after step 3: streamReqs=%d, want 3", len(models.streamReqs))
 	}
@@ -868,7 +896,7 @@ func TestAgentCoreProviderDisabledAutoAndSummaryModel(t *testing.T) {
 		"context window exceeded",
 	)
 	models := sess.newModelStub(
-		200,
+		256000,
 		assistantStopTurn(
 			"msg_commentary",
 			llm.MessagePhaseCommentary,
@@ -876,12 +904,6 @@ func TestAgentCoreProviderDisabledAutoAndSummaryModel(t *testing.T) {
 			llm.Usage{InputTokens: new(int64(12)), OutputTokens: new(int64(8)), TotalTokens: new(int64(20))},
 		),
 		providerStubTurn{err: contextExceeded},
-		assistantStopTurn(
-			"msg_summary",
-			llm.MessagePhaseFinal,
-			"Summary via explicit model.",
-			llm.Usage{InputTokens: new(int64(16)), OutputTokens: new(int64(6)), TotalTokens: new(int64(22))},
-		),
 	)
 	models.profile.Compaction = llm.CompactionStrategy{
 		Mode:         llm.CompactionStrategyDisabled,
@@ -912,22 +934,12 @@ func TestAgentCoreProviderDisabledAutoAndSummaryModel(t *testing.T) {
 	if st3.Stage != domain.StateStageCompletedSuccess {
 		t.Fatalf("post-compact stage = %s, want %s", st3.Stage, domain.StateStageCompletedSuccess)
 	}
-	cmp, okCmp := g3[domain.CommitTypeCompactionPoint].(domain.CompactionSummaryPayload)
-	if !okCmp || cmp.Summary != "Summary via explicit model." {
-		t.Fatalf("compaction payload = %+v (ok=%v)", cmp, okCmp)
+	point := sess.localPoint(sess.lastIdx, false, "")
+	requireHistory(t, point, "check status")
+	if len(models.streamReqs) != 2 || g3[domain.CommitTypeLogProviderRequest] != nil {
+		t.Fatalf("manual compaction dispatched or billed: requests=%d group=%+v", len(models.streamReqs), g3)
 	}
-	log3, okLog3 := g3[domain.CommitTypeLogProviderRequest].(domain.ProviderRequestLogPayload)
-	if !okLog3 || log3.Model != summaryModel {
-		t.Fatalf("summary log = %+v (ok=%v), want model %q", log3, okLog3, summaryModel)
-	}
-	if len(models.streamReqs) != 3 {
-		t.Fatalf("stream request count after manual compact = %d, want 3", len(models.streamReqs))
-	}
-	sumReq := models.streamReqs[2]
-	if !strings.HasPrefix(sumReq.SystemPrompt, "sys\n\nSummarize") || sumReq.ContinuationID != "" || len(sumReq.Tools) != 0 || sumReq.Store != nil || len(sumReq.Input) != 2 {
-		t.Fatalf("summary request mismatch: prompt=%q cont=%q tools=%d store=%v input_len=%d", sumReq.SystemPrompt, sumReq.ContinuationID, len(sumReq.Tools), sumReq.Store, len(sumReq.Input))
-	}
-	wantBound := []string{sess.settings.Model, sess.settings.Model, sess.settings.Model, summaryModel}
+	wantBound := []string{sess.settings.Model, sess.settings.Model, sess.settings.Model}
 	if !reflect.DeepEqual(models.boundModels, wantBound) {
 		t.Fatalf("boundModels = %v, want %v", models.boundModels, wantBound)
 	}

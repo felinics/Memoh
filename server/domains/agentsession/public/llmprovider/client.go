@@ -132,6 +132,8 @@ type ContentPart struct {
 	URL string `json:"url,omitzero"`
 	// MIMEType carries the MIME type for inline base64 images or file attachments (e.g. "image/png", "application/pdf").
 	MIMEType string `json:"mime_type,omitzero"`
+	// MediaType preserves an explicit audio or video file kind even without a MIME type.
+	MediaType string `json:"media_type,omitzero"`
 	// Data carries base64-encoded binary content when Type is ContentPartTypeImageBase64 or inline ContentPartTypeFile.
 	Data string `json:"data,omitzero"`
 	// Filename optionally carries the attachment display filename for ContentPartTypeFile.
@@ -646,10 +648,48 @@ func hasDataURLPrefix(raw string) bool {
 	return len(raw) >= len(dataURLPrefix) && strings.EqualFold(raw[:len(dataURLPrefix)], dataURLPrefix)
 }
 
+func mediaBase(raw string) string {
+	base, _, _ := strings.Cut(raw, ";")
+	return strings.ToLower(strings.TrimSpace(base))
+}
+
 func isImageMediaType(raw string) bool {
-	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(raw)), ";")
-	base = strings.TrimSpace(base)
+	base := mediaBase(raw)
 	return strings.HasPrefix(base, imageMediaTypePrefix) && len(base) > len(imageMediaTypePrefix)
+}
+
+// FileMediaType returns audio, video, or an empty kind for an ordinary file.
+// The boolean rejects misplaced or contradictory explicit media kinds.
+func (p ContentPart) FileMediaType() (string, bool) {
+	if p.Type != ContentPartTypeFile {
+		return "", p.MediaType == ""
+	}
+	if p.MediaType != "" && p.MediaType != "audio" && p.MediaType != "video" {
+		return "", false
+	}
+	base := p.fileMediaBase()
+	kind, subtype, _ := strings.Cut(base, "/")
+	if subtype != "" && (kind == "audio" || kind == "video") {
+		return kind, p.MediaType == "" || p.MediaType == kind
+	}
+	if p.MediaType != "" && (base == "application/pdf" || subtype != "" && (kind == "image" || kind == "text")) {
+		return "", false
+	}
+	return p.MediaType, true
+}
+
+func (p ContentPart) fileMediaBase() string {
+	for _, source := range []string{p.Data, p.URL} {
+		source = strings.TrimSpace(source)
+		if !hasDataURLPrefix(source) {
+			continue
+		}
+		meta, data, ok := strings.Cut(source[len(dataURLPrefix):], ";base64,")
+		if ok && strings.TrimSpace(meta) != "" && strings.TrimSpace(data) != "" {
+			return mediaBase(meta)
+		}
+	}
+	return mediaBase(p.MIMEType)
 }
 
 // CanReplayOn admits only typed items for DeepSeek. The caller checks the

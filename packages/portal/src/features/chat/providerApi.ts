@@ -175,8 +175,24 @@ export function targetLabel(m: PortalMessages, target: HttpModel) {
   return { model, effort, tier, text };
 }
 
-function supportsChat(model: ModelSpec) {
-  return model.supportsTools !== false;
+export function eligibleWindow(model: ModelSpec) {
+  return model.contextWindow !== undefined && model.contextWindow >= 256000n;
+}
+
+export function supportsChat(model: ModelSpec) {
+  return model.supportsTools !== false && eligibleWindow(model);
+}
+
+function catalogStatus(protocol: HttpConfig['case'], entries: ModelSpec[] | undefined, probe: boolean) {
+  return {
+    available: entries?.length !== 0,
+    needsRefresh:
+      !probe &&
+      !entries?.some(
+        (spec) =>
+          supportsChat(spec) && (protocol !== 'deepSeekResponses' || modelOptions(protocol, spec).levels.length),
+      ),
+  };
 }
 
 export function useHttpModel(
@@ -190,14 +206,18 @@ export function useHttpModel(
       (providers.data ?? []).flatMap((provider) => {
         const config = httpConfig(provider);
         if (!provider.enabled || !config || provider.capabilities?.transport !== ProviderTransport.HTTP) return [];
-        const available = !provider.hasModelCatalog || provider.models.some(supportsChat);
         const protocol = config.case;
-        const needsRefresh =
-          protocol === 'deepSeekResponses' &&
-          !provider.models.some((spec) => supportsChat(spec) && modelOptions(protocol, spec).levels.length);
-        return [{ value: provider.id, label: provider.displayName, protocol, available, needsRefresh }];
+        const entries = provider.hasModelCatalog ? provider.models : undefined;
+        return [
+          {
+            value: provider.id,
+            label: provider.displayName,
+            protocol,
+            ...catalogStatus(protocol, entries, purpose === 'probe'),
+          },
+        ];
       }),
-    [providers.data],
+    [providers.data, purpose],
   );
   const providerId = selection?.providerId ?? '';
   const provider = connections.find((option) => option.value === providerId);
@@ -205,21 +225,33 @@ export function useHttpModel(
   const http = query.data?.case === 'http' ? query.data.value : undefined;
   const models = useMemo(() => {
     if (!http?.catalog) return undefined;
-    const candidates = purpose === 'probe' ? http.catalog.models : http.catalog.models.filter(supportsChat);
+    const candidates = purpose !== 'probe' ? http.catalog.models.filter(supportsChat) : http.catalog.models;
     return new Map(candidates.map((spec) => [spec.id, spec]));
   }, [http, purpose]);
   // The selected connection's catalog takes precedence over the list snapshot.
-  const providerOptions = connections.filter((option) =>
-    option === provider && http ? models?.size !== 0 : option.available,
-  );
+  const providerOptions = connections.flatMap((option) => {
+    const current =
+      option === provider && http
+        ? { ...option, ...catalogStatus(option.protocol, http.catalog?.models, purpose === 'probe') }
+        : option;
+    return current.available ? [current] : [];
+  });
   const configured = http?.defaultModel ?? '';
-  const defaultModel = configured.trim() && (!models || models.has(configured)) ? configured : '';
+  const allowCustom = purpose === 'probe' && !!http && !models;
+  const defaultModel = configured.trim() && (allowCustom || models?.has(configured)) ? configured : '';
   const model = selection?.model ?? defaultModel;
   const providersReady = providers.isSuccess && providers.fetchStatus === 'idle';
   const ready =
     providersReady && !!provider && query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
   const spec = models?.get(model);
-  const allowed = !models || !!spec;
+  const allowed = allowCustom || !!spec;
+  const needsCatalog = ready && purpose !== 'probe' && !http.catalog;
+  const windowUnavailable =
+    ready &&
+    purpose !== 'probe' &&
+    !spec &&
+    !!http.catalog?.models.some((entry) => (!model || entry.id === model) && !eligibleWindow(entry)) &&
+    (!!model || !models?.size);
   const protocol = provider?.protocol;
   const deepSeek = protocol === 'deepSeekResponses';
   const options = protocol && modelOptions(protocol, spec);
@@ -251,6 +283,7 @@ export function useHttpModel(
     ready && deepSeek && allowed && (!models || !!model) && (!levels.length || (purpose === 'probe' && !defaultLevel));
   const unavailable =
     (providersReady && !!selection && !provider) ||
+    needsCatalog ||
     (ready && (models?.size === 0 || (!!model && (!allowed || invalidTier || invalidLevel || invalidBudget))));
   const hasModel = purpose === 'bound' ? !!model : !!model.trim();
   const valid = ready && hasModel && !unavailable && !effortUnavailable && (!deepSeek || !!effectiveLevel);
@@ -272,7 +305,9 @@ export function useHttpModel(
     effortUnavailable,
     defaultModel,
     model,
-    custom: !!http && !models && (selection?.custom || !defaultModel || model !== defaultModel),
+    custom: allowCustom && (selection?.custom || !defaultModel || model !== defaultModel),
+    needsCatalog,
+    windowUnavailable,
     ready,
     valid,
     unavailable,

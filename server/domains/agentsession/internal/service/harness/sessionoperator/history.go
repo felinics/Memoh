@@ -207,7 +207,7 @@ func workItemContent(payload domain.CommitPayload) op.ItemContent {
 			ResultJSON: string(p.Result.Output), IsError: p.Result.IsError,
 		}
 	case domain.ProgressNotePayload:
-		if p.SystemNotice {
+		if p.SystemNotice == domain.NoticeSystem {
 			return nil
 		}
 		return op.Progress(p.Message)

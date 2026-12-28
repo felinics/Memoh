@@ -495,13 +495,6 @@ export function transcript(rows: ChatRow[], head: ConversationView | null | unde
   return tail.length ? [...stable, ...tail] : stable;
 }
 
-export type SubmissionResult =
-  | { status: 'notSent'; reason: 'offline' | 'unavailable' }
-  | { status: 'rejected'; messageId: string; error: unknown }
-  | { status: 'unknown' }
-  | { status: 'admitted' };
-
-const unavailable = { status: 'notSent', reason: 'unavailable' } as const;
 const unknownAdmission = new Set<ApiErrorKind>(['network', 'timeout', 'dependency', 'internal', 'canceled']);
 
 type ControlSubmission = {
@@ -966,16 +959,16 @@ export function useChatTurn(
     (!!live && (!saved?.turnClock || live.phase === 'syncing' || live.phase === 'retained')) ||
     (session.resume && !saved && !missing);
 
-  async function submit(action: ChatAction, target: ChatTarget): Promise<SubmissionResult> {
+  async function submit(action: ChatAction, target: ChatTarget): Promise<void> {
     const binding = boundSignal();
-    if (!onlineManager.isOnline()) return { status: 'notSent', reason: 'offline' };
-    if (busy || submitting.current || !binding || !matchesHistory('submit')) return unavailable;
+    if (!onlineManager.isOnline()) return;
+    if (busy || submitting.current || !binding || !matchesHistory('submit')) return;
     const configuring = action.case === 'config';
     const append = !!saved?.turnOpen;
     if (append) {
-      if (configuring || !saved.turnClock || !appendId || active.current?.configuring) return unavailable;
-      if ((active.current?.messageId ?? watchId) !== appendId) return unavailable;
-    } else if (active.current) return unavailable;
+      if (configuring || !saved.turnClock || !appendId || active.current?.configuring) return;
+      if ((active.current?.messageId ?? watchId) !== appendId) return;
+    } else if (active.current) return;
 
     const controller = new AbortController();
     submitting.current = controller;
@@ -1003,17 +996,17 @@ export function useChatTurn(
     const result = await submission
       .mutateAsync({ action, messageId, expectedTurnClock: saved?.turnClock ?? 0n, signal })
       .catch((error: unknown) => ({ error }));
-    if (submitting.current !== controller) return { status: 'unknown' };
+    if (submitting.current !== controller) return;
     submitting.current = null;
-    if (binding.aborted || !currentTenant(session) || (turn && !current(turn))) return { status: 'unknown' };
+    if (binding.aborted || !currentTenant(session) || (turn && !current(turn))) return;
     if ('error' in result) {
       const { error } = result;
       const signedOut = isUnauthenticatedError(error);
-      if (configuring && signedOut) return { status: 'unknown' };
+      if (configuring && signedOut) return;
       if (!configuring) resolveDraft(messageId, { error });
       if (turn) release(turn);
       if (!signedOut && !rejectFirst?.()) void reload();
-      return { status: 'rejected', messageId, error };
+      return;
     }
     const { admitted } = result;
     if (configuring) setReceipts((list) => [...list, { messageId, admitted }]);
@@ -1027,7 +1020,6 @@ export function useChatTurn(
       setLive(preview(turn, admitted ? 'queued' : 'reconnecting'));
       void listen(turn);
     }
-    return { status: admitted ? 'admitted' : 'unknown' };
   }
 
   async function send(target: ChatTarget, workspace?: ChatWorkspace) {
@@ -1038,7 +1030,7 @@ export function useChatTurn(
   }
 
   async function submitControl(action: Extract<ChatAction, { case: 'config' }>) {
-    if (!saved?.turnClock) return unavailable;
+    if (!saved?.turnClock) return;
     return submit(action, { providerId: saved.providerId, model: saved.model });
   }
 

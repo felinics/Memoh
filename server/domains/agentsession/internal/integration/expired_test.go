@@ -20,7 +20,8 @@ func TestAgentCoreRejectedEncryptedPrefix(t *testing.T) {
 		}}, turn.events...)
 		return turn
 	}
-	models := sess.newModelStub(8192, commentary("old"), providerStubTurn{err: &llm.ProtocolError{
+	sess.cache = true
+	models := sess.newModelStub(256000, commentary("old"), providerStubTurn{err: &llm.ProtocolError{
 		Protocol: llm.ProtocolResponses, StatusCode: http.StatusBadRequest, EncryptedContentRejected: true,
 	}}, commentary("fresh"), assistantStopTurn("done", llm.MessagePhaseFinal, "Done.", llm.Usage{}))
 	turn := sess.openProvider(models, nil)
@@ -56,7 +57,8 @@ func TestAgentCoreExpiredContinuationAfterFailedReplay(t *testing.T) {
 			first := assistantStopTurn("msg", llm.MessagePhaseCommentary, "Checking.", llm.Usage{})
 			first.res.ContinuationID = "expired"
 			failure := &llm.ProtocolError{Protocol: sess.settings.Protocol, StatusCode: status, Retryable: status == http.StatusServiceUnavailable}
-			models := sess.newModelStub(8192, first, providerStubTurn{err: &llm.ProtocolError{
+			sess.cache = true
+			models := sess.newModelStub(256000, first, providerStubTurn{err: &llm.ProtocolError{
 				Protocol: sess.settings.Protocol, StatusCode: http.StatusNotFound, ContinuationExpired: true,
 			}}, providerStubTurn{err: failure}, providerStubTurn{res: llm.StreamResult{ContinuationID: "fresh"}})
 			turn := sess.openProvider(models, nil)

@@ -164,7 +164,7 @@ memoh ask list --after 1 || fail l "$?"`, noLogin.URL, uuid.NewV7().String()) + 
 	providers := llmrequestsv1connect.NewLlmProviderServiceClient(rpckit.NewClient(admin.Client, admin.Origin.String()))
 	created, err := providers.CreateProvider(BrowserTenantContext(ctx, admin, tenant), &llm.CreateProviderRequest{
 		DisplayName: "Local ask model", Enabled: new(true), AuthMode: llm.AuthMode_AUTH_MODE_NONE,
-		Models: []*llm.ModelSpec{{Id: managedAskModelID, SupportsTools: new(true)}},
+		Models: []*llm.ModelSpec{{Id: managedAskModelID, ContextWindow: new(int64(256000)), SupportsTools: new(true)}},
 		ProtocolConfig: &llm.CreateProviderRequest_ChatCompletions{ChatCompletions: &llm.ChatCompletionsProviderConfig{
 			BaseUrl: upstream.URL + "/v1", DefaultModel: managedAskModelID,
 		}},

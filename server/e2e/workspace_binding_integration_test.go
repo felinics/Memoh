@@ -34,7 +34,7 @@ func TestChatWorkspaceBindingChecksLifecycleOnlyOnAdmission(t *testing.T) {
 	rpc := rpckit.NewClient(owner.Client, app.Public.URL)
 	providers := llmrequestsv1connect.NewLlmProviderServiceClient(rpc)
 	created, err := providers.CreateProvider(asOwner, &llm.CreateProviderRequest{
-		DisplayName: "Chat", AuthMode: llm.AuthMode_AUTH_MODE_NONE, Models: []*llm.ModelSpec{{Id: "chat"}},
+		DisplayName: "Chat", AuthMode: llm.AuthMode_AUTH_MODE_NONE, Models: []*llm.ModelSpec{{Id: "chat", ContextWindow: new(int64(256000))}},
 		ProtocolConfig: &llm.CreateProviderRequest_ChatCompletions{ChatCompletions: &llm.ChatCompletionsProviderConfig{
 			BaseUrl: "https://model.example.com/v1", DefaultModel: "chat",
 		}},

@@ -110,7 +110,7 @@ func defaultTestProfile() llm.ModelProfile {
 		Protocol:       llm.ProtocolResponses,
 		Stateful:       false,
 		EndpointDigest: "1111111111111111111111111111111111111111111111111111111111111111",
-		Model:          llm.ModelSpec{ID: model, ContextWindow: new(int64(128000))},
+		Model:          llm.ModelSpec{ID: model, ContextWindow: new(int64(256000))},
 		Capabilities:   llm.CapabilitiesFor(cfg),
 		Compaction:     llm.CompactionStrategy{Mode: llm.CompactionStrategyDisabled},
 	}

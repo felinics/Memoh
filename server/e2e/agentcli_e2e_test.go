@@ -95,7 +95,7 @@ func TestAgentCliE2E(t *testing.T) {
 		DisplayName: "OSS Stub OK",
 		AuthMode:    llm.AuthModeNone,
 		Config:      llm.ResponsesConfig{BaseURL: llmStub.OKBaseURL(), DefaultModel: "local"},
-		Models:      []llm.ModelSpec{{ID: "local"}, {ID: "local-v2"}},
+		Models:      []llm.ModelSpec{{ID: "local", ContextWindow: new(int64(256000))}, {ID: "local-v2", ContextWindow: new(int64(256000))}},
 	})
 	if err != nil {
 		t.Fatalf("create ok provider: %v", err)
@@ -105,7 +105,7 @@ func TestAgentCliE2E(t *testing.T) {
 		DisplayName: "OSS Stub Fail",
 		AuthMode:    llm.AuthModeNone,
 		Config:      llm.ResponsesConfig{BaseURL: llmStub.FailBaseURL(), DefaultModel: "local"},
-		Models:      []llm.ModelSpec{{ID: "local"}},
+		Models:      []llm.ModelSpec{{ID: "local", ContextWindow: new(int64(256000))}},
 	})
 	if err != nil {
 		t.Fatalf("create fail provider: %v", err)
