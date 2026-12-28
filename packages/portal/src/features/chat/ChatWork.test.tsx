@@ -599,12 +599,14 @@ it.each([
   }
 });
 
-it('expands spawn_script without a custom name to show script, env, stdout range flags, and exit status', () => {
+it('falls back to command preview when spawn_script omits name/title and expands script, env, stdout/stderr, and metadata', () => {
   const tool = create(ChatToolSchema, {
     name: 'spawn_script',
     argumentsJson: JSON.stringify({
       script: 'pnpm test\necho done',
       env: { CI: '1' },
+      workdir: '/repo/app',
+      shell: 'zsh',
       yield_time_ms: 5000,
     }),
     resultJson: JSON.stringify({
@@ -612,18 +614,23 @@ it('expands spawn_script without a custom name to show script, env, stdout range
       phase: 'finished',
       exit_code: 0,
       stdout: { data: 'all tests passed\n', offset: 0, next_offset: 17, eof: true },
+      stderr: { data: 'warn: cache miss\n', offset: 0, next_offset: 16, eof: true },
     }),
   });
   render(<ToolRow tool={tool} />);
-  const button = screen.getByRole('button', { name: /Run command/ });
+  const button = screen.getByRole('button', { name: /pnpm test/ });
   expect(button.getAttribute('aria-expanded')).toBe('false');
-  expect(screen.queryByText(/pnpm test/)).toBeNull();
+  expect(screen.queryByText(/echo done/)).toBeNull();
   fireEvent.click(button);
   expect(button.getAttribute('aria-expanded')).toBe('true');
-  expect(screen.getByText(/pnpm test/)).toBeTruthy();
+  expect(screen.getByText(/echo done/)).toBeTruthy();
+  expect(screen.getByText(/cwd=\/repo\/app/)).toBeTruthy();
+  expect(screen.getByText(/interpreter=zsh/)).toBeTruthy();
   expect(screen.getByText('CI=1')).toBeTruthy();
   expect(screen.getByText(/all tests passed/)).toBeTruthy();
+  expect(screen.getByText(/warn: cache miss/)).toBeTruthy();
   expect(screen.getByText(/Offset 0 → 17 · EOF/)).toBeTruthy();
+  expect(screen.getByText(/Offset 0 → 16 · EOF/)).toBeTruthy();
 });
 
 it('renders apply_patch summary with file name, diff stats, expandable patch lines, and respects streaming HistoryOnlyArguments', () => {
@@ -633,7 +640,7 @@ it('renders apply_patch summary with file name, diff stats, expandable patch lin
     resultJson: '',
   });
   const { rerender } = render(<ToolRow tool={streamingPatch} />);
-  const streamBtn = screen.getByRole('button', { name: /Edit files/ });
+  const streamBtn = screen.getByRole('button', { name: /Editing files/ });
   fireEvent.click(streamBtn);
   expect(screen.getByText(/Patch text is hidden during streaming/)).toBeTruthy();
 
@@ -658,6 +665,8 @@ it('renders apply_patch summary with file name, diff stats, expandable patch lin
   expect(screen.getAllByText('+2').length).toBeGreaterThan(0);
   expect(screen.getAllByText('-1').length).toBeGreaterThan(0);
   expect(screen.getByText('M src/app.ts')).toBeTruthy();
+  expect(screen.getByText('Updated')).toBeTruthy();
+  expect(screen.getByText('Applied')).toBeTruthy();
   expect(screen.getByText('+ const a = 2;')).toBeTruthy();
   expect(screen.getByText('- const a = 1;')).toBeTruthy();
 });
@@ -724,4 +733,71 @@ it('renders read_output, write_stdin, stop_execution, workspace_connect, and fal
   fireEvent.click(screen.getByRole('button', { name: /Lookup docs/ }));
   expect(screen.getByText('Tool: custom_lookup')).toBeTruthy();
   expect(screen.getByText(/"hits": 3/)).toBeTruthy();
+});
+
+it('renders read_media states, pure timer await_event, await delivery_failed, and redacts inline data URIs in generic tools', () => {
+  const runningMedia = create(ChatToolSchema, {
+    name: 'read_media',
+    argumentsJson: JSON.stringify({ path: 'assets/diagram.png', detail: 'original' }),
+  });
+  const { rerender, unmount } = render(<ToolRow tool={runningMedia} />);
+  const mediaBtn = screen.getByRole('button', { name: /Reading media: assets\/diagram\.png/ });
+  fireEvent.click(mediaBtn);
+  expect(screen.getByText(/read_media; detail=original/)).toBeTruthy();
+  expect(screen.getByText('path: assets/diagram.png')).toBeTruthy();
+
+  rerender(
+    <ToolRow
+      tool={create(ChatToolSchema, {
+        name: 'read_media',
+        argumentsJson: JSON.stringify({ path: 'assets/diagram.png' }),
+        resultJson: JSON.stringify({ detail: 'original' }),
+      })}
+    />,
+  );
+  expect(screen.getByText('Read media: assets/diagram.png')).toBeTruthy();
+  unmount();
+
+  const timerWait = create(ChatToolSchema, {
+    name: 'await_event',
+    argumentsJson: JSON.stringify({ timeout: 45 }),
+    resultJson: JSON.stringify({ status: 'delivery_failed', delivery_failed_reason: 'channel closed' }),
+  });
+  const { unmount: unmountWait } = render(<ToolRow tool={timerWait} />);
+  const waitBtn = screen.getByRole('button', { name: /45s/ });
+  expect(waitBtn.className).toContain('text-danger');
+  fireEvent.click(waitBtn);
+  expect(screen.getByText('channel closed')).toBeTruthy();
+  unmountWait();
+
+  const secretDataUri = `data:image/png;base64,${'A'.repeat(64)}`;
+  const mediaGeneric = create(ChatToolSchema, {
+    name: 'inspect_blob',
+    argumentsJson: JSON.stringify({ image_url: secretDataUri }),
+    resultJson: JSON.stringify({ ok: true }),
+  });
+  render(<ToolRow tool={mediaGeneric} />);
+  fireEvent.click(screen.getByRole('button', { name: /inspect_blob/ }));
+  expect(screen.queryByText(/AAAA/)).toBeNull();
+  expect(screen.getByText(/\[inline image,/)).toBeTruthy();
+});
+
+it('renders reasoning collapsed excerpt with colon, switches to bare label when expanded, and renders markdown', () => {
+  const [row] = [
+    {
+      key: '10:0',
+      content: { case: 'reasoningText' as const, value: 'Check **bold** step\nsecond line' },
+    },
+  ];
+  function Harness() {
+    const [expanded, setExpanded] = useState(false);
+    return <WorkRow row={row} control={{ expanded, toggle: () => setExpanded((v) => !v) }} />;
+  }
+  const { container } = render(<Harness />);
+  const btn = screen.getByRole('button', { name: /^Reasoning: Check \*\*bold\*\* step second line$/ });
+  expect(btn.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(btn);
+  expect(screen.getByRole('button', { name: 'Reasoning' }).getAttribute('aria-expanded')).toBe('true');
+  expect(container.querySelector('[data-testid="history-reasoning-guide"]')).toBeTruthy();
+  expect(container.querySelector('strong')?.textContent).toBe('bold');
 });

@@ -110,6 +110,7 @@ describe('ChatAskForm', () => {
 
     expect(screen.getByText('Ask #7')).toBeTruthy();
     expect(screen.getByText('Form 1 of 2')).toBeTruthy();
+    expect(screen.getByText('0 / 4 answered')).toBeTruthy();
     expect(screen.getByText('Pre-production cluster')).toBeTruthy();
 
     const submitButton = screen.getByRole('button', { name: m.chat_ask_submit() });
@@ -120,8 +121,10 @@ describe('ChatAskForm', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Lint' }));
     const otherButtons = screen.getAllByText(m.chat_ask_other());
     fireEvent.click(otherButtons[1]);
+    expect(screen.getByText(m.chat_ask_otherRequiredHint())).toBeTruthy();
     const otherInput = screen.getByLabelText(m.chat_ask_answerFor({ question: 'Checks: Select checks to run' }));
     fireEvent.change(otherInput, { target: { value: '  benchmark  ' } });
+    expect(screen.queryByText(m.chat_ask_otherRequiredHint())).toBeNull();
 
     const secretInput = screen.getByLabelText(m.chat_ask_answerFor({ question: 'API token' }));
     expect(secretInput.getAttribute('type')).toBe('password');
@@ -130,6 +133,7 @@ describe('ChatAskForm', () => {
     const skipControls = screen.getAllByRole('checkbox', { name: m.chat_ask_skip() });
     fireEvent.click(skipControls[skipControls.length - 1]);
 
+    expect(screen.getByText('4 / 4 answered')).toBeTruthy();
     expect(submitButton.hasAttribute('disabled')).toBe(false);
 
     fireEvent.click(submitButton);

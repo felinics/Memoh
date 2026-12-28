@@ -23,7 +23,7 @@ export type DisplayRow = ChatRow & {
   parentKey?: string;
   depth?: number;
   anchorable?: boolean;
-  disclosure?: { expanded: boolean; toggle: () => void; count?: bigint };
+  disclosure?: { expanded: boolean; toggle: () => void; count?: bigint; loading?: boolean };
   page?: { error?: unknown; paused: boolean; loading: boolean; load?: () => void };
 };
 
@@ -236,7 +236,10 @@ export function useWorkRows(rows: ChatRow[], scope: Scope) {
       }
       const { key } = row;
       const branch = outer.get(key);
-      const groupControl = scope.active ? disclosure(key) : undefined;
+      const baseControl = scope.active ? disclosure(key) : undefined;
+      const groupControl = baseControl
+        ? { ...baseControl, loading: !!branch?.page.loading && branch.items.length === 0 }
+        : undefined;
       out.push({ ...row, disclosure: groupControl });
       if (row.content.value.openPage) {
         openGroupKey = key;
@@ -262,16 +265,19 @@ export function useWorkRows(rows: ChatRow[], scope: Scope) {
         from = i + 1;
         const span = item.progressWork;
         const count = span ? span.toolCount + span.reasoningCount : BigInt(local.length);
-        const control = count
+        const baseNoteControl = count
           ? disclosure(
               note,
               local.some((r) => choices.get(r.previewKey ?? r.key)),
               count,
             )
           : undefined;
+        const nested = baseNoteControl?.expanded ? inner.get(note) : undefined;
+        const control = baseNoteControl
+          ? { ...baseNoteControl, loading: !!nested?.page.loading && nested.items.length === 0 }
+          : undefined;
         out.push({ ...child(item), key: note, parentKey: key, depth: 1, disclosure: control });
         if (!control?.expanded) continue;
-        const nested = inner.get(note);
         for (const action of nested?.items.map(child) ?? local) out.push({ ...action, parentKey: note, depth: 2 });
         emitPage(note, 2, nested?.page);
       }

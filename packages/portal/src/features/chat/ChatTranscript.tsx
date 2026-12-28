@@ -1,31 +1,73 @@
 import { ChatOutcome, type ChatPosition } from '@memoh/api-sdk';
-import { Button, Spinner, cn } from '@memoh/ui';
+import { Button, Spinner, cn, useCopyFeedback } from '@memoh/ui';
 import { Markdown } from '@memoh/ui/markdown';
+import { AlertCircle, AlertTriangle, Check, Copy } from 'lucide-react';
 import { memo, useMemo, useState, type ReactNode } from 'react';
 import { useMessages } from '#shared/i18n';
 import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenantStore';
 import { useWorkRows, type DisplayRow } from './chatBranches';
 import type { ChatSession } from './chatHistory';
 import type { ChatRow } from './chatTurn';
+import { formatWorkGroupHeading } from './chatToolPresentation';
 import { AnsweredAskView } from './ChatAskForm';
-import { WorkRow } from './ChatWork';
+import { DisclosureHeading, WorkRow } from './ChatWork';
 import { VirtualTranscript } from './VirtualTranscript';
+
+function MessageCopyAction({ value }: { value: string }) {
+  const m = useMessages();
+  const { copied, copy } = useCopyFeedback();
+  const label = copied ? m.common_copied() : m.common_copy();
+  return (
+    <button
+      type="button"
+      onClick={() => void copy(value)}
+      aria-label={label}
+      title={label}
+      className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-ink-3 opacity-0 transition-opacity group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+    >
+      {copied ? (
+        <Check className="size-3.5 text-status-ok" aria-hidden="true" />
+      ) : (
+        <Copy className="size-3.5" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
 
 function NestingFrame({ depth, children }: { depth?: number; children: ReactNode }) {
   if (!depth) return children;
   if (depth === 1) {
     return (
-      <div data-nesting-depth="1" className="ml-2 border-l border-line pl-3.5">
+      <div
+        data-nesting-depth="1"
+        data-testid="history-workgroup-guide"
+        className="ml-[13.5px] border-l border-line-strong/55 pl-4"
+      >
         {children}
       </div>
     );
   }
   return (
-    <div data-nesting-depth="2" className="ml-2 border-l border-line pl-3.5">
-      <div className="ml-2 border-l border-line pl-3.5">{children}</div>
+    <div
+      data-nesting-depth="2"
+      data-testid="history-progress-note-guide"
+      className="ml-[13.5px] border-l border-line-strong/55 pl-4"
+    >
+      <div className="border-l border-line-strong/55 pl-4">{children}</div>
     </div>
   );
 }
+
+const ALERT_OUTCOMES = new Set<ChatOutcome>([
+  ChatOutcome.MAX_TOKENS,
+  ChatOutcome.CONTENT_FILTER,
+  ChatOutcome.REQUEST_LIMIT,
+  ChatOutcome.TOOL_LIMIT,
+  ChatOutcome.INCOMPLETE,
+  ChatOutcome.DEADLINE_EXCEEDED,
+]);
+
+const ERROR_OUTCOMES = new Set<ChatOutcome>([ChatOutcome.FAILED, ChatOutcome.UPSTREAM_FAILED]);
 
 const MessageRow = memo(function MessageRow({
   content,
@@ -34,12 +76,26 @@ const MessageRow = memo(function MessageRow({
   const m = useMessages();
   switch (content.case) {
     case 'user':
+      if (!content.value.text.trim()) {
+        return (
+          <div className="flex justify-end px-2 py-1" data-testid="history-user-bubble">
+            <span className="sr-only">{m.chat_turn_you()}</span>
+            <p className="text-[12px] text-ink-3">{m.chat_turn_emptyUser()}</p>
+          </div>
+        );
+      }
       return (
-        <div className="ml-auto w-fit max-w-[90%] rounded-[18px] bg-hover px-4 py-2.5 sm:max-w-[80%]">
-          <span className="sr-only">{m.chat_turn_you()}</span>
-          <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {content.value.text}
-          </p>
+        <div className="group/msg flex items-end justify-end gap-1.5 px-2 py-1">
+          <MessageCopyAction value={content.value.text} />
+          <div
+            data-testid="history-user-bubble"
+            className="w-fit max-w-[82%] rounded-2xl rounded-br-[4px] bg-selected px-3.5 py-2.25 text-ink select-text sm:max-w-[680px]"
+          >
+            <span className="sr-only">{m.chat_turn_you()}</span>
+            <p dir="auto" className="text-[14px] leading-[21px] whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {content.value.text}
+            </p>
+          </div>
         </div>
       );
     case 'answeredAsk':
@@ -48,11 +104,24 @@ const MessageRow = memo(function MessageRow({
     case 'commentary':
     case 'finalText':
       return content.value ? (
-        <div className="min-w-0">
+        <div className="group/msg min-w-0 px-2 select-text">
           {!suppressHeading && (
-            <p className="mb-1 text-[12px] font-medium text-ink-3">
-              {content.case === 'commentary' ? m.chat_turn_commentary() : m.chat_turn_assistant()}
-            </p>
+            <div className="mb-1 flex items-center justify-between gap-2 py-0.5">
+              <p
+                data-testid={
+                  content.case === 'preview' ? 'history-streaming-assistant-heading' : 'history-assistant-heading'
+                }
+                className={cn(
+                  'leading-[21px]',
+                  content.case === 'commentary'
+                    ? 'text-[12.5px] font-medium text-ink-3'
+                    : 'text-[14px] font-bold text-ink',
+                )}
+              >
+                {content.case === 'commentary' ? m.chat_turn_commentary() : m.chat_turn_assistant()}
+              </p>
+              {content.case !== 'preview' && <MessageCopyAction value={content.value} />}
+            </div>
           )}
           <Markdown content={content.value} isStreaming={content.case === 'preview'} dense />
         </div>
@@ -61,9 +130,19 @@ const MessageRow = memo(function MessageRow({
       return (
         <div
           role="alert"
-          className="rounded-panel border border-danger/25 bg-danger/5 px-3.5 py-2.5 text-[13px] whitespace-pre-wrap text-danger [overflow-wrap:anywhere]"
+          data-testid="history-alert"
+          className="mx-2 my-1 rounded-md border border-danger/25 bg-danger/10 px-2.5 py-1.5 select-text"
         >
-          {content.value}
+          <p className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-danger">
+            <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{m.chat_turn_failureTitle()}</span>
+          </p>
+          <p
+            dir="auto"
+            className="mt-0.5 text-[13.5px] leading-5 whitespace-pre-wrap text-danger [overflow-wrap:anywhere]"
+          >
+            {content.value}
+          </p>
         </div>
       );
     case 'outcome': {
@@ -80,19 +159,50 @@ const MessageRow = memo(function MessageRow({
         [ChatOutcome.REQUEST_LIMIT]: m.chat_turn_requestLimit(),
         [ChatOutcome.TOOL_LIMIT]: m.chat_turn_toolLimit(),
       };
-      if (!messages[content.value]) return null;
-      const muted = content.value === ChatOutcome.SUCCESS || content.value === ChatOutcome.CANCELLED;
-      const failed = content.value === ChatOutcome.FAILED || content.value === ChatOutcome.UPSTREAM_FAILED;
+      const label = messages[content.value];
+      if (!label) return null;
+      if (content.value === ChatOutcome.SUCCESS) {
+        return (
+          <div
+            data-testid="history-turn-divider"
+            className="flex items-center gap-2.5 px-2 py-1.5 text-[12px] leading-[17px] text-ink-3 tabular-nums"
+          >
+            <span className="shrink-0">{label}</span>
+            <span className="h-px flex-1 bg-line-strong/55" aria-hidden="true" />
+          </div>
+        );
+      }
+      if (ALERT_OUTCOMES.has(content.value)) {
+        return (
+          <output
+            data-testid="history-alert"
+            className="mx-2 my-1 block rounded-md border border-status-warning/25 bg-status-warning/12 px-2.5 py-1.5 select-text"
+          >
+            <p className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-status-warning">
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{label}</span>
+            </p>
+          </output>
+        );
+      }
+      if (ERROR_OUTCOMES.has(content.value)) {
+        return (
+          <div
+            role="alert"
+            data-testid="history-alert"
+            className="mx-2 my-1 rounded-md border border-danger/25 bg-danger/10 px-2.5 py-1.5 select-text"
+          >
+            <p className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-danger">
+              <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{label}</span>
+            </p>
+          </div>
+        );
+      }
       return (
-        <div
-          className={cn(
-            'flex items-center gap-3 text-[12px]',
-            muted ? 'text-ink-3' : failed ? 'text-danger' : 'text-status-warning',
-          )}
-        >
-          <span className="h-px flex-1 bg-line" aria-hidden="true" />
-          {messages[content.value]}
-          <span className="h-px flex-1 bg-line" aria-hidden="true" />
+        <div className="flex items-center gap-2.5 px-2 py-1 text-[12px] leading-[17px] text-ink-3">
+          <span className="shrink-0">{label}</span>
+          <span className="h-px flex-1 bg-line-strong/55" aria-hidden="true" />
         </div>
       );
     }
@@ -179,32 +289,69 @@ function TranscriptWindow({
     !!openWorkKey &&
     visible.length > 0 &&
     (visible.at(-1)?.key === openWorkKey || (visible.at(-1)?.content.case === 'tool' && !visible.at(-1)?.pos));
+  type TailSlot =
+    | { kind: 'row'; key: string; index: number; depth: number; parentKey?: string }
+    | { kind: 'streamGroup'; key: string; toolCount: bigint; reasoningCount: bigint; expanded: boolean };
   const projectedTail = useMemo(() => {
-    if (!trailingOpenGroup) return tail.map((row, index) => ({ key: row.key, index, depth: 0 }));
-    const out: { key: string; index: number; depth: number; parentKey?: string }[] = [];
-    let attachedToOpen = true;
-    for (let index = 0; index < tail.length; index += 1) {
+    const out: TailSlot[] = [];
+    let attachedToOpen = trailingOpenGroup;
+    let index = 0;
+    while (index < tail.length) {
       const row = tail[index];
       const isWork = row.content.case === 'tool' || row.content.case === 'reasoningText';
       if (attachedToOpen && isWork) {
-        if (openWorkExpanded) out.push({ key: row.key, index, depth: 1, parentKey: openWorkKey });
-      } else {
+        if (openWorkExpanded) out.push({ kind: 'row', key: row.key, index, depth: 1, parentKey: openWorkKey });
+        index += 1;
+        continue;
+      }
+      if (!isWork) {
         attachedToOpen = false;
-        out.push({ key: row.key, index, depth: 0 });
+        out.push({ kind: 'row', key: row.key, index, depth: 0 });
+        index += 1;
+        continue;
+      }
+      attachedToOpen = false;
+      const start = index;
+      let toolCount = 0n;
+      let reasoningCount = 0n;
+      while (index < tail.length) {
+        const candidate = tail[index];
+        if (candidate.content.case === 'tool') toolCount += 1n;
+        else if (candidate.content.case === 'reasoningText') reasoningCount += 1n;
+        else break;
+        index += 1;
+      }
+      const groupKey = `stream-group:${tail[start].key}`;
+      const groupControl = !readOnly ? disclosure(groupKey, true) : undefined;
+      const expanded = groupControl ? groupControl.expanded : true;
+      out.push({ kind: 'streamGroup', key: groupKey, toolCount, reasoningCount, expanded });
+      if (expanded) {
+        for (let i = start; i < index; i += 1) {
+          out.push({ kind: 'row', key: tail[i].key, index: i, depth: 1, parentKey: groupKey });
+        }
       }
     }
     return out;
-  }, [tail, trailingOpenGroup, openWorkExpanded, openWorkKey]);
+  }, [tail, trailingOpenGroup, openWorkExpanded, openWorkKey, readOnly, disclosure]);
   // The layout depends on the tail's identities, not on each text delta.
   const [slots, setSlots] = useState(() => projectedTail);
   if (
     slots.length !== projectedTail.length ||
-    slots.some(
-      (slot, i) =>
-        projectedTail[i].key !== slot.key ||
-        projectedTail[i].index !== slot.index ||
-        projectedTail[i].depth !== slot.depth,
-    )
+    slots.some((slot, i) => {
+      const next = projectedTail[i];
+      if (next.kind !== slot.kind || next.key !== slot.key) return true;
+      if (next.kind === 'streamGroup' && slot.kind === 'streamGroup') {
+        return (
+          next.toolCount !== slot.toolCount ||
+          next.reasoningCount !== slot.reasoningCount ||
+          next.expanded !== slot.expanded
+        );
+      }
+      if (next.kind === 'row' && slot.kind === 'row') {
+        return next.index !== slot.index || next.depth !== slot.depth;
+      }
+      return true;
+    })
   ) {
     setSlots(projectedTail);
   }
@@ -242,6 +389,16 @@ function TranscriptWindow({
           {status}
         </output>
       );
+    if ('kind' in slot && slot.kind === 'streamGroup') {
+      const heading = formatWorkGroupHeading(slot.toolCount, 0n, slot.reasoningCount, m);
+      const groupControl = !readOnly ? disclosure(slot.key, true) : undefined;
+      return (
+        <DisclosureHeading control={groupControl} variant="group" tone="muted" className="text-[14px]">
+          <span className="sr-only">{m.chat_turn_work()}: </span>
+          <span className="font-normal text-ink-3">{heading.primary}</span>
+        </DisclosureHeading>
+      );
+    }
     const tailEntry = 'index' in slot ? slot : undefined;
     const baseRow: DisplayRow | undefined = tailEntry ? tail[tailEntry.index] : 'content' in slot ? slot : undefined;
     if (!baseRow) return null;
@@ -258,7 +415,8 @@ function TranscriptWindow({
         : undefined;
       const prevKind = prevRow?.content.case;
       const suppressHeading =
-        (kind === 'finalText' || kind === 'preview') && (prevKind === 'finalText' || prevKind === 'preview');
+        ((kind === 'finalText' || kind === 'preview') && (prevKind === 'finalText' || prevKind === 'preview')) ||
+        (kind === 'commentary' && prevKind === 'commentary');
       return <MessageRow content={row.content} suppressHeading={suppressHeading} />;
     }
     const control =
