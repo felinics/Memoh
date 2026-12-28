@@ -241,16 +241,17 @@ func recordHasStateHistory(rec domain.CommitRecord) bool {
 	if domain.IsTransparentSwitchCheckpoint(rec.Payload) {
 		return false
 	}
+	if rec.CommitType.IsIndexEventSteer() || rec.CommitType.IsWorkEvent() {
+		return true
+	}
 	switch rec.CommitType {
-	case domain.CommitTypeIndexEventSteer,
-		domain.CommitTypeAssistantMessageCommentary,
+	case domain.CommitTypeAssistantMessageCommentary,
 		domain.CommitTypeAssistantMessageFinal,
 		domain.CommitTypeCompactionPoint,
 		domain.CommitTypeCompletedSuccess,
 		domain.CommitTypeCompletedFailure,
 		domain.CommitTypeResume,
 		domain.CommitTypeWorkCompletedTool,
-		domain.CommitTypeWorkEvent,
 		domain.CommitTypeWorkReasoning,
 		domain.CommitTypeWorkUnknown:
 		return true

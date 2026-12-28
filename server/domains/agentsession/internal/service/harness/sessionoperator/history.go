@@ -216,6 +216,8 @@ func workItemContent(payload domain.CommitPayload) op.ItemContent {
 			return nil
 		}
 		return op.ReasoningText(p.VisibleText)
+	case domain.ExecutionUpdatedPayload, domain.DynamicEventObservedPayload, domain.AwaitTimedOutPayload:
+		return turnview.WorkEventContent(payload)
 	default:
 		return nil
 	}
@@ -225,7 +227,7 @@ func workGroup(work store.WorkIntervalSummary) op.WorkGroup {
 	return op.WorkGroup{
 		First: work.FirstPos, Last: work.LastPos,
 		ToolCount: work.WorkCount, ProgressCount: work.ProgressNoteCount,
-		ReasoningCount: work.ReasoningCount,
+		ReasoningCount: work.ReasoningCount, EventCount: work.EventCount,
 	}
 }
 

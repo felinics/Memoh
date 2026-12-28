@@ -690,8 +690,8 @@ func (p CompletedToolPayload) Validate() error {
 }
 func (CompletedToolPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeWorkEvent.
-func (ExecutionUpdatedPayload) CommitType() CommitType { return CommitTypeWorkEvent }
+// CommitType returns CommitTypeWorkEventExecutionUpdated.
+func (ExecutionUpdatedPayload) CommitType() CommitType { return CommitTypeWorkEventExecutionUpdated }
 
 // PayloadType returns PayloadTypeExecutionUpdated.
 func (ExecutionUpdatedPayload) PayloadType() string { return PayloadTypeExecutionUpdated }
@@ -708,8 +708,10 @@ func (p ExecutionUpdatedPayload) Validate() error {
 }
 func (ExecutionUpdatedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeWorkEvent.
-func (DynamicEventObservedPayload) CommitType() CommitType { return CommitTypeWorkEvent }
+// CommitType returns CommitTypeWorkEventDynamicEventObserved.
+func (DynamicEventObservedPayload) CommitType() CommitType {
+	return CommitTypeWorkEventDynamicEventObserved
+}
 
 // PayloadType returns PayloadTypeDynamicEventObserved.
 func (DynamicEventObservedPayload) PayloadType() string { return PayloadTypeDynamicEventObserved }
@@ -723,8 +725,8 @@ func (p DynamicEventObservedPayload) Validate() error {
 }
 func (DynamicEventObservedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeWorkEvent.
-func (AwaitTimedOutPayload) CommitType() CommitType { return CommitTypeWorkEvent }
+// CommitType returns CommitTypeWorkEventAwaitTimedOut.
+func (AwaitTimedOutPayload) CommitType() CommitType { return CommitTypeWorkEventAwaitTimedOut }
 
 // PayloadType returns PayloadTypeAwaitTimedOut.
 func (AwaitTimedOutPayload) PayloadType() string { return PayloadTypeAwaitTimedOut }
@@ -1128,6 +1130,10 @@ func buildPayloadCodecs() payloadCodecRegistry {
 		byType:     make(map[reflect.Type]payloadCodec, 40),
 		categories: make(map[CommitType]struct{}),
 	}
+	// Keep legacy coarse parent categories valid for historical rows and unknown future subtypes.
+	reg.categories[CommitTypeIndexEventSteer] = struct{}{}
+	reg.categories[CommitTypeIndexEventNoSteer] = struct{}{}
+	reg.categories[CommitTypeWorkEvent] = struct{}{}
 	registerEventAndMessagePayloads(&reg)
 	registerLifecycleAndBoundaryPayloads(&reg)
 	registerWorkSnapshotAndLogPayloads(&reg)

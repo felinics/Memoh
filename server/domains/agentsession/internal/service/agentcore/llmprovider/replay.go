@@ -1164,7 +1164,7 @@ func decodeProviderUnknown(raw jsontext.Value) (llm.UnknownItem, bool) {
 
 func appendEvent(items []llm.InputItem, payload domain.CommitPayload, internalRole llm.Role, compacting bool) ([]llm.InputItem, error) {
 	ct := payload.CommitType()
-	if ct != domain.CommitTypeIndexEventSteer && ct != domain.CommitTypeWorkEvent && (!compacting || !domain.IsRetainedNoSteerEvent(payload)) {
+	if !ct.IsIndexEventSteer() && !ct.IsWorkEvent() && (!compacting || !domain.IsRetainedNoSteerEvent(payload)) {
 		return items, nil
 	}
 	_, raw, err := domain.MarshalCommitPayload(payload)

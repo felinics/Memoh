@@ -309,6 +309,63 @@ message ChatUserMessage {
   string text = 2;
 }
 
+// ChatScheduleEvent represents a fired schedule trigger steered into the session.
+message ChatScheduleEvent {
+  string schedule_id = 1;
+  string description = 2;
+  string message = 3;
+}
+
+// ChatExternalEvent represents an external IM or webhook event steered into the session.
+message ChatExternalEvent {
+  string source = 1;
+  string event_id = 2;
+  string text = 3;
+}
+
+// ChatSubagentEventKind classifies one child-session lifecycle notification.
+enum ChatSubagentEventKind {
+  CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED = 0;
+  CHAT_SUBAGENT_EVENT_KIND_CREATED = 1;
+  CHAT_SUBAGENT_EVENT_KIND_COMPLETED = 2;
+  CHAT_SUBAGENT_EVENT_KIND_FAILED = 3;
+  CHAT_SUBAGENT_EVENT_KIND_ASK = 4;
+}
+
+// ChatSubagentEvent represents a child-session lifecycle or question notification.
+message ChatSubagentEvent {
+  ChatSubagentEventKind kind = 1;
+  string subagent_id = 2;
+  string child_name = 3;
+  string role = 4;
+  int64 ask_id = 5;
+  string summary = 6;
+}
+
+// ChatCompactionRejected represents a non-steering manual compaction rejection notice.
+message ChatCompactionRejected {
+  string reason = 1;
+}
+
+// ChatWorkEventKind classifies one structured work-level wakeup or wait event.
+enum ChatWorkEventKind {
+  CHAT_WORK_EVENT_KIND_UNSPECIFIED = 0;
+  CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED = 1;
+  CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED = 2;
+  CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT = 3;
+}
+
+// ChatWorkEvent represents a process-level wakeup or wait event without private diagnostics.
+message ChatWorkEvent {
+  ChatWorkEventKind kind = 1;
+  string execution_id = 2;
+  string status = 3;
+  optional int32 exit_code = 4;
+  string event_id = 5;
+  repeated string event_ids = 6;
+  string message = 7;
+}
+
 // ChatWorkGroup summarizes displayable work without returning its payloads.
 message ChatWorkGroup {
   ChatPosition first = 1;
@@ -319,6 +376,8 @@ message ChatWorkGroup {
   int64 reasoning_count = 5;
   // Present only for the trailing group on the latest conversation window.
   GetChatWorkResponse open_page = 6;
+  // Number of structured work events in this interval.
+  int64 event_count = 7;
 }
 
 // ChatOutcome is safe to display without exposing upstream error details.
@@ -355,6 +414,11 @@ message ChatItem {
     // Committed reasoning text returned by GetChatWork, without replay state.
     string reasoning_text = 10;
     AnsweredAsk answered_ask = 12;
+    ChatScheduleEvent schedule = 13;
+    ChatExternalEvent external_event = 14;
+    ChatSubagentEvent subagent_event = 15;
+    ChatCompactionRejected compaction_rejected = 16;
+    ChatWorkEvent work_event = 17;
   }
 }
 

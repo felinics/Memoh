@@ -397,12 +397,10 @@ func classifyBatchCompletionTransition(records []domain.CommitRecord) (*domain.C
 				restartsCycle = true
 			}
 		default:
-			switch rec.CommitType {
-			case domain.CommitTypeIndexEventSteer:
+			if rec.CommitType.IsIndexEventSteer() {
 				restartsCycle = true
-			case domain.CommitTypeCompactionPoint:
+			} else if rec.CommitType == domain.CommitTypeCompactionPoint {
 				hasCompaction = true
-			default:
 			}
 		}
 	}
@@ -495,7 +493,7 @@ func batchMayTransitionCompletion(payloads []domain.CommitPayload) bool {
 				return true
 			}
 		default:
-			if p.CommitType() == domain.CommitTypeIndexEventSteer {
+			if p.CommitType().IsIndexEventSteer() {
 				return true
 			}
 		}

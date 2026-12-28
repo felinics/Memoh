@@ -432,12 +432,12 @@ func mapHistoryCommitType(ct CommitType) (AgentState, bool) {
 		CommitTypeWorkReasoning,
 		CommitTypeWorkUnknown:
 		return AgentState{Stage: StateStageAssistantCommentary}, true
-	case CommitTypeIndexEventSteer,
-		CommitTypeWorkEvent:
-		return AgentState{Stage: StateStageUserMessage}, true
 	case CommitTypeWorkCompletedTool:
 		return AgentState{Stage: StateStageToolCompleted}, true
 	default:
+		if ct.IsIndexEventSteer() || ct.IsWorkEvent() {
+			return AgentState{Stage: StateStageUserMessage}, true
+		}
 		return AgentState{}, false
 	}
 }

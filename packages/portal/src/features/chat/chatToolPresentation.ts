@@ -440,8 +440,9 @@ export function formatWorkGroupHeading(
   progressCount: bigint,
   reasoningCount: bigint,
   m: PortalMessages,
+  eventCount: bigint = 0n,
 ): { primary: string; secondary: string[] } {
-  const actionTotal = toolCount + reasoningCount;
+  const actionTotal = toolCount + reasoningCount + eventCount;
   const secondary: string[] = [];
   if (actionTotal > 0n) {
     const primary =
@@ -450,6 +451,9 @@ export function formatWorkGroupHeading(
       secondary.push(
         progressCount === 1n ? m.chat_work_commitSingle() : m.chat_work_commits({ count: progressCount.toString() }),
       );
+    }
+    if (eventCount > 0n) {
+      secondary.push(`${m.chat_event_workCount()} ${eventCount.toString()}`);
     }
     return { primary, secondary };
   }

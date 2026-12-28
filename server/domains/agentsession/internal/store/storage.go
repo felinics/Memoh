@@ -354,6 +354,7 @@ type WorkIntervalSummary struct {
 	WorkCount         int64
 	ProgressNoteCount int64
 	ReasoningCount    int64
+	EventCount        int64
 	FirstPos          *public.CommitPos
 	FirstCreatedAt    *time.Time
 	LastPos           *public.CommitPos

@@ -950,7 +950,11 @@ SELECT
             WHERE c.tenant_id = sr.tenant_id
               AND c.agent_session_id = sr.id
               AND c.source_event_id = $2::text
-              AND c.commit_type = 'IndexEvent.Steer'
+              AND c.commit_type IN (
+                  'IndexEvent.Steer',
+                  'IndexEvent.Steer.UserMessage',
+                  'IndexEvent.Steer.AskUserAnswered'
+              )
               AND c.payload ->> 'type' IN ('IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.AskUserAnswered')
         )
     END)::boolean AS opening_is_user_message,
@@ -1181,7 +1185,7 @@ FROM public.agent_session_commits
 WHERE tenant_id = $1
   AND agent_session_id = $2
   AND source_event_id = ANY($3::text[])
-  AND commit_type = 'IndexEvent.Steer'
+  AND commit_type IN ('IndexEvent.Steer', 'IndexEvent.Steer.UserMessage')
   AND payload ->> 'type' = 'IndexEvent.Steer.UserMessage'
 `
 
@@ -2520,16 +2524,31 @@ WHERE tenant_id = $1
   AND agent_session_id = $2
   AND (commit_index, part_index) >= ($3::bigint, $4::int)
   AND (commit_index, part_index) <= ($5::bigint, $6::int)
-  AND commit_type IN ('Work.CompletedTool', 'IndexEvent.NoSteer', 'Work.Reasoning')
-  AND CASE commit_type
-      WHEN 'Work.CompletedTool' THEN true
-      WHEN 'IndexEvent.NoSteer' THEN
+  AND commit_type IN (
+      'Work.CompletedTool',
+      'IndexEvent.NoSteer',
+      'IndexEvent.NoSteer.ProgressNote',
+      'Work.Reasoning',
+      'Work.Event',
+      'Work.Event.ExecutionUpdated',
+      'Work.Event.DynamicEventObserved',
+      'Work.Event.AwaitTimedOut'
+  )
+  AND CASE
+      WHEN commit_type = 'Work.CompletedTool' THEN true
+      WHEN commit_type IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote') THEN
           payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
           AND COALESCE(payload ->> 'system_notice', 'false') <> 'true'
-      WHEN 'Work.Reasoning' THEN
+      WHEN commit_type = 'Work.Reasoning' THEN
           payload ->> 'type' = 'Work.Reasoning'
           AND jsonb_typeof(payload -> 'visible_text') = 'string'
           AND btrim(payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+      WHEN commit_type IN ('Work.Event', 'Work.Event.ExecutionUpdated', 'Work.Event.DynamicEventObserved', 'Work.Event.AwaitTimedOut') THEN
+          payload ->> 'type' IN (
+              'Work.Event.ExecutionUpdated',
+              'Work.Event.DynamicEventObserved',
+              'Work.Event.AwaitTimedOut'
+          )
       ELSE false
   END
 ORDER BY commit_index ASC, part_index ASC
@@ -2593,7 +2612,7 @@ WITH has_later_progress AS MATERIALIZED (
             FROM public.agent_session_commits AS c
             WHERE c.tenant_id = $1
               AND c.agent_session_id = $2
-              AND c.commit_type = 'IndexEvent.NoSteer'
+              AND c.commit_type IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote')
               AND c.commit_index >= GREATEST($4::bigint, $6::bigint)
               AND (c.commit_index, c.part_index) >= ($4::bigint, $5::int)
               AND (c.commit_index, c.part_index) >= ($6::bigint, $7::int)
@@ -2610,7 +2629,7 @@ progress_notes AS MATERIALIZED (
     FROM public.agent_session_commits AS c
     WHERE c.tenant_id = $1
       AND c.agent_session_id = $2
-      AND c.commit_type = 'IndexEvent.NoSteer'
+      AND c.commit_type IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote')
       AND (c.commit_index, c.part_index) >= ($4::bigint, $5::int)
       AND (c.commit_index, c.part_index) <= ($8::bigint, $9::int)
       AND c.commit_index <= CASE
@@ -2667,13 +2686,26 @@ tail_items AS MATERIALIZED (
           WHEN $6::bigint = 0 THEN true
           ELSE (c.commit_index, c.part_index) < ($6::bigint, $7::int)
       END
-      AND c.commit_type IN ('Work.CompletedTool', 'Work.Reasoning')
-      AND CASE c.commit_type
-          WHEN 'Work.CompletedTool' THEN true
-          WHEN 'Work.Reasoning' THEN
+      AND c.commit_type IN (
+          'Work.CompletedTool',
+          'Work.Reasoning',
+          'Work.Event',
+          'Work.Event.ExecutionUpdated',
+          'Work.Event.DynamicEventObserved',
+          'Work.Event.AwaitTimedOut'
+      )
+      AND CASE
+          WHEN c.commit_type = 'Work.CompletedTool' THEN true
+          WHEN c.commit_type = 'Work.Reasoning' THEN
               c.payload ->> 'type' = 'Work.Reasoning'
               AND jsonb_typeof(c.payload -> 'visible_text') = 'string'
               AND btrim(c.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+          WHEN c.commit_type IN ('Work.Event', 'Work.Event.ExecutionUpdated', 'Work.Event.DynamicEventObserved', 'Work.Event.AwaitTimedOut') THEN
+              c.payload ->> 'type' IN (
+                  'Work.Event.ExecutionUpdated',
+                  'Work.Event.DynamicEventObserved',
+                  'Work.Event.AwaitTimedOut'
+              )
           ELSE false
       END
     ORDER BY c.commit_index DESC, c.part_index DESC
@@ -2715,7 +2747,8 @@ SELECT
     COALESCE(st.work_last_commit, 0::bigint)::bigint AS work_last_commit,
     COALESCE(st.work_last_part, 0::int)::int AS work_last_part,
     COALESCE(st.tool_count, 0::bigint)::bigint AS tool_count,
-    COALESCE(st.reasoning_count, 0::bigint)::bigint AS reasoning_count
+    COALESCE(st.reasoning_count, 0::bigint)::bigint AS reasoning_count,
+    COALESCE(st.event_count, 0::bigint)::bigint AS event_count
 FROM candidates AS cand
 JOIN public.agent_session_commits AS c
   ON c.tenant_id = $1
@@ -2729,7 +2762,15 @@ LEFT JOIN LATERAL (
         MAX(s.commit_index) FILTER (WHERE s.rn = s.total_rows)::bigint AS work_last_commit,
         MAX(s.part_index) FILTER (WHERE s.rn = s.total_rows)::int AS work_last_part,
         COUNT(*) FILTER (WHERE s.commit_type = 'Work.CompletedTool')::bigint AS tool_count,
-        COUNT(*) FILTER (WHERE s.commit_type = 'Work.Reasoning')::bigint AS reasoning_count
+        COUNT(*) FILTER (WHERE s.commit_type = 'Work.Reasoning')::bigint AS reasoning_count,
+        COUNT(*) FILTER (
+            WHERE s.commit_type IN (
+                'Work.Event',
+                'Work.Event.ExecutionUpdated',
+                'Work.Event.DynamicEventObserved',
+                'Work.Event.AwaitTimedOut'
+            )
+        )::bigint AS event_count
     FROM (
         SELECT
             w.commit_index,
@@ -2746,13 +2787,26 @@ LEFT JOIN LATERAL (
           AND (w.commit_index, w.part_index) >= ($4::bigint, $5::int)
           AND (w.commit_index, w.part_index) > (cand.prev_commit_index, cand.prev_part_index)
           AND (w.commit_index, w.part_index) < (cand.commit_index, cand.part_index)
-          AND w.commit_type IN ('Work.CompletedTool', 'Work.Reasoning')
-          AND CASE w.commit_type
-              WHEN 'Work.CompletedTool' THEN true
-              WHEN 'Work.Reasoning' THEN
+          AND w.commit_type IN (
+              'Work.CompletedTool',
+              'Work.Reasoning',
+              'Work.Event',
+              'Work.Event.ExecutionUpdated',
+              'Work.Event.DynamicEventObserved',
+              'Work.Event.AwaitTimedOut'
+          )
+          AND CASE
+              WHEN w.commit_type = 'Work.CompletedTool' THEN true
+              WHEN w.commit_type = 'Work.Reasoning' THEN
                   w.payload ->> 'type' = 'Work.Reasoning'
                   AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
                   AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+              WHEN w.commit_type IN ('Work.Event', 'Work.Event.ExecutionUpdated', 'Work.Event.DynamicEventObserved', 'Work.Event.AwaitTimedOut') THEN
+                  w.payload ->> 'type' IN (
+                      'Work.Event.ExecutionUpdated',
+                      'Work.Event.DynamicEventObserved',
+                      'Work.Event.AwaitTimedOut'
+                  )
               ELSE false
           END
     ) AS s
@@ -2781,6 +2835,7 @@ type ListChatWorkSegmentsRow struct {
 	WorkLastPart       int32
 	ToolCount          int64
 	ReasoningCount     int64
+	EventCount         int64
 }
 
 func (q *Queries) ListChatWorkSegments(ctx context.Context, db DBTX, arg ListChatWorkSegmentsParams) ([]ListChatWorkSegmentsRow, error) {
@@ -2818,6 +2873,7 @@ func (q *Queries) ListChatWorkSegments(ctx context.Context, db DBTX, arg ListCha
 			&i.WorkLastPart,
 			&i.ToolCount,
 			&i.ReasoningCount,
+			&i.EventCount,
 		); err != nil {
 			return nil, err
 		}
@@ -3706,7 +3762,7 @@ WITH per_type_top AS (
           AND c.commit_type = t.commit_type
           AND (c.commit_index, c.part_index) < ($8::bigint, $9::int)
           AND (
-              c.commit_type <> 'IndexEvent.NoSteer'
+              c.commit_type NOT IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote')
               OR c.payload ->> 'type' <> 'IndexEvent.NoSteer.ProgressNote'
               OR COALESCE(c.payload ->> 'system_notice', 'false') = 'true'
           )
@@ -3758,6 +3814,7 @@ SELECT
     COALESCE(pw.work_count, 0::bigint)::bigint AS preceding_work_count,
     COALESCE(pw.progress_note_count, 0::bigint)::bigint AS preceding_progress_note_count,
     COALESCE(pw.reasoning_count, 0::bigint)::bigint AS preceding_reasoning_count,
+    COALESCE(pw.event_count, 0::bigint)::bigint AS preceding_event_count,
     COALESCE(pw.first_commit_index, 0::bigint)::bigint AS preceding_first_commit_index,
     COALESCE(pw.first_part_index, -1::int)::int AS preceding_first_part_index,
     COALESCE(pw.first_created_at, to_timestamp(0))::timestamptz AS preceding_first_created_at,
@@ -3768,8 +3825,17 @@ FROM ordered_top AS o
 LEFT JOIN LATERAL (
     SELECT
         COUNT(*) FILTER (WHERE s.commit_type = ANY($1::text[]))::bigint AS work_count,
-        COUNT(*) FILTER (WHERE s.commit_type = 'IndexEvent.NoSteer')::bigint AS progress_note_count,
+        COUNT(*) FILTER (WHERE s.commit_type IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote'))::bigint AS progress_note_count,
         COUNT(*) FILTER (WHERE $2::boolean AND s.commit_type = 'Work.Reasoning')::bigint AS reasoning_count,
+        COUNT(*) FILTER (
+            WHERE $2::boolean
+              AND s.commit_type IN (
+                  'Work.Event',
+                  'Work.Event.ExecutionUpdated',
+                  'Work.Event.DynamicEventObserved',
+                  'Work.Event.AwaitTimedOut'
+              )
+        )::bigint AS event_count,
         MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS first_commit_index,
         MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS first_part_index,
         MAX(s.created_at) FILTER (WHERE s.rn = 1)::timestamptz AS first_created_at,
@@ -3793,7 +3859,7 @@ LEFT JOIN LATERAL (
           AND (
               w.commit_type = ANY($1::text[])
               OR (
-                  w.commit_type = 'IndexEvent.NoSteer'
+                  w.commit_type IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote')
                   AND w.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
                   AND COALESCE(w.payload ->> 'system_notice', 'false') <> 'true'
               )
@@ -3803,6 +3869,20 @@ LEFT JOIN LATERAL (
                   AND w.payload ->> 'type' = 'Work.Reasoning'
                   AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
                   AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+              )
+              OR (
+                  $2::boolean
+                  AND w.commit_type IN (
+                      'Work.Event',
+                      'Work.Event.ExecutionUpdated',
+                      'Work.Event.DynamicEventObserved',
+                      'Work.Event.AwaitTimedOut'
+                  )
+                  AND w.payload ->> 'type' IN (
+                      'Work.Event.ExecutionUpdated',
+                      'Work.Event.DynamicEventObserved',
+                      'Work.Event.AwaitTimedOut'
+                  )
               )
           )
     ) AS s
@@ -3836,6 +3916,7 @@ type ListTopLevelIndexBeforeRow struct {
 	PrecedingWorkCount         int64
 	PrecedingProgressNoteCount int64
 	PrecedingReasoningCount    int64
+	PrecedingEventCount        int64
 	PrecedingFirstCommitIndex  int64
 	PrecedingFirstPartIndex    int32
 	PrecedingFirstCreatedAt    time.Time
@@ -3876,6 +3957,7 @@ func (q *Queries) ListTopLevelIndexBefore(ctx context.Context, db DBTX, arg List
 			&i.PrecedingWorkCount,
 			&i.PrecedingProgressNoteCount,
 			&i.PrecedingReasoningCount,
+			&i.PrecedingEventCount,
 			&i.PrecedingFirstCommitIndex,
 			&i.PrecedingFirstPartIndex,
 			&i.PrecedingFirstCreatedAt,
@@ -3913,7 +3995,7 @@ WITH per_type_top AS (
           AND c.agent_session_id = $5
           AND c.commit_type = t.commit_type
           AND (
-              c.commit_type <> 'IndexEvent.NoSteer'
+              c.commit_type NOT IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote')
               OR c.payload ->> 'type' <> 'IndexEvent.NoSteer.ProgressNote'
               OR COALESCE(c.payload ->> 'system_notice', 'false') = 'true'
           )
@@ -3967,8 +4049,17 @@ last_top AS (
 trailing_work AS (
     SELECT
         COUNT(*) FILTER (WHERE s.commit_type = ANY($1::text[]))::bigint AS trailing_work_count,
-        COUNT(*) FILTER (WHERE s.commit_type = 'IndexEvent.NoSteer')::bigint AS trailing_progress_note_count,
+        COUNT(*) FILTER (WHERE s.commit_type IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote'))::bigint AS trailing_progress_note_count,
         COUNT(*) FILTER (WHERE $2::boolean AND s.commit_type = 'Work.Reasoning')::bigint AS trailing_reasoning_count,
+        COUNT(*) FILTER (
+            WHERE $2::boolean
+              AND s.commit_type IN (
+                  'Work.Event',
+                  'Work.Event.ExecutionUpdated',
+                  'Work.Event.DynamicEventObserved',
+                  'Work.Event.AwaitTimedOut'
+              )
+        )::bigint AS trailing_event_count,
         MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS trailing_first_commit_index,
         MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS trailing_first_part_index,
         MAX(s.created_at) FILTER (WHERE s.rn = 1)::timestamptz AS trailing_first_created_at,
@@ -3991,7 +4082,7 @@ trailing_work AS (
           AND (
               w.commit_type = ANY($1::text[])
               OR (
-                  w.commit_type = 'IndexEvent.NoSteer'
+                  w.commit_type IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote')
                   AND w.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
                   AND COALESCE(w.payload ->> 'system_notice', 'false') <> 'true'
               )
@@ -4001,6 +4092,20 @@ trailing_work AS (
                   AND w.payload ->> 'type' = 'Work.Reasoning'
                   AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
                   AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+              )
+              OR (
+                  $2::boolean
+                  AND w.commit_type IN (
+                      'Work.Event',
+                      'Work.Event.ExecutionUpdated',
+                      'Work.Event.DynamicEventObserved',
+                      'Work.Event.AwaitTimedOut'
+                  )
+                  AND w.payload ->> 'type' IN (
+                      'Work.Event.ExecutionUpdated',
+                      'Work.Event.DynamicEventObserved',
+                      'Work.Event.AwaitTimedOut'
+                  )
               )
           )
     ) AS s
@@ -4031,6 +4136,7 @@ SELECT
     COALESCE(pw.work_count, 0::bigint)::bigint AS preceding_work_count,
     COALESCE(pw.progress_note_count, 0::bigint)::bigint AS preceding_progress_note_count,
     COALESCE(pw.reasoning_count, 0::bigint)::bigint AS preceding_reasoning_count,
+    COALESCE(pw.event_count, 0::bigint)::bigint AS preceding_event_count,
     COALESCE(pw.first_commit_index, 0::bigint)::bigint AS preceding_first_commit_index,
     COALESCE(pw.first_part_index, -1::int)::int AS preceding_first_part_index,
     COALESCE(pw.first_created_at, to_timestamp(0))::timestamptz AS preceding_first_created_at,
@@ -4040,6 +4146,7 @@ SELECT
     tw.trailing_work_count,
     tw.trailing_progress_note_count,
     tw.trailing_reasoning_count,
+    tw.trailing_event_count,
     COALESCE(tw.trailing_first_commit_index, 0::bigint)::bigint AS trailing_first_commit_index,
     COALESCE(tw.trailing_first_part_index, -1::int)::int AS trailing_first_part_index,
     COALESCE(tw.trailing_first_created_at, to_timestamp(0))::timestamptz AS trailing_first_created_at,
@@ -4053,8 +4160,17 @@ LEFT JOIN ordered_top AS o ON true
 LEFT JOIN LATERAL (
     SELECT
         COUNT(*) FILTER (WHERE s.commit_type = ANY($1::text[]))::bigint AS work_count,
-        COUNT(*) FILTER (WHERE s.commit_type = 'IndexEvent.NoSteer')::bigint AS progress_note_count,
+        COUNT(*) FILTER (WHERE s.commit_type IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote'))::bigint AS progress_note_count,
         COUNT(*) FILTER (WHERE $2::boolean AND s.commit_type = 'Work.Reasoning')::bigint AS reasoning_count,
+        COUNT(*) FILTER (
+            WHERE $2::boolean
+              AND s.commit_type IN (
+                  'Work.Event',
+                  'Work.Event.ExecutionUpdated',
+                  'Work.Event.DynamicEventObserved',
+                  'Work.Event.AwaitTimedOut'
+              )
+        )::bigint AS event_count,
         MAX(s.commit_index) FILTER (WHERE s.rn = 1)::bigint AS first_commit_index,
         MAX(s.part_index) FILTER (WHERE s.rn = 1)::int AS first_part_index,
         MAX(s.created_at) FILTER (WHERE s.rn = 1)::timestamptz AS first_created_at,
@@ -4079,7 +4195,7 @@ LEFT JOIN LATERAL (
           AND (
               w.commit_type = ANY($1::text[])
               OR (
-                  w.commit_type = 'IndexEvent.NoSteer'
+                  w.commit_type IN ('IndexEvent.NoSteer', 'IndexEvent.NoSteer.ProgressNote')
                   AND w.payload ->> 'type' = 'IndexEvent.NoSteer.ProgressNote'
                   AND COALESCE(w.payload ->> 'system_notice', 'false') <> 'true'
               )
@@ -4089,6 +4205,20 @@ LEFT JOIN LATERAL (
                   AND w.payload ->> 'type' = 'Work.Reasoning'
                   AND jsonb_typeof(w.payload -> 'visible_text') = 'string'
                   AND btrim(w.payload ->> 'visible_text', E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') <> ''
+              )
+              OR (
+                  $2::boolean
+                  AND w.commit_type IN (
+                      'Work.Event',
+                      'Work.Event.ExecutionUpdated',
+                      'Work.Event.DynamicEventObserved',
+                      'Work.Event.AwaitTimedOut'
+                  )
+                  AND w.payload ->> 'type' IN (
+                      'Work.Event.ExecutionUpdated',
+                      'Work.Event.DynamicEventObserved',
+                      'Work.Event.AwaitTimedOut'
+                  )
               )
           )
     ) AS s
@@ -4120,6 +4250,7 @@ type ListTopLevelIndexFirstRow struct {
 	PrecedingWorkCount         int64
 	PrecedingProgressNoteCount int64
 	PrecedingReasoningCount    int64
+	PrecedingEventCount        int64
 	PrecedingFirstCommitIndex  int64
 	PrecedingFirstPartIndex    int32
 	PrecedingFirstCreatedAt    time.Time
@@ -4129,6 +4260,7 @@ type ListTopLevelIndexFirstRow struct {
 	TrailingWorkCount          int64
 	TrailingProgressNoteCount  int64
 	TrailingReasoningCount     int64
+	TrailingEventCount         int64
 	TrailingFirstCommitIndex   int64
 	TrailingFirstPartIndex     int32
 	TrailingFirstCreatedAt     time.Time
@@ -4168,6 +4300,7 @@ func (q *Queries) ListTopLevelIndexFirst(ctx context.Context, db DBTX, arg ListT
 			&i.PrecedingWorkCount,
 			&i.PrecedingProgressNoteCount,
 			&i.PrecedingReasoningCount,
+			&i.PrecedingEventCount,
 			&i.PrecedingFirstCommitIndex,
 			&i.PrecedingFirstPartIndex,
 			&i.PrecedingFirstCreatedAt,
@@ -4177,6 +4310,7 @@ func (q *Queries) ListTopLevelIndexFirst(ctx context.Context, db DBTX, arg ListT
 			&i.TrailingWorkCount,
 			&i.TrailingProgressNoteCount,
 			&i.TrailingReasoningCount,
+			&i.TrailingEventCount,
 			&i.TrailingFirstCommitIndex,
 			&i.TrailingFirstPartIndex,
 			&i.TrailingFirstCreatedAt,

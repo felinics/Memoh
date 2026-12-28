@@ -320,6 +320,7 @@ func toChatWorkGroup(group sessionoperator.WorkGroup) (*agentsessionv1.ChatWorkG
 		ToolCount:      group.ToolCount,
 		ProgressCount:  group.ProgressCount,
 		ReasoningCount: group.ReasoningCount,
+		EventCount:     group.EventCount,
 		OpenPage:       openPage,
 	}, nil
 }
@@ -344,9 +345,10 @@ func toChatItems(items []sessionoperator.Item) ([]*agentsessionv1.ChatItem, erro
 
 func toChatItem(item sessionoperator.Item) (*agentsessionv1.ChatItem, error) {
 	out := &agentsessionv1.ChatItem{Pos: toChatPosition(item.Pos)}
+	if setChatEventContent(out, item.Content) {
+		return out, nil
+	}
 	switch content := item.Content.(type) {
-	case sessionoperator.AnsweredAsk:
-		out.Content = &agentsessionv1.ChatItem_AnsweredAsk{AnsweredAsk: toAnsweredAsk(content)}
 	case sessionoperator.UserMessage:
 		out.Content = &agentsessionv1.ChatItem_User{User: toChatUserMessage(content)}
 	case sessionoperator.Commentary:
@@ -373,6 +375,28 @@ func toChatItem(item sessionoperator.Item) (*agentsessionv1.ChatItem, error) {
 		return nil, apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat history content")
 	}
 	return out, nil
+}
+
+func setChatEventContent(out *agentsessionv1.ChatItem, content sessionoperator.ItemContent) bool {
+	switch ev := content.(type) {
+	case sessionoperator.AnsweredAsk:
+		out.Content = &agentsessionv1.ChatItem_AnsweredAsk{AnsweredAsk: toAnsweredAsk(ev)}
+	case sessionoperator.ScheduleEvent:
+		out.Content = &agentsessionv1.ChatItem_Schedule{Schedule: toChatScheduleEvent(ev)}
+	case sessionoperator.ExternalEvent:
+		out.Content = &agentsessionv1.ChatItem_ExternalEvent{ExternalEvent: toChatExternalEvent(ev)}
+	case sessionoperator.SubagentEvent:
+		out.Content = &agentsessionv1.ChatItem_SubagentEvent{SubagentEvent: toChatSubagentEvent(ev)}
+	case sessionoperator.CompactionRejected:
+		out.Content = &agentsessionv1.ChatItem_CompactionRejected{
+			CompactionRejected: &agentsessionv1.ChatCompactionRejected{Reason: ev.Reason},
+		}
+	case sessionoperator.WorkEvent:
+		out.Content = &agentsessionv1.ChatItem_WorkEvent{WorkEvent: toChatWorkEvent(ev)}
+	default:
+		return false
+	}
+	return true
 }
 
 func toChatOutcome(outcome sessionoperator.Outcome) agentsessionv1.ChatOutcome {
@@ -414,6 +438,73 @@ func toChatTool(call sessionoperator.Tool) *agentsessionv1.ChatTool {
 	}
 	if call.TimeoutAt != nil && !call.TimeoutAt.IsZero() {
 		out.TimeoutAt = timestamppb.New(call.TimeoutAt.UTC())
+	}
+	return out
+}
+
+func toChatScheduleEvent(ev sessionoperator.ScheduleEvent) *agentsessionv1.ChatScheduleEvent {
+	return &agentsessionv1.ChatScheduleEvent{
+		ScheduleId:  ev.ScheduleID,
+		Description: ev.Description,
+		Message:     ev.Message,
+	}
+}
+
+func toChatExternalEvent(ev sessionoperator.ExternalEvent) *agentsessionv1.ChatExternalEvent {
+	return &agentsessionv1.ChatExternalEvent{
+		Source:  ev.Source,
+		EventId: ev.EventID,
+		Text:    ev.Text,
+	}
+}
+
+func toChatSubagentEvent(ev sessionoperator.SubagentEvent) *agentsessionv1.ChatSubagentEvent {
+	var kind agentsessionv1.ChatSubagentEventKind
+	switch ev.Kind {
+	case sessionoperator.SubagentEventCreated:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_CREATED
+	case sessionoperator.SubagentEventCompleted:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_COMPLETED
+	case sessionoperator.SubagentEventFailed:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_FAILED
+	case sessionoperator.SubagentEventAsk:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_ASK
+	default:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED
+	}
+	return &agentsessionv1.ChatSubagentEvent{
+		Kind:       kind,
+		SubagentId: ev.SubagentID,
+		ChildName:  ev.ChildName,
+		Role:       ev.Role,
+		AskId:      ev.AskID,
+		Summary:    ev.Summary,
+	}
+}
+
+func toChatWorkEvent(ev sessionoperator.WorkEvent) *agentsessionv1.ChatWorkEvent {
+	var kind agentsessionv1.ChatWorkEventKind
+	switch ev.Kind {
+	case sessionoperator.WorkEventExecutionUpdated:
+		kind = agentsessionv1.ChatWorkEventKind_CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED
+	case sessionoperator.WorkEventDynamicEventObserved:
+		kind = agentsessionv1.ChatWorkEventKind_CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED
+	case sessionoperator.WorkEventAwaitTimedOut:
+		kind = agentsessionv1.ChatWorkEventKind_CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT
+	default:
+		kind = agentsessionv1.ChatWorkEventKind_CHAT_WORK_EVENT_KIND_UNSPECIFIED
+	}
+	out := &agentsessionv1.ChatWorkEvent{
+		Kind:        kind,
+		ExecutionId: ev.ExecutionID,
+		Status:      ev.Status,
+		EventId:     ev.EventID,
+		EventIds:    ev.EventIDs,
+		Message:     ev.Message,
+	}
+	if ev.ExitCode != nil {
+		v := *ev.ExitCode
+		out.ExitCode = &v
 	}
 	return out
 }

@@ -1,7 +1,8 @@
-import type { ChatTool } from '@memoh/api-sdk';
+import { ChatWorkEventKind, type ChatTool, type ChatWorkEvent } from '@memoh/api-sdk';
 import { Button, CopyButton, Spinner, cn } from '@memoh/ui';
 import { Markdown } from '@memoh/ui/markdown';
 import {
+  Activity,
   ChevronRight,
   Clock,
   CornerDownLeft,
@@ -1154,6 +1155,80 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
   );
 });
 
+const WorkEventRow = memo(function WorkEventRow({ event, control }: { event: ChatWorkEvent; control: Disclosure }) {
+  const m = useMessages();
+  switch (event.kind) {
+    case ChatWorkEventKind.EXECUTION_UPDATED: {
+      const execId = event.executionId.trim();
+      const status = event.status.trim();
+      const hasExitCode = event.exitCode !== undefined;
+      const failed = hasExitCode ? event.exitCode !== 0 : status === 'killed' || status === 'failed';
+      let outcome = status || m.workspace_outcome_unknown();
+      if (status === 'finished' && hasExitCode) {
+        outcome = m.workspace_exit({ code: String(event.exitCode) });
+      } else if (status === 'finished') {
+        outcome = m.workspace_finished();
+      } else if (status === 'running') {
+        outcome = m.workspace_started();
+      } else if (status === 'registered') {
+        outcome = m.workspace_registered();
+      } else if (status === 'start_unconfirmed') {
+        outcome = m.workspace_unconfirmed();
+      }
+      const summary = m.chat_event_executionSummary({ id: execId || '—', outcome });
+      const expanded = !!control?.expanded;
+      return (
+        <div data-testid="history-work-event">
+          <DisclosureHeading control={control} tone={failed ? 'danger' : 'neutral'}>
+            <Terminal className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <span
+              className={cn(
+                'min-w-0 font-medium',
+                expanded ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'truncate',
+              )}
+            >
+              {summary}
+            </span>
+          </DisclosureHeading>
+          {expanded && (
+            <DetailContainer>
+              {execId && <MetadataLine text={`${m.chat_event_executionId()}: ${execId}`} />}
+              <MetadataLine text={`${m.chat_event_executionStatus()}: ${outcome}`} />
+              {hasExitCode && <MetadataLine text={`${m.chat_event_executionExitCode()}: ${String(event.exitCode)}`} />}
+            </DetailContainer>
+          )}
+        </div>
+      );
+    }
+    case ChatWorkEventKind.DYNAMIC_EVENT_OBSERVED:
+      return (
+        <div
+          data-testid="history-work-event"
+          className="flex items-start gap-2 py-1 text-[13px] text-ink-3 [overflow-wrap:anywhere]"
+        >
+          <Activity className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span>{m.chat_event_dynamicObserved({ id: event.eventId.trim() })}</span>
+        </div>
+      );
+    case ChatWorkEventKind.AWAIT_TIMED_OUT: {
+      const ids = event.eventIds.map((id) => id.trim()).filter(Boolean);
+      const base = ids.length ? m.chat_event_awaitTimedOutFor({ ids: ids.join(', ') }) : m.chat_event_awaitTimedOut();
+      const note = event.message.trim();
+      return (
+        <div
+          data-testid="history-work-event"
+          className="flex items-start gap-2 py-1 text-[13px] text-ink-3 [overflow-wrap:anywhere]"
+        >
+          <Clock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span>{note ? `${base}: ${note}` : base}</span>
+        </div>
+      );
+    }
+    default:
+      return null;
+  }
+});
+
 export function WorkRow({ row, control = row.disclosure }: { row: DisplayRow; control?: Disclosure }) {
   const { page, content } = row;
   const m = useMessages();
@@ -1181,9 +1256,11 @@ export function WorkRow({ row, control = row.disclosure }: { row: DisplayRow; co
   switch (content.case) {
     case 'tool':
       return <ToolRow tool={content.value} control={control} />;
+    case 'workEvent':
+      return <WorkEventRow event={content.value} control={control} />;
     case 'work': {
-      const { progressCount, toolCount, reasoningCount } = content.value;
-      const heading = formatWorkGroupHeading(toolCount, progressCount, reasoningCount, m);
+      const { progressCount, toolCount, reasoningCount, eventCount } = content.value;
+      const heading = formatWorkGroupHeading(toolCount, progressCount, reasoningCount, m, eventCount);
       return (
         <DisclosureHeading control={control} variant="group" tone="muted" className="text-[14px]">
           <span className="sr-only">{m.chat_turn_work()}: </span>

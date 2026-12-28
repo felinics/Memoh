@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/agentsession/v1/chat.proto.
  */
 export const file_memoh_agentsession_v1_chat: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC9hZ2VudHNlc3Npb24vdjEvY2hhdC5wcm90bxIVbWVtb2guYWdlbnRzZXNzaW9uLnYxIlUKEFdhdGNoVHVyblJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSFAoMYWZ0ZXJfb2Zmc2V0GAMgASgJIj0KEVNlc3Npb25UdXJuVGFyZ2V0EhQKDHJldmVydF9jbG9jaxgBIAEoAxISCgp0dXJuX2Nsb2NrGAIgASgDIq8BCg9TdG9wVHVyblJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSHAoPZmFpbHVyZV9tZXNzYWdlGAMgASgJSACIAQESPQoLdGFyZ2V0X3R1cm4YBCABKAsyKC5tZW1vaC5hZ2VudHNlc3Npb24udjEuU2Vzc2lvblR1cm5UYXJnZXRCEgoQX2ZhaWx1cmVfbWVzc2FnZSISChBTdG9wVHVyblJlc3BvbnNlItkDChRTdWJtaXRDb250cm9sUmVxdWVzdBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRIbChNleHBlY3RlZF90dXJuX2Nsb2NrGAMgASgDEjMKBnJlc3VtZRgEIAEoCzIhLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UmVzdW1lSAASMwoGY29uZmlnGAUgASgLMiEubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRDb25maWdIABI1Cgdjb21wYWN0GAYgASgLMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRDb21wYWN0SAASNwoIcHJvZ3Jlc3MYCSABKAsyIy5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFByb2dyZXNzSAASMQoFaW5wdXQYCiABKAsyIC5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdElucHV0SAASRwoTc3VibWl0X2Fza19yZXNwb25zZRgLIAEoCzIoLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5TdWJtaXRBc2tSZXNwb25zZUgAQggKBmFjdGlvbkoECAcQCEoECAgQCVIDYXNrUgZhbnN3ZXIiLwoJQXNrT3B0aW9uEg0KBWxhYmVsGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJIpoBCgtBc2tRdWVzdGlvbhIKCgJpZBgBIAEoCRIOCgZoZWFkZXIYAiABKAkSEAoIcXVlc3Rpb24YAyABKAkSMQoHb3B0aW9ucxgEIAMoCzIgLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5Bc2tPcHRpb24SFwoPaXNfbXVsdGlfc2VsZWN0GAUgASgIEhEKCWlzX3NlY3JldBgGIAEoCCJTCgpQZW5kaW5nQXNrEg4KBmFza19pZBgBIAEoAxI1CglxdWVzdGlvbnMYAiADKAsyIi5tZW1vaC5hZ2VudHNlc3Npb24udjEuQXNrUXVlc3Rpb24iWAoOUXVlc3Rpb25BbnN3ZXISDwoHYW5zd2VycxgBIAMoCRIWCgl1c2VyX25vdGUYAiABKAlIAIgBARIPCgdza2lwcGVkGAMgASgIQgwKCl91c2VyX25vdGUigAIKEVN1Ym1pdEFza1Jlc3BvbnNlEg4KBmFza19pZBgBIAEoAxIiChVleHBlY3RlZF9yZXZlcnRfY2xvY2sYAiABKANIAIgBARJGCgdhbnN3ZXJzGAMgAygLMjUubWVtb2guYWdlbnRzZXNzaW9uLnYxLlN1Ym1pdEFza1Jlc3BvbnNlLkFuc3dlcnNFbnRyeRpVCgxBbnN3ZXJzRW50cnkSCwoDa2V5GAEgASgJEjQKBXZhbHVlGAIgASgLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLlF1ZXN0aW9uQW5zd2VyOgI4AUIYChZfZXhwZWN0ZWRfcmV2ZXJ0X2Nsb2NrIusBCgtBbnN3ZXJlZEFzaxIvCgRmb3JtGAEgASgLMiEubWVtb2guYWdlbnRzZXNzaW9uLnYxLlBlbmRpbmdBc2sSQAoHYW5zd2VycxgCIAMoCzIvLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5BbnN3ZXJlZEFzay5BbnN3ZXJzRW50cnkSEgoKbWVzc2FnZV9pZBgDIAEoCRpVCgxBbnN3ZXJzRW50cnkSCwoDa2V5GAEgASgJEjQKBXZhbHVlGAIgASgLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLlF1ZXN0aW9uQW5zd2VyOgI4ASJEChVTdWJtaXRDb250cm9sUmVzcG9uc2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAki/wEKCUNoYXRJbnB1dBIMCgR0ZXh0GAEgASgJEhMKC3Byb3ZpZGVyX2lkGAIgASgJEg0KBW1vZGVsGAMgASgJEh0KEHJlYXNvbmluZ19lZmZvcnQYBCABKAlIAIgBARIZCgxzZXJ2aWNlX3RpZXIYBSABKAlIAYgBARIZCgx3b3Jrc3BhY2VfaWQYBiABKAlIAogBARIeChF3b3JraW5nX2RpcmVjdG9yeRgHIAEoCUgDiAEBQhMKEV9yZWFzb25pbmdfZWZmb3J0Qg8KDV9zZXJ2aWNlX3RpZXJCDwoNX3dvcmtzcGFjZV9pZEIUChJfd29ya2luZ19kaXJlY3RvcnkiDAoKQ2hhdFJlc3VtZSLwAQoKQ2hhdENvbmZpZxITCgtwcm92aWRlcl9pZBgBIAEoCRINCgVtb2RlbBgCIAEoCRIdChByZWFzb25pbmdfZWZmb3J0GAMgASgJSACIAQESIwoWdGhpbmtpbmdfYnVkZ2V0X3Rva2VucxgEIAEoBUgBiAEBEhMKBnJlc3VtZRgFIAEoCEgCiAEBEhkKDHNlcnZpY2VfdGllchgGIAEoCUgDiAEBQhMKEV9yZWFzb25pbmdfZWZmb3J0QhkKF190aGlua2luZ19idWRnZXRfdG9rZW5zQgkKB19yZXN1bWVCDwoNX3NlcnZpY2VfdGllciItCgtDaGF0Q29tcGFjdBITCgZyZXN1bWUYASABKAhIAIgBAUIJCgdfcmVzdW1lIhwKDENoYXRQcm9ncmVzcxIMCgR0ZXh0GAEgASgJIhAKDkNvbnRyb2xBcHBsaWVkIrMDChFXYXRjaFR1cm5SZXNwb25zZRIUCgp0ZXh0X2RlbHRhGA0gASgJSAASGQoPcmVhc29uaW5nX2RlbHRhGA4gASgJSAASLwoEdG9vbBgCIAEoCzIfLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0VG9vbEgAEh4KFGNvbXBsZXRlZF90dXJuX2Nsb2NrGAMgASgDSAASQAoPY29udHJvbF9hcHBsaWVkGAwgASgLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNvbnRyb2xBcHBsaWVkSAASGAoOZmFpbHVyZV9ub3RpY2UYCCABKAlIABIeChRyZXF1ZXN0X2NvbW1pdF9pbmRleBgJIAEoA0gAEhUKDXJlcXVlc3RfaW5kZXgYBCABKAUSFAoMb3V0cHV0X2luZGV4GAUgASgDEg4KBm9mZnNldBgHIAEoCRIZChF0b29sX2NvbW1pdF9pbmRleBgKIAEoAxIhChlyZXF1ZXN0X2Jhc2VfY29tbWl0X2luZGV4GAsgASgDQgcKBWV2ZW50SgQIARACSgQIBhAHUgZ1cGRhdGVSCGFjY2VwdGVkIjgKDENoYXRQb3NpdGlvbhIUCgxjb21taXRfaW5kZXgYASABKAMSEgoKcGFydF9pbmRleBgCIAEoBSKcAgoWR2V0Q29udmVyc2F0aW9uUmVxdWVzdBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSMwoGYmVmb3JlGAIgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbhIiChVleHBlY3RlZF9yZXZlcnRfY2xvY2sYAyABKANIAIgBARIkChdrbm93bl9oZWFkX2NvbW1pdF9pbmRleBgEIAEoA0gBiAEBEhkKEWNoZWNrX21lc3NhZ2VfaWRzGAUgAygJEhkKEWluY2x1ZGVfb3Blbl93b3JrGAYgASgIQhgKFl9leHBlY3RlZF9yZXZlcnRfY2xvY2tCGgoYX2tub3duX2hlYWRfY29tbWl0X2luZGV4IskCChdHZXRDb252ZXJzYXRpb25SZXNwb25zZRI3CgVzdGF0ZRgTIAEoCzIoLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5Db252ZXJzYXRpb25TdGF0ZRIuCgVpdGVtcxgFIAMoCzIfLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0SXRlbRI4CgtuZXh0X2JlZm9yZRgGIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEQoJdW5jaGFuZ2VkGAkgASgIEhwKFHJlY29yZGVkX21lc3NhZ2VfaWRzGBIgAygJEjcKDHBlbmRpbmdfYXNrcxgUIAMoCzIhLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5QZW5kaW5nQXNrSgQIARAFSgQIBxAISgQICBAJSgQIChASUglxdWVzdGlvbnMiygQKEUNvbnZlcnNhdGlvblN0YXRlEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRITCgtpbml0aWFsaXplZBgCIAEoCBIUCgxyZXZlcnRfY2xvY2sYAyABKAMSGQoRaGVhZF9jb21taXRfaW5kZXgYBCABKAMSEgoKdHVybl9jbG9jaxgFIAEoAxIRCgl0dXJuX29wZW4YBiABKAgSDQoFc3RhZ2UYByABKAkSDQoFcGhhc2UYCCABKAkSGQoRYWN0aXZlX21lc3NhZ2VfaWQYCSABKAkSNwoHcGVuZGluZxgKIAMoCzImLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0VXNlck1lc3NhZ2USEgoKZXJyb3JfY29kZRgLIAEoCRIzCgdvdXRjb21lGAwgASgOMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRPdXRjb21lEjoKDXBlbmRpbmdfdG9vbHMYDSADKAsyIy5tZW1vaC5hZ2VudHNlc3Npb24udjEuT2JzZXJ2ZWRUb29sEjkKCHNldHRpbmdzGA4gASgLMicubWVtb2guYWdlbnRzZXNzaW9uLnYxLk9ic2VydmVkU2V0dGluZ3MSFQoNcmVzdW1lX3JlYXNvbhgPIAEoCRI6CgxsYXRlc3RfdXNhZ2UYECABKAsyJC5tZW1vaC5hZ2VudHNlc3Npb24udjEuT2JzZXJ2ZWRVc2FnZRIWCg5mYWlsdXJlX25vdGljZRgRIAEoCRISCgpjYW5fYXBwZW5kGBIgASgIImUKDE9ic2VydmVkVG9vbBITCgtpbnN0YW5jZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGlzX2Vycm9yGAUgASgISgQIAxAESgQIBBAFUghhd2FpdGluZ1IKdGltZW91dF9hdCKYAQoQT2JzZXJ2ZWRTZXR0aW5ncxITCgtwcm92aWRlcl9pZBgBIAEoCRIQCghwcm90b2NvbBgCIAEoCRINCgVtb2RlbBgDIAEoCRIYChByZWFzb25pbmdfZWZmb3J0GAQgASgJEh4KFnRoaW5raW5nX2J1ZGdldF90b2tlbnMYBSABKAMSFAoMc2VydmljZV90aWVyGAYgASgJIuADCg1PYnNlcnZlZFVzYWdlEhMKC3Byb3ZpZGVyX2lkGAEgASgJEhAKCHByb3RvY29sGAIgASgJEg0KBW1vZGVsGAMgASgJEhkKDGlucHV0X3Rva2VucxgEIAEoA0gAiAEBEhoKDW91dHB1dF90b2tlbnMYBSABKANIAYgBARIaCg1jYWNoZWRfdG9rZW5zGAYgASgDSAKIAQESIgoVY2FjaGVfY3JlYXRpb25fdG9rZW5zGAcgASgDSAOIAQESHQoQcmVhc29uaW5nX3Rva2VucxgIIAEoA0gEiAEBEhkKDHRvdGFsX3Rva2VucxgJIAEoA0gFiAEBEiIKFWNvbnRleHRfd2luZG93X3Rva2VucxgKIAEoA0gGiAEBEhMKC2R1cmF0aW9uX21zGAsgASgDEg8KB3R0ZnRfbXMYDCABKAMSDwoHcmV0cmllcxgNIAEoBUIPCg1faW5wdXRfdG9rZW5zQhAKDl9vdXRwdXRfdG9rZW5zQhAKDl9jYWNoZWRfdG9rZW5zQhgKFl9jYWNoZV9jcmVhdGlvbl90b2tlbnNCEwoRX3JlYXNvbmluZ190b2tlbnNCDwoNX3RvdGFsX3Rva2Vuc0IYChZfY29udGV4dF93aW5kb3dfdG9rZW5zIvsBChJHZXRDaGF0V29ya1JlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEh0KFWV4cGVjdGVkX3JldmVydF9jbG9jaxgCIAEoAxIyCgVmaXJzdBgDIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SMQoEbGFzdBgEIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEQoJc2VnbWVudGVkGAUgASgIEjMKBmJlZm9yZRgGIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24iywEKE0dldENoYXRXb3JrUmVzcG9uc2USLgoFaXRlbXMYASADKAsyHy5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdEl0ZW0SNwoKbmV4dF9maXJzdBgCIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEQoJc2VnbWVudGVkGAMgASgIEjgKC25leHRfYmVmb3JlGAQgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbiIzCg9DaGF0VXNlck1lc3NhZ2USEgoKbWVzc2FnZV9pZBgBIAEoCRIMCgR0ZXh0GAIgASgJIvoBCg1DaGF0V29ya0dyb3VwEjIKBWZpcnN0GAEgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbhIxCgRsYXN0GAIgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbhISCgp0b29sX2NvdW50GAMgASgDEhYKDnByb2dyZXNzX2NvdW50GAQgASgDEhcKD3JlYXNvbmluZ19jb3VudBgFIAEoAxI9CglvcGVuX3BhZ2UYBiABKAsyKi5tZW1vaC5hZ2VudHNlc3Npb24udjEuR2V0Q2hhdFdvcmtSZXNwb25zZSKKBAoIQ2hhdEl0ZW0SMAoDcG9zGAEgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbhI7Cg1wcm9ncmVzc193b3JrGAsgASgLMiQubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRXb3JrR3JvdXASNgoEdXNlchgCIAEoCzImLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0VXNlck1lc3NhZ2VIABIUCgpjb21tZW50YXJ5GAMgASgJSAASFAoKZmluYWxfdGV4dBgEIAEoCUgAEi8KBHRvb2wYBSABKAsyHy5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFRvb2xIABISCghwcm9ncmVzcxgGIAEoCUgAEjUKB291dGNvbWUYByABKA4yIi5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdE91dGNvbWVIABI0CgR3b3JrGAggASgLMiQubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRXb3JrR3JvdXBIABIYCg5mYWlsdXJlX25vdGljZRgJIAEoCUgAEhgKDnJlYXNvbmluZ190ZXh0GAogASgJSAASOgoMYW5zd2VyZWRfYXNrGAwgASgLMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkFuc3dlcmVkQXNrSABCCQoHY29udGVudCKcAQoIQ2hhdFRvb2wSEwoLaW5zdGFuY2VfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIWCg5hcmd1bWVudHNfanNvbhgDIAEoCRITCgtyZXN1bHRfanNvbhgEIAEoCRIQCghpc19lcnJvchgFIAEoCBIuCgp0aW1lb3V0X2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCr2AgoLQ2hhdE91dGNvbWUSHAoYQ0hBVF9PVVRDT01FX1VOU1BFQ0lGSUVEEAASGAoUQ0hBVF9PVVRDT01FX1NVQ0NFU1MQARIXChNDSEFUX09VVENPTUVfRkFJTEVEEAISGgoWQ0hBVF9PVVRDT01FX0NBTkNFTExFRBADEhwKGENIQVRfT1VUQ09NRV9JTlRFUlJVUFRFRBAEEhsKF0NIQVRfT1VUQ09NRV9NQVhfVE9LRU5TEAUSHwobQ0hBVF9PVVRDT01FX0NPTlRFTlRfRklMVEVSEAYSGwoXQ0hBVF9PVVRDT01FX0lOQ09NUExFVEUQBxIiCh5DSEFUX09VVENPTUVfREVBRExJTkVfRVhDRUVERUQQCBIgChxDSEFUX09VVENPTUVfVVBTVFJFQU1fRkFJTEVEEAkSHgoaQ0hBVF9PVVRDT01FX1JFUVVFU1RfTElNSVQQChIbChdDSEFUX09VVENPTUVfVE9PTF9MSU1JVBALMsgEChBBZ2VudENoYXRTZXJ2aWNlEosBCg1TdWJtaXRDb250cm9sEisubWVtb2guYWdlbnRzZXNzaW9uLnYxLlN1Ym1pdENvbnRyb2xSZXF1ZXN0GiwubWVtb2guYWdlbnRzZXNzaW9uLnYxLlN1Ym1pdENvbnRyb2xSZXNwb25zZSIfirUYGwgCEAIiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRJ8CghTdG9wVHVybhImLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5TdG9wVHVyblJlcXVlc3QaJy5tZW1vaC5hZ2VudHNlc3Npb24udjEuU3RvcFR1cm5SZXNwb25zZSIfirUYGwgCEAIiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKUAQoPR2V0Q29udmVyc2F0aW9uEi0ubWVtb2guYWdlbnRzZXNzaW9uLnYxLkdldENvbnZlcnNhdGlvblJlcXVlc3QaLi5tZW1vaC5hZ2VudHNlc3Npb24udjEuR2V0Q29udmVyc2F0aW9uUmVzcG9uc2UiIpACAYq1GBsIAhACIhVhZ2VudHNlc3Npb246Y2hhdDp1c2USiAEKC0dldENoYXRXb3JrEikubWVtb2guYWdlbnRzZXNzaW9uLnYxLkdldENoYXRXb3JrUmVxdWVzdBoqLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5HZXRDaGF0V29ya1Jlc3BvbnNlIiKQAgGKtRgbCAIQAiIVYWdlbnRzZXNzaW9uOmNoYXQ6dXNlGgaKtRgCCAFCTlpMZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2FnZW50c2Vzc2lvbi92MTthZ2VudHNlc3Npb252MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
+  fileDesc("CiBtZW1vaC9hZ2VudHNlc3Npb24vdjEvY2hhdC5wcm90bxIVbWVtb2guYWdlbnRzZXNzaW9uLnYxIlUKEFdhdGNoVHVyblJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSFAoMYWZ0ZXJfb2Zmc2V0GAMgASgJIj0KEVNlc3Npb25UdXJuVGFyZ2V0EhQKDHJldmVydF9jbG9jaxgBIAEoAxISCgp0dXJuX2Nsb2NrGAIgASgDIq8BCg9TdG9wVHVyblJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSHAoPZmFpbHVyZV9tZXNzYWdlGAMgASgJSACIAQESPQoLdGFyZ2V0X3R1cm4YBCABKAsyKC5tZW1vaC5hZ2VudHNlc3Npb24udjEuU2Vzc2lvblR1cm5UYXJnZXRCEgoQX2ZhaWx1cmVfbWVzc2FnZSISChBTdG9wVHVyblJlc3BvbnNlItkDChRTdWJtaXRDb250cm9sUmVxdWVzdBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRIbChNleHBlY3RlZF90dXJuX2Nsb2NrGAMgASgDEjMKBnJlc3VtZRgEIAEoCzIhLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UmVzdW1lSAASMwoGY29uZmlnGAUgASgLMiEubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRDb25maWdIABI1Cgdjb21wYWN0GAYgASgLMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRDb21wYWN0SAASNwoIcHJvZ3Jlc3MYCSABKAsyIy5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFByb2dyZXNzSAASMQoFaW5wdXQYCiABKAsyIC5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdElucHV0SAASRwoTc3VibWl0X2Fza19yZXNwb25zZRgLIAEoCzIoLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5TdWJtaXRBc2tSZXNwb25zZUgAQggKBmFjdGlvbkoECAcQCEoECAgQCVIDYXNrUgZhbnN3ZXIiLwoJQXNrT3B0aW9uEg0KBWxhYmVsGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJIpoBCgtBc2tRdWVzdGlvbhIKCgJpZBgBIAEoCRIOCgZoZWFkZXIYAiABKAkSEAoIcXVlc3Rpb24YAyABKAkSMQoHb3B0aW9ucxgEIAMoCzIgLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5Bc2tPcHRpb24SFwoPaXNfbXVsdGlfc2VsZWN0GAUgASgIEhEKCWlzX3NlY3JldBgGIAEoCCJTCgpQZW5kaW5nQXNrEg4KBmFza19pZBgBIAEoAxI1CglxdWVzdGlvbnMYAiADKAsyIi5tZW1vaC5hZ2VudHNlc3Npb24udjEuQXNrUXVlc3Rpb24iWAoOUXVlc3Rpb25BbnN3ZXISDwoHYW5zd2VycxgBIAMoCRIWCgl1c2VyX25vdGUYAiABKAlIAIgBARIPCgdza2lwcGVkGAMgASgIQgwKCl91c2VyX25vdGUigAIKEVN1Ym1pdEFza1Jlc3BvbnNlEg4KBmFza19pZBgBIAEoAxIiChVleHBlY3RlZF9yZXZlcnRfY2xvY2sYAiABKANIAIgBARJGCgdhbnN3ZXJzGAMgAygLMjUubWVtb2guYWdlbnRzZXNzaW9uLnYxLlN1Ym1pdEFza1Jlc3BvbnNlLkFuc3dlcnNFbnRyeRpVCgxBbnN3ZXJzRW50cnkSCwoDa2V5GAEgASgJEjQKBXZhbHVlGAIgASgLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLlF1ZXN0aW9uQW5zd2VyOgI4AUIYChZfZXhwZWN0ZWRfcmV2ZXJ0X2Nsb2NrIusBCgtBbnN3ZXJlZEFzaxIvCgRmb3JtGAEgASgLMiEubWVtb2guYWdlbnRzZXNzaW9uLnYxLlBlbmRpbmdBc2sSQAoHYW5zd2VycxgCIAMoCzIvLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5BbnN3ZXJlZEFzay5BbnN3ZXJzRW50cnkSEgoKbWVzc2FnZV9pZBgDIAEoCRpVCgxBbnN3ZXJzRW50cnkSCwoDa2V5GAEgASgJEjQKBXZhbHVlGAIgASgLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLlF1ZXN0aW9uQW5zd2VyOgI4ASJEChVTdWJtaXRDb250cm9sUmVzcG9uc2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAki/wEKCUNoYXRJbnB1dBIMCgR0ZXh0GAEgASgJEhMKC3Byb3ZpZGVyX2lkGAIgASgJEg0KBW1vZGVsGAMgASgJEh0KEHJlYXNvbmluZ19lZmZvcnQYBCABKAlIAIgBARIZCgxzZXJ2aWNlX3RpZXIYBSABKAlIAYgBARIZCgx3b3Jrc3BhY2VfaWQYBiABKAlIAogBARIeChF3b3JraW5nX2RpcmVjdG9yeRgHIAEoCUgDiAEBQhMKEV9yZWFzb25pbmdfZWZmb3J0Qg8KDV9zZXJ2aWNlX3RpZXJCDwoNX3dvcmtzcGFjZV9pZEIUChJfd29ya2luZ19kaXJlY3RvcnkiDAoKQ2hhdFJlc3VtZSLwAQoKQ2hhdENvbmZpZxITCgtwcm92aWRlcl9pZBgBIAEoCRINCgVtb2RlbBgCIAEoCRIdChByZWFzb25pbmdfZWZmb3J0GAMgASgJSACIAQESIwoWdGhpbmtpbmdfYnVkZ2V0X3Rva2VucxgEIAEoBUgBiAEBEhMKBnJlc3VtZRgFIAEoCEgCiAEBEhkKDHNlcnZpY2VfdGllchgGIAEoCUgDiAEBQhMKEV9yZWFzb25pbmdfZWZmb3J0QhkKF190aGlua2luZ19idWRnZXRfdG9rZW5zQgkKB19yZXN1bWVCDwoNX3NlcnZpY2VfdGllciItCgtDaGF0Q29tcGFjdBITCgZyZXN1bWUYASABKAhIAIgBAUIJCgdfcmVzdW1lIhwKDENoYXRQcm9ncmVzcxIMCgR0ZXh0GAEgASgJIhAKDkNvbnRyb2xBcHBsaWVkIrMDChFXYXRjaFR1cm5SZXNwb25zZRIUCgp0ZXh0X2RlbHRhGA0gASgJSAASGQoPcmVhc29uaW5nX2RlbHRhGA4gASgJSAASLwoEdG9vbBgCIAEoCzIfLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0VG9vbEgAEh4KFGNvbXBsZXRlZF90dXJuX2Nsb2NrGAMgASgDSAASQAoPY29udHJvbF9hcHBsaWVkGAwgASgLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNvbnRyb2xBcHBsaWVkSAASGAoOZmFpbHVyZV9ub3RpY2UYCCABKAlIABIeChRyZXF1ZXN0X2NvbW1pdF9pbmRleBgJIAEoA0gAEhUKDXJlcXVlc3RfaW5kZXgYBCABKAUSFAoMb3V0cHV0X2luZGV4GAUgASgDEg4KBm9mZnNldBgHIAEoCRIZChF0b29sX2NvbW1pdF9pbmRleBgKIAEoAxIhChlyZXF1ZXN0X2Jhc2VfY29tbWl0X2luZGV4GAsgASgDQgcKBWV2ZW50SgQIARACSgQIBhAHUgZ1cGRhdGVSCGFjY2VwdGVkIjgKDENoYXRQb3NpdGlvbhIUCgxjb21taXRfaW5kZXgYASABKAMSEgoKcGFydF9pbmRleBgCIAEoBSKcAgoWR2V0Q29udmVyc2F0aW9uUmVxdWVzdBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSMwoGYmVmb3JlGAIgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbhIiChVleHBlY3RlZF9yZXZlcnRfY2xvY2sYAyABKANIAIgBARIkChdrbm93bl9oZWFkX2NvbW1pdF9pbmRleBgEIAEoA0gBiAEBEhkKEWNoZWNrX21lc3NhZ2VfaWRzGAUgAygJEhkKEWluY2x1ZGVfb3Blbl93b3JrGAYgASgIQhgKFl9leHBlY3RlZF9yZXZlcnRfY2xvY2tCGgoYX2tub3duX2hlYWRfY29tbWl0X2luZGV4IskCChdHZXRDb252ZXJzYXRpb25SZXNwb25zZRI3CgVzdGF0ZRgTIAEoCzIoLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5Db252ZXJzYXRpb25TdGF0ZRIuCgVpdGVtcxgFIAMoCzIfLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0SXRlbRI4CgtuZXh0X2JlZm9yZRgGIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEQoJdW5jaGFuZ2VkGAkgASgIEhwKFHJlY29yZGVkX21lc3NhZ2VfaWRzGBIgAygJEjcKDHBlbmRpbmdfYXNrcxgUIAMoCzIhLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5QZW5kaW5nQXNrSgQIARAFSgQIBxAISgQICBAJSgQIChASUglxdWVzdGlvbnMiygQKEUNvbnZlcnNhdGlvblN0YXRlEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRITCgtpbml0aWFsaXplZBgCIAEoCBIUCgxyZXZlcnRfY2xvY2sYAyABKAMSGQoRaGVhZF9jb21taXRfaW5kZXgYBCABKAMSEgoKdHVybl9jbG9jaxgFIAEoAxIRCgl0dXJuX29wZW4YBiABKAgSDQoFc3RhZ2UYByABKAkSDQoFcGhhc2UYCCABKAkSGQoRYWN0aXZlX21lc3NhZ2VfaWQYCSABKAkSNwoHcGVuZGluZxgKIAMoCzImLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0VXNlck1lc3NhZ2USEgoKZXJyb3JfY29kZRgLIAEoCRIzCgdvdXRjb21lGAwgASgOMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRPdXRjb21lEjoKDXBlbmRpbmdfdG9vbHMYDSADKAsyIy5tZW1vaC5hZ2VudHNlc3Npb24udjEuT2JzZXJ2ZWRUb29sEjkKCHNldHRpbmdzGA4gASgLMicubWVtb2guYWdlbnRzZXNzaW9uLnYxLk9ic2VydmVkU2V0dGluZ3MSFQoNcmVzdW1lX3JlYXNvbhgPIAEoCRI6CgxsYXRlc3RfdXNhZ2UYECABKAsyJC5tZW1vaC5hZ2VudHNlc3Npb24udjEuT2JzZXJ2ZWRVc2FnZRIWCg5mYWlsdXJlX25vdGljZRgRIAEoCRISCgpjYW5fYXBwZW5kGBIgASgIImUKDE9ic2VydmVkVG9vbBITCgtpbnN0YW5jZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGlzX2Vycm9yGAUgASgISgQIAxAESgQIBBAFUghhd2FpdGluZ1IKdGltZW91dF9hdCKYAQoQT2JzZXJ2ZWRTZXR0aW5ncxITCgtwcm92aWRlcl9pZBgBIAEoCRIQCghwcm90b2NvbBgCIAEoCRINCgVtb2RlbBgDIAEoCRIYChByZWFzb25pbmdfZWZmb3J0GAQgASgJEh4KFnRoaW5raW5nX2J1ZGdldF90b2tlbnMYBSABKAMSFAoMc2VydmljZV90aWVyGAYgASgJIuADCg1PYnNlcnZlZFVzYWdlEhMKC3Byb3ZpZGVyX2lkGAEgASgJEhAKCHByb3RvY29sGAIgASgJEg0KBW1vZGVsGAMgASgJEhkKDGlucHV0X3Rva2VucxgEIAEoA0gAiAEBEhoKDW91dHB1dF90b2tlbnMYBSABKANIAYgBARIaCg1jYWNoZWRfdG9rZW5zGAYgASgDSAKIAQESIgoVY2FjaGVfY3JlYXRpb25fdG9rZW5zGAcgASgDSAOIAQESHQoQcmVhc29uaW5nX3Rva2VucxgIIAEoA0gEiAEBEhkKDHRvdGFsX3Rva2VucxgJIAEoA0gFiAEBEiIKFWNvbnRleHRfd2luZG93X3Rva2VucxgKIAEoA0gGiAEBEhMKC2R1cmF0aW9uX21zGAsgASgDEg8KB3R0ZnRfbXMYDCABKAMSDwoHcmV0cmllcxgNIAEoBUIPCg1faW5wdXRfdG9rZW5zQhAKDl9vdXRwdXRfdG9rZW5zQhAKDl9jYWNoZWRfdG9rZW5zQhgKFl9jYWNoZV9jcmVhdGlvbl90b2tlbnNCEwoRX3JlYXNvbmluZ190b2tlbnNCDwoNX3RvdGFsX3Rva2Vuc0IYChZfY29udGV4dF93aW5kb3dfdG9rZW5zIvsBChJHZXRDaGF0V29ya1JlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEh0KFWV4cGVjdGVkX3JldmVydF9jbG9jaxgCIAEoAxIyCgVmaXJzdBgDIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SMQoEbGFzdBgEIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEQoJc2VnbWVudGVkGAUgASgIEjMKBmJlZm9yZRgGIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24iywEKE0dldENoYXRXb3JrUmVzcG9uc2USLgoFaXRlbXMYASADKAsyHy5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdEl0ZW0SNwoKbmV4dF9maXJzdBgCIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEQoJc2VnbWVudGVkGAMgASgIEjgKC25leHRfYmVmb3JlGAQgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbiIzCg9DaGF0VXNlck1lc3NhZ2USEgoKbWVzc2FnZV9pZBgBIAEoCRIMCgR0ZXh0GAIgASgJIk4KEUNoYXRTY2hlZHVsZUV2ZW50EhMKC3NjaGVkdWxlX2lkGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEg8KB21lc3NhZ2UYAyABKAkiQwoRQ2hhdEV4dGVybmFsRXZlbnQSDgoGc291cmNlGAEgASgJEhAKCGV2ZW50X2lkGAIgASgJEgwKBHRleHQYAyABKAkipwEKEUNoYXRTdWJhZ2VudEV2ZW50EjoKBGtpbmQYASABKA4yLC5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFN1YmFnZW50RXZlbnRLaW5kEhMKC3N1YmFnZW50X2lkGAIgASgJEhIKCmNoaWxkX25hbWUYAyABKAkSDAoEcm9sZRgEIAEoCRIOCgZhc2tfaWQYBSABKAMSDwoHc3VtbWFyeRgGIAEoCSIoChZDaGF0Q29tcGFjdGlvblJlamVjdGVkEg4KBnJlYXNvbhgBIAEoCSLJAQoNQ2hhdFdvcmtFdmVudBI2CgRraW5kGAEgASgOMigubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRXb3JrRXZlbnRLaW5kEhQKDGV4ZWN1dGlvbl9pZBgCIAEoCRIOCgZzdGF0dXMYAyABKAkSFgoJZXhpdF9jb2RlGAQgASgFSACIAQESEAoIZXZlbnRfaWQYBSABKAkSEQoJZXZlbnRfaWRzGAYgAygJEg8KB21lc3NhZ2UYByABKAlCDAoKX2V4aXRfY29kZSKPAgoNQ2hhdFdvcmtHcm91cBIyCgVmaXJzdBgBIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SMQoEbGFzdBgCIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEgoKdG9vbF9jb3VudBgDIAEoAxIWCg5wcm9ncmVzc19jb3VudBgEIAEoAxIXCg9yZWFzb25pbmdfY291bnQYBSABKAMSPQoJb3Blbl9wYWdlGAYgASgLMioubWVtb2guYWdlbnRzZXNzaW9uLnYxLkdldENoYXRXb3JrUmVzcG9uc2USEwoLZXZlbnRfY291bnQYByABKAMi2gYKCENoYXRJdGVtEjAKA3BvcxgBIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SOwoNcHJvZ3Jlc3Nfd29yaxgLIAEoCzIkLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0V29ya0dyb3VwEjYKBHVzZXIYAiABKAsyJi5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFVzZXJNZXNzYWdlSAASFAoKY29tbWVudGFyeRgDIAEoCUgAEhQKCmZpbmFsX3RleHQYBCABKAlIABIvCgR0b29sGAUgASgLMh8ubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRUb29sSAASEgoIcHJvZ3Jlc3MYBiABKAlIABI1CgdvdXRjb21lGAcgASgOMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRPdXRjb21lSAASNAoEd29yaxgIIAEoCzIkLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0V29ya0dyb3VwSAASGAoOZmFpbHVyZV9ub3RpY2UYCSABKAlIABIYCg5yZWFzb25pbmdfdGV4dBgKIAEoCUgAEjoKDGFuc3dlcmVkX2FzaxgMIAEoCzIiLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5BbnN3ZXJlZEFza0gAEjwKCHNjaGVkdWxlGA0gASgLMigubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRTY2hlZHVsZUV2ZW50SAASQgoOZXh0ZXJuYWxfZXZlbnQYDiABKAsyKC5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdEV4dGVybmFsRXZlbnRIABJCCg5zdWJhZ2VudF9ldmVudBgPIAEoCzIoLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0U3ViYWdlbnRFdmVudEgAEkwKE2NvbXBhY3Rpb25fcmVqZWN0ZWQYECABKAsyLS5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdENvbXBhY3Rpb25SZWplY3RlZEgAEjoKCndvcmtfZXZlbnQYESABKAsyJC5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFdvcmtFdmVudEgAQgkKB2NvbnRlbnQinAEKCENoYXRUb29sEhMKC2luc3RhbmNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFgoOYXJndW1lbnRzX2pzb24YAyABKAkSEwoLcmVzdWx0X2pzb24YBCABKAkSEAoIaXNfZXJyb3IYBSABKAgSLgoKdGltZW91dF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAq1gEKFUNoYXRTdWJhZ2VudEV2ZW50S2luZBIoCiRDSEFUX1NVQkFHRU5UX0VWRU5UX0tJTkRfVU5TUEVDSUZJRUQQABIkCiBDSEFUX1NVQkFHRU5UX0VWRU5UX0tJTkRfQ1JFQVRFRBABEiYKIkNIQVRfU1VCQUdFTlRfRVZFTlRfS0lORF9DT01QTEVURUQQAhIjCh9DSEFUX1NVQkFHRU5UX0VWRU5UX0tJTkRfRkFJTEVEEAMSIAocQ0hBVF9TVUJBR0VOVF9FVkVOVF9LSU5EX0FTSxAEKsABChFDaGF0V29ya0V2ZW50S2luZBIkCiBDSEFUX1dPUktfRVZFTlRfS0lORF9VTlNQRUNJRklFRBAAEioKJkNIQVRfV09SS19FVkVOVF9LSU5EX0VYRUNVVElPTl9VUERBVEVEEAESLworQ0hBVF9XT1JLX0VWRU5UX0tJTkRfRFlOQU1JQ19FVkVOVF9PQlNFUlZFRBACEigKJENIQVRfV09SS19FVkVOVF9LSU5EX0FXQUlUX1RJTUVEX09VVBADKvYCCgtDaGF0T3V0Y29tZRIcChhDSEFUX09VVENPTUVfVU5TUEVDSUZJRUQQABIYChRDSEFUX09VVENPTUVfU1VDQ0VTUxABEhcKE0NIQVRfT1VUQ09NRV9GQUlMRUQQAhIaChZDSEFUX09VVENPTUVfQ0FOQ0VMTEVEEAMSHAoYQ0hBVF9PVVRDT01FX0lOVEVSUlVQVEVEEAQSGwoXQ0hBVF9PVVRDT01FX01BWF9UT0tFTlMQBRIfChtDSEFUX09VVENPTUVfQ09OVEVOVF9GSUxURVIQBhIbChdDSEFUX09VVENPTUVfSU5DT01QTEVURRAHEiIKHkNIQVRfT1VUQ09NRV9ERUFETElORV9FWENFRURFRBAIEiAKHENIQVRfT1VUQ09NRV9VUFNUUkVBTV9GQUlMRUQQCRIeChpDSEFUX09VVENPTUVfUkVRVUVTVF9MSU1JVBAKEhsKF0NIQVRfT1VUQ09NRV9UT09MX0xJTUlUEAsyyAQKEEFnZW50Q2hhdFNlcnZpY2USiwEKDVN1Ym1pdENvbnRyb2wSKy5tZW1vaC5hZ2VudHNlc3Npb24udjEuU3VibWl0Q29udHJvbFJlcXVlc3QaLC5tZW1vaC5hZ2VudHNlc3Npb24udjEuU3VibWl0Q29udHJvbFJlc3BvbnNlIh+KtRgbCAIQAiIVYWdlbnRzZXNzaW9uOmNoYXQ6dXNlEnwKCFN0b3BUdXJuEiYubWVtb2guYWdlbnRzZXNzaW9uLnYxLlN0b3BUdXJuUmVxdWVzdBonLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5TdG9wVHVyblJlc3BvbnNlIh+KtRgbCAIQAiIVYWdlbnRzZXNzaW9uOmNoYXQ6dXNlEpQBCg9HZXRDb252ZXJzYXRpb24SLS5tZW1vaC5hZ2VudHNlc3Npb24udjEuR2V0Q29udmVyc2F0aW9uUmVxdWVzdBouLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5HZXRDb252ZXJzYXRpb25SZXNwb25zZSIikAIBirUYGwgCEAIiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKIAQoLR2V0Q2hhdFdvcmsSKS5tZW1vaC5hZ2VudHNlc3Npb24udjEuR2V0Q2hhdFdvcmtSZXF1ZXN0GioubWVtb2guYWdlbnRzZXNzaW9uLnYxLkdldENoYXRXb3JrUmVzcG9uc2UiIpACAYq1GBsIAhACIhVhZ2VudHNlc3Npb246Y2hhdDp1c2UaBoq1GAIIAUJOWkxnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvYWdlbnRzZXNzaW9uL3YxO2FnZW50c2Vzc2lvbnYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
 
 /**
  * WatchTurnRequest observes one command without submitting it.
@@ -1178,6 +1178,176 @@ export const ChatUserMessageSchema: GenMessage<ChatUserMessage> = /*@__PURE__*/
   messageDesc(file_memoh_agentsession_v1_chat, 28);
 
 /**
+ * ChatScheduleEvent represents a fired schedule trigger steered into the session.
+ *
+ * @generated from message memoh.agentsession.v1.ChatScheduleEvent
+ */
+export type ChatScheduleEvent = Message<"memoh.agentsession.v1.ChatScheduleEvent"> & {
+  /**
+   * @generated from field: string schedule_id = 1;
+   */
+  scheduleId: string;
+
+  /**
+   * @generated from field: string description = 2;
+   */
+  description: string;
+
+  /**
+   * @generated from field: string message = 3;
+   */
+  message: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatScheduleEvent.
+ * Use `create(ChatScheduleEventSchema)` to create a new message.
+ */
+export const ChatScheduleEventSchema: GenMessage<ChatScheduleEvent> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 29);
+
+/**
+ * ChatExternalEvent represents an external IM or webhook event steered into the session.
+ *
+ * @generated from message memoh.agentsession.v1.ChatExternalEvent
+ */
+export type ChatExternalEvent = Message<"memoh.agentsession.v1.ChatExternalEvent"> & {
+  /**
+   * @generated from field: string source = 1;
+   */
+  source: string;
+
+  /**
+   * @generated from field: string event_id = 2;
+   */
+  eventId: string;
+
+  /**
+   * @generated from field: string text = 3;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatExternalEvent.
+ * Use `create(ChatExternalEventSchema)` to create a new message.
+ */
+export const ChatExternalEventSchema: GenMessage<ChatExternalEvent> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 30);
+
+/**
+ * ChatSubagentEvent represents a child-session lifecycle or question notification.
+ *
+ * @generated from message memoh.agentsession.v1.ChatSubagentEvent
+ */
+export type ChatSubagentEvent = Message<"memoh.agentsession.v1.ChatSubagentEvent"> & {
+  /**
+   * @generated from field: memoh.agentsession.v1.ChatSubagentEventKind kind = 1;
+   */
+  kind: ChatSubagentEventKind;
+
+  /**
+   * @generated from field: string subagent_id = 2;
+   */
+  subagentId: string;
+
+  /**
+   * @generated from field: string child_name = 3;
+   */
+  childName: string;
+
+  /**
+   * @generated from field: string role = 4;
+   */
+  role: string;
+
+  /**
+   * @generated from field: int64 ask_id = 5;
+   */
+  askId: bigint;
+
+  /**
+   * @generated from field: string summary = 6;
+   */
+  summary: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatSubagentEvent.
+ * Use `create(ChatSubagentEventSchema)` to create a new message.
+ */
+export const ChatSubagentEventSchema: GenMessage<ChatSubagentEvent> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 31);
+
+/**
+ * ChatCompactionRejected represents a non-steering manual compaction rejection notice.
+ *
+ * @generated from message memoh.agentsession.v1.ChatCompactionRejected
+ */
+export type ChatCompactionRejected = Message<"memoh.agentsession.v1.ChatCompactionRejected"> & {
+  /**
+   * @generated from field: string reason = 1;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatCompactionRejected.
+ * Use `create(ChatCompactionRejectedSchema)` to create a new message.
+ */
+export const ChatCompactionRejectedSchema: GenMessage<ChatCompactionRejected> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 32);
+
+/**
+ * ChatWorkEvent represents a process-level wakeup or wait event without private diagnostics.
+ *
+ * @generated from message memoh.agentsession.v1.ChatWorkEvent
+ */
+export type ChatWorkEvent = Message<"memoh.agentsession.v1.ChatWorkEvent"> & {
+  /**
+   * @generated from field: memoh.agentsession.v1.ChatWorkEventKind kind = 1;
+   */
+  kind: ChatWorkEventKind;
+
+  /**
+   * @generated from field: string execution_id = 2;
+   */
+  executionId: string;
+
+  /**
+   * @generated from field: string status = 3;
+   */
+  status: string;
+
+  /**
+   * @generated from field: optional int32 exit_code = 4;
+   */
+  exitCode?: number | undefined;
+
+  /**
+   * @generated from field: string event_id = 5;
+   */
+  eventId: string;
+
+  /**
+   * @generated from field: repeated string event_ids = 6;
+   */
+  eventIds: string[];
+
+  /**
+   * @generated from field: string message = 7;
+   */
+  message: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatWorkEvent.
+ * Use `create(ChatWorkEventSchema)` to create a new message.
+ */
+export const ChatWorkEventSchema: GenMessage<ChatWorkEvent> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 33);
+
+/**
  * ChatWorkGroup summarizes displayable work without returning its payloads.
  *
  * @generated from message memoh.agentsession.v1.ChatWorkGroup
@@ -1216,6 +1386,13 @@ export type ChatWorkGroup = Message<"memoh.agentsession.v1.ChatWorkGroup"> & {
    * @generated from field: memoh.agentsession.v1.GetChatWorkResponse open_page = 6;
    */
   openPage?: GetChatWorkResponse | undefined;
+
+  /**
+   * Number of structured work events in this interval.
+   *
+   * @generated from field: int64 event_count = 7;
+   */
+  eventCount: bigint;
 };
 
 /**
@@ -1223,7 +1400,7 @@ export type ChatWorkGroup = Message<"memoh.agentsession.v1.ChatWorkGroup"> & {
  * Use `create(ChatWorkGroupSchema)` to create a new message.
  */
 export const ChatWorkGroupSchema: GenMessage<ChatWorkGroup> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 29);
+  messageDesc(file_memoh_agentsession_v1_chat, 34);
 
 /**
  * ChatItem represents a visible history row. Pending tools use their instance ID.
@@ -1309,6 +1486,36 @@ export type ChatItem = Message<"memoh.agentsession.v1.ChatItem"> & {
      */
     value: AnsweredAsk;
     case: "answeredAsk";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatScheduleEvent schedule = 13;
+     */
+    value: ChatScheduleEvent;
+    case: "schedule";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatExternalEvent external_event = 14;
+     */
+    value: ChatExternalEvent;
+    case: "externalEvent";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatSubagentEvent subagent_event = 15;
+     */
+    value: ChatSubagentEvent;
+    case: "subagentEvent";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatCompactionRejected compaction_rejected = 16;
+     */
+    value: ChatCompactionRejected;
+    case: "compactionRejected";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatWorkEvent work_event = 17;
+     */
+    value: ChatWorkEvent;
+    case: "workEvent";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1317,7 +1524,7 @@ export type ChatItem = Message<"memoh.agentsession.v1.ChatItem"> & {
  * Use `create(ChatItemSchema)` to create a new message.
  */
 export const ChatItemSchema: GenMessage<ChatItem> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 30);
+  messageDesc(file_memoh_agentsession_v1_chat, 35);
 
 /**
  * ChatTool represents one invocation, including any pending wait.
@@ -1367,7 +1574,78 @@ export type ChatTool = Message<"memoh.agentsession.v1.ChatTool"> & {
  * Use `create(ChatToolSchema)` to create a new message.
  */
 export const ChatToolSchema: GenMessage<ChatTool> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 31);
+  messageDesc(file_memoh_agentsession_v1_chat, 36);
+
+/**
+ * ChatSubagentEventKind classifies one child-session lifecycle notification.
+ *
+ * @generated from enum memoh.agentsession.v1.ChatSubagentEventKind
+ */
+export enum ChatSubagentEventKind {
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_CREATED = 1;
+   */
+  CREATED = 1,
+
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_COMPLETED = 2;
+   */
+  COMPLETED = 2,
+
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_FAILED = 3;
+   */
+  FAILED = 3,
+
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_ASK = 4;
+   */
+  ASK = 4,
+}
+
+/**
+ * Describes the enum memoh.agentsession.v1.ChatSubagentEventKind.
+ */
+export const ChatSubagentEventKindSchema: GenEnum<ChatSubagentEventKind> = /*@__PURE__*/
+  enumDesc(file_memoh_agentsession_v1_chat, 0);
+
+/**
+ * ChatWorkEventKind classifies one structured work-level wakeup or wait event.
+ *
+ * @generated from enum memoh.agentsession.v1.ChatWorkEventKind
+ */
+export enum ChatWorkEventKind {
+  /**
+   * @generated from enum value: CHAT_WORK_EVENT_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED = 1;
+   */
+  EXECUTION_UPDATED = 1,
+
+  /**
+   * @generated from enum value: CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED = 2;
+   */
+  DYNAMIC_EVENT_OBSERVED = 2,
+
+  /**
+   * @generated from enum value: CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT = 3;
+   */
+  AWAIT_TIMED_OUT = 3,
+}
+
+/**
+ * Describes the enum memoh.agentsession.v1.ChatWorkEventKind.
+ */
+export const ChatWorkEventKindSchema: GenEnum<ChatWorkEventKind> = /*@__PURE__*/
+  enumDesc(file_memoh_agentsession_v1_chat, 1);
 
 /**
  * ChatOutcome is safe to display without exposing upstream error details.
@@ -1440,7 +1718,7 @@ export enum ChatOutcome {
  * Describes the enum memoh.agentsession.v1.ChatOutcome.
  */
 export const ChatOutcomeSchema: GenEnum<ChatOutcome> = /*@__PURE__*/
-  enumDesc(file_memoh_agentsession_v1_chat, 0);
+  enumDesc(file_memoh_agentsession_v1_chat, 2);
 
 /**
  * AgentChatService serves the signed-in customer's conversations in the active tenant.

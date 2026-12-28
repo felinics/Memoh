@@ -52,6 +52,7 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		domain.UserMessagePayload{Parts: []domain.MessagePart{samplePart}},
 		domain.AskUserAnsweredPayload{AskID: 7, Questions: jsontext.Value(`[{"id":"q1"}]`), Answer: jsontext.Value(`{"choice":"option_a"}`)},
 		domain.SchedulePayload{ScheduleID: "sched_1", Message: "run daily check", Metadata: jsontext.Value(`{"tz":"UTC"}`)},
+		domain.SchedulePayload{ScheduleID: "sched_2", Description: "Daily digest", Message: "summarize updates"},
 		domain.ImEventPayload{Source: "slack", EventID: "ev_1", Parts: []domain.MessagePart{samplePart}},
 		domain.SubagentCompletedPayload{SubagentID: subID, Outcome: domain.CompletionOutcomeSuccess, CompletionEventID: "agent:42:completed", Summary: "done"},
 		domain.SubagentAskPayload{SubagentID: subID, AskID: 2, ExpectedEpoch: 3, Questions: jsontext.Value(`[{"id":"q1"}]`)},
@@ -130,7 +131,7 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		domain.GeminiModelStepsPayload{InteractionID: "int_1", Steps: []jsontext.Value{jsontext.Value(`{"type":"thought","signature":"sig1"}`)}},
 	}
 
-	seenCategories := make(map[domain.CommitType]bool, 18)
+	seenCategories := make(map[domain.CommitType]bool, 29)
 	for _, in := range payloads {
 		ct, raw, err := domain.MarshalCommitPayload(in)
 		if err != nil {
@@ -161,10 +162,20 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		if !reflect.DeepEqual(out, in) {
 			t.Fatalf("round-trip mismatch for %T:\ngot:  %#v\nwant: %#v", in, out, in)
 		}
+		// Legacy coarse parent categories must remain decodable for historical rows.
+		if parent := ct.ParentCategory(); parent != ct {
+			legacyOut, legacyErr := domain.UnmarshalCommitPayload(parent, raw)
+			if legacyErr != nil {
+				t.Fatalf("legacy UnmarshalCommitPayload(%s) for %T error: %v", parent, in, legacyErr)
+			}
+			if !reflect.DeepEqual(legacyOut, in) {
+				t.Fatalf("legacy round-trip mismatch for %T:\ngot:  %#v\nwant: %#v", in, legacyOut, in)
+			}
+		}
 	}
 
-	if len(seenCategories) != 18 {
-		t.Fatalf("covered %d commit categories, want all 18", len(seenCategories))
+	if len(seenCategories) != 29 {
+		t.Fatalf("covered %d commit categories, want all 29", len(seenCategories))
 	}
 }
 
@@ -315,11 +326,23 @@ func TestCommitPayloadMismatchAndForwardCompat(t *testing.T) {
 	if !ok || rp.PayloadType() != "IndexEvent.NoSteer.FutureMilestone" || string(rp.Raw) != string(futureRaw) {
 		t.Fatalf("unexpected RawPayload: %#v", decoded)
 	}
-	if _, _, err := domain.MarshalCommitPayload(rp); err == nil {
+	if _, _, marshalErr := domain.MarshalCommitPayload(rp); marshalErr == nil {
 		t.Fatal("expected RawPayload marshal/write to fail validation")
 	}
-	if _, err := domain.UnmarshalCommitPayload(domain.CommitTypeWorkEvent, futureRaw); err == nil {
+	if _, mismatchErr := domain.UnmarshalCommitPayload(domain.CommitTypeWorkEvent, futureRaw); mismatchErr == nil {
 		t.Fatal("expected error when unknown payload.type prefix disagrees with commit_type")
+	}
+
+	// Fine-grained commit_type must reject a sibling subtype payload.
+	_, schedRaw, err := domain.MarshalCommitPayload(domain.SchedulePayload{ScheduleID: "s1", Message: "ping"})
+	if err != nil {
+		t.Fatalf("marshal schedule error: %v", err)
+	}
+	if _, siblingErr := domain.UnmarshalCommitPayload(domain.CommitTypeIndexEventSteerUserMessage, schedRaw); siblingErr == nil {
+		t.Fatal("expected mismatch error when fine-grained commit_type disagrees with payload.type")
+	}
+	if _, legacyErr := domain.UnmarshalCommitPayload(domain.CommitTypeIndexEventSteer, schedRaw); legacyErr != nil {
+		t.Fatalf("expected legacy coarse parent commit_type to decode schedule payload: %v", legacyErr)
 	}
 }
 

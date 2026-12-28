@@ -264,7 +264,7 @@ export function useWorkRows(rows: ChatRow[], scope: Scope) {
         const local = backward ? [] : items.slice(from, i).map(child);
         from = i + 1;
         const span = item.progressWork;
-        const count = span ? span.toolCount + span.reasoningCount : BigInt(local.length);
+        const count = span ? span.toolCount + span.reasoningCount + span.eventCount : BigInt(local.length);
         const baseNoteControl = count
           ? disclosure(
               note,

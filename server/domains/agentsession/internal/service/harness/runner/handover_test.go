@@ -1149,7 +1149,7 @@ func checkMixedSteer(t *testing.T, consumeDirectly bool) {
 				return readErr
 			}
 		}
-		if len(group) != 3 || group[2].SourceEventID != "m2" || group[2].CommitType != domain.CommitTypeIndexEventSteer {
+		if len(group) != 3 || group[2].SourceEventID != "m2" || group[2].CommitType != domain.CommitTypeIndexEventSteerUserMessage {
 			t.Fatalf("expected one settlement group ending in Steer: %+v", group)
 		}
 		wait, completed := group[0].Payload.(domain.CompletedToolPayload)
@@ -1592,7 +1592,7 @@ func checkClosedAwaitInput(t *testing.T, steer bool, ordinary []domain.PendingTo
 			return err
 		}
 		if len(group) != 3 || group[0].CommitType != domain.CommitTypeWorkCompletedTool || group[1].CommitType != domain.CommitTypeSnapshotPendingTools ||
-			group[2].CommitType != domain.CommitTypeIndexEventSteer || group[2].SourceEventID != "m2" {
+			group[2].CommitType != domain.CommitTypeIndexEventSteerUserMessage || group[2].SourceEventID != "m2" {
 			t.Fatalf("expected wait settlement, snapshot and Steer in one group: %+v", group)
 		}
 		tool, toolOK := group[0].Payload.(domain.CompletedToolPayload)

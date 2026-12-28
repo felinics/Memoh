@@ -174,10 +174,16 @@ func TestScheduleSettingsInputLimits(t *testing.T) {
 	}
 }
 
-func TestScheduleHistoryUsesPlainMessage(t *testing.T) {
-	record := domain.CommitRecord{SourceEventID: "schedule:id:fire:1", Payload: domain.SchedulePayload{ScheduleID: "id", Message: "Report"}}
-	item, ok := turnview.AnchorContent(record).(op.UserMessage)
-	if !ok || item.MessageID != "" || item.Text != "Report" {
+func TestScheduleHistoryProjectsScheduleEvent(t *testing.T) {
+	record := domain.CommitRecord{
+		SourceEventID: "schedule:id:fire:1",
+		Payload:       domain.SchedulePayload{ScheduleID: "id", Description: "Daily digest", Message: "Report"},
+	}
+	if _, isUser := turnview.AnchorContent(record).(op.UserMessage); isUser {
+		t.Fatalf("schedule event must not project as UserMessage")
+	}
+	item, ok := turnview.AnchorContent(record).(op.ScheduleEvent)
+	if !ok || item.ScheduleID != "id" || item.Description != "Daily digest" || item.Message != "Report" {
 		t.Fatalf("unexpected history projection: %+v", item)
 	}
 }

@@ -3,6 +3,8 @@ package turnview
 
 import (
 	"context"
+	"encoding/json/v2"
+	"slices"
 	"strings"
 	"uuid"
 
@@ -16,14 +18,10 @@ import (
 )
 
 func AnchorContent(record domain.CommitRecord) op.ItemContent {
+	if ev := anchorEventContent(record); ev != nil {
+		return ev
+	}
 	switch p := record.Payload.(type) {
-	case domain.AskUserAnsweredPayload:
-		if item, ok := p.HistoryAnswer(CustomerMessageID(record.SourceEventID)); ok {
-			return item
-		}
-	case domain.SchedulePayload:
-		// The firing source is internal, not a client command receipt.
-		return op.UserMessage{Text: p.Message}
 	case domain.UserMessagePayload:
 		if text := messageText(p.Parts); text != "" {
 			return op.UserMessage{MessageID: CustomerMessageID(record.SourceEventID), Text: text}
@@ -47,6 +45,97 @@ func AnchorContent(record domain.CommitRecord) op.ItemContent {
 	}
 	// Signatures and model-facing details are not separate chat rows.
 	return nil
+}
+
+func anchorEventContent(record domain.CommitRecord) op.ItemContent {
+	switch p := record.Payload.(type) {
+	case domain.AskUserAnsweredPayload:
+		if item, ok := p.HistoryAnswer(CustomerMessageID(record.SourceEventID)); ok {
+			return item
+		}
+	case domain.SchedulePayload:
+		return op.ScheduleEvent{
+			ScheduleID:  p.ScheduleID,
+			Description: scheduleDescription(p),
+			Message:     p.Message,
+		}
+	case domain.ImEventPayload:
+		return op.ExternalEvent{
+			Source:  p.Source,
+			EventID: p.EventID,
+			Text:    messageText(p.Parts),
+		}
+	case domain.SubagentCreatedPayload:
+		return op.SubagentEvent{
+			Kind:       op.SubagentEventCreated,
+			SubagentID: p.SubagentID.String(),
+			ChildName:  p.ChildName,
+			Role:       p.Role,
+		}
+	case domain.SubagentCompletedPayload:
+		kind := op.SubagentEventCompleted
+		if p.Outcome == domain.CompletionOutcomeFailure {
+			kind = op.SubagentEventFailed
+		}
+		return op.SubagentEvent{
+			Kind:       kind,
+			SubagentID: p.SubagentID.String(),
+			Summary:    p.Summary,
+		}
+	case domain.SubagentAskPayload:
+		return op.SubagentEvent{
+			Kind:       op.SubagentEventAsk,
+			SubagentID: p.SubagentID.String(),
+			AskID:      p.AskID,
+		}
+	case domain.CompactionRejectedPayload:
+		return op.CompactionRejected{Reason: p.Reason}
+	}
+	return nil
+}
+
+func scheduleDescription(p domain.SchedulePayload) string {
+	if p.Description != "" || len(p.Metadata) == 0 {
+		return p.Description
+	}
+	var meta struct {
+		Description string `json:"description"`
+	}
+	if json.Unmarshal(p.Metadata, &meta) != nil {
+		return ""
+	}
+	return meta.Description
+}
+
+// WorkEventContent projects public facts of a Work.Event.* commit for expanded chat work groups.
+func WorkEventContent(payload domain.CommitPayload) op.ItemContent {
+	switch p := payload.(type) {
+	case domain.ExecutionUpdatedPayload:
+		var code *int32
+		if p.ExitCode != nil {
+			v := *p.ExitCode
+			code = &v
+		}
+		return op.WorkEvent{
+			Kind:        op.WorkEventExecutionUpdated,
+			ExecutionID: p.ExecutionID,
+			Status:      p.Status,
+			ExitCode:    code,
+		}
+	case domain.DynamicEventObservedPayload:
+		return op.WorkEvent{
+			Kind:    op.WorkEventDynamicEventObserved,
+			EventID: p.EventID,
+		}
+	case domain.AwaitTimedOutPayload:
+		return op.WorkEvent{
+			Kind:     op.WorkEventAwaitTimedOut,
+			EventIDs: slices.Clone(p.EventIDs),
+			Message:  p.Message,
+		}
+	default:
+		return nil
+	}
 }
 
 // FailureNotice reads the customer notice from the same group, never the internal failure message.

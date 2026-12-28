@@ -158,7 +158,7 @@ func (g *fullGroup) workStart(rows []domain.CommitRecord, checkpoint int64) (int
 			}
 		case kind == domain.CommitTypeCompletedSuccess && r.CommitIndex != checkpoint && !protect:
 			advanced, cut = true, -1
-		case kind == domain.CommitTypeIndexEventSteer || kind == domain.CommitTypeWorkEvent || kind == domain.CommitTypeWorkCompletedTool:
+		case kind.IsIndexEventSteer() || kind.IsWorkEvent() || kind == domain.CommitTypeWorkCompletedTool:
 			if cut < 0 {
 				cut = i
 			}

@@ -21,6 +21,21 @@ const (
 	OutcomeToolLimit
 )
 
+// SubagentEventKind values projected into conversation history.
+const (
+	SubagentEventCreated   SubagentEventKind = "created"
+	SubagentEventCompleted SubagentEventKind = "completed"
+	SubagentEventFailed    SubagentEventKind = "failed"
+	SubagentEventAsk       SubagentEventKind = "ask"
+)
+
+// WorkEventKind values projected into customer-visible work groups.
+const (
+	WorkEventExecutionUpdated     WorkEventKind = "execution_updated"
+	WorkEventDynamicEventObserved WorkEventKind = "dynamic_event_observed"
+	WorkEventAwaitTimedOut        WorkEventKind = "await_timed_out"
+)
+
 // ConversationRequest selects a window or conditionally refreshes the latest one.
 type ConversationRequest struct {
 	// ConversationID is the caller's conversation UUID scoped to the current tenant and actor.
@@ -95,6 +110,45 @@ type Item struct {
 // ItemContent is a closed set of customer-visible history rows.
 type ItemContent interface{ historyContent() }
 
+// ScheduleEvent projects a fired schedule trigger without impersonating a typed user message.
+type ScheduleEvent struct {
+	// ScheduleID identifies the schedule that triggered this wakeup.
+	ScheduleID string
+	// Description holds the human-readable schedule summary when recorded.
+	Description string
+	// Message holds the schedule prompt text delivered to the agent.
+	Message string
+}
+
+// ExternalEvent projects an external IM or webhook steer event.
+type ExternalEvent struct {
+	// Source identifies the external messaging or webhook integration source.
+	Source string
+	// EventID optionally identifies the external source event.
+	EventID string
+	// Text contains the visible text delivered by the external event.
+	Text string
+}
+
+// SubagentEventKind classifies one child-session lifecycle notification.
+type SubagentEventKind string
+
+// SubagentEvent projects a child-session lifecycle or question notification.
+type SubagentEvent struct {
+	// Kind classifies the child-session notification.
+	Kind SubagentEventKind
+	// SubagentID identifies the child session.
+	SubagentID string
+	// ChildName optionally names the child session.
+	ChildName string
+	// Role optionally records the child role label.
+	Role string
+	// AskID optionally identifies the child question for ask notifications.
+	AskID int64
+	// Summary optionally carries a brief completion or failure summary.
+	Summary string
+}
+
 // UserMessage pairs the submitted text with its caller-assigned ID.
 type UserMessage struct {
 	// MessageID is the caller-assigned submission ID, empty when no customer ID is exposed.
@@ -118,6 +172,33 @@ type ReasoningText string
 // FailureNotice is the display-only part of a failure group.
 type FailureNotice string
 
+// CompactionRejected projects an explicit non-steering compaction rejection notice.
+type CompactionRejected struct {
+	// Reason explains why manual compaction was rejected.
+	Reason string
+}
+
+// WorkEventKind classifies a structured work-level event collapsed in work groups.
+type WorkEventKind string
+
+// WorkEvent projects a process-level wakeup or wait event without exposing private diagnostics.
+type WorkEvent struct {
+	// Kind classifies the work event subtype.
+	Kind WorkEventKind
+	// ExecutionID identifies the execution for execution_updated events.
+	ExecutionID string
+	// Status reports the observed execution phase for execution_updated events.
+	Status string
+	// ExitCode holds the confirmed exit code for finished execution_updated events.
+	ExitCode *int32
+	// EventID identifies the observed dynamic event for dynamic_event_observed events.
+	EventID string
+	// EventIDs lists awaited event identifiers for await_timed_out events.
+	EventIDs []string
+	// Message carries the human-readable wait message for await_timed_out events.
+	Message string
+}
+
 // Tool exposes only the invocation and result fields shown in chat.
 type Tool struct {
 	// InstanceID pairs this invocation with its result even if the provider reuses a call ID.
@@ -134,13 +215,13 @@ type Tool struct {
 	TimeoutAt *time.Time
 }
 
-// WorkGroup covers only settled tools, non-system progress notes, and customer-visible reasoning.
+// WorkGroup covers settled tools, non-system progress notes, customer-visible reasoning, and work events.
 type WorkGroup struct {
 	// First and Last bound the group inclusively for GetChatWork.
 	First, Last *public.CommitPos
-	// ToolCount, ProgressCount, and ReasoningCount count settled tool calls,
-	// non-system progress notes, and customer-visible reasoning items, respectively.
-	ToolCount, ProgressCount, ReasoningCount int64
+	// ToolCount, ProgressCount, ReasoningCount, and EventCount count settled tool calls,
+	// non-system progress notes, customer-visible reasoning items, and work events, respectively.
+	ToolCount, ProgressCount, ReasoningCount, EventCount int64
 	// OpenPage is present only for the trailing group on the latest conversation window.
 	OpenPage *WorkPage
 }
@@ -148,13 +229,18 @@ type WorkGroup struct {
 // Outcome is the customer-visible result of one completed turn.
 type Outcome uint8
 
-func (UserMessage) historyContent()   {}
-func (Commentary) historyContent()    {}
-func (FinalText) historyContent()     {}
-func (Progress) historyContent()      {}
-func (ReasoningText) historyContent() {}
-func (Tool) historyContent()          {}
-func (WorkGroup) historyContent()     {}
-func (Outcome) historyContent()       {}
-func (FailureNotice) historyContent() {}
-func (FailureNotice) streamContent()  {}
+func (UserMessage) historyContent()        {}
+func (ScheduleEvent) historyContent()      {}
+func (ExternalEvent) historyContent()      {}
+func (SubagentEvent) historyContent()      {}
+func (CompactionRejected) historyContent() {}
+func (WorkEvent) historyContent()          {}
+func (Commentary) historyContent()         {}
+func (FinalText) historyContent()          {}
+func (Progress) historyContent()           {}
+func (ReasoningText) historyContent()      {}
+func (Tool) historyContent()               {}
+func (WorkGroup) historyContent()          {}
+func (Outcome) historyContent()            {}
+func (FailureNotice) historyContent()      {}
+func (FailureNotice) streamContent()       {}

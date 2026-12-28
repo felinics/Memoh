@@ -23,6 +23,115 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// ChatSubagentEventKind classifies one child-session lifecycle notification.
+type ChatSubagentEventKind int32
+
+const (
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED ChatSubagentEventKind = 0
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_CREATED     ChatSubagentEventKind = 1
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_COMPLETED   ChatSubagentEventKind = 2
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_FAILED      ChatSubagentEventKind = 3
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_ASK         ChatSubagentEventKind = 4
+)
+
+// Enum value maps for ChatSubagentEventKind.
+var (
+	ChatSubagentEventKind_name = map[int32]string{
+		0: "CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED",
+		1: "CHAT_SUBAGENT_EVENT_KIND_CREATED",
+		2: "CHAT_SUBAGENT_EVENT_KIND_COMPLETED",
+		3: "CHAT_SUBAGENT_EVENT_KIND_FAILED",
+		4: "CHAT_SUBAGENT_EVENT_KIND_ASK",
+	}
+	ChatSubagentEventKind_value = map[string]int32{
+		"CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED": 0,
+		"CHAT_SUBAGENT_EVENT_KIND_CREATED":     1,
+		"CHAT_SUBAGENT_EVENT_KIND_COMPLETED":   2,
+		"CHAT_SUBAGENT_EVENT_KIND_FAILED":      3,
+		"CHAT_SUBAGENT_EVENT_KIND_ASK":         4,
+	}
+)
+
+func (x ChatSubagentEventKind) Enum() *ChatSubagentEventKind {
+	p := new(ChatSubagentEventKind)
+	*p = x
+	return p
+}
+
+func (x ChatSubagentEventKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ChatSubagentEventKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_agentsession_v1_chat_proto_enumTypes[0].Descriptor()
+}
+
+func (ChatSubagentEventKind) Type() protoreflect.EnumType {
+	return &file_memoh_agentsession_v1_chat_proto_enumTypes[0]
+}
+
+func (x ChatSubagentEventKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ChatSubagentEventKind.Descriptor instead.
+func (ChatSubagentEventKind) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{0}
+}
+
+// ChatWorkEventKind classifies one structured work-level wakeup or wait event.
+type ChatWorkEventKind int32
+
+const (
+	ChatWorkEventKind_CHAT_WORK_EVENT_KIND_UNSPECIFIED            ChatWorkEventKind = 0
+	ChatWorkEventKind_CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED      ChatWorkEventKind = 1
+	ChatWorkEventKind_CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED ChatWorkEventKind = 2
+	ChatWorkEventKind_CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT        ChatWorkEventKind = 3
+)
+
+// Enum value maps for ChatWorkEventKind.
+var (
+	ChatWorkEventKind_name = map[int32]string{
+		0: "CHAT_WORK_EVENT_KIND_UNSPECIFIED",
+		1: "CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED",
+		2: "CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED",
+		3: "CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT",
+	}
+	ChatWorkEventKind_value = map[string]int32{
+		"CHAT_WORK_EVENT_KIND_UNSPECIFIED":            0,
+		"CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED":      1,
+		"CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED": 2,
+		"CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT":        3,
+	}
+)
+
+func (x ChatWorkEventKind) Enum() *ChatWorkEventKind {
+	p := new(ChatWorkEventKind)
+	*p = x
+	return p
+}
+
+func (x ChatWorkEventKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ChatWorkEventKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_agentsession_v1_chat_proto_enumTypes[1].Descriptor()
+}
+
+func (ChatWorkEventKind) Type() protoreflect.EnumType {
+	return &file_memoh_agentsession_v1_chat_proto_enumTypes[1]
+}
+
+func (x ChatWorkEventKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ChatWorkEventKind.Descriptor instead.
+func (ChatWorkEventKind) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{1}
+}
+
 // ChatOutcome is safe to display without exposing upstream error details.
 type ChatOutcome int32
 
@@ -84,11 +193,11 @@ func (x ChatOutcome) String() string {
 }
 
 func (ChatOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_agentsession_v1_chat_proto_enumTypes[0].Descriptor()
+	return file_memoh_agentsession_v1_chat_proto_enumTypes[2].Descriptor()
 }
 
 func (ChatOutcome) Type() protoreflect.EnumType {
-	return &file_memoh_agentsession_v1_chat_proto_enumTypes[0]
+	return &file_memoh_agentsession_v1_chat_proto_enumTypes[2]
 }
 
 func (x ChatOutcome) Number() protoreflect.EnumNumber {
@@ -97,7 +206,7 @@ func (x ChatOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChatOutcome.Descriptor instead.
 func (ChatOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{0}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{2}
 }
 
 // WatchTurnRequest observes one command without submitting it.
@@ -2402,6 +2511,351 @@ func (x *ChatUserMessage) GetText() string {
 	return ""
 }
 
+// ChatScheduleEvent represents a fired schedule trigger steered into the session.
+type ChatScheduleEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ScheduleId    string                 `protobuf:"bytes,1,opt,name=schedule_id,json=scheduleId,proto3" json:"schedule_id,omitempty"`
+	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	Message       string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatScheduleEvent) Reset() {
+	*x = ChatScheduleEvent{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatScheduleEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatScheduleEvent) ProtoMessage() {}
+
+func (x *ChatScheduleEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatScheduleEvent.ProtoReflect.Descriptor instead.
+func (*ChatScheduleEvent) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ChatScheduleEvent) GetScheduleId() string {
+	if x != nil {
+		return x.ScheduleId
+	}
+	return ""
+}
+
+func (x *ChatScheduleEvent) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *ChatScheduleEvent) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// ChatExternalEvent represents an external IM or webhook event steered into the session.
+type ChatExternalEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	EventId       string                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatExternalEvent) Reset() {
+	*x = ChatExternalEvent{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatExternalEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatExternalEvent) ProtoMessage() {}
+
+func (x *ChatExternalEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatExternalEvent.ProtoReflect.Descriptor instead.
+func (*ChatExternalEvent) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ChatExternalEvent) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *ChatExternalEvent) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *ChatExternalEvent) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// ChatSubagentEvent represents a child-session lifecycle or question notification.
+type ChatSubagentEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          ChatSubagentEventKind  `protobuf:"varint,1,opt,name=kind,proto3,enum=memoh.agentsession.v1.ChatSubagentEventKind" json:"kind,omitempty"`
+	SubagentId    string                 `protobuf:"bytes,2,opt,name=subagent_id,json=subagentId,proto3" json:"subagent_id,omitempty"`
+	ChildName     string                 `protobuf:"bytes,3,opt,name=child_name,json=childName,proto3" json:"child_name,omitempty"`
+	Role          string                 `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
+	AskId         int64                  `protobuf:"varint,5,opt,name=ask_id,json=askId,proto3" json:"ask_id,omitempty"`
+	Summary       string                 `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatSubagentEvent) Reset() {
+	*x = ChatSubagentEvent{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatSubagentEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatSubagentEvent) ProtoMessage() {}
+
+func (x *ChatSubagentEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatSubagentEvent.ProtoReflect.Descriptor instead.
+func (*ChatSubagentEvent) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ChatSubagentEvent) GetKind() ChatSubagentEventKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED
+}
+
+func (x *ChatSubagentEvent) GetSubagentId() string {
+	if x != nil {
+		return x.SubagentId
+	}
+	return ""
+}
+
+func (x *ChatSubagentEvent) GetChildName() string {
+	if x != nil {
+		return x.ChildName
+	}
+	return ""
+}
+
+func (x *ChatSubagentEvent) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *ChatSubagentEvent) GetAskId() int64 {
+	if x != nil {
+		return x.AskId
+	}
+	return 0
+}
+
+func (x *ChatSubagentEvent) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
+// ChatCompactionRejected represents a non-steering manual compaction rejection notice.
+type ChatCompactionRejected struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatCompactionRejected) Reset() {
+	*x = ChatCompactionRejected{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatCompactionRejected) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatCompactionRejected) ProtoMessage() {}
+
+func (x *ChatCompactionRejected) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatCompactionRejected.ProtoReflect.Descriptor instead.
+func (*ChatCompactionRejected) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *ChatCompactionRejected) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+// ChatWorkEvent represents a process-level wakeup or wait event without private diagnostics.
+type ChatWorkEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          ChatWorkEventKind      `protobuf:"varint,1,opt,name=kind,proto3,enum=memoh.agentsession.v1.ChatWorkEventKind" json:"kind,omitempty"`
+	ExecutionId   string                 `protobuf:"bytes,2,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
+	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	ExitCode      *int32                 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
+	EventId       string                 `protobuf:"bytes,5,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	EventIds      []string               `protobuf:"bytes,6,rep,name=event_ids,json=eventIds,proto3" json:"event_ids,omitempty"`
+	Message       string                 `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatWorkEvent) Reset() {
+	*x = ChatWorkEvent{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatWorkEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatWorkEvent) ProtoMessage() {}
+
+func (x *ChatWorkEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatWorkEvent.ProtoReflect.Descriptor instead.
+func (*ChatWorkEvent) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *ChatWorkEvent) GetKind() ChatWorkEventKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ChatWorkEventKind_CHAT_WORK_EVENT_KIND_UNSPECIFIED
+}
+
+func (x *ChatWorkEvent) GetExecutionId() string {
+	if x != nil {
+		return x.ExecutionId
+	}
+	return ""
+}
+
+func (x *ChatWorkEvent) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *ChatWorkEvent) GetExitCode() int32 {
+	if x != nil && x.ExitCode != nil {
+		return *x.ExitCode
+	}
+	return 0
+}
+
+func (x *ChatWorkEvent) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *ChatWorkEvent) GetEventIds() []string {
+	if x != nil {
+		return x.EventIds
+	}
+	return nil
+}
+
+func (x *ChatWorkEvent) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
 // ChatWorkGroup summarizes displayable work without returning its payloads.
 type ChatWorkGroup struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2412,14 +2866,16 @@ type ChatWorkGroup struct {
 	// Number of reasoning items with nonblank text in this interval.
 	ReasoningCount int64 `protobuf:"varint,5,opt,name=reasoning_count,json=reasoningCount,proto3" json:"reasoning_count,omitempty"`
 	// Present only for the trailing group on the latest conversation window.
-	OpenPage      *GetChatWorkResponse `protobuf:"bytes,6,opt,name=open_page,json=openPage,proto3" json:"open_page,omitempty"`
+	OpenPage *GetChatWorkResponse `protobuf:"bytes,6,opt,name=open_page,json=openPage,proto3" json:"open_page,omitempty"`
+	// Number of structured work events in this interval.
+	EventCount    int64 `protobuf:"varint,7,opt,name=event_count,json=eventCount,proto3" json:"event_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatWorkGroup) Reset() {
 	*x = ChatWorkGroup{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[29]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2431,7 +2887,7 @@ func (x *ChatWorkGroup) String() string {
 func (*ChatWorkGroup) ProtoMessage() {}
 
 func (x *ChatWorkGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[29]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2444,7 +2900,7 @@ func (x *ChatWorkGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatWorkGroup.ProtoReflect.Descriptor instead.
 func (*ChatWorkGroup) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{29}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ChatWorkGroup) GetFirst() *ChatPosition {
@@ -2489,6 +2945,13 @@ func (x *ChatWorkGroup) GetOpenPage() *GetChatWorkResponse {
 	return nil
 }
 
+func (x *ChatWorkGroup) GetEventCount() int64 {
+	if x != nil {
+		return x.EventCount
+	}
+	return 0
+}
+
 // ChatItem represents a visible history row. Pending tools use their instance ID.
 type ChatItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2508,6 +2971,11 @@ type ChatItem struct {
 	//	*ChatItem_FailureNotice
 	//	*ChatItem_ReasoningText
 	//	*ChatItem_AnsweredAsk
+	//	*ChatItem_Schedule
+	//	*ChatItem_ExternalEvent
+	//	*ChatItem_SubagentEvent
+	//	*ChatItem_CompactionRejected
+	//	*ChatItem_WorkEvent
 	Content       isChatItem_Content `protobuf_oneof:"content"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2515,7 +2983,7 @@ type ChatItem struct {
 
 func (x *ChatItem) Reset() {
 	*x = ChatItem{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[30]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2527,7 +2995,7 @@ func (x *ChatItem) String() string {
 func (*ChatItem) ProtoMessage() {}
 
 func (x *ChatItem) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[30]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2540,7 +3008,7 @@ func (x *ChatItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatItem.ProtoReflect.Descriptor instead.
 func (*ChatItem) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{30}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ChatItem) GetPos() *ChatPosition {
@@ -2654,6 +3122,51 @@ func (x *ChatItem) GetAnsweredAsk() *AnsweredAsk {
 	return nil
 }
 
+func (x *ChatItem) GetSchedule() *ChatScheduleEvent {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_Schedule); ok {
+			return x.Schedule
+		}
+	}
+	return nil
+}
+
+func (x *ChatItem) GetExternalEvent() *ChatExternalEvent {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_ExternalEvent); ok {
+			return x.ExternalEvent
+		}
+	}
+	return nil
+}
+
+func (x *ChatItem) GetSubagentEvent() *ChatSubagentEvent {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_SubagentEvent); ok {
+			return x.SubagentEvent
+		}
+	}
+	return nil
+}
+
+func (x *ChatItem) GetCompactionRejected() *ChatCompactionRejected {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_CompactionRejected); ok {
+			return x.CompactionRejected
+		}
+	}
+	return nil
+}
+
+func (x *ChatItem) GetWorkEvent() *ChatWorkEvent {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_WorkEvent); ok {
+			return x.WorkEvent
+		}
+	}
+	return nil
+}
+
 type isChatItem_Content interface {
 	isChatItem_Content()
 }
@@ -2699,6 +3212,26 @@ type ChatItem_AnsweredAsk struct {
 	AnsweredAsk *AnsweredAsk `protobuf:"bytes,12,opt,name=answered_ask,json=answeredAsk,proto3,oneof"`
 }
 
+type ChatItem_Schedule struct {
+	Schedule *ChatScheduleEvent `protobuf:"bytes,13,opt,name=schedule,proto3,oneof"`
+}
+
+type ChatItem_ExternalEvent struct {
+	ExternalEvent *ChatExternalEvent `protobuf:"bytes,14,opt,name=external_event,json=externalEvent,proto3,oneof"`
+}
+
+type ChatItem_SubagentEvent struct {
+	SubagentEvent *ChatSubagentEvent `protobuf:"bytes,15,opt,name=subagent_event,json=subagentEvent,proto3,oneof"`
+}
+
+type ChatItem_CompactionRejected struct {
+	CompactionRejected *ChatCompactionRejected `protobuf:"bytes,16,opt,name=compaction_rejected,json=compactionRejected,proto3,oneof"`
+}
+
+type ChatItem_WorkEvent struct {
+	WorkEvent *ChatWorkEvent `protobuf:"bytes,17,opt,name=work_event,json=workEvent,proto3,oneof"`
+}
+
 func (*ChatItem_User) isChatItem_Content() {}
 
 func (*ChatItem_Commentary) isChatItem_Content() {}
@@ -2719,6 +3252,16 @@ func (*ChatItem_ReasoningText) isChatItem_Content() {}
 
 func (*ChatItem_AnsweredAsk) isChatItem_Content() {}
 
+func (*ChatItem_Schedule) isChatItem_Content() {}
+
+func (*ChatItem_ExternalEvent) isChatItem_Content() {}
+
+func (*ChatItem_SubagentEvent) isChatItem_Content() {}
+
+func (*ChatItem_CompactionRejected) isChatItem_Content() {}
+
+func (*ChatItem_WorkEvent) isChatItem_Content() {}
+
 // ChatTool represents one invocation, including any pending wait.
 type ChatTool struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2737,7 +3280,7 @@ type ChatTool struct {
 
 func (x *ChatTool) Reset() {
 	*x = ChatTool{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[31]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2749,7 +3292,7 @@ func (x *ChatTool) String() string {
 func (*ChatTool) ProtoMessage() {}
 
 func (x *ChatTool) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[31]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2762,7 +3305,7 @@ func (x *ChatTool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatTool.ProtoReflect.Descriptor instead.
 func (*ChatTool) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{31}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ChatTool) GetInstanceId() string {
@@ -3033,7 +3576,37 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x0fChatUserMessage\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x01 \x01(\tR\tmessageId\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"\xbb\x02\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"p\n" +
+	"\x11ChatScheduleEvent\x12\x1f\n" +
+	"\vschedule_id\x18\x01 \x01(\tR\n" +
+	"scheduleId\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"Z\n" +
+	"\x11ChatExternalEvent\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x19\n" +
+	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"\xda\x01\n" +
+	"\x11ChatSubagentEvent\x12@\n" +
+	"\x04kind\x18\x01 \x01(\x0e2,.memoh.agentsession.v1.ChatSubagentEventKindR\x04kind\x12\x1f\n" +
+	"\vsubagent_id\x18\x02 \x01(\tR\n" +
+	"subagentId\x12\x1d\n" +
+	"\n" +
+	"child_name\x18\x03 \x01(\tR\tchildName\x12\x12\n" +
+	"\x04role\x18\x04 \x01(\tR\x04role\x12\x15\n" +
+	"\x06ask_id\x18\x05 \x01(\x03R\x05askId\x12\x18\n" +
+	"\asummary\x18\x06 \x01(\tR\asummary\"0\n" +
+	"\x16ChatCompactionRejected\x12\x16\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x8a\x02\n" +
+	"\rChatWorkEvent\x12<\n" +
+	"\x04kind\x18\x01 \x01(\x0e2(.memoh.agentsession.v1.ChatWorkEventKindR\x04kind\x12!\n" +
+	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12 \n" +
+	"\texit_code\x18\x04 \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12\x19\n" +
+	"\bevent_id\x18\x05 \x01(\tR\aeventId\x12\x1b\n" +
+	"\tevent_ids\x18\x06 \x03(\tR\beventIds\x12\x18\n" +
+	"\amessage\x18\a \x01(\tR\amessageB\f\n" +
+	"\n" +
+	"_exit_code\"\xdc\x02\n" +
 	"\rChatWorkGroup\x129\n" +
 	"\x05first\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x05first\x127\n" +
 	"\x04last\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x04last\x12\x1d\n" +
@@ -3041,7 +3614,9 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"tool_count\x18\x03 \x01(\x03R\ttoolCount\x12%\n" +
 	"\x0eprogress_count\x18\x04 \x01(\x03R\rprogressCount\x12'\n" +
 	"\x0freasoning_count\x18\x05 \x01(\x03R\x0ereasoningCount\x12G\n" +
-	"\topen_page\x18\x06 \x01(\v2*.memoh.agentsession.v1.GetChatWorkResponseR\bopenPage\"\x84\x05\n" +
+	"\topen_page\x18\x06 \x01(\v2*.memoh.agentsession.v1.GetChatWorkResponseR\bopenPage\x12\x1f\n" +
+	"\vevent_count\x18\a \x01(\x03R\n" +
+	"eventCount\"\x9b\b\n" +
 	"\bChatItem\x125\n" +
 	"\x03pos\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x03pos\x12I\n" +
 	"\rprogress_work\x18\v \x01(\v2$.memoh.agentsession.v1.ChatWorkGroupR\fprogressWork\x12<\n" +
@@ -3058,7 +3633,13 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x0efailure_notice\x18\t \x01(\tH\x00R\rfailureNotice\x12'\n" +
 	"\x0ereasoning_text\x18\n" +
 	" \x01(\tH\x00R\rreasoningText\x12G\n" +
-	"\fanswered_ask\x18\f \x01(\v2\".memoh.agentsession.v1.AnsweredAskH\x00R\vansweredAskB\t\n" +
+	"\fanswered_ask\x18\f \x01(\v2\".memoh.agentsession.v1.AnsweredAskH\x00R\vansweredAsk\x12F\n" +
+	"\bschedule\x18\r \x01(\v2(.memoh.agentsession.v1.ChatScheduleEventH\x00R\bschedule\x12Q\n" +
+	"\x0eexternal_event\x18\x0e \x01(\v2(.memoh.agentsession.v1.ChatExternalEventH\x00R\rexternalEvent\x12Q\n" +
+	"\x0esubagent_event\x18\x0f \x01(\v2(.memoh.agentsession.v1.ChatSubagentEventH\x00R\rsubagentEvent\x12`\n" +
+	"\x13compaction_rejected\x18\x10 \x01(\v2-.memoh.agentsession.v1.ChatCompactionRejectedH\x00R\x12compactionRejected\x12E\n" +
+	"\n" +
+	"work_event\x18\x11 \x01(\v2$.memoh.agentsession.v1.ChatWorkEventH\x00R\tworkEventB\t\n" +
 	"\acontent\"\xdd\x01\n" +
 	"\bChatTool\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
@@ -3069,7 +3650,18 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"resultJson\x12\x19\n" +
 	"\bis_error\x18\x05 \x01(\bR\aisError\x129\n" +
 	"\n" +
-	"timeout_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\ttimeoutAt*\xf6\x02\n" +
+	"timeout_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\ttimeoutAt*\xd6\x01\n" +
+	"\x15ChatSubagentEventKind\x12(\n" +
+	"$CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED\x10\x00\x12$\n" +
+	" CHAT_SUBAGENT_EVENT_KIND_CREATED\x10\x01\x12&\n" +
+	"\"CHAT_SUBAGENT_EVENT_KIND_COMPLETED\x10\x02\x12#\n" +
+	"\x1fCHAT_SUBAGENT_EVENT_KIND_FAILED\x10\x03\x12 \n" +
+	"\x1cCHAT_SUBAGENT_EVENT_KIND_ASK\x10\x04*\xc0\x01\n" +
+	"\x11ChatWorkEventKind\x12$\n" +
+	" CHAT_WORK_EVENT_KIND_UNSPECIFIED\x10\x00\x12*\n" +
+	"&CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED\x10\x01\x12/\n" +
+	"+CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED\x10\x02\x12(\n" +
+	"$CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT\x10\x03*\xf6\x02\n" +
 	"\vChatOutcome\x12\x1c\n" +
 	"\x18CHAT_OUTCOME_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14CHAT_OUTCOME_SUCCESS\x10\x01\x12\x17\n" +
@@ -3102,103 +3694,117 @@ func file_memoh_agentsession_v1_chat_proto_rawDescGZIP() []byte {
 	return file_memoh_agentsession_v1_chat_proto_rawDescData
 }
 
-var file_memoh_agentsession_v1_chat_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_memoh_agentsession_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_memoh_agentsession_v1_chat_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_memoh_agentsession_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_memoh_agentsession_v1_chat_proto_goTypes = []any{
-	(ChatOutcome)(0),                // 0: memoh.agentsession.v1.ChatOutcome
-	(*WatchTurnRequest)(nil),        // 1: memoh.agentsession.v1.WatchTurnRequest
-	(*SessionTurnTarget)(nil),       // 2: memoh.agentsession.v1.SessionTurnTarget
-	(*StopTurnRequest)(nil),         // 3: memoh.agentsession.v1.StopTurnRequest
-	(*StopTurnResponse)(nil),        // 4: memoh.agentsession.v1.StopTurnResponse
-	(*SubmitControlRequest)(nil),    // 5: memoh.agentsession.v1.SubmitControlRequest
-	(*AskOption)(nil),               // 6: memoh.agentsession.v1.AskOption
-	(*AskQuestion)(nil),             // 7: memoh.agentsession.v1.AskQuestion
-	(*PendingAsk)(nil),              // 8: memoh.agentsession.v1.PendingAsk
-	(*QuestionAnswer)(nil),          // 9: memoh.agentsession.v1.QuestionAnswer
-	(*SubmitAskResponse)(nil),       // 10: memoh.agentsession.v1.SubmitAskResponse
-	(*AnsweredAsk)(nil),             // 11: memoh.agentsession.v1.AnsweredAsk
-	(*SubmitControlResponse)(nil),   // 12: memoh.agentsession.v1.SubmitControlResponse
-	(*ChatInput)(nil),               // 13: memoh.agentsession.v1.ChatInput
-	(*ChatResume)(nil),              // 14: memoh.agentsession.v1.ChatResume
-	(*ChatConfig)(nil),              // 15: memoh.agentsession.v1.ChatConfig
-	(*ChatCompact)(nil),             // 16: memoh.agentsession.v1.ChatCompact
-	(*ChatProgress)(nil),            // 17: memoh.agentsession.v1.ChatProgress
-	(*ControlApplied)(nil),          // 18: memoh.agentsession.v1.ControlApplied
-	(*WatchTurnResponse)(nil),       // 19: memoh.agentsession.v1.WatchTurnResponse
-	(*ChatPosition)(nil),            // 20: memoh.agentsession.v1.ChatPosition
-	(*GetConversationRequest)(nil),  // 21: memoh.agentsession.v1.GetConversationRequest
-	(*GetConversationResponse)(nil), // 22: memoh.agentsession.v1.GetConversationResponse
-	(*ConversationState)(nil),       // 23: memoh.agentsession.v1.ConversationState
-	(*ObservedTool)(nil),            // 24: memoh.agentsession.v1.ObservedTool
-	(*ObservedSettings)(nil),        // 25: memoh.agentsession.v1.ObservedSettings
-	(*ObservedUsage)(nil),           // 26: memoh.agentsession.v1.ObservedUsage
-	(*GetChatWorkRequest)(nil),      // 27: memoh.agentsession.v1.GetChatWorkRequest
-	(*GetChatWorkResponse)(nil),     // 28: memoh.agentsession.v1.GetChatWorkResponse
-	(*ChatUserMessage)(nil),         // 29: memoh.agentsession.v1.ChatUserMessage
-	(*ChatWorkGroup)(nil),           // 30: memoh.agentsession.v1.ChatWorkGroup
-	(*ChatItem)(nil),                // 31: memoh.agentsession.v1.ChatItem
-	(*ChatTool)(nil),                // 32: memoh.agentsession.v1.ChatTool
-	nil,                             // 33: memoh.agentsession.v1.SubmitAskResponse.AnswersEntry
-	nil,                             // 34: memoh.agentsession.v1.AnsweredAsk.AnswersEntry
-	(*timestamppb.Timestamp)(nil),   // 35: google.protobuf.Timestamp
+	(ChatSubagentEventKind)(0),      // 0: memoh.agentsession.v1.ChatSubagentEventKind
+	(ChatWorkEventKind)(0),          // 1: memoh.agentsession.v1.ChatWorkEventKind
+	(ChatOutcome)(0),                // 2: memoh.agentsession.v1.ChatOutcome
+	(*WatchTurnRequest)(nil),        // 3: memoh.agentsession.v1.WatchTurnRequest
+	(*SessionTurnTarget)(nil),       // 4: memoh.agentsession.v1.SessionTurnTarget
+	(*StopTurnRequest)(nil),         // 5: memoh.agentsession.v1.StopTurnRequest
+	(*StopTurnResponse)(nil),        // 6: memoh.agentsession.v1.StopTurnResponse
+	(*SubmitControlRequest)(nil),    // 7: memoh.agentsession.v1.SubmitControlRequest
+	(*AskOption)(nil),               // 8: memoh.agentsession.v1.AskOption
+	(*AskQuestion)(nil),             // 9: memoh.agentsession.v1.AskQuestion
+	(*PendingAsk)(nil),              // 10: memoh.agentsession.v1.PendingAsk
+	(*QuestionAnswer)(nil),          // 11: memoh.agentsession.v1.QuestionAnswer
+	(*SubmitAskResponse)(nil),       // 12: memoh.agentsession.v1.SubmitAskResponse
+	(*AnsweredAsk)(nil),             // 13: memoh.agentsession.v1.AnsweredAsk
+	(*SubmitControlResponse)(nil),   // 14: memoh.agentsession.v1.SubmitControlResponse
+	(*ChatInput)(nil),               // 15: memoh.agentsession.v1.ChatInput
+	(*ChatResume)(nil),              // 16: memoh.agentsession.v1.ChatResume
+	(*ChatConfig)(nil),              // 17: memoh.agentsession.v1.ChatConfig
+	(*ChatCompact)(nil),             // 18: memoh.agentsession.v1.ChatCompact
+	(*ChatProgress)(nil),            // 19: memoh.agentsession.v1.ChatProgress
+	(*ControlApplied)(nil),          // 20: memoh.agentsession.v1.ControlApplied
+	(*WatchTurnResponse)(nil),       // 21: memoh.agentsession.v1.WatchTurnResponse
+	(*ChatPosition)(nil),            // 22: memoh.agentsession.v1.ChatPosition
+	(*GetConversationRequest)(nil),  // 23: memoh.agentsession.v1.GetConversationRequest
+	(*GetConversationResponse)(nil), // 24: memoh.agentsession.v1.GetConversationResponse
+	(*ConversationState)(nil),       // 25: memoh.agentsession.v1.ConversationState
+	(*ObservedTool)(nil),            // 26: memoh.agentsession.v1.ObservedTool
+	(*ObservedSettings)(nil),        // 27: memoh.agentsession.v1.ObservedSettings
+	(*ObservedUsage)(nil),           // 28: memoh.agentsession.v1.ObservedUsage
+	(*GetChatWorkRequest)(nil),      // 29: memoh.agentsession.v1.GetChatWorkRequest
+	(*GetChatWorkResponse)(nil),     // 30: memoh.agentsession.v1.GetChatWorkResponse
+	(*ChatUserMessage)(nil),         // 31: memoh.agentsession.v1.ChatUserMessage
+	(*ChatScheduleEvent)(nil),       // 32: memoh.agentsession.v1.ChatScheduleEvent
+	(*ChatExternalEvent)(nil),       // 33: memoh.agentsession.v1.ChatExternalEvent
+	(*ChatSubagentEvent)(nil),       // 34: memoh.agentsession.v1.ChatSubagentEvent
+	(*ChatCompactionRejected)(nil),  // 35: memoh.agentsession.v1.ChatCompactionRejected
+	(*ChatWorkEvent)(nil),           // 36: memoh.agentsession.v1.ChatWorkEvent
+	(*ChatWorkGroup)(nil),           // 37: memoh.agentsession.v1.ChatWorkGroup
+	(*ChatItem)(nil),                // 38: memoh.agentsession.v1.ChatItem
+	(*ChatTool)(nil),                // 39: memoh.agentsession.v1.ChatTool
+	nil,                             // 40: memoh.agentsession.v1.SubmitAskResponse.AnswersEntry
+	nil,                             // 41: memoh.agentsession.v1.AnsweredAsk.AnswersEntry
+	(*timestamppb.Timestamp)(nil),   // 42: google.protobuf.Timestamp
 }
 var file_memoh_agentsession_v1_chat_proto_depIdxs = []int32{
-	2,  // 0: memoh.agentsession.v1.StopTurnRequest.target_turn:type_name -> memoh.agentsession.v1.SessionTurnTarget
-	14, // 1: memoh.agentsession.v1.SubmitControlRequest.resume:type_name -> memoh.agentsession.v1.ChatResume
-	15, // 2: memoh.agentsession.v1.SubmitControlRequest.config:type_name -> memoh.agentsession.v1.ChatConfig
-	16, // 3: memoh.agentsession.v1.SubmitControlRequest.compact:type_name -> memoh.agentsession.v1.ChatCompact
-	17, // 4: memoh.agentsession.v1.SubmitControlRequest.progress:type_name -> memoh.agentsession.v1.ChatProgress
-	13, // 5: memoh.agentsession.v1.SubmitControlRequest.input:type_name -> memoh.agentsession.v1.ChatInput
-	10, // 6: memoh.agentsession.v1.SubmitControlRequest.submit_ask_response:type_name -> memoh.agentsession.v1.SubmitAskResponse
-	6,  // 7: memoh.agentsession.v1.AskQuestion.options:type_name -> memoh.agentsession.v1.AskOption
-	7,  // 8: memoh.agentsession.v1.PendingAsk.questions:type_name -> memoh.agentsession.v1.AskQuestion
-	33, // 9: memoh.agentsession.v1.SubmitAskResponse.answers:type_name -> memoh.agentsession.v1.SubmitAskResponse.AnswersEntry
-	8,  // 10: memoh.agentsession.v1.AnsweredAsk.form:type_name -> memoh.agentsession.v1.PendingAsk
-	34, // 11: memoh.agentsession.v1.AnsweredAsk.answers:type_name -> memoh.agentsession.v1.AnsweredAsk.AnswersEntry
-	32, // 12: memoh.agentsession.v1.WatchTurnResponse.tool:type_name -> memoh.agentsession.v1.ChatTool
-	18, // 13: memoh.agentsession.v1.WatchTurnResponse.control_applied:type_name -> memoh.agentsession.v1.ControlApplied
-	20, // 14: memoh.agentsession.v1.GetConversationRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
-	23, // 15: memoh.agentsession.v1.GetConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	31, // 16: memoh.agentsession.v1.GetConversationResponse.items:type_name -> memoh.agentsession.v1.ChatItem
-	20, // 17: memoh.agentsession.v1.GetConversationResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
-	8,  // 18: memoh.agentsession.v1.GetConversationResponse.pending_asks:type_name -> memoh.agentsession.v1.PendingAsk
-	29, // 19: memoh.agentsession.v1.ConversationState.pending:type_name -> memoh.agentsession.v1.ChatUserMessage
-	0,  // 20: memoh.agentsession.v1.ConversationState.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
-	24, // 21: memoh.agentsession.v1.ConversationState.pending_tools:type_name -> memoh.agentsession.v1.ObservedTool
-	25, // 22: memoh.agentsession.v1.ConversationState.settings:type_name -> memoh.agentsession.v1.ObservedSettings
-	26, // 23: memoh.agentsession.v1.ConversationState.latest_usage:type_name -> memoh.agentsession.v1.ObservedUsage
-	20, // 24: memoh.agentsession.v1.GetChatWorkRequest.first:type_name -> memoh.agentsession.v1.ChatPosition
-	20, // 25: memoh.agentsession.v1.GetChatWorkRequest.last:type_name -> memoh.agentsession.v1.ChatPosition
-	20, // 26: memoh.agentsession.v1.GetChatWorkRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
-	31, // 27: memoh.agentsession.v1.GetChatWorkResponse.items:type_name -> memoh.agentsession.v1.ChatItem
-	20, // 28: memoh.agentsession.v1.GetChatWorkResponse.next_first:type_name -> memoh.agentsession.v1.ChatPosition
-	20, // 29: memoh.agentsession.v1.GetChatWorkResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
-	20, // 30: memoh.agentsession.v1.ChatWorkGroup.first:type_name -> memoh.agentsession.v1.ChatPosition
-	20, // 31: memoh.agentsession.v1.ChatWorkGroup.last:type_name -> memoh.agentsession.v1.ChatPosition
-	28, // 32: memoh.agentsession.v1.ChatWorkGroup.open_page:type_name -> memoh.agentsession.v1.GetChatWorkResponse
-	20, // 33: memoh.agentsession.v1.ChatItem.pos:type_name -> memoh.agentsession.v1.ChatPosition
-	30, // 34: memoh.agentsession.v1.ChatItem.progress_work:type_name -> memoh.agentsession.v1.ChatWorkGroup
-	29, // 35: memoh.agentsession.v1.ChatItem.user:type_name -> memoh.agentsession.v1.ChatUserMessage
-	32, // 36: memoh.agentsession.v1.ChatItem.tool:type_name -> memoh.agentsession.v1.ChatTool
-	0,  // 37: memoh.agentsession.v1.ChatItem.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
-	30, // 38: memoh.agentsession.v1.ChatItem.work:type_name -> memoh.agentsession.v1.ChatWorkGroup
-	11, // 39: memoh.agentsession.v1.ChatItem.answered_ask:type_name -> memoh.agentsession.v1.AnsweredAsk
-	35, // 40: memoh.agentsession.v1.ChatTool.timeout_at:type_name -> google.protobuf.Timestamp
-	9,  // 41: memoh.agentsession.v1.SubmitAskResponse.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
-	9,  // 42: memoh.agentsession.v1.AnsweredAsk.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
-	5,  // 43: memoh.agentsession.v1.AgentChatService.SubmitControl:input_type -> memoh.agentsession.v1.SubmitControlRequest
-	3,  // 44: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
-	21, // 45: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
-	27, // 46: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
-	12, // 47: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
-	4,  // 48: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
-	22, // 49: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
-	28, // 50: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
-	47, // [47:51] is the sub-list for method output_type
-	43, // [43:47] is the sub-list for method input_type
-	43, // [43:43] is the sub-list for extension type_name
-	43, // [43:43] is the sub-list for extension extendee
-	0,  // [0:43] is the sub-list for field type_name
+	4,  // 0: memoh.agentsession.v1.StopTurnRequest.target_turn:type_name -> memoh.agentsession.v1.SessionTurnTarget
+	16, // 1: memoh.agentsession.v1.SubmitControlRequest.resume:type_name -> memoh.agentsession.v1.ChatResume
+	17, // 2: memoh.agentsession.v1.SubmitControlRequest.config:type_name -> memoh.agentsession.v1.ChatConfig
+	18, // 3: memoh.agentsession.v1.SubmitControlRequest.compact:type_name -> memoh.agentsession.v1.ChatCompact
+	19, // 4: memoh.agentsession.v1.SubmitControlRequest.progress:type_name -> memoh.agentsession.v1.ChatProgress
+	15, // 5: memoh.agentsession.v1.SubmitControlRequest.input:type_name -> memoh.agentsession.v1.ChatInput
+	12, // 6: memoh.agentsession.v1.SubmitControlRequest.submit_ask_response:type_name -> memoh.agentsession.v1.SubmitAskResponse
+	8,  // 7: memoh.agentsession.v1.AskQuestion.options:type_name -> memoh.agentsession.v1.AskOption
+	9,  // 8: memoh.agentsession.v1.PendingAsk.questions:type_name -> memoh.agentsession.v1.AskQuestion
+	40, // 9: memoh.agentsession.v1.SubmitAskResponse.answers:type_name -> memoh.agentsession.v1.SubmitAskResponse.AnswersEntry
+	10, // 10: memoh.agentsession.v1.AnsweredAsk.form:type_name -> memoh.agentsession.v1.PendingAsk
+	41, // 11: memoh.agentsession.v1.AnsweredAsk.answers:type_name -> memoh.agentsession.v1.AnsweredAsk.AnswersEntry
+	39, // 12: memoh.agentsession.v1.WatchTurnResponse.tool:type_name -> memoh.agentsession.v1.ChatTool
+	20, // 13: memoh.agentsession.v1.WatchTurnResponse.control_applied:type_name -> memoh.agentsession.v1.ControlApplied
+	22, // 14: memoh.agentsession.v1.GetConversationRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	25, // 15: memoh.agentsession.v1.GetConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	38, // 16: memoh.agentsession.v1.GetConversationResponse.items:type_name -> memoh.agentsession.v1.ChatItem
+	22, // 17: memoh.agentsession.v1.GetConversationResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	10, // 18: memoh.agentsession.v1.GetConversationResponse.pending_asks:type_name -> memoh.agentsession.v1.PendingAsk
+	31, // 19: memoh.agentsession.v1.ConversationState.pending:type_name -> memoh.agentsession.v1.ChatUserMessage
+	2,  // 20: memoh.agentsession.v1.ConversationState.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
+	26, // 21: memoh.agentsession.v1.ConversationState.pending_tools:type_name -> memoh.agentsession.v1.ObservedTool
+	27, // 22: memoh.agentsession.v1.ConversationState.settings:type_name -> memoh.agentsession.v1.ObservedSettings
+	28, // 23: memoh.agentsession.v1.ConversationState.latest_usage:type_name -> memoh.agentsession.v1.ObservedUsage
+	22, // 24: memoh.agentsession.v1.GetChatWorkRequest.first:type_name -> memoh.agentsession.v1.ChatPosition
+	22, // 25: memoh.agentsession.v1.GetChatWorkRequest.last:type_name -> memoh.agentsession.v1.ChatPosition
+	22, // 26: memoh.agentsession.v1.GetChatWorkRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	38, // 27: memoh.agentsession.v1.GetChatWorkResponse.items:type_name -> memoh.agentsession.v1.ChatItem
+	22, // 28: memoh.agentsession.v1.GetChatWorkResponse.next_first:type_name -> memoh.agentsession.v1.ChatPosition
+	22, // 29: memoh.agentsession.v1.GetChatWorkResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	0,  // 30: memoh.agentsession.v1.ChatSubagentEvent.kind:type_name -> memoh.agentsession.v1.ChatSubagentEventKind
+	1,  // 31: memoh.agentsession.v1.ChatWorkEvent.kind:type_name -> memoh.agentsession.v1.ChatWorkEventKind
+	22, // 32: memoh.agentsession.v1.ChatWorkGroup.first:type_name -> memoh.agentsession.v1.ChatPosition
+	22, // 33: memoh.agentsession.v1.ChatWorkGroup.last:type_name -> memoh.agentsession.v1.ChatPosition
+	30, // 34: memoh.agentsession.v1.ChatWorkGroup.open_page:type_name -> memoh.agentsession.v1.GetChatWorkResponse
+	22, // 35: memoh.agentsession.v1.ChatItem.pos:type_name -> memoh.agentsession.v1.ChatPosition
+	37, // 36: memoh.agentsession.v1.ChatItem.progress_work:type_name -> memoh.agentsession.v1.ChatWorkGroup
+	31, // 37: memoh.agentsession.v1.ChatItem.user:type_name -> memoh.agentsession.v1.ChatUserMessage
+	39, // 38: memoh.agentsession.v1.ChatItem.tool:type_name -> memoh.agentsession.v1.ChatTool
+	2,  // 39: memoh.agentsession.v1.ChatItem.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
+	37, // 40: memoh.agentsession.v1.ChatItem.work:type_name -> memoh.agentsession.v1.ChatWorkGroup
+	13, // 41: memoh.agentsession.v1.ChatItem.answered_ask:type_name -> memoh.agentsession.v1.AnsweredAsk
+	32, // 42: memoh.agentsession.v1.ChatItem.schedule:type_name -> memoh.agentsession.v1.ChatScheduleEvent
+	33, // 43: memoh.agentsession.v1.ChatItem.external_event:type_name -> memoh.agentsession.v1.ChatExternalEvent
+	34, // 44: memoh.agentsession.v1.ChatItem.subagent_event:type_name -> memoh.agentsession.v1.ChatSubagentEvent
+	35, // 45: memoh.agentsession.v1.ChatItem.compaction_rejected:type_name -> memoh.agentsession.v1.ChatCompactionRejected
+	36, // 46: memoh.agentsession.v1.ChatItem.work_event:type_name -> memoh.agentsession.v1.ChatWorkEvent
+	42, // 47: memoh.agentsession.v1.ChatTool.timeout_at:type_name -> google.protobuf.Timestamp
+	11, // 48: memoh.agentsession.v1.SubmitAskResponse.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
+	11, // 49: memoh.agentsession.v1.AnsweredAsk.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
+	7,  // 50: memoh.agentsession.v1.AgentChatService.SubmitControl:input_type -> memoh.agentsession.v1.SubmitControlRequest
+	5,  // 51: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
+	23, // 52: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
+	29, // 53: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
+	14, // 54: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
+	6,  // 55: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
+	24, // 56: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
+	30, // 57: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
+	54, // [54:58] is the sub-list for method output_type
+	50, // [50:54] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_memoh_agentsession_v1_chat_proto_init() }
@@ -3231,7 +3837,8 @@ func file_memoh_agentsession_v1_chat_proto_init() {
 	}
 	file_memoh_agentsession_v1_chat_proto_msgTypes[20].OneofWrappers = []any{}
 	file_memoh_agentsession_v1_chat_proto_msgTypes[25].OneofWrappers = []any{}
-	file_memoh_agentsession_v1_chat_proto_msgTypes[30].OneofWrappers = []any{
+	file_memoh_agentsession_v1_chat_proto_msgTypes[33].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[35].OneofWrappers = []any{
 		(*ChatItem_User)(nil),
 		(*ChatItem_Commentary)(nil),
 		(*ChatItem_FinalText)(nil),
@@ -3242,14 +3849,19 @@ func file_memoh_agentsession_v1_chat_proto_init() {
 		(*ChatItem_FailureNotice)(nil),
 		(*ChatItem_ReasoningText)(nil),
 		(*ChatItem_AnsweredAsk)(nil),
+		(*ChatItem_Schedule)(nil),
+		(*ChatItem_ExternalEvent)(nil),
+		(*ChatItem_SubagentEvent)(nil),
+		(*ChatItem_CompactionRejected)(nil),
+		(*ChatItem_WorkEvent)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_agentsession_v1_chat_proto_rawDesc), len(file_memoh_agentsession_v1_chat_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   34,
+			NumEnums:      3,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

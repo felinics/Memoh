@@ -146,10 +146,13 @@ func retryDecision(group []domain.CommitRecord) (bool, bool) {
 			if resume, ok := r.Payload.(domain.ResumePayload); !ok || resume.Reason != domain.ResumeReasonRecovery {
 				return false, true
 			}
-		case domain.CommitTypeIndexEventSteer, domain.CommitTypeWorkEvent, domain.CommitTypeWorkCompletedTool,
+		case domain.CommitTypeWorkCompletedTool,
 			domain.CommitTypeCompactionPoint, domain.CommitTypeLogProviderRequest, domain.CommitTypeCompletedFailure, domain.CommitTypeSnapshotLlmSettings:
 			return false, true
 		default:
+			if r.CommitType.IsIndexEventSteer() || r.CommitType.IsWorkEvent() {
+				return false, true
+			}
 			continue
 		}
 	}

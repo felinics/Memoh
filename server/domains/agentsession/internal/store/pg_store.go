@@ -28,6 +28,14 @@ var (
 	topLevelCommitTypeStrings     = commitTypesToStrings(domain.TopLevelCommitTypes())
 	workCommitTypeStrings         = commitTypesToStrings(domain.WorkCommitTypes())
 	stateHistoryCommitTypeStrings = commitTypesToStrings(domain.StateHistoryCommitTypes())
+	chatHistoryAnchorTypeStrings  = commitTypesToStrings(domain.ExpandCommitTypes([]domain.CommitType{
+		domain.CommitTypeIndexEventSteer,
+		domain.CommitTypeIndexEventNoSteer,
+		domain.CommitTypeAssistantMessageCommentary,
+		domain.CommitTypeAssistantMessageFinal,
+		domain.CommitTypeCompletedSuccess,
+		domain.CommitTypeCompletedFailure,
+	}))
 	nonMainTrackCommitTypeStrings = func() []string {
 		types := domain.NonMainTrackCommitTypes()
 		if len(types) == 0 {
@@ -819,7 +827,7 @@ func (s *Store) ListCommitPage(ctx context.Context, r db.Reader, params ListComm
 	}
 	conn := raw.UnwrapReader(r)
 	last, err := s.q.LastCommitIndexInRange(ctx, conn, sqlcgen.LastCommitIndexInRangeParams{
-		TenantID: params.TenantID, AgentSessionID: params.SessionID.UUID(), CommitTypes: commitTypesToStrings(next.CommitTypes),
+		TenantID: params.TenantID, AgentSessionID: params.SessionID.UUID(), CommitTypes: expandedCommitTypesToStrings(next.CommitTypes),
 		AfterCommitIndex: next.AfterCommitIndex, UpToCommitIndex: end,
 	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -947,7 +955,7 @@ func (s *Store) ListChatWorkSegments(ctx context.Context, r db.Reader, params Li
 			entries[i].PrecedingWork = WorkIntervalSummary{
 				FirstPos:  &public.CommitPos{CommitIndex: row.WorkFirstCommit, PartIndex: row.WorkFirstPart},
 				LastPos:   &public.CommitPos{CommitIndex: row.WorkLastCommit, PartIndex: row.WorkLastPart},
-				WorkCount: row.ToolCount, ReasoningCount: row.ReasoningCount,
+				WorkCount: row.ToolCount, ReasoningCount: row.ReasoningCount, EventCount: row.EventCount,
 			}
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 	"uuid"
@@ -112,7 +113,7 @@ func checkWorkPage(t *testing.T, label string, got op.WorkPage, segmented bool, 
 				t.Fatalf("%s not strictly ascending at %d: %v then %v", label, i, prev, cur)
 			}
 		}
-		if item.Content != w.content {
+		if !reflect.DeepEqual(item.Content, w.content) {
 			t.Fatalf("%s[%d].Content = %#v, want %#v", label, i, item.Content, w.content)
 		}
 		if w.work == nil {
@@ -122,7 +123,7 @@ func checkWorkPage(t *testing.T, label string, got op.WorkPage, segmented bool, 
 			continue
 		}
 		pw := item.ProgressWork
-		if pw == nil || pw.OpenPage != nil || pw.ToolCount != w.work.ToolCount || pw.ProgressCount != w.work.ProgressCount || pw.ReasoningCount != w.work.ReasoningCount {
+		if pw == nil || pw.OpenPage != nil || pw.ToolCount != w.work.ToolCount || pw.ProgressCount != w.work.ProgressCount || pw.ReasoningCount != w.work.ReasoningCount || pw.EventCount != w.work.EventCount {
 			t.Fatalf("%s[%d].ProgressWork = %+v, want %+v", label, i, pw, *w.work)
 		}
 		checkPos(t, fmt.Sprintf("%s[%d].ProgressWork.First", label, i), pw.First, w.work.First)
@@ -196,7 +197,7 @@ func TestOperatorGetChatWorkSegmentedPG(t *testing.T) {
 		for i := range 40 {
 			thoughts[i] = workExpect{pos: ws.pos(2, thoughtIdx[i]), content: op.ReasoningText(fmt.Sprintf("thought-%02d", i))}
 		}
-		pwMulti := &op.WorkGroup{First: ws.pos(1, 2), Last: ws.pos(1, 4), ToolCount: 1, ReasoningCount: 1}
+		pwMulti := &op.WorkGroup{First: ws.pos(1, 2), Last: ws.pos(1, 4), ToolCount: 1, ReasoningCount: 1, EventCount: 1}
 		pwSame := &op.WorkGroup{First: ws.pos(1, 9), Last: ws.pos(1, 9), ToolCount: 1}
 		pw40 := &op.WorkGroup{First: thoughts[0].pos, Last: thoughts[39].pos, ReasoningCount: 40}
 
@@ -238,6 +239,7 @@ func TestOperatorGetChatWorkSegmentedPG(t *testing.T) {
 		checkWorkPage(t, "expand2", read(0, expand1.NextFirst, pw40.Last, false, nil), false, nil, nil, thoughts[32:])
 		checkWorkPage(t, "expandMulti", read(0, pwMulti.First, pwMulti.Last, false, nil), false, nil, nil, []workExpect{
 			{pos: ws.pos(1, 2), content: earlyOp},
+			{pos: ws.pos(1, 3), content: op.WorkEvent{Kind: op.WorkEventExecutionUpdated, ExecutionID: "exec_1", Status: "finished"}},
 			{pos: ws.pos(1, 4), content: op.ReasoningText("reason-early")},
 		})
 		checkWorkPage(t, "expandSame", read(0, pwSame.First, pwSame.Last, false, nil), false, nil, nil, []workExpect{

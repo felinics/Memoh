@@ -27,13 +27,36 @@ const (
 	NoticeSystem
 )
 
-// CommitType constants store the 18 coarse-grained index categories persisted in
-// public.agent_session_commits.commit_type.
+// CommitType constants store the index categories persisted in
+// public.agent_session_commits.commit_type, including fine-grained event subtypes
+// and legacy coarse parent categories preserved for historical rows.
 const (
-	// CommitTypeIndexEventSteer marks user inputs and external wakeup events routed through steer.
+	// CommitTypeIndexEventSteer is the legacy coarse category for steering index events.
 	CommitTypeIndexEventSteer = CommitType(op.HistoryIndexEventSteer)
-	// CommitTypeIndexEventNoSteer marks top-level non-steering side effects and notices.
+	// CommitTypeIndexEventSteerUserMessage marks a genuine user multimodal message steer event.
+	CommitTypeIndexEventSteerUserMessage = CommitType(op.HistoryIndexEventSteerUserMessage)
+	// CommitTypeIndexEventSteerAskUserAnswered marks a user answer to an ask-user form.
+	CommitTypeIndexEventSteerAskUserAnswered = CommitType(op.HistoryIndexEventSteerAskUserAnswered)
+	// CommitTypeIndexEventSteerSchedule marks a fired schedule trigger steer event.
+	CommitTypeIndexEventSteerSchedule = CommitType(op.HistoryIndexEventSteerSchedule)
+	// CommitTypeIndexEventSteerImEvent marks an external IM or webhook steer event.
+	CommitTypeIndexEventSteerImEvent = CommitType(op.HistoryIndexEventSteerImEvent)
+	// CommitTypeIndexEventSteerSubagentCompleted marks a child session completion steer event.
+	CommitTypeIndexEventSteerSubagentCompleted = CommitType(op.HistoryIndexEventSteerSubagentCompleted)
+	// CommitTypeIndexEventSteerSubagentAsk marks a child session question steer event.
+	CommitTypeIndexEventSteerSubagentAsk = CommitType(op.HistoryIndexEventSteerSubagentAsk)
+	// CommitTypeIndexEventSteerTurnAborted marks an explicit abort notice replayed to the model.
+	CommitTypeIndexEventSteerTurnAborted = CommitType(op.HistoryIndexEventSteerTurnAborted)
+	// CommitTypeIndexEventNoSteer is the legacy coarse category for non-steering index events.
 	CommitTypeIndexEventNoSteer = CommitType(op.HistoryIndexEventNoSteer)
+	// CommitTypeIndexEventNoSteerProgressNote marks a non-steering progress note or system notice.
+	CommitTypeIndexEventNoSteerProgressNote = CommitType(op.HistoryIndexEventNoSteerProgressNote)
+	// CommitTypeIndexEventNoSteerSubagentCreated marks a non-steering child session creation record.
+	CommitTypeIndexEventNoSteerSubagentCreated = CommitType(op.HistoryIndexEventNoSteerSubagentCreated)
+	// CommitTypeIndexEventNoSteerCompactionRejected marks a non-steering manual compaction rejection notice.
+	CommitTypeIndexEventNoSteerCompactionRejected = CommitType(op.HistoryIndexEventNoSteerCompactionRej)
+	// CommitTypeIndexEventNoSteerFailureNotice marks a UI-only failure or cancellation notice.
+	CommitTypeIndexEventNoSteerFailureNotice = CommitType(op.HistoryIndexEventNoSteerFailureNotice)
 	// CommitTypeAssistantMessageCommentary marks interim assistant commentary rendered top-level.
 	CommitTypeAssistantMessageCommentary = CommitType(op.HistoryAssistantMessageCommentary)
 	// CommitTypeAssistantMessageFinal marks the final assistant reply for a turn.
@@ -50,8 +73,14 @@ const (
 	CommitTypeResume = CommitType(op.HistoryResume)
 	// CommitTypeWorkCompletedTool marks a paired tool call and result collapsed in work groups.
 	CommitTypeWorkCompletedTool = CommitType(op.HistoryWorkCompletedTool)
-	// CommitTypeWorkEvent marks a process-level wakeup event collapsed in work groups.
+	// CommitTypeWorkEvent is the legacy coarse category for process-level work events.
 	CommitTypeWorkEvent = CommitType(op.HistoryWorkEvent)
+	// CommitTypeWorkEventExecutionUpdated marks an execution update event collapsed in work groups.
+	CommitTypeWorkEventExecutionUpdated = CommitType(op.HistoryWorkEventExecutionUpdated)
+	// CommitTypeWorkEventDynamicEventObserved marks an observed dynamic wait event collapsed in work groups.
+	CommitTypeWorkEventDynamicEventObserved = CommitType(op.HistoryWorkEventDynamicEventObserved)
+	// CommitTypeWorkEventAwaitTimedOut marks an await timeout event collapsed in work groups.
+	CommitTypeWorkEventAwaitTimedOut = CommitType(op.HistoryWorkEventAwaitTimedOut)
 	// CommitTypeWorkReasoning marks model reasoning output (visible or provider-encrypted).
 	CommitTypeWorkReasoning = CommitType(op.HistoryWorkReasoning)
 	// CommitTypeWorkUnknown marks an unrecognized native provider item preserved losslessly.
@@ -237,9 +266,46 @@ var (
 	// ErrNativeNUL signals that JSONB storage would change a provider identity or replay value.
 	ErrNativeNUL = errors.New("agentcore: native value contains NUL")
 
+	indexEventSteerCommitTypes = []CommitType{
+		CommitTypeIndexEventSteer,
+		CommitTypeIndexEventSteerUserMessage,
+		CommitTypeIndexEventSteerAskUserAnswered,
+		CommitTypeIndexEventSteerSchedule,
+		CommitTypeIndexEventSteerImEvent,
+		CommitTypeIndexEventSteerSubagentCompleted,
+		CommitTypeIndexEventSteerSubagentAsk,
+		CommitTypeIndexEventSteerTurnAborted,
+	}
+
+	indexEventNoSteerCommitTypes = []CommitType{
+		CommitTypeIndexEventNoSteer,
+		CommitTypeIndexEventNoSteerProgressNote,
+		CommitTypeIndexEventNoSteerSubagentCreated,
+		CommitTypeIndexEventNoSteerCompactionRejected,
+		CommitTypeIndexEventNoSteerFailureNotice,
+	}
+
+	workEventCommitTypes = []CommitType{
+		CommitTypeWorkEvent,
+		CommitTypeWorkEventExecutionUpdated,
+		CommitTypeWorkEventDynamicEventObserved,
+		CommitTypeWorkEventAwaitTimedOut,
+	}
+
 	topLevelCommitTypes = []CommitType{
 		CommitTypeIndexEventSteer,
+		CommitTypeIndexEventSteerUserMessage,
+		CommitTypeIndexEventSteerAskUserAnswered,
+		CommitTypeIndexEventSteerSchedule,
+		CommitTypeIndexEventSteerImEvent,
+		CommitTypeIndexEventSteerSubagentCompleted,
+		CommitTypeIndexEventSteerSubagentAsk,
+		CommitTypeIndexEventSteerTurnAborted,
 		CommitTypeIndexEventNoSteer,
+		CommitTypeIndexEventNoSteerProgressNote,
+		CommitTypeIndexEventNoSteerSubagentCreated,
+		CommitTypeIndexEventNoSteerCompactionRejected,
+		CommitTypeIndexEventNoSteerFailureNotice,
 		CommitTypeAssistantMessageCommentary,
 		CommitTypeAssistantMessageFinal,
 		CommitTypeCompactionPoint,
@@ -248,12 +314,22 @@ var (
 	workCommitTypes = []CommitType{
 		CommitTypeWorkCompletedTool,
 		CommitTypeWorkEvent,
+		CommitTypeWorkEventExecutionUpdated,
+		CommitTypeWorkEventDynamicEventObserved,
+		CommitTypeWorkEventAwaitTimedOut,
 		CommitTypeWorkReasoning,
 		CommitTypeWorkUnknown,
 	}
 
 	stateHistoryCommitTypes = []CommitType{
 		CommitTypeIndexEventSteer,
+		CommitTypeIndexEventSteerUserMessage,
+		CommitTypeIndexEventSteerAskUserAnswered,
+		CommitTypeIndexEventSteerSchedule,
+		CommitTypeIndexEventSteerImEvent,
+		CommitTypeIndexEventSteerSubagentCompleted,
+		CommitTypeIndexEventSteerSubagentAsk,
+		CommitTypeIndexEventSteerTurnAborted,
 		CommitTypeAssistantMessageCommentary,
 		CommitTypeAssistantMessageFinal,
 		CommitTypeCompactionPoint,
@@ -262,12 +338,19 @@ var (
 		CommitTypeResume,
 		CommitTypeWorkCompletedTool,
 		CommitTypeWorkEvent,
+		CommitTypeWorkEventExecutionUpdated,
+		CommitTypeWorkEventDynamicEventObserved,
+		CommitTypeWorkEventAwaitTimedOut,
 		CommitTypeWorkReasoning,
 		CommitTypeWorkUnknown,
 	}
 
 	nonMainTrackCommitTypes = []CommitType{
 		CommitTypeIndexEventNoSteer,
+		CommitTypeIndexEventNoSteerProgressNote,
+		CommitTypeIndexEventNoSteerSubagentCreated,
+		CommitTypeIndexEventNoSteerCompactionRejected,
+		CommitTypeIndexEventNoSteerFailureNotice,
 		CommitTypeSnapshotAskUser,
 		CommitTypeLogProviderRequest,
 		CommitTypeLogOther,
@@ -494,6 +577,8 @@ type AskUserAnsweredPayload struct {
 type SchedulePayload struct {
 	// ScheduleID identifies the schedule that triggered this wakeup.
 	ScheduleID string `json:"schedule_id"`
+	// Description optionally carries the human-readable schedule summary.
+	Description string `json:"description,omitzero"`
 	// Message carries the schedule prompt text.
 	Message string `json:"message"`
 	// Metadata optionally preserves schedule trigger metadata.
@@ -647,11 +732,85 @@ func (k ToolSettlementKind) IsValid() bool {
 	return k == SettlementExecuted || k == SettlementCancelled || k == SettlementInterrupted
 }
 
-// IsValid reports whether t is one of the 18 canonical CommitType categories.
+// IsValid reports whether t is a recognized persisted CommitType category or subtype.
 func (t CommitType) IsValid() bool {
 	_, ok := payloadCodecs.categories[t]
 	return ok
 }
+
+// IsIndexEventSteer reports whether t is the legacy IndexEvent.Steer category or one of its subtypes.
+func (t CommitType) IsIndexEventSteer() bool {
+	return slices.Contains(indexEventSteerCommitTypes, t)
+}
+
+// IsIndexEventNoSteer reports whether t is the legacy IndexEvent.NoSteer category or one of its subtypes.
+func (t CommitType) IsIndexEventNoSteer() bool {
+	return slices.Contains(indexEventNoSteerCommitTypes, t)
+}
+
+// IsWorkEvent reports whether t is the legacy Work.Event category or one of its subtypes.
+func (t CommitType) IsWorkEvent() bool {
+	return slices.Contains(workEventCommitTypes, t)
+}
+
+// ParentCategory returns the legacy coarse parent category for fine-grained event subtypes,
+// or t itself when t is already a top-level category.
+func (t CommitType) ParentCategory() CommitType {
+	switch {
+	case t.IsIndexEventSteer():
+		return CommitTypeIndexEventSteer
+	case t.IsIndexEventNoSteer():
+		return CommitTypeIndexEventNoSteer
+	case t.IsWorkEvent():
+		return CommitTypeWorkEvent
+	default:
+		return t
+	}
+}
+
+// ExpandCommitTypes expands any legacy coarse event category (IndexEvent.Steer, IndexEvent.NoSteer,
+// Work.Event) to include both the coarse category and all of its fine-grained subtypes.
+func ExpandCommitTypes(types []CommitType) []CommitType {
+	if len(types) == 0 {
+		return nil
+	}
+	out := make([]CommitType, 0, len(types))
+	seen := make(map[CommitType]struct{}, len(types))
+	add := func(ct CommitType) {
+		if _, ok := seen[ct]; !ok {
+			seen[ct] = struct{}{}
+			out = append(out, ct)
+		}
+	}
+	for _, t := range types {
+		switch t {
+		case CommitTypeIndexEventSteer:
+			for _, sub := range indexEventSteerCommitTypes {
+				add(sub)
+			}
+		case CommitTypeIndexEventNoSteer:
+			for _, sub := range indexEventNoSteerCommitTypes {
+				add(sub)
+			}
+		case CommitTypeWorkEvent:
+			for _, sub := range workEventCommitTypes {
+				add(sub)
+			}
+		default:
+			add(t)
+		}
+	}
+	return out
+}
+
+// IndexEventSteerCommitTypes returns a fresh copy of IndexEvent.Steer and all of its subtypes.
+func IndexEventSteerCommitTypes() []CommitType { return slices.Clone(indexEventSteerCommitTypes) }
+
+// IndexEventNoSteerCommitTypes returns a fresh copy of IndexEvent.NoSteer and all of its subtypes.
+func IndexEventNoSteerCommitTypes() []CommitType { return slices.Clone(indexEventNoSteerCommitTypes) }
+
+// WorkEventCommitTypes returns a fresh copy of Work.Event and all of its subtypes.
+func WorkEventCommitTypes() []CommitType { return slices.Clone(workEventCommitTypes) }
 
 // IsLifecycleDecision reports whether t is Completed.Success, Completed.Failure, or Resume.
 func (t CommitType) IsLifecycleDecision() bool {
@@ -851,7 +1010,7 @@ func UnmarshalCommitPayload(commitType CommitType, raw []byte) (CommitPayload, e
 			Raw:             jsontext.Value(slices.Clone(raw)),
 		}, nil
 	}
-	if codec.commitType != commitType {
+	if codec.commitType != commitType && commitType != codec.commitType.ParentCategory() {
 		return nil, fmt.Errorf("agentcore: payload.type %q requires commit_type %q, got %q", hdr.Type, codec.commitType, commitType)
 	}
 	decoded, err := codec.unmarshal(raw)
@@ -1168,8 +1327,8 @@ func (c PendingToolCall) validateJSONFields() error {
 	return validateNativeJSON("pending_tool.extra", c.Extra)
 }
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (UserMessagePayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerUserMessage.
+func (UserMessagePayload) CommitType() CommitType { return CommitTypeIndexEventSteerUserMessage }
 
 // PayloadType returns PayloadTypeUserMessage.
 func (UserMessagePayload) PayloadType() string { return PayloadTypeUserMessage }
@@ -1180,8 +1339,10 @@ func (p UserMessagePayload) Validate() error { return validateNonEmptyParts(p.Pa
 func (UserMessagePayload) sealedCommitPayload() {
 }
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (AskUserAnsweredPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerAskUserAnswered.
+func (AskUserAnsweredPayload) CommitType() CommitType {
+	return CommitTypeIndexEventSteerAskUserAnswered
+}
 
 // PayloadType returns PayloadTypeAskUserAnswered.
 func (AskUserAnsweredPayload) PayloadType() string { return PayloadTypeAskUserAnswered }
@@ -1198,8 +1359,8 @@ func (p AskUserAnsweredPayload) Validate() error {
 }
 func (AskUserAnsweredPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (SchedulePayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerSchedule.
+func (SchedulePayload) CommitType() CommitType { return CommitTypeIndexEventSteerSchedule }
 
 // PayloadType returns PayloadTypeSchedule.
 func (SchedulePayload) PayloadType() string { return PayloadTypeSchedule }
@@ -1216,8 +1377,8 @@ func (p SchedulePayload) Validate() error {
 }
 func (SchedulePayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (ImEventPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerImEvent.
+func (ImEventPayload) CommitType() CommitType { return CommitTypeIndexEventSteerImEvent }
 
 // PayloadType returns PayloadTypeImEvent.
 func (ImEventPayload) PayloadType() string { return PayloadTypeImEvent }
@@ -1234,8 +1395,10 @@ func (p ImEventPayload) Validate() error {
 }
 func (ImEventPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (SubagentCompletedPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerSubagentCompleted.
+func (SubagentCompletedPayload) CommitType() CommitType {
+	return CommitTypeIndexEventSteerSubagentCompleted
+}
 
 // PayloadType returns PayloadTypeSubagentCompleted.
 func (SubagentCompletedPayload) PayloadType() string { return PayloadTypeSubagentCompleted }
@@ -1252,8 +1415,8 @@ func (p SubagentCompletedPayload) Validate() error {
 }
 func (SubagentCompletedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (SubagentAskPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerSubagentAsk.
+func (SubagentAskPayload) CommitType() CommitType { return CommitTypeIndexEventSteerSubagentAsk }
 
 // PayloadType returns PayloadTypeSubagentAsk.
 func (SubagentAskPayload) PayloadType() string { return PayloadTypeSubagentAsk }
@@ -1273,8 +1436,8 @@ func (p SubagentAskPayload) Validate() error {
 }
 func (SubagentAskPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (TurnAbortedPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerTurnAborted.
+func (TurnAbortedPayload) CommitType() CommitType { return CommitTypeIndexEventSteerTurnAborted }
 
 // PayloadType returns PayloadTypeTurnAborted.
 func (TurnAbortedPayload) PayloadType() string { return PayloadTypeTurnAborted }
@@ -1303,8 +1466,8 @@ func (r AbortReason) IsValid() bool {
 	}
 }
 
-// CommitType returns CommitTypeIndexEventNoSteer.
-func (ProgressNotePayload) CommitType() CommitType { return CommitTypeIndexEventNoSteer }
+// CommitType returns CommitTypeIndexEventNoSteerProgressNote.
+func (ProgressNotePayload) CommitType() CommitType { return CommitTypeIndexEventNoSteerProgressNote }
 
 // PayloadType returns PayloadTypeProgressNote.
 func (ProgressNotePayload) PayloadType() string { return PayloadTypeProgressNote }
@@ -1354,8 +1517,10 @@ func (p ProgressNotePayload) Validate() error {
 }
 func (ProgressNotePayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventNoSteer.
-func (SubagentCreatedPayload) CommitType() CommitType { return CommitTypeIndexEventNoSteer }
+// CommitType returns CommitTypeIndexEventNoSteerSubagentCreated.
+func (SubagentCreatedPayload) CommitType() CommitType {
+	return CommitTypeIndexEventNoSteerSubagentCreated
+}
 
 // PayloadType returns PayloadTypeSubagentCreated.
 func (SubagentCreatedPayload) PayloadType() string { return PayloadTypeSubagentCreated }
@@ -1369,8 +1534,10 @@ func (p SubagentCreatedPayload) Validate() error {
 }
 func (SubagentCreatedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventNoSteer.
-func (CompactionRejectedPayload) CommitType() CommitType { return CommitTypeIndexEventNoSteer }
+// CommitType returns CommitTypeIndexEventNoSteerCompactionRejected.
+func (CompactionRejectedPayload) CommitType() CommitType {
+	return CommitTypeIndexEventNoSteerCompactionRejected
+}
 
 // PayloadType returns PayloadTypeCompactionRejected.
 func (CompactionRejectedPayload) PayloadType() string { return PayloadTypeCompactionRejected }
@@ -1384,8 +1551,8 @@ func (p CompactionRejectedPayload) Validate() error {
 }
 func (CompactionRejectedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventNoSteer.
-func (FailureNoticePayload) CommitType() CommitType { return CommitTypeIndexEventNoSteer }
+// CommitType returns CommitTypeIndexEventNoSteerFailureNotice.
+func (FailureNoticePayload) CommitType() CommitType { return CommitTypeIndexEventNoSteerFailureNotice }
 
 // PayloadType returns PayloadTypeFailureNotice.
 func (FailureNoticePayload) PayloadType() string { return PayloadTypeFailureNotice }

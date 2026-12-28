@@ -1060,7 +1060,7 @@ func (s *Store) queryCommitsRange(
 			GroupLimit:       limitPtr,
 		})
 	}
-	types := commitTypesToStrings(params.Range.CommitTypes)
+	types := expandedCommitTypesToStrings(params.Range.CommitTypes)
 	if params.FromEnd {
 		return s.q.ListCommitGroupsDescByTypes(ctx, conn, sqlcgen.ListCommitGroupsDescByTypesParams{
 			TenantID:         params.TenantID,
@@ -1117,7 +1117,7 @@ func (s *Store) queryCommitsInPosSpan(
 	return s.q.ListCommitsInPosSpanByTypes(ctx, conn, sqlcgen.ListCommitsInPosSpanByTypesParams{
 		TenantID:        params.TenantID,
 		AgentSessionID:  params.SessionID.UUID(),
-		CommitTypes:     commitTypesToStrings(params.CommitTypes),
+		CommitTypes:     expandedCommitTypesToStrings(params.CommitTypes),
 		FromCommitIndex: fromCI,
 		FromPartIndex:   fromPI,
 		ToCommitIndex:   toCI,
@@ -1138,7 +1138,7 @@ func (s *Store) queryCountCommits(ctx context.Context, conn raw.DBTX, params Cou
 	return s.q.CountCommitsInRangeByTypes(ctx, conn, sqlcgen.CountCommitsInRangeByTypesParams{
 		TenantID:         params.TenantID,
 		AgentSessionID:   params.SessionID.UUID(),
-		CommitTypes:      commitTypesToStrings(params.Range.CommitTypes),
+		CommitTypes:      expandedCommitTypesToStrings(params.Range.CommitTypes),
 		AfterCommitIndex: params.Range.AfterCommitIndex,
 		UpToCommitIndex:  params.Range.UpToCommitIndex,
 	})
@@ -1197,11 +1197,7 @@ func (s *Store) fetchTopLevelPage(
 	anchors, work := topLevelCommitTypeStrings, workCommitTypeStrings
 	if params.ChatHistory {
 		// Apply visibility before aggregation so hidden work cannot affect counts or bounds.
-		anchors = []string{
-			string(domain.CommitTypeIndexEventSteer), string(domain.CommitTypeIndexEventNoSteer),
-			string(domain.CommitTypeAssistantMessageCommentary), string(domain.CommitTypeAssistantMessageFinal),
-			string(domain.CommitTypeCompletedSuccess), string(domain.CommitTypeCompletedFailure),
-		}
+		anchors = chatHistoryAnchorTypeStrings
 		work = []string{string(domain.CommitTypeWorkCompletedTool)}
 	}
 	if params.Before == nil {
@@ -1828,6 +1824,7 @@ func decodeTopLevelFirstPage(rows []sqlcgen.ListTopLevelIndexFirstRow, limit int
 		first.TrailingWorkCount,
 		first.TrailingProgressNoteCount,
 		first.TrailingReasoningCount,
+		first.TrailingEventCount,
 		first.TrailingFirstCommitIndex,
 		first.TrailingFirstPartIndex,
 		first.TrailingFirstCreatedAt,
@@ -1882,6 +1879,7 @@ func decodeTopLevelFirstEntries(rows []sqlcgen.ListTopLevelIndexFirstRow) ([]Top
 				row.PrecedingWorkCount,
 				row.PrecedingProgressNoteCount,
 				row.PrecedingReasoningCount,
+				row.PrecedingEventCount,
 				row.PrecedingFirstCommitIndex,
 				row.PrecedingFirstPartIndex,
 				row.PrecedingFirstCreatedAt,
@@ -1918,6 +1916,7 @@ func decodeTopLevelBeforeRows(rows []sqlcgen.ListTopLevelIndexBeforeRow, limit i
 				row.PrecedingWorkCount,
 				row.PrecedingProgressNoteCount,
 				row.PrecedingReasoningCount,
+				row.PrecedingEventCount,
 				row.PrecedingFirstCommitIndex,
 				row.PrecedingFirstPartIndex,
 				row.PrecedingFirstCreatedAt,
@@ -1931,17 +1930,18 @@ func decodeTopLevelBeforeRows(rows []sqlcgen.ListTopLevelIndexBeforeRow, limit i
 }
 
 func buildWorkIntervalSummary(
-	workCount, progressNoteCount, reasoningCount int64,
+	workCount, progressNoteCount, reasoningCount, eventCount int64,
 	firstCI int64, firstPI int32, firstCreatedAt time.Time,
 	lastCI int64, lastPI int32, lastCreatedAt time.Time,
 ) WorkIntervalSummary {
-	if workCount == 0 && progressNoteCount == 0 && reasoningCount == 0 {
+	if workCount == 0 && progressNoteCount == 0 && reasoningCount == 0 && eventCount == 0 {
 		return WorkIntervalSummary{}
 	}
 	summary := WorkIntervalSummary{
 		WorkCount:         workCount,
 		ProgressNoteCount: progressNoteCount,
 		ReasoningCount:    reasoningCount,
+		EventCount:        eventCount,
 	}
 	if firstCI > 0 && firstPI >= 0 {
 		summary.FirstPos = &public.CommitPos{CommitIndex: firstCI, PartIndex: firstPI}
@@ -2038,6 +2038,10 @@ func commitTypesToStrings(types []domain.CommitType) []string {
 		out[i] = string(ct)
 	}
 	return out
+}
+
+func expandedCommitTypesToStrings(types []domain.CommitType) []string {
+	return commitTypesToStrings(domain.ExpandCommitTypes(types))
 }
 
 func resolveTimestamp(now time.Time) time.Time {

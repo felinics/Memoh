@@ -1,4 +1,12 @@
-import { ChatOutcome, type ChatPosition } from '@memoh/api-sdk';
+import {
+  ChatOutcome,
+  ChatSubagentEventKind,
+  ChatWorkEventKind,
+  type ChatExternalEvent,
+  type ChatScheduleEvent,
+  type ChatSubagentEvent,
+  type ChatPosition,
+} from '@memoh/api-sdk';
 import { Button, Spinner, cn, useCopyFeedback } from '@memoh/ui';
 import { Markdown } from '@memoh/ui/markdown';
 import { AlertCircle, AlertTriangle, Check, Copy } from 'lucide-react';
@@ -69,6 +77,99 @@ const ALERT_OUTCOMES = new Set<ChatOutcome>([
 
 const ERROR_OUTCOMES = new Set<ChatOutcome>([ChatOutcome.FAILED, ChatOutcome.UPSTREAM_FAILED]);
 
+const ScheduleEventRow = memo(function ScheduleEventRow({ event }: { event: ChatScheduleEvent }) {
+  const m = useMessages();
+  const title = event.scheduleId.trim()
+    ? m.chat_event_scheduleWithId({ id: event.scheduleId.trim() })
+    : m.chat_event_schedule();
+  const description = event.description.trim();
+  const message = event.message.trim();
+  return (
+    <div className="min-w-0 space-y-1 px-2 py-0.5" data-testid="history-schedule-event">
+      <p className="text-[14px] font-bold text-ink">{title}</p>
+      {description && description !== message && (
+        <p dir="auto" className="text-[14px] whitespace-pre-wrap text-ink-3 [overflow-wrap:anywhere]">
+          {description}
+        </p>
+      )}
+      {message && (
+        <p dir="auto" className="text-[14px] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
+          {event.message}
+        </p>
+      )}
+    </div>
+  );
+});
+
+const ExternalEventRow = memo(function ExternalEventRow({ event }: { event: ChatExternalEvent }) {
+  const m = useMessages();
+  const source = event.source.trim();
+  const title = source ? m.chat_event_externalSource({ source }) : m.chat_event_external();
+  return (
+    <div className="min-w-0 space-y-1 px-2 py-0.5" data-testid="history-external-event">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <p className="text-[14px] font-bold text-ink">{title}</p>
+        {event.eventId.trim() && <code className="text-[12px] text-ink-3">{event.eventId.trim()}</code>}
+      </div>
+      {event.text.trim() && (
+        <p dir="auto" className="text-[14px] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
+          {event.text}
+        </p>
+      )}
+    </div>
+  );
+});
+
+const SubagentEventRow = memo(function SubagentEventRow({ event }: { event: ChatSubagentEvent }) {
+  const m = useMessages();
+  const id = event.subagentId.trim();
+  const name = event.childName.trim();
+  const target = name && id ? `${name} (#${id})` : name || (id ? `#${id}` : '');
+  const isFailed = event.kind === ChatSubagentEventKind.FAILED;
+  const isDim = event.kind === ChatSubagentEventKind.COMPLETED || isFailed;
+  let heading = '';
+  switch (event.kind) {
+    case ChatSubagentEventKind.CREATED:
+      heading = m.chat_event_subagentCreated({ target });
+      break;
+    case ChatSubagentEventKind.COMPLETED:
+      heading = m.chat_event_subagentCompleted({ target });
+      break;
+    case ChatSubagentEventKind.FAILED:
+      heading = m.chat_event_subagentFailed({ target });
+      break;
+    case ChatSubagentEventKind.ASK:
+      heading = m.chat_event_subagentAsk({ target: id ? `#${id}` : target });
+      break;
+    default:
+      return null;
+  }
+  return (
+    <div className="min-w-0 space-y-1 px-2 py-0.5" data-testid="history-subagent-card">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <p className={cn('text-[14px]', isDim ? 'text-ink-3' : 'text-ink')}>{heading}</p>
+        {event.kind === ChatSubagentEventKind.CREATED && event.role.trim() && (
+          <span className="text-[12px] text-ink-3">{event.role.trim()}</span>
+        )}
+        {event.kind === ChatSubagentEventKind.ASK && event.askId > 0n && (
+          <span className="text-[12px] text-ink-3">{m.chat_event_subagentAskRef({ id: event.askId.toString() })}</span>
+        )}
+      </div>
+      {event.summary.trim() && (
+        <p
+          dir="auto"
+          className={cn(
+            'text-[14px] whitespace-pre-wrap [overflow-wrap:anywhere]',
+            isFailed ? 'text-danger' : 'text-ink-2',
+          )}
+        >
+          {event.summary}
+        </p>
+      )}
+    </div>
+  );
+});
+
 const MessageRow = memo(function MessageRow({
   content,
   suppressHeading = false,
@@ -98,8 +199,29 @@ const MessageRow = memo(function MessageRow({
           </div>
         </div>
       );
+    case 'schedule':
+      return <ScheduleEventRow event={content.value} />;
     case 'answeredAsk':
       return <AnsweredAskView answered={content.value} />;
+    case 'externalEvent':
+      return <ExternalEventRow event={content.value} />;
+    case 'subagentEvent':
+      return <SubagentEventRow event={content.value} />;
+    case 'compactionRejected':
+      return (
+        <div
+          role="alert"
+          data-testid="history-compaction-rejected"
+          className="mx-2 my-1 rounded-[8px] bg-danger/10 px-2 py-1.5"
+        >
+          <p className="text-[13px] font-medium text-danger">{m.chat_event_compactionRejected()}</p>
+          {content.value.reason.trim() && (
+            <p dir="auto" className="mt-0.5 text-[14px] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
+              {content.value.reason}
+            </p>
+          )}
+        </div>
+      );
     case 'preview':
     case 'commentary':
     case 'finalText':
@@ -298,7 +420,8 @@ function TranscriptWindow({
     let index = 0;
     while (index < tail.length) {
       const row = tail[index];
-      const isWork = row.content.case === 'tool' || row.content.case === 'reasoningText';
+      const isWork =
+        row.content.case === 'tool' || row.content.case === 'reasoningText' || row.content.case === 'workEvent';
       if (attachedToOpen && isWork) {
         if (openWorkExpanded) out.push({ kind: 'row', key: row.key, index, depth: 1, parentKey: openWorkKey });
         index += 1;
@@ -404,7 +527,14 @@ function TranscriptWindow({
     if (!baseRow) return null;
     const row: DisplayRow = tailEntry && tailEntry.depth ? { ...baseRow, depth: tailEntry.depth } : baseRow;
     const kind = row.content.case;
-    if (!row.page && kind !== 'tool' && kind !== 'work' && kind !== 'progress' && kind !== 'reasoningText') {
+    if (
+      !row.page &&
+      kind !== 'tool' &&
+      kind !== 'work' &&
+      kind !== 'progress' &&
+      kind !== 'reasoningText' &&
+      kind !== 'workEvent'
+    ) {
       const prevSlot = index > 0 ? rows[index - 1] : undefined;
       const prevRow: DisplayRow | undefined = prevSlot
         ? 'index' in prevSlot
@@ -420,7 +550,10 @@ function TranscriptWindow({
       return <MessageRow content={row.content} suppressHeading={suppressHeading} />;
     }
     const control =
-      !readOnly && (kind === 'tool' || kind === 'reasoningText')
+      !readOnly &&
+      (kind === 'tool' ||
+        kind === 'reasoningText' ||
+        (kind === 'workEvent' && row.content.value.kind === ChatWorkEventKind.EXECUTION_UPDATED))
         ? disclosure(row.previewKey ?? row.key, row.key.startsWith('reasoning:'))
         : row.disclosure;
     return (

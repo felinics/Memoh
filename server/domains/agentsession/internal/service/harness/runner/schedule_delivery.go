@@ -29,9 +29,10 @@ func scheduleDeliveryCommits(d store.ScheduleDelivery) []store.CommitInput {
 	return []store.CommitInput{{
 		SourceEventID: d.SourceID(),
 		Payload: domain.SchedulePayload{
-			ScheduleID: d.ID.String(),
-			Message:    d.Message,
-			Metadata:   meta,
+			ScheduleID:  d.ID.String(),
+			Description: d.Description,
+			Message:     d.Message,
+			Metadata:    meta,
 		},
 	}}
 }
