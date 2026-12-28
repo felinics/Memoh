@@ -1396,6 +1396,7 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 		Tools:                 []llm.ToolDefinition{workspaceConnectTool()},
 		AwaitTool:             new(eventAwaitTool()),
 		SystemPrompt:          prefix.SystemPrompt,
+		Now:                   t.now,
 		Restore429:            t.turns != nil && control == "",
 		AcceptNewDynamicWaits: t.events.AcceptsNewDynamicWaits,
 		EnableTurnCache:       control == "",

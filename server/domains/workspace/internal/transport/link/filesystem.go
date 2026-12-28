@@ -57,7 +57,7 @@ func (c *serverConn) fileCall(ctx context.Context, r files.Request, op *operatio
 	op.file = &r
 	reply, err := exchange(ctx, c, msg, req.GetId(), c.filePending, op)
 	if err != nil {
-		if r.Mutates() && !errors.Is(err, connections.ErrNotSent) {
+		if r.Mutates() && (!errors.Is(err, connections.ErrNotSent) || errors.Is(err, public.ErrOutcomeUnknown)) {
 			return files.Result{}, errors.Join(public.ErrOutcomeUnknown, ctx.Err())
 		}
 		if ctx.Err() != nil {

@@ -83,6 +83,9 @@ type Files struct {
 	alias   string
 	cwd     string
 	cwdInfo fs.FileInfo
+	state   string
+	profile string
+	homeDir func() (string, error)
 	gate    chan struct{}
 }
 
@@ -108,7 +111,14 @@ func Open(base, state, workdir, profile string) (*Files, error) {
 		_ = root.Close()
 		return nil, fs.ErrPermission
 	}
-	f := &Files{root: root, base: path, gate: make(chan struct{}, 1)}
+	f := &Files{
+		root:    root,
+		base:    path,
+		state:   state,
+		profile: profile,
+		homeDir: os.UserHomeDir,
+		gate:    make(chan struct{}, 1),
+	}
 	// Support absolute paths through an alias only while it names the same root.
 	if abs, err := filepath.Abs(base); err == nil && abs != path && f.checkRoot(abs) == nil {
 		f.alias = abs
@@ -263,6 +273,9 @@ func (f *Files) Do(ctx context.Context, r Request) (Result, error) {
 	}
 	if r.Action == ApplyPatch {
 		return f.applyPatch(ctx, r)
+	}
+	if strings.HasPrefix(r.Path, "~/") {
+		return f.doUserContext(ctx, r)
 	}
 	if err := f.acquire(ctx); err != nil {
 		return Result{}, err

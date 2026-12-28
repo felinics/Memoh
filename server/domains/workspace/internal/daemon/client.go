@@ -68,6 +68,15 @@ func (d *Client) WithForwarder(routes Routes, remote Forwarder) *Client {
 // Forwarding reports the node's configuration, not the location of a workspace.
 func (d *Client) Forwarding() bool { return d.remote != nil }
 
+// WatchRoute returns a channel closed when a new local connection generation is
+// adopted for id, or nil when this client has no local connection registry.
+func (d *Client) WatchRoute(id public.WorkspaceID) <-chan struct{} {
+	if d.registry == nil {
+		return nil
+	}
+	return d.registry.Changed(id)
+}
+
 // LocalPeer never makes another forwarding hop.
 func (d *Client) LocalPeer(tenant uuid.UUID, id public.WorkspaceID) (connections.Peer, error) {
 	e, err := d.local(tenant, id)

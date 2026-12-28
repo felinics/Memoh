@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -37,8 +38,9 @@ type LlmTurn interface {
 // AgentContextPrefix is a request view, not a history payload. The workspace
 // catalog consists of the single binding selected by this session.
 type AgentContextPrefix struct {
-	Cwd       WorkspaceCwd
-	Workspace public.WorkspaceCapabilities
+	Cwd         WorkspaceCwd
+	Workspace   public.WorkspaceCapabilities
+	SessionName string
 }
 
 // ProviderTurn supplies the turn owner's identity and transient context. The
@@ -60,6 +62,8 @@ type ProviderTurn struct {
 	AwaitTool *llm.ToolDefinition
 	// SystemPrompt is also used for summaries, which never need a workspace scan.
 	SystemPrompt string
+	// Now optionally supplies the clock used to render date/timezone in the prefix.
+	Now func() time.Time
 	// LoadPrefix projects the turn's cached documents onto a fresh binding probe.
 	LoadPrefix func(context.Context, *WorkspaceCwd) (AgentContextPrefix, error)
 	// WorkspaceTools selects definitions from the same observation as the prefix.

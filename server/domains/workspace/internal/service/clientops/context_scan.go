@@ -23,6 +23,8 @@ const (
 	maxTotalContextBytes = 128 << 10
 )
 
+var userContextRoots = []string{"~/.agents", "~/.memoh", "~/.codex"}
+
 type contextScanner struct {
 	files  *filesystem.Files
 	result sessionpub.WorkspaceContext
@@ -66,12 +68,21 @@ func scanContext(ctx context.Context, files *filesystem.Files) (*sessionpub.Work
 }
 
 func (s *contextScanner) discover(ctx context.Context) error {
+	userRoots, err := s.userRoots(ctx)
+	if err != nil {
+		return err
+	}
 	root, err := s.gitRoot(ctx)
 	if err != nil {
 		return err
 	}
-	if err = s.instructions(ctx, root); err != nil {
+	if err = s.instructions(ctx, userRoots, root); err != nil {
 		return err
+	}
+	for _, userRoot := range userRoots {
+		if err = s.skillRoot(ctx, userRoot+"/skills"); err != nil {
+			return err
+		}
 	}
 	for up := root; up >= 0; up-- {
 		base := strings.Repeat("../", up)
@@ -92,6 +103,26 @@ func (s *contextScanner) discover(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (s *contextScanner) userRoots(ctx context.Context) ([]string, error) {
+	var roots []string
+	for _, root := range userContextRoots {
+		info, err := s.files.Stat(ctx, root)
+		if err != nil {
+			if errors.Is(err, fs.ErrPermission) {
+				continue
+			}
+			if err = s.optional(err); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if info.Mode.IsDir() {
+			roots = append(roots, root)
+		}
+	}
+	return roots, nil
 }
 
 // Count possible parent hops, but let the target interpret them. Its file
@@ -128,11 +159,18 @@ func (s *contextScanner) optional(err error) error {
 	}
 }
 
-func (s *contextScanner) instructions(ctx context.Context, root int) error {
+func (s *contextScanner) instructions(ctx context.Context, userRoots []string, root int) error {
 	remaining := maxInstructionBytes
+	prefixes := make([]string, 0, len(userRoots)+root+1)
+	for _, userRoot := range userRoots {
+		prefixes = append(prefixes, userRoot+"/")
+	}
 	for up := root; up >= 0; up-- {
+		prefixes = append(prefixes, strings.Repeat("../", up))
+	}
+	for _, prefix := range prefixes {
 		for _, name := range []string{"AGENTS.md", "AGENTS.override.md"} {
-			source := strings.Repeat("../", up) + name
+			source := prefix + name
 			text, err := s.instruction(ctx, source)
 			if errors.Is(err, public.ErrFileLimit) {
 				s.result.Incomplete = true

@@ -36,6 +36,12 @@ func (f *Files) sendPatch(ctx context.Context, target shared.Machine, req Reques
 	}
 	r, err := f.link.FileCall(ctx, target, req)
 	result, replyErr := r.patchReply(string(req.Data), err)
+	if isOfflineBeforeDispatch(replyErr) {
+		if f.base.Enabled(ctx, f.tenant) != nil || (verify != nil && verify(ctx) != nil) || ctx.Err() != nil {
+			return Result{}, public.ErrOutcomeUnknown
+		}
+		return Result{}, replyErr
+	}
 	// Keep the exact target through delivery. A stale reply proves neither
 	// failure nor that no edits were made. Check the lease after lock waits.
 	if f.checkActive(ctx, target, &req, scope, principal) != nil || f.base.Enabled(ctx, f.tenant) != nil ||
@@ -48,34 +54,56 @@ func (f *Files) sendPatch(ctx context.Context, target shared.Machine, req Reques
 // ApplyClientPatch authorizes only one mutation, never an open file handle.
 // Its caller has resolved the actor and pinned the original access revision.
 func ApplyClientPatch(ctx context.Context, base *shared.Base, link ClientLink, call sessionpub.Invocation, access shared.ForwardAccess, intent sessionpub.PatchIntent, verify func(context.Context) error) (*patch.Result, error) {
+	res, _, _, err := ApplyClientPatchAttempt(ctx, base, link, call, access, intent, verify)
+	return res, err
+}
+
+// ApplyClientPatchAttempt runs one patch attempt and reports whether the
+// target went offline or rotated generations before any claim or dispatch.
+func ApplyClientPatchAttempt(
+	ctx context.Context,
+	base *shared.Base,
+	link ClientLink,
+	call sessionpub.Invocation,
+	access shared.ForwardAccess,
+	intent sessionpub.PatchIntent,
+	verify func(context.Context) error,
+) (*patch.Result, shared.Route, bool, error) {
 	if _, login := authctx.FromContext(ctx); login || !call.Valid() || !access.ValidClientScope() || access.Tenant != call.TenantID || access.Principal != intent.ActorID ||
 		verify == nil || link == nil {
-		return nil, shared.Forbidden()
+		return nil, shared.Route{}, false, shared.Forbidden()
 	}
 	req := Request{
 		Action: ApplyPatch, Directories: []string{intent.Directory}, Data: []byte(intent.Patch),
 		ClientPatch: &call, ClientAccess: access, AccessRevision: access.Revision,
 	}
 	if err := req.Validate(); err != nil {
-		return nil, err
+		return nil, shared.Route{}, false, err
 	}
 	f := Files{base: base, link: link, tenant: access.Tenant, workspace: call.WorkspaceID, run: &domain.Run{}}
 	if err := f.run.BindRegistration(access.Revision); err != nil {
-		return nil, err
+		return nil, shared.Route{}, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, fileTimeout)
 	defer cancel()
 	target, err := link.ClientMachine(ctx, call.WorkspaceID, access)
 	if err != nil {
-		return nil, err
+		return nil, shared.Route{}, isOfflineBeforeDispatch(err), err
 	}
 	r, err := f.dispatch(ctx, target, req, access.Scope, access.Principal, verify)
 	if err != nil {
-		return nil, err
+		return nil, target.Route(), isOfflineBeforeDispatch(err), err
 	}
 	// A valid reply reports business failures in the changes themselves.
 	// Only the Go file API receives the underlying file error.
-	return r.Patch, nil
+	return r.Patch, target.Route(), false, nil
+}
+
+func isOfflineBeforeDispatch(err error) bool {
+	if err == nil || errors.Is(err, public.ErrOutcomeUnknown) {
+		return false
+	}
+	return errors.Is(err, public.ErrWorkspaceOffline) || errors.Is(err, public.ErrWorkspaceRestarted)
 }
 
 // Only a refusal before FileCall can identify the first step as rejected.

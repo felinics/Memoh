@@ -31,7 +31,24 @@ func (h *Handler) StartExecution(ctx context.Context, req sessionpub.ExecutionRe
 	if err != nil {
 		return sessionpub.ExecutionResult{}, err
 	}
-	return h.processes.StartClientExecution(ctx, req, intent, verify, h.claimOnce(req.Invocation, verify))
+	res, rejected, offlineBeforeDispatch, err := h.processes.StartClientExecutionAttempt(ctx, req, intent, verify, h.claimOnce(req.Invocation, verify))
+	if err == nil || !offlineBeforeDispatch {
+		return res, err
+	}
+	access := shared.ForwardAccess{Tenant: req.TenantID, Principal: intent.ActorID}
+	ready, waitErr := h.waitForReplacement(ctx, req.WorkspaceID, access, rejected, false, verify)
+	if waitErr != nil {
+		return sessionpub.ExecutionResult{}, waitErr
+	}
+	if !ready {
+		return sessionpub.ExecutionResult{}, err
+	}
+	intent, verify, err = h.resolveStart(ctx, req)
+	if err != nil {
+		return sessionpub.ExecutionResult{}, err
+	}
+	res, _, _, err = h.processes.StartClientExecutionAttempt(ctx, req, intent, verify, h.claimOnce(req.Invocation, verify))
+	return res, err
 }
 
 func (h *Handler) InspectExecution(ctx context.Context, req sessionpub.ExecutionRequest) (sessionpub.ExecutionResult, error) {

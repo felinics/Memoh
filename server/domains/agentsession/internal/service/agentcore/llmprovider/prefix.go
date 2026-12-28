@@ -2,8 +2,10 @@ package llmprovider
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/felinics/memoh/v2/cli/agentcli"
 	"github.com/felinics/memoh/v2/cli/toolcli"
@@ -36,6 +38,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk)
 	b.WriteString(s.basePrompt)
 	if view.Cwd.EnvironmentID == "" {
+		s.writeEnvironmentContext(&b, "", "", "", false, view.SessionName, false)
 		return b.String()
 	}
 	label := fieldText.Replace(w.Name)
@@ -52,15 +55,50 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 			writeInstructions(&b, label, p.Instructions)
 		}
 	}
-	fmt.Fprintf(&b, "\n\n<environment_context>\n  <cwd>%s:%s</cwd>\n", label, fieldText.Replace(cwd))
-	if canRun && w.Shell != "" {
-		fmt.Fprintf(&b, "  <interpreters>\n    <interpreter>%s</interpreter>\n  </interpreters>\n", fieldText.Replace(w.Shell))
+	s.writeEnvironmentContext(&b, label, cwd, w.Shell, canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
+	return b.String()
+}
+
+func (s *step) writeEnvironmentContext(b *strings.Builder, label, cwd, shell string, canRun bool, sessionName string, incomplete bool) {
+	b.WriteString("\n\n<environment_context>\n")
+	if label != "" {
+		fmt.Fprintf(b, "  <cwd>%s:%s</cwd>\n", label, fieldText.Replace(cwd))
 	}
-	if w.Project == nil || w.Project.Incomplete {
+	if canRun && shell != "" {
+		fmt.Fprintf(b, "  <interpreters>\n    <interpreter>%s</interpreter>\n  </interpreters>\n", fieldText.Replace(shell))
+	}
+	now := s.currentTime()
+	fmt.Fprintf(b, "  <current_date>%s</current_date>\n", now.Format(time.DateOnly))
+	fmt.Fprintf(b, "  <timezone>%s</timezone>\n", fieldText.Replace(timezoneName(now)))
+	if name := strings.TrimSpace(sessionName); name != "" {
+		fmt.Fprintf(b, "  <current_session>\n    <name>%s</name>\n  </current_session>\n", fieldText.Replace(name))
+	}
+	if incomplete {
 		b.WriteString("  <notice>Project context is incomplete. Missing entries do not imply that files are absent.</notice>\n")
 	}
 	b.WriteString("</environment_context>")
-	return b.String()
+}
+
+func (s *step) currentTime() time.Time {
+	if s.Owner != nil && s.Owner.Spec.Now != nil {
+		return s.Owner.Spec.Now()
+	}
+	return time.Now()
+}
+
+func timezoneName(now time.Time) string {
+	if loc := now.Location(); loc != nil {
+		if name := strings.TrimSpace(loc.String()); name != "" && name != "Local" {
+			return name
+		}
+	}
+	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
+		return tz
+	}
+	if zone, _ := now.Zone(); zone != "" {
+		return zone
+	}
+	return "UTC"
 }
 
 func (s *step) offers(name string) bool {

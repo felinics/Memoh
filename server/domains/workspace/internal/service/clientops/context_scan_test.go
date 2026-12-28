@@ -34,6 +34,9 @@ func (l *scanLink) FileCall(_ context.Context, _ shared.Machine, r filesystem.Re
 		return result, fs.ErrPermission
 	}
 	name := path.Join(r.Directories[0], r.Path)
+	if tail, ok := strings.CutPrefix(r.Path, "~/"); ok {
+		name = "home/" + tail
+	}
 	switch r.Action {
 	case filesystem.Canonicalize:
 		result.Path = "/" + name
@@ -139,5 +142,39 @@ func TestInstructionLimitDoesNotBackfill(t *testing.T) {
 	view, err := link.scan(t.Context())
 	if err != nil || !view.Incomplete || len(view.Instructions) != 0 {
 		t.Fatalf("unexpected coverage: %+v, %v", view, err)
+	}
+}
+
+func TestUserGlobalContextDiscoveryAndProjectPrecedence(t *testing.T) {
+	t.Parallel()
+	link := scanLink{tree: fstest.MapFS{
+		"home/.agents/AGENTS.md":                 {Data: []byte("global agents")},
+		"home/.memoh/AGENTS.override.md":         {Data: []byte("global memoh override")},
+		"home/.codex/AGENTS.md":                  {Data: []byte("global codex")},
+		"home/.agents/skills/shared/SKILL.md":    {Data: []byte("---\nname: shared\ndescription: global shared\n---\n")},
+		"home/.codex/skills/globalonly/SKILL.md": {Data: []byte("---\nname: globalonly\ndescription: codex skill\n---\n")},
+		"repo/.git":                              {},
+		"repo/AGENTS.md":                         {Data: []byte("project root")},
+		"repo/sub/app/skills/shared/SKILL.md":    {Data: []byte("---\nname: shared\ndescription: project override\n---\n")},
+	}}
+	got, err := link.scan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantInstructions := []sessionpub.ProjectInstruction{
+		{Path: "~/.agents/AGENTS.md", Text: "global agents"},
+		{Path: "~/.memoh/AGENTS.override.md", Text: "global memoh override"},
+		{Path: "~/.codex/AGENTS.md", Text: "global codex"},
+		{Path: "../../AGENTS.md", Text: "project root"},
+	}
+	if got.Incomplete || !slices.Equal(got.Instructions, wantInstructions) {
+		t.Fatalf("instructions = %+v (incomplete=%t), want %+v", got.Instructions, got.Incomplete, wantInstructions)
+	}
+	wantSkills := []sessionpub.Skill{
+		{Name: "globalonly", Description: "codex skill", Path: "~/.codex/skills/globalonly/SKILL.md"},
+		{Name: "shared", Description: "project override", Path: "skills/shared/SKILL.md"},
+	}
+	if !slices.Equal(got.Skills, wantSkills) {
+		t.Fatalf("skills = %+v, want %+v", got.Skills, wantSkills)
 	}
 }

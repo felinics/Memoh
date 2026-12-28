@@ -78,6 +78,8 @@ type Registry struct {
 	// latest holds the highest position seen per Workspace. It outlives the
 	// route so a late Hello of a replaced instance cannot take an empty route.
 	latest map[uuid.UUID]position
+	// watchers wakes callers waiting for a new connection generation to adopt.
+	watchers map[uuid.UUID]chan struct{}
 }
 
 type position struct{ start, epoch uint64 }
@@ -104,9 +106,10 @@ func (c Capabilities) Environment() public.EnvironmentInfo {
 // NewRegistry returns an empty single-process route registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		routes: make(map[uuid.UUID]*Entry),
-		open:   make(map[domain.CredentialID]map[*Entry]struct{}),
-		latest: make(map[uuid.UUID]position),
+		routes:   make(map[uuid.UUID]*Entry),
+		open:     make(map[domain.CredentialID]map[*Entry]struct{}),
+		latest:   make(map[uuid.UUID]position),
+		watchers: make(map[uuid.UUID]chan struct{}),
 	}
 }
 
@@ -179,11 +182,29 @@ func (r *Registry) Adopt(e *Entry) bool {
 	r.routes[e.WorkspaceID.UUID()] = e
 	r.latest[e.WorkspaceID.UUID()] = position{start: e.Assignment.StartSequence, epoch: e.Assignment.Epoch}
 	e.adopted = true
+	if ch := r.watchers[e.WorkspaceID.UUID()]; ch != nil {
+		close(ch)
+		delete(r.watchers, e.WorkspaceID.UUID())
+	}
 	r.mu.Unlock()
 	if old != nil && old != e {
 		old.Peer.Close(CloseUnspecified)
 	}
 	return true
+}
+
+// Changed returns a channel closed the next time a connection generation is
+// adopted for workspaceID. Callers should subscribe before inspecting Current.
+func (r *Registry) Changed(workspaceID public.WorkspaceID) <-chan struct{} {
+	id := workspaceID.UUID()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ch := r.watchers[id]
+	if ch == nil {
+		ch = make(chan struct{})
+		r.watchers[id] = ch
+	}
+	return ch
 }
 
 // Remove forgets a connection that has ended.

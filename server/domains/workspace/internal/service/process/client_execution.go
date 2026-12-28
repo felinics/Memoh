@@ -2,6 +2,7 @@ package process
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"uuid"
 
@@ -37,11 +38,49 @@ func (s *Service) StartClientExecution(
 	verify func(context.Context) error,
 	claimClient func(context.Context) error,
 ) (sessionpub.ExecutionResult, error) {
+	res, _, _, err := s.StartClientExecutionAttempt(ctx, req, intent, verify, claimClient)
+	return res, err
+}
+
+// StartClientExecutionAttempt runs one start attempt and reports whether the
+// workspace was offline or rotated generations before any claim or Redis
+// registration occurred.
+func (s *Service) StartClientExecutionAttempt(
+	ctx context.Context,
+	req sessionpub.ExecutionRequest,
+	intent sessionpub.StartIntent,
+	verify func(context.Context) error,
+	claimClient func(context.Context) error,
+) (sessionpub.ExecutionResult, shared.Route, bool, error) {
 	execution := newClientExecution(req, intent.ActorID)
-	if err := s.startClient(ctx, &execution, req, intent, verify, claimClient); err != nil {
-		return sessionpub.ExecutionResult{}, err
+	rejected, offlineBeforeDispatch, err := s.startClient(ctx, &execution, req, intent, verify, claimClient)
+	if err != nil {
+		return sessionpub.ExecutionResult{}, rejected, offlineBeforeDispatch, err
 	}
-	return s.clientSummary(ctx, execution, verify)
+	summary, err := s.clientSummary(ctx, execution, verify)
+	return summary, shared.Route{}, false, err
+}
+
+// WatchRoute returns a channel closed when a new local connection generation
+// adopts workspaceID, or nil if the configured daemon port does not support watching.
+func (s *Service) WatchRoute(id public.WorkspaceID) <-chan struct{} {
+	type routeWatcher interface {
+		WatchRoute(public.WorkspaceID) <-chan struct{}
+	}
+	if w, ok := s.daemon.(routeWatcher); ok {
+		return w.WatchRoute(id)
+	}
+	return nil
+}
+
+// ProbeClientMachine returns the current online machine snapshot for workspaceID
+// under the bound member's scope without claiming a dispatch.
+func (s *Service) ProbeClientMachine(ctx context.Context, id public.WorkspaceID, access shared.ForwardAccess) (shared.Machine, error) {
+	reader, ok := s.daemon.(shared.ClientMachineReader)
+	if !ok {
+		return shared.Machine{}, public.ErrUnsupported
+	}
+	return reader.ClientMachine(ctx, id, access)
 }
 
 // InspectClientExecution reads only the original actor's execution evidence.
@@ -88,22 +127,56 @@ func (s *Service) startClient(
 	intent sessionpub.StartIntent,
 	verify func(context.Context) error,
 	claimClient func(context.Context) error,
-) error {
+) (shared.Route, bool, error) {
+	in, record, err := s.prepareClientLaunch(ctx, execution, intent)
+	if err != nil {
+		return shared.Route{}, false, err
+	}
+	boot, err := s.clientBoot(ctx, record, execution.access)
+	if err != nil {
+		return shared.Route{}, isClientOfflineBeforeClaim(err), err
+	}
+	if err = verifyClientBoot(ctx, boot, verify); err != nil {
+		return boot.Route(), false, err
+	}
+	actor := authctx.TenantAuditActor{ActorID: intent.ActorID, ActorType: string(authctx.PlaneCustomer)}
+	var claimed bool
+	trackedClaim := claimClient
+	if claimClient != nil {
+		trackedClaim = func(c context.Context) error {
+			claimed = true
+			return claimClient(c)
+		}
+	}
+	attempt, err := s.launch(ctx, in, execution.access.Scope, actor, boot, &req, trackedClaim)
+	if hasCode(err, public.CodeOutcomeUnknown) && attempt.ID == in.ExecutionID {
+		return boot.Route(), false, nil
+	}
+	// Only failures strictly before claimClient (e.g. lockRoute saw a stale boot
+	// generation in PostgreSQL) may retry on a replacement connection.
+	if err != nil && !claimed && isClientOfflineBeforeClaim(err) {
+		return boot.Route(), true, err
+	}
+	return boot.Route(), false, err
+}
+
+func (s *Service) prepareClientLaunch(ctx context.Context, execution *clientExecution, intent sessionpub.StartIntent) (LaunchInput, domain.Registration, error) {
+	var empty domain.Registration
 	if strings.TrimSpace(intent.Script) == "" || strings.TrimSpace(intent.Directory) == "" {
-		return shared.Forbidden()
+		return LaunchInput{}, empty, shared.Forbidden()
 	}
 	if err := s.requireTerminals(); err != nil {
-		return err
+		return LaunchInput{}, empty, err
 	}
 	in := LaunchInput{
 		TenantID: execution.access.Tenant, WorkspaceID: execution.workspace, ExecutionID: execution.id,
 		Script: intent.Script, Env: intent.Env, Dir: intent.Directory, DisplayName: intent.DisplayName, Run: &domain.Run{},
 	}
 	if err := in.prepare(); err != nil {
-		return err
+		return LaunchInput{}, empty, err
 	}
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return err
+		return LaunchInput{}, empty, err
 	}
 	var record domain.Registration
 	err := s.AccessTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
@@ -112,30 +185,26 @@ func (s *Service) startClient(
 		return e
 	})
 	if err != nil {
-		return err
+		return LaunchInput{}, empty, err
 	}
 	if err = in.Run.BindRegistration(record.AccessRevision); err != nil {
+		return LaunchInput{}, empty, err
+	}
+	return in, record, nil
+}
+
+func verifyClientBoot(ctx context.Context, boot Boot, verify func(context.Context) error) error {
+	if err := checkBoot(boot); err != nil {
 		return err
 	}
-	boot, err := s.clientBoot(ctx, record, execution.access)
-	if err != nil {
+	if err := verify(ctx); err != nil {
 		return err
 	}
-	if err = checkBoot(boot); err != nil {
-		return err
-	}
-	if err = verify(ctx); err != nil {
-		return err
-	}
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	actor := authctx.TenantAuditActor{ActorID: intent.ActorID, ActorType: string(authctx.PlaneCustomer)}
-	attempt, err := s.launch(ctx, in, execution.access.Scope, actor, boot, &req, claimClient)
-	if hasCode(err, public.CodeOutcomeUnknown) && attempt.ID == in.ExecutionID {
-		return nil
-	}
-	return err
+	return ctx.Err()
+}
+
+func isClientOfflineBeforeClaim(err error) bool {
+	return errors.Is(err, public.ErrWorkspaceOffline) || errors.Is(err, ErrNotConnected) || errors.Is(err, ErrNotSent)
 }
 
 // SupportsAgentShell reports whether the daemon supports single-script PTY execution.

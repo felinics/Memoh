@@ -3,6 +3,7 @@ package clientops
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"time"
 	"uuid"
@@ -16,6 +17,13 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
+type capabilityObservation struct {
+	caps     sessionpub.WorkspaceCapabilities
+	rejected shared.Route
+	access   shared.ForwardAccess
+	verify   func(context.Context) error
+}
+
 // WorkspaceCapabilities observes a binding, not a pending action. No dispatch
 // is claimed and none of the returned hints authorize a later operation.
 func (h *Handler) WorkspaceCapabilities(ctx context.Context, req sessionpub.BindingRequest) (sessionpub.WorkspaceCapabilities, error) {
@@ -25,26 +33,58 @@ func (h *Handler) WorkspaceCapabilities(ctx context.Context, req sessionpub.Bind
 		return empty, err
 	}
 	defer cancel()
+	obs, err := h.observeCapabilitiesOnce(ctx, req)
+	if !errors.Is(err, public.ErrWorkspaceOffline) || !obs.rejected.Valid() {
+		return obs.caps, err
+	}
+	// The connection was online when selected and rotated before confirmation;
+	// wait briefly for the replacement generation and re-observe once.
+	ready, waitErr := h.waitForReplacement(ctx, req.WorkspaceID, obs.access, obs.rejected, false, obs.verify)
+	if waitErr != nil {
+		return empty, waitErr
+	}
+	if !ready {
+		return empty, err
+	}
+	obs, err = h.observeCapabilitiesOnce(ctx, req)
+	return obs.caps, err
+}
+
+func (h *Handler) observeCapabilitiesOnce(ctx context.Context, req sessionpub.BindingRequest) (capabilityObservation, error) {
 	intent, check, err := h.authority.ResolveBinding(ctx, req)
 	verify, err := h.guard(intent.ActorID, check, err)
 	if err != nil {
-		return empty, err
+		return capabilityObservation{}, err
 	}
 	access := shared.ForwardAccess{Tenant: req.TenantID, Principal: intent.ActorID}
 	record, err := h.authorize(ctx, req.WorkspaceID, &access)
 	if err != nil {
-		return empty, err
+		return capabilityObservation{access: access, verify: verify}, err
 	}
 	if err = verify(ctx); err != nil {
-		return empty, err
+		return capabilityObservation{access: access, verify: verify}, err
 	}
 	target, err := h.files.ClientMachine(ctx, req.WorkspaceID, access)
 	if err != nil {
-		return empty, err
+		return capabilityObservation{access: access, verify: verify}, err
 	}
 	if target.Workspace != req.WorkspaceID || target.Tenant != req.TenantID || target.Environment.Availability != public.Online {
-		return empty, public.ErrWorkspaceOffline
+		return capabilityObservation{access: access, verify: verify}, public.ErrWorkspaceOffline
 	}
+	caps, err := h.finishCapabilities(ctx, req, intent, record, access, target, verify)
+	return capabilityObservation{caps: caps, rejected: target.Route(), access: access, verify: verify}, err
+}
+
+func (h *Handler) finishCapabilities(
+	ctx context.Context,
+	req sessionpub.BindingRequest,
+	intent sessionpub.BindingIntent,
+	record domain.Registration,
+	access shared.ForwardAccess,
+	target shared.Machine,
+	verify func(context.Context) error,
+) (sessionpub.WorkspaceCapabilities, error) {
+	var empty sessionpub.WorkspaceCapabilities
 	caps, err := h.observeContext(ctx, req.IncludeContext, intent, record, access, target, verify)
 	if err != nil {
 		return empty, err

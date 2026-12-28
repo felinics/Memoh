@@ -3,6 +3,7 @@ package clientops
 
 import (
 	"context"
+	"time"
 	"uuid"
 
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -18,12 +19,15 @@ type Handler struct {
 	ManagedAsksEnabled bool
 	// ManagedCommandsEnabled reports registration, not permission to run a command.
 	ManagedCommandsEnabled bool
-	base                   *shared.Base
-	processes              *process.Service
-	files                  filesystem.ClientLink
-	authority              sessionpub.ClientAuthority
-	lifetime               context.Context
-	stop                   context.CancelFunc
+	// ReconnectWait bounds waiting for a replacement connection generation when
+	// a tool call fails before dispatch. Zero uses defaultReconnectWait.
+	ReconnectWait time.Duration
+	base          *shared.Base
+	processes     *process.Service
+	files         filesystem.ClientLink
+	authority     sessionpub.ClientAuthority
+	lifetime      context.Context
+	stop          context.CancelFunc
 }
 
 // New binds the connector's process and file ports before accepting requests.

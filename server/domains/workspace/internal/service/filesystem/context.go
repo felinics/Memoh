@@ -54,6 +54,9 @@ func (r Request) validContextPath() bool {
 		return r.Path == "."
 	}
 	p := r.Path
+	if tail, ok := strings.CutPrefix(p, "~/"); ok {
+		return r.validUserContextPath(tail)
+	}
 	for strings.HasPrefix(p, "../") {
 		p = p[3:]
 	}
@@ -64,6 +67,26 @@ func (r Request) validContextPath() bool {
 		return r.Action == Stat || r.Action == Read && r.Limit > 0 && r.Limit <= 32769
 	}
 	return r.validSkillPath(strings.TrimPrefix(p, ".agents/"))
+}
+
+func (r Request) validUserContextPath(p string) bool {
+	if !fs.ValidPath(p) || strings.ContainsAny(p, `:\`) {
+		return false
+	}
+	root, rest, hasRest := strings.Cut(p, "/")
+	switch root {
+	case ".agents", ".memoh", ".codex":
+	default:
+		return false
+	}
+	if !hasRest {
+		return r.Action == Stat
+	}
+	switch rest {
+	case "AGENTS.md", "AGENTS.override.md":
+		return r.Action == Stat || r.Action == Read && r.Limit > 0 && r.Limit <= 32769
+	}
+	return r.validSkillPath(rest)
 }
 
 func (r Request) validSkillPath(p string) bool {

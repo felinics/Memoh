@@ -2,6 +2,7 @@ package clientops
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -25,7 +26,27 @@ func (h *Handler) ApplyPatch(ctx context.Context, call sessionpub.Invocation) (*
 	if _, err = h.authorize(ctx, call.WorkspaceID, &access); err != nil {
 		return nil, err
 	}
-	return filesystem.ApplyClientPatch(ctx, h.base, h.files, call, access, intent, verify)
+	res, rejected, offlineBeforeDispatch, err := filesystem.ApplyClientPatchAttempt(ctx, h.base, h.files, call, access, intent, verify)
+	if err == nil || !offlineBeforeDispatch {
+		return res, err
+	}
+	ready, waitErr := h.waitForReplacement(ctx, call.WorkspaceID, access, rejected, true, verify)
+	if waitErr != nil {
+		return nil, waitErr
+	}
+	if !ready {
+		return nil, err
+	}
+	intent, verify, err = h.resolvePatch(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	access = shared.ForwardAccess{Tenant: call.TenantID, Principal: intent.ActorID}
+	if _, err = h.authorize(ctx, call.WorkspaceID, &access); err != nil {
+		return nil, err
+	}
+	res, _, _, err = filesystem.ApplyClientPatchAttempt(ctx, h.base, h.files, call, access, intent, verify)
+	return res, err
 }
 
 func (h *Handler) resolvePatch(ctx context.Context, call sessionpub.Invocation) (sessionpub.PatchIntent, func(context.Context) error, error) {
@@ -68,7 +89,10 @@ func (h *Handler) CheckClientPatch(ctx context.Context, call sessionpub.Invocati
 	if err = h.authority.ClaimDispatch(ctx, call); err != nil {
 		return err
 	}
-	return check()
+	if err = check(); err != nil {
+		return errors.Join(public.ErrOutcomeUnknown, err)
+	}
+	return nil
 }
 
 func validPatchRequest(access shared.ForwardAccess, req filesystem.Request) bool {

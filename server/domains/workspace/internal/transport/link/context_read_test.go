@@ -28,10 +28,26 @@ func TestContextReadAuthoritySurvivesForwarding(t *testing.T) {
 		{files.Read, "../AGENTS.md", true},
 		{files.Read, ".agents/skills/build/SKILL.md", true},
 		{files.Read, ".agents/skills/../SKILL.md", false},
+		{files.Stat, "~/.agents", true},
+		{files.Stat, "~/.memoh", true},
+		{files.Stat, "~/.codex", true},
+		{files.Read, "~/.agents/AGENTS.md", true},
+		{files.Read, "~/.memoh/AGENTS.override.md", true},
+		{files.List, "~/.codex/skills", true},
+		{files.Read, "~/.agents/skills/build/SKILL.md", true},
+		{files.Read, "~/.agents/secret.txt", false},
+		{files.Read, "~/.ssh/id_rsa", false},
+		{files.Read, "~/.agents/../.ssh/id_rsa", false},
+		{files.Write, "~/.agents/AGENTS.md", false},
+		{files.Read, "~/.agents/skills/.hidden/SKILL.md", false},
 		{files.Read, "other.txt", false},
 		{files.Write, "AGENTS.md", false},
 	} {
-		req := files.Request{Action: tc.action, Directories: []string{"project"}, Path: tc.path, Limit: 64, AccessRevision: 3}
+		limit := int32(64)
+		if tc.action != files.Read {
+			limit = 0
+		}
+		req := files.Request{Action: tc.action, Directories: []string{"project"}, Path: tc.path, Limit: limit, AccessRevision: 3}
 		call.Payload = holderFile{Request: req, ContextRead: true}
 		wire, err := sealCall(keys, call, workspace, route)
 		if (err == nil) != tc.valid || validContextRead(call.Access, req) != tc.valid {

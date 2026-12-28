@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/cli/agentcli"
@@ -1615,16 +1616,29 @@ func TestPrefixSectionsRespectSourceAndOffer(t *testing.T) {
 		},
 	}
 	tools := []llm.ToolDefinition{{Name: "spawn_script"}, {Name: "await_event"}, {Name: "read_output"}}
-	s := step{basePrompt: "identity", tools: tools}
+	fixedTime := time.Date(2026, time.December, 28, 15, 4, 5, 0, time.UTC)
+	view.SessionName = "Release Prep <v2>"
+	s := step{
+		Owner:      &agentcore.Turn{Spec: domain.ProviderTurn{Now: func() time.Time { return fixedTime }}},
+		basePrompt: "identity",
+		tools:      tools,
+	}
 	prompt := s.renderPrefix(view)
 	rest := prompt
-	for _, marker := range []string{"<tool_cli_instructions>", "memoh tool list", "<built_in_session_runtime_instructions>", "identity", "<skills_instructions>", "path: dev:skills/check/SKILL.md", "<INSTRUCTIONS>", "Source: dev:../AGENTS.md\nroot\n", "Source: dev:AGENTS.md\nchild\n", "<environment_context>", "<cwd>dev:/repo/app</cwd>", "<interpreter>/bin/sh</interpreter>"} {
+	for _, marker := range []string{
+		"<tool_cli_instructions>", "memoh tool list", "<built_in_session_runtime_instructions>", "identity",
+		"<skills_instructions>", "path: dev:skills/check/SKILL.md",
+		"<INSTRUCTIONS>", "Source: dev:../AGENTS.md\nroot\n", "Source: dev:AGENTS.md\nchild\n",
+		"<environment_context>", "<cwd>dev:/repo/app</cwd>", "<interpreter>/bin/sh</interpreter>",
+		"<current_date>2026-12-28</current_date>", "<timezone>UTC</timezone>",
+		"<current_session>\n    <name>Release Prep &lt;v2&gt;</name>\n  </current_session>",
+	} {
 		var ok bool
 		if _, rest, ok = strings.Cut(rest, marker); !ok {
 			t.Fatalf("missing or misplaced %q", marker)
 		}
 	}
-	for _, tag := range []string{"</skills_instructions>", "</INSTRUCTIONS>", "<environment_context>"} {
+	for _, tag := range []string{"</skills_instructions>", "</INSTRUCTIONS>", "<environment_context>", "<current_session>"} {
 		if strings.Count(prompt, tag) != 1 {
 			t.Fatalf("document text crossed section boundary %q", tag)
 		}
@@ -1642,7 +1656,10 @@ func TestPrefixSectionsRespectSourceAndOffer(t *testing.T) {
 			t.Fatalf("prefix must not contain misleading or overly restrictive phrase %q: %q", forbidden, prompt)
 		}
 	}
-	s.Owner = &agentcore.Turn{Spec: domain.ProviderTurn{AcceptNewDynamicWaits: func() bool { return false }}}
+	s.Owner = &agentcore.Turn{Spec: domain.ProviderTurn{
+		AcceptNewDynamicWaits: func() bool { return false },
+		Now:                   func() time.Time { return fixedTime },
+	}}
 	timerOnly := s.renderPrefix(view)
 	if !strings.Contains(timerOnly, "await_event(message, timeout)") || !strings.Contains(timerOnly, "await_event(execution_id)") || !strings.Contains(timerOnly, "Omit events.") || timerOnly == prompt {
 		t.Fatal("disabled dynamic events must preserve timer and execution waits")
@@ -1651,6 +1668,27 @@ func TestPrefixSectionsRespectSourceAndOffer(t *testing.T) {
 	textOnly := s.renderPrefix(view)
 	if strings.Contains(textOnly, "memoh tool") || strings.Contains(textOnly, "SKILL.md") || strings.Contains(textOnly, "/bin/sh") || !strings.Contains(textOnly, "Source: dev:AGENTS.md") {
 		t.Fatal("text-only request lost project instructions or advertised an unavailable tool")
+	}
+
+	unbound := s.renderPrefix(domain.AgentContextPrefix{SessionName: "Solo"})
+	if !strings.Contains(unbound, "<environment_context>") ||
+		!strings.Contains(unbound, "<current_date>2026-12-28</current_date>") ||
+		!strings.Contains(unbound, "<timezone>UTC</timezone>") ||
+		!strings.Contains(unbound, "<current_session>\n    <name>Solo</name>\n  </current_session>") ||
+		strings.Contains(unbound, "<cwd>") {
+		t.Fatalf("unbound environment_context unexpected: %q", unbound)
+	}
+	unnamed := s.renderPrefix(domain.AgentContextPrefix{})
+	if strings.Contains(unnamed, "<current_session>") {
+		t.Fatalf("empty session name must omit current_session: %q", unnamed)
+	}
+	nextDay := step{
+		Owner:      &agentcore.Turn{Spec: domain.ProviderTurn{Now: func() time.Time { return fixedTime.Add(24 * time.Hour) }}},
+		basePrompt: "identity",
+		tools:      tools,
+	}
+	if prefixDigest(prompt, tools) == prefixDigest(nextDay.renderPrefix(view), tools) {
+		t.Fatal("prefixDigest must change when current_date changes")
 	}
 }
 
