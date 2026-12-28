@@ -308,3 +308,27 @@ func TestToolRejectsUntrustedInputWithoutEcho(t *testing.T) {
 		t.Fatal("a rejected request affected the next command")
 	}
 }
+
+func TestManagedHintsDoNotRestrictRegularShellCommands(t *testing.T) {
+	t.Parallel()
+	for _, canAsk := range []bool{false, true} {
+		hint := toolcli.ManagedHint(canAsk)
+		if !strings.Contains(hint, "memoh tool list") || !strings.Contains(hint, "memoh tool help") || !strings.Contains(hint, "also available") {
+			t.Fatalf("ManagedHint(%t) missing managed CLI framing: %q", canAsk, hint)
+		}
+		if strings.Contains(hint, "memoh ask create") != canAsk {
+			t.Fatalf("ManagedHint(%t) ask guidance mismatch: %q", canAsk, hint)
+		}
+		for _, forbidden := range []string{"Use only listed commands", "discover supported commands", "Only if ask is listed"} {
+			if strings.Contains(hint, forbidden) {
+				t.Fatalf("ManagedHint(%t) must not contain misleading phrase %q: %q", canAsk, forbidden, hint)
+			}
+		}
+	}
+	if !strings.Contains(toolcli.AskHint, "memoh ask create") || !strings.Contains(toolcli.AskHint, "memoh ask --help") || !strings.Contains(toolcli.AskHint, "memoh tool help ask") {
+		t.Fatalf("AskHint missing expected ask guidance: %q", toolcli.AskHint)
+	}
+	if strings.Contains(toolcli.AskHint, "Only if memoh tool list") {
+		t.Fatalf("AskHint must not include redundant conditional gating: %q", toolcli.AskHint)
+	}
+}

@@ -23,7 +23,7 @@ type patchReport struct {
 func patchTool() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        string(domain.PendingCallKindApplyPatch),
-		Description: fmt.Sprintf(`Apply one patch relative to the selected workspace directory. The decoded patch must contain at most %d UTF-8 bytes and no NUL. Start with *** Begin Patch and end with *** End Patch, each on its own line. Use *** Add File: path with + lines, *** Delete File: path, or *** Update File: path with optional *** Move to: path and change chunks (the first chunk may omit @@; later chunks start with @@ or @@ context, and may end with *** End of File). Prefix context with a space (or leave a blank line), removals with - and additions with +. Chunks match sequentially with whitespace and Unicode punctuation fallback while preserving untouched context lines and line endings. Check each change in order; never retry an uncertain or partial edit.`, patch.MaxInputBytes),
+		Description: fmt.Sprintf(`Use the apply_patch tool to edit files relative to the bound workspace directory (at most %d UTF-8 bytes, no NUL). Start with *** Begin Patch and end with *** End Patch, each on its own line. Use *** Add File: path with + lines, *** Delete File: path, or *** Update File: path with optional *** Move to: path and change chunks (the first chunk may omit @@; later chunks start with @@ or @@ context, and may end with *** End of File). Prefix context with a space (or leave a blank line), removals with - and additions with +. Check each change result before continuing.`, patch.MaxInputBytes),
 		Parameters: jsontext.Value(`{
 			"type":"object","properties":{"patch":{"type":"string","minLength":1}},
 			"required":["patch"],"additionalProperties":false

@@ -20,7 +20,7 @@ const eventAwaitProperties = `"events":{
 func eventAwaitTool() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        domain.AwaitEventToolName,
-		Description: "Pause the turn to wait for one or more authorized canonical events or until timeout seconds elapse. Returns the observed event payload, a timeout notice, or an interruption if the user replies.",
+		Description: "Use `await_event(message, timeout, events?)` to suspend pending work until any listed event, user input, or `timeout` in whole seconds arrives. Pass known canonical event IDs in `events`, or omit `events` for a pure timed delay or recheck.",
 		Parameters: jsontext.Value(`{
 				"type":"object",
 				"properties":{` + eventAwaitProperties + `},

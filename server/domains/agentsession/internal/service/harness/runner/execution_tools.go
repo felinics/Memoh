@@ -79,7 +79,7 @@ func executionTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 					"offset":{"type":"integer","minimum":0,"maximum":9223372036854775807,"default":0}`
 	var tools []llm.ToolDefinition
 	if caps.CanStart && caps.CanInspect && caps.CanReadOutput {
-		description := "Run a script once in a single PTY in the selected workspace and directory. Wait up to yield_time_ms milliseconds (default " + defaultStart + ", maximum " + maxStart + ", 0 returns immediately), then return status and available output. The wait does not stop the process. Never repeat a script to recover its result."
+		description := "Starts a shell command or script in a PTY in the bound workspace directory and assigns an `execution_id`. Waits up to `yield_time_ms` milliseconds (default " + defaultStart + ", maximum " + maxStart + ", 0 returns immediately) before returning status and available output without stopping the process."
 		if caps.CLI {
 			description += " " + toolcli.ManagedHint(caps.CanAsk)
 		}
@@ -101,7 +101,7 @@ func executionTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 	if caps.CanInspect && caps.CanReadOutput {
 		tools = append(tools, llm.ToolDefinition{
 			Name:        string(domain.PendingCallKindAwaitEvent),
-			Description: "Wait asynchronously in one of two mutually exclusive forms. For an event or timer wait, pass message, timeout in whole seconds, and optional canonical events. For an execution started in this session and workspace, pass execution_id with optional offset and yield_time_ms (default " + defaultWait + ", maximum " + maxWait + ") to return status and available output without stopping or restarting the process.",
+			Description: "Wait asynchronously in one of two mutually exclusive forms: (1) event or timer wait with `message`, `timeout` in whole seconds, and optional `events`; or (2) workspace execution wait with `execution_id`, optional `offset`, and `yield_time_ms` (default " + defaultWait + ", maximum " + maxWait + ") to return status and available output without stopping the process.",
 			Parameters: jsontext.Value(`{
 				"type":"object",
 				"properties":{
@@ -116,7 +116,7 @@ func executionTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 	if caps.CanReadOutput {
 		tools = append(tools, llm.ToolDefinition{
 			Name:        string(domain.PendingCallKindReadOutput),
-			Description: "Read available terminal output immediately for an execution started in this session and workspace. Pass next_offset as offset to continue. A returned offset larger than requested indicates a gap. Data is UTF-8 unless marked base64. Empty data need not mean EOF. Lost or unavailable output does not prove exit. Never starts or waits for a command.",
+			Description: "Read available PTY output immediately for an `execution_id` started in this session. Pass `next_offset` as `offset` to continue; a returned `offset` larger than requested indicates a gap. `data` is UTF-8 unless `encoding` is `base64`.",
 			Parameters: jsontext.Value(`{
 				"type":"object","properties":{` + readProperties + `},
 				"required":["execution_id"],"additionalProperties":false
@@ -131,7 +131,7 @@ func executionControlTools(caps public.WorkspaceCapabilities, executionProperty 
 	if caps.CanWriteStdin {
 		tools = append(tools, llm.ToolDefinition{
 			Name:        string(domain.PendingCallKindWriteStdin),
-			Description: "Write verbatim UTF-8 input once to an active execution started in this session and workspace. No newline is appended. Do not retry an unknown write outcome.",
+			Description: "Write verbatim UTF-8 input to a running `execution_id` started in this session without appending a newline.",
 			Parameters: jsontext.Value(`{
 				"type":"object","properties":{` + executionProperty + `,"data":{"type":"string","minLength":1}},
 				"required":["execution_id","data"],"additionalProperties":false
@@ -141,7 +141,7 @@ func executionControlTools(caps public.WorkspaceCapabilities, executionProperty 
 	if caps.CanStop && caps.CanInspect {
 		tools = append(tools, llm.ToolDefinition{
 			Name:        string(domain.PendingCallKindStopExecution),
-			Description: "Request a stop once for an execution started in this session and workspace. Returns status without waiting or reading output. Does not confirm termination. Do not retry an unconfirmed stop.",
+			Description: "Request a stop for a running `execution_id` started in this session and return its current status without waiting or reading output.",
 			Parameters: jsontext.Value(`{
 				"type":"object","properties":{` + executionProperty + `},
 				"required":["execution_id"],"additionalProperties":false

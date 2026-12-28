@@ -302,11 +302,11 @@ func ManagedUsage(canAsk bool, access ...agentcli.Access) string {
 	return usage + agentcli.Usage(d.access)
 }
 
-// ManagedHint directs a terminal user to the actual negotiated command set.
+// ManagedHint describes the optional managed memoh CLI available alongside regular shell commands.
 func ManagedHint(canAsk bool) string {
-	hint := "Use memoh tool list to discover supported commands and memoh tool help for usage."
+	hint := "The managed `memoh` CLI is also available in this shell (run `memoh tool list` or `memoh tool help` for available `memoh` subcommands)."
 	if canAsk {
-		hint += " Only if ask is listed, use memoh ask create to ask the user in this session."
+		hint += " Use `memoh ask create` to ask the user in this session."
 	}
 	return hint
 }

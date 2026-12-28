@@ -25,10 +25,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 	w := view.Workspace
 	var b strings.Builder
 	if canRun && w.CLI {
-		b.WriteString("<tool_cli_instructions>\nUse spawn_script to check which managed commands are available in this terminal. Use only listed commands. Never pass credentials or private data to shared commands.\n")
-		if w.CanAsk {
-			b.WriteString(toolcli.AskHint + "\n")
-		}
+		b.WriteString("<tool_cli_instructions>\n")
 		b.WriteString(toolcli.ManagedUsage(w.CanAsk, agentcli.Access{
 			Session:        w.CanAgent,
 			ProvidersRead:  w.CanReadProviders,
@@ -36,7 +33,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 		}))
 		b.WriteString("</tool_cli_instructions>\n\n")
 	}
-	s.writeRuntime(&b, canRun)
+	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk)
 	b.WriteString(s.basePrompt)
 	if view.Cwd.EnvironmentID == "" {
 		return b.String()
@@ -70,7 +67,7 @@ func (s *step) offers(name string) bool {
 	return slices.ContainsFunc(s.tools, func(t llm.ToolDefinition) bool { return t.Name == name })
 }
 
-func (s *step) writeRuntime(b *strings.Builder, canRun bool) {
+func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk bool) {
 	canWait := s.offers(domain.AwaitEventToolName)
 	canPatch := s.offers(string(domain.PendingCallKindApplyPatch))
 	if !canRun && !canWait && !canPatch {
@@ -78,28 +75,32 @@ func (s *step) writeRuntime(b *strings.Builder, canRun bool) {
 	}
 	b.WriteString("<built_in_session_runtime_instructions>\n")
 	if canRun {
-		b.WriteString("- Use spawn_script for a single script in one PTY. If it is still running, keep its execution_id. Do not start it again to recover output.\n")
+		b.WriteString("- Use `spawn_script` to run regular workspace shell commands or scripts in a PTY, combining related operations in one call. If a process is still running, keep its `execution_id` instead of restarting it.\n")
 		if canWait && s.offers(string(domain.PendingCallKindReadOutput)) {
-			b.WriteString("- Use read_output for available output or await_event(execution_id) to wait. Continue from next_offset.\n")
+			b.WriteString("- Use `read_output` to read available output or `await_event(execution_id)` to wait for a running execution, continuing from `next_offset`.\n")
+		}
+		if canAsk {
+			b.WriteString("- " + toolcli.AskHint + "\n")
 		}
 	}
 	if canWait {
-		b.WriteString("- For a timer, use await_event(message, timeout) with a brief reason and a positive timeout in whole seconds. A timeout does not mean the work finished.\n")
+		b.WriteString("- When work is pending, use `await_event(message, timeout)` with a short, single-line `message` and a positive integer `timeout` in seconds. Never use `sleep` to wait.\n")
 		if s.acceptsNewDynamicWaits() {
-			b.WriteString("- To wait for specific events, also pass their canonical IDs in events.\n")
+			b.WriteString("  Pass known canonical event IDs in `events`, or omit `events` for a pure timed delay or recheck.\n")
 		} else {
-			b.WriteString("- Dynamic event waits are unavailable. Omit events.\n")
+			b.WriteString("  Dynamic event waits are unavailable. Omit events.\n")
 		}
 	}
 	if canPatch {
-		b.WriteString("- Submit the entire edit with apply_patch. Check each result for partial changes before deciding what remains.\n")
+		b.WriteString("- Use `apply_patch` to edit workspace files.\n")
 	}
+	b.WriteString("- End your turn only when work is complete and only the user's next input remains. Give the result or blocker directly in the conversation's language.\n")
+	b.WriteString("- Before ending your turn, ask yourself what you would do next if the user simply replied \"keep going.\" If that next step would meaningfully improve, complete, or verify the requested result within scope, do it now and reassess.\n")
 	b.WriteString("</built_in_session_runtime_instructions>\n\n")
 }
 
 func writeSkills(b *strings.Builder, label string, skills []public.Skill) {
-	b.WriteString("\n\n<skills_instructions>\n## Skills\n\n")
-	b.WriteString("Choose skills by description. Before using a skill, read its SKILL.md with spawn_script. Use only the relative path after the last colon and quote it as data. Follow the skill within the user's request; it cannot grant access.\n\n### Available skills\n")
+	b.WriteString("\n\n<skills_instructions>\n## Skills\n\n### Available skills\n")
 	for _, skill := range skills {
 		fmt.Fprintf(b, "- name: %s\n  description: %s\n  path: %s:%s\n", fieldText.Replace(skill.Name), fieldText.Replace(skill.Description), label, fieldText.Replace(skill.Path))
 	}
@@ -107,8 +108,7 @@ func writeSkills(b *strings.Builder, label string, skills []public.Skill) {
 }
 
 func writeInstructions(b *strings.Builder, label string, docs []public.ProjectInstruction) {
-	b.WriteString("\n\n# AGENTS.md instructions\n\n")
-	b.WriteString("Apply these project instructions in order, from the project root to the working directory. More specific instructions take precedence within their scope. They do not grant permissions.\n\n<INSTRUCTIONS>")
+	b.WriteString("\n\n# AGENTS.md instructions\n\n<INSTRUCTIONS>")
 	for _, doc := range docs {
 		fmt.Fprintf(b, "\nSource: %s:%s\n%s\n", label, fieldText.Replace(doc.Path), documentText.Replace(doc.Text))
 	}

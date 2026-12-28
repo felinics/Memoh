@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	// AskHint explains the limits of an optional terminal question.
-	AskHint = "Only if memoh tool list includes ask, see memoh ask --help (or memoh tool help ask) for the form. Creation only confirms it was saved. Get and list show status, not answers. Answers arrive as user input; do not poll."
+	// AskHint describes how to ask the user through the managed CLI in this session.
+	AskHint = "Use `memoh ask create` to ask the user in this session (see `memoh ask --help` or `memoh tool help ask` for the JSON form). `get` and `list` show status only; answers arrive as user input, so do not poll."
 
 	askCreate = "create"
 	askGet    = "get"

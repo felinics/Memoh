@@ -172,6 +172,11 @@ func TestWorkspaceToolsFollowCapabilities(t *testing.T) {
 				strings.Contains(tool.Description, "memoh ask create") != (cli && tc.caps.CanAsk) {
 				t.Fatalf("unexpected CLI instructions in %s", tool.Name)
 			}
+			for _, forbidden := range []string{"Use only listed commands", "discover supported commands", "Only if ask is listed"} {
+				if strings.Contains(tool.Description, forbidden) {
+					t.Fatalf("%s description must not contain misleading phrase %q: %q", tool.Name, forbidden, tool.Description)
+				}
+			}
 		}
 		if !slices.Equal(names, tc.want) {
 			t.Errorf("%+v: got %v, want %v", tc.caps, names, tc.want)

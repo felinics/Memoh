@@ -1629,6 +1629,19 @@ func TestPrefixSectionsRespectSourceAndOffer(t *testing.T) {
 			t.Fatalf("document text crossed section boundary %q", tag)
 		}
 	}
+	if !strings.Contains(prompt, "regular workspace shell commands") || !strings.Contains(prompt, "End your turn only when work is complete") {
+		t.Fatalf("runtime instructions missing shell or turn completion guidance: %q", prompt)
+	}
+	for _, forbidden := range []string{
+		"Use only listed commands",
+		"Never pass credentials or private data to shared commands",
+		"it cannot grant access",
+		"They do not grant permissions",
+	} {
+		if strings.Contains(prompt, forbidden) {
+			t.Fatalf("prefix must not contain misleading or overly restrictive phrase %q: %q", forbidden, prompt)
+		}
+	}
 	s.Owner = &agentcore.Turn{Spec: domain.ProviderTurn{AcceptNewDynamicWaits: func() bool { return false }}}
 	timerOnly := s.renderPrefix(view)
 	if !strings.Contains(timerOnly, "await_event(message, timeout)") || !strings.Contains(timerOnly, "await_event(execution_id)") || !strings.Contains(timerOnly, "Omit events.") || timerOnly == prompt {
