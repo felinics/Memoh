@@ -388,6 +388,17 @@ test("blocks raw testing.Short() skips in server/domains/**", () => {
   );
 });
 
+test("event migration setup uses exact standalone paths", () => {
+  for (const file of [
+    "server/db/agentevents/migrationlint.json",
+    "server/db/agentevents/roles/init-roles.sql",
+    "deploy/postgres/init-agent-events-roles.sh",
+  ]) {
+    const diff = [file, `oss/${file}`, `${file}.bak`].map((name) => makeDiff(name, ["changed"])).join("\n");
+    assert.deepEqual(analyzeDiff(diff).highlights.highRiskFiles, [file]);
+  }
+});
+
 test("highlights touched OSS high-risk paths and excludes guard script/test and markdown docs", () => {
   const diff = [
     makeDiff(".github/scripts/pr-diff-guard.test.mjs", [
@@ -398,6 +409,7 @@ test("highlights touched OSS high-risk paths and excludes guard script/test and 
       'Never add bare `//nolint` or `t.Skip("flaky")`.',
     ]),
     makeDiff("server/db/migrations/20261205000001_iam_idx.sql", ["-- migration"]),
+    makeDiff("server/db/agentevents/migrations/0001_init.sql", ["-- migration"]),
     makeDiff("server/domains/iam/service.go", ["// clean change"]),
     makeDiff("server/policy/boundaries.go", ["// policy update"]),
     makeDiff(".github/workflows/ci.yml", ["# ci update"]),
@@ -409,6 +421,7 @@ test("highlights touched OSS high-risk paths and excludes guard script/test and 
   assert.deepEqual(result.highlights.highRiskFiles, [
     ".github/workflows/ci.yml",
     ".golangci.yml",
+    "server/db/agentevents/migrations/0001_init.sql",
     "server/db/migrations/20261205000001_iam_idx.sql",
     "server/domains/iam/service.go",
     "server/policy/boundaries.go",

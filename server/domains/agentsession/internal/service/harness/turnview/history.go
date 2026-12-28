@@ -4,6 +4,7 @@ package turnview
 import (
 	"context"
 	"strings"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -18,7 +19,7 @@ func AnchorContent(record domain.CommitRecord) op.ItemContent {
 	switch p := record.Payload.(type) {
 	case domain.UserMessagePayload:
 		if text := messageText(p.Parts); text != "" {
-			return op.UserMessage{MessageID: record.SourceEventID, Text: text}
+			return op.UserMessage{MessageID: CustomerMessageID(record.SourceEventID), Text: text}
 		}
 	case domain.AssistantCommentaryPayload:
 		if text := messageText(p.Parts); text != "" {
@@ -84,7 +85,25 @@ func FailureOutcome(failure domain.CompletedFailurePayload) op.Outcome {
 }
 
 func VisibleCall(call domain.PendingToolCall) op.Tool {
-	return op.Tool{InstanceID: call.InstanceID, Name: call.Name, ArgumentsJSON: string(call.Arguments)}
+	out := op.Tool{
+		InstanceID:    call.InstanceID,
+		Name:          call.Name,
+		ArgumentsJSON: string(call.Arguments),
+	}
+	if call.IsAwaitCall() && call.TimeoutAt != nil && !call.TimeoutAt.IsZero() {
+		deadline := call.TimeoutAt.UTC()
+		out.TimeoutAt = &deadline
+	}
+	return out
+}
+
+// VisibleSettledCall projects a completed tool call without transient pending timeout metadata.
+func VisibleSettledCall(call domain.PendingToolCall, result domain.ToolResult) op.Tool {
+	out := VisibleCall(call)
+	out.TimeoutAt = nil
+	out.ResultJSON = string(result.Output)
+	out.IsError = result.IsError
+	return out
 }
 
 // ErrorCode classifies immediate and recovered outcomes alike, without
@@ -114,6 +133,15 @@ func ErrorCode(outcome op.Outcome) string {
 	default:
 		return "agentcore.turn_failed"
 	}
+}
+
+// CustomerMessageID returns value normalized as a canonical non-nil customer UUID,
+// or an empty string for internal prefixed control or owner identifiers.
+func CustomerMessageID(value string) string {
+	if id, err := uuid.Parse(value); err == nil && id != uuid.Nil() {
+		return id.String()
+	}
+	return ""
 }
 
 func messageText(parts []domain.MessagePart) string {

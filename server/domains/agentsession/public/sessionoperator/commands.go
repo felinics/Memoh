@@ -37,6 +37,14 @@ type Settlement struct {
 	CompletedTurnClock *int64
 }
 
+// TurnTarget identifies one parked or active turn by history revision and turn clock.
+type TurnTarget struct {
+	// RevertClock pins the expected history revision.
+	RevertClock int64
+	// TurnClock identifies the target parked or active turn clock.
+	TurnClock int64
+}
+
 // Command is a non-nil pointer to one of the supported actions.
 type Command interface{ command() }
 

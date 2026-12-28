@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
@@ -123,6 +124,24 @@ func (h *ChatHandler) StopTurn(
 		return nil, err
 	}
 	setNoStore(ctx)
+	hasMessage := req.GetMessageId() != ""
+	hasTarget := req.GetTargetTurn() != nil
+	if hasMessage && hasTarget {
+		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid stop request", "target_turn", apperr.ViolationConflict, "specify either message_id or target_turn, not both")
+	}
+	if !hasMessage && !hasTarget {
+		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid stop request", "message_id", apperr.ViolationRequired, "specify either message_id or target_turn")
+	}
+	if hasTarget {
+		target := sessionoperator.TurnTarget{
+			RevertClock: req.GetTargetTurn().GetRevertClock(),
+			TurnClock:   req.GetTargetTurn().GetTurnClock(),
+		}
+		if err := h.svc.StopTurnTarget(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), target, req.FailureMessage); err != nil {
+			return nil, err
+		}
+		return &agentsessionv1.StopTurnResponse{}, nil
+	}
 	if err := h.svc.StopTurn(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetMessageId(), req.FailureMessage); err != nil {
 		return nil, err
 	}
@@ -388,11 +407,15 @@ func toChatOutcome(outcome sessionoperator.Outcome) agentsessionv1.ChatOutcome {
 }
 
 func toChatTool(call sessionoperator.Tool) *agentsessionv1.ChatTool {
-	return &agentsessionv1.ChatTool{
+	out := &agentsessionv1.ChatTool{
 		InstanceId:    call.InstanceID,
 		Name:          call.Name,
 		ArgumentsJson: call.ArgumentsJSON,
 		ResultJson:    call.ResultJSON,
 		IsError:       call.IsError,
 	}
+	if call.TimeoutAt != nil && !call.TimeoutAt.IsZero() {
+		out.TimeoutAt = timestamppb.New(call.TimeoutAt.UTC())
+	}
+	return out
 }

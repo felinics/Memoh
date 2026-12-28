@@ -50,6 +50,9 @@ type ProviderTurn struct {
 	LoadPrefix func(context.Context, *WorkspaceCwd) (string, error)
 	// ResolveMedia resolves storage keys in one tenant-scoped batch to data or public URLs.
 	ResolveMedia func(context.Context, uuid.UUID, []string) (map[string]string, error)
+	// AcceptNewDynamicWaits optionally reports whether newly issued dynamic await_event calls
+	// should be admitted into PendingCallKindAwaitEvent at commit time. Nil defaults to true.
+	AcceptNewDynamicWaits func() bool
 	// BeforeModelDispatch checks ownership, cancellation and pending controls
 	// before each inference attempt, including retries and replay.
 	BeforeModelDispatch func(context.Context) error

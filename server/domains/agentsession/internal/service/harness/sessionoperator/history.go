@@ -40,7 +40,7 @@ func validate(req op.ConversationRequest) error {
 	// Only user inputs have bare UUID source keys. Controls and internal
 	// deliveries use separate, prefixed namespaces.
 	for _, id := range req.CheckMessageIDs {
-		if id == "" || observedMessageID(id) != id {
+		if id == "" || turnview.CustomerMessageID(id) != id {
 			return turncontrol.Invalid("check_message_ids", apperr.ViolationInvalidFormat, "expected canonical message UUIDs")
 		}
 	}
@@ -81,7 +81,7 @@ func (s *Operator) readPage(ctx context.Context, r db.Reader, session domain.Ses
 		return page, nil
 	}
 	addWork(&page, index.TrailingWork)
-	if session.TurnOpen {
+	if session.TurnOpen || len(calls) > 0 {
 		for _, call := range calls {
 			page.Items = append(page.Items, op.Item{Content: turnview.VisibleCall(call)})
 		}

@@ -31,8 +31,6 @@ const (
 	previewReasoning
 )
 
-var errParked = errors.New("chat: turn parked awaiting external event")
-
 type recordedStateSource interface {
 	ConsumeRecordedState() (int64, domain.AgentState, bool)
 }
@@ -71,14 +69,15 @@ func nextEligibleControl(state domain.AgentState, controls []store.TurnControl) 
 	idx, eligible := 0, false
 	deferMessages := state.Stage == domain.StateStageToolPending
 	for i, c := range controls {
-		in, system, err := turncontrol.DecodeTurnControl(c)
+		in, _, err := turncontrol.DecodeTurnControl(c)
 		if err != nil {
 			return i, true, err
 		}
 		if deferMessages && in.Text != "" {
 			continue
 		}
-		if i == 0 || deferMessages && (system || in.Command.Kind == turncontrol.CommandResume) {
+		resume := in.System != nil && in.System.RecoveryResume != nil || in.Command != nil && in.Command.Kind == turncontrol.CommandResume
+		if i == 0 || deferMessages && resume {
 			idx, eligible = i, true
 		}
 		deferMessages = false
@@ -104,11 +103,10 @@ func (t *turn) drive(ctx context.Context, machine domain.AgentStateMachine) erro
 		if handled {
 			continue
 		}
+		// Always check terminal completion before AwaitPending parking so terminal
+		// states never enter the wait parking path.
 		if turncontrol.Completed(state) {
 			return nil
-		}
-		if state.CanPark(true) {
-			return errParked
 		}
 		t.completedSuccessAt = 0
 		if err = t.driveStep(ctx, machine, view, state); err != nil {
@@ -119,6 +117,28 @@ func (t *turn) drive(ctx context.Context, machine domain.AgentStateMachine) erro
 		}
 	}
 	return ctx.Err()
+}
+
+func isParkableAwaitState(state domain.AgentState) bool {
+	return state.Stage == domain.StateStageAwaitPending && len(state.PendingCalls) > 0 && !state.HasImmediateOutcome()
+}
+
+func (t *turn) advanceAwaitPending(ctx context.Context, calls []domain.PendingToolCall) error {
+	if err := t.checkToolBudget(1); err != nil {
+		return err
+	}
+	decisions, err := t.resolveAwaits(ctx, calls, nil, -1)
+	if err != nil {
+		return handoff{err}
+	}
+	if len(decisions) == 0 {
+		t.armedWaits = calls
+		return errParked
+	}
+	if err = t.setPhase(ctx, "executing"); err != nil {
+		return err
+	}
+	return t.settleActiveAwaits(ctx, calls, decisions)
 }
 
 func (t *turn) driveControlOrRecovery(
@@ -180,10 +200,8 @@ func (t *turn) driveStep(
 		}
 		return stepErr
 	}
-	if !t.closedInStep && t.turns != nil {
-		if notifyErr := t.turns.Notify(ctx, t.lease); notifyErr != nil {
-			return handoff{notifyErr}
-		}
+	if !t.closedInStep {
+		return t.notifyProgress(ctx)
 	}
 	return nil
 }
@@ -272,13 +290,8 @@ func (t *turn) step(ctx context.Context, machine domain.AgentStateMachine, state
 		if t.requestsSinceBudgetAnchor >= t.requestLimit() {
 			return apperr.New(apperr.KindResourceExhausted, public.CodeRequestLimit, "model request limit reached for this turn")
 		}
-		if t.turns != nil {
-			if err := t.turns.SetPhase(ctx, t.lease, "streaming"); err != nil {
-				if errors.Is(err, context.Canceled) {
-					return err
-				}
-				return handoff{err}
-			}
+		if err := t.setPhase(ctx, "streaming"); err != nil {
+			return err
 		}
 		nextIndex := t.requestIndex + 1
 		if err := streamReplyBatch(ctx, machine, nextIndex, t.emit); err != nil {
@@ -287,19 +300,19 @@ func (t *turn) step(ctx context.Context, machine domain.AgentStateMachine, state
 		t.requestIndex = nextIndex
 		t.requestsSinceBudgetAnchor++
 		return nil
+	case isParkableAwaitState(state):
+		if inv, ok := machine.(cacheInvalidator); ok {
+			inv.InvalidateCache()
+		}
+		return t.advanceAwaitPending(ctx, state.PendingCalls)
 	case state.Stage == domain.StateStageToolPending || state.Stage == domain.StateStageAwaitPending:
-		if t.callsSinceBudgetAnchor >= t.callLimit() {
-			return apperr.New(apperr.KindResourceExhausted, public.CodeToolLimit, "tool call limit reached for this turn")
+		if err := t.checkToolBudget(1); err != nil {
+			return err
 		}
-		if t.turns != nil {
-			if err := t.turns.SetPhase(ctx, t.lease, "executing"); err != nil {
-				if errors.Is(err, context.Canceled) {
-					return err
-				}
-				return handoff{err}
-			}
+		if err := t.setPhase(ctx, "executing"); err != nil {
+			return err
 		}
-		return t.settleTools(ctx, machine, state, t.callLimit()-t.callsSinceBudgetAnchor)
+		return t.settleTools(ctx, machine, state, t.remainingCalls())
 	default:
 		return fmt.Errorf("chat: cannot advance turn from %q", state.Stage)
 	}
@@ -505,8 +518,7 @@ func (t *turn) settleToolBatch(ctx context.Context, batcher batchToolCompleter, 
 	t.callsSinceBudgetAnchor += int64(len(calls))
 	resultEvents := make([]op.Event, len(calls))
 	for i, st := range settlements {
-		visible := turnview.VisibleCall(st.ExpectedCall)
-		visible.ResultJSON, visible.IsError = string(st.Result.Output), st.Result.IsError
+		visible := turnview.VisibleSettledCall(st.ExpectedCall, st.Result)
 		resultEvents[i] = op.Event{RequestIndex: reqIdx, CommitIndex: index, Content: visible}
 	}
 	return t.emit(ctx, resultEvents...)
@@ -535,8 +547,10 @@ func (t *turn) settleNextTool(ctx context.Context, machine domain.AgentStateMach
 	if err != nil {
 		return err
 	}
-	visible := turnview.VisibleCall(call)
-	visible.ResultJSON, visible.IsError = string(result.Output), result.IsError
+	if call.IsAwaitCall() {
+		t.deleteWaitListeners(ctx, call)
+	}
+	visible := turnview.VisibleSettledCall(call, result)
 	return t.emit(ctx, op.Event{RequestIndex: reqIdx, CommitIndex: index, Content: visible})
 }
 
@@ -557,7 +571,7 @@ func nextPendingToolToExecute(state domain.AgentState) (domain.PendingToolCall, 
 			return call, true
 		}
 	}
-	return state.PendingCalls[0], true
+	return domain.PendingToolCall{}, false
 }
 
 func (t *turn) emit(ctx context.Context, events ...op.Event) error {

@@ -1,6 +1,7 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   AgentChatService,
+  ChatOutcome,
   ConversationStateSchema,
   MemohApiError,
   ObservedSettingsSchema,
@@ -866,3 +867,77 @@ it.each(['missing', 'failed'])('keeps manual recovery across a model choice afte
   expect(turn.draft).toBe('original');
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+const parked = { revertClock: 1n, turnClock: 5n, turnOpen: false, stage: 'await_pending' };
+const continuing = { revertClock: 2n, turnClock: 7n, turnOpen: true, stage: 'tool_completed', phase: 'running' };
+
+it('wait projection: a completed watch releases the message but retains the parked tool', async () => {
+  const tool = { instanceId: 'wait-1', name: 'await_event', argumentsJson: '{"timeout":60}' };
+  const submit = vi.spyOn(chatClient, 'submitControl');
+  const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: { ...open, revertClock: 1n } }));
+  vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+    read.mockResolvedValue(page({ state: parked, items: [{ content: { case: 'tool', value: tool } }] }));
+    yield create(frame, { event: { case: 'completedTurnClock', value: parked.turnClock } });
+  });
+  const result = composer();
+  await waitFor(() => expect(result.current.turn).toMatchObject({ waitingTurn: true, live: null, busy: false }));
+  expect(result.current.turn.items).toMatchObject([{ content: { case: 'tool', value: tool } }]);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+const waitProjections = [
+  { state: parked, kind: 'waiting', busy: false, stoppable: true },
+  { state: { ...continuing, stage: 'await_pending' }, kind: 'system', busy: true, stoppable: true },
+  { state: { ...continuing, phase: '' }, kind: 'unknown', busy: true, stoppable: false },
+  { state: { ...parked, stage: 'tool_completed' }, kind: 'idle', busy: false, stoppable: false },
+  { state: { ...parked, outcome: ChatOutcome.SUCCESS }, kind: 'settled', busy: false, stoppable: false },
+  { state: { ...parked, turnClock: 0n }, kind: 'uninitialized', busy: true, stoppable: false },
+] as const;
+
+it.each(waitProjections)(
+  'wait projection: $kind has one classification and no message owner',
+  async ({ state, kind, busy, stoppable }) => {
+    vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state }));
+    const watch = vi.spyOn(chatClient, 'watchTurn');
+    const result = composer();
+    await waitFor(() => expect(result.current.turn.history.isSuccess).toBe(true));
+    expect(result.current.turn).toMatchObject({
+      waitingTurn: kind === 'waiting',
+      systemTurn: kind === 'system',
+      unknownTurn: kind === 'unknown',
+      live: null,
+      busy,
+    });
+    expect(!!result.current.turn.stop).toBe(stoppable);
+    expect(watch).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { state: parked, phase: 'cancelling', stopping: true },
+  { state: parked, phase: '', stopping: false },
+  { state: continuing, phase: 'cancelling', stopping: true },
+])(
+  'wait projection: stop targets $state.stage and follows refreshed phase $phase',
+  async ({ state, phase, stopping }) => {
+    const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state }));
+    const stop = vi.spyOn(chatClient, 'stopTurn').mockResolvedValue(create(AgentChatService.method.stopTurn.output));
+    const result = composer();
+    await waitFor(() => expect(result.current.turn.stop).toBeDefined());
+    read.mockResolvedValue(page({ state: { ...state, phase, headCommitIndex: 3n } }));
+    act(() => {
+      result.current.turn.stop?.();
+    });
+    await waitFor(() => {
+      expect(result.current.turn.history.data).toMatchObject({ headCommitIndex: 3n, phase });
+      expect(result.current.turn.stopping).toBe(stopping);
+    });
+    const { revertClock, turnClock } = state;
+    expect(stop).toHaveBeenCalledWith(
+      { conversationId: session.conversationId, targetTurn: { revertClock, turnClock } },
+      expect.anything(),
+    );
+    expect(result.current.turn.busy).toBe(stopping || state.turnOpen);
+    expect(result.current.turn.stop).toBeDefined();
+  },
+);

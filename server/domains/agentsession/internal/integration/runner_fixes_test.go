@@ -46,7 +46,7 @@ type singleShotEvalFaultProxy struct {
 	targetKeyPart string
 	wantArgCount  int
 	wantArg8      string
-	onRejection   func()
+	onRejection   func(keys, argv []string) bool
 	onRefresh     func()
 	onHandoff     func([]string)
 	quietControls atomic.Bool
@@ -132,10 +132,9 @@ func (p *singleShotEvalFaultProxy) shouldInject(args []string) bool {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	// The rejected control's result ends in clock, code and notice. Hold the
-	// write before Redis sees it, while StopTurn uses a separate connection.
-	if p.onRejection != nil && args[2] == "6" && args[len(args)-2] == llm.CodeUpstreamFailed {
-		p.onRejection()
+	// Hold the client receipt before forwarding it to Redis. StopTurn uses
+	// a separate connection while the original delivery is still queued.
+	if p.onRejection != nil && args[2] == "6" && len(args) >= 9 && p.onRejection(args[3:9], args[9:]) {
 		p.onRejection = nil
 		return true
 	}
@@ -1660,7 +1659,8 @@ func TestRunnerStructuredToolSettlementKindBudgetAccounting(t *testing.T) {
 	}
 	deleteSessionLease(ctx, t, client, turns, k1)
 
-	runRunnerToCompletion(t, pools.Worker, st, &wdScriptedModel{profile: defaultTestProfile()}, turns, k1, runner.WithBudgetLimits(8, 1))
+	runRunnerToCompletion(t, pools.Worker, st, &wdScriptedModel{profile: defaultTestProfile()}, turns, k1,
+		runner.WithBudgetLimits(8, 1), runner.WithAwaitSupport(nil, new(recordingTimeoutScheduler), nil))
 
 	var headAfterPark domain.Session
 	if err := pools.Worker.WithinTenantRead(ctx, k1.TenantID, func(rCtx context.Context, r db.Reader) error {
@@ -1932,12 +1932,25 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 		stops <- view
 		return err
 	}
+	var rejectedRaw string
 	if tc.reject {
+		stateKey, keyErr := turns.StateKey(key)
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
 		proxy.mu.Lock()
-		proxy.onRejection = func() {
+		proxy.onRejection = func(keys, argv []string) bool {
+			// Consume puts the code in ARGV[12], after the exact delivery
+			// and result clock. The notice and system digest follow it.
+			if len(argv) < 13 || keys[0] != stateKey || keys[4] != stateKey+":receipt:"+compact ||
+				argv[5] != string(store.ScopeClient) || argv[6] != compact || argv[11] != llm.CodeUpstreamFailed {
+				return false
+			}
+			rejectedRaw = argv[4]
 			if err := stop(); err != nil {
 				t.Errorf("stop during rejection: %v", err)
 			}
+			return true
 		}
 		proxy.mu.Unlock()
 	}
@@ -2079,6 +2092,9 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 		}
 	} else if len(accepted.Pending) != 2 || accepted.Pending[0].MessageID != compact || accepted.Pending[1].MessageID != next {
 		t.Fatalf("expected pending compact and progress: %+v", accepted.Pending)
+	}
+	if tc.reject && (rejectedRaw == "" || accepted.Pending[0].Raw != rejectedRaw || accepted.Pending[0].Scope != store.ScopeClient || accepted.Pending[0].Corrupted) {
+		t.Fatalf("rejection did not target the pending client delivery: %+v", accepted.Pending[0])
 	}
 	assertPending := func(want []store.TurnControl) {
 		t.Helper()

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 	"uuid"
 
@@ -33,6 +34,10 @@ const (
 	maxPendingControls        = 64
 	maxInternalControls       = maxPendingControls + 4
 	framePageSize             = 128
+	internalIDPrefix          = "sys:"
+	internalEventIDPrefix     = "sys:event:"
+	internalTimeoutIDPrefix   = "sys:timeout:"
+	turnCancelTargetPrefix    = "turn:"
 	messageCancelTargetPrefix = "msg:"
 	replyConflict             = "conflict"
 
@@ -157,6 +162,25 @@ type TurnCancel struct {
 	TargetScope     ControlDeduplicationScope
 	TargetMessageID string
 	Reason          domain.CompletedFailurePayload
+	// MessageID pins an accepted turn-targeted customer stop across lease takeovers.
+	MessageID string
+	Target    *TurnTarget
+}
+
+// TurnTarget addresses a session turn by its revert and turn clocks.
+type TurnTarget struct {
+	RevertClock int64
+	TurnClock   int64
+}
+
+// TurnCancelAuth carries the primary-database-verified turn identity and previously observed
+// Redis execution owner used to fence target-based cancellation atomically in Redis.
+type TurnCancelAuth struct {
+	ObservedCurrent  string
+	TurnOpen         bool
+	IsSystemTurn     bool
+	OriginTurnClock  int64
+	CurrentTurnClock int64
 }
 
 // AdmissionState describes a prior receipt or the acknowledged turn for a new intent.
@@ -174,6 +198,8 @@ type TurnSnapshot struct {
 	Running   bool
 	Phase     string
 	Version   int64
+	// ActiveTarget is the interval published with this execution, or nil before clock publication.
+	ActiveTarget *InternalTurnTarget
 }
 
 type TurnFrame struct {
@@ -200,6 +226,36 @@ type TurnPage struct {
 	Result   *TurnResult
 }
 
+// SilentReleaseResult reports the atomic outcome of popping a stale or invalid
+// unacknowledged internal system control without clearing an independent cancellation.
+type SilentReleaseResult struct {
+	MoreWork      bool
+	CancelPending bool
+}
+
+// DeferSystemControlParams specifies the exact queued dynamic system control head to defer
+// back to its durable producer without marking its receipt permanently consumed.
+type DeferSystemControlParams struct {
+	Control         TurnControl
+	ExpectedCurrent string
+	// RetryTimer allows redelivery before the deadline or while the customer still owns the turn.
+	RetryTimer bool
+}
+
+// DeferSystemControlResult reports the atomic outcome of deferring a retryable dynamic system control.
+type DeferSystemControlResult struct {
+	MoreWork      bool
+	CancelPending bool
+}
+
+// InternalTurnTarget binds an internal system-awakened owner to its revert generation,
+// primary-persisted origin turn clock, and active PG turn clock.
+type InternalTurnTarget struct {
+	RevertClock     int64
+	OriginTurnClock int64
+	TurnClock       int64
+}
+
 // TurnStore coordinates session writers, recovery indices, and transient chat output in Redis.
 type TurnStore struct {
 	client *redis.Client
@@ -211,6 +267,16 @@ func (s ControlDeduplicationScope) normalized() ControlDeduplicationScope {
 		return ScopeClient
 	}
 	return s
+}
+
+// NewInternalOwnerID allocates a stable non-customer-UUID execution owner ID for system-awakened turns.
+func NewInternalOwnerID() string {
+	return internalIDPrefix + uuid.NewV7().String()
+}
+
+// IsInternalID reports whether id uses the internal system prefix rather than a customer UUID.
+func IsInternalID(id string) bool {
+	return strings.HasPrefix(id, internalIDPrefix) && len(id) > len(internalIDPrefix)
 }
 
 // NewTurnStore constructs a TurnStore using the versioned 256-bucket hash-tag key prefix.

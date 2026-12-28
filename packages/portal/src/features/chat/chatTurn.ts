@@ -19,6 +19,7 @@ import {
   currentTenant,
   firstSendWindow,
   initializationFailed,
+  isWaitingTurn,
   readForTenant,
   retryStream,
   useChatHistory,
@@ -379,6 +380,10 @@ type ControlReceipt = {
   result?: ControlResult;
 };
 
+type StopTarget =
+  | { kind: 'message'; key: string; messageId: string }
+  | { kind: 'turn'; key: string; revertClock: bigint; turnClock: bigint };
+
 // Queue state describes what can run next. Only a matching durable row or
 // receipt confirms an input, including one that has already left the page.
 function recordedInput(head: ConversationView | null | undefined, messageId: string) {
@@ -437,9 +442,11 @@ export function useChatTurn(
   const readBack = history.isSuccess && history.fetchStatus === 'idle' && history.isFetchedAfterMount;
   const appendId = saved?.turnOpen && saved.canAppend ? saved.activeMessageId : '';
   const failedStart = !session.listed && initializationFailed(saved) && !live && readBack && drafts.has(conversationId);
+  const waitingTurn = isWaitingTurn(saved);
   // System work can have a phase and a clock without a customer message ID.
-  const systemTurn = !!saved?.phase && saved.phase !== 'failed' && saved.turnClock > 0n;
-  const unknownTurn = !!saved?.turnOpen && !watchId && !systemTurn && !pendingControl && !live?.configuring;
+  const ownerlessTurn = !!saved?.turnOpen && !watchId && !pendingControl && !live?.configuring;
+  const systemTurn = ownerlessTurn && !!saved.phase && saved.phase !== 'failed' && saved.turnClock > 0n;
+  const unknownTurn = ownerlessTurn && !systemTurn;
   const rows = useMemo(() => savedRows(saved?.items), [saved?.items]);
   const items = useMemo(() => transcript(rows, saved, live), [live, rows, saved]);
   // Write through before starting either request. Switching can unmount the composer
@@ -641,7 +648,20 @@ export function useChatTurn(
       return;
     }
     if (turn && live?.phase === 'retained') await settle(turn, source);
-    else await reload();
+    else {
+      const seq = stopSeq.current;
+      const result = await reload(source);
+      if (
+        boundSignal() &&
+        stopSeq.current === seq &&
+        result.isSuccess &&
+        stop.variables?.kind === 'turn' &&
+        (stop.isSuccess || stop.isError) &&
+        result.data?.phase !== 'cancelling'
+      ) {
+        stop.reset();
+      }
+    }
   }
 
   async function settle(turn: Subscription, source: 'manual' | 'background') {
@@ -711,39 +731,68 @@ export function useChatTurn(
   });
 
   const stopId = watchId || (live?.accepted && live.phase !== 'syncing' ? live.messageId : '');
+  const stopTarget: StopTarget | null = stopId
+    ? { kind: 'message', key: `msg:${stopId}`, messageId: stopId }
+    : !live && !submission.isPending && (waitingTurn || systemTurn) && saved && saved.turnClock > 0n
+      ? {
+          kind: 'turn',
+          key: `turn:${saved.revertClock}:${saved.turnClock}`,
+          revertClock: saved.revertClock,
+          turnClock: saved.turnClock,
+        }
+      : null;
+  const stopSeq = useRef(0);
   const stop = useMutation({
     gcTime: 0,
     retry: false,
     networkMode: 'always',
-    mutationFn: async (messageId: string) => {
+    mutationFn: async (target: StopTarget) => {
       const signal = boundSignal();
       if (!signal) return;
       await readForTenant(session, signal, (options) =>
-        chatClient.stopTurn({ conversationId: session.conversationId, messageId }, options),
+        chatClient.stopTurn(
+          target.kind === 'message'
+            ? { conversationId: session.conversationId, messageId: target.messageId }
+            : {
+                conversationId: session.conversationId,
+                targetTurn: { revertClock: target.revertClock, turnClock: target.turnClock },
+              },
+          options,
+        ),
       );
     },
-    onSettled: () => {
-      if (boundSignal()) void reload();
+    onMutate: () => ++stopSeq.current,
+    onSettled: async (_data, error, target, seq) => {
+      if (!boundSignal()) return;
+      // Publish errors immediately. Only a clock-targeted stop needs the refreshed phase to release its lock.
+      const read = reload();
+      if (error || target.kind === 'message') return;
+      const result = await read;
+      if (boundSignal() && stopSeq.current === seq && result.isSuccess) stop.reset();
     },
   });
-  const sameStop = !!stopId && stop.variables === stopId;
-  const cancelling = !!watchId && saved?.phase === 'cancelling';
+  const stopKey = stopTarget?.key ?? '';
+  const sameStop = !!stopTarget && stop.variables?.key === stopKey;
+  const byTurn = stopTarget?.kind === 'turn';
+  const cancelling = (byTurn || !!watchId) && saved?.phase === 'cancelling';
   const dispatched = sameStop && (stop.isPending || stop.isSuccess);
   const stopping = cancelling || dispatched;
   const stopError = sameStop && stop.isError ? stop.error : null;
-  const stopDisabled = dispatched || ((cancelling || !!stopError) && (!readBack || (!!saved && !watchId)));
+  const stopDisabled = byTurn
+    ? stopping || (!!stopError && !readBack)
+    : dispatched || ((cancelling || !!stopError) && (!readBack || (!!saved && !watchId)));
   const clickableStop = useRef('');
   useLayoutEffect(() => {
-    clickableStop.current = stopDisabled ? '' : stopId;
+    clickableStop.current = stopDisabled ? '' : stopKey;
     return () => {
       clickableStop.current = '';
     };
   });
   function stopTurn() {
-    if (stopDisabled || !boundSignal() || clickableStop.current !== stopId) return;
+    if (!stopTarget || stopDisabled || !boundSignal() || clickableStop.current !== stopKey) return;
     // Consume the click before mutation observers publish their pending state.
     clickableStop.current = '';
-    stop.mutate(stopId);
+    stop.mutate(stopTarget);
   }
   const busy =
     stopping ||
@@ -858,6 +907,8 @@ export function useChatTurn(
     receipts: unconfirmed ? receipts.filter((entry) => entry !== pendingControl) : receipts,
     unconfirmed: unconfirmed && !live?.configuring,
     unknownTurn,
+    waitingTurn,
+    systemTurn,
     confirmSettings,
     dismissReceipt: (id: string) => setReceipts((list) => list.filter((entry) => entry.messageId !== id)),
     submitControl,
@@ -880,8 +931,8 @@ export function useChatTurn(
       saveInput({ draft: previous.draft, unconfirmed: input.unconfirmed.filter((entry) => entry !== previous) });
     },
     send,
-    stop: stopId ? stopTurn : undefined,
-    stopId,
+    stop: stopTarget ? stopTurn : undefined,
+    stopId: stopId || stopKey,
     stopDisabled,
     stopping,
     stopError,

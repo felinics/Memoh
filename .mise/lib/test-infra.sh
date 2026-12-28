@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared test-infrastructure lifecycle helpers for external PG18, PgBouncer,
+# Shared test-infrastructure lifecycle helpers for external PG18 (primary + agent events), PgBouncer,
 # standalone Redis 8, and 3-master Redis 8 Cluster.
 # Intentionally non-executable so mise does not register this file as a task.
 
@@ -72,6 +72,7 @@ with_test_infra() {
   # If the caller already supplies any MEMOH_TEST_* endpoint, pass through transparently
   # so external/CI or persistent `mise run test:infra:up` stacks are reused verbatim.
   if [ -n "${MEMOH_TEST_POSTGRES_DSN:-}" ] || \
+     [ -n "${MEMOH_TEST_AGENT_EVENTS_POSTGRES_DSN:-}" ] || \
      [ -n "${MEMOH_TEST_REDIS_ADDR:-}" ] || \
      [ -n "${MEMOH_TEST_REDIS_CLUSTER_ADDRS:-}" ] || \
      [ -n "${MEMOH_TEST_PGBOUNCER_ADDR:-}" ]; then
@@ -99,6 +100,7 @@ with_test_infra() {
     MEMOH_TEST_COMPOSE_PROJECT="${project}" \
     MEMOH_TEST_PG_PASSWORD="${pg_password}" \
     MEMOH_TEST_PG_PORT="0" \
+    MEMOH_TEST_EVENTS_PG_PORT="0" \
     MEMOH_TEST_PGBOUNCER_PORT="0" \
     MEMOH_TEST_REDIS_PORT="0" \
     MEMOH_TEST_REDIS_CLUSTER_PORT_1="${rc_port_1}" \
@@ -106,12 +108,14 @@ with_test_infra() {
     MEMOH_TEST_REDIS_CLUSTER_PORT_3="${rc_port_3}" \
       docker compose -p "${project}" -f "${compose_file}" up -d --wait >/dev/null
 
-    local pg_port pgbouncer_port redis_port
+    local pg_port events_pg_port pgbouncer_port redis_port
     pg_port="$(test_infra_port "${project}" "${compose_file}" postgres-test 5432)"
+    events_pg_port="$(test_infra_port "${project}" "${compose_file}" postgres-events-test 5432)"
     pgbouncer_port="$(test_infra_port "${project}" "${compose_file}" pgbouncer-test 5432)"
     redis_port="$(test_infra_port "${project}" "${compose_file}" redis-test 6379)"
 
     export MEMOH_TEST_POSTGRES_DSN="postgres://postgres:${pg_password}@127.0.0.1:${pg_port}/postgres?sslmode=disable"
+    export MEMOH_TEST_AGENT_EVENTS_POSTGRES_DSN="postgres://postgres:${pg_password}@127.0.0.1:${events_pg_port}/postgres?sslmode=disable"
     export MEMOH_TEST_PGBOUNCER_ADDR="127.0.0.1:${pgbouncer_port}"
     export MEMOH_TEST_REDIS_ADDR="127.0.0.1:${redis_port}"
     export MEMOH_TEST_REDIS_CLUSTER_ADDRS="127.0.0.1:${rc_port_1},127.0.0.1:${rc_port_2},127.0.0.1:${rc_port_3}"

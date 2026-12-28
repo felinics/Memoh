@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -123,6 +124,9 @@ func TestFinishUnacknowledgedHeadRequiresExactSnapshot(t *testing.T) {
 		if _, err = queue.Finish(ctx, lease, entry, store.TurnResult{}); !errors.Is(err, store.ErrTurnConflict) {
 			t.Fatalf("accepted stale finish: %+v %v", entry, err)
 		}
+		if _, err = queue.FinishIndependent(ctx, lease, entry, store.TurnResult{}, ""); !errors.Is(err, store.ErrTurnConflict) {
+			t.Fatalf("accepted stale independent finish: %+v %v", entry, err)
+		}
 	}
 	raw, err := client.Raw(ctx)
 	if err != nil {
@@ -139,12 +143,151 @@ func TestFinishUnacknowledgedHeadRequiresExactSnapshot(t *testing.T) {
 	if _, err = queue.Finish(ctx, lease, first, store.TurnResult{}); !errors.Is(err, store.ErrTurnConflict) {
 		t.Fatalf("accepted changed head: %v", err)
 	}
+	if _, err = queue.FinishIndependent(ctx, lease, first, store.TurnResult{}, ""); !errors.Is(err, store.ErrTurnConflict) {
+		t.Fatalf("independent finish accepted changed head: %v", err)
+	}
 	current := inspectedControl(t, queue, lease, 0, first.MessageID)
 	if current.Raw != changed || current.Version != first.Version {
 		t.Fatalf("stale finish mutated queue: %+v", current)
 	}
 	if more, finishErr := queue.Finish(ctx, lease, current, store.TurnResult{}); finishErr != nil || more {
 		t.Fatalf("exact finish: more=%t %v", more, finishErr)
+	}
+}
+
+func TestFinishIndependentKeepsOpenTurnRecoverable(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	client := redistest.ConnectCluster(t).NewClient(t)
+	queue := store.NewTurnStore(client)
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	progress := store.TurnControl{MessageID: "note", Payload: `{"command":{"kind":"progress","text":"saved"}}`}
+	if _, err := queue.AdmitControl(ctx, key, "", progress); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t %v", ok, err)
+	}
+	active := store.InternalTurnTarget{RevertClock: 1, OriginTurnClock: 3, TurnClock: 4}
+	if err = queue.SetTurnClock(ctx, lease, active); err != nil {
+		t.Fatal(err)
+	}
+	head := inspectedControl(t, queue, lease, 0, progress.MessageID)
+	if err = queue.Cancel(ctx, key, progress.MessageID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := queue.SealForClose(ctx, lease, store.CancelCommand{}, false)
+	if err != nil || sealed.Cancel == nil || sealed.Cancel.StopID == "" || sealed.Cancel.TargetMessageID != head.MessageID {
+		t.Fatalf("missing queued stop: %+v %v", sealed, err)
+	}
+	stopID := sealed.Cancel.StopID
+	stale := lease
+	stale.Token = uuid.NewV4().String()
+	if _, err = queue.FinishIndependent(ctx, stale, head, store.TurnResult{}, stopID); !errors.Is(err, store.ErrTurnLeaseLost) {
+		t.Fatalf("stale lease: %v", err)
+	}
+	for _, wrong := range []string{"", "other"} {
+		if _, err = queue.FinishIndependent(ctx, lease, head, store.TurnResult{}, wrong); !errors.Is(err, store.ErrTurnConflict) {
+			t.Fatalf("accepted wrong stop %q: %v", wrong, err)
+		}
+	}
+	before, err := queue.Inspect(ctx, key)
+	if err != nil || !before.Running || before.Cancel == nil || before.Cancel.StopID != stopID || !slices.Equal(before.Pending, []store.TurnControl{head}) {
+		t.Fatalf("failed settlement changed the stop or its delivery: %+v %v", before, err)
+	}
+	if a, readErr := queue.CheckAdmission(ctx, key, progress); readErr != nil || !a.Admitted || a.Consumed {
+		t.Fatalf("premature receipt: %+v %v", a, readErr)
+	}
+	if more, finishErr := queue.FinishIndependent(ctx, lease, head, store.TurnResult{}, stopID); finishErr != nil || more {
+		t.Fatalf("finish independent progress: %t %v", more, finishErr)
+	}
+	view, err := queue.Inspect(ctx, key)
+	if err != nil || view.Running || view.Active() || view.Version != head.Version+1 || view.ActiveTarget == nil || *view.ActiveTarget != active {
+		t.Fatalf("settlement lost the open interval or left work: %+v %v", view, err)
+	}
+	if page, readErr := queue.Read(ctx, key, progress.MessageID, ""); readErr != nil || page.Result == nil || *page.Result != (store.TurnResult{}) {
+		t.Fatalf("progress inherited its stop: %+v %v", page, readErr)
+	}
+	claim, err := queue.ClaimDueRecovery(ctx, key, store.RecoveryClaimOptions{})
+	if err != nil || claim.Claim == nil || claim.Claim.Cancel != nil || claim.Claim.Closing || len(claim.Claim.Pending) != 0 {
+		t.Fatalf("watchdog cannot recover the preceding turn cleanly: %+v %v", claim, err)
+	}
+
+	// With no stop, sealing must not leave the recovery worker a closed queue.
+	progress.MessageID = "another"
+	if _, err = queue.AdmitControl(ctx, key, "", progress); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err = queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("reacquire: %t %v", ok, err)
+	}
+	sealed, err = queue.SealForClose(ctx, lease, store.CancelCommand{}, false)
+	if err != nil || sealed.Cancel != nil || len(sealed.Pending) != 1 {
+		t.Fatalf("seal without stop: %+v %v", sealed, err)
+	}
+	if more, finishErr := queue.FinishIndependent(ctx, lease, sealed.Pending[0], store.TurnResult{}, ""); finishErr != nil || more {
+		t.Fatalf("finish without stop: %t %v", more, finishErr)
+	}
+	claim, err = queue.ClaimDueRecovery(ctx, key, store.RecoveryClaimOptions{})
+	if err != nil || claim.Claim == nil || claim.Claim.Closing || len(claim.Claim.Pending) != 0 {
+		t.Fatalf("sealed queue blocked recovery: %+v %v", claim, err)
+	}
+}
+
+func TestFinishIndependentPreservesOtherDeliveriesAndTurnStops(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	queue := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	system := eventControl(t)
+	client := store.TurnControl{MessageID: system.MessageID, Payload: `{"command":{"kind":"progress","text":"done"}}`}
+	if _, err := queue.AdmitControl(ctx, key, "", client); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t %v", ok, err)
+	}
+	stale := inspectedControl(t, queue, lease, 0, client.MessageID)
+	if _, err = queue.AdmitSystemControl(ctx, key, system); err != nil {
+		t.Fatal(err)
+	}
+	reason := domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled, StopCommandID: "stop-note"}
+	if err = queue.Cancel(ctx, key, client.MessageID, reason); err != nil {
+		t.Fatal(err)
+	}
+	head := inspectedControl(t, queue, lease, 0, client.MessageID)
+	tail := inspectedControl(t, queue, lease, 1, system.MessageID)
+	for _, wrong := range []store.TurnControl{stale, tail} {
+		if _, err = queue.FinishIndependent(ctx, lease, wrong, store.TurnResult{}, reason.StopCommandID); !errors.Is(err, store.ErrTurnConflict) {
+			t.Fatalf("accepted wrong delivery: %+v %v", wrong, err)
+		}
+	}
+	if more, finishErr := queue.FinishIndependent(ctx, lease, head, store.TurnResult{}, reason.StopCommandID); finishErr != nil || !more {
+		t.Fatalf("missing wakeup for remaining control: %t %v", more, finishErr)
+	}
+	next, ok, err := queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("reacquire: %t %v", ok, err)
+	}
+	entry := inspectedControl(t, queue, next, 0, system.MessageID)
+	if entry.Raw != tail.Raw || entry.Scope != store.ScopeSystem || entry.Corrupted || entry.Version != head.Version+1 {
+		t.Fatalf("changed system delivery: %+v", entry)
+	}
+	target := store.TurnTarget{TurnClock: 2}
+	auth := store.TurnCancelAuth{OriginTurnClock: 2, CurrentTurnClock: 2}
+	if err = queue.CancelTurn(ctx, key, target, auth, "stop-turn", domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = queue.FinishIndependent(ctx, next, entry, store.TurnResult{}, "stop-turn"); !errors.Is(err, store.ErrTurnConflict) {
+		t.Fatalf("accepted turn-targeted stop: %v", err)
+	}
+	view, err := queue.Inspect(ctx, key)
+	if err != nil || !view.Running || !slices.Equal(view.Pending, []store.TurnControl{entry}) || view.Cancel == nil ||
+		view.Cancel.Target == nil || *view.Cancel.Target != target || view.Cancel.StopID != "stop-turn" {
+		t.Fatalf("lost independent turn stop: %+v %v", view, err)
 	}
 }
 
@@ -306,6 +449,9 @@ func TestTurnDeliveryMismatchRequiresAnExactSnapshot(t *testing.T) {
 		if _, err = queue.Finish(ctx, lease, entry, store.TurnResult{}); !errors.Is(err, store.ErrTurnDeliveryMismatch) {
 			t.Fatalf("Finish head with mismatched delivery: %v", err)
 		}
+		if _, err = queue.FinishIndependent(ctx, lease, entry, store.TurnResult{}, ""); !errors.Is(err, store.ErrTurnDeliveryMismatch) {
+			t.Fatalf("FinishIndependent with mismatched delivery: %v", err)
+		}
 		entry.Version--
 		if _, err = queue.Finish(ctx, lease, entry, store.TurnResult{}); !errors.Is(err, store.ErrTurnConflict) {
 			t.Fatalf("Finish with stale version must conflict first: %v", err)
@@ -325,6 +471,9 @@ func TestTurnDeliveryMismatchRequiresAnExactSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := inspectedControl(t, queue, lease, 0, "later")
+	if _, err = queue.FinishIndependent(ctx, lease, entry, store.TurnResult{}, ""); !errors.Is(err, store.ErrTurnConflict) {
+		t.Fatalf("independent finish released an active owner: %v", err)
+	}
 	changeDelivery(entry.MessageID, uuid.NewV4().String())
 	if err = queue.Join(ctx, lease, entry); !errors.Is(err, store.ErrTurnDeliveryMismatch) {
 		t.Fatalf("Join with mismatched delivery: %v", err)
@@ -1090,5 +1239,410 @@ func TestTurnStoreStreamTrimmedOffsetReturnsNotFound(t *testing.T) {
 	resumed, err := queue.Read(ctx, key, "owner", inWindowOffset)
 	if err != nil || len(resumed.Frames) != 4 {
 		t.Fatalf("Read(inWindowOffset=%q) = (%d frames, %v), want 4 frames", inWindowOffset, len(resumed.Frames), err)
+	}
+}
+
+func eventControl(t *testing.T) store.TurnControl {
+	t.Helper()
+	event, err := turncontrol.NewEventReadyControl("inst1", "terminal:term:exited", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl, _, err := turncontrol.EncodeSystemControl(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctrl
+}
+
+func TestCancellationFenceSurvivesRedisExpiryAndTakeover(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	client := redistest.Connect(t).NewClient(t)
+	queue := store.NewTurnStore(client)
+	raw, err := client.Raw(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	cancelReason := domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}
+	stateKey, err := queue.StateKey(key)
+	if err != nil {
+		t.Fatalf("StateKey: %v", err)
+	}
+
+	stop := func(target store.TurnTarget, auth store.TurnCancelAuth, want error) {
+		t.Helper()
+		id := "target:" + strconv.FormatInt(target.RevertClock, 10) + ":" + strconv.FormatInt(target.TurnClock, 10)
+		if stopErr := queue.CancelTurn(ctx, key, target, auth, id, cancelReason); !errors.Is(stopErr, want) {
+			t.Fatalf("stop %+v with %+v: %v, want %v", target, auth, stopErr, want)
+		}
+		if want != nil {
+			if v, readErr := queue.Inspect(ctx, key); readErr != nil || v.Cancel != nil {
+				t.Fatalf("rejected stop changed state: %+v %v", v, readErr)
+			}
+			if saved, readErr := raw.Do(ctx, raw.B().Hexists().Key(stateKey).Field("cancel").Build()).AsInt64(); readErr != nil || saved != 0 {
+				t.Fatalf("rejected stop persisted a reason: %d %v", saved, readErr)
+			}
+		}
+	}
+	evtCtrl := eventControl(t)
+	if _, err = queue.AdmitSystemControl(ctx, key, evtCtrl); err != nil {
+		t.Fatalf("AdmitSystemControl: %v", err)
+	}
+	if !isInRecoveryIndex(ctx, t, client, queue, key) {
+		t.Fatal("system admission missing from recovery index")
+	}
+	// Only the control and receipt survive. The primary interval still applies
+	// before the internal owner has acknowledged its wakeup.
+	if err = raw.Do(ctx, raw.B().Del().Key(stateKey).Build()).Error(); err != nil {
+		t.Fatalf("delete state key: %v", err)
+	}
+
+	system := store.TurnCancelAuth{TurnOpen: true, IsSystemTurn: true, OriginTurnClock: 5, CurrentTurnClock: 6}
+	for _, clock := range []int64{1, 4, 7} {
+		stop(store.TurnTarget{TurnClock: clock}, system, store.ErrTurnConflict)
+	}
+	missing := system
+	missing.OriginTurnClock = 0
+	stop(store.TurnTarget{TurnClock: 6}, missing, store.ErrTurnConflict)
+	stop(store.TurnTarget{TurnClock: 5}, system, nil)
+	stop(store.TurnTarget{TurnClock: 5}, system, nil)
+	if v, readErr := queue.Inspect(ctx, key); readErr != nil || v.Cancel == nil || v.ActiveTarget != nil {
+		t.Fatalf("stop supplied an unpublished execution clock: %+v %v", v, readErr)
+	}
+
+	lease, ok, err := queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("Acquire: ok=%t err=%v", ok, err)
+	}
+	ownerID := store.NewInternalOwnerID()
+	head := inspectedControl(t, queue, lease, 0, evtCtrl.MessageID)
+	for _, origin := range []int64{0, 7, 5, 5} {
+		err = queue.AckInternal(ctx, lease, head, ownerID, store.InternalTurnTarget{OriginTurnClock: origin, TurnClock: 6})
+		if (origin == 5 && err != nil) || (origin != 5 && !errors.Is(err, store.ErrTurnConflict)) {
+			t.Fatalf("ack origin %d: %v", origin, err)
+		}
+	}
+	if wake, admitErr := queue.AdmitSystemControl(ctx, key, evtCtrl); admitErr != nil || wake {
+		t.Fatalf("acknowledged wakeup was redelivered: %t %v", wake, admitErr)
+	}
+	if handoff, releaseErr := queue.Relinquish(ctx, lease, true); releaseErr != nil || !handoff {
+		t.Fatalf("handoff: %t %v", handoff, releaseErr)
+	}
+	claim, err := queue.ClaimDueRecovery(ctx, key, store.RecoveryClaimOptions{})
+	if err != nil || claim.Claim == nil || claim.Claim.CurrentScope != store.ScopeSystem || claim.Claim.Current != ownerID ||
+		claim.Claim.Cancel == nil || claim.Claim.Cancel.Target == nil || claim.Claim.Cancel.Target.TurnClock != 5 {
+		t.Fatalf("watchdog lost the system owner or stop: %+v %v", claim, err)
+	}
+	next, ok, err := queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("reacquire: %t %v", ok, err)
+	}
+	if err = queue.SetTurnClock(ctx, lease, store.InternalTurnTarget{OriginTurnClock: 5, TurnClock: 7}); !errors.Is(err, store.ErrTurnLeaseLost) {
+		t.Fatalf("expired owner changed the turn clock: %v", err)
+	}
+	lease = next
+	active := store.InternalTurnTarget{OriginTurnClock: 5, TurnClock: 7}
+	if err = queue.SetTurnClock(ctx, lease, active); err != nil {
+		t.Fatal(err)
+	}
+	if v, readErr := queue.Inspect(ctx, key); readErr != nil || v.MessageID != ownerID || v.Cancel == nil || v.Cancel.Target == nil || v.Cancel.Target.TurnClock != 5 ||
+		v.ActiveTarget == nil || *v.ActiveTarget != active {
+		t.Fatalf("takeover lost origin stop: %+v %v", v, readErr)
+	}
+	sealed, sealErr := queue.SealForClose(ctx, lease, store.CancelCommand{}, false)
+	if sealErr != nil || sealed.ActiveTarget == nil || *sealed.ActiveTarget != active || sealed.Cancel == nil ||
+		sealed.Cancel.Target == nil || sealed.Cancel.Target.TurnClock != 5 {
+		t.Fatalf("seal lost the active interval or accepted stop: %+v %v", sealed, sealErr)
+	}
+	owner := store.TurnControl{Scope: store.ScopeSystem, MessageID: ownerID}
+	if more, finishErr := queue.Finish(ctx, lease, owner, store.TurnResult{RevertClock: 0, Clock: 7}); finishErr != nil || more {
+		t.Fatalf("Finish internal owner: more=%t err=%v", more, finishErr)
+	}
+	if v, readErr := queue.Inspect(ctx, key); readErr != nil || v.ActiveTarget != nil {
+		t.Fatalf("settled clock leaked into the active target: %+v %v", v, readErr)
+	}
+
+	// Subsequent user turn 8 must reject stale targets 5, 6, and 7.
+	userMsg := uuid.NewV7().String()
+	if _, err = queue.AdmitControl(ctx, key, "", store.TurnControl{MessageID: userMsg, ExpectedTurnClock: 7, Payload: `{"text":"next"}`}); err != nil {
+		t.Fatalf("AdmitControl user turn 8: %v", err)
+	}
+	lease8, ok, err := queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("Acquire user turn 8: ok=%t err=%v", ok, err)
+	}
+	acked, ackErr := queue.AckAndInspect(ctx, lease8, inspectedControl(t, queue, lease8, 0, userMsg), -1, store.TurnTarget{RevertClock: 0, TurnClock: 8})
+	if ackErr != nil || acked.ActiveTarget == nil || *acked.ActiveTarget != (store.InternalTurnTarget{OriginTurnClock: 8, TurnClock: 8}) {
+		t.Fatalf("AckAndInspect user turn 8: %+v %v", acked, ackErr)
+	}
+	auth := store.TurnCancelAuth{ObservedCurrent: userMsg, TurnOpen: true, OriginTurnClock: 8, CurrentTurnClock: 8}
+	for _, stale := range []int64{5, 6, 7} {
+		stop(store.TurnTarget{TurnClock: stale}, auth, store.ErrTurnConflict)
+	}
+	target := store.TurnTarget{TurnClock: 8}
+	for _, observed := range []string{"", uuid.NewV7().String()} {
+		other := auth
+		other.ObservedCurrent = observed
+		stop(target, other, store.ErrTurnConflict)
+	}
+	stop(store.TurnTarget{RevertClock: 1, TurnClock: 8}, auth, store.ErrTurnConflict)
+	stop(target, auth, nil)
+	if err = queue.SetTurnClock(ctx, lease8, store.InternalTurnTarget{TurnClock: 9}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := queue.Inspect(ctx, key)
+	if err != nil || view.Cancel == nil || view.Cancel.MessageID != userMsg || view.Cancel.TargetMessageID != userMsg ||
+		view.Cancel.TargetScope != store.ScopeClient || view.Cancel.Target == nil || *view.Cancel.Target != target {
+		t.Fatalf("takeover changed accepted target: %+v %v", view.Cancel, err)
+	}
+	if _, err = queue.Finish(ctx, lease8, store.TurnControl{MessageID: userMsg}, store.TurnResult{Clock: 9}); err != nil {
+		t.Fatal(err)
+	}
+	if bound, readErr := raw.Do(ctx, raw.B().Hexists().Key(stateKey).Field("cancel_target").Build()).AsInt64(); readErr != nil || bound != 0 {
+		t.Fatalf("message binding survived finish: %d %v", bound, readErr)
+	}
+}
+
+func TestTurnSnapshotRequiresCompletePublishedClocks(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	client := redistest.Connect(t).NewClient(t)
+	queue := store.NewTurnStore(client)
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	if _, err := queue.AdmitSystemControl(ctx, key, eventControl(t)); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t %v", ok, err)
+	}
+	// A runner can publish the PG interval before acknowledging the delivery.
+	target := store.InternalTurnTarget{RevertClock: 3, OriginTurnClock: 1 << 53, TurnClock: 1<<53 + 1}
+	if err = queue.SetTurnClock(ctx, lease, target); err != nil {
+		t.Fatal(err)
+	}
+	view, err := queue.Inspect(ctx, key)
+	if err != nil || view.ActiveTarget == nil || *view.ActiveTarget != target || view.MessageID != "" ||
+		len(view.Pending) != 1 || view.Pending[0].Scope != store.ScopeSystem || view.Pending[0].Corrupted {
+		t.Fatalf("unacknowledged delivery lost its interval: %+v %v", view, err)
+	}
+	raw, err := client.Raw(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateKey, err := queue.StateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = raw.Do(ctx, raw.B().Hdel().Key(stateKey).Field("origin_turn_clock").Build()).Error(); err != nil {
+		t.Fatal(err)
+	}
+	if partial, readErr := queue.Inspect(ctx, key); readErr == nil || partial.ActiveTarget != nil {
+		t.Fatalf("accepted incomplete interval: %+v %v", partial, readErr)
+	}
+}
+
+func TestSystemControlDeferralIsReversibleUntilConsumption(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	client := redistest.Connect(t).NewClient(t)
+	queue := store.NewTurnStore(client)
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	admitAndAcquire := func(ctrl store.TurnControl) (store.TurnLease, store.TurnControl) {
+		t.Helper()
+		for i := range 2 {
+			if wake, err := queue.AdmitSystemControl(ctx, key, ctrl); err != nil || !wake {
+				t.Fatalf("AdmitSystemControl(%s): wake=%t err=%v", ctrl.MessageID, wake, err)
+			}
+			view, err := queue.Inspect(ctx, key)
+			if err != nil || len(view.Pending) != 1 || view.Pending[0].Raw == "" || view.Pending[0].Scope != store.ScopeSystem {
+				t.Fatalf("system admission: %+v %v", view, err)
+			}
+			if i == 0 {
+				ctrl.Raw, ctrl.Version = view.Pending[0].Raw, view.Version
+			}
+			if !slices.Equal(view.Pending, []store.TurnControl{ctrl}) {
+				t.Fatalf("duplicate admission: %+v %v", view, err)
+			}
+		}
+		lease, ok, err := queue.Acquire(ctx, key)
+		if err != nil || !ok {
+			t.Fatalf("Acquire(%s): ok=%t err=%v", ctrl.MessageID, ok, err)
+		}
+		return lease, ctrl
+	}
+
+	ctrl := eventControl(t)
+	lease, head := admitAndAcquire(ctrl)
+	reject := func(control store.TurnControl, current string) {
+		t.Helper()
+		before, readErr := queue.Inspect(ctx, key)
+		if readErr != nil || before.Version != head.Version || len(before.Pending) != 1 {
+			t.Fatalf("unexpected queue before defer: %+v %v", before, readErr)
+		}
+		// Receipt damage may change the corruption flag, not the queued delivery.
+		want := head
+		want.Corrupted = before.Pending[0].Corrupted
+		if before.Pending[0] != want {
+			t.Fatalf("unexpected delivery before defer: %+v, want %+v", before.Pending[0], want)
+		}
+		if _, err := queue.DeferSystemControl(ctx, lease, store.DeferSystemControlParams{Control: control, ExpectedCurrent: current}); !errors.Is(err, store.ErrTurnConflict) {
+			t.Fatalf("invalid defer %+v for owner %q: %v", control, current, err)
+		}
+		if v, err := queue.Inspect(ctx, key); err != nil || !v.Running || v.Version != before.Version || !slices.Equal(v.Pending, before.Pending) {
+			t.Fatalf("conflict changed lease or head: %+v %v", v, err)
+		}
+	}
+	reject(store.TurnControl{MessageID: uuid.NewV7().String(), Payload: `{"text":"customer"}`}, "")
+	reject(head, "other")
+	raw, rawErr := client.Raw(ctx)
+	if rawErr != nil {
+		t.Fatal(rawErr)
+	}
+	stateKey, err := queue.StateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := stateKey + ":system-receipt:" + ctrl.MessageID
+	view, err := queue.Inspect(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = raw.Do(ctx, raw.B().Expire().Key(receipt).Seconds(60).Build()).Error(); err != nil {
+		t.Fatal(err)
+	}
+	if err = queue.RenewSnapshot(ctx, lease, view); err != nil {
+		t.Fatal(err)
+	}
+	if ttl, ttlErr := raw.Do(ctx, raw.B().Ttl().Key(receipt).Build()).AsInt64(); ttlErr != nil || ttl <= 7000 || ttl > 7200 {
+		t.Fatalf("system receipt TTL after heartbeat: %d %v", ttl, ttlErr)
+	}
+	for _, field := range []string{"clock", "alias", "digest"} {
+		if err = raw.Do(ctx, raw.B().Hset().Key(receipt).FieldValue().FieldValue(field, "conflict").Build()).Error(); err != nil {
+			t.Fatal(err)
+		}
+		reject(head, "")
+		if err = raw.Do(ctx, raw.B().Hdel().Key(receipt).Field(field).Build()).Error(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject(head, "") // A partial receipt is not an evicted receipt.
+	if err = raw.Do(ctx, raw.B().Hset().Key(receipt).FieldValue().FieldValue("delivery", "replacement").Build()).Error(); err != nil {
+		t.Fatal(err)
+	}
+	reject(head, "")
+	if n, evictErr := raw.Do(ctx, raw.B().Del().Key(receipt).Build()).AsInt64(); evictErr != nil || n != 1 {
+		t.Fatalf("evict receipt: %d %v", n, evictErr)
+	}
+	wrong := head
+	wrong.Payload += " "
+	wrong.Raw += " "
+	reject(wrong, "")
+	deferIdle := func(l store.TurnLease, control store.TurnControl) {
+		t.Helper()
+		if r, deferErr := queue.DeferSystemControl(ctx, l, store.DeferSystemControlParams{Control: control}); deferErr != nil || r.MoreWork || r.CancelPending {
+			t.Fatalf("idle defer: %+v %v", r, deferErr)
+		}
+		if v, inspectErr := queue.Inspect(ctx, key); inspectErr != nil || v.Active() || v.Running || len(v.Pending) != 0 {
+			t.Fatalf("deferred head not idle: %+v %v", v, inspectErr)
+		}
+		if a, admissionErr := queue.CheckAdmission(ctx, key, control); admissionErr != nil || a.Admitted || a.Consumed {
+			t.Fatalf("defer kept a receipt: %+v %v", a, admissionErr)
+		}
+	}
+	deferIdle(lease, head)
+	replacementLease, replacement := admitAndAcquire(ctrl)
+	if err = raw.Do(ctx, raw.B().Expire().Key(receipt).Seconds(60).Build()).Error(); err != nil {
+		t.Fatal(err)
+	}
+	if err = queue.RenewSnapshot(ctx, replacementLease, view); err != nil {
+		t.Fatal(err)
+	}
+	if ttl, ttlErr := raw.Do(ctx, raw.B().Ttl().Key(receipt).Build()).AsInt64(); ttlErr != nil || ttl <= 0 || ttl > 60 {
+		t.Fatalf("old snapshot refreshed a replacement receipt: %d %v", ttl, ttlErr)
+	}
+	deferIdle(replacementLease, replacement)
+	for _, dynamic := range []bool{false, true} {
+		timer, _, encodeErr := turncontrol.EncodeSystemControl(turncontrol.SystemControl{
+			Kind: turncontrol.SystemKindAwaitTimeout, AwaitTimeout: &turncontrol.AwaitTimeoutControl{
+				InstanceID: "timer-" + strconv.FormatBool(dynamic), Dynamic: dynamic,
+			},
+		})
+		if encodeErr != nil {
+			t.Fatal(encodeErr)
+		}
+		l, entry := admitAndAcquire(timer)
+		if dynamic {
+			deferIdle(l, entry)
+			l, entry = admitAndAcquire(timer)
+		} else if _, deferErr := queue.DeferSystemControl(ctx, l, store.DeferSystemControlParams{Control: entry}); !errors.Is(deferErr, store.ErrTurnConflict) {
+			t.Fatalf("deferred pure timer: %v", deferErr)
+		}
+		if _, releaseErr := queue.ReleaseSilent(ctx, l, entry, ""); releaseErr != nil {
+			t.Fatal(releaseErr)
+		}
+		if wake, admitErr := queue.AdmitSystemControl(ctx, key, timer); admitErr != nil || wake {
+			t.Fatalf("consumed timer reactivated: %t %v", wake, admitErr)
+		}
+	}
+
+	// A cancel retains the lease; an active owner retains the customer suffix.
+	lease2, head2 := admitAndAcquire(ctrl)
+	if err = queue.CancelTurn(ctx, key, store.TurnTarget{TurnClock: 2}, store.TurnCancelAuth{
+		OriginTurnClock: 2, CurrentTurnClock: 2,
+	}, "target:0:2", domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
+		t.Fatalf("CancelTurn concurrent with defer: %v", err)
+	}
+	res2, err := queue.DeferSystemControl(ctx, lease2, store.DeferSystemControlParams{Control: head2})
+	if err != nil || !res2.CancelPending || res2.MoreWork {
+		t.Fatalf("DeferSystemControl with concurrent cancel = (%+v, %v)", res2, err)
+	}
+	view2, err := queue.Inspect(ctx, key)
+	if err != nil || view2.Cancel == nil || view2.Cancel.Reason.Kind != domain.FailureKindCancelled ||
+		view2.Cancel.StopID != "target:0:2" || !view2.Running || len(view2.Pending) != 0 {
+		t.Fatalf("concurrent cancel or lease was lost during defer: view=%+v err=%v", view2, err)
+	}
+
+	if _, err = queue.FinishCancel(ctx, lease2, "target:0:2", store.TurnResult{Clock: 2}); err != nil {
+		t.Fatalf("FinishCancel: %v", err)
+	}
+	ownerMsg := uuid.NewV7().String()
+	if _, err = queue.AdmitControl(ctx, key, "", store.TurnControl{MessageID: ownerMsg, ExpectedTurnClock: 2, Payload: `{"text":"hi"}`}); err != nil {
+		t.Fatalf("AdmitControl owner: %v", err)
+	}
+	lease4, ok, err := queue.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("Acquire 4: ok=%t err=%v", ok, err)
+	}
+	if _, err = queue.AckAndInspect(ctx, lease4, inspectedControl(t, queue, lease4, 0, ownerMsg), -1, store.TurnTarget{RevertClock: 0, TurnClock: 3}); err != nil {
+		t.Fatalf("AckAndInspect owner: %v", err)
+	}
+	if _, err = queue.AdmitSystemControl(ctx, key, ctrl); err != nil {
+		t.Fatalf("AdmitSystemControl behind active owner: %v", err)
+	}
+	stale := inspectedControl(t, queue, lease4, 0, ctrl.MessageID)
+	followUp := store.TurnControl{Scope: store.ScopeClient, MessageID: uuid.NewV7().String(), ExpectedTurnClock: 3, Payload: `{"text":"follow"}`}
+	if _, err = queue.AdmitControl(ctx, key, ownerMsg, followUp); err != nil {
+		t.Fatalf("AdmitControl follow-up behind system control: %v", err)
+	}
+	if _, err = queue.DeferSystemControl(ctx, lease4, store.DeferSystemControlParams{Control: stale, ExpectedCurrent: ownerMsg}); !errors.Is(err, store.ErrTurnConflict) {
+		t.Fatalf("stale queue version accepted: %v", err)
+	}
+	followUp.Raw = inspectedControl(t, queue, lease4, 1, followUp.MessageID).Raw
+	active := inspectedControl(t, queue, lease4, 0, ctrl.MessageID)
+	followUp.Version = active.Version + 1
+	resActive, err := queue.DeferSystemControl(ctx, lease4, store.DeferSystemControlParams{
+		Control:         active,
+		ExpectedCurrent: ownerMsg,
+	})
+	if err != nil || !resActive.MoreWork || resActive.CancelPending {
+		t.Fatalf("DeferSystemControl active owner = (%+v, %v)", resActive, err)
+	}
+	viewActive, err := queue.Inspect(ctx, key)
+	if err != nil || !viewActive.Running || viewActive.MessageID != ownerMsg || !slices.Equal(viewActive.Pending, []store.TurnControl{followUp}) {
+		t.Fatalf("active owner post-defer view = (%+v, %v)", viewActive, err)
 	}
 }

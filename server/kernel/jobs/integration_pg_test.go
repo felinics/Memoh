@@ -44,6 +44,11 @@ var (
 )
 
 type (
+	postponeArgs struct {
+		Key string    `json:"key"`
+		At  time.Time `json:"-"`
+	}
+
 	pgScopedJobArgs struct {
 		Key      string `json:"key"`
 		TenantID string `json:"tenant_id"`
@@ -377,6 +382,58 @@ func TestMultiSchemaIsolationAndLeastPrivilegeRolesPostgres18(t *testing.T) {
 	}
 	if agentHandled.Load() != 1 || publicHandled.Load() != 1 {
 		t.Fatalf("cross-schema counts: agent=%d public=%d, want 1 and 1", agentHandled.Load(), publicHandled.Load())
+	}
+}
+
+func (postponeArgs) Kind() string { return "test.postpone" }
+
+func (a postponeArgs) InsertPolicy() InsertOpts {
+	return InsertOpts{Queue: QueueDefault, Unique: &UniqueOpts{ByArgs: true, ByQueue: true}, ScheduledAt: a.At, PostponeScheduledDuplicate: true}
+}
+
+func TestPostponeDuplicateIsTransactionalOnly(t *testing.T) {
+	dbtest.RequirePostgres(t)
+	ctx := t.Context()
+	td := jobsCluster.NewDatabase(t)
+	pool := td.OpenRolePool(t, dbtest.RoleWorker, 2)
+	client, err := NewEnqueuer(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Now().UTC().Truncate(time.Microsecond).Add(time.Minute)
+	args := postponeArgs{Key: "park", At: first}
+	for _, item := range []BatchItem{{Args: args}, {Args: pgUniqueJobArgs{Key: args.Key}, Opts: &InsertOpts{PostponeScheduledDuplicate: true}}} {
+		if _, insertErr := client.Insert(ctx, item.Args, item.Opts); !errors.Is(insertErr, errPostponeRequiresTx) {
+			t.Fatalf("Insert: %v", insertErr)
+		}
+		for _, batch := range [][]BatchItem{{item}, {{Args: pgUniqueJobArgs{Key: "other"}}, item}} {
+			if _, batchErr := client.InsertMany(ctx, batch); !errors.Is(batchErr, errPostponeRequiresTx) {
+				t.Fatalf("InsertMany: %v", batchErr)
+			}
+			batchErr := pool.WithinGlobalTx(ctx, nil, func(c context.Context, tx db.GlobalTx) error {
+				_, insertErr := client.InsertManyTx(c, tx, batch)
+				return insertErr
+			})
+			if !errors.Is(batchErr, errPostponeRequiresTx) {
+				t.Fatalf("InsertManyTx: %v", batchErr)
+			}
+		}
+	}
+	if txErr := pool.WithinGlobalTx(ctx, nil, func(c context.Context, tx db.GlobalTx) error {
+		for _, at := range []time.Time{first, first.Add(time.Hour), first} {
+			args.At = at
+			if _, insertErr := client.InsertTx(c, tx, args, nil); insertErr != nil {
+				return insertErr
+			}
+		}
+		return nil
+	}); txErr != nil {
+		t.Fatal(txErr)
+	}
+	var n int
+	var at time.Time
+	if readErr := td.OpenMigrator(t).QueryRow(ctx, `SELECT count(*), min(scheduled_at) FROM public.river_job`).Scan(&n, &at); readErr != nil || n != 1 || !at.Equal(first.Add(time.Hour)) {
+		t.Fatalf("policy deadline: count=%d at=%v err=%v", n, at, readErr)
 	}
 }
 
@@ -1524,6 +1581,30 @@ func TestDiscardReconcilerHealsRescuerDiscardedAndExplainIndex(t *testing.T) {
 	}
 	if !strings.Contains(plan, "river_job_state_and_finalized_at_index") {
 		t.Fatalf("expected river_job_state_and_finalized_at_index in EXPLAIN plan:\n%s", plan)
+	}
+
+	// The lease expires at equality, but the attempt budget is exclusive.
+	at := now.Truncate(time.Microsecond)
+	client.reconciler.nowFn = func() time.Time { return at }
+	if _, err = pools.Worker.RawPool().Exec(ctx, `INSERT INTO public.river_job
+		(kind, queue, state, attempt, max_attempts, finalized_at, args, metadata)
+		SELECT $1, 'default', s.state::public.river_job_state, 1, 1, $2::timestamptz, jsonb_build_object('key', b.label),
+		       jsonb_build_object('memoh_on_discard_pending', true, 'memoh_on_discard_attempts', b.attempts,
+		                          'memoh_on_discard_lease_until', b.expiry)
+		FROM (VALUES ('discarded'), ('cancelled')) AS s(state)
+		CROSS JOIN (VALUES ('eligible', $3::int-1, $2::timestamptz),
+		                   ('exhausted', $3, $2),
+		                   ('leased', $3-1, $2+interval '1 microsecond')) AS b(label, attempts, expiry)`,
+		(pgReconcileDiscardArgs{}).Kind(), at, client.reconciler.maxAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if n, reconcileErr := client.ReconcileDiscardedOnce(ctx); reconcileErr != nil || n != 2 {
+		t.Fatalf("discard boundaries: reconciled=%d err=%v", n, reconcileErr)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(discardedKeys[max(0, len(discardedKeys)-2):], []string{"eligible", "eligible"}) {
+		t.Fatalf("wrong discard claims: %v", discardedKeys)
 	}
 }
 

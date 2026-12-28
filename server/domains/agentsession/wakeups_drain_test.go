@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/runner"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/watchdog"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -45,6 +47,45 @@ type (
 		probeExited    atomic.Bool
 	}
 )
+
+func TestModuleCloseSharesWakeupDrain(t *testing.T) {
+	t.Parallel()
+	t.Run("expired drain is not restarted", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var calls int
+			m := &Module{runner: &runner.Runner{}}
+			m.wakeupDrain = kerneljobs.NewDrainStopWithTimeout(func(ctx context.Context) error {
+				calls++
+				<-ctx.Done()
+				return ctx.Err()
+			}, time.Second, nil)
+			if err := m.wakeupDrain.Wait(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("drain: %v", err)
+			}
+			for range 2 {
+				if err := m.Close(); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("lost drain result: %v", err)
+				}
+			}
+			if calls != 1 || m.runner.Draining() {
+				t.Fatalf("drain calls=%d, fallback stop=%t", calls, m.runner.Draining())
+			}
+		})
+	})
+	for _, name := range []string{"not started", "start failed"} {
+		t.Run(name, func(t *testing.T) {
+			m := &Module{runner: &runner.Runner{}}
+			if name == "start failed" {
+				if _, err := m.StartWakeupWorker(t.Context(), kerneljobs.DefaultWorkerConfig()); err == nil {
+					t.Fatal("worker without a pool started")
+				}
+			}
+			if err := m.Close(); err != nil || !m.runner.Draining() {
+				t.Fatalf("fallback stop=%t, err=%v", m.runner.Draining(), err)
+			}
+		})
+	}
+}
 
 func (*blockingRecoveryStore) ScanBucketDueRecoveryAfter(context.Context, uint8, time.Time, *store.RecoveryCursor, int) ([]store.RecoveryDueEntry, error) {
 	return nil, nil
@@ -202,7 +243,7 @@ func TestDrainWakeupLifecycle(t *testing.T) {
 		if cancelCalls != 0 {
 			t.Fatalf("expected 0 StopAndCancel calls when Stop succeeds, got %d", cancelCalls)
 		}
-		if softRemaining <= 0 || softRemaining > drainTimeout/wakeupSoftDrainBudgetDivisor+75*time.Millisecond {
+		if softRemaining <= 0 || softRemaining > drainTimeout/wakeupPhaseBudgetDivisor+75*time.Millisecond {
 			t.Fatalf("softCtx deadline offset = %v, want bounded soft slice of %v", softRemaining, drainTimeout)
 		}
 		if turnsRemaining <= 0 || turnsRemaining > drainTimeout+75*time.Millisecond {
@@ -1242,4 +1283,280 @@ func assertDrainLogEntries(
 	if _, hasDur := drained["duration_ms"].(float64); !hasDur {
 		t.Fatalf("agent_worker_drained missing duration_ms: %+v", drained)
 	}
+}
+
+func TestDrainWakeupShutdown(t *testing.T) {
+	t.Parallel()
+
+	t.Run("already_deadline_exceeded_hard_cancels_and_skips_relay", func(t *testing.T) {
+		t.Parallel()
+
+		expiredCtx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		var stopCalls, cancelCalls, turnCalls, loopCalls, relayCalls int
+		var cancelErr, turnErr, loopErr error
+		err := drainWakeupLifecycle(expiredCtx, wakeupDrainHooks{
+			drainTimeout:  15 * time.Second,
+			stopClient:    func(context.Context) error { stopCalls++; return nil },
+			stopAndCancel: func(c context.Context) error { cancelCalls++; cancelErr = c.Err(); return c.Err() },
+			stopTurns:     func(c context.Context) error { turnCalls++; turnErr = c.Err(); return c.Err() },
+			stopLoops:     func(c context.Context) error { loopCalls++; loopErr = c.Err(); return c.Err() },
+			flushRelay:    func(context.Context) error { relayCalls++; return nil },
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("got %v, want context.DeadlineExceeded", err)
+		}
+		if stopCalls != 0 || cancelCalls != 1 || turnCalls != 1 || loopCalls != 1 || relayCalls != 0 {
+			t.Fatalf("calls stop=%d cancel=%d turns=%d loops=%d relay=%d", stopCalls, cancelCalls, turnCalls, loopCalls, relayCalls)
+		}
+		if !errors.Is(cancelErr, context.DeadlineExceeded) || !errors.Is(turnErr, context.DeadlineExceeded) || !errors.Is(loopErr, context.DeadlineExceeded) {
+			t.Fatalf("expected expired DeadlineExceeded contexts, got cancel=%v turns=%v loops=%v", cancelErr, turnErr, loopErr)
+		}
+	})
+
+	t.Run("canceled_without_deadline_detaches_and_bounds_by_drain_timeout", func(t *testing.T) {
+		t.Parallel()
+
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		const drainTimeout = 300 * time.Millisecond
+		start := time.Now()
+		var softRem, turnsRem time.Duration
+		var cancelCalls int
+
+		err := drainWakeupLifecycle(canceledCtx, wakeupDrainHooks{
+			drainTimeout: drainTimeout,
+			stopClient: func(c context.Context) error {
+				if c.Err() != nil {
+					t.Fatalf("softCtx canceled: %v", c.Err())
+				}
+				dl, ok := c.Deadline()
+				if !ok {
+					t.Fatal("softCtx missing deadline")
+				}
+				softRem = dl.Sub(start)
+				return nil
+			},
+			stopAndCancel: func(context.Context) error { cancelCalls++; return nil },
+			stopTurns: func(c context.Context) error {
+				if c.Err() != nil {
+					t.Fatalf("turnsCtx canceled: %v", c.Err())
+				}
+				dl, ok := c.Deadline()
+				if !ok {
+					t.Fatal("turnsCtx missing deadline")
+				}
+				turnsRem = dl.Sub(start)
+				return nil
+			},
+		})
+		if err != nil || cancelCalls != 0 {
+			t.Fatalf("err=%v cancelCalls=%d, want nil/0", err, cancelCalls)
+		}
+		if softRem <= 0 || softRem > drainTimeout/wakeupPhaseBudgetDivisor+75*time.Millisecond {
+			t.Fatalf("softCtx deadline offset = %v, want bounded slice of %v", softRem, drainTimeout)
+		}
+		if turnsRem <= 0 || turnsRem > drainTimeout+75*time.Millisecond {
+			t.Fatalf("turnsCtx deadline offset = %v, want <= %v", turnsRem, drainTimeout)
+		}
+	})
+
+	t.Run("wide_caller_deadline_tightened_to_drain_timeout", func(t *testing.T) {
+		t.Parallel()
+
+		wideCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+
+		const drainTimeout = 250 * time.Millisecond
+		start := time.Now()
+		var turnsRem time.Duration
+
+		err := drainWakeupLifecycle(wideCtx, wakeupDrainHooks{
+			drainTimeout: drainTimeout,
+			stopClient:   func(context.Context) error { return nil },
+			stopTurns: func(c context.Context) error {
+				dl, _ := c.Deadline()
+				turnsRem = dl.Sub(start)
+				return nil
+			},
+		})
+		if err != nil || turnsRem <= 0 || turnsRem > drainTimeout+75*time.Millisecond {
+			t.Fatalf("err=%v turnsRem=%v, want nil and <= %v", err, turnsRem, drainTimeout)
+		}
+	})
+
+	t.Run("tight_canceled_future_deadline_bounds_soft_force_and_turns", func(t *testing.T) {
+		t.Parallel()
+
+		tightCtx, cancel := context.WithTimeout(t.Context(), 180*time.Millisecond)
+		callerDL, _ := tightCtx.Deadline()
+		cancel()
+
+		softFail := errors.New("soft stop timed out")
+		var softDL, forceDL, turnsDL time.Time
+		var forceCalls, turnCalls int
+
+		err := drainWakeupLifecycle(tightCtx, wakeupDrainHooks{
+			drainTimeout: 15 * time.Second,
+			stopClient: func(c context.Context) error {
+				if c.Err() != nil {
+					t.Fatalf("softCtx must detach cancel: %v", c.Err())
+				}
+				softDL, _ = c.Deadline()
+				return softFail
+			},
+			stopAndCancel: func(c context.Context) error { forceCalls++; forceDL, _ = c.Deadline(); return nil },
+			stopTurns: func(c context.Context) error {
+				if c.Err() != nil {
+					t.Fatalf("turnsCtx must detach cancel: %v", c.Err())
+				}
+				turnCalls++
+				turnsDL, _ = c.Deadline()
+				return nil
+			},
+		})
+		if !errors.Is(err, softFail) || forceCalls != 1 || turnCalls != 1 {
+			t.Fatalf("err=%v force=%d turns=%d", err, forceCalls, turnCalls)
+		}
+		for name, dl := range map[string]time.Time{"softCtx": softDL, "forceCtx": forceDL, "turnsCtx": turnsDL} {
+			if dl.IsZero() || dl.After(callerDL) {
+				t.Fatalf("%s deadline %v exceeds caller deadline %v", name, dl, callerDL)
+			}
+		}
+	})
+
+	t.Run("exhausted_soft_stop_hard_cancels_client_turns_and_loops", func(t *testing.T) {
+		t.Parallel()
+
+		tightCtx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+		defer cancel()
+
+		var forceCalls, turnCalls, loopCalls int
+		var forceErr, turnsErr, loopsErr error
+		err := drainWakeupLifecycle(tightCtx, wakeupDrainHooks{
+			drainTimeout:  15 * time.Second,
+			stopClient:    func(context.Context) error { <-tightCtx.Done(); return context.DeadlineExceeded },
+			stopAndCancel: func(c context.Context) error { forceCalls++; forceErr = c.Err(); return c.Err() },
+			stopTurns:     func(c context.Context) error { turnCalls++; turnsErr = c.Err(); return c.Err() },
+			stopLoops:     func(c context.Context) error { loopCalls++; loopsErr = c.Err(); return c.Err() },
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || forceCalls != 1 || turnCalls != 1 || loopCalls != 1 {
+			t.Fatalf("err=%v force=%d turns=%d loops=%d", err, forceCalls, turnCalls, loopCalls)
+		}
+		if !errors.Is(forceErr, context.DeadlineExceeded) || !errors.Is(turnsErr, context.DeadlineExceeded) || !errors.Is(loopsErr, context.DeadlineExceeded) {
+			t.Fatalf("expected expired DeadlineExceeded contexts, got force=%v turns=%v loops=%v", forceErr, turnsErr, loopsErr)
+		}
+	})
+
+	t.Run("shutdown_order_stop_river_turns_loops_flush_relay", func(t *testing.T) {
+		t.Parallel()
+
+		var order []string
+		step := func(name string) func(context.Context) error {
+			return func(c context.Context) error {
+				if c.Err() != nil {
+					t.Fatalf("%s ctx already canceled: %v", name, c.Err())
+				}
+				order = append(order, name)
+				return nil
+			}
+		}
+		err := drainWakeupLifecycle(t.Context(), wakeupDrainHooks{
+			drainTimeout:  2 * time.Second,
+			stopClient:    step("stop_client"),
+			stopAndCancel: step("force_client"),
+			stopTurns:     step("stop_turns"),
+			stopLoops:     step("stop_loops"),
+			flushRelay:    step("flush_relay"),
+		})
+		want := []string{"stop_client", "stop_turns", "stop_loops", "flush_relay"}
+		if err != nil || !slices.Equal(order, want) {
+			t.Fatalf("err=%v order=%v want=%v", err, order, want)
+		}
+	})
+
+	t.Run("slow_turns_or_loops_reserve_final_relay_budget_within_hard_deadline", func(t *testing.T) {
+		t.Parallel()
+
+		for _, slowPhase := range []string{"turns", "loops"} {
+			t.Run(slowPhase, func(t *testing.T) {
+				t.Parallel()
+
+				const totalBudget = 240 * time.Millisecond
+				start := time.Now()
+				var loopsCalled, relayCalled bool
+				var loopsErr error
+				var relayRem time.Duration
+
+				err := drainWakeupLifecycle(t.Context(), wakeupDrainHooks{
+					drainTimeout: totalBudget,
+					stopClient:   func(context.Context) error { return nil },
+					stopTurns: func(c context.Context) error {
+						if slowPhase == "turns" {
+							<-c.Done()
+							return c.Err()
+						}
+						return nil
+					},
+					stopLoops: func(c context.Context) error {
+						loopsCalled = true
+						loopsErr = c.Err()
+						if slowPhase == "loops" {
+							<-c.Done()
+						}
+						return c.Err()
+					},
+					flushRelay: func(c context.Context) error {
+						relayCalled = true
+						dl, _ := c.Deadline()
+						relayRem = time.Until(dl)
+						return nil
+					},
+				})
+				if !errors.Is(err, context.DeadlineExceeded) || !loopsCalled || !relayCalled || relayRem <= 0 {
+					t.Fatalf("err=%v loops=%t relay=%t rem=%v", err, loopsCalled, relayCalled, relayRem)
+				}
+				if slowPhase == "turns" && !errors.Is(loopsErr, context.DeadlineExceeded) {
+					t.Fatalf("expected expired ctx for stopLoops after slow turns, got %v", loopsErr)
+				}
+				if elapsed := time.Since(start); elapsed > 400*time.Millisecond {
+					t.Fatalf("exceeded hard %v budget (elapsed %v)", totalBudget, elapsed)
+				}
+			})
+		}
+	})
+
+	t.Run("stop_loops_and_flush_relay_are_reentrant", func(t *testing.T) {
+		t.Parallel()
+
+		var loopCalls, relayCalls int
+		steps := wakeupDrainHooks{
+			drainTimeout: time.Second,
+			stopClient:   func(context.Context) error { return nil },
+			stopTurns:    func(context.Context) error { return nil },
+			stopLoops:    func(context.Context) error { loopCalls++; return nil },
+			flushRelay:   func(context.Context) error { relayCalls++; return nil },
+		}
+		for range 2 {
+			if err := drainWakeupLifecycle(t.Context(), steps); err != nil {
+				t.Fatalf("reentrant drainWakeupLifecycle failed: %v", err)
+			}
+		}
+		if loopCalls != 2 || relayCalls != 2 {
+			t.Fatalf("loopCalls=%d relayCalls=%d, want 2/2", loopCalls, relayCalls)
+		}
+
+		for _, mod := range []*Module{nil, {}} {
+			for range 2 {
+				if err := mod.stopBackgroundLoops(t.Context()); err != nil {
+					t.Fatalf("stopBackgroundLoops: %v", err)
+				}
+				if err := mod.drainCompletionIntentsFinal(t.Context()); err != nil {
+					t.Fatalf("drainCompletionIntentsFinal: %v", err)
+				}
+			}
+		}
+	})
 }

@@ -22,10 +22,12 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"github.com/felinics/memoh/v2/server/db/agentevents"
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	agentjobs "github.com/felinics/memoh/v2/server/domains/agentsession/internal/jobs"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -37,11 +39,24 @@ import (
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
-var sharedCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
-	Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
-		return db.MigrateUp(ctx, cfg, migrations.FS)
-	},
-})
+var (
+	sharedCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
+		Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
+			return db.MigrateUp(ctx, cfg, migrations.FS)
+		},
+	})
+
+	sharedEventsCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
+		DSNEnv:    dbtest.AgentEventsPostgresDSNEnv,
+		RoleSpecs: dbtest.AgentEventsRoleSpecs(),
+		Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
+			if err := db.MigrateUp(ctx, cfg, agentevents.FS); err != nil {
+				return err
+			}
+			return db.GrantGooseVersionReadOnly(ctx, cfg, "role_worker")
+		},
+	})
+)
 
 type explainDoc struct {
 	Plan explainPlanNode `json:"Plan"`
@@ -56,12 +71,21 @@ type explainPlanNode struct {
 }
 
 type explainTracer struct {
-	query pgx.TraceQueryStartData
-	calls map[string]int
+	query  pgx.TraceQueryStartData
+	prefix string
+	calls  map[string]int
+}
+
+type dualTestEnv struct {
+	PrimaryDB    *dbtest.TestDatabase
+	PrimaryPools dbtest.RolePools
+	EventsDB     *dbtest.TestDatabase
+	EventPool    *db.Pool
+	Store        *store.Store
 }
 
 func TestMain(m *testing.M) {
-	os.Exit(sharedCluster.RunMain(m))
+	os.Exit(dbtest.RunMain(m, sharedCluster, sharedEventsCluster))
 }
 
 func openTestEnv(t *testing.T) (*dbtest.TestDatabase, dbtest.RolePools, *store.Store) {
@@ -69,6 +93,21 @@ func openTestEnv(t *testing.T) (*dbtest.TestDatabase, dbtest.RolePools, *store.S
 	dbtest.RequirePostgres(t)
 	testDB := sharedCluster.NewDatabase(t)
 	return testDB, testDB.OpenRolePools(t), store.New()
+}
+
+func openDualTestEnv(t *testing.T) dualTestEnv {
+	t.Helper()
+	dbtest.RequirePostgres(t)
+	dbtest.RequireAgentEventsPostgres(t)
+	primaryDB := sharedCluster.NewDatabase(t)
+	eventsDB := sharedEventsCluster.NewDatabase(t)
+	return dualTestEnv{
+		PrimaryDB:    primaryDB,
+		PrimaryPools: primaryDB.OpenRolePools(t),
+		EventsDB:     eventsDB,
+		EventPool:    eventsDB.OpenRolePool(t, dbtest.RoleWorker, 0),
+		Store:        store.New().WithCompletionIntentsEnabled(true),
+	}
 }
 
 func migrateConfigFor(testDB *dbtest.TestDatabase) db.MigrateConfig {
@@ -497,6 +536,14 @@ func TestAgentCoreFencingIdempotencyCASAndConcurrency(t *testing.T) {
 		turn2, err = st.BeginTurn(txCtx, tx, store.BeginTurnParams{
 			TenantID: tenantID, SessionID: sessionID, Now: now.Add(time.Second),
 		})
+		if err != nil {
+			return err
+		}
+		// WithLease must leave the original store unbound.
+		baseline2, err := st.GetSessionBaseline(txCtx, tx, tenantID, sessionID)
+		if err == nil && (!baseline2.Exists || !baseline2.TurnOpen || baseline2.LeaseTokenHash != "") {
+			t.Fatalf("unleased turn inherited a lease: %+v", baseline2)
+		}
 		return err
 	}); err != nil {
 		t.Fatalf("turn lifecycle setup failed: %v", err)
@@ -1039,11 +1086,47 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 		t.Fatalf("seed sessions failed: %v", err)
 	}
 
+	// The snapshot also looks up its parent session. With just eight sessions,
+	// autoanalyze can make a sequential scan cheaper than a primary key lookup.
+	if err := withRawTenantTx(ctx, pools.App, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO public.agent_sessions (id, tenant_id, turn_clock, turn_open, next_await_timeout_at)
+			SELECT uuidv7(), $1, 1, i % 2 = 0,
+				CASE WHEN i <= 1000 THEN $2::timestamptz + (i - 500) * interval '1 second' END
+			FROM generate_series(1, 2000) AS i`, tenantID, now)
+		return err
+	}); err != nil {
+		t.Fatalf("seed snapshot session population: %v", err)
+	}
 	migConn := testDB.OpenMigrator(t)
-	if _, err := migConn.Exec(ctx, `VACUUM ANALYZE public.agent_session_commits`); err != nil {
+	if _, err := migConn.Exec(ctx, `VACUUM ANALYZE public.agent_sessions, public.agent_session_commits`); err != nil {
 		t.Fatalf("VACUUM ANALYZE failed: %v", err)
 	}
 
+	// Open registration checks and parked deadlines share the same ordered scan.
+	worker, scan := tracedPool(t, pools.Worker)
+	params := store.ScanOverdueAwaitSessionsParams{Cutoff: now, Limit: 20}
+	for _, name := range []string{"ListOverdueAwaitSessionsFirst", "ListOverdueAwaitSessionsAfter"} {
+		scan.prefix = "-- name: " + name + " "
+		if err := worker.WithinSystemRead(ctx, func(c context.Context, r db.GlobalReader) error {
+			_, next, err := st.ScanOverdueAwaitSessions(c, r, params)
+			params.After = next
+			return err
+		}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if params.After == nil || !strings.HasPrefix(scan.query.SQL, scan.prefix) {
+			t.Fatalf("missing production query or cursor for %s", name)
+		}
+		var plan []byte
+		if err := withRawSystemReadTx(ctx, pools.Worker, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON)\n"+scan.query.SQL, scan.query.Args...).Scan(&plan)
+		}); err != nil {
+			t.Fatalf("EXPLAIN %s: %v", name, err)
+		}
+		assertExplainPlanTree(t, name, plan, "idx_agent_sessions_next_await_timeout", 1, 0)
+	}
+
+	// Trace only this fixture's reads, using the same role and connection settings as the app.
 	reads, tracer := traceSessionQueries(t, pools.App)
 
 	const typeCommitIdx = "idx_agent_session_commits_tenant_session_type_commit"
@@ -1247,6 +1330,20 @@ func TestAgentCoreQueryPlansUseIndexes(t *testing.T) {
 			assertExplainNoSort(t, q.name, planJSON)
 		}
 	}
+}
+
+func tracedPool(t *testing.T, pool *db.Pool) (*db.Pool, *explainTracer) {
+	t.Helper()
+	tracer := &explainTracer{prefix: "-- name: "}
+	cfg := pool.RawPool().Config()
+	cfg.ConnConfig.Tracer = tracer
+	rawPool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("open traced pool: %v", err)
+	}
+	reads := db.NewPool(rawPool)
+	t.Cleanup(reads.Close)
+	return reads, tracer
 }
 
 func TestAgentCoreFencedWritePlansAndPaths(t *testing.T) {
@@ -1777,15 +1874,8 @@ func matchesPlanIndex(node explainPlanNode, want string) bool {
 // Trace a single synchronous caller without counting fixture setup or assertions.
 func traceSessionQueries(t *testing.T, pool *db.Pool) (*db.Pool, *explainTracer) {
 	t.Helper()
-	tracer := &explainTracer{calls: make(map[string]int)}
-	cfg := pool.RawPool().Config()
-	cfg.ConnConfig.Tracer = tracer
-	rawPool, err := pgxpool.NewWithConfig(t.Context(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	traced := db.NewPool(rawPool)
-	t.Cleanup(traced.Close)
+	traced, tracer := tracedPool(t, pool)
+	tracer.calls = make(map[string]int)
 	return traced, tracer
 }
 
@@ -1846,9 +1936,11 @@ func (tr *explainTracer) TraceBatchQuery(_ context.Context, _ *pgx.Conn, data pg
 func (*explainTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
 func (tr *explainTracer) capture(sql string, args []any) {
-	if header, ok := strings.CutPrefix(sql, "-- name: "); ok {
+	if header, ok := strings.CutPrefix(sql, "-- name: "); ok && tr.calls != nil {
 		name, _, _ := strings.Cut(header, " ")
 		tr.calls[name]++
+	}
+	if strings.HasPrefix(sql, tr.prefix) {
 		tr.query = pgx.TraceQueryStartData{SQL: sql, Args: args}
 	}
 }
@@ -2001,6 +2093,736 @@ func TestAgentCoreIsolatedRiverWakeups(t *testing.T) {
 	}
 	if got := deliveries.Load(); got != 2 {
 		t.Fatalf("total wakeup deliveries = %d, want 2", got)
+	}
+}
+
+func withRawTenantTx(ctx context.Context, pool *db.Pool, tenantID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	tx, err := pool.RawPool().Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID.String()); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func withRawSystemReadTx(ctx context.Context, workerPool *db.Pool, fn func(tx pgx.Tx) error) error {
+	tx, err := workerPool.RawPool().BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', '', true)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL ROLE role_system_ro`); err != nil {
+		return err
+	}
+	return fn(tx)
+}
+
+func TestEventScanCursorDomainAndColdPublish(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	pool := openDualTestEnv(t).EventPool
+	now := time.Time{}.Add(time.Microsecond)
+	deadline := now.Add(time.Minute)
+	st := store.NewEventStore()
+	bus := eventbus.New(pool, st, nil, eventbus.Config{Now: func() time.Time { return now }})
+	wait := domain.EventWaitKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID(), InstanceID: "boundary"}
+	ids := []string{strings.Repeat("a", domain.MaxEventIDLength), strings.Repeat("z", domain.MaxEventIDLength)}
+	for _, id := range ids {
+		r, err := bus.Occur(ctx, eventbus.OccurRequest{TenantID: wait.TenantID, EventID: id, Deadline: deadline})
+		if err != nil || r.AlreadyOccurred || !r.Event.Occurred() || !r.Event.OccurredAt.Equal(now) ||
+			r.Event.Deadline == nil || !r.Event.Deadline.Equal(deadline) {
+			t.Fatalf("cold publication: %+v, err=%v", r, err)
+		}
+		hit, err := bus.RegisterAndRead(ctx, eventbus.RegisterAndReadRequest{Wait: wait, EventIDs: []string{id}, TimeoutAt: deadline})
+		if err != nil || !hit.Occurred || hit.Event == nil || !hit.Event.OccurredAt.Equal(now) || !hit.Event.Deadline.Equal(deadline) {
+			t.Fatalf("immediate hit = %+v, %v", hit, err)
+		}
+	}
+	var after *store.EventListenerCursor
+	for i, id := range ids {
+		page, next := scanListenerPage(t, pool, store.ScanListenersParams{Now: now, Limit: 1, After: after})
+		if len(page) != 1 || page[0].EventID != id || (next != nil) != (i == 0) {
+			t.Fatalf("due page %d = %+v, next=%+v", i, page, next)
+		}
+		after = next
+	}
+	if n, err := bus.DeleteWaitListeners(ctx, wait, ids); err != nil || n != 2 {
+		t.Fatalf("delete listeners = %d, %v", n, err)
+	}
+	var cursor *store.ExpiredEventCursor
+	for i, id := range ids {
+		if err := pool.WithinSystemRead(ctx, func(c context.Context, r db.GlobalReader) error {
+			page, next, err := st.ScanExpiredEvents(c, r, store.ScanExpiredEventsParams{Now: deadline, Limit: 1, After: cursor})
+			if len(page) != 1 || page[0].EventID != id || (next != nil) != (i == 0) {
+				t.Errorf("expired page %d = %+v, next=%+v", i, page, next)
+			}
+			cursor = next
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAgentEventsMigrationChecksAndForceRLSRoleMatrix(t *testing.T) {
+	ctx := t.Context()
+	env := openDualTestEnv(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	deadline := now.Add(time.Hour)
+
+	// Verify physical cluster separation, single-table schema isolation, and role_system_ro capability.
+	if err := db.VerifyDistinctClusters(ctx, env.PrimaryPools.Worker, env.EventPool); err != nil {
+		t.Fatalf("VerifyDistinctClusters failed: %v", err)
+	}
+	var legacy int
+	if err := env.EventPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM pg_attribute
+        WHERE attrelid='public.pending_events'::regclass AND attname='next_attempt_at' AND NOT attisdropped`).Scan(&legacy); err != nil || legacy != 0 {
+		t.Fatalf("unexpected listener clock columns: %d, %v", legacy, err)
+	}
+	if has, err := env.EventPool.HasRelation(ctx, "public.agent_sessions"); err != nil || has {
+		t.Fatalf("events DB HasRelation(public.agent_sessions) = (%t, %v), want (false, nil)", has, err)
+	}
+	var pendingTables []string
+	if err := env.EventPool.RawPool().QueryRow(ctx, `
+		SELECT COALESCE(array_agg(tablename::text ORDER BY tablename), ARRAY[]::text[])
+		FROM pg_catalog.pg_tables
+		WHERE schemaname = 'public' AND tablename::text LIKE 'pending\_%' ESCAPE '\'
+	`).Scan(&pendingTables); err != nil {
+		t.Fatalf("query pg_catalog.pg_tables for pending_* tables failed: %v", err)
+	}
+	if len(pendingTables) != 1 || pendingTables[0] != "pending_events" {
+		t.Fatalf("public pending_* tables = %v, want [pending_events]", pendingTables)
+	}
+	if has, err := env.PrimaryPools.Worker.HasRelation(ctx, "public.pending_events"); err != nil || has {
+		t.Fatalf("primary DB HasRelation(public.pending_events) = (%t, %v), want (false, nil)", has, err)
+	}
+	if err := env.EventPool.VerifySystemReadRole(ctx); err != nil {
+		t.Fatalf("events role_worker VerifySystemReadRole failed: %v", err)
+	}
+	migrator := env.EventsDB.OpenRolePool(t, dbtest.RoleMigrator, 1)
+	dbtest.AssertSQLState(t, migrator.VerifySystemReadRole(ctx), pgerrcode.InsufficientPrivilege)
+
+	tenantA := uuid.NewV7()
+	tenantB := uuid.NewV7()
+	sessionA := public.NewSessionID()
+	compEventA := mustCompletionEventID(t, sessionA).String()
+	keyA := sessionA.UUID().String() + ":ti:a:1"
+	keyCompPending := sessionA.UUID().String() + ":ti-comp-paused"
+	occAtA := now.Add(5 * time.Second)
+
+	// Registration and publication use the same tenant-scoped worker pool at different times.
+	registrar := eventbus.New(env.EventPool, nil, nil, eventbus.Config{Now: func() time.Time { return now }})
+	worker := eventbus.New(env.EventPool, nil, nil, eventbus.Config{Now: func() time.Time { return occAtA }})
+	w := domain.EventWaitKey{TenantID: tenantA, SessionID: sessionA, InstanceID: "ti:a:1"}
+	registerPendingWait(ctx, t, registrar, w, deadline, "evt-a-1")
+	registerPendingWait(ctx, t, worker, domain.EventWaitKey{TenantID: tenantB, SessionID: public.NewSessionID(), InstanceID: "ti-b-1"}, deadline, "evt-b-1")
+	for tenant, id := range map[uuid.UUID]string{tenantA: "evt-a-1", tenantB: "evt-b-1"} {
+		result, err := worker.Occur(ctx, eventbus.OccurRequest{TenantID: tenant, EventID: id, Payload: jsontext.Value(`{"secret":true}`), Deadline: deadline})
+		if err != nil || result.NotifiedListeners != 1 {
+			t.Fatalf("tenant publication %s: %+v %v", id, result, err)
+		}
+	}
+	w.InstanceID = "ti-comp-1"
+	registerPendingWait(ctx, t, worker, w, deadline, compEventA)
+	if _, err := worker.OccurCompletion(ctx, eventbus.OccurCompletionRequest{
+		TenantID: tenantA, SessionID: sessionA, Seq: 1, SourceEventID: "src-frozen-1", Payload: jsontext.Value(`{"outcome":"success"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.ResetCompletion(ctx, eventbus.ResetCompletionRequest{TenantID: tenantA, SessionID: sessionA, Seq: 2}); err != nil {
+		t.Fatal(err)
+	}
+	requireResolvedCompletion(ctx, t, registrar, w, compEventA, 1, "src-frozen-1", `{"outcome":"success"}`)
+	w.InstanceID = "ti-comp-paused"
+	registerPendingWait(ctx, t, worker, w, deadline, compEventA)
+
+	check := func(name, query string, args ...any) {
+		t.Helper()
+		execErr := withRawTenantTx(ctx, env.EventPool, tenantA, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, query, append([]any{tenantA}, args...)...)
+			return err
+		})
+		pgErr, ok := errors.AsType[*pgconn.PgError](execErr)
+		if !ok || pgErr.Code != pgerrcode.CheckViolation {
+			t.Fatalf("events constraint %q err = %v, want SQLSTATE %s", name, execErr, pgerrcode.CheckViolation)
+		}
+	}
+	checkUpdate := func(name, set string, eventArgs ...any) {
+		t.Helper()
+		check(name, `UPDATE public.pending_events SET `+set+` WHERE tenant_id = $1 AND event_id = $2`, eventArgs...)
+	}
+	checkUpdate("invalid listener index position", `created_at = $3`, "evt-a-1", time.Time{})
+	check("zero ordinary deadline",
+		`INSERT INTO public.pending_events (tenant_id, event_id, deadline) VALUES ($1,'zero-deadline',$2)`, time.Time{})
+	check("zero occurrence",
+		`INSERT INTO public.pending_events (tenant_id, event_id, payload, occurred_at, deadline) VALUES ($1,'zero-occurrence','{}',$2,$3)`, time.Time{}, deadline)
+	checkUpdate("legacy listener timer rejected",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text, 'next_attempt_at'], to_jsonb($4::timestamptz))`, "evt-a-1", keyA, now)
+	checkUpdate("zero creation time rejected",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text, 'created_at'], to_jsonb($4::timestamptz))`, "evt-a-1", keyA, time.Time{})
+	checkUpdate("scalar listener",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text], '1')`, "evt-a-1", keyA)
+	checkUpdate("scalar frozen result",
+		`frozen_payloads = '{"1":"bad"}'`, compEventA)
+	check("payload without occurred_at rejected",
+		`INSERT INTO public.pending_events (tenant_id, event_id, payload, occurred_at, deadline) VALUES ($1,$2,$3,NULL,$4)`, "evt-bad-1", []byte(`{"a":1}`), deadline)
+	check("occurred_at without payload rejected",
+		`INSERT INTO public.pending_events (tenant_id, event_id, payload, occurred_at, deadline) VALUES ($1,$2,NULL,$3,$4)`, "evt-bad-2", now, deadline)
+	check("json null payload rejected",
+		`INSERT INTO public.pending_events (tenant_id, event_id, payload, occurred_at, deadline) VALUES ($1,$2,'null'::jsonb,$3,$4)`, "evt-bad-3", now, deadline)
+	check("ordinary event with null deadline rejected",
+		`INSERT INTO public.pending_events (tenant_id, event_id, deadline) VALUES ($1,$2,NULL)`, "evt-bad-null-deadline")
+	check("occurred completion event without completion_source_id rejected",
+		`INSERT INTO public.pending_events (tenant_id, event_id, payload, occurred_at, deadline, completion_seq) VALUES ($1,$2,'{"ok":true}'::jsonb,$3,$4,1)`, "evt-bad-comp-nosrc", now, deadline)
+	checkUpdate("listener metadata unknown payload field rejected",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text, 'payload'], '{"secret":"leak"}'::jsonb)`, "evt-a-1", keyA)
+	checkUpdate("listener local date without offset rejected",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text, 'created_at'], '"2026-12-25"'::jsonb)`, "evt-a-1", keyA)
+	checkUpdate("untrimmed frozen source rejected",
+		`frozen_payloads = jsonb_set(frozen_payloads, '{1,source_id}', '" src-1 "'::jsonb)`, compEventA)
+	checkUpdate("retired completion listener missing frozen payload rejected",
+		`frozen_payloads = '{}'::jsonb`, compEventA)
+	checkUpdate("unreferenced frozen payload entry rejected",
+		`frozen_payloads = frozen_payloads || '{"2":{"source_id":"src-orphan","payload":{"ok":true}}}'::jsonb`, compEventA)
+	checkUpdate("frozen payload json null rejected",
+		`frozen_payloads = jsonb_set(frozen_payloads, '{1,payload}', 'null'::jsonb)`, compEventA)
+	checkUpdate("frozen payload missing source_id rejected",
+		`frozen_payloads = frozen_payloads #- '{1,source_id}'`, compEventA)
+	checkUpdate("current completion sequence duplicated in frozen_payloads rejected",
+		`payload = '{"outcome":"current"}'::jsonb, occurred_at = $3, deadline = $4, completion_seq = 1, completion_source_id = 'src-cur-1'`, compEventA, now, deadline)
+	checkUpdate("unoccurred completion listener with completion_seq rejected",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text, 'completion_seq'], '1'::jsonb)`, compEventA, keyCompPending)
+	checkUpdate("ordinary event listener occurred_at mismatch rejected",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text, 'occurred_at'], to_jsonb($4::timestamptz))`, "evt-a-1", keyA, occAtA.Add(time.Second))
+	checkUpdate("ordinary event listener with completion_seq rejected",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text, 'completion_seq'], '1'::jsonb)`, "evt-a-1", keyA)
+	checkUpdate("negative attempt_version rejected",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text, 'attempt_version'], '-1'::jsonb)`, "evt-a-1", keyA)
+	checkUpdate("negative failure_count rejected",
+		`listeners = jsonb_set(listeners, ARRAY[$3::text, 'failure_count'], '-1'::jsonb)`, "evt-a-1", keyA)
+	checkUpdate("non-object listeners jsonb rejected",
+		`listeners = '[]'::jsonb`, "evt-a-1")
+	checkUpdate("non-object frozen_payloads jsonb rejected",
+		`frozen_payloads = '[]'::jsonb`, "evt-a-1")
+	checkUpdate("listener entry array shape rejected",
+		`listeners = jsonb_build_object($3::text, '[]'::jsonb)`, "evt-a-1", keyA)
+	checkUpdate("listener missing required timeout_at rejected",
+		`listeners = listeners #- ARRAY[$3::text, 'timeout_at']`, "evt-a-1", keyA)
+	checkUpdate("uppercase uuid listener key rejected",
+		`listeners = jsonb_build_object('01950000-0000-7000-8000-0000000000AB:ti-upper', listeners -> $3::text)`, "evt-a-1", keyA)
+	checkUpdate("noncanonical listener instance whitespace rejected",
+		`listeners = jsonb_build_object($4::text, listeners -> $3::text)`, "evt-a-1", keyA, sessionA.UUID().String()+":\u00a0wait")
+	checkUpdate("nil uuid listener key rejected",
+		`listeners = jsonb_build_object('00000000-0000-0000-0000-000000000000:ti-nil', listeners -> $3::text)`, "evt-a-1", keyA)
+	for name, id := range map[string]string{
+		"too many bytes":    strings.Repeat("x", domain.MaxEventIDLength-1) + "\u00e9",
+		"control character": "terminal:\n:exited",
+		"unicode control":   "terminal:\u0085:exited",
+		"outer whitespace":  "\u00a0terminal:x:exited",
+	} {
+		check("event id "+name, `INSERT INTO public.pending_events (tenant_id, event_id, deadline) VALUES ($1,$2,$3)`, id, deadline)
+	}
+	for field, value := range map[string]string{
+		"created_at":      `"0001-01-01T00:00:00Z"`,
+		"timeout_at":      `"0001-01-01T01:00:00+01:00"`,
+		"paused_at":       `"bad timestamp"`,
+		"next_attempt_at": `"2026-02-30T12:00:00Z"`,
+		"occurred_at":     `"not a date"`,
+		"attempt_version": `0.5`,
+		"failure_count":   `2147483648`,
+	} {
+		checkUpdate("invalid listener "+field,
+			`listeners = jsonb_set(listeners, ARRAY[$3::text, $4::text], $5::jsonb)`, "evt-a-1", keyA, field, value)
+	}
+	// An unfiltered DELETE may remove only this tenant's unreferenced,
+	// unversioned facts and zero-watermark placeholders.
+	if err := withRawTenantTx(ctx, env.EventPool, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO public.pending_events (tenant_id,event_id,completion_seq) VALUES ($1,'watermark',1)`, tenantA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var bareEvents int64
+	if err := env.EventPool.RawPool().QueryRow(ctx, `SELECT COUNT(*) FROM public.pending_events`).Scan(&bareEvents); err != nil || bareEvents != 0 {
+		t.Fatalf("role_worker bare SELECT pending_events = (%d, %v), want (0, nil)", bareEvents, err)
+	}
+	if err := withRawTenantTx(ctx, env.EventPool, tenantA, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO public.pending_events(tenant_id,event_id,deadline,completion_seq)
+			VALUES ($1,'empty',$2,NULL), ($1,'zero',NULL,0)`, tenantA, deadline); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM public.pending_events`)
+		if err != nil {
+			return err
+		}
+		var survivors []string
+		if err := tx.QueryRow(ctx, `SELECT array_agg(event_id ORDER BY event_id) FROM public.pending_events`).Scan(&survivors); err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 2 || !slices.Equal(survivors, []string{"evt-a-1", compEventA, "watermark"}) {
+			t.Fatalf("role_worker deleted %d; survivors=%v", tag.RowsAffected(), survivors)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := withRawTenantTx(ctx, env.EventPool, tenantB, func(tx pgx.Tx) error {
+		var events, listeners int
+		err := tx.QueryRow(ctx, `SELECT count(DISTINCT event_id), count(k)
+			FROM public.pending_events LEFT JOIN LATERAL jsonb_object_keys(listeners) k ON true
+			WHERE tenant_id = $1`, tenantA).Scan(&events, &listeners)
+		if events != 0 || listeners != 0 {
+			t.Errorf("role_worker cross-tenant read: events=%d listeners=%d", events, listeners)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	crossTenantErr := withRawTenantTx(ctx, env.EventPool, tenantB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO public.pending_events(tenant_id,event_id,deadline) VALUES ($1,'foreign',$2)`, tenantA, deadline)
+		return err
+	})
+	dbtest.AssertSQLState(t, crossTenantErr, pgerrcode.InsufficientPrivilege)
+
+	// role_system_ro strict column-level isolation: scheduling metadata is readable across tenants
+	// while payload, frozen_payloads, and completion_source_id are denied with PG 42501.
+	if err := withRawSystemReadTx(ctx, env.EventPool, func(tx pgx.Tx) error {
+		var eventMetaCount, listenerMetaCount int64
+		if err := tx.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM public.pending_events
+			WHERE tenant_id IN ($1, $2)
+			  AND event_id <> ''
+			  AND created_at IS NOT NULL
+			  AND (deadline IS NULL OR deadline > $3)
+			  AND (occurred_at IS NULL OR occurred_at >= $3)
+			  AND (completion_seq IS NULL OR completion_seq >= 0)
+			  AND listeners <> '{}'::jsonb
+		`, tenantA, tenantB, now).Scan(&eventMetaCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM public.pending_events
+			CROSS JOIN LATERAL jsonb_object_keys(listeners) AS k(listener_key)
+			WHERE tenant_id IN ($1, $2)
+			  AND (listeners -> k.listener_key ->> 'created_at')::timestamptz IS NOT NULL
+		`, tenantA, tenantB).Scan(&listenerMetaCount); err != nil {
+			return err
+		}
+		if eventMetaCount != 3 || listenerMetaCount != 4 {
+			t.Fatalf("role_system_ro metadata counts = (events=%d, listeners=%d), want (3, 4)", eventMetaCount, listenerMetaCount)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("role_system_ro metadata scan failed: %v", err)
+	}
+
+	for colName, sqlStmt := range map[string]string{
+		"pending_events.payload":              `SELECT payload FROM public.pending_events LIMIT 1`,
+		"pending_events.frozen_payloads":      `SELECT frozen_payloads FROM public.pending_events LIMIT 1`,
+		"pending_events.completion_source_id": `SELECT completion_source_id FROM public.pending_events LIMIT 1`,
+	} {
+		err := withRawSystemReadTx(ctx, env.EventPool, func(tx pgx.Tx) error {
+			var v any
+			return tx.QueryRow(ctx, sqlStmt).Scan(&v)
+		})
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != pgerrcode.InsufficientPrivilege {
+			t.Fatalf("role_system_ro SELECT %s err = %v, want PG 42501", colName, err)
+		}
+	}
+
+	// Goose Down -> Up reversibility on agentevents.FS.
+	eventsConnCfg, err := pgx.ParseConfig(env.EventsDB.Migrator)
+	if err != nil {
+		t.Fatalf("parse events migrator DSN: %v", err)
+	}
+	eventsSQLDB := stdlib.OpenDB(*eventsConnCfg)
+	t.Cleanup(func() { _ = eventsSQLDB.Close() })
+	eventsProvider, err := goose.NewProvider(goose.DialectPostgres, eventsSQLDB, agentevents.FS)
+	if err != nil {
+		t.Fatalf("goose.NewProvider(agentevents) failed: %v", err)
+	}
+	if _, err := eventsProvider.DownTo(ctx, 0); err != nil {
+		t.Fatalf("goose DownTo(0) on agentevents failed: %v", err)
+	}
+	if has, err := env.EventPool.HasRelation(ctx, "public.pending_events"); err != nil || has {
+		t.Fatalf("events DB HasRelation(public.pending_events) after DownTo(0) = (%t, %v), want (false, nil)", has, err)
+	}
+	if _, err := eventsProvider.Up(ctx); err != nil {
+		t.Fatalf("goose Up after DownTo(0) on agentevents failed: %v", err)
+	}
+	if has, err := env.EventPool.HasRelation(ctx, "public.pending_events"); err != nil || !has {
+		t.Fatalf("events DB HasRelation(public.pending_events) after Up = (%t, %v), want (true, nil)", has, err)
+	}
+}
+
+func TestPrimarySystemOriginTurnClockAndCompletionIntentsPostgres18(t *testing.T) {
+	ctx := t.Context()
+	testDB, pools, st := openTestEnv(t)
+	st = st.WithCompletionIntentsEnabled(true)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	tenantA := uuid.NewV7()
+	tenantB := uuid.NewV7()
+	sessionID := public.NewSessionID()
+
+	// 1. Verify system_origin_turn_clock atomic maintenance across AdvanceTurn open modes, StopTurn, and RevertTo.
+	if err := pools.Worker.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+		sess, err := st.CreateSession(txCtx, tx, store.CreateSessionParams{ID: sessionID, TenantID: tenantA, Now: now})
+		if err != nil {
+			return err
+		}
+		if sess.SystemOriginTurnClock != nil || sess.CompletionSeq != 0 {
+			t.Fatalf("fresh session = (origin=%v, seq=%d), want (nil, 0)", sess.SystemOriginTurnClock, sess.CompletionSeq)
+		}
+
+		// User turn: turn_clock=1, system_origin_turn_clock=NULL.
+		t1, err := st.BeginTurn(txCtx, tx, store.BeginTurnParams{
+			TenantID: tenantA, SessionID: sessionID, TurnOpenMode: store.TurnOpenModeUser, Now: now,
+		})
+		if err != nil {
+			return err
+		}
+		if t1.TurnClock != 1 || !t1.TurnOpen || t1.SystemOriginTurnClock != nil {
+			t.Fatalf("user turn = %+v, want clock=1 open=true origin=nil", t1)
+		}
+		if _, stopErr := st.StopTurn(txCtx, tx, store.StopTurnParams{
+			TenantID: tenantA, SessionID: sessionID, Fence: t1.Fence(), Now: now,
+		}); stopErr != nil {
+			return stopErr
+		}
+
+		// System start from parked clock 1: turn_clock=2, system_origin_turn_clock=1.
+		t2, err := st.BeginTurn(txCtx, tx, store.BeginTurnParams{
+			TenantID: tenantA, SessionID: sessionID, TurnOpenMode: store.TurnOpenModeSystemStart, Now: now,
+		})
+		if err != nil {
+			return err
+		}
+		if t2.TurnClock != 2 || !t2.TurnOpen || t2.SystemOriginTurnClock == nil || *t2.SystemOriginTurnClock != 1 {
+			t.Fatalf("system_start turn = %+v, want clock=2 origin=1", t2)
+		}
+
+		// Verify GetSession, GetSessionBaseline, and LockSessionMatchingBaseline all expose origin=1.
+		got, err := st.GetSession(txCtx, tx, tenantA, sessionID)
+		if err != nil || got.SystemOriginTurnClock == nil || *got.SystemOriginTurnClock != 1 {
+			t.Fatalf("GetSession = (%+v, %v), want origin=1", got, err)
+		}
+		base, err := st.GetSessionBaseline(txCtx, tx, tenantA, sessionID)
+		if err != nil || base.SystemOriginTurnClock == nil || *base.SystemOriginTurnClock != 1 {
+			t.Fatalf("GetSessionBaseline = (%+v, %v), want origin=1", base, err)
+		}
+		matched, err := st.LockSessionMatchingBaseline(txCtx, tx, tenantA, sessionID, base)
+		if err != nil || matched.SystemOriginTurnClock == nil || *matched.SystemOriginTurnClock != 1 {
+			t.Fatalf("LockSessionMatchingBaseline = (%+v, %v), want origin=1", matched, err)
+		}
+
+		// System takeover advances turn_clock to 3 while preserving system_origin_turn_clock=1.
+		t3, err := st.BeginTurn(txCtx, tx, store.BeginTurnParams{
+			TenantID: tenantA, SessionID: sessionID, TurnOpenMode: store.TurnOpenModeSystemTakeover, Now: now,
+		})
+		if err != nil {
+			return err
+		}
+		if t3.TurnClock != 3 || t3.SystemOriginTurnClock == nil || *t3.SystemOriginTurnClock != 1 {
+			t.Fatalf("system_takeover turn = %+v, want clock=3 origin=1", t3)
+		}
+
+		// StopTurn clears system_origin_turn_clock to NULL.
+		stopped, err := st.StopTurn(txCtx, tx, store.StopTurnParams{
+			TenantID: tenantA, SessionID: sessionID, Fence: t3.Fence(), Now: now,
+		})
+		if err != nil || stopped.TurnOpen || stopped.SystemOriginTurnClock != nil {
+			t.Fatalf("StopTurn = (%+v, %v), want open=false origin=nil", stopped, err)
+		}
+
+		// Subsequent user turn keeps system_origin_turn_clock=NULL.
+		t4, err := st.BeginTurn(txCtx, tx, store.BeginTurnParams{
+			TenantID: tenantA, SessionID: sessionID, TurnOpenMode: store.TurnOpenModeUser, Now: now,
+		})
+		if err != nil || t4.TurnClock != 4 || t4.SystemOriginTurnClock != nil {
+			t.Fatalf("next user turn = (%+v, %v), want clock=4 origin=nil", t4, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("system_origin_turn_clock matrix failed: %v", err)
+	}
+
+	// The sequence is the length of the completion/reset prefix. Recovery and
+	// duplicate source IDs contribute no operation to that prefix.
+	if err := pools.Worker.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+		sess, readErr := st.GetSession(txCtx, tx, tenantA, sessionID)
+		if readErr != nil {
+			return readErr
+		}
+		var seq int64
+		commit := func(source string, payload domain.CommitPayload, op domain.CompletionOperation, duplicate bool) {
+			t.Helper()
+			r, err := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+				TenantID: tenantA, SessionID: sessionID, Fence: sess.Fence(), Now: now,
+				Commits: []store.CommitInput{{SourceEventID: source, Payload: payload}},
+			})
+			if err != nil || r.AlreadyCommitted != duplicate {
+				t.Fatalf("commit %q: duplicate=%t err=%v", source, r.AlreadyCommitted, err)
+			}
+			if op != "" {
+				seq++
+				if len(r.CompletionIntents) != 1 || r.CompletionIntents[0].Seq != seq || r.CompletionIntents[0].Operation != op {
+					t.Fatalf("%q: intents=%+v, want %s at %d", source, r.CompletionIntents, op, seq)
+				}
+			} else if len(r.CompletionIntents) != 0 {
+				t.Fatalf("%q added intents %+v", source, r.CompletionIntents)
+			}
+			if s, err := st.GetSession(txCtx, tx, tenantA, sessionID); err != nil || s.CompletionSeq != seq {
+				t.Fatalf("%q: watermark=%d, want %d, err=%v", source, s.CompletionSeq, seq, err)
+			}
+		}
+		recovery := domain.ResumePayload{Reason: domain.ResumeReasonRecovery}
+		commit("", domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test"}, "", false)
+		commit("u-1", domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "hello"}}}, "", false)
+		commit("rec-before-complete", recovery, "", false)
+		commit("done-1", domain.CompletedSuccessPayload{}, domain.CompletionOpComplete, false)
+		commit("done-1", domain.CompletedSuccessPayload{}, "", true)
+		commit("resume-user-1", domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}, domain.CompletionOpReset, false)
+		commit("rec-in-cycle-2", recovery, "", false)
+		i1, ok1, err := st.GetEarliestCompletionIntent(txCtx, tx, tenantA, sessionID)
+		if err != nil || !ok1 || i1.Seq != 1 || i1.Operation != domain.CompletionOpComplete || i1.SourceEventID == "" {
+			t.Fatalf("earliest intent = (%+v, %t, %v), want seq=1 complete", i1, ok1, err)
+		}
+		acked, err := st.AckCompletionIntent(txCtx, tx, tenantA, sessionID, 1)
+		if err != nil || !acked {
+			t.Fatalf("AckCompletionIntent(1) = (%t, %v), want (true, nil)", acked, err)
+		}
+		i2, ok2, err := st.GetEarliestCompletionIntent(txCtx, tx, tenantA, sessionID)
+		if err != nil || !ok2 || i2.Seq != 2 || i2.Operation != domain.CompletionOpReset {
+			t.Fatalf("second intent = (%+v, %t, %v), want seq=2 reset", i2, ok2, err)
+		}
+
+		commit("done-2", domain.CompletedSuccessPayload{}, domain.CompletionOpComplete, false)
+		revSess, err := st.RevertTo(txCtx, tx, store.RevertToParams{
+			TenantID: tenantA, SessionID: sessionID, Fence: sess.Fence(), TargetCommitIndex: 1, Now: now,
+		})
+		if err != nil || revSess.CompletionSeq != 4 || revSess.SystemOriginTurnClock != nil {
+			t.Fatalf("RevertTo(1) = (seq=%d origin=%v err=%v), want seq=4 origin=nil", revSess.CompletionSeq, revSess.SystemOriginTurnClock, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("completion intents lifecycle failed: %v", err)
+	}
+
+	// 3. FORCE RLS isolation + role_system_ro column isolation + EXPLAIN on agent_session_completion_intents.
+	if err := pools.Worker.WithinTenantRead(ctx, tenantB, func(rCtx context.Context, r db.Reader) error {
+		_, found, err := st.GetEarliestCompletionIntent(rCtx, r, tenantA, sessionID)
+		if err != nil || found {
+			t.Fatalf("cross-tenant GetEarliestCompletionIntent leaked: found=%t err=%v", found, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("tenantB completion intent isolation failed: %v", err)
+	}
+
+	for _, col := range []string{"immutable_result", "source_event_id"} {
+		err := withRawSystemReadTx(ctx, pools.Worker, func(tx pgx.Tx) error {
+			var v any
+			return tx.QueryRow(ctx, `SELECT `+col+` FROM public.agent_session_completion_intents LIMIT 1`).Scan(&v)
+		})
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != pgerrcode.InsufficientPrivilege {
+			t.Fatalf("role_system_ro SELECT %s err = %v, want PG 42501", col, err)
+		}
+	}
+
+	// Seed 1,500 completion intents + VACUUM ANALYZE and verify First & Seek EXPLAIN under role_system_ro.
+	if err := withRawTenantTx(ctx, pools.Worker, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO public.agent_session_completion_intents (tenant_id, session_id, seq, operation, created_at)
+			SELECT $1, $2, 100 + g, 'reset', $3::timestamptz + (g * interval '1 second')
+			FROM generate_series(1, 1500) AS g
+		`, tenantA, sessionID.UUID(), now)
+		return err
+	}); err != nil {
+		t.Fatalf("seed completion intents for EXPLAIN: %v", err)
+	}
+	superConn, err := pgx.Connect(ctx, testDB.Superuser)
+	if err != nil {
+		t.Fatalf("connect primary superuser: %v", err)
+	}
+	t.Cleanup(func() { _ = superConn.Close(context.WithoutCancel(ctx)) })
+	if _, err := superConn.Exec(ctx, `VACUUM ANALYZE public.agent_session_completion_intents`); err != nil {
+		t.Fatalf("VACUUM ANALYZE agent_session_completion_intents: %v", err)
+	}
+
+	if err := withRawSystemReadTx(ctx, pools.Worker, func(tx pgx.Tx) error {
+		var firstPlan, seekPlan []byte
+		if qErr := tx.QueryRow(ctx, `
+			EXPLAIN (FORMAT JSON)
+			SELECT tenant_id, session_id, seq, operation, created_at
+			FROM public.agent_session_completion_intents
+			WHERE created_at <= $1
+			ORDER BY created_at ASC, tenant_id ASC, session_id ASC, seq ASC
+			LIMIT 20
+		`, now.Add(500*time.Second)).Scan(&firstPlan); qErr != nil {
+			return qErr
+		}
+		assertExplainPlanTree(t, "ListPendingCompletionIntentsFirst", firstPlan, "idx_agent_session_completion_intents_created", 1, 0)
+
+		if qErr := tx.QueryRow(ctx, `
+			EXPLAIN (FORMAT JSON)
+			SELECT tenant_id, session_id, seq, operation, created_at
+			FROM public.agent_session_completion_intents
+			WHERE created_at <= $1
+			  AND (created_at, tenant_id, session_id, seq) > ($2::timestamptz, $3::uuid, $4::uuid, $5::bigint)
+			ORDER BY created_at ASC, tenant_id ASC, session_id ASC, seq ASC
+			LIMIT 20
+		`, now.Add(500*time.Second), now.Add(10*time.Second), tenantA, sessionID.UUID(), int64(110)).Scan(&seekPlan); qErr != nil {
+			return qErr
+		}
+		assertExplainPlanTree(t, "ListPendingCompletionIntentsAfter", seekPlan, "idx_agent_session_completion_intents_created", 1, 0)
+		return nil
+	}); err != nil {
+		t.Fatalf("completion intents role_system_ro EXPLAIN failed: %v", err)
+	}
+}
+
+func TestCompletionIntentsDisabledByDefaultAndTransparentCompactionPostgres18(t *testing.T) {
+	ctx := t.Context()
+	_, pools, defaultStore := openTestEnv(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	// 1. Default store (completionIntentsEnabled=false, matching agent_events.enabled=false)
+	// never increments completion_seq or accumulates agent_session_completion_intents rows.
+	tenantDisabled := uuid.NewV7()
+	sessDisabled := public.NewSessionID()
+	if err := pools.Worker.WithinTenantTx(ctx, tenantDisabled, nil, func(txCtx context.Context, tx db.Tx) error {
+		if _, err := defaultStore.CreateSession(txCtx, tx, store.CreateSessionParams{ID: sessDisabled, TenantID: tenantDisabled, Now: now}); err != nil {
+			return err
+		}
+		turn, err := defaultStore.BeginTurn(txCtx, tx, store.BeginTurnParams{TenantID: tenantDisabled, SessionID: sessDisabled, Now: now})
+		if err != nil {
+			return err
+		}
+		for _, commits := range [][]store.CommitInput{
+			{{Payload: domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test"}}},
+			{{SourceEventID: "u-dis-1", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "hi"}}}}},
+			{{SourceEventID: "done-dis-1", Payload: domain.CompletedSuccessPayload{}}},
+			{{SourceEventID: "res-dis-1", Payload: domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}}},
+			{{SourceEventID: "done-dis-2", Payload: domain.CompletedSuccessPayload{}}},
+		} {
+			res, appErr := defaultStore.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+				TenantID: tenantDisabled, SessionID: sessDisabled, Fence: turn.Fence(), Commits: commits, Now: now,
+			})
+			if appErr != nil {
+				return appErr
+			}
+			if len(res.CompletionIntents) != 0 {
+				t.Fatalf("disabled store emitted unexpected CompletionIntents: %+v", res.CompletionIntents)
+			}
+		}
+		revSess, err := defaultStore.RevertTo(txCtx, tx, store.RevertToParams{
+			TenantID: tenantDisabled, SessionID: sessDisabled, Fence: turn.Fence(), TargetCommitIndex: 1, Now: now,
+		})
+		if err != nil {
+			return err
+		}
+		if revSess.CompletionSeq != 0 {
+			t.Fatalf("disabled store CompletionSeq = %d, want 0", revSess.CompletionSeq)
+		}
+		if _, found, err := defaultStore.GetEarliestCompletionIntent(txCtx, tx, tenantDisabled, sessDisabled); err != nil || found {
+			t.Fatalf("disabled store GetEarliestCompletionIntent = (found=%t, err=%v), want (false, nil)", found, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("disabled completion intents check failed: %v", err)
+	}
+
+	// 2. Enabled store: transparent CompactionPoint (Configure resume=false) and manual
+	// Compact(resume=false) on an already Completed.Success session emit zero spurious intents.
+	enabledStore := defaultStore.WithCompletionIntentsEnabled(true)
+	tenantComp := uuid.NewV7()
+	sessComp := public.NewSessionID()
+	if err := pools.Worker.WithinTenantTx(ctx, tenantComp, nil, func(txCtx context.Context, tx db.Tx) error {
+		if _, err := enabledStore.CreateSession(txCtx, tx, store.CreateSessionParams{ID: sessComp, TenantID: tenantComp, Now: now}); err != nil {
+			return err
+		}
+		turn, err := enabledStore.BeginTurn(txCtx, tx, store.BeginTurnParams{TenantID: tenantComp, SessionID: sessComp, Now: now})
+		if err != nil {
+			return err
+		}
+		if _, appErr := enabledStore.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID: tenantComp, SessionID: sessComp, Fence: turn.Fence(),
+			Commits: []store.CommitInput{
+				{Payload: domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test"}},
+			},
+			Now: now,
+		}); appErr != nil {
+			return appErr
+		}
+		if _, appErr := enabledStore.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID: tenantComp, SessionID: sessComp, Fence: turn.Fence(),
+			Commits: []store.CommitInput{
+				{SourceEventID: "u-comp-1", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "hi"}}}},
+			},
+			Now: now,
+		}); appErr != nil {
+			return appErr
+		}
+		resDone, err := enabledStore.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID: tenantComp, SessionID: sessComp, Fence: turn.Fence(),
+			Commits: []store.CommitInput{{SourceEventID: "done-comp-1", Payload: domain.CompletedSuccessPayload{}}},
+			Now:     now,
+		})
+		if err != nil || len(resDone.CompletionIntents) != 1 || resDone.CompletionIntents[0].Seq != 1 || resDone.CompletionIntents[0].Operation != domain.CompletionOpComplete {
+			t.Fatalf("initial Completed.Success = (%+v, %v), want seq=1 complete", resDone.CompletionIntents, err)
+		}
+		if _, ackErr := enabledStore.AckCompletionIntent(txCtx, tx, tenantComp, sessComp, 1); ackErr != nil {
+			return ackErr
+		}
+
+		// Configure(resume=false) writing a transparent CompactionSwitchRepairPayload (CommitTypeCompactionPoint) MUST NOT emit Reset.
+		resCfg, err := enabledStore.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID: tenantComp, SessionID: sessComp, Fence: turn.Fence(),
+			Commits: []store.CommitInput{
+				{SourceEventID: "cfg-norestart:0", Payload: domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test-2"}},
+				{SourceEventID: "cfg-norestart:1", Payload: domain.CompactionSwitchRepairPayload{Protocol: llm.ProtocolResponses, Items: []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"hi"}}`)}}},
+			},
+			Now: now,
+		})
+		if err != nil || len(resCfg.CompletionIntents) != 0 {
+			t.Fatalf("Configure(resume=false) with CompactionPoint emitted spurious intents: (%+v, %v)", resCfg.CompletionIntents, err)
+		}
+
+		// Manual Compact(resume=false) on already-Completed.Success writing [CompactionSummaryPayload, CompletedSuccessPayload] MUST NOT emit Reset+Complete.
+		resManualCompact, err := enabledStore.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID: tenantComp, SessionID: sessComp, Fence: turn.Fence(),
+			Commits: []store.CommitInput{
+				{SourceEventID: "compact-norestart:0", Payload: domain.CompactionSummaryPayload{Summary: "prior summary"}},
+				{SourceEventID: "compact-norestart:1", Payload: domain.CompletedSuccessPayload{}},
+			},
+			Now: now,
+		})
+		if err != nil || len(resManualCompact.CompletionIntents) != 0 {
+			t.Fatalf("manual Compact(resume=false) on Completed.Success emitted spurious intents: (%+v, %v)", resManualCompact.CompletionIntents, err)
+		}
+
+		sessNow, err := enabledStore.GetSession(txCtx, tx, tenantComp, sessComp)
+		if err != nil || sessNow.CompletionSeq != 1 {
+			t.Fatalf("CompletionSeq after Configure/Compact(resume=false) = (%d, %v), want 1", sessNow.CompletionSeq, err)
+		}
+		if _, found, err := enabledStore.GetEarliestCompletionIntent(txCtx, tx, tenantComp, sessComp); err != nil || found {
+			t.Fatalf("expected 0 unacked intents after Configure/Compact(resume=false), got found=%t err=%v", found, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("transparent compaction completion-intent check failed: %v", err)
 	}
 }
 

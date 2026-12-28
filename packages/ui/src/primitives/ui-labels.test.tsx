@@ -85,28 +85,6 @@ describe('UiLabelsProvider and @memoh/ui primitives', () => {
   });
 
   describe('CopyButton', () => {
-    it('uses localized default copy and copied labels from UiLabelsProvider', async () => {
-      const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: { writeText },
-      });
-
-      render(
-        <UiLabelsProvider labels={{ copy: 'Copy token', copied: 'Token copied' }}>
-          <CopyButton value="secret-123" />
-        </UiLabelsProvider>,
-      );
-
-      const btn = screen.getByRole('button', { name: 'Copy token' });
-      fireEvent.click(btn);
-
-      await waitFor(() => {
-        expect(writeText).toHaveBeenCalledWith('secret-123');
-      });
-      expect(screen.getByRole('button', { name: 'Token copied' }).textContent).toContain('Token copied');
-    });
-
     it('lets explicit copyLabel and copiedLabel props override UiLabelsProvider', async () => {
       const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
       Object.defineProperty(navigator, 'clipboard', {

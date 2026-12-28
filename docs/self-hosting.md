@@ -48,6 +48,8 @@ When you run `memoh-oss -healthcheck`, the binary sends an HTTP `GET` request to
 
 The `/readyz` endpoint checks active pools (`db`, plus `redis`, `worker_db`, and `agent_worker_db` when configured) under a 2-second deadline. It returns `503 Service Unavailable` immediately when shutdown draining begins. Use `/healthz` or `/livez` for liveness probes.
 
+The server checks the optional events database at startup. A later outage does not fail `/readyz`, so users can still send messages and stop waits. Check the worker logs for event delivery and timeout failures.
+
 `memoh-oss -healthcheck` resolves the probe target URL in this order:
 
 1. The explicit `-healthcheck-url` flag value (`http://` or `https://`).
@@ -223,6 +225,118 @@ Review YAML, environment variables and file overrides on every replica. Invalid 
 - Set 1 to 8 total attempts per new wakeup job, including the first attempt. Existing jobs keep their original limits.
 - Omit `agent_worker.wakeup_max_attempts` to inherit a positive `llm_requests.wakeup_max_attempts`. A missing or zero `llm_requests.wakeup_max_attempts` leaves the limit unset. If neither key sets a limit, new jobs get 5 attempts.
 - When `agent_worker.enabled` is `true`, positive values on both keys must match. Remove an explicit worker value of `5` from older configs to inherit a different limit. When `agent_worker.enabled` is `false`, both keys may hold different valid positive values, while invalid values still fail validation.
+
+### Dedicated AgentSession events database (optional)
+
+Dynamic `await_event` waits use a separate PostgreSQL 18 cluster to keep frequent writes out of primary WAL archives. Each `public.pending_events` row stores one event and its listeners. Timer-only waits work without this database.
+
+For timer-only waits, a single-tenant installation can use the primary table owner without separate database roles. The owner must already see all sessions, commits, and completion intents. The worker verifies table ownership, visibility, and forced row security before each scan. If row security limits visibility, configure [separate roles](#production-hardening-with-separate-postgresql-18-roles) and a worker pool. Do not disable row security.
+
+Workers lock the event row when registering listeners, publishing results or removing references. The system reader can inspect listener metadata, but cannot read current or frozen payloads or completion sources.
+
+Dynamic event support is disabled by default (`agent_events.enabled: false`). Enabling it requires Redis, a second PostgreSQL 18 cluster, and enabled agent workers (`agent_worker.enabled: true`).
+
+Each enabled worker uses `agent_worker.event_preflight_timeout` for the entire startup check, including all pages, even when checking that events are safe to disable. The trial default is 60 seconds. Before production, measure with representative data and allow for other startup work in your probe budget. A timeout or cancellation prevents startup. Check `agent_events_preflight` logs for the stage and elapsed time.
+
+**Do not mix enabled and disabled workers on the same AgentCore River instance.** All replicas participate in leader election. A leader with `agent_events.enabled: false` cannot schedule delivery or cleanup. Before first enabling or re-enabling events, stop all old workers, including embedded workers. Start all replacements with `agent_events.enabled: true`.
+
+1. Provision three `NOSUPERUSER NOBYPASSRLS` roles on the events cluster using [`deploy/postgres/init-agent-events-roles.sh`](../deploy/postgres/init-agent-events-roles.sh). Use `role_migrator` for migrations and `role_worker` for tenant transactions. The worker explicitly switches to the `NOLOGIN` role `role_system_ro` for cross-tenant metadata scans (`INHERIT FALSE`).
+
+   Keep `role_app_tenant` on the primary cluster. Re-running initialization does not revoke existing grants or reapply a recorded migration. For an existing events cluster, check for direct clients and inherited access before retiring obsolete grants. Do not drop a cluster-wide role used by another database.
+2. Migrate the primary database first. Set `agent_events_migrator.dsn` to the events cluster's `role_migrator` connection. Supply the runtime connections to check both targets before migration:
+
+   - Primary: `agent_worker_db.dsn`, falling back to `worker_db.dsn` and then `db.dsn`.
+   - Events: `agent_events.db.dsn`.
+
+   Run the migration once before starting workers:
+
+   ```sh
+   memoh-oss migrate-agent-events -config /etc/memoh/oss.yaml
+   ```
+
+   You can also supply the migrator DSN via `MEMOH_AGENT_EVENTS_MIGRATOR__DSN` or `MEMOH_AGENT_EVENTS_MIGRATOR__DSN_FILE`. Never point this command at the primary database; it fails fast if `public.agent_sessions` exists on the target.
+
+   With a primary connection, the command verifies that the two clusters differ. With an events runtime connection, it verifies that the runtime and migrator point to the same cluster and database. With only a migrator connection, it applies the event migrations without comparing connections.
+
+   Keep a separate events database for each deployment. The databases store no peer identifiers. Startup cannot distinguish an unrelated empty database with the same schema or prevent two deployments from sharing it.
+
+   **Unreleased preview databases:** If an earlier preview already applied these migration versions, rerunning the command will not replace the schema. Stop old workers and migrate fresh databases for disposable tests. To retain data, drain with the old version, back up both databases and plan a separate data migration. Do not reset migration history or mix worker versions.
+
+3. Enable the dedicated events pool in YAML (or via `MEMOH_AGENT_EVENTS__*` environment variables) using `role_worker`:
+
+   ```yaml
+   agent_worker:
+     enabled: true
+
+   agent_events:
+     enabled: true
+     accept_new_dynamic_waits: true # omit to inherit enabled; set false to drain before disabling
+     db:
+       dsn: "postgres://role_worker@events-db.internal:5432/memoh_events?sslmode=verify-full"
+       max_conns: 12
+
+   agent_events_migrator:
+     dsn: "postgres://role_migrator@events-db.internal:5432/memoh_events?sslmode=verify-full"
+   ```
+
+At startup, `memoh-oss` runs preflight checks before serving traffic. Startup fails if any of these checks fail:
+
+- `agent_events.enabled` is `true` while `agent_worker.enabled` is `false`.
+- `agent_events.db.dsn` targets the same cluster as the primary database.
+- `agent_events_migrator.dsn` targets a different cluster or database than `agent_events.db.dsn` in all-in-one mode.
+- Required tables, columns, migrations, or the validated listener metadata constraint are missing.
+- The runtime role lacks table access, cannot switch to `role_system_ro`, or inherits that role's privileges without switching.
+- The system reader has access to payloads or lacks unrestricted read policies for scheduling metadata. Check restrictive policies on inherited groups too.
+- `agent_events.accept_new_dynamic_waits` is `true` while `agent_events.enabled` is `false`.
+- `agent_events.enabled` is `false` while primary PostgreSQL still holds unsettled dynamic waits or unacknowledged completion intents.
+- An events sequence trails an acknowledged completion or exceeds the primary session sequence. A positive sequence without a primary session also blocks startup.
+- A parked dynamic wait lacks its registered listeners.
+
+After a one-sided restore, stop producers and recover both databases to compatible points before restarting. Do not delete intents or adjust sequence numbers to bypass preflight.
+
+### Recover missed event deliveries
+
+Publication attempts an immediate wakeup after commit. The elected AgentCore River leader starts delivery and cleanup jobs on a separate maintenance queue, outside the shared worker catalog. A new leader starts both timers immediately. Existing jobs keep their saved cursors.
+
+Include two additional worker slots while the events pool is enabled, even while draining. With the default concurrency, allow at least 34 connections on a single non-dev `db` pool, 26 on a shared `worker_db`, or 11 on a dedicated `agent_worker_db`.
+
+The delivery job checks outstanding listeners against the primary session snapshot. It retries missed notifications with the same control ID and removes settled listeners even if their event never occurred. Failed checks leave the listener intact. Check worker logs and restore database and Redis connectivity; do not edit listener JSON to force a retry.
+
+If the events database is unreachable, the worker cannot decide whether an event arrived before timeout. It retries the check with up to 5 seconds of backoff. Users can still send a message or stop the turn.
+
+The primary database stores each wait's deadline and schedules the first dynamic registration check within 5 seconds. Parking moves unclaimed checks to the original deadlines. A bounded scan uses the primary session index even after River deletes job history.
+
+The scan checks open turns without waiting for timers to expire. Once ordinary tools finish, another worker can resume the original Redis work and park the waits without changing their deadlines. For parked turns, the scan reschedules only overdue waits.
+
+Recovery can take longer than 5 seconds and cannot reconstruct lost Redis input. Timer-only waits do not prevent you from disabling the events database.
+
+Before upgrading a deployment with missing check times, drain existing dynamic waits. Reopening a session rebuilds its check time, but the index cannot discover a missing entry.
+
+The cleanup job skips locked rows and retains unacknowledged events. Both jobs resume unfinished batches from River after a worker change. A crash can replay a batch. A failed first read consumes a retry attempt. A `yielded` sweep has saved progress for another attempt; it does not indicate a completed pass.
+
+### Drain and disable dynamic waits
+
+**Warning:** Never disable `agent_events.enabled` before draining active dynamic waits and stopping old session producers. Startup fails closed with `agent_events.enabled: false` if any dynamic wait or pending completion intent remains in primary PostgreSQL.
+
+The drain and disable checks reject incomplete visibility into primary sessions or completion intents. Restore the required policies before retrying.
+
+Follow these four steps before disabling the dedicated events database:
+
+1. Roll out only `agent_events.accept_new_dynamic_waits: false`. Keep `agent_events.enabled: true` on every replica. New dynamic `await_event` calls return `dynamic_events_disabled`, while timer-only waits and existing dynamic waits still settle.
+2. Let workers finish outstanding waits and remove orphan listeners. Then gracefully stop all agent workers. Maintenance jobs yield their completed prefix to River before the worker stops. Shutdown drains turn dispatch, waits for in-flight turns, stops fallback scans and runs a final bounded completion relay pass before closing pools.
+3. Run the standalone zero-producer drain command to flush any crash-leftover completion intents and verify zero active dynamic state across both databases:
+
+   ```sh
+   memoh-oss drain-agent-events -config /etc/memoh/oss.yaml
+   ```
+
+   The command drains completion intents without starting River or turn workers. The `-timeout` deadline covers the entire operation. It exits `0` only when no dynamic waits, unacknowledged intents or unsettled listeners remain.
+
+   The check counts individual listeners, including those for events that have not occurred. Timer-only waits and completion watermarks do not block shutdown. For manual checks, use `SET LOCAL ROLE role_system_ro` in a read-only worker transaction to list candidate sessions. Read session commits as `role_worker` with `SET LOCAL app.tenant_id = '<tenant_uuid>'`.
+4. Start workers with `agent_events.enabled: false` (leaving `accept_new_dynamic_waits` omitted or `false`). Startup preflight re-verifies the primary drain state automatically.
+
+Re-enable `agent_events.enabled` with the original databases. The worker reconciles changes to completion state made while dynamic waits were disabled.
+To replace a server, restore the database from a compatible backup. An empty replacement loses event history.
 
 ## Emergency password recovery
 

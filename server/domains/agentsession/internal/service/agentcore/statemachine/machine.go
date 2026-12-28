@@ -21,11 +21,12 @@ type machine struct {
 
 // New gives control operations and the four LlmTurn operations the same
 // scoped store. Neither the owner nor its control receipt can be replaced.
-func New(turn domain.ProviderTurn, tx db.TenantTransactor, owned *store.Store, models llm.ModelResolver) (domain.AgentStateMachine, error) {
+func New(turn domain.ProviderTurn, tx db.TenantTransactor, owned *store.Store, models llm.ModelResolver, onPending agentcore.PendingToolsHandler) (domain.AgentStateMachine, error) {
 	scope, err := agentcore.NewTurn(turn, tx, owned, models)
 	if err != nil {
 		return nil, err
 	}
+	scope.OnPending = onPending
 	return &machine{Turn: scope}, nil
 }
 

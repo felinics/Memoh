@@ -8,7 +8,7 @@ WHERE tenant_id = sqlc.arg(tenant_id)
        OR (actor_id = sqlc.arg(owner_id)::uuid AND conversation_id = sqlc.arg(conversation_id)::uuid));
 
 -- name: ListOwnedConversationsFirst :many
-SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at
 FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND actor_id = sqlc.arg(owner_id)::uuid
@@ -17,7 +17,7 @@ ORDER BY updated_at DESC, id DESC
 LIMIT sqlc.arg(row_limit)::int;
 
 -- name: ListOwnedConversationsOlder :many
-SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at
 FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND actor_id = sqlc.arg(owner_id)::uuid
@@ -27,7 +27,7 @@ ORDER BY updated_at DESC, id DESC
 LIMIT sqlc.arg(row_limit)::int;
 
 -- name: ListOwnedConversationsNewer :many
-SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at
 FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND actor_id = sqlc.arg(owner_id)::uuid

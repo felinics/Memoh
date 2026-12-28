@@ -87,16 +87,27 @@ func (i *pgSessionInspector) inspectLocked(ctx context.Context, tx db.Tx, claim 
 	}
 	// Only the runner may commit a pending cancellation or an opening command.
 	if session.TurnOpen && (claim.Cancel == nil || stopped) &&
-		turncontrol.ProjectPhase(state) == turncontrol.PhaseParked && !hasOpeningCommand(claim) {
-		session, err = i.store.StopTurnLocked(ctx, tx, session, time.Time{})
-		if err != nil {
-			return RecoverySnapshot{}, err
-		}
+		turncontrol.ProjectPhase(state) == turncontrol.PhaseParked && !hasOpeningCommand(claim) &&
+		!needsWaitHandoff(session, state) {
+		session, err = i.store.StopTurnWithPendingLocked(ctx, tx, session, state.PendingCalls, time.Time{})
+	} else if retiringIdleWait(claim, session, state) {
+		// A worker may have verified a delivery before losing its lease and
+		// queue entry. Invalidate its baseline before retiring the last hint.
+		session, err = i.store.WithLease(claim.Token).ClaimSessionLeaseLocked(ctx, tx, session)
+	}
+	if err != nil {
+		return RecoverySnapshot{}, err
 	}
 	return RecoverySnapshot{
 		Exists: true, Session: session, State: state.AtSafePoint(),
 		StopPersisted: stopped && !session.TurnOpen,
 	}, nil
+}
+
+func retiringIdleWait(claim store.RecoveryClaim, session domain.Session, state domain.AgentState) bool {
+	return !session.TurnOpen && state.Stage == domain.StateStageAwaitPending &&
+		len(state.PendingCalls) != 0 && !state.HasImmediateOutcome() &&
+		claim.Current == "" && claim.Cancel == nil && len(claim.Pending) == 0
 }
 
 // A standalone command stays queued between BeginTurn and its decision. The

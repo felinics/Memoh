@@ -1,4 +1,5 @@
-// Package simulation defines and executes the side-effect-free tools available during a turn.
+// Package simulation defines the built-in tools available during a turn and executes
+// side-effect-free workspace simulations while leaving await_event to asynchronous parking.
 package simulation
 
 import (
@@ -12,7 +13,7 @@ import (
 )
 
 const (
-	toolAwaitEvent    = "await_event"
+	toolAwaitEvent    = domain.AwaitEventToolName
 	toolSpawnTerminal = "spawn_terminal"
 )
 
@@ -38,13 +39,18 @@ func Tools() []llm.ToolDefinition {
 		},
 		{
 			Name:        toolAwaitEvent,
-			Description: "Simulate a wait. Always returns immediately without listening for events, waiting for a reply or starting a timer.",
+			Description: "Pause the turn to wait for one or more authorized canonical events or until timeout seconds elapse. Returns the observed event payload, a timeout notice, or an interruption if the user replies.",
 			Parameters: jsontext.Value(`{
 				"type":"object",
 				"properties":{
-					"event_ids":{"type":"array","items":{"type":"string","minLength":1},"description":"Terminal exit event IDs from this session. Do not invent IDs."},
+					"events":{
+						"type":"array",
+						"maxItems":64,
+						"items":{"type":"string","minLength":1,"maxLength":256},
+						"description":"Optional canonical dynamic event identifiers. Omit or pass an empty array for a timer-only wait."
+					},
 					"message":{"type":"string","minLength":1,"description":"Briefly tell the user what you are waiting for."},
-					"timeout":{"type":"integer","minimum":1,"description":"Requested duration in whole seconds. Validated but not scheduled."}
+					"timeout":{"type":"integer","minimum":1,"maximum":9223372036,"description":"Wait timeout duration in whole seconds."}
 				},
 				"required":["message","timeout"],"additionalProperties":false
 			}`),
@@ -67,34 +73,10 @@ func validTerminal(raw jsontext.Value) bool {
 		strings.TrimSpace(args.Cmd) != "" && args.Timeout != nil && *args.Timeout >= 0
 }
 
-func validEvent(session public.SessionID, id string) bool {
-	kind, rest, _ := strings.Cut(id, ":")
-	owner, rest, _ := strings.Cut(rest, ":")
-	key, action, _ := strings.Cut(rest, ":")
-	return kind == "terminal" && owner == session.String() && key != "" &&
-		!strings.ContainsAny(key, " \t\r\n\x00") && action == "exited"
-}
-
-func validWait(session public.SessionID, raw jsontext.Value) bool {
-	// Omission defaults to an empty list; an explicit null is not an array.
-	args := struct {
-		EventIDs []string `json:"event_ids"`
-		Message  string   `json:"message"`
-		Timeout  int64    `json:"timeout"`
-	}{EventIDs: []string{}}
-	if json.Unmarshal(raw, &args, json.RejectUnknownMembers(true)) != nil ||
-		args.EventIDs == nil || args.Timeout <= 0 || strings.TrimSpace(args.Message) == "" {
-		return false
-	}
-	for _, id := range args.EventIDs {
-		if !validEvent(session, id) {
-			return false
-		}
-	}
-	return true
-}
-
-func Execute(session public.SessionID, call domain.PendingToolCall) domain.ToolResult {
+// Execute runs synchronous workspace tool simulations and returns deterministic field-level
+// structured errors for await_event calls that stayed on the ordinary tool path (either
+// syntax-invalid arguments or newly issued dynamic waits rejected while disabled/draining).
+func Execute(_ public.SessionID, call domain.PendingToolCall) domain.ToolResult {
 	switch call.Name {
 	case toolSpawnTerminal:
 		if !validTerminal(call.Arguments) {
@@ -107,10 +89,22 @@ func Execute(session public.SessionID, call domain.PendingToolCall) domain.ToolR
 		}
 		return domain.ToolResult{Output: jsontext.Value(`{"simulated":true,"message":"Patch simulated. No files were changed."}`)}
 	case toolAwaitEvent:
-		if !validWait(session, call.Arguments) {
-			return domain.ToolResult{IsError: true, Output: jsontext.Value(`{"error":"Expected a nonempty message, a positive integer timeout in seconds and optional event_ids belonging to this session."}`)}
+		args, err := domain.ParseAwaitEventArgs(call.Arguments)
+		if err != nil {
+			return domain.AwaitValidationErrorResult(err)
 		}
-		return domain.ToolResult{Output: jsontext.Value(`{"simulated":true,"message":"No wait was performed. No event, user reply or timeout was observed."}`)}
+		if len(args.Events) > 0 {
+			return domain.AwaitStructuredErrorResult(
+				domain.AwaitErrCodeDynamicEventsDisabled,
+				"events",
+				"Dynamic event waits are disabled; omit events for a timer-only wait.",
+			)
+		}
+		return domain.AwaitStructuredErrorResult(
+			domain.AwaitErrCodeInvalidArguments,
+			"",
+			"Valid await_event calls must be executed through the asynchronous wait lifecycle.",
+		)
 	default:
 		return domain.ToolResult{IsError: true, Output: jsontext.Value(`{"error":"Unknown tool. Nothing was executed."}`)}
 	}

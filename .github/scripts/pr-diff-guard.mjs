@@ -26,6 +26,10 @@ export const HIGH_SENSITIVITY_LINTERS = new Set([
 
 export const DEFAULT_HIGH_RISK_PATTERNS = [
   "server/db/migrations/**",
+  "server/db/agentevents/migrations/**",
+  "server/db/agentevents/migrationlint.json",
+  "server/db/agentevents/roles/init-roles.sql",
+  "deploy/postgres/init-agent-events-roles.sh",
   "server/policy/**",
   ".golangci.yml",
   ".github/workflows/**",

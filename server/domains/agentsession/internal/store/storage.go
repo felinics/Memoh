@@ -11,6 +11,17 @@ import (
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 )
 
+const (
+	// TurnOpenModeUser starts a customer-initiated turn and clears system_origin_turn_clock to NULL.
+	TurnOpenModeUser TurnOpenMode = ""
+	// TurnOpenModeSystemStart wakes a parked session for a system event or timeout, recording
+	// the pre-advance parked turn_clock in system_origin_turn_clock.
+	TurnOpenModeSystemStart TurnOpenMode = "system_start"
+	// TurnOpenModeSystemTakeover takes over an active system-initiated turn, preserving its
+	// existing system_origin_turn_clock verbatim.
+	TurnOpenModeSystemTakeover TurnOpenMode = "system_takeover"
+)
+
 // ErrRetentionChanged reports that a non-system progress note or subagent creation event
 // was appended after AppendCommitGroupParams.RetentionReadThrough.
 var ErrRetentionChanged = errors.New("agentcore: retained non-main-track event appended after read-through index")
@@ -86,20 +97,28 @@ type SessionCursor struct {
 	ID        public.SessionID
 }
 
+// TurnOpenMode controls how BeginTurn maintains system_origin_turn_clock atomically in AdvanceTurn.
+type TurnOpenMode string
+
 // SessionBaseline captures persisted session fence state read prior to lease verification.
 type SessionBaseline struct {
-	Exists         bool
-	RevertClock    int64
-	TurnClock      int64
-	TurnOpen       bool
-	LeaseTokenHash string
-	CommitSeq      int64
+	Exists                 bool
+	RevertClock            int64
+	TurnClock              int64
+	TurnOpen               bool
+	LeaseTokenHash         string
+	CommitSeq              int64
+	SystemOriginTurnClock  *int64
+	CompletionSeq          int64
+	CompletionResetPending bool
 }
 
 // BeginTurnParams specifies inputs for atomically advancing turn_clock and opening the turn.
 type BeginTurnParams struct {
 	TenantID  uuid.UUID
 	SessionID public.SessionID
+	// TurnOpenMode controls how system_origin_turn_clock is updated in AdvanceTurn.
+	TurnOpenMode TurnOpenMode
 	// ExpectedTurnClock optionally fences BeginTurn against a stale worker that lost ownership
 	// before acquiring the PostgreSQL session row lock.
 	ExpectedTurnClock *int64
@@ -157,12 +176,14 @@ type AppendCommitGroupParams struct {
 	Now             time.Time
 }
 
-// AppendCommitGroupResult reports the committed group index, persisted records, and whether
-// the call matched an already-committed SourceEventID idempotently.
+// AppendCommitGroupResult reports the committed group index, persisted records, whether
+// the call matched an already-committed SourceEventID idempotently, and any completion
+// lifecycle intents recorded atomically in the same transaction.
 type AppendCommitGroupResult struct {
-	CommitIndex      int64
-	Records          []domain.CommitRecord
-	AlreadyCommitted bool
+	CommitIndex       int64
+	Records           []domain.CommitRecord
+	AlreadyCommitted  bool
+	CompletionIntents []domain.CompletionIntent
 }
 
 // PendingToolSettlement pairs an exact expected PendingToolCall instance with its completed result.

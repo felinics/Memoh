@@ -98,7 +98,32 @@ func (w *Watchdog) apply(ctx context.Context, claim store.RecoveryClaim, decisio
 	return res, err
 }
 
+// Neither a pending snapshot nor a Redis close seal proves parking committed.
+// The runner registers listeners and schedules every deadline before closing.
+func needsWaitHandoff(session domain.Session, state domain.AgentState) bool {
+	return session.TurnOpen && state.Stage == domain.StateStageAwaitPending && len(state.PendingCalls) != 0
+}
+
 func decideRecovery(claim store.RecoveryClaim, snap RecoverySnapshot) (store.RecoveryDecision, error) {
+	if claim.Cancel != nil || !snap.Exists {
+		return decideSettlement(claim, snap), nil
+	}
+	phase := turncontrol.ProjectPhase(snap.State)
+	if phase != turncontrol.PhaseParked {
+		return wakeContinuation(claim, snap.Session, phase)
+	}
+	if !needsWaitHandoff(snap.Session, snap.State) {
+		return decideSettlement(claim, snap), nil
+	}
+	// An existing delivery is sufficient to acquire the lease, including
+	// a recovery still at the head after a crash before acknowledgment.
+	if claim.Current != "" || len(claim.Pending) != 0 {
+		return store.RecoveryDecision{Action: store.RecoveryActionWake}, nil
+	}
+	return wakeContinuation(claim, snap.Session, turncontrol.PhaseNeedsResume)
+}
+
+func decideSettlement(claim store.RecoveryClaim, snap RecoverySnapshot) store.RecoveryDecision {
 	session := snap.Session
 	wake := store.RecoveryDecision{Action: store.RecoveryActionWake}
 	settle := store.RecoveryDecision{
@@ -107,22 +132,18 @@ func decideRecovery(claim store.RecoveryClaim, snap RecoverySnapshot) (store.Rec
 	clientOwner := claim.Current != "" && claim.CurrentScope != store.ScopeSystem
 	if claim.Cancel != nil {
 		if !snap.StopPersisted || clientOwner || claim.Current == "" && turncontrol.CancelTargetsQueuedHead(claim.Cancel, claim.Pending) {
-			return wake, nil
+			return wake
 		}
 		settle.Action = store.RecoveryActionClearCancel
-		return settle, nil
+		return settle
 	}
-	phase := turncontrol.ProjectPhase(snap.State)
-	if !snap.Exists || phase == turncontrol.PhaseParked {
-		if clientOwner || len(claim.Pending) > 0 {
-			return wake, nil
-		}
-		if snap.Exists && session.TurnOpen {
-			return store.RecoveryDecision{Action: store.RecoveryActionBackoff}, nil
-		}
-		return settle, nil
+	if clientOwner || len(claim.Pending) > 0 {
+		return wake
 	}
-	return wakeContinuation(claim, session, phase)
+	if snap.Exists && session.TurnOpen {
+		return store.RecoveryDecision{Action: store.RecoveryActionBackoff}
+	}
+	return settle
 }
 
 func wakeContinuation(claim store.RecoveryClaim, session domain.Session, phase turncontrol.WatchdogAgentPhase) (store.RecoveryDecision, error) {

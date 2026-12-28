@@ -56,7 +56,7 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
     </Button>
   );
   const canSend = (!session.resume || !!saved?.turnClock) && target.valid && !turn.busy && !!draft.trim();
-  const pickerDisabled = turn.busy || !!live || !!saved?.turnOpen;
+  const pickerDisabled = turn.busy || !!live || !!saved?.turnOpen || turn.waitingTurn;
   // Discard an open submenu or manual entry if its original target has changed.
   const pickerKey = saved
     ? [saved.turnClock, saved.providerId, saved.model, saved.reasoningEffort, saved.serviceTier].join(':')
@@ -119,8 +119,10 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
   else if (live?.phase === 'syncing' && !history.isPaused) status = m.chat_turn_syncing();
   else if (!history.isError && (restoring || (!fixed && providers.isPending))) status = m.common_loading();
   else if (phase === 'compacting') status = m.chat_control_compacting();
-  else if (phase === 'queued') status = m.chat_turn_queued();
   else if (phase === 'executing') status = m.chat_turn_executing();
+  else if (turn.systemTurn) status = m.chat_turn_continuing();
+  else if (turn.waitingTurn) status = m.chat_turn_waiting();
+  else if (phase === 'queued') status = m.chat_turn_queued();
   else if (phase === 'streaming' || phase === 'running') status = m.chat_turn_generating();
   else if (!live && turn.unknownTurn && !startFailed && !history.isError) status = m.chat_turn_open();
 

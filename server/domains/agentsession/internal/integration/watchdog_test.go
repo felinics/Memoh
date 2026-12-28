@@ -30,6 +30,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	kernelredis "github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
@@ -282,6 +283,22 @@ func wdRecoveryControl(t *testing.T, clock, head int64) store.TurnControl {
 	return entry
 }
 
+// No River worker or fallback scanner runs in these fixtures. The parking
+// transaction must leave exactly one live job at the original deadline.
+func requireParkedTimeout(t *testing.T, primary *dbtest.TestDatabase, key store.TurnKey, instance string, deadline time.Time) {
+	t.Helper()
+	var live, scheduled int
+	err := primary.OpenMigrator(t).QueryRow(t.Context(), `SELECT count(*),
+		count(*) FILTER (WHERE state = 'scheduled' AND scheduled_at = $4
+			AND (args->>'timeout_at')::timestamptz = $4 AND args->>'instance_id' = $5)
+		FROM await_river_jobs.river_job
+		WHERE kind = $1 AND args->>'tenant_id' = $2 AND args->>'session_id' = $3 AND finalized_at IS NULL`,
+		domain.AwaitTimeoutJobKind, key.TenantID.String(), key.SessionID.String(), deadline, instance).Scan(&live, &scheduled)
+	if err != nil || live != 1 || scheduled != 1 {
+		t.Fatalf("timeout for %s at %v: live=%d scheduled=%d err=%v", instance, deadline, live, scheduled, err)
+	}
+}
+
 func runSingleTurnSync(
 	parent context.Context,
 	t *testing.T,
@@ -291,6 +308,7 @@ func runSingleTurnSync(
 	turns *store.TurnStore,
 	key store.TurnKey,
 	wakeups *[]domain.WakeupRequest,
+	opts ...runner.Option,
 ) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
@@ -301,7 +319,7 @@ func runSingleTurnSync(
 		*wakeups = append(*wakeups, req)
 		mu.Unlock()
 		return nil
-	}, nil, 4)
+	}, nil, 4, opts...)
 	if err := r.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +542,7 @@ func TestWatchdogRecoversLostWorkerDuringStream(t *testing.T) {
 
 func TestWatchdogEndToEndFiveBranchesAndTurnOpenFence(t *testing.T) {
 	t.Parallel()
-	_, pools, st := openTestEnv(t)
+	testDB, pools, st := openTestEnv(t)
 	client := redistest.Connect(t).NewClient(t)
 	turns := store.NewTurnStore(client)
 	worker, trace := traceSessionQueries(t, pools.Worker)
@@ -644,7 +662,8 @@ func TestWatchdogEndToEndFiveBranchesAndTurnOpenFence(t *testing.T) {
 	}
 	_ = popWakeups()
 
-	// A parked session only needs a worker when a client receipt remains unsettled.
+	// A closed session only needs its outstanding client receipt settled.
+	// An open timer must first return to a runner to schedule its deadline.
 	kParkedIdle := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	seedSessionCommits(t, pools.Worker, st, kParkedIdle, false,
 		[]store.CommitInput{{Payload: settings}, {SourceEventID: "p1", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "done"}}}}},
@@ -662,7 +681,7 @@ func TestWatchdogEndToEndFiveBranchesAndTurnOpenFence(t *testing.T) {
 	makeRecoveryEntryDueNow(ctx, t, client, turns, kParkedOwner, past)
 
 	kOpenAwait := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
-	awaitDeadline := time.Now().UTC().Add(time.Minute)
+	awaitDeadline := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
 	seedSessionCommits(t, pools.Worker, st, kOpenAwait, true,
 		[]store.CommitInput{{Payload: settings}, {SourceEventID: "oa1", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "wait"}}}}},
 		[]store.CommitInput{{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{{
@@ -673,20 +692,24 @@ func TestWatchdogEndToEndFiveBranchesAndTurnOpenFence(t *testing.T) {
 	makeRecoveryEntryDueNow(ctx, t, client, turns, kHist, now.Add(time.Hour))
 
 	rep, err = wd.Sweep(ctx)
-	if err != nil || rep.Removed != 2 || rep.Woken != 1 {
-		t.Fatalf("branch 2 sweep = (%+v, %v), want Removed=2 Woken=1", rep, err)
+	if err != nil || rep.Removed != 1 || rep.Woken != 2 {
+		t.Fatalf("branch 2 sweep = (%+v, %v), want Removed=1 Woken=2", rep, err)
 	}
 	if isInRecoveryIndex(ctx, t, client, turns, kParkedIdle) {
 		t.Fatal("parked idle session should be removed from recovery ZSET")
 	}
-	if isInRecoveryIndex(ctx, t, client, turns, kOpenAwait) || !isInRecoveryIndex(ctx, t, client, turns, kParkedOwner) {
-		t.Fatal("only the unsettled client owner should remain indexed")
+	if !isInRecoveryIndex(ctx, t, client, turns, kOpenAwait) || !isInRecoveryIndex(ctx, t, client, turns, kParkedOwner) {
+		t.Fatal("lost the open timer or unsettled client owner")
 	}
-	if w := popWakeups(); len(w) != 1 || w[0].SessionID != kParkedOwner.SessionID || w[0].Reason != domain.WakeupReasonRecovery {
-		t.Fatalf("parked wakeups = %+v, want only the client receipt", w)
+	w := popWakeups()
+	if len(w) != 2 || !slices.Contains(w, domain.WakeupRequest{TenantID: kParkedOwner.TenantID, SessionID: kParkedOwner.SessionID, Reason: domain.WakeupReasonRecovery}) ||
+		!slices.Contains(w, domain.WakeupRequest{TenantID: kOpenAwait.TenantID, SessionID: kOpenAwait.SessionID, Reason: domain.WakeupReasonRecovery}) {
+		t.Fatalf("parked wakeups = %+v, want the client receipt and open timer", w)
 	}
-	if view, inspectErr := turns.Inspect(ctx, kOpenAwait); inspectErr != nil || view.Active() {
-		t.Fatalf("await still active after sweep: view=%+v err=%v", view, inspectErr)
+	checkRecoveryHead(t, pools.Worker, st, kOpenAwait, 1, 2, true)
+	if view, inspectErr := turns.Inspect(ctx, kOpenAwait); inspectErr != nil || len(view.Pending) != 1 ||
+		view.Pending[0].Scope != store.ScopeSystem || view.Pending[0].Payload != wdRecoveryControl(t, 1, 2).Payload {
+		t.Fatalf("missing fenced timer recovery: view=%+v err=%v", view, inspectErr)
 	}
 	parkedModel := &wdScriptedModel{profile: defaultTestProfile()}
 	runSingleTurnSync(ctx, t, pools.Worker, st, parkedModel, turns, kParkedOwner, &runnerWakes)
@@ -696,6 +719,16 @@ func TestWatchdogEndToEndFiveBranchesAndTurnOpenFence(t *testing.T) {
 	if parkedModel.calls != 0 {
 		t.Fatalf("settling a parked receipt invoked model %d times, want 0", parkedModel.calls)
 	}
+	scheduler := newAwaitRiverEnqueuer(t, dualTestEnv{PrimaryDB: testDB, PrimaryPools: pools})
+	var timerWakes []domain.WakeupRequest
+	runSingleTurnSync(ctx, t, pools.Worker, st, parkedModel, turns, kOpenAwait, &timerWakes, runner.WithAwaitSupport(nil, scheduler, nil))
+	if parkedModel.calls != 0 || len(timerWakes) != 0 || isInRecoveryIndex(ctx, t, client, turns, kOpenAwait) {
+		t.Fatalf("parking retried inference or left work: calls=%d wakes=%v", parkedModel.calls, timerWakes)
+	}
+	if view, inspectErr := turns.Inspect(ctx, kOpenAwait); inspectErr != nil || view.Active() {
+		t.Fatalf("await still active after parking: view=%+v err=%v", view, inspectErr)
+	}
+	requireParkedTimeout(t, testDB, kOpenAwait, "aw1", awaitDeadline)
 	if err = pools.Worker.WithinTenantRead(ctx, kOpenAwait.TenantID, func(rCtx context.Context, r db.Reader) error {
 		sess, getErr := st.GetSession(rCtx, r, kOpenAwait.TenantID, kOpenAwait.SessionID)
 		if getErr != nil {
@@ -706,7 +739,10 @@ func TestWatchdogEndToEndFiveBranchesAndTurnOpenFence(t *testing.T) {
 			return stErr
 		}
 		if sess.TurnOpen || sess.TurnClock != 1 || sess.HeadCommitIndex != 2 || state.AtSafePoint().Stage != domain.StateStageAwaitPending {
-			t.Fatalf("sweep must seal the await without changing history: session=%+v stage=%s", sess, state.AtSafePoint().Stage)
+			t.Fatalf("runner must park the await without changing history: session=%+v stage=%s", sess, state.AtSafePoint().Stage)
+		}
+		if sess.NextAwaitTimeoutAt == nil || !sess.NextAwaitTimeoutAt.Equal(awaitDeadline) {
+			t.Fatalf("parked timer deadline = %v, want %v", sess.NextAwaitTimeoutAt, awaitDeadline)
 		}
 		return nil
 	}); err != nil {
@@ -871,7 +907,8 @@ func TestWatchdogEndToEndFiveBranchesAndTurnOpenFence(t *testing.T) {
 
 func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 	t.Parallel()
-	_, pools, st := openTestEnv(t)
+	testDB, pools, st := openTestEnv(t)
+	scheduler := newAwaitRiverEnqueuer(t, dualTestEnv{PrimaryDB: testDB, PrimaryPools: pools})
 	client := redistest.Connect(t).NewClient(t)
 	turns := store.NewTurnStore(client)
 	inspector := watchdog.NewSessionInspector(pools.Worker, turns)
@@ -954,7 +991,7 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 
 	// Crash between BeginTurn and the exact ACK of a previously queued recovery.
 	kCrashPreAck := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
-	awaitDL := time.Now().UTC().Add(time.Minute)
+	awaitDL := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
 	seedSessionCommits(t, pools.Worker, st, kCrashPreAck, true,
 		[]store.CommitInput{{Payload: settings}, {SourceEventID: "pa-1", Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "wait"}}}}},
 		[]store.CommitInput{{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{{
@@ -982,28 +1019,30 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 	if view, inspectErr := turns.Inspect(ctx, kCrashPreAck); inspectErr != nil || len(view.Pending) != 1 || view.Pending[0].MessageID != preAck.MessageID || view.Pending[0].Scope != store.ScopeSystem {
 		t.Fatalf("lost or duplicated recovery before ack: view=%+v err=%v", view, inspectErr)
 	}
+	checkRecoveryHead(t, pools.Worker, st, kCrashPreAck, 2, 2, true)
+	var preAckWakes []domain.WakeupRequest
+	preAckModel := &wdScriptedModel{profile: defaultTestProfile()}
+	runSingleTurnSync(ctx, t, pools.Worker, st, preAckModel, turns, kCrashPreAck, &preAckWakes, runner.WithAwaitSupport(nil, scheduler, nil))
+	if preAckModel.calls != 0 || len(preAckWakes) != 0 || isInRecoveryIndex(ctx, t, client, turns, kCrashPreAck) {
+		t.Fatalf("stale recovery retried inference or left work: calls=%d wakes=%v", preAckModel.calls, preAckWakes)
+	}
+	requireParkedTimeout(t, testDB, kCrashPreAck, "pa-aw", awaitDL)
 	if err = pools.Worker.WithinTenantRead(ctx, kCrashPreAck.TenantID, func(rCtx context.Context, r db.Reader) error {
 		sess, getErr := st.GetSession(rCtx, r, kCrashPreAck.TenantID, kCrashPreAck.SessionID)
 		if getErr != nil {
 			return getErr
 		}
-		if sess.TurnOpen || sess.TurnClock != 2 || sess.HeadCommitIndex != 2 {
-			t.Fatalf("sweep did not seal the exact pre-ack turn: %+v", sess)
+		if sess.TurnOpen || sess.TurnClock != 2 || sess.HeadCommitIndex != 2 ||
+			sess.NextAwaitTimeoutAt == nil || !sess.NextAwaitTimeoutAt.Equal(awaitDL) {
+			t.Fatalf("runner did not park the exact pre-ack turn: %+v", sess)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	var preAckWakes []domain.WakeupRequest
-	preAckModel := &wdScriptedModel{profile: defaultTestProfile()}
-	runSingleTurnSync(ctx, t, pools.Worker, st, preAckModel, turns, kCrashPreAck, &preAckWakes)
-	if preAckModel.calls != 0 || isInRecoveryIndex(ctx, t, client, turns, kCrashPreAck) {
-		t.Fatalf("stale recovery retried inference or remained indexed: calls=%d", preAckModel.calls)
-	}
-
 	// A second crash after ACK and SealForClose must not cost the next input a turn.
-	sealAndSweep := func(key store.TurnKey, clock int64, follow store.TurnControl) {
+	sealAndSweep := func(key store.TurnKey, clock int64, follow store.TurnControl, wantOpen bool) {
 		t.Helper()
 		owner := wdRecoveryControl(t, clock, 2)
 		lease := wdAcquireAndAckContext(ctx, t, turns, key, owner)
@@ -1028,9 +1067,10 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 		if view.MessageID != owner.MessageID || view.Scope != store.ScopeSystem {
 			t.Fatalf("unexpected owner after sweep: %+v", view)
 		}
+		checkRecoveryHeadContext(ctx, t, pools.Worker, st, key, clock, 2, wantOpen)
 		var handoffs []domain.WakeupRequest
 		model := &wdScriptedModel{profile: defaultTestProfile()}
-		runSingleTurnSync(ctx, t, pools.Worker, st, model, turns, key, &handoffs)
+		runSingleTurnSync(ctx, t, pools.Worker, st, model, turns, key, &handoffs, runner.WithAwaitSupport(nil, scheduler, nil))
 		next, nextErr := turns.Inspect(ctx, key)
 		if nextErr != nil || next.MessageID != "" || len(next.Pending) != 1 || next.Pending[0].Raw != view.Pending[0].Raw ||
 			model.calls != 0 || len(handoffs) != 1 || handoffs[0].SessionID != key.SessionID {
@@ -1064,7 +1104,7 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		sealAndSweep(key, 2, store.TurnControl{MessageID: tc.id, ExpectedTurnClock: tc.clock, Payload: `{"command":{"kind":"resume"}}`})
+		sealAndSweep(key, 2, store.TurnControl{MessageID: tc.id, ExpectedTurnClock: tc.clock, Payload: `{"command":{"kind":"resume"}}`}, false)
 		checkRecoveryHead(t, pools.Worker, st, key, 2, 2, false)
 		model := &wdScriptedModel{profile: defaultTestProfile()}
 		var handoffs []domain.WakeupRequest
@@ -1105,7 +1145,8 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 	)
 	sealAndSweep(kAwait, 1, store.TurnControl{
 		MessageID: "cust-steer-aw", ExpectedTurnClock: 1, Payload: `{"text":"interrupt after sealing"}`,
-	})
+	}, true)
+	requireParkedTimeout(t, testDB, kAwait, "co-aw", awaitDL)
 	if err = pools.Worker.WithinTenantRead(ctx, kAwait.TenantID, func(rCtx context.Context, r db.Reader) error {
 		sess, getErr := st.GetSession(rCtx, r, kAwait.TenantID, kAwait.SessionID)
 		if getErr != nil {
@@ -1115,7 +1156,8 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 		if sErr != nil {
 			return sErr
 		}
-		if sess.TurnOpen || sess.TurnClock != 1 || sess.HeadCommitIndex != 2 || state.AtSafePoint().Stage != domain.StateStageAwaitPending {
+		if sess.TurnOpen || sess.TurnClock != 1 || sess.HeadCommitIndex != 2 || state.AtSafePoint().Stage != domain.StateStageAwaitPending ||
+			sess.NextAwaitTimeoutAt == nil || !sess.NextAwaitTimeoutAt.Equal(awaitDL) {
 			t.Fatalf("expected sealed await before steer: session=%+v stage=%s", sess, state.AtSafePoint().Stage)
 		}
 		return nil

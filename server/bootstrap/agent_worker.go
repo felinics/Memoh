@@ -41,6 +41,8 @@ type AgentWorkerSettings struct {
 	FetchPollInterval time.Duration `json:"fetch_poll_interval,omitzero" doc:"PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 150ms)"`
 	// FetchCooldown sets the minimum delay between consecutive wakeup fetch cycles.
 	FetchCooldown time.Duration `json:"fetch_cooldown,omitzero" doc:"Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 5ms)"`
+	// EventPreflightTimeout covers the entire startup check, including the disabled path.
+	EventPreflightTimeout time.Duration `json:"event_preflight_timeout,omitzero" doc:"Total startup budget for event checks, including all pages and disable checks (trial default 60s; must be > 0). Review against data volume and probe limits before production."`
 	// DrainTimeout bounds the single shared shutdown deadline for stopping wakeup intake, soft-draining active turns, and handing off remaining turns.
 	DrainTimeout time.Duration `json:"drain_timeout,omitzero" doc:"Single shared shutdown deadline for stopping AgentCore wakeup intake, soft-draining active turns, and handing off remaining turns (defaults to 15s)"`
 	// Only an omitted reserve may be shortened to fit the drain budget.
@@ -65,18 +67,21 @@ type AgentWorkerConfig struct {
 	DB          db.PoolConfig             `json:"db" doc:"Dedicated PostgreSQL connection pool (role_worker) for AgentCore session wakeups and turn execution"`
 	Redis       redis.Config              `json:"redis" doc:"Required Redis/Valkey multiplexed client configuration for AgentCore turn control and lease state"`
 	AgentWorker AgentWorkerSettings       `json:"agent_worker" doc:"Isolated AgentCore River wakeup concurrency, timeout, polling, and drain configuration (fixed agentcore_jobs schema)"`
+	AgentEvents AgentEventsConfig         `json:"agent_events,omitzero" doc:"Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false)"`
 	LLMRequests agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
 }
 
 // AgentWorkerDeps carries live runtime handles injected by dedicated agent-worker or all-in-one entrypoints.
 type AgentWorkerDeps struct {
-	Pool           *db.Pool
-	Redis          *redis.Client
-	Logger         *slog.Logger
-	MeterProvider  metric.MeterProvider
-	TracerProvider trace.TracerProvider
-	Now            func() time.Time
-	Extension      sessionspi.Extension
+	Pool              *db.Pool
+	AgentEventsPool   *db.Pool
+	ScanTimersAsOwner bool
+	Redis             *redis.Client
+	Logger            *slog.Logger
+	MeterProvider     metric.MeterProvider
+	TracerProvider    trace.TracerProvider
+	Now               func() time.Time
+	Extension         sessionspi.Extension
 }
 
 // AgentWorkerAssembly holds the isolated AgentCore worker module, River base settings, and closable container.
@@ -84,19 +89,21 @@ type AgentWorkerAssembly struct {
 	AgentSession *agentsession.Module
 	workerCfg    jobs.WorkerConfig
 	container    *app.Container
+	drain        *jobs.DrainStop
 }
 
 // DefaultAgentWorkerSettings returns fail-safe polling, drain, and isolated wakeup queue defaults.
 func DefaultAgentWorkerSettings() AgentWorkerSettings {
 	def := agentsession.DefaultWakeupConfig()
 	return AgentWorkerSettings{
-		WakeupRiverSchema: def.WakeupRiverSchema,
-		WakeupWorkers:     def.WakeupWorkers,
-		MaxActiveTurns:    def.MaxActiveTurns,
-		WakeupTimeout:     def.WakeupTimeout,
-		FetchPollInterval: defaultAgentWorkerFetchPollInterval,
-		FetchCooldown:     defaultAgentWorkerFetchCooldown,
-		DrainTimeout:      jobs.DefaultWorkerConfig().DrainTimeout,
+		WakeupRiverSchema:     def.WakeupRiverSchema,
+		WakeupWorkers:         def.WakeupWorkers,
+		MaxActiveTurns:        def.MaxActiveTurns,
+		WakeupTimeout:         def.WakeupTimeout,
+		FetchPollInterval:     defaultAgentWorkerFetchPollInterval,
+		FetchCooldown:         defaultAgentWorkerFetchCooldown,
+		EventPreflightTimeout: time.Minute,
+		DrainTimeout:          jobs.DefaultWorkerConfig().DrainTimeout,
 	}
 }
 
@@ -124,6 +131,7 @@ func DefaultAgentWorkerConfig() AgentWorkerConfig {
 		DB:          db.DefaultPoolConfig(),
 		Redis:       redisCfg,
 		AgentWorker: DefaultAgentWorkerSettings(),
+		AgentEvents: DefaultAgentEventsConfig(),
 		LLMRequests: agentsession.DefaultConfig(),
 	}
 }
@@ -184,6 +192,9 @@ func (c AgentWorkerSettings) validate(producerAttempts int) error {
 	if c.FetchCooldown < 0 {
 		errs = append(errs, errors.New("agent_worker.fetch_cooldown must be >= 0"))
 	}
+	if c.EventPreflightTimeout <= 0 {
+		errs = append(errs, errors.New("agent_worker.event_preflight_timeout must be > 0"))
+	}
 	if c.DrainTimeout <= 0 {
 		errs = append(errs, errors.New("agent_worker.drain_timeout must be > 0"))
 	} else if wakeup.TurnHandoffTimeout > c.DrainTimeout {
@@ -227,7 +238,9 @@ func (c AgentWorkerConfig) Validate() error {
 		c.DB.Validate(),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
 		c.AgentWorker.validate(c.LLMRequests.WakeupMaxAttempts),
-		validateSlotPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.AgentWorker.WakeupWorkers),
+		c.AgentEvents.ValidateEnv(c.Env, isDev, strictTLS),
+		ValidateDistinctPostgresDSNs("db.dsn", c.DB.DSN, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
+		validateSlotPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.AgentWorker.WakeupConfig().WorkerSlots(c.AgentEvents.Enabled)),
 		resolved.LLMRequests.ValidateWithOptions(agentsession.ValidateOptions{
 			IsDev:            isDev,
 			AllowPrivateHTTP: allowPrivate,
@@ -265,15 +278,27 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 			return nil, fmt.Errorf("bootstrap: register OSS extra reset GUCs on agent worker pool: %w", gucErr)
 		}
 	}
+	if deps.AgentEventsPool != nil {
+		if gucErr := deps.AgentEventsPool.RegisterExtraResetGUCs(DefaultExtraResetGUCs()...); gucErr != nil {
+			return nil, fmt.Errorf("bootstrap: register OSS extra reset GUCs on agent events pool: %w", gucErr)
+		}
+	}
 
+	var agentEventsPool *db.Pool
+	if resolvedCfg.AgentEvents.Enabled {
+		agentEventsPool = deps.AgentEventsPool
+	}
 	sessionMod, err := assembleAgentSession(resolvedCfg.LLMRequests, agentsession.Dependencies{
-		Pool:           deps.Pool,
-		Redis:          deps.Redis,
-		MeterProvider:  deps.MeterProvider,
-		TracerProvider: deps.TracerProvider,
-		Logger:         deps.Logger,
-		Now:            deps.Now,
-		Extension:      deps.Extension,
+		Pool:                  deps.Pool,
+		AgentEventsPool:       agentEventsPool,
+		ScanTimersAsOwner:     deps.ScanTimersAsOwner,
+		AcceptNewDynamicWaits: resolvedCfg.AgentEvents.AcceptNewDynamicWaits,
+		Redis:                 deps.Redis,
+		MeterProvider:         deps.MeterProvider,
+		TracerProvider:        deps.TracerProvider,
+		Logger:                deps.Logger,
+		Now:                   deps.Now,
+		Extension:             deps.Extension,
 	}, &resolvedCfg.AgentWorker, false)
 	if err != nil {
 		return nil, err
@@ -294,15 +319,19 @@ func (a *AgentWorkerAssembly) Start(ctx context.Context) (*jobs.DrainStop, error
 	if a == nil || a.AgentSession == nil {
 		return nil, errors.New("bootstrap: agent worker assembly is nil")
 	}
-	drainer, err := a.AgentSession.StartWakeupWorker(ctx, a.workerCfg)
-	if err == nil && a.workerCfg.Logger != nil {
+	stopWorker, err := a.AgentSession.StartWakeupWorkerRunner(ctx, a.workerCfg)
+	if err != nil {
+		return nil, err
+	}
+	if a.workerCfg.Logger != nil {
 		wakeup := a.AgentSession.WakeupConfig()
 		a.workerCfg.Logger.InfoContext(ctx, "agent_worker_started",
 			slog.String("wakeup_river_schema", wakeup.WakeupRiverSchema),
 			slog.Int("wakeup_workers", wakeup.WakeupWorkers),
 		)
 	}
-	return drainer, err
+	a.drain = jobs.NewDrainStopWithTimeout(stopWorker, a.workerCfg.DrainTimeout, a.workerCfg.Logger)
+	return a.drain, nil
 }
 
 // StartWithWatchdog starts the embedded consumer before the producer. Both stop
@@ -326,7 +355,8 @@ func (a *AgentWorkerAssembly) StartWithWatchdog(ctx context.Context, wd *AgentWa
 		logger.InfoContext(ctx, "agent_worker_started", slog.String("wakeup_river_schema", wakeups.WakeupRiverSchema), slog.Int("wakeup_workers", wakeups.WakeupWorkers))
 		logger.InfoContext(ctx, "agent_watchdog_started")
 	}
-	return agentsession.NewOrderedAgentDrainStop(wd.Watchdog.Stop, stopWorker, a.workerCfg.DrainTimeout, a.workerCfg.Logger), nil
+	a.drain = agentsession.NewOrderedAgentDrainStop(wd.Watchdog.Stop, stopWorker, a.workerCfg.DrainTimeout, a.workerCfg.Logger)
+	return a.drain, nil
 }
 
 // Close releases all agent worker assembly-owned resources in LIFO order.
@@ -334,5 +364,8 @@ func (a *AgentWorkerAssembly) Close() error {
 	if a == nil || a.container == nil {
 		return nil
 	}
+	// A caller's Wait can expire before the ordered stop reaches the worker.
+	// Join that same drain before closing the container, without extending it.
+	_ = a.drain.Wait(context.Background())
 	return a.container.Close()
 }

@@ -292,6 +292,36 @@ func TestModuleIsolatedRiverWiringAndFailClosedRunner(t *testing.T) {
 	if completeWorker.Operator() != nil {
 		t.Fatal("worker module must not expose Operator")
 	}
+	if completeWorker.EventPublisher() != nil {
+		t.Fatal("worker module without AgentEventsPool must expose nil EventPublisher")
+	}
+	if len(completeWorker.BuildWakeupRegistry().PeriodicIDs()) != 0 || !completeWorker.WakeupWorkerConfig(base).PeriodicSchedulerDisabled {
+		t.Fatal("disabled event pool scheduled maintenance")
+	}
+	for _, accept := range []bool{true, false} {
+		enabled := agentsession.New(agentsession.DefaultConfig(), agentsession.Dependencies{
+			WakeupConfig: wakeupCfg, Worker: true, TenantTx: stubTenantTransactor{}, Redis: redisClient,
+			WakeupEnqueuer: stubWakeupEnqueuer{}, AgentEventsPool: new(db.Pool), AcceptNewDynamicWaits: &accept,
+		})
+		cfg := enabled.WakeupWorkerConfig(base)
+		reg := enabled.BuildWakeupRegistry()
+		if cfg.Schema != schema || cfg.PeriodicSchema != "" || !cfg.PeriodicSchedulerDisabled || cfg.LeaderElectionDisabled || !cfg.FetchOnlyKnownKinds ||
+			!slices.Equal(reg.PeriodicIDs(), []string{"agentsession.event_delivery", "agentsession.event_gc"}) {
+			t.Fatalf("event maintenance isolation (accept=%t): %+v %v", accept, cfg, reg.PeriodicIDs())
+		}
+		if err := reg.Validate(cfg.RescueStuckJobsAfter); err != nil {
+			t.Fatal(err)
+		}
+		if err := enabled.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mod.EventPublisher() != nil {
+		t.Fatal("API module must expose nil EventPublisher")
+	}
+	if err := completeWorker.Close(); err != nil {
+		t.Fatalf("completeWorker.Close() failed: %v", err)
+	}
 	if err := completeWorker.BuildWakeupRegistry().Validate(workerCfg.RescueStuckJobsAfter); err != nil {
 		t.Fatalf("complete worker BuildWakeupRegistry().Validate() failed: %v", err)
 	}

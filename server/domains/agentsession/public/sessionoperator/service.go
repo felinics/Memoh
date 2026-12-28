@@ -22,6 +22,8 @@ type Service interface {
 	WatchTurn(ctx context.Context, tenant, actor uuid.UUID, conversation, message, after string, emit func(Event) error) (Settlement, error)
 	// StopTurn cancels the named turn, or fails it with a caller-supplied message.
 	StopTurn(ctx context.Context, tenant, actor uuid.UUID, conversation, message string, failure *string) error
+	// StopTurnTarget cancels or explicitly fails one parked or active turn identified by revision and turn clock.
+	StopTurnTarget(ctx context.Context, tenant, actor uuid.UUID, conversation string, target TurnTarget, failure *string) error
 	// GetConversation reads a history window, checked input receipts and current state.
 	GetConversation(ctx context.Context, tenant, actor uuid.UUID, req ConversationRequest) (Conversation, error)
 	// GetChatWork expands a bounded span referenced by a visible history item.

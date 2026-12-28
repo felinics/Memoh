@@ -10,11 +10,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
@@ -22,63 +26,88 @@ import (
 )
 
 const (
-	defaultMaxRequests    = int32(8)
-	defaultMaxCalls       = int64(32)
-	heartbeat             = 5 * time.Second
-	defaultHandoffTimeout = 5 * time.Second
-	drainSnoozeDelay      = 50 * time.Millisecond
-	busySnoozeDelay       = 250 * time.Millisecond
+	heartbeat              = 5 * time.Second
+	defaultEventsOpTimeout = 10 * time.Second
+	defaultMaxRequests     = int32(8)
+	defaultMaxCalls        = int64(32)
+	defaultHandoffTimeout  = 5 * time.Second
+	drainSnoozeDelay       = 50 * time.Millisecond
+	busySnoozeDelay        = 250 * time.Millisecond
 )
 
-// Option configures optional Runner behavior.
+// AwaitTimeoutScheduler enqueues scheduled await_event deadline jobs into River.
+type AwaitTimeoutScheduler interface {
+	EnqueueScheduledAt(ctx context.Context, req domain.AwaitTimeoutRequest, scheduledAt time.Time) (kerneljobs.InsertResult, error)
+	EnqueueTx(ctx context.Context, tx db.WriteTx, req domain.AwaitTimeoutRequest) (kerneljobs.InsertResult, error)
+	EnqueueScheduledAtTx(ctx context.Context, tx db.WriteTx, req domain.AwaitTimeoutRequest, scheduledAt time.Time) (kerneljobs.InsertResult, error)
+}
+
+// AwaitAuthorizer verifies whether a session may watch the requested typed dynamic events.
+// Implementations receive events in the caller's original array order so error fields preserve
+// original events[n] positions.
+type AwaitAuthorizer func(ctx context.Context, tenantID uuid.UUID, sessionID public.SessionID, events []eventbuspub.DynamicEventID) error
+
+// Option configures optional Runner capabilities such as await_event scheduling and turn budgets.
 type Option func(*Runner)
 
 type leaseReleaseContext struct{ context.Context }
 
 // Runner owns executions independently of River job contexts and RPC streams.
 type Runner struct {
-	pool           db.TenantTransactor
-	store          *store.Store
-	models         llm.ModelResolver
-	turns          *store.TurnStore
-	enqueue        domain.WakeupHandler
-	logger         *slog.Logger
-	metrics        *metrics.Recorder
-	maxRequests    int32
-	maxCalls       int64
-	handoffTimeout time.Duration
-	slots          chan struct{}
-	draining       atomic.Bool
-	mu             sync.Mutex
-	acceptCtx      context.Context
-	acceptCancel   context.CancelFunc
-	turnCtx        context.Context
-	turnCancel     context.CancelFunc
-	stopDeadline   time.Time
-	cleanupCtx     context.Context
-	expireCleanup  context.CancelFunc
-	cleanupTimer   *time.Timer
-	drainErrs      []error
-	handedOff      bool
-	launch         func(store.TurnLease)
-	wg             sync.WaitGroup
-	nudgeWG        sync.WaitGroup
+	pool            db.TenantTransactor
+	store           *store.Store
+	models          llm.ModelResolver
+	turns           *store.TurnStore
+	enqueue         domain.WakeupHandler
+	events          *eventbus.AgentEventBus
+	timeouts        AwaitTimeoutScheduler
+	authorizeAwait  AwaitAuthorizer
+	now             func() time.Time
+	eventsOpTimeout time.Duration
+	maxRequests     int32
+	maxCalls        int64
+	logger          *slog.Logger
+	metrics         *metrics.Recorder
+	handoffTimeout  time.Duration
+	slots           chan struct{}
+	draining        atomic.Bool
+	mu              sync.Mutex
+	acceptCtx       context.Context
+	acceptCancel    context.CancelFunc
+	turnCtx         context.Context
+	turnCancel      context.CancelFunc
+	stopDeadline    time.Time
+	cleanupCtx      context.Context
+	expireCleanup   context.CancelFunc
+	cleanupTimer    *time.Timer
+	drainErrs       []error
+	handedOff       bool
+	launch          func(store.TurnLease)
+	wg              sync.WaitGroup
+	nudgeWG         sync.WaitGroup
 }
 
 type openBaseline struct {
 	RevertClock          int64
 	TurnClock            int64
+	TurnOpen             bool
 	MainTrackCommitIndex int64
 }
 
 // A turn has two cancellation scopes. Losing the lease aborts all work,
 // while a user stop interrupts execution but leaves authority for StopTx.
 type turn struct {
-	pool        db.TenantTransactor
-	models      llm.ModelResolver
-	turns       *store.TurnStore
-	wakePending func(context.Context, store.TurnKey)
-	lease       store.TurnLease
+	pool            db.TenantTransactor
+	models          llm.ModelResolver
+	turns           *store.TurnStore
+	wakePending     func(context.Context, store.TurnKey)
+	events          *eventbus.AgentEventBus
+	timeouts        AwaitTimeoutScheduler
+	authorizeAwait  AwaitAuthorizer
+	now             func() time.Time
+	eventsOpTimeout time.Duration
+	logger          *slog.Logger
+	lease           store.TurnLease
 	// Opening and settlement share the lease but allow a pending user stop.
 	store                     *store.Store
 	session                   domain.Session
@@ -95,6 +124,9 @@ type turn struct {
 	knownState                *domain.AgentState
 	initialCommits            []domain.CommitRecord
 	completedSuccessAt        int64
+	startErr                  error
+	settledWaits              []domain.PendingToolCall
+	armedWaits                []domain.PendingToolCall
 	requestIndex              int32
 	requestsSinceBudgetAnchor int32
 	callsSinceBudgetAnchor    int64
@@ -106,6 +138,41 @@ type turn struct {
 	mu                        sync.Mutex
 	mirror                    store.TurnSnapshot
 	interrupt                 context.CancelFunc
+}
+
+// WithAwaitSupport injects the event bus, River timeout scheduler, and optional UTC clock.
+func WithAwaitSupport(events *eventbus.AgentEventBus, timeouts AwaitTimeoutScheduler, now func() time.Time) Option {
+	return func(r *Runner) {
+		r.events = events
+		r.timeouts = timeouts
+		if now != nil {
+			r.now = now
+		}
+	}
+}
+
+// WithAwaitAuthorizer overrides the default fail-closed typed dynamic event authorizer.
+func WithAwaitAuthorizer(authorizer AwaitAuthorizer) Option {
+	return func(r *Runner) {
+		if authorizer != nil {
+			r.authorizeAwait = authorizer
+		}
+	}
+}
+
+// WithEventsOpTimeout overrides the per-operation timeout applied to events-database
+// reads from Runner when positive.
+func WithEventsOpTimeout(d time.Duration) Option {
+	return func(r *Runner) {
+		if d > 0 {
+			r.eventsOpTimeout = d
+		}
+	}
+}
+
+// WithTurnLimits overrides the per-turn model request and tool call budgets when positive.
+func WithTurnLimits(maxRequests int32, maxCalls int64) Option {
+	return WithBudgetLimits(maxRequests, maxCalls)
 }
 
 // WithBudgetLimits overrides the per-budget-anchor model request and executed tool limits.
@@ -152,16 +219,17 @@ func New(
 		logger = slog.Default()
 	}
 	r := &Runner{
-		maxRequests:    defaultMaxRequests,
-		maxCalls:       defaultMaxCalls,
-		pool:           pool,
-		store:          st,
-		models:         models,
-		turns:          turns,
-		enqueue:        enqueue,
-		logger:         logger,
-		handoffTimeout: defaultHandoffTimeout,
-		slots:          make(chan struct{}, workers),
+		pool:            pool,
+		store:           st,
+		models:          models,
+		turns:           turns,
+		enqueue:         enqueue,
+		handoffTimeout:  defaultHandoffTimeout,
+		eventsOpTimeout: defaultEventsOpTimeout,
+		maxRequests:     defaultMaxRequests,
+		maxCalls:        defaultMaxCalls,
+		logger:          logger,
+		slots:           make(chan struct{}, workers),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -402,13 +470,19 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease) {
 	started := time.Now()
 	session := slog.String("session_id", lease.SessionID.String())
 	t := &turn{
-		pool:        r.pool,
-		turns:       r.turns,
-		wakePending: r.wakePending,
-		models:      r.models,
-		lease:       lease,
-		maxRequests: r.maxRequests,
-		maxCalls:    r.maxCalls,
+		pool:            r.pool,
+		turns:           r.turns,
+		wakePending:     r.wakePending,
+		models:          r.models,
+		events:          r.events,
+		timeouts:        r.timeouts,
+		authorizeAwait:  r.authorizeAwait,
+		now:             r.now,
+		eventsOpTimeout: r.eventsOpTimeout,
+		logger:          r.logger,
+		lease:           lease,
+		maxRequests:     r.maxRequests,
+		maxCalls:        r.maxCalls,
 	}
 	outcome := metrics.TurnOutcomeHandoff
 	var err error
@@ -551,7 +625,7 @@ func (r *Runner) run(ctx context.Context, t *turn) (metrics.TurnOutcome, error) 
 		return metrics.TurnOutcomeHandoff, err
 	}
 	// Long-queued receipts must not expire before the first heartbeat.
-	if err := t.turns.Renew(live, l, t.activeReceiptIDs()...); err != nil {
+	if err := t.turns.RenewSnapshot(live, l, t.controls()); err != nil {
 		return metrics.TurnOutcomeHandoff, err
 	}
 	watchers.Go(func() {
@@ -562,7 +636,7 @@ func (r *Runner) run(ctx context.Context, t *turn) (metrics.TurnOutcome, error) 
 			case <-live.Done():
 				return
 			case <-tick.C:
-				if err := t.turns.Renew(live, l, t.activeReceiptIDs()...); err != nil {
+				if err := t.turns.RenewSnapshot(live, l, t.controls()); err != nil {
 					revoke()
 					return
 				}
@@ -603,20 +677,6 @@ func (t *turn) resetBudget() {
 // No new request may start while tools from the previous one are pending.
 func (t *turn) toolRequestIndex() int32 {
 	return max(t.requestIndex, 1)
-}
-
-func (t *turn) activeReceiptIDs() []string {
-	view := t.controls()
-	ids := make([]string, 0, 1+len(view.Pending))
-	if view.MessageID != "" && view.Scope != store.ScopeSystem {
-		ids = append(ids, view.MessageID)
-	}
-	for _, c := range view.Pending {
-		if c.MessageID != "" && c.Scope != store.ScopeSystem {
-			ids = append(ids, c.MessageID)
-		}
-	}
-	return ids
 }
 
 func (t *turn) listen(ctx context.Context, sub *redis.SignalSubscription, revoke context.CancelFunc) {
@@ -663,4 +723,40 @@ func (t *turn) controls() store.TurnSnapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.mirror
+}
+
+func positiveOr[T ~int | ~int32 | ~int64](value, fallback T) T {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+func (t *turn) setPhase(ctx context.Context, phase string) error {
+	if t.turns == nil {
+		return nil
+	}
+	if err := t.turns.SetPhase(ctx, t.lease, phase); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
+		return handoff{err}
+	}
+	return nil
+}
+
+func (t *turn) notifyProgress(ctx context.Context) error {
+	if t.turns != nil {
+		if err := t.turns.Notify(ctx, t.lease); err != nil {
+			return handoff{err}
+		}
+	}
+	return nil
+}
+
+func (t *turn) log() *slog.Logger {
+	if t.logger != nil {
+		return t.logger
+	}
+	return slog.Default()
 }

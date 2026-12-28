@@ -166,6 +166,7 @@ func (o *observer) markActiveConversations(ctx context.Context, items []op.Conve
 	}
 	for i, id := range ids {
 		items[i].TurnOpen = items[i].TurnOpen || active[id]
+		items[i].Waiting = items[i].Waiting && !items[i].TurnOpen
 	}
 	return nil
 }
@@ -183,7 +184,7 @@ func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.Owne
 		ids[i] = derived.UUID()
 		items[i] = op.ConversationSummary{
 			ConversationID: row.ConversationID.String(), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
-			TurnClock: row.TurnClock, TurnOpen: row.TurnOpen,
+			TurnClock: row.TurnClock, TurnOpen: row.TurnOpen, Waiting: row.Waiting,
 		}
 	}
 	previews, err := o.svc.store.ConversationPreviews(ctx, r, o.tenant, o.actor, ids)
@@ -379,7 +380,7 @@ func appendOwner(live store.TurnSnapshot) string {
 	if live.Cancel != nil || live.Scope == store.ScopeSystem {
 		return ""
 	}
-	return observedMessageID(live.MessageID)
+	return turnview.CustomerMessageID(live.MessageID)
 }
 
 func canAppend(snap store.TurnSnapshotResult, live store.TurnSnapshot) bool {
@@ -450,21 +451,12 @@ func applyFailureFromGroup(group []domain.CommitRecord, view *op.Observation) er
 	return nil
 }
 
-// Internal wakeups and event deliveries may use composite IDs. Only a customer
-// UUID can be passed back to WatchTurn or used to cancel a submission.
-func observedMessageID(value string) string {
-	if id, err := uuid.Parse(value); err == nil && id != uuid.Nil() {
-		return id.String()
-	}
-	return ""
-}
-
 func mergeLive(view *op.Observation, key store.TurnKey, actor uuid.UUID, live store.TurnSnapshot, readErr error) error {
 	if readErr != nil && !turncontrol.MissingSession(readErr) {
 		return readErr
 	}
 	view.Initialized = readErr == nil
-	view.ActiveMessageID = observedMessageID(activeTarget(live))
+	view.ActiveMessageID = turnview.CustomerMessageID(activeTarget(live))
 	for _, pending := range live.Pending {
 		in, system, decodeErr := turncontrol.DecodeTurnControl(pending)
 		if decodeErr != nil || system {
@@ -483,7 +475,7 @@ func mergeLive(view *op.Observation, key store.TurnKey, actor uuid.UUID, live st
 }
 
 func mergePending(view *op.Observation, key store.TurnKey, actor uuid.UUID, pending store.TurnControl, in turncontrol.Input) error {
-	messageID := observedMessageID(pending.MessageID)
+	messageID := turnview.CustomerMessageID(pending.MessageID)
 	if messageID == "" {
 		return nil
 	}

@@ -4,17 +4,22 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 	"uuid"
 
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	kernelredis "github.com/felinics/memoh/v2/server/kernel/redis"
@@ -28,6 +33,58 @@ type beforeWriteTx struct {
 	db.TenantTransactor
 	once      bool
 	intercept func()
+}
+
+type stubBoundModel struct {
+	streamCalls int
+}
+
+type stubModelResolver struct {
+	bound llm.BoundModel
+}
+
+type mixedSteerModel struct {
+	replay []llm.InputItem
+}
+
+func (m *stubBoundModel) Profile() llm.ModelProfile { return (&mixedSteerModel{}).Profile() }
+
+func (m *stubBoundModel) Stream(context.Context, llm.StreamRequest, func(llm.StreamEvent) error) (llm.StreamResult, error) {
+	m.streamCalls++
+	return llm.StreamResult{}, nil
+}
+
+func (r stubModelResolver) BindModel(context.Context, uuid.UUID, llm.ProviderID, string) (llm.BoundModel, error) {
+	return r.bound, nil
+}
+
+func (*mixedSteerModel) Profile() llm.ModelProfile {
+	return llm.ModelProfile{
+		Protocol: llm.ProtocolResponses, Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
+		EndpointDigest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Model:          llm.ModelSpec{ID: "mock-model", ContextWindow: new(int64(128000)), SupportsTools: new(true)},
+		Compaction:     llm.CompactionStrategy{Mode: llm.CompactionStrategyAuto},
+	}
+}
+
+func (m *mixedSteerModel) Stream(_ context.Context, req llm.StreamRequest, emit func(llm.StreamEvent) error) (llm.StreamResult, error) {
+	res := llm.StreamResult{Model: "mock-model", Usage: llm.Usage{InputTokens: new(int64(10)), OutputTokens: new(int64(5)), TotalTokens: new(int64(15))}}
+	if len(req.Input) > 1 {
+		m.replay = req.Input
+		res.FinishReason = llm.FinishReasonStop
+		return res, emit(llm.OutputItemEvent{Item: llm.MessageItem{ID: "answer", Role: llm.RoleAssistant, Phase: llm.MessagePhaseFinal, Text: "done"}})
+	}
+	for _, call := range []llm.ToolCallItem{
+		{ID: "fc_a", CallID: "a", Name: "spawn_terminal", Arguments: []byte(`{"cmd":"echo a"}`)},
+		{ID: "fc_wait", CallID: "wait", Name: domain.AwaitEventToolName, Arguments: []byte(`{"message":"waiting","timeout":300}`)},
+		{ID: "fc_b", CallID: "b", Name: "apply_patch", Arguments: []byte(`{"patch":"example"}`)},
+	} {
+		if err := emit(llm.OutputItemEvent{Item: call}); err != nil {
+			return res, err
+		}
+	}
+	res.FinishReason = llm.FinishReasonToolCalls
+	return res, nil
 }
 
 func (b *beforeWriteTx) WithinTenantTx(
@@ -132,6 +189,40 @@ func TestControlHandoverAfterClose(t *testing.T) {
 		if next.session.TurnOpen || next.session.TurnClock != 1 || next.result != (store.TurnResult{Code: code}) {
 			t.Fatalf("lost Finish: open=%t clock=%d result=%+v, want closed clock=1 code=%q", next.session.TurnOpen, next.session.TurnClock, next.result, code)
 		}
+	}
+}
+
+func TestRecoveryHandoffDistinguishesOpenAndParkedWaits(t *testing.T) {
+	t.Parallel()
+	deadline := time.Now().UTC().Add(time.Hour)
+	state := domain.AgentState{Stage: domain.StateStageAwaitPending, PendingCalls: []domain.PendingToolCall{{
+		InstanceID: "wait", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &deadline,
+		Arguments: []byte(`{"events":["terminal:job:exited"],"message":"waiting","timeout":3600}`),
+	}}}
+	recovery, err := turncontrol.NewRecoveryResumeControl(1, 4, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, open := range []bool{true, false} {
+		var w turn
+		w.recordBaseline(domain.Session{TurnClock: 4, RevertClock: 1, MainTrackCommitIndex: 12, TurnOpen: open})
+		for _, first := range []turncontrol.Input{{}, {System: &recovery}} {
+			view := store.TurnSnapshot{}
+			if first.System == nil {
+				view.MessageID = "owner"
+			}
+			done, reconcileErr := w.reconcileClose(t.Context(), dbtest.FakeTx(), first, view, state, turncontrol.ProjectPhase(state))
+			if reconcileErr != nil || done == open || w.session.TurnOpen != open {
+				t.Fatalf("open=%t: reconcile wait before registration or after parking: done=%t err=%v", open, done, reconcileErr)
+			}
+		}
+	}
+	var w turn
+	w.recordBaseline(domain.Session{TurnClock: 5, RevertClock: 1, MainTrackCommitIndex: 14})
+	next := domain.AgentState{Stage: domain.StateStageToolCompleted}
+	done, err := w.reconcileClose(t.Context(), dbtest.FakeTx(), turncontrol.Input{System: &recovery}, store.TurnSnapshot{}, next, turncontrol.ProjectPhase(next))
+	if err != nil || !done || w.session.TurnOpen {
+		t.Fatalf("stale recovery reopened a newer frontier: done=%t err=%v", done, err)
 	}
 }
 
@@ -752,8 +843,10 @@ func TestStaleWorkerClosedTurnBaselineAndStreamFence(t *testing.T) {
 	}
 
 	// Both inference and compaction must observe a cancellation before dispatch.
-	const msgID = "stream-fence-msg"
-	if _, err := turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: msgID, ExpectedTurnClock: 0, Payload: `{}`}); err != nil {
+	msgID := uuid.NewV7().String()
+	if _, err := turns.AdmitControl(ctx, key, "", store.TurnControl{
+		Scope: store.ScopeClient, MessageID: msgID, ExpectedTurnClock: cur.TurnClock, Payload: `{"text":"next"}`,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	lease, ok, err := turns.Acquire(ctx, key)
@@ -770,7 +863,35 @@ func TestStaleWorkerClosedTurnBaselineAndStreamFence(t *testing.T) {
 	if err = turns.Cancel(ctx, key, msgID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
 		t.Fatal(err)
 	}
-	w := turn{turns: turns, lease: lease, dispatchVersion: snap.Version}
+	stub := &stubBoundModel{}
+	w := turn{pool: pool, store: st.WithLease(lease.Token), models: stubModelResolver{bound: stub}, turns: turns, lease: lease, dispatchVersion: snap.Version}
+	if err = pool.WithinTenantTx(ctx, key.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
+		var openErr error
+		w.session, openErr = w.store.BeginTurn(ctx, tx, store.BeginTurnParams{TenantID: key.TenantID, SessionID: key.SessionID})
+		if openErr != nil {
+			return openErr
+		}
+		_, appendErr := w.store.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
+			TenantID: key.TenantID, SessionID: key.SessionID, Fence: w.session.Fence(),
+			Commits: []store.CommitInput{
+				{SourceEventID: "settings:" + msgID, Payload: domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "mock-model"}},
+				{SourceEventID: msgID, Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "next"}}}},
+			},
+		})
+		return appendErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	machine, err := w.machine("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, streamErr := machine.RequestLLM(ctx, nil); !errors.Is(streamErr, context.Canceled) {
+		t.Fatalf("fenced Stream after StopTurn err = %v, want context.Canceled", streamErr)
+	}
+	if stub.streamCalls != 0 {
+		t.Fatalf("underlying model Stream called %d times after StopTurn, want 0", stub.streamCalls)
+	}
 	if err = w.checkDispatchControls(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("checkDispatchControls after StopTurn err = %v, want context.Canceled", err)
 	}
@@ -863,16 +984,226 @@ func TestStopRaceAfterCompletedSuccessPreservesDurableOutcome(t *testing.T) {
 	}
 }
 
-func TestOpenClosedAwaitPending(t *testing.T) {
+func TestSteerMixedToolBatchReplay(t *testing.T) {
+	t.Run("drive", func(t *testing.T) { checkMixedSteer(t, false) })
+	t.Run("atomic input", func(t *testing.T) { checkMixedSteer(t, true) })
+}
+
+func checkMixedSteer(t *testing.T, consumeDirectly bool) {
+	t.Helper()
 	dbtest.RequirePostgres(t)
 	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
 		return db.MigrateUp(ctx, cfg, migrations.FS)
 	}})
 	pool := cluster.NewDatabase(t).OpenRolePool(t, dbtest.RoleAppTenant, 2)
-	st := store.New().WithLease("lease-await")
 	ctx := t.Context()
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	first := turncontrol.Input{Actor: uuid.NewV7(), Conversation: uuid.NewV7(), Text: "first", Settings: &domain.LlmSettingsSnapshotPayload{
+		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "mock-model",
+	}}
+	tenant := uuid.NewV7()
+	id, err := turncontrol.SessionID(tenant, first.Actor, first.Conversation.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := store.TurnKey{TenantID: tenant, SessionID: id}
+	if _, err = turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: "m1", Payload: `{"text":"first"}`}); err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := turns.Acquire(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("acquire: %t, %v", ok, err)
+	}
+	model := &mixedSteerModel{}
+	st := store.New().WithLease(lease.Token)
+	w := &turn{
+		pool: pool, store: st, turns: turns, lease: lease, models: stubModelResolver{bound: model},
+		messageID: "m1", scope: store.ScopeClient,
+	}
+	if err = w.open(ctx, first, store.TurnSnapshot{Pending: []store.TurnControl{{MessageID: "m1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.ack(ctx, queuedClient(t, turns, lease, "m1")); err != nil {
+		t.Fatal(err)
+	}
+	machine, err := w.machine("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := w.nextState(ctx, machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.driveStep(ctx, machine, w.controls(), state); err != nil {
+		t.Fatal(err)
+	}
+	// Steer at the safe point where all three calls are still pending.
+	before, err := w.readHeadCommitIndex(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = turns.AdmitControl(ctx, key, "m1", store.TurnControl{MessageID: "m2", ExpectedTurnClock: 1, Payload: `{"text":"follow-up","predecessor":"m1"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if consumeDirectly {
+		// Exercise input settlement independently of the scheduler's deferral.
+		pending, readErr := w.nextState(ctx, machine)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if inv, ok := machine.(cacheInvalidator); ok {
+			inv.InvalidateCache()
+		}
+		if err = w.consume(ctx, machine, w.controls().Pending[0], pending); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = w.drive(ctx, machine); err != nil {
+		t.Fatalf("drive after Steer: %v", err)
+	}
+	if err = w.release(ctx, w.result); err != nil {
+		t.Fatal(err)
+	}
+	checkMixedSteerReplay(t, model.replay)
+	if err = pool.WithinTenantRead(ctx, tenant, func(ctx context.Context, r db.Reader) error {
+		group, readErr := st.GetCommitExact(ctx, r, store.GetCommitExactParams{TenantID: tenant, SessionID: id, CommitIndex: before + 1})
+		if readErr != nil {
+			return readErr
+		}
+		if !consumeDirectly {
+			if len(group) != 3 {
+				t.Fatalf("expected two ordinary settlements and the remaining wait: %+v", group)
+			}
+			for i, callID := range []string{"a", "b"} {
+				tool, ok := group[i].Payload.(domain.CompletedToolPayload)
+				if !ok || tool.Call.CallID != callID || tool.SettlementKind != domain.SettlementExecuted {
+					t.Fatalf("ordinary tool did not execute before Steer: %+v", group)
+				}
+			}
+			left, ok := group[2].Payload.(domain.PendingToolsSnapshotPayload)
+			if !ok || len(left.Calls) != 1 || left.Calls[0].CallID != "wait" {
+				t.Fatalf("ordinary settlement lost the wait: %+v", group)
+			}
+			group, readErr = st.GetCommitExact(ctx, r, store.GetCommitExactParams{TenantID: tenant, SessionID: id, CommitIndex: before + 2})
+			if readErr != nil {
+				return readErr
+			}
+		}
+		if len(group) != 3 || group[2].SourceEventID != "m2" || group[2].CommitType != domain.CommitTypeIndexEventSteer {
+			t.Fatalf("expected one settlement group ending in Steer: %+v", group)
+		}
+		wait, completed := group[0].Payload.(domain.CompletedToolPayload)
+		pending, snapshot := group[1].Payload.(domain.PendingToolsSnapshotPayload)
+		if !completed || wait.Call.CallID != "wait" || wait.SettlementKind != domain.SettlementInterrupted || !snapshot {
+			t.Fatalf("unexpected wait interruption: %+v", group)
+		}
+		if consumeDirectly && (len(pending.Calls) != 2 || pending.Calls[0].CallID != "a" || pending.Calls[1].CallID != "b") {
+			t.Fatalf("unexpected mixed settlement: %+v", group)
+		}
+		if !consumeDirectly && len(pending.Calls) != 0 {
+			t.Fatalf("Steer left a pending tool: %+v", pending)
+		}
+		current, readErr := st.GetSession(ctx, r, tenant, id)
+		if readErr != nil {
+			return readErr
+		}
+		state, readErr := turncontrol.StateAtHead(ctx, st, r, current)
+		if readErr == nil && (current.TurnOpen || current.NextAwaitTimeoutAt != nil || state.Stage != domain.StateStageCompletedSuccess || len(state.PendingCalls) != 0) {
+			t.Fatalf("unexpected final session: %+v, %+v", current, state)
+		}
+		return readErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
-	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+func checkMixedSteerReplay(t *testing.T, input []llm.InputItem) {
+	t.Helper()
+	if len(input) != 8 {
+		t.Fatalf("expected initial user, three calls, three results and Steer: %#v", input)
+	}
+	if msg, ok := input[0].(llm.MessageItem); !ok || msg.Role != llm.RoleUser || msg.Text != "first" {
+		t.Fatalf("missing initial user input: %#v", input)
+	}
+	for i, id := range []string{"a", "wait", "b"} {
+		call, okCall := input[1+i].(llm.ToolCallItem)
+		result, okResult := input[4+i].(llm.ToolResultItem)
+		if !okCall || !okResult || call.CallID != id || result.CallID != id || result.IsError {
+			t.Fatalf("wrong replay slot %d: %#v", i, input)
+		}
+		if id == "wait" {
+			var outcome struct {
+				Status string `json:"status"`
+				Reason string `json:"reason"`
+			}
+			if err := json.Unmarshal([]byte(result.Output), &outcome); err != nil || outcome.Status != "interrupted" || outcome.Reason != "user_input" {
+				t.Fatalf("wait result: %s, %v", result.Output, err)
+			}
+		}
+	}
+	if msg, ok := input[7].(llm.MessageItem); !ok || msg.Role != llm.RoleUser || msg.Text != "follow-up" {
+		t.Fatalf("expected Steer after all tool results: %#v", input)
+	}
+}
+
+func TestParkedWorkerControlOutcomes(t *testing.T) {
+	pool, st, key, call, parked := seedClosedAwait(t, nil)
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(t.Context()) })
+	rec := metrics.New(mp, nil)
+	t.Cleanup(func() { _ = rec.Close() })
+	r := New(pool, store.New(), nil, turns, nil, nil, 1, WithMetrics(rec))
+	run := func(want metrics.TurnOutcome) {
+		t.Helper()
+		lease, acquired, err := turns.Acquire(t.Context(), key)
+		if err != nil || !acquired {
+			t.Fatalf("acquire: %t, %v", acquired, err)
+		}
+		r.slots <- struct{}{}
+		r.runTurn(t.Context(), lease)
+		if err := pool.WithinTenantRead(t.Context(), key.TenantID, func(c context.Context, rd db.Reader) error {
+			state, err := st.GetStateAt(c, rd, store.GetStateAtParams{TenantID: key.TenantID, SessionID: key.SessionID})
+			if err != nil {
+				return err
+			}
+			if want == metrics.TurnOutcomeCancelled {
+				if !state.FailureCancelled || len(state.PendingCalls) != 0 {
+					t.Fatalf("cancelled worker left a pending wait: %+v", state)
+				}
+			} else if state.Stage != domain.StateStageAwaitPending || len(state.PendingCalls) != 1 || !state.PendingCalls[0].Equal(call) {
+				t.Fatalf("invalid control changed the parked wait: %+v", state)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := collectRunnerMetrics(t, reader)
+		assertRunnerCounterAttr(t, got[metrics.MetricWorkerTurnsOutcomes], "outcome", string(want), 1)
+		assertRunnerHistogramAttrCount(t, got[metrics.MetricWorkerTurnsDuration], "outcome", string(want), 1)
+	}
+	// Valid JSON with a missing event payload must fail semantic validation.
+	if _, err := turns.AdmitSystemControl(t.Context(), key, store.TurnControl{
+		Scope: store.ScopeSystem, MessageID: "sys:event:incomplete", Payload: `{"system":{"kind":"event_ready"}}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run(metrics.TurnOutcomeFailed)
+
+	target := store.TurnTarget{RevertClock: parked.RevertClock, TurnClock: parked.TurnClock}
+	auth := store.TurnCancelAuth{OriginTurnClock: parked.TurnClock, CurrentTurnClock: parked.TurnClock}
+	if err := turns.CancelTurn(t.Context(), key, target, auth, "stop-parked", domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
+		t.Fatal(err)
+	}
+	run(metrics.TurnOutcomeCancelled)
+}
+
+func seedClosedAwait(t *testing.T, siblings []domain.PendingToolCall) (*db.Pool, *store.Store, store.TurnKey, domain.PendingToolCall, domain.Session) {
+	t.Helper()
 	awaitTimeout := time.Now().UTC().Add(time.Minute)
 	awaitCall := domain.PendingToolCall{
 		InstanceID: domain.NewToolInstanceID(),
@@ -882,6 +1213,20 @@ func TestOpenClosedAwaitPending(t *testing.T) {
 		Kind:       domain.PendingCallKindAwaitEvent,
 		TimeoutAt:  &awaitTimeout,
 	}
+	pool, st, key, closedSession := seedParkedCalls(t, append([]domain.PendingToolCall{awaitCall}, siblings...))
+	return pool, st, key, awaitCall, closedSession
+}
+
+func seedParkedCalls(t *testing.T, calls []domain.PendingToolCall) (*db.Pool, *store.Store, store.TurnKey, domain.Session) {
+	t.Helper()
+	dbtest.RequirePostgres(t)
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{Migrate: func(ctx context.Context, cfg db.MigrateConfig) error {
+		return db.MigrateUp(ctx, cfg, migrations.FS)
+	}})
+	pool := cluster.NewDatabase(t).OpenRolePool(t, dbtest.RoleAppTenant, 2)
+	st := store.New().WithLease("lease-await")
+	ctx := t.Context()
+	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
 	var closedSession domain.Session
 	if err := pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		if _, err := st.CreateSession(txCtx, tx, store.CreateSessionParams{ID: key.SessionID, TenantID: key.TenantID}); err != nil {
@@ -902,7 +1247,7 @@ func TestOpenClosedAwaitPending(t *testing.T) {
 		if _, err = st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID: key.TenantID, SessionID: key.SessionID, Fence: open.Fence(),
 			Commits: []store.CommitInput{
-				{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{awaitCall}}},
+				{Payload: domain.PendingToolsSnapshotPayload{Calls: calls}},
 			},
 		}); err != nil {
 			return err
@@ -912,7 +1257,181 @@ func TestOpenClosedAwaitPending(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return pool, st, key, closedSession
+}
 
+func TestOpenAwaitControlConservation(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		admitted, consumed bool
+		settled            int
+	}{
+		{"due", true, true, 1},
+		{"obsolete", true, true, 0},
+		{"early", false, false, 0},
+		{"events_unavailable", false, false, 0},
+		{"changed_sibling", true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			sibling := domain.PendingToolCall{
+				InstanceID: domain.NewToolInstanceID(), CallID: "other", Name: domain.AwaitEventToolName,
+				Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: new(time.Now().UTC().Add(time.Hour)),
+				Arguments: []byte(`{"message":"other","timeout":3600,"events":["terminal:job:exited"]}`),
+			}
+			pool, st, key, timer, parked := seedClosedAwait(t, []domain.PendingToolCall{sibling})
+			queue := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+			owner := store.TurnControl{MessageID: "owner", ExpectedTurnClock: parked.TurnClock, Payload: `{}`}
+			_, err := queue.AdmitControl(ctx, key, "", owner)
+			check(err)
+			lease, ok, err := queue.Acquire(ctx, key)
+			if err != nil || !ok {
+				t.Fatalf("acquire: %t, %v", ok, err)
+			}
+			st = st.WithLease(lease.Token)
+			now := *timer.TimeoutAt
+			if tc.name == "early" {
+				now = now.Add(-time.Microsecond)
+			}
+			w := turn{pool: pool, store: st, turns: queue, lease: lease, scope: store.ScopeClient, messageID: owner.MessageID, now: func() time.Time { return now }}
+			var observed domain.AgentState
+			updated := sibling
+			updated.AwaitMeta = []byte(`{"event_ids":["terminal:job:exited"],"message":"updated"}`)
+			check(pool.WithinTenantTx(ctx, key.TenantID, nil, func(c context.Context, tx db.Tx) error {
+				open, txErr := st.BeginTurn(c, tx, store.BeginTurnParams{TenantID: key.TenantID, SessionID: key.SessionID})
+				if txErr != nil {
+					return txErr
+				}
+				_, txErr = st.ReplacePendingTool(c, tx, store.ReplacePendingToolParams{
+					TenantID: key.TenantID, SessionID: key.SessionID, Fence: open.Fence(), ExpectedCall: sibling, NewCall: updated,
+				})
+				if txErr != nil {
+					return txErr
+				}
+				// Even the stale decision gets the current head and lease. Only the
+				// unselected sibling's metadata distinguishes it from the valid one.
+				w.session, txErr = st.LockTurn(c, tx, store.StopTurnParams{TenantID: key.TenantID, SessionID: key.SessionID, Fence: open.Fence()})
+				if txErr != nil {
+					return txErr
+				}
+				snapshot := w.session
+				if tc.name == "changed_sibling" {
+					snapshot = open
+				}
+				observed, txErr = turncontrol.StateAtHead(c, st, tx, snapshot)
+				return txErr
+			}))
+			check(w.ack(ctx, queuedClient(t, queue, lease, owner.MessageID)))
+			timeout := turncontrol.AwaitTimeoutControl{InstanceID: timer.InstanceID}
+			switch tc.name {
+			case "obsolete":
+				timeout.InstanceID = "retired"
+			case "events_unavailable":
+				timeout.InstanceID, timeout.Dynamic = sibling.InstanceID, true
+			}
+			head, _, err := turncontrol.EncodeSystemControl(turncontrol.SystemControl{
+				Kind: turncontrol.SystemKindAwaitTimeout, AwaitTimeout: &timeout,
+			})
+			check(err)
+			_, err = queue.AdmitSystemControl(ctx, key, head)
+			check(err)
+			tail := store.TurnControl{MessageID: "next", ExpectedTurnClock: w.session.TurnClock, Payload: `{"text":"next"}`}
+			_, err = queue.AdmitControl(ctx, key, owner.MessageID, tail)
+			check(err)
+			before := w.session
+			check(w.refresh(ctx))
+			original := w.controls()
+			if len(original.Pending) != 2 || original.Pending[0].Scope != store.ScopeSystem || original.Pending[0].MessageID != head.MessageID ||
+				original.Pending[0].Payload != head.Payload || original.Pending[1].Scope != store.ScopeClient || original.Pending[1].MessageID != tail.MessageID ||
+				original.Pending[1].Payload != tail.Payload || original.Pending[1].ExpectedTurnClock != tail.ExpectedTurnClock {
+				t.Fatalf("unexpected deliveries: %+v", original)
+			}
+			wantQueue := slices.Clone(original.Pending[1:])
+			wantQueue[0].Index = 0
+			wantQueue[0].Version++
+			err = w.consume(ctx, nil, original.Pending[0], observed)
+			if tc.name == "changed_sibling" {
+				wantQueue = original.Pending
+				conflict, handedOff := errors.AsType[handoff](err)
+				if ae, ok := errors.AsType[*apperr.Error](conflict.error); !handedOff || !ok || ae.Code != public.CodeClockConflict {
+					t.Fatalf("stale batch: %v", err)
+				}
+			} else {
+				check(err)
+			}
+			view, err := queue.Inspect(ctx, key)
+			check(queue.VerifyRunning(ctx, lease))
+			if err != nil || view.MessageID != owner.MessageID || !slices.Equal(view.Pending, wantQueue) {
+				t.Fatalf("owner or queue changed: %+v, %v", view, err)
+			}
+			receipt, err := queue.CheckAdmission(ctx, key, head)
+			if err != nil || receipt.Admitted != tc.admitted || receipt.Consumed != tc.consumed {
+				t.Fatalf("control receipt: %+v, %v", receipt, err)
+			}
+			check(w.lockedPG(ctx, func(c context.Context, tx db.Tx, current domain.Session) error {
+				state, err := turncontrol.StateAtHead(c, st, tx, current)
+				if err != nil {
+					return err
+				}
+				pending := []domain.PendingToolCall{timer, updated}
+				if !current.TurnOpen || current.Fence() != before.Fence() || current.HeadCommitIndex != before.HeadCommitIndex+int64(tc.settled) ||
+					!slices.EqualFunc(state.PendingCalls, pending[tc.settled:], domain.PendingToolCall.Equal) {
+					t.Fatalf("wrong settlement partition: %+v, %+v", current, state)
+				}
+				if tc.settled == 0 {
+					return nil
+				}
+				group, err := st.GetCommitExact(c, tx, store.GetCommitExactParams{TenantID: key.TenantID, SessionID: key.SessionID, CommitIndex: current.HeadCommitIndex})
+				if err != nil || len(group) != 2 {
+					t.Fatalf("incomplete settlement: %+v, %v", group, err)
+				}
+				tool, ok := group[0].Payload.(domain.CompletedToolPayload)
+				var result struct {
+					Status string `json:"status"`
+				}
+				if !ok || tool.Call.InstanceID != timer.InstanceID || tool.Result.IsError || json.Unmarshal(tool.Result.Output, &result) != nil || result.Status != "timed_out" {
+					t.Fatalf("wrong settlement: %+v", group)
+				}
+				return nil
+			}))
+		})
+	}
+}
+
+func TestOpenClosedAwaitPending(t *testing.T) {
+	checkClosedAwaitInput(t, true, nil, domain.StateStageAwaitPending, domain.StateStageUserMessage)
+}
+
+func TestOpenClosedAwaitPendingPreservesAwaitStage(t *testing.T) {
+	ordinary := []domain.PendingToolCall{{
+		InstanceID: domain.NewToolInstanceID(), CallID: "ordinary", Name: "lookup",
+		Arguments: []byte(`{}`), Kind: domain.PendingCallKindTool,
+	}}
+	for _, tc := range []struct {
+		name          string
+		steer         bool
+		ordinary      []domain.PendingToolCall
+		before, after domain.StateStage
+	}{
+		{"progress", false, nil, domain.StateStageAwaitPending, domain.StateStageAwaitPending},
+		{"mixed", true, ordinary, domain.StateStageToolPending, domain.StateStageToolPending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkClosedAwaitInput(t, tc.steer, tc.ordinary, tc.before, tc.after)
+		})
+	}
+}
+
+func checkClosedAwaitInput(t *testing.T, steer bool, ordinary []domain.PendingToolCall, before, after domain.StateStage) {
+	t.Helper()
+	ctx := t.Context()
+	pool, st, key, awaitCall, closedSession := seedClosedAwait(t, ordinary)
 	worker := turn{
 		pool: pool, store: st,
 		lease:     store.TurnLease{TurnKey: key, Token: "lease-await"},
@@ -934,10 +1453,13 @@ func TestOpenClosedAwaitPending(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			if state.Stage != before || len(state.PendingCalls) != 1+len(ordinary) || state.PendingCalls[0].InstanceID != awaitCall.InstanceID {
+				t.Fatalf("lost parked input before opening: %+v", state)
+			}
 			if err = worker.finalizeOpenLocked(txCtx, tx, locked, first, baseline, state.AtSafePoint(), 0); err != nil {
 				return err
 			}
-			if first.Text == "" {
+			if first.Text == "" && first.Command == nil {
 				return worker.stopLockedTurn(txCtx, tx)
 			}
 			return nil
@@ -946,36 +1468,67 @@ func TestOpenClosedAwaitPending(t *testing.T) {
 	if err := open(turncontrol.Input{}); err != nil {
 		t.Fatalf("open without new input: %v", err)
 	}
-	if worker.knownState == nil || worker.knownState.Stage != domain.StateStageAwaitPending ||
-		len(worker.knownState.PendingCalls) != 1 || worker.knownState.PendingCalls[0].InstanceID != awaitCall.InstanceID {
+	if worker.knownState == nil || worker.knownState.Stage != before ||
+		len(worker.knownState.PendingCalls) != 1+len(ordinary) || worker.knownState.PendingCalls[0].InstanceID != awaitCall.InstanceID {
 		t.Fatalf("open without new input lost wait %s: %+v", awaitCall.InstanceID, worker.knownState)
 	}
 	baseline.TurnClock = worker.session.TurnClock
 	worker.knownState = nil
 	first := turncontrol.Input{Text: "follow-up while awaiting"}
+	if !steer {
+		first = turncontrol.Input{Command: &turncontrol.Command{Kind: turncontrol.CommandProgress, Text: "still working"}}
+	}
 	if err := open(first); err != nil {
 		t.Fatalf("open with new input: %v", err)
 	}
-	if err := pool.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
-		snap, err := st.GetTurnSnapshot(ctx, r, store.TurnSnapshotParams{TenantID: key.TenantID, SessionID: key.SessionID})
+	settled := worker.settledWaits
+	pending, consumed := ordinary, []domain.PendingToolCall{awaitCall}
+	if !steer {
+		pending, consumed = consumed, nil
+	}
+	if !slices.EqualFunc(settled, consumed, domain.PendingToolCall.Equal) || worker.knownState == nil ||
+		worker.knownState.Stage != after || !slices.EqualFunc(worker.knownState.PendingCalls, pending, domain.PendingToolCall.Equal) {
+		t.Fatalf("unexpected partition: settled=%+v, state=%+v", settled, worker.knownState)
+	}
+	if err := pool.WithinTenantRead(ctx, key.TenantID, func(c context.Context, r db.Reader) error {
+		current, err := st.GetSession(c, r, key.TenantID, key.SessionID)
 		if err != nil {
 			return err
 		}
-		if snap.Session.HeadCommitIndex != closedSession.HeadCommitIndex+1 || snap.State.Stage != domain.StateStageUserMessage || len(snap.State.PendingCalls) != 0 {
+		state, err := turncontrol.StateAtHead(c, st, r, current)
+		if err != nil {
+			return err
+		}
+		if !current.TurnOpen || state.Stage != after || !slices.EqualFunc(state.PendingCalls, pending, domain.PendingToolCall.Equal) {
+			t.Fatalf("durable partition: %+v, %+v", current, state)
+		}
+		if !steer {
+			return nil
+		}
+		snap, err := st.GetTurnSnapshot(c, r, store.TurnSnapshotParams{TenantID: key.TenantID, SessionID: key.SessionID})
+		if err != nil {
+			return err
+		}
+		if snap.Session.HeadCommitIndex != closedSession.HeadCommitIndex+1 || snap.State.Stage != after ||
+			!slices.EqualFunc(snap.State.PendingCalls, pending, domain.PendingToolCall.Equal) {
 			t.Fatalf("open with new input: head=%d, state=%+v", snap.Session.HeadCommitIndex, snap.State)
 		}
-		group, err := st.GetCommitExact(ctx, r, store.GetCommitExactParams{TenantID: key.TenantID, SessionID: key.SessionID, CommitIndex: snap.Session.HeadCommitIndex})
+		if current.HeadCommitIndex != closedSession.HeadCommitIndex+1 || current.NextAwaitTimeoutAt != nil {
+			t.Fatalf("unexpected session after Steer: %+v", current)
+		}
+		group, err := st.GetCommitExact(c, r, store.GetCommitExactParams{TenantID: key.TenantID, SessionID: key.SessionID, CommitIndex: current.HeadCommitIndex})
 		if err != nil {
 			return err
 		}
-		if len(group) != 3 {
-			t.Fatalf("want one interruption, pending snapshot and input, got %+v", group)
+		if len(group) != 3 || group[0].CommitType != domain.CommitTypeWorkCompletedTool || group[1].CommitType != domain.CommitTypeSnapshotPendingTools ||
+			group[2].CommitType != domain.CommitTypeIndexEventSteer || group[2].SourceEventID != "m2" {
+			t.Fatalf("expected wait settlement, snapshot and Steer in one group: %+v", group)
 		}
 		tool, toolOK := group[0].Payload.(domain.CompletedToolPayload)
-		pending, pendingOK := group[1].Payload.(domain.PendingToolsSnapshotPayload)
+		left, pendingOK := group[1].Payload.(domain.PendingToolsSnapshotPayload)
 		message, messageOK := group[2].Payload.(domain.UserMessagePayload)
 		if !toolOK || tool.Call.InstanceID != awaitCall.InstanceID || tool.SettlementKind != domain.SettlementInterrupted ||
-			!pendingOK || len(pending.Calls) != 0 || !messageOK || len(message.Parts) != 1 || message.Parts[0].Text != first.Text {
+			!pendingOK || !slices.EqualFunc(left.Calls, pending, domain.PendingToolCall.Equal) || !messageOK || len(message.Parts) != 1 || message.Parts[0].Text != first.Text {
 			t.Fatalf("unexpected wait interruption group: %+v", group)
 		}
 		return nil

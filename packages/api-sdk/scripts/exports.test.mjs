@@ -81,6 +81,78 @@ test("history, one-shot reads and subscriptions share the full conversation stat
   }
 });
 
+test("agentsession directory waiting flag, tool timeout_at, and target_turn round-trip with backward compatibility", () => {
+  const summary = create(customerSdk.ConversationSummarySchema, {
+    conversationId: "conv-wait",
+    preview: "Wait for approval",
+    turnClock: 5n,
+    turnOpen: false,
+    waiting: true,
+  });
+  const decodedSummary = fromBinary(
+    customerSdk.ConversationSummarySchema,
+    toBinary(customerSdk.ConversationSummarySchema, summary),
+  );
+  assert.equal(decodedSummary.waiting, true);
+  assert.equal(decodedSummary.turnOpen, false);
+  assert.equal(decodedSummary.turnClock, 5n);
+
+  // Legacy wire payload omitting field 7 (waiting) decodes with waiting === false.
+  const legacySummary = fromBinary(
+    customerSdk.ConversationSummarySchema,
+    toBinary(
+      customerSdk.ConversationSummarySchema,
+      create(customerSdk.ConversationSummarySchema, {
+        conversationId: "conv-legacy",
+        turnClock: 2n,
+        turnOpen: false,
+      }),
+    ),
+  );
+  assert.equal(legacySummary.waiting, false);
+
+  const timeoutAt = { seconds: 1766678400n, nanos: 123456789 };
+  const tool = create(customerSdk.ChatToolSchema, {
+    instanceId: "inst-wait-1",
+    name: "await_event",
+    argumentsJson: '{"events":["ask:1:answered"],"message":"wait","timeout":60}',
+    timeoutAt,
+  });
+  const decodedTool = fromBinary(customerSdk.ChatToolSchema, toBinary(customerSdk.ChatToolSchema, tool));
+  assert.equal(decodedTool.instanceId, "inst-wait-1");
+  assert.equal(decodedTool.timeoutAt?.seconds, timeoutAt.seconds);
+  assert.equal(decodedTool.timeoutAt?.nanos, timeoutAt.nanos);
+
+  // Legacy wire payload omitting field 6 (timeout_at) decodes with timeoutAt === undefined.
+  const legacyTool = fromBinary(
+    customerSdk.ChatToolSchema,
+    toBinary(
+      customerSdk.ChatToolSchema,
+      create(customerSdk.ChatToolSchema, {
+        instanceId: "inst-legacy",
+        name: "await_event",
+        argumentsJson: '{"message":"wait","timeout":30}',
+      }),
+    ),
+  );
+  assert.equal(legacyTool.timeoutAt, undefined);
+
+  const stopReq = create(customerSdk.StopTurnRequestSchema, {
+    conversationId: "conv-wait",
+    targetTurn: create(customerSdk.SessionTurnTargetSchema, {
+      revertClock: 3n,
+      turnClock: 7n,
+    }),
+  });
+  const decodedStop = fromBinary(
+    customerSdk.StopTurnRequestSchema,
+    toBinary(customerSdk.StopTurnRequestSchema, stopReq),
+  );
+  assert.equal(decodedStop.conversationId, "conv-wait");
+  assert.equal(decodedStop.targetTurn?.revertClock, 3n);
+  assert.equal(decodedStop.targetTurn?.turnClock, 7n);
+});
+
 test("customer barrel exposes only public/customer services and omits Admin/Internal/Template/legacy services", () => {
   assert.ok(customerSdk.SiteService?.method?.getSiteMeta);
   assert.ok(customerSdk.AuthService?.method?.sendEmailOTP);

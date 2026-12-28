@@ -5,6 +5,14 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "agent_events": {
+      "description": "Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false)",
+      "$ref": "#/$defs/AgentEventsConfig"
+    },
+    "agent_events_migrator": {
+      "description": "Dedicated PostgreSQL Goose migration configuration for the AgentSession events database (never falls back to primary db.dsn or migrator.dsn)",
+      "$ref": "#/$defs/DbMigrateConfig"
+    },
     "agent_worker": {
       "description": "Optional embedded AgentCore session wakeup worker configuration (defaults to enabled=false; requires redis.addrs when enabled)",
       "$ref": "#/$defs/AllInOneAgentWorkerConfig"
@@ -91,6 +99,25 @@
     }
   },
   "$defs": {
+    "AgentEventsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "accept_new_dynamic_waits": {
+          "description": "Control admission of new dynamic await_event waits (omit to inherit enabled; set false with enabled=true for two-phase drain mode)",
+          "type": "boolean"
+        },
+        "db": {
+          "description": "Dedicated PostgreSQL connection pool (role_worker with role_system_ro membership) for dynamic agent session events",
+          "$ref": "#/$defs/DbPoolConfig"
+        },
+        "enabled": {
+          "description": "Enable the dedicated AgentSession dynamic event database (defaults to false; requires agent_events.db.dsn when enabled)",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
     "AgentsessionConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -185,6 +212,16 @@
           "description": "Enable the isolated AgentCore session wakeup worker inside the single-binary process (defaults to false; requires redis.addrs when enabled)",
           "type": "boolean",
           "default": false
+        },
+        "event_preflight_timeout": {
+          "description": "Total startup budget for event checks, including all pages and disable checks (trial default 60s; must be > 0). Review against data volume and probe limits before production.",
+          "type": "string",
+          "default": "1m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
         },
         "fetch_cooldown": {
           "description": "Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 5ms)",

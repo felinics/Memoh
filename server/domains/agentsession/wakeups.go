@@ -6,24 +6,29 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	agentjobs "github.com/felinics/memoh/v2/server/domains/agentsession/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
 const (
-	roleAdminRW                  = "role_admin_rw"
-	minWakeupRescueStuckAfter    = time.Minute
-	maxWakeupSoftDrainBudget     = 3 * time.Second
-	maxWakeupCancelDrainBudget   = 2 * time.Second
-	wakeupRescueTimeoutMultiple  = 3
-	wakeupSoftDrainBudgetDivisor = 3
+	roleAdminRW                 = "role_admin_rw"
+	minWakeupRescueStuckAfter   = time.Minute
+	wakeupRescueTimeoutMultiple = 3
+	maxWakeupSoftDrainBudget    = 3 * time.Second
+	maxWakeupCancelDrainBudget  = 2 * time.Second
+	maxFinalRelayDrainBudget    = 3 * time.Second
+	wakeupPhaseBudgetDivisor    = 3
 )
 
 type wakeupDrainHooks struct {
+	stopLoops      func(context.Context) error
+	flushRelay     func(context.Context) error
 	drainTimeout   time.Duration
 	handoffTimeout time.Duration
 	beginDrain     func(context.Context)
@@ -90,8 +95,16 @@ func (cfg WakeupConfig) RiverMigrateOptions(opts kerneljobs.MigrateOptions) kern
 	return opts
 }
 
+// WorkerSlots includes the two independent maintenance slots whenever the events pool is live.
+func (cfg WakeupConfig) WorkerSlots(eventsEnabled bool) int {
+	if eventsEnabled {
+		return cfg.WakeupWorkers + eventbus.MaintenanceWorkers
+	}
+	return cfg.WakeupWorkers
+}
+
 // WakeupWorkerConfig returns a River WorkerConfig targeting the isolated WakeupRiverSchema
-// with leader election enabled for maintenance/rescue, periodic scheduling disabled,
+// with leader election enabled for maintenance/rescue, the platform scheduler disabled,
 // FetchOnlyKnownKinds enabled, tight wakeup job/rescue timeouts, full observability handles,
 // and queue overrides scoped strictly to public.WakeupQueueName.
 func (m *Module) WakeupWorkerConfig(base kerneljobs.WorkerConfig) kerneljobs.WorkerConfig {
@@ -110,7 +123,8 @@ func (m *Module) WakeupWorkerConfig(base kerneljobs.WorkerConfig) kerneljobs.Wor
 	return out
 }
 
-// BuildWakeupRegistry constructs the isolated session wakeup registry with observability handles attached.
+// BuildWakeupRegistry constructs the isolated session wakeup, await_timeout, and completion_relay
+// registry with observability handles attached.
 func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 	reg := kerneljobs.NewRegistry()
 	if m == nil {
@@ -122,9 +136,15 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 	if m.meterProvider != nil {
 		reg.SetMeterProvider(m.meterProvider)
 	}
-	var wake domain.WakeupHandler
+	var (
+		wake                   domain.WakeupHandler
+		timeoutHandler         domain.AwaitTimeoutHandler
+		completionRelayHandler domain.CompletionRelayHandler
+	)
 	if m.runner != nil {
 		wake = m.runner.Wake
+		timeoutHandler = m.timeoutHandler
+		completionRelayHandler = m.completionRelayHandler
 	}
 	agentjobs.RegisterWakeupWorkers(reg, agentjobs.WakeupWorkerOptions{
 		Workers: m.wakeupConfig.WakeupWorkers,
@@ -132,6 +152,20 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 		Handler: wake,
 		Logger:  m.logger,
 	})
+	agentjobs.RegisterAwaitTimeoutWorkers(reg, agentjobs.AwaitTimeoutWorkerOptions{
+		Workers: m.wakeupConfig.WakeupWorkers,
+		Timeout: m.wakeupConfig.WakeupTimeout,
+		Handler: timeoutHandler,
+	})
+	agentjobs.RegisterCompletionRelayWorkers(reg, agentjobs.CompletionRelayWorkerOptions{
+		Workers: m.wakeupConfig.WakeupWorkers,
+		Timeout: m.wakeupConfig.WakeupTimeout,
+		Handler: completionRelayHandler,
+		Logger:  m.logger,
+	})
+	if m.deliveryWorker != nil {
+		m.deliveryWorker.RegisterPeriodic(reg)
+	}
 	return reg
 }
 
@@ -143,7 +177,8 @@ func (m *Module) StartWakeupWorker(ctx context.Context, baseCfg kerneljobs.Worke
 	if err != nil {
 		return nil, err
 	}
-	return kerneljobs.NewDrainStopWithTimeout(stopFn, drainTimeout, logger), nil
+	m.wakeupDrain = kerneljobs.NewDrainStopWithTimeout(stopFn, drainTimeout, logger)
+	return m.wakeupDrain, nil
 }
 
 // StartWakeupWorkerRunner starts the isolated AgentCore River wakeup client and turn runner
@@ -153,7 +188,15 @@ func (m *Module) StartWakeupWorkerRunner(ctx context.Context, baseCfg kerneljobs
 	if err != nil {
 		return nil, err
 	}
-	return stopFn, nil
+	// The assembly owns the drain result. Close may join it or initiate it on
+	// startup failure, but must not run the final relay a second time.
+	var once sync.Once
+	var stopErr error
+	m.stopWakeupRunner = func(stopCtx context.Context) error {
+		once.Do(func() { stopErr = stopFn(stopCtx) })
+		return stopErr
+	}
+	return m.stopWakeupRunner, nil
 }
 
 func (m *Module) startWakeupWorkerLifecycle(
@@ -186,17 +229,12 @@ func (m *Module) startWakeupWorkerLifecycle(
 		return nil, 0, nil, fmt.Errorf("agentsession: create wakeup worker client: %w", err)
 	}
 
-	live := context.WithoutCancel(ctx)
-	if err := m.StartTurns(live); err != nil {
-		return nil, 0, nil, fmt.Errorf("agentsession: start session turns: %w", err)
-	}
-	if err := client.Start(live); err != nil {
-		rollbackCtx, cancel := context.WithTimeout(live, workerCfg.DrainTimeout)
-		defer cancel()
-		return nil, 0, nil, errors.Join(fmt.Errorf("agentsession: start wakeup worker client: %w", err), m.StopTurns(rollbackCtx))
+	if err := m.startWakeupServices(ctx, client, workerCfg.DrainTimeout); err != nil {
+		return nil, 0, nil, err
 	}
 
 	hooks := wakeupDrainHooks{
+		stopLoops:      m.stopBackgroundLoops,
 		drainTimeout:   workerCfg.DrainTimeout,
 		handoffTimeout: m.wakeupConfig.TurnHandoffTimeout,
 		beginDrain:     m.runner.BeginDrain,
@@ -209,17 +247,52 @@ func (m *Module) startWakeupWorkerLifecycle(
 		logger:         workerCfg.Logger,
 		metrics:        m.metrics,
 	}
+	if m.completionRelay != nil {
+		hooks.flushRelay = m.drainCompletionIntentsFinal
+	}
 	stopFn := func(stopCtx context.Context) error {
+		if m.deliveryWorker != nil {
+			m.deliveryWorker.BeginDrain()
+		}
 		return m.finishTurnDrain(drainWakeupLifecycle(stopCtx, hooks))
 	}
 	return stopFn, workerCfg.DrainTimeout, workerCfg.Logger, nil
 }
 
+func (m *Module) startWakeupServices(ctx context.Context, client *kerneljobs.Client, drainTimeout time.Duration) error {
+	live := context.WithoutCancel(ctx)
+	if err := m.StartTurns(live); err != nil {
+		return fmt.Errorf("agentsession: start session turns: %w", err)
+	}
+	if err := client.Start(live); err != nil {
+		rollbackCtx, cancel := context.WithTimeout(live, drainTimeout)
+		defer cancel()
+		return errors.Join(fmt.Errorf("agentsession: start wakeup worker client: %w", err), m.StopTurns(rollbackCtx))
+	}
+	if err := m.startBackgroundLoops(live); err != nil {
+		rollbackCtx, cancel := context.WithTimeout(live, drainTimeout)
+		defer cancel()
+		return errors.Join(
+			fmt.Errorf("agentsession: start worker background loops: %w", err),
+			m.stopBackgroundLoops(rollbackCtx),
+			client.StopAndCancel(rollbackCtx),
+			m.StopTurns(rollbackCtx),
+		)
+	}
+	return nil
+}
+
 func drainWakeupLifecycle(ctx context.Context, h wakeupDrainHooks) error {
 	started := time.Now()
 	logCtx := context.WithoutCancel(ctx)
-	deadline := resolveWakeupDrainDeadline(ctx, h.drainTimeout)
-	totalCtx, cancelTotal := context.WithDeadline(logCtx, deadline)
+	shutdownDeadline := resolveWakeupDrainDeadline(ctx, h.drainTimeout)
+	shutdownCtx, cancelShutdown := context.WithDeadline(logCtx, shutdownDeadline)
+	defer cancelShutdown()
+	deadline := shutdownDeadline
+	if remaining := time.Until(deadline); h.flushRelay != nil && remaining > 0 {
+		deadline = deadline.Add(-min(maxFinalRelayDrainBudget, remaining/wakeupPhaseBudgetDivisor))
+	}
+	totalCtx, cancelTotal := context.WithDeadline(shutdownCtx, deadline)
 	defer cancelTotal()
 	if h.beginDrain != nil {
 		h.beginDrain(totalCtx)
@@ -239,10 +312,31 @@ func drainWakeupLifecycle(ctx context.Context, h wakeupDrainHooks) error {
 	logAgentWorkerDraining(logCtx, h.logger, activeAtStart, softBudget, handoffReserve)
 
 	remainingAtHandoff, turnErr := drainOrStopTurns(totalCtx, deadline, handoffReserve, h)
-	err := errors.Join(riverErr, turnErr)
-	if !time.Now().Before(deadline) && !errors.Is(err, context.DeadlineExceeded) {
+	cleanupErr := stopLoopsAndFlushRelay(shutdownCtx, totalCtx, deadline, h)
+	err := errors.Join(riverErr, turnErr, cleanupErr)
+	if !time.Now().Before(shutdownDeadline) && !errors.Is(err, context.DeadlineExceeded) {
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
+	finishAgentWorkerDrain(logCtx, h.logger, h.metrics, wakeupDrainOutcome(err, h), activeAtStart, remainingAtHandoff, time.Since(started))
+	return err
+}
+
+func stopLoopsAndFlushRelay(shutdownCtx, totalCtx context.Context, deadline time.Time, h wakeupDrainHooks) error {
+	var err error
+	if h.stopLoops != nil {
+		loopsCtx, cancel := wakeupTurnsContext(totalCtx, deadline)
+		err = errors.Join(err, h.stopLoops(loopsCtx))
+		cancel()
+	}
+	if h.flushRelay != nil && shutdownCtx.Err() == nil {
+		relayCtx, cancel := context.WithTimeout(shutdownCtx, maxFinalRelayDrainBudget)
+		err = errors.Join(err, h.flushRelay(relayCtx))
+		cancel()
+	}
+	return err
+}
+
+func wakeupDrainOutcome(err error, h wakeupDrainHooks) metrics.DrainOutcome {
 	outcome := metrics.DrainOutcomeDrained
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -252,8 +346,7 @@ func drainWakeupLifecycle(ctx context.Context, h wakeupDrainHooks) error {
 	case h.handedOff != nil && h.handedOff():
 		outcome = metrics.DrainOutcomeHandedOff
 	}
-	finishAgentWorkerDrain(logCtx, h.logger, h.metrics, outcome, activeAtStart, remainingAtHandoff, time.Since(started))
-	return err
+	return outcome
 }
 
 func drainOrStopTurns(
@@ -287,7 +380,7 @@ func expireWakeupDrain(
 	h wakeupDrainHooks,
 ) error {
 	logAgentWorkerDraining(logCtx, h.logger, activeAtStart, 0, 0)
-	err := forceCancelExpiredWakeup(ctx, h.stopAndCancel, h.stopTurns)
+	err := forceCancelExpiredWakeup(ctx, h)
 	finishAgentWorkerDrain(logCtx, h.logger, h.metrics, metrics.DrainOutcomeTimeout, activeAtStart, activeAtStart, time.Since(started))
 	return err
 }
@@ -361,18 +454,66 @@ func finishAgentWorkerDrain(
 	logger.LogAttrs(ctx, slog.LevelInfo, "agent_worker_drained", attrs...)
 }
 
-func forceCancelExpiredWakeup(
-	ctx context.Context,
-	stopAndCancelClient func(context.Context) error,
-	stopTurns func(context.Context) error,
-) error {
-	expiredCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), time.Unix(0, 0))
-	defer cancel()
-	return errors.Join(
-		context.DeadlineExceeded,
-		stopAndCancelClient(expiredCtx),
-		stopTurns(expiredCtx),
+func (m *Module) drainCompletionIntentsFinal(ctx context.Context) error {
+	if m == nil || m.completionRelay == nil {
+		return nil
+	}
+	_, err := m.completionRelay.DrainPending(ctx)
+	return err
+}
+
+func (m *Module) startBackgroundLoops(ctx context.Context) error {
+	if m.completionRelay != nil {
+		if err := m.completionRelay.Start(ctx); err != nil {
+			return fmt.Errorf("start completion lifecycle relay: %w", err)
+		}
+	}
+	if m.timeoutScanner != nil {
+		if err := m.timeoutScanner.Start(ctx); err != nil {
+			return fmt.Errorf("start await timeout fallback scanner: %w", err)
+		}
+	}
+	return nil
+}
+
+func (m *Module) stopBackgroundLoops(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	var (
+		mu   sync.Mutex
+		errs []error
+		wg   sync.WaitGroup
 	)
+	stopOne := func(fn func(context.Context) error) {
+		wg.Go(func() {
+			if err := fn(ctx); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		})
+	}
+	if m.timeoutScanner != nil {
+		stopOne(m.timeoutScanner.Stop)
+	}
+	if m.completionRelay != nil {
+		stopOne(m.completionRelay.Stop)
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+func forceCancelExpiredWakeup(ctx context.Context, h wakeupDrainHooks) error {
+	expired, cancel := context.WithDeadline(context.WithoutCancel(ctx), time.Unix(0, 0))
+	defer cancel()
+	err := context.DeadlineExceeded
+	for _, stop := range []func(context.Context) error{h.stopAndCancel, h.stopTurns, h.stopLoops} {
+		if stop != nil {
+			err = errors.Join(err, stop(expired))
+		}
+	}
+	return err
 }
 
 func wakeupForceCancelContext(totalCtx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
@@ -406,7 +547,7 @@ func resolveWakeupDrainDeadline(ctx context.Context, drainTimeout time.Duration)
 }
 
 func boundedWakeupPhaseBudget(remaining, maxBudget time.Duration) time.Duration {
-	budget := min(remaining/wakeupSoftDrainBudgetDivisor, maxBudget)
+	budget := min(remaining/wakeupPhaseBudgetDivisor, maxBudget)
 	if budget <= 0 {
 		return remaining
 	}

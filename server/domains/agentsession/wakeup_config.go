@@ -102,6 +102,7 @@ func applyIsolatedWakeupWorkerConfig(base kerneljobs.WorkerConfig, cfg WakeupCon
 	out := fillWorkerConfigDefaults(base)
 	out.Schema = cfg.WakeupRiverSchema
 	out.PeriodicSchema = ""
+	// Scheduled waits, rescue and event maintenance need the isolated River leader.
 	out.LeaderElectionDisabled = false
 	out.PeriodicSchedulerDisabled = true
 	out.FetchOnlyKnownKinds = true

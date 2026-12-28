@@ -41,6 +41,8 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		t.Fatalf("unexpected $id: %q", doc.ID)
 	}
 	wantTopLevelKeys := []string{
+		"agent_events",
+		"agent_events_migrator",
 		"agent_worker",
 		"agent_worker_db",
 		"cell_id",
@@ -204,9 +206,25 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		attempts.Minimum == nil || *attempts.Minimum != 1 || attempts.Maximum == nil || *attempts.Maximum != 8 {
 		t.Fatalf("expected optional agent_worker.wakeup_max_attempts in 1..8 with inherited default, got %+v", attempts)
 	}
+	if got := bootstrap.DefaultStandaloneConfig().AgentWorker.WakeupConfig().Normalized().WakeupMaxAttempts; got != 5 {
+		t.Fatalf("expected agent_worker.wakeup_max_attempts default 5, got %+v", got)
+	}
 	producer := llmProps["wakeup_max_attempts"]
 	if producer == nil || producer.Minimum == nil || *producer.Minimum != 0 || producer.Maximum == nil || *producer.Maximum != 8 {
 		t.Fatalf("expected llm_requests.wakeup_max_attempts in 0..8, got %+v", producer)
+	}
+	agentEventsProps := doc.Defs["AgentEventsConfig"].Properties
+	if agentEventsProps["enabled"] == nil || agentEventsProps["enabled"].Type != "boolean" || agentEventsProps["enabled"].Default != false {
+		t.Fatalf("expected agent_events.enabled boolean with false default, got %+v", agentEventsProps["enabled"])
+	}
+	if agentEventsProps["accept_new_dynamic_waits"] == nil || agentEventsProps["accept_new_dynamic_waits"].Type != "boolean" || agentEventsProps["accept_new_dynamic_waits"].Default != nil {
+		t.Fatalf("expected agent_events.accept_new_dynamic_waits optional boolean without default, got %+v", agentEventsProps["accept_new_dynamic_waits"])
+	}
+	if agentEventsProps["db"] == nil || agentEventsProps["db"].Ref != "#/$defs/DbPoolConfig" {
+		t.Fatalf("expected agent_events.db ref to #/$defs/DbPoolConfig, got %+v", agentEventsProps["db"])
+	}
+	if doc.Properties["agent_events_migrator"] == nil || doc.Properties["agent_events_migrator"].Ref != "#/$defs/DbMigrateConfig" {
+		t.Fatalf("expected agent_events_migrator ref to #/$defs/DbMigrateConfig, got %+v", doc.Properties["agent_events_migrator"])
 	}
 
 	dirA := t.TempDir()
@@ -364,6 +382,21 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 			name:       "cross_process_llm_requests_in_worker",
 			schemaFile: "worker.schema.json",
 			yamlBody:   "env: local\nllm_requests:\n  request_timeout: 1m\n",
+		},
+		{
+			name:       "cross_process_agent_events_in_api",
+			schemaFile: "api.schema.json",
+			yamlBody:   "env: local\nagent_events:\n  enabled: false\n",
+		},
+		{
+			name:       "cross_process_agent_events_in_worker",
+			schemaFile: "worker.schema.json",
+			yamlBody:   "env: local\nagent_events:\n  enabled: false\n",
+		},
+		{
+			name:       "cross_process_agent_events_migrator_in_agent_worker",
+			schemaFile: "agent-worker.schema.json",
+			yamlBody:   "env: local\nagent_events_migrator:\n  connect_timeout: 5s\n",
 		},
 		{
 			name:       "cross_process_llm_requests_in_agent_watchdog",

@@ -6,10 +6,12 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 	"uuid"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
@@ -26,19 +28,25 @@ import (
 
 type chatOperator struct {
 	op.Service
-	submitted  op.Submission
-	admission  op.Admission
-	submitErr  error
-	events     []op.Event
-	settlement op.Settlement
-	watchErr   error
-	page       op.Conversation
-	workPage   op.WorkPage
+	submitted   op.Submission
+	admission   op.Admission
+	submitErr   error
+	events      []op.Event
+	settlement  op.Settlement
+	watchErr    error
+	page        op.Conversation
+	workPage    op.WorkPage
+	directory   op.ConversationPage
+	stoppedMsg  string
+	stoppedTgt  *op.TurnTarget
+	stoppedFail *string
+	stopErr     error
 }
 
 type chatObserver struct {
 	op.Observer
-	view op.Observation
+	view      op.Observation
+	directory op.ConversationPage
 }
 
 func (s *chatOperator) SubmitControl(_ context.Context, req op.Submission) (op.Admission, error) {
@@ -59,6 +67,18 @@ func (s *chatOperator) WatchTurn(ctx context.Context, tenant, actor uuid.UUID, c
 	return s.settlement, s.watchErr
 }
 
+func (s *chatOperator) StopTurn(_ context.Context, _, _ uuid.UUID, _, message string, failure *string) error {
+	s.stoppedMsg = message
+	s.stoppedFail = failure
+	return s.stopErr
+}
+
+func (s *chatOperator) StopTurnTarget(_ context.Context, _, _ uuid.UUID, _ string, target op.TurnTarget, failure *string) error {
+	s.stoppedTgt = &target
+	s.stoppedFail = failure
+	return s.stopErr
+}
+
 func (s *chatOperator) GetConversation(context.Context, uuid.UUID, uuid.UUID, op.ConversationRequest) (op.Conversation, error) {
 	return s.page, nil
 }
@@ -68,7 +88,11 @@ func (s *chatOperator) GetChatWork(context.Context, uuid.UUID, uuid.UUID, op.Wor
 }
 
 func (s *chatOperator) Observer(context.Context, uuid.UUID, uuid.UUID) (op.Observer, error) {
-	return &chatObserver{view: s.page.State}, nil
+	return &chatObserver{view: s.page.State, directory: s.directory}, nil
+}
+
+func (o *chatObserver) ListConversations(context.Context, int32, string) (op.ConversationPage, error) {
+	return o.directory, nil
 }
 
 func (o *chatObserver) State(context.Context, string) (op.Observation, error) {
@@ -335,6 +359,77 @@ func TestConversationStateAcrossReads(t *testing.T) {
 	}
 	if empty := toConversationState(op.Observation{}); empty.GetSettings() != nil || empty.GetLatestUsage() != nil {
 		t.Fatalf("missing state fabricated settings or usage: %v", empty)
+	}
+}
+
+func TestStopTurnMutualExclusionAndTargetDispatch(t *testing.T) {
+	t.Parallel()
+	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse)
+	ctx := authctx.WithContext(t.Context(), ac)
+	convID := uuid.NewV7().String()
+
+	svc := &chatOperator{}
+	h := NewChatHandler(svc)
+
+	_, err := h.StopTurn(ctx, &agentsessionv1.StopTurnRequest{ConversationId: convID})
+	_ = apperrtest.RequireViolation(t, err, "message_id", apperr.ViolationRequired)
+
+	_, err = h.StopTurn(ctx, &agentsessionv1.StopTurnRequest{
+		ConversationId: convID,
+		MessageId:      uuid.NewV7().String(),
+		TargetTurn:     &agentsessionv1.SessionTurnTarget{RevertClock: 1, TurnClock: 2},
+	})
+	_ = apperrtest.RequireViolation(t, err, "target_turn", apperr.ViolationConflict)
+
+	failMsg := "stop now"
+	_, err = h.StopTurn(ctx, &agentsessionv1.StopTurnRequest{
+		ConversationId: convID,
+		TargetTurn:     &agentsessionv1.SessionTurnTarget{RevertClock: 3, TurnClock: 7},
+		FailureMessage: &failMsg,
+	})
+	if err != nil {
+		t.Fatalf("StopTurn(target_turn): %v", err)
+	}
+	if svc.stoppedTgt == nil || svc.stoppedTgt.RevertClock != 3 || svc.stoppedTgt.TurnClock != 7 || svc.stoppedFail == nil || *svc.stoppedFail != failMsg {
+		t.Fatalf("StopTurnTarget received target=%+v failure=%v", svc.stoppedTgt, svc.stoppedFail)
+	}
+}
+
+func TestTransportProjectsToolTimeoutAtAndDirectoryWaiting(t *testing.T) {
+	t.Parallel()
+	deadline := time.Date(2026, 12, 26, 4, 30, 0, 250000000, time.UTC)
+	withDeadline := toChatTool(op.Tool{
+		InstanceID:    "wait-1",
+		Name:          "await_event",
+		ArgumentsJSON: `{"message":"wait","timeout":60}`,
+		TimeoutAt:     &deadline,
+	})
+	if !proto.Equal(withDeadline.GetTimeoutAt(), timestamppb.New(deadline)) {
+		t.Fatalf("toChatTool TimeoutAt = %v, want %v", withDeadline.GetTimeoutAt(), timestamppb.New(deadline))
+	}
+	withoutDeadline := toChatTool(op.Tool{InstanceID: "tool-1", Name: "spawn_terminal"})
+	if withoutDeadline.GetTimeoutAt() != nil {
+		t.Fatalf("ordinary tool TimeoutAt = %v, want nil", withoutDeadline.GetTimeoutAt())
+	}
+
+	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse)
+	now := time.Date(2026, 12, 26, 4, 0, 0, 0, time.UTC)
+	svc := &chatOperator{
+		directory: op.ConversationPage{
+			Items: []op.ConversationSummary{
+				{ConversationID: uuid.NewV7().String(), Preview: "waiting", CreatedAt: now, UpdatedAt: now, TurnClock: 2, TurnOpen: false, Waiting: true},
+				{ConversationID: uuid.NewV7().String(), Preview: "running", CreatedAt: now, UpdatedAt: now, TurnClock: 3, TurnOpen: true, Waiting: false},
+			},
+		},
+	}
+	h := NewChatHandler(svc)
+	resp, err := h.ListConversations(authctx.WithContext(t.Context(), ac), &agentsessionv1.ListConversationsRequest{PageSize: 10})
+	if err != nil {
+		t.Fatalf("ListConversations: %v", err)
+	}
+	if len(resp.GetItems()) != 2 || !resp.GetItems()[0].GetWaiting() || resp.GetItems()[0].GetTurnOpen() ||
+		resp.GetItems()[1].GetWaiting() || !resp.GetItems()[1].GetTurnOpen() {
+		t.Fatalf("ListConversations waiting projection mismatch: %+v", resp.GetItems())
 	}
 }
 

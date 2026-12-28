@@ -2,7 +2,9 @@ import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   AgentChatService,
   AgentObservationService,
+  ChatOutcome,
   ConversationStateSchema,
+  ConversationSummarySchema,
   parseApiError,
   type GetConversationResponse,
 } from '@memoh/api-sdk';
@@ -11,7 +13,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { observationClient } from '#shared/api/clients';
 import { setActiveTenantId } from '#shared/session/tenantStore';
-import { chatClient, useChatHistory, type ChatSession } from './chatHistory';
+import { chatClient, chatConversationsKey, useChatHistory, type ChatSession, type DirectoryItem } from './chatHistory';
 
 const session: ChatSession = {
   tenantId: 'tenant',
@@ -73,8 +75,8 @@ function observe(...frames: (State | Promise<State>)[]) {
   });
 }
 
-function mount(ids?: () => string[]) {
-  return renderHook((current) => useChatHistory(current, { current: null }, undefined, ids), {
+function mount(ids?: () => string[], directoryItem?: DirectoryItem) {
+  return renderHook((current) => useChatHistory(current, { current: null }, directoryItem, ids), {
     initialProps: session,
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
@@ -788,4 +790,55 @@ it('revokes the old page as soon as a new revision is observed', async () => {
   await waitFor(() => expect(result.current.history.data?.revertClock).toBe(1n));
   expect(result.current.history.data).toMatchObject({ items: rows(2n), recordedMessageIds: [] });
   expect(result.current.onOlder).toBeUndefined();
+});
+
+const parked = { turnClock: 1n, turnOpen: false, stage: 'await_pending', outcome: ChatOutcome.UNSPECIFIED };
+const continuation = { turnClock: 2n, turnOpen: true, stage: 'tool_completed', phase: 'running' };
+const cancellingTurn = { ...continuation, phase: 'cancelling' };
+const completed = { turnClock: 2n, turnOpen: false, stage: 'completed_success', outcome: ChatOutcome.SUCCESS };
+
+it.each([
+  { from: parked, observed: continuation, head: 4n, phase: 'running' },
+  { from: continuation, observed: cancellingTurn, head: 3n, phase: 'cancelling' },
+  { from: cancellingTurn, observed: continuation, head: 4n, phase: 'cancelling' },
+  { from: cancellingTurn, observed: { ...continuation, turnClock: 3n }, head: 4n, phase: 'running' },
+  { from: cancellingTurn, observed: completed, head: 4n, phase: '' },
+])('wait projection: head $head, turn $observed.turnClock, phase "$phase"', async ({ from, observed, head, phase }) => {
+  const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(snapshot(3n, from, { items: rows(1n, 3n) }));
+  const update = deferred<State>();
+  observe(update.promise);
+  const { result } = mount();
+  await waitFor(() => expect(result.current.history.data).toMatchObject(from));
+
+  const items = head === 3n ? rows(1n, 3n) : rows(1n, 3n, head);
+  read.mockResolvedValue(snapshot(head, observed, { items }));
+  await act(async () => update.resolve({ ...observed, headCommitIndex: head }));
+  await waitFor(() =>
+    expect(result.current.history.data).toMatchObject({
+      ...observed,
+      headCommitIndex: head,
+      phase,
+      activeMessageId: '',
+      items,
+    }),
+  );
+});
+
+it.each([true, false])('wait projection: same-clock directory freshness (waiting=%s)', async (waiting) => {
+  const key = chatConversationsKey(session);
+  const other = chatConversationsKey({ ...session, userId: 'other' });
+  const item = create(ConversationSummarySchema, { conversationId: session.conversationId, turnClock: 1n, waiting });
+  client.setQueryData(other, { pages: [], pageParams: [] });
+  client.setQueryData(key, { pages: [{ items: [item] }], pageParams: [''] });
+  vi.spyOn(chatClient, 'getConversation').mockResolvedValue(snapshot(3n, parked));
+  const finish = deferred<State>();
+  observe(finish.promise);
+  const { result } = mount(undefined, item);
+  await waitFor(() => expect(result.current.history.data).toMatchObject(parked));
+  expect(client.getQueryState(key)?.isInvalidated).toBe(!waiting);
+
+  client.setQueryData(key, { pages: [{ items: [{ ...item, waiting: true }] }], pageParams: [''] });
+  await act(async () => finish.resolve({ ...completed, turnClock: 1n, headCommitIndex: 3n }));
+  await waitFor(() => expect(client.getQueryState(key)?.isInvalidated).toBe(true));
+  expect(client.getQueryState(other)?.isInvalidated).toBe(false);
 });

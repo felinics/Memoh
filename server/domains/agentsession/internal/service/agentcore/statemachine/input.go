@@ -2,7 +2,6 @@ package statemachine
 
 import (
 	"context"
-	"encoding/json/jsontext"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -10,8 +9,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
-
-var awaitInterruptedByUserOutput = jsontext.Value(`"Await interrupted by new user message."`)
 
 // UserMessageCommits constructs the commit inputs for an opening or follow-up user message.
 func UserMessageCommits(id, text string, settings *domain.LlmSettingsSnapshotPayload) []store.CommitInput {
@@ -26,9 +23,8 @@ func UserMessageCommits(id, text string, settings *domain.LlmSettingsSnapshotPay
 
 // AppendUserTx keeps the first settings snapshot and message in the opening
 // transaction. Later messages use the same identity and main-history fence.
-// When the session is in AwaitPending with open wait calls, all pending waits are
-// atomically settled with SettlementInterrupted in the same commit group as the
-// new user message.
+// A ToolPending batch can also contain waits. Settle only those waits in the
+// input group and return them for post-commit listener cleanup.
 func AppendUserTx(
 	ctx context.Context,
 	tx db.Tx,
@@ -70,17 +66,26 @@ func settleAwaitOnUserTx(
 	if err != nil {
 		return nil, 0, false, err
 	}
-	if state.Stage != domain.StateStageAwaitPending || len(state.PendingCalls) == 0 {
+	var waits []domain.PendingToolCall
+	for _, call := range state.PendingCalls {
+		if call.IsAwaitCall() {
+			waits = append(waits, call)
+		}
+	}
+	if len(waits) == 0 {
 		return nil, 0, false, nil
 	}
-	settlements := make([]store.PendingToolSettlement, len(state.PendingCalls))
-	for i, call := range state.PendingCalls {
+	settledAt, err := st.AwaitClock(ctx, tx)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	settlements := make([]store.PendingToolSettlement, len(waits))
+	for i, call := range waits {
+		// Invalid metadata must not block user input.
+		meta, _ := domain.ExtractAwaitMeta(call)
 		settlements[i] = store.PendingToolSettlement{
-			ExpectedCall: call,
-			Result: domain.ToolResult{
-				IsError: true,
-				Output:  awaitInterruptedByUserOutput,
-			},
+			ExpectedCall:   call,
+			Result:         domain.AwaitInterruptedByUserResult(meta, settledAt),
 			SettlementKind: domain.SettlementInterrupted,
 		}
 	}
@@ -91,6 +96,7 @@ func settleAwaitOnUserTx(
 		ExpectedMainTrackIndex: &current.MainTrackCommitIndex,
 		Settlements:            settlements,
 		TrailingCommits:        commits,
+		Now:                    settledAt,
 	})
 	if err != nil {
 		return nil, 0, false, err
@@ -98,7 +104,7 @@ func settleAwaitOnUserTx(
 	if res.AlreadyCommitted {
 		return nil, res.CommitIndex, true, nil
 	}
-	return state.PendingCalls, res.CommitIndex, true, nil
+	return waits, res.CommitIndex, true, nil
 }
 
 // AppendProgressTx records a non-steering note without advancing the main history.

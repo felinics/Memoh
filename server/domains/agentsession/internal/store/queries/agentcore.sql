@@ -26,7 +26,7 @@ VALUES (
     sqlc.arg(now),
     sqlc.arg(now)
 )
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
 
 -- name: CreateSessionWithInitialCommits :one
 WITH created AS (
@@ -56,7 +56,7 @@ WITH created AS (
         sqlc.arg(now),
         sqlc.arg(now)
     )
-    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
+    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
 ),
 batch AS (
     SELECT
@@ -91,11 +91,11 @@ inserted_commits AS (
     FROM created AS c
     CROSS JOIN batch AS b
 )
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
 FROM created;
 
 -- name: GetSessionBaseline :one
-SELECT revert_clock, turn_clock, turn_open, lease_token_hash, commit_seq
+SELECT revert_clock, turn_clock, turn_open, lease_token_hash, commit_seq, system_origin_turn_clock, completion_seq, completion_reset_pending
 FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id);
@@ -110,6 +110,10 @@ SELECT
     s.commit_seq,
     s.created_at,
     s.updated_at,
+    s.next_await_timeout_at,
+    s.system_origin_turn_clock,
+    s.completion_seq,
+    s.completion_reset_pending,
     COALESCE((
         SELECT c.commit_index
         FROM public.agent_session_commits AS c
@@ -239,27 +243,38 @@ SET turn_clock = s.turn_clock + 1,
     turn_open = true,
     lease_token_hash = sqlc.arg(lease_token_hash),
     commit_seq = s.commit_seq + sqlc.arg(commit_seq_delta)::bigint,
+    next_await_timeout_at = CASE
+        WHEN sqlc.narg(next_await_timeout_at)::timestamptz IS NULL THEN NULL
+        ELSE LEAST(s.next_await_timeout_at, clock_timestamp(), sqlc.narg(next_await_timeout_at)::timestamptz)
+    END,
+    system_origin_turn_clock = CASE sqlc.arg(turn_open_mode)::text
+        WHEN 'system_start' THEN s.turn_clock
+        WHEN 'system_takeover' THEN s.system_origin_turn_clock
+        ELSE NULL
+    END,
     updated_at = sqlc.arg(now)
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
 
 -- name: ClaimSessionLease :one
 UPDATE public.agent_sessions AS s
 SET lease_token_hash = sqlc.arg(lease_token_hash)
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
 
 -- name: StopTurn :one
 UPDATE public.agent_sessions AS s
 SET turn_open = false,
     lease_token_hash = '',
     commit_seq = s.commit_seq + 1,
+    next_await_timeout_at = sqlc.narg(next_await_timeout_at)::timestamptz,
+    system_origin_turn_clock = NULL,
     updated_at = sqlc.arg(now)
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
 
 -- name: LockSessionForWrite :one
 SELECT
@@ -273,7 +288,11 @@ SELECT
     s.lease_token_hash,
     s.actor_id,
     s.conversation_id,
-    s.commit_seq
+    s.commit_seq,
+    s.next_await_timeout_at,
+    s.system_origin_turn_clock,
+    s.completion_seq,
+    s.completion_reset_pending
 FROM public.agent_sessions AS s
 WHERE s.tenant_id = sqlc.arg(tenant_id)
   AND s.id = sqlc.arg(id)
@@ -302,7 +321,13 @@ SELECT
 -- name: RecordSessionCommit :exec
 UPDATE public.agent_sessions
 SET commit_seq = commit_seq + 1,
-    updated_at = sqlc.arg(now)
+    updated_at = sqlc.arg(now),
+    next_await_timeout_at = CASE
+        WHEN NOT sqlc.arg(update_next_await_timeout)::boolean THEN next_await_timeout_at
+        WHEN sqlc.narg(next_await_timeout_at)::timestamptz IS NULL THEN NULL
+        WHEN turn_open THEN LEAST(next_await_timeout_at, clock_timestamp(), sqlc.narg(next_await_timeout_at)::timestamptz)
+        ELSE sqlc.narg(next_await_timeout_at)::timestamptz
+    END
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id);
 
@@ -376,6 +401,12 @@ FROM batch AS b;
 WITH updated_session AS (
     UPDATE public.agent_sessions AS s
     SET commit_seq = s.commit_seq + 1,
+        system_origin_turn_clock = CASE WHEN sqlc.arg(close_turn)::boolean THEN NULL ELSE s.system_origin_turn_clock END,
+        next_await_timeout_at = CASE
+            WHEN sqlc.arg(close_turn)::boolean THEN NULL
+            WHEN sqlc.arg(update_next_await_timeout)::boolean THEN sqlc.narg(next_await_timeout_at)::timestamptz
+            ELSE s.next_await_timeout_at
+        END,
         turn_open = CASE WHEN sqlc.arg(close_turn)::boolean THEN false ELSE s.turn_open END,
         lease_token_hash = CASE
             WHEN sqlc.arg(close_turn)::boolean THEN ''
@@ -392,6 +423,7 @@ WITH updated_session AS (
       AND s.turn_open = true
       AND s.lease_token_hash = sqlc.arg(lease_token_hash)
       AND s.commit_seq = sqlc.arg(expected_commit_seq)
+      AND (NOT sqlc.arg(require_initial_completion)::boolean OR s.completion_seq = 0)
       AND (
           NOT sqlc.arg(require_no_open_pending)::boolean
           OR COALESCE((
@@ -505,10 +537,12 @@ WHERE tenant_id = sqlc.arg(tenant_id)
 UPDATE public.agent_sessions
 SET revert_clock = revert_clock + 1,
     commit_seq = commit_seq + 1,
+    next_await_timeout_at = NULL,
+    system_origin_turn_clock = NULL,
     updated_at = sqlc.arg(now)
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id)
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq;
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending;
 
 -- name: GetCommitExact :many
 SELECT id, tenant_id, agent_session_id, commit_index, part_index, commit_type, payload, source_event_id, created_at
@@ -1710,3 +1744,246 @@ LEFT JOIN LATERAL (
 ) AS pw ON true
 ORDER BY o.commit_index ASC, o.part_index ASC
 LIMIT sqlc.arg(page_limit_plus_one);
+
+-- name: ListOverdueAwaitSessionsFirst :many
+SELECT
+    tenant_id,
+    id,
+    next_await_timeout_at
+FROM public.agent_sessions
+WHERE next_await_timeout_at IS NOT NULL
+  AND next_await_timeout_at <= sqlc.arg(cutoff)::timestamptz
+ORDER BY next_await_timeout_at ASC, tenant_id ASC, id ASC
+LIMIT sqlc.arg(page_limit);
+
+-- name: ListOverdueAwaitSessionsAfter :many
+SELECT
+    tenant_id,
+    id,
+    next_await_timeout_at
+FROM public.agent_sessions
+WHERE next_await_timeout_at IS NOT NULL
+  AND next_await_timeout_at <= sqlc.arg(cutoff)::timestamptz
+  AND (next_await_timeout_at, tenant_id, id) > (
+      sqlc.arg(after_next_await_timeout_at)::timestamptz,
+      sqlc.arg(after_tenant_id)::uuid,
+      sqlc.arg(after_id)::uuid
+  )
+ORDER BY next_await_timeout_at ASC, tenant_id ASC, id ASC
+LIMIT sqlc.arg(page_limit);
+
+-- name: IncrementSessionCompletionSeq :one
+UPDATE public.agent_sessions
+SET completion_seq = completion_seq + 1,
+    completion_reset_pending = false,
+    updated_at = sqlc.arg(now)
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND id = sqlc.arg(id)
+RETURNING completion_seq;
+
+-- name: MarkSessionCompletionResetPending :exec
+UPDATE public.agent_sessions
+SET completion_reset_pending = true,
+    updated_at = sqlc.arg(now)
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND id = sqlc.arg(id)
+  AND completion_seq > 0
+  AND NOT completion_reset_pending;
+
+-- name: ClearSessionCompletionResetPending :exec
+UPDATE public.agent_sessions
+SET completion_reset_pending = false,
+    updated_at = sqlc.arg(now)
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND id = sqlc.arg(id)
+  AND completion_reset_pending;
+
+-- name: InsertCompletionIntent :one
+INSERT INTO public.agent_session_completion_intents (
+    tenant_id,
+    session_id,
+    seq,
+    operation,
+    source_event_id,
+    immutable_result,
+    created_at
+)
+VALUES (
+    sqlc.arg(tenant_id),
+    sqlc.arg(session_id),
+    sqlc.arg(seq),
+    sqlc.arg(operation),
+    sqlc.narg(source_event_id)::text,
+    sqlc.narg(immutable_result)::jsonb,
+    statement_timestamp()
+)
+RETURNING tenant_id, session_id, seq, operation, source_event_id, immutable_result, created_at;
+
+-- name: GetEarliestCompletionIntent :one
+SELECT
+    tenant_id,
+    session_id,
+    seq,
+    operation,
+    source_event_id,
+    immutable_result,
+    created_at
+FROM public.agent_session_completion_intents
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND session_id = sqlc.arg(session_id)
+ORDER BY seq ASC
+LIMIT 1;
+
+-- name: AckCompletionIntent :execrows
+DELETE FROM public.agent_session_completion_intents
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND session_id = sqlc.arg(session_id)
+  AND seq = sqlc.arg(seq);
+
+-- name: ListPendingCompletionIntentsFirst :many
+SELECT
+    tenant_id,
+    session_id,
+    seq,
+    operation,
+    created_at
+FROM public.agent_session_completion_intents
+WHERE created_at <= sqlc.arg(cutoff)::timestamptz
+ORDER BY created_at ASC, tenant_id ASC, session_id ASC, seq ASC
+LIMIT sqlc.arg(page_limit);
+
+-- name: ListPendingCompletionIntentsAfter :many
+SELECT
+    tenant_id,
+    session_id,
+    seq,
+    operation,
+    created_at
+FROM public.agent_session_completion_intents
+WHERE created_at <= sqlc.arg(cutoff)::timestamptz
+  AND (created_at, tenant_id, session_id, seq) > (
+      sqlc.arg(after_created_at)::timestamptz,
+      sqlc.arg(after_tenant_id)::uuid,
+      sqlc.arg(after_session_id)::uuid,
+      sqlc.arg(after_seq)::bigint
+  )
+ORDER BY created_at ASC, tenant_id ASC, session_id ASC, seq ASC
+LIMIT sqlc.arg(page_limit);
+
+-- A table owner subject to FORCE RLS cannot certify an empty cross-tenant scan.
+-- name: CanReadAwaitsAsOwner :one
+SELECT NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles
+    WHERE rolname IN ('role_system_ro', 'role_worker', 'role_app_tenant', 'role_migrator', 'role_admin_ro', 'role_admin_rw')
+) AND (
+    SELECT count(*) = 3 FROM pg_catalog.pg_class
+    WHERE oid IN ('public.agent_sessions'::regclass, 'public.agent_session_commits'::regclass,
+                  'public.agent_session_completion_intents'::regclass)
+      AND relowner = current_user::regrole AND relrowsecurity AND relforcerowsecurity
+      AND NOT pg_catalog.row_security_active(oid)
+) AS allowed;
+
+-- name: HasPendingCompletionIntents :one
+SELECT EXISTS (
+    SELECT 1
+    FROM public.agent_session_completion_intents
+) AS has_pending;
+
+-- name: CountPendingCompletionIntents :one
+SELECT COUNT(*)::bigint AS pending_count
+FROM public.agent_session_completion_intents;
+
+-- name: GetAheadCompletionWatermark :one
+WITH req AS (
+    SELECT
+        unnest(sqlc.arg(tenant_ids)::uuid[]) AS tenant_id,
+        unnest(sqlc.arg(session_ids)::uuid[]) AS session_id,
+        unnest(sqlc.arg(applied_seqs)::bigint[]) AS applied_seq
+)
+SELECT req.tenant_id::uuid AS tenant_id, req.session_id::uuid AS session_id,
+       req.applied_seq::bigint AS applied_seq, COALESCE(s.completion_seq, 0)::bigint AS primary_seq
+FROM req
+LEFT JOIN public.agent_sessions AS s ON s.tenant_id = req.tenant_id AND s.id = req.session_id
+WHERE s.id IS NULL OR s.completion_seq < req.applied_seq
+LIMIT 1;
+
+-- name: ListAckedCompletionWatermarksFirst :many
+SELECT
+    s.tenant_id,
+    s.id,
+    COALESCE((
+        SELECT MIN(i.seq) - 1
+        FROM public.agent_session_completion_intents AS i
+        WHERE i.tenant_id = s.tenant_id
+          AND i.session_id = s.id
+    ), s.completion_seq)::bigint AS min_acked_seq
+FROM public.agent_sessions AS s
+WHERE s.completion_seq > 0
+ORDER BY s.tenant_id ASC, s.id ASC
+LIMIT sqlc.arg(page_limit);
+
+-- name: ListAckedCompletionWatermarksAfter :many
+SELECT
+    s.tenant_id,
+    s.id,
+    COALESCE((
+        SELECT MIN(i.seq) - 1
+        FROM public.agent_session_completion_intents AS i
+        WHERE i.tenant_id = s.tenant_id
+          AND i.session_id = s.id
+    ), s.completion_seq)::bigint AS min_acked_seq
+FROM public.agent_sessions AS s
+WHERE s.completion_seq > 0
+  AND (s.tenant_id, s.id) > (
+      sqlc.arg(after_tenant_id)::uuid,
+      sqlc.arg(after_id)::uuid
+  )
+ORDER BY s.tenant_id ASC, s.id ASC
+LIMIT sqlc.arg(page_limit);
+
+-- name: ListParkedAwaitSessionsFirst :many
+SELECT
+    tenant_id,
+    id,
+    next_await_timeout_at
+FROM public.agent_sessions
+WHERE next_await_timeout_at IS NOT NULL
+ORDER BY next_await_timeout_at ASC, tenant_id ASC, id ASC
+LIMIT sqlc.arg(page_limit);
+
+-- name: ListParkedAwaitSessionsAfter :many
+SELECT
+    tenant_id,
+    id,
+    next_await_timeout_at
+FROM public.agent_sessions
+WHERE next_await_timeout_at IS NOT NULL
+  AND (next_await_timeout_at, tenant_id, id) > (
+      sqlc.arg(after_next_await_timeout_at)::timestamptz,
+      sqlc.arg(after_tenant_id)::uuid,
+      sqlc.arg(after_id)::uuid
+  )
+ORDER BY next_await_timeout_at ASC, tenant_id ASC, id ASC
+LIMIT sqlc.arg(page_limit);
+
+-- name: ListOpenTurnSessionsFirst :many
+SELECT
+    tenant_id,
+    id
+FROM public.agent_sessions
+WHERE turn_open = true
+ORDER BY tenant_id ASC, id ASC
+LIMIT sqlc.arg(page_limit);
+
+-- name: ListOpenTurnSessionsAfter :many
+SELECT
+    tenant_id,
+    id
+FROM public.agent_sessions
+WHERE turn_open = true
+  AND (tenant_id, id) > (
+      sqlc.arg(after_tenant_id)::uuid,
+      sqlc.arg(after_id)::uuid
+  )
+ORDER BY tenant_id ASC, id ASC
+LIMIT sqlc.arg(page_limit);

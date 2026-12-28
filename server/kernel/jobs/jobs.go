@@ -56,7 +56,10 @@ const (
 	defaultWaitIdleTimeout             = 10 * time.Second
 )
 
-var _ Enqueuer = (*Client)(nil)
+var (
+	_                     Enqueuer = (*Client)(nil)
+	errPostponeRequiresTx          = errors.New("jobs: PostponeScheduledDuplicate requires single-job InsertTx")
+)
 
 // JobState identifies a River job lifecycle state without requiring callers to import rivertype.
 type JobState string
@@ -171,6 +174,10 @@ type InsertOpts struct {
 	MaxAttempts int
 	// ScheduledAt defers job eligibility until the specified timestamp.
 	ScheduledAt time.Time
+	// PostponeScheduledDuplicate lets InsertTx defer an unclaimed duplicate to a
+	// later ScheduledAt. Requires uniqueness by arguments and queue. Batch and
+	// nontransactional inserts reject this option.
+	PostponeScheduledDuplicate bool
 	// Tags attaches optional River filter tags to the inserted job.
 	Tags []string
 	// Unique configures job deduplication constraints.

@@ -2023,7 +2023,7 @@ func TestBuildOverlayLiveIAMPortExposesListTenantsBySlugsGlobal(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	os.Exit(ossBootstrapCluster.RunMain(m))
+	os.Exit(dbtest.RunMain(m, ossBootstrapCluster, ossBootstrapEventsCluster))
 }
 
 func TestOSSAssembleHardensExtraResetGUCsAndEnforcesNonSuperuserInNonDevMultiTenantPostgres18(t *testing.T) {

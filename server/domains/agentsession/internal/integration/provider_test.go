@@ -153,7 +153,7 @@ func (s *providerPGSession) openProvider(
 		Fence:      s.fence,
 		Tools:      []llm.ToolDefinition{{Name: "lookup", Parameters: jsontext.Value(`{"type":"object"}`)}},
 		LoadPrefix: loadPrefix,
-	}, s.pool, s.store, models)
+	}, s.pool, s.store, models, nil)
 	if err != nil {
 		s.t.Fatalf("bind test turn: %v", err)
 	}
@@ -298,7 +298,7 @@ func (s *providerPGSession) cachedTurn(models llm.ModelResolver) (domain.AgentSt
 	tx := &providerTxProbe{TenantTransactor: s.pool}
 	turn, err := statemachine.New(domain.ProviderTurn{
 		TenantID: s.tenantID, SessionID: s.sessionID, Fence: s.fence, EnableTurnCache: true,
-	}, tx, s.store, models)
+	}, tx, s.store, models, nil)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -450,7 +450,7 @@ func TestAgentCoreProviderReadOnlyDispatch(t *testing.T) {
 			turn, err := statemachine.New(domain.ProviderTurn{
 				TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence,
 				BeforeModelDispatch: check(false), BeforeCompactionDispatch: check(true),
-			}, tx, sess.store, models)
+			}, tx, sess.store, models, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -497,7 +497,7 @@ func TestAgentCoreManualCompactionRejectionLeavesControlUnsettled(t *testing.T) 
 	const source = "control:manual-compact"
 	tx := &providerTxProbe{TenantTransactor: sess.pool}
 	spec := domain.ProviderTurn{TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence}
-	manual, err := statemachine.New(spec, tx, sess.store.WithControl(source), models)
+	manual, err := statemachine.New(spec, tx, sess.store.WithControl(source), models, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestAgentCoreManualCompactionRejectionLeavesControlUnsettled(t *testing.T) 
 		}
 	}
 	reject(apperr.KindPrecondition, public.CodeInvalidInput)
-	turn, err := statemachine.New(spec, sess.pool, sess.store, models)
+	turn, err := statemachine.New(spec, sess.pool, sess.store, models, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

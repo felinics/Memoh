@@ -217,21 +217,21 @@ func (c *TemplateCluster) bootstrap(ctx context.Context, migrateFn func(context.
 	if err := c.ensureTemplateDatabase(ctx, c.templateDB, migrateFn); err != nil {
 		return err
 	}
-	if c.templateDB == EmptyTemplateDBName {
+	if c.templateDB == c.emptyTemplateDB {
 		c.emptyReady.Store(true)
 	}
 	return nil
 }
 
 func (c *TemplateCluster) ensureRolesProvisioned(ctx context.Context) error {
-	stamp := roleProvisionStamp(c.superuserPassword)
+	stamp := roleProvisionStamp(c.superuserPassword, c.roleSpecs)
 	return c.withAdvisoryLock(ctx, hashLockKey(advisoryLockRolesKey), func(conn *pgxpool.Conn) error {
 		var existing string
 		const checkSQL = `SELECT COALESCE(shobj_description(oid, 'pg_authid'), '') FROM pg_roles WHERE rolname = $1`
 		if err := conn.QueryRow(ctx, checkSQL, RoleMigrator).Scan(&existing); err == nil && existing == stamp {
 			return nil
 		}
-		if err := applyIdempotentRoleDefinitions(ctx, conn, c.rolePasswords); err != nil {
+		if err := applyIdempotentRoleDefinitions(ctx, conn, c.roleSpecs, c.rolePasswords); err != nil {
 			return err
 		}
 		commentSQL := fmt.Sprintf("COMMENT ON ROLE %s IS '%s'", pgx.Identifier{RoleMigrator}.Sanitize(), stamp)
@@ -277,7 +277,7 @@ func (c *TemplateCluster) buildAndPublishTemplate(
 		defer cancel()
 		_, _ = conn.Exec(cleanCtx, "DROP DATABASE IF EXISTS "+pgx.Identifier{stgName}.Sanitize()+" WITH (FORCE)")
 	}
-	if err := createDBWithGrants(ctx, conn, stgName, ""); err != nil {
+	if err := createDBWithGrants(ctx, conn, stgName, "", c.roleSpecs); err != nil {
 		dropStaging()
 		return err
 	}
@@ -349,7 +349,7 @@ func (c *TemplateCluster) applyPublicSchemaGrants(ctx context.Context, dbName st
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 
 	var usageRoles []string
-	for _, role := range DefaultRoleSpecs() {
+	for _, role := range c.roleSpecs {
 		if role.SchemaPublicAll {
 			sql := "GRANT ALL ON SCHEMA public TO " + pgx.Identifier{role.Name}.Sanitize()
 			if _, execErr := conn.Exec(ctx, sql); execErr != nil {
@@ -382,9 +382,9 @@ func (c *TemplateCluster) createIsolatedDatabase(tb testing.TB, fromTemplate boo
 
 	templateName := c.templateDB
 	if !fromTemplate {
-		templateName = EmptyTemplateDBName
+		templateName = c.emptyTemplateDB
 		if !c.emptyReady.Load() {
-			if ensureErr := c.ensureTemplateDatabase(opCtx, EmptyTemplateDBName, nil); ensureErr != nil {
+			if ensureErr := c.ensureTemplateDatabase(opCtx, templateName, nil); ensureErr != nil {
 				tb.Fatalf("dbtest: ensure empty template database: %v", ensureErr)
 			}
 			c.emptyReady.Store(true)
@@ -406,11 +406,11 @@ func (c *TemplateCluster) createIsolatedDatabase(tb testing.TB, fromTemplate boo
 	return &TestDatabase{
 		Name:      dbName,
 		HostPort:  c.hostPort,
-		Migrator:  c.roleDSN(RoleMigrator, dbName),
-		App:       c.roleDSN(RoleAppTenant, dbName),
-		AdminRO:   c.roleDSN(RoleAdminRO, dbName),
-		AdminRW:   c.roleDSN(RoleAdminRW, dbName),
-		Worker:    c.roleDSN(RoleWorker, dbName),
+		Migrator:  c.optionalRoleDSN(RoleMigrator, dbName),
+		App:       c.optionalRoleDSN(RoleAppTenant, dbName),
+		AdminRO:   c.optionalRoleDSN(RoleAdminRO, dbName),
+		AdminRW:   c.optionalRoleDSN(RoleAdminRW, dbName),
+		Worker:    c.optionalRoleDSN(RoleWorker, dbName),
 		Superuser: c.dsn(c.superUser, c.superuserPassword, dbName),
 	}
 }
@@ -426,7 +426,7 @@ func (c *TemplateCluster) cloneFromTemplate(ctx context.Context, dbName, templat
 	}); err != nil {
 		return fmt.Errorf("clone database %q from %q: %w", dbName, templateName, err)
 	}
-	return grantDatabaseCreateRoles(ctx, c.adminPool, dbName)
+	return grantDatabaseCreateRoles(ctx, c.adminPool, dbName, c.roleSpecs)
 }
 
 func (c *TemplateCluster) dropDatabase(ctx context.Context, dbName string) error {
@@ -459,6 +459,14 @@ func (c *TemplateCluster) withAdvisoryLock(ctx context.Context, lockKey int64, f
 	return fn(conn)
 }
 
+func (c *TemplateCluster) optionalRoleDSN(role, dbName string) string {
+	pw, ok := c.rolePasswords[role]
+	if !ok {
+		return ""
+	}
+	return c.dsn(role, pw, dbName)
+}
+
 func (c *TemplateCluster) roleDSN(role, dbName string) string {
 	return c.dsn(role, c.rolePasswords[role], dbName)
 }
@@ -489,8 +497,7 @@ func openMaintenancePool(ctx context.Context, superDSN string) (*pgxpool.Pool, e
 	return pool, nil
 }
 
-func deriveRolePasswords(superPW string) map[string]string {
-	specs := DefaultRoleSpecs()
+func deriveRolePasswords(superPW string, specs []RoleSpec) map[string]string {
 	rolePWs := make(map[string]string, len(specs))
 	for _, spec := range specs {
 		if !spec.Login {
@@ -502,15 +509,14 @@ func deriveRolePasswords(superPW string) map[string]string {
 	return rolePWs
 }
 
-func roleProvisionStamp(superPW string) string {
+func roleProvisionStamp(superPW string, specs []RoleSpec) string {
 	h := sha256.New()
 	_, _ = h.Write([]byte(roleDerivationTag + ":stamp:" + superPW + "\x00"))
-	writeRoleSpecsDigest(h)
+	writeRoleSpecsDigest(h, specs)
 	return "memoh_dbtest_roles_v1_" + hex.EncodeToString(h.Sum(nil)[:8])
 }
 
-func applyIdempotentRoleDefinitions(ctx context.Context, conn *pgxpool.Conn, rolePasswords map[string]string) error {
-	specs := DefaultRoleSpecs()
+func applyIdempotentRoleDefinitions(ctx context.Context, conn *pgxpool.Conn, specs []RoleSpec, rolePasswords map[string]string) error {
 	for _, spec := range specs {
 		var exists bool
 		if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, spec.Name).Scan(&exists); err != nil {
@@ -561,7 +567,7 @@ func buildRoleStatementSQL(verb string, spec RoleSpec, password string) string {
 	return strings.Join(parts, " ")
 }
 
-func createDBWithGrants(ctx context.Context, conn *pgxpool.Conn, dbName, templateName string) error {
+func createDBWithGrants(ctx context.Context, conn *pgxpool.Conn, dbName, templateName string, specs []RoleSpec) error {
 	createSQL := "CREATE DATABASE " + pgx.Identifier{dbName}.Sanitize()
 	if templateName != "" {
 		createSQL += " TEMPLATE " + pgx.Identifier{templateName}.Sanitize()
@@ -569,7 +575,7 @@ func createDBWithGrants(ctx context.Context, conn *pgxpool.Conn, dbName, templat
 	if _, err := conn.Exec(ctx, createSQL); err != nil {
 		return fmt.Errorf("create database %q: %w", dbName, err)
 	}
-	return grantDatabaseCreateRoles(ctx, conn, dbName)
+	return grantDatabaseCreateRoles(ctx, conn, dbName, specs)
 }
 
 func grantDatabaseCreateRoles(
@@ -578,8 +584,9 @@ func grantDatabaseCreateRoles(
 		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	},
 	dbName string,
+	specs []RoleSpec,
 ) error {
-	for _, spec := range DefaultRoleSpecs() {
+	for _, spec := range specs {
 		if !spec.DatabaseCreate {
 			continue
 		}

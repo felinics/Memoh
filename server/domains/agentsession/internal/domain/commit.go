@@ -311,6 +311,15 @@ type Session struct {
 	HeadCommitIndex int64
 	// MainTrackCommitIndex is the highest committed logical index excluding non-main-track commit types.
 	MainTrackCommitIndex int64
+	// NextAwaitTimeoutAt is a recovery check time. Only a parked session projects its exact earliest deadline.
+	NextAwaitTimeoutAt *time.Time
+	// SystemOriginTurnClock records the pre-advance parked turn_clock of an active system-initiated turn (nil for user turns or closed turns).
+	SystemOriginTurnClock *int64
+	// CompletionSeq is the monotonic primary lifecycle sequence watermark for session completion intents.
+	CompletionSeq int64
+	// CompletionResetPending records that this session changed completion state while the dedicated
+	// events database was disabled and must emit a reconciling Reset before any new completion read or write.
+	CompletionResetPending bool
 	// CommitSeq is the monotonic per-session commit-mutation sequence stored on agent_sessions.
 	CommitSeq int64
 	// CreatedAt is the UTC creation timestamp of the session.
@@ -430,6 +439,8 @@ type PendingToolCall struct {
 	TerminalID string `json:"terminal_id,omitzero"`
 	// DispatchTicket optionally binds the unique dispatch attempt token paired with TerminalID.
 	DispatchTicket string `json:"dispatch_ticket,omitzero"`
+	// TimeoutDuration is an uncommitted intent. Only the anchored deadline is durable.
+	TimeoutDuration time.Duration `json:"-"`
 	// TimeoutAt optionally records the absolute deadline for an await call.
 	TimeoutAt *time.Time `json:"timeout_at,omitzero"`
 	// ImmediateOutcome optionally records an already-observed event payload requiring immediate settlement.
@@ -907,6 +918,9 @@ func (c PendingToolCall) Validate() error {
 	if err := c.validateCoreIdentity(); err != nil {
 		return err
 	}
+	if c.TimeoutDuration != 0 && (c.Kind != PendingCallKindAwaitEvent || c.TimeoutDuration < time.Second || c.TimeoutDuration%time.Second != 0 || c.TimeoutAt != nil) {
+		return errors.New("agentcore: invalid relative await timeout")
+	}
 	if err := c.validateAwaitAndDispatch(); err != nil {
 		return err
 	}
@@ -992,7 +1006,7 @@ func (c PendingToolCall) validateAwaitAndDispatch() error {
 			return errors.New("agentcore: spawn_terminal_await requires terminal_id")
 		}
 	case PendingCallKindAwaitEvent:
-		if c.TimeoutAt == nil && !hasNonNullJSON(c.AwaitMeta) && !c.HasImmediateOutcome() {
+		if c.TimeoutDuration == 0 && c.TimeoutAt == nil && !hasNonNullJSON(c.AwaitMeta) && !c.HasImmediateOutcome() {
 			return errors.New("agentcore: await_event requires timeout_at, await_meta, or immediate_outcome")
 		}
 	default:

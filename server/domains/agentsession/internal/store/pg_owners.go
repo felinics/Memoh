@@ -20,6 +20,7 @@ type OwnedConversation struct {
 	UpdatedAt      time.Time
 	TurnClock      int64
 	TurnOpen       bool
+	Waiting        bool
 }
 
 // ConversationUsage counts reported tokens without exposing provider logs.
@@ -89,7 +90,8 @@ func ownedConversations[T sqlcgen.ListOwnedConversationsFirstRow | sqlcgen.ListO
 		}
 		items = append(items, OwnedConversation{
 			ID: public.SessionIDFromUUID(row.ID), ConversationID: *row.ConversationID,
-			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, TurnClock: row.TurnClock, TurnOpen: row.TurnOpen,
+			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, TurnClock: row.TurnClock,
+			TurnOpen: row.TurnOpen, Waiting: !row.TurnOpen && row.NextAwaitTimeoutAt != nil,
 		})
 	}
 	return items, nil

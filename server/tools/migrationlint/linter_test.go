@@ -4550,6 +4550,241 @@ SELECT sub.id, to_jsonb(sub) FROM (SELECT u.id, u FROM public.iam_users AS u) AS
 	}
 }
 
+func TestPublicMigrationBoundaryAndAgentEventsIsolation(t *testing.T) {
+	t.Parallel()
+
+	refTime := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	t.Run("public_migration_rejects_external_schema_unqualified_and_event_tables", func(t *testing.T) {
+		t.Parallel()
+
+		defaultCfg := defaultDomainsConfig()
+		defaultCfg.ReferenceTime = refTime
+
+		cases := []struct {
+			name           string
+			sql            string
+			wantCheckMatch string
+		}{
+			{
+				name: "valid_public_migration_with_qualified_table_and_pg_roles",
+				sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE public.iam_sample (
+    id UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL
+);
+ALTER TABLE public.iam_sample ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.iam_sample FORCE ROW LEVEL SECURITY;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_worker') THEN
+        GRANT SELECT ON public.iam_sample TO role_worker;
+    END IF;
+END $$;
+`,
+			},
+			{
+				name: "rejects_public_migration_referencing_external_schema",
+				sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+BEGIN
+    PERFORM 1 FROM ext.ext_items LIMIT 1;
+END $$;
+`,
+				wantCheckMatch: "check8_cross_domain_sql_reference",
+			},
+			{
+				name: "rejects_public_migration_referencing_unqualified_table_in_do_block",
+				sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+BEGIN
+    PERFORM 1 FROM iam_users LIMIT 1;
+END $$;
+`,
+				wantCheckMatch: "check8_cross_domain_sql_reference",
+			},
+			{
+				name: "rejects_primary_public_migration_referencing_pending_events",
+				sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+BEGIN
+    PERFORM 1 FROM public.pending_events LIMIT 1;
+END $$;
+`,
+				wantCheckMatch: "check8_cross_domain_sql_reference",
+			},
+			{
+				name: "rejects_primary_public_migration_selecting_event_listeners",
+				sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+SELECT listeners FROM public.pending_events;
+`,
+				wantCheckMatch: "check8_cross_domain_sql_reference",
+			},
+			{
+				name: "rejects_primary_public_migration_creating_pending_events",
+				sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE public.pending_events (
+    tenant_id UUID NOT NULL,
+    event_id TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, event_id)
+);
+ALTER TABLE public.pending_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.pending_events FORCE ROW LEVEL SECURITY;
+`,
+				wantCheckMatch: "check8_cross_domain_sql_reference",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				writeFileMap(t, dir, map[string]string{
+					"20261225120000_public_boundary.sql": tc.sql,
+				})
+				got, err := LintMigrations(dir, defaultCfg)
+				if err != nil {
+					t.Fatalf("LintMigrations: %v", err)
+				}
+				assertViolationMatch(t, got, tc.wantCheckMatch)
+			})
+		}
+	})
+
+	t.Run("agentevents_migration_allows_event_tables_and_rejects_primary_tables", func(t *testing.T) {
+		t.Parallel()
+
+		eventsDir := filepath.Join("..", "..", "db", "agentevents")
+		eventsCfg, err := loadConfig(filepath.Join(eventsDir, "migrationlint.json"))
+		if err != nil {
+			t.Fatalf("loadConfig: %v", err)
+		}
+		if got, lintErr := LintMigrations(filepath.Join(eventsDir, "migrations"), eventsCfg); lintErr != nil || len(got) != 0 {
+			t.Fatalf("expected valid agentevents migration to pass, got viols=%v err=%v", got, lintErr)
+		}
+
+		eventsCfg.ReferenceTime = refTime
+		for _, tc := range []struct {
+			name string
+			sql  string
+		}{
+			{
+				name: "primary_table_ref",
+				sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+DO $$
+BEGIN
+    PERFORM 1 FROM public.agent_sessions LIMIT 1;
+END $$;
+`,
+			},
+			{
+				name: "extra_event_table",
+				sql: `-- +goose Up
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+CREATE TABLE public.pending_event_history (
+    tenant_id UUID NOT NULL,
+    event_id TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, event_id)
+);
+ALTER TABLE public.pending_event_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.pending_event_history FORCE ROW LEVEL SECURITY;
+`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				badDir := t.TempDir()
+				writeFileMap(t, badDir, map[string]string{
+					"20261225120001_bad_ref.sql": tc.sql,
+				})
+				got, lintErr := LintMigrations(badDir, eventsCfg)
+				if lintErr != nil {
+					t.Fatalf("LintMigrations(bad): %v", lintErr)
+				}
+				assertViolationMatch(t, got, "check8_cross_domain_sql_reference")
+			})
+		}
+	})
+
+	t.Run("nested_store_events_queries_enforces_boundaries_and_perf", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := defaultDomainsConfig()
+		cases := []struct {
+			name           string
+			sql            string
+			wantCheckMatch string
+		}{
+			{
+				name: "valid_nested_events_query_on_pending_events",
+				sql: `-- name: GetPendingEvent :one
+SELECT tenant_id, event_id, payload, occurred_at, deadline
+FROM public.pending_events
+WHERE tenant_id = $1 AND event_id = $2;
+`,
+			},
+			{
+				name: "rejects_nested_events_query_cross_domain_table",
+				sql: `-- name: BadCrossDomain :many
+SELECT id FROM public.iam_users WHERE tenant_id = $1 LIMIT 10;
+`,
+				wantCheckMatch: checkCrossDomainTable,
+			},
+			{
+				name: "rejects_nested_events_query_unregistered_event_table",
+				sql: `-- name: BadEventTable :many
+SELECT event_id FROM public.pending_event_history WHERE tenant_id = $1 LIMIT 10;
+`,
+				wantCheckMatch: checkCrossDomainTable,
+			},
+			{
+				name: "rejects_nested_events_query_unqualified_table",
+				sql: `-- name: BadUnqualified :one
+SELECT event_id FROM pending_events WHERE tenant_id = $1 AND event_id = $2;
+`,
+				wantCheckMatch: checkSchemaIsolation,
+			},
+			{
+				name: "rejects_nested_events_query_offset_pagination",
+				sql: `-- name: BadOffset :many
+SELECT tenant_id, event_id FROM public.pending_events WHERE tenant_id = $1 ORDER BY deadline ASC LIMIT 10 OFFSET 5;
+`,
+				wantCheckMatch: "check_scanner_no_offset",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				domainsDir := t.TempDir()
+				writeFileMap(t, domainsDir, map[string]string{
+					"agentsession/internal/store/events/queries/events.sql": tc.sql,
+				})
+				got, err := LintDomains(domainsDir, cfg)
+				if err != nil {
+					t.Fatalf("LintDomains: %v", err)
+				}
+				assertViolationMatch(t, got, tc.wantCheckMatch)
+			})
+		}
+	})
+}
+
 func writeFileMap(t *testing.T, baseDir string, files map[string]string) {
 	t.Helper()
 	for rel, content := range files {

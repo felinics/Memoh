@@ -167,7 +167,7 @@ func TestSwitchProtectsConsumedToolsUntilFinal(t *testing.T) {
 func TestSwitchResumesFailedQuestion(t *testing.T) {
 	t.Parallel()
 	s := switchStep()
-	call := pendingCall(llm.ToolCallItem{CallID: "a", Name: "read", Arguments: []byte(`{}`)}, 0)
+	call := pendingCall(llm.ToolCallItem{CallID: "a", Name: "read", Arguments: []byte(`{}`)}, 0, true)
 	fixture := switchHistory()
 	result, ok := fixture[1].Payload.(domain.CompletedToolPayload)
 	if !ok {

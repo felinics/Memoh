@@ -1,6 +1,8 @@
-# Ephemeral test infrastructure for Go integration suites (PostgreSQL 18 tmpfs, PgBouncer transaction pooler, standalone Redis 8, and 3-master Redis 8 Cluster).
+# Go integration tests use PostgreSQL 18 (primary and events on tmpfs), PgBouncer in transaction mode,
+# standalone Redis 8, and a three-master Redis 8 Cluster.
 # Used identically by CI workflows and local `mise run test:infra:*` / `with_test_infra` tasks.
-# Only PostgreSQL, PgBouncer and standalone Redis (25432 / 26432 / 26379) accept `0` for random host ports.
+# Only PostgreSQL, PgBouncer and standalone Redis (25432 / 25433 / 26432 / 26379) accept `0` for random host ports.
+# Keep test ports separate from local development ports (15432 / 15433 / 16379).
 # Cluster nodes advertise their mapped ports (default 26381-26383). Use three distinct ports in 1-65535
 # outside the cluster bus range 16381-16383. The temporary stack selects free ports before startup.
 name: ${MEMOH_TEST_COMPOSE_PROJECT:-memoh-test}
@@ -35,6 +37,41 @@ services:
       POSTGRES_DB: postgres
     ports:
       - "127.0.0.1:${MEMOH_TEST_PG_PORT:-25432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  postgres-events-test:
+    image: postgres:18-alpine
+    shm_size: 256m
+    tmpfs:
+      - /var/lib/postgresql:rw,noexec,nosuid,size=1g
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - wal_level=minimal
+      - -c
+      - max_wal_senders=0
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - checkpoint_timeout=1h
+      - -c
+      - max_connections=200
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "${MEMOH_TEST_PG_PASSWORD:-memoh_test_pg}"
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:${MEMOH_TEST_EVENTS_PG_PORT:-25433}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
       interval: 1s

@@ -167,6 +167,69 @@ func TestDirectoryWithoutCoordination(t *testing.T) {
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeStoreFailed)
 }
 
+func TestStopTurnTargetSystemOriginFenceValidation(t *testing.T) {
+	t.Parallel()
+	svc := Operator{store: store.New()}
+	r := dbtest.FakeReader()
+	origin := int64(5)
+	openSystem := domain.Session{
+		ID:                    public.NewSessionID(),
+		TenantID:              uuid.NewV7(),
+		RevertClock:           1,
+		TurnClock:             6,
+		TurnOpen:              true,
+		SystemOriginTurnClock: &origin,
+	}
+	// Provide a queued pending item so checkStopOpenTurnTarget exercises fence checks without DB state reads.
+	pendingView := store.TurnSnapshot{
+		MessageID: "sys:owner-1",
+		Pending:   []store.TurnControl{{MessageID: "sys:evt:1", ExpectedTurnClock: 5, Payload: `{}`}},
+	}
+
+	// Origin (5) and current (6) are within [5, 6] and must be accepted.
+	for _, clock := range []int64{5, 6} {
+		auth, err := svc.checkStopOpenTurnTarget(t.Context(), r, openSystem, op.TurnTarget{RevertClock: 1, TurnClock: clock}, pendingView)
+		if err != nil {
+			t.Fatalf("clock=%d within [5,6]: unexpected err %v", clock, err)
+		}
+		if !auth.TurnOpen || !auth.IsSystemTurn || auth.OriginTurnClock != 5 || auth.CurrentTurnClock != 6 {
+			t.Fatalf("clock=%d auth = %+v", clock, auth)
+		}
+	}
+	// Stale clock 1 (< origin 5) and future clock 7 (> current 6) must conflict.
+	for _, clock := range []int64{1, 4, 7} {
+		_, err := svc.checkStopOpenTurnTarget(t.Context(), r, openSystem, op.TurnTarget{RevertClock: 1, TurnClock: clock}, pendingView)
+		_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+	}
+
+	// Internal owner without persisted SystemOriginTurnClock must fail closed.
+	missingOrigin := openSystem
+	missingOrigin.SystemOriginTurnClock = nil
+	_, err := svc.checkStopOpenTurnTarget(t.Context(), r, missingOrigin, op.TurnTarget{RevertClock: 1, TurnClock: 6}, pendingView)
+	_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+
+	// User turn (SystemOriginTurnClock == nil, customer UUID owner) accepts only exact current clock.
+	userTurn := domain.Session{
+		ID:          public.NewSessionID(),
+		TenantID:    uuid.NewV7(),
+		RevertClock: 1,
+		TurnClock:   8,
+		TurnOpen:    true,
+	}
+	userView := store.TurnSnapshot{
+		MessageID: uuid.NewV7().String(),
+		Pending:   []store.TurnControl{{MessageID: uuid.NewV7().String(), ExpectedTurnClock: 8, Payload: `{}`}},
+	}
+	for _, stale := range []int64{5, 6, 7, 9} {
+		_, err = svc.checkStopOpenTurnTarget(t.Context(), r, userTurn, op.TurnTarget{RevertClock: 1, TurnClock: stale}, userView)
+		_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+	}
+	auth, err := svc.checkStopOpenTurnTarget(t.Context(), r, userTurn, op.TurnTarget{RevertClock: 1, TurnClock: 8}, userView)
+	if err != nil || auth.IsSystemTurn || auth.OriginTurnClock != 8 || auth.CurrentTurnClock != 8 {
+		t.Fatalf("user turn exact clock: auth=%+v err=%v", auth, err)
+	}
+}
+
 func TestWorkItemContentAndAddWorkReasoning(t *testing.T) {
 	t.Parallel()
 	tool := domain.CompletedToolPayload{

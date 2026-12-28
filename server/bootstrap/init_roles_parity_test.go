@@ -23,7 +23,7 @@ var (
 func TestDevInitRolesSQLParity(t *testing.T) {
 	t.Parallel()
 
-	assertInitRolesFileParity(t, filepath.Join("..", "..", "deploy", "dev", "postgres", "init-roles.sql"))
+	assertInitRolesFileParity(t, filepath.Join("..", "..", "deploy", "dev", "postgres", "init-roles.sql"), dbtest.DefaultRoleSpecs())
 }
 
 func TestDeployInitRolesShParity(t *testing.T) {
@@ -37,10 +37,30 @@ func TestDeployInitRolesShParity(t *testing.T) {
 	if info.Mode()&0o111 == 0 {
 		t.Fatalf("%s must be executable (mode=%o)", shPath, info.Mode())
 	}
-	assertInitRolesFileParity(t, shPath)
+	assertInitRolesFileParity(t, shPath, dbtest.DefaultRoleSpecs())
 }
 
-func assertInitRolesFileParity(t *testing.T, scriptPath string) {
+func TestAgentEventsInitRolesSQLParity(t *testing.T) {
+	t.Parallel()
+
+	assertInitRolesFileParity(t, filepath.Join("..", "db", "agentevents", "roles", "init-roles.sql"), dbtest.AgentEventsRoleSpecs())
+}
+
+func TestDeployAgentEventsInitRolesShParity(t *testing.T) {
+	t.Parallel()
+
+	shPath := filepath.Join("..", "..", "deploy", "postgres", "init-agent-events-roles.sh")
+	info, err := os.Stat(shPath)
+	if err != nil {
+		t.Fatalf("stat %s: %v", shPath, err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Fatalf("%s must be executable (mode=%o)", shPath, info.Mode())
+	}
+	assertInitRolesFileParity(t, shPath, dbtest.AgentEventsRoleSpecs())
+}
+
+func assertInitRolesFileParity(t *testing.T, scriptPath string, specs []dbtest.RoleSpec) {
 	t.Helper()
 
 	raw, err := os.ReadFile(scriptPath)
@@ -49,7 +69,6 @@ func assertInitRolesFileParity(t *testing.T, scriptPath string) {
 	}
 	sqlText := reExecuteFormatSQL.ReplaceAllString(string(raw), "$1;")
 
-	specs := dbtest.DefaultRoleSpecs()
 	byName := make(map[string]dbtest.RoleSpec, len(specs))
 	for _, spec := range specs {
 		byName[spec.Name] = spec

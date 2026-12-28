@@ -44,7 +44,7 @@ func (h *ChatHandler) ListConversations(ctx context.Context, req *v1.ListConvers
 		resp.Items = append(resp.Items, &v1.ConversationSummary{
 			ConversationId: row.ConversationID, Preview: row.Preview,
 			CreatedAt: timestamppb.New(row.CreatedAt), UpdatedAt: timestamppb.New(row.UpdatedAt),
-			TurnClock: row.TurnClock, TurnOpen: row.TurnOpen,
+			TurnClock: row.TurnClock, TurnOpen: row.TurnOpen, Waiting: row.Waiting,
 		})
 	}
 	return resp, nil

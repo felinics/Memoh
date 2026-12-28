@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package memoh.agentsession.v1;
 
+import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1";
@@ -14,12 +15,21 @@ message WatchTurnRequest {
   string after_offset = 3;
 }
 
-// StopTurnRequest targets one submission, never a later turn on the same conversation.
+// SessionTurnTarget identifies one parked or active turn by revision and turn clock.
+message SessionTurnTarget {
+  int64 revert_clock = 1;
+  int64 turn_clock = 2;
+}
+
+// StopTurnRequest targets either one submission message_id or one parked/active
+// turn via target_turn, never a later turn on the same conversation.
 message StopTurnRequest {
   string conversation_id = 1;
   string message_id = 2;
   // Omit for cancellation. A nonblank message explicitly fails the target turn.
   optional string failure_message = 3;
+  // Target a parked or system-awakened turn when no customer active_message_id is visible.
+  SessionTurnTarget target_turn = 4;
 }
 
 // Cancellation is asynchronous. Read the final outcome from GetConversation.
@@ -295,6 +305,8 @@ message ChatTool {
   // Empty until the result is available.
   string result_json = 4;
   bool is_error = 5;
+  // Authoritative UTC deadline for an unsettled wait invocation, absent once settled or for ordinary tools.
+  google.protobuf.Timestamp timeout_at = 6;
 }
 
 // AgentChatService serves the signed-in customer's conversations in the active tenant.

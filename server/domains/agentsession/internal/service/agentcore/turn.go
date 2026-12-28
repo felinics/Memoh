@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -15,6 +16,9 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
+// PendingToolsHandler runs in the model reply transaction with the persisted snapshot clock.
+type PendingToolsHandler func(context.Context, db.WriteTx, time.Time, []domain.PendingToolCall) error
+
 // Turn shares the owner's scoped store and prefix cache across steps.
 // Each dispatch needs its own single-use model binding.
 type Turn struct {
@@ -22,6 +26,7 @@ type Turn struct {
 	Tx        db.TenantTransactor
 	Store     *store.Store
 	Models    llm.ModelResolver
+	OnPending PendingToolsHandler
 	prefixMu  sync.Mutex
 	prefix    *string
 	prefixCwd *domain.WorkspaceCwd
@@ -224,7 +229,15 @@ func (s *Snapshot) AppendGroupWithClose(ctx context.Context, inputs []store.Comm
 			CloseTurn:              closeTurn,
 			Commits:                inputs,
 		})
-		return txErr
+		if txErr != nil || result.AlreadyCommitted || s.Owner.OnPending == nil {
+			return txErr
+		}
+		for _, record := range result.Records {
+			if snapshot, ok := record.Payload.(domain.PendingToolsSnapshotPayload); ok {
+				return s.Owner.OnPending(ctx, tx, record.CreatedAt, snapshot.Calls)
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		s.Owner.InvalidateCache()

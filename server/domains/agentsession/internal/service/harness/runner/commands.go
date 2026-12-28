@@ -29,10 +29,8 @@ func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateM
 	if cmd.Kind == turncontrol.CommandCompact {
 		phase = "compacting"
 	}
-	if t.turns != nil {
-		if err := t.turns.SetPhase(ctx, t.lease, phase); err != nil {
-			return 0, err
-		}
+	if err := t.setPhase(ctx, phase); err != nil {
+		return 0, err
 	}
 	switch cmd.Kind {
 	case turncontrol.CommandResume:
@@ -57,4 +55,17 @@ func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateM
 	default:
 		return 0, turncontrol.Invalid("action", apperr.ViolationInvalidEnum, "expected a model control")
 	}
+}
+
+func (t *turn) readHeadCommitIndex(ctx context.Context) (int64, error) {
+	var head int64
+	err := t.pool.WithinTenantRead(ctx, t.lease.TenantID, func(rCtx context.Context, r db.Reader) error {
+		current, readErr := t.store.GetSession(rCtx, r, t.lease.TenantID, t.lease.SessionID)
+		if readErr != nil {
+			return readErr
+		}
+		head = current.HeadCommitIndex
+		return nil
+	})
+	return head, err
 }

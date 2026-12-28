@@ -1,7 +1,7 @@
 import { isInvalidPageTokenError, withPassiveSessionActivity } from '@memoh/api-sdk';
 import { Button, IconButton, cn } from '@memoh/ui';
 import { focusManager, useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { Clock, RefreshCw } from 'lucide-react';
 import { useEffect, useEffectEvent, useMemo } from 'react';
 import { observationClient } from '#shared/api/clients';
 import { useLocale, useMessages } from '#shared/i18n';
@@ -80,10 +80,14 @@ export function useConversationDirectory(
       return undefined;
     }
     const remaining = until - firstPageStart(data);
-    if (remaining <= 0 && (!visible || !data.pages.some((page) => page.items.some((item) => item.turnOpen))))
-      return undefined;
-    const interval = directoryRefreshInterval * data.pages.length;
-    const delay = remaining > 0 ? Math.max(directoryRefreshInterval, Math.min(interval, remaining)) : interval;
+    let delay = directoryRefreshInterval * data.pages.length;
+    if (remaining > 0) {
+      delay = Math.max(directoryRefreshInterval, Math.min(delay, remaining));
+    } else if (!visible) return undefined;
+    else if (!data.pages.some((page) => page.items.some((item) => item.turnOpen))) {
+      if (!data.pages.some((page) => page.items.some((item) => item.waiting))) return undefined;
+      delay *= 4;
+    }
     const timer = setInterval(poll, delay);
     return () => clearInterval(timer);
   }, [client, data, entry, fetchStatus, isSuccess, principal, queryKey, until, visible]);
@@ -119,7 +123,7 @@ export function ConversationBrowser({ conversationID, directory, onSelect }: Con
   const local = [];
   for (const [conversationId, { preview }] of provisional) {
     if (byId.has(conversationId) || !preview.trim()) continue;
-    const item = { conversationId, preview, turnOpen: false };
+    const item = { conversationId, preview, turnOpen: false, waiting: false };
     local.push({ item, updated: undefined, time: undefined });
   }
   const rows = [...local, ...remote];
@@ -170,11 +174,16 @@ export function ConversationBrowser({ conversationID, directory, onSelect }: Con
                   if (currentTenant(principal)) onSelect(item.conversationId);
                 }}
               >
-                {item.turnOpen && (
+                {item.turnOpen ? (
                   <span className="size-1.5 shrink-0 rounded-full bg-accent" title={m.chat_history_active()}>
                     <span className="sr-only">{m.chat_history_active()}</span>
                   </span>
-                )}
+                ) : item.waiting ? (
+                  <span className="inline-flex shrink-0 items-center text-ink-3" title={m.chat_history_waiting()}>
+                    <Clock size={12} aria-hidden="true" />
+                    <span className="sr-only">{m.chat_history_waiting()}</span>
+                  </span>
+                ) : null}
                 <span dir="auto" className="min-w-0 flex-1 truncate">
                   {item.preview.trim() || item.conversationId}
                 </span>

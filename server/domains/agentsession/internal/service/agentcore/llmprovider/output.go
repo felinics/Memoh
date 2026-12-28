@@ -84,10 +84,11 @@ func (s *step) prepareTerminalClose(ctx context.Context, terminalSuccess bool) (
 func (s *step) collectOutput(items []llm.InputItem, finish llm.FinishReason) ([]domain.CommitPayload, []domain.PendingToolCall, error) {
 	parts := make([]domain.CommitPayload, 0, len(items)+4)
 	var calls []domain.PendingToolCall
+	acceptDynamic := s.acceptsNewDynamicWaits()
 	for _, it := range items {
 		switch v := it.(type) {
 		case llm.ToolCallItem:
-			calls = append(calls, pendingCall(v, len(parts)+len(calls)))
+			calls = append(calls, pendingCall(v, len(parts)+len(calls), acceptDynamic))
 		case llm.MessageItem:
 			var err error
 			parts, err = appendAssistantMessage(parts, v, finish)
@@ -285,8 +286,15 @@ func appendStopFailure(parts []domain.CommitPayload, reason llm.FinishReason) []
 	)
 }
 
-func pendingCall(tool llm.ToolCallItem, outputIndex int) domain.PendingToolCall {
-	return domain.PendingToolCall{
+func (s *step) acceptsNewDynamicWaits() bool {
+	if s.Owner != nil && s.Owner.Spec.AcceptNewDynamicWaits != nil {
+		return s.Owner.Spec.AcceptNewDynamicWaits()
+	}
+	return true
+}
+
+func pendingCall(tool llm.ToolCallItem, outputIndex int, acceptNewDynamicWaits bool) domain.PendingToolCall {
+	call := domain.PendingToolCall{
 		InstanceID:  domain.NewToolInstanceID(),
 		Kind:        domain.PendingCallKindTool,
 		ItemID:      tool.ID,
@@ -296,4 +304,30 @@ func pendingCall(tool llm.ToolCallItem, outputIndex int) domain.PendingToolCall 
 		Signature:   tool.Signature,
 		OutputIndex: new(outputIndex),
 	}
+	if tool.Name != domain.AwaitEventToolName {
+		return call
+	}
+	parsed, err := domain.ParseAwaitEventArgs(tool.Arguments)
+	if err != nil {
+		// Keep syntax-invalid await_event as an ordinary tool call so the commit group
+		// succeeds and settles deterministically with field-level structured error JSON.
+		return call
+	}
+	// Pin admission of newly issued dynamic waits at primary snapshot commit time:
+	// when dynamic events are disabled or draining, keep the call on the ordinary
+	// tool path so recovery preserves the rejection instead of entering AwaitPending.
+	if len(parsed.Events) > 0 && !acceptNewDynamicWaits {
+		return call
+	}
+	meta, err := domain.EncodeAwaitMeta(domain.AwaitMeta{
+		EventIDs: parsed.EventIDs(),
+		Message:  parsed.Message,
+	})
+	if err != nil {
+		return call
+	}
+	call.Kind = domain.PendingCallKindAwaitEvent
+	call.TimeoutDuration = time.Duration(parsed.Timeout) * time.Second
+	call.AwaitMeta = meta
+	return call
 }

@@ -61,7 +61,7 @@ func (q *Queries) GetConversationPreviews(ctx context.Context, db DBTX, arg GetC
 }
 
 const listOwnedConversationsFirst = `-- name: ListOwnedConversationsFirst :many
-SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
@@ -77,13 +77,14 @@ type ListOwnedConversationsFirstParams struct {
 }
 
 type ListOwnedConversationsFirstRow struct {
-	ID             uuid.UUID
-	TurnClock      int64
-	TurnOpen       bool
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	ActorID        *uuid.UUID
-	ConversationID *uuid.UUID
+	ID                 uuid.UUID
+	TurnClock          int64
+	TurnOpen           bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	ActorID            *uuid.UUID
+	ConversationID     *uuid.UUID
+	NextAwaitTimeoutAt *time.Time
 }
 
 func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg ListOwnedConversationsFirstParams) ([]ListOwnedConversationsFirstRow, error) {
@@ -103,6 +104,7 @@ func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg 
 			&i.UpdatedAt,
 			&i.ActorID,
 			&i.ConversationID,
+			&i.NextAwaitTimeoutAt,
 		); err != nil {
 			return nil, err
 		}
@@ -115,7 +117,7 @@ func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg 
 }
 
 const listOwnedConversationsNewer = `-- name: ListOwnedConversationsNewer :many
-SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
@@ -134,13 +136,14 @@ type ListOwnedConversationsNewerParams struct {
 }
 
 type ListOwnedConversationsNewerRow struct {
-	ID             uuid.UUID
-	TurnClock      int64
-	TurnOpen       bool
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	ActorID        *uuid.UUID
-	ConversationID *uuid.UUID
+	ID                 uuid.UUID
+	TurnClock          int64
+	TurnOpen           bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	ActorID            *uuid.UUID
+	ConversationID     *uuid.UUID
+	NextAwaitTimeoutAt *time.Time
 }
 
 func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg ListOwnedConversationsNewerParams) ([]ListOwnedConversationsNewerRow, error) {
@@ -166,6 +169,7 @@ func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg 
 			&i.UpdatedAt,
 			&i.ActorID,
 			&i.ConversationID,
+			&i.NextAwaitTimeoutAt,
 		); err != nil {
 			return nil, err
 		}
@@ -178,7 +182,7 @@ func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg 
 }
 
 const listOwnedConversationsOlder = `-- name: ListOwnedConversationsOlder :many
-SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
@@ -197,13 +201,14 @@ type ListOwnedConversationsOlderParams struct {
 }
 
 type ListOwnedConversationsOlderRow struct {
-	ID             uuid.UUID
-	TurnClock      int64
-	TurnOpen       bool
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	ActorID        *uuid.UUID
-	ConversationID *uuid.UUID
+	ID                 uuid.UUID
+	TurnClock          int64
+	TurnOpen           bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	ActorID            *uuid.UUID
+	ConversationID     *uuid.UUID
+	NextAwaitTimeoutAt *time.Time
 }
 
 func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg ListOwnedConversationsOlderParams) ([]ListOwnedConversationsOlderRow, error) {
@@ -229,6 +234,7 @@ func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg 
 			&i.UpdatedAt,
 			&i.ActorID,
 			&i.ConversationID,
+			&i.NextAwaitTimeoutAt,
 		); err != nil {
 			return nil, err
 		}

@@ -204,6 +204,7 @@ jobs:
           docker compose -f deploy/dev/compose.test.yaml up -d --wait
           {
             echo "MEMOH_TEST_POSTGRES_DSN=postgres://postgres:memoh_test_pg@127.0.0.1:25432/postgres?sslmode=disable"
+            echo "MEMOH_TEST_AGENT_EVENTS_POSTGRES_DSN=postgres://postgres:memoh_test_pg@127.0.0.1:25433/postgres?sslmode=disable"
             echo "MEMOH_TEST_PGBOUNCER_ADDR=127.0.0.1:26432"
             echo "MEMOH_TEST_REDIS_ADDR=127.0.0.1:26379"
             echo "MEMOH_TEST_REDIS_CLUSTER_ADDRS=127.0.0.1:26381,127.0.0.1:26382,127.0.0.1:26383"

@@ -46,7 +46,7 @@ type uniqueArgField struct {
 // FakeEnqueuer implements jobs.Enqueuer in memory with optional UniqueOpts deduplication tracking.
 type FakeEnqueuer struct {
 	mu          sync.Mutex
-	seenUnique  map[string]int64
+	seenUnique  map[string]int
 	drainCursor int
 	nextJobID   int64
 	// Registry optionally binds a jobs.Registry reference for callers migrating from registry-backed defaults.
@@ -206,6 +206,9 @@ func (f *FakeEnqueuer) Insert(_ context.Context, args jobs.JobArgs, opts *jobs.I
 	if f.Err != nil {
 		return jobs.InsertResult{}, f.Err
 	}
+	if wantsPostpone(args, opts) {
+		return jobs.InsertResult{}, errors.New("jobstest: postponing a duplicate requires single-job InsertTx")
+	}
 	return f.appendLocked(args, opts), nil
 }
 
@@ -216,6 +219,12 @@ func (f *FakeEnqueuer) InsertTx(_ context.Context, _ db.WriteTx, args jobs.JobAr
 	f.InsertTxCalls++
 	if err := f.txErrLocked(); err != nil {
 		return jobs.InsertResult{}, err
+	}
+	if wantsPostpone(args, opts) {
+		effective := f.resolveEffectiveOpts(args, opts)
+		if effective.ScheduledAt.IsZero() || effective.Unique == nil || !effective.Unique.ByArgs || !effective.Unique.ByQueue {
+			return jobs.InsertResult{}, errors.New("jobstest: postponing requires ScheduledAt and uniqueness by arguments and queue")
+		}
 	}
 	return f.appendLocked(args, opts), nil
 }
@@ -228,7 +237,7 @@ func (f *FakeEnqueuer) InsertMany(_ context.Context, items []jobs.BatchItem) (jo
 	if f.Err != nil {
 		return jobs.BatchResult{}, f.Err
 	}
-	return f.appendManyLocked(items), nil
+	return f.appendManyLocked(items)
 }
 
 // InsertManyTx records a batch of items in memory without touching PostgreSQL.
@@ -239,7 +248,7 @@ func (f *FakeEnqueuer) InsertManyTx(_ context.Context, _ db.WriteTx, items []job
 	if err := f.txErrLocked(); err != nil {
 		return jobs.BatchResult{}, err
 	}
-	return f.appendManyLocked(items), nil
+	return f.appendManyLocked(items)
 }
 
 // Enqueued returns a thread-safe snapshot of all accepted jobs in enqueue order.
@@ -267,7 +276,16 @@ func (f *FakeEnqueuer) txErrLocked() error {
 	return f.Err
 }
 
-func (f *FakeEnqueuer) appendManyLocked(items []jobs.BatchItem) jobs.BatchResult {
+func wantsPostpone(args jobs.JobArgs, opts *jobs.InsertOpts) bool {
+	return (opts != nil && opts.PostponeScheduledDuplicate) || (args != nil && args.InsertPolicy().PostponeScheduledDuplicate)
+}
+
+func (f *FakeEnqueuer) appendManyLocked(items []jobs.BatchItem) (jobs.BatchResult, error) {
+	for _, item := range items {
+		if wantsPostpone(item.Args, item.Opts) {
+			return jobs.BatchResult{}, errors.New("jobstest: postponing a duplicate requires single-job InsertTx")
+		}
+	}
 	res := jobs.BatchResult{
 		Results: make([]jobs.InsertResult, len(items)),
 	}
@@ -280,28 +298,36 @@ func (f *FakeEnqueuer) appendManyLocked(items []jobs.BatchItem) jobs.BatchResult
 			res.Inserted++
 		}
 	}
-	return res
+	return res, nil
 }
 
 func (f *FakeEnqueuer) appendLocked(args jobs.JobArgs, opts *jobs.InsertOpts) jobs.InsertResult {
 	effectiveOpts := f.resolveEffectiveOpts(args, opts)
 	if key, isUnique := f.buildUniqueKey(args, effectiveOpts); isUnique {
 		if f.seenUnique == nil {
-			f.seenUnique = make(map[string]int64)
+			f.seenUnique = make(map[string]int)
 		}
-		if existingID, dup := f.seenUnique[key]; dup {
-			return jobs.InsertResult{JobID: existingID, Deduplicated: true}
+		if i, dup := f.seenUnique[key]; dup && i < len(f.Items) {
+			return f.duplicateLocked(i, effectiveOpts)
 		}
-		f.nextJobID++
-		id := f.nextJobID
-		f.seenUnique[key] = id
-		f.Items = append(f.Items, Enqueued{ID: id, Args: args, Opts: opts})
-		return jobs.InsertResult{JobID: id}
+		f.seenUnique[key] = len(f.Items)
 	}
 	f.nextJobID++
 	id := f.nextJobID
 	f.Items = append(f.Items, Enqueued{ID: id, Args: args, Opts: opts})
 	return jobs.InsertResult{JobID: id}
+}
+
+func (f *FakeEnqueuer) duplicateLocked(i int, opts *jobs.InsertOpts) jobs.InsertResult {
+	item := &f.Items[i]
+	if i >= f.drainCursor && opts.PostponeScheduledDuplicate {
+		prior := f.resolveEffectiveOpts(item.Args, item.Opts)
+		if !prior.ScheduledAt.IsZero() && prior.ScheduledAt.Before(opts.ScheduledAt) {
+			prior.ScheduledAt = opts.ScheduledAt
+			item.Opts = prior
+		}
+	}
+	return jobs.InsertResult{JobID: item.ID, Deduplicated: true}
 }
 
 func (f *FakeEnqueuer) resolveEffectiveOpts(args jobs.JobArgs, opts *jobs.InsertOpts) *jobs.InsertOpts {
@@ -325,6 +351,7 @@ func (f *FakeEnqueuer) resolveEffectiveOpts(args jobs.JobArgs, opts *jobs.Insert
 	if !opts.ScheduledAt.IsZero() {
 		out.ScheduledAt = opts.ScheduledAt
 	}
+	out.PostponeScheduledDuplicate = out.PostponeScheduledDuplicate || opts.PostponeScheduledDuplicate
 	if len(opts.Tags) > 0 {
 		out.Tags = slices.Clone(opts.Tags)
 	}

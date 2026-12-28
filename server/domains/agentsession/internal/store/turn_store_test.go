@@ -10,6 +10,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
@@ -270,6 +271,7 @@ func TestTurnStoreNilAndUnconfiguredGuardsDoNotPanic(t *testing.T) {
 
 		assertDepErr(label+" Verify", ts.Verify(ctx, lease))
 		assertDepErr(label+" VerifyRunning", ts.VerifyRunning(ctx, lease))
+		assertDepErr(label+" RenewSnapshot", ts.RenewSnapshot(ctx, lease, TurnSnapshot{}))
 		_, err = ts.VerifyDispatch(ctx, lease, 1)
 		assertDepErr(label+" VerifyDispatch", err)
 		_, err = ts.SealForClose(ctx, lease, CancelCommand{}, false)
@@ -292,6 +294,34 @@ func TestTurnStoreNilAndUnconfiguredGuardsDoNotPanic(t *testing.T) {
 
 		_, err = ts.Read(ctx, key, "msg-1", "")
 		assertDepErr(label+" Read", err)
+
+		system := TurnControl{
+			Scope:     ScopeSystem,
+			MessageID: "sys:event:1",
+			Payload:   `{"system":{"kind":"event_ready","event_ready":{"instance_id":"inst-1","event_id":"ask:1:answered"}}}`,
+		}
+		_, err = ts.AdmitSystemControl(ctx, key, system)
+		assertDepErr(label+" AdmitSystemControl", err)
+
+		err = ts.CancelTurn(ctx, key, TurnTarget{RevertClock: 0, TurnClock: 1}, TurnCancelAuth{OriginTurnClock: 1, CurrentTurnClock: 1}, "stop-1", domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled})
+		assertDepErr(label+" CancelTurn", err)
+
+		client := TurnControl{Scope: ScopeClient, MessageID: "msg-1"}
+		client.Raw, _ = client.envelope("0")
+		system.Raw, _ = system.envelope("0")
+		_, err = ts.AckAndInspect(ctx, lease, client, -1, TurnTarget{RevertClock: 0, TurnClock: 1})
+		assertDepErr(label+" AckAndInspect", err)
+		assertDepErr(label+" AckInternal", ts.AckInternal(ctx, lease, system, "sys:owner", InternalTurnTarget{RevertClock: 0, OriginTurnClock: 1, TurnClock: 2}))
+		assertDepErr(label+" SetTurnClock", ts.SetTurnClock(ctx, lease, InternalTurnTarget{RevertClock: 0, OriginTurnClock: 1, TurnClock: 2}))
+
+		_, err = ts.ReleaseSilent(ctx, lease, system, "")
+		assertDepErr(label+" ReleaseSilent", err)
+
+		_, err = ts.DeferSystemControl(ctx, lease, DeferSystemControlParams{Control: system})
+		assertDepErr(label+" DeferSystemControl", err)
+
+		_, err = ts.FinishCancel(ctx, lease, "stop-1", TurnResult{Clock: 1})
+		assertDepErr(label+" FinishCancel", err)
 	}
 }
 

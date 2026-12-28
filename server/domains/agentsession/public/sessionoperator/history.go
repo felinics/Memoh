@@ -1,6 +1,10 @@
 package sessionoperator
 
-import "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+import (
+	"time"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+)
 
 // Turn outcomes reported in chronological history.
 const (
@@ -110,6 +114,8 @@ type Tool struct {
 	ResultJSON string
 	// IsError marks a failed result. False alone does not imply settlement.
 	IsError bool
+	// TimeoutAt reports the UTC deadline of an unsettled wait invocation, or nil when not waiting.
+	TimeoutAt *time.Time
 }
 
 // WorkGroup covers only settled tools, non-system progress notes, and customer-visible reasoning.

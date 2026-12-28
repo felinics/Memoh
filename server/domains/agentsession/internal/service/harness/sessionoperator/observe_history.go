@@ -51,7 +51,7 @@ func observeRecord(record domain.CommitRecord) *op.ObservedRecord {
 		}
 	case domain.UserMessagePayload:
 		if message, ok := content.(op.UserMessage); ok {
-			message.MessageID = observedMessageID(message.MessageID)
+			message.MessageID = turnview.CustomerMessageID(message.MessageID)
 			content = message
 		}
 	case domain.LlmSettingsSnapshotPayload:

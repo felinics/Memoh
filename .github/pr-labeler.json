@@ -27,7 +27,13 @@
     "chore": "chore"
   },
   "risk_rules": {
-    "risk:migrations": ["server/db/migrations/**"],
+    "risk:migrations": [
+      "server/db/migrations/**",
+      "server/db/agentevents/migrations/**",
+      "server/db/agentevents/migrationlint.json",
+      "server/db/agentevents/roles/init-roles.sql",
+      "deploy/postgres/init-agent-events-roles.sh"
+    ],
     "risk:auth": ["server/domains/iam/**", "server/kernel/authctx/**", "server/kernel/crypto/**"],
     "risk:kernel": [
       "server/kernel/db/**",

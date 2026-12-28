@@ -1333,8 +1333,10 @@ func TestAgentSessionDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = platformWorker.Close() })
-	if _, leaked := platformWorker.Registry.Queues()[sessionpub.WakeupQueueName]; leaked {
-		t.Fatalf("platform WorkerAssembly must not register %q queue", sessionpub.WakeupQueueName)
+	for _, queue := range []string{sessionpub.WakeupQueueName, "agentcore_event_maintenance"} {
+		if _, leaked := platformWorker.Registry.Queues()[queue]; leaked {
+			t.Fatalf("platform WorkerAssembly must not register %q queue", queue)
+		}
 	}
 
 	// Dedicated AgentCore worker assembly owns the turn-execution module without an Operator,

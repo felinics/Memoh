@@ -1,26 +1,16 @@
 package turncontrol
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/v2"
 	"strings"
 	"uuid"
 
-	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 const SystemKindRecoveryResume SystemControlKind = "recovery_resume"
-
-type SystemControlKind string
-
-type SystemControl struct {
-	Kind           SystemControlKind      `json:"kind"`
-	RecoveryResume *RecoveryResumeControl `json:"recovery_resume,omitzero"`
-}
 
 // RecoveryResumeControl identifies the durable frontier observed before takeover.
 type RecoveryResumeControl struct {
@@ -44,30 +34,11 @@ func NewRecoveryResumeControl(revertClock, interruptedTurnClock, mainTrackCommit
 	return ctrl, nil
 }
 
-func (c SystemControl) Validate() error {
-	if c.Kind != SystemKindRecoveryResume || c.RecoveryResume == nil {
-		return Invalid("system", apperr.ViolationInvalidEnum, "expected a recovery resume control")
-	}
-	r := c.RecoveryResume
+func (r RecoveryResumeControl) validate() error {
 	if r.RevertClock < 0 || r.InterruptedTurnClock < 0 || r.MainTrackCommitIndex < 0 {
 		return Invalid("recovery_resume", apperr.ViolationMinValue, "recovery clocks and index must be non-negative")
 	}
 	return nil
-}
-
-// EncodeSystemControl coalesces equal frontiers only within the system scope.
-func EncodeSystemControl(ctrl SystemControl) (store.TurnControl, domain.WakeupReason, error) {
-	if err := ctrl.Validate(); err != nil {
-		return store.TurnControl{}, "", err
-	}
-	raw, err := json.Marshal(Input{System: &ctrl})
-	if err != nil {
-		return store.TurnControl{}, "", apperr.Wrap(err, apperr.KindInternal, public.CodeInvalidPayload, "encode system turn control")
-	}
-	digest := sha256.Sum256(raw)
-	return store.TurnControl{
-		Scope: store.ScopeSystem, MessageID: hex.EncodeToString(digest[:16]), Payload: string(raw),
-	}, domain.WakeupReasonRecovery, nil
 }
 
 // DecodeTurnControl checks the business payload independently of the store's

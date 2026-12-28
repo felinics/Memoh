@@ -2,6 +2,7 @@ import { create } from '@bufbuild/protobuf';
 import {
   AgentChatService,
   ChatPositionSchema,
+  ChatToolSchema,
   ChatWorkGroupSchema,
   type ChatPosition,
   type GetChatWorkResponse,
@@ -9,9 +10,10 @@ import {
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
+import { formatDateTime } from '#shared/lib/format';
 import { setActiveTenantId } from '#shared/session/tenantStore';
-import { WorkGroupView } from './ChatWork';
+import { ToolRow, WorkGroupView } from './ChatWork';
 import { chatClient } from './chatHistory';
 
 const session = { tenantId: 'tenant', userId: 'user', conversationId: 'conversation', resume: true };
@@ -155,4 +157,66 @@ it('does not reuse an expanded range after switching conversations at the same p
   await act(async () => finish(page('late', pos(0))));
   expect(screen.queryByText('late')).toBeNull();
   expect(screen.getByText('selected')).toBeTruthy();
+});
+
+const pastDeadline = { seconds: 1_700_000_000n, nanos: 0 };
+
+it.each([
+  { args: { message: 'approval', events: ['current'] }, detail: 'approval', timeoutAt: pastDeadline },
+  { args: { events: ['current'], event_ids: ['legacy'] }, detail: 'current', timeoutAt: undefined },
+  { args: { event_ids: ['legacy'] }, detail: 'legacy', timeoutAt: undefined },
+])('wait projection: pending $detail uses only the server deadline', ({ args, detail, timeoutAt }) => {
+  const m = getMessages('en-US');
+  const tool = create(ChatToolSchema, {
+    name: 'await_event',
+    argumentsJson: JSON.stringify({ ...args, timeout: 60 }),
+    timeoutAt,
+  });
+  const { container } = render(<ToolRow tool={tool} />);
+  expect(container.querySelector('summary')?.textContent).toBe(
+    `${m.chat_turn_wait()}${detail}${m.chat_turn_waiting()}`,
+  );
+  expect(!!screen.queryByText(m.chat_turn_waitDeadline())).toBe(!!timeoutAt);
+  const deadlines = Array.from(container.querySelectorAll('time'), (time) => [time.dateTime, time.textContent]);
+  expect(deadlines).toEqual(timeoutAt ? [['2023-11-14T22:13:20.000Z', formatDateTime(tool.timeoutAt, 'en-US')]] : []);
+});
+
+it.each([
+  { locale: 'en-US' as const, script: /[A-Za-z]/ },
+  { locale: 'zh-CN' as const, script: /[\u4e00-\u9fff]/ },
+  { locale: 'ja-JP' as const, script: /[\u3040-\u30ff]/ },
+])('wait projection: settled summaries expose only localized outcomes in $locale', ({ locale, script }) => {
+  setActiveLocale(locale);
+  const m = getMessages(locale);
+  const user = m.chat_turn_waitInterrupted();
+  const sibling = m.chat_turn_waitSiblingTriggered();
+  expect(user).toMatch(script);
+  expect(sibling).toMatch(script);
+  const outcomes = [
+    {
+      result: { status: 'event_occurred', event_id: 'event-id', payload: { value: 'private' } },
+      label: m.chat_turn_waitOccurred(),
+    },
+    { result: { status: 'timed_out' }, label: m.chat_turn_waitExpired() },
+    { result: { status: 'interrupted', reason: 'user_input' }, label: user },
+    { result: { status: 'interrupted', reason: 'sibling_event_triggered' }, label: sibling },
+    { result: { status: 'interrupted', reason: 'unknown' }, label: m.chat_turn_result() },
+  ];
+  expect(new Set(outcomes.map(({ label }) => label)).size).toBe(outcomes.length);
+  for (const { result, label } of outcomes) {
+    const receipt = { ...result, events: ['event-id'], timestamp: '2026-12-26T00:00:05Z', message: 'raw result' };
+    const tool = create(ChatToolSchema, {
+      name: 'await_event',
+      argumentsJson: JSON.stringify({ message: 'approval', events: ['event-id'] }),
+      resultJson: JSON.stringify(receipt),
+      timeoutAt: pastDeadline,
+    });
+    const { container, unmount } = render(<ToolRow tool={tool} />);
+    expect(container.querySelector('summary')?.textContent).toBe(`${m.chat_turn_wait()}approval${label}`);
+    expect(container.querySelector('details')?.open).toBe(false);
+    expect(container.querySelector('time')).toBeNull();
+    expect(screen.queryByText(m.chat_turn_waitDeadline())).toBeNull();
+    expect(JSON.parse(screen.getByText(/"timestamp"/).textContent ?? '')).toEqual(receipt);
+    unmount();
+  }
 });

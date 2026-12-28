@@ -85,7 +85,7 @@ redis.call("PEXPIRE", lease, ` + leaseTTLMillis + `)
 redis.call("HDEL", state, "wd_claim")
 refreshTTL(state)
 refreshTTL(controls)
-refreshExtraKeys()
+refreshExtraKeys(ARGV)
 local attempts = tonumber(redis.call("HGET", state, "wd_attempts") or "0")
 local floorDelay = backoffMillis(attempts, ` + defaultBackoffBaseMillis + `, ` + defaultBackoffMaxMillis + `)
 syncRecovery(state, lease, controls, recovery, member, floorDelay)
@@ -117,6 +117,18 @@ end
 ` + readSnapshot)
 	unsealClose = rueidis.NewLuaScript(requireLease + `
 redis.call("HDEL", state, "closing", "wd_claim")
+refreshTTL(state)
+return 1
+`)
+	setTurnClock = rueidis.NewLuaScript(requireLease + `
+local revClock, originClock, turnClock = unpack(ARGV, 2)
+redis.call("HSET", state, "active_revert_clock", revClock, "turn_clock", turnClock)
+local origNum = tonumber(originClock) or 0
+if origNum > 0 then
+  redis.call("HSET", state, "origin_turn_clock", originClock)
+else
+  redis.call("HSETNX", state, "origin_turn_clock", turnClock)
+end
 refreshTTL(state)
 return 1
 `)
@@ -194,12 +206,36 @@ func (s *TurnStore) Acquire(ctx context.Context, key TurnKey) (TurnLease, bool, 
 // or queued message receipts (and the active customer turn stream when provided).
 // It never refreshes TTL on the shared bucket recovery ZSET.
 func (s *TurnStore) Renew(ctx context.Context, l TurnLease, activeIDs ...string) error {
+	return s.renewLease(ctx, l, renewSuffixes(activeIDs), nil)
+}
+
+// RenewSnapshot extends both client and system receipts. Only the client
+// owner has a stream. A stale mirror cannot extend a replacement delivery.
+func (s *TurnStore) RenewSnapshot(ctx context.Context, l TurnLease, view TurnSnapshot) error {
+	owner := TurnControl{Scope: view.Scope, MessageID: view.MessageID}
+	suffixes := owner.suffixes()
+	deliveries := make([]string, len(suffixes), len(suffixes)+len(view.Pending))
+	for _, c := range view.Pending {
+		if c.Corrupted || c.MessageID == "" {
+			continue
+		}
+		entry, delivery := decodeControl(c.Raw, c.Index, c.Version)
+		if entry != c {
+			continue
+		}
+		suffixes = append(suffixes, c.suffixes()[0])
+		deliveries = append(deliveries, delivery)
+	}
+	return s.renewLease(ctx, l, suffixes, deliveries)
+}
+
+func (s *TurnStore) renewLease(ctx context.Context, l TurnLease, suffixes, deliveries []string) error {
 	member, err := EncodeRecoveryMember(l.TurnKey)
 	if err != nil {
 		return mapTurnErr(err)
 	}
-	suffixes := renewSuffixes(activeIDs)
-	_, err = status(s.runSuffixes(ctx, l.TurnKey, renew, suffixes, l.Token, member))
+	args := append([]string{l.Token, member}, deliveries...)
+	_, err = status(s.runSuffixes(ctx, l.TurnKey, renew, suffixes, args...))
 	return err
 }
 
@@ -284,6 +320,28 @@ func (s *TurnStore) SealForClose(ctx context.Context, l TurnLease, compact Cance
 // claimed PostgreSQL ownership on an open turn, fencing any previous owner.
 func (s *TurnStore) UnsealClose(ctx context.Context, l TurnLease) error {
 	_, err := status(s.run(ctx, l.TurnKey, unsealClose, "", l.Token))
+	return err
+}
+
+// SetTurnClock updates the active execution's revert, optional authoritative origin,
+// and current turn clocks in Redis after BeginTurn.
+func (s *TurnStore) SetTurnClock(ctx context.Context, l TurnLease, target InternalTurnTarget) error {
+	if target.RevertClock < 0 || target.TurnClock < 0 || target.OriginTurnClock < 0 {
+		return ErrTurnConflict
+	}
+	if target.OriginTurnClock > 0 && target.OriginTurnClock > target.TurnClock {
+		return ErrTurnConflict
+	}
+	_, err := status(s.run(
+		ctx,
+		l.TurnKey,
+		setTurnClock,
+		"",
+		l.Token,
+		strconv.FormatInt(target.RevertClock, 10),
+		strconv.FormatInt(target.OriginTurnClock, 10),
+		strconv.FormatInt(target.TurnClock, 10),
+	))
 	return err
 }
 

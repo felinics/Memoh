@@ -109,7 +109,10 @@ type WindowData = Pick<GetConversationResponse, 'items' | 'nextBefore' | 'record
 type Clocks = Pick<ConversationState, 'revertClock' | 'headCommitIndex' | 'turnClock'>;
 export type ConversationView = WindowData &
   Clocks &
-  Pick<ConversationState, 'turnOpen' | 'activeMessageId' | 'pending' | 'phase' | 'canAppend' | 'errorCode'> &
+  Pick<
+    ConversationState,
+    'turnOpen' | 'stage' | 'outcome' | 'activeMessageId' | 'pending' | 'phase' | 'canAppend' | 'errorCode'
+  > &
   Pick<ObservedSettings, 'providerId' | 'model'> &
   Partial<Pick<ObservedSettings, 'reasoningEffort' | 'serviceTier' | 'thinkingBudgetTokens'>>;
 type Conversation = ConversationView | null;
@@ -124,6 +127,8 @@ function project(state: ConversationState, { items, nextBefore, recordedMessageI
     headCommitIndex: state.headCommitIndex,
     turnClock: state.turnClock,
     turnOpen: state.turnOpen,
+    stage: state.stage,
+    outcome,
     activeMessageId: state.activeMessageId,
     pending: state.pending,
     phase: state.phase,
@@ -143,17 +148,29 @@ function sameHead(a: Clocks, b: Clocks) {
   return a.revertClock === b.revertClock && a.headCommitIndex === b.headCommitIndex;
 }
 
-type Activity = Clocks & Pick<ConversationState, 'activeMessageId' | 'turnOpen' | 'phase' | 'canAppend' | 'pending'>;
+type Activity = Clocks &
+  Pick<ConversationState, 'activeMessageId' | 'turnOpen' | 'stage' | 'phase' | 'canAppend' | 'pending'>;
 
-// A stop belongs to the owner, not the history position at which it was seen.
+// A stop belongs to the owner (or target turn when no customer owner is active),
+// not the history position at which it was seen.
 function keepStop<T extends Activity>(next: T, ...others: (Activity | null | undefined)[]): T {
-  if (!next.activeMessageId || next.phase === 'cancelling' || next.phase === 'failed') return next;
-  const stopped = others.find(
-    (other) =>
-      other?.phase === 'cancelling' &&
-      other.revertClock === next.revertClock &&
-      other.activeMessageId === next.activeMessageId,
-  );
+  if (next.phase === 'cancelling' || next.phase === 'failed') return next;
+  const stopped = next.activeMessageId
+    ? others.find(
+        (other) =>
+          other?.phase === 'cancelling' &&
+          other.revertClock === next.revertClock &&
+          other.activeMessageId === next.activeMessageId,
+      )
+    : next.turnOpen || next.stage === 'await_pending'
+      ? others.find(
+          (other) =>
+            other?.phase === 'cancelling' &&
+            !other.activeMessageId &&
+            other.revertClock === next.revertClock &&
+            other.turnClock === next.turnClock,
+        )
+      : undefined;
   if (!stopped) return next;
   // At the same head and turn, the stop supersedes the pre-stop queue.
   // Across heads, queued inputs may already have entered history.
@@ -193,6 +210,17 @@ function behind(a: Clocks, b: Clocks) {
 
 export function initializationFailed(head: Conversation | undefined) {
   return head?.phase === 'failed' && head.turnClock === 0n;
+}
+
+export function isWaitingTurn(head: Conversation | undefined) {
+  return (
+    !!head &&
+    !head.turnOpen &&
+    head.stage === 'await_pending' &&
+    head.outcome === ChatOutcome.UNSPECIFIED &&
+    head.turnClock > 0n &&
+    !initializationFailed(head)
+  );
 }
 
 export function activeMessage(head: Conversation | undefined) {
@@ -526,15 +554,25 @@ export function useChatHistory(
     if (slot?.queryKey !== queryKey || !head?.turnClock || !currentTenant({ tenantId, userId })) return;
     const previous = slot.lastHead;
     slot.lastHead = head;
+    const headWaiting = isWaitingTurn(head);
+    const previousWaiting = isWaitingTurn(previous);
     if (
       previous?.turnClock === head.turnClock &&
       previous.turnOpen === head.turnOpen &&
-      previous.revertClock === head.revertClock
+      previous.revertClock === head.revertClock &&
+      previousWaiting === headWaiting
     ) {
       return;
     }
-    // Switching away can miss admission or completion. Skip only an up-to-date first read.
-    if (!previous && directoryItem?.turnClock === head.turnClock && directoryItem.turnOpen === head.turnOpen) return;
+    // Switching away can miss admission, parking, or completion. Skip only an up-to-date first read.
+    if (
+      !previous &&
+      directoryItem?.turnClock === head.turnClock &&
+      directoryItem.turnOpen === head.turnOpen &&
+      !!directoryItem.waiting === headWaiting
+    ) {
+      return;
+    }
     refreshDirectory(client, { tenantId, userId });
   }, [client, directoryItem, history.data, tenantId, userId, queryKey]);
 

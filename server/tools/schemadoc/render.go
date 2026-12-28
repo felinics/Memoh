@@ -12,9 +12,10 @@ const (
 
 var (
 	agentSessionTableNames = map[string]bool{
-		"agent_sessions":        true,
-		"agent_session_commits": true,
-		"llm_providers":         true,
+		"agent_sessions":                   true,
+		"agent_session_commits":            true,
+		"agent_session_completion_intents": true,
+		"llm_providers":                    true,
 	}
 
 	iamClusterSpecs = []clusterSpec{
@@ -80,8 +81,8 @@ var (
 		},
 		{
 			relPath: "domains/agentsession/schema.gen.md",
-			title:   "AgentSession Domain Schema (`public.agent_sessions`, `public.agent_session_commits`, `public.llm_providers`)",
-			intro:   "Auto-generated schema reference and entity-relationship diagram for AgentSession (`public.agent_sessions`, `public.agent_session_commits`, `public.llm_providers`).",
+			title:   "AgentSession Domain Schema",
+			intro:   "Auto-generated schema reference and entity-relationship diagram for AgentSession storage, completion intents and model providers.",
 			match:   func(name string) bool { return agentSessionTableNames[name] },
 		},
 	}

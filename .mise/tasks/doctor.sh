@@ -69,14 +69,19 @@ check_port() {
 check_port "port-public" "${DEV_PUBLIC_PORT:-18080}"
 check_port "port-web" "${DEV_WEB_PORT:-3000}"
 check_port "port-postgres" "${DEV_PG_PORT:-15432}"
+check_port "port-events-pg" "${DEV_EVENTS_PG_PORT:-15433}"
 check_port "port-mailpit" "${DEV_MAILPIT_HTTP_PORT:-18025}"
 check_port "port-oidc" "${DEV_MOCK_OIDC_PORT:-18095}"
 
-if [ -n "${MEMOH_TEST_POSTGRES_DSN:-}" ] || [ -n "${MEMOH_TEST_REDIS_ADDR:-}" ] || \
-   [ -n "${MEMOH_TEST_PGBOUNCER_ADDR:-}" ] || [ -n "${MEMOH_TEST_REDIS_CLUSTER_ADDRS:-}" ]; then
-  printf "  [info] %-15s MEMOH_TEST_* configured (PG=%s, PgBouncer=%s, Redis=%s, RedisCluster=%s)\n" \
+if [ -n "${MEMOH_TEST_POSTGRES_DSN:-}" ] || \
+   [ -n "${MEMOH_TEST_AGENT_EVENTS_POSTGRES_DSN:-}" ] || \
+   [ -n "${MEMOH_TEST_PGBOUNCER_ADDR:-}" ] || \
+   [ -n "${MEMOH_TEST_REDIS_ADDR:-}" ] || \
+   [ -n "${MEMOH_TEST_REDIS_CLUSTER_ADDRS:-}" ]; then
+  printf "  [info] %-15s MEMOH_TEST_* configured (PG=%s, EventsPG=%s, PgBouncer=%s, Redis=%s, RedisCluster=%s)\n" \
     "test-infra" \
     "${MEMOH_TEST_POSTGRES_DSN:+set}" \
+    "${MEMOH_TEST_AGENT_EVENTS_POSTGRES_DSN:+set}" \
     "${MEMOH_TEST_PGBOUNCER_ADDR:+set}" \
     "${MEMOH_TEST_REDIS_ADDR:+set}" \
     "${MEMOH_TEST_REDIS_CLUSTER_ADDRS:+set}"

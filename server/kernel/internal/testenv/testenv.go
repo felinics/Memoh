@@ -16,6 +16,9 @@ const (
 	// PostgresDSNEnv names the superuser DSN pointing to the maintenance postgres database
 	// on an external PostgreSQL 18 test instance.
 	PostgresDSNEnv = "MEMOH_TEST_POSTGRES_DSN"
+	// AgentEventsPostgresDSNEnv names the superuser DSN pointing to the maintenance postgres database
+	// on a physically isolated external PostgreSQL 18 test instance for dynamic agent events.
+	AgentEventsPostgresDSNEnv = "MEMOH_TEST_AGENT_EVENTS_POSTGRES_DSN"
 	// PgBouncerAddrEnv names the host:port endpoint of an optional PgBouncer transaction pooler
 	// fronting the external PostgreSQL 18 test instance.
 	PgBouncerAddrEnv = "MEMOH_TEST_PGBOUNCER_ADDR"

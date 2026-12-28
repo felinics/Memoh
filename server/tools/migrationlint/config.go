@@ -28,13 +28,26 @@ const (
 
 // Config overrides schema and table ownership for an independently linted tree.
 type Config struct {
-	MigrationSchemas map[string]string       `json:"migrationSchemas"`
-	Domains          map[string]domainPolicy `json:"domains"`
+	MigrationSchemas map[string]string `json:"migrationSchemas"`
+	// AllowedMigrationTables optionally restricts migrations to only create, alter, grant, or reference
+	// the listed unqualified tables in the expected schema (used for dedicated single-purpose databases).
+	AllowedMigrationTables []string `json:"allowedMigrationTables"`
+	// ForbiddenMigrationTables lists unqualified tables that must not be created, modified, granted,
+	// or referenced by migrations in this database stream (for example isolated event-database tables).
+	ForbiddenMigrationTables []string                `json:"forbiddenMigrationTables"`
+	Domains                  map[string]domainPolicy `json:"domains"`
 	// PeerMigrationDirs lists sibling migration directories merged at runtime into one Goose stream;
 	// migrationlint rejects any 14-digit timestamp prefix that collides with a peer migration file.
 	PeerMigrationDirs []string `json:"-"`
 	// ReferenceTime overrides the UTC clock used for migration filename upper-bound validation in tests.
 	ReferenceTime time.Time `json:"-"`
+}
+
+type rawConfig struct {
+	MigrationSchemas         map[string]string       `json:"migrationSchemas"`
+	AllowedMigrationTables   []string                `json:"allowedMigrationTables"`
+	ForbiddenMigrationTables *[]string               `json:"forbiddenMigrationTables"`
+	Domains                  map[string]domainPolicy `json:"domains"`
 }
 
 type domainPolicy struct {
@@ -45,14 +58,17 @@ type domainPolicy struct {
 }
 
 func defaultDomainsConfig() Config {
-	return Config{Domains: map[string]domainPolicy{
-		"_template":     {Prefix: "template_"},
-		"agentsession":  {Tables: []string{"agent_sessions", "agent_session_commits", "llm_providers"}},
-		"iam":           {Prefix: "iam_"},
-		"notifications": {Prefix: "notif_"},
-		"webhook":       {Prefix: "wh_"},
-		"workspace":     {Prefix: "ws_"},
-	}}
+	return Config{
+		ForbiddenMigrationTables: []string{"pending_events"},
+		Domains: map[string]domainPolicy{
+			"iam":           {Prefix: "iam_"},
+			"workspace":     {Prefix: "ws_"},
+			"_template":     {Prefix: "template_"},
+			"agentsession":  {Tables: []string{"agent_sessions", "agent_session_commits", "agent_session_completion_intents", "llm_providers", "pending_events"}},
+			"notifications": {Prefix: "notif_"},
+			"webhook":       {Prefix: "wh_"},
+		},
+	}
 }
 
 func loadConfig(filename string) (Config, error) {
@@ -72,11 +88,15 @@ func loadConfig(filename string) (Config, error) {
 	}
 	defer func() { _ = file.Close() }()
 
-	var loaded Config
+	var loaded rawConfig
 	if err := json.UnmarshalRead(file, &loaded, json.RejectUnknownMembers(true)); err != nil {
 		return Config{}, fmt.Errorf("decode %q: %w", filename, err)
 	}
 	cfg.MigrationSchemas = loaded.MigrationSchemas
+	cfg.AllowedMigrationTables = normalizeTableList(loaded.AllowedMigrationTables)
+	if loaded.ForbiddenMigrationTables != nil {
+		cfg.ForbiddenMigrationTables = normalizeTableList(*loaded.ForbiddenMigrationTables)
+	}
 	maps.Copy(cfg.Domains, loaded.Domains)
 	if err := validateConfig(cfg); err != nil {
 		return Config{}, fmt.Errorf("validate %q: %w", filename, err)
@@ -85,10 +105,29 @@ func loadConfig(filename string) (Config, error) {
 }
 
 func validateConfig(cfg Config) error {
+	if err := validateMigrationTableLists(cfg); err != nil {
+		return err
+	}
 	if err := validateDomainTables(cfg); err != nil {
 		return err
 	}
 	return validateDomainMirrorReadTables(cfg)
+}
+
+func validateMigrationTableLists(cfg Config) error {
+	for _, rawTbl := range cfg.AllowedMigrationTables {
+		tbl := strings.ToLower(strings.TrimSpace(rawTbl))
+		if tbl == "" || strings.Contains(tbl, ".") {
+			return fmt.Errorf("allowedMigrationTables entry %q must be an unqualified table name", rawTbl)
+		}
+	}
+	for _, rawTbl := range cfg.ForbiddenMigrationTables {
+		tbl := strings.ToLower(strings.TrimSpace(rawTbl))
+		if tbl == "" || strings.Contains(tbl, ".") {
+			return fmt.Errorf("forbiddenMigrationTables entry %q must be an unqualified table name", rawTbl)
+		}
+	}
+	return nil
 }
 
 func validateDomainTables(cfg Config) error {
@@ -214,6 +253,22 @@ func (c Config) prefixTableOwner(schema, table string) (string, bool) {
 		}
 	}
 	return bestDomain, bestDomain != ""
+}
+
+func (c Config) isForbiddenMigrationTable(table string) bool {
+	norm := strings.ToLower(strings.TrimSpace(table))
+	if norm == "" {
+		return false
+	}
+	return slices.Contains(normalizeTableList(c.ForbiddenMigrationTables), norm)
+}
+
+func (c Config) isAllowedMigrationTable(table string) bool {
+	allowed := normalizeTableList(c.AllowedMigrationTables)
+	if len(allowed) == 0 {
+		return true
+	}
+	return slices.Contains(allowed, strings.ToLower(strings.TrimSpace(table)))
 }
 
 func (c Config) knownPublicTableOwner(table string) (string, bool) {

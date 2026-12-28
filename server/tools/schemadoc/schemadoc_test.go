@@ -246,6 +246,33 @@ END $$;
 	}
 }
 
+func TestSingleTargetWholeSchema(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTestFiles(t, dir, map[string]string{
+		"001_init.sql": `-- +goose Up
+CREATE TABLE public.pending_events (id INT);
+CREATE TABLE public.another_fixture (id INT);
+CREATE TABLE other.unrelated (id INT);
+`,
+	})
+	cfg, err := parseConfig(flag.NewFlagSet("schemadoc", flag.ContinueOnError), []string{
+		"-migrations", dir, "-schema", "public", "-prefix", "*", "-title", "Events", "-out", "events.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, err := Generate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(docs[0].Content)
+	if !strings.Contains(doc, "`public.*`") || !strings.Contains(doc, "### `public.pending_events`") ||
+		!strings.Contains(doc, "### `public.another_fixture`") || strings.Contains(doc, "unrelated") {
+		t.Errorf("expected all and only public tables:\n%s", doc)
+	}
+}
+
 func TestParseDefaultAndIncompleteTarget(t *testing.T) {
 	t.Parallel()
 	cfg, err := parseConfig(flag.NewFlagSet("schemadoc", flag.ContinueOnError), []string{"-check"})

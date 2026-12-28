@@ -85,7 +85,9 @@ type ConversationSummary struct {
 	UpdatedAt      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	TurnClock      int64                  `protobuf:"varint,5,opt,name=turn_clock,json=turnClock,proto3" json:"turn_clock,omitempty"`
 	// Logical activity, including queued work. Not a writer lease.
-	TurnOpen      bool `protobuf:"varint,6,opt,name=turn_open,json=turnOpen,proto3" json:"turn_open,omitempty"`
+	TurnOpen bool `protobuf:"varint,6,opt,name=turn_open,json=turnOpen,proto3" json:"turn_open,omitempty"`
+	// Parked with unsettled wait calls and no active turn.
+	Waiting       bool `protobuf:"varint,7,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -158,6 +160,13 @@ func (x *ConversationSummary) GetTurnClock() int64 {
 func (x *ConversationSummary) GetTurnOpen() bool {
 	if x != nil {
 		return x.TurnOpen
+	}
+	return false
+}
+
+func (x *ConversationSummary) GetWaiting() bool {
+	if x != nil {
+		return x.Waiting
 	}
 	return false
 }
@@ -1303,7 +1312,7 @@ const file_memoh_agentsession_v1_observe_proto_rawDesc = "" +
 	"\x18ListConversationsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x02 \x01(\tR\tpageToken\"\x8a\x02\n" +
+	"page_token\x18\x02 \x01(\tR\tpageToken\"\xa4\x02\n" +
 	"\x13ConversationSummary\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x18\n" +
 	"\apreview\x18\x02 \x01(\tR\apreview\x129\n" +
@@ -1313,7 +1322,8 @@ const file_memoh_agentsession_v1_observe_proto_rawDesc = "" +
 	"updated_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x1d\n" +
 	"\n" +
 	"turn_clock\x18\x05 \x01(\x03R\tturnClock\x12\x1b\n" +
-	"\tturn_open\x18\x06 \x01(\bR\bturnOpen\"\xad\x01\n" +
+	"\tturn_open\x18\x06 \x01(\bR\bturnOpen\x12\x18\n" +
+	"\awaiting\x18\a \x01(\bR\awaiting\"\xad\x01\n" +
 	"\x19ListConversationsResponse\x12@\n" +
 	"\x05items\x18\x01 \x03(\v2*.memoh.agentsession.v1.ConversationSummaryR\x05items\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12&\n" +

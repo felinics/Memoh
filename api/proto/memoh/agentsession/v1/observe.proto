@@ -23,6 +23,8 @@ message ConversationSummary {
   int64 turn_clock = 5;
   // Logical activity, including queued work. Not a writer lease.
   bool turn_open = 6;
+  // Parked with unsettled wait calls and no active turn.
+  bool waiting = 7;
 }
 
 message ListConversationsResponse {

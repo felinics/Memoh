@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"uuid"
 
@@ -48,12 +49,9 @@ func (s *Operator) StopTurn(ctx context.Context, tenant, actor uuid.UUID, conver
 	if err != nil {
 		return err
 	}
-	reason := domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}
-	if failure != nil {
-		if strings.TrimSpace(*failure) == "" || strings.ContainsRune(*failure, 0) {
-			return turncontrol.Invalid("failure_message", apperr.ViolationInvalidFormat, "expected a nonblank failure message without NUL")
-		}
-		reason.Kind, reason.Message = domain.FailureKindFailed, *failure
+	reason, err := parseStopReason(failure)
+	if err != nil {
+		return err
 	}
 	view, err := s.turns.Inspect(ctx, key)
 	if err != nil {
@@ -77,6 +75,63 @@ func (s *Operator) StopTurn(ctx context.Context, tenant, actor uuid.UUID, conver
 	return turncontrol.Wake(ctx, s.enqueue, key, domain.WakeupReasonStop)
 }
 
+// StopTurnTarget cancels or explicitly fails one parked or active turn identified by revision and turn clock.
+func (s *Operator) StopTurnTarget(ctx context.Context, tenant, actor uuid.UUID, conversation string, target op.TurnTarget, failure *string) error {
+	id, err := authorizedSessionID(ctx, tenant, actor, conversation)
+	if err != nil {
+		return err
+	}
+	if target.RevertClock < 0 {
+		return turncontrol.Invalid("target_turn.revert_clock", apperr.ViolationMinValue, "revert clock must be non-negative")
+	}
+	if target.TurnClock < 1 {
+		return turncontrol.Invalid("target_turn.turn_clock", apperr.ViolationMinValue, "turn clock must be positive")
+	}
+	reason, err := parseStopReason(failure)
+	if err != nil {
+		return err
+	}
+	if s == nil || s.turns == nil || s.enqueue == nil {
+		return coordinationUnavailable()
+	}
+	if err = s.requireStorage(); err != nil {
+		return err
+	}
+	key := store.TurnKey{TenantID: tenant, SessionID: id}
+	view, err := s.turns.Inspect(ctx, key)
+	if err != nil {
+		return controlError(err)
+	}
+	var auth store.TurnCancelAuth
+	if err = db.WithinTenantReadOpts(ctx, s.pool, tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+		var checkErr error
+		auth, checkErr = s.checkStopTurnTarget(ctx, r, key, target, view)
+		return checkErr
+	}); err != nil {
+		return controlError(err)
+	}
+	stopID := "target:" + strconv.FormatInt(target.RevertClock, 10) + ":" + strconv.FormatInt(target.TurnClock, 10)
+	if err = s.turns.CancelTurn(ctx, key, store.TurnTarget{
+		RevertClock: target.RevertClock,
+		TurnClock:   target.TurnClock,
+	}, auth, stopID, reason); err != nil {
+		return controlError(err)
+	}
+	return turncontrol.Wake(ctx, s.enqueue, key, domain.WakeupReasonStop)
+}
+
+func parseStopReason(failure *string) (domain.CompletedFailurePayload, error) {
+	reason := domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}
+	if failure == nil {
+		return reason, nil
+	}
+	if strings.TrimSpace(*failure) == "" || strings.ContainsRune(*failure, 0) {
+		return domain.CompletedFailurePayload{}, turncontrol.Invalid("failure_message", apperr.ViolationInvalidFormat, "expected a nonblank failure message without NUL")
+	}
+	reason.Kind, reason.Message = domain.FailureKindFailed, *failure
+	return reason, nil
+}
+
 func (s *Operator) checkStopTarget(ctx context.Context, r db.Reader, key store.TurnKey, view store.TurnSnapshot, id string) error {
 	current, err := s.store.GetSession(ctx, r, key.TenantID, key.SessionID)
 	if turncontrol.MissingSession(err) {
@@ -86,6 +141,88 @@ func (s *Operator) checkStopTarget(ctx context.Context, r db.Reader, key store.T
 		return err
 	}
 	return s.checkStopHead(ctx, r, current, view, id)
+}
+
+func (s *Operator) checkStopTurnTarget(ctx context.Context, r db.Reader, key store.TurnKey, target op.TurnTarget, view store.TurnSnapshot) (store.TurnCancelAuth, error) {
+	current, err := s.store.GetSession(ctx, r, key.TenantID, key.SessionID)
+	if turncontrol.MissingSession(err) {
+		return store.TurnCancelAuth{}, turncontrol.Conflict()
+	}
+	if err != nil {
+		return store.TurnCancelAuth{}, err
+	}
+	return s.checkStopTurnTargetHead(ctx, r, current, target, view)
+}
+
+func (s *Operator) checkStopTurnTargetHead(ctx context.Context, r db.Reader, current domain.Session, target op.TurnTarget, view store.TurnSnapshot) (store.TurnCancelAuth, error) {
+	if current.RevertClock != target.RevertClock {
+		return store.TurnCancelAuth{}, turncontrol.Conflict()
+	}
+	if current.TurnOpen {
+		return s.checkStopOpenTurnTarget(ctx, r, current, target, view)
+	}
+	return s.checkStopParkedTurnTarget(ctx, r, current, target, view)
+}
+
+func (s *Operator) checkStopOpenTurnTarget(ctx context.Context, r db.Reader, current domain.Session, target op.TurnTarget, view store.TurnSnapshot) (store.TurnCancelAuth, error) {
+	var auth store.TurnCancelAuth
+	if current.SystemOriginTurnClock != nil {
+		origin := *current.SystemOriginTurnClock
+		if origin <= 0 || origin > current.TurnClock || target.TurnClock < origin || target.TurnClock > current.TurnClock {
+			return store.TurnCancelAuth{}, turncontrol.Conflict()
+		}
+		auth = store.TurnCancelAuth{
+			ObservedCurrent:  view.MessageID,
+			TurnOpen:         true,
+			IsSystemTurn:     true,
+			OriginTurnClock:  origin,
+			CurrentTurnClock: current.TurnClock,
+		}
+	} else {
+		// Fail closed if an internal system execution lacks its persisted origin turn clock.
+		if view.Scope == store.ScopeSystem || store.IsInternalID(view.MessageID) || target.TurnClock != current.TurnClock {
+			return store.TurnCancelAuth{}, turncontrol.Conflict()
+		}
+		auth = store.TurnCancelAuth{
+			ObservedCurrent:  view.MessageID,
+			TurnOpen:         true,
+			IsSystemTurn:     false,
+			OriginTurnClock:  current.TurnClock,
+			CurrentTurnClock: current.TurnClock,
+		}
+	}
+	if len(view.Pending) != 0 {
+		return auth, nil
+	}
+	state, err := turncontrol.StateAtHeadLocked(ctx, s.store, r, current)
+	if err != nil {
+		return store.TurnCancelAuth{}, err
+	}
+	if turncontrol.Completed(state.AtSafePoint()) {
+		return store.TurnCancelAuth{}, turncontrol.Conflict()
+	}
+	return auth, nil
+}
+
+func (s *Operator) checkStopParkedTurnTarget(ctx context.Context, r db.Reader, current domain.Session, target op.TurnTarget, view store.TurnSnapshot) (store.TurnCancelAuth, error) {
+	if current.TurnClock != target.TurnClock {
+		return store.TurnCancelAuth{}, turncontrol.Conflict()
+	}
+	state, err := turncontrol.StateAtHeadLocked(ctx, s.store, r, current)
+	if err != nil {
+		return store.TurnCancelAuth{}, err
+	}
+	safe := state.AtSafePoint()
+	if safe.Stage != domain.StateStageAwaitPending || len(safe.PendingCalls) == 0 {
+		return store.TurnCancelAuth{}, turncontrol.Conflict()
+	}
+	return store.TurnCancelAuth{
+		ObservedCurrent:  view.MessageID,
+		TurnOpen:         false,
+		IsSystemTurn:     false,
+		OriginTurnClock:  current.TurnClock,
+		CurrentTurnClock: current.TurnClock,
+	}, nil
 }
 
 func (s *Operator) checkStopHead(ctx context.Context, r db.Reader, current domain.Session, view store.TurnSnapshot, id string) error {

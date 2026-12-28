@@ -120,8 +120,26 @@ func TestRecoveryCountsExecutedSteps(t *testing.T) {
 	}
 	var acc progressAccumulator
 	acc.consumeRecords(records)
-	if acc.streamRequests != 2 || acc.budgetCalls != 1 {
-		t.Fatalf("got %d generations, %d tools; want 2 generations and one executed tool", acc.streamRequests, acc.budgetCalls)
+	if acc.streamRequests != 2 || acc.budgetRequests != 2 || acc.budgetCalls != 1 {
+		t.Fatalf("same anchor: got stream=%d budget=%d tools=%d; want 2, 2, 1", acc.streamRequests, acc.budgetRequests, acc.budgetCalls)
+	}
+	// A later budget anchor (joined follow-up user message) resets budget counts
+	// without rewinding stream request indices across the same customer stream.
+	acc = progressAccumulator{streamAnchor: 1}
+	acc.consumeRecords(records[:4])
+	acc.consumeRecords([]domain.CommitRecord{{CommitIndex: 3, CommitType: domain.CommitTypeIndexEventSteer, Payload: domain.UserMessagePayload{}}})
+	acc.consumeRecords(records[4:])
+	if acc.streamRequests != 2 || acc.budgetRequests != 1 || acc.budgetCalls != 1 {
+		t.Fatalf("split anchors: got stream=%d budget=%d tools=%d; want 2, 1, 1", acc.streamRequests, acc.budgetRequests, acc.budgetCalls)
+	}
+	// System continuations without a customer stream restore budget counts only.
+	acc = progressAccumulator{}
+	acc.consumeRecords(records[4:])
+	if seq := acc.restoredStreamSequence(streamTailInfo{}); seq != 0 || acc.budgetRequests != 1 || acc.budgetCalls != 1 {
+		t.Fatalf("budget only: got stream=%d budget=%d tools=%d; want 0, 1, 1", seq, acc.budgetRequests, acc.budgetCalls)
+	}
+	if _, tools := groupExecutedSteps(records[5:7]); tools != 2 {
+		t.Fatalf("two calls in one settlement group must cost two steps, got %d", tools)
 	}
 }
 

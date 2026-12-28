@@ -38,6 +38,7 @@ type optionalCommitResult struct {
 }
 
 type fencedAppendPrep struct {
+	payloads             []domain.CommitPayload
 	encoded              encodedCommitBatch
 	requireNoOpenPending bool
 	toolInstanceIDs      []string
@@ -233,9 +234,10 @@ func (s *Store) appendOrdinaryGroupLocked(
 	ctx context.Context,
 	conn raw.DBTX,
 	params AppendCommitGroupParams,
-	headCommitIndex int64,
+	locked domain.Session,
 ) (AppendCommitGroupResult, error) {
 	tenantID, sessionID, inputs := params.TenantID, params.SessionID, params.Commits
+	headCommitIndex := locked.HeadCommitIndex
 	payloads, err := canonicalizeCommitPayloads(inputs)
 	if err != nil {
 		return AppendCommitGroupResult{}, err
@@ -259,22 +261,74 @@ func (s *Store) appendOrdinaryGroupLocked(
 		inputs = append(slices.Clip(inputs), CommitInput{
 			Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{}},
 		})
+		payloads = append(slices.Clip(payloads), domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{}})
+	}
+	priorCompleted, err := s.preparePriorCompletedForBatchLocked(ctx, conn, locked, payloads)
+	if err != nil {
+		return AppendCommitGroupResult{}, err
 	}
 	encoded, err := encodeCommitInputs(inputs)
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	return s.insertEncodedGroupLocked(ctx, conn, tenantID, sessionID, headCommitIndex+1, encoded, params.Now, params.CloseTurn)
+	res, err := s.insertEncodedGroupLocked(ctx, conn, tenantID, sessionID, headCommitIndex+1, encoded, params.Now, params.CloseTurn, resolveNextAwaitTimeoutUpdate(payloads))
+	if err != nil {
+		return AppendCommitGroupResult{}, err
+	}
+	return s.attachBatchCompletionIntentsLocked(ctx, conn, locked, priorCompleted, res, params.Now)
+}
+
+func (s *Store) preparePriorCompletedForBatchLocked(
+	ctx context.Context,
+	conn raw.DBTX,
+	locked domain.Session,
+	payloads []domain.CommitPayload,
+) (bool, error) {
+	if locked.CompletionSeq == 0 || !s.tracksCompletion(&locked) || !batchMayTransitionCompletion(payloads) {
+		return false, nil
+	}
+	_, prior, err := s.loadLockedProjection(ctx, conn, locked.TenantID, locked.ID, locked.HeadCommitIndex, completionSnapshotError)
+	return prior != nil, err
+}
+
+func (s *Store) attachBatchCompletionIntentsLocked(
+	ctx context.Context,
+	conn raw.DBTX,
+	locked domain.Session,
+	priorCompleted bool,
+	res AppendCommitGroupResult,
+	now time.Time,
+) (AppendCommitGroupResult, error) {
+	session := &locked
+	if !s.tracksCompletion(session) {
+		return res, nil
+	}
+	terminal, restart, compaction := classifyBatchCompletionTransition(res.Records)
+	reset := priorCompleted || session.CompletionResetPending
+	if terminal == nil && (!reset || !restart) {
+		return res, nil
+	}
+	// Maintenance compaction on a completed session does not start a new
+	// business cycle unless a disabled-period reset is still pending.
+	if terminal != nil && priorCompleted && !session.CompletionResetPending && !restart && compaction && terminal.CommitType == domain.CommitTypeCompletedSuccess {
+		return res, nil
+	}
+	intents, err := s.writeCompletionLocked(ctx, conn, session, reset, terminal, resolveTimestamp(now))
+	if err != nil {
+		return AppendCommitGroupResult{}, err
+	}
+	res.CompletionIntents = intents
+	return res, nil
 }
 
 func (s *Store) insertTrustedGroupLocked(
 	ctx context.Context,
 	conn raw.DBTX,
-	tenantID uuid.UUID,
-	sessionID public.SessionID,
+	locked domain.Session,
 	commitIndex int64,
 	inputs []CommitInput,
 	rawNow time.Time,
+	emitCompletionIntents bool,
 ) (AppendCommitGroupResult, error) {
 	payloads, err := canonicalizeCommitPayloads(inputs)
 	if err != nil {
@@ -283,11 +337,25 @@ func (s *Store) insertTrustedGroupLocked(
 	if err = domain.ValidateCommitGroup(payloads); err != nil {
 		return AppendCommitGroupResult{}, mapBatchValidationError(err)
 	}
+	var priorCompleted bool
+	if emitCompletionIntents {
+		priorCompleted, err = s.preparePriorCompletedForBatchLocked(ctx, conn, locked, payloads)
+		if err != nil {
+			return AppendCommitGroupResult{}, err
+		}
+	}
 	encoded, err := encodeCommitInputs(inputs)
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	return s.insertEncodedGroupLocked(ctx, conn, tenantID, sessionID, commitIndex, encoded, rawNow, false)
+	res, err := s.insertEncodedGroupLocked(ctx, conn, locked.TenantID, locked.ID, commitIndex, encoded, rawNow, false, resolveNextAwaitTimeoutUpdate(payloads))
+	if err != nil {
+		return AppendCommitGroupResult{}, err
+	}
+	if emitCompletionIntents {
+		return s.attachBatchCompletionIntentsLocked(ctx, conn, locked, priorCompleted, res, rawNow)
+	}
+	return res, nil
 }
 
 func canonicalizeCommitPayloads(inputs []CommitInput) ([]domain.CommitPayload, error) {
@@ -467,23 +535,28 @@ func (s *Store) tryAppendCommitGroupFenced(
 	}
 	nextIndex := *params.ExpectedHeadIndex + 1
 	now := resolveTimestamp(params.Now)
+	projection := resolveNextAwaitTimeoutUpdate(prep.payloads)
+	transition := batchMayTransitionCompletion(prep.payloads)
 	rows, err := s.q.AppendCommitGroupFenced(ctx, conn, sqlcgen.AppendCommitGroupFencedParams{
-		CommitIndex:          nextIndex,
-		Now:                  now,
-		CloseTurn:            params.CloseTurn,
-		TenantID:             params.TenantID,
-		AgentSessionID:       params.SessionID.UUID(),
-		RevertClock:          params.Fence.RevertClock,
-		TurnClock:            params.Fence.TurnClock,
-		LeaseTokenHash:       s.leaseTokenHash,
-		ExpectedCommitSeq:    *params.ExpectedCommitSeq,
-		RequireNoOpenPending: prep.requireNoOpenPending,
-		ToolInstanceIds:      prep.toolInstanceIDs,
-		Ids:                  prep.encoded.ids,
-		PartIndices:          prep.encoded.partIndices,
-		CommitTypes:          prep.encoded.commitTypes,
-		Payloads:             prep.encoded.payloads,
-		SourceEventIds:       prep.encoded.sourceEventIDs,
+		RequireInitialCompletion: transition && !s.completionIntentsEnabled,
+		UpdateNextAwaitTimeout:   projection.update,
+		NextAwaitTimeoutAt:       projection.deadline,
+		CommitIndex:              nextIndex,
+		Now:                      now,
+		CloseTurn:                params.CloseTurn,
+		TenantID:                 params.TenantID,
+		AgentSessionID:           params.SessionID.UUID(),
+		RevertClock:              params.Fence.RevertClock,
+		TurnClock:                params.Fence.TurnClock,
+		LeaseTokenHash:           s.leaseTokenHash,
+		ExpectedCommitSeq:        *params.ExpectedCommitSeq,
+		RequireNoOpenPending:     prep.requireNoOpenPending,
+		ToolInstanceIds:          prep.toolInstanceIDs,
+		Ids:                      prep.encoded.ids,
+		PartIndices:              prep.encoded.partIndices,
+		CommitTypes:              prep.encoded.commitTypes,
+		Payloads:                 prep.encoded.payloads,
+		SourceEventIds:           prep.encoded.sourceEventIDs,
 	})
 	if err != nil {
 		if isPGCode(err, pgerrcode.UniqueViolation, pgerrcode.SerializationFailure) {
@@ -498,13 +571,46 @@ func (s *Store) tryAppendCommitGroupFenced(
 	if err != nil {
 		return AppendCommitGroupResult{}, false, err
 	}
-	return AppendCommitGroupResult{CommitIndex: nextIndex, Records: records}, true, nil
+	res := AppendCommitGroupResult{CommitIndex: nextIndex, Records: records}
+	if !transition || !s.completionIntentsEnabled {
+		return res, true, nil
+	}
+	res, err = s.attachFencedCompletionIntents(ctx, conn, params, prep.payloads, res, now)
+	return res, true, err
+}
+
+func (s *Store) attachFencedCompletionIntents(
+	ctx context.Context, conn raw.DBTX, params AppendCommitGroupParams,
+	payloads []domain.CommitPayload, res AppendCommitGroupResult, now time.Time,
+) (AppendCommitGroupResult, error) {
+	// The fenced UPDATE owns the row until commit. Read completion metadata
+	// under that lock, projecting the prior state only through the old head.
+	row, err := s.q.GetSessionBaseline(ctx, conn, sqlcgen.GetSessionBaselineParams{TenantID: params.TenantID, ID: params.SessionID.UUID()})
+	if err != nil {
+		return AppendCommitGroupResult{}, wrapStoreErr(ctx, err, "failed to load completion watermark")
+	}
+	locked := domain.Session{
+		TenantID: params.TenantID, ID: params.SessionID, RevertClock: row.RevertClock,
+		CompletionSeq: row.CompletionSeq, CompletionResetPending: row.CompletionResetPending,
+		HeadCommitIndex: *params.ExpectedHeadIndex,
+	}
+	prior, err := s.preparePriorCompletedForBatchLocked(ctx, conn, locked, payloads)
+	if err != nil {
+		return AppendCommitGroupResult{}, err
+	}
+	return s.attachBatchCompletionIntentsLocked(ctx, conn, locked, prior, res, now)
 }
 
 func prepareFencedAppend(params AppendCommitGroupParams) (fencedAppendPrep, bool, error) {
 	payloads, err := canonicalizeCommitPayloads(params.Commits)
 	if err != nil {
 		return fencedAppendPrep{}, false, err
+	}
+	// Relative deadlines must be anchored to the database clock after locking.
+	for _, payload := range payloads {
+		if snap, ok := payload.(domain.PendingToolsSnapshotPayload); ok && slices.ContainsFunc(snap.Calls, domain.PendingToolCall.IsAwaitCall) {
+			return fencedAppendPrep{}, false, nil
+		}
 	}
 	requireNoOpenPending := false
 	needReset, err := domain.ValidateAndNormalizeCommitBatch(payloads, func() ([]domain.PendingToolCall, error) {
@@ -526,6 +632,7 @@ func prepareFencedAppend(params AppendCommitGroupParams) (fencedAppendPrep, bool
 		toolInstanceIDs = []string{}
 	}
 	return fencedAppendPrep{
+		payloads:             payloads,
 		encoded:              encoded,
 		requireNoOpenPending: requireNoOpenPending,
 		toolInstanceIDs:      toolInstanceIDs,
@@ -609,7 +716,8 @@ func (s *Store) canSettlePendingToolsFenced(params SettlePendingToolsParams) boo
 		params.ExpectedHeadIndex != nil &&
 		params.ExpectedCommitSeq != nil &&
 		*params.ExpectedCommitSeq > 0 &&
-		len(params.ExpectedPendingCalls) > 0
+		len(params.ExpectedPendingCalls) > 0 &&
+		!slices.ContainsFunc(params.ExpectedPendingCalls, domain.PendingToolCall.IsAwaitCall)
 }
 
 func decodeExistingSessionAdmissionRow(row sqlcgen.GetExistingSessionAdmissionRow) (ExistingSessionAdmission, error) {
@@ -681,6 +789,7 @@ func (s *Store) insertEncodedGroupLocked(
 	encoded encodedCommitBatch,
 	rawNow time.Time,
 	closeTurn bool,
+	projection awaitProjection,
 ) (AppendCommitGroupResult, error) {
 	now := resolveTimestamp(rawNow)
 	err := s.q.InsertCommitGroup(ctx, conn, sqlcgen.InsertCommitGroupParams{
@@ -700,7 +809,7 @@ func (s *Store) insertEncodedGroupLocked(
 		}
 		return AppendCommitGroupResult{}, wrapStoreErr(ctx, err, "failed to append commit group")
 	}
-	if err = s.finalizeCommitGroupLocked(ctx, conn, tenantID, sessionID, now, closeTurn); err != nil {
+	if err = s.finalizeCommitGroupLocked(ctx, conn, tenantID, sessionID, now, closeTurn, projection); err != nil {
 		return AppendCommitGroupResult{}, err
 	}
 	records, err := buildCommittedRecords(tenantID, sessionID, commitIndex, encoded, now)
@@ -749,6 +858,7 @@ func (s *Store) finalizeCommitGroupLocked(
 	sessionID public.SessionID,
 	now time.Time,
 	closeTurn bool,
+	projection awaitProjection,
 ) error {
 	switch {
 	case closeTurn:
@@ -759,7 +869,7 @@ func (s *Store) finalizeCommitGroupLocked(
 		}); err != nil {
 			return wrapStoreErr(ctx, err, "failed to close agent session turn")
 		}
-	case s.leaseTokenHash != "":
+	case s.leaseTokenHash != "" && !projection.update:
 		// Leased turns bump updated_at on turn open and turn close; intermediate commits
 		// only touch the non-indexed commit_seq so HOT updates apply.
 		if err := s.q.BumpSessionCommitSeq(ctx, conn, sqlcgen.BumpSessionCommitSeqParams{
@@ -770,9 +880,11 @@ func (s *Store) finalizeCommitGroupLocked(
 		}
 	default:
 		if err := s.q.RecordSessionCommit(ctx, conn, sqlcgen.RecordSessionCommitParams{
-			TenantID: tenantID,
-			ID:       sessionID.UUID(),
-			Now:      now,
+			TenantID:               tenantID,
+			ID:                     sessionID.UUID(),
+			Now:                    now,
+			UpdateNextAwaitTimeout: projection.update,
+			NextAwaitTimeoutAt:     projection.deadline,
 		}); err != nil {
 			return wrapStoreErr(ctx, err, "failed to record session commit")
 		}
@@ -1774,31 +1886,68 @@ func trimLeadingSentinel[R any](rows []R, limit int32) ([]R, bool) {
 }
 
 func sessionFromModel(m sqlcgen.AgentSession, headCommitIndex, mainTrackCommitIndex int64) domain.Session {
+	var nextAwait *time.Time
+	if m.NextAwaitTimeoutAt != nil && !m.NextAwaitTimeoutAt.IsZero() {
+		utc := m.NextAwaitTimeoutAt.UTC()
+		nextAwait = &utc
+	}
 	return domain.Session{
-		ID:                   public.SessionIDFromUUID(m.ID),
-		TenantID:             m.TenantID,
-		RevertClock:          m.RevertClock,
-		TurnClock:            m.TurnClock,
-		TurnOpen:             m.TurnOpen,
-		HeadCommitIndex:      headCommitIndex,
-		MainTrackCommitIndex: mainTrackCommitIndex,
-		CommitSeq:            m.CommitSeq,
-		CreatedAt:            m.CreatedAt.UTC(),
-		UpdatedAt:            m.UpdatedAt.UTC(),
+		ID:                     public.SessionIDFromUUID(m.ID),
+		TenantID:               m.TenantID,
+		RevertClock:            m.RevertClock,
+		TurnClock:              m.TurnClock,
+		TurnOpen:               m.TurnOpen,
+		HeadCommitIndex:        headCommitIndex,
+		MainTrackCommitIndex:   mainTrackCommitIndex,
+		NextAwaitTimeoutAt:     nextAwait,
+		SystemOriginTurnClock:  cloneInt64Ptr(m.SystemOriginTurnClock),
+		CommitSeq:              m.CommitSeq,
+		CompletionSeq:          m.CompletionSeq,
+		CompletionResetPending: m.CompletionResetPending,
+		CreatedAt:              m.CreatedAt.UTC(),
+		UpdatedAt:              m.UpdatedAt.UTC(),
 	}
 }
 
 func sessionFromGetRow(row sqlcgen.GetSessionRow) domain.Session {
 	return sessionFromModel(sqlcgen.AgentSession{
-		ID:          row.ID,
-		TenantID:    row.TenantID,
-		RevertClock: row.RevertClock,
-		TurnClock:   row.TurnClock,
-		TurnOpen:    row.TurnOpen,
-		CommitSeq:   row.CommitSeq,
-		CreatedAt:   row.CreatedAt,
-		UpdatedAt:   row.UpdatedAt,
+		ID:                     row.ID,
+		TenantID:               row.TenantID,
+		RevertClock:            row.RevertClock,
+		TurnClock:              row.TurnClock,
+		TurnOpen:               row.TurnOpen,
+		NextAwaitTimeoutAt:     row.NextAwaitTimeoutAt,
+		SystemOriginTurnClock:  row.SystemOriginTurnClock,
+		CommitSeq:              row.CommitSeq,
+		CompletionSeq:          row.CompletionSeq,
+		CompletionResetPending: row.CompletionResetPending,
+		CreatedAt:              row.CreatedAt,
+		UpdatedAt:              row.UpdatedAt,
 	}, row.HeadCommitIndex, row.MainTrackCommitIndex)
+}
+
+func validateTurnOpenMode(mode TurnOpenMode) error {
+	switch mode {
+	case TurnOpenModeUser, TurnOpenModeSystemStart, TurnOpenModeSystemTakeover:
+		return nil
+	default:
+		return invalidField("turn_open_mode", apperr.ViolationInvalidEnum, "unknown turn_open_mode")
+	}
+}
+
+func cloneInt64Ptr(v *int64) *int64 {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func commitTypesToStrings(types []domain.CommitType) []string {

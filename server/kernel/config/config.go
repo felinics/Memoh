@@ -32,26 +32,26 @@ type Validator interface {
 // (ErrorUnused), and runs Validate().
 // Double underscore "__" separates nested sections so snake_case field names stay intact.
 func Load[T Validator](defaults T, yamlPaths []string, envPrefix string) (T, error) {
+	return loadConfig(defaults, yamlPaths, envPrefix, nil)
+}
+
+// LoadTopLevelKeys behaves like Load while restricting decoding to the listed top-level keys.
+// Unknown keys inside the selected sections are still rejected strictly via ErrorUnused,
+// allowing narrow maintenance subcommands to read a shared deployment YAML without requiring
+// unrelated runtime sections.
+func LoadTopLevelKeys[T Validator](defaults T, yamlPaths []string, envPrefix string, allowedTopKeys ...string) (T, error) {
+	return loadConfig(defaults, yamlPaths, envPrefix, allowedTopKeys)
+}
+
+func loadConfig[T Validator](defaults T, yamlPaths []string, envPrefix string, allowedTopKeys []string) (T, error) {
 	var zero T
-	k := koanf.New(".")
-
-	for _, p := range yamlPaths {
-		trimmed := strings.TrimSpace(p)
-		if trimmed == "" {
-			continue
-		}
-		if err := k.Load(file.Provider(trimmed), yaml.Parser()); err != nil {
-			return zero, fmt.Errorf("config: load yaml %q: %w", trimmed, err)
-		}
+	k, envKeys, err := loadRawSources(yamlPaths, envPrefix)
+	if err != nil {
+		return zero, err
 	}
-
-	var envKeys map[string]struct{}
-	if envPrefix != "" {
-		var err error
-		envKeys, err = loadEnvAndFiles(k, envPrefix)
-		if err != nil {
-			return zero, err
-		}
+	source, err := filterTopLevelKeys(k, allowedTopKeys)
+	if err != nil {
+		return zero, err
 	}
 
 	out := defaults
@@ -67,11 +67,11 @@ func Load[T Validator](defaults T, yamlPaths []string, envPrefix string) (T, err
 			mapstructure.TextUnmarshallerHookFunc(),
 		),
 	}
-	if err := k.UnmarshalWithConf("", &out, koanf.UnmarshalConf{
+	if err := source.UnmarshalWithConf("", &out, koanf.UnmarshalConf{
 		Tag:           tagJSON,
 		DecoderConfig: decCfg,
 	}); err != nil {
-		if _, isDecodeErr := errors.AsType[*mapstructure.DecodeError](err); isDecodeErr && hasUnusedK8sServiceLinkEnv[T](envKeys) {
+		if len(allowedTopKeys) == 0 && isUnusedK8sDecodeErr[T](err, envKeys) {
 			return zero, fmt.Errorf("config: decode: %w (hint: set enableServiceLinks: false on Kubernetes Pods so auto-injected %s* service variables do not collide with config keys)", err, envPrefix)
 		}
 		return zero, fmt.Errorf("config: decode: %w", err)
@@ -81,6 +81,49 @@ func Load[T Validator](defaults T, yamlPaths []string, envPrefix string) (T, err
 		return zero, fmt.Errorf("config: validate: %w", err)
 	}
 	return out, nil
+}
+
+func loadRawSources(yamlPaths []string, envPrefix string) (*koanf.Koanf, map[string]struct{}, error) {
+	k := koanf.New(".")
+	for _, p := range yamlPaths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		if err := k.Load(file.Provider(trimmed), yaml.Parser()); err != nil {
+			return nil, nil, fmt.Errorf("config: load yaml %q: %w", trimmed, err)
+		}
+	}
+	if envPrefix == "" {
+		return k, nil, nil
+	}
+	envKeys, err := loadEnvAndFiles(k, envPrefix)
+	if err != nil {
+		return nil, nil, err
+	}
+	return k, envKeys, nil
+}
+
+func filterTopLevelKeys(k *koanf.Koanf, allowedTopKeys []string) (*koanf.Koanf, error) {
+	if len(allowedTopKeys) == 0 {
+		return k, nil
+	}
+	filtered := koanf.New(".")
+	for _, key := range allowedTopKeys {
+		trimmed := strings.TrimSpace(key)
+		if trimmed == "" || !k.Exists(trimmed) {
+			continue
+		}
+		if err := filtered.Set(trimmed, k.Get(trimmed)); err != nil {
+			return nil, fmt.Errorf("config: select %q: %w", trimmed, err)
+		}
+	}
+	return filtered, nil
+}
+
+func isUnusedK8sDecodeErr[T any](err error, envKeys map[string]struct{}) bool {
+	_, isDecodeErr := errors.AsType[*mapstructure.DecodeError](err)
+	return isDecodeErr && hasUnusedK8sServiceLinkEnv[T](envKeys)
 }
 
 func loadEnvAndFiles(k *koanf.Koanf, prefix string) (map[string]struct{}, error) {

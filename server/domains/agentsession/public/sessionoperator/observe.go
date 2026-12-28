@@ -20,6 +20,8 @@ type ConversationSummary struct {
 	TurnClock int64
 	// TurnOpen reports an open turn or active work known to the queue.
 	TurnOpen bool
+	// Waiting reports a parked conversation with unsettled wait calls and no active turn.
+	Waiting bool
 }
 
 // HistoryHead identifies one immutable prefix within a history revision.

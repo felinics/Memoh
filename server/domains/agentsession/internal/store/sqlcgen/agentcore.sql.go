@@ -12,30 +12,64 @@ import (
 	"uuid"
 )
 
+const ackCompletionIntent = `-- name: AckCompletionIntent :execrows
+DELETE FROM public.agent_session_completion_intents
+WHERE tenant_id = $1
+  AND session_id = $2
+  AND seq = $3
+`
+
+type AckCompletionIntentParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+	Seq       int64
+}
+
+func (q *Queries) AckCompletionIntent(ctx context.Context, db DBTX, arg AckCompletionIntentParams) (int64, error) {
+	result, err := db.Exec(ctx, ackCompletionIntent, arg.TenantID, arg.SessionID, arg.Seq)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const advanceTurn = `-- name: AdvanceTurn :one
 UPDATE public.agent_sessions AS s
 SET turn_clock = s.turn_clock + 1,
     turn_open = true,
     lease_token_hash = $1,
     commit_seq = s.commit_seq + $2::bigint,
-    updated_at = $3
-WHERE s.tenant_id = $4
-  AND s.id = $5
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
+    next_await_timeout_at = CASE
+        WHEN $3::timestamptz IS NULL THEN NULL
+        ELSE LEAST(s.next_await_timeout_at, clock_timestamp(), $3::timestamptz)
+    END,
+    system_origin_turn_clock = CASE $4::text
+        WHEN 'system_start' THEN s.turn_clock
+        WHEN 'system_takeover' THEN s.system_origin_turn_clock
+        ELSE NULL
+    END,
+    updated_at = $5
+WHERE s.tenant_id = $6
+  AND s.id = $7
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
 `
 
 type AdvanceTurnParams struct {
-	LeaseTokenHash string
-	CommitSeqDelta int64
-	Now            time.Time
-	TenantID       uuid.UUID
-	ID             uuid.UUID
+	LeaseTokenHash     string
+	CommitSeqDelta     int64
+	NextAwaitTimeoutAt *time.Time
+	TurnOpenMode       string
+	Now                time.Time
+	TenantID           uuid.UUID
+	ID                 uuid.UUID
 }
 
 func (q *Queries) AdvanceTurn(ctx context.Context, db DBTX, arg AdvanceTurnParams) (AgentSession, error) {
 	row := db.QueryRow(ctx, advanceTurn,
 		arg.LeaseTokenHash,
 		arg.CommitSeqDelta,
+		arg.NextAwaitTimeoutAt,
+		arg.TurnOpenMode,
 		arg.Now,
 		arg.TenantID,
 		arg.ID,
@@ -53,6 +87,10 @@ func (q *Queries) AdvanceTurn(ctx context.Context, db DBTX, arg AdvanceTurnParam
 		&i.ActorID,
 		&i.ConversationID,
 		&i.CommitSeq,
+		&i.NextAwaitTimeoutAt,
+		&i.SystemOriginTurnClock,
+		&i.CompletionSeq,
+		&i.CompletionResetPending,
 	)
 	return i, err
 }
@@ -61,6 +99,12 @@ const appendCommitGroupFenced = `-- name: AppendCommitGroupFenced :execrows
 WITH updated_session AS (
     UPDATE public.agent_sessions AS s
     SET commit_seq = s.commit_seq + 1,
+        system_origin_turn_clock = CASE WHEN $3::boolean THEN NULL ELSE s.system_origin_turn_clock END,
+        next_await_timeout_at = CASE
+            WHEN $3::boolean THEN NULL
+            WHEN $4::boolean THEN $5::timestamptz
+            ELSE s.next_await_timeout_at
+        END,
         turn_open = CASE WHEN $3::boolean THEN false ELSE s.turn_open END,
         lease_token_hash = CASE
             WHEN $3::boolean THEN ''
@@ -70,15 +114,16 @@ WITH updated_session AS (
             WHEN $3::boolean THEN $2
             ELSE s.updated_at
         END
-    WHERE s.tenant_id = $4
-      AND s.id = $5
-      AND s.revert_clock = $6
-      AND s.turn_clock = $7
+    WHERE s.tenant_id = $6
+      AND s.id = $7
+      AND s.revert_clock = $8
+      AND s.turn_clock = $9
       AND s.turn_open = true
-      AND s.lease_token_hash = $8
-      AND s.commit_seq = $9
+      AND s.lease_token_hash = $10
+      AND s.commit_seq = $11
+      AND (NOT $12::boolean OR s.completion_seq = 0)
       AND (
-          NOT $10::boolean
+          NOT $13::boolean
           OR COALESCE((
               SELECT jsonb_array_length(c.payload -> 'calls')
               FROM public.agent_session_commits AS c
@@ -92,24 +137,24 @@ WITH updated_session AS (
       AND NOT EXISTS (
           SELECT 1
           FROM public.agent_session_commits AS c
-          WHERE cardinality($11::text[]) > 0
-            AND c.tenant_id = $4
-            AND c.agent_session_id = $5
+          WHERE cardinality($14::text[]) > 0
+            AND c.tenant_id = $6
+            AND c.agent_session_id = $7
             AND c.commit_type IN ('Work.CompletedTool', 'Snapshot.PendingTools')
             AND jsonb_path_query_array(
                 CASE c.commit_type WHEN 'Work.CompletedTool' THEN c.payload -> 'call' ELSE c.payload -> 'calls' END,
                 '$[*].instance_id'
-            ) ?| $11::text[]
+            ) ?| $14::text[]
       )
     RETURNING s.tenant_id, s.id
 ),
 batch AS (
     SELECT
-        unnest($12::uuid[]) AS id,
-        unnest($13::int[]) AS part_index,
-        unnest($14::text[]) AS commit_type,
-        unnest($15::text[]) AS payload,
-        unnest($16::text[]) AS source_event_id
+        unnest($15::uuid[]) AS id,
+        unnest($16::int[]) AS part_index,
+        unnest($17::text[]) AS commit_type,
+        unnest($18::text[]) AS payload,
+        unnest($19::text[]) AS source_event_id
 )
 INSERT INTO public.agent_session_commits (
     id,
@@ -137,22 +182,25 @@ CROSS JOIN batch AS b
 `
 
 type AppendCommitGroupFencedParams struct {
-	CommitIndex          int64
-	Now                  time.Time
-	CloseTurn            bool
-	TenantID             uuid.UUID
-	AgentSessionID       uuid.UUID
-	RevertClock          int64
-	TurnClock            int64
-	LeaseTokenHash       string
-	ExpectedCommitSeq    int64
-	RequireNoOpenPending bool
-	ToolInstanceIds      []string
-	Ids                  []uuid.UUID
-	PartIndices          []int32
-	CommitTypes          []string
-	Payloads             []string
-	SourceEventIds       []string
+	CommitIndex              int64
+	Now                      time.Time
+	CloseTurn                bool
+	UpdateNextAwaitTimeout   bool
+	NextAwaitTimeoutAt       *time.Time
+	TenantID                 uuid.UUID
+	AgentSessionID           uuid.UUID
+	RevertClock              int64
+	TurnClock                int64
+	LeaseTokenHash           string
+	ExpectedCommitSeq        int64
+	RequireInitialCompletion bool
+	RequireNoOpenPending     bool
+	ToolInstanceIds          []string
+	Ids                      []uuid.UUID
+	PartIndices              []int32
+	CommitTypes              []string
+	Payloads                 []string
+	SourceEventIds           []string
 }
 
 func (q *Queries) AppendCommitGroupFenced(ctx context.Context, db DBTX, arg AppendCommitGroupFencedParams) (int64, error) {
@@ -160,12 +208,15 @@ func (q *Queries) AppendCommitGroupFenced(ctx context.Context, db DBTX, arg Appe
 		arg.CommitIndex,
 		arg.Now,
 		arg.CloseTurn,
+		arg.UpdateNextAwaitTimeout,
+		arg.NextAwaitTimeoutAt,
 		arg.TenantID,
 		arg.AgentSessionID,
 		arg.RevertClock,
 		arg.TurnClock,
 		arg.LeaseTokenHash,
 		arg.ExpectedCommitSeq,
+		arg.RequireInitialCompletion,
 		arg.RequireNoOpenPending,
 		arg.ToolInstanceIds,
 		arg.Ids,
@@ -184,10 +235,12 @@ const bumpRevertClock = `-- name: BumpRevertClock :one
 UPDATE public.agent_sessions
 SET revert_clock = revert_clock + 1,
     commit_seq = commit_seq + 1,
+    next_await_timeout_at = NULL,
+    system_origin_turn_clock = NULL,
     updated_at = $1
 WHERE tenant_id = $2
   AND id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
 `
 
 type BumpRevertClockParams struct {
@@ -211,6 +264,10 @@ func (q *Queries) BumpRevertClock(ctx context.Context, db DBTX, arg BumpRevertCl
 		&i.ActorID,
 		&i.ConversationID,
 		&i.CommitSeq,
+		&i.NextAwaitTimeoutAt,
+		&i.SystemOriginTurnClock,
+		&i.CompletionSeq,
+		&i.CompletionResetPending,
 	)
 	return i, err
 }
@@ -232,12 +289,33 @@ func (q *Queries) BumpSessionCommitSeq(ctx context.Context, db DBTX, arg BumpSes
 	return err
 }
 
+const canReadAwaitsAsOwner = `-- name: CanReadAwaitsAsOwner :one
+SELECT NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles
+    WHERE rolname IN ('role_system_ro', 'role_worker', 'role_app_tenant', 'role_migrator', 'role_admin_ro', 'role_admin_rw')
+) AND (
+    SELECT count(*) = 3 FROM pg_catalog.pg_class
+    WHERE oid IN ('public.agent_sessions'::regclass, 'public.agent_session_commits'::regclass,
+                  'public.agent_session_completion_intents'::regclass)
+      AND relowner = current_user::regrole AND relrowsecurity AND relforcerowsecurity
+      AND NOT pg_catalog.row_security_active(oid)
+) AS allowed
+`
+
+// A table owner subject to FORCE RLS cannot certify an empty cross-tenant scan.
+func (q *Queries) CanReadAwaitsAsOwner(ctx context.Context, db DBTX) (*bool, error) {
+	row := db.QueryRow(ctx, canReadAwaitsAsOwner)
+	var allowed *bool
+	err := row.Scan(&allowed)
+	return allowed, err
+}
+
 const claimSessionLease = `-- name: ClaimSessionLease :one
 UPDATE public.agent_sessions AS s
 SET lease_token_hash = $1
 WHERE s.tenant_id = $2
   AND s.id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
 `
 
 type ClaimSessionLeaseParams struct {
@@ -261,8 +339,32 @@ func (q *Queries) ClaimSessionLease(ctx context.Context, db DBTX, arg ClaimSessi
 		&i.ActorID,
 		&i.ConversationID,
 		&i.CommitSeq,
+		&i.NextAwaitTimeoutAt,
+		&i.SystemOriginTurnClock,
+		&i.CompletionSeq,
+		&i.CompletionResetPending,
 	)
 	return i, err
+}
+
+const clearSessionCompletionResetPending = `-- name: ClearSessionCompletionResetPending :exec
+UPDATE public.agent_sessions
+SET completion_reset_pending = false,
+    updated_at = $1
+WHERE tenant_id = $2
+  AND id = $3
+  AND completion_reset_pending
+`
+
+type ClearSessionCompletionResetPendingParams struct {
+	Now      time.Time
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) ClearSessionCompletionResetPending(ctx context.Context, db DBTX, arg ClearSessionCompletionResetPendingParams) error {
+	_, err := db.Exec(ctx, clearSessionCompletionResetPending, arg.Now, arg.TenantID, arg.ID)
+	return err
 }
 
 const countCommitsInRangeAll = `-- name: CountCommitsInRangeAll :one
@@ -324,6 +426,18 @@ func (q *Queries) CountCommitsInRangeByTypes(ctx context.Context, db DBTX, arg C
 	return column_1, err
 }
 
+const countPendingCompletionIntents = `-- name: CountPendingCompletionIntents :one
+SELECT COUNT(*)::bigint AS pending_count
+FROM public.agent_session_completion_intents
+`
+
+func (q *Queries) CountPendingCompletionIntents(ctx context.Context, db DBTX) (int64, error) {
+	row := db.QueryRow(ctx, countPendingCompletionIntents)
+	var pending_count int64
+	err := row.Scan(&pending_count)
+	return pending_count, err
+}
+
 const createSession = `-- name: CreateSession :one
 INSERT INTO public.agent_sessions (
     id,
@@ -349,7 +463,7 @@ VALUES (
     $8,
     $8
 )
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
 `
 
 type CreateSessionParams struct {
@@ -387,6 +501,10 @@ func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionP
 		&i.ActorID,
 		&i.ConversationID,
 		&i.CommitSeq,
+		&i.NextAwaitTimeoutAt,
+		&i.SystemOriginTurnClock,
+		&i.CompletionSeq,
+		&i.CompletionResetPending,
 	)
 	return i, err
 }
@@ -419,7 +537,7 @@ WITH created AS (
         $8,
         $8
     )
-    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
+    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
 ),
 batch AS (
     SELECT
@@ -454,7 +572,7 @@ inserted_commits AS (
     FROM created AS c
     CROSS JOIN batch AS b
 )
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
 FROM created
 `
 
@@ -475,17 +593,21 @@ type CreateSessionWithInitialCommitsParams struct {
 }
 
 type CreateSessionWithInitialCommitsRow struct {
-	ID             uuid.UUID
-	TenantID       uuid.UUID
-	RevertClock    int64
-	TurnClock      int64
-	TurnOpen       bool
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	LeaseTokenHash string
-	ActorID        *uuid.UUID
-	ConversationID *uuid.UUID
-	CommitSeq      int64
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	RevertClock            int64
+	TurnClock              int64
+	TurnOpen               bool
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	LeaseTokenHash         string
+	ActorID                *uuid.UUID
+	ConversationID         *uuid.UUID
+	CommitSeq              int64
+	NextAwaitTimeoutAt     *time.Time
+	SystemOriginTurnClock  *int64
+	CompletionSeq          int64
+	CompletionResetPending bool
 }
 
 func (q *Queries) CreateSessionWithInitialCommits(ctx context.Context, db DBTX, arg CreateSessionWithInitialCommitsParams) (CreateSessionWithInitialCommitsRow, error) {
@@ -517,6 +639,10 @@ func (q *Queries) CreateSessionWithInitialCommits(ctx context.Context, db DBTX, 
 		&i.ActorID,
 		&i.ConversationID,
 		&i.CommitSeq,
+		&i.NextAwaitTimeoutAt,
+		&i.SystemOriginTurnClock,
+		&i.CompletionSeq,
+		&i.CompletionResetPending,
 	)
 	return i, err
 }
@@ -566,6 +692,46 @@ func (q *Queries) FindInput(ctx context.Context, db DBTX, arg FindInputParams) (
 		&i.Payload,
 		&i.SourceEventID,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getAheadCompletionWatermark = `-- name: GetAheadCompletionWatermark :one
+WITH req AS (
+    SELECT
+        unnest($1::uuid[]) AS tenant_id,
+        unnest($2::uuid[]) AS session_id,
+        unnest($3::bigint[]) AS applied_seq
+)
+SELECT req.tenant_id::uuid AS tenant_id, req.session_id::uuid AS session_id,
+       req.applied_seq::bigint AS applied_seq, COALESCE(s.completion_seq, 0)::bigint AS primary_seq
+FROM req
+LEFT JOIN public.agent_sessions AS s ON s.tenant_id = req.tenant_id AND s.id = req.session_id
+WHERE s.id IS NULL OR s.completion_seq < req.applied_seq
+LIMIT 1
+`
+
+type GetAheadCompletionWatermarkParams struct {
+	TenantIds   []uuid.UUID
+	SessionIds  []uuid.UUID
+	AppliedSeqs []int64
+}
+
+type GetAheadCompletionWatermarkRow struct {
+	TenantID   uuid.UUID
+	SessionID  uuid.UUID
+	AppliedSeq int64
+	PrimarySeq int64
+}
+
+func (q *Queries) GetAheadCompletionWatermark(ctx context.Context, db DBTX, arg GetAheadCompletionWatermarkParams) (GetAheadCompletionWatermarkRow, error) {
+	row := db.QueryRow(ctx, getAheadCompletionWatermark, arg.TenantIds, arg.SessionIds, arg.AppliedSeqs)
+	var i GetAheadCompletionWatermarkRow
+	err := row.Scan(
+		&i.TenantID,
+		&i.SessionID,
+		&i.AppliedSeq,
+		&i.PrimarySeq,
 	)
 	return i, err
 }
@@ -653,6 +819,42 @@ func (q *Queries) GetCommitsBySourceEventIDs(ctx context.Context, db DBTX, arg G
 		return nil, err
 	}
 	return items, nil
+}
+
+const getEarliestCompletionIntent = `-- name: GetEarliestCompletionIntent :one
+SELECT
+    tenant_id,
+    session_id,
+    seq,
+    operation,
+    source_event_id,
+    immutable_result,
+    created_at
+FROM public.agent_session_completion_intents
+WHERE tenant_id = $1
+  AND session_id = $2
+ORDER BY seq ASC
+LIMIT 1
+`
+
+type GetEarliestCompletionIntentParams struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+}
+
+func (q *Queries) GetEarliestCompletionIntent(ctx context.Context, db DBTX, arg GetEarliestCompletionIntentParams) (AgentSessionCompletionIntent, error) {
+	row := db.QueryRow(ctx, getEarliestCompletionIntent, arg.TenantID, arg.SessionID)
+	var i AgentSessionCompletionIntent
+	err := row.Scan(
+		&i.TenantID,
+		&i.SessionID,
+		&i.Seq,
+		&i.Operation,
+		&i.SourceEventID,
+		&i.ImmutableResult,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const getExistingSessionAdmission = `-- name: GetExistingSessionAdmission :one
@@ -916,6 +1118,10 @@ SELECT
     s.commit_seq,
     s.created_at,
     s.updated_at,
+    s.next_await_timeout_at,
+    s.system_origin_turn_clock,
+    s.completion_seq,
+    s.completion_reset_pending,
     COALESCE((
         SELECT c.commit_index
         FROM public.agent_session_commits AS c
@@ -945,16 +1151,20 @@ type GetSessionParams struct {
 }
 
 type GetSessionRow struct {
-	ID                   uuid.UUID
-	TenantID             uuid.UUID
-	RevertClock          int64
-	TurnClock            int64
-	TurnOpen             bool
-	CommitSeq            int64
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-	HeadCommitIndex      int64
-	MainTrackCommitIndex int64
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	RevertClock            int64
+	TurnClock              int64
+	TurnOpen               bool
+	CommitSeq              int64
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	NextAwaitTimeoutAt     *time.Time
+	SystemOriginTurnClock  *int64
+	CompletionSeq          int64
+	CompletionResetPending bool
+	HeadCommitIndex        int64
+	MainTrackCommitIndex   int64
 }
 
 func (q *Queries) GetSession(ctx context.Context, db DBTX, arg GetSessionParams) (GetSessionRow, error) {
@@ -969,6 +1179,10 @@ func (q *Queries) GetSession(ctx context.Context, db DBTX, arg GetSessionParams)
 		&i.CommitSeq,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.NextAwaitTimeoutAt,
+		&i.SystemOriginTurnClock,
+		&i.CompletionSeq,
+		&i.CompletionResetPending,
 		&i.HeadCommitIndex,
 		&i.MainTrackCommitIndex,
 	)
@@ -976,7 +1190,7 @@ func (q *Queries) GetSession(ctx context.Context, db DBTX, arg GetSessionParams)
 }
 
 const getSessionBaseline = `-- name: GetSessionBaseline :one
-SELECT revert_clock, turn_clock, turn_open, lease_token_hash, commit_seq
+SELECT revert_clock, turn_clock, turn_open, lease_token_hash, commit_seq, system_origin_turn_clock, completion_seq, completion_reset_pending
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND id = $2
@@ -988,11 +1202,14 @@ type GetSessionBaselineParams struct {
 }
 
 type GetSessionBaselineRow struct {
-	RevertClock    int64
-	TurnClock      int64
-	TurnOpen       bool
-	LeaseTokenHash string
-	CommitSeq      int64
+	RevertClock            int64
+	TurnClock              int64
+	TurnOpen               bool
+	LeaseTokenHash         string
+	CommitSeq              int64
+	SystemOriginTurnClock  *int64
+	CompletionSeq          int64
+	CompletionResetPending bool
 }
 
 func (q *Queries) GetSessionBaseline(ctx context.Context, db DBTX, arg GetSessionBaselineParams) (GetSessionBaselineRow, error) {
@@ -1004,6 +1221,9 @@ func (q *Queries) GetSessionBaseline(ctx context.Context, db DBTX, arg GetSessio
 		&i.TurnOpen,
 		&i.LeaseTokenHash,
 		&i.CommitSeq,
+		&i.SystemOriginTurnClock,
+		&i.CompletionSeq,
+		&i.CompletionResetPending,
 	)
 	return i, err
 }
@@ -1886,6 +2106,20 @@ func (q *Queries) GetTurnSnapshot(ctx context.Context, db DBTX, arg GetTurnSnaps
 	return items, nil
 }
 
+const hasPendingCompletionIntents = `-- name: HasPendingCompletionIntents :one
+SELECT EXISTS (
+    SELECT 1
+    FROM public.agent_session_completion_intents
+) AS has_pending
+`
+
+func (q *Queries) HasPendingCompletionIntents(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, hasPendingCompletionIntents)
+	var has_pending bool
+	err := row.Scan(&has_pending)
+	return has_pending, err
+}
+
 const hasToolInstanceIDs = `-- name: HasToolInstanceIDs :one
 SELECT EXISTS (
     SELECT 1
@@ -1911,6 +2145,29 @@ func (q *Queries) HasToolInstanceIDs(ctx context.Context, db DBTX, arg HasToolIn
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const incrementSessionCompletionSeq = `-- name: IncrementSessionCompletionSeq :one
+UPDATE public.agent_sessions
+SET completion_seq = completion_seq + 1,
+    completion_reset_pending = false,
+    updated_at = $1
+WHERE tenant_id = $2
+  AND id = $3
+RETURNING completion_seq
+`
+
+type IncrementSessionCompletionSeqParams struct {
+	Now      time.Time
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) IncrementSessionCompletionSeq(ctx context.Context, db DBTX, arg IncrementSessionCompletionSeqParams) (int64, error) {
+	row := db.QueryRow(ctx, incrementSessionCompletionSeq, arg.Now, arg.TenantID, arg.ID)
+	var completion_seq int64
+	err := row.Scan(&completion_seq)
+	return completion_seq, err
 }
 
 const insertCommitGroup = `-- name: InsertCommitGroup :exec
@@ -1973,6 +2230,59 @@ func (q *Queries) InsertCommitGroup(ctx context.Context, db DBTX, arg InsertComm
 	return err
 }
 
+const insertCompletionIntent = `-- name: InsertCompletionIntent :one
+INSERT INTO public.agent_session_completion_intents (
+    tenant_id,
+    session_id,
+    seq,
+    operation,
+    source_event_id,
+    immutable_result,
+    created_at
+)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5::text,
+    $6::jsonb,
+    statement_timestamp()
+)
+RETURNING tenant_id, session_id, seq, operation, source_event_id, immutable_result, created_at
+`
+
+type InsertCompletionIntentParams struct {
+	TenantID        uuid.UUID
+	SessionID       uuid.UUID
+	Seq             int64
+	Operation       string
+	SourceEventID   *string
+	ImmutableResult []byte
+}
+
+func (q *Queries) InsertCompletionIntent(ctx context.Context, db DBTX, arg InsertCompletionIntentParams) (AgentSessionCompletionIntent, error) {
+	row := db.QueryRow(ctx, insertCompletionIntent,
+		arg.TenantID,
+		arg.SessionID,
+		arg.Seq,
+		arg.Operation,
+		arg.SourceEventID,
+		arg.ImmutableResult,
+	)
+	var i AgentSessionCompletionIntent
+	err := row.Scan(
+		&i.TenantID,
+		&i.SessionID,
+		&i.Seq,
+		&i.Operation,
+		&i.SourceEventID,
+		&i.ImmutableResult,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const lastCommitIndexInRange = `-- name: LastCommitIndexInRange :one
 SELECT c.commit_index
 FROM public.agent_session_commits AS c
@@ -2004,6 +2314,100 @@ func (q *Queries) LastCommitIndexInRange(ctx context.Context, db DBTX, arg LastC
 	var commit_index int64
 	err := row.Scan(&commit_index)
 	return commit_index, err
+}
+
+const listAckedCompletionWatermarksAfter = `-- name: ListAckedCompletionWatermarksAfter :many
+SELECT
+    s.tenant_id,
+    s.id,
+    COALESCE((
+        SELECT MIN(i.seq) - 1
+        FROM public.agent_session_completion_intents AS i
+        WHERE i.tenant_id = s.tenant_id
+          AND i.session_id = s.id
+    ), s.completion_seq)::bigint AS min_acked_seq
+FROM public.agent_sessions AS s
+WHERE s.completion_seq > 0
+  AND (s.tenant_id, s.id) > (
+      $1::uuid,
+      $2::uuid
+  )
+ORDER BY s.tenant_id ASC, s.id ASC
+LIMIT $3
+`
+
+type ListAckedCompletionWatermarksAfterParams struct {
+	AfterTenantID uuid.UUID
+	AfterID       uuid.UUID
+	PageLimit     int32
+}
+
+type ListAckedCompletionWatermarksAfterRow struct {
+	TenantID    uuid.UUID
+	ID          uuid.UUID
+	MinAckedSeq int64
+}
+
+func (q *Queries) ListAckedCompletionWatermarksAfter(ctx context.Context, db DBTX, arg ListAckedCompletionWatermarksAfterParams) ([]ListAckedCompletionWatermarksAfterRow, error) {
+	rows, err := db.Query(ctx, listAckedCompletionWatermarksAfter, arg.AfterTenantID, arg.AfterID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAckedCompletionWatermarksAfterRow{}
+	for rows.Next() {
+		var i ListAckedCompletionWatermarksAfterRow
+		if err := rows.Scan(&i.TenantID, &i.ID, &i.MinAckedSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAckedCompletionWatermarksFirst = `-- name: ListAckedCompletionWatermarksFirst :many
+SELECT
+    s.tenant_id,
+    s.id,
+    COALESCE((
+        SELECT MIN(i.seq) - 1
+        FROM public.agent_session_completion_intents AS i
+        WHERE i.tenant_id = s.tenant_id
+          AND i.session_id = s.id
+    ), s.completion_seq)::bigint AS min_acked_seq
+FROM public.agent_sessions AS s
+WHERE s.completion_seq > 0
+ORDER BY s.tenant_id ASC, s.id ASC
+LIMIT $1
+`
+
+type ListAckedCompletionWatermarksFirstRow struct {
+	TenantID    uuid.UUID
+	ID          uuid.UUID
+	MinAckedSeq int64
+}
+
+func (q *Queries) ListAckedCompletionWatermarksFirst(ctx context.Context, db DBTX, pageLimit int32) ([]ListAckedCompletionWatermarksFirstRow, error) {
+	rows, err := db.Query(ctx, listAckedCompletionWatermarksFirst, pageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAckedCompletionWatermarksFirstRow{}
+	for rows.Next() {
+		var i ListAckedCompletionWatermarksFirstRow
+		if err := rows.Scan(&i.TenantID, &i.ID, &i.MinAckedSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listChatWorkInPosSpan = `-- name: ListChatWorkInPosSpan :many
@@ -2529,6 +2933,398 @@ func (q *Queries) ListCommitsInRangeAll(ctx context.Context, db DBTX, arg ListCo
 			&i.CommitType,
 			&i.Payload,
 			&i.SourceEventID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenTurnSessionsAfter = `-- name: ListOpenTurnSessionsAfter :many
+SELECT
+    tenant_id,
+    id
+FROM public.agent_sessions
+WHERE turn_open = true
+  AND (tenant_id, id) > (
+      $1::uuid,
+      $2::uuid
+  )
+ORDER BY tenant_id ASC, id ASC
+LIMIT $3
+`
+
+type ListOpenTurnSessionsAfterParams struct {
+	AfterTenantID uuid.UUID
+	AfterID       uuid.UUID
+	PageLimit     int32
+}
+
+type ListOpenTurnSessionsAfterRow struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) ListOpenTurnSessionsAfter(ctx context.Context, db DBTX, arg ListOpenTurnSessionsAfterParams) ([]ListOpenTurnSessionsAfterRow, error) {
+	rows, err := db.Query(ctx, listOpenTurnSessionsAfter, arg.AfterTenantID, arg.AfterID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenTurnSessionsAfterRow{}
+	for rows.Next() {
+		var i ListOpenTurnSessionsAfterRow
+		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenTurnSessionsFirst = `-- name: ListOpenTurnSessionsFirst :many
+SELECT
+    tenant_id,
+    id
+FROM public.agent_sessions
+WHERE turn_open = true
+ORDER BY tenant_id ASC, id ASC
+LIMIT $1
+`
+
+type ListOpenTurnSessionsFirstRow struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) ListOpenTurnSessionsFirst(ctx context.Context, db DBTX, pageLimit int32) ([]ListOpenTurnSessionsFirstRow, error) {
+	rows, err := db.Query(ctx, listOpenTurnSessionsFirst, pageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenTurnSessionsFirstRow{}
+	for rows.Next() {
+		var i ListOpenTurnSessionsFirstRow
+		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOverdueAwaitSessionsAfter = `-- name: ListOverdueAwaitSessionsAfter :many
+SELECT
+    tenant_id,
+    id,
+    next_await_timeout_at
+FROM public.agent_sessions
+WHERE next_await_timeout_at IS NOT NULL
+  AND next_await_timeout_at <= $1::timestamptz
+  AND (next_await_timeout_at, tenant_id, id) > (
+      $2::timestamptz,
+      $3::uuid,
+      $4::uuid
+  )
+ORDER BY next_await_timeout_at ASC, tenant_id ASC, id ASC
+LIMIT $5
+`
+
+type ListOverdueAwaitSessionsAfterParams struct {
+	Cutoff                  time.Time
+	AfterNextAwaitTimeoutAt time.Time
+	AfterTenantID           uuid.UUID
+	AfterID                 uuid.UUID
+	PageLimit               int32
+}
+
+type ListOverdueAwaitSessionsAfterRow struct {
+	TenantID           uuid.UUID
+	ID                 uuid.UUID
+	NextAwaitTimeoutAt *time.Time
+}
+
+func (q *Queries) ListOverdueAwaitSessionsAfter(ctx context.Context, db DBTX, arg ListOverdueAwaitSessionsAfterParams) ([]ListOverdueAwaitSessionsAfterRow, error) {
+	rows, err := db.Query(ctx, listOverdueAwaitSessionsAfter,
+		arg.Cutoff,
+		arg.AfterNextAwaitTimeoutAt,
+		arg.AfterTenantID,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOverdueAwaitSessionsAfterRow{}
+	for rows.Next() {
+		var i ListOverdueAwaitSessionsAfterRow
+		if err := rows.Scan(&i.TenantID, &i.ID, &i.NextAwaitTimeoutAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOverdueAwaitSessionsFirst = `-- name: ListOverdueAwaitSessionsFirst :many
+SELECT
+    tenant_id,
+    id,
+    next_await_timeout_at
+FROM public.agent_sessions
+WHERE next_await_timeout_at IS NOT NULL
+  AND next_await_timeout_at <= $1::timestamptz
+ORDER BY next_await_timeout_at ASC, tenant_id ASC, id ASC
+LIMIT $2
+`
+
+type ListOverdueAwaitSessionsFirstParams struct {
+	Cutoff    time.Time
+	PageLimit int32
+}
+
+type ListOverdueAwaitSessionsFirstRow struct {
+	TenantID           uuid.UUID
+	ID                 uuid.UUID
+	NextAwaitTimeoutAt *time.Time
+}
+
+func (q *Queries) ListOverdueAwaitSessionsFirst(ctx context.Context, db DBTX, arg ListOverdueAwaitSessionsFirstParams) ([]ListOverdueAwaitSessionsFirstRow, error) {
+	rows, err := db.Query(ctx, listOverdueAwaitSessionsFirst, arg.Cutoff, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOverdueAwaitSessionsFirstRow{}
+	for rows.Next() {
+		var i ListOverdueAwaitSessionsFirstRow
+		if err := rows.Scan(&i.TenantID, &i.ID, &i.NextAwaitTimeoutAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listParkedAwaitSessionsAfter = `-- name: ListParkedAwaitSessionsAfter :many
+SELECT
+    tenant_id,
+    id,
+    next_await_timeout_at
+FROM public.agent_sessions
+WHERE next_await_timeout_at IS NOT NULL
+  AND (next_await_timeout_at, tenant_id, id) > (
+      $1::timestamptz,
+      $2::uuid,
+      $3::uuid
+  )
+ORDER BY next_await_timeout_at ASC, tenant_id ASC, id ASC
+LIMIT $4
+`
+
+type ListParkedAwaitSessionsAfterParams struct {
+	AfterNextAwaitTimeoutAt time.Time
+	AfterTenantID           uuid.UUID
+	AfterID                 uuid.UUID
+	PageLimit               int32
+}
+
+type ListParkedAwaitSessionsAfterRow struct {
+	TenantID           uuid.UUID
+	ID                 uuid.UUID
+	NextAwaitTimeoutAt *time.Time
+}
+
+func (q *Queries) ListParkedAwaitSessionsAfter(ctx context.Context, db DBTX, arg ListParkedAwaitSessionsAfterParams) ([]ListParkedAwaitSessionsAfterRow, error) {
+	rows, err := db.Query(ctx, listParkedAwaitSessionsAfter,
+		arg.AfterNextAwaitTimeoutAt,
+		arg.AfterTenantID,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListParkedAwaitSessionsAfterRow{}
+	for rows.Next() {
+		var i ListParkedAwaitSessionsAfterRow
+		if err := rows.Scan(&i.TenantID, &i.ID, &i.NextAwaitTimeoutAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listParkedAwaitSessionsFirst = `-- name: ListParkedAwaitSessionsFirst :many
+SELECT
+    tenant_id,
+    id,
+    next_await_timeout_at
+FROM public.agent_sessions
+WHERE next_await_timeout_at IS NOT NULL
+ORDER BY next_await_timeout_at ASC, tenant_id ASC, id ASC
+LIMIT $1
+`
+
+type ListParkedAwaitSessionsFirstRow struct {
+	TenantID           uuid.UUID
+	ID                 uuid.UUID
+	NextAwaitTimeoutAt *time.Time
+}
+
+func (q *Queries) ListParkedAwaitSessionsFirst(ctx context.Context, db DBTX, pageLimit int32) ([]ListParkedAwaitSessionsFirstRow, error) {
+	rows, err := db.Query(ctx, listParkedAwaitSessionsFirst, pageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListParkedAwaitSessionsFirstRow{}
+	for rows.Next() {
+		var i ListParkedAwaitSessionsFirstRow
+		if err := rows.Scan(&i.TenantID, &i.ID, &i.NextAwaitTimeoutAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingCompletionIntentsAfter = `-- name: ListPendingCompletionIntentsAfter :many
+SELECT
+    tenant_id,
+    session_id,
+    seq,
+    operation,
+    created_at
+FROM public.agent_session_completion_intents
+WHERE created_at <= $1::timestamptz
+  AND (created_at, tenant_id, session_id, seq) > (
+      $2::timestamptz,
+      $3::uuid,
+      $4::uuid,
+      $5::bigint
+  )
+ORDER BY created_at ASC, tenant_id ASC, session_id ASC, seq ASC
+LIMIT $6
+`
+
+type ListPendingCompletionIntentsAfterParams struct {
+	Cutoff         time.Time
+	AfterCreatedAt time.Time
+	AfterTenantID  uuid.UUID
+	AfterSessionID uuid.UUID
+	AfterSeq       int64
+	PageLimit      int32
+}
+
+type ListPendingCompletionIntentsAfterRow struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+	Seq       int64
+	Operation string
+	CreatedAt time.Time
+}
+
+func (q *Queries) ListPendingCompletionIntentsAfter(ctx context.Context, db DBTX, arg ListPendingCompletionIntentsAfterParams) ([]ListPendingCompletionIntentsAfterRow, error) {
+	rows, err := db.Query(ctx, listPendingCompletionIntentsAfter,
+		arg.Cutoff,
+		arg.AfterCreatedAt,
+		arg.AfterTenantID,
+		arg.AfterSessionID,
+		arg.AfterSeq,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingCompletionIntentsAfterRow{}
+	for rows.Next() {
+		var i ListPendingCompletionIntentsAfterRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.SessionID,
+			&i.Seq,
+			&i.Operation,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingCompletionIntentsFirst = `-- name: ListPendingCompletionIntentsFirst :many
+SELECT
+    tenant_id,
+    session_id,
+    seq,
+    operation,
+    created_at
+FROM public.agent_session_completion_intents
+WHERE created_at <= $1::timestamptz
+ORDER BY created_at ASC, tenant_id ASC, session_id ASC, seq ASC
+LIMIT $2
+`
+
+type ListPendingCompletionIntentsFirstParams struct {
+	Cutoff    time.Time
+	PageLimit int32
+}
+
+type ListPendingCompletionIntentsFirstRow struct {
+	TenantID  uuid.UUID
+	SessionID uuid.UUID
+	Seq       int64
+	Operation string
+	CreatedAt time.Time
+}
+
+func (q *Queries) ListPendingCompletionIntentsFirst(ctx context.Context, db DBTX, arg ListPendingCompletionIntentsFirstParams) ([]ListPendingCompletionIntentsFirstRow, error) {
+	rows, err := db.Query(ctx, listPendingCompletionIntentsFirst, arg.Cutoff, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingCompletionIntentsFirstRow{}
+	for rows.Next() {
+		var i ListPendingCompletionIntentsFirstRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.SessionID,
+			&i.Seq,
+			&i.Operation,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -3072,7 +3868,11 @@ SELECT
     s.lease_token_hash,
     s.actor_id,
     s.conversation_id,
-    s.commit_seq
+    s.commit_seq,
+    s.next_await_timeout_at,
+    s.system_origin_turn_clock,
+    s.completion_seq,
+    s.completion_reset_pending
 FROM public.agent_sessions AS s
 WHERE s.tenant_id = $1
   AND s.id = $2
@@ -3099,26 +3899,65 @@ func (q *Queries) LockSessionForWrite(ctx context.Context, db DBTX, arg LockSess
 		&i.ActorID,
 		&i.ConversationID,
 		&i.CommitSeq,
+		&i.NextAwaitTimeoutAt,
+		&i.SystemOriginTurnClock,
+		&i.CompletionSeq,
+		&i.CompletionResetPending,
 	)
 	return i, err
 }
 
-const recordSessionCommit = `-- name: RecordSessionCommit :exec
+const markSessionCompletionResetPending = `-- name: MarkSessionCompletionResetPending :exec
 UPDATE public.agent_sessions
-SET commit_seq = commit_seq + 1,
+SET completion_reset_pending = true,
     updated_at = $1
 WHERE tenant_id = $2
   AND id = $3
+  AND completion_seq > 0
+  AND NOT completion_reset_pending
 `
 
-type RecordSessionCommitParams struct {
+type MarkSessionCompletionResetPendingParams struct {
 	Now      time.Time
 	TenantID uuid.UUID
 	ID       uuid.UUID
 }
 
+func (q *Queries) MarkSessionCompletionResetPending(ctx context.Context, db DBTX, arg MarkSessionCompletionResetPendingParams) error {
+	_, err := db.Exec(ctx, markSessionCompletionResetPending, arg.Now, arg.TenantID, arg.ID)
+	return err
+}
+
+const recordSessionCommit = `-- name: RecordSessionCommit :exec
+UPDATE public.agent_sessions
+SET commit_seq = commit_seq + 1,
+    updated_at = $1,
+    next_await_timeout_at = CASE
+        WHEN NOT $2::boolean THEN next_await_timeout_at
+        WHEN $3::timestamptz IS NULL THEN NULL
+        WHEN turn_open THEN LEAST(next_await_timeout_at, clock_timestamp(), $3::timestamptz)
+        ELSE $3::timestamptz
+    END
+WHERE tenant_id = $4
+  AND id = $5
+`
+
+type RecordSessionCommitParams struct {
+	Now                    time.Time
+	UpdateNextAwaitTimeout bool
+	NextAwaitTimeoutAt     *time.Time
+	TenantID               uuid.UUID
+	ID                     uuid.UUID
+}
+
 func (q *Queries) RecordSessionCommit(ctx context.Context, db DBTX, arg RecordSessionCommitParams) error {
-	_, err := db.Exec(ctx, recordSessionCommit, arg.Now, arg.TenantID, arg.ID)
+	_, err := db.Exec(ctx, recordSessionCommit,
+		arg.Now,
+		arg.UpdateNextAwaitTimeout,
+		arg.NextAwaitTimeoutAt,
+		arg.TenantID,
+		arg.ID,
+	)
 	return err
 }
 
@@ -3211,20 +4050,28 @@ UPDATE public.agent_sessions AS s
 SET turn_open = false,
     lease_token_hash = '',
     commit_seq = s.commit_seq + 1,
-    updated_at = $1
-WHERE s.tenant_id = $2
-  AND s.id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq
+    next_await_timeout_at = $1::timestamptz,
+    system_origin_turn_clock = NULL,
+    updated_at = $2
+WHERE s.tenant_id = $3
+  AND s.id = $4
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending
 `
 
 type StopTurnParams struct {
-	Now      time.Time
-	TenantID uuid.UUID
-	ID       uuid.UUID
+	NextAwaitTimeoutAt *time.Time
+	Now                time.Time
+	TenantID           uuid.UUID
+	ID                 uuid.UUID
 }
 
 func (q *Queries) StopTurn(ctx context.Context, db DBTX, arg StopTurnParams) (AgentSession, error) {
-	row := db.QueryRow(ctx, stopTurn, arg.Now, arg.TenantID, arg.ID)
+	row := db.QueryRow(ctx, stopTurn,
+		arg.NextAwaitTimeoutAt,
+		arg.Now,
+		arg.TenantID,
+		arg.ID,
+	)
 	var i AgentSession
 	err := row.Scan(
 		&i.ID,
@@ -3238,6 +4085,10 @@ func (q *Queries) StopTurn(ctx context.Context, db DBTX, arg StopTurnParams) (Ag
 		&i.ActorID,
 		&i.ConversationID,
 		&i.CommitSeq,
+		&i.NextAwaitTimeoutAt,
+		&i.SystemOriginTurnClock,
+		&i.CompletionSeq,
+		&i.CompletionResetPending,
 	)
 	return i, err
 }

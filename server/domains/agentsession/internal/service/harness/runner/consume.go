@@ -55,6 +55,9 @@ func (t *turn) consume(ctx context.Context, machine domain.AgentStateMachine, c 
 		return t.discardInvalid(ctx, c)
 	}
 	if isSystem {
+		if in.System.RecoveryResume == nil {
+			return t.consumeSystemControl(ctx, c, *in.System, state)
+		}
 		if err := t.applyRecoveryResumeControl(ctx, machine, *in.System.RecoveryResume, state); err != nil {
 			return handoff{err}
 		}
@@ -91,6 +94,31 @@ func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, 
 	}
 	t.activeCompact = store.CancelCommand{}
 	return nil
+}
+
+func (t *turn) consumeSystemControl(ctx context.Context, c store.TurnControl, ctrl turncontrol.SystemControl, state domain.AgentState) error {
+	decisions, err := t.resolveSystemAwaits(ctx, state, ctrl)
+	if err != nil {
+		if !retryableWaitControl(err) || t.turns == nil {
+			return handoff{err}
+		}
+		return t.removeEntry(ctx, c, func(entry store.TurnControl) error {
+			_, deferErr := t.turns.DeferSystemControl(ctx, t.lease, store.DeferSystemControlParams{
+				Control: entry, ExpectedCurrent: t.messageID, RetryTimer: errors.Is(err, errAwaitNotDue),
+			})
+			return deferErr
+		})
+	}
+	if len(decisions) == 0 {
+		return t.consumeReceipt(ctx, c, "")
+	}
+	if err := t.settleActiveAwaits(ctx, state.PendingCalls, decisions); err != nil {
+		return err
+	}
+	if err := t.consumeReceipt(ctx, c, ""); err != nil {
+		return err
+	}
+	return t.notifyProgress(ctx)
 }
 
 func (t *turn) discardInvalid(ctx context.Context, c store.TurnControl) error {
@@ -140,6 +168,11 @@ func (t *turn) confirmEntry(ctx context.Context, c store.TurnControl, write func
 	}
 }
 
+func (b openBaseline) matches(ctrl turncontrol.RecoveryResumeControl) bool {
+	return ctrl.RevertClock == b.RevertClock && ctrl.InterruptedTurnClock == b.TurnClock &&
+		ctrl.MainTrackCommitIndex == b.MainTrackCommitIndex
+}
+
 func (t *turn) applyRecoveryResumeControl(
 	ctx context.Context,
 	machine domain.AgentStateMachine,
@@ -151,9 +184,7 @@ func (t *turn) applyRecoveryResumeControl(
 	}
 	// Validate against both the pre-BeginTurn baseline and the live PostgreSQL
 	// MainTrackCommitIndex so an already-recovered or advanced turn never double-resumes.
-	if ctrl.RevertClock != t.baseline.RevertClock ||
-		ctrl.InterruptedTurnClock != t.baseline.TurnClock ||
-		ctrl.MainTrackCommitIndex != t.baseline.MainTrackCommitIndex {
+	if !t.baseline.matches(ctrl) {
 		return nil
 	}
 	if t.pool != nil {
@@ -191,8 +222,9 @@ func (t *turn) applyControl(ctx context.Context, c store.TurnControl, in turncon
 		if err != nil {
 			return controlOutcome{}, err
 		}
+		t.deleteWaitListeners(ctx, settledAwaits...)
 		if err := t.emitInterruptedAwaits(ctx, settledAwaits, commitIndex); err != nil {
-			return controlOutcome{}, err
+			return controlOutcome{}, handoff{err}
 		}
 		return controlOutcome{join: true, resetBudget: true, clearsRecovery: true}, nil
 	}
@@ -212,19 +244,17 @@ func (t *turn) applyControl(ctx context.Context, c store.TurnControl, in turncon
 }
 
 func settlesIndependently(code string, join bool, state domain.AgentState) bool {
-	return code != "" || !join && turncontrol.Completed(state)
+	return code != "" || !join && (turncontrol.Completed(state) || isParkableAwaitState(state))
 }
 
+// The client stream marks interruption as an error. Model replay uses the
+// structured user_input outcome from the atomic settlement instead.
 func (t *turn) emitInterruptedAwaits(ctx context.Context, calls []domain.PendingToolCall, commitIndex int64) error {
-	if len(calls) == 0 {
-		return nil
-	}
-	reqIdx := t.toolRequestIndex()
 	for _, call := range calls {
-		visible := turnview.VisibleCall(call)
-		visible.ResultJSON = `"Await interrupted by new user message."`
-		visible.IsError = true
-		if err := t.emit(ctx, op.Event{RequestIndex: reqIdx, CommitIndex: commitIndex, Content: visible}); err != nil {
+		visible := turnview.VisibleSettledCall(call, domain.ToolResult{
+			IsError: true, Output: []byte(`"Await interrupted by new user message."`),
+		})
+		if err := t.emit(ctx, op.Event{RequestIndex: t.toolRequestIndex(), CommitIndex: commitIndex, Content: visible}); err != nil {
 			return err
 		}
 	}
@@ -300,15 +330,8 @@ func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, cmd turnco
 		}
 		return false, nil
 	}
-	var headBefore int64
-	if err = t.pool.WithinTenantRead(ctx, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
-		current, readErr := t.store.GetSession(ctx, r, t.session.TenantID, t.session.ID)
-		if readErr != nil {
-			return readErr
-		}
-		headBefore = current.HeadCommitIndex
-		return nil
-	}); err != nil {
+	headBefore, err := t.readHeadCommitIndex(ctx)
+	if err != nil {
 		return false, err
 	}
 	machine, err := t.machine(domain.ControlSourceID(c.MessageID), c.Raw)

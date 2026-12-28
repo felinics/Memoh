@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -98,15 +99,7 @@ func RegisterPeriodicTicker(reg *Registry, spec TickerSpec) {
 	if !reg.claimPeriodicIDLocked(id, queueName, spec.Timeout, "") {
 		return
 	}
-	ensurePeriodicDispatcherLocked(
-		reg,
-		&reg.tickerWired,
-		periodicTickerJobKind,
-		"periodic ticker",
-		&tickerDispatcherWorker{reg: reg},
-		reg.tickerRunners,
-		func(a periodicTickerJobArgs) (string, *time.Time) { return a.TickerID, a.LogicalRunAt },
-	)
+	reg.ensureTickerDispatcherLocked()
 
 	runFn := func(ctx context.Context, logicalRunAt *time.Time) error {
 		return observePeriodicRun(ctx, reg.periodicMetrics, id, PeriodicKindTicker, func() error {
@@ -122,6 +115,14 @@ func RegisterPeriodicTicker(reg *Registry, spec TickerSpec) {
 	reg.periodicEntries = append(reg.periodicEntries, buildTickerScheduleEntry(
 		id, queueName, scheduleSpec, interval, sched, uniqueOpts, policy, maxCatchUp, spec.RunOnStart,
 	))
+}
+
+func (r *Registry) ensureTickerDispatcherLocked() {
+	ensurePeriodicDispatcherLocked(
+		r, &r.tickerWired, periodicTickerJobKind, "periodic ticker",
+		&tickerDispatcherWorker{reg: r}, r.tickerRunners,
+		func(a periodicTickerJobArgs) (string, *time.Time) { return a.TickerID, a.LogicalRunAt },
+	)
 }
 
 func buildTickerScheduleEntry(
@@ -199,6 +200,9 @@ func ensurePeriodicDispatcherLocked[T JobArgs](
 		if !ok {
 			return fmt.Errorf("jobs: unknown %s %q", label, targetID)
 		}
+		if entry.resume != nil {
+			return fmt.Errorf("jobs: isolated ticker %q requires a River job", targetID)
+		}
 		return entry.run(ctx, logicalRunAt)
 	}
 }
@@ -231,12 +235,56 @@ func (w *tickerDispatcherWorker) Timeout(job *river.Job[periodicTickerJobArgs]) 
 	return entry.timeout
 }
 
+// RegisterIsolatedTicker runs a bounded, replayable scan outside the platform
+// catalog. Leader changes restart the interval, not the active job. Returning
+// true checkpoints the cursor and yields the job to any replica.
+func RegisterIsolatedTicker[C any](reg *Registry, id, queue string, interval, timeout time.Duration, run func(context.Context, *C) (bool, error)) {
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	if interval < time.Second || run == nil || queue == QueueDefault || strings.TrimSpace(queue) == "" {
+		reg.registrationErrs = append(reg.registrationErrs, fmt.Errorf("jobs: invalid isolated ticker %q", id))
+		return
+	}
+	if !reg.claimPeriodicIDLocked(id, queue, timeout, "") {
+		return
+	}
+	reg.ensureTickerDispatcherLocked()
+	reg.isolatedJobs = append(reg.isolatedJobs, river.NewPeriodicJob(river.PeriodicInterval(interval), func() (river.JobArgs, *river.InsertOpts) {
+		return periodicTickerJobArgs{TickerID: id}, &river.InsertOpts{Queue: queue, MaxAttempts: periodicMaxAttempts, UniqueOpts: activeStateUniqueOpts()}
+	}, &river.PeriodicJobOpts{ID: id, RunOnStart: true}))
+	reg.tickerRunners[id] = periodicExecEntry{timeout: timeout, resume: func(ctx context.Context, output []byte) error {
+		var cursor C
+		if len(output) != 0 {
+			if err := json.Unmarshal(output, &cursor); err != nil {
+				return fmt.Errorf("jobs: decode ticker cursor: %w", err)
+			}
+		}
+		more, err := run(ctx, &cursor)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !more {
+			return err
+		}
+		if saveErr := river.RecordOutput(ctx, cursor); saveErr != nil {
+			return errors.Join(err, fmt.Errorf("jobs: save ticker cursor: %w", saveErr))
+		}
+		if err != nil {
+			return err
+		}
+		return Snooze(time.Second)
+	}}
+}
+
 func (w *tickerDispatcherWorker) Work(ctx context.Context, job *river.Job[periodicTickerJobArgs]) error {
 	w.reg.mu.RLock()
 	entry, ok := w.reg.tickerRunners[job.Args.TickerID]
 	w.reg.mu.RUnlock()
 	if !ok {
 		return Cancel(fmt.Errorf("jobs: unknown periodic ticker %q", job.Args.TickerID))
+	}
+	if entry.resume != nil {
+		return entry.resume(ctx, job.Output())
 	}
 	return entry.run(ctx, job.Args.LogicalRunAt)
 }

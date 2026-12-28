@@ -4,7 +4,8 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { ChevronRight, Clock, FileText, MessageSquare, Terminal, Wrench } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { useMessages } from '#shared/i18n';
+import { useLocale, useMessages } from '#shared/i18n';
+import { formatDateTime, timestampToDate } from '#shared/lib/format';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { chatClient, earlier, readForTenant, type ChatSession } from './chatHistory';
 
@@ -91,11 +92,13 @@ export function ProgressNote({ text }: { text: string }) {
 }
 
 export function ToolRow({ tool }: { tool: ChatTool }) {
+  const { locale } = useLocale();
   const m = useMessages();
   const hasResult = !!tool.resultJson;
   const parsed = parseJson(tool.argumentsJson);
   const args = isRecord(parsed) ? parsed : null;
   const result = hasResult ? parseJson(tool.resultJson) : null;
+  const deadline = !hasResult && tool.name === 'await_event' ? timestampToDate(tool.timeoutAt) : null;
   let label: string = m.chat_turn_call();
   let detail: string | undefined;
   let extra: string | undefined;
@@ -123,7 +126,7 @@ export function ToolRow({ tool }: { tool: ChatTool }) {
     Icon = Clock;
     label = m.chat_turn_wait();
     detail = typeof args?.message === 'string' ? args.message : undefined;
-    const rawIds = args?.event_ids ?? args?.events;
+    const rawIds = args?.events ?? args?.event_ids;
     if (!detail && Array.isArray(rawIds)) {
       const list: unknown[] = rawIds;
       const ids: string[] = [];
@@ -137,16 +140,24 @@ export function ToolRow({ tool }: { tool: ChatTool }) {
   }
   const cancelled = tool.isError && result === 'Tool execution cancelled.';
   const failed = hasResult && tool.isError && !cancelled;
-  let status = m.chat_turn_call();
+  let status = !hasResult && tool.name === 'await_event' ? m.chat_turn_waiting() : m.chat_turn_call();
   if (cancelled) status = m.chat_turn_cancelled();
   else if (failed) status = m.chat_turn_toolError();
   else if (hasResult) {
     status = m.chat_turn_result();
     if (isRecord(result)) {
       if (result.simulated === true) status = m.chat_turn_simulated();
-      else if (result.type === 'Work.Event.AwaitTimedOut') status = m.chat_turn_waitExpired();
-      else if (result.interrupted === true && result.reason === 'incoming_message') {
+      else if (result.type === 'Work.Event.AwaitTimedOut' || result.status === 'timed_out')
+        status = m.chat_turn_waitExpired();
+      else if (
+        (result.interrupted === true && result.reason === 'incoming_message') ||
+        (result.status === 'interrupted' && result.reason === 'user_input')
+      ) {
         status = m.chat_turn_waitInterrupted();
+      } else if (result.status === 'interrupted' && result.reason === 'sibling_event_triggered') {
+        status = m.chat_turn_waitSiblingTriggered();
+      } else if (result.status === 'event_occurred') {
+        status = m.chat_turn_waitOccurred();
       }
     }
   }
@@ -169,6 +180,16 @@ export function ToolRow({ tool }: { tool: ChatTool }) {
         <dd>
           <JsonBlock raw={tool.argumentsJson} value={parsed} />
         </dd>
+        {deadline && (
+          <>
+            <dt className="pt-1 text-ink-3">{m.chat_turn_waitDeadline()}</dt>
+            <dd>
+              <time dateTime={deadline.toISOString()} title={deadline.toISOString()}>
+                {formatDateTime(tool.timeoutAt, locale)}
+              </time>
+            </dd>
+          </>
+        )}
         {hasResult && (
           <>
             <dt className={cn('pt-1', failed ? 'text-danger' : 'text-ink-3')}>{status}</dt>

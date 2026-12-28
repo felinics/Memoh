@@ -121,6 +121,24 @@ test("matches all OSS risk rules including renames", () => {
     "risk:policy",
   ]);
 
+  for (const path of [
+    "server/db/agentevents/migrations/0001_init.sql",
+    "server/db/agentevents/migrationlint.json",
+    "server/db/agentevents/roles/init-roles.sql",
+    "deploy/postgres/init-agent-events-roles.sh",
+  ]) {
+    const risks = (filename) => computeDesiredLabels({
+      title: "fix(db): update event tables",
+      files: [{ filename, additions: 1, deletions: 0 }],
+      config,
+    }).riskLabels;
+    assert.deepEqual(risks(path), ["risk:migrations"], path);
+    assert.ok(!risks(`oss/${path}`).includes("risk:migrations"), path);
+    if (!path.includes("/migrations/")) {
+      assert.ok(!risks(`${path}.bak`).includes("risk:migrations"), path);
+    }
+  }
+
   const miseOnly = computeDesiredLabels({
     title: "refactor(mise): split task scripts",
     files: [{ filename: ".mise/tasks/doctor.sh", additions: 5, deletions: 0 }],

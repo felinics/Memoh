@@ -66,8 +66,9 @@ iam:
 # Optional embedded AgentCore session wakeup worker (disabled by default; requires redis.addrs):
 # The watchdog uses the Redis recovery index to find interrupted turns.
 # Use role_worker for a dedicated agent_worker_db or worker_db.
-# At default concurrency, use at least 10 connections for a dedicated agent_worker_db,
-# 24 for a shared worker_db, or 32 for a shared db.
+# With 16 wakeup workers, allow at least 32 connections on a single non-dev db pool,
+# 24 on a shared worker_db, or 10 on a dedicated agent_worker_db. With agent_events
+# enabled, including while draining, two maintenance slots raise these to 34, 26 and 11.
 # agent_worker:
 #   enabled: true
 #   wakeup_workers: 16
@@ -78,6 +79,20 @@ iam:
 # agent_worker_db:
 #   dsn: "postgres://role_worker:<strong-password>@postgres:5432/memoh?sslmode=disable"
 #   max_conns: 16
+#
+# Optional dedicated PostgreSQL 18 cluster for dynamic AgentSession events (disabled by default;
+# must target a physically distinct PostgreSQL instance from db/worker_db and use role_worker with
+# role_system_ro membership; migrate with `memoh-oss migrate-agent-events`; set
+# accept_new_dynamic_waits: false with enabled: true to drain before disabling):
+# agent_events:
+#   enabled: true
+#   accept_new_dynamic_waits: true
+#   db:
+#     dsn: "postgres://role_worker:<strong-password>@postgres-events:5432/memoh_agent_events?sslmode=disable"
+#     max_conns: 8
+#     min_conns: 1
+# agent_events_migrator:
+#   dsn: "postgres://role_migrator:<strong-password>@postgres-events:5432/memoh_agent_events?sslmode=disable"
 
 # Optional internal RPC (disabled by default in OSS):
 # internal_rpc:

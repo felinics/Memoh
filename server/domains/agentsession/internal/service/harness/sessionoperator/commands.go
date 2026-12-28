@@ -8,6 +8,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -190,7 +191,7 @@ func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, owner s
 	}
 	openingID := ""
 	if cmd.command == nil && owner != "" {
-		openingID = observedMessageID(owner)
+		openingID = turnview.CustomerMessageID(owner)
 	}
 	var adm store.ExistingSessionAdmission
 	if err := db.SingleTenantRead(ctx, s.pool, key.TenantID, func(rCtx context.Context, r db.Reader) error {
