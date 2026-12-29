@@ -611,6 +611,20 @@ printf 'list\n' | memoh tool help --stdin
 For a direct start, the first command prints `help` and `list` on separate lines. The second prints `["help","list"]`.
 Only `--stdin` reads standard input. The last command reads a command name, not a script, and prints help for `memoh tool list`.
 
+In a managed agent terminal, start an independent session with `memoh session new --message "Review the change"`.
+The new session uses the current provider and model by default.
+Each invocation creates a new conversation UUID. Avoid repeating the command after an unknown outcome.
+
+An ACP client runs the new session in its own workspace, which you must be able to use.
+`--acp-client` accepts only ACP clients, not other providers.
+
+- `memoh session note --message TEXT` records progress in the current session without requesting inference.
+- `memoh session fail --message REASON` reports failure for the current turn.
+- `memoh session stop UUID|SESSION_ID|self` requests cancellation of the selected turn. Check its outcome separately.
+
+Use `self` for the current session, or supply a conversation UUID or an `asess_` session ID that you can control.
+A child session cannot control its parent or other ancestors.
+
 `memoh tool list` shows groups, not every operation. Use `memoh tool help` to check the exact commands.
 With all features and permissions, `memoh tool list --json` returns `["acp","agent","ask","event","help","list","mcp","provider","schedule","session"]` (plus any enabled mountable MCP server names).
 The server checks the client feature set and current permissions before running a command and again before returning its result.
@@ -618,22 +632,22 @@ Agent commands require `agentsession:chat:use` and a verified execution in the o
 
 | Command | Scope | Shared result |
 | --- | --- | --- |
-| `memoh agent` | Inspect or control the original conversation, including progress, configuration, and compaction. | Metadata and receipts, not message bodies. |
+| `memoh agent` | Inspect or control the original conversation or another one owned by the same user in this team, including progress, configuration, and compaction. | Positions, types, identifiers, text, event sources and IDs, metadata, and receipts. |
 | `memoh session list` | The original user's conversations in this team. | IDs, turn clocks, and activity flags, without titles or messages. |
 | `memoh session sql` | Persisted conversations owned by the original user in this team, including archived ones. | `--schema` describes the public views. Pass one read-only `--query` or a local UTF-8 `--file`. Results may include titles and message previews. |
-| `memoh session spawn` | Start an independent conversation for the same user with a new `--agent` UUID and first message. | Admission receipt. No child agent, inherited workspace, or permission to control the new conversation. |
+| `memoh session spawn` | Start an independent conversation for the same user with a new `--agent` UUID and first message. | Admission receipt. No child agent or inherited workspace. |
 | `memoh provider` | Listing providers, inspecting one, or checking saved models requires `llmrequests:providers:read`. | Provider IDs, protocol, enabled state, or model capability summaries. No credentials, endpoints, or model IDs. |
 | `memoh acp` | Inspect environments or manage ACP clients with the required provider permissions. | Environment and client summaries, usage, or operation receipts. |
 | `memoh event await` | Wait for authorized events in the original session or for a timeout. | An event or wait result. A timeout does not confirm a process exit. |
 | `memoh provider test` | A live probe requires `llmrequests:providers:write`, independently of read access. | Provider ID and success flag. |
 | `memoh ask` | Create a question or check its status in the original conversation. | IDs and status, not questions or answers. |
-| `memoh schedule` | Create, list, update, or delete schedules for the original conversation. | IDs and timing or deletion status, not descriptions or messages. Saving a schedule does not enable automatic delivery. |
+| `memoh schedule` | Create, list, update, or delete schedules for the original conversation or another one owned by the same user in this team. | IDs and timing or deletion status, not descriptions or messages. Saving a schedule does not enable automatic delivery. |
 | `memoh mcp` | Manage your personal servers. Managing team servers and transferring scope require `llmrequests:providers:write`. | Server status and tool summaries, not connection settings. |
 | `memoh tool SERVER TOOL` | Call a discovered tool on an enabled server. | The tool result is visible to terminal viewers. |
 
-If an operation accepts `--agent`, omit it or specify the original conversation UUID, except when creating a conversation.
-`admitted` confirms acceptance, not persistence or completion. `cancel_requested` does not confirm that the turn stopped.
-Use `memoh agent status --check-message-id` to check submitted text in the original conversation, not control results.
+If an operation accepts `--agent`, omit it to use the original conversation, except when creating a conversation. Conversations owned by other users or teams are rejected.
+`admitted` confirms acceptance, not persistence or completion. Neither `cancel_requested` nor `failure_requested` confirms that the turn stopped.
+Use `memoh agent status --check-message-id` to check submitted text, not control results. Pass `--agent` to check another conversation.
 
 `memoh provider models list` shows capabilities and default flags for HTTP models. For ACP, it reports model option availability and choice count.
 

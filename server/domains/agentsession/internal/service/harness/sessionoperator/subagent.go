@@ -71,7 +71,7 @@ func (s *Operator) spawnSubagentCore(
 		return op.SpawnSubagentResponse{}, err
 	}
 	if !wsID.IsZero() {
-		if err = s.validateSubagentWorkspace(ctx, tenant, actor, wsID, customerPrincipal); err != nil {
+		if err = s.authorizeWorkspace(ctx, tenant, actor, wsID, customerPrincipal); err != nil {
 			return op.SpawnSubagentResponse{}, err
 		}
 	}
@@ -214,18 +214,27 @@ func (s *Operator) resolveSubagentSettings(
 	return settings, wsID, nil
 }
 
-func (s *Operator) validateSubagentWorkspace(ctx context.Context, tenant, actor uuid.UUID, wsID workspace.WorkspaceID, customerPrincipal bool) error {
+// authorizeWorkspace checks the customer login behind a direct call, or the
+// verified member behind a managed command, before a conversation binds a workspace.
+func (s *Operator) authorizeWorkspace(ctx context.Context, tenant, actor uuid.UUID, wsID workspace.WorkspaceID, customerPrincipal bool) error {
 	if customerPrincipal {
 		if ac, ok := authctx.FromContext(ctx); !ok || !ac.IsCustomerActor() {
 			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace binding requires a user principal")
 		}
 		if s.checkBinding == nil {
-			return nil
+			return apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "workspace binding is not configured")
 		}
 		return s.checkBinding(ctx, wsID)
 	}
-	if s.checkMemberBinding != nil {
-		return s.checkMemberBinding(ctx, tenant, actor, wsID)
+	if s.checkMemberBinding == nil {
+		return apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "workspace binding is not configured")
+	}
+	return s.checkMemberBinding(ctx, tenant, actor, wsID)
+}
+
+func requireACPClient(view store.ProviderView) error {
+	if view.Protocol != llm.ProtocolACP {
+		return turncontrol.Invalid("acp_client", apperr.ViolationInvalidFormat, "specified provider is not an ACP client")
 	}
 	return nil
 }
@@ -311,10 +320,7 @@ func (s *Operator) managedRootAgentSpawn(ctx context.Context, caller op.ManagedA
 	if req.MessageID == "" {
 		req.MessageID = uuid.NewV7().String()
 	}
-	if req.ACPClient != "" {
-		req.Provider = req.ACPClient
-	}
-	if req.Provider == "" {
+	if req.Provider == "" && req.ACPClient == "" {
 		var parentSettings domain.LlmSettingsSnapshotPayload
 		err := s.pool.WithinTenantRead(ctx, caller.TenantID, func(rCtx context.Context, r db.Reader) error {
 			var readErr error
@@ -674,8 +680,10 @@ func (s *Operator) childProvider(ctx context.Context, tenant uuid.UUID, parent d
 	if !hasProvider {
 		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, apperr.New(apperr.KindNotFound, llm.CodeProviderNotFound, "LLM provider not found")
 	}
-	if req.RequireACP && targetProvider.Protocol != llm.ProtocolACP {
-		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, turncontrol.Invalid("acp_client", apperr.ViolationInvalidFormat, "specified provider is not an ACP client")
+	if req.RequireACP {
+		if err = requireACPClient(targetProvider); err != nil {
+			return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, err
+		}
 	}
 	return parentSettings, targetProvider, nil
 }

@@ -96,7 +96,7 @@ type Dependencies struct {
 	// CheckWorkspaceBinding checks tenant membership and registration on first input.
 	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
 	// CheckMemberWorkspaceBinding checks active workspace access for an explicit tenant member
-	// when spawning child subagents from a managed tool execution.
+	// when a managed tool execution opens a child or independent conversation.
 	CheckMemberWorkspaceBinding func(context.Context, uuid.UUID, uuid.UUID, workspace.WorkspaceID) error
 	// Role selects the customer RPCs to mount on a non-worker host.
 	Role app.Role

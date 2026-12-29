@@ -30,6 +30,10 @@ type submission struct {
 	managedRevertClock   *int64
 	managedImplicitClock bool
 	managedParentAnswer  bool
+	// managedMember opens a conversation for the execution's verified member,
+	// whose workspace access is checked in place of a customer login.
+	managedMember bool
+	requireACP    bool
 }
 
 // SubmitControl acknowledges the queued intent, not the worker's result.
@@ -263,17 +267,16 @@ func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, 
 	if cmd.workspaceID.IsZero() {
 		return nil
 	}
-	if ac, ok := authctx.FromContext(ctx); !ok || !ac.IsCustomerActor() {
-		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace binding requires a user principal")
-	}
-	if s.checkBinding == nil {
-		return apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "workspace binding is not configured")
-	}
-	return s.checkBinding(ctx, cmd.workspaceID)
+	return s.authorizeWorkspace(ctx, key.TenantID, actor, cmd.workspaceID, !cmd.managedMember)
 }
 
 func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversation uuid.UUID, cmd *submission) error {
 	input := cmd.input
+	if cmd.requireACP {
+		if err := requireACPClient(view); err != nil {
+			return err
+		}
+	}
 	settings, spec, err := turncontrol.ResolveSettingsFromView(view, input.Model)
 	if err != nil {
 		return err

@@ -30,6 +30,7 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 		"session list", "session spawn", "session submit", "session commit",
 		"agent list", "agent spawn", "agent read", "agent status", "agent index", "agent usage",
 		"agent config get", "agent config set", "agent submit", "agent commit", "agent resume", "agent stop", "agent throw", "agent compact",
+		"session new", "session note", "session fail", "session stop",
 		"event await", "schedule create", "schedule list", "schedule update", "schedule delete",
 		"mcp list", "mcp status", "mcp add", "mcp remove", "mcp enable", "mcp disable", "mcp reconnect", "mcp transfer-scope",
 	}

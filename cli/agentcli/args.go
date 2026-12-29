@@ -87,6 +87,7 @@ func Parse(ctx context.Context, args []string) (Request, error) {
 		if err := req.validate(inv); err != nil {
 			return err
 		}
+		req.resolveSessionAction()
 		if autoMessageID(req.Path) && req.MessageID == "" {
 			req.MessageID = uuid.NewV7().String()
 		}
@@ -97,6 +98,24 @@ func Parse(ctx context.Context, args []string) (Request, error) {
 		return Request{}, errInvalid
 	}
 	return req, nil
+}
+
+// Resolve only after parsing the public command's own flags and target.
+// Both sides of the tool connection then use the same operation and receipts.
+func (r *Request) resolveSessionAction() {
+	switch r.Path {
+	case sessionNew:
+		r.Path, r.Root = agentSpawn, true
+	case sessionNote:
+		r.Path = sessionCommit
+	case sessionFail:
+		r.Path = agentThrow
+	case sessionStop:
+		r.Path = stop
+		if r.Target == "self" {
+			r.Target = ""
+		}
+	}
 }
 
 func parser(run func(context.Context, *clikit.Invocation) error) *clikit.App {
@@ -122,6 +141,16 @@ func parser(run func(context.Context, *clikit.Invocation) error) *clikit.App {
 		}
 	}
 	return app
+}
+
+func (r *Request) bindSessionFlags(inv *clikit.Invocation) {
+	r.Parent = strings.TrimSpace(inv.String(parentFlag))
+	r.Root = inv.Bool(rootFlag)
+	r.Name = strings.TrimSpace(inv.String(nameFlag))
+	r.Role = strings.TrimSpace(inv.String(roleFlag))
+	r.WorkspaceID = strings.TrimSpace(inv.String(workspaceFlag))
+	r.WorkingDirectory = strings.TrimSpace(inv.String(workdirFlag))
+	r.IncludeArchived = inv.Bool(archivedFlag)
 }
 
 func optional[T any](inv *clikit.Invocation, name string, get func(string) T) *T {
@@ -163,13 +192,11 @@ func bind(inv *clikit.Invocation) Request {
 		ReplaceACPConfigOverrides: inv.Bool(replaceACPFlag),
 		Timeout:                   optional(inv, timeoutFlag, inv.Int64),
 		Events:                    inv.Strings(eventFlag),
-		Parent:                    strings.TrimSpace(inv.String(parentFlag)),
-		Root:                      inv.Bool(rootFlag),
-		Name:                      strings.TrimSpace(inv.String(nameFlag)),
-		Role:                      strings.TrimSpace(inv.String(roleFlag)),
-		WorkspaceID:               strings.TrimSpace(inv.String(workspaceFlag)),
-		WorkingDirectory:          strings.TrimSpace(inv.String(workdirFlag)),
-		IncludeArchived:           inv.Bool(archivedFlag),
+	}
+	req.bindSessionFlags(inv)
+	if req.Path == sessionStop {
+		req.Target = inv.Args[0]
+		return req
 	}
 	if IsMCPPath(req.Path) {
 		req.bindMCP(inv)
@@ -196,9 +223,10 @@ func bind(inv *clikit.Invocation) Request {
 
 func (r *Request) bindACPClient(inv *clikit.Invocation) {
 	acpID := strings.TrimSpace(inv.String(acpClientFlag))
-	if r.Path == agentSpawn {
+	switch {
+	case r.Path == agentSpawn, r.Path == sessionNew, r.Path == spawn:
 		r.ACPClient = acpID
-	} else if r.Provider == "" {
+	case r.Provider == "":
 		r.Provider = acpID
 	}
 }
@@ -222,10 +250,7 @@ func (r *Request) validate(inv *clikit.Invocation) error {
 }
 
 func (r *Request) validSubagentFlags() bool {
-	if r.Path != agentSpawn {
-		return true
-	}
-	if !r.Root && r.Name == "" {
+	if r.Path == agentSpawn && !r.Root && r.Name == "" {
 		return false
 	}
 	if r.ACPClient != "" {
@@ -245,7 +270,7 @@ func (r *Request) validateACPFlags(inv *clikit.Invocation) error {
 	if inv.FlagSet(providerFlag) && inv.FlagSet(acpClientFlag) {
 		return errInvalid
 	}
-	if r.Path == spawn && r.Provider == "" {
+	if r.Path == spawn && r.Provider == "" && r.ACPClient == "" {
 		return errInvalid
 	}
 	if !validScopeValue(r.Scope) || !validScopeValue(r.TargetScope) {
@@ -486,6 +511,9 @@ func (r *Request) validIDs() bool {
 }
 
 func (r *Request) validTargetID() bool {
+	if r.Path == sessionStop {
+		return r.Target == "self" || validAgentRef(r.Target)
+	}
 	if r.Target == "" {
 		return true
 	}

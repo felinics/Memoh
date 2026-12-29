@@ -410,25 +410,11 @@ func TestManagedAskWaitUnblocksWhenAnswered(t *testing.T) {
 func seedManagedAsks(ctx context.Context, tx db.Tx, caller op.ManagedAskCaller, id public.SessionID, conversation uuid.UUID, req op.ManagedAskRequest) error {
 	st := store.New().WithLease(uuid.NewV7().String())
 	tenant := caller.TenantID
-	settings := domain.LlmSettingsSnapshotPayload{
+	current, err := seedManagedOrigin(ctx, tx, st, caller, id, conversation, domain.LlmSettingsSnapshotPayload{
 		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "model",
 		Cwd: &domain.WorkspaceCwd{EnvironmentID: caller.WorkspaceID, Path: "."},
-	}
-	start := domain.PendingToolCall{
-		InstanceID: domain.NewToolInstanceID(), CallID: "start", Name: "spawn_script",
-		Kind: domain.PendingCallKindStartExecution, Arguments: []byte(`{"script":"pwd","yield_time_ms":0}`),
-	}
-	current, _, err := st.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
-		ID: id, TenantID: tenant, ActorID: &caller.ActorID, ConversationID: &conversation,
-	}, []store.CommitInput{{Payload: settings}, {Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{start}}}})
+	})
 	if err != nil {
-		return err
-	}
-	bound := start
-	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = caller.WorkspaceID, caller.ExecutionID, domain.NewToolInstanceID()
-	if _, err = st.ReplacePendingTool(ctx, tx, store.ReplacePendingToolParams{
-		TenantID: tenant, SessionID: id, Fence: current.Fence(), ExpectedCall: start, NewCall: bound,
-	}); err != nil {
 		return err
 	}
 	for _, message := range []string{req.MessageID, uuid.NewV7().String()} {
@@ -442,4 +428,27 @@ func seedManagedAsks(ctx context.Context, tx db.Tx, caller op.ManagedAskCaller, 
 	}
 	_, err = st.StopTurn(ctx, tx, store.StopTurnParams{TenantID: tenant, SessionID: id, Fence: current.Fence()})
 	return err
+}
+
+// seedManagedOrigin leaves an open turn whose stored dispatch proves that it started the caller's execution.
+func seedManagedOrigin(
+	ctx context.Context, tx db.Tx, st *store.Store, caller op.ManagedAskCaller,
+	id public.SessionID, conversation uuid.UUID, settings domain.LlmSettingsSnapshotPayload,
+) (domain.Session, error) {
+	start := domain.PendingToolCall{
+		InstanceID: domain.NewToolInstanceID(), CallID: "start", Name: "spawn_script",
+		Kind: domain.PendingCallKindStartExecution, Arguments: []byte(`{"script":"pwd","yield_time_ms":0}`),
+	}
+	current, _, err := st.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
+		ID: id, TenantID: caller.TenantID, ActorID: &caller.ActorID, ConversationID: &conversation,
+	}, []store.CommitInput{{Payload: settings}, {Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{start}}}})
+	if err != nil {
+		return domain.Session{}, err
+	}
+	bound := start
+	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = caller.WorkspaceID, caller.ExecutionID, domain.NewToolInstanceID()
+	_, err = st.ReplacePendingTool(ctx, tx, store.ReplacePendingToolParams{
+		TenantID: caller.TenantID, SessionID: id, Fence: current.Fence(), ExpectedCall: start, NewCall: bound,
+	})
+	return current, err
 }

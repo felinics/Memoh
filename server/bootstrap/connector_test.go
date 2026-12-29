@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"uuid"
 
 	"connectrpc.com/grpcreflect/v2"
 
@@ -20,6 +21,7 @@ import (
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -62,6 +64,25 @@ func TestWorkspaceDoesNotScanTenantsAtStartup(t *testing.T) {
 				t.Errorf("unexpected cross-tenant scans = %d", probe.calls)
 			}
 		})
+	}
+}
+
+func TestEveryHostChecksWorkspaceBindings(t *testing.T) {
+	t.Parallel()
+	for _, role := range []app.Role{app.RoleCombined, app.RoleBusinessAPI, app.RoleClientConnector} {
+		cfgs := coreConfigs{role: role}
+		mod, err := resolveWorkspaceModule(cfgs, InfraDeps{}, &liveIAMPort{}, events.NewTxPublisher(nil), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = mod.Close() })
+		deps := agentSessionDependencies(cfgs, InfraDeps{}, nil, Extension{}.AgentSession, mod)
+		if deps.Role != role || deps.CheckWorkspaceBinding == nil || deps.CheckMemberWorkspaceBinding == nil {
+			t.Fatalf("role %d opens conversations without a workspace check", role)
+		}
+		// The registry rejects a missing identity before reading storage.
+		err = deps.CheckMemberWorkspaceBinding(t.Context(), uuid.Nil(), uuid.Nil(), workspacepub.NewWorkspaceID())
+		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	}
 }
 

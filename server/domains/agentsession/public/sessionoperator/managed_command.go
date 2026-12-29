@@ -127,7 +127,7 @@ type ManagedRequest struct {
 	Name string
 	// Role optionally records a short role label on `agent spawn`.
 	Role string
-	// ACPClient optionally selects an ACP provider ID on `agent spawn --acp-client`.
+	// ACPClient optionally selects a new session's provider and requires it to be an ACP client.
 	ACPClient string
 	// WorkspaceID optionally overrides the workspace binding on `agent spawn --workspace`.
 	WorkspaceID string

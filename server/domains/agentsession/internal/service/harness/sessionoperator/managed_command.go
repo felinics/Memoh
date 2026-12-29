@@ -353,6 +353,7 @@ func managedTarget(caller op.ManagedAskCaller, view managedAskView, req op.Manag
 
 // The execution and revision participate in receipt identity, not the live owner.
 // A spawn opens an ordinary new conversation with no inherited workspace or clocks.
+// An ACP client still runs in its own workspace, which the member must be able to use.
 func managedSubmission(caller op.ManagedAskCaller, req op.ManagedRequest, attachments []op.Attachment, clock, revision int64) (submission, error) {
 	action, err := managedAction(req, attachments)
 	if err != nil {
@@ -364,15 +365,17 @@ func managedSubmission(caller op.ManagedAskCaller, req op.ManagedRequest, attach
 	}
 	cmd.control.Intent = "tool:" + caller.ExecutionID + ":" + strconv.FormatInt(revision, 10) + ":" +
 		cmp.Or(cmd.control.Intent, cmd.control.Payload)
-	if req.Path != managedSpawn {
-		cmd.managedRevertClock = &revision
-		if req.Clock == nil {
-			cmd.managedImplicitClock = true
-			cmd.control.Intent = "implicit:" + cmd.control.Intent
-		}
-		if cmd.command != nil {
-			err = cmd.encodeInput(turncontrol.Input{Command: cmd.command})
-		}
+	if req.Path == managedSpawn {
+		cmd.managedMember, cmd.requireACP = true, req.ACPClient != ""
+		return cmd, nil
+	}
+	cmd.managedRevertClock = &revision
+	if req.Clock == nil {
+		cmd.managedImplicitClock = true
+		cmd.control.Intent = "implicit:" + cmd.control.Intent
+	}
+	if cmd.command != nil {
+		err = cmd.encodeInput(turncontrol.Input{Command: cmd.command})
 	}
 	return cmd, err
 }
@@ -398,8 +401,8 @@ func managedAction(req op.ManagedRequest, attachments []op.Attachment) (op.Comma
 		return nil, managedAskDenied()
 	}
 	var provider llm.ProviderID
-	if req.Provider != "" || req.Path == managedSpawn {
-		id, err := llm.ParseProviderID(req.Provider)
+	if raw := cmp.Or(req.Provider, req.ACPClient); raw != "" || req.Path == managedSpawn {
+		id, err := llm.ParseProviderID(raw)
 		if err != nil {
 			return nil, turncontrol.Invalid("provider_id", apperr.ViolationInvalidFormat, "invalid provider identifier")
 		}

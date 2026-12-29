@@ -299,7 +299,9 @@ func resolveOptionalCursorSealer(cfgs coreConfigs, deps InfraDeps) (*pagination.
 	return resolveCursorSealer(cfgs.security, deps)
 }
 
-func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *pagination.Sealer, ext sessionspi.Extension, workspaceMod *workspace.Module) (*agentsession.Module, error) {
+// agentSessionDependencies gives every host role both workspace checks. The connector
+// runs managed commands for members who are not logged in to it.
+func agentSessionDependencies(cfgs coreConfigs, deps InfraDeps, cursorSealer *pagination.Sealer, ext sessionspi.Extension, workspaceMod *workspace.Module) agentsession.Dependencies {
 	sessionDeps := agentsession.Dependencies{
 		Role:            cfgs.role,
 		Pool:            deps.Pool,
@@ -317,13 +319,16 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 		sessionDeps.ACPBridge = workspaceMod
 		sessionDeps.ACPEnvDirectory = workspaceMod
 		sessionDeps.CheckWorkspaceBinding = workspaceMod.CheckWorkspaceBinding
+		sessionDeps.CheckMemberWorkspaceBinding = workspaceMod.CheckMemberWorkspaceBinding
 	}
 	if deps.AgentWakeup != nil {
 		sessionDeps.WakeupConfig = *deps.AgentWakeup
 	}
-	if cfgs.role != app.RoleClientConnector && !deps.DisableAgentWakeup && deps.Pool != nil && deps.Redis.Enabled() {
-		sessionDeps.CheckMemberWorkspaceBinding = workspaceMod.CheckMemberWorkspaceBinding
-	}
+	return sessionDeps
+}
+
+func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *pagination.Sealer, ext sessionspi.Extension, workspaceMod *workspace.Module) (*agentsession.Module, error) {
+	sessionDeps := agentSessionDependencies(cfgs, deps, cursorSealer, ext, workspaceMod)
 	mod, err := assembleAgentSession(cfgs.llmRequests, sessionDeps, nil, deps.DisableAgentWakeup)
 	if err != nil {
 		return nil, err

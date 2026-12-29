@@ -46,6 +46,11 @@ const (
 	workspaceValue  = "WORKSPACE_ID"
 	dirValue        = "DIR"
 
+	sessionNew  = "session new"
+	sessionNote = "session note"
+	sessionFail = "session fail"
+	sessionStop = "session stop"
+
 	agentList         = "agent list"
 	agentSpawn        = "agent spawn"
 	agentThrow        = "agent throw"
@@ -131,7 +136,7 @@ type command struct {
 }
 
 func (c command) takesID() bool {
-	return c.path == scheduleUpdate || c.path == scheduleDelete
+	return c.path == scheduleUpdate || c.path == scheduleDelete || c.path == sessionStop
 }
 
 func (c command) takesServer() bool {
@@ -148,7 +153,12 @@ func (c command) requiresTextInput() bool {
 }
 
 func requiresTextInput(path string) bool {
-	return path == spawn || path == agentSpawn || path == agentThrow || path == commit || path == sessionCommit || path == scheduleCreate
+	switch path {
+	case sessionNew, sessionNote, sessionFail, spawn, agentSpawn, agentThrow, commit, sessionCommit, scheduleCreate:
+		return true
+	default:
+		return false
+	}
 }
 
 // IsSubmit reports whether path is session submit or agent submit.
@@ -203,14 +213,15 @@ func catalog() []command {
 		clikit.FlagSpec{Name: "to", Type: clikit.FlagInt64, ValueName: "N"}
 	enabled := clikit.FlagSpec{Name: "enabled", Type: clikit.FlagExplicitBool, ValueName: "true|false"}
 	description := clikit.FlagSpec{Name: descriptionFlag, ValueName: "TEXT"}
-	delay, at, cron := clikit.FlagSpec{Name: delayFlag, Type: clikit.FlagInt64, ValueName: secondsValue},
-		clikit.FlagSpec{Name: "at", ValueName: "INSTANT"},
-		clikit.FlagSpec{Name: cronFlag, ValueName: "EXPR"}
 	timeout := clikit.FlagSpec{Name: timeoutFlag, Type: clikit.FlagInt64, ValueName: secondsValue, Required: true}
 	eventID := clikit.FlagSpec{Name: eventFlag, Type: clikit.FlagStringList, ValueName: "EVENT_ID"}
 	return slices.Concat([]command{
 		{"session list", session, []clikit.FlagSpec{limit, page}},
 		{SessionSQL, session, []clikit.FlagSpec{{Name: "schema", Type: clikit.FlagBool}, {Name: "query", ValueName: "SQL"}, file}},
+		{sessionNew, session, []clikit.FlagSpec{message, file, id, provider, acpClient, model}},
+		{sessionNote, session, []clikit.FlagSpec{message, file, id}},
+		{sessionFail, session, []clikit.FlagSpec{message, file}},
+		{sessionStop, session, nil},
 		{spawn, session, []clikit.FlagSpec{required(agent), id, provider, acpClient, message, file, clock, model, acpConfig, effort, tier}},
 		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
@@ -235,11 +246,19 @@ func catalog() []command {
 		{"agent compact", session, []clikit.FlagSpec{agent, id, clock, resume}},
 	}, providerCatalog(read, write, provider, model, enabled, limit, page), []command{
 		{EventAwait, session, []clikit.FlagSpec{timeout, eventID, message}},
+	}, scheduleCatalog(session, agent, id, clock, description, message, file, enabled), mcpCatalog(session, enabled, description, file))
+}
+
+func scheduleCatalog(session func(Access) bool, agent, id, clock, description, message, file, enabled clikit.FlagSpec) []command {
+	delay, at, cron := clikit.FlagSpec{Name: delayFlag, Type: clikit.FlagInt64, ValueName: secondsValue},
+		clikit.FlagSpec{Name: "at", ValueName: "INSTANT"},
+		clikit.FlagSpec{Name: cronFlag, ValueName: "EXPR"}
+	return []command{
 		{scheduleCreate, session, []clikit.FlagSpec{agent, id, clock, required(description), message, file, delay, at, cron}},
 		{"schedule list", session, []clikit.FlagSpec{agent, {Name: afterFlag, ValueName: "TOKEN"}}},
 		{scheduleUpdate, session, []clikit.FlagSpec{agent, id, clock, description, message, file, enabled, delay, at, cron}},
 		{scheduleDelete, session, []clikit.FlagSpec{agent, id, clock}},
-	}, mcpCatalog(session, enabled, description, file))
+	}
 }
 
 func subagentCatalog(
@@ -366,9 +385,12 @@ func Help(args []string, access Access) string {
 		path := strings.Fields(c.path)
 		if c.allowed(access) && len(args) <= len(path) && slices.Equal(args, path[:len(args)]) {
 			out.WriteString("memoh " + c.path)
-			if c.takesID() {
+			switch {
+			case c.path == sessionStop:
+				out.WriteString(" UUID|SESSION_ID|self")
+			case c.takesID():
 				out.WriteString(" ID")
-			} else if c.takesServer() {
+			case c.takesServer():
 				out.WriteString(" SERVER")
 			}
 			c.writeFlags(&out)

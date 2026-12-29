@@ -131,6 +131,7 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 		"agent list", "agent spawn", "agent throw",
 		"session list", "session spawn", "session submit", "session commit", "agent status", "agent read", "agent index", "agent usage", "agent config get",
 		"agent config set", "agent submit", "agent commit", "agent resume", "agent compact", "agent stop", "event await",
+		"session new", "session note", "session fail", "session stop",
 		"provider list", "provider get", "provider models list", "acp envs", "acp client list", "acp client usage", "schedule create", "schedule list", "schedule update", "schedule delete",
 		"mcp list", "mcp status", "mcp add", "mcp remove", "mcp enable", "mcp disable", "mcp reconnect", "mcp transfer-scope",
 	}
@@ -146,6 +147,7 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 		cmd, _, _ := strings.Cut(path, " --")
 		cmd, _, _ = strings.Cut(cmd, " [")
 		cmd, _, _ = strings.Cut(cmd, " (")
+		cmd = strings.TrimSuffix(cmd, " UUID|SESSION_ID|self")
 		cmd = strings.TrimSuffix(cmd, " ID")
 		found = append(found, strings.TrimSuffix(cmd, " SERVER"))
 	}

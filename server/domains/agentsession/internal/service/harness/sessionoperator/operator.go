@@ -63,7 +63,7 @@ func (s *Operator) WithWorkspaceBindingCheck(check func(context.Context, workspa
 	return s
 }
 
-// WithMemberWorkspaceBindingCheck connects managed subagent workspace selection to the workspace registry.
+// WithMemberWorkspaceBindingCheck connects workspace selection by managed commands to the workspace registry.
 func (s *Operator) WithMemberWorkspaceBindingCheck(check func(context.Context, uuid.UUID, uuid.UUID, workspace.WorkspaceID) error) *Operator {
 	s.checkMemberBinding = check
 	return s
