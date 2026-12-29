@@ -26,7 +26,7 @@ func (s *Service) RefreshModelCatalog(ctx context.Context, in llm.RefreshModelCa
 		return llm.RefreshModelCatalogResult{}, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "model discovery is not configured")
 	}
 	var snapshot store.ProviderRecord
-	err := s.tenantTx.WithinTenantRead(ctx, in.TenantID, func(txCtx context.Context, reader db.Reader) error {
+	err := db.WithinTenantActorRead(ctx, s.tenantTx, in.TenantID, callerActorID(ctx), func(txCtx context.Context, reader db.Reader) error {
 		var loadErr error
 		snapshot, loadErr = s.store.GetProviderForResolution(txCtx, reader, in.TenantID, in.ProviderID)
 		return loadErr
@@ -68,7 +68,7 @@ func (s *Service) fillCatalogWindows(ctx context.Context, in llm.RefreshModelCat
 		return llm.RefreshModelCatalogResult{}, err
 	}
 	if filled == 0 {
-		err = s.tenantTx.WithinTenantTx(ctx, in.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		err = db.WithinTenantActorTx(ctx, s.tenantTx, in.TenantID, callerActorID(ctx), nil, func(txCtx context.Context, tx db.Tx) error {
 			enabled, updatedAt, lockErr := s.store.LockProviderVersion(txCtx, tx, in.TenantID, in.ProviderID)
 			if lockErr != nil {
 				return lockErr

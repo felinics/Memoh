@@ -150,6 +150,8 @@ message ChatInput {
   optional string working_directory = 7;
   // Optional validated image or file attachments submitted with this message.
   repeated ChatAttachment attachments = 8;
+  // Optional ACP peer configuration option overrides for the first input of an ACP conversation.
+  map<string, string> acp_config_overrides = 9;
 }
 
 message ChatResume {}
@@ -173,6 +175,10 @@ message ChatConfig {
   optional string working_directory = 8;
   // Explicitly clears the workspace binding when true.
   bool clear_workspace = 9;
+  // Optional ACP peer configuration option overrides (e.g. thought_level, mode, model).
+  map<string, string> acp_config_overrides = 10;
+  // When true, replaces existing session ACP config overrides with acp_config_overrides instead of merging.
+  bool replace_acp_config_overrides = 11;
 }
 
 message ChatCompact {
@@ -310,6 +316,7 @@ message ObservedSettings {
   string service_tier = 6;
   string workspace_id = 7;
   string working_directory = 8;
+  map<string, string> acp_config_overrides = 9;
 }
 
 // Absent token counts were not reported. No provider metadata is included.

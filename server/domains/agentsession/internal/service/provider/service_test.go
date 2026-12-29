@@ -73,6 +73,14 @@ func TestDirectProviderAuthorization(t *testing.T) {
 			_, err := api.RefreshModelCatalog(ctx, llm.RefreshModelCatalogInput{TenantID: tenant, ProviderID: id, ModelsDevSource: "openai"})
 			return err
 		}},
+		{"transfer scope", write, llm.CodeProviderStoreFailed, func(ctx context.Context) error {
+			_, err := api.TransferProviderScope(ctx, llm.TransferProviderScopeInput{TenantID: tenant, ProviderID: id, TargetScope: llm.OwnerScopeUser})
+			return err
+		}},
+		{"acp usage", read, llm.CodeProviderStoreFailed, func(ctx context.Context) error {
+			_, err := api.GetACPClientUsage(ctx, llm.GetACPClientUsageInput{TenantID: tenant, ProviderID: id})
+			return err
+		}},
 	} {
 		t.Run(op.name, func(t *testing.T) {
 			t.Parallel()
@@ -187,5 +195,113 @@ func TestUpdateProviderImmutableACPEnvironmentAndCacheReset(t *testing.T) {
 	acpCfg, ok := cfg.(llm.ACPConfig)
 	if !ok || acpCfg.Command != "agy-v2" || len(acpCfg.CachedConfigOptions) != 0 {
 		t.Fatalf("unexpected updated ACP config: %#v", cfg)
+	}
+}
+
+func TestOwnershipValidationAndTenantAPIKeyBoundary(t *testing.T) {
+	t.Parallel()
+	tenant := uuid.NewV7()
+	userA := uuid.NewV7()
+	userB := uuid.NewV7()
+	ctxA := authctxtest.WithCustomer(t.Context(), userA, tenant, public.PermProvidersRead, public.PermProvidersWrite)
+	ctxB := authctxtest.WithCustomer(t.Context(), userB, tenant, public.PermProvidersRead, public.PermProvidersWrite)
+	ctxReadOnly := authctxtest.WithCustomer(t.Context(), userA, tenant, public.PermProvidersRead)
+	ctxAPIKey := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialTenantAPIKey,
+		ActorID:        uuid.NewV7(),
+		TenantID:       tenant,
+		Permissions:    []authctx.Permission{public.PermProvidersRead, public.PermProvidersWrite},
+	})
+
+	scope, ownerID, err := resolveCreateOwnership(ctxA, llm.OwnerScopeUser, uuid.Nil())
+	if err != nil || scope != llm.OwnerScopeUser || ownerID == nil || *ownerID != userA {
+		t.Fatalf("resolveCreateOwnership(user) = (%q, %v, %v)", scope, ownerID, err)
+	}
+	if _, _, keyErr := resolveCreateOwnership(ctxAPIKey, llm.OwnerScopeUser, uuid.Nil()); keyErr == nil {
+		t.Fatal("expected tenant API key creating user-scoped provider to be rejected")
+	}
+	if !canModifyProvider(ctxA, llm.OwnerScopeUser, &userA) {
+		t.Fatal("expected owner userA to modify their own user-scoped provider")
+	}
+	if canModifyProvider(ctxB, llm.OwnerScopeUser, &userA) {
+		t.Fatal("expected userB not to modify userA's user-scoped provider")
+	}
+	if canModifyProvider(ctxReadOnly, llm.OwnerScopeUser, &userA) {
+		t.Fatal("expected read-only userA not to modify provider without write permission")
+	}
+	if canModifyProvider(ctxAPIKey, llm.OwnerScopeUser, &userA) {
+		t.Fatal("expected tenant API key not to modify userA's user-scoped provider")
+	}
+	if !canModifyProvider(ctxAPIKey, llm.OwnerScopeTenant, nil) {
+		t.Fatal("expected tenant API key with write permission to modify tenant-scoped provider")
+	}
+	// ListACPEnvironments enforces read permission and returns empty slice when directory is unset.
+	svc := New(Options{}, Dependencies{})
+	if _, envErr := svc.ListACPEnvironments(authctxtest.WithCustomer(t.Context(), userA, tenant), tenant); envErr == nil {
+		t.Fatal("expected ListACPEnvironments without read permission to fail")
+	}
+	envs, envErr := svc.ListACPEnvironments(ctxReadOnly, tenant)
+	if envErr != nil || len(envs) != 0 {
+		t.Fatalf("ListACPEnvironments with read permission = (%+v, %v), want empty slice", envs, envErr)
+	}
+}
+
+func TestACPUpdatePreservesAndClearsProbeMetadata(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	svc := New(Options{}, Dependencies{Now: func() time.Time { return now.Add(time.Second) }})
+	cur := store.ProviderRecord{
+		ID:          llm.NewProviderID(),
+		TenantID:    uuid.NewV7(),
+		OwnerScope:  llm.OwnerScopeTenant,
+		DisplayName: "Local ACP",
+		Protocol:    llm.ProtocolACP,
+		ConfigJSON: []byte(`{
+			"environment_id":"wks_1",
+			"command":"claude",
+			"args":["--acp"],
+			"cached_config_options":[{"id":"model","name":"Model","type":"select","current_value":"sonnet","choices":[{"value":"sonnet","name":"Sonnet"}]}],
+			"probed_capabilities":{"protocol_version":1,"supports_resume_session":true,"supports_compact":true},
+			"last_probe":{"status":"healthy","latency_ms":42,"working_directory":"."}
+		}`),
+		ModelsJSON: []byte(`null`),
+		AuthMode:   llm.AuthModeNone,
+		Enabled:    true,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+	// Same launch key keeps probed capabilities and last probe metadata.
+	_, cfgSame, _, err := svc.applyUpdate(cur, llm.UpdateProviderInput{
+		TenantID: cur.TenantID, ProviderID: cur.ID,
+		Config: llm.ACPConfig{
+			EnvironmentID:          "wks_1",
+			Command:                "claude",
+			Args:                   []string{"--acp"},
+			DefaultConfigOverrides: map[string]string{"model": "sonnet"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("same-launch-key update: %v", err)
+	}
+	sameACP, ok := cfgSame.(llm.ACPConfig)
+	if !ok || sameACP.ProbedCapabilities == nil || !sameACP.ProbedCapabilities.SupportsResumeSession || sameACP.LastProbe == nil || sameACP.LastProbe.Status != llm.ACPProbeHealthHealthy {
+		t.Fatalf("expected probed metadata preserved on same launch key: %+v", sameACP)
+	}
+	// Changing args clears cached options, capabilities, and probe status.
+	_, cfgChanged, _, err := svc.applyUpdate(cur, llm.UpdateProviderInput{
+		TenantID: cur.TenantID, ProviderID: cur.ID,
+		Config: llm.ACPConfig{
+			EnvironmentID: "wks_1",
+			Command:       "claude",
+			Args:          []string{"--acp", "--verbose"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("changed-args update: %v", err)
+	}
+	changedACP, ok := cfgChanged.(llm.ACPConfig)
+	if !ok || len(changedACP.CachedConfigOptions) != 0 || changedACP.ProbedCapabilities != nil || changedACP.LastProbe != nil {
+		t.Fatalf("expected probed metadata cleared when launch args change: %+v", changedACP)
 	}
 }

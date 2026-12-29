@@ -143,8 +143,10 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 		Flags: []clikit.FlagSpec{
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: "Conversation UUID (auto-generated UUIDv7 when omitted)"},
 			{Name: "message-id", Type: clikit.FlagString, Description: "Idempotent message UUID (auto-generated UUIDv7 when omitted)"},
-			{Name: "provider", Type: clikit.FlagString, Required: true, Description: "LLM provider ID (llmp_...)"},
+			{Name: "provider", Type: clikit.FlagString, Description: "LLM provider ID (llmp_...)"},
+			{Name: "acp-client", Type: clikit.FlagString, Description: "ACP client provider ID (llmp_...)"},
 			{Name: "model", Type: clikit.FlagString, Description: "Model identifier"},
+			{Name: "acp-config", Type: clikit.FlagStringList, Description: "ACP config option override as KEY=VALUE (repeatable)"},
 			{Name: "reasoning-effort", Type: clikit.FlagString, Description: "Reasoning effort level"},
 			{Name: "service-tier", Type: clikit.FlagString, Description: "Provider service tier"},
 			{Name: "workspace", Type: clikit.FlagString, Description: "Workspace ID (wks_...) to bind"},
@@ -176,7 +178,10 @@ func runSpawn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) 
 	if err != nil {
 		return err
 	}
-	input := buildSpawnInput(inv, text)
+	input, err := buildSpawnInput(inv, text)
+	if err != nil {
+		return err
+	}
 	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SubmitControl(ctx, &agentsessionv1.SubmitControlRequest{
 		ConversationId:    convID,
 		MessageId:         msgID,
@@ -195,11 +200,27 @@ func runSpawn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) 
 	})
 }
 
-func buildSpawnInput(inv *clikit.Invocation, text string) *agentsessionv1.ChatInput {
+func buildSpawnInput(inv *clikit.Invocation, text string) (*agentsessionv1.ChatInput, error) {
+	providerID := strings.TrimSpace(inv.String("provider"))
+	acpClientID := strings.TrimSpace(inv.String("acp-client"))
+	if providerID != "" && acpClientID != "" {
+		return nil, clikit.Usagef("--provider and --acp-client cannot be combined")
+	}
+	if acpClientID != "" {
+		providerID = acpClientID
+	}
+	if providerID == "" {
+		return nil, clikit.Usagef("either --provider or --acp-client is required")
+	}
+	overrides, err := parseSpawnACPOverrides(inv.Strings("acp-config"))
+	if err != nil {
+		return nil, err
+	}
 	input := &agentsessionv1.ChatInput{
-		Text:       text,
-		ProviderId: strings.TrimSpace(inv.String("provider")),
-		Model:      strings.TrimSpace(inv.String("model")),
+		Text:               text,
+		ProviderId:         providerID,
+		Model:              strings.TrimSpace(inv.String("model")),
+		AcpConfigOverrides: overrides,
 	}
 	if inv.FlagSet("reasoning-effort") {
 		v := inv.String("reasoning-effort")
@@ -217,7 +238,23 @@ func buildSpawnInput(inv *clikit.Invocation, text string) *agentsessionv1.ChatIn
 		v := inv.String("workdir")
 		input.WorkingDirectory = &v
 	}
-	return input
+	return input, nil
+}
+
+func parseSpawnACPOverrides(rawOverrides []string) (map[string]string, error) {
+	if len(rawOverrides) == 0 {
+		return map[string]string{}, nil
+	}
+	parsed := make(map[string]string, len(rawOverrides))
+	for _, entry := range rawOverrides {
+		k, v, ok := strings.Cut(entry, "=")
+		k = strings.TrimSpace(k)
+		if !ok || k == "" {
+			return nil, clikit.Usagef("invalid --acp-config %q: expected KEY=VALUE", entry)
+		}
+		parsed[k] = strings.TrimSpace(v)
+	}
+	return parsed, nil
 }
 
 func readMessageInput(inv *clikit.Invocation, required bool) (string, error) {

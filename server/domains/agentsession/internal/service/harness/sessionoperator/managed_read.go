@@ -75,12 +75,13 @@ type managedTool struct {
 }
 
 type managedSettings struct {
-	ProviderID      string `json:"provider_id"`
-	Protocol        string `json:"protocol"`
-	Model           string `json:"model,omitzero"`
-	ReasoningEffort string `json:"reasoning_effort,omitzero"`
-	ServiceTier     string `json:"service_tier,omitzero"`
-	ThinkingBudget  int    `json:"thinking_budget_tokens,omitzero"`
+	ProviderID         string            `json:"provider_id"`
+	Protocol           string            `json:"protocol"`
+	Model              string            `json:"model,omitzero"`
+	ReasoningEffort    string            `json:"reasoning_effort,omitzero"`
+	ServiceTier        string            `json:"service_tier,omitzero"`
+	ThinkingBudget     int               `json:"thinking_budget_tokens,omitzero"`
+	ACPConfigOverrides map[string]string `json:"acp_config_overrides,omitzero"`
 }
 
 type managedUsageRecord struct {
@@ -264,12 +265,13 @@ func managedSettingsView(cfg op.ObservedSettings) *managedSettings {
 		return nil
 	}
 	return &managedSettings{
-		ProviderID:      cfg.ProviderID.String(),
-		Protocol:        string(cfg.Protocol),
-		Model:           cfg.Model,
-		ReasoningEffort: string(cfg.ReasoningEffort),
-		ServiceTier:     string(cfg.ServiceTier),
-		ThinkingBudget:  cfg.ThinkingBudgetTokens,
+		ProviderID:         cfg.ProviderID.String(),
+		Protocol:           string(cfg.Protocol),
+		Model:              cfg.Model,
+		ReasoningEffort:    string(cfg.ReasoningEffort),
+		ServiceTier:        string(cfg.ServiceTier),
+		ThinkingBudget:     cfg.ThinkingBudgetTokens,
+		ACPConfigOverrides: cfg.ACPConfigOverrides,
 	}
 }
 

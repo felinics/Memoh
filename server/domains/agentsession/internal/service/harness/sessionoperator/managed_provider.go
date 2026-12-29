@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/shared"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -15,14 +17,17 @@ import (
 )
 
 const (
-	managedProviderList    = "provider list"
-	managedProviderGet     = "provider get"
-	managedProviderModels  = "provider models list"
-	managedProbe           = "provider test"
-	managedACPClientList   = "acp client list"
-	managedACPClientAdd    = "acp client add"
-	managedACPClientProbe  = "acp client probe"
-	managedACPClientDelete = "acp client delete"
+	managedProviderList           = "provider list"
+	managedProviderGet            = "provider get"
+	managedProviderModels         = "provider models list"
+	managedProbe                  = "provider test"
+	managedACPEnvs                = "acp envs"
+	managedACPClientList          = "acp client list"
+	managedACPClientAdd           = "acp client add"
+	managedACPClientProbe         = "acp client probe"
+	managedACPClientUsage         = "acp client usage"
+	managedACPClientDelete        = "acp client delete"
+	managedACPClientTransferScope = "acp client transfer-scope"
 
 	// Even with all three optional flags, this fits in a 64 KiB terminal reply.
 	managedModelLimit = 512
@@ -45,6 +50,11 @@ type managedACPManager interface {
 	ProbeACPProvider(context.Context, llm.ProbeACPProviderInput) (llm.Provider, error)
 }
 
+type managedACPLifecycle interface {
+	ListACPEnvironments(context.Context, uuid.UUID) ([]llm.ACPEnvironment, error)
+	TransferProviderScope(context.Context, llm.TransferProviderScopeInput) (llm.TransferProviderScopeResult, error)
+	GetACPClientUsage(context.Context, llm.GetACPClientUsageInput) (llm.ACPClientUsage, error)
+}
 type managedProviderSummary struct {
 	ID           llm.ProviderID `json:"id"`
 	DisplayName  string         `json:"display_name,omitzero"`
@@ -81,14 +91,18 @@ type managedACPModelOption struct {
 }
 
 type managedACPClientSummary struct {
-	ID            llm.ProviderID `json:"id"`
-	DisplayName   string         `json:"display_name,omitzero"`
-	EnvironmentID string         `json:"environment_id,omitzero"`
-	Command       string         `json:"command,omitzero"`
-	Args          []string       `json:"args,omitzero"`
-	DefaultModel  string         `json:"default_model,omitzero"`
-	Enabled       bool           `json:"enabled"`
-	OptionCount   int            `json:"option_count"`
+	ID                llm.ProviderID `json:"id"`
+	DisplayName       string         `json:"display_name,omitzero"`
+	OwnerScope        llm.OwnerScope `json:"owner_scope,omitzero"`
+	EnvironmentID     string         `json:"environment_id,omitzero"`
+	EnvironmentName   string         `json:"environment_name,omitzero"`
+	EnvironmentOnline *bool          `json:"environment_online,omitzero"`
+	Command           string         `json:"command,omitzero"`
+	Args              []string       `json:"args,omitzero"`
+	DefaultModel      string         `json:"default_model,omitzero"`
+	ProbeStatus       string         `json:"probe_status,omitzero"`
+	Enabled           bool           `json:"enabled"`
+	OptionCount       int            `json:"option_count"`
 }
 
 // WithManagedProviders connects verified agent executions to saved catalogs and live probes.
@@ -108,6 +122,7 @@ func (s *Operator) managedProvider(ctx context.Context, caller op.ManagedAskCall
 	_, until := managedAskDeadlines(ctx)
 	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
+	ctx = shared.WithProviderActor(ctx, caller.ActorID)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -134,9 +149,11 @@ func (s *Operator) runManagedProvider(ctx context.Context, caller op.ManagedAskC
 			return nil, err
 		}
 		return managedProviderPage(page)
+	case managedACPEnvs:
+		return s.runManagedACPEnvs(ctx, tenant)
 	case managedACPClientList:
 		page, err := s.providers.ListProviders(ctx, llm.ListProvidersParams{
-			TenantID: tenant, Protocol: llm.ProtocolACP, Enabled: req.Enabled,
+			TenantID: tenant, Protocol: llm.ProtocolACP, OwnerScope: llm.OwnerScope(req.Scope), Enabled: req.Enabled,
 			PageSize: min(req.Limit, pagination.MaxPageSize), PageToken: req.PageToken,
 		})
 		if err != nil {
@@ -170,13 +187,116 @@ func (s *Operator) runManagedProviderByID(ctx context.Context, caller op.Managed
 		return managedModelCatalog(id, catalog)
 	case managedACPClientProbe:
 		return s.runManagedACPProbe(ctx, caller, id, req.Cwd)
+	case managedACPClientUsage:
+		return s.runManagedACPUsage(ctx, tenant, id, req)
 	case managedACPClientDelete:
 		return s.runManagedACPDelete(ctx, tenant, id)
+	case managedACPClientTransferScope:
+		return s.runManagedACPTransferScope(ctx, caller, id, req.TargetScope)
 	case managedProbe:
 		return s.runManagedProbe(ctx, caller, id, req.Model)
 	default:
 		return nil, invalidManagedProvider()
 	}
+}
+
+func (s *Operator) runManagedACPEnvs(ctx context.Context, tenant uuid.UUID) ([]byte, error) {
+	lc, ok := s.providers.(managedACPLifecycle)
+	if !ok {
+		return nil, apperr.New(apperr.KindDependency, llm.CodeProviderStoreFailed, "ACP environments unavailable")
+	}
+	envs, err := lc.ListACPEnvironments(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	type envRow struct {
+		WorkspaceID string `json:"workspace_id"`
+		Name        string `json:"name,omitzero"`
+		Online      bool   `json:"online"`
+		SupportsACP bool   `json:"supports_acp"`
+	}
+	items := make([]envRow, 0, len(envs))
+	for _, e := range envs {
+		items = append(items, envRow{
+			WorkspaceID: e.WorkspaceID,
+			Name:        e.Name,
+			Online:      e.Online,
+			SupportsACP: e.SupportsACP,
+		})
+	}
+	return json.Marshal(struct {
+		Environments []envRow `json:"environments"`
+	}{items})
+}
+
+func (s *Operator) runManagedACPUsage(ctx context.Context, tenant uuid.UUID, id llm.ProviderID, req op.ManagedRequest) ([]byte, error) {
+	lc, ok := s.providers.(managedACPLifecycle)
+	if !ok {
+		return nil, apperr.New(apperr.KindDependency, llm.CodeProviderStoreFailed, "ACP usage unavailable")
+	}
+	usage, err := lc.GetACPClientUsage(ctx, llm.GetACPClientUsageInput{
+		TenantID:      tenant,
+		ProviderID:    id,
+		Cached:        req.Cached,
+		MaxAgeSeconds: req.MaxAgeSeconds,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var fetchedAt, lastUsedAt string
+	if usage.FetchedAt != nil {
+		fetchedAt = usage.FetchedAt.UTC().Format(time.RFC3339)
+	}
+	if usage.LastUsedAt != nil {
+		lastUsedAt = usage.LastUsedAt.UTC().Format(time.RFC3339)
+	}
+	return json.Marshal(struct {
+		ProviderID          llm.ProviderID     `json:"provider_id"`
+		Status              llm.ACPUsageStatus `json:"status"`
+		FromCache           bool               `json:"from_cache"`
+		FetchedAt           string             `json:"fetched_at,omitzero"`
+		RequestCount        int64              `json:"request_count"`
+		InputTokens         int64              `json:"input_tokens"`
+		OutputTokens        int64              `json:"output_tokens"`
+		CachedTokens        int64              `json:"cached_tokens"`
+		CacheCreationTokens int64              `json:"cache_creation_tokens"`
+		ReasoningTokens     int64              `json:"reasoning_tokens"`
+		TotalTokens         int64              `json:"total_tokens"`
+		LastUsedAt          string             `json:"last_used_at,omitzero"`
+	}{
+		ProviderID:          usage.ProviderID,
+		Status:              usage.Status,
+		FromCache:           usage.FromCache,
+		FetchedAt:           fetchedAt,
+		RequestCount:        usage.RequestCount,
+		InputTokens:         usage.InputTokens,
+		OutputTokens:        usage.OutputTokens,
+		CachedTokens:        usage.CachedTokens,
+		CacheCreationTokens: usage.CacheCreationTokens,
+		ReasoningTokens:     usage.ReasoningTokens,
+		TotalTokens:         usage.TotalTokens,
+		LastUsedAt:          lastUsedAt,
+	})
+}
+
+func (s *Operator) runManagedACPTransferScope(ctx context.Context, caller op.ManagedAskCaller, id llm.ProviderID, targetScope string) ([]byte, error) {
+	lc, ok := s.providers.(managedACPLifecycle)
+	if !ok {
+		return nil, apperr.New(apperr.KindDependency, llm.CodeProviderStoreFailed, "ACP scope transfer unavailable")
+	}
+	res, err := lc.TransferProviderScope(ctx, llm.TransferProviderScopeInput{
+		TenantID:    caller.TenantID,
+		ActorID:     caller.ActorID,
+		ProviderID:  id,
+		TargetScope: llm.OwnerScope(targetScope),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Provider managedACPClientSummary `json:"provider"`
+		Changed  bool                    `json:"changed"`
+	}{managedACPClientView(res.Provider), res.Changed})
 }
 
 func (s *Operator) runManagedACPAdd(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) ([]byte, error) {
@@ -190,6 +310,8 @@ func (s *Operator) runManagedACPAdd(ctx context.Context, caller op.ManagedAskCal
 	}
 	created, err := mgr.CreateProvider(ctx, llm.CreateProviderInput{
 		TenantID:    caller.TenantID,
+		OwnerScope:  llm.OwnerScope(req.Scope),
+		OwnerUserID: caller.ActorID,
 		DisplayName: req.Label,
 		Config: llm.ACPConfig{
 			EnvironmentID:          req.Env,
@@ -328,14 +450,20 @@ func managedACPClientView(p llm.Provider) managedACPClientSummary {
 	out := managedACPClientSummary{
 		ID:           p.ID,
 		DisplayName:  p.DisplayName,
+		OwnerScope:   p.OwnerScope,
 		DefaultModel: providerDefaultModel(p.Config),
 		Enabled:      p.Enabled,
 	}
 	if cfg, ok := p.Config.(llm.ACPConfig); ok {
 		out.EnvironmentID = cfg.EnvironmentID
+		out.EnvironmentName = cfg.EnvironmentName
+		out.EnvironmentOnline = cfg.EnvironmentOnline
 		out.Command = cfg.Command
 		out.Args = cfg.Args
 		out.OptionCount = len(cfg.CachedConfigOptions)
+		if cfg.LastProbe != nil {
+			out.ProbeStatus = string(cfg.LastProbe.Status)
+		}
 	}
 	return out
 }

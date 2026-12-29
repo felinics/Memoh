@@ -79,6 +79,18 @@ type ManagedRequest struct {
 	Cwd string
 	// Probe requests an immediate ACP capability probe after adding an ACP client.
 	Probe bool
+	// Scope optionally selects ownership scope ("user" or "tenant") for ACP list/add.
+	Scope string
+	// TargetScope selects the destination ownership scope for transfer-scope.
+	TargetScope string
+	// Cached requests cached ACP usage without triggering a refresh.
+	Cached bool
+	// MaxAgeSeconds sets an optional freshness threshold for ACP usage queries.
+	MaxAgeSeconds *int64
+	// ACPConfigOverrides carries KEY=VALUE peer config overrides for ACP sessions.
+	ACPConfigOverrides map[string]string
+	// ReplaceACPConfigOverrides replaces existing session ACP config overrides instead of merging.
+	ReplaceACPConfigOverrides bool
 	// Timeout specifies the positive wait duration in whole seconds for event await.
 	Timeout *int64
 	// Events lists optional canonical dynamic event IDs for event await.

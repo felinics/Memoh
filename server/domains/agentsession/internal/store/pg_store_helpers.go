@@ -824,7 +824,8 @@ func decodeExistingSessionAdmissionRow(row sqlcgen.GetExistingSessionAdmissionRo
 		}
 	}
 	out.Provider, out.HasProvider = decodeOptionalProviderView(
-		row.ProviderID, row.ProviderTenantID, row.DisplayName, row.Protocol,
+		row.ProviderID, row.ProviderTenantID, row.ProviderOwnerScope, row.ProviderOwnerUserID,
+		row.DisplayName, row.Protocol,
 		row.ConfigJson, row.ModelsJson, row.AuthMode, row.SecretHint, row.Enabled,
 		row.ProviderCreatedAt, row.ProviderUpdatedAt,
 	)
@@ -833,6 +834,8 @@ func decodeExistingSessionAdmissionRow(row sqlcgen.GetExistingSessionAdmissionRo
 
 func decodeOptionalProviderView(
 	providerID, providerTenantID *uuid.UUID,
+	ownerScope *string,
+	ownerUserID *uuid.UUID,
 	displayName, protocol *string,
 	configJSON, modelsJSON []byte,
 	authMode, secretHint *string,
@@ -844,9 +847,15 @@ func decodeOptionalProviderView(
 		enabled == nil || createdAt == nil || updatedAt == nil {
 		return ProviderView{}, false
 	}
+	scope := llm.OwnerScopeTenant
+	if ownerScope != nil && *ownerScope != "" {
+		scope = llm.OwnerScope(*ownerScope)
+	}
 	return ProviderView{
 		ID:          llm.ProviderIDFromUUID(*providerID),
 		TenantID:    *providerTenantID,
+		OwnerScope:  scope,
+		OwnerUserID: cloneOptionalUUID(ownerUserID),
 		DisplayName: *displayName,
 		Protocol:    llm.Protocol(*protocol),
 		ConfigJSON:  configJSON,

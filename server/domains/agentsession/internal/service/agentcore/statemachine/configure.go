@@ -165,7 +165,10 @@ func (c *configuration) selectDevice(ctx context.Context, models llm.ModelResolv
 		return apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "workspace does not belong to the ACP environment")
 	}
 	device, ok := c.current.Continuation.Payload.(domain.ContinuationACPPayload)
-	c.reuse = ok && c.current.HasContinuation() && c.sameSettings() &&
+	// Keep the external ACP session alive when staying on the same ACP provider and workspace directory;
+	// option changes (e.g. model/thought_level/mode) are applied via session/set_config_option on resume.
+	c.reuse = ok && c.current.HasContinuation() &&
+		c.current.Settings.Protocol == llm.ProtocolACP &&
 		device.ProviderID == c.next.ProviderID && agentcore.SameCwd(device.Cwd, c.next.Cwd)
 	return nil
 }

@@ -4,6 +4,7 @@ package turncontrol
 import (
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -41,18 +42,20 @@ type Input struct {
 // Command is the Redis receipt format. Retries compare the encoded bytes,
 // including field order and the presence of an explicit false resume flag.
 type Command struct {
-	CreateAsk            *op.CreateAskCommand `json:"create_ask,omitzero"`
-	Kind                 string               `json:"kind"`
-	ProviderID           llm.ProviderID       `json:"provider_id,omitzero"`
-	Model                string               `json:"model,omitzero"`
-	ReasoningEffort      llm.ReasoningEffort  `json:"reasoning_effort,omitzero"`
-	ThinkingBudgetTokens *int                 `json:"thinking_budget_tokens,omitzero"`
-	ServiceTier          *llm.ServiceTier     `json:"service_tier,omitzero"`
-	Resume               *bool                `json:"resume,omitzero"`
-	Text                 string               `json:"text,omitzero"`
-	WorkspaceID          *string              `json:"workspace_id,omitzero"`
-	WorkingDirectory     *string              `json:"working_directory,omitzero"`
-	ClearWorkspace       bool                 `json:"clear_workspace,omitzero"`
+	CreateAsk                 *op.CreateAskCommand `json:"create_ask,omitzero"`
+	Kind                      string               `json:"kind"`
+	ProviderID                llm.ProviderID       `json:"provider_id,omitzero"`
+	Model                     string               `json:"model,omitzero"`
+	ReasoningEffort           llm.ReasoningEffort  `json:"reasoning_effort,omitzero"`
+	ThinkingBudgetTokens      *int                 `json:"thinking_budget_tokens,omitzero"`
+	ServiceTier               *llm.ServiceTier     `json:"service_tier,omitzero"`
+	Resume                    *bool                `json:"resume,omitzero"`
+	Text                      string               `json:"text,omitzero"`
+	WorkspaceID               *string              `json:"workspace_id,omitzero"`
+	WorkingDirectory          *string              `json:"working_directory,omitzero"`
+	ClearWorkspace            bool                 `json:"clear_workspace,omitzero"`
+	ACPConfigOverrides        map[string]string    `json:"acp_config_overrides,omitzero"`
+	ReplaceACPConfigOverrides bool                 `json:"replace_acp_config_overrides,omitzero"`
 }
 
 // IsInput includes both kinds of user input, never a non-steering command.
@@ -84,6 +87,8 @@ func NewCommand(action op.Command) (Command, error) {
 				ReasoningEffort: c.ReasoningEffort, ThinkingBudgetTokens: c.ThinkingBudgetTokens,
 				ServiceTier: c.ServiceTier, Resume: new(c.Resume),
 				WorkspaceID: c.WorkspaceID, WorkingDirectory: c.WorkingDirectory, ClearWorkspace: c.ClearWorkspace,
+				ACPConfigOverrides:        maps.Clone(c.ACPConfigOverrides),
+				ReplaceACPConfigOverrides: c.ReplaceACPConfigOverrides,
 			}, nil
 		}
 	case *op.CompactCommand:
@@ -105,7 +110,8 @@ func NewCommand(action op.Command) (Command, error) {
 func hasSettings(cmd Command) bool {
 	return !cmd.ProviderID.IsZero() || cmd.Model != "" || cmd.ReasoningEffort != "" ||
 		cmd.ThinkingBudgetTokens != nil || cmd.ServiceTier != nil ||
-		cmd.WorkspaceID != nil || cmd.WorkingDirectory != nil || cmd.ClearWorkspace
+		cmd.WorkspaceID != nil || cmd.WorkingDirectory != nil || cmd.ClearWorkspace ||
+		len(cmd.ACPConfigOverrides) > 0 || cmd.ReplaceACPConfigOverrides
 }
 
 func validateFields(cmd Command) error {

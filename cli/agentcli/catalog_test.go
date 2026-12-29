@@ -20,10 +20,10 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 		"agent config get", "agent config set", "agent submit", "agent commit", "agent resume", "agent stop", "agent compact",
 		"event await", "schedule create", "schedule list", "schedule update", "schedule delete",
 	}
-	read := []string{"provider list", "provider get", "provider models list", "acp client list"}
+	read := []string{"provider list", "provider get", "provider models list", "acp envs", "acp client list", "acp client usage"}
 	write := []string{
 		"provider test",
-		"acp client add", "acp client probe", "acp client delete",
+		"acp client add", "acp client probe", "acp client delete", "acp client transfer-scope",
 	}
 	all := slices.Concat(sessions, read, write)
 	for _, tc := range []struct {

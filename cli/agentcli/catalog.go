@@ -19,19 +19,24 @@ const (
 	// EventAwait is the managed event-driven wait command path.
 	EventAwait = "event await"
 
-	spawn           = "session spawn"
-	submit          = AgentSubmit
-	sessionCommit   = "session commit"
-	commit          = "agent commit"
-	stop            = "agent stop"
-	modelsList      = "provider models list"
-	acpClientList   = "acp client list"
-	acpClientAdd    = "acp client add"
-	acpClientProbe  = "acp client probe"
-	acpClientDelete = "acp client delete"
-	scheduleCreate  = "schedule create"
-	scheduleUpdate  = "schedule update"
-	scheduleDelete  = "schedule delete"
+	secondsValue = "SECONDS"
+
+	spawn             = "session spawn"
+	submit            = AgentSubmit
+	sessionCommit     = "session commit"
+	commit            = "agent commit"
+	stop              = "agent stop"
+	modelsList        = "provider models list"
+	acpEnvs           = "acp envs"
+	acpClientList     = "acp client list"
+	acpClientAdd      = "acp client add"
+	acpClientProbe    = "acp client probe"
+	acpClientUsage    = "acp client usage"
+	acpClientDelete   = "acp client delete"
+	acpClientTransfer = "acp client transfer-scope"
+	scheduleCreate    = "schedule create"
+	scheduleUpdate    = "schedule update"
+	scheduleDelete    = "schedule delete"
 
 	agentFlag       = "agent"
 	sessionFlag     = "session"
@@ -40,6 +45,9 @@ const (
 	mediaFlag       = "media"
 	detailFlag      = "detail"
 	providerFlag    = "provider"
+	acpClientFlag   = "acp-client"
+	acpConfigFlag   = "acp-config"
+	replaceACPFlag  = "replace-acp-config"
 	modelFlag       = "model"
 	nameFlag        = "name"
 	envFlag         = "env"
@@ -47,6 +55,10 @@ const (
 	argFlag         = "arg"
 	cwdFlag         = "cwd"
 	probeFlag       = "probe"
+	scopeFlag       = "scope"
+	targetScopeFlag = "target-scope"
+	cachedFlag      = "cached"
+	maxAgeFlag      = "max-age"
 	descriptionFlag = "description"
 	revertFlag      = "revert-clock"
 	checkFlag       = "check-message-id"
@@ -104,12 +116,10 @@ func catalog() []command {
 	sessionTarget := clikit.FlagSpec{Name: sessionFlag, Short: "s", ValueName: uuidValue}
 	id := clikit.FlagSpec{Name: "message-id", ValueName: uuidValue}
 	clock := clikit.FlagSpec{Name: "expected-turn-clock", Type: clikit.FlagInt64, ValueName: "N"}
-	provider := clikit.FlagSpec{Name: providerFlag, ValueName: "ID"}
-	model := clikit.FlagSpec{Name: modelFlag, ValueName: "MODEL"}
-	effort := clikit.FlagSpec{Name: "reasoning-effort", ValueName: "LEVEL"}
-	tier := clikit.FlagSpec{Name: tierFlag, ValueName: "TIER"}
-	budget := clikit.FlagSpec{Name: "thinking-budget-tokens", Type: clikit.FlagInt32, ValueName: "N"}
-	resume := clikit.FlagSpec{Name: "resume", Type: clikit.FlagExplicitBool, ValueName: "true|false", Required: true}
+	provider, acpClient := clikit.FlagSpec{Name: providerFlag, ValueName: "ID"}, clikit.FlagSpec{Name: acpClientFlag, ValueName: "ID"}
+	acpConfig, replaceACP := clikit.FlagSpec{Name: acpConfigFlag, Type: clikit.FlagStringList, ValueName: "KEY=VALUE"}, clikit.FlagSpec{Name: replaceACPFlag, Type: clikit.FlagBool}
+	model, effort, tier := clikit.FlagSpec{Name: modelFlag, ValueName: "MODEL"}, clikit.FlagSpec{Name: "reasoning-effort", ValueName: "LEVEL"}, clikit.FlagSpec{Name: tierFlag, ValueName: "TIER"}
+	budget, resume := clikit.FlagSpec{Name: "thinking-budget-tokens", Type: clikit.FlagInt32, ValueName: "N"}, clikit.FlagSpec{Name: "resume", Type: clikit.FlagExplicitBool, ValueName: "true|false", Required: true}
 	message := clikit.FlagSpec{Name: messageFlag, Short: "m", ValueName: "TEXT"}
 	file := clikit.FlagSpec{Name: fileFlag, ValueName: "PATH"}
 	media, detail := clikit.FlagSpec{Name: mediaFlag, ValueName: "PATH"}, clikit.FlagSpec{Name: detailFlag, ValueName: "high|original"}
@@ -120,14 +130,14 @@ func catalog() []command {
 		clikit.FlagSpec{Name: "to", Type: clikit.FlagInt64, ValueName: "N"}
 	enabled := clikit.FlagSpec{Name: "enabled", Type: clikit.FlagExplicitBool, ValueName: "true|false"}
 	description := clikit.FlagSpec{Name: descriptionFlag, ValueName: "TEXT"}
-	delay, at, cron := clikit.FlagSpec{Name: delayFlag, Type: clikit.FlagInt64, ValueName: "SECONDS"},
+	delay, at, cron := clikit.FlagSpec{Name: delayFlag, Type: clikit.FlagInt64, ValueName: secondsValue},
 		clikit.FlagSpec{Name: "at", ValueName: "INSTANT"},
 		clikit.FlagSpec{Name: cronFlag, ValueName: "EXPR"}
-	timeout := clikit.FlagSpec{Name: timeoutFlag, Type: clikit.FlagInt64, ValueName: "SECONDS", Required: true}
+	timeout := clikit.FlagSpec{Name: timeoutFlag, Type: clikit.FlagInt64, ValueName: secondsValue, Required: true}
 	eventID := clikit.FlagSpec{Name: eventFlag, Type: clikit.FlagStringList, ValueName: "EVENT_ID"}
 	base := []command{
 		{"session list", session, []clikit.FlagSpec{limit, page}},
-		{spawn, session, []clikit.FlagSpec{required(agent), id, required(provider), message, file, clock, model, effort, tier}},
+		{spawn, session, []clikit.FlagSpec{required(agent), id, provider, acpClient, message, file, clock, model, acpConfig, effort, tier}},
 		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
 		{"agent read", session, []clikit.FlagSpec{
@@ -141,7 +151,7 @@ func catalog() []command {
 		{"agent index", session, []clikit.FlagSpec{agent, revision, {Name: "before", ValueName: "C:P"}, limit}},
 		{"agent usage", session, []clikit.FlagSpec{agent, revision, from, to}},
 		{"agent config get", session, []clikit.FlagSpec{agent}},
-		{"agent config set", session, []clikit.FlagSpec{agent, id, clock, resume, provider, model, effort, budget, tier}},
+		{"agent config set", session, []clikit.FlagSpec{agent, id, clock, resume, provider, acpClient, model, acpConfig, replaceACP, effort, budget, tier}},
 		{submit, session, []clikit.FlagSpec{agent, sessionTarget, id, clock, message, file, media, detail}},
 		{commit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
 		{"agent resume", session, []clikit.FlagSpec{agent, id, clock}},
@@ -166,15 +176,22 @@ func providerCatalog(
 	arg := clikit.FlagSpec{Name: argFlag, Type: clikit.FlagStringList, ValueName: "ARG"}
 	cwd := clikit.FlagSpec{Name: cwdFlag, ValueName: "DIR"}
 	probe := clikit.FlagSpec{Name: probeFlag, Type: clikit.FlagBool}
+	scope := clikit.FlagSpec{Name: scopeFlag, ValueName: "user|tenant"}
+	targetScope := clikit.FlagSpec{Name: targetScopeFlag, ValueName: "user|tenant"}
+	cached := clikit.FlagSpec{Name: cachedFlag, Type: clikit.FlagBool}
+	maxAge := clikit.FlagSpec{Name: maxAgeFlag, Type: clikit.FlagInt64, ValueName: secondsValue}
 	return []command{
 		{"provider list", read, []clikit.FlagSpec{{Name: "protocol", ValueName: "PROTOCOL"}, enabled, limit, page}},
 		{"provider get", read, []clikit.FlagSpec{required(provider)}},
 		{modelsList, read, []clikit.FlagSpec{required(provider)}},
 		{ProviderTest, write, []clikit.FlagSpec{required(provider), model}},
-		{acpClientList, read, []clikit.FlagSpec{enabled, limit, page}},
-		{acpClientAdd, write, []clikit.FlagSpec{required(name), required(env), required(cmdFlag), arg, model, probe}},
+		{acpEnvs, read, nil},
+		{acpClientList, read, []clikit.FlagSpec{scope, enabled, limit, page}},
+		{acpClientAdd, write, []clikit.FlagSpec{required(name), required(env), required(cmdFlag), arg, model, probe, scope}},
 		{acpClientProbe, write, []clikit.FlagSpec{required(provider), cwd}},
+		{acpClientUsage, read, []clikit.FlagSpec{required(provider), cached, maxAge}},
 		{acpClientDelete, write, []clikit.FlagSpec{required(provider)}},
+		{acpClientTransfer, write, []clikit.FlagSpec{required(provider), required(targetScope)}},
 	}
 }
 

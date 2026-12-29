@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 
@@ -47,6 +49,7 @@ type Dependencies struct {
 	CursorSealer      *pagination.Sealer
 	Prober            Prober
 	ACPBridge         public.ACPBridge
+	ACPEnvDirectory   public.ACPEnvironmentDirectory
 	FetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
 	FillWindows       func(context.Context, string, []llm.ModelSpec) (int32, error)
 	OnProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
@@ -63,11 +66,14 @@ type Service struct {
 	cursorSealer      *pagination.Sealer
 	prober            Prober
 	acpBridge         public.ACPBridge
+	acpEnvDirectory   public.ACPEnvironmentDirectory
 	fetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
 	fillWindows       func(context.Context, string, []llm.ModelSpec) (int32, error)
 	onProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
 	logger            *slog.Logger
 	now               func() time.Time
+	usageMu           sync.RWMutex
+	usageCache        map[usageCacheKey]cachedACPUsage
 }
 
 type providerUpdate struct {
@@ -93,11 +99,13 @@ func New(opts Options, deps Dependencies) *Service {
 		cursorSealer:      deps.CursorSealer,
 		prober:            deps.Prober,
 		acpBridge:         deps.ACPBridge,
+		acpEnvDirectory:   deps.ACPEnvDirectory,
 		fetchModels:       deps.FetchModels,
 		fillWindows:       deps.FillWindows,
 		onProviderChanged: deps.OnProviderChanged,
 		logger:            logger,
 		now:               nowFn,
+		usageCache:        make(map[usageCacheKey]cachedACPUsage),
 	}
 }
 
@@ -106,46 +114,15 @@ func (s *Service) CreateProvider(ctx context.Context, in llm.CreateProviderInput
 	if err := shared.AuthorizeProvider(ctx, in.TenantID, public.PermProvidersWrite); err != nil {
 		return llm.Provider{}, err
 	}
-	displayName, err := domain.ValidateDisplayName(in.DisplayName)
+	rec, normCfg, normModels, err := s.buildCreateRecord(ctx, in)
 	if err != nil {
 		return llm.Provider{}, err
 	}
-	normCfg, normModels, authMode, enabled, err := s.prepareCreateCandidate(in)
-	if err != nil {
-		return llm.Provider{}, err
-	}
-	cfgJSON, modelsJSON, err := marshalProviderBlobs(normCfg, normModels)
-	if err != nil {
-		return llm.Provider{}, err
-	}
-	if storeErr := s.requireStore(); storeErr != nil {
-		return llm.Provider{}, storeErr
-	}
-
-	providerID := llm.NewProviderID()
-	ciphertext, hint, err := domain.EncryptProviderSecret(s.keyring, in.TenantID, providerID, in.Secret)
-	if err != nil {
-		return llm.Provider{}, err
-	}
-	ts := s.now().UTC()
-
+	actorID := effectiveActorID(ctx, rec.OwnerUserID)
 	var created store.ProviderView
-	err = s.tenantTx.WithinTenantTx(ctx, in.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+	err = db.WithinTenantActorTx(ctx, s.tenantTx, in.TenantID, actorID, nil, func(txCtx context.Context, tx db.Tx) error {
 		var createErr error
-		created, createErr = s.store.CreateProvider(txCtx, tx, store.ProviderRecord{
-			ID:               providerID,
-			TenantID:         in.TenantID,
-			DisplayName:      displayName,
-			Protocol:         normCfg.Protocol(),
-			ConfigJSON:       cfgJSON,
-			ModelsJSON:       modelsJSON,
-			AuthMode:         authMode,
-			SecretCiphertext: ciphertext,
-			SecretHint:       hint,
-			Enabled:          enabled,
-			CreatedAt:        ts,
-			UpdatedAt:        ts,
-		})
+		created, createErr = s.store.CreateProvider(txCtx, tx, rec)
 		return createErr
 	})
 	if err != nil {
@@ -155,8 +132,9 @@ func (s *Service) CreateProvider(ctx context.Context, in llm.CreateProviderInput
 		slog.String("tenant_id", in.TenantID.String()),
 		slog.String("provider_id", created.ID.String()),
 		slog.String("protocol", string(created.Protocol)),
+		slog.String("owner_scope", string(created.OwnerScope)),
 	)
-	return toSafeProvider(created, normCfg, normModels), nil
+	return s.enrichProviderEnvironment(ctx, toSafeProviderForCaller(ctx, created, normCfg, normModels)), nil
 }
 
 // GetProvider loads one tenant-scoped safe Provider view without returning any secret material.
@@ -164,7 +142,11 @@ func (s *Service) GetProvider(ctx context.Context, tenantID uuid.UUID, providerI
 	if err := s.requireProviderAccess(ctx, tenantID, providerID, public.PermProvidersRead); err != nil {
 		return llm.Provider{}, err
 	}
-	return s.getProvider(ctx, tenantID, providerID)
+	p, err := s.getProvider(ctx, tenantID, providerID)
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	return s.enrichProviderEnvironment(ctx, p), nil
 }
 
 // ListModels uses only the same tenant-scoped, credential-free read as GetProvider.
@@ -191,7 +173,7 @@ func (s *Service) ListProviders(ctx context.Context, params llm.ListProvidersPar
 	page, err := pagination.FetchPage(ctx, s.cursorSealer, plan,
 		func(ctx context.Context, cur *pagination.Cursor) ([]store.ProviderView, error) {
 			return s.fetchProviderList(ctx, store.ProviderListQuery{
-				TenantID: params.TenantID, Protocol: params.Protocol, Enabled: params.Enabled,
+				TenantID: params.TenantID, Protocol: params.Protocol, OwnerScope: params.OwnerScope, Enabled: params.Enabled,
 				CursorTS: cur.TimeParam(), CursorID: cur.UUIDParam(), Backward: cur.IsBackward(),
 				PageLimit: plan.Limit,
 			})
@@ -203,10 +185,11 @@ func (s *Service) ListProviders(ctx context.Context, params llm.ListProvidersPar
 	if err != nil {
 		return llm.ProviderPage{}, err
 	}
-	items, err := decodeProviderViews(page.Items)
+	items, err := decodeProviderViewsForCaller(ctx, page.Items)
 	if err != nil {
 		return llm.ProviderPage{}, err
 	}
+	items = s.enrichProvidersEnvironments(ctx, items)
 	return llm.ProviderPage{
 		Items:         items,
 		NextPageToken: page.NextPageToken,
@@ -228,7 +211,22 @@ func (s *Service) DeleteProvider(ctx context.Context, tenantID uuid.UUID, provid
 	if err := s.requireProviderAccess(ctx, tenantID, providerID, public.PermProvidersWrite); err != nil {
 		return err
 	}
-	if err := s.tenantTx.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+	actorID := callerActorID(ctx)
+	if err := db.WithinTenantActorTx(ctx, s.tenantTx, tenantID, actorID, nil, func(txCtx context.Context, tx db.Tx) error {
+		cur, loadErr := s.store.GetProviderForUpdate(txCtx, tx, tenantID, providerID)
+		if loadErr != nil {
+			return loadErr
+		}
+		if !canModifyProvider(ctx, cur.OwnerScope, cur.OwnerUserID) {
+			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "caller cannot delete this provider")
+		}
+		inUse, useErr := s.store.HasActiveSessionUsingProvider(txCtx, tx, tenantID, providerID, nil)
+		if useErr != nil {
+			return useErr
+		}
+		if inUse {
+			return apperr.New(apperr.KindPrecondition, llm.CodeProviderInUse, "provider cannot be deleted while an active session turn uses it")
+		}
 		deleted, delErr := s.store.DeleteProvider(txCtx, tx, tenantID, providerID)
 		if delErr != nil {
 			return delErr
@@ -240,6 +238,7 @@ func (s *Service) DeleteProvider(ctx context.Context, tenantID uuid.UUID, provid
 	}); err != nil {
 		return err
 	}
+	s.evictUsageCache(tenantID, providerID)
 	if s.onProviderChanged != nil {
 		s.onProviderChanged(ctx, tenantID, providerID)
 	}
@@ -248,6 +247,36 @@ func (s *Service) DeleteProvider(ctx context.Context, tenantID uuid.UUID, provid
 		slog.String("provider_id", providerID.String()),
 	)
 	return nil
+}
+
+// TransferProviderScope atomically migrates a provider between personal user scope and team tenant scope.
+func (s *Service) TransferProviderScope(ctx context.Context, in llm.TransferProviderScopeInput) (llm.TransferProviderScopeResult, error) {
+	actorID, err := s.validateTransferScopeInput(ctx, in)
+	if err != nil {
+		return llm.TransferProviderScopeResult{}, err
+	}
+	var result llm.TransferProviderScopeResult
+	err = db.WithinTenantActorTx(ctx, s.tenantTx, in.TenantID, actorID, nil, func(txCtx context.Context, tx db.Tx) error {
+		var txErr error
+		result, txErr = s.transferScopeLocked(txCtx, tx, in, actorID)
+		return txErr
+	})
+	if err != nil {
+		return llm.TransferProviderScopeResult{}, err
+	}
+	if result.Changed {
+		s.evictUsageCache(in.TenantID, in.ProviderID)
+		if s.onProviderChanged != nil {
+			s.onProviderChanged(ctx, in.TenantID, in.ProviderID)
+		}
+		s.logger.InfoContext(ctx, "llmrequests_provider_scope_transferred",
+			slog.String("tenant_id", in.TenantID.String()),
+			slog.String("provider_id", in.ProviderID.String()),
+			slog.String("target_scope", string(in.TargetScope)),
+		)
+	}
+	result.Provider = s.enrichProviderEnvironment(ctx, result.Provider)
+	return result, nil
 }
 
 // ProbeProvider delegates live credential and latency probing to the configured LLM Client.
@@ -273,7 +302,7 @@ func (s *Service) requireProviderAccess(ctx context.Context, tenantID uuid.UUID,
 
 func (s *Service) getProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (llm.Provider, error) {
 	var view store.ProviderView
-	err := s.tenantTx.WithinTenantRead(ctx, tenantID, func(txCtx context.Context, r db.Reader) error {
+	err := db.WithinTenantActorRead(ctx, s.tenantTx, tenantID, callerActorID(ctx), func(txCtx context.Context, r db.Reader) error {
 		var loadErr error
 		view, loadErr = s.store.GetProvider(txCtx, r, tenantID, providerID)
 		return loadErr
@@ -281,7 +310,7 @@ func (s *Service) getProvider(ctx context.Context, tenantID uuid.UUID, providerI
 	if err != nil {
 		return llm.Provider{}, err
 	}
-	return DecodeProviderView(view)
+	return decodeProviderViewForCaller(ctx, view)
 }
 
 func checkProviderVersion(updatedAt time.Time, expected *time.Time) error {
@@ -294,10 +323,14 @@ func checkProviderVersion(updatedAt time.Time, expected *time.Time) error {
 func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput, expectedUpdatedAt *time.Time) (llm.Provider, bool, error) {
 	var updated llm.Provider
 	var changed, discover bool
-	err := s.tenantTx.WithinTenantTx(ctx, in.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+	actorID := callerActorID(ctx)
+	err := db.WithinTenantActorTx(ctx, s.tenantTx, in.TenantID, actorID, nil, func(txCtx context.Context, tx db.Tx) error {
 		cur, err := s.store.GetProviderForUpdate(txCtx, tx, in.TenantID, in.ProviderID)
 		if err != nil {
 			return err
+		}
+		if !canModifyProvider(ctx, cur.OwnerScope, cur.OwnerUserID) {
+			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "caller cannot modify this provider")
 		}
 		if versionErr := checkProviderVersion(cur.UpdatedAt, expectedUpdatedAt); versionErr != nil {
 			return versionErr
@@ -308,8 +341,8 @@ func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput
 		}
 		changed, discover = !next.UpdatedAt.Equal(cur.UpdatedAt), next.discoverModels
 		if !changed {
-			updated = toSafeProvider(store.ProviderView{
-				ID: cur.ID, TenantID: cur.TenantID, DisplayName: cur.DisplayName,
+			updated = toSafeProviderForCaller(ctx, store.ProviderView{
+				ID: cur.ID, TenantID: cur.TenantID, OwnerScope: cur.OwnerScope, OwnerUserID: cur.OwnerUserID, DisplayName: cur.DisplayName,
 				AuthMode: cur.AuthMode, SecretHint: cur.SecretHint,
 				Enabled: cur.Enabled, CreatedAt: cur.CreatedAt, UpdatedAt: cur.UpdatedAt,
 			}, cfg, models)
@@ -319,13 +352,14 @@ func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput
 		if err != nil {
 			return err
 		}
-		updated = toSafeProvider(saved, cfg, models)
+		updated = toSafeProviderForCaller(ctx, saved, cfg, models)
 		return nil
 	})
 	if err != nil {
 		return llm.Provider{}, false, err
 	}
 	if changed {
+		s.evictUsageCache(in.TenantID, updated.ID)
 		if s.onProviderChanged != nil {
 			s.onProviderChanged(ctx, in.TenantID, updated.ID)
 		}
@@ -334,7 +368,7 @@ func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput
 			slog.String("provider_id", updated.ID.String()),
 		)
 	}
-	return updated, discover, nil
+	return s.enrichProviderEnvironment(ctx, updated), discover, nil
 }
 
 func (s *Service) prepareCreateCandidate(
@@ -368,7 +402,7 @@ func (s *Service) prepareCreateCandidate(
 
 func (s *Service) fetchProviderList(ctx context.Context, query store.ProviderListQuery) ([]store.ProviderView, error) {
 	var rows []store.ProviderView
-	if err := s.tenantTx.WithinTenantRead(ctx, query.TenantID, func(txCtx context.Context, r db.Reader) error {
+	if err := db.WithinTenantActorRead(ctx, s.tenantTx, query.TenantID, callerActorID(ctx), func(txCtx context.Context, r db.Reader) error {
 		var listErr error
 		rows, listErr = s.store.ListProviders(txCtx, r, query)
 		return listErr
@@ -391,10 +425,36 @@ func DecodeProviderView(row store.ProviderView) (llm.Provider, error) {
 	return toSafeProvider(row, cfg, models), nil
 }
 
-func decodeProviderViews(rows []store.ProviderView) ([]llm.Provider, error) {
+func decodeProviderViewForCaller(ctx context.Context, row store.ProviderView) (llm.Provider, error) {
+	p, err := DecodeProviderView(row)
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	return applyCallerReadOnly(ctx, p, row.OwnerScope, row.OwnerUserID), nil
+}
+
+func decodeProviderRecordView(ctx context.Context, rec store.ProviderRecord) (llm.Provider, error) {
+	return decodeProviderViewForCaller(ctx, store.ProviderView{
+		ID:          rec.ID,
+		TenantID:    rec.TenantID,
+		OwnerScope:  rec.OwnerScope,
+		OwnerUserID: rec.OwnerUserID,
+		DisplayName: rec.DisplayName,
+		Protocol:    rec.Protocol,
+		ConfigJSON:  rec.ConfigJSON,
+		ModelsJSON:  rec.ModelsJSON,
+		AuthMode:    rec.AuthMode,
+		SecretHint:  rec.SecretHint,
+		Enabled:     rec.Enabled,
+		CreatedAt:   rec.CreatedAt,
+		UpdatedAt:   rec.UpdatedAt,
+	})
+}
+
+func decodeProviderViewsForCaller(ctx context.Context, rows []store.ProviderView) ([]llm.Provider, error) {
 	items := make([]llm.Provider, 0, len(rows))
 	for _, row := range rows {
-		item, err := DecodeProviderView(row)
+		item, err := decodeProviderViewForCaller(ctx, row)
 		if err != nil {
 			return nil, err
 		}
@@ -528,6 +588,15 @@ func (s *Service) resolveUpdatedConfig(cur store.ProviderRecord, in *llm.UpdateP
 	}
 	if strings.TrimSpace(curACP.Command) != nextACP.Command || !slices.Equal(curACP.Args, nextACP.Args) {
 		nextACP.CachedConfigOptions = nil
+		nextACP.ProbedCapabilities = nil
+		nextACP.LastProbe = nil
+	} else {
+		if nextACP.ProbedCapabilities == nil {
+			nextACP.ProbedCapabilities = curACP.ProbedCapabilities
+		}
+		if nextACP.LastProbe == nil {
+			nextACP.LastProbe = curACP.LastProbe
+		}
 	}
 	return nextACP, nil
 }
@@ -613,6 +682,15 @@ func (s *Service) prepareProviderList(params llm.ListProvidersParams) (paginatio
 			"expected a supported provider protocol",
 		)
 	}
+	if params.OwnerScope != "" && !params.OwnerScope.Valid() {
+		return pagination.PreparedList{}, apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid owner_scope filter",
+			"owner_scope",
+			apperr.ViolationInvalidEnum,
+			"expected tenant or user",
+		)
+	}
 	plan, err := pagination.PrepareList(s.cursorSealer, pagination.ListRequest{
 		Procedure:      procListProviders,
 		PrincipalScope: pagination.PrincipalTenant(params.TenantID),
@@ -621,6 +699,7 @@ func (s *Service) prepareProviderList(params llm.ListProvidersParams) (paginatio
 		CursorKind:     pagination.CursorTime,
 		FilterDigest: pagination.NewFilterHasher().
 			String("protocol", string(params.Protocol)).
+			String("owner_scope", string(params.OwnerScope)).
 			OptionalBool("enabled", params.Enabled).
 			Hex(),
 		PageSize:        params.PageSize,
@@ -647,9 +726,20 @@ func (s *Service) requireStore() error {
 }
 
 func toSafeProvider(view store.ProviderView, cfg llm.ProtocolConfig, models []llm.ModelSpec) llm.Provider {
+	scope := normalizedOwnerScope(view.OwnerScope)
+	var ownerUserID uuid.UUID
+	if view.OwnerUserID != nil {
+		ownerUserID = *view.OwnerUserID
+	}
+	if cfgVal, ok := cfg.(llm.ACPConfig); ok && cfgVal.DefaultConfigOverrides != nil {
+		cfgVal.DefaultConfigOverrides = maps.Clone(cfgVal.DefaultConfigOverrides)
+		cfg = cfgVal
+	}
 	return llm.Provider{
 		ID:          view.ID,
 		TenantID:    view.TenantID,
+		OwnerScope:  scope,
+		OwnerUserID: ownerUserID,
 		DisplayName: view.DisplayName,
 		Config:      cfg,
 		Models:      models,
@@ -660,4 +750,212 @@ func toSafeProvider(view store.ProviderView, cfg llm.ProtocolConfig, models []ll
 		CreatedAt:   view.CreatedAt,
 		UpdatedAt:   view.UpdatedAt,
 	}
+}
+
+func toSafeProviderForCaller(ctx context.Context, view store.ProviderView, cfg llm.ProtocolConfig, models []llm.ModelSpec) llm.Provider {
+	return applyCallerReadOnly(ctx, toSafeProvider(view, cfg, models), view.OwnerScope, view.OwnerUserID)
+}
+
+func applyCallerReadOnly(ctx context.Context, p llm.Provider, scope llm.OwnerScope, ownerUserID *uuid.UUID) llm.Provider {
+	if ac, ok := authctx.FromContext(ctx); ok && ac.ActorID != uuid.Nil() {
+		p.ReadOnly = !canModifyProvider(ctx, normalizedOwnerScope(scope), ownerUserID)
+	}
+	return p
+}
+
+func (s *Service) buildCreateRecord(ctx context.Context, in llm.CreateProviderInput) (store.ProviderRecord, llm.ProtocolConfig, []llm.ModelSpec, error) {
+	displayName, err := domain.ValidateDisplayName(in.DisplayName)
+	if err != nil {
+		return store.ProviderRecord{}, nil, nil, err
+	}
+	ownerScope, ownerUserID, err := resolveCreateOwnership(ctx, in.OwnerScope, in.OwnerUserID)
+	if err != nil {
+		return store.ProviderRecord{}, nil, nil, err
+	}
+	normCfg, normModels, authMode, enabled, err := s.prepareCreateCandidate(in)
+	if err != nil {
+		return store.ProviderRecord{}, nil, nil, err
+	}
+	cfgJSON, modelsJSON, err := marshalProviderBlobs(normCfg, normModels)
+	if err != nil {
+		return store.ProviderRecord{}, nil, nil, err
+	}
+	if storeErr := s.requireStore(); storeErr != nil {
+		return store.ProviderRecord{}, nil, nil, storeErr
+	}
+	providerID := llm.NewProviderID()
+	ciphertext, hint, err := domain.EncryptProviderSecret(s.keyring, in.TenantID, providerID, in.Secret)
+	if err != nil {
+		return store.ProviderRecord{}, nil, nil, err
+	}
+	ts := s.now().UTC()
+	return store.ProviderRecord{
+		ID:               providerID,
+		TenantID:         in.TenantID,
+		OwnerScope:       ownerScope,
+		OwnerUserID:      ownerUserID,
+		DisplayName:      displayName,
+		Protocol:         normCfg.Protocol(),
+		ConfigJSON:       cfgJSON,
+		ModelsJSON:       modelsJSON,
+		AuthMode:         authMode,
+		SecretCiphertext: ciphertext,
+		SecretHint:       hint,
+		Enabled:          enabled,
+		CreatedAt:        ts,
+		UpdatedAt:        ts,
+	}, normCfg, normModels, nil
+}
+
+func (s *Service) validateTransferScopeInput(ctx context.Context, in llm.TransferProviderScopeInput) (uuid.UUID, error) {
+	if err := s.requireProviderAccess(ctx, in.TenantID, in.ProviderID, public.PermProvidersWrite); err != nil {
+		return uuid.Nil(), err
+	}
+	if !in.TargetScope.Valid() {
+		return uuid.Nil(), apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid target_scope",
+			"target_scope",
+			apperr.ViolationInvalidEnum,
+			"target_scope must be tenant or user",
+		)
+	}
+	actorID := in.ActorID
+	if actorID == uuid.Nil() {
+		actorID = callerActorID(ctx)
+	}
+	if in.TargetScope == llm.OwnerScopeUser && actorID == uuid.Nil() {
+		return uuid.Nil(), apperr.New(apperr.KindUnauthenticated, llm.CodeProviderInvalidInput, "authenticated actor is required for personal scope")
+	}
+	return actorID, nil
+}
+
+func (s *Service) transferScopeLocked(
+	txCtx context.Context,
+	tx db.Tx,
+	in llm.TransferProviderScopeInput,
+	actorID uuid.UUID,
+) (llm.TransferProviderScopeResult, error) {
+	cur, loadErr := s.store.GetProviderForUpdate(txCtx, tx, in.TenantID, in.ProviderID)
+	if loadErr != nil {
+		return llm.TransferProviderScopeResult{}, loadErr
+	}
+	if !canModifyProvider(txCtx, cur.OwnerScope, cur.OwnerUserID) {
+		return llm.TransferProviderScopeResult{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "caller cannot transfer this provider")
+	}
+	if normalizedOwnerScope(cur.OwnerScope) == in.TargetScope {
+		return unchangedScopeTransfer(txCtx, cur, actorID)
+	}
+	if err := s.checkScopeNarrowingAllowed(txCtx, tx, in, actorID); err != nil {
+		return llm.TransferProviderScopeResult{}, err
+	}
+	var nextOwner *uuid.UUID
+	if in.TargetScope == llm.OwnerScopeUser {
+		owner := actorID
+		nextOwner = &owner
+	}
+	nextUpdated := s.now().UTC().Truncate(time.Microsecond)
+	if !nextUpdated.After(cur.UpdatedAt) {
+		nextUpdated = cur.UpdatedAt.Add(time.Microsecond)
+	}
+	saved, upErr := s.store.TransferProviderScope(txCtx, tx, in.TenantID, in.ProviderID, in.TargetScope, nextOwner, nextUpdated)
+	if upErr != nil {
+		return llm.TransferProviderScopeResult{}, upErr
+	}
+	decoded, decErr := decodeProviderViewForCaller(txCtx, saved)
+	if decErr != nil {
+		return llm.TransferProviderScopeResult{}, decErr
+	}
+	return llm.TransferProviderScopeResult{Provider: decoded, Changed: true}, nil
+}
+
+func unchangedScopeTransfer(ctx context.Context, cur store.ProviderRecord, actorID uuid.UUID) (llm.TransferProviderScopeResult, error) {
+	if normalizedOwnerScope(cur.OwnerScope) == llm.OwnerScopeUser && (cur.OwnerUserID == nil || *cur.OwnerUserID != actorID) {
+		return llm.TransferProviderScopeResult{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "provider is owned by another user")
+	}
+	decoded, decErr := decodeProviderRecordView(ctx, cur)
+	if decErr != nil {
+		return llm.TransferProviderScopeResult{}, decErr
+	}
+	return llm.TransferProviderScopeResult{Provider: decoded, Changed: false}, nil
+}
+
+func (s *Service) checkScopeNarrowingAllowed(
+	txCtx context.Context,
+	tx db.Tx,
+	in llm.TransferProviderScopeInput,
+	actorID uuid.UUID,
+) error {
+	if in.TargetScope != llm.OwnerScopeUser {
+		return nil
+	}
+	exclude := actorID
+	inUse, useErr := s.store.HasActiveSessionUsingProvider(txCtx, tx, in.TenantID, in.ProviderID, &exclude)
+	if useErr != nil {
+		return useErr
+	}
+	if inUse {
+		return apperr.New(apperr.KindPrecondition, llm.CodeProviderInUse, "provider cannot be moved to personal scope while another member has an active session turn")
+	}
+	return nil
+}
+
+func normalizedOwnerScope(scope llm.OwnerScope) llm.OwnerScope {
+	if scope == "" {
+		return llm.OwnerScopeTenant
+	}
+	return scope
+}
+
+func callerActorID(ctx context.Context) uuid.UUID {
+	return shared.ProviderActorFromContext(ctx)
+}
+
+func effectiveActorID(ctx context.Context, ownerUserID *uuid.UUID) uuid.UUID {
+	if ownerUserID != nil && *ownerUserID != uuid.Nil() {
+		return *ownerUserID
+	}
+	return callerActorID(ctx)
+}
+
+func resolveCreateOwnership(ctx context.Context, requested llm.OwnerScope, explicitOwner uuid.UUID) (llm.OwnerScope, *uuid.UUID, error) {
+	scope := requested
+	if scope == "" {
+		scope = llm.OwnerScopeTenant
+	}
+	if !scope.Valid() {
+		return "", nil, apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid owner_scope",
+			"owner_scope",
+			apperr.ViolationInvalidEnum,
+			"owner_scope must be tenant or user",
+		)
+	}
+	if scope == llm.OwnerScopeTenant {
+		return llm.OwnerScopeTenant, nil, nil
+	}
+	ownerID := explicitOwner
+	if ownerID == uuid.Nil() {
+		ownerID = callerActorID(ctx)
+	}
+	if ownerID == uuid.Nil() {
+		return "", nil, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "user-scoped providers require a user principal")
+	}
+	return llm.OwnerScopeUser, &ownerID, nil
+}
+
+func canModifyProvider(ctx context.Context, scope llm.OwnerScope, ownerUserID *uuid.UUID) bool {
+	ac, ok := authctx.FromContext(ctx)
+	if !ok {
+		return false
+	}
+	if !slices.Contains(ac.Permissions, public.PermProvidersWrite) {
+		return false
+	}
+	if normalizedOwnerScope(scope) == llm.OwnerScopeUser {
+		actorID := callerActorID(ctx)
+		return actorID != uuid.Nil() && ownerUserID != nil && *ownerUserID != uuid.Nil() && *ownerUserID == actorID
+	}
+	return true
 }

@@ -142,6 +142,92 @@ function ProviderModels({ target, providerId, onChange }: PickerProps & { provid
   // Opening a branch reads its own authoritative catalog, never changes the committed target.
   const branch = useHttpModel(target.providers, { providerId }, 'chat');
   const { query, models, defaultModel, provider } = branch;
+  if (branch.isAcp && branch.acpConfig) {
+    const active = target.providerId === providerId;
+    const currentOverrides = active ? { ...target.acpConfigOverrides } : { ...branch.acpConfig.defaultConfigOverrides };
+    const activeModel = active ? target.model : (currentOverrides['model'] ?? '');
+    const modelOpt = branch.acpOptions.find((opt) => opt.id === 'model');
+    const otherOpts = branch.acpOptions.filter((opt) => opt.id !== 'model');
+
+    function selectAcp(nextModel: string, extraOverrides?: Record<string, string>) {
+      const merged: Record<string, string> = { ...currentOverrides, ...extraOverrides };
+      if (nextModel) merged['model'] = nextModel;
+      else delete merged['model'];
+      onChange({ providerId, model: nextModel, acpConfigOverrides: merged });
+    }
+
+    return (
+      <>
+        {modelOpt && modelOpt.choices.length > 0 ? (
+          modelOpt.choices.map((choice) => {
+            const checked = active && activeModel === choice.value;
+            const choiceLabel =
+              choice.name && choice.name !== choice.value ? `${choice.name} (${choice.value})` : choice.value;
+            const isDefault = choice.value === (branch.defaultModel || modelOpt.currentValue);
+            return (
+              <MenuItem
+                key={choice.value}
+                title={choice.description || choiceLabel}
+                checked={checked}
+                aria-current={checked}
+                trailing={isDefault ? m.chat_model_default() : undefined}
+                onClick={() => selectAcp(choice.value)}
+              >
+                {choiceLabel}
+              </MenuItem>
+            );
+          })
+        ) : (
+          <MenuItem
+            checked={active && activeModel === branch.defaultModel}
+            aria-current={active && activeModel === branch.defaultModel}
+            trailing={m.chat_model_default()}
+            onClick={() => selectAcp(branch.defaultModel)}
+          >
+            {branch.defaultModel || m.chat_provider_acpDefaultModel()}
+          </MenuItem>
+        )}
+        {otherOpts.length > 0 && (
+          <>
+            <MenuGroupLabel>{m.chat_provider_acpOptions()}</MenuGroupLabel>
+            {otherOpts.map((opt) => {
+              const optLabel = opt.name || opt.id;
+              const currentVal = currentOverrides[opt.id] || opt.currentValue;
+              return (
+                <Branch
+                  key={opt.id}
+                  mobile={mobile}
+                  label={optLabel}
+                  checked={active && !!currentOverrides[opt.id]}
+                  trailing={currentVal || undefined}
+                  heading={m.chat_provider_acpChooseOption({ name: optLabel })}
+                >
+                  {() =>
+                    opt.choices.map((choice) => {
+                      const choiceChecked = active && currentVal === choice.value;
+                      const choiceText = choice.name || choice.value;
+                      return (
+                        <MenuItem
+                          key={choice.value}
+                          title={choice.description || choiceText}
+                          checked={choiceChecked}
+                          aria-current={choiceChecked}
+                          trailing={choice.value === opt.currentValue ? m.chat_model_default() : undefined}
+                          onClick={() => selectAcp(activeModel, { [opt.id]: choice.value })}
+                        >
+                          {choiceText}
+                        </MenuItem>
+                      );
+                    })
+                  }
+                </Branch>
+              );
+            })}
+          </>
+        )}
+      </>
+    );
+  }
   if (query.isError) {
     return (
       <MenuItem closeOnClick={false} onClick={() => void query.refetch()} disabled={query.isFetching}>
@@ -149,7 +235,7 @@ function ProviderModels({ target, providerId, onChange }: PickerProps & { provid
       </MenuItem>
     );
   }
-  if (!branch.ready || !provider) {
+  if (!branch.ready || !provider || provider.isAcp) {
     return <MenuGroupLabel>{query.isPaused ? m.error_offlineBanner() : m.common_loading()}</MenuGroupLabel>;
   }
   if (!models || !models.size) {
@@ -269,12 +355,13 @@ export function TargetPicker({ target, onChange, disabled }: PickerProps) {
         <ChevronDown size={15} className="shrink-0" aria-hidden="true" />
       </MenuTrigger>
       <MenuContent className={panelClass} side="top" aria-label={m.chat_turn_provider()}>
-        {target.providerOptions.map(({ value, label: providerName }) => (
+        {target.providerOptions.map(({ value, label: providerName, isAcp, environmentOnline }) => (
           <Branch
             key={value}
             mobile={mobile}
             label={providerName}
             checked={value === target.providerId}
+            trailing={isAcp ? (environmentOnline === false ? m.chat_provider_acpOffline() : 'ACP') : undefined}
             heading={m.chat_turn_model()}
           >
             {() => <ProviderModels target={target} providerId={value} onChange={onChange} />}

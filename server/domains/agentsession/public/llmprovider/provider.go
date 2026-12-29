@@ -46,6 +46,30 @@ const (
 	TransportDeviceACP ProviderTransport = "device_acp"
 )
 
+// Supported provider ownership scopes.
+const (
+	// OwnerScopeTenant shares the provider across the tenant subject to tenant permissions.
+	OwnerScopeTenant OwnerScope = "tenant"
+	// OwnerScopeUser restricts visibility and mutations of the provider to one member.
+	OwnerScopeUser OwnerScope = "user"
+)
+
+// Supported ACP probe health classifications.
+const (
+	ACPProbeHealthUnknown ACPProbeHealth = "unknown"
+	ACPProbeHealthHealthy ACPProbeHealth = "healthy"
+	ACPProbeHealthFailed  ACPProbeHealth = "failed"
+	ACPProbeHealthOffline ACPProbeHealth = "offline"
+)
+
+// Supported ACP client usage snapshot statuses.
+const (
+	ACPUsageStatusIdle        ACPUsageStatus = "idle"
+	ACPUsageStatusAvailable   ACPUsageStatus = "available"
+	ACPUsageStatusUnavailable ACPUsageStatus = "unavailable"
+	ACPUsageStatusFailed      ACPUsageStatus = "failed"
+)
+
 // SecretUpdateKind discriminates the three mutually exclusive API key update operations.
 const (
 	// SecretUpdateKeep preserves the currently stored API key untouched (zero value).
@@ -72,6 +96,15 @@ type AuthMode string
 
 // ProviderTransport identifies the execution boundary for a provider.
 type ProviderTransport string
+
+// OwnerScope identifies whether a provider is owned by the tenant or by a single member.
+type OwnerScope string
+
+// ACPProbeHealth reports the health status of the most recent ACP probe.
+type ACPProbeHealth string
+
+// ACPUsageStatus classifies the current state of an ACP client usage snapshot.
+type ACPUsageStatus string
 
 // ProviderCapabilities describes execution capabilities derived from ProtocolConfig.
 type ProviderCapabilities struct {
@@ -188,10 +221,42 @@ type ACPConfigOption struct {
 	Name string `json:"name,omitzero"`
 	// Category optionally groups options (for example "model" or "reasoning").
 	Category string `json:"category,omitzero"`
+	// Type records the option input type reported by the ACP peer (for example "select").
+	Type string `json:"type,omitzero"`
 	// CurrentValue records the peer's default or currently selected value at probe time.
 	CurrentValue string `json:"current_value,omitzero"`
 	// Choices lists the available selectable values reported by the ACP peer.
 	Choices []ACPConfigChoice `json:"choices,omitzero"`
+}
+
+// ACPProbedCapabilities records ACP handshake capabilities discovered during probing.
+type ACPProbedCapabilities struct {
+	// ProtocolVersion is the ACP protocol version negotiated during initialize.
+	ProtocolVersion int32 `json:"protocol_version,omitzero"`
+	// SupportsLoadSession reports whether the peer supports session/load.
+	SupportsLoadSession bool `json:"supports_load_session,omitzero"`
+	// SupportsResumeSession reports whether the peer supports session/resume.
+	SupportsResumeSession bool `json:"supports_resume_session,omitzero"`
+	// SupportsSystemPromptAppend reports whether the peer accepts append-mode system prompts.
+	SupportsSystemPromptAppend bool `json:"supports_system_prompt_append,omitzero"`
+	// SupportsCompact reports whether the peer advertises manual /compact support.
+	SupportsCompact bool `json:"supports_compact,omitzero"`
+	// AvailableCommands lists slash commands advertised by the peer during probing.
+	AvailableCommands []string `json:"available_commands,omitzero"`
+}
+
+// ACPProbeStatus records the outcome and latency of the most recent ACP probe attempt.
+type ACPProbeStatus struct {
+	// Status classifies the most recent probe outcome.
+	Status ACPProbeHealth `json:"status,omitzero"`
+	// ProbedAt records the UTC timestamp of the last probe attempt.
+	ProbedAt *time.Time `json:"probed_at,omitzero"`
+	// LatencyMS records the elapsed duration of the probe in milliseconds.
+	LatencyMS int64 `json:"latency_ms,omitzero"`
+	// Message holds a sanitized diagnostic summary when the probe failed.
+	Message string `json:"message,omitzero"`
+	// WorkingDirectory records the workspace-relative directory used during the probe.
+	WorkingDirectory string `json:"working_directory,omitzero"`
 }
 
 // ACPConfig holds non-secret configuration for a device-bound external ACP agent provider.
@@ -207,6 +272,88 @@ type ACPConfig struct {
 	// CachedConfigOptions optionally stores peer configuration options discovered for this launch identity
 	// (EnvironmentID, trimmed Command, and ordered Args). Changing Command or Args on update clears it.
 	CachedConfigOptions []ACPConfigOption `json:"cached_config_options,omitzero"`
+	// ProbedCapabilities stores ACP handshake capabilities discovered during the last successful probe.
+	ProbedCapabilities *ACPProbedCapabilities `json:"probed_capabilities,omitzero"`
+	// LastProbe stores the outcome and diagnostic summary of the most recent probe attempt.
+	LastProbe *ACPProbeStatus `json:"last_probe,omitzero"`
+	// EnvironmentName is a runtime-enriched workspace display name (never persisted in config_json).
+	EnvironmentName string `json:"-"`
+	// EnvironmentOnline is a runtime-enriched workspace online status (never persisted in config_json).
+	EnvironmentOnline *bool `json:"-"`
+}
+
+// ACPEnvironment describes one tenant workspace eligible to host ACP clients.
+type ACPEnvironment struct {
+	// WorkspaceID is the canonical workspace identifier (wks_...).
+	WorkspaceID string
+	// Name is the human-readable workspace name.
+	Name string
+	// Online reports whether the workspace daemon is currently connected.
+	Online bool
+	// SupportsACP reports whether the workspace daemon advertises ACP support.
+	SupportsACP bool
+}
+
+// ACPQuotaBucket reports remaining quota for one model or window reported by an ACP client.
+type ACPQuotaBucket struct {
+	// ID uniquely identifies this quota bucket.
+	ID string `json:"id"`
+	// Name is the human-readable quota bucket label.
+	Name string `json:"name"`
+	// Window optionally describes the rolling quota window.
+	Window string `json:"window,omitzero"`
+	// RemainingFraction optionally reports remaining quota as a fraction in [0, 1].
+	RemainingFraction *float64 `json:"remaining_fraction,omitzero"`
+	// RemainingAmount optionally reports remaining discrete quota units.
+	RemainingAmount *int64 `json:"remaining_amount,omitzero"`
+	// ResetsAt optionally reports when this quota bucket next resets.
+	ResetsAt *time.Time `json:"resets_at,omitzero"`
+}
+
+// ACPQuotaGroup groups related quota buckets for display.
+type ACPQuotaGroup struct {
+	// Name is the human-readable quota group label.
+	Name string `json:"name"`
+	// Description optionally explains the quota group.
+	Description string `json:"description,omitzero"`
+	// Buckets lists the individual quota buckets within this group.
+	Buckets []ACPQuotaBucket `json:"buckets,omitzero"`
+}
+
+// ACPClientUsage reports aggregated session usage and cached quota metadata for an ACP provider.
+type ACPClientUsage struct {
+	// ProviderID identifies the ACP provider.
+	ProviderID ProviderID
+	// Status classifies the current usage snapshot state.
+	Status ACPUsageStatus
+	// FromCache reports whether this result was served from cache.
+	FromCache bool
+	// FetchedAt records when the usage snapshot was computed.
+	FetchedAt *time.Time
+	// UnavailableReason optionally identifies why usage could not be fetched.
+	UnavailableReason string
+	// Message optionally holds a sanitized status or diagnostic message.
+	Message string
+	// Description optionally describes the returned usage view.
+	Description string
+	// RequestCount is the total number of recorded ACP turns for this provider.
+	RequestCount int64
+	// InputTokens is the cumulative input token count across recorded turns.
+	InputTokens int64
+	// OutputTokens is the cumulative output token count across recorded turns.
+	OutputTokens int64
+	// CachedTokens is the cumulative cached input token count across recorded turns.
+	CachedTokens int64
+	// CacheCreationTokens is the cumulative cache-creation token count across recorded turns.
+	CacheCreationTokens int64
+	// ReasoningTokens is the cumulative reasoning token count across recorded turns.
+	ReasoningTokens int64
+	// TotalTokens is the cumulative total token count across recorded turns.
+	TotalTokens int64
+	// LastUsedAt records the most recent UTC timestamp a turn logged usage for this provider.
+	LastUsedAt *time.Time
+	// QuotaGroups holds optional peer-reported quota buckets grouped for display.
+	QuotaGroups []ACPQuotaGroup
 }
 
 // ModelEffort describes the reasoning choices advertised for one exact model.
@@ -274,6 +421,12 @@ type Provider struct {
 	ID ProviderID
 	// TenantID identifies the owning tenant.
 	TenantID uuid.UUID
+	// OwnerScope identifies whether the provider belongs to the tenant or to one member.
+	OwnerScope OwnerScope
+	// OwnerUserID holds the owning member UUID when OwnerScope is OwnerScopeUser.
+	OwnerUserID uuid.UUID
+	// ReadOnly reports whether the current caller can view/use this provider but not modify it.
+	ReadOnly bool
 	// DisplayName is the human-readable label for the provider.
 	DisplayName string
 	// Config determines the protocol and its options.
@@ -298,6 +451,10 @@ type Provider struct {
 type CreateProviderInput struct {
 	// TenantID identifies the owning tenant.
 	TenantID uuid.UUID
+	// OwnerScope optionally selects ownership ("tenant" or "user"). Defaults to "tenant".
+	OwnerScope OwnerScope
+	// OwnerUserID optionally identifies the owning human member when invoked via a machine credential.
+	OwnerUserID uuid.UUID
 	// DisplayName is the human-readable provider label.
 	DisplayName string
 	// Config selects the protocol and its options.
@@ -340,6 +497,8 @@ type ListProvidersParams struct {
 	TenantID uuid.UUID
 	// Protocol optionally restricts the list to providers using one protocol.
 	Protocol Protocol
+	// OwnerScope optionally restricts the list to tenant-scoped or user-scoped providers.
+	OwnerScope OwnerScope
 	// Enabled optionally filters providers by enabled state.
 	Enabled *bool
 	// PageSize requests the maximum number of providers returned per page.
@@ -412,6 +571,38 @@ type ProbeACPProviderInput struct {
 	WorkingDirectory string
 }
 
+// TransferProviderScopeInput migrates a provider between personal user scope and team tenant scope.
+type TransferProviderScopeInput struct {
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// ActorID identifies the member initiating the scope transfer.
+	ActorID uuid.UUID
+	// ProviderID identifies the provider to transfer.
+	ProviderID ProviderID
+	// TargetScope selects the destination ownership scope ("tenant" or "user").
+	TargetScope OwnerScope
+}
+
+// TransferProviderScopeResult returns the updated provider and whether its scope changed.
+type TransferProviderScopeResult struct {
+	// Provider is the safe read projection after the transfer operation.
+	Provider Provider
+	// Changed reports whether ownership actually changed.
+	Changed bool
+}
+
+// GetACPClientUsageInput queries cached or refreshed usage statistics for an ACP provider.
+type GetACPClientUsageInput struct {
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// ProviderID identifies the ACP provider to inspect.
+	ProviderID ProviderID
+	// Cached requests only the currently cached snapshot without refreshing.
+	Cached bool
+	// MaxAgeSeconds optionally reuses a cached snapshot younger than this many seconds.
+	MaxAgeSeconds *int64
+}
+
 // Service exposes tenant-scoped LLM provider management operations.
 type Service interface {
 	// CreateProvider creates and persists a new tenant-scoped LLM provider.
@@ -433,6 +624,12 @@ type Service interface {
 	ProbeProvider(ctx context.Context, in ProbeProviderInput) (ProbeResult, error)
 	// ProbeACPProvider probes a saved ACP provider through its workspace daemon and caches config options.
 	ProbeACPProvider(ctx context.Context, in ProbeACPProviderInput) (Provider, error)
+	// ListACPEnvironments lists workspaces visible to the caller that can host ACP clients.
+	ListACPEnvironments(ctx context.Context, tenantID uuid.UUID) ([]ACPEnvironment, error)
+	// TransferProviderScope migrates a provider between user and tenant ownership.
+	TransferProviderScope(ctx context.Context, in TransferProviderScopeInput) (TransferProviderScopeResult, error)
+	// GetACPClientUsage returns cached or refreshed usage statistics for an ACP provider.
+	GetACPClientUsage(ctx context.Context, in GetACPClientUsageInput) (ACPClientUsage, error)
 }
 
 // KeepSecret returns a SecretUpdate that preserves the existing stored API key.
@@ -594,6 +791,21 @@ func (m AuthMode) Valid() bool {
 func (m CompactionStrategyMode) Valid() bool {
 	switch m {
 	case CompactionStrategyAuto, CompactionStrategyDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Valid reports whether s is a recognized OwnerScope value.
+func (s OwnerScope) Valid() bool {
+	return s == OwnerScopeTenant || s == OwnerScopeUser
+}
+
+// Valid reports whether h is a recognized ACPProbeHealth value.
+func (h ACPProbeHealth) Valid() bool {
+	switch h {
+	case ACPProbeHealthUnknown, ACPProbeHealthHealthy, ACPProbeHealthFailed, ACPProbeHealthOffline:
 		return true
 	default:
 		return false

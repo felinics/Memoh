@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"uuid"
 
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -11,9 +12,59 @@ import (
 	linktransport "github.com/felinics/memoh/v2/server/domains/workspace/internal/transport/link"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
-var _ sessionpub.ACPBridge = (*Module)(nil)
+var (
+	_ sessionpub.ACPBridge               = (*Module)(nil)
+	_ sessionpub.ACPEnvironmentDirectory = (*Module)(nil)
+)
+
+// ListACPEnvironments lists registered tenant workspaces visible to the authenticated caller
+// along with their current online status and ACP support capability.
+func (m *Module) ListACPEnvironments(ctx context.Context) ([]sessionpub.ACPEnvironmentSummary, error) {
+	if m == nil || m.registry == nil {
+		return []sessionpub.ACPEnvironmentSummary{}, nil
+	}
+	var out []sessionpub.ACPEnvironmentSummary
+	token := ""
+	for range 5 {
+		page, err := m.registry.ListWorkspaces(ctx, pagination.MaxPageSize, token)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range page.Items {
+			if item.Lifecycle != domain.Registered {
+				continue
+			}
+			online := item.Environment.Availability == public.Online
+			supportsACP := online
+			if m.link != nil {
+				_, targetErr := m.link.ActiveACPTarget(item.TenantID, item.ID)
+				switch {
+				case targetErr == nil:
+					online = true
+					supportsACP = true
+				case errors.Is(targetErr, public.ErrUnsupported):
+					supportsACP = false
+				case errors.Is(targetErr, public.ErrWorkspaceOffline):
+					// Keep discovery result when forwarded across connector nodes.
+				}
+			}
+			out = append(out, sessionpub.ACPEnvironmentSummary{
+				WorkspaceID: item.ID,
+				Name:        item.Name,
+				Online:      online,
+				SupportsACP: supportsACP,
+			})
+		}
+		if page.NextPageToken == "" {
+			break
+		}
+		token = page.NextPageToken
+	}
+	return out, nil
+}
 
 // OpenACP verifies active tenant membership and workspace registration before opening an ACP stdio bridge on the connected daemon.
 func (m *Module) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {

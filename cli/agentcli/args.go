@@ -45,6 +45,11 @@ type Request struct {
 	Label, Env, Command, Cwd                                 string
 	Args                                                     []string
 	Probe                                                    bool
+	Scope, TargetScope                                       string
+	Cached                                                   bool
+	MaxAgeSeconds                                            *int64
+	ACPConfigOverrides                                       map[string]string
+	ReplaceACPConfigOverrides                                bool
 	Timeout                                                  *int64
 	Events                                                   []string
 }
@@ -53,7 +58,7 @@ type Request struct {
 // doubt. Every write command and live provider probe can take effect remotely.
 func (r *Request) HasSideEffects() bool {
 	switch r.Path {
-	case ProviderTest, acpClientAdd, acpClientProbe, acpClientDelete:
+	case ProviderTest, acpClientAdd, acpClientProbe, acpClientDelete, acpClientTransfer:
 		return true
 	default:
 		return isWritePath(r.Path)
@@ -131,15 +136,25 @@ func bind(inv *clikit.Invocation) Request {
 		ServiceTier:     optional(inv, tierFlag, inv.String),
 		ThinkingBudget:  optional(inv, "thinking-budget-tokens", inv.Int32),
 		Protocol:        strings.TrimSpace(inv.String("protocol")), Before: strings.TrimSpace(inv.String("before")),
-		CheckMessageIDs: inv.Strings(checkFlag),
-		Label:           strings.TrimSpace(inv.String(nameFlag)),
-		Env:             strings.TrimSpace(inv.String(envFlag)),
-		Command:         strings.TrimSpace(inv.String(commandFlag)),
-		Args:            inv.Strings(argFlag),
-		Cwd:             strings.TrimSpace(inv.String(cwdFlag)),
-		Probe:           inv.Bool(probeFlag),
-		Timeout:         optional(inv, timeoutFlag, inv.Int64),
-		Events:          inv.Strings(eventFlag),
+		CheckMessageIDs:           inv.Strings(checkFlag),
+		Label:                     strings.TrimSpace(inv.String(nameFlag)),
+		Env:                       strings.TrimSpace(inv.String(envFlag)),
+		Command:                   strings.TrimSpace(inv.String(commandFlag)),
+		Args:                      inv.Strings(argFlag),
+		Cwd:                       strings.TrimSpace(inv.String(cwdFlag)),
+		Probe:                     inv.Bool(probeFlag),
+		Scope:                     strings.ToLower(strings.TrimSpace(inv.String(scopeFlag))),
+		TargetScope:               strings.ToLower(strings.TrimSpace(inv.String(targetScopeFlag))),
+		Cached:                    inv.Bool(cachedFlag),
+		MaxAgeSeconds:             optional(inv, maxAgeFlag, inv.Int64),
+		ReplaceACPConfigOverrides: inv.Bool(replaceACPFlag),
+		Timeout:                   optional(inv, timeoutFlag, inv.Int64),
+		Events:                    inv.Strings(eventFlag),
+	}
+	if acpID := strings.TrimSpace(inv.String(acpClientFlag)); acpID != "" {
+		if req.Provider == "" {
+			req.Provider = acpID
+		}
 	}
 	if len(inv.Args) != 0 {
 		req.ScheduleID = inv.Args[0]
@@ -171,7 +186,60 @@ func (r *Request) validate(inv *clikit.Invocation) error {
 	if !r.validIDs() || !r.validSettings() || !r.validRange() || !r.validPage(inv) || !r.validSchedule() || !r.validEventAwait(inv) {
 		return errInvalid
 	}
+	if err := r.validateACPFlags(inv); err != nil {
+		return err
+	}
 	return r.validateInput(inv)
+}
+
+func (r *Request) validateACPFlags(inv *clikit.Invocation) error {
+	if inv.FlagSet(providerFlag) && inv.FlagSet(acpClientFlag) {
+		return errInvalid
+	}
+	if r.Path == spawn && r.Provider == "" {
+		return errInvalid
+	}
+	if !validScopeValue(r.Scope) || !validScopeValue(r.TargetScope) {
+		return errInvalid
+	}
+	if !r.validACPUsageFlags() {
+		return errInvalid
+	}
+	return r.parseACPConfigFlag(inv.Strings(acpConfigFlag))
+}
+
+func validScopeValue(scope string) bool {
+	return scope == "" || scope == "user" || scope == "tenant"
+}
+
+func (r *Request) validACPUsageFlags() bool {
+	if r.Path != acpClientUsage {
+		return true
+	}
+	if r.Cached && r.MaxAgeSeconds != nil {
+		return false
+	}
+	return r.MaxAgeSeconds == nil || *r.MaxAgeSeconds >= 0
+}
+
+func (r *Request) parseACPConfigFlag(raw []string) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	overrides := make(map[string]string, len(raw))
+	for _, entry := range raw {
+		k, v, ok := strings.Cut(entry, "=")
+		k = strings.TrimSpace(k)
+		if !ok || k == "" || len(k) > 128 {
+			return errInvalid
+		}
+		if _, dup := overrides[k]; dup {
+			return errInvalid
+		}
+		overrides[k] = strings.TrimSpace(v)
+	}
+	r.ACPConfigOverrides = overrides
+	return nil
 }
 
 func (r *Request) validEventAwait(inv *clikit.Invocation) bool {

@@ -29,6 +29,36 @@ func TestParseACPCommands(t *testing.T) {
 	if err != nil || req.Path != "acp client delete" || req.Provider != provID || !req.HasSideEffects() {
 		t.Fatalf("acp client delete = (%+v, %v)", req, err)
 	}
+	req, err = Parse(t.Context(), []string{"acp", "envs"})
+	if err != nil || req.Path != "acp envs" || req.HasSideEffects() {
+		t.Fatalf("acp envs = (%+v, %v)", req, err)
+	}
+	req, err = Parse(t.Context(), []string{"acp", "client", "list", "--scope", "user"})
+	if err != nil || req.Scope != "user" {
+		t.Fatalf("acp client list --scope = (%+v, %v)", req, err)
+	}
+	req, err = Parse(t.Context(), []string{"acp", "client", "usage", "--provider", provID, "--cached"})
+	if err != nil || req.Path != "acp client usage" || !req.Cached || req.HasSideEffects() {
+		t.Fatalf("acp client usage --cached = (%+v, %v)", req, err)
+	}
+	req, err = Parse(t.Context(), []string{"acp", "client", "usage", "--provider", provID, "--max-age", "60"})
+	if err != nil || req.MaxAgeSeconds == nil || *req.MaxAgeSeconds != 60 {
+		t.Fatalf("acp client usage --max-age = (%+v, %v)", req, err)
+	}
+	if _, conflictErr := Parse(t.Context(), []string{"acp", "client", "usage", "--provider", provID, "--cached", "--max-age", "10"}); conflictErr == nil {
+		t.Fatal("expected --cached and --max-age conflict to be rejected")
+	}
+	req, err = Parse(t.Context(), []string{"acp", "client", "transfer-scope", "--provider", provID, "--target-scope", "tenant"})
+	if err != nil || req.Path != "acp client transfer-scope" || req.TargetScope != "tenant" || !req.HasSideEffects() {
+		t.Fatalf("acp client transfer-scope = (%+v, %v)", req, err)
+	}
+	req, err = Parse(t.Context(), []string{"agent", "config", "set", "--resume=true", "--acp-client", provID, "--acp-config", "thought_level=high", "--replace-acp-config"})
+	if err != nil || req.Provider != provID || req.ACPConfigOverrides["thought_level"] != "high" || !req.ReplaceACPConfigOverrides {
+		t.Fatalf("agent config set --acp-client = (%+v, %v)", req, err)
+	}
+	if _, mixErr := Parse(t.Context(), []string{"agent", "config", "set", "--resume=false", "--provider", provID, "--acp-client", provID}); mixErr == nil {
+		t.Fatal("expected mixing --provider and --acp-client to be rejected")
+	}
 }
 
 func TestParseEventAwaitCommands(t *testing.T) {

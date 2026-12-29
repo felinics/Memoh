@@ -23,6 +23,7 @@ import (
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -485,6 +486,9 @@ func (r *Provider) loadACPTarget(ctx context.Context, current *agentcore.Snapsho
 	}
 	if !view.Enabled {
 		return llm.ACPConfig{}, uuid.Nil(), apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "ACP provider is disabled")
+	}
+	if view.OwnerScope == llm.OwnerScopeUser && (view.OwnerUserID == nil || *view.OwnerUserID != actorID) {
+		return llm.ACPConfig{}, uuid.Nil(), apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "ACP provider is not accessible to the session owner")
 	}
 	cfg, err := domain.UnmarshalProtocolConfig(view.Protocol, view.ConfigJSON)
 	if err != nil {

@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"maps"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -188,7 +189,7 @@ func toConversationState(view sessionoperator.Observation) *v1.ConversationState
 		Outcome: toChatOutcome(view.Outcome), PendingTools: toObservedTools(view.Tools),
 		ResumeReason: string(view.ResumeReason), LatestUsage: toObservedUsage(view.LatestUsage),
 	}
-	if view.Settings != (sessionoperator.ObservedSettings{}) {
+	if !view.Settings.IsZero() {
 		out.Settings = toObservedSettings(view.Settings)
 	}
 	for _, message := range view.Pending {
@@ -235,6 +236,7 @@ func toObservedSettings(p sessionoperator.ObservedSettings) *v1.ObservedSettings
 		ReasoningEffort: string(p.ReasoningEffort), ThinkingBudgetTokens: int64(p.ThinkingBudgetTokens),
 		ServiceTier: string(p.ServiceTier),
 		WorkspaceId: p.WorkspaceID, WorkingDirectory: p.WorkingDirectory,
+		AcpConfigOverrides: maps.Clone(p.ACPConfigOverrides),
 	}
 	if !p.ProviderID.IsZero() {
 		out.ProviderId = p.ProviderID.String()

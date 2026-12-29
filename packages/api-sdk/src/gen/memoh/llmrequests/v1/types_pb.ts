@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/llmrequests/v1/types.proto.
  */
 export const file_memoh_llmrequests_v1_types: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC9sbG1yZXF1ZXN0cy92MS90eXBlcy5wcm90bxIUbWVtb2gubGxtcmVxdWVzdHMudjEiZwoSQ29tcGFjdGlvblN0cmF0ZWd5EjoKBG1vZGUYASABKA4yLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Db21wYWN0aW9uU3RyYXRlZ3lNb2RlEhUKDXN1bW1hcnlfbW9kZWwYAiABKAki8QEKF1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnEhAKCGJhc2VfdXJsGAEgASgJEhUKDWRlZmF1bHRfbW9kZWwYAiABKAkSFAoMb3JnYW5pemF0aW9uGAMgASgJEkUKE2NvbXBhY3Rpb25fc3RyYXRlZ3kYBSABKAsyKC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Db21wYWN0aW9uU3RyYXRlZ3lKBAgEEAVKBAgGEAdKBAgHEAhKBAgIEAlSBXN0b3JlUglzdGF0ZWxlc3NSFmRpc2FibGVfbmF0aXZlX2NvbXBhY3RSDnRleHRfcmVhc29uaW5nIpEBCh9EZWVwU2Vla1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnEhAKCGJhc2VfdXJsGAEgASgJEhUKDWRlZmF1bHRfbW9kZWwYAiABKAkSRQoTY29tcGFjdGlvbl9zdHJhdGVneRgDIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneSLDAQodQ2hhdENvbXBsZXRpb25zUHJvdmlkZXJDb25maWcSEAoIYmFzZV91cmwYASABKAkSFQoNZGVmYXVsdF9tb2RlbBgCIAEoCRIUCgxvcmdhbml6YXRpb24YAyABKAkSRQoTY29tcGFjdGlvbl9zdHJhdGVneRgEIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneRIcChRzeXN0ZW1fZm9yX2RldmVsb3BlchgFIAEoCCKzAQoWTWVzc2FnZXNQcm92aWRlckNvbmZpZxIQCghiYXNlX3VybBgBIAEoCRIVCg1kZWZhdWx0X21vZGVsGAIgASgJEhMKC2FwaV92ZXJzaW9uGAMgASgJEhQKDGJldGFfaGVhZGVycxgEIAMoCRJFChNjb21wYWN0aW9uX3N0cmF0ZWd5GAUgASgLMigubWVtb2gubGxtcmVxdWVzdHMudjEuQ29tcGFjdGlvblN0cmF0ZWd5IrABCiBHZW1pbmlJbnRlcmFjdGlvbnNQcm92aWRlckNvbmZpZxIQCghiYXNlX3VybBgBIAEoCRIVCg1kZWZhdWx0X21vZGVsGAIgASgJEhIKBXN0b3JlGAMgASgISACIAQESRQoTY29tcGFjdGlvbl9zdHJhdGVneRgEIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneUIICgZfc3RvcmUiQwoPQWNwQ29uZmlnQ2hvaWNlEg0KBXZhbHVlGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkijAEKD0FjcENvbmZpZ09wdGlvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGNhdGVnb3J5GAMgASgJEhUKDWN1cnJlbnRfdmFsdWUYBCABKAkSNgoHY2hvaWNlcxgFIAMoCzIlLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcENvbmZpZ0Nob2ljZSK2AgoRQWNwUHJvdmlkZXJDb25maWcSFgoOZW52aXJvbm1lbnRfaWQYASABKAkSDwoHY29tbWFuZBgCIAEoCRIMCgRhcmdzGAMgAygJEmUKGGRlZmF1bHRfY29uZmlnX292ZXJyaWRlcxgEIAMoCzJDLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcFByb3ZpZGVyQ29uZmlnLkRlZmF1bHRDb25maWdPdmVycmlkZXNFbnRyeRJEChVjYWNoZWRfY29uZmlnX29wdGlvbnMYBSADKAsyJS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BDb25maWdPcHRpb24aPQobRGVmYXVsdENvbmZpZ092ZXJyaWRlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiPgoLTW9kZWxFZmZvcnQSGAoQc3VwcG9ydGVkX2xldmVscxgBIAMoCRIVCg1kZWZhdWx0X2xldmVsGAIgASgJIvcCCglNb2RlbFNwZWMSCgoCaWQYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEhsKDmNvbnRleHRfd2luZG93GAMgASgDSACIAQESHgoRbWF4X291dHB1dF90b2tlbnMYBCABKANIAYgBARIbCg5zdXBwb3J0c190b29scxgFIAEoCEgCiAEBEh8KEnN1cHBvcnRzX3JlYXNvbmluZxgGIAEoCEgDiAEBEhwKD3N1cHBvcnRzX3Zpc2lvbhgHIAEoCEgEiAEBEjEKBmVmZm9ydBgIIAEoCzIhLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1vZGVsRWZmb3J0EhUKDXNlcnZpY2VfdGllcnMYCSADKAlCEQoPX2NvbnRleHRfd2luZG93QhQKEl9tYXhfb3V0cHV0X3Rva2Vuc0IRCg9fc3VwcG9ydHNfdG9vbHNCFQoTX3N1cHBvcnRzX3JlYXNvbmluZ0ISChBfc3VwcG9ydHNfdmlzaW9uIj8KDE1vZGVsQ2F0YWxvZxIvCgZtb2RlbHMYASADKAsyHy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbFNwZWMi7wEKFFByb3ZpZGVyQ2FwYWJpbGl0aWVzEjoKCXRyYW5zcG9ydBgBIAEoDjInLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlByb3ZpZGVyVHJhbnNwb3J0Eh0KFXN1cHBvcnRzX2NvbnRpbnVhdGlvbhgCIAEoCBIWCg5zdXBwb3J0c19zdG9yZRgEIAEoCBIkChxzdXBwb3J0c19lbmNyeXB0ZWRfcmVhc29uaW5nGAUgASgIEh8KF3N1cHBvcnRzX2RldmVsb3Blcl9yb2xlGAYgASgISgQIAxAEUhdzdXBwb3J0c19uYXRpdmVfY29tcGFjdCLVBwoLTGxtUHJvdmlkZXISCgoCaWQYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEkIKCXJlc3BvbnNlcxgSIAEoCzItLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlJlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnSAASVAoTZGVlcF9zZWVrX3Jlc3BvbnNlcxgXIAEoCzI1Lm1lbW9oLmxsbXJlcXVlc3RzLnYxLkRlZXBTZWVrUmVzcG9uc2VzUHJvdmlkZXJDb25maWdIABJPChBjaGF0X2NvbXBsZXRpb25zGBMgASgLMjMubWVtb2gubGxtcmVxdWVzdHMudjEuQ2hhdENvbXBsZXRpb25zUHJvdmlkZXJDb25maWdIABJACghtZXNzYWdlcxgUIAEoCzIsLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1lc3NhZ2VzUHJvdmlkZXJDb25maWdIABJVChNnZW1pbmlfaW50ZXJhY3Rpb25zGBUgASgLMjYubWVtb2gubGxtcmVxdWVzdHMudjEuR2VtaW5pSW50ZXJhY3Rpb25zUHJvdmlkZXJDb25maWdIABI2CgNhY3AYDSABKAsyJy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BQcm92aWRlckNvbmZpZ0gAEhIKCmhhc19zZWNyZXQYCCABKAgSEwoLc2VjcmV0X2hpbnQYCSABKAkSDwoHZW5hYmxlZBgKIAEoCBIuCgpjcmVhdGVkX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIxCglhdXRoX21vZGUYDiABKA4yHi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BdXRoTW9kZRIvCgZtb2RlbHMYDyADKAsyHy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbFNwZWMSQAoMY2FwYWJpbGl0aWVzGBAgASgLMioubWVtb2gubGxtcmVxdWVzdHMudjEuUHJvdmlkZXJDYXBhYmlsaXRpZXMSGQoRaGFzX21vZGVsX2NhdGFsb2cYGCABKAhCEQoPcHJvdG9jb2xfY29uZmlnSgQIAxAESgQIBBAFSgQIBRAGSgQIBhAHSgQIBxAISgQIERASSgQIFhAXUgZ2ZW5kb3JSBm9wZW5haVIJYW50aHJvcGljUgZnZW1pbmlSCGRlZXBzZWVrUgpnZW5lcmF0aW9uUhdnZW1pbmlfZ2VuZXJhdGVfY29udGVudCrwAQoIUHJvdG9jb2wSGAoUUFJPVE9DT0xfVU5TUEVDSUZJRUQQABIWChJQUk9UT0NPTF9SRVNQT05TRVMQARIdChlQUk9UT0NPTF9DSEFUX0NPTVBMRVRJT05TEAISFQoRUFJPVE9DT0xfTUVTU0FHRVMQAxIgChxQUk9UT0NPTF9HRU1JTklfSU5URVJBQ1RJT05TEAQSEAoMUFJPVE9DT0xfQUNQEAYSIAocUFJPVE9DT0xfREVFUF9TRUVLX1JFU1BPTlNFUxAHIgQIBRAFKiBQUk9UT0NPTF9HRU1JTklfR0VORVJBVEVfQ09OVEVOVCplCghBdXRoTW9kZRIZChVBVVRIX01PREVfVU5TUEVDSUZJRUQQABIVChFBVVRIX01PREVfQVBJX0tFWRABEhIKDkFVVEhfTU9ERV9OT05FEAISEwoPQVVUSF9NT0RFX09BVVRIEAMqdwoRUHJvdmlkZXJUcmFuc3BvcnQSIgoeUFJPVklERVJfVFJBTlNQT1JUX1VOU1BFQ0lGSUVEEAASGwoXUFJPVklERVJfVFJBTlNQT1JUX0hUVFAQARIhCh1QUk9WSURFUl9UUkFOU1BPUlRfREVWSUNFX0FDUBACKtsBChZDb21wYWN0aW9uU3RyYXRlZ3lNb2RlEigKJENPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9VTlNQRUNJRklFRBAAEiEKHUNPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9BVVRPEAESJQohQ09NUEFDVElPTl9TVFJBVEVHWV9NT0RFX0RJU0FCTEVEEAQiBAgCEAIiBAgDEAMqH0NPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9OQVRJVkUqIENPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9TVU1NQVJZQkxaSmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9sbG1yZXF1ZXN0cy92MTtsbG1yZXF1ZXN0c3YxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("CiBtZW1vaC9sbG1yZXF1ZXN0cy92MS90eXBlcy5wcm90bxIUbWVtb2gubGxtcmVxdWVzdHMudjEiZwoSQ29tcGFjdGlvblN0cmF0ZWd5EjoKBG1vZGUYASABKA4yLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Db21wYWN0aW9uU3RyYXRlZ3lNb2RlEhUKDXN1bW1hcnlfbW9kZWwYAiABKAki8QEKF1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnEhAKCGJhc2VfdXJsGAEgASgJEhUKDWRlZmF1bHRfbW9kZWwYAiABKAkSFAoMb3JnYW5pemF0aW9uGAMgASgJEkUKE2NvbXBhY3Rpb25fc3RyYXRlZ3kYBSABKAsyKC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Db21wYWN0aW9uU3RyYXRlZ3lKBAgEEAVKBAgGEAdKBAgHEAhKBAgIEAlSBXN0b3JlUglzdGF0ZWxlc3NSFmRpc2FibGVfbmF0aXZlX2NvbXBhY3RSDnRleHRfcmVhc29uaW5nIpEBCh9EZWVwU2Vla1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnEhAKCGJhc2VfdXJsGAEgASgJEhUKDWRlZmF1bHRfbW9kZWwYAiABKAkSRQoTY29tcGFjdGlvbl9zdHJhdGVneRgDIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneSLDAQodQ2hhdENvbXBsZXRpb25zUHJvdmlkZXJDb25maWcSEAoIYmFzZV91cmwYASABKAkSFQoNZGVmYXVsdF9tb2RlbBgCIAEoCRIUCgxvcmdhbml6YXRpb24YAyABKAkSRQoTY29tcGFjdGlvbl9zdHJhdGVneRgEIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneRIcChRzeXN0ZW1fZm9yX2RldmVsb3BlchgFIAEoCCKzAQoWTWVzc2FnZXNQcm92aWRlckNvbmZpZxIQCghiYXNlX3VybBgBIAEoCRIVCg1kZWZhdWx0X21vZGVsGAIgASgJEhMKC2FwaV92ZXJzaW9uGAMgASgJEhQKDGJldGFfaGVhZGVycxgEIAMoCRJFChNjb21wYWN0aW9uX3N0cmF0ZWd5GAUgASgLMigubWVtb2gubGxtcmVxdWVzdHMudjEuQ29tcGFjdGlvblN0cmF0ZWd5IrABCiBHZW1pbmlJbnRlcmFjdGlvbnNQcm92aWRlckNvbmZpZxIQCghiYXNlX3VybBgBIAEoCRIVCg1kZWZhdWx0X21vZGVsGAIgASgJEhIKBXN0b3JlGAMgASgISACIAQESRQoTY29tcGFjdGlvbl9zdHJhdGVneRgEIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneUIICgZfc3RvcmUiQwoPQWNwQ29uZmlnQ2hvaWNlEg0KBXZhbHVlGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkimgEKD0FjcENvbmZpZ09wdGlvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGNhdGVnb3J5GAMgASgJEhUKDWN1cnJlbnRfdmFsdWUYBCABKAkSNgoHY2hvaWNlcxgFIAMoCzIlLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcENvbmZpZ0Nob2ljZRIMCgR0eXBlGAYgASgJIs4BChVBY3BQcm9iZWRDYXBhYmlsaXRpZXMSGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoBRIdChVzdXBwb3J0c19sb2FkX3Nlc3Npb24YAiABKAgSHwoXc3VwcG9ydHNfcmVzdW1lX3Nlc3Npb24YAyABKAgSJQodc3VwcG9ydHNfc3lzdGVtX3Byb21wdF9hcHBlbmQYBCABKAgSGAoQc3VwcG9ydHNfY29tcGFjdBgFIAEoCBIaChJhdmFpbGFibGVfY29tbWFuZHMYBiADKAkitQEKDkFjcFByb2JlU3RhdHVzEjQKBnN0YXR1cxgBIAEoDjIkLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcFByb2JlSGVhbHRoEi0KCXByb2JlZF9hdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKbGF0ZW5jeV9tcxgDIAEoAxIPCgdtZXNzYWdlGAQgASgJEhkKEXdvcmtpbmdfZGlyZWN0b3J5GAUgASgJIowEChFBY3BQcm92aWRlckNvbmZpZxIWCg5lbnZpcm9ubWVudF9pZBgBIAEoCRIPCgdjb21tYW5kGAIgASgJEgwKBGFyZ3MYAyADKAkSZQoYZGVmYXVsdF9jb25maWdfb3ZlcnJpZGVzGAQgAygLMkMubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwUHJvdmlkZXJDb25maWcuRGVmYXVsdENvbmZpZ092ZXJyaWRlc0VudHJ5EkQKFWNhY2hlZF9jb25maWdfb3B0aW9ucxgFIAMoCzIlLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcENvbmZpZ09wdGlvbhJIChNwcm9iZWRfY2FwYWJpbGl0aWVzGAYgASgLMisubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwUHJvYmVkQ2FwYWJpbGl0aWVzEjgKCmxhc3RfcHJvYmUYByABKAsyJC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BQcm9iZVN0YXR1cxIYChBlbnZpcm9ubWVudF9uYW1lGAggASgJEh8KEmVudmlyb25tZW50X29ubGluZRgJIAEoCEgAiAEBGj0KG0RlZmF1bHRDb25maWdPdmVycmlkZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBQhUKE19lbnZpcm9ubWVudF9vbmxpbmUiWgoOQWNwRW52aXJvbm1lbnQSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGb25saW5lGAMgASgIEhQKDHN1cHBvcnRzX2FjcBgEIAEoCCLVAQoOQWNwUXVvdGFCdWNrZXQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZ3aW5kb3cYAyABKAkSHwoScmVtYWluaW5nX2ZyYWN0aW9uGAQgASgBSACIAQESHQoQcmVtYWluaW5nX2Ftb3VudBgFIAEoA0gBiAEBEi0KCXJlc2V0c19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCFQoTX3JlbWFpbmluZ19mcmFjdGlvbkITChFfcmVtYWluaW5nX2Ftb3VudCJpCg1BY3BRdW90YUdyb3VwEgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSNQoHYnVja2V0cxgDIAMoCzIkLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcFF1b3RhQnVja2V0IvgDCg5BY3BDbGllbnRVc2FnZRITCgtwcm92aWRlcl9pZBgBIAEoCRI0CgZzdGF0dXMYAiABKA4yJC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BVc2FnZVN0YXR1cxISCgpmcm9tX2NhY2hlGAMgASgIEi4KCmZldGNoZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEnVuYXZhaWxhYmxlX3JlYXNvbhgFIAEoCRIPCgdtZXNzYWdlGAYgASgJEhMKC2Rlc2NyaXB0aW9uGAcgASgJEhUKDXJlcXVlc3RfY291bnQYCCABKAMSFAoMaW5wdXRfdG9rZW5zGAkgASgDEhUKDW91dHB1dF90b2tlbnMYCiABKAMSFQoNY2FjaGVkX3Rva2VucxgLIAEoAxIdChVjYWNoZV9jcmVhdGlvbl90b2tlbnMYDCABKAMSGAoQcmVhc29uaW5nX3Rva2VucxgNIAEoAxIUCgx0b3RhbF90b2tlbnMYDiABKAMSMAoMbGFzdF91c2VkX2F0GA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI5CgxxdW90YV9ncm91cHMYECADKAsyIy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BRdW90YUdyb3VwIj4KC01vZGVsRWZmb3J0EhgKEHN1cHBvcnRlZF9sZXZlbHMYASADKAkSFQoNZGVmYXVsdF9sZXZlbBgCIAEoCSL3AgoJTW9kZWxTcGVjEgoKAmlkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRIbCg5jb250ZXh0X3dpbmRvdxgDIAEoA0gAiAEBEh4KEW1heF9vdXRwdXRfdG9rZW5zGAQgASgDSAGIAQESGwoOc3VwcG9ydHNfdG9vbHMYBSABKAhIAogBARIfChJzdXBwb3J0c19yZWFzb25pbmcYBiABKAhIA4gBARIcCg9zdXBwb3J0c192aXNpb24YByABKAhIBIgBARIxCgZlZmZvcnQYCCABKAsyIS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbEVmZm9ydBIVCg1zZXJ2aWNlX3RpZXJzGAkgAygJQhEKD19jb250ZXh0X3dpbmRvd0IUChJfbWF4X291dHB1dF90b2tlbnNCEQoPX3N1cHBvcnRzX3Rvb2xzQhUKE19zdXBwb3J0c19yZWFzb25pbmdCEgoQX3N1cHBvcnRzX3Zpc2lvbiI/CgxNb2RlbENhdGFsb2cSLwoGbW9kZWxzGAEgAygLMh8ubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxTcGVjIu8BChRQcm92aWRlckNhcGFiaWxpdGllcxI6Cgl0cmFuc3BvcnQYASABKA4yJy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Qcm92aWRlclRyYW5zcG9ydBIdChVzdXBwb3J0c19jb250aW51YXRpb24YAiABKAgSFgoOc3VwcG9ydHNfc3RvcmUYBCABKAgSJAocc3VwcG9ydHNfZW5jcnlwdGVkX3JlYXNvbmluZxgFIAEoCBIfChdzdXBwb3J0c19kZXZlbG9wZXJfcm9sZRgGIAEoCEoECAMQBFIXc3VwcG9ydHNfbmF0aXZlX2NvbXBhY3QitggKC0xsbVByb3ZpZGVyEgoKAmlkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRJCCglyZXNwb25zZXMYEiABKAsyLS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5SZXNwb25zZXNQcm92aWRlckNvbmZpZ0gAElQKE2RlZXBfc2Vla19yZXNwb25zZXMYFyABKAsyNS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5EZWVwU2Vla1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnSAASTwoQY2hhdF9jb21wbGV0aW9ucxgTIAEoCzIzLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNoYXRDb21wbGV0aW9uc1Byb3ZpZGVyQ29uZmlnSAASQAoIbWVzc2FnZXMYFCABKAsyLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5NZXNzYWdlc1Byb3ZpZGVyQ29uZmlnSAASVQoTZ2VtaW5pX2ludGVyYWN0aW9ucxgVIAEoCzI2Lm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdlbWluaUludGVyYWN0aW9uc1Byb3ZpZGVyQ29uZmlnSAASNgoDYWNwGA0gASgLMicubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwUHJvdmlkZXJDb25maWdIABISCgpoYXNfc2VjcmV0GAggASgIEhMKC3NlY3JldF9oaW50GAkgASgJEg8KB2VuYWJsZWQYCiABKAgSLgoKY3JlYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoJYXV0aF9tb2RlGA4gASgOMh4ubWVtb2gubGxtcmVxdWVzdHMudjEuQXV0aE1vZGUSLwoGbW9kZWxzGA8gAygLMh8ubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxTcGVjEkAKDGNhcGFiaWxpdGllcxgQIAEoCzIqLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlByb3ZpZGVyQ2FwYWJpbGl0aWVzEhkKEWhhc19tb2RlbF9jYXRhbG9nGBggASgIEjUKC293bmVyX3Njb3BlGBkgASgOMiAubWVtb2gubGxtcmVxdWVzdHMudjEuT3duZXJTY29wZRIVCg1vd25lcl91c2VyX2lkGBogASgJEhEKCXJlYWRfb25seRgbIAEoCEIRCg9wcm90b2NvbF9jb25maWdKBAgDEARKBAgEEAVKBAgFEAZKBAgGEAdKBAgHEAhKBAgREBJKBAgWEBdSBnZlbmRvclIGb3BlbmFpUglhbnRocm9waWNSBmdlbWluaVIIZGVlcHNlZWtSCmdlbmVyYXRpb25SF2dlbWluaV9nZW5lcmF0ZV9jb250ZW50KvABCghQcm90b2NvbBIYChRQUk9UT0NPTF9VTlNQRUNJRklFRBAAEhYKElBST1RPQ09MX1JFU1BPTlNFUxABEh0KGVBST1RPQ09MX0NIQVRfQ09NUExFVElPTlMQAhIVChFQUk9UT0NPTF9NRVNTQUdFUxADEiAKHFBST1RPQ09MX0dFTUlOSV9JTlRFUkFDVElPTlMQBBIQCgxQUk9UT0NPTF9BQ1AQBhIgChxQUk9UT0NPTF9ERUVQX1NFRUtfUkVTUE9OU0VTEAciBAgFEAUqIFBST1RPQ09MX0dFTUlOSV9HRU5FUkFURV9DT05URU5UKmUKCEF1dGhNb2RlEhkKFUFVVEhfTU9ERV9VTlNQRUNJRklFRBAAEhUKEUFVVEhfTU9ERV9BUElfS0VZEAESEgoOQVVUSF9NT0RFX05PTkUQAhITCg9BVVRIX01PREVfT0FVVEgQAyp3ChFQcm92aWRlclRyYW5zcG9ydBIiCh5QUk9WSURFUl9UUkFOU1BPUlRfVU5TUEVDSUZJRUQQABIbChdQUk9WSURFUl9UUkFOU1BPUlRfSFRUUBABEiEKHVBST1ZJREVSX1RSQU5TUE9SVF9ERVZJQ0VfQUNQEAIqVwoKT3duZXJTY29wZRIbChdPV05FUl9TQ09QRV9VTlNQRUNJRklFRBAAEhYKEk9XTkVSX1NDT1BFX1RFTkFOVBABEhQKEE9XTkVSX1NDT1BFX1VTRVIQAiqpAQoOQWNwUHJvYmVIZWFsdGgSIAocQUNQX1BST0JFX0hFQUxUSF9VTlNQRUNJRklFRBAAEhwKGEFDUF9QUk9CRV9IRUFMVEhfVU5LTk9XThABEhwKGEFDUF9QUk9CRV9IRUFMVEhfSEVBTFRIWRACEhsKF0FDUF9QUk9CRV9IRUFMVEhfRkFJTEVEEAMSHAoYQUNQX1BST0JFX0hFQUxUSF9PRkZMSU5FEAQqrAEKDkFjcFVzYWdlU3RhdHVzEiAKHEFDUF9VU0FHRV9TVEFUVVNfVU5TUEVDSUZJRUQQABIZChVBQ1BfVVNBR0VfU1RBVFVTX0lETEUQARIeChpBQ1BfVVNBR0VfU1RBVFVTX0FWQUlMQUJMRRACEiAKHEFDUF9VU0FHRV9TVEFUVVNfVU5BVkFJTEFCTEUQAxIbChdBQ1BfVVNBR0VfU1RBVFVTX0ZBSUxFRBAEKtsBChZDb21wYWN0aW9uU3RyYXRlZ3lNb2RlEigKJENPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9VTlNQRUNJRklFRBAAEiEKHUNPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9BVVRPEAESJQohQ09NUEFDVElPTl9TVFJBVEVHWV9NT0RFX0RJU0FCTEVEEAQiBAgCEAIiBAgDEAMqH0NPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9OQVRJVkUqIENPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9TVU1NQVJZQkxaSmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9sbG1yZXF1ZXN0cy92MTtsbG1yZXF1ZXN0c3YxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * CompactionStrategy configures provider-level default compaction behavior.
@@ -274,6 +274,11 @@ export type AcpConfigOption = Message<"memoh.llmrequests.v1.AcpConfigOption"> & 
    * @generated from field: repeated memoh.llmrequests.v1.AcpConfigChoice choices = 5;
    */
   choices: AcpConfigChoice[];
+
+  /**
+   * @generated from field: string type = 6;
+   */
+  type: string;
 };
 
 /**
@@ -282,6 +287,89 @@ export type AcpConfigOption = Message<"memoh.llmrequests.v1.AcpConfigOption"> & 
  */
 export const AcpConfigOptionSchema: GenMessage<AcpConfigOption> = /*@__PURE__*/
   messageDesc(file_memoh_llmrequests_v1_types, 7);
+
+/**
+ * AcpProbedCapabilities records handshake capabilities advertised by the ACP peer during probing.
+ *
+ * @generated from message memoh.llmrequests.v1.AcpProbedCapabilities
+ */
+export type AcpProbedCapabilities = Message<"memoh.llmrequests.v1.AcpProbedCapabilities"> & {
+  /**
+   * @generated from field: int32 protocol_version = 1;
+   */
+  protocolVersion: number;
+
+  /**
+   * @generated from field: bool supports_load_session = 2;
+   */
+  supportsLoadSession: boolean;
+
+  /**
+   * @generated from field: bool supports_resume_session = 3;
+   */
+  supportsResumeSession: boolean;
+
+  /**
+   * @generated from field: bool supports_system_prompt_append = 4;
+   */
+  supportsSystemPromptAppend: boolean;
+
+  /**
+   * @generated from field: bool supports_compact = 5;
+   */
+  supportsCompact: boolean;
+
+  /**
+   * @generated from field: repeated string available_commands = 6;
+   */
+  availableCommands: string[];
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.AcpProbedCapabilities.
+ * Use `create(AcpProbedCapabilitiesSchema)` to create a new message.
+ */
+export const AcpProbedCapabilitiesSchema: GenMessage<AcpProbedCapabilities> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 8);
+
+/**
+ * AcpProbeStatus records the most recent ACP probe outcome and latency.
+ *
+ * @generated from message memoh.llmrequests.v1.AcpProbeStatus
+ */
+export type AcpProbeStatus = Message<"memoh.llmrequests.v1.AcpProbeStatus"> & {
+  /**
+   * @generated from field: memoh.llmrequests.v1.AcpProbeHealth status = 1;
+   */
+  status: AcpProbeHealth;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp probed_at = 2;
+   */
+  probedAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: int64 latency_ms = 3;
+   */
+  latencyMs: bigint;
+
+  /**
+   * @generated from field: string message = 4;
+   */
+  message: string;
+
+  /**
+   * @generated from field: string working_directory = 5;
+   */
+  workingDirectory: string;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.AcpProbeStatus.
+ * Use `create(AcpProbeStatusSchema)` to create a new message.
+ */
+export const AcpProbeStatusSchema: GenMessage<AcpProbeStatus> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 9);
 
 /**
  * AcpProviderConfig holds non-secret launch configuration for a device-bound external ACP agent.
@@ -313,6 +401,30 @@ export type AcpProviderConfig = Message<"memoh.llmrequests.v1.AcpProviderConfig"
    * @generated from field: repeated memoh.llmrequests.v1.AcpConfigOption cached_config_options = 5;
    */
   cachedConfigOptions: AcpConfigOption[];
+
+  /**
+   * @generated from field: memoh.llmrequests.v1.AcpProbedCapabilities probed_capabilities = 6;
+   */
+  probedCapabilities?: AcpProbedCapabilities | undefined;
+
+  /**
+   * @generated from field: memoh.llmrequests.v1.AcpProbeStatus last_probe = 7;
+   */
+  lastProbe?: AcpProbeStatus | undefined;
+
+  /**
+   * Runtime-enriched workspace display name when available.
+   *
+   * @generated from field: string environment_name = 8;
+   */
+  environmentName: string;
+
+  /**
+   * Runtime-enriched workspace online status when available.
+   *
+   * @generated from field: optional bool environment_online = 9;
+   */
+  environmentOnline?: boolean | undefined;
 };
 
 /**
@@ -320,7 +432,208 @@ export type AcpProviderConfig = Message<"memoh.llmrequests.v1.AcpProviderConfig"
  * Use `create(AcpProviderConfigSchema)` to create a new message.
  */
 export const AcpProviderConfigSchema: GenMessage<AcpProviderConfig> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 8);
+  messageDesc(file_memoh_llmrequests_v1_types, 10);
+
+/**
+ * AcpEnvironment describes one workspace eligible to host external ACP agents.
+ *
+ * @generated from message memoh.llmrequests.v1.AcpEnvironment
+ */
+export type AcpEnvironment = Message<"memoh.llmrequests.v1.AcpEnvironment"> & {
+  /**
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: bool online = 3;
+   */
+  online: boolean;
+
+  /**
+   * @generated from field: bool supports_acp = 4;
+   */
+  supportsAcp: boolean;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.AcpEnvironment.
+ * Use `create(AcpEnvironmentSchema)` to create a new message.
+ */
+export const AcpEnvironmentSchema: GenMessage<AcpEnvironment> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 11);
+
+/**
+ * AcpQuotaBucket reports remaining quota for one model or window reported by an ACP client.
+ *
+ * @generated from message memoh.llmrequests.v1.AcpQuotaBucket
+ */
+export type AcpQuotaBucket = Message<"memoh.llmrequests.v1.AcpQuotaBucket"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string window = 3;
+   */
+  window: string;
+
+  /**
+   * @generated from field: optional double remaining_fraction = 4;
+   */
+  remainingFraction?: number | undefined;
+
+  /**
+   * @generated from field: optional int64 remaining_amount = 5;
+   */
+  remainingAmount?: bigint | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp resets_at = 6;
+   */
+  resetsAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.AcpQuotaBucket.
+ * Use `create(AcpQuotaBucketSchema)` to create a new message.
+ */
+export const AcpQuotaBucketSchema: GenMessage<AcpQuotaBucket> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 12);
+
+/**
+ * AcpQuotaGroup groups related quota buckets for display.
+ *
+ * @generated from message memoh.llmrequests.v1.AcpQuotaGroup
+ */
+export type AcpQuotaGroup = Message<"memoh.llmrequests.v1.AcpQuotaGroup"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 2;
+   */
+  description: string;
+
+  /**
+   * @generated from field: repeated memoh.llmrequests.v1.AcpQuotaBucket buckets = 3;
+   */
+  buckets: AcpQuotaBucket[];
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.AcpQuotaGroup.
+ * Use `create(AcpQuotaGroupSchema)` to create a new message.
+ */
+export const AcpQuotaGroupSchema: GenMessage<AcpQuotaGroup> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 13);
+
+/**
+ * AcpClientUsage reports aggregated session usage and cached quota metadata for an ACP provider.
+ *
+ * @generated from message memoh.llmrequests.v1.AcpClientUsage
+ */
+export type AcpClientUsage = Message<"memoh.llmrequests.v1.AcpClientUsage"> & {
+  /**
+   * @generated from field: string provider_id = 1;
+   */
+  providerId: string;
+
+  /**
+   * @generated from field: memoh.llmrequests.v1.AcpUsageStatus status = 2;
+   */
+  status: AcpUsageStatus;
+
+  /**
+   * @generated from field: bool from_cache = 3;
+   */
+  fromCache: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp fetched_at = 4;
+   */
+  fetchedAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: string unavailable_reason = 5;
+   */
+  unavailableReason: string;
+
+  /**
+   * @generated from field: string message = 6;
+   */
+  message: string;
+
+  /**
+   * @generated from field: string description = 7;
+   */
+  description: string;
+
+  /**
+   * @generated from field: int64 request_count = 8;
+   */
+  requestCount: bigint;
+
+  /**
+   * @generated from field: int64 input_tokens = 9;
+   */
+  inputTokens: bigint;
+
+  /**
+   * @generated from field: int64 output_tokens = 10;
+   */
+  outputTokens: bigint;
+
+  /**
+   * @generated from field: int64 cached_tokens = 11;
+   */
+  cachedTokens: bigint;
+
+  /**
+   * @generated from field: int64 cache_creation_tokens = 12;
+   */
+  cacheCreationTokens: bigint;
+
+  /**
+   * @generated from field: int64 reasoning_tokens = 13;
+   */
+  reasoningTokens: bigint;
+
+  /**
+   * @generated from field: int64 total_tokens = 14;
+   */
+  totalTokens: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_used_at = 15;
+   */
+  lastUsedAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: repeated memoh.llmrequests.v1.AcpQuotaGroup quota_groups = 16;
+   */
+  quotaGroups: AcpQuotaGroup[];
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.AcpClientUsage.
+ * Use `create(AcpClientUsageSchema)` to create a new message.
+ */
+export const AcpClientUsageSchema: GenMessage<AcpClientUsage> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 14);
 
 /**
  * ModelEffort lists reasoning levels in catalog order and the model's default.
@@ -344,7 +657,7 @@ export type ModelEffort = Message<"memoh.llmrequests.v1.ModelEffort"> & {
  * Use `create(ModelEffortSchema)` to create a new message.
  */
 export const ModelEffortSchema: GenMessage<ModelEffort> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 9);
+  messageDesc(file_memoh_llmrequests_v1_types, 15);
 
 /**
  * ModelSpec describes one addressable model and optional declared capability metadata.
@@ -407,7 +720,7 @@ export type ModelSpec = Message<"memoh.llmrequests.v1.ModelSpec"> & {
  * Use `create(ModelSpecSchema)` to create a new message.
  */
 export const ModelSpecSchema: GenMessage<ModelSpec> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 10);
+  messageDesc(file_memoh_llmrequests_v1_types, 16);
 
 /**
  * ModelCatalog lists available HTTP models. An empty catalog permits no models.
@@ -426,7 +739,7 @@ export type ModelCatalog = Message<"memoh.llmrequests.v1.ModelCatalog"> & {
  * Use `create(ModelCatalogSchema)` to create a new message.
  */
 export const ModelCatalogSchema: GenMessage<ModelCatalog> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 11);
+  messageDesc(file_memoh_llmrequests_v1_types, 17);
 
 /**
  * ProviderCapabilities describes derived execution capabilities for a configured provider.
@@ -465,7 +778,7 @@ export type ProviderCapabilities = Message<"memoh.llmrequests.v1.ProviderCapabil
  * Use `create(ProviderCapabilitiesSchema)` to create a new message.
  */
 export const ProviderCapabilitiesSchema: GenMessage<ProviderCapabilities> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 12);
+  messageDesc(file_memoh_llmrequests_v1_types, 18);
 
 /**
  * LlmProvider represents a tenant-scoped LLM provider configuration returned by read RPCs.
@@ -571,6 +884,25 @@ export type LlmProvider = Message<"memoh.llmrequests.v1.LlmProvider"> & {
    * @generated from field: bool has_model_catalog = 24;
    */
   hasModelCatalog: boolean;
+
+  /**
+   * @generated from field: memoh.llmrequests.v1.OwnerScope owner_scope = 25;
+   */
+  ownerScope: OwnerScope;
+
+  /**
+   * Owning member UUID when owner_scope is OWNER_SCOPE_USER. Empty for tenant-scoped providers.
+   *
+   * @generated from field: string owner_user_id = 26;
+   */
+  ownerUserId: string;
+
+  /**
+   * True when the caller can read and select this provider but cannot modify it.
+   *
+   * @generated from field: bool read_only = 27;
+   */
+  readOnly: boolean;
 };
 
 /**
@@ -578,7 +910,7 @@ export type LlmProvider = Message<"memoh.llmrequests.v1.LlmProvider"> & {
  * Use `create(LlmProviderSchema)` to create a new message.
  */
 export const LlmProviderSchema: GenMessage<LlmProvider> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 13);
+  messageDesc(file_memoh_llmrequests_v1_types, 19);
 
 /**
  * Protocol identifies a supported provider protocol for list filtering.
@@ -690,6 +1022,110 @@ export const ProviderTransportSchema: GenEnum<ProviderTransport> = /*@__PURE__*/
   enumDesc(file_memoh_llmrequests_v1_types, 2);
 
 /**
+ * OwnerScope identifies whether a provider belongs to the tenant or to one member.
+ *
+ * @generated from enum memoh.llmrequests.v1.OwnerScope
+ */
+export enum OwnerScope {
+  /**
+   * @generated from enum value: OWNER_SCOPE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: OWNER_SCOPE_TENANT = 1;
+   */
+  TENANT = 1,
+
+  /**
+   * @generated from enum value: OWNER_SCOPE_USER = 2;
+   */
+  USER = 2,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.OwnerScope.
+ */
+export const OwnerScopeSchema: GenEnum<OwnerScope> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 3);
+
+/**
+ * AcpProbeHealth reports the outcome of the most recent ACP client probe.
+ *
+ * @generated from enum memoh.llmrequests.v1.AcpProbeHealth
+ */
+export enum AcpProbeHealth {
+  /**
+   * @generated from enum value: ACP_PROBE_HEALTH_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ACP_PROBE_HEALTH_UNKNOWN = 1;
+   */
+  UNKNOWN = 1,
+
+  /**
+   * @generated from enum value: ACP_PROBE_HEALTH_HEALTHY = 2;
+   */
+  HEALTHY = 2,
+
+  /**
+   * @generated from enum value: ACP_PROBE_HEALTH_FAILED = 3;
+   */
+  FAILED = 3,
+
+  /**
+   * @generated from enum value: ACP_PROBE_HEALTH_OFFLINE = 4;
+   */
+  OFFLINE = 4,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.AcpProbeHealth.
+ */
+export const AcpProbeHealthSchema: GenEnum<AcpProbeHealth> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 4);
+
+/**
+ * AcpUsageStatus classifies the current state of an ACP client usage snapshot.
+ *
+ * @generated from enum memoh.llmrequests.v1.AcpUsageStatus
+ */
+export enum AcpUsageStatus {
+  /**
+   * @generated from enum value: ACP_USAGE_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ACP_USAGE_STATUS_IDLE = 1;
+   */
+  IDLE = 1,
+
+  /**
+   * @generated from enum value: ACP_USAGE_STATUS_AVAILABLE = 2;
+   */
+  AVAILABLE = 2,
+
+  /**
+   * @generated from enum value: ACP_USAGE_STATUS_UNAVAILABLE = 3;
+   */
+  UNAVAILABLE = 3,
+
+  /**
+   * @generated from enum value: ACP_USAGE_STATUS_FAILED = 4;
+   */
+  FAILED = 4,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.AcpUsageStatus.
+ */
+export const AcpUsageStatusSchema: GenEnum<AcpUsageStatus> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 5);
+
+/**
  * CompactionStrategyMode controls automatic local compaction. Manual compaction remains available.
  *
  * @generated from enum memoh.llmrequests.v1.CompactionStrategyMode
@@ -715,5 +1151,5 @@ export enum CompactionStrategyMode {
  * Describes the enum memoh.llmrequests.v1.CompactionStrategyMode.
  */
 export const CompactionStrategyModeSchema: GenEnum<CompactionStrategyMode> = /*@__PURE__*/
-  enumDesc(file_memoh_llmrequests_v1_types, 3);
+  enumDesc(file_memoh_llmrequests_v1_types, 6);
 

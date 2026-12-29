@@ -189,6 +189,36 @@ func (p *Pool) WithinTenantTx(
 	})
 }
 
+func (p *Pool) withinTenantActorTx(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	opts *TxOptions,
+	fn func(ctx context.Context, tx Tx) error,
+) error {
+	var preErr error
+	switch {
+	case tenantID == uuid.Nil():
+		preErr = ErrInvalidTenantID
+	case actorID == uuid.Nil():
+		preErr = ErrInvalidActorID
+	}
+	return p.withinScopedTx(ctx, scopedTxSpec{
+		spanName: "db.WithinTenantActorTx",
+		spanAttrs: []attribute.KeyValue{
+			attribute.String(attrTenantID, tenantID.String()),
+			attribute.String(attrActorID, actorID.String()),
+		},
+		preErr:     preErr,
+		accessMode: pgx.ReadWrite,
+		opts:       opts,
+		tenantID:   tenantID.String(),
+		actorID:    actorID.String(),
+		setupLabel: "set tenant_id and actor_id config",
+	}, func(txCtx context.Context, pgxTx pgx.Tx, snap *scopedGUCSnapshot) error {
+		return fn(txCtx, raw.NewTxWithScope(pgxTx, snap))
+	})
+}
+
 // WithinTenantRead executes fn inside a READ ONLY transaction with transaction-local `app.tenant_id` set for FORCE RLS.
 func (p *Pool) WithinTenantRead(
 	ctx context.Context,
@@ -221,6 +251,26 @@ func (p *Pool) singleTenantRead(
 	})
 }
 
+func (p *Pool) withinTenantActorRead(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	fn func(ctx context.Context, r Reader) error,
+) error {
+	return p.withinScopedRead(ctx, tenantActorReadSpec(tenantID, actorID, nil), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
+		return fn(txCtx, raw.NewTenantReader(dbtx))
+	})
+}
+
+func (p *Pool) singleTenantActorRead(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	fn func(ctx context.Context, r Reader) error,
+) error {
+	return p.withinScopedSingleRead(ctx, tenantActorReadSpec(tenantID, actorID, nil), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
+		return fn(txCtx, raw.NewTenantReader(dbtx))
+	})
+}
+
 func tenantReadSpec(tenantID uuid.UUID, opts *TxOptions) scopedTxSpec {
 	var preErr error
 	if tenantID == uuid.Nil() {
@@ -234,6 +284,29 @@ func tenantReadSpec(tenantID uuid.UUID, opts *TxOptions) scopedTxSpec {
 		opts:       opts,
 		tenantID:   tenantID.String(),
 		setupLabel: "set tenant_id config",
+	}
+}
+
+func tenantActorReadSpec(tenantID, actorID uuid.UUID, opts *TxOptions) scopedTxSpec {
+	var preErr error
+	switch {
+	case tenantID == uuid.Nil():
+		preErr = ErrInvalidTenantID
+	case actorID == uuid.Nil():
+		preErr = ErrInvalidActorID
+	}
+	return scopedTxSpec{
+		spanName: "db.WithinTenantActorRead",
+		spanAttrs: []attribute.KeyValue{
+			attribute.String(attrTenantID, tenantID.String()),
+			attribute.String(attrActorID, actorID.String()),
+		},
+		preErr:     preErr,
+		accessMode: pgx.ReadOnly,
+		opts:       opts,
+		tenantID:   tenantID.String(),
+		actorID:    actorID.String(),
+		setupLabel: "set tenant_id and actor_id config",
 	}
 }
 

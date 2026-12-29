@@ -70,8 +70,13 @@ func (h *Handler) CreateProvider(
 	if err != nil {
 		return nil, err
 	}
+	ownerScope, err := fromProtoOwnerScope(req.GetOwnerScope(), true)
+	if err != nil {
+		return nil, err
+	}
 	created, err := h.svc.CreateProvider(ctx, llm.CreateProviderInput{
 		TenantID:    ac.TenantID,
+		OwnerScope:  ownerScope,
 		DisplayName: req.GetDisplayName(),
 		Config:      cfg,
 		Models:      models,
@@ -186,6 +191,89 @@ func (h *Handler) ProbeAcpProvider(
 	}, nil
 }
 
+// ListAcpEnvironments lists tenant workspaces visible to the caller that can host ACP clients.
+func (h *Handler) ListAcpEnvironments(
+	ctx context.Context,
+	_ *llmrequestsv1.ListAcpEnvironmentsRequest,
+) (*llmrequestsv1.ListAcpEnvironmentsResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	envs, err := h.svc.ListACPEnvironments(ctx, ac.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*llmrequestsv1.AcpEnvironment, 0, len(envs))
+	for _, env := range envs {
+		out = append(out, &llmrequestsv1.AcpEnvironment{
+			WorkspaceId: env.WorkspaceID,
+			Name:        env.Name,
+			Online:      env.Online,
+			SupportsAcp: env.SupportsACP,
+		})
+	}
+	setNoStore(ctx)
+	return &llmrequestsv1.ListAcpEnvironmentsResponse{Items: out}, nil
+}
+
+// TransferProviderScope migrates a provider between personal user scope and team tenant scope.
+func (h *Handler) TransferProviderScope(
+	ctx context.Context,
+	req *llmrequestsv1.TransferProviderScopeRequest,
+) (*llmrequestsv1.TransferProviderScopeResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	providerID, err := parseProviderID(req.GetProviderId())
+	if err != nil {
+		return nil, err
+	}
+	targetScope, err := fromProtoOwnerScope(req.GetTargetScope(), false)
+	if err != nil {
+		return nil, err
+	}
+	res, err := h.svc.TransferProviderScope(ctx, llm.TransferProviderScopeInput{
+		TenantID:    ac.TenantID,
+		ActorID:     ac.ActorID,
+		ProviderID:  providerID,
+		TargetScope: targetScope,
+	})
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	return &llmrequestsv1.TransferProviderScopeResponse{
+		Provider: toProtoProvider(res.Provider),
+		Changed:  res.Changed,
+	}, nil
+}
+
+// GetAcpClientUsage returns cached or refreshed usage telemetry for an ACP provider.
+func (h *Handler) GetAcpClientUsage(
+	ctx context.Context,
+	req *llmrequestsv1.GetAcpClientUsageRequest,
+) (*llmrequestsv1.GetAcpClientUsageResponse, error) {
+	tenantID, providerID, err := providerTarget(ctx, req.GetProviderId())
+	if err != nil {
+		return nil, err
+	}
+	usage, err := h.svc.GetACPClientUsage(ctx, llm.GetACPClientUsageInput{
+		TenantID:      tenantID,
+		ProviderID:    providerID,
+		Cached:        req.GetCached(),
+		MaxAgeSeconds: req.MaxAgeSeconds,
+	})
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	return &llmrequestsv1.GetAcpClientUsageResponse{
+		Usage: toProtoACPClientUsage(usage),
+	}, nil
+}
+
 // ListProviders returns a keyset-paginated page of tenant-scoped LLM providers.
 func (h *Handler) ListProviders(
 	ctx context.Context,
@@ -199,12 +287,17 @@ func (h *Handler) ListProviders(
 	if err != nil {
 		return nil, err
 	}
+	ownerScope, err := fromProtoOwnerScope(req.GetOwnerScope(), true)
+	if err != nil {
+		return nil, err
+	}
 	page, err := h.svc.ListProviders(ctx, llm.ListProvidersParams{
-		TenantID:  ac.TenantID,
-		Protocol:  protocol,
-		Enabled:   req.Enabled,
-		PageSize:  req.GetPageSize(),
-		PageToken: req.GetPageToken(),
+		TenantID:   ac.TenantID,
+		Protocol:   protocol,
+		OwnerScope: ownerScope,
+		Enabled:    req.Enabled,
+		PageSize:   req.GetPageSize(),
+		PageToken:  req.GetPageToken(),
 	})
 	if err != nil {
 		return nil, err
@@ -647,6 +740,7 @@ func fromProtoACPOptions(raw []*llmrequestsv1.AcpConfigOption) ([]llm.ACPConfigO
 			ID:           entry.GetId(),
 			Name:         entry.GetName(),
 			Category:     entry.GetCategory(),
+			Type:         entry.GetType(),
 			CurrentValue: entry.GetCurrentValue(),
 			Choices:      choices,
 		})
@@ -656,6 +750,10 @@ func fromProtoACPOptions(raw []*llmrequestsv1.AcpConfigOption) ([]llm.ACPConfigO
 
 func toProtoProvider(p llm.Provider) *llmrequestsv1.LlmProvider {
 	caps := p.Capabilities()
+	ownerUserID := ""
+	if p.OwnerUserID != uuid.Nil() {
+		ownerUserID = p.OwnerUserID.String()
+	}
 	out := &llmrequestsv1.LlmProvider{
 		Id:              p.ID.String(),
 		DisplayName:     p.DisplayName,
@@ -668,6 +766,9 @@ func toProtoProvider(p llm.Provider) *llmrequestsv1.LlmProvider {
 		Models:          toProtoModelSpecs(p.Models),
 		HasModelCatalog: caps.Transport == llm.TransportHTTP && p.Models != nil,
 		Capabilities:    toProtoCapabilities(caps),
+		OwnerScope:      toProtoOwnerScope(p.OwnerScope),
+		OwnerUserId:     ownerUserID,
+		ReadOnly:        p.ReadOnly,
 	}
 	setProtoProtocolConfig(out, p.Config)
 	return out
@@ -741,13 +842,38 @@ func toProtoGeminiInteractionsConfig(cfg llm.GeminiInteractionsConfig) *llmreque
 }
 
 func toProtoACPConfig(cfg llm.ACPConfig) *llmrequestsv1.AcpProviderConfig {
-	return &llmrequestsv1.AcpProviderConfig{
+	out := &llmrequestsv1.AcpProviderConfig{
 		EnvironmentId:          cfg.EnvironmentID,
 		Command:                cfg.Command,
 		Args:                   slices.Clone(cfg.Args),
 		DefaultConfigOverrides: maps.Clone(cfg.DefaultConfigOverrides),
 		CachedConfigOptions:    toProtoACPOptions(cfg.CachedConfigOptions),
+		EnvironmentName:        cfg.EnvironmentName,
+		EnvironmentOnline:      cfg.EnvironmentOnline,
 	}
+	if cfg.ProbedCapabilities != nil {
+		out.ProbedCapabilities = &llmrequestsv1.AcpProbedCapabilities{
+			ProtocolVersion:            cfg.ProbedCapabilities.ProtocolVersion,
+			SupportsLoadSession:        cfg.ProbedCapabilities.SupportsLoadSession,
+			SupportsResumeSession:      cfg.ProbedCapabilities.SupportsResumeSession,
+			SupportsSystemPromptAppend: cfg.ProbedCapabilities.SupportsSystemPromptAppend,
+			SupportsCompact:            cfg.ProbedCapabilities.SupportsCompact,
+			AvailableCommands:          slices.Clone(cfg.ProbedCapabilities.AvailableCommands),
+		}
+	}
+	if cfg.LastProbe != nil {
+		lp := &llmrequestsv1.AcpProbeStatus{
+			Status:           toProtoACPProbeHealth(cfg.LastProbe.Status),
+			LatencyMs:        cfg.LastProbe.LatencyMS,
+			Message:          cfg.LastProbe.Message,
+			WorkingDirectory: cfg.LastProbe.WorkingDirectory,
+		}
+		if cfg.LastProbe.ProbedAt != nil && !cfg.LastProbe.ProbedAt.IsZero() {
+			lp.ProbedAt = timestamppb.New(*cfg.LastProbe.ProbedAt)
+		}
+		out.LastProbe = lp
+	}
+	return out
 }
 
 func toProtoCompactionStrategy(in *llm.CompactionStrategy) *llmrequestsv1.CompactionStrategy {
@@ -782,12 +908,114 @@ func toProtoACPOptions(in []llm.ACPConfigOption) []*llmrequestsv1.AcpConfigOptio
 
 func toProtoACPOption(opt llm.ACPConfigOption) *llmrequestsv1.AcpConfigOption {
 	out := &llmrequestsv1.AcpConfigOption{
-		Id: opt.ID, Name: opt.Name, Category: opt.Category, CurrentValue: opt.CurrentValue,
+		Id: opt.ID, Name: opt.Name, Category: opt.Category, Type: opt.Type, CurrentValue: opt.CurrentValue,
 	}
 	for _, ch := range opt.Choices {
 		out.Choices = append(out.Choices, &llmrequestsv1.AcpConfigChoice{
 			Value: ch.Value, Name: ch.Name, Description: ch.Description,
 		})
+	}
+	return out
+}
+
+func fromProtoOwnerScope(s llmrequestsv1.OwnerScope, allowEmpty bool) (llm.OwnerScope, error) {
+	switch s {
+	case llmrequestsv1.OwnerScope_OWNER_SCOPE_UNSPECIFIED:
+		if allowEmpty {
+			return "", nil
+		}
+		return "", apperr.FieldError(llm.CodeProviderInvalidInput, "target_scope is required", "target_scope", apperr.ViolationRequired, "target_scope must be tenant or user")
+	case llmrequestsv1.OwnerScope_OWNER_SCOPE_TENANT:
+		return llm.OwnerScopeTenant, nil
+	case llmrequestsv1.OwnerScope_OWNER_SCOPE_USER:
+		return llm.OwnerScopeUser, nil
+	default:
+		return "", apperr.FieldError(llm.CodeProviderInvalidInput, "invalid owner_scope", "owner_scope", apperr.ViolationInvalidEnum, "owner_scope must be tenant or user")
+	}
+}
+
+func toProtoOwnerScope(s llm.OwnerScope) llmrequestsv1.OwnerScope {
+	switch s {
+	case llm.OwnerScopeUser:
+		return llmrequestsv1.OwnerScope_OWNER_SCOPE_USER
+	case llm.OwnerScopeTenant, "":
+		return llmrequestsv1.OwnerScope_OWNER_SCOPE_TENANT
+	default:
+		return llmrequestsv1.OwnerScope_OWNER_SCOPE_UNSPECIFIED
+	}
+}
+
+func toProtoACPProbeHealth(h llm.ACPProbeHealth) llmrequestsv1.AcpProbeHealth {
+	switch h {
+	case llm.ACPProbeHealthHealthy:
+		return llmrequestsv1.AcpProbeHealth_ACP_PROBE_HEALTH_HEALTHY
+	case llm.ACPProbeHealthFailed:
+		return llmrequestsv1.AcpProbeHealth_ACP_PROBE_HEALTH_FAILED
+	case llm.ACPProbeHealthOffline:
+		return llmrequestsv1.AcpProbeHealth_ACP_PROBE_HEALTH_OFFLINE
+	case llm.ACPProbeHealthUnknown:
+		return llmrequestsv1.AcpProbeHealth_ACP_PROBE_HEALTH_UNKNOWN
+	default:
+		return llmrequestsv1.AcpProbeHealth_ACP_PROBE_HEALTH_UNSPECIFIED
+	}
+}
+
+func toProtoACPUsageStatus(s llm.ACPUsageStatus) llmrequestsv1.AcpUsageStatus {
+	switch s {
+	case llm.ACPUsageStatusIdle:
+		return llmrequestsv1.AcpUsageStatus_ACP_USAGE_STATUS_IDLE
+	case llm.ACPUsageStatusAvailable:
+		return llmrequestsv1.AcpUsageStatus_ACP_USAGE_STATUS_AVAILABLE
+	case llm.ACPUsageStatusUnavailable:
+		return llmrequestsv1.AcpUsageStatus_ACP_USAGE_STATUS_UNAVAILABLE
+	case llm.ACPUsageStatusFailed:
+		return llmrequestsv1.AcpUsageStatus_ACP_USAGE_STATUS_FAILED
+	default:
+		return llmrequestsv1.AcpUsageStatus_ACP_USAGE_STATUS_UNSPECIFIED
+	}
+}
+
+func toProtoACPClientUsage(u llm.ACPClientUsage) *llmrequestsv1.AcpClientUsage {
+	out := &llmrequestsv1.AcpClientUsage{
+		ProviderId:          u.ProviderID.String(),
+		Status:              toProtoACPUsageStatus(u.Status),
+		FromCache:           u.FromCache,
+		UnavailableReason:   u.UnavailableReason,
+		Message:             u.Message,
+		Description:         u.Description,
+		RequestCount:        u.RequestCount,
+		InputTokens:         u.InputTokens,
+		OutputTokens:        u.OutputTokens,
+		CachedTokens:        u.CachedTokens,
+		CacheCreationTokens: u.CacheCreationTokens,
+		ReasoningTokens:     u.ReasoningTokens,
+		TotalTokens:         u.TotalTokens,
+	}
+	if u.FetchedAt != nil && !u.FetchedAt.IsZero() {
+		out.FetchedAt = timestamppb.New(*u.FetchedAt)
+	}
+	if u.LastUsedAt != nil && !u.LastUsedAt.IsZero() {
+		out.LastUsedAt = timestamppb.New(*u.LastUsedAt)
+	}
+	for _, g := range u.QuotaGroups {
+		pg := &llmrequestsv1.AcpQuotaGroup{
+			Name:        g.Name,
+			Description: g.Description,
+		}
+		for _, b := range g.Buckets {
+			pb := &llmrequestsv1.AcpQuotaBucket{
+				Id:                b.ID,
+				Name:              b.Name,
+				Window:            b.Window,
+				RemainingFraction: b.RemainingFraction,
+				RemainingAmount:   b.RemainingAmount,
+			}
+			if b.ResetsAt != nil && !b.ResetsAt.IsZero() {
+				pb.ResetsAt = timestamppb.New(*b.ResetsAt)
+			}
+			pg.Buckets = append(pg.Buckets, pb)
+		}
+		out.QuotaGroups = append(out.QuotaGroups, pg)
 	}
 	return out
 }

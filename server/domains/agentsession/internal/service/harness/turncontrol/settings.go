@@ -161,7 +161,10 @@ func mergeConfig(cmd Command, saved, target domain.LlmSettingsSnapshotPayload, s
 	} else if target.Protocol != saved.Protocol {
 		return changes, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "saved chat target is no longer available")
 	}
-	if cmd.Model != "" || target.ProviderID != saved.ProviderID {
+	if err := applyConfigACPOverrides(cmd, saved, &target, &changes); err != nil {
+		return changes, err
+	}
+	if changes.Model == nil && (cmd.Model != "" || target.ProviderID != saved.ProviderID) {
 		changes.Model = &target.Model
 	}
 	if cmd.ReasoningEffort != "" {
@@ -169,14 +172,187 @@ func mergeConfig(cmd Command, saved, target domain.LlmSettingsSnapshotPayload, s
 	}
 	changes.ThinkingBudgetTokens = cmd.ThinkingBudgetTokens
 	changes.ServiceTier = cmd.ServiceTier
-	if cmd.ClearWorkspace || cmd.WorkspaceID != nil || cmd.WorkingDirectory != nil {
-		cwd, err := mergeWorkspaceConfig(cmd, saved.Cwd)
-		if err != nil {
-			return changes, err
-		}
-		changes.Cwd = cwd
+	cwd, setCwd, err := resolveConfigWorkspace(cmd, saved, target)
+	if err != nil {
+		return changes, err
+	}
+	if setCwd {
+		changes.Cwd = &cwd
 	}
 	return changes, ValidateModelSettings(statemachine.MergeSettings(saved, changes), spec)
+}
+
+func applyConfigACPOverrides(
+	cmd Command,
+	saved domain.LlmSettingsSnapshotPayload,
+	target *domain.LlmSettingsSnapshotPayload,
+	changes *domain.SettingsChanges,
+) error {
+	if target.Protocol != llm.ProtocolACP {
+		if len(cmd.ACPConfigOverrides) > 0 || cmd.ReplaceACPConfigOverrides {
+			return Invalid("acp_config_overrides", apperr.ViolationNotAllowed, "acp_config_overrides is only valid for ACP providers")
+		}
+		return nil
+	}
+	mergedOverrides, overrideModel, err := mergeACPConfigOverrides(cmd, saved, *target)
+	if err != nil {
+		return err
+	}
+	if mergedOverrides != nil {
+		changes.ACPConfigOverrides = mergedOverrides
+	}
+	if overrideModel != nil {
+		target.Model = *overrideModel
+		changes.Model = &target.Model
+	}
+	return nil
+}
+
+func mergeACPConfigOverrides(
+	cmd Command,
+	saved domain.LlmSettingsSnapshotPayload,
+	target domain.LlmSettingsSnapshotPayload,
+) (map[string]string, *string, error) {
+	switchingProvider := target.ProviderID != saved.ProviderID || saved.Protocol != llm.ProtocolACP
+	if !switchingProvider && len(cmd.ACPConfigOverrides) == 0 && !cmd.ReplaceACPConfigOverrides && cmd.Model == "" {
+		return nil, nil, nil
+	}
+	merged := seedACPConfigOverrides(cmd, saved, target, switchingProvider)
+	explicitModel, err := applyACPConfigOverrideMap(merged, cmd.ACPConfigOverrides)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cmd.Model != "" {
+		merged["model"] = cmd.Model
+	}
+	return merged, explicitModel, nil
+}
+
+func seedACPConfigOverrides(
+	cmd Command,
+	saved domain.LlmSettingsSnapshotPayload,
+	target domain.LlmSettingsSnapshotPayload,
+	switchingProvider bool,
+) map[string]string {
+	var base map[string]string
+	switch {
+	case cmd.ReplaceACPConfigOverrides:
+		return make(map[string]string, len(cmd.ACPConfigOverrides))
+	case switchingProvider:
+		base = target.ACPConfigOverrides
+	default:
+		base = saved.ACPConfigOverrides
+	}
+	if len(base) == 0 {
+		return make(map[string]string)
+	}
+	return maps.Clone(base)
+}
+
+func applyACPConfigOverrideMap(merged, overrides map[string]string) (*string, error) {
+	var explicitModel *string
+	for rawKey, rawVal := range overrides {
+		key, val, err := parseACPConfigOverrideEntry(rawKey, rawVal)
+		if err != nil {
+			return nil, err
+		}
+		if val == "" {
+			delete(merged, key)
+		} else {
+			merged[key] = val
+		}
+		if key == "model" {
+			m := val
+			explicitModel = &m
+		}
+	}
+	return explicitModel, nil
+}
+
+func parseACPConfigOverrideEntry(rawKey, rawVal string) (string, string, error) {
+	key := strings.TrimSpace(rawKey)
+	if key == "" || len(key) > 128 || strings.ContainsRune(key, 0) {
+		return "", "", Invalid("acp_config_overrides", apperr.ViolationInvalidFormat, "ACP config override key must be non-empty")
+	}
+	val := strings.TrimSpace(rawVal)
+	if strings.ContainsRune(val, 0) || len(val) > 512 {
+		return "", "", Invalid("acp_config_overrides", apperr.ViolationInvalidFormat, "ACP config override value is invalid")
+	}
+	return key, val, nil
+}
+
+func resolveConfigWorkspace(
+	cmd Command,
+	saved domain.LlmSettingsSnapshotPayload,
+	target domain.LlmSettingsSnapshotPayload,
+) (domain.WorkspaceCwd, bool, error) {
+	if target.Protocol != llm.ProtocolACP {
+		if cmd.ClearWorkspace || cmd.WorkspaceID != nil || cmd.WorkingDirectory != nil {
+			cwd, err := mergeWorkspaceConfig(cmd, saved.Cwd)
+			if err != nil {
+				return domain.WorkspaceCwd{}, false, err
+			}
+			return *cwd, true, nil
+		}
+		return domain.WorkspaceCwd{}, false, nil
+	}
+	return resolveACPConfigWorkspace(cmd, saved, target)
+}
+
+func resolveACPConfigWorkspace(
+	cmd Command,
+	saved domain.LlmSettingsSnapshotPayload,
+	target domain.LlmSettingsSnapshotPayload,
+) (domain.WorkspaceCwd, bool, error) {
+	if cmd.ClearWorkspace {
+		return domain.WorkspaceCwd{}, false, Invalid("clear_workspace", apperr.ViolationConflict, "ACP providers require their bound workspace")
+	}
+	if target.Cwd == nil || target.Cwd.EnvironmentID == "" {
+		return domain.WorkspaceCwd{}, false, Invalid("provider_id", apperr.ViolationInvalidReference, "ACP provider is missing its bound workspace")
+	}
+	envID := target.Cwd.EnvironmentID
+	if err := validateACPWorkspaceMatch(cmd.WorkspaceID, envID); err != nil {
+		return domain.WorkspaceCwd{}, false, err
+	}
+	dir, err := resolveACPWorkingDir(cmd.WorkingDirectory, saved.Cwd, envID)
+	if err != nil {
+		return domain.WorkspaceCwd{}, false, err
+	}
+	if saved.Cwd != nil && saved.Cwd.EnvironmentID == envID && saved.Cwd.Path == dir && cmd.WorkspaceID == nil && cmd.WorkingDirectory == nil {
+		return domain.WorkspaceCwd{}, false, nil
+	}
+	return domain.WorkspaceCwd{EnvironmentID: envID, Path: dir}, true, nil
+}
+
+func validateACPWorkspaceMatch(workspaceID *string, envID string) error {
+	if workspaceID == nil {
+		return nil
+	}
+	wsID, err := workspace.ParseWorkspaceID(*workspaceID)
+	if err != nil {
+		return Invalid("workspace_id", apperr.ViolationInvalidFormat, "invalid workspace identifier")
+	}
+	if wsID.String() != envID {
+		return Invalid("workspace_id", apperr.ViolationConflict, "workspace does not match the ACP provider's environment")
+	}
+	return nil
+}
+
+func resolveACPWorkingDir(requested *string, savedCwd *domain.WorkspaceCwd, envID string) (string, error) {
+	if requested != nil {
+		d := *requested
+		if len(d) > 4096 {
+			return "", Invalid("working_directory", apperr.ViolationMaxLength, "working directory exceeds 4096 bytes")
+		}
+		if !utf8.ValidString(d) || strings.TrimSpace(d) == "" || strings.ContainsRune(d, 0) {
+			return "", Invalid("working_directory", apperr.ViolationInvalidFormat, "expected a nonblank UTF-8 path without NUL")
+		}
+		return d, nil
+	}
+	if savedCwd != nil && savedCwd.EnvironmentID == envID && strings.TrimSpace(savedCwd.Path) != "" {
+		return savedCwd.Path, nil
+	}
+	return ".", nil
 }
 
 func mergeWorkspaceConfig(cmd Command, saved *domain.WorkspaceCwd) (*domain.WorkspaceCwd, error) {

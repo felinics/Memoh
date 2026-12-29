@@ -43,3 +43,21 @@ type ACPBridge interface {
 	// OpenACP verifies workspace membership and spawns the requested ACP agent subprocess.
 	OpenACP(ctx context.Context, req ACPOpenRequest) (ACPSession, error)
 }
+
+// ACPEnvironmentSummary describes one tenant workspace eligible to host external ACP clients.
+type ACPEnvironmentSummary struct {
+	// WorkspaceID uniquely identifies the registered workspace.
+	WorkspaceID workspace.WorkspaceID
+	// Name is the human-readable workspace label.
+	Name string
+	// Online reports whether the workspace daemon is currently connected.
+	Online bool
+	// SupportsACP reports whether the connected daemon advertises ACP bridge capability.
+	SupportsACP bool
+}
+
+// ACPEnvironmentDirectory lists workspaces visible to the authenticated caller for ACP client binding.
+type ACPEnvironmentDirectory interface {
+	// ListACPEnvironments returns registered workspaces visible to the authenticated caller.
+	ListACPEnvironments(ctx context.Context) ([]ACPEnvironmentSummary, error)
+}

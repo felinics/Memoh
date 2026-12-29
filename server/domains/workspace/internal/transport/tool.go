@@ -267,7 +267,7 @@ func (a toolAccess) invoke(ctx context.Context, req op.ManagedRequest) ([]byte, 
 		}
 		permission := sessionpub.PermProvidersRead
 		switch req.Path {
-		case "provider test", "acp client add", "acp client probe", "acp client delete":
+		case "provider test", "acp client add", "acp client probe", "acp client delete", "acp client transfer-scope":
 			permission = sessionpub.PermProvidersWrite
 		}
 		ac.Permissions = []authctx.Permission{permission}

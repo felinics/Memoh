@@ -134,7 +134,7 @@ func (cmd *submission) validateInput() error {
 		return turncontrol.Invalid("provider_id", apperr.ViolationInvalidFormat, "invalid provider identifier")
 	}
 	if expected != 0 && (!input.ProviderID.IsZero() || input.Model != "" || input.ReasoningEffort != nil ||
-		input.ServiceTier != nil || input.WorkspaceID != nil || input.WorkingDirectory != nil) {
+		input.ServiceTier != nil || input.WorkspaceID != nil || input.WorkingDirectory != nil || len(input.ACPConfigOverrides) > 0) {
 		return turncontrol.Invalid("expected_turn_clock", apperr.ViolationConflict, "initial settings are only accepted on the first input")
 	}
 	return cmd.validateWorkspace()
@@ -243,7 +243,7 @@ func (s *Operator) finishAdmission(ctx context.Context, key store.TurnKey, owner
 
 func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, conversation uuid.UUID, cmd *submission) error {
 	var adm store.SessionCreationAdmission
-	if err := db.SingleTenantRead(ctx, s.pool, key.TenantID, func(rCtx context.Context, r db.Reader) error {
+	if err := db.SingleTenantActorRead(ctx, s.pool, key.TenantID, actor, func(rCtx context.Context, r db.Reader) error {
 		var readErr error
 		adm, readErr = s.store.GetSessionCreationAdmission(rCtx, r, key.TenantID, key.SessionID, cmd.input.ProviderID)
 		return readErr
@@ -283,6 +283,9 @@ func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversa
 	if input.ServiceTier != nil {
 		settings.ServiceTier = *input.ServiceTier
 	}
+	if err = applySubmissionACPOverrides(&settings, input.ACPConfigOverrides); err != nil {
+		return err
+	}
 	if bindErr := bindSubmissionWorkspace(cmd, &settings, input.WorkingDirectory); bindErr != nil {
 		return bindErr
 	}
@@ -290,6 +293,46 @@ func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversa
 		return err
 	}
 	return cmd.encodeInput(turncontrol.Input{Text: input.Text, Attachments: input.Attachments, Actor: actor, Conversation: conversation, Settings: &settings})
+}
+
+func applySubmissionACPOverrides(settings *domain.LlmSettingsSnapshotPayload, overrides map[string]string) error {
+	if len(overrides) == 0 {
+		if settings.Protocol == llm.ProtocolACP && settings.Model != "" {
+			if settings.ACPConfigOverrides == nil {
+				settings.ACPConfigOverrides = make(map[string]string)
+			}
+			settings.ACPConfigOverrides["model"] = settings.Model
+		}
+		return nil
+	}
+	if settings.Protocol != llm.ProtocolACP {
+		return turncontrol.Invalid("acp_config_overrides", apperr.ViolationNotAllowed, "acp_config_overrides is only valid for ACP providers")
+	}
+	if settings.ACPConfigOverrides == nil {
+		settings.ACPConfigOverrides = make(map[string]string, len(overrides))
+	}
+	for rawKey, rawVal := range overrides {
+		k := strings.TrimSpace(rawKey)
+		v := strings.TrimSpace(rawVal)
+		if k == "" || len(k) > 128 || strings.ContainsRune(k, 0) || strings.ContainsRune(v, 0) || len(v) > 512 {
+			return turncontrol.Invalid("acp_config_overrides", apperr.ViolationInvalidFormat, "invalid ACP config override")
+		}
+		if v == "" {
+			delete(settings.ACPConfigOverrides, k)
+			continue
+		}
+		settings.ACPConfigOverrides[k] = v
+	}
+	syncACPModelOverride(settings)
+	return nil
+}
+
+func syncACPModelOverride(settings *domain.LlmSettingsSnapshotPayload) {
+	if settings.Model == "" && settings.ACPConfigOverrides["model"] != "" {
+		settings.Model = settings.ACPConfigOverrides["model"]
+	} else if settings.Model != "" {
+		settings.ACPConfigOverrides["model"] = settings.Model
+	}
 }
 
 func bindSubmissionWorkspace(cmd *submission, settings *domain.LlmSettingsSnapshotPayload, workingDir *string) error {
@@ -333,7 +376,7 @@ func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey,
 		return readErr
 	}
 	if cmd.answer == nil && !cmd.control.SessionScoped {
-		err := db.SingleTenantRead(ctx, s.pool, key.TenantID, read)
+		err := db.SingleTenantActorRead(ctx, s.pool, key.TenantID, operatorActorID(ctx), read)
 		return adm, false, err
 	}
 	var committed bool
@@ -421,7 +464,8 @@ func (s *Operator) prepareExistingCommand(
 		if err != nil {
 			return err
 		}
-		if cmd.WorkspaceID != nil && changes.Cwd != nil && changes.Cwd.EnvironmentID != "" {
+		if changes.Cwd != nil && changes.Cwd.EnvironmentID != "" &&
+			(cmd.WorkspaceID != nil || adm.Settings.Cwd == nil || adm.Settings.Cwd.EnvironmentID != changes.Cwd.EnvironmentID) {
 			wsID, parseErr := workspace.ParseWorkspaceID(changes.Cwd.EnvironmentID)
 			if parseErr != nil {
 				return turncontrol.Invalid("workspace_id", apperr.ViolationInvalidFormat, "invalid workspace identifier")
@@ -459,12 +503,20 @@ func (s *Operator) resolveAdmissionProvider(
 		return adm.Provider, nil
 	}
 	var view store.ProviderView
-	err := db.SingleTenantRead(ctx, s.pool, tenantID, func(rCtx context.Context, r db.Reader) error {
+	err := db.SingleTenantActorRead(ctx, s.pool, tenantID, operatorActorID(ctx), func(rCtx context.Context, r db.Reader) error {
 		var loadErr error
 		view, loadErr = s.store.GetProvider(rCtx, r, tenantID, adm.Settings.ProviderID)
 		return loadErr
 	})
 	return view, err
+}
+
+func operatorActorID(ctx context.Context) uuid.UUID {
+	ac, ok := authctx.FromContext(ctx)
+	if !ok || !ac.IsCustomerActor() {
+		return uuid.Nil()
+	}
+	return ac.ActorID
 }
 
 func (cmd *submission) encodeInput(in turncontrol.Input) error {

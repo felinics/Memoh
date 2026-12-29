@@ -141,6 +141,15 @@ type (
 	singleTenantReadRunner interface {
 		singleTenantRead(ctx context.Context, tenantID uuid.UUID, fn func(ctx context.Context, r Reader) error) error
 	}
+	tenantActorTxRunner interface {
+		withinTenantActorTx(ctx context.Context, tenantID, actorID uuid.UUID, opts *TxOptions, fn func(ctx context.Context, tx Tx) error) error
+	}
+	tenantActorReadRunner interface {
+		withinTenantActorRead(ctx context.Context, tenantID, actorID uuid.UUID, fn func(ctx context.Context, r Reader) error) error
+	}
+	singleTenantActorReadRunner interface {
+		singleTenantActorRead(ctx context.Context, tenantID, actorID uuid.UUID, fn func(ctx context.Context, r Reader) error) error
+	}
 	tenantReadOptsRunner interface {
 		withinTenantReadOpts(ctx context.Context, tenantID uuid.UUID, opts *TxOptions, fn func(ctx context.Context, r Reader) error) error
 	}
@@ -183,6 +192,61 @@ func SingleTenantRead(
 		return sr.singleTenantRead(ctx, tenantID, fn)
 	}
 	return base.WithinTenantRead(ctx, tenantID, fn)
+}
+
+// WithinTenantActorTx executes fn inside a read-write transaction with both app.tenant_id and
+// (when actorID is non-nil) app.actor_id set in the initial pipelined setup batch.
+func WithinTenantActorTx(
+	ctx context.Context,
+	tx TenantTransactor,
+	tenantID, actorID uuid.UUID,
+	opts *TxOptions,
+	fn func(ctx context.Context, tx Tx) error,
+) error {
+	if actorID == uuid.Nil() {
+		return tx.WithinTenantTx(ctx, tenantID, opts, fn)
+	}
+	base := unwrapTenantRead(tx)
+	if tr, ok := base.(tenantActorTxRunner); ok {
+		return tr.withinTenantActorTx(ctx, tenantID, actorID, opts, fn)
+	}
+	return base.WithinTenantTx(ctx, tenantID, opts, fn)
+}
+
+// WithinTenantActorRead executes fn inside a READ ONLY transaction with both app.tenant_id and
+// (when actorID is non-nil) app.actor_id set for FORCE RLS.
+func WithinTenantActorRead(
+	ctx context.Context,
+	tx TenantTransactor,
+	tenantID, actorID uuid.UUID,
+	fn func(ctx context.Context, r Reader) error,
+) error {
+	if actorID == uuid.Nil() {
+		return tx.WithinTenantRead(ctx, tenantID, fn)
+	}
+	base := unwrapTenantRead(tx)
+	if rr, ok := base.(tenantActorReadRunner); ok {
+		return rr.withinTenantActorRead(ctx, tenantID, actorID, fn)
+	}
+	return base.WithinTenantRead(ctx, tenantID, fn)
+}
+
+// SingleTenantActorRead executes a single-statement READ ONLY query with both app.tenant_id and
+// (when actorID is non-nil) app.actor_id set in one DB round trip when tx is backed by *Pool.
+func SingleTenantActorRead(
+	ctx context.Context,
+	tx TenantTransactor,
+	tenantID, actorID uuid.UUID,
+	fn func(ctx context.Context, r Reader) error,
+) error {
+	if actorID == uuid.Nil() {
+		return SingleTenantRead(ctx, tx, tenantID, fn)
+	}
+	base := unwrapTenantRead(tx)
+	if sr, ok := base.(singleTenantActorReadRunner); ok {
+		return sr.singleTenantActorRead(ctx, tenantID, actorID, fn)
+	}
+	return WithinTenantActorRead(ctx, tx, tenantID, actorID, fn)
 }
 
 // WithinTenantReadOpts executes fn inside a READ ONLY tenant-scoped FORCE RLS transaction with

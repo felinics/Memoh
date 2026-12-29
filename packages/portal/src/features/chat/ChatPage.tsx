@@ -135,7 +135,8 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
       : turn.busy || !!live || !!saved?.turnOpen);
   const workspace = useChatWorkspace(
     session,
-    (!fixed ? !session.resume : !!saved?.turnClock) &&
+    !target.isAcp &&
+      (!fixed ? !session.resume : !!saved?.turnClock) &&
       hasProviderChoice &&
       !targetInvalid &&
       !activeReturn &&
@@ -179,7 +180,14 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
     (!!draft.trim() || readyAttachments.length > 0);
   // Discard an open submenu if its original target has changed.
   const pickerKey = saved
-    ? [saved.turnClock, saved.providerId, saved.model, saved.reasoningEffort, saved.serviceTier].join(':')
+    ? [
+        saved.turnClock,
+        saved.providerId,
+        saved.model,
+        saved.reasoningEffort,
+        saved.serviceTier,
+        JSON.stringify(saved.acpConfigOverrides ?? {}),
+      ].join(':')
     : fixed
       ? 'live'
       : 'draft';
@@ -394,9 +402,13 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
       {
         providerId: target.providerId,
         model: fixed ? target.model : target.model.trim(),
-        ...(fixed ? {} : { reasoningEffort: selection?.reasoningEffort, serviceTier: selection?.serviceTier }),
+        ...(fixed
+          ? {}
+          : target.isAcp
+            ? { acpConfigOverrides: target.acpConfigOverrides ?? {} }
+            : { reasoningEffort: selection?.reasoningEffort, serviceTier: selection?.serviceTier }),
       },
-      workspace.binding,
+      target.isAcp ? undefined : workspace.binding,
       outgoing,
     );
   }

@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"maps"
 	"uuid"
 
 	"connectrpc.com/connect/v2"
@@ -193,6 +194,7 @@ func chatInputCommand(input *agentsessionv1.ChatInput) (sessionoperator.Command,
 		Text: input.GetText(), Attachments: fromChatAttachments(input.GetAttachments()),
 		ProviderID: id, Model: input.GetModel(),
 		WorkspaceID: input.WorkspaceId, WorkingDirectory: input.WorkingDirectory,
+		ACPConfigOverrides: maps.Clone(input.GetAcpConfigOverrides()),
 	}
 	if input.ReasoningEffort != nil {
 		cmd.ReasoningEffort = new(llm.ReasoningEffort(input.GetReasoningEffort()))
@@ -215,6 +217,8 @@ func chatConfigCommand(cfg *agentsessionv1.ChatConfig) (sessionoperator.Command,
 		ProviderID: id, Model: cfg.GetModel(), ReasoningEffort: llm.ReasoningEffort(cfg.GetReasoningEffort()),
 		Resume:      cfg.GetResume(),
 		WorkspaceID: cfg.WorkspaceId, WorkingDirectory: cfg.WorkingDirectory, ClearWorkspace: cfg.GetClearWorkspace(),
+		ACPConfigOverrides:        maps.Clone(cfg.GetAcpConfigOverrides()),
+		ReplaceACPConfigOverrides: cfg.GetReplaceAcpConfigOverrides(),
 	}
 	if cfg.ServiceTier != nil {
 		cmd.ServiceTier = new(llm.ServiceTier(cfg.GetServiceTier()))

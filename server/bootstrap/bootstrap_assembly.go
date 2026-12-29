@@ -314,6 +314,7 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 	}
 	if workspaceMod != nil {
 		sessionDeps.ACPBridge = workspaceMod
+		sessionDeps.ACPEnvDirectory = workspaceMod
 	}
 	if deps.AgentWakeup != nil {
 		sessionDeps.WakeupConfig = *deps.AgentWakeup

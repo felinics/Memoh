@@ -378,7 +378,8 @@ func (s *Store) GetSessionCreationAdmission(
 	}
 	out := SessionCreationAdmission{SessionExists: row.SessionExists}
 	out.Provider, out.HasProvider = decodeOptionalProviderView(
-		row.ProviderID, row.ProviderTenantID, row.DisplayName, row.Protocol,
+		row.ProviderID, row.ProviderTenantID, row.ProviderOwnerScope, row.ProviderOwnerUserID,
+		row.DisplayName, row.Protocol,
 		row.ConfigJson, row.ModelsJson, row.AuthMode, row.SecretHint, row.Enabled,
 		row.CreatedAt, row.UpdatedAt,
 	)

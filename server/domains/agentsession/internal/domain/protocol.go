@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"uuid"
 
@@ -347,12 +348,30 @@ func normalizeACPConfig(in llm.ACPConfig) (llm.ProtocolConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	var probedCaps *llm.ACPProbedCapabilities
+	if in.ProbedCapabilities != nil {
+		probedCaps, err = validateACPProbedCapabilities(in.ProbedCapabilities)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var lastProbe *llm.ACPProbeStatus
+	if in.LastProbe != nil {
+		lastProbe, err = validateACPProbeStatus(in.LastProbe)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return llm.ACPConfig{
 		EnvironmentID:          envID,
 		Command:                cmd,
 		Args:                   args,
 		DefaultConfigOverrides: overrides,
 		CachedConfigOptions:    cachedOpts,
+		ProbedCapabilities:     probedCaps,
+		LastProbe:              lastProbe,
+		EnvironmentName:        in.EnvironmentName,
+		EnvironmentOnline:      in.EnvironmentOnline,
 	}, nil
 }
 
@@ -406,6 +425,10 @@ func normalizeOneACPOption(opt llm.ACPConfigOption, seen map[string]struct{}) (l
 	if err != nil {
 		return llm.ACPConfigOption{}, err
 	}
+	optType, err := validateOptionalToken(opt.Type, "acp.cached_config_options.type")
+	if err != nil {
+		return llm.ACPConfigOption{}, err
+	}
 	curVal, err := validateOptionalToken(opt.CurrentValue, "acp.cached_config_options.current_value")
 	if err != nil {
 		return llm.ACPConfigOption{}, err
@@ -418,8 +441,68 @@ func normalizeOneACPOption(opt llm.ACPConfigOption, seen map[string]struct{}) (l
 		ID:           id,
 		Name:         name,
 		Category:     category,
+		Type:         optType,
 		CurrentValue: curVal,
 		Choices:      choices,
+	}, nil
+}
+
+func validateACPProbedCapabilities(in *llm.ACPProbedCapabilities) (*llm.ACPProbedCapabilities, error) {
+	if in.ProtocolVersion < 0 {
+		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "protocol_version must be non-negative", "acp.probed_capabilities.protocol_version", apperr.ViolationMinValue, "must be >= 0")
+	}
+	var cmds []string
+	if len(in.AvailableCommands) > 0 {
+		if len(in.AvailableCommands) > maxACPCachedOptions {
+			return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "too many available_commands", "acp.probed_capabilities.available_commands", apperr.ViolationMaxLength, "at most 64 commands allowed")
+		}
+		seen := make(map[string]struct{}, len(in.AvailableCommands))
+		for _, raw := range in.AvailableCommands {
+			cmd, err := validateRequiredToken(raw, "acp.probed_capabilities.available_commands", maxTokenLen)
+			if err != nil {
+				return nil, err
+			}
+			if _, dup := seen[cmd]; dup {
+				continue
+			}
+			seen[cmd] = struct{}{}
+			cmds = append(cmds, cmd)
+		}
+	}
+	return &llm.ACPProbedCapabilities{
+		ProtocolVersion:            in.ProtocolVersion,
+		SupportsLoadSession:        in.SupportsLoadSession,
+		SupportsResumeSession:      in.SupportsResumeSession,
+		SupportsSystemPromptAppend: in.SupportsSystemPromptAppend,
+		SupportsCompact:            in.SupportsCompact,
+		AvailableCommands:          cmds,
+	}, nil
+}
+
+func validateACPProbeStatus(in *llm.ACPProbeStatus) (*llm.ACPProbeStatus, error) {
+	status := in.Status
+	if status == "" {
+		status = llm.ACPProbeHealthUnknown
+	}
+	if !status.Valid() {
+		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "invalid ACP probe status", "acp.last_probe.status", apperr.ViolationInvalidEnum, "unsupported probe status")
+	}
+	latency := max(in.LatencyMS, 0)
+	var probedAt *time.Time
+	if in.ProbedAt != nil && !in.ProbedAt.IsZero() {
+		t := in.ProbedAt.UTC()
+		probedAt = &t
+	}
+	cwd := strings.TrimSpace(in.WorkingDirectory)
+	if len(cwd) > 4096 || strings.ContainsRune(cwd, 0) {
+		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "invalid ACP probe working_directory", "acp.last_probe.working_directory", apperr.ViolationInvalidFormat, "must be a valid path")
+	}
+	return &llm.ACPProbeStatus{
+		Status:           status,
+		ProbedAt:         probedAt,
+		LatencyMS:        latency,
+		Message:          llm.SanitizeDiagnosticText(in.Message),
+		WorkingDirectory: cwd,
 	}, nil
 }
 

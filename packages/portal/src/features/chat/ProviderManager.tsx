@@ -1,3 +1,4 @@
+import { AcpProbeHealth, AcpUsageStatus, OwnerScope } from '@memoh/api-sdk';
 import {
   AlertDialog,
   Badge,
@@ -22,6 +23,7 @@ import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenant
 import { CatalogStatus, ModelPicker, ModelStatus, queryError } from './ModelPicker';
 import { ProviderEditor } from './ProviderEditor';
 import {
+  acpUsageKey,
   editableConfig,
   httpConfig,
   modelCatalogKey,
@@ -30,6 +32,7 @@ import {
   providerKey,
   reconcileSavedCatalog,
   supportsChat,
+  useAcpClientUsage,
   useCatalogRefresh,
   useChatProviders,
   useHttpModel,
@@ -40,13 +43,19 @@ import {
   type SavedProvider,
 } from './providerApi';
 
-type Action = 'toggle' | 'probe' | 'probeAcp' | 'delete';
+type Action = 'toggle' | 'probe' | 'probeAcp' | 'transferScope' | 'delete';
 type Panel =
   | { kind: 'edit'; provider?: LlmProvider }
   | { kind: 'probe'; provider: LlmProvider; selection?: ModelSelection }
   | { kind: 'fill'; providerId: string }
-  | { kind: 'catalog' | 'delete'; provider: LlmProvider };
-type ActionInput = { action: Action; providerId: string; enabled: boolean; model: string };
+  | { kind: 'catalog' | 'usage' | 'delete'; provider: LlmProvider };
+type ActionInput = {
+  action: Action;
+  providerId: string;
+  enabled: boolean;
+  model: string;
+  targetScope?: OwnerScope;
+};
 interface ProbeResult {
   ok: boolean;
   model: string;
@@ -54,6 +63,10 @@ interface ProbeResult {
 }
 interface AcpProbeResult {
   acpProbed: true;
+  provider?: LlmProvider;
+}
+interface ScopeTransferResult {
+  scopeTransferred: true;
   provider?: LlmProvider;
 }
 
@@ -86,7 +99,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   const { formatError } = usePortalErrorFormatter();
   const [panel, setPanel] = useState<Panel | null>(null);
   const tenantError = queryError(tenant);
-  if (panel && !writable && panel.kind !== 'catalog') {
+  if (panel && !writable && panel.kind !== 'catalog' && panel.kind !== 'usage') {
     // Only an existing editor can survive a transient loss of role confirmation.
     const paused = panel.kind === 'edit' && manager && tenant.isError;
     if (!paused || isUnauthenticatedError(tenant.error) || isTenantAccessRevokedError(tenant.error)) setPanel(null);
@@ -166,9 +179,12 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
     }
   }
 
-  const execute = useProviderMutation<ActionInput, ProbeResult | AcpProbeResult | SavedProvider | undefined>(
+  const execute = useProviderMutation<
+    ActionInput,
+    ProbeResult | AcpProbeResult | ScopeTransferResult | SavedProvider | undefined
+  >(
     tenantId,
-    async ({ action, providerId, enabled, model }, options) => {
+    async ({ action, providerId, enabled, model, targetScope }, options) => {
       if (action === 'probe') {
         const {
           ok,
@@ -180,6 +196,10 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
       if (action === 'probeAcp') {
         const result = await providerClient.probeAcpProvider({ providerId }, options);
         return { acpProbed: true, provider: result.provider };
+      }
+      if (action === 'transferScope' && targetScope !== undefined) {
+        const result = await providerClient.transferProviderScope({ providerId, targetScope }, options);
+        return { scopeTransferred: true, provider: result.provider };
       }
       if (action === 'delete') {
         await providerClient.deleteProvider({ providerId }, options);
@@ -200,6 +220,9 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           if (result.provider) updateList(result.provider);
           reloadCatalog(providerId);
           toast.success(m.chat_provider_acpProbed());
+        } else if ('scopeTransferred' in result) {
+          if (result.provider) updateList(result.provider);
+          toast.success(m.chat_provider_scopeTransferred());
         } else if ('ok' in result) {
           if (result.ok) {
             toast.success(m.chat_provider_connected({ model: result.model, ms: String(result.elapsedMs) }));
@@ -217,9 +240,9 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
     },
   );
 
-  function run(action: Action, provider: LlmProvider, model = '') {
+  function run(action: Action, provider: LlmProvider, model = '', targetScope?: OwnerScope) {
     if (!writable || execute.isPending || refreshing.includes(provider.id) || !editableConfig(provider)) return;
-    void execute.submit({ action, providerId: provider.id, enabled: provider.enabled, model });
+    void execute.submit({ action, providerId: provider.id, enabled: provider.enabled, model, targetScope });
   }
 
   return (
@@ -256,11 +279,38 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                     <Badge tone={provider.enabled ? 'ok' : 'neutral'}>
                       {provider.enabled ? m.common_enabled() : m.common_disabled()}
                     </Badge>
+                    <Badge tone={provider.ownerScope === OwnerScope.USER ? 'accent' : 'neutral'}>
+                      {provider.ownerScope === OwnerScope.USER
+                        ? m.chat_provider_scopeUser()
+                        : m.chat_provider_scopeTenant()}
+                    </Badge>
+                    {acpCfg && acpCfg.environmentOnline !== undefined && (
+                      <Badge tone={acpCfg.environmentOnline ? 'ok' : 'warning'}>
+                        {acpCfg.environmentOnline ? m.chat_provider_acpOnline() : m.chat_provider_acpOffline()}
+                      </Badge>
+                    )}
+                    {acpCfg && acpCfg.lastProbe && (
+                      <Badge
+                        tone={
+                          acpCfg.lastProbe.status === AcpProbeHealth.HEALTHY
+                            ? 'ok'
+                            : acpCfg.lastProbe.status === AcpProbeHealth.FAILED ||
+                                acpCfg.lastProbe.status === AcpProbeHealth.OFFLINE
+                              ? 'danger'
+                              : 'neutral'
+                        }
+                      >
+                        {acpProbeHealthLabel(m, acpCfg.lastProbe.status)}
+                      </Badge>
+                    )}
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-3 text-[12.5px] text-ink-2">
                     <span>{config ? labels[config.case] : isAcp ? labels.acp : m.chat_provider_unknown()}</span>
                     {model && <span className="break-all font-mono">{model}</span>}
                     {acpCfg && <span className="break-all font-mono">{acpCfg.command}</span>}
+                    {acpCfg && (acpCfg.environmentName || acpCfg.environmentId) && (
+                      <span className="break-all">{acpCfg.environmentName || acpCfg.environmentId}</span>
+                    )}
                     {config && provider.hasModelCatalog && !provider.models.length && (
                       <span>{m.chat_model_empty()}</span>
                     )}
@@ -273,18 +323,47 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                       !provider.models.some((spec) => (!model || spec.id === model) && supportsChat(spec)) && (
                         <span>{m.chat_model_window()}</span>
                       )}
-                    {(!editable || (tenant.isSuccess && !manager)) && <span>{m.chat_provider_readOnly()}</span>}
+                    {(!editable || provider.readOnly || (tenant.isSuccess && !manager)) && (
+                      <span>{m.chat_provider_readOnly()}</span>
+                    )}
                   </div>
                 </div>
                 {isAcp && (
-                  <Button size="xs" variant="ghost" onClick={() => setPanel({ kind: 'catalog', provider })}>
-                    {m.chat_provider_catalog()}
-                  </Button>
+                  <div className="flex flex-wrap gap-1">
+                    <Button size="xs" variant="ghost" onClick={() => setPanel({ kind: 'catalog', provider })}>
+                      {m.chat_provider_catalog()}
+                    </Button>
+                    <Button size="xs" variant="ghost" onClick={() => setPanel({ kind: 'usage', provider })}>
+                      {m.chat_provider_acpUsage()}
+                    </Button>
+                  </div>
                 )}
-                {writable && editable && (
+                {writable && editable && !provider.readOnly && (
                   <div className="flex flex-wrap gap-1">
                     <Button size="xs" disabled={busy} onClick={() => setPanel({ kind: 'edit', provider })}>
                       {m.common_edit()}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      loading={
+                        execute.isPending &&
+                        execute.variables?.action === 'transferScope' &&
+                        execute.variables?.providerId === provider.id
+                      }
+                      onClick={() =>
+                        run(
+                          'transferScope',
+                          provider,
+                          '',
+                          provider.ownerScope === OwnerScope.USER ? OwnerScope.TENANT : OwnerScope.USER,
+                        )
+                      }
+                    >
+                      {provider.ownerScope === OwnerScope.USER
+                        ? m.chat_provider_transferToTeam()
+                        : m.chat_provider_transferToPersonal()}
                     </Button>
                     {isAcp && (
                       <Button
@@ -382,6 +461,9 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
         />
       )}
       {panel?.kind === 'catalog' && <AcpCatalog provider={panel.provider} close={closePanel} />}
+      {panel?.kind === 'usage' && (
+        <AcpUsageDialog tenantId={tenantId} userId={userId} provider={panel.provider} close={closePanel} />
+      )}
       {writable && fillProvider && canFillWindows(fillProvider) && (
         <FillContextWindows
           provider={fillProvider}
@@ -509,6 +591,10 @@ function AcpCatalog({ provider, close }: { provider: LlmProvider; close: () => v
   const { query } = useModelCatalog(provider.id, 'acp');
   const acp = query.data?.case === 'acp' ? query.data.value : undefined;
   const option = acp?.modelOption;
+  const acpCfg = provider.protocolConfig.case === 'acp' ? provider.protocolConfig.value : undefined;
+  const caps = acpCfg?.probedCapabilities;
+  const lastProbe = acpCfg?.lastProbe;
+  const cachedOptions = acpCfg?.cachedConfigOptions ?? [];
   return (
     <Dialog
       open
@@ -521,10 +607,74 @@ function AcpCatalog({ provider, close }: { provider: LlmProvider; close: () => v
     >
       <DialogBody>
         <CatalogStatus query={query} />
-        {acp && (
+        {(acp || acpCfg) && (
           <div className="grid gap-3 text-[13px] [overflow-wrap:anywhere]">
-            {acp.defaultModel && <FieldStack label={m.chat_provider_model()}>{acp.defaultModel}</FieldStack>}
-            {option ? (
+            {lastProbe && (
+              <FieldStack label={m.chat_provider_acpProbe()}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    tone={
+                      lastProbe.status === AcpProbeHealth.HEALTHY
+                        ? 'ok'
+                        : lastProbe.status === AcpProbeHealth.FAILED || lastProbe.status === AcpProbeHealth.OFFLINE
+                          ? 'danger'
+                          : 'neutral'
+                    }
+                  >
+                    {acpProbeHealthLabel(m, lastProbe.status)}
+                  </Badge>
+                  {lastProbe.latencyMs > 0n && <span className="text-ink-2">{String(lastProbe.latencyMs)} ms</span>}
+                  {lastProbe.workingDirectory && (
+                    <code className="text-xs text-ink-2">{lastProbe.workingDirectory}</code>
+                  )}
+                </div>
+                {lastProbe.message && <p className="mt-1 text-xs text-danger">{lastProbe.message}</p>}
+              </FieldStack>
+            )}
+            {caps && (
+              <FieldStack label={m.chat_provider_acpCapabilities()}>
+                <div className="flex flex-wrap gap-1.5">
+                  {caps.protocolVersion > 0 && <Badge tone="neutral">v{caps.protocolVersion}</Badge>}
+                  {caps.supportsResumeSession && <Badge tone="ok">resume</Badge>}
+                  {caps.supportsLoadSession && <Badge tone="ok">load</Badge>}
+                  {caps.supportsSystemPromptAppend && <Badge tone="ok">systemPrompt</Badge>}
+                  {caps.supportsCompact && <Badge tone="ok">compact</Badge>}
+                  {caps.availableCommands.map((cmd) => (
+                    <Badge key={cmd} tone="neutral">
+                      {cmd}
+                    </Badge>
+                  ))}
+                </div>
+              </FieldStack>
+            )}
+            {acp?.defaultModel && <FieldStack label={m.chat_provider_model()}>{acp.defaultModel}</FieldStack>}
+            {cachedOptions.length > 0 ? (
+              <FieldStack label={m.chat_provider_acpOptions()}>
+                <div className="grid gap-2">
+                  {cachedOptions.map((opt) => (
+                    <div key={opt.id} className="rounded border border-card-border p-2">
+                      <div className="flex flex-wrap items-center gap-2 font-medium">
+                        <span>{opt.name || opt.id}</span>
+                        <code className="text-xs text-ink-2">{opt.id}</code>
+                        {opt.currentValue && <Badge tone="neutral">{opt.currentValue}</Badge>}
+                      </div>
+                      {opt.choices.length > 0 && (
+                        <ul className="mt-1 grid gap-0.5 text-xs text-ink-2">
+                          {opt.choices.map((choice) => (
+                            <li key={choice.value} title={choice.description}>
+                              {choice.name && choice.name !== choice.value && (
+                                <span className="mr-1.5 text-ink">{choice.name}</span>
+                              )}
+                              <code>{choice.value}</code>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </FieldStack>
+            ) : option ? (
               <>
                 <FieldStack label={m.chat_model_observed()}>{option.currentValue || '—'}</FieldStack>
                 {option.choices.length ? (
@@ -548,4 +698,100 @@ function AcpCatalog({ provider, close }: { provider: LlmProvider; close: () => v
       </DialogBody>
     </Dialog>
   );
+}
+
+function AcpUsageDialog({
+  tenantId,
+  userId,
+  provider,
+  close,
+}: {
+  tenantId: string;
+  userId: string;
+  provider: LlmProvider;
+  close: () => void;
+}) {
+  const m = useMessages();
+  const queryClient = useQueryClient();
+  const query = useAcpClientUsage(provider.id, false);
+  const usage = query.data;
+  const formatTimestamp = (ts?: { seconds: bigint }) =>
+    ts ? new Date(Number(ts.seconds) * 1000).toLocaleString() : '—';
+  return (
+    <Dialog
+      open
+      title={m.chat_provider_acpUsageTitle()}
+      description={provider.displayName}
+      closeLabel={m.common_close()}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogBody>
+        {query.isPending && <Skeleton className="h-20 w-full" />}
+        {queryError(query, true)}
+        {usage && (
+          <div className="grid gap-3 text-[13px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={usage.status === AcpUsageStatus.AVAILABLE ? 'ok' : 'neutral'}>
+                {usage.fromCache ? m.chat_provider_acpUsageCached() : m.chat_provider_acpUsageFresh()}
+              </Badge>
+              {usage.fetchedAt && (
+                <span className="text-xs text-ink-2">
+                  {m.chat_provider_acpUsageFetchedAt()}: {formatTimestamp(usage.fetchedAt)}
+                </span>
+              )}
+            </div>
+            {usage.requestCount === 0n && usage.quotaGroups.length === 0 ? (
+              <p className="text-ink-2">{m.chat_provider_acpUsageEmpty()}</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <FieldStack label={m.chat_provider_acpUsageRequests()}>
+                  <span className="font-mono">{String(usage.requestCount)}</span>
+                </FieldStack>
+                <FieldStack label={m.chat_provider_acpUsageTotalTokens()}>
+                  <span className="font-mono">{String(usage.totalTokens)}</span>
+                </FieldStack>
+                <FieldStack label={m.chat_provider_acpUsageInputOutput()}>
+                  <span className="font-mono">
+                    {String(usage.inputTokens)} / {String(usage.outputTokens)}
+                  </span>
+                </FieldStack>
+                <FieldStack label={m.chat_provider_acpUsageLastUsed()}>
+                  <span>{formatTimestamp(usage.lastUsedAt)}</span>
+                </FieldStack>
+              </div>
+            )}
+          </div>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        <Button
+          variant="ghost"
+          loading={query.isFetching}
+          onClick={() => {
+            void queryClient.invalidateQueries({ queryKey: acpUsageKey(tenantId, userId, provider.id), exact: true });
+          }}
+        >
+          {m.chat_provider_acpUsageRefresh()}
+        </Button>
+        <Button variant="primary" onClick={close}>
+          {m.common_close()}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+function acpProbeHealthLabel(m: ReturnType<typeof useMessages>, status: AcpProbeHealth) {
+  switch (status) {
+    case AcpProbeHealth.HEALTHY:
+      return m.chat_provider_acpHealthHealthy();
+    case AcpProbeHealth.FAILED:
+      return m.chat_provider_acpHealthFailed();
+    case AcpProbeHealth.OFFLINE:
+      return m.chat_provider_acpHealthOffline();
+    default:
+      return m.chat_provider_acpHealthUnknown();
+  }
 }

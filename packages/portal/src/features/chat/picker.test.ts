@@ -49,3 +49,85 @@ it.each([
   expect.assertions(5);
   renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Picker)));
 });
+it('supports selecting and switching ACP providers and config overrides in useHttpModel', () => {
+  const acpId = 'acp-provider';
+  const { items } = create(LlmProviderService.method.listProviders.output, {
+    items: [
+      {
+        id: acpId,
+        displayName: 'Local Claude ACP',
+        enabled: true,
+        capabilities: { transport: ProviderTransport.DEVICE_ACP, supportsContinuation: true },
+        protocolConfig: {
+          case: 'acp',
+          value: {
+            environmentId: 'wks_1',
+            environmentName: 'MacBook',
+            environmentOnline: true,
+            command: 'claude',
+            defaultConfigOverrides: { model: 'sonnet', thought_level: 'medium' },
+            cachedConfigOptions: [
+              {
+                id: 'model',
+                name: 'Model',
+                type: 'select',
+                currentValue: 'sonnet',
+                choices: [
+                  { value: 'sonnet', name: 'Sonnet' },
+                  { value: 'opus', name: 'Opus' },
+                ],
+              },
+              {
+                id: 'thought_level',
+                name: 'Thinking',
+                type: 'select',
+                currentValue: 'medium',
+                choices: [
+                  { value: 'medium', name: 'Medium' },
+                  { value: 'high', name: 'High' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  const client = new QueryClient();
+  client.setQueryData(providerKey(null, null), items);
+
+  function Picker() {
+    const providers = useChatProviders();
+    const bound = useHttpModel(
+      providers,
+      { providerId: acpId, model: 'sonnet', acpConfigOverrides: { model: 'sonnet', thought_level: 'medium' } },
+      'bound',
+    );
+    expect(bound.isAcp).toBe(true);
+    expect(bound.valid).toBe(true);
+    expect(bound.acpOptions).toHaveLength(2);
+    expect(
+      modelChange(bound, {
+        providerId: acpId,
+        model: 'sonnet',
+        acpConfigOverrides: { model: 'sonnet', thought_level: 'medium' },
+      }),
+    ).toBeUndefined();
+    expect(
+      modelChange(bound, {
+        providerId: acpId,
+        model: 'opus',
+        acpConfigOverrides: { model: 'opus', thought_level: 'high' },
+      }),
+    ).toStrictEqual({
+      providerId: acpId,
+      model: 'opus',
+      acpConfigOverrides: { model: 'opus', thought_level: 'high' },
+      replaceAcpConfigOverrides: true,
+    });
+    return null;
+  }
+
+  expect.assertions(5);
+  renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Picker)));
+});

@@ -22,6 +22,8 @@ const (
 	CodeProviderDisabled = "llmrequests.provider_disabled"
 	// CodeProviderNameConflict indicates another provider in the same tenant already uses the normalized display_name.
 	CodeProviderNameConflict = "llmrequests.provider_name_conflict"
+	// CodeProviderInUse indicates a provider cannot be deleted or narrowed while an active session turn uses it.
+	CodeProviderInUse = "llmrequests.provider_in_use"
 	// CodeMissingSecret indicates the provider has no stored API key required for upstream authentication.
 	CodeMissingSecret = "llmrequests.missing_secret"
 	// CodeEncryptionUnavailable indicates the domain secret encryption keyring is not configured.

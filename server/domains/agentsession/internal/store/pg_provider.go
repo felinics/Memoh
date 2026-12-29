@@ -21,16 +21,28 @@ type providerViewRow interface {
 	sqlcgen.CreateProviderRow |
 		sqlcgen.GetProviderRow |
 		sqlcgen.UpdateProviderRow |
+		sqlcgen.TransferProviderScopeRow |
 		sqlcgen.ListProvidersFirstRow |
 		sqlcgen.ListProvidersDescSeekRow |
 		sqlcgen.ListProvidersAscSeekRow
 }
 
+type providerRecordRow interface {
+	sqlcgen.GetProviderForResolutionRow |
+		sqlcgen.GetProviderForUpdateRow
+}
+
 // CreateProvider inserts a new tenant-scoped provider row and returns its safe projection.
 func (s *Store) CreateProvider(ctx context.Context, tx db.Tx, rec ProviderRecord) (ProviderView, error) {
+	scope := rec.OwnerScope
+	if scope == "" {
+		scope = llm.OwnerScopeTenant
+	}
 	row, err := s.q.CreateProvider(ctx, raw.UnwrapTx(tx), sqlcgen.CreateProviderParams{
 		ID:               rec.ID.UUID(),
 		TenantID:         rec.TenantID,
+		OwnerScope:       string(scope),
+		OwnerUserID:      rec.OwnerUserID,
 		DisplayName:      rec.DisplayName,
 		Protocol:         string(rec.Protocol),
 		ConfigJson:       rec.ConfigJSON,
@@ -116,6 +128,29 @@ func (s *Store) UpdateProvider(ctx context.Context, tx db.Tx, rec ProviderRecord
 	return toProviderView(row), nil
 }
 
+// TransferProviderScope updates the ownership scope and optional owner_user_id for one provider row.
+func (s *Store) TransferProviderScope(
+	ctx context.Context,
+	tx db.Tx,
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	targetScope llm.OwnerScope,
+	ownerUserID *uuid.UUID,
+	updatedAt time.Time,
+) (ProviderView, error) {
+	row, err := s.q.TransferProviderScope(ctx, raw.UnwrapTx(tx), sqlcgen.TransferProviderScopeParams{
+		TenantID:    tenantID,
+		ID:          providerID.UUID(),
+		OwnerScope:  string(targetScope),
+		OwnerUserID: ownerUserID,
+		UpdatedAt:   updatedAt,
+	})
+	if err != nil {
+		return ProviderView{}, mapStoreErr(ctx, err, "failed to transfer LLM provider scope")
+	}
+	return toProviderView(row), nil
+}
+
 // DeleteProvider deletes one tenant-scoped provider row and reports whether a row was removed.
 func (s *Store) DeleteProvider(ctx context.Context, tx db.Tx, tenantID uuid.UUID, providerID llm.ProviderID) (bool, error) {
 	n, err := s.q.DeleteProvider(ctx, raw.UnwrapTx(tx), sqlcgen.DeleteProviderParams{
@@ -128,25 +163,78 @@ func (s *Store) DeleteProvider(ctx context.Context, tx db.Tx, tenantID uuid.UUID
 	return n > 0, nil
 }
 
+// HasActiveSessionUsingProvider reports whether any open turn in tenantID currently targets providerID.
+func (s *Store) HasActiveSessionUsingProvider(
+	ctx context.Context,
+	r db.Reader,
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	excludeActorID *uuid.UUID,
+) (bool, error) {
+	inUse, err := s.q.HasActiveSessionUsingProvider(ctx, raw.UnwrapReader(r), sqlcgen.HasActiveSessionUsingProviderParams{
+		TenantID:       tenantID,
+		ProviderID:     providerID.String(),
+		ExcludeActorID: excludeActorID,
+	})
+	if err != nil {
+		return false, mapStoreErr(ctx, err, "failed to check active sessions using provider")
+	}
+	return inUse, nil
+}
+
+// SumProviderUsage aggregates recorded provider request logs for providerID within tenantID.
+func (s *Store) SumProviderUsage(
+	ctx context.Context,
+	r db.Reader,
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	ownerUserID *uuid.UUID,
+) (ProviderUsageSummary, error) {
+	row, err := s.q.SumProviderUsage(ctx, raw.UnwrapReader(r), sqlcgen.SumProviderUsageParams{
+		TenantID:    tenantID,
+		ProviderID:  providerID.String(),
+		OwnerUserID: ownerUserID,
+	})
+	if err != nil {
+		return ProviderUsageSummary{}, mapStoreErr(ctx, err, "failed to aggregate provider usage")
+	}
+	out := ProviderUsageSummary{
+		RequestCount:        row.RequestCount,
+		InputTokens:         row.InputTokens,
+		OutputTokens:        row.OutputTokens,
+		CachedTokens:        row.CachedTokens,
+		CacheCreationTokens: row.CacheCreationTokens,
+		ReasoningTokens:     row.ReasoningTokens,
+		TotalTokens:         row.TotalTokens,
+	}
+	if row.RequestCount > 0 && !row.LastUsedAt.IsZero() && row.LastUsedAt.Year() > 1 {
+		t := row.LastUsedAt.UTC()
+		out.LastUsedAt = &t
+	}
+	return out, nil
+}
+
 // ListProviders returns one keyset-paginated slice of safe provider projections omitting secret_ciphertext.
 func (s *Store) ListProviders(ctx context.Context, r db.Reader, q ProviderListQuery) ([]ProviderView, error) {
 	dbtx := raw.UnwrapReader(r)
 	if q.CursorTS == nil || q.CursorID == nil {
 		rows, err := s.q.ListProvidersFirst(ctx, dbtx, sqlcgen.ListProvidersFirstParams{
-			TenantID:  q.TenantID,
-			Protocol:  string(q.Protocol),
-			Enabled:   q.Enabled,
-			PageLimit: q.PageLimit,
+			TenantID:   q.TenantID,
+			Protocol:   string(q.Protocol),
+			OwnerScope: string(q.OwnerScope),
+			Enabled:    q.Enabled,
+			PageLimit:  q.PageLimit,
 		})
 		return mapProviderViewRows(ctx, rows, err)
 	}
 	seek := sqlcgen.ListProvidersDescSeekParams{
-		TenantID:  q.TenantID,
-		Protocol:  string(q.Protocol),
-		Enabled:   q.Enabled,
-		CursorTs:  *q.CursorTS,
-		CursorID:  *q.CursorID,
-		PageLimit: q.PageLimit,
+		TenantID:   q.TenantID,
+		Protocol:   string(q.Protocol),
+		OwnerScope: string(q.OwnerScope),
+		Enabled:    q.Enabled,
+		CursorTs:   *q.CursorTS,
+		CursorID:   *q.CursorID,
+		PageLimit:  q.PageLimit,
 	}
 	if q.Backward {
 		rows, err := s.q.ListProvidersAscSeek(ctx, dbtx, sqlcgen.ListProvidersAscSeekParams(seek))
@@ -156,10 +244,13 @@ func (s *Store) ListProviders(ctx context.Context, r db.Reader, q ProviderListQu
 	return mapProviderViewRows(ctx, rows, err)
 }
 
-func toProviderRecord(row sqlcgen.LlmProvider) ProviderRecord {
+func toProviderRecord[R providerRecordRow](rawRow R) ProviderRecord {
+	row := sqlcgen.GetProviderForResolutionRow(rawRow)
 	return ProviderRecord{
 		ID:               llm.ProviderIDFromUUID(row.ID),
 		TenantID:         row.TenantID,
+		OwnerScope:       llm.OwnerScope(row.OwnerScope),
+		OwnerUserID:      cloneOptionalUUID(row.OwnerUserID),
 		DisplayName:      row.DisplayName,
 		Protocol:         llm.Protocol(row.Protocol),
 		ConfigJSON:       row.ConfigJson,
@@ -178,6 +269,8 @@ func toProviderView[R providerViewRow](rawRow R) ProviderView {
 	return ProviderView{
 		ID:          llm.ProviderIDFromUUID(row.ID),
 		TenantID:    row.TenantID,
+		OwnerScope:  llm.OwnerScope(row.OwnerScope),
+		OwnerUserID: cloneOptionalUUID(row.OwnerUserID),
 		DisplayName: row.DisplayName,
 		Protocol:    llm.Protocol(row.Protocol),
 		ConfigJSON:  row.ConfigJson,
@@ -188,6 +281,14 @@ func toProviderView[R providerViewRow](rawRow R) ProviderView {
 		CreatedAt:   row.CreatedAt.UTC(),
 		UpdatedAt:   row.UpdatedAt.UTC(),
 	}
+}
+
+func cloneOptionalUUID(in *uuid.UUID) *uuid.UUID {
+	if in == nil {
+		return nil
+	}
+	v := *in
+	return &v
 }
 
 func mapProviderViewRows[R providerViewRow](ctx context.Context, rows []R, err error) ([]ProviderView, error) {
@@ -212,8 +313,11 @@ func mapStoreErr(ctx context.Context, err error, msg string) error {
 		return apperr.New(apperr.KindNotFound, llm.CodeProviderNotFound, "LLM provider not found")
 	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == pgerrcode.UniqueViolation {
-		if pgErr.ConstraintName == "uq_llm_providers_tenant_display_name" {
-			return apperr.Wrap(err, apperr.KindConflict, llm.CodeProviderNameConflict, "LLM provider display_name already exists in tenant")
+		switch pgErr.ConstraintName {
+		case "uq_llm_providers_tenant_display_name",
+			"uq_llm_providers_tenant_scope_display_name",
+			"uq_llm_providers_user_scope_display_name":
+			return apperr.Wrap(err, apperr.KindConflict, llm.CodeProviderNameConflict, "LLM provider display_name already exists in scope")
 		}
 		return apperr.Wrap(err, apperr.KindConflict, llm.CodeProviderStoreFailed, "LLM provider uniqueness conflict")
 	}

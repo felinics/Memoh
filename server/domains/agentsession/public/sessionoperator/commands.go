@@ -109,6 +109,8 @@ type InputCommand struct {
 	WorkspaceID *string
 	// WorkingDirectory requires WorkspaceID and defaults to "." when omitted.
 	WorkingDirectory *string
+	// ACPConfigOverrides optionally supplies initial ACP peer config overrides on creation.
+	ACPConfigOverrides map[string]string
 }
 
 // ConfigCommand changes at least one setting for the conversation.
@@ -135,6 +137,10 @@ type ConfigCommand struct {
 	WorkingDirectory *string
 	// ClearWorkspace removes the workspace binding when true.
 	ClearWorkspace bool
+	// ACPConfigOverrides optionally updates ACP peer config overrides (e.g. thought_level, mode).
+	ACPConfigOverrides map[string]string
+	// ReplaceACPConfigOverrides replaces existing session overrides with ACPConfigOverrides when true.
+	ReplaceACPConfigOverrides bool
 }
 
 // CompactCommand requests manual compaction of the conversation.

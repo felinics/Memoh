@@ -89,6 +89,8 @@ type Dependencies struct {
 	MediaStorage storage.Store
 	// ACPBridge connects provider probing and worker turns to external ACP subprocesses on workspaces.
 	ACPBridge public.ACPBridge
+	// ACPEnvDirectory lists workspaces visible to the caller for ACP client binding.
+	ACPEnvDirectory public.ACPEnvironmentDirectory
 	// CheckWorkspaceBinding checks tenant membership and registration on first input.
 	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
 	// Role selects the customer RPCs to mount on a non-worker host.
@@ -192,18 +194,25 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 		ProbeTimeout:               resolved.RequestTimeout,
 		Logger:                     deps.Logger,
 	})
+	acpEnvDir := deps.ACPEnvDirectory
+	if acpEnvDir == nil {
+		if dir, ok := deps.ACPBridge.(public.ACPEnvironmentDirectory); ok {
+			acpEnvDir = dir
+		}
+	}
 	return clientSvc, provider.New(provider.Options{
 		DefaultPageSize:            resolved.DefaultPageSize,
 		MaxPageSize:                resolved.MaxPageSize,
 		AllowInsecureCustomBaseURL: resolved.AllowInsecureCustomBaseURL,
 	}, provider.Dependencies{
-		TenantTx:     deps.TenantTx,
-		Store:        st,
-		Keyring:      keyring,
-		CursorSealer: deps.CursorSealer,
-		Prober:       clientSvc,
-		ACPBridge:    deps.ACPBridge,
-		FetchModels:  client.CatalogFetcher(clientSvc, wireExec.FetchModelCatalog),
+		TenantTx:        deps.TenantTx,
+		Store:           st,
+		Keyring:         keyring,
+		CursorSealer:    deps.CursorSealer,
+		Prober:          clientSvc,
+		ACPBridge:       deps.ACPBridge,
+		ACPEnvDirectory: acpEnvDir,
+		FetchModels:     client.CatalogFetcher(clientSvc, wireExec.FetchModelCatalog),
 		FillWindows: func(ctx context.Context, source string, catalog []llm.ModelSpec) (int32, error) {
 			filled, err := wireExec.FillContextWindows(ctx, source, catalog)
 			return filled, client.MapWireError(err)

@@ -1342,9 +1342,11 @@ type ChatInput struct {
 	// Only valid with workspace_id on the first input. Defaults to ".".
 	WorkingDirectory *string `protobuf:"bytes,7,opt,name=working_directory,json=workingDirectory,proto3,oneof" json:"working_directory,omitempty"`
 	// Optional validated image or file attachments submitted with this message.
-	Attachments   []*ChatAttachment `protobuf:"bytes,8,rep,name=attachments,proto3" json:"attachments,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Attachments []*ChatAttachment `protobuf:"bytes,8,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	// Optional ACP peer configuration option overrides for the first input of an ACP conversation.
+	AcpConfigOverrides map[string]string `protobuf:"bytes,9,rep,name=acp_config_overrides,json=acpConfigOverrides,proto3" json:"acp_config_overrides,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ChatInput) Reset() {
@@ -1433,6 +1435,13 @@ func (x *ChatInput) GetAttachments() []*ChatAttachment {
 	return nil
 }
 
+func (x *ChatInput) GetAcpConfigOverrides() map[string]string {
+	if x != nil {
+		return x.AcpConfigOverrides
+	}
+	return nil
+}
+
 type ChatResume struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1489,8 +1498,12 @@ type ChatConfig struct {
 	WorkingDirectory *string `protobuf:"bytes,8,opt,name=working_directory,json=workingDirectory,proto3,oneof" json:"working_directory,omitempty"`
 	// Explicitly clears the workspace binding when true.
 	ClearWorkspace bool `protobuf:"varint,9,opt,name=clear_workspace,json=clearWorkspace,proto3" json:"clear_workspace,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Optional ACP peer configuration option overrides (e.g. thought_level, mode, model).
+	AcpConfigOverrides map[string]string `protobuf:"bytes,10,rep,name=acp_config_overrides,json=acpConfigOverrides,proto3" json:"acp_config_overrides,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// When true, replaces existing session ACP config overrides with acp_config_overrides instead of merging.
+	ReplaceAcpConfigOverrides bool `protobuf:"varint,11,opt,name=replace_acp_config_overrides,json=replaceAcpConfigOverrides,proto3" json:"replace_acp_config_overrides,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *ChatConfig) Reset() {
@@ -1582,6 +1595,20 @@ func (x *ChatConfig) GetWorkingDirectory() string {
 func (x *ChatConfig) GetClearWorkspace() bool {
 	if x != nil {
 		return x.ClearWorkspace
+	}
+	return false
+}
+
+func (x *ChatConfig) GetAcpConfigOverrides() map[string]string {
+	if x != nil {
+		return x.AcpConfigOverrides
+	}
+	return nil
+}
+
+func (x *ChatConfig) GetReplaceAcpConfigOverrides() bool {
+	if x != nil {
+		return x.ReplaceAcpConfigOverrides
 	}
 	return false
 }
@@ -2429,6 +2456,7 @@ type ObservedSettings struct {
 	ServiceTier          string                 `protobuf:"bytes,6,opt,name=service_tier,json=serviceTier,proto3" json:"service_tier,omitempty"`
 	WorkspaceId          string                 `protobuf:"bytes,7,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	WorkingDirectory     string                 `protobuf:"bytes,8,opt,name=working_directory,json=workingDirectory,proto3" json:"working_directory,omitempty"`
+	AcpConfigOverrides   map[string]string      `protobuf:"bytes,9,rep,name=acp_config_overrides,json=acpConfigOverrides,proto3" json:"acp_config_overrides,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -2517,6 +2545,13 @@ func (x *ObservedSettings) GetWorkingDirectory() string {
 		return x.WorkingDirectory
 	}
 	return ""
+}
+
+func (x *ObservedSettings) GetAcpConfigOverrides() map[string]string {
+	if x != nil {
+		return x.AcpConfigOverrides
+	}
+	return nil
 }
 
 // Absent token counts were not reported. No provider metadata is included.
@@ -4413,7 +4448,7 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x15GetAttachmentResponse\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1b\n" +
 	"\tmime_type\x18\x02 \x01(\tR\bmimeType\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\"\x9e\x03\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"\xd1\x04\n" +
 	"\tChatInput\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x1f\n" +
 	"\vprovider_id\x18\x02 \x01(\tR\n" +
@@ -4423,13 +4458,17 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\fservice_tier\x18\x05 \x01(\tH\x01R\vserviceTier\x88\x01\x01\x12&\n" +
 	"\fworkspace_id\x18\x06 \x01(\tH\x02R\vworkspaceId\x88\x01\x01\x120\n" +
 	"\x11working_directory\x18\a \x01(\tH\x03R\x10workingDirectory\x88\x01\x01\x12G\n" +
-	"\vattachments\x18\b \x03(\v2%.memoh.agentsession.v1.ChatAttachmentR\vattachmentsB\x13\n" +
+	"\vattachments\x18\b \x03(\v2%.memoh.agentsession.v1.ChatAttachmentR\vattachments\x12j\n" +
+	"\x14acp_config_overrides\x18\t \x03(\v28.memoh.agentsession.v1.ChatInput.AcpConfigOverridesEntryR\x12acpConfigOverrides\x1aE\n" +
+	"\x17AcpConfigOverridesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x13\n" +
 	"\x11_reasoning_effortB\x0f\n" +
 	"\r_service_tierB\x0f\n" +
 	"\r_workspace_idB\x14\n" +
 	"\x12_working_directory\"\f\n" +
 	"\n" +
-	"ChatResume\"\xe9\x03\n" +
+	"ChatResume\"\xde\x05\n" +
 	"\n" +
 	"ChatConfig\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
@@ -4441,7 +4480,13 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\fservice_tier\x18\x06 \x01(\tH\x03R\vserviceTier\x88\x01\x01\x12&\n" +
 	"\fworkspace_id\x18\a \x01(\tH\x04R\vworkspaceId\x88\x01\x01\x120\n" +
 	"\x11working_directory\x18\b \x01(\tH\x05R\x10workingDirectory\x88\x01\x01\x12'\n" +
-	"\x0fclear_workspace\x18\t \x01(\bR\x0eclearWorkspaceB\x13\n" +
+	"\x0fclear_workspace\x18\t \x01(\bR\x0eclearWorkspace\x12k\n" +
+	"\x14acp_config_overrides\x18\n" +
+	" \x03(\v29.memoh.agentsession.v1.ChatConfig.AcpConfigOverridesEntryR\x12acpConfigOverrides\x12?\n" +
+	"\x1creplace_acp_config_overrides\x18\v \x01(\bR\x19replaceAcpConfigOverrides\x1aE\n" +
+	"\x17AcpConfigOverridesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x13\n" +
 	"\x11_reasoning_effortB\x19\n" +
 	"\x17_thinking_budget_tokensB\t\n" +
 	"\a_resumeB\x0f\n" +
@@ -4521,7 +4566,7 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
 	"\bis_error\x18\x05 \x01(\bR\aisError\x12\x14\n" +
 	"\x05title\x18\x06 \x01(\tR\x05titleJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\bawaitingR\n" +
-	"timeout_at\"\xb9\x02\n" +
+	"timeout_at\"\xf3\x03\n" +
 	"\x10ObservedSettings\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12\x1a\n" +
@@ -4531,7 +4576,11 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x16thinking_budget_tokens\x18\x05 \x01(\x03R\x14thinkingBudgetTokens\x12!\n" +
 	"\fservice_tier\x18\x06 \x01(\tR\vserviceTier\x12!\n" +
 	"\fworkspace_id\x18\a \x01(\tR\vworkspaceId\x12+\n" +
-	"\x11working_directory\x18\b \x01(\tR\x10workingDirectory\"\x8b\x05\n" +
+	"\x11working_directory\x18\b \x01(\tR\x10workingDirectory\x12q\n" +
+	"\x14acp_config_overrides\x18\t \x03(\v2?.memoh.agentsession.v1.ObservedSettings.AcpConfigOverridesEntryR\x12acpConfigOverrides\x1aE\n" +
+	"\x17AcpConfigOverridesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8b\x05\n" +
 	"\rObservedUsage\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12\x1a\n" +
@@ -4735,7 +4784,7 @@ func file_memoh_agentsession_v1_chat_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_agentsession_v1_chat_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_memoh_agentsession_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
+var file_memoh_agentsession_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
 var file_memoh_agentsession_v1_chat_proto_goTypes = []any{
 	(ChatSubagentEventKind)(0),              // 0: memoh.agentsession.v1.ChatSubagentEventKind
 	(ChatWorkEventKind)(0),                  // 1: memoh.agentsession.v1.ChatWorkEventKind
@@ -4796,7 +4845,10 @@ var file_memoh_agentsession_v1_chat_proto_goTypes = []any{
 	(*DeleteConversationResponse)(nil),      // 56: memoh.agentsession.v1.DeleteConversationResponse
 	nil,                                     // 57: memoh.agentsession.v1.SubmitAskResponse.AnswersEntry
 	nil,                                     // 58: memoh.agentsession.v1.AnsweredAsk.AnswersEntry
-	(*timestamppb.Timestamp)(nil),           // 59: google.protobuf.Timestamp
+	nil,                                     // 59: memoh.agentsession.v1.ChatInput.AcpConfigOverridesEntry
+	nil,                                     // 60: memoh.agentsession.v1.ChatConfig.AcpConfigOverridesEntry
+	nil,                                     // 61: memoh.agentsession.v1.ObservedSettings.AcpConfigOverridesEntry
+	(*timestamppb.Timestamp)(nil),           // 62: google.protobuf.Timestamp
 }
 var file_memoh_agentsession_v1_chat_proto_depIdxs = []int32{
 	4,  // 0: memoh.agentsession.v1.StopTurnRequest.target_turn:type_name -> memoh.agentsession.v1.SessionTurnTarget
@@ -4813,76 +4865,79 @@ var file_memoh_agentsession_v1_chat_proto_depIdxs = []int32{
 	58, // 11: memoh.agentsession.v1.AnsweredAsk.answers:type_name -> memoh.agentsession.v1.AnsweredAsk.AnswersEntry
 	15, // 12: memoh.agentsession.v1.UploadAttachmentResponse.attachment:type_name -> memoh.agentsession.v1.ChatAttachment
 	15, // 13: memoh.agentsession.v1.ChatInput.attachments:type_name -> memoh.agentsession.v1.ChatAttachment
-	44, // 14: memoh.agentsession.v1.WatchTurnResponse.tool:type_name -> memoh.agentsession.v1.ChatTool
-	25, // 15: memoh.agentsession.v1.WatchTurnResponse.control_applied:type_name -> memoh.agentsession.v1.ControlApplied
-	27, // 16: memoh.agentsession.v1.GetConversationRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
-	30, // 17: memoh.agentsession.v1.GetConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	43, // 18: memoh.agentsession.v1.GetConversationResponse.items:type_name -> memoh.agentsession.v1.ChatItem
-	27, // 19: memoh.agentsession.v1.GetConversationResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
-	10, // 20: memoh.agentsession.v1.GetConversationResponse.pending_asks:type_name -> memoh.agentsession.v1.PendingAsk
-	36, // 21: memoh.agentsession.v1.ConversationState.pending:type_name -> memoh.agentsession.v1.ChatUserMessage
-	2,  // 22: memoh.agentsession.v1.ConversationState.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
-	31, // 23: memoh.agentsession.v1.ConversationState.pending_tools:type_name -> memoh.agentsession.v1.ObservedTool
-	32, // 24: memoh.agentsession.v1.ConversationState.settings:type_name -> memoh.agentsession.v1.ObservedSettings
-	33, // 25: memoh.agentsession.v1.ConversationState.latest_usage:type_name -> memoh.agentsession.v1.ObservedUsage
-	27, // 26: memoh.agentsession.v1.GetChatWorkRequest.first:type_name -> memoh.agentsession.v1.ChatPosition
-	27, // 27: memoh.agentsession.v1.GetChatWorkRequest.last:type_name -> memoh.agentsession.v1.ChatPosition
-	27, // 28: memoh.agentsession.v1.GetChatWorkRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
-	43, // 29: memoh.agentsession.v1.GetChatWorkResponse.items:type_name -> memoh.agentsession.v1.ChatItem
-	27, // 30: memoh.agentsession.v1.GetChatWorkResponse.next_first:type_name -> memoh.agentsession.v1.ChatPosition
-	27, // 31: memoh.agentsession.v1.GetChatWorkResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
-	15, // 32: memoh.agentsession.v1.ChatUserMessage.attachments:type_name -> memoh.agentsession.v1.ChatAttachment
-	0,  // 33: memoh.agentsession.v1.ChatSubagentEvent.kind:type_name -> memoh.agentsession.v1.ChatSubagentEventKind
-	1,  // 34: memoh.agentsession.v1.ChatWorkEvent.kind:type_name -> memoh.agentsession.v1.ChatWorkEventKind
-	27, // 35: memoh.agentsession.v1.ChatWorkGroup.first:type_name -> memoh.agentsession.v1.ChatPosition
-	27, // 36: memoh.agentsession.v1.ChatWorkGroup.last:type_name -> memoh.agentsession.v1.ChatPosition
-	35, // 37: memoh.agentsession.v1.ChatWorkGroup.open_page:type_name -> memoh.agentsession.v1.GetChatWorkResponse
-	27, // 38: memoh.agentsession.v1.ChatItem.pos:type_name -> memoh.agentsession.v1.ChatPosition
-	42, // 39: memoh.agentsession.v1.ChatItem.progress_work:type_name -> memoh.agentsession.v1.ChatWorkGroup
-	36, // 40: memoh.agentsession.v1.ChatItem.user:type_name -> memoh.agentsession.v1.ChatUserMessage
-	44, // 41: memoh.agentsession.v1.ChatItem.tool:type_name -> memoh.agentsession.v1.ChatTool
-	2,  // 42: memoh.agentsession.v1.ChatItem.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
-	42, // 43: memoh.agentsession.v1.ChatItem.work:type_name -> memoh.agentsession.v1.ChatWorkGroup
-	13, // 44: memoh.agentsession.v1.ChatItem.answered_ask:type_name -> memoh.agentsession.v1.AnsweredAsk
-	37, // 45: memoh.agentsession.v1.ChatItem.schedule:type_name -> memoh.agentsession.v1.ChatScheduleEvent
-	38, // 46: memoh.agentsession.v1.ChatItem.external_event:type_name -> memoh.agentsession.v1.ChatExternalEvent
-	39, // 47: memoh.agentsession.v1.ChatItem.subagent_event:type_name -> memoh.agentsession.v1.ChatSubagentEvent
-	40, // 48: memoh.agentsession.v1.ChatItem.compaction_rejected:type_name -> memoh.agentsession.v1.ChatCompactionRejected
-	41, // 49: memoh.agentsession.v1.ChatItem.work_event:type_name -> memoh.agentsession.v1.ChatWorkEvent
-	59, // 50: memoh.agentsession.v1.ChatTool.timeout_at:type_name -> google.protobuf.Timestamp
-	30, // 51: memoh.agentsession.v1.RevertConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	30, // 52: memoh.agentsession.v1.ForkConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	11, // 53: memoh.agentsession.v1.SubmitAskResponse.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
-	11, // 54: memoh.agentsession.v1.AnsweredAsk.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
-	7,  // 55: memoh.agentsession.v1.AgentChatService.SubmitControl:input_type -> memoh.agentsession.v1.SubmitControlRequest
-	5,  // 56: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
-	28, // 57: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
-	34, // 58: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
-	45, // 59: memoh.agentsession.v1.AgentChatService.RevertConversation:input_type -> memoh.agentsession.v1.RevertConversationRequest
-	47, // 60: memoh.agentsession.v1.AgentChatService.ForkConversation:input_type -> memoh.agentsession.v1.ForkConversationRequest
-	49, // 61: memoh.agentsession.v1.AgentChatService.CancelPendingInput:input_type -> memoh.agentsession.v1.CancelPendingInputRequest
-	51, // 62: memoh.agentsession.v1.AgentChatService.RenameConversation:input_type -> memoh.agentsession.v1.RenameConversationRequest
-	53, // 63: memoh.agentsession.v1.AgentChatService.SetConversationArchived:input_type -> memoh.agentsession.v1.SetConversationArchivedRequest
-	55, // 64: memoh.agentsession.v1.AgentChatService.DeleteConversation:input_type -> memoh.agentsession.v1.DeleteConversationRequest
-	16, // 65: memoh.agentsession.v1.AgentChatService.UploadAttachment:input_type -> memoh.agentsession.v1.UploadAttachmentRequest
-	18, // 66: memoh.agentsession.v1.AgentChatService.GetAttachment:input_type -> memoh.agentsession.v1.GetAttachmentRequest
-	14, // 67: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
-	6,  // 68: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
-	29, // 69: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
-	35, // 70: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
-	46, // 71: memoh.agentsession.v1.AgentChatService.RevertConversation:output_type -> memoh.agentsession.v1.RevertConversationResponse
-	48, // 72: memoh.agentsession.v1.AgentChatService.ForkConversation:output_type -> memoh.agentsession.v1.ForkConversationResponse
-	50, // 73: memoh.agentsession.v1.AgentChatService.CancelPendingInput:output_type -> memoh.agentsession.v1.CancelPendingInputResponse
-	52, // 74: memoh.agentsession.v1.AgentChatService.RenameConversation:output_type -> memoh.agentsession.v1.RenameConversationResponse
-	54, // 75: memoh.agentsession.v1.AgentChatService.SetConversationArchived:output_type -> memoh.agentsession.v1.SetConversationArchivedResponse
-	56, // 76: memoh.agentsession.v1.AgentChatService.DeleteConversation:output_type -> memoh.agentsession.v1.DeleteConversationResponse
-	17, // 77: memoh.agentsession.v1.AgentChatService.UploadAttachment:output_type -> memoh.agentsession.v1.UploadAttachmentResponse
-	19, // 78: memoh.agentsession.v1.AgentChatService.GetAttachment:output_type -> memoh.agentsession.v1.GetAttachmentResponse
-	67, // [67:79] is the sub-list for method output_type
-	55, // [55:67] is the sub-list for method input_type
-	55, // [55:55] is the sub-list for extension type_name
-	55, // [55:55] is the sub-list for extension extendee
-	0,  // [0:55] is the sub-list for field type_name
+	59, // 14: memoh.agentsession.v1.ChatInput.acp_config_overrides:type_name -> memoh.agentsession.v1.ChatInput.AcpConfigOverridesEntry
+	60, // 15: memoh.agentsession.v1.ChatConfig.acp_config_overrides:type_name -> memoh.agentsession.v1.ChatConfig.AcpConfigOverridesEntry
+	44, // 16: memoh.agentsession.v1.WatchTurnResponse.tool:type_name -> memoh.agentsession.v1.ChatTool
+	25, // 17: memoh.agentsession.v1.WatchTurnResponse.control_applied:type_name -> memoh.agentsession.v1.ControlApplied
+	27, // 18: memoh.agentsession.v1.GetConversationRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	30, // 19: memoh.agentsession.v1.GetConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	43, // 20: memoh.agentsession.v1.GetConversationResponse.items:type_name -> memoh.agentsession.v1.ChatItem
+	27, // 21: memoh.agentsession.v1.GetConversationResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	10, // 22: memoh.agentsession.v1.GetConversationResponse.pending_asks:type_name -> memoh.agentsession.v1.PendingAsk
+	36, // 23: memoh.agentsession.v1.ConversationState.pending:type_name -> memoh.agentsession.v1.ChatUserMessage
+	2,  // 24: memoh.agentsession.v1.ConversationState.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
+	31, // 25: memoh.agentsession.v1.ConversationState.pending_tools:type_name -> memoh.agentsession.v1.ObservedTool
+	32, // 26: memoh.agentsession.v1.ConversationState.settings:type_name -> memoh.agentsession.v1.ObservedSettings
+	33, // 27: memoh.agentsession.v1.ConversationState.latest_usage:type_name -> memoh.agentsession.v1.ObservedUsage
+	61, // 28: memoh.agentsession.v1.ObservedSettings.acp_config_overrides:type_name -> memoh.agentsession.v1.ObservedSettings.AcpConfigOverridesEntry
+	27, // 29: memoh.agentsession.v1.GetChatWorkRequest.first:type_name -> memoh.agentsession.v1.ChatPosition
+	27, // 30: memoh.agentsession.v1.GetChatWorkRequest.last:type_name -> memoh.agentsession.v1.ChatPosition
+	27, // 31: memoh.agentsession.v1.GetChatWorkRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	43, // 32: memoh.agentsession.v1.GetChatWorkResponse.items:type_name -> memoh.agentsession.v1.ChatItem
+	27, // 33: memoh.agentsession.v1.GetChatWorkResponse.next_first:type_name -> memoh.agentsession.v1.ChatPosition
+	27, // 34: memoh.agentsession.v1.GetChatWorkResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	15, // 35: memoh.agentsession.v1.ChatUserMessage.attachments:type_name -> memoh.agentsession.v1.ChatAttachment
+	0,  // 36: memoh.agentsession.v1.ChatSubagentEvent.kind:type_name -> memoh.agentsession.v1.ChatSubagentEventKind
+	1,  // 37: memoh.agentsession.v1.ChatWorkEvent.kind:type_name -> memoh.agentsession.v1.ChatWorkEventKind
+	27, // 38: memoh.agentsession.v1.ChatWorkGroup.first:type_name -> memoh.agentsession.v1.ChatPosition
+	27, // 39: memoh.agentsession.v1.ChatWorkGroup.last:type_name -> memoh.agentsession.v1.ChatPosition
+	35, // 40: memoh.agentsession.v1.ChatWorkGroup.open_page:type_name -> memoh.agentsession.v1.GetChatWorkResponse
+	27, // 41: memoh.agentsession.v1.ChatItem.pos:type_name -> memoh.agentsession.v1.ChatPosition
+	42, // 42: memoh.agentsession.v1.ChatItem.progress_work:type_name -> memoh.agentsession.v1.ChatWorkGroup
+	36, // 43: memoh.agentsession.v1.ChatItem.user:type_name -> memoh.agentsession.v1.ChatUserMessage
+	44, // 44: memoh.agentsession.v1.ChatItem.tool:type_name -> memoh.agentsession.v1.ChatTool
+	2,  // 45: memoh.agentsession.v1.ChatItem.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
+	42, // 46: memoh.agentsession.v1.ChatItem.work:type_name -> memoh.agentsession.v1.ChatWorkGroup
+	13, // 47: memoh.agentsession.v1.ChatItem.answered_ask:type_name -> memoh.agentsession.v1.AnsweredAsk
+	37, // 48: memoh.agentsession.v1.ChatItem.schedule:type_name -> memoh.agentsession.v1.ChatScheduleEvent
+	38, // 49: memoh.agentsession.v1.ChatItem.external_event:type_name -> memoh.agentsession.v1.ChatExternalEvent
+	39, // 50: memoh.agentsession.v1.ChatItem.subagent_event:type_name -> memoh.agentsession.v1.ChatSubagentEvent
+	40, // 51: memoh.agentsession.v1.ChatItem.compaction_rejected:type_name -> memoh.agentsession.v1.ChatCompactionRejected
+	41, // 52: memoh.agentsession.v1.ChatItem.work_event:type_name -> memoh.agentsession.v1.ChatWorkEvent
+	62, // 53: memoh.agentsession.v1.ChatTool.timeout_at:type_name -> google.protobuf.Timestamp
+	30, // 54: memoh.agentsession.v1.RevertConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	30, // 55: memoh.agentsession.v1.ForkConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	11, // 56: memoh.agentsession.v1.SubmitAskResponse.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
+	11, // 57: memoh.agentsession.v1.AnsweredAsk.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
+	7,  // 58: memoh.agentsession.v1.AgentChatService.SubmitControl:input_type -> memoh.agentsession.v1.SubmitControlRequest
+	5,  // 59: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
+	28, // 60: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
+	34, // 61: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
+	45, // 62: memoh.agentsession.v1.AgentChatService.RevertConversation:input_type -> memoh.agentsession.v1.RevertConversationRequest
+	47, // 63: memoh.agentsession.v1.AgentChatService.ForkConversation:input_type -> memoh.agentsession.v1.ForkConversationRequest
+	49, // 64: memoh.agentsession.v1.AgentChatService.CancelPendingInput:input_type -> memoh.agentsession.v1.CancelPendingInputRequest
+	51, // 65: memoh.agentsession.v1.AgentChatService.RenameConversation:input_type -> memoh.agentsession.v1.RenameConversationRequest
+	53, // 66: memoh.agentsession.v1.AgentChatService.SetConversationArchived:input_type -> memoh.agentsession.v1.SetConversationArchivedRequest
+	55, // 67: memoh.agentsession.v1.AgentChatService.DeleteConversation:input_type -> memoh.agentsession.v1.DeleteConversationRequest
+	16, // 68: memoh.agentsession.v1.AgentChatService.UploadAttachment:input_type -> memoh.agentsession.v1.UploadAttachmentRequest
+	18, // 69: memoh.agentsession.v1.AgentChatService.GetAttachment:input_type -> memoh.agentsession.v1.GetAttachmentRequest
+	14, // 70: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
+	6,  // 71: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
+	29, // 72: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
+	35, // 73: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
+	46, // 74: memoh.agentsession.v1.AgentChatService.RevertConversation:output_type -> memoh.agentsession.v1.RevertConversationResponse
+	48, // 75: memoh.agentsession.v1.AgentChatService.ForkConversation:output_type -> memoh.agentsession.v1.ForkConversationResponse
+	50, // 76: memoh.agentsession.v1.AgentChatService.CancelPendingInput:output_type -> memoh.agentsession.v1.CancelPendingInputResponse
+	52, // 77: memoh.agentsession.v1.AgentChatService.RenameConversation:output_type -> memoh.agentsession.v1.RenameConversationResponse
+	54, // 78: memoh.agentsession.v1.AgentChatService.SetConversationArchived:output_type -> memoh.agentsession.v1.SetConversationArchivedResponse
+	56, // 79: memoh.agentsession.v1.AgentChatService.DeleteConversation:output_type -> memoh.agentsession.v1.DeleteConversationResponse
+	17, // 80: memoh.agentsession.v1.AgentChatService.UploadAttachment:output_type -> memoh.agentsession.v1.UploadAttachmentResponse
+	19, // 81: memoh.agentsession.v1.AgentChatService.GetAttachment:output_type -> memoh.agentsession.v1.GetAttachmentResponse
+	70, // [70:82] is the sub-list for method output_type
+	58, // [58:70] is the sub-list for method input_type
+	58, // [58:58] is the sub-list for extension type_name
+	58, // [58:58] is the sub-list for extension extendee
+	0,  // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_memoh_agentsession_v1_chat_proto_init() }
@@ -4940,7 +4995,7 @@ func file_memoh_agentsession_v1_chat_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_agentsession_v1_chat_proto_rawDesc), len(file_memoh_agentsession_v1_chat_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   56,
+			NumMessages:   59,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

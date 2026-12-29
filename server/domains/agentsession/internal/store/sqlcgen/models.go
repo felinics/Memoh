@@ -78,18 +78,3 @@ type AgentSessionScheduleDelivery struct {
 	Description       string
 	Message           string
 }
-
-type LlmProvider struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	DisplayName      string
-	Protocol         string
-	ConfigJson       []byte
-	ModelsJson       []byte
-	AuthMode         string
-	SecretCiphertext []byte
-	SecretHint       string
-	Enabled          bool
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-}

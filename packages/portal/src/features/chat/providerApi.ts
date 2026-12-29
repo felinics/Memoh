@@ -1,8 +1,14 @@
 import {
+  AcpProbeHealth,
   AuthMode,
   createClient,
   LlmProviderService,
+  OwnerScope,
   ProviderTransport,
+  type AcpClientUsage,
+  type AcpConfigOption,
+  type AcpEnvironment,
+  type AcpProviderConfig,
   type GetMeResponse,
   type GetModelCatalogResponse,
   type LlmProvider,
@@ -34,6 +40,14 @@ export function providerKey(tenantId: string | null, userId: string | null) {
 
 export function modelCatalogKey(tenantId: string | null, userId: string | null, providerId: string | undefined) {
   return [...providerKey(tenantId, userId), 'models', providerId] as const;
+}
+
+export function acpEnvironmentsKey(tenantId: string | null, userId: string | null) {
+  return [...providerKey(tenantId, userId), 'acpEnvironments'] as const;
+}
+
+export function acpUsageKey(tenantId: string | null, userId: string | null, providerId: string | undefined) {
+  return [...providerKey(tenantId, userId), 'acpUsage', providerId] as const;
 }
 
 function refreshKey(tenantId: string | null, userId: string | null) {
@@ -86,6 +100,39 @@ export function useChatProviders() {
   });
 }
 
+export function useAcpEnvironments(enabled = true) {
+  const tenantId = useActiveTenantId();
+  const userId = useActiveTenantUserId();
+  return useQuery<AcpEnvironment[]>({
+    queryKey: acpEnvironmentsKey(tenantId, userId),
+    enabled: enabled && !!tenantId && !!userId,
+    queryFn:
+      tenantId && userId
+        ? ({ signal }) =>
+            readForTenant({ tenantId, userId }, signal, async (options) => {
+              const response = await providerClient.listAcpEnvironments({}, options);
+              return response.items;
+            })
+        : skipToken,
+  });
+}
+
+export function useAcpClientUsage(providerId: string | undefined, cached = false) {
+  const tenantId = useActiveTenantId();
+  const userId = useActiveTenantUserId();
+  return useQuery<AcpClientUsage | undefined>({
+    queryKey: acpUsageKey(tenantId, userId, providerId),
+    queryFn:
+      tenantId && userId && providerId
+        ? ({ signal }) =>
+            readForTenant({ tenantId, userId }, signal, async (options) => {
+              const response = await providerClient.getAcpClientUsage({ providerId, cached }, options);
+              return response.usage;
+            })
+        : skipToken,
+  });
+}
+
 type Providers = ReturnType<typeof useChatProviders>;
 
 export function useModelCatalog(providerId: string | undefined, kind: 'http' | 'acp') {
@@ -128,6 +175,7 @@ export interface ModelSelection {
   custom?: boolean;
   reasoningEffort?: string;
   serviceTier?: string;
+  acpConfigOverrides?: Record<string, string>;
 }
 
 type ModelSpec = LlmProvider['models'][number];
@@ -166,8 +214,20 @@ export function tierLabel(m: PortalMessages, tier: string) {
 }
 
 export function targetLabel(m: PortalMessages, target: HttpModel) {
-  const { model, effectiveLevel, serviceTier, unavailable } = target;
+  const { model, effectiveLevel, serviceTier, unavailable, isAcp, acpConfigOverrides } = target;
   const provider = target.provider?.label;
+  if (isAcp && provider) {
+    const primary = model || provider;
+    const secondary = Object.entries(acpConfigOverrides ?? {})
+      .filter(([key, value]) => key !== 'model' && !!value)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, value]) => value)
+      .join(' · ');
+    const offlineTag = target.provider?.environmentOnline === false ? m.chat_provider_acpOffline() : undefined;
+    const detail = [secondary, offlineTag].filter(Boolean).join(' · ') || undefined;
+    const text = [primary, detail, model ? provider : m.chat_provider_acpDefaultModel()].filter(Boolean).join('\n');
+    return { model: primary, effort: detail, tier: undefined, text };
+  }
   const showOptions = !!model && !unavailable;
   const effort = showOptions && effectiveLevel ? effortLabels.get(effectiveLevel)?.(m) : undefined;
   const tier = showOptions && serviceTier && serviceTier !== 'default' ? tierLabel(m, serviceTier) : undefined;
@@ -195,6 +255,30 @@ function catalogStatus(protocol: HttpConfig['case'], entries: ModelSpec[] | unde
   };
 }
 
+type ProviderConnection =
+  | {
+      value: string;
+      label: string;
+      protocol: 'acp';
+      available: boolean;
+      needsRefresh: boolean;
+      isAcp: true;
+      acpConfig: AcpProviderConfig;
+      environmentOnline: boolean | undefined;
+      probeStatus: AcpProbeHealth;
+    }
+  | {
+      value: string;
+      label: string;
+      protocol: HttpConfig['case'];
+      available: boolean;
+      needsRefresh: boolean;
+      isAcp: false;
+      acpConfig: undefined;
+      environmentOnline: undefined;
+      probeStatus: undefined;
+    };
+
 export function useHttpModel(
   providers: Providers,
   selection: ModelSelection | undefined,
@@ -203,9 +287,30 @@ export function useHttpModel(
 ) {
   const connections = useMemo(
     () =>
-      (providers.data ?? []).flatMap((provider) => {
+      (providers.data ?? []).flatMap<ProviderConnection>((provider) => {
+        if (!provider.enabled) return [];
+        if (
+          purpose !== 'probe' &&
+          provider.protocolConfig.case === 'acp' &&
+          provider.capabilities?.transport === ProviderTransport.DEVICE_ACP
+        ) {
+          const acpCfg: AcpProviderConfig = provider.protocolConfig.value;
+          return [
+            {
+              value: provider.id,
+              label: provider.displayName,
+              protocol: 'acp' as const,
+              available: true,
+              needsRefresh: false,
+              isAcp: true as const,
+              acpConfig: acpCfg,
+              environmentOnline: acpCfg.environmentOnline,
+              probeStatus: acpCfg.lastProbe?.status ?? AcpProbeHealth.UNKNOWN,
+            },
+          ];
+        }
         const config = httpConfig(provider);
-        if (!provider.enabled || !config || provider.capabilities?.transport !== ProviderTransport.HTTP) return [];
+        if (!config || provider.capabilities?.transport !== ProviderTransport.HTTP) return [];
         const protocol = config.case;
         const entries = provider.hasModelCatalog ? provider.models : undefined;
         return [
@@ -214,6 +319,10 @@ export function useHttpModel(
             label: provider.displayName,
             protocol,
             ...catalogStatus(protocol, entries, purpose === 'probe'),
+            isAcp: false as const,
+            acpConfig: undefined,
+            environmentOnline: undefined,
+            probeStatus: undefined,
           },
         ];
       }),
@@ -221,7 +330,8 @@ export function useHttpModel(
   );
   const providerId = selection?.providerId ?? '';
   const provider = connections.find((option) => option.value === providerId);
-  const { query, isCurrent } = useModelCatalog(provider?.value, 'http');
+  const isAcp = !!provider?.isAcp;
+  const { query, isCurrent } = useModelCatalog(!isAcp ? provider?.value : undefined, 'http');
   const http = query.data?.case === 'http' ? query.data.value : undefined;
   const models = useMemo(() => {
     if (!http?.catalog) return undefined;
@@ -229,53 +339,73 @@ export function useHttpModel(
     return new Map(candidates.map((spec) => [spec.id, spec]));
   }, [http, purpose]);
   // The selected connection's catalog takes precedence over the list snapshot.
-  const providerOptions = connections.flatMap((option) => {
+  const providerOptions = connections.flatMap<ProviderConnection>((option) => {
+    if (option.isAcp) return [option];
     const current =
       option === provider && http
         ? { ...option, ...catalogStatus(option.protocol, http.catalog?.models, purpose === 'probe') }
         : option;
     return current.available ? [current] : [];
   });
-  const configured = http?.defaultModel ?? '';
-  const allowCustom = purpose === 'probe' && !!http && !models;
-  const defaultModel = configured.trim() && (allowCustom || models?.has(configured)) ? configured : '';
+  const acpConfig = provider?.acpConfig;
+  const acpOptions: AcpConfigOption[] = useMemo(
+    () => (acpConfig?.cachedConfigOptions ?? []).filter((opt) => opt.choices.length > 0),
+    [acpConfig],
+  );
+  const acpConfigOverrides = useMemo(() => {
+    if (!isAcp || !acpConfig) return undefined;
+    const base = selection?.acpConfigOverrides ?? acpConfig.defaultConfigOverrides;
+    return base ? { ...base } : {};
+  }, [isAcp, acpConfig, selection?.acpConfigOverrides]);
+  const configured = isAcp ? (acpConfig?.defaultConfigOverrides['model'] ?? '') : (http?.defaultModel ?? '');
+  const allowCustom = !isAcp && purpose === 'probe' && !!http && !models;
+  const defaultModel = isAcp
+    ? configured
+    : configured.trim() && (allowCustom || models?.has(configured))
+      ? configured
+      : '';
   const protocol = provider?.protocol;
   const firstProbeModel =
-    purpose === 'probe' && models?.size
+    !isAcp && purpose === 'probe' && models?.size
       ? (Array.from(models.values()).find(
           (entry) => protocol !== 'deepSeekResponses' || !!modelOptions(protocol, entry).defaultLevel,
         )?.id ??
         models.keys().next().value ??
         '')
       : '';
-  const model = selection?.model ?? (defaultModel || firstProbeModel);
+  const model = isAcp
+    ? (selection?.model ?? selection?.acpConfigOverrides?.['model'] ?? defaultModel)
+    : (selection?.model ?? (defaultModel || firstProbeModel));
   const providersReady = providers.isSuccess && providers.fetchStatus === 'idle';
-  const ready =
-    providersReady && !!provider && query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
+  const ready = isAcp
+    ? providersReady && !!provider
+    : providersReady && !!provider && query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
   const spec = models?.get(model);
-  const allowed = allowCustom || !!spec;
-  const needsCatalog = ready && purpose !== 'probe' && !http.catalog;
+  const allowed = isAcp || allowCustom || !!spec;
+  const needsCatalog = !isAcp && ready && purpose !== 'probe' && !http?.catalog;
   const windowUnavailable =
+    !isAcp &&
     ready &&
     purpose !== 'probe' &&
     !spec &&
-    !!http.catalog?.models.some((entry) => (!model || entry.id === model) && !eligibleWindow(entry)) &&
+    !!http?.catalog?.models.some((entry) => (!model || entry.id === model) && !eligibleWindow(entry)) &&
     (!!model || !models?.size);
   const deepSeek = protocol === 'deepSeekResponses';
-  const options = protocol && modelOptions(protocol, spec);
+  const options = protocol && protocol !== 'acp' ? modelOptions(protocol, spec) : undefined;
   const { levels = [], defaultLevel, tiers = [] } = options ?? {};
   const reasoningDisabled = spec?.supportsReasoning === false;
   const budget = thinkingBudgetTokens ?? 0n;
   const limit = spec?.maxOutputTokens;
   const invalidBudget =
     protocol === 'messages' && budget > 0n && (reasoningDisabled || (limit !== undefined && budget >= limit));
-  const reasoningEffort = selection?.reasoningEffort || undefined;
-  const serviceTier = selection?.serviceTier || undefined;
+  const reasoningEffort = !isAcp ? selection?.reasoningEffort || undefined : undefined;
+  const serviceTier = !isAcp ? selection?.serviceTier || undefined : undefined;
   const listed = levels.some(({ value }) => value === reasoningEffort);
   const selectedLevel = reasoningEffort === 'auto' && !listed ? undefined : reasoningEffort;
   // Only DeepSeek substitutes the catalog default before dispatch.
   const effectiveLevel = selectedLevel ?? (deepSeek ? defaultLevel : undefined);
   const invalidLevel =
+    !isAcp &&
     !!reasoningEffort &&
     reasoningEffort !== 'auto' &&
     !listed &&
@@ -285,15 +415,22 @@ export function useHttpModel(
       (protocol === 'geminiInteractions' && reasoningEffort === 'none') ||
       !!spec?.effort ||
       reasoningDisabled);
-  const invalidTier = !!serviceTier && serviceTier !== 'default' && !tiers.includes(serviceTier);
+  const invalidTier = !isAcp && !!serviceTier && serviceTier !== 'default' && !tiers.includes(serviceTier);
   // Probes cannot supply an explicit reasoning level.
   const effortUnavailable =
-    ready && deepSeek && allowed && (!models || !!model) && (!levels.length || (purpose === 'probe' && !defaultLevel));
+    !isAcp &&
+    ready &&
+    deepSeek &&
+    allowed &&
+    (!models || !!model) &&
+    (!levels.length || (purpose === 'probe' && !defaultLevel));
   const unavailable =
     (providersReady && !!selection && !provider) ||
     needsCatalog ||
-    (ready && (models?.size === 0 || (!!model && (!allowed || invalidTier || invalidLevel || invalidBudget))));
-  const hasModel = purpose === 'bound' ? !!model : !!model.trim();
+    (!isAcp &&
+      ready &&
+      (models?.size === 0 || (!!model && (!allowed || invalidTier || invalidLevel || invalidBudget))));
+  const hasModel = isAcp ? true : purpose === 'bound' ? !!model : !!model.trim();
   const valid = ready && hasModel && !unavailable && !effortUnavailable && (!deepSeek || !!effectiveLevel);
 
   return {
@@ -302,6 +439,10 @@ export function useHttpModel(
     providerOptions,
     provider,
     providerId,
+    isAcp,
+    acpConfig,
+    acpOptions,
+    acpConfigOverrides,
     query,
     models,
     levels,
@@ -319,19 +460,50 @@ export function useHttpModel(
     ready,
     valid,
     unavailable,
-    isCurrent: () => ready && isCurrent(providers),
-    canSubmit: () => valid && isCurrent(providers),
+    isCurrent: () => ready && (isAcp ? providersReady : isCurrent(providers)),
+    canSubmit: () => valid && (isAcp ? providersReady : isCurrent(providers)),
   };
 }
 
 export type HttpModel = ReturnType<typeof useHttpModel>;
 
+function sameOverrides(a?: Record<string, string>, b?: Record<string, string>) {
+  const left = Object.entries(a ?? {}).filter(([, value]) => !!value);
+  const right = Object.entries(b ?? {}).filter(([, value]) => !!value);
+  if (left.length !== right.length) return false;
+  const rightMap = new Map(right);
+  return left.every(([key, value]) => rightMap.get(key) === value);
+}
+
 // A different target resets omitted options on the server. On the same model,
 // omit unchanged options and explicitly clear settings withdrawn by the catalog.
 export function modelChange(bound: HttpModel, next: ModelSelection) {
-  const { providerId, model } = next;
+  const { providerId } = next;
+  if (!providerId) return undefined;
+  const nextOption = bound.providerOptions.find((option) => option.value === providerId);
+  const targetIsAcp = nextOption?.isAcp || (providerId === bound.providerId && bound.isAcp);
+  if (targetIsAcp) {
+    const nextModel = (next.model ?? next.acpConfigOverrides?.['model'] ?? '').trim();
+    const nextOverrides: Record<string, string> = { ...next.acpConfigOverrides };
+    if (nextModel) nextOverrides['model'] = nextModel;
+    else delete nextOverrides['model'];
+    if (
+      providerId === bound.providerId &&
+      nextModel === bound.model &&
+      sameOverrides(nextOverrides, bound.acpConfigOverrides)
+    ) {
+      return undefined;
+    }
+    return {
+      providerId,
+      model: nextModel,
+      acpConfigOverrides: nextOverrides,
+      replaceAcpConfigOverrides: true,
+    };
+  }
+  const { model } = next;
   // Catalog IDs are exact. Unlike Unicode White_Space, JS trim also removes U+FEFF.
-  if (!providerId || !model || !/\P{White_Space}/u.test(model)) return undefined;
+  if (!model || !/\P{White_Space}/u.test(model)) return undefined;
   let { reasoningEffort, serviceTier } = next;
   if (providerId === bound.providerId && model === bound.model) {
     if (reasoningEffort === bound.reasoningEffort) reasoningEffort = undefined;
@@ -503,6 +675,7 @@ export function providerDefaults(provider?: LlmProvider) {
     displayName: provider?.displayName ?? '',
     auth: provider?.authMode === AuthMode.NONE ? 'none' : 'key',
     enabled: provider?.enabled ?? true,
+    ownerScope: (provider?.ownerScope === OwnerScope.USER ? 'user' : 'tenant') as 'tenant' | 'user',
     clearSecret: false,
     ...protocolDefaults(editableConfig(provider)),
   };
@@ -612,8 +785,9 @@ export async function saveProvider(
   const { enabled } = fields;
   const protocolConfig = protocolSettings(fields);
   if (!provider) {
+    const ownerScope = fields.ownerScope === 'user' ? OwnerScope.USER : OwnerScope.TENANT;
     const result = await providerClient.createProvider(
-      { displayName, protocolConfig, enabled, authMode, apiKey },
+      { displayName, ownerScope, protocolConfig, enabled, authMode, apiKey },
       options,
     );
     return { provider: result.provider, discoverModels: !isAcp && (result.provider?.enabled ?? enabled) };

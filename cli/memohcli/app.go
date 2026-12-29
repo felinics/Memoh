@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/memohcli/internal/acp"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/agent"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/ask"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/auth"
@@ -87,6 +88,7 @@ func NewApp(opts ...Option) *clikit.App {
 		ask.NewCommand(rt),
 		schedule.NewCommand(rt),
 		provider.NewCommand(rt),
+		acp.NewCommand(rt),
 		workspace.NewCommand(rt),
 		script.NewCommand(rt),
 		toolCommand(app),

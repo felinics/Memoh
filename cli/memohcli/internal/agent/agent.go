@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"uuid"
@@ -289,15 +291,25 @@ func configGetCommand(rt *runtime.Runtime) *clikit.Command {
 				return err
 			}
 			cfg := res.GetState().GetSettings()
+			fields := clikit.Fields{
+				{Key: "provider_id", Value: cfg.GetProviderId()},
+				{Key: "protocol", Value: cfg.GetProtocol()},
+				{Key: "model", Value: cfg.GetModel()},
+				{Key: "reasoning_effort", Value: cfg.GetReasoningEffort()},
+				{Key: "service_tier", Value: cfg.GetServiceTier()},
+				{Key: "workspace_id", Value: cfg.GetWorkspaceId()},
+				{Key: "working_directory", Value: cfg.GetWorkingDirectory()},
+			}
+			if overrides := cfg.GetAcpConfigOverrides(); len(overrides) > 0 {
+				pairs := make([]string, 0, len(overrides))
+				for _, k := range slices.Sorted(maps.Keys(overrides)) {
+					pairs = append(pairs, k+"="+overrides[k])
+				}
+				fields = append(fields, clikit.Field{Key: "acp_config", Value: strings.Join(pairs, ", ")})
+			}
 			return inv.Print(clikit.Result{
 				Data: cfg,
-				View: clikit.Fields{
-					{Key: "provider_id", Value: cfg.GetProviderId()},
-					{Key: "protocol", Value: cfg.GetProtocol()},
-					{Key: "model", Value: cfg.GetModel()},
-					{Key: "reasoning_effort", Value: cfg.GetReasoningEffort()},
-					{Key: "service_tier", Value: cfg.GetServiceTier()},
-				},
+				View: fields,
 			})
 		},
 	}
@@ -313,7 +325,10 @@ func configSetCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagExpectedTurnClk, Type: clikit.FlagInt64, Description: descTurnClock},
 			{Name: flagResume, Type: clikit.FlagExplicitBool, Required: true, Description: "Resume inference after applying settings (true|false)"},
 			{Name: "provider", Type: clikit.FlagString, Description: "LLM provider ID (llmp_...)"},
+			{Name: "acp-client", Type: clikit.FlagString, Description: "ACP client provider ID (llmp_...)"},
 			{Name: "model", Type: clikit.FlagString, Description: "Model identifier"},
+			{Name: "acp-config", Type: clikit.FlagStringList, Description: "ACP config option override as KEY=VALUE (repeatable)"},
+			{Name: "replace-acp-config", Type: clikit.FlagBool, Description: "Replace existing ACP config overrides instead of merging"},
 			{Name: "reasoning-effort", Type: clikit.FlagString, Description: "Reasoning effort level"},
 			{Name: "thinking-budget-tokens", Type: clikit.FlagInt32, Description: "Thinking budget tokens"},
 			{Name: "service-tier", Type: clikit.FlagString, Description: "Service tier"},
@@ -323,7 +338,10 @@ func configSetCommand(rt *runtime.Runtime) *clikit.Command {
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			cfg := buildChatConfig(inv)
+			cfg, err := buildChatConfig(inv)
+			if err != nil {
+				return err
+			}
 			return submitControl(ctx, rt, inv, func(req *agentsessionv1.SubmitControlRequest) {
 				req.Action = &agentsessionv1.SubmitControlRequest_Config{Config: cfg}
 			})
@@ -331,14 +349,57 @@ func configSetCommand(rt *runtime.Runtime) *clikit.Command {
 	}
 }
 
-func buildChatConfig(inv *clikit.Invocation) *agentsessionv1.ChatConfig {
+func buildChatConfig(inv *clikit.Invocation) (*agentsessionv1.ChatConfig, error) {
 	resume := inv.Bool(flagResume)
-	cfg := &agentsessionv1.ChatConfig{
-		ProviderId:     strings.TrimSpace(inv.String("provider")),
-		Model:          strings.TrimSpace(inv.String("model")),
-		Resume:         &resume,
-		ClearWorkspace: inv.Bool("clear-workspace"),
+	providerID, err := resolveProviderOrACPClient(inv)
+	if err != nil {
+		return nil, err
 	}
+	overrides, err := parseACPConfigOverridesFlag(inv.Strings("acp-config"))
+	if err != nil {
+		return nil, err
+	}
+	cfg := &agentsessionv1.ChatConfig{
+		ProviderId:                providerID,
+		Model:                     strings.TrimSpace(inv.String("model")),
+		Resume:                    &resume,
+		ClearWorkspace:            inv.Bool("clear-workspace"),
+		ReplaceAcpConfigOverrides: inv.Bool("replace-acp-config"),
+		AcpConfigOverrides:        overrides,
+	}
+	applyOptionalChatConfigFlags(inv, cfg)
+	return cfg, nil
+}
+
+func resolveProviderOrACPClient(inv *clikit.Invocation) (string, error) {
+	providerID := strings.TrimSpace(inv.String("provider"))
+	acpClientID := strings.TrimSpace(inv.String("acp-client"))
+	if providerID != "" && acpClientID != "" {
+		return "", clikit.Usagef("--provider and --acp-client cannot be combined")
+	}
+	if acpClientID != "" {
+		return acpClientID, nil
+	}
+	return providerID, nil
+}
+
+func parseACPConfigOverridesFlag(rawOverrides []string) (map[string]string, error) {
+	if len(rawOverrides) == 0 {
+		return map[string]string{}, nil
+	}
+	parsed := make(map[string]string, len(rawOverrides))
+	for _, entry := range rawOverrides {
+		k, v, ok := strings.Cut(entry, "=")
+		k = strings.TrimSpace(k)
+		if !ok || k == "" {
+			return nil, clikit.Usagef("invalid --acp-config %q: expected KEY=VALUE", entry)
+		}
+		parsed[k] = strings.TrimSpace(v)
+	}
+	return parsed, nil
+}
+
+func applyOptionalChatConfigFlags(inv *clikit.Invocation, cfg *agentsessionv1.ChatConfig) {
 	if inv.FlagSet("reasoning-effort") {
 		v := inv.String("reasoning-effort")
 		cfg.ReasoningEffort = &v
@@ -359,7 +420,6 @@ func buildChatConfig(inv *clikit.Invocation) *agentsessionv1.ChatConfig {
 		v := inv.String("workdir")
 		cfg.WorkingDirectory = &v
 	}
-	return cfg
 }
 
 func renameCommand(rt *runtime.Runtime) *clikit.Command {

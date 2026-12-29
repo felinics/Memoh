@@ -52,7 +52,7 @@ func TestObservationProjectsOnlyCustomerSettingsAndUsage(t *testing.T) {
 		},
 	})
 	want := op.ObservedSettings{ProviderID: id, Protocol: llm.ProtocolMessages, Model: "model", ThinkingBudgetTokens: 2048}
-	if settings.CommitType != op.HistorySnapshotLlmSettings || settings.Settings == nil || *settings.Settings != want {
+	if settings.CommitType != op.HistorySnapshotLlmSettings || settings.Settings == nil || !reflect.DeepEqual(*settings.Settings, want) {
 		t.Fatalf("observed settings: %+v", settings)
 	}
 	usage := observeRecord(domain.CommitRecord{

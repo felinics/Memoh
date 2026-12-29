@@ -129,10 +129,10 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 	want := []string{
 		"session list", "session spawn", "session submit", "session commit", "agent status", "agent read", "agent index", "agent usage", "agent config get",
 		"agent config set", "agent submit", "agent commit", "agent resume", "agent compact", "agent stop", "event await",
-		"provider list", "provider get", "provider models list", "acp client list", "schedule create", "schedule list", "schedule update", "schedule delete",
+		"provider list", "provider get", "provider models list", "acp envs", "acp client list", "acp client usage", "schedule create", "schedule list", "schedule update", "schedule delete",
 	}
 	if write {
-		want = append(want, "provider test", "acp client add", "acp client probe", "acp client delete")
+		want = append(want, "provider test", "acp client add", "acp client probe", "acp client delete", "acp client transfer-scope")
 	}
 	var found []string
 	for line := range strings.SplitSeq(help, "\n") {

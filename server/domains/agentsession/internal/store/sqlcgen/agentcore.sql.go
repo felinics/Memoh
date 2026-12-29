@@ -957,6 +957,8 @@ SELECT
     (SELECT ls.payload FROM latest_settings AS ls) AS settings_payload,
     p.id AS provider_id,
     p.tenant_id AS provider_tenant_id,
+    p.owner_scope AS provider_owner_scope,
+    p.owner_user_id AS provider_owner_user_id,
     p.display_name,
     p.protocol,
     p.config_json,
@@ -992,6 +994,8 @@ type GetExistingSessionAdmissionRow struct {
 	SettingsPayload     []byte
 	ProviderID          *uuid.UUID
 	ProviderTenantID    *uuid.UUID
+	ProviderOwnerScope  *string
+	ProviderOwnerUserID *uuid.UUID
 	DisplayName         *string
 	Protocol            *string
 	ConfigJson          []byte
@@ -1023,6 +1027,8 @@ func (q *Queries) GetExistingSessionAdmission(ctx context.Context, db DBTX, arg 
 		&i.SettingsPayload,
 		&i.ProviderID,
 		&i.ProviderTenantID,
+		&i.ProviderOwnerScope,
+		&i.ProviderOwnerUserID,
 		&i.DisplayName,
 		&i.Protocol,
 		&i.ConfigJson,
@@ -1337,6 +1343,8 @@ SELECT
     ) AS session_exists,
     p.id AS provider_id,
     p.tenant_id AS provider_tenant_id,
+    p.owner_scope AS provider_owner_scope,
+    p.owner_user_id AS provider_owner_user_id,
     p.display_name,
     p.protocol,
     p.config_json,
@@ -1359,18 +1367,20 @@ type GetSessionCreationAdmissionParams struct {
 }
 
 type GetSessionCreationAdmissionRow struct {
-	SessionExists    bool
-	ProviderID       *uuid.UUID
-	ProviderTenantID *uuid.UUID
-	DisplayName      *string
-	Protocol         *string
-	ConfigJson       []byte
-	ModelsJson       []byte
-	AuthMode         *string
-	SecretHint       *string
-	Enabled          *bool
-	CreatedAt        *time.Time
-	UpdatedAt        *time.Time
+	SessionExists       bool
+	ProviderID          *uuid.UUID
+	ProviderTenantID    *uuid.UUID
+	ProviderOwnerScope  *string
+	ProviderOwnerUserID *uuid.UUID
+	DisplayName         *string
+	Protocol            *string
+	ConfigJson          []byte
+	ModelsJson          []byte
+	AuthMode            *string
+	SecretHint          *string
+	Enabled             *bool
+	CreatedAt           *time.Time
+	UpdatedAt           *time.Time
 }
 
 func (q *Queries) GetSessionCreationAdmission(ctx context.Context, db DBTX, arg GetSessionCreationAdmissionParams) (GetSessionCreationAdmissionRow, error) {
@@ -1380,6 +1390,8 @@ func (q *Queries) GetSessionCreationAdmission(ctx context.Context, db DBTX, arg 
 		&i.SessionExists,
 		&i.ProviderID,
 		&i.ProviderTenantID,
+		&i.ProviderOwnerScope,
+		&i.ProviderOwnerUserID,
 		&i.DisplayName,
 		&i.Protocol,
 		&i.ConfigJson,

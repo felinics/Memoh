@@ -33,6 +33,8 @@ type ObservedSettings struct {
 	WorkspaceID string
 	// WorkingDirectory is the active directory within WorkspaceID, or empty when unbound.
 	WorkingDirectory string
+	// ACPConfigOverrides lists active ACP peer configuration option overrides for ACP sessions.
+	ACPConfigOverrides map[string]string
 }
 
 // ObservedUsage reports one model request. A nil token count is unknown;
@@ -93,3 +95,10 @@ type ResumeReason string
 
 // HistoryKind selects an observable category, not the underlying payload.
 type HistoryKind string
+
+// IsZero reports whether ObservedSettings carries no populated setting fields.
+func (s ObservedSettings) IsZero() bool {
+	return s.ProviderID.IsZero() && s.Protocol == "" && s.Model == "" &&
+		s.ReasoningEffort == "" && s.ThinkingBudgetTokens == 0 && s.ServiceTier == "" &&
+		s.WorkspaceID == "" && s.WorkingDirectory == "" && len(s.ACPConfigOverrides) == 0
+}

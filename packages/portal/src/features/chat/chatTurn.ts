@@ -40,7 +40,9 @@ export type ChatRow = {
   hasNotice?: boolean;
   content: ChatItem['content'] | { case: 'preview'; value: string };
 };
-export type ChatTarget = Pick<ChatInput, 'providerId' | 'model' | 'reasoningEffort' | 'serviceTier'>;
+export type ChatTarget = Pick<ChatInput, 'providerId' | 'model' | 'reasoningEffort' | 'serviceTier'> & {
+  acpConfigOverrides?: Record<string, string>;
+};
 export type ChatWorkspace = { workspaceId: string; workingDirectory: string };
 export type ChatControlAction = Extract<
   NonNullable<Parameters<typeof chatClient.submitControl>[0]['action']>,
@@ -1120,10 +1122,11 @@ export function useChatTurn(
 
   async function send(target: ChatTarget, workspace?: ChatWorkspace, attachments: ChatAttachment[] = []) {
     if (session.resume && !saved?.turnClock) return;
+    const isAcpTarget = target.acpConfigOverrides !== undefined;
     if (
       (!draft.trim() && attachments.length === 0) ||
       !target.providerId ||
-      !(saved ? target.model : target.model.trim())
+      (!isAcpTarget && !(saved ? target.model : target.model.trim()))
     )
       return;
     const initial = saved ? {} : { ...target, ...workspace };

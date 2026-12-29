@@ -16,6 +16,8 @@ const createProvider = `-- name: CreateProvider :one
 INSERT INTO public.llm_providers (
     id,
     tenant_id,
+    owner_scope,
+    owner_user_id,
     display_name,
     protocol,
     config_json,
@@ -27,10 +29,12 @@ INSERT INTO public.llm_providers (
     created_at,
     updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 RETURNING
     id,
     tenant_id,
+    owner_scope,
+    owner_user_id,
     display_name,
     protocol,
     config_json,
@@ -45,6 +49,8 @@ RETURNING
 type CreateProviderParams struct {
 	ID               uuid.UUID
 	TenantID         uuid.UUID
+	OwnerScope       string
+	OwnerUserID      *uuid.UUID
 	DisplayName      string
 	Protocol         string
 	ConfigJson       []byte
@@ -60,6 +66,8 @@ type CreateProviderParams struct {
 type CreateProviderRow struct {
 	ID          uuid.UUID
 	TenantID    uuid.UUID
+	OwnerScope  string
+	OwnerUserID *uuid.UUID
 	DisplayName string
 	Protocol    string
 	ConfigJson  []byte
@@ -75,6 +83,8 @@ func (q *Queries) CreateProvider(ctx context.Context, db DBTX, arg CreateProvide
 	row := db.QueryRow(ctx, createProvider,
 		arg.ID,
 		arg.TenantID,
+		arg.OwnerScope,
+		arg.OwnerUserID,
 		arg.DisplayName,
 		arg.Protocol,
 		arg.ConfigJson,
@@ -90,6 +100,8 @@ func (q *Queries) CreateProvider(ctx context.Context, db DBTX, arg CreateProvide
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
+		&i.OwnerScope,
+		&i.OwnerUserID,
 		&i.DisplayName,
 		&i.Protocol,
 		&i.ConfigJson,
@@ -126,6 +138,8 @@ const getProvider = `-- name: GetProvider :one
 SELECT
     id,
     tenant_id,
+    owner_scope,
+    owner_user_id,
     display_name,
     protocol,
     config_json,
@@ -148,6 +162,8 @@ type GetProviderParams struct {
 type GetProviderRow struct {
 	ID          uuid.UUID
 	TenantID    uuid.UUID
+	OwnerScope  string
+	OwnerUserID *uuid.UUID
 	DisplayName string
 	Protocol    string
 	ConfigJson  []byte
@@ -165,6 +181,8 @@ func (q *Queries) GetProvider(ctx context.Context, db DBTX, arg GetProviderParam
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
+		&i.OwnerScope,
+		&i.OwnerUserID,
 		&i.DisplayName,
 		&i.Protocol,
 		&i.ConfigJson,
@@ -182,6 +200,8 @@ const getProviderForResolution = `-- name: GetProviderForResolution :one
 SELECT
     id,
     tenant_id,
+    owner_scope,
+    owner_user_id,
     display_name,
     protocol,
     config_json,
@@ -202,12 +222,31 @@ type GetProviderForResolutionParams struct {
 	ID       uuid.UUID
 }
 
-func (q *Queries) GetProviderForResolution(ctx context.Context, db DBTX, arg GetProviderForResolutionParams) (LlmProvider, error) {
+type GetProviderForResolutionRow struct {
+	ID               uuid.UUID
+	TenantID         uuid.UUID
+	OwnerScope       string
+	OwnerUserID      *uuid.UUID
+	DisplayName      string
+	Protocol         string
+	ConfigJson       []byte
+	ModelsJson       []byte
+	AuthMode         string
+	SecretCiphertext []byte
+	SecretHint       string
+	Enabled          bool
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+func (q *Queries) GetProviderForResolution(ctx context.Context, db DBTX, arg GetProviderForResolutionParams) (GetProviderForResolutionRow, error) {
 	row := db.QueryRow(ctx, getProviderForResolution, arg.TenantID, arg.ID)
-	var i LlmProvider
+	var i GetProviderForResolutionRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
+		&i.OwnerScope,
+		&i.OwnerUserID,
 		&i.DisplayName,
 		&i.Protocol,
 		&i.ConfigJson,
@@ -226,6 +265,8 @@ const getProviderForUpdate = `-- name: GetProviderForUpdate :one
 SELECT
     id,
     tenant_id,
+    owner_scope,
+    owner_user_id,
     display_name,
     protocol,
     config_json,
@@ -247,12 +288,31 @@ type GetProviderForUpdateParams struct {
 	ID       uuid.UUID
 }
 
-func (q *Queries) GetProviderForUpdate(ctx context.Context, db DBTX, arg GetProviderForUpdateParams) (LlmProvider, error) {
+type GetProviderForUpdateRow struct {
+	ID               uuid.UUID
+	TenantID         uuid.UUID
+	OwnerScope       string
+	OwnerUserID      *uuid.UUID
+	DisplayName      string
+	Protocol         string
+	ConfigJson       []byte
+	ModelsJson       []byte
+	AuthMode         string
+	SecretCiphertext []byte
+	SecretHint       string
+	Enabled          bool
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+func (q *Queries) GetProviderForUpdate(ctx context.Context, db DBTX, arg GetProviderForUpdateParams) (GetProviderForUpdateRow, error) {
 	row := db.QueryRow(ctx, getProviderForUpdate, arg.TenantID, arg.ID)
-	var i LlmProvider
+	var i GetProviderForUpdateRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
+		&i.OwnerScope,
+		&i.OwnerUserID,
 		&i.DisplayName,
 		&i.Protocol,
 		&i.ConfigJson,
@@ -267,10 +327,45 @@ func (q *Queries) GetProviderForUpdate(ctx context.Context, db DBTX, arg GetProv
 	return i, err
 }
 
+const hasActiveSessionUsingProvider = `-- name: HasActiveSessionUsingProvider :one
+SELECT EXISTS (
+    SELECT 1
+    FROM public.agent_sessions AS s
+    CROSS JOIN LATERAL (
+        SELECT c.payload
+        FROM public.agent_session_commits AS c
+        WHERE c.tenant_id = s.tenant_id
+          AND c.agent_session_id = s.id
+          AND c.commit_type = 'Snapshot.LlmSettings'
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ) AS ls
+    WHERE s.tenant_id = $1
+      AND s.turn_open = true
+      AND ls.payload ->> 'provider_id' = $2::text
+      AND ($3::uuid IS NULL OR s.actor_id <> $3::uuid)
+) AS in_use
+`
+
+type HasActiveSessionUsingProviderParams struct {
+	TenantID       uuid.UUID
+	ProviderID     string
+	ExcludeActorID *uuid.UUID
+}
+
+func (q *Queries) HasActiveSessionUsingProvider(ctx context.Context, db DBTX, arg HasActiveSessionUsingProviderParams) (bool, error) {
+	row := db.QueryRow(ctx, hasActiveSessionUsingProvider, arg.TenantID, arg.ProviderID, arg.ExcludeActorID)
+	var in_use bool
+	err := row.Scan(&in_use)
+	return in_use, err
+}
+
 const listProvidersAscSeek = `-- name: ListProvidersAscSeek :many
 SELECT
     id,
     tenant_id,
+    owner_scope,
+    owner_user_id,
     display_name,
     protocol,
     config_json,
@@ -283,24 +378,28 @@ SELECT
 FROM public.llm_providers
 WHERE tenant_id = $1
   AND ($2::text = '' OR protocol = $2::text)
-  AND ($3::boolean IS NULL OR enabled = $3::boolean)
-  AND (created_at, id) > ($4::timestamptz, $5::uuid)
+  AND ($3::text = '' OR owner_scope = $3::text)
+  AND ($4::boolean IS NULL OR enabled = $4::boolean)
+  AND (created_at, id) > ($5::timestamptz, $6::uuid)
 ORDER BY created_at ASC, id ASC
-LIMIT $6
+LIMIT $7
 `
 
 type ListProvidersAscSeekParams struct {
-	TenantID  uuid.UUID
-	Protocol  string
-	Enabled   *bool
-	CursorTs  time.Time
-	CursorID  uuid.UUID
-	PageLimit int32
+	TenantID   uuid.UUID
+	Protocol   string
+	OwnerScope string
+	Enabled    *bool
+	CursorTs   time.Time
+	CursorID   uuid.UUID
+	PageLimit  int32
 }
 
 type ListProvidersAscSeekRow struct {
 	ID          uuid.UUID
 	TenantID    uuid.UUID
+	OwnerScope  string
+	OwnerUserID *uuid.UUID
 	DisplayName string
 	Protocol    string
 	ConfigJson  []byte
@@ -316,6 +415,7 @@ func (q *Queries) ListProvidersAscSeek(ctx context.Context, db DBTX, arg ListPro
 	rows, err := db.Query(ctx, listProvidersAscSeek,
 		arg.TenantID,
 		arg.Protocol,
+		arg.OwnerScope,
 		arg.Enabled,
 		arg.CursorTs,
 		arg.CursorID,
@@ -331,6 +431,8 @@ func (q *Queries) ListProvidersAscSeek(ctx context.Context, db DBTX, arg ListPro
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
+			&i.OwnerScope,
+			&i.OwnerUserID,
 			&i.DisplayName,
 			&i.Protocol,
 			&i.ConfigJson,
@@ -355,6 +457,8 @@ const listProvidersDescSeek = `-- name: ListProvidersDescSeek :many
 SELECT
     id,
     tenant_id,
+    owner_scope,
+    owner_user_id,
     display_name,
     protocol,
     config_json,
@@ -367,24 +471,28 @@ SELECT
 FROM public.llm_providers
 WHERE tenant_id = $1
   AND ($2::text = '' OR protocol = $2::text)
-  AND ($3::boolean IS NULL OR enabled = $3::boolean)
-  AND (created_at, id) < ($4::timestamptz, $5::uuid)
+  AND ($3::text = '' OR owner_scope = $3::text)
+  AND ($4::boolean IS NULL OR enabled = $4::boolean)
+  AND (created_at, id) < ($5::timestamptz, $6::uuid)
 ORDER BY created_at DESC, id DESC
-LIMIT $6
+LIMIT $7
 `
 
 type ListProvidersDescSeekParams struct {
-	TenantID  uuid.UUID
-	Protocol  string
-	Enabled   *bool
-	CursorTs  time.Time
-	CursorID  uuid.UUID
-	PageLimit int32
+	TenantID   uuid.UUID
+	Protocol   string
+	OwnerScope string
+	Enabled    *bool
+	CursorTs   time.Time
+	CursorID   uuid.UUID
+	PageLimit  int32
 }
 
 type ListProvidersDescSeekRow struct {
 	ID          uuid.UUID
 	TenantID    uuid.UUID
+	OwnerScope  string
+	OwnerUserID *uuid.UUID
 	DisplayName string
 	Protocol    string
 	ConfigJson  []byte
@@ -400,6 +508,7 @@ func (q *Queries) ListProvidersDescSeek(ctx context.Context, db DBTX, arg ListPr
 	rows, err := db.Query(ctx, listProvidersDescSeek,
 		arg.TenantID,
 		arg.Protocol,
+		arg.OwnerScope,
 		arg.Enabled,
 		arg.CursorTs,
 		arg.CursorID,
@@ -415,6 +524,8 @@ func (q *Queries) ListProvidersDescSeek(ctx context.Context, db DBTX, arg ListPr
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
+			&i.OwnerScope,
+			&i.OwnerUserID,
 			&i.DisplayName,
 			&i.Protocol,
 			&i.ConfigJson,
@@ -439,6 +550,8 @@ const listProvidersFirst = `-- name: ListProvidersFirst :many
 SELECT
     id,
     tenant_id,
+    owner_scope,
+    owner_user_id,
     display_name,
     protocol,
     config_json,
@@ -451,21 +564,25 @@ SELECT
 FROM public.llm_providers
 WHERE tenant_id = $1
   AND ($2::text = '' OR protocol = $2::text)
-  AND ($3::boolean IS NULL OR enabled = $3::boolean)
+  AND ($3::text = '' OR owner_scope = $3::text)
+  AND ($4::boolean IS NULL OR enabled = $4::boolean)
 ORDER BY created_at DESC, id DESC
-LIMIT $4
+LIMIT $5
 `
 
 type ListProvidersFirstParams struct {
-	TenantID  uuid.UUID
-	Protocol  string
-	Enabled   *bool
-	PageLimit int32
+	TenantID   uuid.UUID
+	Protocol   string
+	OwnerScope string
+	Enabled    *bool
+	PageLimit  int32
 }
 
 type ListProvidersFirstRow struct {
 	ID          uuid.UUID
 	TenantID    uuid.UUID
+	OwnerScope  string
+	OwnerUserID *uuid.UUID
 	DisplayName string
 	Protocol    string
 	ConfigJson  []byte
@@ -481,6 +598,7 @@ func (q *Queries) ListProvidersFirst(ctx context.Context, db DBTX, arg ListProvi
 	rows, err := db.Query(ctx, listProvidersFirst,
 		arg.TenantID,
 		arg.Protocol,
+		arg.OwnerScope,
 		arg.Enabled,
 		arg.PageLimit,
 	)
@@ -494,6 +612,8 @@ func (q *Queries) ListProvidersFirst(ctx context.Context, db DBTX, arg ListProvi
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
+			&i.OwnerScope,
+			&i.OwnerUserID,
 			&i.DisplayName,
 			&i.Protocol,
 			&i.ConfigJson,
@@ -539,6 +659,133 @@ func (q *Queries) LockProviderVersion(ctx context.Context, db DBTX, arg LockProv
 	return i, err
 }
 
+const sumProviderUsage = `-- name: SumProviderUsage :one
+SELECT
+    count(*)::bigint AS request_count,
+    COALESCE(sum((c.payload ->> 'input_tokens')::bigint), 0)::bigint AS input_tokens,
+    COALESCE(sum((c.payload ->> 'output_tokens')::bigint), 0)::bigint AS output_tokens,
+    COALESCE(sum((c.payload ->> 'cached_tokens')::bigint), 0)::bigint AS cached_tokens,
+    COALESCE(sum((c.payload ->> 'cache_creation_tokens')::bigint), 0)::bigint AS cache_creation_tokens,
+    COALESCE(sum((c.payload ->> 'reasoning_tokens')::bigint), 0)::bigint AS reasoning_tokens,
+    COALESCE(sum((c.payload ->> 'total_tokens')::bigint), 0)::bigint AS total_tokens,
+    COALESCE(max(c.created_at), '0001-01-01T00:00:00Z'::timestamptz)::timestamptz AS last_used_at
+FROM public.agent_session_commits AS c
+JOIN public.agent_sessions AS s
+  ON s.tenant_id = c.tenant_id
+ AND s.id = c.agent_session_id
+WHERE c.tenant_id = $1
+  AND c.commit_type = 'Log.ProviderRequest'
+  AND c.payload ->> 'provider_id' = $2::text
+  AND ($3::uuid IS NULL OR s.actor_id = $3::uuid)
+`
+
+type SumProviderUsageParams struct {
+	TenantID    uuid.UUID
+	ProviderID  string
+	OwnerUserID *uuid.UUID
+}
+
+type SumProviderUsageRow struct {
+	RequestCount        int64
+	InputTokens         int64
+	OutputTokens        int64
+	CachedTokens        int64
+	CacheCreationTokens int64
+	ReasoningTokens     int64
+	TotalTokens         int64
+	LastUsedAt          time.Time
+}
+
+func (q *Queries) SumProviderUsage(ctx context.Context, db DBTX, arg SumProviderUsageParams) (SumProviderUsageRow, error) {
+	row := db.QueryRow(ctx, sumProviderUsage, arg.TenantID, arg.ProviderID, arg.OwnerUserID)
+	var i SumProviderUsageRow
+	err := row.Scan(
+		&i.RequestCount,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.CachedTokens,
+		&i.CacheCreationTokens,
+		&i.ReasoningTokens,
+		&i.TotalTokens,
+		&i.LastUsedAt,
+	)
+	return i, err
+}
+
+const transferProviderScope = `-- name: TransferProviderScope :one
+UPDATE public.llm_providers
+SET owner_scope = $3,
+    owner_user_id = $4,
+    updated_at = $5
+WHERE tenant_id = $1
+  AND id = $2
+RETURNING
+    id,
+    tenant_id,
+    owner_scope,
+    owner_user_id,
+    display_name,
+    protocol,
+    config_json,
+    models_json,
+    auth_mode,
+    secret_hint,
+    enabled,
+    created_at,
+    updated_at
+`
+
+type TransferProviderScopeParams struct {
+	TenantID    uuid.UUID
+	ID          uuid.UUID
+	OwnerScope  string
+	OwnerUserID *uuid.UUID
+	UpdatedAt   time.Time
+}
+
+type TransferProviderScopeRow struct {
+	ID          uuid.UUID
+	TenantID    uuid.UUID
+	OwnerScope  string
+	OwnerUserID *uuid.UUID
+	DisplayName string
+	Protocol    string
+	ConfigJson  []byte
+	ModelsJson  []byte
+	AuthMode    string
+	SecretHint  string
+	Enabled     bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+func (q *Queries) TransferProviderScope(ctx context.Context, db DBTX, arg TransferProviderScopeParams) (TransferProviderScopeRow, error) {
+	row := db.QueryRow(ctx, transferProviderScope,
+		arg.TenantID,
+		arg.ID,
+		arg.OwnerScope,
+		arg.OwnerUserID,
+		arg.UpdatedAt,
+	)
+	var i TransferProviderScopeRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.OwnerScope,
+		&i.OwnerUserID,
+		&i.DisplayName,
+		&i.Protocol,
+		&i.ConfigJson,
+		&i.ModelsJson,
+		&i.AuthMode,
+		&i.SecretHint,
+		&i.Enabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateProvider = `-- name: UpdateProvider :one
 UPDATE public.llm_providers
 SET display_name = $3,
@@ -554,6 +801,8 @@ WHERE tenant_id = $1
 RETURNING
     id,
     tenant_id,
+    owner_scope,
+    owner_user_id,
     display_name,
     protocol,
     config_json,
@@ -581,6 +830,8 @@ type UpdateProviderParams struct {
 type UpdateProviderRow struct {
 	ID          uuid.UUID
 	TenantID    uuid.UUID
+	OwnerScope  string
+	OwnerUserID *uuid.UUID
 	DisplayName string
 	Protocol    string
 	ConfigJson  []byte
@@ -609,6 +860,8 @@ func (q *Queries) UpdateProvider(ctx context.Context, db DBTX, arg UpdateProvide
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
+		&i.OwnerScope,
+		&i.OwnerUserID,
 		&i.DisplayName,
 		&i.Protocol,
 		&i.ConfigJson,

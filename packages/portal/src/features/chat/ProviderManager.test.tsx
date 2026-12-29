@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf';
-import { AuthMode, LlmProviderService, ProviderTransport } from '@memoh/api-sdk';
+import { AcpUsageStatus, AuthMode, LlmProviderService, OwnerScope, ProviderTransport } from '@memoh/api-sdk';
 import { QueryClient } from '@tanstack/react-query';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -227,4 +227,34 @@ it('renders ACP provider controls and invokes probeAcpProvider', async () => {
   expect(screen.getByText('claude')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: m.chat_provider_acpProbe() }));
   await waitFor(() => expect(probeAcp).toHaveBeenCalledWith({ providerId: 'acp-prov' }, expect.anything()));
+
+  const transfer = vi.spyOn(providerClient, 'transferProviderScope').mockResolvedValue(
+    create(methods.transferProviderScope.output, {
+      provider: { ...acpProvider, ownerScope: OwnerScope.USER },
+      changed: true,
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: m.chat_provider_transferToPersonal() }));
+  await waitFor(() =>
+    expect(transfer).toHaveBeenCalledWith({ providerId: 'acp-prov', targetScope: OwnerScope.USER }, expect.anything()),
+  );
+
+  const usageSpy = vi.spyOn(providerClient, 'getAcpClientUsage').mockResolvedValue(
+    create(methods.getAcpClientUsage.output, {
+      usage: {
+        providerId: 'acp-prov',
+        status: AcpUsageStatus.AVAILABLE,
+        fromCache: false,
+        requestCount: 3n,
+        inputTokens: 1200n,
+        outputTokens: 300n,
+        totalTokens: 1500n,
+      },
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: m.chat_provider_acpUsage() }));
+  await waitFor(() =>
+    expect(usageSpy).toHaveBeenCalledWith({ providerId: 'acp-prov', cached: false }, expect.anything()),
+  );
+  expect(await screen.findByText('1500')).toBeTruthy();
 });

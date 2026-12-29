@@ -35,6 +35,31 @@ enum ProviderTransport {
   PROVIDER_TRANSPORT_DEVICE_ACP = 2;
 }
 
+// OwnerScope identifies whether a provider belongs to the tenant or to one member.
+enum OwnerScope {
+  OWNER_SCOPE_UNSPECIFIED = 0;
+  OWNER_SCOPE_TENANT = 1;
+  OWNER_SCOPE_USER = 2;
+}
+
+// AcpProbeHealth reports the outcome of the most recent ACP client probe.
+enum AcpProbeHealth {
+  ACP_PROBE_HEALTH_UNSPECIFIED = 0;
+  ACP_PROBE_HEALTH_UNKNOWN = 1;
+  ACP_PROBE_HEALTH_HEALTHY = 2;
+  ACP_PROBE_HEALTH_FAILED = 3;
+  ACP_PROBE_HEALTH_OFFLINE = 4;
+}
+
+// AcpUsageStatus classifies the current state of an ACP client usage snapshot.
+enum AcpUsageStatus {
+  ACP_USAGE_STATUS_UNSPECIFIED = 0;
+  ACP_USAGE_STATUS_IDLE = 1;
+  ACP_USAGE_STATUS_AVAILABLE = 2;
+  ACP_USAGE_STATUS_UNAVAILABLE = 3;
+  ACP_USAGE_STATUS_FAILED = 4;
+}
+
 // CompactionStrategyMode controls automatic local compaction. Manual compaction remains available.
 enum CompactionStrategyMode {
   reserved 2, 3;
@@ -110,6 +135,26 @@ message AcpConfigOption {
   string category = 3;
   string current_value = 4;
   repeated AcpConfigChoice choices = 5;
+  string type = 6;
+}
+
+// AcpProbedCapabilities records handshake capabilities advertised by the ACP peer during probing.
+message AcpProbedCapabilities {
+  int32 protocol_version = 1;
+  bool supports_load_session = 2;
+  bool supports_resume_session = 3;
+  bool supports_system_prompt_append = 4;
+  bool supports_compact = 5;
+  repeated string available_commands = 6;
+}
+
+// AcpProbeStatus records the most recent ACP probe outcome and latency.
+message AcpProbeStatus {
+  AcpProbeHealth status = 1;
+  google.protobuf.Timestamp probed_at = 2;
+  int64 latency_ms = 3;
+  string message = 4;
+  string working_directory = 5;
 }
 
 // AcpProviderConfig holds non-secret launch configuration for a device-bound external ACP agent.
@@ -119,6 +164,57 @@ message AcpProviderConfig {
   repeated string args = 3;
   map<string, string> default_config_overrides = 4;
   repeated AcpConfigOption cached_config_options = 5;
+  AcpProbedCapabilities probed_capabilities = 6;
+  AcpProbeStatus last_probe = 7;
+  // Runtime-enriched workspace display name when available.
+  string environment_name = 8;
+  // Runtime-enriched workspace online status when available.
+  optional bool environment_online = 9;
+}
+
+// AcpEnvironment describes one workspace eligible to host external ACP agents.
+message AcpEnvironment {
+  string workspace_id = 1;
+  string name = 2;
+  bool online = 3;
+  bool supports_acp = 4;
+}
+
+// AcpQuotaBucket reports remaining quota for one model or window reported by an ACP client.
+message AcpQuotaBucket {
+  string id = 1;
+  string name = 2;
+  string window = 3;
+  optional double remaining_fraction = 4;
+  optional int64 remaining_amount = 5;
+  google.protobuf.Timestamp resets_at = 6;
+}
+
+// AcpQuotaGroup groups related quota buckets for display.
+message AcpQuotaGroup {
+  string name = 1;
+  string description = 2;
+  repeated AcpQuotaBucket buckets = 3;
+}
+
+// AcpClientUsage reports aggregated session usage and cached quota metadata for an ACP provider.
+message AcpClientUsage {
+  string provider_id = 1;
+  AcpUsageStatus status = 2;
+  bool from_cache = 3;
+  google.protobuf.Timestamp fetched_at = 4;
+  string unavailable_reason = 5;
+  string message = 6;
+  string description = 7;
+  int64 request_count = 8;
+  int64 input_tokens = 9;
+  int64 output_tokens = 10;
+  int64 cached_tokens = 11;
+  int64 cache_creation_tokens = 12;
+  int64 reasoning_tokens = 13;
+  int64 total_tokens = 14;
+  google.protobuf.Timestamp last_used_at = 15;
+  repeated AcpQuotaGroup quota_groups = 16;
 }
 
 // ModelEffort lists reasoning levels in catalog order and the model's default.
@@ -185,4 +281,9 @@ message LlmProvider {
   ProviderCapabilities capabilities = 16;
   // True for HTTP providers with an authoritative catalog, even when models is empty.
   bool has_model_catalog = 24;
+  OwnerScope owner_scope = 25;
+  // Owning member UUID when owner_scope is OWNER_SCOPE_USER. Empty for tenant-scoped providers.
+  string owner_user_id = 26;
+  // True when the caller can read and select this provider but cannot modify it.
+  bool read_only = 27;
 }

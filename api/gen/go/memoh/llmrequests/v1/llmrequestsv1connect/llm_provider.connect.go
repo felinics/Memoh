@@ -51,6 +51,15 @@ const (
 	// LlmProviderServiceProbeAcpProviderProcedure is the procedure name of the LlmProviderService's
 	// ProbeAcpProvider RPC.
 	LlmProviderServiceProbeAcpProviderProcedure = "/memoh.llmrequests.v1.LlmProviderService/ProbeAcpProvider"
+	// LlmProviderServiceListAcpEnvironmentsProcedure is the procedure name of the LlmProviderService's
+	// ListAcpEnvironments RPC.
+	LlmProviderServiceListAcpEnvironmentsProcedure = "/memoh.llmrequests.v1.LlmProviderService/ListAcpEnvironments"
+	// LlmProviderServiceTransferProviderScopeProcedure is the procedure name of the
+	// LlmProviderService's TransferProviderScope RPC.
+	LlmProviderServiceTransferProviderScopeProcedure = "/memoh.llmrequests.v1.LlmProviderService/TransferProviderScope"
+	// LlmProviderServiceGetAcpClientUsageProcedure is the procedure name of the LlmProviderService's
+	// GetAcpClientUsage RPC.
+	LlmProviderServiceGetAcpClientUsageProcedure = "/memoh.llmrequests.v1.LlmProviderService/GetAcpClientUsage"
 )
 
 var (
@@ -120,6 +129,28 @@ var (
 			Procedure:  LlmProviderServiceProbeAcpProviderProcedure,
 		}
 	})
+	llmProviderServiceListAcpEnvironmentsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_llmrequests_v1_llm_provider_proto.Services().ByName("LlmProviderService").Methods().ByName("ListAcpEnvironments"),
+			Procedure:        LlmProviderServiceListAcpEnvironmentsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	llmProviderServiceTransferProviderScopeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_llmrequests_v1_llm_provider_proto.Services().ByName("LlmProviderService").Methods().ByName("TransferProviderScope"),
+			Procedure:  LlmProviderServiceTransferProviderScopeProcedure,
+		}
+	})
+	llmProviderServiceGetAcpClientUsageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_llmrequests_v1_llm_provider_proto.Services().ByName("LlmProviderService").Methods().ByName("GetAcpClientUsage"),
+			Procedure:  LlmProviderServiceGetAcpClientUsageProcedure,
+		}
+	})
 )
 
 // LlmProviderServiceClient is a client for the memoh.llmrequests.v1.LlmProviderService service.
@@ -144,6 +175,12 @@ type LlmProviderServiceClient interface {
 	RefreshModelCatalog(context.Context, *v1.RefreshModelCatalogRequest) (*v1.RefreshModelCatalogResponse, error)
 	// ProbeAcpProvider connects to the bound workspace daemon, runs an ACP initialize/session probe, and caches discovered config options.
 	ProbeAcpProvider(context.Context, *v1.ProbeAcpProviderRequest) (*v1.ProbeAcpProviderResponse, error)
+	// ListAcpEnvironments lists workspaces visible to the caller that can host ACP clients.
+	ListAcpEnvironments(context.Context, *v1.ListAcpEnvironmentsRequest) (*v1.ListAcpEnvironmentsResponse, error)
+	// TransferProviderScope migrates a provider between personal user ownership and team tenant ownership.
+	TransferProviderScope(context.Context, *v1.TransferProviderScopeRequest) (*v1.TransferProviderScopeResponse, error)
+	// GetAcpClientUsage returns cached or refreshed usage statistics for an ACP provider.
+	GetAcpClientUsage(context.Context, *v1.GetAcpClientUsageRequest) (*v1.GetAcpClientUsageResponse, error)
 }
 
 // NewLlmProviderServiceClient constructs a client for the memoh.llmrequests.v1.LlmProviderService
@@ -175,6 +212,12 @@ type LlmProviderServiceHandler interface {
 	RefreshModelCatalog(context.Context, *v1.RefreshModelCatalogRequest) (*v1.RefreshModelCatalogResponse, error)
 	// ProbeAcpProvider connects to the bound workspace daemon, runs an ACP initialize/session probe, and caches discovered config options.
 	ProbeAcpProvider(context.Context, *v1.ProbeAcpProviderRequest) (*v1.ProbeAcpProviderResponse, error)
+	// ListAcpEnvironments lists workspaces visible to the caller that can host ACP clients.
+	ListAcpEnvironments(context.Context, *v1.ListAcpEnvironmentsRequest) (*v1.ListAcpEnvironmentsResponse, error)
+	// TransferProviderScope migrates a provider between personal user ownership and team tenant ownership.
+	TransferProviderScope(context.Context, *v1.TransferProviderScopeRequest) (*v1.TransferProviderScopeResponse, error)
+	// GetAcpClientUsage returns cached or refreshed usage statistics for an ACP provider.
+	GetAcpClientUsage(context.Context, *v1.GetAcpClientUsageRequest) (*v1.GetAcpClientUsageResponse, error)
 }
 
 // RegisterLlmProviderServiceHandler registers svc as the memoh.llmrequests.v1.LlmProviderService
@@ -191,6 +234,9 @@ func RegisterLlmProviderServiceHandler(server *connect.Server, svc LlmProviderSe
 		connect.Method{Spec: llmProviderServiceProbeProviderSpec(), Handler: adapter.probeProvider},
 		connect.Method{Spec: llmProviderServiceRefreshModelCatalogSpec(), Handler: adapter.refreshModelCatalog},
 		connect.Method{Spec: llmProviderServiceProbeAcpProviderSpec(), Handler: adapter.probeAcpProvider},
+		connect.Method{Spec: llmProviderServiceListAcpEnvironmentsSpec(), Handler: adapter.listAcpEnvironments},
+		connect.Method{Spec: llmProviderServiceTransferProviderScopeSpec(), Handler: adapter.transferProviderScope},
+		connect.Method{Spec: llmProviderServiceGetAcpClientUsageSpec(), Handler: adapter.getAcpClientUsage},
 	)
 }
 
@@ -231,6 +277,18 @@ func (UnimplementedLlmProviderServiceHandler) RefreshModelCatalog(context.Contex
 
 func (UnimplementedLlmProviderServiceHandler) ProbeAcpProvider(context.Context, *v1.ProbeAcpProviderRequest) (*v1.ProbeAcpProviderResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.llmrequests.v1.LlmProviderService.ProbeAcpProvider is not implemented")
+}
+
+func (UnimplementedLlmProviderServiceHandler) ListAcpEnvironments(context.Context, *v1.ListAcpEnvironmentsRequest) (*v1.ListAcpEnvironmentsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.llmrequests.v1.LlmProviderService.ListAcpEnvironments is not implemented")
+}
+
+func (UnimplementedLlmProviderServiceHandler) TransferProviderScope(context.Context, *v1.TransferProviderScopeRequest) (*v1.TransferProviderScopeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.llmrequests.v1.LlmProviderService.TransferProviderScope is not implemented")
+}
+
+func (UnimplementedLlmProviderServiceHandler) GetAcpClientUsage(context.Context, *v1.GetAcpClientUsageRequest) (*v1.GetAcpClientUsageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.llmrequests.v1.LlmProviderService.GetAcpClientUsage is not implemented")
 }
 
 type llmProviderServiceClient struct {
@@ -304,6 +362,30 @@ func (c *llmProviderServiceClient) RefreshModelCatalog(ctx context.Context, req 
 func (c *llmProviderServiceClient) ProbeAcpProvider(ctx context.Context, req *v1.ProbeAcpProviderRequest) (*v1.ProbeAcpProviderResponse, error) {
 	var res v1.ProbeAcpProviderResponse
 	if err := c.client.CallUnary(ctx, llmProviderServiceProbeAcpProviderSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *llmProviderServiceClient) ListAcpEnvironments(ctx context.Context, req *v1.ListAcpEnvironmentsRequest) (*v1.ListAcpEnvironmentsResponse, error) {
+	var res v1.ListAcpEnvironmentsResponse
+	if err := c.client.CallUnary(ctx, llmProviderServiceListAcpEnvironmentsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *llmProviderServiceClient) TransferProviderScope(ctx context.Context, req *v1.TransferProviderScopeRequest) (*v1.TransferProviderScopeResponse, error) {
+	var res v1.TransferProviderScopeResponse
+	if err := c.client.CallUnary(ctx, llmProviderServiceTransferProviderScopeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *llmProviderServiceClient) GetAcpClientUsage(ctx context.Context, req *v1.GetAcpClientUsageRequest) (*v1.GetAcpClientUsageResponse, error) {
+	var res v1.GetAcpClientUsageResponse
+	if err := c.client.CallUnary(ctx, llmProviderServiceGetAcpClientUsageSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -413,6 +495,42 @@ func (h llmProviderServiceHandler) probeAcpProvider(ctx context.Context, _ conne
 		return err
 	}
 	res, err := h.svc.ProbeAcpProvider(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h llmProviderServiceHandler) listAcpEnvironments(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListAcpEnvironmentsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListAcpEnvironments(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h llmProviderServiceHandler) transferProviderScope(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TransferProviderScopeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.TransferProviderScope(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h llmProviderServiceHandler) getAcpClientUsage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetAcpClientUsageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetAcpClientUsage(ctx, &req)
 	if err != nil {
 		return err
 	}

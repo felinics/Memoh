@@ -26,6 +26,8 @@ message CreateProviderRequest {
   AuthMode auth_mode = 9;
   // An empty list supplies no initial catalog.
   repeated ModelSpec models = 10;
+  // Defaults to OWNER_SCOPE_TENANT when unspecified.
+  OwnerScope owner_scope = 17;
 }
 
 // CreateProviderResponse returns the persisted LLM provider without exposing secret material.
@@ -49,6 +51,8 @@ message ListProvidersRequest {
   int32 page_size = 3;
   string page_token = 4;
   Protocol protocol = 5;
+  // Optional ownership scope filter (tenant or user). Unspecified returns all visible providers.
+  OwnerScope owner_scope = 6;
 }
 
 // ListProvidersResponse returns a page of tenant-scoped LLM providers.
@@ -167,6 +171,45 @@ message ProbeAcpProviderResponse {
   LlmProvider provider = 1;
 }
 
+// ListAcpEnvironmentsRequest lists workspaces visible to the caller that can host ACP clients.
+message ListAcpEnvironmentsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+// ListAcpEnvironmentsResponse returns workspaces eligible for ACP client binding.
+message ListAcpEnvironmentsResponse {
+  repeated AcpEnvironment items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+
+// TransferProviderScopeRequest migrates a provider between personal user scope and team tenant scope.
+message TransferProviderScopeRequest {
+  string provider_id = 1;
+  OwnerScope target_scope = 2;
+}
+
+// TransferProviderScopeResponse returns the updated provider and whether ownership changed.
+message TransferProviderScopeResponse {
+  LlmProvider provider = 1;
+  bool changed = 2;
+}
+
+// GetAcpClientUsageRequest reads cached or refreshed usage statistics for an ACP provider.
+message GetAcpClientUsageRequest {
+  string provider_id = 1;
+  // When true, returns the cached usage snapshot without triggering a refresh.
+  bool cached = 2;
+  // Optional cache freshness threshold in seconds. Mutually exclusive with cached=true.
+  optional int64 max_age_seconds = 3;
+}
+
+// GetAcpClientUsageResponse returns aggregated session telemetry and cached quota status for an ACP client.
+message GetAcpClientUsageResponse {
+  AcpClientUsage usage = 1;
+}
+
 // LlmProviderService manages tenant-scoped LLM provider configurations and connectivity probes.
 service LlmProviderService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
@@ -263,6 +306,37 @@ service LlmProviderService {
       scope: AUTH_SCOPE_TENANT
       allow_machine: true
       permission: "llmrequests:providers:write"
+    };
+  }
+
+  // ListAcpEnvironments lists workspaces visible to the caller that can host ACP clients.
+  rpc ListAcpEnvironments(ListAcpEnvironmentsRequest) returns (ListAcpEnvironmentsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:read"
+    };
+  }
+
+  // TransferProviderScope migrates a provider between personal user ownership and team tenant ownership.
+  rpc TransferProviderScope(TransferProviderScopeRequest) returns (TransferProviderScopeResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:write"
+    };
+  }
+
+  // GetAcpClientUsage returns cached or refreshed usage statistics for an ACP provider.
+  rpc GetAcpClientUsage(GetAcpClientUsageRequest) returns (GetAcpClientUsageResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:read"
     };
   }
 }

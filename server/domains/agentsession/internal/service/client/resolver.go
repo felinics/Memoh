@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -82,7 +83,7 @@ func (s *Service) storedACPEnvironment(ctx context.Context, tenantID uuid.UUID, 
 		return "", apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "LLM provider persistence is not configured")
 	}
 	var rec store.ProviderView
-	err := db.SingleTenantRead(ctx, s.tenantTx, tenantID, func(txCtx context.Context, reader db.Reader) error {
+	err := db.SingleTenantActorRead(ctx, s.tenantTx, tenantID, shared.ProviderActorFromContext(ctx), func(txCtx context.Context, reader db.Reader) error {
 		var loadErr error
 		rec, loadErr = s.store.GetProvider(txCtx, reader, tenantID, id)
 		return loadErr
@@ -120,7 +121,7 @@ func (s *Service) resolveStoredTarget(ctx context.Context, tenantID uuid.UUID, p
 
 func (s *Service) loadProviderRecord(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (store.ProviderRecord, error) {
 	var rec store.ProviderRecord
-	err := db.SingleTenantRead(ctx, s.tenantTx, tenantID, func(txCtx context.Context, reader db.Reader) error {
+	err := db.SingleTenantActorRead(ctx, s.tenantTx, tenantID, shared.ProviderActorFromContext(ctx), func(txCtx context.Context, reader db.Reader) error {
 		var loadErr error
 		rec, loadErr = s.store.GetProviderForResolution(txCtx, reader, tenantID, providerID)
 		return loadErr

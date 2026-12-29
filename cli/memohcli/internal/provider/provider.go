@@ -42,6 +42,8 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 			clikit.OptionalArgs("provider_id"), clikit.Require("provider_id"), readOnlyAuth),
 		clikit.Unary("test", "Probe connectivity and model health for a provider", client, llmrequestsv1connect.LlmProviderServiceClient.ProbeProvider,
 			clikit.OptionalArgs("provider_id"), clikit.Require("provider_id"), writeAuth),
+		clikit.Unary("transfer-scope", "Transfer provider ownership between user and tenant scope", client, llmrequestsv1connect.LlmProviderServiceClient.TransferProviderScope,
+			clikit.OptionalArgs("provider_id"), clikit.Require("provider_id", "target_scope"), writeAuth),
 		clikit.Unary("delete", "Delete an LLM provider", client, llmrequestsv1connect.LlmProviderServiceClient.DeleteProvider,
 			clikit.OptionalArgs("provider_id"), clikit.Require("provider_id"), destructiveAuth),
 		modelsCmd,

@@ -172,9 +172,9 @@ func managedToolCredential(ctx context.Context, caller op.ManagedAskCaller, path
 	}
 	permission := workspace.PermTool
 	switch path {
-	case managedProviderList, managedProviderGet, managedProviderModels, managedACPClientList:
+	case managedProviderList, managedProviderGet, managedProviderModels, managedACPEnvs, managedACPClientList, managedACPClientUsage:
 		permission = public.PermProvidersRead
-	case managedProbe, managedACPClientAdd, managedACPClientProbe, managedACPClientDelete:
+	case managedProbe, managedACPClientAdd, managedACPClientProbe, managedACPClientDelete, managedACPClientTransferScope:
 		permission = public.PermProvidersWrite
 	}
 	return ac.Permissions[0] == permission && ac.CredentialID == "tool:"+caller.ExecutionID &&
@@ -381,9 +381,17 @@ func managedAction(req op.ManagedRequest, attachments []op.Attachment) (op.Comma
 		return &op.InputCommand{
 			Text: req.Message, ProviderID: provider, Model: req.Model,
 			ReasoningEffort: (*llm.ReasoningEffort)(req.ReasoningEffort), ServiceTier: tier,
+			ACPConfigOverrides: req.ACPConfigOverrides,
 		}, nil
 	}
-	config := &op.ConfigCommand{ProviderID: provider, Model: req.Model, ServiceTier: tier, Resume: *req.Resume}
+	config := &op.ConfigCommand{
+		ProviderID:                provider,
+		Model:                     req.Model,
+		ServiceTier:               tier,
+		Resume:                    *req.Resume,
+		ACPConfigOverrides:        req.ACPConfigOverrides,
+		ReplaceACPConfigOverrides: req.ReplaceACPConfigOverrides,
+	}
 	if req.ReasoningEffort != nil {
 		config.ReasoningEffort = llm.ReasoningEffort(*req.ReasoningEffort)
 	}

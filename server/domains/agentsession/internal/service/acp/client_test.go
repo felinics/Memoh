@@ -348,3 +348,78 @@ func TestACPClientCompactCapabilityAndEmptyStopReason(t *testing.T) {
 		t.Fatalf("Prompt with missing stopReason = (%+v, %v), want empty StopReason", res, err)
 	}
 }
+
+func TestProbeDetailedCapturesCapabilitiesAndOptionTypes(t *testing.T) {
+	t.Parallel()
+	sess := newFakeACPSession(func(req map[string]any, emit func(any)) {
+		id := req["id"]
+		switch req["method"] {
+		case "initialize":
+			emit(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"result": map[string]any{
+					"protocolVersion": 1,
+					"agentCapabilities": map[string]any{
+						"loadSession": true,
+						"sessionCapabilities": map[string]any{
+							"resume":       true,
+							"systemPrompt": map[string]any{"modes": []any{"append"}},
+						},
+					},
+				},
+			})
+		case "session/new":
+			emit(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"result": map[string]any{
+					"sessionId":         "ext_probe_1",
+					"availableCommands": []any{map[string]any{"name": "/compact"}, map[string]any{"name": "/help"}},
+					"configOptions": []any{
+						map[string]any{
+							"id":           "model",
+							"name":         "Model",
+							"category":     "model",
+							"currentValue": "claude-sonnet-4-5",
+							"options": []any{
+								map[string]any{"value": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5"},
+							},
+						},
+						map[string]any{
+							"id":           "thought_level",
+							"name":         "Thinking",
+							"category":     "reasoning",
+							"type":         "select",
+							"currentValue": "medium",
+							"options": []any{
+								map[string]any{"value": "low", "name": "Low"},
+								map[string]any{"value": "medium", "name": "Medium"},
+								map[string]any{"value": "high", "name": "High"},
+							},
+						},
+					},
+				},
+			})
+		case "session/close":
+			emit(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+		}
+	})
+	details, err := acp.ProbeDetailed(t.Context(), sess, ".")
+	if err != nil {
+		t.Fatalf("ProbeDetailed: %v", err)
+	}
+	if details.Capabilities.ProtocolVersion != 1 ||
+		!details.Capabilities.SupportsLoadSession ||
+		!details.Capabilities.SupportsResumeSession ||
+		!details.Capabilities.SupportsSystemPromptAppend ||
+		!details.Capabilities.SupportsCompact {
+		t.Fatalf("unexpected capabilities: %+v", details.Capabilities)
+	}
+	if len(details.Capabilities.AvailableCommands) != 2 {
+		t.Fatalf("available commands = %v, want 2 entries", details.Capabilities.AvailableCommands)
+	}
+	if len(details.Options) != 2 || details.Options[0].Type != "select" || details.Options[1].ID != "thought_level" || len(details.Options[1].Choices) != 3 {
+		t.Fatalf("unexpected probed options: %+v", details.Options)
+	}
+}

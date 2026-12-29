@@ -136,7 +136,12 @@ export type ConversationView = WindowData &
   Partial<
     Pick<
       ObservedSettings,
-      'reasoningEffort' | 'serviceTier' | 'thinkingBudgetTokens' | 'workspaceId' | 'workingDirectory'
+      | 'reasoningEffort'
+      | 'serviceTier'
+      | 'thinkingBudgetTokens'
+      | 'workspaceId'
+      | 'workingDirectory'
+      | 'acpConfigOverrides'
     >
   >;
 type Conversation = ConversationView | null;
@@ -169,6 +174,7 @@ function project(
     thinkingBudgetTokens: settings?.thinkingBudgetTokens,
     workspaceId: settings?.workspaceId ?? '',
     workingDirectory: settings?.workingDirectory ?? '',
+    acpConfigOverrides: settings?.acpConfigOverrides,
     // A terminal outcome already has its own row. Only show an independent error here.
     errorCode:
       !state.turnOpen && (outcome === ChatOutcome.UNSPECIFIED || errorCode === 'operation_failed') ? errorCode : '',

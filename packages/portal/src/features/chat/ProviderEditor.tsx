@@ -24,6 +24,7 @@ import {
   providerDefaults,
   saveProvider,
   supportsChat,
+  useAcpEnvironments,
   useModelCatalog,
   useProviderMutation,
   type LlmProvider,
@@ -70,6 +71,13 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
     name: ['protocol', 'auth', 'enabled', 'clearSecret'],
   });
   const isAcp = protocol === 'acp';
+  const acpEnvs = useAcpEnvironments(isAcp && !provider);
+  const acpEnvId = useWatch({ control, name: 'acpEnvironmentId' });
+  const acpCurrentModel = useWatch({ control, name: 'defaultModel' });
+  const acpCachedModelOption =
+    provider?.protocolConfig.case === 'acp'
+      ? provider.protocolConfig.value.cachedConfigOptions.find((opt) => opt.id === 'model')
+      : undefined;
   const needsCustomUrl = !isAcp && (protocol === 'chatCompletions' || auth === 'none');
   const needsKey = !isAcp && auth === 'key' && enabled && !provider?.hasSecret;
   const canClear = !isAcp && provider?.hasSecret && (auth === 'none' || !enabled);
@@ -144,6 +152,7 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
     reset({
       ...providerDefaults(),
       displayName: getValues('displayName'),
+      ownerScope: getValues('ownerScope'),
       enabled,
       protocol: next,
       auth: next === 'acp' ? 'none' : 'key',
@@ -261,6 +270,27 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
                 )}
               />
             </FieldStack>
+            {!provider && (
+              <FieldStack className="sm:col-span-2" label={m.chat_provider_scope()} htmlFor={`${id}-scope`}>
+                <Controller
+                  control={control}
+                  name="ownerScope"
+                  render={({ field }) => (
+                    <Select
+                      id={`${id}-scope`}
+                      variant="field"
+                      disabled={isSubmitting}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={[
+                        { value: 'tenant', label: m.chat_provider_scopeTenant() },
+                        { value: 'user', label: m.chat_provider_scopeUser() },
+                      ]}
+                    />
+                  )}
+                />
+              </FieldStack>
+            )}
             {isAcp ? (
               <>
                 <FieldStack
@@ -277,6 +307,26 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
                       validate: (val) => !!val.trim() || m.error_violation_required(),
                     })}
                   />
+                  {!provider && (acpEnvs.data?.length ?? 0) > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {acpEnvs.data!.map((env) => (
+                        <Button
+                          key={env.workspaceId}
+                          type="button"
+                          size="xs"
+                          variant={acpEnvId.trim() === env.workspaceId ? 'secondary' : 'ghost'}
+                          disabled={isSubmitting}
+                          onClick={() => {
+                            clearErrors('acpEnvironmentId');
+                            setValue('acpEnvironmentId', env.workspaceId, { shouldDirty: true });
+                          }}
+                        >
+                          {env.name || env.workspaceId} (
+                          {env.online ? m.chat_provider_acpOnline() : m.chat_provider_acpOffline()})
+                        </Button>
+                      ))}
+                    </div>
+                  )}
                 </FieldStack>
                 <FieldStack
                   label={m.chat_provider_acpCommand()}
@@ -308,6 +358,25 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
                   error={errors.defaultModel?.message}
                 >
                   <Input id={`${id}-acp-model`} invalid={!!errors.defaultModel} {...register('defaultModel')} />
+                  {acpCachedModelOption && acpCachedModelOption.choices.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {acpCachedModelOption.choices.map((choice) => (
+                        <Button
+                          key={choice.value}
+                          type="button"
+                          size="xs"
+                          variant={acpCurrentModel.trim() === choice.value ? 'secondary' : 'ghost'}
+                          disabled={isSubmitting}
+                          onClick={() => {
+                            clearErrors('defaultModel');
+                            setValue('defaultModel', choice.value, { shouldDirty: true });
+                          }}
+                        >
+                          {choice.name || choice.value}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
                 </FieldStack>
               </>
             ) : (

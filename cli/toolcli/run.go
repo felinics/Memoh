@@ -182,6 +182,8 @@ func toManagedRequest(req agentcli.Request) op.ManagedRequest {
 		RevertClock: req.RevertClock, CheckMessageIDs: req.CheckMessageIDs,
 		Label: req.Label,
 		Env:   req.Env, Command: req.Command, Args: req.Args, Cwd: req.Cwd, Probe: req.Probe,
+		Scope: req.Scope, TargetScope: req.TargetScope, Cached: req.Cached, MaxAgeSeconds: req.MaxAgeSeconds,
+		ACPConfigOverrides: req.ACPConfigOverrides, ReplaceACPConfigOverrides: req.ReplaceACPConfigOverrides,
 		Timeout: req.Timeout, Events: req.Events,
 	}
 }

@@ -81,11 +81,20 @@ type PromptPart struct {
 	Text string `json:"text,omitzero"`
 }
 
+// ProbeDetails captures the full capability and option discovery outcome of one ACP probe.
+type ProbeDetails struct {
+	Options      []llm.ACPConfigOption
+	Capabilities llm.ACPProbedCapabilities
+	Elapsed      time.Duration
+}
+
 type agentCapabilities struct {
+	protocolVersion      int32
 	supportsLoad         bool
 	supportsResume       bool
 	supportsSystemPrompt bool
 	supportsCompact      bool
+	availableCommands    []string
 }
 
 type pendingRPC struct {
@@ -208,6 +217,22 @@ func (c *Client) Initialize(ctx context.Context) error {
 	return c.initErr
 }
 
+// Capabilities returns the normalized handshake capabilities discovered by Initialize and session updates.
+func (c *Client) Capabilities() llm.ACPProbedCapabilities {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cmds := make([]string, len(c.caps.availableCommands))
+	copy(cmds, c.caps.availableCommands)
+	return llm.ACPProbedCapabilities{
+		ProtocolVersion:            c.caps.protocolVersion,
+		SupportsLoadSession:        c.caps.supportsLoad,
+		SupportsResumeSession:      c.caps.supportsResume,
+		SupportsSystemPromptAppend: c.caps.supportsSystemPrompt,
+		SupportsCompact:            c.supportsCompact.Load() || c.caps.supportsCompact,
+		AvailableCommands:          cmds,
+	}
+}
+
 // NewSession opens a fresh external ACP session in cwd.
 func (c *Client) NewSession(ctx context.Context, cwd, systemPromptAppend string) (SessionOpenResult, error) {
 	if err := c.Initialize(ctx); err != nil {
@@ -247,6 +272,7 @@ func (c *Client) NewSession(ctx context.Context, cwd, systemPromptAppend string)
 	if hasCompactCommand(res) {
 		c.supportsCompact.Store(true)
 	}
+	c.recordCommands(res)
 	return SessionOpenResult{
 		ExternalSessionID:   sid,
 		ConfigOptions:       parseConfigOptions(res),
@@ -283,6 +309,7 @@ func (c *Client) ResumeSession(ctx context.Context, externalSessionID, cwd, syst
 	if hasCompactCommand(res) {
 		c.supportsCompact.Store(true)
 	}
+	c.recordCommands(res)
 	return SessionOpenResult{
 		ExternalSessionID:   externalSessionID,
 		ConfigOptions:       parseConfigOptions(res),
@@ -424,8 +451,35 @@ func (c *Client) closePoisoned(ctx context.Context) {
 	_ = c.Close(closeCtx)
 }
 
+func (c *Client) recordCommands(obj map[string]any) {
+	cmds := parseAvailableCommands(obj)
+	if len(cmds) == 0 {
+		return
+	}
+	c.mu.Lock()
+	seen := make(map[string]struct{}, len(c.caps.availableCommands))
+	for _, existing := range c.caps.availableCommands {
+		seen[existing] = struct{}{}
+	}
+	for _, cmd := range cmds {
+		if _, ok := seen[cmd]; ok {
+			continue
+		}
+		seen[cmd] = struct{}{}
+		c.caps.availableCommands = append(c.caps.availableCommands, cmd)
+	}
+	c.mu.Unlock()
+}
+
 // Probe runs an initialize + session/new + best-effort session/close probe to discover ACP config options.
 func Probe(ctx context.Context, sess public.ACPSession, cwd string) ([]llm.ACPConfigOption, time.Duration, error) {
+	details, err := ProbeDetailed(ctx, sess, cwd)
+	return details.Options, details.Elapsed, err
+}
+
+// ProbeDetailed runs an initialize + session/new + best-effort session/close probe and returns
+// both discovered config options and peer protocol capabilities.
+func ProbeDetailed(ctx context.Context, sess public.ACPSession, cwd string) (ProbeDetails, error) {
 	start := time.Now()
 	client := NewClient(ctx, sess)
 	defer func() {
@@ -447,7 +501,7 @@ func Probe(ctx context.Context, sess public.ACPSession, cwd string) ([]llm.ACPCo
 	})
 	opened, err := client.NewSession(ctx, cwd, "")
 	if err != nil {
-		return nil, time.Since(start), err
+		return ProbeDetails{Elapsed: time.Since(start)}, err
 	}
 	_ = client.CloseSession(ctx, opened.ExternalSessionID)
 	opts := opened.ConfigOptions
@@ -456,7 +510,11 @@ func Probe(ctx context.Context, sess public.ACPSession, cwd string) ([]llm.ACPCo
 		opts = observed
 	}
 	obsMu.Unlock()
-	return opts, time.Since(start), nil
+	return ProbeDetails{
+		Options:      opts,
+		Capabilities: client.Capabilities(),
+		Elapsed:      time.Since(start),
+	}, nil
 }
 
 func (c *Client) call(ctx context.Context, method string, params map[string]any) (map[string]any, error) {
@@ -664,8 +722,11 @@ func (c *Client) handleSessionUpdate(obj map[string]any) {
 	if updateType == "" {
 		return
 	}
-	if updateType == "available_commands_update" && hasCompactCommand(update) {
-		c.supportsCompact.Store(true)
+	if updateType == "available_commands_update" {
+		c.recordCommands(update)
+		if hasCompactCommand(update) {
+			c.supportsCompact.Store(true)
+		}
 	}
 	c.mu.Lock()
 	handler := c.onUpdate
@@ -681,6 +742,9 @@ func (c *Client) handleSessionUpdate(obj map[string]any) {
 
 func parseAgentCapabilities(res map[string]any) agentCapabilities {
 	var caps agentCapabilities
+	if pv := int64Field(res, "protocolVersion"); pv != nil && *pv > 0 && *pv <= 1000 {
+		caps.protocolVersion = int32(*pv)
+	}
 	agentCaps, ok := res["agentCapabilities"].(map[string]any)
 	if !ok {
 		return caps
@@ -688,6 +752,7 @@ func parseAgentCapabilities(res map[string]any) agentCapabilities {
 	if load, loadOK := agentCaps["loadSession"].(bool); loadOK {
 		caps.supportsLoad = load
 	}
+	caps.availableCommands = append(caps.availableCommands, parseAvailableCommands(agentCaps)...)
 	if hasCompactCommand(agentCaps) || hasCapabilityFlag(agentCaps, "compact") {
 		caps.supportsCompact = true
 	}
@@ -697,10 +762,46 @@ func parseAgentCapabilities(res map[string]any) agentCapabilities {
 	}
 	caps.supportsResume = hasResumeCapability(sessCaps)
 	caps.supportsSystemPrompt = supportsSystemPromptAppend(sessCaps)
+	caps.availableCommands = append(caps.availableCommands, parseAvailableCommands(sessCaps)...)
 	if hasCapabilityFlag(sessCaps, "compact") || hasCompactCommand(sessCaps) {
 		caps.supportsCompact = true
 	}
 	return caps
+}
+
+func parseAvailableCommands(obj map[string]any) []string {
+	if obj == nil {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]struct{})
+	for _, field := range []string{"availableCommands", "commands"} {
+		raw, ok := obj[field].([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range raw {
+			var name string
+			switch v := item.(type) {
+			case string:
+				name = strings.TrimSpace(v)
+			case map[string]any:
+				name = strings.TrimSpace(stringField(v, "name"))
+				if name == "" {
+					name = strings.TrimSpace(stringField(v, "command"))
+				}
+			}
+			if name == "" {
+				continue
+			}
+			if _, dup := seen[name]; dup {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func hasCapabilityFlag(obj map[string]any, key string) bool {
@@ -789,11 +890,15 @@ func parseConfigOptions(obj map[string]any) []llm.ACPConfigOption {
 			ID:           id,
 			Name:         strings.TrimSpace(stringField(m, "name")),
 			Category:     strings.TrimSpace(stringField(m, "category")),
+			Type:         strings.TrimSpace(stringField(m, "type")),
 			CurrentValue: strings.TrimSpace(stringField(m, "currentValue")),
 		}
 		rawChoices, _ := m["options"].([]any)
 		if len(rawChoices) == 0 {
 			rawChoices, _ = m["choices"].([]any)
+		}
+		if opt.Type == "" && len(rawChoices) > 0 {
+			opt.Type = "select"
 		}
 		for _, rawChoice := range rawChoices {
 			cm, ok := rawChoice.(map[string]any)

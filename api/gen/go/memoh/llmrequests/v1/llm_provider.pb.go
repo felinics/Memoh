@@ -39,7 +39,9 @@ type CreateProviderRequest struct {
 	Enabled        *bool                                  `protobuf:"varint,7,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
 	AuthMode       AuthMode                               `protobuf:"varint,9,opt,name=auth_mode,json=authMode,proto3,enum=memoh.llmrequests.v1.AuthMode" json:"auth_mode,omitempty"`
 	// An empty list supplies no initial catalog.
-	Models        []*ModelSpec `protobuf:"bytes,10,rep,name=models,proto3" json:"models,omitempty"`
+	Models []*ModelSpec `protobuf:"bytes,10,rep,name=models,proto3" json:"models,omitempty"`
+	// Defaults to OWNER_SCOPE_TENANT when unspecified.
+	OwnerScope    OwnerScope `protobuf:"varint,17,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.llmrequests.v1.OwnerScope" json:"owner_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -168,6 +170,13 @@ func (x *CreateProviderRequest) GetModels() []*ModelSpec {
 		return x.Models
 	}
 	return nil
+}
+
+func (x *CreateProviderRequest) GetOwnerScope() OwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return OwnerScope_OWNER_SCOPE_UNSPECIFIED
 }
 
 type isCreateProviderRequest_ProtocolConfig interface {
@@ -347,11 +356,13 @@ func (x *GetProviderResponse) GetProvider() *LlmProvider {
 
 // ListProvidersRequest queries tenant-scoped LLM providers with keyset pagination.
 type ListProvidersRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Enabled       *bool                  `protobuf:"varint,2,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
-	PageSize      int32                  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken     string                 `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
-	Protocol      Protocol               `protobuf:"varint,5,opt,name=protocol,proto3,enum=memoh.llmrequests.v1.Protocol" json:"protocol,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Enabled   *bool                  `protobuf:"varint,2,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	PageSize  int32                  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken string                 `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	Protocol  Protocol               `protobuf:"varint,5,opt,name=protocol,proto3,enum=memoh.llmrequests.v1.Protocol" json:"protocol,omitempty"`
+	// Optional ownership scope filter (tenant or user). Unspecified returns all visible providers.
+	OwnerScope    OwnerScope `protobuf:"varint,6,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.llmrequests.v1.OwnerScope" json:"owner_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -412,6 +423,13 @@ func (x *ListProvidersRequest) GetProtocol() Protocol {
 		return x.Protocol
 	}
 	return Protocol_PROTOCOL_UNSPECIFIED
+}
+
+func (x *ListProvidersRequest) GetOwnerScope() OwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return OwnerScope_OWNER_SCOPE_UNSPECIFIED
 }
 
 // ListProvidersResponse returns a page of tenant-scoped LLM providers.
@@ -1283,6 +1301,334 @@ func (x *ProbeAcpProviderResponse) GetProvider() *LlmProvider {
 	return nil
 }
 
+// ListAcpEnvironmentsRequest lists workspaces visible to the caller that can host ACP clients.
+type ListAcpEnvironmentsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PageSize      int32                  `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string                 `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListAcpEnvironmentsRequest) Reset() {
+	*x = ListAcpEnvironmentsRequest{}
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAcpEnvironmentsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAcpEnvironmentsRequest) ProtoMessage() {}
+
+func (x *ListAcpEnvironmentsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAcpEnvironmentsRequest.ProtoReflect.Descriptor instead.
+func (*ListAcpEnvironmentsRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_llm_provider_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ListAcpEnvironmentsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListAcpEnvironmentsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+// ListAcpEnvironmentsResponse returns workspaces eligible for ACP client binding.
+type ListAcpEnvironmentsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*AcpEnvironment      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	PrevPageToken string                 `protobuf:"bytes,3,opt,name=prev_page_token,json=prevPageToken,proto3" json:"prev_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListAcpEnvironmentsResponse) Reset() {
+	*x = ListAcpEnvironmentsResponse{}
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAcpEnvironmentsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAcpEnvironmentsResponse) ProtoMessage() {}
+
+func (x *ListAcpEnvironmentsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAcpEnvironmentsResponse.ProtoReflect.Descriptor instead.
+func (*ListAcpEnvironmentsResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_llm_provider_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListAcpEnvironmentsResponse) GetItems() []*AcpEnvironment {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *ListAcpEnvironmentsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ListAcpEnvironmentsResponse) GetPrevPageToken() string {
+	if x != nil {
+		return x.PrevPageToken
+	}
+	return ""
+}
+
+// TransferProviderScopeRequest migrates a provider between personal user scope and team tenant scope.
+type TransferProviderScopeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId    string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	TargetScope   OwnerScope             `protobuf:"varint,2,opt,name=target_scope,json=targetScope,proto3,enum=memoh.llmrequests.v1.OwnerScope" json:"target_scope,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TransferProviderScopeRequest) Reset() {
+	*x = TransferProviderScopeRequest{}
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TransferProviderScopeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TransferProviderScopeRequest) ProtoMessage() {}
+
+func (x *TransferProviderScopeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TransferProviderScopeRequest.ProtoReflect.Descriptor instead.
+func (*TransferProviderScopeRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_llm_provider_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *TransferProviderScopeRequest) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *TransferProviderScopeRequest) GetTargetScope() OwnerScope {
+	if x != nil {
+		return x.TargetScope
+	}
+	return OwnerScope_OWNER_SCOPE_UNSPECIFIED
+}
+
+// TransferProviderScopeResponse returns the updated provider and whether ownership changed.
+type TransferProviderScopeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Provider      *LlmProvider           `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	Changed       bool                   `protobuf:"varint,2,opt,name=changed,proto3" json:"changed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TransferProviderScopeResponse) Reset() {
+	*x = TransferProviderScopeResponse{}
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TransferProviderScopeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TransferProviderScopeResponse) ProtoMessage() {}
+
+func (x *TransferProviderScopeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TransferProviderScopeResponse.ProtoReflect.Descriptor instead.
+func (*TransferProviderScopeResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_llm_provider_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *TransferProviderScopeResponse) GetProvider() *LlmProvider {
+	if x != nil {
+		return x.Provider
+	}
+	return nil
+}
+
+func (x *TransferProviderScopeResponse) GetChanged() bool {
+	if x != nil {
+		return x.Changed
+	}
+	return false
+}
+
+// GetAcpClientUsageRequest reads cached or refreshed usage statistics for an ACP provider.
+type GetAcpClientUsageRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	// When true, returns the cached usage snapshot without triggering a refresh.
+	Cached bool `protobuf:"varint,2,opt,name=cached,proto3" json:"cached,omitempty"`
+	// Optional cache freshness threshold in seconds. Mutually exclusive with cached=true.
+	MaxAgeSeconds *int64 `protobuf:"varint,3,opt,name=max_age_seconds,json=maxAgeSeconds,proto3,oneof" json:"max_age_seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAcpClientUsageRequest) Reset() {
+	*x = GetAcpClientUsageRequest{}
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAcpClientUsageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAcpClientUsageRequest) ProtoMessage() {}
+
+func (x *GetAcpClientUsageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAcpClientUsageRequest.ProtoReflect.Descriptor instead.
+func (*GetAcpClientUsageRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_llm_provider_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *GetAcpClientUsageRequest) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *GetAcpClientUsageRequest) GetCached() bool {
+	if x != nil {
+		return x.Cached
+	}
+	return false
+}
+
+func (x *GetAcpClientUsageRequest) GetMaxAgeSeconds() int64 {
+	if x != nil && x.MaxAgeSeconds != nil {
+		return *x.MaxAgeSeconds
+	}
+	return 0
+}
+
+// GetAcpClientUsageResponse returns aggregated session telemetry and cached quota status for an ACP client.
+type GetAcpClientUsageResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Usage         *AcpClientUsage        `protobuf:"bytes,1,opt,name=usage,proto3" json:"usage,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAcpClientUsageResponse) Reset() {
+	*x = GetAcpClientUsageResponse{}
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAcpClientUsageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAcpClientUsageResponse) ProtoMessage() {}
+
+func (x *GetAcpClientUsageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAcpClientUsageResponse.ProtoReflect.Descriptor instead.
+func (*GetAcpClientUsageResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_llm_provider_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *GetAcpClientUsageResponse) GetUsage() *AcpClientUsage {
+	if x != nil {
+		return x.Usage
+	}
+	return nil
+}
+
 type GetModelCatalogResponse_Http struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A configured default is not evidence of a discovered model.
@@ -1295,7 +1641,7 @@ type GetModelCatalogResponse_Http struct {
 
 func (x *GetModelCatalogResponse_Http) Reset() {
 	*x = GetModelCatalogResponse_Http{}
-	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[18]
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1307,7 +1653,7 @@ func (x *GetModelCatalogResponse_Http) String() string {
 func (*GetModelCatalogResponse_Http) ProtoMessage() {}
 
 func (x *GetModelCatalogResponse_Http) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[18]
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1349,7 +1695,7 @@ type GetModelCatalogResponse_Acp struct {
 
 func (x *GetModelCatalogResponse_Acp) Reset() {
 	*x = GetModelCatalogResponse_Acp{}
-	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[19]
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1361,7 +1707,7 @@ func (x *GetModelCatalogResponse_Acp) String() string {
 func (*GetModelCatalogResponse_Acp) ProtoMessage() {}
 
 func (x *GetModelCatalogResponse_Acp) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[19]
+	mi := &file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1395,7 +1741,7 @@ var File_memoh_llmrequests_v1_llm_provider_proto protoreflect.FileDescriptor
 
 const file_memoh_llmrequests_v1_llm_provider_proto_rawDesc = "" +
 	"\n" +
-	"'memoh/llmrequests/v1/llm_provider.proto\x12\x14memoh.llmrequests.v1\x1a\x1dmemoh/common/v1/options.proto\x1a memoh/llmrequests/v1/types.proto\"\xf1\x06\n" +
+	"'memoh/llmrequests/v1/llm_provider.proto\x12\x14memoh.llmrequests.v1\x1a\x1dmemoh/common/v1/options.proto\x1a memoh/llmrequests/v1/types.proto\"\xb4\a\n" +
 	"\x15CreateProviderRequest\x12!\n" +
 	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12M\n" +
 	"\tresponses\x18\v \x01(\v2-.memoh.llmrequests.v1.ResponsesProviderConfigH\x00R\tresponses\x12g\n" +
@@ -1408,7 +1754,9 @@ const file_memoh_llmrequests_v1_llm_provider_proto_rawDesc = "" +
 	"\aenabled\x18\a \x01(\bH\x01R\aenabled\x88\x01\x01\x12;\n" +
 	"\tauth_mode\x18\t \x01(\x0e2\x1e.memoh.llmrequests.v1.AuthModeR\bauthMode\x127\n" +
 	"\x06models\x18\n" +
-	" \x03(\v2\x1f.memoh.llmrequests.v1.ModelSpecR\x06modelsB\x11\n" +
+	" \x03(\v2\x1f.memoh.llmrequests.v1.ModelSpecR\x06models\x12A\n" +
+	"\vowner_scope\x18\x11 \x01(\x0e2 .memoh.llmrequests.v1.OwnerScopeR\n" +
+	"ownerScopeB\x11\n" +
 	"\x0fprotocol_configB\n" +
 	"\n" +
 	"\b_enabledJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x0f\x10\x10R\x06openaiR\tanthropicR\x06geminiR\bdeepseekR\x17gemini_generate_content\"W\n" +
@@ -1418,13 +1766,15 @@ const file_memoh_llmrequests_v1_llm_provider_proto_rawDesc = "" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\"T\n" +
 	"\x13GetProviderResponse\x12=\n" +
-	"\bprovider\x18\x01 \x01(\v2!.memoh.llmrequests.v1.LlmProviderR\bprovider\"\xb9\x01\n" +
+	"\bprovider\x18\x01 \x01(\v2!.memoh.llmrequests.v1.LlmProviderR\bprovider\"\xfc\x01\n" +
 	"\x14ListProvidersRequest\x12\x1d\n" +
 	"\aenabled\x18\x02 \x01(\bH\x00R\aenabled\x88\x01\x01\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\x12:\n" +
-	"\bprotocol\x18\x05 \x01(\x0e2\x1e.memoh.llmrequests.v1.ProtocolR\bprotocolB\n" +
+	"\bprotocol\x18\x05 \x01(\x0e2\x1e.memoh.llmrequests.v1.ProtocolR\bprotocol\x12A\n" +
+	"\vowner_scope\x18\x06 \x01(\x0e2 .memoh.llmrequests.v1.OwnerScopeR\n" +
+	"ownerScopeB\n" +
 	"\n" +
 	"\b_enabled\"\xa0\x01\n" +
 	"\x15ListProvidersResponse\x127\n" +
@@ -1499,8 +1849,30 @@ const file_memoh_llmrequests_v1_llm_provider_proto_rawDesc = "" +
 	"providerId\x12+\n" +
 	"\x11working_directory\x18\x02 \x01(\tR\x10workingDirectory\"Y\n" +
 	"\x18ProbeAcpProviderResponse\x12=\n" +
-	"\bprovider\x18\x01 \x01(\v2!.memoh.llmrequests.v1.LlmProviderR\bprovider2\xfa\n" +
+	"\bprovider\x18\x01 \x01(\v2!.memoh.llmrequests.v1.LlmProviderR\bprovider\"X\n" +
+	"\x1aListAcpEnvironmentsRequest\x12\x1b\n" +
+	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
+	"page_token\x18\x02 \x01(\tR\tpageToken\"\xa9\x01\n" +
+	"\x1bListAcpEnvironmentsResponse\x12:\n" +
+	"\x05items\x18\x01 \x03(\v2$.memoh.llmrequests.v1.AcpEnvironmentR\x05items\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12&\n" +
+	"\x0fprev_page_token\x18\x03 \x01(\tR\rprevPageToken\"\x84\x01\n" +
+	"\x1cTransferProviderScopeRequest\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12C\n" +
+	"\ftarget_scope\x18\x02 \x01(\x0e2 .memoh.llmrequests.v1.OwnerScopeR\vtargetScope\"x\n" +
+	"\x1dTransferProviderScopeResponse\x12=\n" +
+	"\bprovider\x18\x01 \x01(\v2!.memoh.llmrequests.v1.LlmProviderR\bprovider\x12\x18\n" +
+	"\achanged\x18\x02 \x01(\bR\achanged\"\x94\x01\n" +
+	"\x18GetAcpClientUsageRequest\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12\x16\n" +
+	"\x06cached\x18\x02 \x01(\bR\x06cached\x12+\n" +
+	"\x0fmax_age_seconds\x18\x03 \x01(\x03H\x00R\rmaxAgeSeconds\x88\x01\x01B\x12\n" +
+	"\x10_max_age_seconds\"W\n" +
+	"\x19GetAcpClientUsageResponse\x12:\n" +
+	"\x05usage\x18\x01 \x01(\v2$.memoh.llmrequests.v1.AcpClientUsageR\x05usage2\xed\x0e\n" +
 	"\x12LlmProviderService\x12\x94\x01\n" +
 	"\x0eCreateProvider\x12+.memoh.llmrequests.v1.CreateProviderRequest\x1a,.memoh.llmrequests.v1.CreateProviderResponse\"'\x8a\xb5\x18#\b\x02\x10\x02\x18\x01\"\x1bllmrequests:providers:write\x12\x8d\x01\n" +
 	"\vGetProvider\x12(.memoh.llmrequests.v1.GetProviderRequest\x1a).memoh.llmrequests.v1.GetProviderResponse\")\x8a\xb5\x18\"\b\x02\x10\x02\x18\x01\"\x1allmrequests:providers:read\x90\x02\x01\x12\x93\x01\n" +
@@ -1510,7 +1882,10 @@ const file_memoh_llmrequests_v1_llm_provider_proto_rawDesc = "" +
 	"\x0eDeleteProvider\x12+.memoh.llmrequests.v1.DeleteProviderRequest\x1a,.memoh.llmrequests.v1.DeleteProviderResponse\"'\x8a\xb5\x18#\b\x02\x10\x02\x18\x01\"\x1bllmrequests:providers:write\x12\x91\x01\n" +
 	"\rProbeProvider\x12*.memoh.llmrequests.v1.ProbeProviderRequest\x1a+.memoh.llmrequests.v1.ProbeProviderResponse\"'\x8a\xb5\x18#\b\x02\x10\x02\x18\x01\"\x1bllmrequests:providers:write\x12\xa3\x01\n" +
 	"\x13RefreshModelCatalog\x120.memoh.llmrequests.v1.RefreshModelCatalogRequest\x1a1.memoh.llmrequests.v1.RefreshModelCatalogResponse\"'\x8a\xb5\x18#\b\x02\x10\x02\x18\x01\"\x1bllmrequests:providers:write\x12\x9a\x01\n" +
-	"\x10ProbeAcpProvider\x12-.memoh.llmrequests.v1.ProbeAcpProviderRequest\x1a..memoh.llmrequests.v1.ProbeAcpProviderResponse\"'\x8a\xb5\x18#\b\x02\x10\x02\x18\x01\"\x1bllmrequests:providers:write\x1a\x06\x8a\xb5\x18\x02\b\x01BLZJgithub.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1;llmrequestsv1b\x06proto3"
+	"\x10ProbeAcpProvider\x12-.memoh.llmrequests.v1.ProbeAcpProviderRequest\x1a..memoh.llmrequests.v1.ProbeAcpProviderResponse\"'\x8a\xb5\x18#\b\x02\x10\x02\x18\x01\"\x1bllmrequests:providers:write\x12\xa5\x01\n" +
+	"\x13ListAcpEnvironments\x120.memoh.llmrequests.v1.ListAcpEnvironmentsRequest\x1a1.memoh.llmrequests.v1.ListAcpEnvironmentsResponse\")\x8a\xb5\x18\"\b\x02\x10\x02\x18\x01\"\x1allmrequests:providers:read\x90\x02\x01\x12\xa9\x01\n" +
+	"\x15TransferProviderScope\x122.memoh.llmrequests.v1.TransferProviderScopeRequest\x1a3.memoh.llmrequests.v1.TransferProviderScopeResponse\"'\x8a\xb5\x18#\b\x02\x10\x02\x18\x01\"\x1bllmrequests:providers:write\x12\x9c\x01\n" +
+	"\x11GetAcpClientUsage\x12..memoh.llmrequests.v1.GetAcpClientUsageRequest\x1a/.memoh.llmrequests.v1.GetAcpClientUsageResponse\"&\x8a\xb5\x18\"\b\x02\x10\x02\x18\x01\"\x1allmrequests:providers:read\x1a\x06\x8a\xb5\x18\x02\b\x01BLZJgithub.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1;llmrequestsv1b\x06proto3"
 
 var (
 	file_memoh_llmrequests_v1_llm_provider_proto_rawDescOnce sync.Once
@@ -1524,7 +1899,7 @@ func file_memoh_llmrequests_v1_llm_provider_proto_rawDescGZIP() []byte {
 	return file_memoh_llmrequests_v1_llm_provider_proto_rawDescData
 }
 
-var file_memoh_llmrequests_v1_llm_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_memoh_llmrequests_v1_llm_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_memoh_llmrequests_v1_llm_provider_proto_goTypes = []any{
 	(*CreateProviderRequest)(nil),            // 0: memoh.llmrequests.v1.CreateProviderRequest
 	(*CreateProviderResponse)(nil),           // 1: memoh.llmrequests.v1.CreateProviderResponse
@@ -1544,72 +1919,93 @@ var file_memoh_llmrequests_v1_llm_provider_proto_goTypes = []any{
 	(*RefreshModelCatalogResponse)(nil),      // 15: memoh.llmrequests.v1.RefreshModelCatalogResponse
 	(*ProbeAcpProviderRequest)(nil),          // 16: memoh.llmrequests.v1.ProbeAcpProviderRequest
 	(*ProbeAcpProviderResponse)(nil),         // 17: memoh.llmrequests.v1.ProbeAcpProviderResponse
-	(*GetModelCatalogResponse_Http)(nil),     // 18: memoh.llmrequests.v1.GetModelCatalogResponse.Http
-	(*GetModelCatalogResponse_Acp)(nil),      // 19: memoh.llmrequests.v1.GetModelCatalogResponse.Acp
-	(*ResponsesProviderConfig)(nil),          // 20: memoh.llmrequests.v1.ResponsesProviderConfig
-	(*DeepSeekResponsesProviderConfig)(nil),  // 21: memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
-	(*ChatCompletionsProviderConfig)(nil),    // 22: memoh.llmrequests.v1.ChatCompletionsProviderConfig
-	(*MessagesProviderConfig)(nil),           // 23: memoh.llmrequests.v1.MessagesProviderConfig
-	(*GeminiInteractionsProviderConfig)(nil), // 24: memoh.llmrequests.v1.GeminiInteractionsProviderConfig
-	(*AcpProviderConfig)(nil),                // 25: memoh.llmrequests.v1.AcpProviderConfig
-	(AuthMode)(0),                            // 26: memoh.llmrequests.v1.AuthMode
-	(*ModelSpec)(nil),                        // 27: memoh.llmrequests.v1.ModelSpec
-	(*LlmProvider)(nil),                      // 28: memoh.llmrequests.v1.LlmProvider
-	(Protocol)(0),                            // 29: memoh.llmrequests.v1.Protocol
-	(*ModelCatalog)(nil),                     // 30: memoh.llmrequests.v1.ModelCatalog
-	(*AcpConfigOption)(nil),                  // 31: memoh.llmrequests.v1.AcpConfigOption
+	(*ListAcpEnvironmentsRequest)(nil),       // 18: memoh.llmrequests.v1.ListAcpEnvironmentsRequest
+	(*ListAcpEnvironmentsResponse)(nil),      // 19: memoh.llmrequests.v1.ListAcpEnvironmentsResponse
+	(*TransferProviderScopeRequest)(nil),     // 20: memoh.llmrequests.v1.TransferProviderScopeRequest
+	(*TransferProviderScopeResponse)(nil),    // 21: memoh.llmrequests.v1.TransferProviderScopeResponse
+	(*GetAcpClientUsageRequest)(nil),         // 22: memoh.llmrequests.v1.GetAcpClientUsageRequest
+	(*GetAcpClientUsageResponse)(nil),        // 23: memoh.llmrequests.v1.GetAcpClientUsageResponse
+	(*GetModelCatalogResponse_Http)(nil),     // 24: memoh.llmrequests.v1.GetModelCatalogResponse.Http
+	(*GetModelCatalogResponse_Acp)(nil),      // 25: memoh.llmrequests.v1.GetModelCatalogResponse.Acp
+	(*ResponsesProviderConfig)(nil),          // 26: memoh.llmrequests.v1.ResponsesProviderConfig
+	(*DeepSeekResponsesProviderConfig)(nil),  // 27: memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
+	(*ChatCompletionsProviderConfig)(nil),    // 28: memoh.llmrequests.v1.ChatCompletionsProviderConfig
+	(*MessagesProviderConfig)(nil),           // 29: memoh.llmrequests.v1.MessagesProviderConfig
+	(*GeminiInteractionsProviderConfig)(nil), // 30: memoh.llmrequests.v1.GeminiInteractionsProviderConfig
+	(*AcpProviderConfig)(nil),                // 31: memoh.llmrequests.v1.AcpProviderConfig
+	(AuthMode)(0),                            // 32: memoh.llmrequests.v1.AuthMode
+	(*ModelSpec)(nil),                        // 33: memoh.llmrequests.v1.ModelSpec
+	(OwnerScope)(0),                          // 34: memoh.llmrequests.v1.OwnerScope
+	(*LlmProvider)(nil),                      // 35: memoh.llmrequests.v1.LlmProvider
+	(Protocol)(0),                            // 36: memoh.llmrequests.v1.Protocol
+	(*ModelCatalog)(nil),                     // 37: memoh.llmrequests.v1.ModelCatalog
+	(*AcpEnvironment)(nil),                   // 38: memoh.llmrequests.v1.AcpEnvironment
+	(*AcpClientUsage)(nil),                   // 39: memoh.llmrequests.v1.AcpClientUsage
+	(*AcpConfigOption)(nil),                  // 40: memoh.llmrequests.v1.AcpConfigOption
 }
 var file_memoh_llmrequests_v1_llm_provider_proto_depIdxs = []int32{
-	20, // 0: memoh.llmrequests.v1.CreateProviderRequest.responses:type_name -> memoh.llmrequests.v1.ResponsesProviderConfig
-	21, // 1: memoh.llmrequests.v1.CreateProviderRequest.deep_seek_responses:type_name -> memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
-	22, // 2: memoh.llmrequests.v1.CreateProviderRequest.chat_completions:type_name -> memoh.llmrequests.v1.ChatCompletionsProviderConfig
-	23, // 3: memoh.llmrequests.v1.CreateProviderRequest.messages:type_name -> memoh.llmrequests.v1.MessagesProviderConfig
-	24, // 4: memoh.llmrequests.v1.CreateProviderRequest.gemini_interactions:type_name -> memoh.llmrequests.v1.GeminiInteractionsProviderConfig
-	25, // 5: memoh.llmrequests.v1.CreateProviderRequest.acp:type_name -> memoh.llmrequests.v1.AcpProviderConfig
-	26, // 6: memoh.llmrequests.v1.CreateProviderRequest.auth_mode:type_name -> memoh.llmrequests.v1.AuthMode
-	27, // 7: memoh.llmrequests.v1.CreateProviderRequest.models:type_name -> memoh.llmrequests.v1.ModelSpec
-	28, // 8: memoh.llmrequests.v1.CreateProviderResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
-	28, // 9: memoh.llmrequests.v1.GetProviderResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
-	29, // 10: memoh.llmrequests.v1.ListProvidersRequest.protocol:type_name -> memoh.llmrequests.v1.Protocol
-	28, // 11: memoh.llmrequests.v1.ListProvidersResponse.items:type_name -> memoh.llmrequests.v1.LlmProvider
-	18, // 12: memoh.llmrequests.v1.GetModelCatalogResponse.http:type_name -> memoh.llmrequests.v1.GetModelCatalogResponse.Http
-	19, // 13: memoh.llmrequests.v1.GetModelCatalogResponse.acp:type_name -> memoh.llmrequests.v1.GetModelCatalogResponse.Acp
-	20, // 14: memoh.llmrequests.v1.UpdateProviderRequest.responses:type_name -> memoh.llmrequests.v1.ResponsesProviderConfig
-	21, // 15: memoh.llmrequests.v1.UpdateProviderRequest.deep_seek_responses:type_name -> memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
-	22, // 16: memoh.llmrequests.v1.UpdateProviderRequest.chat_completions:type_name -> memoh.llmrequests.v1.ChatCompletionsProviderConfig
-	23, // 17: memoh.llmrequests.v1.UpdateProviderRequest.messages:type_name -> memoh.llmrequests.v1.MessagesProviderConfig
-	24, // 18: memoh.llmrequests.v1.UpdateProviderRequest.gemini_interactions:type_name -> memoh.llmrequests.v1.GeminiInteractionsProviderConfig
-	25, // 19: memoh.llmrequests.v1.UpdateProviderRequest.acp:type_name -> memoh.llmrequests.v1.AcpProviderConfig
-	26, // 20: memoh.llmrequests.v1.UpdateProviderRequest.auth_mode:type_name -> memoh.llmrequests.v1.AuthMode
-	30, // 21: memoh.llmrequests.v1.UpdateProviderRequest.model_catalog:type_name -> memoh.llmrequests.v1.ModelCatalog
-	28, // 22: memoh.llmrequests.v1.UpdateProviderResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
-	28, // 23: memoh.llmrequests.v1.RefreshModelCatalogResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
-	28, // 24: memoh.llmrequests.v1.ProbeAcpProviderResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
-	30, // 25: memoh.llmrequests.v1.GetModelCatalogResponse.Http.catalog:type_name -> memoh.llmrequests.v1.ModelCatalog
-	31, // 26: memoh.llmrequests.v1.GetModelCatalogResponse.Acp.model_option:type_name -> memoh.llmrequests.v1.AcpConfigOption
-	0,  // 27: memoh.llmrequests.v1.LlmProviderService.CreateProvider:input_type -> memoh.llmrequests.v1.CreateProviderRequest
-	2,  // 28: memoh.llmrequests.v1.LlmProviderService.GetProvider:input_type -> memoh.llmrequests.v1.GetProviderRequest
-	4,  // 29: memoh.llmrequests.v1.LlmProviderService.ListProviders:input_type -> memoh.llmrequests.v1.ListProvidersRequest
-	6,  // 30: memoh.llmrequests.v1.LlmProviderService.GetModelCatalog:input_type -> memoh.llmrequests.v1.GetModelCatalogRequest
-	8,  // 31: memoh.llmrequests.v1.LlmProviderService.UpdateProvider:input_type -> memoh.llmrequests.v1.UpdateProviderRequest
-	10, // 32: memoh.llmrequests.v1.LlmProviderService.DeleteProvider:input_type -> memoh.llmrequests.v1.DeleteProviderRequest
-	12, // 33: memoh.llmrequests.v1.LlmProviderService.ProbeProvider:input_type -> memoh.llmrequests.v1.ProbeProviderRequest
-	14, // 34: memoh.llmrequests.v1.LlmProviderService.RefreshModelCatalog:input_type -> memoh.llmrequests.v1.RefreshModelCatalogRequest
-	16, // 35: memoh.llmrequests.v1.LlmProviderService.ProbeAcpProvider:input_type -> memoh.llmrequests.v1.ProbeAcpProviderRequest
-	1,  // 36: memoh.llmrequests.v1.LlmProviderService.CreateProvider:output_type -> memoh.llmrequests.v1.CreateProviderResponse
-	3,  // 37: memoh.llmrequests.v1.LlmProviderService.GetProvider:output_type -> memoh.llmrequests.v1.GetProviderResponse
-	5,  // 38: memoh.llmrequests.v1.LlmProviderService.ListProviders:output_type -> memoh.llmrequests.v1.ListProvidersResponse
-	7,  // 39: memoh.llmrequests.v1.LlmProviderService.GetModelCatalog:output_type -> memoh.llmrequests.v1.GetModelCatalogResponse
-	9,  // 40: memoh.llmrequests.v1.LlmProviderService.UpdateProvider:output_type -> memoh.llmrequests.v1.UpdateProviderResponse
-	11, // 41: memoh.llmrequests.v1.LlmProviderService.DeleteProvider:output_type -> memoh.llmrequests.v1.DeleteProviderResponse
-	13, // 42: memoh.llmrequests.v1.LlmProviderService.ProbeProvider:output_type -> memoh.llmrequests.v1.ProbeProviderResponse
-	15, // 43: memoh.llmrequests.v1.LlmProviderService.RefreshModelCatalog:output_type -> memoh.llmrequests.v1.RefreshModelCatalogResponse
-	17, // 44: memoh.llmrequests.v1.LlmProviderService.ProbeAcpProvider:output_type -> memoh.llmrequests.v1.ProbeAcpProviderResponse
-	36, // [36:45] is the sub-list for method output_type
-	27, // [27:36] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	26, // 0: memoh.llmrequests.v1.CreateProviderRequest.responses:type_name -> memoh.llmrequests.v1.ResponsesProviderConfig
+	27, // 1: memoh.llmrequests.v1.CreateProviderRequest.deep_seek_responses:type_name -> memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
+	28, // 2: memoh.llmrequests.v1.CreateProviderRequest.chat_completions:type_name -> memoh.llmrequests.v1.ChatCompletionsProviderConfig
+	29, // 3: memoh.llmrequests.v1.CreateProviderRequest.messages:type_name -> memoh.llmrequests.v1.MessagesProviderConfig
+	30, // 4: memoh.llmrequests.v1.CreateProviderRequest.gemini_interactions:type_name -> memoh.llmrequests.v1.GeminiInteractionsProviderConfig
+	31, // 5: memoh.llmrequests.v1.CreateProviderRequest.acp:type_name -> memoh.llmrequests.v1.AcpProviderConfig
+	32, // 6: memoh.llmrequests.v1.CreateProviderRequest.auth_mode:type_name -> memoh.llmrequests.v1.AuthMode
+	33, // 7: memoh.llmrequests.v1.CreateProviderRequest.models:type_name -> memoh.llmrequests.v1.ModelSpec
+	34, // 8: memoh.llmrequests.v1.CreateProviderRequest.owner_scope:type_name -> memoh.llmrequests.v1.OwnerScope
+	35, // 9: memoh.llmrequests.v1.CreateProviderResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
+	35, // 10: memoh.llmrequests.v1.GetProviderResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
+	36, // 11: memoh.llmrequests.v1.ListProvidersRequest.protocol:type_name -> memoh.llmrequests.v1.Protocol
+	34, // 12: memoh.llmrequests.v1.ListProvidersRequest.owner_scope:type_name -> memoh.llmrequests.v1.OwnerScope
+	35, // 13: memoh.llmrequests.v1.ListProvidersResponse.items:type_name -> memoh.llmrequests.v1.LlmProvider
+	24, // 14: memoh.llmrequests.v1.GetModelCatalogResponse.http:type_name -> memoh.llmrequests.v1.GetModelCatalogResponse.Http
+	25, // 15: memoh.llmrequests.v1.GetModelCatalogResponse.acp:type_name -> memoh.llmrequests.v1.GetModelCatalogResponse.Acp
+	26, // 16: memoh.llmrequests.v1.UpdateProviderRequest.responses:type_name -> memoh.llmrequests.v1.ResponsesProviderConfig
+	27, // 17: memoh.llmrequests.v1.UpdateProviderRequest.deep_seek_responses:type_name -> memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
+	28, // 18: memoh.llmrequests.v1.UpdateProviderRequest.chat_completions:type_name -> memoh.llmrequests.v1.ChatCompletionsProviderConfig
+	29, // 19: memoh.llmrequests.v1.UpdateProviderRequest.messages:type_name -> memoh.llmrequests.v1.MessagesProviderConfig
+	30, // 20: memoh.llmrequests.v1.UpdateProviderRequest.gemini_interactions:type_name -> memoh.llmrequests.v1.GeminiInteractionsProviderConfig
+	31, // 21: memoh.llmrequests.v1.UpdateProviderRequest.acp:type_name -> memoh.llmrequests.v1.AcpProviderConfig
+	32, // 22: memoh.llmrequests.v1.UpdateProviderRequest.auth_mode:type_name -> memoh.llmrequests.v1.AuthMode
+	37, // 23: memoh.llmrequests.v1.UpdateProviderRequest.model_catalog:type_name -> memoh.llmrequests.v1.ModelCatalog
+	35, // 24: memoh.llmrequests.v1.UpdateProviderResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
+	35, // 25: memoh.llmrequests.v1.RefreshModelCatalogResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
+	35, // 26: memoh.llmrequests.v1.ProbeAcpProviderResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
+	38, // 27: memoh.llmrequests.v1.ListAcpEnvironmentsResponse.items:type_name -> memoh.llmrequests.v1.AcpEnvironment
+	34, // 28: memoh.llmrequests.v1.TransferProviderScopeRequest.target_scope:type_name -> memoh.llmrequests.v1.OwnerScope
+	35, // 29: memoh.llmrequests.v1.TransferProviderScopeResponse.provider:type_name -> memoh.llmrequests.v1.LlmProvider
+	39, // 30: memoh.llmrequests.v1.GetAcpClientUsageResponse.usage:type_name -> memoh.llmrequests.v1.AcpClientUsage
+	37, // 31: memoh.llmrequests.v1.GetModelCatalogResponse.Http.catalog:type_name -> memoh.llmrequests.v1.ModelCatalog
+	40, // 32: memoh.llmrequests.v1.GetModelCatalogResponse.Acp.model_option:type_name -> memoh.llmrequests.v1.AcpConfigOption
+	0,  // 33: memoh.llmrequests.v1.LlmProviderService.CreateProvider:input_type -> memoh.llmrequests.v1.CreateProviderRequest
+	2,  // 34: memoh.llmrequests.v1.LlmProviderService.GetProvider:input_type -> memoh.llmrequests.v1.GetProviderRequest
+	4,  // 35: memoh.llmrequests.v1.LlmProviderService.ListProviders:input_type -> memoh.llmrequests.v1.ListProvidersRequest
+	6,  // 36: memoh.llmrequests.v1.LlmProviderService.GetModelCatalog:input_type -> memoh.llmrequests.v1.GetModelCatalogRequest
+	8,  // 37: memoh.llmrequests.v1.LlmProviderService.UpdateProvider:input_type -> memoh.llmrequests.v1.UpdateProviderRequest
+	10, // 38: memoh.llmrequests.v1.LlmProviderService.DeleteProvider:input_type -> memoh.llmrequests.v1.DeleteProviderRequest
+	12, // 39: memoh.llmrequests.v1.LlmProviderService.ProbeProvider:input_type -> memoh.llmrequests.v1.ProbeProviderRequest
+	14, // 40: memoh.llmrequests.v1.LlmProviderService.RefreshModelCatalog:input_type -> memoh.llmrequests.v1.RefreshModelCatalogRequest
+	16, // 41: memoh.llmrequests.v1.LlmProviderService.ProbeAcpProvider:input_type -> memoh.llmrequests.v1.ProbeAcpProviderRequest
+	18, // 42: memoh.llmrequests.v1.LlmProviderService.ListAcpEnvironments:input_type -> memoh.llmrequests.v1.ListAcpEnvironmentsRequest
+	20, // 43: memoh.llmrequests.v1.LlmProviderService.TransferProviderScope:input_type -> memoh.llmrequests.v1.TransferProviderScopeRequest
+	22, // 44: memoh.llmrequests.v1.LlmProviderService.GetAcpClientUsage:input_type -> memoh.llmrequests.v1.GetAcpClientUsageRequest
+	1,  // 45: memoh.llmrequests.v1.LlmProviderService.CreateProvider:output_type -> memoh.llmrequests.v1.CreateProviderResponse
+	3,  // 46: memoh.llmrequests.v1.LlmProviderService.GetProvider:output_type -> memoh.llmrequests.v1.GetProviderResponse
+	5,  // 47: memoh.llmrequests.v1.LlmProviderService.ListProviders:output_type -> memoh.llmrequests.v1.ListProvidersResponse
+	7,  // 48: memoh.llmrequests.v1.LlmProviderService.GetModelCatalog:output_type -> memoh.llmrequests.v1.GetModelCatalogResponse
+	9,  // 49: memoh.llmrequests.v1.LlmProviderService.UpdateProvider:output_type -> memoh.llmrequests.v1.UpdateProviderResponse
+	11, // 50: memoh.llmrequests.v1.LlmProviderService.DeleteProvider:output_type -> memoh.llmrequests.v1.DeleteProviderResponse
+	13, // 51: memoh.llmrequests.v1.LlmProviderService.ProbeProvider:output_type -> memoh.llmrequests.v1.ProbeProviderResponse
+	15, // 52: memoh.llmrequests.v1.LlmProviderService.RefreshModelCatalog:output_type -> memoh.llmrequests.v1.RefreshModelCatalogResponse
+	17, // 53: memoh.llmrequests.v1.LlmProviderService.ProbeAcpProvider:output_type -> memoh.llmrequests.v1.ProbeAcpProviderResponse
+	19, // 54: memoh.llmrequests.v1.LlmProviderService.ListAcpEnvironments:output_type -> memoh.llmrequests.v1.ListAcpEnvironmentsResponse
+	21, // 55: memoh.llmrequests.v1.LlmProviderService.TransferProviderScope:output_type -> memoh.llmrequests.v1.TransferProviderScopeResponse
+	23, // 56: memoh.llmrequests.v1.LlmProviderService.GetAcpClientUsage:output_type -> memoh.llmrequests.v1.GetAcpClientUsageResponse
+	45, // [45:57] is the sub-list for method output_type
+	33, // [33:45] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_memoh_llmrequests_v1_llm_provider_proto_init() }
@@ -1640,13 +2036,14 @@ func file_memoh_llmrequests_v1_llm_provider_proto_init() {
 		(*UpdateProviderRequest_Acp)(nil),
 	}
 	file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[12].OneofWrappers = []any{}
+	file_memoh_llmrequests_v1_llm_provider_proto_msgTypes[22].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_llmrequests_v1_llm_provider_proto_rawDesc), len(file_memoh_llmrequests_v1_llm_provider_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

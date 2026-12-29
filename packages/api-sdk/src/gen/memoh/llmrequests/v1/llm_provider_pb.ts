@@ -5,7 +5,7 @@
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_memoh_common_v1_options } from "../../common/v1/options_pb.js";
-import type { AcpConfigOption, AcpProviderConfig, AuthMode, ChatCompletionsProviderConfig, DeepSeekResponsesProviderConfig, GeminiInteractionsProviderConfig, LlmProvider, MessagesProviderConfig, ModelCatalog, ModelSpec, Protocol, ResponsesProviderConfig } from "./types_pb.js";
+import type { AcpClientUsage, AcpConfigOption, AcpEnvironment, AcpProviderConfig, AuthMode, ChatCompletionsProviderConfig, DeepSeekResponsesProviderConfig, GeminiInteractionsProviderConfig, LlmProvider, MessagesProviderConfig, ModelCatalog, ModelSpec, OwnerScope, Protocol, ResponsesProviderConfig } from "./types_pb.js";
 import { file_memoh_llmrequests_v1_types } from "./types_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/llmrequests/v1/llm_provider.proto.
  */
 export const file_memoh_llmrequests_v1_llm_provider: GenFile = /*@__PURE__*/
-  fileDesc("CidtZW1vaC9sbG1yZXF1ZXN0cy92MS9sbG1fcHJvdmlkZXIucHJvdG8SFG1lbW9oLmxsbXJlcXVlc3RzLnYxIu8FChVDcmVhdGVQcm92aWRlclJlcXVlc3QSFAoMZGlzcGxheV9uYW1lGAEgASgJEkIKCXJlc3BvbnNlcxgLIAEoCzItLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlJlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnSAASVAoTZGVlcF9zZWVrX3Jlc3BvbnNlcxgQIAEoCzI1Lm1lbW9oLmxsbXJlcXVlc3RzLnYxLkRlZXBTZWVrUmVzcG9uc2VzUHJvdmlkZXJDb25maWdIABJPChBjaGF0X2NvbXBsZXRpb25zGAwgASgLMjMubWVtb2gubGxtcmVxdWVzdHMudjEuQ2hhdENvbXBsZXRpb25zUHJvdmlkZXJDb25maWdIABJACghtZXNzYWdlcxgNIAEoCzIsLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1lc3NhZ2VzUHJvdmlkZXJDb25maWdIABJVChNnZW1pbmlfaW50ZXJhY3Rpb25zGA4gASgLMjYubWVtb2gubGxtcmVxdWVzdHMudjEuR2VtaW5pSW50ZXJhY3Rpb25zUHJvdmlkZXJDb25maWdIABI2CgNhY3AYCCABKAsyJy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BQcm92aWRlckNvbmZpZ0gAEg8KB2FwaV9rZXkYBiABKAkSFAoHZW5hYmxlZBgHIAEoCEgBiAEBEjEKCWF1dGhfbW9kZRgJIAEoDjIeLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkF1dGhNb2RlEi8KBm1vZGVscxgKIAMoCzIfLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1vZGVsU3BlY0IRCg9wcm90b2NvbF9jb25maWdCCgoIX2VuYWJsZWRKBAgCEANKBAgDEARKBAgEEAVKBAgFEAZKBAgPEBBSBm9wZW5haVIJYW50aHJvcGljUgZnZW1pbmlSCGRlZXBzZWVrUhdnZW1pbmlfZ2VuZXJhdGVfY29udGVudCJNChZDcmVhdGVQcm92aWRlclJlc3BvbnNlEjMKCHByb3ZpZGVyGAEgASgLMiEubWVtb2gubGxtcmVxdWVzdHMudjEuTGxtUHJvdmlkZXIiKQoSR2V0UHJvdmlkZXJSZXF1ZXN0EhMKC3Byb3ZpZGVyX2lkGAEgASgJIkoKE0dldFByb3ZpZGVyUmVzcG9uc2USMwoIcHJvdmlkZXIYASABKAsyIS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5MbG1Qcm92aWRlciKRAQoUTGlzdFByb3ZpZGVyc1JlcXVlc3QSFAoHZW5hYmxlZBgCIAEoCEgAiAEBEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJEjAKCHByb3RvY29sGAUgASgOMh4ubWVtb2gubGxtcmVxdWVzdHMudjEuUHJvdG9jb2xCCgoIX2VuYWJsZWQiewoVTGlzdFByb3ZpZGVyc1Jlc3BvbnNlEjAKBWl0ZW1zGAEgAygLMiEubWVtb2gubGxtcmVxdWVzdHMudjEuTGxtUHJvdmlkZXISFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhcKD3ByZXZfcGFnZV90b2tlbhgDIAEoCSItChZHZXRNb2RlbENhdGFsb2dSZXF1ZXN0EhMKC3Byb3ZpZGVyX2lkGAEgASgJItkCChdHZXRNb2RlbENhdGFsb2dSZXNwb25zZRJCCgRodHRwGAEgASgLMjIubWVtb2gubGxtcmVxdWVzdHMudjEuR2V0TW9kZWxDYXRhbG9nUmVzcG9uc2UuSHR0cEgAEkAKA2FjcBgCIAEoCzIxLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdldE1vZGVsQ2F0YWxvZ1Jlc3BvbnNlLkFjcEgAGlIKBEh0dHASFQoNZGVmYXVsdF9tb2RlbBgBIAEoCRIzCgdjYXRhbG9nGAIgASgLMiIubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxDYXRhbG9nGlkKA0FjcBIVCg1kZWZhdWx0X21vZGVsGAEgASgJEjsKDG1vZGVsX29wdGlvbhgCIAEoCzIlLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcENvbmZpZ09wdGlvbkIJCgdjYXRhbG9nIvkGChVVcGRhdGVQcm92aWRlclJlcXVlc3QSEwoLcHJvdmlkZXJfaWQYASABKAkSGQoMZGlzcGxheV9uYW1lGAIgASgJSAGIAQESQgoJcmVzcG9uc2VzGA4gASgLMi0ubWVtb2gubGxtcmVxdWVzdHMudjEuUmVzcG9uc2VzUHJvdmlkZXJDb25maWdIABJUChNkZWVwX3NlZWtfcmVzcG9uc2VzGBMgASgLMjUubWVtb2gubGxtcmVxdWVzdHMudjEuRGVlcFNlZWtSZXNwb25zZXNQcm92aWRlckNvbmZpZ0gAEk8KEGNoYXRfY29tcGxldGlvbnMYDyABKAsyMy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5DaGF0Q29tcGxldGlvbnNQcm92aWRlckNvbmZpZ0gAEkAKCG1lc3NhZ2VzGBAgASgLMiwubWVtb2gubGxtcmVxdWVzdHMudjEuTWVzc2FnZXNQcm92aWRlckNvbmZpZ0gAElUKE2dlbWluaV9pbnRlcmFjdGlvbnMYESABKAsyNi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5HZW1pbmlJbnRlcmFjdGlvbnNQcm92aWRlckNvbmZpZ0gAEjYKA2FjcBgKIAEoCzInLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcFByb3ZpZGVyQ29uZmlnSAASFAoHYXBpX2tleRgHIAEoCUgCiAEBEhQKDGNsZWFyX3NlY3JldBgIIAEoCBIUCgdlbmFibGVkGAkgASgISAOIAQESNgoJYXV0aF9tb2RlGAsgASgOMh4ubWVtb2gubGxtcmVxdWVzdHMudjEuQXV0aE1vZGVIBIgBARI5Cg1tb2RlbF9jYXRhbG9nGAwgASgLMiIubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxDYXRhbG9nQhEKD3Byb3RvY29sX2NvbmZpZ0IPCg1fZGlzcGxheV9uYW1lQgoKCF9hcGlfa2V5QgoKCF9lbmFibGVkQgwKCl9hdXRoX21vZGVKBAgDEARKBAgEEAVKBAgFEAZKBAgGEAdKBAgNEA5KBAgSEBNSBm9wZW5haVIJYW50aHJvcGljUgZnZW1pbmlSCGRlZXBzZWVrUhNleHBlY3RlZF9nZW5lcmF0aW9uUhdnZW1pbmlfZ2VuZXJhdGVfY29udGVudCJmChZVcGRhdGVQcm92aWRlclJlc3BvbnNlEjMKCHByb3ZpZGVyGAEgASgLMiEubWVtb2gubGxtcmVxdWVzdHMudjEuTGxtUHJvdmlkZXISFwoPZGlzY292ZXJfbW9kZWxzGAIgASgIIiwKFURlbGV0ZVByb3ZpZGVyUmVxdWVzdBITCgtwcm92aWRlcl9pZBgBIAEoCSIYChZEZWxldGVQcm92aWRlclJlc3BvbnNlIkkKFFByb2JlUHJvdmlkZXJSZXF1ZXN0EhMKC3Byb3ZpZGVyX2lkGAEgASgJEhIKBW1vZGVsGAIgASgJSACIAQFCCAoGX21vZGVsImgKFVByb2JlUHJvdmlkZXJSZXNwb25zZRIKCgJvaxgBIAEoCBINCgVtb2RlbBgCIAEoCRIPCgd0dGZ0X21zGAMgASgDEhIKCmVsYXBzZWRfbXMYBCABKAMSDwoHbWVzc2FnZRgFIAEoCSJMChpSZWZyZXNoTW9kZWxDYXRhbG9nUmVxdWVzdBITCgtwcm92aWRlcl9pZBgBIAEoCRIZChFtb2RlbHNfZGV2X3NvdXJjZRgCIAEoCSJyChtSZWZyZXNoTW9kZWxDYXRhbG9nUmVzcG9uc2USMwoIcHJvdmlkZXIYASABKAsyIS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5MbG1Qcm92aWRlchIeChZmaWxsZWRfY29udGV4dF93aW5kb3dzGAIgASgFIkkKF1Byb2JlQWNwUHJvdmlkZXJSZXF1ZXN0EhMKC3Byb3ZpZGVyX2lkGAEgASgJEhkKEXdvcmtpbmdfZGlyZWN0b3J5GAIgASgJIk8KGFByb2JlQWNwUHJvdmlkZXJSZXNwb25zZRIzCghwcm92aWRlchgBIAEoCzIhLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkxsbVByb3ZpZGVyMvoKChJMbG1Qcm92aWRlclNlcnZpY2USlAEKDkNyZWF0ZVByb3ZpZGVyEisubWVtb2gubGxtcmVxdWVzdHMudjEuQ3JlYXRlUHJvdmlkZXJSZXF1ZXN0GiwubWVtb2gubGxtcmVxdWVzdHMudjEuQ3JlYXRlUHJvdmlkZXJSZXNwb25zZSInirUYIwgCEAIYASIbbGxtcmVxdWVzdHM6cHJvdmlkZXJzOndyaXRlEo0BCgtHZXRQcm92aWRlchIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdldFByb3ZpZGVyUmVxdWVzdBopLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdldFByb3ZpZGVyUmVzcG9uc2UiKZACAYq1GCIIAhACGAEiGmxsbXJlcXVlc3RzOnByb3ZpZGVyczpyZWFkEpMBCg1MaXN0UHJvdmlkZXJzEioubWVtb2gubGxtcmVxdWVzdHMudjEuTGlzdFByb3ZpZGVyc1JlcXVlc3QaKy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5MaXN0UHJvdmlkZXJzUmVzcG9uc2UiKZACAYq1GCIIAhACGAEiGmxsbXJlcXVlc3RzOnByb3ZpZGVyczpyZWFkEpkBCg9HZXRNb2RlbENhdGFsb2cSLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5HZXRNb2RlbENhdGFsb2dSZXF1ZXN0Gi0ubWVtb2gubGxtcmVxdWVzdHMudjEuR2V0TW9kZWxDYXRhbG9nUmVzcG9uc2UiKZACAYq1GCIIAhACGAEiGmxsbXJlcXVlc3RzOnByb3ZpZGVyczpyZWFkEpQBCg5VcGRhdGVQcm92aWRlchIrLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlVwZGF0ZVByb3ZpZGVyUmVxdWVzdBosLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlVwZGF0ZVByb3ZpZGVyUmVzcG9uc2UiJ4q1GCMIAhACGAEiG2xsbXJlcXVlc3RzOnByb3ZpZGVyczp3cml0ZRKUAQoORGVsZXRlUHJvdmlkZXISKy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5EZWxldGVQcm92aWRlclJlcXVlc3QaLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5EZWxldGVQcm92aWRlclJlc3BvbnNlIieKtRgjCAIQAhgBIhtsbG1yZXF1ZXN0czpwcm92aWRlcnM6d3JpdGUSkQEKDVByb2JlUHJvdmlkZXISKi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Qcm9iZVByb3ZpZGVyUmVxdWVzdBorLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlByb2JlUHJvdmlkZXJSZXNwb25zZSInirUYIwgCEAIYASIbbGxtcmVxdWVzdHM6cHJvdmlkZXJzOndyaXRlEqMBChNSZWZyZXNoTW9kZWxDYXRhbG9nEjAubWVtb2gubGxtcmVxdWVzdHMudjEuUmVmcmVzaE1vZGVsQ2F0YWxvZ1JlcXVlc3QaMS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5SZWZyZXNoTW9kZWxDYXRhbG9nUmVzcG9uc2UiJ4q1GCMIAhACGAEiG2xsbXJlcXVlc3RzOnByb3ZpZGVyczp3cml0ZRKaAQoQUHJvYmVBY3BQcm92aWRlchItLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlByb2JlQWNwUHJvdmlkZXJSZXF1ZXN0Gi4ubWVtb2gubGxtcmVxdWVzdHMudjEuUHJvYmVBY3BQcm92aWRlclJlc3BvbnNlIieKtRgjCAIQAhgBIhtsbG1yZXF1ZXN0czpwcm92aWRlcnM6d3JpdGUaBoq1GAIIAUJMWkpnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvbGxtcmVxdWVzdHMvdjE7bGxtcmVxdWVzdHN2MWIGcHJvdG8z", [file_memoh_common_v1_options, file_memoh_llmrequests_v1_types]);
+  fileDesc("CidtZW1vaC9sbG1yZXF1ZXN0cy92MS9sbG1fcHJvdmlkZXIucHJvdG8SFG1lbW9oLmxsbXJlcXVlc3RzLnYxIqYGChVDcmVhdGVQcm92aWRlclJlcXVlc3QSFAoMZGlzcGxheV9uYW1lGAEgASgJEkIKCXJlc3BvbnNlcxgLIAEoCzItLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlJlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnSAASVAoTZGVlcF9zZWVrX3Jlc3BvbnNlcxgQIAEoCzI1Lm1lbW9oLmxsbXJlcXVlc3RzLnYxLkRlZXBTZWVrUmVzcG9uc2VzUHJvdmlkZXJDb25maWdIABJPChBjaGF0X2NvbXBsZXRpb25zGAwgASgLMjMubWVtb2gubGxtcmVxdWVzdHMudjEuQ2hhdENvbXBsZXRpb25zUHJvdmlkZXJDb25maWdIABJACghtZXNzYWdlcxgNIAEoCzIsLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1lc3NhZ2VzUHJvdmlkZXJDb25maWdIABJVChNnZW1pbmlfaW50ZXJhY3Rpb25zGA4gASgLMjYubWVtb2gubGxtcmVxdWVzdHMudjEuR2VtaW5pSW50ZXJhY3Rpb25zUHJvdmlkZXJDb25maWdIABI2CgNhY3AYCCABKAsyJy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BQcm92aWRlckNvbmZpZ0gAEg8KB2FwaV9rZXkYBiABKAkSFAoHZW5hYmxlZBgHIAEoCEgBiAEBEjEKCWF1dGhfbW9kZRgJIAEoDjIeLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkF1dGhNb2RlEi8KBm1vZGVscxgKIAMoCzIfLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1vZGVsU3BlYxI1Cgtvd25lcl9zY29wZRgRIAEoDjIgLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk93bmVyU2NvcGVCEQoPcHJvdG9jb2xfY29uZmlnQgoKCF9lbmFibGVkSgQIAhADSgQIAxAESgQIBBAFSgQIBRAGSgQIDxAQUgZvcGVuYWlSCWFudGhyb3BpY1IGZ2VtaW5pUghkZWVwc2Vla1IXZ2VtaW5pX2dlbmVyYXRlX2NvbnRlbnQiTQoWQ3JlYXRlUHJvdmlkZXJSZXNwb25zZRIzCghwcm92aWRlchgBIAEoCzIhLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkxsbVByb3ZpZGVyIikKEkdldFByb3ZpZGVyUmVxdWVzdBITCgtwcm92aWRlcl9pZBgBIAEoCSJKChNHZXRQcm92aWRlclJlc3BvbnNlEjMKCHByb3ZpZGVyGAEgASgLMiEubWVtb2gubGxtcmVxdWVzdHMudjEuTGxtUHJvdmlkZXIiyAEKFExpc3RQcm92aWRlcnNSZXF1ZXN0EhQKB2VuYWJsZWQYAiABKAhIAIgBARIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCRIwCghwcm90b2NvbBgFIAEoDjIeLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlByb3RvY29sEjUKC293bmVyX3Njb3BlGAYgASgOMiAubWVtb2gubGxtcmVxdWVzdHMudjEuT3duZXJTY29wZUIKCghfZW5hYmxlZCJ7ChVMaXN0UHJvdmlkZXJzUmVzcG9uc2USMAoFaXRlbXMYASADKAsyIS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5MbG1Qcm92aWRlchIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSFwoPcHJldl9wYWdlX3Rva2VuGAMgASgJIi0KFkdldE1vZGVsQ2F0YWxvZ1JlcXVlc3QSEwoLcHJvdmlkZXJfaWQYASABKAki2QIKF0dldE1vZGVsQ2F0YWxvZ1Jlc3BvbnNlEkIKBGh0dHAYASABKAsyMi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5HZXRNb2RlbENhdGFsb2dSZXNwb25zZS5IdHRwSAASQAoDYWNwGAIgASgLMjEubWVtb2gubGxtcmVxdWVzdHMudjEuR2V0TW9kZWxDYXRhbG9nUmVzcG9uc2UuQWNwSAAaUgoESHR0cBIVCg1kZWZhdWx0X21vZGVsGAEgASgJEjMKB2NhdGFsb2cYAiABKAsyIi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbENhdGFsb2caWQoDQWNwEhUKDWRlZmF1bHRfbW9kZWwYASABKAkSOwoMbW9kZWxfb3B0aW9uGAIgASgLMiUubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwQ29uZmlnT3B0aW9uQgkKB2NhdGFsb2ci+QYKFVVwZGF0ZVByb3ZpZGVyUmVxdWVzdBITCgtwcm92aWRlcl9pZBgBIAEoCRIZCgxkaXNwbGF5X25hbWUYAiABKAlIAYgBARJCCglyZXNwb25zZXMYDiABKAsyLS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5SZXNwb25zZXNQcm92aWRlckNvbmZpZ0gAElQKE2RlZXBfc2Vla19yZXNwb25zZXMYEyABKAsyNS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5EZWVwU2Vla1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnSAASTwoQY2hhdF9jb21wbGV0aW9ucxgPIAEoCzIzLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNoYXRDb21wbGV0aW9uc1Byb3ZpZGVyQ29uZmlnSAASQAoIbWVzc2FnZXMYECABKAsyLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5NZXNzYWdlc1Byb3ZpZGVyQ29uZmlnSAASVQoTZ2VtaW5pX2ludGVyYWN0aW9ucxgRIAEoCzI2Lm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdlbWluaUludGVyYWN0aW9uc1Byb3ZpZGVyQ29uZmlnSAASNgoDYWNwGAogASgLMicubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwUHJvdmlkZXJDb25maWdIABIUCgdhcGlfa2V5GAcgASgJSAKIAQESFAoMY2xlYXJfc2VjcmV0GAggASgIEhQKB2VuYWJsZWQYCSABKAhIA4gBARI2CglhdXRoX21vZGUYCyABKA4yHi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BdXRoTW9kZUgEiAEBEjkKDW1vZGVsX2NhdGFsb2cYDCABKAsyIi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbENhdGFsb2dCEQoPcHJvdG9jb2xfY29uZmlnQg8KDV9kaXNwbGF5X25hbWVCCgoIX2FwaV9rZXlCCgoIX2VuYWJsZWRCDAoKX2F1dGhfbW9kZUoECAMQBEoECAQQBUoECAUQBkoECAYQB0oECA0QDkoECBIQE1IGb3BlbmFpUglhbnRocm9waWNSBmdlbWluaVIIZGVlcHNlZWtSE2V4cGVjdGVkX2dlbmVyYXRpb25SF2dlbWluaV9nZW5lcmF0ZV9jb250ZW50ImYKFlVwZGF0ZVByb3ZpZGVyUmVzcG9uc2USMwoIcHJvdmlkZXIYASABKAsyIS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5MbG1Qcm92aWRlchIXCg9kaXNjb3Zlcl9tb2RlbHMYAiABKAgiLAoVRGVsZXRlUHJvdmlkZXJSZXF1ZXN0EhMKC3Byb3ZpZGVyX2lkGAEgASgJIhgKFkRlbGV0ZVByb3ZpZGVyUmVzcG9uc2UiSQoUUHJvYmVQcm92aWRlclJlcXVlc3QSEwoLcHJvdmlkZXJfaWQYASABKAkSEgoFbW9kZWwYAiABKAlIAIgBAUIICgZfbW9kZWwiaAoVUHJvYmVQcm92aWRlclJlc3BvbnNlEgoKAm9rGAEgASgIEg0KBW1vZGVsGAIgASgJEg8KB3R0ZnRfbXMYAyABKAMSEgoKZWxhcHNlZF9tcxgEIAEoAxIPCgdtZXNzYWdlGAUgASgJIkwKGlJlZnJlc2hNb2RlbENhdGFsb2dSZXF1ZXN0EhMKC3Byb3ZpZGVyX2lkGAEgASgJEhkKEW1vZGVsc19kZXZfc291cmNlGAIgASgJInIKG1JlZnJlc2hNb2RlbENhdGFsb2dSZXNwb25zZRIzCghwcm92aWRlchgBIAEoCzIhLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkxsbVByb3ZpZGVyEh4KFmZpbGxlZF9jb250ZXh0X3dpbmRvd3MYAiABKAUiSQoXUHJvYmVBY3BQcm92aWRlclJlcXVlc3QSEwoLcHJvdmlkZXJfaWQYASABKAkSGQoRd29ya2luZ19kaXJlY3RvcnkYAiABKAkiTwoYUHJvYmVBY3BQcm92aWRlclJlc3BvbnNlEjMKCHByb3ZpZGVyGAEgASgLMiEubWVtb2gubGxtcmVxdWVzdHMudjEuTGxtUHJvdmlkZXIiQwoaTGlzdEFjcEVudmlyb25tZW50c1JlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgFEhIKCnBhZ2VfdG9rZW4YAiABKAkihAEKG0xpc3RBY3BFbnZpcm9ubWVudHNSZXNwb25zZRIzCgVpdGVtcxgBIAMoCzIkLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcEVudmlyb25tZW50EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIXCg9wcmV2X3BhZ2VfdG9rZW4YAyABKAkiawocVHJhbnNmZXJQcm92aWRlclNjb3BlUmVxdWVzdBITCgtwcm92aWRlcl9pZBgBIAEoCRI2Cgx0YXJnZXRfc2NvcGUYAiABKA4yIC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Pd25lclNjb3BlImUKHVRyYW5zZmVyUHJvdmlkZXJTY29wZVJlc3BvbnNlEjMKCHByb3ZpZGVyGAEgASgLMiEubWVtb2gubGxtcmVxdWVzdHMudjEuTGxtUHJvdmlkZXISDwoHY2hhbmdlZBgCIAEoCCJxChhHZXRBY3BDbGllbnRVc2FnZVJlcXVlc3QSEwoLcHJvdmlkZXJfaWQYASABKAkSDgoGY2FjaGVkGAIgASgIEhwKD21heF9hZ2Vfc2Vjb25kcxgDIAEoA0gAiAEBQhIKEF9tYXhfYWdlX3NlY29uZHMiUAoZR2V0QWNwQ2xpZW50VXNhZ2VSZXNwb25zZRIzCgV1c2FnZRgBIAEoCzIkLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcENsaWVudFVzYWdlMu0OChJMbG1Qcm92aWRlclNlcnZpY2USlAEKDkNyZWF0ZVByb3ZpZGVyEisubWVtb2gubGxtcmVxdWVzdHMudjEuQ3JlYXRlUHJvdmlkZXJSZXF1ZXN0GiwubWVtb2gubGxtcmVxdWVzdHMudjEuQ3JlYXRlUHJvdmlkZXJSZXNwb25zZSInirUYIwgCEAIYASIbbGxtcmVxdWVzdHM6cHJvdmlkZXJzOndyaXRlEo0BCgtHZXRQcm92aWRlchIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdldFByb3ZpZGVyUmVxdWVzdBopLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdldFByb3ZpZGVyUmVzcG9uc2UiKZACAYq1GCIIAhACGAEiGmxsbXJlcXVlc3RzOnByb3ZpZGVyczpyZWFkEpMBCg1MaXN0UHJvdmlkZXJzEioubWVtb2gubGxtcmVxdWVzdHMudjEuTGlzdFByb3ZpZGVyc1JlcXVlc3QaKy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5MaXN0UHJvdmlkZXJzUmVzcG9uc2UiKZACAYq1GCIIAhACGAEiGmxsbXJlcXVlc3RzOnByb3ZpZGVyczpyZWFkEpkBCg9HZXRNb2RlbENhdGFsb2cSLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5HZXRNb2RlbENhdGFsb2dSZXF1ZXN0Gi0ubWVtb2gubGxtcmVxdWVzdHMudjEuR2V0TW9kZWxDYXRhbG9nUmVzcG9uc2UiKZACAYq1GCIIAhACGAEiGmxsbXJlcXVlc3RzOnByb3ZpZGVyczpyZWFkEpQBCg5VcGRhdGVQcm92aWRlchIrLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlVwZGF0ZVByb3ZpZGVyUmVxdWVzdBosLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlVwZGF0ZVByb3ZpZGVyUmVzcG9uc2UiJ4q1GCMIAhACGAEiG2xsbXJlcXVlc3RzOnByb3ZpZGVyczp3cml0ZRKUAQoORGVsZXRlUHJvdmlkZXISKy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5EZWxldGVQcm92aWRlclJlcXVlc3QaLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5EZWxldGVQcm92aWRlclJlc3BvbnNlIieKtRgjCAIQAhgBIhtsbG1yZXF1ZXN0czpwcm92aWRlcnM6d3JpdGUSkQEKDVByb2JlUHJvdmlkZXISKi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Qcm9iZVByb3ZpZGVyUmVxdWVzdBorLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlByb2JlUHJvdmlkZXJSZXNwb25zZSInirUYIwgCEAIYASIbbGxtcmVxdWVzdHM6cHJvdmlkZXJzOndyaXRlEqMBChNSZWZyZXNoTW9kZWxDYXRhbG9nEjAubWVtb2gubGxtcmVxdWVzdHMudjEuUmVmcmVzaE1vZGVsQ2F0YWxvZ1JlcXVlc3QaMS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5SZWZyZXNoTW9kZWxDYXRhbG9nUmVzcG9uc2UiJ4q1GCMIAhACGAEiG2xsbXJlcXVlc3RzOnByb3ZpZGVyczp3cml0ZRKaAQoQUHJvYmVBY3BQcm92aWRlchItLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlByb2JlQWNwUHJvdmlkZXJSZXF1ZXN0Gi4ubWVtb2gubGxtcmVxdWVzdHMudjEuUHJvYmVBY3BQcm92aWRlclJlc3BvbnNlIieKtRgjCAIQAhgBIhtsbG1yZXF1ZXN0czpwcm92aWRlcnM6d3JpdGUSpQEKE0xpc3RBY3BFbnZpcm9ubWVudHMSMC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5MaXN0QWNwRW52aXJvbm1lbnRzUmVxdWVzdBoxLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkxpc3RBY3BFbnZpcm9ubWVudHNSZXNwb25zZSIpkAIBirUYIggCEAIYASIabGxtcmVxdWVzdHM6cHJvdmlkZXJzOnJlYWQSqQEKFVRyYW5zZmVyUHJvdmlkZXJTY29wZRIyLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlRyYW5zZmVyUHJvdmlkZXJTY29wZVJlcXVlc3QaMy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5UcmFuc2ZlclByb3ZpZGVyU2NvcGVSZXNwb25zZSInirUYIwgCEAIYASIbbGxtcmVxdWVzdHM6cHJvdmlkZXJzOndyaXRlEpwBChFHZXRBY3BDbGllbnRVc2FnZRIuLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdldEFjcENsaWVudFVzYWdlUmVxdWVzdBovLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdldEFjcENsaWVudFVzYWdlUmVzcG9uc2UiJoq1GCIIAhACGAEiGmxsbXJlcXVlc3RzOnByb3ZpZGVyczpyZWFkGgaKtRgCCAFCTFpKZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2xsbXJlcXVlc3RzL3YxO2xsbXJlcXVlc3RzdjFiBnByb3RvMw", [file_memoh_common_v1_options, file_memoh_llmrequests_v1_types]);
 
 /**
  * CreateProviderRequest registers a new tenant-scoped LLM provider configuration.
@@ -88,6 +88,13 @@ export type CreateProviderRequest = Message<"memoh.llmrequests.v1.CreateProvider
    * @generated from field: repeated memoh.llmrequests.v1.ModelSpec models = 10;
    */
   models: ModelSpec[];
+
+  /**
+   * Defaults to OWNER_SCOPE_TENANT when unspecified.
+   *
+   * @generated from field: memoh.llmrequests.v1.OwnerScope owner_scope = 17;
+   */
+  ownerScope: OwnerScope;
 };
 
 /**
@@ -179,6 +186,13 @@ export type ListProvidersRequest = Message<"memoh.llmrequests.v1.ListProvidersRe
    * @generated from field: memoh.llmrequests.v1.Protocol protocol = 5;
    */
   protocol: Protocol;
+
+  /**
+   * Optional ownership scope filter (tenant or user). Unspecified returns all visible providers.
+   *
+   * @generated from field: memoh.llmrequests.v1.OwnerScope owner_scope = 6;
+   */
+  ownerScope: OwnerScope;
 };
 
 /**
@@ -635,6 +649,159 @@ export const ProbeAcpProviderResponseSchema: GenMessage<ProbeAcpProviderResponse
   messageDesc(file_memoh_llmrequests_v1_llm_provider, 17);
 
 /**
+ * ListAcpEnvironmentsRequest lists workspaces visible to the caller that can host ACP clients.
+ *
+ * @generated from message memoh.llmrequests.v1.ListAcpEnvironmentsRequest
+ */
+export type ListAcpEnvironmentsRequest = Message<"memoh.llmrequests.v1.ListAcpEnvironmentsRequest"> & {
+  /**
+   * @generated from field: int32 page_size = 1;
+   */
+  pageSize: number;
+
+  /**
+   * @generated from field: string page_token = 2;
+   */
+  pageToken: string;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.ListAcpEnvironmentsRequest.
+ * Use `create(ListAcpEnvironmentsRequestSchema)` to create a new message.
+ */
+export const ListAcpEnvironmentsRequestSchema: GenMessage<ListAcpEnvironmentsRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_llm_provider, 18);
+
+/**
+ * ListAcpEnvironmentsResponse returns workspaces eligible for ACP client binding.
+ *
+ * @generated from message memoh.llmrequests.v1.ListAcpEnvironmentsResponse
+ */
+export type ListAcpEnvironmentsResponse = Message<"memoh.llmrequests.v1.ListAcpEnvironmentsResponse"> & {
+  /**
+   * @generated from field: repeated memoh.llmrequests.v1.AcpEnvironment items = 1;
+   */
+  items: AcpEnvironment[];
+
+  /**
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+
+  /**
+   * @generated from field: string prev_page_token = 3;
+   */
+  prevPageToken: string;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.ListAcpEnvironmentsResponse.
+ * Use `create(ListAcpEnvironmentsResponseSchema)` to create a new message.
+ */
+export const ListAcpEnvironmentsResponseSchema: GenMessage<ListAcpEnvironmentsResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_llm_provider, 19);
+
+/**
+ * TransferProviderScopeRequest migrates a provider between personal user scope and team tenant scope.
+ *
+ * @generated from message memoh.llmrequests.v1.TransferProviderScopeRequest
+ */
+export type TransferProviderScopeRequest = Message<"memoh.llmrequests.v1.TransferProviderScopeRequest"> & {
+  /**
+   * @generated from field: string provider_id = 1;
+   */
+  providerId: string;
+
+  /**
+   * @generated from field: memoh.llmrequests.v1.OwnerScope target_scope = 2;
+   */
+  targetScope: OwnerScope;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.TransferProviderScopeRequest.
+ * Use `create(TransferProviderScopeRequestSchema)` to create a new message.
+ */
+export const TransferProviderScopeRequestSchema: GenMessage<TransferProviderScopeRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_llm_provider, 20);
+
+/**
+ * TransferProviderScopeResponse returns the updated provider and whether ownership changed.
+ *
+ * @generated from message memoh.llmrequests.v1.TransferProviderScopeResponse
+ */
+export type TransferProviderScopeResponse = Message<"memoh.llmrequests.v1.TransferProviderScopeResponse"> & {
+  /**
+   * @generated from field: memoh.llmrequests.v1.LlmProvider provider = 1;
+   */
+  provider?: LlmProvider | undefined;
+
+  /**
+   * @generated from field: bool changed = 2;
+   */
+  changed: boolean;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.TransferProviderScopeResponse.
+ * Use `create(TransferProviderScopeResponseSchema)` to create a new message.
+ */
+export const TransferProviderScopeResponseSchema: GenMessage<TransferProviderScopeResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_llm_provider, 21);
+
+/**
+ * GetAcpClientUsageRequest reads cached or refreshed usage statistics for an ACP provider.
+ *
+ * @generated from message memoh.llmrequests.v1.GetAcpClientUsageRequest
+ */
+export type GetAcpClientUsageRequest = Message<"memoh.llmrequests.v1.GetAcpClientUsageRequest"> & {
+  /**
+   * @generated from field: string provider_id = 1;
+   */
+  providerId: string;
+
+  /**
+   * When true, returns the cached usage snapshot without triggering a refresh.
+   *
+   * @generated from field: bool cached = 2;
+   */
+  cached: boolean;
+
+  /**
+   * Optional cache freshness threshold in seconds. Mutually exclusive with cached=true.
+   *
+   * @generated from field: optional int64 max_age_seconds = 3;
+   */
+  maxAgeSeconds?: bigint | undefined;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.GetAcpClientUsageRequest.
+ * Use `create(GetAcpClientUsageRequestSchema)` to create a new message.
+ */
+export const GetAcpClientUsageRequestSchema: GenMessage<GetAcpClientUsageRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_llm_provider, 22);
+
+/**
+ * GetAcpClientUsageResponse returns aggregated session telemetry and cached quota status for an ACP client.
+ *
+ * @generated from message memoh.llmrequests.v1.GetAcpClientUsageResponse
+ */
+export type GetAcpClientUsageResponse = Message<"memoh.llmrequests.v1.GetAcpClientUsageResponse"> & {
+  /**
+   * @generated from field: memoh.llmrequests.v1.AcpClientUsage usage = 1;
+   */
+  usage?: AcpClientUsage | undefined;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.GetAcpClientUsageResponse.
+ * Use `create(GetAcpClientUsageResponseSchema)` to create a new message.
+ */
+export const GetAcpClientUsageResponseSchema: GenMessage<GetAcpClientUsageResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_llm_provider, 23);
+
+/**
  * LlmProviderService manages tenant-scoped LLM provider configurations and connectivity probes.
  *
  * @generated from service memoh.llmrequests.v1.LlmProviderService
@@ -731,6 +898,36 @@ export const LlmProviderService: GenService<{
     methodKind: "unary";
     input: typeof ProbeAcpProviderRequestSchema;
     output: typeof ProbeAcpProviderResponseSchema;
+  },
+  /**
+   * ListAcpEnvironments lists workspaces visible to the caller that can host ACP clients.
+   *
+   * @generated from rpc memoh.llmrequests.v1.LlmProviderService.ListAcpEnvironments
+   */
+  listAcpEnvironments: {
+    methodKind: "unary";
+    input: typeof ListAcpEnvironmentsRequestSchema;
+    output: typeof ListAcpEnvironmentsResponseSchema;
+  },
+  /**
+   * TransferProviderScope migrates a provider between personal user ownership and team tenant ownership.
+   *
+   * @generated from rpc memoh.llmrequests.v1.LlmProviderService.TransferProviderScope
+   */
+  transferProviderScope: {
+    methodKind: "unary";
+    input: typeof TransferProviderScopeRequestSchema;
+    output: typeof TransferProviderScopeResponseSchema;
+  },
+  /**
+   * GetAcpClientUsage returns cached or refreshed usage statistics for an ACP provider.
+   *
+   * @generated from rpc memoh.llmrequests.v1.LlmProviderService.GetAcpClientUsage
+   */
+  getAcpClientUsage: {
+    methodKind: "unary";
+    input: typeof GetAcpClientUsageRequestSchema;
+    output: typeof GetAcpClientUsageResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_memoh_llmrequests_v1_llm_provider, 0);

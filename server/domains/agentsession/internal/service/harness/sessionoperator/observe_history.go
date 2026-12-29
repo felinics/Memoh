@@ -2,6 +2,7 @@ package sessionoperator
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -9,6 +10,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -23,6 +25,9 @@ func observedSettings(p domain.LlmSettingsSnapshotPayload) op.ObservedSettings {
 	if p.Cwd != nil {
 		out.WorkspaceID = p.Cwd.EnvironmentID
 		out.WorkingDirectory = p.Cwd.Path
+	}
+	if p.Protocol == llm.ProtocolACP && len(p.ACPConfigOverrides) > 0 {
+		out.ACPConfigOverrides = maps.Clone(p.ACPConfigOverrides)
 	}
 	return out
 }
