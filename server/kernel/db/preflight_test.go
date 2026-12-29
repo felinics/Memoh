@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -98,6 +99,17 @@ func TestPreflightIdentityAndAuthorityPostgres18(t *testing.T) {
 	}
 	if db.VerifyDistinctClusters(ctx, app, worker) == nil {
 		t.Fatal("changing roles cannot isolate clusters")
+	}
+	if err := db.VerifyDistinctDatabases(ctx, app, worker); err == nil || !strings.Contains(err.Error(), "same PostgreSQL cluster and database") {
+		t.Fatalf("changing roles on same database must fail VerifyDistinctDatabases: %v", err)
+	}
+	otherDB := kernelDBCluster.NewEmptyDatabase(t)
+	otherWorker := otherDB.OpenRolePool(t, dbtest.RoleWorker, 1)
+	if db.VerifyDistinctClusters(ctx, worker, otherWorker) == nil {
+		t.Fatal("distinct databases on the same cluster must still fail VerifyDistinctClusters")
+	}
+	if err := db.VerifyDistinctDatabases(ctx, worker, otherWorker); err != nil {
+		t.Fatalf("distinct databases on the same cluster must pass VerifyDistinctDatabases: %v", err)
 	}
 	if err := worker.VerifySystemReadRole(ctx); err != nil {
 		t.Fatal(err)

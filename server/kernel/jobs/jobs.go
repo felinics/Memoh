@@ -97,12 +97,15 @@ type WorkerConfig struct {
 	// Schema is non-public and periodic jobs are registered on the worker Registry.
 	PeriodicSchema string `json:"periodic_schema,omitzero"`
 	// LeaderElectionDisabled disables River leader election and maintenance services on this worker client.
-	LeaderElectionDisabled bool `json:"leader_election_disabled,omitzero"`
+	// Internal assembly-only knob; hidden from external YAML/JSON config decoding and schema export.
+	LeaderElectionDisabled bool `json:"-"`
 	// PeriodicSchedulerDisabled disables the durable PostgreSQL periodic job dispatch loop on this worker
 	// client while keeping registered job handlers active for enqueued work.
-	PeriodicSchedulerDisabled bool `json:"periodic_scheduler_disabled,omitzero"`
+	// Internal assembly-only knob; hidden from external YAML/JSON config decoding and schema export.
+	PeriodicSchedulerDisabled bool `json:"-"`
 	// FetchOnlyKnownKinds restricts job fetching to kinds registered on the worker Registry.
-	FetchOnlyKnownKinds bool `json:"fetch_only_known_kinds,omitzero"`
+	// Internal assembly-only knob; hidden from external YAML/JSON config decoding and schema export.
+	FetchOnlyKnownKinds bool `json:"-"`
 	// FetchPollInterval sets how often PollOnly workers poll PostgreSQL for available jobs.
 	FetchPollInterval time.Duration `json:"fetch_poll_interval"`
 	// FetchCooldown sets the minimum delay between consecutive fetch cycles.

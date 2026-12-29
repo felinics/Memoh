@@ -1502,10 +1502,6 @@
             "250ms"
           ]
         },
-        "fetch_only_known_kinds": {
-          "type": "boolean",
-          "default": false
-        },
         "fetch_poll_interval": {
           "description": "Go duration string (e.g. 5s, 250ms)",
           "type": "string",
@@ -1525,14 +1521,6 @@
             "5s",
             "250ms"
           ]
-        },
-        "leader_election_disabled": {
-          "type": "boolean",
-          "default": false
-        },
-        "periodic_scheduler_disabled": {
-          "type": "boolean",
-          "default": false
         },
         "periodic_schema": {
           "type": "string"

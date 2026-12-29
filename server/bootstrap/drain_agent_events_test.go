@@ -54,8 +54,10 @@ func TestAgentEventsMaintenanceTargets(t *testing.T) {
 	}
 	for _, tc := range []struct{ runtime, migrator, reason string }{
 		{"events/other", "events/ledger", "same agent events database"},
-		{"dedicated/ledger", "events/ledger", "physically distinct"},
-		{"", "dedicated/ledger", "physically distinct"},
+		{"dedicated/primary", "events/primary", "distinct PostgreSQL databases"},
+		{"", "dedicated/primary", "distinct PostgreSQL databases"},
+		{"dedicated", "events/ledger", "distinct PostgreSQL databases"},
+		{"", "dedicated", "distinct PostgreSQL databases"},
 	} {
 		bad := cfg
 		bad.AgentEvents.DB.DSN = config.Secret{}
@@ -65,6 +67,21 @@ func TestAgentEventsMaintenanceTargets(t *testing.T) {
 		bad.AgentEventsMigrator.DSN = config.NewSecret("postgres://role_migrator@" + tc.migrator)
 		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), tc.reason) {
 			t.Errorf("migration targets %v: %v", tc, err)
+		}
+	}
+	for _, tc := range []struct{ runtime, migrator string }{
+		{"dedicated/ledger", "dedicated/ledger"},
+		{"", "dedicated/ledger"},
+		{"events/primary", "events/primary"},
+	} {
+		okCfg := cfg
+		okCfg.AgentEvents.DB.DSN = config.Secret{}
+		if tc.runtime != "" {
+			okCfg.AgentEvents.DB.DSN = config.NewSecret("postgres://role_worker@" + tc.runtime)
+		}
+		okCfg.AgentEventsMigrator.DSN = config.NewSecret("postgres://role_migrator@" + tc.migrator)
+		if err := okCfg.Validate(); err != nil {
+			t.Errorf("valid distinct migration targets %v: %v", tc, err)
 		}
 	}
 }

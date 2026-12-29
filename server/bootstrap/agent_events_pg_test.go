@@ -204,7 +204,7 @@ func TestAgentEventsLeastPrivilegePostgres18(t *testing.T) {
 	e := events.OpenRolePool(t, dbtest.RoleWorker, 1)
 	requirePreflight(t, p, e)
 	requirePreflight(t, p, events.OpenRolePool(t, dbtest.RoleMigrator, 1), "role_system_ro scan contract")
-	requirePreflight(t, primary.OpenRolePool(t, dbtest.RoleAppTenant, 1), p, "same PostgreSQL cluster")
+	requirePreflight(t, primary.OpenRolePool(t, dbtest.RoleAppTenant, 1), p, "same PostgreSQL cluster and database")
 
 	for _, tc := range []struct {
 		pool      *db.Pool
@@ -707,7 +707,7 @@ func TestEventMigrationIsIsolatedIdempotentAndUnboundPostgres18(t *testing.T) {
 	before := history(admin)
 	alias := mig
 	alias.DSN = config.NewSecret(strings.Replace(primary.Migrator, "127.0.0.1", "localhost", 1))
-	requireCheck(t, bootstrap.PreflightAgentEventsMigrationTarget(ctx, mig, alias), "same PostgreSQL cluster")
+	requireCheck(t, bootstrap.PreflightAgentEventsMigrationTarget(ctx, mig, alias), "same PostgreSQL cluster and database")
 	requireCheck(t, bootstrap.RunAgentEventMigrations(ctx, alias), "public.agent_sessions")
 	requireCheck(t, cfg.Migrate(ctx))
 	applied := history(eventAdmin)
@@ -716,6 +716,19 @@ func TestEventMigrationIsIsolatedIdempotentAndUnboundPostgres18(t *testing.T) {
 	requirePreflight(t, p, other.OpenRolePool(t, dbtest.RoleWorker, 1))
 	another, _ := preflightPrimary(t)
 	requirePreflight(t, another, e)
+
+	// A distinct database on the same PostgreSQL instance is allowed for both migration and runtime preflight.
+	sameClusterEvents := ossBootstrapCluster.NewEmptyDatabase(t)
+	sameClusterCfg := bootstrap.DefaultAgentEventsMigrateConfig()
+	sameClusterCfg.Env = "test"
+	sameClusterCfg.AgentWorkerDB.DSN = config.NewSecret(primary.Worker)
+	sameClusterCfg.AgentEvents.DB.DSN = config.NewSecret(sameClusterEvents.Worker)
+	sameClusterCfg.AgentEventsMigrator.DSN = config.NewSecret(sameClusterEvents.Migrator)
+	requireCheck(t, sameClusterCfg.Validate())
+	requireCheck(t, bootstrap.PreflightAllInOneAgentEventsMigrationTarget(ctx, mig, sameClusterCfg.AgentEventsMigrator, sameClusterCfg.AgentEvents.DB))
+	requireCheck(t, sameClusterCfg.Migrate(ctx))
+	requirePreflight(t, p, sameClusterEvents.OpenRolePool(t, dbtest.RoleWorker, 1))
+
 	if history(admin) != before || history(eventAdmin) != applied {
 		t.Fatal("isolation or replay changed migration history")
 	}

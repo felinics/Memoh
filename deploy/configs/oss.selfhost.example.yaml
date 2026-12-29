@@ -80,9 +80,10 @@ iam:
 #   dsn: "postgres://role_worker:<strong-password>@postgres:5432/memoh?sslmode=disable"
 #   max_conns: 16
 #
-# Optional dedicated PostgreSQL 18 cluster for dynamic AgentSession events (disabled by default;
-# must target a physically distinct PostgreSQL instance from db/worker_db and use role_worker with
-# role_system_ro membership; migrate with `memoh-oss migrate-agent-events`; set
+# Optional dedicated PostgreSQL 18 database for dynamic AgentSession events (disabled by default;
+# may live on a separate PostgreSQL cluster or as a distinct database on the same PostgreSQL instance
+# as db/worker_db, and must use role_worker with role_system_ro membership; migrate with
+# `memoh-oss migrate-agent-events`; set
 # accept_new_dynamic_waits: false with enabled: true to drain before disabling):
 # agent_events:
 #   enabled: true

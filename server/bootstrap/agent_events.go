@@ -56,7 +56,8 @@ var (
 	agentEventsRuntimeTablePrivileges = []string{sqlPrivilegeSelect, "INSERT", "UPDATE", "DELETE"}
 )
 
-// AgentEventsConfig configures the dedicated PostgreSQL 18 cluster for dynamic AgentSession events.
+// AgentEventsConfig configures the dedicated PostgreSQL 18 database (on a separate cluster or as a
+// distinct database on the same PostgreSQL instance) for dynamic AgentSession events.
 type AgentEventsConfig struct {
 	// Enabled activates the dedicated AgentSession dynamic event database (defaults to false).
 	Enabled bool `json:"enabled,omitzero" doc:"Enable the dedicated AgentSession dynamic event database (defaults to false; requires agent_events.db.dsn when enabled)"`
@@ -70,7 +71,7 @@ type AgentEventsConfig struct {
 // AgentEventsMigrateConfig checks any supplied runtime targets before applying DDL.
 type AgentEventsMigrateConfig struct {
 	AgentEventsDrainConfig
-	// AgentEventsMigrator configures Goose migration credentials and DDL timeouts for the dedicated event cluster.
+	// AgentEventsMigrator configures Goose migration credentials and DDL timeouts for the dedicated events database.
 	AgentEventsMigrator db.MigrateConfig `json:"agent_events_migrator" doc:"Dedicated PostgreSQL Goose migration configuration for the AgentSession events database"`
 }
 
@@ -194,7 +195,7 @@ func (c AgentEventsDrainConfig) EffectivePrimaryPool() (string, db.PoolConfig) {
 	return "db.dsn", c.DB
 }
 
-// Validate enforces environment, TLS transport policy, required primary/events DSNs, and distinct cluster isolation.
+// Validate enforces environment, TLS transport policy, required primary/events DSNs, and distinct database isolation.
 func (c AgentEventsDrainConfig) Validate() error {
 	isDev := c.IsDevEnv()
 	strictTLS := !isDev && !c.Security.IsPrivateNetwork()
@@ -260,8 +261,9 @@ func DrainAgentEvents(ctx context.Context, cfg AgentEventsDrainConfig, extraRese
 }
 
 // PreflightAgentEventsMigrationTarget verifies BEFORE executing any DDL that the dedicated
-// event migration target points to a physically distinct PostgreSQL cluster from primaryMig
-// and does not contain primary OLTP table public.agent_sessions.
+// event migration target points to a distinct PostgreSQL database from primaryMig (either on
+// a separate cluster or as a distinct non-empty database on the same PostgreSQL instance) and
+// does not contain primary OLTP table public.agent_sessions.
 func PreflightAgentEventsMigrationTarget(ctx context.Context, primaryMig, eventsMig db.MigrateConfig) error {
 	if err := db.VerifyDistinctMigrateTargets(ctx, primaryMig, eventsMig, primaryAgentSessionsRelation); err != nil {
 		return fmt.Errorf("bootstrap: agent events migration preflight failed: %w", err)
@@ -271,7 +273,7 @@ func PreflightAgentEventsMigrationTarget(ctx context.Context, primaryMig, events
 
 // PreflightAllInOneAgentEventsMigrationTarget verifies BEFORE executing any DDL in all-in-one
 // deployments that:
-//  1. eventsMig targets a physically distinct PostgreSQL cluster from primaryMig and lacks public.agent_sessions.
+//  1. eventsMig targets a distinct PostgreSQL database from primaryMig and lacks public.agent_sessions.
 //  2. eventsMig and eventsRuntime target the exact same physical PostgreSQL cluster and current_database()
 //     (never relying on database name string comparison alone).
 func PreflightAllInOneAgentEventsMigrationTarget(
@@ -299,7 +301,7 @@ func RunAgentEventMigrations(ctx context.Context, eventsMig db.MigrateConfig) er
 	}
 	if hasPrimary {
 		return fmt.Errorf(
-			"migrate agent events sql: target database contains primary table %s; verify agent_events_migrator.dsn points to the dedicated event cluster",
+			"migrate agent events sql: target database contains primary table %s; verify agent_events_migrator.dsn points to the dedicated events database",
 			primaryAgentSessionsRelation,
 		)
 	}
@@ -323,18 +325,27 @@ func ApplyAgentEventsPoolHardening(cfg db.PoolConfig, env string) db.PoolConfig 
 }
 
 // ValidateDistinctPostgresDSNs parses both URI and keyword/value PostgreSQL DSNs offline (including
-// all multi-host pgx Fallbacks) and rejects configurations that point the dedicated events data
-// plane at any endpoint shared with primary.
+// all multi-host pgx Fallbacks) and rejects configurations where primary and events share any
+// host:port endpoint with an empty or identical database name. Distinct non-empty database names
+// on the same PostgreSQL instance and disjoint host:port clusters (even with the same database
+// name) are both allowed.
 func ValidateDistinctPostgresDSNs(primaryLabel string, primaryDSN config.Secret, eventsLabel string, eventsDSN config.Secret) error {
 	primary, events := postgresTargets(primaryDSN, eventsDSN)
 	if primary == nil {
 		return nil
 	}
+	primaryDB := strings.TrimSpace(primary.Database)
+	eventsDB := strings.TrimSpace(events.Database)
 	eventHosts := postgresEndpoints(events)
 	for _, host := range postgresEndpoints(primary) {
-		if slices.Contains(eventHosts, host) {
-			return fmt.Errorf("%s and %s must target physically distinct PostgreSQL clusters (both resolve to %s)",
-				primaryLabel, eventsLabel, host)
+		if !slices.Contains(eventHosts, host) {
+			continue
+		}
+		if primaryDB == "" || eventsDB == "" || primaryDB == eventsDB {
+			return fmt.Errorf(
+				"%s and %s must target distinct PostgreSQL databases (both resolve to %s with primary database %q and events database %q)",
+				primaryLabel, eventsLabel, host, primaryDB, eventsDB,
+			)
 		}
 	}
 	return nil
@@ -376,8 +387,8 @@ func verifyAgentEventsStores(ctx context.Context, primaryPool, eventsPool *db.Po
 	if primaryPool == nil || eventsPool == nil {
 		return errors.New("bootstrap: primary and agent events pools are both required for preflight")
 	}
-	if err := db.VerifyDistinctClusters(ctx, primaryPool, eventsPool); err != nil {
-		return fmt.Errorf("bootstrap: agent events cluster isolation preflight failed: %w", err)
+	if err := db.VerifyDistinctDatabases(ctx, primaryPool, eventsPool); err != nil {
+		return fmt.Errorf("bootstrap: agent events database isolation preflight failed: %w", err)
 	}
 
 	if err := verifyAgentEventsRelationIsolation(ctx, primaryPool, eventsPool); err != nil {
@@ -414,7 +425,7 @@ func verifyAgentEventsRelationIsolation(ctx context.Context, primaryPool, events
 			return fmt.Errorf("bootstrap: probe agent events database schema for %s: %w", primaryRel, eErr)
 		}
 		if eventsHasPrimaryRel {
-			return fmt.Errorf("bootstrap: agent_events.db contains primary table %s; verify it points to the dedicated event cluster", primaryRel)
+			return fmt.Errorf("bootstrap: agent_events.db contains primary table %s; verify it points to the dedicated events database", primaryRel)
 		}
 		primaryHasRel, pErr := primaryPool.HasRelation(ctx, primaryRel)
 		if pErr != nil {
@@ -431,7 +442,7 @@ func verifyAgentEventsRelationIsolation(ctx context.Context, primaryPool, events
 		return fmt.Errorf("bootstrap: probe primary database schema for %s: %w", rel, pErr)
 	}
 	if primaryHasEventRel {
-		return fmt.Errorf("bootstrap: primary database contains isolated event table %s; keep event migrations on the dedicated event cluster", rel)
+		return fmt.Errorf("bootstrap: primary database contains isolated event table %s; keep event migrations on the dedicated events database", rel)
 	}
 	eventsHasRel, eErr := eventsPool.HasRelation(ctx, rel)
 	if eErr != nil {

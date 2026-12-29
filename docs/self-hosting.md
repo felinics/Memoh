@@ -232,13 +232,13 @@ Review YAML, environment variables and file overrides on every replica. Invalid 
 
 ### Dedicated AgentSession events database (optional)
 
-Dynamic `await_event` waits use a separate PostgreSQL 18 cluster to keep frequent writes out of primary WAL archives. Each `public.pending_events` row stores one event and its listeners. Timer-only waits work without this database.
+Dynamic `await_event` waits use a dedicated PostgreSQL 18 database (recommended on a separate cluster to keep frequent writes out of primary WAL archives, or as a distinct database on the same PostgreSQL instance for single-node deployments). Each `public.pending_events` row stores one event and its listeners. Timer-only waits work without this database.
 
 For timer-only waits, a single-tenant installation can use the primary table owner without separate database roles. The owner must already see all sessions, commits, and completion intents. The worker verifies table ownership, visibility, and forced row security before each scan. If row security limits visibility, configure [separate roles](#production-hardening-with-separate-postgresql-18-roles) and a worker pool. Do not disable row security.
 
 Workers lock the event row when registering listeners, publishing results or removing references. The system reader can inspect listener metadata, but cannot read current or frozen payloads or completion sources.
 
-Dynamic event support is disabled by default (`agent_events.enabled: false`). Enabling it requires Redis, a second PostgreSQL 18 cluster, and enabled agent workers (`agent_worker.enabled: true`).
+Dynamic event support is disabled by default (`agent_events.enabled: false`). Enabling it requires Redis, a dedicated PostgreSQL 18 events database, and enabled agent workers (`agent_worker.enabled: true`).
 
 Each enabled worker uses `agent_worker.event_preflight_timeout` for the entire startup check, including all pages, even when checking that events are safe to disable. The trial default is 60 seconds. Before production, measure with representative data and allow for other startup work in your probe budget. A timeout or cancellation prevents startup. Check `agent_events_preflight` logs for the stage and elapsed time.
 
@@ -260,7 +260,7 @@ Each enabled worker uses `agent_worker.event_preflight_timeout` for the entire s
 
    You can also supply the migrator DSN via `MEMOH_AGENT_EVENTS_MIGRATOR__DSN` or `MEMOH_AGENT_EVENTS_MIGRATOR__DSN_FILE`. Never point this command at the primary database; it fails fast if `public.agent_sessions` exists on the target.
 
-   With a primary connection, the command verifies that the two clusters differ. With an events runtime connection, it verifies that the runtime and migrator point to the same cluster and database. With only a migrator connection, it applies the event migrations without comparing connections.
+   With a primary connection, the command verifies that the two targets resolve to distinct databases (either different clusters or distinct non-empty databases on the same cluster). With an events runtime connection, it verifies that the runtime and migrator point to the same cluster and database. With only a migrator connection, it applies the event migrations without comparing connections.
 
    Keep a separate events database for each deployment. The databases store no peer identifiers. Startup cannot distinguish an unrelated empty database with the same schema or prevent two deployments from sharing it.
 
@@ -286,7 +286,7 @@ Each enabled worker uses `agent_worker.event_preflight_timeout` for the entire s
 At startup, `memoh-oss` runs preflight checks before serving traffic. Startup fails if any of these checks fail:
 
 - `agent_events.enabled` is `true` while `agent_worker.enabled` is `false`.
-- `agent_events.db.dsn` targets the same cluster as the primary database.
+- `agent_events.db.dsn` targets the same database as the primary database (or omits the database name on the same PostgreSQL cluster).
 - `agent_events_migrator.dsn` targets a different cluster or database than `agent_events.db.dsn` in all-in-one mode.
 - Required tables, columns, migrations, or the validated listener metadata constraint are missing.
 - The runtime role lacks table access, cannot switch to `role_system_ro`, or inherits that role's privileges without switching.

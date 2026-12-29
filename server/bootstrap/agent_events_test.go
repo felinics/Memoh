@@ -127,19 +127,48 @@ func TestAgentEventsAdmissionDomain(t *testing.T) {
 		}
 	}
 
-	// Endpoint sets must be disjoint even when both overlaps are fallbacks.
+	// Overlapping endpoints (including fallbacks) are allowed when both database names are
+	// non-empty and distinct, and rejected when database names match or either is empty.
 	cfg.DB.DSN = config.NewSecret("postgres://role_worker@127.0.0.1:5432,127.0.0.1:5434/main")
-	for _, events := range []string{
+	for _, allowed := range []string{
 		"postgres://role_worker@127.0.0.1:5432/events",
 		"postgres://role_worker@localhost:5432/events",
 		"host=127.0.0.1 port=5432 dbname=events user=role_worker",
 		"postgres://role_worker@127.0.0.1:5433,localhost:5432/events",
 		"host=127.0.0.1,localhost port=5433,5434 dbname=events user=role_worker",
+		"postgres://role_worker@127.0.0.1:5433/main",
+		"postgres://role_worker@127.0.0.1:5433",
 	} {
-		cfg.AgentEvents.DB.DSN = config.NewSecret(events)
-		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "physically distinct") {
-			t.Errorf("overlap %q: %v", events, err)
+		cfg.AgentEvents.DB.DSN = config.NewSecret(allowed)
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("distinct database or cluster %q: %v", allowed, err)
 		}
+	}
+	for _, rejected := range []string{
+		"postgres://role_worker@127.0.0.1:5432/main",
+		"postgres://role_worker@localhost:5432/main",
+		"host=127.0.0.1 port=5432 dbname=main user=role_worker",
+		"postgres://role_worker@127.0.0.1:5433,localhost:5432/main",
+		"host=127.0.0.1,localhost port=5433,5434 dbname=main user=role_worker",
+		"postgres://role_worker@127.0.0.1:5432",
+		"host=127.0.0.1 port=5432 user=role_worker",
+		"postgres://role_worker@127.0.0.1:5433,localhost:5432",
+	} {
+		cfg.AgentEvents.DB.DSN = config.NewSecret(rejected)
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "distinct PostgreSQL databases") {
+			t.Errorf("same-database or empty-database overlap %q: %v", rejected, err)
+		}
+	}
+	// Empty primary database name with overlapping endpoint must also fail closed,
+	// while a disjoint endpoint remains allowed.
+	cfg.DB.DSN = config.NewSecret("postgres://role_worker@127.0.0.1:5432")
+	cfg.AgentEvents.DB.DSN = config.NewSecret("postgres://role_worker@127.0.0.1:5432/events")
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "distinct PostgreSQL databases") {
+		t.Errorf("empty primary database overlap: %v", err)
+	}
+	cfg.AgentEvents.DB.DSN = config.NewSecret("postgres://role_worker@127.0.0.1:5433/events")
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("empty primary database on distinct endpoint: %v", err)
 	}
 }
 
@@ -182,13 +211,20 @@ func TestAgentEventsDrainPreservesWorkerRequirements(t *testing.T) {
 		t.Fatalf("missing migrator: %v", err)
 	}
 	for target, reason := range map[string]string{
-		"db.memoh.example/events": "physically distinct",
-		"events.example/other":    "same agent events database",
+		"db.memoh.example/memoh": "distinct PostgreSQL databases",
+		"db.memoh.example":       "distinct PostgreSQL databases",
+		"events.example/other":   "same agent events database",
 	} {
 		cfg.AgentEventsMigrator.DSN = config.NewSecret("postgres://role_migrator:prod-events-mig-secret@" + target + "?sslmode=verify-full")
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), reason) {
 			t.Errorf("migration target %s: %v", target, err)
 		}
+	}
+	sameHostCfg := cfg
+	sameHostCfg.AgentEvents.DB.DSN = config.NewSecret("postgres://role_worker:prod-events-secret@db.memoh.example/events?sslmode=verify-full")
+	sameHostCfg.AgentEventsMigrator.DSN = config.NewSecret("postgres://role_migrator:prod-events-mig-secret@db.memoh.example/events?sslmode=verify-full")
+	if err := sameHostCfg.Validate(); err != nil {
+		t.Errorf("same host with distinct events database should pass: %v", err)
 	}
 }
 

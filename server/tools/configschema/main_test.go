@@ -112,6 +112,11 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	if workerProps["event_deliver_timeout"] != nil {
 		t.Fatalf("removed worker.event_deliver_timeout must not appear in OSS config schema, got %+v", workerProps["event_deliver_timeout"])
 	}
+	for _, internalField := range []string{"leader_election_disabled", "periodic_scheduler_disabled", "fetch_only_known_kinds"} {
+		if workerProps[internalField] != nil {
+			t.Fatalf("internal River field worker.%s must not appear in OSS config schema, got %+v", internalField, workerProps[internalField])
+		}
+	}
 	for _, retentionField := range []string{"completed_job_retention_period", "cancelled_job_retention_period", "discarded_job_retention_period"} {
 		if prop := workerProps[retentionField]; prop == nil || !strings.Contains(prop.Description, "-1ns") {
 			t.Fatalf("expected JobsWorkerConfig.%s description to document -1ns disable sentinel, got %+v", retentionField, prop)

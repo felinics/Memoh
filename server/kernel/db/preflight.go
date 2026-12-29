@@ -166,9 +166,56 @@ func VerifyDistinctClusters(ctx context.Context, primaryPool, secondaryPool *Poo
 	return nil
 }
 
+// VerifyDistinctDatabases fails closed when primaryPool and secondaryPool connect to the same
+// PostgreSQL database on the same cluster, or when they share a cluster and either database name
+// cannot be determined. Distinct non-empty databases on the same PostgreSQL cluster and physically
+// distinct clusters are both allowed.
+func VerifyDistinctDatabases(ctx context.Context, primaryPool, secondaryPool *Pool) error {
+	if primaryPool == nil || secondaryPool == nil {
+		return errors.New("db: both pools are required to verify distinct databases")
+	}
+	primaryID, err := primaryPool.InspectClusterIdentity(ctx)
+	if err != nil {
+		return fmt.Errorf("db: inspect primary cluster identity: %w", err)
+	}
+	secondaryID, err := secondaryPool.InspectClusterIdentity(ctx)
+	if err != nil {
+		return fmt.Errorf("db: inspect secondary cluster identity: %w", err)
+	}
+	return checkDistinctDatabaseIdentities(primaryID, secondaryID, "isolated secondary database")
+}
+
+// checkDistinctDatabaseIdentities verifies that two inspected identities do not resolve to the
+// same PostgreSQL database on the same cluster (failing closed when cluster matches and either
+// database name is empty).
+func checkDistinctDatabaseIdentities(primaryID, secondaryID ClusterIdentity, secondaryLabel string) error {
+	if !SameCluster(primaryID, secondaryID) {
+		return nil
+	}
+	if primaryID.DatabaseName == "" || secondaryID.DatabaseName == "" {
+		return fmt.Errorf(
+			"db: primary database %q and %s %q point to the same PostgreSQL cluster without distinct database names",
+			primaryID.DatabaseName,
+			secondaryLabel,
+			secondaryID.DatabaseName,
+		)
+	}
+	if primaryID.DatabaseName == secondaryID.DatabaseName {
+		return fmt.Errorf(
+			"db: primary database %q and %s %q point to the same PostgreSQL cluster and database",
+			primaryID.DatabaseName,
+			secondaryLabel,
+			secondaryID.DatabaseName,
+		)
+	}
+	return nil
+}
+
 // VerifyDistinctMigrateTargets connects directly with short-lived migrator connections and fails closed
-// before any DDL runs when primaryCfg and secondaryCfg resolve to the same PostgreSQL cluster or when
-// forbiddenSecondaryRelation already exists in secondaryCfg.
+// before any DDL runs when primaryCfg and secondaryCfg resolve to the same PostgreSQL database on the
+// same cluster (or when either database name cannot be determined on the same cluster), or when
+// forbiddenSecondaryRelation already exists in secondaryCfg. Distinct non-empty databases on the same
+// PostgreSQL cluster are allowed.
 func VerifyDistinctMigrateTargets(
 	ctx context.Context,
 	primaryCfg, secondaryCfg MigrateConfig,
@@ -194,12 +241,8 @@ func VerifyDistinctMigrateTargets(
 	if err != nil {
 		return fmt.Errorf("db: inspect secondary migration cluster identity: %w", err)
 	}
-	if SameCluster(primaryID, secondaryID) {
-		return fmt.Errorf(
-			"db: primary database %q and isolated secondary migration target %q point to the same PostgreSQL cluster",
-			primaryID.DatabaseName,
-			secondaryID.DatabaseName,
-		)
+	if err := checkDistinctDatabaseIdentities(primaryID, secondaryID, "isolated secondary migration target"); err != nil {
+		return err
 	}
 	if trimmed := strings.TrimSpace(forbiddenSecondaryRelation); trimmed != "" {
 		exists, relErr := hasRelation(ctx, secondaryConn, trimmed)
