@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -264,8 +265,8 @@ func (d *Daemon) handle(ctx context.Context, conn upstream.Conn, retry *backoff)
 	if err := d.bindStartSeq(conn.StartSeq()); err != nil {
 		return err
 	}
-	conn.SetLiveSource(d.mgr.LiveConfirmed)
-	hello := upstream.Hello{StartSeq: d.seq(), Live: d.mgr.LiveConfirmed()}
+	conn.SetLiveSource(d.liveExecutionIDs)
+	hello := upstream.Hello{StartSeq: d.seq(), Live: d.liveExecutionIDs()}
 	if err := conn.SendHello(ctx, hello); err != nil {
 		return fmt.Errorf("daemon: send Hello: %w", err)
 	}
@@ -327,12 +328,18 @@ func (d *Daemon) handleACPCommand(ctx context.Context, conn upstream.Conn, cmd u
 	switch req.Action {
 	case upstream.ACPOpen:
 		sender, _ := conn.(upstream.ACPSender)
+		baseEnv := acpBaseEnv(d.cfg.WorkDir, d.cfg.ProfilePath, d.cfg.StateDir)
 		err = d.acpMgr.Open(ctx, req.BridgeID, acp.OpenSpec{
-			Command:     req.Command,
-			Args:        req.Args,
-			Dir:         req.Dir,
-			Directories: req.Directories,
-			Env:         req.Env,
+			Command:        req.Command,
+			Args:           req.Args,
+			Dir:            req.Dir,
+			Directories:    req.Directories,
+			BaseEnv:        baseEnv,
+			Env:            req.Env,
+			ToolCredential: req.ToolCredential,
+			ExecutionID:    req.ExecutionID,
+			ServerURL:      d.cfg.ServerURL,
+			Identity:       d.identity,
 		}, acp.Observer{
 			OnLine: func(bridgeID, line string) {
 				if sender != nil {
@@ -537,4 +544,20 @@ func (d *Daemon) currentConn() upstream.Conn {
 
 func errorReply(err error) upstream.Reply {
 	return upstream.Reply{Status: upstream.ReplyError, Message: err.Error()}
+}
+
+func (d *Daemon) liveExecutionIDs() []string {
+	pty := d.mgr.LiveConfirmed()
+	acpIDs := d.acpMgr.LiveExecutionIDs()
+	if len(acpIDs) == 0 {
+		return pty
+	}
+	if len(pty) == 0 {
+		return acpIDs
+	}
+	merged := make([]string, 0, len(pty)+len(acpIDs))
+	merged = append(merged, pty...)
+	merged = append(merged, acpIDs...)
+	slices.Sort(merged)
+	return slices.Compact(merged)
 }

@@ -36,6 +36,9 @@ type remoteCompactionCapability interface {
 }
 
 func (r *Provider) Compact(ctx context.Context, resume bool) (int64, error) {
+	if handled, idx, err := r.tryCompactACP(ctx, resume); handled {
+		return idx, err
+	}
 	s, _, err := r.prepare(ctx, true)
 	if err != nil {
 		return 0, err

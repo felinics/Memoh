@@ -3,9 +3,11 @@ package acp_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -225,5 +227,124 @@ func TestACPClientProbeResumeAndPromptStreaming(t *testing.T) {
 	case <-permApproved:
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected reverse permission request to be answered")
+	}
+}
+
+func TestACPClientCooperativeCancelAndTimeoutPoisoning(t *testing.T) {
+	t.Parallel()
+
+	t.Run("waits_for_cancelled_ack", func(t *testing.T) {
+		t.Parallel()
+		var promptID atomic.Value
+		cancelSeen := make(chan struct{}, 1)
+		sess := newFakeACPSession(func(req map[string]any, emit func(any)) {
+			switch req["method"] {
+			case "session/prompt":
+				promptID.Store(req["id"])
+			case "session/cancel":
+				select {
+				case cancelSeen <- struct{}{}:
+				default:
+				}
+				emit(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      promptID.Load(),
+					"result":  map[string]any{"stopReason": "cancelled"},
+				})
+			}
+		})
+		cli := acp.NewClient(t.Context(), sess)
+		defer func() { _ = cli.Close(t.Context()) }()
+		cli.SetCancelAckTimeout(2 * time.Second)
+
+		promptCtx, cancel := context.WithCancel(t.Context())
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			cancel()
+		}()
+		res, err := cli.Prompt(promptCtx, "ext_1", []acp.PromptPart{{Type: "text", Text: "work"}})
+		if !errors.Is(err, context.Canceled) || errors.Is(err, acp.ErrCancelTimeout) || res.StopReason != "cancelled" {
+			t.Fatalf("Prompt cancel = (%+v, %v), want cancelled ack without timeout", res, err)
+		}
+		select {
+		case <-cancelSeen:
+		default:
+			t.Fatal("expected session/cancel notification to be sent")
+		}
+	})
+
+	t.Run("closes_poisoned_bridge_on_cancel_timeout", func(t *testing.T) {
+		t.Parallel()
+		sess := newFakeACPSession(func(req map[string]any, _ func(any)) {
+			// Ignore session/prompt and session/cancel to trigger bounded timeout.
+			_ = req
+		})
+		cli := acp.NewClient(t.Context(), sess)
+		cli.SetCancelAckTimeout(80 * time.Millisecond)
+
+		promptCtx, cancel := context.WithCancel(t.Context())
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			cancel()
+		}()
+		_, err := cli.Prompt(promptCtx, "ext_1", []acp.PromptPart{{Type: "text", Text: "hang"}})
+		if !errors.Is(err, context.Canceled) || !errors.Is(err, acp.ErrCancelTimeout) {
+			t.Fatalf("Prompt timeout cancel err = %v, want Canceled + ErrCancelTimeout", err)
+		}
+		select {
+		case <-sess.closed:
+		case <-time.After(time.Second):
+			t.Fatal("expected poisoned ACP bridge to be closed after cancel timeout")
+		}
+	})
+}
+
+func TestACPClientCompactCapabilityAndEmptyStopReason(t *testing.T) {
+	t.Parallel()
+	sess := newFakeACPSession(func(req map[string]any, emit func(any)) {
+		id := req["id"]
+		switch req["method"] {
+		case "initialize":
+			emit(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"result":  map[string]any{"protocolVersion": 1},
+			})
+		case "session/new":
+			emit(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "session/update",
+				"params": map[string]any{
+					"sessionId": "ext_2",
+					"update": map[string]any{
+						"sessionUpdate":     "available_commands_update",
+						"availableCommands": []map[string]any{{"name": "/compact"}},
+					},
+				},
+			})
+			emit(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"result":  map[string]any{"sessionId": "ext_2"},
+			})
+		case "session/prompt":
+			emit(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"result":  map[string]any{},
+			})
+		}
+	})
+	cli := acp.NewClient(t.Context(), sess)
+	defer func() { _ = cli.Close(t.Context()) }()
+	if _, err := cli.NewSession(t.Context(), ".", ""); err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if !cli.SupportsCompact() {
+		t.Fatal("expected SupportsCompact() == true after available_commands_update")
+	}
+	res, err := cli.Prompt(t.Context(), "ext_2", []acp.PromptPart{{Type: "text", Text: "hi"}})
+	if err != nil || res.StopReason != "" {
+		t.Fatalf("Prompt with missing stopReason = (%+v, %v), want empty StopReason", res, err)
 	}
 }

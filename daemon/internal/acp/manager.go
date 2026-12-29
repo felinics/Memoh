@@ -12,9 +12,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	"github.com/felinics/memoh/v2/daemon/internal/proc"
+	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 )
 
 const (
@@ -25,11 +31,16 @@ const (
 
 // OpenSpec defines one external ACP subprocess launch (never interpreted through a shell).
 type OpenSpec struct {
-	Command     string
-	Args        []string
-	Dir         string
-	Directories []string
-	Env         []string
+	Command        string
+	Args           []string
+	Dir            string
+	Directories    []string
+	BaseEnv        []string
+	Env            []string
+	ToolCredential []byte
+	ExecutionID    string
+	ServerURL      string
+	Identity       upstream.Identity
 }
 
 // Observer receives asynchronous stdout lines and terminal process exit notifications.
@@ -39,12 +50,32 @@ type Observer struct {
 }
 
 type managedBridge struct {
-	id      string
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	writeMu sync.Mutex
-	done    chan struct{}
-	closed  bool
+	id          string
+	executionID string
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	tool        *toolBridge
+	writeMu     sync.Mutex
+	done        chan struct{}
+	closed      bool
+}
+
+type toolBridge struct {
+	ctx         context.Context
+	cancel      context.CancelFunc
+	socket      string
+	closeSocket func()
+	removeBin   func()
+	started     chan struct{}
+	executionID string
+	serverURL   string
+	identity    upstream.Identity
+
+	mu      sync.Mutex
+	leader  proc.Identity
+	hasLead bool
+	cred    [upstream.ToolCredentialSize]byte
+	revoked bool
 }
 
 // Manager owns active ACP stdio child processes for one daemon boot.
@@ -77,6 +108,7 @@ func (m *Manager) SetWorkDir(dir string) {
 
 // Open spawns an external ACP subprocess directly with piped stdin/stdout/stderr.
 func (m *Manager) Open(ctx context.Context, bridgeID string, spec OpenSpec, obs Observer) error {
+	defer clear(spec.ToolCredential)
 	bridgeID = strings.TrimSpace(bridgeID)
 	command := strings.TrimSpace(spec.Command)
 	if bridgeID == "" || command == "" {
@@ -90,7 +122,7 @@ func (m *Manager) Open(ctx context.Context, bridgeID string, spec OpenSpec, obs 
 	if err != nil {
 		return err
 	}
-	mb, stdout, stderr, err := startSubprocess(ctx, bridgeID, command, spec.Args, resolvedDir, spec.Env)
+	mb, stdout, stderr, err := startSubprocess(ctx, bridgeID, command, spec, resolvedDir)
 	if err != nil {
 		return err
 	}
@@ -150,6 +182,25 @@ func (m *Manager) CloseAll() {
 	}
 }
 
+// LiveExecutionIDs returns sorted execution IDs of active ACP bridges with managed tool credentials.
+func (m *Manager) LiveExecutionIDs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ids []string
+	for _, mb := range m.bridges {
+		if mb.executionID == "" {
+			continue
+		}
+		select {
+		case <-mb.done:
+		default:
+			ids = append(ids, mb.executionID)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func (m *Manager) reserveDir(bridgeID string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -169,14 +220,30 @@ func (m *Manager) registerBridge(mb *managedBridge) error {
 	return nil
 }
 
-func startSubprocess(ctx context.Context, bridgeID, command string, args []string, dir string, extraEnv []string) (*managedBridge, io.ReadCloser, io.ReadCloser, error) {
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), command, args...) //nolint:gosec // Command and args are explicitly configured by authorized tenant ACP provider settings, never shell-evaluated.
+func startSubprocess(ctx context.Context, bridgeID, command string, spec OpenSpec, dir string) (*managedBridge, io.ReadCloser, io.ReadCloser, error) {
+	tb, extraOverrides := setupToolBridge(ctx, spec)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), command, spec.Args...) //nolint:gosec // Command and args are explicitly configured by authorized tenant ACP provider settings, never shell-evaluated.
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
+	if tb != nil {
+		configureSubprocessSession(cmd)
 	}
+	cmd.Env = buildSubprocessEnv(spec.BaseEnv, spec.Env, extraOverrides)
+	stdin, stdout, stderr, err := openStdioPipes(cmd)
+	if err != nil {
+		tb.cleanup()
+		return nil, nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		tb.cleanup()
+		return nil, nil, nil, fmt.Errorf("acp: start %q: %w", command, err)
+	}
+	return newManagedBridge(bridgeID, cmd, stdin, tb), stdout, stderr, nil
+}
+
+func openStdioPipes(cmd *exec.Cmd) (io.WriteCloser, io.ReadCloser, io.ReadCloser, error) {
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("acp: stdin pipe: %w", err)
@@ -191,22 +258,39 @@ func startSubprocess(ctx context.Context, bridgeID, command string, args []strin
 		_ = stdin.Close()
 		return nil, nil, nil, fmt.Errorf("acp: stderr pipe: %w", err)
 	}
-	if err := cmd.Start(); err != nil {
-		return nil, nil, nil, fmt.Errorf("acp: start %q: %w", command, err)
+	return stdin, stdout, stderr, nil
+}
+
+func newManagedBridge(bridgeID string, cmd *exec.Cmd, stdin io.WriteCloser, tb *toolBridge) *managedBridge {
+	execID := ""
+	if tb != nil {
+		leader, ok := lookupSubprocessLeader(cmd)
+		tb.activate(leader, ok)
+		execID = tb.executionID
 	}
-	return &managedBridge{id: bridgeID, cmd: cmd, stdin: stdin, done: make(chan struct{})}, stdout, stderr, nil
+	return &managedBridge{
+		id:          bridgeID,
+		executionID: execID,
+		cmd:         cmd,
+		stdin:       stdin,
+		tool:        tb,
+		done:        make(chan struct{}),
+	}
 }
 
 func abortStart(mb *managedBridge) {
+	mb.tool.revoke()
 	_ = mb.stdin.Close()
 	if mb.cmd.Process != nil {
 		_ = mb.cmd.Process.Kill()
 	}
 	_ = mb.cmd.Wait()
+	mb.tool.cleanup()
 }
 
 func (m *Manager) supervise(mb *managedBridge, stdout, stderr io.ReadCloser, obs Observer) {
 	defer close(mb.done)
+	defer mb.tool.cleanup()
 
 	stderrBuf := &tailBuffer{max: maxStderrTailBytes}
 	var ioWG sync.WaitGroup
@@ -222,6 +306,7 @@ func (m *Manager) supervise(mb *managedBridge, stdout, stderr io.ReadCloser, obs
 
 	ioWG.Wait()
 	waitErr := mb.cmd.Wait()
+	mb.tool.revoke()
 
 	m.mu.Lock()
 	if m.bridges[mb.id] == mb {
@@ -283,6 +368,7 @@ func formatExit(waitErr error, stderrTail string) (*int32, string) {
 }
 
 func stopBridge(mb *managedBridge) {
+	mb.tool.revoke()
 	mb.writeMu.Lock()
 	mb.closed = true
 	_ = mb.stdin.Close()
@@ -297,6 +383,223 @@ func stopBridge(mb *managedBridge) {
 		_ = mb.cmd.Process.Kill()
 	}
 	<-mb.done
+}
+
+func setupToolBridge(ctx context.Context, spec OpenSpec) (*toolBridge, []string) {
+	if len(spec.ToolCredential) == 0 {
+		return nil, nil
+	}
+	if !upstream.SupportsCLI ||
+		!upstream.ValidToolCredential(spec.ToolCredential) ||
+		!toolipc.ValidBaseURL(spec.ServerURL) ||
+		strings.TrimSpace(spec.ExecutionID) == "" ||
+		spec.Identity.TenantID == "" ||
+		spec.Identity.WorkspaceID == "" ||
+		ctx.Err() != nil {
+		return nil, nil
+	}
+	toolCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	tb := &toolBridge{
+		ctx:         toolCtx,
+		cancel:      cancel,
+		started:     make(chan struct{}),
+		executionID: spec.ExecutionID,
+		serverURL:   spec.ServerURL,
+		identity:    spec.Identity,
+		cred:        [upstream.ToolCredentialSize]byte(spec.ToolCredential),
+	}
+	socket, stop, err := toolipc.Serve(toolCtx, tb.invoke)
+	if err != nil {
+		tb.cleanup()
+		return nil, nil
+	}
+	tb.socket = socket
+	tb.closeSocket = sync.OnceFunc(stop)
+	removeBin, err := installManagedMemoh(filepath.Dir(socket))
+	if err != nil {
+		tb.cleanup()
+		return nil, nil
+	}
+	tb.removeBin = removeBin
+	overrides := []string{
+		"PATH=" + filepath.Dir(socket),
+		toolipc.SocketEnv + "=" + socket,
+		toolipc.ExecutionIDEnv + "=" + spec.ExecutionID,
+	}
+	return tb, overrides
+}
+
+func installManagedMemoh(dir string) (func(), error) {
+	self, err := release.Executable()
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := root.Symlink(self, "memoh"); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	return sync.OnceFunc(func() {
+		_ = root.Remove("memoh")
+		_ = root.Close()
+		_ = os.Remove(dir)
+	}), nil
+}
+
+func buildSubprocessEnv(baseEnv, extraEnv, toolOverrides []string) []string {
+	env := slices.Clone(baseEnv)
+	if env == nil {
+		env = sanitizeDefaultEnv(os.Environ())
+	}
+	// Always block inherited personal profiles inside managed ACP subprocesses.
+	if !slices.ContainsFunc(env, func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(name, "MEMOH_NO_PROFILE")
+	}) {
+		env = append(env, "MEMOH_NO_PROFILE=1")
+	}
+	for _, entry := range extraEnv {
+		name, _, ok := strings.Cut(entry, "=")
+		if !ok || name == "" || strings.ContainsRune(entry, 0) || toolipc.ReservedEnv(strings.ToUpper(name)) {
+			continue
+		}
+		env = setEnvEntry(env, name, entry)
+	}
+	for _, entry := range toolOverrides {
+		name, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(name, "PATH") {
+			cur := lookupEnvValue(env, "PATH")
+			if cur != "" {
+				value = value + string(os.PathListSeparator) + cur
+			}
+			env = setEnvEntry(env, "PATH", "PATH="+value)
+			continue
+		}
+		env = setEnvEntry(env, name, entry)
+	}
+	return env
+}
+
+func sanitizeDefaultEnv(raw []string) []string {
+	out := make([]string, 0, len(raw)+1)
+	for _, entry := range raw {
+		name, _, _ := strings.Cut(entry, "=")
+		key := strings.ToUpper(name)
+		if key == "MEMOH_SERVER" || key == "MEMOH_TENANT" || key == "MEMOH_TEAM" || toolipc.ReservedEnv(key) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func lookupEnvValue(env []string, key string) string {
+	for _, entry := range slices.Backward(env) {
+		name, value, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(name, key) {
+			return value
+		}
+	}
+	return ""
+}
+
+func setEnvEntry(env []string, key, full string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(name, key) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, full)
+}
+
+func (t *toolBridge) activate(leader proc.Identity, ok bool) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.leader = leader
+	t.hasLead = ok
+	t.mu.Unlock()
+	close(t.started)
+}
+
+func (t *toolBridge) revoke() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.revoked = true
+	clear(t.cred[:])
+	t.mu.Unlock()
+	t.cancel()
+	if t.closeSocket != nil {
+		t.closeSocket()
+	}
+}
+
+func (t *toolBridge) cleanup() {
+	if t == nil {
+		return
+	}
+	t.revoke()
+	if t.removeBin != nil {
+		t.removeBin()
+	}
+}
+
+func (t *toolBridge) invoke(ctx context.Context) (toolipc.Grant, error) {
+	select {
+	case <-t.started:
+	case <-t.ctx.Done():
+		return toolipc.Grant{}, toolipc.ErrDenied
+	case <-ctx.Done():
+		return toolipc.Grant{}, toolipc.ErrUnavailable
+	}
+	if t.ctx.Err() != nil {
+		return toolipc.Grant{}, toolipc.ErrDenied
+	}
+	if ctx.Err() != nil {
+		return toolipc.Grant{}, toolipc.ErrUnavailable
+	}
+	t.mu.Lock()
+	leader := t.leader
+	hasLead := t.hasLead
+	t.mu.Unlock()
+	if !hasLead || !validToolPeer(ctx, leader) {
+		return toolipc.Grant{}, toolipc.ErrDenied
+	}
+	t.mu.Lock()
+	revoked := t.revoked
+	cred := t.cred
+	t.mu.Unlock()
+	if revoked || t.ctx.Err() != nil {
+		clear(cred[:])
+		return toolipc.Grant{}, toolipc.ErrDenied
+	}
+	encoded, ok := toolipc.EncodeCredential(cred[:])
+	clear(cred[:])
+	if !ok {
+		return toolipc.Grant{}, toolipc.ErrDenied
+	}
+	if !validToolPeer(ctx, leader) {
+		return toolipc.Grant{}, toolipc.ErrDenied
+	}
+	return toolipc.Grant{
+		BaseURL:     t.serverURL,
+		Credential:  encoded,
+		ExecutionID: t.executionID,
+		WorkspaceID: t.identity.WorkspaceID,
+		TenantID:    t.identity.TenantID,
+	}, nil
 }
 
 func resolveDir(base string, dirs []string, dir string) (string, error) {

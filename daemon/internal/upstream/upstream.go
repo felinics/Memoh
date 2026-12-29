@@ -167,14 +167,16 @@ type ACPAction int
 
 // ACPCommand is one ACP bridge request from the server to the daemon.
 type ACPCommand struct {
-	BridgeID    string
-	Action      ACPAction
-	Command     string
-	Args        []string
-	Dir         string
-	Directories []string
-	Env         []string
-	Line        string
+	BridgeID       string
+	Action         ACPAction
+	Command        string
+	Args           []string
+	Dir            string
+	Directories    []string
+	Env            []string
+	ToolCredential []byte
+	ExecutionID    string
+	Line           string
 }
 
 // ACPAck is the daemon's immediate response to an ACPCommand.

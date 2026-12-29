@@ -1899,12 +1899,17 @@ func (x *Close) GetReason() CloseReason {
 
 // AcpOpen starts an external ACP agent subprocess with piped stdio (never via a shell).
 type AcpOpen struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Command       string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
-	Args          []string               `protobuf:"bytes,2,rep,name=args,proto3" json:"args,omitempty"`
-	Dir           string                 `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
-	Directories   []string               `protobuf:"bytes,4,rep,name=directories,proto3" json:"directories,omitempty"`
-	Env           []string               `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Command     string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
+	Args        []string               `protobuf:"bytes,2,rep,name=args,proto3" json:"args,omitempty"`
+	Dir         string                 `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
+	Directories []string               `protobuf:"bytes,4,rep,name=directories,proto3" json:"directories,omitempty"`
+	Env         []string               `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty"`
+	// Optional server-generated restricted tool credential for managed memoh CLI calls.
+	// Keep in daemon memory only; supported only with the negotiated "cli_v3" capability.
+	ToolCredential []byte `protobuf:"bytes,6,opt,name=tool_credential,json=toolCredential,proto3" json:"tool_credential,omitempty"`
+	// Optional execution ID bound to tool_credential for liveness renewal and CLI scope.
+	ExecutionId   string `protobuf:"bytes,7,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1972,6 +1977,20 @@ func (x *AcpOpen) GetEnv() []string {
 		return x.Env
 	}
 	return nil
+}
+
+func (x *AcpOpen) GetToolCredential() []byte {
+	if x != nil {
+		return x.ToolCredential
+	}
+	return nil
+}
+
+func (x *AcpOpen) GetExecutionId() string {
+	if x != nil {
+		return x.ExecutionId
+	}
+	return ""
 }
 
 // AcpSend writes one newline-delimited JSON-RPC frame to the ACP child stdin.
@@ -2663,13 +2682,15 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"_exit_codeB\x10\n" +
 	"\x0e_stdout_offsetJ\x04\b\b\x10\tR\rstderr_offset\"E\n" +
 	"\x05Close\x12<\n" +
-	"\x06reason\x18\x01 \x01(\x0e2$.memoh.workspace.link.v1.CloseReasonR\x06reason\"}\n" +
+	"\x06reason\x18\x01 \x01(\x0e2$.memoh.workspace.link.v1.CloseReasonR\x06reason\"\xc9\x01\n" +
 	"\aAcpOpen\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12\x12\n" +
 	"\x04args\x18\x02 \x03(\tR\x04args\x12\x10\n" +
 	"\x03dir\x18\x03 \x01(\tR\x03dir\x12 \n" +
 	"\vdirectories\x18\x04 \x03(\tR\vdirectories\x12\x10\n" +
-	"\x03env\x18\x05 \x03(\tR\x03env\"\x1d\n" +
+	"\x03env\x18\x05 \x03(\tR\x03env\x12'\n" +
+	"\x0ftool_credential\x18\x06 \x01(\fR\x0etoolCredential\x12!\n" +
+	"\fexecution_id\x18\a \x01(\tR\vexecutionId\"\x1d\n" +
 	"\aAcpSend\x12\x12\n" +
 	"\x04line\x18\x01 \x01(\tR\x04line\"\n" +
 	"\n" +

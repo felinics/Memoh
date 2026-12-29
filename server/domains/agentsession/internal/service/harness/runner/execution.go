@@ -1429,6 +1429,7 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 		tx = fencedTransactor{TenantTransactor: t.pool, verify: t.verifyRunningLease}
 		if control == "" {
 			spec.BeforeModelDispatch = t.checkDispatchControls
+			spec.WaitForSteer = t.waitForSteer
 			spec.BeforeTerminalCommit = t.sealBeforeTerminalCommit
 			spec.OnTurnClosed = func() { t.closedInStep = true }
 		} else {

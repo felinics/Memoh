@@ -54,6 +54,24 @@ func processEnv(spawn upstream.SpawnSpec, base, profilePath, stateDir string) ([
 	return env, spawn.Env, dir, nil
 }
 
+// acpBaseEnv returns the sanitized working environment for external ACP subprocesses,
+// stripping daemon credentials, login settings, and internal daemon XDG roots.
+func acpBaseEnv(dir, profilePath, stateDir string) []string {
+	env := slices.DeleteFunc(proc.Environment(dir), func(entry string) bool {
+		name, value, _ := strings.Cut(entry, "=")
+		key := strings.ToUpper(name)
+		if key == "MEMOH_SERVER" || key == "MEMOH_TENANT" || key == "MEMOH_TEAM" || toolipc.ReservedEnv(key) {
+			return true
+		}
+		switch key {
+		case "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME":
+			return pointsToDaemonDir(value, profilePath, stateDir)
+		}
+		return false
+	})
+	return append(env, "MEMOH_NO_PROFILE=1")
+}
+
 func pointsToDaemonDir(val, profilePath, stateDir string) bool {
 	cleaned := strings.TrimSpace(val)
 	if cleaned == "" {

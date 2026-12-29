@@ -300,16 +300,17 @@ func resolveOptionalCursorSealer(cfgs coreConfigs, deps InfraDeps) (*pagination.
 
 func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *pagination.Sealer, ext sessionspi.Extension, workspaceMod *workspace.Module) (*agentsession.Module, error) {
 	sessionDeps := agentsession.Dependencies{
-		Role:           cfgs.role,
-		Pool:           deps.Pool,
-		CursorSealer:   cursorSealer,
-		MeterProvider:  deps.MeterProvider,
-		TracerProvider: deps.TracerProvider,
-		Logger:         deps.Logger,
-		Now:            deps.Now,
-		Redis:          deps.Redis,
-		MediaStorage:   deps.AgentMediaStorage,
-		Extension:      ext,
+		Role:            cfgs.role,
+		Pool:            deps.Pool,
+		AgentEventsPool: deps.AgentEventsPool,
+		CursorSealer:    cursorSealer,
+		MeterProvider:   deps.MeterProvider,
+		TracerProvider:  deps.TracerProvider,
+		Logger:          deps.Logger,
+		Now:             deps.Now,
+		Redis:           deps.Redis,
+		MediaStorage:    deps.AgentMediaStorage,
+		Extension:       ext,
 	}
 	if workspaceMod != nil {
 		sessionDeps.ACPBridge = workspaceMod

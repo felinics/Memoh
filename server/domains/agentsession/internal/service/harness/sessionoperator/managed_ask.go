@@ -16,6 +16,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -286,7 +287,7 @@ func (s *Operator) checkManagedOwner(ctx context.Context, r db.Reader, caller op
 	if err != nil {
 		return uuid.Nil(), err
 	}
-	if !ok {
+	if !ok && (settings.Protocol != llm.ProtocolACP || !session.TurnOpen) {
 		return uuid.Nil(), managedAskDenied()
 	}
 	return conversation, nil

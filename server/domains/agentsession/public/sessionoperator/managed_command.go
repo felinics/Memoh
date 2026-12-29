@@ -79,6 +79,10 @@ type ManagedRequest struct {
 	Cwd string
 	// Probe requests an immediate ACP capability probe after adding an ACP client.
 	Probe bool
+	// Timeout specifies the positive wait duration in whole seconds for event await.
+	Timeout *int64
+	// Events lists optional canonical dynamic event IDs for event await.
+	Events []string
 }
 
 // ManagedCommands is the in-process command capability for verified agent executions.

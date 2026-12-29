@@ -12,6 +12,7 @@ import (
 
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 )
 
@@ -20,12 +21,28 @@ const (
 	acpLineBufferSize = 256
 )
 
+// ACPTarget describes the live connected daemon metadata used to bind an ACP subprocess.
+type ACPTarget struct {
+	CredentialID    domain.CredentialID
+	BootSequence    uint64
+	ConnectionEpoch uint64
+	SupportsCLI     bool
+}
+
+// ACPToolOptions carries optional managed CLI credential material for one ACP subprocess.
+type ACPToolOptions struct {
+	ExecutionID    string
+	ToolCredential []byte
+	OnClose        func()
+}
+
 type acpStreamBridge struct {
 	conn    *serverConn
 	id      string
 	lines   chan string
 	closed  chan struct{}
 	once    sync.Once
+	onClose func()
 	errMu   sync.Mutex
 	exitErr error
 }
@@ -85,6 +102,9 @@ func (b *acpStreamBridge) fail(err error) {
 	b.errMu.Unlock()
 	b.once.Do(func() {
 		close(b.closed)
+		if b.onClose != nil {
+			b.onClose()
+		}
 	})
 }
 
@@ -97,36 +117,80 @@ func (b *acpStreamBridge) err() error {
 	return io.EOF
 }
 
+// ActiveACPTarget inspects the currently connected daemon for wsID and returns its boot metadata
+// and negotiated CLI capability when ACP is supported.
+func (s *Service) ActiveACPTarget(tenantID uuid.UUID, wsID public.WorkspaceID) (ACPTarget, error) {
+	if s == nil || s.registry == nil {
+		return ACPTarget{}, public.ErrWorkspaceOffline
+	}
+	entry, ok := s.registry.Current(wsID)
+	if !ok || entry == nil || entry.TenantID != tenantID || entry.Peer == nil || entry.Peer.Closed() {
+		return ACPTarget{}, public.ErrWorkspaceOffline
+	}
+	sc, ok := entry.Peer.(*serverConn)
+	if !ok || !sc.caps.SupportsACP {
+		return ACPTarget{}, public.ErrUnsupported
+	}
+	return ACPTarget{
+		CredentialID:    entry.CredentialID,
+		BootSequence:    entry.Assignment.StartSequence,
+		ConnectionEpoch: entry.Assignment.Epoch,
+		SupportsCLI:     sc.caps.SupportsCLI,
+	}, nil
+}
+
 // OpenACP opens an ACP stdio bridge on the currently connected daemon serving req.WorkspaceID.
 func (s *Service) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+	return s.OpenACPWithTool(ctx, req, ACPToolOptions{})
+}
+
+// OpenACPWithTool opens an ACP stdio bridge with optional managed memoh CLI credentials.
+func (s *Service) OpenACPWithTool(ctx context.Context, req sessionpub.ACPOpenRequest, tool ACPToolOptions) (sessionpub.ACPSession, error) {
+	defer clear(tool.ToolCredential)
 	if s == nil || s.registry == nil {
+		if tool.OnClose != nil {
+			tool.OnClose()
+		}
 		return nil, public.ErrWorkspaceOffline
 	}
 	entry, ok := s.registry.Current(req.WorkspaceID)
 	if !ok || entry == nil || entry.TenantID != req.TenantID || entry.Peer == nil || entry.Peer.Closed() {
+		if tool.OnClose != nil {
+			tool.OnClose()
+		}
 		return nil, public.ErrWorkspaceOffline
 	}
 	sc, ok := entry.Peer.(*serverConn)
 	if !ok {
+		if tool.OnClose != nil {
+			tool.OnClose()
+		}
 		return nil, public.ErrUnsupported
 	}
 	if !sc.caps.SupportsACP {
+		if tool.OnClose != nil {
+			tool.OnClose()
+		}
 		return nil, public.ErrUnsupported
 	}
-	return sc.openACP(ctx, req)
+	return sc.openACP(ctx, req, tool)
 }
 
-func (c *serverConn) openACP(ctx context.Context, req sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+func (c *serverConn) openACP(ctx context.Context, req sessionpub.ACPOpenRequest, tool ACPToolOptions) (sessionpub.ACPSession, error) {
 	bridgeID := "acp_" + uuid.NewV7().String()
 	bridge := &acpStreamBridge{
-		conn:   c,
-		id:     bridgeID,
-		lines:  make(chan string, acpLineBufferSize),
-		closed: make(chan struct{}),
+		conn:    c,
+		id:      bridgeID,
+		lines:   make(chan string, acpLineBufferSize),
+		closed:  make(chan struct{}),
+		onClose: tool.OnClose,
 	}
 	c.acpMu.Lock()
 	if c.Closed() {
 		c.acpMu.Unlock()
+		if tool.OnClose != nil {
+			tool.OnClose()
+		}
 		return nil, public.ErrWorkspaceOffline
 	}
 	if c.acpBridges == nil {
@@ -135,14 +199,21 @@ func (c *serverConn) openACP(ctx context.Context, req sessionpub.ACPOpenRequest)
 	c.acpBridges[bridgeID] = bridge
 	c.acpMu.Unlock()
 
+	openSpec := &linkv1.AcpOpen{
+		Command: req.Command,
+		Args:    slices.Clone(req.Args),
+		Dir:     req.Directory,
+		Env:     slices.Clone(req.Env),
+	}
+	if c.caps.SupportsCLI && len(tool.ToolCredential) > 0 && tool.ExecutionID != "" {
+		cred := slices.Clone(tool.ToolCredential)
+		defer clear(cred)
+		openSpec.ToolCredential = cred
+		openSpec.ExecutionId = tool.ExecutionID
+	}
 	openErr := c.sendACPRequest(ctx, &linkv1.AcpRequest{
 		BridgeId: bridgeID,
-		Action: &linkv1.AcpRequest_Open{Open: &linkv1.AcpOpen{
-			Command: req.Command,
-			Args:    slices.Clone(req.Args),
-			Dir:     req.Directory,
-			Env:     slices.Clone(req.Env),
-		}},
+		Action:   &linkv1.AcpRequest_Open{Open: openSpec},
 	})
 	if openErr != nil {
 		c.removeACPBridge(bridgeID)

@@ -141,6 +141,9 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 		return invocation{}, err
 	}
 	call.path = req.Path
+	if agentcli.IsEventAwait(req.Path) {
+		call.wait = true
+	}
 	if agentcli.IsSubmit(req.Path) {
 		if req.File != "" {
 			resolveSubmitFileArg(call.args)

@@ -13,6 +13,8 @@ type ACPOpenRequest struct {
 	TenantID uuid.UUID
 	// ActorID identifies the active tenant member authorizing workspace execution.
 	ActorID uuid.UUID
+	// SessionID optionally binds the ACP subprocess to an active agent session for managed memoh CLI access.
+	SessionID SessionID
 	// WorkspaceID selects the connected workspace daemon hosting the ACP agent.
 	WorkspaceID workspace.WorkspaceID
 	// Directory optionally selects a working directory relative to the workspace root.

@@ -30,3 +30,42 @@ func TestParseACPCommands(t *testing.T) {
 		t.Fatalf("acp client delete = (%+v, %v)", req, err)
 	}
 }
+
+func TestParseEventAwaitCommands(t *testing.T) {
+	t.Parallel()
+	sessID := "asess_01h455vb4pex5vsknk084sn02s"
+	evTerm := "terminal:exec_123:exited"
+	evAsk := "ask:" + sessID + ":1:answered"
+	evDone := "session:" + sessID + ":complete"
+
+	req, err := Parse(t.Context(), []string{
+		"event", "await",
+		"--timeout", "30",
+		"--event", evTerm,
+		"--event", evAsk,
+		"--event", evDone,
+		"--message", "Waiting for background work",
+	})
+	if err != nil || req.Path != EventAwait || req.Timeout == nil || *req.Timeout != 30 ||
+		!slices.Equal(req.Events, []string{evTerm, evAsk, evDone}) || req.Message != "Waiting for background work" {
+		t.Fatalf("event await = (%+v, %v)", req, err)
+	}
+
+	timerOnly, err := Parse(t.Context(), []string{"event", "await", "--timeout", "5"})
+	if err != nil || timerOnly.Path != EventAwait || timerOnly.Timeout == nil || *timerOnly.Timeout != 5 || len(timerOnly.Events) != 0 {
+		t.Fatalf("timer-only event await = (%+v, %v)", timerOnly, err)
+	}
+
+	for _, bad := range [][]string{
+		{"event", "await"},
+		{"event", "await", "--timeout", "0"},
+		{"event", "await", "--timeout", "-1"},
+		{"event", "await", "--timeout", "10", "--event", "not:valid"},
+		{"event", "await", "--timeout", "10", "--event", "ask:" + sessID + ":0:answered"},
+		{"event", "await", "--timeout", "10", "--message", "line1\nline2"},
+	} {
+		if _, badErr := Parse(t.Context(), bad); badErr == nil {
+			t.Errorf("expected invalid event await args %q to be rejected", bad)
+		}
+	}
+}

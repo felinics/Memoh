@@ -4,14 +4,23 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/server/kernel/typeid"
+)
+
+const (
+	maxAwaitTimeoutSeconds = math.MaxInt64 / int64(time.Second)
+	maxAwaitEvents         = 64
+	maxAwaitEventBytes     = 256
+	maxAwaitMessageRunes   = 120
 )
 
 var errInvalid = errors.New("invalid command arguments")
@@ -36,6 +45,8 @@ type Request struct {
 	Label, Env, Command, Cwd                                 string
 	Args                                                     []string
 	Probe                                                    bool
+	Timeout                                                  *int64
+	Events                                                   []string
 }
 
 // HasSideEffects reports whether losing the receipt leaves an operation in
@@ -127,6 +138,8 @@ func bind(inv *clikit.Invocation) Request {
 		Args:            inv.Strings(argFlag),
 		Cwd:             strings.TrimSpace(inv.String(cwdFlag)),
 		Probe:           inv.Bool(probeFlag),
+		Timeout:         optional(inv, timeoutFlag, inv.Int64),
+		Events:          inv.Strings(eventFlag),
 	}
 	if len(inv.Args) != 0 {
 		req.ScheduleID = inv.Args[0]
@@ -155,10 +168,74 @@ func (r *Request) validate(inv *clikit.Invocation) error {
 			return errInvalid
 		}
 	}
-	if !r.validIDs() || !r.validSettings() || !r.validRange() || !r.validPage(inv) || !r.validSchedule() {
+	if !r.validIDs() || !r.validSettings() || !r.validRange() || !r.validPage(inv) || !r.validSchedule() || !r.validEventAwait(inv) {
 		return errInvalid
 	}
 	return r.validateInput(inv)
+}
+
+func (r *Request) validEventAwait(inv *clikit.Invocation) bool {
+	if r.Path != EventAwait {
+		return true
+	}
+	if r.Timeout == nil || *r.Timeout < 1 || *r.Timeout > maxAwaitTimeoutSeconds {
+		return false
+	}
+	if len(r.Events) > maxAwaitEvents {
+		return false
+	}
+	for _, raw := range r.Events {
+		if !validCanonicalEventID(raw) {
+			return false
+		}
+	}
+	if inv.FlagSet(messageFlag) {
+		trimmed := strings.TrimSpace(r.Message)
+		if trimmed == "" || strings.ContainsAny(r.Message, "\r\n") || utf8.RuneCountInString(trimmed) > maxAwaitMessageRunes {
+			return false
+		}
+	}
+	return true
+}
+
+func validCanonicalEventID(raw string) bool {
+	if raw == "" || len(raw) > maxAwaitEventBytes || !utf8.ValidString(raw) || !isPrintableASCII(raw) {
+		return false
+	}
+	return validCanonicalEventParts(strings.Split(raw, ":"))
+}
+
+func validCanonicalEventParts(parts []string) bool {
+	switch len(parts) {
+	case 3:
+		if parts[0] == "terminal" && parts[2] == "exited" {
+			return parts[1] != ""
+		}
+		return parts[0] == "session" && parts[2] == "complete" && isAgentSessionID(parts[1])
+	case 4:
+		return parts[0] == "ask" && parts[3] == "answered" && isAgentSessionID(parts[1]) && isCanonicalPositiveInt(parts[2])
+	default:
+		return false
+	}
+}
+
+func isPrintableASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] <= 0x20 || s[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func isAgentSessionID(raw string) bool {
+	prefix, _, err := typeid.ParseAny(raw)
+	return err == nil && prefix == "asess"
+}
+
+func isCanonicalPositiveInt(raw string) bool {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	return err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
 }
 
 func (r *Request) validateInput(inv *clikit.Invocation) error {

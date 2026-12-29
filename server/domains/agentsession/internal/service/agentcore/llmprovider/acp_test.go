@@ -1,0 +1,113 @@
+package llmprovider
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/acp"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+)
+
+func TestACPBuildPayloadsTerminationSemantics(t *testing.T) {
+	t.Parallel()
+	snap := &agentcore.Snapshot{
+		Session: domain.Session{HeadCommitIndex: 3},
+		Settings: domain.LlmSettingsSnapshotPayload{
+			ProviderID: llm.NewProviderID(),
+			Protocol:   llm.ProtocolACP,
+			Model:      "claude-sonnet-4-5",
+		},
+	}
+
+	cases := []struct {
+		name        string
+		text        string
+		toolNote    string
+		stopReason  string
+		wantSuccess bool
+		wantKind    domain.FailureKind
+	}{
+		{"end_turn_with_text", "done", "", "end_turn", true, ""},
+		{"end_turn_with_tool_note_only", "", "[read_file: completed]", "end_turn", true, ""},
+		{"end_turn_empty_reply", "", "", "end_turn", false, domain.FailureKindFailed},
+		{"cancelled", "partial", "", "cancelled", false, domain.FailureKindCancelled},
+		{"refusal", "nope", "", "refusal", false, domain.FailureKindFailed},
+		{"max_tokens", "cut off", "", "max_tokens", false, domain.FailureKindFailed},
+		{"error_stop", "", "", "error", false, domain.FailureKindFailed},
+		{"empty_stop_reason", "partial", "", "", false, domain.FailureKindFailed},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			col := &acpStreamCollector{start: time.Now()}
+			if tc.text != "" {
+				col.textBuf.WriteString(tc.text)
+			}
+			if tc.toolNote != "" {
+				col.toolNotes = append(col.toolNotes, tc.toolNote)
+			}
+			payloads, ok := col.buildPayloads(snap, "ext_1", acp.PromptResult{StopReason: tc.stopReason})
+			if ok != tc.wantSuccess {
+				t.Fatalf("terminalSuccess = %t, want %t", ok, tc.wantSuccess)
+			}
+			var sawSuccess bool
+			var failPayload *domain.CompletedFailurePayload
+			for _, p := range payloads {
+				switch v := p.(type) {
+				case domain.CompletedSuccessPayload:
+					sawSuccess = true
+				case domain.CompletedFailurePayload:
+					cp := v
+					failPayload = &cp
+				}
+			}
+			if tc.wantSuccess {
+				if !sawSuccess || failPayload != nil {
+					t.Fatalf("expected CompletedSuccessPayload only, got %#v", payloads)
+				}
+				return
+			}
+			if sawSuccess || failPayload == nil || failPayload.Kind != tc.wantKind {
+				t.Fatalf("expected CompletedFailurePayload{Kind:%q}, got %#v", tc.wantKind, payloads)
+			}
+		})
+	}
+}
+
+func TestACPHandoffPrefixProjectsTrimHistoryAndGuidance(t *testing.T) {
+	t.Parallel()
+	bound := int64(3)
+	snap := &agentcore.Snapshot{
+		Session: domain.Session{HeadCommitIndex: 4},
+		Continuation: domain.CommitRecord{
+			CommitIndex: 3,
+			Payload: domain.ContinuationInvalidPayload{
+				Reason:            "configuration changed",
+				HistoryUpperBound: &bound,
+			},
+		},
+	}
+	rows := []domain.CommitRecord{
+		{CommitIndex: 1, PartIndex: 0, Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Fix bug"}}}},
+		{CommitIndex: 2, PartIndex: 0, Payload: domain.ProgressNotePayload{Message: "Investigated auth handler"}},
+		{CommitIndex: 2, PartIndex: 1, Payload: domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Root cause identified."}}}},
+		{CommitIndex: 4, PartIndex: 0, Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Now patch it."}}}},
+	}
+	prefix := projectACPHandoffPrefix(snap, rows)
+	for _, want := range []string{"Fix bug", "Investigated auth handler", "Root cause identified.", "memoh agent read"} {
+		if !strings.Contains(prefix, want) {
+			t.Fatalf("handoff prefix missing %q:\n%s", want, prefix)
+		}
+	}
+	if strings.Contains(prefix, "Now patch it.") {
+		t.Fatalf("handoff prefix must exclude trailing steer after HistoryUpperBound:\n%s", prefix)
+	}
+	trailing := trailingACPSteerParts(snap, rows)
+	if len(trailing) != 1 || trailing[0].Text != "Now patch it." {
+		t.Fatalf("trailing steer parts = %+v, want [Now patch it.]", trailing)
+	}
+}

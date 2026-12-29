@@ -88,7 +88,7 @@ func (h *Handler) Run(ctx context.Context, req *workspacev1.RunRequest) (*worksp
 		return toRunResponse(toolcli.InputTooLarge()), nil
 	}
 	timeout := toolipc.Timeout
-	if toolcli.IsAskWait(req.GetArgs()) {
+	if toolcli.IsAskWait(req.GetArgs()) || toolcli.IsEventAwait(req.GetArgs()) {
 		timeout = toolipc.AskWaitTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)

@@ -15,6 +15,8 @@ import (
 )
 
 // Preserve Markdown line breaks in documents, but keep labels on a single line.
+const unknownWorkspaceLabel = "Unknown"
+
 var (
 	documentText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 	fieldText    = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\n", "&#10;", "\r", "&#13;")
@@ -44,7 +46,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 	}
 	label := fieldText.Replace(w.Name)
 	if label == "" {
-		label = "Unknown"
+		label = unknownWorkspaceLabel
 	}
 	cwd := view.Cwd.Path
 	if p := w.Project; p != nil {

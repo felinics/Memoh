@@ -16,6 +16,8 @@ const (
 	SessionSubmit = "session submit"
 	// AgentSubmit is the agent-namespace alias for SessionSubmit.
 	AgentSubmit = "agent submit"
+	// EventAwait is the managed event-driven wait command path.
+	EventAwait = "event await"
 
 	spawn           = "session spawn"
 	submit          = AgentSubmit
@@ -54,6 +56,8 @@ const (
 	tierFlag        = "service-tier"
 	delayFlag       = "delay-seconds"
 	cronFlag        = "cron"
+	timeoutFlag     = "timeout"
+	eventFlag       = "event"
 	uuidValue       = "UUID"
 )
 
@@ -87,6 +91,11 @@ func IsSubmit(path string) bool {
 	return path == SessionSubmit || path == AgentSubmit
 }
 
+// IsEventAwait reports whether path is the managed event await command.
+func IsEventAwait(path string) bool {
+	return path == EventAwait
+}
+
 func catalog() []command {
 	session := func(a Access) bool { return a.Session }
 	read := func(a Access) bool { return a.ProvidersRead }
@@ -114,6 +123,8 @@ func catalog() []command {
 	delay, at, cron := clikit.FlagSpec{Name: delayFlag, Type: clikit.FlagInt64, ValueName: "SECONDS"},
 		clikit.FlagSpec{Name: "at", ValueName: "INSTANT"},
 		clikit.FlagSpec{Name: cronFlag, ValueName: "EXPR"}
+	timeout := clikit.FlagSpec{Name: timeoutFlag, Type: clikit.FlagInt64, ValueName: "SECONDS", Required: true}
+	eventID := clikit.FlagSpec{Name: eventFlag, Type: clikit.FlagStringList, ValueName: "EVENT_ID"}
 	base := []command{
 		{"session list", session, []clikit.FlagSpec{limit, page}},
 		{spawn, session, []clikit.FlagSpec{required(agent), id, required(provider), message, file, clock, model, effort, tier}},
@@ -136,6 +147,7 @@ func catalog() []command {
 		{"agent resume", session, []clikit.FlagSpec{agent, id, clock}},
 		{stop, session, []clikit.FlagSpec{agent, id}},
 		{"agent compact", session, []clikit.FlagSpec{agent, id, clock, resume}},
+		{EventAwait, session, []clikit.FlagSpec{timeout, eventID, message}},
 		{scheduleCreate, session, []clikit.FlagSpec{agent, id, clock, required(description), message, file, delay, at, cron}},
 		{"schedule list", session, []clikit.FlagSpec{agent, {Name: afterFlag, ValueName: "TOKEN"}}},
 		{scheduleUpdate, session, []clikit.FlagSpec{agent, id, clock, description, message, file, enabled, delay, at, cron}},

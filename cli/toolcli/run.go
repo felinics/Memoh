@@ -97,6 +97,11 @@ func IsAsk(args []string) bool {
 	return len(args) > 0 && args[0] == ask
 }
 
+// IsEventAwait reports whether args invoke a blocking managed event await command.
+func IsEventAwait(args []string) bool {
+	return len(args) >= 2 && args[0] == "event" && args[1] == "await"
+}
+
 // RunWithAsk exposes the session commands only with a server-bound capability.
 func RunWithAsk(ctx context.Context, caller Caller, args []string, stdin []byte, invoke AskFunc) Result {
 	return RunManaged(ctx, caller, args, stdin, invoke, agentcli.Access{}, nil)
@@ -177,6 +182,7 @@ func toManagedRequest(req agentcli.Request) op.ManagedRequest {
 		RevertClock: req.RevertClock, CheckMessageIDs: req.CheckMessageIDs,
 		Label: req.Label,
 		Env:   req.Env, Command: req.Command, Args: req.Args, Cwd: req.Cwd, Probe: req.Probe,
+		Timeout: req.Timeout, Events: req.Events,
 	}
 }
 

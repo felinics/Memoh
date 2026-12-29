@@ -146,6 +146,7 @@ type turn struct {
 	mu                     sync.Mutex
 	mirror                 store.TurnSnapshot
 	interrupt              context.CancelFunc
+	steerNotify            chan struct{}
 }
 
 // WithAwaitSupport injects the event bus, River timeout scheduler, and optional UTC clock.
@@ -716,12 +717,48 @@ func (t *turn) storeMirror(snapshot store.TurnSnapshot) error {
 		t.mu.Unlock()
 		return store.ErrTurnLeaseLost
 	}
+	changed := snapshot.Version > t.mirror.Version && (len(snapshot.Pending) > 0 || snapshot.Cancel != nil)
 	t.mirror = snapshot
+	notify := t.steerNotify
+	if changed && notify != nil {
+		close(notify)
+		t.steerNotify = nil
+	}
 	t.mu.Unlock()
 	if snapshot.Cancel != nil && t.interrupt != nil {
 		t.interrupt()
 	}
 	return nil
+}
+
+// waitForSteer blocks until a new pending control arrives (version > dispatchVersion) or ctx ends.
+func (t *turn) waitForSteer(ctx context.Context) error {
+	if t.turns == nil {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	for {
+		t.mu.Lock()
+		if t.mirror.Cancel != nil {
+			t.mu.Unlock()
+			return context.Canceled
+		}
+		if len(t.mirror.Pending) > 0 && t.mirror.Version > t.dispatchVersion {
+			t.mu.Unlock()
+			return domain.ErrDispatchYielded
+		}
+		ch := t.steerNotify
+		if ch == nil {
+			ch = make(chan struct{})
+			t.steerNotify = ch
+		}
+		t.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ch:
+		}
+	}
 }
 
 func (t *turn) controls() store.TurnSnapshot {

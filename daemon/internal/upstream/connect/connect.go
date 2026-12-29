@@ -484,7 +484,7 @@ func (c *Conn) dispatch(msg *linkv1.ConnectResponse) bool {
 		if body == nil || body.AcpRequest == nil || !slices.Contains(c.capabilities, capabilityACP) {
 			return false
 		}
-		return c.enqueue(acpCommand(body.AcpRequest))
+		return c.enqueue(c.acpCommandFromProto(body.AcpRequest))
 	case *linkv1.ConnectResponse_Command:
 		return body != nil && c.enqueue(c.commandFromProto(body.Command))
 	case *linkv1.ConnectResponse_Heartbeat:

@@ -253,9 +253,20 @@ func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *st
 	}
 	// Managed calls must retain their own deadline, not a shared batch's.
 	wake := wakeupProducer(deps.WakeupEnqueuer, m.wakeupConfig.WakeupMaxAttempts, turns).WithoutBatching()
+	var managedEvents *eventbus.AgentEventBus
+	if deps.AgentEventsPool != nil {
+		managedDelivery := turncontrol.NewSystemDeliverer(turns, wake.Dispatch)
+		managedEvents = eventbus.New(deps.AgentEventsPool, store.NewEventStore(), managedDelivery, eventbus.Config{
+			Logger:                deps.Logger,
+			MeterProvider:         deps.MeterProvider,
+			Now:                   deps.Now,
+			AcceptNewDynamicWaits: deps.AcceptNewDynamicWaits,
+		})
+	}
 	managed := operator.New(deps.TenantTx, st, turns, wake.Dispatch, deps.Logger).
 		WithCursorSealer(deps.CursorSealer).
-		WithManagedProviders(m.providerSvc)
+		WithManagedProviders(m.providerSvc).
+		WithEventAwait(managedEvents, defaultAwaitAuthorizer(deps.TenantTx, st), deps.Now)
 	m.managedAsks = managedAskPort{ManagedAsks: managed, ManagedCommands: managed}
 	drainCustomer, drainManaged := m.drainObservers, managed.BindObservationDrain()
 	m.drainObservers = func() {

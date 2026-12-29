@@ -160,12 +160,13 @@ func TestCommandDirectoryTracksProviderGrants(t *testing.T) {
 	ctx, info := connect.NewClientContext(authctx.WithContext(t.Context(), m.auth))
 	info.RequestHeader().Set(toolipc.AgentCapabilityHeader, "1")
 	resp, err := m.client.Run(ctx, m.request("list"))
-	requireToolResult(t, resp, err, toolcli.Result{Stdout: []byte("agent\nhelp\nlist\nschedule\nsession\n")})
+	requireToolResult(t, resp, err, toolcli.Result{Stdout: []byte("agent\nevent\nhelp\nlist\nschedule\nsession\n")})
 	for _, tc := range []struct{ read, write bool }{{true, false}, {false, true}, {false, false}} {
 		m.read, m.write = tc.read, tc.write
 		resp, err := m.call(t.Context(), []string{"1"}, "help")
 		text := string(resp.GetStdout())
 		if err != nil || resp.GetExitCode() != 0 || !strings.Contains(text, "memoh agent status") ||
+			!strings.Contains(text, "memoh event await") ||
 			!strings.Contains(text, "memoh schedule list") || !strings.Contains(text, "memoh ask create") ||
 			strings.Contains(text, "memoh provider list") != tc.read || strings.Contains(text, "memoh provider test") != tc.write {
 			t.Fatal("help did not reflect the current grants")

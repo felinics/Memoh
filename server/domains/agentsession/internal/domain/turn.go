@@ -78,6 +78,9 @@ type ProviderTurn struct {
 	// BeforeModelDispatch checks ownership, cancellation and pending controls
 	// before each inference attempt, including retries and replay.
 	BeforeModelDispatch func(context.Context) error
+	// WaitForSteer optionally blocks until a new control arrives during a long-running
+	// external provider step (such as ACP session/prompt) and returns ErrDispatchYielded.
+	WaitForSteer func(context.Context) error
 	// RetryDelay optionally overrides sleep during transient retry backoff (used by tests).
 	RetryDelay func(context.Context, time.Duration) error
 	// BeforeTerminalCommit optionally seals Redis coordination before committing a terminal

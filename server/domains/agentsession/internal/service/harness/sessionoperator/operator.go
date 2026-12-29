@@ -7,13 +7,16 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/media"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -26,18 +29,21 @@ var _ op.Service = (*Operator)(nil)
 
 // Operator admits customer input and observes turns. Only Runner opens a turn.
 type Operator struct {
-	pool         db.TenantTransactor
-	store        *store.Store
-	turns        *store.TurnStore
-	enqueue      domain.WakeupHandler
-	logger       *slog.Logger
-	cursorSealer *pagination.Sealer
-	providers    managedProviderService
-	checkBinding func(context.Context, workspace.WorkspaceID) error
-	mediaStore   *media.Store
-	observers    context.Context
-	streams      streamHub
-	observe      observeHub
+	pool           db.TenantTransactor
+	store          *store.Store
+	turns          *store.TurnStore
+	enqueue        domain.WakeupHandler
+	logger         *slog.Logger
+	cursorSealer   *pagination.Sealer
+	providers      managedProviderService
+	events         *eventbus.AgentEventBus
+	authorizeAwait func(context.Context, uuid.UUID, public.SessionID, []eventbuspub.DynamicEventID) error
+	now            func() time.Time
+	checkBinding   func(context.Context, workspace.WorkspaceID) error
+	mediaStore     *media.Store
+	observers      context.Context
+	streams        streamHub
+	observe        observeHub
 }
 
 // New connects the operator to the isolated wakeup queue.
@@ -57,6 +63,18 @@ func (s *Operator) WithWorkspaceBindingCheck(check func(context.Context, workspa
 // WithMediaStore attaches optional tenant-isolated object storage for chat attachments.
 func (s *Operator) WithMediaStore(store *media.Store) *Operator {
 	s.mediaStore = store
+	return s
+}
+
+// WithEventAwait attaches the dynamic event bus, event authorizer, and clock used by managed `event await`.
+func (s *Operator) WithEventAwait(
+	events *eventbus.AgentEventBus,
+	authorize func(context.Context, uuid.UUID, public.SessionID, []eventbuspub.DynamicEventID) error,
+	now func() time.Time,
+) *Operator {
+	s.events = events
+	s.authorizeAwait = authorize
+	s.now = now
 	return s
 }
 

@@ -23,6 +23,23 @@ func acpCommand(req *linkv1.AcpRequest) upstream.Command {
 	return cmd
 }
 
+func (c *Conn) acpCommandFromProto(req *linkv1.AcpRequest) upstream.Command {
+	cmd := acpCommand(req)
+	if cmd.ACP == nil || cmd.ACP.Action != upstream.ACPOpen {
+		return cmd
+	}
+	if len(cmd.ACP.ToolCredential) == 0 {
+		return cmd
+	}
+	if !slices.Contains(c.capabilities, capabilityCLI) ||
+		!upstream.ValidToolCredential(cmd.ACP.ToolCredential) ||
+		!validExecutionID(cmd.ACP.ExecutionID) {
+		cmd.ACP = nil
+		return cmd
+	}
+	return cmd
+}
+
 func populateACPAction(dst *upstream.ACPCommand, req *linkv1.AcpRequest) bool {
 	switch action := req.GetAction().(type) {
 	case *linkv1.AcpRequest_Open:
@@ -35,6 +52,8 @@ func populateACPAction(dst *upstream.ACPCommand, req *linkv1.AcpRequest) bool {
 		dst.Dir = action.Open.GetDir()
 		dst.Directories = slices.Clone(action.Open.GetDirectories())
 		dst.Env = slices.Clone(action.Open.GetEnv())
+		dst.ToolCredential = slices.Clone(action.Open.GetToolCredential())
+		dst.ExecutionID = action.Open.GetExecutionId()
 		return true
 	case *linkv1.AcpRequest_Send:
 		if action == nil || action.Send == nil || !knownMessage(action.Send) {

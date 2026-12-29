@@ -26,6 +26,8 @@ const (
 	RPCInvalidParams = "-32602"
 
 	defaultControlTimeout = 30 * time.Second
+	defaultCancelAckWait  = 5 * time.Second
+	defaultCancelSendWait = 2 * time.Second
 	jsonRPCFieldVersion   = "jsonrpc"
 	jsonRPCVersion        = "2.0"
 	jsonRPCFieldMethod    = "method"
@@ -35,6 +37,9 @@ const (
 	acpContentTypeText    = "text"
 	acpAllowOnceOption    = "allow_once"
 )
+
+// ErrCancelTimeout reports that an ACP peer failed to acknowledge session/cancel within the bounded wait.
+var ErrCancelTimeout = errors.New("acp: session/cancel acknowledgement timed out")
 
 // RPCError represents a structured JSON-RPC error returned by an ACP peer.
 type RPCError struct {
@@ -80,6 +85,7 @@ type agentCapabilities struct {
 	supportsLoad         bool
 	supportsResume       bool
 	supportsSystemPrompt bool
+	supportsCompact      bool
 }
 
 type pendingRPC struct {
@@ -93,17 +99,19 @@ type rpcReply struct {
 
 // Client drives one ACP JSON-RPC 2.0 session over a public.ACPSession transport.
 type Client struct {
-	sess     public.ACPSession
-	nextID   atomic.Int64
-	sendMu   sync.Mutex
-	mu       sync.Mutex
-	pending  map[int64]*pendingRPC
-	onUpdate func(SessionUpdate) error
-	readErr  error
-	done     chan struct{}
-	initOnce sync.Once
-	caps     agentCapabilities
-	initErr  error
+	sess            public.ACPSession
+	nextID          atomic.Int64
+	sendMu          sync.Mutex
+	mu              sync.Mutex
+	pending         map[int64]*pendingRPC
+	onUpdate        func(SessionUpdate) error
+	readErr         error
+	done            chan struct{}
+	initOnce        sync.Once
+	caps            agentCapabilities
+	supportsCompact atomic.Bool
+	cancelAckWait   time.Duration
+	initErr         error
 }
 
 // Error formats the ACP JSON-RPC error.
@@ -132,12 +140,27 @@ func (e *RPCError) IsExternalMissing() bool {
 // NewClient wraps sess and starts the background stdout JSON-RPC reader loop.
 func NewClient(ctx context.Context, sess public.ACPSession) *Client {
 	c := &Client{
-		sess:    sess,
-		pending: make(map[int64]*pendingRPC),
-		done:    make(chan struct{}),
+		sess:          sess,
+		pending:       make(map[int64]*pendingRPC),
+		done:          make(chan struct{}),
+		cancelAckWait: defaultCancelAckWait,
 	}
 	go c.readLoop(context.WithoutCancel(ctx))
 	return c
+}
+
+// SetCancelAckTimeout overrides the bounded wait for a cancelled acknowledgement after session/cancel.
+func (c *Client) SetCancelAckTimeout(d time.Duration) {
+	if d > 0 {
+		c.mu.Lock()
+		c.cancelAckWait = d
+		c.mu.Unlock()
+	}
+}
+
+// SupportsCompact reports whether the ACP peer declared support for compact / /compact.
+func (c *Client) SupportsCompact() bool {
+	return c.supportsCompact.Load()
 }
 
 // SetUpdateHandler registers the callback invoked for incoming session/update notifications.
@@ -178,6 +201,9 @@ func (c *Client) Initialize(ctx context.Context) error {
 			return
 		}
 		c.caps = parseAgentCapabilities(res)
+		if c.caps.supportsCompact {
+			c.supportsCompact.Store(true)
+		}
 	})
 	return c.initErr
 }
@@ -218,6 +244,9 @@ func (c *Client) NewSession(ctx context.Context, cwd, systemPromptAppend string)
 	if sid == "" {
 		return SessionOpenResult{}, errors.New("acp: session/new returned empty sessionId")
 	}
+	if hasCompactCommand(res) {
+		c.supportsCompact.Store(true)
+	}
 	return SessionOpenResult{
 		ExternalSessionID:   sid,
 		ConfigOptions:       parseConfigOptions(res),
@@ -250,6 +279,9 @@ func (c *Client) ResumeSession(ctx context.Context, externalSessionID, cwd, syst
 	}
 	if err != nil {
 		return SessionOpenResult{}, err
+	}
+	if hasCompactCommand(res) {
+		c.supportsCompact.Store(true)
 	}
 	return SessionOpenResult{
 		ExternalSessionID:   externalSessionID,
@@ -298,6 +330,9 @@ func (c *Client) Cancel(ctx context.Context, externalSessionID string) error {
 }
 
 // Prompt executes a streaming session/prompt turn, cancelling remotely if ctx is canceled.
+// When ctx is canceled, Prompt sends session/cancel and waits up to the configured cancel
+// acknowledgement timeout for an explicit "cancelled" response; if the peer fails to confirm
+// cancellation in time, the underlying bridge is closed immediately to poison-recycle the child.
 func (c *Client) Prompt(ctx context.Context, externalSessionID string, parts []PromptPart) (PromptResult, error) {
 	start := time.Now()
 	id := c.nextID.Add(1)
@@ -325,20 +360,68 @@ func (c *Client) Prompt(ctx context.Context, externalSessionID string, parts []P
 			return PromptResult{}, reply.err
 		}
 		stopReason := strings.TrimSpace(stringField(reply.result, "stopReason"))
-		if stopReason == "" {
-			stopReason = "end_turn"
-		}
 		return PromptResult{
 			StopReason: stopReason,
 			Usage:      parsePromptUsage(reply.result),
 			Elapsed:    time.Since(start),
 		}, nil
 	case <-ctx.Done():
-		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		_ = c.Cancel(cancelCtx, externalSessionID)
-		cancel()
-		return PromptResult{}, ctx.Err()
+		return c.cancelPromptAndWait(ctx, externalSessionID, waiter, start)
 	}
+}
+
+func (c *Client) cancelPromptAndWait(ctx context.Context, externalSessionID string, waiter *pendingRPC, start time.Time) (PromptResult, error) {
+	cancelSendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCancelSendWait)
+	sendErr := c.Cancel(cancelSendCtx, externalSessionID)
+	sendCancel()
+	if sendErr != nil {
+		c.closePoisoned(ctx)
+		return PromptResult{}, errors.Join(ctx.Err(), ErrCancelTimeout, sendErr)
+	}
+
+	ackWait := c.cancelAckTimeout()
+	timer := time.NewTimer(ackWait)
+	defer timer.Stop()
+	select {
+	case reply := <-waiter.ch:
+		if reply.err != nil {
+			c.closePoisoned(ctx)
+			return PromptResult{}, errors.Join(ctx.Err(), reply.err)
+		}
+		stopReason := strings.TrimSpace(stringField(reply.result, "stopReason"))
+		if stopReason != "cancelled" {
+			c.closePoisoned(ctx)
+			return PromptResult{
+				StopReason: stopReason,
+				Usage:      parsePromptUsage(reply.result),
+				Elapsed:    time.Since(start),
+			}, errors.Join(ctx.Err(), ErrCancelTimeout)
+		}
+		return PromptResult{
+			StopReason: stopReason,
+			Usage:      parsePromptUsage(reply.result),
+			Elapsed:    time.Since(start),
+		}, ctx.Err()
+	case <-timer.C:
+		c.closePoisoned(ctx)
+		return PromptResult{}, errors.Join(ctx.Err(), ErrCancelTimeout)
+	}
+}
+
+func (c *Client) cancelAckTimeout() time.Duration {
+	c.mu.Lock()
+	d := c.cancelAckWait
+	c.mu.Unlock()
+	if d <= 0 {
+		return defaultCancelAckWait
+	}
+	return d
+}
+
+func (c *Client) closePoisoned(ctx context.Context) {
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_ = c.Close(closeCtx)
 }
 
 // Probe runs an initialize + session/new + best-effort session/close probe to discover ACP config options.
@@ -581,6 +664,9 @@ func (c *Client) handleSessionUpdate(obj map[string]any) {
 	if updateType == "" {
 		return
 	}
+	if updateType == "available_commands_update" && hasCompactCommand(update) {
+		c.supportsCompact.Store(true)
+	}
 	c.mu.Lock()
 	handler := c.onUpdate
 	c.mu.Unlock()
@@ -602,13 +688,60 @@ func parseAgentCapabilities(res map[string]any) agentCapabilities {
 	if load, loadOK := agentCaps["loadSession"].(bool); loadOK {
 		caps.supportsLoad = load
 	}
+	if hasCompactCommand(agentCaps) || hasCapabilityFlag(agentCaps, "compact") {
+		caps.supportsCompact = true
+	}
 	sessCaps, ok := agentCaps["sessionCapabilities"].(map[string]any)
 	if !ok {
 		return caps
 	}
 	caps.supportsResume = hasResumeCapability(sessCaps)
 	caps.supportsSystemPrompt = supportsSystemPromptAppend(sessCaps)
+	if hasCapabilityFlag(sessCaps, "compact") || hasCompactCommand(sessCaps) {
+		caps.supportsCompact = true
+	}
 	return caps
+}
+
+func hasCapabilityFlag(obj map[string]any, key string) bool {
+	v, exists := obj[key]
+	if !exists || v == nil {
+		return false
+	}
+	if b, isBool := v.(bool); isBool {
+		return b
+	}
+	return true
+}
+
+func hasCompactCommand(obj map[string]any) bool {
+	if obj == nil {
+		return false
+	}
+	for _, field := range []string{"availableCommands", "commands"} {
+		raw, ok := obj[field].([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range raw {
+			switch v := item.(type) {
+			case string:
+				if isCompactCommandName(v) {
+					return true
+				}
+			case map[string]any:
+				if isCompactCommandName(stringField(v, "name")) || isCompactCommandName(stringField(v, "command")) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isCompactCommandName(raw string) bool {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	return name == "compact" || name == "/compact"
 }
 
 func hasResumeCapability(sessCaps map[string]any) bool {

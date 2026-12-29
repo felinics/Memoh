@@ -42,6 +42,7 @@ const (
 	managedScheduleList   = "schedule list"
 	managedScheduleUpdate = "schedule update"
 	managedScheduleDelete = "schedule delete"
+	managedEventAwait     = "event await"
 )
 
 var _ op.ManagedCommands = (*Operator)(nil)
@@ -49,7 +50,11 @@ var _ op.ManagedCommands = (*Operator)(nil)
 // ManagedCommand accepts only the credential for the originating execution.
 // ToolService checks the member's live permissions before use and delivery.
 func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, managedAskTimeout)
+	timeout := managedAskTimeout
+	if req.Path == managedEventAwait {
+		timeout = managedAskWaitTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if !managedToolCredential(ctx, caller, req.Path) {
 		return nil, managedAskDenied()
@@ -67,6 +72,8 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 		return nil, err
 	}
 	switch req.Path {
+	case managedEventAwait:
+		return s.managedEventAwait(ctx, caller, view, req)
 	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe,
 		managedACPClientList, managedACPClientAdd, managedACPClientProbe, managedACPClientDelete:
 		return s.managedProvider(ctx, caller, req)

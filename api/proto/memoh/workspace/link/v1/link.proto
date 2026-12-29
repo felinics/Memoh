@@ -307,6 +307,11 @@ message AcpOpen {
   string dir = 3;
   repeated string directories = 4;
   repeated string env = 5;
+  // Optional server-generated restricted tool credential for managed memoh CLI calls.
+  // Keep in daemon memory only; supported only with the negotiated "cli_v3" capability.
+  bytes tool_credential = 6;
+  // Optional execution ID bound to tool_credential for liveness renewal and CLI scope.
+  string execution_id = 7;
 }
 
 // AcpSend writes one newline-delimited JSON-RPC frame to the ACP child stdin.
