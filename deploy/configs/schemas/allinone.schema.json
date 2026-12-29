@@ -13,6 +13,10 @@
       "description": "Dedicated PostgreSQL Goose migration configuration for the AgentSession events database (never falls back to primary db.dsn or migrator.dsn)",
       "$ref": "#/$defs/DbMigrateConfig"
     },
+    "agent_media_storage": {
+      "description": "Private chat attachment storage shared by the API and embedded agent worker; omit for inline attachments",
+      "$ref": "#/$defs/StorageStoreConfig"
+    },
     "agent_worker": {
       "description": "Optional embedded AgentCore session wakeup worker configuration (defaults to enabled=false; requires redis.addrs when enabled)",
       "$ref": "#/$defs/AllInOneAgentWorkerConfig"

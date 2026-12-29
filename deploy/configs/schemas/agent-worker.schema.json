@@ -9,6 +9,10 @@
       "description": "Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false)",
       "$ref": "#/$defs/AgentEventsConfig"
     },
+    "agent_media_storage": {
+      "description": "Private chat attachment storage shared with the API and connector; omit for inline attachments",
+      "$ref": "#/$defs/StorageStoreConfig"
+    },
     "agent_worker": {
       "description": "Isolated AgentCore River wakeup concurrency, timeout, polling, and drain configuration (fixed agentcore_jobs schema)",
       "$ref": "#/$defs/AgentWorkerSettings"
@@ -50,7 +54,7 @@
       "$ref": "#/$defs/TelemetryConfig"
     },
     "workspace_operations": {
-      "description": "Dedicated connector for workspace operations; omit to disable remote execution",
+      "description": "Dedicated connector for workspace operations; required outside development",
       "$ref": "#/$defs/WorkspaceOperationsConfig"
     }
   },
@@ -356,6 +360,88 @@
         }
       }
     },
+    "HttpclientConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_tls12": {
+          "type": "boolean",
+          "default": false
+        },
+        "dial_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "3s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "disable_redirects": {
+          "type": "boolean",
+          "default": false
+        },
+        "idle_conn_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "1m30s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "keep_alive": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "30s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "max_idle_conns": {
+          "type": "integer",
+          "default": 100
+        },
+        "max_idle_conns_per_host": {
+          "type": "integer",
+          "default": 20
+        },
+        "response_header_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "10s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "10s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "tls_handshake_timeout": {
+          "description": "Go duration string (e.g. 5s, 250ms)",
+          "type": "string",
+          "default": "5s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        }
+      }
+    },
     "HttpkitDiagnosticsConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -611,6 +697,93 @@
         "workspace_forwarding": {
           "description": "Dedicated AEAD keyring for workspace forwarding (derived from security.secret_key when omitted)",
           "$ref": "#/$defs/WorkspaceKeyConfig"
+        }
+      }
+    },
+    "StorageLocalConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "description": "Root directory path for local filesystem object storage (required when driver=local)",
+          "type": "string"
+        }
+      }
+    },
+    "StorageS3StoreConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "access_key_id": {
+          "description": "S3 access key identifier (required when driver=s3)",
+          "type": "string"
+        },
+        "bucket": {
+          "description": "Target S3-compatible bucket name (required when driver=s3)",
+          "type": "string"
+        },
+        "endpoint": {
+          "description": "S3-compatible endpoint URL (required when driver=s3)",
+          "type": "string"
+        },
+        "http": {
+          "description": "Outbound HTTP client timeout and connection pool settings for S3 requests",
+          "$ref": "#/$defs/HttpclientConfig"
+        },
+        "region": {
+          "description": "SigV4 signing region (defaults to auto)",
+          "type": "string",
+          "default": "auto"
+        },
+        "secret_access_key": {
+          "description": "S3 secret access key used for SigV4 signing (required when driver=s3)",
+          "type": "string",
+          "writeOnly": true
+        },
+        "use_path_style": {
+          "description": "Use path-style bucket URLs instead of virtual-hosted-style URLs",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "StorageStoreConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowed_content_types": {
+          "description": "Allowed MIME types for uploads (empty permits any valid MIME type)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "driver": {
+          "description": "Object storage backend driver: none (disabled), local (filesystem), or s3 (S3-compatible bucket)",
+          "type": "string",
+          "default": "none",
+          "enum": [
+            "none",
+            "local",
+            "s3"
+          ]
+        },
+        "local": {
+          "description": "Local filesystem driver settings (valid only when driver=local)",
+          "$ref": "#/$defs/StorageLocalConfig"
+        },
+        "max_upload_bytes": {
+          "description": "Maximum allowed object upload size in bytes",
+          "type": "integer",
+          "default": 104857600
+        },
+        "public_base_url": {
+          "description": "Optional public or CDN base URL serving objects directly at <public_base_url>/<key>",
+          "type": "string"
+        },
+        "s3": {
+          "description": "S3-compatible driver settings (valid only when driver=s3)",
+          "$ref": "#/$defs/StorageS3StoreConfig"
         }
       }
     },

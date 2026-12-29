@@ -25,6 +25,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// WorkspaceOperationsServiceIssueConnectCommandProcedure is the procedure name of the
+	// WorkspaceOperationsService's IssueConnectCommand RPC.
+	WorkspaceOperationsServiceIssueConnectCommandProcedure = "/memoh.workspace.operations.v1.WorkspaceOperationsService/IssueConnectCommand"
 	// WorkspaceOperationsServiceWorkspaceCapabilitiesProcedure is the procedure name of the
 	// WorkspaceOperationsService's WorkspaceCapabilities RPC.
 	WorkspaceOperationsServiceWorkspaceCapabilitiesProcedure = "/memoh.workspace.operations.v1.WorkspaceOperationsService/WorkspaceCapabilities"
@@ -49,6 +52,13 @@ const (
 )
 
 var (
+	workspaceOperationsServiceIssueConnectCommandSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_operations_v1_workspace_operations_proto.Services().ByName("WorkspaceOperationsService").Methods().ByName("IssueConnectCommand"),
+			Procedure:  WorkspaceOperationsServiceIssueConnectCommandProcedure,
+		}
+	})
 	workspaceOperationsServiceWorkspaceCapabilitiesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -103,6 +113,7 @@ var (
 // WorkspaceOperationsServiceClient is a client for the
 // memoh.workspace.operations.v1.WorkspaceOperationsService service.
 type WorkspaceOperationsServiceClient interface {
+	IssueConnectCommand(context.Context, *v1.IssueConnectCommandRequest) (*v1.IssueConnectCommandResponse, error)
 	WorkspaceCapabilities(context.Context, *v1.WorkspaceCapabilitiesRequest) (*v1.WorkspaceCapabilitiesResponse, error)
 	StartExecution(context.Context, *v1.StartExecutionRequest) (*v1.StartExecutionResponse, error)
 	InspectExecution(context.Context, *v1.InspectExecutionRequest) (*v1.InspectExecutionResponse, error)
@@ -122,6 +133,7 @@ func NewWorkspaceOperationsServiceClient(client *connect.Client) WorkspaceOperat
 // WorkspaceOperationsServiceHandler is an implementation of the
 // memoh.workspace.operations.v1.WorkspaceOperationsService service.
 type WorkspaceOperationsServiceHandler interface {
+	IssueConnectCommand(context.Context, *v1.IssueConnectCommandRequest) (*v1.IssueConnectCommandResponse, error)
 	WorkspaceCapabilities(context.Context, *v1.WorkspaceCapabilitiesRequest) (*v1.WorkspaceCapabilitiesResponse, error)
 	StartExecution(context.Context, *v1.StartExecutionRequest) (*v1.StartExecutionResponse, error)
 	InspectExecution(context.Context, *v1.InspectExecutionRequest) (*v1.InspectExecutionResponse, error)
@@ -136,6 +148,7 @@ type WorkspaceOperationsServiceHandler interface {
 func RegisterWorkspaceOperationsServiceHandler(server *connect.Server, svc WorkspaceOperationsServiceHandler) {
 	adapter := workspaceOperationsServiceHandler{svc: svc}
 	server.Register(
+		connect.Method{Spec: workspaceOperationsServiceIssueConnectCommandSpec(), Handler: adapter.issueConnectCommand},
 		connect.Method{Spec: workspaceOperationsServiceWorkspaceCapabilitiesSpec(), Handler: adapter.workspaceCapabilities},
 		connect.Method{Spec: workspaceOperationsServiceStartExecutionSpec(), Handler: adapter.startExecution},
 		connect.Method{Spec: workspaceOperationsServiceInspectExecutionSpec(), Handler: adapter.inspectExecution},
@@ -148,6 +161,10 @@ func RegisterWorkspaceOperationsServiceHandler(server *connect.Server, svc Works
 
 // UnimplementedWorkspaceOperationsServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedWorkspaceOperationsServiceHandler struct{}
+
+func (UnimplementedWorkspaceOperationsServiceHandler) IssueConnectCommand(context.Context, *v1.IssueConnectCommandRequest) (*v1.IssueConnectCommandResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand is not implemented")
+}
 
 func (UnimplementedWorkspaceOperationsServiceHandler) WorkspaceCapabilities(context.Context, *v1.WorkspaceCapabilitiesRequest) (*v1.WorkspaceCapabilitiesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities is not implemented")
@@ -179,6 +196,14 @@ func (UnimplementedWorkspaceOperationsServiceHandler) WriteStdin(context.Context
 
 type workspaceOperationsServiceClient struct {
 	client *connect.Client
+}
+
+func (c *workspaceOperationsServiceClient) IssueConnectCommand(ctx context.Context, req *v1.IssueConnectCommandRequest) (*v1.IssueConnectCommandResponse, error) {
+	var res v1.IssueConnectCommandResponse
+	if err := c.client.CallUnary(ctx, workspaceOperationsServiceIssueConnectCommandSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *workspaceOperationsServiceClient) WorkspaceCapabilities(ctx context.Context, req *v1.WorkspaceCapabilitiesRequest) (*v1.WorkspaceCapabilitiesResponse, error) {
@@ -239,6 +264,18 @@ func (c *workspaceOperationsServiceClient) WriteStdin(ctx context.Context, req *
 
 type workspaceOperationsServiceHandler struct {
 	svc WorkspaceOperationsServiceHandler
+}
+
+func (h workspaceOperationsServiceHandler) issueConnectCommand(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.IssueConnectCommandRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.IssueConnectCommand(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h workspaceOperationsServiceHandler) workspaceCapabilities(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

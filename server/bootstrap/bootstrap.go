@@ -225,6 +225,7 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		wsCfg = *deps.Workspace
 	}
 	core, overlay, err := assembleCore(coreConfigs{
+		agentMediaStorage:   resolvedCfg.AgentMediaStorage,
 		role:                ext.Role,
 		workspaceForwarding: ext.WorkspaceForwarding,
 		internalRPC:         resolvedCfg.InternalRPC,

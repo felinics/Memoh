@@ -12,6 +12,7 @@ import (
 	v1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -1594,11 +1595,165 @@ func (x *WriteStdinResponse) GetOutcome() string {
 	return ""
 }
 
+// Enrollment does not require a workspace binding. Resolve the owner, name
+// and working directory from the pending tool call, never from the worker.
+type IssueConnectCommandRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	InstanceId    string                 `protobuf:"bytes,3,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	WorkerFence   string                 `protobuf:"bytes,4,opt,name=worker_fence,json=workerFence,proto3" json:"worker_fence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IssueConnectCommandRequest) Reset() {
+	*x = IssueConnectCommandRequest{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IssueConnectCommandRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IssueConnectCommandRequest) ProtoMessage() {}
+
+func (x *IssueConnectCommandRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IssueConnectCommandRequest.ProtoReflect.Descriptor instead.
+func (*IssueConnectCommandRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *IssueConnectCommandRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *IssueConnectCommandRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *IssueConnectCommandRequest) GetInstanceId() string {
+	if x != nil {
+		return x.InstanceId
+	}
+	return ""
+}
+
+func (x *IssueConnectCommandRequest) GetWorkerFence() string {
+	if x != nil {
+		return x.WorkerFence
+	}
+	return ""
+}
+
+type IssueConnectCommandResponse struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Target        *IssueConnectCommandRequest `protobuf:"bytes,12,opt,name=target,proto3" json:"target,omitempty"`
+	EnrollmentId  string                      `protobuf:"bytes,13,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`
+	Command       string                      `protobuf:"bytes,14,opt,name=command,proto3" json:"command,omitempty"`
+	ServerOrigin  string                      `protobuf:"bytes,15,opt,name=server_origin,json=serverOrigin,proto3" json:"server_origin,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp      `protobuf:"bytes,16,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	Name          string                      `protobuf:"bytes,17,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IssueConnectCommandResponse) Reset() {
+	*x = IssueConnectCommandResponse{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IssueConnectCommandResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IssueConnectCommandResponse) ProtoMessage() {}
+
+func (x *IssueConnectCommandResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IssueConnectCommandResponse.ProtoReflect.Descriptor instead.
+func (*IssueConnectCommandResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *IssueConnectCommandResponse) GetTarget() *IssueConnectCommandRequest {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *IssueConnectCommandResponse) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *IssueConnectCommandResponse) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *IssueConnectCommandResponse) GetServerOrigin() string {
+	if x != nil {
+		return x.ServerOrigin
+	}
+	return ""
+}
+
+func (x *IssueConnectCommandResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *IssueConnectCommandResponse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
 var File_memoh_workspace_operations_v1_workspace_operations_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = "" +
 	"\n" +
-	"8memoh/workspace/operations/v1/workspace_operations.proto\x12\x1dmemoh.workspace.operations.v1\x1a\x1dmemoh/common/v1/options.proto\x1a(memoh/workspace/link/v1/filesystem.proto\x1a\"memoh/workspace/v1/execution.proto\"\x8b\x01\n" +
+	"8memoh/workspace/operations/v1/workspace_operations.proto\x12\x1dmemoh.workspace.operations.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a(memoh/workspace/link/v1/filesystem.proto\x1a\"memoh/workspace/v1/execution.proto\"\x8b\x01\n" +
 	"\aBinding\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
@@ -1717,8 +1872,24 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"\x12WriteStdinResponse\x12D\n" +
 	"\x05write\x18\n" +
 	" \x01(\v2..memoh.workspace.operations.v1.ExecutionTargetR\x05write\x12\x18\n" +
-	"\aoutcome\x18\v \x01(\tR\aoutcome2\xcd\a\n" +
-	"\x1aWorkspaceOperationsService\x12\x9a\x01\n" +
+	"\aoutcome\x18\v \x01(\tR\aoutcome\"\x9c\x01\n" +
+	"\x1aIssueConnectCommandRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1f\n" +
+	"\vinstance_id\x18\x03 \x01(\tR\n" +
+	"instanceId\x12!\n" +
+	"\fworker_fence\x18\x04 \x01(\tR\vworkerFence\"\xa3\x02\n" +
+	"\x1bIssueConnectCommandResponse\x12Q\n" +
+	"\x06target\x18\f \x01(\v29.memoh.workspace.operations.v1.IssueConnectCommandRequestR\x06target\x12#\n" +
+	"\renrollment_id\x18\r \x01(\tR\fenrollmentId\x12\x18\n" +
+	"\acommand\x18\x0e \x01(\tR\acommand\x12#\n" +
+	"\rserver_origin\x18\x0f \x01(\tR\fserverOrigin\x129\n" +
+	"\n" +
+	"expires_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x12\n" +
+	"\x04name\x18\x11 \x01(\tR\x04name2\xe4\b\n" +
+	"\x1aWorkspaceOperationsService\x12\x94\x01\n" +
+	"\x13IssueConnectCommand\x129.memoh.workspace.operations.v1.IssueConnectCommandRequest\x1a:.memoh.workspace.operations.v1.IssueConnectCommandResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12\x9a\x01\n" +
 	"\x15WorkspaceCapabilities\x12;.memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest\x1a<.memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12\x85\x01\n" +
 	"\x0eStartExecution\x124.memoh.workspace.operations.v1.StartExecutionRequest\x1a5.memoh.workspace.operations.v1.StartExecutionResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12\x8b\x01\n" +
 	"\x10InspectExecution\x126.memoh.workspace.operations.v1.InspectExecutionRequest\x1a7.memoh.workspace.operations.v1.InspectExecutionResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12\x82\x01\n" +
@@ -1742,7 +1913,7 @@ func file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP()
 	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescData
 }
 
-var file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_memoh_workspace_operations_v1_workspace_operations_proto_goTypes = []any{
 	(*Binding)(nil),                       // 0: memoh.workspace.operations.v1.Binding
 	(*Invocation)(nil),                    // 1: memoh.workspace.operations.v1.Invocation
@@ -1770,8 +1941,11 @@ var file_memoh_workspace_operations_v1_workspace_operations_proto_goTypes = []an
 	(*ApplyPatchResponse)(nil),            // 23: memoh.workspace.operations.v1.ApplyPatchResponse
 	(*WriteStdinRequest)(nil),             // 24: memoh.workspace.operations.v1.WriteStdinRequest
 	(*WriteStdinResponse)(nil),            // 25: memoh.workspace.operations.v1.WriteStdinResponse
-	(v1.ExecutionPhase)(0),                // 26: memoh.workspace.v1.ExecutionPhase
-	(*v11.FilePatchResult)(nil),           // 27: memoh.workspace.link.v1.FilePatchResult
+	(*IssueConnectCommandRequest)(nil),    // 26: memoh.workspace.operations.v1.IssueConnectCommandRequest
+	(*IssueConnectCommandResponse)(nil),   // 27: memoh.workspace.operations.v1.IssueConnectCommandResponse
+	(v1.ExecutionPhase)(0),                // 28: memoh.workspace.v1.ExecutionPhase
+	(*v11.FilePatchResult)(nil),           // 29: memoh.workspace.link.v1.FilePatchResult
+	(*timestamppb.Timestamp)(nil),         // 30: google.protobuf.Timestamp
 }
 var file_memoh_workspace_operations_v1_workspace_operations_proto_depIdxs = []int32{
 	0,  // 0: memoh.workspace.operations.v1.Invocation.binding:type_name -> memoh.workspace.operations.v1.Binding
@@ -1781,7 +1955,7 @@ var file_memoh_workspace_operations_v1_workspace_operations_proto_depIdxs = []in
 	5,  // 4: memoh.workspace.operations.v1.WorkspaceCatalog.entries:type_name -> memoh.workspace.operations.v1.WorkspaceCatalogEntry
 	7,  // 5: memoh.workspace.operations.v1.WorkspaceContext.instructions:type_name -> memoh.workspace.operations.v1.ProjectInstruction
 	8,  // 6: memoh.workspace.operations.v1.WorkspaceContext.skills:type_name -> memoh.workspace.operations.v1.Skill
-	26, // 7: memoh.workspace.operations.v1.ExecutionSummary.phase:type_name -> memoh.workspace.v1.ExecutionPhase
+	28, // 7: memoh.workspace.operations.v1.ExecutionSummary.phase:type_name -> memoh.workspace.v1.ExecutionPhase
 	11, // 8: memoh.workspace.operations.v1.ClientOutput.stdout:type_name -> memoh.workspace.operations.v1.ClientOutputRange
 	0,  // 9: memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest.binding:type_name -> memoh.workspace.operations.v1.Binding
 	0,  // 10: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.binding:type_name -> memoh.workspace.operations.v1.Binding
@@ -1801,28 +1975,32 @@ var file_memoh_workspace_operations_v1_workspace_operations_proto_depIdxs = []in
 	10, // 24: memoh.workspace.operations.v1.ReadOutputResponse.output:type_name -> memoh.workspace.operations.v1.ClientOutput
 	1,  // 25: memoh.workspace.operations.v1.ApplyPatchRequest.apply:type_name -> memoh.workspace.operations.v1.Invocation
 	1,  // 26: memoh.workspace.operations.v1.ApplyPatchResponse.apply:type_name -> memoh.workspace.operations.v1.Invocation
-	27, // 27: memoh.workspace.operations.v1.ApplyPatchResponse.patch:type_name -> memoh.workspace.link.v1.FilePatchResult
+	29, // 27: memoh.workspace.operations.v1.ApplyPatchResponse.patch:type_name -> memoh.workspace.link.v1.FilePatchResult
 	2,  // 28: memoh.workspace.operations.v1.WriteStdinRequest.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
 	2,  // 29: memoh.workspace.operations.v1.WriteStdinResponse.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	12, // 30: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:input_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
-	14, // 31: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:input_type -> memoh.workspace.operations.v1.StartExecutionRequest
-	16, // 32: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:input_type -> memoh.workspace.operations.v1.InspectExecutionRequest
-	18, // 33: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:input_type -> memoh.workspace.operations.v1.StopExecutionRequest
-	20, // 34: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:input_type -> memoh.workspace.operations.v1.ReadOutputRequest
-	22, // 35: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:input_type -> memoh.workspace.operations.v1.ApplyPatchRequest
-	24, // 36: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:input_type -> memoh.workspace.operations.v1.WriteStdinRequest
-	13, // 37: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:output_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
-	15, // 38: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:output_type -> memoh.workspace.operations.v1.StartExecutionResponse
-	17, // 39: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:output_type -> memoh.workspace.operations.v1.InspectExecutionResponse
-	19, // 40: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:output_type -> memoh.workspace.operations.v1.StopExecutionResponse
-	21, // 41: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:output_type -> memoh.workspace.operations.v1.ReadOutputResponse
-	23, // 42: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:output_type -> memoh.workspace.operations.v1.ApplyPatchResponse
-	25, // 43: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:output_type -> memoh.workspace.operations.v1.WriteStdinResponse
-	37, // [37:44] is the sub-list for method output_type
-	30, // [30:37] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	26, // 30: memoh.workspace.operations.v1.IssueConnectCommandResponse.target:type_name -> memoh.workspace.operations.v1.IssueConnectCommandRequest
+	30, // 31: memoh.workspace.operations.v1.IssueConnectCommandResponse.expires_at:type_name -> google.protobuf.Timestamp
+	26, // 32: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:input_type -> memoh.workspace.operations.v1.IssueConnectCommandRequest
+	12, // 33: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:input_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
+	14, // 34: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:input_type -> memoh.workspace.operations.v1.StartExecutionRequest
+	16, // 35: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:input_type -> memoh.workspace.operations.v1.InspectExecutionRequest
+	18, // 36: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:input_type -> memoh.workspace.operations.v1.StopExecutionRequest
+	20, // 37: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:input_type -> memoh.workspace.operations.v1.ReadOutputRequest
+	22, // 38: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:input_type -> memoh.workspace.operations.v1.ApplyPatchRequest
+	24, // 39: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:input_type -> memoh.workspace.operations.v1.WriteStdinRequest
+	27, // 40: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:output_type -> memoh.workspace.operations.v1.IssueConnectCommandResponse
+	13, // 41: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:output_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
+	15, // 42: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:output_type -> memoh.workspace.operations.v1.StartExecutionResponse
+	17, // 43: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:output_type -> memoh.workspace.operations.v1.InspectExecutionResponse
+	19, // 44: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:output_type -> memoh.workspace.operations.v1.StopExecutionResponse
+	21, // 45: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:output_type -> memoh.workspace.operations.v1.ReadOutputResponse
+	23, // 46: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:output_type -> memoh.workspace.operations.v1.ApplyPatchResponse
+	25, // 47: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:output_type -> memoh.workspace.operations.v1.WriteStdinResponse
+	40, // [40:48] is the sub-list for method output_type
+	32, // [32:40] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_operations_v1_workspace_operations_proto_init() }
@@ -1837,7 +2015,7 @@ func file_memoh_workspace_operations_v1_workspace_operations_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc), len(file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   26,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

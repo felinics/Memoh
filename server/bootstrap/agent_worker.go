@@ -64,7 +64,8 @@ type AllInOneAgentWorkerConfig struct {
 
 // AgentWorkerConfig is the least-privilege startup configuration for dedicated AgentCore wakeup worker processes.
 type AgentWorkerConfig struct {
-	WorkspaceOperations WorkspaceOperationsConfig `json:"workspace_operations,omitzero" doc:"Dedicated connector for workspace operations; omit to disable remote execution"`
+	WorkspaceOperations WorkspaceOperationsConfig `json:"workspace_operations,omitzero" doc:"Dedicated connector for workspace operations; required outside development"`
+	AgentMediaStorage   storage.StoreConfig       `json:"agent_media_storage,omitzero" doc:"Private chat attachment storage shared with the API and connector; omit for inline attachments"`
 	Env                 string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
 	CellID              string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
 	Security            SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
@@ -136,17 +137,18 @@ func DefaultAgentWorkerConfig() AgentWorkerConfig {
 	redisCfg.KeyPrefix = defaultRedisKeyPrefix
 
 	return AgentWorkerConfig{
-		Env:         "",
-		CellID:      "",
-		Security:    DefaultSecurityConfig(),
-		Telemetry:   telemetry.DefaultConfig(agentWorkerServiceName),
-		Diagnostics: httpkit.DefaultDiagnosticsConfig(),
-		ProbeHTTP:   httpkit.DefaultServerConfig(defaultAgentWorkerProbeAddr),
-		DB:          db.DefaultPoolConfig(),
-		Redis:       redisCfg,
-		AgentWorker: DefaultAgentWorkerSettings(),
-		AgentEvents: DefaultAgentEventsConfig(),
-		LLMRequests: agentsession.DefaultConfig(),
+		Env:               "",
+		CellID:            "",
+		Security:          DefaultSecurityConfig(),
+		Telemetry:         telemetry.DefaultConfig(agentWorkerServiceName),
+		Diagnostics:       httpkit.DefaultDiagnosticsConfig(),
+		ProbeHTTP:         httpkit.DefaultServerConfig(defaultAgentWorkerProbeAddr),
+		DB:                db.DefaultPoolConfig(),
+		Redis:             redisCfg,
+		AgentWorker:       DefaultAgentWorkerSettings(),
+		AgentMediaStorage: storage.DefaultStoreConfig(),
+		AgentEvents:       DefaultAgentEventsConfig(),
+		LLMRequests:       agentsession.DefaultConfig(),
 	}
 }
 
@@ -253,6 +255,7 @@ func (c AgentWorkerConfig) Validate() error {
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
 		c.AgentWorker.validate(c.LLMRequests.WakeupMaxAttempts),
 		c.WorkspaceOperations.Validate(c.Env),
+		validateAgentMediaStorage(c.AgentMediaStorage, c.Env, c.Security),
 		c.AgentEvents.ValidateEnv(c.Env, isDev, strictTLS),
 		ValidateDistinctPostgresDSNs("db.dsn", c.DB.DSN, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
 		validateSlotPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.AgentWorker.WakeupConfig().WorkerSlots(c.AgentEvents.Enabled)),
@@ -292,14 +295,17 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 		return nil, gucErr
 	}
 
-	if deps.WorkspaceOperations == nil {
-		resolvedCfg.WorkspaceOperations.Env = resolvedCfg.Env
-		deps.WorkspaceOperations, err = NewWorkspaceOperations(resolvedCfg.WorkspaceOperations)
-		if err != nil {
-			return nil, fmt.Errorf("bootstrap: configure client connector: %w", err)
-		}
-	} else if resolvedCfg.WorkspaceOperations != (WorkspaceOperationsConfig{}) {
-		return nil, errors.New("bootstrap: cannot combine local and remote workspace operations")
+	if err = deps.wireWorkspace(resolvedCfg); err != nil {
+		return nil, fmt.Errorf("bootstrap: configure client connector: %w", err)
+	}
+	container := app.NewContainer(app.WithLogger(deps.Logger))
+	var closeMedia func() error
+	deps.AgentMediaStorage, closeMedia, err = resolveAgentMediaStorage(resolvedCfg.AgentMediaStorage, resolvedCfg.Env, resolvedCfg.Security, deps.AgentMediaStorage, deps.MeterProvider, deps.TracerProvider)
+	if err != nil {
+		return nil, err
+	}
+	if closeMedia != nil {
+		container.Add(closerFunc(closeMedia))
 	}
 	var agentEventsPool *db.Pool
 	if resolvedCfg.AgentEvents.Enabled {
@@ -327,10 +333,9 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 		Extension:              deps.Extension,
 	}, &resolvedCfg.AgentWorker, false)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, container.Close())
 	}
 
-	container := app.NewContainer(app.WithLogger(deps.Logger))
 	container.Add(sessionMod)
 
 	return &AgentWorkerAssembly{

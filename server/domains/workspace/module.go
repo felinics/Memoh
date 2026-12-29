@@ -401,9 +401,7 @@ func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.Gl
 	m.execution = executionAPI{open: m.processes.Open}
 	m.handler = transport.NewHandler(api{registryService: m.registry, credentialService: credentials}, m.processes)
 	m.handler.SetToolAuthorizer(m.processes)
-	if m.business {
-		m.assemblePairing(deps, base, globalRead, env)
-	}
+	m.assemblePairing(deps, base, globalRead, env)
 	m.assembleSockets(deps, base, sockets, local, client, credentials)
 }
 
@@ -439,7 +437,11 @@ func (m *Module) assemblePairing(deps Dependencies, base *shared.Base, globalRea
 	pairings := pairing.New(base, deps.Tenants, env, redis.NewRateLimiter(deps.Redis))
 	pairings.SetConnectOptions(globalRead, deps.PublicBaseURL)
 	m.pairingSvc = pairings
-	m.pairing = transport.NewPairingHandler(pairings)
+	// Connection hosts issue commands for verified turns only. Public pairing
+	// and redemption remain exclusively on business hosts.
+	if m.business {
+		m.pairing = transport.NewPairingHandler(pairings)
+	}
 }
 
 func (m *Module) newProcessService(

@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/felinics/memoh/v2/server/clientconnector"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -103,7 +105,7 @@ func (a *Assembly) mountConnector(cfg APIConfig, listenerCfg WorkspaceOperations
 	if operations == nil {
 		return errors.New("bootstrap: connector has no workspace operations service")
 	}
-	clientconnector.Mount(a.InternalRegistrar, a.InternalRouter, operations)
+	clientconnector.Mount(a.InternalRegistrar, a.InternalRouter, operations, a.issueConnectCommand)
 	if err := errors.Join(a.PublicRegistrar.ValidateAllAnnotated(), a.InternalRegistrar.ValidateAllAnnotated()); err != nil {
 		return err
 	}
@@ -134,4 +136,21 @@ func (a *Assembly) mountConnector(cfg APIConfig, listenerCfg WorkspaceOperations
 		return nil
 	}))
 	return nil
+}
+
+// Recheck the original lease before returning a bearer command. A lost reply
+// leaves the enrollment to expire; never retry the mutation here.
+func (a *Assembly) issueConnectCommand(ctx context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+	intent, verify, err := a.AgentSession.ResolveConnect(ctx, target)
+	if err != nil {
+		return sessionpub.WorkspaceConnectCommand{}, err
+	}
+	cmd, err := a.Workspace.IssueAgentConnectCommand(ctx, intent)
+	if err != nil {
+		return sessionpub.WorkspaceConnectCommand{}, err
+	}
+	if err = verify(ctx); err != nil {
+		return sessionpub.WorkspaceConnectCommand{}, err
+	}
+	return cmd, nil
 }

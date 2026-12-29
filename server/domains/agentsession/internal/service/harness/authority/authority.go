@@ -331,18 +331,33 @@ func (r *Resolver) verifyInvocation(ctx context.Context, inv public.Invocation, 
 }
 
 func (r *Resolver) verifyBinding(ctx context.Context, req public.BindingRequest, check func(context.Context, db.Reader, store.TurnSnapshotResult) error) (verifiedBinding, error) {
-	if r == nil || r.pool == nil || r.store == nil || r.turns == nil {
-		return verifiedBinding{}, apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "client authority is not configured")
-	}
 	if !req.Valid() {
 		return verifiedBinding{}, denied()
 	}
+	snapshot, owner, err := r.readTurn(ctx, req.TenantID, req.SessionID, req.WorkerFence, check)
+	if err != nil {
+		return verifiedBinding{}, err
+	}
+	verified, err := resolveBinding(req, owner, snapshot)
+	if err != nil {
+		return verifiedBinding{}, err
+	}
+	if err = r.turns.VerifyTurnLease(ctx, owner); err != nil {
+		return verifiedBinding{}, authorityError(err)
+	}
+	return verified, nil
+}
+
+func (r *Resolver) readTurn(ctx context.Context, tenant uuid.UUID, session public.SessionID, fence string, check func(context.Context, db.Reader, store.TurnSnapshotResult) error) (store.TurnSnapshotResult, store.TurnOwner, error) {
 	var snapshot store.TurnSnapshotResult
 	var owner store.TurnOwner
-	err := r.pool.WithinTenantRead(ctx, req.TenantID, func(ctx context.Context, reader db.Reader) error {
+	if r == nil || r.pool == nil || r.store == nil || r.turns == nil {
+		return snapshot, owner, apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "client authority is not configured")
+	}
+	err := r.pool.WithinTenantRead(ctx, tenant, func(ctx context.Context, reader db.Reader) error {
 		var err error
 		snapshot, err = r.store.GetTurnSnapshot(ctx, reader, store.TurnSnapshotParams{
-			TenantID: req.TenantID, SessionID: req.SessionID, IncludeSettings: true,
+			TenantID: tenant, SessionID: session, IncludeSettings: true,
 		})
 		if err != nil {
 			return err
@@ -353,20 +368,10 @@ func (r *Resolver) verifyBinding(ctx context.Context, req public.BindingRequest,
 				return err
 			}
 		}
-		owner, err = r.store.GetTurnOwner(ctx, reader, snapshot.Session, req.WorkerFence)
+		owner, err = r.store.GetTurnOwner(ctx, reader, snapshot.Session, fence)
 		return err
 	})
-	if err != nil {
-		return verifiedBinding{}, authorityError(err)
-	}
-	verified, err := resolveBinding(req, owner, snapshot)
-	if err != nil {
-		return verifiedBinding{}, err
-	}
-	if err = r.turns.VerifyTurnLease(ctx, owner); err != nil {
-		return verifiedBinding{}, authorityError(err)
-	}
-	return verified, nil
+	return snapshot, owner, authorityError(err)
 }
 
 func (r *Resolver) leaseCheck(session domain.Session, owner store.TurnOwner, workerFence string) func(context.Context) error {

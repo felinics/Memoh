@@ -697,6 +697,7 @@ func TestWorkerPoolHeadroomValidation(t *testing.T) {
 
 		// Dedicated AgentWorkerConfig: 16 wakeup slots -> ceil(16 * 0.6) = 10, requires Redis and non-public schema.
 		agentCfg := base.ToAgentWorkerConfig()
+		agentCfg.WorkspaceOperations = testWorkerConnector(t)
 		agentCfg.DB.MaxConns = 10
 		if err := agentCfg.Validate(); err != nil {
 			t.Fatalf("expected dedicated AgentWorkerConfig db.max_conns=10 to pass, got %v", err)
@@ -1086,6 +1087,7 @@ func TestDirectAgentWakeupConfigValidation(t *testing.T) {
 	// Explicit zero on dedicated worker settings remains rejected.
 	zero := 0
 	workerCfg := DefaultAgentWorkerConfig()
+	workerCfg.Env = "test"
 	workerCfg.AgentWorker.WakeupMaxAttempts = &zero
 	if _, err := AssembleAgentWorker(workerCfg, AgentWorkerDeps{}); err == nil || !strings.Contains(err.Error(), "agent_worker.wakeup_max_attempts") {
 		t.Fatalf("AssembleAgentWorker(explicit 0 attempts) err = %v, want attempt error", err)
@@ -1151,6 +1153,7 @@ func TestAllInOneWakeupAttemptConflictWhenDisabled(t *testing.T) {
 		}
 
 		workerCfg := cfg.ToAgentWorkerConfig()
+		workerCfg.WorkspaceOperations = testWorkerConnector(t)
 		workerCfg.Redis.Addrs = []string{"127.0.0.1:6379"}
 		if valErr := workerCfg.Validate(); valErr == nil || !strings.Contains(valErr.Error(), "must match llm_requests.wakeup_max_attempts") {
 			t.Fatalf("standalone AgentWorkerConfig.Validate must still reject conflict, got %v", valErr)
@@ -1274,7 +1277,11 @@ func TestAgentWorkerTurnHandoffTimeout(t *testing.T) {
 				if loadErr != nil {
 					t.Fatalf("%s: load: %v", mode, loadErr)
 				}
-				worker, err := AssembleAgentWorker(cfg, AgentWorkerDeps{})
+				var deps AgentWorkerDeps
+				if mode != "dedicated" {
+					deps.WorkspaceOperations = tlsOperations{}
+				}
+				worker, err := AssembleAgentWorker(cfg, deps)
 				if err != nil {
 					t.Fatalf("%s: assemble: %v", mode, err)
 				}
@@ -1289,7 +1296,9 @@ func TestAgentWorkerTurnHandoffTimeout(t *testing.T) {
 
 			base := loadHardenedNonDevAllInOneConfig(t)
 			base.WorkerDB.MaxConns = 24
-			dedicated, err := config.Load(base.ToAgentWorkerConfig(), paths, prefix)
+			worker := base.ToAgentWorkerConfig()
+			worker.WorkspaceOperations = testWorkerConnector(t)
+			dedicated, err := config.Load(worker, paths, prefix)
 			check("dedicated", dedicated, err)
 			for mode, enabled := range map[string]bool{"embedded": true, "disabled": false} {
 				base.AgentWorker.Enabled = enabled
@@ -1403,6 +1412,7 @@ func TestAgentSessionDependencies(t *testing.T) {
 	// Dedicated AgentCore worker assembly owns the turn-execution module without an Operator,
 	// normalizes empty wakeup schema to agentcore_jobs, and rejects explicit "public".
 	emptySchemaCfg := DefaultAgentWorkerConfig()
+	emptySchemaCfg.Env = "test"
 	emptySchemaCfg.AgentWorker.WakeupRiverSchema = ""
 	emptySchemaCfg.LLMRequests.WakeupMaxAttempts = 3
 	agentWorker, err := AssembleAgentWorker(emptySchemaCfg, AgentWorkerDeps{
@@ -1423,6 +1433,7 @@ func TestAgentSessionDependencies(t *testing.T) {
 	}
 
 	publicSchemaCfg := DefaultAgentWorkerConfig()
+	publicSchemaCfg.Env = "test"
 	publicSchemaCfg.AgentWorker.WakeupRiverSchema = "public"
 	if _, pubErr := AssembleAgentWorker(publicSchemaCfg, AgentWorkerDeps{}); pubErr == nil {
 		t.Fatal("AssembleAgentWorker must reject explicit public wakeup schema")

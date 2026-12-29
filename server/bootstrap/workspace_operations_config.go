@@ -16,7 +16,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 )
 
-// WorkspaceOperationsConfig binds a worker to one connector. An empty configuration disables dispatch.
+// WorkspaceOperationsConfig binds a dedicated worker to one connector.
 type WorkspaceOperationsConfig struct {
 	BaseURL      string        `json:"base_url,omitzero" doc:"Connector origin with a literal private IP and port; plain HTTP requires development loopback"`
 	SharedSecret config.Secret `json:"shared_secret,omitzero" doc:"Dedicated worker-to-connector workload token"`
@@ -40,6 +40,9 @@ func validWorkspaceOperationsSecret(secret config.Secret) bool {
 // Validate rejects partial configuration and any target requiring DNS, proxying or path resolution.
 func (c WorkspaceOperationsConfig) Validate(env string) error {
 	if c == (WorkspaceOperationsConfig{Env: c.Env}) {
+		if !IsDevEnv(env) {
+			return errors.New("workspace_operations is required outside development for a dedicated agent-worker")
+		}
 		return nil
 	}
 	scheme, host, ok := strings.Cut(c.BaseURL, "://")

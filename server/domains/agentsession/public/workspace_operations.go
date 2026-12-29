@@ -32,6 +32,13 @@ const (
 // WorkspaceConnectRequest asks the host to mint a single-use one-line device connect command
 // for the verified tenant member owning an agent session.
 type WorkspaceConnectRequest struct {
+	// SessionID, InstanceID and WorkerFence identify the pending call. Across
+	// processes only these identifiers and TenantID are sent to the connector.
+	SessionID SessionID
+	// InstanceID is the committed tool instance, not a provider call ID.
+	InstanceID string
+	// WorkerFence is the lease digest, never the raw token.
+	WorkerFence string
 	// TenantID scopes the enrollment token to the session's owning tenant.
 	TenantID uuid.UUID
 	// ActorID identifies the verified tenant member owning the session.
@@ -369,6 +376,11 @@ func (w WorkspaceCapabilities) CustomScriptList() []string {
 		}
 	}
 	return out
+}
+
+// ValidTarget checks the unbound enrollment identity, not its authority.
+func (r WorkspaceConnectRequest) ValidTarget() bool {
+	return r.TenantID != uuid.Nil() && !r.SessionID.IsZero() && validDispatchID(r.InstanceID) && validWorkerFence(r.WorkerFence)
 }
 
 // Valid checks the binding identity and digest format, not ownership.

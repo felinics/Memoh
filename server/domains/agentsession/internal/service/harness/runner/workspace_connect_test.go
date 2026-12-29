@@ -212,6 +212,9 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	if gotReq.TenantID != tenant || gotReq.ActorID != actor || gotReq.Name != "dev-box" || gotReq.Workdir != "/repo" {
 		t.Fatalf("issuer request = %+v", gotReq)
 	}
+	if gotReq.SessionID != singleTurn.session.ID || gotReq.InstanceID != wcCall.InstanceID || gotReq.WorkerFence != singleTurn.lease.WorkerFence() {
+		t.Fatal("issuer missing pending call identity")
+	}
 
 	// Mismatched lease tenant fails closed.
 	mismatchTurn := &turn{

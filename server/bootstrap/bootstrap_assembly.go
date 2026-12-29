@@ -50,6 +50,7 @@ type coreConfigs struct {
 	security            SecurityConfig
 	notifications       notifications.Config
 	llmRequests         agentsession.Config
+	agentMediaStorage   storage.StoreConfig
 	workspace           workspace.Config
 	events              events.Config
 	iam                 iam.Config
@@ -400,14 +401,14 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	flagReg, ownsFlagReg, flagStore, flagEval := initCoreFlags(deps)
 	breakerReg, ownsBreakerReg := initCoreBreakers(deps, flagEval)
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
-	notifMod, workspaceMod, sessionMod, iamMod, overlay, closeIAMAvatarStorage, err := buildCoreDomainModules(
+	notifMod, workspaceMod, sessionMod, iamMod, overlay, closeStores, err := buildCoreDomainModules(
 		cfgs, deps, ext, infra, publisher, flagReg, flagStore, flagEval, breakerReg, localeMatcher, cursorSealer,
 	)
 	if err != nil {
 		return coreAssembly{}, Overlay{}, err
 	}
 
-	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, closeIAMAvatarStorage, notifMod, sessionMod, workspaceMod, iamMod, overlay)
+	container, err := assembleCoreContainer(deps, flagReg, ownsFlagReg, breakerReg, ownsBreakerReg, closeStores, notifMod, sessionMod, workspaceMod, iamMod, overlay)
 	if err != nil {
 		return coreAssembly{}, Overlay{}, err
 	}
@@ -441,6 +442,12 @@ func buildCoreDomainModules(
 	if err != nil {
 		return nil, nil, nil, nil, Overlay{}, nil, err
 	}
+	var closeMedia func() error
+	deps.AgentMediaStorage, closeMedia, err = resolveAgentMediaStorage(cfgs.agentMediaStorage, cfgs.env, cfgs.security, deps.AgentMediaStorage, deps.MeterProvider, deps.TracerProvider)
+	closeStores := storeCleanup(closeMedia, closeIAMAvatarStorage)
+	if err != nil {
+		return nil, nil, nil, nil, Overlay{}, nil, errors.Join(err, closeStores())
+	}
 	notifMod := notifications.New(cfgs.notifications, notifications.Dependencies{
 		Pool: deps.Pool, WorkerPool: deps.WorkerPool, LocaleMatcher: localeMatcher, CursorSealer: cursorSealer,
 		MeterProvider: deps.MeterProvider, Logger: deps.Logger, Now: deps.Now,
@@ -458,10 +465,7 @@ func buildCoreDomainModules(
 		}
 	}
 	if err != nil {
-		if closeIAMAvatarStorage != nil {
-			_ = closeIAMAvatarStorage()
-		}
-		return nil, nil, nil, nil, Overlay{}, nil, err
+		return nil, nil, nil, nil, Overlay{}, nil, errors.Join(err, closeStores())
 	}
 	overlay := resolveCoreExtension(ext, CoreRuntime{
 		Pool: deps.Pool, SystemReader: infra.systemReader, GlobalReader: infra.globalReader,
@@ -475,7 +479,7 @@ func buildCoreDomainModules(
 	})
 	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, sessionMod, workspaceMod, overlay)
 	liveIAM.mod = iamMod
-	return notifMod, workspaceMod, sessionMod, iamMod, overlay, closeIAMAvatarStorage, nil
+	return notifMod, workspaceMod, sessionMod, iamMod, overlay, closeStores, nil
 }
 
 // Both roles need publisher topology, but only a worker registers consumers.
@@ -553,7 +557,7 @@ func assembleCoreContainer(
 	ownsFlagReg bool,
 	breakerReg *circuitbreaker.Registry,
 	ownsBreakerReg bool,
-	closeIAMAvatarStorage func() error,
+	closeStores func() error,
 	notifMod *notifications.Module,
 	sessionMod *agentsession.Module,
 	workspaceMod *workspace.Module,
@@ -564,8 +568,8 @@ func assembleCoreContainer(
 	if ownsBreakerReg {
 		container.Add(breakerReg)
 	}
-	if closeIAMAvatarStorage != nil {
-		container.Add(closerFunc(closeIAMAvatarStorage))
+	if closeStores != nil {
+		container.Add(closerFunc(closeStores))
 	}
 	if notifMod != nil {
 		container.Add(notifMod)

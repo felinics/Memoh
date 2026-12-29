@@ -17,6 +17,11 @@ func (m *Module) clientAuthority() *authority.Resolver {
 	return m.authority
 }
 
+// ResolveConnect recovers the session owner and committed enrollment arguments.
+func (m *Module) ResolveConnect(ctx context.Context, req public.WorkspaceConnectRequest) (public.WorkspaceConnectRequest, func(context.Context) error, error) {
+	return m.clientAuthority().ResolveConnect(ctx, req)
+}
+
 // ResolveBinding verifies the live conversation binding for tool discovery.
 func (m *Module) ResolveBinding(ctx context.Context, req public.BindingRequest) (public.BindingIntent, func(context.Context) error, error) {
 	return m.clientAuthority().ResolveBinding(ctx, req)

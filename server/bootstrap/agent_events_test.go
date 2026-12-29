@@ -185,6 +185,7 @@ func TestAgentEventsDrainPreservesWorkerRequirements(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := cfg.ToAgentWorkerConfig()
+	worker.WorkspaceOperations = testWorkerConnector(t)
 	if !reflect.DeepEqual(worker.AgentEvents, cfg.AgentEvents) {
 		t.Fatal("worker projection changed event admission or connection settings")
 	}

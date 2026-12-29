@@ -63,7 +63,7 @@ func operationRouter(t *testing.T, secret config.Secret, svc sessionpub.Workspac
 	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
 	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(secret))
 	router := httpkit.NewRouter()
-	Mount(reg, router, svc)
+	Mount(reg, router, svc, nil)
 	if err := reg.ValidateAllAnnotated(); err != nil {
 		t.Fatal(err)
 	}

@@ -51,7 +51,12 @@ func checkWatchdogStart(t *testing.T, pool *db.Pool, embedded bool) {
 	t.Cleanup(func() { _ = wd.Close() })
 	var drainer *jobs.DrainStop
 	if embedded {
-		worker, workerErr := bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{Pool: pool, Redis: client})
+		host, hostErr := bootstrap.Assemble(bootstrap.DefaultAPIConfig(), bootstrap.InfraDeps{})
+		if hostErr != nil {
+			t.Fatal(hostErr)
+		}
+		t.Cleanup(func() { _ = host.Close() })
+		worker, workerErr := bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{Pool: pool, Redis: client, WorkspaceOperations: host.WorkspaceOperations})
 		if workerErr != nil {
 			t.Fatal(workerErr)
 		}

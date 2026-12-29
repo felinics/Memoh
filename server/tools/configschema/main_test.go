@@ -43,6 +43,7 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	wantTopLevelKeys := []string{
 		"agent_events",
 		"agent_events_migrator",
+		"agent_media_storage",
 		"agent_worker",
 		"agent_worker_db",
 		"cell_id",

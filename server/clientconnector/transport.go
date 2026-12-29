@@ -2,6 +2,7 @@
 package clientconnector
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -28,6 +29,13 @@ const (
 
 type handler struct {
 	operations sessionpub.WorkspaceOperations
+	issuer     sessionpub.WorkspaceConnectIssuer
+}
+
+// Client combines the dedicated worker ports without exposing the underlying RPC client.
+type Client interface {
+	sessionpub.WorkspaceOperations
+	IssueConnectCommand(context.Context, sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error)
 }
 
 type client struct {
@@ -35,13 +43,13 @@ type client struct {
 }
 
 // Mount uses the connector's dedicated workload-authenticated registrar.
-func Mount(reg *rpckit.ServiceRegistrar, router *httpkit.Router, svc sessionpub.WorkspaceOperations) {
+func Mount(reg *rpckit.ServiceRegistrar, router *httpkit.Router, svc sessionpub.WorkspaceOperations, issuer sessionpub.WorkspaceConnectIssuer) {
 	if reg.Plane() != commonv1.Plane_PLANE_INTERNAL || svc == nil {
 		return
 	}
 	sd := operationsv1.File_memoh_workspace_operations_v1_workspace_operations_proto.Services().ByName("WorkspaceOperationsService")
 	reg.MountRouter(router, sd, func(server *connect.Server) {
-		operationsv1connect.RegisterWorkspaceOperationsServiceHandler(server, handler{operations: svc})
+		operationsv1connect.RegisterWorkspaceOperationsServiceHandler(server, handler{operations: svc, issuer: issuer})
 	}, codecs(), connecthttp.WithReadMaxBytes(requestMaxBytes), connecthttp.WithSendMaxBytes(responseMaxBytes))
 }
 
@@ -60,7 +68,7 @@ func newHTTPClient(transport *http.Transport) *http.Client {
 }
 
 // NewClient uses a validated private origin and a single-use, proxy-free transport.
-func NewClient(baseURL string, secret config.Secret, transport *http.Transport) sessionpub.WorkspaceOperations {
+func NewClient(baseURL string, secret config.Secret, transport *http.Transport) Client {
 	rpcCfg := rpckit.DefaultClientConfig(baseURL)
 	rpcCfg.SharedSecret = secret
 	rpcCfg.DefaultCallTimeout = defaultCallTimeout

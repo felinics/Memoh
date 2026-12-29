@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -19,16 +18,11 @@ import (
 )
 
 const (
-	workspaceConnectToolName      = "workspace_connect"
+	workspaceConnectToolName      = domain.WorkspaceConnectToolName
 	workspaceConnectInvalidArgs   = "Invalid workspace_connect arguments. Required single-line field: name; optional field: workdir."
 	workspaceConnectMissingTenant = "Session tenant is unavailable."
 	workspaceConnectUnavailable   = "Direct connect command issuance is unavailable on this worker. Open /settings/workspaces and click Connect device to copy a one-line connect command."
 )
-
-type workspaceConnectArgs struct {
-	Name    string `json:"name,omitzero"`
-	Workdir string `json:"workdir,omitzero"`
-}
 
 type workspaceConnectOutput struct {
 	EnrollmentID string `json:"enrollment_id,omitzero"`
@@ -67,7 +61,7 @@ func (t *turn) sessionTenantID() uuid.UUID {
 }
 
 func (t *turn) workspaceConnectToolResult(ctx context.Context, call domain.PendingToolCall) domain.ToolResult {
-	args, err := parseWorkspaceConnectArgs(call.Arguments)
+	args, err := domain.ParseWorkspaceConnectArgs(call.Arguments)
 	if err != nil {
 		return workspaceConnectOutput{Error: workspaceConnectInvalidArgs}.toolResult()
 	}
@@ -84,10 +78,13 @@ func (t *turn) workspaceConnectToolResult(ctx context.Context, call domain.Pendi
 		return workspaceConnectOutput{Error: "Unable to verify session member for workspace connection."}.toolResult()
 	}
 	issued, err := t.workspaceConnectIssuer(ctx, public.WorkspaceConnectRequest{
-		TenantID: tenantID,
-		ActorID:  actorID,
-		Name:     strings.TrimSpace(args.Name),
-		Workdir:  strings.TrimSpace(args.Workdir),
+		SessionID:   t.session.ID,
+		InstanceID:  call.InstanceID,
+		WorkerFence: t.lease.WorkerFence(),
+		TenantID:    tenantID,
+		ActorID:     actorID,
+		Name:        args.Name,
+		Workdir:     args.Workdir,
 	})
 	if err != nil {
 		return workspaceConnectOutput{Error: formatWorkspaceConnectError(err)}.toolResult()
@@ -139,26 +136,6 @@ func formatWorkspaceConnectError(err error) string {
 		}
 	}
 	return "Failed to generate workspace connect command."
-}
-
-func parseWorkspaceConnectArgs(raw jsontext.Value) (workspaceConnectArgs, error) {
-	trimmed := jsontext.Value(bytes.TrimSpace(raw))
-	if len(trimmed) == 0 {
-		return workspaceConnectArgs{}, errors.New("invalid arguments")
-	}
-	if !trimmed.IsValid() || trimmed.Kind() != '{' {
-		return workspaceConnectArgs{}, errors.New("invalid arguments")
-	}
-	var args workspaceConnectArgs
-	if err := json.Unmarshal(trimmed, &args, json.RejectUnknownMembers(true)); err != nil {
-		return workspaceConnectArgs{}, errors.New("invalid arguments")
-	}
-	name, err := domain.ValidateToolTitle(args.Name)
-	if err != nil {
-		return workspaceConnectArgs{}, errors.New("invalid arguments")
-	}
-	args.Name = name
-	return args, nil
 }
 
 func (o workspaceConnectOutput) toolResult() domain.ToolResult {

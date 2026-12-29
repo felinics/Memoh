@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package memoh.workspace.operations.v1;
 
+import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
 import "memoh/workspace/link/v1/filesystem.proto";
 import "memoh/workspace/v1/execution.proto";
@@ -178,10 +179,32 @@ message WriteStdinResponse {
   string outcome = 11;
 }
 
+// Enrollment does not require a workspace binding. Resolve the owner, name
+// and working directory from the pending tool call, never from the worker.
+message IssueConnectCommandRequest {
+  string tenant_id = 1;
+  string session_id = 2;
+  string instance_id = 3;
+  string worker_fence = 4;
+}
+
+message IssueConnectCommandResponse {
+  IssueConnectCommandRequest target = 12;
+  string enrollment_id = 13;
+  string command = 14;
+  string server_origin = 15;
+  google.protobuf.Timestamp expires_at = 16;
+  string name = 17;
+}
+
 // WorkspaceOperationsService is available only on the connector's internal listener.
 // Never retry an uncertain mutation. Only process operations allow inspection.
 service WorkspaceOperationsService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_INTERNAL};
+
+  rpc IssueConnectCommand(IssueConnectCommandRequest) returns (IssueConnectCommandResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
 
   rpc WorkspaceCapabilities(WorkspaceCapabilitiesRequest) returns (WorkspaceCapabilitiesResponse) {
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};

@@ -5,6 +5,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "agent_media_storage": {
+      "description": "Private chat attachment storage shared with the agent worker; omit for inline attachments",
+      "$ref": "#/$defs/StorageStoreConfig"
+    },
     "cell_id": {
       "description": "Optional share-nothing deployment cell identifier (empty for standalone OSS)",
       "type": "string"

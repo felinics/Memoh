@@ -112,6 +112,7 @@ func UnaryProcessProcedures() []string {
 func workspaceOperationProcedures() []string {
 	return []string{
 		operationsv1connect.WorkspaceOperationsServiceWorkspaceCapabilitiesProcedure,
+		operationsv1connect.WorkspaceOperationsServiceIssueConnectCommandProcedure,
 		operationsv1connect.WorkspaceOperationsServiceStartExecutionProcedure,
 		operationsv1connect.WorkspaceOperationsServiceWriteStdinProcedure,
 		operationsv1connect.WorkspaceOperationsServiceInspectExecutionProcedure,
@@ -295,6 +296,8 @@ func TestAgentWorkerWorkspaceOperationsSelection(t *testing.T) {
 		wantErr   bool
 	}{
 		{"disabled", "local", nil, WorkspaceOperationsConfig{}, false},
+		{"missing production connector", "production", nil, WorkspaceOperationsConfig{}, true},
+		{"embedded production", "production", combined.WorkspaceOperations, WorkspaceOperationsConfig{}, false},
 		{"embedded", "local", combined.WorkspaceOperations, WorkspaceOperationsConfig{}, false},
 		{"dedicated", "local", nil, remote, false},
 		{"ambiguous dispatch", "local", combined.WorkspaceOperations, remote, true},

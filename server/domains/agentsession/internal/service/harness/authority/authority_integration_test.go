@@ -103,12 +103,21 @@ func TestWorkspaceOperationAuthorityTurnFences(t *testing.T) {
 		})
 	}
 	for _, change := range []string{
+		"unbound enrollment",
 		"stop requested", "turn closed", "revert", "lease replaced", "start directory changed",
 		"same pending at later revision", "unproven explicit wait", "unproven explicit read", "unproven stop",
 	} {
 		t.Run(change, func(t *testing.T) {
 			ctx := t.Context()
 			e, owner, snapshot := startRequest(t)
+			if change == "unbound enrollment" {
+				settings, ok := snapshot.Settings.Payload.(domain.LlmSettingsSnapshotPayload)
+				if !ok {
+					t.Fatal("missing settings")
+				}
+				settings.Cwd = nil
+				snapshot.Settings.Payload = settings
+			}
 			key := store.TurnKey{TenantID: e.TenantID, SessionID: e.SessionID}
 			message := uuid.NewV7().String()
 			if _, err := turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: message, Payload: `{}`}); err != nil {
@@ -141,6 +150,33 @@ func TestWorkspaceOperationAuthorityTurnFences(t *testing.T) {
 			}
 			if _, err = turns.AckAndInspect(ctx, lease, view.Pending[0], -1); err != nil {
 				t.Fatal(err)
+			}
+			if change == "unbound enrollment" {
+				connectCall := domain.PendingToolCall{
+					InstanceID: e.InstanceID, CallID: "enroll", Kind: domain.PendingCallKindTool,
+					Name: domain.WorkspaceConnectToolName, Arguments: []byte(`{"name":"device","workdir":"/project"}`),
+				}
+				err = pool.WithinTenantTx(ctx, e.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
+					_, appendErr := worker.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
+						TenantID: e.TenantID, SessionID: e.SessionID, Fence: fence,
+						Commits: []store.CommitInput{{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{connectCall}}}},
+					})
+					return appendErr
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := public.WorkspaceConnectRequest{TenantID: e.TenantID, SessionID: e.SessionID, InstanceID: e.InstanceID, WorkerFence: e.WorkerFence}
+				want := req
+				want.ActorID, want.Name, want.Workdir = owner.ActorID, "device", "/project"
+				verify := checkResolution(t, resolver.ResolveConnect, req, want)
+				req.WorkerFence = store.TurnLease{Token: uuid.NewV7().String()}.WorkerFence()
+				checkResolution(t, resolver.ResolveConnect, req, public.WorkspaceConnectRequest{})
+				if _, err = turns.Relinquish(ctx, lease, true); err != nil {
+					t.Fatal(err)
+				}
+				requireDenied(t, verify(ctx))
+				return
 			}
 			binding := bindingFor(e.Invocation)
 			intent := public.BindingIntent{ActorID: owner.ActorID, Directory: "project"}

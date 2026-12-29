@@ -51,19 +51,19 @@ func testOperation() sessionpub.ExecutionRequest {
 	}
 }
 
-func operationRouter(t *testing.T, secret config.Secret, svc sessionpub.WorkspaceOperations) http.Handler {
+func operationRouter(t *testing.T, secret config.Secret, svc sessionpub.WorkspaceOperations, issuer sessionpub.WorkspaceConnectIssuer) http.Handler {
 	t.Helper()
 	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_INTERNAL)
 	reg.UseBeforeAuth(rpckit.NewInternalServerInterceptor(secret))
 	router := httpkit.NewRouter()
-	clientconnector.Mount(reg, router, svc)
+	clientconnector.Mount(reg, router, svc, issuer)
 	if err := reg.ValidateAllAnnotated(); err != nil {
 		t.Fatal(err)
 	}
 	return httpkit.InternalEdgeMiddleware(router, nil)
 }
 
-func operationClient(t *testing.T, srv *httptest.Server, cfg WorkspaceOperationsConfig) sessionpub.WorkspaceOperations {
+func operationClient(t *testing.T, srv *httptest.Server, cfg WorkspaceOperationsConfig) clientconnector.Client {
 	t.Helper()
 	transport, err := cfg.clientTransport()
 	if err != nil || transport == nil {
@@ -87,9 +87,45 @@ func operationClient(t *testing.T, srv *httptest.Server, cfg WorkspaceOperations
 	return clientconnector.NewClient(cfg.BaseURL, cfg.SharedSecret, transport)
 }
 
+func testWorkerConnector(t *testing.T) WorkspaceOperationsConfig {
+	t.Helper()
+	client, key := operationIdentity(t, x509.ExtKeyUsageClientAuth)
+	server, _ := operationIdentity(t, x509.ExtKeyUsageServerAuth)
+	return WorkspaceOperationsConfig{
+		BaseURL: "https://10.0.0.12:19092", SharedSecret: config.NewSecret(rand.Text() + rand.Text()),
+		CAFile: server, CertFile: client, KeyFile: key,
+	}
+}
+
+func TestDedicatedWorkerRequiresConnector(t *testing.T) {
+	t.Parallel()
+	for _, env := range []string{"", "production", "staging", "ci"} {
+		cfg := DefaultAgentWorkerConfig()
+		cfg.Env = env
+		cfg.WorkspaceOperations.Env = "local"
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "workspace_operations is required") {
+			t.Errorf("env=%q validation: %v", env, err)
+		}
+		if worker, err := AssembleAgentWorker(cfg, AgentWorkerDeps{}); worker != nil || err == nil || !strings.Contains(err.Error(), "workspace_operations is required") {
+			t.Errorf("env=%q assembly: %v", env, err)
+		}
+	}
+	for _, env := range []string{"dev", "development", "local", "test"} {
+		var deps AgentWorkerDeps
+		if err := deps.wireWorkspace(AgentWorkerConfig{Env: env}); err != nil || deps.WorkspaceOperations != nil || deps.WorkspaceConnectIssuer != nil {
+			t.Errorf("env=%q: unexpected remote ports: %v", env, err)
+		}
+	}
+	var deps AgentWorkerDeps
+	cfg := AgentWorkerConfig{Env: "production", WorkspaceOperations: testWorkerConnector(t)}
+	if err := deps.wireWorkspace(cfg); err != nil || deps.WorkspaceOperations == nil || deps.WorkspaceConnectIssuer == nil {
+		t.Fatalf("missing worker connector ports: %v", err)
+	}
+}
+
 func TestWorkspaceOperationsRequireFixedPrivateOrigin(t *testing.T) {
 	t.Parallel()
-	if client, err := NewWorkspaceOperations(WorkspaceOperationsConfig{}); client != nil || err != nil {
+	if client, err := NewWorkspaceOperations(WorkspaceOperationsConfig{Env: "test"}); client != nil || err != nil {
 		t.Fatal("empty configuration must disable dispatch")
 	}
 	cfg := WorkspaceOperationsConfig{
@@ -151,7 +187,22 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 			return result, nil
 		}
 	}
-	handler := operationRouter(t, secret, tlsOperations{start: check(start, pending), inspect: check(inspect, finished)})
+	target := sessionpub.WorkspaceConnectRequest{
+		TenantID: start.TenantID, SessionID: start.SessionID, InstanceID: start.InstanceID, WorkerFence: start.WorkerFence,
+	}
+	command := sessionpub.WorkspaceConnectCommand{
+		EnrollmentID: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd", ServerOrigin: "https://api.example.com",
+		Command: "curl -fsSL 'https://api.example.com/connect.sh' | sh -s -- --token test", ExpiresAt: time.Now().UTC().Add(time.Minute),
+	}
+	var issued atomic.Int32
+	issuer := func(ctx context.Context, got sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+		if _, ok := ctx.Deadline(); !ok || got != target {
+			t.Error("expected only the leased tool identity and a deadline")
+		}
+		issued.Add(1)
+		return command, nil
+	}
+	handler := operationRouter(t, secret, tlsOperations{start: check(start, pending), inspect: check(inspect, finished)}, issuer)
 	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.ProtoMajor != 1 || r.Header.Get("Authorization") != "" || r.Header.Get("Idempotency-Key") != "" {
 			t.Error("unexpected transport or inherited headers")
@@ -164,6 +215,16 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 	ctx, info := connect.NewClientContext(t.Context())
 	info.RequestHeader().Set("Authorization", "must-not-forward")
 	info.RequestHeader().Set("Idempotency-Key", "must-not-forward")
+	req := target
+	req.ActorID, req.Name, req.Workdir = uuid.NewV7(), "ignored", "/ignored"
+	if got, callErr := client.IssueConnectCommand(ctx, req); callErr != nil || got != command {
+		t.Fatalf("issue command over worker mTLS: %v", callErr)
+	}
+	invalid := req
+	invalid.WorkerFence = ""
+	if _, callErr := client.IssueConnectCommand(ctx, invalid); callErr == nil {
+		t.Fatal("accepted an unfenced enrollment")
+	}
 	if got, callErr := client.StartExecution(ctx, start); callErr != nil || !reflect.DeepEqual(got, pending) {
 		t.Fatalf("start: %+v, %v", got, callErr)
 	}
@@ -175,10 +236,16 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 	wrongWorker.CertFile, wrongWorker.KeyFile = operationIdentity(t, x509.ExtKeyUsageClientAuth)
 	wrongServer.CAFile = workerCert
 	for _, bad := range []WorkspaceOperationsConfig{wrongToken, wrongWorker, wrongServer} {
+		if cmd, issueErr := operationClient(t, srv, bad).IssueConnectCommand(ctx, req); issueErr == nil || cmd != (sessionpub.WorkspaceConnectCommand{}) {
+			t.Error("untrusted peer issued a command")
+		}
 		got, callErr := operationClient(t, srv, bad).StartExecution(ctx, start)
 		if callErr == nil || got != (sessionpub.ExecutionResult{}) || strings.Contains(callErr.Error(), cfg.BaseURL) {
 			t.Error("untrusted peer returned evidence or exposed the endpoint")
 		}
+	}
+	if issued.Load() != 1 {
+		t.Fatalf("expected exactly one issuance, got %d", issued.Load())
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("expected exactly one start and one inspection, got %d calls", calls.Load())

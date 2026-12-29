@@ -50,6 +50,7 @@ func TestAgentWorkerAssemblyCloseAfterTurnDrainTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := bootstrap.DefaultAgentWorkerConfig()
+	cfg.Env = "test"
 	cfg.AgentWorker.DrainTimeout = 200 * time.Millisecond
 	if err := jobs.MigrateWithConfig(ctx, mig, cfg.AgentWorker.WakeupConfig().RiverMigrateOptions(app.IsolatedWorkerRiverMigrateOptions())); err != nil {
 		t.Fatal(err)

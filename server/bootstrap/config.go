@@ -27,6 +27,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
@@ -73,21 +74,22 @@ type ValidateOptions struct {
 
 // APIConfig is the least-privilege startup configuration for API processes (zero migrator or worker credentials).
 type APIConfig struct {
-	Env           string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
-	CellID        string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
-	Security      SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
-	Telemetry     telemetry.Config          `json:"telemetry" doc:"Structured logging and OpenTelemetry tracing configuration"`
-	Diagnostics   httpkit.DiagnosticsConfig `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
-	PublicHTTP    httpkit.ServerConfig      `json:"public_http" doc:"Public customer HTTP/SSE listener configuration (:18080)"`
-	Edge          httpkit.EdgeConfig        `json:"edge,omitzero" doc:"CSRF, CORS, reverse-proxy CIDR, and edge request metadata configuration"`
-	InternalRPC   rpckit.ServerConfig       `json:"internal_rpc" doc:"Optional internal ConnectRPC H2C server configuration (:19090)"`
-	DB            db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
-	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
-	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery, inbox schema, peer relay, and :19090 ingress allowlist settings"`
-	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
-	IAM           iam.Config                `json:"iam" doc:"IAM domain configuration"`
-	Notifications notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
-	LLMRequests   agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
+	AgentMediaStorage storage.StoreConfig       `json:"agent_media_storage,omitzero" doc:"Private chat attachment storage shared with the agent worker; omit for inline attachments"`
+	Env               string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
+	CellID            string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
+	Security          SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
+	Telemetry         telemetry.Config          `json:"telemetry" doc:"Structured logging and OpenTelemetry tracing configuration"`
+	Diagnostics       httpkit.DiagnosticsConfig `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
+	PublicHTTP        httpkit.ServerConfig      `json:"public_http" doc:"Public customer HTTP/SSE listener configuration (:18080)"`
+	Edge              httpkit.EdgeConfig        `json:"edge,omitzero" doc:"CSRF, CORS, reverse-proxy CIDR, and edge request metadata configuration"`
+	InternalRPC       rpckit.ServerConfig       `json:"internal_rpc" doc:"Optional internal ConnectRPC H2C server configuration (:19090)"`
+	DB                db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
+	Redis             redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
+	Events            events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery, inbox schema, peer relay, and :19090 ingress allowlist settings"`
+	I18N              i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
+	IAM               iam.Config                `json:"iam" doc:"IAM domain configuration"`
+	Notifications     notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
+	LLMRequests       agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
 }
 
 // WorkerProcessConfig is the least-privilege configuration for dedicated worker processes (zero HTTP or migrator credentials).
@@ -115,6 +117,7 @@ type StandaloneConfig struct {
 
 // AllInOneConfig composes API, migrator, and least-privilege River worker configurations for single-binary deployments.
 type AllInOneConfig struct {
+	AgentMediaStorage   storage.StoreConfig       `json:"agent_media_storage,omitzero" doc:"Private chat attachment storage shared by the API and embedded agent worker; omit for inline attachments"`
 	Env                 string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
 	CellID              string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
 	Security            SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
@@ -156,21 +159,22 @@ func DefaultAPIConfig() APIConfig {
 	redisCfg.KeyPrefix = defaultRedisKeyPrefix
 
 	return APIConfig{
-		Env:           "",
-		CellID:        "",
-		Security:      DefaultSecurityConfig(),
-		Telemetry:     telemetry.DefaultConfig("memoh-api"),
-		Diagnostics:   httpkit.DefaultDiagnosticsConfig(),
-		PublicHTTP:    httpkit.DefaultServerConfig(":18080"),
-		Edge:          httpkit.DefaultEdgeConfig(),
-		InternalRPC:   rpckit.DefaultServerConfig(":19090"),
-		DB:            db.DefaultPoolConfig(),
-		Redis:         redisCfg,
-		Events:        events.DefaultConfig(),
-		I18N:          i18n.DefaultConfig(),
-		IAM:           iam.DefaultConfig(),
-		Notifications: notifications.DefaultConfig(),
-		LLMRequests:   agentsession.DefaultConfig(),
+		Env:               "",
+		CellID:            "",
+		Security:          DefaultSecurityConfig(),
+		Telemetry:         telemetry.DefaultConfig("memoh-api"),
+		Diagnostics:       httpkit.DefaultDiagnosticsConfig(),
+		PublicHTTP:        httpkit.DefaultServerConfig(":18080"),
+		Edge:              httpkit.DefaultEdgeConfig(),
+		InternalRPC:       rpckit.DefaultServerConfig(":19090"),
+		DB:                db.DefaultPoolConfig(),
+		Redis:             redisCfg,
+		Events:            events.DefaultConfig(),
+		I18N:              i18n.DefaultConfig(),
+		IAM:               iam.DefaultConfig(),
+		Notifications:     notifications.DefaultConfig(),
+		LLMRequests:       agentsession.DefaultConfig(),
+		AgentMediaStorage: storage.DefaultStoreConfig(),
 	}
 }
 
@@ -224,6 +228,7 @@ func DefaultAllInOneConfig() AllInOneConfig {
 		IAM:                 api.IAM,
 		Notifications:       api.Notifications,
 		LLMRequests:         api.LLMRequests,
+		AgentMediaStorage:   api.AgentMediaStorage,
 	}
 }
 
@@ -343,6 +348,7 @@ func (c APIConfig) ValidateWithOptions(opts ValidateOptions) error {
 			EmailOTPEnabled:  opts.EmailOTPEnabled,
 		}),
 		c.Notifications.Validate(),
+		validateAgentMediaStorage(c.AgentMediaStorage, c.Env, c.Security),
 		resolved.LLMRequests.ValidateWithOptions(agentsession.ValidateOptions{
 			IsDev:            isDev,
 			AllowPrivateHTTP: allowPrivate,
@@ -422,21 +428,22 @@ func (c WorkerProcessConfig) ValidateWithOptions(opts ValidateOptions) error {
 // ToAPIConfig projects the API subset of AllInOneConfig for router and server assembly.
 func (c AllInOneConfig) ToAPIConfig() APIConfig {
 	return APIConfig{
-		Env:           c.Env,
-		CellID:        c.CellID,
-		Security:      c.Security,
-		Telemetry:     c.Telemetry,
-		Diagnostics:   c.Diagnostics,
-		PublicHTTP:    c.PublicHTTP,
-		Edge:          c.Edge,
-		InternalRPC:   c.InternalRPC,
-		DB:            c.DB,
-		Redis:         c.Redis,
-		Events:        c.Events,
-		I18N:          c.I18N,
-		IAM:           c.IAM,
-		Notifications: c.Notifications,
-		LLMRequests:   c.LLMRequests,
+		Env:               c.Env,
+		CellID:            c.CellID,
+		Security:          c.Security,
+		Telemetry:         c.Telemetry,
+		Diagnostics:       c.Diagnostics,
+		PublicHTTP:        c.PublicHTTP,
+		Edge:              c.Edge,
+		InternalRPC:       c.InternalRPC,
+		DB:                c.DB,
+		Redis:             c.Redis,
+		Events:            c.Events,
+		I18N:              c.I18N,
+		IAM:               c.IAM,
+		Notifications:     c.Notifications,
+		LLMRequests:       c.LLMRequests,
+		AgentMediaStorage: c.AgentMediaStorage,
 	}
 }
 
@@ -466,17 +473,18 @@ func (c AllInOneConfig) ToWorkerProcessConfig() WorkerProcessConfig {
 // ToAgentWorkerConfig projects the isolated AgentCore wakeup worker settings.
 func (c AllInOneConfig) ToAgentWorkerConfig() AgentWorkerConfig {
 	return AgentWorkerConfig{
-		Env:         c.Env,
-		CellID:      c.CellID,
-		Security:    c.Security,
-		Telemetry:   c.Telemetry,
-		Diagnostics: c.Diagnostics,
-		ProbeHTTP:   httpkit.DefaultServerConfig(defaultAgentWorkerProbeAddr),
-		DB:          c.agentPoolConfig(),
-		Redis:       c.Redis,
-		AgentWorker: c.AgentWorker.AgentWorkerSettings,
-		AgentEvents: c.AgentEvents,
-		LLMRequests: c.LLMRequests,
+		Env:               c.Env,
+		CellID:            c.CellID,
+		Security:          c.Security,
+		Telemetry:         c.Telemetry,
+		Diagnostics:       c.Diagnostics,
+		ProbeHTTP:         httpkit.DefaultServerConfig(defaultAgentWorkerProbeAddr),
+		DB:                c.agentPoolConfig(),
+		Redis:             c.Redis,
+		AgentWorker:       c.AgentWorker.AgentWorkerSettings,
+		AgentEvents:       c.AgentEvents,
+		LLMRequests:       c.LLMRequests,
+		AgentMediaStorage: c.AgentMediaStorage,
 	}
 }
 

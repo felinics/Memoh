@@ -1,20 +1,42 @@
 package bootstrap
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/felinics/memoh/v2/server/clientconnector"
-	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 )
 
-// NewWorkspaceOperations returns no port when the worker has no configured connector.
-func NewWorkspaceOperations(cfg WorkspaceOperationsConfig) (sessionpub.WorkspaceOperations, error) {
+// NewWorkspaceOperations returns no port only for an unconfigured development worker.
+func NewWorkspaceOperations(cfg WorkspaceOperationsConfig) (clientconnector.Client, error) {
 	transport, err := cfg.clientTransport()
 	if err != nil || transport == nil {
 		return nil, err
 	}
 	return clientconnector.NewClient(cfg.BaseURL, cfg.SharedSecret, transport), nil
+}
+
+func (deps *AgentWorkerDeps) wireWorkspace(cfg AgentWorkerConfig) error {
+	if deps.WorkspaceOperations != nil {
+		if cfg.WorkspaceOperations != (WorkspaceOperationsConfig{}) {
+			return errors.New("bootstrap: cannot combine local and remote workspace operations")
+		}
+		return nil
+	}
+	remote := cfg.WorkspaceOperations
+	remote.Env = cfg.Env
+	client, err := NewWorkspaceOperations(remote)
+	if err != nil || client == nil {
+		return err
+	}
+	deps.WorkspaceOperations = client
+	if deps.WorkspaceConnectIssuer == nil {
+		deps.WorkspaceConnectIssuer = client.IssueConnectCommand
+	}
+	// ACP needs a lease-bound duplex stream to the daemon holder. The unary
+	// operations client cannot provide one; never borrow forwarding credentials.
+	return nil
 }
 
 func (c WorkspaceOperationsConfig) clientTransport() (*http.Transport, error) {

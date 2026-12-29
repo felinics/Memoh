@@ -290,6 +290,41 @@ func startRequest(t *testing.T) (public.ExecutionRequest, store.TurnOwner, store
 	}
 }
 
+func TestConnectIntentNeedsExactPendingToolButNoWorkspace(t *testing.T) {
+	t.Parallel()
+	start, owner, snapshot := startRequest(t)
+	req := public.WorkspaceConnectRequest{
+		TenantID: start.TenantID, SessionID: start.SessionID, InstanceID: start.InstanceID, WorkerFence: start.WorkerFence,
+		ActorID: uuid.NewV7(), Name: "untrusted", Workdir: "untrusted",
+	}
+	snapshot.HasSettings = false
+	snapshot.Settings = domain.CommitRecord{}
+	call := domain.PendingToolCall{
+		Kind: domain.PendingCallKindTool, Name: domain.WorkspaceConnectToolName, InstanceID: req.InstanceID, CallID: "provider",
+		Arguments: jsontext.Value(`{"name":"device","workdir":" /project "}`),
+	}
+	snapshot.State.PendingCalls = []domain.PendingToolCall{call}
+	got, err := connectIntent(req, owner, snapshot)
+	if err != nil || got.ActorID != owner.ActorID || got.Name != "device" || got.Workdir != "/project" {
+		t.Fatalf("expected persisted enrollment intent: %v", err)
+	}
+	for _, change := range []func(*domain.PendingToolCall){
+		func(c *domain.PendingToolCall) { c.Name = "other" },
+		func(c *domain.PendingToolCall) { c.InstanceID = domain.NewToolInstanceID() },
+		func(c *domain.PendingToolCall) { c.Arguments = jsontext.Value(`{"name":"dev","extra":true}`) },
+	} {
+		bad := call
+		change(&bad)
+		snapshot.State.PendingCalls = []domain.PendingToolCall{bad}
+		_, err = connectIntent(req, owner, snapshot)
+		requireDenied(t, err)
+	}
+	snapshot.State.PendingCalls = []domain.PendingToolCall{call}
+	snapshot.Session.TurnOpen = false
+	_, err = connectIntent(req, owner, snapshot)
+	requireDenied(t, err)
+}
+
 func requireDenied(t *testing.T, err error) {
 	t.Helper()
 	appErr, ok := errors.AsType[*apperr.Error](err)

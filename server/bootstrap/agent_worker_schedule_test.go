@@ -37,6 +37,7 @@ func TestAgentWorkerDefaultScheduleAuthorizerChecksIAMMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := bootstrap.DefaultAgentWorkerConfig()
+	cfg.Env = "test"
 	cfg.AgentWorker.FetchPollInterval = 50 * time.Millisecond
 	cfg.AgentWorker.FetchCooldown = 5 * time.Millisecond
 	if err := jobs.MigrateWithConfig(ctx, mig, cfg.AgentWorker.WakeupConfig().RiverMigrateOptions(app.IsolatedWorkerRiverMigrateOptions())); err != nil {
