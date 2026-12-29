@@ -19,7 +19,6 @@ type Cache struct {
 	bound   domain.WorkspaceCwd
 	source  string
 	project *public.WorkspaceContext
-	catalog *public.WorkspaceCatalog
 }
 
 type Probe func(context.Context, public.BindingRequest) (public.WorkspaceCapabilities, error)
@@ -42,14 +41,11 @@ func (c *Cache) Load(ctx context.Context, cwd *domain.WorkspaceCwd, binding publ
 		caps = public.WorkspaceCapabilities{}
 	}
 	if binding.IncludeContext {
-		c.bound, c.source, c.project, c.catalog = *cwd, caps.Source, caps.Project, caps.Catalog
+		c.bound, c.source, c.project = *cwd, caps.Source, caps.Project
 	}
-	caps.Project, caps.Catalog = nil, nil
+	caps.Project = nil
 	if caps.Source == c.source && caps.CanPatch {
 		caps.Project = c.project
-	}
-	if caps.Source == c.source {
-		caps.Catalog = c.catalog
 	}
 	view.Workspace = caps
 	return view, nil

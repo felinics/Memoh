@@ -1,4 +1,4 @@
-// Package workspace provides the Workspace domain: tenant-owned execution
+// Package workspace provides the Workspace domain: private and shared execution
 // environments that offer processes and files.
 package workspace
 
@@ -355,12 +355,12 @@ func (m *Module) RunBackground(ctx context.Context) error {
 // SiteFeatures reports the available workspace feature.
 func (m *Module) SiteFeatures() []string { return []string{"workspace"} }
 
-// RolePermissions gives every tenant member the same scope. Daemons and tools authenticate separately.
+// RolePermissions reserves shared workspace management for administrators. Daemons and tools authenticate separately.
 func (m *Module) RolePermissions() app.RolePermissionSet {
 	return app.RolePermissionSet{
 		TenantRoles: map[string][]authctx.Permission{
-			"OWNER":  {public.PermUse},
-			"ADMIN":  {public.PermUse},
+			"OWNER":  {public.PermUse, public.PermManage},
+			"ADMIN":  {public.PermUse, public.PermManage},
 			"MEMBER": {public.PermUse},
 		},
 	}

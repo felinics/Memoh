@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -39,6 +40,7 @@ type Enrollment struct {
 	TokenPrefix      string
 	Environment      string
 	DisplayName      string
+	OwnerScope       domain.OwnerScope
 	CreatedByActorID uuid.UUID
 	CreatedAt        time.Time
 	ExpiresAt        time.Time
@@ -76,6 +78,10 @@ func (s *Store) CreateEnrollment(ctx context.Context, tx db.Tx, e Enrollment, di
 	if active >= maxActiveEnrollments {
 		return Enrollment{}, apperr.New(apperr.KindResourceExhausted, "", "too many active workspace connect tokens")
 	}
+	ownerScope := e.OwnerScope
+	if ownerScope == "" {
+		ownerScope = domain.OwnerScopeUser
+	}
 	row, err := s.q.InsertEnrollment(ctx, conn, sqlcgen.InsertEnrollmentParams{
 		ID:               e.ID,
 		TenantID:         e.TenantID,
@@ -83,6 +89,7 @@ func (s *Store) CreateEnrollment(ctx context.Context, tx db.Tx, e Enrollment, di
 		TokenPrefix:      e.TokenPrefix,
 		Environment:      e.Environment,
 		DisplayName:      e.DisplayName,
+		OwnerScope:       string(ownerScope),
 		CreatedByActorID: e.CreatedByActorID,
 		CreatedAt:        dbNow,
 		ExpiresAt:        dbNow.Add(enrollmentTTL),
@@ -113,6 +120,7 @@ func (s *Store) GetEnrollment(ctx context.Context, r db.Reader, tenant, id uuid.
 		TokenPrefix:      row.TokenPrefix,
 		Environment:      row.Environment,
 		DisplayName:      row.DisplayName,
+		OwnerScope:       row.OwnerScope,
 		CreatedByActorID: row.CreatedByActorID,
 		CreatedAt:        row.CreatedAt,
 		ExpiresAt:        row.ExpiresAt,
@@ -192,6 +200,7 @@ func toEnrollment(row sqlcgen.InsertEnrollmentRow, workspaceName string, dbNow t
 		TokenPrefix:      row.TokenPrefix,
 		Environment:      row.Environment,
 		DisplayName:      row.DisplayName,
+		OwnerScope:       domain.OwnerScope(row.OwnerScope),
 		CreatedByActorID: row.CreatedByActorID,
 		CreatedAt:        row.CreatedAt.UTC(),
 		ExpiresAt:        row.ExpiresAt.UTC(),

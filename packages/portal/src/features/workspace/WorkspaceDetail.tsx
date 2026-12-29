@@ -1,4 +1,3 @@
-import { parseApiError, WorkspaceLifecycle, type Workspace, type WorkspaceCredential } from '@memoh/api-sdk';
 import { AlertDialog, Badge, Button, CalloutBanner, FieldStack, Input, SettingsRow, SettingsSection } from '@memoh/ui';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -11,6 +10,7 @@ import { accessLost, isCurrent, machineCredentialClient, options, workspaceClien
 type WorkspaceDetailProps = {
   identity: SessionIdentity;
   workspace: Workspace;
+  canManageTenant?: boolean;
   disabled: boolean;
   terminalUnavailable: string | null;
   onUpdated: (workspace: Workspace) => void;
@@ -23,6 +23,7 @@ type WorkspaceDetailProps = {
 export function WorkspaceDetail({
   identity,
   workspace,
+  canManageTenant = false,
   disabled,
   terminalUnavailable,
   onUpdated,
@@ -38,9 +39,11 @@ export function WorkspaceDetail({
 
   const [renameDraft, setRenameDraft] = useState(workspace.name);
   const [pendingAction, setPendingAction] = useState<
-    'rename' | 'disable' | 'enable' | 'delete' | 'cred-get' | 'cred-revoke' | null
+    'rename' | 'disable' | 'enable' | 'delete' | 'transfer-scope' | 'cred-get' | 'cred-revoke' | null
   >(null);
-  const [confirmDialog, setConfirmDialog] = useState<'disable' | 'enable' | 'delete' | 'revoke' | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<
+    'disable' | 'enable' | 'delete' | 'transfer-to-tenant' | 'transfer-to-user' | 'revoke' | null
+  >(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [credential, setCredential] = useState<WorkspaceCredential | null>(null);
@@ -59,10 +62,13 @@ export function WorkspaceDetail({
 
   const env = workspace.environment;
   const isRegistered = workspace.lifecycle === WorkspaceLifecycle.REGISTERED;
+  const isTenantShared = workspace.ownerScope === WorkspaceOwnerScope.TENANT;
+  const canManageWorkspace = !isTenantShared || canManageTenant;
   const connection = workspaceConnectionState(workspace);
   const nameCheck = validateWorkspaceName(renameDraft);
   const busy = pendingAction !== null;
-  const canSaveRename = !disabled && !busy && !nameCheck.invalid && nameCheck.value !== workspace.name;
+  const canSaveRename =
+    !disabled && canManageWorkspace && !busy && !nameCheck.invalid && nameCheck.value !== workspace.name;
 
   function startRequest() {
     requestRef.current?.abort();
@@ -158,8 +164,37 @@ export function WorkspaceDetail({
     }
   }
 
+  async function runTransferScope(targetScope: WorkspaceOwnerScope) {
+    if (disabled || !canManageTenant || busy || !isCurrent(identity)) return;
+    setConfirmDialog(null);
+    const controller = startRequest();
+    setPendingAction('transfer-scope');
+    setActionError(null);
+    try {
+      const { workspace: updated } = await workspaceClient.transferWorkspaceScope(
+        { workspaceId: workspace.id, targetScope },
+        options(identity, controller.signal),
+      );
+      if (controller.signal.aborted || !isCurrent(identity)) return;
+      if (updated) onUpdated(updated);
+      toast.success(m.workspace_scope_transfer_done());
+    } catch (error) {
+      if (controller.signal.aborted || !isCurrent(identity)) return;
+      if (accessLost(parseApiError(error))) {
+        onAccessLost();
+        return;
+      }
+      setActionError(formatError(error));
+    } finally {
+      if (requestRef.current === controller) {
+        requestRef.current = null;
+        setPendingAction(null);
+      }
+    }
+  }
+
   async function checkCredential() {
-    if (disabled || busy || !isCurrent(identity)) return;
+    if (disabled || !canManageWorkspace || busy || !isCurrent(identity)) return;
     const controller = startRequest();
     setPendingAction('cred-get');
     setCredentialError(null);
@@ -285,6 +320,38 @@ export function WorkspaceDetail({
         <SettingsRow label="ID">
           <code className="break-all font-mono text-[12.5px] text-ink-2 select-all">{workspace.id}</code>
         </SettingsRow>
+        <SettingsRow label={m.workspace_scope_label()}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={isTenantShared ? 'accent' : 'surface'}>
+              {isTenantShared ? m.workspace_scope_tenant() : m.workspace_scope_user()}
+            </Badge>
+            {canManageTenant &&
+              (isTenantShared ? (
+                <Button
+                  size="xs"
+                  disabled={disabled || busy}
+                  loading={pendingAction === 'transfer-scope'}
+                  onClick={() => setConfirmDialog('transfer-to-user')}
+                >
+                  {m.workspace_scope_transfer_to_user()}
+                </Button>
+              ) : (
+                <Button
+                  size="xs"
+                  disabled={disabled || busy}
+                  loading={pendingAction === 'transfer-scope'}
+                  onClick={() => setConfirmDialog('transfer-to-tenant')}
+                >
+                  {m.workspace_scope_transfer_to_tenant()}
+                </Button>
+              ))}
+          </div>
+        </SettingsRow>
+        {!canManageWorkspace && (
+          <SettingsRow stack="always" align="start">
+            <p className="text-[12.5px] leading-relaxed text-ink-3">{m.workspace_tenant_manage_readonly()}</p>
+          </SettingsRow>
+        )}
         <SettingsRow stack="always" align="start" label={m.workspace_capabilities()}>
           <div className="flex w-full min-w-0 flex-wrap gap-1.5">
             <Badge tone={isRegistered ? 'ok' : 'warning'}>
@@ -321,7 +388,7 @@ export function WorkspaceDetail({
               <Input
                 id="workspace-rename-input"
                 autoComplete="off"
-                disabled={disabled || busy}
+                disabled={disabled || !canManageWorkspace || busy}
                 aria-invalid={nameCheck.invalid}
                 value={renameDraft}
                 onChange={(event) => setRenameDraft(event.target.value)}
@@ -337,7 +404,7 @@ export function WorkspaceDetail({
             {isRegistered ? (
               <Button
                 size="sm"
-                disabled={disabled || busy}
+                disabled={disabled || !canManageWorkspace || busy}
                 loading={pendingAction === 'disable'}
                 onClick={() => setConfirmDialog('disable')}
               >
@@ -347,7 +414,7 @@ export function WorkspaceDetail({
               <Button
                 size="sm"
                 variant="primary"
-                disabled={disabled || busy}
+                disabled={disabled || !canManageWorkspace || busy}
                 loading={pendingAction === 'enable'}
                 onClick={() => setConfirmDialog('enable')}
               >
@@ -357,7 +424,7 @@ export function WorkspaceDetail({
             <Button
               size="sm"
               variant="danger"
-              disabled={disabled || busy}
+              disabled={disabled || !canManageWorkspace || busy}
               loading={pendingAction === 'delete'}
               onClick={() => setConfirmDialog('delete')}
             >
@@ -380,7 +447,7 @@ export function WorkspaceDetail({
           <Button
             size="sm"
             loading={pendingAction === 'cred-get'}
-            disabled={disabled || busy}
+            disabled={disabled || !canManageWorkspace || busy}
             onClick={() => void checkCredential()}
           >
             {m.workspace_cred_check()}
@@ -492,6 +559,31 @@ export function WorkspaceDetail({
       />
 
       <AlertDialog
+        open={confirmDialog === 'transfer-to-tenant' && !disabled && canManageTenant}
+        onOpenChange={(open) => !open && setConfirmDialog(null)}
+        title={m.workspace_scope_transfer_to_tenant_title()}
+        description={m.workspace_scope_transfer_to_tenant_description()}
+        detail={<code>{workspace.name}</code>}
+        tone="primary"
+        confirmLabel={m.workspace_scope_transfer_confirm()}
+        cancelLabel={m.common_cancel()}
+        loading={pendingAction === 'transfer-scope'}
+        onConfirm={() => void runTransferScope(WorkspaceOwnerScope.TENANT)}
+      />
+
+      <AlertDialog
+        open={confirmDialog === 'transfer-to-user' && !disabled && canManageTenant}
+        onOpenChange={(open) => !open && setConfirmDialog(null)}
+        title={m.workspace_scope_transfer_to_user_title()}
+        description={m.workspace_scope_transfer_to_user_description()}
+        detail={<code>{workspace.name}</code>}
+        confirmLabel={m.workspace_scope_transfer_confirm()}
+        cancelLabel={m.common_cancel()}
+        loading={pendingAction === 'transfer-scope'}
+        onConfirm={() => void runTransferScope(WorkspaceOwnerScope.USER)}
+      />
+
+      <AlertDialog
         open={confirmDialog === 'revoke' && !disabled && Boolean(credential)}
         onOpenChange={(open) => !open && setConfirmDialog(null)}
         title={m.workspace_cred_revoke_title()}
@@ -507,3 +599,10 @@ export function WorkspaceDetail({
     </div>
   );
 }
+import {
+  parseApiError,
+  WorkspaceLifecycle,
+  WorkspaceOwnerScope,
+  type Workspace,
+  type WorkspaceCredential,
+} from '@memoh/api-sdk';

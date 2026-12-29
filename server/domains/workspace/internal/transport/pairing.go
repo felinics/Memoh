@@ -54,7 +54,11 @@ func (h *PairingHandler) StartPairing(ctx context.Context, req *workspacev1.Star
 	if err != nil {
 		return nil, invalidID("tenant_id")
 	}
-	started, err := h.svc.Start(ctx, tenantID.UUID(), req.GetProofSha256())
+	scope, err := fromProtoOwnerScope(req.GetOwnerScope(), true, "owner_scope")
+	if err != nil {
+		return nil, err
+	}
+	started, err := h.svc.StartScoped(ctx, tenantID.UUID(), req.GetProofSha256(), scope)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +155,11 @@ func (h *PairingHandler) ApprovePairing(ctx context.Context, req *workspacev1.Ap
 	if err != nil {
 		return nil, invalidID("pairing_id")
 	}
-	result, err := h.svc.Approve(ctx, ac.TenantID, pairingID.UUID(), req.GetUserCode(), req.GetName())
+	ownerScope, err := fromProtoOwnerScope(req.GetOwnerScope(), true, "owner_scope")
+	if err != nil {
+		return nil, err
+	}
+	result, err := h.svc.Approve(ctx, ac.TenantID, pairingID.UUID(), req.GetUserCode(), req.GetName(), ownerScope)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +203,11 @@ func (h *PairingHandler) CreateConnectToken(ctx context.Context, req *workspacev
 	if err = h.requireConfigured(); err != nil {
 		return nil, err
 	}
-	issued, err := h.svc.CreateConnectToken(ctx, ac.TenantID, req.GetName(), req.GetWorkdir(), req.GetServerOrigin())
+	ownerScope, err := fromProtoOwnerScope(req.GetOwnerScope(), true, "owner_scope")
+	if err != nil {
+		return nil, err
+	}
+	issued, err := h.svc.CreateConnectToken(ctx, ac.TenantID, req.GetName(), req.GetWorkdir(), req.GetServerOrigin(), ownerScope)
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +220,7 @@ func (h *PairingHandler) CreateConnectToken(ctx context.Context, req *workspacev
 		ServerOrigin: issued.ServerOrigin,
 		Command:      issued.Command,
 		Name:         issued.Name,
+		OwnerScope:   toProtoOwnerScope(issued.OwnerScope),
 	}
 	if !issued.ExpiresAt.IsZero() {
 		out.ExpiresAt = timestamppb.New(issued.ExpiresAt)
@@ -239,6 +252,7 @@ func (h *PairingHandler) GetConnectStatus(ctx context.Context, req *workspacev1.
 	out := &workspacev1.GetConnectStatusResponse{
 		EnrollmentId: domain.EnrollmentIDFromUUID(status.ID).String(),
 		Status:       protoStatus,
+		OwnerScope:   toProtoOwnerScope(status.OwnerScope),
 	}
 	if !status.ExpiresAt.IsZero() {
 		out.ExpiresAt = timestamppb.New(status.ExpiresAt)
@@ -258,7 +272,11 @@ func (h *PairingHandler) RedeemConnectToken(ctx context.Context, req *workspacev
 	if err := h.requireConfigured(); err != nil {
 		return nil, err
 	}
-	redeemed, err := h.svc.RedeemConnectToken(ctx, req.GetToken(), req.GetName())
+	scope, err := fromProtoOwnerScope(req.GetOwnerScope(), true, "owner_scope")
+	if err != nil {
+		return nil, err
+	}
+	redeemed, err := h.svc.RedeemScoped(ctx, req.GetToken(), req.GetName(), scope)
 	if err != nil {
 		return nil, err
 	}
@@ -267,6 +285,7 @@ func (h *PairingHandler) RedeemConnectToken(ctx context.Context, req *workspacev
 		WorkspaceName:   redeemed.WorkspaceName,
 		TenantId:        iampub.TenantIDFromUUID(redeemed.TenantID).String(),
 		CredentialToken: redeemed.CredentialToken,
+		OwnerScope:      toProtoOwnerScope(redeemed.OwnerScope),
 	}, nil
 }
 
@@ -325,8 +344,9 @@ func toProtoPairing(res pairing.Result) (*workspacev1.WorkspacePairing, error) {
 		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid pairing status")
 	}
 	out := &workspacev1.WorkspacePairing{
-		PairingId: domain.PairingIDFromUUID(res.ID).String(),
-		Status:    status,
+		PairingId:  domain.PairingIDFromUUID(res.ID).String(),
+		Status:     status,
+		OwnerScope: toProtoOwnerScope(res.OwnerScope),
 	}
 	if !res.ExpiresAt.IsZero() {
 		out.ExpiresAt = timestamppb.New(res.ExpiresAt)

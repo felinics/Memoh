@@ -72,7 +72,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			}
 		}
 	}
-	if len(sources) != 4 || !strings.HasSuffix(corePath, "_workspace_core.sql") ||
+	if len(sources) != 7 || !strings.HasSuffix(sources[4], "_workspace_owner_scope.sql") || !strings.HasSuffix(corePath, "_workspace_core.sql") ||
 		!strings.HasSuffix(pairingPath, "_workspace_pairings.sql") ||
 		!strings.HasSuffix(enrollmentPath, "_workspace_enrollments.sql") ||
 		!strings.HasSuffix(scriptsPath, "_workspace_scripts.sql") {
@@ -107,6 +107,15 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		{wsScriptsVersion, scriptsPath, true},
 		{wsScriptsVersion, scriptsPath, false},
 		{wsScriptsVersion, scriptsPath, true},
+		{20261229180000, sources[4], true},
+		{20261229180001, sources[5], true},
+		{20261229180002, sources[6], true},
+		{20261229180002, sources[6], false},
+		{20261229180001, sources[5], false},
+		{20261229180000, sources[4], false},
+		{20261229180000, sources[4], true},
+		{20261229180001, sources[5], true},
+		{20261229180002, sources[6], true},
 	} {
 		result, applyErr := provider.ApplyVersion(ctx, step.version, step.up)
 		mustSucceed(t, applyErr)
@@ -134,7 +143,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			if !scriptsAbsent {
 				t.Fatal("ws_workspace_scripts still exists after scripts Down")
 			}
-		case step.version == wsScriptsVersion && step.up:
+		case step.version == 20261229180002 && step.up:
 			assertWorkspaceSchema(t, catalog, tenantTables)
 		}
 	}
@@ -185,9 +194,9 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		}
 
 		for _, reg := range []domain.Registration{
-			{ID: wsA, TenantID: tenantA, Name: strings.Repeat("\U00010000", 120), CreatedAt: now},
-			{ID: wsADeleted, TenantID: tenantA, Name: "Deleted A", CreatedAt: now},
-			{ID: wsADisabled, TenantID: tenantA, Name: "Disabled A", CreatedAt: now},
+			{OwnerScope: domain.OwnerScopeTenant, ID: wsA, TenantID: tenantA, Name: strings.Repeat("\U00010000", 120), CreatedAt: now},
+			{OwnerScope: domain.OwnerScopeTenant, ID: wsADeleted, TenantID: tenantA, Name: "Deleted A", CreatedAt: now},
+			{OwnerScope: domain.OwnerScopeTenant, ID: wsADisabled, TenantID: tenantA, Name: "Disabled A", CreatedAt: now},
 		} {
 			if _, insertErr := s.InsertWorkspace(txCtx, tx, reg); insertErr != nil {
 				return insertErr
@@ -315,6 +324,15 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		code  string
 	}{
 		{
+			name: "missing private owner", query: `UPDATE public.ws_workspaces SET owner_scope='user',owner_user_id=NULL WHERE id=$1`, args: []any{wsA.UUID()}, code: pgerrcode.CheckViolation,
+		},
+		{
+			name: "zero private owner", query: `UPDATE public.ws_workspaces SET owner_scope='user',owner_user_id='00000000-0000-0000-0000-000000000000'::uuid WHERE id=$1`, args: []any{wsA.UUID()}, code: pgerrcode.CheckViolation,
+		},
+		{
+			name: "shared with private owner", query: `UPDATE public.ws_workspaces SET owner_scope='tenant',owner_user_id=$2 WHERE id=$1`, args: []any{wsA.UUID(), memberA}, code: pgerrcode.CheckViolation,
+		},
+		{
 			name:  "long workspace name",
 			query: `UPDATE public.ws_workspaces SET name = name || 'x' WHERE id = $1`,
 			args:  []any{wsA.UUID()},
@@ -419,7 +437,8 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	// Seed a second tenant with its own workspace, runtime, instance, and active credential.
 	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantB, nil, func(txCtx context.Context, tx db.Tx) error {
 		if _, insertErr := s.InsertWorkspace(txCtx, tx, domain.Registration{
-			ID: wsB, TenantID: tenantB, Name: "Machine B", CreatedAt: now,
+			OwnerScope: domain.OwnerScopeTenant,
+			ID:         wsB, TenantID: tenantB, Name: "Machine B", CreatedAt: now,
 		}); insertErr != nil {
 			return insertErr
 		}
@@ -473,7 +492,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	// Disabled registrations remain visible. Rechecking never substitutes a
 	// different registration for a deleted or out-of-tenant ID.
 	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
-		rows, listErr := s.ListWorkspaces(txCtx, tx, tenantA, nil, false, 10)
+		rows, listErr := s.ListWorkspaces(txCtx, tx, tenantA, domain.Caller{MemberID: memberA}, nil, false, 10)
 		if listErr != nil {
 			return listErr
 		}
@@ -491,12 +510,12 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		}
 		if len(rows) == 2 {
 			firstCursor := rows[0].ID.UUID()
-			descNext, descErr := s.ListWorkspaces(txCtx, tx, tenantA, &firstCursor, false, 10)
+			descNext, descErr := s.ListWorkspaces(txCtx, tx, tenantA, domain.Caller{MemberID: memberA}, &firstCursor, false, 10)
 			if descErr != nil || len(descNext) != 1 || descNext[0].ID != rows[1].ID {
 				t.Fatalf("desc seek got (%+v, %v), want [%v]", descNext, descErr, rows[1].ID)
 			}
 			secondCursor := rows[1].ID.UUID()
-			ascPrev, ascErr := s.ListWorkspaces(txCtx, tx, tenantA, &secondCursor, true, 10)
+			ascPrev, ascErr := s.ListWorkspaces(txCtx, tx, tenantA, domain.Caller{MemberID: memberA}, &secondCursor, true, 10)
 			if ascErr != nil || len(ascPrev) != 1 || ascPrev[0].ID != rows[0].ID {
 				t.Fatalf("asc seek got (%+v, %v), want [%v]", ascPrev, ascErr, rows[0].ID)
 			}
@@ -544,7 +563,8 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			name: "cross-tenant registration denied by RLS",
 			fn: func(txCtx context.Context, tx db.Tx) error {
 				_, insErr := s.InsertWorkspace(txCtx, tx, domain.Registration{
-					ID: public.NewWorkspaceID(), TenantID: tenantB, Name: "Foreign", CreatedAt: now,
+					OwnerScope: domain.OwnerScopeTenant,
+					ID:         public.NewWorkspaceID(), TenantID: tenantB, Name: "Foreign", CreatedAt: now,
 				})
 				return insErr
 			},
@@ -806,7 +826,7 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"idx_ws_workspace_enrollments_redeemed",
 		"idx_ws_workspace_pairings_pending",
 		"idx_ws_workspace_pairings_resolved",
-		"idx_ws_workspaces_page",
+		"idx_ws_workspaces_tenant_page", "idx_ws_workspaces_user_page",
 		"pk_ws_daemon_instances",
 		"pk_ws_workspace_runtime",
 		"pk_ws_workspace_scripts",
@@ -861,7 +881,7 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 	var registrationColumns []string
 	mustSucceed(t, conn.QueryRow(ctx, `SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute
 		WHERE attrelid = 'public.ws_workspaces'::regclass AND attnum > 0 AND NOT attisdropped`).Scan(&registrationColumns))
-	if !slices.Equal(registrationColumns, []string{"id", "tenant_id", "name", "registered_at", "lifecycle", "access_revision"}) {
+	if !slices.Equal(registrationColumns, []string{"id", "tenant_id", "name", "registered_at", "lifecycle", "access_revision", "owner_scope", "owner_user_id"}) {
 		t.Fatalf("unexpected registration columns: %v", registrationColumns)
 	}
 
@@ -874,16 +894,16 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 	wantConstraints := []string{
 		"chk_ws_workspace_credentials_id",
 		"chk_ws_workspace_enrollments_actor",
-		"chk_ws_workspace_enrollments_id",
+		"chk_ws_workspace_enrollments_id", "chk_ws_workspace_enrollments_owner_scope",
 		"chk_ws_workspace_enrollments_redemption",
 		"chk_ws_workspace_enrollments_workspace_id",
-		"chk_ws_workspace_pairings_id",
+		"chk_ws_workspace_pairings_id", "chk_ws_workspace_pairings_owner_scope",
 		"chk_ws_workspace_pairings_resolution",
 		"chk_ws_workspace_pairings_status",
 		"chk_ws_workspace_pairings_token_pair",
 		"chk_ws_workspace_pairings_token_prefix",
 		"chk_ws_workspace_pairings_workspace_id",
-		"chk_ws_workspaces_lifecycle",
+		"chk_ws_workspaces_lifecycle", "chk_ws_workspaces_owner_pair", "chk_ws_workspaces_owner_scope",
 		"fk_ws_daemon_instances_workspace",
 		"fk_ws_workspace_credentials_workspace",
 		"fk_ws_workspace_enrollments_workspace",

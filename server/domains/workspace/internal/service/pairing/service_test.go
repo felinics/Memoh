@@ -226,7 +226,7 @@ func TestOwnerMethodsRejectUnauthorizedAndInvalidInputsBeforeTx(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, iErr := svc.Inspect(ctx, tenant, code)
-			_, aErr := svc.Approve(ctx, tenant, id, code, "ws")
+			_, aErr := svc.Approve(ctx, tenant, id, code, "ws", "")
 			_, dErr := svc.Deny(ctx, tenant, id, code)
 			if iErr == nil || aErr == nil || dErr == nil {
 				t.Fatalf("expected denial, got inspect=%v approve=%v deny=%v", iErr, aErr, dErr)
@@ -235,11 +235,11 @@ func TestOwnerMethodsRejectUnauthorizedAndInvalidInputsBeforeTx(t *testing.T) {
 	}
 
 	ownerCtx := sessionCtx(t, member, tenant, "198.51.100.2")
-	_, err := svc.Approve(ownerCtx, tenant, uuid.Nil(), code, "ws")
+	_, err := svc.Approve(ownerCtx, tenant, uuid.Nil(), code, "ws", "")
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	_, err = svc.Deny(ownerCtx, tenant, uuid.Nil(), code)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
-	_, err = svc.Approve(ownerCtx, tenant, id, code, "   ")
+	_, err = svc.Approve(ownerCtx, tenant, id, code, "   ", "")
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	_, err = svc.Inspect(ownerCtx, tenant, "bad-code-0189")
 	ae := apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
@@ -248,7 +248,7 @@ func TestOwnerMethodsRejectUnauthorizedAndInvalidInputsBeforeTx(t *testing.T) {
 	}
 
 	badEnvSvc := New(svc.Base, &fakeTenants{}, "", redistest.NewFakeRateLimiter(true))
-	_, err = badEnvSvc.Approve(ownerCtx, tenant, id, code, "ws")
+	_, err = badEnvSvc.Approve(ownerCtx, tenant, id, code, "ws", "")
 	_ = apperrtest.RequireError(t, err, apperr.KindInternal, public.CodeStoreFailed)
 }
 
@@ -272,7 +272,7 @@ func TestRateLimitHashesKeysAndFailsClosed(t *testing.T) {
 		func() error { _, err := svc.Poll(anon, tenant, uuid.NewV7(), proof, tokenSHA, prefix); return err },
 		func() error { _, err := svc.Cancel(anon, tenant, uuid.NewV7(), proof); return err },
 		func() error { _, err := svc.Inspect(owner, tenant, code); return err },
-		func() error { _, err := svc.Approve(owner, tenant, uuid.NewV7(), code, "ws"); return err },
+		func() error { _, err := svc.Approve(owner, tenant, uuid.NewV7(), code, "ws", ""); return err },
 		func() error { _, err := svc.Deny(owner, tenant, uuid.NewV7(), code); return err },
 	} {
 		err := call()

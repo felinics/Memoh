@@ -467,7 +467,10 @@ func assertWorkspaceDictionary(t *testing.T, doc string) {
 			"- **Row-Level Security:** `ENABLED, FORCED`",
 			"| `access_revision` | `BIGINT` | NO |",
 			"`uq_ws_workspaces_tenant_id`: UNIQUE (`tenant_id`, `id`)",
-			"`idx_ws_workspaces_page`: INDEX (`tenant_id`, `id`) INCLUDE (`registered_at`, `lifecycle`, `access_revision`, `name`) WHERE `lifecycle <> 'deleted'`",
+			"| `owner_scope` | `TEXT` | NO | `'user'` |",
+			"| `owner_user_id` | `UUID` | YES |",
+			"`idx_ws_workspaces_user_page`: INDEX (`tenant_id`, `owner_user_id`, `id`) INCLUDE (`registered_at`, `lifecycle`, `access_revision`, `name`, `owner_scope`) WHERE `lifecycle <> 'deleted' AND owner_scope = 'user'`",
+			"`idx_ws_workspaces_tenant_page`: INDEX (`tenant_id`, `id`) INCLUDE (`registered_at`, `lifecycle`, `access_revision`, `name`, `owner_scope`, `owner_user_id`) WHERE `lifecycle <> 'deleted' AND owner_scope = 'tenant'`",
 			"`ws_workspaces_tenant_isolation` (FOR ALL TO `PUBLIC`): " + isolation,
 		},
 		"ws_workspace_runtime": {

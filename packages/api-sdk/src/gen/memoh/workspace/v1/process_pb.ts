@@ -136,7 +136,7 @@ export type SpawnProcessRequest = Message<"memoh.workspace.v1.SpawnProcessReques
   timeoutNanos: bigint;
 
   /**
-   * Visible to all tenant members in recent execution projections. Do not include secrets.
+   * Visible to authorized workspace users in recent execution projections. Do not include secrets.
    * At most 120 Unicode code points, without control characters or line separators.
    * Surrounding whitespace is trimmed. An empty label is omitted.
    *

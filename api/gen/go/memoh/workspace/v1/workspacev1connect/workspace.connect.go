@@ -38,6 +38,9 @@ const (
 	// WorkspaceServiceDeleteWorkspaceProcedure is the procedure name of the WorkspaceService's
 	// DeleteWorkspace RPC.
 	WorkspaceServiceDeleteWorkspaceProcedure = "/memoh.workspace.v1.WorkspaceService/DeleteWorkspace"
+	// WorkspaceServiceTransferWorkspaceScopeProcedure is the procedure name of the WorkspaceService's
+	// TransferWorkspaceScope RPC.
+	WorkspaceServiceTransferWorkspaceScopeProcedure = "/memoh.workspace.v1.WorkspaceService/TransferWorkspaceScope"
 	// WorkspaceServiceRegisterMachineProcedure is the procedure name of the WorkspaceService's
 	// RegisterMachine RPC.
 	WorkspaceServiceRegisterMachineProcedure = "/memoh.workspace.v1.WorkspaceService/RegisterMachine"
@@ -100,6 +103,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("DeleteWorkspace"),
 			Procedure:  WorkspaceServiceDeleteWorkspaceProcedure,
+		}
+	})
+	workspaceServiceTransferWorkspaceScopeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("TransferWorkspaceScope"),
+			Procedure:  WorkspaceServiceTransferWorkspaceScopeProcedure,
 		}
 	})
 	workspaceServiceRegisterMachineSpec = sync.OnceValue(func() connect.Spec {
@@ -174,6 +184,8 @@ type WorkspaceServiceClient interface {
 	EnableWorkspace(context.Context, *v1.EnableWorkspaceRequest) (*v1.EnableWorkspaceResponse, error)
 	// Remove the registration from discovery and access. Never erase target files.
 	DeleteWorkspace(context.Context, *v1.DeleteWorkspaceRequest) (*v1.DeleteWorkspaceResponse, error)
+	// Transfer ownership between user-private and tenant-shared scope, advancing access_revision.
+	TransferWorkspaceScope(context.Context, *v1.TransferWorkspaceScopeRequest) (*v1.TransferWorkspaceScopeResponse, error)
 	RegisterMachine(context.Context, *v1.RegisterMachineRequest) (*v1.RegisterMachineResponse, error)
 	GetWorkspace(context.Context, *v1.GetWorkspaceRequest) (*v1.GetWorkspaceResponse, error)
 	// ListWorkspaces lists registrations by descending ID, including offline machines.
@@ -206,6 +218,8 @@ type WorkspaceServiceHandler interface {
 	EnableWorkspace(context.Context, *v1.EnableWorkspaceRequest) (*v1.EnableWorkspaceResponse, error)
 	// Remove the registration from discovery and access. Never erase target files.
 	DeleteWorkspace(context.Context, *v1.DeleteWorkspaceRequest) (*v1.DeleteWorkspaceResponse, error)
+	// Transfer ownership between user-private and tenant-shared scope, advancing access_revision.
+	TransferWorkspaceScope(context.Context, *v1.TransferWorkspaceScopeRequest) (*v1.TransferWorkspaceScopeResponse, error)
 	RegisterMachine(context.Context, *v1.RegisterMachineRequest) (*v1.RegisterMachineResponse, error)
 	GetWorkspace(context.Context, *v1.GetWorkspaceRequest) (*v1.GetWorkspaceResponse, error)
 	// ListWorkspaces lists registrations by descending ID, including offline machines.
@@ -231,6 +245,7 @@ func RegisterWorkspaceServiceHandler(server *connect.Server, svc WorkspaceServic
 		connect.Method{Spec: workspaceServiceDisableWorkspaceSpec(), Handler: adapter.disableWorkspace},
 		connect.Method{Spec: workspaceServiceEnableWorkspaceSpec(), Handler: adapter.enableWorkspace},
 		connect.Method{Spec: workspaceServiceDeleteWorkspaceSpec(), Handler: adapter.deleteWorkspace},
+		connect.Method{Spec: workspaceServiceTransferWorkspaceScopeSpec(), Handler: adapter.transferWorkspaceScope},
 		connect.Method{Spec: workspaceServiceRegisterMachineSpec(), Handler: adapter.registerMachine},
 		connect.Method{Spec: workspaceServiceGetWorkspaceSpec(), Handler: adapter.getWorkspace},
 		connect.Method{Spec: workspaceServiceListWorkspacesSpec(), Handler: adapter.listWorkspaces},
@@ -259,6 +274,10 @@ func (UnimplementedWorkspaceServiceHandler) EnableWorkspace(context.Context, *v1
 
 func (UnimplementedWorkspaceServiceHandler) DeleteWorkspace(context.Context, *v1.DeleteWorkspaceRequest) (*v1.DeleteWorkspaceResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceService.DeleteWorkspace is not implemented")
+}
+
+func (UnimplementedWorkspaceServiceHandler) TransferWorkspaceScope(context.Context, *v1.TransferWorkspaceScopeRequest) (*v1.TransferWorkspaceScopeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceService.TransferWorkspaceScope is not implemented")
 }
 
 func (UnimplementedWorkspaceServiceHandler) RegisterMachine(context.Context, *v1.RegisterMachineRequest) (*v1.RegisterMachineResponse, error) {
@@ -324,6 +343,14 @@ func (c *workspaceServiceClient) EnableWorkspace(ctx context.Context, req *v1.En
 func (c *workspaceServiceClient) DeleteWorkspace(ctx context.Context, req *v1.DeleteWorkspaceRequest) (*v1.DeleteWorkspaceResponse, error) {
 	var res v1.DeleteWorkspaceResponse
 	if err := c.client.CallUnary(ctx, workspaceServiceDeleteWorkspaceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceServiceClient) TransferWorkspaceScope(ctx context.Context, req *v1.TransferWorkspaceScopeRequest) (*v1.TransferWorkspaceScopeResponse, error) {
+	var res v1.TransferWorkspaceScopeResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceTransferWorkspaceScopeSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -437,6 +464,18 @@ func (h workspaceServiceHandler) deleteWorkspace(ctx context.Context, _ connect.
 		return err
 	}
 	res, err := h.svc.DeleteWorkspace(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceServiceHandler) transferWorkspaceScope(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TransferWorkspaceScopeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.TransferWorkspaceScope(ctx, &req)
 	if err != nil {
 		return err
 	}

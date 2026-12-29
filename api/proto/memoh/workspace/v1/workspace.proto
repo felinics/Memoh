@@ -8,7 +8,7 @@ import "memoh/workspace/v1/types.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
 
-// All active members of the tenant share this workspace.
+// Workspace describes a registered machine scoped either to one owner user or the whole tenant.
 message Workspace {
   string id = 1;
   string name = 2;
@@ -18,6 +18,9 @@ message Workspace {
   // A visible registration is registered or disabled, independently of connectivity.
   WorkspaceLifecycle lifecycle = 6;
   Environment environment = 7;
+  WorkspaceOwnerScope owner_scope = 10;
+  // Owner user TypeID (usr_<base32>) when owner_scope is WORKSPACE_OWNER_SCOPE_USER; empty for tenant scope.
+  string owner_user_id = 11;
 }
 message Environment {
   EnvironmentAvailability availability = 1;
@@ -37,6 +40,8 @@ message Environment {
 message RegisterMachineRequest {
   string name = 1;
   reserved 2;
+  // Target ownership scope. Defaults to WORKSPACE_OWNER_SCOPE_USER when unspecified.
+  WorkspaceOwnerScope owner_scope = 3;
 }
 message RegisterMachineResponse {
   Workspace workspace = 1;
@@ -109,6 +114,15 @@ message DeleteWorkspaceRequest {
   string workspace_id = 1;
 }
 message DeleteWorkspaceResponse {}
+
+message TransferWorkspaceScopeRequest {
+  string workspace_id = 1;
+  // Explicit target. Private ownership always goes to the authenticated caller.
+  WorkspaceOwnerScope target_scope = 2;
+}
+message TransferWorkspaceScopeResponse {
+  Workspace workspace = 1;
+}
 
 message DirectoryEntry {
   string name = 1;
@@ -214,6 +228,15 @@ service WorkspaceService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
+      permission: "workspace:use"
+    };
+  }
+  // Transfer ownership between user-private and tenant-shared scope, advancing access_revision.
+  rpc TransferWorkspaceScope(TransferWorkspaceScopeRequest) returns (TransferWorkspaceScopeResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
       permission: "workspace:use"
     };
   }

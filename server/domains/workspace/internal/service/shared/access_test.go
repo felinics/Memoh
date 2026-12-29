@@ -59,7 +59,7 @@ func TestWorkspaceCallerKeepsMemberAndPrincipalSeparate(t *testing.T) {
 			if err = b.lockMember(ctx, db.Tx{}, tenant, caller); err != nil {
 				t.Fatalf("did not lock the member behind the request: %v", err)
 			}
-			w := domain.Registration{TenantID: tenant, ID: public.NewWorkspaceID(), AccessRevision: 5}
+			w := domain.Registration{OwnerScope: domain.OwnerScopeTenant, TenantID: tenant, ID: public.NewWorkspaceID(), AccessRevision: 5}
 			a := ForwardAccess{Tenant: tenant, Scope: caller, Principal: actor.ActorID, Revision: w.AccessRevision}
 			if err = b.CheckForwardAccess(t.Context(), db.Tx{}, w, a); err != nil || a.ValidClientScope() != tc.session {
 				t.Fatalf("incorrect forwarded identity: %v", err)
@@ -106,7 +106,7 @@ func TestWorkspaceRechecksMembershipAndRevisionAtDispatchAndDelivery(t *testing.
 	tenant, user := uuid.NewV7(), uuid.NewV7()
 	m := &membership{tenant: tenant, member: user, active: true, allowed: true}
 	b := New(Deps{Members: m})
-	w := domain.Registration{TenantID: tenant, ID: public.NewWorkspaceID(), Lifecycle: domain.Registered, AccessRevision: 7}
+	w := domain.Registration{OwnerScope: domain.OwnerScopeTenant, TenantID: tenant, ID: public.NewWorkspaceID(), Lifecycle: domain.Registered, AccessRevision: 7}
 	a := ForwardAccess{Tenant: tenant, Principal: user, Scope: domain.Caller{MemberID: user, Session: true}, Revision: w.AccessRevision}
 	cmd := SpawnCommand{Scope: a.Scope, AccessRevision: a.Revision}
 	ctx, tx := t.Context(), db.Tx{}

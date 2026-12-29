@@ -882,6 +882,8 @@ export {
   EnvironmentAvailabilitySchema,
   WorkspaceLifecycle,
   WorkspaceLifecycleSchema,
+  WorkspaceOwnerScope,
+  WorkspaceOwnerScopeSchema,
 } from "./gen/memoh/workspace/v1/types_pb.js";
 
 export {
@@ -916,6 +918,8 @@ export {
   RenameWorkspaceResponseSchema,
   RevokeWorkspaceCredentialRequestSchema,
   RevokeWorkspaceCredentialResponseSchema,
+  TransferWorkspaceScopeRequestSchema,
+  TransferWorkspaceScopeResponseSchema,
   UpsertWorkspaceScriptRequestSchema,
   UpsertWorkspaceScriptResponseSchema,
   WorkspaceCredentialSchema,
@@ -952,6 +956,8 @@ export {
   type RenameWorkspaceResponse,
   type RevokeWorkspaceCredentialRequest,
   type RevokeWorkspaceCredentialResponse,
+  type TransferWorkspaceScopeRequest,
+  type TransferWorkspaceScopeResponse,
   type UpsertWorkspaceScriptRequest,
   type UpsertWorkspaceScriptResponse,
   type Workspace,

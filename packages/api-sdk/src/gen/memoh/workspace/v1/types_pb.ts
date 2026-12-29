@@ -9,7 +9,7 @@ import { enumDesc, fileDesc } from "@bufbuild/protobuf/codegenv2";
  * Describes the file memoh/workspace/v1/types.proto.
  */
 export const file_memoh_workspace_v1_types: GenFile = /*@__PURE__*/
-  fileDesc("Ch5tZW1vaC93b3Jrc3BhY2UvdjEvdHlwZXMucHJvdG8SEm1lbW9oLndvcmtzcGFjZS52MSqgAQoSV29ya3NwYWNlTGlmZWN5Y2xlEiMKH1dPUktTUEFDRV9MSUZFQ1lDTEVfVU5TUEVDSUZJRUQQABIiCh5XT1JLU1BBQ0VfTElGRUNZQ0xFX1JFR0lTVEVSRUQQARIgChxXT1JLU1BBQ0VfTElGRUNZQ0xFX0RJU0FCTEVEEAISHwobV09SS1NQQUNFX0xJRkVDWUNMRV9ERUxFVEVEEAMqtAEKF0Vudmlyb25tZW50QXZhaWxhYmlsaXR5EigKJEVOVklST05NRU5UX0FWQUlMQUJJTElUWV9VTlNQRUNJRklFRBAAEiMKH0VOVklST05NRU5UX0FWQUlMQUJJTElUWV9PTkxJTkUQARIkCiBFTlZJUk9OTUVOVF9BVkFJTEFCSUxJVFlfT0ZGTElORRACEiQKIEVOVklST05NRU5UX0FWQUlMQUJJTElUWV9VTktOT1dOEANCSFpGZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL3dvcmtzcGFjZS92MTt3b3Jrc3BhY2V2MWIGcHJvdG8z");
+  fileDesc("Ch5tZW1vaC93b3Jrc3BhY2UvdjEvdHlwZXMucHJvdG8SEm1lbW9oLndvcmtzcGFjZS52MSqgAQoSV29ya3NwYWNlTGlmZWN5Y2xlEiMKH1dPUktTUEFDRV9MSUZFQ1lDTEVfVU5TUEVDSUZJRUQQABIiCh5XT1JLU1BBQ0VfTElGRUNZQ0xFX1JFR0lTVEVSRUQQARIgChxXT1JLU1BBQ0VfTElGRUNZQ0xFX0RJU0FCTEVEEAISHwobV09SS1NQQUNFX0xJRkVDWUNMRV9ERUxFVEVEEAMqtAEKF0Vudmlyb25tZW50QXZhaWxhYmlsaXR5EigKJEVOVklST05NRU5UX0FWQUlMQUJJTElUWV9VTlNQRUNJRklFRBAAEiMKH0VOVklST05NRU5UX0FWQUlMQUJJTElUWV9PTkxJTkUQARIkCiBFTlZJUk9OTUVOVF9BVkFJTEFCSUxJVFlfT0ZGTElORRACEiQKIEVOVklST05NRU5UX0FWQUlMQUJJTElUWV9VTktOT1dOEAMqfgoTV29ya3NwYWNlT3duZXJTY29wZRIlCiFXT1JLU1BBQ0VfT1dORVJfU0NPUEVfVU5TUEVDSUZJRUQQABIeChpXT1JLU1BBQ0VfT1dORVJfU0NPUEVfVVNFUhABEiAKHFdPUktTUEFDRV9PV05FUl9TQ09QRV9URU5BTlQQAkJIWkZnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvd29ya3NwYWNlL3YxO3dvcmtzcGFjZXYxYgZwcm90bzM");
 
 /**
  * WorkspaceLifecycle represents the administrative lifecycle state of a workspace registration.
@@ -76,4 +76,32 @@ export enum EnvironmentAvailability {
  */
 export const EnvironmentAvailabilitySchema: GenEnum<EnvironmentAvailability> = /*@__PURE__*/
   enumDesc(file_memoh_workspace_v1_types, 1);
+
+/**
+ * WorkspaceOwnerScope identifies whether a workspace is private to one user or shared across a tenant.
+ *
+ * @generated from enum memoh.workspace.v1.WorkspaceOwnerScope
+ */
+export enum WorkspaceOwnerScope {
+  /**
+   * @generated from enum value: WORKSPACE_OWNER_SCOPE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: WORKSPACE_OWNER_SCOPE_USER = 1;
+   */
+  USER = 1,
+
+  /**
+   * @generated from enum value: WORKSPACE_OWNER_SCOPE_TENANT = 2;
+   */
+  TENANT = 2,
+}
+
+/**
+ * Describes the enum memoh.workspace.v1.WorkspaceOwnerScope.
+ */
+export const WorkspaceOwnerScopeSchema: GenEnum<WorkspaceOwnerScope> = /*@__PURE__*/
+  enumDesc(file_memoh_workspace_v1_types, 2);
 

@@ -21,7 +21,15 @@ func (h *Handler) RegisterMachine(ctx context.Context, req *workspacev1.Register
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := h.svc.RegisterMachine(ctx, registry.RegisterMachineInput{TenantID: ac.TenantID, Name: req.GetName()})
+	ownerScope, err := fromProtoOwnerScope(req.GetOwnerScope(), true, "owner_scope")
+	if err != nil {
+		return nil, err
+	}
+	workspace, err := h.svc.RegisterMachine(ctx, registry.RegisterMachineInput{
+		TenantID:   ac.TenantID,
+		Name:       req.GetName(),
+		OwnerScope: ownerScope,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +106,25 @@ func (h *Handler) DeleteWorkspace(ctx context.Context, req *workspacev1.DeleteWo
 		return nil, err
 	}
 	return &workspacev1.DeleteWorkspaceResponse{}, nil
+}
+
+func (h *Handler) TransferWorkspaceScope(ctx context.Context, req *workspacev1.TransferWorkspaceScopeRequest) (*workspacev1.TransferWorkspaceScopeResponse, error) {
+	id, err := public.ParseWorkspaceID(req.GetWorkspaceId())
+	if err != nil {
+		return nil, invalidID("workspace_id")
+	}
+	targetScope, err := fromProtoOwnerScope(req.GetTargetScope(), false, "target_scope")
+	if err != nil {
+		return nil, err
+	}
+	item, err := h.svc.TransferWorkspaceScope(ctx, registry.TransferWorkspaceScopeInput{
+		WorkspaceID: id,
+		TargetScope: targetScope,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &workspacev1.TransferWorkspaceScopeResponse{Workspace: toProtoWorkspace(item)}, nil
 }
 
 // BrowseDirectory lists subdirectories on an online workspace with file access.

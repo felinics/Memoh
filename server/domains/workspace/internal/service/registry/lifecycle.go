@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
@@ -12,6 +13,56 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
+
+// TransferWorkspaceScopeInput transfers a workspace between user-private and tenant-shared ownership.
+type TransferWorkspaceScopeInput struct {
+	WorkspaceID public.WorkspaceID
+	TargetScope domain.OwnerScope
+}
+
+// TransferWorkspaceScope switches a workspace between user-private and tenant-shared ownership,
+// advancing AccessRevision whenever the scope or owner changes.
+func (s *Service) TransferWorkspaceScope(ctx context.Context, in TransferWorkspaceScopeInput) (domain.WorkspaceInfo, error) {
+	var empty domain.WorkspaceInfo
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return empty, err
+	}
+	caller, err := shared.PersonalCaller(ctx, ac.TenantID)
+	if err != nil {
+		return empty, err
+	}
+	if !in.TargetScope.Valid() {
+		return empty, apperr.FieldError(public.CodeInvalidInput, "invalid target_scope", "target_scope", apperr.ViolationInvalidEnum, "target_scope must be user or tenant")
+	}
+	var targetOwnerID uuid.UUID
+	if in.TargetScope == domain.OwnerScopeUser {
+		targetOwnerID = caller.MemberID
+	}
+	var saved domain.Registration
+	err = s.WriteTx(ctx, ac.TenantID, func(c context.Context, tx db.Tx) error {
+		record, lockErr := s.LockForScopeTransfer(c, tx, ac.TenantID, in.WorkspaceID, caller)
+		if lockErr != nil {
+			return lockErr
+		}
+		previous := record
+		if applyErr := record.TransferScope(in.TargetScope, targetOwnerID); applyErr != nil {
+			return applyErr
+		}
+		if record != previous {
+			record, lockErr = s.Store.UpdateRegistration(c, tx, record)
+			if lockErr != nil {
+				return lockErr
+			}
+		}
+		saved = record
+		return nil
+	})
+	if err != nil {
+		return empty, err
+	}
+	return s.describeChange(ctx, saved)
+}
 
 // ChangeWorkspace serializes registration changes with membership changes
 // and credential issuance. A revoked credential stays revoked after enabling.

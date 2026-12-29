@@ -6,6 +6,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -21,6 +22,9 @@ func (b *Base) VisibleRegistrationTx(ctx context.Context, r db.Reader, tenant uu
 	}
 	if record.TenantID != tenant || record.ID != id {
 		return domain.Registration{}, Forbidden()
+	}
+	if !record.VisibleTo(caller) {
+		return domain.Registration{}, public.ErrNotFound()
 	}
 	return record, nil
 }
@@ -80,7 +84,59 @@ func (b *Base) LockForChange(ctx context.Context, tx db.Tx, tenant uuid.UUID, id
 	if err := b.lockMember(ctx, tx, tenant, caller); err != nil {
 		return domain.Registration{}, err
 	}
-	return b.lockRegistrationForMember(ctx, tx, tenant, id, caller)
+	return b.LockForManage(ctx, tx, tenant, id, caller)
+}
+
+// LockForManage requires the membership lock before locking the registration for workspace-level management writes
+// that allow both login sessions and machine credentials (such as custom script updates).
+func (b *Base) LockForManage(ctx context.Context, tx db.Tx, tenant uuid.UUID, id public.WorkspaceID, caller domain.Caller) (domain.Registration, error) {
+	record, err := b.lockRegistrationForMember(ctx, tx, tenant, id, caller)
+	if err != nil {
+		return domain.Registration{}, err
+	}
+	if record.OwnerScope == domain.OwnerScopeTenant {
+		if err = b.requireTenantManagerTx(ctx, tx, tenant, caller, true); err != nil {
+			return domain.Registration{}, err
+		}
+	}
+	return record, nil
+}
+
+// CheckTenantManageReadTx checks that a caller reading sensitive management metadata
+// (such as machine credentials) for a tenant-scoped workspace holds workspace:manage.
+func (b *Base) CheckTenantManageReadTx(ctx context.Context, r db.Reader, tenant uuid.UUID, record domain.Registration, caller domain.Caller) error {
+	if record.OwnerScope != domain.OwnerScopeTenant {
+		return nil
+	}
+	if err := authctx.AuthorizeTenant(ctx, false, public.PermManage); err != nil {
+		return Forbidden()
+	}
+	return b.CheckMemberPermission(ctx, r, tenant, caller, public.PermManage)
+}
+
+// LockForScopeTransfer requires a personal principal with both live permissions.
+func (b *Base) LockForScopeTransfer(ctx context.Context, tx db.Tx, tenant uuid.UUID, id public.WorkspaceID, caller domain.Caller) (domain.Registration, error) {
+	if caller.TenantKey {
+		return domain.Registration{}, Forbidden()
+	}
+	if err := b.lockMember(ctx, tx, tenant, caller); err != nil {
+		return domain.Registration{}, err
+	}
+	record, err := b.lockRegistrationForMember(ctx, tx, tenant, id, caller)
+	if err != nil {
+		return domain.Registration{}, err
+	}
+	if err = b.requireTenantManagerTx(ctx, tx, tenant, caller, true); err != nil {
+		return domain.Registration{}, err
+	}
+	return record, nil
+}
+
+func (b *Base) requireTenantManagerTx(ctx context.Context, r db.Reader, tenant uuid.UUID, caller domain.Caller, allowMachine bool) error {
+	if err := authctx.AuthorizeTenant(ctx, allowMachine, public.PermManage); err != nil {
+		return Forbidden()
+	}
+	return b.CheckMemberPermission(ctx, r, tenant, caller, public.PermManage)
 }
 
 // The tenant lock serializes membership changes, but an account can still be
@@ -92,6 +148,9 @@ func (b *Base) lockRegistrationForMember(ctx context.Context, tx db.Tx, tenant u
 	}
 	if err = b.CheckMember(ctx, tx, tenant, caller); err != nil {
 		return domain.Registration{}, err
+	}
+	if !record.VisibleTo(caller) {
+		return domain.Registration{}, public.ErrNotFound()
 	}
 	return record, nil
 }

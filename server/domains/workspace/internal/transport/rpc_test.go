@@ -150,6 +150,10 @@ func (f *fakeService) RevokeCredential(_ context.Context, in credsvc.RevokeCrede
 	return f.credential, nil
 }
 
+func (f *fakeService) TransferWorkspaceScope(context.Context, registry.TransferWorkspaceScopeInput) (domain.WorkspaceInfo, error) {
+	return f.workspace, nil
+}
+
 func (f *fakeService) ChangeWorkspace(context.Context, public.WorkspaceID, domain.Change, string) (domain.WorkspaceInfo, error) {
 	return f.workspace, nil
 }
@@ -290,7 +294,7 @@ func TestCustomerRPCTenantScopeAndMappings(t *testing.T) {
 		createdWorkspace.GetWorkspace().GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE {
 		t.Fatalf("RegisterMachine = (%+v, %v)", createdWorkspace, err)
 	}
-	if svc.registration != (registry.RegisterMachineInput{TenantID: tenantID, Name: "builder"}) {
+	if svc.registration != (registry.RegisterMachineInput{OwnerScope: domain.OwnerScopeUser, TenantID: tenantID, Name: "builder"}) {
 		t.Fatalf("workspace input was not scoped: %+v", svc)
 	}
 	gotWorkspace, err := client.GetWorkspace(ctx, &workspacev1.GetWorkspaceRequest{WorkspaceId: workspaceID.String()})
@@ -357,7 +361,7 @@ func TestRegistrationUsesTenantScopeAndLifecycleRequiresLogin(t *testing.T) {
 				if created != nil || svc.registration != (registry.RegisterMachineInput{}) {
 					t.Fatal("registration reached the service without workspace access")
 				}
-			} else if err != nil || svc.registration != (registry.RegisterMachineInput{TenantID: tenant, Name: req.GetName()}) || created.GetWorkspace().GetId() != id.String() {
+			} else if err != nil || svc.registration != (registry.RegisterMachineInput{OwnerScope: domain.OwnerScopeUser, TenantID: tenant, Name: req.GetName()}) || created.GetWorkspace().GetId() != id.String() {
 				t.Fatalf("registration = (%v, %v), input = %+v", created, err, svc.registration)
 			}
 			changed, err := client.DisableWorkspace(t.Context(), &workspacev1.DisableWorkspaceRequest{WorkspaceId: id.String()})

@@ -128,7 +128,7 @@ func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
 	credentials := workspacev1connect.NewMachineCredentialServiceClient(ownerRPC)
 	asOwner := func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) }
 
-	created, err := owner.RegisterMachine(asOwner(), &workspacev1.RegisterMachineRequest{Name: "builder"})
+	created, err := owner.RegisterMachine(asOwner(), &workspacev1.RegisterMachineRequest{Name: "builder", OwnerScope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT})
 	workspaceID := harness.Must(t, created, err).GetWorkspace().GetId()
 	member, _ := inviteWorkspaceMember(t, app, browser, tenant, "workspace-member")
 	memberClient := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(member.Client, app.Public.URL))
@@ -168,7 +168,9 @@ func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
 		t.Fatalf("open link = (%+v, %v), want a Welcome", welcome, err)
 	}
 	memberCredentials := workspacev1connect.NewMachineCredentialServiceClient(rpckit.NewClient(member.Client, app.Public.URL))
-	revokeResp, err := memberCredentials.RevokeWorkspaceCredential(memberCtx, &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()})
+	_, err = memberCredentials.RevokeWorkspaceCredential(memberCtx, &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	revokeResp, err := credentials.RevokeWorkspaceCredential(asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()})
 	if harness.Must(t, revokeResp, err).GetCredential().GetRevokedAt() == nil {
 		t.Fatal("revoked credential has no revocation time")
 	}
@@ -183,11 +185,14 @@ func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
 	automation := harness.Must(t, key, err).GetRawKey()
 	registerCtx := harness.MachineContext(t.Context(), automation, tenant)
 	page, err := machine.ListWorkspaces(registerCtx, &workspacev1.ListWorkspacesRequest{})
-	if items := harness.Must(t, page, err).GetItems(); len(items) != 2 || items[0].GetId() != secondID || items[1].GetId() != workspaceID {
-		t.Fatal("scoped key could not discover both members' registrations")
+	if items := harness.Must(t, page, err).GetItems(); len(items) != 1 || items[0].GetId() != workspaceID {
+		t.Fatal("tenant key must see only shared registrations")
 	}
-	shared, err := machine.RegisterMachine(registerCtx, &workspacev1.RegisterMachineRequest{Name: "shared"})
-	sharedID := harness.Must(t, shared, err).GetWorkspace().GetId()
+	_, err = machine.RegisterMachine(registerCtx, &workspacev1.RegisterMachineRequest{Name: "private"})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	_, err = machine.RegisterMachine(registerCtx, &workspacev1.RegisterMachineRequest{Name: "shared", OwnerScope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	sharedID := workspaceID
 	_, err = machine.DisableWorkspace(registerCtx, &workspacev1.DisableWorkspaceRequest{WorkspaceId: sharedID})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
 	_, err = machineCredentials.IssueWorkspaceCredential(registerCtx, &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: sharedID})

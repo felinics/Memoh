@@ -143,7 +143,8 @@ type WorkspacePairing struct {
 	Status    PairingStatus          `protobuf:"varint,2,opt,name=status,proto3,enum=memoh.workspace.v1.PairingStatus" json:"status,omitempty"`
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// Populated only when status is PAIRING_STATUS_APPROVED.
-	WorkspaceId   string `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	WorkspaceId   string              `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	OwnerScope    WorkspaceOwnerScope `protobuf:"varint,5,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -206,12 +207,20 @@ func (x *WorkspacePairing) GetWorkspaceId() string {
 	return ""
 }
 
+func (x *WorkspacePairing) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
 type StartPairingRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target tenant TypeID (tnt_<base32>).
 	TenantId string `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	// Raw SHA-256 digest of the device-generated 32-byte proof.
-	ProofSha256   []byte `protobuf:"bytes,2,opt,name=proof_sha256,json=proofSha256,proto3" json:"proof_sha256,omitempty"`
+	ProofSha256   []byte              `protobuf:"bytes,2,opt,name=proof_sha256,json=proofSha256,proto3" json:"proof_sha256,omitempty"`
+	OwnerScope    WorkspaceOwnerScope `protobuf:"varint,3,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -258,6 +267,13 @@ func (x *StartPairingRequest) GetProofSha256() []byte {
 		return x.ProofSha256
 	}
 	return nil
+}
+
+func (x *StartPairingRequest) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
 }
 
 type StartPairingResponse struct {
@@ -652,9 +668,11 @@ func (x *InspectPairingResponse) GetPairing() *WorkspacePairing {
 type ApprovePairingRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
-	UserCode      string `protobuf:"bytes,1,opt,name=user_code,json=userCode,proto3" json:"user_code,omitempty"`
-	PairingId     string `protobuf:"bytes,2,opt,name=pairing_id,json=pairingId,proto3" json:"pairing_id,omitempty"`
-	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	UserCode  string `protobuf:"bytes,1,opt,name=user_code,json=userCode,proto3" json:"user_code,omitempty"`
+	PairingId string `protobuf:"bytes,2,opt,name=pairing_id,json=pairingId,proto3" json:"pairing_id,omitempty"`
+	Name      string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Target ownership scope. Defaults to WORKSPACE_OWNER_SCOPE_USER when unspecified.
+	OwnerScope    WorkspaceOwnerScope `protobuf:"varint,4,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -708,6 +726,13 @@ func (x *ApprovePairingRequest) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *ApprovePairingRequest) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
 }
 
 type ApprovePairingResponse struct {
@@ -859,7 +884,9 @@ type CreateConnectTokenRequest struct {
 	// Optional initial working directory on the target machine.
 	Workdir string `protobuf:"bytes,2,opt,name=workdir,proto3" json:"workdir,omitempty"`
 	// Optional server origin override (http:// or https://). Defaults to the backend's configured public base URL.
-	ServerOrigin  string `protobuf:"bytes,3,opt,name=server_origin,json=serverOrigin,proto3" json:"server_origin,omitempty"`
+	ServerOrigin string `protobuf:"bytes,3,opt,name=server_origin,json=serverOrigin,proto3" json:"server_origin,omitempty"`
+	// Target ownership scope. Defaults to WORKSPACE_OWNER_SCOPE_USER when unspecified.
+	OwnerScope    WorkspaceOwnerScope `protobuf:"varint,4,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -915,6 +942,13 @@ func (x *CreateConnectTokenRequest) GetServerOrigin() string {
 	return ""
 }
 
+func (x *CreateConnectTokenRequest) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
 // CreateConnectTokenResponse returns the one-time connect command and enrollment metadata.
 type CreateConnectTokenResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -928,7 +962,8 @@ type CreateConnectTokenResponse struct {
 	Command   string                 `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// Optional display name bound at issuance.
-	Name          string `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
+	Name          string              `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
+	OwnerScope    WorkspaceOwnerScope `protobuf:"varint,7,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1005,6 +1040,13 @@ func (x *CreateConnectTokenResponse) GetName() string {
 	return ""
 }
 
+func (x *CreateConnectTokenResponse) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
 // GetConnectStatusRequest queries the status of a previously issued enrollment token.
 type GetConnectStatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1057,8 +1099,9 @@ type GetConnectStatusResponse struct {
 	Status       ConnectTokenStatus     `protobuf:"varint,2,opt,name=status,proto3,enum=memoh.workspace.v1.ConnectTokenStatus" json:"status,omitempty"`
 	ExpiresAt    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// Populated when status is CONNECT_TOKEN_STATUS_REDEEMED.
-	WorkspaceId   string `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	WorkspaceName string `protobuf:"bytes,5,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	WorkspaceId   string              `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	WorkspaceName string              `protobuf:"bytes,5,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	OwnerScope    WorkspaceOwnerScope `protobuf:"varint,6,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1128,13 +1171,22 @@ func (x *GetConnectStatusResponse) GetWorkspaceName() string {
 	return ""
 }
 
+func (x *GetConnectStatusResponse) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
 // RedeemConnectTokenRequest exchanges a one-time enrollment token for a workspace and machine credential.
 type RedeemConnectTokenRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One-time enrollment token issued by CreateConnectToken.
 	Token string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
 	// Optional display name or hostname used when no name was preset at issuance.
-	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Assertion only; the anonymous device cannot override the token scope.
+	OwnerScope    WorkspaceOwnerScope `protobuf:"varint,3,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1183,6 +1235,13 @@ func (x *RedeemConnectTokenRequest) GetName() string {
 	return ""
 }
 
+func (x *RedeemConnectTokenRequest) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
 // RedeemConnectTokenResponse returns the newly registered workspace and one-time machine credential.
 type RedeemConnectTokenResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1190,7 +1249,8 @@ type RedeemConnectTokenResponse struct {
 	WorkspaceName string                 `protobuf:"bytes,2,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
 	TenantId      string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	// Machine credential token (mc_wk_<env>_...) returned once to the daemon.
-	CredentialToken string `protobuf:"bytes,4,opt,name=credential_token,json=credentialToken,proto3" json:"credential_token,omitempty"`
+	CredentialToken string              `protobuf:"bytes,4,opt,name=credential_token,json=credentialToken,proto3" json:"credential_token,omitempty"`
+	OwnerScope      WorkspaceOwnerScope `protobuf:"varint,5,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1253,21 +1313,32 @@ func (x *RedeemConnectTokenResponse) GetCredentialToken() string {
 	return ""
 }
 
+func (x *RedeemConnectTokenResponse) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
 var File_memoh_workspace_v1_pairing_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
 	"\n" +
-	" memoh/workspace/v1/pairing.proto\x12\x12memoh.workspace.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\"\xca\x01\n" +
+	" memoh/workspace/v1/pairing.proto\x12\x12memoh.workspace.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x1ememoh/workspace/v1/types.proto\"\x94\x02\n" +
 	"\x10WorkspacePairing\x12\x1d\n" +
 	"\n" +
 	"pairing_id\x18\x01 \x01(\tR\tpairingId\x129\n" +
 	"\x06status\x18\x02 \x01(\x0e2!.memoh.workspace.v1.PairingStatusR\x06status\x129\n" +
 	"\n" +
 	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12!\n" +
-	"\fworkspace_id\x18\x04 \x01(\tR\vworkspaceId\"U\n" +
+	"\fworkspace_id\x18\x04 \x01(\tR\vworkspaceId\x12H\n" +
+	"\vowner_scope\x18\x05 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\"\x9f\x01\n" +
 	"\x13StartPairingRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12!\n" +
-	"\fproof_sha256\x18\x02 \x01(\fR\vproofSha256\"\xaf\x01\n" +
+	"\fproof_sha256\x18\x02 \x01(\fR\vproofSha256\x12H\n" +
+	"\vowner_scope\x18\x03 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\"\xaf\x01\n" +
 	"\x14StartPairingResponse\x12\x1d\n" +
 	"\n" +
 	"pairing_id\x18\x01 \x01(\tR\tpairingId\x12\x1b\n" +
@@ -1294,12 +1365,14 @@ const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
 	"\x15InspectPairingRequest\x12\x1b\n" +
 	"\tuser_code\x18\x01 \x01(\tR\buserCode\"X\n" +
 	"\x16InspectPairingResponse\x12>\n" +
-	"\apairing\x18\x01 \x01(\v2$.memoh.workspace.v1.WorkspacePairingR\apairing\"g\n" +
+	"\apairing\x18\x01 \x01(\v2$.memoh.workspace.v1.WorkspacePairingR\apairing\"\xb1\x01\n" +
 	"\x15ApprovePairingRequest\x12\x1b\n" +
 	"\tuser_code\x18\x01 \x01(\tR\buserCode\x12\x1d\n" +
 	"\n" +
 	"pairing_id\x18\x02 \x01(\tR\tpairingId\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\"X\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12H\n" +
+	"\vowner_scope\x18\x04 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\"X\n" +
 	"\x16ApprovePairingResponse\x12>\n" +
 	"\apairing\x18\x01 \x01(\v2$.memoh.workspace.v1.WorkspacePairingR\apairing\"P\n" +
 	"\x12DenyPairingRequest\x12\x1b\n" +
@@ -1307,11 +1380,13 @@ const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
 	"\n" +
 	"pairing_id\x18\x02 \x01(\tR\tpairingId\"U\n" +
 	"\x13DenyPairingResponse\x12>\n" +
-	"\apairing\x18\x01 \x01(\v2$.memoh.workspace.v1.WorkspacePairingR\apairing\"n\n" +
+	"\apairing\x18\x01 \x01(\v2$.memoh.workspace.v1.WorkspacePairingR\apairing\"\xb8\x01\n" +
 	"\x19CreateConnectTokenRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aworkdir\x18\x02 \x01(\tR\aworkdir\x12#\n" +
-	"\rserver_origin\x18\x03 \x01(\tR\fserverOrigin\"\xe5\x01\n" +
+	"\rserver_origin\x18\x03 \x01(\tR\fserverOrigin\x12H\n" +
+	"\vowner_scope\x18\x04 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\"\xaf\x02\n" +
 	"\x1aCreateConnectTokenResponse\x12#\n" +
 	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12#\n" +
@@ -1319,24 +1394,32 @@ const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
 	"\acommand\x18\x04 \x01(\tR\acommand\x129\n" +
 	"\n" +
 	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x12\n" +
-	"\x04name\x18\x06 \x01(\tR\x04name\">\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\x12H\n" +
+	"\vowner_scope\x18\a \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\">\n" +
 	"\x17GetConnectStatusRequest\x12#\n" +
-	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\"\x84\x02\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\"\xce\x02\n" +
 	"\x18GetConnectStatusResponse\x12#\n" +
 	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\x12>\n" +
 	"\x06status\x18\x02 \x01(\x0e2&.memoh.workspace.v1.ConnectTokenStatusR\x06status\x129\n" +
 	"\n" +
 	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12!\n" +
 	"\fworkspace_id\x18\x04 \x01(\tR\vworkspaceId\x12%\n" +
-	"\x0eworkspace_name\x18\x05 \x01(\tR\rworkspaceName\"E\n" +
+	"\x0eworkspace_name\x18\x05 \x01(\tR\rworkspaceName\x12H\n" +
+	"\vowner_scope\x18\x06 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\"\x8f\x01\n" +
 	"\x19RedeemConnectTokenRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\xae\x01\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12H\n" +
+	"\vowner_scope\x18\x03 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\"\xf8\x01\n" +
 	"\x1aRedeemConnectTokenResponse\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eworkspace_name\x18\x02 \x01(\tR\rworkspaceName\x12\x1b\n" +
 	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12)\n" +
-	"\x10credential_token\x18\x04 \x01(\tR\x0fcredentialToken*\xbd\x01\n" +
+	"\x10credential_token\x18\x04 \x01(\tR\x0fcredentialToken\x12H\n" +
+	"\vowner_scope\x18\x05 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope*\xbd\x01\n" +
 	"\rPairingStatus\x12\x1e\n" +
 	"\x1aPAIRING_STATUS_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16PAIRING_STATUS_PENDING\x10\x01\x12\x1b\n" +
@@ -1397,42 +1480,51 @@ var file_memoh_workspace_v1_pairing_proto_goTypes = []any{
 	(*RedeemConnectTokenRequest)(nil),  // 19: memoh.workspace.v1.RedeemConnectTokenRequest
 	(*RedeemConnectTokenResponse)(nil), // 20: memoh.workspace.v1.RedeemConnectTokenResponse
 	(*timestamppb.Timestamp)(nil),      // 21: google.protobuf.Timestamp
+	(WorkspaceOwnerScope)(0),           // 22: memoh.workspace.v1.WorkspaceOwnerScope
 }
 var file_memoh_workspace_v1_pairing_proto_depIdxs = []int32{
 	0,  // 0: memoh.workspace.v1.WorkspacePairing.status:type_name -> memoh.workspace.v1.PairingStatus
 	21, // 1: memoh.workspace.v1.WorkspacePairing.expires_at:type_name -> google.protobuf.Timestamp
-	21, // 2: memoh.workspace.v1.StartPairingResponse.expires_at:type_name -> google.protobuf.Timestamp
-	2,  // 3: memoh.workspace.v1.PollPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	2,  // 4: memoh.workspace.v1.CancelPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	2,  // 5: memoh.workspace.v1.InspectPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	2,  // 6: memoh.workspace.v1.ApprovePairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	2,  // 7: memoh.workspace.v1.DenyPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	21, // 8: memoh.workspace.v1.CreateConnectTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
-	1,  // 9: memoh.workspace.v1.GetConnectStatusResponse.status:type_name -> memoh.workspace.v1.ConnectTokenStatus
-	21, // 10: memoh.workspace.v1.GetConnectStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
-	3,  // 11: memoh.workspace.v1.WorkspacePairingService.StartPairing:input_type -> memoh.workspace.v1.StartPairingRequest
-	5,  // 12: memoh.workspace.v1.WorkspacePairingService.PollPairing:input_type -> memoh.workspace.v1.PollPairingRequest
-	7,  // 13: memoh.workspace.v1.WorkspacePairingService.CancelPairing:input_type -> memoh.workspace.v1.CancelPairingRequest
-	9,  // 14: memoh.workspace.v1.WorkspacePairingService.InspectPairing:input_type -> memoh.workspace.v1.InspectPairingRequest
-	11, // 15: memoh.workspace.v1.WorkspacePairingService.ApprovePairing:input_type -> memoh.workspace.v1.ApprovePairingRequest
-	13, // 16: memoh.workspace.v1.WorkspacePairingService.DenyPairing:input_type -> memoh.workspace.v1.DenyPairingRequest
-	15, // 17: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:input_type -> memoh.workspace.v1.CreateConnectTokenRequest
-	17, // 18: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:input_type -> memoh.workspace.v1.GetConnectStatusRequest
-	19, // 19: memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken:input_type -> memoh.workspace.v1.RedeemConnectTokenRequest
-	4,  // 20: memoh.workspace.v1.WorkspacePairingService.StartPairing:output_type -> memoh.workspace.v1.StartPairingResponse
-	6,  // 21: memoh.workspace.v1.WorkspacePairingService.PollPairing:output_type -> memoh.workspace.v1.PollPairingResponse
-	8,  // 22: memoh.workspace.v1.WorkspacePairingService.CancelPairing:output_type -> memoh.workspace.v1.CancelPairingResponse
-	10, // 23: memoh.workspace.v1.WorkspacePairingService.InspectPairing:output_type -> memoh.workspace.v1.InspectPairingResponse
-	12, // 24: memoh.workspace.v1.WorkspacePairingService.ApprovePairing:output_type -> memoh.workspace.v1.ApprovePairingResponse
-	14, // 25: memoh.workspace.v1.WorkspacePairingService.DenyPairing:output_type -> memoh.workspace.v1.DenyPairingResponse
-	16, // 26: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:output_type -> memoh.workspace.v1.CreateConnectTokenResponse
-	18, // 27: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:output_type -> memoh.workspace.v1.GetConnectStatusResponse
-	20, // 28: memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken:output_type -> memoh.workspace.v1.RedeemConnectTokenResponse
-	20, // [20:29] is the sub-list for method output_type
-	11, // [11:20] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	22, // 2: memoh.workspace.v1.WorkspacePairing.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	22, // 3: memoh.workspace.v1.StartPairingRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	21, // 4: memoh.workspace.v1.StartPairingResponse.expires_at:type_name -> google.protobuf.Timestamp
+	2,  // 5: memoh.workspace.v1.PollPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	2,  // 6: memoh.workspace.v1.CancelPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	2,  // 7: memoh.workspace.v1.InspectPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	22, // 8: memoh.workspace.v1.ApprovePairingRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	2,  // 9: memoh.workspace.v1.ApprovePairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	2,  // 10: memoh.workspace.v1.DenyPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	22, // 11: memoh.workspace.v1.CreateConnectTokenRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	21, // 12: memoh.workspace.v1.CreateConnectTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	22, // 13: memoh.workspace.v1.CreateConnectTokenResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	1,  // 14: memoh.workspace.v1.GetConnectStatusResponse.status:type_name -> memoh.workspace.v1.ConnectTokenStatus
+	21, // 15: memoh.workspace.v1.GetConnectStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
+	22, // 16: memoh.workspace.v1.GetConnectStatusResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	22, // 17: memoh.workspace.v1.RedeemConnectTokenRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	22, // 18: memoh.workspace.v1.RedeemConnectTokenResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	3,  // 19: memoh.workspace.v1.WorkspacePairingService.StartPairing:input_type -> memoh.workspace.v1.StartPairingRequest
+	5,  // 20: memoh.workspace.v1.WorkspacePairingService.PollPairing:input_type -> memoh.workspace.v1.PollPairingRequest
+	7,  // 21: memoh.workspace.v1.WorkspacePairingService.CancelPairing:input_type -> memoh.workspace.v1.CancelPairingRequest
+	9,  // 22: memoh.workspace.v1.WorkspacePairingService.InspectPairing:input_type -> memoh.workspace.v1.InspectPairingRequest
+	11, // 23: memoh.workspace.v1.WorkspacePairingService.ApprovePairing:input_type -> memoh.workspace.v1.ApprovePairingRequest
+	13, // 24: memoh.workspace.v1.WorkspacePairingService.DenyPairing:input_type -> memoh.workspace.v1.DenyPairingRequest
+	15, // 25: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:input_type -> memoh.workspace.v1.CreateConnectTokenRequest
+	17, // 26: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:input_type -> memoh.workspace.v1.GetConnectStatusRequest
+	19, // 27: memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken:input_type -> memoh.workspace.v1.RedeemConnectTokenRequest
+	4,  // 28: memoh.workspace.v1.WorkspacePairingService.StartPairing:output_type -> memoh.workspace.v1.StartPairingResponse
+	6,  // 29: memoh.workspace.v1.WorkspacePairingService.PollPairing:output_type -> memoh.workspace.v1.PollPairingResponse
+	8,  // 30: memoh.workspace.v1.WorkspacePairingService.CancelPairing:output_type -> memoh.workspace.v1.CancelPairingResponse
+	10, // 31: memoh.workspace.v1.WorkspacePairingService.InspectPairing:output_type -> memoh.workspace.v1.InspectPairingResponse
+	12, // 32: memoh.workspace.v1.WorkspacePairingService.ApprovePairing:output_type -> memoh.workspace.v1.ApprovePairingResponse
+	14, // 33: memoh.workspace.v1.WorkspacePairingService.DenyPairing:output_type -> memoh.workspace.v1.DenyPairingResponse
+	16, // 34: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:output_type -> memoh.workspace.v1.CreateConnectTokenResponse
+	18, // 35: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:output_type -> memoh.workspace.v1.GetConnectStatusResponse
+	20, // 36: memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken:output_type -> memoh.workspace.v1.RedeemConnectTokenResponse
+	28, // [28:37] is the sub-list for method output_type
+	19, // [19:28] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_v1_pairing_proto_init() }
@@ -1440,6 +1532,7 @@ func file_memoh_workspace_v1_pairing_proto_init() {
 	if File_memoh_workspace_v1_pairing_proto != nil {
 		return
 	}
+	file_memoh_workspace_v1_types_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

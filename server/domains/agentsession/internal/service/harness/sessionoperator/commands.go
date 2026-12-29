@@ -470,6 +470,9 @@ func (s *Operator) prepareExistingCommand(
 		}
 		if changes.Cwd != nil && changes.Cwd.EnvironmentID != "" &&
 			(cmd.WorkspaceID != nil || adm.Settings.Cwd == nil || adm.Settings.Cwd.EnvironmentID != changes.Cwd.EnvironmentID) {
+			if operatorActorID(ctx) == uuid.Nil() {
+				return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace binding requires a user principal")
+			}
 			wsID, parseErr := workspace.ParseWorkspaceID(changes.Cwd.EnvironmentID)
 			if parseErr != nil {
 				return turncontrol.Invalid("workspace_id", apperr.ViolationInvalidFormat, "invalid workspace identifier")

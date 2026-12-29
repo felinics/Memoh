@@ -228,6 +228,8 @@ export function WorkspacesSection() {
       />
     );
   }
+  const myRole = current.data?.myRole ?? '';
+  const canManageTenant = myRole === 'OWNER' || myRole === 'ADMIN';
   return (
     <SectionErrorBoundary featureName="workspace" resetKey={`${userId}:${tenantId}`}>
       <LazyRoute>
@@ -235,6 +237,7 @@ export function WorkspacesSection() {
           key={`${userId}:${tenantId}`}
           tenantId={tenantId}
           userId={userId}
+          canManageTenant={canManageTenant}
           onScreenChange={setScreen}
           accessError={failure}
         />

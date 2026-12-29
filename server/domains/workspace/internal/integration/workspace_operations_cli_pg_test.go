@@ -172,7 +172,7 @@ func TestWorkspaceOperationSharedMachineCLI(t *testing.T) {
 			srv := newLinkServer(t)
 			registrar := srv.Member(t.Context())
 			actor, _ := authctx.FromContext(srv.Member(t.Context()))
-			ws, err := srv.API.RegisterMachine(registrar, registry.RegisterMachineInput{TenantID: srv.TenantID, Name: "portable"})
+			ws, err := srv.API.RegisterMachine(registrar, registry.RegisterMachineInput{OwnerScope: "tenant", TenantID: srv.TenantID, Name: "portable"})
 			if err != nil {
 				t.Fatal(err)
 			}

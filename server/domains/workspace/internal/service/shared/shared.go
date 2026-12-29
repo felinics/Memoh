@@ -12,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 )
@@ -110,12 +111,22 @@ func (b *Base) AccessTx(ctx context.Context, tenant uuid.UUID, fn func(context.C
 // MemberTx locks the tenant and checks the caller before any workspace writes.
 // Read committed lets each check see revocations committed during a lock wait.
 func (b *Base) MemberTx(ctx context.Context, tenant uuid.UUID, caller domain.Caller, fn func(context.Context, db.Tx) error) error {
+	return b.MemberPermissionTx(ctx, tenant, caller, public.PermUse, fn)
+}
+
+// MemberPermissionTx locks the tenant and verifies the caller's live grant for required before writes.
+func (b *Base) MemberPermissionTx(ctx context.Context, tenant uuid.UUID, caller domain.Caller, required authctx.Permission, fn func(context.Context, db.Tx) error) error {
 	if b.Tx == nil || b.Store == nil {
 		return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace persistence is not configured")
 	}
 	return b.Tx.WithinTenantTx(ctx, tenant, &db.TxOptions{IsoLevel: db.IsoReadCommitted}, func(c context.Context, tx db.Tx) error {
 		if err := b.lockMember(c, tx, tenant, caller); err != nil {
 			return err
+		}
+		if required != public.PermUse {
+			if err := b.CheckMemberPermission(c, tx, tenant, caller, required); err != nil {
+				return err
+			}
 		}
 		return fn(c, tx)
 	})

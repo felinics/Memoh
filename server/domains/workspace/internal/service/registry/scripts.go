@@ -41,7 +41,7 @@ func (s *Service) ListWorkspaceScripts(ctx context.Context, tenantID uuid.UUID, 
 		return ScriptCatalog{}, err
 	}
 	var scripts []domain.WorkspaceScript
-	if readErr := s.ReadTx(ctx, tenantID, func(rCtx context.Context, r db.Reader) error {
+	if readErr := s.readScripts(ctx, ws, func(rCtx context.Context, r db.Reader) error {
 		var listErr error
 		scripts, listErr = s.Store.ListWorkspaceScripts(rCtx, r, tenantID, ws.ID, domain.MaxWorkspaceScripts)
 		return listErr
@@ -104,7 +104,7 @@ func (s *Service) UpsertWorkspaceScript(ctx context.Context, in UpsertScriptInpu
 	var saved domain.WorkspaceScript
 	err = s.MemberTx(ctx, in.TenantID, caller, func(txCtx context.Context, tx db.Tx) error {
 		var txErr error
-		saved, txErr = s.upsertScriptTx(txCtx, tx, ws.ID, name, builtins, in, now)
+		saved, txErr = s.upsertScriptTx(txCtx, tx, caller, ws.ID, name, builtins, in, now)
 		return txErr
 	})
 	return saved, err
@@ -113,13 +113,14 @@ func (s *Service) UpsertWorkspaceScript(ctx context.Context, in UpsertScriptInpu
 func (s *Service) upsertScriptTx(
 	txCtx context.Context,
 	tx db.Tx,
+	caller domain.Caller,
 	wsID public.WorkspaceID,
 	name string,
 	builtins []string,
 	in UpsertScriptInput,
 	now time.Time,
 ) (domain.WorkspaceScript, error) {
-	locked, err := s.Store.LockRegistration(txCtx, tx, in.TenantID, wsID)
+	locked, err := s.LockForManage(txCtx, tx, in.TenantID, wsID, caller)
 	if err != nil {
 		return domain.WorkspaceScript{}, err
 	}
@@ -217,7 +218,7 @@ func (s *Service) DeleteWorkspaceScript(ctx context.Context, tenantID uuid.UUID,
 		return err
 	}
 	return s.MemberTx(ctx, tenantID, caller, func(txCtx context.Context, tx db.Tx) error {
-		locked, lockErr := s.Store.LockRegistration(txCtx, tx, tenantID, workspaceID)
+		locked, lockErr := s.LockForManage(txCtx, tx, tenantID, workspaceID, caller)
 		if lockErr != nil {
 			return lockErr
 		}
@@ -264,7 +265,7 @@ func (s *Service) RefreshWorkspaceExecutors(ctx context.Context, tenantID uuid.U
 		return ScriptCatalog{}, apperr.New(apperr.KindPrecondition, public.CodeWorkspaceOffline, "workspace is offline")
 	}
 	var scripts []domain.WorkspaceScript
-	if err := s.ReadTx(ctx, tenantID, func(rCtx context.Context, r db.Reader) error {
+	if err := s.readScripts(ctx, ws, func(rCtx context.Context, r db.Reader) error {
 		var listErr error
 		scripts, listErr = s.Store.ListWorkspaceScripts(rCtx, r, tenantID, ws.ID, domain.MaxWorkspaceScripts)
 		return listErr
@@ -275,6 +276,23 @@ func (s *Service) RefreshWorkspaceExecutors(ctx context.Context, tenantID uuid.U
 		BuiltinExecutors: items[0].Environment.InterpreterList(),
 		CustomScripts:    scripts,
 	}, nil
+}
+
+func (s *Service) readScripts(ctx context.Context, ws domain.Registration, fn func(context.Context, db.Reader) error) error {
+	caller, err := shared.Caller(ctx, ws.TenantID)
+	if err != nil {
+		return err
+	}
+	return s.AccessTx(ctx, ws.TenantID, func(c context.Context, tx db.Tx) error {
+		current, e := s.VisibleRegistrationTx(c, tx, ws.TenantID, ws.ID, caller)
+		if e != nil {
+			return e
+		}
+		if current.AccessRevision != ws.AccessRevision {
+			return public.ErrNotFound()
+		}
+		return fn(c, tx)
+	})
 }
 
 func hasExecutorCaseInsensitive(list []string, target string) bool {

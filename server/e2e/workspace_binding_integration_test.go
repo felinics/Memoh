@@ -37,7 +37,7 @@ func TestChatWorkspaceBindingChecksLifecycleOnlyOnAdmission(t *testing.T) {
 	})
 	provider := harness.Must(t, created, err).GetProvider().GetId()
 	registry := workspacev1connect.NewWorkspaceServiceClient(rpc)
-	registered, err := registry.RegisterMachine(asOwner, &ws.RegisterMachineRequest{Name: "offline"})
+	registered, err := registry.RegisterMachine(asOwner, &ws.RegisterMachineRequest{Name: "offline", OwnerScope: ws.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT})
 	id := harness.Must(t, registered, err).GetWorkspace().GetId()
 	chat := agentsessionv1connect.NewAgentChatServiceClient(rpckit.NewClient(member.Client, app.Public.URL))
 	first := func(selection *string) *agent.SubmitControlRequest {

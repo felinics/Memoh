@@ -71,6 +71,7 @@ type Result struct {
 	Status      string
 	ExpiresAt   time.Time
 	WorkspaceID uuid.UUID
+	OwnerScope  domain.OwnerScope
 }
 
 // Started carries the initial pairing receipt alongside the one-time user code
@@ -115,6 +116,13 @@ func (s *Service) SetConnectOptions(globalRead db.GlobalReadRunner, publicBaseUR
 // Start creates a pending pairing request bound to a device proof SHA-256 digest.
 // Unknown, inactive, suspended, and non-enabled tenants fail uniformly without creating rows.
 func (s *Service) Start(ctx context.Context, tenant uuid.UUID, proofSHA []byte) (Started, error) {
+	return s.StartScoped(ctx, tenant, proofSHA, domain.OwnerScopeUser)
+}
+
+func (s *Service) StartScoped(ctx context.Context, tenant uuid.UUID, proofSHA []byte, scope domain.OwnerScope) (Started, error) {
+	if !scope.Valid() {
+		return Started{}, fieldInvalid("owner_scope", apperr.ViolationInvalidEnum, "invalid ownership scope")
+	}
 	if err := rejectIdentified(ctx); err != nil {
 		return Started{}, err
 	}
@@ -135,7 +143,7 @@ func (s *Service) Start(ctx context.Context, tenant uuid.UUID, proofSHA []byte) 
 	candidate := store.Pairing{
 		ID:          uuid.NewV7(),
 		TenantID:    tenant,
-		ProofSHA256: bytes.Clone(proofSHA),
+		ProofSHA256: bytes.Clone(proofSHA), OwnerScope: scope,
 		CodeSHA256:  codeDigest[:],
 		Environment: s.environment,
 		Status:      StatusPending,
@@ -224,7 +232,12 @@ func (s *Service) Cancel(ctx context.Context, tenant, id uuid.UUID, proof []byte
 
 // Inspect looks up a pairing request by normalized user code for a matching tenant login session.
 func (s *Service) Inspect(ctx context.Context, tenant uuid.UUID, code string) (Result, error) {
-	return s.withOwnerPairing(ctx, tenant, uuid.Nil(), code, func(_ context.Context, _ db.Tx, _ domain.Caller, p store.Pairing) (Result, error) {
+	return s.withOwnerPairing(ctx, tenant, uuid.Nil(), code, func(c context.Context, tx db.Tx, caller domain.Caller, p store.Pairing) (Result, error) {
+		if p.Status == StatusApproved {
+			if _, err := s.VisibleRegistrationTx(c, tx, tenant, public.WorkspaceIDFromUUID(p.WorkspaceID), caller); err != nil {
+				return Result{}, err
+			}
+		}
 		if p.Status == StatusPending && !isReadyForApproval(p, s.environment) {
 			return Result{}, apperr.New(apperr.KindPrecondition, public.CodeConflict, "pairing is not ready for approval")
 		}
@@ -234,48 +247,44 @@ func (s *Service) Inspect(ctx context.Context, tenant uuid.UUID, code string) (R
 
 // Approve consumes a ready pending pairing matching both user code and pairing ID,
 // registering the workspace and its bound machine credential in one transaction.
-func (s *Service) Approve(ctx context.Context, tenant, id uuid.UUID, code, name string) (Result, error) {
+func (s *Service) Approve(ctx context.Context, tenant, id uuid.UUID, code, name string, scope domain.OwnerScope) (Result, error) {
 	if id == uuid.Nil() {
 		return Result{}, fieldInvalid("pairing_id", apperr.ViolationRequired, "pairing_id is required")
+	}
+	if scope == "" {
+		scope = domain.OwnerScopeUser
 	}
 	if !iampub.ValidEnvironment(s.environment) {
 		return Result{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "pairing environment is not configured")
 	}
+	ac, err := shared.SessionCaller(ctx, tenant)
+	if err != nil {
+		return Result{}, err
+	}
+	if _, err = shared.RequireCreateScope(ctx, ac, scope); err != nil {
+		return Result{}, err
+	}
 	now := s.Now().UTC()
-	candidate, err := domain.NewRegistration(tenant, name, now)
+	candidate, err := domain.NewRegistration(tenant, name, scope, ac.MemberID, now)
 	if err != nil {
 		return Result{}, err
 	}
 	return s.withOwnerPairing(ctx, tenant, id, code, func(txCtx context.Context, tx db.Tx, caller domain.Caller, p store.Pairing) (Result, error) {
+		if scope == domain.OwnerScopeTenant {
+			if err := s.CheckMemberPermission(txCtx, tx, tenant, caller, public.PermManage); err != nil {
+				return Result{}, err
+			}
+		}
 		if p.Status != StatusPending {
 			return Result{}, apperr.New(apperr.KindConflict, public.CodeConflict, "pairing is no longer pending")
+		}
+		if p.OwnerScope != scope {
+			return Result{}, fieldInvalid("owner_scope", apperr.ViolationConflict, "scope must match device request")
 		}
 		if !isReadyForApproval(p, s.environment) {
 			return Result{}, apperr.New(apperr.KindPrecondition, public.CodeConflict, "pairing is not ready for approval")
 		}
-		workspace, wsErr := s.Store.InsertWorkspace(txCtx, tx, candidate)
-		if wsErr != nil {
-			return Result{}, wsErr
-		}
-		cred := domain.WorkspaceCredential{
-			ID:          domain.NewCredentialID(),
-			TenantID:    tenant,
-			WorkspaceID: workspace.ID,
-			TokenPrefix: p.TokenPrefix,
-			Environment: s.environment,
-			CreatedBy:   caller.MemberID,
-			CreatedAt:   now,
-		}
-		if _, credErr := s.Store.InsertCredential(txCtx, tx, cred, bytes.Clone(p.TokenSHA256)); credErr != nil {
-			return Result{}, credErr
-		}
-		p.Status = StatusApproved
-		p.WorkspaceID = workspace.ID.UUID()
-		updated, resolveErr := s.Store.ResolvePairing(txCtx, tx, p)
-		if resolveErr != nil {
-			return Result{}, resolveErr
-		}
-		return toResult(updated), nil
+		return s.registerPairing(txCtx, tx, caller, p, candidate)
 	})
 }
 
@@ -297,6 +306,32 @@ func (s *Service) Deny(ctx context.Context, tenant, id uuid.UUID, code string) (
 		}
 		return toResult(updated), nil
 	})
+}
+
+func (s *Service) registerPairing(txCtx context.Context, tx db.Tx, caller domain.Caller, p store.Pairing, candidate domain.Registration) (Result, error) {
+	workspace, wsErr := s.Store.InsertWorkspace(txCtx, tx, candidate)
+	if wsErr != nil {
+		return Result{}, wsErr
+	}
+	cred := domain.WorkspaceCredential{
+		ID:          domain.NewCredentialID(),
+		TenantID:    candidate.TenantID,
+		WorkspaceID: workspace.ID,
+		TokenPrefix: p.TokenPrefix,
+		Environment: s.environment,
+		CreatedBy:   caller.MemberID,
+		CreatedAt:   candidate.CreatedAt,
+	}
+	if _, credErr := s.Store.InsertCredential(txCtx, tx, cred, bytes.Clone(p.TokenSHA256)); credErr != nil {
+		return Result{}, credErr
+	}
+	p.Status = StatusApproved
+	p.WorkspaceID = workspace.ID.UUID()
+	updated, resolveErr := s.Store.ResolvePairing(txCtx, tx, p)
+	if resolveErr != nil {
+		return Result{}, resolveErr
+	}
+	return toResult(updated), nil
 }
 
 func (s *Service) deviceGate(ctx context.Context, tenant uuid.UUID, ipBucket, tenantBucket string, ipLimit, tenantLimit int64, window time.Duration) error {
@@ -453,9 +488,10 @@ func fieldInvalid(field, violation, message string) error {
 
 func toResult(p store.Pairing) Result {
 	res := Result{
-		ID:        p.ID,
-		Status:    p.Status,
-		ExpiresAt: p.ExpiresAt.UTC(),
+		ID:         p.ID,
+		Status:     p.Status,
+		ExpiresAt:  p.ExpiresAt.UTC(),
+		OwnerScope: p.OwnerScope,
 	}
 	if p.Status == StatusApproved {
 		res.WorkspaceID = p.WorkspaceID

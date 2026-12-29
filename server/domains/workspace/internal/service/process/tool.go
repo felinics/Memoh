@@ -341,7 +341,11 @@ func toolRecordActive(rec TerminalRecord, tenant uuid.UUID, ws public.WorkspaceI
 
 func toolAccess(t domain.Execution) (shared.ForwardAccess, bool) {
 	o := t.ToolOrigin
-	scope := domain.Caller{MemberID: o.MemberID, Session: t.InitiatorType == string(authctx.PlaneCustomer)}
+	scope := domain.Caller{
+		MemberID:  o.MemberID,
+		Session:   t.InitiatorType == string(authctx.PlaneCustomer),
+		TenantKey: o.Kind == string(authctx.CredentialTenantAPIKey),
+	}
 	return shared.ForwardAccess{Tenant: t.TenantID, Principal: t.Initiator, Revision: o.Revision, Scope: scope}, validToolActor(t, o, scope)
 }
 

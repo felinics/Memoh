@@ -35,7 +35,7 @@ func TestWorkspaceMembersShareMachinesUntilRemoval(t *testing.T) {
 	processes := workspacev1connect.NewProcessControlServiceClient(rpc)
 	executions := workspacev1connect.NewExecutionServiceClient(rpc)
 	a := f.workspaceID
-	registered, err := f.workspaces.RegisterMachine(f.asOwner(), &pb.RegisterMachineRequest{Name: "builder"})
+	registered, err := f.workspaces.RegisterMachine(f.asOwner(), &pb.RegisterMachineRequest{Name: "builder", OwnerScope: pb.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT})
 	b := harness.Must(t, registered, err).GetWorkspace().GetId()
 	page := func(token string) *pb.ListWorkspacesResponse {
 		t.Helper()
@@ -67,7 +67,9 @@ func TestWorkspaceMembersShareMachinesUntilRemoval(t *testing.T) {
 	start(f, "A")
 	second := *f
 	second.workspaceID, second.stateDir = b, t.TempDir()
-	issued, err := credentials.IssueWorkspaceCredential(asBob, &pb.IssueWorkspaceCredentialRequest{WorkspaceId: b})
+	_, err = credentials.IssueWorkspaceCredential(asBob, &pb.IssueWorkspaceCredentialRequest{WorkspaceId: b})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	issued, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), &pb.IssueWorkspaceCredentialRequest{WorkspaceId: b})
 	second.credential = harness.Must(t, issued, err)
 	start(&second, "B")
 	ctx, cancel := context.WithTimeout(authctxtest.WithCustomer(t.Context(), uid.UUID(), tenant.UUID(), ws.PermUse), 20*time.Second)

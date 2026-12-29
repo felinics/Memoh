@@ -60,9 +60,11 @@ func TestWorkspaceMembershipAndCredentialScopes(t *testing.T) {
 	prepared := opened.Command("true")
 	setRole(iam.RoleMember)
 	registry := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(browser.Client, f.app.Public.URL))
-	renamed, err := registry.RenameWorkspace(asMember, &pb.RenameWorkspaceRequest{WorkspaceId: f.workspaceID, Name: "renamed"})
+	_, err = registry.RenameWorkspace(asMember, &pb.RenameWorkspaceRequest{WorkspaceId: f.workspaceID, Name: "no"})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	renamed, err := f.workspaces.RenameWorkspace(f.asOwner(), &pb.RenameWorkspaceRequest{WorkspaceId: f.workspaceID, Name: "renamed"})
 	if harness.Must(t, renamed, err).GetWorkspace().GetName() != "renamed" {
-		t.Fatal("ordinary member could not rename an existing registration")
+		t.Fatal("owner could not rename an existing registration")
 	}
 	if _, err = reader.Environment(login); err != nil {
 		t.Fatal("role change invalidated a member handle", err)
@@ -191,10 +193,8 @@ func TestWorkspaceRechecksSuspendedMember(t *testing.T) {
 	_, err = reader.Environment(ctx)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	other := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(admin.Client, app.Public.URL))
-	detail, err := other.GetWorkspace(harness.BrowserTenantContext(t.Context(), admin, tenant), &pb.GetWorkspaceRequest{WorkspaceId: id.String()})
-	if !proto.Equal(harness.Must(t, detail, err).GetWorkspace(), created.GetWorkspace()) {
-		t.Fatal("suspension changed another member's view of the registration")
-	}
+	_, err = other.GetWorkspace(harness.BrowserTenantContext(t.Context(), admin, tenant), &pb.GetWorkspaceRequest{WorkspaceId: id.String()})
+	harness.AssertCode(t, err, connect.CodeNotFound, ws.CodeNotFound)
 	change(false)
 	if _, err = reader.Environment(ctx); err != nil {
 		t.Fatal("reinstated member lost access", err)
@@ -220,7 +220,9 @@ func sharedMachineLifecycle(t *testing.T, action string) {
 	other, member := workspacev1connect.NewWorkspaceServiceClient(ar), workspacev1connect.NewWorkspaceServiceClient(br)
 	adminCredentials := workspacev1connect.NewMachineCredentialServiceClient(ar)
 	credentials := workspacev1connect.NewMachineCredentialServiceClient(br)
-	created, err := member.RegisterMachine(asMember(), &pb.RegisterMachineRequest{Name: "device"})
+	promoted, err := a.UpdateTenantMemberRole(asAdmin(), &iamv1.UpdateTenantMemberRoleRequest{UserId: uid.String(), Role: string(iam.RoleAdmin)})
+	harness.Must(t, promoted, err)
+	created, err := member.RegisterMachine(asMember(), &pb.RegisterMachineRequest{Name: "device", OwnerScope: pb.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT})
 	item := harness.Must(t, created, err).GetWorkspace()
 	id := item.GetId()
 	get := &pb.GetWorkspaceRequest{WorkspaceId: id}

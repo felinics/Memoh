@@ -35,12 +35,12 @@ func (a ForwardAccess) ValidClientScope() bool {
 // matchesRegistration compares the original scope with the locked registration.
 // It does not check membership.
 func (a ForwardAccess) matchesRegistration(record domain.Registration) bool {
-	return a.valid() && a.Tenant == record.TenantID && a.Revision == record.AccessRevision
+	return a.valid() && a.Tenant == record.TenantID && a.Revision == record.AccessRevision && record.VisibleTo(a.Scope)
 }
 
 func (a ForwardAccess) valid() bool {
 	return a.Tenant != uuid.Nil() && a.Principal != uuid.Nil() && a.Scope.MemberID != uuid.Nil() &&
-		a.Revision >= 0 && (!a.Scope.Session || a.Scope.MemberID == a.Principal)
+		a.Revision >= 0 && (!a.Scope.Session || (a.Scope.MemberID == a.Principal && !a.Scope.TenantKey))
 }
 
 // ForwardAccessFor narrows the verified ingress identity before contacting a peer.

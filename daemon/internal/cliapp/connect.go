@@ -48,6 +48,7 @@ type (
 	pairingPrefix struct{}
 
 	connectOptions struct {
+		scope    workspacev1.WorkspaceOwnerScope
 		server   string
 		token    string
 		name     string
@@ -324,10 +325,12 @@ func checkConnectProfiles(lookupEnv func(string) (string, bool)) (string, error)
 
 func connectFlags(args []string, stderr io.Writer) (connectOptions, error) {
 	var opts connectOptions
+	var scope string
 	var backendURL string
 	var foreground bool
 	fs := flag.NewFlagSet("memoh daemon connect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	fs.StringVar(&scope, "scope", "user", "Ownership: user (private) or tenant (team shared); must match enrollment token")
 	fs.StringVar(&opts.server, "server", "", "server origin (http:// or https://, required)")
 	fs.StringVar(&backendURL, "backend-url", "", "alias for --server")
 	fs.StringVar(&opts.token, "token", "", "one-time enrollment token for direct connection")
@@ -352,6 +355,18 @@ func connectFlags(args []string, stderr io.Writer) (connectOptions, error) {
 		opts.server = backendURL
 	} else if backendURL != "" && opts.server != backendURL {
 		return connectOptions{}, clikit.Usagef("--server and --backend-url must not conflict")
+	}
+	return scopedConnectOptions(opts, scope)
+}
+
+func scopedConnectOptions(opts connectOptions, scope string) (connectOptions, error) {
+	switch scope {
+	case "user":
+		opts.scope = workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER
+	case "tenant":
+		opts.scope = workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT
+	default:
+		return connectOptions{}, clikit.Usagef("--scope must be user or tenant")
 	}
 	return validateConnectOptions(opts)
 }
@@ -424,8 +439,8 @@ func performTokenEnrollment(
 	redeemCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	resp, err := client.RedeemConnectToken(redeemCtx, &workspacev1.RedeemConnectTokenRequest{
-		Token: opts.token,
-		Name:  deviceName,
+		Token: opts.token, OwnerScope: opts.scope,
+		Name: deviceName,
 	})
 	if err != nil {
 		return "", "", "", formatPairingRPCError("connect device", err)
@@ -504,7 +519,11 @@ func printConnectOverview(stdout io.Writer, opts connectOptions, account, fileAc
 	_, _ = fmt.Fprintf(stdout, "  OS account:  %s\n", account)
 	_, _ = fmt.Fprintf(stdout, "  File access: %s\n", fileAccessStatus)
 	_, _ = fmt.Fprintln(stdout, "Warning: commands run directly as this OS account and are not sandboxed.")
-	_, _ = fmt.Fprintln(stdout, "All active members of the team share access to the connected workspace.")
+	if opts.scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT {
+		_, _ = fmt.Fprintln(stdout, "All active members of the team share access to the connected workspace.")
+	} else {
+		_, _ = fmt.Fprintln(stdout, "Private: only the approving user can access this workspace.")
+	}
 }
 
 func validateConnectWorkdir(raw, launcher string) (string, error) {
@@ -639,7 +658,7 @@ func startAndBindPairing(
 
 	startCtx, cancelStart := context.WithTimeout(ctx, requestTimeout)
 	startResp, err := client.StartPairing(startCtx, &workspacev1.StartPairingRequest{
-		TenantId:    opts.tenantID,
+		TenantId: opts.tenantID, OwnerScope: opts.scope,
 		ProofSha256: proofDigest[:],
 	})
 	cancelStart()

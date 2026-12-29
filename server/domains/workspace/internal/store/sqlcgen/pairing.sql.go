@@ -28,7 +28,7 @@ WHERE p.tenant_id = $2
   AND p.token_prefix IS NOT NULL
   AND p.expires_at > db_clock.now
 RETURNING p.id, p.tenant_id, p.proof_sha256, p.code_sha256, p.environment,
-          p.token_sha256, p.token_prefix, p.expires_at, p.resolved_at, p.status, p.workspace_id
+          p.token_sha256, p.token_prefix, p.expires_at, p.resolved_at, p.status, p.workspace_id, p.owner_scope
 `
 
 type ApprovePairingParams struct {
@@ -52,6 +52,7 @@ func (q *Queries) ApprovePairing(ctx context.Context, db DBTX, arg ApprovePairin
 		&i.ResolvedAt,
 		&i.Status,
 		&i.WorkspaceID,
+		&i.OwnerScope,
 	)
 	return i, err
 }
@@ -67,7 +68,7 @@ WHERE tenant_id = $3
   AND token_prefix IS NULL
   AND expires_at > clock_timestamp()
 RETURNING id, tenant_id, proof_sha256, code_sha256, environment,
-          token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id
+          token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id, owner_scope
 `
 
 type BindPairingParams struct {
@@ -97,6 +98,7 @@ func (q *Queries) BindPairing(ctx context.Context, db DBTX, arg BindPairingParam
 		&i.ResolvedAt,
 		&i.Status,
 		&i.WorkspaceID,
+		&i.OwnerScope,
 	)
 	return i, err
 }
@@ -135,7 +137,7 @@ WHERE p.tenant_id = $2
   AND p.status = 'pending'
   AND p.expires_at > db_clock.now
 RETURNING p.id, p.tenant_id, p.proof_sha256, p.code_sha256, p.environment,
-          p.token_sha256, p.token_prefix, p.expires_at, p.resolved_at, p.status, p.workspace_id
+          p.token_sha256, p.token_prefix, p.expires_at, p.resolved_at, p.status, p.workspace_id, p.owner_scope
 `
 
 type FinishPairingParams struct {
@@ -159,6 +161,7 @@ func (q *Queries) FinishPairing(ctx context.Context, db DBTX, arg FinishPairingP
 		&i.ResolvedAt,
 		&i.Status,
 		&i.WorkspaceID,
+		&i.OwnerScope,
 	)
 	return i, err
 }
@@ -176,11 +179,11 @@ func (q *Queries) GetPairingDBClock(ctx context.Context, db DBTX) (time.Time, er
 
 const insertPairing = `-- name: InsertPairing :one
 INSERT INTO public.ws_workspace_pairings (
-    id, tenant_id, proof_sha256, code_sha256, environment, expires_at, status
+    id, tenant_id, proof_sha256, code_sha256, environment, expires_at, status,owner_scope
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+VALUES ($1, $2, $3, $4, $5, $6, 'pending',$7)
 RETURNING id, tenant_id, proof_sha256, code_sha256, environment,
-          token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id
+          token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id, owner_scope
 `
 
 type InsertPairingParams struct {
@@ -190,6 +193,7 @@ type InsertPairingParams struct {
 	CodeSha256  []byte
 	Environment string
 	ExpiresAt   time.Time
+	OwnerScope  string
 }
 
 func (q *Queries) InsertPairing(ctx context.Context, db DBTX, arg InsertPairingParams) (WsWorkspacePairing, error) {
@@ -200,6 +204,7 @@ func (q *Queries) InsertPairing(ctx context.Context, db DBTX, arg InsertPairingP
 		arg.CodeSha256,
 		arg.Environment,
 		arg.ExpiresAt,
+		arg.OwnerScope,
 	)
 	var i WsWorkspacePairing
 	err := row.Scan(
@@ -214,13 +219,14 @@ func (q *Queries) InsertPairing(ctx context.Context, db DBTX, arg InsertPairingP
 		&i.ResolvedAt,
 		&i.Status,
 		&i.WorkspaceID,
+		&i.OwnerScope,
 	)
 	return i, err
 }
 
 const lockPairing = `-- name: LockPairing :one
 SELECT id, tenant_id, proof_sha256, code_sha256, environment,
-       token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id
+       token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id, owner_scope
 FROM public.ws_workspace_pairings
 WHERE tenant_id = $1 AND id = $2
 FOR UPDATE
@@ -246,13 +252,14 @@ func (q *Queries) LockPairing(ctx context.Context, db DBTX, arg LockPairingParam
 		&i.ResolvedAt,
 		&i.Status,
 		&i.WorkspaceID,
+		&i.OwnerScope,
 	)
 	return i, err
 }
 
 const lockPairingByCode = `-- name: LockPairingByCode :one
 SELECT id, tenant_id, proof_sha256, code_sha256, environment,
-       token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id
+       token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id, owner_scope
 FROM public.ws_workspace_pairings
 WHERE tenant_id = $1 AND code_sha256 = $2
 FOR UPDATE
@@ -278,6 +285,7 @@ func (q *Queries) LockPairingByCode(ctx context.Context, db DBTX, arg LockPairin
 		&i.ResolvedAt,
 		&i.Status,
 		&i.WorkspaceID,
+		&i.OwnerScope,
 	)
 	return i, err
 }

@@ -42,7 +42,7 @@ func newWorkspacePairingTestDB(t *testing.T) (*dbtest.TestDatabase, dbtest.RoleP
 
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
 	mustSucceed(t, err)
-	for _, ver := range []int64{20261225204635, 20261228153800} {
+	for _, ver := range []int64{20261225204635, 20261228153800, 20261229090000, 20261229180000, 20261229180001, 20261229180002} {
 		_, applyErr := provider.ApplyVersion(ctx, ver, true)
 		mustSucceed(t, applyErr)
 	}
@@ -66,7 +66,8 @@ func TestPairingLifecycleAndCrossTenantIsolation(t *testing.T) {
 
 	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
 		_, err := s.InsertWorkspace(txCtx, tx, domain.Registration{
-			ID: wsA, TenantID: tenantA, Name: "Paired Machine", CreatedAt: now,
+			OwnerScope: domain.OwnerScopeTenant,
+			ID:         wsA, TenantID: tenantA, Name: "Paired Machine", CreatedAt: now,
 		})
 		return err
 	}))
@@ -346,7 +347,8 @@ func TestPairingExpiryAndReceiptWindows(t *testing.T) {
 	ws := public.NewWorkspaceID()
 	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 		_, err := s.InsertWorkspace(txCtx, tx, domain.Registration{
-			ID: ws, TenantID: tenant, Name: "Receipt WS", CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
+			OwnerScope: domain.OwnerScopeTenant,
+			ID:         ws, TenantID: tenant, Name: "Receipt WS", CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
 		})
 		return err
 	}))

@@ -222,6 +222,13 @@ func TestConnectFlagsNormalizeHTTPSOriginAndRejectUnsafeValues(t *testing.T) {
 	if err != nil || opts.server != "https://memoh.example.com" || opts.tenantID != testTeamID {
 		t.Fatalf("connectFlags = (%+v, %v), want normalized HTTPS origin and team", opts, err)
 	}
+	if _, err = connectFlags([]string{"--server", "https://example.com", "--team", testTeamID, "--scope", "other"}, io.Discard); err == nil {
+		t.Fatal("accepted unknown ownership")
+	}
+	teamOpts, err := connectFlags([]string{"--server", "https://example.com", "--team", testTeamID, "--scope", "tenant"}, io.Discard)
+	if err != nil || teamOpts.scope == opts.scope {
+		t.Fatal("expected explicit shared scope", err)
+	}
 	httpOpts, err := connectFlags([]string{"--server", "HTTP://LOCALHOST:3029/", "--team", testTeamID}, io.Discard)
 	if err != nil || httpOpts.server != "http://localhost:3029" || httpOpts.tenantID != testTeamID {
 		t.Fatalf("connectFlags(http) = (%+v, %v), want normalized HTTP origin and team", httpOpts, err)

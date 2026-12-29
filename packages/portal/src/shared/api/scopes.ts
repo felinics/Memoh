@@ -31,6 +31,7 @@ export const OSS_GRANTABLE_SCOPES = [
   'agentsession:chat:use',
   'llmrequests:providers:read',
   'llmrequests:providers:write',
+  'workspace:manage',
   'workspace:use',
 ] as const;
 
@@ -95,6 +96,7 @@ const SCOPE_MESSAGE_RECORD: Readonly<Record<OssGrantableScope, (m: PortalMessage
   'agentsession:chat:use': (m) => m.credential_scope_agentsession_chat_use(),
   'llmrequests:providers:read': (m) => m.credential_scope_llmrequests_providers_read(),
   'llmrequests:providers:write': (m) => m.credential_scope_llmrequests_providers_write(),
+  'workspace:manage': (m) => m.credential_scope_workspace_manage(),
   'workspace:use': (m) => m.credential_scope_workspace_use(),
 };
 

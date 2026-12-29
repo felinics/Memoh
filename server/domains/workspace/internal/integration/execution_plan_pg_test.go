@@ -91,8 +91,8 @@ func TestActiveSourcesPageUsesTenantIndexes(t *testing.T) {
 	ctx, tenant := t.Context(), p.tenantID
 	admin := p.db.OpenSuperuser(t)
 	_, err := admin.Exec(ctx, `WITH registrations AS (
-		INSERT INTO public.ws_workspaces (id, tenant_id, name)
-		SELECT uuidv7(), $1, i::text
+		INSERT INTO public.ws_workspaces (id, tenant_id, name,owner_scope)
+		SELECT uuidv7(), $1, i::text,'tenant'
 		FROM generate_series(1, 100000) i RETURNING id, tenant_id
 	),
 	creds AS (
@@ -128,7 +128,7 @@ func TestActiveSourcesPageUsesTenantIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := trace.sourcePlan(t, reads, tenant, "ListActiveSources")
-	workspaceIndexed := strings.Contains(plan, "idx_ws_workspaces_page") || strings.Contains(plan, "ws_workspaces_pkey") || strings.Contains(plan, "uq_ws_workspaces_tenant_id")
+	workspaceIndexed := strings.Contains(plan, "idx_ws_workspaces_tenant_page") || strings.Contains(plan, "ws_workspaces_pkey") || strings.Contains(plan, "uq_ws_workspaces_tenant_id")
 	instanceIndexed := strings.Contains(plan, "pk_ws_daemon_instances") || strings.Contains(plan, "uq_ws_daemon_instances_boot")
 	if !workspaceIndexed || !instanceIndexed {
 		t.Fatalf("expected indexed workspace and daemon instance lookups in source plan:\n%s", plan)

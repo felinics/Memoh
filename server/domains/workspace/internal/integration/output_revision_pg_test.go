@@ -28,7 +28,7 @@ func TestTerminalOutputKeepsOpeningRevision(t *testing.T) {
 			key := spi.ProcessKey{WorkspaceID: p.ID, ExecutionID: p.execution.ID}
 			reenable := func() {
 				for _, change := range []domain.Change{domain.Disable, domain.Enable} {
-					if _, err := p.workspaceCase.svc.ChangeWorkspace(ctx, p.ID, change, ""); err != nil {
+					if _, err := p.workspaceCase.svc.ChangeWorkspace(tenantMember(t.Context(), p.tenantID), p.ID, change, ""); err != nil {
 						t.Fatal(err)
 					}
 				}

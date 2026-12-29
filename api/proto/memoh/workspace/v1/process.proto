@@ -67,7 +67,7 @@ message SpawnProcessRequest {
   string dir = 3;
   map<string, string> env = 4;
   int64 timeout_nanos = 5;
-  // Visible to all tenant members in recent execution projections. Do not include secrets.
+  // Visible to authorized workspace users in recent execution projections. Do not include secrets.
   // At most 120 Unicode code points, without control characters or line separators.
   // Surrounding whitespace is trimmed. An empty label is omitted.
   optional string display_name = 9;

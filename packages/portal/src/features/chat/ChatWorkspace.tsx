@@ -54,7 +54,13 @@ function RemoteDirectoryBrowser({
   const hasFiles = !!workspace.environment?.files;
   const browsePath = currentPath.trim() || '.';
   const browse = useQuery({
-    queryKey: [...portalQueryKeys.currentTenant(session.tenantId), 'workspaceBrowse', workspace.id, browsePath],
+    queryKey: [
+      ...portalQueryKeys.currentTenant(session.tenantId),
+      'workspaceBrowse',
+      session.userId,
+      workspace.id,
+      browsePath,
+    ],
     queryFn:
       online && hasFiles
         ? ({ signal }) =>

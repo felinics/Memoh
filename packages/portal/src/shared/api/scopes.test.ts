@@ -246,8 +246,15 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
 
     const workspaceModule = stripGoComments(readFileSync(join(domainsRoot, 'workspace/module.go'), 'utf8'));
     const workspaceRoles = extractBracedBody(workspaceModule, '*Module) RolePermissions()');
-    const roles = [...workspaceRoles.matchAll(/"(\w+)"\s*:\s*\{\s*public\.PermUse,?\s*\}/g)];
+    const roles = [...workspaceRoles.matchAll(/"(\w+)"\s*:\s*\{\s*public\.PermUse(,\s*public\.PermManage)?,?\s*\}/g)];
     expect(roles.map((match) => match[1]).toSorted()).toEqual(['ADMIN', 'MEMBER', 'OWNER']);
+    expect(
+      roles
+        .filter((match) => match[2])
+        .map((match) => match[1])
+        .toSorted(),
+    ).toEqual(['ADMIN', 'OWNER']);
+    expect(declaredPermByDomain.get('workspace')?.get('PermManage')).toBe('workspace:manage');
     expect(workspaceRoles).not.toMatch(/PermConnect|workspace:connect|PermTool|workspace:tool/);
     expect(declaredPermByDomain.get('workspace')?.get('PermUse')).toBe('workspace:use');
     expect(declaredPermByDomain.get('workspace')?.get('PermConnect')).toBe('workspace:connect');
@@ -380,12 +387,16 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
     );
   });
 
-  it('offers a single shared workspace scope in every locale and excludes daemon access', () => {
+  it('offers workspace use and management in every locale and excludes daemon access', () => {
     expect(OSS_GRANTABLE_SCOPES.filter((scope) => extractScopeDomain(scope) === 'workspace')).toEqual([
+      'workspace:manage',
       'workspace:use',
     ]);
     for (const locale of ['en-US', 'zh-CN', 'ja-JP'] as const) {
       expect(formatScopeLabel('workspace:use', { locale })).toBe(getMessages(locale).credential_scope_workspace_use());
+      expect(formatScopeLabel('workspace:manage', { locale })).toBe(
+        getMessages(locale).credential_scope_workspace_manage(),
+      );
       expect(lookupScopeLabel('workspace:connect', { locale })).toBeUndefined();
       expect(lookupScopeLabel('workspace:tool', { locale })).toBeUndefined();
     }

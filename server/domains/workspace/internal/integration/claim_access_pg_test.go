@@ -137,7 +137,7 @@ func TestForwardTargetRechecksMembershipAfterRegistrationLock(t *testing.T) {
 			}
 			switch action {
 			case "file after disable":
-				if _, err = p.svc.ChangeWorkspace(member, p.ID, domain.Disable, ""); err != nil {
+				if _, err = p.svc.ChangeWorkspace(tenantMember(t.Context(), p.tenantID), p.ID, domain.Disable, ""); err != nil {
 					t.Fatal(err)
 				}
 				_ = apperrtest.RequireCode(t, check(), public.CodeWorkspaceDisabled)

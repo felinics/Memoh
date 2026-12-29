@@ -22,6 +22,8 @@ type RegisterMachineInput struct {
 	TenantID uuid.UUID
 	// Name is the requested display name.
 	Name string
+	// OwnerScope selects user-private (default) or tenant-shared ownership.
+	OwnerScope domain.OwnerScope
 }
 
 // GetWorkspaceInput identifies a Workspace within a tenant.
@@ -75,16 +77,20 @@ func New(deps Dependencies) *Service {
 
 // RegisterMachine creates a registration for a user machine.
 func (s *Service) RegisterMachine(ctx context.Context, in RegisterMachineInput) (domain.WorkspaceInfo, error) {
-	candidate, err := domain.NewRegistration(in.TenantID, in.Name, s.Now())
-	if err != nil {
-		return domain.WorkspaceInfo{}, err
-	}
 	caller, err := shared.Caller(ctx, in.TenantID)
 	if err != nil {
 		return domain.WorkspaceInfo{}, err
 	}
+	requiredPerm, err := shared.RequireCreateScope(ctx, caller, in.OwnerScope)
+	if err != nil {
+		return domain.WorkspaceInfo{}, err
+	}
+	candidate, err := domain.NewRegistration(in.TenantID, in.Name, in.OwnerScope, caller.MemberID, s.Now())
+	if err != nil {
+		return domain.WorkspaceInfo{}, err
+	}
 	var created domain.Registration
-	if err := s.MemberTx(ctx, in.TenantID, caller, func(txCtx context.Context, tx db.Tx) error {
+	if err := s.MemberPermissionTx(ctx, in.TenantID, caller, requiredPerm, func(txCtx context.Context, tx db.Tx) error {
 		var e error
 		created, e = s.Store.InsertWorkspace(txCtx, tx, candidate)
 		return e
@@ -164,7 +170,7 @@ func (s *Service) ListWorkspaces(ctx context.Context, size int32, token string) 
 			return e
 		}
 		var e error
-		registrations, e = s.registrationPage(c, tx, ac.TenantID, filter, size, token)
+		registrations, e = s.registrationPage(c, tx, ac.TenantID, caller, filter, size, token)
 		return e
 	})
 	if err != nil {
@@ -211,7 +217,7 @@ func (s *Service) readWorkspace(ctx context.Context, in GetWorkspaceInput) (doma
 	return workspace, nil
 }
 
-func (s *Service) registrationPage(ctx context.Context, r db.Reader, tenant uuid.UUID, filter string, size int32, token string) (pagination.PageResult[domain.Registration], error) {
+func (s *Service) registrationPage(ctx context.Context, r db.Reader, tenant uuid.UUID, caller domain.Caller, filter string, size int32, token string) (pagination.PageResult[domain.Registration], error) {
 	var page pagination.PageResult[domain.Registration]
 	scope, err := pagination.BindScope("/memoh.workspace.v1.WorkspaceService/ListWorkspaces", pagination.PrincipalTenant(tenant), "id", pagination.SortDesc, filter)
 	if err != nil {
@@ -227,14 +233,14 @@ func (s *Service) registrationPage(ctx context.Context, r db.Reader, tenant uuid
 	if err = cursor.RequireUUID(); err != nil {
 		return page, err
 	}
-	rows, listErr := s.Store.ListWorkspaces(ctx, r, tenant, cursor.UUIDParam(), cursor.IsBackward(), size+1)
+	rows, listErr := s.Store.ListWorkspaces(ctx, r, tenant, caller, cursor.UUIDParam(), cursor.IsBackward(), size+1)
 	if listErr != nil {
 		return page, listErr
 	}
 	return pagination.FinalizePageWithFallback(ctx, s.cursorSealer, scope, cursor, rows, size,
 		func(w domain.Registration) pagination.Cursor { return pagination.UUIDKeyCursor(w.ID.UUID()) },
 		func(fbCtx context.Context) ([]domain.Registration, error) {
-			return s.Store.ListWorkspaces(fbCtx, r, tenant, nil, false, size+1)
+			return s.Store.ListWorkspaces(fbCtx, r, tenant, caller, nil, false, size+1)
 		})
 }
 
@@ -293,7 +299,7 @@ func (s *Service) describePage(ctx context.Context, tenant uuid.UUID, records []
 		}
 		for _, prior := range records {
 			w, ok := page[prior.ID]
-			if !ok {
+			if !ok || !w.VisibleTo(caller) {
 				continue
 			}
 			items = append(items, workspaceInfo(w))

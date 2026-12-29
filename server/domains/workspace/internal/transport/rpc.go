@@ -12,11 +12,13 @@ import (
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
@@ -40,6 +42,7 @@ type (
 	}
 	registryService interface {
 		ChangeWorkspace(context.Context, public.WorkspaceID, domain.Change, string) (domain.WorkspaceInfo, error)
+		TransferWorkspaceScope(context.Context, registry.TransferWorkspaceScopeInput) (domain.WorkspaceInfo, error)
 		RegisterMachine(context.Context, registry.RegisterMachineInput) (domain.WorkspaceInfo, error)
 		GetWorkspace(context.Context, registry.GetWorkspaceInput) (domain.WorkspaceInfo, error)
 		ListWorkspaces(context.Context, int32, string) (pagination.PageResult[domain.WorkspaceInfo], error)
@@ -131,9 +134,15 @@ func (h *Handler) RegisterStreams(publicReg *rpckit.ServiceRegistrar, router *ht
 
 func toProtoWorkspace(workspace domain.WorkspaceInfo) *workspacev1.Workspace {
 	env := workspace.Environment
+	ownerUserID := ""
+	if workspace.OwnerScope == domain.OwnerScopeUser && workspace.OwnerUserID != uuid.Nil() {
+		ownerUserID = iampub.FormatUserID(workspace.OwnerUserID)
+	}
 	return &workspacev1.Workspace{
 		Id: workspace.ID.String(), Name: workspace.Name, CreatedAt: timestamppb.New(workspace.CreatedAt),
-		Lifecycle: toProtoLifecycle(workspace.Lifecycle),
+		Lifecycle:   toProtoLifecycle(workspace.Lifecycle),
+		OwnerScope:  toProtoOwnerScope(workspace.OwnerScope),
+		OwnerUserId: ownerUserID,
 		Environment: &workspacev1.Environment{
 			Availability: toProtoAvailability(env.Availability), Os: env.OS, Arch: env.Arch,
 			Files: env.Files, Process: env.Process, Pty: env.PTY,
@@ -141,6 +150,31 @@ func toProtoWorkspace(workspace domain.WorkspaceInfo) *workspacev1.Workspace {
 			Interpreters: env.InterpreterList(),
 		},
 	}
+}
+
+func toProtoOwnerScope(scope domain.OwnerScope) workspacev1.WorkspaceOwnerScope {
+	switch scope {
+	case domain.OwnerScopeUser:
+		return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER
+	case domain.OwnerScopeTenant:
+		return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT
+	default:
+		return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+	}
+}
+
+func fromProtoOwnerScope(scope workspacev1.WorkspaceOwnerScope, allowDefault bool, field string) (domain.OwnerScope, error) {
+	switch scope {
+	case workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED:
+		if allowDefault {
+			return domain.OwnerScopeUser, nil
+		}
+	case workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER:
+		return domain.OwnerScopeUser, nil
+	case workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT:
+		return domain.OwnerScopeTenant, nil
+	}
+	return "", apperr.FieldError(public.CodeInvalidInput, "invalid workspace owner scope", field, apperr.ViolationInvalidEnum, "must be user or tenant")
 }
 
 func toProtoCredential(cred domain.WorkspaceCredential) *workspacev1.WorkspaceCredential {

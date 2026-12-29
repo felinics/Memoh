@@ -30,6 +30,18 @@ func SessionCaller(ctx context.Context, tenant uuid.UUID) (domain.Caller, error)
 	return caller, nil
 }
 
+// PersonalCaller requires a user login session or personal access token (never a tenant API key).
+func PersonalCaller(ctx context.Context, tenant uuid.UUID) (domain.Caller, error) {
+	caller, err := Caller(ctx, tenant)
+	if err != nil {
+		return domain.Caller{}, err
+	}
+	if caller.TenantKey {
+		return domain.Caller{}, Forbidden()
+	}
+	return caller, nil
+}
+
 // ExecutionActor keeps the member to recheck separate from the submitting principal.
 func ExecutionActor(ctx context.Context, tenant uuid.UUID) (domain.Caller, authctx.TenantAuditActor, error) {
 	if err := authctx.AuthorizeTenant(ctx, true, public.PermUse); err != nil {
@@ -51,7 +63,7 @@ func ExecutionActor(ctx context.Context, tenant uuid.UUID) (domain.Caller, authc
 		// The audit resolver only sets the holder for a distinct PAT identity.
 		caller.MemberID = actor.OwnerUserID
 	case ac.Plane == authctx.PlaneMachine && ac.CredentialKind == authctx.CredentialTenantAPIKey:
-		caller.MemberID = ac.CredentialIssuerID
+		caller = domain.Caller{MemberID: ac.CredentialIssuerID, TenantKey: true}
 	default:
 		return domain.Caller{}, authctx.TenantAuditActor{}, Forbidden()
 	}
@@ -67,17 +79,46 @@ func Forbidden() error {
 
 // CheckMember rechecks the live member without widening the scope verified at ingress.
 func (b *Base) CheckMember(ctx context.Context, r db.Reader, tenant uuid.UUID, caller domain.Caller) error {
-	if b.Members == nil || tenant == uuid.Nil() || caller.MemberID == uuid.Nil() {
-		return Forbidden()
-	}
-	return memberDecision(b.Members.HasMemberPermissionTx(ctx, r, memberActor(tenant, caller), public.PermUse))
+	return b.CheckMemberPermission(ctx, r, tenant, caller, public.PermUse)
 }
 
 func (b *Base) lockMember(ctx context.Context, tx db.Tx, tenant uuid.UUID, caller domain.Caller) error {
-	if b.Members == nil || tenant == uuid.Nil() || caller.MemberID == uuid.Nil() {
+	return b.LockMemberPermission(ctx, tx, tenant, caller, public.PermUse)
+}
+
+// CheckMemberPermission rechecks the live member's current grant for required.
+func (b *Base) CheckMemberPermission(ctx context.Context, r db.Reader, tenant uuid.UUID, caller domain.Caller, required authctx.Permission) error {
+	if b.Members == nil || tenant == uuid.Nil() || caller.MemberID == uuid.Nil() || required == "" {
 		return Forbidden()
 	}
-	return memberDecision(b.Members.LockMemberForPermissionTx(ctx, tx, memberActor(tenant, caller), public.PermUse))
+	return memberDecision(b.Members.HasMemberPermissionTx(ctx, r, memberActor(tenant, caller), required))
+}
+
+// LockMemberPermission locks the tenant and verifies the member's live grant for required.
+func (b *Base) LockMemberPermission(ctx context.Context, tx db.Tx, tenant uuid.UUID, caller domain.Caller, required authctx.Permission) error {
+	if b.Members == nil || tenant == uuid.Nil() || caller.MemberID == uuid.Nil() || required == "" {
+		return Forbidden()
+	}
+	return memberDecision(b.Members.LockMemberForPermissionTx(ctx, tx, memberActor(tenant, caller), required))
+}
+
+// RequireCreateScope validates that caller is permitted to create a workspace in the requested scope
+// and returns the live IAM permission that must be verified inside the write transaction.
+func RequireCreateScope(ctx context.Context, caller domain.Caller, scope domain.OwnerScope) (authctx.Permission, error) {
+	switch scope {
+	case "", domain.OwnerScopeUser:
+		if caller.TenantKey {
+			return "", Forbidden()
+		}
+		return public.PermUse, nil
+	case domain.OwnerScopeTenant:
+		if err := authctx.AuthorizeTenant(ctx, true, public.PermManage); err != nil {
+			return "", Forbidden()
+		}
+		return public.PermManage, nil
+	default:
+		return "", apperr.FieldError(public.CodeInvalidInput, "invalid owner_scope", "owner_scope", apperr.ViolationInvalidEnum, "owner_scope must be user or tenant")
+	}
 }
 
 func memberActor(tenant uuid.UUID, caller domain.Caller) iampub.TenantActor {
@@ -98,6 +139,9 @@ func memberDecision(allowed bool, err error) error {
 func (b *Base) CheckDispatch(ctx context.Context, tx db.Tx, record domain.Registration, command SpawnCommand) error {
 	if record.AccessRevision != command.AccessRevision {
 		return public.ErrWorkspaceRestarted
+	}
+	if !record.VisibleTo(command.Scope) {
+		return public.ErrNotFound()
 	}
 	return b.CheckMember(ctx, tx, record.TenantID, command.Scope)
 }

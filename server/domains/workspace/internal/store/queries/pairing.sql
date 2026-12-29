@@ -37,22 +37,22 @@ WHERE tenant_id = sqlc.arg(tenant_id)
 
 -- name: InsertPairing :one
 INSERT INTO public.ws_workspace_pairings (
-    id, tenant_id, proof_sha256, code_sha256, environment, expires_at, status
+    id, tenant_id, proof_sha256, code_sha256, environment, expires_at, status,owner_scope
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+VALUES ($1, $2, $3, $4, $5, $6, 'pending',$7)
 RETURNING id, tenant_id, proof_sha256, code_sha256, environment,
-          token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id;
+          token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id, owner_scope;
 
 -- name: LockPairing :one
 SELECT id, tenant_id, proof_sha256, code_sha256, environment,
-       token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id
+       token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id, owner_scope
 FROM public.ws_workspace_pairings
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
 FOR UPDATE;
 
 -- name: LockPairingByCode :one
 SELECT id, tenant_id, proof_sha256, code_sha256, environment,
-       token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id
+       token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id, owner_scope
 FROM public.ws_workspace_pairings
 WHERE tenant_id = sqlc.arg(tenant_id) AND code_sha256 = sqlc.arg(code_sha256)
 FOR UPDATE;
@@ -68,7 +68,7 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   AND token_prefix IS NULL
   AND expires_at > clock_timestamp()
 RETURNING id, tenant_id, proof_sha256, code_sha256, environment,
-          token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id;
+          token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id, owner_scope;
 
 -- name: ApprovePairing :one
 WITH db_clock AS MATERIALIZED (
@@ -86,7 +86,7 @@ WHERE p.tenant_id = sqlc.arg(tenant_id)
   AND p.token_prefix IS NOT NULL
   AND p.expires_at > db_clock.now
 RETURNING p.id, p.tenant_id, p.proof_sha256, p.code_sha256, p.environment,
-          p.token_sha256, p.token_prefix, p.expires_at, p.resolved_at, p.status, p.workspace_id;
+          p.token_sha256, p.token_prefix, p.expires_at, p.resolved_at, p.status, p.workspace_id, p.owner_scope;
 
 -- name: FinishPairing :one
 WITH db_clock AS MATERIALIZED (
@@ -102,4 +102,4 @@ WHERE p.tenant_id = sqlc.arg(tenant_id)
   AND p.status = 'pending'
   AND p.expires_at > db_clock.now
 RETURNING p.id, p.tenant_id, p.proof_sha256, p.code_sha256, p.environment,
-          p.token_sha256, p.token_prefix, p.expires_at, p.resolved_at, p.status, p.workspace_id;
+          p.token_sha256, p.token_prefix, p.expires_at, p.resolved_at, p.status, p.workspace_id, p.owner_scope;

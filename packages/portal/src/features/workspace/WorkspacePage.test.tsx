@@ -27,6 +27,7 @@ import {
   SendInputResponseSchema,
   SpawnProcessResponseSchema,
   WorkspaceLifecycle,
+  WorkspaceOwnerScope,
   DeleteWorkspaceResponseSchema,
   DisableWorkspaceResponseSchema,
   EnableWorkspaceResponseSchema,
@@ -1602,6 +1603,7 @@ describe('Workspace management and pairing', () => {
         {
           name: '',
           workdir: '',
+          ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: normalizeServerOrigin(window.location.origin) ?? '',
         },
         expectedCall,
@@ -1622,6 +1624,7 @@ describe('Workspace management and pairing', () => {
         create(CreateConnectTokenResponseSchema, {
           enrollmentId,
           token: 'mc_enr_live_first',
+          ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: 'https://memoh.example.com',
           command: 'memoh daemon connect --server https://memoh.example.com --token mc_enr_live_first',
           expiresAt: { seconds: 1_700_000_600n },
@@ -1631,6 +1634,7 @@ describe('Workspace management and pairing', () => {
         create(CreateConnectTokenResponseSchema, {
           enrollmentId: 'wen_01h455vb4pex5vsknk084sn02r',
           token: 'mc_enr_live_second',
+          ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: 'https://memoh.example.com',
           command: customCmd,
           expiresAt: { seconds: 1_700_001_200n },
@@ -1657,6 +1661,7 @@ describe('Workspace management and pairing', () => {
         {
           name: 'Lab Mac',
           workdir: '/work/app',
+          ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: 'https://memoh.example.com',
         },
         expectedCall,

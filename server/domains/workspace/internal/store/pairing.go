@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -47,6 +48,7 @@ type Pairing struct {
 	TokenPrefix string
 	Environment string
 	Status      string
+	OwnerScope  domain.OwnerScope
 	ExpiresAt   time.Time
 }
 
@@ -79,13 +81,16 @@ func (s *Store) CreatePairing(ctx context.Context, tx db.Tx, p Pairing) (Pairing
 	if active >= maxActivePairings {
 		return Pairing{}, apperr.New(apperr.KindResourceExhausted, "", "too many pending workspace pairings")
 	}
+	if p.OwnerScope == "" {
+		p.OwnerScope = domain.OwnerScopeUser
+	}
 	row, err := s.q.InsertPairing(ctx, conn, sqlcgen.InsertPairingParams{
 		ID:          p.ID,
 		TenantID:    p.TenantID,
 		ProofSha256: bytes.Clone(p.ProofSHA256),
 		CodeSha256:  bytes.Clone(p.CodeSHA256),
 		Environment: p.Environment,
-		ExpiresAt:   dbNow.Add(pairingTTL),
+		ExpiresAt:   dbNow.Add(pairingTTL), OwnerScope: string(p.OwnerScope),
 	})
 	if err != nil {
 		return Pairing{}, translatePairingError(err)
@@ -213,6 +218,7 @@ func toPairing(row sqlcgen.WsWorkspacePairing) Pairing {
 		TokenSHA256: bytes.Clone(row.TokenSha256),
 		Environment: row.Environment,
 		Status:      row.Status,
+		OwnerScope:  domain.OwnerScope(row.OwnerScope),
 		ExpiresAt:   row.ExpiresAt,
 	}
 	if row.WorkspaceID != nil {
@@ -261,6 +267,8 @@ func pairingCheckViolation(constraint string) (string, string, string, bool) {
 		return "token_prefix", apperr.ViolationInvalidFormat, "token prefix format is invalid", true
 	case "chk_ws_workspace_pairings_status":
 		return "status", apperr.ViolationInvalidEnum, "pairing status is invalid", true
+	case "chk_ws_workspace_pairings_owner_scope":
+		return "owner_scope", apperr.ViolationInvalidEnum, "pairing owner scope is invalid", true
 	case "chk_ws_workspace_pairings_resolution":
 		return "status", apperr.ViolationConflict, "pairing resolution fields are inconsistent", true
 	default:

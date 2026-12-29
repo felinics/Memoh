@@ -215,7 +215,10 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 		Prober:          clientSvc,
 		ACPBridge:       deps.ACPBridge,
 		ACPEnvDirectory: acpDirectory(deps),
-		FetchModels:     client.CatalogFetcher(clientSvc, wireExec.FetchModelCatalog),
+
+		CheckWorkspaceBinding: deps.CheckWorkspaceBinding,
+
+		FetchModels: client.CatalogFetcher(clientSvc, wireExec.FetchModelCatalog),
 		FillWindows: func(ctx context.Context, source string, catalog []llm.ModelSpec) (int32, error) {
 			filled, err := wireExec.FillContextWindows(ctx, source, catalog)
 			return filled, client.MapWireError(err)

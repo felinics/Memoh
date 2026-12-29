@@ -13,20 +13,25 @@ import (
 )
 
 const (
-	maxWorkspaceNameLen           = 120
-	Registered          Lifecycle = "registered"
-	Disabled            Lifecycle = "disabled"
-	Deleted             Lifecycle = "deleted"
-	Rename              Change    = "rename"
-	Disable             Change    = "disable"
-	Enable              Change    = "enable"
-	Delete              Change    = "delete"
+	maxWorkspaceNameLen            = 120
+	Registered          Lifecycle  = "registered"
+	Disabled            Lifecycle  = "disabled"
+	Deleted             Lifecycle  = "deleted"
+	Rename              Change     = "rename"
+	Disable             Change     = "disable"
+	Enable              Change     = "enable"
+	Delete              Change     = "delete"
+	OwnerScopeUser      OwnerScope = "user"
+	OwnerScopeTenant    OwnerScope = "tenant"
 )
 
 // Lifecycle is administrative state, not machine availability.
 type Lifecycle string
 
 type Change string
+
+// OwnerScope defines whether a workspace is private to one member or shared across the tenant.
+type OwnerScope string
 
 // Registration holds durable facts about a tenant's workspace.
 type Registration struct {
@@ -36,6 +41,9 @@ type Registration struct {
 	AccessRevision int64
 	Name           string
 	CreatedAt      time.Time
+	OwnerScope     OwnerScope
+	// OwnerUserID holds the owning member UUID when OwnerScope is OwnerScopeUser, or uuid.Nil() for tenant scope.
+	OwnerUserID uuid.UUID
 }
 
 // WorkspaceInfo describes a visible registration at query time. It is not an access handle.
@@ -49,17 +57,91 @@ type Caller struct {
 	MemberID uuid.UUID
 	// Session identifies a login or a verified agent session, never a token or key.
 	Session bool
+	// TenantKey identifies a tenant-scoped API key, which may access only tenant-scoped workspaces.
+	TenantKey bool
 }
 
-func NewRegistration(tenantID uuid.UUID, name string, now time.Time) (Registration, error) {
+// Valid reports whether s is a supported ownership scope.
+func (s OwnerScope) Valid() bool {
+	return s == OwnerScopeUser || s == OwnerScopeTenant
+}
+
+func NewRegistration(tenantID uuid.UUID, name string, scope OwnerScope, ownerUserID uuid.UUID, now time.Time) (Registration, error) {
 	if tenantID == uuid.Nil() {
 		return Registration{}, apperr.FieldError(public.CodeInvalidInput, "tenant_id is required", "tenant_id", apperr.ViolationRequired, "tenant_id is required")
+	}
+	if scope == "" {
+		scope = OwnerScopeUser
+	}
+	if !scope.Valid() {
+		return Registration{}, apperr.FieldError(public.CodeInvalidInput, "invalid owner_scope", "owner_scope", apperr.ViolationInvalidEnum, "owner_scope must be user or tenant")
+	}
+	switch scope {
+	case OwnerScopeUser:
+		if ownerUserID == uuid.Nil() {
+			return Registration{}, apperr.FieldError(public.CodeInvalidInput, "owner_user_id is required for user-scoped workspaces", "owner_user_id", apperr.ViolationRequired, "owner_user_id is required")
+		}
+	case OwnerScopeTenant:
+		ownerUserID = uuid.Nil()
 	}
 	validated, err := validateWorkspaceName(name)
 	if err != nil {
 		return Registration{}, err
 	}
-	return Registration{Lifecycle: Registered, ID: public.NewWorkspaceID(), TenantID: tenantID, Name: validated, CreatedAt: now.UTC()}, nil
+	return Registration{
+		Lifecycle:   Registered,
+		ID:          public.NewWorkspaceID(),
+		TenantID:    tenantID,
+		Name:        validated,
+		CreatedAt:   now.UTC(),
+		OwnerScope:  scope,
+		OwnerUserID: ownerUserID,
+	}, nil
+}
+
+// VisibleTo reports whether caller is allowed to see and use this workspace.
+// User-scoped workspaces are strictly isolated to their owner and are never visible to
+// other tenant members (including admins/owners) or tenant API keys.
+func (r *Registration) VisibleTo(caller Caller) bool {
+	if r.Lifecycle == Deleted || caller.MemberID == uuid.Nil() {
+		return false
+	}
+	switch r.OwnerScope {
+	case OwnerScopeTenant:
+		return r.OwnerUserID == uuid.Nil()
+	case OwnerScopeUser:
+		return !caller.TenantKey && r.OwnerUserID != uuid.Nil() && r.OwnerUserID == caller.MemberID
+	default:
+		return false
+	}
+}
+
+// TransferScope updates ownership between user-private and tenant-shared scope,
+// advancing AccessRevision whenever scope or owner changes.
+func (r *Registration) TransferScope(target OwnerScope, ownerUserID uuid.UUID) error {
+	if r.Lifecycle == Deleted {
+		return public.ErrNotFound()
+	}
+	if !target.Valid() {
+		return apperr.FieldError(public.CodeInvalidInput, "invalid target_scope", "target_scope", apperr.ViolationInvalidEnum, "target_scope must be user or tenant")
+	}
+	switch target {
+	case OwnerScopeUser:
+		if ownerUserID == uuid.Nil() {
+			return apperr.FieldError(public.CodeInvalidInput, "target_owner_user_id is required for user scope", "target_owner_user_id", apperr.ViolationRequired, "target_owner_user_id is required")
+		}
+	case OwnerScopeTenant:
+		if ownerUserID != uuid.Nil() {
+			return apperr.FieldError(public.CodeInvalidInput, "target_owner_user_id must be empty for tenant scope", "target_owner_user_id", apperr.ViolationNotAllowed, "target_owner_user_id is only allowed for user scope")
+		}
+	}
+	if r.OwnerScope == target && r.OwnerUserID == ownerUserID {
+		return nil
+	}
+	r.OwnerScope = target
+	r.OwnerUserID = ownerUserID
+	r.AccessRevision++
+	return nil
 }
 
 func validateWorkspaceName(raw string) (string, error) {

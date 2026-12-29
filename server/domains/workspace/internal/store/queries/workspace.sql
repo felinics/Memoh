@@ -1,6 +1,6 @@
 -- name: InsertWorkspace :one
-INSERT INTO public.ws_workspaces (id, tenant_id, name, registered_at)
-VALUES ($1, $2, $3, $4)
+INSERT INTO public.ws_workspaces (id, tenant_id, name, registered_at, owner_scope, owner_user_id)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING ws_workspaces.*;
 
 -- name: GetWorkspace :one
@@ -15,29 +15,117 @@ WHERE tenant_id = $1 AND id = $2 AND lifecycle <> 'deleted'
 FOR NO KEY UPDATE;
 
 -- name: ListWorkspacesFirst :many
-SELECT ws_workspaces.*
-FROM public.ws_workspaces
-WHERE tenant_id = $1 AND lifecycle <> 'deleted'
+(
+    SELECT u.id, u.tenant_id, u.name, u.registered_at, u.lifecycle, u.access_revision, u.owner_scope, u.owner_user_id
+    FROM public.ws_workspaces AS u
+    WHERE u.tenant_id = sqlc.arg(tenant_id)
+      AND u.owner_scope = 'user'
+      AND u.owner_user_id = sqlc.arg(owner_user_id)
+      AND u.lifecycle <> 'deleted'
+    ORDER BY u.id DESC
+    LIMIT sqlc.arg(page_limit)::int
+)
+UNION ALL
+(
+    SELECT t.id, t.tenant_id, t.name, t.registered_at, t.lifecycle, t.access_revision, t.owner_scope, t.owner_user_id
+    FROM public.ws_workspaces AS t
+    WHERE t.tenant_id = sqlc.arg(tenant_id)
+      AND t.owner_scope = 'tenant'
+      AND t.lifecycle <> 'deleted'
+    ORDER BY t.id DESC
+    LIMIT sqlc.arg(page_limit)::int
+)
 ORDER BY id DESC
 LIMIT sqlc.arg(page_limit)::int;
 
 -- name: ListWorkspacesDescSeek :many
-SELECT ws_workspaces.*
-FROM public.ws_workspaces
-WHERE tenant_id = $1 AND lifecycle <> 'deleted' AND id < $2
+(
+    SELECT u.id, u.tenant_id, u.name, u.registered_at, u.lifecycle, u.access_revision, u.owner_scope, u.owner_user_id
+    FROM public.ws_workspaces AS u
+    WHERE u.tenant_id = sqlc.arg(tenant_id)
+      AND u.owner_scope = 'user'
+      AND u.owner_user_id = sqlc.arg(owner_user_id)
+      AND u.lifecycle <> 'deleted'
+      AND u.id < sqlc.arg(cursor_id)
+    ORDER BY u.id DESC
+    LIMIT sqlc.arg(page_limit)::int
+)
+UNION ALL
+(
+    SELECT t.id, t.tenant_id, t.name, t.registered_at, t.lifecycle, t.access_revision, t.owner_scope, t.owner_user_id
+    FROM public.ws_workspaces AS t
+    WHERE t.tenant_id = sqlc.arg(tenant_id)
+      AND t.owner_scope = 'tenant'
+      AND t.lifecycle <> 'deleted'
+      AND t.id < sqlc.arg(cursor_id)
+    ORDER BY t.id DESC
+    LIMIT sqlc.arg(page_limit)::int
+)
 ORDER BY id DESC
 LIMIT sqlc.arg(page_limit)::int;
 
 -- name: ListWorkspacesAscSeek :many
-SELECT ws_workspaces.*
+(
+    SELECT u.id, u.tenant_id, u.name, u.registered_at, u.lifecycle, u.access_revision, u.owner_scope, u.owner_user_id
+    FROM public.ws_workspaces AS u
+    WHERE u.tenant_id = sqlc.arg(tenant_id)
+      AND u.owner_scope = 'user'
+      AND u.owner_user_id = sqlc.arg(owner_user_id)
+      AND u.lifecycle <> 'deleted'
+      AND u.id > sqlc.arg(cursor_id)
+    ORDER BY u.id ASC
+    LIMIT sqlc.arg(page_limit)::int
+)
+UNION ALL
+(
+    SELECT t.id, t.tenant_id, t.name, t.registered_at, t.lifecycle, t.access_revision, t.owner_scope, t.owner_user_id
+    FROM public.ws_workspaces AS t
+    WHERE t.tenant_id = sqlc.arg(tenant_id)
+      AND t.owner_scope = 'tenant'
+      AND t.lifecycle <> 'deleted'
+      AND t.id > sqlc.arg(cursor_id)
+    ORDER BY t.id ASC
+    LIMIT sqlc.arg(page_limit)::int
+)
+ORDER BY id ASC
+LIMIT sqlc.arg(page_limit)::int;
+
+-- name: ListTenantWorkspacesFirst :many
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id
 FROM public.ws_workspaces
-WHERE tenant_id = $1 AND lifecycle <> 'deleted' AND id > $2
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND owner_scope = 'tenant'
+  AND lifecycle <> 'deleted'
+ORDER BY id DESC
+LIMIT sqlc.arg(page_limit)::int;
+
+-- name: ListTenantWorkspacesDescSeek :many
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id
+FROM public.ws_workspaces
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND owner_scope = 'tenant'
+  AND lifecycle <> 'deleted'
+  AND id < sqlc.arg(cursor_id)
+ORDER BY id DESC
+LIMIT sqlc.arg(page_limit)::int;
+
+-- name: ListTenantWorkspacesAscSeek :many
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id
+FROM public.ws_workspaces
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND owner_scope = 'tenant'
+  AND lifecycle <> 'deleted'
+  AND id > sqlc.arg(cursor_id)
 ORDER BY id ASC
 LIMIT sqlc.arg(page_limit)::int;
 
 -- name: UpdateRegistration :one
 UPDATE public.ws_workspaces
-SET name = sqlc.arg(name), lifecycle = sqlc.arg(lifecycle), access_revision = sqlc.arg(access_revision)
+SET name = sqlc.arg(name),
+    lifecycle = sqlc.arg(lifecycle),
+    access_revision = sqlc.arg(access_revision),
+    owner_scope = sqlc.arg(owner_scope),
+    owner_user_id = sqlc.arg(owner_user_id)
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id) AND lifecycle <> 'deleted'
 RETURNING ws_workspaces.*;
 

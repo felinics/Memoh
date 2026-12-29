@@ -18,6 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -55,6 +56,8 @@ type Dependencies struct {
 	OnProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
 	Logger            *slog.Logger
 	Now               func() time.Time
+
+	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
 }
 
 // Service manages providers with tenant-isolated FORCE RLS transactions and AEAD secret encryption.
@@ -74,6 +77,8 @@ type Service struct {
 	now               func() time.Time
 	usageMu           sync.RWMutex
 	usageCache        map[usageCacheKey]cachedACPUsage
+
+	checkWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
 }
 
 type providerUpdate struct {
@@ -106,6 +111,8 @@ func New(opts Options, deps Dependencies) *Service {
 		logger:            logger,
 		now:               nowFn,
 		usageCache:        make(map[usageCacheKey]cachedACPUsage),
+
+		checkWorkspaceBinding: deps.CheckWorkspaceBinding,
 	}
 }
 
@@ -116,6 +123,9 @@ func (s *Service) CreateProvider(ctx context.Context, in llm.CreateProviderInput
 	}
 	rec, normCfg, normModels, err := s.buildCreateRecord(ctx, in)
 	if err != nil {
+		return llm.Provider{}, err
+	}
+	if err = s.checkEnvironment(ctx, normCfg); err != nil {
 		return llm.Provider{}, err
 	}
 	actorID := effectiveActorID(ctx, rec.OwnerUserID)
@@ -190,6 +200,12 @@ func (s *Service) ListProviders(ctx context.Context, params llm.ListProvidersPar
 		return llm.ProviderPage{}, err
 	}
 	items = s.enrichProvidersEnvironments(ctx, items)
+	// An ACP provider may remain shared after its workspace becomes private.
+	// Never return a stale environment ID, probe result or device name.
+	items = slices.DeleteFunc(items, func(p llm.Provider) bool {
+		cfg, ok := p.Config.(llm.ACPConfig)
+		return ok && cfg.EnvironmentOnline == nil && s.checkEnvironment(ctx, cfg) != nil
+	})
 	return llm.ProviderPage{
 		Items:         items,
 		NextPageToken: page.NextPageToken,
@@ -201,6 +217,9 @@ func (s *Service) ListProviders(ctx context.Context, params llm.ListProvidersPar
 // It returns the saved provider and whether its HTTP connection needs model discovery.
 func (s *Service) UpdateProvider(ctx context.Context, in llm.UpdateProviderInput) (llm.Provider, bool, error) {
 	if err := s.requireProviderAccess(ctx, in.TenantID, in.ProviderID, public.PermProvidersWrite); err != nil {
+		return llm.Provider{}, false, err
+	}
+	if _, err := s.getProvider(ctx, in.TenantID, in.ProviderID); err != nil {
 		return llm.Provider{}, false, err
 	}
 	return s.updateProvider(ctx, in, nil)
@@ -253,6 +272,9 @@ func (s *Service) DeleteProvider(ctx context.Context, tenantID uuid.UUID, provid
 func (s *Service) TransferProviderScope(ctx context.Context, in llm.TransferProviderScopeInput) (llm.TransferProviderScopeResult, error) {
 	actorID, err := s.validateTransferScopeInput(ctx, in)
 	if err != nil {
+		return llm.TransferProviderScopeResult{}, err
+	}
+	if _, err = s.getProvider(ctx, in.TenantID, in.ProviderID); err != nil {
 		return llm.TransferProviderScopeResult{}, err
 	}
 	var result llm.TransferProviderScopeResult
@@ -310,7 +332,14 @@ func (s *Service) getProvider(ctx context.Context, tenantID uuid.UUID, providerI
 	if err != nil {
 		return llm.Provider{}, err
 	}
-	return decodeProviderViewForCaller(ctx, view)
+	p, err := decodeProviderViewForCaller(ctx, view)
+	if err != nil {
+		return llm.Provider{}, err
+	}
+	if err = s.checkEnvironment(ctx, p.Config); err != nil {
+		return llm.Provider{}, err
+	}
+	return p, nil
 }
 
 func checkProviderVersion(updatedAt time.Time, expected *time.Time) error {

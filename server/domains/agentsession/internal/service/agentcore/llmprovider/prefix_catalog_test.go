@@ -83,7 +83,7 @@ func TestPrefixRendersCustomScriptsAndMultiWorkspaceCatalog(t *testing.T) {
 			t.Fatalf("missing expected marker %q in prompt:\n%s", marker, prompt)
 		}
 	}
-	// Verify prefix.Cache caches Catalog across requests within the same turn.
+	// Verify prefix.Cache refreshes Catalog across requests within the same turn.
 	var cache prefix.Cache
 	calls := 0
 	probe := func(_ context.Context, req public.BindingRequest) (public.WorkspaceCapabilities, error) {
@@ -96,8 +96,9 @@ func TestPrefixRendersCustomScriptsAndMultiWorkspaceCatalog(t *testing.T) {
 			CustomScripts: "pgsql",
 			CanStart:      true,
 		}
-		if req.IncludeContext {
-			caps.Catalog = view.Workspace.Catalog
+		caps.Catalog = view.Workspace.Catalog
+		if !req.IncludeContext {
+			caps.Catalog = &public.WorkspaceCatalog{Workspaces: view.Workspace.Catalog.Workspaces[:1]}
 		}
 		return caps, nil
 	}
@@ -106,8 +107,8 @@ func TestPrefixRendersCustomScriptsAndMultiWorkspaceCatalog(t *testing.T) {
 		t.Fatalf("first cache.Load failed: %+v, %v", first, err)
 	}
 	second, err := cache.Load(t.Context(), &view.Cwd, public.BindingRequest{}, probe)
-	if err != nil || second.Workspace.Catalog == nil || len(second.Workspace.Catalog.Workspaces) != 3 || calls != 2 {
-		t.Fatalf("second cache.Load did not reuse cached catalog: %+v, calls=%d, err=%v", second, calls, err)
+	if err != nil || second.Workspace.Catalog == nil || len(second.Workspace.Catalog.Workspaces) != 1 || calls != 2 {
+		t.Fatalf("second cache.Load retained an unauthorized catalog entry: %+v, calls=%d, err=%v", second, calls, err)
 	}
 }
 

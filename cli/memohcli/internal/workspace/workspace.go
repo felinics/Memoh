@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,8 +13,11 @@ import (
 )
 
 const (
-	flagName    = "name"
-	flagWorkdir = "workdir"
+	scopeUser    = "user"
+	unknownLabel = "unknown"
+	flagName     = "name"
+	flagWorkdir  = "workdir"
+	flagScope    = "scope"
 )
 
 type connectResult struct {
@@ -22,6 +26,7 @@ type connectResult struct {
 	Command      string `json:"command"`
 	ExpiresAt    string `json:"expires_at,omitempty"`
 	Name         string `json:"name,omitempty"`
+	OwnerScope   string `json:"owner_scope,omitempty"`
 }
 
 // NewCommand builds the environment command group (aliased as workspace).
@@ -43,22 +48,36 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 		Short:   "Manage connected team environments and workspaces",
 	}
 	cmd.Add(
-		clikit.Unary("list", "List connected workspaces in the active team", wsClient, workspacev1connect.WorkspaceServiceClient.ListWorkspaces, readOnlyAuth),
+		clikit.Unary("list", "List your private and team-shared workspaces", wsClient, workspacev1connect.WorkspaceServiceClient.ListWorkspaces, readOnlyAuth,
+			clikit.Render(func(inv *clikit.Invocation, res *workspacev1.ListWorkspacesResponse) error {
+				return inv.Print(clikit.Result{Data: res, View: workspaceListTable(res.GetItems())})
+			})),
 		clikit.Unary("get", "Show details of a workspace", wsClient, workspacev1connect.WorkspaceServiceClient.GetWorkspace, clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), readOnlyAuth),
 		connectCommand(rt),
 		clikit.Unary("rename", "Rename a workspace", wsClient, workspacev1connect.WorkspaceServiceClient.RenameWorkspace, clikit.OptionalArgs("workspace_id", "name"), clikit.Require("workspace_id", "name"), writeAuth),
 		clikit.Unary("enable", "Enable a disabled workspace", wsClient, workspacev1connect.WorkspaceServiceClient.EnableWorkspace, clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), writeAuth),
 		clikit.Unary("disable", "Disable a workspace", wsClient, workspacev1connect.WorkspaceServiceClient.DisableWorkspace, clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), writeAuth),
 		clikit.Unary("remove", "Delete a workspace", wsClient, workspacev1connect.WorkspaceServiceClient.DeleteWorkspace, clikit.Aliases("delete"), clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), destructiveAuth),
-		clikit.Unary("register", "Register a new workspace machine", wsClient, workspacev1connect.WorkspaceServiceClient.RegisterMachine, clikit.OptionalArgs("name"), clikit.Require("name"), writeAuth),
+		clikit.Unary("register", "Register a machine (private by default)", wsClient, workspacev1connect.WorkspaceServiceClient.RegisterMachine, clikit.OptionalArgs("name"), clikit.Require("name"), writeAuth,
+			clikit.Hide("owner_scope"), clikit.ExtraFlagSpecs(scopeFlag()),
+			clikit.Prepare(func(_ context.Context, inv *clikit.Invocation, req *workspacev1.RegisterMachineRequest) error {
+				scope, err := parseOwnerScopeFlag(inv.String(flagScope))
+				req.OwnerScope = scope
+				return err
+			})),
+		clikit.Unary("transfer-scope", "Change ownership to user (yourself) or tenant (shared)", wsClient, workspacev1connect.WorkspaceServiceClient.TransferWorkspaceScope, clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id", "target_scope"), writeAuth),
 	)
 	return cmd
+}
+
+func scopeFlag() clikit.FlagSpec {
+	return clikit.FlagSpec{Name: flagScope, Type: clikit.FlagString, Default: scopeUser, Description: "Ownership: user (private) or tenant (shared; requires admin)"}
 }
 
 func connectCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "connect",
-		Short: "Issue a one-line command to connect a new device",
+		Short: "Issue a one-line command to connect a new device (private by default)",
 		Long: "Issues a short-lived single-use enrollment token for the active team and prints\n" +
 			"a ready-to-run single-line memoh daemon connect command.\n\n" +
 			"Run the printed command on the target machine to register the workspace,\n" +
@@ -66,11 +85,13 @@ func connectCommand(rt *runtime.Runtime) *clikit.Command {
 		Flags: []clikit.FlagSpec{
 			{Name: flagName, Type: clikit.FlagString, Description: "Optional display name for the connected device"},
 			{Name: flagWorkdir, Type: clikit.FlagString, Description: "Optional initial working directory on the target machine"},
+			scopeFlag(),
 		},
 		Examples: []string{
 			runtime.AppName + " environment connect",
 			runtime.AppName + " workspace connect",
-			runtime.AppName + " environment connect --name my-laptop --workdir /path/to/repo",
+			runtime.AppName + " environment connect --name my-laptop --workdir /path/to/repo --scope user",
+			runtime.AppName + " environment connect --name build-box --scope tenant",
 			runtime.AppName + " environment connect --json",
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
@@ -81,6 +102,10 @@ func connectCommand(rt *runtime.Runtime) *clikit.Command {
 }
 
 func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	scope, err := parseOwnerScopeFlag(inv.String(flagScope))
+	if err != nil {
+		return err
+	}
 	rpc, err := rt.RPC(ctx, inv, true)
 	if err != nil {
 		return err
@@ -98,6 +123,7 @@ func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation
 		Name:         strings.TrimSpace(inv.String(flagName)),
 		Workdir:      strings.TrimSpace(inv.String(flagWorkdir)),
 		ServerOrigin: serverOrigin,
+		OwnerScope:   scope,
 	})
 	if err != nil {
 		return err
@@ -113,7 +139,80 @@ func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation
 			Command:      resp.GetCommand(),
 			ExpiresAt:    expiresAt,
 			Name:         resp.GetName(),
+			OwnerScope:   formatOwnerScope(resp.GetOwnerScope()),
 		},
 		View: clikit.Message(resp.GetCommand()),
 	})
+}
+
+func parseOwnerScopeFlag(raw string) (workspacev1.WorkspaceOwnerScope, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case scopeUser:
+		return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER, nil
+	case "tenant":
+		return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT, nil
+	}
+	return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED, clikit.Usagef("invalid scope %q: must be user or tenant", raw)
+}
+
+func formatOwnerScope(scope workspacev1.WorkspaceOwnerScope) string {
+	switch scope {
+	case workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER:
+		return scopeUser
+	case workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT:
+		return "tenant"
+	default:
+		return unknownLabel
+	}
+}
+
+func formatLifecycle(lc workspacev1.WorkspaceLifecycle) string {
+	switch lc {
+	case workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED:
+		return "registered"
+	case workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_DISABLED:
+		return "disabled"
+	case workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_DELETED:
+		return "deleted"
+	default:
+		return unknownLabel
+	}
+}
+
+func formatAvailability(env *workspacev1.Environment) string {
+	if env == nil {
+		return unknownLabel
+	}
+	switch env.GetAvailability() {
+	case workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE:
+		return "online"
+	case workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE:
+		return "offline"
+	default:
+		return unknownLabel
+	}
+}
+
+func workspaceListTable(items []*workspacev1.Workspace) any {
+	if len(items) == 0 {
+		return clikit.Message("No workspaces found.")
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		owner := formatOwnerScope(item.GetOwnerScope())
+		if item.GetOwnerScope() == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER && item.GetOwnerUserId() != "" {
+			owner = fmt.Sprintf("user (%s)", item.GetOwnerUserId())
+		}
+		rows = append(rows, []string{
+			item.GetId(),
+			item.GetName(),
+			owner,
+			formatLifecycle(item.GetLifecycle()),
+			formatAvailability(item.GetEnvironment()),
+		})
+	}
+	return &clikit.Table{
+		Columns: []string{"ID", "NAME", "OWNER", "LIFECYCLE", "STATUS"},
+		Rows:    rows,
+	}
 }

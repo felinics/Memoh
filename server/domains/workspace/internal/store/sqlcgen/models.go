@@ -17,6 +17,8 @@ type WsWorkspace struct {
 	RegisteredAt   time.Time
 	Lifecycle      string
 	AccessRevision int64
+	OwnerScope     string
+	OwnerUserID    *uuid.UUID
 }
 
 type WsWorkspacePairing struct {
@@ -31,6 +33,7 @@ type WsWorkspacePairing struct {
 	ResolvedAt  *time.Time
 	Status      string
 	WorkspaceID *uuid.UUID
+	OwnerScope  string
 }
 
 type WsWorkspaceScript struct {

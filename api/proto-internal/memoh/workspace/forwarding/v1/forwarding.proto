@@ -39,6 +39,7 @@ message Access {
   int64 revision = 3;
   string member_id = 7;
   bool session = 8;
+  bool personal_token = 9;
 }
 
 // Spawn is sealed separately from all other operations. Local CLI bindings

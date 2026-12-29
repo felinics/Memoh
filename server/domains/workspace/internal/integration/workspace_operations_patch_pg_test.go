@@ -145,8 +145,20 @@ func TestWorkspaceOperationWorkerCapabilities(t *testing.T) {
 	binding := workerBinding{request: req, actor: f.memberID}
 	authority.publish(binding)
 	operations := clientops.New(caller, client, &authority)
+	hidden, err := f.svc.RegisterMachine(tenantMember(t.Context(), tenant), registry.RegisterMachineInput{TenantID: tenant, Name: "other private device"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCatalog := func(got *sessionpub.WorkspaceCapabilities) {
+		t.Helper()
+		if got.Catalog == nil || len(got.Catalog.Workspaces) != 1 || got.Catalog.Workspaces[0].ID != id.String() || got.Catalog.Workspaces[0].ID == hidden.ID.String() {
+			t.Fatalf("unexpected catalog: %+v", got.Catalog)
+		}
+		got.Catalog = nil
+	}
 	want := sessionpub.WorkspaceCapabilities{CLI: true, CanStart: true, CanInspect: true, CanReadOutput: true, CanStop: true, CanWriteStdin: true, CanPatch: true}
 	got, err := operations.WorkspaceCapabilities(t.Context(), req)
+	checkCatalog(&got)
 	want.Name, want.Shell, want.Directory, want.Source = ws.Name, "/bin/sh", ".", got.Source
 	if err != nil || got != want || got.Source == "" || peer.calls != 1 {
 		t.Fatalf("capabilities %+v, want %+v after one probe, got %d: %v", got, want, peer.calls, err)
@@ -154,7 +166,9 @@ func TestWorkspaceOperationWorkerCapabilities(t *testing.T) {
 	operations.ManagedAsksEnabled = true
 	for _, permitted := range []bool{true, false} {
 		want.CanAsk = permitted
-		if got, err = operations.WorkspaceCapabilities(t.Context(), req); err != nil || got != want {
+		got, err = operations.WorkspaceCapabilities(t.Context(), req)
+		checkCatalog(&got)
+		if err != nil || got != want {
 			t.Fatalf("ask offer did not follow the original member's permission: %+v, %v", got, err)
 		}
 		members.chat = iampub.TenantActor{}

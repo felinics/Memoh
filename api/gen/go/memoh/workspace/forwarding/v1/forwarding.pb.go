@@ -173,6 +173,7 @@ type Access struct {
 	Revision      int64                  `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
 	MemberId      string                 `protobuf:"bytes,7,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`
 	Session       bool                   `protobuf:"varint,8,opt,name=session,proto3" json:"session,omitempty"`
+	PersonalToken bool                   `protobuf:"varint,9,opt,name=personal_token,json=personalToken,proto3" json:"personal_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -238,6 +239,13 @@ func (x *Access) GetMemberId() string {
 func (x *Access) GetSession() bool {
 	if x != nil {
 		return x.Session
+	}
+	return false
+}
+
+func (x *Access) GetPersonalToken() bool {
+	if x != nil {
+		return x.PersonalToken
 	}
 	return false
 }
@@ -967,14 +975,15 @@ const file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc = "" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x1e\n" +
 	"\n" +
 	"ciphertext\x18\x03 \x01(\tR\n" +
-	"ciphertext\"\xa3\x01\n" +
+	"ciphertext\"\xca\x01\n" +
 	"\x06Access\x12!\n" +
 	"\fprincipal_id\x18\x01 \x01(\tR\vprincipalId\x12\x1d\n" +
 	"\n" +
 	"actor_type\x18\x02 \x01(\tR\tactorType\x12\x1a\n" +
 	"\brevision\x18\x03 \x01(\x03R\brevision\x12\x1b\n" +
 	"\tmember_id\x18\a \x01(\tR\bmemberId\x12\x18\n" +
-	"\asession\x18\b \x01(\bR\asessionJ\x04\b\x04\x10\a\"\xf4\x02\n" +
+	"\asession\x18\b \x01(\bR\asession\x12%\n" +
+	"\x0epersonal_token\x18\t \x01(\bR\rpersonalTokenJ\x04\b\x04\x10\a\"\xf4\x02\n" +
 	"\x05Spawn\x12=\n" +
 	"\x06access\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.AccessR\x06access\x126\n" +
 	"\x04spec\x18\x02 \x01(\v2\".memoh.workspace.link.v1.SpawnSpecR\x04spec\x12S\n" +

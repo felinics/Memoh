@@ -36,7 +36,7 @@ func TestOneLineConnectTokenFullLifecyclePG(t *testing.T) {
 	env.pairings.SetConnectOptions(env.pools.App, "http://localhost:18080")
 
 	memberCtx := authctx.WithContext(ctx, authctxtest.Customer(memberID, tenantID, public.PermUse))
-	issued, err := env.pairings.CreateConnectToken(memberCtx, tenantID, "Mac Studio", "/work/app", "http://localhost:3029")
+	issued, err := env.pairings.CreateConnectToken(memberCtx, tenantID, "Mac Studio", "/work/app", "http://localhost:3029", "")
 	if err != nil {
 		t.Fatalf("CreateConnectToken: %v", err)
 	}

@@ -287,7 +287,8 @@ func (s *linkServer) Member(ctx context.Context) context.Context {
 func (s *linkServer) NewWorkspace(t *testing.T) linkWorkspace {
 	t.Helper()
 	workspace, err := s.API.RegisterMachine(s.Member(t.Context()), registry.RegisterMachineInput{
-		TenantID: s.TenantID, Name: "builder",
+		OwnerScope: "tenant",
+		TenantID:   s.TenantID, Name: "builder",
 	})
 	if err != nil {
 		t.Fatalf("RegisterMachine: %v", err)

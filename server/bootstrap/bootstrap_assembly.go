@@ -316,12 +316,12 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 	if workspaceMod != nil {
 		sessionDeps.ACPBridge = workspaceMod
 		sessionDeps.ACPEnvDirectory = workspaceMod
+		sessionDeps.CheckWorkspaceBinding = workspaceMod.CheckWorkspaceBinding
 	}
 	if deps.AgentWakeup != nil {
 		sessionDeps.WakeupConfig = *deps.AgentWakeup
 	}
 	if cfgs.role != app.RoleClientConnector && !deps.DisableAgentWakeup && deps.Pool != nil && deps.Redis.Enabled() {
-		sessionDeps.CheckWorkspaceBinding = workspaceMod.CheckWorkspaceBinding
 		sessionDeps.CheckMemberWorkspaceBinding = workspaceMod.CheckMemberWorkspaceBinding
 	}
 	mod, err := assembleAgentSession(cfgs.llmRequests, sessionDeps, nil, deps.DisableAgentWakeup)

@@ -1,10 +1,11 @@
 import {
   ConnectTokenStatus,
   parseApiError,
+  WorkspaceOwnerScope,
   type CreateConnectTokenResponse,
   type GetConnectStatusResponse,
 } from '@memoh/api-sdk';
-import { Badge, Button, CopyButton, Dialog, DialogBody, DialogFooter, FieldStack, Input } from '@memoh/ui';
+import { Badge, Button, CopyButton, Dialog, DialogBody, DialogFooter, FieldStack, Input, Select } from '@memoh/ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
@@ -18,6 +19,7 @@ const CONNECT_STATUS_POLL_MS = 2_000;
 type ConnectDeviceDialogProps = {
   open: boolean;
   identity: SessionIdentity;
+  canManageTenant?: boolean;
   disabled: boolean;
   onOpenChange: (open: boolean) => void;
   onApproved: () => void;
@@ -47,6 +49,7 @@ export function ConnectDeviceDialog({ open, ...rest }: ConnectDeviceDialogProps)
 
 function ConnectDeviceDialogOpen({
   identity,
+  canManageTenant = false,
   disabled,
   onOpenChange,
   onApproved,
@@ -60,6 +63,7 @@ function ConnectDeviceDialogOpen({
 
   const [workspaceName, setWorkspaceName] = useState('');
   const [workdir, setWorkdir] = useState('');
+  const [ownerScope, setOwnerScope] = useState<'user' | 'tenant'>('user');
   const [issued, setIssued] = useState<CreateConnectTokenResponse | null>(null);
   const [status, setStatus] = useState<GetConnectStatusResponse | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -81,11 +85,12 @@ function ConnectDeviceDialogOpen({
     };
   }, []);
 
-  async function generateCommand(requestedName: string, requestedWorkdir: string) {
+  async function generateCommand(requestedName: string, requestedWorkdir: string, requestedScope: 'user' | 'tenant') {
     if (disabled || !isCurrent(identity)) return;
     const checkedName = validateOptionalWorkspaceName(requestedName);
     const checkedWorkdir = validateOptionalWorkdir(requestedWorkdir);
     if (checkedName.invalid || checkedWorkdir.invalid) return;
+    const effectiveScope = canManageTenant && requestedScope === 'tenant' ? 'tenant' : 'user';
 
     abortInFlight();
     const controller = new AbortController();
@@ -100,6 +105,7 @@ function ConnectDeviceDialogOpen({
           name: checkedName.value,
           workdir: checkedWorkdir.value,
           serverOrigin,
+          ownerScope: effectiveScope === 'tenant' ? WorkspaceOwnerScope.TENANT : WorkspaceOwnerScope.USER,
         },
         options(identity, controller.signal),
       );
@@ -126,7 +132,7 @@ function ConnectDeviceDialogOpen({
 
   useEffect(() => {
     if (disabled) return;
-    void generateCommand('', '');
+    void generateCommand('', '', 'user');
   }, [disabled, identity.tenantId, identity.userId]);
 
   const activeEnrollmentId = issued?.enrollmentId ?? '';
@@ -202,7 +208,7 @@ function ConnectDeviceDialogOpen({
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            void generateCommand(workspaceName, workdir);
+            void generateCommand(workspaceName, workdir, ownerScope);
           }}
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -241,6 +247,40 @@ function ConnectDeviceDialogOpen({
             </FieldStack>
           </div>
 
+          <FieldStack
+            label={m.workspace_scope_label()}
+            htmlFor="workspace-connect-scope"
+            hint={
+              canManageTenant && ownerScope === 'tenant'
+                ? m.workspace_scope_tenant_hint()
+                : m.workspace_scope_user_hint()
+            }
+          >
+            {canManageTenant ? (
+              <Select
+                id="workspace-connect-scope"
+                variant="field"
+                aria-label={m.workspace_scope_label()}
+                disabled={disabled || generating}
+                value={ownerScope}
+                onValueChange={(next: 'user' | 'tenant') => {
+                  setIssued(null);
+                  setStatus(null);
+                  setOwnerScope(next);
+                  void generateCommand(workspaceName, workdir, next);
+                }}
+                options={[
+                  { value: 'user', label: m.workspace_scope_user_option() },
+                  { value: 'tenant', label: m.workspace_scope_tenant_option() },
+                ]}
+              />
+            ) : (
+              <div className="flex items-center gap-2 pt-1">
+                <Badge tone="surface">{m.workspace_scope_user_option()}</Badge>
+              </div>
+            )}
+          </FieldStack>
+
           <div className="flex justify-end">
             <Button type="submit" size="sm" variant="primary" loading={generating} disabled={!canGenerate}>
               {issued ? m.workspace_connect_regenerate() : m.workspace_connect_generate()}
@@ -248,7 +288,7 @@ function ConnectDeviceDialogOpen({
           </div>
         </form>
 
-        {issued && (
+        {issued && (canManageTenant || issued.ownerScope !== WorkspaceOwnerScope.TENANT) && (
           <section className="space-y-3 border-t border-line pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-[13px] font-medium text-ink">{m.workspace_connect_command_label()}</h4>

@@ -33,7 +33,7 @@ func (q *Queries) CountActiveEnrollments(ctx context.Context, db DBTX, arg Count
 }
 
 const findEnrollmentByDigest = `-- name: FindEnrollmentByDigest :one
-SELECT id, tenant_id, token_prefix, environment, display_name, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
+SELECT id, tenant_id, token_prefix, environment, display_name, owner_scope, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
 FROM public.ws_workspace_enrollments
 WHERE token_sha256 = $1
 `
@@ -44,6 +44,7 @@ type FindEnrollmentByDigestRow struct {
 	TokenPrefix      string
 	Environment      string
 	DisplayName      string
+	OwnerScope       string
 	CreatedByActorID uuid.UUID
 	CreatedAt        time.Time
 	ExpiresAt        time.Time
@@ -60,6 +61,7 @@ func (q *Queries) FindEnrollmentByDigest(ctx context.Context, db DBTX, tokenSha2
 		&i.TokenPrefix,
 		&i.Environment,
 		&i.DisplayName,
+		&i.OwnerScope,
 		&i.CreatedByActorID,
 		&i.CreatedAt,
 		&i.ExpiresAt,
@@ -70,7 +72,7 @@ func (q *Queries) FindEnrollmentByDigest(ctx context.Context, db DBTX, tokenSha2
 }
 
 const getEnrollmentByID = `-- name: GetEnrollmentByID :one
-SELECT e.id, e.tenant_id, e.token_prefix, e.environment, e.display_name, e.created_by_actor_id, e.created_at,
+SELECT e.id, e.tenant_id, e.token_prefix, e.environment, e.display_name, e.owner_scope, e.created_by_actor_id, e.created_at,
        e.expires_at, e.redeemed_at, e.workspace_id,
        COALESCE(w.name, '')::text AS workspace_name
 FROM public.ws_workspace_enrollments AS e
@@ -90,6 +92,7 @@ type GetEnrollmentByIDRow struct {
 	TokenPrefix      string
 	Environment      string
 	DisplayName      string
+	OwnerScope       string
 	CreatedByActorID uuid.UUID
 	CreatedAt        time.Time
 	ExpiresAt        time.Time
@@ -107,6 +110,7 @@ func (q *Queries) GetEnrollmentByID(ctx context.Context, db DBTX, arg GetEnrollm
 		&i.TokenPrefix,
 		&i.Environment,
 		&i.DisplayName,
+		&i.OwnerScope,
 		&i.CreatedByActorID,
 		&i.CreatedAt,
 		&i.ExpiresAt,
@@ -130,10 +134,10 @@ func (q *Queries) GetEnrollmentDBClock(ctx context.Context, db DBTX) (time.Time,
 
 const insertEnrollment = `-- name: InsertEnrollment :one
 INSERT INTO public.ws_workspace_enrollments (
-    id, tenant_id, token_sha256, token_prefix, environment, display_name, created_by_actor_id, created_at, expires_at
+    id, tenant_id, token_sha256, token_prefix, environment, display_name, owner_scope, created_by_actor_id, created_at, expires_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, tenant_id, token_prefix, environment, display_name, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING id, tenant_id, token_prefix, environment, display_name, owner_scope, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
 `
 
 type InsertEnrollmentParams struct {
@@ -143,6 +147,7 @@ type InsertEnrollmentParams struct {
 	TokenPrefix      string
 	Environment      string
 	DisplayName      string
+	OwnerScope       string
 	CreatedByActorID uuid.UUID
 	CreatedAt        time.Time
 	ExpiresAt        time.Time
@@ -154,6 +159,7 @@ type InsertEnrollmentRow struct {
 	TokenPrefix      string
 	Environment      string
 	DisplayName      string
+	OwnerScope       string
 	CreatedByActorID uuid.UUID
 	CreatedAt        time.Time
 	ExpiresAt        time.Time
@@ -169,6 +175,7 @@ func (q *Queries) InsertEnrollment(ctx context.Context, db DBTX, arg InsertEnrol
 		arg.TokenPrefix,
 		arg.Environment,
 		arg.DisplayName,
+		arg.OwnerScope,
 		arg.CreatedByActorID,
 		arg.CreatedAt,
 		arg.ExpiresAt,
@@ -180,6 +187,7 @@ func (q *Queries) InsertEnrollment(ctx context.Context, db DBTX, arg InsertEnrol
 		&i.TokenPrefix,
 		&i.Environment,
 		&i.DisplayName,
+		&i.OwnerScope,
 		&i.CreatedByActorID,
 		&i.CreatedAt,
 		&i.ExpiresAt,
@@ -190,7 +198,7 @@ func (q *Queries) InsertEnrollment(ctx context.Context, db DBTX, arg InsertEnrol
 }
 
 const lockEnrollmentForRedeem = `-- name: LockEnrollmentForRedeem :one
-SELECT id, tenant_id, token_prefix, environment, display_name, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
+SELECT id, tenant_id, token_prefix, environment, display_name, owner_scope, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
 FROM public.ws_workspace_enrollments
 WHERE tenant_id = $1 AND id = $2
 FOR UPDATE
@@ -207,6 +215,7 @@ type LockEnrollmentForRedeemRow struct {
 	TokenPrefix      string
 	Environment      string
 	DisplayName      string
+	OwnerScope       string
 	CreatedByActorID uuid.UUID
 	CreatedAt        time.Time
 	ExpiresAt        time.Time
@@ -223,6 +232,7 @@ func (q *Queries) LockEnrollmentForRedeem(ctx context.Context, db DBTX, arg Lock
 		&i.TokenPrefix,
 		&i.Environment,
 		&i.DisplayName,
+		&i.OwnerScope,
 		&i.CreatedByActorID,
 		&i.CreatedAt,
 		&i.ExpiresAt,
@@ -292,7 +302,7 @@ WHERE e.tenant_id = $2
   AND e.id = $3
   AND e.redeemed_at IS NULL
   AND e.expires_at > db_clock.now
-RETURNING e.id, e.tenant_id, e.token_prefix, e.environment, e.display_name, e.created_by_actor_id, e.created_at, e.expires_at, e.redeemed_at, e.workspace_id
+RETURNING e.id, e.tenant_id, e.token_prefix, e.environment, e.display_name, e.owner_scope, e.created_by_actor_id, e.created_at, e.expires_at, e.redeemed_at, e.workspace_id
 `
 
 type RedeemEnrollmentParams struct {
@@ -307,6 +317,7 @@ type RedeemEnrollmentRow struct {
 	TokenPrefix      string
 	Environment      string
 	DisplayName      string
+	OwnerScope       string
 	CreatedByActorID uuid.UUID
 	CreatedAt        time.Time
 	ExpiresAt        time.Time
@@ -323,6 +334,7 @@ func (q *Queries) RedeemEnrollment(ctx context.Context, db DBTX, arg RedeemEnrol
 		&i.TokenPrefix,
 		&i.Environment,
 		&i.DisplayName,
+		&i.OwnerScope,
 		&i.CreatedByActorID,
 		&i.CreatedAt,
 		&i.ExpiresAt,

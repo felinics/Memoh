@@ -84,7 +84,7 @@ func TestWorkspaceConnectIssuesOneLineCommand(t *testing.T) {
 	if svc.lastAuth != "Bearer mc_pat_test_token" || svc.lastTenant != tenantID {
 		t.Fatalf("headers auth=%q tenant=%q", svc.lastAuth, svc.lastTenant)
 	}
-	if svc.lastReq == nil || svc.lastReq.GetName() != "my-laptop" || svc.lastReq.GetWorkdir() != "/work/repo" || svc.lastReq.GetServerOrigin() != srv.URL {
+	if svc.lastReq == nil || svc.lastReq.GetOwnerScope() != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER || svc.lastReq.GetName() != "my-laptop" || svc.lastReq.GetWorkdir() != "/work/repo" || svc.lastReq.GetServerOrigin() != srv.URL {
 		t.Fatalf("unexpected request: %+v", svc.lastReq)
 	}
 
@@ -95,8 +95,11 @@ func TestWorkspaceConnectIssuesOneLineCommand(t *testing.T) {
 		"--server", srv.URL,
 		"--team", tenantID,
 		"--token", "mc_pat_test_token",
-		"--json",
+		"--scope", "tenant", "--json",
 	})
+	if svc.lastReq.GetOwnerScope() != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT {
+		t.Fatal("missing tenant scope")
+	}
 	if code != clikit.ExitOK {
 		t.Fatalf("json exit=%d stderr=%q", code, stderr.String())
 	}

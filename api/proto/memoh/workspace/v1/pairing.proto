@@ -4,6 +4,7 @@ package memoh.workspace.v1;
 
 import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
+import "memoh/workspace/v1/types.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
 
@@ -25,6 +26,7 @@ message WorkspacePairing {
   google.protobuf.Timestamp expires_at = 3;
   // Populated only when status is PAIRING_STATUS_APPROVED.
   string workspace_id = 4;
+  WorkspaceOwnerScope owner_scope = 5;
 }
 
 message StartPairingRequest {
@@ -32,6 +34,7 @@ message StartPairingRequest {
   string tenant_id = 1;
   // Raw SHA-256 digest of the device-generated 32-byte proof.
   bytes proof_sha256 = 2;
+  WorkspaceOwnerScope owner_scope = 3;
 }
 
 message StartPairingResponse {
@@ -85,6 +88,8 @@ message ApprovePairingRequest {
   string user_code = 1;
   string pairing_id = 2;
   string name = 3;
+  // Target ownership scope. Defaults to WORKSPACE_OWNER_SCOPE_USER when unspecified.
+  WorkspaceOwnerScope owner_scope = 4;
 }
 
 message ApprovePairingResponse {
@@ -117,6 +122,8 @@ message CreateConnectTokenRequest {
   string workdir = 2;
   // Optional server origin override (http:// or https://). Defaults to the backend's configured public base URL.
   string server_origin = 3;
+  // Target ownership scope. Defaults to WORKSPACE_OWNER_SCOPE_USER when unspecified.
+  WorkspaceOwnerScope owner_scope = 4;
 }
 
 // CreateConnectTokenResponse returns the one-time connect command and enrollment metadata.
@@ -132,6 +139,7 @@ message CreateConnectTokenResponse {
   google.protobuf.Timestamp expires_at = 5;
   // Optional display name bound at issuance.
   string name = 6;
+  WorkspaceOwnerScope owner_scope = 7;
 }
 
 // GetConnectStatusRequest queries the status of a previously issued enrollment token.
@@ -147,6 +155,7 @@ message GetConnectStatusResponse {
   // Populated when status is CONNECT_TOKEN_STATUS_REDEEMED.
   string workspace_id = 4;
   string workspace_name = 5;
+  WorkspaceOwnerScope owner_scope = 6;
 }
 
 // RedeemConnectTokenRequest exchanges a one-time enrollment token for a workspace and machine credential.
@@ -155,6 +164,8 @@ message RedeemConnectTokenRequest {
   string token = 1;
   // Optional display name or hostname used when no name was preset at issuance.
   string name = 2;
+  // Assertion only; the anonymous device cannot override the token scope.
+  WorkspaceOwnerScope owner_scope = 3;
 }
 
 // RedeemConnectTokenResponse returns the newly registered workspace and one-time machine credential.
@@ -164,6 +175,7 @@ message RedeemConnectTokenResponse {
   string tenant_id = 3;
   // Machine credential token (mc_wk_<env>_...) returned once to the daemon.
   string credential_token = 4;
+  WorkspaceOwnerScope owner_scope = 5;
 }
 
 // WorkspacePairingService coordinates one-time, device-initiated workspace enrollment.

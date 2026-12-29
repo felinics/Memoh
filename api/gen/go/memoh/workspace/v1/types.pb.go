@@ -127,6 +127,56 @@ func (EnvironmentAvailability) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_workspace_v1_types_proto_rawDescGZIP(), []int{1}
 }
 
+// WorkspaceOwnerScope identifies whether a workspace is private to one user or shared across a tenant.
+type WorkspaceOwnerScope int32
+
+const (
+	WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED WorkspaceOwnerScope = 0
+	WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER        WorkspaceOwnerScope = 1
+	WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT      WorkspaceOwnerScope = 2
+)
+
+// Enum value maps for WorkspaceOwnerScope.
+var (
+	WorkspaceOwnerScope_name = map[int32]string{
+		0: "WORKSPACE_OWNER_SCOPE_UNSPECIFIED",
+		1: "WORKSPACE_OWNER_SCOPE_USER",
+		2: "WORKSPACE_OWNER_SCOPE_TENANT",
+	}
+	WorkspaceOwnerScope_value = map[string]int32{
+		"WORKSPACE_OWNER_SCOPE_UNSPECIFIED": 0,
+		"WORKSPACE_OWNER_SCOPE_USER":        1,
+		"WORKSPACE_OWNER_SCOPE_TENANT":      2,
+	}
+)
+
+func (x WorkspaceOwnerScope) Enum() *WorkspaceOwnerScope {
+	p := new(WorkspaceOwnerScope)
+	*p = x
+	return p
+}
+
+func (x WorkspaceOwnerScope) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WorkspaceOwnerScope) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_workspace_v1_types_proto_enumTypes[2].Descriptor()
+}
+
+func (WorkspaceOwnerScope) Type() protoreflect.EnumType {
+	return &file_memoh_workspace_v1_types_proto_enumTypes[2]
+}
+
+func (x WorkspaceOwnerScope) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WorkspaceOwnerScope.Descriptor instead.
+func (WorkspaceOwnerScope) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_types_proto_rawDescGZIP(), []int{2}
+}
+
 var File_memoh_workspace_v1_types_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_v1_types_proto_rawDesc = "" +
@@ -141,7 +191,11 @@ const file_memoh_workspace_v1_types_proto_rawDesc = "" +
 	"$ENVIRONMENT_AVAILABILITY_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fENVIRONMENT_AVAILABILITY_ONLINE\x10\x01\x12$\n" +
 	" ENVIRONMENT_AVAILABILITY_OFFLINE\x10\x02\x12$\n" +
-	" ENVIRONMENT_AVAILABILITY_UNKNOWN\x10\x03BHZFgithub.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1b\x06proto3"
+	" ENVIRONMENT_AVAILABILITY_UNKNOWN\x10\x03*~\n" +
+	"\x13WorkspaceOwnerScope\x12%\n" +
+	"!WORKSPACE_OWNER_SCOPE_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aWORKSPACE_OWNER_SCOPE_USER\x10\x01\x12 \n" +
+	"\x1cWORKSPACE_OWNER_SCOPE_TENANT\x10\x02BHZFgithub.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1b\x06proto3"
 
 var (
 	file_memoh_workspace_v1_types_proto_rawDescOnce sync.Once
@@ -155,10 +209,11 @@ func file_memoh_workspace_v1_types_proto_rawDescGZIP() []byte {
 	return file_memoh_workspace_v1_types_proto_rawDescData
 }
 
-var file_memoh_workspace_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_memoh_workspace_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_memoh_workspace_v1_types_proto_goTypes = []any{
 	(WorkspaceLifecycle)(0),      // 0: memoh.workspace.v1.WorkspaceLifecycle
 	(EnvironmentAvailability)(0), // 1: memoh.workspace.v1.EnvironmentAvailability
+	(WorkspaceOwnerScope)(0),     // 2: memoh.workspace.v1.WorkspaceOwnerScope
 }
 var file_memoh_workspace_v1_types_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -178,7 +233,7 @@ func file_memoh_workspace_v1_types_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_v1_types_proto_rawDesc), len(file_memoh_workspace_v1_types_proto_rawDesc)),
-			NumEnums:      2,
+			NumEnums:      3,
 			NumMessages:   0,
 			NumExtensions: 0,
 			NumServices:   0,

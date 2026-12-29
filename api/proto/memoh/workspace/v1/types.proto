@@ -19,3 +19,10 @@ enum EnvironmentAvailability {
   ENVIRONMENT_AVAILABILITY_OFFLINE = 2;
   ENVIRONMENT_AVAILABILITY_UNKNOWN = 3;
 }
+
+// WorkspaceOwnerScope identifies whether a workspace is private to one user or shared across a tenant.
+enum WorkspaceOwnerScope {
+  WORKSPACE_OWNER_SCOPE_UNSPECIFIED = 0;
+  WORKSPACE_OWNER_SCOPE_USER = 1;
+  WORKSPACE_OWNER_SCOPE_TENANT = 2;
+}

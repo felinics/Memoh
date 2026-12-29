@@ -85,7 +85,7 @@ func TestWorkspaceMembersShareUserMachine(t *testing.T) {
 	tenant := uuid.NewV7()
 	creator, member := tenantMember(t.Context(), tenant), tenantMember(t.Context(), tenant)
 	f.svc.registryService = registry.New(registry.Dependencies{Base: f.svc.registryService.Base, Credentials: f.svc.credentialService, CursorSealer: catalogSealer(t, f)})
-	machine, err := f.svc.RegisterMachine(creator, registry.RegisterMachineInput{TenantID: tenant, Name: "machine"})
+	machine, err := f.svc.RegisterMachine(creator, registry.RegisterMachineInput{OwnerScope: "tenant", TenantID: tenant, Name: "machine"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestWorkspaceAndExecutionPersistenceOnPostgres(t *testing.T) {
 	pools := workspaceCluster.NewDatabase(t).OpenRolePools(t)
 	st := store.New()
 	tenantID, otherTenant := uuid.NewV7(), uuid.NewV7()
-	workspace := domain.Registration{ID: public.NewWorkspaceID(), TenantID: tenantID, Name: "builder", CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
+	workspace := domain.Registration{OwnerScope: domain.OwnerScopeTenant, ID: public.NewWorkspaceID(), TenantID: tenantID, Name: "builder", CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	credential := domain.WorkspaceCredential{
 		ID: domain.NewCredentialID(), TenantID: tenantID, WorkspaceID: workspace.ID,
 		TokenPrefix: "mc_wk_test", Environment: iampub.EnvTest, CreatedBy: uuid.NewV7(), CreatedAt: workspace.CreatedAt,
@@ -225,10 +225,10 @@ func TestWorkspacePageSeeksUseOrderedIndexes(t *testing.T) {
 		}
 		// Interleave four tenants in UUID order. With just one tenant a primary
 		// key scan can satisfy the page without seeking to the tenant's range.
-		tag, err := tx.Exec(ctx, `INSERT INTO public.ws_workspaces(id,tenant_id,name,lifecycle)
+		tag, err := tx.Exec(ctx, `INSERT INTO public.ws_workspaces(id,tenant_id,name,lifecycle,owner_scope,owner_user_id)
   SELECT uuidv7(), (ARRAY[$1::uuid,$2::uuid,$3::uuid,$4::uuid])[1 + n%4],
-   (n/4+1)::text, CASE WHEN (n/4+1)%3=0 THEN 'deleted' WHEN (n/4+1)%7=0 THEN 'disabled' ELSE 'registered' END
-  FROM generate_series(0,399999) n`, tenant, uuid.NewV7(), uuid.NewV7(), uuid.NewV7())
+   (n/4+1)::text, CASE WHEN (n/4+1)%3=0 THEN 'deleted' WHEN (n/4+1)%7=0 THEN 'disabled' ELSE 'registered' END, CASE WHEN (n/4)%2=0 THEN 'tenant' ELSE 'user' END, CASE WHEN (n/4)%2=0 THEN NULL ELSE $5::uuid END
+  FROM generate_series(0,399999) n`, tenant, uuid.NewV7(), uuid.NewV7(), uuid.NewV7(), f.memberID)
 		inserted = tag.RowsAffected()
 		return err
 	})
@@ -263,7 +263,7 @@ func TestWorkspacePageSeeksUseOrderedIndexes(t *testing.T) {
 		var rows []domain.Registration
 		seekErr := reads.WithinTenantTx(ctx, tenant, nil, func(c context.Context, tx db.Tx) error {
 			var e error
-			rows, e = f.store.ListWorkspaces(c, tx, tenant, cursor, backward, limit)
+			rows, e = f.store.ListWorkspaces(c, tx, tenant, domain.Caller{MemberID: f.memberID}, cursor, backward, limit)
 			return e
 		})
 		if seekErr != nil || len(rows) != int(limit) || trace.seeks != 1 {
@@ -301,7 +301,7 @@ func TestWorkspacePageSeeksUseOrderedIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := delivery.sourcePlan(t, deliveryPool, tenant, "RecheckWorkspacePage")
-	indexed := strings.Contains(plan, "idx_ws_workspaces_page") || strings.Contains(plan, "uq_ws_workspaces_tenant_id") || strings.Contains(plan, "ws_workspaces_pkey")
+	indexed := strings.Contains(plan, "idx_ws_workspaces_user_page") || strings.Contains(plan, "idx_ws_workspaces_tenant_page") || strings.Contains(plan, "uq_ws_workspaces_tenant_id") || strings.Contains(plan, "ws_workspaces_pkey")
 	if strings.Contains(plan, "Seq Scan") || !indexed {
 		t.Fatalf("delivery must use indexed lookups for the selected page:\n%s", plan)
 	}
@@ -353,7 +353,7 @@ func (q *pageTrace) requireOrderedSeek(ctx context.Context, t *testing.T, pool *
 		t.Fatal(err)
 	}
 	plan := strings.Join(lines, "\n")
-	if !strings.Contains(plan, "idx_ws_workspaces_page") || strings.Contains(plan, "Seq Scan") || strings.Contains(plan, "Sort  (") {
+	if !strings.Contains(plan, "idx_ws_workspaces_user_page") || !strings.Contains(plan, "idx_ws_workspaces_tenant_page") || strings.Contains(plan, "Seq Scan") || strings.Contains(plan, "Sort  (") {
 		t.Fatalf("catalog must seek the tenant index without a full scan or sort:\n%s", plan)
 	}
 }

@@ -357,7 +357,7 @@ func runWorkspaceOperation(t *testing.T, model *workspaceOperationModel, stdout,
 	if model.toolCLI {
 		request.GetInput().Text = "Check the workspace tool CLI before and after access changes."
 		cli := buildWorkspaceBinary(t, "./cli/memoh")
-		release = prepareToolCLI(ctx, t, workspacev1connect.NewWorkspaceServiceClient(rpc), target, project, cli, model)
+		release = prepareToolCLI(asAdmin, t, workspacev1connect.NewWorkspaceServiceClient(adminRPC), target, project, cli, model)
 	}
 	if files {
 		request.GetInput().Text = "Patch the project and run the check only if the patch succeeds."
@@ -599,7 +599,9 @@ func workspaceOperationMachine(t *testing.T, connector *harness.OSSApp, browser 
 	t.Helper()
 	rpc := rpckit.NewClient(browser.Client, browser.Origin.String())
 	ctx := harness.BrowserTenantContext(t.Context(), browser, tenant)
-	created, err := workspacev1connect.NewWorkspaceServiceClient(rpc).RegisterMachine(ctx, &ws.RegisterMachineRequest{Name: name})
+	created, err := workspacev1connect.NewWorkspaceServiceClient(rpc).RegisterMachine(ctx, &ws.RegisterMachineRequest{
+		Name: name, OwnerScope: ws.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT,
+	})
 	id := harness.Must(t, created, err).GetWorkspace().GetId()
 	issued, err := workspacev1connect.NewMachineCredentialServiceClient(rpc).IssueWorkspaceCredential(ctx, &ws.IssueWorkspaceCredentialRequest{WorkspaceId: id})
 	f := memohdFixture{workspaceID: id, credential: harness.Must(t, issued, err), bin: bin, stateDir: t.TempDir()}

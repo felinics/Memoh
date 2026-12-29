@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 	"uuid"
@@ -17,6 +18,28 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 )
 
+type retryPublisher struct {
+	wsjobs.NotificationPublisher
+	first  sync.Once
+	failed chan error
+	resume chan struct{}
+	stop   <-chan struct{}
+}
+
+// Redis marks a terminal lost before the publisher accesses the outbox.
+// Hold the first result until the test has restored the outbox.
+func (p *retryPublisher) PublishAndAck(ctx context.Context, n process.TerminalNotification) error {
+	err := p.NotificationPublisher.PublishAndAck(ctx, n)
+	p.first.Do(func() {
+		p.failed <- err
+		select {
+		case <-p.resume:
+		case <-p.stop:
+		}
+	})
+	return err
+}
+
 func TestTerminalWatchdogLossSingleNotificationAndLateCorrection(t *testing.T) {
 	t.Parallel()
 	p := newWorkspaceCase(t)
@@ -26,10 +49,23 @@ func TestTerminalWatchdogLossSingleNotificationAndLateCorrection(t *testing.T) {
 
 	forceTerminalDue(t, p.redis, p.tenantID, p.ID, exec.ID)
 	wdCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	done := make(chan error, 1)
+	publisher := &retryPublisher{
+		NotificationPublisher: p.svc.processService,
+		failed:                make(chan error, 1), resume: make(chan struct{}), stop: wdCtx.Done(),
+	}
 	go func() {
-		done <- wsjobs.RunWatchdog(wdCtx, p.termAdapter, p.svc.processService, nil, 20*time.Millisecond)
+		done <- wsjobs.RunWatchdog(wdCtx, p.termAdapter, publisher, nil, 20*time.Millisecond)
 	}()
+	select {
+	case err := <-publisher.failed:
+		if !errors.Is(err, p.events.Err) {
+			t.Fatalf("expected first notification to fail at the outbox: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("watchdog did not attempt to publish the lost execution")
+	}
 	linkRequireEventually(t, "watchdog marks execution lost", func() bool {
 		rec := p.terminalRecord(t, exec.ID)
 		return rec.State == terminals.StateLost && rec.NotifyEventID != uuid.Nil() && !rec.NotifyAcked
@@ -45,6 +81,7 @@ func TestTerminalWatchdogLossSingleNotificationAndLateCorrection(t *testing.T) {
 
 	p.events.Err = nil
 	forcePendingReady(t, p.redis, p.tenantID, p.ID, exec.ID)
+	close(publisher.resume)
 	linkRequireEventually(t, "watchdog retries and acks stable notification", func() bool {
 		return p.terminalRecord(t, exec.ID).NotifyAcked
 	})

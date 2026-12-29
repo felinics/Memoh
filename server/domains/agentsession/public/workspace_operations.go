@@ -136,7 +136,7 @@ type WorkspaceCatalogEntry struct {
 	CustomScripts []string `json:"custom_scripts,omitempty"`
 }
 
-// WorkspaceCatalog holds the tenant's available workspaces projected into ContextPrefix.
+// WorkspaceCatalog holds the verified member's visible workspaces projected into ContextPrefix.
 type WorkspaceCatalog struct {
 	// Workspaces lists visible workspaces, current workspace first when present.
 	Workspaces []WorkspaceCatalogEntry `json:"workspaces,omitempty"`

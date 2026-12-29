@@ -412,7 +412,7 @@ func newMemohdFixture(t *testing.T, options ...harness.OSSAppOption) *memohdFixt
 		asOwner:     func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) },
 		bin:         buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(),
 	}
-	created, err := f.workspaces.RegisterMachine(f.asOwner(), &workspacev1.RegisterMachineRequest{Name: "laptop"})
+	created, err := f.workspaces.RegisterMachine(f.asOwner(), &workspacev1.RegisterMachineRequest{Name: "laptop", OwnerScope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT})
 	f.workspaceID = harness.Must(t, created, err).GetWorkspace().GetId()
 	issued, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
 	f.credential = harness.Must(t, issued, err)

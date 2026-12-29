@@ -2,6 +2,7 @@ import {
   isInvalidPageTokenError,
   parseApiError,
   WorkspaceLifecycle,
+  WorkspaceOwnerScope,
   type ListWorkspacesResponse,
   type Workspace,
 } from '@memoh/api-sdk';
@@ -41,6 +42,7 @@ function unavailable(workspace: Workspace, m: PortalMessages) {
 }
 
 type WorkspacePageProps = SessionIdentity & {
+  canManageTenant?: boolean;
   accessError?: InlineRefreshErrorBannerProps | null;
   onScreenChange?: (identity: SessionIdentity | null) => void;
 };
@@ -51,12 +53,13 @@ type Target = { workspace: Workspace } & (
   | { panel: 'terminal'; attachment?: Attachment }
 );
 
-export function WorkspacePage({ accessError, onScreenChange, ...identity }: WorkspacePageProps) {
+export function WorkspacePage({ accessError, canManageTenant, onScreenChange, ...identity }: WorkspacePageProps) {
   const current = useTenantStore((state) => isCurrent(identity, state));
   if (!current) return null;
   return (
     <WorkspaceContent
       key={`${identity.userId}:${identity.tenantId}`}
+      canManageTenant={canManageTenant}
       accessError={accessError}
       onScreenChange={onScreenChange}
       {...identity}
@@ -64,7 +67,7 @@ export function WorkspacePage({ accessError, onScreenChange, ...identity }: Work
   );
 }
 
-function WorkspaceContent({ accessError, onScreenChange, ...identity }: WorkspacePageProps) {
+function WorkspaceContent({ accessError, canManageTenant, onScreenChange, ...identity }: WorkspacePageProps) {
   const m = useMessages();
   const [pageToken, setPage] = useState('');
   // The screen owns its target even if a late page omits it or reports it offline.
@@ -72,6 +75,7 @@ function WorkspaceContent({ accessError, onScreenChange, ...identity }: Workspac
   const [connectOpen, setConnectOpen] = useState(false);
   const [historyBlocked, setHistoryBlocked] = useState(false);
   const queryClient = useQueryClient();
+  const isTenantAdmin = canManageTenant ?? false;
   const queryKey = [...portalQueryKeys.currentTenant(identity.tenantId), 'workspaces', identity.userId, pageToken];
   const list = useQuery({
     queryKey,
@@ -168,6 +172,7 @@ function WorkspaceContent({ accessError, onScreenChange, ...identity }: Workspac
               key={selected.id}
               identity={identity}
               workspace={selected}
+              canManageTenant={isTenantAdmin}
               disabled={!!accessError || list.isError}
               terminalUnavailable={unavailable(selected, m)}
               onUpdated={(updated) => {
@@ -218,6 +223,7 @@ function WorkspaceContent({ accessError, onScreenChange, ...identity }: Workspac
                 {list.data?.items.map((item) => {
                   const reason = unavailable(item, m);
                   const isRegistered = item.lifecycle === WorkspaceLifecycle.REGISTERED;
+                  const isTenantShared = item.ownerScope === WorkspaceOwnerScope.TENANT;
                   const connection = workspaceConnectionState(item);
                   const showVisibleReason = Boolean(reason) && isRegistered && connection === 'online';
                   const showAccessibleReason = Boolean(reason) && isRegistered && connection === 'offline';
@@ -234,6 +240,9 @@ function WorkspaceContent({ accessError, onScreenChange, ...identity }: Workspac
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="break-words font-medium">{item.name}</p>
+                          <Badge tone={isTenantShared ? 'accent' : 'surface'}>
+                            {isTenantShared ? m.workspace_scope_tenant() : m.workspace_scope_user()}
+                          </Badge>
                           <Badge tone={isRegistered ? 'ok' : 'warning'}>
                             {isRegistered ? m.workspace_registered() : m.workspace_disabled()}
                           </Badge>
@@ -285,6 +294,7 @@ function WorkspaceContent({ accessError, onScreenChange, ...identity }: Workspac
       <ConnectDeviceDialog
         open={connectOpen && !target && !blocking && !accessError}
         identity={identity}
+        canManageTenant={isTenantAdmin}
         disabled={Boolean(accessError) || blocking}
         onOpenChange={setConnectOpen}
         onApproved={() => {

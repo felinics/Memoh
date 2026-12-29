@@ -48,7 +48,11 @@ func TestWorkspaceRolesShareUseButNotDaemonAccess(t *testing.T) {
 	mod := newTestModule(t, workspace.DefaultConfig(), workspace.Dependencies{})
 	roles := mod.RolePermissions().TenantRoles
 	for _, role := range []string{"OWNER", "ADMIN", "MEMBER"} {
-		if !slices.Equal(roles[role], []authctx.Permission{public.PermUse}) {
+		want := []authctx.Permission{public.PermUse}
+		if role != "MEMBER" {
+			want = append(want, public.PermManage)
+		}
+		if !slices.Equal(roles[role], want) {
 			t.Fatalf("%s permissions: %v", role, roles[role])
 		}
 	}

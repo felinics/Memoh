@@ -16,7 +16,7 @@ import (
 func TestOfflineAttachPinsTheOriginalCredentialEvenOnTheSameBoot(t *testing.T) {
 	t.Parallel()
 	srv := newLinkServer(t)
-	ctx := authctx.WithContext(t.Context(), authctxtest.Customer(uuid.NewV7(), srv.TenantID, public.PermUse))
+	ctx := authctx.WithContext(t.Context(), authctxtest.Customer(uuid.NewV7(), srv.TenantID, public.PermUse, public.PermManage))
 	connectLinkAnswering(t, srv, "same-run", nil)
 	initiator, record := linkLaunchPTY(t, srv)
 	srv.Restart(t)

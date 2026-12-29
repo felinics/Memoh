@@ -89,7 +89,7 @@ func validCaller(id uuid.UUID, actorType string, revision int64, scope domain.Ca
 		return false
 	}
 	if scope.Session {
-		return id == scope.MemberID && (actorType == "" || actorType == string(authctx.PlaneCustomer))
+		return !scope.TenantKey && id == scope.MemberID && (actorType == "" || actorType == string(authctx.PlaneCustomer))
 	}
 	return actorType == "" || actorType == string(authctx.PlaneMachine)
 }
@@ -97,7 +97,7 @@ func validCaller(id uuid.UUID, actorType string, revision int64, scope domain.Ca
 func encodeAccess(id uuid.UUID, actorType string, revision int64, scope domain.Caller) *forwardingv1.Access {
 	return &forwardingv1.Access{
 		PrincipalId: id.String(), ActorType: actorType, Revision: revision,
-		MemberId: scope.MemberID.String(), Session: scope.Session,
+		MemberId: scope.MemberID.String(), Session: scope.Session, PersonalToken: !scope.Session && !scope.TenantKey,
 	}
 }
 
@@ -107,8 +107,8 @@ func decodeAccess(a *forwardingv1.Access) (shared.ForwardAccess, error) {
 		return shared.ForwardAccess{}, process.ErrCommandUnreadable
 	}
 	member, err := uuid.Parse(a.GetMemberId())
-	scope := domain.Caller{MemberID: member, Session: a.GetSession()}
-	if err != nil || !validCaller(principal, a.GetActorType(), a.GetRevision(), scope) {
+	scope := domain.Caller{MemberID: member, Session: a.GetSession(), TenantKey: !a.GetSession() && !a.GetPersonalToken()}
+	if err != nil || (a.GetSession() && a.GetPersonalToken()) || !validCaller(principal, a.GetActorType(), a.GetRevision(), scope) {
 		return shared.ForwardAccess{}, process.ErrCommandUnreadable
 	}
 	return shared.ForwardAccess{Principal: principal, Revision: a.GetRevision(), Scope: scope}, nil

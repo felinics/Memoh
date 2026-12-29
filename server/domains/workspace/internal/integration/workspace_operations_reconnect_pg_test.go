@@ -35,7 +35,7 @@ func TestWorkspaceOperationStartHealsWhenOfflineBeforeDispatch(t *testing.T) {
 	srv := newLinkServer(t)
 	registrar := srv.Member(t.Context())
 	actor, _ := authctx.FromContext(registrar)
-	ws, err := srv.API.RegisterMachine(registrar, registry.RegisterMachineInput{TenantID: srv.TenantID, Name: "laptop"})
+	ws, err := srv.API.RegisterMachine(registrar, registry.RegisterMachineInput{OwnerScope: "tenant", TenantID: srv.TenantID, Name: "laptop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestWorkspaceOperationPatchHealsWhenOfflineBeforeDispatch(t *testing.T) {
 	srv := newLinkServer(t)
 	registrar := srv.Member(t.Context())
 	actor, _ := authctx.FromContext(registrar)
-	ws, err := srv.API.RegisterMachine(registrar, registry.RegisterMachineInput{TenantID: srv.TenantID, Name: "laptop-patch"})
+	ws, err := srv.API.RegisterMachine(registrar, registry.RegisterMachineInput{OwnerScope: "tenant", TenantID: srv.TenantID, Name: "laptop-patch"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestWorkspaceOperationPatchNeverReplaysAfterDisconnectMidFlight(t *testing.
 	srv := newLinkServer(t)
 	registrar := srv.Member(t.Context())
 	actor, _ := authctx.FromContext(registrar)
-	ws, err := srv.API.RegisterMachine(registrar, registry.RegisterMachineInput{TenantID: srv.TenantID, Name: "laptop-midflight"})
+	ws, err := srv.API.RegisterMachine(registrar, registry.RegisterMachineInput{OwnerScope: "tenant", TenantID: srv.TenantID, Name: "laptop-midflight"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -106,3 +106,47 @@ func TestWorkspaceInstallationCannotBeReboundByRuntimeRoles(t *testing.T) {
 		t.Fatal("machine lost its original binding", err)
 	}
 }
+
+func TestWorkspaceOwnerBackfill(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := workspaceCluster.NewEmptyDatabase(t)
+	cfg, err := pgx.ParseConfig(database.Migrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = provider.UpTo(ctx, 20261229120000); err != nil {
+		t.Fatal(err)
+	}
+	admin := database.OpenSuperuser(t)
+	tenant, active, revoked := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
+	if _, err = admin.Exec(ctx, `INSERT INTO public.ws_workspaces(id,tenant_id,name)
+ SELECT uuidv7(),$1, label FROM unnest(ARRAY['active','revoked','no issuer']) AS label`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = admin.Exec(ctx, `INSERT INTO public.ws_workspace_credentials(id,tenant_id,workspace_id,token_prefix,token_sha256,environment,created_by_actor_id,created_at,revoked_at)
+ SELECT uuidv7(),tenant_id,id,'test',sha256(uuid_send(uuidv7())),'test',
+ CASE WHEN n=1 THEN $2::uuid ELSE $3::uuid END,now()+n*interval '1 minute',
+ CASE WHEN n=1 AND name='active' THEN NULL ELSE now() END
+ FROM public.ws_workspaces CROSS JOIN generate_series(1,2) AS n
+ WHERE tenant_id=$1 AND name<>'no issuer'`, tenant, active, revoked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var correct int
+	err = admin.QueryRow(ctx, `SELECT count(*) FROM public.ws_workspaces WHERE tenant_id=$1 AND (
+ (name='active' AND owner_scope='user' AND owner_user_id=$2) OR
+ (name='revoked' AND owner_scope='user' AND owner_user_id=$3) OR
+ (name='no issuer' AND owner_scope='tenant' AND owner_user_id IS NULL))`, tenant, active, revoked).Scan(&correct)
+	if err != nil || correct != 3 {
+		t.Fatalf("backfilled %d/3 registrations: %v", correct, err)
+	}
+}

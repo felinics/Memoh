@@ -25,7 +25,7 @@ func TestWorkspaceMutationVisibleToOtherMembers(t *testing.T) {
 	f := newFixture(t)
 	tenant := uuid.NewV7()
 	creator, member := tenantMember(t.Context(), tenant), tenantMember(t.Context(), tenant)
-	w, err := f.svc.RegisterMachine(creator, registry.RegisterMachineInput{TenantID: tenant, Name: "original"})
+	w, err := f.svc.RegisterMachine(creator, registry.RegisterMachineInput{OwnerScope: "tenant", TenantID: tenant, Name: "original"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,6 +139,10 @@ func TestWorkspaceAccessRequiresCurrentMemberAndCredentialScope(t *testing.T) {
 	for _, who := range []string{"member", "pat", "key"} {
 		client := workspacev1connect.NewWorkspaceServiceClient(terminalTestClient(edge, who))
 		created, err := client.RegisterMachine(t.Context(), &pb.RegisterMachineRequest{Name: who})
+		if who == "key" {
+			rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+			continue
+		}
 		if err != nil || created.GetWorkspace().GetId() == "" || created.GetWorkspace().GetName() != who {
 			t.Fatalf("%s: registration failed: %v, %v", who, created, err)
 		}

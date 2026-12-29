@@ -10,6 +10,7 @@ SERVER="$DEFAULT_SERVER"
 TOKEN=""
 NAME=""
 WORKDIR=""
+SCOPE=user
 NO_FILES=0
 
 while [ "$#" -gt 0 ]; do
@@ -50,12 +51,14 @@ while [ "$#" -gt 0 ]; do
       WORKDIR="${1#--workdir=}"
       shift
       ;;
+    --scope) SCOPE="${2:?Missing scope}"; shift 2 ;;
+    --scope=*) SCOPE="${1#--scope=}"; shift ;;
     --no-files)
       NO_FILES=1
       shift
       ;;
     -h|--help)
-      echo "Usage: curl -fsSL ${SERVER}/connect.sh | sh -s -- --token <TOKEN> [--server <URL>] [--name <NAME>] [--workdir <DIR>] [--no-files]"
+      echo "Usage: curl -fsSL ${SERVER}/connect.sh | sh -s -- --token <TOKEN> [--server <URL>] [--name <NAME>] [--workdir <DIR>] [--scope user|tenant] [--no-files]"
       exit 0
       ;;
     *)
@@ -65,6 +68,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+case "$SCOPE" in user|tenant) ;; *) echo "Invalid scope" >&2; exit 2 ;; esac
 if [ -z "$TOKEN" ]; then
   echo "Missing required --token <enrollment-token>." >&2
   exit 2
@@ -204,6 +208,7 @@ case "$ASSET" in
 esac
 
 set -- "$MEMOH_BIN" daemon connect --server "$SERVER" --token "$TOKEN"
+if [ "$SCOPE" = tenant ]; then set -- "$@" --scope tenant; fi
 if [ -n "$NAME" ]; then
   set -- "$@" --name "$NAME"
 fi
@@ -223,6 +228,7 @@ const windowsConnectScriptTemplate = `param(
     [string]$Server = %s,
     [string]$Name = '',
     [string]$Workdir = '',
+    [ValidateSet('user','tenant')][string]$Scope = 'user',
     [switch]$NoFiles
 )
 
@@ -287,6 +293,7 @@ try {
     }
 
     $argsList = @('daemon', 'connect', '--server', $Server, '--token', $Token)
+    if ($Scope -eq 'tenant') { $argsList += @('--scope', 'tenant') }
     if ($Name) { $argsList += @('--name', $Name) }
     if ($Workdir) { $argsList += @('--workdir', $Workdir) }
     if ($NoFiles) { $argsList += '--no-files' }

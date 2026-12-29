@@ -326,7 +326,7 @@ type SpawnProcessRequest struct {
 	Dir          string                 `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
 	Env          map[string]string      `protobuf:"bytes,4,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	TimeoutNanos int64                  `protobuf:"varint,5,opt,name=timeout_nanos,json=timeoutNanos,proto3" json:"timeout_nanos,omitempty"`
-	// Visible to all tenant members in recent execution projections. Do not include secrets.
+	// Visible to authorized workspace users in recent execution projections. Do not include secrets.
 	// At most 120 Unicode code points, without control characters or line separators.
 	// Surrounding whitespace is trimmed. An empty label is omitted.
 	DisplayName *string `protobuf:"bytes,9,opt,name=display_name,json=displayName,proto3,oneof" json:"display_name,omitempty"`

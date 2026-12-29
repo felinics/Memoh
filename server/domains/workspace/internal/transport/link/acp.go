@@ -13,6 +13,7 @@ import (
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 )
 
@@ -31,12 +32,14 @@ type ACPTarget struct {
 
 // ACPToolOptions carries optional managed CLI credential material for one ACP subprocess.
 type ACPToolOptions struct {
+	Access         shared.ForwardAccess
 	ExecutionID    string
 	ToolCredential []byte
 	OnClose        func()
 }
 
 type acpStreamBridge struct {
+	access  shared.ForwardAccess
 	conn    *serverConn
 	id      string
 	lines   chan string
@@ -62,6 +65,26 @@ func (b *acpStreamBridge) SendLine(ctx context.Context, line string) error {
 
 // RecvLine reads the next JSON-RPC line emitted by the ACP subprocess stdout.
 func (b *acpStreamBridge) RecvLine(ctx context.Context) (string, error) {
+	line, err := b.receive(ctx)
+	if check := b.conn.checkACPAccess(ctx, b.access); check != nil {
+		return "", check
+	}
+	return line, err
+}
+
+// Close requests daemon termination of the ACP subprocess and releases local state.
+func (b *acpStreamBridge) Close(ctx context.Context) error {
+	b.conn.removeACPBridge(b.id)
+	b.fail(io.EOF)
+	closeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return b.conn.sendACPRequest(closeCtx, &linkv1.AcpRequest{
+		BridgeId: b.id,
+		Action:   &linkv1.AcpRequest_Close{Close: &linkv1.AcpClose{}},
+	})
+}
+
+func (b *acpStreamBridge) receive(ctx context.Context) (string, error) {
 	select {
 	case line := <-b.lines:
 		return line, nil
@@ -80,18 +103,6 @@ func (b *acpStreamBridge) RecvLine(ctx context.Context) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-}
-
-// Close requests daemon termination of the ACP subprocess and releases local state.
-func (b *acpStreamBridge) Close(ctx context.Context) error {
-	b.conn.removeACPBridge(b.id)
-	b.fail(io.EOF)
-	closeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	return b.conn.sendACPRequest(closeCtx, &linkv1.AcpRequest{
-		BridgeId: b.id,
-		Action:   &linkv1.AcpRequest_Close{Close: &linkv1.AcpClose{}},
-	})
 }
 
 func (b *acpStreamBridge) fail(err error) {
@@ -139,11 +150,6 @@ func (s *Service) ActiveACPTarget(tenantID uuid.UUID, wsID public.WorkspaceID) (
 	}, nil
 }
 
-// OpenACP opens an ACP stdio bridge on the currently connected daemon serving req.WorkspaceID.
-func (s *Service) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
-	return s.OpenACPWithTool(ctx, req, ACPToolOptions{})
-}
-
 // OpenACPWithTool opens an ACP stdio bridge with optional managed memoh CLI credentials.
 func (s *Service) OpenACPWithTool(ctx context.Context, req sessionpub.ACPOpenRequest, tool ACPToolOptions) (sessionpub.ACPSession, error) {
 	defer clear(tool.ToolCredential)
@@ -179,7 +185,7 @@ func (s *Service) OpenACPWithTool(ctx context.Context, req sessionpub.ACPOpenReq
 func (c *serverConn) openACP(ctx context.Context, req sessionpub.ACPOpenRequest, tool ACPToolOptions) (sessionpub.ACPSession, error) {
 	bridgeID := "acp_" + uuid.NewV7().String()
 	bridge := &acpStreamBridge{
-		conn:    c,
+		conn: c, access: tool.Access,
 		id:      bridgeID,
 		lines:   make(chan string, acpLineBufferSize),
 		closed:  make(chan struct{}),
@@ -247,7 +253,7 @@ func (c *serverConn) sendACPRequest(ctx context.Context, req *linkv1.AcpRequest)
 			AcpRequest: req,
 		},
 	}
-	if err := c.send(ctx, msg); err != nil {
+	if err := c.sendACPFrame(ctx, msg, req); err != nil {
 		return err
 	}
 
@@ -275,6 +281,34 @@ func (c *serverConn) sendACPRequest(ctx context.Context, req *linkv1.AcpRequest)
 	case <-callCtx.Done():
 		return callCtx.Err()
 	}
+}
+
+func (c *serverConn) checkACPAccess(ctx context.Context, access shared.ForwardAccess) error {
+	if c.entry == nil {
+		return public.ErrWorkspaceOffline
+	}
+	_, err := c.checkTarget(ctx, access, shared.OperationTarget{Route: c.entry.Route()})
+	return err
+}
+
+// Opening a process and writing stdin require the same live access under
+// the send lock. Cleanup must still work when the member loses access.
+func (c *serverConn) sendACPFrame(ctx context.Context, msg *linkv1.ConnectResponse, req *linkv1.AcpRequest) error {
+	if req.GetClose() != nil {
+		return c.send(ctx, msg)
+	}
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	c.acpMu.Lock()
+	bridge := c.acpBridges[req.GetBridgeId()]
+	c.acpMu.Unlock()
+	if bridge == nil {
+		return public.ErrWorkspaceOffline
+	}
+	if err := c.checkACPAccess(ctx, bridge.access); err != nil {
+		return err
+	}
+	return c.stream.Send(msg)
 }
 
 func (c *serverConn) handleACPEvent(ev *linkv1.AcpEvent) {

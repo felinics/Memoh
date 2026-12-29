@@ -82,7 +82,9 @@ func (m *Module) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (se
 	if err != nil {
 		return nil, err
 	}
-	return m.link.OpenACPWithTool(ctx, req, m.mintACPToolOptions(ctx, req, reg.AccessRevision))
+	opts := m.mintACPToolOptions(ctx, req, reg.AccessRevision)
+	opts.Access = shared.ForwardAccess{Tenant: req.TenantID, Principal: req.ActorID, Scope: caller, Revision: reg.AccessRevision}
+	return m.link.OpenACPWithTool(ctx, req, opts)
 }
 
 // A worker has no login. ToolService verifies the execution and supplies its

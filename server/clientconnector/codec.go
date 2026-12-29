@@ -48,7 +48,7 @@ func decodeBinding(b *operationsv1.Binding) (sessionpub.BindingRequest, bool) {
 }
 
 func encodeCapabilities(caps sessionpub.WorkspaceCapabilities, includeContext bool) *operationsv1.Capabilities {
-	if !includeContext && (caps.Project != nil || caps.Catalog != nil) {
+	if !includeContext && caps.Project != nil {
 		return nil
 	}
 	project, ok := encodeProject(caps.Project)
@@ -83,7 +83,7 @@ func encodeCapabilities(caps sessionpub.WorkspaceCapabilities, includeContext bo
 }
 
 func decodeCapabilities(caps *operationsv1.Capabilities, includeContext bool) (sessionpub.WorkspaceCapabilities, bool) {
-	if !clean(caps) || (!includeContext && (caps.GetProject() != nil || caps.GetCatalog() != nil)) {
+	if !clean(caps) || (!includeContext && caps.GetProject() != nil) {
 		return sessionpub.WorkspaceCapabilities{}, false
 	}
 	project, ok := decodeProject(caps.GetProject())

@@ -742,21 +742,28 @@ test("GetProcess preserves the distinction between missing and zero result field
   assert.equal(outcome.stderrOffset, undefined);
 });
 
-test("workspace registration is shared and independent of live capabilities", () => {
+test("workspace registration has explicit ownership and independent of live capabilities", () => {
   assert.equal(customerSdk.WorkspaceLifecycle.REGISTERED, 1);
   assert.equal(customerSdk.EnvironmentAvailability.ONLINE, 1);
+  assert.equal(customerSdk.WorkspaceOwnerScope.USER, 1);
+  assert.equal(customerSdk.WorkspaceOwnerScope.TENANT, 2);
   const { field } = customerSdk.WorkspaceSchema;
-  assert.deepEqual(Object.keys(field).sort(), ["createdAt", "environment", "id", "lifecycle", "name"]);
+  assert.deepEqual(Object.keys(field).sort(), ["createdAt", "environment", "id", "lifecycle", "name", "ownerScope", "ownerUserId"]);
   assert.equal(field.lifecycle.number, 6);
   assert.equal(field.environment.number, 7);
+  assert.equal(field.ownerScope.number, 10);
+  assert.equal(field.ownerUserId.number, 11);
   assert.equal(field.lifecycle.enum, customerSdk.WorkspaceLifecycleSchema);
+  assert.equal(field.ownerScope.enum, customerSdk.WorkspaceOwnerScopeSchema);
   assert.equal(field.environment.message, customerSdk.EnvironmentSchema);
   assert.equal(customerSdk.EnvironmentSchema.field.availability.enum, customerSdk.EnvironmentAvailabilitySchema);
-  const { getWorkspace, listWorkspaces, registerMachine } = customerSdk.WorkspaceService.method;
+  const { getWorkspace, listWorkspaces, registerMachine, transferWorkspaceScope } = customerSdk.WorkspaceService.method;
   assert.deepEqual(Object.keys(customerSdk.WorkspaceService.method).sort(), [
-    "browseDirectory", "deleteWorkspace", "deleteWorkspaceScript", "disableWorkspace", "enableWorkspace", "getWorkspace", "listWorkspaceScripts", "listWorkspaces", "refreshWorkspaceExecutors", "registerMachine", "renameWorkspace", "upsertWorkspaceScript",
+    "browseDirectory", "deleteWorkspace", "deleteWorkspaceScript", "disableWorkspace", "enableWorkspace", "getWorkspace", "listWorkspaceScripts", "listWorkspaces", "refreshWorkspaceExecutors", "registerMachine", "renameWorkspace", "transferWorkspaceScope", "upsertWorkspaceScript",
   ]);
-  assert.deepEqual(Object.keys(registerMachine.input.field), ["name"]);
+  assert.deepEqual(Object.keys(registerMachine.input.field), ["name", "ownerScope"]);
+  assert.equal(transferWorkspaceScope.input, customerSdk.TransferWorkspaceScopeRequestSchema);
+  assert.equal(transferWorkspaceScope.output, customerSdk.TransferWorkspaceScopeResponseSchema);
   assert.equal(getWorkspace.output.field.workspace.message, customerSdk.WorkspaceSchema);
   assert.equal(listWorkspaces.output.field.items.message, customerSdk.WorkspaceSchema);
   const { items } = roundTrip(listWorkspaces.output, {

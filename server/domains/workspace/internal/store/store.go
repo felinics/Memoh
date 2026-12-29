@@ -26,7 +26,8 @@ func New() *Store { return &Store{q: sqlcgen.New()} }
 func (s *Store) InsertWorkspace(ctx context.Context, tx db.Tx, workspace domain.Registration) (domain.Registration, error) {
 	row, err := s.q.InsertWorkspace(ctx, raw.UnwrapTx(tx), sqlcgen.InsertWorkspaceParams{
 		ID: workspace.ID.UUID(), TenantID: workspace.TenantID, Name: workspace.Name,
-		RegisteredAt: workspace.CreatedAt,
+		RegisteredAt: workspace.CreatedAt, OwnerScope: string(workspace.OwnerScope),
+		OwnerUserID: nullableUUID(workspace.OwnerUserID),
 	})
 	if err != nil {
 		return domain.Registration{}, translateError(err)
@@ -57,6 +58,7 @@ func (s *Store) UpdateRegistration(ctx context.Context, tx db.Tx, w domain.Regis
 	row, err := s.q.UpdateRegistration(ctx, raw.UnwrapTx(tx), sqlcgen.UpdateRegistrationParams{
 		ID: w.ID.UUID(), TenantID: w.TenantID, Name: w.Name,
 		Lifecycle: string(w.Lifecycle), AccessRevision: w.AccessRevision,
+		OwnerScope: string(w.OwnerScope), OwnerUserID: nullableUUID(w.OwnerUserID),
 	})
 	if err != nil {
 		return domain.Registration{}, translateError(err)
@@ -64,17 +66,29 @@ func (s *Store) UpdateRegistration(ctx context.Context, tx db.Tx, w domain.Regis
 	return toRegistration(row), nil
 }
 
-func (s *Store) ListWorkspaces(ctx context.Context, r db.Reader, tenantID uuid.UUID, cursor *uuid.UUID, backward bool, limit int32) ([]domain.Registration, error) {
+func (s *Store) ListWorkspaces(ctx context.Context, r db.Reader, tenantID uuid.UUID, caller domain.Caller, cursor *uuid.UUID, backward bool, limit int32) ([]domain.Registration, error) {
 	conn := raw.UnwrapReader(r)
 	var rows []sqlcgen.WsWorkspace
 	var err error
-	switch {
-	case cursor == nil:
-		rows, err = s.q.ListWorkspacesFirst(ctx, conn, sqlcgen.ListWorkspacesFirstParams{TenantID: tenantID, PageLimit: limit})
-	case backward:
-		rows, err = s.q.ListWorkspacesAscSeek(ctx, conn, sqlcgen.ListWorkspacesAscSeekParams{TenantID: tenantID, ID: *cursor, PageLimit: limit})
-	default:
-		rows, err = s.q.ListWorkspacesDescSeek(ctx, conn, sqlcgen.ListWorkspacesDescSeekParams{TenantID: tenantID, ID: *cursor, PageLimit: limit})
+	if caller.TenantKey || caller.MemberID == uuid.Nil() {
+		switch {
+		case cursor == nil:
+			rows, err = s.q.ListTenantWorkspacesFirst(ctx, conn, sqlcgen.ListTenantWorkspacesFirstParams{TenantID: tenantID, PageLimit: limit})
+		case backward:
+			rows, err = s.q.ListTenantWorkspacesAscSeek(ctx, conn, sqlcgen.ListTenantWorkspacesAscSeekParams{TenantID: tenantID, CursorID: *cursor, PageLimit: limit})
+		default:
+			rows, err = s.q.ListTenantWorkspacesDescSeek(ctx, conn, sqlcgen.ListTenantWorkspacesDescSeekParams{TenantID: tenantID, CursorID: *cursor, PageLimit: limit})
+		}
+	} else {
+		memberID := caller.MemberID
+		switch {
+		case cursor == nil:
+			rows, err = s.q.ListWorkspacesFirst(ctx, conn, sqlcgen.ListWorkspacesFirstParams{TenantID: tenantID, OwnerUserID: &memberID, PageLimit: limit})
+		case backward:
+			rows, err = s.q.ListWorkspacesAscSeek(ctx, conn, sqlcgen.ListWorkspacesAscSeekParams{TenantID: tenantID, OwnerUserID: &memberID, CursorID: *cursor, PageLimit: limit})
+		default:
+			rows, err = s.q.ListWorkspacesDescSeek(ctx, conn, sqlcgen.ListWorkspacesDescSeekParams{TenantID: tenantID, OwnerUserID: &memberID, CursorID: *cursor, PageLimit: limit})
+		}
 	}
 	if err != nil {
 		return nil, translateError(err)
@@ -107,7 +121,23 @@ func toRegistration(row sqlcgen.WsWorkspace) domain.Registration {
 	return domain.Registration{
 		ID: public.WorkspaceIDFromUUID(row.ID), TenantID: row.TenantID, Name: row.Name, CreatedAt: row.RegisteredAt,
 		Lifecycle: domain.Lifecycle(row.Lifecycle), AccessRevision: row.AccessRevision,
+		OwnerScope: domain.OwnerScope(row.OwnerScope), OwnerUserID: derefUUID(row.OwnerUserID),
 	}
+}
+
+func nullableUUID(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil() {
+		return nil
+	}
+	v := id
+	return &v
+}
+
+func derefUUID(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil()
+	}
+	return *id
 }
 
 func translateError(err error) error {

@@ -23,8 +23,8 @@ func (p holderFile) replyScope() string           { return "file:" + string(p.Re
 
 func (call holderCall) replyBinding(binding string) string {
 	a := call.Access
-	return fmt.Sprintf("%s:%s:%d:%s:%s:%s:%t:%d:%s:%d:%s", binding, call.ID, call.Expires, a.Tenant,
-		a.Principal, a.Scope.MemberID, a.Scope.Session, a.Revision, call.Execution, call.ProcessBoot, call.Payload.replyScope())
+	return fmt.Sprintf("%s:%s:%d:%s:%s:%s:%t:%t:%d:%s:%d:%s", binding, call.ID, call.Expires, a.Tenant,
+		a.Principal, a.Scope.MemberID, a.Scope.Session, a.Scope.TenantKey, a.Revision, call.Execution, call.ProcessBoot, call.Payload.replyScope())
 }
 
 func sealReply(keys *crypto.Keyring, call holderCall, reply holderReply, binding string) (*forwardingv1.Sealed, error) {

@@ -196,8 +196,8 @@ func TestWorkspaceLifecycleSharedBetweenMembers(t *testing.T) {
 	f := newFixture(t)
 	tenant, user, readerID := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
 	reader := authctxtest.WithCustomer(t.Context(), readerID, tenant, public.PermUse)
-	manager := authctxtest.WithCustomer(t.Context(), user, tenant, public.PermUse)
-	item, err := f.svc.RegisterMachine(reader, registry.RegisterMachineInput{TenantID: tenant, Name: "original"})
+	manager := authctxtest.WithCustomer(t.Context(), user, tenant, public.PermUse, public.PermManage)
+	item, err := f.svc.RegisterMachine(manager, registry.RegisterMachineInput{OwnerScope: domain.OwnerScopeTenant, TenantID: tenant, Name: "original"})
 	if err != nil {
 		t.Fatal(err)
 	}

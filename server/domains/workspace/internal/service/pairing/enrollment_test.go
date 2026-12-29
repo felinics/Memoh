@@ -67,17 +67,17 @@ func TestCreateAndRedeemConnectTokenInputGuards(t *testing.T) {
 	svc.SetConnectOptions(nil, "http://localhost:18080")
 
 	ctx := authctx.WithContext(t.Context(), authctxtest.Customer(userID, tenantID, public.PermUse))
-	if _, err := svc.CreateConnectToken(ctx, tenantID, "bad\nname", "", ""); err == nil {
+	if _, err := svc.CreateConnectToken(ctx, tenantID, "bad\nname", "", "", ""); err == nil {
 		t.Fatal("expected control character name rejection")
 	} else {
 		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	}
-	if _, err := svc.CreateConnectToken(ctx, tenantID, "", "bad\x00dir", ""); err == nil {
+	if _, err := svc.CreateConnectToken(ctx, tenantID, "", "bad\x00dir", "", ""); err == nil {
 		t.Fatal("expected control character workdir rejection")
 	} else {
 		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	}
-	if _, err := svc.CreateConnectToken(ctx, tenantID, "", "", "ftp://bad.example"); err == nil {
+	if _, err := svc.CreateConnectToken(ctx, tenantID, "", "", "ftp://bad.example", ""); err == nil {
 		t.Fatal("expected invalid origin rejection")
 	} else {
 		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)

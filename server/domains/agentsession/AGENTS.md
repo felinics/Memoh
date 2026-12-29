@@ -38,7 +38,7 @@ The shared platform worker uses `NewExecutionWaitSubscriber` to enqueue checks, 
 
 Bind the authenticated tenant and actor on the server. Only the user's first input can select a workspace and working directory. Never accept these choices from the model or change the binding on follow-up or recovery.
 
-All active members share every workspace in their tenant, not each other's conversations. Select by active registration alone. Offline status and unknown capabilities do not block binding. Recheck membership and registration on first input. Reject disabled, deleted and cross-tenant selections.
+Workspaces are private to the user unless explicitly shared with the tenant. Never treat a role, tenant key or provider as permission to use another user's machine. Resolve the original session member for every worker operation and recheck ownership on the connector. Refresh the visible catalog for each inference, even when reusing the current project's instructions. Offline status and unknown capabilities do not block binding. Recheck membership and registration on first input. Reject disabled, deleted and cross-tenant selections.
 
 Binding grants no tool access. Without a binding, chat must not run commands or apply patches. Never simulate success.
 

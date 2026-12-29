@@ -131,8 +131,12 @@ func (s *Service) GetCredential(ctx context.Context, in GetCredentialInput) (dom
 	}
 	var credential domain.WorkspaceCredential
 	err = s.AccessTx(ctx, in.TenantID, func(readCtx context.Context, r db.Tx) error {
-		if _, accessErr := s.VisibleRegistrationTx(readCtx, r, in.TenantID, in.WorkspaceID, caller); accessErr != nil {
+		record, accessErr := s.VisibleRegistrationTx(readCtx, r, in.TenantID, in.WorkspaceID, caller)
+		if accessErr != nil {
 			return accessErr
+		}
+		if manageErr := s.CheckTenantManageReadTx(readCtx, r, in.TenantID, record, caller); manageErr != nil {
+			return manageErr
 		}
 		var getErr error
 		credential, getErr = s.Store.GetActiveCredential(readCtx, r, in.TenantID, in.WorkspaceID)

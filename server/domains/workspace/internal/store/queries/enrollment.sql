@@ -37,13 +37,13 @@ WHERE tenant_id = sqlc.arg(tenant_id)
 
 -- name: InsertEnrollment :one
 INSERT INTO public.ws_workspace_enrollments (
-    id, tenant_id, token_sha256, token_prefix, environment, display_name, created_by_actor_id, created_at, expires_at
+    id, tenant_id, token_sha256, token_prefix, environment, display_name, owner_scope, created_by_actor_id, created_at, expires_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, tenant_id, token_prefix, environment, display_name, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id;
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING id, tenant_id, token_prefix, environment, display_name, owner_scope, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id;
 
 -- name: GetEnrollmentByID :one
-SELECT e.id, e.tenant_id, e.token_prefix, e.environment, e.display_name, e.created_by_actor_id, e.created_at,
+SELECT e.id, e.tenant_id, e.token_prefix, e.environment, e.display_name, e.owner_scope, e.created_by_actor_id, e.created_at,
        e.expires_at, e.redeemed_at, e.workspace_id,
        COALESCE(w.name, '')::text AS workspace_name
 FROM public.ws_workspace_enrollments AS e
@@ -52,12 +52,12 @@ LEFT JOIN public.ws_workspaces AS w
 WHERE e.tenant_id = sqlc.arg(tenant_id) AND e.id = sqlc.arg(id);
 
 -- name: FindEnrollmentByDigest :one
-SELECT id, tenant_id, token_prefix, environment, display_name, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
+SELECT id, tenant_id, token_prefix, environment, display_name, owner_scope, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
 FROM public.ws_workspace_enrollments
 WHERE token_sha256 = $1;
 
 -- name: LockEnrollmentForRedeem :one
-SELECT id, tenant_id, token_prefix, environment, display_name, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
+SELECT id, tenant_id, token_prefix, environment, display_name, owner_scope, created_by_actor_id, created_at, expires_at, redeemed_at, workspace_id
 FROM public.ws_workspace_enrollments
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
 FOR UPDATE;
@@ -74,4 +74,4 @@ WHERE e.tenant_id = sqlc.arg(tenant_id)
   AND e.id = sqlc.arg(id)
   AND e.redeemed_at IS NULL
   AND e.expires_at > db_clock.now
-RETURNING e.id, e.tenant_id, e.token_prefix, e.environment, e.display_name, e.created_by_actor_id, e.created_at, e.expires_at, e.redeemed_at, e.workspace_id;
+RETURNING e.id, e.tenant_id, e.token_prefix, e.environment, e.display_name, e.owner_scope, e.created_by_actor_id, e.created_at, e.expires_at, e.redeemed_at, e.workspace_id;

@@ -166,7 +166,7 @@ func (f *fakeTenants) GetTenantByIDGlobal(_ context.Context, id iampub.TenantID)
 }
 
 func (f *fakeTenants) HasMemberPermissionTx(_ context.Context, _ db.Reader, actor iampub.TenantActor, required authctx.Permission) (bool, error) {
-	if f.err != nil || actor.TenantID.IsZero() || actor.ActorID.IsZero() || required != public.PermUse {
+	if f.err != nil || actor.TenantID.IsZero() || actor.ActorID.IsZero() || (required != public.PermUse && required != public.PermManage) {
 		return false, f.err
 	}
 	if f.tenant.Status != iampub.TenantActive || f.tenant.IsSuspended() || (!f.tenant.ID.IsZero() && f.tenant.ID != actor.TenantID) {
@@ -288,12 +288,12 @@ func (f fixture) createWorkspace(t *testing.T, tenantID uuid.UUID) workspaceFixt
 }
 
 func tenantMember(ctx context.Context, tenantID uuid.UUID) context.Context {
-	return authctxtest.WithCustomer(ctx, uuid.NewV7(), tenantID, public.PermUse)
+	return authctxtest.WithCustomer(ctx, uuid.NewV7(), tenantID, public.PermUse, public.PermManage)
 }
 
 func (f fixture) registerWorkspace(t *testing.T, tenantID uuid.UUID) workspaceFixture {
 	t.Helper()
-	w, err := f.svc.RegisterMachine(tenantMember(t.Context(), tenantID), registry.RegisterMachineInput{TenantID: tenantID, Name: "  Build host  "})
+	w, err := f.svc.RegisterMachine(tenantMember(t.Context(), tenantID), registry.RegisterMachineInput{OwnerScope: "tenant", TenantID: tenantID, Name: "  Build host  "})
 	if err != nil {
 		t.Fatalf("RegisterMachine: %v", err)
 	}

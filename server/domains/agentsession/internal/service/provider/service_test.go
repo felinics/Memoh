@@ -11,6 +11,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -303,5 +304,25 @@ func TestACPUpdatePreservesAndClearsProbeMetadata(t *testing.T) {
 	changedACP, ok := cfgChanged.(llm.ACPConfig)
 	if !ok || len(changedACP.CachedConfigOptions) != 0 || changedACP.ProbedCapabilities != nil || changedACP.LastProbe != nil {
 		t.Fatalf("expected probed metadata cleared when launch args change: %+v", changedACP)
+	}
+}
+
+func TestACPEnvironmentRechecksPrivateAccess(t *testing.T) {
+	t.Parallel()
+	id := workspace.NewWorkspaceID()
+	visible := true
+	svc := Service{checkWorkspaceBinding: func(_ context.Context, got workspace.WorkspaceID) error {
+		if !visible || got != id {
+			return workspace.ErrNotFound()
+		}
+		return nil
+	}}
+	cfg := llm.ACPConfig{EnvironmentID: id.String()}
+	if err := svc.checkEnvironment(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	visible = false
+	if err := svc.checkEnvironment(t.Context(), cfg); err == nil {
+		t.Fatal("reused old access to a private workspace")
 	}
 }

@@ -229,6 +229,18 @@ func (s *Service) GetACPClientUsage(ctx context.Context, in llm.GetACPClientUsag
 	return usage, nil
 }
 
+func (s *Service) checkEnvironment(ctx context.Context, cfg llm.ProtocolConfig) error {
+	acpCfg, ok := cfg.(llm.ACPConfig)
+	if !ok || s.checkWorkspaceBinding == nil {
+		return nil
+	}
+	id, err := workspace.ParseWorkspaceID(acpCfg.EnvironmentID)
+	if err != nil {
+		return workspace.ErrNotFound()
+	}
+	return s.checkWorkspaceBinding(ctx, id)
+}
+
 func (s *Service) validateUsageInput(ctx context.Context, in llm.GetACPClientUsageInput) error {
 	if err := s.requireProviderAccess(ctx, in.TenantID, in.ProviderID, public.PermProvidersRead); err != nil {
 		return err

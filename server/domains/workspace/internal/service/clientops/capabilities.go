@@ -95,6 +95,7 @@ func (h *Handler) finishCapabilities(
 		return empty, err
 	}
 	h.commandCapabilities(ctx, &caps, target.CLI, req.TenantID, intent.ActorID)
+	caps.Catalog = h.observeWorkspaceCatalog(ctx, access.Tenant, access.Scope, record, target, caps.CustomScriptList())
 	if err = h.checkTarget(ctx, target, access); err != nil {
 		return empty, err
 	}
@@ -132,9 +133,7 @@ func (h *Handler) observeContext(ctx context.Context, include bool, intent sessi
 	if names := h.availableCustomScriptNames(ctx, access.Tenant, record.ID, target.Environment.InterpreterList()); len(names) > 0 {
 		caps.CustomScripts = strings.Join(names, ",")
 	}
-	if include {
-		caps.Catalog = h.observeWorkspaceCatalog(ctx, access.Tenant, record, target, caps.CustomScriptList())
-	}
+
 	if !include || !target.Environment.Files {
 		return caps, nil
 	}
@@ -187,6 +186,7 @@ func filterAvailableCustomScriptNames(scripts []domain.WorkspaceScript, builtins
 func (h *Handler) observeWorkspaceCatalog(
 	ctx context.Context,
 	tenant uuid.UUID,
+	caller domain.Caller,
 	current domain.Registration,
 	currentTarget shared.Machine,
 	currentCustom []string,
@@ -194,7 +194,7 @@ func (h *Handler) observeWorkspaceCatalog(
 	if h.base == nil || h.base.Store == nil || h.base.Tx == nil {
 		return nil
 	}
-	activeRegs, scriptsByWS, ok := h.loadWorkspaceCatalogRows(ctx, tenant)
+	activeRegs, scriptsByWS, ok := h.loadWorkspaceCatalogRows(ctx, tenant, caller)
 	if !ok || len(activeRegs) == 0 {
 		return nil
 	}
@@ -209,22 +209,29 @@ func (h *Handler) observeWorkspaceCatalog(
 		targets = discovery.Machines(ctx, tenant, observeIDs)
 	}
 	activeRoutes := h.verifyCatalogRoutes(ctx, tenant, current.ID, activeRegs, targets)
+	activeRegs = h.recheckCatalog(ctx, tenant, caller, activeRegs)
+	if len(activeRegs) == 0 {
+		return nil
+	}
 	entries := buildWorkspaceCatalogEntries(activeRegs, current.ID, currentTarget, currentCustom, scriptsByWS, targets, activeRoutes)
 	return &sessionpub.WorkspaceCatalog{Workspaces: entries}
 }
 
-func (h *Handler) loadWorkspaceCatalogRows(ctx context.Context, tenant uuid.UUID) ([]domain.Registration, map[public.WorkspaceID][]domain.WorkspaceScript, bool) {
+func (h *Handler) loadWorkspaceCatalogRows(ctx context.Context, tenant uuid.UUID, caller domain.Caller) ([]domain.Registration, map[public.WorkspaceID][]domain.WorkspaceScript, bool) {
 	var regs []domain.Registration
 	var allScripts []domain.WorkspaceScript
-	err := h.base.ReadTx(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+	err := h.base.AccessTx(ctx, tenant, func(rCtx context.Context, r db.Tx) error {
+		if memberErr := h.base.CheckMember(rCtx, r, tenant, caller); memberErr != nil {
+			return memberErr
+		}
 		var listErr error
-		regs, listErr = h.base.Store.ListWorkspaces(rCtx, r, tenant, nil, false, maxCatalogWorkspaces)
+		regs, listErr = h.base.Store.ListWorkspaces(rCtx, r, tenant, caller, nil, false, maxCatalogWorkspaces)
 		if listErr != nil {
 			return listErr
 		}
 		ids := make([]uuid.UUID, 0, len(regs))
 		for _, reg := range regs {
-			if reg.Lifecycle == domain.Registered {
+			if reg.Lifecycle == domain.Registered && reg.VisibleTo(caller) {
 				ids = append(ids, reg.ID.UUID())
 			}
 		}
@@ -239,7 +246,7 @@ func (h *Handler) loadWorkspaceCatalogRows(ctx context.Context, tenant uuid.UUID
 	}
 	activeRegs := make([]domain.Registration, 0, len(regs))
 	for _, reg := range regs {
-		if reg.Lifecycle == domain.Registered {
+		if reg.Lifecycle == domain.Registered && reg.VisibleTo(caller) {
 			activeRegs = append(activeRegs, reg)
 		}
 	}
@@ -386,4 +393,28 @@ func capabilities(env public.EnvironmentInfo) sessionpub.WorkspaceCapabilities {
 		CanWriteStdin: canExec,
 		CanPatch:      env.Files,
 	}
+}
+
+func (h *Handler) recheckCatalog(ctx context.Context, tenant uuid.UUID, caller domain.Caller, activeRegs []domain.Registration) []domain.Registration {
+	// Recheck after discovery, including offline entries and their script names.
+	ids := make([]uuid.UUID, 0, len(activeRegs))
+	for _, reg := range activeRegs {
+		ids = append(ids, reg.ID.UUID())
+	}
+	var page map[public.WorkspaceID]domain.Registration
+	if err := h.base.AccessTx(ctx, tenant, func(c context.Context, tx db.Tx) error {
+		if e := h.base.CheckMember(c, tx, tenant, caller); e != nil {
+			return e
+		}
+		var e error
+		page, e = h.base.Store.RecheckWorkspacePage(c, tx, tenant, ids)
+		return e
+	}); err != nil {
+		return nil
+	}
+	activeRegs = slices.DeleteFunc(activeRegs, func(old domain.Registration) bool {
+		reg, ok := page[old.ID]
+		return !ok || !reg.VisibleTo(caller) || reg.Lifecycle != domain.Registered || old.AccessRevision != reg.AccessRevision
+	})
+	return activeRegs
 }

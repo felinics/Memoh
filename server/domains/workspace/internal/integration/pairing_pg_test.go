@@ -88,7 +88,7 @@ func (r *pairingTenantReader) GetTenantByIDGlobal(_ context.Context, id iampub.T
 func (r *pairingTenantReader) HasMemberPermissionTx(_ context.Context, _ db.Reader, actor iampub.TenantActor, required authctx.Permission) (bool, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.err != nil || actor.TenantID.IsZero() || actor.ActorID.IsZero() || required != public.PermUse {
+	if r.err != nil || actor.TenantID.IsZero() || actor.ActorID.IsZero() || (required != public.PermUse && required != public.PermManage) {
 		return false, r.err
 	}
 	tenant, ok := r.tenants[actor.TenantID]
@@ -182,8 +182,13 @@ func formatUserCodeForOwner(code string) string {
 
 func (e *pairingEnv) startReady(t *testing.T, tenant uuid.UUID, ip string) (pairing.Started, pairingMaterial) {
 	t.Helper()
+	return e.readyScope(t, tenant, ip, domain.OwnerScopeUser)
+}
+
+func (e *pairingEnv) readyScope(t *testing.T, tenant uuid.UUID, ip string, scope domain.OwnerScope) (pairing.Started, pairingMaterial) {
+	t.Helper()
 	mat := newPairingMaterial(t)
-	started, err := e.pairings.Start(pairingAnonCtx(t.Context(), ip), tenant, mat.proofSHA[:])
+	started, err := e.pairings.StartScoped(pairingAnonCtx(t.Context(), ip), tenant, mat.proofSHA[:], scope)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -268,7 +273,7 @@ func TestPairingLifecycleApprovalAndCredentialActivation(t *testing.T) {
 	// Before the first Poll binds a token, Inspect and Approve reject without creating a workspace.
 	_, err = env.pairings.Inspect(ownerCtx, tenantID, started.UserCode)
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeConflict)
-	_, err = env.pairings.Approve(ownerCtx, tenantID, started.ID, started.UserCode, "Laptop")
+	_, err = env.pairings.Approve(ownerCtx, tenantID, started.ID, started.UserCode, "Laptop", "")
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeConflict)
 	if env.countWorkspaces(t, tenantID) != 0 || env.countCredentials(t, tenantID) != 0 {
 		t.Fatal("unbound pairing created workspace or credential")
@@ -303,19 +308,19 @@ func TestPairingLifecycleApprovalAndCredentialActivation(t *testing.T) {
 	}
 
 	// Mismatched pairing ID cannot be approved or denied with someone else's user code.
-	_, err = env.pairings.Approve(ownerCtx, tenantID, uuid.NewV7(), formattedCode, "Wrong ID")
+	_, err = env.pairings.Approve(ownerCtx, tenantID, uuid.NewV7(), formattedCode, "Wrong ID", "")
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	_, err = env.pairings.Deny(ownerCtx, tenantID, uuid.NewV7(), formattedCode)
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 
-	approved, err := env.pairings.Approve(ownerCtx, tenantID, started.ID, formattedCode, "  Owner laptop  ")
+	approved, err := env.pairings.Approve(ownerCtx, tenantID, started.ID, formattedCode, "  Owner laptop  ", "")
 	if err != nil || approved.ID != started.ID || approved.Status != pairing.StatusApproved || approved.WorkspaceID == uuid.Nil() {
 		t.Fatalf("Approve = (%+v, %v), want approved with workspace ID", approved, err)
 	}
 	wsID := public.WorkspaceIDFromUUID(approved.WorkspaceID)
 
 	// Consumed pairing cannot be approved again, denied, or cancelled into another outcome.
-	_, err = env.pairings.Approve(ownerCtx, tenantID, started.ID, started.UserCode, "Replay")
+	_, err = env.pairings.Approve(ownerCtx, tenantID, started.ID, started.UserCode, "Replay", "")
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
 	_, err = env.pairings.Deny(ownerCtx, tenantID, started.ID, started.UserCode)
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
@@ -328,7 +333,9 @@ func TestPairingLifecycleApprovalAndCredentialActivation(t *testing.T) {
 	}
 
 	// Lost-reply recovery works via both original user code and device proof.
-	byCode, err := env.pairings.Inspect(peerCtx, tenantID, started.UserCode)
+	_, err = env.pairings.Inspect(peerCtx, tenantID, started.UserCode)
+	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
+	byCode, err := env.pairings.Inspect(ownerCtx, tenantID, started.UserCode)
 	if err != nil || byCode.Status != pairing.StatusApproved || byCode.WorkspaceID != approved.WorkspaceID {
 		t.Fatalf("Inspect receipt = (%+v, %v), want approved %s", byCode, err, approved.WorkspaceID)
 	}
@@ -347,12 +354,12 @@ func TestPairingLifecycleApprovalAndCredentialActivation(t *testing.T) {
 		t.Fatalf("unexpected machine auth context: %+v", ac)
 	}
 
-	// Shared tenant members see the registered workspace and masked credential prefix.
-	ws, err := env.registry.GetWorkspace(peerCtx, registry.GetWorkspaceInput{TenantID: tenantID, WorkspaceID: wsID})
+	// Only the approving member sees the registered workspace and masked credential prefix.
+	ws, err := env.registry.GetWorkspace(ownerCtx, registry.GetWorkspaceInput{TenantID: tenantID, WorkspaceID: wsID})
 	if err != nil || ws.Name != "Owner laptop" || ws.Lifecycle != domain.Registered {
 		t.Fatalf("GetWorkspace = (%+v, %v), want registered Owner laptop", ws, err)
 	}
-	storedCred, err := env.creds.GetCredential(peerCtx, credential.GetCredentialInput{TenantID: tenantID, WorkspaceID: wsID})
+	storedCred, err := env.creds.GetCredential(ownerCtx, credential.GetCredentialInput{TenantID: tenantID, WorkspaceID: wsID})
 	if err != nil || storedCred.TokenPrefix != mat.prefix {
 		t.Fatalf("GetCredential = (%+v, %v), want prefix %s", storedCred, err, mat.prefix)
 	}
@@ -408,7 +415,7 @@ func TestPairingTenantIsolationAndUniformPublicFailures(t *testing.T) {
 	assertUniformDeviceUnavailable(t, pollMissingErr, cancelMissingErr, pollWrongProofErr, cancelWrongProofErr, pollCrossErr, cancelCrossErr)
 	_, err := env.pairings.Inspect(tenantBCtx, tenantB, started.UserCode)
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
-	_, err = env.pairings.Approve(tenantBCtx, tenantB, started.ID, started.UserCode, "Cross tenant")
+	_, err = env.pairings.Approve(tenantBCtx, tenantB, started.ID, started.UserCode, "Cross tenant", "")
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	_, err = env.pairings.Deny(tenantBCtx, tenantB, started.ID, started.UserCode)
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
@@ -441,12 +448,12 @@ func TestPairingMemberRevocationBeforeAndAfterApproval(t *testing.T) {
 	removedCtx := authctxtest.WithCustomer(t.Context(), removedUser, tenantID, public.PermUse)
 	remainingCtx := authctxtest.WithCustomer(t.Context(), remainingUser, tenantID, public.PermUse)
 
-	started, mat := env.startReady(t, tenantID, "198.51.100.30")
+	started, mat := env.readyScope(t, tenantID, "198.51.100.30", domain.OwnerScopeTenant)
 	env.tenants.removeMember(tenantID, removedUser)
 
 	_, err := env.pairings.Inspect(removedCtx, tenantID, started.UserCode)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	_, err = env.pairings.Approve(removedCtx, tenantID, started.ID, started.UserCode, "Unauthorized")
+	_, err = env.pairings.Approve(removedCtx, tenantID, started.ID, started.UserCode, "Unauthorized", "")
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	_, err = env.pairings.Deny(removedCtx, tenantID, started.ID, started.UserCode)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
@@ -456,8 +463,8 @@ func TestPairingMemberRevocationBeforeAndAfterApproval(t *testing.T) {
 
 	// Approve with an active member, then remove that approver after commit.
 	approver := uuid.NewV7()
-	approverCtx := authctxtest.WithCustomer(t.Context(), approver, tenantID, public.PermUse)
-	approved, err := env.pairings.Approve(approverCtx, tenantID, started.ID, started.UserCode, "Shared host")
+	approverCtx := authctxtest.WithCustomer(t.Context(), approver, tenantID, public.PermUse, public.PermManage)
+	approved, err := env.pairings.Approve(approverCtx, tenantID, started.ID, started.UserCode, "Shared host", domain.OwnerScopeTenant)
 	if err != nil || approved.Status != pairing.StatusApproved {
 		t.Fatalf("Approve = (%+v, %v), want approved", approved, err)
 	}
@@ -501,7 +508,7 @@ func TestPairingConcurrentApproveDenyCancelYieldsOneOutcome(t *testing.T) {
 				defer wg.Done()
 				<-start
 				ctx := tenantMember(t.Context(), tenantID)
-				res, err := env.pairings.Approve(ctx, tenantID, started.ID, started.UserCode, "Host-"+string(rune('A'+idx)))
+				res, err := env.pairings.Approve(ctx, tenantID, started.ID, started.UserCode, "Host-"+string(rune('A'+idx)), "")
 				results <- outcome{res: res, err: err}
 			}(i)
 		}
@@ -541,7 +548,7 @@ func TestPairingConcurrentApproveDenyCancelYieldsOneOutcome(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := env.pairings.Approve(tenantMember(t.Context(), tenantID), tenantID, started.ID, started.UserCode, "Race")
+			_, err := env.pairings.Approve(tenantMember(t.Context(), tenantID), tenantID, started.ID, started.UserCode, "Race", "")
 			approveErr <- err
 		}()
 		go func() {
@@ -593,7 +600,7 @@ func TestPairingConcurrentApproveDenyCancelYieldsOneOutcome(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := env.pairings.Approve(tenantMember(t.Context(), tenantID), tenantID, started.ID, started.UserCode, "Race")
+			_, err := env.pairings.Approve(tenantMember(t.Context(), tenantID), tenantID, started.ID, started.UserCode, "Race", "")
 			approveErr <- err
 		}()
 		go func() {
@@ -646,7 +653,7 @@ func TestPairingDeniedAndCancelledCannotCreateWorkspace(t *testing.T) {
 	if err != nil || denied.Status != pairing.StatusDenied || denied.WorkspaceID != uuid.Nil() {
 		t.Fatalf("Deny = (%+v, %v), want denied without workspace", denied, err)
 	}
-	_, err = env.pairings.Approve(ownerCtx, tenantID, deniedStart.ID, deniedStart.UserCode, "Revive")
+	_, err = env.pairings.Approve(ownerCtx, tenantID, deniedStart.ID, deniedStart.UserCode, "Revive", "")
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
 	polledDenied, err := env.pairings.Poll(deviceCtx, tenantID, deniedStart.ID, deniedMat.proof[:], deniedMat.tokenSHA[:], deniedMat.prefix)
 	if err != nil || polledDenied.Status != pairing.StatusDenied || polledDenied.WorkspaceID != uuid.Nil() {
@@ -658,7 +665,7 @@ func TestPairingDeniedAndCancelledCannotCreateWorkspace(t *testing.T) {
 	if err != nil || cancelled.Status != pairing.StatusCancelled || cancelled.WorkspaceID != uuid.Nil() {
 		t.Fatalf("Cancel = (%+v, %v), want cancelled without workspace", cancelled, err)
 	}
-	_, err = env.pairings.Approve(ownerCtx, tenantID, cancelledStart.ID, cancelledStart.UserCode, "Revive")
+	_, err = env.pairings.Approve(ownerCtx, tenantID, cancelledStart.ID, cancelledStart.UserCode, "Revive", "")
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
 	_, err = env.pairings.Deny(ownerCtx, tenantID, cancelledStart.ID, cancelledStart.UserCode)
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
@@ -691,7 +698,7 @@ func TestPairingExpiryAndReceiptRetentionWindow(t *testing.T) {
 	if err != nil || cancelled.Status != pairing.StatusExpired {
 		t.Fatalf("Cancel expired = (%+v, %v), want expired", cancelled, err)
 	}
-	_, err = env.pairings.Approve(ownerCtx, tenantID, expiredStart.ID, expiredStart.UserCode, "Late")
+	_, err = env.pairings.Approve(ownerCtx, tenantID, expiredStart.ID, expiredStart.UserCode, "Late", "")
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
 	_, err = env.pairings.Deny(ownerCtx, tenantID, expiredStart.ID, expiredStart.UserCode)
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
@@ -713,7 +720,7 @@ func TestPairingExpiryAndReceiptRetentionWindow(t *testing.T) {
 
 	// Completed receipt remains readable for 24 hours, then becomes not found.
 	doneStart, doneMat := env.startReady(t, tenantID, "198.51.100.60")
-	approved, err := env.pairings.Approve(ownerCtx, tenantID, doneStart.ID, doneStart.UserCode, "Retained")
+	approved, err := env.pairings.Approve(ownerCtx, tenantID, doneStart.ID, doneStart.UserCode, "Retained", "")
 	if err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
