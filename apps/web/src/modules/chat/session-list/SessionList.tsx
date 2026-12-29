@@ -194,6 +194,7 @@ export function SessionList({
   const { teamId: activeTeamId } = useCurrentTeamId()
   const effectiveTeamId = teamId ?? activeTeamId
 
+  const listRootRef = useRef<HTMLDivElement | null>(null)
   const onSessionDeletedRef = useRef(onSessionDeleted)
   useLayoutEffect(() => {
     onSessionDeletedRef.current = onSessionDeleted
@@ -336,6 +337,7 @@ export function SessionList({
   }
 
   function clearSelection() {
+    if (isBatchDeleting) return
     setBatchDeleteOpen(false)
     setSelectedKeys(new Set())
   }
@@ -352,6 +354,8 @@ export function SessionList({
 
   useMobileBackHandler(
     () => {
+      const listRoot = listRootRef.current
+      if (!listRoot || listRoot.closest('[inert], [aria-hidden="true"]')) return false
       if (isBatchDeleting) return true
       clearSelection()
       return true
@@ -375,7 +379,14 @@ export function SessionList({
       ) {
         return
       }
-      if (hasOpenTransientOverlay() || activeKeyboardDialog() || focusIsInTextInput(document)) {
+      const listRoot = listRootRef.current
+      if (!listRoot || listRoot.closest('[inert], [aria-hidden="true"]')) return
+      const dialog = activeKeyboardDialog()
+      if (
+        hasOpenTransientOverlay()
+        || (dialog && !dialog.contains(listRoot))
+        || focusIsInTextInput(document)
+      ) {
         return
       }
       event.preventDefault()
@@ -751,9 +762,14 @@ export function SessionList({
     )
   }
 
+  function setListRoot(node: HTMLDivElement | null) {
+    listRootRef.current = node
+    attachListRoot(node)
+  }
+
   return (
     <div
-      ref={attachListRoot}
+      ref={setListRoot}
       onClickCapture={handleClickCapture}
       className={cn('flex w-full min-w-0 flex-col', className)}
     >

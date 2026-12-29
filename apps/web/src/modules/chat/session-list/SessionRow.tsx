@@ -169,11 +169,17 @@ export function SessionRow({
       ) : (
         <>
           {isMultiSelectMode && (
-            <span aria-hidden="true" className="flex shrink-0 items-center pl-2.5">
+            <span
+              aria-hidden="true"
+              onClick={() => {
+                if (!isOverlay && !isDragging) onToggleChecked?.(item)
+              }}
+              className="flex shrink-0 cursor-pointer items-center pl-2.5"
+            >
               <Checkbox
                 checked={isChecked}
                 tabIndex={-1}
-                onCheckedChange={() => onToggleChecked?.(item)}
+                className={isChecked ? 'pointer-events-none' : 'pointer-events-none group-hover/row:border-ink-3'}
               />
             </span>
           )}
