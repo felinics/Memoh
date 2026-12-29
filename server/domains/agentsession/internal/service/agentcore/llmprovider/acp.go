@@ -1,6 +1,7 @@
 package llmprovider
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -825,7 +826,7 @@ func acpResumePromptText(reason domain.ResumeReason) string {
 func promptTextForCommit(payload domain.CommitPayload, resumed bool) (string, bool) {
 	switch p := payload.(type) {
 	case domain.UserMessagePayload:
-		text := joinTextParts(p.Parts)
+		text := acpPromptText(p.Parts)
 		return text, text != ""
 	case domain.SchedulePayload:
 		return p.Message, strings.TrimSpace(p.Message) != ""
@@ -845,7 +846,7 @@ func promptTextForCommit(payload domain.CommitPayload, resumed bool) (string, bo
 		if resumed {
 			return "", false
 		}
-		text := joinTextParts(p.Parts)
+		text := acpPromptText(p.Parts)
 		if text == "" {
 			return "", false
 		}
@@ -855,15 +856,16 @@ func promptTextForCommit(payload domain.CommitPayload, resumed bool) (string, bo
 	}
 }
 
-func joinTextParts(parts []domain.MessagePart) string {
-	var sb strings.Builder
+// ACP prompts carry text only. Name each omitted attachment in place, never
+// its URL or storage key, so the agent knows what it did not receive.
+func acpPromptText(parts []domain.MessagePart) string {
+	var lines []string
 	for _, part := range parts {
-		if part.Type == domain.MessagePartTypeText && part.Text != "" {
-			if sb.Len() > 0 {
-				sb.WriteByte('\n')
-			}
-			sb.WriteString(part.Text)
+		if part.Type != domain.MessagePartTypeText {
+			lines = append(lines, fmt.Sprintf("[Omitted unsupported attachment %q]", cmp.Or(part.Name, string(part.Type))))
+		} else if part.Text != "" {
+			lines = append(lines, part.Text)
 		}
 	}
-	return sb.String()
+	return strings.Join(lines, "\n")
 }

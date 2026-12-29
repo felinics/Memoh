@@ -3,12 +3,15 @@ package turncontrol
 import (
 	"context"
 	"encoding/json/v2"
+	"reflect"
 	"testing"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -54,6 +57,50 @@ func TestManagedRevertClockEnvelope(t *testing.T) {
 	} {
 		if _, _, err := DecodeTurnControl(entry); err == nil {
 			t.Errorf("accepted invalid revision envelope: %s", entry.Payload)
+		}
+	}
+}
+
+func TestRecoveredAttachmentEnvelope(t *testing.T) {
+	t.Parallel()
+	files := []op.Attachment{
+		{Kind: "image", MIMEType: "image/png", Name: "shot.png", StorageKey: "chat/shot"},
+		{Kind: "file", MIMEType: "text/plain", Name: "note.txt", URL: "data:text/plain;base64,aGk="},
+	}
+	opening := Input{
+		Attachments: files, Actor: uuid.NewV7(), Conversation: uuid.NewV7(),
+		Settings: &domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "m"},
+	}
+	for _, tc := range []struct {
+		name          string
+		clock, atTurn int64
+		in, want      Input
+	}{
+		{"opening", 0, 0, opening, opening},
+		{"next turn", 4, 4, Input{Attachments: files}, Input{Attachments: files}},
+		{"follow-up outlives its turn", 4, 5, Input{Attachments: files, Predecessor: "owner"}, Input{Attachments: files, Predecessor: "owner"}},
+		{"blank text", 4, 4, Input{Text: " \n", Attachments: files}, Input{Attachments: files}},
+		{"text kept verbatim", 4, 4, Input{Text: " look\n", Attachments: files}, Input{Text: " look\n", Attachments: files}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			payload, err := json.Marshal(tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := store.TurnControl{ExpectedTurnClock: tc.clock, Payload: string(payload)}
+			got, system, err := DecodeTurnControl(entry)
+			if err != nil || system || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("decoded input = %+v, %t, %v; want %+v", got, system, err, tc.want)
+			}
+			if !HasRunnableInput([]store.TurnControl{entry}, domain.Session{TurnClock: tc.atTurn}) {
+				t.Fatal("attachment input does not wake its session")
+			}
+		})
+	}
+	for _, payload := range []string{`{}`, `{"text":" \n"}`, `{"attachments":[]}`, `{"text":" ","predecessor":"owner"}`} {
+		if _, _, err := DecodeTurnControl(store.TurnControl{ExpectedTurnClock: 4, Payload: payload}); err == nil {
+			t.Errorf("accepted empty input: %s", payload)
 		}
 	}
 }

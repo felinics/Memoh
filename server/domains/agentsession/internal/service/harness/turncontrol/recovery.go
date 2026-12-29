@@ -69,6 +69,10 @@ func DecodeTurnControl(c store.TurnControl) (Input, bool, error) {
 	if err := in.validate(system); err != nil {
 		return Input{}, system, err
 	}
+	// Attachments can arrive with blank text, which history cannot store.
+	if len(in.Attachments) != 0 && strings.TrimSpace(in.Text) == "" {
+		in.Text = ""
+	}
 	return in, system, nil
 }
 
@@ -111,14 +115,18 @@ func (in Input) validate(system bool) error {
 	return in.Command.validateQueued()
 }
 
+func (in Input) hasContent() bool {
+	return strings.TrimSpace(in.Text) != "" || len(in.Attachments) != 0
+}
+
 func (in Input) validateMessage(hasOwner bool) error {
 	if a := in.Answer; a != nil {
-		if hasOwner || in.Settings != nil || in.Text != "" || !a.ValidTarget() {
+		if hasOwner || in.Settings != nil || in.Text != "" || len(in.Attachments) != 0 || !a.ValidTarget() {
 			return invalidControl()
 		}
 		return nil
 	}
-	if strings.TrimSpace(in.Text) == "" {
+	if !in.hasContent() {
 		return invalidControl()
 	}
 	if !hasOwner && in.Settings == nil {

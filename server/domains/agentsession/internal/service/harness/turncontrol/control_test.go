@@ -128,6 +128,8 @@ func TestRecoveredAskEnvelope(t *testing.T) {
 		{Answer: &op.AnswerCommand{ExpectedTurnClock: 4}},
 		{Answer: &op.AnswerCommand{AskID: 1, ExpectedTurnClock: 3, Response: answer.Response}},
 		{Answer: answer, Text: "also text"},
+		{Answer: answer, Text: " "},
+		{Answer: answer, Attachments: []op.Attachment{{Kind: "file", Name: "note.txt", StorageKey: "chat/note"}}},
 		{Answer: answer, Command: cmd},
 		{Answer: answer, Actor: uuid.NewV7()},
 		{Answer: answer, Conversation: uuid.NewV7()},

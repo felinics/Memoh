@@ -111,3 +111,34 @@ func TestACPHandoffPrefixProjectsTrimHistoryAndGuidance(t *testing.T) {
 		t.Fatalf("trailing steer parts = %+v, want [Now patch it.]", trailing)
 	}
 }
+
+// Exact prompts also prove that no URL, storage key or media text reaches the agent.
+func TestACPPromptNamesOmittedAttachments(t *testing.T) {
+	t.Parallel()
+	image := domain.MessagePart{Type: domain.MessagePartTypeImage, Name: "shot.png", MIMEType: "image/png", StorageKey: "chat/secret-key"}
+	file := domain.MessagePart{Type: domain.MessagePartTypeFile, Name: "a \"b\"\nc.txt", URL: "https://files.example/secret?sig=1"}
+	unnamed := domain.MessagePart{Type: domain.MessagePartTypeImage, Text: "the chart", URL: "data:image/png;base64,c2VjcmV0"}
+	for _, tc := range []struct {
+		name  string
+		parts []domain.MessagePart
+		want  string
+	}{
+		{"text", replayText("compare these"), "compare these"},
+		{"attachments only", []domain.MessagePart{image, file}, `[Omitted unsupported attachment "shot.png"]` + "\n" + `[Omitted unsupported attachment "a \"b\"\nc.txt"]`},
+		{"around text", append([]domain.MessagePart{file}, append(replayText("compare these"), image)...), `[Omitted unsupported attachment "a \"b\"\nc.txt"]` + "\ncompare these\n" + `[Omitted unsupported attachment "shot.png"]`},
+		{"no name", []domain.MessagePart{unnamed}, `[Omitted unsupported attachment "image"]`},
+	} {
+		for _, resumed := range []bool{false, true} {
+			if got, ok := promptTextForCommit(domain.UserMessagePayload{Parts: tc.parts}, resumed); !ok || got != tc.want {
+				t.Errorf("%s, resumed=%t: prompt = %q, %t; want %q", tc.name, resumed, got, ok, tc.want)
+			}
+		}
+		// A new external session needs earlier replies; a resumed one has them.
+		if got, ok := promptTextForCommit(domain.AssistantFinalPayload{Parts: tc.parts}, false); !ok || got != "[Previous assistant reply]\n"+tc.want {
+			t.Errorf("%s: previous reply = %q, %t", tc.name, got, ok)
+		}
+		if got, ok := promptTextForCommit(domain.AssistantFinalPayload{Parts: tc.parts}, true); ok || got != "" {
+			t.Errorf("%s: resumed session repeats its reply: %q", tc.name, got)
+		}
+	}
+}
